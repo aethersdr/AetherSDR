@@ -108,6 +108,11 @@ struct Ft8Status {
     // alone (#7139).
     int sliceIndex{-1};
     bool audio{false};
+    // The DAX channel the receiver's audio comes from, -1 while unknown. It
+    // differs from Ft8Config::daxChannel when the radio refused that one and
+    // the receiver stepped down (#7657), or briefly while a changed channel
+    // is applied.
+    int daxChannelBound{-1};
     // Cycles the receiver never captured because an earlier cycle's decode
     // was still running when their first second passed. -1 from a receiver
     // older than 0.1.8, which doesn't count them.
@@ -133,14 +138,14 @@ struct Ft8Package {
         const char* sha256;
         qint64 size;
     };
-    static constexpr const char* kVersion = "0.1.9";
+    static constexpr const char* kVersion = "0.1.10";
     // FLEX-6000: a legacy waveform, whose settings persist on /user.
     static constexpr Pin kLegacy{":/waveforms/AetherFT8.ssdr_waveform", "AetherFT8.ssdr_waveform",
-                                 "387b6f477c928b676bfbc67b81a8492ab58fb3d90973bc588dfdd45d52422a3c", 129969};
+                                 "f261cb5814153be9d3fa9461423266781cd4e8d34686bf9e001fb02c5b1d668e", 130091};
     // FLEX-8000 and Aurora: a container, because a legacy waveform has only
     // RAM there and the container's writable layer survives a reboot.
     static constexpr Pin kContainer{":/waveforms/AetherFT8.tar.gz", "AetherFT8.tar.gz",
-                                    "9df6fbaa569ac4f1bcd8352b3b057110fb39d5bead6d27c4c80af068e52ad959", 149857};
+                                    "b3dbec1a30f960c07e2a88b88f41bac1e2bccc7f1e8c67c1bcb805320ce8c427", 149637};
 };
 
 // GET and POST /v1/config. A strict subset of WsprConfig: no hopping, no
@@ -194,9 +199,8 @@ bool reachableRadio(bool overWan, const QHostAddress& address);
 // receiver on such an antenna isn't moved to the radio's default by a
 // rebuild of the list.
 QStringList antennaChoices(const QStringList& radioAntennas, const QString& selected);
-// Its DAX CHANNEL entries: 1 to 4, then the receiver's saved channel when
-// that is one of the 5 to 8 it also accepts, so Apply doesn't rewrite it.
-QList<int> daxChoices(int savedChannel);
+// Its DAX CHANNEL entries, shared with the WSPR window.
+using wspr::daxChoices;
 
 // Write the bundled package to `dir` and return its path, or empty with
 // `error` set when the shipped bytes do not match the pin. Mirrors

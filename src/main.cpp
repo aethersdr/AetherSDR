@@ -4,13 +4,12 @@
 #include "gui/SliceColorManager.h"
 #include "core/UpdateInstaller.h"
 #include "core/LinuxInstall.h"
+#include "core/BundledRuntime.h"
 #include "core/AppSettings.h"
 #include "core/SystemInfo.h"
 #include "core/SettingsBootstrap.h"
-#include "core/SettingsCredentialPolicy.h"
-#include "core/SettingsDatabase.h"
+#include "core/SettingsCli.h"
 #include "core/SettingsPaths.h"
-#include "core/SettingsSanitizer.h"
 #include "models/Nr2SettingsModel.h"
 #include "core/AutomationBridgeSettings.h"
 #include "core/DisplayPresence.h"
@@ -110,12 +109,8 @@ static void messageHandler(QtMsgType type, const QMessageLogContext& ctx, const 
     AetherSDR::LogManager::instance().enqueueMessage(type, ctx, msg);
 }
 
-// ── `AetherSDR --config` — settings CLI (RFC #4603 proposal D MVO) ───────────
-// Show/create/delete/export settings and exit, before any GUI initialization.
-// This is the recovery path when a stored value prevents the GUI from starting
-// (e.g. a broken off-screen geometry): it needs a console, not a window.
-// Note: a concurrently RUNNING AetherSDR holds its own in-memory cache and
-// will not see CLI edits until restarted.
+// `AetherSDR --config` — settings CLI (RFC #4603 proposal D MVO); see
+// SettingsCli.h. Runs before any GUI initialization.
 static int runConfigCli(int argc, char* argv[])
 {
     QCoreApplication app(argc, argv);
@@ -123,121 +118,10 @@ static int runConfigCli(int argc, char* argv[])
     QCoreApplication::setOrganizationName(QStringLiteral("AetherSDR"));
     QCoreApplication::setApplicationVersion(QStringLiteral(AETHERSDR_VERSION));
 
-    const QStringList args = QCoreApplication::arguments();
-    const QString op = args.value(2);
-    const QString key = args.value(3);
-    auto usage = [] {
-        std::fputs(
-            "usage: AetherSDR --config <command>\n"
-            "  list [prefix]      print key<TAB>value for every setting (optionally\n"
-            "                     only keys starting with prefix)\n"
-            "  get <key>          print the value (exit 2 if the key is absent)\n"
-            "  set <key> <value>  create or change a setting\n"
-            "  unset <key>        delete a setting\n"
-            "  export             sanitized dump of the whole store (secrets\n"
-            "                     redacted; diagnostic output, not a backup)\n"
-            "  features [family]  list radio-scoped feature documents\n"
-            "                     (sanitized; written by the app's own\n"
-            "                     features — HL2 state, nicknames, band stacks)\n"
-            "  path               print the settings database path\n",
-            stderr);
-        return 1;
-    };
-
-    if (op == QStringLiteral("path")) {
-        std::printf("%s\n", qPrintable(AetherSDR::SettingsPaths::databasePath()));
-        return 0;
-    }
-
-    auto& settings = AetherSDR::AppSettings::instance();
-    settings.load();  // runs the one-time XML import exactly like the GUI would
-    const QString notice = settings.loadNotice();
-    if (!notice.isEmpty()) {
-        std::fprintf(stderr, "notice: %s\n", qPrintable(notice));
-    }
-
-    if (op == QStringLiteral("list")) {
-        const QString prefix = args.value(3);
-        QStringList keys = settings.allKeysForDiagnostics();
-        keys.sort();
-        for (const QString& k : keys) {
-            if (!prefix.isEmpty() && !k.startsWith(prefix)) {
-                continue;
-            }
-            std::printf("%s\t%s\n", qPrintable(k),
-                        qPrintable(settings.value(k).toString()));
-        }
-        return 0;
-    }
-    if (op == QStringLiteral("get")) {
-        if (key.isEmpty()) {
-            return usage();
-        }
-        if (!settings.contains(key)) {
-            std::fprintf(stderr, "%s: no such key\n", qPrintable(key));
-            return 2;
-        }
-        std::printf("%s\n", qPrintable(settings.value(key).toString()));
-        return 0;
-    }
-    if (op == QStringLiteral("export")) {
-        std::printf("%s", qPrintable(AetherSDR::SettingsSanitizer::dump()));
-        return 0;
-    }
-    if (op == QStringLiteral("features")) {
-        const QString family = args.value(3);
-        const auto rows = settings.radioFeaturesForDiagnostics();
-        for (const auto& row : rows) {
-            if (!family.isEmpty()
-                && !row.first.startsWith(family + QLatin1Char('/'))) {
-                continue;
-            }
-            std::printf("%s\t%s\n", qPrintable(row.first),
-                        qPrintable(AetherSDR::SettingsSanitizer::redactedValue(
-                            row.first, row.second)));
-        }
-        return 0;
-    }
-    if (op == QStringLiteral("set") || op == QStringLiteral("unset")) {
-        if (key.isEmpty() || (op == QStringLiteral("set") && args.size() < 5)) {
-            return usage();
-        }
-        // The credential policy applies to the CLI too (PR #4612 review):
-        // creating a credential row would undo the exodus this store ships
-        // with. unset stays allowed — deleting a credential is always fine.
-        if (op == QStringLiteral("set")
-            && AetherSDR::SettingsSanitizer::isSecretKey(key)) {
-            std::fprintf(stderr,
-                         "refusing: '%s' is a credential-shaped key, and "
-                         "credentials are never stored in the settings "
-                         "database (RFC #4603). Use the app's own UI, which "
-                         "stores it in the OS keychain.\n",
-                         qPrintable(key));
-            return 1;
-        }
-        if (op == QStringLiteral("set")) {
-            settings.setValue(key, args.value(4));
-        } else {
-            settings.remove(key);
-        }
-        settings.save();
-        // Evidence over assertion: confirm the row really persisted by
-        // reading it back from the database file, not the cache.
-        QString persisted;
-        const bool present = AetherSDR::SettingsDatabase::readAppValueFromFile(
-            AetherSDR::SettingsPaths::databasePath(), key, persisted);
-        const bool ok = op == QStringLiteral("set")
-                            ? (present && persisted == args.value(4))
-                            : !present;
-        if (!ok) {
-            std::fprintf(stderr, "error: change did not persist (see warnings "
-                                 "above — store may be read-only)\n");
-            return 1;
-        }
-        std::printf("ok\n");
-        return 0;
-    }
-    return usage();
+    return AetherSDR::SettingsCli::run(
+        QCoreApplication::arguments().mid(2),
+        [](const QString& text) { std::fputs(qPrintable(text), stdout); },
+        [](const QString& text) { std::fputs(qPrintable(text), stderr); });
 }
 
 #ifdef Q_OS_LINUX
@@ -357,6 +241,14 @@ int main(int argc, char* argv[])
         return 127;
     }
 #endif
+
+    // The C++ runtime AppRun may have put on LD_LIBRARY_PATH is for this
+    // tree's own binaries, not for every program this one starts (a browser,
+    // pactl). Taken out of the environment here, after the aetherd hand-off,
+    // which keeps it, and before anything can start a process; this process
+    // still finds it, since the loader read LD_LIBRARY_PATH at exec. Children
+    // that ship in this tree get it back through BundledRuntime::forOwnChild.
+    AetherSDR::BundledRuntime::detachFromEnvironment();
 
     // ── Pre-QApplication environment setup ────────────────────────────────
 

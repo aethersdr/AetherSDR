@@ -799,8 +799,12 @@ bool SettingsDatabase::verifyBackupFile(const QString& path)
 }
 
 bool SettingsDatabase::readAppValueFromFile(const QString& path,
-                                            const QString& key, QString& value)
+                                            const QString& key, QString& value,
+                                            bool* readOk)
 {
+    if (readOk != nullptr) {
+        *readOk = false;
+    }
     sqlite3* db = nullptr;
     const QByteArray utf8Path = path.toUtf8();
     if (sqlite3_open_v2(utf8Path.constData(), &db, SQLITE_OPEN_READONLY, nullptr)
@@ -816,9 +820,13 @@ bool SettingsDatabase::readAppValueFromFile(const QString& path,
         const QByteArray utf8Key = key.toUtf8();
         sqlite3_bind_text(stmt, 1, utf8Key.constData(), utf8Key.size(),
                           SQLITE_TRANSIENT);
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const int rc = sqlite3_step(stmt);
+        if (rc == SQLITE_ROW) {
             value = columnText(stmt, 0);
             found = true;
+        }
+        if (readOk != nullptr) {
+            *readOk = rc == SQLITE_ROW || rc == SQLITE_DONE;
         }
     }
     sqlite3_finalize(stmt);
@@ -829,8 +837,11 @@ bool SettingsDatabase::readAppValueFromFile(const QString& path,
 bool SettingsDatabase::readStationValueFromFile(const QString& path,
                                                 const QString& station,
                                                 const QString& key,
-                                                QString& value)
+                                                QString& value, bool* readOk)
 {
+    if (readOk != nullptr) {
+        *readOk = false;
+    }
     sqlite3* db = nullptr;
     const QByteArray utf8Path = path.toUtf8();
     if (sqlite3_open_v2(utf8Path.constData(), &db, SQLITE_OPEN_READONLY, nullptr)
@@ -852,9 +863,13 @@ bool SettingsDatabase::readStationValueFromFile(const QString& path,
                           SQLITE_TRANSIENT);
         sqlite3_bind_text(stmt, 2, utf8Key.constData(), utf8Key.size(),
                           SQLITE_TRANSIENT);
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const int rc = sqlite3_step(stmt);
+        if (rc == SQLITE_ROW) {
             value = columnText(stmt, 0);
             found = true;
+        }
+        if (readOk != nullptr) {
+            *readOk = rc == SQLITE_ROW || rc == SQLITE_DONE;
         }
     }
     sqlite3_finalize(stmt);

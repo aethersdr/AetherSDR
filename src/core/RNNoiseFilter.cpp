@@ -81,6 +81,26 @@ void RNNoiseFilter::reset()
     m_warnedChannelLengthMismatch = false;
 }
 
+void RNNoiseFilter::clearState()
+{
+    for (int channel = 0; channel < 2; ++channel) {
+        // rnnoise_create() is malloc plus this call with the same built-in
+        // model, and it already succeeded for this state.
+        if (m_states[channel])
+            rnnoise_init(m_states[channel], nullptr);
+        if (m_up[channel])
+            m_up[channel]->reset();
+        if (m_down[channel])
+            m_down[channel]->reset();
+        m_inAccum[channel].resize(0);
+        m_input24k[channel].clear();
+        m_processed48k[channel].clear();
+        m_processed48kFloat[channel].clear();
+    }
+    m_outAccum.resize(0);
+    m_warnedChannelLengthMismatch = false;
+}
+
 void RNNoiseFilter::processStereoFrames(const float* interleavedStereo,
                                         int stereoFrames)
 {

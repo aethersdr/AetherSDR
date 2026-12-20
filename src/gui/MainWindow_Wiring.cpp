@@ -36,6 +36,7 @@
 #include "PanCloseCenterLock.h"
 #include "PanRecenterPolicy.h"
 #include "PanViewLockPolicy.h"
+#include "SplitEntryPolicy.h"
 #include "ViewLockSettings.h"
 #include "PanadapterApplet.h"
 #include "ReceiveCaptureAction.h"
@@ -48,6 +49,7 @@
 #include "DisplaySquelchRouting.h"
 #include "WfmApplet.h"
 #include "PureSignalApplet.h"
+#include "TxProcApplet.h"
 #include "BandApplet.h"
 #include "AmpApplet.h"
 #include "AcomApplet.h"
@@ -56,6 +58,7 @@
 #include "Kpa1500Applet.h"
 #include "RfkitApplet.h"
 #include "LpMeterApplet.h"
+#include "Lp500MeterApplet.h"
 #include "Kpa500Applet.h"
 #include "Kat500Applet.h"
 #include "Kxpa100Applet.h"
@@ -131,9 +134,9 @@ void MainWindow::wireStatusBarMessages()
                        " qproperty-activityDotColor: {{color.canon.cyan}}; background: {{color.background.1}}; font-size: 12px;"
                        " border: 1px solid {{color.background.2}}; border-radius: 4px; }"));
     connect(&m_radioModel.transmitModel(), &TransmitModel::atuTuneFailed,
-            this, [this](ATUStatus, const QString& detail) {
-                statusBar()->showMessage(
-                    tr("ATU Tune Failed - %1").arg(detail), 5000);
+            messageOverlay, [messageOverlay](ATUStatus, const QString& detail) {
+                messageOverlay->showFaultMessage(
+                    MainWindow::tr("ATU Tune Failed - %1").arg(detail), 5000);
             });
     // The transmit time-out's warning (RFC #7021): the model raises the
     // panadapter notice; this is its short audible cue on this computer.
@@ -871,8 +874,8 @@ void MainWindow::forgetViewLockForClosedPan(const QString& panId, int panIndex)
 
 double MainWindow::viewLockHoldFraction(const QString& panId) const
 {
-    // Permissive on disconnect (radio-capabilities-map rule 2): with no radio
-    // there is nothing to be honest about.
+    // Permissive on disconnect: with no radio there is nothing to be honest
+    // about.
     if (!m_radioModel.isConnected()) {
         return 1.0;
     }
@@ -2051,9 +2054,12 @@ void MainWindow::refreshTunerPortFrequency()
         ? m_radioModel.txSlice() : nullptr;
     int kpaBand = -1;
     QString kpaSource;
+    // Repeater duplex left set outside FM still moves the TX frequency (#7702).
+    const bool duplexAllModes = kpaTx
+        && m_radioModel.backendCapabilities().vfoWideRepeaterDuplex.has_value();
     if (kpaTx && m_bandPlanMgr) {
         const double mhz = kpaTx->frequency()
-            + ((kpaTx->mode() == "FM" || kpaTx->mode() == "NFM") ? kpaTx->txOffsetFreq() : 0.0)
+            + kpaTx->effectiveTxOffsetMhz(duplexAllModes)
             + (kpaTx->xitOn() ? kpaTx->xitFreq() / 1.0e6 : 0.0);
         static constexpr double windows[][2] = {
             {1.5, 2.5}, {3.0, 4.5}, {5.0, 5.6}, {6.5, 7.5}, {9.8, 10.4},
@@ -2072,7 +2078,7 @@ void MainWindow::refreshTunerPortFrequency()
     std::optional<int> kpa1500Khz;
     if (kpaTx) {
         const double mhz = kpaTx->frequency()
-            + ((kpaTx->mode() == "FM" || kpaTx->mode() == "NFM") ? kpaTx->txOffsetFreq() : 0.0)
+            + kpaTx->effectiveTxOffsetMhz(duplexAllModes)
             + (kpaTx->xitOn() ? kpaTx->xitFreq() / 1.0e6 : 0.0);
         m_kat500Model.setEffectiveTxFrequencyHz(qRound64(mhz * 1.0e6));
         kpa1500Khz = static_cast<int>(qRound64(mhz * 1.0e3));
@@ -2768,6 +2774,8 @@ void MainWindow::onSliceAdded(SliceModel* s)
             [this](const QString&) { refreshTunerPortFrequency(); });
     connect(s, &SliceModel::xitChanged, this, [this](bool, int) { refreshTunerPortFrequency(); });
     connect(s, &SliceModel::txOffsetFreqChanged, this, [this](double) { refreshTunerPortFrequency(); });
+    connect(s, &SliceModel::repeaterOffsetDirChanged, this,
+            [this](const QString&) { refreshTunerPortFrequency(); });
     connect(s, &SliceModel::modeChanged, this, [this](const QString&) { refreshTunerPortFrequency(); });
     refreshTunerPortFrequency();
 
@@ -2990,6 +2998,18 @@ void MainWindow::onSliceRemoved(int id)
         if (auto* sw = spectrum()) sw->setSplitPair(-1, -1);
         if (SliceModel* rx = m_radioModel.slice(rxId); txRemoved && rx && rx == originalRx) {
             if (!m_radioModel.txSlice()) { rx->setTxSlice(true); }
+        }
+        // The pan split opened for TX (#7669). When the TX side closed, that pan
+        // is the one going now: only forget it. When the RX side closed, close
+        // it, but a turn later: the backend emits sliceRemoved before
+        // panRemoved, so the closing pan still counts here, and the model's
+        // last-pan refusal would not see that this one is the last.
+        const QPointer<PanadapterModel> createdPan = std::exchange(m_splitCreatedPan, {});
+        if (!txRemoved && createdPan) {
+            // A split begun in between leaves the pan to the operator.
+            QTimer::singleShot(0, this, [this, createdPan] {
+                if (!m_splitActive) { closeSplitPan(createdPan); }
+            });
         }
         updateSplitState();
     }
@@ -3864,21 +3884,21 @@ void MainWindow::wirePanDisplayStatus(PanadapterApplet* applet,
 // authoritative values (FFT avg/FPS/weighted, line duration, color gain, black
 // level), sent as the live sliders' commands and never persisted. Kiwi targets
 // skip gain/black/rate, which mean dBm range there.
-int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
+MainWindow::DisplayClone MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
 {
     if (!source || !m_panStack) {
-        return 0;
+        return {};
     }
     SpectrumWidget* src = source->spectrumWidget();
     if (!src) {
-        return 0;
+        return {};
     }
 
     auto& settings = AppSettings::instance();
     // Whether the SOURCE pan is showing Kiwi decides what its waterfall
     // level/rate accessors actually mean — see the waterfall block below.
     const bool srcIsKiwi = kiwiSdrPanDisplaysKiwi(source->panId());
-    int cloned = 0;
+    DisplayClone result;
 
     for (PanadapterApplet* target : m_panStack->allApplets()) {
         if (!target || target == source) {
@@ -3890,6 +3910,9 @@ int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
         }
         const QString targetPanId = target->panId();
         const bool targetIsKiwi = kiwiSdrPanDisplaysKiwi(targetPanId);
+        // The radio-side values wait for the target's band change to settle
+        // (applyHeldPanDisplayWrites); the rest of the clone applies now.
+        const bool hold = m_radioModel.holdsPanDisplayWrites(targetPanId);
 
         // ── PANADAPTER ────────────────────────────────────────────────────
         dst->setFftHeatMap(src->fftHeatMap());
@@ -3949,26 +3972,31 @@ int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
         // `display pan set  average=0` — double space, no id — on the wire.
         // requestPanAverage()/requestPanDisplayRates() reject an empty id;
         // weighted-average still needs this guard on its raw command path.
-        if (!targetPanId.isEmpty()) {
-            if (m_radioModel.requestPanAverage(targetPanId, src->fftAverage())) {
-                scheduleClientFftAverageSave(dst->panIndex(), src->fftAverage(), src->fftWeightedAvg());
+        if (hold) {
+            m_radioModel.holdPanDisplayWrite(targetPanId, PanDisplayField::Average, src->fftAverage());
+            m_radioModel.holdPanDisplayWrite(targetPanId, PanDisplayField::WeightedAverage,
+                                             src->fftWeightedAvg() ? 1 : 0);
+            m_radioModel.holdPanDisplayWrite(targetPanId, PanDisplayField::FrameRate, src->fftFps());
+        } else {
+            if (!targetPanId.isEmpty()) {
+                if (m_radioModel.requestPanAverage(targetPanId, src->fftAverage())) {
+                    scheduleClientFftAverageSave(dst->panIndex(), src->fftAverage(), src->fftWeightedAvg());
+                }
+                if (!m_radioModel.requestLocalPanWeightedAverage(targetPanId,
+                                                                 src->fftWeightedAvg())) {
+                    m_radioModel.requestPanDisplay(m_radioModel.panadapter(targetPanId),
+                        {PanDisplayField::WeightedAverage, src->fftWeightedAvg()});
+                }
             }
-            if (!m_radioModel.requestLocalPanWeightedAverage(targetPanId,
-                                                             src->fftWeightedAvg())) {
-                m_radioModel.requestPanDisplay(m_radioModel.panadapter(targetPanId),
-                    {PanDisplayField::WeightedAverage, src->fftWeightedAvg()});
+            dst->setFftAverage(src->fftAverage());
+            dst->setFftWeightedAvg(src->fftWeightedAvg());
+            // The widget is the restore target while the throttle holds the cap.
+            dst->setFftFps(src->fftFps());
+            scheduleClientFftFpsSave(dst->panIndex(), src->fftFps());
+            if (!m_adaptiveThrottleActive) {
+                m_radioModel.requestPanDisplayRates(targetPanId, src->fftFps(),
+                                                    /*wfMs=*/0);
             }
-        }
-        dst->setFftAverage(src->fftAverage());
-        dst->setFftWeightedAvg(src->fftWeightedAvg());
-        // Always update the widget's restore target; only ask the radio when the
-        // congestion-aware throttle isn't holding the rates down (same rule as
-        // the FPS slider — otherwise the clone fights the cap).
-        dst->setFftFps(src->fftFps());
-        scheduleClientFftFpsSave(dst->panIndex(), src->fftFps());
-        if (!m_adaptiveThrottleActive) {
-            m_radioModel.requestPanDisplayRates(targetPanId, src->fftFps(),
-                                                /*wfMs=*/0);
         }
 
         // ── Waterfall level/rate controls ─────────────────────────────────
@@ -3991,23 +4019,27 @@ int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
             // here, unlike the live handlers: those two are radio-GLOBAL, and
             // the source pan's own toggle already set them to these values.
             // Re-sending them once per target would be the same write N times.
-            dst->setWfColorGain(src->wfColorGain());
-            dst->setWfBlackLevel(src->wfBlackLevel());
-            m_radioModel.setWaterfallColorGainFor(targetPanId, src->wfColorGain(),
-                                                 dst->wfAutoBlack());
-            m_radioModel.setWaterfallBlackLevelFor(targetPanId, src->wfBlackLevel());
-            // Clamp like the slider path does (applyWaterfallLineDuration).
-            // The source value came through the same clamp today, so this is
-            // belt-and-braces — but the two paths should not disagree about
-            // what a legal rate is.
             const int wfRate = std::clamp(src->wfLineDuration(),
                                           AetherSDR::WaterfallRate::kMin,
                                           AetherSDR::WaterfallRate::kMax);
-            dst->setWfLineDuration(wfRate);
-            scheduleClientWaterfallRateSave(dst->panIndex(), wfRate);
-            if (!m_adaptiveThrottleActive) {
-                m_radioModel.requestPanDisplayRates(targetPanId, /*fps=*/0,
-                                                    wfRate);
+            if (hold) {
+                m_radioModel.holdPanDisplayWrite(targetPanId, PanDisplayField::WaterfallColorGain,
+                                                 src->wfColorGain());
+                m_radioModel.holdPanDisplayWrite(targetPanId, PanDisplayField::WaterfallBlackLevel,
+                                                 src->wfBlackLevel());
+                m_radioModel.holdPanDisplayWrite(targetPanId, PanDisplayField::WaterfallRate, wfRate);
+            } else {
+                dst->setWfColorGain(src->wfColorGain());
+                dst->setWfBlackLevel(src->wfBlackLevel());
+                m_radioModel.setWaterfallColorGainFor(targetPanId, src->wfColorGain(),
+                                                     dst->wfAutoBlack());
+                m_radioModel.setWaterfallBlackLevelFor(targetPanId, src->wfBlackLevel());
+                dst->setWfLineDuration(wfRate);
+                scheduleClientWaterfallRateSave(dst->panIndex(), wfRate);
+                if (!m_adaptiveThrottleActive) {
+                    m_radioModel.requestPanDisplayRates(targetPanId, /*fps=*/0,
+                                                        wfRate);
+                }
             }
         }
 
@@ -4016,19 +4048,7 @@ int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
         // WF ceiling/floor/rate on a pan displaying Kiwi. The Flex sync first is
         // safe: syncDisplaySettings() blocks signals and the Kiwi dBm span is
         // re-read from the profile.
-        if (SpectrumOverlayMenu* dstMenu = dst->overlayMenu()) {
-            dstMenu->syncDisplaySettings(
-                dst->fftAverage(), dst->fftFps(),
-                static_cast<int>(dst->fftFillAlpha() * 100.0f),
-                dst->fftWeightedAvg(), dst->fftFillColor(), dst->wfColorGain(),
-                dst->wfBlackLevel(), dst->wfAutoBlack(),
-                dst->wfAutoBlackOffset(), dst->wfLineDuration(),
-                dst->noiseFloorPosition(), dst->noiseFloorEnabled(),
-                dst->fftHeatMap(), dst->wfColorScheme(), dst->showGrid(),
-                dst->fftLineWidth(), dst->wfAutoBlackRadioSide(),
-                dst->spectrumRenderMode(), dst->dssFloorDepth(),
-                dst->dssGain(), dst->fftLineColor(), dst->dssRowSpan());
-        }
+        syncDisplayPanel(dst);
         if (targetIsKiwi) {
             // Re-enter Kiwi control mode over the Flex sync above: restores the
             // dBm labels and the profile's span on WF Ceiling / WF Floor.
@@ -4043,10 +4063,11 @@ int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
                 dst->backgroundFillColor(), dst->freqScaleFontPt(),
                 dst->fftSmoothing(), dst->fftDecombHz());
         }
-        ++cloned;
+        ++result.cloned;
+        result.held += hold ? 1 : 0;
     }
 
-    if (cloned > 0) {
+    if (result.cloned > 0) {
         // The two radio-global auto-black flags, sent once after the loop: on a
         // fresh start the source restores them from AppSettings without the
         // change signals, so the radio may still hold defaults. Uses the
@@ -4057,7 +4078,92 @@ int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
         }
         settings.save();
     }
-    return cloned;
+    return result;
+}
+
+void MainWindow::syncDisplayPanel(SpectrumWidget* sw)
+{
+    if (SpectrumOverlayMenu* menu = sw->overlayMenu()) {
+        menu->syncDisplaySettings(
+            sw->fftAverage(), sw->fftFps(),
+            static_cast<int>(sw->fftFillAlpha() * 100.0f),
+            sw->fftWeightedAvg(), sw->fftFillColor(), sw->wfColorGain(),
+            sw->wfBlackLevel(), sw->wfAutoBlack(),
+            sw->wfAutoBlackOffset(), sw->wfLineDuration(),
+            sw->noiseFloorPosition(), sw->noiseFloorEnabled(),
+            sw->fftHeatMap(), sw->wfColorScheme(), sw->showGrid(),
+            sw->fftLineWidth(), sw->wfAutoBlackRadioSide(),
+            sw->spectrumRenderMode(), sw->dssFloorDepth(),
+            sw->dssGain(), sw->fftLineColor(), sw->dssRowSpan());
+    }
+}
+
+// What Link Rates and Clone held for this pan during its band change, sent to
+// the new band as the operator's request by the live controls' rules as they
+// stand now: the model has dropped every field the operator edited on this pan
+// since, a profile load in progress is newer than all of it, and a pan that
+// shows a Kiwi waterfall keeps its own waterfall controls.
+void MainWindow::applyHeldPanDisplayWrites(const QString& panId)
+{
+    const QHash<PanDisplayField, int> held = m_radioModel.takeHeldPanDisplayWrites(panId);
+    if (held.isEmpty() || profileLoadRadioStateWritesHeld()) {
+        return;
+    }
+    PanadapterApplet* applet = m_panStack ? m_panStack->panadapter(panId) : nullptr;
+    SpectrumWidget* sw = applet ? applet->spectrumWidget() : nullptr;
+    if (!sw) {
+        return;
+    }
+    const bool kiwi = kiwiSdrPanDisplaysKiwi(panId);
+    const auto value = [&held, kiwi](PanDisplayField field) -> std::optional<int> {
+        const bool waterfall = field == PanDisplayField::WaterfallRate
+            || field == PanDisplayField::WaterfallColorGain || field == PanDisplayField::WaterfallBlackLevel;
+        if ((waterfall && kiwi) || !held.contains(field)) {
+            return std::nullopt;
+        }
+        return held.value(field);
+    };
+    const std::optional<int> fps = value(PanDisplayField::FrameRate);
+    const std::optional<int> wfRate = value(PanDisplayField::WaterfallRate);
+    if (fps) {
+        sw->setFftFps(*fps);
+        scheduleClientFftFpsSave(sw->panIndex(), *fps);
+    }
+    if (wfRate) {
+        sw->setWfLineDuration(*wfRate);
+        scheduleClientWaterfallRateSave(sw->panIndex(), *wfRate);
+    }
+    // While throttled the widget is the restore target and the cap stays on.
+    if ((fps || wfRate) && !m_adaptiveThrottleActive) {
+        m_radioModel.requestPanDisplayRates(panId, fps.value_or(0), wfRate.value_or(0));
+    }
+    if (const std::optional<int> average = value(PanDisplayField::Average)) {
+        sw->setFftAverage(*average);
+        if (m_radioModel.requestPanAverage(panId, *average)) {
+            scheduleClientFftAverageSave(sw->panIndex(), *average, sw->fftWeightedAvg());
+        }
+    }
+    if (const std::optional<int> weighted = value(PanDisplayField::WeightedAverage)) {
+        sw->setFftWeightedAvg(*weighted != 0);
+        if (!m_radioModel.requestLocalPanWeightedAverage(panId, *weighted != 0)) {
+            m_radioModel.requestPanDisplay(m_radioModel.panadapter(panId),
+                {PanDisplayField::WeightedAverage, *weighted != 0});
+        }
+    }
+    const std::optional<int> gain = value(PanDisplayField::WaterfallColorGain);
+    const std::optional<int> black = value(PanDisplayField::WaterfallBlackLevel);
+    if (gain) {
+        sw->setWfColorGain(*gain);
+        m_radioModel.setWaterfallColorGainFor(panId, *gain, sw->wfAutoBlack());
+    }
+    if (black) {
+        sw->setWfBlackLevel(*black);
+        m_radioModel.setWaterfallBlackLevelFor(panId, *black);
+    }
+    // Gain and black level do not refresh the panel themselves.
+    if (gain || black) {
+        syncDisplayPanel(sw);
+    }
 }
 
 void MainWindow::selectBand(const QString& panId, const QString& bandName, double freqMhz,
@@ -4138,10 +4244,10 @@ void MainWindow::selectBand(const QString& panId, const QString& bandName, doubl
         && m_radioModel.declaredBands().contains(bandName, Qt::CaseInsensitive)) {
         // Radio-declared band (RadioModel::declaredBands): pass the name
         // through as the band-stack key (e.g. band=440 on an IC-9700 gateway).
-        // resolveBandStackKey() runs first, so native slots and same-named
-        // user XVTRs win (#4191); a declaring bridge must honour both bare Flex
-        // keys and its declared tokens. CaseInsensitive so "23CM" from
-        // CAT/memory recall matches.
+        // resolveBandStackKey() runs first, so native slots, same-named user
+        // XVTRs (#4191) and a valid user XVTR whose RF lies in the band win; a
+        // declaring bridge must honour both bare Flex keys and its declared
+        // tokens. CaseInsensitive so "23CM" from CAT/memory recall matches.
         stackKey = bandName;
     }
 
@@ -4159,7 +4265,7 @@ void MainWindow::selectBand(const QString& panId, const QString& bandName, doubl
             << " key=" << stackKey
             << " freq_hint_mhz=" << QString::number(freqMhz, 'f', 6)
             << " mode_hint=" << mode
-            << " xvtr=" << xvtrForBandSummary(bandName, xvtrs);
+            << " xvtr=" << xvtrForBandSummary(stackKey, xvtrs);
         // A band stack restore is radio-authoritative and may carry a dBm
         // range different from a just-released scale drag. Abandon that
         // client request before the band command so the restored range
@@ -5216,6 +5322,8 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     // global active pan. This ensures display settings work independently.
     connect(menu, &SpectrumOverlayMenu::fftAverageChanged,
             this, [this, applet, sw](int v) {
+        // As for the rates below: this pan's own edit replaces a held value.
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::Average);
         sw->setFftAverage(v);
         if (m_radioModel.requestPanAverage(applet->panId(), v)) {
             scheduleClientFftAverageSave(sw->panIndex(), v, sw->fftWeightedAvg());
@@ -5229,6 +5337,13 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         for (auto* target : displayRateTargets(applet)) {
             auto* tsw = target->spectrumWidget();
             if (!tsw) {
+                continue;
+            }
+            // A linked pan changing band takes the move when the change
+            // settles; this pan's own move replaces anything held for it.
+            if (target == applet) {
+                m_radioModel.supersedeHeldPanDisplayWrite(target->panId(), PanDisplayField::FrameRate);
+            } else if (m_radioModel.holdPanDisplayWrite(target->panId(), PanDisplayField::FrameRate, v)) {
                 continue;
             }
             tsw->setFftFps(v);  // always update restore target for when throttle lifts
@@ -5250,6 +5365,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     menu->syncLinkPanDisplayRates(m_linkPanDisplayRates);
     connect(menu, &SpectrumOverlayMenu::fftWeightedAverageChanged,
             this, [this, applet, sw](bool on) {
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WeightedAverage);
         sw->setFftWeightedAvg(on);
         if (!m_radioModel.requestLocalPanWeightedAverage(applet->panId(), on)) {
             m_radioModel.requestPanDisplay(m_radioModel.panadapter(applet->panId()),
@@ -5281,6 +5397,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         if (kiwiSdrPanDisplaysKiwi(applet->panId())) {
             return;
         }
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WaterfallColorGain);
         sw->setWfColorGain(v);
         m_radioModel.setWaterfallColorGainFor(applet->panId(), v, sw->wfAutoBlack());
     });
@@ -5289,6 +5406,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         if (kiwiSdrPanDisplaysKiwi(applet->panId())) {
             return;
         }
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WaterfallBlackLevel);
         sw->setWfBlackLevel(v);
         m_radioModel.setWaterfallBlackLevelFor(applet->panId(), v);
     });
@@ -5354,6 +5472,12 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         for (auto* target : displayRateTargets(applet)) {
             auto* tsw = target->spectrumWidget();
             if (!tsw || (target != applet && kiwiSdrPanDisplaysKiwi(target->panId()))) {
+                continue;
+            }
+            if (target == applet) {
+                m_radioModel.supersedeHeldPanDisplayWrite(target->panId(), PanDisplayField::WaterfallRate);
+            } else if (m_radioModel.holdPanDisplayWrite(target->panId(), PanDisplayField::WaterfallRate,
+                                                        clampedRate)) {
                 continue;
             }
             tsw->setWfLineDuration(clampedRate);
@@ -5530,6 +5654,13 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         sw->setWfLineDuration(100);
         scheduleClientWaterfallRateSave(sw->panIndex(), 100);
         scheduleClientFftFpsSave(sw->panIndex(), 25);
+        // The reset replaces every value held for this pan, sent or not.
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::FrameRate);
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WaterfallRate);
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::Average);
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WeightedAverage);
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WaterfallColorGain);
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WaterfallBlackLevel);
         sw->setWfBlankerEnabled(false);
         sw->setWfBlankerThreshold(1.15f);
         sw->setWfBlankerMode(0);
@@ -5620,7 +5751,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     });
     connect(menu, &SpectrumOverlayMenu::displaySettingsCloneRequested,
             this, [this, applet, sw] {
-        const int cloned = cloneDisplaySettingsToAllPans(applet);
+        const DisplayClone clone = cloneDisplaySettingsToAllPans(applet);
 
         // Feedback on the source pan: the operator is looking at THIS panel, and
         // with a single pan open (or every other pan floated off-screen) a silent
@@ -5629,9 +5760,14 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         message.id = QStringLiteral("display.clone-to-all-pans");
         message.timeoutMs = 4000;
         message.dismissible = true;
-        if (cloned > 0) {
+        if (clone.cloned > 0) {
             message.title = tr("Display settings cloned");
-            message.detail = tr("Applied to %n other panadapter(s).", nullptr, cloned);
+            message.detail = tr("Applied to %n other panadapter(s).", nullptr, clone.cloned);
+            if (clone.held > 0) {
+                message.detail += QLatin1Char(' ')
+                    + tr("Radio display values wait on %n panadapter(s) until the band change "
+                         "finishes.", nullptr, clone.held);
+            }
             message.tone = PanadapterOverlayMessageTone::Info;
         } else {
             message.title = tr("Nothing to clone");
@@ -6160,7 +6296,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
 
     // Auto RF gain goes through the model (only the backend can arm its loop)
     // and is NOT persisted here: the backend keeps it in its own operating
-    // state (docs/HERMES.md: never a flat AppSettings key).
+    // state (never a flat AppSettings key).
     connect(menu, &SpectrumOverlayMenu::autoRfGainChanged,
             this, [this, sw](bool on) {
         auto* autoGain = m_radioModel.autoRfGain();
@@ -6871,6 +7007,7 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
     w->setAntennaList(m_radioModel.antennaList());
     w->setTransmitModel(&m_radioModel.transmitModel());
     applyTuningIndicator(); // a new or moved flag of the active slice gets the bar
+    applyZeroBeatAvailability();
 }
 
 void MainWindow::applyTuningIndicator()
@@ -6891,6 +7028,36 @@ void MainWindow::applyTuningIndicator()
     if (target) {
         target->setReading(m_tuningIndicator->reading());
     }
+}
+
+void MainWindow::applyZeroBeatAvailability()
+{
+    // Same test as the zeroBeatRequested handler: no decoder pitch, no retune.
+    QString reason;
+    if (m_cwDecoder.estimatedPitch() <= 0.0f) {
+        if (!CwDecodeSettings::rxEnabled()) {
+            reason = tr("Zero Beat needs the CW decoder: Decode RX is off in Radio Setup → Phone & CW");
+        } else if (!m_cwDecoder.isRunning()) {
+            reason = tr("Zero Beat needs the CW decoder, which is closed; "
+                        "change the mode away from CW and back to reopen it");
+        } else {
+            reason = tr("Zero Beat needs a CW tone; the decoder has not measured one yet");
+        }
+    }
+    // Zero Beat acts on the active slice only, so only that flag is told.
+    SliceModel* s = activeSlice();
+    SpectrumWidget* sw = s ? spectrumForSlice(s) : nullptr;
+    VfoWidget* target = sw ? sw->vfoWidget(s->sliceId()) : nullptr;
+    // A reconnect can reclaim the same flag without another sliceAdded.
+    // Keep its reason while the slice is temporarily outside the live map.
+    if (!target) {
+        return;
+    }
+    if (m_zeroBeatFlag && m_zeroBeatFlag != target) {
+        m_zeroBeatFlag->setZeroBeatUnavailableReason({});
+    }
+    m_zeroBeatFlag = target;
+    target->setZeroBeatUnavailableReason(reason);
 }
 
 // wireActiveVfoSignals removed — NR2/RN2/RADE are now wired permanently
@@ -7133,6 +7300,7 @@ void MainWindow::wireMeters()
         m_rfkitConn.setAutoReconnect(ar);
         m_trioModel.setAutoReconnect(ar);
         m_lpMeterConn.setAutoReconnect(ar);
+        m_lp500Conn.setAutoReconnect(ar);
         m_kpa500Conn.setAutoReconnect(
             ar && PeripheralSettings::autoConnect(QStringLiteral("kpa500")));
         m_kat500Model.setAutoReconnect(ar && PeripheralSettings::autoConnect(QStringLiteral("kat500")));
@@ -8186,6 +8354,34 @@ void MainWindow::wireMeters()
 #endif
     }
 
+    // ── LP-500 / LP-700 station monitor — USB HID ─────────────────────────────
+    // See docs/architecture/lp-500-wattmeter-design.md. Signals first, the
+    // saved-connection trigger last, as for the LP-100A above.
+    connect(&m_lp500Conn, &Lp500Connection::connected, this, [this]() {
+        auto* lp = m_appletPanel->lp500MeterApplet();
+        lp->setSource(m_lp500Conn.description());
+        lp->setConnected(true);
+        m_appletPanel->setLp500Visible(true);
+    });
+    connect(&m_lp500Conn, &Lp500Connection::disconnected, this, [this]() {
+        m_appletPanel->lp500MeterApplet()->setConnected(false);
+        m_appletPanel->setLp500Visible(false);
+    });
+    connect(&m_lp500Conn, &Lp500Connection::readingUpdated, this,
+            [this](const AetherSDR::Lp500::Reading& r) {
+        m_appletPanel->lp500MeterApplet()->setReading(r);
+    });
+    // Link up, meter silent: the tile stays and says NO DATA.
+    connect(&m_lp500Conn, &Lp500Connection::dataFlowingChanged, this, [this](bool flowing) {
+        m_appletPanel->lp500MeterApplet()->setDataFlowing(flowing);
+    });
+    connect(m_appletPanel->lp500MeterApplet(), &Lp500MeterApplet::stepChannelRequested,
+            &m_lp500Conn, &Lp500Connection::stepChannel);
+    connect(m_appletPanel->lp500MeterApplet(), &Lp500MeterApplet::stepRangeRequested,
+            &m_lp500Conn, &Lp500Connection::stepRange);
+    // The saved-connection trigger is in wireExternalControllers(): the meter's
+    // USB I/O runs on the ExtControllers thread, which is created there.
+
     // ── Elecraft KPA500 amplifier — serial or raw TCP, no FlexRadio relay ──────────
     // See docs/architecture/elecraft-kpa500-kat500-design.md. Wire ALL signals
     // before the auto-connect trigger — connectSerial() can call
@@ -8712,31 +8908,69 @@ void MainWindow::onSpectrumReadyForAdaptiveFilter(quint32 streamId,
 
 // ─── Split entry, audio memory and offsets (#2242, #311) ────────────────────
 
+namespace {
+
+// The facts SplitEntryPolicy decides on, read from the model in one place so
+// enterSplit() and splitEntryBlocker() cannot drift apart (#7669).
+AetherSDR::SplitEntryPolicy::Decision splitEntryDecision(const RadioModel& model,
+                                                         bool splitActive, int rxSliceId)
+{
+    const RadioCapabilities caps = model.backendCapabilities();
+    AetherSDR::SplitEntryPolicy::Inputs in;
+    in.splitActive = splitActive;
+    in.connected = model.isConnected();
+    in.canTransmit = caps.canTransmit;
+    in.canCreateSlices = caps.canCreateSlices;
+    in.canCreatePan = caps.panLifecycleControl
+        && caps.panLifecycleControl->supports(PanLifecycleAction::Create);
+    in.canSplitOnNewReceiver = caps.panLifecycleControl
+        && caps.panLifecycleControl->splitOnNewReceiver
+            == PanLifecycleControl::SplitOnNewReceiver::Supported;
+    in.txMoveRefusedWhileKeyed = model.isRadioTransmitting() && caps.txSliceControl
+        && caps.txSliceControl->changeWhileKeyed
+            == RadioCapabilities::TxSliceControl::ChangeWhileKeyed::Refused;
+    in.slices = static_cast<int>(model.slices().size());
+    in.maxSlices = model.maxSlices();
+    in.rxSliceExists = model.slice(rxSliceId) != nullptr;
+    return AetherSDR::SplitEntryPolicy::decide(in);
+}
+
+} // namespace
+
 void MainWindow::enterSplit(int rxSliceId, std::optional<double> offsetMhz)
 {
-    if (m_splitActive) return;
-    const RadioCapabilities caps = m_radioModel.backendCapabilities();
-    if (!m_radioModel.isConnected() || !caps.canCreateSlices || !caps.canTransmit) {
-        qCWarning(lcDevices) << "Split entry ignored: independent TX-slice creation is unavailable";
+    using AetherSDR::SplitEntryPolicy::Refusal;
+    using AetherSDR::SplitEntryPolicy::Route;
+    const auto decision = splitEntryDecision(m_radioModel, m_splitActive, rxSliceId);
+    if (decision.refusal == Refusal::Unsupported) {
+        qCWarning(lcDevices) << "Split entry ignored: no transmit slice can be created for split";
         showUnsupportedControlNotice();
         return;
     }
-    // Entering split: this slice becomes RX, create a new TX slice
-    if (m_radioModel.slices().size() >= m_radioModel.maxSlices())
+    if (decision.refusal == Refusal::TransmitKeyed) {
+        showPanadapterInterlockNotification(tr("TX slice can't change while transmitting."),
+                                            QStringLiteral("split-keyed"));
         return;
+    }
+    if (decision.route == Route::Refused) { return; }
     auto* rxSlice = m_radioModel.slice(rxSliceId);
     if (!rxSlice) return;
-
-    // Create TX slice on the SAME pan as the RX slice
-    QString panId = rxSlice->panId();
-    if (panId.isEmpty())
-        panId = m_panStack ? m_panStack->activePanId() : m_radioModel.panId();
 
     // CW split: offset 1 kHz up (convention). Other modes: 5 kHz up. A Split
     // Up N control passes its own offset instead (#311).
     const double offset =
         offsetMhz.value_or(isCwMode(rxSlice->mode()) ? 0.001 : 0.005);
     const double txFreq = rxSlice->frequency() + offset;
+
+    if (decision.route == Route::ReceiverOnNewPan) {
+        enterSplitOnNewReceiver(rxSlice, txFreq);
+        return;
+    }
+
+    // Create TX slice on the SAME pan as the RX slice
+    QString panId = rxSlice->panId();
+    if (panId.isEmpty())
+        panId = m_panStack ? m_panStack->activePanId() : m_radioModel.panId();
 
     m_splitActive = true;
     m_splitRxSliceId = rxSliceId;
@@ -8786,16 +9020,66 @@ QString MainWindow::splitEntryBlocker(int rxSliceId) const
 {
     // The same refusals enterSplit() makes, in words, so a control that cannot
     // act says why instead of just being grey.
-    if (m_splitActive)
-        return tr("A split is already running or being set up.");
-    if (!m_radioModel.isConnected() || !m_radioModel.backendCapabilities().canCreateSlices
-        || !m_radioModel.backendCapabilities().canTransmit)
-        return tr("This radio cannot create a split slice.");
-    if (m_radioModel.slices().size() >= m_radioModel.maxSlices())
-        return tr("No free slice for the transmit side of a split.");
-    if (!m_radioModel.slice(rxSliceId))
-        return tr("No slice to split.");
+    using AetherSDR::SplitEntryPolicy::Refusal;
+    switch (splitEntryDecision(m_radioModel, m_splitActive, rxSliceId).refusal) {
+    case Refusal::None:          return {};
+    case Refusal::AlreadyActive: return tr("A split is already running or being set up.");
+    case Refusal::Unsupported:   return tr("This radio cannot create a split slice.");
+    case Refusal::NoFreeSlice:   return tr("No free slice for the transmit side of a split.");
+    case Refusal::NoSlice:       return tr("No slice to split.");
+    case Refusal::TransmitKeyed: return tr("TX slice can't change while transmitting.");
+    }
     return {};
+}
+
+void MainWindow::enterSplitOnNewReceiver(SliceModel* rxSlice, double txFreqMhz)
+{
+    // One receiver per pan (HL2, #7669): the TX side is a second receiver with
+    // its own pan, opened the way TCI split opens one. Native creation answers
+    // before createPanadapter() returns, so the new slice is found by diffing
+    // the slice list, never by predicting an id.
+    QSet<int> before;
+    for (SliceModel* s : m_radioModel.slices())
+        if (s) before.insert(s->sliceId());
+
+    m_splitActive = true;
+    m_splitRxSliceId = rxSlice->sliceId();
+    m_splitRxIdentity = rxSlice;
+    m_splitRxFrequencyMhz = rxSlice->reportedFrequency();
+    ++m_splitCreateRevision;
+    const QPointer<SliceModel> originalRx(rxSlice);
+
+    const bool requested = m_radioModel.createPanadapter();
+    SliceModel* target = nullptr;
+    for (SliceModel* s : m_radioModel.slices()) {
+        if (s && !before.contains(s->sliceId())) {
+            target = s;
+            break;
+        }
+    }
+    if (!requested || !target || !originalRx || !m_splitActive) {
+        m_splitActive = false;
+        m_splitRxIdentity.clear();
+        m_splitRxSliceId = -1;
+        m_splitTxSliceId = -1;
+        m_splitRxFrequencyMhz = 0.0;
+        updateSplitState();
+        showPanadapterInterlockNotification(
+            tr("Split setup failed: %1").arg(tr("no receiver could be opened for the transmit side.")),
+            QStringLiteral("split-create-failed"));
+        return;
+    }
+
+    m_splitCreatedPan = m_radioModel.panadapter(target->panId());
+    m_splitTxSliceId = target->sliceId();
+    // A new receiver starts as a copy of the first one; split transmits in the
+    // mode the operator is listening in.
+    if (target->mode() != originalRx->mode()) { target->setMode(originalRx->mode()); }
+    applyTuneRequest(target, txFreqMhz, TuneIntent::AbsoluteJump, "split-enter");
+    target->setTxSlice(true);
+    applyAndArmSplitAudio(originalRx, target);
+    updateSplitState();
+    setActiveSlice(target->sliceId());
 }
 
 bool MainWindow::activeSplitPair(SliceModel*& rx, SliceModel*& tx) const
@@ -8822,6 +9106,8 @@ bool MainWindow::activeSplitPair(SliceModel*& rx, SliceModel*& tx) const
     SliceModel* soleRx = nullptr;
     int pairs = 0;
     for (auto it = txByPan.cbegin(); it != txByPan.cend(); ++it) {
+        // A cross-pan split is indexed on both pans. Count it on its TX pan.
+        if (it.key() != it.value()->panId()) { continue; }
         if (auto* partner = rxByPan.value(it.key(), nullptr)) {
             soleTx = it.value();
             soleRx = partner;
@@ -9018,6 +9304,10 @@ void MainWindow::wirePureSignalApplet(IRadioBackend* backend)
     // The applet binds only to an advertised extension and otherwise unbinds.
     if (m_appletPanel && m_appletPanel->pureSignalApplet()) {
         m_appletPanel->pureSignalApplet()->setBackend(backend);
+    }
+    // The HL2 TX proc applet binds on the same rule (hl2.txprocessing).
+    if (m_appletPanel && m_appletPanel->txProcApplet()) {
+        m_appletPanel->txProcApplet()->setBackend(backend);
     }
 }
 

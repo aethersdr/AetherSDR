@@ -34,6 +34,7 @@ public:
     static void line(RadioModel& radio, const QString& raw)
     { radio.deliverLineForTest(CommandParser::parseLine(raw)); }
     static void disconnected(RadioModel& radio) { radio.onDisconnected(); }
+    static void serial(RadioModel& model, const QString& value) { model.m_lastInfo.serial = value; }
     static void replaceConnectionGeneration(RadioModel& radio) { ++radio.m_sessionGeneration; }
     static void transmitting(RadioModel& radio, bool active) { radio.m_radioTransmitting = active; }
     static void peer(RadioModel& radio, const QHostAddress& address) { radio.m_lastInfo.address = address; }

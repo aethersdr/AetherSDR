@@ -414,13 +414,9 @@ void checkInjectedCaptures()
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
-    checkInjectedCaptures();   // no modulator runs: valid in every build
+    checkInjectedCaptures();   // no modulator runs
 
     std::fprintf(stderr, "modulator: %s\n", Hl2TxDsp::modulatorName());
-    if (std::string(Hl2TxDsp::modulatorName()) != "wdsp-txa") {
-        std::fprintf(stderr, "SKIP: these figures are the TXA modulator's\n");
-        return g_failures == 0 ? 77 : 1;
-    }
 
     // The passband per mode, as Hl2Backend pushes it.
     const std::pair<int, int> usb = defaultTxPassbandForModeName("USB");

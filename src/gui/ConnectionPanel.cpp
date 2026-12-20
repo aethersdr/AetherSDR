@@ -22,12 +22,14 @@
 #include "core/RemoteSession.h"
 #include "ComboStyle.h"   // shared themed combo look (painted arrow)
 #include "FramelessResizer.h"
+#include "CanonDestructiveStyle.h"
 #include "CanonIndicators.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <utility>
 
 #include <QAbstractItemView>
 #include <QKeyEvent>
@@ -652,6 +654,9 @@ QString normalizedStatus(QString status)
 ConnectionPanel::ConnectionPanel(QWidget* parent, RemoteDiscovery remoteDiscovery)
     : CanonWindow(tr("Connect to a radio"), parent), m_remoteDiscovery(remoteDiscovery)
 {
+    m_lookupIcomHost = [this](const QString& host, HostReply reply) {
+        QHostInfo::lookupHost(host, this, std::move(reply));
+    };
     setObjectName(QStringLiteral("connectionPanel"));
     setAccessibleName(tr("Connect to Radio"));
     // MainWindow anchors it above the status bar before showing it, and Return
@@ -1417,7 +1422,7 @@ ConnectionPanel::ConnectionPanel(QWidget* parent, RemoteDiscovery remoteDiscover
     standbyOnDisconnect->setObjectName(QStringLiteral("connectionStandbyOnDisconnect"));
     standbyOnDisconnect->setAccessibleName(standbyOnDisconnect->text());
     const QString standbyHelp = tr(
-        "Requests standby when you disconnect an idle IC-705 or IC-7300MK2 "
+        "Requests standby when you disconnect an idle IC-705, IC-7300MK2, or IC-9700 "
         "with its Power OFF Setting (for Remote Control) set to Standby/Shutdown.");
     standbyOnDisconnect->setAccessibleDescription(standbyHelp);
     standbyOnDisconnect->setToolTip(standbyHelp);
@@ -1806,11 +1811,12 @@ QPoint ConnectionPanel::constrainedFrameTopLeft(
 void ConnectionPanel::clearPendingIcomCredentials()
 {
     m_pendingIcomPassword.clear();
+    m_pendingIcomPasswordFromEnv = false;
     m_pendingIcomUsername.clear();
     m_pendingIcomHost.clear();
     m_pendingIcomStation.clear();
     m_pendingIcomConnection = {};
-    m_pendingIcomResolvedHost.clear();
+    m_pendingIcomSerial.clear();
     m_pendingIcomBasePort = 0;
     m_pendingIcomBindSettings = RadioBindSettings{};
     m_pendingIcomSessionBindAddress.clear();
@@ -1832,7 +1838,8 @@ void ConnectionPanel::flushBrowsedRadio()
 
 QString ConnectionPanel::icomBinding(const QString& host, const QString& username)
 {
-    return normalizeManualIp(host) + QLatin1Char('|') + username.trimmed();
+    const QString normalized = IcomSettings::normalizeHost(host);
+    return normalized.isEmpty() ? QString() : normalized + QLatin1Char('|') + username.trimmed();
 }
 
 QString ConnectionPanel::currentIcomBinding() const
@@ -1853,7 +1860,8 @@ void ConnectionPanel::latchIcomCredential(const QString& id, bool legacy, const 
 
 QString ConnectionPanel::boundIcomCredentialId() const
 {
-    return m_activeIcomCredentialBinding == currentIcomBinding() ? m_activeIcomCredentialId : QString();
+    return !m_activeIcomCredentialBinding.isEmpty() && m_activeIcomCredentialBinding == currentIcomBinding()
+        ? m_activeIcomCredentialId : QString();
 }
 
 bool ConnectionPanel::legacyIcomCredentialUsable() const
@@ -1861,8 +1869,8 @@ bool ConnectionPanel::legacyIcomCredentialUsable() const
     if (!m_allowLegacyIcomCredential) { return false; }
     // The pre-workspace password belongs to the one host it was used with.
     if (!m_activeIcomCredentialBinding.isEmpty()) { return m_activeIcomCredentialBinding == currentIcomBinding(); }
-    return m_manualIpEdit && !normalizeManualIp(m_manualIpEdit->text()).isEmpty()
-        && normalizeManualIp(m_manualIpEdit->text()) == normalizeManualIp(IcomSettings::lastHost());
+    const QString host = m_manualIpEdit ? IcomSettings::normalizeHost(m_manualIpEdit->text()) : QString();
+    return !host.isEmpty() && host == IcomSettings::lastHost();
 }
 
 QString ConnectionPanel::setConnected(bool connected, const QString& radioSerial)
@@ -1873,15 +1881,24 @@ QString ConnectionPanel::setConnected(bool connected, const QString& radioSerial
     // failed Icom attempt followed by a Flex connect must not write the unproven
     // Icom password.
     if (connected && !m_pendingIcomPassword.isEmpty()
-        && (radioSerial.isEmpty() || m_pendingIcomConnection.isEmpty()
-            || m_pendingIcomConnection.value("serial") == radioSerial)
+        && !radioSerial.isEmpty() && m_pendingIcomSerial == radioSerial
         && currentManualFamily() == QLatin1String(kFamilyIcom)) {
-        const QString credentialId = ConnectionWorkspace::connectionCredentialId(
-            m_pendingIcomHost + QLatin1Char(':') + QString::number(m_pendingIcomBasePort), m_pendingIcomUsername);
-        IcomCredentials::saveForConnection(credentialId, m_pendingIcomPassword);
-        latchIcomCredential(credentialId, false, m_pendingIcomHost, m_pendingIcomUsername);
+        QString credentialId;
+        if (!m_pendingIcomPasswordFromEnv) {
+            credentialId = ConnectionWorkspace::connectionCredentialId(
+                m_pendingIcomHost + QLatin1Char(':') + QString::number(m_pendingIcomBasePort), m_pendingIcomUsername);
+            IcomCredentials::saveForConnection(credentialId, m_pendingIcomPassword);
+            latchIcomCredential(credentialId, false, m_pendingIcomHost, m_pendingIcomUsername);
+        } else {
+            // An environment-supplied password stays ephemeral so an isolated
+            // AETHER_SETTINGS_DIR run never writes into the operator's OS keychain
+            // or marks the host as owning a legacy keychain credential.
+            latchIcomCredential(QString(), false, m_pendingIcomHost, m_pendingIcomUsername);
+        }
         if (!m_pendingIcomHost.isEmpty()) {
-            IcomSettings::setLastHost(m_pendingIcomHost);
+            if (!m_pendingIcomPasswordFromEnv) {
+                IcomSettings::setLastHost(m_pendingIcomHost);
+            }
             // The routed profile restores the family and source path for this
             // address at the next launch. Icom cannot be probed anonymously,
             // so commit it only after the authenticated session proves the
@@ -1890,18 +1907,13 @@ QString ConnectionPanel::setConnected(bool connected, const QString& radioSerial
                 m_pendingIcomSessionBindAddress, m_pendingIcomBasePort, false);
             if (!m_pendingIcomConnection.isEmpty()) {
                 m_pendingIcomConnection["route"] = route;
-                m_pendingIcomConnection["credentialId"] = credentialId;
+                if (!credentialId.isEmpty()) {
+                    m_pendingIcomConnection["credentialId"] = credentialId;
+                } else {
+                    m_pendingIcomConnection.remove("credentialId");
+                }
                 savedPathId = storeWorkspaceConnection(m_pendingIcomConnection, m_pendingIcomStation,
                                                        WorkspaceSave::IcomLogin);
-            }
-            if (m_pendingIcomResolvedHost != m_pendingIcomHost) {
-                // MainWindow retains the resolved address in LastRoutedRadioIp.
-                // Mirror the profile under that key as well so a hostname such
-                // as ic-705.local still restores the Icom family at startup.
-                saveManualProfile(m_pendingIcomResolvedHost,
-                                  m_pendingIcomBindSettings,
-                                  m_pendingIcomSessionBindAddress,
-                                  m_pendingIcomBasePort, false);
             }
         }
     }
@@ -2723,10 +2735,22 @@ void ConnectionPanel::setSmartLinkClient(SmartLinkClient* client)
         resumeWorkspaceSmartLink();
     });
 
-    client->setAccountId(m_workspace.value("selectedAccount").toString("legacy"));
-    const QJsonObject account = ConnectionWorkspace::find(m_workspace.value("accounts").toArray(), client->accountId());
-    if (!account.value("email").toString().isEmpty()) { m_emailEdit->setText(account.value("email").toString()); }
-    client->tryAutoLogin();
+    const QString selectedAccount = m_workspace.value("selectedAccount").toString();
+    const QJsonObject account = ConnectionWorkspace::find(m_workspace.value("accounts").toArray(), selectedAccount);
+    const bool hasSavedAccount = !account.isEmpty()
+        || (m_workspace.isEmpty() && AppSettings::instance().contains("SmartLinkEmail"));
+    if (hasSavedAccount) {
+        client->setAccountId(selectedAccount.isEmpty() ? QStringLiteral("legacy") : selectedAccount);
+    }
+    if (!account.value("email").toString().isEmpty()) {
+        m_emailEdit->setText(account.value("email").toString());
+    }
+    // Only probe SmartLink's OS keychain refresh token when this profile has a
+    // configured account (or an already-authenticated client is attached), so a
+    // fresh AETHER_SETTINGS_DIR profile never reads the host keychain at startup.
+    if (hasSavedAccount || client->isAuthenticated()) {
+        client->tryAutoLogin();
+    }
     updateSmartLinkUi();
 }
 
@@ -2798,7 +2822,10 @@ void ConnectionPanel::applySavedSourceSelection(const QString& ip, bool restoreF
     for (const QJsonValue& value : paths) {
         const QJsonObject path = value.toObject();
         const QJsonObject route = path.value("route").toObject();
-        if (path.value("host").toString() == trimmedIp && !route.isEmpty()) { profile = route; break; }
+        if (!route.isEmpty() && path.value("host").toString().compare(trimmedIp, Qt::CaseInsensitive) == 0) {
+            profile = route;
+            break;
+        }
     }
     if (profile.isEmpty()) {
         refreshManualSourceOptions();
@@ -3156,7 +3183,9 @@ void ConnectionPanel::rememberManualIp(const QString& ip)
         return;
 
     QStringList ips = loadRecentManualIpSettings();
-    ips.removeAll(normalized);
+    ips.removeIf([&normalized](const QString& recent) {
+        return recent.compare(normalized, Qt::CaseInsensitive) == 0;
+    });
     ips.prepend(normalized);
     const QStringList sanitized = sanitizeRecentManualIps(ips);
     saveRecentManualIpSettings(sanitized);
@@ -3295,6 +3324,14 @@ void ConnectionPanel::probeRadio(const QString& ip, bool restoreSavedFamily)
     if (trimmedIp.isEmpty())
         return;
 
+    // Startup and automation can start a new probe without a button click.
+    if (m_resolvingIcomHost) {
+        ++m_connectionGeneration;
+        m_resolvingIcomHost = false;
+        setManualMessage(QString());
+    }
+    clearPendingIcomCredentials();
+
     // Latched, not assigned: the Icom keychain read below re-enters probeRadio()
     // without restoreSavedFamily, and that second pass is still the same startup
     // attempt. Cleared on failure, probe dispatch, a proven connection, or
@@ -3381,8 +3418,14 @@ void ConnectionPanel::probeRadio(const QString& ip, bool restoreSavedFamily)
         if (user.isEmpty())
             user = IcomSettings::username();
         const QString boundCredentialId = boundIcomCredentialId();
-        if (pass.isEmpty() && boundCredentialId.isEmpty() && legacyIcomCredentialUsable())
-            pass = IcomCredentials::sessionPassword();
+        bool passwordFromEnv = false;
+        if (pass.isEmpty() && boundCredentialId.isEmpty() && legacyIcomCredentialUsable()) {
+            pass = IcomCredentials::cachedSessionPassword();
+        }
+        if (pass.isEmpty() && boundCredentialId.isEmpty()) {
+            pass = IcomCredentials::environmentPassword();
+            passwordFromEnv = !pass.isEmpty();
+        }
         if (user.isEmpty()) {
             resetManualConnectButton();
             setManualMessage(
@@ -3518,90 +3561,152 @@ void ConnectionPanel::probeRadio(const QString& ip, bool restoreSavedFamily)
         const quint16 basePort = selectedIcomBasePort();
         IcomSettings::setBasePort(basePort);
 
-        // Do not setLastHost or save the credential until the radio accepts us,
-        // so a mistyped password never replaces a working keychain entry. The
-        // port choice is kept now so retries and reconnects use the same
-        // triplet. The session cache is primed now because connect reads it
-        // synchronously; onIcomConnectSucceeded() writes the durable copy (see
-        // setConnected()).
-        IcomCredentials::setSessionPassword(pass);
-        m_pendingIcomHost = trimmedIp;
-        m_pendingIcomUsername = user;
-        m_pendingIcomPassword = pass;
-        m_pendingIcomBasePort = basePort;
-        m_pendingIcomBindSettings = bindSettings;
-        m_pendingIcomSessionBindAddress =
-            bindSettings.mode == RadioBindMode::Explicit
-                ? bindSettings.bindAddress
-                : QHostAddress();
-
-        // RESOLVE FIRST. QHostAddress parses NUMERIC addresses only — given a
-        // host name it yields a null address SILENTLY, and the connect then
-        // goes to "" and times out with a message about the radio's network
-        // settings. That bites hardest on exactly the documented case: the
-        // IC-705's default name is ic-705.local, which is what this field's own
-        // placeholder suggests.
-        QHostAddress resolved(trimmedIp);
-        if (resolved.isNull()) {
-            const QHostInfo hostInfo = QHostInfo::fromName(trimmedIp);
-            if (hostInfo.addresses().isEmpty()) {
-                resetManualConnectButton();
-                setManualMessage(
-                    QStringLiteral("Could not resolve \"%1\". Check the name, or enter the "
-                                   "radio's IP address instead.").arg(trimmedIp),
-                    true);
-                reportStartupProbeFailure(
-                    QStringLiteral("Could not resolve \"%1\".").arg(trimmedIp));
-                return;
-            }
-            resolved = hostInfo.addresses().first();
+        const QString normalizedHost = IcomSettings::normalizeHost(trimmedIp);
+        if (normalizedHost.isEmpty()) {
+            resetManualConnectButton();
+            setManualMessage(
+                QStringLiteral("“%1” is not a valid host name or IPv4 address.").arg(trimmedIp),
+                true);
+            reportStartupProbeFailure(
+                QStringLiteral("Invalid host “%1”.").arg(trimmedIp));
+            return;
         }
-        m_pendingIcomResolvedHost = resolved.toString();
+        const QHostAddress literalAddr(normalizedHost);
+        if (!literalAddr.isNull() && literalAddr.protocol() != QAbstractSocket::IPv4Protocol) {
+            resetManualConnectButton();
+            setManualMessage(
+                QStringLiteral("“%1” is not an IPv4 address, and an Icom RS-BA1 radio "
+                               "is reachable over IPv4 only.").arg(normalizedHost),
+                true);
+            reportStartupProbeFailure(
+                QStringLiteral("“%1” is not an IPv4 address; RS-BA1 requires IPv4.")
+                    .arg(normalizedHost));
+            return;
+        }
+        const bool isHostname = literalAddr.isNull();
+
         // Custom reuses an endpoint's saved region. Auto-detect and an explicit
         // IC-7110 selection show the region row, so they write what it holds.
         const bool editRegion = ic7110RegionApplies();
-        const QString market = editRegion ? m_ic7110Market->currentData().toString()
-                                          : IcomSettings::ic7110Market(trimmedIp, basePort);
-        if (editRegion) {
-            IcomSettings::setIc7110Market(trimmedIp, basePort, market);
-        }
-        if (m_pendingIcomResolvedHost != trimmedIp && (editRegion || !market.isEmpty())) {
-            IcomSettings::setIc7110Market(m_pendingIcomResolvedHost, basePort, market);
+        const QString market = editRegion ? m_ic7110Market->currentData().toString() : QString();
+        const quint64 generation = m_connectionGeneration;
+        const QPointer<ConnectionPanel> panel(this);
+        const auto completeIcomConnect =
+            [panel, generation, normalizedHost, isHostname, basePort, bindSettings,
+             editRegion, market, user, pass, passwordFromEnv](const QHostAddress& resolved) {
+                if (!panel || panel->m_connectionGeneration != generation
+                    || panel->currentManualFamily() != QLatin1String(kFamilyIcom)) {
+                    return;
+                }
+                if (editRegion) {
+                    IcomSettings::setIc7110Market(normalizedHost, basePort, market);
+                }
+
+                RadioInfo info;
+                info.family   = QString::fromLatin1(kFamilyIcom);
+                info.address  = resolved;
+                info.hostname = isHostname ? normalizedHost : QString();
+                info.port     = basePort;
+                info.model    = QStringLiteral("Icom");
+                info.name     = info.model;
+                // Manual Icom routes have no discovery serial. Scope settings to
+                // the chosen endpoint so a new DNS answer keeps the same identity.
+                info.serial   = basePort == IcomSettings::defaultBasePort()
+                    ? QStringLiteral("icom:%1").arg(normalizedHost)
+                    : QStringLiteral("icom:%1:%2").arg(normalizedHost).arg(basePort);
+                info.nickname = info.model;
+                // Retain the named or numeric target for startup auto-connect.
+                info.isRouted           = true;
+                info.bindSettings       = bindSettings;
+                info.sessionBindAddress = bindSettings.mode == RadioBindMode::Explicit
+                    ? bindSettings.bindAddress : QHostAddress();
+
+                // Only a dispatched attempt may own pending credentials. Keep
+                // environment passwords out of the cache used for saved logins.
+                if (passwordFromEnv) {
+                    IcomCredentials::clearSession();
+                } else {
+                    IcomCredentials::setSessionPassword(pass);
+                }
+                panel->m_pendingIcomHost = normalizedHost;
+                panel->m_pendingIcomSerial = info.serial;
+                panel->m_pendingIcomUsername = user;
+                panel->m_pendingIcomPassword = pass;
+                panel->m_pendingIcomPasswordFromEnv = passwordFromEnv;
+                panel->m_pendingIcomBasePort = basePort;
+                panel->m_pendingIcomBindSettings = bindSettings;
+                panel->m_pendingIcomSessionBindAddress = info.sessionBindAddress;
+                // Successful-target bookkeeping can clear the chooser selection before
+                // authentication commits this route. Keep the path and its location
+                // with the credentials for this specific attempt.
+                if (!panel->m_workspace.isEmpty()) {
+                    panel->m_pendingIcomStation = panel->m_pendingWorkspaceStation.isEmpty()
+                        ? panel->m_workspace.value("selectedStation").toString()
+                        : panel->m_pendingWorkspaceStation;
+                    panel->m_pendingIcomConnection = panel->manualWorkspaceConnection(normalizedHost);
+                    panel->m_pendingIcomConnection["username"] = panel->m_pendingIcomUsername;
+                    panel->m_pendingIcomConnection["serial"] = info.serial;
+                }
+                panel->rememberManualIp(normalizedHost);
+                panel->resetManualConnectButton();
+                panel->finishManualProbe(info, false, generation);
+            };
+
+        if (!isHostname) {
+            completeIcomConnect(literalAddr);
+            return;
         }
 
-        RadioInfo info;
-        info.family   = QString::fromLatin1(kFamilyIcom);
-        info.address  = resolved;
-        info.port     = basePort;
-        info.model    = QStringLiteral("Icom");
-        info.name     = info.model;
-        // No discovery means no MAC and no reported serial, so the host is the
-        // only stable identity this radio has for us. It has to be SOMETHING:
-        // the restore/persist scope keys off it.
-        info.serial   = basePort == IcomSettings::defaultBasePort()
-            ? QStringLiteral("icom:%1").arg(resolved.toString())
-            : QStringLiteral("icom:%1:%2").arg(resolved.toString()).arg(basePort);
-        info.nickname = info.model;
-        // Manual Icom sessions use the same retention path as routed Flex and
-        // HL2 sessions. Without this marker MainWindow removes
-        // LastRoutedRadioIp immediately, so the startup checkbox has no host to
-        // reconnect to even though LastConnectedRadioSerial was retained.
-        info.isRouted           = true;
-        info.bindSettings       = bindSettings;
-        info.sessionBindAddress = m_pendingIcomSessionBindAddress;
-        // Successful-target bookkeeping can clear the chooser selection before
-        // authentication commits this route. Keep the path and its location
-        // with the credentials for this specific attempt.
-        if (!m_workspace.isEmpty()) {
-            m_pendingIcomStation = m_pendingWorkspaceStation.isEmpty()
-                ? m_workspace.value("selectedStation").toString() : m_pendingWorkspaceStation;
-            m_pendingIcomConnection = manualWorkspaceConnection(trimmedIp);
-            m_pendingIcomConnection["username"] = m_pendingIcomUsername;
-            m_pendingIcomConnection["serial"] = info.serial;
-        }
-        rememberManualIp(trimmedIp);
-        resetManualConnectButton();
-        finishManualProbe(info);
+        // Resolve asynchronously on the DNS thread pool and select IPv4 first:
+        // RS-BA1 UDP sockets bind IPv4, whereas dual-stack/mDNS lookup often
+        // orders AAAA ahead of A.
+        setManualMessage(QStringLiteral("Resolving “%1”…").arg(normalizedHost));
+        m_resolvingIcomHost = true;
+        m_lookupIcomHost(
+            normalizedHost,
+            [panel, generation, normalizedHost, completeIcomConnect](const QHostInfo& hostInfo) {
+                if (!panel || panel->m_connectionGeneration != generation || !panel->m_resolvingIcomHost) {
+                    return;
+                }
+                panel->m_resolvingIcomHost = false;
+                panel->setManualMessage(QString());
+                if (panel->currentManualFamily() != QLatin1String(kFamilyIcom)) {
+                    panel->resetManualConnectButton();
+                    panel->reportStartupProbeFailure(tr("The saved radio type changed during lookup."));
+                    return;
+                }
+                QHostAddress ipv4;
+                for (const QHostAddress& candidate : hostInfo.addresses()) {
+                    if (candidate.protocol() == QAbstractSocket::IPv4Protocol) {
+                        ipv4 = candidate;
+                        break;
+                    }
+                }
+                if (hostInfo.error() != QHostInfo::NoError || ipv4.isNull()) {
+                    panel->resetManualConnectButton();
+                    panel->clearPendingIcomCredentials();
+                    const bool hadAddresses = hostInfo.error() == QHostInfo::NoError && !hostInfo.addresses().isEmpty();
+                    panel->setManualMessage(
+                        hadAddresses
+                            ? QStringLiteral("“%1” has no IPv4 address, and an Icom RS-BA1 "
+                                             "radio is reachable over IPv4 only.")
+                                  .arg(normalizedHost)
+                            : (hostInfo.error() != QHostInfo::NoError
+                                   ? QStringLiteral("Could not resolve “%1”: %2")
+                                         .arg(normalizedHost, hostInfo.errorString())
+                                   : QStringLiteral("Could not resolve “%1”. Check the name, "
+                                                    "or enter the radio's IPv4 address instead.")
+                                         .arg(normalizedHost)),
+                        true);
+                    panel->reportStartupProbeFailure(
+                        hadAddresses
+                            ? QStringLiteral("“%1” has no IPv4 address; RS-BA1 requires IPv4.")
+                                  .arg(normalizedHost)
+                            : QStringLiteral("Could not resolve “%1”.").arg(normalizedHost));
+                    return;
+                }
+                completeIcomConnect(ipv4);
+            });
         return;
     }
 
@@ -4522,6 +4627,11 @@ void ConnectionPanel::connectTarget(const QJsonObject& target)
 void ConnectionPanel::cancelConnectionAttempt()
 {
     ++m_connectionGeneration;
+    clearPendingIcomCredentials();
+    if (m_resolvingIcomHost) {
+        m_resolvingIcomHost = false;
+        setManualMessage(QString());
+    }
     m_pendingSmartLinkConnection = {};
     m_pendingWorkspaceStation.clear();
     m_pendingWorkspaceConnection.clear();
@@ -5282,7 +5392,7 @@ QJsonObject ConnectionPanel::savedManualPath(const QString& host, const QString&
             const QJsonObject path = value.toObject();
             if (path.value("kind").toString() == QLatin1String("manual")
                 && path.value("family").toString() == family
-                && path.value("host").toString() == host) {
+                && path.value("host").toString().compare(host, Qt::CaseInsensitive) == 0) {
                 return path;
             }
         }
@@ -6028,7 +6138,9 @@ void ConnectionPanel::removeWorkspaceProfile(const QString& collection, const QS
         auto* dialog = new CanonWindow(tr("Confirm removal"), this);
         dialog->setObjectName(QStringLiteral("connectionRemoveConfirmation"));
         dialog->setAttribute(Qt::WA_DeleteOnClose);
-        applyCanonSheet(dialog->bodyWidget(), [] { return QString::fromLatin1(kConnectionStyle); });
+        applyCanonSheet(dialog->bodyWidget(), [] {
+            return QString::fromLatin1(kConnectionStyle) + canonDestructiveButtonRules();
+        });
         auto* layout = new QVBoxLayout(dialog->bodyWidget());
         layout->setContentsMargins(18, 14, 18, 14);
         layout->setSpacing(12);
@@ -6043,6 +6155,7 @@ void ConnectionPanel::removeWorkspaceProfile(const QString& collection, const QS
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, dialog);
         auto* remove = buttons->addButton(tr("Remove"), QDialogButtonBox::DestructiveRole);
         remove->setObjectName(QStringLiteral("connectionConfirmRemove"));
+        markCanonDestructive(remove);
         remove->setAutoDefault(false);
         buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
         layout->addWidget(buttons);

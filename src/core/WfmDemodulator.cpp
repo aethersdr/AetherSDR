@@ -84,7 +84,8 @@ void WfmDemodulator::start(DaxIqModel* daxIq, const QString& deviceId,
         if (fmt.channelCount() == 2) {
             m_waveOut = new WaveOutWriter(this);
             if (!m_waveOut->open(deviceId, AUDIO_RATE, 2)) {
-                qCWarning(lcAudio) << "WfmDemodulator: cannot open audio output" << deviceId;
+                qCWarning(lcAudio) << "WfmDemodulator: cannot open audio output" << deviceId
+                                   << "—" << m_waveOut->errorString();
                 delete m_waveOut; m_waveOut = nullptr;
                 return;
             }
@@ -132,7 +133,8 @@ void WfmDemodulator::start(DaxIqModel* daxIq, const QString& deviceId,
         }
         m_waveOut = new WaveOutWriter(this);
         if (!m_waveOut->open(deviceId, AUDIO_RATE, 2)) {
-            qCWarning(lcAudio) << "WfmDemodulator: cannot open audio output" << deviceId;
+            qCWarning(lcAudio) << "WfmDemodulator: cannot open audio output" << deviceId
+                               << "—" << m_waveOut->errorString();
             delete m_waveOut; m_waveOut = nullptr;
             return;
         }

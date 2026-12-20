@@ -1,17 +1,22 @@
 #include "core/CwDecoder.h"
 #include "ggmorse/ggmorse.h"
 
+#include <QByteArray>
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QLoggingCategory>
+#include <QObject>
+#include <QString>
 #include <QThread>
 #include <QVector>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <numbers>
 
 namespace {
 
@@ -30,6 +35,60 @@ bool near(float actual, float expected)
     return std::abs(actual - expected) < 0.01f;
 }
 
+void expectPitchRangeFiltersFollowUpdates()
+{
+    constexpr int kRate = 24'000;
+    constexpr std::array kTones{312.5, 625.0, 1000.0};
+    constexpr int kInputFrame = GGMorse::kDefaultSamplesPerFrame * (kRate / int(GGMorse::kBaseSampleRate));
+    GGMorse::WaveformF pcm(kRate / kInputFrame * kInputFrame);
+    for (size_t i = 0; i < pcm.size(); ++i) {
+        for (const double frequency : kTones) {
+            pcm[i] += 0.25 * std::sin(2.0 * std::numbers::pi * frequency * i / kRate);
+        }
+    }
+    GGMorse::Parameters parameters = GGMorse::getDefaultParameters();
+    parameters.sampleRateInp = kRate;
+    const auto powers = [&](float lower, float upper) {
+        GGMorse decoder(parameters);
+        GGMorse::ParametersDecode decode = GGMorse::getDefaultParametersDecode();
+        decode.frequency_hz = kTones[1];
+        decode.speed_wpm = 20.0f;
+        decode.frequencyRangeMin_hz = lower;
+        decode.frequencyRangeMax_hz = upper;
+        decoder.setParametersDecode(decode);
+
+        size_t read = 0;
+        decoder.decode([&](void* destination, uint32_t maxBytes) {
+            const size_t count = std::min(pcm.size() - read, maxBytes / sizeof(float));
+            std::memcpy(destination, pcm.data() + read, count * sizeof(float));
+            read += count;
+            return static_cast<uint32_t>(count * sizeof(float));
+        });
+        const auto spectrum = decoder.getSpectrogram();
+        std::array<float, kTones.size()> result{};
+        if (!spectrum.empty()) {
+            const auto& last = spectrum.back();
+            for (size_t i = 0; i < kTones.size(); ++i) {
+                const int bin = std::lround(kTones[i] * last.size() / GGMorse::kBaseSampleRate);
+                result[i] = last[bin];
+            }
+        }
+        return result;
+    };
+
+    const auto wide = powers(200.0f, 1200.0f);
+    const auto raiseLower = powers(500.0f, 1200.0f);
+    const auto lowerUpper = powers(200.0f, 750.0f);
+    expect(wide[0] > 0 && wide[1] > 0 && wide[2] > 0,
+           "the wide decoder sees the wanted tone and both interfering tones");
+    expect(raiseLower[0] < 0.7f * wide[0] && raiseLower[1] > 0.5f * wide[1],
+           "raising the lower pitch bound attenuates the lower tone while retaining the wanted tone");
+    expect(lowerUpper[2] < 0.8f * wide[2] && lowerUpper[1] > 0.5f * wide[1],
+           "lowering the upper pitch bound attenuates the upper tone while retaining the wanted tone");
+    std::cout << "Lower and upper out-of-range power ratios: "
+              << raiseLower[0] / wide[0] << ", " << lowerUpper[2] / wide[2] << '\n';
+}
+
 void pumpEvents(int milliseconds)
 {
     QElapsedTimer timer;
@@ -41,7 +100,7 @@ void pumpEvents(int milliseconds)
     QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
 }
 
-QByteArray makeCwPcm(float frequencyHz)
+QByteArray makeCwPcm(float frequencyHz, const char* message = "VVV VVV VVV VVV VVV")
 {
     GGMorse::Parameters parameters = GGMorse::getDefaultParameters();
     parameters.sampleRateOut = 24000.0f;
@@ -57,8 +116,7 @@ QByteArray makeCwPcm(float frequencyHz)
         return {};
     }
 
-    constexpr char kMessage[] = "VVV VVV VVV VVV VVV";
-    if (!encoder.init(static_cast<int>(sizeof(kMessage) - 1), kMessage)) {
+    if (!encoder.init(static_cast<int>(std::strlen(message)), message)) {
         return {};
     }
 
@@ -120,6 +178,38 @@ void feedKnownSignal(AetherSDR::CwDecoder& decoder, const QByteArray& pcm)
     }
 }
 
+bool decodes(AetherSDR::CwDecoder& decoder, const QByteArray& pcm, const QString& wanted)
+{
+    QString text;
+    const auto connection = QObject::connect(&decoder, &AetherSDR::CwDecoder::textDecoded,
+        [&text](const QString& chunk, float) { text += chunk; });
+    feedKnownSignal(decoder, pcm);
+    QElapsedTimer timer;
+    timer.start();
+    while (!text.contains(wanted) && timer.elapsed() < 8000) {
+        pumpEvents(20);
+    }
+    QObject::disconnect(connection);
+    return text.contains(wanted);
+}
+
+// The TX decoder's range is its known pitch +/- 150 Hz. Above 2150 Hz the lower
+// bound passes the 2 kHz Nyquist frequency of ggmorse's 4 kHz base rate, where
+// a first-order high-pass at that cutoff is unstable.
+void expectHighKnownPitchDecodes()
+{
+    AetherSDR::CwDecoder decoder;
+    decoder.setKnownParameters(2500.0f, 20.0f);
+    decoder.start();
+    expect(decodes(decoder, makeCwPcm(2500.0f), QStringLiteral("V")),
+           "a decoder with a 2500 Hz known pitch decodes a 2500 Hz signal");
+    decoder.setKnownParameters(600.0f, 20.0f);
+    expect(decodes(decoder, makeCwPcm(600.0f, "PARIS PARIS PARIS"), QStringLiteral("PARIS")),
+           "the same running decoder decodes 600 Hz after its known pitch moves from 2500 Hz");
+    decoder.stop();
+    pumpEvents(20);
+}
+
 } // namespace
 
 namespace AetherSDR {
@@ -129,6 +219,8 @@ Q_LOGGING_CATEGORY(lcDsp, "tests.cwdecoder", QtWarningMsg)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    expectPitchRangeFiltersFollowUpdates();
+    expectHighKnownPitchDecodes();
 
     const QByteArray pcm = makeCwPcm(600.0f);
     expect(!pcm.isEmpty(), "fixture generates 24 kHz stereo float CW PCM");

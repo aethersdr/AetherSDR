@@ -1,7 +1,7 @@
 # HF 300-Baud Modem — Reliability Research and Roadmap
 
 Companion to [`MODEM.md`](MODEM.md). `MODEM.md` is the *decoder* logbook — the
-capture-replay experiment history that produced the current 21-lane HF demod.
+capture-replay experiment history that produced the earlier 21-lane HF demod.
 This file covers everything above and around it: the connected-mode data link,
 channel access, and the sensitivity work that is still open.
 
@@ -167,68 +167,40 @@ independently instrumented.
 
 ## 5. Sensitivity — where the decoder actually loses frames
 
-From `MODEM.md`: the remaining misses are overwhelmingly *AX.25-looking
-candidates that fail FCS*. The decoder finds frame structure and then has a
-handful of bit errors. That is the cheapest possible place to buy sensitivity,
-and two levers are currently untouched.
+### 5.1 Confidence and FCS repair
 
-### 5.1 The demodulator's confidence output is discarded
-`libmodem::demod_result::confidence` is computed per bit and then used only
-for a smoothed display number (`lane.lastQuality`). Keeping the per-bit
-confidences for the frame in flight enables:
+Each slicer records the tone and confidence for each symbol. A burst can
+yield multiple copies. The decoder tries exact reception first within each
+audio block, then single-symbol repair, confidence-weighted combining and
+two-symbol repair. The default level is 2. A valid CRC after a search is
+evidence of a possible decode, not a guarantee of the original bytes. The
+offline replay tool accepts levels 0, 1 and 2 for comparison.
 
-- **Confidence-ranked FCS repair.** On FCS failure, flip the least-confident
-  bit and re-CRC, then the two least-confident, and so on. Direwolf's
-  `FIX_BITS` does this blind; ordering by confidence makes it dramatically
-  cheaper and far more likely to hit within the first few candidates.
-- **Cross-lane soft combining.** 21 lanes see the same burst at different
-  phases. When several produce AX.25-like candidates with matching address
-  headers but different FCS failures, a per-bit vote weighted by confidence
-  recovers frames no single lane can.
+### 5.2 Timing recovery
 
-`rejectBadFcs` already counts exactly the population this would rescue, so the
-before/after metric exists on the current captures.
+Each slicer has a digital phase-locked loop. HDLC preamble and frame state
+select the tracking inertia. Carrier detection looks for four aligned flags,
+with two locked lanes on banks of four or more. A receiver joining mid-packet
+can miss the flag train. The flag lock expires after 3,200 bits without a
+flag, so it may clear before an unusually long frame ends.
 
-### 5.2 21 free-running phase lanes is the wrong shape of brute force
-The HF lanes run with `pll_alpha = 0` — the Gardner TED is disabled outright
-and timing is covered by 21 static phases. Round 7 in `MODEM.md` found that a
-small PLL alpha made things *worse*, but that experiment ran the loop free, so
-it wandered on noise and silence between bursts.
+### 5.3 Frequency coverage
 
-The fix `MODEM.md` already points at ("packet-synchronous HDLC gating") is to
-**gate** the loop: update the TED only while the HDLC codec is in preamble or
-in frame, and freeze it otherwise. HF 300 hands us a ~2.1 s flag preamble to
-acquire on — an enormous, free training sequence. One gated lane should beat
-21 free ones.
+The HF bank decimates 24 kHz to 6 kHz. Nine I/Q offsets from −100 to +100 Hz
+at 25 Hz intervals each feed seven slicers. Seven FM discriminator slicers
+cover DC offsets equivalent to ±75 Hz. The receiver has 70 lanes in all.
 
-### 5.3 Spend the freed lanes on frequency, not phase
-The I/Q mixers sit at exactly 1600/1800 Hz. Nothing in the chain detects or
-corrects HF mistuning, and 50–100 Hz of offset degrades mark/space
-discrimination asymmetrically. A 5-lane offset bank (−60/−30/0/+30/+60 Hz)
-is a much better use of the same CPU than 21 phases.
+### 5.4 Receive gate
 
-The `TonePowerMeter` Goertzels already in the diagnostics could be extended to
-a small comb around each tone to drive a **"you are 40 Hz low"** readout —
-genuinely useful on HF, where the operator has no other cue that they are
-mistuned.
+Level tracking uses a one-second time constant. Opening or closing the
+level gate leaves demodulation running so a quiet packet can span the
+transition. Broadband level alone does not assert carrier detect.
 
-### 5.4 Receive gate details
-- `kReceiveGateMinimumDbfs = -32 dBFS` is an *absolute* floor, but the known
-  good captures ran at −21 dBFS RMS with −18 dBFS bursts. A genuinely weak
-  signal never opens the gate, so it never gets the burst-boundary decoder
-  reset that round 8 showed matters. Should be relative, or much lower.
-- The floor tracker's `alpha = 0.04` is applied **per audio block**, so its
-  time constant silently changes with the tap's block size. It should be
-  normalized to a time constant in seconds.
+### 5.5 Duplicate suppression
 
-### 5.5 Duplicate suppression window
-`kDuplicateSuppressSeconds = 2` exists to collapse the same frame seen by
-multiple lanes — which needs milliseconds, not seconds. At 2 s it can also
-swallow a legitimately repeated supervisory frame before `Ax25Connection` ever
-sees it. It should scale with frame airtime, and probably exempt frames
-addressed to our own callsign.
-
----
+A 100 ms window collapses simultaneous copies from different lanes. The
+signature includes the traversed digipeater path. A later retry can be
+delivered even if it contains identical data.
 
 ## 5.6 Measured baseline — first working HF session
 
@@ -331,11 +303,8 @@ Ordered by value per unit of risk. Items 1–2 are on this branch.
    SABME → DM, mailbox inactivity timeout and line-buffer cap (§2).
 3. ⏳ **Channel-busy TX inhibit** (DCD + slot backoff). Reuses machinery that
    already exists; needs a sub-second gate accessor and a randomized slot.
-4. ⏳ **Confidence-ranked FCS repair** (§5.1). Highest sensitivity per line of
-   code, and Captures A/B/C give an immediate A/B on `framesAccepted` vs
-   `rejectBadFcs`.
-5. ⏳ **Gated timing loop + frequency-offset lanes** (§5.2, §5.3). The real
-   decoder fix; deserves its own capture-replay cycle in `MODEM.md`.
+4. ✅ **Confidence-ranked FCS repair** (§5.1).
+5. ✅ **Timing recovery and frequency-offset lanes** (§5.2, §5.3).
 6. ⏳ **Adaptive T1** (AX.25 2.2 SRT/T1V), fed by the RTT samples that §4 now
    collects. The measurement had to come first.
 7. ⏳ **Mistuning readout** (§5.3) — small, and immediately useful to an

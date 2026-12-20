@@ -140,8 +140,8 @@ CwxModel::expandSpeedModifiers(const QString& text, int baseWpm, int step)
         // Whitespace (space/tab/newline) is a word boundary and keys as a word
         // gap. Macros come from multi-line QTextEdit widgets, so a raw '\n'/'\t'
         // must not be treated as a word char — it would bleed a modifier across
-        // the line and, un-DEL-encoded, corrupt the cwx send command. Normalize
-        // any whitespace run to a single space. (#272)
+        // the line and, un-DEL-encoded, corrupt the cwx send command. Map each
+        // whitespace character to one space; runs are not collapsed. (#272)
         if (text[i].isSpace()) {
             accumText += ' ';
             prevWasSpace = true;
@@ -534,6 +534,7 @@ void CwxModel::erase(int numChars)
 
 void CwxModel::clearBuffer()
 {
+    ++*m_clearCount;   // before the re-entry guard: a nested stop is still a stop
     if (m_clearing) {
         return;
     }

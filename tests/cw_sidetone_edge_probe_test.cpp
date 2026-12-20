@@ -6,8 +6,8 @@
 // that under-reports edges, or that reports them at the wrong sample position,
 // produces plausible-looking timing tables that are quietly wrong.
 //
-// No PortAudio, no audio device, no sink — scan() takes a plain interleaved
-// stereo float buffer, so the whole class is exercisable as a pure function of
+// No PortAudio, no audio device, no sink — scan() takes an interleaved
+// float buffer, so the whole class is exercisable as a pure function of
 // the samples fed to it. The probe arms off AETHER_CW_EDGE_PROBE, which this
 // test sets itself before constructing each probe.
 
@@ -188,6 +188,19 @@ void testZeroCrossingsDoNotRegisterAsKeyUp()
            p.edgeCount(), 1);
 }
 
+void testMonoFrameStride()
+{
+    qputenv("AETHER_CW_EDGE_PROBE", "1");
+    CwSidetoneEdgeProbe probe;
+    const float samples[] = {0.0f, 0.0f, 0.0f, 0.4f, 0.1f};
+    probe.scan(samples, 5, 1);
+    expect(probe.edgeCount() == 1, "mono buffer has one rising edge", probe.edgeCount(), 1);
+    if (probe.edgeCount() == 1) {
+        expect(probe.edgeAt(0).rising && probe.edgeAt(0).samplePos == 3,
+               "mono rising edge uses the frame index", probe.edgeAt(0).samplePos, 3);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -201,6 +214,7 @@ int main(int argc, char** argv)
     testDumpResetsAfterRecordedEdges();
     testSubThresholdSidetoneRecordsNothing();
     testZeroCrossingsDoNotRegisterAsKeyUp();
+    testMonoFrameStride();
 
     if (g_failures) {
         std::fprintf(stderr, "cw_sidetone_edge_probe_test: %d failure(s)\n", g_failures);

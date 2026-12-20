@@ -1,6 +1,7 @@
 // The PGXL's direct port-9008 protocol — PgxlConnection's parser and the
-// per-port block AmpModel builds from it, driven over a real socket against a
-// stub amplifier on loopback, the same shape as tgxl_direct_protocol_test.
+// per-port block AmpModel builds from it. The transport is injected: captured
+// frames go into the same reader the socket feeds, and every command line the
+// client writes is recorded. No socket or synthetic amplifier peer is involved.
 //
 // Every status frame below is verbatim from a read-only capture of a
 // PowerGeniusXL on firmware 3.8.9 (serial 10-200/24-0203), taken by sending
@@ -18,15 +19,28 @@
 #include "models/AmpModel.h"
 
 #include <QCoreApplication>
-#include <QDeadlineTimer>
-#include <QHostAddress>
 #include <QSignalSpy>
-#include <QTcpServer>
-#include <QTcpSocket>
+#include <QStringList>
 
 #include <cmath>
 #include <cstdio>
-#include <functional>
+
+namespace AetherSDR {
+// Stands in for the socket: records the connect request and every command
+// line, and hands inbound bytes to the reader readyRead would call.
+struct PeripheralConnectionTestAccess {
+    static void injectTransport(PgxlConnection& conn, QStringList& opened, QByteArray& sent)
+    {
+        conn.m_connectTransport = [&opened](const QString& host, quint16 port) {
+            opened.append(host + QLatin1Char(':') + QString::number(port));
+        };
+        conn.m_commandWriter = [&sent](const QByteArray& line) { sent += line; };
+    }
+    static void tcpConnected(PgxlConnection& conn) { conn.onConnected(); }
+    static void receive(PgxlConnection& conn, const QByteArray& bytes) { conn.processBytes(bytes); }
+    static void tcpClosed(PgxlConnection& conn) { conn.onDisconnected(); }
+};
+}  // namespace AetherSDR
 
 using namespace AetherSDR;
 
@@ -36,15 +50,6 @@ int g_failures = 0;
 
 #define CHECK(cond) do { if (!(cond)) { \
     std::fprintf(stderr, "FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++g_failures; } } while (0)
-
-bool spin(std::function<bool()> done, int timeoutMs = 5000)
-{
-    QDeadlineTimer deadline(timeoutMs);
-    while (!done() && !deadline.hasExpired()) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-    }
-    return done();
-}
 
 // A status reply captured with the amplifier keyed, so the meter fields carry
 // something to read. Verbatim off 192.168.50.102 on firmware 3.8.9
@@ -80,15 +85,11 @@ QByteArray statusReply(const char* seq, const char* state)
         " fanmode=STANDARD meffa=STANDBY\n";
 }
 
-// Everything the client has sent. Accumulated rather than sampled: the check
-// is "was this ever sent", and a single readAll() only sees whatever happens
-// to be buffered at that instant.
+// Everything the client has sent since the last clear.
 QByteArray g_clientTraffic;
 
-bool peerSaw(QTcpSocket* peer, const char* needle)
+bool sent(const char* needle)
 {
-    peer->waitForReadyRead(20);
-    g_clientTraffic += peer->readAll();
     return g_clientTraffic.contains(needle);
 }
 
@@ -98,15 +99,12 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
 
-    QTcpServer server;
-    if (!server.listen(QHostAddress::LocalHost, 0)) {
-        // A sandbox that cannot bind loopback has not found a defect; skip.
-        // tests.cmake maps 77 to SKIP.
-        std::fprintf(stderr, "No loopback bind available — skipping\n");
-        return 77;
-    }
-
     PgxlConnection conn;
+    QStringList opened;
+    PeripheralConnectionTestAccess::injectTransport(conn, opened, g_clientTraffic);
+    auto receive = [&conn](const QByteArray& bytes) {
+        PeripheralConnectionTestAccess::receive(conn, bytes);
+    };
     QSignalSpy connected(&conn, &PgxlConnection::connected);
     QSignalSpy alerts(&conn, &PgxlConnection::alertChanged);
     CHECK(alerts.isValid());
@@ -116,18 +114,16 @@ int main(int argc, char** argv)
     QSignalSpy ports(&model, &AmpModel::portsChanged);
     QSignalSpy states(&model, &AmpModel::ampStateChanged);
 
-    conn.connectToPgxl(QStringLiteral("127.0.0.1"), server.serverPort());
-    CHECK(spin([&] { return server.hasPendingConnections(); }));
-
-    QTcpSocket* peer = server.nextPendingConnection();
-    CHECK(peer != nullptr);
-    if (!peer) return 1;
+    conn.connectToPgxl(QStringLiteral("192.0.2.1"), 9008);
+    CHECK(opened == QStringList{QStringLiteral("192.0.2.1:9008")});
+    PeripheralConnectionTestAccess::tcpConnected(conn);
+    CHECK(connected.count() == 0);
+    CHECK(g_clientTraffic.isEmpty());
 
     // The amplifier greets with its version; the client only treats the
     // session as live after that.
-    peer->write("V3.8.9\n");
-    peer->flush();
-    CHECK(spin([&] { return connected.count() == 1; }));
+    receive("V3.8.9\n");
+    CHECK(connected.count() == 1);
     CHECK(conn.version() == QLatin1String("3.8.9"));
     CHECK(model.hasDirectConnection());
 
@@ -135,16 +131,13 @@ int main(int argc, char** argv)
     // after the serial, which a key/value split must tolerate rather than
     // turn into an empty key. It carries no per-port block, so it must not
     // be mistaken for one and publish empty ports.
-    peer->write("R1|0|serial=10-200/24-0203  version=3.8.9 protocol=1.0 mains=240\n");
-    peer->flush();
-    spin([&] { return ports.count() > 0; }, 300);
+    receive("R1|0|serial=10-200/24-0203  version=3.8.9 protocol=1.0 mains=240\n");
     CHECK(ports.count() == 0);
     CHECK(!model.hasPortInfo());
 
     // ── The per-port block ────────────────────────────────────────────
-    peer->write(statusReply("12", "IDLE"));
-    peer->flush();
-    CHECK(spin([&] { return ports.count() >= 1; }));
+    receive(statusReply("12", "IDLE"));
+    CHECK(ports.count() >= 1);
     CHECK(model.hasPortInfo());
     CHECK(model.stateText() == QLatin1String("IDLE"));
 
@@ -171,9 +164,7 @@ int main(int argc, char** argv)
     // a repaint per poll is a repaint per poll forever.
     {
         const int settled = ports.count();
-        peer->write(statusReply("13", "IDLE"));
-        peer->flush();
-        spin([&] { return ports.count() > settled; }, 300);
+        receive(statusReply("13", "IDLE"));
         CHECK(ports.count() == settled);
     }
 
@@ -184,23 +175,20 @@ int main(int argc, char** argv)
     // from it, and exactly one of them can be lit.
     {
         const int settled = ports.count();
-        peer->write(statusReply("14", "TRANSMIT_A"));
-        peer->flush();
-        CHECK(spin([&] { return ports.count() > settled; }));
+        receive(statusReply("14", "TRANSMIT_A"));
+        CHECK(ports.count() > settled);
         CHECK(model.stateText() == QLatin1String("TRANSMIT_A"));
         CHECK(model.portA().ptt);
         CHECK(!model.portB().ptt);
     }
     {
-        peer->write(statusReply("15", "TRANSMIT_B"));
-        peer->flush();
-        CHECK(spin([&] { return model.portB().ptt; }));
+        receive(statusReply("15", "TRANSMIT_B"));
+        CHECK(model.portB().ptt);
         CHECK(!model.portA().ptt);
     }
     {
-        peer->write(statusReply("16", "IDLE"));
-        peer->flush();
-        CHECK(spin([&] { return !model.portB().ptt; }));
+        receive(statusReply("16", "IDLE"));
+        CHECK(!model.portB().ptt);
         CHECK(!model.portA().ptt);
     }
 
@@ -212,9 +200,8 @@ int main(int argc, char** argv)
     {
         QSignalSpy meters(&model, &AmpModel::directMetersChanged);
         CHECK(meters.isValid());
-        peer->write(transmittingStatusReply("17"));
-        peer->flush();
-        CHECK(spin([&] { return meters.count() >= 1; }));
+        receive(transmittingStatusReply("17"));
+        CHECK(meters.count() >= 1);
         const QList<QVariant> last = meters.last();
         // 42.2 dBm = 16.6 W.
         CHECK(std::fabs(last.at(0).toFloat() - 16.6f) < 0.2f);
@@ -225,17 +212,13 @@ int main(int argc, char** argv)
         // that settles on one number is still live, and suppressing the repeat
         // is what freezes a gauge.
         const int settled = meters.count();
-        peer->write(transmittingStatusReply("18"));
-        peer->flush();
-        CHECK(spin([&] { return meters.count() > settled; }));
+        receive(transmittingStatusReply("18"));
+        CHECK(meters.count() > settled);
 
         // Idle floors the reading at 30.0 dBm — 1 W, not 16.6.
-        peer->write(statusReply("19", "IDLE"));
-        peer->flush();
-        CHECK(spin([&] {
-            return !meters.isEmpty()
-                && std::fabs(meters.last().at(0).toFloat() - 1.0f) < 0.01f;
-        }));
+        receive(statusReply("19", "IDLE"));
+        CHECK(!meters.isEmpty()
+              && std::fabs(meters.last().at(0).toFloat() - 1.0f) < 0.01f);
     }
 
     // ── MEffA, and the shape of a `setup` write ───────────────────────
@@ -247,17 +230,17 @@ int main(int argc, char** argv)
     {
         // On connect the client asks for the configuration group. It has to:
         // a `setup` WRITE carries every key in the group, so changing one
-        // means holding the other four.
-        CHECK(peerSaw(peer, "setup read"));
+        // means holding the other four. Sequence 2 is what the reply below
+        // answers.
+        CHECK(sent("C2|setup read\n"));
 
         // MEffA arrives on the STATUS frame, never in the `setup read` reply.
         // Three values exist — ACTIVE, STANDBY and OFF — and the operator
         // controls one bit of them: which of ACTIVE/STANDBY an ENABLED
         // algorithm lands in is the amplifier's call, decided by the PA bias
         // class (class AAB, which SSB and AM select, cannot use it at all).
-        peer->write(transmittingStatusReply("20"));
-        peer->flush();
-        CHECK(spin([&] { return model.meffa() == QLatin1String("STANDBY"); }));
+        receive(transmittingStatusReply("20"));
+        CHECK(model.meffa() == QLatin1String("STANDBY"));
         CHECK(model.meffaEnabled());   // STANDBY is enabled, not disabled
 
         // It cannot be written yet. The rest of the group is still unknown,
@@ -265,8 +248,7 @@ int main(int argc, char** argv)
         // overwrite real configuration with a guess.
         CHECK(!model.canWriteSetup());
         model.setMeffaEnabled(false);
-        spin([&] { return false; }, 150);
-        CHECK(!peerSaw(peer, "setup nickname="));
+        CHECK(!sent("setup nickname="));
 
         // Fan mode, however, still goes out — as the single key, which is what
         // shipped before the group write existed. The group form's whole point
@@ -275,30 +257,27 @@ int main(int argc, char** argv)
         // any firmware that answers `setup read` with an error.
         g_clientTraffic.clear();
         model.setFanMode(QStringLiteral("contest"));
-        CHECK(spin([&] { return peerSaw(peer, "setup fanmode=CONTEST"); }));
+        CHECK(sent("setup fanmode=CONTEST"));
         CHECK(!g_clientTraffic.contains("nickname="));
 
         // The `setup read` reply, verbatim off the amplifier. Note that it
         // carries neither meffa nor fanmode — which is exactly why those two
         // are taken off the status frame instead.
-        peer->write("R2|0|ledintens=141 txdelay=16 inactivity-timeout=0"
-                    " nickname=PowerGeniusXL authcode=\n");
-        peer->flush();
-        CHECK(spin([&] { return model.canWriteSetup(); }));
+        receive("R2|0|ledintens=141 txdelay=16 inactivity-timeout=0"
+                " nickname=PowerGeniusXL authcode=\n");
+        CHECK(model.canWriteSetup());
 
         // Now it writes — and it writes the WHOLE group, in the vendor's own
         // order, carrying back the four values it is not changing:
         //   setup nickname=PowerGeniusXL meffa=OFF ledintens=141 fanmode=STANDARD authcode=
         model.setMeffaEnabled(false);
-        CHECK(spin([&] {
-            return peerSaw(peer, "setup nickname=PowerGeniusXL meffa=OFF"
-                                 " ledintens=141 fanmode=STANDARD authcode=");
-        }));
+        CHECK(sent("setup nickname=PowerGeniusXL meffa=OFF"
+                   " ledintens=141 fanmode=STANDARD authcode="));
 
         // And no `save`. The vendor's indicator toggle is volatile by design
         // (§9.4) — persisting it is a separate, explicit act, and a panel
         // toggle must not rewrite the amplifier's stored configuration.
-        CHECK(!peerSaw(peer, "|save"));
+        CHECK(!sent("|save"));
 
         // Enabling asks for AUTO. The settable vocabulary is NOT the reported
         // one: status says OFF / STANDBY / ACTIVE — what the algorithm is
@@ -306,27 +285,22 @@ int main(int argc, char** argv)
         // Sending a reported word back is refused: `meffa=ACTIVE` draws
         // 50000013, and the amplifier does not change. Captured off the vendor
         // utility, which sends AUTO when its checkbox is ticked.
-        peer->write("S0|state=IDLE fanmode=CONTEST meffa=OFF\n");
-        peer->flush();
-        CHECK(spin([&] { return model.meffa() == QLatin1String("OFF"); }));
+        receive("S0|state=IDLE fanmode=CONTEST meffa=OFF\n");
+        CHECK(model.meffa() == QLatin1String("OFF"));
         CHECK(!model.meffaEnabled());
         model.setMeffaEnabled(true);
-        CHECK(spin([&] {
-            return peerSaw(peer, "setup nickname=PowerGeniusXL meffa=AUTO"
-                                 " ledintens=141 fanmode=CONTEST authcode=");
-        }));
+        CHECK(sent("setup nickname=PowerGeniusXL meffa=AUTO"
+                   " ledintens=141 fanmode=CONTEST authcode="));
         // And never a reported word, which is what the amplifier refuses.
-        CHECK(!peerSaw(peer, "meffa=ACTIVE"));
-        CHECK(!peerSaw(peer, "meffa=STANDBY"));
+        CHECK(!sent("meffa=ACTIVE"));
+        CHECK(!sent("meffa=STANDBY"));
 
         // A fan-mode change takes the same road, carrying MEffA with it. Sent
         // as a single key it would name fanmode and leave the other four out
         // of a write to the group that holds them.
         model.setFanMode(QStringLiteral("broadcast"));
-        CHECK(spin([&] {
-            return peerSaw(peer, "setup nickname=PowerGeniusXL meffa=AUTO"
-                                 " ledintens=141 fanmode=BROADCAST authcode=");
-        }));
+        CHECK(sent("setup nickname=PowerGeniusXL meffa=AUTO"
+                   " ledintens=141 fanmode=BROADCAST authcode="));
 
         // ── And it carries a SETTABLE MEffA word, never a reported one ──
         //
@@ -337,14 +311,11 @@ int main(int argc, char** argv)
         // already repainted with the new one. An operator on SSB (class AAB,
         // so STANDBY) hit this on every fan change.
         g_clientTraffic.clear();
-        peer->write("S0|state=IDLE fanmode=CONTEST meffa=STANDBY\n");
-        peer->flush();
-        CHECK(spin([&] { return model.meffa() == QLatin1String("STANDBY"); }));
+        receive("S0|state=IDLE fanmode=CONTEST meffa=STANDBY\n");
+        CHECK(model.meffa() == QLatin1String("STANDBY"));
         model.setFanMode(QStringLiteral("standard"));
-        CHECK(spin([&] {
-            return peerSaw(peer, "setup nickname=PowerGeniusXL meffa=AUTO"
-                                 " ledintens=141 fanmode=STANDARD authcode=");
-        }));
+        CHECK(sent("setup nickname=PowerGeniusXL meffa=AUTO"
+                   " ledintens=141 fanmode=STANDARD authcode="));
         CHECK(!g_clientTraffic.contains("meffa=STANDBY"));
         CHECK(!g_clientTraffic.contains("meffa=ACTIVE"));
 
@@ -355,17 +326,14 @@ int main(int argc, char** argv)
         // meffa=OFF one poll after the operator enabled MEffA and turn it
         // straight back off.
         g_clientTraffic.clear();
-        peer->write("S0|state=IDLE fanmode=CONTEST meffa=OFF\n");
-        peer->flush();
-        CHECK(spin([&] { return model.meffa() == QLatin1String("OFF"); }));
+        receive("S0|state=IDLE fanmode=CONTEST meffa=OFF\n");
+        CHECK(model.meffa() == QLatin1String("OFF"));
         model.setMeffaEnabled(true);                 // commands AUTO
-        CHECK(spin([&] { return peerSaw(peer, "meffa=AUTO"); }));
+        CHECK(sent("meffa=AUTO"));
         g_clientTraffic.clear();
         model.setFanMode(QStringLiteral("contest")); // device still says OFF
-        CHECK(spin([&] {
-            return peerSaw(peer, "setup nickname=PowerGeniusXL meffa=AUTO"
-                                 " ledintens=141 fanmode=CONTEST authcode=");
-        }));
+        CHECK(sent("setup nickname=PowerGeniusXL meffa=AUTO"
+                   " ledintens=141 fanmode=CONTEST authcode="));
         CHECK(!g_clientTraffic.contains("meffa=OFF"));
 
         // ── A refusal releases an outstanding `setup read` ──
@@ -376,19 +344,18 @@ int main(int argc, char** argv)
         // of the connection and both MEffA and fan mode would be inert.
         QSignalSpy refused(&conn, &PgxlConnection::commandRefused);
         CHECK(refused.isValid());
-        peer->write("R99|50000013|\n");
-        peer->flush();
-        CHECK(spin([&] { return refused.count() >= 1; }));
-        CHECK(refused.last().at(1).toString() == QLatin1String("50000013"));
+        receive("R99|50000013|\n");
+        CHECK(refused.count() >= 1);
+        if (!refused.isEmpty())
+            CHECK(refused.last().at(1).toString() == QLatin1String("50000013"));
     }
 
     // A state push with a prefix word before the first key parses the same
     // way a status reply does — the amplifier pushes unsolicited status in
     // that shape, and the keying lamps must follow it.
     {
-        peer->write("S0|TRANSMIT_A id=39 vac=241 vdd=51.9 state=TRANSMIT_A\n");
-        peer->flush();
-        CHECK(spin([&] { return model.stateText() == QLatin1String("TRANSMIT_A"); }));
+        receive("S0|TRANSMIT_A id=39 vac=241 vdd=51.9 state=TRANSMIT_A\n");
+        CHECK(model.stateText() == QLatin1String("TRANSMIT_A"));
         CHECK(model.portA().ptt);
         CHECK(!model.portB().ptt);
     }
@@ -401,25 +368,20 @@ int main(int argc, char** argv)
     // tuner's, which is the same vendor's protocol on the same C/R/S/V
     // framing, and handling it costs nothing if the amplifier never sends
     // one.
-    peer->write("M|PA OVERTEMP\n");
-    peer->flush();
-    CHECK(spin([&] { return alerts.count() == 1; }));
+    receive("M|PA OVERTEMP\n");
+    CHECK(alerts.count() == 1);
     CHECK(model.alert() == QLatin1String("PA OVERTEMP"));
 
-    peer->write("M|\n");
-    peer->flush();
-    CHECK(spin([&] { return model.alert().isEmpty(); }));
+    receive("M|\n");
+    CHECK(model.alert().isEmpty());
 
     // A response frame is not an alert, even though both begin with a letter
     // and a pipe. R carries a sequence number; M never does.
-    peer->write("M|PA OVERTEMP\n");
-    peer->flush();
-    CHECK(spin([&] { return !model.alert().isEmpty(); }));
+    receive("M|PA OVERTEMP\n");
+    CHECK(!model.alert().isEmpty());
     {
         const int settled = alerts.count();
-        peer->write("R42|0|\n");
-        peer->flush();
-        spin([&] { return alerts.count() > settled; }, 300);
+        receive("R42|0|\n");
         CHECK(alerts.count() == settled);
         CHECK(model.alert() == QLatin1String("PA OVERTEMP"));
     }
@@ -445,34 +407,28 @@ int main(int argc, char** argv)
         // back. The S push is exercised separately below; production reads
         // both, and wiring only one would leave the rate stuck for whichever
         // firmware used the other.
-        peer->write(statusReply("200", "IDLE"));
-        peer->flush();
-        CHECK(spin([&] { return !conn.isTransmitting(); }));
+        receive(statusReply("200", "IDLE"));
+        CHECK(!conn.isTransmitting());
         CHECK(conn.pollIntervalMs() == PgxlConnection::kPollRxMs);
 
         // Keyed, via the R reply path.
-        peer->write(transmittingStatusReply("201"));
-        peer->flush();
-        CHECK(spin([&] { return conn.isTransmitting(); }));
+        receive(transmittingStatusReply("201"));
+        CHECK(conn.isTransmitting());
         CHECK(conn.pollIntervalMs() == PgxlConnection::kPollTxMs);
 
         // Unkeyed again, still via R: this is the drop-back production uses.
-        peer->write(statusReply("202", "IDLE"));
-        peer->flush();
-        CHECK(spin([&] { return !conn.isTransmitting(); }));
+        receive(statusReply("202", "IDLE"));
+        CHECK(!conn.isTransmitting());
         CHECK(conn.pollIntervalMs() == PgxlConnection::kPollRxMs);
 
         // The S push carries the same field and must move the rate too.
-        peer->write("S0|state state=TRANSMIT_B vac=246 vdd=51.9 id=7.5 "
-                    "fwd=42.2 peakfwd=43.6 swr=-60.0 temp=43.9\n");
-        peer->flush();
-        CHECK(spin([&] { return conn.isTransmitting(); }));
+        receive("S0|state state=TRANSMIT_B vac=246 vdd=51.9 id=7.5 "
+                "fwd=42.2 peakfwd=43.6 swr=-60.0 temp=43.9\n");
+        CHECK(conn.isTransmitting());
         CHECK(conn.pollIntervalMs() == PgxlConnection::kPollTxMs);
 
         // An unfamiliar state must not pin the rate high forever.
-        peer->write(statusReply("203", "SOMETHING_NEW"));
-        peer->flush();
-        spin([&] { return !conn.isTransmitting(); }, 600);
+        receive(statusReply("203", "SOMETHING_NEW"));
         CHECK(!conn.isTransmitting());
         CHECK(conn.pollIntervalMs() == PgxlConnection::kPollRxMs);
 
@@ -486,9 +442,10 @@ int main(int argc, char** argv)
     // Losing the amplifier drops the readings rather than freezing them. A
     // band or a bias left standing claims the amplifier is set up a way we
     // have stopped being told about, and a fault banner that outlives the
-    // connection cannot be cleared by the device that raised it.
-    peer->close();
-    CHECK(spin([&] { return !model.hasPortInfo(); }));
+    // connection cannot be cleared by the device that raised it. The transport
+    // reports the peer's close the way the socket's disconnected signal does.
+    PeripheralConnectionTestAccess::tcpClosed(conn);
+    CHECK(!model.hasPortInfo());
     CHECK(!model.portA().live);
     CHECK(model.portA().band.isEmpty());
     CHECK(model.alert().isEmpty());

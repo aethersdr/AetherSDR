@@ -18,27 +18,17 @@ PendingReminder nextReminderAcross(const QList<NetEntry>& entries, const QDateTi
         const int lead = entry.reminderLeadMinutes > 0 ? entry.reminderLeadMinutes : 0;
         const qint64 leadSecs = static_cast<qint64>(lead) * 60;
 
-        // Walk occurrences forward until this entry yields a reminder instant
-        // strictly after `afterUtc`. The lead-time can push a reminder before
-        // its occurrence into the past, so the soonest future *occurrence* does
-        // not always give the soonest future *reminder* — advance until it does.
-        QDateTime cursorUtc = afterUtcNorm;
-        for (int guard = 0; guard < 64; ++guard) {
-            const QDateTime occ = NetRecurrence::nextOccurrence(entry, cursorUtc);
-            if (!occ.isValid())
-                break;
-            const QDateTime occUtc = occ.toUTC();
-            const QDateTime reminderUtc = occUtc.addSecs(-leadSecs);
-            if (reminderUtc > afterUtcNorm) {
-                if (!best.isValid() || reminderUtc < best.reminderUtc) {
-                    best.entryIndex = i;
-                    best.occurrenceUtc = occUtc;
-                    best.reminderUtc = reminderUtc;
-                }
-                break;
-            }
-            // Reminder already in the past; skip this occurrence and look further.
-            cursorUtc = occUtc;
+        // A reminder is future only if its start is strictly after now plus
+        // the lead. Shift the UTC cutoff once, even for year-long leads.
+        const QDateTime occurrence = NetRecurrence::nextOccurrence(entry, afterUtcNorm.addSecs(leadSecs));
+        if (!occurrence.isValid()) {
+            continue;
+        }
+        const QDateTime reminderUtc = occurrence.toUTC().addSecs(-leadSecs);
+        if (reminderUtc > afterUtcNorm && (!best.isValid() || reminderUtc < best.reminderUtc)) {
+            best.entryIndex = i;
+            best.occurrenceUtc = occurrence.toUTC();
+            best.reminderUtc = reminderUtc;
         }
     }
 

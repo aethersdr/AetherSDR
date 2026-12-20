@@ -22,7 +22,7 @@ enum class Ax25TonePolarity {
 enum class VhfMode {
     Off,    // VHF demodulation disabled
     A,      // IQ-mix · 1 slicer
-    APlus,  // IQ-mix · 9 slicers (Direwolf default)
+    APlus,  // Two IQ banks of 10 slicers plus 7 FM slicers
 };
 
 struct Ax25DemodConfig {

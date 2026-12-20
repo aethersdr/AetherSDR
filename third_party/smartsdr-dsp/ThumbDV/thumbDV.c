@@ -54,6 +54,7 @@
 #include <netinet/in.h>
 
 #include "common.h"
+#include "aether_sem_compat.h"
 #include "datatypes.h"
 #include "hal_buffer.h"
 
@@ -109,6 +110,8 @@ typedef struct _thumbdv_request_generation_queue {
 } thumbdv_request_generation_queue;
 
 static pthread_mutex_t _request_generation_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t _request_submit_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64 _refused_decodes = 0U;
 static pthread_mutex_t _read_state_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t _serial_fault_lock = PTHREAD_MUTEX_INITIALIZER;
 static thumbdv_request_generation_queue _encoded_requests;
@@ -124,8 +127,6 @@ static __declspec(thread) char _thumbDV_last_error[512] = "Unknown ThumbDV error
 static _Thread_local char _thumbDV_last_error[512] = "Unknown ThumbDV error";
 #endif
 static BOOL _latency_timer_notice_emitted = FALSE;
-
-//static void * _thumbDV_readThread( void * param );
 
 BOOL allowedToRead = TRUE;
 
@@ -185,20 +186,14 @@ static BOOL _thumbDVTakeSerialFault( char * detail, size_t detail_size )
     return pending;
 }
 
-static void _thumbDVRequestGenerationEnqueue(
+static void _thumbDVAppendRequestLocked(
     thumbdv_request_generation_queue * queue,
+    uint32 generation,
     uint64 correlation_id ) {
-    pthread_mutex_lock( &_request_generation_lock );
-    if ( queue->count == THUMBDV_REQUEST_GENERATION_QUEUE_LENGTH ) {
-        queue->head = ( queue->head + 1U ) % THUMBDV_REQUEST_GENERATION_QUEUE_LENGTH;
-        queue->count--;
-        output( ANSI_YELLOW "ThumbDV: request generation queue overflow\n" ANSI_WHITE );
-    }
     const uint32 tail = ( queue->head + queue->count ) % THUMBDV_REQUEST_GENERATION_QUEUE_LENGTH;
-    queue->values[tail].generation = queue->current;
+    queue->values[tail].generation = generation;
     queue->values[tail].correlation_id = correlation_id;
     queue->count++;
-    pthread_mutex_unlock( &_request_generation_lock );
 }
 
 static BOOL _thumbDVConsumeResponse(
@@ -217,10 +212,6 @@ static BOOL _thumbDVConsumeResponse(
     }
     pthread_mutex_unlock( &_request_generation_lock );
     return current;
-}
-
-static BOOL _thumbDVResponseIsCurrent( thumbdv_request_generation_queue * queue ) {
-    return _thumbDVConsumeResponse( queue, NULL );
 }
 
 static uint32 _thumbDVCurrentRequestCount(
@@ -386,17 +377,6 @@ static BufferDescriptor _thumbDVEncodedList_UnlinkHead(void ) {
     return buf_desc;
 }
 
-static void _thumbDVEncodedList_LinkTail( BufferDescriptor buf_desc ) {
-    pthread_rwlock_wrlock( &_encoded_list_lock );
-    _thumbDVListLinkTailLocked( _encoded_root,
-                                buf_desc,
-                                &_encoded_count,
-                                &_encoded_buffering,
-                                _encode_buffering_target,
-                                TRUE );
-    pthread_rwlock_unlock( &_encoded_list_lock );
-}
-
 static BufferDescriptor _thumbDVDecodedList_UnlinkHead( void ) {
     BufferDescriptor buf_desc = NULL;
     pthread_rwlock_wrlock( &_decoded_list_lock );
@@ -440,29 +420,6 @@ static BufferDescriptor _thumbDVDecodedList_UnlinkHead( void ) {
     pthread_rwlock_unlock( &_decoded_list_lock );
     return buf_desc;
 }
-
-static void _thumbDVDecodedList_LinkTail( BufferDescriptor buf_desc ) {
-    pthread_rwlock_wrlock( &_decoded_list_lock );
-    _thumbDVListLinkTailLocked( _decoded_root,
-                                buf_desc,
-                                &_decoded_count,
-                                &_decoded_buffering,
-                                _buffering_target,
-                                FALSE );
-    pthread_rwlock_unlock( &_decoded_list_lock );
-}
-
-BOOL thumbDV_getDecodeListBuffering(void)
-{
-    return _decoded_buffering;
-}
-
-static void delay( unsigned int delay ) {
-    struct timespec tim, tim2;
-    tim.tv_sec = 0;
-    tim.tv_nsec = delay * 1000UL;
-    nanosleep( &tim, &tim2 );
-};
 
 void thumbDV_flushLists(void)
 {
@@ -539,8 +496,9 @@ static int thumbDV_writeSerial( FT_HANDLE handle , unsigned char * buffer, uint3
                     "ThumbDV serial write was incomplete (%lu of %lu bytes)",
                     (unsigned long)written, (unsigned long)bytes );
             } else {
-                _thumbDVSetLastError( "ThumbDV serial write failed (status %lu): %s",
+                _thumbDVSetLastError( "ThumbDV serial write failed (status %lu, %lu of %lu bytes): %s",
                                       (unsigned long)effective_status,
+                                      (unsigned long)written, (unsigned long)bytes,
                                       AetherSerial_GetLastError() );
             }
             return effective_status;
@@ -555,6 +513,30 @@ static int thumbDV_writeSerial( FT_HANDLE handle , unsigned char * buffer, uint3
     }
 
     return status;
+}
+
+static BOOL _thumbDVHasAmbe3000ProductId(const unsigned char* data, size_t length)
+{
+    static const char family[] = "AMBE3000";
+    const size_t family_length = sizeof(family) - 1U;
+    const size_t max_product_id_bytes = 16U;
+    if (length <= family_length || memcmp(data, family, family_length) != 0) {
+        return FALSE;
+    }
+
+    // DVSI bounds the NUL-terminated product ID to 16 bytes. A variant
+    // suffix may follow the family name before the terminator.
+    const size_t limit = length < max_product_id_bytes ? length : max_product_id_bytes;
+    for (size_t i = family_length; i < limit; ++i) {
+        const unsigned char ch = data[i];
+        if (ch == '\0') {
+            return TRUE;
+        }
+        if (!(ch >= 'A' && ch <= 'Z') && !(ch >= '0' && ch <= '9')) {
+            return FALSE;
+        }
+    }
+    return FALSE;
 }
 
 static int _check_serial( FT_HANDLE handle )
@@ -636,6 +618,42 @@ static BOOL _configure_serial( FT_HANDLE handle, ULONG baud, USHORT flow_control
     return TRUE;
 }
 
+static FT_HANDLE _thumbDVOpenFallback( FT_DEVICE_LIST_INFO_NODE device )
+{
+    FT_HANDLE handle = NULL;
+    FT_STATUS status = FT_OpenEx(device.SerialNumber, FT_OPEN_BY_SERIAL_NUMBER, &handle);
+
+    if ( status != FT_OK || handle == NULL )
+    {
+        if ( device.SerialNumber[0] != '\0' )
+            output("Error opening device %s - error 0x%X\n", device.SerialNumber, status);
+        else
+            output("Error opening device - error 0x%X\n", status);
+
+        _thumbDVSetLastError( "Unable to reopen ThumbDV device %s (status %lu): %s",
+                              device.SerialNumber,
+                              (unsigned long)status,
+                              AetherSerial_GetLastError() );
+
+        return NULL;
+    }
+
+    if ( !_configure_serial( handle, FT_BAUD_230400, FT_FLOW_NONE ) ) {
+        output( "Could not configure ThumbDV at 230400 Baud\n" );
+        FT_Close( handle );
+        return NULL;
+    }
+
+    if ( _check_serial( handle ) != 0 ) {
+        output( "Could not detect ThumbDV at 230400 Baud\n" );
+        FT_Close(handle);
+        handle = NULL;
+        return NULL;
+    }
+
+    return handle;
+}
+
 FT_HANDLE thumbDV_openSerial( FT_DEVICE_LIST_INFO_NODE device )
 {
     //struct termios tty;
@@ -698,36 +716,14 @@ FT_HANDLE thumbDV_openSerial( FT_DEVICE_LIST_INFO_NODE device )
         handle = (FT_HANDLE)NULL;
     }
 
-    status = FT_OpenEx(device.SerialNumber, FT_OPEN_BY_SERIAL_NUMBER, &handle);
-
-    if ( status != FT_OK || handle == NULL )
-    {
-        if ( device.SerialNumber[0] != '\0' )
-            output("Error opening device %s - error 0x%X\n", device.SerialNumber, status);
-        else
-            output("Error opening device - error 0x%X\n", status);
-
-        _thumbDVSetLastError( "Unable to reopen ThumbDV device %s (status %lu): %s",
-                              device.SerialNumber,
-                              (unsigned long)status,
-                              AetherSerial_GetLastError() );
-
-        return NULL;
+    char first_error[sizeof(_thumbDV_last_error)];
+    snprintf(first_error, sizeof(first_error), "%s", thumbDV_lastError());
+    handle = _thumbDVOpenFallback(device);
+    if (handle == NULL) {
+        char fallback_error[sizeof(_thumbDV_last_error)];
+        snprintf(fallback_error, sizeof(fallback_error), "%s", thumbDV_lastError());
+        _thumbDVSetLastError("460800 baud: %.230s; 230400 baud: %.230s", first_error, fallback_error);
     }
-
-    if ( !_configure_serial( handle, FT_BAUD_230400, FT_FLOW_NONE ) ) {
-        output( "Could not configure ThumbDV at 230400 Baud\n" );
-        FT_Close( handle );
-        return NULL;
-    }
-
-    if ( _check_serial( handle ) != 0 ) {
-        output( "Could not detect ThumbDV at 230400 Baud\n" );
-        FT_Close(handle);
-        handle = NULL;
-        return NULL;
-    }
-
     return handle;
 }
 
@@ -783,49 +779,119 @@ int thumbDV_probeConfiguredSerial( void )
     return 0;
 }
 
-int thumbDV_processSerial( FT_HANDLE handle )
+static int _thumbDVCheckInitReply( unsigned char command,
+                                   const unsigned char * packet,
+                                   unsigned int length )
 {
-    unsigned char buffer[BUFFER_LENGTH] = {0};
-    unsigned int respLen;
+    const unsigned char * payload = packet + AMBE3000_HEADER_LEN;
+    if ( packet[3] != AMBE3000_CTRL_PKT_TYPE || length == 0U ) {
+        _thumbDVSetLastError( "Expected a DV3000 initialization response for command 0x%02X",
+                              command );
+        return FT_OTHER_ERROR;
+    }
+    if ( payload[0] != command ) {
+        _thumbDVSetLastError( "DV3000 initialization response field 0x%02X did not match command 0x%02X",
+                              payload[0], command );
+        return FT_OTHER_ERROR;
+    }
 
-    unsigned char packet_type;
-    FT_STATUS status = FT_OK;
-    DWORD rx_bytes = 0;
-    DWORD tx_bytes = 0 ;
-    DWORD event_word = 0;
-    uint32 max_us_sleep = 100000; // 100 ms
-    uint32 us_slept = 0;
+    // DVSI AMBE-3000F v4.0, tables 46–97. Setup replies after disabling
+    // parity carry either a readback value or a zero command result.
+    switch ( command ) {
+    case 0x31U:
+        if ( length >= 3U && length <= 49U && payload[1] != '\0'
+             && memchr( payload + 1, '\0', length - 1U ) == payload + length - 1U ) {
+            return FT_OK;
+        }
+        break;
+    case 0x37U:
+        if ( length == 4U ) {
+            return FT_OK;
+        }
+        break;
+    default:
+        if ( length == 2U ) {
+            if ( payload[1] == 0U ) {
+                return FT_OK;
+            }
+            _thumbDVSetLastError( "DV3000 initialization response for command 0x%02X returned status 0x%02X",
+                                  command, payload[1] );
+            return FT_OTHER_ERROR;
+        }
+        break;
+    }
+
+    _thumbDVSetLastError( "Malformed DV3000 initialization response for command 0x%02X (%u payload bytes)",
+                          command, length );
+    return FT_OTHER_ERROR;
+}
+
+static FT_STATUS _thumbDVCheckResponseDeadline( const struct timespec* deadline,
+                                                const char* timeout_message )
+{
+    struct timespec now;
+    if ( clock_gettime( CLOCK_MONOTONIC, &now ) != 0 ) {
+        _thumbDVSetLastError( "Unable to read the DV3000 response clock: %s",
+                              strerror( errno ) );
+        return FT_OTHER_ERROR;
+    }
+    if ( now.tv_sec > deadline->tv_sec
+         || ( now.tv_sec == deadline->tv_sec && now.tv_nsec >= deadline->tv_nsec ) ) {
+        output( "%s\n", timeout_message );
+        _thumbDVSetLastError( "%s", timeout_message );
+        return FT_OTHER_ERROR;
+    }
+    return FT_OK;
+}
+
+static FT_STATUS _thumbDVWaitForSerialBytes( FT_HANDLE handle, DWORD needed,
+                                            const struct timespec* deadline,
+                                            const char* timeout_message )
+{
 #ifdef _WIN32
     const uint32 poll_sleep_us = 1000U;
 #else
     const uint32 poll_sleep_us = 100U;
 #endif
-    do
-    {
-        status = FT_GetStatus(handle, &rx_bytes, &tx_bytes, &event_word);
-
-        if ( rx_bytes >= AMBE3000_HEADER_LEN )
-            break;
-
-        usleep(poll_sleep_us);
-
-        us_slept += poll_sleep_us;
-
-        if ( us_slept > max_us_sleep )
-        {
-            output("TimeOut #1\n");
-            _thumbDVSetLastError( "Timed out waiting for a DV3000 packet header" );
-            return FT_OTHER_ERROR;
+    for ( ;; ) {
+        DWORD available = 0;
+        const FT_STATUS status = FT_GetStatus( handle, &available, NULL, NULL );
+        if ( status != FT_OK ) {
+            _thumbDVSetLastError( "Unable to query the ThumbDV receive queue (status %lu): %s",
+                                  (unsigned long)status, AetherSerial_GetLastError() );
+            return status;
         }
+        const FT_STATUS deadline_status = _thumbDVCheckResponseDeadline( deadline, timeout_message );
+        if ( deadline_status != FT_OK || available >= needed ) {
+            return deadline_status;
+        }
+        usleep( poll_sleep_us );
+    }
+}
 
-    } while (rx_bytes < AMBE3000_HEADER_LEN && status == FT_OK );
-
+static int _thumbDVProcessSerial( FT_HANDLE handle, const unsigned char * init_command )
+{
+    unsigned char buffer[BUFFER_LENGTH] = {0};
+    DWORD rx_bytes = 0;
+    struct timespec deadline;
+    if ( clock_gettime( CLOCK_MONOTONIC, &deadline ) != 0 ) {
+        _thumbDVSetLastError( "Unable to read the DV3000 response clock: %s",
+                              strerror( errno ) );
+        return FT_OTHER_ERROR;
+    }
+    const long response_timeout_ns = 100000000L;
+    deadline.tv_nsec += response_timeout_ns;
+    if ( deadline.tv_nsec >= 1000000000L ) {
+        ++deadline.tv_sec;
+        deadline.tv_nsec -= 1000000000L;
+    }
+    const char* header_timeout = "Timed out waiting for a DV3000 packet header";
+    const char* payload_timeout = "Timed out waiting for a complete DV3000 packet";
+    FT_STATUS status = _thumbDVWaitForSerialBytes( handle, AMBE3000_HEADER_LEN,
+                                                  &deadline, header_timeout );
     if ( status != FT_OK ) {
-        _thumbDVSetLastError( "Unable to query the ThumbDV receive queue (status %lu): %s",
-                              (unsigned long)status, AetherSerial_GetLastError() );
         return status;
     }
-
     status = FT_Read(handle, buffer, AMBE3000_HEADER_LEN, &rx_bytes);
 
     if ( status != FT_OK || rx_bytes != AMBE3000_HEADER_LEN)
@@ -841,6 +907,10 @@ int thumbDV_processSerial( FT_HANDLE handle )
         }
         return 1;
     }
+    status = _thumbDVCheckResponseDeadline( &deadline, header_timeout );
+    if ( status != FT_OK ) {
+        return status;
+    }
 
     if ( buffer[0U] != AMBE3000_START_BYTE ) {
         output( ANSI_RED "ThumbDV: unknown byte from the DV3000, 0x%02X\n" ANSI_WHITE, buffer[0U] );
@@ -849,7 +919,7 @@ int thumbDV_processSerial( FT_HANDLE handle )
         return FT_OTHER_ERROR;
     }
 
-    respLen = buffer[1U] * 256U + buffer[2U];
+    unsigned int respLen = buffer[1U] * 256U + buffer[2U];
     if ( respLen > BUFFER_LENGTH - AMBE3000_HEADER_LEN ) {
         output( ANSI_RED "ThumbDV: serial packet too large, len=%u max=%u\n" ANSI_WHITE,
                 respLen, BUFFER_LENGTH - AMBE3000_HEADER_LEN );
@@ -857,33 +927,10 @@ int thumbDV_processSerial( FT_HANDLE handle )
         return FT_OTHER_ERROR;
     }
 
-    us_slept = 0;
-    do
-    {
-        status = FT_GetStatus(handle, &rx_bytes, &tx_bytes, &event_word);
-
-        if ( rx_bytes >= respLen )
-            break;
-
-        usleep(poll_sleep_us);
-
-        us_slept += poll_sleep_us ;
-
-        if ( us_slept > max_us_sleep )
-        {
-            output("TimeOut #2 \n");
-            _thumbDVSetLastError( "Timed out waiting for a complete DV3000 packet" );
-            return FT_OTHER_ERROR;
-        }
-
-    } while (rx_bytes < respLen && status == FT_OK);
-
+    status = _thumbDVWaitForSerialBytes( handle, respLen, &deadline, payload_timeout );
     if ( status != FT_OK ) {
-        _thumbDVSetLastError( "Unable to query the ThumbDV receive queue (status %lu): %s",
-                              (unsigned long)status, AetherSerial_GetLastError() );
         return status;
     }
-
     status = FT_Read(handle, buffer + AMBE3000_HEADER_LEN , respLen, &rx_bytes);
 
     if ( status != FT_OK || rx_bytes != respLen )
@@ -899,18 +946,39 @@ int thumbDV_processSerial( FT_HANDLE handle )
         }
         return FT_OTHER_ERROR;
     }
+    status = _thumbDVCheckResponseDeadline( &deadline, payload_timeout );
+    if ( status != FT_OK ) {
+        return status;
+    }
+
+    if ( init_command != NULL ) {
+        thumbDV_dump( ANSI_YELLOW "Serial data" ANSI_WHITE, buffer,
+                      respLen + AMBE3000_HEADER_LEN );
+        return _thumbDVCheckInitReply( *init_command, buffer, respLen );
+    }
 
     respLen += AMBE3000_HEADER_LEN;
 
-    packet_type = buffer[3];
+    const unsigned char packet_type = buffer[3];
 
     //thumbDV_dump("Serial data", buffer, respLen);
     if ( packet_type == AMBE3000_CTRL_PKT_TYPE ) {
         if ( respLen >= AMBE3000_HEADER_LEN + 1U ) {
             _last_control_field = buffer[AMBE3000_HEADER_LEN];
+            if (_last_control_field == 0x30U
+                    && !_thumbDVHasAmbe3000ProductId(buffer + AMBE3000_HEADER_LEN + 1U,
+                                                     respLen - AMBE3000_HEADER_LEN - 1U)) {
+                _last_control_field = 0xffU;
+            }
         }
         thumbDV_dump( ANSI_YELLOW "Serial data" ANSI_WHITE, buffer, respLen );
     } else if ( packet_type == AMBE3000_CHAN_PKT_TYPE ) {
+        if ( respLen != AMBE3000_HEADER_LEN + 2U + THUMBDV_DSTAR_AMBE_BYTES
+             || buffer[AMBE3000_HEADER_LEN] != 0x01U
+             || buffer[AMBE3000_HEADER_LEN + 1U] != 8U * THUMBDV_DSTAR_AMBE_BYTES ) {
+            _thumbDVSetLastError( "Invalid DV3000 D-STAR channel reply (%u bytes)", respLen );
+            return FT_OTHER_ERROR;
+        }
         if ( !_thumbDVQueueResponseIfCurrent( &_encoded_requests,
                                               _encoded_root,
                                               &_encoded_list_lock,
@@ -923,6 +991,16 @@ int thumbDV_processSerial( FT_HANDLE handle )
             output( "AETHER_DSTAR_DIAG stale_thumbdv_response type=encoded\n" );
         }
     } else if ( packet_type == AMBE3000_SPEECH_PKT_TYPE ) {
+        const unsigned int speech_length = AMBE3000_HEADER_LEN + 2U
+            + 2U * THUMBDV_DSTAR_PCM_SAMPLES;
+        // SPEECHD has a one-byte count. A complete DCMODE field may follow.
+        const BOOL has_dcmode = respLen == speech_length + 3U && buffer[speech_length] == 0x02U;
+        if ( ( respLen != speech_length && !has_dcmode )
+             || buffer[AMBE3000_HEADER_LEN] != 0x00U
+             || buffer[AMBE3000_HEADER_LEN + 1U] != THUMBDV_DSTAR_PCM_SAMPLES ) {
+            _thumbDVSetLastError( "Invalid DV3000 D-STAR speech reply (%u bytes)", respLen );
+            return FT_OTHER_ERROR;
+        }
         if ( !_thumbDVQueueResponseIfCurrent( &_decoded_requests,
                                               _decoded_root,
                                               &_decoded_list_lock,
@@ -946,6 +1024,11 @@ int thumbDV_processSerial( FT_HANDLE handle )
     return FT_OK;
 }
 
+int thumbDV_processSerial( FT_HANDLE handle )
+{
+    return _thumbDVProcessSerial( handle, NULL );
+}
+
 int thumbDV_unlinkAudio(short * speech_out)
 {
     int32 samples_returned = 0;
@@ -955,7 +1038,6 @@ int thumbDV_unlinkAudio(short * speech_out)
 
     BufferDescriptor desc = _thumbDVDecodedList_UnlinkHead();
     uint32 samples_in_speech_packet = 0;
-    uint32 length = 0;
 
     if ( desc != NULL ) {
         if ( desc->num_samples < 6U ) {
@@ -963,13 +1045,6 @@ int thumbDV_unlinkAudio(short * speech_out)
                     desc->num_samples );
             hal_BufferRelease(&desc);
             return samples_returned;
-        }
-
-        length = ( ( ( unsigned char * )desc->buf_ptr )[1] << 8 ) + ( ( unsigned char * )desc->buf_ptr )[2];;
-
-        if ( length != 0x142 ) {
-            output( ANSI_YELLOW "WARNING LENGTH DOESN'T MATCH %u " ANSI_WHITE, length );
-            thumbDV_dump( "MISMATHCED", ( ( unsigned char * ) desc->buf_ptr ), desc->num_samples );
         }
 
         samples_in_speech_packet = ( ( unsigned char * )desc->buf_ptr )[5];
@@ -1005,9 +1080,42 @@ int thumbDV_unlinkAudio(short * speech_out)
     return samples_returned;
 }
 
-void thumbDV_decode( FT_HANDLE handle, unsigned char * packet_in, uint8 bytes_in_packet ) {
-    uint32 i = 0;
+static BOOL _thumbDVSubmitRequest( thumbdv_request_generation_queue * queue,
+                                  FT_HANDLE handle, unsigned char * packet,
+                                  uint32 length, uint64 correlation_id )
+{
+    // Serialize submissions while allowing replies and queue flushes during I/O.
+    pthread_mutex_lock( &_request_submit_lock );
+    pthread_mutex_lock( &_request_generation_lock );
+    const BOOL has_space = queue->count < THUMBDV_REQUEST_GENERATION_QUEUE_LENGTH;
+    const uint32 generation = queue->current;
+    pthread_mutex_unlock( &_request_generation_lock );
 
+    if ( !has_space ) {
+        const uint64 refused = queue == &_decoded_requests ? ++_refused_decodes : 0U;
+        pthread_mutex_unlock( &_request_submit_lock );
+        if ( refused == 1U || ( refused != 0U && refused % 100U == 0U ) ) {
+            output( "AETHER_DSTAR_DIAG thumbdv_decode_queue_full count=%llu limit=%u\n",
+                    (unsigned long long)refused, (unsigned int)THUMBDV_REQUEST_GENERATION_QUEUE_LENGTH );
+        }
+        _thumbDVSetLastError( "ThumbDV request queue is full" );
+        return FALSE;
+    }
+    if ( thumbDV_writeSerial( handle, packet, length ) != FT_OK ) {
+        pthread_mutex_unlock( &_request_submit_lock );
+        return FALSE;
+    }
+
+    // A flush during the write invalidates this reply without removing its slot.
+    pthread_mutex_lock( &_request_generation_lock );
+    _thumbDVAppendRequestLocked( queue, generation, correlation_id );
+    pthread_mutex_unlock( &_request_generation_lock );
+    sem_post( &_read_sem );
+    pthread_mutex_unlock( &_request_submit_lock );
+    return TRUE;
+}
+
+void thumbDV_decode( FT_HANDLE handle, unsigned char * packet_in, uint8 bytes_in_packet ) {
     unsigned char full_packet[15] = {0};
 
     if ( packet_in != NULL && bytes_in_packet >= THUMBDV_DSTAR_AMBE_BYTES && handle != NULL ) {
@@ -1017,18 +1125,12 @@ void thumbDV_decode( FT_HANDLE handle, unsigned char * packet_in, uint8 bytes_in
         full_packet[3] = 0x01;
         full_packet[4] = 0x01;
         full_packet[5] = 0x48;
-        uint32 j = 0;
-
-        for ( i = 0, j = 8  ; i < 9 ; i++ , j-- ) {
-            full_packet[i + 6] = packet_in[i];
-        }
+        memcpy( full_packet + 6U, packet_in, THUMBDV_DSTAR_AMBE_BYTES );
 
 //        thumbDV_dump("Just AMBE", packet_in, 9);
 //        thumbDV_dump("Encoded packet:", full_packet, 15);
-        if ( thumbDV_writeSerial( handle, full_packet, 15 ) == FT_OK ) {
-            _thumbDVRequestGenerationEnqueue( &_decoded_requests, 0U );
-            sem_post(&_read_sem);
-        }
+        ( void )_thumbDVSubmitRequest( &_decoded_requests, handle, full_packet,
+                                       sizeof( full_packet ), 0U );
     }
 }
 
@@ -1090,13 +1192,8 @@ BOOL thumbDV_submitEncode( FT_HANDLE handle,
         idx[1] = ( speech_in[i] & 0x00FF ) ;
     }
 
-    if ( thumbDV_writeSerial( handle, packet,
-                             length + AMBE3000_HEADER_LEN ) != FT_OK ) {
-        return FALSE;
-    }
-    _thumbDVRequestGenerationEnqueue( &_encoded_requests, correlation_id );
-    sem_post(&_read_sem);
-    return TRUE;
+    return _thumbDVSubmitRequest( &_encoded_requests, handle, packet,
+                                  length + AMBE3000_HEADER_LEN, correlation_id );
 }
 
 int thumbDV_takeEncoded( unsigned char * packet_out,
@@ -1148,14 +1245,6 @@ uint32 thumbDV_pendingEncodeRequests( void )
     return _thumbDVCurrentRequestCount( &_encoded_requests );
 }
 
-uint32 thumbDV_availableEncodedResponses( void )
-{
-    pthread_rwlock_rdlock( &_encoded_list_lock );
-    const uint32 count = _encoded_count;
-    pthread_rwlock_unlock( &_encoded_list_lock );
-    return count;
-}
-
 uint32 thumbDV_encodeOutstanding( void )
 {
     uint32 pending = 0U;
@@ -1177,17 +1266,6 @@ uint32 thumbDV_encodeOutstanding( void )
         : pending + available;
 }
 
-int thumbDV_encode( FT_HANDLE handle, short * speech_in,
-                    unsigned char * packet_out, uint8 num_of_samples )
-{
-    if ( speech_in == NULL || packet_out == NULL || num_of_samples == 0U ) {
-        return 0;
-    }
-    ( void )thumbDV_submitEncode( handle, speech_in, num_of_samples, 0U );
-    return thumbDV_takeEncoded( packet_out, num_of_samples, NULL );
-
-}
-
 static BOOL _initializeSerial( FT_HANDLE handle )
 {
     unsigned char disable_parity[6] = {0x61, 0x00, 0x02, 0x00, 0x3F, 0x00};
@@ -1205,17 +1283,25 @@ static BOOL _initializeSerial( FT_HANDLE handle )
     };
     const uint32 lengths[] = { 6U, 5U, 5U, 17U, 6U, 7U, 6U, 7U };
     for ( uint32 i = 0U; i < sizeof( lengths ) / sizeof( lengths[0] ); i++ ) {
+        const unsigned char * command = &commands[i][AMBE3000_HEADER_LEN];
         if ( thumbDV_writeSerial( handle, commands[i], lengths[i] ) != FT_OK
-             || thumbDV_processSerial( handle ) != FT_OK ) {
+             || _thumbDVProcessSerial( handle, command ) != FT_OK ) {
             char detail[sizeof( _thumbDV_last_error )];
             snprintf( detail, sizeof( detail ), "%s", thumbDV_lastError() );
-            _thumbDVSetLastError( "ThumbDV initialization command %lu failed: %s",
-                                  (unsigned long)i, detail );
+            _thumbDVSetLastError( "ThumbDV initialization command 0x%02X failed: %s",
+                                  *command, detail );
             return FALSE;
         }
     }
     return TRUE;
 }
+
+#ifdef AETHER_DSTAR_TESTING
+BOOL thumbDV_testInitializeSerial( FT_HANDLE handle )
+{
+    return _initializeSerial( handle );
+}
+#endif
 
 static BOOL _failFastPolicy( BOOL initial_connection, const char * value )
 {
@@ -1240,13 +1326,38 @@ static BOOL _drainReadSemaphore( void )
     }
 }
 
+static void * _thumbDV_readThread( void * param );
+
+static BOOL _startReadThread( FT_HANDLE handle )
+{
+    _thumbDVSetReadAllowed( TRUE );
+    const int status = pthread_create( &_read_thread, NULL, &_thumbDV_readThread, handle );
+    if ( status != 0 ) {
+        _thumbDVSetReadAllowed( FALSE );
+        _thumbDVSetLastError( "Unable to start the ThumbDV reader: %s", strerror( status ) );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void _stopReadThread( void )
+{
+    _thumbDVSetReadAllowed( FALSE );
+    sem_post( &_read_sem );
+    const int status = pthread_join( _read_thread, NULL );
+    if ( status != 0 ) {
+        output( "AETHER_DV_ERROR Unable to stop the ThumbDV reader: %s\n", strerror( status ) );
+        exit( 3 );
+    }
+}
+
 static void _connectSerial( FT_HANDLE * ftHandle, BOOL initial_connection )
 {
     output("ConnectSerial\n");
 
     do {
-        if ( _openSerialOnce( ftHandle ) && _initializeSerial( *ftHandle ) ) {
-            output( "AETHER_DV_DEVICE state=connected\n" );
+        if ( _openSerialOnce( ftHandle ) && _initializeSerial( *ftHandle ) &&
+             _startReadThread( *ftHandle ) ) {
             return;
         }
 
@@ -1268,7 +1379,7 @@ static void _connectSerial( FT_HANDLE * ftHandle, BOOL initial_connection )
 
 static void * _thumbDV_readThread( void * param )
 {
-    FT_HANDLE handle = *(FT_HANDLE *) param;
+    FT_HANDLE handle = param;
 
     prctl(PR_SET_NAME, "DV-Read");
 
@@ -1297,6 +1408,12 @@ static void * _thumbDV_readThread( void * param )
     return 0;
 }
 
+static void _publishConnected( FT_HANDLE * handle )
+{
+    sched_waveform_setHandle( handle );
+    output( "AETHER_DV_DEVICE state=connected\n" );
+}
+
 static void * _thumbDV_connectThread( void * param )
 {
     int ret;
@@ -1306,6 +1423,7 @@ static void * _thumbDV_connectThread( void * param )
 
     FT_HANDLE * sharedHandle = (FT_HANDLE *)param;
     FT_HANDLE handle = *sharedHandle;
+    _publishConnected( &handle );
 
     while ( !_connectThreadAbort ) {
 
@@ -1332,10 +1450,7 @@ static void * _thumbDV_connectThread( void * param )
             *sharedHandle = NULL;
             sched_waveform_setHandle(&handle);
 
-            //clear out read buffer and stop read thread
-            _thumbDVSetReadAllowed( FALSE );
-            sem_post(&_read_sem);
-            pthread_join( _read_thread, NULL );
+            _stopReadThread();
 
             thumbDV_flushLists();
             if ( !_drainReadSemaphore() ) {
@@ -1356,11 +1471,7 @@ static void * _thumbDV_connectThread( void * param )
             _connectSerial(&handle, FALSE);
             _thumbDVResetRequestGenerations();
             *sharedHandle = handle;
-            sched_waveform_setHandle(&handle);
-
-            //Start read thread again
-            _thumbDVSetReadAllowed( TRUE );
-            pthread_create( &_read_thread, NULL, &_thumbDV_readThread, sharedHandle );
+            _publishConnected( &handle );
         }
     }
     return NULL;
@@ -1370,7 +1481,11 @@ void thumbDV_init( FT_HANDLE * handle ) {
     pthread_rwlock_init( &_encoded_list_lock, NULL );
     pthread_rwlock_init( &_decoded_list_lock, NULL );
 
-    sem_init(&_read_sem, 0, 0);
+    if ( sem_init( &_read_sem, 0, 0 ) != 0 ) {
+        output( "AETHER_DV_ERROR Unable to initialize the ThumbDV read queue: %s\n",
+                strerror( errno ) );
+        exit( 3 );
+    }
 
     pthread_mutex_lock( &_request_generation_lock );
     memset( &_encoded_requests, 0, sizeof( _encoded_requests ) );
@@ -1396,18 +1511,53 @@ void thumbDV_init( FT_HANDLE * handle ) {
     pthread_rwlock_unlock( &_decoded_list_lock );
 
     _connectSerial(handle, TRUE);
-    sched_waveform_setHandle(handle);
-
-    pthread_create( &_connect_thread, NULL, &_thumbDV_connectThread, handle );
-    pthread_create( &_read_thread, NULL, &_thumbDV_readThread, handle );
-
     struct sched_param fifo_param;
     fifo_param.sched_priority = 30;
     pthread_setschedparam( _read_thread, SCHED_FIFO, &fifo_param );
 
+    const int status = pthread_create( &_connect_thread, NULL, &_thumbDV_connectThread, handle );
+    if ( status != 0 ) {
+        _stopReadThread();
+        FT_Close( *handle );
+        *handle = NULL;
+        output( "AETHER_DV_ERROR Unable to start the ThumbDV connection monitor: %s\n",
+                strerror( status ) );
+        exit( 3 );
+    }
 }
 
 #ifdef AETHER_DSTAR_TESTING
+static BOOL _thumbDVResponseIsCurrent( thumbdv_request_generation_queue * queue ) {
+    return _thumbDVConsumeResponse( queue, NULL );
+}
+
+static void _thumbDVEncodedList_LinkTail( BufferDescriptor buf_desc ) {
+    pthread_rwlock_wrlock( &_encoded_list_lock );
+    _thumbDVListLinkTailLocked( _encoded_root,
+                                buf_desc,
+                                &_encoded_count,
+                                &_encoded_buffering,
+                                _encode_buffering_target,
+                                TRUE );
+    pthread_rwlock_unlock( &_encoded_list_lock );
+}
+
+static void _thumbDVDecodedList_LinkTail( BufferDescriptor buf_desc ) {
+    pthread_rwlock_wrlock( &_decoded_list_lock );
+    _thumbDVListLinkTailLocked( _decoded_root,
+                                buf_desc,
+                                &_decoded_count,
+                                &_decoded_buffering,
+                                _buffering_target,
+                                FALSE );
+    pthread_rwlock_unlock( &_decoded_list_lock );
+}
+
+BOOL thumbDV_testHasAmbe3000ProductId(const unsigned char *data, uint32 length)
+{
+    return _thumbDVHasAmbe3000ProductId(data, length);
+}
+
 void thumbDV_testReportSerialFault(const char * detail)
 {
     _thumbDVReportSerialFault( detail );
@@ -1459,19 +1609,31 @@ void thumbDV_testQueueDecodedFrames(uint32 count)
     }
 }
 
+static void _thumbDVEnqueueTestRequest( thumbdv_request_generation_queue * queue,
+                                       uint64 correlation_id )
+{
+    pthread_mutex_lock( &_request_submit_lock );
+    pthread_mutex_lock( &_request_generation_lock );
+    if ( queue->count < THUMBDV_REQUEST_GENERATION_QUEUE_LENGTH ) {
+        _thumbDVAppendRequestLocked( queue, queue->current, correlation_id );
+    }
+    pthread_mutex_unlock( &_request_generation_lock );
+    pthread_mutex_unlock( &_request_submit_lock );
+}
+
 void thumbDV_testEnqueueEncodedRequest(void)
 {
-    _thumbDVRequestGenerationEnqueue( &_encoded_requests, 0U );
+    _thumbDVEnqueueTestRequest( &_encoded_requests, 0U );
 }
 
 void thumbDV_testEnqueueEncodedRequestWithCorrelation(uint64 correlation_id)
 {
-    _thumbDVRequestGenerationEnqueue( &_encoded_requests, correlation_id );
+    _thumbDVEnqueueTestRequest( &_encoded_requests, correlation_id );
 }
 
 void thumbDV_testEnqueueDecodedRequest(void)
 {
-    _thumbDVRequestGenerationEnqueue( &_decoded_requests, 0U );
+    _thumbDVEnqueueTestRequest( &_decoded_requests, 0U );
 }
 
 BOOL thumbDV_testConsumeEncodedResponse(void)
@@ -1522,6 +1684,14 @@ uint64 thumbDV_testEncodedHeadCorrelation(void)
         : 0U;
     pthread_rwlock_unlock( &_encoded_list_lock );
     return correlation_id;
+}
+
+uint64 thumbDV_testRefusedDecodes(void)
+{
+    pthread_mutex_lock( &_request_submit_lock );
+    const uint64 refused = _refused_decodes;
+    pthread_mutex_unlock( &_request_submit_lock );
+    return refused;
 }
 
 uint32 thumbDV_testPendingEncodedRequests(void)

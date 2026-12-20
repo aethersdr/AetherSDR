@@ -36,6 +36,7 @@ class QScreen;
 class QScrollArea;
 class QSpinBox;
 class QTcpSocket;
+class QHostInfo;
 
 class QVBoxLayout;
 
@@ -498,6 +499,7 @@ private:
     bool legacyIcomCredentialUsable() const;
 
     QString      m_pendingIcomPassword;
+    bool         m_pendingIcomPasswordFromEnv{false};
     QString      m_activeIcomCredentialId;
     // The host|user the latched credential belongs to. A latch is honored only
     // while the manual fields still name that radio, however they changed.
@@ -508,7 +510,10 @@ private:
     QString      m_pendingIcomHost;
     QString      m_pendingIcomStation;
     QJsonObject  m_pendingIcomConnection;
-    QString      m_pendingIcomResolvedHost;
+    using HostReply = std::function<void(const QHostInfo&)>;
+    std::function<void(const QString&, HostReply)> m_lookupIcomHost;
+    bool         m_resolvingIcomHost{false};
+    QString      m_pendingIcomSerial;
     quint16      m_pendingIcomBasePort{0};
     RadioBindSettings m_pendingIcomBindSettings;
     QHostAddress m_pendingIcomSessionBindAddress;

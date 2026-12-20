@@ -266,18 +266,23 @@ crdv_result crdv_dv_read_channel(const crdv_dv_packet_view *packet,
 crdv_result crdv_dv_read_speech(const crdv_dv_packet_view *packet,
                                 int16_t pcm[CRDV_PCM_SAMPLES])
 {
-    if (packet == NULL || pcm == NULL) {
+    const size_t speech_length = 2u + 2u * CRDV_PCM_SAMPLES;
+    if (packet == NULL || packet->fields == NULL || pcm == NULL) {
         return CRDV_E_ARGUMENT;
     }
-    if (packet->type != CRDV_DV_SPEECH || packet->field_length != 323u ||
-        packet->fields[0] != 0x00u || packet->fields[1] != 0x00u ||
-        packet->fields[2] != 0xa0u) {
+    if (packet->type != CRDV_DV_SPEECH) {
+        return CRDV_E_FORMAT;
+    }
+    const bool has_dcmode = packet->field_length == speech_length + 3u &&
+                           packet->fields[speech_length] == 0x02u;
+    if ((packet->field_length != speech_length && !has_dcmode) ||
+        packet->fields[0] != 0x00u || packet->fields[1] != CRDV_PCM_SAMPLES) {
         return CRDV_E_FORMAT;
     }
     for (size_t index = 0; index < CRDV_PCM_SAMPLES; ++index) {
-        uint16_t sample = (uint16_t)((uint16_t)packet->fields[3u + index * 2u]
+        uint16_t sample = (uint16_t)((uint16_t)packet->fields[2u + index * 2u]
                                      << 8u) |
-                          (uint16_t)packet->fields[4u + index * 2u];
+                          (uint16_t)packet->fields[3u + index * 2u];
         pcm[index] = (int16_t)sample;
     }
     return CRDV_OK;

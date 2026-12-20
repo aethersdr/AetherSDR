@@ -842,7 +842,8 @@ QString ShortcutManager::conflictCheck(const QKeySequence& key,
 QStringList ShortcutManager::categories()
 {
     return {"Frequency", "Band", "Mode", "TX", "CW", "Audio", "Slice",
-            "Filter", "Tuning", "DSP", "AGC", "EQ", "Display", "RIT/XIT"};
+            "Filter", "Tuning", "DSP", "AGC", "EQ", "Display", "RIT/XIT",
+            "Antenna", "Amplifier", "Tuner"};
 }
 
 } // namespace AetherSDR

@@ -332,6 +332,32 @@ public:
         server.m_tciPttCancelPending = false;
         server.drainDeferredRoutingAndPtt();
     }
+    static bool tciUnkeyBarrierArmed(const TciServer& server) { return server.m_tciPttCancelPending; }
+    // An owed route finish waiting on its retry timer (#7589): until it runs,
+    // every drain returns before replaying deferred PTT input. The timer is
+    // made as TciServer makes it, so a real retry still drains.
+    static void oweTciRouteRetry(TciServer& server)
+    {
+        server.m_owedRouteFinish = TciServer::OwedRouteFinish{};
+        if (!server.m_owedRouteRetryTimer) {
+            server.m_owedRouteRetryTimer = new QTimer(&server);
+            server.m_owedRouteRetryTimer->setSingleShot(true);
+            QObject::connect(server.m_owedRouteRetryTimer, &QTimer::timeout, &server,
+                             &TciServer::drainDeferredRoutingAndPtt);
+        }
+        server.m_owedRouteRetryTimer->start(60000);
+    }
+    static void settleTciOwedRoute(TciServer& server)
+    {
+        if (!server.m_owedRouteRetryTimer) {
+            qFatal("settleTciOwedRoute() called without oweTciRouteRetry() first");
+        }
+        server.m_owedRouteRetryTimer->stop();
+        server.m_owedRouteFinish.reset();
+        server.drainDeferredRoutingAndPtt();
+    }
+    static bool tciKeyUpHeldForRelease(const TciServer& server)
+    { return server.m_pendingTrxRequest && server.m_pendingTrxRequest->heldForRelease; }
 #endif
     static void stopEvidence(RadioModel& radio, const TxStopEvidence& evidence)
     {
@@ -1817,15 +1843,40 @@ void quindarNormalRelease()
     tone.setDurationMs(100);
     Fixture f;
     TransmitModel& tx = f.radio.transmitModel();
-    tx.setQuindarTone(&tone);
+    bool running = false;
+    tx.setQuindarTone(&tone, [&] { return running; });
+    for (auto source : {TransmitModel::PttSource::Mox, TransmitModel::PttSource::Cat,
+                        TransmitModel::PttSource::Dax}) {
+        running = source == TransmitModel::PttSource::Dax;
+        tx.requestPttOn(source);
+        check(!tx.isQuindarActive() && tone.phase() == ClientQuindarTone::Phase::Idle,
+              "voice bypass skips intro");
+        tx.requestPttOff(source);
+        check(f.commands == QStringList({"mox:on", "mox:off"}), "bypass releases immediately");
+        f.commands.clear();
+    }
+    running = true;
+    tone.startOutro();
     tx.requestPttOn(TransmitModel::PttSource::Mox);
+    check(tx.isQuindarActive() && tone.phase() == ClientQuindarTone::Phase::Engaging,
+          "stale outro cannot absorb a new key");
+    QEventLoop shortOver;
+    QTimer::singleShot(60, &shortOver, &QEventLoop::quit);
+    shortOver.exec();
     tx.requestPttOff(TransmitModel::PttSource::Mox);
     tx.requestPttOff(TransmitModel::PttSource::Mox);
     check(f.commands == QStringList({"mox:on"}), "duplicate PTT-off does not truncate Quindar outro");
     QEventLoop loop;
-    QTimer::singleShot(180, &loop, &QEventLoop::quit);
+    QTimer::singleShot(65, &loop, &QEventLoop::quit);
     loop.exec();
-    check(f.commands == QStringList({"mox:on", "mox:off"}), "Quindar normal tail releases exactly once");
+    check(tx.isQuindarActive(), "intro timeout cannot extinguish an active outro");
+    tx.setPttPreflight([](auto) { return QStringLiteral("blocked"); });
+    tx.requestPttOn(TransmitModel::PttSource::Mox);
+    tx.setPttPreflight({});
+    QTimer::singleShot(115, &loop, &QEventLoop::quit);
+    loop.exec();
+    check(f.commands == QStringList({"mox:on", "mox:off"}) && !tx.isQuindarActive(),
+          "Quindar normal tail releases exactly once");
 
     tx.requestPttOn(TransmitModel::PttSource::Mox);
     tx.requestPttOff(TransmitModel::PttSource::Mox);
@@ -3035,6 +3086,27 @@ void txTimeoutLatchThroughProducers()
         drain();
     };
 #ifdef HAVE_WEBSOCKETS
+    // A refused re-send has armed the refusal barrier and is not deferred
+    // behind it; end the barrier as its 1250 ms timer would.
+    const auto endBarrier = [&drain](TciServer& server, const char* armed) {
+        check(AetherTest::waitFor([&server] {
+                  return TxOperationIntegrationTestAccess::tciUnkeyBarrierArmed(server)
+                      && !TxOperationIntegrationTestAccess::hasDeferredTciRequest(server);
+              }, 1400), armed);
+        TxOperationIntegrationTestAccess::endTciUnkeyBarrier(server);
+        drain();
+        AetherTest::pumpFor(20);
+    };
+    // Wait for the key state to settle, for at most 1400 ms: long enough to
+    // outlast a refusal barrier or a held key-up if one does arm.
+    const auto settle = [](Fixture& f, const TciServer& server, bool keyed, const char* label) {
+        check(AetherTest::waitFor([&] {
+                  return f.radio.isRadioTransmitting() == keyed
+                      && (!keyed || f.commands.contains("mox:on"))
+                      && !TxOperationIntegrationTestAccess::tciUnkeyBarrierArmed(server)
+                      && !TxOperationIntegrationTestAccess::hasDeferredTciRequest(server);
+              }, 1400), label);
+    };
     {
         Fixture f;
         TciClient socket;
@@ -3074,7 +3146,8 @@ void txTimeoutLatchThroughProducers()
         // d276: through the native IO path, with TciServer's real 1250 ms
         // refusal barrier. Re-sends outpace the barrier, so one is still
         // deferred when the off arrives; the off must release the latch and
-        // the deferred on must never key.
+        // the deferred on must never key. Later barriers end through
+        // endTciUnkeyBarrier(), as their timers would.
         Fixture f;
         TciClient socket;
         TciServer server(&f.radio);
@@ -3103,10 +3176,10 @@ void txTimeoutLatchThroughProducers()
         check(!f.commands.contains("mox:on"),
               "TOT/TCI native: the deferred re-send never keys after the off");
         send("trx:0,true;");
-        AetherTest::pumpFor(1400);
+        settle(f, server, true, "TOT/TCI native: a new trx true after the off settles keyed");
         check(f.commands.contains("mox:on"), "TOT/TCI native: a new trx true after the off keys");
         send("trx:0,false;");
-        AetherTest::pumpFor(1400);
+        settle(f, server, false, "TOT/TCI native: its trx false settles unkeyed, no barrier");
 
         // The d276 sequence: the last re-send was refused and retired, and the
         // barrier has ended, before the off arrives. The IO path carries no
@@ -3115,17 +3188,17 @@ void txTimeoutLatchThroughProducers()
         expire(f, now);
         f.commands.clear();
         send("trx:0,true;");
-        AetherTest::pumpFor(1400);
+        endBarrier(server, "TOT/TCI native: the first answered re-send arms the barrier, nothing deferred");
         send("trx:0,true;");
-        AetherTest::pumpFor(1400);
+        endBarrier(server, "TOT/TCI native: the second answered re-send arms the barrier, nothing deferred");
         check(f.radio.txTimeoutLatched() && !f.commands.contains("mox:on"),
               "TOT/TCI native: each answered re-send is refused");
         send("trx:0,false;");
         check(!f.radio.txTimeoutLatched(),
               "TOT/TCI native: an off after the last re-send was answered releases the latch (d276)");
-        AetherTest::pumpFor(1400);
+        settle(f, server, false, "TOT/TCI native: the released latch settles unkeyed, no barrier");
         send("trx:0,true;");
-        AetherTest::pumpFor(1400);
+        settle(f, server, true, "TOT/TCI native: the next trx true settles keyed");
         check(f.commands.contains("mox:on"), "TOT/TCI native: and the next trx true keys");
         send("trx:0,false;");
     }
@@ -3158,11 +3231,12 @@ void txTimeoutLatchThroughProducers()
         f.commands.clear();
         TxOperationIntegrationTestAccess::releaseNativeTciText(server, socket, false);
         drain();
-        AetherTest::pumpFor(1400);   // the refusal barrier ends and drains
+        settle(f, server, false,
+               "TOT/TCI captured: refused before admission, no barrier and nothing deferred");
         check(f.radio.txTimeoutLatched() && !f.commands.contains("mox:on"),
               "TOT/TCI captured: the stale repeat is refused and its retirement is not a release");
         send("trx:0,true;");
-        AetherTest::pumpFor(1400);
+        endBarrier(server, "TOT/TCI captured: the next repeat arms the barrier, nothing deferred");
         check(f.radio.txTimeoutLatched() && !f.commands.contains("mox:on"),
               "TOT/TCI captured: the client's next repeated trx true is still refused");
         send("trx:0,false;");
@@ -4332,6 +4406,829 @@ void tciHardwareAndCwIgnoreDaxSelection()
     }
 }
 
+// A logger's contest window: callsign corrections on every keystroke, then a
+// message in the TCI 2.1 §3.2.2 long form. The corrections must key nothing
+// and the message must key only its words.
+void tciCwMsgFollowsTheSpec()
+{
+    Fixture f;
+    TciClient client;
+    TciServer server(&f.radio);
+    TxOperationIntegrationTestAccess::addNativeTciClient(server, client, f.radio);
+    const auto send = [&](const QString& line) {
+        TxOperationIntegrationTestAccess::nativeTciText(server, client, line);
+        for (int i = 0; i < 4; ++i) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    };
+    for (const QString& line : {QStringLiteral("cw_msg:V;"), QStringLiteral("cw_msg:VU;"),
+                                QStringLiteral("cw_msg:VU2;"), QStringLiteral("cw_msg:;")}) {
+        send(line);
+    }
+    check(f.commands.filter(QStringLiteral("cwx:")).isEmpty() && !f.commands.contains(QStringLiteral("mox:on")),
+          "cw_msg callsign corrections with no message key nothing");
+    send(QStringLiteral("cw_msg:0,_,VU2TMP, 5NN22 ;"));
+    check(f.commands.filter(QStringLiteral("cwx:")).filter(QRegularExpression(QStringLiteral("^cwx:(?!abort)")))
+              == QStringList({QStringLiteral("cwx:VU2TMP 5NN22")}),
+          "the long form keys prefix, callsign and suffix, not the receiver index or «_»");
+    send(QStringLiteral("cw_msg:VU2TMQ;"));
+    check(f.commands.filter(QRegularExpression(QStringLiteral("^cwx:(?!abort)"))).size() == 1,
+          "a correction after the message is handed over keys nothing more");
+    send(QStringLiteral("cw_msg:0,TU,RA6LH$2,599 004;"));
+    const QStringList sent = f.commands.filter(QRegularExpression(QStringLiteral("^cwx:(?!abort)")));
+    check(sent.size() == 2 && sent.last() == QStringLiteral("cwx:TU RA6LH RA6LH 599 004"),
+          "«CALL$2» keys the callsign twice");
+}
+
+void flushCwCommands()
+{
+    // Worker delivery, model action, acknowledgment and any follow-up.
+    for (int i = 0; i < 4; ++i) {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+    }
+}
+
+void settleCwAdmission()
+{
+    flushCwCommands();
+    // Allow several 10 ms retries after releasing a held write.
+    QEventLoop loop;
+    QTimer::singleShot(60, Qt::PreciseTimer, &loop, &QEventLoop::quit);
+    loop.exec();
+    flushCwCommands();
+}
+
+struct TciCwFixture {
+    using Access = TxOperationIntegrationTestAccess;
+    QStringList wire;
+    RadioConnection connection;
+    Fixture fixture;
+    RadioModel& radio{fixture.radio};
+    TciClient client;
+    TciServer server{&radio};
+
+    TciCwFixture()
+    {
+        Access::injectTcp(radio, connection, wire);
+        Access::setClientIdentity(connection, 0x12345678);
+        Access::addNativeTciClient(server, client, radio);
+    }
+
+    void post(const QString& text)
+    {
+        Access::nativeTciText(server, client, text);
+    }
+
+    void send(const QString& text)
+    {
+        post(text);
+        flushCwCommands();
+    }
+
+    qsizetype messages() const
+    {
+        return wire.filter(QStringLiteral("cwx send")).filter(QStringLiteral("VU2NEW")).size();
+    }
+};
+
+void tciQueuedCwMessageHonorsStop()
+{
+    using Access = TxOperationIntegrationTestAccess;
+    enum class Action { None, Stop, EmergencyStop, Esc };
+    const auto sends = [](Action action, bool holdInWorker) {
+        TciCwFixture f;
+        bool parsed = false;
+        QObject::connect(&f.client, &TciClient::textMessageReceived, &f.server,
+                         [&](const QString&) { parsed = true; });
+        if (holdInWorker) {
+            Access::holdNativeTciText(f.server, f.client);
+        }
+        QMetaObject::invokeMethod(&f.server, [&] {
+            f.post(QStringLiteral("cw_msg:0,_,VU2NEW,5NN;"));
+        }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(&f.radio, [&] {
+            check(parsed == !holdInWorker && f.messages() == 0, "message is at the selected queue boundary");
+            if (action == Action::Stop) {
+                f.radio.cancelLocalTransmit();
+            } else if (action == Action::EmergencyStop) {
+                f.radio.emergencyTransmitStop();
+            } else if (action == Action::Esc) {
+                f.radio.cwxModel().clearBuffer();
+            }
+            if (holdInWorker) {
+                Access::releaseNativeTciText(f.server, f.client, false);
+            }
+        }, Qt::QueuedConnection);
+        settleCwAdmission();
+        return f.messages();
+    };
+    for (bool worker : {false, true}) {
+        check(sends(Action::None, worker) == 1, "a fresh message reaches the writer once");
+        check(sends(Action::Stop, worker) == 0, "Stop discards queued CW input");
+        check(sends(Action::EmergencyStop, worker) == 0, "emergency Stop discards queued CW input");
+        check(sends(Action::Esc, worker) == 0, "Esc discards queued CW input");
+    }
+}
+
+void tciCwMessageRechecksAdmission()
+{
+    enum class Action { OwnStop, InterleavedStop, NestedClear, ReleaseInput, Overdue };
+    const auto sends = [](Action action) {
+        TciCwFixture f;
+        f.send(QStringLiteral("cw_macros:0,CQ TEST;"));
+        {
+            TxCoordinator::Dispatch held = f.radio.transmitOperation().beginDispatch(TxCoordinator::monotonicMs());
+            check(bool(held), "CW write held for admission");
+            if (action == Action::NestedClear) {
+                QObject::connect(&f.radio.cwxModel(), &CwxModel::transmissionCancelled, &f.server, [&] {
+                    f.radio.cwxModel().clearBuffer();
+                });
+            } else {
+                f.post(QStringLiteral("cw_macros_stop;"));
+                if (action == Action::InterleavedStop) {
+                    f.radio.cancelLocalTransmit();
+                }
+                flushCwCommands();
+            }
+            f.send(QStringLiteral("cw_msg:0,_,VU2NEW,5NN;"));
+            check(f.messages() == 0, "the held write prevents immediate admission");
+            if (action == Action::ReleaseInput) {
+                f.send(QStringLiteral("trx:0,false;"));
+            } else if (action == Action::Overdue) {
+                // No events until after the write returns and the deadline has passed.
+                QThread::msleep(2100);
+            }
+        }
+        settleCwAdmission();
+        return f.messages();
+    };
+    check(sends(Action::OwnStop) == 1, "a single own clear permits a timely retry");
+    check(sends(Action::InterleavedStop) == 0, "the queued clear cannot adopt the operator's Stop");
+    check(sends(Action::NestedClear) == 0, "an extra clear during replacement cancels the message");
+    check(sends(Action::ReleaseInput) == 0, "a release revokes the input held by the retry");
+    check(sends(Action::Overdue) == 0, "a stalled event loop cannot extend the admission deadline");
+}
+
+void tciCwMessageHonorsFrameOrder()
+{
+    TciCwFixture f;
+    f.send(QStringLiteral("cw_macros:0,CQ TEST;"));
+    {
+        TxCoordinator::Dispatch held = f.radio.transmitOperation().beginDispatch(TxCoordinator::monotonicMs());
+        f.send(QStringLiteral("cw_macros_stop;cw_msg:0,_,VU2NEW,5NN;"));
+        check(bool(held) && f.messages() == 0, "same-frame replacement waits behind its own clear");
+    }
+    settleCwAdmission();
+    check(f.messages() == 1 && f.wire.count(QStringLiteral("cwx clear")) == 1,
+          "a preceding stop in the same frame permits one replacement");
+    f.wire.clear();
+    f.send(QStringLiteral("cw_msg:0,_,VU2NEW,5NN;cw_macros_stop;"));
+    settleCwAdmission();
+    check(f.messages() == 0, "a following stop in the same frame cancels the pending message");
+}
+
+void tciCwMessageReplacesThroughInterlockGap()
+{
+    TciCwFixture f;
+    f.send(QStringLiteral("cw_macros:0,CQ TEST LONG;"));
+    const auto status = [&](const QString& fields) {
+        f.radio.handleStatusForTest(QStringLiteral("interlock"), CommandParser::parseKVs(fields));
+    };
+    status(QStringLiteral("tx_client_handle=0x12345678 state=TRANSMITTING source=SW tx_allowed=1"));
+    status(QStringLiteral("tx_client_handle=0x12345678 state=UNKEY_REQUESTED source= tx_allowed=1"));
+    status(QStringLiteral("tx_client_handle=0x00000000 state=READY source= tx_allowed=1"));
+    status(QStringLiteral("tx_client_handle=0x12345678 state=PTT_REQUESTED source=SW tx_allowed=1"));
+    status(QStringLiteral("tx_client_handle=0x12345678 state=TRANSMITTING source=SW tx_allowed=1"));
+    check(!f.radio.cwxActive() && f.wire.filter(QStringLiteral("cwx send")).size() == 1,
+          "interlock cycled before the first batch drained");
+    f.send(QStringLiteral("cw_msg:0,_,VU2NEW,5NN;"));
+    settleCwAdmission();
+    const qsizetype clear = f.wire.indexOf(QStringLiteral("cwx clear"));
+    check(clear >= 0 && f.messages() == 1 && !f.wire.mid(clear + 1).filter(QStringLiteral("VU2NEW")).isEmpty(),
+          "the sender's outstanding batch is cleared before replacement across an interlock gap");
+}
+
+// A cw_msg right behind its own client's stop or replacing clear: the stop's
+// `cwx clear` is still being written, and a send in the same turn would be
+// refused. The message must go out once the stop returns.
+void tciCwMsgAfterAStopReachesTheFlexWire()
+{
+    QStringList tcp;
+    RadioConnection connection;
+    Fixture f;
+    TxOperationIntegrationTestAccess::injectTcp(f.radio, connection, tcp);
+    TciClient client;
+    TciServer server(&f.radio);
+    TxOperationIntegrationTestAccess::addNativeTciClient(server, client, f.radio);
+    const auto send = [&](const QString& line) {
+        TxOperationIntegrationTestAccess::nativeTciText(server, client, line);
+        settleCwAdmission();
+    };
+    send(QStringLiteral("cw_macros:0,TEST VU2CPL TEST;"));
+    check(tcp.filter(QStringLiteral("cwx send")).size() == 1, "the CQ macro reaches the radio");
+    send(QStringLiteral("cw_macros_stop;"));
+    send(QStringLiteral("cw_msg:0,_,VU2TST, 5NN22 ;"));
+    const QStringList sends = tcp.filter(QStringLiteral("cwx send"));
+    check(sends.size() == 2 && sends.last().contains(QStringLiteral("VU2TST"))
+              && tcp.filter(QStringLiteral("cwx clear")).size() == 1,
+          "a cw_msg after a stop sends at once and issues no second clear");
+    tcp.clear();
+    send(QStringLiteral("cw_macros:0,TEST VU2CPL TEST;"));
+    send(QStringLiteral("cw_msg:0,TU,RA6LH,599 004;"));
+    const int clear = tcp.indexOf(QStringLiteral("cwx clear"));
+    const QStringList replaced = tcp.filter(QStringLiteral("cwx send"));
+    check(clear >= 0 && replaced.size() == 2 && replaced.last().contains(QStringLiteral("RA6LH"))
+              && tcp.indexOf(replaced.last()) > clear,
+          "a cw_msg while a macro is queued clears it, then sends the message");
+
+    const auto post = [&](const QString& line) {
+        TxOperationIntegrationTestAccess::nativeTciText(server, client, line);
+        flushCwCommands();
+    };
+
+    // The client's own cw_macros_stop, its `cwx clear` still being written
+    // when the message arrives: the message waits, then is sent once.
+    tcp.clear();
+    send(QStringLiteral("cw_macros:0,CQ TEST;"));
+    {
+        TxCoordinator::Dispatch writing = f.radio.transmitOperation().beginDispatch(TxCoordinator::monotonicMs());
+        check(bool(writing) && f.radio.transmitWritesInFlight(), "a transmit write is in flight");
+        post(QStringLiteral("cw_macros_stop;"));
+        post(QStringLiteral("cw_msg:0,_,VU2TST, 5NN22 ;"));
+        check(tcp.filter(QStringLiteral("VU2TST")).isEmpty(),
+              "behind its own client's stop the message waits and is not refused into nothing");
+    }
+    settleCwAdmission();
+    check(tcp.filter(QStringLiteral("cwx send")).filter(QStringLiteral("VU2TST")).size() == 1,
+          "once its own stop's write returns the waiting message is sent");
+
+    // The client's own text replaced while a write is in flight.
+    tcp.clear();
+    send(QStringLiteral("cw_macros:0,CQ TEST;"));
+    {
+        TxCoordinator::Dispatch writing = f.radio.transmitOperation().beginDispatch(TxCoordinator::monotonicMs());
+        check(bool(writing) && f.radio.transmitWritesInFlight(), "a transmit write is in flight");
+        send(QStringLiteral("cw_msg:0,_,VU2WRT,5NN;"));
+        check(tcp.filter(QStringLiteral("VU2WRT")).isEmpty(),
+              "while a write is in flight the message waits");
+    }
+    settleCwAdmission();
+    check(tcp.filter(QStringLiteral("cwx send")).filter(QStringLiteral("VU2WRT")).size() == 1,
+          "once the write returns the waiting message is sent");
+
+    // A stop this client did not cause: the message is not held for it.
+    tcp.clear();
+    send(QStringLiteral("cw_macros:0,CQ TEST;"));
+    const TxCoordinator::Operation keyed = f.radio.transmitOperation();
+    TxOperationIntegrationTestAccess::coordinator(f.radio).emergencyStop();
+    check(f.radio.transmitRecovering(), "the stop leaves TX admission closed until it is acknowledged");
+    send(QStringLiteral("cw_msg:0,_,VU2EMS,5NN;"));
+    check(TxOperationIntegrationTestAccess::coordinator(f.radio).acknowledgeStopped(keyed),
+          "the radio acknowledges the stop");
+    settleCwAdmission();
+    check(tcp.filter(QStringLiteral("VU2EMS")).isEmpty(),
+          "a cw_msg behind an emergency stop it did not cause is refused, not held");
+
+    // While a message waits behind its own stop, any other stop cancels it.
+    // Each case: the client's own text, a write in flight, the replacing
+    // cw_msg waits, then the cancel. Let the next retry observe the release.
+    const auto cancelWhileWaiting = [&](const QString& call, auto cancel) {
+        tcp.clear();
+        send(QStringLiteral("cw_macros:0,CQ TEST;"));
+        bool waited = false;
+        {
+            TxCoordinator::Dispatch writing =
+                f.radio.transmitOperation().beginDispatch(TxCoordinator::monotonicMs());
+            post(QStringLiteral("cw_msg:0,_,%1,5NN;").arg(call));
+            waited = bool(writing) && tcp.filter(call).isEmpty();
+            cancel();
+        }
+        settleCwAdmission();
+        return waited && tcp.filter(call).isEmpty();
+    };
+    check(cancelWhileWaiting(QStringLiteral("VU2ESC"), [&] { f.radio.cwxModel().clearBuffer(); }),
+          "an operator Esc in AetherSDR cancels a cw_msg still waiting for admission");
+    check(cancelWhileWaiting(QStringLiteral("VU2OLD"), [&] { post(QStringLiteral("cw_macros_stop;")); }),
+          "a cw_macros_stop cancels a message still waiting for the stop before it");
+
+    // A stop that does not go through CWX cancels a waiting message too, even
+    // when no CWX text is left to clear: only the stop count can.
+    // The client's own CQ and stop come first, so its later stop is its own.
+    tcp.clear();
+    send(QStringLiteral("cw_macros:0,CQ TEST;"));
+    send(QStringLiteral("cw_macros_stop;"));
+    send(QStringLiteral("trx:0,true;"));
+    const TxCoordinator::Operation stopped = f.radio.transmitOperation();
+    bool emgWaited = false;
+    {
+        TxCoordinator::Dispatch writing = stopped.beginDispatch(TxCoordinator::monotonicMs());
+        post(QStringLiteral("cw_macros_stop;"));
+        post(QStringLiteral("cw_msg:0,_,VU2EMG,5NN;"));
+        emgWaited = bool(writing) && !f.radio.cwxActive() && tcp.filter(QStringLiteral("VU2EMG")).isEmpty();
+        const quint64 clearsBefore = f.radio.cwxModel().clearCount();
+        f.radio.emergencyTransmitStop();
+        check(f.radio.cwxModel().clearCount() == clearsBefore,
+              "the emergency stop clears no CWX text, so only the stop count can cancel the message");
+    }
+    (void)TxOperationIntegrationTestAccess::coordinator(f.radio).acknowledgeStopped(stopped);
+    settleCwAdmission();
+    check(emgWaited && tcp.filter(QStringLiteral("VU2EMG")).isEmpty(),
+          "an emergency stop cancels a cw_msg still waiting for admission");
+
+    // After that stop a new message is the operator's new intent: it keys.
+    tcp.clear();
+    send(QStringLiteral("cw_msg:0,_,VU2NEW,5NN;"));
+    check(tcp.filter(QStringLiteral("cwx send")).filter(QStringLiteral("VU2NEW")).size() == 1,
+          "a cw_msg sent after the emergency stop still reaches the radio");
+}
+
+// A cw_msg waiting for admission waits under its client's own TX request, so
+// the client closing ends it like any other text it sent (#6187). Another
+// client closing does not.
+void tciCwMsgWaitingEndsWithItsClient()
+{
+    using A = TxOperationIntegrationTestAccess;
+    const auto connectClient = [](TciServer& server, RadioModel& radio) {
+        QPointer<TciClient> client = new TciClient;   // onClientDisconnected deleteLater()s it
+        A::addNativeTciClient(server, *client, radio);
+        A::wireTciDisconnect(server, *client);
+        return client;
+    };
+    // Each case: the sender's own cw_macros_stop with a write in flight, so
+    // its cw_msg waits with no CWX text active and nothing for a disconnect
+    // to clear (no cancel counter moves). `close` runs while it waits; the
+    // write then returns before the next admission check.
+    const auto waitThen = [&](auto close) {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        A::injectTcp(f.radio, connection, tcp);
+        TciServer server(&f.radio);
+        QPointer<TciClient> sender = connectClient(server, f.radio);
+        QPointer<TciClient> bystander = connectClient(server, f.radio);
+        A::nativeTciText(server, *sender, QStringLiteral("cw_macros:0,CQ TEST;"));
+        settleCwAdmission();
+        bool waited = false;
+        {
+            TxCoordinator::Dispatch writing =
+                f.radio.transmitOperation().beginDispatch(TxCoordinator::monotonicMs());
+            A::nativeTciText(server, *sender, QStringLiteral("cw_macros_stop;"));
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+            A::nativeTciText(server, *sender, QStringLiteral("cw_msg:0,_,VU2BYE,5NN;"));
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+            waited = bool(writing) && !f.radio.cwxActive() && tcp.filter(QStringLiteral("VU2BYE")).isEmpty();
+            close(server, sender, bystander);
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+        settleCwAdmission();
+        const bool sent = tcp.filter(QStringLiteral("cwx send")).filter(QStringLiteral("VU2BYE")).size() == 1;
+        delete sender.data();
+        delete bystander.data();
+        return std::pair{waited, sent};
+    };
+    const auto bySender = waitThen([](TciServer& server, QPointer<TciClient>& sender, QPointer<TciClient>&) {
+        A::dropNativeTciClient(server, *sender);
+    });
+    check(bySender.first, "fixture: the cw_msg waits behind its own stop, with no CWX text active");
+    check(!bySender.second, "a cw_msg still waiting when its client closes is never sent");
+    const auto byOther = waitThen([](TciServer& server, QPointer<TciClient>&, QPointer<TciClient>& bystander) {
+        A::dropNativeTciClient(server, *bystander);
+    });
+    check(byOther.first && byOther.second,
+          "another client closing leaves the waiting cw_msg alone, and it is sent");
+}
+
+// A cw_msg waits only behind its own client's stop or clear, and replaces
+// only its own client's text. A newer message from the same client replaces
+// one still waiting; a coordinator stop cancels it. Escapes are decoded in
+// cw_macros text.
+void tciCwMsgStaysInItsOwnLane()
+{
+    using A = TxOperationIntegrationTestAccess;
+    const auto connectClient = [](TciServer& server, RadioModel& radio) {
+        QPointer<TciClient> client = new TciClient;   // onClientDisconnected deleteLater()s it
+        A::addNativeTciClient(server, *client, radio);
+        A::wireTciDisconnect(server, *client);
+        return client;
+    };
+    // R4: another client's TCI PTT keys, the operator's emergency stop ends
+    // it, then this client's request arrives, then the stop is acknowledged.
+    // Neither cw_macros nor cw_msg is held for a stop this client did not cause.
+    {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        A::injectTcp(f.radio, connection, tcp);
+        TciServer server(&f.radio);
+        QPointer<TciClient> keyer = connectClient(server, f.radio);
+        QPointer<TciClient> sender = connectClient(server, f.radio);
+        A::nativeTciText(server, *keyer, QStringLiteral("trx:0,true;"));
+        settleCwAdmission();
+        const TxCoordinator::Operation keyed = f.radio.transmitOperation();
+        f.radio.emergencyTransmitStop();
+        A::nativeTciText(server, *sender, QStringLiteral("cw_macros:0,VU2MAC;"));
+        flushCwCommands();
+        A::nativeTciText(server, *sender, QStringLiteral("cw_msg:0,_,VU2MSG,5NN;"));
+        flushCwCommands();
+        (void)A::coordinator(f.radio).acknowledgeStopped(keyed);
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).isEmpty(),
+              "R4: behind another's emergency stop, cw_macros and cw_msg both send nothing");
+        delete keyer.data();
+        delete sender.data();
+    }
+    // X2: the operator's Stop ends another client's TCI PTT while a write is
+    // still in flight; a cw_msg arrives during the write.
+    {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        A::injectTcp(f.radio, connection, tcp);
+        TciServer server(&f.radio);
+        QPointer<TciClient> keyer = connectClient(server, f.radio);
+        QPointer<TciClient> sender = connectClient(server, f.radio);
+        A::nativeTciText(server, *keyer, QStringLiteral("trx:0,true;"));
+        settleCwAdmission();
+        const TxCoordinator::Operation keyed = f.radio.transmitOperation();
+        {
+            TxCoordinator::Dispatch writing = keyed.beginDispatch(TxCoordinator::monotonicMs());
+            f.radio.cancelLocalTransmit();
+            A::nativeTciText(server, *sender, QStringLiteral("cw_msg:0,_,VU2X2,5NN;"));
+            flushCwCommands();
+        }
+        (void)A::coordinator(f.radio).acknowledgeStopped(keyed);
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("VU2X2")).isEmpty(),
+              "X2: a cw_msg arriving during the write of another's Stop is not held and sends nothing");
+        delete keyer.data();
+        delete sender.data();
+    }
+    // Same client, its own cw_macros_stop with the clear still being
+    // written: the one case that waits, and it sends once.
+    {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        A::injectTcp(f.radio, connection, tcp);
+        TciServer server(&f.radio);
+        QPointer<TciClient> sender = connectClient(server, f.radio);
+        A::nativeTciText(server, *sender, QStringLiteral("cw_macros:0,CQ TEST;"));
+        settleCwAdmission();
+        {
+            TxCoordinator::Dispatch writing =
+                f.radio.transmitOperation().beginDispatch(TxCoordinator::monotonicMs());
+            A::nativeTciText(server, *sender, QStringLiteral("cw_macros_stop;"));
+            flushCwCommands();
+            A::nativeTciText(server, *sender, QStringLiteral("cw_msg:0,_,VU2OWN,5NN;"));
+            flushCwCommands();
+            check(bool(writing) && tcp.filter(QStringLiteral("VU2OWN")).isEmpty(),
+                  "fixture: behind its own stop the message waits");
+        }
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).filter(QStringLiteral("VU2OWN")).size() == 1,
+              "behind its own client's stop, the waiting cw_msg is sent once");
+        delete sender.data();
+    }
+    // X1: the operator's CWX panel text is keying; a TCI cw_msg arrives. The
+    // operator's text wins: no clear, and the message is not sent over it.
+    {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        A::injectTcp(f.radio, connection, tcp);
+        TciServer server(&f.radio);
+        QPointer<TciClient> sender = connectClient(server, f.radio);
+        f.radio.cwxModel().send(QStringLiteral("OPERATOR CQ"));
+        settleCwAdmission();
+        const bool operatorKeying = f.radio.cwxActive() && tcp.filter(QStringLiteral("cwx send")).size() == 1;
+        tcp.clear();
+        A::nativeTciText(server, *sender, QStringLiteral("cw_msg:0,_,VU2MSG,5NN;"));
+        settleCwAdmission();
+        check(operatorKeying && tcp.filter(QStringLiteral("cwx clear")).isEmpty()
+                  && tcp.filter(QStringLiteral("VU2MSG")).isEmpty(),
+              "X1: a cw_msg neither clears nor replaces the operator's CWX text");
+        delete sender.data();
+    }
+    // Another client's text is keying: a cw_msg does not replace it either.
+    {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        A::injectTcp(f.radio, connection, tcp);
+        TciServer server(&f.radio);
+        QPointer<TciClient> other = connectClient(server, f.radio);
+        QPointer<TciClient> sender = connectClient(server, f.radio);
+        A::nativeTciText(server, *other, QStringLiteral("cw_macros:0,OTHER CQ;"));
+        settleCwAdmission();
+        const bool otherKeying = f.radio.cwxActive() && tcp.filter(QStringLiteral("OTHER")).size() == 1;
+        tcp.clear();
+        A::nativeTciText(server, *sender, QStringLiteral("cw_msg:0,_,VU2MSG,5NN;"));
+        settleCwAdmission();
+        check(otherKeying && tcp.filter(QStringLiteral("cwx clear")).isEmpty()
+                  && tcp.filter(QStringLiteral("VU2MSG")).isEmpty(),
+              "a cw_msg neither clears nor replaces another client's CW text");
+        delete other.data();
+        delete sender.data();
+    }
+    // A newer cw_msg from the same client replaces its own one still waiting.
+    {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        A::injectTcp(f.radio, connection, tcp);
+        TciServer server(&f.radio);
+        QPointer<TciClient> sender = connectClient(server, f.radio);
+        A::nativeTciText(server, *sender, QStringLiteral("cw_macros:0,CQ TEST;"));
+        settleCwAdmission();
+        {
+            TxCoordinator::Dispatch writing =
+                f.radio.transmitOperation().beginDispatch(TxCoordinator::monotonicMs());
+            A::nativeTciText(server, *sender, QStringLiteral("cw_msg:0,_,VU2OLD,5NN;"));
+            flushCwCommands();
+            A::nativeTciText(server, *sender, QStringLiteral("cw_msg:0,_,VU2NEW,5NN;"));
+            flushCwCommands();
+        }
+        settleCwAdmission();
+        const QStringList sends = tcp.filter(QStringLiteral("cwx send"));
+        check(sends.filter(QStringLiteral("VU2OLD")).isEmpty() && sends.filter(QStringLiteral("VU2NEW")).size() == 1,
+              "a newer cw_msg replaces one still waiting; only the newer one is sent");
+        delete sender.data();
+    }
+    // A coordinator stop with no CWX text left to clear cancels a message
+    // waiting behind its own client's stop: only the stop count can. The
+    // client's own CQ and stop come first, so its later stop is its own.
+    {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        A::injectTcp(f.radio, connection, tcp);
+        TciServer server(&f.radio);
+        QPointer<TciClient> sender = connectClient(server, f.radio);
+        A::nativeTciText(server, *sender, QStringLiteral("cw_macros:0,CQ TEST;"));
+        settleCwAdmission();
+        A::nativeTciText(server, *sender, QStringLiteral("cw_macros_stop;"));
+        settleCwAdmission();
+        A::nativeTciText(server, *sender, QStringLiteral("trx:0,true;"));
+        settleCwAdmission();
+        const TxCoordinator::Operation keyed = f.radio.transmitOperation();
+        bool waited = false;
+        {
+            TxCoordinator::Dispatch writing = keyed.beginDispatch(TxCoordinator::monotonicMs());
+            A::nativeTciText(server, *sender, QStringLiteral("cw_macros_stop;"));
+            flushCwCommands();
+            A::nativeTciText(server, *sender, QStringLiteral("cw_msg:0,_,VU2COR,5NN;"));
+            flushCwCommands();
+            waited = bool(writing) && f.radio.transmitWritesInFlight() && !f.radio.cwxActive()
+                && tcp.filter(QStringLiteral("VU2COR")).isEmpty();
+            const quint64 clearsBefore = f.radio.cwxModel().clearCount();
+            A::coordinator(f.radio).emergencyStop();
+            check(f.radio.cwxModel().clearCount() == clearsBefore,
+                  "the coordinator stop clears no CWX text, so only the stop count can cancel the message");
+        }
+        (void)A::coordinator(f.radio).acknowledgeStopped(keyed);
+        settleCwAdmission();
+        check(waited && tcp.filter(QStringLiteral("VU2COR")).isEmpty(),
+              "a coordinator stop cancels a cw_msg waiting on an in-flight write");
+        delete sender.data();
+    }
+    // Escapes are decoded in cw_macros text.
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,5NN~TU R^ 73*;"));
+        settleCwAdmission();
+        check(f.commands.contains(QStringLiteral("cwx:5NN,TU R: 73;")),
+              "cw_macros text has ^ ~ * decoded to : , ;");
+        delete client.data();
+    }
+}
+
+// A cw_msg waits only behind a closure its own client made. A stop or clear
+// made earlier by the operator, a safety path or another client is not
+// waited through, even when this client then sends its own cw_macros_stop.
+// Another client's stop alone never lets it wait, and a client whose own
+// earlier text has ended does not replace the operator's text.
+void tciCwMsgWaitsOnlyBehindItsOwnClosure()
+{
+    using A = TxOperationIntegrationTestAccess;
+    const auto connectClient = [](TciServer& server, RadioModel& radio) {
+        QPointer<TciClient> client = new TciClient;   // onClientDisconnected deleteLater()s it
+        A::addNativeTciClient(server, *client, radio);
+        A::wireTciDisconnect(server, *client);
+        return client;
+    };
+    enum class Earlier {
+        EmergencyStop, OperatorStop, OtherClientStop, OperatorEsc, OtherClientStopOnly, OtherStopsOwnText
+    };
+    // Sends of the sender's cw_msg after `earlier` closes admission.
+    const auto sendsAfter = [&](Earlier earlier) {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        A::injectTcp(f.radio, connection, tcp);
+        TciServer server(&f.radio);
+        QPointer<TciClient> other = connectClient(server, f.radio);
+        QPointer<TciClient> sender = connectClient(server, f.radio);
+        switch (earlier) {
+        case Earlier::EmergencyStop:
+        case Earlier::OperatorStop:
+            A::nativeTciText(server, *other, QStringLiteral("trx:0,true;"));
+            break;
+        case Earlier::OtherClientStop:
+        case Earlier::OtherStopsOwnText:
+            A::nativeTciText(server, *other, QStringLiteral("cw_macros:0,OTHER CQ;"));
+            break;
+        case Earlier::OperatorEsc:
+        case Earlier::OtherClientStopOnly:
+            A::nativeTciText(server, *sender, QStringLiteral("cw_macros:0,CQ TEST;"));
+            break;
+        }
+        settleCwAdmission();
+        const TxCoordinator::Operation keyed = f.radio.transmitOperation();
+        {
+            TxCoordinator::Dispatch writing;
+            if (earlier != Earlier::EmergencyStop) {
+                writing = keyed.beginDispatch(TxCoordinator::monotonicMs());
+            }
+            switch (earlier) {
+            case Earlier::EmergencyStop:
+                f.radio.emergencyTransmitStop();
+                break;
+            case Earlier::OperatorStop:
+                f.radio.cancelLocalTransmit();
+                break;
+            case Earlier::OtherClientStop:
+            case Earlier::OtherClientStopOnly:
+            case Earlier::OtherStopsOwnText:
+                A::nativeTciText(server, *other, QStringLiteral("cw_macros_stop;"));
+                flushCwCommands();
+                break;
+            case Earlier::OperatorEsc:
+                f.radio.cwxModel().clearBuffer();
+                break;
+            }
+            if (earlier == Earlier::OtherStopsOwnText) {
+                check(bool(writing) && tcp.filter(QStringLiteral("OTHER")).size() == 1
+                          && tcp.count(QStringLiteral("cwx clear")) == 1,
+                      "the other client stopped its own text with a write in flight");
+            } else if (earlier != Earlier::OtherClientStopOnly) {
+                A::nativeTciText(server, *sender, QStringLiteral("cw_macros_stop;"));
+                flushCwCommands();
+            }
+            A::nativeTciText(server, *sender, QStringLiteral("cw_msg:0,_,VU2LATE,5NN;"));
+            flushCwCommands();
+        }
+        (void)A::coordinator(f.radio).acknowledgeStopped(keyed);
+        settleCwAdmission();
+        const qsizetype sends = tcp.filter(QStringLiteral("cwx send")).filter(QStringLiteral("VU2LATE")).size();
+        delete other.data();
+        delete sender.data();
+        return sends;
+    };
+    check(sendsAfter(Earlier::EmergencyStop) == 0,
+          "an emergency stop, then the client's own cw_macros_stop: the cw_msg is not held through the emergency stop");
+    check(sendsAfter(Earlier::OperatorStop) == 0,
+          "the operator's Stop in flight, then the client's own cw_macros_stop: the cw_msg is not held through it");
+    check(sendsAfter(Earlier::OtherClientStop) == 0,
+          "another client's cw_macros_stop in flight, then this client's own: the cw_msg is not held through it");
+    check(sendsAfter(Earlier::OperatorEsc) == 0,
+          "the operator's Esc in flight, then the client's own cw_macros_stop: the cw_msg is not held through it");
+    check(sendsAfter(Earlier::OtherClientStopOnly) == 0,
+          "another client's cw_macros_stop in flight: this client's cw_msg is refused, not held");
+
+    check(sendsAfter(Earlier::OtherStopsOwnText) == 0,
+          "a verified stop grants a wait only to the client that stopped its own text");
+
+    // This client's own text ran first, so its request is bound to a CWX
+    // intent. The operator's Esc ends it and the operator's CWX text keys:
+    // the cw_msg neither clears nor replaces the operator's text.
+    {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        A::injectTcp(f.radio, connection, tcp);
+        TciServer server(&f.radio);
+        QPointer<TciClient> sender = connectClient(server, f.radio);
+        A::nativeTciText(server, *sender, QStringLiteral("cw_macros:0,CQ TEST;"));
+        settleCwAdmission();
+        const bool ownKeyed = tcp.filter(QStringLiteral("cwx send")).size() == 1;
+        f.radio.cwxModel().clearBuffer();
+        settleCwAdmission();
+        f.radio.cwxModel().send(QStringLiteral("OPERATOR CQ"));
+        settleCwAdmission();
+        const bool operatorKeying = f.radio.cwxActive() && tcp.filter(QStringLiteral("OPERATOR")).size() == 1;
+        tcp.clear();
+        A::nativeTciText(server, *sender, QStringLiteral("cw_msg:0,_,VU2MSG,5NN;"));
+        settleCwAdmission();
+        check(ownKeyed && operatorKeying && tcp.filter(QStringLiteral("cwx clear")).isEmpty()
+                  && tcp.filter(QStringLiteral("VU2MSG")).isEmpty(),
+              "after its own earlier text, a cw_msg neither clears nor replaces the operator's CWX text");
+        delete sender.data();
+    }
+}
+
+// The operator's F1 before its macro text has synced goes out as a radio-side
+// macro with no character count, so its intent ends at hand-off while the
+// radio may still be keying it. A client's text queued behind it does not
+// make the keying text the client's own: its cw_msg does not clear the
+// operator's macro.
+void tciCwMsgLeavesAnUntrackedOperatorMacro()
+{
+    using A = TxOperationIntegrationTestAccess;
+    QStringList tcp;
+    RadioConnection connection;
+    Fixture f;
+    A::injectTcp(f.radio, connection, tcp);
+    TciServer server(&f.radio);
+    QPointer<TciClient> sender = new TciClient;
+    A::addNativeTciClient(server, *sender, f.radio);
+    A::wireTciDisconnect(server, *sender);
+    f.radio.cwxModel().sendMacro(1);
+    settleCwAdmission();
+    const bool macroSent = tcp.contains(QStringLiteral("cwx macro send 1"));
+    A::nativeTciText(server, *sender, QStringLiteral("cw_macros:0,TU;"));
+    settleCwAdmission();
+    const bool queued = tcp.filter(QStringLiteral("cwx send")).filter(QStringLiteral("TU")).size() == 1;
+    tcp.clear();
+    A::nativeTciText(server, *sender, QStringLiteral("cw_msg:0,_,VU2P7,5NN;"));
+    settleCwAdmission();
+    check(macroSent && queued, "fixture: the unsynced F1 goes out as a radio-side macro and the client's text queues behind it");
+    check(tcp.filter(QStringLiteral("cwx clear")).isEmpty(),
+          "a cw_msg does not clear an operator's radio-side macro that may still be keying");
+    delete sender.data();
+}
+
+// An own closure older than the 2 s window opens no wait.
+void tciCwMsgOwnClosureExpires()
+{
+    using A = TxOperationIntegrationTestAccess;
+    QStringList tcp;
+    RadioConnection connection;
+    Fixture f;
+    A::injectTcp(f.radio, connection, tcp);
+    TciServer server(&f.radio);
+    QPointer<TciClient> sender = new TciClient;
+    A::addNativeTciClient(server, *sender, f.radio);
+    A::wireTciDisconnect(server, *sender);
+    A::nativeTciText(server, *sender, QStringLiteral("cw_macros:0,CQ TEST;"));
+    settleCwAdmission();
+    bool writing = false;
+    {
+        // The client's own stop, its write still in flight after 2 s.
+        TxCoordinator::Dispatch write = f.radio.transmitOperation().beginDispatch(TxCoordinator::monotonicMs());
+        A::nativeTciText(server, *sender, QStringLiteral("cw_macros_stop;"));
+        flushCwCommands();
+        QThread::msleep(2100);
+        writing = bool(write) && f.radio.transmitWritesInFlight();
+        A::nativeTciText(server, *sender, QStringLiteral("cw_msg:0,_,VU2OLD,5NN;"));
+        flushCwCommands();
+    }
+    settleCwAdmission();
+    check(writing && tcp.filter(QStringLiteral("VU2OLD")).isEmpty(),
+          "an own stop older than 2 s opens no wait: the cw_msg is refused, not held");
+    delete sender.data();
+}
+
+// TCI TX audio that arrives through the server's IO worker opens the
+// tci_active window, so a DAX bridge block fed right after it yields (#7827).
+// This pins TciServer::setAudioEngine()'s txPcmReady -> feedTciTxAudio wiring:
+// routed to feedDaxTxAudio instead, the frame never opens the window.
+void tciTxAudioThroughTheServerHoldsOffTheBridge()
+{
+    Fixture f;
+    f.backend->caps.hostModulates = true;
+    f.backend->caps.takesTxAudioOverSeam = true;
+    AudioEngine audio;
+    audio.setHostModulation(true);
+    TciClient client;
+    TciServer server(&f.radio);
+    server.setAudioEngine(&audio);
+    TxOperationIntegrationTestAccess::addNativeTciClient(server, client, f.radio);
+    TxOperationIntegrationTestAccess::wireTciBinary(server, client);
+    TxOperationIntegrationTestAccess::nativeTciText(server, client, QStringLiteral("trx:0,true,tci;"));
+    TciAudioHeader header{};
+    header.type = 2;
+    header.format = 3;
+    header.sampleRate = 48000;
+    header.channels = 1;
+    header.length = 1920;
+    QByteArray frame(reinterpret_cast<const char*>(&header), sizeof(header));
+    frame.append(QByteArray(1920 * static_cast<int>(sizeof(float)), '\0'));
+    TxOperationIntegrationTestAccess::sendTciBinary(client, frame);
+    for (int i = 0; i < 4; ++i) {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+    }
+    const auto tciActive = [&] {
+        return audio.daxTxFeedDiagnostics().value("dropped").toObject().value("tci_active").toInt();
+    };
+    const int before = tciActive();
+    audio.feedDaxTxAudio(QByteArray(128 * 2 * sizeof(float), '\0'),
+                         TxOperationIntegrationTestAccess::tciMedia(server));
+    check(TxOperationIntegrationTestAccess::tciAudioBlocks(server) > 0 && tciActive() == before + 1,
+          "a TCI frame through the server holds the DAX bridge off as tci_active");
+}
+
 void tciHostModulationIgnoresDaxSelection()
 {
     // Exercise the HL2 capability path with the existing injected seam;
@@ -4454,7 +5351,7 @@ void tciCwTextEndsWithItsClient()
         Fixture f;
         TciServer server(&f.radio);
         QPointer<TciClient> client = connectClient(server, f.radio);
-        A::nativeTciText(server, *client, QStringLiteral("cw_msg:CQ;"));
+        A::nativeTciText(server, *client, QStringLiteral("cw_msg:0,_,CQ,;"));
         pump();
         A::dropNativeTciClient(server, *client);
         pump();
@@ -4595,6 +5492,167 @@ void tciCwTextEndsWithItsClient()
               "text sent inside a trx over still ends with its client after trx:false");
         delete client.data();
     }
+}
+
+// #7812 follow-up: a key-up sent during the owner's own unkey is held until the
+// unkey edge's drain replays it. An owed route retry (#7589) can hold that
+// drain back, so the entry outlives the release. A new over keyed by the same
+// client in that gap must take its place: the hold timer must not decline it
+// mid-over, and the drain must not replay it once that over ends.
+void tciNewOverSupersedesItsHeldKeyUp()
+{
+    using A = TxOperationIntegrationTestAccess;
+    Fixture f;
+    // The radio reports its own PTT, as a Flex does through interlock status:
+    // the TX edges below come only from radioKeyedEdge(), so the radio can
+    // stay keyed after the release, the window this test needs.
+    f.backend->caps.hasRadioPttReadback = true;
+    TciClient socket;
+    QStringList replies;
+    socket.textSink = [&replies](const QString& message) -> qint64 {
+        replies.append(message.trimmed());
+        return message.size();
+    };
+    TciServer server(&f.radio);
+    A::addTciClient(server, socket, f.radio);
+    const auto drain = [] {
+        for (int i = 0; i != 6; ++i) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    };
+
+    A::tciRequest(server, socket, true);
+    drain();
+    A::radioKeyedEdge(f.radio, true);
+    drain();
+    A::tciRequest(server, socket, false);     // release; the radio is still keyed
+    drain();
+    A::tciRequest(server, socket, true);      // held during the owner's own unkey
+    drain();
+    A::oweTciRouteRetry(server);
+    A::radioKeyedEdge(f.radio, false);        // the unkey edge's drain is held back
+    drain();
+    check(A::tciKeyUpHeldForRelease(server),
+          "held key-up: an owed route retry leaves it held after the release ends");
+
+    f.commands.clear();
+    replies.clear();
+    A::tciRequest(server, socket, true);      // a new over by the same client
+    drain();
+    A::radioKeyedEdge(f.radio, true);
+    drain();
+    check(f.commands.contains(QStringLiteral("mox:on")) && !A::hasDeferredTciRequest(server),
+          "held key-up: a new over by its client keys and takes the held entry's place");
+
+    AetherTest::pumpFor(1500);                // past the hold limit
+    check(!replies.contains(QStringLiteral("trx:0,false;"))
+              && !f.commands.contains(QStringLiteral("mox:off")),
+          "held key-up: the hold timer does not decline the new over");
+
+    A::tciRequest(server, socket, false);
+    drain();
+    A::radioKeyedEdge(f.radio, false);
+    drain();
+    A::settleTciOwedRoute(server);
+    drain();
+    // A smoke check: the client's own trx:false clears its pending entry, so
+    // this holds without the drop too. tciRadioEndedOverDoesNotReplayItsHeldKeyUp
+    // pins the replay that matters.
+    check(f.commands.count(QStringLiteral("mox:on")) == 1,
+          "held key-up: the new over ends with one mox:on");
+}
+
+// The new over ends on the radio side (interlock, timeout, another station)
+// inside the hold window, with no trx:false from the client. The held key-up it
+// replaced must not be replayed by the drain that follows and key again.
+void tciRadioEndedOverDoesNotReplayItsHeldKeyUp()
+{
+    using A = TxOperationIntegrationTestAccess;
+    Fixture f;
+    f.backend->caps.hasRadioPttReadback = true;
+    TciClient socket;
+    socket.textSink = [](const QString& message) -> qint64 { return message.size(); };
+    TciServer server(&f.radio);
+    A::addTciClient(server, socket, f.radio);
+    const auto drain = [] {
+        for (int i = 0; i != 6; ++i) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    };
+
+    A::tciRequest(server, socket, true);
+    drain();
+    A::radioKeyedEdge(f.radio, true);
+    drain();
+    A::tciRequest(server, socket, false);
+    drain();
+    A::tciRequest(server, socket, true);      // held
+    drain();
+    A::oweTciRouteRetry(server);
+    A::radioKeyedEdge(f.radio, false);        // the drain is held back
+    drain();
+    f.commands.clear();
+    A::tciRequest(server, socket, true);      // a new over
+    drain();
+    A::radioKeyedEdge(f.radio, true);
+    drain();
+    A::radioKeyedEdge(f.radio, false);        // the radio ends it, well inside 1250 ms
+    drain();
+    A::settleTciOwedRoute(server);
+    drain();
+    check(f.commands.count(QStringLiteral("mox:on")) == 1 && !A::hasDeferredTciRequest(server),
+          "held key-up: a radio-ended new over is not re-keyed by the held entry");
+}
+
+// A key-up for another receiver while the client's key-up is still held refuses
+// both, after the release as during it: neither receiver keys with the request
+// and audio source captured for the first.
+void tciOtherReceiverAfterTheReleaseRefusesBoth()
+{
+    using A = TxOperationIntegrationTestAccess;
+    Fixture f;
+    f.backend->caps.hasRadioPttReadback = true;
+    f.backend->connected = false;
+    if (!f.radio.automationApplySliceFixture(1, QStringLiteral("B")) || !f.radio.slice(1)) {
+        qFatal("Could not install the second slice fixture");
+    }
+    f.backend->connected = true;
+    TciClient socket;
+    QStringList replies;
+    socket.textSink = [&replies](const QString& message) -> qint64 {
+        replies.append(message.trimmed());
+        return message.size();
+    };
+    TciServer server(&f.radio);
+    A::addTciClient(server, socket, f.radio);
+    const auto drain = [] {
+        for (int i = 0; i != 6; ++i) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    };
+
+    A::tciRequest(server, socket, true);
+    drain();
+    A::radioKeyedEdge(f.radio, true);
+    drain();
+    A::tciRequest(server, socket, false);
+    drain();
+    A::tciRequest(server, socket, true);      // held, receiver 0
+    drain();
+    A::oweTciRouteRetry(server);
+    A::radioKeyedEdge(f.radio, false);
+    drain();
+    f.commands.clear();
+    replies.clear();
+    A::tciRequest(server, socket, true, 1);   // receiver 1, after the release
+    drain();
+    check(replies.contains(QStringLiteral("trx:0,false;"))
+              && replies.contains(QStringLiteral("trx:1,false;"))
+              && !f.commands.contains(QStringLiteral("mox:on"))
+              && !A::hasDeferredTciRequest(server),
+          "held key-up: another receiver's key-up after the release refuses both");
+    A::settleTciOwedRoute(server);
+    drain();
 }
 
 void tciProducerLifetimes()
@@ -5164,8 +6222,23 @@ int main(int argc, char** argv)
     tciRefusedInputCannotClassifyFreshRequest();
     tciRefusedPromotionCannotClassifyFreshRequest();
     tciHardwareAndCwIgnoreDaxSelection();
+    tciCwMsgFollowsTheSpec();
+    tciQueuedCwMessageHonorsStop();
+    tciCwMessageRechecksAdmission();
+    tciCwMessageHonorsFrameOrder();
+    tciCwMessageReplacesThroughInterlockGap();
+    tciCwMsgAfterAStopReachesTheFlexWire();
+    tciCwMsgWaitingEndsWithItsClient();
+    tciCwMsgStaysInItsOwnLane();
+    tciCwMsgWaitsOnlyBehindItsOwnClosure();
+    tciCwMsgLeavesAnUntrackedOperatorMacro();
+    tciCwMsgOwnClosureExpires();
     tciHostModulationIgnoresDaxSelection();
+    tciTxAudioThroughTheServerHoldsOffTheBridge();
     tciProducerLifetimes();
+    tciNewOverSupersedesItsHeldKeyUp();
+    tciRadioEndedOverDoesNotReplayItsHeldKeyUp();
+    tciOtherReceiverAfterTheReleaseRefusesBoth();
     tciKeyerReleasesOnlyItsOwnKey();
     tciKeyerPracticeToneKeepsItsOwner();
     tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath();

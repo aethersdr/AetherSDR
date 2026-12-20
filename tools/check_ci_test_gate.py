@@ -6,8 +6,8 @@ The per-PR workflow (.github/workflows/ci.yml) does not run the test suite. It
 runs a hand-picked allow-list of tests, each behind its own `ctest -R` step on
 the platform job whose toolchain the test's claim is about. That list is
 FROZEN: no new test joins it. The full suite runs unfiltered in
-.github/workflows/full-suite.yml on every push to main (minutes after a merge,
-and the fastest signal a contributor will get) and again in
+.github/workflows/full-suite.yml post-merge on main (one run at a time, and the
+fastest signal a contributor will get) and again in
 .github/workflows/sanitizers.yml weekly under ASan+UBSan and TSan. A test
 declared in tests/tests.cmake and built by the default configure is on BOTH the
 moment it is declared, and that is where a new test belongs.
@@ -308,8 +308,8 @@ def main() -> int:
             print(f"  {n}  ({where})")
         print()
         print("The per-PR test gate is frozen. A test declared in tests/tests.cmake")
-        print("and built by the default configure already runs unfiltered on every")
-        print("push to main (.github/workflows/full-suite.yml) and again weekly")
+        print("and built by the default configure already runs unfiltered")
+        print("post-merge on main (.github/workflows/full-suite.yml) and again weekly")
         print("(.github/workflows/sanitizers.yml); it does not")
         print("also get a `ctest -R` step on a PR workflow. Drop the step. If a")
         print("maintainer has decided this test is an exception, add its name to")

@@ -431,6 +431,127 @@ void bandTransitionHoldsAdaptiveCap()
     if (third >= 0) { f.backend->answer(static_cast<size_t>(third)); }
     check(settled.isEmpty(), "a reply that arrives after the pan is gone announces nothing");
 }
+
+// #7578: Link Rates and Clone hold their writes to a pan whose band change is
+// in flight. The latest value of each field comes back once the change
+// settles, whatever the radio answered and whatever the new band reported,
+// unless the operator wrote that field on the pan since; a session end or pan
+// removal drops them.
+void heldDisplayWritesFollowTheBandChange()
+{
+    using Field = PanDisplayField;
+    using Kind = RadioControlReply::Kind;
+    const QString id = QStringLiteral("0x40000000");
+    const QString status = QStringLiteral("display pan %1").arg(id);
+    const auto bandChange = [&id](PanControlFixture& f, const char* band) {
+        f.radio.requestPanBand(id, QString::fromLatin1(band));
+        return f.backend->commands().indexOf(QStringLiteral("display pan set %1 band=%2").arg(id, QLatin1String(band)));
+    };
+    const auto ready = [&id](PanControlFixture& f) {
+        f.publish(id, QStringLiteral("0x42000000"));
+        f.clear();
+    };
+
+    struct Ending { const char* name; RadioControlReply reply; };
+    const Ending endings[]{
+        {"accepted", {Kind::Accepted, 0, {}}},
+        {"refused by the radio", {Kind::Failed, 0x50000016, QStringLiteral("refused")}},
+        // What FlexBackend::dispatchControl reports for a command
+        // FlexCommandSession expired unanswered (flex_command_session_test
+        // timeoutAfterWriteIsUnknown).
+        {"expired", {Kind::Failed, -1, QStringLiteral("No radio response; execution is unknown.")}},
+    };
+    for (const Ending& ending : endings) {
+        PanControlFixture f;
+        ready(f);
+        QStringList settled;
+        QObject::connect(&f.radio, &RadioModel::panBandSettled, &f.radio,
+                         [&](const QString& pan) { settled.append(pan); });
+        const QByteArray name(ending.name);
+        check(!f.radio.holdPanDisplayWrite(id, Field::FrameRate, 30),
+              "a pan with no band change in flight takes the write now");
+        const qsizetype band = bandChange(f, "40m");
+        check(band >= 0 && f.radio.holdsPanDisplayWrites(id)
+                  && f.radio.holdPanDisplayWrite(id, Field::FrameRate, 30)
+                  && f.radio.holdPanDisplayWrite(id, Field::FrameRate, 40)
+                  && f.radio.holdPanDisplayWrite(id, Field::WaterfallColorGain, 60),
+              "an in-flight pan holds the writes");
+        check(f.radio.takeHeldPanDisplayWrites(id).isEmpty(), "nothing comes back while in flight");
+        if (band >= 0) { f.backend->answer(static_cast<size_t>(band), ending.reply); }
+        const QHash<Field, int> held = f.radio.takeHeldPanDisplayWrites(id);
+        check(settled == QStringList{id} && held.size() == 2 && held.value(Field::FrameRate) == 40
+                  && held.value(Field::WaterfallColorGain) == 60,
+              QByteArray("band change " + name + ": the latest held value of each field comes back").constData());
+        check(f.radio.takeHeldPanDisplayWrites(id).isEmpty(), "held writes come back once");
+    }
+
+    {
+        PanControlFixture f;
+        ready(f);
+        const qsizetype band = bandChange(f, "40m");
+        f.radio.holdPanDisplayWrite(id, Field::FrameRate, 30);
+        f.radio.holdPanDisplayWrite(id, Field::WaterfallRate, 70);
+        f.radio.holdPanDisplayWrite(id, Field::WaterfallColorGain, 60);
+        f.status(status, {{QStringLiteral("fps"), QStringLiteral("20")}});
+        f.status(QStringLiteral("display waterfall 0x42000000"), {{QStringLiteral("line_duration"), QStringLiteral("50")}});
+        f.status(status, {{QStringLiteral("average"), QStringLiteral("3")}});
+        f.radio.holdPanDisplayWrite(id, Field::Average, 5);
+        f.radio.holdPanDisplayWrite(id, Field::WeightedAverage, 1);
+        f.radio.requestPanDisplay(f.radio.panadapter(id), {Field::WeightedAverage, false});
+        if (band >= 0) { f.backend->answer(static_cast<size_t>(band)); }
+        const QHash<Field, int> held = f.radio.takeHeldPanDisplayWrites(id);
+        check(f.radio.panadapter(id) && f.radio.panadapter(id)->fps() == 20,
+              "the new band's FPS report reached the pan");
+        check(f.radio.panadapter(id) && f.radio.panadapter(id)->waterfallLineDuration() == 50,
+              "the new band's waterfall rate report reached the pan");
+        check(held.value(Field::FrameRate) == 30, "the new band's FPS report does not supersede the held FPS");
+        check(held.value(Field::WaterfallRate) == 70,
+              "the new band's waterfall report does not supersede the held rate");
+        check(held.value(Field::Average) == 5, "a move after a radio report is kept");
+        check(!held.contains(Field::WeightedAverage), "a direct write after the move supersedes the held value");
+        check(held.value(Field::WaterfallColorGain) == 60 && held.size() == 4,
+              "every other held field is kept");
+    }
+
+    {
+        PanControlFixture f;
+        ready(f);
+        QStringList settled;
+        QObject::connect(&f.radio, &RadioModel::panBandSettled, &f.radio,
+                         [&](const QString& pan) { settled.append(pan); });
+        const qsizetype band = bandChange(f, "40m");
+        f.radio.holdPanDisplayWrite(id, Field::FrameRate, 30);
+        TxOperationIntegrationTestAccess::disconnected(f.radio);
+        if (band >= 0) { f.backend->answer(static_cast<size_t>(band), {Kind::Cancelled, -1, QStringLiteral("retired")}); }
+        check(f.radio.takeHeldPanDisplayWrites(id).isEmpty(),
+              "a disconnect before the reply drops the held writes");
+    }
+
+    {
+        PanControlFixture f;
+        ready(f);
+        const qsizetype band = bandChange(f, "40m");
+        f.radio.holdPanDisplayWrite(id, Field::FrameRate, 30);
+        TxOperationIntegrationTestAccess::newSession(f.radio);
+        if (band >= 0) { f.backend->answer(static_cast<size_t>(band)); }
+        check(f.radio.takeHeldPanDisplayWrites(id).isEmpty(),
+              "a session change before the reply drops the held writes");
+    }
+
+    {
+        PanControlFixture f;
+        ready(f);
+        const qsizetype band = bandChange(f, "40m");
+        f.radio.holdPanDisplayWrite(id, Field::FrameRate, 30);
+        f.remove(id);
+        f.publish(id, QStringLiteral("0x42000000"));
+        const qsizetype next = bandChange(f, "20m");
+        if (band >= 0) { f.backend->answer(static_cast<size_t>(band)); }
+        if (next >= 0) { f.backend->answer(static_cast<size_t>(next)); }
+        check(f.radio.takeHeldPanDisplayWrites(id).isEmpty(),
+              "a removed pan's held writes do not reach a new pan with its ID");
+    }
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -445,6 +566,7 @@ int main(int argc, char** argv)
     deferredGeometry();
     staleDisplayAndGainInfo();
     bandTransitionHoldsAdaptiveCap();
+    heldDisplayWritesFollowTheBandChange();
     std::printf("%d failure(s)\n", failures);
     return failures ? 1 : 0;
 }

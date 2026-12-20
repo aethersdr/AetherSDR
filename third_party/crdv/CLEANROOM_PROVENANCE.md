@@ -99,6 +99,18 @@ contract, deterministic tests, verification record, and content manifest were
 updated together so the current shipped artifact remains mechanically
 auditable.
 
+## Post-delivery DV3000 speech framing correction
+
+The integration change in AetherSDR PR #8006 corrects the speech packet
+layout in `docs/dstar-thumbdv-functional-spec.md`, `src/dv3000.c` and
+`tests/test_main.c`. The protocol reference is the DVSI AMBE-3000F manual
+version 4.0 listed above, sections 6.7–6.10. SPEECHD has a one-byte count
+followed by big-endian samples. A complete DCMODE field may follow them.
+
+This correction covers serial framing only. The original isolated team's
+attestation below applies to its delivery. The hardware still performs
+all AMBE encoding and decoding.
+
 ## Attestation
 
 The implementation team did not access AetherSDR source, Git metadata or history, `third_party/smartsdr-dsp`, the source-analysis conversation, or any implementation from dimant/dstardocs, md380emu, mbevocoder, or other copyleft D-STAR/AMBE source. The hardware remains solely responsible for AMBE encode and decode.
