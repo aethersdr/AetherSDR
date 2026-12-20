@@ -1627,6 +1627,42 @@ static void testDroppedFrameIsRetriedWithinN2()
           "N2 ends a link whose frames keep being dropped");
 }
 
+static void testQueueAheadExtendsTheWatchdog()
+{
+    for (const auto report : {&Ax25Connection::notifyTxStarted, &Ax25Connection::notifyTxCompleted,
+                              &Ax25Connection::notifyTxDropped}) {
+        TestLink t;
+        t.link.setExternalTxPacing(true);
+        t.open();
+        t.link.sendData("paced");
+        const int armedMs = t.t1IntervalMs();
+        for (QTimer* timer : t.link.findChildren<QTimer*>()) {
+            if (timer->isActive()) { timer->start(5000); } // most of the wait has passed
+        }
+        (t.link.*report)(QByteArray("another sender's frame"));
+        CHECK(armedMs > 60000 && t.t1IntervalMs() == armedMs,
+              "a frame leaving the queue ahead of ours restarts our wait");
+    }
+}
+
+static void testAcknowledgedCopyIsWithdrawn()
+{
+    TestLink t;
+    t.link.setExternalTxPacing(true);
+    t.open();
+    t.link.sendData("first");
+    const QByteArray first = t.raw.last();
+    CHECK(!t.link.isAcknowledged(first), "an outstanding I-frame is still needed");
+    t.receiveS(FrameType::RR, 1, false, false);
+    t.link.sendData("second");
+    CHECK(t.link.isAcknowledged(first), "its queued copy is useless once acknowledged");
+    CHECK(!t.link.isAcknowledged(t.raw.last()), "the next I-frame is still needed");
+    const QByteArray poll = Frame::makeS(call("N0BBB"), call("N0AAA"), FrameType::RR, 0, true, true).encode();
+    const QByteArray other = Frame::makeI(call("N0CCC"), call("N0AAA"), 0, 0, true, "x").encode();
+    CHECK(!t.link.isAcknowledged(poll) && !t.link.isAcknowledged(other),
+          "polls and frames for other stations are left alone");
+}
+
 static void testKeyUpShortensTheQueuedWatchdog()
 {
     TestLink t;
@@ -1762,6 +1798,8 @@ int main(int argc, char** argv)
     testLearnedT1StaysWithItsPeer();
     testDeferredRejectSurvivesOtherTraffic();
     testDroppedFrameIsRetriedWithinN2();
+    testQueueAheadExtendsTheWatchdog();
+    testAcknowledgedCopyIsWithdrawn();
     testKeyUpShortensTheQueuedWatchdog();
     testNegotiatedLimits();
     testBusyPeerPolling();

@@ -46,7 +46,7 @@ The 1200-baud receiver uses a Direwolf-derived AFSK demodulator. The 300-baud HF
 
 The modem chooses a starting packet length, retry timer and preamble for the baud rate. HF starts at 64 bytes and VHF at 128. Repeated retries can shorten subsequent packets. Shorter packets can help with isolated errors, but take more key-ups to carry the same message. The modem grows them again after clean acknowledgments. Raise **TXD flags** if a transverter clips the start of a burst.
 
-Before sending, the modem listens for other packet stations. On a clear channel it waits a short random time, so two stations are less likely to key together. On a busy channel it waits for a gap. If the channel stays busy for 60 seconds it drops the packet and says so in the log. Terminal and Mailbox sessions then retry it. At 300 baud a reply can wait a second or more after the other station stops, because the modem needs that long to be sure the channel is clear.
+Before sending, the modem listens for other packet stations. On a clear channel it waits a short random time, so two stations are less likely to key together. On a busy channel it waits for a gap. If it finds no gap within 60 seconds it drops the packet and says so in the log. Terminal and Mailbox sessions then retry it. At 300 baud a reply can wait a second or more after the other station stops, because the modem needs that long to be sure the channel is clear.
 
 **Tips for receive level:** avoid clipping (peaks around −10 dBFS are fine) and don't chase every missed decode with AF gain once the tones are clearly visible.
 

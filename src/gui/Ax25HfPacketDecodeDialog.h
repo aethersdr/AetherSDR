@@ -295,7 +295,9 @@ private:
                                   const TxCoordinator::Request& input,
                                   const kiss::TxParameters& params);
     void maybeStartNextKissTx();
+    void enqueueLinkTx(const QByteArray& raw, const TxCoordinator::Request& input);
     void scheduleCsmaRetry(int delayMs);
+    bool queuedTxStreamReady();
     void notifyLinksTxStarted(const QByteArray& raw);
     void notifyLinksTxCompleted(const QByteArray& raw);
     void notifyLinksTxDropped(const QByteArray& raw);
@@ -434,6 +436,7 @@ private:
     // Channel access for the modem's shared TX queue.
     QTimer* m_csmaTimer{nullptr};
     QElapsedTimer m_csmaClock;
+    qint64 m_txStreamWaitSinceMs{-1};
 
     // Shared station-heard log (feeds the terminal MHEARD + quick-connect).
     HeardList* m_heard{nullptr};
@@ -505,6 +508,7 @@ private:
     // PTT tail (ms) after TX audio, before unkey. Operator-tunable via TXTAIL
     // to shrink the half-duplex turnaround so we hear the peer's next frame sooner.
     int m_txTailMs{150};
+    std::array<int, 5> m_linkTimingInputs{};
     std::optional<int> m_txTailOverrideMs; // a KISS client's own frame is on the air
     int activeTxTailMs() const { return m_txTailOverrideMs.value_or(m_txTailMs); }
     QString m_lastDialedCall; // persisted across restarts (last BBS connected)

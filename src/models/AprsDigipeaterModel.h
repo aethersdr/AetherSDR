@@ -70,6 +70,7 @@ signals:
     void repeated(const QString& line);
     void dropped();
     void queued();
+    void discarded(const QByteArray& raw); // pushed out of a full queue
     void disarmed();
     void activity(const QString& line);
 private:

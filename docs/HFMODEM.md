@@ -86,8 +86,8 @@ The shared half-duplex queue uses the carrier detector (§5.2) while the
 receiver is enabled. A clear indication is no guarantee that the channel is
 free.
 
-- A frame never keys while the detector reports busy. After 60 s of a busy
-  channel it is dropped and logged. A connected link treats that like a frame
+- A frame never keys while the detector reports busy. If the channel is busy
+  60 s after the frame first had to wait, it is dropped and logged. A connected link treats that like a frame
   lost on the air: T1 retries it and N2 ends the link.
 - After the channel clears or a packet is received, wait 100 ms at 1200 baud
   or 200 ms at 300 baud (DWAIT).

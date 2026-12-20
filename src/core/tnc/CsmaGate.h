@@ -9,7 +9,8 @@ namespace AetherSDR {
 
 // Decides when the frame at the head of the modem's transmit queue may key on a
 // shared half-duplex channel: wait out a busy channel, leave a short gap after
-// it clears, then draw against the KISS persistence value once per slot.
+// it clears, then draw against the KISS persistence value once per slot. A frame
+// still blocked 60 s after it first met a busy channel is dropped.
 // A frame never keys into a detected carrier. Pure logic, so the caller supplies
 // the clock and the carrier state.
 class CsmaGate {

@@ -160,6 +160,9 @@ public:
     void notifyTxCompleted(const QByteArray& raw);
     // The frame left the queue without being sent.
     void notifyTxDropped(const QByteArray& raw);
+    // True for one of our I-frames the peer has already acknowledged, so a copy
+    // still waiting to be sent is useless.
+    bool isAcknowledged(const QByteArray& raw) const;
 
     // Optional carrier-sense provider so T2 defers emitting a standalone RR/REJ
     // if the peer is actively mid-frame on a half-duplex burst.
@@ -298,6 +301,8 @@ private:
     void updateAdaptivePaclenOnCleanAck();
     void syncTimersForHopCount();
     double nextJitterUnit() const;
+    int queuedWatchdogMs() const;
+    void refreshQueuedWatchdog();
     void startT1(const QByteArray& queuedFrame = {});
     void stopT1();
     void onT1Timeout();

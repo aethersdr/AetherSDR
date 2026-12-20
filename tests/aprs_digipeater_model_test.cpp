@@ -76,11 +76,15 @@ int main(int argc, char** argv)
     model.enqueue("stale digi", true);
     check(model.isEmpty(), "late digi delivery refused");
     model.setEnabled(true);
+    QByteArray discarded;
+    QObject::connect(&model, &AprsDigipeaterModel::discarded,
+                     [&](const QByteArray& raw) { discarded += raw; });
     for (int i = 0; i < 70; ++i) {
         model.enqueue(QByteArray::number(i), i % 2 == 0);
     }
     check(model.size() == 64, "all producers share capacity bound");
     check(model.dequeue().raw == "6", "overflow discards oldest");
+    check(discarded == "012345", "each discarded frame is reported");
     model.setBaud(300);
     check(!model.isEnabled() && disarms == 3, "profile switch disarms");
     while (!model.isEmpty()) {

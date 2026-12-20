@@ -70,7 +70,8 @@ void AprsDigipeaterModel::enqueue(const QByteArray& raw, bool digi,
         }
     }
     if (m_queue.size() >= kMaxQueueDepth) {
-        m_queue.dequeue();
+        const QByteArray oldest = m_queue.dequeue().raw;
+        emit discarded(oldest);
         emit activity(QStringLiteral("Modem TX queue full; dropping oldest pending frame."));
     }
     m_queue.enqueue({raw, digi, input, kiss, ++m_lastFrameId});

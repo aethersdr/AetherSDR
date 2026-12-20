@@ -116,7 +116,11 @@ void Ax25Connection::notifyTxStarted(const QByteArray& raw)
             break;
         }
     }
-    if (!m_externalTxPacing || !m_t1PendingTx || raw != m_t1PendingFrame) { return; }
+    if (!m_externalTxPacing || !m_t1PendingTx) { return; }
+    if (raw != m_t1PendingFrame) {
+        refreshQueuedWatchdog();
+        return;
+    }
     m_lastTxStartedMs = now;
     // Extend the pending-TX safety watchdog once audio actually starts keying
     // so T1 never expires mid-transmission and queues a duplicate retry behind it.
@@ -128,10 +132,37 @@ void Ax25Connection::notifyTxStarted(const QByteArray& raw)
     }
 }
 
+void Ax25Connection::refreshQueuedWatchdog()
+{
+    // Each frame ahead of ours may use its own full wait for a clear channel.
+    if (m_lastTxStartedMs < 0 && m_t1->isActive()) {
+        m_t1->start(queuedWatchdogMs());
+    }
+}
+
+int Ax25Connection::queuedWatchdogMs() const
+{
+    return std::min(ax25::kAx25MaxT1Ms + kTxQueuedMarginMs,
+                    effectiveT1Ms() + expectedIFrameAirtimeMs() + kTxQueuedMarginMs);
+}
+
+bool Ax25Connection::isAcknowledged(const QByteArray& raw) const
+{
+    if (m_state != State::Connected) {
+        return false;
+    }
+    const auto frame = Frame::decode(raw);
+    return frame && frame->type == FrameType::I && frame->src == m_local
+        && frame->dest == m_remote && (frame->ns - m_va + 8) % 8 >= outstanding();
+}
+
 void Ax25Connection::notifyTxDropped(const QByteArray& raw)
 {
-    if (!m_externalTxPacing || !m_t1PendingTx || m_state == State::Disconnected
-        || raw.isEmpty() || raw != m_t1PendingFrame) {
+    if (!m_externalTxPacing || !m_t1PendingTx || m_state == State::Disconnected || raw.isEmpty()) {
+        return;
+    }
+    if (raw != m_t1PendingFrame) {
+        refreshQueuedWatchdog();
         return;
     }
     // Treat it like a frame lost on the air: T1 retries it and N2 bounds that.
@@ -143,7 +174,11 @@ void Ax25Connection::notifyTxCompleted(const QByteArray& raw)
     if (!m_externalTxPacing || !m_t1PendingTx || m_state == State::Disconnected) {
         return;
     }
-    if (raw.isEmpty() || raw != m_t1PendingFrame) {
+    if (raw.isEmpty()) {
+        return;
+    }
+    if (raw != m_t1PendingFrame) {
+        refreshQueuedWatchdog();
         return;
     }
     m_t1PendingTx = false;
@@ -183,7 +218,6 @@ void Ax25Connection::startT1(const QByteArray& queuedFrame)
     // the peer still alive". Polling an idle link while frames are in flight
     // would just add traffic to a link that is already waiting.
     stopT3();
-    const int timeoutMs = effectiveT1Ms();
     // A partial ACK or a busy peer can restart T1 without queuing anything.
     // Do not wait for completion of a previous, unrelated transmission.
     m_lastTxStartedMs = -1;
@@ -192,11 +226,9 @@ void Ax25Connection::startT1(const QByteArray& queuedFrame)
     if (m_t1PendingTx) {
         // Safety watchdog while the frame waits in the radio TX/CSMA FIFO;
         // notifyTxCompleted() re-arms T1 accurately once PTT releases.
-        const int watchdogMs = std::min(ax25::kAx25MaxT1Ms + kTxQueuedMarginMs,
-                                        timeoutMs + expectedIFrameAirtimeMs() + kTxQueuedMarginMs);
-        m_t1->start(watchdogMs);
+        m_t1->start(queuedWatchdogMs());
     } else {
-        m_t1->start(timeoutMs);
+        m_t1->start(effectiveT1Ms());
     }
 }
 
