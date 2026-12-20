@@ -1216,6 +1216,15 @@ void testChannelBusyCoversTheWholeTransmission()
             const size_t settle = static_cast<size_t>(cfg.sampleRate * (hf ? 0.5 : 0.2));
             report((label + "channelBusy detects a transmission joined partway").c_str(),
                    busyThroughout(shim, rest, cfg.sampleRate, settle, rest.size()));
+
+            // The same, after a closed squelch that outlasted the longest frame.
+            AetherAx25LibmodemShim quiet;
+            quiet.configure(cfg);
+            std::vector<float> opening(static_cast<size_t>(cfg.sampleRate * (hf ? 20 : 6)), 0.0f);
+            const size_t opens = opening.size();
+            opening.insert(opening.end(), rest.begin(), rest.end());
+            report((label + "channelBusy detects a transmission when a closed squelch opens").c_str(),
+                   busyThroughout(quiet, opening, cfg.sampleRate, opens + settle, opening.size()));
         }
     }
 }
