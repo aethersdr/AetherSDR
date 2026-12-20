@@ -25,6 +25,10 @@ The script checks your machine before downloading (about 2 GB): glibc 2.34+ on x
 
 Machines the release Qt cannot support cannot build AetherSDR from source: Linux below those glibc versions, CPU architectures Qt publishes no binaries for, and Macs below macOS 14.5 (Xcode 16 needs 14.5).
 
+### GCC 16 (Linux)
+
+Building with GNU compilers needs **GCC 16** or newer, the compiler every release is built with; Clang needs version 23 or newer on Linux. CMake stops at configure, and says why, with an older compiler or with a libstdc++ older than GCC 16's. Arch, Fedora 44 and newer, and Debian testing ship GCC 16, and Ubuntu 26.04 and newer have it as `g++-16`. On Ubuntu 22.04 and 24.04, Debian 13 and Raspberry Pi OS, `.github/docker/fetch-gcc.sh` installs the toolchain the releases use, after checking its SHA-256. [docs/BUILDING.md](https://github.com/aethersdr/AetherSDR/blob/main/docs/BUILDING.md#compiler-gcc-16) has the steps. The prebuilt AppImages do not need it.
+
 ### Dependencies
 
 Everything except Qt and qtkeychain comes from the system. Copy the current line for your distribution from the [README](https://github.com/aethersdr/AetherSDR#dependencies). It covers Arch / CachyOS / Manjaro, Debian / Ubuntu / Linux Mint, Fedora and macOS (Homebrew), and includes FFTW, RTL-SDR, PortAudio, hidapi, PipeWire and the X11/xcb libraries Qt's binaries need.
