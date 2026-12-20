@@ -43,7 +43,6 @@
 #include <QFile>
 #endif
 
-#include <QImageReader>
 #include <QPainter>
 #include <QPainterPath>
 #include <QResizeEvent>
@@ -79,6 +78,7 @@
 #include <QCoreApplication>
 #include <QCursor>
 #include <QGuiApplication>
+#include <QImageReader>
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QEvent>
