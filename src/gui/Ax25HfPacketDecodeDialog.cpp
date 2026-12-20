@@ -2141,8 +2141,16 @@ QJsonObject Ax25HfPacketDecodeDialog::automationCommand(const QString& verb,
                        {QStringLiteral("pms"), pms}};
 }
 
+std::array<int, 5> Ax25HfPacketDecodeDialog::linkTimingInputs() const
+{
+    return {m_shimConfig.baud, m_txTailMs, m_shimConfig.txPreambleFlags,
+            m_terminal ? m_terminal->retryOverrideSecs() : 0,
+            m_terminal ? m_terminal->paclenOverride() : 0};
+}
+
 void Ax25HfPacketDecodeDialog::applyLinkTimingProfile()
 {
+    m_linkTimingInputs = linkTimingInputs();
     // Our own keying overhead is dead air on every transmission, so it is part
     // of the round-trip budget the timers are sized from.
     const int txOverheadMs = kTxLeadMs + kTxDaxSettleMs + m_txTailMs;
@@ -4470,10 +4478,7 @@ void Ax25HfPacketDecodeDialog::applyTerminalConfigFromTerminal(bool persist)
         m_terminalWidget->setCharset(m_terminal->charset());
     }
     // A live link has adapted its timing, so display settings must not reset it.
-    const std::array timingInputs{m_shimConfig.baud, m_txTailMs, m_shimConfig.txPreambleFlags,
-                                  m_terminal->retryOverrideSecs(), m_terminal->paclenOverride()};
-    if (timingInputs != m_linkTimingInputs) {
-        m_linkTimingInputs = timingInputs;
+    if (linkTimingInputs() != m_linkTimingInputs) {
         applyLinkTimingProfile();
     }
     if (persist) {

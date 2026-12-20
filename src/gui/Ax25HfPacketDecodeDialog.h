@@ -275,6 +275,7 @@ private:
     // Push the active modem profile's air-interface timing into the terminal and
     // the mailbox, so T1/T2/T3 and paclen track the baud rate instead of being
     // hardcoded for VHF. See Ax25LinkTiming.h and docs/HFMODEM.md §1.
+    std::array<int, 5> linkTimingInputs() const;
     void applyLinkTimingProfile();
     // Reset a persisted T1 that cannot work on the active profile back to Auto,
     // explaining why in the system log. Only touches values that are physically
