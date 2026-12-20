@@ -6272,6 +6272,12 @@ void tciKeyerDurationEndsTheElement()
                   && edges == QList<bool>({true, false, true, false}),
               "a release without a duration leaves the client's presses timed");
         edges.clear();
+        send(*late, "keyer:0,false,0;");
+        send(*late, "keyer:0,true,40;");
+        check(waitFor([&edges] { return edges.size() == 2; }, 3000)
+                  && edges == QList<bool>({true, false}),
+              "a release with a zero duration leaves the client's presses timed");
+        edges.clear();
         send(*late, "keyer:0,false,40;");
         send(*late, "keyer:0,true,40;");
         pumpFor(300);

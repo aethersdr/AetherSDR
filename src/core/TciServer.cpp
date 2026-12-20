@@ -6441,14 +6441,11 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
     }, Qt::QueuedConnection);
 }
 
-// keyer: keys through this client's TX producer. The key-up reuses the
-// key-down's request, so it can only release a key this client pressed, never
-// the operator's or another client's (#5873). A key-down refused while host CW
-// text plays leaves nothing held, so its key-up is ignored (#7347 ruling); one
-// the radio declined while practising holds its practice sidetone instead.
-// A timed key-down (CwKeyer's elements) is released after its duration through
-// that same key-up path; the client's next keyer command replaces it. A
-// key-down from a client other than the TCI PTT owner is refused.
+// keyer: keys through this client's TX producer; the key-up reuses the
+// key-down's request, so it releases only this client's key (#5873). A refused
+// key-down holds nothing, so its key-up is ignored (#7347); a declined one while
+// practising holds its sidetone. A timed key-down is released through that key-up
+// path. A key-down from a client other than the TCI PTT owner is refused.
 void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRequest& request)
 {
     if (!m_model || !client) {
