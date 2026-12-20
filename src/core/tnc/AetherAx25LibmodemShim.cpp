@@ -1069,8 +1069,9 @@ struct AetherAx25LibmodemShim::Impl {
                 const float jitter = grp.afskBank ? grp.afskBank->slicerClockJitter(i)
                                                   : grp.fmBank->slicerClockJitter(i);
                 const DecodeLane& lane = grp.slicers[i];
+                // The lock lasts one frame past the last flag or quiet spell.
                 if (jitter < maxJitter && lane.dcdBitsSinceIdle >= kIdleLockoutBits
-                    && lane.dcdBitsSinceFlag <= kMaxBitsWithoutFlag) {
+                    && std::min(lane.dcdBitsSinceFlag, lane.dcdBitsSinceIdle) <= kMaxBitsWithoutFlag) {
                     ++locked;
                 }
             }
@@ -1258,8 +1259,7 @@ struct AetherAx25LibmodemShim::Impl {
         lane.dcdPrevNrzi = tone;
         lane.dcdShift = static_cast<uint8_t>((lane.dcdShift >> 1) | (nrz << 7));
         ++lane.dcdBitsSinceFlag;
-        lane.dcdBitsSinceIdle = lane.dcdShift == 0xFF
-            ? 0 : std::min(lane.dcdBitsSinceIdle + 1, kIdleLockoutBits);
+        lane.dcdBitsSinceIdle = lane.dcdShift == 0xFF ? 0 : lane.dcdBitsSinceIdle + 1;
         if (lane.dcdShift == 0x7E) {
             if (lane.dcdBitsSinceFlag == 8) {
                 ++lane.dcdAlignedFlags;
