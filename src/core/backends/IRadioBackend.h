@@ -1323,6 +1323,9 @@ signals:
     void disconnected();
     void disconnectStatus(const QString& message);
     void connectionError(const QString& reason);
+    // Emitted just before connectionError when automatic retry cannot help, such
+    // as a refused certificate.
+    void connectionRefused(const QString& reason);
 
     // A RADIO-CONFIGURATION problem the operator should fix that does not end the
     // session. connectionError is fatal (RadioModel always starts its reconnect timer

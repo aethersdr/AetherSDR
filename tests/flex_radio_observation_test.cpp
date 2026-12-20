@@ -77,6 +77,17 @@ private slots:
         QVERIFY(!FlexWanSessionTestAccess::certificatePending(model));
     }
 
+    void certificateRefusalReachesTheModelBeforeItsError()
+    {
+        RadioModel model;
+        WanConnection& wire = FlexWanSessionTestAccess::connect(model);
+        QStringList order;
+        connect(&model, &RadioModel::connectionRefused, this, [&](const QString& reason) { order.append("refused:" + reason); });
+        connect(&model, &RadioModel::connectionError, this, [&](const QString& reason) { order.append("error:" + reason); });
+        emit wire.certificateRefused("no pin");
+        QTRY_COMPARE(order, (QStringList{"refused:no pin", "error:no pin"}));
+    }
+
     void partialAndInvalidFields()
     {
         const auto value = decodeFlexRadioStatus(QStringLiteral("radio"), {

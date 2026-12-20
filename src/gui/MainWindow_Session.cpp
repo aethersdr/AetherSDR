@@ -1124,19 +1124,13 @@ void MainWindow::wireDiscovery()
             return;
         }
 
-        m_wanReconnectTimer.stop();
-        m_wanReconnectAttemptInProgress = false;
-        m_pendingWanRadio = {};
-        m_connPanel->setStatusText("SmartLink sign-in required");
-        statusBar()->showMessage("SmartLink reconnect stopped: " + err, 5000);
-        setPanadapterConnectionAnimation(false);
-        if (m_reconnectDlg) {
-            QDialog* reconnectDialog = m_reconnectDlg;
-            m_reconnectDlg = nullptr;
-            reconnectDialog->close();
-            reconnectDialog->deleteLater();
+        // Still signed in: the refresh never reached Auth0, as during the link
+        // outage being retried. Keep the retry running.
+        if (m_smartLink.isAuthenticated()) {
+            m_wanReconnectAttemptInProgress = false;
+            return;
         }
-        showConnectionDialog();
+        endWanReconnect(err);
     });
     connect(&m_smartLink, &SmartLinkAccountModel::serverConnected,
             this, [this] {
@@ -1588,6 +1582,8 @@ void MainWindow::wireRadioModel()
     connect(&m_radioModel, &RadioModel::guiClientRegistrationFailed,
             this, &MainWindow::showTerminalConnectionFailure);
     connect(&m_radioModel, &RadioModel::radioWakeFailed,
+            this, &MainWindow::showTerminalConnectionFailure);
+    connect(&m_radioModel, &RadioModel::connectionRefused,
             this, &MainWindow::showTerminalConnectionFailure);
     connect(&m_radioModel, &RadioModel::certFingerprintMismatch,
             this, &MainWindow::onWanCertFingerprintMismatch);

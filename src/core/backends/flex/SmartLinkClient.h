@@ -67,6 +67,7 @@ public:
 
     bool isConnected()     const { return m_serverConnected; }
     bool isAuthenticated() const { return m_authenticated; }
+    bool signInPending()   const { return m_authRequestInProgress; }
     QString publicIp()     const { return m_publicIp; }
     QString callsign()     const { return m_userCallsign; }
     QString firstName()    const { return m_userFirstName; }

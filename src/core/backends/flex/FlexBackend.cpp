@@ -127,6 +127,7 @@ FlexBackend::FlexBackend(QObject* parent)
         emit disconnected();
     });
     connect(m_wanSession.get(), &FlexWanSession::errorOccurred, this, &IRadioBackend::connectionError);
+    connect(m_wanSession.get(), &FlexWanSession::refused, this, &IRadioBackend::connectionRefused);
     connect(m_wanSession.get(), &FlexWanSession::versionReceived, this, &IRadioBackend::connectionVersionReceived);
     connect(m_wanSession.get(), &FlexWanSession::certificateRequired, this, &IRadioBackend::connectionCertificateRequired);
     connect(m_wanSession.get(), &FlexWanSession::pingMeasured, this, &IRadioBackend::connectionPingMeasured);

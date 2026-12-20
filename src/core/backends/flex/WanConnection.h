@@ -89,6 +89,10 @@ signals:
     void connected();
     void disconnected();
     void errorOccurred(const QString& message);
+    // The attempt ended over the radio's certificate: none was presented, its pin
+    // could not be saved, or the operator rejected it. Emitted instead of
+    // errorOccurred: the operator must act before another attempt.
+    void certificateRefused(const QString& reason);
     // Every parsed line, once, tagged with its status epoch (setLineEpoch()).
     // FlexStatusIngress is its only subscriber.
     void lineReceived(const AetherSDR::ParsedMessage& line, quint64 epoch);

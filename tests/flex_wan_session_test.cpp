@@ -1,5 +1,7 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
+#include "core/SettingsDatabase.h"
+#include "core/SettingsPaths.h"
 #include "core/backends/flex/FlexWanSession.h"
 #include "core/backends/flex/FlexStatusIngress.h"
 #include "core/backends/flex/SmartLinkClient.h"
@@ -100,7 +102,7 @@ private slots:
     void certificateCheckWaitsForEncryptionAndRequiresPeerCertificate()
     {
         WanConnection wire;
-        QSignalSpy failed(&wire, &WanConnection::errorOccurred);
+        QSignalSpy failed(&wire, &WanConnection::certificateRefused);
         QSslSocket& socket = FlexWanSessionTestAccess::socket(wire);
         emit socket.connected();
         QVERIFY(failed.isEmpty());
@@ -118,7 +120,7 @@ private slots:
         const QString fingerprint(64, QLatin1Char('a'));
         const QString key = QStringLiteral("SmartLinkCertFingerprintCache");
         WanConnection wire;
-        QSignalSpy failed(&wire, &WanConnection::errorOccurred);
+        QSignalSpy failed(&wire, &WanConnection::certificateRefused);
         // Exercise the production save refusal in an isolated profile.
         {
             qApp->setProperty("AetherSettingsResetInProgress", true);
@@ -134,6 +136,152 @@ private slots:
         QString persisted;
         QVERIFY(settings.readAppRowFromDisk(key, persisted));
         QCOMPARE(QJsonDocument::fromJson(persisted.toUtf8()).object().value(host).toObject().value("fp").toString(), fingerprint);
+    }
+
+    void acceptedCertificateRequiresDurablePin()
+    {
+        AppSettings& settings = AppSettings::instance();
+        settings.load();
+        const QString host = QStringLiteral("accept-fixture.invalid");
+        const QString oldPin(64, QLatin1Char('b'));
+        const QString newPin(64, QLatin1Char('c'));
+        const auto pinned = [&host] {
+            for (const PinnedCertInfo& pin : WanCertCache::listPinnedCerts()) {
+                if (pin.host == host) { return pin.fingerprintHex; }
+            }
+            return QString();
+        };
+        WanConnection wire;
+        FlexWanSessionTestAccess::present(wire, host, oldPin);
+        QCOMPARE(pinned(), oldPin);
+        QSignalSpy refused(&wire, &WanConnection::certificateRefused);
+        QSignalSpy mismatch(&wire, &WanConnection::certFingerprintMismatch);
+        {
+            qApp->setProperty("AetherSettingsResetInProgress", true);
+            const auto restore = qScopeGuard([] { qApp->setProperty("AetherSettingsResetInProgress", false); });
+            FlexWanSessionTestAccess::present(wire, host, newPin);
+            QCOMPARE(mismatch.size(), 1);
+            wire.acceptPresentedCert();
+            QCOMPARE(refused.size(), 1);
+            QVERIFY(!FlexWanSessionTestAccess::validated(wire));
+            QCOMPARE(pinned(), oldPin);
+        }
+        FlexWanSessionTestAccess::present(wire, host, newPin);
+        wire.acceptPresentedCert();
+        QCOMPARE(refused.size(), 1);
+        QVERIFY(FlexWanSessionTestAccess::validated(wire));
+        QCOMPARE(pinned(), newPin);
+    }
+
+    void pinsWrittenByAnotherProcessAreKept()
+    {
+        AppSettings& settings = AppSettings::instance();
+        settings.load();
+        const QString key = QStringLiteral("SmartLinkCertFingerprintCache");
+        const QString ours = QStringLiteral("ours-fixture.invalid");
+        const QString theirs = QStringLiteral("theirs-fixture.invalid");
+        const QString fingerprint(64, QLatin1Char('d'));
+        const auto hosts = [] {
+            QStringList out;
+            for (const PinnedCertInfo& pin : WanCertCache::listPinnedCerts()) { out.append(pin.host); }
+            return out;
+        };
+        // A second connection to the store stands in for the other process:
+        // this process's settings cache never learns about the row.
+        const auto writeAsOther = [&key](const QJsonObject& pins) {
+            SettingsDatabase other;
+            return other.open(SettingsPaths::databasePath())
+                && other.upsertApp(key, QString::fromUtf8(QJsonDocument(pins).toJson(QJsonDocument::Compact)));
+        };
+        WanCertCache::forgetAllPinnedCerts();
+        QVERIFY(hosts().isEmpty());
+        QVERIFY(writeAsOther({{theirs, QJsonObject{{"fp", fingerprint}}}}));
+        QVERIFY(!settings.value(key).toString().contains(theirs));
+        QCOMPARE(hosts(), QStringList{theirs});
+
+        WanConnection wire;
+        FlexWanSessionTestAccess::present(wire, ours, fingerprint);
+        QVERIFY(FlexWanSessionTestAccess::validated(wire));
+        QCOMPARE(hosts(), (QStringList{ours, theirs}));
+
+        // Forgetting a pin this process never cached leaves the cached value
+        // unchanged; the file must still lose it.
+        WanCertCache::forgetPinnedCert(theirs);
+        QCOMPARE(hosts(), QStringList{ours});
+        const QJsonObject onlyOurs = QJsonDocument::fromJson(settings.value(key).toByteArray()).object();
+        QJsonObject both = onlyOurs;
+        both.insert(theirs, QJsonObject{{"fp", fingerprint}});
+        QVERIFY(writeAsOther(both));
+        WanCertCache::forgetPinnedCert(theirs);
+        QCOMPARE(hosts(), QStringList{ours});
+
+        // A pin saved between this connection's dial and its first-use check
+        // is compared, not replaced.
+        WanConnection late;
+        QSignalSpy mismatch(&late, &WanConnection::certFingerprintMismatch);
+        QVERIFY(writeAsOther(both));
+        FlexWanSessionTestAccess::present(late, theirs, QString(64, QLatin1Char('e')));
+        QCOMPARE(mismatch.size(), 1);
+        QVERIFY(!FlexWanSessionTestAccess::validated(late));
+
+        // A failed save leaves nothing behind for a later, unrelated save.
+        {
+            qApp->setProperty("AetherSettingsResetInProgress", true);
+            const auto restore = qScopeGuard([] { qApp->setProperty("AetherSettingsResetInProgress", false); });
+            WanCertCache::forgetAllPinnedCerts();
+        }
+        QVERIFY(writeAsOther(both));
+        settings.setValue(QStringLiteral("UnrelatedFixture"), QStringLiteral("1"));
+        settings.save();
+        QCOMPARE(hosts(), (QStringList{ours, theirs}));
+        WanCertCache::forgetAllPinnedCerts();
+        QVERIFY(hosts().isEmpty());
+    }
+
+    void onlyCertificateRefusalIsTerminal_data()
+    {
+        QTest::addColumn<bool>("certificate");
+        QTest::newRow("certificate") << true;
+        QTest::newRow("link-failure") << false;
+    }
+    void onlyCertificateRefusalIsTerminal()
+    {
+        QFETCH(bool, certificate);
+        FlexStatusIngress ingress;
+        int binds = 0, stops = 0;
+        QStringList dials, order;
+        FlexWanSession session(nullptr, &ingress);
+        FlexWanSessionTestAccess::transport(session, binds, stops, dials);
+        connect(&session, &FlexWanSession::refused, this, [&] { order.append("refused"); });
+        connect(&session, &FlexWanSession::errorOccurred, this, [&] { order.append("error"); });
+        connect(&session, &FlexWanSession::disconnected, this, [&] { order.append("disconnected"); });
+        session.connectRadio(request(std::make_shared<Account>()));
+        WanConnection& wire = FlexWanSessionTestAccess::wire(session);
+        if (certificate) { emit wire.certificateRefused("no certificate"); }
+        else { emit wire.errorOccurred("link lost"); }
+        QTRY_VERIFY(!session.active());
+        QCOMPARE(order, certificate ? (QStringList{"refused", "error", "disconnected"})
+                                    : (QStringList{"error", "disconnected"}));
+    }
+
+    void certificatePromptLeavesTheSocketSignal()
+    {
+        FlexStatusIngress ingress;
+        int binds = 0, stops = 0;
+        QStringList dials;
+        FlexWanSession session(nullptr, &ingress);
+        FlexWanSessionTestAccess::transport(session, binds, stops, dials);
+        QSignalSpy prompts(&session, &FlexWanSession::certificateRequired);
+        session.connectRadio(request(std::make_shared<Account>()));
+        emit FlexWanSessionTestAccess::wire(session).certFingerprintMismatch("host", "old", "new");
+        QVERIFY(prompts.isEmpty());
+        QTRY_COMPARE(prompts.size(), 1);
+        // A prompt still queued when its attempt ends is dropped.
+        emit FlexWanSessionTestAccess::wire(session).certFingerprintMismatch("host", "old", "new");
+        session.disconnectRadio();
+        session.connectRadio(request(std::make_shared<Account>()));
+        QCoreApplication::processEvents();
+        QCOMPARE(prompts.size(), 1);
     }
 
     void operatorDecisionPausesDeadline()

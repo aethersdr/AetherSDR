@@ -1,4 +1,6 @@
 #include "WanConnection.h"
+#include <functional>
+#include <optional>
 #include <QPointer>
 #include <QSignalBlocker>
 #include "core/AppSettings.h"
@@ -40,9 +42,16 @@ struct PinEntry {
     QString pinnedAtIso;   // empty for Phase 1 entries (no timestamp recorded)
 };
 
+// The file is the authority: the desktop and aetherd share it, and each one's
+// cache misses what the other wrote. The cache answers only when no read works.
 QJsonObject loadCertCache()
 {
-    const QByteArray json = AppSettings::instance().value(kCertCacheKey).toByteArray();
+    const AppSettings& settings = AppSettings::instance();
+    QString stored;
+    bool readOk = false;
+    settings.readAppRowFromDisk(kCertCacheKey, stored, &readOk);
+    const QByteArray json = readOk ? stored.toUtf8()
+                                   : settings.value(kCertCacheKey).toByteArray();
     if (json.isEmpty()) return {};
     QJsonParseError err{};
     const QJsonDocument doc = QJsonDocument::fromJson(json, &err);
@@ -69,26 +78,36 @@ QString loadStoredFingerprint(const QString& host)
     return pinEntryFromValue(loadCertCache().value(host)).fingerprintHex;
 }
 
-bool storeFingerprint(const QString& host, const QString& fingerprintHex)
+// Edits the pins on file in one transaction, so a pin another process is saving
+// is neither lost nor overwritten. Returns the committed pins; a failed save
+// returns nothing and leaves file and cache as they were.
+std::optional<QJsonObject> updateCertCache(const std::function<void(QJsonObject&)>& edit)
 {
-    AppSettings& settings = AppSettings::instance();
-    if (!settings.storeWritable()) { return false; }
-    const QVariant previous = settings.value(kCertCacheKey);
-    QJsonObject obj = loadCertCache();
-    QJsonObject entry;
-    entry[QStringLiteral("fp")] = fingerprintHex;
-    entry[QStringLiteral("pinnedAt")] =
-        QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
-    obj[host] = entry;
-    const QString encoded = QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
-    settings.setValue(kCertCacheKey, encoded);
-    settings.save();
-    QString persisted;
-    if (settings.readAppRowFromDisk(kCertCacheKey, persisted) && persisted == encoded) { return true; }
-    // A failed save retains dirty values in memory. Never trust that pin on a retry.
-    if (previous.isValid()) { settings.setValue(kCertCacheKey, previous); }
-    else { settings.remove(kCertCacheKey); }
-    return false;
+    QJsonObject pins;
+    const bool saved = AppSettings::instance().updateAppRow(kCertCacheKey, [&](const QString& stored) {
+        pins = QJsonDocument::fromJson(stored.toUtf8()).object();
+        edit(pins);
+        return QString::fromUtf8(QJsonDocument(pins).toJson(QJsonDocument::Compact));
+    });
+    return saved ? std::optional(pins) : std::nullopt;
+}
+
+QJsonObject newPin(const QString& fingerprintHex)
+{
+    return {{QStringLiteral("fp"), fingerprintHex},
+            {QStringLiteral("pinnedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
+}
+
+// Pins a first-use certificate unless the host was pinned since the dial.
+// Returns the pin now on file, or an empty string when none could be saved.
+QString pinFirstUse(const QString& host, const QString& fingerprintHex)
+{
+    const auto saved = updateCertCache([&](QJsonObject& pins) {
+        if (pinEntryFromValue(pins.value(host)).fingerprintHex.isEmpty()) {
+            pins[host] = newPin(fingerprintHex);
+        }
+    });
+    return saved ? pinEntryFromValue(saved->value(host)).fingerprintHex : QString();
 }
 
 } // namespace
@@ -110,16 +129,12 @@ QVector<PinnedCertInfo> listPinnedCerts()
 
 void forgetPinnedCert(const QString& host)
 {
-    QJsonObject obj = loadCertCache();
-    obj.remove(host);
-    AppSettings::instance().setValue(
-        kCertCacheKey,
-        QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    updateCertCache([&host](QJsonObject& pins) { pins.remove(host); });
 }
 
 void forgetAllPinnedCerts()
 {
-    AppSettings::instance().remove(kCertCacheKey);
+    updateCertCache([](QJsonObject& pins) { pins = {}; });
 }
 } // namespace WanCertCache
 
@@ -324,15 +339,13 @@ void WanConnection::onTlsConnected()
 void WanConnection::checkPeerFingerprint(const QString& fpHex)
 {
     if (m_expectedFingerprintHex.isEmpty()) {
-        if (!storeFingerprint(m_host, fpHex)) {
+        m_expectedFingerprintHex = pinFirstUse(m_host, fpHex);
+        if (m_expectedFingerprintHex.isEmpty()) {
             refuseCertificate(tr("Cannot save the SmartLink certificate pin."));
             return;
         }
-        m_expectedFingerprintHex = fpHex;
-        qCInfo(lcSmartLink) << "WanConnection: pinned cert fingerprint for"
-                            << m_host << "(first-use TOFU; sha256=" << fpHex << ")";
-        sendWanValidate();
-        return;
+        qCInfo(lcSmartLink) << "WanConnection: pinned cert fingerprint for" << m_host
+                            << "(first-use TOFU; sha256=" << m_expectedFingerprintHex << ")";
     }
 
     if (m_expectedFingerprintHex == fpHex) {
@@ -388,7 +401,7 @@ void WanConnection::acceptPresentedCert()
         m_awaitingCertDecision = false;
         return;
     }
-    if (!storeFingerprint(m_host, m_presentedFingerprintHex)) {
+    if (!updateCertCache([this](QJsonObject& pins) { pins[m_host] = newPin(m_presentedFingerprintHex); })) {
         refuseCertificate(tr("Cannot save the SmartLink certificate pin."));
         return;
     }
@@ -408,7 +421,7 @@ void WanConnection::rejectPresentedCert()
                            << "expected=" << m_expectedFingerprintHex
                            << "presented=" << m_presentedFingerprintHex
                            << "— tearing down WAN session.";
-    refuseCertificate(tr("Certificate rejected by user"));
+    refuseCertificate(tr("SmartLink certificate rejected for %1").arg(m_host));
 }
 
 void WanConnection::refuseCertificate(const QString& reason)
@@ -417,7 +430,7 @@ void WanConnection::refuseCertificate(const QString& reason)
     const QPointer<WanConnection> alive(this);
     const quint64 generation = m_sessionGeneration + 1;
     abortConnection();
-    if (alive && m_sessionGeneration == generation) { emit errorOccurred(reason); }
+    if (alive && m_sessionGeneration == generation) { emit certificateRefused(reason); }
 }
 
 void WanConnection::onTlsDisconnected()

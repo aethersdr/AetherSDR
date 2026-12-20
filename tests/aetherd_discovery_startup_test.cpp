@@ -231,5 +231,23 @@ int main(int argc, char* argv[])
         std::fprintf(stderr, "unavailable SmartLink pin store did not refuse startup\n");
         return 1;
     }
+    // A newer-schema store loads read-only: pins are readable but none can be
+    // saved. user_version is the big-endian word at byte 60 of the header.
+    settings.reset();
+    QFile store(SettingsPaths::databasePath());
+    if (!store.exists() || !store.open(QIODevice::ReadWrite) || !store.seek(60)
+        || store.write(QByteArray("\0\0\0\x63", 4)) != 4) {
+        std::fprintf(stderr, "could not stage a read-only settings store\n");
+        return 1;
+    }
+    store.close();
+    QProcess readOnly;
+    readOnly.start(QCoreApplication::applicationFilePath(),
+        {QStringLiteral("--unavailable-smartlink-settings"), SettingsPaths::configDir()});
+    if (!readOnly.waitForFinished(15000) || readOnly.exitStatus() != QProcess::NormalExit
+        || readOnly.exitCode() != 0) {
+        std::fprintf(stderr, "read-only SmartLink pin store did not refuse startup\n");
+        return 1;
+    }
     return 0;
 }

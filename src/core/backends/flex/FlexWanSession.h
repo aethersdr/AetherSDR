@@ -34,6 +34,7 @@ signals:
     void connected();
     void disconnected();
     void errorOccurred(const QString& message);
+    void refused(const QString& reason);
     void versionReceived(const QString& version);
     void pingMeasured(int milliseconds);
     void certificateRequired(quint64 attempt, const QString& host,
@@ -41,7 +42,7 @@ signals:
 private:
     bool current(quint64 epoch) const { return epoch && m_epoch == epoch && !m_closing; }
     void finish(quint64 epoch);
-    void fail(quint64 epoch, const QString& message);
+    void fail(quint64 epoch, const QString& message, bool retryable = true);
     void closeSocket(quint64 epoch);
     void waitForClose(quint64 epoch);
     void stopReceive();

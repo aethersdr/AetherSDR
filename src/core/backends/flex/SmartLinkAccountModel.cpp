@@ -28,6 +28,7 @@ QString SmartLinkAccountModel::accountId() const { return m_client->accountId();
 bool SmartLinkAccountModel::accountLocked() const { return m_client->accountLocked(); }
 bool SmartLinkAccountModel::isConnected() const { return m_client->isConnected(); }
 bool SmartLinkAccountModel::isAuthenticated() const { return m_client->isAuthenticated(); }
+bool SmartLinkAccountModel::signInPending() const { return m_client->signInPending(); }
 QString SmartLinkAccountModel::callsign() const { return m_client->callsign(); }
 QString SmartLinkAccountModel::firstName() const { return m_client->firstName(); }
 QString SmartLinkAccountModel::lastName() const { return m_client->lastName(); }

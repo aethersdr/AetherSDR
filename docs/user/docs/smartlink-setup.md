@@ -49,7 +49,7 @@ At the location, using SmartSDR for Windows:
 
 Each saved remote connection remembers its account. Pressing **Connect** selects that identity and looks up its current radio list. A saved credential lets the connection continue automatically. If sign-in is required, authenticate that account and retry **Connect**.
 
-When a connection started from the SmartLink radio list fails, the desktop opens **Radio Disconnected** and retries. Choose **Disconnect** to stop retrying. Rejecting a certificate change also stops the retry.
+When a connection started from the SmartLink radio list fails, the desktop opens **Radio Disconnected** and retries. Choose **Disconnect** to stop retrying. Rejecting a certificate change, signing out, or switching accounts also stops the retry.
 
 The account selector supports **Add**, **Rename** and **Remove**. Signing out or removing an account forgets only that account's credential. Connections that reference a removed account remain saved and explain that the account must be added again. Disconnect a live SmartLink radio before switching, signing out or removing an account. Local radios remain available independently of SmartLink authentication.
 
@@ -88,6 +88,7 @@ AetherSDR pins each SmartLink radio's TLS certificate on first use, to protect y
   - **Accept new certificate** — only if you know the certificate changed (for example after a firmware update or a radio replacement);
   - **Reject and disconnect** ends the attempt and stops automatic reconnect. This is the default choice.
 - Nothing is sent that would authenticate you until you accept, so an impostor never gets a working session.
+- If AetherSDR cannot save settings (a read-only or unwritable store), it refuses the first SmartLink connection to a radio it has not pinned. Automatic reconnect stops after this refusal, and when a radio presents no certificate.
 
 ### Managing pins
 

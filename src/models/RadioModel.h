@@ -1022,18 +1022,11 @@ public:
     // One explicit wake, followed by one bounded connection attempt. Never persisted.
     bool wakeIcomRadio(int modelId, int address, QString* error = nullptr);
     bool radioWakeActive() const { return m_radioWakeActive; }
-    // Prepare the disconnected SmartLink transport before its UDP hole punch.
-    bool prepareWanConnection();
     // An explicit radio choice supersedes the previous radio's armed
     // automatic reconnect; the next connect clears the intent again.
     void cancelAutomaticReconnect();
     bool connectViaSmartLink(const QString& serial, const QList<quint32>& disconnectHandles = {});
     SmartLinkAccountModel& smartLinkAccounts() { return m_smartLinkAccounts; }
-    // SmartLink only reaches Flex radios. A session that last ran another family
-    // (IC-705, HL2) still holds that backend, which has no PanadapterStream for the
-    // WAN hole punch, so swap to Flex before the connect is requested. Returns false
-    // when no PanadapterStream is available afterwards.
-    bool prepareFlexBackendForWan();
     void setPendingClientDisconnects(const QList<quint32>& handles);
     bool disconnectClient(quint32 handle);
     // Called by MainWindow in response to multiFlexConflictDetected().
@@ -1585,6 +1578,9 @@ signals:
     // Emitted before teardown when the radio rejects `client gui`. The UI uses
     // this terminal signal to stop reconnect UX and preserve the radio's reason.
     void guiClientRegistrationFailed(const QString& message);
+    // The attempt ended for a reason automatic retry cannot fix, such as a
+    // refused SmartLink certificate. connectionError follows.
+    void connectionRefused(const QString& message);
     // Backend-neutral panadapter render feed; signatures mirror PanadapterStream's
     // so the UI and TCI bind here, not to the Flex-only stream. Flex forwards its
     // typed receive outlets 1:1; other backends synthesise from spectrumFrameReady.

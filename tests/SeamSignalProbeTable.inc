@@ -22,6 +22,7 @@ AETHER_SEAM_PROBE(connected);
 AETHER_SEAM_PROBE(disconnected);
 AETHER_SEAM_PROBE(disconnectStatus);
 AETHER_SEAM_PROBE(connectionError);
+AETHER_SEAM_PROBE(connectionRefused);
 AETHER_SEAM_PROBE(configurationWarning);
 AETHER_SEAM_PROBE(transmitChangeRefused);
 AETHER_SEAM_PROBE(transmitFailed);

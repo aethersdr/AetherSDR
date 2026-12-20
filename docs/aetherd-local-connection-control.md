@@ -131,8 +131,9 @@ The radio must appear in that account's current SmartLink inventory; no endpoint
 or token can be supplied by a control client. Startup does not alter catalogue
 IDs or add a remote `radio.connect` route. Existing resource/control clients can
 use the connected receiver. This includes paired clients of `--remote-listen`
-or `--remote-listen-tailnet` when those listeners are enabled. Failure requires fresh local startup intent, and
-certificate mismatches fail closed. WAN does not acquire headless TX eligibility.
+or `--remote-listen-tailnet` when those listeners are enabled. Failure requires
+fresh local startup intent, and certificate mismatches fail closed. WAN does not
+acquire headless TX eligibility.
 
 The host must run as the account's operating-system user with access to the
 existing OS vault. On Windows, launch from that user's signed-in desktop

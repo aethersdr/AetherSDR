@@ -1403,9 +1403,9 @@ bool AppSettings::storeWritable() const
     return m_loadState == LoadState::ReadyToSave;
 }
 
-bool AppSettings::readAppRowFromDisk(const QString& key, QString& value) const
+bool AppSettings::readAppRowFromDisk(const QString& key, QString& value, bool* readOk) const
 {
-    return SettingsDatabase::readAppValueFromFile(m_filePath, key, value);
+    return SettingsDatabase::readAppValueFromFile(m_filePath, key, value, readOk);
 }
 
 bool AppSettings::readStationRowFromDisk(const QString& key,
@@ -1546,6 +1546,43 @@ bool AppSettings::setRadioFeature(const QString& family, const QString& radioId,
                    << m_db->lastError();
         return false;
     }
+    return true;
+}
+
+bool AppSettings::updateAppRow(const QString& key,
+                               const std::function<QString(const QString&)>& edit)
+{
+    if (SettingsCredentialPolicy::isFlatCredentialKey(key)
+        || SettingsCredentialPolicy::isCredentialDocKey(key)) {
+        qWarning() << "AppSettings: refusing direct update of credential key" << key;
+        return false;
+    }
+    const QCoreApplication* app = QCoreApplication::instance();
+    if (app && app->property("AetherSettingsResetInProgress").toBool()) {
+        return false;
+    }
+    QMutexLocker ioLocker(&m_saveMutex);
+    {
+        QReadLocker locker(&m_lock);
+        if (m_loadState != LoadState::ReadyToSave) {
+            return false;
+        }
+    }
+    if (!m_db || !m_db->isOpen() || !m_db->begin()) {
+        return false;
+    }
+    QString current;
+    bool readOk = false;
+    m_db->readApp(key, current, &readOk);
+    const QString updated = readOk ? edit(current) : QString();
+    if (!readOk || !m_db->upsertApp(key, updated) || !m_db->commit()) {
+        m_db->rollback();
+        qWarning() << "AppSettings: update failed for" << key << m_db->lastError();
+        return false;
+    }
+    QWriteLocker locker(&m_lock);
+    m_settings.insert(key, updated);
+    m_dirtyKeys.remove(key);
     return true;
 }
 

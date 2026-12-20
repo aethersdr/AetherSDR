@@ -430,9 +430,9 @@ private slots:
     void onConnectionStateChanged(bool connected);
     void adjustCatPortCounts(bool connected);  // called from onConnectionStateChanged
     void onConnectionError(const QString& msg);
+    void showTerminalConnectionFailure(const QString& message);
     // GHSA-wfx7-w6p8-4jr2 phase 2 (#2951): show mismatch modal and
     // forward the operator's decision back to the WanConnection.
-    void showTerminalConnectionFailure(const QString& message);
     void onWanCertFingerprintMismatch(quint64 attempt, const QString& host,
                                       const QString& expectedHex,
                                       const QString& presentedHex);
@@ -1326,6 +1326,7 @@ private:
     void refreshNetworkQualityIndicators();
     void startWanRadioConnect(const WanRadioInfo& info, bool promptForClientSlots = true);
     void requestWanReconnect();
+    void endWanReconnect(const QString& reason);
     void showForcedDisconnectDialog(bool wasWan, const RadioInfo& radioInfo, const WanRadioInfo& wanInfo);
     void setPaTempDisplayUnit(bool useFahrenheit);
     void setPanadapterConnectionAnimation(bool visible, const QString& label = {});
@@ -2058,6 +2059,7 @@ private:
 
     // Selected WAN radio retained for explicit UI reconnect policy.
     WanRadioInfo     m_pendingWanRadio;
+    QString          m_pendingWanAccount; // account the pending radio belongs to
     QTimer           m_wanReconnectTimer;
     bool             m_wanReconnectAttemptInProgress{false};
 

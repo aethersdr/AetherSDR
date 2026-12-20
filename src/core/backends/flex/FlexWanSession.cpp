@@ -49,6 +49,10 @@ FlexWanSession::FlexWanSession(PanadapterStream* stream, FlexStatusIngress* ingr
         const quint64 epoch = m_connection.lineEpoch();
         QMetaObject::invokeMethod(this, [this, epoch, message] { fail(epoch, message); }, Qt::QueuedConnection);
     }, Qt::DirectConnection);
+    connect(&m_connection, &WanConnection::certificateRefused, this, [this](const QString& reason) {
+        const quint64 epoch = m_connection.lineEpoch();
+        QMetaObject::invokeMethod(this, [this, epoch, reason] { fail(epoch, reason, false); }, Qt::QueuedConnection);
+    }, Qt::DirectConnection);
     connect(&m_connection, &WanConnection::versionReceived, this, [this](const QString& version) {
         const quint64 epoch = m_connection.lineEpoch();
         QMetaObject::invokeMethod(this, [this, epoch, version] {
@@ -62,8 +66,14 @@ FlexWanSession::FlexWanSession(PanadapterStream* stream, FlexStatusIngress* ingr
         [this](const QString& host, const QString& expected, const QString& presented) {
             if (!current(m_epoch)) { return; }
             m_deadline.stop();
-            m_certificateAttempt = m_epoch;
-            emit certificateRequired(m_epoch, host, expected, presented);
+            const quint64 epoch = m_certificateAttempt = m_epoch;
+            // Queued: the desktop answers with a modal, which must not run
+            // inside the socket's encrypted() signal.
+            QMetaObject::invokeMethod(this, [this, epoch, host, expected, presented] {
+                if (current(epoch) && m_certificateAttempt == epoch) {
+                    emit certificateRequired(epoch, host, expected, presented);
+                }
+            }, Qt::QueuedConnection);
         });
 }
 
@@ -210,10 +220,14 @@ void FlexWanSession::finish(quint64 epoch)
     emit disconnected();
 }
 
-void FlexWanSession::fail(quint64 epoch, const QString& message)
+void FlexWanSession::fail(quint64 epoch, const QString& message, bool retryable)
 {
     if (!current(epoch)) { return; }
     const QPointer<FlexWanSession> alive(this);
+    if (!retryable) {
+        emit refused(message);
+        if (!alive || !current(epoch)) { return; }
+    }
     emit errorOccurred(message);
     if (alive && current(epoch)) { disconnectRadio(); }
 }

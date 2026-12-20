@@ -26,6 +26,7 @@ public:
     bool accountLocked() const;
     bool isConnected() const;
     bool isAuthenticated() const;
+    bool signInPending() const;
     QString callsign() const;
     QString firstName() const;
     QString lastName() const;

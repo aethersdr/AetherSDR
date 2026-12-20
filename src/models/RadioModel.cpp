@@ -1358,6 +1358,10 @@ void RadioModel::setupBackend(const QString& family)
             [this, generation](const QString& message) {
         if (generation == m_backendReceiverGeneration) { onConnectionError(message); }
     });
+    connect(m_backend.get(), &IRadioBackend::connectionRefused, this,
+            [this, generation](const QString& reason) {
+        if (generation == m_backendReceiverGeneration) { emit connectionRefused(reason); }
+    });
     connect(m_backend.get(), &IRadioBackend::connectionCertificateRequired, this,
         [this, generation](quint64 attempt, const QString& host, const QString& expected, const QString& presented) {
             if (generation != m_backendReceiverGeneration || !isWan()) { return; }
@@ -4327,23 +4331,6 @@ void RadioModel::connectToRadioRequest(const RadioInfo& info, const std::optiona
         handRestoredStateToBackend();
         m_backend->connectRadio(req);
     }
-}
-
-bool RadioModel::prepareFlexBackendForWan()
-{
-    cancelRadioWake();
-    if (m_family != QLatin1String("flex") || !m_backend) {
-        qCInfo(lcProtocol) << "RadioModel: switching backend family" << m_family
-                           << "-> flex for SmartLink";
-        rebuildBackendForFamily(QStringLiteral("flex"));
-    }
-    return m_panStream != nullptr;
-}
-
-bool RadioModel::prepareWanConnection()
-{
-    if (isConnected() || isConnectAttemptInFlight()) { return false; }
-    return prepareFlexBackendForWan();
 }
 
 void RadioModel::cancelAutomaticReconnect()

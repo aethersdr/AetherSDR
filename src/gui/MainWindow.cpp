@@ -851,6 +851,7 @@ void MainWindow::startWanRadioConnect(const WanRadioInfo& info, bool promptForCl
     m_userDisconnected = false;
     m_terminalConnectionError.clear();
     m_pendingWanRadio = info;
+    m_pendingWanAccount = m_smartLink.accountId();
     m_connPanel->setStatusText("Requesting SmartLink connection…");
     setPanadapterConnectionAnimation(true, "Connecting to remote radio…");
     if (!m_radioModel.connectViaSmartLink(info.serial, disconnectHandles)) {
@@ -876,6 +877,14 @@ void MainWindow::requestWanReconnect()
         return;
     }
 
+    // Signing out, or switching or removing the account, ends the retry: the
+    // account now selected does not own this radio. Signing in again does not.
+    if (m_smartLink.accountId() != m_pendingWanAccount
+            || (!m_smartLink.isAuthenticated() && !m_smartLink.signInPending())) {
+        endWanReconnect(tr("the SmartLink account is no longer signed in"));
+        return;
+    }
+
     m_connPanel->setStatusText("Reconnecting via SmartLink…");
     setPanadapterConnectionAnimation(true, "Reconnecting to remote radio…");
     m_wanReconnectAttemptInProgress = true;
@@ -888,6 +897,23 @@ void MainWindow::requestWanReconnect()
 
     startWanRadioConnect(m_pendingWanRadio, false);
     m_wanReconnectTimer.start();
+}
+
+void MainWindow::endWanReconnect(const QString& reason)
+{
+    m_wanReconnectTimer.stop();
+    m_wanReconnectAttemptInProgress = false;
+    m_pendingWanRadio = {};
+    m_connPanel->setStatusText("SmartLink sign-in required");
+    statusBar()->showMessage("SmartLink reconnect stopped: " + reason, 5000);
+    setPanadapterConnectionAnimation(false);
+    if (m_reconnectDlg) {
+        QDialog* reconnectDialog = m_reconnectDlg;
+        m_reconnectDlg = nullptr;
+        reconnectDialog->close();
+        reconnectDialog->deleteLater();
+    }
+    showConnectionDialog();
 }
 
 // Live RX leaves the shared sink while something plays audio back through it.
@@ -7554,9 +7580,9 @@ void MainWindow::onWanCertFingerprintMismatch(quint64 attempt, const QString& ho
         if (m_radioSetupDialog)
             m_radioSetupDialog->refreshPinnedCertsTable();
     } else {
-        const QString reason = tr("SmartLink certificate rejected for %1").arg(host);
-        showTerminalConnectionFailure(reason);
-        statusBar()->showMessage(reason, 5000);
+        // Recorded here too: a link that drops now ends the attempt before its
+        // refusal arrives, and must not restart the reconnect.
+        showTerminalConnectionFailure(tr("SmartLink certificate rejected for %1").arg(host));
         m_radioModel.rejectPresentedWanCert(attempt);
     }
 }
