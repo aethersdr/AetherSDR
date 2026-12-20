@@ -111,7 +111,7 @@ save. A missing DeepFilterNet cache is saved after reporting if the run is
 still active, including when CTest fails. Manual runs are restore-only.
 `cache-cleanup.yml` watches both CI and Full Suite completions; retain both.
 Both Linux jobs restore the Full Suite cache first and use the retired
-`ccache-linux-build-` prefix as a fallback. Both use a 2000M cache cap.
+`ccache-linux-build-` prefix as a fallback. Both use a 3000M cache cap.
 Keep the configure flags aligned so PRs can reuse Full Suite's compiler objects.
 
 ## CI image

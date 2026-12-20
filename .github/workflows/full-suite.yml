@@ -52,7 +52,7 @@ jobs:
     env:
       CCACHE_DIR: /ccache
       # Keep the cap sized for the full test graph (#7443). The active cache
-      # budget after pruning to one per prefix is about 6.1 GiB: Linux 1.86,
+      # budget after pruning to one per prefix is about 7.0 GiB: Linux 2.79,
       # Windows 1.02 per MSVC version, macOS 0.44, canary 0.94, and deps 1.8.
       # The retired Linux build prefix still occupies space until it expires,
       # and overlapping saves can exceed the 10 GiB limit before cleanup.
@@ -62,7 +62,7 @@ jobs:
       # the window is too narrow; re-do this budget before raising the cap,
       # because CI's Linux PR job restores this entry under the same cap. If
       # cache-cleanup's "Report repo cache usage" nears 10 GiB, lower it.
-      CCACHE_MAXSIZE: 2000M
+      CCACHE_MAXSIZE: 3000M
 
     steps:
       - name: Free runner disk

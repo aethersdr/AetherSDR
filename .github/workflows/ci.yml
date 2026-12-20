@@ -104,7 +104,7 @@ jobs:
     env:
       CCACHE_DIR: /ccache
       # Restore the same cache Full Suite writes. See its repository-wide budget.
-      CCACHE_MAXSIZE: 2000M
+      CCACHE_MAXSIZE: 3000M
 
     steps:
       - name: Free runner disk
