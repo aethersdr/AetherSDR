@@ -495,7 +495,9 @@ transmit-gated verbs (refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — see
 > (`AutomationServer::verbRegistry()`, #4174) that owns its name, aliases,
 > bare-line parsing, and dispatch; the startup banner, the unknown-command
 > error, and [`verbs`](#verbs) are all derived from it. When this table and
-> the running app disagree, trust `verbs` — it cannot go stale.
+> the running app disagree, trust `verbs` — it cannot go stale. The bridge
+> startup log lists the top-level verbs and the canonical models accepted by
+> `get`.
 
 ### `ping`
 Connectivity / handshake, and which build is answering.
@@ -1216,22 +1218,33 @@ cost a few integer adds per frame.
 | `fftBuildMsPerSec` / `fftVboBytesPerSec` | FFT trace resample + vertex bake cost and VBO upload volume |
 | `overlayRebuilds*`, `overlayUploadBytesPerSec` | static-overlay QPainter repaints (should be ~0/s when idle) |
 | `overlayFrequencyRebuildsPerSec`, `overlayFrequencyRebuildMsPerSec` | GPU frames that repainted and uploaded only the frequency-anchored layer (slice markers, off-screen indicators) for a slice retune, leaving the background and screen-space layers alone; not counted in `overlayRebuilds*` |
-| `overlayDirtyCauses` | first-cause attribution for each overlay rebuild (`smartMtr`, `detect`, `slice`, `other`). Two keys are not full rebuilds, so leave them out when summing causes against `overlayRebuilds*`: `smartMtrStrip` counts GPU frames that repainted and uploaded only the SmartMTR value-label strip, and `sliceFreqLayer` counts slice retunes that marked only the frequency layer (see `overlayFrequencyRebuilds*`) |
+| `overlayDirtyCauses` | Counts the first cause recorded when each layer needs repainting. The static layer includes `squelch`, `squelchHide`, `autoSql` and `gridSpacing`. Frequency causes include `sliceFreqLayer`, `sliceAdaptive`, `spots`, `sHistory`, `bandPlan`, `kiwiDxSpots`, `tnf` and `wsjtx`. Background changes include `grid` and `background`. `dbmRange`, `dbmDrag`, `noiseFloor` and `detect` can affect several layers or only the dBm strip. `smartMtrStrip` counts partial SmartMTR uploads. One event may invalidate several layers and several changes may share a repaint, so use the rebuild and upload counters for totals. |
 | `previewOverlayTransformsPerSec` | GPU-only remaps of the retained frequency-overlay texture during pan/zoom; these should not produce matching full-image rebuilds/uploads |
 | `previewOverlayCommitRefreshes` | exact CPU overlay refreshes performed when pan/zoom previews commit |
 | `previewScaleRefreshesPerSec`, `previewScalePaintMsPerSec`, `previewScaleUploadBytesPerSec` | narrow frequency-scale strip refreshes during preview; separates the small correctness update from full-pan overlay work |
 | `wfUploadBytesPerSec` | waterfall texture upload volume |
 | `nativeWaterfall*` / `kiwiWaterfall*` | source-specific ingest rate and GUI-thread cost; `HiddenUpdates` identifies background Flex/Kiwi work |
 | `waterfallVisibleRows*` / `waterfallHistoryRows*` | viewport and retained compact-intensity-history write rates/cost (history is written only for the visible source) |
-| `dssLiveRows*` / `dssHistoryRows*` | 96-row live 3D surface work versus deep retained scrollback work; `dssHiddenLiveRowsPerSec` exposes the hidden-Flex live-ring warming (#4081) — hidden sources retain no deep history |
+| `dssLiveRows*` / `dssHistoryRows*` | 96-row live surface and retained scrollback work count only in 3D mode. `dssHiddenLiveRowsPerSec` exposes the hidden-Flex live-ring warming (#4081) — hidden sources retain no deep history |
 | `waterfallAllocatedBytes` / `dssAllocatedBytes` | current plus cached Flex/Kiwi/profile storage; waterfall history is counted by actually allocated lazy chunks, not logical capacity |
 | `paintsPerSec` / `paintMsPerSec` | software-QPainter path — always 0 in a GPU build, where `SpectrumWidget::paintEvent()` is not compiled at all (see README ▸ GPU Spectrum Rendering); non-zero only in a build configured `-DAETHER_GPU_SPECTRUM=OFF` |
 | `renderScheduler` | shared panadapter repaint scheduler counters; `coalescedRequests` and `avgWidgetsPerFlush` show cross-pan request coalescing |
 
-`selector` filters by pan index (`get panstats 0`) or objectName. `property`
-`reset` zeroes the counters after the read so successive reads measure
-disjoint intervals: `get panstats reset` resets all panes plus the shared
-scheduler counters, and `get panstats 0 reset` resets one pane.
+`selector` filters by pan index (`get panstats 0`) or objectName. The only
+accepted property is `reset`; it zeroes the counters after the read so
+successive reads measure disjoint intervals. `get panstats reset` resets every
+pane plus the shared scheduler counters; the same unfiltered reset in JSON is
+`{"cmd":"get","model":"panstats","property":"reset"}` with no selector.
+Adding a selector (`get panstats 0 reset`, or JSON with `"selector":"0"` and
+`"property":"reset"`) resets only the matching pane. Supplying `reset` as both
+selector and property returns `ok: false` with
+`panstats reset must be a selector or a property, not both`.
+
+A non-empty selector that matches no panadapter returns `ok: false` with
+`no panadapter for selector '<selector>'`; an unfiltered `get panstats` still
+returns `ok: true` with an empty `pans` array when the session has no local
+pans. A typo such as `get panstats 0 rest` returns `ok: false` and resets
+nothing.
 
 > **Removed field:** `leanMode` (boolean) was dropped when Lean Mode was
 > removed from the app — scripts that keyed on it should stop; every pan now

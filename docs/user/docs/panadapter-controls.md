@@ -125,6 +125,8 @@ Drag the divider between the spectrum and the waterfall to resize them. The spli
 
 **Display → 3D VIEW → Spectrum: 3D Stacked Trace** turns the spectrum into a perspective surface built from recent traces receding into the distance. Ridge height is measured from the noise floor and colored from floor to peak, and single-frame impulse bursts are rejected. The waterfall, scales and every overlay (spots, memories, markers, band plan) still draw as normal, and the dBm scale stays on the right as a full-height axis. It works on KiwiSDR sources too, and uses the GPU where available (see [GPU Rendering](./gpu-rendering.md)).
 
+Each time you switch from 2D to 3D, the surface starts empty and fills one row per waterfall update. Slower waterfall rates take longer to fill the 96 rows. Switching back to 2D releases the 3D surface and its scrollback.
+
 <img src="/img/screens/pan-3d-stacked-trace.png" width="1340" alt="Panadapter in 3D Stacked Trace mode. Above the frequency scale from 14.150 to 14.350 MHz, successive spectrum traces are stacked into a blue landscape that recedes towards the top, with SSB signals standing out as green ridges running back in time. The slice A VFO flag sits at 14.250.000." />
 
 *The panadapter with Spectrum set to 3D Stacked Trace: recent sweeps are drawn as a receding landscape.*

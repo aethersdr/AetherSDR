@@ -282,6 +282,53 @@ static void unsupportedStoredWfmRemainsIntact()
     check(!receiver.isConnected() && scope.featureExact("RtlSlices") == original,
           "disconnect flush preserves all legacy WFM choices and unknown document members");
 }
+static void cappedRestoreKeepsEdgeSliceReceiving()
+{
+    // #6395: a slice saved near the edge of a 3.0 MS/s capture must still
+    // receive once the restore caps the rate to 2.4 MS/s.
+    struct EdgeCase { const char* name; std::uint32_t offsetHz; };
+    constexpr std::array<EdgeCase, 2> cases{{{"edge1p2", 1'200'000}, {"inner0p5", 500'000}}};
+    for (const EdgeCase& edge : cases) {
+        const QString serial = QStringLiteral("capped-restore-%1").arg(QLatin1String(edge.name));
+        const RadioSettingsScope scope("rtl", serial);
+        RtlSliceSettings::Slice saved;
+        saved.id = 1; saved.frequencyHz = 100'000'000 + edge.offsetHz;
+        saved.mode = QStringLiteral("WFM");
+        saved.filterLowHz = -90'000; saved.filterHighHz = 90'000;
+        saved.wfmDeemphasisUs = 50;
+        check(RtlSliceSettings(scope).patch(100'000'000, 3'000'000, {saved}),
+              "capped-restore fixture saves a 3.0 MS/s capture with one WFM slice");
+        rtl::RtlSdrBackend receiver;
+        receiver.configureSettingsScope(scope, {serial, false});
+        receiver.applyRestoredState({});
+        check(receiver.currentOperatingState().sampleRateHz == 2'400'000,
+              "a saved 3.0 MS/s capture is restored at 2.4 MS/s");
+        auto device = std::make_shared<test::DeviceState>();
+        rtl::RtlCaptureBackendTestAccess::startRestored(receiver,
+            std::make_unique<test::InjectedDevice>(device));
+        device->releaseReadback();
+        QElapsedTimer deadline; deadline.start();
+        int queued = 0;
+        qint64 nextBlockMs = 0;
+        while (deadline.elapsed() < 8000 && !device->destroyed
+            && !(device->starts > 0 && rtl::RtlCaptureBackendTestAccess::restoreFinished(receiver))) {
+            if (device->starts > 0 && device->callbacks >= queued && deadline.elapsed() >= nextBlockMs) {
+                device->block(); ++queued;
+                nextBlockMs = deadline.elapsed() + 4; // 8192 / 2.4 MS/s, rounded up.
+            }
+            QCoreApplication::processEvents(); QThread::msleep(1);
+        }
+        const auto accepted = rtl::RtlCaptureBackendTestAccess::state(receiver);
+        std::fprintf(stderr, "RTL_CAPPED_RESTORE %s center=%u rate=%u receiving=%zu\n", edge.name,
+            accepted ? accepted->hardware.centerHz : 0u, accepted ? accepted->hardware.sampleRateHz : 0u,
+            accepted ? accepted->receivingIds.size() : 0u);
+        check(rtl::RtlCaptureBackendTestAccess::restoreFinished(receiver) && accepted
+                  && accepted->hardware.sampleRateHz == 2'400'000
+                  && accepted->receivingIds == std::vector<int>{1},
+              "a capped restore moves the capture so the saved slice keeps receiving");
+        receiver.disconnectRadio();
+    }
+}
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("rtl-runtime-settings"));
@@ -503,6 +550,7 @@ int main(int argc, char** argv)
     }
     reconnectAtCaptureLimits();
     unsupportedStoredWfmRemainsIntact();
+    cappedRestoreKeepsEdgeSliceReceiving();
     std::fprintf(stderr, "rtl_runtime_settings_test: %d failures\n", failures);
     return failures ? 1 : 0;
 }
