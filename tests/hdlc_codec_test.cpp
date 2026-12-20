@@ -780,6 +780,45 @@ void testMalformedBodies()
     }
     bits.erase(run + 5);
     report("refuse unstuffed run even with matching CRC", !accepts(bits));
+
+    // FCS 0xF942 ends in five consecutive ones in transmission order.
+    // Its stuffed zero is part of the body, separate from the closing flag.
+    const auto tail = testUiFrame(">tail84");
+    const auto expected = buildFrameWithFcs(tail);
+    bits.clear();
+    appendStuffedFrameBits(bits, tail);
+    for (bool stuffed : {true, false}) {
+        if (!stuffed) {
+            bits.pop_back();
+        }
+        const auto raw = nrziEncode(bits);
+        std::vector<uint8_t> framed;
+        appendFlagBits(framed);
+        appendFlagBits(framed);
+        framed.insert(framed.end(), bits.begin(), bits.end());
+        appendFlagBits(framed);
+        HdlcCodec reader;
+        bool closed = false;
+        for (auto tone : nrziEncode(framed)) {
+            if (reader.processBit(tone)) {
+                closed = true;
+                break;
+            }
+        }
+        bool agrees = closed && reader.fcsValid() == stuffed;
+        const auto matches = [&](const HdlcCodec::FcsRepairResult& result) {
+            return stuffed ? result.ok && result.bitsFlipped == 0
+                && bytesEqual(result.frameData.data(), result.frameSize, expected)
+                : !result.ok;
+        };
+        using Level = HdlcCodec::FcsFixLevel;
+        for (auto level : {Level::None, Level::Single, Level::Double}) {
+            agrees &= matches(HdlcCodec::tryRepairRawNrzi(raw.data(), nullptr, raw.size(), 1, level));
+            agrees &= matches(reader.tryRepairLastFrame(level));
+        }
+        report(stuffed ? "accept correctly stuffed FCS at every repair level"
+                       : "reject missing final stuffed zero at every repair level", agrees);
+    }
 }
 
 void testRepairSanity()
