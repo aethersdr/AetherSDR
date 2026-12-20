@@ -179,7 +179,9 @@ the radio's limits. It expands to include the current pitch so the wheel and
 arrow keys step from that value. The scale stays steady during a drag and
 adjusts when you release the handle. The field accepts the radio's full
 range and step.
-Status refreshes preserve an unfinished speed or pitch entry.
+Status refreshes preserve an unfinished speed or pitch entry, with one
+exception: on radios that confirm the receive pitch, such as RTL-SDR, a refresh
+replaces an unfinished pitch entry with the confirmed pitch, even while you type.
 **Breakin**, **Iambic**, and **Hold Delay** share a separate row.
 **Hold Delay** re-sends your break-in delay after CW speed changes made here;
 it does not cover speed changes made at the radio or by another client.
