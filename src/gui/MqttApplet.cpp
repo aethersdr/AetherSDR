@@ -5,6 +5,7 @@
 #include "core/MqttAntennaAlias.h"
 #include "core/MqttClient.h"
 
+#include <QAccessible>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -41,7 +42,7 @@ MqttApplet::MqttApplet(QWidget* parent)
     theme::setContainer(this, QStringLiteral("applet/mqtt"));
     refreshSettings();
     buildUI();
-    loadPasswordFromKeychain();
+    migrateLegacyPasswordIfPresent();
 }
 
 void MqttApplet::buildUI()
@@ -79,6 +80,7 @@ void MqttApplet::buildUI()
     ctrlRow->addWidget(m_enableBtn);
 
     m_statusLabel = new QLabel("Disconnected");
+    m_statusLabel->setObjectName(QStringLiteral("mqttConnectionStatus"));
     // Broker error text is unbounded, and an unwrapped QLabel's minimum width
     // is its full single line — which would propagate out and become the whole
     // rail's minimum. Ignored lets the row shrink; wrapping grows the height.
@@ -87,6 +89,13 @@ void MqttApplet::buildUI()
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_statusLabel, "QLabel { color: {{color.text.secondary}}; font-size: 10px; }");
     ctrlRow->addWidget(m_statusLabel, 1);
     vbox->addLayout(ctrlRow);
+    m_plaintextWarning = new QLabel(this);
+    m_plaintextWarning->setObjectName(QStringLiteral("mqttAppletPlaintextWarning"));
+    m_plaintextWarning->setWordWrap(true);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_plaintextWarning,
+        QStringLiteral("color: {{color.accent.warning}};"));
+    m_plaintextWarning->hide();
+    vbox->addWidget(m_plaintextWarning);
 
     auto* pubLbl = new QLabel("Publish");
     AetherSDR::ThemeManager::instance().applyStyleSheet(pubLbl, "QLabel { color: {{color.text.secondary}}; font-size: 10px; font-weight: bold; }");
@@ -112,21 +121,32 @@ void MqttApplet::buildUI()
             saveMqttConnectionEnabled(false);
             m_restoreConnectPending = false;
             emit disconnectRequested();
-            m_enableBtn->setText("Off");
-            m_enableBtn->setStyleSheet(kBtnOff);
+            showEnabled(false);
             return;
         }
 
         saveMqttConnectionEnabled(true);
         if (!m_passwordLoaded) {
             m_restoreConnectPending = true;
-            m_enableBtn->setText("On");
-            m_enableBtn->setStyleSheet(kBtnOn);
+            showEnabled(true);
             updateStatus("Waiting for keychain", false);
+            loadPasswordFromKeychain();
             return;
         }
         requestConnectFromSettings();
     });
+    connect(this, &MqttApplet::disconnectRequested, this, [this] {
+        updatePlaintextWarning({});
+    });
+}
+
+void MqttApplet::showEnabled(bool on)
+{
+    if (!m_enableBtn) {
+        return;
+    }
+    m_enableBtn->setText(on ? QStringLiteral("On") : QStringLiteral("Off"));
+    m_enableBtn->setStyleSheet(on ? kBtnOn : kBtnOff);
 }
 
 void MqttApplet::setMqttClient(MqttClient* client)
@@ -139,13 +159,13 @@ void MqttApplet::setMqttClient(MqttClient* client)
     });
     connect(client, &MqttClient::disconnected, this, [this] {
         updateStatus("Disconnected", false);
-        m_enableBtn->setText("Off");
-        m_enableBtn->setStyleSheet(kBtnOff);
+        showEnabled(false);
         emit displayCleared();
     });
+    // A synchronous connection refusal must replace the pending status.
     connect(client, &MqttClient::connectionError, this, [this](const QString& err) {
         updateStatus(err, false);
-    });
+    }, Qt::QueuedConnection);
     connect(client, &MqttClient::messageReceived,  this, &MqttApplet::onMessageReceived);
     connect(client, &MqttClient::messagePublished, this, [this](const QString& topic, const QByteArray& payload) {
         QString shortTopic = topic.section('/', -1);
@@ -179,6 +199,7 @@ void MqttApplet::setCachedPassword(const QString& password)
 {
     m_password = password;
     m_passwordLoaded = true;
+    m_passwordLoadInFlight = false;
 }
 
 void MqttApplet::restoreConnectionState()
@@ -189,11 +210,9 @@ void MqttApplet::restoreConnectionState()
 
     if (!m_passwordLoaded) {
         m_restoreConnectPending = true;
-        if (m_enableBtn) {
-            m_enableBtn->setText("On");
-            m_enableBtn->setStyleSheet(kBtnOn);
-        }
+        showEnabled(true);
         updateStatus("Waiting for keychain", false);
+        loadPasswordFromKeychain();
         return;
     }
 
@@ -209,6 +228,20 @@ void MqttApplet::updateStatus(const QString& text, bool ok)
     m_statusLabel->setStyleSheet(
         ok ? "QLabel { color: #00c040; font-size: 10px; }"
            : "QLabel { color: #8aa8c0; font-size: 10px; }");
+}
+
+void MqttApplet::updatePlaintextWarning(const QString& warning)
+{
+    if (m_plaintextWarning->text() == warning) {
+        return;
+    }
+    m_plaintextWarning->setText(warning);
+    m_plaintextWarning->setVisible(!warning.isEmpty());
+    m_enableBtn->setAccessibleDescription(warning);
+    if (m_plaintextWarning->isVisible() && QAccessible::isActive()) {
+        QAccessibleAnnouncementEvent event(m_plaintextWarning, warning);
+        QAccessible::updateAccessibility(&event);
+    }
 }
 
 void MqttApplet::onMessageReceived(const QString& topic, const QByteArray& payload)
@@ -261,6 +294,9 @@ void MqttApplet::requestConnectFromSettings()
 {
     refreshSettings();
     const MqttConnectionConfig config = loadMqttConnectionConfig();
+    updatePlaintextWarning(mqttPlaintextPasswordWarning(
+        config.host, config.useTls, !config.username.isEmpty() && !m_password.isEmpty()));
+
     emit connectRequested(config.host,
                           config.port,
                           config.username,
@@ -269,16 +305,14 @@ void MqttApplet::requestConnectFromSettings()
                           config.useTls,
                           config.caFile);
 
-    if (m_enableBtn) {
-        m_enableBtn->setText("On");
-        m_enableBtn->setStyleSheet(kBtnOn);
-    }
+    showEnabled(true);
     updateStatus("Connecting", false);
 }
 
-void MqttApplet::finishPasswordLoad()
+void MqttApplet::finishPasswordLoad(bool loaded)
 {
-    m_passwordLoaded = true;
+    m_passwordLoadInFlight = false;
+    m_passwordLoaded = loaded;
     if (!m_restoreConnectPending) {
         return;
     }
@@ -289,63 +323,89 @@ void MqttApplet::finishPasswordLoad()
 
 // ── Keychain-backed password persistence (GHSA-mmqp-cm4w-cvpp) ──────────────
 
-void MqttApplet::loadPasswordFromKeychain()
+bool MqttApplet::migrateLegacyPasswordIfPresent()
 {
-#ifdef HAVE_KEYCHAIN
     auto& settings = AppSettings::instance();
     // A password diverted by the XML import (RFC #4603) normally reaches the
     // keychain during the import; the session vault covers a failed write.
-    QString legacy = settings.takeSessionCredential(mqttKeychainKey());
-    if (legacy.isEmpty())
-        legacy = settings.value(legacyMqttPasswordSettingKey()).toString();
-    if (!legacy.isEmpty()) {
-        m_password = legacy;
-        finishPasswordLoad();
-        auto* job = new QKeychain::WritePasswordJob(mqttKeychainService());
-        job->setAutoDelete(true);
-        job->setKey(mqttKeychainKey());
-        job->setTextData(legacy);
-        connect(job, &QKeychain::Job::finished, this, [](QKeychain::Job* j) {
-            if (j->error() != QKeychain::NoError) {
-                qCWarning(lcMqtt) << "MqttApplet: keychain migration write failed:"
-                                  << j->errorString()
-                                  << "- legacy plaintext entry preserved for retry";
-                return;
-            }
-            AppSettings::instance().remove(legacyMqttPasswordSettingKey());
-            AppSettings::instance().save();
-            qCInfo(lcMqtt) << "MqttApplet: migrated MQTT password to keychain";
-        });
-        job->start();
-        return;
+    const QString legacy = settings.takeSessionCredential(mqttKeychainKey());
+    if (legacy.isEmpty()) {
+        return false;
     }
 
+    settings.setSessionCredential(mqttKeychainKey(), legacy);
+    m_password = legacy;
+#ifdef HAVE_KEYCHAIN
+    finishPasswordLoad();
+    auto* job = new QKeychain::WritePasswordJob(mqttKeychainService());
+    job->setAutoDelete(true);
+    job->setInsecureFallback(false);
+    job->setKey(mqttKeychainKey());
+    job->setTextData(legacy);
+    connect(job, &QKeychain::Job::finished, this, [](QKeychain::Job* j) {
+        if (j->error() != QKeychain::NoError) {
+            qCWarning(lcMqtt) << "MqttApplet: keychain migration write failed:"
+                              << j->errorString()
+                              << "— password retained for this session";
+            return;
+        }
+        qCInfo(lcMqtt) << "MqttApplet: migrated MQTT password to keychain";
+    });
+    job->start();
+#else
+    qCWarning(lcMqtt) << "MqttApplet: HAVE_KEYCHAIN not set - MQTT password "
+                         "is session-only";
+    finishPasswordLoad();
+#endif
+    return true;
+}
+
+void MqttApplet::loadPasswordFromKeychain()
+{
+    if (m_passwordLoaded || m_passwordLoadInFlight) {
+        return;
+    }
+    if (migrateLegacyPasswordIfPresent()) {
+        return;
+    }
+#ifdef HAVE_KEYCHAIN
+    m_passwordLoadInFlight = true;
     auto* job = new QKeychain::ReadPasswordJob(mqttKeychainService());
     job->setAutoDelete(true);
     job->setKey(mqttKeychainKey());
     connect(job, &QKeychain::Job::finished, this, [this](QKeychain::Job* j) {
+        // setCachedPassword() clears the in-flight flag: a password the
+        // operator just saved wins over this older read, whatever its result.
+        if (!m_passwordLoadInFlight) {
+            finishPasswordLoad();
+            return;
+        }
         if (j->error() == QKeychain::NoError) {
             auto* read = static_cast<QKeychain::ReadPasswordJob*>(j);
             m_password = read->textData();
         } else if (j->error() != QKeychain::EntryNotFound) {
             qCWarning(lcMqtt) << "MqttApplet: keychain read failed:" << j->errorString();
+            // Without a User the password is never sent (MqttClient), so an
+            // unauthenticated broker still connects.
+            if (loadMqttConnectionConfig().username.isEmpty()) {
+                // Retry the read on the next enable if a User is added.
+                finishPasswordLoad(false);
+                return;
+            }
+            // With a User, the keychain could not be read, which is not "no
+            // password stored": never connect with an empty password. MQTT
+            // stays enabled in settings, so the next launch retries, and the
+            // password stays unloaded, so Enable reads again.
+            m_passwordLoadInFlight = false;
+            m_restoreConnectPending = false;
+            showEnabled(false);
+            updateStatus("Keychain unavailable: password not loaded", false);
+            return;
         }
         finishPasswordLoad();
     });
     job->start();
 #else
-    // No keychain: session-only (RFC #4603). take + set keeps the value
-    // available for other consumers this session.
-    auto& settings = AppSettings::instance();
-    QString legacy = settings.takeSessionCredential(mqttKeychainKey());
-    if (legacy.isEmpty())
-        legacy = settings.value(legacyMqttPasswordSettingKey()).toString();
-    if (!legacy.isEmpty()) {
-        settings.setSessionCredential(mqttKeychainKey(), legacy);
-        qCWarning(lcMqtt) << "MqttApplet: HAVE_KEYCHAIN not set - MQTT password "
-                             "is session-only";
-        m_password = legacy;
-    }
     finishPasswordLoad();
 #endif
 }

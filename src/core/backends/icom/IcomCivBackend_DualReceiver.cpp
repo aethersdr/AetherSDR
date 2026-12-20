@@ -22,11 +22,17 @@ QString antennaPortName(std::uint8_t port)
     return QStringLiteral("ANT%1").arg(port + 1);
 }
 
-} // namespace
+}
 
 bool IcomCivBackend::hasDualReceivers() const
 {
     return m_model && profileFor(*m_model).dualReceiver.has_value();
+}
+
+bool IcomCivBackend::dualTxReceiverReady() const
+{
+    const ReceiverState& tx = m_receivers[m_dualTxReceiver];
+    return m_dualSplit.has_value() && !m_dualRequestedTxReceiver && tx.modeKnown && tx.frequencyHz != 0;
 }
 
 bool IcomCivBackend::hasSelectedBandDualwatch() const
@@ -70,14 +76,15 @@ void IcomCivBackend::pollSelectedBandRadio()
     read(cmd::kScope, scope::kMainSub);
     read(0x25, vfoMode::kSelected);
     read(cmd::kVfoMode, vfoMode::kSelected);
+    if (profileFor(*m_model).supports(IcomFeature::CwKeyerControls)) {
+        read(cmd::kLevel, level::kCwPitch);
+    }
     if (const auto item = profileFor(*m_model).networkAfIfItem) {
         const auto frame = cmdReadSetting(address, *item);
         queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Control);
     }
 }
 
-// A7894-4J pp. 6–7, 16–17: only 25/26 explicitly address MAIN's VFO.
-// Untagged DSP, filter width and meter operations follow the panel focus.
 bool IcomCivBackend::selectedBandCommandAllowed(const CivFrame& frame, bool writing) const
 {
     if (!frame.hasSub) { return false; }
@@ -88,6 +95,17 @@ bool IcomCivBackend::selectedBandCommandAllowed(const CivFrame& frame, bool writ
         return !writing && frame.sub == 0xd2;
     case cmd::kFunction:
         return frame.sub == 0x59;
+    case cmd::kLevel: {
+        if (frame.sub != level::kCwPitch
+            || !profileFor(*m_model).supports(IcomFeature::CwKeyerControls)) {
+            return false;
+        }
+        if (frame.data.size() != 2) {
+            return !writing && frame.data.empty();
+        }
+        const auto raw = decodeLevel(frame.data);
+        return raw && *raw <= 255;
+    }
     case 0x25:
     case cmd::kVfoMode:
         return frame.sub == vfoMode::kSelected;
@@ -126,8 +144,6 @@ bool IcomCivBackend::validSelectedBandReply(const CivFrame& frame) const
     switch (frame.cmd) {
     case 0x25: {
         const auto hz = decodeFreqExact(frame.data, kFreqBytes);
-        // The hull of every regional profile bounds plausibility, including the
-        // gap between decks. Only outgoing tunes use the selected market's limits.
         const auto envelope = regionalTuningEnvelope(m_model->civAddress);
         return frame.sub == vfoMode::kSelected && hz && envelope
             && *hz >= envelope->minHz && *hz <= envelope->maxHz;
@@ -140,6 +156,8 @@ bool IcomCivBackend::validSelectedBandReply(const CivFrame& frame) const
     }
     case cmd::kSetting:
         return frame.data.size() == 3 && frame.data[2] <= 1 && selectedBandCommandAllowed(frame, false);
+    case cmd::kLevel:
+        return !frame.data.empty() && selectedBandCommandAllowed(frame, false);
     case cmd::kVfoControl:
     case cmd::kFunction:
     case cmd::kControl:
@@ -152,8 +170,6 @@ bool IcomCivBackend::validSelectedBandReply(const CivFrame& frame) const
             return frame.data.size() == 1 && frame.data[0] == 0;
         }
         if (frame.sub == scope::kWaveData) {
-            // A7894-4J p.29: Wi-Fi sends a full 01/01 division. The shared
-            // decoder separately validates the BCD axes and mode.
             constexpr std::size_t headerBytes = 4 + 2 * kFreqBytes + 1;
             if (frame.data.size() < headerBytes || m_confirmedScopeSource != frame.data[0]
                 || frame.data[1] != 1 || frame.data[2] != 1) {
@@ -203,16 +219,16 @@ std::vector<std::uint8_t> IcomCivBackend::receiverCommand(
     if (parsed->cmd == cmd::kReadMode) {
         return buildFrameSub(address, 0x26, receiver);
     }
-    // Shared subset of the model guides' 29 marks; TX controls are global.
-    // In particular 14 0A/0B/0C/0E and 16 44/45/46/47 must stay unwrapped.
     const auto listed = [](std::uint8_t value, std::initializer_list<std::uint8_t> allowed) {
         return std::ranges::find(allowed, value) != allowed.end();
     };
-    const bool addressed = parsed->hasSub && (
-        (parsed->cmd == cmd::kLevel && listed(parsed->sub, {0x01,0x02,0x03,0x05,0x06,0x07,0x08,0x0d,0x12,0x13}))
+    const bool addressedNoSub = !parsed->hasSub && parsed->cmd == cmd::kAttenuator;
+    const bool addressed = addressedNoSub || (parsed->hasSub && (
+        (parsed->cmd == cmd::kLevel && listed(parsed->sub, {0x01,0x02,0x03,0x05,0x06,0x07,0x08,0x0d,0x11,0x12,0x13}))
         || (parsed->cmd == cmd::kMeter && listed(parsed->sub, {0x01,0x02,0x05,0x07}))
-        || (parsed->cmd == cmd::kFunction && listed(parsed->sub, {0x02,0x12,0x22,0x40,0x41,0x48,0x57}))
-        || (parsed->cmd == cmd::kSetting && listed(parsed->sub, {0x03,0x04})));
+        || (parsed->cmd == cmd::kFunction && listed(parsed->sub, {0x02,0x12,0x22,0x32,0x40,0x41,0x42,0x43,0x48,0x50,0x56,0x57}))
+        || (parsed->cmd == cmd::kSetting && listed(parsed->sub, {0x03,0x04}))
+        || (parsed->cmd == cmd::kTone && listed(parsed->sub, {0x00,0x01}))));
     if (addressed) {
         return buildFrameSub(address, 0x29, receiver,
             std::span<const std::uint8_t>(frame).subspan(4, frame.size() - 5));
@@ -227,24 +243,120 @@ void IcomCivBackend::initializeDualReceivers()
     for (int receiver = 0; receiver < 2; ++receiver) {
         ReceiverState& state = m_receivers[receiver];
         ScopeGeometry geometry;
-        geometry.points = m_model->scopePoints;
-        geometry.maxAmplitude = m_model->scopeMaxAmplitude;
-        geometry.divisionsUsb = m_model->scopeDivisionsUsb;
+        if (m_model->scopePoints == kScopePointsIc7851) {
+            geometry = ScopeGeometry::ic7851();
+        } else {
+            geometry.points = m_model->scopePoints;
+            geometry.maxAmplitude = m_model->scopeMaxAmplitude;
+            geometry.divisionsUsb = m_model->scopeDivisionsUsb;
+        }
         state.scope = ScopeDecoder(geometry);
+        state.calibration = ScopeCalibration::forGeometry(geometry);
         state.calibration.spanDb = profileFor(*m_model).dualReceiver->scopeSpanDb;
         state.audio = std::make_unique<Resampler>(m_audioRateHz, kEngineAudioRateHz, 4096);
         state.visible = receiver == 0;
         state.monitorPan = receiver == 0 ? 50 : 100;
     }
     publishDualPan(0);
-    sendUserCommand(cmdScopeMode(m_session->civAddress(), 3, 0));
+    // Wait for the first MAIN reply or sweep. The initial Centre value
+    // is only a placeholder until the radio reports its mode.
     m_receivers[0].viewInitialized = true;
     if (m_session->rxChannels() != 2) {
         emit configurationWarning(QStringLiteral(
             "Dual-receiver radio connected with mono LAN audio. SUB audio is unavailable; "
             "check the selected Icom model and CI-V address, then reconnect."));
     }
+    sendDualConnectReadBurst();
+}
+
+void IcomCivBackend::initialiseDualScopeMode(int receiver, ScopeMode reported)
+{
+    if (receiver != 0 || m_receivers[0].scopeModeInitialized
+        || !m_session || !m_connected || m_dualRestoring) { return; }
+    m_receivers[0].scopeModeInitialized = true;
+    if (reported != ScopeMode::Centre) { return; }
+
+    // Keep the connect read pipeline active and let any later operator
+    // selection supersede both the startup write and its confirmation.
+    const auto address = m_session->civAddress();
+    const auto write = cmdScopeMode(address, static_cast<std::uint8_t>(ScopeMode::ScrollF), 0);
+    const auto key = semanticKey(write);
+    queueWrite(write, key, IcomCivScheduler::Priority::Maintenance, true);
+    queueRead(cmdReadScopeMode(address, 0), key, IcomCivScheduler::Priority::Maintenance);
+}
+
+void IcomCivBackend::sendDualConnectReadBurst()
+{
+    if (!m_session || !m_connected || m_dualRestoring) { return; }
+    m_connectHydrating = true;
+    m_connectHydrateUntilMs = nowMs() + kConnectHydrateMaxMs;
+    updateReadPipelineWidth();
     pollDualReceivers();
+
+    const std::uint8_t address = m_session->civAddress();
+    const IcomModelProfile& profile = profileFor(*m_model);
+    const auto readCore = [this](const std::vector<std::uint8_t>& frame) {
+        queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Control);
+    };
+    const auto readMaint = [this](const std::vector<std::uint8_t>& frame) {
+        queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Maintenance);
+    };
+
+    readCore(cmdReadLevel(address, level::kRfPower));
+    for (std::uint8_t receiver : {0, 1}) {
+        for (std::uint8_t which : {level::kAf, level::kRf, level::kSquelch}) {
+            readCore(receiverCommand(cmdReadLevel(address, which), receiver));
+        }
+        readCore(receiverCommand(cmdReadFunction(address, func::kAgc), receiver));
+        readCore(receiverCommand(cmdReadFunction(address, func::kPreamp), receiver));
+        readCore(receiverCommand(cmdReadAttenuator(address), receiver));
+
+        for (std::uint8_t which : {level::kNrLevel, level::kNbLevel, level::kNotchPos}) {
+            readMaint(receiverCommand(cmdReadLevel(address, which), receiver));
+        }
+        for (std::uint8_t fn : {func::kNoiseReduce, func::kNoiseBlanker,
+                                func::kAutoNotch, func::kManualNotch}) {
+            readMaint(receiverCommand(cmdReadFunction(address, fn), receiver));
+        }
+    }
+
+    for (std::uint8_t which : {level::kMicGain, level::kCompLevel, level::kMonitor,
+                               level::kVoxGain, level::kCwPitch, level::kKeySpeed}) {
+        readMaint(cmdReadLevel(address, which));
+    }
+    for (std::uint8_t fn : {func::kCompressor, func::kMonitorFn, func::kVox, func::kBreakIn}) {
+        readMaint(cmdReadFunction(address, fn));
+    }
+    if (profile.setMenu.voxDelayItem >= 0) {
+        readMaint(cmdReadSetting(address, profile.setMenu.voxDelayItem));
+    }
+    if (capabilities().hasRadioDialLock) {
+        readMaint(receiverCommand(cmdReadFunction(address, func::kDialLock), 0));
+    }
+    if (txBandwidthProfileFor(*m_model)) {
+        readMaint(cmdReadFunction(address, func::kTxBandwidth));
+    }
+    for (std::uint8_t sub : {tuneOffset::kFrequency, tuneOffset::kRitOnOff, tuneOffset::kXitOnOff}) {
+        readMaint(cmdReadTuneOffset(address, sub));
+    }
+    queueTunerReadIfSupported(address, IcomCivScheduler::Priority::Maintenance);
+
+    if (profile.supports(IcomFeature::FmRepeaterBasic) && profile.fmRepeater) {
+        for (std::uint8_t receiver : {0, 1}) {
+            readMaint(receiverCommand(cmdReadFunction(address, func::kRepeaterTone), receiver));
+            if (profile.supports(IcomFeature::FmRepeaterCtcssRx)) {
+                readMaint(receiverCommand(cmdReadToneSquelch(address), receiver));
+                readMaint(receiverCommand(
+                    cmdReadRepeaterToneRegister(address, repeaterTone::kRxCtcss), receiver));
+            }
+            readMaint(receiverCommand(
+                cmdReadRepeaterToneRegister(address, repeaterTone::kTxCtcss), receiver));
+        }
+    }
+    if (profile.supports(IcomFeature::TxFrequencyCheck)) {
+        readMaint(cmdReadTransmitFrequencyCheck(address));
+    }
+    pumpCiv(nowMs());
 }
 
 void IcomCivBackend::pollDualReceivers()
@@ -255,8 +367,6 @@ void IcomCivBackend::pollDualReceivers()
         queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Control);
     };
     const auto lanOutputRead = cmdReadSetting(address, profileFor(*m_model).dualReceiver->lanOutputItem);
-    // Receive audio depends on this read. Give it the first control slot at
-    // startup, then reconcile it in the ordinary polling order once known.
     if (m_lanOutput < 0) { read(lanOutputRead); }
     for (std::uint8_t receiver : {0, 1}) {
         read(buildFrameSub(address, 0x25, receiver));
@@ -283,6 +393,35 @@ void IcomCivBackend::pollDualReceivers()
     for (int item : profileFor(*m_model).dualReceiver->dataInputItems) {
         const auto frame = cmdReadSetting(address, item);
         queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Maintenance);
+    }
+    const int phase = ++m_dualControlPollPhase;
+    if (phase % 3 == 0) {
+        for (std::uint8_t receiver : {0, 1}) {
+            queueRead(receiverCommand(cmdReadLevel(address, level::kAf), receiver), {},
+                      IcomCivScheduler::Priority::Maintenance);
+            queueRead(receiverCommand(cmdReadLevel(address, level::kRf), receiver), {},
+                      IcomCivScheduler::Priority::Maintenance);
+            queueRead(receiverCommand(cmdReadLevel(address, level::kSquelch), receiver), {},
+                      IcomCivScheduler::Priority::Maintenance);
+        }
+    } else if (phase % 3 == 1) {
+        for (std::uint8_t receiver : {0, 1}) {
+            queueRead(receiverCommand(cmdReadFunction(address, func::kAgc), receiver), {},
+                      IcomCivScheduler::Priority::Maintenance);
+            queueRead(receiverCommand(cmdReadFunction(address, func::kPreamp), receiver), {},
+                      IcomCivScheduler::Priority::Maintenance);
+            queueRead(receiverCommand(cmdReadAttenuator(address), receiver), {},
+                      IcomCivScheduler::Priority::Maintenance);
+        }
+    } else {
+        if (!m_tuning) {
+            queueRead(cmdReadLevel(address, level::kRfPower), {},
+                      IcomCivScheduler::Priority::Maintenance);
+        }
+        for (std::uint8_t sub : {tuneOffset::kFrequency, tuneOffset::kRitOnOff, tuneOffset::kXitOnOff}) {
+            queueRead(cmdReadTuneOffset(address, sub), {},
+                      IcomCivScheduler::Priority::Maintenance);
+        }
     }
     const qint64 now = nowMs();
     pumpCiv(now);
@@ -331,12 +470,12 @@ bool IcomCivBackend::handleDualAntennaFrame(const CivFrame& frame)
         traceCiv(false, body, false);
         ++m_framesObserved;
         m_lastInboundCivAtMs = nowMs();
-        return m_civScheduler.observe(frame, m_lastInboundCivAtMs)
+        const bool accepted = m_civScheduler.observe(frame, m_lastInboundCivAtMs)
             != IcomCivScheduler::Observation::Stale;
+        refreshAntennaReplayPermits(m_lastInboundCivAtMs);
+        return accepted;
     };
     if (isReceiverAntennaCommand(frame)) {
-        // The tagged read returns the selected port as data, including when
-        // the front panel or band memory changed it.
         const auto selection = decodeReceiverAntenna(frame);
         if (!selection || frame.to != kControllerAddress || selection->port >= profile->portCount
             || (profile->ant4ReceiveOnlyOption && selection->port == 3 && selection->rxAntenna)) {
@@ -443,8 +582,6 @@ ReceiveDispatch IcomCivBackend::requestDualAntenna(int receiver, const QString& 
         || !m_receivers[receiver].visible) { return ReceiveDispatch::Unsupported; }
 
     const auto selected = m_receivers[receiver].antenna;
-    // Slice setters report the request immediately. Restore the authoritative
-    // state until a valid reply arrives, including on a refused request.
     publishDualAntenna(receiver);
     const std::optional<int> requiredTxReceiver = transmit ? std::optional(receiver) : std::nullopt;
     if (!selected || !antennaWritesAllowed(nowMs()) || !antennaReceiverAllowed(requiredTxReceiver)) {
@@ -473,11 +610,10 @@ ReceiveDispatch IcomCivBackend::requestDualAntenna(int receiver, const QString& 
 void IcomCivBackend::requestDualPassband(int receiver)
 {
     ReceiverState& state = m_receivers[receiver];
-    if (!m_session || !state.modeKnown || state.modeWritePending || nowMs() < state.nextPassbandReadMs
+    if (!m_session || !state.modeKnown || state.pendingMode || nowMs() < state.nextPassbandReadMs
         || filterWidthLimitsFor(filterMode(state.mode, state.data != 0)).maxHz == 0) {
         return;
     }
-    // Panel width and PBT changes need reconciliation even when the slot stays selected.
     const auto priority = state.nextPassbandReadMs == 0 ? IcomCivScheduler::Priority::Operator
                                                        : IcomCivScheduler::Priority::Maintenance;
     state.nextPassbandReadMs = nowMs() + 1500;
@@ -527,8 +663,7 @@ bool IcomCivBackend::handleDualPassband(const CivFrame& frame)
     std::vector<std::uint8_t> body{frame.cmd, frame.sub};
     body.insert(body.end(), frame.data.begin(), frame.data.end());
     traceCiv(false, body, false);
-    // 29 echoes the receiver and register only. An old slot's reply carries no slot ID.
-    if (observation == IcomCivScheduler::Observation::Accepted && state.modeKnown && !state.modeWritePending) {
+    if (observation == IcomCivScheduler::Observation::Accepted && state.modeKnown && !state.pendingMode) {
         int& current = width ? state.widthHz : (frame.data[1] == level::kPbtInner ? state.pbtInner : state.pbtOuter);
         if (current != *value) {
             current = *value;
@@ -578,6 +713,7 @@ void IcomCivBackend::syncDualTransmit()
     m_frequencyHz = tx.frequencyHz;
     m_mode = tx.mode;
     m_dataMode = tx.data != 0;
+    updateSessionTxLowLatencyMode();
     m_filter = tx.filter;
     m_dataOffModInput = m_dualModInputs[0];
     m_dataModInput = tx.data > 0 ? m_dualModInputs[tx.data] : -1;
@@ -590,14 +726,16 @@ void IcomCivBackend::syncDualTransmit()
     checkModInput();
 }
 
-void IcomCivBackend::writeDualMode(int receiver, CivMode mode, std::uint8_t data, int filter)
+void IcomCivBackend::writeDualMode(int receiver, CivMode mode, std::uint8_t data, int filter,
+                                   bool completeRecall)
 {
     if (!m_connected || !m_session || receiver < 0 || receiver > 1 || data > 3
-        || filter < 1 || filter > 3 || !m_receivers[receiver].modeKnown) { return; }
-    // All three fields are required: omitted DATA or filter changes the
-    // radio's defaults. A write is intent; the 26 readback publishes truth.
+        || filter < 1 || filter > 3 || (!completeRecall && !m_receivers[receiver].modeKnown)) { return; }
     invalidateDualPassband(receiver);
-    m_receivers[receiver].modeWritePending = true;
+    if (receiver == m_dualTxReceiver) {
+        m_dualCwRoute.reset();
+    }
+    m_receivers[receiver].pendingMode = mode;
     const std::array<std::uint8_t, 3> value{
         static_cast<std::uint8_t>(mode), data, static_cast<std::uint8_t>(filter)};
     sendUserCommand(buildFrameSub(m_session->civAddress(), 0x26,
@@ -616,14 +754,11 @@ void IcomCivBackend::setActiveSlice(int receiver)
         delta.active = index == receiver;
         emit sliceChanged(index, delta);
     }
-    // Local editing focus does not write 07 D2, split, or the TX designation.
 }
 
 bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
 {
     if (handleDualAntennaFrame(frame)) { return true; }
-    // Unaddressed panel traffic cannot identify whose filter changed. The
-    // paced 29 polls reconcile both receivers without borrowing panel focus.
     if (frame.hasSub && ((frame.cmd == cmd::kSetting && frame.sub == settingSub::kFilterWidth)
         || (frame.cmd == cmd::kLevel && (frame.sub == level::kPbtInner || frame.sub == level::kPbtOuter)))) {
         return true;
@@ -636,11 +771,26 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         const auto sweep = state.scope.feed(frame);
         warnScopeRejection(state.scope);
         if (!sweep || sweep->bandwidthHz() <= 0) { return true; }
+        const qint64 sweepNow = nowMs();
+        if (state.blankSweepUntilMs > 0 && sweepNow < state.blankSweepUntilMs
+            && !sweep->outOfRange && !sweep->raw.empty()
+            && std::ranges::all_of(sweep->raw, [](std::uint8_t v) { return v == 0; })) {
+            state.blankSweepUntilMs = 0;
+            return true;
+        }
         ++state.scopeFrames;
-        state.lastScopeAtMs = nowMs();
+        state.lastScopeAtMs = sweepNow;
+        if (state.scopeMode != sweep->mode) { state.edgesOnWire.clear(); }
+        noteSweepOnWire(state.edgesOnWire, sweep->startHz, sweep->endHz, 0, sweepNow);
         if (state.windowTarget) {
             const auto target = *state.windowTarget;
-            const bool matched = sweep->startHz == static_cast<std::int64_t>(target.lowerHz)
+            // A matching sweep can predate a different write, queued or on the
+            // wire, that can still move the radio after it.
+            const auto written = m_dualWrittenPresets.find({state.windowRange, state.borrowedSlot});
+            const bool otherWrite = written != m_dualWrittenPresets.end()
+                && (written->second.lowerHz != target.lowerHz || written->second.upperHz != target.upperHz);
+            const bool matched = !otherWrite && !earlierWriteOnWire(state.edgesOnWire, target)
+                && sweep->startHz == static_cast<std::int64_t>(target.lowerHz)
                 && sweep->endHz == static_cast<std::int64_t>(target.upperHz);
             if (!matched && nowMs() < state.windowHoldUntilMs) { return true; }
             if (matched || nowMs() >= state.windowHoldUntilMs) { state.windowTarget.reset(); }
@@ -649,6 +799,7 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         state.spanHz = sweep->bandwidthHz() / 2;
         const bool modeChanged = state.scopeFrames == 1 || state.scopeMode != sweep->mode;
         state.scopeMode = sweep->mode;
+        initialiseDualScopeMode(receiver, state.scopeMode);
         if (modeChanged && state.visible) {
             emit panZoomPlacementChanged(QString::number(receiver), state.scopeMode == ScopeMode::Centre
                 ? PanZoomPlacement::FitAroundCenter : PanZoomPlacement::CenterAllocation);
@@ -658,11 +809,11 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         }
         settleDualPanLifecycle();
         if (!state.visible) { return true; }
+        // The deferred center request owns the displayed geometry until it runs.
+        if (state.pendingCenterHz && state.scopeMode != ScopeMode::Centre) { return true; }
         const std::vector<float> bins = toDbm(*sweep, state.scope.geometry(), state.calibration);
         emit panCenterBandwidthChanged(QString::number(receiver), sweep->centreHz() / 1e6,
                                        sweep->bandwidthHz() / 1e6);
-        // CI-V sends ordered amplitudes, low to high. No IQ conjugation or
-        // FFT half-rotation belongs here. RadioModel uses this same row for WF.
         emit spectrumFrameReady(receiver, QByteArray(reinterpret_cast<const char*>(bins.data()),
             static_cast<qsizetype>(bins.size() * sizeof(float))));
         return true;
@@ -677,21 +828,189 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
     const bool scopeState = frame.cmd == cmd::kScope;
     const bool dualWatch = frame.cmd == cmd::kVfoControl && frame.hasSub && frame.sub == 0xc2;
     if (frame.cmd == 0x29) {
-        if (!frame.hasSub || frame.sub > 1 || frame.data.size() < 3) { return true; }
+        if (!frame.hasSub || frame.sub > 1 || frame.data.size() < 2) { return true; }
         if (handleDualPassband(frame)) { return true; }
-        // Only MAIN's generic register replies have legacy consumers. SUB
-        // controls beyond frequency/mode/filter remain deferred.
         if (frame.sub != 0) {
-            const auto observation = m_civScheduler.observe(frame, nowMs());
+            const qint64 now = nowMs();
+            const auto observation = m_civScheduler.observe(frame, now);
             ++m_framesObserved;
-            m_lastInboundCivAtMs = nowMs();
-            if (observation == IcomCivScheduler::Observation::Stale) { return true; }
-            if (frame.data[0] == cmd::kLevel && frame.data[1] == level::kRf) {
-                if (const auto raw = decodeLevel(std::span<const std::uint8_t>(frame.data).subspan(2))) {
-                    emit panRfGainChanged(QStringLiteral("1"), levelRawToPercent(*raw));
-                }
+            m_lastInboundCivAtMs = now;
+            if (observation == IcomCivScheduler::Observation::Stale) {
+                pumpCiv(now);
+                return true;
             }
-            pumpCiv(nowMs());
+            const auto inner = parseFrame(buildFrame(frame.from, frame.data.front(),
+                std::span<const std::uint8_t>(frame.data).subspan(1)));
+            if (!inner) {
+                pumpCiv(now);
+                return true;
+            }
+            ReceiverState& sub = m_receivers[1];
+            const QString subPan = QStringLiteral("1");
+            switch (inner->cmd) {
+            case cmd::kLevel: {
+                if (!inner->hasSub) { break; }
+                const auto raw = decodeLevel(inner->data);
+                if (!raw) { break; }
+                const int pct = levelRawToPercent(*raw);
+                switch (inner->sub) {
+                case level::kAf: {
+                    sub.afGainPercent = pct;
+                    SliceDelta d;
+                    d.audioGain = pct;
+                    emit sliceChanged(1, d);
+                    break;
+                }
+                case level::kRf:
+                    sub.rfGainPercent = pct;
+                    emit panRfGainChanged(subPan, pct);
+                    break;
+                case level::kSquelch: {
+                    sub.squelchPercent = pct;
+                    if (*raw > 0) { sub.squelchOnAtZero = false; }
+                    sub.squelchOn = *raw > 0 || sub.squelchOnAtZero;
+                    SliceDelta d;
+                    d.squelchOn = sub.squelchOn;
+                    if (sub.squelchOn) { d.squelchLevel = pct; }
+                    emit sliceChanged(1, d);
+                    break;
+                }
+                case level::kNrLevel: {
+                    const int nrPct = nrRawToPercent(*raw);
+                    sub.nrLevelPercent = nrPct;
+                    SliceDelta d;
+                    d.nrLevel = nrPct;
+                    emit sliceChanged(1, d);
+                    break;
+                }
+                case level::kNbLevel: {
+                    sub.nbLevelPercent = pct;
+                    SliceDelta d;
+                    d.nbLevel = pct;
+                    emit sliceChanged(1, d);
+                    break;
+                }
+                case level::kNotchPos: {
+                    sub.notchPosPercent = pct;
+                    SliceDelta d;
+                    d.mnLevel = pct;
+                    emit sliceChanged(1, d);
+                    break;
+                }
+                default:
+                    break;
+                }
+                break;
+            }
+            case cmd::kFunction: {
+                if (!inner->hasSub || inner->data.empty()) { break; }
+                const int v = inner->data[0];
+                switch (inner->sub) {
+                case func::kPreamp:
+                    sub.preampStep = std::clamp(v, 0, 2);
+                    emit panPreampChanged(subPan, sub.preampStep);
+                    break;
+                case func::kAgc:
+                    if (inner->data.size() == 1 && v >= 1 && v <= 3) {
+                        SliceDelta d;
+                        d.agcMode = v == 1 ? QStringLiteral("fast")
+                                  : v == 3 ? QStringLiteral("slow")
+                                           : QStringLiteral("med");
+                        sub.agcMode = *d.agcMode;
+                        emit sliceChanged(1, d);
+                    }
+                    break;
+                case func::kNoiseBlanker: {
+                    sub.nbEnableConfirmed = v ? 1 : 0;
+                    SliceDelta d;
+                    d.nb = (v != 0);
+                    emit sliceChanged(1, d);
+                    break;
+                }
+                case func::kNoiseReduce: {
+                    sub.nrEnableConfirmed = v ? 1 : 0;
+                    SliceDelta d;
+                    d.nr = (v != 0);
+                    emit sliceChanged(1, d);
+                    break;
+                }
+                case func::kAutoNotch: {
+                    sub.anfEnableConfirmed = v ? 1 : 0;
+                    SliceDelta d;
+                    d.anf = (v != 0);
+                    emit sliceChanged(1, d);
+                    break;
+                }
+                case func::kManualNotch: {
+                    sub.mnEnableConfirmed = v ? 1 : 0;
+                    SliceDelta d;
+                    d.mn = (v != 0);
+                    emit sliceChanged(1, d);
+                    break;
+                }
+                case func::kRepeaterTone:
+                case func::kToneSquelch: {
+                    if (inner->sub == func::kRepeaterTone) {
+                        sub.repeaterToneOn = v != 0;
+                    } else {
+                        sub.repeaterTsqlOn = v != 0;
+                    }
+                    SliceDelta d;
+                    if (sub.repeaterTsqlOn.value_or(false)) {
+                        d.fmToneMode = sub.basicTsqlRequestedMode == QLatin1String("ctcss_rx")
+                            ? QStringLiteral("ctcss_rx") : QStringLiteral("ctcss_txrx");
+                    } else if (sub.repeaterToneOn.value_or(false)) {
+                        d.fmToneMode = QStringLiteral("ctcss_tx");
+                    } else {
+                        d.fmToneMode = QStringLiteral("off");
+                    }
+                    emit sliceChanged(1, d);
+                    break;
+                }
+                default:
+                    break;
+                }
+                break;
+            }
+            case cmd::kAttenuator: {
+                if (inner->data.empty()) { break; }
+                const int db = decodeBcdByte(inner->data[0]);
+                const auto steps = attenStepsFor(*m_model, sub.frequencyHz);
+                int reported = db > 0 ? 1 : 0;
+                for (std::size_t i = 0; i < steps.size(); ++i) {
+                    if (steps[i].db == db) {
+                        reported = static_cast<int>(i);
+                        break;
+                    }
+                }
+                sub.attenStep = reported;
+                emit panAttenuatorChanged(subPan, reported);
+                break;
+            }
+            case cmd::kTone: {
+                if (!inner->hasSub) { break; }
+                if (inner->sub == repeaterTone::kTxCtcss) {
+                    if (const auto hz = decodeRepeaterToneHz(inner->data)) {
+                        sub.repeaterToneHz = *hz;
+                        SliceDelta d;
+                        d.fmToneValue = *hz;
+                        emit sliceChanged(1, d);
+                    }
+                } else if (inner->sub == repeaterTone::kRxCtcss) {
+                    if (const auto reg = decodeRepeaterToneRegister(inner->data);
+                        reg && !reg->txReverse && !reg->rxReverse && reg->value <= 2999) {
+                        sub.repeaterRxToneHz = static_cast<double>(reg->value) / 10.0;
+                        SliceDelta d;
+                        d.fmToneRxValue = sub.repeaterRxToneHz;
+                        emit sliceChanged(1, d);
+                    }
+                }
+                break;
+            }
+            default:
+                break;
+            }
+            pumpCiv(now);
             return true;
         }
         return false;
@@ -717,12 +1036,16 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
     m_lastInboundCivAtMs = now;
     if (observation == IcomCivScheduler::Observation::Stale) { return true; }
     if (frequency) {
+        if (frame.sub == 0) { noteControlSeen(cmd::kReadFreq, 0, false); }
         ReceiverState& state = m_receivers[frame.sub];
         const auto reported = *decodeFreq(frame.data);
         const bool expectedTune = state.commandedFrequencyHz && *state.commandedFrequencyHz == reported;
         if (state.windowTarget && reported != state.frequencyHz && !expectedTune) {
             state.windowTarget.reset();
             state.pendingCenterHz.reset();
+        }
+        if (frame.sub == m_dualTxReceiver && state.frequencyHz != reported) {
+            m_dualCwRoute.reset();
         }
         state.frequencyHz = reported;
         state.commandedFrequencyHz.reset();
@@ -732,16 +1055,18 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         }
         publishDualReceiver(frame.sub);
     } else if (mode) {
+        if (frame.sub == 0) { noteControlSeen(cmd::kVfoMode, vfoMode::kSelected, true); }
         ReceiverState& state = m_receivers[frame.sub];
         const bool modeChanged = !state.modeKnown || state.mode != static_cast<CivMode>(frame.data[0])
             || state.data != frame.data[1];
-        const bool contextChanged = modeChanged || state.filter != frame.data[2] || state.modeWritePending;
-        state.modeWritePending = false;
+        const bool contextChanged = modeChanged || state.filter != frame.data[2] || state.pendingMode;
+        if (frame.sub == m_dualTxReceiver && modeChanged) {
+            m_dualCwRoute.reset();
+        }
+        state.pendingMode.reset();
         if (contextChanged) {
             invalidateDualPassband(frame.sub);
             if (modeChanged) { state.slotWidths = {}; }
-            // Recalling a previously visited slot can display its radio-reported
-            // width immediately while the new addressed read reconciles it.
             state.widthHz = state.slotWidths[frame.data[2] - 1];
             state.pbtInner = state.pbtOuter = kPbtCentreCode;
             state.nextPassbandReadMs = 0;
@@ -779,7 +1104,9 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         for (int receiver = 0; receiver < 2; ++receiver) { flushDualScopeWindow(receiver); }
     } else if (scopeState && frame.sub == scope::kMode && frame.data.size() == 2 && frame.data[1] <= 3) {
         auto& state = m_receivers[frame.data[0]];
+        if (state.scopeMode != static_cast<ScopeMode>(frame.data[1])) { state.edgesOnWire.clear(); }
         state.scopeMode = static_cast<ScopeMode>(frame.data[1]);
+        initialiseDualScopeMode(frame.data[0], state.scopeMode);
         if (state.visible) {
             emit panZoomPlacementChanged(QString::number(frame.data[0]), state.scopeMode == ScopeMode::Centre
                 ? PanZoomPlacement::FitAroundCenter : PanZoomPlacement::CenterAllocation);
@@ -795,11 +1122,14 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         m_dualSplit = receiver != 0;
         m_dualTxReceiver = receiver;
         if (m_dualRequestedTxReceiver == receiver) { m_dualRequestedTxReceiver.reset(); }
+        refreshAntennaReplayPermits(now);
         if (splitChanged) {
+            m_dualCwRoute.reset();
             publishDualAntenna(0);
             publishDualAntenna(1);
         }
     } else if (txFrequency) {
+        noteControlSeen(cmd::kControl, control::kReadTxFreq, true);
         m_dualTxFrequencyHz = decodeFreq(frame.data);
         TransmitDelta delta;
         delta.transmitFreq = *m_dualTxFrequencyHz / 1e6;
@@ -845,7 +1175,7 @@ void IcomCivBackend::onDualAudio(const std::vector<float>& interleaved)
         const ReceiverState& state = m_receivers[receiver];
         const double balance = state.monitorPan / 100.0;
         weights[receiver] = {std::min(1.0, 2.0 * (1.0 - balance)), std::min(1.0, 2.0 * balance)};
-        gains[receiver] = state.monitorMute || !state.visible ? 0.0 : state.monitorGain / 100.0;
+        gains[receiver] = state.monitorMute || !state.visible ? 0.0 : 1.0;
         if (!state.visible) { weights[receiver] = {0.0, 0.0}; }
     }
     for (qsizetype i = 0; i < mixed.size() / static_cast<qsizetype>(sizeof(float)); ++i) {
@@ -854,9 +1184,34 @@ void IcomCivBackend::onDualAudio(const std::vector<float>& interleaved)
         out[i] = static_cast<float>((main[i] * gains[0] * weights[0][channel]
                                  + sub[i] * gains[1] * weights[1][channel]) / divisor);
     }
-    publishLegacyAudio(mixed);
+    if (!shouldMuteTxSpeaker(nowMs())) {
+        publishLegacyAudio(mixed);
+    }
 }
 
+void IcomCivBackend::publishDualReceiverControls(int receiver)
+{
+    const auto& state = m_receivers[receiver];
+    if (!state.visible) { return; }
+    const QString id = QString::number(receiver);
+    emit panRfGainInfoChanged(id, 0, 100, 1, QStringLiteral("%"));
+    const auto preampLabels = preampLabelsFor(*m_model, state.frequencyHz);
+    if (!preampLabels.empty()) {
+        QStringList labels;
+        for (const std::string_view label : preampLabels) {
+            labels << QString::fromUtf8(label.data(), static_cast<int>(label.size()));
+        }
+        emit panPreampInfoChanged(id, labels);
+    }
+    const auto attenSteps = attenStepsFor(*m_model, state.frequencyHz);
+    if (!attenSteps.empty()) {
+        QStringList labels;
+        for (const auto& step : attenSteps) {
+            labels << QString::fromUtf8(step.label.data(), static_cast<int>(step.label.size()));
+        }
+        emit panAttenuatorInfoChanged(id, labels);
+    }
+}
 
 void IcomCivBackend::publishDualPan(int receiver)
 {
@@ -872,12 +1227,15 @@ void IcomCivBackend::publishDualPan(int receiver)
     emit panViewHoldChanged(id, state.scopeFrames > 0 && scopeModeHoldsView(state.scopeMode));
     emit panRangeChanged(id, state.calibration.floorDbm, state.calibration.floorDbm + state.calibration.spanDb);
     emit panBandwidthLimitsChanged(id, 0.005, 1.0);
+    publishDualReceiverControls(receiver);
     SliceDelta delta;
     delta.inUse = true;
     delta.panId = id;
     delta.active = receiver == m_dualFocus;
     delta.txSlice = receiver == m_dualTxReceiver;
-    delta.audioGain = state.monitorGain;
+    if (state.afGainPercent) {
+        delta.audioGain = *state.afGainPercent;
+    }
     delta.audioPan = state.monitorPan;
     delta.audioMute = state.monitorMute;
     emit sliceChanged(receiver, delta);
@@ -1047,7 +1405,6 @@ void IcomCivBackend::flushDualScopeWindow(int receiver)
             }
         }
     }
-    // Presets are global even though slot selection is receiver-addressed.
     if (!state.borrowedSlot || state.borrowedSlot == other.edgeSlot) { return; }
     const ScopePresetKey key{state.windowRange, state.borrowedSlot};
     const auto target = *state.windowTarget;
@@ -1103,7 +1460,6 @@ bool IcomCivBackend::handleDualScopePreset(const CivFrame& frame)
         && original != m_dualSavedPresets.end()
         && (*low != written->second.lowerHz || *high != written->second.upperHz)
         && (*low != original->second.lowerHz || *high != original->second.upperHz)) {
-        // A newer operator preset edit is no longer ours to restore.
         m_dualWrittenPresets.erase(key);
         m_dualSavedPresets.erase(key);
         for (auto& state : m_receivers) {
@@ -1127,7 +1483,9 @@ bool IcomCivBackend::handleDualScopePreset(const CivFrame& frame)
 
 bool IcomCivBackend::restoreDualScopePresetsConfirmed()
 {
-    if (!m_session || !m_connected || m_dualRestoring) { return false; }
+    if (!m_session || !m_connected || m_dualRestoring || !m_session->isLinkHealthy()) {
+        return false;
+    }
     const QPointer<IcomCivBackend> alive(this);
     const auto generation = m_sessionGeneration;
     m_dualRestoring = true;
@@ -1150,7 +1508,7 @@ bool IcomCivBackend::restoreDualScopePresetsConfirmed()
         const auto key = semanticKey(frame);
         queueWrite(frame, key, IcomCivScheduler::Priority::Operator);
         if (const auto read = confirmationFor(frame)) {
-            queueRead(*read, key, IcomCivScheduler::Priority::Operator, nowMs() + 60);
+            queueRead(*read, key, IcomCivScheduler::Priority::Operator, nowMs());
         }
     };
     m_dualRestoreExpected.clear();
@@ -1171,14 +1529,16 @@ bool IcomCivBackend::restoreDualScopePresetsConfirmed()
     if (restoreWatch) {
         restore(buildFrameSub(address, cmd::kVfoControl, 0xc2, std::array<std::uint8_t,1>{0}));
     }
-    // Deauthentication must follow the serialized setting readbacks. Keep the
-    // owner event loop serving replies, with a bounded wait and no GUI input.
     QEventLoop loop;
     QTimer timer;
     const qint64 deadline = nowMs() + 12000;
     bool confirmed = false;
     QObject::connect(&timer, &QTimer::timeout, &loop, [alive, generation, deadline, restoreWatch, &loop, &confirmed] {
-        if (!alive || alive->m_sessionGeneration != generation) { loop.quit(); return; }
+        if (!alive || alive->m_sessionGeneration != generation
+            || !alive->m_session || !alive->m_session->isLinkHealthy()) {
+            loop.quit();
+            return;
+        }
         confirmed = alive->m_dualRestoreExpected.empty()
             && std::ranges::all_of(alive->m_dualRestoreSlots, [](int slot) { return slot == 0; })
             && (!restoreWatch || alive->m_dualWatch == false);
@@ -1188,10 +1548,8 @@ bool IcomCivBackend::restoreDualScopePresetsConfirmed()
     timer.start(10);
     loop.exec(QEventLoop::ExcludeUserInputEvents);
     if (!alive) { return false; }
-    // A transport loss during the wait ends the restoration too; leaving the
-    // flag set would refuse every later connect and disconnect.
     m_dualRestoring = false;
     return confirmed && m_sessionGeneration == generation;
 }
 
-}  // namespace AetherSDR::icom
+}

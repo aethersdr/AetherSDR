@@ -13,6 +13,7 @@
 #include "models/CwDecodeSettings.h"
 #include "RttyDecodeSettings.h"
 #include "ScopedChildWidget.h"
+#include "CanonMessageBox.h"
 #include "GuardedSlider.h"
 #include "MixerControlAvailability.h"
 #include "ComboStyle.h"
@@ -56,7 +57,7 @@
 #include "core/SpeConnection.h"
 #include "core/VkampConnection.h"
 #include "core/RfkitConnection.h"
-#include "core/backends/flex/WanConnection.h"   // PinnedCertInfo + WanCertCache (#2951)
+#include "models/SmartLinkAccountModel.h"
 #include "core/CallsignLookupService.h"
 #include "core/QrzLookupSettings.h"
 #include "core/UlanziDialMappings.h"
@@ -1005,11 +1006,15 @@ QPushButton[rsButton="select"]:checked {
     background: {{color.canon.cyan}};
     border-color: {{color.canon.cyan}};
 }
-QPushButton[rsButton="mute"]:checked,
-QPushButton[rsButton="danger"] {
+QPushButton[rsButton="mute"]:checked {
     color: {{color.accent.danger}};
     background: {{color.toggle.footer.danger.background.checked}};
     border-color: {{color.accent.danger}};
+}
+QPushButton[rsButton="danger"] {
+    color: {{color.canon.danger}};
+    background: {{color.toggle.footer.danger.background.checked}};
+    border-color: {{color.canon.danger}};
 }
 QPushButton[rsButton="danger"]:hover {
     background: {{color.toggle.footer.danger.background.hover}};
@@ -1190,13 +1195,14 @@ RadioSetupDialog::RadioSetupDialog(RadioModel* model, AudioEngine* audio,
                                    QWidget* parent,
                                    Kat500Model* kat500, Kxpa100Model* kxpa100,
                                    RfkitConnection* rfkit,
-                                   MicrohamTrioModel* trio)
+                                   MicrohamTrioModel* trio,
+                                   Lp500Connection* lp500)
     : CanonWindow(QStringLiteral("Radio Setup"), parent, Kind::Workspace),
       m_model(model), m_audio(audio),
       m_tgxl(tgxl), m_pgxl(pgxl), m_ag(ag),
       m_kiwiSdrManager(kiwiSdrManager), m_acom(acom), m_spe(spe), m_vkamp(vkamp), m_lpMeter(lpMeter),
       m_kpa1500(kpa1500), m_rfkit(rfkit), m_kpa500(kpa500), m_kat500(kat500), m_kxpa100(kxpa100),
-      m_trio(trio)
+      m_trio(trio), m_lp500(lp500)
 {
     theme::setContainer(this, QStringLiteral("canon/radioSetup"));
     // Size and position persist under the key it used as a PersistentDialog,
@@ -1900,7 +1906,6 @@ QWidget* RadioSetupDialog::buildRadioTab()
         grid->addWidget(m_multiFlexInfoField, 3, 1);
 
         auto* rebootBtn = new QPushButton(QStringLiteral("Reboot Radio"));
-        setButtonRole(rebootBtn, ButtonRole::Danger);
         // Only enable when actually connected; subscribe so disconnect/reconnect
         // disables/re-enables the button without the user having to reopen the
         // dialog. rebootRadio() also early-returns on disconnected, but the
@@ -1926,13 +1931,16 @@ QWidget* RadioSetupDialog::buildRadioTab()
                                  "once the radio finishes booting.");
             const QPointer<RadioSetupDialog> self(this);
             const QPointer<RadioModel> model(m_model);
-            ScopedChildWidget<QMessageBox> boxOwner(
-                QMessageBox::Warning, QStringLiteral("Reboot Radio"), body,
-                QMessageBox::Ok | QMessageBox::Cancel, this);
-            boxOwner.get()->setDefaultButton(QMessageBox::Cancel);
-            const int ret = boxOwner.get()->exec();
+            ScopedChildWidget<CanonMessageBox> boxOwner(QStringLiteral("Reboot Radio"), body, this);
+            boxOwner.get()->setObjectName(QStringLiteral("rebootRadioConfirmation"));
+            QPushButton* cancel =
+                boxOwner.get()->addButton(QStringLiteral("Cancel"), CanonMessageBox::Role::Reject);
+            QPushButton* go =
+                boxOwner.get()->addButton(QStringLiteral("OK"), CanonMessageBox::Role::Destructive);
+            boxOwner.get()->setDefaultButton(cancel);
+            boxOwner.get()->exec();
             if (!self || !boxOwner || !model || self->m_model != model.data()
-                || ret != QMessageBox::Ok) {
+                || boxOwner.get()->clickedButton() != go) {
                 return;
             }
             if (model->rebootRadio(rebootSession)) { self->close(); }
@@ -2526,9 +2534,7 @@ QWidget* RadioSetupDialog::buildNetworkTab()
         grid->addWidget(mtuSpin, 5, 1, Qt::AlignLeft);
 
         // VITA-49 UDP receive buffer (SO_RCVBUF). Snap-to-preset slider; the
-        // kernel clamps the grant at net.core.rmem_max, so we show the granted
-        // size live (PanadapterStream::receiveBufferApplied) — the slider never
-        // claims more than the system actually gives. (#3810)
+        // live grant is displayed in the same units as the persisted request.
         static const int kRcvBufPresets[] = {
             256 * 1024, 512 * 1024, 1024 * 1024, 2 * 1024 * 1024, 4 * 1024 * 1024
         };
@@ -2538,6 +2544,21 @@ QWidget* RadioSetupDialog::buildNetworkTab()
                 return QStringLiteral("%1 MB").arg(
                     QString::number(b / (1024.0 * 1024.0), 'g', 3));
             return QStringLiteral("%1 KB").arg(b / 1024);
+        };
+        const auto formatGrant = [fmtBytes](int requested, int kernelBytes) {
+            const int granted = NetworkSettings::vitaReceiveBufferGrant(kernelBytes);
+            if (granted <= 0) {
+                return QStringLiteral("granted: — (applies on connect)");
+            }
+            QString text = QStringLiteral("granted: %1").arg(fmtBytes(granted));
+            if (granted < requested) {
+#ifdef Q_OS_LINUX
+                text += QStringLiteral("  (capped by net.core.rmem_max)");
+#else
+                text += QStringLiteral("  (below request)");
+#endif
+            }
+            return text;
         };
 
         m_vitaReceiveBufferLabel = new QLabel("VITA-49 RX buffer:");
@@ -2556,13 +2577,13 @@ QWidget* RadioSetupDialog::buildNetworkTab()
             "Kernel receive buffer for the VITA-49 stream socket.\n"
             "Larger absorbs panadapter/waterfall bursts so they aren't dropped\n"
             "(dropped packets look like network-stat dips). Default 4 MB.\n"
-            "The system caps this at net.core.rmem_max — see the granted size.");
+            "The granted size accounts for any operating system limit.");
+        const int savedRequest = NetworkSettings::vitaReceiveBufferBytes();
         // Initial position: smallest preset >= the persisted request.
         {
-            const int cur = AetherSDR::NetworkSettings::vitaReceiveBufferBytes();
             int idx = kRcvBufPresetCount - 1;
             for (int i = 0; i < kRcvBufPresetCount; ++i)
-                if (kRcvBufPresets[i] >= cur) { idx = i; break; }
+                if (kRcvBufPresets[i] >= savedRequest) { idx = i; break; }
             bufSlider->setValue(idx);
         }
         auto* bufValLabel = new QLabel(fmtBytes(kRcvBufPresets[bufSlider->value()]));
@@ -2573,10 +2594,10 @@ QWidget* RadioSetupDialog::buildNetworkTab()
         grid->addWidget(bufRow, 6, 1);
 
         auto* bufGrantedLabel = new QLabel;
+        bufGrantedLabel->setObjectName(QStringLiteral("vitaReceiveBufferGranted"));
         if (m_model && m_model->panStream()) {
-            const int g = m_model->panStream()->grantedReceiveBufferBytes();
-            bufGrantedLabel->setText(g > 0 ? QString("granted: %1").arg(fmtBytes(g))
-                                           : QStringLiteral("granted: — (applies on connect)"));
+            bufGrantedLabel->setText(formatGrant(savedRequest,
+                m_model->panStream()->grantedReceiveBufferBytes()));
         }
         m_vitaReceiveBufferStatus = bufGrantedLabel;
         grid->addWidget(bufGrantedLabel, 7, 1);
@@ -2598,11 +2619,8 @@ QWidget* RadioSetupDialog::buildNetworkTab()
         // Live granted-size feedback (cross-thread → queued).
         if (m_model && m_model->panStream()) {
             connect(m_model->panStream(), &PanadapterStream::receiveBufferApplied, this,
-                    [bufGrantedLabel, fmtBytes](int requested, int granted) {
-                QString t = QString("granted: %1").arg(fmtBytes(granted));
-                if (granted < requested)
-                    t += QStringLiteral("  (capped by net.core.rmem_max)");
-                bufGrantedLabel->setText(t);
+                    [bufGrantedLabel, formatGrant](int requested, int kernelBytes) {
+                bufGrantedLabel->setText(formatGrant(requested, kernelBytes));
             });
         }
 
@@ -4262,9 +4280,8 @@ QWidget* RadioSetupDialog::buildCalibrationTab()
         // reference has already removed the crystal error this page exists to
         // model, so a manual ppb on top of it does not refine the correction —
         // it reintroduces exactly the error that was measured off the old
-        // crystal. docs/architecture/hl2-frequency-calibration.md §4 requires
-        // the control to be disabled, and the backend refuses the verb as well;
-        // this is the half the operator can see.
+        // crystal. The control must be disabled while CL1 is locked, and the
+        // backend refuses the verb as well; this is the half the operator sees.
         //
         // THIS PAGE ASKS FOR ITSELF. It used to read m_hl2ExternalRefLocked and
         // nothing else, and that member has only two writers — both on the HL2
@@ -4319,8 +4336,8 @@ QWidget* RadioSetupDialog::buildCalibrationTab()
 
 namespace {
 
-// One line per register of the `ioboard.status` reply (docs/HERMES.md,
-// "The IO board status read"). Raw codes where the board defines no meaning.
+// One line per register of the `ioboard.status` reply. Raw codes where the
+// board defines no meaning.
 QString describeIoBoardStatus(const QVariantMap& m)
 {
     QStringList inputs;
@@ -4658,21 +4675,18 @@ QWidget* RadioSetupDialog::buildHl2HardwareTab()
     mvb->addWidget(cl1Chk);
     controls->append(cl1Chk);
 
-    // THE ATTENUATOR WARNING IS ON THE PAGE, NOT IN THE TOOLTIP, and that is a
-    // requirement rather than a preference: docs/architecture/
-    // hl2-frequency-calibration.md §4 says "Any UI that offers this must say
-    // so, in the UI, not just the release notes." A tooltip is not in the UI
-    // for this purpose — it needs a hover the operator has no reason to make,
-    // and the reader who most needs this is the one connecting the cable
-    // without hesitating. It is also NOT hidden behind the checkbox's state:
-    // by the time the box is ticked the cable is already on.
+    // THE ATTENUATOR WARNING IS ON THE PAGE, NOT IN THE TOOLTIP: a tooltip
+    // needs a hover the operator has no reason to make, and the reader who most
+    // needs this is the one connecting the cable without hesitating. It is also
+    // NOT hidden behind the checkbox's state: by the time the box is ticked the
+    // cable is already on.
     //
-    // TWO DIFFERENT CAUTIONS LIVE IN THAT SECTION AND THEY MUST NOT BE MERGED.
-    // §4 warns about the ANTENNA input — a GPSDO's +7…+13 dBm reaching the
-    // AD9866, which has no attenuator ahead of it, needing >=30 dB — and that
-    // one already has its home on the Calibration page's reference combo.
-    // THIS one is the CL1 jack, a clock input, where the hazard is a 5 V sine
-    // against a part expecting 3.3 V square and the figure is >=6 dB. A first
+    // TWO DIFFERENT CAUTIONS MUST NOT BE MERGED. The ANTENNA input caution — a
+    // GPSDO's +7…+13 dBm reaching the AD9866, which has no attenuator ahead of
+    // it, needing >=30 dB — already has its home on the Calibration page's
+    // reference combo. THIS one is the CL1 jack, a clock input, where the
+    // hazard is a 5 V sine against a part expecting 3.3 V square and the figure
+    // is >=6 dB. A first
     // draft of this label welded them ("…>=6 dB… or it overloads the AD9866"),
     // which names the wrong port and under-specs the antenna case by ~24 dB.
     // Do not reintroduce the AD9866 here: nothing on CL1 reaches it.
@@ -5763,6 +5777,19 @@ void repopulateAudioDeviceCombo(QComboBox* combo,
 
 } // namespace
 
+void RadioSetupDialog::setInputLevelSource(InputLevelSource source)
+{
+    m_inputLevelSource = std::move(source);
+    refreshInputLevel();
+}
+
+void RadioSetupDialog::refreshInputLevel()
+{
+    if (m_inputLevelRefresh) {
+        m_inputLevelRefresh();
+    }
+}
+
 QWidget* RadioSetupDialog::buildAudioTab()
 {
     auto* page = new QWidget;
@@ -6059,6 +6086,66 @@ QWidget* RadioSetupDialog::buildAudioTab()
     outRow->addWidget(outLabel);
     outRow->addWidget(outCombo, 1);
     pcLayout->addLayout(outRow);
+
+    // System input level of the microphone above. Hidden where the platform
+    // cannot report it, and until the owner supplies a source.
+    {
+        auto* levelRow = new QWidget;
+        levelRow->setObjectName(QStringLiteral("micInputLevelRow"));
+        auto* levelLayout = new QHBoxLayout(levelRow);
+        levelLayout->setContentsMargins(0, 0, 0, 0);
+        auto* levelLabel = new QLabel("Input Level:");
+        applyLabelStyle(levelLabel);
+        levelLabel->setFixedWidth(90);
+        auto* levelValue = new QLabel;
+        levelValue->setObjectName(QStringLiteral("micInputLevelValue"));
+        setTone(levelValue, Tone::Value);
+        auto* soundBtn = new QPushButton("Open sound settings");
+        soundBtn->setToolTip("Open the system's sound settings for the microphone.");
+        setButtonRole(soundBtn, ButtonRole::Select);
+        auto* raiseBtn = new QPushButton("Raise input level...");
+        raiseBtn->setObjectName(QStringLiteral("micInputLevelRaise"));
+        setButtonRole(raiseBtn, ButtonRole::Select);
+        levelLayout->addWidget(levelLabel);
+        levelLayout->addWidget(levelValue);
+        levelLayout->addStretch(1);
+        levelLayout->addWidget(soundBtn);
+        levelLayout->addWidget(raiseBtn);
+        pcLayout->addWidget(levelRow);
+        connect(soundBtn, &QPushButton::clicked, this, &RadioSetupDialog::soundSettingsRequested);
+        connect(raiseBtn, &QPushButton::clicked, this, &RadioSetupDialog::raiseInputLevelRequested);
+
+        m_inputLevelRefresh = [this, levelRow, levelValue, raiseBtn] {
+            levelRow->setVisible(m_inputLevelSource.supported);
+            if (!m_inputLevelSource.supported) {
+                return;
+            }
+            QString text = m_inputLevelSource.levelText();
+            if (text.isEmpty()) {
+                text = tr("not reported by this device");
+            }
+            levelValue->setText(text);
+            levelValue->setAccessibleName(tr("System input level %1").arg(text));
+            const bool canRaise = m_inputLevelSource.canRaise();
+            raiseBtn->setEnabled(canRaise);
+            const QString why = canRaise
+                ? tr("Set a higher system input level, after you confirm it.")
+                : tr("Raise is unavailable if the microphone was silent or the device cannot "
+                     "raise its input level.");
+            raiseBtn->setToolTip(why);
+            raiseBtn->setAccessibleDescription(why);
+        };
+        // The system can change the level at any time; re-read while it is shown.
+        auto* levelTimer = new QTimer(levelRow);
+        levelTimer->setInterval(1000);
+        connect(levelTimer, &QTimer::timeout, levelRow, [this, levelRow] {
+            if (levelRow->isVisible()) {
+                m_inputLevelRefresh();
+            }
+        });
+        levelTimer->start();
+        m_inputLevelRefresh();
+    }
 
     auto* promptCheck = new QCheckBox("Prompt on Audio Device Changes");
     promptCheck->setToolTip("Show the Audio Device Detected dialog when a new PC audio device appears.");
@@ -10570,7 +10657,7 @@ QWidget* RadioSetupDialog::buildSmartLinkTab()
         auto* item = table->item(row, 0);
         if (!item) return;
         const QString host = item->text();
-        WanCertCache::forgetPinnedCert(host);
+        SmartLinkAccountModel::forgetPinnedCertificate(host);
         refreshPinnedCertsTable();
     });
 
@@ -10586,7 +10673,7 @@ QWidget* RadioSetupDialog::buildSmartLinkTab()
         if (!self || !boxOwner || reply != QMessageBox::Yes) {
             return;
         }
-        WanCertCache::forgetAllPinnedCerts();
+        SmartLinkAccountModel::forgetAllPinnedCertificates();
         self->refreshPinnedCertsTable();
     });
 
@@ -10600,7 +10687,7 @@ QWidget* RadioSetupDialog::buildSmartLinkTab()
 void RadioSetupDialog::refreshPinnedCertsTable()
 {
     if (!m_pinnedCertsTable) return;
-    const QVector<PinnedCertInfo> pins = WanCertCache::listPinnedCerts();
+    const QVector<PinnedCertInfo> pins = SmartLinkAccountModel::pinnedCertificates();
     m_pinnedCertsTable->setRowCount(pins.size());
     for (int i = 0; i < pins.size(); ++i) {
         const PinnedCertInfo& pin = pins.at(i);

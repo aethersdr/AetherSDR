@@ -8,6 +8,8 @@
 #include <QObject>
 #include <QString>
 
+#include <functional>
+
 class QTimer;
 
 namespace AetherSDR {
@@ -61,18 +63,23 @@ public:
     // Per-session telemetry (reset each time a link comes up).
     struct Stats {
         quint32 iSent{0};        // new I-frames transmitted
-        quint32 iResent{0};      // I-frame retransmissions (T1 / REJ recovery)
+        quint32 iResent{0};      // I-frame retransmissions (T1 / REJ / SREJ recovery)
         quint32 iRcvd{0};        // in-sequence I-frames accepted
-        quint32 iDropped{0};     // out-of-sequence I-frames discarded (real gap)
+        quint32 iDropped{0};     // out-of-sequence I-frames discarded (already buffered / gap)
+        quint32 iBuffered{0};    // out-of-sequence I-frames retained in reorder buffer
         quint32 iDuplicate{0};   // already-received I-frames re-acked (our ack was lost)
         quint32 rrRcvd{0};       // RR received from peer
         quint32 rnrRcvd{0};      // RNR (peer busy) received
         quint32 rejRcvd{0};      // REJ received from peer
         quint32 rejSent{0};      // REJ we sent
+        quint32 srejRcvd{0};     // SREJ received from peer
+        quint32 srejSent{0};     // SREJ we sent
         quint32 t1Timeouts{0};   // T1 expiries (no ack in time)
         quint32 t2Acks{0};       // deferred (T2) acknowledgements sent
         quint32 t3Polls{0};      // idle-link (T3) checkpoint polls sent
-        quint32 rejRecoveries{0}; // REJ-triggered retransmit rounds this session
+        quint32 timerRecoveryPolls{0}; // AX.25 v2.2 RR(P=1) probes on T1 expiry
+        quint32 xidExchanges{0}; // AX.25 v2.2 XID frames exchanged
+        quint32 rejRecoveries{0}; // REJ/SREJ-triggered retransmit rounds this session
         quint32 frmrRcvd{0};     // FRMR (frame reject) from peer
         quint32 invalidNr{0};    // out-of-range N(R) ignored
         quint64 infoBytesSent{0};     // I-frame payload bytes out (excludes resends)
@@ -108,7 +115,14 @@ public:
     // modulator actually transmits. Everything below can be derived from it.
     // Setting a profile does NOT change the timers on its own — call
     // applyRecommendedTimers() for that, so an operator override survives.
-    void setLinkProfile(const ax25::LinkTimingProfile& profile) { m_profile = profile; }
+    void setLinkProfile(const ax25::LinkTimingProfile& profile)
+    {
+        m_profile = profile;
+        // Settings and KISS refresh framing, while the link owns its live route.
+        if (m_state != State::Disconnected) {
+            m_profile.digiHops = static_cast<int>(m_via.size());
+        }
+    }
     const ax25::LinkTimingProfile& linkProfile() const { return m_profile; }
 
     // Size T1/T2/T3 from the current profile and paclen. This is the intended
@@ -124,11 +138,60 @@ public:
     int expectedRoundTripMs() const { return ax25::roundTripMs(m_profile, m_paclen); }
 
     // Tunables. Prefer applyRecommendedTimers() over hand-setting T1.
-    void setPaclen(int bytes) { m_paclen = qBound(16, bytes, 256); }
+    void setPaclen(int bytes);
     void setMaxRetries(int n2) { m_n2 = qBound(1, n2, 20); }
-    void setRetryTimeoutMs(int t1) { m_t1Ms = qBound(1000, t1, 60000); }
+    void setRetryTimeoutMs(int t1);
     int retryTimeoutMs() const { return m_t1Ms; }
+    int effectiveT1Ms() const;
     int paclen() const { return m_paclen; }
+    int effectivePaclen() const { return m_effectivePaclen; }
+    double smoothedRttMs() const { return m_srttMs; }
+    double rttVarianceMs() const { return m_rttVarMs; }
+
+    // External radio TX pacing: when enabled, T1 is armed with a safety
+    // margin at enqueue and re-armed accurately when notifyTxCompleted() runs
+    // after PTT releases, avoiding false T1 expiries during FIFO/PTT wait.
+    // Pass the active raw AX.25 frame so completion of an earlier
+    // queued frame (e.g. an RR ack) never prematurely clears T1-pending for a
+    // later I-frame still waiting in the TX FIFO.
+    void setExternalTxPacing(bool enabled) { m_externalTxPacing = enabled; }
+    bool externalTxPacing() const { return m_externalTxPacing; }
+    void notifyTxStarted(const QByteArray& raw);
+    void notifyTxCompleted(const QByteArray& raw);
+    // The frame left the queue without being sent.
+    void notifyTxDropped(const QByteArray& raw);
+    // True for one of our I-frames the peer has already acknowledged, so a copy
+    // still waiting to be sent is useless.
+    bool isAcknowledged(const QByteArray& raw) const;
+
+    // Optional carrier-sense provider so T2 defers emitting a standalone RR/REJ
+    // if the peer is actively mid-frame on a half-duplex burst.
+    void setChannelBusyProvider(std::function<bool()> provider)
+    {
+        m_channelBusyProvider = std::move(provider);
+    }
+
+    // Half-duplex burst protection for REJ/SREJ: defer unpolled (P=0)
+    // out-of-sequence reject responses via T2 so we do not key over the rest
+    // of a peer's multi-frame burst.
+    void setDeferUnpolledReject(bool enabled) { m_deferUnpolledReject = enabled; }
+    bool deferUnpolledReject() const { return m_deferUnpolledReject; }
+
+    // Distant-link adaptation controls (all enabled by default).
+    void setAdaptiveT1Enabled(bool enabled) { m_adaptiveT1Enabled = enabled; }
+    bool adaptiveT1Enabled() const { return m_adaptiveT1Enabled; }
+    void setRetryBackoffEnabled(bool enabled) { m_retryBackoffEnabled = enabled; }
+    bool retryBackoffEnabled() const { return m_retryBackoffEnabled; }
+    void setAdaptivePaclenEnabled(bool enabled) { m_adaptivePaclenEnabled = enabled; }
+    bool adaptivePaclenEnabled() const { return m_adaptivePaclenEnabled; }
+    void setTimerRecoveryEnabled(bool enabled) { m_timerRecoveryEnabled = enabled; }
+    bool timerRecoveryEnabled() const { return m_timerRecoveryEnabled; }
+    // Deterministic jitter override in [-1.0, +1.0] for reproducible tests.
+    void setDeterministicJitterForTest(double jitterUnit);
+
+    // AX.25 v2.2 XID negotiation (advertises mod-8, REJ+SREJ, paclen, window, T1, N2).
+    void sendXidNegotiation();
+    bool srejNegotiated() const { return m_srejNegotiated; }
 
     // Idle-link poll timer T3 (ms). A connected link with nothing outstanding
     // has T1 stopped, so without T3 a peer that simply vanishes leaves us
@@ -139,7 +202,7 @@ public:
     // The 1 s floor is well below anything an operator would choose (T3 is
     // derived as 10x T1, never hand-set); it exists so the idle-poll behaviour
     // can be tested without a minute-long test.
-    void setIdlePollMs(int t3) { m_t3Ms = qBound(1000, t3, 600000); }
+    void setIdlePollMs(int t3) { m_t3Ms = qBound(1000, t3, 600000); m_t3ManualOverride = true; }
     int idlePollMs() const { return m_t3Ms; }
     // Whether the idle-link poll is currently counting down. True exactly when
     // the link is connected with nothing outstanding.
@@ -151,7 +214,8 @@ public:
     // we defer the RR ack: a polled frame (P=1, peer is now listening) is acked
     // at once, an unpolled one starts T2 and the coalesced RR is sent when the
     // burst goes idle. Must be < T1.
-    void setAckDelayMs(int t2) { m_t2Ms = qBound(200, t2, 10000); }
+    int ackDelayMs() const { return m_t2Ms; }
+    void setAckDelayMs(int t2) { m_t2Ms = qBound(200, t2, 10000); m_t2ManualOverride = true; }
 
     // Window k: max unacknowledged I-frames in flight (mod-8 caps it at 7).
     // Default 1 (MAXFRAME=1). On a HALF-DUPLEX radio link each I-frame is its own
@@ -218,17 +282,33 @@ private:
     // Attach the digipeater path, encode, key it on the air, and return the raw
     // bytes (so I-frames can be stored for retransmission exactly as sent).
     QByteArray transmit(ax25::Frame frame);
-    void sendUFrame(ax25::FrameType type, bool pollFinal, bool command);
-    void sendSupervisory(ax25::FrameType type, bool pollFinal, bool command);
+    QByteArray transmitWithVia(ax25::Frame frame, const QVector<ax25::Address>& via);
+    static QVector<ax25::Address> reverseViaPath(const QVector<ax25::Address>& via);
+    QByteArray sendUFrame(ax25::FrameType type, bool pollFinal, bool command);
+    QByteArray sendSupervisory(ax25::FrameType type, bool pollFinal, bool command);
+    void sendSrejFor(int seq, bool pollFinal);
+    void sendReject(bool pollFinal);  // SREJ or REJ for the gap at V(R)
+    void sendPollReply();             // F=1, carrying any reject we owe
+    void ackPiggybacked();            // an I-frame's N(R) acknowledged everything
+    void sendXidFrame(bool pollFinal, bool command);
     void pumpOutbound();             // segment send buffer -> I-frames
     void ackUpTo(int nr);            // slide window per received N(R)
-    void retransmitUnacked();        // T1 expiry
-    void startT1();
+    void retransmitUnacked();        // T1 / REJ recovery
+    bool retransmitSingle(int seq, bool pollFinal); // SREJ single-frame recovery
+    void clearReorderBuffer();
+    void drainReorderBuffer();
+    void updateAdaptivePaclenOnRetry();
+    void updateAdaptivePaclenOnCleanAck();
+    void syncTimersForHopCount();
+    double nextJitterUnit() const;
+    int queuedWatchdogMs() const;
+    void refreshQueuedWatchdog();
+    void startT1(const QByteArray& queuedFrame = {});
     void stopT1();
     void onT1Timeout();
-    void startT2();                  // (re)arm the deferred-ack timer
+    void startT2();                  // (re)arm the deferred-ack/reject timer
     void stopT2();
-    void onT2Timeout();              // burst idle -> send the coalesced RR ack
+    void onT2Timeout();              // burst idle -> send coalesced RR or deferred REJ/SREJ
     void stopT3();
     void armT3IfIdle();              // connected + nothing in flight -> arm T3
     void onT3Timeout();              // idle link -> one RR(P=1) checkpoint
@@ -238,9 +318,9 @@ private:
     // the same as "a frame arrived": a peer repeating a stale RR proves nothing
     // and must not be allowed to hold us below N2 forever.
     void noteLinkProgress();
-    // True when N(S) names a frame we have already accepted — the peer's copy
-    // of our acknowledgement was lost. Distinct from a sequence gap, and it
-    // must be answered rather than silently dropped.
+    bool beginRecovery(const QString& reason);
+    // Treat the trailing half of the ring as duplicates for ACK purposes.
+    // This cannot establish that a payload on the other half is new.
     bool isDuplicateIFrame(int ns) const;
     void recordRttSample(int seq);   // Karn-safe RTT capture on ack
     void logSessionOpen();
@@ -258,29 +338,64 @@ private:
     int m_va{0}; // V(A) last acknowledged send sequence
 
     int m_window{1}; // k: max outstanding I-frames; see setWindow() (half-duplex)
+    // Peer receive limits constrain outbound packets even with adaptation off.
+    static constexpr int kMinPaclen = 16;
+    int m_peerPaclen{256};
+    int m_peerWindow{7};
+    int transmitPaclen() const { return qMax(kMinPaclen, qMin(m_paclen, m_peerPaclen)); }
+    int transmitWindow() const { return qMin(m_window, m_peerWindow); }
+    // Keep the negotiated selective-repeat window within half of mod-8.
+    int selectiveWindow() const { return qMin(4, m_peerWindow); }
     int m_paclen{128};
-    int m_n2{8};
+    int m_effectivePaclen{128};
+    int m_n2{ax25::kAx25DefaultRetries};
     int m_t1Ms{6000};
     int m_t2Ms{2000};       // deferred-ack delay (half-duplex burst guard)
     int m_t3Ms{ax25::kAx25MinT3Ms}; // idle-link poll; see setIdlePollMs()
+    bool m_t1ManualOverride{false};
+    bool m_t2ManualOverride{false};
+    bool m_t3ManualOverride{false};
     int m_retryCount{0};
-    // REJ-recovery rounds since the last real progress. A peer that REJs without
-    // ever accepting the retransmission used to reset m_retryCount on every REJ,
-    // so N2 was never reached and we retransmitted forever. Bounded by N2.
-    int m_rejRecoveries{0};
+    // REJ, SREJ and busy-clear retries share one N2 budget until V(A) advances.
+    int m_recoveryRounds{0};
+    int m_rnrPollCount{0};
     ax25::LinkTimingProfile m_profile{};
     bool m_peerBusy{false};  // peer sent RNR
     bool m_ackPending{false}; // received I-frame(s) not yet acknowledged
+    bool m_rejPending{false}; // deferred REJ/SREJ waiting for P=1 or T2
     // Reject-exception (AX.25): true once we've REJ'd a sequence gap. While set,
-    // further out-of-sequence I-frames are discarded WITHOUT another REJ, so we
-    // don't key the radio repeatedly and (on half-duplex) go deaf to the very
-    // retransmission we asked for. Cleared when the awaited in-sequence frame
-    // finally arrives.
+    // further out-of-sequence I-frames do not trigger another REJ. Cleared when
+    // the awaited in-sequence frame arrives.
     bool m_rejectSent{false};
+    bool m_timerRecovery{false}; // AX.25 v2.2 State 4 (waiting on RR P=1 response)
+    bool m_srejNegotiated{false}; // peer advertised SREJ via XID
+    quint8 m_srejSentMask{0};
+
+    // Adaptive T1 (Jacobson / AX.25 v2.2 SRT) and AIMD PACLEN state.
+    bool m_adaptiveT1Enabled{true};
+    bool m_retryBackoffEnabled{true};
+    bool m_adaptivePaclenEnabled{true};
+    bool m_timerRecoveryEnabled{true};
+    bool m_externalTxPacing{false};
+    bool m_t1PendingTx{false};
+    QByteArray m_t1PendingFrame;
+    std::function<bool()> m_channelBusyProvider;
+    int m_t2BusyDeferrals{0};
+    bool m_deferUnpolledReject{false};
+    bool m_useDeterministicJitter{false};
+    double m_deterministicJitter{0.0};
+    double m_srttMs{0.0};
+    double m_rttVarMs{0.0};
+    bool m_srttInitialized{false};
+    int m_cleanAckStreak{0};
+    qint64 m_lastTxStartedMs{-1};
 
     QByteArray m_sendBuffer;            // app data awaiting segmentation
     QByteArray m_sentIFrames[8];        // by N(S), for retransmission
     bool m_iFrameValid[8]{};            // slot occupied
+    // Sequence-indexed slots, used only for negotiated selective reject.
+    QByteArray m_rxReorderBuf[8];
+    bool m_rxReorderValid[8]{};
     // RTT bookkeeping, by N(S). The send stamp is taken on FIRST transmission
     // only; once a slot has been retransmitted its RTT is ambiguous and the
     // sample is discarded rather than skewed (Karn's algorithm).

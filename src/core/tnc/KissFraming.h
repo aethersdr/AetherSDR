@@ -4,6 +4,8 @@
 #include <QVector>
 #include <QtGlobal>
 
+#include <optional>
+
 // Pure KISS (Keep It Simple Stupid) TNC framing — no Qt::Network dependency so
 // it can be unit-tested standalone. KISS wraps raw AX.25 frames (address through
 // info, WITHOUT the HDLC flags or FCS) for exchange with a host APRS/packet
@@ -58,6 +60,19 @@ private:
     QByteArray m_frame;
     bool m_synced = false;
     bool m_overflow = false;
+};
+
+// Channel-access settings one KISS client asked for. They apply to that client's
+// own frames only. An unset value means the modem's own setting.
+struct TxParameters {
+    std::optional<int> txDelayMs;
+    std::optional<int> txTailMs;
+    std::optional<int> slotTimeMs;
+    std::optional<int> persistence; // P, 0..255
+    bool fullDuplex{false};         // send without listening first
+
+    // Store one parameter command. False if it isn't one of these or has no value.
+    bool apply(quint8 command, const QByteArray& value);
 };
 
 // Convenience: split a complete (unescaped) KISS frame into its command nibble,

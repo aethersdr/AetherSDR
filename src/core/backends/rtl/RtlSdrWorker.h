@@ -19,10 +19,6 @@ struct rtlsdr_dev;
 
 namespace AetherSDR::rtl {
 
-// Owns the USB handle until readAsync has exited. Exactly one immutable command
-// crosses to the acquisition context. The backend polls the acknowledgment
-// before reusing its storage; no mutex, allocation or destruction for receiver
-// reconfiguration occurs in the sample callback.
 class RtlSdrWorker : public QThread {
     Q_OBJECT
 public:
@@ -32,7 +28,7 @@ public:
         using Callback = void (*)(unsigned char*, std::uint32_t, void*);
         virtual bool resetBuffer() = 0;
         virtual int readAsync(Callback callback, void* context) = 0;
-        virtual void cancelAsync() = 0; // only cross-thread device operation
+        virtual void cancelAsync() = 0;
     };
 
     explicit RtlSdrWorker(struct rtlsdr_dev* dev, QObject* parent = nullptr, std::size_t capacity = 1);
@@ -43,7 +39,6 @@ public:
     bool isReading() const { return m_readerRunning.load(); }
     RtlSdrDdc* ddc() { return &m_ddc; }
 
-    // Backend-thread calls. One in-flight work item, enforced by the mailbox.
     bool submit(const Transaction::Work& work);
     std::optional<Transaction::Result> takeResult();
     void serviceCancellation();
@@ -51,9 +46,6 @@ public:
     bool rfObservationIsCurrent(const RtlReceivePipeline::RfObservation& value) const { return m_pipeline->rfObservationIsCurrent(value); }
     void setReceiveMetersEnabled(bool enabled) { m_pipeline->setReceiveMetersEnabled(enabled); }
     bool takeAudio(RtlReceivePipeline::Packet& packet) { return m_pipeline->takePacket(packet); }
-    // Independently sampled counters since construction. Timing covers each
-    // valid callback's adoption and processing, not USB transport latency.
-    // The final bucket is unbounded; finite percentile bounds are conservative.
     static constexpr std::array<std::uint64_t, 16> kCallbackDurationUpperBoundsNs{
         50'000, 100'000, 200'000, 400'000, 800'000, 1'200'000, 1'600'000, 2'000'000,
         2'400'000, 2'800'000, 3'400'000, 5'000'000, 10'000'000, 20'000'000,
@@ -69,7 +61,6 @@ public:
 
 signals:
     void readError(const QString& message);
-    // Stamp at production, never infer identity on delivery to the backend.
     void spectrumFrameReady(quint64 session, quint64 revision, int panId, const QByteArray& frame);
     void audioFrameReady(quint64 session, quint64 revision, const QByteArray& pcm, const QByteArray& preMonitor);
 
@@ -91,19 +82,17 @@ private:
     std::atomic<bool> m_readerRunning{false};
     std::atomic<bool> m_stopRequested{false};
     std::atomic<Command> m_command{Command::Idle};
-    // Written before publishing Receiver/Hardware, read until Complete. Not
-    // touched by the backend again until it acquires Complete in takeResult().
     std::optional<Transaction::Work> m_work;
     std::optional<Transaction::Result> m_result;
-    bool m_preparationSubmitted = false; // backend thread only
+    bool m_preparationSubmitted = false;
     unsigned m_prepareAttempts = 0;
-    Transaction::Token m_applied; // acquisition-context only
-    bool m_legacyReceiving = false; // acquisition-context only
+    Transaction::Token m_applied;
+    bool m_legacyReceiving = false;
     int m_legacyFilterLowHz = 0;
     int m_legacyFilterHighHz = 0;
     std::unique_ptr<RtlReceivePipeline> m_pipeline;
     std::uint64_t m_firstSample = 0;
-    std::uint32_t m_captureRateHz = 0; // acquisition-context only
+    std::uint32_t m_captureRateHz = 0;
     std::atomic<std::uint64_t> m_callbackCount{0};
     std::atomic<std::uint64_t> m_callbackIqSamples{0};
     std::atomic<std::uint64_t> m_malformedCallbacks{0};
@@ -118,4 +107,4 @@ private:
     bool m_dcSuppression = false;
     QVector<std::complex<float>> m_iqBuffer;
 };
-} // namespace AetherSDR::rtl
+}

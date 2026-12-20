@@ -3,10 +3,10 @@
 // MainWindow builds the S-History / QRM voice-scan mask by running every
 // segment label of the active plan through isVoiceSegmentLabel(), a substring
 // match on PHONE / SSB / USB / AM / FM/RPT (VoiceSignalDetector.cpp), and
-// detectVoiceSignals() then masks bins to those ranges whenever the resulting
-// vector is non-empty. A segment whose label carries none of those tokens is
-// silently excluded from voice detection — no warning, no visible error, just
-// markers that never appear on that spectrum.
+// VoiceSignalDetector::detect() then masks voice-width regions to those
+// ranges whenever the resulting vector is non-empty. A segment whose label
+// carries none of those tokens is silently excluded from voice detection — no
+// warning, no visible error, just markers that never appear on that spectrum.
 //
 // #4723 hit exactly this: the new 5351.5-5366.5 kHz segment was first labelled
 // "WRC-15 9.15W", which matches nothing, so all 15 kHz dropped out of voice

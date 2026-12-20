@@ -1,6 +1,7 @@
 // The TGXL's direct port-9010 protocol — TgxlConnection's parser and the
-// per-port block TunerModel builds from it, driven over a real socket against
-// a stub tuner on loopback, the same shape as vkamp_connection_test.
+// per-port block TunerModel builds from it. The transport is injected: captured
+// frames go into the same reader the socket feeds. No socket or synthetic
+// tuner peer is involved.
 //
 // Two features, both reverse-engineered from a capture of the 4O3A
 // TunerGeniusDesk application talking to a TGXL on firmware 1.2.17. Every
@@ -21,14 +22,28 @@
 #include "models/TunerModel.h"
 
 #include <QCoreApplication>
-#include <QDeadlineTimer>
-#include <QHostAddress>
 #include <QSignalSpy>
-#include <QTcpServer>
-#include <QTcpSocket>
+#include <QStringList>
 
 #include <cstdio>
-#include <functional>
+
+namespace AetherSDR {
+// Stands in for the socket: records the connect request, swallows command
+// lines (the handshake and status polls), and hands inbound bytes to the
+// reader readyRead would call.
+struct PeripheralConnectionTestAccess {
+    static void injectTransport(TgxlConnection& conn, QStringList& opened)
+    {
+        conn.m_connectTransport = [&opened](const QString& host, quint16 port) {
+            opened.append(host + QLatin1Char(':') + QString::number(port));
+        };
+        conn.m_commandWriter = [](const QByteArray&) {};
+    }
+    static void tcpConnected(TgxlConnection& conn) { conn.onConnected(); }
+    static void receive(TgxlConnection& conn, const QByteArray& bytes) { conn.processBytes(bytes); }
+    static void tcpClosed(TgxlConnection& conn) { conn.onDisconnected(); }
+};
+}  // namespace AetherSDR
 
 using namespace AetherSDR;
 
@@ -39,55 +54,36 @@ int g_failures = 0;
 #define CHECK(cond) do { if (!(cond)) { \
     std::fprintf(stderr, "FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++g_failures; } } while (0)
 
-// Spins the event loop until done() or the deadline, returning done()'s last
-// answer so callers can assert on it.
-bool spin(std::function<bool()> done, int timeoutMs = 5000)
-{
-    QDeadlineTimer deadline(timeoutMs);
-    while (!done() && !deadline.hasExpired()) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-    }
-    return done();
-}
-
 }  // namespace
 
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
 
-    QTcpServer server;
-    if (!server.listen(QHostAddress::LocalHost, 0)) {
-        // A sandbox that cannot bind loopback has not found a defect; skip,
-        // the way the sibling widget test skips without an accessibility
-        // backend. tests.cmake maps 77 to SKIP.
-        std::fprintf(stderr, "No loopback bind available — skipping\n");
-        return 77;
-    }
-
     TgxlConnection conn;
+    QStringList opened;
+    PeripheralConnectionTestAccess::injectTransport(conn, opened);
+    auto receive = [&conn](const QByteArray& bytes) {
+        PeripheralConnectionTestAccess::receive(conn, bytes);
+    };
     QSignalSpy alerts(&conn, &TgxlConnection::alertChanged);
     QSignalSpy connected(&conn, &TgxlConnection::connected);
     CHECK(alerts.isValid());
 
-    conn.connectToTgxl(QStringLiteral("127.0.0.1"), server.serverPort());
-    CHECK(spin([&] { return server.hasPendingConnections(); }));
-
-    QTcpSocket* peer = server.nextPendingConnection();
-    CHECK(peer != nullptr);
-    if (!peer) return 1;
+    conn.connectToTgxl(QStringLiteral("192.0.2.2"), 9010);
+    CHECK(opened == QStringList{QStringLiteral("192.0.2.2:9010")});
+    PeripheralConnectionTestAccess::tcpConnected(conn);
+    CHECK(connected.count() == 0);
 
     // The tuner greets with its version; the client only treats the session as
     // live after that, so no alert can be recognised before it.
-    peer->write("V1.2.17\n");
-    peer->flush();
-    CHECK(spin([&] { return connected.count() == 1; }));
+    receive("V1.2.17\n");
+    CHECK(connected.count() == 1);
     CHECK(conn.version() == QLatin1String("1.2.17"));
 
     // The alert, exactly as captured.
-    peer->write("M|LOW RF POWER\n");
-    peer->flush();
-    CHECK(spin([&] { return alerts.count() == 1; }));
+    receive("M|LOW RF POWER\n");
+    CHECK(alerts.count() == 1);
     if (alerts.count() == 1) {
         CHECK(alerts.takeFirst().at(0).toString() == QLatin1String("LOW RF POWER"));
     }
@@ -96,27 +92,24 @@ int main(int argc, char** argv)
     // It must read as "cleared", not as an alert whose text happens to be
     // blank — a banner that never goes away is worse than one that never
     // appears.
-    peer->write("M|\n");
-    peer->flush();
-    CHECK(spin([&] { return alerts.count() == 1; }));
+    receive("M|\n");
+    CHECK(alerts.count() == 1);
     if (alerts.count() == 1) {
         CHECK(alerts.takeFirst().at(0).toString().isEmpty());
     }
 
     // The completion notice: the tuner reports the solution it settled on,
     // ~50 ms after tuning clears. Verbatim from the capture, both cycles.
-    peer->write("M|Tuned SWR: 1.13:1\n");
-    peer->flush();
-    CHECK(spin([&] { return alerts.count() == 1; }));
+    receive("M|Tuned SWR: 1.13:1\n");
+    CHECK(alerts.count() == 1);
     if (alerts.count() == 1) {
         CHECK(alerts.takeFirst().at(0).toString() == QLatin1String("Tuned SWR: 1.13:1"));
     }
 
     // Its clear is the same empty frame a failure's clear uses -- the tuner
     // has one alert channel, not one per severity.
-    peer->write("M|\n");
-    peer->flush();
-    CHECK(spin([&] { return alerts.count() == 1; }));
+    receive("M|\n");
+    CHECK(alerts.count() == 1);
     if (alerts.count() == 1) {
         CHECK(alerts.takeFirst().at(0).toString().isEmpty());
     }
@@ -124,20 +117,17 @@ int main(int argc, char** argv)
     // An alert arriving in the same TCP segment as other frames still parses:
     // the tuner coalesces freely, and the capture shows alerts landing
     // immediately beside state pushes.
-    peer->write("S0|state state=1 tuning=0 bypass=0 relayC1=4 relayL=8 relayC2=4\n"
-                "M|LOW RF POWER\n"
-                "S0|state state=1 tuning=0 bypass=0 relayC1=0 relayL=0 relayC2=0\n");
-    peer->flush();
-    CHECK(spin([&] { return alerts.count() == 1; }));
+    receive("S0|state state=1 tuning=0 bypass=0 relayC1=4 relayL=8 relayC2=4\n"
+            "M|LOW RF POWER\n"
+            "S0|state state=1 tuning=0 bypass=0 relayC1=0 relayL=0 relayC2=0\n");
+    CHECK(alerts.count() == 1);
     if (alerts.count() == 1) {
         CHECK(alerts.takeFirst().at(0).toString() == QLatin1String("LOW RF POWER"));
     }
 
     // A response frame is not an alert, even though both begin with a letter
     // and a pipe. R carries a sequence number; M never does.
-    peer->write("R42|0|\n");
-    peer->flush();
-    spin([&] { return alerts.count() > 0; }, 300);
+    receive("R42|0|\n");
     CHECK(alerts.count() == 0);
 
     // ── The per-port block ────────────────────────────────────────────
@@ -158,15 +148,14 @@ int main(int argc, char** argv)
     // on a freshly-opened session and 62.43 after a transmit. Nothing here
     // asserts on it; it is carried so the frame stays the shape the device
     // sends.
-    peer->write("S230|status fwd=21.42 peak=21.42 max=62.43 swr=-60.0000 "
-                "pttA=0 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
-                "bypassA=0 bypassRxA=0 antA=0 "
-                "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
-                "bypassB=0 bypassRxB=0 antB=0 "
-                "state=1 active=1 tuning=0 bypass=0 ag=0 "
-                "relayC1=44 relayL=12 relayC2=8\n");
-    peer->flush();
-    CHECK(spin([&] { return ports.count() >= 1; }));
+    receive("S230|status fwd=21.42 peak=21.42 max=62.43 swr=-60.0000 "
+            "pttA=0 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
+            "bypassA=0 bypassRxA=0 antA=0 "
+            "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
+            "bypassB=0 bypassRxB=0 antB=0 "
+            "state=1 active=1 tuning=0 bypass=0 ag=0 "
+            "relayC1=44 relayL=12 relayC2=8\n");
+    CHECK(ports.count() >= 1);
     CHECK(model.hasPortInfo());
 
     CHECK(model.portA().live);
@@ -192,28 +181,26 @@ int main(int argc, char** argv)
         CHECK(conn.pollIntervalMs() == TgxlConnection::kPollRxMs);
 
         // Either port keyed is enough -- power is passing through the tuner.
-        peer->write("S240|status fwd=46.19 peak=49.15 max=62.43 swr=-29.1009 "
-                    "pttA=1 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
-                    "bypassA=0 bypassRxA=0 antA=0 "
-                    "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
-                    "bypassB=0 bypassRxB=0 antB=0 "
-                    "state=1 active=1 tuning=0 bypass=0 ag=0 "
-                    "relayC1=44 relayL=12 relayC2=8\n");
-        peer->flush();
-        CHECK(spin([&] { return conn.isTransmitting(); }));
+        receive("S240|status fwd=46.19 peak=49.15 max=62.43 swr=-29.1009 "
+                "pttA=1 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
+                "bypassA=0 bypassRxA=0 antA=0 "
+                "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
+                "bypassB=0 bypassRxB=0 antB=0 "
+                "state=1 active=1 tuning=0 bypass=0 ag=0 "
+                "relayC1=44 relayL=12 relayC2=8\n");
+        CHECK(conn.isTransmitting());
         CHECK(conn.pollIntervalMs() == TgxlConnection::kPollTxMs);
 
         // Unkeying drops it back, so an idle station is not polled 60 times
         // a second forever.
-        peer->write("S241|status fwd=21.42 peak=21.42 max=62.43 swr=-60.0000 "
-                    "pttA=0 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
-                    "bypassA=0 bypassRxA=0 antA=0 "
-                    "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
-                    "bypassB=0 bypassRxB=0 antB=0 "
-                    "state=1 active=1 tuning=0 bypass=0 ag=0 "
-                    "relayC1=44 relayL=12 relayC2=8\n");
-        peer->flush();
-        CHECK(spin([&] { return !conn.isTransmitting(); }));
+        receive("S241|status fwd=21.42 peak=21.42 max=62.43 swr=-60.0000 "
+                "pttA=0 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
+                "bypassA=0 bypassRxA=0 antA=0 "
+                "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
+                "bypassB=0 bypassRxB=0 antB=0 "
+                "state=1 active=1 tuning=0 bypass=0 ag=0 "
+                "relayC1=44 relayL=12 relayC2=8\n");
+        CHECK(!conn.isTransmitting());
         CHECK(conn.pollIntervalMs() == TgxlConnection::kPollRxMs);
 
         // The radio can raise it without waiting for a frame -- that 250 ms
@@ -235,15 +222,14 @@ int main(int argc, char** argv)
         QSignalSpy meters(&model, &TunerModel::metersChanged);
 
         // Mid-syllable: fwd is near the floor, peak is carrying the envelope.
-        peer->write("S231|status fwd=21.83 peak=49.15 max=62.43 swr=-60.0000 "
-                    "pttA=1 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
-                    "bypassA=0 bypassRxA=0 antA=0 "
-                    "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
-                    "bypassB=0 bypassRxB=0 antB=0 "
-                    "state=1 active=1 tuning=0 bypass=0 ag=0 "
-                    "relayC1=44 relayL=12 relayC2=8\n");
-        peer->flush();
-        CHECK(spin([&] { return meters.count() >= 1; }));
+        receive("S231|status fwd=21.83 peak=49.15 max=62.43 swr=-60.0000 "
+                "pttA=1 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
+                "bypassA=0 bypassRxA=0 antA=0 "
+                "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
+                "bypassB=0 bypassRxB=0 antB=0 "
+                "state=1 active=1 tuning=0 bypass=0 ag=0 "
+                "relayC1=44 relayL=12 relayC2=8\n");
+        CHECK(meters.count() >= 1);
 
         const auto args = meters.takeLast();
         const double fwdW  = args.at(0).toDouble();
@@ -269,67 +255,63 @@ int main(int argc, char** argv)
     CHECK(!model.isTuning());
     {
         QSignalSpy tuning(&model, &TunerModel::tuningChanged);
-        peer->write("S0|state bypassA=0 bypassRxA=0 antA=0 bypassB=0 bypassRxB=0 "
-                    "antB=0 state=1 tuning=1 bypass=0 relayC1=44 relayL=12 relayC2=8\n");
-        peer->flush();
-        CHECK(spin([&] { return model.isTuning(); }));
+        receive("S0|state bypassA=0 bypassRxA=0 antA=0 bypassB=0 bypassRxB=0 "
+                "antB=0 state=1 tuning=1 bypass=0 relayC1=44 relayL=12 relayC2=8\n");
+        CHECK(model.isTuning());
         CHECK(tuning.count() == 1);
 
         // The status frame carries it too, and ends the tune.
-        peer->write("S233|status fwd=21.42 peak=21.42 max=62.43 swr=-60.0000 "
-                    "pttA=0 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
-                    "bypassA=0 bypassRxA=0 antA=0 "
-                    "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
-                    "bypassB=0 bypassRxB=0 antB=0 "
-                    "state=1 active=1 tuning=0 bypass=0 ag=0 "
-                    "relayC1=44 relayL=12 relayC2=8\n");
-        peer->flush();
-        CHECK(spin([&] { return !model.isTuning(); }));
-        CHECK(tuning.count() == 2);
-    }
-
-    // Keying on the direct path drives the lamps without the radio relaying it.
-    QSignalSpy ptt(&model, &TunerModel::pttChanged);
-    peer->write("S231|status fwd=36.88 peak=36.88 max=62.43 swr=-60.0000 "
-                "pttA=1 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
+        receive("S233|status fwd=21.42 peak=21.42 max=62.43 swr=-60.0000 "
+                "pttA=0 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
                 "bypassA=0 bypassRxA=0 antA=0 "
                 "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
                 "bypassB=0 bypassRxB=0 antB=0 "
                 "state=1 active=1 tuning=0 bypass=0 ag=0 "
                 "relayC1=44 relayL=12 relayC2=8\n");
-    peer->flush();
-    CHECK(spin([&] { return ptt.count() >= 1; }));
+        CHECK(!model.isTuning());
+        CHECK(tuning.count() == 2);
+    }
+
+    // Keying on the direct path drives the lamps without the radio relaying it.
+    QSignalSpy ptt(&model, &TunerModel::pttChanged);
+    receive("S231|status fwd=36.88 peak=36.88 max=62.43 swr=-60.0000 "
+            "pttA=1 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
+            "bypassA=0 bypassRxA=0 antA=0 "
+            "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
+            "bypassB=0 bypassRxB=0 antB=0 "
+            "state=1 active=1 tuning=0 bypass=0 ag=0 "
+            "relayC1=44 relayL=12 relayC2=8\n");
+    CHECK(ptt.count() >= 1);
     CHECK(model.pttA() && !model.pttB());
     CHECK(model.portA().ptt);
 
     // An unchanged status does not re-announce: the tuner polls ~20x a second
     // and a repaint per poll is a repaint per poll forever.
     const int settled = ports.count();
-    peer->write("S232|status fwd=36.88 peak=36.88 max=62.43 swr=-60.0000 "
-                "pttA=1 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
-                "bypassA=0 bypassRxA=0 antA=0 "
-                "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
-                "bypassB=0 bypassRxB=0 antB=0 "
-                "state=1 active=1 tuning=0 bypass=0 ag=0 "
-                "relayC1=44 relayL=12 relayC2=8\n");
-    peer->flush();
-    spin([&] { return ports.count() > settled; }, 300);
+    receive("S232|status fwd=36.88 peak=36.88 max=62.43 swr=-60.0000 "
+            "pttA=1 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
+            "bypassA=0 bypassRxA=0 antA=0 "
+            "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
+            "bypassB=0 bypassRxB=0 antB=0 "
+            "state=1 active=1 tuning=0 bypass=0 ag=0 "
+            "relayC1=44 relayL=12 relayC2=8\n");
     CHECK(ports.count() == settled);
 
     // A tune we will not see the end of is dropped on disconnect. Latched, it
     // would pass abortTune()'s guard and command a tuner this client can no
     // longer see.
-    peer->write("S0|state bypassA=0 bypassRxA=0 antA=0 bypassB=0 bypassRxB=0 "
-                "antB=0 state=1 tuning=1 bypass=0 relayC1=44 relayL=12 relayC2=8\n");
-    peer->flush();
-    CHECK(spin([&] { return model.isTuning(); }));
+    receive("S0|state bypassA=0 bypassRxA=0 antA=0 bypassB=0 bypassRxB=0 "
+            "antB=0 state=1 tuning=1 bypass=0 relayC1=44 relayL=12 relayC2=8\n");
+    CHECK(model.isTuning());
 
     // Losing the tuner drops the readings rather than freezing them: they
-    // stop being refreshed, and a stale frequency claims a radio is there.
-    peer->close();
-    CHECK(spin([&] { return !model.hasPortInfo(); }));
+    // stop being refreshed, and a stale frequency claims a radio is there. The
+    // transport reports the peer's close the way the socket's disconnected
+    // signal does.
+    PeripheralConnectionTestAccess::tcpClosed(conn);
+    CHECK(!model.hasPortInfo());
     CHECK(!model.portA().live);
-    CHECK(spin([&] { return !model.isTuning(); }));
+    CHECK(!model.isTuning());
 
     conn.disconnect();
 

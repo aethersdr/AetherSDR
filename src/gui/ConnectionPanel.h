@@ -2,7 +2,8 @@
 
 #include "CanonWindow.h"
 #include "core/RadioDiscovery.h"
-#include "core/backends/flex/SmartLinkClient.h"
+#include "models/SmartLinkAccountModel.h"
+#include <QPointer>
 #include "core/IConnectionAutomation.h"
 #include "core/backends/aetherd/RemoteEngineCredentials.h"
 #include "core/backends/aetherd/RemoteEngineDiscovery.h"
@@ -36,6 +37,7 @@ class QScreen;
 class QScrollArea;
 class QSpinBox;
 class QTcpSocket;
+class QHostInfo;
 
 class QVBoxLayout;
 
@@ -151,7 +153,7 @@ public slots:
     void removeDemoRadio();
 
     // SmartLink
-    void setSmartLinkClient(SmartLinkClient* client);
+    void setSmartLinkAccountModel(SmartLinkAccountModel* client);
     QJsonObject workspaceSnapshot() const;
     bool applyWorkspaceOperator();
     // Operator switches re-point TX audio, so they wait while transmitting.
@@ -432,7 +434,7 @@ private:
     bool m_connected{false};
 
     // SmartLink UI
-    SmartLinkClient* m_smartLink{nullptr};
+    SmartLinkAccountModel* m_smartLink{nullptr};
     QWidget*     m_loginForm{nullptr};
     QLineEdit*   m_emailEdit{nullptr};
     QLineEdit*   m_passwordEdit{nullptr};
@@ -498,6 +500,7 @@ private:
     bool legacyIcomCredentialUsable() const;
 
     QString      m_pendingIcomPassword;
+    bool         m_pendingIcomPasswordFromEnv{false};
     QString      m_activeIcomCredentialId;
     // The host|user the latched credential belongs to. A latch is honored only
     // while the manual fields still name that radio, however they changed.
@@ -508,7 +511,10 @@ private:
     QString      m_pendingIcomHost;
     QString      m_pendingIcomStation;
     QJsonObject  m_pendingIcomConnection;
-    QString      m_pendingIcomResolvedHost;
+    using HostReply = std::function<void(const QHostInfo&)>;
+    std::function<void(const QString&, HostReply)> m_lookupIcomHost;
+    bool         m_resolvingIcomHost{false};
+    QString      m_pendingIcomSerial;
     quint16      m_pendingIcomBasePort{0};
     RadioBindSettings m_pendingIcomBindSettings;
     QHostAddress m_pendingIcomSessionBindAddress;

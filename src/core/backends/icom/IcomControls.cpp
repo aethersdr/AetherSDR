@@ -1,4 +1,5 @@
 #include "core/backends/icom/IcomControls.h"
+#include "core/backends/icom/CivCodec.h"
 
 #include <algorithm>
 #include <array>
@@ -12,8 +13,6 @@ int speechProcessorRawLevel(int maximum, int level) noexcept
         return (bounded * 255 + 99) / 100;
     }
     if (maximum > 2) {
-        // Nearest raw to step * 255 / maximum, so the end steps are exactly
-        // 0000 and 0255 (IC-7300MK2 guide: "00 00=0 ~ 02 55=10").
         return (bounded * 255 + maximum / 2) / maximum;
     }
     static constexpr std::array<int, 3> kProcLevels{3, 6, 9};
@@ -27,33 +26,45 @@ int speechProcessorLevelFromRaw(int maximum, int raw) noexcept
     if (maximum == 100) {
         return bounded * 100 / 255;
     }
-    // THE RADIO'S BINS, not the guide's line. The MK2 keeps 0..255 as
-    // maximum + 1 bins of 256/(maximum + 1) and answers with the bin centre,
-    // floor((step + 0.5) * 256 / 11): 0000 reads 0011, 0255 reads 0244.
-    // Decoding the bin leaves each centre half a bin from both edges. Readback
-    // table: docs/architecture/aetherd-icom-civ-backend-design.md §C.3.
     const int step = bounded * (maximum > 2 ? maximum + 1 : 11) / 256;
     if (maximum > 2) {
         return step;
     }
-    // NOR / DX / DX+ are written as steps 3 / 6 / 9 of ten; take the nearest.
     return step <= 4 ? 0 : (step <= 7 ? 1 : 2);
+}
+
+static_assert(kNoiseReductionMaxStep == kNrStepMax);
+
+int noiseReductionStepFromRaw(int raw) noexcept
+{
+    return rawToNrStep(raw);
+}
+
+int noiseReductionRawFromStep(int step) noexcept
+{
+    return nrStepToRaw(step);
+}
+
+int noiseReductionPercentFromRaw(int raw) noexcept
+{
+    return nrRawToPercent(raw);
+}
+
+int noiseReductionRawFromPercent(int percent) noexcept
+{
+    return nrPercentToRaw(percent);
 }
 
 namespace {
 
-// Every CI-V message this backend names, wired or not: the bar is a constant in
-// CivCodec.h. `Declared` rows (no call sites) are intentional — they make unwired
-// features enumerable. Ranges from the IC-705 CI-V Reference Guide (2020);
-// `note` explains rows that four integers can't describe.
 constexpr std::array kSpecs = {
-    // ---- Tuning and mode ------------------------------------------------
     ControlSpec{"freq", 0x05, 0, false, "Operating frequency",
                 Plane::Slice, Encoding::BcdFreq, Wiring::Both,
-                0, 0, "Hz", 30000, 470000000,
+                0, 0, "Hz", 0, 0,
                 "setSliceFrequency", "vfoFreqLabel", true,
                 "Read with 0x03; the radio also reports it unsolicited as 0x00 "
-                "when CI-V Transceive is on."},
+                "when CI-V Transceive is on. The published range spans the "
+                "identified model's receive ranges, gaps included."},
     ControlSpec{"mode", 0x06, 0, false, "Operating mode + filter slot",
                 Plane::Slice, Encoding::ModeFilter, Wiring::Both,
                 0, 3, "enum", 0, 0,
@@ -175,7 +186,6 @@ constexpr std::array kSpecs = {
                 "spans 000.0-299.9; IC-9700 writes accept only the canonical CTCSS list.",
                 IcomFeature::FmRepeaterCtcssRx},
 
-    // ---- Levels (0x14) --------------------------------------------------
     ControlSpec{"af.gain", 0x14, 0x01, true, "AF gain",
                 Plane::Slice, Encoding::Level255, Wiring::Both,
                 0, 255, "%", 0, 100,
@@ -201,8 +211,7 @@ constexpr std::array kSpecs = {
                 Plane::Slice, Encoding::Level255, Wiring::Both,
                 0, 255, "%", 0, 100,
                 "setSliceNoiseReduction", "dspNRBtn", true,
-                "Only pushed while NR is enabled: the register survives the "
-                "function being switched off."},
+                "The slice exposes percent. Sent only while noise reduction is enabled."},
     ControlSpec{"cw.pitch", 0x14, 0x09, true, "CW pitch",
                 Plane::Transmit, Encoding::Level255, Wiring::Both,
                 0, 255, "Hz", 300, 900,
@@ -232,10 +241,11 @@ constexpr std::array kSpecs = {
                 "the notch is off, so the marker and the notch agree on enable."},
     ControlSpec{"comp.level", 0x14, 0x0E, true, "Speech compressor level",
                 Plane::Transmit, Encoding::Level255, Wiring::Both,
-                0, 255, "%", 0, 100,
+                0, 255, "step", 0, 10,
                 "setSpeechProcessor", "txProcBtn", true,
-                "Two registers make one operator control: 16 44 is the enable, "
-                "this is how hard."},
+                "11 hardware steps (0..10) on IC-705/IC-7300MK2/IC-7851 returning "
+                "bucket midpoints 11..244 (continuous 0..100% on IC-9700). "
+                "16 44 is the enable; this is the compression level."},
     ControlSpec{"nb.level", 0x14, 0x12, true, "Noise blanker level",
                 Plane::Slice, Encoding::Level255, Wiring::Both,
                 0, 255, "%", 0, 100,
@@ -247,7 +257,6 @@ constexpr std::array kSpecs = {
                 "14 15 carries the level and 16 45 carries enable; both are read "
                 "from the radio and operator intent crosses one neutral seam verb."},
 
-    // ---- Functions (0x16) ------------------------------------------------
     ControlSpec{"preamp", 0x16, 0x02, true, "Preamp",
                 Plane::Pan, Encoding::Enum, Wiring::Both,
                 0, 2, "step", 0, 2,
@@ -279,9 +288,15 @@ constexpr std::array kSpecs = {
                 Plane::Slice, Encoding::OnOff, Wiring::Both,
                 0, 1, "on/off", 0, 1,
                 "setSliceFmToneMode", "vfoFmToneContainer", true,
-                "CTCSS transmit tone only. Written last during memory recall "
-                "because an IC-705 frequency change can clear the enable.",
+                "CTCSS transmit tone only. Mutually exclusive with 16 43 TSQL "
+                "on Basic-dialect radios.",
                 IcomFeature::FmRepeaterBasic},
+    ControlSpec{"repeater.tsql", 0x16, 0x43, true, "Tone squelch enable",
+                Plane::Slice, Encoding::OnOff, Wiring::Declared,
+                0, 1, "on/off", 0, 1,
+                "", "", false,
+                "Basic-dialect tone squelch needs a separate 16 43 switch.",
+                IcomFeature::FmRepeaterCtcssRx},
     ControlSpec{"repeater.access", 0x16, 0x5D, true,
                 "FM repeater access selector",
                 Plane::Slice, Encoding::Enum, Wiring::DecodeOnly,
@@ -338,7 +353,6 @@ constexpr std::array kSpecs = {
                 "STUB: 00 wide, 01 mid, 02 narrow. No seam verb carries a notch "
                 "width, so the operator's own choice on the radio is left alone."},
 
-    // ---- Attenuator (0x11) ----------------------------------------------
     ControlSpec{"atten", 0x11, 0, false, "Attenuator",
                 Plane::Pan, Encoding::BcdByte, Wiring::Both,
                 0, 0x20, "step", 0, 1,
@@ -347,7 +361,6 @@ constexpr std::array kSpecs = {
                 "(0x00 off, 0x20 = 20 dB). HF and 50 MHz only — the radio ignores "
                 "it above and reports OFF."},
 
-    // ---- Receive antenna (0x12) ----------------------------------------
     ControlSpec{"rx.antenna", 0x12, 0x00, true, "Receive-only antenna",
                 Plane::Slice, Encoding::OnOff, Wiring::Both,
                 0, 1, "main/rx", 0, 1,
@@ -358,7 +371,6 @@ constexpr std::array kSpecs = {
                 "periodic and post-write reads adopt the radio selection.",
                 IcomFeature::RxAntenna},
 
-    // ---- Control (0x1C) --------------------------------------------------
     ControlSpec{"ptt", 0x1C, 0x00, true, "PTT",
                 Plane::Transmit, Encoding::OnOff, Wiring::Both,
                 0, 1, "on/off", 0, 1,
@@ -394,7 +406,6 @@ constexpr std::array kSpecs = {
                 "edges; it does not alter the shared RX frequency presentation.",
                 IcomFeature::FmRepeaterExtendedReadback},
 
-    // ---- RIT / XIT (0x21) ------------------------------------------------
     ControlSpec{"rit.offset", 0x21, 0x00, true, "RIT / XIT offset",
                 Plane::Slice, Encoding::Bcd4, Wiring::Both,
                 -9999, 9999, "Hz", -9999, 9999,
@@ -412,7 +423,6 @@ constexpr std::array kSpecs = {
                 0, 1, "on/off", 0, 1,
                 "setSliceXitEnabled", "vfoXitBtn", true, ""},
 
-    // ---- SET menu (0x1A 05) ----------------------------------------------
     ControlSpec{"mod.input.dataoff", 0x1A, 0x05, true, "DATA OFF MOD input",
                 Plane::Radio, Encoding::Bcd4, Wiring::Both,
                 0, 5, "enum", 0, 5,
@@ -428,7 +438,6 @@ constexpr std::array kSpecs = {
                 "Radio-authoritative and deliberately never written by PC Audio.",
                 IcomFeature::ModulationInput},
 
-    // ---- Scope (0x27) ----------------------------------------------------
     ControlSpec{"scope.onoff", 0x27, 0x10, true, "Scope on/off",
                 Plane::Pan, Encoding::OnOff, Wiring::SendOnly,
                 0, 1, "on/off", 0, 1,
@@ -462,7 +471,6 @@ constexpr std::array kSpecs = {
                 "and Fixed pan gestures (#6168); operator slots 1-3 are never written.",
                 IcomFeature::Scope},
 
-    // ---- Transmit passband ------------------------------------------------
     ControlSpec{"tx.bandwidth.slot", 0x16, 0x58, true, "SSB TX bandwidth slot",
                 Plane::Transmit, Encoding::Enum, Wiring::DecodeOnly,
                 0, 2, "enum", 0, 2,
@@ -492,7 +500,6 @@ constexpr std::array kSpecs = {
                 "txFilterLowEdgesHz, so the UI and the backend decline together.",
                 IcomFeature::TxBandwidth},
 
-    // ---- GPS position and radio clock -----------------------------------
     ControlSpec{"gps.position", 0x23, 0x00, true, "GPS position and UTC",
                 Plane::Radio, Encoding::GpsPosition, Wiring::DecodeOnly,
                 0, 0, "coordinates", 0, 0,
@@ -542,6 +549,11 @@ constexpr std::array kSpecs = {
                 IcomFeature::GpsTimeConfiguration},
 
     // ---- Identity / power ------------------------------------------------
+    ControlSpec{"squelch.composite", 0x15, 0x05, true, "Composite squelch status",
+                Plane::Meter, Encoding::OnOff, Wiring::Declared,
+                0, 1, "on/off", 0, 1,
+                "", "", false,
+                "Composite squelch includes the active tone or digital squelch."},
     ControlSpec{"id", 0x19, 0x00, true, "Transceiver ID",
                 Plane::Radio, Encoding::None, Wiring::Both,
                 0, 255, "civ-addr", 0, 255,
@@ -557,7 +569,6 @@ constexpr std::array kSpecs = {
                 "setting and RX check. General power-off and reboot are unavailable."},
 };
 
-// Compile-time lookup keeps shared command metadata identical across dialects.
 consteval ControlSpec sharedSpec(std::string_view id)
 {
     return *std::ranges::find(kSpecs, id, &ControlSpec::id);
@@ -566,9 +577,10 @@ consteval ControlSpec sharedSpec(std::string_view id)
 constexpr std::array kSelectedBandSpecs{
     sharedSpec("id"),
     ControlSpec{"freq", 0x25, 0x00, true, "MAIN selected VFO frequency",
-                Plane::Slice, Encoding::BcdFreq, Wiring::Both, 0, 0, "Hz", 30000, 440000000,
+                Plane::Slice, Encoding::BcdFreq, Wiring::Both, 0, 0, "Hz", 0, 0,
                 "setSliceFrequency", "vfoFreqLabel", true,
-                "The receive ranges are published in the model profile."},
+                "The published range is the readback envelope across all regions. "
+                "The selected region's profile limits tuning."},
     ControlSpec{"mode", 0x26, 0x00, true, "MAIN selected VFO mode",
                 Plane::Slice, Encoding::ModeFilter, Wiring::Both, 0, 0, "", 0, 0,
                 "setSliceMode", "vfoModeCombo", true, "Includes DATA and filter slot.", IcomFeature::VfoMode},
@@ -616,7 +628,7 @@ constexpr std::array kSelectedBandSpecs{
     sharedSpec("scope.fixededge"),
 };
 
-}  // namespace
+}
 
 std::span<const ControlSpec> controlSpecs(const IcomModelProfile& profile)
 {
@@ -626,13 +638,36 @@ std::span<const ControlSpec> controlSpecs(const IcomModelProfile& profile)
     return kSpecs;
 }
 
+NeutralRange publishedNeutralRange(const IcomModel& model, const ControlSpec& spec)
+{
+    if (spec.id == "freq") {
+        if (const auto envelope = regionalTuningEnvelope(model.civAddress)) {
+            return {static_cast<std::int64_t>(envelope->minHz),
+                    static_cast<std::int64_t>(envelope->maxHz)};
+        }
+    }
+    return {spec.neutralLow, spec.neutralHigh};
+}
+
 bool controlSupported(const IcomModel& model, const IcomModelProfile& profile,
                       const ControlSpec& spec) noexcept
 {
+    if (spec.id == "squelch.composite") {
+        return profile.hasCompositeSquelch;
+    }
+    if (spec.id == "repeater.tsql") {
+        return profile.supports(IcomFeature::FmRepeaterCtcssRx)
+            && profile.fmRepeater
+            && profile.fmRepeater->dialect == FmRepeaterDialect::Basic;
+    }
+    if (spec.id == "repeater.access.ctcss"
+        || (spec.id == "repeater.tone.rx"
+            && spec.requiredFeature == IcomFeature::FmRepeaterCtcssRx)) {
+        return profile.supports(IcomFeature::FmRepeaterCtcssRx)
+            && profile.fmRepeater
+            && profile.fmRepeater->dialect == FmRepeaterDialect::Extended;
+    }
     if (spec.requiredFeature == IcomFeature::Scope) {
-        // Scope startup and status handling have always followed identity
-        // geometry. Keep the registry aligned with that real wire behavior;
-        // profile evidence remains a separate diagnostic field.
         return model.hasScope;
     }
     return profile.supports(spec.requiredFeature);
@@ -681,4 +716,4 @@ std::string_view wiringName(Wiring w)
     return "?";
 }
 
-}  // namespace AetherSDR::icom
+}

@@ -231,7 +231,7 @@ replace these with a single `QSet<QPointer<PersistentDialog>>` walk.
 A window built on `CanonWindow` (`src/gui/CanonWindow.{h,cpp}`, RFC #6226)
 deliberately opts out of frameless chrome integration, and by default of
 geometry persistence too. About AetherSDR, Remote Access (Tailscale),
-Waveforms, Network Diagnostics, AetherRX, AetherTX, AetherModem, AetherMap, AetherGPS, SpotHub, FreeDV Reporter, AetherControl, the multiFLEX Dashboard, Radio Setup, TX Band Settings, Callsign Lookup, Connect to Radio (`ConnectionPanel`), AGC-T Calibration, Icom RC-28 Button Mapping, NR2's FFTW Wisdom window, MQTT Settings, Keyboard Shortcuts (`ShortcutDialog`), Ulanzi Dial — Control Mapping, Net Scheduler, Memory Channels, Theme Editor, Support & Diagnostics, the Help guides (`HelpDialog`), Runtime Monitor (`SystemInfoDialog`), What's New (`WhatsNewDialog`), Radio Health, Profile Manager, Import/Export Profiles, MIDI Controller Mapping, Settings Browser and the AetherRX / AetherTX Settings (profile library) dialogs are built on it.
+Waveforms, Network Diagnostics, AetherRX, AetherTX, AetherModem, AetherMap, AetherGPS, SpotHub, FreeDV Reporter, AetherControl, the multiFLEX Dashboard, Radio Setup, TX Band Settings, Callsign Lookup, Connect to Radio (`ConnectionPanel`), AGC-T Calibration, Icom RC-28 Button Mapping, NR2's FFTW Wisdom window, MQTT Settings, Keyboard Shortcuts (`ShortcutDialog`), Ulanzi Dial — Control Mapping, Net Scheduler, Memory Channels, Theme Editor, Support & Diagnostics, the Help guides (`HelpDialog`), Runtime Monitor (`SystemInfoDialog`), What's New (`WhatsNewDialog`), Radio Health, Profile Manager, Import/Export Profiles, MIDI Controller Mapping, Settings Browser, Advanced DSP (`DspAdvancedControls`) and the AetherRX / AetherTX Settings (profile library) dialogs are built on it.
 
 | Concern | `CanonWindow` | Why |
 |---|---|---|
@@ -281,13 +281,16 @@ A question or notice from a canon window uses `CanonMessageBox`
 with the title as a canon header, the text, optional further text, and the
 buttons at the bottom right. `clickedButton()` names the button clicked and is
 null when the box is closed any other way; the default button is outlined in
-cyan and a destructive one is drawn in gold. `setDetailedText()` adds a
+cyan and a destructive one uses `color.canon.danger`. `setDetailedText()` adds a
 read-only list to scroll and copy below the texts, in place of `QMessageBox`'s
 detailed text. The CTR2 window's questions, the Keyboard Shortcuts editor's
 questions, the Net Scheduler's, Profile Manager's and MIDI Controller Mapping's questions and notices, and Reset Settings' failure notice use it. Reset Settings'
 confirmation lists the files it will remove in a nested list, which the box has
 no place for, so it is its own `CanonWindow` dialog (`ResetSettingsPrompts`)
-with the same buttons.
+with the same buttons. A canon dialog that builds its own buttons marks the
+confirming one with `markCanonDestructive()` and appends
+`canonDestructiveButtonRules()` (`src/gui/CanonDestructiveStyle.h`). A button
+that only opens such a confirmation stays neutral.
 
 ## Common pitfalls
 

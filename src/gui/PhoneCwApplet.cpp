@@ -682,6 +682,39 @@ void PhoneCwApplet::setSpeechProcessorPresentation(const QString& label, int max
 
 // ── CW sub-panel ─────────────────────────────────────────────────────────────
 
+// The pitch slider covers the usual CW pitches, so one pixel of drag is about
+// one 10 Hz wheel step; the value field keeps the radio's whole range. A radio
+// range that does not overlap 200–1200 keeps its own range on the slider.
+namespace {
+
+constexpr int kPitchSliderMinHz = 200;
+constexpr int kPitchSliderMaxHz = 1200;
+
+struct PitchSliderSpan {
+    int minHz;
+    int maxHz;
+};
+
+PitchSliderSpan pitchSliderSpan(int radioMinHz, int radioMaxHz)
+{
+    const int lo = std::max(radioMinHz, kPitchSliderMinHz);
+    const int hi = std::min(radioMaxHz, kPitchSliderMaxHz);
+    return lo < hi ? PitchSliderSpan{lo, hi} : PitchSliderSpan{radioMinHz, radioMaxHz};
+}
+
+QString pitchSliderDescription(PitchSliderSpan span, int radioMinHz, int radioMaxHz)
+{
+    if (span.minHz == radioMinHz && span.maxHz == radioMaxHz) {
+        return PhoneCwApplet::tr("CW sidetone pitch in Hz, %1 to %2")
+            .arg(radioMinHz).arg(radioMaxHz);
+    }
+    return PhoneCwApplet::tr("CW sidetone pitch in Hz, %1 to %2. "
+                             "The CW pitch frequency field takes %3 to %4.")
+        .arg(span.minHz).arg(span.maxHz).arg(radioMinHz).arg(radioMaxHz);
+}
+
+} // namespace
+
 void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
                                       int maxPitchHz, int pitchStepHz)
 {
@@ -704,16 +737,14 @@ void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
     }
     m_speedEdit->setAccessibleDescription(
         tr("CW keying speed in words per minute, %1 to %2").arg(minWpm).arg(maxWpm));
+    // The radio's range, not the slider's narrower span, decides whether the
+    // supported range changed.
+    const bool pitchRangeChanged = m_pitchMinHz != minPitchHz
+                                   || m_pitchMaxHz != maxPitchHz;
     m_pitchMinHz = minPitchHz;
     m_pitchMaxHz = maxPitchHz;
     m_pitchStepHz = pitchStepHz;
-    const QSignalBlocker pitchBlocker(m_pitchSlider);
-    const bool pitchRangeChanged = m_pitchSlider->minimum() != minPitchHz
-                                   || m_pitchSlider->maximum() != maxPitchHz;
-    m_pitchSlider->setRange(minPitchHz, maxPitchHz);
-    if (m_model) {
-        m_pitchSlider->setValue(m_model->cwPitch());
-    }
+    syncPitchSlider(m_model ? m_model->cwPitch() : m_pitchSlider->value());
     m_pitchSlider->setSingleStep(pitchStepHz);
     m_pitchSlider->setPageStep(pitchStepHz * 10);
     auto* pitchValidator = qobject_cast<QIntValidator*>(
@@ -728,7 +759,26 @@ void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
     }
     m_pitchEdit->setAccessibleDescription(
         tr("CW sidetone pitch in Hz, %1 to %2").arg(minPitchHz).arg(maxPitchHz));
-    m_pitchSlider->setAccessibleDescription(m_pitchEdit->accessibleDescription());
+}
+
+void PhoneCwApplet::syncPitchSlider(int pitchHz)
+{
+    const QSignalBlocker blocker(m_pitchSlider);
+    PitchSliderSpan span = pitchSliderSpan(m_pitchMinHz, m_pitchMaxHz);
+    // Include the actual pitch so the accessible value and the next wheel
+    // or arrow step start there, even outside the usual CW band.
+    const int pitch = qBound(m_pitchMinHz, pitchHz, m_pitchMaxHz);
+    span.minHz = std::min(span.minHz, pitch);
+    span.maxHz = std::max(span.maxHz, pitch);
+    // Shrinking under a moving pointer would change the drag scale mid-gesture.
+    if (m_pitchSlider->isSliderDown()) {
+        span.minHz = std::max(m_pitchMinHz, std::min(span.minHz, m_pitchSlider->minimum()));
+        span.maxHz = std::min(m_pitchMaxHz, std::max(span.maxHz, m_pitchSlider->maximum()));
+    }
+    m_pitchSlider->setRange(span.minHz, span.maxHz);
+    m_pitchSlider->setValue(pitch);
+    m_pitchSlider->setAccessibleDescription(
+        pitchSliderDescription(span, m_pitchMinHz, m_pitchMaxHz));
 }
 
 void PhoneCwApplet::commitCwPitch(int value)
@@ -747,7 +797,7 @@ void PhoneCwApplet::commitCwPitch(int value)
     }
     const int displayedHz = m_model && m_model->confirmsReceiveCwPitch()
         ? m_model->cwPitch() : hz;
-    m_pitchSlider->setValue(displayedHz);
+    syncPitchSlider(displayedHz);
     m_pitchEdit->setText(QString::number(displayedHz));
 }
 
@@ -879,12 +929,13 @@ void PhoneCwApplet::buildCwPanel()
         row->addSpacing(kGap);
 
         m_pitchSlider = new GuardedSlider(Qt::Horizontal);
-        m_pitchSlider->setRange(m_pitchMinHz, m_pitchMaxHz);
         m_pitchSlider->setSingleStep(m_pitchStepHz);
         m_pitchSlider->setPageStep(m_pitchStepHz * 10);
-        m_pitchSlider->setValue(600);
+        syncPitchSlider(600);
         m_pitchSlider->setAccessibleName(tr("CW pitch"));
-        m_pitchSlider->setAccessibleDescription(tr("CW sidetone pitch in Hz, 100 to 6000"));
+        connect(m_pitchSlider, &QSlider::sliderReleased, this, [this] {
+            syncPitchSlider(m_pitchSlider->value());
+        });
         applyPrimarySliderStyle(m_pitchSlider);
         row->addWidget(m_pitchSlider, 1);
 
@@ -1326,7 +1377,7 @@ void PhoneCwApplet::setHasAudioPeakingFilter(bool has)
     // APF's ONLY effect is `slice set <n> apf=`. That is a Flex firmware verb,
     // not "any radio-side DSP" — Icom declares hasRadioSideDsp for NR/NB/notch
     // and has no APF register, which is why this row is behind
-    // hasAudioPeakingFilter rather than hasRadioSideDsp (HERMES §17).
+    // hasAudioPeakingFilter rather than hasRadioSideDsp.
     //
     // Rides capabilitiesChanged, which repeats on every edge, so bail on no-op.
     if (m_hasAudioPeakingFilter == has)
@@ -1483,7 +1534,7 @@ void PhoneCwApplet::syncCwFromModel()
     m_holdDelayBtn->setChecked(m_model->holdBreakInDelay());
     updateHoldDelayAffordance();
 
-    m_pitchSlider->setValue(m_model->cwPitch());
+    syncPitchSlider(m_model->cwPitch());
     if (!m_pitchEdit->hasFocus() || m_model->confirmsReceiveCwPitch())
         m_pitchEdit->setText(QString::number(m_model->cwPitch()));
 

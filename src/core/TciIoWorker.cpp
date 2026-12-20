@@ -2,8 +2,11 @@
 #include "TciIoWorker.h"
 #include "TciAudioHeader.h"
 #include "TciProtocol.h"
+#include "TciTextTrace.h"
 #include "Resampler.h"
 #include "LogManager.h"
+#include <QAbstractSocket>
+#include <QHostAddress>
 #include <QJsonDocument>
 #include <QMutexLocker>
 #include <QScopeGuard>
@@ -12,6 +15,7 @@
 #include <QWebSocketServer>
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <utility>
 
@@ -27,10 +31,21 @@ constexpr qsizetype kMailboxItems = 256;
 constexpr qsizetype kStreamMailboxBytes = 1024 * 1024;   // beside the control budget
 constexpr qsizetype kStreamMailboxItems = 64;
 constexpr qsizetype kTextBytes = 64 * 1024;
+
+QString textPeer(const QWebSocket& socket)
+{
+    const QHostAddress address = socket.peerAddress();
+    return (address.protocol() == QAbstractSocket::IPv6Protocol
+        ? QStringLiteral("[%1]:%2") : QStringLiteral("%1:%2"))
+        .arg(address.toString()).arg(socket.peerPort());
+}
 }
 
 TciIoWorker::TciIoWorker(QObject* parent)
-    : QObject(parent), m_keepAliveTimer(this), m_txChronoTimer(this)
+    : QObject(parent)
+    , m_textMonitor(std::make_shared<TciTextTrace>(TciTextTrace::kMonitorTextLimit))
+    , m_keepAliveTimer(this)
+    , m_txChronoTimer(this)
 {
     m_keepAliveNow = [] { return TxCoordinator::monotonicMs(); };
     m_keepAlivePing = [this](quint64 id) {
@@ -52,9 +67,12 @@ TciIoWorker::TciIoWorker(QObject* parent)
             closeClient(id, QWebSocketProtocol::CloseCodeTooMuchData, QStringLiteral("TCI output backlog"));
             return;
         }
-        it->socket->sendTextMessage(message);
+        const QString peer = m_textMonitor->capturing() ? textPeer(*it->socket) : QString();
+        if (it->socket->sendTextMessage(message) >= 0 && !peer.isEmpty()) {
+            m_textMonitor->append(QStringLiteral("server->client"), peer, message);
+        }
     };
-    m_rxSend = [this](quint64 id, const QByteArray& data) { return sendBinary(id, data); };
+    m_audioSend = [this](quint64 id, const QByteArray& data) { return sendBinary(id, data); };
     m_rxBacklog = [this](quint64 id) {
         const auto client = m_clients.constFind(id);
         return client != m_clients.cend() && client->socket ? client->socket->bytesToWrite() : -1;
@@ -376,6 +394,13 @@ void TciIoWorker::abortClient(quint64 id, const QString& reason)
     socketDisconnected(id);
 }
 
+void TciIoWorker::setCwCounters(std::shared_ptr<const std::atomic<quint64>> clears,
+                                 std::shared_ptr<const std::atomic<quint64>> stops)
+{
+    m_cwClears = std::move(clears);
+    m_txStops = std::move(stops);
+}
+
 void TciIoWorker::receiveText(quint64 id, const QString& text)
 {
     auto it = m_clients.find(id);
@@ -391,8 +416,14 @@ void TciIoWorker::receiveText(quint64 id, const QString& text)
         closeClient(id, QWebSocketProtocol::CloseCodeTooMuchData, QStringLiteral("TCI command backlog"));
         return;
     }
+    if (m_textMonitor->capturing() && it->socket) {
+        m_textMonitor->append(QStringLiteral("client->server"), textPeer(*it->socket), text);
+    }
+    // One snapshot per frame, before any wait for activation or acknowledgment.
+    const TciCwIngress cwIngress{{m_cwClears ? m_cwClears->load() : 0,
+                                  m_txStops ? m_txStops->load() : 0}, TxCoordinator::monotonicMs()};
     for (const QString& command : commands) {
-        it->texts.push_back({command + QLatin1Char(';'), {}, false, m_daxTxAudioPermit});
+        it->texts.push_back({command + QLatin1Char(';'), {}, false, m_daxTxAudioPermit, cwIngress});
     }
     if (it->activated) { captureTextInputs(*it); }
     it->textBytes += bytes;
@@ -416,7 +447,8 @@ void TciIoWorker::captureTextInputs(Client& client)
         text.captured = true;
         const QString command = text.message.trimmed();
         const int colon = command.indexOf(QLatin1Char(':'));
-        if (command.left(colon).trimmed().compare(QLatin1String("trx"), Qt::CaseInsensitive) == 0) {
+        const QString verb = command.left(colon).trimmed();
+        if (verb.compare(QLatin1String("trx"), Qt::CaseInsensitive) == 0) {
             QString arguments = command.mid(colon + 1);
             if (arguments.endsWith(QLatin1Char(';'))) { arguments.chop(1); }
             const auto request = TciProtocol::parseTrxRequest(arguments.split(QLatin1Char(',')));
@@ -428,7 +460,11 @@ void TciIoWorker::captureTextInputs(Client& client)
             } else if (request && request->transmitting) {
                 text.input = client.producer.request();
             }
-        } else if (command.left(colon).trimmed().compare(QLatin1String("keyer"), Qt::CaseInsensitive) == 0) {
+        } else if (verb.compare(QLatin1String("cw_msg"), Qt::CaseInsensitive) == 0
+                   && command.contains(QLatin1Char(','))) {
+            // Only the long form can start CW. A later release revokes it.
+            text.input = client.producer.request();
+        } else if (verb.compare(QLatin1String("keyer"), Qt::CaseInsensitive) == 0) {
             // A key-down is captured here too, so a later release revokes it.
             QString arguments = command.mid(colon + 1);
             if (arguments.endsWith(QLatin1Char(';'))) { arguments.chop(1); }
@@ -449,7 +485,7 @@ void TciIoWorker::dispatchText(quint64 id)
     it->textInFlight = true;
     // Includes the in-flight message until acknowledgement; controller backlog
     // remains bounded while its event loop is busy.
-    emit textReceived(id, text.message, text.input, text.daxPermit);
+    emit textReceived(id, text.message, text.input, text.daxPermit, text.cwIngress);
 }
 
 void TciIoWorker::setDaxTxAudioPermit(const DaxTxAudioPermit& permit)
@@ -593,7 +629,7 @@ void TciIoWorker::receiveLineOutPcm(const PcmFrame& frame, bool transmitting)
             if (!converter->valid()) { continue; }
             client->converter = converter;
         }
-        const auto send = m_rxSend;
+        const auto send = m_audioSend;
         const auto backlog = m_rxBacklog;
         converter->process(std::span<const float>(samples.constData(), samples.size()),
             [self, id, config, converter, input, send, backlog](QVector<float> stereo) {
@@ -636,7 +672,18 @@ void TciIoWorker::configureClient(const TciStreamConfig& config)
         || old.rate != config.rate || old.channels != config.channels || old.format != config.format) {
         client.converters.clear();
     }
+    if (old.audio != config.audio || old.receiver != config.receiver) {
+        client.packetCounts.clear();
+    }
     client.config = config;
+}
+
+void TciIoWorker::resetStreamPacketCounts()
+{
+    for (RxClient& client : m_rxClients) {
+        client.packetCounts.clear();
+    }
+    m_txChronoPacketCount = 0;
 }
 
 void TciIoWorker::setRxGain(int channel, float gain)
@@ -742,12 +789,12 @@ void TciIoWorker::receivePcm(quint64 key, const PcmFrame& frame)
             if (!converter->valid()) { continue; }
             client->converters.insert(key, converter);
         }
-        const auto send = m_rxSend;
+        const auto send = m_audioSend;
         const auto backlog = m_rxBacklog;
         const bool processed = converter->process(std::span<const float>(input.samples().constData(), input.samples().size()),
             [self, id, generation, key, input, converter, config, binding, gain, send, backlog](QVector<float> stereo) {
                 if (!self || !self->rxDeliveryCurrent(id, generation, key, input, converter)) { return false; }
-                const QByteArray packet = encodeRxAudio(binding.trx, config.rate, config.channels, config.format, stereo, gain);
+                QByteArray packet = encodeRxAudio(binding.trx, config.rate, config.channels, config.format, stereo, gain);
                 const qint64 pending = backlog(id);
                 if (!self || !self->rxDeliveryCurrent(id, generation, key, input, converter)) { return false; }
                 if (pending < 0 || pending > kMaxRxBacklogBytes - packet.size()) {
@@ -760,6 +807,8 @@ void TciIoWorker::receivePcm(quint64 key, const PcmFrame& frame)
                     self->m_rxClose(id, QWebSocketProtocol::CloseCodeTooMuchData, QStringLiteral("RX audio backlog limit"));
                     return false;
                 }
+                const quint32 count = self->m_rxClients[id].packetCounts[binding.trx]++;
+                std::memcpy(packet.data() + offsetof(TciAudioHeader, count), &count, sizeof(count));
                 const qint64 sent = send(id, packet);
                 if (!self) { return false; }
                 if (sent != packet.size()) {
@@ -816,6 +865,7 @@ void TciIoWorker::stopChrono()
 {
     if (m_txClient) { logTxAudioSummary("stop"); }
     m_txChronoTimer.stop();
+    m_txChronoPacketCount = 0;
     m_txClient = 0;
     m_tciTxContext = {};
     m_txResampler.reset();
@@ -963,9 +1013,11 @@ void TciIoWorker::sendTxChronoFrame(quint64 client)
     hdr.length     = kTxChronoSamples; // matches audio_stream_samples
     hdr.type       = 3;                // TX_CHRONO
     hdr.channels   = 2;
+    hdr.count      = m_txChronoPacketCount++;
     std::memcpy(frame.data(), &hdr, sizeof(hdr));
-    sendBinary(client, frame);
     m_txChronoRequestedFrames += kTxChronoStereoFrames;
+    const auto send = m_audioSend;
+    send(client, frame);
 }
 
 void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)

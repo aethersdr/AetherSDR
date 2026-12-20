@@ -179,6 +179,12 @@ void CwSidetoneGenerator::applyKeyEdge(bool down) noexcept
 
 bool CwSidetoneGenerator::process(float* out, int frames) noexcept
 {
+    return process(out, frames, 2);
+}
+
+bool CwSidetoneGenerator::process(float* out, int frames, int channels) noexcept
+{
+    if (channels != 1 && channels != 2) { return false; }
     const bool tapSet = static_cast<bool>(m_sampleTap);
 
     if (!m_enabled.load(std::memory_order_relaxed)) {
@@ -371,6 +377,7 @@ bool CwSidetoneGenerator::process(float* out, int frames) noexcept
     const float pan = m_pan.load(std::memory_order_relaxed);
     const float gainL = std::cos(pan * static_cast<float>(kPiOver2));
     const float gainR = std::sin(pan * static_cast<float>(kPiOver2));
+    const float firstGain = channels == 1 ? 0.5f * (gainL + gainR) : gainL;
     bool wroteAny = false;
 
     // Mono mirror buffer for the TX-decode tap.  Stack-allocated up to
@@ -411,8 +418,8 @@ bool CwSidetoneGenerator::process(float* out, int frames) noexcept
 
         const float sample = env * vol *
             static_cast<float>(std::sin(m_phase));
-        out[2 * i + 0] += sample * gainL;  // L
-        out[2 * i + 1] += sample * gainR;  // R
+        out[channels * i] += sample * firstGain;
+        if (channels == 2) { out[channels * i + 1] += sample * gainR; }
         if (tapSet) tapBuf[i] = sample;
 
         m_phase += phaseInc;

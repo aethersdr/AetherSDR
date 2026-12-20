@@ -25,7 +25,7 @@
 
 #include <QHostAddress>
 #include "core/backends/flex/RadioConnection.h"
-#include "core/backends/flex/WanConnection.h"
+#include "SmartLinkAccountModel.h"
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/AppActivity.h"
 #include "core/SleepInhibitor.h"
@@ -76,6 +76,7 @@
 #include <QMap>
 #include <QSet>
 #include <functional>
+#include <atomic>
 #include <memory>
 #include <vector>
 #include "core/backends/SessionCommandGuard.h"
@@ -86,7 +87,6 @@
 namespace AetherSDR {
 class TxController;
 class SerialPortController;
-class WanConnection;
 class FlexStatusIngress;
 struct TxBandDelta;
 struct StreamStatusDelta;
@@ -126,6 +126,7 @@ struct TuneOutputControlState {
 // and exposes the radio's current state to the GUI via Qt properties/signals.
 class RadioModel : public QObject {
     Q_OBJECT
+    friend class FlexWanSessionTestAccess;
 
     Q_PROPERTY(QString name        READ name        NOTIFY infoChanged)
     Q_PROPERTY(QString model       READ model       NOTIFY infoChanged)
@@ -246,7 +247,7 @@ public:
     // Hl2Backend::connectRadio() parks the request in m_queuedConnect behind
     // the DSP open and re-drives it from finishDspSetup(), and nothing about
     // that queue reaches this model, so no signal fires for seconds.
-    bool isConnectAttemptInFlight() const { return m_connectAttemptActive; }
+    bool isConnectAttemptInFlight() const { return m_connectAttemptActive || (m_backend && m_backend->connectionClosing()); }
     bool fullDuplexEnabled() const { return m_fullDuplex; }
     void setFullDuplex(bool on) { m_fullDuplex = on; emit infoChanged(); }
     bool transmitFrequencyCheck() const { return m_transmitFrequencyCheck; }
@@ -255,6 +256,9 @@ public:
     // Only a fresh radio idle report after this stop leaves the queue confirms it.
     quint64 stopTuneForRestore();
     bool tuneStopConfirmed(quint64 receipt) const;
+    // True from a session's teardown until the next connect: transmit
+    // admission is closed for that whole span.
+    bool  isTxSessionClosing() const { return m_txSessionClosing; }
     // True when the interlock's tx_client_handle is this client (or has
     // never been reported) — false only when another client provably owns
     // the transmitter. See the interlock status parse.
@@ -484,9 +488,9 @@ public:
     bool hasHostNoiseBlanker() const;
     // The backend's automatic receive-gain control (AutoRfGainControl.h), or
     // nullptr with no radio or none offered. One interface handle instead of
-    // forwarders keeps the control's vocabulary behind the seam
-    // (docs/HERMES.md). Not permissive on disconnect: it can only add a
-    // control. Borrowed, never cached — the pointer dies with the backend.
+    // forwarders keeps the control's vocabulary behind the seam. Not permissive
+    // on disconnect: it can only add a control. Borrowed, never cached — the
+    // pointer dies with the backend.
     IAutoRfGainControl* autoRfGain() const;
 
     // The last front-end state the backend published, for a view that is built
@@ -704,7 +708,7 @@ public:
 
     // Whether this session has a Flex transport. All controls still enter
     // through typed backend intents; this does not expose a wire writer.
-    bool hasCommandPlane() const { return m_wanConn != nullptr || m_connection != nullptr; }
+    bool hasCommandPlane() const { return m_wanSession || m_connection != nullptr; }
     // The slice's tuning step, applied on the client when the radio has no
     // command plane to carry `slice set <n> step=`. Returns false, doing
     // nothing, when a command plane exists: the typed backend request sets it and
@@ -1021,17 +1025,11 @@ public:
     // One explicit wake, followed by one bounded connection attempt. Never persisted.
     bool wakeIcomRadio(int modelId, int address, QString* error = nullptr);
     bool radioWakeActive() const { return m_radioWakeActive; }
-    // Prepare the disconnected SmartLink transport before its UDP hole punch.
-    bool prepareWanConnection();
     // An explicit radio choice supersedes the previous radio's armed
     // automatic reconnect; the next connect clears the intent again.
     void cancelAutomaticReconnect();
-    void connectViaWan(WanConnection* wan, const QString& publicIp, quint16 udpPort);
-    // SmartLink only reaches Flex radios. A session that last ran another family
-    // (IC-705, HL2) still holds that backend, which has no PanadapterStream for the
-    // WAN hole punch, so swap to Flex before the connect is requested. Returns false
-    // when no PanadapterStream is available afterwards.
-    bool prepareFlexBackendForWan();
+    bool connectViaSmartLink(const QString& serial, const QList<quint32>& disconnectHandles = {});
+    SmartLinkAccountModel& smartLinkAccounts() { return m_smartLinkAccounts; }
     void setPendingClientDisconnects(const QList<quint32>& handles);
     bool disconnectClient(quint32 handle);
     // Called by MainWindow in response to multiFlexConflictDetected().
@@ -1045,7 +1043,7 @@ public:
     // the operator, then trigger forceDisconnect so the standard reconnect
     // timer brings the link back when the radio finishes booting.
     bool rebootRadio(std::optional<RadioControlSession> expectedSession = {});
-    bool isWan() const { return m_wanConn != nullptr; }
+    bool isWan() const { return m_wanSession; }
     // WAN, routed or a radio at a tailnet address (RFC #6271 D4): the
     // network thresholds, NTP, discovery release.
     bool isRemoteSession() const;
@@ -1059,8 +1057,9 @@ public:
     // Phase 2 of GHSA-wfx7-w6p8-4jr2 (#2951): forward the user's
     // cert-mismatch decision down to the active WAN connection. No-op
     // if not connected via WAN or no decision is pending.
-    void acceptPresentedWanCert();
-    void rejectPresentedWanCert();
+    bool wanCertificateDecisionPending(quint64 attempt) const;
+    void acceptPresentedWanCert(quint64 attempt);
+    void rejectPresentedWanCert(quint64 attempt);
     void setTransmit(bool tx, TransmitModel::PttSource source = TransmitModel::PttSource::Mox);
     // Snapshot for engine-owned deferred release. This is not a credential or
     // an invitation to borrow whichever operation happens to be current later.
@@ -1070,6 +1069,14 @@ public:
     TxGrantManager* independentTxGrants();
     bool independentTxReady() const;
     bool transmitRecovering() const { return m_txCoordinator.recovering(); }
+    // A transmit write (for example a CWX clear) is queued or being written.
+    // TxCoordinator::acquire() refuses new TX until it returns.
+    bool transmitWritesInFlight() const { return m_txCoordinator.hasInFlightDispatches(); }
+    // Counts operator and forced transmit stops: Stop / emergency stop, the TX
+    // timeout, a coordinator cancel/revoke/expiry/reset and a session reset.
+    // Work that waits for admission drops itself if this moves.
+    quint64 transmitStopCount() const { return m_transmitStopCount->load(); }
+    std::shared_ptr<const std::atomic<quint64>> transmitStopCounter() const { return m_transmitStopCount; }
     bool transmitOwnershipPending() const { return m_txCoordinator.hasOwnership(); }
     // Idle for a non-keying selection (DAX TX stream, TCI TX antenna): no TX
     // ownership, or only a locally completed over still awaiting qualified
@@ -1120,6 +1127,10 @@ public:
     bool requestProducerCwx(const TxCoordinator::Request& request, const QString& text,
                             std::function<void()> admitted = {}, int macroIndex = 0, bool live = false);
     void abortProducerCwx(const TxCoordinator::Request& request);
+    // True while the CWX text going to the radio was sent under this request,
+    // not the operator's or another producer's, and no radio-side macro may
+    // still be queued ahead of it.
+    bool cwxTextFrom(const TxCoordinator::Request& request) const;
     bool requestProducerCw(const TxCoordinator::Request& request, bool down, bool ptt = false,
                            bool notifySidetone = true,
                            std::chrono::steady_clock::time_point scheduledAt = {},
@@ -1157,6 +1168,8 @@ public:
     bool setTxTimeoutSettings(const TxTimeoutSettings& settings);
     // True after an expiry until every input has released and the radio is idle.
     bool txTimeoutLatched() const { return m_txTimeout.latched(); }
+    // Prune released producers before a transmit preflight uses the latch.
+    bool refreshTxTimeoutLatch();
     // An input's explicit off (TCI trx false, CAT RX, rigctl T 0, a footswitch
     // edge): always that producer letting go of the time-out latch, whatever
     // became of its request. Any request of the producer will do. Keys nothing.
@@ -1342,10 +1355,14 @@ public:
                                    QObject* replyContext = nullptr,
                                    const RadioControlCompletion& completion = {},
                                    std::optional<RadioControlSession> expectedSession = {});
+    // External writers reconcile against radio status. A GUI edit may publish
+    // on acknowledgement and clean up a definitely refused, untouched allocation.
+    enum class MemoryWritePolicy { Gui, AwaitRadioStatus };
     ReceiveDispatch requestMemory(const MemoryRequest& request,
                                   QObject* replyContext = nullptr,
                                   const RadioControlCompletion& completion = {},
-                                  std::optional<RadioControlSession> expectedSession = {});
+                                  std::optional<RadioControlSession> expectedSession = {},
+                                  MemoryWritePolicy policy = MemoryWritePolicy::Gui);
     ReceiveDispatch requestWaveformEnv(const WaveformEnvRequest& request,
                                        QObject* replyContext = nullptr,
                                        const RadioControlCompletion& completion = {});
@@ -1413,8 +1430,11 @@ public:
     }
     void createMemory(const MemoryEntry& entry, QObject* replyContext,
                       const MemoryCreateCompletion& completion,
-                      std::optional<RadioControlSession> expectedSession = {});
+                      std::optional<RadioControlSession> expectedSession = {},
+                      MemoryWritePolicy policy = MemoryWritePolicy::Gui,
+                      const std::function<void(int)>& slotAllocated = {});
     ReceiveDispatch recallMemory(int index, int sliceId);
+    bool memoryRefreshActive() const { return m_memoryRefreshActive; }
     quint64 memorySlotRevision(int index) const { return m_memorySlotRevisions.value(index); }
     // Operator FFT FPS / waterfall rate intent: wire text on Flex; applied to
     // the pan model on self-shaping backends. Returns true if applied or sent.
@@ -1532,6 +1552,8 @@ signals:
     // for CWX, which drive the sidetone gate themselves.
     void cwKeyDownChanged(bool down);
     void sliceAdded(SliceModel* slice);
+    // A default create reused a staged model. Its UI is already wired.
+    void defaultSliceReclaimed(SliceModel* slice);
     void sliceRemoved(int sliceId);
     // Emitted immediately before "sub slice all" is dispatched during connect
     // handshake, opening the connect-time slice enumeration window.
@@ -1551,7 +1573,7 @@ signals:
     // Phase 2 of GHSA-wfx7-w6p8-4jr2 (#2951): forwarded from
     // WanConnection. UI is expected to prompt the operator and call
     // accept/rejectPresentedWanCert() in response.
-    void certFingerprintMismatch(const QString& host,
+    void certFingerprintMismatch(quint64 attempt, const QString& host,
                                  const QString& expectedHex,
                                  const QString& presentedHex);
     // Emitted when another GUI client forces this client to disconnect.
@@ -1559,6 +1581,9 @@ signals:
     // Emitted before teardown when the radio rejects `client gui`. The UI uses
     // this terminal signal to stop reconnect UX and preserve the radio's reason.
     void guiClientRegistrationFailed(const QString& message);
+    // The attempt ended for a reason automatic retry cannot fix, such as a
+    // refused SmartLink certificate. connectionError follows.
+    void connectionRefused(const QString& message);
     // Backend-neutral panadapter render feed; signatures mirror PanadapterStream's
     // so the UI and TCI bind here, not to the Flex-only stream. Flex forwards its
     // typed receive outlets 1:1; other backends synthesise from spectrumFrameReady.
@@ -1588,7 +1613,7 @@ signals:
     // stereo), whoever produced it. Exactly one producer is bound, chosen only
     // in wireRxDemodAudioBus(). RadioModel outlives backend swaps, so consumers
     // (decoders, recorder tap) subscribe here once and never bind the Flex
-    // stream directly. A pre-AGC modem feed is a separate signal (docs/HERMES.md §18).
+    // stream directly. A pre-AGC modem feed is a separate signal.
     void rxDemodAudioReady(const AetherSDR::PcmFrame& pcm);
     // The backend was replaced because the operator picked a radio of another
     // family. Consumers holding backend-owned objects (PanadapterStream) must
@@ -1643,6 +1668,7 @@ signals:
     void stationAntennasChanged();
     // (Amplifier presence/state/telemetry signals moved to AmpModel — bind
     //  m_radioModel.amplifier() directly. #4094.)
+    void radioMemoryObserved(const AetherSDR::MemoryDelta& delta);
     void memoryChanged(int index);
     void memoryRemoved(int index);
     void memoriesCleared();
@@ -1737,8 +1763,8 @@ signals:
                                const QString& panId);
     // A Flex-syntax command was dropped because this backend has no command
     // plane (HL2, Icom): the control that emitted it moved and nothing reached
-    // the radio — the HERMES §17 shape, made visible (M0, #5263). Emitted on
-    // EVERY drop; the UI's one-shot-per-session throttling is the consumer's
+    // the radio (M0, #5263). Emitted on EVERY drop; the UI's
+    // one-shot-per-session throttling is the consumer's
     // job, so logs and any non-UI consumers can observe each occurrence.
     void commandDropped(const QString& command);
     // Emitted when global profile list or active profile changes.
@@ -1893,8 +1919,15 @@ public:
     // Capture when binding an operator control; never refresh a stale intent at dispatch.
     quint64 receiveControlSession() const { return m_receiveControlGeneration; }
     QString dspParameterResetUnavailableReason(const SliceModel* source, quint64 session,
-                                               DspParameterResetTarget target) const;
-    bool requestDspParameterReset(SliceModel* source, quint64 session, DspParameterResetTarget target);
+                                               DspParameterResetTarget target,
+                                               const RadioCapabilities* snapshot = nullptr) const;
+    bool requestDspParameterReset(SliceModel* source, quint64 session, DspParameterResetTarget target,
+                                  const RadioControlCompletion& completion = {});
+    QString dspParameterUnavailableReason(const SliceModel* source, quint64 session,
+                                          std::optional<DspParameter> parameter = std::nullopt,
+                                          const RadioCapabilities* snapshot = nullptr) const;
+    bool requestDspParameter(SliceModel* source, quint64 session, const DspParameterRequest& request,
+                             const RadioControlCompletion& completion = {});
     // SmartSDR protocol version from the V line (e.g. "1.4.0.0"), empty until connected
     QString protocolVersion() const { return m_protocolVersion; }
 
@@ -1912,6 +1945,10 @@ private slots:
                                 const SpectrumCoverage& coverage);
 
 private:
+    RadioControlFence dspCommandFence(SliceModel* source, quint64 session, DspParameterResetTarget target,
+                                       std::optional<DspParameter> parameter,
+                                       const SessionCommandGuard& editGuard = {});
+
     std::optional<bool> m_reportedRadioSpeaker;
     void resetAudioControls();
     void applyAudioStreamDelta(const AudioStreamDelta& delta);
@@ -1987,7 +2024,7 @@ private:
     // queued so far is refused (one strict fence for status and message lines).
     quint64 beginStatusSession();
     // Return the status ingress from a SmartLink session to the LAN connection.
-    void releaseWanStatus();
+    void connectToRadioRequest(const RadioInfo& info, const std::optional<RemoteRadioRequest>& remote);
     void wireStatusIngress(quint64 generation);
     void applyTxBandChanges(const TxBandDelta& delta);
     QPointer<FlexStatusIngress> m_statusIngress;   // the backend's; model thread
@@ -2000,13 +2037,12 @@ private:
     quint64 m_observationEpoch{0};
     bool m_observationSessionOpen{true};
     quint64 m_connectedStatusEpoch{0};   // the epoch onConnected() last ran for
-    quint64 m_wanRoute{0};               // fences queued SmartLink lifecycle per bind
     void handleMessageReceived(const ParsedMessage& msg);
     // Asks for the CW profile list once per session, whenever the backend's CW
     // capability is (or later becomes) engaged.
     void refreshCwProfilesIfSupported();
     void refreshCwProfilesOnCapabilityChange();
-    void applyMemoryChanges(const MemoryDelta& delta);
+    void applyMemoryChanges(const MemoryDelta& delta, bool fromBackend = false);
     void reportMemoryImportFailure(const QString& reason);
     void applyProfileChanges(const ProfileDelta& delta);
     // fenced: only from the observation session being run (an automation
@@ -2251,7 +2287,7 @@ private:
     // Health that survives disconnection, so it lives here rather than in the
     // backend. Null unless the selected family declared one (only that family
     // pays for its timer). Typed as the interface: this header must name no
-    // family and include no family's header (docs/HERMES.md pre-PR grep).
+    // family and include no family's header.
     std::unique_ptr<IOfflineHealthSource> m_offlineHealth;
     // Which family built m_offlineHealth (the interface deliberately carries no
     // family); empty when none is held. Lets ensureOfflineHealth() rebuild on a
@@ -2396,6 +2432,7 @@ private:
     friend class RadioSetupControlTestAccess;
     friend class SessionControlTestAccess;
     friend class RadioAdministrationTestAccess;
+    friend class AdaptiveThrottleEchoTestAccess;
     struct PendingAdministrationWrite {
         RadioControlSession session{};
         SessionCommandGuard guard;
@@ -2428,6 +2465,7 @@ private:
     bool m_resettingAdministration{false};
     friend class WaveformEnvTestAccess;
     friend class NtpSourcesTestAccess;
+    friend struct Ax25DialogTestAccess;
     friend class StoredControlTestAccess;
     friend class TciServerReviewTest;
     friend class TciSpanExtensionTest;
@@ -2452,6 +2490,7 @@ private:
     std::array<quint64, 5> m_outputIntentRevisions{};
     quint64 m_receiveControlGeneration{0};
     void wireBackendReceiverState();
+    void wireBackendMemories();
     void wireBackendReceiveData();
     std::optional<ReceiveTelemetry> backendReceiveTelemetry() const;
     void clearRadioSpeakerReport();
@@ -2491,7 +2530,7 @@ private:
     void dispatchSliceFilter(const SliceFilterRequest& request);
     void dispatchSliceAgc(const SliceAgcRequest& request);
     void dispatchSliceAgcThresholdMode(AgcThresholdMode mode);
-    void refreshAutoAgcThresholdAvailability();
+    void refreshSliceReceiveAvailability();
     void dispatchSliceDsp(const SliceDspRequest& request);
     void dispatchSliceAudio(const SliceAudioRequest& request);
     void dispatchSliceWfmForceMono(bool forceMono);
@@ -2526,6 +2565,9 @@ private:
     // WDSP-averaged; Icom: a CI-V sweep). Where rows get integrated is open in
     // RFC #5782 — do not add an accumulator here until it lands.
     QHash<int, qint64> m_backendWfLastRowNs;
+    // Backend pan indexes whose latest spectrum frame had a non-finite bin, so
+    // a run of dropped frames logs once.
+    QSet<int> m_backendNonFiniteSpectrumPans;
     // Pre-seed default only; 100 is the top of the 1..100 rate control and
     // matches SpectrumWidget's m_wfLineDuration default (#4606).
     static constexpr int kBackendDefaultWfRate = 100;
@@ -2575,6 +2617,7 @@ private:
     unsigned m_pendingTxDeliveries{0};
     bool m_txSessionClosing{false};
     bool m_txInputsStopping{false};
+    const std::shared_ptr<std::atomic<quint64>> m_transmitStopCount{std::make_shared<std::atomic<quint64>>(0)};
     quint64 m_txCommandEpoch{0};
     quint64 m_tuneCommandEpoch{0};
     quint64 m_tuneStopAwaitingIdle{0};
@@ -2631,6 +2674,13 @@ private:
     // hand-off. Until this time (txMonotonicMs) the message may still be
     // keying the radio between break-in gaps; 0 when nothing is playing.
     qint64 m_cwxMayPlayUntilMs{0};
+    // A radio-side macro (`cwx macro send N`) was queued and has no character
+    // count, so it may still be keying after its intent ended at hand-off.
+    // Cleared by a CWX clear, a drained batch behind it, an operator cancel or
+    // a new session; there is no time bound. Until then cwxTextFrom() is
+    // false for every request, so a TCI cw_msg cannot replace even its own
+    // client's text: it is queued behind it or refused, never keyed over it.
+    bool m_cwxUntrackedMacroQueued{false};
     bool cwxMayStillBePlaying() const;
     void finishCwxDispatch(int epoch, bool untrackedMacro, TxCoordinator::Intent intent);
     TxCoordinator::Completion trackCwxQueue(const TxCoordinator::Operation& operation);
@@ -3230,6 +3280,10 @@ private:
     quint8      m_transmitDaxHolders{0};
     bool        m_transmitDaxBaseline{false};
     bool        m_transmitDaxRestorePending{false};
+    // TransmitModel::daxWrites() just after the hold's own last setDax(). Any
+    // other value at release means someone wrote the flag after the hold did,
+    // and that newer choice is not the hold's to undo (#7822).
+    quint64     m_transmitDaxOwnWriteMark{0};
     void        resetTransmitDaxSessionState();
     void        finishTransmitDaxRelease();
     bool        transmitDaxEffective() const;
@@ -3245,12 +3299,16 @@ private:
     // empty-slice= unbind echo from re-triggering the nudge → #4009 storm.
     QSet<quint32> m_nudgedDaxStreams;
     quint64 m_radioObservationGeneration{0};
-    QPointer<WanConnection> m_wanConn;  // non-null when connected via SmartLink
-    QString  m_wanPublicIp;
-    quint16  m_wanUdpPort{4991};
+    SmartLinkAccountModel m_smartLinkAccounts;
+    bool m_wanSession{false};
     QSet<int>          m_ownedSliceIds;   // slice IDs that belong to our client
     QHash<int, quint32> m_foreignSliceOwners;  // slot id → owning client handle
-    QHash<int, QString> m_reservedSlices;      // slot id → on-radio program (reserveSlice)
+    struct ReservedSlice {
+        QString label;
+        QString panId;
+        double frequencyMhz{0.0};
+    };
+    QHash<int, ReservedSlice> m_reservedSlices;
     QHash<int, int>    m_reservedDax;         // reserved slot id → its DAX channel, as the radio reports
     RegistrationGate   m_registrationGate;
     QSet<int>          m_automationSliceFixtures; // disconnected bridge fixtures
@@ -3284,7 +3342,8 @@ private:
     QMap<quint32, ClientInfo> m_clientInfoMap; // handle → full client info
     std::function<void()> m_multiFlexContinuation; // saved continuation during conflict pause
     QMap<quint32, QString> m_clientStations;   // handle → station name (legacy, kept in sync)
-    QList<quint32> m_pendingClientDisconnects; // handles chosen before connecting
+    QList<quint32> m_pendingClientDisconnects; // LAN picker selection for the next attempt
+    QList<quint32> m_registrationClientDisconnects; // consumed before this attempt registers
     QSet<quint32> m_announcedClientConnections; // client login notices shown this session
     QSet<quint32> m_startupClientConnections; // clients present before our connect status replay
     QElapsedTimer m_clientConnectionNoticeTimer;
@@ -3305,6 +3364,9 @@ private:
     // by every way an attempt can end.
     bool      m_connectAttemptActive{false};
     quint64   m_connectionIntentRevision{0};
+    quint64 m_certificateDecisionId{0};
+    struct CertificateDecision { quint64 id; quint64 backend; quint64 attempt; quint64 intent; };
+    std::optional<CertificateDecision> m_certificateDecision;
     bool      m_forcedDisconnectInProgress{false};
     GuiClientRegistrationState m_guiClientRegistrationState;
     // Suppress connection-error toasts between rebootRadio() and the next
@@ -3392,7 +3454,7 @@ private:
 
     // What this backend's transport can measure, independent of the live
     // counters stopNetworkMonitor() drops. Keeps a disconnected HL2 from falling
-    // back to the Flex branch and rendering "< 1 ms" (docs/HERMES.md § 21.3).
+    // back to the Flex branch and rendering "< 1 ms".
     // Sticky-once-true per field; reset only in teardownBackend().
     struct BackendLinkShape {
         bool reports   = false;   // a backend has published a LinkStats at all
@@ -3461,6 +3523,18 @@ public:
     // does not hold the new band's rates yet (see PanBandTransitions).
     bool    panBandInFlight(const QString& panId) const
     { return m_panBandTransitions.inFlight(panId); }
+    // True while another pan's display write to this one must wait for its
+    // band change: the change is in flight and the radio owns the values.
+    bool    holdsPanDisplayWrites(const QString& panId) const
+    { return !shapesDisplayRatesLocally() && panBandInFlight(panId); }
+    // Holds a Link Rates or Clone write until the band change settles; false
+    // when the pan takes it now. takeHeldPanDisplayWrites() hands back what is
+    // still held, once, after panBandSettled, in the session that held it.
+    bool    holdPanDisplayWrite(const QString& panId, PanDisplayField field, int value);
+    QHash<PanDisplayField, int> takeHeldPanDisplayWrites(const QString& panId);
+    // A newer write of the field on that pan, sent or not, replaces the held one.
+    void    supersedeHeldPanDisplayWrite(const QString& panId, PanDisplayField field)
+    { m_panBandTransitions.supersede(panId, field); }
     QString networkQuality()   const;
     int     packetLossWindowSeconds() const { return NETWORK_LOSS_WINDOW_SAMPLES; }
     int     packetLossWindowDrops() const { return m_packetLossWindowErrors; }

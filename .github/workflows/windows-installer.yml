@@ -896,7 +896,7 @@ jobs:
           path: .
 
       - name: Attach to release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5
         with:
           # .msixupload is the Partner Center upload artifact (see
           # docs/WINDOWS-STORE-MSIX.md). It's a

@@ -144,8 +144,11 @@ than measure through the tuner.
 ### The status bar reports TUNE stop unconfirmed
 
 AetherSweep skipped restoring power, frequency and tuner settings because the
-radio did not confirm a return to receive. This also happens on radios without
-receive status feedback. Check the radio and its settings before continuing.
+radio did not confirm a return to receive. Check the radio and its settings
+before continuing. The message also says when a TGXL is still in **BYPASS**.
+
+The Hermes-Lite 2 has no receive status feedback, so every sweep on it ends this
+way, including a complete one. Set the frequency and tune power again afterward.
 
 ### Save CSV is refused
 

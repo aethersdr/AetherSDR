@@ -1082,6 +1082,21 @@ void cwPitchControl()
 {
     {
         Fixture f;
+        f.backend->caps.receiveCwPitchControl = ReceiveCwPitchControl{
+            SliceFrequencyControl::Authority::Unknown, 300, 900, 5};
+        auto params = f.params(ReceiveOperation::CwPitch);
+        params.insert("hz", 603);
+        f.reject(ReceiveOperation::CwPitch, params, "request.out_of_range");
+        params.insert("hz", 605);
+        const int before = f.backend->intents;
+        check(f.target->available(ReceiveOperation::CwPitch)
+                  && f.send(ReceiveOperation::CwPitch, params).contains("result")
+                  && f.backend->intents == before + 1 && f.backend->method == "pitch"
+                  && f.backend->args.value("hz").toInt() == 605,
+              "an Icom-shaped pitch record admits one on-step intent after readback");
+    }
+    {
+        Fixture f;
         const QJsonObject observed = f.store.get(f.sessionAddress)->value
             .value("receiveObservation").toObject().value("cwPitch").toObject();
         check(observed.value("known").toBool() && observed.value("hz").toInt() == 600,
@@ -1169,7 +1184,7 @@ void cwPitchControl()
 }
 
 // The production records: HL2 declares the pitch and reports what it adopted;
-// Flex, Demo, ANAN and Icom do not declare it.
+// Flex, Demo, ANAN and an Icom without a selected model do not declare it.
 void hl2CwPitchIsDeclaredAndReported()
 {
     FlexBackend flex;
@@ -1178,7 +1193,7 @@ void hl2CwPitchIsDeclaredAndReported()
     icom::IcomCivBackend icom;
     check(!flex.capabilities().receiveCwPitchControl && !sim.capabilities().receiveCwPitchControl
               && !anan.capabilities().receiveCwPitchControl && !icom.capabilities().receiveCwPitchControl,
-          "Flex, Demo, ANAN and Icom declare no receive CW pitch");
+          "Flex, Demo, ANAN and an unknown Icom model declare no receive CW pitch");
     hl2::Hl2Backend hl2;
     const RadioCapabilities caps = hl2.capabilities();
     check(caps.receiveCwPitchControl

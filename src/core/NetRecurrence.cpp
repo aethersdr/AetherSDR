@@ -80,20 +80,13 @@ qint64 mondayWeekIndex(const QDate& d)
     return monday.toJulianDay() / 7;
 }
 
-// Build a zoned QDateTime for a local wall-clock time, handling a spring-forward
-// gap (where that wall time doesn't exist) portably across Qt versions — Qt 6.7's
-// QDateTime::TransitionResolution isn't available on the 6.4 CI floor. On a gap
-// the plain constructor returns an invalid datetime; nudge forward one hour to
-// land just past the transition. (A net at 20:00 essentially never hits the
-// ~02:00 DST gap, but we must not crash or silently skip if it does.) On a
-// fall-back overlap the constructor picks deterministically, which is fine since
-// the scheduler always recomputes.
+// RFC 5545 sections 3.3.5 and 3.3.10: a wall time skipped by a spring-forward
+// gap is read with the UTC offset in force before the gap (02:30 on a
+// 02:00 -> 03:00 night fires at 03:30), and a wall time repeated by a fall-back
+// overlap is its first occurrence. RelativeToBefore is exactly that rule.
 QDateTime zonedDateTime(const QDate& date, const QTime& time, const QTimeZone& tz)
 {
-    QDateTime dt(date, time, tz);
-    if (!dt.isValid())
-        dt = QDateTime(date, time.addSecs(3600), tz);
-    return dt;
+    return QDateTime(date, time, tz, QDateTime::TransitionResolution::RelativeToBefore);
 }
 
 bool matchesRule(const QDate& date, const ParsedRule& rule, const QDate& startDate)

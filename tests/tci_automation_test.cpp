@@ -3,10 +3,12 @@
 #include "core/AudioEngine.h"
 #include "core/QsoRecorder.h"
 #include "core/AutomationServer.h"
+#include "core/TciTextTrace.h"
 #include "models/RadioModel.h"
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QFileDevice>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -18,6 +20,7 @@
 
 #include <cstdio>
 #include <functional>
+#include <memory>
 
 using namespace AetherSDR;
 
@@ -91,6 +94,68 @@ int traceIndex(const QJsonArray& entries, const QString& direction,
     return -1;
 }
 
+void verifyMonitor(AutomationServer& server, BridgeClient& bridge)
+{
+    check(!bridge.request("tci monitor start").value("ok").toBool(),
+          "monitor start reports an unavailable server");
+    const auto monitor = std::make_shared<TciTextTrace>(TciTextTrace::kMonitorTextLimit);
+    server.setTciMonitorProvider([monitor] { return monitor; });
+
+    check(bridge.request("tci monitor start").value("capturing").toBool(),
+          "monitor start enables server capture");
+    monitor->append(QStringLiteral("client->server"), QStringLiteral("127.0.0.1:50011"),
+                    QStringLiteral("vfo:0,0;  modulation:0;"));
+    monitor->append(QStringLiteral("server->client"), QStringLiteral("127.0.0.1:50011"),
+                    QStringLiteral("vfo:0,0,14100000;"));
+    check(bridge.request("tci trace status").value("count").toInt() == 0,
+          "the listener transcript does not enter the simulator trace");
+    const QJsonObject status = bridge.request("tci monitor status 2");
+    const QJsonArray entries = status.value("entries").toArray();
+    check(status.value("count").toInt() == 3 && entries.size() == 2
+              && entries.first().toObject().value("seq").toInt() == 2
+              && entries.last().toObject().value("client").toString() == QStringLiteral("127.0.0.1:50011"),
+          "monitor status returns the newest attributed commands in order");
+
+    QTemporaryDir temp;
+    const QString path = temp.filePath(QStringLiteral("wire capture.json"));
+    check(bridge.request("tci monitor export " + path.toUtf8()).value("ok").toBool(),
+          "monitor exports to a path with spaces");
+    QFile exported(path);
+    check(exported.open(QIODevice::ReadOnly)
+              && QJsonDocument::fromJson(exported.readAll()).object().value("count").toInt() == 3,
+          "export includes the complete captured transcript");
+#ifndef Q_OS_WIN
+    check(!(exported.permissions() & (QFileDevice::ReadGroup | QFileDevice::ReadOther)),
+          "monitor exports are private to the operator");
+#endif
+
+    check(!bridge.request("tci monitor stop").value("capturing").toBool(),
+          "monitor stop keeps the transcript for inspection");
+    monitor->append(QStringLiteral("client->server"), QStringLiteral("other"), QStringLiteral("mute:0;"));
+    check(bridge.request("tci monitor status").value("count").toInt() == 3,
+          "stopped monitors ignore subsequent text");
+
+    bridge.request("tci monitor start");
+    const QString tooLong(TciTextTrace::kMonitorTextLimit + 1, QLatin1Char('x'));
+    for (int entry = 0; entry <= TciTextTrace::kMaxEntries; ++entry) {
+        monitor->append(QStringLiteral("server->client"), QStringLiteral("other"), tooLong);
+    }
+    const QJsonObject full = bridge.request("tci monitor status 1");
+    const QJsonObject last = full.value("entries").toArray().at(0).toObject();
+    check(full.value("count").toInt() == TciTextTrace::kMaxEntries
+              && full.value("lastSeq").toInt() == TciTextTrace::kMaxEntries + 1
+              && last.value("truncated").toBool()
+              && last.value("text").toString().size() == TciTextTrace::kMonitorTextLimit + 1,
+          "both transcript length and retained command text are bounded");
+
+    server.setReadOnly(true);
+    check(!monitor->capturing() && monitor->lastSequence() == 0
+              && !bridge.request("tci monitor status").value("ok").toBool(),
+          "entering observe-only mode clears and revokes raw listener capture");
+    server.setReadOnly(false);
+    server.setTciMonitorProvider({});
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -133,6 +198,8 @@ int main(int argc, char** argv)
 
     BridgeClient bridge;
     check(bridge.connectToServer(bridgeName), "bridge client connects");
+
+    verifyMonitor(automation, bridge);
 
     QJsonObject response = bridge.request(QByteArrayLiteral("tci trace start"));
     check(response.value(QStringLiteral("ok")).toBool()

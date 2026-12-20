@@ -25,6 +25,8 @@ class QWebSocket;
 class QWebSocketServer;
 
 namespace AetherSDR {
+
+class TciTextTrace;
 class Resampler;
 
 struct TciRxBinding {
@@ -76,18 +78,23 @@ public:
     void activate(quint64 id, const TxCoordinator::Producer& producer);
     void acknowledgeText(quint64 id);
     void sendText(quint64 id, const QString& message);
+    std::shared_ptr<TciTextTrace> textMonitor() const { return m_textMonitor; }
     qint64 sendBinary(quint64 id, const QByteArray& message);
     qint64 sendStreamFrame(quint64 id, const QByteArray& message);
     void closeClient(quint64 id, QWebSocketProtocol::CloseCode code, const QString& reason);
     void configureClient(const TciStreamConfig& config);
     void configureLineOut(const TciLineOutConfig& config);
     void setLineOutIncludeTx(bool enabled);
+    // Installed before the worker starts. Only the counters cross threads.
+    void setCwCounters(std::shared_ptr<const std::atomic<quint64>> clears,
+                       std::shared_ptr<const std::atomic<quint64>> stops);
     void receiveLineOutPcm(const PcmFrame& frame, bool transmitting);
     void removeClient(quint64 id);
     void setRxBindings(const QHash<quint64, TciRxBinding>& bindings);
     void receivePcm(quint64 key, const PcmFrame& frame);
     void retireRxRoute(quint64 key);
     void setRxGain(int channel, float gain);
+    void resetStreamPacketCounts();
     void setTxGain(float gain, int overflowMode);
     void setDaxTxAudioPermit(const DaxTxAudioPermit& permit);
     void prepareTx(quint64 id, const TxCoordinator::Context& context);
@@ -113,7 +120,7 @@ signals:
     void clientOpened(std::shared_ptr<TciClientLifetime> lifetime, QHostAddress address, quint16 port);
     void clientClosed(quint64 id, int closeCode, int error, const QString& errorText);
     void textReceived(quint64 id, const QString& text, const AetherSDR::TxCoordinator::Request& input,
-                      const AetherSDR::DaxTxAudioPermit& daxPermit);
+                      const AetherSDR::DaxTxAudioPermit& daxPermit, AetherSDR::TciCwIngress cwIngress);
     void rxLevel(int channel, float rms);
     void txLevel(float rms);
     void txPcmReady(const QByteArray& pcm, const AetherSDR::TxCoordinator::Context& context);
@@ -130,6 +137,7 @@ private:
             TxCoordinator::Request input;
             bool captured{false};
             DaxTxAudioPermit daxPermit{DaxTxAudioPermit::blocked()};
+            TciCwIngress cwIngress{};
         };
         std::deque<Text> texts;
         qsizetype textBytes{0};
@@ -144,6 +152,7 @@ private:
     struct RxClient {
         TciStreamConfig config;
         QHash<quint64, std::shared_ptr<TciRxConverter>> converters;
+        QHash<int, quint32> packetCounts;
     };
     struct RxRoute {
         std::optional<PcmFrame> pin;
@@ -170,6 +179,8 @@ private:
     bool m_txLevelPending{false};
     mutable QMutex m_diagnosticsMutex;
     QJsonObject m_diagnostics;
+    std::shared_ptr<const std::atomic<quint64>> m_cwClears;
+    std::shared_ptr<const std::atomic<quint64>> m_txStops;
     void dispatchText(quint64 id);
     void receiveText(quint64 id, const QString& text);
     void captureTextInputs(Client& client);
@@ -197,7 +208,8 @@ private:
     bool m_rxProcessing{false};
     // Every text frame's last step; socket-free tests read the bytes here.
     std::function<void(quint64, const QString&)> m_textSend;
-    std::function<qint64(quint64, const QByteArray&)> m_rxSend;
+    const std::shared_ptr<TciTextTrace> m_textMonitor;
+    std::function<qint64(quint64, const QByteArray&)> m_audioSend;
     std::function<qint64(quint64)> m_rxBacklog;
     std::function<void(quint64, QWebSocketProtocol::CloseCode, const QString&)> m_rxClose;
     static constexpr qint64 kMaxRxBacklogBytes = 256 * 1024;
@@ -227,6 +239,7 @@ private:
     void noteTxAudioDrop(TciTxAudioDrop drop);
     std::shared_ptr<TciTxAudioCounters> m_txAudio{std::make_shared<TciTxAudioCounters>()};
     int m_txChronoTrx{0};
+    quint32 m_txChronoPacketCount{0};
     TxCoordinator::Context m_tciTxContext;
     DaxTxAudioPermit m_daxTxAudioPermit{DaxTxAudioPermit::blocked()};
     std::unique_ptr<Resampler> m_txResampler;

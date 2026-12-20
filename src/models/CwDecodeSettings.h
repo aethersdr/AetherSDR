@@ -108,6 +108,7 @@ public:
     struct Range { int low; int high; };
     static constexpr Range kPitchSpan{300, 1200};
     static constexpr Range kPitchDefault{500, 700};
+    static constexpr int kPitchMinGap = 50;  // the pitch slider's minimum width
     static constexpr Range kSpeedSpan{5, 60};
     static constexpr Range kSpeedDefault{15, 40};
 
@@ -151,13 +152,13 @@ public:
         return heldSpace && !paneEndsInSpace ? QStringLiteral(" ") : QString{};
     }
 
-    // The pitch range centred on the CW pitch: 300 Hz wide, shifted to stay
-    // inside the slider span (a pitch beyond the span gets the edge window).
+    // The pitch range centered on `pitchHz`, 300 Hz wide unless `width` says
+    // otherwise, shifted to stay inside the slider span (a pitch beyond the
+    // span gets the edge window).
     static constexpr int kPitchHalfWidth = CwDecoder::kPitchHalfWidthHz;
-    static constexpr Range pitchRangeAround(int pitchHz)
+    static constexpr Range pitchRangeAround(int pitchHz, int width = 2 * kPitchHalfWidth)
     {
-        const int width = 2 * kPitchHalfWidth;
-        const int low = std::clamp(pitchHz - kPitchHalfWidth, kPitchSpan.low, kPitchSpan.high - width);
+        const int low = std::clamp(pitchHz - width / 2, kPitchSpan.low, kPitchSpan.high - width);
         return Range{low, low + width};
     }
 
@@ -168,6 +169,24 @@ public:
     {
         if (current.low <= pitchHz && pitchHz <= current.high) return std::nullopt;
         return pitchRangeAround(pitchHz);
+    }
+
+    // One-shot migration, run at startup after migrateLegacy(): a saved pitch
+    // range narrower than kPitchMinGap becomes a kPitchMinGap-wide range around
+    // its center. "pitchGapMigrated" marks the blob as done.
+    static void migratePitchRangeGap()
+    {
+        QJsonObject o = readObj();
+        if (o.value("pitchGapMigrated").toBool()) return;
+        const Range saved = pitchRange();
+        if (saved.high - saved.low < kPitchMinGap) {
+            const Range widened = pitchRangeAround((saved.low + saved.high) / 2, kPitchMinGap);
+            o["pitchLow"] = widened.low;
+            o["pitchHigh"] = widened.high;
+        }
+        o["pitchGapMigrated"] = true;
+        ensureToggles(o);
+        write(o);
     }
 
     // One-shot migration from the legacy "CwDecodeOverlay" flat key.  Run

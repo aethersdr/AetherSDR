@@ -3,7 +3,7 @@
 #include "SpectrumPreviewLogic.h"
 #include "SpectrumWidget.h"
 #include "core/RadioDiscovery.h"
-#include "core/backends/flex/SmartLinkClient.h"
+#include "models/SmartLinkAccountModel.h"
 #include "models/BandSettings.h"
 #include "models/MemoryEntry.h"
 #include "models/RadioModel.h"
@@ -179,8 +179,7 @@ QString buildNetworkTooltip(const RadioModel& model,
         "<html><body>"
         // Dark background so the fixed light foreground colors below stay
         // legible regardless of the platform/theme tooltip base color (the
-        // status-bar tooltip has no global QToolTip palette). Matches the
-        // pairing used in PropDashboardDialog.
+        // status-bar tooltip has no global QToolTip palette).
         "<table width='%1' bgcolor='#102131' cellspacing='0' cellpadding='3'>"
         "<tr>"
         "<td colspan='2'>"
@@ -463,11 +462,13 @@ QString xvtrListSummary(const QVector<XvtrPolicy::Transverter>& xvtrs)
     return entries.isEmpty() ? QStringLiteral("(none)") : entries.join(QStringLiteral("; "));
 }
 
-QString xvtrForBandSummary(const QString& bandName,
+QString xvtrForBandSummary(const QString& stackKey,
                            const QVector<XvtrPolicy::Transverter>& xvtrs)
 {
+    // Only an X<index> key selects a transverter; a native, utility or
+    // declared key means none answered, whatever its name (#7662).
     for (const auto& xvtr : xvtrs) {
-        if (xvtr.name == bandName)
+        if (stackKey == QStringLiteral("X%1").arg(xvtr.index))
             return xvtrSummary(xvtr);
     }
     return QStringLiteral("(none)");

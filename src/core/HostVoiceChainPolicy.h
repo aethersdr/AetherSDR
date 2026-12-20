@@ -30,8 +30,7 @@ constexpr bool hostVoiceChainRepushAllowed(bool connected, bool hostModulates,
 // written on an HL2 in this process, moved or re-pushed from settings, then a
 // Flex connects; ClientEq would hold the eight filters on top of the radio's EQ.
 // `chainOwned` limits it to that: plain Flex connects/disconnects must not disable
-// the Aetherial RX/TX EQ and compressor, family-agnostic by design
-// (docs/architecture/radio-capabilities-map.md).
+// the Aetherial RX/TX EQ and compressor, which are family-agnostic by design.
 constexpr bool hostVoiceChainUnwindRequired(bool connected, bool hostModulates,
                                             bool usesFlexCommandPlane,
                                             bool chainOwned) noexcept

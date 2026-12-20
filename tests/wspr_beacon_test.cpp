@@ -148,14 +148,18 @@ void testSampleTimingAndTailSilence()
               && WsprBeacon::isHostTimeoutSufficient(true, 180)
               && WsprBeacon::isHostTimeoutSufficient(false, 15),
           "120 s, 180 s and a disabled host time-out allow WSPR");
-    check(WsprBeacon::timeoutShortfall(0, true, 60) == Shortfall::Host,
+    check(WsprBeacon::timeoutShortfall(0, true, 60, false) == Shortfall::Host,
           "host 60 s refuses on a radio without its own timeout");
-    check(WsprBeacon::timeoutShortfall(20000, true, 60) == Shortfall::Radio,
+    check(WsprBeacon::timeoutShortfall(20000, true, 60, false) == Shortfall::Radio,
           "a short radio timeout is reported before the host one");
     const AetherSDR::TxTimeoutSettings defaults = AetherSDR::TxTimeoutSettings::defaultsFor(0);
-    check(WsprBeacon::timeoutShortfall(0, defaults.enabled, defaults.timeoutS) == Shortfall::None
-              && WsprBeacon::timeoutShortfall(120000, false, 60) == Shortfall::None,
+    check(WsprBeacon::timeoutShortfall(0, defaults.enabled, defaults.timeoutS, false) == Shortfall::None
+              && WsprBeacon::timeoutShortfall(120000, false, 60, false) == Shortfall::None,
           "the default host time-out and a disabled one still start a beacon");
+    check(WsprBeacon::timeoutShortfall(120000, true, 180, true) == Shortfall::HostLatched,
+          "a held host time-out blocks arming even when both timers are long enough");
+    check(WsprBeacon::timeoutShortfall(20000, true, 60, true) == Shortfall::HostLatched,
+          "an active hold is reported before either configured duration");
     static_assert(WsprBeacon::kTransmitDurationMs < WsprBeacon::kMinimumInterlockTimeoutMs);
 
     // Slot gate (#7639 review): busy defers before a short time-out refuses.
@@ -170,6 +174,23 @@ void testSampleTimingAndTailSilence()
     check(WsprBeacon::slotDecision(false, true, true) == Slot::Key
               && WsprBeacon::slotDecision(true, true, true) == Slot::Defer,
           "idle and sufficient keys; busy and sufficient still defers");
+
+    // An armed beacon whose request was invalidated (#7644).
+    using Invalidated = WsprBeacon::InvalidatedRequest;
+    check(WsprBeacon::invalidatedRequest(true, true, false, false) == Invalidated::Stop
+              && WsprBeacon::invalidatedRequest(true, true, true, true) == Invalidated::Stop,
+          "the beacon's own over stops at once");
+    check(WsprBeacon::invalidatedRequest(false, true, true, true) == Invalidated::WaitForReceive
+              && WsprBeacon::invalidatedRequest(false, true, true, false) == Invalidated::WaitForReceive
+              && WsprBeacon::invalidatedRequest(false, true, false, false) == Invalidated::WaitForReceive,
+          "nothing borrowed is restored during another producer's over, whatever invalidated it");
+    check(WsprBeacon::invalidatedRequest(false, false, false, false) == Invalidated::Stop
+              && WsprBeacon::invalidatedRequest(false, false, false, true) == Invalidated::Stop,
+          "an invalidation that was not a time-out stops with the generic reason");
+    check(WsprBeacon::invalidatedRequest(false, false, true, true) == Invalidated::StopLatched,
+          "an idle transmitter with the latch still held names the latch");
+    check(WsprBeacon::invalidatedRequest(false, false, true, false) == Invalidated::StopTimedOut,
+          "an idle transmitter whose latch already cleared names the time-out, not the latch");
 
     const WsprBeacon::EncodeResult encoded =
         WsprBeacon::encode(QStringLiteral("K1ABC"),

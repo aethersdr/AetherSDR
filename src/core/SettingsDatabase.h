@@ -80,7 +80,8 @@ public:
 
     // Single-row read (used by import verification).
     // Returns true and fills `value` iff the row exists.
-    bool readApp(const QString& key, QString& value);
+    // readOk distinguishes an absent row (true) from a failed read.
+    bool readApp(const QString& key, QString& value, bool* readOk = nullptr);
     qint64 appCount();
 
     // radio_settings — one versioned feature document per (family, radio, feature)
@@ -121,14 +122,17 @@ public:
     // One-shot read-only fetch of a single app_settings row, without creating
     // the file or requiring a QCoreApplication — the pre-QApplication
     // bootstrap path (SettingsBootstrap). Returns true iff the row exists.
+    // `readOk`, when given, is true only if the file was read, so a caller can
+    // tell an absent row from a file that could not be opened or queried.
     static bool readAppValueFromFile(const QString& path, const QString& key,
-                                     QString& value);
+                                     QString& value, bool* readOk = nullptr);
     // Same one-shot read-only fetch for a station_settings row — the
     // evidence-over-assertion verification read (a failed save() keeps the
     // change in the CACHE for retry, so only a file read proves persistence).
     static bool readStationValueFromFile(const QString& path,
                                          const QString& station,
-                                         const QString& key, QString& value);
+                                         const QString& key, QString& value,
+                                         bool* readOk = nullptr);
 
 private:
     bool exec(const char* sql);

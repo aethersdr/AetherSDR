@@ -215,10 +215,8 @@ void MainWindow::commandSwrSweepFrequency(double freqMhz, int settleMs)
         return;
     }
     target.slice->setFrequency(freqMhz);
-    if (target.slice) {
-        if (auto* sw = spectrumForSlice(target.slice)) {
-            sw->setSliceOverlayFreq(target.slice->sliceId(), freqMhz);
-        }
+    if (auto* sw = spectrumForSlice(target.slice)) {
+        sw->setSliceOverlayFreq(target.slice->sliceId(), freqMhz);
     }
 
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -257,6 +255,7 @@ void MainWindow::beginSwrSweepRf()
 
     m_swrSweep.phase = SwrSweepPhase::Sweeping;
     m_swrSweep.phaseStartedAtMs = QDateTime::currentMSecsSinceEpoch();
+    m_swrSweep.viewMoved = true;
     applyPanRangeRequest(m_swrSweep.panId, displayCenter, displayBw, "swr-sweep");
 
     commandSwrSweepFrequency(m_swrSweep.frequencies.first(), kSwrSweepInitialSettleMs);
@@ -553,8 +552,16 @@ void MainWindow::advanceSwrSweep()
             finishSwrSweepAfterTuneStopped();
         } else if (action == SwrSweepTarget::StopAction::SkipRestore) {
             m_swrSweep.finalAborted = true;
+            const bool tgxlLeftBypassed = m_swrSweep.tgxlRestoreNeeded;
+            const QString cause = m_swrSweep.finalReason;
             completeSwrSweepFinish();
-            statusBar()->showMessage(tr("TUNE stop unconfirmed. Sweep settings were not restored. Check the radio."));
+            QString warning = tgxlLeftBypassed
+                ? tr("TUNE stop unconfirmed. Tune power, frequency and TGXL BYPASS were not restored. Check the radio.")
+                : tr("TUNE stop unconfirmed. Tune power and frequency were not restored. Check the radio.");
+            if (!cause.isEmpty()) {
+                warning += QStringLiteral(" (%1)").arg(cause);
+            }
+            statusBar()->showMessage(warning);
         }
         return;
     }
@@ -566,7 +573,8 @@ void MainWindow::advanceSwrSweep()
             completeSwrSweepFinish();
             return;
         }
-        if (now - m_swrSweep.phaseStartedAtMs >= kSwrSweepTgxlRestoreTimeoutMs) {
+        if (!tuner.isPresent()
+            || now - m_swrSweep.phaseStartedAtMs >= kSwrSweepTgxlRestoreTimeoutMs) {
             m_swrSweep.tgxlRestoreTimedOut = true;
             completeSwrSweepFinish();
         }
@@ -685,13 +693,16 @@ void MainWindow::finishSwrSweepAfterTuneStopped()
         // TUNE power per band (HL2) records it under the band it is set on.
         if (m_swrSweep.originalTunePower != m_swrSweep.sweepTunePower)
             m_radioModel.transmitModel().setTunePower(m_swrSweep.originalTunePower);
-        const bool restoreSlice = !m_swrSweep.preserveBandSwitchOnFinish && m_swrSweep.tuneStarted
-            && target.selected(m_radioModel, m_swrSweep.panId);
-        if (restoreSlice && m_swrSweep.originalFreqMhz > 0.0) {
-            target.slice->setFrequency(m_swrSweep.originalFreqMhz);
+        const bool restoreView = !m_swrSweep.preserveBandSwitchOnFinish && m_swrSweep.viewMoved;
+        if (restoreView && m_swrSweep.originalFreqMhz > 0.0) {
+            if (target.selected(m_radioModel, m_swrSweep.panId)) {
+                target.slice->setFrequency(m_swrSweep.originalFreqMhz);
+            } else {
+                m_swrSweep.finalReason += tr(" (slice frequency not restored)");
+            }
         }
 
-        if (restoreSlice && m_swrSweep.finalAborted && !m_swrSweep.panId.isEmpty()
+        if (restoreView && m_swrSweep.finalAborted && !m_swrSweep.panId.isEmpty()
             && m_swrSweep.originalPanCenterMhz > 0.0
             && m_swrSweep.originalPanBandwidthMhz > 0.0) {
             applyPanRangeRequest(m_swrSweep.panId,
@@ -709,6 +720,20 @@ void MainWindow::finishSwrSweepAfterTuneStopped()
             statusBar()->showMessage(tr("Restoring TGXL tuner state..."), 3000);
             return;
         }
+        m_swrSweep.tgxlRestoreTimedOut = m_swrSweep.tgxlRestoreNeeded;
+    } else if (m_radioModel.controlSessionCurrent(target.session)) {
+        // Another source has the radio keyed: never switch relays under RF.
+        const bool tgxlLeftBypassed = m_swrSweep.tgxlRestoreNeeded;
+        const QString cause = m_swrSweep.finalReason;
+        completeSwrSweepFinish();
+        QString warning = tgxlLeftBypassed
+            ? tr("The radio is transmitting. Tune power and TGXL BYPASS were not restored. Check the radio.")
+            : tr("The radio is transmitting. Tune power was not restored. Check the radio.");
+        if (!cause.isEmpty()) {
+            warning += QStringLiteral(" (%1)").arg(cause);
+        }
+        statusBar()->showMessage(warning);
+        return;
     }
 
     completeSwrSweepFinish();

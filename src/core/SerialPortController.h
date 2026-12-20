@@ -15,8 +15,9 @@
 #endif
 #endif
 
-#ifdef Q_OS_WIN
 #include <atomic>
+
+#ifdef Q_OS_WIN
 #include <QThread>
 #endif
 
@@ -46,7 +47,8 @@ public:
     void setTxProducer(const TxCoordinator::Producer& producer) { m_txProducer = producer; }
 
     bool open(const QString& portName, int baudRate = 9600,
-              int dataBits = 8, int parity = 0, int stopBits = 1);
+              int dataBits = 8, int parity = 0, int stopBits = 1,
+              SerialOpenOrigin origin = SerialOpenOrigin::Requested);
     void close();
     bool isOpen() const;
     QString portName() const;
@@ -82,10 +84,11 @@ public:
     bool paddleSwap() const { return m_paddleSwap; }
 
     // Apply configuration from AppSettings. The port is opened only while
-    // SerialPortOpen is "True" (the operator's request for this session);
-    // SerialAutoOpen is consumed once at startup by MainWindow (#6972).
+    // SerialPortOpen is "True" (the operator's request for this session; a
+    // device loss withdraws it, #7581); SerialAutoOpen is consumed once at
+    // startup by MainWindow (#6972).
     // Returns false if applying the settings could not open the requested port.
-    bool loadSettings();
+    bool loadSettings(SerialOpenOrigin origin = SerialOpenOrigin::Requested);
 
     // Startup, GUI thread, before the first loadSettings(). Legacy releases
     // reopened the port when either SerialAutoOpen or SerialPortOpen was true,
@@ -106,13 +109,15 @@ signals:
                          const TxCoordinator::Request& straightKeyInput);
     void txInputsCancelled();
     void errorOccurred(const QString& msg);
-    // The observed result of every open() and close() (#6972). On failure,
-    // open is false and error/nativeCode/failureKind (SerialOpenFailureKind)
-    // describe it; group is set only when joining it is the remedy. device is
-    // the full system path (/dev/ttyUSB0, COM3).
+    // The observed result of every open(), close() and device loss (#6972,
+    // #7581). On failure or loss, open is false and error/nativeCode/failureKind
+    // (SerialOpenFailureKind) describe it; group is set only when joining it is the remedy. device is
+    // the full system path (/dev/ttyUSB0, COM3). origin tags open failures; a
+    // loss is always Requested, even when startup opened the port.
     void connectionStateChanged(bool open, const QString& device,
                                 const QString& error, int nativeCode,
-                                int failureKind, const QString& group);
+                                int failureKind, const QString& group,
+                                SerialOpenOrigin origin = SerialOpenOrigin::Requested);
 
 private:
     friend class TxOperationIntegrationTestAccess;
@@ -134,7 +139,12 @@ private:
     std::atomic<quint64> m_inputPortEpoch{0};
     void applyPin(PinFunction targetFn, bool active);
     void updatePolling();
-    void reportOpenFailure(const SerialOpenFailure& failure);
+    // lost: the port was open and the device went away, not a refused open.
+    void reportOpenFailure(const SerialOpenFailure& failure, bool lost = false);
+    void queuePortLoss(quint64 portEpoch, SerialOpenFailure failure);
+    void withdrawOpenRequest();
+    void closePort(SerialOpenFailure failure);
+    void publishPortClosed(const QString& device, SerialOpenFailure failure);
 
     // Output state
     PinFunction m_dtrFn{PinFunction::None};
@@ -184,6 +194,16 @@ private:
         bool dah = false;
     };
     CwLines cwLines(bool ctsActive, bool dsrActive, bool dcdActive) const;
+    // Raw levels of the input lines, read for a baseline.
+    struct RawLines {
+        bool cts = false;
+        bool dsr = false;
+        bool dcd = false;
+    };
+    // The levels at which every line reads active. A baseline whose read
+    // failed uses them, so an unreadable line counts as held and keys nothing
+    // until it is seen released and pressed again.
+    RawLines heldLines() const;
     // The lines as they read at open are the baseline for every role, so a line
     // already active keys nothing until it is released and pressed again.
     void baselineInputs(bool ctsRaw, bool dsrRaw, bool dcdRaw);
@@ -220,6 +240,9 @@ private slots:
     // so a hypothetical second instance doesn't share state.
     QSerialPort::PinoutSignals m_lastRawPins{};
     bool                       m_lastDebounceLogged{false};
+    QSerialPort::SerialPortError m_lastPollError{QSerialPort::NoError};
+    // An error Qt raised on m_port, with its text; a device loss queues the close.
+    void handlePortError(QSerialPort::SerialPortError error, const QString& errorText);
     static constexpr int POLL_INTERVAL_MS = 10;
 
 private slots:

@@ -19,6 +19,11 @@ public:
 class WanConnectionTestAccess {
 public:
     static void begin(WanConnection& wan) { wan.resetSessionState(); }
+    static void connectInert(WanConnection& wan)
+    {
+        begin(wan);
+        wan.m_connected = true;
+    }
     static void remoteClose(WanConnection& wan) { wan.onTlsDisconnected(); }
 };
 }
@@ -28,6 +33,74 @@ public:
 class FlexCommandSessionTest : public QObject {
     Q_OBJECT
 private slots:
+    void disconnectedWanCommandCompletesWithoutWriting()
+    {
+        WanConnection wan;
+        int writes = 0;
+        wan.commands().setWriter([&](const Session::Write&) { ++writes; return true; });
+        int callbacks = 0;
+        QCOMPARE(wan.sendCommand("ping", [&](int code, const QString& body) {
+            ++callbacks;
+            QCOMPARE(code, 0x50000063);
+            QVERIFY(!body.isEmpty());
+        }), quint32(0));
+        QCOMPARE(callbacks, 1);
+        QCOMPARE(writes, 0);
+        QCOMPARE(wan.commands().pendingCount(), 0);
+    }
+
+    void wanCommandRefusalsCompleteExactlyOnce()
+    {
+        WanConnection wan;
+        WanConnectionTestAccess::connectInert(wan);
+        int writes = 0;
+        wan.commands().setWriter([&](const Session::Write&) { ++writes; return false; });
+        int callbacks = 0;
+        const auto completed = [&](int code, const QString& body) {
+            ++callbacks;
+            QCOMPARE(code, 0x50000063);
+            QVERIFY(!body.isEmpty());
+        };
+        QCOMPARE(wan.sendCommand({}, completed), quint32(0));
+        QCOMPARE(callbacks, 1);
+        QCOMPARE(writes, 0);
+        QCOMPARE(wan.sendCommand("ping", completed), quint32(0));
+        QCOMPARE(callbacks, 2);
+        QCOMPARE(writes, 1);
+        QCOMPARE(wan.commands().pendingCount(), 0);
+    }
+
+    void wanCommandReplyOrDisconnectCompletesExactlyOnce()
+    {
+        WanConnection wan;
+        WanConnectionTestAccess::connectInert(wan);
+        wan.commands().setWriter([](const Session::Write&) { return true; });
+        int callbacks = 0;
+        const quint32 first = wan.sendCommand("ping", [&](int code, const QString& body) {
+            ++callbacks;
+            QCOMPARE(code, 0);
+            QCOMPARE(body, QStringLiteral("radio reply"));
+        });
+        QVERIFY(first);
+        const quint64 epoch = wan.commandSessionGeneration();
+        wan.commands().writeFinished(epoch, first, Session::WriteResult::Written);
+        QCOMPARE(callbacks, 0);
+        wan.commands().answer(epoch, first, 0, QStringLiteral("radio reply"));
+        QCOMPARE(callbacks, 1);
+
+        const quint32 second = wan.sendCommand("ping", [&](int code, const QString& body) {
+            ++callbacks;
+            QCOMPARE(code, 0x50000063);
+            QVERIFY(!body.isEmpty());
+        });
+        QVERIFY(second > first);
+        WanConnectionTestAccess::remoteClose(wan);
+        QCOMPARE(callbacks, 2);
+        wan.commands().answer(epoch, second, 0, QStringLiteral("old reply"));
+        QCOMPARE(callbacks, 2);
+        QCOMPARE(wan.commands().pendingCount(), 0);
+    }
+
     void wanRetirementKeepsReentrantReplacement()
     {
         WanConnection wan;

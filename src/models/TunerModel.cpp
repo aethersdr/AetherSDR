@@ -29,6 +29,9 @@ void TunerModel::setHandle(const QString& handle)
     resetModeSource();
     m_handle = handle;
     bool nowPres = isPresent();
+    if (!nowPres) {
+        m_modeReported = false;
+    }
     qCDebug(lcTuner) << "TunerModel: handle set to" << m_handle;
     // An empty handle means the relayed side lost the tuner; a tune reported before
     // that would stay latched and let abortTune() start a tune on an idle tuner, so
@@ -40,6 +43,19 @@ void TunerModel::setHandle(const QString& handle)
     if (wasPres != nowPres)
         emit presenceChanged(nowPres);
     emit stateChanged();
+}
+
+// Only a device removal reported by the connected radio is a relay loss.
+// Radio teardown clears the same handle without signalling a device fault.
+void TunerModel::removeRadioRelay()
+{
+    if (m_handle.isEmpty()) {
+        return;
+    }
+    setHandle({});
+    if (!hasDirectConnection()) {
+        emit relayConnectionLost();
+    }
 }
 
 void TunerModel::applyChanges(const TunerDelta& d)
@@ -95,6 +111,11 @@ void TunerModel::applyChanges(const TunerDelta& d)
     if (d.pttB && m_pttB != *d.pttB) { m_pttB = *d.pttB; changed = true; pttMoved = true; }
 
     const bool nowPresent = isPresent();
+    const bool reported = nowPresent && (m_modeReported || d.operate || d.bypass);
+    if (reported != m_modeReported) {
+        m_modeReported = reported;
+        changed = true;
+    }
     if (wasPresent != nowPresent) {
         emit presenceChanged(nowPresent);
     }
@@ -165,10 +186,14 @@ void TunerModel::clearTuning()
     emit stateChanged();
 }
 
+// A command that repeats the reported mode keeps the report: the tuner may not
+// send a field that did not change.
 void TunerModel::setOperate(bool on)
 {
     if (m_handle.isEmpty() && hasDirectConnection()) {
-        m_reportedOperate.reset();
+        if (m_reportedOperate != on) {
+            m_reportedOperate.reset();
+        }
         m_directConn->sendCommand(QStringLiteral("operate set=%1").arg(on ? 1 : 0));
         return; // the tuner reports the resulting state in its status
     }
@@ -182,7 +207,9 @@ void TunerModel::setOperate(bool on)
         return;
     }
     // Neutral intent → Flex "tgxl set handle=<h> mode=" wire (via RadioModel).
-    m_reportedOperate.reset();
+    if (m_reportedOperate != on) {
+        m_reportedOperate.reset();
+    }
     emit operateRequested(on);
     // Optimistic update: reflect the commanded state immediately so the
     // button label stays in sync even before the radio echoes back.
@@ -192,7 +219,9 @@ void TunerModel::setOperate(bool on)
 void TunerModel::setBypass(bool on)
 {
     if (m_handle.isEmpty() && hasDirectConnection()) {
-        m_reportedBypass.reset();
+        if (m_reportedBypass != on) {
+            m_reportedBypass.reset();
+        }
         m_directConn->sendCommand(QStringLiteral("bypass set=%1").arg(on ? 1 : 0));
         return;
     }
@@ -206,7 +235,9 @@ void TunerModel::setBypass(bool on)
         return;
     }
     // Neutral intent → Flex "tgxl set handle=<h> bypass=" wire (via RadioModel).
-    m_reportedBypass.reset();
+    if (m_reportedBypass != on) {
+        m_reportedBypass.reset();
+    }
     emit bypassRequested(on);
     // Optimistic update: reflect the commanded state immediately so the
     // button label stays in sync even before the radio echoes back.
@@ -393,10 +424,13 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
                 m_antennaA = -1;
                 emit antennaAChanged(m_antennaA);
             }
-            if (!isPresent())
+            if (!isPresent()) {
+                m_modeReported = false;
                 emit presenceChanged(false);
+            }
             emit directConnectionChanged(false);
         });
+        connect(m_directConn, &TgxlConnection::connectionLost, this, &TunerModel::directConnectionLost);
         // Alerts are pushed to every client, so this arrives whether or not
         // it was this client that asked for the tune.
         connect(m_directConn, &TgxlConnection::alertChanged, this,

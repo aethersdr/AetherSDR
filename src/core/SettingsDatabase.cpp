@@ -616,14 +616,17 @@ bool SettingsDatabase::removeStationAll(const QString& station)
     return true;
 }
 
-bool SettingsDatabase::readApp(const QString& key, QString& value)
+bool SettingsDatabase::readApp(const QString& key, QString& value, bool* readOk)
 {
+    if (readOk) { *readOk = false; }
     Statement stmt(m_db, "SELECT value FROM app_settings WHERE key = ?1;");
     if (!stmt.valid()) {
         return false;
     }
     bindText(stmt.get(), 1, key);
-    if (sqlite3_step(stmt.get()) != SQLITE_ROW) {
+    const int rc = sqlite3_step(stmt.get());
+    if (readOk) { *readOk = rc == SQLITE_ROW || rc == SQLITE_DONE; }
+    if (rc != SQLITE_ROW) {
         return false;
     }
     value = columnText(stmt.get(), 0);
@@ -799,8 +802,12 @@ bool SettingsDatabase::verifyBackupFile(const QString& path)
 }
 
 bool SettingsDatabase::readAppValueFromFile(const QString& path,
-                                            const QString& key, QString& value)
+                                            const QString& key, QString& value,
+                                            bool* readOk)
 {
+    if (readOk != nullptr) {
+        *readOk = false;
+    }
     sqlite3* db = nullptr;
     const QByteArray utf8Path = path.toUtf8();
     if (sqlite3_open_v2(utf8Path.constData(), &db, SQLITE_OPEN_READONLY, nullptr)
@@ -816,9 +823,13 @@ bool SettingsDatabase::readAppValueFromFile(const QString& path,
         const QByteArray utf8Key = key.toUtf8();
         sqlite3_bind_text(stmt, 1, utf8Key.constData(), utf8Key.size(),
                           SQLITE_TRANSIENT);
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const int rc = sqlite3_step(stmt);
+        if (rc == SQLITE_ROW) {
             value = columnText(stmt, 0);
             found = true;
+        }
+        if (readOk != nullptr) {
+            *readOk = rc == SQLITE_ROW || rc == SQLITE_DONE;
         }
     }
     sqlite3_finalize(stmt);
@@ -829,8 +840,11 @@ bool SettingsDatabase::readAppValueFromFile(const QString& path,
 bool SettingsDatabase::readStationValueFromFile(const QString& path,
                                                 const QString& station,
                                                 const QString& key,
-                                                QString& value)
+                                                QString& value, bool* readOk)
 {
+    if (readOk != nullptr) {
+        *readOk = false;
+    }
     sqlite3* db = nullptr;
     const QByteArray utf8Path = path.toUtf8();
     if (sqlite3_open_v2(utf8Path.constData(), &db, SQLITE_OPEN_READONLY, nullptr)
@@ -852,9 +866,13 @@ bool SettingsDatabase::readStationValueFromFile(const QString& path,
                           SQLITE_TRANSIENT);
         sqlite3_bind_text(stmt, 2, utf8Key.constData(), utf8Key.size(),
                           SQLITE_TRANSIENT);
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const int rc = sqlite3_step(stmt);
+        if (rc == SQLITE_ROW) {
             value = columnText(stmt, 0);
             found = true;
+        }
+        if (readOk != nullptr) {
+            *readOk = rc == SQLITE_ROW || rc == SQLITE_DONE;
         }
     }
     sqlite3_finalize(stmt);

@@ -115,6 +115,18 @@ bool RadioModel::producerRequestHasWork(const TxCoordinator::Request& request) c
         || m_transmitModel.isMox() || m_transmitModel.isTuning();
 }
 
+bool RadioModel::cwxTextFrom(const TxCoordinator::Request& request) const
+{
+    // A radio-side macro has no character count, so its text may still be in
+    // the radio's buffer ahead of this request's after its intent has ended.
+    // Interlock transitions can drop cwxActive() before the batch drains.
+    if (!m_cwxDrainArmed || m_cwxUntrackedMacroQueued) {
+        return false;
+    }
+    const TxCoordinator::Intent intent = m_txCoordinator.requestIntent(request);
+    return intent.isActivity(TxActivity::Cwx) && intent.sameIntent(m_cwxCommandIntent);
+}
+
 bool RadioModel::txProducerHasWork(const TxCoordinator::Producer& producer) const
 {
     const auto requests = m_txCoordinator.producerRequests(producer);
@@ -277,18 +289,14 @@ bool RadioModel::beginTxActivity(TxActivity activity, const TxCoordinator::Reque
     if (m_txInputsStopping) {
         return false;
     }
-    if (m_txTimeout.latched()) {
-        m_txTimeout.refreshLatch();
-        publishTxTimeoutLatch(true);
-        if (m_txTimeout.latched()) {
-            if (request) {
-                noteTxTimeoutRefused(*request);
-            }
-            emitInterlockNotification(
-                tr("Transmit is held after a time-out: release every PTT input, then key again."),
-                QStringLiteral("tx-timeout-latched"));
-            return false;
+    if (refreshTxTimeoutLatch()) {
+        if (request) {
+            noteTxTimeoutRefused(*request);
         }
+        emitInterlockNotification(
+            tr("Transmit is held after a time-out: release every PTT input, then key again."),
+            QStringLiteral("tx-timeout-latched"));
+        return false;
     }
     // Fail closed: an input whose release the latch could not track is not
     // admitted. CWX is sent text and never holds (below).
@@ -1209,6 +1217,9 @@ ReceiveDispatch RadioModel::dispatchCwxRequest(const CwTextRequest& request,
     CwTextCompletion reply;
     if (request.keys()) {
         m_cwxActive = true;
+        if (request.field == CwTextRequest::Field::SendMacro) {
+            m_cwxUntrackedMacroQueued = true;
+        }
         if (nChars >= 0
             && caps.cwTextControl->completion == CwTextControl::Completion::RadioCharacterIndex) {
             m_cwxDrainArmed = true;
@@ -1222,6 +1233,7 @@ ReceiveDispatch RadioModel::dispatchCwxRequest(const CwTextRequest& request,
     } else if (request.field == CwTextRequest::Field::Clear) {
         m_cwxActive = false;
         m_cwxDrainArmed = false;
+        m_cwxUntrackedMacroQueued = false;
     }
     const bool counted = request.keys() || batchSpeed || request.field == CwTextRequest::Field::Clear
         || request.field == CwTextRequest::Field::Erase;
@@ -1312,6 +1324,7 @@ void RadioModel::stopTxOperation(const TxCoordinator::Operation& operation,
                                TxCoordinator::StopReason reason)
 {
     Q_UNUSED(reason);
+    ++*m_transmitStopCount;
     // TxCoordinator has already invalidated the keying fence and entered
     // recovery. All cleanup below is key-up/bypass/abort; never re-admit it.
     if (operation.independent() && !m_txOperation.sameOperation(operation)) {
@@ -1384,6 +1397,7 @@ void RadioModel::cancelLocalTransmit()
     if (QThread::currentThread() != thread()) {
         return;
     }
+    ++*m_transmitStopCount;
     // This is explicit operator Stop, unlike automatic operation retirement.
     // DVK stop is global; automatic cleanup cannot prove another client's
     // replacement has not acquired that radio operation.
@@ -1500,6 +1514,7 @@ bool RadioModel::transmitStartBlockedByKeyObjection(const QString& gate)
 
 void RadioModel::resetTxOperations()
 {
+    ++*m_transmitStopCount;
     // Host CW text keys up first, while the coordinator can still deliver it.
     if (const std::unique_ptr<HostCwTextEngine> host = std::move(m_hostCwText)) {
         host->close();

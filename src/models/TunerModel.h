@@ -60,6 +60,7 @@ public:
     QString portBAnt()  const { return m_portBAnt; }
     bool    pttA()      const { return m_pttA; }      // port A keyed
     bool    pttB()      const { return m_pttB; }      // port B keyed
+    bool    hasReportedMode() const { return m_modeReported; }
     bool    isOperate() const { return m_operate; }
     bool    isBypass()  const { return m_bypass; }
     // The button may show a pending command. Only a tuner report confirms it.
@@ -84,6 +85,7 @@ public:
 
     // Set the tuner handle (extracted from the status object name).
     void setHandle(const QString& handle);
+    void removeRadioRelay();
 
     // Direct TGXL connection for manual relay control (#469)
     void setDirectConnection(TgxlConnection* conn);
@@ -148,6 +150,8 @@ signals:
     void pttChanged(bool pttA, bool pttB);  // either port's PTT line moved
     void presenceChanged(bool present); // tuner detected / lost
     void directConnectionChanged(bool connected);
+    void directConnectionLost();
+    void relayConnectionLost();
     // Custom antenna names from the TGXL 3-way model (v1.2.41+).
     void antennaNamesChanged(const QString& name1, const QString& name2, const QString& name3);
     // Neutral relay intents. RadioModel translates each to the Flex TGXL wire
@@ -181,6 +185,7 @@ private:
     bool          m_havePortInfo{false};
     bool    m_pttA{false};
     bool    m_pttB{false};
+    bool    m_modeReported{false};
     bool    m_operate{false};
     bool    m_bypass{false};
     std::optional<bool> m_reportedOperate;

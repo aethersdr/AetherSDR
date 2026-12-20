@@ -1,13 +1,14 @@
 #include "core/LogManager.h"
 #include "FlexBackend.h"
 #include "FlexLanSession.h"
-#include "WanConnection.h"
+#include "FlexWanSession.h"
 #include "FlexProfileWritePolicy.h"
 #include "core/PerfTelemetry.h"
 
 #include <QDateTime>
 #include <QThread>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace AetherSDR {
@@ -35,14 +36,7 @@ FlexCommandSession::Options guardedOptions(const RadioControlFence& current)
 FlexCommandSession& FlexBackend::commandSession()
 {
     if (m_commandsForTest) { return *m_commandsForTest; }
-    return m_commandWan ? m_commandWan->commands() : m_lanSession->commands();
-}
-
-quint64 FlexBackend::bindWanCommandSession(WanConnection* connection)
-{
-    m_commandWan = connection;
-    m_profileWriteHoldUtcMs = 0;
-    return m_statusIngress.bindLive(connection);
+    return m_wanMode ? m_wanSession->commands() : m_lanSession->commands();
 }
 
 bool FlexBackend::dispatchWire(const QString& command, CommandReply reply,
@@ -98,6 +92,26 @@ bool FlexBackend::dispatchCommand(const QString& command, const FlexCommandSessi
 
 void FlexBackend::initializeCommands()
 {
+    ++m_commandSinkGeneration;
+    m_dspCommandSink = [this](const QString& command, const RadioControlFence& current, CommandReply reply,
+                              const std::optional<SessionCommandGuard>& editGuard) {
+        // A newer value invalidates an unwritten edit. The reply ledger must
+        // still accept acknowledgements after an early status echo.
+        FlexCommandSession::Options options = guardedOptions(current);
+        if (editGuard) {
+            options.permitsWrite = [guard = *editGuard] { return guard.current(); };
+        }
+        // Keep the owner-side observations alive through readback. Only a
+        // radio reply carries a refusal code. A local write failure or timeout
+        // leaves the outcome unconfirmed.
+        return dispatchCommand(command, options,
+            [current, reply = std::move(reply)](const FlexCommandSession::Reply& result) {
+                if (reply) {
+                    reply(result.kind == FlexCommandSession::ReplyKind::RadioReply ? result.code : -1,
+                          result.body);
+                }
+            });
+    };
     m_sink = [this](const QString& command, CommandReply reply) {
         return dispatchWire(command, std::move(reply));
     };
@@ -129,7 +143,7 @@ void FlexBackend::initializeCommands()
     };
     m_daxTxClientHandleProvider = [this] {
         const auto session = connectionSession();
-        return m_commandWan ? m_commandWan->clientHandle() : session ? session->clientHandle : 0;
+        return session ? session->clientHandle : 0;
     };
     m_sessionSink = [this](const QString& command, const SessionCommandGuard& guard,
                           const RadioControlCompletion& completion) {
