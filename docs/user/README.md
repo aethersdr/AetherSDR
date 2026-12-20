@@ -98,19 +98,20 @@ appends, so a snapshot carries it too.
 `static/img/screens/` holds screenshots captured by
 `tools/docs/capture_screenshots.py` from the steps in `screens.json`, each in
 a fresh settings profile with the default dark theme. Most are taken on a real
-FlexRadio on 20 m, so they show real signals; the pages that teach the demo
-simulator (`your-first-session`, `demo-mode`) are shot against the demo. Popup
-menus need a focused window on Wayland, so they are a separate offscreen
-pass. Three passes, from a GPU build on a HiDPI display (Linux):
+FlexRadio on 20 m, so they show real signals; shots tagged `"radio": "demo"`
+are shot against the demo simulator. Shots tagged `"offscreen": true` (popup
+menus, which need a focused window on Wayland, and a few others) run in a
+separate offscreen pass. Four passes, from a GPU build on a HiDPI display (Linux):
 
 ```sh
 # Real radio (shots without "radio": "demo"); --no-netns so it can reach the LAN.
 python3 tools/docs/capture_screenshots.py --build-dir build --allow-gpu-build \
     --platform wayland --no-netns --radio-serial <serial>
-# The same radio, popup menus ("offscreen": true).
+# The same radio, offscreen shots ("offscreen": true).
 python3 tools/docs/capture_screenshots.py --build-dir build --allow-gpu-build \
     --platform offscreen --dpr 1.6667 --no-netns --radio-serial <serial>
-# The demo pages ("radio": "demo"), in a private network namespace.
+# The demo shots ("radio": "demo"), on-screen then offscreen, in a private
+# network namespace.
 python3 tools/docs/capture_screenshots.py --build-dir build --allow-gpu-build --platform wayland
 python3 tools/docs/capture_screenshots.py --build-dir build --allow-gpu-build \
     --platform offscreen --dpr 1.6667
@@ -154,7 +155,7 @@ the site link to, to the PDF on the release.
 checks a log or support bundle in the browser against
 `src/components/LogAnalyzer/rules.json`. Each rule cites the source line that
 writes the message it matches and links the fix: `/<page>#<heading>` on
-Stable, or `/next/<page>#<heading>` for a page only Next has.
+Stable, or `/next/<page>#<heading>` for a page or heading only Next has.
 `snapshot_stable.py` turns each `/next/` link whose page is in the new Stable
 snapshot into a Stable link, so users of the release land on its docs. Test the
 rules with:

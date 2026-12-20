@@ -498,22 +498,13 @@ void HealthApplet::setMeterModel(MeterModel* model)
     if (!m_model)
         return;
 
-    // Emission order matters: MeterModel::updateValues() emits
-    // directionalPowerMetersChanged (carrying the INSTANTANEOUS forward power
-    // used to gate SWR) in the same cycle as txMetersChanged (the smoothed
-    // display power). updateRadioDirectionalMeters() must overwrite the
-    // qualifying power AFTER updateRadioMeters() caches the smoothed value, so
-    // the SWR gate never qualifies on decaying unkey power. A future MeterModel
-    // refactor that splits FWDPWR/SWR into independently-gated signals would
-    // break this — keep them co-emitted, or gate on an explicit instantaneous
-    // timestamp here. (#4243)
+    // Keep activity continuous across brief threshold crossings, even when
+    // the TX gauge follows each poll. The directional signal arrives next
+    // and supplies instantaneous power and freshness for SWR admission (#4243).
     connect(m_model, &MeterModel::txMetersChanged,
-            this, [this](float fwd, float swr, bool swrValid) {
-        // Absent -> NaN: finiteOr() in cacheMeters() is this applet's absent
-        // handler, and swrSampleUpdatedAtMs stays honest via the model. The
-        // clamp semantics themselves are #4538's to consolidate.
-        updateRadioMeters(fwd, swrValid ? swr
-                                        : std::numeric_limits<float>::quiet_NaN());
+            this, [this](float, float swr, bool swrValid) {
+        updateRadioMeters(m_model->fwdPowerTrend(),
+                          swrValid ? swr : std::numeric_limits<float>::quiet_NaN());
     });
     connect(m_model, &MeterModel::directionalPowerMetersChanged,
             this, [this](float fwd, float refl, float swr, bool swrValid,
@@ -679,11 +670,8 @@ void HealthApplet::appendFrame()
         && swrQualifyingPowerFresh
         && snapshot.swrQualifyingPowerWatts >= kActivePowerWatts;
 
-    // Only Radio forward power is smoothed by MeterModel, so only Radio SWR
-    // carries the key/unkey transient this PR filters. Tuner and Amplifier
-    // forward power is never smoothed, so trust their raw SWR immediately —
-    // gating them on the settle window would delay a genuine amp/tuner fault by
-    // ~250ms for no benefit.
+    // Radio activity follows the power trend. Tuner and amplifier power
+    // are instantaneous and need no radio settling window.
     const bool needsSettle = source == MeterSource::Radio;
 
     // Tolerate a brief inactive dropout or a transient bestSnapshot() source

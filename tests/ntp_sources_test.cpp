@@ -709,6 +709,8 @@ void page()
     check(rig.tabs()->count() == 10 && rig.tabs()->isEnabled() && !remove->isEnabled()
               && count->text() == QLatin1String("0 of 10 sources") && !save->isEnabled(),
           "ten configuration tabs with empty validated editor and no source actions");
+    check(!remove->property("rsButton").isValid(),
+          "Remove only opens the confirmation, so it is a neutral button; the confirmation's button is the destructive one");
     NtpSourceDelta measured;
     measured.id = QStringLiteral("default-pool");
     measured.address = QStringLiteral("2.debian.pool.ntp.org");

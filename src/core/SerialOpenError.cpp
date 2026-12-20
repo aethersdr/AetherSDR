@@ -1,6 +1,7 @@
 #include "SerialOpenError.h"
 
 #include <QStringList>
+#include <QtLogging>
 
 #include <cerrno>
 
@@ -124,20 +125,47 @@ SerialDeviceProbe probeSerialDevice(const QString& systemLocation)
     }
     return probe;
 }
+
+SerialPortLoss classifySerialPortError(const QString& qtErrorText)
+{
+    for (const int code : {EIO, ENXIO, ENODEV, ENOENT}) {
+        if (qtErrorText == qt_error_string(code)) {
+            return {SerialOpenFailureKind::NotFound, code};
+        }
+    }
+    return {};
+}
 #endif
+
+static QString nativeCodeSuffix(int nativeCode)
+{
+    if (nativeCode == 0) {
+        return {};
+    }
+#ifdef Q_OS_WIN
+    return QStringLiteral(" (Windows error %1)").arg(nativeCode);
+#else
+    return QStringLiteral(" (errno %1)").arg(nativeCode);
+#endif
+}
 
 QString serialOpenFailureSummary(const SerialOpenFailure& f)
 {
     QString s = f.error.isEmpty() ? QStringLiteral("Open failed") : f.error;
     s += QStringLiteral(": Can't open %1").arg(f.device);
-    if (f.nativeCode != 0) {
-#ifdef Q_OS_WIN
-        s += QStringLiteral(" (Windows error %1)").arg(f.nativeCode);
-#else
-        s += QStringLiteral(" (errno %1)").arg(f.nativeCode);
-#endif
+    return s + nativeCodeSuffix(f.nativeCode);
+}
+
+SerialFailureText serialFailureText(const SerialOpenFailure& f, bool wasOpen)
+{
+    if (!wasOpen) {
+        return {QStringLiteral("Serial Port Open Failed"), serialOpenFailureSummary(f)};
     }
-    return s;
+    QString s = QStringLiteral("%1 was disconnected").arg(f.device);
+    if (!f.error.isEmpty()) {
+        s += QStringLiteral(": ") + f.error;
+    }
+    return {QStringLiteral("Serial Device Disconnected"), s + nativeCodeSuffix(f.nativeCode)};
 }
 
 QString serialOpenFailureAdvice(const SerialOpenFailure& f)

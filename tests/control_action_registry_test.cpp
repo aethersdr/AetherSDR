@@ -3,6 +3,7 @@
 
 #include "gui/ControlActionRegistry.h"
 #include "core/ShortcutManager.h"
+#include "models/ReceiveDspActionPolicy.h"
 
 #include <QtTest>
 
@@ -175,6 +176,60 @@ private slots:
         specs[0].set(1.0f);
         QCOMPARE(fired, 2);
         QCOMPARE(refused.size(), 2);
+    }
+
+    void apfActionAvailability_data()
+    {
+        QTest::addColumn<RadioCapabilities>("caps");
+        QTest::addColumn<QString>("mode");
+        QTest::addColumn<bool>("available");
+
+        RadioCapabilities noApf;
+        RadioCapabilities legacy;
+        legacy.hasAudioPeakingFilter = true;
+        RadioCapabilities restricted = legacy;
+        using Feature = ReceiveDspControl::Feature;
+        restricted.receiveDspControl = ReceiveDspControl{
+            {QStringLiteral("CW"), QStringLiteral("CWR"), QStringLiteral("USB")},
+            {Feature::Apf, Feature::Nr},
+            {{Feature::Apf, {QStringLiteral("CWR"), QStringLiteral("USB")}}}};
+
+        QTest::newRow("no APF in CW") << noApf << QStringLiteral("CW") << false;
+        QTest::newRow("legacy APF in CW") << legacy << QStringLiteral("CW") << true;
+        QTest::newRow("legacy APF in USB") << legacy << QStringLiteral("USB") << false;
+        QTest::newRow("record allows reverse CW") << restricted << QStringLiteral("CWR") << true;
+        QTest::newRow("record excludes CW") << restricted << QStringLiteral("CW") << false;
+        QTest::newRow("record cannot enable APF in USB") << restricted << QStringLiteral("USB") << false;
+        restricted.receiveDspControl->features.removeOne(Feature::Apf);
+        QTest::newRow("record excludes APF") << restricted << QStringLiteral("CWR") << false;
+    }
+
+    void apfActionAvailability()
+    {
+        QFETCH(RadioCapabilities, caps);
+        QFETCH(QString, mode);
+        QFETCH(bool, available);
+        using Feature = ReceiveDspControl::Feature;
+        const auto allowed = [&] { return receiveDspActionAvailable(caps, Feature::Apf, mode); };
+        int writes = 0;
+        const auto write = [&](float) { ++writes; };
+        const auto read = [] { return 50.0f; };
+        ControlActionRegistry registry;
+        QVERIFY(registry.add(ControlAction::toggle("apf_toggle", "rx.apfEnable",
+                                                   "APF", "DSP", write, read).when(allowed)));
+        QVERIFY(registry.add(ControlAction::level("apf_level", "rx.apfLevel",
+                                                  "APF Level", "DSP", 0, 100, 5, write, read)
+                                 .when(allowed)));
+        ShortcutManager shortcuts;
+        publish(registry, shortcuts);
+        for (const QString& id : {QStringLiteral("apf_toggle"), QStringLiteral("apf_level_up")}) {
+            const auto* action = find(shortcuts, id);
+            QVERIFY(action);
+            action->handler();
+        }
+        QCOMPARE(writes, available ? 2 : 0);
+        registry.publishMidi([](const ControlActionMidiSpec& spec) { spec.set(spec.rangeMax); });
+        QCOMPARE(writes, available ? 4 : 0);
     }
 
     void malformedDeclarationsAreRejected()

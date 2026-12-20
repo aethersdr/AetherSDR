@@ -124,6 +124,7 @@
 #include "AntennaGeniusApplet.h"
 #include "ShackSwitchApplet.h"
 #include "RadioSetupDialog.h"
+#include "MicInputLevelController.h"
 #include "AgcCalibrationDialog.h"
 #include "AudioDeviceChangeDialog.h"
 #include "NetworkDiagnosticsDialog.h"
@@ -207,6 +208,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <functional>
 #include <QApplication>
 #include <QAudioDevice>
@@ -846,64 +848,18 @@ void MainWindow::startWanRadioConnect(const WanRadioInfo& info, bool promptForCl
         return;
     }
 
-    if (!m_radioModel.prepareWanConnection()) {
-        const QString reason = tr("Disconnect the current radio before preparing SmartLink.");
-        // As the guard below: let the next reconnect tick try again rather
-        // than re-arm behind an attempt that never started.
-        setPanadapterConnectionAnimation(false);
-        m_wanReconnectAttemptInProgress = false;
-        if (!m_pendingRadioTarget.isEmpty()) { failRadioSwitch(reason); }
-        else { m_connPanel->setStatusText(reason); }
-        return;
-    }
     m_userDisconnected = false;
-    m_radioModel.setKnownGuiClients(splitClientField(info.guiClientHandles),
-                                    splitClientField(info.guiClientPrograms),
-                                    splitClientField(info.guiClientStations),
-                                    splitClientField(info.guiClientIps),
-                                    splitClientField(info.guiClientHosts));
-    m_radioModel.setPendingClientDisconnects(disconnectHandles);
+    m_terminalConnectionError.clear();
+    m_pendingWanRadio = info;
+    m_pendingWanAccount = m_smartLink.accountId();
     m_connPanel->setStatusText("Requesting SmartLink connection…");
     setPanadapterConnectionAnimation(true, "Connecting to remote radio…");
-    // Store WAN radio info for when connect_ready arrives
-    m_pendingWanRadio = info;
-
-    // Pre-bind UDP socket for VITA-49 reception BEFORE requesting
-    // connection, so we can pass our port to the SmartLink server.
-    // The server tells the radio our public IP:port for UDP streaming.
-    if (!m_radioModel.panStream()) {
-        qWarning() << "MainWindow: WAN connect requested with no PanadapterStream"
-                   << "— Flex backend unavailable";
-        m_connPanel->setStatusText("SmartLink connection failed");
-        setPanadapterConnectionAnimation(false);
-        // From requestWanReconnect(), let the next tick try again rather than
-        // re-arm forever behind an attempt that never started.
+    if (!m_radioModel.connectViaSmartLink(info.serial, disconnectHandles)) {
         m_wanReconnectAttemptInProgress = false;
-        return;
-    }
-    m_smartLink.setAccountLocked(true);
-    quint16 udpPort = m_radioModel.panStream()->localPort();
-    if (udpPort == 0) {
-        // Not yet bound — start WAN early to get a port
-        const quint16 radioUdpPort = static_cast<quint16>(
-            info.publicUdpPort > 0 ? info.publicUdpPort : 4993);
-        auto* ps = m_radioModel.panStream();
-        QMetaObject::invokeMethod(ps, [ps, info, radioUdpPort]() {
-            ps->startWan(QHostAddress(info.publicIp), radioUdpPort);
-        }, Qt::BlockingQueuedConnection);
-        udpPort = ps->localPort();
-    }
-    qDebug() << "MainWindow: pre-bound UDP port" << udpPort << "for WAN hole punch";
-    auto requestSmartLinkConnect = [this, serial = info.serial, udpPort] {
-        if (serial != m_pendingWanRadio.serial)
-            return;
-        m_smartLink.requestConnect(serial, udpPort);
-    };
-    if (!disconnectHandles.isEmpty()) {
-        sendWanRadioClientDisconnects(info.serial, disconnectHandles);
-        QTimer::singleShot(350, this, requestSmartLinkConnect);
-    } else {
-        requestSmartLinkConnect();
+        const QString reason = tr("SmartLink is unavailable or another radio connection is still closing.");
+        if (!m_pendingRadioTarget.isEmpty()) { failRadioSwitch(reason); }
+        else { m_connPanel->setStatusText(reason); }
+        setPanadapterConnectionAnimation(false);
     }
 }
 
@@ -916,8 +872,16 @@ void MainWindow::requestWanReconnect()
         return;
     }
 
-    if (m_wanReconnectAttemptInProgress) {
+    if (m_wanReconnectAttemptInProgress || m_radioModel.isConnectAttemptInFlight()) {
         m_wanReconnectTimer.start();
+        return;
+    }
+
+    // Signing out, or switching or removing the account, ends the retry: the
+    // account now selected does not own this radio. Signing in again does not.
+    if (m_smartLink.accountId() != m_pendingWanAccount
+            || (!m_smartLink.isAuthenticated() && !m_smartLink.signInPending())) {
+        endWanReconnect(tr("the SmartLink account is no longer signed in"));
         return;
     }
 
@@ -933,6 +897,23 @@ void MainWindow::requestWanReconnect()
 
     startWanRadioConnect(m_pendingWanRadio, false);
     m_wanReconnectTimer.start();
+}
+
+void MainWindow::endWanReconnect(const QString& reason)
+{
+    m_wanReconnectTimer.stop();
+    m_wanReconnectAttemptInProgress = false;
+    m_pendingWanRadio = {};
+    m_connPanel->setStatusText("SmartLink sign-in required");
+    statusBar()->showMessage("SmartLink reconnect stopped: " + reason, 5000);
+    setPanadapterConnectionAnimation(false);
+    if (m_reconnectDlg) {
+        QDialog* reconnectDialog = m_reconnectDlg;
+        m_reconnectDlg = nullptr;
+        reconnectDialog->close();
+        reconnectDialog->deleteLater();
+    }
+    showConnectionDialog();
 }
 
 // Live RX leaves the shared sink while something plays audio back through it.
@@ -1058,7 +1039,6 @@ void MainWindow::showForcedDisconnectDialog(bool wasWan,
             m_reconnectDlg = nullptr;
         // Dismissed without Reconnect: release the SmartLink account.
         if (m_userDisconnected && !m_radioModel.isConnected()) {
-            m_smartLink.setAccountLocked(false);
             m_pendingWanRadio = {};
         }
     });
@@ -1190,6 +1170,7 @@ MainWindow::MainWindow(QWidget* parent)
         // legacy key only encoded RX-side decode; the new blob also holds
         // the independent TX-side toggle.
         CwDecodeSettings::migrateLegacy();
+        CwDecodeSettings::migratePitchRangeGap();
 
         // One-shot migration: remove persisted per-slice audio mute state.
         // The radio does not persist audio_mute, so restoring it from
@@ -1379,7 +1360,8 @@ MainWindow::MainWindow(QWidget* parent)
     // the DSP module (to drive intro/outro phases) and a TX-mode
     // getter for the phone-mode gate.  The getter indirection keeps
     // TransmitModel decoupled from RadioModel for test-build purposes.
-    m_radioModel.transmitModel().setQuindarTone(m_audio->clientQuindarTone());
+    m_radioModel.transmitModel().setQuindarTone(m_audio->clientQuindarTone(),
+        [this] { return m_audio && m_audio->voiceProcessorRunning(); });
     m_radioModel.transmitModel().setTxModeGetter([this]() -> QString {
         for (auto* s : m_radioModel.slices()) {
             if (s && s->isTxSlice()) return s->mode();
@@ -1732,6 +1714,11 @@ MainWindow::MainWindow(QWidget* parent)
     // TX-decode is on, so calling it on every phoneStateChanged is cheap.
     connect(&m_radioModel.transmitModel(), &TransmitModel::phoneStateChanged,
             this, [this]() { refreshCwDecodeState(); });
+
+    // Every pitch the receive decoder publishes, including the 0 it publishes
+    // on stop, reset and a decoder switch, decides whether Zero Beat can act.
+    connect(&m_cwDecoder, &CwRxModel::statsUpdated,
+            this, [this](float, float) { applyZeroBeatAvailability(); });
 
     // The receive decoder's pitch range follows the CW pitch: a range that
     // contains the pitch is kept, one that misses it is re-centred on it
@@ -2258,9 +2245,11 @@ MainWindow::MainWindow(QWidget* parent)
     });
     // The reply follows the new band's own pan and waterfall status, so the
     // widget now holds that band's rates as the restore target. Until here
-    // RadioModel kept the cap off the pan, a tier change included.
+    // RadioModel kept the cap off the pan, a tier change included. Held Link
+    // Rates and Clone writes go first, so a cap still has the last word.
     connect(&m_radioModel, &RadioModel::panBandSettled,
             this, [this](const QString& panId) {
+        applyHeldPanDisplayWrites(panId);
         if (m_adaptiveThrottleActive)
             m_radioModel.sendAdaptiveCapToPan(panId, m_adaptiveFpsCap);
     });
@@ -2691,6 +2680,8 @@ MainWindow::MainWindow(QWidget* parent)
 
 MainWindow::~MainWindow()
 {
+    // Session teardown can cancel a PTT release after the audio worker exits.
+    m_radioModel.transmitModel().setQuindarTone(nullptr);
 #ifdef HAVE_CW_RX_BACKENDS
     m_cwDecoder.stop();
 #endif
@@ -2894,6 +2885,10 @@ MainWindow::~MainWindow()
         }
 #endif
 #ifdef HAVE_HIDAPI
+        // closeEvent() already queued the LP-500 handle's close on this thread;
+        // queue it again in case a reconnect followed. The blocking close
+        // below runs after it, so the handle is closed before the thread stops.
+        m_lp500Conn.disconnect();
         if (m_hidEncoder) {
             ShutdownTrace trace("controllers.hid.close");
             QMetaObject::invokeMethod(m_hidEncoder, [this] {
@@ -3549,12 +3544,15 @@ void MainWindow::showMqttSettingsDialog()
         dlg->setAttribute(Qt::WA_DeleteOnClose);
         m_mqttSettingsDialog = dlg;
 
-        connect(dlg, &MqttSettingsDialog::settingsSaved,
+        connect(dlg, &MqttSettingsDialog::passwordSaved,
                 this, [this](const QString& password) {
+            if (m_appletPanel && m_appletPanel->mqttApplet())
+                m_appletPanel->mqttApplet()->setCachedPassword(password);
+        });
+        connect(dlg, &MqttSettingsDialog::settingsSaved, this, [this] {
             if (!m_appletPanel || !m_appletPanel->mqttApplet())
                 return;
             auto* mqttApplet = m_appletPanel->mqttApplet();
-            mqttApplet->setCachedPassword(password);
             mqttApplet->refreshSettings();
             if (m_mqttClient) {
                 m_mqttClient->setSubscriptions(mqttSubscriptionTopics(mqttApplet->topicConfig()));
@@ -3674,7 +3672,7 @@ RadioSetupDialog* MainWindow::openRadioSetupPage(const QString& page)
                                     m_kiwiSdrManager, &m_acomConn, &m_speConn,
                                     &m_vkampConn, &m_lpMeterConn, &m_kpa1500Conn, &m_kpa500Conn,
                                     this, &m_kat500Model, &m_kxpa100Model, &m_rfkitConn,
-                                    &m_trioModel);
+                                    &m_trioModel, &m_lp500Conn);
     });
     if (wasFresh && m_radioSetupDialog)
         wireRadioSetupDialogSignals(m_radioSetupDialog, prevComp);
@@ -3705,6 +3703,17 @@ void MainWindow::wireRadioSetupDialogSignals(RadioSetupDialog* dlg, const QStrin
     });
     connect(dlg, &RadioSetupDialog::txBandSettingsRequested,
             m_txBandAction, &QAction::trigger);
+    connect(dlg, &RadioSetupDialog::raiseInputLevelRequested,
+            this, [this] { openRaiseInputLevel(); });
+    connect(dlg, &RadioSetupDialog::soundSettingsRequested,
+            this, &MainWindow::openSystemSoundSettings);
+    if (m_micInputLevel) {
+        dlg->setInputLevelSource({m_micInputLevel->supported(),
+                                  [this] { return m_micInputLevel->currentLevelText(); },
+                                  [this] { return m_micInputLevel->proposal().has_value(); }});
+        connect(m_micInputLevel, &MicInputLevelController::raiseFinished,
+                dlg, &RadioSetupDialog::refreshInputLevel);
+    }
     // Agent automation bridge toggle (#3646). The dialog persists the click as
     // the operator's intent; the async bind outcome then corrects it (#4181,
     // AutomationBridgeSettings::recordStartOutcome()). AETHER_AUTOMATION
@@ -4378,6 +4387,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // connected through a shared ser2net proxy. Close it explicitly while
     // the event loop is still live instead of relying on member destruction.
     m_lpMeterConn.disconnect();
+    m_lp500Conn.disconnect();
     // The CTR2 proxy's sockets likewise close while the event loop is live.
     if (m_ctr2ProxyModel) {
         m_ctr2ProxyModel->stop();
@@ -6311,6 +6321,7 @@ void MainWindow::buildUI()
     // applyFirmwareCurrencyToVersionLabel() drops the tab stop it does not need.
     m_radioVersionLabel->installEventFilter(this);
     keyboardOperable(m_radioVersionLabel);
+    m_radioVersionLabel->setFocusPolicy(Qt::NoFocus);
     radioVbox->addWidget(m_radioInfoLabel);
     radioVbox->addWidget(m_radioVersionLabel);
     hbox->addWidget(radioStack);
@@ -7474,6 +7485,7 @@ void MainWindow::onConnectionStateChanged(bool connected)
             layout->addWidget(body);
 
             auto* dismissBtn = new QPushButton(tr("Disconnect"), content);
+            dismissBtn->setObjectName(QStringLiteral("wanReconnectDisconnect"));
             dismissBtn->setFixedWidth(120);
             dismissBtn->setCursor(Qt::PointingHandCursor);
             layout->addWidget(dismissBtn, 0, Qt::AlignCenter);
@@ -7486,19 +7498,10 @@ void MainWindow::onConnectionStateChanged(bool connected)
                 reconnectDialog->deleteLater();
             });
             connect(dismissBtn, &QPushButton::clicked, this, [this]() {
-                m_smartLink.setAccountLocked(false);
-                m_pendingWanRadio = {};
-                m_userDisconnected = true;
-                m_wanReconnectTimer.stop();
-                m_wanReconnectAttemptInProgress = false;
-                setPanadapterConnectionAnimation(false);
+                disconnectFromRadioByUser();
                 if (m_reconnectDlg) {
                     m_reconnectDlg->close();
                 }
-                auto& s = AppSettings::instance();
-                s.remove("LastConnectedRadioSerial");
-                s.remove("LastRoutedRadioIp");
-                s.save();
                 showConnectionDialog();
             });
             m_reconnectDlg->show();
@@ -7521,7 +7524,7 @@ void MainWindow::onConnectionError(const QString& msg)
         setPanadapterConnectionAnimation(false);
 }
 
-void MainWindow::onWanCertFingerprintMismatch(const QString& host,
+void MainWindow::onWanCertFingerprintMismatch(quint64 attempt, const QString& host,
                                               const QString& expectedHex,
                                               const QString& presentedHex)
 {
@@ -7563,21 +7566,24 @@ void MainWindow::onWanCertFingerprintMismatch(const QString& host,
     auto* rejectBtn = box.addButton(tr("Reject and disconnect"),
                                     QMessageBox::RejectRole);
     box.setDefaultButton(rejectBtn);
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, &box, [&box](bool connected) {
+        if (!connected) { box.reject(); }
+    });
     box.exec();
 
+    if (!m_radioModel.wanCertificateDecisionPending(attempt)) { return; }
     if (box.clickedButton() == acceptBtn) {
-        statusBar()->showMessage(
-            tr("SmartLink certificate updated for %1").arg(host), 4000);
-        m_radioModel.acceptPresentedWanCert();
+        m_radioModel.acceptPresentedWanCert(attempt);
         // If the Radio Setup dialog is open with the SmartLink tab
         // showing, the just-updated pin needs to surface in the table
         // without requiring the operator to close+re-open the tab.
         if (m_radioSetupDialog)
             m_radioSetupDialog->refreshPinnedCertsTable();
     } else {
-        statusBar()->showMessage(
-            tr("SmartLink certificate rejected for %1").arg(host), 5000);
-        m_radioModel.rejectPresentedWanCert();
+        // Recorded here too: a link that drops now ends the attempt before its
+        // refusal arrives, and must not restart the reconnect.
+        showTerminalConnectionFailure(tr("SmartLink certificate rejected for %1").arg(host));
+        m_radioModel.rejectPresentedWanCert(attempt);
     }
 }
 
@@ -8019,7 +8025,7 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
     m_pendingMemoryRevealSliceId = sliceId;
     m_pendingMemoryRevealTargetMhz = hasMemoryFrequency ? memoryFreqMhz : 0.0;
     // The recall retunes this slice whether or not it preselected a band.
-    m_bandRecallTypedTune.cancelSlice(sliceId);
+    m_bandRecallTypedTune.cancelSlice(sliceId, slicePanId);
     if (m_radioModel.recallMemory(memoryIndex, sliceId) == ReceiveDispatch::Unsupported) {
         m_pendingMemoryRevealSliceId = -1;
         m_pendingMemoryRevealTargetMhz = 0.0;
@@ -8397,14 +8403,14 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
     // NOT hasRadioSideDsp: Icom declares that true for NR/NB/notch and has no
     // APF register. The row's only effect is Flex `slice set <n> apf=`, so it
     // rides hasAudioPeakingFilter (permissive while disconnected, like LMS).
-    // The DSP-tab APF button is still ungated — pre-existing, left alone.
+    // The VFO's DSP-tab APF button follows receiveDspActionAvailable() instead.
     if (m_appletPanel && m_appletPanel->phoneCwApplet()) {
         const RadioCapabilities cwCaps = connected ? caps : RadioCapabilities{};
         m_appletPanel->phoneCwApplet()->setCompressionMaximumDb(cwCaps.compressionMaximumDb);
         m_appletPanel->phoneCwApplet()->setAlcMeterUnit(cwCaps.alcMeterUnit);
+        const RadioCapabilities::CwKeyerControl cw = cwCaps.cwControlLimits();
         m_appletPanel->phoneCwApplet()->setCwControlLimits(
-            cwCaps.cwSpeedMinWpm, cwCaps.cwSpeedMaxWpm,
-            cwCaps.cwPitchMinHz, cwCaps.cwPitchMaxHz, cwCaps.cwPitchStepHz);
+            cw.minimumWpm, cw.maximumWpm, cw.minimumPitchHz, cw.maximumPitchHz, cw.pitchStepHz);
         m_appletPanel->phoneCwApplet()->setHasAudioPeakingFilter(
             m_radioModel.hasAudioPeakingFilter());
         // The ALC Gain gauge, on the meter EXISTING rather than on a
@@ -8944,7 +8950,7 @@ void MainWindow::applyTuneRequest(SliceModel* slice, double mhz,
     const double oldFreqMhz = slice->frequency();
     // Any newer tune of this slice replaces a typed tune still waiting for a
     // band recall (#7664).
-    m_bandRecallTypedTune.cancelSlice(slice->sliceId());
+    m_bandRecallTypedTune.cancelSlice(slice->sliceId(), slice->panId());
 
     // Absolute-target intents (typed VFO entry, spectrum click, spot recall,
     // bandstack recall) must invalidate any in-flight encoder accumulator.
@@ -9033,6 +9039,11 @@ void MainWindow::applyTypedTuneAfterBandRecall(const BandRecallTypedTune::Tune& 
     SliceModel* slice = m_radioModel.slice(tune.sliceId);
     if (!slice) {
         reportTypedTuneLost(tune, "the slice is gone");
+        return;
+    }
+    if (m_radioModel.isSlotForeign(tune.sliceId)) {
+        // Never tune a slice that belongs to a program on the radio (#7760).
+        reportTypedTuneLost(tune, "the slice belongs to a program on the radio");
         return;
     }
     if (slice->isLocked()) {
@@ -10060,6 +10071,7 @@ void MainWindow::refreshCwDecodeState()
         m_cwDecoder.start();
     else if (!shouldRunRx && m_cwDecoder.isRunning())
         m_cwDecoder.stop();
+    applyZeroBeatAvailability();
 
     // TX decoder runs whenever TX-decode is enabled — the worker
     // sleeps on its ring buffer between transmissions, so leaving it
@@ -12231,7 +12243,10 @@ void MainWindow::onSpectrumReadyForSHistory(quint32 streamId, const QVector<floa
         // current band, antenna, and preamp setup automatically.
         auto* panStack = m_panStack;
         SpectrumWidget* sw = panStack ? panStack->spectrum(pan->panId()) : nullptr;
-        const float noiseFloor = sw ? sw->noiseFloorDbm() : -1000.0f;
+        std::optional<float> noiseFloor;
+        if (sw && sw->noiseFloorDbm() > -500.0f) {
+            noiseFloor = sw->noiseFloorDbm();
+        }
 
         // Use the active slice mode so USB pans only show USB markers and
         // LSB pans only show LSB markers — no more double-marking one signal.
@@ -12248,9 +12263,11 @@ void MainWindow::onSpectrumReadyForSHistory(quint32 streamId, const QVector<floa
         if (!bufPtr) { bufPtr = std::make_shared<AetherSDR::SpectrogramBuffer>(); }
         bufPtr->push(bins, pan->centerMhz(), pan->bandwidthMhz());
 
-        const auto detected =
-            AetherSDR::detectVoiceSignals(bins, pan->centerMhz(), pan->bandwidthMhz(),
-                                          voiceRanges, noiseFloor, sliceMode);
+        if (!state.detector) {
+            state.detector = std::make_shared<VoiceSignalDetector>();
+        }
+        const auto detected = state.detector->detect(bins, pan->centerMhz(), pan->bandwidthMhz(),
+                                                     voiceRanges, noiseFloor, sliceMode);
         auto& entries = m_sHistoryData[panId];
         for (const auto& sig : detected) {
             bool found = false;

@@ -591,8 +591,8 @@ void rejectionAndTimeout()
     f.acknowledge();
     check(!error->isVisible() && !apply->isEnabled() && timer->isActive(), "acknowledgement alone waits for status");
     timer->start(1);
-    QTest::qWait(30);
-    check(error->isVisible() && error->text().contains("Timed out") && apply->isEnabled()
+    const bool expired = QTest::qWaitFor([timer] { return !timer->isActive(); });
+    check(expired && error->isVisible() && error->text().contains("Timed out") && apply->isEnabled()
         && f.commands.size() == 2 && f.readbacks.size() == 1, "lost status times out without a retry");
     timer->setInterval(30000);
     apply->click();

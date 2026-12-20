@@ -131,8 +131,11 @@ public:
     // per slice.
     std::optional<float> sLevelIfLive() const;
 
-    // Convenience: forward power in watts.
-    float fwdPower() const { return m_fwdPower; }
+    // Display watts follow individual samples on slow streams.
+    float fwdPower() const { return m_fwdPower.display; }
+    // Stable per-sample trend for activity detection. Qualify SWR on fresh
+    // instantaneous watts even while the trend remains above threshold.
+    float fwdPowerTrend() const { return m_fwdPower.trend; }
     // Forward power when the forward-power SAMPLE ITSELF is live, std::nullopt
     // when it is not. Judged on its own timestamp rather than on the aggregate
     // TX stamp, and against kTxMeterStaleMs — the same shape, and the same
@@ -201,6 +204,11 @@ public:
     // this one; ageing only the aggregate stamp exercises nothing the SWR
     // gate reads.
     void setLastSwrUpdateMsForTest(qint64 ms);
+    // Test seam: feed converted meter values with an explicit receipt
+    // (including zero monotonicNs for legacy timestamp-less callers).
+    void updateValuesWithReceiptForTest(const QVector<quint16>& ids,
+                                        const QVector<float>& vals,
+                                        ReceiveReceipt receipt);
 
     // Convenience: mic peak level (dBFS) and radio-provided compression (dB).
     float micPeak()  const { return m_micPeak; }
@@ -375,9 +383,7 @@ signals:
                                        bool reflectedPowerMeasured);
 
     // Emitted on every FWDPWR sample with the raw pre-smoothed value (watts).
-    // Consumers (e.g. TxApplet's PEP peak-hold tick) want the instant peak
-    // information that the double-smoothed m_fwdPower in txMetersChanged
-    // attenuates by 1-2 dB on SSB. (#2561)
+    // Peak-hold consumers need each peak even when display smoothing is active. (#2561)
     void txPeakChanged(float fwdPowerInstant);
 
     // Emitted when mic meters change (instantaneous level, compression,
@@ -542,7 +548,15 @@ private:
     qint64 m_lastTgxlSwrUpdateMs{0};
 
     // Cached values
-    float m_fwdPower{0.0f};
+    struct ForwardPowerResponse {
+        float display{0.0f};
+        float trend{0.0f};
+        qint64 lastReceiptNs{0};
+        bool previousIntervalFast{false};
+
+        void update(float watts, qint64 receiptNs);
+    };
+    ForwardPowerResponse m_fwdPower;
     float m_fwdPowerInstant{0.0f};
     float m_reflectedPower{0.0f};
     float m_swr{1.0f};

@@ -10,10 +10,13 @@
 #include <QtEndian>
 #include <QVector>
 #include <algorithm>
+#include <atomic>
+#include <barrier>
 #include <cmath>
 #include <utility>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 namespace AetherSDR {
@@ -35,10 +38,11 @@ public:
     {
         return stream.m_pendingRxStreams.size();
     }
-    static qsizetype historicalStreams(const PanadapterStream& stream)
+    static qsizetype trackedStreams(const PanadapterStream& stream)
     {
         return stream.m_streamStats.size();
     }
+    static constexpr int streamCapacity() { return PanadapterStream::kMaxTrackedStreams; }
 };
 }
 using namespace AetherSDR;
@@ -119,10 +123,45 @@ Run run(const std::vector<QByteArray>& packets, const std::vector<int>& order,
     }
     return runAt(packets, arrivals, plc);
 }
+
+// ThreadSanitizer catches a GUI-thread PLC map access here; a plain run checks delivery.
+void daxRetirementDuringSpeakerDecode()
+{
+    constexpr int kIterations = 256;
+    constexpr quint32 kDaxStream = 0x81000000u;
+    PanadapterStream stream;
+    int decoded = 0;
+    QObject::connect(&stream, &PanadapterStream::pcmFrameReady,
+        [&decoded](const PcmFrame&) { ++decoded; });
+
+    std::atomic<bool> fed{false};
+    std::barrier start(2);
+    std::thread worker([&] {
+        start.arrive_and_wait();
+        const QByteArray payload = pcm(0, true);
+        for (int i = 0; i < kIterations; ++i) {
+            QByteArray datagram = packet(0, 0x03e3, payload);
+            qToBigEndian<quint32>(kStream + i, reinterpret_cast<uchar*>(datagram.data()) + 4);
+            VitaSequenceLossLogTestAccess::feed(stream, datagram, i);
+        }
+        fed.store(true);
+    });
+    start.arrive_and_wait();
+    // Churn until the worker finishes, so the two threads always overlap.
+    for (int i = 0; i < kIterations || !fed.load(); ++i) {
+        stream.registerDaxStream(kDaxStream, 1);
+        stream.unregisterDaxStream(kDaxStream);
+    }
+    worker.join();
+
+    check(decoded == kIterations, "DAX retirement leaves concurrent speaker decoding intact");
+    check(VitaSequenceLossLogTestAccess::socketFree(stream), "DAX retirement churn uses no socket");
+}
 }
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    daxRetirementDuringSpeakerDecode();
     std::vector<int> ordered;
     for (int i = 0; i < 120; ++i) {
         ordered.push_back(i);
@@ -363,14 +402,15 @@ int main(int argc, char** argv)
     }
     {
         PanadapterStream stream;
-        for (quint32 id = 0; id < 4096; ++id) {
+        constexpr int capacity = VitaSequenceLossLogTestAccess::streamCapacity();
+        for (quint32 id = 0; id < static_cast<quint32>(capacity + 2); ++id) {
             QByteArray incoming = packet(0, 0x8002, QByteArray(4, '\0'));
             qToBigEndian<quint32>(id, reinterpret_cast<uchar*>(incoming.data()) + 4);
             VitaSequenceLossLogTestAccess::feed(stream, incoming, 0);
         }
-        check(VitaSequenceLossLogTestAccess::historicalStreams(stream) == 4096
+        check(VitaSequenceLossLogTestAccess::trackedStreams(stream) == capacity
                   && VitaSequenceLossLogTestAccess::pendingStreams(stream) == 0,
-              "historical in-order streams never enter the reorder timer work set");
+              "bounded in-order streams never enter the reorder timer work set");
         VitaSequenceLossLogTestAccess::feed(stream, packet(0, 0x0123, pcm(0, false)), 0);
         VitaSequenceLossLogTestAccess::feed(stream, packet(2, 0x0123, pcm(2, false)), 1);
         check(VitaSequenceLossLogTestAccess::pendingStreams(stream) == 1,

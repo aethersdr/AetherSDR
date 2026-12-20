@@ -9,6 +9,7 @@
 
 #include <QAbstractItemView>
 #include <QAccessible>
+#include <QApplication>
 #include <QVBoxLayout>
 #include <QFontMetrics>
 #include <QGridLayout>
@@ -272,7 +273,7 @@ void AmpApplet::buildUI()
     // ── PWR row ──────────────────────────────────────────────────────────────
     m_pwrLabel = makeValueLabel(this);
     m_pwrLabel->setText("PWR");
-    m_fwdGauge = new HGauge(0.0f, 2000.0f, 1500.0f, "", "",
+    m_fwdGauge = new HGauge(0.0f, 2000.0f, 1500.0f, "", tr("watts"),
         {{0, "0"}, {500, "500"}, {1000, "1K"}, {1500, "1.5K"}, {2000, "2K"}},
         this, 1000.0f);
     m_fwdGauge->setWindowPeakEnabled(true);
@@ -297,7 +298,7 @@ void AmpApplet::buildUI()
     // not a target; yellow from 50 W, red from 75 W.
     m_drvLabel = makeValueLabel(this);
     m_drvLabel->setText("DRV");
-    m_drvGauge = new HGauge(0.0f, 100.0f, 75.0f, "", "",
+    m_drvGauge = new HGauge(0.0f, 100.0f, 75.0f, "", tr("watts"),
         {{0, "0"}, {25, "25"}, {50, "50"}, {75, "75"}, {100, "100"}},
         this, 50.0f);
     m_drvGauge->setAccessibleName(tr("Drive power"));
@@ -325,7 +326,7 @@ void AmpApplet::buildUI()
     // ── Id row ───────────────────────────────────────────────────────────────
     m_idLabel = makeValueLabel(this);
     m_idLabel->setText("Id");
-    m_idGauge = new HGauge(0.0f, 70.0f, 60.0f, "", "",
+    m_idGauge = new HGauge(0.0f, 70.0f, 60.0f, "", tr("amperes"),
         {{0, "0"}, {10, "10"}, {20, "20"}, {30, "30"}, {40, "40"}, {50, "50"}, {60, "60"}, {70, "70"}},
         this, 50.0f);
     m_idGauge->setAccessibleName(tr("Drain current"));
@@ -539,12 +540,8 @@ void AmpApplet::buildUI()
     m_alertOverlay->setVisible(false);
     m_alertOverlay->setAccessibleName(tr("Amplifier alert"));
 
-    // Both operate controls do the same thing: command the state the
-    // amplifier is not in. Routed through one lambda so the rail button and
-    // the panel key can never disagree about which way the toggle goes.
     for (QPushButton* btn : {m_operateBtn, static_cast<QPushButton*>(m_stbyKey)}) {
-        connect(btn, &QPushButton::clicked, this,
-                [this]() { emit operateToggled(wantsOperate()); });
+        connect(btn, &QPushButton::clicked, this, &AmpApplet::toggleOperate);
     }
 
     // Label text throttle — update PWR/SWR/Id text at 10 Hz so the digits
@@ -553,6 +550,10 @@ void AmpApplet::buildUI()
     m_labelTimer.setInterval(kMeterReadoutUpdateMs);
     connect(&m_labelTimer, &QTimer::timeout, this, &AmpApplet::updateValueLabels);
     m_labelTimer.start();
+
+    m_announcementTimer.setSingleShot(true);
+    m_announcementTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_announcementTimer, &QTimer::timeout, this, &AmpApplet::announceState);
 
 
     applyDensityAtScale(1.0);
@@ -655,6 +656,9 @@ void AmpApplet::buildExpandedUI()
 void AmpApplet::setAmpModel(AmpModel* model)
 {
     if (m_model == model) return;
+    m_announcementTimer.stop();
+    m_lastAnnouncement.clear();
+    m_announcedFault = false;
     if (m_model) {
         // BOTH directions. disconnect(m_model, …, this, …) only drops
         // connections whose SENDER is the model; the command connections below
@@ -664,13 +668,31 @@ void AmpApplet::setAmpModel(AmpModel* model)
         disconnect(this, nullptr, m_model, nullptr);
     }
     m_model = model;
+    m_lossAnnouncement.reset();
     if (!m_model) return;
+
+    connect(m_model, &AmpModel::relayConnectionLost, this, [this]() {
+        if (m_radioConnected) {
+            m_lossAnnouncement.report(this, false, tr("Power Genius XL connection lost."));
+        }
+    });
+    connect(m_model, &AmpModel::directConnectionLost, this, [this]() {
+        const bool relay = hasRadioRelay();
+        m_lossAnnouncement.report(this, relay, relay
+            ? tr("Power Genius XL direct connection lost. Control is available through the radio.")
+            : tr("Power Genius XL connection lost."));
+    });
 
     connect(m_model, &AmpModel::portsChanged, this, &AmpApplet::updatePortRows);
     connect(m_model, &AmpModel::antennaMapChanged, this, &AmpApplet::updateActivePort);
     connect(m_model, &AmpModel::ampStateChanged, this, &AmpApplet::setState);
     connect(m_model, &AmpModel::alertChanged, this, &AmpApplet::setAlertText);
-    connect(m_model, &AmpModel::presenceChanged, this, [this](bool) {
+    connect(m_model, &AmpModel::presenceChanged, this, [this](bool present) {
+        if (!present) {
+            m_announcementTimer.stop();
+            m_lastAnnouncement.clear();
+            m_announcedFault = false;
+        }
         updateSourceIndicator();
     });
     // MEffA rides the model rather than the wiring layer, like every other
@@ -1014,7 +1036,15 @@ void AmpApplet::setAlertText(const QString& text)
     const QString shown = text.trimmed();
     if (m_alertOverlay->text() == shown) return;
     m_alertOverlay->setText(shown);
+    m_alertOverlay->setAccessibleDescription(shown);
     applyAlertStyle();
+    // A clear can be a disconnect, not evidence that the amplifier recovered.
+    // State changes have their own announcement path.
+    if (!shown.isEmpty()) {
+        scheduleStateAnnouncement();
+    } else if (m_stateWord != QLatin1String("FAULT")) {
+        m_announcementTimer.stop();
+    }
 
     // The amplifier raises the alert and later clears it with an empty frame;
     // the overlay simply follows those two, so its dwell time is whatever the
@@ -1026,15 +1056,67 @@ void AmpApplet::setAlertText(const QString& text)
     layOutAlertOverlay();
     m_alertOverlay->raise();
     m_alertOverlay->show();
+}
 
-    // Announce it: the banner appears and disappears on the amplifier's
-    // schedule, and a reader that is not looking at it would otherwise never
-    // learn the amplifier had faulted.
-    m_alertOverlay->setAccessibleDescription(shown);
-    if (QAccessible::isActive()) {
-        QAccessibleEvent event(m_alertOverlay, QAccessible::Alert);
-        QAccessible::updateAccessibility(&event);
+void AmpApplet::scheduleStateAnnouncement()
+{
+    m_announcementTimer.stop();
+    if (!QAccessible::isActive()) {
+        return;
     }
+    if (!m_alertOverlay->text().isEmpty()) {
+        announceState();
+        return;
+    }
+    // Allow a bare FAULT a short window for its detail. Routine speech
+    // waits for a stable state so CW keying and fault chatter stay quiet.
+    constexpr int kFaultDetailMs = 100;
+    constexpr int kSettledStateMs = 500;
+    m_announcementTimer.start(m_stateWord == QLatin1String("FAULT")
+                                  ? kFaultDetailMs : kSettledStateMs);
+}
+
+void AmpApplet::announceState()
+{
+    if (!QAccessible::isActive()) {
+        return;
+    }
+    const QString alert = m_alertOverlay->text();
+    const bool fault = !alert.isEmpty() || m_stateWord == QLatin1String("FAULT");
+    QString message;
+    if (!alert.isEmpty()) {
+        message = tr("Amplifier reports %1").arg(alert);
+    } else if (fault) {
+        if (m_announcedFault) {
+            return;
+        }
+        message = tr("Amplifier fault");
+    } else if (m_stateWord == QLatin1String("TRANSMIT_A")) {
+        message = tr("Amplifier transmitting on port A");
+    } else if (m_stateWord == QLatin1String("TRANSMIT_B")) {
+        message = tr("Amplifier transmitting on port B");
+    } else if (m_standby) {
+        message = tr("Amplifier standby");
+    } else if (m_operating) {
+        message = tr("Amplifier operating");
+    }
+
+    if (message.isEmpty() || message == m_lastAnnouncement) {
+        return;
+    }
+    m_announcedFault = fault;
+    m_lastAnnouncement = message;
+    QWidget* target = window();
+    while (!target->isVisible() && target->parentWidget()) {
+        target = target->parentWidget()->window();
+    }
+    if (!target->isVisible() && QApplication::activeWindow()) {
+        target = QApplication::activeWindow();
+    }
+    QAccessibleAnnouncementEvent event(target, message);
+    using Politeness = QAccessible::AnnouncementPoliteness;
+    event.setPoliteness(fault ? Politeness::Assertive : Politeness::Polite);
+    QAccessible::updateAccessibility(&event);
 }
 
 // ── Port strips ─────────────────────────────────────────────────────────────
@@ -1537,6 +1619,11 @@ void AmpApplet::setState(const QString& state)
     // hiding the cell that would have said FAULT behind the banner.
     const QString word = state.trimmed().toUpper();
     if (word == m_stateWord) return;
+    if (m_stateWord == QLatin1String("FAULT") && m_announcementTimer.isActive()) {
+        // Even a brief trip must be heard if it cleared before detail arrived.
+        m_announcementTimer.stop();
+        announceState();
+    }
     m_stateWord = word;
     m_standby = (m_stateWord == QLatin1String("STANDBY"));
     m_operating = (m_stateWord == QLatin1String("IDLE")
@@ -1544,6 +1631,16 @@ void AmpApplet::setState(const QString& state)
                    || m_stateWord.startsWith(QLatin1String("TRANSMIT")));
     applyStateToControls();
     updatePortRows();
+    scheduleStateAnnouncement();
+}
+
+bool AmpApplet::toggleOperate()
+{
+    if (m_stateWord.isEmpty()) {
+        return false;
+    }
+    emit operateToggled(wantsOperate());
+    return true;
 }
 
 bool AmpApplet::wantsOperate() const
@@ -1641,6 +1738,9 @@ void AmpApplet::setRadioConnected(bool connected)
 
 void AmpApplet::updateSourceIndicator()
 {
+    m_lossAnnouncement.observe(this, m_directConnected, hasRadioRelay(), m_directConnected
+        ? tr("Power Genius XL direct connection restored.")
+        : tr("Power Genius XL control restored through the radio."));
     using PeripheralConnectionSource::Source;
     const Source source = m_directConnected ? Source::Direct
         : hasRadioRelay() ? Source::Radio : Source::Offline;

@@ -105,7 +105,7 @@ SpeApplet::SpeApplet(QWidget* parent)
     // ── PWR row ───────────────────────────────────────────────────────────
     m_pwrLabel = makeValueLabel(this);
     m_pwrLabel->setText("PWR");
-    m_pwrGauge = new HGauge(0.0f, 1600.0f, 1500.0f, "", "",
+    m_pwrGauge = new HGauge(0.0f, 1600.0f, 1500.0f, "", tr("watts"),
         evenTicks(1600.0f), this, 1450.0f);
     m_pwrGauge->setWindowPeakEnabled(true);
     m_pwrGauge->setAccessibleName(tr("Output power"));

@@ -96,6 +96,11 @@ On a radio without transmit-monitor control, `mon_enable` ON and
 `mon_enable` OFF remains accepted, including to clear a monitor state left by a
 previous radio. Radios that expose monitor control keep their normal behavior.
 
+`rx_apf_enable` ON works in CW modes on radios that provide an audio peaking
+filter for the slice. Anywhere else it leaves the slice unchanged and notifies
+other clients of the slice's current APF state. `rx_apf_enable` OFF is always
+accepted.
+
 ### WSJT-X
 
 Use a WSJT-X build with TCI support (WSJT-X Improved, or WSJT-X 3.x).
@@ -173,12 +178,15 @@ Several TCI programs can be connected at once, and each keys the slice it asked 
 
 TCI audio is sent and received as binary frames on the same WebSocket.
 
+TCI 2.1 clients can use the packet counter in the stream header to detect missing or out-of-order RX audio and TX timing packets. Each client has its own sequence for each receiver, and TX timing has a separate sequence. Every sequence starts at 0. A receiver's sequence starts again at 0 when the client stops and restarts its audio or asks for a different receiver, and TX timing starts again at 0 with each transmission. All sequences start again at 0 whenever the radio switches between receive and transmit, including brief switches that AetherSDR does not report with `trx:`, so treat a count of 0 as the start of a new sequence, not as lost packets. The count wraps modulo 2^32, so 0 is also the normal next value after the maximum, 4294967295.
+
 - **Audio doesn't flow until the client asks for it** with `audio_start:<receiver>;`.
 - **PC Audio does not need to be on.** On a FlexRadio, TCI receive audio comes from DAX channels that the TCI server claims for itself; your speaker volume and mute don't affect it. On other radios it comes straight from the slice.
 - RTL-SDR receive audio follows the stable receiver map and remains independent of speaker gain and mute; receiver squelch still applies. Normal launches offer one RTL receiver. Extra receivers belong to the [process-only evaluation](./rtl-sdr.md#multi-receiver-evaluation), not a higher production limit. RTL has no transmit or IQ export.
 - If a client reconnects more than 10 seconds later, its receive audio is re-bound to the right DAX channels automatically.
 - TX audio from a client is resampled from the rate the client declares, so 8, 12 and 24 kHz programs are not mis-pitched.
 - **DAX goes back the way it was after each transmission.** On a FlexRadio, TCI turns on the radio's DAX transmit input while a client transmits, then restores it once the radio is back in receive, so your next microphone transmission is not silent. Disconnecting or switching radios discards the previous session's DAX hold.
+- **While a TCI client sends transmit audio, audio played into the DAX TX device is not sent.** It is sent again about 200 ms after the TCI client's audio stops, and it shows up as `tci_active` in **Help → Slice Troubleshooting…**.
 
 ### Sample rate and format
 
@@ -294,6 +302,7 @@ Notes:
 - `rx_ctun_ex:<trx>,<bool>;` is accepted as a Thetis extension. It switches center lock on that receiver's slice, inverted: `true` (click-tune on) turns center lock off, `false` turns it on. TCI Remote sends `rx_ctun_ex:0,true;` on connect.
 - `volume` is in dB, as the spec defines it; the older percent form is still accepted. It is the same master level as the title-bar slider: the computer's level with PC Audio on, the radio's Line Out level with it off. `mic_level` is a global 0–100 %.
 - `sql_level` is a threshold in dB, −140 to 0, as the spec defines it. A positive value (the 0–100 level older builds took) is ignored. −140 dB, or any value at or below what the lowest level is reported as, opens the squelch fully. The slice stores a 0–100 level, so the reply states the threshold that level really gives: on a Flex the top of the scale is −60 dB, and any higher value is answered as −60.
+- `agc_mode` uses the spec's three modes: `normal`, `fast` and `off`. `normal` selects the radio's Med AGC, and a slice on Slow, which TCI has no mode for, reads as `normal`. A word the spec does not define, such as `med` or `slow`, is ignored.
 - `agc_gain` is the AGC gain in dB, −20 to 120, as the spec defines it. TCI maps the AGC-T control (0–100) onto that range in 1.4 dB steps on every radio: AGC-T 65 reads as 71 dB; the default AGC-T depends on the radio. A value outside the range is held at its end. Notifications follow observed threshold changes and state the gain the AGC-T step really gives. A request discarded because the receive path changed announces no requested value. With a KiwiSDR replacing the receiver, `agc_gain` carries the KiwiSDR's AGC threshold in dB unchanged.
 - The server also broadcasts which slice has focus in the GUI, plus DSP, squelch, RIT/XIT and TX power when they change.
 - Opening a slice announces `rx_enable:<trx>,true;` and its `tx_enable` permission. Closing a slice sends `tx_enable:<trx>,false;` and `rx_enable:<trx>,false;` after approximately 500 ms. A band-change recreation within that window keeps its receiver number and sends no close notifications; surviving receivers keep their numbers. TX permission still follows ownership, mode, and panadapter inhibits. `trx_count` is not re-sent.
@@ -309,7 +318,7 @@ Notes:
 
 ### Tune notifications
 
-`tune:<trx>,true|false;` is broadcast to **every** client on every tune edge, whether the tune came from the TX applet, any TCI client or the radio, and it follows the matching `trx:`. A `tune:` SET always gets an answer, and the init burst includes the current `tune:` state. A tune that a TCI client started stops when that client disconnects or the server stops. `tune:-1,true` keys nothing.
+`tune:<trx>,true|false;` is broadcast to **every** client on every tune edge, whether the tune came from the TX applet, any TCI client or the radio, and it follows the matching `trx:`. A `tune:` SET always gets an answer, and the init burst includes the current `tune:` state. A tune that a TCI client started stops when that client disconnects or the server stops. As TCI 2.1 §3.5 describes, another client's `tune:<trx>,false` is refused until 200 ms after that client started the tune (a repeated start does not restart the window), and is answered with `tune:<trx>,true;`; after that it stops the tune. AetherSDR's own stops (TUNE, TX cancel, emergency stop, the transmit time-out) always apply, and any client can stop a tune started in AetherSDR or by the radio. `tune:-1,true` keys nothing.
 
 ### Sensor telemetry
 
@@ -397,7 +406,7 @@ as it needs, and may send none. On a Hermes-Lite 2 with one receiver, for
 example:
 
 ```
-aethersdr_ext:1,tx_filter_band,hl2,rx_antenna,tx_antenna,rx_rf_gain,rx_auto_rf_gain,rx_overload,tx_power_max;
+aethersdr_ext:1,tx_filter_band,hl2,rx_antenna,tx_antenna,rx_rf_gain,rx_auto_rf_gain,rx_overload,tx_power_max,active_slice;
 aethersdr_tx_filter_band:0,100,2900;
 aethersdr_hl2_filter_board:n2adr_rxtx,false;
 aethersdr_rx_antennas:0,ANT;
@@ -409,6 +418,7 @@ aethersdr_rx_rf_gain:0,20;
 aethersdr_rx_auto_rf_gain:false;
 aethersdr_rx_overload:clean,false,0;
 aethersdr_tx_power_max:0,5;
+aethersdr_active_slice:0,A;
 ```
 
 On a radio that offers no item, the answer is `aethersdr_ext:1;` alone.
@@ -420,8 +430,9 @@ On a radio that offers no item, the answer is `aethersdr_ext:1;` alone.
   that changes. A command for an item not in the list is ignored.
 - The enable is per connection. `aethersdr_ext_enable:false;` stops all
   extension traffic to that client, and so does disconnecting.
-- The older extensions (`rx_record`, `rx_play`, `tx_gain`, `active_slice`,
-  `rx_ctun_ex`) work without the enable, as before.
+- The older extensions (`rx_record`, `rx_play`, `tx_gain`, `rx_ctun_ex`)
+  work without the enable. The legacy `active_slice` command is an explicit
+  read.
 
 #### Asking for a new extension
 
@@ -453,6 +464,21 @@ saying so on the pull request. The contributor rules are in
 [`AGENTS.md`](https://github.com/aethersdr/AetherSDR/blob/main/AGENTS.md#tci-extensions-beyond-tci-21)
 and were ruled on
 [#7312](https://github.com/aethersdr/AetherSDR/issues/7312).
+
+#### Focused slice: `active_slice`
+
+After enabling the extension set, a controller receives
+`aethersdr_active_slice:<trx>,<letter>;` for the currently focused slice and
+when focus moves or the radio changes that slice's letter. To ask for the
+current focus, send `aethersdr_active_slice;`. With no focused slice, the
+server sends no state line or reply. The control surface follows the main
+window's selection and can still choose its own receiver for other commands.
+
+Clients upgrading from the automatic legacy `active_slice` messages must
+enable the extension and read `aethersdr_active_slice`. The legacy
+`active_slice;` or `active_slice:<trx>;` queries still answer when a slice has
+focus. The server sends no automatic active-slice messages in the initial
+TCI burst.
 
 #### TX passband: `tx_filter_band`
 
@@ -728,6 +754,12 @@ aethersdr_tx_power_max:0;         # the same, naming the transmitting receiver
 ## Troubleshooting
 
 The **TCI / CAT / rigctld** category in **Help → Support & Diagnostics...** logs the TCI server. See [Support and Logging](./support-and-logging.md).
+
+For a headless capture from the TCI WebSocket listener, an enabled agent
+automation bridge can run `tci monitor start`, inspect recent commands with
+`tci monitor status 50`, and stop and export the capture with
+`tci monitor stop` and `tci monitor export <path>`. The export identifies
+the peer and direction for each captured command and reply.
 
 ### The server won't start because port 50001 is in use
 

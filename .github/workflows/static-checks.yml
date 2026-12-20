@@ -194,6 +194,22 @@ jobs:
       - name: Engine/UI dependency direction
         run: python tools/check_engine_boundary.py --strict
 
+      - name: TX wire boundary and producer manifest
+        env:
+          TX_REVIEW_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python tools/test_check_tx_wire.py
+          python tools/test_gen_tx_producers.py
+          python tools/check_tx_wire.py
+          if [ -n "$TX_REVIEW_BASE" ]; then
+            python tools/check_tx_wire.py --base "$TX_REVIEW_BASE"
+          fi
+          python tools/gen_tx_producers.py --check
+
+      - name: Radio family gating
+        if: ${{ !cancelled() }}
+        run: python tools/check_family_gating.py
+
       # The aetherd burndown table is generated from live gui→engine includes
       # plus its tag/status sidecars. Keep the committed catalogue synchronized
       # and require every live touchpoint to carry a valid semantic tag so the
@@ -339,7 +355,7 @@ jobs:
 
       # ── The per-PR test gate in ci.yml is FROZEN. ci.yml runs no Linux tests
       # and a short allow-list of platform-toolchain tests behind `ctest -R`
-      # steps; the full suite runs unfiltered on every push to main
+      # steps; the full suite runs unfiltered post-merge on main
       # (full-suite.yml) and again weekly under the sanitizers
       # (sanitizers.yml), and every add_test() in tests/tests.cmake that the
       # default configure builds joins both the moment it is declared. This

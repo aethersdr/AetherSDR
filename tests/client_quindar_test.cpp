@@ -354,10 +354,68 @@ void test_coalesceReEngage()
     report("coalesceReEngage is no-op when not Disengaging", !noop);
 }
 
+void test_monoSidetoneFrameLayout()
+{
+    ClientQuindarTone monoTone;
+    ClientQuindarTone stereoTone;
+    for (ClientQuindarTone* tone : {&monoTone, &stereoTone}) {
+        tone->prepare(kSampleRate);
+        tone->setEnabled(true);
+        tone->startIntro();
+    }
+
+    constexpr int kFrames = 480;
+    std::vector<float> mono(kFrames + 1, 0.25f);
+    std::vector<float> stereo(kFrames * 2, 0.25f);
+    monoTone.processSidetone(mono.data(), kFrames, kSampleRate, 1);
+    stereoTone.processSidetone(stereo.data(), kFrames, kSampleRate, 2);
+
+    bool matches = mono.back() == 0.25f;
+    for (int i = 0; i < kFrames; ++i) {
+        matches = matches && mono[i] == stereo[2 * i] && mono[i] == stereo[2 * i + 1];
+    }
+    report("mono sidetone matches each stereo channel and preserves the sentinel",
+           matches && peakAbs(stereo) > 0.3f);
+}
+
+static void testLocalPlayback()
+{
+    ClientQuindarTone tone;
+    tone.prepare(48000);
+    tone.setEnabled(true);
+    tone.setDurationMs(100);
+    const auto audibleBlocks = [&] {
+        int count = 0;
+        for (int i = 0; i < 300; ++i) {
+            float samples[960]{};
+            tone.processSidetone(samples, 480, 48000, 2);
+            if (std::ranges::any_of(samples, [](float v) { return std::abs(v) > 0.001f; })) {
+                ++count;
+            }
+        }
+        return count;
+    };
+    for (bool intro : {true, true, false}) {
+        tone.audition(intro);
+        report("preview plays once without TX", audibleBlocks() == 10 && tone.phase() == Phase::Idle);
+    }
+    tone.startIntro();
+    report("stalled intro plays once", audibleBlocks() == 10 && tone.phase() == Phase::Engaging);
+    tone.startOutro();
+    report("stalled outro plays once", audibleBlocks() == 10 && tone.phase() == Phase::Disengaging);
+    tone.forceIdle();
+    tone.setEnabled(false);
+    tone.audition(true);
+    report("disabled preview is silent", audibleBlocks() == 0);
+    tone.setEnabled(true);
+    report("disabled preview is discarded", audibleBlocks() == 0);
+}
+
 int main()
 {
     std::printf("Running ClientQuindarTone test harness…\n\n");
 
+    testLocalPlayback();
     test_disabledIsBypass();
     test_phaseTransitionsCorrectly();
     test_introToneFrequency();
@@ -368,6 +426,7 @@ int main()
     test_morseBKEncodesCorrectElements();
     test_outroDurationMs();
     test_coalesceReEngage();
+    test_monoSidetoneFrameLayout();
 
     std::printf("\n%s — %d failure(s)\n",
         g_failed == 0 ? "ALL PASS" : "FAIL",

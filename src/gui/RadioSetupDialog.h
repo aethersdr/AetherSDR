@@ -6,6 +6,7 @@
 
 #include <QHash>
 #include <QPointer>
+#include <QString>
 #include <QStringList>
 #include <QVector>
 #include <array>
@@ -44,6 +45,7 @@ class Kpa500Connection;
 class Kat500Model;
 class Kxpa100Model;
 class LpMeterConnection;
+class Lp500Connection;
 class MicrohamTrioModel;
 struct PeripheralDeviceUi;
 
@@ -68,7 +70,8 @@ public:
                               Kat500Model* kat500 = nullptr,
                               Kxpa100Model* kxpa100 = nullptr,
                               RfkitConnection* rfkit = nullptr,
-                              MicrohamTrioModel* trio = nullptr);
+                              MicrohamTrioModel* trio = nullptr,
+                              Lp500Connection* lp500 = nullptr);
     void selectTab(const QString& tabName);
     void done(int result) override;
     // Like selectTab("Serial & Controllers"), but also scrolls the page so
@@ -94,8 +97,20 @@ public:
     // been built (m_automationBridgeBtn == nullptr).
     void reportAutomationBridgeStartResult(bool ok);
 
+    // The system input level shown under PC Audio Devices. Read-only: the
+    // owner of the source asks for confirmation and makes any change.
+    struct InputLevelSource {
+        bool supported{false};
+        std::function<QString()> levelText;   // empty: the device reports none
+        std::function<bool()> canRaise;
+    };
+    void setInputLevelSource(InputLevelSource source);
+    void refreshInputLevel();
+
 signals:
     void txBandSettingsRequested();
+    void raiseInputLevelRequested();
+    void soundSettingsRequested();
     void serialSettingsChanged();
     // The LP-100A poll interval the connection now uses, for the applet tooltip.
     void lpMeterPollIntervalChanged(int ms);
@@ -234,6 +249,8 @@ private:
                           const std::function<void()>& refresh);
     void buildTrioDevice(PeripheralDeviceUi& ui, QWidget* stackParent,
                          const std::function<void()>& refresh);
+    void buildLp500Device(PeripheralDeviceUi& ui, QWidget* stackParent,
+                          const std::function<void()>& refresh);
     PeripheralDeviceUi* peripheralDevice(const QString& id) const;
     QWidget* buildUiEnhancementsTab();
     // Phase 2 of GHSA-wfx7-w6p8-4jr2 (#2951) — Pinned Certificates list
@@ -273,6 +290,7 @@ private:
     SpeConnection* m_spe{nullptr};
     VkampConnection* m_vkamp{nullptr};
     LpMeterConnection* m_lpMeter{nullptr};
+    Lp500Connection* m_lp500{nullptr};
     Kpa1500Connection* m_kpa1500{nullptr};
     RfkitConnection* m_rfkit{nullptr};
     Kpa500Connection* m_kpa500{nullptr};
@@ -405,6 +423,8 @@ private:
     // with or without closing the dialog. A QMediaDevices watcher on the page
     // drives the same lambda so the pane also updates while it is open.
     std::function<void()>     m_audioDeviceReseed;
+    InputLevelSource          m_inputLevelSource;
+    std::function<void()>     m_inputLevelRefresh;   // set once the Audio page is built
     QMetaObject::Connection   m_droopStatusConnection;
     // The HL2 Hardware page's reseed on extensionStatus("hl2", "hw").
     QMetaObject::Connection   m_hl2HwStatusConnection;

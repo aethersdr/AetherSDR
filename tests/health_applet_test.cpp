@@ -5,7 +5,9 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QLabel>
+#include <QMetaObject>
 #include <QThread>
+#include <QTimer>
 
 #include <cmath>
 #include <cstdio>
@@ -167,6 +169,51 @@ void testSustainedHighSwrStillWarnsAtLowPower()
            statusText(applet) == QStringLiteral("GROUND?"), statusText(applet));
 }
 
+void testRadioPowerStraddlesActiveThreshold()
+{
+    MeterModel model;
+    defineTxMeters(model);
+    HealthApplet applet;
+    applet.setMeterModel(&model);
+    applet.show();
+
+    // Drive exactly two 50 ms frames per slow radio sample, even on a busy runner.
+    QTimer* tick = applet.findChild<QTimer*>(QString(), Qt::FindDirectChildrenOnly);
+    if (!tick || tick->interval() != 50) {
+        report("HLTH frame timer is available", false);
+        return;
+    }
+    tick->stop();
+    const auto advance = [tick]() {
+        return QMetaObject::invokeMethod(tick, "timeout", Qt::DirectConnection)
+            && QMetaObject::invokeMethod(tick, "timeout", Qt::DirectConnection);
+    };
+
+    // Each low sample is below the instantaneous SWR threshold. Admit the
+    // highs only, without restarting the settle window on every low sample.
+    for (int i = 0; i < 17; ++i) {
+        if (i > 0) {
+            QThread::msleep(100);
+        }
+        const bool high = i % 2 == 0;
+        sendMeters(model, high ? 0.76f : 0.74f, high ? 3.0f : 1.0f);
+        if (!advance()) {
+            report("HLTH frames advance", false);
+            return;
+        }
+        if (i == 6) {
+            report("four qualifying ratios cannot satisfy the five-sample quorum",
+                   statusText(applet) == QStringLiteral("OK"), statusText(applet));
+        }
+    }
+    report("HLTH warns across repeated 0.75 W threshold crossings",
+           statusText(applet) == QStringLiteral("GROUND?"), statusText(applet));
+    sendMeters(model, 0.001f, 3.5f);
+    const bool advanced = advance();
+    report("unkey immediately ends a qualified warning",
+           advanced && statusText(applet) == QStringLiteral("IDLE"), statusText(applet));
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -177,6 +224,7 @@ int main(int argc, char** argv)
     testKeyTransientDoesNotPoisonBaseline();
     testIntermittentSwrOutliersDoNotLatchWarning();
     testSustainedHighSwrStillWarnsAtLowPower();
+    testRadioPowerStraddlesActiveThreshold();
 
     std::printf("\n%d health applet test(s) failed\n", g_failed);
     return g_failed == 0 ? 0 : 1;

@@ -44,6 +44,6 @@ buildExtendedMemoryRecallFrames(
     std::uint8_t to, CivMode mode, bool dataMode, int filter,
     RepeaterOffsetDirection direction, int offsetHz, std::uint8_t accessMode,
     double txToneHz, double rxToneHz, int dtcsCode,
-    bool dtcsTxReverse, bool dtcsRxReverse);
+    bool dtcsTxReverse, bool dtcsRxReverse, bool includeMode = true);
 
 }

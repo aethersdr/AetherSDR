@@ -921,6 +921,7 @@ set(CORE_SOURCES
     src/core/control/RadioResourceAdapter.cpp # normalized model resources
     src/core/control/AppControlHost.cpp # the app serving the local endpoint (--control-socket)
     src/core/control/RadioTelemetryAdapter.cpp # bounded read-only telemetry
+    src/core/control/SpectrumFrameTap.cpp     # data plane: latest-frame-wins spectrum + binary frame
     src/core/control/ModelSliceFrequencyTarget.cpp # validated non-keying intents
     src/core/control/ModelReceiveControlTarget.cpp # typed receive operations
     src/core/control/RadioCatalogue.cpp       # bounded normalized discovery resource
@@ -961,6 +962,10 @@ set(CORE_SOURCES
     src/core/backends/flex/CommandParser.cpp    # SmartSDR wire line parse/build
     src/core/backends/flex/PanadapterStream.cpp # SmartSDR VITA-49 UDP receiver (DAX/IQ)
     src/core/backends/flex/VitaDscpMarker.cpp
+    src/core/backends/flex/SmartLinkCredentials.cpp
+    src/core/backends/flex/FlexWanSession.cpp
+    src/models/SmartLinkAccountModel.h
+    src/core/backends/flex/SmartLinkAccountModel.cpp
     src/core/backends/flex/SmartLinkClient.cpp  # SmartLink WAN auth + radio list
     src/core/backends/flex/WanConnection.cpp    # SmartLink TLS transport (#5554 §2.6)
     src/core/backends/sim/SimBackend.cpp     # demo mode — 2nd IRadioBackend (RFC #4288)
@@ -1026,6 +1031,7 @@ set(CORE_SOURCES
     src/core/backends/rtl/RtlRfExtractor.cpp
     src/core/backends/rtl/RtlReceiverRegistry.cpp # RFC #5468 prepared receiver ownership; no USB dependency
     ${AETHER_SETTINGS_SOURCES}
+    src/core/SettingsCli.cpp        # AetherSDR --config
     src/core/RadioStateMemory.cpp   # RFC #4603 client-side radio memory
     src/core/RtlSliceSettings.cpp   # RFC #5468 persistence foundation
     src/core/RtlDeviceSettings.cpp  # accepted per-device calibration and IQ controls
@@ -1051,6 +1057,7 @@ set(CORE_SOURCES
     src/core/AudioEngine.cpp
     src/core/TxCaptureBuffer.cpp
     src/core/TxMicChannelNormalizer.cpp
+    src/core/OsInputVolume.cpp
     src/core/TxVoiceProcessor.cpp
     src/core/ChannelStripPresets.cpp
     src/core/AetherRxProfiles.cpp
@@ -1194,6 +1201,8 @@ set(CORE_SOURCES
     src/core/RfkitConnection.cpp
     src/core/LpMeterProtocol.cpp
     src/core/LpMeterConnection.cpp
+    src/core/Lp500Protocol.cpp
+    src/core/Lp500Connection.cpp
     src/core/FirmwareUploader.cpp
     src/core/WaveformInstaller.cpp
     src/core/TailnetShimClient.cpp    # in-radio tailnet shim provisioning API (prototype)
@@ -1303,6 +1312,7 @@ set(CORE_SOURCES
     src/core/tnc/HeardList.cpp
     src/core/tnc/KissFraming.cpp
     src/core/tnc/KissTncServer.cpp
+    src/core/tnc/AnsiTerminalBuffer.cpp
     src/core/tnc/TncTerminal.cpp
     src/core/hfgateway/ModemHostProtocol.cpp
     src/core/hfgateway/ModemHostSession.cpp
@@ -1505,6 +1515,7 @@ set(GUI_SOURCES
     src/gui/NetworkDiagnosticsDialog.cpp
     src/gui/SystemInfoDialog.cpp
     src/gui/Ax25HfPacketDecodeDialog.cpp
+    src/gui/TncTerminalWidget.cpp
     src/gui/AprsRateGraph.cpp
     src/gui/DStarAccessibility.cpp
     src/gui/DStarModemPage.cpp
@@ -1537,6 +1548,7 @@ set(GUI_SOURCES
     src/gui/TailnetShimDialog.cpp
     src/gui/WsprConfigureWindow.cpp
     src/gui/Ft8ConfigureWindow.cpp
+    src/gui/ReceiverDaxCombo.cpp
     src/gui/QrCodeImage.cpp
     src/gui/ClientRxDspApplet.cpp
     src/gui/DragValuePopup.cpp
@@ -1566,6 +1578,7 @@ set(GUI_SOURCES
     src/gui/Kpa1500Applet.cpp
     src/gui/RfkitApplet.cpp
     src/gui/LpMeterApplet.cpp
+    src/gui/Lp500MeterApplet.cpp
     src/gui/Ctr2ProxyPanel.cpp
     src/gui/FirmwareInstallDialog.cpp
     src/gui/MeterApplet.cpp
@@ -1579,6 +1592,7 @@ set(GUI_SOURCES
     src/gui/CanonSurface.cpp
     src/gui/PanadapterHeader.cpp
     src/gui/FramelessMessageBox.cpp
+    src/gui/MicInputLevelController.cpp
     src/gui/ProfileManagerDialog.cpp
     src/gui/SettingsBrowserDialog.cpp
     src/gui/ProfileImportExportDialog.cpp
@@ -1588,6 +1602,7 @@ set(GUI_SOURCES
     src/gui/MiniPanApplet.cpp
     src/gui/RangeSlider.cpp
     src/gui/PanadapterStack.cpp
+    src/gui/FloatingRestoreMarkers.cpp
     src/gui/PanLayoutDialog.cpp
     src/gui/AppletPanel.cpp
     src/gui/KiwiSdrApplet.cpp
@@ -2683,7 +2698,6 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_smartsdr_command.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_tcp_frame_buffer.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_vita_packet_validator.c
-        ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/discovery_client.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/digital_voice_mode_registry.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/digital_voice_slice_ownership.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/digital_voice_tx_gate.c
@@ -2702,7 +2716,6 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/vita_packet_sequence.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/vita_output.c
-        ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/bit_pattern_matcher.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/gmsk_modem.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/aether_vocoder_backend.cpp
@@ -2712,18 +2725,6 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         ${DIGITAL_VOICE_WAVEFORM_DIR}/main.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/resampler.c
     )
-
-    # ThumbDV is vendored C code and is also compiled directly by its queue
-    # test, so suppress platform deprecation warnings at the source boundary.
-    if(MSVC)
-        set_source_files_properties(
-            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
-            PROPERTIES COMPILE_FLAGS "/w")
-    else()
-        set_source_files_properties(
-            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
-            PROPERTIES COMPILE_FLAGS "-w")
-    endif()
 
     add_executable(aether-dv-waveform ${DIGITAL_VOICE_WAVEFORM_SOURCES})
     set_target_properties(aether-dv-waveform PROPERTIES
@@ -2771,7 +2772,9 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         RUNTIME_OUTPUT_DIRECTORY "${DIGITAL_VOICE_WAVEFORM_RUNTIME_DIR}"
     )
     if(NOT MSVC)
-        target_compile_options(aether-dv-waveform PRIVATE -w)
+        # The vendor command and thread callbacks have fixed signatures.
+        target_compile_options(aether-dv-waveform PRIVATE
+            -Wall -Wextra -Wno-unused-parameter)
     endif()
     add_custom_command(TARGET aether-dv-waveform POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${DIGITAL_VOICE_WAVEFORM_CONFIG_DIR}"

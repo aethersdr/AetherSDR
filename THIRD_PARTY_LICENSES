@@ -873,7 +873,9 @@ identical in 2.7.0 and 3.0.2), built into the AetherWSPR binaries
 (resources/waveforms/AetherWSPR.ssdr_waveform). main() is renamed and FFTW is
 replaced by a small FFT (fftw_compat.c). wsprd/osdwspr.c and grayline.c are C
 translations of WSJT-X's Fortran (osdwspr.f90, indexx.f90, grayline.f90,
-sun.f90, grid2deg.f90). The GPL text is at tools/wspr-agent/wsprd/COPYING.
+sun.f90, grid2deg.f90). AetherSDR adjusts the Fano threshold loop in fano.c
+and reuses candidate codewords in osdwspr.c to reduce decoder CPU time.
+The GPL text is at tools/wspr-agent/wsprd/COPYING.
 
   Copyright: Copyright 2001-2018 Joe Taylor, K1JT
              Copyright 2014-2018 Steven Franke, K9AN

@@ -216,6 +216,8 @@ chooses which one it uses (on Lynovation's firmware, **USB TCI** in its
   SmartLink), its row stops with the reason after the first try, and it
   starts again automatically only when AetherSDR next connects to a radio.
 - No audio travels over USB TCI.
+- AGC over USB TCI has three modes: Off, Normal (the radio's Med) and Fast.
+  Slow is not available over TCI.
 - When the controller is unplugged or stopped, or goes silent for 15
   seconds, its TCI client is disconnected and anything it keyed is released.
 

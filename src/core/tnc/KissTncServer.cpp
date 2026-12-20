@@ -180,6 +180,7 @@ void KissTncServer::onReadyRead()
     // the first frame is delivered. Remaining decoded frames cannot remint it.
     const std::shared_ptr<TxController> controller = it->controller;
     const QString peer = it->peer;
+    kiss::TxParameters params = it->txParams;
     const QPointer<KissTncServer> self(this);
 
     for (const QByteArray& frame : frames) {
@@ -199,7 +200,7 @@ void KissTncServer::onReadyRead()
             qCDebug(lcAx25).noquote()
                 << QStringLiteral("KISS TX from %1: %2 AX.25 bytes (frame #%3)")
                        .arg(peer).arg(payload.size()).arg(m_framesFromClients);
-            emit ax25FrameFromClient(payload, input);
+            emit ax25FrameFromClient(payload, input, params);
         } else if (command == kiss::kCmdReturn) {
             qCDebug(lcAx25).noquote()
                 << QStringLiteral("KISS exit (return) from %1 — ignored on a TCP link").arg(peer);
@@ -207,7 +208,12 @@ void KissTncServer::onReadyRead()
             qCDebug(lcAx25).noquote()
                 << QStringLiteral("KISS param from %1: cmd=0x%2 bytes=%3")
                        .arg(peer).arg(command, 2, 16, QLatin1Char('0')).arg(payload.size());
-            emit kissParameterReceived(command, payload);
+            if (params.apply(command, payload)) {
+                // An earlier frame's handler may have closed this client.
+                if (const auto client = m_clients.find(socket); client != m_clients.end()) {
+                    client->txParams = params;
+                }
+            }
         }
         if (!self || (controller && !controller->valid())) {
             return;

@@ -4,6 +4,9 @@
 
 #include "core/SerialOpenError.h"
 
+#include <QString>
+#include <QtLogging>
+
 #include <cerrno>
 #include <cstdio>
 
@@ -151,6 +154,65 @@ void testOtherAndWin32()
     check(!serialOpenFailureAdvice(f).isEmpty(), "advice is never empty");
 }
 
+
+// A port that was open and then closed with an error was unplugged, not
+// refused (#7581): it is never worded as an open failure.
+void testDeviceLossWording()
+{
+    SerialOpenFailure f;
+    f.kind = SerialOpenFailureKind::NotFound;
+    f.device = QStringLiteral("/dev/ttyUSB0");
+    f.error = QStringLiteral("Input/output error");
+
+    const SerialFailureText refused = serialFailureText(f, false);
+    check(refused.title == QStringLiteral("Serial Port Open Failed")
+              && refused.summary == serialOpenFailureSummary(f),
+          "a failed open keeps the open-failure title and summary");
+
+    const SerialFailureText lost = serialFailureText(f, true);
+    check(lost.title == QStringLiteral("Serial Device Disconnected"),
+          "a lost device has its own title");
+    check(lost.summary == QStringLiteral("/dev/ttyUSB0 was disconnected: Input/output error"),
+          "a lost device names the device and the OS error");
+    check(!lost.summary.contains(QStringLiteral("Can't open")),
+          "a lost device is not worded as an open failure");
+
+    f.nativeCode = 5;
+#ifdef Q_OS_WIN
+    const QString suffix = QStringLiteral(" (Windows error 5)");
+#else
+    const QString suffix = QStringLiteral(" (errno 5)");
+#endif
+    check(serialFailureText(f, true).summary.endsWith(suffix),
+          "a lost device carries the native error code when known");
+
+    f.error.clear();
+    f.nativeCode = 0;
+    check(serialFailureText(f, true).summary == QStringLiteral("/dev/ttyUSB0 was disconnected"),
+          "a lost device without OS text still reads as a disconnect");
+}
+
+
+#ifndef Q_OS_WIN
+// An error Qt raises on an open port is classified by the errno behind its
+// text (#7581): the device-gone errnos are NotFound with their code, and
+// anything else is Other.
+void testPortErrorClassification()
+{
+    for (const int code : {EIO, ENXIO, ENODEV, ENOENT}) {
+        const SerialPortLoss loss = classifySerialPortError(qt_error_string(code));
+        check(loss.kind == SerialOpenFailureKind::NotFound && loss.nativeCode == code,
+              "a device-gone errno is NotFound and carries that errno");
+    }
+    for (const QString& text : {qt_error_string(EAGAIN), qt_error_string(EBADF),
+                                QStringLiteral("Unknown error")}) {
+        const SerialPortLoss loss = classifySerialPortError(text);
+        check(loss.kind == SerialOpenFailureKind::Other && loss.nativeCode == 0,
+              "any other error is Other, with no errno claimed");
+    }
+}
+#endif
+
 } // namespace
 
 int main()
@@ -160,6 +222,10 @@ int main()
     testNotFound();
     testInUse();
     testOtherAndWin32();
+    testDeviceLossWording();
+#ifndef Q_OS_WIN
+    testPortErrorClassification();
+#endif
     if (g_failures == 0)
         std::printf("serial_open_error_test: all checks passed\n");
     return g_failures == 0 ? 0 : 1;

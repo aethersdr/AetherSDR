@@ -9,8 +9,11 @@
 #include "core/TciExtensionSet.h"
 #include "core/TciProtocol.h"
 #include "core/TciServer.h"
+#include "core/backends/SliceDelta.h"
+#include "core/backends/sim/SimBackend.h"
 #include "models/DaxIqModel.h"
 #include "models/RadioModel.h"
+#include "models/SliceModel.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -47,6 +50,11 @@ public:
     static bool attached(TciServer& server, TciClient* client)
     {
         return server.clientStateFor(client) != nullptr;
+    }
+    static void attachWithInitialState(TciServer& server, TciClient* client)
+    {
+        client->inProcess = true;
+        server.addClient(client);
     }
     static QStringList offeredTokens(TciServer& server)
     {
@@ -412,6 +420,78 @@ void spin(int ms)
     }
 }
 
+void activeSliceIsOptIn()
+{
+    RadioModel model;
+    TciServer server(&model);
+    RadioInfo demo;
+    demo.name = SimBackend::demoModelName();
+    demo.model = SimBackend::demoModelName();
+    demo.serial = SimBackend::demoSerial();
+    demo.family = SimBackend::familyName();
+    demo.address = QHostAddress::LocalHost;
+    demo.port = 4992;
+    model.connectToRadio(demo);
+    for (int attempt = 0; attempt < 40 && (!model.isConnected() || model.slices().isEmpty());
+         ++attempt) {
+        spin(25);
+    }
+    check(model.isConnected() && !model.slices().isEmpty(), "demo fixture connects without sockets");
+    if (!model.isConnected() || model.slices().isEmpty()) {
+        return;
+    }
+    SliceModel* slice = model.slices().first();
+    SliceDelta initial;
+    initial.active = true;
+    initial.letter = QStringLiteral("A");
+    slice->applyChanges(initial);
+    server.wireSlice(slice->sliceId(), slice);
+
+    Wire enabled;
+    Wire plain;
+    TciExtensionSetTest::attachWithInitialState(server, enabled.client);
+    TciExtensionSetTest::attachWithInitialState(server, plain.client);
+    const QString initialBurst = plain.take().join(QString());
+    check(initialBurst.contains(QStringLiteral("ready;"))
+              && !initialBurst.contains(QStringLiteral("active_slice:"))
+              && !initialBurst.contains(QStringLiteral("aethersdr_")),
+          "a plain client's init burst has no automatic active-slice line");
+    enabled.take();
+
+    plain.send("aethersdr_active_slice;");
+    check(plain.take().isEmpty(), "the active-slice GET requires opt-in");
+    enabled.send("aethersdr_ext_enable:true;");
+    const QStringList offered = enabled.take();
+    check(!offered.isEmpty() && offered.first().contains(QStringLiteral(",active_slice"))
+              && offered.contains(QStringLiteral("aethersdr_active_slice:0,A;"))
+              && plain.take().isEmpty(),
+          "enable lists active slice and sends its seed only to the requesting peer");
+
+    SliceDelta relabel;
+    relabel.letter = QStringLiteral("B");
+    slice->applyChanges(relabel);
+    check(enabled.take().contains(QStringLiteral("aethersdr_active_slice:0,B;"))
+              && !plain.take().join(QString()).contains(QStringLiteral("active_slice:")),
+          "a relabel reaches only the subscribed peer");
+    enabled.send("aethersdr_active_slice;");
+    check(enabled.take() == QStringList{QStringLiteral("aethersdr_active_slice:0,B;")},
+          "the opt-in GET returns the current focused slice");
+    enabled.send("aethersdr_active_slice:0,C;");
+    check(enabled.take().isEmpty() && slice->letter() == QStringLiteral("B"),
+          "the opt-in command does not change focus or its display letter");
+    plain.send("active_slice:0;");
+    check(plain.take().contains(QStringLiteral("active_slice:0,B;"))
+              && !enabled.take().join(QString()).contains(QStringLiteral("active_slice:")),
+          "the frozen legacy GET still gives an explicit reply to the requester");
+
+    enabled.send("aethersdr_ext_enable:false;");
+    relabel.letter = QStringLiteral("C");
+    slice->applyChanges(relabel);
+    check(!enabled.take().join(QString()).contains(QStringLiteral("active_slice:"))
+              && !plain.take().join(QString()).contains(QStringLiteral("active_slice:")),
+          "disabling stops active-slice traffic");
+}
+
 // The groups' change notice: one posted send per event-loop turn, then a rate
 // limit with one trailing send. Interval generous against a loaded host.
 void noticeCoalescesAndLimits()
@@ -491,6 +571,7 @@ int main(int argc, char** argv)
     handlerThatRegisters();
     resentHookAndReannounce();
     noticeCoalescesAndLimits();
+    activeSliceIsOptIn();
 
     std::printf("%d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -253,6 +253,15 @@ static void capabilitiesSeam()
     const RadioCapabilities caps = b.capabilities();
     check(caps.extensionNamespaces == QVector<QString>{QStringLiteral("hl2")},
           "advertises exactly the hl2 extension namespace");
+    check(!caps.hasProfiles && !caps.hasDaxStreams,
+          "HL2 has no profile store or radio-owned DAX streams");
+    check(caps.hasHostNoiseBlanker && !caps.hasRadioSideDsp && !caps.hasExtendedDsp,
+          "HL2 exposes host noise blanking while declaring firmware DSP absent");
+    check(caps.hasPaTemperatureTelemetry && !caps.hasSupplyVoltageTelemetry
+              && !caps.hasMainFanTelemetry,
+          "HL2 declares PA temperature independently of supply and fan telemetry");
+    check(!caps.hasVoiceKeyer && !caps.hasFullDuplex,
+          "HL2 does not declare radio voice keying or full duplex");
     // Disconnected, the slice capacity is the receivers held; connected, it is
     // the receiver ceiling (board count capped by the link budget at the span).
     check(caps.maxSlices == 1, "disconnected: maxSlices is the one receiver held");

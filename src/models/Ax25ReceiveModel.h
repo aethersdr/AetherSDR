@@ -41,6 +41,11 @@ public:
     bool isEnabled() const;
     DecoderAudioModel::RouteStatus routeStatus() const;
 
+    // Lock-free carrier-sense / DCD indicator for half-duplex CSMA.
+    // Returns false when disabled or while TX blanking is active.
+    bool channelBusy() const noexcept;
+    void setTxBlanking(bool active) noexcept;
+
 signals:
     void frameDecoded(const AetherSDR::Ax25DecodedFrame& frame,
                       const AetherSDR::Ax25ReceiveContext& context);

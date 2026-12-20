@@ -65,6 +65,16 @@ struct RtlSdrBackendTestAccess {
         connectWith(backend, worker);
         backend.m_connected = false;
     }
+    // Restores as if the device's RtlSlices document held this capture (#6395).
+    static void restoreSavedCapture(RtlSdrBackend& backend, double centerHz, double rateHz)
+    {
+        backend.m_savedSettings = {};
+        backend.m_savedSettings.status = RtlSliceSettings::ReadStatus::Ready;
+        backend.m_savedSettings.document.captureCenterHz = centerHz;
+        backend.m_savedSettings.document.sampleRateHz = rateHz;
+        backend.applyRestoredState({});
+        backend.m_savedSettings = {};
+    }
     static inline RtlCaptureTransaction::Token workerToken;
     static std::vector<int> staleRfMeterIds(const RtlCaptureTransaction::State& prior,
                                             const RtlCaptureTransaction::State& next)
@@ -295,6 +305,38 @@ int main(int argc, char** argv)
     check(rtl::RtlSdrBackend::clampSampleRate(10'000'000u) == 3'000'000u, "clampSampleRate(10M) -> 3000000");
     check(rtl::RtlSdrBackend::clampSampleRate(2'400'000u) == 2'400'000u, "clampSampleRate(2.4M) -> 2400000");
     check(rtl::RtlSdrBackend::clampSampleRate(2'500'000u) == 2'400'000u, "clampSampleRate(2.5M) -> 2400000");
+
+    // #6395: a saved rate above 2.4 MS/s drops USB samples on some hosts while the
+    // pipeline still scales for the programmed rate (audio at 0.8x real time).
+    // Restore never brings it back; an explicit sample_rate.set still may.
+    check(rtl::RtlSdrBackend::restorableSampleRate(3'000'000u) == 2'400'000u,
+          "restorableSampleRate(3M) -> 2400000");
+    check(rtl::RtlSdrBackend::restorableSampleRate(2'400'000u) == 2'400'000u,
+          "restorableSampleRate(2.4M) keeps 2400000");
+    check(rtl::RtlSdrBackend::restorableSampleRate(1'843'200u) == 1'843'200u,
+          "restorableSampleRate keeps rates below the cap");
+    check(rtl::RtlSdrBackend::clampSampleRate(3'000'000u) == 3'000'000u,
+          "an explicit 3.0 MS/s request is still accepted");
+    {
+        RestoredRadioState fast;
+        fast.rfFrequencyHz = 107'100'000.0;
+        fast.sampleRateHz = 3'000'000;
+        backend->applyRestoredState(fast);
+        check(backend->currentOperatingState().sampleRateHz == 2'400'000,
+              "#6395: a restored 3.0 MS/s operating state comes back at 2.4 MS/s");
+
+        rtl::RtlSdrBackendTestAccess::restoreSavedCapture(*backend, 107'850'000.0, 3'000'000.0);
+        const auto slicesState = backend->currentOperatingState();
+        check(slicesState.sampleRateHz == 2'400'000,
+              "#6395: a saved RtlSlices capture at 3.0 MS/s comes back at 2.4 MS/s");
+        check(slicesState.rfFrequencyHz == 107'850'000.0,
+              "#6395: capping the saved rate keeps the saved capture center");
+
+        rtl::RtlSdrBackendTestAccess::restoreSavedCapture(*backend, 107'850'000.0, 1'843'200.0);
+        check(backend->currentOperatingState().sampleRateHz == 1'843'200,
+              "a saved RtlSlices rate below the cap is restored unchanged");
+        backend->applyRestoredState({});
+    }
 
     // 7. Contract rule 6 (#6096): a worker stranded by a failed stopReading()
     // keeps running and stays connected to the backend. Its spectrum must not
