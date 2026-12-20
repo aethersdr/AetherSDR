@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <numbers>
 #include <random>
 #include <vector>
 
@@ -1129,6 +1130,164 @@ void testChannelBusyAndTxBlanking()
            hfBusyNoiseBlocks == 0);
 }
 
+std::vector<uint8_t> withFcs(const QByteArray& body)
+{
+    std::vector<uint8_t> frame(body.begin(), body.end());
+    const auto crc = lm::ax25::compute_crc(frame.begin(), frame.end());
+    frame.insert(frame.end(), crc.begin(), crc.end());
+    return frame;
+}
+
+// Audio already heard by `shim` up to `from`; true when every later 20 ms block
+// up to `to` reads busy.
+bool busyThroughout(AetherAx25LibmodemShim& shim, const std::vector<float>& audio,
+                    int sampleRate, size_t from, size_t to)
+{
+    const size_t block = static_cast<size_t>(sampleRate / 50);
+    bool held = true;
+    for (size_t off = 0; off + block <= to; off += block) {
+        shim.processMonoFloat(audio.data() + off, static_cast<int>(block), sampleRate);
+        held = held && (off < from || shim.channelBusy());
+    }
+    return held;
+}
+
+void testChannelBusyCoversTheWholeTransmission()
+{
+    namespace ax = AetherSDR::ax25;
+    for (const auto profile : {Ax25ModemProfile::Vhf1200, Ax25ModemProfile::Hf300}) {
+        const auto cfg = ax25DemodConfigForProfile(profile);
+        const bool hf = profile == Ax25ModemProfile::Hf300;
+        const std::string label = hf ? "HF 300: " : "VHF 1200: ";
+        const size_t preamble = static_cast<size_t>(30 * 8 * cfg.sampleRate / cfg.baud);
+
+        // A frame near the 512-byte limit that the receiver accepts.
+        const auto longFrame = withFcs(ax::Frame::makeUI(
+            ax::Address{QStringLiteral("APRS"), 0, false, false},
+            ax::Address{QStringLiteral("W7TST"), 1, false, false},
+            {}, QByteArray(480, 'K'), 0xF0).encode());
+        const auto longAudio = afskPcmFromBits(
+            lm::ax25::encode_bitstream(longFrame, 0, 30, 6), cfg, 0.4);
+        {
+            AetherAx25LibmodemShim shim;
+            shim.configure(cfg);
+            report((label + "channelBusy holds to the end of a 498-byte frame").c_str(),
+                   busyThroughout(shim, longAudio, cfg.sampleRate, preamble, longAudio.size()));
+        }
+
+        // One transmission: a damaged frame, then three good ones behind single flags.
+        const auto good = withFcs(ax::Frame::makeI(
+            ax::Address{QStringLiteral("N0CALL"), 0, false, false},
+            ax::Address{QStringLiteral("W7BBS"), 1, false, false},
+            0, 0, false, QByteArray(hf ? 64 : 128, 'K')).encode());
+        auto bad = good;
+        bad.back() ^= 0x01;
+        uint8_t level = 0;
+        std::vector<uint8_t> tones;
+        const auto append = [&](const std::vector<uint8_t>& bytes, int flags) {
+            auto bits = lm::ax25::encode_bitstream(bytes, level, flags, 1);
+            bits.resize(bits.size() - 8); // the next frame's first flag closes this one
+            tones.insert(tones.end(), bits.begin(), bits.end());
+            level = tones.back();
+        };
+        append(bad, 30);
+        for (int i = 0; i < 3; ++i) {
+            append(good, 1);
+        }
+        const auto burst = afskPcmFromBits(tones, cfg, 0.4);
+        {
+            AetherAx25LibmodemShim shim;
+            shim.configure(cfg);
+            report((label + "channelBusy holds through a burst whose first frame is damaged").c_str(),
+                   busyThroughout(shim, burst, cfg.sampleRate, preamble, burst.size()));
+        }
+
+        // We were transmitting when the other station started, so its flags were blanked.
+        {
+            AetherAx25LibmodemShim shim;
+            shim.configure(cfg);
+            shim.setTxBlanking(true);
+            const size_t block = static_cast<size_t>(cfg.sampleRate / 50);
+            const size_t joined = (longAudio.size() / 3 / block) * block;
+            shim.processMonoFloat(longAudio.data(), static_cast<int>(joined), cfg.sampleRate);
+            shim.setTxBlanking(false);
+            const std::vector<float> rest(longAudio.begin() + static_cast<std::ptrdiff_t>(joined),
+                                          longAudio.end());
+            const size_t settle = static_cast<size_t>(cfg.sampleRate * (hf ? 0.5 : 0.2));
+            report((label + "channelBusy detects a transmission joined partway").c_str(),
+                   busyThroughout(shim, rest, cfg.sampleRate, settle, rest.size()));
+        }
+    }
+}
+
+void testChannelBusyIgnoresOtherModes()
+{
+    std::mt19937 rng(0x0DDBA11u);
+    std::normal_distribution<float> noise(0.0f, 0.01f);
+    for (const auto profile : {Ax25ModemProfile::Vhf1200, Ax25ModemProfile::Hf300}) {
+        const auto cfg = ax25DemodConfigForProfile(profile);
+        const bool hf = profile == Ax25ModemProfile::Hf300;
+        // A steady carrier, then 45.45 baud RTTY, both between the two tones.
+        for (const bool rtty : {false, true}) {
+            AetherAx25LibmodemShim shim;
+            shim.configure(cfg);
+            const int block = cfg.sampleRate / 50;
+            const int symbol = static_cast<int>(cfg.sampleRate / 45.45);
+            std::vector<float> audio(static_cast<size_t>(block));
+            double phase = 0.0;
+            bool mark = true;
+            int n = 0;
+            int busyBlocks = 0;
+            for (int b = 0; b < 500; ++b) {
+                for (float& s : audio) {
+                    if (rtty && n++ % symbol == 0) {
+                        mark = (rng() & 1u) != 0;
+                    }
+                    phase += 2.0 * std::numbers::pi
+                        * (1700.0 + (rtty ? (mark ? -85.0 : 85.0) : 0.0)) / cfg.sampleRate;
+                    s = 0.1f * static_cast<float>(std::sin(phase)) + noise(rng);
+                }
+                shim.processMonoFloat(audio.data(), block, cfg.sampleRate);
+                busyBlocks += shim.channelBusy() ? 1 : 0;
+            }
+            const std::string label = std::string(hf ? "HF 300" : "VHF 1200")
+                + (rtty ? ": RTTY" : ": a steady carrier") + " does not read as packet";
+            report(label.c_str(), busyBlocks == 0);
+        }
+    }
+}
+
+// Power-line noise: a 1 ms burst in each mains cycle. At 300 baud the bursts fall
+// on every third, fifth or sixth symbol, so they can look clocked.
+void testPowerLineNoiseLeavesTheChannelUsable()
+{
+    const auto cfg = ax25DemodConfigForProfile(Ax25ModemProfile::Hf300);
+    for (const int hz : {50, 60, 100}) {
+        AetherAx25LibmodemShim shim;
+        shim.configure(cfg);
+        std::mt19937 rng(0x60606060u);
+        std::normal_distribution<float> burst(0.0f, 0.2f);
+        std::normal_distribution<float> noise(0.0f, 0.002f);
+        const int block = cfg.sampleRate / 50;
+        std::vector<float> audio(static_cast<size_t>(block));
+        qint64 n = 0;
+        int busyBlocks = 0;
+        constexpr int kBlocks = 60 * 50;
+        for (int b = 0; b < kBlocks; ++b) {
+            for (float& s : audio) {
+                const bool arcing = (n++ * hz) % cfg.sampleRate < cfg.sampleRate * hz / 1000;
+                s = noise(rng) + (arcing ? burst(rng) : 0.0f);
+            }
+            shim.processMonoFloat(audio.data(), block, cfg.sampleRate);
+            busyBlocks += shim.channelBusy() ? 1 : 0;
+        }
+        const std::string label = "HF 300: " + std::to_string(hz)
+            + " Hz power-line noise leaves the channel usable (busy "
+            + std::to_string(100 * busyBlocks / kBlocks) + "%)";
+        report(label.c_str(), busyBlocks < kBlocks / 4);
+    }
+}
+
 void testDedupPreservesFastRetriesAndDigipeatedCopies()
 {
     const auto cfg = ax25DemodConfigForProfile(Ax25ModemProfile::Vhf1200);
@@ -1385,6 +1544,9 @@ int main(int argc, char** argv)
     testSampleRateMismatchIsIgnored();
     testToneDiagnosticsSeparateMarkAndSpace();
     testChannelBusyAndTxBlanking();
+    testChannelBusyCoversTheWholeTransmission();
+    testChannelBusyIgnoresOtherModes();
+    testPowerLineNoiseLeavesTheChannelUsable();
     testDedupPreservesFastRetriesAndDigipeatedCopies();
     testHf300FrequencyOffsetAndClockDrift();
     testWeakPacketAfterStrongBurstNotResetByReceiveGate();

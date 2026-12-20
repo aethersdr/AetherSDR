@@ -179,10 +179,22 @@ offline replay tool accepts levels 0, 1 and 2 for comparison.
 ### 5.2 Timing recovery
 
 Each slicer has a digital phase-locked loop. HDLC preamble and frame state
-select the tracking inertia. Carrier detection looks for four aligned flags,
-with two locked lanes on banks of four or more. A receiver joining mid-packet
-can miss the flag train. The flag lock expires after 3,200 bits without a
-flag, so it may clear before an unusually long frame ends.
+select the tracking inertia.
+
+Carrier detection reports busy when either of two checks passes:
+
+- **Flag lock.** Four aligned flags, in two lanes on banks of four or more. It
+  catches a preamble early. It expires after the longest frame the receiver
+  accepts.
+- **Clock lock.** Enough lanes (8 on HF, 7 on VHF) whose data transitions fall
+  close to their bit clock. It holds through damaged frames and catches a
+  transmission joined partway. A lane that recently went eight bits without a
+  transition does not count, because bit stuffing rules that out in a packet
+  and power-line noise does it often.
+
+The clock measurement only observes the loop, so it cannot change decoding. On
+HF, packet signals near the decoding limit and steady pulse trains at exactly
+50, 60 or 100 Hz are the two cases it can get wrong.
 
 ### 5.3 Frequency coverage
 

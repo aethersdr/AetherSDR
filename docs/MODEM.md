@@ -96,9 +96,10 @@ demodulator:       two I/Q profiles and an FM discriminator (27 slicers)
 The default A+ configuration uses two shared I/Q front ends with ten
 slicers each and a quadrature FM discriminator with seven offset slicers.
 Each slicer tracks symbol timing independently. The level gate does not
-reset the decoders. Carrier detection uses repeated aligned HDLC flags
-and a 150 ms hold after activity. A missed preamble may leave the channel
-indicated as clear until a frame passes its CRC.
+reset the decoders. Carrier detection uses repeated aligned HDLC flags,
+how closely each slicer's transitions follow its bit clock, and a 150 ms
+hold after activity. Section 5.2 of [HFMODEM.md](HFMODEM.md) describes both
+checks.
 
 Both profiles use level 2 FCS repair by default. A successful repair can
 still produce incorrect bytes. Compare exact reception and repair by running

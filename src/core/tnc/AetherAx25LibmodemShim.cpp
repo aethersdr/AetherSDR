@@ -40,6 +40,20 @@ constexpr double kReceiveGateMinimumDbfs = -32.0;
 constexpr double kReceiveGateFloorTauSeconds = 1.0;
 constexpr double kReceiveGateCloseSeconds = 3.0;
 constexpr double kDcdHangSeconds = 0.15;
+// Clock-based carrier detect: the channel is busy while this many lanes track a
+// modem's bit clock. Band noise measures above 0.41 in this lane rank, while a
+// packet that can still be decoded stays below 0.25 (VHF) or 0.37 (HF).
+constexpr float kVhfClockLockJitter = 0.32f;
+constexpr int kVhfClockLockLanes = 7;
+constexpr float kHfClockLockJitter = 0.39f;
+constexpr int kHfClockLockLanes = 8;
+constexpr float kHfClockJitterSymbols = 60.0f;
+// Bit stuffing keeps a packet from ever going eight bits without a transition.
+// Power-line noise does, although its pulses can line up with the bit clock, so a
+// lane that saw such a gap this recently does not count as locked.
+constexpr int kIdleLockoutBits = 128;
+// No frame this receiver accepts runs longer than this between flags.
+constexpr int kMaxBitsWithoutFlag = static_cast<int>(HdlcCodec::kMaxRawBits);
 constexpr double kDuplicateSuppressSeconds = 0.10;
 constexpr int kTxPreambleFlags = ax25::kAx25Hf300PreambleFlags;
 constexpr int kVhf1200TxPreambleFlags = ax25::kAx25Vhf1200PreambleFlags;
@@ -546,6 +560,7 @@ struct AetherAx25LibmodemShim::Impl {
         uint8_t dcdPrevNrzi{0};
         uint8_t dcdShift{0};
         int dcdBitsSinceFlag{0};
+        int dcdBitsSinceIdle{0};
         int dcdAlignedFlags{0};
         bool dcdLocked{false};
     };
@@ -754,6 +769,7 @@ struct AetherAx25LibmodemShim::Impl {
                 bcfg.agcQuickDecaySym = 20.0f;
                 bcfg.pllLockedInertia = 0.72f;
                 bcfg.pllSearchingInertia = 0.45f;
+                bcfg.clockJitterSym = kHfClockJitterSymbols;
                 bcfg.spaceGains = hfGains;
                 if (offsetHz == 0.0) {
                     diagBankIndex = banks.size();
@@ -776,6 +792,7 @@ struct AetherAx25LibmodemShim::Impl {
             fmCfg.postLpfWindow = AetherDemod::WindowType::Hamming;
             fmCfg.pllLockedInertia = 0.72f;
             fmCfg.pllSearchingInertia = 0.45f;
+            fmCfg.clockJitterSym = kHfClockJitterSymbols;
             fmCfg.dcOffsets.assign(kHf300FmDcOffsets.begin(), kHf300FmDcOffsets.end());
             addFmDiscBank(fmCfg, 0);
         } else {
@@ -911,6 +928,7 @@ struct AetherAx25LibmodemShim::Impl {
                 lane.dcdBitsSinceFlag = 0;
                 lane.dcdAlignedFlags = 0;
                 lane.dcdLocked = false;
+                lane.dcdBitsSinceIdle = 0;
             }
         }
         dcdHangSamples = 0;
@@ -1040,10 +1058,35 @@ struct AetherAx25LibmodemShim::Impl {
         }
     }
 
+    bool clockLocked() const noexcept
+    {
+        const bool hf = config.profile == Ax25ModemProfile::Hf300;
+        const float maxJitter = hf ? kHfClockLockJitter : kVhfClockLockJitter;
+        const int needed = std::min(hf ? kHfClockLockLanes : kVhfClockLockLanes, totalLaneCount);
+        int locked = 0;
+        for (const BankGroup& grp : banks) {
+            for (size_t i = 0; i < grp.slicers.size(); ++i) {
+                const float jitter = grp.afskBank ? grp.afskBank->slicerClockJitter(i)
+                                                  : grp.fmBank->slicerClockJitter(i);
+                const DecodeLane& lane = grp.slicers[i];
+                if (jitter < maxJitter && lane.dcdBitsSinceIdle >= kIdleLockoutBits
+                    && lane.dcdBitsSinceFlag <= kMaxBitsWithoutFlag) {
+                    ++locked;
+                }
+            }
+        }
+        return needed > 0 && locked >= needed;
+    }
+
     void updateChannelBusy(int sampleCount, int sampleRate)
     {
         if (txBlanking.load(std::memory_order_relaxed)) {
             for (BankGroup& grp : banks) {
+                if (grp.afskBank) {
+                    grp.afskBank->resetClockJitter();
+                } else if (grp.fmBank) {
+                    grp.fmBank->resetClockJitter();
+                }
                 for (DecodeLane& lane : grp.slicers) {
                     lane.dcdAlignedFlags = 0;
                     lane.dcdLocked = false;
@@ -1073,7 +1116,9 @@ struct AetherAx25LibmodemShim::Impl {
                 break;
             }
         }
-        bool active = (lockedLanes >= requiredLockedLanes);
+        // The flag lock catches a preamble, and the clock lock holds through
+        // damaged frames and catches a transmission joined partway.
+        bool active = (lockedLanes >= requiredLockedLanes) || clockLocked();
         if (!active && hasAcceptedFrame) {
             const quint64 recentWindow = static_cast<quint64>(
                 std::max(1, sampleCount));
@@ -1213,6 +1258,8 @@ struct AetherAx25LibmodemShim::Impl {
         lane.dcdPrevNrzi = tone;
         lane.dcdShift = static_cast<uint8_t>((lane.dcdShift >> 1) | (nrz << 7));
         ++lane.dcdBitsSinceFlag;
+        lane.dcdBitsSinceIdle = lane.dcdShift == 0xFF
+            ? 0 : std::min(lane.dcdBitsSinceIdle + 1, kIdleLockoutBits);
         if (lane.dcdShift == 0x7E) {
             if (lane.dcdBitsSinceFlag == 8) {
                 ++lane.dcdAlignedFlags;
@@ -1226,7 +1273,7 @@ struct AetherAx25LibmodemShim::Impl {
         } else if (lane.dcdShift == 0xFE || lane.dcdShift == 0xFF) {
             lane.dcdAlignedFlags = 0;
             lane.dcdLocked = false;
-        } else if (lane.dcdBitsSinceFlag > 3200) {
+        } else if (lane.dcdBitsSinceFlag > kMaxBitsWithoutFlag) {
             lane.dcdAlignedFlags = 0;
             lane.dcdLocked = false;
         }
