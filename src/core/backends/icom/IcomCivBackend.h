@@ -169,7 +169,6 @@ private:
     void cancelPendingHostLookup();
     void refreshAntennaReplayPermits(qint64 now);
     [[nodiscard]] bool shouldMuteTxSpeaker(qint64 now) const noexcept;
-    [[nodiscard]] bool shouldUseCompositeSquelch() const noexcept;
     [[nodiscard]] int pttPollIntervalMs(qint64 now) const noexcept;
     void publishBasicFmToneMode();
     void clearConfirmedEnableGuard(const std::string& key);
@@ -222,9 +221,6 @@ private:
     void stageTxTripletMeter(MeterId id, double value);
     void flushTxTripletBatch();
     void discardTxTripletBatch();
-    // The receive-only mode gate. True when the radio will not transmit in the
-    // mode it is currently in, in which case the caller must NOT key. Warns and
-    // puts the transmit indicator back where the radio is. See the definition.
     bool refuseKeyingInReceiveOnlyMode();
     void sendUserCommand(const std::vector<std::uint8_t>& frame,
                          const std::optional<TxCoordinator::Command>& command = {},
@@ -502,15 +498,12 @@ private:
     qint64 m_connectHydrateUntilMs = 0;
     static constexpr qint64 kConnectHydrateMaxMs = 4000;
     QTimer* m_civPaceTimer = nullptr;
-    // Bounded identity discovery; ordinary polling waits for an actual reply.
     QTimer* m_civDetectTimer = nullptr;
     static constexpr int kCivDetectIntervalMs = 1000;
     // Covers slow CI-V serial-pipe readiness on fast WAN reconnects (~6 s on
     // IC-7851) and aligns with the 10-15 s normal command-readiness window.
     static constexpr int kCivDetectMaxAttempts = 15;
     static constexpr int kCivDetectWakeMaxAttempts = 20;
-    // applyScopeStartup() now has two callers — the connect edge and a late
-    // model resolution — and the radio only needs telling once.
     bool m_scopeStarted = false;
 
     ScopeDecoder m_scope;
@@ -600,9 +593,6 @@ private:
     qint64 m_lastDualTransceivePollMs = 0;
     std::optional<CivMode> m_pendingMode;
     int m_dualControlPollPhase = 0;
-    // Last enable state actually SENT per radio-side DSP function, so a level change
-    // does not re-send the enable (which would put e.g. 16 40 00 then 16 40 01 on the
-    // wire — a brief real disable). -1 = unknown, 0 = off, 1 = on.
     int m_nrEnableSent = -1;
     int m_nbEnableSent = -1;
     int m_anfEnableSent = -1;
@@ -651,7 +641,6 @@ private:
     std::optional<bool> m_repeaterTsqlOn;
     QString m_basicTsqlRequestedMode;
     std::optional<double> m_repeaterToneHz;
-    bool m_squelchOpen = false;
     std::optional<icom::RepeaterOffsetDirection> m_repeaterOffsetDirection;
     std::optional<int> m_repeaterOffsetHz;
     std::optional<std::uint8_t> m_repeaterAccess;

@@ -373,11 +373,6 @@ struct IcomCivBackendTestAccess {
         return b.pttPollIntervalMs(now);
     }
     static qint64 now(const IcomCivBackend& b) { return b.nowMs(); }
-    static bool squelchOpen(const IcomCivBackend& b) { return b.m_squelchOpen; }
-    static bool usesCompositeSquelch(const IcomCivBackend& b)
-    {
-        return b.shouldUseCompositeSquelch();
-    }
     static void setInteractiveQuiet(IcomCivBackend& b, qint64 durationMs)
     {
         b.m_civScheduler.setInteractiveQuietUntil(b.nowMs(), durationMs);
@@ -3925,7 +3920,7 @@ void testStage2bSchedulerPttAndTransceive()
 
 void testStage2bControlsRepeatersAndMeters()
 {
-    // G1-6, G1-7, G1-8, G2-6, G4-3 on IC-7300MK2.
+    // G1-6, G1-7, G1-8, G4-3 on IC-7300MK2.
     {
         IcomCivBackend backend;
         Access::prepare(backend, "IC-7300MK2");
@@ -3962,15 +3957,14 @@ void testStage2bControlsRepeatersAndMeters()
         check(sawTsql && sawRxTone,
               "IC-7300MK2 decodes 16 43 TSQL and 1B 01 RX CTCSS tone readbacks");
 
-        // G2-6: Composite squelch (15 05 when TSQL active, ignores mismatched 15 01).
-        check(Access::usesCompositeSquelch(backend),
-              "IC-7300MK2 switches to composite squelch (15 05) when FM TSQL is active");
-        Access::deliver(backend, frame(cmd::kMeter, meter::kSquelchStatus, {0x01}));
-        check(!Access::squelchOpen(backend),
-              "mismatched 15 01 squelch frame is ignored while 15 05 composite squelch is active");
-        Access::deliver(backend, frame(cmd::kMeter, meter::kCompositeSquelch, {0x01}));
-        check(Access::squelchOpen(backend),
-              "matching 15 05 composite squelch frame updates squelch-open state");
+        // Nothing uses the squelch status, so it must not take CI-V time.
+        Access::forget(backend);
+        Access::meterTick(backend);
+        check(!any(Access::issued(backend), [](const CivFrame& f) {
+                  return f.cmd == cmd::kMeter && (f.sub == meter::kSquelchStatus
+                                                  || f.sub == meter::kCompositeSquelch);
+              }),
+              "IC-7300MK2 does not poll squelch status, even with FM TSQL active");
 
         // G1-6: MK2 CW speed table (27 WPM -> raw 128).
         Access::forget(backend);

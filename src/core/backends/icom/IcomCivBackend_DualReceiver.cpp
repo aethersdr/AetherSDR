@@ -1531,7 +1531,7 @@ bool IcomCivBackend::restoreDualScopePresetsConfirmed()
     }
     QEventLoop loop;
     QTimer timer;
-    const qint64 deadline = nowMs() + 2000;
+    const qint64 deadline = nowMs() + 12000;
     bool confirmed = false;
     QObject::connect(&timer, &QTimer::timeout, &loop, [alive, generation, deadline, restoreWatch, &loop, &confirmed] {
         if (!alive || alive->m_sessionGeneration != generation

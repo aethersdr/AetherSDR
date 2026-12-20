@@ -72,9 +72,6 @@ constexpr std::array<std::uint8_t, 5> kTxOnlyMeterSubs{{
     meter::kComp,
     meter::kId,
 }};
-// Transport counters publish on a FIXED cadence, not on receive: "nothing
-// arrived this second" is the observation the heartbeat's alarm path waits for,
-// and a backend that emits only on receive can never report its own silence.
 constexpr int kLinkTickMs = 1000;
 constexpr qint64 kStateFreshMs = 5000;
 constexpr RadioCapabilities::CwKeyerControl kIcomCwLimits{
@@ -926,10 +923,6 @@ void IcomCivBackend::connectRadio(const RadioConnectRequest& request)
         p.localBindAddress = request.localBindAddress;
         p.requireExplicitLocalBind = false;
     }
-    // An absent/invalid address means Auto, kept distinct from an explicit
-    // 0xA4: CI-V never errors on a wrong address, the radio just stays silent.
-    // Auto learns the destination from the source of the CI-V ID reply; the
-    // seed cannot authorize ordinary polling before identification.
     const bool haveCiv = request.params.contains(QStringLiteral("icom.civAddress"));
     const uint civParam = request.params.value(QStringLiteral("icom.civAddress"), 0).toUInt();
     const bool civValid = haveCiv && civParam > 0 && civParam <= 0xFF;
@@ -1268,7 +1261,6 @@ void IcomCivBackend::disconnectRadio()
     m_lastDualTransceivePollMs = 0;
     m_pendingMode.reset();
     m_dualControlPollPhase = 0;
-    m_squelchOpen = false;
     m_transmitFrequencyCheck = false;
     m_xfcReleaseRequired = false;
     m_tunerStatusPending = false;
@@ -1422,11 +1414,6 @@ void IcomCivBackend::sendConnectReadBurst()
         queueStartupRead(cmdReadRepeaterOffsetDirection(m_session->civAddress()));
         queueStartupRead(cmdReadRepeaterOffset(m_session->civAddress()));
     }
-    // Extended access, receive tone, DTCS polarity and transmit-frequency
-    // readback are a separate capability from the shared basic surface above.
-    // The IC-705 and IC-9700 each activate it from their own official CI-V
-    // guide; other Icom models must not inherit the traffic merely because the
-    // bytes look similar. The model profile is the sole activation gate.
     if (extendedFmReadbackProfileFor(m_model)) {
         queueStartupRead(cmdReadRepeaterToneRegister(
             m_session->civAddress(), repeaterTone::kTxCtcss));
@@ -1635,9 +1622,6 @@ void IcomCivBackend::finishMemoryRefreshWhenDrained(quint64 generation)
     if (!m_memoryRefreshActive || generation != m_memoryRefreshGeneration) {
         return;
     }
-    // A timed-out UI operation must not enable a second sweep while requests
-    // from the first one can still produce replies. Wait through queued,
-    // in-flight, and late-reply-grace entries before declaring it incomplete.
     if (m_civScheduler.hasPendingKeyPrefix("memory.", nowMs())) {
         QTimer::singleShot(500, this, [this, generation]() {
             finishMemoryRefreshWhenDrained(generation);
@@ -1819,7 +1803,6 @@ void IcomCivBackend::onSessionConnected(const QString& deviceName)
     m_pendingMode.reset();
     m_repeaterTsqlOn.reset();
     m_basicTsqlRequestedMode.clear();
-    m_squelchOpen = false;
     m_compEnable = false;
     m_dualControlPollPhase = 0;
     m_scope = ScopeDecoder{};
@@ -2876,28 +2859,6 @@ bool IcomCivBackend::shouldMuteTxSpeaker(qint64 now) const noexcept
     return m_txSpeakerMuteUntilMs > 0 && now < m_txSpeakerMuteUntilMs;
 }
 
-bool IcomCivBackend::shouldUseCompositeSquelch() const noexcept
-{
-    if (!m_model || !profileFor(*m_model).hasCompositeSquelch) {
-        return false;
-    }
-    if (m_mode == CivMode::Dv) {
-        return true;
-    }
-    if (m_mode != CivMode::Fm) {
-        return false;
-    }
-    if (m_repeaterTsqlOn.value_or(false)) {
-        return true;
-    }
-    if (m_repeaterAccess) {
-        const std::uint8_t access = *m_repeaterAccess;
-        return access == 0x02 || access == 0x03 || access == 0x07
-            || access == 0x08 || access == 0x09;
-    }
-    return false;
-}
-
 int IcomCivBackend::pttPollIntervalMs(qint64 now) const noexcept
 {
     if (m_pendingPttIntent && now < m_pendingPttUntilMs) {
@@ -3192,7 +3153,6 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         m_civRecoveryAttempts = 0;
         m_civStallReported = false;
     }
-    // Retire queued work for the old scope before dispatching the next frame.
     const bool scopeSourceReply = hasSelectedBandDualwatch()
         && frame.cmd == cmd::kScope && frame.sub == scope::kMainSub;
     const bool refusedTune = frame.isNg()
@@ -3362,9 +3322,6 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         [[fallthrough]];
     case cmd::kReadFreq:
     case cmd::kSetFreqTrx: {
-        // 0x00 is the TRANSCEIVE push the radio sends unprompted when the
-        // operator turns the dial; 0x03 is the answer to our poll. Same payload,
-        // and both are the truth — which is why they share a case.
         if (frame.cmd == cmd::kSetFreqTrx && frame.to == kBroadcastAddress) {
             m_lastTransceiveAtMs = frameAtMs;
         }
@@ -3422,17 +3379,8 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         }
         m_mode = static_cast<CivMode>(frame.data[0]);
         m_pendingMode.reset();
-        // THE SECOND BYTE IS THE FILTER SLOT (1..3), and it was being discarded.
-        // It is the only way to know which of the three IF filters is in use —
-        // the radio cannot report a passband in Hz — so without it the window
-        // was drawn from a per-mode default and never followed the operator
-        // changing the filter on the radio's own front panel.
         if (frame.data.size() >= 2 && frame.data[1] >= 1 && frame.data[1] <= 3)
             m_filter = frame.data[1];
-        // An unsolicited 01 (front-panel MODE knob) cannot carry the DATA flag:
-        // USB->USB-D sends the same 01 01 xx. On VfoMode radios, read 0x26 once
-        // per such push (not for our own 04 poll), and never publish 04/01
-        // directly — 26 is the single authoritative mode publication there.
         const bool dataCapableMode = m_mode == CivMode::Lsb || m_mode == CivMode::Usb
             || m_mode == CivMode::Am || m_mode == CivMode::Fm;
         if (frame.cmd == cmd::kSetModeTrx && m_session
@@ -3445,13 +3393,6 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         } else if (!profileFor(*m_model).supports(IcomFeature::VfoMode)) {
             m_dataMode = false;
             updateSessionTxLowLatencyMode();
-            // ...and that claim is still a confirmation. Without this, the only
-            // confirmState("mode") call sat in the 0x26 decode, so a model
-            // without IcomFeature::VfoMode could never reach `confirmed` on the
-            // mode field and trackedStateReady was unreachable for its whole
-            // session. 04 is what this model is polled with (onLinkTick's
-            // phase % 2 group picks it), so it is the right publication to
-            // record — with dataMode false, exactly as published above.
             confirmState(QStringLiteral("mode"), QStringLiteral("%1/%2/%3")
                 .arg(static_cast<int>(m_mode)).arg(0).arg(m_filter));
             publishModeState();
@@ -3750,7 +3691,7 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             return;
         }
         case func::kNoiseReduce: {
-            m_nrEnableSent = v ? 1 : 0;   // adopt, so we do not re-send it
+            m_nrEnableSent = v ? 1 : 0;
             if (hasDualReceivers()) { m_receivers[0].nrEnableConfirmed = m_nrEnableSent; }
             SliceDelta d; d.nr = (v != 0);
             emit sliceChanged(sliceId(), d);
@@ -4043,8 +3984,6 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             if (index < 0) {
                 return;
             }
-            // Publish the delta before completion: the model must have the last
-            // row (including an empty-channel removal) before it saves the bank.
             const std::string slotKey = "memory." + std::to_string(memory->group)
                 + "." + std::to_string(memory->channel);
             const auto publishMemory = [this, index, slotKey](const MemoryDelta& delta) {
@@ -4326,23 +4265,6 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
     case cmd::kMeter: {
         if (!frame.hasSub)
             return;
-        if (frame.sub == meter::kCompositeSquelch || frame.sub == meter::kSquelchStatus) {
-            if (!m_model || !profileFor(*m_model).hasCompositeSquelch) {
-                return;
-            }
-            const std::uint8_t expectedSub = shouldUseCompositeSquelch()
-                ? meter::kCompositeSquelch : meter::kSquelchStatus;
-            if (frame.sub != expectedSub) {
-                return;
-            }
-            const auto open = decodeSquelchOpen(frame.data);
-            if (!open) {
-                return;
-            }
-            m_meters.markAnswered(MeterId::CompositeSquelch, nowMs());
-            m_squelchOpen = *open;
-            return;
-        }
         const MeterSpec* spec = meterSpecForSub(frame.sub);
         if (!spec)
             return;
@@ -4363,8 +4285,6 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             discardTxTripletBatch();
             return;
         }
-        // S-meter dBm needs the radio's band-dependent S9 reference. A new
-        // session has no receive frequency until the radio reports it.
         if (spec->id == MeterId::SMeter && m_frequencyHz == 0) {
             return;
         }
@@ -4400,9 +4320,6 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
                 ? bandRatedPowerWatts(*m_model, m_frequencyHz)
                 : std::nullopt;
             if (!ratedWatts) {
-                // Do not borrow an adjacent deck's rating while frequency state
-                // is absent or between supported bands. No reading is safer
-                // than a derived watt estimate with the wrong denominator.
                 if (shouldBatchTxTriplet(spec->id)) {
                     markTxTripletSettled(spec->id);
                 }
@@ -4422,10 +4339,6 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             stageTxTripletMeter(spec->id, value);
             return;
         }
-        // "SOURCE:NAME", the id every consumer looks up by. Emitting the bare
-        // name published a meter nothing could find: radiocert's inventory
-        // reported SLC:LEVEL as never defined while the S-meter was decoding
-        // correctly the whole time — the orphaned-meter-seam defect, again.
         emit meterUpdate(QStringLiteral("%1:%2")
                              .arg(QString::fromUtf8(spec->source.data(),
                                                     static_cast<int>(spec->source.size())),
@@ -4516,8 +4429,7 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
                 m_lastPttPollMs = frameAtMs;
                 if (m_session) {
                     const std::uint8_t addr = m_session->civAddress();
-                    for (const std::uint8_t rxSub : {meter::kSMeter, meter::kSquelchStatus,
-                                                     meter::kCompositeSquelch, meter::kOverflow}) {
+                    for (const std::uint8_t rxSub : {meter::kSMeter, meter::kOverflow}) {
                         m_civScheduler.cancelQueued(semanticKey(cmdReadMeter(addr, rxSub)));
                     }
                 }
@@ -4673,11 +4585,9 @@ void IcomCivBackend::onAudio(const std::vector<float>& mono)
     if (stereo24k.isEmpty())
         return;
 
-    // The speaker feed.
     if (!shouldMuteTxSpeaker(nowMs())) {
         publishLegacyAudio(stereo24k);
     }
-    // A7894-4J documents AF/IF but does not identify the receiver in Wi-Fi PCM.
     if (hasSelectedBandDualwatch()) { return; }
 
     publishLegacySliceAudio(sliceId(), stereo24k);
@@ -4704,9 +4614,6 @@ void IcomCivBackend::submitTxAudio(const QByteArray& int16Stereo, int sampleRate
     }
     m_lastTxAudioSource = source;
     updateSessionTxLowLatencyMode();
-    // The engine hands us interleaved int16 stereo; the radio wants mono at its
-    // negotiated rate. Downmix here rather than in IcomSession so the session
-    // stays a transport.
     const int frames = static_cast<int>(int16Stereo.size() / (2 * sizeof(qint16)));
     if (frames <= 0)
         return;
@@ -4743,7 +4650,8 @@ void IcomCivBackend::submitTxAudio(const QByteArray& int16Stereo, int sampleRate
 
 bool IcomCivBackend::txAudioGateOpen() const
 {
-    if (m_pendingPttIntent && nowMs() < m_pendingPttUntilMs) {
+    // A pending unkey holds the gate shut until a current reply settles it.
+    if (m_pendingPttIntent && (!*m_pendingPttIntent || nowMs() < m_pendingPttUntilMs)) {
         return *m_pendingPttIntent;
     }
     return m_keyed;
@@ -5670,18 +5578,10 @@ void IcomCivBackend::setSliceMode(int receiver, const QString& mode)
     // Track pending mode intent without mutating confirmed m_mode or publishing
     // optimistically; sendUserCommand's confirmation read updates radio truth.
     m_pendingMode = *civ;
-    // KEEP THE FILTER SLOT across a mode change. Hardcoding FIL1 here meant
-    // every mode change jumped to the widest filter, so an operator working a
-    // narrow CW filter lost it the moment they visited another mode and came
-    // back.
     const std::uint8_t addr = m_session ? m_session->civAddress() : 0xA4;
     if (profileFor(*m_model).supports(IcomFeature::VfoMode)) {
         sendUserCommand(cmdSetVfoMode(addr, *civ, data, m_filter));
     } else {
-        // A radio we cannot characterise. 06 has existed on every Icom for
-        // decades; 26 has not, and a mode change the radio answers NG to is a
-        // mode change that silently does not happen. No DATA control here, which
-        // is what an unknown radio had before this existed.
         sendUserCommand(cmdSetMode(addr, *civ, m_filter));
     }
 }
@@ -5811,8 +5711,6 @@ void IcomCivBackend::setSliceAgc(int receiver, const QString& mode, int)
         emit sliceChanged(hasDualReceivers() ? receiver : sliceId(), delta);
         return;
     }
-    // thresholdDb has NOWHERE to go: the radio offers FAST/MID/SLOW and no
-    // threshold. A documented no-op beats inventing a mapping.
     const QString m = mode.toUpper();
     int value = 2;
     if (m == QLatin1String("FAST"))
@@ -6038,10 +5936,6 @@ void IcomCivBackend::queueFrontEndInterlockRead(const std::vector<std::uint8_t>&
 
 void IcomCivBackend::setPanPreamp(const QString& id, int step)
 {
-    // Operator intent is bounded by the model's verified presentation ladder.
-    // This deliberately prevents the IC-9700 UI from requesting External
-    // P.AMP states while still allowing radio-originated state 02 to be
-    // mirrored and reasserted unchanged by the diagnostic scrub path below.
     int receiver = 0;
     if (hasDualReceivers()) {
         bool ok = false;
@@ -6073,9 +5967,6 @@ void IcomCivBackend::reassertPanPreampWireStep(int step)
 
 void IcomCivBackend::setPanAttenuator(const QString& id, int step)
 {
-    // THE dB COMES FROM THE MODEL'S TABLE, not from a literal. A hardcoded 20
-    // is the IC-705's single step; a radio with a different ladder would get
-    // that number sent to a register that means something else.
     int receiver = 0;
     if (hasDualReceivers()) {
         bool ok = false;
@@ -6480,6 +6371,7 @@ void IcomCivBackend::setTxMonitor(bool on, int levelPercent)
     const std::uint8_t addr = m_session ? m_session->civAddress() : 0xA4;
     const int clamped = std::clamp(levelPercent, 0, 100);
     if (m_monitorSent != (on ? 1 : 0)) {
+        m_monitorSent = on ? 1 : 0;
         sendUserCommand(cmdSetFunction(addr, func::kMonitorFn, on ? 1 : 0));
     }
     sendUserCommand(cmdSetLevel(addr, level::kMonitor, percentToLevelRaw(clamped)));
@@ -6490,13 +6382,14 @@ void IcomCivBackend::setSliceNoiseReduction(int receiver, bool on, int level)
     if (hasDualReceivers() && (receiver < 0 || receiver > 1)) { return; }
 
     const std::uint8_t addr = m_session ? m_session->civAddress() : 0xA4;
-    const int confirmed = hasDualReceivers()
+    int& lastEnable = hasDualReceivers()
         ? m_receivers[receiver].nrEnableConfirmed : m_nrEnableSent;
     const auto wrap = [this, receiver](const std::vector<std::uint8_t>& frame) {
         return hasDualReceivers()
             ? receiverCommand(frame, static_cast<std::uint8_t>(receiver)) : frame;
     };
-    if (confirmed != (on ? 1 : 0)) {
+    if (lastEnable != (on ? 1 : 0)) {
+        lastEnable = on ? 1 : 0;
         sendUserCommand(wrap(cmdSetFunction(addr, func::kNoiseReduce, on ? 1 : 0)));
     }
     if (on) {
@@ -6515,13 +6408,14 @@ void IcomCivBackend::setSliceNoiseBlanker(int receiver, AetherSDR::NoiseBlankerK
     Q_UNUSED(fill);
     const bool on = kind != AetherSDR::NoiseBlankerKind::Off;
     const std::uint8_t addr = m_session ? m_session->civAddress() : 0xA4;
-    const int confirmed = hasDualReceivers()
+    int& lastEnable = hasDualReceivers()
         ? m_receivers[receiver].nbEnableConfirmed : m_nbEnableSent;
     const auto wrap = [this, receiver](const std::vector<std::uint8_t>& frame) {
         return hasDualReceivers()
             ? receiverCommand(frame, static_cast<std::uint8_t>(receiver)) : frame;
     };
-    if (confirmed != (on ? 1 : 0)) {
+    if (lastEnable != (on ? 1 : 0)) {
+        lastEnable = on ? 1 : 0;
         sendUserCommand(wrap(cmdSetFunction(addr, func::kNoiseBlanker, on ? 1 : 0)));
     }
     if (on) {
@@ -6544,25 +6438,16 @@ void IcomCivBackend::setSliceManualNotch(int receiver, bool on, int position)
     if (hasDualReceivers() && (receiver < 0 || receiver > 1)) { return; }
 
     const std::uint8_t addr = m_session ? m_session->civAddress() : 0xA4;
-    // Same enable-dedupe as NR and NB, and for the same reason documented on
-    // m_nrEnableSent: the position setter carries the current enable with it, so
-    // without this a drag would put 16 48 on the wire on every tick.
-    const int confirmed = hasDualReceivers()
+    int& lastEnable = hasDualReceivers()
         ? m_receivers[receiver].mnEnableConfirmed : m_mnEnableSent;
     const auto wrap = [this, receiver](const std::vector<std::uint8_t>& frame) {
         return hasDualReceivers()
             ? receiverCommand(frame, static_cast<std::uint8_t>(receiver)) : frame;
     };
-    if (confirmed != (on ? 1 : 0)) {
+    if (lastEnable != (on ? 1 : 0)) {
+        lastEnable = on ? 1 : 0;
         sendUserCommand(wrap(cmdSetFunction(addr, func::kManualNotch, on ? 1 : 0)));
     }
-    // POSITION IS PUSHED EVEN WHEN THE NOTCH IS OFF, which is the opposite of
-    // what NR and NB do above — and deliberately so. Their level registers are
-    // an amount of processing, and writing one while disabled changes what the
-    // operator gets back on re-enable. This one is a PLACE: 14 0D is where the
-    // notch will appear, the operator sets it by dragging a marker they can
-    // see, and refusing the write would leave the marker and the notch in
-    // different places until the next drag after enabling.
     sendUserCommand(wrap(cmdSetLevel(addr, level::kNotchPos, percentToLevelRaw(position))));
 }
 
@@ -6581,6 +6466,7 @@ void IcomCivBackend::setVox(bool on, int level, int delayMs)
     if (!m_model->hasTransmit) { return; }
     const std::uint8_t addr = m_session ? m_session->civAddress() : 0xA4;
     if (m_voxEnableSent != (on ? 1 : 0)) {
+        m_voxEnableSent = on ? 1 : 0;
         sendUserCommand(cmdSetFunction(addr, func::kVox, on ? 1 : 0));
     }
     sendUserCommand(cmdSetLevel(addr, level::kVoxGain, percentToLevelRaw(level)));
@@ -6639,10 +6525,6 @@ void IcomCivBackend::setSliceSquelch(int receiver, bool on, int level)
 
     if (!m_session || !m_connected)
         return;
-    // NO SQUELCH ENABLE EXISTS on this radio — the threshold IS the control.
-    // Off writes 0; on writes the level, and on-at-0 is remembered so its own
-    // 0 readback stays on (the kSquelch decode). Mapping the UI's toggle onto
-    // the threshold is the only honest translation available.
     const int raw = on ? percentToLevelRaw(level) : 0;
     if (hasDualReceivers() && receiver == 1) {
         m_receivers[1].squelchOnAtZero = on && raw == 0;
@@ -6998,9 +6880,6 @@ void IcomCivBackend::setSliceRitOffset(int sliceId, int hz)
 {
     if (sliceId != 0) { return; }
 
-    // ONE offset register serves both RIT and XIT on this radio — 21 00 is the
-    // shift, and 21 01 / 21 02 decide which of receive and transmit it applies
-    // to. A caller that expects two independent offsets will not get them.
     sendUserCommand(cmdTuneOffsetHz(m_session ? m_session->civAddress() : 0xA4, hz));
 }
 
@@ -7328,9 +7207,6 @@ void IcomCivBackend::setTune(bool on, int tunePowerPercent, const AetherSDR::TxC
         if (m_session) {
             m_session->flushTxAudio();
         }
-        // This priming frame intentionally precedes the optimistic keyed edge.
-        // Periodic ticks are keyed-gated; keeping the one-shot generator
-        // separate prevents that fail-closed guard from deleting the prime.
         queueTuneAudioFrame();
         setKeying(true, operation, completion);
         m_tuneTimer->start();
@@ -8050,7 +7926,7 @@ bool IcomCivBackend::scrubDrive(const icom::ControlSpec& c)
     if (id == QLatin1String("af.gain"))  { setSliceAudioGain(slice, m_afGainPercent); return true; }
 
     if (id == QLatin1String("vox") || id == QLatin1String("vox.gain")) {
-        m_voxEnableSent = -1;   // defeat the dedupe; the value is unchanged
+        m_voxEnableSent = -1;
         setVox(m_voxOn, m_voxLevelPercent, m_voxDelayMs);
         return true;
     }
@@ -8179,9 +8055,6 @@ void IcomCivBackend::traceCiv(bool outbound, std::span<const std::uint8_t> frame
         m_civTrace.pop_front();
 
     if (lcIcomCiv().isDebugEnabled()) {
-        // The two call sites pass different layouts:
-        //   TX (sendUserCommand): FE FE <to> <from> <cmd> [<sub>] <data…> FD -> cmd at 4
-        //   RX (onCivFrame):      <cmd> [<sub>] <data…> (envelope dropped)   -> cmd at 0
         const std::size_t cmdIdx = outbound ? 4 : 0;
         const std::size_t endIdx = (outbound && !frame.empty() && frame.back() == kCivEom)
             ? frame.size() - 1
@@ -8190,12 +8063,6 @@ void IcomCivBackend::traceCiv(bool outbound, std::span<const std::uint8_t> frame
         if (endIdx > cmdIdx) {
             const std::uint8_t c = frame[cmdIdx];
             tag = QStringLiteral(" cmd=%1").arg(c, 2, 16, QLatin1Char('0'));
-            // Which commands carry a subcommand is a per-command fact, and
-            // commandHasSubcommand() is the single list parseFrame() decodes
-            // by. Keeping a second copy here would let the two drift, and a
-            // drift would label command 0x05's first frequency digit as a
-            // subcommand — the wrong-but-plausible output this tag exists to
-            // avoid.
             if (endIdx > cmdIdx + 1 && commandHasSubcommand(c)
                 && frame[cmdIdx + 1] != kCivEom) {
                 tag += QStringLiteral(" sub=%1")
@@ -8839,10 +8706,6 @@ void IcomCivBackend::publishMeterDefs()
         const std::size_t epochIndex = static_cast<std::size_t>(s.id);
         if ((s.id == MeterId::Vd && !hasVoltage)
             || (s.id == MeterId::Id && !hasCurrent)) {
-            // Meter indices are stable identities, not positions in the
-            // currently visible subset. Withdraw old definitions explicitly
-            // so a calibrated handshake name corrected to another model cannot
-            // leave Vd/Id cached or alias OVF onto the former Vd index.
             if (epochIndex < m_meterDefinitionEpochs.size()
                 && m_meterDefinitionEpochs[epochIndex]) {
                 m_meterDefinitionEpochs[epochIndex]->active.store(false, std::memory_order_release);
@@ -8895,15 +8758,6 @@ void IcomCivBackend::onMeterTick()
         return;
     }
 
-    // ASK THE RADIO WHETHER IT IS TRANSMITTING, rather than assuming we are the
-    // only thing that can key it.
-    //
-    // m_keyed was set only by our own setKeying() and by an unsolicited 1C 00
-    // frame — which arrives only if CI-V Transceive is on. Key from the
-    // radio's own PTT and we never learned, so the TX/RX split kept every
-    // transmit meter suppressed and they read as "defined but never fed" while
-    // the radio's own meters were plainly moving. That is the operator's
-    // report, and it is a receive-side blindness rather than a metering bug.
     const int pttCadenceMs = pttPollIntervalMs(now);
     if (m_session && now - m_lastPttPollMs >= pttCadenceMs) {
         m_lastPttPollMs = now;
@@ -8922,10 +8776,6 @@ void IcomCivBackend::onMeterTick()
         return;
     }
     const IcomModelProfile& meterProfile = profileFor(*m_model);
-    const bool wantSquelchPoll = !m_keyed && !m_tuning
-        && meterProfile.hasCompositeSquelch
-        && (m_squelchOn || shouldUseCompositeSquelch());
-    m_meters.setVisible(MeterId::CompositeSquelch, wantSquelchPoll);
     const bool unkeyPending = m_pendingPttIntent && !*m_pendingPttIntent
         && now < m_pendingPttUntilMs;
     if (!unkeyPending) {
@@ -8934,16 +8784,8 @@ void IcomCivBackend::onMeterTick()
             if (!m_meters.isInFlight(spec.id)) {
                 continue;
             }
-            bool tracked = false;
-            if (spec.id == MeterId::CompositeSquelch) {
-                tracked = m_civScheduler.hasQueuedOrInFlight(
-                        semanticKey(cmdReadCompositeSquelch(addr)))
-                    || m_civScheduler.hasQueuedOrInFlight(
-                        semanticKey(cmdReadMeter(addr, meter::kSquelchStatus)));
-            } else {
-                tracked = m_civScheduler.hasQueuedOrInFlight(
-                    semanticKey(cmdReadMeter(addr, spec.sub)));
-            }
+            const bool tracked = m_civScheduler.hasQueuedOrInFlight(
+                semanticKey(cmdReadMeter(addr, spec.sub)));
             if (!tracked) {
                 m_meters.markExpired(spec.id, now);
                 if (shouldBatchTxTriplet(spec.id) && !m_txTripletPending.empty()) {
@@ -8960,14 +8802,7 @@ void IcomCivBackend::onMeterTick()
             // Deliberately NOT sendUserCommand(): a meter poll must not reset the
             // scheduler's own user-command guard, or metering would permanently
             // suppress itself.
-            std::vector<std::uint8_t> frame;
-            if (id == MeterId::CompositeSquelch) {
-                frame = shouldUseCompositeSquelch()
-                    ? cmdReadCompositeSquelch(m_session->civAddress())
-                    : cmdReadMeter(m_session->civAddress(), meter::kSquelchStatus);
-            } else {
-                frame = cmdReadMeter(m_session->civAddress(), spec->sub);
-            }
+            const auto frame = cmdReadMeter(m_session->civAddress(), spec->sub);
             queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::ActiveMeter);
         }
     }

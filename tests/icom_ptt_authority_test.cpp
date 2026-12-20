@@ -306,6 +306,11 @@ void testCommandIsIntentAndReadbackIsState()
     check(!IcomCivBackendTestAccess::audioGateOpen(backend),
           "TX audio is gated off as soon as an unkey is commanded");
 
+    IcomCivBackendTestAccess::expirePendingIntentWindow(backend);
+    check(IcomCivBackendTestAccess::pendingIntent(backend)
+              && !IcomCivBackendTestAccess::audioGateOpen(backend),
+          "an unanswered unkey keeps TX audio gated after its fast-poll window");
+
     // The radio insists it is still transmitting — a lost, refused, or
     // front-panel-overridden unkey. The backend's own flag did not change, so
     // the change-gated path would have gone silent; the contradiction must be

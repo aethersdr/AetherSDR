@@ -184,7 +184,7 @@ The Icom RC-28 remote encoder is supported (**Settings → Controllers → Icom 
 
 - Choose a transmit bandwidth from the radio's table, a CW speed from 6 to 48 WPM and a CW pitch in 5 Hz steps.
 - The speech processor button reads **COMP**, and its slider is the radio's own COMP level, 0–10, with a numeric readout.
-- Squelch works in CW and data modes, with composite squelch status readback (`15 05`). The panadapter squelch line uses the MK2's measured scale in SSB, CW, AM and data modes. FM, DFM and WFM have no squelch line. **Auto SQL is not available** on the MK2.
+- Squelch works in CW and data modes. The panadapter squelch line uses the MK2's measured scale in SSB, CW, AM and data modes. FM, DFM and WFM have no squelch line. **Auto SQL is not available** on the MK2.
 - Basic FM tone and tone squelch (TSQL) are available. Repeater offset controls are disabled.
 - VOX delay is supported alongside VOX enable and gain. AGC threshold, AGC Off and AM carrier are disabled. TUNE is refused in CW and CW-R.
 - Switching on ATT turns off the preamp and vice versa. Both buttons follow the radio readback.

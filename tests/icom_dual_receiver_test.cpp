@@ -16,6 +16,7 @@
 #include <QTimer>
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -196,6 +197,15 @@ struct IcomCivBackendTestAccess {
             abortRequested = sentOrQueued(b, cmdAbortCwMessage(0x50));
             b.onSessionDisconnected(QStringLiteral("transport lost"));
         });
+        return b.restoreDualScopePresetsConfirmed();
+    }
+    // Answer the Dualwatch restore late, as a slow link with lost replies does.
+    static bool restoreWithLateReply(IcomCivBackend& b, int delayMs)
+    {
+        b.m_session->m_linkHealthy = true;
+        b.m_dualWatchOwned = true;
+        b.m_dualWatch = true;
+        QTimer::singleShot(delayMs, &b, [&b] { inject(b, {0x07, 0xc2, 0}); });
         return b.restoreDualScopePresetsConfirmed();
     }
     static bool restoring(const IcomCivBackend& b) { return b.m_dualRestoring; }
@@ -1667,6 +1677,67 @@ int main(int argc, char** argv)
         Access::inject(backend, makeScope(0, 3, 14'000'000, 14'200'000));
         check(Access::scopeFrames(backend, 0) == framesBefore + 1,
               "subsequent non-zero sweep publishes normally after blank sweep drop");
+    }
+
+    // An operator can reverse a switch inside one round trip. With no reply in
+    // between, the second request still has to reach the radio.
+    {
+        using Access = IcomCivBackendTestAccess;
+        struct Switch {
+            const char* name;
+            std::uint8_t function;
+            bool perReceiver;
+            std::function<void(IcomCivBackend&, int, bool)> set;
+        };
+        const std::vector<Switch> switches{
+            {"VOX", func::kVox, false, [](IcomCivBackend& b, int, bool on) { b.setVox(on, 50, 20); }},
+            {"MONI", func::kMonitorFn, false, [](IcomCivBackend& b, int, bool on) { b.setTxMonitor(on, 50); }},
+            {"NR", func::kNoiseReduce, true,
+             [](IcomCivBackend& b, int rx, bool on) { b.setSliceNoiseReduction(rx, on, 50); }},
+            {"NB", func::kNoiseBlanker, true,
+             [](IcomCivBackend& b, int rx, bool on) {
+                 b.setSliceNoiseBlanker(rx, on ? NoiseBlankerKind::Impulse : NoiseBlankerKind::Off, 50,
+                                        kDefaultNoiseBlankerFill);
+             }},
+            {"manual notch", func::kManualNotch, true,
+             [](IcomCivBackend& b, int rx, bool on) { b.setSliceManualNotch(rx, on, 50); }},
+        };
+        for (const Switch& item : switches) {
+            for (int receiver = 0; receiver < (item.perReceiver ? 2 : 1); ++receiver) {
+                for (const bool first : {true, false}) {
+                    IcomCivBackend backend;
+                    Access::prepare(backend, 0x8e);
+                    const auto rx = static_cast<std::uint8_t>(receiver);
+                    const auto wire = [&](bool on) {
+                        const std::uint8_t value = on ? 1 : 0;
+                        return item.perReceiver
+                            ? buildFrameSub(0x50, 0x29, rx,
+                                  std::array<std::uint8_t, 3>{0x16, item.function, value})
+                            : buildFrameSub(0x50, 0x16, item.function,
+                                  std::array<std::uint8_t, 1>{value});
+                    };
+                    const std::uint8_t confirmed = first ? 0 : 1;
+                    Access::inject(backend, item.perReceiver
+                        ? std::vector<std::uint8_t>{0x29, rx, 0x16, item.function, confirmed}
+                        : std::vector<std::uint8_t>{0x16, item.function, confirmed});
+                    Access::clearCommands(backend);
+                    item.set(backend, receiver, first);
+                    Access::pump(backend);
+                    const bool firstIssued = Access::sentOrQueued(backend, wire(first));
+                    item.set(backend, receiver, !first);
+                    const std::string label = std::string(item.name) + (receiver ? " SUB" : "")
+                        + (first ? " on then off" : " off then on") + " sends both requests";
+                    check(firstIssued && Access::sentOrQueued(backend, wire(!first)), label.c_str());
+                }
+            }
+        }
+    }
+    {
+        using Access = IcomCivBackendTestAccess;
+        IcomCivBackend backend;
+        Access::prepare(backend, 0x8e);
+        check(Access::restoreWithLateReply(backend, 2300),
+              "scope restoration still accepts a reply that arrives after two seconds");
     }
     return failures ? 1 : 0;
 }
