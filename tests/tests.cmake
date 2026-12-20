@@ -3967,6 +3967,23 @@ if(AETHER_BUILD_SPECTRUM_GESTURE_TEST)
     add_test(NAME pan_view_lock_widget_test COMMAND pan_view_lock_widget_test)
     set_tests_properties(pan_view_lock_widget_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
+
+    # Real widget without sockets. Reads QRhi-only layer flags.
+    if(AETHER_GPU_SPECTRUM)
+        add_executable(overlay_layers_widget_test
+            tests/overlay_layers_widget_test.cpp ${_spectrum_gesture_sources})
+        target_include_directories(overlay_layers_widget_test PRIVATE
+            $<TARGET_PROPERTY:AetherSDR,INCLUDE_DIRECTORIES>)
+        target_compile_definitions(overlay_layers_widget_test PRIVATE
+            $<TARGET_PROPERTY:AetherSDR,COMPILE_DEFINITIONS>)
+        target_compile_options(overlay_layers_widget_test PRIVATE
+            $<TARGET_PROPERTY:AetherSDR,COMPILE_OPTIONS>)
+        target_link_libraries(overlay_layers_widget_test PRIVATE
+            $<TARGET_PROPERTY:AetherSDR,LINK_LIBRARIES>)
+        add_test(NAME overlay_layers_widget_test COMMAND overlay_layers_widget_test)
+        set_tests_properties(overlay_layers_widget_test PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
+    endif()
 endif()
 
 # SpectrumTraceBins (header-only): the `get tracedebug <pan> bins` reply (#5806).
