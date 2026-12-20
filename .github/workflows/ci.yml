@@ -997,7 +997,7 @@ jobs:
         run: bash scripts/setup/setup-qtkeychain.sh
 
       - name: Set up ccache
-        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af
         with:
           key: ccache-macos-ci
           max-size: 500M

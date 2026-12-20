@@ -449,11 +449,13 @@ bool HdlcCodec::processBit(uint8_t nrziTone, float confidence)
     // consecutive preamble flags reset cleanly without entering InFrame.
     // Bit-unstuffing stays active so a frame whose first byte contains five
     // consecutive ones never absorbs its stuffed zero.
+    // Abort on eight ones, not seven: a tone error between the last two flags
+    // leaves fourteen, and the six after the abort still complete the last flag.
     case State::InPreamble:
         if (m_patDet == 0x7E) {
             ++m_preambleCount;
             beginFrame();
-        } else if (m_patDet == 0xFE || m_patDet == 0xFF) {
+        } else if (m_patDet == 0xFF) {
             m_state  = State::Searching;
             m_patDet = 0;
             beginFrame();

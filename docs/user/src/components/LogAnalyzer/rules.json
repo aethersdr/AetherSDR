@@ -94,7 +94,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8390,
+          "line": 8350,
           "text": "\"RadioModel: terminal GUI client registration failure\""
         }
       ]
@@ -111,12 +111,12 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8320,
+          "line": 8285,
           "text": "RadioModel: this GUI client was force-disconnected by another client"
         },
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8362,
+          "line": 8322,
           "text": "RadioModel: radio disconnected this session because another GUI client used the same ID"
         }
       ]
@@ -133,7 +133,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8229,
+          "line": 8194,
           "text": "RadioModel: multiFLEX disabled, other clients present"
         }
       ]
@@ -167,7 +167,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 9599,
+          "line": 9522,
           "text": "consecutive pings unanswered — forcing disconnect"
         }
       ]
@@ -210,7 +210,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8614,
+          "line": 8565,
           "text": "RadioModel: no VITA-49 UDP data received after 10s"
         }
       ]
@@ -227,7 +227,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8592,
+          "line": 8543,
           "text": "RadioModel: UDP stream setup failed"
         },
         {
@@ -237,7 +237,7 @@
         },
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8668,
+          "line": 8609,
           "text": "RadioModel: client udpport collision"
         }
       ]
@@ -288,17 +288,17 @@
       "source": [
         {
           "file": "src/core/backends/flex/SmartLinkClient.cpp",
-          "line": 120,
+          "line": 123,
           "text": "SmartLinkClient: Auth0 login failed:"
         },
         {
           "file": "src/core/backends/flex/SmartLinkClient.cpp",
-          "line": 185,
+          "line": 188,
           "text": "SmartLinkClient: Auth0 refresh failed:"
         },
         {
           "file": "src/core/backends/flex/SmartLinkClient.cpp",
-          "line": 542,
+          "line": 588,
           "text": "SmartLinkClient: registration invalid"
         }
       ]
@@ -315,7 +315,7 @@
       "source": [
         {
           "file": "src/core/backends/flex/WanConnection.cpp",
-          "line": 297,
+          "line": 362,
           "text": "WanConnection: cert fingerprint MISMATCH for"
         }
       ]
@@ -332,12 +332,12 @@
       "source": [
         {
           "file": "src/core/backends/flex/WanConnection.cpp",
-          "line": 387,
+          "line": 461,
           "text": "WanConnection: socket error:"
         },
         {
           "file": "src/core/backends/flex/SmartLinkClient.cpp",
-          "line": 479,
+          "line": 523,
           "text": "SmartLinkClient: SSL error:"
         }
       ]
@@ -452,7 +452,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 1311,
+          "line": 1317,
           "text": "RadioModel: dax_rx stream create for channel"
         },
         {
@@ -474,7 +474,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 13324,
+          "line": 13277,
           "text": "RadioModel: DAX TX create failed"
         }
       ]
@@ -625,7 +625,7 @@
       "source": [
         {
           "file": "src/core/AppSettings.cpp",
-          "line": 262,
+          "line": 474,
           "text": "AppSettings: settings database is locked by another"
         }
       ]
@@ -642,17 +642,17 @@
       "source": [
         {
           "file": "src/core/AppSettings.cpp",
-          "line": 303,
+          "line": 515,
           "text": "AppSettings: cannot create settings database at"
         },
         {
           "file": "src/core/AppSettings.cpp",
-          "line": 288,
+          "line": 500,
           "text": "AppSettings: could not establish a usable settings database"
         },
         {
           "file": "src/core/AppSettings.cpp",
-          "line": 903,
+          "line": 1199,
           "text": "AppSettings: save failed:"
         },
         {
@@ -674,7 +674,7 @@
       "source": [
         {
           "file": "src/core/AppSettings.cpp",
-          "line": 357,
+          "line": 570,
           "text": "AppSettings: newer-schema database — read-only session"
         }
       ]
@@ -691,12 +691,12 @@
       "source": [
         {
           "file": "src/core/AppSettings.cpp",
-          "line": 726,
+          "line": 1022,
           "text": "AppSettings: quarantined corrupt settings database to"
         },
         {
           "file": "src/core/AppSettings.cpp",
-          "line": 759,
+          "line": 1055,
           "text": "AppSettings: restored settings from backup"
         }
       ]

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <QJsonObject>
 #include <QMap>
 #include <QMutex>
@@ -34,6 +35,12 @@ public:
 
     // Commit dirty keys to the database in one transaction.
     void save();
+
+    // Replace one app-global row with edit(current file value) in a single write
+    // transaction, for a row that several processes update. The file, not this
+    // cache, supplies the current value (empty when absent). On failure the file
+    // and the cache are unchanged and nothing is left to save later.
+    bool updateAppRow(const QString& key, const std::function<QString(const QString&)>& edit);
 
     // Get/set top-level settings.
     QVariant value(const QString& key, const QVariant& defaultValue = {}) const;
@@ -103,6 +110,8 @@ public:
     // this to disable its edit affordances instead of letting writes fail
     // one save() at a time.
     bool storeWritable() const;
+    // Includes newer-schema read-only sessions; failed/unattempted loads are false.
+    bool storeReadable() const;
 
     // Evidence-over-assertion verification reads: fetch the row from the
     // database FILE, not the cache. A failed save() deliberately keeps the
@@ -110,7 +119,8 @@ public:
     // matches even when nothing was committed — only a file read proves
     // persistence (the --config set pattern; PR #4631 review). Returns
     // false when the row does not exist on disk.
-    bool readAppRowFromDisk(const QString& key, QString& value) const;
+    // readOk distinguishes an absent row (true) from a failed read.
+    bool readAppRowFromDisk(const QString& key, QString& value, bool* readOk = nullptr) const;
     bool readStationRowFromDisk(const QString& key, QString& value) const;
 
     // Path of the settings database (the store this class persists to).

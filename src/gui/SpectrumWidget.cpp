@@ -43,6 +43,12 @@
 #include <QFile>
 #endif
 
+#ifdef Q_OS_MACOS
+#include <malloc/malloc.h>
+#elif defined(Q_OS_LINUX) && defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 #include <QPainter>
 #include <QPainterPath>
 #include <QResizeEvent>
@@ -75,9 +81,12 @@
 #include <QAccessible>
 #include <QAccessibleValueChangeEvent>
 #include <QAccessibleWidget>
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QCursor>
 #include <QGuiApplication>
+#include <QImageIOHandler>
+#include <QImageReader>
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QEvent>
@@ -664,7 +673,7 @@ static bool spotMarkersVisuallyEqual(const QVector<SpectrumWidget::SpotMarker>& 
     for (qsizetype i = 0; i < lhs.size(); ++i) {
         const SpectrumWidget::SpotMarker& a = lhs.at(i);
         const SpectrumWidget::SpotMarker& b = rhs.at(i);
-        if (a.callsign != b.callsign
+        if (a.callsign != b.callsign || a.mode != b.mode
             || std::abs(a.freqMhz - b.freqMhz) > kFrequencyEpsilonMhz
             || a.color != b.color
             || a.backgroundColor != b.backgroundColor
@@ -675,6 +684,100 @@ static bool spotMarkersVisuallyEqual(const QVector<SpectrumWidget::SpotMarker>& 
     }
 
     return true;
+}
+
+static bool spotMarkersVisuallyEqualInRange(
+    const QVector<SpectrumWidget::SpotMarker>& lhs,
+    const QVector<SpectrumWidget::SpotMarker>& rhs,
+    double minFreqMhz,
+    double maxFreqMhz)
+{
+    constexpr double kFrequencyEpsilonMhz = 1.0e-6;
+    const auto inRange = [minFreqMhz, maxFreqMhz](const SpectrumWidget::SpotMarker& m) {
+        return m.freqMhz >= minFreqMhz && m.freqMhz <= maxFreqMhz;
+    };
+
+    qsizetype i = 0;
+    qsizetype j = 0;
+    while (true) {
+        while (i < lhs.size() && !inRange(lhs.at(i))) {
+            ++i;
+        }
+        while (j < rhs.size() && !inRange(rhs.at(j))) {
+            ++j;
+        }
+        if (i >= lhs.size() && j >= rhs.size()) {
+            return true;
+        }
+        // Hit rectangles address the original vectors by index. An offscreen
+        // insertion ahead of a visible spot invalidates that index, even if
+        // the visible text, color and frequency match.
+        if (i >= lhs.size() || j >= rhs.size() || i != j) {
+            return false;
+        }
+        const SpectrumWidget::SpotMarker& a = lhs.at(i++);
+        const SpectrumWidget::SpotMarker& b = rhs.at(j++);
+        if (a.callsign != b.callsign || a.mode != b.mode
+            || std::abs(a.freqMhz - b.freqMhz) > kFrequencyEpsilonMhz
+            || a.color != b.color
+            || a.backgroundColor != b.backgroundColor
+            || a.dxccColor != b.dxccColor
+            || a.source != b.source) {
+            return false;
+        }
+    }
+}
+
+static QImage coverCrop(const QImage& image, const QSize& targetSize)
+{
+    const QImage expanded = image.scaled(
+        targetSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    const int cx = std::max(0, (expanded.width() - targetSize.width()) / 2);
+    const int cy = std::max(0, (expanded.height() - targetSize.height()) / 2);
+    return expanded.copy(cx, cy, targetSize.width(), targetSize.height());
+}
+
+static QImage decodeBackgroundImage(const QByteArray& encoded)
+{
+    QBuffer buffer;
+    buffer.setData(encoded);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer);
+    reader.setAutoTransform(true);
+    return reader.read();
+}
+
+static QImage loadScaledBackgroundImage(const QByteArray& encoded, const QSize& targetSize)
+{
+    if (encoded.isEmpty() || targetSize.isEmpty()) {
+        return {};
+    }
+    QBuffer buffer;
+    buffer.setData(encoded);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer);
+    reader.setAutoTransform(true);
+    const QSize origSize = reader.size();
+    if (origSize.isValid() && !origSize.isEmpty()) {
+        // The decoder scales and clips in encoded coordinates before it
+        // applies EXIF orientation. A quarter turn swaps the target axes.
+        const QSize crop = reader.transformation().testFlag(QImageIOHandler::TransformationRotate90)
+            ? targetSize.transposed() : targetSize;
+        const QSize expandedSize = origSize.scaled(crop, Qt::KeepAspectRatioByExpanding);
+        reader.setScaledSize(expandedSize);
+        const int cx = std::max(0, (expandedSize.width() - crop.width()) / 2);
+        const int cy = std::max(0, (expandedSize.height() - crop.height()) / 2);
+        reader.setScaledClipRect(QRect(QPoint(cx, cy), crop));
+        QImage img = reader.read();
+        if (img.size() == targetSize) {
+            return img;
+        }
+    }
+    const QImage fallback = decodeBackgroundImage(encoded);
+    if (fallback.isNull()) {
+        return {};
+    }
+    return coverCrop(fallback, targetSize);
 }
 
 class PerfInputScope {
@@ -915,6 +1018,18 @@ static bool qrhiDeviceNameLooksSoftware(const QString& deviceName)
 }
 #endif
 
+static void reclaimUnusedLargeHeapPages()
+{
+#ifdef Q_OS_MACOS
+    // Return empty Malloc Large / small-magazine pages to the kernel after
+    // tearing down 3D mesh VBOs/textures so 3D -> 2D releases physical RAM.
+    malloc_zone_pressure_relief(nullptr, 0);
+#elif defined(Q_OS_LINUX) && defined(__GLIBC__)
+    // glibc can retain the freed 256-row chunks in its heap arenas.
+    malloc_trim(0);
+#endif
+}
+
 QString SpectrumWidget::rendererDescription() const
 {
 #ifdef AETHER_GPU_SPECTRUM
@@ -1130,10 +1245,12 @@ QVariantMap SpectrumWidget::panstatsSnapshot(bool reset)
             state.waterfallHistory.allocatedBytes());
         cachedWaterfallHistoryBytes += static_cast<quint64>(
             state.waterfallSupplementalHistory.allocatedBytes());
-        dssFixedBytes += state.dss->fixedStorageBytes();
-        dssHistoryBytes += state.dss->historyStorageBytes();
-        dssCacheBytes += state.dss->cacheStorageBytes();
-        ++dssRendererCount;
+        if (!state.dss.isNull()) {
+            dssFixedBytes += state.dss->fixedStorageBytes();
+            dssHistoryBytes += state.dss->historyStorageBytes();
+            dssCacheBytes += state.dss->cacheStorageBytes();
+            ++dssRendererCount;
+        }
     };
     accountState(m_nativeWaterfallState);
     accountState(m_kiwiWaterfallState);
@@ -1776,7 +1893,7 @@ QVariantMap SpectrumWidget::automationDssSetScrollback(bool live,
         m_wfHistoryOffsetRows =
             std::clamp(offsetRows, 0, maxWaterfallHistoryOffsetRows());
         rebuildWaterfallViewport();
-        markOverlayDirty();
+        markStaticOverlayDirty("dssScrollback");
     }
 
     QVariantMap snap = automationDssSnapshot();
@@ -1972,13 +2089,16 @@ QVariantMap SpectrumWidget::traceDebugSnapshot()
     m[QStringLiteral("dssFloorAnchorValid")] = m_dssFloorAnchorValid;
     m[QStringLiteral("dssRows")] = m_dss.visibleRowCount();
     m[QStringLiteral("dssCapacityRows")] = m_dss.rows();
-    const DssRenderer& flexDss =
-        m_kiwiSdrWaterfallActive ? *m_nativeWaterfallState.dss : m_dss;
-    m[QStringLiteral("flexDssRows")] = flexDss.visibleRowCount();
+    const int flexDssRows = m_kiwiSdrWaterfallActive
+        ? (!m_nativeWaterfallState.dss.isNull()
+            ? m_nativeWaterfallState.dss->visibleRowCount() : 0)
+        : m_dss.visibleRowCount();
+    m[QStringLiteral("flexDssRows")] = flexDssRows;
     const WaterfallStreamState* kiwiState = activeKiwiWaterfallStateConst();
     m[QStringLiteral("kiwiDssRows")] = m_kiwiSdrWaterfallActive
         ? m_dss.visibleRowCount()
-        : (kiwiState ? kiwiState->dss->visibleRowCount() : 0);
+        : (kiwiState && !kiwiState->dss.isNull()
+            ? kiwiState->dss->visibleRowCount() : 0);
 
     m[QStringLiteral("kiwiDisplayRangeValid")] = m_kiwiSdrDisplayRangeValid;
     m[QStringLiteral("kiwiDisplayRangeAutoRange")] =
@@ -2079,6 +2199,13 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
         return true;
     }();
     Q_UNUSED(accessibleFactoryInstalled);
+    m_spotFilterRefresh.setSingleShot(true);
+    m_spotFilterRefresh.setTimerType(Qt::PreciseTimer);
+    connect(&m_spotFilterRefresh, &QTimer::timeout, this, [this]() {
+        if (m_spotMarkersOnPan && m_showSpots && m_smartSpotFilter) {
+            markFrequencyOverlayDirty("spots");
+        }
+    });
     m_adaptiveAccessibilityTimer.setSingleShot(true);
     m_adaptiveAccessibilityTimer.setInterval(250);
     connect(&m_adaptiveAccessibilityTimer, &QTimer::timeout, this, [this]() {
@@ -2145,6 +2272,9 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
     // zooms the spectrum exactly as a trackpad pinch does on a laptop.
     grabGesture(Qt::PinchGesture);
 #ifdef AETHER_GPU_SPECTRUM
+    // SpectrumWidget uses no depth/stencil testing anywhere; disable the
+    // automatic DepthStencil renderbuffer and manage a color-only render target.
+    setAutoRenderTarget(false);
     m_rhiFailureForcedForAutomation = rhiFailureForcedForAutomation();
     connect(this, &QRhiWidget::renderFailed, this, [this]() {
         reportRhiFailure(tr("Qt could not create or present the spectrum renderer."));
@@ -2231,8 +2361,11 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
     m_tuneGuideTimer->setSingleShot(true);
     m_tuneGuideTimer->setInterval(4000);
     connect(m_tuneGuideTimer, &QTimer::timeout, this, [this]() {
+        if (!m_tuneGuideVisible) {
+            return;
+        }
         m_tuneGuideVisible = false;
-        markOverlayDirty();
+        markStaticOverlayDirty("tuneGuide");
     });
 
     // SQL threshold line auto-hide (manual SQL only — see setSquelchLine).
@@ -2242,19 +2375,25 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
     m_squelchLineHideTimer->setSingleShot(true);
     m_squelchLineHideTimer->setInterval(3000);
     connect(m_squelchLineHideTimer, &QTimer::timeout, this, [this]() {
+        bool changed = false;
         if (m_kiwiSdrWaterfallActive && m_kiwiSdrSquelchLineVisible) {
             m_kiwiSdrSquelchLineVisible = false;
-        } else {
+            changed = true;
+        } else if (m_flexSquelchLineVisible) {
             m_flexSquelchLineVisible = false;
+            changed = true;
         }
-        markOverlayDirty();
+        if (changed) {
+            markStaticOverlayDirty("squelchHide");
+        }
     });
 
     m_connectionAnimationTimer = new QTimer(this);
     m_connectionAnimationTimer->setInterval(40);
     connect(m_connectionAnimationTimer, &QTimer::timeout, this, [this]() {
-        if (m_connectionAnimationVisible)
-            markOverlayDirty();
+        if (m_connectionAnimationVisible) {
+            markStaticOverlayDirty("connectionAnim");
+        }
     });
 
     m_waterfallScrollTimer = new QTimer(this);
@@ -2511,7 +2650,7 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
         if (previewed) {
             scheduleFrequencyPreviewFrame();
         } else {
-            markOverlayDirty();
+            markOverlayDirty("zoomBtn");
         }
         scheduleFrequencyRangeSettleUpdate(newCenter, newBw);
         requestFrequencyRangeChange(newCenter, newBw);
@@ -2520,7 +2659,7 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
     connect(m_zoomInBtn,  &QPushButton::clicked, this, [emitZoom]() { emitZoom(1.0 / 1.5); });
 
     connect(&SliceColorManager::instance(), &SliceColorManager::colorsChanged,
-            this, [this]() { markOverlayDirty(); });
+            this, [this]() { markFrequencyOverlayDirty("sliceColors"); });
 
     // Refresh the waterfall colormap cache when the theme changes, then
     // recolour retained history through the new stops. The theme owns the
@@ -2535,7 +2674,7 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
         m_wfTimeMarkerAtlasDirty = true;
         rebuildWfStopsCacheFromTheme();
         recolorWaterfallViewport();
-        markOverlayDirty();
+        markOverlayDirty("theme");
         update();
     });
 
@@ -2993,10 +3132,11 @@ void SpectrumWidget::setBandPlanManager(BandPlanManager* mgr) {
         m_overlayMenu->setBandPlanManager(mgr);
     }
     if (mgr) {
-        connect(mgr, &BandPlanManager::planChanged, this, QOverload<>::of(&QWidget::update));
+        connect(mgr, &BandPlanManager::planChanged, this, [this]() {
+            markFrequencyOverlayDirty("bandPlan");
+        });
         connect(mgr, &BandPlanManager::kiwiDxSpotsChanged, this, [this]() {
-            markOverlayDirty();
-            update();
+            markFrequencyOverlayDirty("kiwiDxSpots");
         });
     }
 }
@@ -3416,10 +3556,13 @@ void SpectrumWidget::prepareForFftPixelScaleChange()
     // the visible surface and retained history across a resize. The settle gate
     // rejects ambiguous in-flight rows; only its temporal filter inputs need
     // resetting. Keep Kiwi state untouched when the hidden Flex decoder changes.
-    DssRenderer& flexDss = m_kiwiSdrWaterfallActive
-        ? *m_nativeWaterfallState.dss
-        : m_dss;
-    flexDss.resetInputSmoothing();
+    if (m_kiwiSdrWaterfallActive) {
+        if (!m_nativeWaterfallState.dss.isNull()) {
+            m_nativeWaterfallState.dss->resetInputSmoothing();
+        }
+    } else {
+        m_dss.resetInputSmoothing();
+    }
 }
 
 void SpectrumWidget::setFftWeightedAvg(bool on) {
@@ -3443,26 +3586,39 @@ void SpectrumWidget::setFftHeatMap(bool on) {
     s.save();
 }
 void SpectrumWidget::setShowGrid(bool on) {
+    if (m_showGrid == on) {
+        return;
+    }
     m_showGrid = on;
     auto& s = AppSettings::instance();
     s.setValue(settingsKey("DisplayShowGrid"), on ? "True" : "False");
     s.save();
-    markOverlayDirty();
+    markBackgroundOverlayDirty("grid");
 }
 void SpectrumWidget::setFreqGridSpacing(int khz) {
+    if (m_freqGridSpacingKhz == khz) {
+        return;
+    }
     m_freqGridSpacingKhz = khz;
     auto& s = AppSettings::instance();
     s.setValue(settingsKey("DisplayFreqGridSpacing"), QString::number(khz));
     s.save();
-    markOverlayDirty();
+    markStaticOverlayDirty("gridSpacing");
+    if (m_showGrid) {
+        markBackgroundOverlayDirty("grid");
+    }
 }
 void SpectrumWidget::setFreqScaleFontPt(int pt) {
-    m_freqScaleFontPt = std::clamp(pt, 8, 14);
+    const int clamped = std::clamp(pt, 8, 14);
+    if (m_freqScaleFontPt == clamped) {
+        return;
+    }
+    m_freqScaleFontPt = clamped;
     auto& s = AppSettings::instance();
     s.setValue(settingsKey("DisplayFreqScaleFontPt"), QString::number(m_freqScaleFontPt));
     s.save();
-    markOverlayDirty();
-    update();
+    // Scale height also moves the spectrum's grid, spots and slice markers.
+    markOverlayDirty("freqScaleFont");
 }
 void SpectrumWidget::setShowFpsMeters(bool on) {
     applyFpsMeterVisibility(on);
@@ -3486,17 +3642,21 @@ void SpectrumWidget::setFpsMeterSyncStatsProvider(std::function<QString()> provi
 }
 
 void SpectrumWidget::applyFpsMeterVisibility(bool on) {
+    const bool changed = (m_showFpsMeters != on);
     m_showFpsMeters = on;
     resetFpsMeterWindow();
     if (m_fpsMeterTimer) {
-        if (on)
+        if (on) {
             m_fpsMeterTimer->start();
-        else
+        } else {
             m_fpsMeterTimer->stop();
+        }
     }
     updateFpsMeterLabels();
     updateFpsMeterSyncStatsLabel(true);
-    markOverlayDirty();
+    if (changed) {
+        markStaticOverlayDirty("fpsMeter");
+    }
 }
 void SpectrumWidget::resetFpsMeterWindow() {
     m_panadapterFrameCount = 0;
@@ -3847,11 +4007,11 @@ void SpectrumWidget::updateKiwiSdrSquelchVisualFloor(float floorDbm)
     }
 
     if (m_kiwiSdrSquelchLineFloorRelative) {
-        markOverlayDirty();
+        markStaticOverlayDirty("kiwiSquelch");
     } else if (!m_kiwiSdrSquelchPinnedThresholdValid
                || !m_kiwiSdrSquelchPinnedDisplayNormValid) {
         pinKiwiSdrManualSquelchLine();
-        markOverlayDirty();
+        markStaticOverlayDirty("kiwiSquelch");
     }
 }
 
@@ -4134,7 +4294,7 @@ void SpectrumWidget::syncDssRangeFromFreshZoomFrame(const QVector<float>& bins)
         m_refLevel = requestedRange.maxDbm;
         m_dynamicRange = requestedRange.maxDbm - requestedRange.minDbm;
         refreshNoiseFloorTarget();
-        markOverlayDirty();
+        markDbmScaleDirty("dssZoomFloor");
         m_emittingDssZoomFloorDbmRange = true;
         emit dbmRangeChangeRequested(
             requestedRange.minDbm, requestedRange.maxDbm);
@@ -4149,7 +4309,7 @@ void SpectrumWidget::syncDssRangeFromFreshZoomFrame(const QVector<float>& bins)
         return;
     }
     if (!rangeNeedsAdjustment) {
-        markOverlayDirty();
+        markDbmScaleDirty("dssZoomFloor");
         return;
     }
 }
@@ -4433,7 +4593,7 @@ void SpectrumWidget::applyNoiseFloorAutoAdjust(qint64 nowMs)
         --m_noiseFloorFastLockFrames;
         m_noiseFloorLastMotionMs = nowMs;
         m_refLevel = clampedRef;
-        markOverlayDirty();
+        markDbmScaleDirty("noiseFloor");
         sendNoiseFloorRangeCommand(nowMs, true);
         return;
     }
@@ -4495,7 +4655,7 @@ void SpectrumWidget::moveRefLevelToward(float targetRef, qint64 nowMs)
     m_refLevel += delta * alpha;
     if (std::abs(targetRef - m_refLevel) < 0.12f) m_refLevel = targetRef;
 
-    markOverlayDirty();
+    markDbmScaleDirty("noiseFloor");
     sendNoiseFloorRangeCommand(nowMs, m_refLevel == targetRef);
 }
 
@@ -4527,6 +4687,7 @@ void SpectrumWidget::sendNoiseFloorRangeCommand(qint64 nowMs, bool force)
 }
 
 void SpectrumWidget::setShowTuneGuides(bool on) {
+    const bool changed = (m_showTuneGuides != on);
     m_showTuneGuides = on;
     if (!on) {
         m_tuneGuideVisible = false;
@@ -4535,7 +4696,9 @@ void SpectrumWidget::setShowTuneGuides(bool on) {
     auto& s = AppSettings::instance();
     s.setValue("ShowTuneGuides", on ? "True" : "False");
     s.save();
-    markOverlayDirty();
+    if (changed) {
+        markStaticOverlayDirty("tuneGuide");
+    }
 
     // Turning the guides off has to tear down each sibling's in-flight guide
     // too, not just clear the flag -- otherwise a pan mid-timeout keeps a
@@ -4596,7 +4759,7 @@ bool SpectrumWidget::applySpotMarkersOnPan(bool on)
         m_spotClickRects.clear();
         m_spotClusters.clear();
     }
-    markOverlayDirty();
+    markFrequencyOverlayDirty("spots");
     return true;
 }
 
@@ -4625,7 +4788,7 @@ void SpectrumWidget::setShowWsjtxFreq(bool on) {
     wsjtxOverlaySetShowFreq(m_panIndex, on);  // Principle V: writes to owned config object
     if (on)
         emit wsjtxListenerNeeded();  // Start listener mid-session if not running (#4526)
-    markOverlayDirty();
+    markFrequencyOverlayDirty("wsjtx");
 }
 
 void SpectrumWidget::setExtendedFrequencyLine(bool on) {
@@ -4633,7 +4796,7 @@ void SpectrumWidget::setExtendedFrequencyLine(bool on) {
     auto& s = AppSettings::instance();
     s.setValue("ExtendedFrequencyLine", on ? "True" : "False");
     s.save();
-    markOverlayDirty();
+    markFrequencyOverlayDirty("extendedFrequencyLine");
     propagateGlobalDisplayToggle(&SpectrumWidget::m_extendedFrequencyLine, on,
                                  "extendedFrequencyLineSibling");
 }
@@ -4641,7 +4804,7 @@ void SpectrumWidget::setExtendedFrequencyLine(bool on) {
 void SpectrumWidget::setExtendedPassband(bool on) {
     m_extendedPassband = on;
     DisplaySettings::setExtendedPassband(on);
-    markOverlayDirty();
+    markFrequencyOverlayDirty("extendedPassband");
     propagateGlobalDisplayToggle(&SpectrumWidget::m_extendedPassband, on,
                                  "extendedPassbandSibling");
 }
@@ -4652,7 +4815,7 @@ void SpectrumWidget::setExtendedTnf(bool on) {
     }
     m_extendedTnf = on;
     DisplaySettings::setExtendedTnf(on);
-    markOverlayDirty("extendedTnf");
+    markFrequencyOverlayDirty("extendedTnf");
     propagateGlobalDisplayToggle(&SpectrumWidget::m_extendedTnf, on,
                                  "extendedTnfSibling");
 }
@@ -4700,21 +4863,21 @@ void SpectrumWidget::setFftFillAlpha(float a) {
     auto& s = AppSettings::instance();
     s.setValue(settingsKey("DisplayFftFillAlpha"), QString::number(m_fftFillAlpha, 'f', 2));
     s.save();
-    markOverlayDirty();
+    update();
 }
 void SpectrumWidget::setFftFillColor(const QColor& c) {
     m_fftFillColor = c;
     auto& s = AppSettings::instance();
     s.setValue(settingsKey("DisplayFftFillColor"), c.name());
     s.save();
-    markOverlayDirty();
+    update();
 }
 void SpectrumWidget::setFftLineColor(const QColor& c) {
     m_fftLineColor = c;
     auto& s = AppSettings::instance();
     s.setValue(settingsKey("DisplayFftLineColor"), c.name());
     s.save();
-    markOverlayDirty();
+    update();
 }
 void SpectrumWidget::setWfColorGain(int gain) {
     int clamped = std::clamp(gain, 0, 100);
@@ -4804,7 +4967,7 @@ void SpectrumWidget::setWfRateShapedLocally(bool shapedLocally) {
     m_wfMeasuredSampleCountByLineDuration.clear();
     m_wfHasMeasuredMsPerRow = false;
     resetWfTimeScale();
-    markOverlayDirty();
+    markStaticOverlayDirty("wfRateShaped");
 }
 
 void SpectrumWidget::setWfLineDuration(int ms) {
@@ -4824,14 +4987,22 @@ void SpectrumWidget::setWfLineDuration(int ms) {
     }
     // Re-calibrate the time scale for the new rate
     resetWfTimeScale();
-    markOverlayDirty();
+    markStaticOverlayDirty("wfLineDuration");
 }
 
 void SpectrumWidget::setSquelchLine(bool visible, int level)
 {
+    const int clampedLevel = std::clamp(level, 0, 100);
+    // The timer changes only what is drawn. Periodic capability refreshes
+    // repeat the same request and must not restart a hidden manual line.
+    if (m_flexSquelchLineRequested == visible
+        && (!visible || m_flexSquelchLevel == clampedLevel)) {
+        return;
+    }
+    m_flexSquelchLineRequested = visible;
     m_flexSquelchLineVisible = visible;
-    m_flexSquelchLevel = std::clamp(level, 0, 100);
-    markOverlayDirty();
+    m_flexSquelchLevel = clampedLevel;
+    markStaticOverlayDirty("squelch");
     // Manual SQL: 3 s auto-hide; each slider adjustment restarts the timer.
     // Auto SQL: line stays pinned to the tracked floor level — no timer.
     if (m_squelchLineHideTimer) {
@@ -4890,11 +5061,11 @@ void SpectrumWidget::setKiwiSdrSquelchMeterDbm(float dbm, bool squelched)
         return;
     }
     if (m_kiwiSdrSquelchLineFloorRelative) {
-        markOverlayDirty();
+        markStaticOverlayDirty("kiwiSquelch");
     } else if (!m_kiwiSdrSquelchPinnedThresholdValid
                || !m_kiwiSdrSquelchPinnedDisplayNormValid) {
         pinKiwiSdrManualSquelchLine();
-        markOverlayDirty();
+        markStaticOverlayDirty("kiwiSquelch");
     }
 }
 
@@ -4904,6 +5075,7 @@ void SpectrumWidget::setKiwiSdrSquelchLine(bool visible, int marginDb,
     const bool wasVisible = m_kiwiSdrSquelchLineVisible;
     const int previousLevel = m_kiwiSdrSquelchLevel;
     const bool wasFloorRelative = m_kiwiSdrSquelchLineFloorRelative;
+    const bool wasFlexVisible = m_flexSquelchLineVisible;
     const int clampedLevel = std::clamp(
         marginDb, KiwiSdrProtocol::kSquelchServerMinMarginDb,
         KiwiSdrProtocol::kSquelchServerMaxMarginDb);
@@ -4926,9 +5098,17 @@ void SpectrumWidget::setKiwiSdrSquelchLine(bool visible, int marginDb,
         m_kiwiSdrSquelchPinnedDisplayNorm = -1.0f;
         m_kiwiSdrSquelchPinnedDisplayNormValid = false;
     }
+    m_flexSquelchLineRequested = false;
     m_flexSquelchLineVisible = false;
     m_flexSquelchLevel = 0;
-    markOverlayDirty();
+    const bool changed = shouldPin
+        || wasVisible != m_kiwiSdrSquelchLineVisible
+        || previousLevel != m_kiwiSdrSquelchLevel
+        || wasFloorRelative != m_kiwiSdrSquelchLineFloorRelative
+        || wasFlexVisible;
+    if (changed) {
+        markStaticOverlayDirty("kiwiSquelch");
+    }
     if (m_squelchLineHideTimer) {
         m_squelchLineHideTimer->stop();
     }
@@ -4954,8 +5134,10 @@ void SpectrumWidget::clearKiwiSdrSquelchLine()
     m_kiwiSdrSquelchPinnedDisplayNormValid = false;
     m_kiwiSdrSquelchMeterFloorValid = false;
     m_kiwiSdrSquelchMeterSamples.clear();
-    markOverlayDirty();
-    if (m_squelchLineHideTimer) {
+    markStaticOverlayDirty("kiwiSquelch");
+    // A background Auto slice can leave floor data here while the selected
+    // slice owns the shared hide timer for its manual threshold.
+    if (m_squelchLineHideTimer && !m_flexSquelchLineRequested) {
         m_squelchLineHideTimer->stop();
     }
 }
@@ -4996,7 +5178,7 @@ void SpectrumWidget::setSquelchScale(std::optional<SquelchLevelScale> scale)
     // Auto floor rather than blend one unit into the other.
     m_sqlNoiseFloorDbm = -999.0f;
     m_lastAutoSquelchLevel = -1;
-    markOverlayDirty();
+    markStaticOverlayDirty("squelchScale");
 }
 
 void SpectrumWidget::drawSquelchLine(QPainter& p, const QRect& specRect)
@@ -5057,9 +5239,20 @@ void SpectrumWidget::drawSquelchLine(QPainter& p, const QRect& specRect)
 
 void SpectrumWidget::setAutoSquelchEnable(bool on, bool showFloor)
 {
+    const bool wasPinned = m_autoSquelchEnabled && m_autoSquelchFloorVisible;
+    if (m_flexSquelchLineRequested && wasPinned != (on && showFloor)
+        && !m_kiwiSdrWaterfallActive) {
+        m_flexSquelchLineVisible = true;
+        if (on && showFloor) {
+            m_squelchLineHideTimer->stop();
+        } else if (on) {
+            m_squelchLineHideTimer->start();
+        }
+        markStaticOverlayDirty("squelch");
+    }
     if (m_autoSquelchFloorVisible != showFloor) {
         m_autoSquelchFloorVisible = showFloor;
-        markOverlayDirty();
+        markStaticOverlayDirty("autoSql");
     }
     if (m_autoSquelchEnabled == on) {
         return;
@@ -5073,7 +5266,7 @@ void SpectrumWidget::setAutoSquelchEnable(bool on, bool showFloor)
     if (!on) {
         m_sqlNoiseFloorDbm = -999.0f;
         setSquelchLine(false, 0);
-        markOverlayDirty();
+        markStaticOverlayDirty("autoSql");
     }
     if (on && showFloor && m_squelchLineHideTimer) {
         m_squelchLineHideTimer->stop();
@@ -5113,11 +5306,14 @@ void SpectrumWidget::updateAutoSquelchFromBins(const QVector<float>& binsDbm)
     if (!suggestion) { return; }
     emit autoSquelchNoiseFloorChanged(m_sqlNoiseFloorDbm);
     const int level = *suggestion;
-    if (level != m_lastAutoSquelchLevel) {
+    const bool levelChanged = (level != m_lastAutoSquelchLevel);
+    if (levelChanged) {
         m_lastAutoSquelchLevel = level;
         emit autoSquelchLevelSuggested(level);
     }
-    markOverlayDirty();
+    if (m_autoSquelchFloorVisible || (m_flexSquelchLineVisible && levelChanged)) {
+        markStaticOverlayDirty("autoSql");
+    }
 }
 
 void SpectrumWidget::setWfColorScheme(int scheme) {
@@ -5159,7 +5355,7 @@ void SpectrumWidget::setDssFloorDepthForSource(bool kiwiSource,
         m_dss.invalidate();   // CPU fallback cache; mesh re-reads each frame
         // In 3D mode the visible dBm markings are anchored to this floor, so the
         // cached overlay must redraw even when the span is stable.
-        markOverlayDirty();
+        markDbmScaleDirty("dssFloorDepth");
         const int resolvedDepth = dssFloorDepth();
         if (resolvedDepth != previousResolvedDepth) {
             emit dssFloorDepthResolved(resolvedDepth);
@@ -5177,7 +5373,7 @@ void SpectrumWidget::restoreDssFloorDepthForCurrentSource(bool syncMenu)
     if (offsetDb != m_dssFloorOffsetDb) {
         m_dssFloorOffsetDb = offsetDb;
         m_dss.invalidate();
-        markOverlayDirty();
+        markDbmScaleDirty("dssFloorDepth");
     }
     if (syncMenu) {
         emit dssFloorDepthResolved(
@@ -5231,12 +5427,21 @@ void SpectrumWidget::setSpectrumRenderMode(int mode) {
             ensureWaterfallHistory();
         } else {
             m_dss.setHistoryCapacityRows(0);
-            m_nativeWaterfallState.dss->setHistoryCapacityRows(0);
-            m_kiwiWaterfallState.dss->setHistoryCapacityRows(0);
+            m_dss.clear();
+            auto releaseParkedDss = [](WaterfallStreamState& st) {
+                if (!st.dss.isNull()) {
+                    st.dss->setHistoryCapacityRows(0);
+                    st.dss->clear();
+                    st.dss.reset();
+                }
+            };
+            releaseParkedDss(m_nativeWaterfallState);
+            releaseParkedDss(m_kiwiWaterfallState);
             for (auto it = m_kiwiProfileWaterfallStates.begin();
                  it != m_kiwiProfileWaterfallStates.end(); ++it) {
-                it->dss->setHistoryCapacityRows(0);
+                releaseParkedDss(it.value());
             }
+            reclaimUnusedLargeHeapPages();
         }
         // Force a full rebuild of the 3DSS surface + its GPU texture, and the
         // overlay (grid/scales differ between modes).
@@ -5244,7 +5449,7 @@ void SpectrumWidget::setSpectrumRenderMode(int mode) {
 #ifdef AETHER_GPU_SPECTRUM
         m_dssTexNeedsUpload = true;
 #endif
-        markOverlayDirty();
+        markOverlayDirty("renderMode");
     }
     update();
 }
@@ -5462,7 +5667,7 @@ void SpectrumWidget::updateWaterfallMsPerRowFromHistory()
         m_wfTimeScaleDriftSamples = lock.driftSamples;
         if (adopt) {
             m_wfMsPerRow = estimate.msPerRow;
-            markOverlayDirty();
+            markStaticOverlayDirty("timeScale");
         }
         return;
     }
@@ -5692,6 +5897,9 @@ void SpectrumWidget::appendDssWaterfallRow(const QVector<float>& binsDbm,
                                            double supplementalBandwidthMhz,
                                            bool preserveInput)
 {
+    if (m_spectrumRenderMode != SpectrumRenderMode::Mode3D) {
+        return;
+    }
     if (!m_kiwiSdrWaterfallActive && flexDssFftScaleSettling()) {
         return;
     }
@@ -6616,7 +6824,7 @@ void SpectrumWidget::setWaterfallLive(bool live)
     m_wfLive = live;
     rebuildWaterfallViewport();
     rebuildDssViewportFromHistory();
-    markOverlayDirty();
+    markStaticOverlayDirty("waterfallLive");
 }
 
 void SpectrumWidget::startWaterfallScrollAnimation(float distanceRows)
@@ -6818,12 +7026,11 @@ bool SpectrumWidget::updateFrequencyPreview(double oldCenterMhz,
         }
         m_frequencyPreviewBaseCenterMhz = oldCenterMhz;
         m_frequencyPreviewBaseBandwidthMhz = oldBandwidthMhz;
-        // A clean texture represents the old frame. If it was already dirty,
-        // the first preview render will rasterize at the new frame before the
-        // dirty flag is frozen, so use that as the overlay transform base.
+        // Only a pending frequency repaint rasterizes the markers at the
+        // new center. A scale-only repaint keeps the old marker texture.
         bool overlayDirty = false;
 #ifdef AETHER_GPU_SPECTRUM
-        overlayDirty = m_overlayStaticDirty || m_overlayFrequencyDirty;
+        overlayDirty = m_overlayFrequencyDirty;
 #endif
         m_frequencyPreviewOverlayBaseCenterMhz = overlayDirty
             ? newCenterMhz : oldCenterMhz;
@@ -6995,7 +7202,7 @@ void SpectrumWidget::clearDisplay()
     m_nextFallbackWaterfallRowMs = 0;
     const int graceMs = nativeWaterfallFallbackHoldMs(waterfallFallbackIntervalMs());
     m_nativeWaterfallFallbackHoldUntilMs = QDateTime::currentMSecsSinceEpoch() + graceMs;
-    markOverlayDirty();
+    markOverlayDirty("clearDisplay");
 }
 
 void SpectrumWidget::clearCurrentWaterfallRows()
@@ -7193,7 +7400,12 @@ void SpectrumWidget::saveCurrentWaterfallStreamState()
     updated.kiwiLastWaterfallCenterMhz = m_kiwiSdrLastWaterfallCenterMhz;
     updated.kiwiLastWaterfallBandwidthMhz = m_kiwiSdrLastWaterfallBandwidthMhz;
     updated.kiwiLastWaterfallFrameValid = m_kiwiSdrLastWaterfallFrameValid;
-    *updated.dss = std::move(m_dss);
+    if (m_dss.hasData() || m_dss.historyCapacityRows() > 0) {
+        *updated.dss = std::move(m_dss);
+    } else {
+        updated.dss.reset();
+        m_dss.clear();
+    }
     updated.kiwiDisplayFloorDbm = m_kiwiSdrDisplayFloorDbm;
     updated.kiwiDisplayCeilDbm = m_kiwiSdrDisplayCeilDbm;
     updated.kiwiDisplayRangeValid = m_kiwiSdrDisplayRangeValid;
@@ -7228,7 +7440,9 @@ void SpectrumWidget::discardRetainedHistory(WaterfallStreamState& state)
     state.historySupplementalBwMhz.clear();
     state.rowsSinceRateChange = 0;
     state.live = true;
-    state.dss->setHistoryCapacityRows(0);
+    if (!state.dss.isNull()) {
+        state.dss->setHistoryCapacityRows(0);
+    }
 }
 
 void SpectrumWidget::restoreCurrentWaterfallStreamState()
@@ -7330,7 +7544,11 @@ void SpectrumWidget::restoreCurrentWaterfallStreamState()
     m_kiwiSdrLastWaterfallCenterMhz = restored.kiwiLastWaterfallCenterMhz;
     m_kiwiSdrLastWaterfallBandwidthMhz = restored.kiwiLastWaterfallBandwidthMhz;
     m_kiwiSdrLastWaterfallFrameValid = restored.kiwiLastWaterfallFrameValid;
-    m_dss = std::move(*restored.dss);
+    if (!restored.dss.isNull()) {
+        m_dss = std::move(*restored.dss);
+    } else {
+        m_dss = DssRenderer{};
+    }
     m_kiwiSdrDisplayFloorDbm = restored.kiwiDisplayFloorDbm;
     m_kiwiSdrDisplayCeilDbm = restored.kiwiDisplayCeilDbm;
     m_kiwiSdrDisplayRangeValid = restored.kiwiDisplayRangeValid;
@@ -7446,7 +7664,7 @@ void SpectrumWidget::setConnectionAnimationVisible(bool on, const QString& label
         m_connectionAnimationLabel.clear();
         m_connectionAnimationTimer->stop();
     }
-    markOverlayDirty();
+    markStaticOverlayDirty("connectionAnim");
 }
 
 void SpectrumWidget::setKiwiSdrConnectionOverlay(bool visible,
@@ -8243,7 +8461,7 @@ void SpectrumWidget::setFrequencyRangeInternal(double centerMhz, double bandwidt
         if (m_radioOwnsDbmScale && !m_panBinsAbsolute && !m_kiwiSdrWaterfallActive) {
             prepareForFftScaleChange();
         }
-        markOverlayDirty();
+        markOverlayDirty("freqRange");
         emit frequencyRangeChanged(m_centerMhz, m_bandwidthMhz);
         return;
     }
@@ -8292,13 +8510,13 @@ void SpectrumWidget::setFrequencyRangeInternal(double centerMhz, double bandwidt
             [this](const QVariant& v) {
                 m_centerMhz = v.toDouble();
                 noteTraceGeometryChange();
-                markOverlayDirty();
+                markOverlayDirty("panAnim");
             });
         connect(m_panCenterAnim, &QVariantAnimation::finished, this,
             [this]() {
                 m_centerMhz = m_panCenterTarget;  // land exactly on target
                 noteTraceGeometryChange();
-                markOverlayDirty();
+                markOverlayDirty("panAnim");
             });
     }
 
@@ -8317,7 +8535,9 @@ void SpectrumWidget::setFrequencyRangeInternal(double centerMhz, double bandwidt
 
 void SpectrumWidget::setSpectrumFrac(float f)
 {
-    m_spectrumFrac = std::clamp(f, 0.10f, 0.90f);
+    const float clamped = std::clamp(f, 0.10f, 0.90f);
+    const bool changed = (m_spectrumFrac != clamped);
+    m_spectrumFrac = clamped;
     auto& s = AppSettings::instance();
     s.setValue(settingsKey("SpectrumSplitRatio"), QString::number(m_spectrumFrac, 'f', 3));
     s.save();
@@ -8325,7 +8545,9 @@ void SpectrumWidget::setSpectrumFrac(float f)
     if (width() >= 100 && spectrumPixelHeight() >= 20) {
         emit dimensionsChanged(width(), spectrumPixelHeight());
     }
-    markOverlayDirty();
+    if (changed) {
+        markOverlayDirty("spectrumFrac");
+    }
 }
 
 void SpectrumWidget::setDbmRange(float minDbm, float maxDbm)
@@ -8415,7 +8637,7 @@ void SpectrumWidget::applyDbmRangeImmediate(float minDbm, float maxDbm, bool pre
             prepareForFftScaleChange();
         }
     } else {
-        markOverlayDirty();
+        markDbmScaleDirty("dbmRange");
     }
 }
 
@@ -8689,7 +8911,7 @@ void SpectrumWidget::setSliceOverlay(int sliceId, double freq, int fLow, int fHi
         o.ritOn = ritOn; o.ritFreq = ritFreq;
         o.xitOn = xitOn; o.xitFreq = xitFreq;
         m_sliceOverlays.append(o);
-        markOverlayDirty();
+        markFrequencyOverlayDirty("sliceAdd");
     } else {
         auto& o = m_sliceOverlays[idx];
         const bool frequencyChanged = o.freqMhz != freq;
@@ -8728,7 +8950,7 @@ void SpectrumWidget::setSliceOverlayInCapture(int sliceId, bool inCapture)
     const int index = overlayIndex(sliceId);
     if (index < 0 || m_sliceOverlays[index].inCapture == inCapture) { return; }
     m_sliceOverlays[index].inCapture = inCapture;
-    markOverlayDirty();
+    markFrequencyOverlayDirty("sliceCapture");
 }
 
 void SpectrumWidget::setSliceOverlayMarkerStyle(int sliceId, int markerWidth, bool filterEdgesHidden)
@@ -8739,7 +8961,7 @@ void SpectrumWidget::setSliceOverlayMarkerStyle(int sliceId, int markerWidth, bo
     if (o.markerWidth == markerWidth && o.filterEdgesHidden == filterEdgesHidden) return;
     o.markerWidth = markerWidth;
     o.filterEdgesHidden = filterEdgesHidden;
-    markOverlayDirty();
+    markFrequencyOverlayDirty("sliceStyle");
 }
 
 void SpectrumWidget::setSliceOverlayAdaptive(int sliceId, bool enabled)
@@ -8750,7 +8972,7 @@ void SpectrumWidget::setSliceOverlayAdaptive(int sliceId, bool enabled)
     if (o.adaptiveEnabled == enabled) return;
     o.adaptiveEnabled = enabled;
     scheduleAdaptiveAccessibilityUpdate();
-    markOverlayDirty();
+    markFrequencyOverlayDirty("sliceAdaptive");
 }
 
 void SpectrumWidget::setSliceOverlayAdaptiveActive(int sliceId, bool active)
@@ -8761,7 +8983,7 @@ void SpectrumWidget::setSliceOverlayAdaptiveActive(int sliceId, bool active)
     if (o.adaptiveActive == active) return;
     o.adaptiveActive = active;
     scheduleAdaptiveAccessibilityUpdate();
-    markOverlayDirty();
+    markFrequencyOverlayDirty("sliceAdaptive");
 }
 
 QString SpectrumWidget::accessibleAdaptiveFilterSummary() const
@@ -8814,7 +9036,7 @@ void SpectrumWidget::setCenterLockSliceId(int sliceId)
     updateAccessibleStateDescription();
     QAccessibleValueChangeEvent event(this, sliceId);
     QAccessible::updateAccessibility(&event);
-    markOverlayDirty();
+    markFrequencyOverlayDirty("centerLock");
 }
 
 void SpectrumWidget::setViewLocked(bool locked)
@@ -8911,7 +9133,7 @@ void SpectrumWidget::setSliceLinkPairs(const QVector<SliceLinkPair>& pairs)
     updateAccessibleStateDescription();
     QAccessibleEvent event(this, QAccessible::DescriptionChanged);
     QAccessible::updateAccessibility(&event);
-    markOverlayDirty();
+    markFrequencyOverlayDirty("sliceLink");
 }
 
 // Center Lock and Slice Link share the widget-level accessible description,
@@ -8986,7 +9208,7 @@ void SpectrumWidget::setSliceOverlayLetter(int sliceId, const QString& letter)
             if (so.perClientLetter == letter) return;
             so.perClientLetter = letter;
             scheduleAdaptiveAccessibilityUpdate();
-            markOverlayDirty();
+            markFrequencyOverlayDirty("sliceLetter");
             return;
         }
     }
@@ -8995,26 +9217,34 @@ void SpectrumWidget::setSliceOverlayLetter(int sliceId, const QString& letter)
 void SpectrumWidget::removeSliceOverlay(int sliceId)
 {
     int idx = overlayIndex(sliceId);
-    if (idx >= 0) {
-        m_sliceOverlays.remove(idx);
-        scheduleAdaptiveAccessibilityUpdate();
+    if (idx < 0) {
+        return;
     }
-    markOverlayDirty();
+    m_sliceOverlays.remove(idx);
+    scheduleAdaptiveAccessibilityUpdate();
+    markFrequencyOverlayDirty("sliceRemove");
 }
 
 void SpectrumWidget::setSplitPair(int rxSliceId, int txSliceId)
 {
-    // Clear old split markers
-    for (auto& so : m_sliceOverlays)
-        so.splitPartnerId = -1;
-
-    if (rxSliceId >= 0 && txSliceId >= 0) {
-        int rxIdx = overlayIndex(rxSliceId);
-        int txIdx = overlayIndex(txSliceId);
-        if (rxIdx >= 0) m_sliceOverlays[rxIdx].splitPartnerId = txSliceId;
-        if (txIdx >= 0) m_sliceOverlays[txIdx].splitPartnerId = rxSliceId;
+    bool changed = false;
+    for (auto& so : m_sliceOverlays) {
+        int nextPartner = -1;
+        if (rxSliceId >= 0 && txSliceId >= 0) {
+            if (so.sliceId == rxSliceId) {
+                nextPartner = txSliceId;
+            } else if (so.sliceId == txSliceId) {
+                nextPartner = rxSliceId;
+            }
+        }
+        if (so.splitPartnerId != nextPartner) {
+            so.splitPartnerId = nextPartner;
+            changed = true;
+        }
     }
-    markOverlayDirty();
+    if (changed) {
+        markFrequencyOverlayDirty("splitPair");
+    }
 }
 
 QVariantMap SpectrumWidget::automationSliceOverlay(int sliceId) const
@@ -9051,18 +9281,23 @@ void SpectrumWidget::setVfoFrequency(double freqMhz)
 void SpectrumWidget::setVfoFilter(int lowHz, int highHz)
 {
     auto* o = const_cast<SliceOverlay*>(activeOverlay());
-    if (o) {
-        o->filterLowHz = lowHz;
-        o->filterHighHz = highHz;
-        scheduleAdaptiveAccessibilityUpdate();
-        markOverlayDirty();
+    if (!o || (o->filterLowHz == lowHz && o->filterHighHz == highHz)) {
+        return;
     }
+    o->filterLowHz = lowHz;
+    o->filterHighHz = highHz;
+    scheduleAdaptiveAccessibilityUpdate();
+    markFrequencyOverlayDirty("vfoFilter");
 }
 
 void SpectrumWidget::setSliceInfo(int sliceId, bool isTxSlice)
 {
     int idx = overlayIndex(sliceId);
-    if (idx >= 0) { m_sliceOverlays[idx].isTxSlice = isTxSlice; markOverlayDirty(); }
+    if (idx < 0 || m_sliceOverlays[idx].isTxSlice == isTxSlice) {
+        return;
+    }
+    m_sliceOverlays[idx].isTxSlice = isTxSlice;
+    markFrequencyOverlayDirty("sliceInfo");
 }
 
 void SpectrumWidget::updateSpectrum(const QVector<float>& binsDbm, const SpectrumDecodeScale& decodeScale,
@@ -9202,6 +9437,7 @@ void SpectrumWidget::updateSpectrum(const QVector<float>& binsDbm, const Spectru
                 ? frameFloor
                 : m_measuredNoiseFloorDbm * (1.0f - kAlpha)
                     + frameFloor * kAlpha;
+            refreshAdaptiveMarkersForFloor();
         }
 
         // Noise-floor auto-adjust (Display → Floor slider) follows the visible
@@ -9525,13 +9761,16 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
     const std::array<QRgb, 256> colorLut = waterfallHistoryColorLut();
     // Every row delivered by one native tile shares this calibration. Keep the
     // overlap scan, quantile sort, and whole-tile conversion out of the row
-    // loop if a backend ever delivers more than one row per update.
-    const QVector<float> dssSupplemental =
-        buildNativeDssSupplementalRow(
-            binsIntensity, lowFreqMhz, highFreqMhz, coherentSpectrumCoverage);
+    // loop if a backend ever delivers more than one row per update. Skip it
+    // entirely in 2D mode since appendDssWaterfallRow() is a no-op there.
+    const bool is3DMode = (m_spectrumRenderMode == SpectrumRenderMode::Mode3D);
+    const QVector<float> dssSupplemental = is3DMode
+        ? buildNativeDssSupplementalRow(
+            binsIntensity, lowFreqMhz, highFreqMhz, coherentSpectrumCoverage)
+        : QVector<float>{};
     QVector<float> coherentPrimary;
     double coherentCenterMhz = 0, coherentBandwidthMhz = 0;
-    if (coherentSpectrumCoverage) {
+    if (is3DMode && coherentSpectrumCoverage) {
         // A later live FFT may already have reached the widget while this
         // history row waited for presentation. Derive both surfaces from THIS
         // observation. Keep the close-view bin density and stamp only genuine
@@ -10161,8 +10400,9 @@ void SpectrumWidget::updateKiwiSdrWaterfallRow(const QVector<float>& binsDbm,
                     && (previousMeasuredNoiseFloorDbm <= -500.0f
                         || std::abs(previousMeasuredNoiseFloorDbm
                                     - m_measuredNoiseFloorDbm) > 0.25f)) {
-                    markOverlayDirty();
+                    markStaticOverlayDirty("kiwiSquelch");
                 }
+                refreshAdaptiveMarkersForFloor();
 
                 const bool useFreshLockFrame = m_noiseFloorFreshFrameCount > 0;
                 const bool noiseFloorFrameConsumed =
@@ -10293,10 +10533,18 @@ void SpectrumWidget::updateTrackedCursorState(const QPoint& localPos, bool insid
     // panadapter. TNF-hover and tune-guide-visibility changes are genuine content
     // changes and still invalidate unconditionally.
     const bool cursorReadoutShown = m_showCursorFreq || m_tuneGuideVisible;
-    if ((m_cursorPos != oldCursorPos && cursorReadoutShown)
-        || m_hoveredTnfId != oldHoveredTnfId
-        || m_tuneGuideVisible != oldTuneGuideVisible) {
-        markOverlayDirty();
+    const bool staticChanged = (m_cursorPos != oldCursorPos && cursorReadoutShown)
+        || m_tuneGuideVisible != oldTuneGuideVisible;
+    const bool tnfHoverChanged = m_hoveredTnfId != oldHoveredTnfId;
+    if (staticChanged) {
+        markStaticOverlayDirty("cursor");
+    }
+    if (tnfHoverChanged) {
+        markFrequencyOverlayDirty("tnfHover");
+        // The cursor readout hides while a TNF is hovered.
+        if (m_showCursorFreq) {
+            markStaticOverlayDirty("tnfHover");
+        }
     }
     updateTnfHoverPopup();
 }
@@ -10502,8 +10750,7 @@ void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
                         emit spotTriggered(marker.index);
                     }
                 } else {
-                    // SHistory / QRM marker — markerIndex is past the regular
-                    // spot range.  Optionally snap to the slice's step size to
+                    // S-History / QRM marker. Optionally snap to the slice's step size to
                     // counter detector edge-bin imprecision.
                     const double tuneMhz = m_sHistorySnapToStep
                         ? snapClickTarget(hr.freqMhz)
@@ -10690,7 +10937,7 @@ void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
                     beginDbmRangeTransition(
                         oldRequestRange.minDbm, oldRequestRange.maxDbm,
                         requestRange.minDbm, requestRange.maxDbm);
-                    markOverlayDirty();
+                    markDbmScaleDirty("dbmArrow");
                     refreshNoiseFloorTarget(true, true);
                     emit dbmRangeChangeRequested(
                         requestRange.minDbm, requestRange.maxDbm);
@@ -10917,7 +11164,7 @@ void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
                         if (!panGeometryConfirmationRequired()) {
                             m_centerMhz = freq;
                             noteTraceGeometryChange();
-                            markOverlayDirty();
+                            markOverlayDirty("centerSlice");
                         }
                         emit centerChangeRequested(freq);
                     });
@@ -11409,7 +11656,7 @@ void SpectrumWidget::edgePanVelocityStep()
         reprojectWaterfall(m_centerMhz, m_bandwidthMhz, newCenter, m_bandwidthMhz);
         m_centerMhz = newCenter;
         noteTraceGeometryChange();
-        markOverlayDirty();
+        markOverlayDirty("edgePan");
     }
 
     // Park the slice a comfortable margin inside the leading edge rather than
@@ -11631,7 +11878,7 @@ void SpectrumWidget::applyPanDragCenter(double newCenterMhz, bool force)
         if (previewed) {
             scheduleFrequencyPreviewFrame();
         } else {
-            markOverlayDirty();
+            markOverlayDirty("panDrag");
         }
     }
 
@@ -11733,7 +11980,7 @@ void SpectrumWidget::mouseMoveEvent(QMouseEvent* ev)
         m_tuneGuideTimer->stop();
         m_cursorPos = ev->position().toPoint();
         updateTnfHoverPopup();
-        markOverlayDirty();
+        markFrequencyOverlayDirty("tnfDrag");
         ev->accept();
         return;
     }
@@ -11784,7 +12031,7 @@ void SpectrumWidget::mouseMoveEvent(QMouseEvent* ev)
             }
         }
         positionFpsMeterLabels();
-        markOverlayDirty();
+        markOverlayDirty("dividerDrag");
         ev->accept();
         return;
     }
@@ -11797,7 +12044,7 @@ void SpectrumWidget::mouseMoveEvent(QMouseEvent* ev)
             clampDbmRangeForBottom(m_dbmDragStartBottom,
                                    m_dbmDragStartRange + deltaDb);
         m_refLevel = m_dbmDragStartBottom + m_dynamicRange;
-        markOverlayDirty();
+        markDbmScaleDirty("dbmDrag");
         ev->accept();
         return;
     }
@@ -11823,7 +12070,7 @@ void SpectrumWidget::mouseMoveEvent(QMouseEvent* ev)
         const float deltaDb = (static_cast<float>(dy) / dragHeight) * m_dynamicRange;
         m_refLevel = m_dbmDragStartRef + deltaDb;
         m_refLevel = clampDbmRefForRange(m_refLevel, m_dynamicRange);
-        markOverlayDirty();
+        markDbmScaleDirty("dbmDrag");
         ev->accept();
         return;
     }
@@ -11872,7 +12119,7 @@ void SpectrumWidget::mouseMoveEvent(QMouseEvent* ev)
                 m_wfLive = false;
             }
             rebuildWaterfallViewport();
-            markOverlayDirty();
+            markStaticOverlayDirty("timeScaleDrag");
         }
 
         setSpectrumCursor(Qt::SizeVerCursor);
@@ -11916,7 +12163,7 @@ void SpectrumWidget::mouseMoveEvent(QMouseEvent* ev)
         if (previewed) {
             scheduleFrequencyPreviewFrame();
         } else {
-            markOverlayDirty();
+            markOverlayDirty("bwDrag");
         }
         // Keep center and bandwidth coupled while dragging. Sending only the
         // bandwidth and waiting to send center on release caused the radio and
@@ -11941,7 +12188,7 @@ void SpectrumWidget::mouseMoveEvent(QMouseEvent* ev)
             ao->filterHighHz = hz;
         }
         scheduleAdaptiveAccessibilityUpdate();
-        markOverlayDirty();
+        markFrequencyOverlayDirty("filterDrag");
         emit filterChangeRequested(ao->filterLowHz, ao->filterHighHz);
         ev->accept();
         return;
@@ -12020,7 +12267,9 @@ void SpectrumWidget::mouseMoveEvent(QMouseEvent* ev)
                 m_hoveringOffScreenIdx = oi; break;
             }
         }
-        if (m_hoveringOffScreenIdx != oldHover) markOverlayDirty();
+        if (m_hoveringOffScreenIdx != oldHover) {
+            markFrequencyOverlayDirty("offScreenHover");
+        }
 
         if (m_hoveringOffScreenIdx >= 0) {
             setSpectrumCursor(Qt::PointingHandCursor);
@@ -12208,6 +12457,7 @@ void SpectrumWidget::mouseReleaseEvent(QMouseEvent* ev)
     }
     if (m_draggingDivider) {
         m_draggingDivider = false;
+        m_bgDragSource = {};
         setSpectrumCursor(Qt::CrossCursor);
         auto& s = AppSettings::instance();
         s.setValue(settingsKey("SpectrumSplitRatio"), QString::number(m_spectrumFrac, 'f', 3));
@@ -12243,7 +12493,7 @@ void SpectrumWidget::mouseReleaseEvent(QMouseEvent* ev)
                     m_refLevel = requestedRange.maxDbm;
                     m_dynamicRange =
                         requestedRange.maxDbm - requestedRange.minDbm;
-                    markOverlayDirty();
+                    markDbmScaleDirty("dssFloorRelease");
                     refreshNoiseFloorTarget(true, true);
                     emit dbmRangeDragFinished(
                         requestedRange.minDbm, requestedRange.maxDbm);
@@ -12578,22 +12828,49 @@ void SpectrumWidget::coalescedUpdate()
     }
 }
 
+const QImage& SpectrumWidget::scaledBackground(const QSize& size)
+{
+    if (m_bgScaledSize != size) {
+        if (m_draggingDivider && !m_bgImageData.isEmpty()) {
+            // Every drag step is a new size: decode once, rescale per step.
+            if (m_bgDragSource.isNull()) {
+                m_bgDragSource = decodeBackgroundImage(m_bgImageData);
+            }
+            m_bgScaled = m_bgDragSource.isNull() ? QImage{} : coverCrop(m_bgDragSource, size);
+        } else {
+            m_bgScaled = loadScaledBackgroundImage(m_bgImageData, size);
+        }
+        m_bgScaledSize = size;
+    }
+    return m_bgScaled;
+}
+
 void SpectrumWidget::setBackgroundImage(const QString& path)
 {
     m_bgImagePath = path;
+    m_bgImageData.clear();
+    m_bgDragSource = {};
     m_bgScaled = {};
     m_bgScaledSize = {};
-    if (path.isEmpty()) {
-        m_bgImage = {};
-    } else {
-        m_bgImage = QImage(path);
+    if (!path.isEmpty()) {
+        // Keep the encoded file so a resize still works after it is deleted or
+        // its drive is unmounted.
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly)) {
+            m_bgImageData = file.readAll();
+        }
+        QBuffer buffer(&m_bgImageData);
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer);
+        const bool readable = reader.canRead();
         qDebug() << "SpectrumWidget: background image" << path
-                 << "loaded:" << !m_bgImage.isNull()
-                 << "size:" << m_bgImage.size();
-        if (m_bgImage.isNull())
+                 << "readable:" << readable
+                 << "size:" << reader.size();
+        if (!readable) {
             qWarning() << "SpectrumWidget: failed to load background image:" << path;
+        }
     }
-    markOverlayDirty();
+    markBackgroundOverlayDirty("background");
 }
 
 void SpectrumWidget::setBackgroundFillColor(const QColor& c)
@@ -12603,7 +12880,7 @@ void SpectrumWidget::setBackgroundFillColor(const QColor& c)
     auto& s = AppSettings::instance();
     s.setValue(settingsKey("BackgroundFillColor"), m_bgFillColor.name());
     s.save();
-    markOverlayDirty();
+    markBackgroundOverlayDirty("background");
 }
 
 bool SpectrumWidget::event(QEvent* ev)
@@ -12711,7 +12988,7 @@ bool SpectrumWidget::applyAnchoredZoom(double bandwidthFactor,
     if (previewed) {
         scheduleFrequencyPreviewFrame();
     } else {
-        markOverlayDirty();
+        markOverlayDirty("anchoredZoom");
     }
     scheduleFrequencyRangeSettleUpdate(newCenter, newBw);
     requestFrequencyRangeChange(newCenter, newBw);
@@ -12924,7 +13201,7 @@ void SpectrumWidget::wheelEvent(QWheelEvent* ev)
         if (previewed) {
             scheduleFrequencyPreviewFrame();
         } else {
-            markOverlayDirty();
+            markOverlayDirty("wheelZoom");
         }
         scheduleFrequencyRangeSettleUpdate(newCenter, newBw);
         requestFrequencyRangeChange(newCenter, newBw);
@@ -13334,6 +13611,9 @@ void SpectrumWidget::pushDssRowForWaterfallStream(bool kiwiStream,
                                                   double frameBandwidthMhz,
                                                   bool updateLiveSurface)
 {
+    if (m_spectrumRenderMode != SpectrumRenderMode::Mode3D) {
+        return;
+    }
     if (!kiwiStream && flexDssFftScaleSettling()) {
         return;
     }
@@ -13686,6 +13966,44 @@ void SpectrumWidget::releaseWaterfallFramePipelineResources()
     m_wfFrameTexDirty = true;
     m_wfPipelineMode = WaterfallPipelineMode::Legacy;
     m_wfFrameUpload.clear();
+}
+
+bool SpectrumWidget::ensureColorOnlyRenderTarget()
+{
+    QRhi* r = rhi();
+    QRhiTexture* colorTex = colorTexture();
+    if (!r || !colorTex) {
+        return false;
+    }
+    const QSize texSize = colorTex->pixelSize();
+    if (m_colorOnlyRt && m_colorOnlyRpDesc
+        && m_colorOnlyRtTex == colorTex
+        && m_colorOnlyRtSize == texSize) {
+        return true;
+    }
+    if (m_colorOnlyRt) {
+        m_colorOnlyRt->deleteLater();
+        m_colorOnlyRt = nullptr;
+    }
+    QRhiTextureRenderTargetDescription rtDesc;
+    rtDesc.setColorAttachments({QRhiColorAttachment(colorTex)});
+    m_colorOnlyRt = r->newTextureRenderTarget(rtDesc);
+    if (!m_colorOnlyRpDesc) {
+        m_colorOnlyRpDesc = m_colorOnlyRt->newCompatibleRenderPassDescriptor();
+    }
+    m_colorOnlyRt->setRenderPassDescriptor(m_colorOnlyRpDesc);
+    if (!m_colorOnlyRt->create()) {
+        delete m_colorOnlyRt;
+        m_colorOnlyRt = nullptr;
+        delete m_colorOnlyRpDesc;
+        m_colorOnlyRpDesc = nullptr;
+        m_colorOnlyRtTex = nullptr;
+        m_colorOnlyRtSize = {};
+        return false;
+    }
+    m_colorOnlyRtTex = colorTex;
+    m_colorOnlyRtSize = texSize;
+    return true;
 }
 
 bool SpectrumWidget::initWaterfallPipeline()
@@ -14043,32 +14361,23 @@ void SpectrumWidget::initOverlayPipeline()
         pw, ph, QImage::Format_RGBA8888_Premultiplied);
     m_overlayFrequency.setDevicePixelRatio(dpr);
 
-    // Background-image layer — parallel texture + SRB so the same overlay
-    // pipeline can paint a separate quad BEFORE the FFT pass.  The image
-    // itself is built by the static-overlay paint pass below.
-    m_bgGpuTex = r->newTexture(QRhiTexture::RGBA8, QSize(pw, ph));
+    // Background-image layer — placeholder 2x2 texture until renderGpuFrame()
+    // sizes it to specRect (or 2x2 when solid fill only).
+    m_bgGpuTexSize = QSize(2, 2);
+    m_bgGpuTex = r->newTexture(QRhiTexture::RGBA8, m_bgGpuTexSize);
     m_bgGpuTex->create();
     m_bgSrb = r->newShaderResourceBindings();
     m_bgSrb->setBindings({
         QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, m_bgGpuTex, m_ovSampler),
     });
     m_bgSrb->create();
-    m_overlayBg = QImage(pw, ph, QImage::Format_RGBA8888_Premultiplied);
-    m_overlayBg.setDevicePixelRatio(dpr);
+    m_overlayBg = QImage(m_bgGpuTexSize, QImage::Format_RGBA8888_Premultiplied);
     m_overlayBg.fill(Qt::transparent);
 
-    // 3DSS surface layer — parallel texture + SRB so the overlay pipeline can
-    // paint the cached 3D image as a full-screen quad in 3D mode. The image is
-    // built/uploaded on demand in renderGpuFrame().
-    m_dssGpuTex = r->newTexture(QRhiTexture::RGBA8, QSize(pw, ph));
-    m_dssGpuTex->create();
-    m_dssTexW = pw;
-    m_dssTexH = ph;
-    m_dssSrb = r->newShaderResourceBindings();
-    m_dssSrb->setBindings({
-        QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, m_dssGpuTex, m_ovSampler),
-    });
-    m_dssSrb->create();
+    // 3DSS CPU-fallback texture (m_dssGpuTex/m_dssSrb) is NOT created here;
+    // it is lazily allocated only in Mode3D when the GPU mesh path is unavailable.
+    m_dssTexW = 0;
+    m_dssTexH = 0;
     m_dssTexNeedsUpload = true;
     m_dssLastUploadedGen = ~0ull;
 
@@ -14212,6 +14521,120 @@ float SpectrumWidget::dssRowSpanTarget(double targetBandwidthMhz) const
         m_dss.newestSupplementalBandwidthMhz(targetBandwidthMhz),
         targetBandwidthMhz,
         m_dssRowSpanPct);
+}
+
+bool SpectrumWidget::checkDssMeshSupported() const
+{
+    QRhi* r = rhi();
+    if (!r || !r->isTextureFormatSupported(QRhiTexture::RGBA16F, {})) {
+        return false;
+    }
+    const QShader vs = loadShader(":/shaders/resources/shaders/dss_mesh.vert.qsb");
+    const QShader fs = loadShader(":/shaders/resources/shaders/dss_mesh.frag.qsb");
+    return vs.isValid() && fs.isValid();
+}
+
+void SpectrumWidget::ensureDssMeshPipeline(QRhiResourceUpdateBatch* batch)
+{
+    if (m_dssMeshInitAttempted) {
+        return;
+    }
+    m_dssMeshInitAttempted = true;
+    initDssMeshPipeline();
+    if (m_overlayMenu) {
+        m_overlayMenu->setDssRowSpanSupported(
+            AetherSDR::dssRowSpanSupported(kGpuSpectrumBuild, m_dssMeshReady));
+    }
+    if (!m_dssMeshReady) {
+        // Release any partially-created buffers/textures on failure, while
+        // keeping m_dssMeshInitAttempted = true so we do not retry every frame.
+        releaseDssGpuResources();
+        m_dssMeshInitAttempted = true;
+        return;
+    }
+    if (!batch) {
+        return;
+    }
+    // 3DSS mesh: build the static perspective grid once on first Mode3D entry.
+    // Mesh columns, NOT texture columns: the mesh is wider than the viewport
+    // so a widened row keeps texel density on screen.
+    const int cols = DssRenderer::kMeshCols;
+    const int rows = DssRenderer::kVisibleRows;
+    QVector<float> fill;
+    QVector<float> line;
+    fill.reserve(rows * dssFillVerticesPerRow() * 3);
+    line.reserve(rows * dssLineVerticesPerRow() * 3);
+    for (int rr = rows - 1; rr >= 0; --rr) {
+        const float v = static_cast<float>(rr) / rows;   // 0 front .. ~1 back
+        for (int layer = 0; layer < 2; ++layer) {
+            const float fillTag = layer == 0 ? 0.0f : 2.0f;
+            const float floorTag = layer == 0 ? 1.0f : 3.0f;
+            const float ribbonLowerTag = layer == 0 ? -10.0f : -20.0f;
+            const float ribbonUpperTag = layer == 0 ? -11.0f : -21.0f;
+            for (int cc = 0; cc + 1 < cols; ++cc) {
+                const float u0 = static_cast<float>(cc) / (cols - 1);
+                const float u1 = static_cast<float>(cc + 1) / (cols - 1);
+                appendDssVertex(fill, u0, v, fillTag);
+                appendDssVertex(fill, u0, v, floorTag);
+                appendDssVertex(fill, u1, v, fillTag);
+                appendDssVertex(fill, u1, v, fillTag);
+                appendDssVertex(fill, u0, v, floorTag);
+                appendDssVertex(fill, u1, v, floorTag);
+                appendDssVertex(line, u0, v, ribbonLowerTag);
+                appendDssVertex(line, u0, v, ribbonUpperTag);
+                appendDssVertex(line, u1, v, ribbonLowerTag);
+                appendDssVertex(line, u1, v, ribbonLowerTag);
+                appendDssVertex(line, u0, v, ribbonUpperTag);
+                appendDssVertex(line, u1, v, ribbonUpperTag);
+            }
+        }
+    }
+    batch->uploadStaticBuffer(m_dssMeshVbo, fill.constData());
+    batch->uploadStaticBuffer(m_dssMeshLineVbo, line.constData());
+}
+
+void SpectrumWidget::releaseDssGpuResources()
+{
+    const auto releaseAfterFrame = [](QRhiResource* resource) {
+        if (resource) {
+            resource->deleteLater();
+        }
+    };
+    releaseAfterFrame(std::exchange(m_dssSrb, nullptr));
+    releaseAfterFrame(std::exchange(m_dssGpuTex, nullptr));
+    m_dssTexW = 0;
+    m_dssTexH = 0;
+    m_dssTexNeedsUpload = true;
+    m_dssLastUploadedGen = ~0ull;
+
+    releaseAfterFrame(std::exchange(m_dssMeshFillPipeline, nullptr));
+    releaseAfterFrame(std::exchange(m_dssMeshLinePipeline, nullptr));
+    releaseAfterFrame(std::exchange(m_dssMeshSrb, nullptr));
+    releaseAfterFrame(std::exchange(m_dssMeshVbo, nullptr));
+    releaseAfterFrame(std::exchange(m_dssMeshLineVbo, nullptr));
+    releaseAfterFrame(std::exchange(m_dssMeshUbo, nullptr));
+    releaseAfterFrame(std::exchange(m_dssHeightTex, nullptr));
+    releaseAfterFrame(std::exchange(m_dssPaletteTex, nullptr));
+    releaseAfterFrame(std::exchange(m_dssHeightSampler, nullptr));
+    releaseAfterFrame(std::exchange(m_dssPaletteSampler, nullptr));
+    m_dssMeshReady = false;
+    m_dssMeshInitAttempted = false;
+    m_dssFallbackFailed = false;
+    m_dssMeshHeadUploaded = -1;
+    m_dssMeshRowGenUploaded = ~0ull;
+    m_dssLutToken = ~0ull;
+    m_dssRowScratch.clear();
+    m_dssRowScratch.squeeze();
+    m_dssTextureScratch.clear();
+    m_dssTextureScratch.squeeze();
+
+    releaseAfterFrame(std::exchange(m_dssDepthPipeline, nullptr));
+    releaseAfterFrame(std::exchange(m_dssDepthSrb, nullptr));
+    releaseAfterFrame(std::exchange(m_dssDepthVbo, nullptr));
+    m_dssDepthVertices.clear();
+    m_dssDepthVertices.squeeze();
+    m_dssDepthVertexCount = 0;
+    reclaimUnusedLargeHeapPages();
 }
 
 void SpectrumWidget::initDssMeshPipeline()
@@ -14529,11 +14952,21 @@ void SpectrumWidget::updateDssDepthVertices(
 
 void SpectrumWidget::initialize(QRhiCommandBuffer* cb)
 {
-    if (m_rhiInitialized) return;
-
     QRhi* r = rhi();
     if (!r) {
         reportRhiFailure(tr("No QRhi graphics backend is available."));
+        return;
+    }
+
+    // With setAutoRenderTarget(false), QRhiWidget calls initialize() whenever
+    // colorTexture() is created or resized. Refresh our color-only render
+    // target before early-returning for an already-initialized pipeline.
+    if (!ensureColorOnlyRenderTarget()) {
+        reportRhiFailure(tr("The spectrum render target could not be created."));
+        return;
+    }
+
+    if (m_rhiInitialized) {
         return;
     }
 
@@ -14545,17 +14978,13 @@ void SpectrumWidget::initialize(QRhiCommandBuffer* cb)
     }
     initOverlayPipeline();
     initSpectrumPipeline();
-    initDssMeshPipeline();
+    // Defer 3DSS GPU mesh VBOs (~35 MB GPU + staging) until Mode3D is active.
+    // Check format/shader availability cheaply so the menu control stays accurate.
     if (m_overlayMenu) {
-        // m_dssMeshReady is only final once every pipeline, texture and sampler
-        // in initDssMeshPipeline() has succeeded, so ask after it returns
-        // rather than from inside it.
         m_overlayMenu->setDssRowSpanSupported(
-            AetherSDR::dssRowSpanSupported(kGpuSpectrumBuild, m_dssMeshReady));
+            AetherSDR::dssRowSpanSupported(kGpuSpectrumBuild, checkDssMeshSupported()));
     }
-    // initDssDepthPipeline() is deliberately NOT called here — its ~458 KB VBO
-    // and pipeline are only used on the CPU-image fallback, which most GPU
-    // systems never hit. Built lazily on first fallback use in renderGpuFrame.
+    // initDssDepthPipeline() is also lazy — built only on Mode3D CPU fallback.
 
     // Upload quad vertex data for both pipelines
     QRhiResourceUpdateBatch* batch = r->nextResourceUpdateBatch();
@@ -14564,51 +14993,8 @@ void SpectrumWidget::initialize(QRhiCommandBuffer* cb)
     batch->uploadStaticBuffer(m_wfVbo, kQuadData);
     batch->uploadStaticBuffer(m_ovVbo, kQuadData);
 
-    // 3DSS mesh: build the static perspective grid once (geometry never changes —
-    // height comes from the ring-buffered texture sampled per-vertex).
-    if (m_dssMeshReady) {
-        // Mesh columns, NOT texture columns: the mesh is wider than the
-        // viewport so a widened row keeps texel density on screen.
-        const int cols = DssRenderer::kMeshCols;
-        const int rows = DssRenderer::kVisibleRows;
-        QVector<float> fill;
-        QVector<float> line;
-        fill.reserve(rows * dssFillVerticesPerRow() * 3);
-        line.reserve(rows * dssLineVerticesPerRow() * 3);
-        for (int rr = rows - 1; rr >= 0; --rr) {
-            const float v = static_cast<float>(rr) / rows;   // 0 front .. ~1 back
-            // Base first, overlay second. Curtains use both only at the fixed
-            // front/rear boundaries; ridge outlines use both at every fixed
-            // depth for exact-row crossfades.
-            for (int layer = 0; layer < 2; ++layer) {
-                const float fillTag = layer == 0 ? 0.0f : 2.0f;
-                const float floorTag = layer == 0 ? 1.0f : 3.0f;
-                const float ribbonLowerTag =
-                    layer == 0 ? -10.0f : -20.0f;
-                const float ribbonUpperTag =
-                    layer == 0 ? -11.0f : -21.0f;
-                for (int cc = 0; cc + 1 < cols; ++cc) {
-                    const float u0 = static_cast<float>(cc) / (cols - 1);
-                    const float u1 = static_cast<float>(cc + 1) / (cols - 1);
-                    appendDssVertex(fill, u0, v, fillTag);
-                    appendDssVertex(fill, u0, v, floorTag);
-                    appendDssVertex(fill, u1, v, fillTag);
-                    appendDssVertex(fill, u1, v, fillTag);
-                    appendDssVertex(fill, u0, v, floorTag);
-                    appendDssVertex(fill, u1, v, floorTag);
-                    appendDssVertex(line, u0, v, ribbonLowerTag);
-                    appendDssVertex(line, u0, v, ribbonUpperTag);
-                    appendDssVertex(line, u1, v, ribbonLowerTag);
-                    appendDssVertex(line, u1, v, ribbonLowerTag);
-                    appendDssVertex(line, u0, v, ribbonUpperTag);
-                    appendDssVertex(line, u1, v, ribbonUpperTag);
-                }
-            }
-        }
-        batch->uploadStaticBuffer(m_dssMeshVbo, fill.constData());
-        batch->uploadStaticBuffer(m_dssMeshLineVbo, line.constData());
-        // The palette LUT is baked from the live floor/range on the first 3D
-        // frame (renderGpuFrame) before the surface is drawn — no init upload.
+    if (m_spectrumRenderMode == SpectrumRenderMode::Mode3D) {
+        ensureDssMeshPipeline(batch);
     }
 
     // Initial full waterfall texture upload (convert RGB32→RGBA8)
@@ -14656,12 +15042,14 @@ void SpectrumWidget::initialize(QRhiCommandBuffer* cb)
         clearRhiFailure();
     }
 
-    // Force full overlay repaint + upload — the new GPU texture is empty.
-    // Without this, m_overlayStaticDirty and m_overlayNeedsUpload may be
-    // false from the previous render cycle, leaving the overlay invisible.
+    // Force full overlay repaint + upload — the new GPU textures are empty.
     m_overlayStaticDirty = true;
+    m_overlayFrequencyDirty = true;
+    m_overlayBgDirty = true;
+    m_dbmScaleDirty = false;
     m_overlayNeedsUpload = true;
     m_overlayFrequencyNeedsUpload = true;
+    m_overlayBgNeedsUpload = true;
 
     // Re-apply cursor and mouse tracking now that the native surface exists.
     setCursor(cursor());
@@ -14744,21 +15132,29 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
 
     // Detect display state changes that may bypass markOverlayDirty()
     {
-        // In 3D the surface UBO and cached scale labels consume the same
-        // source-selected floor. Flex may follow its smoothed floor; Kiwi uses
-        // a stable per-profile presentation anchor. Any intentional anchor
-        // change invalidates both together (#3937). In 2D the scale is
-        // Ref-anchored, so the floor is left out of the check there.
         const float dssFloor = dssFrameFloorDbm;
-        if (m_centerMhz != m_lastDetectCenter || m_bandwidthMhz != m_lastDetectBw ||
-            m_refLevel != m_lastDetectRef || m_dynamicRange != m_lastDetectDyn ||
-            m_spectrumFrac != m_lastDetectFrac ||
-            m_wnbActive != m_lastDetectWnb ||
-            m_wnbUpdating != m_lastDetectWnbUpdating ||
-            m_rfGainValue != m_lastDetectRfGain ||
-            m_wideActive != m_lastDetectWide ||
-            dssFloor != m_lastDetectDssFloor) {
-            markOverlayDirty("detect");
+        const bool geometryChanged =
+            m_centerMhz != m_lastDetectCenter || m_bandwidthMhz != m_lastDetectBw
+            || m_spectrumFrac != m_lastDetectFrac;
+        const bool indicatorChanged =
+            m_wnbActive != m_lastDetectWnb
+            || m_wnbUpdating != m_lastDetectWnbUpdating
+            || m_rfGainValue != m_lastDetectRfGain
+            || m_wideActive != m_lastDetectWide;
+        const bool dbmScaleChanged =
+            m_refLevel != m_lastDetectRef || m_dynamicRange != m_lastDetectDyn
+            || dssFloor != m_lastDetectDssFloor;
+        if (geometryChanged || indicatorChanged || dbmScaleChanged) {
+            if (geometryChanged) {
+                markOverlayDirty("detect", false);
+            } else if (indicatorChanged) {
+                markStaticOverlayDirty("detect", false);
+                if (dbmScaleChanged && m_showGrid) {
+                    markBackgroundOverlayDirty("detect", false);
+                }
+            } else {
+                markDbmScaleDirty("detect");
+            }
             m_lastDetectCenter = m_centerMhz; m_lastDetectBw = m_bandwidthMhz;
             m_lastDetectRef = m_refLevel; m_lastDetectDyn = m_dynamicRange;
             m_lastDetectFrac = m_spectrumFrac;
@@ -15153,28 +15549,50 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                 });
                 m_ovPreviewSrb->create();
             }
-            // Background layer mirrors the resize so its texture stays the
-            // same pixel size as the framebuffer.
-            m_overlayBg = QImage(pw, ph, QImage::Format_RGBA8888_Premultiplied);
-            m_overlayBg.setDevicePixelRatio(dpr);
-            m_overlayBg.fill(Qt::transparent);
-            m_bgGpuTex->setPixelSize(QSize(pw, ph));
-            m_bgGpuTex->create();
-            m_bgSrb->setBindings({
-                QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, m_bgGpuTex, m_ovSampler),
-            });
-            m_bgSrb->create();
             // #3617 flag sprites are flag-sized (not panadapter-sized), so a
             // panadapter resize doesn't touch them — their quads just reposition.
             m_overlayStaticDirty = true;
+            m_overlayFrequencyDirty = true;
+            m_overlayBgDirty = true;
         }
 
-        // panstats: time the bg + static QPainter repaints as one rebuild.
+        // Size m_bgGpuTex to specRect only (top spectrum area), not full widget
+        // height: 2x2 for solid fill only, 1x logical specRect for bg image
+        // without grid, and Retina specRect when crisp 1px grid lines are shown.
+        const QSize desiredBgPx = [&]() -> QSize {
+            if (!m_showGrid && m_bgImagePath.isEmpty()) {
+                return QSize(2, 2);
+            }
+            if (!m_showGrid) {
+                return evenAlignedRhiSize(specRect.size().expandedTo(QSize(2, 2)));
+            }
+            const int bw = std::max(2, static_cast<int>(std::ceil(specRect.width() * dpr)));
+            const int bh = std::max(2, static_cast<int>(std::ceil(specRect.height() * dpr)));
+            return evenAlignedRhiSize(QSize(bw, bh));
+        }();
+        if (!resizePreview && m_bgGpuTex && m_bgSrb && m_bgGpuTexSize != desiredBgPx) {
+            m_overlayBg = QImage(desiredBgPx, QImage::Format_RGBA8888_Premultiplied);
+            m_overlayBg.fill(Qt::transparent);
+            m_bgGpuTex->setPixelSize(desiredBgPx);
+            m_bgGpuTex->create();
+            m_bgSrb->setBindings({
+                QRhiShaderResourceBinding::sampledTexture(
+                    1, QRhiShaderResourceBinding::FragmentStage,
+                    m_bgGpuTex, m_ovSampler),
+            });
+            m_bgSrb->create();
+            m_bgGpuTexSize = desiredBgPx;
+            m_overlayBgDirty = true;
+        }
+
+        // panstats: time the bg + static QPainter repaints when either rebuilds.
+        bool rebuildBgOverlay = m_overlayBgDirty && !resizePreview;
         bool rebuildStaticOverlay = m_overlayStaticDirty && !resizePreview;
-        bool panStatsOvRebuild = rebuildStaticOverlay;
+        bool panStatsOvRebuild = rebuildStaticOverlay || rebuildBgOverlay;
         QElapsedTimer panStatsOvTimer;
-        if (panStatsOvRebuild)
+        if (panStatsOvRebuild) {
             panStatsOvTimer.start();
+        }
 
         // Keep the center frequency scale exact during the GPU preview without
         // repainting either full-pan overlay. This strip is typically only a
@@ -15243,13 +15661,18 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
         // The saved pre-label strip is no longer valid in that case.
         if (!resizePreview && !m_frequencyPreviewActive
             && labelCoveragePx != m_smartMtrLabelStripPx) {
-            if (!m_overlayStaticDirty)
+            if (!m_overlayStaticDirty) {
                 m_panStats.noteDirty("smartMtr");
+            }
             m_overlayStaticDirty = true;
+            // Off-screen pills and the SWR plot lay themselves out around the flags.
+            m_overlayFrequencyDirty = true;
             if (!rebuildStaticOverlay) {
                 rebuildStaticOverlay = true;
-                panStatsOvRebuild = true;
-                panStatsOvTimer.start();
+                if (!panStatsOvRebuild) {
+                    panStatsOvRebuild = true;
+                    panStatsOvTimer.start();
+                }
             }
         }
 
@@ -15423,51 +15846,51 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
 
         // Background-image layer — kept separate from the static overlay so
         // it can render BELOW the FFT trace (parity with software paint).
-        // Rebuilt whenever the static overlay is rebuilt, since markOverlayDirty
-        // also fires when m_bgImage, m_bgOpacity, or m_bgFillColor change.
-        //
-        // Composition (bottom → top):
-        //     m_bgFillColor (full opacity)
-        //     m_bgImage     (opacity = 1 - m_bgOpacity/100, lets fill bleed through)
-        if (rebuildStaticOverlay) {
-            m_overlayBg.fill(Qt::transparent);
-            QPainter bp(&m_overlayBg);
-            bp.setRenderHint(QPainter::Antialiasing, false);
-            bp.fillRect(specRect, m_bgFillColor);
-            if (!m_bgImage.isNull()) {
-                if (m_bgScaledSize != specRect.size()) {
-                    QImage expanded = m_bgImage.scaled(specRect.size(),
-                        Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-                    int cx = (expanded.width()  - specRect.width())  / 2;
-                    int cy = (expanded.height() - specRect.height()) / 2;
-                    m_bgScaled = expanded.copy(cx, cy, specRect.width(), specRect.height());
-                    m_bgScaledSize = specRect.size();
-                }
-                bp.setOpacity(1.0 - m_bgOpacity / 100.0);
-                bp.drawImage(specRect.topLeft(), m_bgScaled);
+        // Rebuilt only when m_overlayBgDirty is set and sized to specRect only.
+        if (rebuildBgOverlay && m_bgGpuTex) {
+            if (m_overlayBg.size() != m_bgGpuTexSize) {
+                m_overlayBg = QImage(m_bgGpuTexSize, QImage::Format_RGBA8888_Premultiplied);
             }
-            // #3606: the grid lives in the background layer so it composites
-            // BELOW the FFT trace (GPU/software parity) -- the rectangular grid
-            // cells must sit behind the signal peaks, not paint over them.
-            // Reset opacity first: the bg-image branch above leaves bp at
-            // (1 - m_bgOpacity/100), and drawGrid sets its own pen but not
-            // opacity, so the grid must not inherit the image opacity (review @NF0T).
-            bp.setOpacity(1.0);
-            drawGrid(bp, specRect);
+            m_overlayBg.fill(m_bgFillColor);
+            if (m_showGrid) {
+                m_overlayBg.setDevicePixelRatio(dpr);
+                QPainter bp(&m_overlayBg);
+                bp.setRenderHint(QPainter::Antialiasing, false);
+                if (!m_bgImagePath.isEmpty()) {
+                    const QImage& scaledBg = scaledBackground(specRect.size());
+                    if (!scaledBg.isNull()) {
+                        bp.setOpacity(1.0 - m_bgOpacity / 100.0);
+                        bp.drawImage(specRect.topLeft(), scaledBg);
+                    }
+                }
+                bp.setOpacity(1.0);
+                drawGrid(bp, specRect);
+            } else if (!m_bgImagePath.isEmpty()) {
+                m_overlayBg.setDevicePixelRatio(1.0);
+                const QImage& scaledBg = scaledBackground(m_bgGpuTexSize);
+                if (!scaledBg.isNull()) {
+                    QPainter bp(&m_overlayBg);
+                    bp.setRenderHint(QPainter::Antialiasing, false);
+                    bp.setOpacity(1.0 - m_bgOpacity / 100.0);
+                    bp.drawImage(QPoint(0, 0), scaledBg);
+                }
+            } else {
+                m_overlayBg.setDevicePixelRatio(1.0);
+            }
+            m_overlayBgDirty = false;
             m_overlayBgNeedsUpload = true;
         }
 
-        // Static overlays: only repaint when state changes (markOverlayDirty).
-        // Frequency-anchored elements live in their own texture so the preview
-        // shader can move them without also distorting screen-space controls,
-        // and so a slice retune repaints and uploads that layer alone
-        // (markFrequencyOverlayDirty).
-        const bool frequencyLayerOnly = !rebuildStaticOverlay
-            && m_overlayFrequencyDirty && !resizePreview;
+        // Frequency-anchored markers live in their own texture so the preview
+        // shader can move them without distorting chrome, and so spot/slice
+        // updates repaint and upload only this layer.
+        const bool rebuildFrequencyOverlay = m_overlayFrequencyDirty && !resizePreview;
+        const bool frequencyLayerOnly = !rebuildStaticOverlay && rebuildFrequencyOverlay;
         QElapsedTimer frequencyLayerTimer;
-        if (frequencyLayerOnly)
+        if (frequencyLayerOnly) {
             frequencyLayerTimer.start();
-        if (rebuildStaticOverlay || frequencyLayerOnly) {
+        }
+        if (rebuildFrequencyOverlay) {
             m_overlayFrequency.fill(Qt::transparent);
             QPainter frequencyPainter(&m_overlayFrequency);
             frequencyPainter.setRenderHint(QPainter::Antialiasing, false);
@@ -15491,6 +15914,53 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             ++m_panStats.overlayFrequencyRebuilds;
             m_panStats.overlayFrequencyRebuildUs += static_cast<quint64>(
                 frequencyLayerTimer.nsecsElapsed() / 1000);
+        }
+
+        // Handle dBm-scale-only updates (e.g. noise-floor auto-leveling):
+        // repaint and upload only the opaque 32px right-hand dBm strip when
+        // aligned to device pixels, falling back to a static rebuild otherwise.
+        if (m_dbmScaleDirty && !rebuildStaticOverlay && !resizePreview) {
+            const QRect dbmLogical(
+                specRect.right() - DBM_STRIP_W + 1, specRect.top(),
+                DBM_STRIP_W, specRect.height());
+            const bool pixelAligned =
+                std::abs(dbmLogical.left() * dpr - std::round(dbmLogical.left() * dpr)) < 1.0e-4
+                && std::abs(dbmLogical.height() * dpr - std::round(dbmLogical.height() * dpr)) < 1.0e-4;
+            const QRect dbmPx = SmartMtrLabelStrip::devicePixels(
+                dbmLogical, dpr, QRect(0, 0, pw, ph));
+            if (!m_connectionAnimationVisible && pixelAligned && !dbmPx.isEmpty()) {
+                QImage dbmStrip(dbmPx.size(), QImage::Format_RGBA8888_Premultiplied);
+                dbmStrip.setDevicePixelRatio(dpr);
+                dbmStrip.fill(Qt::transparent);
+                {
+                    QPainter dp(&dbmStrip);
+                    dp.setRenderHint(QPainter::Antialiasing, false);
+                    dp.translate(-static_cast<qreal>(dbmPx.left()) / dpr,
+                                 -static_cast<qreal>(dbmPx.top()) / dpr);
+                    if (is3D) {
+                        drawDbmScale3D(dp, specRect, dssFrameFloorDbm);
+                    } else {
+                        drawDbmScale(dp, specRect);
+                    }
+                }
+                QRhiTextureSubresourceUploadDescription dbmDesc(dbmStrip);
+                dbmDesc.setDestinationTopLeft(dbmPx.topLeft());
+                batch->uploadTexture(
+                    m_ovGpuTex, QRhiTextureUploadEntry(0, 0, dbmDesc));
+                m_panStats.overlayUploadBytes += static_cast<quint64>(dbmStrip.sizeInBytes());
+                if (perfEnabled) {
+                    PerfTelemetry::instance().recordGpuUpload(
+                        PerfTelemetry::GpuUploadKind::Overlay);
+                }
+                m_dbmScaleDirty = false;
+            } else {
+                m_overlayStaticDirty = true;
+                rebuildStaticOverlay = true;
+                if (!panStatsOvRebuild) {
+                    panStatsOvRebuild = true;
+                    panStatsOvTimer.start();
+                }
+            }
         }
 
         if (rebuildStaticOverlay) {
@@ -15520,6 +15990,7 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             paintAboveSmartMtrLabels(p);
             p.end();
             m_smartMtrLabelsDirty = false;
+            m_dbmScaleDirty = false;
             m_overlayStaticDirty = false;
             m_overlayNeedsUpload = true;
             m_frequencyScalePreviewNeedsUpload = false;
@@ -15547,7 +16018,7 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                         paintAboveSmartMtrLabels(labelsPainter);
                     });
             if (!repainted) {
-                markOverlayDirty("smartMtr", !m_frequencyPreviewActive);
+                markStaticOverlayDirty("smartMtr", !m_frequencyPreviewActive);
             } else {
                 m_panStats.noteDirty("smartMtrStrip");
                 const QImage changedPixels =
@@ -15596,6 +16067,17 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             if (perfEnabled)
                 PerfTelemetry::instance().recordGpuUpload(PerfTelemetry::GpuUploadKind::Overlay);
             m_overlayBgNeedsUpload = false;
+        }
+
+        // 3DSS GPU resources are lazily allocated in Mode3D and released when
+        // switching back to Mode2D so 2D mode pays zero for 3DSS VBOs/textures.
+        if (!is3D) {
+            if (m_dssMeshInitAttempted || m_dssMeshFillPipeline || m_dssMeshVbo
+                || m_dssGpuTex || m_dssDepthVbo) {
+                releaseDssGpuResources();
+            }
+        } else if (!m_dssMeshInitAttempted) {
+            ensureDssMeshPipeline(batch);
         }
 
         // 3DSS surface texture — 3D mode only, rebuilt/uploaded only when the
@@ -15970,8 +16452,10 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                 kDssRowFramesOffset + DssRenderer::kRows * 4
                     == kDssMeshUboFloats,
                 "DSS row frames must fill the mesh UBO");
-            batch->updateDynamicBuffer(
-                m_dssMeshUbo, 0, sizeof(ubo), ubo.data());
+            if (m_dss.visibleRowCount() > 0 && m_dssMeshFillPipeline && m_dssMeshSrb) {
+                batch->updateDynamicBuffer(
+                    m_dssMeshUbo, 0, sizeof(ubo), ubo.data());
+            }
         } else if (is3D) {
             // CPU cached-image fallback (no mesh pipeline). Rendered at a capped
             // resolution and stretched to the specRect viewport.
@@ -15981,26 +16465,38 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             const int specPhDev = qMax(1, qRound(specH * fbDpr));
             const double sc = qMin(1.0, qMin(double(kDssMaxW) / specPwDev,
                                              double(kDssMaxH) / specPhDev));
-            // Keep the RGBA8 allocation even-aligned for older D3D11 drivers.
+            // The CPU fallback uses even dimensions on older D3D11 drivers.
             const QSize dssSize = evenAlignedRhiSize(QSize(
                 qMax(2, static_cast<int>(specPwDev * sc)),
                 qMax(2, static_cast<int>(specPhDev * sc))));
             const QImage& surf = buildDssImage(dssSize, 0, dssFrameFloorDbm);
-            // m_dssGpuTex/m_dssSrb/m_ovSampler come from initOverlayPipeline();
-            // guard against a partial GPU init (OOM / device loss) so the
-            // fallback never dereferences a null resource.
-            if (!surf.isNull() && m_dssGpuTex && m_dssSrb && m_ovSampler) {
-                if (m_dssTexW != dssSize.width() || m_dssTexH != dssSize.height()) {
+            if (!surf.isNull() && m_ovSampler && !m_dssFallbackFailed
+                && (!m_dssGpuTex || m_dssGpuTex->pixelSize() != dssSize)) {
+                // Retire the old pair after its last frame. A failed allocation
+                // must not be retried every frame or leave stale bindings.
+                if (m_dssSrb) {
+                    std::exchange(m_dssSrb, nullptr)->deleteLater();
+                }
+                if (m_dssGpuTex) {
+                    std::exchange(m_dssGpuTex, nullptr)->deleteLater();
+                }
+                std::unique_ptr<QRhiTexture> texture(r->newTexture(QRhiTexture::RGBA8, dssSize));
+                std::unique_ptr<QRhiShaderResourceBindings> bindings(r->newShaderResourceBindings());
+                bindings->setBindings({
+                    QRhiShaderResourceBinding::sampledTexture(
+                        1, QRhiShaderResourceBinding::FragmentStage, texture.get(), m_ovSampler),
+                });
+                if (texture->create() && bindings->create()) {
+                    m_dssGpuTex = texture.release();
+                    m_dssSrb = bindings.release();
                     m_dssTexW = dssSize.width();
                     m_dssTexH = dssSize.height();
-                    m_dssGpuTex->setPixelSize(dssSize);
-                    m_dssGpuTex->create();
-                    m_dssSrb->setBindings({
-                        QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, m_dssGpuTex, m_ovSampler),
-                    });
-                    m_dssSrb->create();
                     m_dssTexNeedsUpload = true;
+                } else {
+                    m_dssFallbackFailed = true;
                 }
+            }
+            if (!surf.isNull() && m_dssGpuTex && m_dssSrb && m_ovSampler) {
                 if (m_dssTexNeedsUpload
                     || m_dss.generation() != m_dssLastUploadedGen) {
                     QRhiTextureSubresourceUploadDescription dssDesc(surf);
@@ -16013,7 +16509,7 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             }
         }
 
-        if (!m_dssMeshReady) {
+        if (is3D && !m_dssMeshReady) {
             // Lazily build the fallback pipeline/VBO on first use (runs before
             // beginPass, so resource creation is outside the render pass). Only
             // when the effect is on — buildDssDepthGeometry returns empty
@@ -16173,16 +16669,16 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
         cb->draw(4);
     }
 
-    // Draw background-image quad BELOW the FFT — same overlay pipeline,
-    // different SRB.  Sits between the waterfall pass and the FFT pass so
-    // the FFT trace ends up on top of any user-set bg image, matching the
-    // software paint path's ordering.
+    // Draw background-image quad BELOW the FFT — restricted to specRect so
+    // m_bgGpuTex covers only the spectrum area (saving 60-90% GPU memory).
     if (m_ovPipeline && m_bgSrb) {
         cb->setGraphicsPipeline(m_ovPipeline);
         cb->setShaderResources(m_bgSrb);
-        cb->setViewport({0, 0,
-            static_cast<float>(outputSize.width()),
-            static_cast<float>(outputSize.height())});
+        const float bgVpX = static_cast<float>(specRect.x()) * dpr;
+        const float bgVpY = static_cast<float>(h - specRect.bottom() - 1) * dpr;
+        const float bgVpW = static_cast<float>(specRect.width()) * dpr;
+        const float bgVpH = static_cast<float>(specRect.height()) * dpr;
+        cb->setViewport({bgVpX, bgVpY, bgVpW, bgVpH});
         const QRhiCommandBuffer::VertexInput vbuf(m_ovVbo, 0);
         cb->setVertexInput(0, 1, &vbuf);
         cb->draw(4);
@@ -16346,6 +16842,9 @@ void SpectrumWidget::render(QRhiCommandBuffer* cb)
         initialize(cb);
         if (!m_rhiInitialized) return;
     }
+    if (!ensureColorOnlyRenderTarget()) {
+        return;
+    }
     if (m_rhiFailureForcedForAutomation) {
         // Keep the widget on its production QRhi API. Mixing Null with Metal or
         // D3D11 in one top-level window can crash Qt's backing-store compositor.
@@ -16403,6 +16902,7 @@ void SpectrumWidget::releaseResources()
     // teardown sweep.
     delete m_bgSrb;          m_bgSrb = nullptr;
     delete m_bgGpuTex;       m_bgGpuTex = nullptr;
+    m_bgGpuTexSize = {};
 
     // 3DSS surface layer — same lifecycle as the overlay scaffolding.
     delete m_dssSrb;         m_dssSrb = nullptr;
@@ -16423,14 +16923,21 @@ void SpectrumWidget::releaseResources()
     delete m_dssHeightSampler;    m_dssHeightSampler = nullptr;
     delete m_dssPaletteSampler;   m_dssPaletteSampler = nullptr;
     m_dssMeshReady = false;
+    m_dssMeshInitAttempted = false;
+    m_dssFallbackFailed = false;
     m_dssMeshHeadUploaded = -1;
     m_dssMeshRowGenUploaded = ~0ull;
     m_dssLutToken = ~0ull;
+    m_dssRowScratch.clear();
+    m_dssRowScratch.squeeze();
+    m_dssTextureScratch.clear();
+    m_dssTextureScratch.squeeze();
 
     delete m_dssDepthPipeline; m_dssDepthPipeline = nullptr;
     delete m_dssDepthSrb;      m_dssDepthSrb = nullptr;
     delete m_dssDepthVbo;      m_dssDepthVbo = nullptr;
     m_dssDepthVertices.clear();
+    m_dssDepthVertices.squeeze();
     m_dssDepthVertexCount = 0;
 
     delete m_fftScopePipeline; m_fftScopePipeline = nullptr;
@@ -16440,7 +16947,15 @@ void SpectrumWidget::releaseResources()
     delete m_fftColSampler;    m_fftColSampler = nullptr;
     m_fftColTexW = 0;
 
+    // Delete our color-only render target & render pass descriptor AFTER all
+    // pipelines that referenced m_colorOnlyRpDesc have been destroyed.
+    delete m_colorOnlyRt;      m_colorOnlyRt = nullptr;
+    delete m_colorOnlyRpDesc;  m_colorOnlyRpDesc = nullptr;
+    m_colorOnlyRtTex = nullptr;
+    m_colorOnlyRtSize = {};
+
     m_rhiInitialized = false;
+    reclaimUnusedLargeHeapPages();
     qDebug() << "SpectrumWidget: QRhi resources released";
 }
 
@@ -16514,18 +17029,13 @@ void SpectrumWidget::paintEvent(QPaintEvent* ev)
     } else {
         // Composition z-order: bg fill → bg image → grid → FFT trace.
         p.fillRect(specRect, m_bgFillColor);
-        if (!m_bgImage.isNull()) {
-            if (m_bgScaledSize != specRect.size()) {
-                QImage expanded = m_bgImage.scaled(specRect.size(),
-                    Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-                int cx = (expanded.width()  - specRect.width())  / 2;
-                int cy = (expanded.height() - specRect.height()) / 2;
-                m_bgScaled = expanded.copy(cx, cy, specRect.width(), specRect.height());
-                m_bgScaledSize = specRect.size();
+        if (!m_bgImagePath.isEmpty()) {
+            const QImage& scaledBg = scaledBackground(specRect.size());
+            if (!scaledBg.isNull()) {
+                p.setOpacity(1.0 - m_bgOpacity / 100.0);
+                p.drawImage(specRect.topLeft(), scaledBg);
+                p.setOpacity(1.0);
             }
-            p.setOpacity(1.0 - m_bgOpacity / 100.0);
-            p.drawImage(specRect.topLeft(), m_bgScaled);
-            p.setOpacity(1.0);
         }
         drawGrid(p, specRect);
         drawSpectrum(p, specContentRect);
@@ -17121,8 +17631,28 @@ void SpectrumWidget::drawBandPlan(QPainter& p, const QRect& specRect)
 
 void SpectrumWidget::setTnfMarkers(const QVector<TnfMarker>& markers)
 {
+    const bool unchanged = [&] {
+        if (m_tnfMarkers.size() != markers.size()) {
+            return false;
+        }
+        for (int i = 0; i < markers.size(); ++i) {
+            const auto& a = m_tnfMarkers.at(i);
+            const auto& b = markers.at(i);
+            if (a.id != b.id
+                || std::abs(a.freqMhz - b.freqMhz) > 1.0e-7
+                || a.widthHz != b.widthHz
+                || a.depthDb != b.depthDb
+                || a.permanent != b.permanent) {
+                return false;
+            }
+        }
+        return true;
+    }();
+    if (unchanged) {
+        return;
+    }
     m_tnfMarkers = markers;
-    markOverlayDirty();
+    markFrequencyOverlayDirty("tnf");
 }
 
 void SpectrumWidget::setSpotMarkers(const QVector<SpotMarker>& markers)
@@ -17141,12 +17671,30 @@ void SpectrumWidget::setSpotMarkers(const QVector<SpotMarker>& markers)
         m_spotConfirmedMs = std::move(pruned);
     }
 
-    const bool visualChange = !spotMarkersVisuallyEqual(m_spotMarkers, markers);
+    const bool spotsPainted =
+        m_spotMarkersOnPan && (m_showSpots || m_showSHistory || m_showSHistoryQrm);
+    bool visualChange = false;
+    if (spotsPainted) {
+        const double bwMhz = effectiveBandwidthMhz();
+        if (std::isfinite(m_centerMhz) && std::isfinite(bwMhz) && bwMhz > 0.0) {
+            // Margin covers the 3 kHz S-History override neighborhood too.
+            const double halfSpan = bwMhz * 0.5 + 0.005;
+            visualChange = !spotMarkersVisuallyEqualInRange(
+                m_spotMarkers, markers,
+                m_centerMhz - halfSpan, m_centerMhz + halfSpan);
+        } else {
+            visualChange = !spotMarkersVisuallyEqual(m_spotMarkers, markers);
+        }
+    }
     m_spotMarkers = markers;
     if (!visualChange) {
         return;
     }
-    markOverlayDirty();
+    // Input can arrive before the next paint. Never resolve an old label
+    // against a different station in the replacement vector.
+    m_spotClickRects.clear();
+    m_spotClusters.clear();
+    markFrequencyOverlayDirty("spots");
 }
 
 void SpectrumWidget::setWsjtxMarkers(const QVector<WsjtxMarker>& markers)
@@ -17174,17 +17722,41 @@ void SpectrumWidget::setWsjtxMarkers(const QVector<WsjtxMarker>& markers)
     if (!visualChange) {
         return;
     }
-    markOverlayDirty();
+    markFrequencyOverlayDirty("wsjtx");
 }
 
 void SpectrumWidget::setSHistoryMarkers(const QVector<SpotMarker>& markers)
 {
-    const bool visualChange = !spotMarkersVisuallyEqual(m_sHistoryMarkers, markers);
+    const bool sHistPainted = m_spotMarkersOnPan
+        && (m_showSHistory || m_showSHistoryQrm || (m_showSpots && m_smartSpotFilter));
+    bool visualChange = false;
+    if (sHistPainted && m_showSpots && m_smartSpotFilter) {
+        // Even an offscreen voice entry enables dimming of unmatched spots.
+        visualChange = !spotMarkersVisuallyEqual(m_sHistoryMarkers, markers);
+        if (visualChange) {
+            // Spots the outgoing list confirmed were confirmed until now, however
+            // long ago the layer was painted.
+            const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+            for (const QString& key : std::as_const(m_spotsMatchedAtPaint)) {
+                m_spotConfirmedMs[key] = nowMs;
+            }
+        }
+    } else if (sHistPainted) {
+        const double bwMhz = effectiveBandwidthMhz();
+        if (std::isfinite(m_centerMhz) && std::isfinite(bwMhz) && bwMhz > 0.0) {
+            const double halfSpan = bwMhz * 0.5 + 0.005;
+            visualChange = !spotMarkersVisuallyEqualInRange(
+                m_sHistoryMarkers, markers,
+                m_centerMhz - halfSpan, m_centerMhz + halfSpan);
+        } else {
+            visualChange = !spotMarkersVisuallyEqual(m_sHistoryMarkers, markers);
+        }
+    }
     m_sHistoryMarkers = markers;
     if (!visualChange) {
         return;
     }
-    markOverlayDirty();
+    markFrequencyOverlayDirty("sHistory");
 }
 
 void SpectrumWidget::setSwrSweepPoints(const QVector<SwrSweepPoint>& points,
@@ -17196,16 +17768,20 @@ void SpectrumWidget::setSwrSweepPoints(const QVector<SwrSweepPoint>& points,
     m_swrSweepRunning = running;
     m_swrSweepCurrentFreqMhz = currentFreqMhz;
     m_swrSweepSourceLabel = sourceLabel;
-    markOverlayDirty();
+    markFrequencyOverlayDirty("swrSweep");
 }
 
 void SpectrumWidget::clearSwrSweepPoints()
 {
+    if (m_swrSweepPoints.isEmpty() && !m_swrSweepRunning
+        && m_swrSweepCurrentFreqMhz < 0.0 && m_swrSweepSourceLabel.isEmpty()) {
+        return;
+    }
     m_swrSweepPoints.clear();
     m_swrSweepRunning = false;
     m_swrSweepCurrentFreqMhz = -1.0;
     m_swrSweepSourceLabel.clear();
-    markOverlayDirty();
+    markFrequencyOverlayDirty("swrSweep");
 }
 
 void SpectrumWidget::setNotchCapabilities(int maxNotches, bool hasDepth,
@@ -17223,8 +17799,11 @@ void SpectrumWidget::setNotchCapabilities(int maxNotches, bool hasDepth,
 
 void SpectrumWidget::setTnfGlobalEnabled(bool on)
 {
+    if (m_tnfGlobalEnabled == on) {
+        return;
+    }
     m_tnfGlobalEnabled = on;
-    markOverlayDirty();
+    markFrequencyOverlayDirty("tnf");
 }
 
 void SpectrumWidget::drawTnfMarkers(QPainter& p, const QRect& specRect,
@@ -17498,6 +18077,10 @@ void SpectrumWidget::drawSpotMarkers(QPainter& p, const QRect& specRect)
             if (!masked) { allMarkers.append(sh); }
         }
     }
+    m_spotClickRects.clear();
+    m_spotClusters.clear();
+    m_spotsMatchedAtPaint.clear();
+    m_spotFilterRefresh.stop();
     if (allMarkers.isEmpty()) return;
 
     // Smart Spot Filter: cache S-History voice frequencies for O(n) per spot.
@@ -17507,6 +18090,10 @@ void SpectrumWidget::drawSpotMarkers(QPainter& p, const QRect& specRect)
     const qint64 smartFilterWarmupMs = static_cast<qint64>(m_smartSpotFilterDelayS) * 1000;
     const bool smartFilterReady = m_smartSpotFilter &&
         (nowMs - m_smartSpotFilterEnabledMs) >= smartFilterWarmupMs;
+    // A cached layer can outlive both the warmup and the last confirmation.
+    // Repaint once at the next change even when no new spots arrive.
+    qint64 refreshMs = m_smartSpotFilter && m_showSpots && !smartFilterReady
+        ? smartFilterWarmupMs - (nowMs - m_smartSpotFilterEnabledMs) : 0;
     QVector<double> sHistVoiceFreqs;
     if (smartFilterReady) {
         for (const auto& sh : m_sHistoryMarkers) {
@@ -17537,8 +18124,6 @@ void SpectrumWidget::drawSpotMarkers(QPainter& p, const QRect& specRect)
 
     // Track label positions to avoid overlap and for click detection
     QVector<QRect> placed;
-    m_spotClickRects.clear();
-    m_spotClusters.clear();
 
     // Track which spots overflow (can't be placed within max levels)
     // Key: x pixel position (quantized to label width), Value: list of overflowed spots
@@ -17618,10 +18203,16 @@ void SpectrumWidget::drawSpotMarkers(QPainter& p, const QRect& specRect)
                 }
                 if (matched) {
                     m_spotConfirmedMs[spotKey] = nowMs;
+                    m_spotsMatchedAtPaint.insert(spotKey);
                 } else {
                     const qint64 lastConfirmed = m_spotConfirmedMs.value(spotKey, 0);
-                    if (nowMs - lastConfirmed < kConfirmGraceMs)
-                        matched = true; // still within grace period
+                    const qint64 remainingMs = kConfirmGraceMs - (nowMs - lastConfirmed);
+                    if (remainingMs > 0) {
+                        matched = true;
+                        if (refreshMs == 0 || remainingMs < refreshMs) {
+                            refreshMs = remainingMs;
+                        }
+                    }
                 }
                 dimForFilter = !matched;
             }
@@ -17637,7 +18228,10 @@ void SpectrumWidget::drawSpotMarkers(QPainter& p, const QRect& specRect)
         }
 
         placed.append(labelRect);
-        m_spotClickRects.append({labelRect, spot.freqMhz, mIdx, spot.callsign});
+        // History entries must remain non-DX hits when the DX list grows
+        // offscreen or its display is disabled.
+        const int dxIndex = m_showSpots && mIdx < m_spotMarkers.size() ? mIdx : -1;
+        m_spotClickRects.append({labelRect, spot.freqMhz, dxIndex, spot.callsign});
 
         // Background pill — local Override Background color wins when on
         // (#768).  When off, fall through to the protocol-supplied
@@ -17719,6 +18313,11 @@ void SpectrumWidget::drawSpotMarkers(QPainter& p, const QRect& specRect)
     }
 
     p.setFont(QFont());  // restore default
+
+    if (refreshMs > 0) {
+        m_spotFilterRefresh.start(static_cast<int>(
+            std::min<qint64>(refreshMs, std::numeric_limits<int>::max())));
+    }
 
     // Re-show tooltip for the hovered spot after every rect rebuild. Without
     // this, the jitter in spot label positions (collision-nudge cascade) causes
@@ -18214,21 +18813,113 @@ void SpectrumWidget::invalidateSmartMtrLabels()
 #endif
 }
 
-void SpectrumWidget::markFrequencyOverlayDirty()
+void SpectrumWidget::markFrequencyOverlayDirty(const char* cause)
 {
 #ifdef AETHER_GPU_SPECTRUM
     // During a preview the frequency layer is the shader's immutable source;
     // markOverlayDirty() defers to the commit's full rebuild there.
     if (m_frequencyPreviewActive) {
-        markOverlayDirty("slice");
+        markOverlayDirty(cause ? cause : "slice");
         return;
     }
-    if (!m_overlayStaticDirty && !m_overlayFrequencyDirty)
-        m_panStats.noteDirty("sliceFreqLayer");
+    if (!m_overlayStaticDirty && !m_overlayFrequencyDirty) {
+        m_panStats.noteDirty(cause ? cause : "sliceFreqLayer");
+    }
     m_overlayFrequencyDirty = true;
     update();
 #else
-    markOverlayDirty("slice");
+    markOverlayDirty(cause ? cause : "slice");
+#endif
+}
+
+void SpectrumWidget::markBackgroundOverlayDirty(const char* cause, bool scheduleUpdate)
+{
+#ifdef AETHER_GPU_SPECTRUM
+    if (m_frequencyPreviewActive && m_ovPreviewPipeline
+        && m_ovPreviewSrb && m_ovPreviewUbo) {
+        if (scheduleUpdate) {
+            update();
+        }
+        return;
+    }
+    if (!m_overlayBgDirty && !m_overlayStaticDirty) {
+        m_panStats.noteDirty(cause ? cause : "background");
+    }
+    m_overlayBgDirty = true;
+    if (scheduleUpdate) {
+        update();
+    }
+#else
+    markOverlayDirty(cause, scheduleUpdate);
+#endif
+}
+
+void SpectrumWidget::markStaticOverlayDirty(const char* cause, bool scheduleUpdate)
+{
+#ifdef AETHER_GPU_SPECTRUM
+    if (m_frequencyPreviewActive && m_ovPreviewPipeline
+        && m_ovPreviewSrb && m_ovPreviewUbo) {
+        if (scheduleUpdate) {
+            update();
+        }
+        return;
+    }
+    if (!m_overlayStaticDirty) {
+        m_panStats.noteDirty(cause);
+    }
+    m_overlayStaticDirty = true;
+    if (scheduleUpdate) {
+        update();
+    }
+#else
+    markOverlayDirty(cause, scheduleUpdate);
+#endif
+}
+
+void SpectrumWidget::refreshAdaptiveMarkersForFloor()
+{
+    constexpr float kVisibleStepDb = 0.25f;
+    if (std::abs(m_measuredNoiseFloorDbm - m_adaptiveMarkerFloorDbm) <= kVisibleStepDb
+        || std::none_of(m_sliceOverlays.cbegin(), m_sliceOverlays.cend(),
+                        hasAdaptiveFilterMarkers)) {
+        return;
+    }
+    m_adaptiveMarkerFloorDbm = m_measuredNoiseFloorDbm;
+    markFrequencyOverlayDirty("noiseFloor");
+}
+
+void SpectrumWidget::markDbmScaleDirty(const char* cause)
+{
+#ifdef AETHER_GPU_SPECTRUM
+    // Adaptive filter handles sit on the noise floor in the marker layer.
+    if (std::any_of(m_sliceOverlays.cbegin(), m_sliceOverlays.cend(), hasAdaptiveFilterMarkers)) {
+        markFrequencyOverlayDirty(cause);
+    }
+    if (m_showGrid) {
+        markBackgroundOverlayDirty(cause, false);
+    }
+    const bool is3D = (m_spectrumRenderMode == SpectrumRenderMode::Mode3D);
+    const bool needsFullStatic =
+        m_connectionAnimationVisible
+        || (!is3D && (m_autoSquelchFloorVisible
+                      || m_flexSquelchLineVisible
+                      || m_kiwiSdrSquelchLineVisible));
+    if (needsFullStatic) {
+        markStaticOverlayDirty(cause, true);
+        return;
+    }
+    if (m_frequencyPreviewActive && m_ovPreviewPipeline
+        && m_ovPreviewSrb && m_ovPreviewUbo) {
+        update();
+        return;
+    }
+    if (!m_dbmScaleDirty && !m_overlayStaticDirty) {
+        m_panStats.noteDirty(cause ? cause : "dbmScale");
+    }
+    m_dbmScaleDirty = true;
+    update();
+#else
+    markOverlayDirty(cause);
 #endif
 }
 
@@ -19183,6 +19874,7 @@ void SpectrumWidget::drawDbmScaleLabels(QPainter& p, const QRect& specRect,
     // ── dBm labels — full-height LINEAR axis: topDbm at the top, topDbm-rangeDb
     //    at the baseline, evenly spaced across specRect.height(). ──────────
     QFont f = p.font();
+    f.setBold(false); // Match the strip repaint even after bold indicators.
     f.setPointSize(7);
     p.setFont(f);
     const QFontMetrics fm(f);

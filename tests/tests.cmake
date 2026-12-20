@@ -575,6 +575,16 @@ target_include_directories(control_protocol_codec_test PRIVATE src)
 target_link_libraries(control_protocol_codec_test PRIVATE Qt6::Core)
 add_test(NAME control_protocol_codec_test COMMAND control_protocol_codec_test)
 
+# AetherD data plane, first slice: one subscriber's latest-frame-wins spectrum
+# tap and its binary frame codec. QtCore only; no socket, model or backend.
+add_executable(control_spectrum_frame_tap_test
+    tests/control_spectrum_frame_tap_test.cpp
+    src/core/control/SpectrumFrameTap.cpp
+)
+target_include_directories(control_spectrum_frame_tap_test PRIVATE src)
+target_link_libraries(control_spectrum_frame_tap_test PRIVATE Qt6::Core)
+add_test(NAME control_spectrum_frame_tap_test COMMAND control_spectrum_frame_tap_test)
+
 # Socket-free session authorization and revocation; only the real protocol
 # service/store/session are compiled. No sockets, radio models, or settings.
 add_executable(control_authorization_test
@@ -2930,6 +2940,13 @@ target_include_directories(hl2_link_stats_model_seam_test PRIVATE src tests)
 target_link_libraries(hl2_link_stats_model_seam_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME hl2_link_stats_model_seam_test COMMAND hl2_link_stats_model_seam_test)
 
+# The adaptive throttle on a local-shaping backend: each cap is announced
+# before its synchronous echo, so the lift restores the operator's rates.
+add_executable(adaptive_throttle_echo_order_test tests/adaptive_throttle_echo_order_test.cpp)
+target_include_directories(adaptive_throttle_echo_order_test PRIVATE src tests)
+target_link_libraries(adaptive_throttle_echo_order_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME adaptive_throttle_echo_order_test COMMAND adaptive_throttle_echo_order_test)
+
 add_executable(client_eq_test
     tests/client_eq_test.cpp
     src/core/ClientEq.cpp
@@ -3957,6 +3974,23 @@ if(AETHER_BUILD_SPECTRUM_GESTURE_TEST)
     add_test(NAME pan_view_lock_widget_test COMMAND pan_view_lock_widget_test)
     set_tests_properties(pan_view_lock_widget_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
+
+    # Real widget without sockets. Reads QRhi-only layer flags.
+    if(AETHER_GPU_SPECTRUM)
+        add_executable(overlay_layers_widget_test
+            tests/overlay_layers_widget_test.cpp ${_spectrum_gesture_sources})
+        target_include_directories(overlay_layers_widget_test PRIVATE
+            $<TARGET_PROPERTY:AetherSDR,INCLUDE_DIRECTORIES>)
+        target_compile_definitions(overlay_layers_widget_test PRIVATE
+            $<TARGET_PROPERTY:AetherSDR,COMPILE_DEFINITIONS>)
+        target_compile_options(overlay_layers_widget_test PRIVATE
+            $<TARGET_PROPERTY:AetherSDR,COMPILE_OPTIONS>)
+        target_link_libraries(overlay_layers_widget_test PRIVATE
+            $<TARGET_PROPERTY:AetherSDR,LINK_LIBRARIES>)
+        add_test(NAME overlay_layers_widget_test COMMAND overlay_layers_widget_test)
+        set_tests_properties(overlay_layers_widget_test PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
+    endif()
 endif()
 
 # SpectrumTraceBins (header-only): the `get tracedebug <pan> bins` reply (#5806).
@@ -8280,6 +8314,13 @@ target_compile_definitions(automation_tracedebug_bins_test PRIVATE
 target_link_libraries(automation_tracedebug_bins_test PRIVATE aethercore Qt6::Widgets)
 add_test(NAME automation_tracedebug_bins_test COMMAND automation_tracedebug_bins_test)
 set_tests_properties(automation_tracedebug_bins_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# `get panstats` selector/property validation and model discovery (#3960):
+# meta-object pans, no QLocalServer listener, no radio and no sockets.
+add_executable(automation_panstats_test tests/automation_panstats_test.cpp)
+target_include_directories(automation_panstats_test PRIVATE src)
+target_link_libraries(automation_panstats_test PRIVATE aethercore Qt6::Widgets)
+add_test(NAME automation_panstats_test COMMAND automation_panstats_test)
+set_tests_properties(automation_panstats_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # `get tracedebug <pan> bins` across Receive Sync on/off, pan and zoom (#6720):
 # real ReceivePresentationSync, queue, FrameCapture and bridge; no socket.
 add_executable(tracedebug_bins_held_frame_scenario_test
@@ -8933,6 +8974,7 @@ add_executable(tnc_terminal_test
     src/core/tnc/Ax25.cpp
     src/core/tnc/Ax25Connection.cpp
     src/core/tnc/HeardList.cpp
+    src/core/tnc/AnsiTerminalBuffer.cpp
     src/core/tnc/TncTerminal.cpp
     # HeardList now emits qCWarning(lcAx25) on persistence failure; pull in
     # LogManager + its deps so the category symbol resolves.
@@ -8943,6 +8985,52 @@ add_executable(tnc_terminal_test
 target_include_directories(tnc_terminal_test PRIVATE src)
 target_link_libraries(tnc_terminal_test PRIVATE Qt6::Core)
 add_test(NAME tnc_terminal_test COMMAND tnc_terminal_test)
+
+add_executable(tnc_terminal_widget_test
+    tests/tnc_terminal_widget_test.cpp
+    src/gui/TncTerminalWidget.cpp
+    src/core/tnc/AnsiTerminalBuffer.cpp
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(tnc_terminal_widget_test PRIVATE src tests)
+target_link_libraries(tnc_terminal_widget_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+add_test(NAME tnc_terminal_widget_test COMMAND tnc_terminal_widget_test)
+set_tests_properties(tnc_terminal_widget_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(ax25_conok_dialog_test
+    tests/ax25_conok_dialog_test.cpp
+    src/gui/Ax25HfPacketDecodeDialog.cpp
+    src/gui/TncTerminalWidget.cpp
+    src/gui/AprsRateGraph.cpp
+    src/gui/DStarAccessibility.cpp
+    src/gui/DStarModemPage.cpp
+    src/gui/Data2gMonitorPage.cpp
+    src/gui/HfGatewayPage.cpp
+    src/gui/AprsMessagesDialog.cpp
+    src/gui/AprsSymbolIcons.cpp
+    src/gui/CanonPrompt.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ax25_conok_dialog_test PRIVATE src tests)
+target_link_libraries(ax25_conok_dialog_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ax25_conok_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME ax25_conok_dialog_test COMMAND ax25_conok_dialog_test)
+set_tests_properties(ax25_conok_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
 
 add_executable(cwx_speed_modifier_test
     tests/cwx_speed_modifier_test.cpp
@@ -9238,8 +9326,8 @@ target_link_libraries(hl2_pan_center_range_test PRIVATE
     aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_pan_center_range_test COMMAND hl2_pan_center_range_test)
 
-# TCI agc_gain in dB (TCI 2.1 §AGC_GAIN): socket-free stub backend and
-# TciProtocol driven by command text. Nothing is bound, opened or keyed.
+# TCI agc_gain in dB and agc_mode words (TCI 2.1 §AGC_GAIN, §AGC_MODE): socket-free
+# stub backend and TciProtocol driven by command text. Nothing is bound, opened or keyed.
 add_executable(tci_agc_gain_test tests/tci_agc_gain_test.cpp)
 target_include_directories(tci_agc_gain_test PRIVATE src tests)
 target_link_libraries(tci_agc_gain_test PRIVATE aethercore Qt6::Core Qt6::Network)
@@ -9420,6 +9508,14 @@ add_executable(flex_lan_bind_address_test tests/flex_lan_bind_address_test.cpp)
 target_include_directories(flex_lan_bind_address_test PRIVATE src)
 target_link_libraries(flex_lan_bind_address_test PRIVATE Qt6::Core Qt6::Network)
 add_test(NAME flex_lan_bind_address_test COMMAND flex_lan_bind_address_test)
+
+# Socket-free SmartLink account, transport and certificate lifecycle.
+add_executable(flex_wan_session_test tests/flex_wan_session_test.cpp)
+target_include_directories(flex_wan_session_test PRIVATE src tests)
+target_link_libraries(flex_wan_session_test PRIVATE aethercore Qt6::Core Qt6::Test)
+set_target_properties(flex_wan_session_test PROPERTIES AUTOMOC ON)
+add_test(NAME flex_wan_session_test COMMAND flex_wan_session_test)
+set_tests_properties(flex_wan_session_test PROPERTIES TIMEOUT 30)
 
 # Socket-free production LAN lifecycle, cancellation and Demo integration.
 add_executable(flex_lan_session_test tests/flex_lan_session_test.cpp)
@@ -13555,9 +13651,11 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    adaptive_throttle_echo_order_test
     dsp_advanced_parameters_test
     dsp_advanced_parameters_gui_test
     automation_pan_close_reason_test
+    flex_wan_session_test
     flex_command_session_test
     flex_lan_session_test
     flex_receive_path_test
@@ -13830,6 +13928,8 @@ set(AETHER_SETTINGS_CONSUMERS
     pms_mailbox_test
     aprs_messenger_test
     tnc_terminal_test
+    tnc_terminal_widget_test
+    ax25_conok_dialog_test
     cwx_speed_modifier_test
     cwx_drain_watch_test
     cwx_quote_test
@@ -13919,6 +14019,7 @@ set(AETHER_AUTOMATION_SERVER_TESTS
     automation_ping_build_identity_test
     automation_gauge_verb_test
     automation_tracedebug_bins_test
+    automation_panstats_test
     tracedebug_bins_held_frame_scenario_test
     automation_persist_diagnostics_test
     automation_server_gesture_test

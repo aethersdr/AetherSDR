@@ -90,6 +90,8 @@ public:
     static QString familyName();
 
     static uint32_t clampSampleRate(uint32_t requestedHz);
+    static uint32_t restorableSampleRate(uint32_t savedHz);
+    static constexpr uint32_t kMaxRestoredSampleRateHz = 2'400'000;
 
     static constexpr int kDefaultRfGainDb = 24;
     static constexpr int kQualifiedReceiverCapacity = 1;
@@ -197,6 +199,7 @@ private:
     RtlSliceSettings::ReadResult m_savedSettings;
     bool m_settingsActive = false;
     bool m_restoreAttempted = false;
+    bool m_restoreFollowsSlice = false;
     RtlCaptureTransaction::Token m_restoreToken;
     QVector<int> m_removedSettings;
     QSet<int> m_omittedSettings;

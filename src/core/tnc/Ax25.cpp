@@ -44,10 +44,13 @@ std::optional<Address> readAddress(const QByteArray& frame, int offset, bool& la
 
     Address addr;
     for (int i = 0; i < 6; ++i) {
-        const char ch = static_cast<char>(
-            static_cast<quint8>(frame.at(offset + i)) >> 1);
-        if (ch != ' ')
-            addr.call.append(QLatin1Char(ch));
+        const quint8 ch = static_cast<quint8>(frame.at(offset + i)) >> 1;
+        if (ch < 0x20 || ch == 0x7F) {
+            return std::nullopt;
+        }
+        if (ch != ' ') {
+            addr.call.append(QLatin1Char(static_cast<char>(ch)));
+        }
     }
     const quint8 ssidByte = static_cast<quint8>(frame.at(offset + 6));
     addr.ssid = (ssidByte >> 1) & 0x0F;

@@ -495,7 +495,9 @@ transmit-gated verbs (refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — see
 > (`AutomationServer::verbRegistry()`, #4174) that owns its name, aliases,
 > bare-line parsing, and dispatch; the startup banner, the unknown-command
 > error, and [`verbs`](#verbs) are all derived from it. When this table and
-> the running app disagree, trust `verbs` — it cannot go stale.
+> the running app disagree, trust `verbs` — it cannot go stale. The bridge
+> startup log lists the top-level verbs and the canonical models accepted by
+> `get`.
 
 ### `ping`
 Connectivity / handshake, and which build is answering.
@@ -898,7 +900,7 @@ connects).
 |---|---|---|
 | `audio` | — | audio-engine snapshot (RX/TX stream state, mute, buffer counters, Opus TX pacing counters, KiwiSDR TX mute gate, Receive Presentation output-signal counters) |
 | `dsp` | — | client-side AetherDSP noise-reduction state, **plus a `backend` object** carrying the backend-owned DSP read-back (`family` and a `chains` list, each entry naming its `chain` and its `level`) when the active backend reports one — see [`get dsp`](#get-dsp) |
-| `radio` | — | radio snapshot (name, model, version, connected, **connectState**, fullDuplex, transmitting, txPower, paTemp, slice/pan counts) — see [`connectState`](#connectstate). `txPower` (measured forward power, Watts, **display-smoothed** — the same number as `get meters`.`fwdPower`; `get meters`.`fwdPowerInstant` is the unsmoothed sample, which is what a gate reading back a drive change wants) and `paTemp` are **null** unless a live sample says otherwise; neither reports a fabricated zero. The operator's requested drive is `get transmit`.`rfPower`, which is a different quantity. |
+| `radio` | — | radio snapshot (name, model, version, connected, **connectState**, fullDuplex, transmitting, txPower, paTemp, slice/pan counts) — see [`connectState`](#connectstate). `txPower` is measured forward power in watts, the same value as `get meters`.`fwdPower` while live. Both `txPower` and `paTemp` are **null** without a live sample. The operator's requested drive is `get transmit`.`rfPower`. |
 | `gps` | — | GPS status, normalized `fixState` (`3D`, `2D`, `TIME_ONLY`, `NO_FIX`, `Unknown`), backend-normalized `positionValid`, `timeValid` and `source`, tracked/visible counts, grid, radio-format coordinates, altitude, speed, course, UTC time and date, frequency error, the Flex-hosted `ntpServerAddress`, the radio-owned NTP client state (`ntpClientEnabled`, `ntpClientServer`, `gpsTimeCorrection`, `ntpSyncStatus` — IC-705), and oscillator-reference state. This authenticated diagnostic response contains precise location data; the compact status bar and tooltip do not. |
 | `transmit` | — | TX-chain snapshot: RF/tune power, mic/processor/monitor, VOX/AM/DEXP, TX filter, CW (speed/pitch/break-in/delay/sidetone/iambic mode/paddle swap/CWL/monitor gain+pan), ATU, APD, Quindar phase and QUIN indicator. Validate that a TX/Phone/CW applet control reached the radio model. |
 | `cwx` | — | CWX keyer + queue-drain watch — see [`get cwx`](#get-cwx) |
@@ -1010,10 +1012,17 @@ Phone/CW gauges use the native units, including percent on Icom, and retain
 dBFS on Flex/HL2. IC-7300MK2 compression uses the guide's 0/15/30 dB calibration
 points and a 30 dB face; other radio compression faces retain their old range.
 
-`get meters.fwdPowerInstant` exposes unsmoothed watts. Native floating-point values retain
-fractional watts through MeterModel; Flex wire decoding is unchanged. This
-removes display-integer truncation, but adds no precision beyond the radio's
-native meter resolution. Check `fwdPowerAgeMs` before treating it as current RF.
+`get meters.fwdPower` and live `get radio.txPower` follow the model's display
+value in watts, before any gauge animation. The model smooths steady 20 Hz
+readings. At intervals of 80 ms or longer, it passes each sample through
+directly, including Icom at 200 ms and Hermes-Lite 2 at 100 ms or longer.
+An established fast stream smooths one long interval and switches to direct
+readings on a second consecutive long interval. A shorter interval resumes
+smoothing.
+
+Use `get meters.fwdPowerInstant` for the latest unsmoothed sample when checking
+a drive change. Check `fwdPowerAgeMs` before treating either value as current
+RF. Fractional watts retain the radio's native meter resolution.
 
 ### `get cwx`
 CWX keyer state, including the **queue-drain watch** that the #3949 fix relies
@@ -1216,22 +1225,33 @@ cost a few integer adds per frame.
 | `fftBuildMsPerSec` / `fftVboBytesPerSec` | FFT trace resample + vertex bake cost and VBO upload volume |
 | `overlayRebuilds*`, `overlayUploadBytesPerSec` | static-overlay QPainter repaints (should be ~0/s when idle) |
 | `overlayFrequencyRebuildsPerSec`, `overlayFrequencyRebuildMsPerSec` | GPU frames that repainted and uploaded only the frequency-anchored layer (slice markers, off-screen indicators) for a slice retune, leaving the background and screen-space layers alone; not counted in `overlayRebuilds*` |
-| `overlayDirtyCauses` | first-cause attribution for each overlay rebuild (`smartMtr`, `detect`, `slice`, `other`). Two keys are not full rebuilds, so leave them out when summing causes against `overlayRebuilds*`: `smartMtrStrip` counts GPU frames that repainted and uploaded only the SmartMTR value-label strip, and `sliceFreqLayer` counts slice retunes that marked only the frequency layer (see `overlayFrequencyRebuilds*`) |
+| `overlayDirtyCauses` | Counts the first cause recorded when each layer needs repainting. The static layer includes `squelch`, `squelchHide`, `autoSql` and `gridSpacing`. Frequency causes include `sliceFreqLayer`, `sliceAdaptive`, `spots`, `sHistory`, `bandPlan`, `kiwiDxSpots`, `tnf` and `wsjtx`. Background changes include `grid` and `background`. `dbmRange`, `dbmDrag`, `noiseFloor` and `detect` can affect several layers or only the dBm strip. `smartMtrStrip` counts partial SmartMTR uploads. One event may invalidate several layers and several changes may share a repaint, so use the rebuild and upload counters for totals. |
 | `previewOverlayTransformsPerSec` | GPU-only remaps of the retained frequency-overlay texture during pan/zoom; these should not produce matching full-image rebuilds/uploads |
 | `previewOverlayCommitRefreshes` | exact CPU overlay refreshes performed when pan/zoom previews commit |
 | `previewScaleRefreshesPerSec`, `previewScalePaintMsPerSec`, `previewScaleUploadBytesPerSec` | narrow frequency-scale strip refreshes during preview; separates the small correctness update from full-pan overlay work |
 | `wfUploadBytesPerSec` | waterfall texture upload volume |
 | `nativeWaterfall*` / `kiwiWaterfall*` | source-specific ingest rate and GUI-thread cost; `HiddenUpdates` identifies background Flex/Kiwi work |
 | `waterfallVisibleRows*` / `waterfallHistoryRows*` | viewport and retained compact-intensity-history write rates/cost (history is written only for the visible source) |
-| `dssLiveRows*` / `dssHistoryRows*` | 96-row live 3D surface work versus deep retained scrollback work; `dssHiddenLiveRowsPerSec` exposes the hidden-Flex live-ring warming (#4081) — hidden sources retain no deep history |
+| `dssLiveRows*` / `dssHistoryRows*` | 96-row live surface and retained scrollback work count only in 3D mode. `dssHiddenLiveRowsPerSec` exposes the hidden-Flex live-ring warming (#4081) — hidden sources retain no deep history |
 | `waterfallAllocatedBytes` / `dssAllocatedBytes` | current plus cached Flex/Kiwi/profile storage; waterfall history is counted by actually allocated lazy chunks, not logical capacity |
 | `paintsPerSec` / `paintMsPerSec` | software-QPainter path — always 0 in a GPU build, where `SpectrumWidget::paintEvent()` is not compiled at all (see README ▸ GPU Spectrum Rendering); non-zero only in a build configured `-DAETHER_GPU_SPECTRUM=OFF` |
 | `renderScheduler` | shared panadapter repaint scheduler counters; `coalescedRequests` and `avgWidgetsPerFlush` show cross-pan request coalescing |
 
-`selector` filters by pan index (`get panstats 0`) or objectName. `property`
-`reset` zeroes the counters after the read so successive reads measure
-disjoint intervals: `get panstats reset` resets all panes plus the shared
-scheduler counters, and `get panstats 0 reset` resets one pane.
+`selector` filters by pan index (`get panstats 0`) or objectName. The only
+accepted property is `reset`; it zeroes the counters after the read so
+successive reads measure disjoint intervals. `get panstats reset` resets every
+pane plus the shared scheduler counters; the same unfiltered reset in JSON is
+`{"cmd":"get","model":"panstats","property":"reset"}` with no selector.
+Adding a selector (`get panstats 0 reset`, or JSON with `"selector":"0"` and
+`"property":"reset"`) resets only the matching pane. Supplying `reset` as both
+selector and property returns `ok: false` with
+`panstats reset must be a selector or a property, not both`.
+
+A non-empty selector that matches no panadapter returns `ok: false` with
+`no panadapter for selector '<selector>'`; an unfiltered `get panstats` still
+returns `ok: true` with an empty `pans` array when the session has no local
+pans. A typo such as `get panstats 0 rest` returns `ok: false` and resets
+nothing.
 
 > **Removed field:** `leanMode` (boolean) was dropped when Lean Mode was
 > removed from the app — scripts that keyed on it should stop; every pan now
