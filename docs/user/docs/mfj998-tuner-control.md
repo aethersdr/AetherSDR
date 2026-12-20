@@ -13,14 +13,14 @@ platforms: ["Linux", "macOS", "Windows"]
 
 :::
 
-The **MFJ** applet shows an MFJ-998 IntelliTuner connected to the computer by its rear serial port: forward power, SWR, the antenna, whether the matching network is in or bypassed, the last tune, and the L and C in use. It can also ask the tuner to tune and, once you allow it, step L and C, bypass the tuner and restore the saved match, and change the antenna and other settings. The tuner is independent of any amplifier: PWR and SWR are the tuner's own readings, and the only thing AetherSDR tells it is whether the radio is transmitting.
+The **MFJ** applet shows an MFJ-998 IntelliTuner connected to the computer by its rear serial port: forward power, SWR, the antenna, whether the matching network is in or bypassed, the last tune, and the L and C in use. It can also ask the tuner to tune and, once you allow it, step L and C, bypass the tuner and restore the match it had before, and change the antenna and other settings. The tuner is independent of any amplifier: PWR and SWR are the tuner's own readings, and the only thing AetherSDR tells it is whether the radio is transmitting.
 
 AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune only while RF is already on the line.
 
 ## Requirements
 
 - An MFJ-998 with its factory firmware, connected through the rear DB-9 to a USB serial adapter.
-- The serial link runs at 4800 baud, 8 data bits, no parity, 1 stop bit. There is no baud-rate choice.
+- The serial link uses 8 data bits, no parity, 1 stop bit, at the speed set on the tuner: 4800 baud unless it was changed there. AetherSDR never changes the tuner's speed.
 - A build of AetherSDR with Qt SerialPort. Without it, the row does not appear in **Peripherals**.
 - Only one application can own the tuner's serial port.
 
@@ -31,49 +31,64 @@ AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune on
 3. Under **MFJ-998 options**, choose what AetherSDR may do:
    - **Read L, C, antenna and relay** (on by default): reads the tuner's settings while it is idle and the radio is receiving.
    - **Allow TUNE** (off by default): enables the applet's **TUNE** key.
-   - **Allow control writes** (off by default): enables the L and C steps, the capacitor side, **BYPASS** / **RESTORE**, antenna, amplifier relay, AUTO / SEMI and **STORE**. It also sets the tuner to report power every 200 ms while keyed. With control writes off, AetherSDR writes nothing to the tuner and uses the tuner's own power-report setting as it finds it.
+   - **Allow control writes** (off by default): enables the L and C steps, the capacitor side, **BYPASS** / **RESTORE**, antenna, amplifier relay, AUTO / SEMI and **STORE**. With control writes off, AetherSDR writes nothing to the tuner.
+   - **Serial speed** (4800 by default): must match the speed set on the tuner. 4800 answered nearly every read with RF on the line in the owner's tests. 57600 works on the tuner but lost most reads while transmitting in one test. 19200 and 38400 are the tuner's other settings and are marked untested.
+   - **Power reports while keyed** (**As found** by default): how often the tuner sends its power reading while RF is on the line. **As found** writes nothing and uses the tuner's own setting. **Every 100 ms**, **Every 200 ms** or **Every 500 ms** is written to the tuner when it differs, and only with control writes allowed.
 4. The **MFJ** button appears in the applet bar, under **Transmit**, while the port is open.
 
 ## Using the applet
 
-**PWR** shows the tuner's forward power, moving like AetherSDR's other meters, and a white marker holds the highest reading of the last few seconds. After you unkey it shows **S.PK**, the highest reading of that over, with the average beneath. The tuner reports a smoothed value a few times a second, so **S.PK** is a sampled peak, not a PEP reading. **SWR** comes from the tuner's forward and reflected readings.
+**PWR** shows the tuner's forward power, moving like AetherSDR's other meters, and a white marker holds the highest reading of the last few seconds. After you unkey it shows **S.PK**, the highest reading of that over, with the average beneath. The tuner reports a smoothed value a few times a second, so **S.PK** is a sampled peak, not a PEP reading.
 
-The tiles show **ANT 1** or **ANT 2**, **NET IN** or **NET BYP** (the matching network in circuit or bypassed), **STICKY ON** or **STICKY OFF** (the tuner's StickyTune setting), and the last tune: its final SWR, **TUNE FAIL** or **TUNE INT** (interrupted).
+**SWR** is the tuner's own SWR reading while RF is on the line: AetherSDR reads it about once a second, right after a power report. When that reading is missing it is calculated from the forward and reflected power and the label reads **SWR\***. The tooltip says which one is shown.
 
-**L** and **C** show the values in use; they cannot be typed in. Their tooltips show the step counts. Use the arrows to step them:
+The tiles show:
 
-- **C▼**/**C▲** move one capacitor step (15.5 pF).
-- **L▼**/**L▲** move one coil step (0.095 µH).
+- **ANT 1** or **ANT 2**.
+- **NET IN** or **NET BYP**: the matching network in circuit or bypassed, as the tuner reports it.
+- **STICKY ON** or **STICKY OFF**: the tuner's StickyTune setting, read from the tuner.
+- The last tune: **TUNE DONE**, **TUNE FAIL** or **TUNE INT** (interrupted). The tooltip shows the tuner's raw result bytes; what they mean is not confirmed, so read **SWR** for the result.
+
+Under the tiles, **Last measured** shows the last RF frequency the tuner measured. It is the tuner's own reading, not the radio's frequency, and it can be old.
+
+**L** and **C** show the values the tuner reports; they cannot be typed in. Their tooltips show the relay step counts. Use the arrows to step them:
+
+- **C▼**/**C▲** move one capacitor relay step.
+- **L▼**/**L▲** move one coil relay step.
 
 Both work with or without RF on the line; on the air see the 20 W limit below. Each change is read back from the tuner, and the line at the bottom of the applet shows what was asked and what the tuner now reports.
 
-A step is relative: the tuner moves from wherever it is. If the tuner does not answer a step, AetherSDR does not send it again, because the step may have been carried out with only the answer lost and a second one would move twice. The read-back shows where the tuner is: "not carried out (no reply), still … - press again" when it did not move, or "no reply; reads …" when it did. On the air about one command in ten gets no answer. **STORE** is sent once more when it gets no answer, and so is a **TUNE** request that gets no answer within 0.8 s.
+A step is relative: the tuner moves from wherever it is. If the tuner does not answer a step, AetherSDR does not send it again, because the step may have been carried out with only the answer lost and a second one would move twice. The read-back shows where the tuner is: "not carried out (no reply), still … - press again" when it did not move, or "no reply; reads …" when it did. No command is ever sent again by AetherSDR: not a step, the capacitor side, **BYPASS** / **RESTORE**, **TUNE** or **STORE**. When **TUNE** gets no answer within 1.5 s, the line says so; press it again if no tune started.
+
+If the tuner starts a tune by itself (AUTO) while a command is on its way, the command stops with "a tune started"; check the values once the tune ends.
 
 An L or C change made on the air may not last: after you unkey and key again, the tuner can return to its stored match. Press **STORE** to keep a setting in the tuner's memory.
 
-**STORE** saves the L and C in use in the tuner's memory for this frequency.
+**STORE** saves the L and C in use in the tuner's memory for this frequency. It is sent only when you press it.
 
 **C TX** / **C ANT** shows which side of the coil the capacitor bank is on, the transmitter side or the antenna side. Press it to switch sides. It works only while the radio receives.
 
+**AMP** shows the tuner's amplifier relay setting. Its tooltip also shows two status bits that probably follow the amplifier permission and protection; they are shown for information only and are not used as an interlock.
+
 ### Bypass and restore
 
-One key does both. It reads **BYPASS** while the matching network is in, and **RESTORE** when C and L both read 0.
+One key does both. It reads **BYPASS** while the tuner reports the matching network in, and **RESTORE** while it reports it bypassed.
 
-**BYPASS** takes the matching network out of the line. It first reads the C and L step counts and the capacitor side (transmitter or antenna) and saves them, then bypasses the tuner, all within one wake of the tuner. C and L then read 0, the **NET** tile shows **NET BYP** and the key reads **RESTORE**. The line under the keys shows the saved match, and it is kept when AetherSDR restarts. When the tuner finishes a new tune, the saved match is out of date and is forgotten.
+**BYPASS** uses the tuner's own bypass toggle. First it reads the network state, C, L, the capacitor side and the antenna and keeps them as a snapshot. Then it sends the toggle once and reads the network, C, L and side again. The bypass counts only when the tuner reports the network bypassed with C and L at 0; the line under the keys then shows the snapshot with "RESTORE available".
 
-**RESTORE** puts the saved match back. It steps C and L up from 0 to the saved counts, switches the capacitor side if it differs, and reads all three back to check them. It works only from bypass, with C and L both at 0: the steps are relative, so from anywhere else they would land in the wrong place.
+**RESTORE** sends the same toggle once more. The tuner puts back the match it had before the bypass, even one that was never stored. AetherSDR reads the network, C, L and side again and compares them with the snapshot.
 
-Both work only while the radio receives and no RF is on the line. **RESTORE** is dimmed until a match has been saved; its tooltip shows the saved match. Bypassing from the tuner's front panel (a short **TUNE** tap with no RF) saves nothing, so the key then reads **RESTORE** and is dimmed.
+RESTORE is offered only after a bypass made and verified by AetherSDR in this session. It is no longer offered, though the snapshot stays on screen with the reason, after any of these: RF on the line, a tune, the network engaged by something else (a memory recall or the front panel), an antenna change, or the tuner disconnecting. A bypass from the tuner's front panel has no snapshot, so the key then reads **RESTORE** and is dimmed. AetherSDR never steps relays to rebuild a match.
 
-In **AUTO** mode the tuner may tune again at the next key-down if the SWR is over its threshold. To stay bypassed on the air, switch to **SEMI** first.
+The toggle is never sent again by AetherSDR. If its answer is lost, the reads that follow decide what happened. Both keys work only while the radio receives and no RF is on the line. In **AUTO** mode the tuner may tune again at the next key-down if the SWR is over its threshold; to stay bypassed on the air, switch to **SEMI** first.
 
 When a key cannot be used, it is dimmed and its tooltip says why. If the tuner refuses a request, the reason appears in orange under the last command.
 
 ### On the air
 
-Antenna, amplifier relay, AUTO / SEMI, the capacitor side, **BYPASS** and **RESTORE** are refused while the radio transmits or RF is on the line. L and C may be stepped on the air only at 20 W or less, the limit the MFJ-998 manual gives for manual tuning. That check uses the tuner's own power reading from the last second; without a fresh reading the change is refused. **STORE** works at any power.
+Antenna, amplifier relay, AUTO / SEMI, the capacitor side, **BYPASS** and **RESTORE** are refused while the radio transmits or RF is on the line. L and C may be stepped on the air only at 20 W or less, the limit the MFJ-998 manual gives for manual tuning. That check uses the tuner's own power reading from the last second, and it is made again just before the step is sent; without a fresh reading the change is refused. **STORE** works at any power.
 
-On the air the tuner is already awake, and it answers a command only after a wake byte: AetherSDR sends one 10 ms before each command.
+On the air the tuner is already awake, and it answers a command only after a wake byte: AetherSDR sends one 30 ms before each command.
 
 ## Reference
 
@@ -83,9 +98,10 @@ On the air the tuner is already awake, and it answers a command only after a wak
 | Read L, C, antenna and relay | on | `Mfj998 → Reads` |
 | Allow TUNE | off | `Mfj998 → AllowTune` |
 | Allow control writes | off | `Mfj998 → AllowControl` |
-| Saved match (C steps, L steps, capacitor side) | none | `Mfj998 → SavedCSteps`, `SavedLSteps`, `SavedCSide` |
+| Serial speed | 4800 | `Mfj998 → BaudRate` |
+| Power reports while keyed | As found | `Mfj998 → TelemetryMs` (0 = as found) |
 
-Log messages are in the **MFJ-998 Tuner** category (`aether.mfj998`): reads, each write and its read-back, the saved match, refusals, commands sent again or not sent again, anything unexpected from the tuner, and one line per over.
+Log messages are in the **MFJ-998 Tuner** category (`aether.mfj998`): reads, each write and its read-back, the bypass snapshot and why RESTORE stopped being offered, refusals, anything unexpected from the tuner, wakes the tuner did not answer, frames the program sent late, and one line per over.
 
 ## Troubleshooting
 
@@ -97,21 +113,29 @@ The serial port is not open.
 2. Close any other program that has the port open.
 3. Click **Connect**. AetherSDR retries the port every 5 seconds while it is set.
 
+### Nothing is read, or every read times out
+
+Check that **Serial speed** matches the speed set on the tuner. The PC and the tuner must use the same speed.
+
 ### L and C show a dash
 
 The tuner has not been read yet. Reads run only while the tuner is idle, the radio is receiving and the line has been quiet briefly; the first read comes about half a second after the tuner goes back to sleep. Check that **Read L, C, antenna and relay** is on, then wait a moment after unkeying.
 
 ### L or C changes are refused on the air
 
-The power on the line is over 20 W, or the tuner has not reported power in the last second. Reduce power. If the tuner was found with its power reports off, AetherSDR turns them on (every 200 ms) at the next read after unkeying; try again after that.
+The power on the line is over 20 W, or the tuner has not reported power in the last second. Reduce power. If the tuner sends no power reports while keyed, choose a setting under **Power reports while keyed** (with control writes allowed).
 
 ### RESTORE is dimmed
 
-No match has been saved, or the saved match was forgotten after a tune. Press **BYPASS** with the network in: it saves the match in use. If the tuner was bypassed from its front panel, nothing was saved; step L and C by hand or let the tuner tune.
+No bypass was made by AetherSDR in this session, or something happened since it: the tooltip and the snapshot line say what. Step L and C by hand or let the tuner tune.
 
 ### RESTORE reports a different value
 
-The tuner did not end at the saved counts, for example because a step got no answer. Read the values in the applet, then press **BYPASS** and **RESTORE** again, or step L and C by hand.
+The tuner came back engaged, but not at the snapshot's values. AetherSDR does not correct it: read the values in the applet, then step L and C by hand or let the tuner tune.
+
+### The log says a frame was sent late
+
+The program was busy and a command left later than planned. The tuner goes back to sleep about 0.1 s after its last byte, so a late command can go unanswered. Close heavy displays and try again, and include the log line when you report it.
 
 ## See also
 

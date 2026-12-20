@@ -24,7 +24,7 @@ public:
     void setSnapshot(const QJsonObject& snapshot);
     // A reason code from Mfj998Connection ("rf", "power", ...).
     void showRefusal(const QString& reason);
-    static QString refusalText(const QString& reason);
+    QString refusalText(const QString& reason) const;
 
 signals:
     void tuneRequested();
@@ -46,7 +46,7 @@ private:
     QLabel* m_statusPill{nullptr};
     QLabel* m_antTile{nullptr};
     QLabel* m_netTile{nullptr};
-    QLabel* m_stickyTile{nullptr};  // flag bit 2 (StickyTune, active low)
+    QLabel* m_stickyTile{nullptr};  // StickyTune, read with 11 05
     QLabel* m_tuneTile{nullptr};
     QLabel* m_lValue{nullptr};  // read only
     QLabel* m_cValue{nullptr};  // read only
@@ -59,8 +59,9 @@ private:
     QPushButton* m_ampRelay{nullptr};
     QPushButton* m_mode{nullptr};
     QPushButton* m_cSide{nullptr};  // C TX / C ANT: shows and toggles the capacitor side
-    QPushButton* m_bypassRestore{nullptr};  // BYPASS while engaged, RESTORE at L 0 / C 0
-    QLabel* m_saved{nullptr};  // the match RESTORE would put back
+    QPushButton* m_bypassRestore{nullptr};  // BYPASS while engaged, RESTORE while bypassed
+    QLabel* m_saved{nullptr};  // the bypass snapshot and whether RESTORE may use it
+    QLabel* m_freq{nullptr};  // last measured frequency (11 80)
     QPushButton* m_store{nullptr};
     QPushButton* m_tune{nullptr};
     QLabel* m_lastCommand{nullptr};

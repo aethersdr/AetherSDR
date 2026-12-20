@@ -42,7 +42,8 @@ void MainWindow::wireMfj998()
         C c = C::CUp;
         int v = 0;
         // L / C keys are one step each (02 / 03 0d 00 01). BYPASS and
-        // RESTORE are sequences of their own in the connection.
+        // RESTORE are sequences of their own in the connection (one 05 01
+        // toggle each, verified by reads).
         QString why;
         if (action == QLatin1String("bypass")) {
             if (!m_mfj998Conn.requestBypass(&why)) {
@@ -84,15 +85,6 @@ void MainWindow::wireMfj998()
         if (!m_mfj998Conn.requestControl(c, v, &why)) {
             applet->showRefusal(why);
         }
-    });
-
-    // BYPASS saved a match: keep it for RESTORE after a restart.
-    connect(&m_mfj998Conn, &Mfj998Connection::savedMatchChanged, this, [](int c, int l, int side) {
-        Mfj998Settings s = Mfj998Settings::load();
-        s.savedCSteps = c;
-        s.savedLSteps = l;
-        s.savedCSide = side;
-        s.save();
     });
 
     const Mfj998Settings settings = Mfj998Settings::load();

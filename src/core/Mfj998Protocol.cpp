@@ -157,15 +157,12 @@ QString frameName(const QByteArray& f)
     if (body == "06010000") {
         return QStringLiteral("tune started by command/button");
     }
+    const QString raw34 = QString::fromLatin1(f.mid(4, 2).toHex(' ').toUpper());
     if (quint8(f[2]) == 0x06 && quint8(f[3]) == 0x00) {
-        const int v = bcd2(quint8(f[4]), quint8(f[5]));
-        return v > 0 ? QStringLiteral("tune finished, SWR %1").arg(v / 10.0, 0, 'f', 1)
-                     : QStringLiteral("tune finished");
+        return QStringLiteral("tune finished (result %1)").arg(raw34);
     }
     if (quint8(f[2]) == 0x06 && quint8(f[3]) == 0x01 && quint8(f[4]) >= 0x80) {
-        return quint8(f[4]) == 0x80 ? QStringLiteral("tune failed: increase power")
-            : quint8(f[4]) == 0x81  ? QStringLiteral("tune failed: decrease power")
-                                    : QStringLiteral("tune failed: overload");
+        return QStringLiteral("tune refused (%1)").arg(raw34);
     }
     if (body == "01000000") {
         return QStringLiteral("function 01 ack");
@@ -173,6 +170,24 @@ QString frameName(const QByteArray& f)
     if (quint8(f[2]) == 0x10 && quint8(f[3]) == 0x41) {
         const int v = bcd2(quint8(f[4]), quint8(f[5]));
         return v >= 0 ? QStringLiteral("C %1 pF").arg(v) : QStringLiteral("C (not BCD)");
+    }
+    if (quint8(f[2]) == 0x10 && quint8(f[3]) == 0x40) {
+        const int v = bcd2(quint8(f[4]), quint8(f[5]));
+        return v >= 0 ? QStringLiteral("SWR %1").arg(v / 10.0, 0, 'f', 1) : QStringLiteral("SWR (not BCD)");
+    }
+    if (quint8(f[2]) == 0x10 && quint8(f[3]) == 0x43) {
+        return quint8(f[4]) == 0x01 && quint8(f[5]) == 0x00 ? QStringLiteral("network engaged")
+            : quint8(f[4]) == 0x00 && quint8(f[5]) == 0x00  ? QStringLiteral("network bypassed")
+                                                             : QStringLiteral("network %1 (unknown)").arg(raw34);
+    }
+    if (quint8(f[2]) == 0x11 && quint8(f[3]) == 0x05) {
+        return QStringLiteral("StickyTune %1").arg(quint8(f[4]) ? "on" : "off");
+    }
+    if (quint8(f[2]) == 0x11 && quint8(f[3]) >= 0x80 && quint8(f[3]) <= 0x82) {
+        const int v = replyValue(f, Query::Frequency);
+        return v > 0 ? QStringLiteral("last measured %1 MHz").arg(v / 1000.0, 0, 'f', 3)
+            : v == 0 ? QStringLiteral("no frequency measured yet")
+                     : QStringLiteral("frequency (not BCD)");
     }
     if (quint8(f[2]) == 0x10 && quint8(f[3]) == 0x42) {
         const int v = bcd2(quint8(f[4]), quint8(f[5]));
@@ -194,7 +209,12 @@ QString frameName(const QByteArray& f)
         return QStringLiteral("capacitor side toggled: %1").arg(quint8(f[4]) ? "antenna" : "transmitter");
     }
     if (quint8(f[2]) == 0x05 && quint8(f[3]) == 0x00) {
-        return QStringLiteral("bypass");
+        return QStringLiteral("bypass (05 00)");
+    }
+    if (quint8(f[2]) == 0x05 && quint8(f[3]) == 0x01) {
+        return quint8(f[4]) == 0x00 ? QStringLiteral("bypass toggle: bypassed")
+            : quint8(f[4]) == 0x01  ? QStringLiteral("bypass toggle: engaged")
+                                    : QStringLiteral("bypass toggle (%1)").arg(raw34);
     }
     if (quint8(f[2]) == 0x11 && quint8(f[3]) == 0x03) {
         return QStringLiteral("antenna %1").arg(quint8(f[4]) == 0 ? 1 : 2);
@@ -265,6 +285,22 @@ void queryCode(Query q, quint8& fn, quint8& sub)
         fn = 0x11;
         sub = 0x02;
         break;
+    case Query::NetworkState:
+        fn = 0x10;
+        sub = 0x43;
+        break;
+    case Query::Swr:
+        fn = 0x10;
+        sub = 0x40;
+        break;
+    case Query::StickyTune:
+        fn = 0x11;
+        sub = 0x05;
+        break;
+    case Query::Frequency:
+        fn = 0x11;
+        sub = 0x80;
+        break;
     }
 }
 
@@ -306,7 +342,7 @@ QByteArray autoStatusCommand(quint8 b3, quint8 b4)
 bool isRelative(Control c)
 {
     return c == Control::CUp || c == Control::CDown || c == Control::LUp || c == Control::LDown
-        || c == Control::CSideToggle || c == Control::Bypass;
+        || c == Control::CSideToggle || c == Control::BypassToggle;
 }
 
 QByteArray controlCommand(Control c, int value)
@@ -325,7 +361,7 @@ QByteArray controlCommand(Control c, int value)
         return frame4(fn, dir, hi, lo);
     }
     case Control::CSideToggle: return frame4(0x04, 0x00, 0x00, 0x00);
-    case Control::Bypass: return frame4(0x05, 0x00, 0x00, 0x00);
+    case Control::BypassToggle: return frame4(0x05, 0x01, 0x00, 0x00);
     case Control::Antenna:
         if (value != 1 && value != 2) {
             return QByteArray();
@@ -357,17 +393,29 @@ bool readbackFor(Control c, Query* q)
     case Control::Antenna: *q = Query::Antenna; return true;
     case Control::AmpRelay: *q = Query::AmpRelay; return true;
     case Control::TuningMode: *q = Query::TuningMode; return true;
-    case Control::Bypass:
+    case Control::BypassToggle: *q = Query::NetworkState; return true;
     case Control::StoreMemory: return false;
     }
     return false;
 }
 
-int replyValue(const QByteArray& f, Query q)
+namespace {
+// 11 80 is answered 11 80, 11 81 or 11 82: the selector carries a digit.
+bool replyCodeMatches(const QByteArray& f, Query q)
 {
     quint8 fn = 0, sub = 0;
     queryCode(q, fn, sub);
-    if (f.size() != 8 || quint8(f[2]) != fn || quint8(f[3]) != sub) {
+    const quint8 b1 = quint8(f[2]), b2 = quint8(f[3]);
+    if (q == Query::Frequency) {
+        return b1 == 0x11 && b2 >= 0x80 && b2 <= 0x82;
+    }
+    return b1 == fn && b2 == sub;
+}
+}  // namespace
+
+int replyValue(const QByteArray& f, Query q)
+{
+    if (f.size() != 8 || !replyCodeMatches(f, q)) {
         return -1;
     }
     const quint8 b3 = quint8(f[4]), b4 = quint8(f[5]);
@@ -381,6 +429,15 @@ int replyValue(const QByteArray& f, Query q)
     case Query::CSteps:
     case Query::LSteps: return bcd2(b3, b4);
     case Query::CSide: return b3 ? 1 : 0;
+    case Query::NetworkState:
+        return b3 == 0x01 && b4 == 0x00 ? 1 : b3 == 0x00 && b4 == 0x00 ? 0 : -1;
+    case Query::Swr: return bcd2(b3, b4);
+    case Query::StickyTune:
+        return b3 == 0x01 && b4 == 0x00 ? 1 : b3 == 0x00 && b4 == 0x00 ? 0 : -1;
+    case Query::Frequency: {
+        const int v = bcd2(b3, b4);
+        return v < 0 ? -1 : (quint8(f[3]) & 0x0F) * 10000 + v;
+    }
     }
     return -1;
 }
@@ -390,10 +447,8 @@ bool isReplyTo(const QByteArray& f, Query q)
     if (f.size() != 8) {
         return false;
     }
-    quint8 fn = 0, sub = 0;
-    queryCode(q, fn, sub);
     const quint8 b1 = quint8(f[2]), b2 = quint8(f[3]);
-    return (b1 == fn && b2 == sub) || (b1 == 0x00 && b2 == 0x01 && quint8(f[5]) == 0x00);
+    return replyCodeMatches(f, q) || (b1 == 0x00 && b2 == 0x01 && quint8(f[5]) == 0x00);
 }
 
 void Tracker::apply(const Event& e, qint64 nowMs)
@@ -423,6 +478,8 @@ void Tracker::apply(const Event& e, qint64 nowMs)
         // A no-power record during our own exchange is not an over: keep
         // the last one shown.
         // Its flags are current, though: 0C after a bypass (2026-12-18).
+        st_.network = flagNetworkIn(e.flags) ? 1 : 0;  // bit 4, as current as 10 43
+        st_.networkAtMs = nowMs;
         if (polling_ && !st_.awake && watts(e.fwd) <= 0.2 && e.ref == 0) {
             st_.flagsKnown = true;
             st_.flags = e.flags;
@@ -468,17 +525,16 @@ void Tracker::apply(const Event& e, qint64 nowMs)
         }
         const quint8 b1 = quint8(e.bytes[2]), b2 = quint8(e.bytes[3]),
                      b3 = quint8(e.bytes[4]), b4 = quint8(e.bytes[5]);
-        if (b1 == 0x06 && b2 == 0x01 && b4 == 0x00 && b3 >= 0x80) {
-            // W9MDB: 80 QRO (more power), 81 QRP (less power), 82 QRT (overload)
+        const QString raw34 = QString::fromLatin1(e.bytes.mid(4, 2).toHex(' ').toUpper());
+        if (b1 == 0x06 && b2 == 0x01 && b3 >= 0x80) {
+            // Refused (the handoff saw 80 with no RF; W9MDB names 80 / 81 /
+            // 82 more power / less power / overload - unconfirmed): raw.
             if (st_.tuning) {
                 st_.lastTuneMs = nowMs - st_.tuneStartMs;
             }
             st_.tuning = false;
-            st_.lastTuneResult = b3 == 0x80 ? QStringLiteral("failed: increase power")
-                : b3 == 0x81                ? QStringLiteral("failed: decrease power")
-                : b3 == 0x82                ? QStringLiteral("failed: overload")
-                                            : QStringLiteral("failed");
-            st_.lastTuneSwr = 0;
+            st_.lastTuneResult = QStringLiteral("failed");
+            st_.lastTuneRaw = raw34;
             st_.lastTuneEndMs = nowMs;
         } else if (b1 == 0x06 && b2 == 0x01 && b4 == 0x00) {
             st_.tuning = true;
@@ -492,9 +548,10 @@ void Tracker::apply(const Event& e, qint64 nowMs)
                 st_.lastTuneMs = nowMs - st_.tuneStartMs;
             }
             st_.tuning = false;
+            // 06 00 00 10 every time so far: kept raw, not read as an SWR
+            // (10 40 is the SWR).
             st_.lastTuneResult = QStringLiteral("finished");
-            const int v = bcd2(b3, b4);
-            st_.lastTuneSwr = v > 0 ? v / 10.0 : 0;
+            st_.lastTuneRaw = raw34;
             st_.lastTuneEndMs = nowMs;
             ++st_.tunesCompleted;
         } else if (b1 == 0x00 && b2 == 0x01 && b4 == 0x00) {
@@ -527,6 +584,45 @@ void Tracker::apply(const Event& e, qint64 nowMs)
             }
         } else if ((b1 == 0x11 && b2 == 0x02) || (b1 == 0x04 && b2 == 0x00)) {
             st_.cSide = b3 ? 1 : 0;
+        } else if (b1 == 0x10 && b2 == 0x43) {
+            const int v = replyValue(e.bytes, Query::NetworkState);
+            if (v >= 0) {
+                st_.network = v;
+                st_.networkAtMs = nowMs;
+            }
+        } else if (b1 == 0x05 && b2 == 0x01 && b4 == 0x00 && b3 <= 0x01) {
+            // The toggle's reply is the new state. Bypassed: L and C are 0
+            // (2026-12-18: 0 / 0 after it); engaged: the reads that follow
+            // give L and C.
+            st_.network = b3;
+            st_.networkAtMs = nowMs;
+            if (b3 == 0) {
+                st_.capPf = 0;
+                st_.indUh = 0;
+                st_.cSteps = 0;
+                st_.lSteps = 0;
+                st_.lcAtMs = nowMs;
+            } else {
+                st_.cSteps = -1;  // unknown until read again
+                st_.lSteps = -1;
+            }
+        } else if (b1 == 0x10 && b2 == 0x40) {
+            const int v = bcd2(b3, b4);
+            if (v >= 0) {
+                st_.swrTenths = v;
+                st_.swrAtMs = nowMs;
+            }
+        } else if (b1 == 0x11 && b2 == 0x05) {
+            const int v = replyValue(e.bytes, Query::StickyTune);
+            if (v >= 0) {
+                st_.stickyTune = v;
+            }
+        } else if (b1 == 0x11 && b2 >= 0x80 && b2 <= 0x82) {
+            const int v = replyValue(e.bytes, Query::Frequency);
+            if (v >= 0) {
+                st_.freqKhz = v;
+                st_.freqAtMs = nowMs;
+            }
         }
         break;
     }
@@ -574,11 +670,30 @@ QJsonObject toJson(const Status& st, qint64 nowMs)
     }
     if (st.flagsKnown) {
         o["antenna"] = st.antennaSel ? st.antennaSel : (flagAntenna2(st.flags) ? 2 : 1);
-        // 05 00 sends no status record: L and C at 0 / 0 is bypass whatever
-        // the last record's bit 4 said.
-        const bool zero = st.capPf == 0 && st.indUh == 0.0;
-        o["network"] = (zero || !flagNetworkIn(st.flags)) ? "bypass" : "in";
-        o["stickyTune"] = flagStickyTuneOn(st.flags);
+        // Provisional amplifier indications: raw, not an interlock.
+        QJsonObject amp;
+        amp["bit2"] = flagAmpBit2(st.flags);
+        amp["bit3"] = flagAmpBit3(st.flags);
+        o["ampFlags"] = amp;
+        o["flags"] = QString::number(st.flags, 16).rightJustified(2, QLatin1Char('0')).toUpper();
+    }
+    if (st.network >= 0) {
+        o["network"] = st.network ? "in" : "bypass";
+    }
+    if (st.stickyTune >= 0) {
+        o["stickyTune"] = st.stickyTune == 1;
+    }
+    if (st.swrTenths >= 0) {
+        QJsonObject w;
+        w["swr"] = st.swrTenths / 10.0;
+        w["agoMs"] = double(nowMs - st.swrAtMs);
+        o["swrRead"] = w;
+    }
+    if (st.freqKhz >= 0) {
+        QJsonObject f;
+        f["kHz"] = st.freqKhz;
+        f["agoMs"] = double(nowMs - st.freqAtMs);
+        o["frequency"] = f;
     }
     if (st.live.valid) {
         o["live"] = readingJson(st.live);
@@ -590,8 +705,8 @@ QJsonObject toJson(const Status& st, qint64 nowMs)
         QJsonObject t;
         t["result"] = st.lastTuneResult;
         t["durationMs"] = double(st.lastTuneMs);
-        if (st.lastTuneSwr > 0) {
-            t["swr"] = st.lastTuneSwr;
+        if (!st.lastTuneRaw.isEmpty()) {
+            t["raw"] = st.lastTuneRaw;
         }
         t["agoMs"] = double(nowMs - st.lastTuneEndMs);
         o["lastTune"] = t;

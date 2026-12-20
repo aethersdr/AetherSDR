@@ -2,25 +2,40 @@
 
 Developer tools for `src/core/Mfj998Connection` (Linux or macOS; they use a pty).
 
-- `mock_tuner.py`: a pty that behaves like the MFJ-998 (wake/sleep, reads,
-  step, toggle and bypass writes, SSB records with a stale key-down record).
-  `python3 -I mock_tuner.py $PWD/tty0 rx.log <mode> [seconds]`; modes: idle,
-  ssb, rfawake (RF from the start), rflate (RF at 3 s, after the first
-  reads), rflatemute (as rflate; the first write on the air gets no reply
-  and is not carried out), mutestep (the first step is carried out but its
-  reply is lost), bypassed (starts at C 0 / L 0, antenna side), chainmiss
-  (the first L read after a bypass gets no reply), ffzero, mute30. As on the
-  998: 02 / 03 0d nn step C / L by nn, 04 00 toggles the capacitor side,
-  05 00 bypasses, set L / set C are not carried out with no RF, tune 06 01
-  is answered 06 01 then 06 00 (finished), and with RF a frame is answered
-  only after a 00 (answered FA); without it the frame is lost. It runs for
-  12 s unless told otherwise.
-- `conn_harness.cpp`: drives `Mfj998Connection` against the mock.
-  `mfj998_harness <pty> <case> [seconds]`. Cases: idle, ssb, all, busy, tx,
-  txhot, txhigh, txnopow, txant, store, txstore, off, lidle, lup, ldown,
-  lhigh, lmute, mutestep, tune, bypass, bypassrestore (20 s), bypassed,
-  restorein, restorenone, bypasstx, side, sidetx, chainmiss (mock mode
-  chainmiss), tuneforget (mock mode rfawake). Pass absolute pty paths.
+- `mock_tuner.py`: a pty that behaves like the MFJ-998 as captured in the
+  owner's protocol reference (2026-12-20): asleep it answers only a 00 (FA
+  and a no-power record, ~4.5 ms later) and sleeps (FB) ~98 ms after its
+  last byte; replies come 35 ms after a frame; with RF a frame is answered
+  only after a 00, and a power record comes every 200 ms. It models the
+  05 01 bypass toggle, 02 / 03 / 04 steps, reads 10 40-43, 11 00-06, 11 14,
+  11 16 and 11 80 (answered 11 81 42 25, 14.225 MHz), and tune 06 01.
+  `python3 -I mock_tuner.py $PWD/tty0 rx.log <mode> [seconds]`. Modes:
+  - idle; rfawake (RF from 0.3 s); rflate / rflatemute (RF from 3 s; the
+    latter loses the first on-air write); ssb; ffzero;
+  - mutestep (the first step is carried out, its reply lost); mute30
+    (STORE gets no answer); tunemute (tune requests get no answer);
+  - bypassed (starts bypassed); chainmiss (the first L read after the
+    toggle gets no answer); sleepafter (sleeps right after the toggle's
+    reply); togglemute (the toggle's reply is lost, the toggle carried out);
+  - recall / antchange / burst / autotune (at 7 s: the network engaged from
+    the front panel, ANT 2, one second of RF, an AUTO tune);
+  - nofa (the first wake after 3 s gets no FA); fbwake (that wake meets the
+    tuner going to sleep: FB instead of FA); jump (RF; a 50 W report comes
+    right after the first on-air 00 after 3.9 s); tuneduring (an AUTO tune
+    start comes instead of the first C step's reply; nothing moves).
+- `conn_harness.cpp`: drives `Mfj998Connection` against the mock and prints
+  each command result with the time since start (CMD … | t ms), refusals
+  and an END summary. `mfj998_harness <pty> <case> [seconds]`. Cases and
+  the mock mode each needs:
+  - idle, freq, tel200, baud, baud57, all, busy, side, store, toggledirect,
+    bypass, bypassrestore, bypasstwice, restorenone: idle;
+  - tx, sidetx, bypasstx (transmitting, refused): idle;
+  - lup, ldown, lhigh, tune, txstore, txhot, txhigh, swr: rfawake;
+    lmute: rflatemute; ljump: jump;
+  - mutestep, storemute (mute30), tunemute, ssb, bypassed, chainmiss,
+    sleepafter, togglemute, recall, antchange, burst, autotune, nofa,
+    fbwake, tuneduring: the mode of the same name.
+  Pass absolute pty paths.
 - `analyze_diag_log.py`: fits the tuner's DIAG records against the RF-KIT's
   readings for each power-telemetry setting. AetherSDR has no DIAG key: the
   records come from the harness (`Mfj998Connection::setDiagnostic`).

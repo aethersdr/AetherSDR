@@ -1612,7 +1612,9 @@ void RadioSetupDialog::buildMfj998Options(PeripheralDeviceUi& ui)
         return check;
     };
     auto* reads = addCheck(tr("Read L, C, antenna and relay"),
-        tr("Reads the tuner's settings while it is idle and the radio is receiving. Read-only."),
+        tr("Reads the tuner's settings (L, C, network, capacitor side, antenna, relay, StickyTune, last measured "
+           "frequency) while it is idle and the radio is receiving, and its SWR once a second while RF is on the "
+           "line. Read-only."),
         saved.reads, [](Mfj998Settings& s, bool on) { s.reads = on; });
     reads->setObjectName(QStringLiteral("mfj998Reads"));
     auto* tune = addCheck(tr("Allow TUNE"),
@@ -1620,10 +1622,67 @@ void RadioSetupDialog::buildMfj998Options(PeripheralDeviceUi& ui)
         saved.allowTune, [](Mfj998Settings& s, bool on) { s.allowTune = on; });
     tune->setObjectName(QStringLiteral("mfj998AllowTune"));
     auto* control = addCheck(tr("Allow control writes"),
-        tr("L / C steps, capacitor side, BYPASS / RESTORE, antenna, amplifier relay, AUTO / SEMI, store and the tuner's 200 ms "
-           "power reports. Receive only, except store and the L / C steps at 20 W or less."),
+        tr("L / C steps, capacitor side, BYPASS / RESTORE, antenna, amplifier relay, AUTO / SEMI, store and the "
+           "power-report setting chosen below. Receive only, except store and the L / C steps at 20 W or less."),
         saved.allowControl, [](Mfj998Settings& s, bool on) { s.allowControl = on; });
     control->setObjectName(QStringLiteral("mfj998AllowControl"));
+
+    // Two choices, each written at once: the serial speed (reconnects an
+    // open port) and the tuner's power reports while keyed.
+    auto addCombo = [box, form](const QString& label, const QString& help, const QString& objectName,
+                                const QVector<QPair<QString, int>>& items, int current) {
+        auto* row = new QHBoxLayout;
+        auto* text = new QLabel(label, box);
+        auto* combo = new QComboBox(box);
+        combo->setObjectName(objectName);
+        combo->setAccessibleName(label);
+        combo->setAccessibleDescription(help);
+        combo->setToolTip(help);
+        for (const auto& item : items) {
+            combo->addItem(item.first, item.second);
+        }
+        combo->setCurrentIndex(qMax(0, combo->findData(current)));
+        text->setBuddy(combo);
+        row->addWidget(text);
+        row->addWidget(combo, 1);
+        form->addLayout(row);
+        return combo;
+    };
+    auto* baud = addCombo(tr("Serial speed"),
+        tr("Must match the tuner's own serial-speed setting (4800 unless it was changed on the tuner). 8 data bits, "
+           "no parity, 1 stop bit. 4800 is recommended: it answered nearly every read with RF on the line. "
+           "57600 was confirmed on the tuner but lost most reads while transmitting in one capture. "
+           "19200 and 38400 are the tuner's other settings, not yet tested."),
+        QStringLiteral("mfj998Baud"),
+        { { QStringLiteral("4800"), 4800 }, { QStringLiteral("9600"), 9600 }, { tr("19200 (untested)"), 19200 },
+          { tr("38400 (untested)"), 38400 }, { QStringLiteral("57600"), 57600 } }, saved.baud);
+    connect(baud, &QComboBox::currentIndexChanged, this, [this, baud]() {
+        Mfj998Settings s = Mfj998Settings::load();
+        s.baud = baud->currentData().toInt();
+        s.save();
+        if (m_mfj998) {
+            s.applyTo(*m_mfj998);
+            if (m_mfj998->isOpen()) {
+                m_mfj998->open(m_mfj998->portName());  // reopens at the new speed
+            }
+        }
+    });
+    auto* telemetry = addCombo(tr("Power reports while keyed"),
+        tr("How often the tuner sends its power reading while RF is on the line. \"As found\" writes nothing and "
+           "uses the tuner's own setting. A rate is written to the tuner when it differs, and only with control "
+           "writes allowed. The 20 W limit for L / C steps on the air needs a fresh reading."),
+        QStringLiteral("mfj998Telemetry"),
+        { { tr("As found (write nothing)"), 0 }, { tr("Every 100 ms"), 100 }, { tr("Every 200 ms"), 200 },
+          { tr("Every 500 ms"), 500 } },
+        saved.telemetryMs);
+    connect(telemetry, &QComboBox::currentIndexChanged, this, [this, telemetry]() {
+        Mfj998Settings s = Mfj998Settings::load();
+        s.telemetryMs = telemetry->currentData().toInt();
+        s.save();
+        if (m_mfj998) {
+            s.applyTo(*m_mfj998);
+        }
+    });
 
     auto* layout = qobject_cast<QVBoxLayout*>(ui.page->layout());
     if (layout) {
@@ -2953,10 +3012,11 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
     }
 #ifdef HAVE_SERIALPORT
     if (m_mfj998) {
-        // MFJ-998 IntelliTuner: serial only, 4800 8N1, independent of any amplifier.
+        // MFJ-998 IntelliTuner: serial only, 4800 to 57600 8N1 (its options),
+        // independent of any amplifier.
         auto ui = serialDevice(QString::fromLatin1(Mfj998Settings::kAutoConnectId), tr("MFJ-998 IntelliTuner"),
             QStringLiteral("MFJ-998 tuner"), QString::fromLatin1(Mfj998Settings::kGroup), 0,
-            QStringLiteral("4800 8N1"), QString(), QString(), QString());
+            QStringLiteral("4800 - 57600 8N1"), QString(), QString(), QString());
         ui->serialOnly = true;
         ui->isConnected = [this]() { return m_mfj998->isOpen(); };
         ui->disconnectNow = [this]() { m_mfj998->close(); };

@@ -1,20 +1,28 @@
 #pragma once
 
-// MFJ-998 IntelliTuner on a serial port (rear DB-9, 4800 8N1). Listens to
-// what the tuner reports by itself and publishes it as a snapshot. It writes
-// only:
+// MFJ-998 IntelliTuner on a serial port (rear DB-9, 4800 to 57600 8N1).
+// Listens to what the tuner reports by itself and publishes it as a
+// snapshot. It writes only:
 //  - the tune request (Mfj998::tuneCommand), when allowed by the operator,
-//    the tuner is awake (RF on the line) and not already tuning. It never
-//    keys the radio;
+//    the tuner is awake (RF on the line) and not already tuning. Sent once;
+//    it never keys the radio;
 //  - the reads (Mfj998::queryCommand) when reads are enabled: 2 s after the
-//    port opens, 3 s after each over or tune ends, and every 60 s, only
-//    while the tuner sleeps, the rig is not transmitting and the line has
-//    been quiet for 1.5 s. Each read is its own wake (00, FA, frame 5 ms
-//    later, reply, FB); anything unexpected ends the round;
+//    port opens, half a second after each over or tune ends, and every
+//    60 s, only while the tuner sleeps, the rig is not transmitting and the
+//    line has been quiet. One wake for the round (00, FA, the frame 5 ms
+//    after FA and 30 ms after the 00 at the earliest), each further frame
+//    5 ms after the previous reply; the next wake only 50 ms after the
+//    tuner's FB. Anything unexpected ends the round. While RF is on the
+//    line and the tuner is not tuning, the SWR (10 40) is read right after
+//    a fresh power report, at most once a second (00, the frame 30 ms
+//    later);
 //  - the writes (Mfj998::controlCommand) when control is allowed, each
 //    followed by the read that shows what it did. Receive only, except L / C
-//    steps at 20 W or less and store memory; never while tuning. Step,
-//    toggle and bypass writes are relative: never sent twice;
+//    steps at 20 W or less and store memory; never while tuning. In receive
+//    a command follows the reply on the line in the same wake; on the air
+//    the power is checked again just before the frame. No write is ever
+//    sent twice by this code: an uncertain outcome is read back;
+//  - the auto-status setting the operator chose in Setup (none by default);
 //  - BYPASS and RESTORE (receive only): see requestBypass / requestRestore.
 // See Mfj998Protocol.h.
 
@@ -42,6 +50,10 @@ public:
     bool isOpen() const;
     // "COM12 (4800 8N1)", or the port and why it is not open.
     QString description() const;
+    // 4800 (the tuner's default) or 9600; it must match the tuner's own
+    // setting. Takes effect at the next open().
+    void setBaudRate(int baud);
+    int baudRate() const { return m_baud; }
     QString portName() const { return m_portName; }
 
     void setTuneAllowed(bool on) { m_tuneAllowed = on; }
@@ -53,24 +65,24 @@ public:
     // ("nocontrol", "offline", "rf", "transmitting", "tuning", "busy",
     // "range", "power", "powerunknown") when it does not. The step controls
     // move one step (value is ignored). CSideToggle (04 00) is receive only.
-    // Bypass is refused here ("range"): see requestBypass.
+    // BypassToggle is refused here ("range"): see requestBypass.
     bool requestControl(Mfj998::Control c, int value, QString* reason);
 
-    // BYPASS (receive only): reads C steps, L steps and the capacitor side,
-    // saves them (savedMatchChanged), sends 05 00 00 00 and checks C 0 / L 0
-    // and flag bit 4 clear, all in one wake. A finished tune forgets the
-    // saved match (savedMatchChanged with -1). Refused ("nothingtosave") when C and L already
-    // read 0, so a good saved match is never overwritten with zeros.
+    // BYPASS (receive only), with the tuner's native toggle (05 01): reads
+    // the network (10 43), C, L, the capacitor side and the antenna - the
+    // snapshot - sends 05 01 once, and checks the network, C, L and side
+    // again. Refused ("alreadybypassed") when the network already reads
+    // bypassed: nothing is sent.
     bool requestBypass(QString* reason);
-    // RESTORE (receive only, only from C 0 / L 0): steps C and L up by the
-    // saved counts, toggles the side once if it differs, and checks all
-    // three. Refused with "nosaved" or "notbypassed" (relative steps from
-    // anywhere but 0 would land in the wrong place).
+    // RESTORE (receive only): only while the snapshot of this session's own
+    // BYPASS is still valid - RF, a tune, the network engaged by anything
+    // else (memory recall, front panel), an antenna change or a reconnection
+    // end that ("restoreinvalid"; "nosnapshot" when there is none). Checks
+    // the network still reads bypassed and the antenna is the same, sends
+    // 05 01 once and compares the network, C, L and side with the snapshot.
+    // A mismatch is reported; nothing is corrected by itself.
     bool requestRestore(QString* reason);
-    // The match BYPASS saved, kept in the settings across restarts: step
-    // counts and side (0 transmitter, 1 antenna); -1 = none.
-    void setSavedMatch(int cSteps, int lSteps, int side);
-    bool hasSavedMatch() const { return m_savedC >= 0 && m_savedL >= 0 && m_savedSide >= 0 && (m_savedC > 0 || m_savedL > 0); }
+    bool restoreAvailable() const { return m_snap.valid && m_snap.eligible; }
     // The rig's TX status: no read is started while it transmits.
     void setTransmitting(bool on) { m_transmitting = on; }
     // Forward power on the line in watts (the RF-KIT's reading, the amp being
@@ -80,18 +92,19 @@ public:
     static constexpr double kHotMaxWatts = 20.0;  // MFJ-998 manual: manual tuning under 20 W
     static constexpr qint64 kHotPowerFreshMs = 1000;
 
-    // Power telemetry (auto-status, 21 16 00 02): a power record every
-    // 200 ms while keyed. Fixed at 00 02, one of the three settings tried on
-    // the tuner (2026-12-15). With control writes allowed, the read cycle
-    // writes it when the tuner reads otherwise; with them off nothing is
-    // written and the tuner's own setting is used as found.
-    static constexpr int kTelemetry = 0x0002;
+    // Power telemetry (auto-status, 21 16): the operator's Setup choice,
+    // Mfj998::kTelemetry100 / 200 / 500, or -1 to leave the tuner's own
+    // setting as found (the default). With a choice and control writes
+    // allowed, the read cycle writes it when the tuner reads otherwise (at
+    // most three times a connection); nothing is written otherwise.
+    void setTelemetryPreference(int value);
+    int telemetryPreference() const { return m_telemetryWant; }
     // Diagnostic: every raw FF record logged with the RF-KIT's readings over
     // the same window, and every amp reading while the tuner is awake; the
     // applet shows the raw reading (no smoothing).
     void setDiagnostic(bool on);
 
-    // Sends FE FE 06 01 01 00 F8 FD once. Returns false with a reason
+    // Sends FE FE 06 01 01 00 F8 FD once, never again by itself. Returns false with a reason
     // ("disabled", "offline", "norf", "tuning", "busy") when it does not.
     bool requestTune(QString* reason);
 
@@ -103,8 +116,6 @@ signals:
     void disconnected();
     void statusChanged(const QJsonObject& snapshot);
     void connectionFailed(const QString& errorString);
-    // BYPASS saved a match; the owner keeps it in the settings.
-    void savedMatchChanged(int cSteps, int lSteps, int side);
 
 private:
     void onReadyRead();
@@ -130,6 +141,8 @@ private:
     bool m_tuneAllowed = false;
     bool m_readsEnabled = true;
     bool m_transmitting = false;
+    int m_baud = 4800;
+    int m_telemetryWant = -1;  // -1: leave the tuner's setting as found
     int m_telemetryTries = 0;  // auto-status writes this connection (at most 3)
     bool m_telemetryBlockLogged = false;  // "not written, control off" logged once per connection
     bool m_diag = false;
@@ -145,6 +158,7 @@ private:
     struct OverStats {
         int n = 0;
         double sum = 0, max = 0, refMax = 0, ampMax = -1;
+        int swrTenths = -1;  // the last 10 40 read during the over
         qint64 startMs = 0;
     };
     OverStats m_over;
@@ -173,17 +187,19 @@ private:
         bool write = false;
         bool readback = false;  // the read that checks the write before it
         bool sent = false;  // the frame has gone out
-        bool resent = false;  // sent a second time after no reply (on the air, store only)
-        bool relative = false;  // a step, toggle or bypass: never sent twice
+        bool relative = false;  // a step or toggle (never sent twice; no write is)
         int replyMs = 600;  // how long a write waits for its reply
         int seq = 0;  // part of BYPASS (1) or RESTORE (2): seqRead decides what follows
         int stage = 0;
-        // BYPASS: follows the previous reply in the same wake, 5 ms after it
-        // (one wake for all six frames: ~150 ms, against ~2 s one wake each).
-        // Only reads and 05 00, so a frame with no answer in 200 ms may go
-        // once more (chainRetried).
+        // In receive (every op but the on-air ones): follows the previous
+        // reply in the same wake, 5 ms after it (~150 ms for BYPASS, against
+        // ~2 s one wake each). A chained read with no answer in 200 ms goes
+        // once more (chainRetried), then once more after a fresh wake
+        // (wakeRetried). A write is never sent again.
         bool chain = false;
         bool chainRetried = false;
+        bool wakeRetried = false;
+        bool airRead = false;  // the SWR read while RF is on the line
         bool afterNoReply = false;  // read-back of a write that got no reply
         bool hot = false;  // L / C on the air (20 W or less): no wake byte while the tuner is awake
         int expect = -1;  // readback: the value the write asked for (-1 = report only)
@@ -194,31 +210,62 @@ private:
     QVector<Op> m_pollQueue;
     enum { kSeqBypass = 1, kSeqRestore = 2 };
     struct SeqState {
-        int c = -1, l = -1, side = -1, cPf = -1, lHund = -1;
+        int net = -1, cPf = -1, lHund = -1, side = -1, antenna = -1;
+        int toggleReply = -1;  // the 05 01 reply's state (0 bypassed, 1 engaged)
+        bool toggleNoReply = false;
     };
     SeqState m_seq;  // what the sequence has read so far
-    int m_savedC = -1, m_savedL = -1, m_savedSide = -1;
+    // The state BYPASS captured before its toggle. Kept for diagnostics;
+    // RESTORE only while eligible.
+    struct BypassSnapshot {
+        bool valid = false;
+        int cPf = -1, lHund = -1, side = -1, antenna = -1;
+        quint8 flags = 0;
+        qint64 atMs = 0;
+        bool eligible = false;
+        QString blockedBy;  // why RESTORE is no longer possible
+    };
+    BypassSnapshot m_snap;
+    void invalidateRestore(const QString& why);
+    static QString lcText(int cPf, int lHund, int side);
     bool seqActive() const;
     Op seqRead(Mfj998::Query q, int seq, int stage, bool chain = false) const;
-    void sendOnAir(const QByteArray& frame);  // 00, then the frame 10 ms later
+    void sendOnAir(const QByteArray& frame);  // 00, then the frame 30 ms later (the tune request)
+    void sendHotFrame(quint32 gen);  // the queued on-air frame, 30 ms after its 00
+    void noteLate(qint64 dueMs);  // logs a frame the event loop sent late
+    void waitForSleep();  // after a reply: the tuner's FB, or a quiet line
+    quint32 m_sendGen = 0;  // a scheduled frame goes only if this is unchanged
+    qint64 m_lastSleepMs = -1;  // the last FB (m_clock)
+    qint64 m_sleepWaitStartMs = 0;
+    int m_wakeTries = 0;  // wakes with no FA for the op at the head
+    int m_lateFrames = 0;
+    // The next wake waits this long after an FB (5 of 5 good at 50 ms on the
+    // tuner, 2026-12-18); 300 ms between background reads.
+    static constexpr int kAfterSleepMs = 50;
+    static constexpr int kLateMs = 25;  // a frame this late is logged
     void sendChained();  // the head op, in the wake the previous reply came in
     bool m_pollAwake = false;  // during a round: FA seen since the last FB
-    int m_tunesSeen = 0;  // tunes completed: a new tune forgets the saved match
+    qint64 m_wakeSentMs = 0;   // when the last wake byte 00 went (m_clock)
+    qint64 m_swrReadAtMs = -1;  // the last on-air SWR read (m_clock); one a second at most
+    void readSwrOnAir();
     Op seqWrite(Mfj998::Control c, int value, int seq, int stage) const;
     void seqReply(const Op& op, int value);  // a sequence read's value
     void seqFail(const Op& op, const QString& why);
     static QString seqLabel(int seq);
-    static QString matchText(int c, int l, int side);
     QVector<Op> controlOps(Mfj998::Control c, int value, bool hot) const;
     void enqueue(const QVector<Op>& ops);
     bool m_controlAllowed = false;
     QJsonObject m_lastCommand;
     void commandResult(const QString& label, const QString& result, bool ok);
     static Op readOp(Mfj998::Query q);
+    // An L / C step on the air: the 20 W limit applies to it (a read,
+    // STORE and the read-backs move no relay).
+    static bool relayMove(const Op& op) { return op.hot && op.write && (op.fn == 0x02 || op.fn == 0x03); }
     qint64 m_lastRxMs = -100000;
     int m_pollFailures = 0;
     qint64 m_lastTuneRequestMs = 0;
     bool m_tuneAnswered = false;  // a 06 frame since the last tune request
+    bool m_tunePending = false;  // a tune request waiting for its 06 01
     bool m_rfRecordLogged = false;  // "record during a command" logged for the op on the line
     QElapsedTimer m_clock;
     Mfj998::Decoder m_decoder;

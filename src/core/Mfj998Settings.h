@@ -14,11 +14,13 @@ struct Mfj998Settings {
     bool allowTune{false};
     bool reads{true};
     bool allowControl{false};
-    // The match BYPASS saved (step counts, side 0 transmitter / 1 antenna),
-    // for RESTORE after a restart; -1 = none.
-    int savedCSteps{-1};
-    int savedLSteps{-1};
-    int savedCSide{-1};
+    // 4800 to 57600 (Mfj998::kTunerBauds): must match the tuner's own
+    // serial-speed setting.
+    int baud{4800};
+    // Power reports while keyed (auto-status): 0 leaves the tuner's setting
+    // as found (nothing written); 100, 200 or 500 ms is written when it
+    // differs and control writes are allowed.
+    int telemetryMs{0};
 
     static constexpr const char* kGroup = "Mfj998";
     // Connect-automatically key, as the other peripherals use a lower-case id.
@@ -31,9 +33,9 @@ struct Mfj998Settings {
         s.allowTune = PeripheralSettings::deviceInt(kGroup, QStringLiteral("AllowTune"), 0) != 0;
         s.reads = PeripheralSettings::deviceInt(kGroup, QStringLiteral("Reads"), 1) != 0;
         s.allowControl = PeripheralSettings::deviceInt(kGroup, QStringLiteral("AllowControl"), 0) != 0;
-        s.savedCSteps = PeripheralSettings::deviceInt(kGroup, QStringLiteral("SavedCSteps"), -1);
-        s.savedLSteps = PeripheralSettings::deviceInt(kGroup, QStringLiteral("SavedLSteps"), -1);
-        s.savedCSide = PeripheralSettings::deviceInt(kGroup, QStringLiteral("SavedCSide"), -1);
+        s.baud = Mfj998::tunerBaud(PeripheralSettings::deviceInt(kGroup, QStringLiteral("BaudRate"), 4800));
+        const int t = PeripheralSettings::deviceInt(kGroup, QStringLiteral("TelemetryMs"), 0);
+        s.telemetryMs = (t == 100 || t == 200 || t == 500) ? t : 0;
         return s;
     }
 
@@ -43,18 +45,28 @@ struct Mfj998Settings {
         PeripheralSettings::setDeviceInt(kGroup, QStringLiteral("AllowTune"), allowTune ? 1 : 0);
         PeripheralSettings::setDeviceInt(kGroup, QStringLiteral("Reads"), reads ? 1 : 0);
         PeripheralSettings::setDeviceInt(kGroup, QStringLiteral("AllowControl"), allowControl ? 1 : 0);
-        PeripheralSettings::setDeviceInt(kGroup, QStringLiteral("SavedCSteps"), savedCSteps);
-        PeripheralSettings::setDeviceInt(kGroup, QStringLiteral("SavedLSteps"), savedLSteps);
-        PeripheralSettings::setDeviceInt(kGroup, QStringLiteral("SavedCSide"), savedCSide);
+        PeripheralSettings::setDeviceInt(kGroup, QStringLiteral("BaudRate"), baud);
+        PeripheralSettings::setDeviceInt(kGroup, QStringLiteral("TelemetryMs"), telemetryMs);
     }
 
-    // Everything but the port, which open() takes.
+    // The auto-status value for telemetryMs; -1 = leave as found.
+    int telemetryValue() const
+    {
+        return telemetryMs == 100 ? Mfj998::kTelemetry100
+            : telemetryMs == 200  ? Mfj998::kTelemetry200
+            : telemetryMs == 500  ? Mfj998::kTelemetry500
+                                  : -1;
+    }
+
+    // Everything but the port, which open() takes (the baud rate too takes
+    // effect at the next open).
     void applyTo(Mfj998Connection& conn) const
     {
         conn.setTuneAllowed(allowTune);
         conn.setReadsEnabled(reads);
         conn.setControlAllowed(allowControl);
-        conn.setSavedMatch(savedCSteps, savedLSteps, savedCSide);
+        conn.setBaudRate(baud);
+        conn.setTelemetryPreference(telemetryValue());
     }
 };
 

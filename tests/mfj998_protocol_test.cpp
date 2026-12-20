@@ -56,7 +56,7 @@ void testFrames()
     auto a = d.feed(hex("FE FE 06 00 00 10 EA"));
     auto b = d.feed(hex("FD"));
     report("frame split before FD waits", a.isEmpty());
-    report("tune finished frame", b.size() == 1 && b[0].kind == EventKind::Frame && frameName(b[0].bytes) == "tune finished, SWR 1.0");
+    report("tune finished frame", b.size() == 1 && b[0].kind == EventKind::Frame && frameName(b[0].bytes) == "tune finished (result 00 10)");
     // C3 probe 09:15 local: error 02, whose checksum byte is FD.
     auto c = d.feed(hex("FA FE FE 00 01 02 00 FD FD FB"));
     report("checksum FD frame parsed whole",
@@ -102,13 +102,16 @@ void testTracker()
     run("FF 03 27 00 73 18", 100953);
     const Status& s = t.status();
     report("live reading kept apart from key-down", s.live.valid && s.live.fwd == 807 && s.live.ref == 115 && s.lastOver.fwd == 368);
-    // Bit 2 is StickyTune, active low (owner's tests 2026-12-18), not SWR OK.
-    report("bit 2 clear: StickyTune on", flagStickyTuneOn(s.flags) && flagNetworkIn(s.flags) && !flagAntenna2(s.flags));
+    // Flags 18: bit 2 clear, bit 3 set - provisional amplifier indications
+    // (protocol reference §7), not StickyTune; network in, ANT 1.
+    report("flags 18: amp bits raw, network in", !flagAmpBit2(s.flags) && flagAmpBit3(s.flags) && flagNetworkIn(s.flags) && !flagAntenna2(s.flags));
     QJsonObject j = toJson(s, 101000);
     // BCD: 03 27 = 32.7 W, 00 73 = 7.3 W -> SWR 2.79 (the tuner's own SWR-OK bit is clear)
     report("json: live 32.7 W", near(j["live"].toObject()["watts"].toDouble(), 32.7, 0.001));
     report("json: live SWR 2.79", near(j["live"].toObject()["swr"].toDouble(), 2.79, 0.01));
-    report("json: stickyTune, no swrOk", j["stickyTune"].toBool() && !j.contains("swrOk") && j["network"].toString() == "in");
+    report("json: no StickyTune from the flags; amp bits; network from bit 4",
+           !j.contains("stickyTune") && !j.contains("swrOk") && j["network"].toString() == "in"
+           && !j["ampFlags"].toObject()["bit2"].toBool() && j["ampFlags"].toObject()["bit3"].toBool());
 
     // RF drops while tuning: interrupted.
     run("FE FE 06 01 01 00 F8 FD", 101600);
@@ -119,13 +122,16 @@ void testTracker()
     run("FA FF 00 01 00 00 1C", 110000);
     report("no-value key-down flagged", t.status().lastOver.noValue && !toJson(t.status(), 110000)["lastOver"].toObject().contains("swr"));
 
-    // Tune-finished frame carries the final SWR (BCD tenths); W9MDB's failure codes.
+    // The tune-finished bytes are kept raw (their meaning is unconfirmed;
+    // 10 40 is the SWR), and so is a refusal.
     run("FE FE 06 01 00 00 F9 FD", 120000);
     run("FE FE 06 00 00 15 E5 FD", 125000);
-    report("tune finished with SWR 1.5", t.status().lastTuneResult == "finished" && near(t.status().lastTuneSwr, 1.5, 0.001) && t.status().tuneBy == "command");
+    report("tune finished, result kept raw", t.status().lastTuneResult == "finished" && t.status().lastTuneRaw == "00 15"
+           && t.status().tuneBy == "command" && toJson(t.status(), 125001)["lastTune"].toObject()["raw"].toString() == "00 15"
+           && !toJson(t.status(), 125001)["lastTune"].toObject().contains("swr"));
     run("FE FE 06 01 00 00 F9 FD", 130000);
     run("FE FE 06 01 81 00 78 FD", 131000);
-    report("tune failed: decrease power", !t.status().tuning && t.status().lastTuneResult == "failed: decrease power");
+    report("tune refused, raw kept", !t.status().tuning && t.status().lastTuneResult == "failed" && t.status().lastTuneRaw == "81 00");
 }
 
 void testCurve()
@@ -206,7 +212,7 @@ void testReads()
 
     // Auto-status (probe r5, 2026-12-15): 21 16 00 02 echoed, 11 16 read back,
     // then an FF record every 200 ms while keyed.
-    report("auto-status frame", autoStatusCommand(kTelemetryB3, kTelemetryB4) == hex("FE FE 21 16 00 02 C7 FD") && autoStatusCommand(0x10, 0x01) == hex("FE FE 21 16 10 01 B8 FD") && autoStatusCommand(0x30, 0x05) == hex("FE FE 21 16 30 05 94 FD"));
+    report("auto-status frame", autoStatusCommand(0x00, 0x02) == hex("FE FE 21 16 00 02 C7 FD") && autoStatusCommand(0x10, 0x01) == hex("FE FE 21 16 10 01 B8 FD") && autoStatusCommand(0x30, 0x05) == hex("FE FE 21 16 30 05 94 FD"));
     report("auto-status read", queryCommand(Query::AutoStatus) == hex("FE FE 11 16 00 00 D9 FD") && replyValue(hex("FE FE 11 16 00 02 D7 FD"), Query::AutoStatus) == 0x0002 && replyValue(hex("FE FE 11 16 30 05 A4 FD"), Query::AutoStatus) == 0x3005 && frameName(hex("FE FE 11 16 00 02 D7 FD")) == "auto-status 00 02");
     Tracker s;
     Decoder d4;
@@ -240,14 +246,17 @@ void testReads()
     }
     report("FA while awake is not a new over", liveBefore && o.status().awake && o.status().live.valid
            && near(watts(o.status().live.fwd), 7.7, 0.01));
-    // 05 00 sends no record: the flags still say "in", but C 0 / L 0 is bypass.
+    // Network: 10 43 and flag bit 4, whichever came last.
     Tracker b;
     Decoder d6;
-    for (const Event& e : d6.feed(hex("FA FF 00 00 00 00 1C FB FE FE 10 41 00 00 AF FD FE FE 10 42 00 00 AE FD"))) {
+    for (const Event& e : d6.feed(hex("FA FF 00 00 00 00 1C FB FE FE 10 43 00 00 AD FD"))) {
         b.apply(e, 30);
     }
-    report("network bypass at C 0 / L 0 with stale flags", flagNetworkIn(b.status().flags)
-           && toJson(b.status(), 40)["network"].toString() == "bypass");
+    const bool byRead = toJson(b.status(), 40)["network"].toString() == "bypass";
+    for (const Event& e : d6.feed(hex("FA FF 00 00 00 00 1C FB"))) {
+        b.apply(e, 50);
+    }
+    report("network: 10 43, then flag bit 4", byRead && toJson(b.status(), 60)["network"].toString() == "in");
     report("streamed over: live, then last over", liveOk && !s.status().live.valid && !s.status().awake && near(watts(s.status().lastOver.fwd), 7.7, 0.01));
 }
 
@@ -261,8 +270,8 @@ void testControls()
     report("L up 5 steps (restore run)", controlCommand(Control::LUp, 5) == hex("FE FE 03 00 00 05 F8 FD"));
     report("steps 0 / over 255 are empty", controlCommand(Control::CUp, 0).isEmpty() && controlCommand(Control::LUp, 256).isEmpty() && !controlCommand(Control::LUp, 255).isEmpty());
     report("capacitor side toggle", controlCommand(Control::CSideToggle, 0) == hex("FE FE 04 00 00 00 FC FD"));
-    report("bypass", controlCommand(Control::Bypass, 0) == hex("FE FE 05 00 00 00 FB FD"));
-    report("relative writes", isRelative(Control::CUp) && isRelative(Control::LDown) && isRelative(Control::CSideToggle) && isRelative(Control::Bypass) && !isRelative(Control::StoreMemory) && !isRelative(Control::Antenna));
+    report("bypass toggle (05 01, captured 2026-12-18)", controlCommand(Control::BypassToggle, 0) == hex("FE FE 05 01 00 00 FA FD"));
+    report("relative writes", isRelative(Control::CUp) && isRelative(Control::LDown) && isRelative(Control::CSideToggle) && isRelative(Control::BypassToggle) && !isRelative(Control::StoreMemory) && !isRelative(Control::Antenna));
     report("L steps <-> reads", lSteps(313) == 33 && lHundredths(33) == 313 && lHundredths(25) == 237 && lHundredths(9) == 85 && lHundredths(5) == 47 && lSteps(lHundredths(255)) == 255);
     report("antenna 2", controlCommand(Control::Antenna, 2) == hex("FE FE 21 03 01 00 DB FD"));
     report("amp relay on", controlCommand(Control::AmpRelay, 1) == hex("FE FE 21 06 01 00 D8 FD"));
@@ -271,25 +280,26 @@ void testControls()
     report("out of range is empty", controlCommand(Control::Antenna, 3).isEmpty() && controlCommand(Control::AmpRelay, 2).isEmpty());
     bool allOk = true;
     for (Control c : { Control::CUp, Control::CDown, Control::LUp, Control::LDown, Control::CSideToggle,
-             Control::Bypass, Control::Antenna, Control::AmpRelay, Control::TuningMode, Control::StoreMemory }) {
+             Control::BypassToggle, Control::Antenna, Control::AmpRelay, Control::TuningMode, Control::StoreMemory }) {
         const QByteArray f = controlCommand(c, 1);
         allOk = allOk && !f.isEmpty() && frameChecksumOk(f);
     }
     report("every write checksums", allOk);
-    // Nothing else can be built: no set C / set L (21 00 / 21 01), no 05 01,
-    // no 07, no 33.
+    // Nothing else can be built: no set C / set L (21 00 / 21 01), no 05 00,
+    // no 07, no 21 02 / 21 0D (recall), never 31 or 33.
     bool onlyKnown = true;
     for (Control c : { Control::CUp, Control::CDown, Control::LUp, Control::LDown, Control::CSideToggle,
-             Control::Bypass, Control::Antenna, Control::AmpRelay, Control::TuningMode, Control::StoreMemory }) {
+             Control::BypassToggle, Control::Antenna, Control::AmpRelay, Control::TuningMode, Control::StoreMemory }) {
         const QByteArray f = controlCommand(c, 1);
         const quint8 b1 = quint8(f[2]), b2 = quint8(f[3]);
-        onlyKnown = onlyKnown && b1 != 0x33 && b1 != 0x07 && !(b1 == 0x05 && b2 != 0x00) && !(b1 == 0x21 && b2 <= 0x01);
+        onlyKnown = onlyKnown && b1 != 0x31 && b1 != 0x33 && b1 != 0x07 && !(b1 == 0x05 && b2 != 0x01)
+            && !(b1 == 0x21 && (b2 <= 0x02 || b2 == 0x0D));
     }
     report("only the confirmed frames", onlyKnown);
     report("amp relay read bytes", queryCommand(Query::AmpRelay) == hex("FE FE 11 06 00 00 E9 FD"));
     report("step and side reads", queryCommand(Query::CSteps) == hex("FE FE 11 00 00 00 EF FD") && queryCommand(Query::LSteps) == hex("FE FE 11 01 00 00 EE FD") && queryCommand(Query::CSide) == hex("FE FE 11 02 00 00 ED FD"));
     Query q;
-    report("read-backs", readbackFor(Control::CUp, &q) && q == Query::Capacitance && readbackFor(Control::LUp, &q) && q == Query::Inductance && readbackFor(Control::CSideToggle, &q) && q == Query::CSide && !readbackFor(Control::StoreMemory, &q) && !readbackFor(Control::Bypass, &q));
+    report("read-backs", readbackFor(Control::CUp, &q) && q == Query::Capacitance && readbackFor(Control::LUp, &q) && q == Query::Inductance && readbackFor(Control::CSideToggle, &q) && q == Query::CSide && !readbackFor(Control::StoreMemory, &q) && readbackFor(Control::BypassToggle, &q) && q == Query::NetworkState);
     report("reply values", replyValue(hex("FE FE 10 41 01 86 28 FD"), Query::Capacitance) == 186 && replyValue(hex("FE FE 10 42 00 85 29 FD"), Query::Inductance) == 85 && replyValue(hex("FE FE 11 06 01 00 E8 FD"), Query::AmpRelay) == 1 && replyValue(hex("FE FE 10 41 01 86 28 FD"), Query::Inductance) == -1);
     report("step and side reply values", replyValue(hex("FE FE 11 00 00 41 AE FD"), Query::CSteps) == 41 && replyValue(hex("FE FE 11 01 00 05 E9 FD"), Query::LSteps) == 5 && replyValue(hex("FE FE 11 02 01 00 EC FD"), Query::CSide) == 1);
 
@@ -306,7 +316,122 @@ void testControls()
     report("tracker: steps and side", readOk && t.status().cSteps == 42 && t.status().cSide == 0);
     const QJsonObject lc = toJson(t.status(), 3)["lc"].toObject();
     report("json: steps and side", lc["cSteps"].toInt() == 42 && lc["lSteps"].toInt() == 5 && lc["cSide"].toString() == "transmitter");
-    report("frame names", frameName(hex("FE FE 05 00 00 00 FB FD")) == "bypass" && frameName(hex("FE FE 11 00 00 41 AE FD")) == "C steps 41" && frameName(hex("FE FE 02 00 00 42 BC FD")) == "C up: 42 steps" && frameName(hex("FE FE 04 00 01 00 FB FD")) == "capacitor side toggled: antenna");
+    report("frame names", frameName(hex("FE FE 05 01 00 00 FA FD")) == "bypass toggle: bypassed" && frameName(hex("FE FE 05 01 01 00 F9 FD")) == "bypass toggle: engaged" && frameName(hex("FE FE 11 00 00 41 AE FD")) == "C steps 41" && frameName(hex("FE FE 02 00 00 42 BC FD")) == "C up: 42 steps" && frameName(hex("FE FE 04 00 01 00 FB FD")) == "capacitor side toggled: antenna");
+}
+
+// Every frame quoted in "MFJ-998 serial protocol reference" (VE3NSV, field
+// edition 1.0, 2026-12-20) that this code builds or decodes.
+void testReference()
+{
+    // Appendix A: the request fixtures for the reads this code sends.
+    report("ref: read fixtures", queryCommand(Query::Swr) == hex("FE FE 10 40 00 00 B0 FD")
+           && queryCommand(Query::Capacitance) == hex("FE FE 10 41 00 00 AF FD")
+           && queryCommand(Query::Inductance) == hex("FE FE 10 42 00 00 AE FD")
+           && queryCommand(Query::NetworkState) == hex("FE FE 10 43 00 00 AD FD")
+           && queryCommand(Query::CSteps) == hex("FE FE 11 00 00 00 EF FD")
+           && queryCommand(Query::LSteps) == hex("FE FE 11 01 00 00 EE FD")
+           && queryCommand(Query::CSide) == hex("FE FE 11 02 00 00 ED FD")
+           && queryCommand(Query::Antenna) == hex("FE FE 11 03 00 00 EC FD")
+           && queryCommand(Query::StickyTune) == hex("FE FE 11 05 00 00 EA FD")
+           && queryCommand(Query::AmpRelay) == hex("FE FE 11 06 00 00 E9 FD")
+           && queryCommand(Query::TuningMode) == hex("FE FE 11 14 00 00 DB FD")
+           && queryCommand(Query::AutoStatus) == hex("FE FE 11 16 00 00 D9 FD")
+           && queryCommand(Query::Frequency) == hex("FE FE 11 80 00 00 6F FD"));
+    report("ref: write fixtures", controlCommand(Control::CUp, 1) == hex("FE FE 02 00 00 01 FD FD")
+           && controlCommand(Control::CDown, 1) == hex("FE FE 02 01 00 01 FC FD")
+           && controlCommand(Control::LUp, 1) == hex("FE FE 03 00 00 01 FC FD")
+           && controlCommand(Control::LDown, 1) == hex("FE FE 03 01 00 01 FB FD")
+           && controlCommand(Control::CSideToggle, 0) == hex("FE FE 04 00 00 00 FC FD")
+           && autoStatusCommand(0x10, 0x01) == hex("FE FE 21 16 10 01 B8 FD")
+           && autoStatusCommand(0x00, 0x02) == hex("FE FE 21 16 00 02 C7 FD")
+           && autoStatusCommand(0x30, 0x05) == hex("FE FE 21 16 30 05 94 FD")
+           && isKnownTelemetry(kTelemetry100) && isKnownTelemetry(kTelemetry200) && isKnownTelemetry(kTelemetry500)
+           && !isKnownTelemetry(0x0000));
+    report("ref: serial speeds 4800-57600, anything else falls back to 4800",
+          tunerBaud(4800) == 4800 && tunerBaud(9600) == 9600 && tunerBaud(19200) == 19200 && tunerBaud(38400) == 38400
+              && tunerBaud(57600) == 57600 && tunerBaud(115200) == 4800 && tunerBaud(0) == 4800);
+    report("ref: the frame waits 30 ms after the wake, 5 ms after FA", kWakeToFrameMs == 30 && kFaToFrameMs == 5);
+    // Responses.
+    report("ref: model response checksums", frameChecksumOk(hex("FE FE 10 00 09 98 4F FD")));
+    report("ref: 186 pF, 2.37 uH", replyValue(hex("FE FE 10 41 01 86 28 FD"), Query::Capacitance) == 186
+           && replyValue(hex("FE FE 10 42 02 37 75 FD"), Query::Inductance) == 237);
+    report("ref: network engaged / bypassed", replyValue(hex("FE FE 10 43 01 00 AC FD"), Query::NetworkState) == 1
+           && replyValue(frame4(0x10, 0x43, 0, 0), Query::NetworkState) == 0
+           && replyValue(frame4(0x10, 0x43, 0x02, 0), Query::NetworkState) == -1);
+    report("ref: SWR read 2.0", replyValue(frame4(0x10, 0x40, 0x00, 0x20), Query::Swr) == 20);
+    report("ref: StickyTune read", replyValue(frame4(0x11, 0x05, 0x01, 0x00), Query::StickyTune) == 1
+           && replyValue(frame4(0x11, 0x05, 0x00, 0x00), Query::StickyTune) == 0);
+    report("ref: error frames checksum", frameChecksumOk(hex("FE FE 00 01 01 00 FE FD")) && frameChecksumOk(hex("FE FE 00 01 02 00 FD FD"))
+           && frameChecksumOk(hex("FE FE 00 01 03 00 FC FD")) && frameChecksumOk(hex("FE FE 00 01 05 00 FA FD")));
+
+    // §6: the frequency replies, selector 80 / 81 / 82.
+    const struct {
+        const char* frame;
+        int khz;
+    } freq[] = { { "FE FE 11 80 37 33 05 FD", 3733 }, { "FE FE 11 80 72 55 A8 FD", 7255 },
+        { "FE FE 11 81 42 25 07 FD", 14225 }, { "FE FE 11 82 12 50 0B FD", 21250 },
+        { "FE FE 11 82 49 50 D4 FD", 24950 }, { "FE FE 11 82 84 00 E9 FD", 28400 } };
+    bool freqOk = true;
+    for (const auto& f : freq) {
+        const QByteArray b = hex(f.frame);
+        freqOk = freqOk && frameChecksumOk(b) && isReplyTo(b, Query::Frequency) && replyValue(b, Query::Frequency) == f.khz;
+    }
+    report("ref: six frequency replies", freqOk);
+    Tracker ft;
+    Decoder fd;
+    for (const Event& e : fd.feed(hex("FE FE 11 81 42 25 07 FD"))) {
+        ft.apply(e, 10);
+    }
+    report("ref: frequency in json", toJson(ft.status(), 20)["frequency"].toObject()["kHz"].toInt() == 14225
+           && frameName(hex("FE FE 11 81 42 25 07 FD")) == "last measured 14.225 MHz");
+
+    // §5: the captured toggle exchange of 18 December.
+    report("ref: toggle request", controlCommand(Control::BypassToggle, 0) == hex("FE FE 05 01 00 00 FA FD"));
+    Tracker tt;
+    Decoder td;
+    for (const Event& e : td.feed(hex("FA FF 00 00 00 00 1C FE FE 10 41 01 24 8A FD FE FE 10 42 02 37 75 FD"))) {
+        tt.apply(e, 100);
+    }
+    const bool before = tt.status().network == 1 && tt.status().capPf == 124 && near(tt.status().indUh, 2.37, 1e-9);
+    for (const Event& e : td.feed(hex("FE FE 05 01 00 00 FA FD"))) {
+        tt.apply(e, 200);
+    }
+    const bool bypassed = tt.status().network == 0 && tt.status().capPf == 0 && tt.status().indUh == 0.0
+        && toJson(tt.status(), 201)["network"].toString() == "bypass";
+    for (const Event& e : td.feed(hex("FE FE 05 01 01 00 F9 FD"))) {
+        tt.apply(e, 300);
+    }
+    report("ref: toggle replies: bypassed, then engaged", before && bypassed && tt.status().network == 1
+           && toJson(tt.status(), 301)["network"].toString() == "in");
+
+    // §7: status records.
+    const Event r1 = Decoder().feed(hex("FF 00 95 00 00 1C")).value(0);
+    const Event r2 = Decoder().feed(hex("FF 78 60 01 68 1C")).value(0);
+    const Event r3 = Decoder().feed(hex("FF 00 71 00 50 18")).value(0);
+    const Event r4 = Decoder().feed(hex("FF 00 00 00 00 0C")).value(0);
+    report("ref: 9.5 W / 0 W", near(watts(r1.fwd), 9.5, 1e-9) && watts(r1.ref) == 0.0);
+    report("ref: 786.0 W / 16.8 W, SWR about 1.34", near(watts(r2.fwd), 786.0, 1e-9) && near(watts(r2.ref), 16.8, 1e-9)
+           && near(swr(r2.fwd, r2.ref), 1.34, 0.01));
+    report("ref: flags 18 = network in, bit 2 clear, bit 3 set", near(watts(r3.fwd), 7.1, 1e-9) && near(watts(r3.ref), 5.0, 1e-9)
+           && flagNetworkIn(r3.flags) && !flagAmpBit2(r3.flags) && flagAmpBit3(r3.flags));
+    report("ref: flags 0C = network out, no SWR", !flagNetworkIn(r4.flags) && swr(r4.fwd, r4.ref) == 0.0);
+
+    // §8: tune notifications, as captured at 28.400 MHz (1.173 s apart).
+    Tracker nt;
+    Decoder nd;
+    for (const Event& e : nd.feed(hex("FA FE FE 06 01 01 00 F8 FD"))) {
+        nt.apply(e, 0);
+    }
+    const bool started = nt.status().tuning && nt.status().tuneBy == "auto";
+    for (const Event& e : nd.feed(hex("FE FE 06 00 00 10 EA FD"))) {
+        nt.apply(e, 1173);
+    }
+    report("ref: AUTO tune start and completion, raw result", started && !nt.status().tuning
+           && nt.status().lastTuneMs == 1173 && nt.status().lastTuneRaw == "00 10");
+    for (const Event& e : nd.feed(hex("FE FE 06 01 80 05 74 FD"))) {
+        nt.apply(e, 2000);
+    }
+    report("ref: tune refusal keeps yy", nt.status().lastTuneResult == "failed" && nt.status().lastTuneRaw == "80 05");
 }
 
 }  // namespace
@@ -320,6 +445,7 @@ int main()
     testCurve();
     testReads();
     testControls();
+    testReference();
     std::printf("%s\n", g_failed ? "FAILED" : "ALL PASSED");
     return g_failed ? 1 : 0;
 }
