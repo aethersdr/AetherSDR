@@ -1437,6 +1437,24 @@ void TncTerminalWidget::keyPressEvent(QKeyEvent* event)
     const Qt::KeyboardModifiers mods = event->modifiers();
     const int key = event->key();
 
+    // A layout can put text on the same physical keys as terminal
+    // shortcuts. In particular AltGr+C and AltGr+L must not cancel or clear.
+    const QString text = event->text();
+#ifdef Q_OS_MACOS
+    const bool layoutKey = (mods & Qt::AltModifier)
+        && !(mods & (Qt::ControlModifier | Qt::MetaModifier));
+#else
+    constexpr auto altGr = Qt::ControlModifier | Qt::AltModifier;
+    const bool layoutKey = !(mods & Qt::MetaModifier)
+        && ((mods & altGr) == altGr || (mods & Qt::GroupSwitchModifier));
+#endif
+    if (layoutKey && !text.isEmpty() && std::ranges::all_of(text, [](QChar ch) {
+            return ch.isPrint();
+        })) {
+        stageText(text);
+        return;
+    }
+
     // Standard Copy / Paste shortcuts.
     if (event->matches(QKeySequence::Copy)) {
         if (m_hasSelection) {
@@ -1760,7 +1778,6 @@ void TncTerminalWidget::keyPressEvent(QKeyEvent* event)
     }
 
     // Printable character entry.
-    const QString text = event->text();
     if (!text.isEmpty() && !ctrlKey && !(mods & Qt::ControlModifier) && !(mods & Qt::AltModifier)) {
         QString printable;
         for (QChar ch : text) {
@@ -1769,17 +1786,7 @@ void TncTerminalWidget::keyPressEvent(QKeyEvent* event)
             }
         }
         if (!printable.isEmpty()) {
-            clearSelection();
-            m_input.insert(m_inputCursor, printable);
-            m_inputCursor += printable.size();
-            m_completionMatches.clear();
-            m_completionIndex = -1;
-            updateGhostCompletion();
-            updateScrollBar(true);
-            scrollToBottom();
-            resetCursorBlink();
-            viewport()->update();
-            notifyAccessibleCursorMoved();
+            stageText(printable);
             return;
         }
     }

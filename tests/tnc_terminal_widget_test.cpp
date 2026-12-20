@@ -49,6 +49,7 @@ class TncTerminalWidgetTest : public QObject {
 private slots:
     void leavingConverseDropsStagedText();
     void inputMethodStagesLatinText();
+    void keyboardLayoutCharactersAreText();
     void commandModePasteDoesNotSubmitWithoutEnter();
     void converseModePasteRequiresEnterAndConfirmsLargeSend();
     void converseModePasteStopsLoopOnEscapeLine();
@@ -310,6 +311,39 @@ void TncTerminalWidgetTest::leavingConverseDropsStagedText()
     QTest::keyClick(&widget, Qt::Key_Return);
     for (const QList<QVariant>& args : submitted) {
         QVERIFY(args.at(0).toString().isEmpty());
+    }
+}
+
+void TncTerminalWidgetTest::keyboardLayoutCharactersAreText()
+{
+    for (auto mode : {TncTerminal::Mode::Command, TncTerminal::Mode::Converse}) {
+        TncTerminalWidget widget;
+        widget.setMode(mode);
+        QSignalSpy submitted(&widget, &TncTerminalWidget::lineSubmitted);
+        QSignalSpy escaped(&widget, &TncTerminalWidget::escapeRequested);
+        QSignalSpy cleared(&widget, &TncTerminalWidget::clearRequested);
+        const auto type = [&](int key, Qt::KeyboardModifiers mods, const QString& text) {
+            QKeyEvent event(QEvent::KeyPress, key, mods, text);
+            QApplication::sendEvent(&widget, &event);
+        };
+#ifdef Q_OS_MACOS
+        constexpr auto layout = Qt::AltModifier; // Option
+        type(Qt::Key_L, layout, QStringLiteral("@"));
+#else
+        constexpr auto layout = Qt::ControlModifier | Qt::AltModifier; // AltGr
+        type(Qt::Key_Q, layout, QStringLiteral("@"));
+#endif
+        QCOMPARE(widget.inputText(), QStringLiteral("@"));
+        type(Qt::Key_Backslash, layout, QStringLiteral("\\"));
+        // These keys have separate terminal shortcuts with physical Ctrl.
+        type(Qt::Key_L, layout, QStringLiteral("ł"));
+        type(Qt::Key_C, layout, QStringLiteral("ć"));
+        type(Qt::Key_C, layout | Qt::ShiftModifier, QStringLiteral("Ć"));
+        type(Qt::Key_Q, Qt::GroupSwitchModifier, QStringLiteral("@"));
+        QCOMPARE(widget.inputText(), QStringLiteral("@\\łćĆ@"));
+        QCOMPARE(cleared.count(), 0);
+        QCOMPARE(escaped.count(), 0);
+        QCOMPARE(submitted.count(), 0);
     }
 }
 
