@@ -280,6 +280,18 @@ request of the session — `MIC` only when nothing was captured — and closes
 capture. `DATA MOD` is separate radio-owned state and is never changed by this
 toggle.
 
+The networked Icom session owns control, CI-V and audio sockets on
+`IcomSessionThread`. Single-receiver input and the TX resampler use the
+12% voice transition band. On dual-receiver radios, MAIN and SUB volume
+requests set radio AF gain. The monitor applies mute and balance after the
+individual decoder feeds. Local speaker playback is muted while transmitting
+or tuning, with up to 400 ms of monitor tail unless the radio reports MONI off.
+
+The live microphone packet queue caps pending audio at four frames and trims
+to two whole frames on overflow. DATA, client-leveled audio and TUNE retain
+the normal queue. These are client settings. RS-BA1 still requests a 300 ms
+radio buffer by default. The backend does not enable adaptive negotiation.
+
 Only a click writes. `DATA OFF MOD` is a SET-menu register the radio persists,
 so Constitution III forbids replaying the client-persisted `PcAudioEnabled` key
 onto it: a connect *publishes* the client's PC Audio state

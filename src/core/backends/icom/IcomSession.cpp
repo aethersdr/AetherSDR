@@ -196,7 +196,7 @@ bool IcomSession::start(const Params& params)
                                  params.localBindAddress, params.requireExplicitLocalBind};
     IcomStream::Config audioCfg{params.host, params.audioPort, 0, IcomStream::Role::Audio,
                                 params.localBindAddress, params.requireExplicitLocalBind};
-    if (!m_serial->bindOnly(serialCfg) || !m_audio->bindOnly(audioCfg)) {
+    if (!m_openStream(*m_serial, serialCfg) || !m_openStream(*m_audio, audioCfg)) {
         fail(QStringLiteral("cannot bind local UDP sockets for the CI-V and audio streams"));
         return false;
     }
@@ -239,7 +239,7 @@ bool IcomSession::start(const Params& params)
 
     IcomStream::Config controlCfg{params.host, params.controlPort, 0, IcomStream::Role::Control,
                                   params.localBindAddress, params.requireExplicitLocalBind};
-    if (!m_control->start(controlCfg)) {
+    if (!m_openStream(*m_control, controlCfg)) {
         return false;
     }
 

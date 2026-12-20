@@ -10237,7 +10237,8 @@ bool RadioModel::recallCachedMemory(int index)
             MemoryRecallDetails details;
             details.sliceId = target->sliceId();
             details.filterPreset = memory.nativeFilter;
-            details.dataMode = memory.dataMode != 0;
+            details.dataMode = memory.dataMode;
+            details.mode = memory.mode;
             details.direction = direction;
             details.offsetHz = offsetMhz * 1.0e6;
             details.toneMode = toneMode;

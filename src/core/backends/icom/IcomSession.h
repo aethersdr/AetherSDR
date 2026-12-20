@@ -148,6 +148,13 @@ private:
     void requestStreamsIfReady();
     void openMediaStreams();
 
+    // Tests substitute a packet sink here so start() exercises the real worker
+    // and timer ownership without binding or contacting a radio.
+    std::function<bool(IcomStream&, const IcomStream::Config&)> m_openStream =
+        [](IcomStream& stream, const IcomStream::Config& config) {
+            return config.role == IcomStream::Role::Control
+                ? stream.start(config) : stream.bindOnly(config);
+        };
     Params m_params;
     std::atomic<std::uint8_t> m_civAddress{0xA4};
 

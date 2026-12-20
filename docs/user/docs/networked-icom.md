@@ -35,7 +35,7 @@ The **IC-705** and **IC-7300MK2** are supported and show no EXPERIMENTAL badge. 
 | **IC-7110** | Wi-Fi | **Experimental, receive-only**: MAIN tuning and one MAIN/SUB scope. **Not hardware-confirmed.** |
 | **IC-9700** | Ethernet | **Experimental**: works, with read-only memories |
 | **IC-7610, IC-7760** | Ethernet | **Experimental**: initial MAIN/SUB bring-up, hardware qualification pending |
-| **IC-7851** | Ethernet | **Experimental**: MAIN/SUB profile for the modern scope format; shares CI-V identity with IC-7850 |
+| **IC-7851** | Ethernet | **Experimental**. MAIN/SUB 689-bin scope, SUB controls, calibrated meters, Basic FM tone/TSQL and memory import. Shares CI-V identity with IC-7850. RF transmit unverified. |
 | **IC-905** | Ethernet | **Experimental**: listed in the model chooser, not verified |
 
 The original IC-7300 has no network port and is not in the model list.
@@ -143,7 +143,11 @@ On MAIN/SUB radios, wait for the **TX** receiver, frequency and CW mode to be co
 
 The FM controls set tone, duplex and offset where the model supports them. On an Icom, the FM **REV** button becomes **XFC**, a momentary transmit-frequency check; it always releases when hidden or on disconnect. The IC-705 and IC-9700 support the extended tone registers, including DTCS. When you recall a duplex memory on these radios, a stored offset of zero clears the previous offset. A simplex recall keeps the current offset. Recall changes only the tone registers used by the selected access mode.
 
-The IC-7300MK2 and IC-7851 support transmit tone only. Receive tone squelch is unavailable in AetherSDR on these models. The IC-7300MK2 offset controls are disabled.
+On the IC-7300MK2 and IC-7851, use **TONE** for transmit CTCSS or **TSQL**
+for tone squelch. The radio uses two separate switches. AetherSDR turns the
+other switch off before enabling the one you select. These models use the
+basic registers and offer no DTCS controls. The IC-7300MK2 offset controls
+are disabled.
 
 On the IC-705, IC-9700 and IC-7300MK2, the automation bridge can report
 `freq` as `NOT-TESTED` during `controls scrub`. This protects your repeater
@@ -178,11 +182,12 @@ The Icom RC-28 remote encoder is supported (**Settings → Controllers → Icom 
 
 ### IC-7300MK2
 
-- TX bandwidth table; CW speed 6–48 WPM; CW pitch in 5 Hz steps.
+- Choose a transmit bandwidth from the radio's table, a CW speed from 6 to 48 WPM and a CW pitch in 5 Hz steps.
 - The speech processor button reads **COMP**, and its slider is the radio's own COMP level, 0–10, with a numeric readout.
-- Squelch works in CW and data modes. The panadapter squelch line uses the MK2's own measured scale in SSB, CW, AM and data modes; FM, DFM and WFM have no squelch line. **Auto SQL is not available** on the MK2.
-- AGC threshold, AGC Off, AM carrier, VOX delay and repeater offset are disabled. TUNE is refused in CW and CW-R.
-- The preamp and ATT buttons update about 0.2 s after a change, including the one the radio switches by itself: engaging ATT drops the preamp, and engaging the preamp drops ATT.
+- Squelch works in CW and data modes. The panadapter squelch line uses the MK2's measured scale in SSB, CW, AM and data modes. FM, DFM and WFM have no squelch line. **Auto SQL is not available** on the MK2.
+- Basic FM tone and tone squelch (TSQL) are available. Repeater offset controls are disabled.
+- VOX delay is supported alongside VOX enable and gain. AGC threshold, AGC Off and AM carrier are disabled. TUNE is refused in CW and CW-R.
+- Switching on ATT turns off the preamp and vice versa. Both buttons follow the radio readback.
 
 ### IC-705
 
@@ -192,6 +197,8 @@ The Icom RC-28 remote encoder is supported (**Settings → Controllers → Icom 
 - The speech processor button reads **COMP**, with a 0–10 slider and a numeric readout, as on the MK2.
 - **WFM** (broadcast FM) is receive-only.
 - GPS location and NTP time controls. The power gauge uses a QRP scale.
+- FM repeater duplex, offset, CTCSS (TX and RX), and DTCS settings update from radio readback, with a delayed confirmation read for slow repeater registers.
+- Saved connections preserve host names across reconnects (see [Manual Connection](./manual-connection.md)).
 - AetherSDR warns if the radio's MOD Input is not WLAN.
 
 ### IC-7110
@@ -222,8 +229,11 @@ For speaker audio, select **AF** in the radio's **Wi-Fi AF/IF Output** menu. Aet
 
 ### IC-7610, IC-7760 and IC-7851
 
-Connect starts with **MAIN** in **Scroll-F**. Open a second panadapter to show
-**SUB**; AetherSDR enables Dualwatch if needed and initializes SUB to Scroll-F.
+At connect, AetherSDR waits for the first scope report from **MAIN**.
+If MAIN is in Center, AetherSDR switches it to Scroll-F once. Fixed and
+Scroll-F stay as selected. You can choose Center again for the rest of the
+session. Open a second panadapter to show **SUB**. AetherSDR enables
+Dualwatch if needed and initializes SUB to Scroll-F.
 Each pan uses its radio's native 689-bin scope, with the same frequency edges
 for spectrum and waterfall. Opening SUB preserves MAIN's selected scope mode
 and both receiver frequencies. Reopening SUB retains its last scope mode.
@@ -245,9 +255,24 @@ closing the transport. A lost connection cannot guarantee that restoration
 reaches the radio.
 
 The IC-7851 profile targets the modern 689-bin / 200-unit format documented in
-the firmware 1.40 supplement. CI-V identity does not provide an exact firmware
-version or distinguish IC-7850 from IC-7851. The connected tab and status bar
-use the identified model after the CI-V reply arrives.
+the firmware 1.40/1.41 supplements. CI-V identity does not provide an exact
+firmware version or distinguish IC-7850 from IC-7851. The connected tab and
+status bar use the identified model after the CI-V reply arrives. On the
+IC-7851, AetherSDR provides a calibrated S-meter, a 3-position preamp (**OFF**, **P.AMP1**, **P.AMP2**),
+an 8-step attenuator (**OFF** and **3 dB** through **21 dB** in 3 dB steps),
+per-receiver SUB controls over CI-V `29 01` (AF gain, RF gain, squelch, AGC,
+preamp, attenuator, NR, NB, ANF, manual notch, and Basic FM tone/TSQL), dial
+lock, and read-only memory import (channels 1–99). The IC-7851 remains
+experimental pending RF transmit qualification.
+
+When recalling an imported IC-7851 memory, AetherSDR sends the saved mode,
+filter and DATA variant (off, D1, D2 or D3) to the selected receiver. Split,
+PSK and PSK-R entries are display-only. If a connection drops during memory
+sync, reconnect and choose **Sync Memories** again.
+
+Use **MAIN** for RIT and XIT. The radio has a single offset register shared
+by both functions. AetherSDR rejects adjustments from SUB, including when
+SUB is the active slice.
 
 Select **AF** under the radio's **LAN AF/IF Output** menu for PC listening.
 AetherSDR requests this setting early in startup and waits for AF before playing
@@ -256,9 +281,13 @@ unknown five seconds after AetherSDR sends the query, it warns once. Check the
 radio menu and CI-V connection. A later AF reply resumes audio without reconnecting.
 
 Stereo LAN receive audio is split into separate decoder feeds and a speaker mix.
-Per-slice gain, mute and balance adjust the local monitor. MAIN-left/SUB-right channel identity
-is verified on the lab IC-7851; it is an initial implementation assumption on
-the IC-7610 and IC-7760.
+The MAIN and SUB volume sliders now set the corresponding radio AF gains.
+The sliders follow the values reported by the radio. Mute and balance still
+adjust the local monitor, which applies no additional per-slice volume scale.
+Use the main app volume to adjust computer playback. The effect of the radio
+AF setting on LAN audio has not been verified on hardware.
+The lab IC-7851 sends MAIN on the left and SUB on the right. This channel
+order still needs verification on the IC-7610 and IC-7760.
 The shared stereo playback queue prefills 200 ms and uses a 400 ms buffer cap
 (or your larger configured cap) to absorb network replay and delivery bursts.
 Both channels refill together after starvation. Decoder feeds remain before
@@ -302,9 +331,7 @@ The meters use the radio's 200 W power scale, 30 dB compression scale and
 at 44, 48 and 52 V. A reading below the first calibration point shows
 zero. ALC stops at 100% at the documented maximum.
 
-Import and recall of the IC-7851's own memory channels are unavailable.
-AetherSDR cannot yet restore the radio's D1, D2 and D3 data selections
-from those records. Diversity and receiver-specific DSP are also unavailable.
+Diversity remains unsupported. IC-7610 and IC-7760 support is still experimental.
 
 When a local control client tunes a networked Icom after PTT release, AetherSDR
 waits for the key-up command to finish and for the radio to confirm receive.

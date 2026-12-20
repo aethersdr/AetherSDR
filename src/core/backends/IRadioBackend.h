@@ -100,7 +100,8 @@ struct RadioConnectRequest {
 struct MemoryRecallDetails {
     int sliceId = -1;
     int filterPreset = 0;
-    bool dataMode = false;
+    int dataMode = 0; // 0 is off. A native memory can distinguish DATA 1, 2 and 3.
+    QString mode; // explicit because a receiver may still report the previous mode
     QString direction;
     double offsetHz = 0.0;
     QString toneMode;
@@ -1081,7 +1082,7 @@ public:
     }
     virtual bool applyMemoryRecallDetails(const MemoryRecallDetails& details)
     {
-        Q_UNUSED(details.filterPreset); Q_UNUSED(details.dataMode);
+        Q_UNUSED(details.filterPreset); Q_UNUSED(details.dataMode); Q_UNUSED(details.mode);
         Q_UNUSED(details.rxToneHz); Q_UNUSED(details.dtcsCode);
         Q_UNUSED(details.dtcsTxReverse); Q_UNUSED(details.dtcsRxReverse);
         setSliceFmRepeater(details.sliceId, details.direction, details.offsetHz,
@@ -1100,7 +1101,8 @@ public:
     // Receive and transmit incremental tuning, Hz relative to the slice's VFO. Per
     // slice, as FlexLib's Slice.RITOn/RITFreq/XITOn/XITFreq: each slice keeps its own
     // pair and XIT applies when that slice transmits. A radio with one receiver may
-    // ignore the id. A radio without RIT does not implement these.
+    // ignore the id. If there is only one shared register, expose it on
+    // MAIN alone. A radio without RIT does not implement these.
     virtual void setSliceRitEnabled(int sliceId, bool on) { Q_UNUSED(sliceId); Q_UNUSED(on); }
     virtual void setSliceXitEnabled(int sliceId, bool on) { Q_UNUSED(sliceId); Q_UNUSED(on); }
     virtual void setSliceRitOffset(int sliceId, int hz) { Q_UNUSED(sliceId); Q_UNUSED(hz); }

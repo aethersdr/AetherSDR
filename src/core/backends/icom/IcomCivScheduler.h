@@ -4,9 +4,11 @@
 #include <deque>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "core/backends/icom/CivCodec.h"
@@ -149,6 +151,8 @@ public:
     [[nodiscard]] ResetResult reset(
         TerminalOutcome outcome = TerminalOutcome::Cancelled) noexcept;
     [[nodiscard]] Stats stats() const;
+    // Every key that timed out since the last call.
+    [[nodiscard]] std::set<std::string> takeTimedOutKeys() { return std::exchange(m_timedOutKeys, {}); }
     [[nodiscard]] const std::deque<TransactionEvent>& recentTransactions() const noexcept
     {
         return m_recentTransactions;
@@ -241,6 +245,7 @@ private:
     Stats m_stats;
     std::uint64_t m_transactionEventId = 0;
     std::deque<TransactionEvent> m_recentTransactions;
+    std::set<std::string> m_timedOutKeys;
 };
 
 }

@@ -18,7 +18,7 @@ struct MemoryEntry {
     QString name;
     QString mode;
     int     nativeFilter{0}; // vendor memory-record filter selector, if exposed
-    int     dataMode{0};     // vendor memory-record data-mode flag, if exposed
+    int     dataMode{0};     // vendor DATA variant (0 is off), if exposed
     int     step{100};
     QString offsetDir;       // "simplex", "up", "down"
     double  repeaterOffset{0.0};

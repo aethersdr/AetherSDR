@@ -31,7 +31,37 @@ struct IcomCivBackendTestAccess {
     {
         backend.m_connected = connected;
     }
-    static bool dataMode(const IcomCivBackend& backend) { return backend.m_dataMode; }
+    static void prepareDualReceiver(IcomCivBackend& backend, int receiver, CivMode mode)
+    {
+        backend.m_session->setCivAddress(0x8e);
+        backend.m_civModelId = 0x8e;
+        backend.m_civReported = 0x8e;
+        auto& state = backend.m_receivers[receiver];
+        state.mode = mode;
+        state.modeKnown = true;
+        state.data = 0;
+        state.filter = 1;
+        state.visible = true;
+    }
+    static std::vector<std::uint8_t> lastMode(const IcomCivBackend& backend, int receiver)
+    {
+        std::vector<std::uint8_t> value;
+        const auto inspect = [&](const std::vector<std::uint8_t>& bytes) {
+            if (const auto f = parseFrame(bytes); f && f->cmd == 0x26 && f->hasSub
+                && f->sub == receiver && f->data.size() == 3) {
+                value = f->data;
+            }
+        };
+        for (const auto& trace : backend.m_civTrace) {
+            if (!trace.outbound) { continue; }
+            const auto bytes = QByteArray::fromHex(trace.hex.toLatin1());
+            inspect(std::vector<std::uint8_t>(bytes.cbegin(), bytes.cend()));
+        }
+        for (const auto& queued : backend.m_civScheduler.m_queue) {
+            inspect(queued.request.frame);
+        }
+        return value;
+    }
     static void setImportSource(IcomCivBackend& backend)
     {
         backend.m_memoryImportSource = QStringLiteral("icom:ordering-test");
@@ -100,15 +130,20 @@ void testModeEdits()
               "local mode edit keeps the stored native DATA flag consistent");
         icom::IcomCivBackend backend;
         icom::IcomCivBackendTestAccess::prepare(backend);
+        icom::IcomCivBackendTestAccess::setConnected(backend, true);
         backend.setSliceMode(0, edited.mode);
         MemoryRecallDetails details;
         details.filterPreset = edited.nativeFilter;
-        details.dataMode = edited.dataMode != 0;
+        details.mode = edited.mode;
+        details.dataMode = edited.dataMode;
         details.direction = edited.offsetDir;
         details.toneMode = edited.toneMode;
         check(backend.applyMemoryRecallDetails(details), "edited native recall details accepted");
-        check(icom::IcomCivBackendTestAccess::dataMode(backend) == expectedData,
-              "native details do not undo the operator's edited mode");
+        // m_dataMode is confirmed radio state. No reply has arrived yet.
+        const auto write = icom::IcomCivBackendTestAccess::lastMode(backend, 0);
+        check(write.size() == 3 && write[1] == expectedData && write[2] == edited.nativeFilter,
+              "native details preserve the operator's edited DATA flag and filter on the wire");
+        icom::IcomCivBackendTestAccess::setConnected(backend, false);
     }
     model.localMemoryBank().flush();
     const auto saved = LocalMemoryStore::parse(QJsonDocument(
@@ -267,14 +302,76 @@ void testNativeRecallKeepsInactiveRegisters()
           "active zero shift and mixed tone recall update only the registers sent");
 }
 
+void testIc7851MemoryRecall()
+{
+    using Access = icom::IcomCivBackendTestAccess;
+    struct Choice { const char* mode; std::uint8_t wire; std::uint8_t data; };
+    for (const Choice& choice : {Choice{"FM", 5, 0}, Choice{"DIGU", 1, 1}, Choice{"DIGL", 0, 2},
+                                 Choice{"DIGU", 1, 3}, Choice{"DIGL", 4, 0}, Choice{"DIGU", 8, 0}}) {
+        seedBank();
+        RadioModel model;
+        auto owned = std::make_unique<icom::IcomCivBackend>();
+        auto* backend = owned.get();
+        Access::prepare(*backend, 0x8e);
+        Access::prepareDualReceiver(*backend, 0, icom::CivMode::Usb);
+        model.setBackendForTest(std::move(owned), QStringLiteral("icom"));
+        check(model.automationApplySliceFixture(0, QStringLiteral("A"), nullptr),
+              "IC-7851 memory recall has a MAIN slice");
+        MemoryDelta entry;
+        entry.index = 0;
+        entry.importSource = QStringLiteral("icom:7851-recall");
+        entry.importKey = QStringLiteral("-1:1");
+        entry.mode = QString::fromLatin1(choice.mode);
+        entry.freq = 14.074;
+        entry.nativeFilter = 2;
+        entry.dataMode = choice.data;
+        entry.offsetDir = QStringLiteral("simplex");
+        entry.toneMode = QStringLiteral("off");
+        backend->memoryChanged(entry);
+        bool accepted = false;
+        Access::setConnected(*backend, true);
+        model.requestMemory({MemoryRequest::Action::Recall, 0}, &model,
+            [&](const RadioControlReply& reply) {
+                accepted = reply.kind == RadioControlReply::Kind::Accepted;
+            });
+        QCoreApplication::processEvents();
+        Access::setConnected(*backend, false);
+        check(accepted && Access::lastMode(*backend, 0)
+                  == std::vector<std::uint8_t>{choice.wire, choice.data, 2}
+                  && Access::lastMode(*backend, 1).empty(),
+              "native IC-7851 recall uses the saved mode, DATA variant and filter on MAIN");
+    }
+
+    icom::IcomCivBackend b;
+    Access::prepare(b, 0x8e);
+    Access::prepareDualReceiver(b, 0, icom::CivMode::Usb);
+    Access::prepareDualReceiver(b, 1, icom::CivMode::Lsb);
+    Access::setConnected(b, true);
+    b.setSliceMode(1, QStringLiteral("FM"));
+    b.setSliceMode(0, QStringLiteral("CW"));
+    MemoryRecallDetails details;
+    details.sliceId = 1;
+    details.filterPreset = 3;
+    details.toneMode = QStringLiteral("off");
+    details.direction = QStringLiteral("simplex");
+    check(b.applyMemoryRecallDetails(details)
+              && Access::lastMode(b, 1) == std::vector<std::uint8_t>{5, 0, 3},
+          "SUB recall follows its own pending mode before a readback");
+    details.dataMode = 4;
+    check(!b.applyMemoryRecallDetails(details)
+              && Access::lastMode(b, 1) == std::vector<std::uint8_t>{5, 0, 3},
+          "invalid DATA variant cannot write a mode");
+    Access::setConnected(b, false);
+}
+
 void testIcomMemoryCapabilities()
 {
-    for (const std::uint8_t address : {0xA2, 0xA4, 0xB6}) {
+    for (const std::uint8_t address : {0xA2, 0xA4, 0xB6, 0x8e}) {
         icom::IcomCivBackend backend;
         icom::IcomCivBackendTestAccess::prepare(backend, address);
         const RadioCapabilities caps = backend.capabilities();
         check(!caps.persistsMemories && !caps.canWriteMemories && caps.canRefreshMemories,
-              "IC-9700, IC-705 and IC-7300MK2 use the client bank plus explicit Sync");
+              "IC-9700, IC-705, IC-7300MK2 and IC-7851 use the client bank plus explicit Sync");
     }
 }
 
@@ -457,6 +554,7 @@ int main(int argc, char** argv)
     testRefreshResults();
     testDisconnectedRecall();
     testNativeRecallKeepsInactiveRegisters();
+    testIc7851MemoryRecall();
     testIcomMemoryCapabilities();
     testFinalReplyOrdering();
     testRefreshGuards();
