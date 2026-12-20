@@ -1,4 +1,5 @@
 #include "TransmitModel.h"
+#include "ModeVocabulary.h"
 #include "core/ClientQuindarTone.h"
 #include "core/LogManager.h"
 #include "core/TxOffDelaySettings.h"
@@ -1846,6 +1847,12 @@ void TransmitModel::continuePttOff(const PttRelease& release)
         dispatchMoxOff(release);
     });
     m_pendingMoxOffTimer->start();
+}
+
+bool TransmitModel::radioMicrophoneMayFeed(PttSource source, const QString& txMode)
+{
+    const bool operatorVoice = source == PttSource::Mox || source == PttSource::Footswitch;
+    return operatorVoice && isVoiceMode(txMode);
 }
 
 } // namespace AetherSDR

@@ -868,6 +868,7 @@ void RadioModel::setupBackend(const QString& family)
         // published under this radio's rows.
         if (auto* offline = ensureOfflineHealth(m_family))
             m_backend->setOfflineHealthSource(offline);
+        m_backend->setHostMicrophoneHeld(m_hostMicHeld);
 
         if (auto* flex = dynamic_cast<FlexBackend*>(m_backend.get())) {
             flex->setModelProvider([this]{ return m_model; });
@@ -1911,6 +1912,7 @@ void RadioModel::teardownBackend()
     m_radioPttKeyed = false;             // and so does the key that followed it
     m_radioPttInput = {};
     m_radioPttProducer = {};
+    m_radioMicProducer = {};
     m_tgxlTune.reset();
     m_tgxlConfirmTimer.stop();
     if (m_backend) {
@@ -5948,6 +5950,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
         // stream so D-STAR is emitted only when that selected slice is DSTR.
         syncDigitalVoiceTxSelection(true);
         emit localTransmitEngaged();
+        engageRadioMicrophone(source);
     }
     // Key through the SEAM, not with a raw Flex command. This used to be
     // sendCmd("xmit N"), which meant IRadioBackend::setKeying had no callers at
