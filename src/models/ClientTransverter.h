@@ -30,6 +30,9 @@ struct ClientTransverter {
     int    maxPowerPercent{0};
 
     bool   canTransmit() const { return maxPowerPercent > 0; }
+    // A Max Power outside 1..100 is no cap the radio can hold (500 may mean
+    // milliwatts), so it is receive-only rather than full power.
+    static int maxPowerFromInt(int percent) { return percent >= 1 && percent <= 100 ? percent : 0; }
     double txLo() const { return txLoMhz > 0.0 ? txLoMhz : rxLoMhz; }
     double rfLowMhz() const { return ifLowMhz + rxLoMhz; }
     double rfHighMhz() const { return ifHighMhz + rxLoMhz; }

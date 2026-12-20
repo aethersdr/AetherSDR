@@ -178,8 +178,11 @@ void testMaxPowerIsStoredAndBounded()
            !ClientTransverter::fromJson(legacy).canTransmit());
     QJsonObject wild = qo100().toJson();
     wild.insert(QStringLiteral("maxPowerPercent"), 250);
-    report("a Max Power above 100 is held to 100",
-           ClientTransverter::fromJson(wild).maxPowerPercent == 100);
+    report("a Max Power above 100 is receive-only, not full power",
+           !ClientTransverter::fromJson(wild).canTransmit());
+    wild.insert(QStringLiteral("maxPowerPercent"), 100);
+    report("a Max Power of 100 is kept", ClientTransverter::fromJson(wild).maxPowerPercent == 100);
+    report("typed 500 in Radio Setup is receive-only", ClientTransverter::maxPowerFromInt(500) == 0);
     wild.insert(QStringLiteral("maxPowerPercent"), -4);
     report("a negative Max Power is no cap", !ClientTransverter::fromJson(wild).canTransmit());
 }

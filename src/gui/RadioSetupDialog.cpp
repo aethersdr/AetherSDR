@@ -6864,7 +6864,7 @@ QWidget* RadioSetupDialog::buildClientXvtrTab()
         t.ifHighMhz = text(IfHigh).toDouble();
         t.rxLoMhz = text(RxLo).toDouble();
         t.txLoMhz = text(TxLo).toDouble();
-        t.maxPowerPercent = qBound(0, text(MaxPower).toInt(), 100);
+        t.maxPowerPercent = ClientTransverter::maxPowerFromInt(text(MaxPower).toInt());
         t.enabled = checked(Enabled);
         return t;
     };

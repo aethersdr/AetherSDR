@@ -1163,6 +1163,24 @@ void testTunePowerAppliesLive()
     };
     check(!publishesRfPower(10),
           "the tune drive read back during TUNE is not published as the RF power");
+    {
+        // A raise at the radio during TUNE is still seen, as the carrier's
+        // level, so a client transverter Max Power can end the TUNE (#6472).
+        QSignalSpy transmit(&backend, &IRadioBackend::transmitChanged);
+        const auto raw = encodeLevel(percentToLevelRaw(60));
+        Access::deliver(backend, frame(cmd::kLevel, level::kRfPower, {raw[0], raw[1]}));
+        std::optional<int> carrier;
+        for (const QList<QVariant>& args : transmit) {
+            const TransmitDelta d = args.at(0).value<TransmitDelta>();
+            if (d.tuneCarrierPower) {
+                carrier = d.tuneCarrierPower;
+            }
+        }
+        check(carrier && *carrier == 60,
+              "a 60% level read during TUNE is published as the TUNE carrier's power");
+        check(Access::preTunePower(backend) == 37,
+              "and the RF power the unkey restores is not touched by it");
+    }
     backend.setTunePower(25);
     const auto live = Access::issued(backend);
     check(powerWrites(live) == std::vector<int>{percentToLevelRaw(25)},

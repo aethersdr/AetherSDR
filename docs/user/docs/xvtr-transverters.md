@@ -78,7 +78,8 @@ operating (RF) frequency.
      2371.500; leave it empty when transmit uses the receive LO
    - **Max Power (%)** — the most RF power the transverter's input takes, as
      a percentage of the radio's RF power setting, e.g., 5; leave it empty for
-     a receive-only transverter
+     a receive-only transverter. A value that is not a whole number from 1 to
+     100 (for example 500, or 5%) also makes the transverter receive-only
    - **Enabled** — untick to keep a row without using it
 2. **RF range** shows the resulting band, the transmit range when the TX LO
    differs, and "receive-only" when no Max Power is set.
@@ -103,15 +104,16 @@ With a **Max Power** set, AetherSDR holds the radio to it while the transverter
 is active:
 
 - Tuning into the transverter lowers the radio's RF power to Max Power if it
-  is higher. Leaving the transverter writes the earlier power back, but only
-  once the radio is unkeyed: if the transverter stops applying during an over
-  (you edit its Max Power in Radio Setup, or the radio reports a frequency
-  outside the IF), power requests stay held to the old Max Power and the
-  earlier power is written when the radio reports receive.
-- If you change RF power in AetherSDR while on the transverter, that value is
-  kept when you leave; the earlier power is not written back over it. A change
-  made on the radio's front panel does not count: the earlier power is still
-  written back when you leave.
+  is higher.
+- AetherSDR writes the earlier power back only when the radio is unkeyed and
+  has reported a frequency outside the transverter's IF range. Until then,
+  power requests stay held to the old Max Power. An edit in Radio Setup
+  (rename, disable or remove the row, or clear its Max Power) leaves the radio
+  on the IF, so the edit itself never raises the power. Tune off the IF to get
+  the earlier power back.
+- If you change RF power while on the transverter, in AetherSDR or on the
+  radio's front panel, that value is kept when you leave. The earlier power is
+  not written back over it.
 - **RF Power** and **Tune Power** requests above Max Power reach the radio as
   Max Power.
 - **MOX** and **TUNE** are refused until the radio has reported an RF power at
@@ -119,7 +121,17 @@ is active:
   AetherSDR does not change it back, and refuses to key until it is lowered.
 - If the radio reports an RF power above Max Power during an over that
   AetherSDR keyed (MOX, TUNE, CW or a TCI client), AetherSDR unkeys it with
-  the notice "Unkeyed: the radio's RF power rose to …".
+  the notice "Unkeyed: the radio's RF power rose to …". During TUNE an Icom
+  reports the level of the tune carrier, and AetherSDR checks that level.
+- If you lower Max Power while TUNE runs, AetherSDR ends the TUNE with the
+  notice "TUNE ended: the *name* transverter's Max Power was lowered to …".
+  Start TUNE again to tune at the new Max Power.
+
+**Max Power is not hardware protection.** It works only while AetherSDR is
+running and connected to the radio. When AetherSDR is closed or disconnected,
+nothing limits the radio's power, and the radio puts out whatever its own power
+setting says. Protect the transverter input in hardware too, for example with
+an attenuator sized for the radio's full output.
 
 Max Power is a percentage of the radio's power setting, not watts: the same
 percentage is a different power on an IC-705 running from its battery and from
@@ -136,8 +148,21 @@ Before AetherSDR writes the earlier power back on leaving a transverter, it
 checks that the radio is not keyed. A key made at the radio counts only once
 the radio has reported it, and an Icom is polled about every half second. A
 key made at the radio within that half second before the write can transmit
-at the earlier power, into the transverter if it is still connected. Do not
-key at the radio while leaving a transverter or editing its Max Power.
+at the earlier power. Do not key at the radio while leaving a transverter.
+
+AetherSDR reads the radio's RF power about every three seconds on an Icom. If
+you raise power on the radio's front panel just before you key, the radio can
+transmit above Max Power for up to about three seconds before AetherSDR sees
+the raise and unkeys. Do not change power at the radio while on a transverter.
+
+AetherSDR unkeys on a power raise only during an over that it keyed. After
+that over ends, a key made with the radio's own PTT is left alone, even if the
+power rises.
+
+The earlier power is kept only for the current connection. After a disconnect
+or a restart of AetherSDR on a transverter band, the radio stays at the Max
+Power, and leaving the transverter does not write the earlier power back. Set
+RF power again after you tune away.
 
 The radio's internal antenna tuner stays unavailable on a transverter band.
 

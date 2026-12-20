@@ -36,7 +36,7 @@ ClientTransverter ClientTransverter::fromJson(const QJsonObject& o)
     t.rxLoMhz = o.value(QStringLiteral("rxLoMhz")).toDouble();
     t.txLoMhz = o.value(QStringLiteral("txLoMhz")).toDouble();
     t.enabled = o.value(QStringLiteral("enabled")).toBool(true);
-    t.maxPowerPercent = std::clamp(o.value(QStringLiteral("maxPowerPercent")).toInt(0), 0, 100);
+    t.maxPowerPercent = maxPowerFromInt(o.value(QStringLiteral("maxPowerPercent")).toInt(0));
     return t;
 }
 

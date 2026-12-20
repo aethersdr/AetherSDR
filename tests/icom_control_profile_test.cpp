@@ -254,11 +254,30 @@ struct IcomCivBackendTestAccess {
                 }
             }
         }
-        clearQueue(backend);
-        backend.m_tuning = true;
-        backend.onLinkTick();
-        backend.m_tuning = false;
-        return !queuedFrame(backend, cmdReadLevel(addr, level::kRfPower));
+        // The control polls pause while keyed or tuning, but RF power is
+        // still read on one tick in three: during TUNE the reply is the
+        // carrier's level, which the client transverter Max Power checks
+        // (#6472). Nothing else is read then.
+        const auto readsOnlyRfPowerInThree = [&](bool tuning) {
+            int reads = 0;
+            for (int tick = 0; tick < 3; ++tick) {
+                clearQueue(backend);
+                (tuning ? backend.m_tuning : backend.m_keyed) = true;
+                backend.onLinkTick();
+                (tuning ? backend.m_tuning : backend.m_keyed) = false;
+                reads += queuedFrame(backend, cmdReadLevel(addr, level::kRfPower));
+                if (queuedFrame(backend, cmdReadLevel(addr, level::kRfPower))
+                    && !queuedAllowedDuringTx(backend, cmdReadLevel(addr, level::kRfPower))) {
+                    return false;   // the scheduler would hold it until unkey
+                }
+                if (queuedFrame(backend, cmdReadLevel(addr, level::kMicGain))
+                    || queuedFrame(backend, cmdReadLevel(addr, level::kSquelch))) {
+                    return false;
+                }
+            }
+            return reads == 1;
+        };
+        return readsOnlyRfPowerInThree(true) && readsOnlyRfPowerInThree(false);
     }
 
     static void selectCwMode(IcomCivBackend& backend, bool reverse)
@@ -334,6 +353,19 @@ struct IcomCivBackendTestAccess {
     static bool queuedFrame(const IcomCivBackend& backend, const std::vector<std::uint8_t>& frame)
     {
         const auto match = [&](const auto& request) { return request.request.frame == frame; };
+        return std::any_of(backend.m_civScheduler.m_queue.begin(),
+                           backend.m_civScheduler.m_queue.end(), match)
+            || std::any_of(backend.m_civScheduler.m_inFlight.begin(),
+                           backend.m_civScheduler.m_inFlight.end(), match);
+    }
+
+    // A matching queued read the scheduler sends while transmitting.
+    static bool queuedAllowedDuringTx(const IcomCivBackend& backend,
+                                      const std::vector<std::uint8_t>& frame)
+    {
+        const auto match = [&](const auto& queued) {
+            return queued.request.frame == frame && queued.request.allowDuringTx;
+        };
         return std::any_of(backend.m_civScheduler.m_queue.begin(),
                            backend.m_civScheduler.m_queue.end(), match)
             || std::any_of(backend.m_civScheduler.m_inFlight.begin(),
