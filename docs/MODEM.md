@@ -59,7 +59,7 @@ baud:        300
 mark:        1600 Hz
 space:       1800 Hz
 polarity:    Normal for these Dire Wolf A+ DIGU tests
-lanes:       21 timing phase lanes
+lanes:       63 I/Q slicers across nine offsets and seven FM slicers
 ```
 
 Reverse polarity produced no valid frames in the recorded replay tests. Keep Normal for the current Dire Wolf A+ / DIGU setup. Reverse remains useful for future USB/LSB tone-sense inversion cases.
@@ -73,7 +73,7 @@ The current build logs:
 - accepted frames
 - rejects by too-short, bad-FCS, and malformed class
 - last reject preview and FCS details
-- per-frame decode phase offset
+- per-frame lane tag (HF offset in Hz or VHF bank index)
 
 The packet activity graph uses AX.25-like candidate deltas rather than raw HDLC candidate deltas, because raw HDLC counts are lane-summed and noisy.
 
@@ -90,23 +90,23 @@ mark:              1200 Hz
 space:             2200 Hz
 samples/symbol:    20
 polarity:          Normal for upright FM-demodulated AFSK
-demodulator:       Direwolf-derived Profile A+ (9 amplitude slicers)
+demodulator:       two I/Q profiles and an FM discriminator (27 slicers)
 ```
 
-Unlike the HF 300-baud path (which uses libmodem's timing-phase bank described
-above), VHF 1200 baud uses a **Direwolf-derived AFSK demodulator** —
-`AetherAFSKDemod` in `third_party/direwolf_afsk/`, a C++20 rewrite of Dire
-Wolf's profile-A `demod_afsk.c` (GPL-2.0-or-later). It runs the **A+**
-configuration: a single IQ-mix → RRC-lowpass → envelope/AGC front end feeding
-**9 amplitude slicers** (`kVhf1200SpaceGains` in
-`src/core/tnc/AetherAx25LibmodemShim.cpp` — the exact Dire Wolf A+ space-gain
-series), each with its own DPLL chasing the symbol clock. This replaced the
-older libmodem free-running / Gardner-tracked lane bank on the VHF path (the HF
-300 path is unchanged). On a 1,875-packet overnight live run it out-copied both
-Dire Wolf and Graywolf (#3527).
+The default A+ configuration uses two shared I/Q front ends with ten
+slicers each and a quadrature FM discriminator with seven offset slicers.
+Each slicer tracks symbol timing independently. The level gate does not
+reset the decoders. Carrier detection uses repeated aligned HDLC flags,
+how closely each slicer's transitions follow its bit clock, and a 150 ms
+hold after activity. Section 5.2 of [HFMODEM.md](HFMODEM.md) describes both
+checks.
 
-Duplicate suppression collapses the same frame seen by several slicers into one
-emission, so the 9-slicer bank still reports each packet once.
+Both profiles use level 2 FCS repair by default. A successful repair can
+still produce incorrect bytes. Compare exact reception and repair by running
+`ax25_replay <capture.wav> <baud> <level>` on a 24 kHz mono float32 capture.
+Level 0 uses exact CRCs, level 1 adds single-symbol repair, and level 2 adds
+two-symbol repair. A 100 ms window suppresses duplicate decodes across lanes.
+See [HF modem details](./HFMODEM.md#5-sensitivity--where-the-decoder-actually-loses-frames).
 
 Polarity is **Normal** for upright FM-demodulated AFSK; use Reverse only as a
 tone-sense check if a mode/sideband change kills all decodes. Both receive and

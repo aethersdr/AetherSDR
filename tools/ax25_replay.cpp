@@ -5,9 +5,10 @@
 // frame plus the final reject diagnostics. This lets us debug an on-air decode
 // failure from a captured .wav with no radio in the loop.
 //
-// Usage: ax25_replay <capture.wav> [baud]
+// Usage: ax25_replay <capture.wav> [baud] [fixLevel]
 //   capture.wav: 24 kHz mono float32, the decoder's only rate.
 //   baud: 300 (HF) or 1200 (VHF). Default 1200.
+//   fixLevel: 0 (exact), 1 (single) or 2 (double, default).
 // Exit: 0 frames decoded, 1 load or sample-rate error, 2 usage, 3 no frames.
 
 #include "core/tnc/AetherAx25LibmodemShim.h"
@@ -34,8 +35,8 @@ QString hex(const QByteArray& b)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
-    if (argc < 2) {
-        std::fprintf(stderr, "usage: %s <capture.wav> [baud=1200]\n", argv[0]);
+    if (argc < 2 || argc > 4) {
+        std::fprintf(stderr, "usage: %s <capture.wav> [baud=1200] [fixLevel=2]\n", argv[0]);
         return 2;
     }
     const QString path = QString::fromLocal8Bit(argv[1]);
@@ -45,11 +46,20 @@ int main(int argc, char** argv)
         baud = QString::fromLocal8Bit(argv[2]).toInt(&ok);
         if (!ok || (baud != 300 && baud != 1200)) {
             std::fprintf(stderr, "unsupported baud: %s (expected 300 or 1200)\n"
-                                 "usage: %s <capture.wav> [baud=1200]\n", argv[2], argv[0]);
+                                 "usage: %s <capture.wav> [baud=1200] [fixLevel=2]\n", argv[2], argv[0]);
             return 2;
         }
     }
 
+    int fixLevel = 2;
+    if (argc >= 4) {
+        bool ok = false;
+        fixLevel = QString::fromLocal8Bit(argv[3]).toInt(&ok);
+        if (!ok || fixLevel < 0 || fixLevel > 2) {
+            std::fprintf(stderr, "unsupported repair level: %s (expected 0, 1 or 2)\n", argv[3]);
+            return 2;
+        }
+    }
     std::vector<float> samples;
     int sampleRate = 0;
     QString err;
@@ -60,6 +70,7 @@ int main(int argc, char** argv)
     const Ax25ModemProfile profile =
         (baud == 300) ? Ax25ModemProfile::Hf300 : Ax25ModemProfile::Vhf1200;
     Ax25DemodConfig config = ax25DemodConfigForProfile(profile);
+    config.fcsFixLevel = fixLevel;
     if (sampleRate != config.sampleRate) {
         std::fprintf(stderr, "unsupported WAV sample rate: %d Hz (decoder requires %d Hz)\n",
                      sampleRate, config.sampleRate);
