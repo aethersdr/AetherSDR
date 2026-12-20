@@ -90,10 +90,20 @@ public:
     bool restoreAvailable() const { return m_snap.valid && m_snap.eligible; }
     // The rig's TX status: no read is started while it transmits.
     void setTransmitting(bool on) { m_transmitting = on; }
-    // L / C may be changed on the air only at or under kHotMaxWatts, by the
-    // tuner's own power report from the last kHotPowerFreshMs. The tuner is
-    // the only power source: no amplifier or other device is read.
+    // On the air (MFJ-998 manual, Version 1G). Manual tuning "must only be
+    // attempted under low power (less than 20 watts)": an L / C step needs the
+    // tuner's own power report from the last kHotPowerFreshMs under
+    // kHotMaxWatts, and none at kHotMaxWatts or more in the last
+    // kPeakWindowMs. TUNE needs "at least five watts" and at most "100 watts
+    // with foldback", and the tuner's Amplifier Bypass Control on (it takes
+    // an in-line amplifier off-line while tuning). STORE: "Settings with SWR
+    // greater than 3.0 will not be stored." The tuner is the only power
+    // source: no amplifier or other device is read.
     static constexpr double kHotMaxWatts = 20.0;  // MFJ-998 manual: manual tuning under 20 W
+    static constexpr double kTuneMinWatts = 5.0;    // manual: at least five watts to tune
+    static constexpr double kTuneMaxWatts = 100.0;  // manual: 100 W while tuning, with foldback
+    static constexpr qint64 kPeakWindowMs = 1200;
+    static constexpr int kStoreMaxSwrTenths = 30;  // manual: over SWR 3.0 is not stored
     static constexpr qint64 kHotPowerFreshMs = 1000;
 
     // Power telemetry (auto-status, 21 16): the operator's Setup choice,
@@ -190,6 +200,10 @@ private:
     double m_tunerPowerW = -1;  // the tuner's own forward power (auto-status records)
     qint64 m_tunerPowerAtMs = -1;
     bool powerNow(double* w) const;  // the tuner's own reading, if fresh
+    qint64 m_highPowerAtMs = -1;  // the last report at kHotMaxWatts or more
+    // "" when the carrier is fit for an L / C step; else the refusal reason
+    // (powerunknown, power).
+    const char* carrierCheck() const;
     QTimer* m_pollTimer = nullptr;  // when the next round starts
     QTimer* m_periodicTimer = nullptr;  // every 60 s
     QTimer* m_stepTimer = nullptr;  // timeouts and gaps inside a round

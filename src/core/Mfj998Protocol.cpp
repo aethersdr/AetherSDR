@@ -489,7 +489,11 @@ void Tracker::apply(const Event& e, qint64 nowMs)
         // Its flags are current, though: 0C after a bypass (2026-12-18).
         st_.network = flagNetworkIn(e.flags) ? 1 : 0;  // bit 4, as current as 10 43
         st_.networkAtMs = nowMs;
-        if (polling_ && !st_.awake && watts(e.fwd) <= 0.2 && e.ref == 0) {
+        // No power: a valid reading of 0.2 W or less. A record that is not
+        // BCD is power not known, never zero.
+        const double fwdW = watts(e.fwd);
+        const bool zero = fwdW >= 0 && fwdW <= 0.2 && e.ref == 0;
+        if (polling_ && !st_.awake && zero) {
             st_.flagsKnown = true;
             st_.flags = e.flags;
             break;
@@ -504,7 +508,7 @@ void Tracker::apply(const Event& e, qint64 nowMs)
         r.ref = e.ref;
         r.flags = e.flags;
         r.atMs = nowMs;
-        r.noValue = watts(e.fwd) <= 0.2 && e.ref == 0;
+        r.noValue = zero;
         st_.flagsKnown = true;
         st_.flags = e.flags;
         st_.keydownRecord = expectKeydown_;

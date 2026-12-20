@@ -254,9 +254,18 @@ void Mfj998Connection::onReadyRead()
         // measurement: it is not part of this over's peak or average.
         if (e.kind == Mfj998::EventKind::Record && m_tracker.status().awake
             && !m_tracker.status().keydownRecord) {
-            m_tunerPowerW = std::max(0.0, Mfj998::watts(e.fwd));
-            m_tunerPowerAtMs = now;
-            if (m_tunerPowerW > 0.2) {
+            const double fw = Mfj998::watts(e.fwd);
+            if (fw < 0) {
+                // Not BCD: the power is not known, not zero.
+                m_tunerPowerAtMs = -1;
+            } else {
+                m_tunerPowerW = fw;
+                m_tunerPowerAtMs = now;
+                if (fw >= kHotMaxWatts) {
+                    m_highPowerAtMs = now;
+                }
+            }
+            if (fw > 0.2) {
                 // RF: the bypass snapshot no longer describes what RESTORE
                 // would bring back (AUTO may tune; the operator may have
                 // changed something on the air).
@@ -332,10 +341,11 @@ void Mfj998Connection::onReadyRead()
                     m_rfRecordLogged = true;
                 }
                 if (power && !m_pollQueue.isEmpty() && m_pollQueue.first().hot) {
-                    // On the air: only an L / C step stops over 20 W (a read
-                    // and STORE move no relay).
-                    if (relayMove(m_pollQueue.first()) && Mfj998::watts(e.fwd) > kHotMaxWatts) {
-                        endPoll("over 20 W on the line");
+                    // On the air: only an L / C step stops at 20 W or more (a
+                    // read and STORE move no relay).
+                    const double fw = Mfj998::watts(e.fwd);
+                    if (relayMove(m_pollQueue.first()) && (fw < 0 || fw >= kHotMaxWatts)) {
+                        endPoll(fw < 0 ? "power report not readable" : "20 W or more on the line");
                     }
                 } else if (power) {
                     endPoll("RF on the line");
@@ -655,6 +665,19 @@ bool Mfj998Connection::powerNow(double* w) const
     return false;
 }
 
+const char* Mfj998Connection::carrierCheck() const
+{
+    double w = 0;
+    if (!powerNow(&w)) {
+        return "powerunknown";
+    }
+    if (w >= kHotMaxWatts
+        || (m_highPowerAtMs >= 0 && m_clock.elapsed() - m_highPowerAtMs <= kPeakWindowMs)) {
+        return "power";
+    }
+    return "";
+}
+
 void Mfj998Connection::endOver()
 {
     m_swrReadAtMs = -1;
@@ -706,18 +729,18 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
     }
     const bool store = c == Mfj998::Control::StoreMemory;
     const bool hot = m_transmitting || st.awake;
-    if (hot && store) {
-        // no power limit
+    if (store) {
+        // Manual: "Settings with SWR greater than 3.0 will not be stored."
+        // No power limit (STORE moves no relay).
+        if (hot && m_over.swrTenths > kStoreMaxSwrTenths) {
+            return refuse("swrhigh");
+        }
     } else if (hot) {
         if (!lc) {
             return refuse(m_transmitting ? "transmitting" : "rf");
         }
-        double w = 0;
-        if (!powerNow(&w)) {
-            return refuse("powerunknown");
-        }
-        if (w > kHotMaxWatts) {
-            return refuse("power");
+        if (const char* why = carrierCheck(); *why) {
+            return refuse(why);
         }
     }
     if (seqActive()) {
@@ -844,8 +867,8 @@ void Mfj998Connection::pollStep()
     ++m_sendGen;  // a frame still scheduled from before is not sent
     if (m_pollQueue.first().hot) {
         double w = 0;
-        if (relayMove(m_pollQueue.first()) && powerNow(&w) && w > kHotMaxWatts) {
-            endPoll("over 20 W on the line");
+        if (relayMove(m_pollQueue.first()) && powerNow(&w) && w >= kHotMaxWatts) {
+            endPoll("20 W or more on the line");
             return;
         }
         if (awake) {
@@ -883,7 +906,7 @@ void Mfj998Connection::pollStep()
 }
 
 // The on-air frame, 30 ms after its 00 - unless the command was stopped
-// meanwhile, and for an L / C step only with fresh power of 20 W or less
+// meanwhile, and for an L / C step only with fresh power under 20 W
 // (power can rise in those 30 ms).
 void Mfj998Connection::sendHotFrame(quint32 gen)
 {
@@ -897,13 +920,8 @@ void Mfj998Connection::sendHotFrame(quint32 gen)
         return;
     }
     if (relayMove(op)) {
-        double w = 0;
-        if (!powerNow(&w)) {
-            endPoll("power on the line not known");
-            return;
-        }
-        if (w > kHotMaxWatts) {
-            endPoll("over 20 W on the line");
+        if (const char* why = carrierCheck(); *why) {
+            endPoll(qstrcmp(why, "powerunknown") == 0 ? "power on the line not known" : "20 W or more on the line");
             return;
         }
     }
@@ -1550,6 +1568,27 @@ bool Mfj998Connection::requestTune(QString* reason)
     }
     if (m_tracker.status().tuning) {
         return refuse("tuning");
+    }
+    // Manual: "keyed first with at least five watts", at most "100 watts with
+    // foldback" while tuning, and "any in-line amplifier must be bypassed":
+    // the tuner's Amplifier Bypass Control does that when it is on.
+    {
+        double w = 0;
+        if (!powerNow(&w)) {
+            return refuse("powerunknown");
+        }
+        if (w < kTuneMinWatts) {
+            return refuse("tunelow");
+        }
+        if (w > kTuneMaxWatts) {
+            return refuse("tunehigh");
+        }
+        if (m_tracker.status().ampRelay < 0) {
+            return refuse("ampunknown");
+        }
+        if (m_tracker.status().ampRelay == 0) {
+            return refuse("ampbypassoff");
+        }
     }
     // The on-air SWR read gives way to the operator's request.
     if (m_pollState != PollState::Idle && m_pollQueue.size() == 1 && m_pollQueue.first().airRead) {

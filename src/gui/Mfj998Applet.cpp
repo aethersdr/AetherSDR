@@ -305,7 +305,23 @@ QString Mfj998Applet::refusalText(const QString& reason) const
         return tr("Not with RF on the line.");
     }
     if (reason == QLatin1String("power")) {
-        return tr("Over 20 W on the line: L and C change on the air only at 20 W or less.");
+        return tr("20 W or more on the line in the last 1.2 s: the MFJ-998 manual allows manual tuning only under 20 W.");
+    }
+    if (reason == QLatin1String("tunelow")) {
+        return tr("Under 5 W on the line: the tuner needs at least 5 W to tune (MFJ-998 manual).");
+    }
+    if (reason == QLatin1String("tunehigh")) {
+        return tr("Over 100 W on the line: the MFJ-998 manual allows at most 100 W while tuning. Tune at about 10-30 W with any amplifier bypassed.");
+    }
+    if (reason == QLatin1String("ampbypassoff")) {
+        return tr("The tuner's Amplifier Bypass Control is off, so it would not take an amplifier off-line while tuning. "
+                  "Turn it on at the tuner (MODE + L-UP + L-DN) or bypass the amplifier, as the MFJ-998 manual requires.");
+    }
+    if (reason == QLatin1String("ampunknown")) {
+        return tr("The tuner's Amplifier Bypass Control has not been read yet.");
+    }
+    if (reason == QLatin1String("swrhigh")) {
+        return tr("STORE: SWR over 3.0 is not stored (MFJ-998 manual).");
     }
     if (reason == QLatin1String("powerunknown")) {
         return tr("Power on the line is not known: the tuner has not reported power in the last second.");
@@ -336,7 +352,7 @@ QString Mfj998Applet::refusalText(const QString& reason) const
         return tr("Not read from the tuner yet.");
     }
     if (reason == QLatin1String("norf")) {
-        return tr("TUNE needs RF on the line: key a low-power carrier first.");
+        return tr("TUNE needs RF on the line: key a carrier of about 10-30 W first, with any amplifier bypassed.");
     }
     return reason;
 }
@@ -485,10 +501,10 @@ void Mfj998Applet::refresh()
     const QString ctl = !common.isEmpty() ? common : !control ? refusalText(QStringLiteral("nocontrol")) : QString();
     const QString rx = !ctl.isEmpty() ? ctl : (awake || held) ? refusalText(QStringLiteral("rf")) : QString();
 
-    enableWithReason(m_lDown, ctl, tr("L down one relay step, with or without RF; on the air only at 20 W or less."));
-    enableWithReason(m_lUp, ctl, tr("L up one relay step, with or without RF; on the air only at 20 W or less."));
-    enableWithReason(m_cDown, ctl, tr("C down one relay step, with or without RF; on the air only at 20 W or less."));
-    enableWithReason(m_cUp, ctl, tr("C up one relay step, with or without RF; on the air only at 20 W or less."));
+    enableWithReason(m_lDown, ctl, tr("L down one relay step, with or without RF; on the air only under 20 W (MFJ-998 manual)."));
+    enableWithReason(m_lUp, ctl, tr("L up one relay step, with or without RF; on the air only under 20 W (MFJ-998 manual)."));
+    enableWithReason(m_cDown, ctl, tr("C down one relay step, with or without RF; on the air only under 20 W (MFJ-998 manual)."));
+    enableWithReason(m_cUp, ctl, tr("C up one relay step, with or without RF; on the air only under 20 W (MFJ-998 manual)."));
     enableWithReason(m_ant1, rx, tr("Select antenna 1. Receive only."));
     enableWithReason(m_ant2, rx, tr("Select antenna 2. Receive only."));
     m_ant1->setChecked(ant == 1);
@@ -507,7 +523,7 @@ void Mfj998Applet::refresh()
     const QString mode = lc.value("mode").toString();
     m_mode->setText(mode == QLatin1String("semi") ? tr("SEMI") : mode == QLatin1String("auto") ? tr("AUTO") : tr("MODE —"));
     enableWithReason(m_mode, rx, tr("Switch between AUTO and SEMI tuning. Receive only."));
-    enableWithReason(m_store, ctl, tr("Store L and C in the tuner's memory for this frequency."));
+    enableWithReason(m_store, ctl, tr("Store L and C in the tuner's memory for this frequency. The tuner does not store a setting over SWR 3.0."));
 
     // Capacitor side: shown on its key; a press toggles it (04 00). Receive only.
     const QString side = lc.value("cSide").toString();

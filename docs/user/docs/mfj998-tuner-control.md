@@ -88,7 +88,15 @@ When a key cannot be used, it is dimmed and its tooltip says why. If the tuner r
 
 ### On the air
 
-Antenna, amplifier relay, AUTO / SEMI, the capacitor side, **BYPASS** and **RESTORE** are refused while the radio transmits or RF is on the line. L and C may be stepped on the air only at 20 W or less, the limit the MFJ-998 manual gives for manual tuning. That check uses the tuner's own power reading from the last second, and it is made again just before the step is sent; without a fresh reading the change is refused. **STORE** works at any power.
+Antenna, amplifier relay, AUTO / SEMI, the capacitor side, **BYPASS** and **RESTORE** are refused while the radio transmits or RF is on the line. On the air, AetherSDR follows the MFJ-998 manual (Version 1G):
+
+- **L and C steps**: "Manual tuning must only be attempted under low power (less than 20 watts) conditions." A step needs the tuner's own power reading from the last second under 20 W, and no reading of 20 W or more in the last 1.2 s. The check is made again just before the step is sent.
+- **TUNE**: the transmitter must be keyed "with at least five watts", and the manual allows at most 100 W while tuning (20 W without foldback); tune at about 10-30 W. The manual also says "any in-line amplifier must be bypassed" while tuning, so **TUNE** is refused unless the tuner reports its Amplifier Bypass Control on.
+- **STORE**: "Settings with SWR greater than 3.0 will not be stored." On the air, **STORE** is refused when the SWR read on this carrier is over 3.0. The manual sets no power limit for it.
+
+Without a fresh power reading these requests are refused. A power reading the tuner sends garbled counts as unknown, never as zero.
+
+AetherSDR does not see or check the amplifier itself. The tuner's Amplifier Bypass Control takes the amplifier off-line while it tunes and when the SWR is over its Amp Bypass SWR setting. That works only when the amplifier's enable line runs through the tuner's AMP ENABLE IN / OUT jacks, which MFJ recommends always. Some amplifiers do not un-key while RF is present: with those the manual advises against fully automatic tuning. Use SEMI mode, take the amplifier off-line yourself, then press **TUNE**.
 
 On the air the tuner is already awake, and it answers a command only after a wake byte: AetherSDR sends one 30 ms before each command.
 
@@ -123,9 +131,13 @@ With a fixed **Serial speed**, check that it matches the speed set on the tuner;
 
 The tuner has not been read yet. Reads run only while the tuner is idle, the radio is receiving and the line has been quiet briefly; the first read comes about half a second after the tuner goes back to sleep. Check that **Read L, C, antenna and relay** is on, then wait a moment after unkeying.
 
-### L or C changes are refused on the air
+### L, C, STORE or TUNE are refused on the air
 
-The power on the line is over 20 W, or the tuner has not reported power in the last second. Reduce power. If the tuner sends no power reports while keyed, choose a setting under **Power reports while keyed** (with control writes allowed).
+- **L or C**: the power is 20 W or more, was 20 W or more in the last 1.2 s, or the tuner has not reported power in the last second. Reduce power below 20 W.
+- **TUNE**: the power is under 5 W or over 100 W, or the tuner reports its Amplifier Bypass Control off. Key about 10-30 W with any amplifier bypassed, and turn the Amplifier Bypass Control on at the tuner (MODE + L-UP + L-DN).
+- **STORE**: the SWR on this carrier is over 3.0.
+
+If the tuner sends no power reports while keyed, choose a setting under **Power reports while keyed** (with control writes allowed).
 
 ### RESTORE is dimmed
 

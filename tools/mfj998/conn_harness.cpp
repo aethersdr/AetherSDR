@@ -89,7 +89,7 @@ int main(int argc, char** argv)
             ok = true;
         } else if (which == "nofa" || which == "fbwake" || which == "tuneduring") {
             ok = c.requestControl(C::CUp, 0, &why);  // receive: 02 00 00 01
-        } else if (which == "ljump") {
+        } else if (which == "ljump" || which == "lpeak") {
             c.setTransmitting(true);
             ok = c.requestControl(C::LUp, 0, &why);  // a 50 W report in the 30 ms before the frame
         } else if (which == "lidle") {
@@ -142,7 +142,8 @@ int main(int argc, char** argv)
         } else if (which == "lhigh") {
             c.setTransmitting(true);
             ok = c.requestControl(C::LUp, 0, &why);
-        } else if (which == "tune" || which == "tunemute") {
+        } else if (which == "tune" || which == "tunemute" || which == "tunelow" || which == "tunehigh"
+                   || which == "tuneampoff") {
             c.setTuneAllowed(true);
             ok = c.requestTune(&why);
         } else if (which == "ssb") {
@@ -151,7 +152,7 @@ int main(int argc, char** argv)
         } else if (which == "txstore") {
             c.setTransmitting(true);
             ok = c.requestControl(C::StoreMemory, 0, &why);
-        } else if (which == "store" || which == "storemute") {
+        } else if (which == "store" || which == "storemute" || which == "storeswr") {
             ok = c.requestControl(C::StoreMemory, 0, &why);
         } else if (which == "tx") {
             c.setTransmitting(true);

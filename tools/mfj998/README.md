@@ -10,7 +10,7 @@ Developer tools for `src/core/Mfj998Connection` (Linux or macOS; they use a pty)
   05 01 bypass toggle, 02 / 03 / 04 steps, reads 10 40-43, 11 00-06, 11 14,
   11 16 and 11 80 (answered 11 81 42 25, 14.225 MHz), and tune 06 01.
   `python3 -I mock_tuner.py $PWD/tty0 rx.log <mode> [seconds]`. Modes:
-  - idle; rfawake (RF from 0.3 s, 9.5 W reports); rfhigh (the same at 90 W); rflate / rflatemute (RF from 3 s; the
+  - idle; rfawake (RF from 0.3 s, 9.5 W reports); rfhigh (90 W from 3 s); rflow (3 W from 3 s); rfampoff (9.5 W from 3 s, amplifier relay off); rfbadswr (SWR 3.5); rflate / rflatemute (RF from 3 s; the
     latter loses the first on-air write); ssb; ffzero;
   - mutestep (the first step is carried out, its reply lost); mute30
     (STORE gets no answer); tunemute (tune requests get no answer);
@@ -38,8 +38,9 @@ Developer tools for `src/core/Mfj998Connection` (Linux or macOS; they use a pty)
   - idle, freq, tel200, all, busy, side, store, toggledirect,
     bypass, bypassrestore, bypasstwice, restorenone: idle;
   - tx, sidetx, bypasstx (transmitting, refused): idle;
-  - lup, ldown, tune, txhot, swr: rfawake; lhigh, txhigh, txstore: rfhigh;
-    lmute: rflatemute; ljump: jump;
+  - lup, ldown, txhot, swr: rfawake; tune: rflate; lhigh, txhigh, txstore,
+    tunehigh: rfhigh; tunelow: rflow; tuneampoff: rfampoff; storeswr: rfbadswr;
+    lmute: rflatemute; ljump: jump; lpeak: peak (50 W reports from 3.45 s);
   - mutestep, storemute (mute30), tunemute, ssb, bypassed, chainmiss,
     sleepafter, togglemute, recall, antchange, burst, autotune, nofa,
     fbwake, tuneduring: the mode of the same name.

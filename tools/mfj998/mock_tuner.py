@@ -17,7 +17,7 @@
 #  - tune 06 01 with RF: 06 01 00 00, then 06 00 00 10 1.5 s later;
 #  - with RF, a power record every 200 ms (auto-status).
 # Modes:
-#  idle; rfawake (RF from 0.3 s, 9.5 W reports); rfhigh (the same at 90 W); rflate / rflatemute (RF from 3 s; the
+#  idle; rfawake (RF from 0.3 s, 9.5 W reports); rfhigh (90 W from 3 s); rflow (3 W from 3 s); rfampoff (9.5 W from 3 s, amp relay off); rfbadswr (SWR 3.5); mute30 is on the air; rflate / rflatemute (RF from 3 s; the
 #  latter drops the first on-air write, not carried out); mutestep (the
 #  first step's reply is lost, the step is carried out); bypassed (starts
 #  bypassed, nothing held: a toggle engages at C 0 / L 0); chainmiss (the
@@ -29,7 +29,8 @@
 #  RF); tunemute (tune requests get no answer); ssb; ffzero; mute30 (STORE
 #  gets no answer); nofa (the first wake byte gets no FA); fbwake (the
 #  first wake byte meets the tuner going to sleep: FB, no FA); jump (RF; the
-#  first on-air 00 is followed at once by a 50 W report); tuneduring (an
+#  first on-air 00 is followed at once by a 50 W report); peak (RF; a 50 W
+#  report after every on-air 00 from 3.45 s); tuneduring (an
 #  AUTO tune starts instead of the first C step's reply; nothing moves).
 # Replies come RL after the frame (30-60 ms on the tuner).
 # A mode may end in @speed (idle@57600): the tuner's serial speed (4800 by
@@ -51,6 +52,8 @@ runfor = float(sys.argv[4]) if len(sys.argv) > 4 else 12
 # 12 C steps = 186 pF, 9 L steps = 0.85 uH
 st = {"Cs": 12, "Ls": 9, "side": 0, "ant": 0, "relay": 1, "mode": 0, "as": (0, 0),
       "net": 1, "held": None, "sticky": 1}
+if mode == "rfampoff":
+    st["relay"] = 0   # Amplifier Bypass Control off at the tuner
 if mode == "bypassed":
     st.update(Cs=0, Ls=0, side=1, net=0)
 def cpf(): return int(st["Cs"] * 15.5)
@@ -66,7 +69,7 @@ RL = 0.035
 buf=b""; last=None; awake=False; t0=time.time()
 once=set()
 sentrf=False
-rf_at = {"rfawake":0.3, "rfhigh":0.3, "rflate":3.0, "rflatemute":3.0, "tunemute":0.3, "jump":0.3}.get(mode)
+rf_at = {"rfawake":0.3, "rfhigh":3.0, "rflow":3.0, "rfampoff":3.0, "rfbadswr":0.3, "mute30":0.3, "rflate":3.0, "rflatemute":3.0, "tunemute":3.0, "jump":0.3, "peak":0.3}.get(mode)
 rf = False
 muted = False
 sentk=-1
@@ -95,7 +98,9 @@ while time.time()-t0 < runfor:
         os.write(m,bytes.fromhex("FA")+bytes.fromhex("FF0100000014")); awake=True; sentrf=True; rf=True; next_rec=t+0.2
     if rf and t >= next_rec and mode == "rfhigh":
         os.write(m,bytes([0xFF,0x09,0x00,0x00,0x50,flags()])); next_rec=t+0.2   # 90 W
-    if rf and t >= next_rec and mode in ("rfawake","rflate","rflatemute","burst","autotune","tunemute","jump"):
+    if rf and t >= next_rec and mode == "rflow":
+        os.write(m,bytes([0xFF,0x00,0x30,0x00,0x01,flags()])); next_rec=t+0.2   # 3 W
+    if rf and t >= next_rec and mode in ("rfawake","rflate","rflatemute","burst","autotune","tunemute","jump","peak","rfbadswr","mute30","rfampoff"):
         os.write(m,bytes([0xFF,0x00,0x95,0x00,0x05,flags()])); next_rec=t+0.2   # 9.5 W
     # Front-panel and RF events at 7 s
     if not done_event and t >= 7.0 and mode in ("recall","antchange","burst","autotune"):
@@ -138,7 +143,7 @@ while time.time()-t0 < runfor:
             if awake and rf and b==0 and not buf:
                 # on the air: the 00 is answered FA, and lets the next frame in
                 time.sleep(0.002); os.write(m,b"\xFA"); pre00=True
-                if mode=="jump" and "jump" not in once and t > 3.9:
+                if (mode=="jump" and "jump" not in once and t > 3.9) or (mode=="peak" and t > 3.45):
                     once.add("jump"); time.sleep(0.008); os.write(m,bytes([0xFF,0x05,0x00,0x00,0x05,flags()]))
                     say(t, "50 W REPORT")
                 continue
@@ -164,7 +169,7 @@ while time.time()-t0 < runfor:
                     once.add("tune"); time.sleep(0.02); os.write(m,fr(bytes([6,1,1,0]))); last=time.time()
                     say(t, "AUTO TUNE STARTED"); continue
                 if rep: pass
-                elif b1==0x10 and b2==0x40: rep=fr(bytes([0x10,0x40])+bcd(12 if rf else 10))
+                elif b1==0x10 and b2==0x40: rep=fr(bytes([0x10,0x40])+bcd((35 if mode=="rfbadswr" else 12) if rf else 10))
                 elif b1==0x10 and b2==0x41: rep=fr(bytes([0x10,0x41])+bcd(cpf()))
                 elif b1==0x10 and b2==0x42: rep=fr(bytes([0x10,0x42])+bcd(lhund()))
                 elif b1==0x10 and b2==0x43: rep=fr(bytes([0x10,0x43,engaged(),0]))
