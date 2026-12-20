@@ -67,6 +67,11 @@ public:
     void setAliasCallsign(const QString& callWithSsid);
     QString aliasCallsign() const { return m_alias.isValid() ? m_alias.toString() : QString(); }
     bool hasValidAddress() const { return m_listen.isValid(); }
+    bool answersTo(const ax25::Address& dest) const
+    {
+        return m_enabled && ((m_listen.isValid() && dest == m_listen)
+                             || (m_alias.isValid() && dest == m_alias));
+    }
     // The configured primary address (or, mid-session, the one the caller dialed).
     ax25::Address localAddress() const;
     void setVersionString(const QString& version) { m_version = version; }
@@ -94,8 +99,9 @@ public:
     void setLinkProfile(const ax25::LinkTimingProfile& profile);
     // One-line description of the active link timing, for the GUI status panel.
     QString linkSummary() const;
-    // The underlying data link, read-only — for the automation bridge's
-    // `link status` snapshot (live counters and RTT samples).
+    // The modem supplies TX pacing and carrier state. The automation
+    // bridge reads the same link for live counters and RTT samples.
+    Ax25Connection* link() { return m_link; }
     const Ax25Connection* link() const { return m_link; }
 
     // How long a connected caller may sit silent before the mailbox hangs up.

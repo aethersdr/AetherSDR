@@ -139,6 +139,7 @@ constexpr auto kTerminalSettingsKey = "AetherModemTerminal";
 // value is an explicit operator override and is honoured as-is, except when it
 // is below the modelled round trip for the active profile (see
 // overrideImpossibleT1ForProfile). See docs/HFMODEM.md §1.
+static_assert(TerminalSettings::kDefaultMaxTries == ax25::kAx25DefaultRetries);
 constexpr int kTerminalAutoTiming = 0;
 
 constexpr int kAudioCaptureSeconds = 180;
@@ -964,9 +965,11 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
     m_aprsBeacon = new AprsBeacon(this);
     m_digi = m_radio ? m_radio->aprsDigipeater() : new AprsDigipeaterModel(this);
     m_digi->setEnabled(false);
-    m_digi->clear();
+    dropAllQueuedTx();
     connect(m_digi, &AprsDigipeaterModel::queued, this,
             &Ax25HfPacketDecodeDialog::maybeStartNextKissTx, Qt::QueuedConnection);
+    connect(m_digi, &AprsDigipeaterModel::discarded, this,
+            &Ax25HfPacketDecodeDialog::notifyLinksTxDropped);
     connect(m_digi, &AprsDigipeaterModel::disarmed, this, [this] {
         (void)setTxProgram(TxProgram::Digi, false);
         if (m_digiEnable) {
@@ -1372,6 +1375,12 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
     }
 
     // KISS TNC server wiring.
+    m_csmaTimer = new QTimer(this);
+    m_csmaTimer->setSingleShot(true);
+    m_csmaClock.start();
+    connect(m_csmaTimer, &QTimer::timeout,
+            this, &Ax25HfPacketDecodeDialog::maybeStartNextKissTx);
+
     connect(m_kissServer, &KissTncServer::ax25FrameFromClient,
             this, &Ax25HfPacketDecodeDialog::handleKissFrameFromClient);
     connect(m_kissServer, &KissTncServer::activity,
@@ -1398,14 +1407,14 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
     });
 
     // Mailbox (PMS) wiring.
-    connect(m_pms, &PmsMailbox::transmitFrame, this, [this](const QByteArray& raw, const TxCoordinator::Request& input) {
-        if (raw.isEmpty() || !input.valid() || !m_audio || !m_radio)
-            return;
-        if (!txAudioBypassesDax()) {
-            m_radio->noteDaxTxInput(input);
-        }
-        m_digi->enqueue(raw, false, input);
-    });
+    if (auto* pmsLink = m_pms->link()) {
+        pmsLink->setExternalTxPacing(true);
+        pmsLink->setDeferUnpolledReject(true);
+        pmsLink->setChannelBusyProvider([this] {
+            return m_receive && m_receive->isEnabled() && m_receive->channelBusy();
+        });
+    }
+    connect(m_pms, &PmsMailbox::transmitFrame, this, &Ax25HfPacketDecodeDialog::enqueueLinkTx);
     connect(m_pms, &PmsMailbox::activity, this, &Ax25HfPacketDecodeDialog::appendSystemLine);
     connect(m_pms, &PmsMailbox::stateChanged, this, [this] { refreshPmsStatus(); });
     connect(m_pmsEnable, &QCheckBox::toggled, this, [this](bool on) {
@@ -1478,15 +1487,14 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
     }
 
     // TNC Terminal wiring.
-    connect(m_terminal, &TncTerminal::transmitFrame, this, [this](const QByteArray& raw, const TxCoordinator::Request& input) {
-        if (raw.isEmpty() || !input.valid() || !m_audio || !m_radio) {
-            return;
-        }
-        if (!txAudioBypassesDax()) {
-            m_radio->noteDaxTxInput(input);
-        }
-        m_digi->enqueue(raw, false, input);
-    });
+    if (auto* termLink = m_terminal->link()) {
+        termLink->setExternalTxPacing(true);
+        termLink->setDeferUnpolledReject(true);
+        termLink->setChannelBusyProvider([this] {
+            return m_receive && m_receive->isEnabled() && m_receive->channelBusy();
+        });
+    }
+    connect(m_terminal, &TncTerminal::transmitFrame, this, &Ax25HfPacketDecodeDialog::enqueueLinkTx);
     connect(m_terminal, &TncTerminal::peerDataReceived, this, [this](const QByteArray& raw) {
         if (m_terminalWidget) {
             m_terminalWidget->appendPeerBytes(raw);
@@ -1618,7 +1626,7 @@ Ax25HfPacketDecodeDialog::~Ax25HfPacketDecodeDialog()
         (void)setTxProgram(static_cast<TxProgram>(i), false);
     }
     m_digi->setEnabled(false);
-    m_digi->clear();
+    dropAllQueuedTx();
     if (m_txActive || m_txPendingStream)
         finishTransmit(true, QStringLiteral("AetherModem window closing"));
     if (m_captureActive)
@@ -2133,8 +2141,16 @@ QJsonObject Ax25HfPacketDecodeDialog::automationCommand(const QString& verb,
                        {QStringLiteral("pms"), pms}};
 }
 
+std::array<int, 5> Ax25HfPacketDecodeDialog::linkTimingInputs() const
+{
+    return {m_shimConfig.baud, m_txTailMs, m_shimConfig.txPreambleFlags,
+            m_terminal ? m_terminal->retryOverrideSecs() : 0,
+            m_terminal ? m_terminal->paclenOverride() : 0};
+}
+
 void Ax25HfPacketDecodeDialog::applyLinkTimingProfile()
 {
+    m_linkTimingInputs = linkTimingInputs();
     // Our own keying overhead is dead air on every transmission, so it is part
     // of the round-trip budget the timers are sized from.
     const int txOverheadMs = kTxLeadMs + kTxDaxSettleMs + m_txTailMs;
@@ -2195,7 +2211,8 @@ void Ax25HfPacketDecodeDialog::overrideImpossibleT1ForProfile()
     // Below the modelled round trip T1 always expires before the ack can arrive,
     // so the link dies at N2. Override the link only; the operator's stored value
     // stays (it may suit another profile) and applies again on switching back.
-    m_terminal->setRetryTimeoutMs(m_terminal->recommendedRetryTimeoutMs());
+    // Back to automatic timing, so route and round-trip adaptation keep working.
+    m_terminal->link()->applyRecommendedTimers();
     appendSystemLine(QStringLiteral(
         "Retry timeout of %1 s is shorter than this profile's %2 ms round trip — "
         "every frame would time out before the ack could arrive. Using %3 ms for "
@@ -2276,13 +2293,16 @@ void Ax25HfPacketDecodeDialog::applyDecodeEnabled(bool enabled)
         // still showed "Connected" to a peer it could no longer hear. Keying a
         // transmitter the operator has just disabled is exactly what Principle VI
         // forbids, and being deaf makes every one of those transmissions futile.
+        if (m_csmaTimer) {
+            m_csmaTimer->stop();
+        }
         if (m_txActive || m_txPendingStream)
             finishTransmit(true, QStringLiteral("modem disabled"));
         if (!m_digi->isEmpty()) {
             appendSystemLine(QStringLiteral(
                 "Dropping %1 queued TX frame(s): the modem is off.")
                 .arg(m_digi->size()));
-            m_digi->clear();
+            dropAllQueuedTx();
         }
         m_kissTxBusyRetries = 0;
         // Drop both connected-mode sessions silently — a graceful DISC would
@@ -2312,6 +2332,9 @@ void Ax25HfPacketDecodeDialog::handleDecodedFrame(
     const QPointer<Ax25HfPacketDecodeDialog> guard(this);
     const auto current = [&] { return guard && context.current(); };
     if (!current()) { return; }
+    if (frame.fcsOk) {
+        m_digi->noteFrameReceived(m_csmaClock.elapsed());
+    }
     appendFrame(frame, context);
     if (!current()) { return; }
 #ifdef HAVE_MQTT
@@ -2340,13 +2363,19 @@ void Ax25HfPacketDecodeDialog::handleDecodedFrame(
             if (!current()) { return; }
         }
     }
+    // With a shared callsign the mailbox alone answers a TEST, so we key once.
+    const auto onAir = ax25::Frame::decode(frame.ax25FrameNoFcs);
+    const bool mailboxAnswers = onAir && onAir->type == ax25::FrameType::TEST
+        && m_pms && m_pms->answersTo(onAir->dest);
     if (m_pms) { m_pms->onAirFrame(frame.ax25FrameNoFcs); }
     if (!current()) { return; }
     if (m_terminal) {
         if (m_terminal->isMonitorEnabled()) {
             m_terminal->onMonitorFrame(formatMonitorLine(frame));
         }
-        m_terminal->onAirFrame(frame.ax25FrameNoFcs);
+        if (!mailboxAnswers) {
+            m_terminal->onAirFrame(frame.ax25FrameNoFcs);
+        }
     }
 }
 
@@ -2963,6 +2992,14 @@ void Ax25HfPacketDecodeDialog::beginTransmitWhenReady()
     }
     m_txPendingStream = false;
     m_txActive = true;
+    if (m_csmaTimer) {
+        m_csmaTimer->stop();
+    }
+    if (m_receive) {
+        // Blank RX DCD during our own transmission so sidetone/mute does not
+        // corrupt the channel-busy detector or noise floor as the peer replies.
+        m_receive->setTxBlanking(true);
+    }
     m_txPreviousAudioDaxMode = m_audio->isDaxTxMode();
     m_txRestoreAudioDaxMode = true;
 
@@ -2991,7 +3028,7 @@ void Ax25HfPacketDecodeDialog::beginTransmitWhenReady()
             .arg(m_txChunkCount)
             .arg(kTxDaxSettleMs)
             .arg(kTxLeadMs)
-            .arg(m_txTailMs);
+            .arg(activeTxTailMs());
 
     refreshTransmitControls();
     QTimer::singleShot(kTxDaxSettleMs, this, [this, request = m_txRequest] {
@@ -3096,6 +3133,7 @@ void Ax25HfPacketDecodeDialog::startTransmitAudioAfterPtt()
         m_txPaceLastChunkMs = -1;
         m_txPaceMaxGapMs = 0;
         m_txPaceLateChunks = 0;
+        notifyLinksTxStarted(m_txActiveFrame);
         paceTransmitAudio();
         if (m_txActive && m_txPaceTimer) {
             m_txPaceTimer->start();
@@ -3242,19 +3280,19 @@ void Ax25HfPacketDecodeDialog::handleTxAudioFinished(quint64 token, int drainMs)
     m_txAwaitingAudioFinish = false;
 
     // The backend measured what is actually still queued on its side (host
-    // queue after padding plus the radio's own TX buffer); on a shared
-    // 1200-baud channel every unnecessary millisecond of carrier is dead air a
-    // peer cannot talk over, so this is not a worst-case constant.
+    // queue after padding plus the radio's own TX buffer). Hold PTT for the
+    // measured drain budget plus the operator's TX tail so network/radio
+    // pipeline jitter never unkeys on top of the closing flag or FCS.
     const int drainBudgetMs = std::max(0, drainMs);
-    const int unkeyDelayMs = m_txTailMs + drainBudgetMs;
+    const int unkeyDelayMs = drainBudgetMs + activeTxTailMs();
     appendSystemLine(QStringLiteral(
         "AX.25 TX path flushed; waiting %1 ms before unkey (%2 ms drain, %3 ms tail).")
         .arg(unkeyDelayMs)
         .arg(drainBudgetMs)
-        .arg(m_txTailMs));
+        .arg(activeTxTailMs()));
     qCDebug(lcAx25) << "AX.25 TX path flushed; unkey schedule drainMs="
                     << drainBudgetMs
-                    << "tailMs=" << m_txTailMs
+                    << "tailMs=" << activeTxTailMs()
                     << "totalMs=" << unkeyDelayMs
                     << "token=" << token;
     QTimer::singleShot(unkeyDelayMs, this, [this, token] {
@@ -3276,6 +3314,19 @@ void Ax25HfPacketDecodeDialog::finishTransmit(bool aborted, const QString& reaso
     m_txAudioStartArmed = false;
     m_txAwaitingAudioFinish = false;
     m_txPendingStream = false;
+    const QByteArray completedFrame = m_txActiveFrame;
+    m_txActiveFrame.clear();
+    if (m_receive) {
+        m_receive->setTxBlanking(false);
+    }
+    m_txTailOverrideMs.reset();
+    if (hadTx) {
+        if (aborted) {
+            notifyLinksTxDropped(completedFrame);
+        } else {
+            notifyLinksTxCompleted(completedFrame);
+        }
+    }
 
     if (m_radio) {
         if (aborted) {
@@ -3323,7 +3374,7 @@ void Ax25HfPacketDecodeDialog::finishTransmit(bool aborted, const QString& reaso
         if (!m_digi->isEmpty()) {
             appendSystemLine(QStringLiteral("Dropping %1 queued KISS TX frame(s) after abort.")
                 .arg(m_digi->size()));
-            m_digi->clear();
+            dropAllQueuedTx();
         }
     } else if (!m_digi->isEmpty()) {
         QTimer::singleShot(0, this, [this] { maybeStartNextKissTx(); });
@@ -3881,7 +3932,8 @@ void Ax25HfPacketDecodeDialog::applyTncStartOnStartup()
 }
 
 void Ax25HfPacketDecodeDialog::handleKissFrameFromClient(const QByteArray& ax25NoFcs,
-                                                      const TxCoordinator::Request& input)
+                                                      const TxCoordinator::Request& input,
+                                                      const kiss::TxParameters& params)
 {
     if (ax25NoFcs.isEmpty() || !input.valid())
         return;
@@ -3895,20 +3947,137 @@ void Ax25HfPacketDecodeDialog::handleKissFrameFromClient(const QByteArray& ax25N
     if (!txAudioBypassesDax()) {
         m_radio->noteDaxTxInput(input);
     }
-    m_digi->enqueue(ax25NoFcs, false, input);
+    m_digi->enqueue(ax25NoFcs, false, input, params);
     ++m_kissTxCount;
     refreshTncStatus();
 }
 
+void Ax25HfPacketDecodeDialog::enqueueLinkTx(const QByteArray& raw, const TxCoordinator::Request& input)
+{
+    if (raw.isEmpty()) {
+        return;
+    }
+    if (!input.valid() || !m_audio || !m_radio) {
+        // Queued, because the link arms its timer after it hands us the frame.
+        QTimer::singleShot(0, this, [this, raw] { notifyLinksTxDropped(raw); });
+        return;
+    }
+    if (!txAudioBypassesDax()) {
+        m_radio->noteDaxTxInput(input);
+    }
+    m_digi->enqueue(raw, false, input);
+}
+
+void Ax25HfPacketDecodeDialog::scheduleCsmaRetry(int delayMs)
+{
+    const int waitMs = std::max(10, delayMs);
+    if (m_csmaTimer) {
+        if (!m_csmaTimer->isActive() || m_csmaTimer->remainingTime() > waitMs) {
+            m_csmaTimer->start(waitMs);
+        }
+    } else {
+        QTimer::singleShot(waitMs, this, [this] { maybeStartNextKissTx(); });
+    }
+}
+
+void Ax25HfPacketDecodeDialog::notifyLinksTxStarted(const QByteArray& raw)
+{
+    if (m_terminal) {
+        if (auto* link = m_terminal->link()) {
+            link->notifyTxStarted(raw);
+        }
+    }
+    if (m_pms) {
+        if (auto* link = m_pms->link()) {
+            link->notifyTxStarted(raw);
+        }
+    }
+}
+
+void Ax25HfPacketDecodeDialog::notifyLinksTxCompleted(const QByteArray& raw)
+{
+    if (m_terminal) {
+        if (auto* link = m_terminal->link()) {
+            link->notifyTxCompleted(raw);
+        }
+    }
+    if (m_pms) {
+        if (auto* link = m_pms->link()) {
+            link->notifyTxCompleted(raw);
+        }
+    }
+}
+
+void Ax25HfPacketDecodeDialog::notifyLinksTxDropped(const QByteArray& raw)
+{
+    if (m_terminal) {
+        if (auto* link = m_terminal->link()) {
+            link->notifyTxDropped(raw);
+        }
+    }
+    if (m_pms) {
+        if (auto* link = m_pms->link()) {
+            link->notifyTxDropped(raw);
+        }
+    }
+}
+
+void Ax25HfPacketDecodeDialog::dropQueuedTx()
+{
+    notifyLinksTxDropped(m_digi->dequeue().raw);
+}
+
+void Ax25HfPacketDecodeDialog::dropAllQueuedTx()
+{
+    m_txStreamWaitSinceMs = -1;
+    while (!m_digi->isEmpty()) {
+        dropQueuedTx();
+    }
+}
+
+bool Ax25HfPacketDecodeDialog::queuedTxStreamReady()
+{
+    if (txAudioBypassesDax() || m_audio->txStreamId() != 0) {
+        m_txStreamWaitSinceMs = -1;
+        return true;
+    }
+    const qint64 nowMs = m_csmaClock.elapsed();
+    QString failure;
+    if (m_txStreamWaitSinceMs < 0) {
+        m_txStreamWaitSinceMs = nowMs;
+        m_radio->noteDaxTxInput(m_digi->head().input);
+        appendSystemLine(QStringLiteral("Requesting DAX TX stream for AetherModem TX."));
+        qCInfo(lcAx25) << "AX.25 TX requesting DAX TX stream";
+        if (!m_radio->ensureDaxTxStream(DaxTxRequestReason::AetherModemAx25Tx)) {
+            failure = QStringLiteral("DAX TX stream policy rejected stream creation");
+        }
+    } else if (nowMs - m_txStreamWaitSinceMs >= kTxStreamWaitTimeoutMs) {
+        failure = QStringLiteral("DAX TX stream did not arrive within %1 ms — this radio may "
+                                 "have no DAX transport").arg(kTxStreamWaitTimeoutMs);
+    }
+    if (failure.isEmpty()) {
+        scheduleCsmaRetry(CsmaGate::kBusyPollMs);
+        return false;
+    }
+    appendSystemLine(QStringLiteral("Dropping %1 queued TX frame(s): %2.")
+        .arg(m_digi->size()).arg(failure));
+    qCWarning(lcAx25).noquote() << "AX.25 TX queue dropped:" << failure;
+    dropAllQueuedTx();
+    return false;
+}
+
 void Ax25HfPacketDecodeDialog::maybeStartNextKissTx()
 {
-    if (m_digi->isEmpty())
+    if (m_digi->isEmpty()) {
+        m_txStreamWaitSinceMs = -1;
         return;
-    if (m_txActive || m_txPendingStream)
+    }
+    if (m_txActive || m_txPendingStream) {
         return; // finishTransmit() re-drains when the current TX completes
+    }
     if (!m_audio || !m_radio) {
         const int dropped = m_digi->size();
-        m_digi->clear();
+        dropAllQueuedTx();
         m_kissTxBusyRetries = 0;
         if (dropped > 0) {
             appendSystemLine(QStringLiteral(
@@ -3925,7 +4094,7 @@ void Ax25HfPacketDecodeDialog::maybeStartNextKissTx()
         if (m_kissTxBusyRetries > kMaxKissTxBusyRetries) {
             // Give up on the head-of-queue frame and move on. A stuck PTT
             // shouldn't permanently jam every subsequent frame behind it.
-            m_digi->dequeue();
+            dropQueuedTx();
             const int retries = m_kissTxBusyRetries;
             m_kissTxBusyRetries = 0;
             appendSystemLine(QStringLiteral(
@@ -3939,25 +4108,61 @@ void Ax25HfPacketDecodeDialog::maybeStartNextKissTx()
             QTimer::singleShot(0, this, [this] { maybeStartNextKissTx(); });
             return;
         }
-        QTimer::singleShot(250, this, [this] { maybeStartNextKissTx(); }); // radio busy; retry
+        scheduleCsmaRetry(250); // radio busy; retry
         return;
     }
 
-    const auto pending = m_digi->dequeue();
-    if (!pending.input.valid()) {
+    const QByteArray headRaw = m_digi->head().raw;
+    if (!m_digi->head().input.valid() || (m_terminal && m_terminal->link()->isAcknowledged(headRaw))
+        || (m_pms && m_pms->link()->isAcknowledged(headRaw))) {
+        dropQueuedTx();
         QTimer::singleShot(0, this, [this] { maybeStartNextKissTx(); });
         return;
     }
+
+    // First, so nothing waits between the carrier check and keying.
+    if (!queuedTxStreamReady()) {
+        return;
+    }
+
+    if (m_receive && m_receive->isEnabled()) {
+        const CsmaGate::Decision decision =
+            m_digi->checkChannel(m_csmaClock.elapsed(), m_receive->channelBusy());
+        if (decision.action == CsmaGate::Action::Wait) {
+            scheduleCsmaRetry(decision.waitMs);
+            return;
+        }
+        if (decision.action == CsmaGate::Action::Drop) {
+            appendSystemLine(QStringLiteral(
+                "Dropped a waiting TX frame: no clear slot on a busy channel within %1 s.")
+                .arg(CsmaGate::kMaxBusyMs / 1000));
+            qCWarning(lcAx25).noquote() << "CSMA dropped a frame: no clear slot";
+            dropQueuedTx();
+            QTimer::singleShot(0, this, [this] { maybeStartNextKissTx(); });
+            return;
+        }
+    }
+
+    const auto pending = m_digi->dequeue();
     const QByteArray frame = pending.raw;
     m_kissTxBusyRetries = 0;
-    Ax25TransmitResult tx = ax25BuildTransmitAudioFromFrame(m_shimConfig, frame);
+    auto config = m_shimConfig;
+    if (pending.kiss.txDelayMs) {
+        config.txPreambleFlags = std::clamp(
+            static_cast<int>(std::lround(*pending.kiss.txDelayMs * std::max(1, config.baud) / 8000.0)),
+            1, 255);
+    }
+    Ax25TransmitResult tx = ax25BuildTransmitAudioFromFrame(config, frame);
     if (!tx.ok) {
         appendSystemLine(QStringLiteral("KISS TX packetization failed: %1.").arg(tx.error));
         qCWarning(lcAx25).noquote() << "KISS TX packetization failed:" << tx.error;
+        notifyLinksTxDropped(frame);
         QTimer::singleShot(0, this, [this] { maybeStartNextKissTx(); }); // skip to next frame
         return;
     }
     m_txFromDigi = pending.digi;
+    m_txActiveFrame = frame;
+    m_txTailOverrideMs = pending.kiss.txTailMs;
     beginTransmission(tx, true, pending.input);
 }
 
@@ -4272,7 +4477,10 @@ void Ax25HfPacketDecodeDialog::applyTerminalConfigFromTerminal(bool persist)
         m_terminalWidget->setAnsiEnabled(m_terminal->isAnsiEnabled());
         m_terminalWidget->setCharset(m_terminal->charset());
     }
-    applyLinkTimingProfile();
+    // A live link has adapted its timing, so display settings must not reset it.
+    if (linkTimingInputs() != m_linkTimingInputs) {
+        applyLinkTimingProfile();
+    }
     if (persist) {
         TerminalSettings s = TerminalSettings::load();
         s.myCall = m_terminal->myCall();

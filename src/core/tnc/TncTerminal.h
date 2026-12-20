@@ -40,7 +40,7 @@ public:
     };
 
     static constexpr int kAutoTiming = 0;
-    static constexpr int kDefaultMaxRetries = 8;
+    static constexpr int kDefaultMaxRetries = ax25::kAx25DefaultRetries;
     static constexpr int kDefaultTxTailMs = 150;
     static constexpr int kMinPaclen = 16;
     static constexpr int kMaxPaclen = 256;
@@ -125,6 +125,9 @@ public:
     void setVerbose(bool on) { m_verbose = on; }
     bool isVerbose() const { return m_verbose; }
 
+    // The modem supplies TX pacing and carrier state. The automation
+    // bridge reads the same link for live counters and RTT samples.
+    Ax25Connection* link() { return m_link; }
     bool requiresTxAuthorization(const QString& line) const;
     AirtimeEstimate estimateAirtime(const QString& text) const;
 

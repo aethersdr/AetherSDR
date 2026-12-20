@@ -8901,6 +8901,15 @@ target_include_directories(ax25_link_timing_test PRIVATE src tests)
 target_link_libraries(ax25_link_timing_test PRIVATE Qt6::Core)
 add_test(NAME ax25_link_timing_test COMMAND ax25_link_timing_test)
 
+# When the modem's queued frames may key, and per-client KISS parameters.
+add_executable(csma_gate_test
+    tests/csma_gate_test.cpp
+    src/core/tnc/KissFraming.cpp
+)
+target_include_directories(csma_gate_test PRIVATE src)
+target_link_libraries(csma_gate_test PRIVATE Qt6::Core)
+add_test(NAME csma_gate_test COMMAND csma_gate_test)
+
 add_executable(pms_mailbox_test
     $<TARGET_OBJECTS:aether_test_tx_coordinator>
     tests/pms_mailbox_test.cpp

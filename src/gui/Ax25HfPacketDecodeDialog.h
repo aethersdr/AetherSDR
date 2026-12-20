@@ -16,6 +16,7 @@
 #include <QSet>
 #include <QStringList>
 #include <memory>
+#include <optional>
 
 class QAbstractButton;
 class QCheckBox;
@@ -35,6 +36,8 @@ class QToolButton;
 class QVBoxLayout;
 
 namespace AetherSDR {
+
+namespace kiss { struct TxParameters; }
 
 class AprsBeacon;
 class AprsDigipeaterModel;
@@ -114,7 +117,7 @@ struct TerminalSettings {
     // 0 means "derive it from the air interface" for the three timing fields —
     // see Ax25LinkTiming.h. A non-zero value is an explicit operator override.
     static constexpr int kAuto = 0;
-    static constexpr int kDefaultMaxTries = 8;
+    static constexpr int kDefaultMaxTries = 10;
     static constexpr int kDefaultTxTailMs = 150;
 
     QString myCall;
@@ -272,6 +275,7 @@ private:
     // Push the active modem profile's air-interface timing into the terminal and
     // the mailbox, so T1/T2/T3 and paclen track the baud rate instead of being
     // hardcoded for VHF. See Ax25LinkTiming.h and docs/HFMODEM.md §1.
+    std::array<int, 5> linkTimingInputs() const;
     void applyLinkTimingProfile();
     // Reset a persisted T1 that cannot work on the active profile back to Auto,
     // explaining why in the system log. Only touches values that are physically
@@ -289,8 +293,18 @@ private:
         const std::shared_ptr<TxController>& controller = {}, const TxController::Input& input = {});
     void applyTncStartOnStartup();
     void handleKissFrameFromClient(const QByteArray& ax25NoFcs,
-                                  const TxCoordinator::Request& input);
+                                  const TxCoordinator::Request& input,
+                                  const kiss::TxParameters& params);
     void maybeStartNextKissTx();
+    void enqueueLinkTx(const QByteArray& raw, const TxCoordinator::Request& input);
+    void scheduleCsmaRetry(int delayMs);
+    bool queuedTxStreamReady();
+    void notifyLinksTxStarted(const QByteArray& raw);
+    void notifyLinksTxCompleted(const QByteArray& raw);
+    void notifyLinksTxDropped(const QByteArray& raw);
+    // Remove the next queued frame unsent, or all of them, and tell its link.
+    void dropQueuedTx();
+    void dropAllQueuedTx();
     void refreshTncStatus();
     void appendFrame(const Ax25DecodedFrame& frame, const Ax25ReceiveContext& context);
     void updateDiagnostics(const Ax25DecoderDiagnostics& diagnostics,
@@ -411,6 +425,7 @@ private:
     QLabel* m_tncStatusDot{nullptr};
     QLabel* m_tncStatusValue{nullptr};
     bool m_txFromDigi{false};
+    QByteArray m_txActiveFrame;
     // Number of 250 ms radio-busy retries currently elapsed on the head-of-
     // queue frame. Capped (kMaxKissTxBusyRetries) so a stuck-transmitting
     // radio can't spin maybeStartNextKissTx() forever and starve later
@@ -418,6 +433,11 @@ private:
     int m_kissTxBusyRetries{0};
     quint64 m_kissTxCount{0};
     quint64 m_kissRxCount{0};
+
+    // Channel access for the modem's shared TX queue.
+    QTimer* m_csmaTimer{nullptr};
+    QElapsedTimer m_csmaClock;
+    qint64 m_txStreamWaitSinceMs{-1};
 
     // Shared station-heard log (feeds the terminal MHEARD + quick-connect).
     HeardList* m_heard{nullptr};
@@ -489,6 +509,9 @@ private:
     // PTT tail (ms) after TX audio, before unkey. Operator-tunable via TXTAIL
     // to shrink the half-duplex turnaround so we hear the peer's next frame sooner.
     int m_txTailMs{150};
+    std::array<int, 5> m_linkTimingInputs{};
+    std::optional<int> m_txTailOverrideMs; // a KISS client's own frame is on the air
+    int activeTxTailMs() const { return m_txTailOverrideMs.value_or(m_txTailMs); }
     QString m_lastDialedCall; // persisted across restarts (last BBS connected)
 
     // Personal Mailbox System (PMS) service and its controls.

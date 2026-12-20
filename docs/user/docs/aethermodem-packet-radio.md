@@ -44,7 +44,9 @@ The modem controls are on the **APRS** tab:
 
 The 1200-baud receiver uses a Direwolf-derived AFSK demodulator. The 300-baud HF receiver is AetherModem's own multi-lane decoder.
 
-Packet length, retry timing and preamble are derived from the baud rate, not fixed values sized for VHF. On HF the packet length defaults to 64 bytes. The 1200-baud preamble is shorter than the HF one; raise it if a transverter's T/R switching clips the start of a burst.
+The modem chooses a starting packet length, retry timer and preamble for the baud rate. HF starts at 64 bytes and VHF at 128. Repeated retries can shorten subsequent packets. Shorter packets can help with isolated errors, but take more key-ups to carry the same message. The modem grows them again after clean acknowledgments. Raise **TXD flags** if a transverter clips the start of a burst.
+
+Before sending, the modem listens for other packet stations. On a clear channel it waits a short random time, so two stations are less likely to key together. On a busy channel it waits for a gap. If it finds no gap within 60 seconds it drops the packet and says so in the log. Terminal and Mailbox sessions then retry it. At 300 baud a reply can wait a second or more after the other station stops, because the modem needs that long to be sure the channel is clear.
 
 **Tips for receive level:** avoid clipping (peaks around −10 dBFS are fine) and don't chase every missed decode with AF gain once the tones are clearly visible.
 
@@ -97,7 +99,8 @@ Turns AetherModem into a KISS-over-TCP TNC so other packet and APRS programs can
 
 - **KISS TNC SERVER:** **Enable TNC**, **Start TNC on Startup** and **TCP PORT** (default **8001**, listening on all network interfaces). All three are saved.
 - With **Start TNC on Startup**, the TNC runs in the background from launch and keeps running when the window is closed.
-- Several programs can connect at once. Every decoded frame goes to all of them; frames they send are transmitted with the baud profile chosen on the APRS tab.
+- Several programs can connect at once. All receive the frames the modem accepts, including repaired frames. Outbound packets share the APRS tab’s baud rate and the modem queue. A later packet for the same stations can replace a queued receive-ready acknowledgment, including one sent by a KISS program.
+- **Each program has its own timing.** Preamble, transmit tail, slot time, persistence and full duplex set by a KISS program apply only to the packets it sends. Full duplex skips the channel check, so that program can transmit over other stations.
 - Enabling the TNC turns the modem on, but a slice must be attached for traffic to flow.
 - **TNC STATUS** shows the port, the number of clients and RX/TX frame counts.
 
@@ -110,7 +113,7 @@ Use the 80-column **Terminal** to connect to a packet BBS or another station's m
 - Incoming connections are off by default. `CONOK ON` allows the terminal to answer and transmit automatically when called. Use a callsign distinct from the enabled Mailbox callsign and alias. Check for **LISTENING (CONOK)** and use `CONOK OFF` to stop listening. Disconnecting or switching radios disarms listening.
 - Use `CHARSET CP437` for BBS graphics, `CHARSET LATIN1` for Latin-1 or `CHARSET UTF8` for UTF-8. `ANSI OFF` disables ANSI rendering.
 - `MONITOR ON` shows decoded frames at the prompt. `LOG ON` records the session. `MHEARD` lists heard stations and `STATUS` shows link counters.
-- `DISP` shows the link settings. Use `FRACK`, `RETRY`, `PACLEN`, `TXDELAY` and `TXTAIL` to adjust them. `FRACK`, `PACLEN` and `TXDELAY` accept `AUTO` for baud-dependent values.
+- `DISP` shows the link settings. Use `FRACK`, `RETRY`, `PACLEN`, `TXDELAY` and `TXTAIL` to adjust them. `FRACK`, `PACLEN` and `TXDELAY` accept `AUTO` for baud-dependent values. `RETRY` is 10 in new profiles.
 - Each session's measured round-trip time is logged (the **AX.25 Link** log category), which tells a mis-sized timeout from a poor channel.
 - Asking to disconnect a second time ends a disconnect that is still retrying. Turning the modem off stops transmitting and drops the session.
 

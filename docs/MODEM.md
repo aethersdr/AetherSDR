@@ -197,13 +197,20 @@ any host packet/APRS application drives the modem:
 - Multiple clients are supported. Each gets an independent, resync-safe KISS
   decoder. Dead/stuck clients are reaped via TCP keepalive, a slow-consumer
   write-backlog cap, and an idle sweep; a client cap bounds resource use.
-- **RX → clients:** every decoded frame is forwarded to all clients as a KISS
-  data frame. The exact on-air bytes (address..info, no FCS) are captured at
-  decode (`Ax25DecodedFrame::ax25FrameNoFcs`) so hosts get a byte-faithful copy.
-- **clients → TX:** a client's KISS data frame is queued and keyed onto the air
-  with the baud profile selected on the AX.25 tab. The modem computes/->appends
-  the FCS (`buildTransmitAudioFromFrame`). Queued frames serialize through the
-  one-at-a-time TX path; the queue drains as each transmit completes.
+- **RX → clients** forwards the accepted AX.25 bytes from address through
+  information, without the FCS. This includes repaired frames. A successful
+  search can yield bytes different from the original transmission.
+- **Clients → TX** uses the shared queue and selected baud profile. The
+  modem appends the FCS. For the same source and destination, an incoming
+  RR or I-frame can replace a pending RR response even across KISS and
+  built-in sources. A final RR response can only be replaced by another
+  final RR response. The queue compares addresses and arrival order,
+  without checking N(R).
+- **KISS parameters** apply to the frames of the client that set them, until
+  it disconnects. TXDELAY, SlotTime and TXTAIL use 10 ms units. TXDELAY
+  becomes 1–255 flags at the active baud, SlotTime is limited to 10–2000 ms,
+  and TXTAIL to 0–500 ms. Persistence is 0–255. FullDuplex skips the channel
+  check. See [channel access](HFMODEM.md#channel-access).
 - Enabling the TNC also enables the modem (RX tap) for you; a slice must be
   attached and the radio ready for traffic to flow.
 
@@ -226,23 +233,24 @@ needs AX.25 v2.0 connected mode (LAPB, mod-8). Two reusable, RF-agnostic,
 unit-tested layers provide it:
 
 - `src/core/tnc/Ax25.{h,cpp}` — frame primitives: callsign/SSID `Address`
-  encode/decode and `Frame` parse/build for I, RR/RNR/REJ, SABM, SABME, DISC,
+  encode/decode and `Frame` parse/build for I, RR/RNR/REJ/SREJ, XID, TEST, SABM, SABME, DISC,
   DM, UA, FRMR, and UI frames (address..info, no FCS — the same convention as
   `buildTransmitAudioFromFrame`). SABME is decoded but never sent: we are mod-8,
   and answering a v2.2 caller's SABME with DM is what makes it fall back to
   SABM immediately instead of waiting out its own retry budget.
-- `src/core/tnc/Ax25LinkTiming.h` — the airtime model. Frame airtime, T1, T2,
-  T3, and paclen are all **derived from baud rate and framing**, never
-  hardcoded. This exists because the previous fixed defaults (T1 6 s, paclen
-  128) were sized for 1200-baud VHF FM and are physically impossible at 300
-  baud: T1 expired before the frame it was timing had finished transmitting, so
-  every HF I-frame retransmitted and every HF link died at N2. See
-  [`HFMODEM.md`](HFMODEM.md) §1 and §3.
+- `src/core/tnc/Ax25LinkTiming.h` derives the initial T1, T2, T3 and
+  packet length from the route, baud rate and framing. See
+  [HF modem timing](HFMODEM.md#3-the-airtime-model) for the adaptive
+  timers, keying budget and packet length tradeoffs.
 - `src/core/tnc/Ax25Connection.{h,cpp}` — a single-connection state machine:
   accepts an inbound SABM (→ UA), tracks V(S)/V(R)/V(A), acknowledges with RR,
   segments outbound data into I-frames (≤ paclen), and retransmits unacked
   I-frames on the T1 timeout up to N2 tries before declaring link failure.
-  Window is 1 (MAXFRAME=1) — on a half-duplex radio link each I-frame is its own
+  The link responds to TEST and supports XID on a connected link. The
+  normal connection sequence does not initiate XID. Go-back-N recovery
+  discards out-of-order data. Only negotiated mod-8 selective reject
+  retains successors, in a window of at most four sequence positions.
+  The default transmit window is 1 (MAXFRAME=1) — on a half-duplex radio link each I-frame is its own
   PTT keyup, so sending several back-to-back makes us deaf to the ack. T3 polls
   an idle link so a peer that vanishes cannot leave the session up forever, and
   REJ recovery is bounded so a REJ-looping peer cannot make us retransmit
