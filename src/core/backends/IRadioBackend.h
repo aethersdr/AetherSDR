@@ -1166,8 +1166,9 @@ public:
     }
 
     // The media context for transmit audio a backend takes from the radio's own
-    // microphone input (the HL2 AK4951 codec), captured each time this client
-    // engages transmit. A backend with no such input ignores it.
+    // microphone input (the HL2 AK4951 codec), handed before each local key-on;
+    // empty when that over is not the operator's voice, and valid for one over.
+    // A backend with no such input ignores it.
     virtual void setRadioMicrophoneContext(const TxCoordinator::Context& context)
     {
         Q_UNUSED(context);

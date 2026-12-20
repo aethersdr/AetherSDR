@@ -9,7 +9,9 @@
 //      slider sets, through decode -> decimate -> resample, and at the TX DSP
 //      input (TX:MICPEAK) through the backend;
 //   4. the source choice: MIC is offered and accepted only with the AK4951,
-//      and with PC selected nothing changes.
+//      and with PC selected nothing changes;
+//   5. through RadioModel's key-on: only the operator's voice over admits the
+//      codec, and a non-voice over refuses it from engagement on.
 
 #include "core/backends/hl2/Hl2Backend.h"
 #include "core/backends/hl2/Hl2CodecMic.h"
@@ -20,6 +22,10 @@
 #include "core/backends/ModelControlRequest.h"
 #include "core/backends/RadioCapabilities.h"
 #include "core/backends/TransmitDelta.h"
+#include "core/HostTransmitPolicy.h"
+#include "models/RadioModel.h"
+#include "models/SliceModel.h"
+#include "models/TransmitModel.h"
 
 #include "TestSettingsProfile.h"
 #include "TxTestAuthority.h"
@@ -35,6 +41,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <memory>
 #include <numbers>
 #include <span>
 #include <vector>
@@ -66,6 +73,13 @@ struct Hl2CodecMicTestAccess {
         return on;
     }
     static void setKeyed(Hl2Backend& b, bool keyed) { b.m_keyed = keyed; }
+    static bool keyed(const Hl2Backend& b) { return b.m_keyed; }
+    static void startSession(Hl2Backend& b)
+    {
+        QMetaObject::invokeMethod(b.m_metis, [m = b.m_metis] {
+            MetisClientTestAccess::setStreaming(*m);
+        }, Qt::BlockingQueuedConnection);
+    }
     static bool configureTxDsp(Hl2Backend& b)
     {
         bool ok = false;
@@ -326,6 +340,21 @@ static void sourcePolicy()
           "another source's block in the last 200 ms: the codec yields");
     check(codecMicFeeds(MicSource::Codec, true, false, 1000, 1000 - kCodecMicYieldMs),
           "200 ms after another source's block, no source owning the over: the codec feeds");
+
+    using Ptt = TransmitModel::PttSource;
+    for (const Ptt voice : {Ptt::Mox, Ptt::Footswitch}) {
+        check(TransmitModel::radioMicrophoneMayFeed(voice, QStringLiteral("USB"))
+                  && TransmitModel::radioMicrophoneMayFeed(voice, QStringLiteral("FM")),
+              "MOX/PTT or a footswitch in a voice mode: the codec may feed");
+        for (const char* mode : {"DIGU", "DIGL", "CW", "RTTY", "DFM", ""}) {
+            check(!TransmitModel::radioMicrophoneMayFeed(voice, QString::fromLatin1(mode)),
+                  "an operator key in a data, CW or unknown mode: the codec may not feed");
+        }
+    }
+    for (const Ptt other : {Ptt::TciHardware, Ptt::Tune, Ptt::Dax, Ptt::Atu, Ptt::Wspr, Ptt::Cat}) {
+        check(!TransmitModel::radioMicrophoneMayFeed(other, QStringLiteral("USB")),
+              "TCI, TUNE, DAX, ATU, WSPR and CAT overs: the codec may not feed, even in USB");
+    }
 }
 
 static void metisCapture()
@@ -521,6 +550,100 @@ static void backendFeedsTxDsp()
     Access::setKeyed(b, false);
 }
 
+// RadioModel keys a socket-free HL2 with MIC selected and the host hold still
+// false. Codec blocks arrive between engagement and any host/DAX block or hold.
+static void keyOnAdmission()
+{
+    using Access = Hl2CodecMicTestAccess;
+    using Field = TransmitControlRequest::Field;
+    using Ptt = TransmitModel::PttSource;
+    qunsetenv("AETHER_AUTOMATION");
+    setHostOffersTransmit(true);
+    RadioModel model;
+    model.setBackendForTest(std::make_unique<Hl2Backend>(), QStringLiteral("hl2"));
+    auto* b = static_cast<Hl2Backend*>(model.backend());
+    Access::startSession(*b);
+    Access::setHardware(*b, Hl2HardwareOptions::Codec::Ak4951);
+    check(Access::configureTxDsp(*b), "key-on fixture: TX DSP configured");
+    check(model.automationApplySliceFixture(0, QStringLiteral("A")) && model.slice(0),
+          "key-on fixture: TX slice installed");
+    b->requestTransmitControl({Field::MicInput, QStringLiteral("MIC")});
+    b->setMicGain(100);
+    model.setHostMicrophoneHeld(false);
+
+    std::vector<float> tone48(4800);
+    for (std::size_t n = 0; n < tone48.size(); ++n) {
+        tone48[n] = static_cast<float>(toneAt48k(static_cast<int>(n), 0.1)) / 32768.0f;
+    }
+    QSignalSpy meters(b, &IRadioBackend::meterUpdate);
+    const auto micPeaks = [&meters] {
+        int n = 0;
+        for (const auto& args : meters) {
+            n += args.at(0).toString() == QStringLiteral("TX:MICPEAK") ? 1 : 0;
+        }
+        return n;
+    };
+    const auto setMode = [&model](const char* mode) {
+        SliceDelta delta;
+        delta.txSlice = true;
+        delta.mode = QString::fromLatin1(mode);
+        model.slice(0)->applyChanges(delta);
+    };
+    const auto codecBlocks = [&] {
+        for (int i = 0; i < 4; ++i) {
+            Access::codecMic(*b, tone48);
+        }
+        Access::drainTxDsp(*b);
+        QCoreApplication::processEvents();
+    };
+    // Keys from `source`, feeds codec blocks, reports whether any reached the
+    // TX DSP or its resampler, and unkeys.
+    const auto overAdmits = [&](Ptt source, const char* mode, bool* keyed) {
+        setMode(mode);
+        meters.clear();
+        model.setTransmit(true, source);
+        *keyed = Access::keyed(*b);
+        codecBlocks();
+        const bool fed = micPeaks() > 0 || Access::resamplerPrimed(*b);
+        model.setTransmit(false, source);
+        return fed;
+    };
+
+    bool keyed = false;
+    setMode("USB");
+    meters.clear();
+    model.setTransmit(true, Ptt::Mox);
+    keyed = Access::keyed(*b);
+    codecBlocks();
+    check(keyed && waitFor([&] { return micPeaks() >= 4; }),
+          "control: a USB MOX over keys and the codec reaches the TX DSP");
+    model.setTransmit(false, Ptt::Mox);
+    check(!Access::keyed(*b), "control: MOX off unkeys");
+
+    meters.clear();
+    Access::setKeyed(*b, true);
+    codecBlocks();
+    check(micPeaks() == 0 && !Access::resamplerPrimed(*b),
+          "after a voice over, a key that hands no new context: the codec feeds nothing");
+    Access::setKeyed(*b, false);
+
+    const struct { Ptt source; const char* keys; const char* what; } refused[] = {
+        {Ptt::Wspr, "precondition: the WSPR over keys the backend",
+         "WSPR over, hold not yet arrived: no codec block reaches the TX DSP"},
+        {Ptt::Dax, "precondition: the DAX over keys the backend",
+         "DAX over, hold not yet arrived: no codec block reaches the TX DSP"},
+        {Ptt::Cat, "precondition: the CAT over keys the backend",
+         "CAT over: no codec block reaches the TX DSP"},
+        {Ptt::TciHardware, "precondition: the TCI PTT over keys the backend",
+         "TCI PTT over: no codec block reaches the TX DSP"},
+    };
+    for (const auto& r : refused) {
+        const bool fed = overAdmits(r.source, "USB", &keyed);
+        check(keyed, r.keys);
+        check(!fed, r.what);
+    }
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("hl2-codec-mic-test"));
@@ -536,6 +659,7 @@ int main(int argc, char** argv)
     metisCapture();
     backendSelection();
     backendFeedsTxDsp();
+    keyOnAdmission();
     std::printf("hl2_codec_mic_test: %s\n", g_failures == 0 ? "PASS" : "FAIL");
     return g_failures == 0 ? 0 : 1;
 }

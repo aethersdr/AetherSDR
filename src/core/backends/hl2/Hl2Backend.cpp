@@ -3938,6 +3938,9 @@ void Hl2Backend::applyKeying(bool key, const TxCoordinator::Operation& operation
     const bool keyChanged = m_keyed != key;
     if (keyChanged && !key) {
         m_sinceUnkey.start();
+        // The codec mic context lives for one over: the next key-on hands a
+        // new one, or an empty one when that over is not the operator's voice.
+        m_radioMicContext = {};
     }
     if (keyChanged && key) {
         m_keyedSwrGateClears = 0;

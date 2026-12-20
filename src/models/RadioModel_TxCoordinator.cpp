@@ -100,12 +100,17 @@ void RadioModel::setHostMicrophoneHeld(bool held)
     }
 }
 
-void RadioModel::engageRadioMicrophone()
+void RadioModel::engageRadioMicrophone(TransmitModel::PttSource source)
 {
     if (!m_backend) {
         return;
     }
     m_backend->setHostMicrophoneHeld(m_hostMicHeld);
+    const QString txMode = txSlice() ? txSlice()->mode() : m_transmitModel.txSliceMode();
+    if (!TransmitModel::radioMicrophoneMayFeed(source, txMode)) {
+        m_backend->setRadioMicrophoneContext({});
+        return;
+    }
     if (!m_radioMicProducer.valid()) {
         m_radioMicProducer = registerTxProducer(m_backend.get());
     }

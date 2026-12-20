@@ -5913,7 +5913,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
         // stream so D-STAR is emitted only when that selected slice is DSTR.
         syncDigitalVoiceTxSelection(true);
         emit localTransmitEngaged();
-        engageRadioMicrophone();
+        engageRadioMicrophone(source);
     }
     // Key through the SEAM, not with a raw Flex command. This used to be
     // sendCmd("xmit N"), which meant IRadioBackend::setKeying had no callers at

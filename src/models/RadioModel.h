@@ -1107,8 +1107,10 @@ public:
                                         std::function<void()> observer);
     TxCoordinator::Context captureTxMedia(const TxCoordinator::Producer& producer) const;
     // Hands the backend the media context for its own microphone input
-    // (IRadioBackend::setRadioMicrophoneContext) at each local transmit engagement.
-    void engageRadioMicrophone();
+    // (IRadioBackend::setRadioMicrophoneContext) at each local transmit
+    // engagement, before keying: an empty one unless the over is the
+    // operator's voice (TransmitModel::radioMicrophoneMayFeed).
+    void engageRadioMicrophone(TransmitModel::PttSource source);
     // Mirrors AudioEngine's DAX TX mode to the backend, so a radio-side
     // microphone input is off whenever the computer microphone is.
     void setHostMicrophoneHeld(bool held);
