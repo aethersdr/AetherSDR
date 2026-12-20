@@ -107,6 +107,11 @@ void testRouting()
     check("a playing voice keyer is not", !computerMicFeedsTransmit(flex, u"PC", false, true, true));
     check("HL2 whatever the mic selection", computerMicFeedsTransmit(hl2, u"MIC", false, false, false));
     check("HL2 with DAX TX is not", !computerMicFeedsTransmit(hl2, u"PC", true, true, false));
+    RadioCapabilities hl2Codec = hl2;
+    hl2Codec.hasSelectableMicInputs = true;
+    check("HL2+ with the codec MIC selected is not",
+          !computerMicFeedsTransmit(hl2Codec, u"MIC", false, true, false));
+    check("HL2+ with PC selected", computerMicFeedsTransmit(hl2Codec, u"PC", false, true, false));
     check("Icom with PC Audio on", computerMicFeedsTransmit(icom, u"MIC", false, true, false));
     check("Icom with PC Audio off is not", !computerMicFeedsTransmit(icom, u"MIC", false, false, false));
     check("RADE encodes the microphone", computerMicFeedsTransmit(flex, u"MIC", true, true, false, true));

@@ -132,7 +132,8 @@ enum class NoInputDeviceWording { NoVoiceRf, NoComputerVoice };
         return false;
     }
     if (caps.hostModulates) {
-        return true;
+        // An HL2+ with its codec MIC selected transmits that input instead.
+        return !caps.hasSelectableMicInputs || micSelection == u"PC";
     }
     if (caps.takesTxAudioOverSeam) {
         return pcAudioEnabled;
