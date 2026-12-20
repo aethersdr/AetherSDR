@@ -831,6 +831,7 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
     // After the trx map is seeded and wired, which the gain lines name.
     registerRxGainGroups();
     registerTxPowerMaxGroup();
+    registerActiveSliceGroup();
 }
 
 TciServer::~TciServer()
@@ -1039,11 +1040,39 @@ void TciServer::publishActiveTrx()
     for (auto& c : m_clients) {
         if (c.protocol) c.protocol->setActiveSlice(trx, letter);
     }
-    // trx < 0 means the focused slice is gone and nothing has claimed focus
-    // yet; stay silent rather than announce a slice that does not exist. The
-    // radio's next activeChanged brings us back.
-    if (trx >= 0 && !m_clients.isEmpty())
-        broadcast(QStringLiteral("active_slice:%1,%2;").arg(trx).arg(letter));
+    if (!m_clients.isEmpty()) {
+        if (const QString line = activeSliceStateLine(); !line.isEmpty()) {
+            broadcastExtension(line);
+        }
+    }
+}
+
+QString TciServer::activeSliceStateLine() const
+{
+    if (!m_model || !m_model->isConnected() || m_activeTrx < 0) {
+        return {};
+    }
+    return QStringLiteral("aethersdr_active_slice:%1,%2;").arg(m_activeTrx).arg(m_activeLetter);
+}
+
+void TciServer::registerActiveSliceGroup()
+{
+    TciExtensionSet::Group group;
+    group.token = QStringLiteral("active_slice");
+    group.commands = {QStringLiteral("aethersdr_active_slice")};
+    group.offered = [this] { return m_model && m_model->isConnected(); };
+    group.stateLines = [this] {
+        const QString line = activeSliceStateLine();
+        return line.isEmpty() ? QStringList{} : QStringList{line};
+    };
+    group.handle = [this](const QString&, const QStringList& args) {
+        TciExtensionSet::Result result;
+        if (args.isEmpty()) {
+            result.reply = activeSliceStateLine();
+        }
+        return result;
+    };
+    registerExtensionGroup(std::move(group));
 }
 
 void TciServer::setTxGain(float gain)
@@ -1128,10 +1157,7 @@ void TciServer::onClientOpened(std::shared_ptr<TciClientLifetime> lifetime,
 void TciServer::addClient(TciClient* ws)
 {
     auto* protocol = new TciProtocol(m_model, &m_routingState, &m_trxMap);
-    // Seed GUI focus so this client's init burst and any `active_slice`
-    // GET report the current slice, not a stale scan (#4160). Stays -1
-    // if no focus change has been observed yet, in which case the
-    // protocol falls back to scanning.
+    // Seed the legacy `active_slice` GET from the current GUI focus.
     protocol->setActiveSlice(m_activeTrx, m_activeLetter);
     // The IQ rate is shared across clients; a client joining after another
     // has moved it must not be told the 48000 default in its init burst.
@@ -4027,10 +4053,9 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
                       .arg(trx).arg(locked ? "true" : "false"));
     });
 
-    // GUI focus → `active_slice:trx;` broadcast (#4160) so control surfaces follow
-    // the operator. Only the true edge is relayed (the gaining slice's edge is
-    // authoritative). Focus is remembered by slice identity, since trx is
-    // positional (see publishActiveTrx()).
+    // Control surfaces follow GUI focus through the opt-in extension. Only
+    // the gaining slice's edge is authoritative, and the sticky map converts
+    // its identity to a TCI receiver number.
     connect(slice, &SliceModel::activeChanged, this, [this, slice](bool active) {
         if (!active) return;
         m_activeSlice = slice;

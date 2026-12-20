@@ -406,7 +406,7 @@ as it needs, and may send none. On a Hermes-Lite 2 with one receiver, for
 example:
 
 ```
-aethersdr_ext:1,tx_filter_band,hl2,rx_antenna,tx_antenna,rx_rf_gain,rx_auto_rf_gain,rx_overload,tx_power_max;
+aethersdr_ext:1,tx_filter_band,hl2,rx_antenna,tx_antenna,rx_rf_gain,rx_auto_rf_gain,rx_overload,tx_power_max,active_slice;
 aethersdr_tx_filter_band:0,100,2900;
 aethersdr_hl2_filter_board:n2adr_rxtx,false;
 aethersdr_rx_antennas:0,ANT;
@@ -418,6 +418,7 @@ aethersdr_rx_rf_gain:0,20;
 aethersdr_rx_auto_rf_gain:false;
 aethersdr_rx_overload:clean,false,0;
 aethersdr_tx_power_max:0,5;
+aethersdr_active_slice:0,A;
 ```
 
 On a radio that offers no item, the answer is `aethersdr_ext:1;` alone.
@@ -429,8 +430,9 @@ On a radio that offers no item, the answer is `aethersdr_ext:1;` alone.
   that changes. A command for an item not in the list is ignored.
 - The enable is per connection. `aethersdr_ext_enable:false;` stops all
   extension traffic to that client, and so does disconnecting.
-- The older extensions (`rx_record`, `rx_play`, `tx_gain`, `active_slice`,
-  `rx_ctun_ex`) work without the enable, as before.
+- The older extensions (`rx_record`, `rx_play`, `tx_gain`, `rx_ctun_ex`)
+  work without the enable. The legacy `active_slice` command is an explicit
+  read.
 
 #### Asking for a new extension
 
@@ -462,6 +464,21 @@ saying so on the pull request. The contributor rules are in
 [`AGENTS.md`](https://github.com/aethersdr/AetherSDR/blob/main/AGENTS.md#tci-extensions-beyond-tci-21)
 and were ruled on
 [#7312](https://github.com/aethersdr/AetherSDR/issues/7312).
+
+#### Focused slice: `active_slice`
+
+After enabling the extension set, a controller receives
+`aethersdr_active_slice:<trx>,<letter>;` for the currently focused slice and
+when focus moves or the radio changes that slice's letter. To ask for the
+current focus, send `aethersdr_active_slice;`. With no focused slice, the
+server sends no state line or reply. The control surface follows the main
+window's selection and can still choose its own receiver for other commands.
+
+Clients upgrading from the automatic legacy `active_slice` messages must
+enable the extension and read `aethersdr_active_slice`. The legacy
+`active_slice;` or `active_slice:<trx>;` queries still answer when a slice has
+focus. The server sends no automatic active-slice messages in the initial
+TCI burst.
 
 #### TX passband: `tx_filter_band`
 
