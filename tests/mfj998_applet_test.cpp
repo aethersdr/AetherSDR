@@ -92,8 +92,18 @@ const char* kKeyed = R"js({"type":"tuner","model":"MFJ-998","connected":true,"aw
  "live":{"fwd":3930,"ref":40,"flags":"1C","noValue":false,"watts":393.0,"refWatts":4.0,"swr":1.22},
  "swrRead":{"swr":1.3,"agoMs":400},"frequency":{"kHz":14225,"agoMs":0},
  "lc":{"cPf":186,"lUh":0.85,"antenna":1,"ampRelay":true,"mode":"auto","agoMs":9000},
- "telemetryMs":200,"controlAllowed":true,"tuneAllowed":true,
+ "telemetryMs":200,"controlAllowed":true,"tuneAllowed":true,"tuneReady":"tunehigh",
  "over":{"n":120,"max":393.0,"avg":67.5,"refMax":4.0}})js";
+
+// A 15 W carrier with the Amplifier Bypass Control on: the manual's TUNE
+// conditions hold, the TUNE key is lit.
+const char* kTuneReady = R"js({"type":"tuner","model":"MFJ-998","connected":true,"awake":true,"tuning":false,
+ "antenna":1,"network":"in","stickyTune":false,
+ "live":{"fwd":150,"ref":20,"flags":"1C","noValue":false,"watts":15.0,"refWatts":2.0,"swr":2.13},
+ "swrRead":{"swr":2.1,"agoMs":300},"frequency":{"kHz":7150,"agoMs":0},
+ "lc":{"cPf":186,"lUh":0.85,"antenna":1,"ampRelay":true,"mode":"semi","agoMs":9000},
+ "telemetryMs":200,"controlAllowed":true,"tuneAllowed":true,"tuneReady":"",
+ "over":{"n":12,"max":15.0,"avg":15.0,"refMax":2.0}})js";
 
 // Bypassed with BYPASS (05 01), in SEMI: the snapshot taken before it, still
 // eligible for RESTORE.
@@ -188,10 +198,24 @@ int main(int argc, char** argv)
     key(applet, "Inductance up one step")->click();
     key(applet, "Inductance down one step")->click();
     report("keyed: L keys ask for lUp / lDown", requested == QStringList{"lUp", "lDown"});
-    report("keyed: TUNE usable", key(applet, "Ask the tuner to tune")->isEnabled());
+    report("keyed at 393 W: TUNE dark and dimmed, the manual's 100 W limit in the tooltip",
+           !key(applet, "Ask the tuner to tune")->isEnabled() && !key(applet, "Ask the tuner to tune")->property("lit").toBool()
+           && key(applet, "Ask the tuner to tune")->toolTip().contains("100 W"));
     report("keyed: BYPASS and C side dimmed (receive only)", !key(applet, "Bypass the tuner")->isEnabled()
            && !key(applet, "Capacitor side")->isEnabled());
     save(&frame, "mfj998-keyed");
+
+    applet->setSnapshot(json(kTuneReady));
+    report("15 W, amp bypass control on: TUNE lit and usable", key(applet, "Ask the tuner to tune")->isEnabled()
+           && key(applet, "Ask the tuner to tune")->property("lit").toBool()
+           && key(applet, "Ask the tuner to tune")->accessibleDescription().contains("Ready to tune"));
+    save(&frame, "mfj998-tune-ready");
+    QJsonObject ampOff = json(kTuneReady);
+    ampOff["tuneReady"] = QStringLiteral("ampbypassoff");
+    applet->setSnapshot(ampOff);
+    report("amp bypass control off: TUNE dark, reason given", !key(applet, "Ask the tuner to tune")->isEnabled()
+           && !key(applet, "Ask the tuner to tune")->property("lit").toBool()
+           && key(applet, "Ask the tuner to tune")->accessibleDescription().contains("Amplifier Bypass Control is off"));
 
     applet->setSnapshot(json(kBypass));
     report("bypass: L / C read 0", label(applet, "Inductance")->text().contains("0.00")

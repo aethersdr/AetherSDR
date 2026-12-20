@@ -57,6 +57,8 @@ QString buttonStyle()
         "QPushButton:hover { background: {{color.background.1}}; }"
         "QPushButton:checked { background: {{color.accent}}; border: 1px solid {{color.accent}}; "
         "color: {{color.background.0}}; }"
+        "QPushButton[lit=\"true\"] { background: {{color.accent.success}}; border: 1px solid {{color.accent.success}}; "
+        "color: {{color.background.0}}; }"
         "QPushButton:disabled { background: {{color.background.0}}; border: 1px solid {{color.border.subtle}}; "
         "color: {{color.text.disabled}}; }");
 }
@@ -570,13 +572,31 @@ void Mfj998Applet::refresh()
         m_saved->setText(tr("Bypass snapshot: %1 \xe2\x80\x94 RESTORE not available: %2")
                              .arg(snapText, snap.value("blockedBy").toString()));
     }
+    // TUNE is lit (green) and usable only while the MFJ-998 manual's
+    // conditions hold: RF at 5 - 100 W and the tuner's Amplifier Bypass
+    // Control on. Otherwise it is dimmed with the reason.
     QString tuneWhy = common;
     if (tuneWhy.isEmpty() && !s.value("tuneAllowed").toBool()) {
         tuneWhy = refusalText(QStringLiteral("disabled"));
     } else if (tuneWhy.isEmpty() && !awake) {
         tuneWhy = refusalText(QStringLiteral("norf"));
+    } else if (tuneWhy.isEmpty()) {
+        const QString ready = s.contains("tuneReady") ? s.value("tuneReady").toString() : QStringLiteral("powerunknown");
+        if (!ready.isEmpty()) {
+            tuneWhy = refusalText(ready);
+        }
     }
-    enableWithReason(m_tune, tuneWhy, tr("Ask the tuner to tune. Needs RF on the line; nothing here keys the radio."));
+    const bool lit = tuneWhy.isEmpty();
+    if (m_tune->property("lit").toBool() != lit) {
+        m_tune->setProperty("lit", lit);
+        m_tune->style()->unpolish(m_tune);
+        m_tune->style()->polish(m_tune);
+    }
+    enableWithReason(m_tune, tuneWhy,
+        lit ? tr("Ready to tune: RF at 5 - 100 W and the tuner's Amplifier Bypass Control on (MFJ-998 manual). "
+                 "Press to ask the tuner to tune; nothing here keys the radio.")
+            : tr("Ask the tuner to tune. Lights green when RF is at 5 - 100 W and the tuner's Amplifier Bypass "
+                 "Control is on (MFJ-998 manual); nothing here keys the radio."));
 
     const QJsonObject cmd = s.value("lastCommand").toObject();
     if (cmd.isEmpty()) {

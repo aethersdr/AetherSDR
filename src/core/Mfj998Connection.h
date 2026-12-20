@@ -118,8 +118,13 @@ public:
     void setDiagnostic(bool on);
 
     // Sends FE FE 06 01 01 00 F8 FD once, never again by itself. Returns false with a reason
-    // ("disabled", "offline", "norf", "tuning", "busy") when it does not.
+    // (tuneReadiness(), or "busy") when it does not.
     bool requestTune(QString* reason);
+    // "" when the MFJ-998 manual's TUNE conditions hold: RF at 5 - 100 W by
+    // the tuner's own fresh reading and its Amplifier Bypass Control on;
+    // else disabled, offline, detecting, norf, tuning, powerunknown,
+    // tunelow, tunehigh, ampunknown or ampbypassoff.
+    const char* tuneReadiness() const;
 
     // The current snapshot: decoded state plus connection fields.
     QJsonObject snapshot() const;

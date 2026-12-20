@@ -91,7 +91,7 @@ When a key cannot be used, it is dimmed and its tooltip says why. If the tuner r
 Antenna, amplifier relay, AUTO / SEMI, the capacitor side, **BYPASS** and **RESTORE** are refused while the radio transmits or RF is on the line. On the air, AetherSDR follows the MFJ-998 manual (Version 1G):
 
 - **L and C steps**: "Manual tuning must only be attempted under low power (less than 20 watts) conditions." A step needs the tuner's own power reading from the last second under 20 W, and no reading of 20 W or more in the last 1.2 s. The check is made again just before the step is sent.
-- **TUNE**: the transmitter must be keyed "with at least five watts", and the manual allows at most 100 W while tuning (20 W without foldback); tune at about 10-30 W. The manual also says "any in-line amplifier must be bypassed" while tuning, so **TUNE** is refused unless the tuner reports its Amplifier Bypass Control on.
+- **TUNE**: the transmitter must be keyed "with at least five watts", and the manual allows at most 100 W while tuning (20 W without foldback); tune at about 10-30 W. The manual also says "any in-line amplifier must be bypassed" while tuning, so **TUNE** is refused unless the tuner reports its Amplifier Bypass Control on. The **TUNE** key lights green while these conditions hold, by the tuner's own power reading; otherwise it is dimmed and its tooltip says why.
 - **STORE**: "Settings with SWR greater than 3.0 will not be stored." On the air, **STORE** is refused when the SWR read on this carrier is over 3.0. The manual sets no power limit for it.
 
 Without a fresh power reading these requests are refused. A power reading the tuner sends garbled counts as unknown, never as zero.

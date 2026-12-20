@@ -56,7 +56,9 @@ Mfj998Connection::Mfj998Connection(QObject* parent)
     m_tickTimer = new QTimer(this);
     m_tickTimer->setInterval(1000);
     connect(m_tickTimer, &QTimer::timeout, this, [this]() {
-        if (m_tracker.status().tuning) {
+        // While tuning, and while RF is on (the TUNE key goes dark when the
+        // power reading goes stale).
+        if (m_tracker.status().tuning || m_tracker.status().awake) {
             publish();
         } else {
             m_tickTimer->stop();
@@ -582,7 +584,7 @@ void Mfj998Connection::onReadyRead()
                                        << (e.kind == Mfj998::EventKind::BadFrame ? "(bad frame)" : "(stray)");
         }
     }
-    if (m_tracker.status().tuning && !m_tickTimer->isActive()) {
+    if ((m_tracker.status().tuning || m_tracker.status().awake) && !m_tickTimer->isActive()) {
         m_tickTimer->start();
     }
     if (changed && m_pollState == PollState::Idle) {
@@ -1550,45 +1552,54 @@ void Mfj998Connection::sendChained()
     m_stepTimer->start(op.write ? op.replyMs : 200);
 }
 
-bool Mfj998Connection::requestTune(QString* reason)
+// "" when the MFJ-998 manual's conditions for TUNE hold; else the reason.
+// The applet lights the TUNE key by it.
+const char* Mfj998Connection::tuneReadiness() const
 {
-    auto refuse = [reason](const char* r) { if (reason){ *reason = QString::fromLatin1(r);
-} return false; };
     if (!m_tuneAllowed) {
-        return refuse("disabled");
+        return "disabled";
     }
     if (!isOpen()) {
-        return refuse("offline");
+        return "offline";
     }
     if (detectingBaud()) {
-        return refuse("detecting");
+        return "detecting";
     }
-    if (!m_tracker.status().awake) {
-        return refuse("norf");  // the tuner tunes only with RF
+    const Mfj998::Status& st = m_tracker.status();
+    if (!st.awake) {
+        return "norf";  // the tuner tunes only with RF
     }
-    if (m_tracker.status().tuning) {
-        return refuse("tuning");
+    if (st.tuning) {
+        return "tuning";
     }
     // Manual: "keyed first with at least five watts", at most "100 watts with
     // foldback" while tuning, and "any in-line amplifier must be bypassed":
     // the tuner's Amplifier Bypass Control does that when it is on.
-    {
-        double w = 0;
-        if (!powerNow(&w)) {
-            return refuse("powerunknown");
-        }
-        if (w < kTuneMinWatts) {
-            return refuse("tunelow");
-        }
-        if (w > kTuneMaxWatts) {
-            return refuse("tunehigh");
-        }
-        if (m_tracker.status().ampRelay < 0) {
-            return refuse("ampunknown");
-        }
-        if (m_tracker.status().ampRelay == 0) {
-            return refuse("ampbypassoff");
-        }
+    double w = 0;
+    if (!powerNow(&w)) {
+        return "powerunknown";
+    }
+    if (w < kTuneMinWatts) {
+        return "tunelow";
+    }
+    if (w > kTuneMaxWatts) {
+        return "tunehigh";
+    }
+    if (st.ampRelay < 0) {
+        return "ampunknown";
+    }
+    if (st.ampRelay == 0) {
+        return "ampbypassoff";
+    }
+    return "";
+}
+
+bool Mfj998Connection::requestTune(QString* reason)
+{
+    auto refuse = [reason](const char* r) { if (reason){ *reason = QString::fromLatin1(r);
+} return false; };
+    if (const char* why = tuneReadiness(); *why) {
+        return refuse(why);
     }
     // The on-air SWR read gives way to the operator's request.
     if (m_pollState != PollState::Idle && m_pollQueue.size() == 1 && m_pollQueue.first().airRead) {
@@ -1692,6 +1703,7 @@ QJsonObject Mfj998Connection::snapshot() const
     o["connected"] = isOpen();
     o["port"] = m_portName;
     o["tuneAllowed"] = m_tuneAllowed;
+    o["tuneReady"] = QString::fromLatin1(tuneReadiness());  // "" = the manual's TUNE conditions hold
     o["readsEnabled"] = m_readsEnabled;
     o["controlAllowed"] = m_controlAllowed;
     if (!m_lastCommand.isEmpty()) {
