@@ -4,6 +4,7 @@
 // through RadioModel like the desktop controls, re-sent when a receiver or its
 // range moves, and notified to enabled clients only. Socket-free; nothing keys.
 
+#include "TciExtensionTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/TciClient.h"
@@ -64,7 +65,8 @@ public:
     }
     static QStringList offeredTokens(TciServer& server)
     {
-        return server.m_extensions.offeredTokens();
+        return TciExtensionTestSupport::withoutActiveSliceToken(
+            server.m_extensions.offeredTokens());
     }
 };
 
@@ -217,7 +219,7 @@ struct Wire {
     void send(const char* text) { emit client->textMessageReceived(QString::fromLatin1(text)); }
     QStringList take()
     {
-        QStringList out = extensionLines(rx);
+        QStringList out = TciExtensionTestSupport::withoutActiveSlice(extensionLines(rx));
         rx.clear();
         return out;
     }
