@@ -12,13 +12,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Stronger packet decoding and an ANSI-BBS terminal in AetherModem · a steadier networked Icom · live values and spoken status for screen readers · LP-500 and LP-700 wattmeters · SmartLink sessions owned by the engine
 
-176 merged changes from 11 human contributors, AetherClaude and three Dependabot updates within that total. AetherModem decodes weaker packets, holds connected links together on fading paths and gets a direct-typing terminal. Networked Icom sessions run on their own thread and keep a radio's host name, and the main panels, meters and tuner and amplifier controls tell a screen reader what changed. The Hermes-Lite 2 gains the AK4951 board's microphone and a receive level calibration. Underneath, the engine owns SmartLink accounts and sessions, the ThumbDV helper checks every reply it acts on, and source builds need GCC 16.
+176 merged changes from 11 human contributors, AetherClaude and three Dependabot updates within that total. AetherModem decodes weaker packets, holds connected links together on fading paths and gets a direct-typing terminal. Networked Icom sessions run on their own thread and keep a radio's host name, and the main panels, meters and tuner and amplifier controls tell a screen reader what changed. The Hermes-Lite 2 gains the AK4951 board's microphone and a receive level calibration. Underneath, the engine owns SmartLink accounts and sessions, the ThumbDV helper checks every reply it acts on, and source builds with GNU compilers need GCC 16.
 
 **Before you update:**
 
-- **Building from source needs GCC 16** or, on Linux, Clang 23. The prebuilt AppImages don't (#7875).
+- **Source builds with GNU compilers need GCC 16 or newer.** Clang on Linux has to be 23 or newer, and libstdc++ has to be GCC 16's or newer. Apple's Clang and MSVC are not affected, and the prebuilt AppImages carry their own runtime (#7875).
 - **MQTT with Use TLS on no longer connects in the official packages**, which are built without MQTT TLS. They used to send plaintext instead (#7971).
-- **SmartLink now enforces the saved certificate pin.** If a radio's certificate has changed, AetherSDR asks before connecting (#7396).
+- **SmartLink now enforces saved certificate pins.** If the certificate at an address you have used before has changed, the desktop asks you to review it, and a headless connection fails until you do. A new address gets its own pin on first use (#7396).
 - **An Icom you connected by host name starts once with fresh per-radio settings.** The old ones stay under its IP address (#7781).
 - **A shortcut bound to a WIN key has to be bound again** (#7852).
 
@@ -117,7 +117,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Project and packaging
 
-- **GCC 16 for every Linux build (#7875).** CI and both AppImages use one pinned GCC 16.2 toolchain, which this repository also publishes for older distributions. The x86_64 AppImage still runs on Ubuntu 22.04, and the aarch64 one needs glibc 2.38.
+- **GCC 16 for the official Linux builds (#7875).** CI and both AppImages use one pinned GCC 16.2 toolchain, which this repository also publishes for older distributions. The x86_64 AppImage still runs on Ubuntu 22.04, and the aarch64 one needs glibc 2.38.
 - Two build fixes already in the v26.12.3 downloads are credited here: the x86_64 AppImage builds again (#7865), and the Intel DMG build gets past its cache setup (#7868).
 - CI: raw keying commands outside the transmit owners fail a check, and the files that can request transmit are listed (#7949, RFC #6435). Full Suite runs one push at a time (#7984), Windows caches follow the compiler build (#8016), the system-libraries canary fits its runner (#8036), and a test program that never runs is flagged (#7898).
 - The D-STAR helper loses its unused code (#7972, #7974, #7976, #7978, #7979, #7982, #7985, #7988) and builds with compiler warnings on (#7989, #7990, #7991, #7992, #7993).

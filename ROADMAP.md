@@ -477,8 +477,8 @@ complete list are in [`CHANGELOG.md`](CHANGELOG.md).
   accounts, certificates and remote sessions. RFC #3849 (v26.12.4).
 - **Hermes-Lite 2 microphone and meter** — the AK4951 board's microphone as a
   transmit source, and a receive level calibration (v26.12.4).
-- **GCC 16 builds** — CI, both AppImages and source builds use the current
-  compiler; the x86_64 AppImage still runs on Ubuntu 22.04 (v26.12.4).
+- **GCC 16 builds** — CI, both AppImages and source builds with GNU compilers
+  use GCC 16; the x86_64 AppImage still runs on Ubuntu 22.04 (v26.12.4).
 - **Advanced DSP for FlexRadio** — the radio's own NR, NRL, NRF, ANF, ANFL and
   ANFT parameters in one window, on SmartSDR 4.3.16 or later (v26.12.3).
 - **RTTY tuning indicator** — the VFO flag shows each tone against its line.
