@@ -452,6 +452,28 @@ void MainWindow::activateRADE(int sliceId)
         return;
     }
 
+    // Flex C-QUAM and RADE both play through feedDecodedSpeech(), so their
+    // blocks would interleave. On the same slice the operator is switching to
+    // RADE, so stop C-QUAM first (restoring the mute state saved below). On
+    // another slice, refuse before any station state changes, mirroring
+    // startCquamFlex().
+    if (m_cquamDemod) {
+        if (m_cquamSliceId != sliceId) {
+            if (auto* sw = spectrumForSlice(s)) {
+                if (auto* vfo = sw->vfoWidget(sliceId))
+                    vfo->setRadeActive(false);
+            }
+            if (m_appletPanel) {
+                m_appletPanel->phoneCwApplet()->setRadeActive(false);
+                if (auto* applet = m_appletPanel->radeApplet())
+                    applet->setRadeActive(false);
+            }
+            statusBar()->showMessage(tr("RADE cannot run while C-QUAM stereo is active."), 5000);
+            return;
+        }
+        deactivateCquam();
+    }
+
     // Capture TX slice owner before potentially moving the badge, so the
     // failure path can restore it.  -1 means no TX slice existed.
     int prevTxSliceId = sliceId;
