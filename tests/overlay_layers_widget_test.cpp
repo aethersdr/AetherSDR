@@ -51,6 +51,22 @@ struct SpectrumOffscreenTestAccess {
         return available && w.m_frequencyPreviewOverlayBaseCenterMhz == expected;
     }
     static QImage picture(SpectrumWidget& w, const QSize& size) { return w.scaledBackground(size); }
+    static bool dragReusesPhoto(SpectrumWidget& w)
+    {
+        w.m_draggingDivider = true;
+        const bool first = w.scaledBackground(QSize(640, 210)).size() == QSize(640, 210);
+        const qint64 decoded = w.m_bgDragSource.cacheKey();
+        const bool second = w.scaledBackground(QSize(640, 220)).size() == QSize(640, 220);
+        w.m_draggingDivider = false;
+        return first && second && !w.m_bgDragSource.isNull()
+            && w.m_bgDragSource.cacheKey() == decoded;
+    }
+    static int x(const SpectrumWidget& w, double mhz) { return w.mhzToX(mhz); }
+    static void pointer(SpectrumWidget& w, const QPoint& at) { w.updateTrackedCursorState(at, true); }
+    static void ageConfirmations(SpectrumWidget& w, qint64 ms)
+    {
+        for (qint64& stamp : w.m_spotConfirmedMs) { stamp -= ms; }
+    }
     static void paintIfDirty(SpectrumWidget& w)
     {
         if (!markers(w)) { return; }
@@ -149,6 +165,39 @@ void layers()
           "label weights match between a full rebuild and a dBm strip update");
 }
 
+void floorAndHover()
+{
+    SpectrumWidget w;
+    prepare(w);
+    const auto feed = [&](float dbm) {
+        for (int i = 0; i < 60; ++i) { w.updateSpectrum(QVector<float>(1024, dbm)); }
+    };
+    feed(-110.0f);
+    Access::clean(w);
+    feed(-95.0f);
+    check(!Access::markers(w), "a moving noise floor alone keeps the frequency layer");
+    w.setSliceOverlayAdaptive(0, true);
+    feed(-95.0f);
+    Access::clean(w);
+    feed(-95.0f);
+    check(!Access::markers(w), "a steady noise floor keeps the adaptive markers");
+    feed(-110.0f);
+    check(Access::markers(w), "adaptive markers follow the measured noise floor");
+
+    w.setShowTuneGuides(false);
+    w.setShowCursorFreq(true);
+    const QPoint at(Access::x(w, 14.06), 100);
+    Access::pointer(w, at);
+    w.setTnfMarkers({{1, 14.06, 1000, 1, false}});
+    Access::clean(w);
+    Access::pointer(w, at);
+    check(Access::scale(w), "a TNF under a still pointer hides the cursor readout");
+    w.setTnfMarkers({});
+    Access::clean(w);
+    Access::pointer(w, at);
+    check(Access::scale(w), "removing that TNF restores the cursor readout");
+}
+
 void sql()
 {
     SpectrumWidget w;
@@ -208,6 +257,8 @@ void spots()
     check(Access::markers(w), "filter expiry repaints the cached labels");
     w.setSmartSpotFilterDelayS(0);
     Access::paintIfDirty(w);
+    // Three quiet minutes without a repaint must not use up the grace period.
+    Access::ageConfirmations(w, 180000);
     w.setSHistoryMarkers({hidden});
     Access::paintIfDirty(w);
     check(Access::filterTimer(w), "lost confirmation schedules the end of its grace period");
@@ -267,6 +318,10 @@ void rotatedPhoto()
     check(result.size() == target && result.pixelColor(10, 50).blue() > 200
               && result.pixelColor(target.width() - 10, 50).red() > 200,
           "EXIF 6 rotates the lower blue band to the left before display");
+    check(QFile::remove(file.fileName())
+              && Access::picture(w, QSize(640, 200)).size() == QSize(640, 200),
+          "a deleted photo still fills a resized background");
+    check(Access::dragReusesPhoto(w), "a divider drag decodes the photo once");
 }
 } // namespace
 
@@ -276,6 +331,7 @@ int main(int argc, char** argv)
     qputenv("AETHER_WF_GPU_PREVIEW", "1");
     QApplication app(argc, argv);
     layers();
+    floorAndHover();
     sql();
     spots();
     rotatedPhoto();

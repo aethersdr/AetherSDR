@@ -13,6 +13,7 @@
 #include <span>
 #include <vector>
 #include <QHash>
+#include <QSet>
 #include <QWidget>
 #include <QPushButton>
 #include <QVector>
@@ -1954,6 +1955,7 @@ private:
     // Two-pass trimmed-mean noise floor (dBm), EMA-smoothed across ~20 frames.
     // -1000 = cold start (not yet measured).
     float m_measuredNoiseFloorDbm{-1000.0f};
+    float m_adaptiveMarkerFloorDbm{-1000.0f}; // floor at the last adaptive-marker repaint
 
     // Noise floor auto-adjust
     bool  m_noiseFloorEnable{false};
@@ -2374,6 +2376,8 @@ private:
     QImage  m_bgScaled;
     QSize   m_bgScaledSize;
     QString m_bgImagePath;
+    QByteArray m_bgImageData; // encoded file contents
+    QImage  m_bgDragSource;   // decoded photo, held only during a divider drag
     int     m_bgOpacity{80};  // 0=full image, 100=solid dark (default 80%)
     // Solid fill colour painted BENEATH the bg image (#1741).  Default
     // matches the pre-feature compositing colour so visual is unchanged
@@ -2534,6 +2538,7 @@ private:
     int    m_smartSpotFilterMatchHz{1000};  // ±Hz to count as a spot↔S-History match (#2609)
     QTimer m_spotFilterRefresh; // next warmup or confirmation expiry
     QHash<QString, qint64> m_spotConfirmedMs; // key = callsign@freqKHz → last confirmed ms
+    QSet<QString> m_spotsMatchedAtPaint; // same keys, matched by the painted S-History list
     QVector<SpotMarker> m_sHistoryMarkers;
     int  m_spotFontSize{16};
     int  m_spotMaxLevels{3};
@@ -2839,6 +2844,8 @@ private:
     // Amplitude scale change (e.g. noise-floor auto-leveling): updates only the
     // opaque right-hand strip if grid, SQL and adaptive markers are inactive.
     void markDbmScaleDirty(const char* cause = "dbmScale");
+    // Adaptive filter handles sit at the measured floor in the frequency layer.
+    void refreshAdaptiveMarkersForFloor();
     // The cursor frequency readout is on screen (same condition it paints under).
     bool cursorReadoutShowing() const;
     // Union of every flag's label band, in widget coordinates.

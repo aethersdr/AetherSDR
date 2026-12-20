@@ -81,6 +81,7 @@
 #include <QAccessible>
 #include <QAccessibleValueChangeEvent>
 #include <QAccessibleWidget>
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QCursor>
 #include <QGuiApplication>
@@ -727,12 +728,34 @@ static bool spotMarkersVisuallyEqualInRange(
     }
 }
 
-static QImage loadScaledBackgroundImage(const QString& path, const QSize& targetSize)
+static QImage coverCrop(const QImage& image, const QSize& targetSize)
 {
-    if (path.isEmpty() || targetSize.isEmpty()) {
+    const QImage expanded = image.scaled(
+        targetSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    const int cx = std::max(0, (expanded.width() - targetSize.width()) / 2);
+    const int cy = std::max(0, (expanded.height() - targetSize.height()) / 2);
+    return expanded.copy(cx, cy, targetSize.width(), targetSize.height());
+}
+
+static QImage decodeBackgroundImage(const QByteArray& encoded)
+{
+    QBuffer buffer;
+    buffer.setData(encoded);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer);
+    reader.setAutoTransform(true);
+    return reader.read();
+}
+
+static QImage loadScaledBackgroundImage(const QByteArray& encoded, const QSize& targetSize)
+{
+    if (encoded.isEmpty() || targetSize.isEmpty()) {
         return {};
     }
-    QImageReader reader(path);
+    QBuffer buffer;
+    buffer.setData(encoded);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer);
     reader.setAutoTransform(true);
     const QSize origSize = reader.size();
     if (origSize.isValid() && !origSize.isEmpty()) {
@@ -750,17 +773,11 @@ static QImage loadScaledBackgroundImage(const QString& path, const QSize& target
             return img;
         }
     }
-    QImageReader fullReader(path);
-    fullReader.setAutoTransform(true);
-    const QImage fallback = fullReader.read();
+    const QImage fallback = decodeBackgroundImage(encoded);
     if (fallback.isNull()) {
         return {};
     }
-    QImage expanded = fallback.scaled(
-        targetSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-    const int cx = std::max(0, (expanded.width() - targetSize.width()) / 2);
-    const int cy = std::max(0, (expanded.height() - targetSize.height()) / 2);
-    return expanded.copy(cx, cy, targetSize.width(), targetSize.height());
+    return coverCrop(fallback, targetSize);
 }
 
 class PerfInputScope {
@@ -9420,6 +9437,7 @@ void SpectrumWidget::updateSpectrum(const QVector<float>& binsDbm, const Spectru
                 ? frameFloor
                 : m_measuredNoiseFloorDbm * (1.0f - kAlpha)
                     + frameFloor * kAlpha;
+            refreshAdaptiveMarkersForFloor();
         }
 
         // Noise-floor auto-adjust (Display → Floor slider) follows the visible
@@ -10384,6 +10402,7 @@ void SpectrumWidget::updateKiwiSdrWaterfallRow(const QVector<float>& binsDbm,
                                     - m_measuredNoiseFloorDbm) > 0.25f)) {
                     markStaticOverlayDirty("kiwiSquelch");
                 }
+                refreshAdaptiveMarkersForFloor();
 
                 const bool useFreshLockFrame = m_noiseFloorFreshFrameCount > 0;
                 const bool noiseFloorFrameConsumed =
@@ -10522,6 +10541,10 @@ void SpectrumWidget::updateTrackedCursorState(const QPoint& localPos, bool insid
     }
     if (tnfHoverChanged) {
         markFrequencyOverlayDirty("tnfHover");
+        // The cursor readout hides while a TNF is hovered.
+        if (m_showCursorFreq) {
+            markStaticOverlayDirty("tnfHover");
+        }
     }
     updateTnfHoverPopup();
 }
@@ -12434,6 +12457,7 @@ void SpectrumWidget::mouseReleaseEvent(QMouseEvent* ev)
     }
     if (m_draggingDivider) {
         m_draggingDivider = false;
+        m_bgDragSource = {};
         setSpectrumCursor(Qt::CrossCursor);
         auto& s = AppSettings::instance();
         s.setValue(settingsKey("SpectrumSplitRatio"), QString::number(m_spectrumFrac, 'f', 3));
@@ -12807,7 +12831,15 @@ void SpectrumWidget::coalescedUpdate()
 const QImage& SpectrumWidget::scaledBackground(const QSize& size)
 {
     if (m_bgScaledSize != size) {
-        m_bgScaled = loadScaledBackgroundImage(m_bgImagePath, size);
+        if (m_draggingDivider && !m_bgImageData.isEmpty()) {
+            // Every drag step is a new size: decode once, rescale per step.
+            if (m_bgDragSource.isNull()) {
+                m_bgDragSource = decodeBackgroundImage(m_bgImageData);
+            }
+            m_bgScaled = m_bgDragSource.isNull() ? QImage{} : coverCrop(m_bgDragSource, size);
+        } else {
+            m_bgScaled = loadScaledBackgroundImage(m_bgImageData, size);
+        }
         m_bgScaledSize = size;
     }
     return m_bgScaled;
@@ -12816,10 +12848,20 @@ const QImage& SpectrumWidget::scaledBackground(const QSize& size)
 void SpectrumWidget::setBackgroundImage(const QString& path)
 {
     m_bgImagePath = path;
+    m_bgImageData.clear();
+    m_bgDragSource = {};
     m_bgScaled = {};
     m_bgScaledSize = {};
     if (!path.isEmpty()) {
-        QImageReader reader(path);
+        // Keep the encoded file so a resize still works after it is deleted or
+        // its drive is unmounted.
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly)) {
+            m_bgImageData = file.readAll();
+        }
+        QBuffer buffer(&m_bgImageData);
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer);
         const bool readable = reader.canRead();
         qDebug() << "SpectrumWidget: background image" << path
                  << "readable:" << readable
@@ -15623,6 +15665,8 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                 m_panStats.noteDirty("smartMtr");
             }
             m_overlayStaticDirty = true;
+            // Off-screen pills and the SWR plot lay themselves out around the flags.
+            m_overlayFrequencyDirty = true;
             if (!rebuildStaticOverlay) {
                 rebuildStaticOverlay = true;
                 if (!panStatsOvRebuild) {
@@ -17689,6 +17733,14 @@ void SpectrumWidget::setSHistoryMarkers(const QVector<SpotMarker>& markers)
     if (sHistPainted && m_showSpots && m_smartSpotFilter) {
         // Even an offscreen voice entry enables dimming of unmatched spots.
         visualChange = !spotMarkersVisuallyEqual(m_sHistoryMarkers, markers);
+        if (visualChange) {
+            // Spots the outgoing list confirmed were confirmed until now, however
+            // long ago the layer was painted.
+            const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+            for (const QString& key : std::as_const(m_spotsMatchedAtPaint)) {
+                m_spotConfirmedMs[key] = nowMs;
+            }
+        }
     } else if (sHistPainted) {
         const double bwMhz = effectiveBandwidthMhz();
         if (std::isfinite(m_centerMhz) && std::isfinite(bwMhz) && bwMhz > 0.0) {
@@ -18027,6 +18079,7 @@ void SpectrumWidget::drawSpotMarkers(QPainter& p, const QRect& specRect)
     }
     m_spotClickRects.clear();
     m_spotClusters.clear();
+    m_spotsMatchedAtPaint.clear();
     m_spotFilterRefresh.stop();
     if (allMarkers.isEmpty()) return;
 
@@ -18150,6 +18203,7 @@ void SpectrumWidget::drawSpotMarkers(QPainter& p, const QRect& specRect)
                 }
                 if (matched) {
                     m_spotConfirmedMs[spotKey] = nowMs;
+                    m_spotsMatchedAtPaint.insert(spotKey);
                 } else {
                     const qint64 lastConfirmed = m_spotConfirmedMs.value(spotKey, 0);
                     const qint64 remainingMs = kConfirmGraceMs - (nowMs - lastConfirmed);
@@ -18820,6 +18874,18 @@ void SpectrumWidget::markStaticOverlayDirty(const char* cause, bool scheduleUpda
 #else
     markOverlayDirty(cause, scheduleUpdate);
 #endif
+}
+
+void SpectrumWidget::refreshAdaptiveMarkersForFloor()
+{
+    constexpr float kVisibleStepDb = 0.25f;
+    if (std::abs(m_measuredNoiseFloorDbm - m_adaptiveMarkerFloorDbm) <= kVisibleStepDb
+        || std::none_of(m_sliceOverlays.cbegin(), m_sliceOverlays.cend(),
+                        hasAdaptiveFilterMarkers)) {
+        return;
+    }
+    m_adaptiveMarkerFloorDbm = m_measuredNoiseFloorDbm;
+    markFrequencyOverlayDirty("noiseFloor");
 }
 
 void SpectrumWidget::markDbmScaleDirty(const char* cause)
