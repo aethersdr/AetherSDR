@@ -5,6 +5,7 @@
 // alone. The transmit timing and external T/R commands are not in the set.
 // Changes go to enabled clients only. Socket-free; nothing keys.
 
+#include "TciExtensionTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/TciClient.h"
@@ -49,7 +50,8 @@ public:
     }
     static QStringList offeredTokens(TciServer& server)
     {
-        return server.m_extensions.offeredTokens();
+        return TciExtensionTestSupport::withoutActiveSliceToken(
+            server.m_extensions.offeredTokens());
     }
     static bool commandOffered(TciServer& server, const char* name)
     {
@@ -252,7 +254,7 @@ struct Wire {
             }
         }
         rx.clear();
-        return out;
+        return TciExtensionTestSupport::withoutActiveSlice(out);
     }
 };
 
