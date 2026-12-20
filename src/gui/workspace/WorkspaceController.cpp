@@ -1,5 +1,6 @@
 #include "gui/workspace/WorkspaceController.h"
 
+#include "gui/Theme.h"
 #include "gui/containers/ContainerManager.h"
 #include "gui/containers/ContainerWidget.h"
 #include "gui/workspace/CanvasInteraction.h"
@@ -1702,6 +1703,8 @@ void WorkspaceController::onContextMenuRequested(WorkspaceCanvas* canvas,
     }
 
     QMenu menu;
+    ThemeManager::instance().applyStyleSheet(&menu, appStylesheetTemplate()
+        + QStringLiteral("QMenu::item:disabled { color: {{color.control.unavailable}}; }"));
 
     // Edit Layout leads in BOTH postures — it is the door between them —
     // and everything below it is placement, so a locked canvas shows only

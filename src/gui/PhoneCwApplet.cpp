@@ -490,7 +490,6 @@ void PhoneCwApplet::buildPhonePanel()
         // presets name themselves in the tick labels, so this stays hidden
         // until a continuous presentation is selected.
         m_procValueLabel = new QLabel("0");
-        m_procValueLabel->setStyleSheet(kLabelStyle);
         m_procValueLabel->setFixedWidth(22);
         m_procValueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         m_procValueLabel->setAccessibleName("Compressor level value");
@@ -525,6 +524,51 @@ void PhoneCwApplet::buildPhonePanel()
         });
 
         vbox->addLayout(row);
+    }
+
+    // ── Source: which compressor runs (Hermes-Lite 2) ───────────────────
+    // A status, not a selector: on an HL2 PROC drives AetherTX's compressor,
+    // and the radio's own compressor is switched in the TX proc applet. Built
+    // hidden; setCompressorSource() shows it while an HL2 is bound.
+    {
+        m_procSourceRow = new QWidget;
+        m_procSourceRow->setObjectName(QStringLiteral("procSourceRow"));
+        auto* col = new QVBoxLayout(m_procSourceRow);
+        col->setContentsMargins(0, 0, 0, 0);
+        col->setSpacing(2);
+        auto* row = new QHBoxLayout;
+        row->setSpacing(0);
+        auto* name = new QLabel(tr("Source"));
+        name->setFixedWidth(52);
+        row->addWidget(name);
+        m_procSource = new QWidget;
+        m_procSource->setObjectName(QStringLiteral("procSource"));
+        m_procSource->setAccessibleName(tr("Speech processor source"));
+        auto* segs = new QHBoxLayout(m_procSource);
+        segs->setContentsMargins(0, 0, 0, 0);
+        segs->setSpacing(0);
+        m_procSourceRadio = new QLabel(tr("Radio"));
+        m_procSourceRadio->setObjectName(QStringLiteral("procSourceRadio"));
+        m_procSourceAetherTx = new QLabel(tr("AetherTX"));
+        m_procSourceAetherTx->setObjectName(QStringLiteral("procSourceAetherTx"));
+        for (QLabel* seg : {m_procSourceRadio, m_procSourceAetherTx}) {
+            seg->setAlignment(Qt::AlignCenter);
+            seg->setFixedHeight(22);
+            segs->addWidget(seg, 1);
+        }
+        row->addWidget(m_procSource, 1);
+        col->addLayout(row);
+        m_procSourceReason = new QLabel;
+        m_procSourceReason->setObjectName(QStringLiteral("procSourceReason"));
+        m_procSourceReason->setWordWrap(true);
+        // One setStyleSheet() site for the kLabelStyle labels of the PROC row
+        // and this one, since tools/audit_colours.py ratchets on call sites.
+        for (QLabel* label : {m_procValueLabel, name, m_procSourceReason})
+            label->setStyleSheet(kLabelStyle);
+        col->addWidget(m_procSourceReason);
+        m_procSourceRow->setVisible(false);
+        vbox->addWidget(m_procSourceRow);
+        applyCompressorSource();
     }
 
     // ── MON button + monitor volume slider ───────────────────────────────
@@ -638,6 +682,39 @@ void PhoneCwApplet::setSpeechProcessorPresentation(const QString& label, int max
 
 // ── CW sub-panel ─────────────────────────────────────────────────────────────
 
+// The pitch slider covers the usual CW pitches, so one pixel of drag is about
+// one 10 Hz wheel step; the value field keeps the radio's whole range. A radio
+// range that does not overlap 200–1200 keeps its own range on the slider.
+namespace {
+
+constexpr int kPitchSliderMinHz = 200;
+constexpr int kPitchSliderMaxHz = 1200;
+
+struct PitchSliderSpan {
+    int minHz;
+    int maxHz;
+};
+
+PitchSliderSpan pitchSliderSpan(int radioMinHz, int radioMaxHz)
+{
+    const int lo = std::max(radioMinHz, kPitchSliderMinHz);
+    const int hi = std::min(radioMaxHz, kPitchSliderMaxHz);
+    return lo < hi ? PitchSliderSpan{lo, hi} : PitchSliderSpan{radioMinHz, radioMaxHz};
+}
+
+QString pitchSliderDescription(PitchSliderSpan span, int radioMinHz, int radioMaxHz)
+{
+    if (span.minHz == radioMinHz && span.maxHz == radioMaxHz) {
+        return PhoneCwApplet::tr("CW sidetone pitch in Hz, %1 to %2")
+            .arg(radioMinHz).arg(radioMaxHz);
+    }
+    return PhoneCwApplet::tr("CW sidetone pitch in Hz, %1 to %2. "
+                             "The CW pitch frequency field takes %3 to %4.")
+        .arg(span.minHz).arg(span.maxHz).arg(radioMinHz).arg(radioMaxHz);
+}
+
+} // namespace
+
 void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
                                       int maxPitchHz, int pitchStepHz)
 {
@@ -660,16 +737,14 @@ void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
     }
     m_speedEdit->setAccessibleDescription(
         tr("CW keying speed in words per minute, %1 to %2").arg(minWpm).arg(maxWpm));
+    // The radio's range, not the slider's narrower span, decides whether the
+    // supported range changed.
+    const bool pitchRangeChanged = m_pitchMinHz != minPitchHz
+                                   || m_pitchMaxHz != maxPitchHz;
     m_pitchMinHz = minPitchHz;
     m_pitchMaxHz = maxPitchHz;
     m_pitchStepHz = pitchStepHz;
-    const QSignalBlocker pitchBlocker(m_pitchSlider);
-    const bool pitchRangeChanged = m_pitchSlider->minimum() != minPitchHz
-                                   || m_pitchSlider->maximum() != maxPitchHz;
-    m_pitchSlider->setRange(minPitchHz, maxPitchHz);
-    if (m_model) {
-        m_pitchSlider->setValue(m_model->cwPitch());
-    }
+    syncPitchSlider(m_model ? m_model->cwPitch() : m_pitchSlider->value());
     m_pitchSlider->setSingleStep(pitchStepHz);
     m_pitchSlider->setPageStep(pitchStepHz * 10);
     auto* pitchValidator = qobject_cast<QIntValidator*>(
@@ -684,7 +759,26 @@ void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
     }
     m_pitchEdit->setAccessibleDescription(
         tr("CW sidetone pitch in Hz, %1 to %2").arg(minPitchHz).arg(maxPitchHz));
-    m_pitchSlider->setAccessibleDescription(m_pitchEdit->accessibleDescription());
+}
+
+void PhoneCwApplet::syncPitchSlider(int pitchHz)
+{
+    const QSignalBlocker blocker(m_pitchSlider);
+    PitchSliderSpan span = pitchSliderSpan(m_pitchMinHz, m_pitchMaxHz);
+    // Include the actual pitch so the accessible value and the next wheel
+    // or arrow step start there, even outside the usual CW band.
+    const int pitch = qBound(m_pitchMinHz, pitchHz, m_pitchMaxHz);
+    span.minHz = std::min(span.minHz, pitch);
+    span.maxHz = std::max(span.maxHz, pitch);
+    // Shrinking under a moving pointer would change the drag scale mid-gesture.
+    if (m_pitchSlider->isSliderDown()) {
+        span.minHz = std::max(m_pitchMinHz, std::min(span.minHz, m_pitchSlider->minimum()));
+        span.maxHz = std::min(m_pitchMaxHz, std::max(span.maxHz, m_pitchSlider->maximum()));
+    }
+    m_pitchSlider->setRange(span.minHz, span.maxHz);
+    m_pitchSlider->setValue(pitch);
+    m_pitchSlider->setAccessibleDescription(
+        pitchSliderDescription(span, m_pitchMinHz, m_pitchMaxHz));
 }
 
 void PhoneCwApplet::commitCwPitch(int value)
@@ -703,7 +797,7 @@ void PhoneCwApplet::commitCwPitch(int value)
     }
     const int displayedHz = m_model && m_model->confirmsReceiveCwPitch()
         ? m_model->cwPitch() : hz;
-    m_pitchSlider->setValue(displayedHz);
+    syncPitchSlider(displayedHz);
     m_pitchEdit->setText(QString::number(displayedHz));
 }
 
@@ -835,12 +929,13 @@ void PhoneCwApplet::buildCwPanel()
         row->addSpacing(kGap);
 
         m_pitchSlider = new GuardedSlider(Qt::Horizontal);
-        m_pitchSlider->setRange(m_pitchMinHz, m_pitchMaxHz);
         m_pitchSlider->setSingleStep(m_pitchStepHz);
         m_pitchSlider->setPageStep(m_pitchStepHz * 10);
-        m_pitchSlider->setValue(600);
+        syncPitchSlider(600);
         m_pitchSlider->setAccessibleName(tr("CW pitch"));
-        m_pitchSlider->setAccessibleDescription(tr("CW sidetone pitch in Hz, 100 to 6000"));
+        connect(m_pitchSlider, &QSlider::sliderReleased, this, [this] {
+            syncPitchSlider(m_pitchSlider->value());
+        });
         applyPrimarySliderStyle(m_pitchSlider);
         row->addWidget(m_pitchSlider, 1);
 
@@ -1282,7 +1377,7 @@ void PhoneCwApplet::setHasAudioPeakingFilter(bool has)
     // APF's ONLY effect is `slice set <n> apf=`. That is a Flex firmware verb,
     // not "any radio-side DSP" — Icom declares hasRadioSideDsp for NR/NB/notch
     // and has no APF register, which is why this row is behind
-    // hasAudioPeakingFilter rather than hasRadioSideDsp (HERMES §17).
+    // hasAudioPeakingFilter rather than hasRadioSideDsp.
     //
     // Rides capabilitiesChanged, which repeats on every edge, so bail on no-op.
     if (m_hasAudioPeakingFilter == has)
@@ -1335,7 +1430,8 @@ void PhoneCwApplet::syncPhoneFromModel()
 
     // A genuine selectable PC input is Flex client audio and therefore owns
     // PcMicGain.  On Icom/HL2 the single "PC" label is synthetic: the backend
-    // still owns and reports its modulation level, so adopt that radio value.
+    // owns and reports the level (on the HL2 its per-radio PC mic gain), so
+    // adopt that radio value.
     const bool clientOwnsGain =
         m_radeActive
         || (m_selectableMicInputs
@@ -1438,7 +1534,7 @@ void PhoneCwApplet::syncCwFromModel()
     m_holdDelayBtn->setChecked(m_model->holdBreakInDelay());
     updateHoldDelayAffordance();
 
-    m_pitchSlider->setValue(m_model->cwPitch());
+    syncPitchSlider(m_model->cwPitch());
     if (!m_pitchEdit->hasFocus() || m_model->confirmsReceiveCwPitch())
         m_pitchEdit->setText(QString::number(m_model->cwPitch()));
 
@@ -1561,6 +1657,62 @@ void PhoneCwApplet::setHasAlcGainMeter(bool has)
         resetAlcGain();
     }
     m_alcGainGauge->setVisible(has);
+}
+
+void PhoneCwApplet::setCompressorSource(TxFunctionOwner owner, bool shown)
+{
+    if (owner == m_procSourceOwner && shown == m_procSourceShown) {
+        return;
+    }
+    m_procSourceOwner = owner;
+    m_procSourceShown = shown;
+    applyCompressorSource();
+}
+
+void PhoneCwApplet::applyCompressorSource()
+{
+    if (!m_procSourceRow) {
+        return;
+    }
+    m_procSourceRow->setVisible(m_procSourceShown);
+    // The lit segment carries the word; Off lights neither and says so below.
+    const auto style = [](QLabel* seg, bool lit) {
+        ThemeManager::instance().applyStyleSheet(seg, lit
+            ? QStringLiteral("QLabel { background: {{color.accent}}; color: {{color.canon.onAccent}};"
+                             " border: 1px solid {{color.accent}}; font-size: 11px; font-weight: bold; }")
+            : QStringLiteral("QLabel { background: {{color.background.1}}; color: {{color.control.inactive}};"
+                             " border: 1px solid {{color.border.subtle}}; font-size: 11px; }"));
+    };
+    style(m_procSourceRadio, m_procSourceOwner == TxFunctionOwner::Radio);
+    style(m_procSourceAetherTx, m_procSourceOwner == TxFunctionOwner::AetherTx);
+    QString description;
+    QString reason;
+    switch (m_procSourceOwner) {
+    case TxFunctionOwner::Radio:
+        description = tr("Radio: the Hermes-Lite 2 compresses");
+        break;
+    case TxFunctionOwner::AetherTx:
+        description = tr("AetherTX: its Compressor stage is on");
+        reason = tr("In use by AetherTX: its Compressor is on.");
+        break;
+    case TxFunctionOwner::Off:
+    default:
+        description = tr("Off");
+        reason = tr("Off: no compressor in use.");
+        break;
+    }
+    if (m_procSource->accessibleDescription() != description) {
+        m_procSource->setAccessibleDescription(description);
+        QAccessibleEvent event(m_procSource, QAccessible::DescriptionChanged);
+        QAccessible::updateAccessibility(&event);
+    }
+    if (m_procSourceReason->text() != reason) {
+        m_procSourceReason->setText(reason);
+        m_procSourceReason->setAccessibleName(reason);
+        QAccessibleEvent event(m_procSourceReason, QAccessible::NameChanged);
+        QAccessible::updateAccessibility(&event);
+    }
+    m_procSourceReason->setVisible(!reason.isEmpty());
 }
 
 void PhoneCwApplet::setAlcMeterUnit(const QString& unit)

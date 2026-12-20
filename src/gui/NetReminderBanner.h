@@ -26,7 +26,6 @@ public:
 
 Q_SIGNALS:
     void tuneRequested(const QString& netId);
-    void dismissed(const QString& netId);
 
 protected:
     void paintEvent(QPaintEvent* event) override;

@@ -1,16 +1,13 @@
-// Regression tests for SliceRecreatePolicy (#3212).
-//
-// The #3212 bug: on reconnect the radio's GUIClientID session restore brought
-// back our panadapter without a slice, "slice list" returned empty, and
-// RadioModel unconditionally issued "display panafall create" — leaving a
-// second, slice-less panadapter. These tests pin the decision so the duplicate
-// PAN cannot silently come back, and lock in that the recreated slice is placed
-// at the restored pan's center (not at a possibly-wrong-band LastFrequency).
+// A persistent GUI session can restore a panadapter with an empty slice
+// list. Creating a second pan leaves the first empty (#3212). These tests
+// pin reuse and the restored center, including the exception for a
+// reserved receiver when an operator dial is available (#7709).
 
 #include "models/SliceRecreatePolicy.h"
 
 #include <cstdio>
 #include <cmath>
+#include <limits>
 
 using namespace AetherSDR;
 using namespace AetherSDR::SliceRecreatePolicy;
@@ -140,10 +137,60 @@ void testRestoredPanCenterWinsOverLastFrequency()
           "pan center wins over LastFrequency even on the same band");
 }
 
+// #7685: an FT8 receiver on the radio holds slice A on 14.074 and the radio
+// puts it on our restored pan, so the pan is centered on the receiver. The
+// operator's last frequency was 7.074. The slice must open there, on the same
+// pan (never a second one).
+void testReceiverCenteredPanUsesLastFrequency()
+{
+    Inputs in;
+    in.hasRestoredPan = true;
+    in.restoredPanCenterMhz = 14.074000;   // the receiver's dial
+    in.lastFreqMhz = 7.074000;
+    in.lastMode = QStringLiteral("DIGU");
+    in.receiverAtPanCenter = true;
+
+    Decision d = decide(in);
+    check(d.action == Action::ReuseRestoredPan,
+          "7685: receiver on the radio: the restored pan is still reused");
+    check(freqEq(d.freqMhz, 7.074000),
+          "7685: receiver on the radio: the slice opens on LastFrequency");
+    check(!freqEq(d.freqMhz, 14.074000),
+          "7685: receiver on the radio: the slice does not open on the receiver's frequency");
+    check(d.mode == QStringLiteral("DIGU"), "7685: mode from LastMode");
+
+    // No LastFrequency saved: the pan center is all there is.
+    in.lastFreqMhz = 0.0;
+    d = decide(in);
+    check(freqEq(d.freqMhz, 14.074000),
+          "7685: receiver on the radio, no LastFrequency: fall back to the pan center");
+
+    for (const double invalid : {-1.0, 1e-7, std::numeric_limits<double>::infinity(),
+                                 std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::max()}) {
+        in.lastFreqMhz = invalid;
+        check(freqEq(decide(in).freqMhz, 14.074000), "invalid saved dial falls back to the receiver center");
+    }
+
+    // No receiver: #3212 stands, the pan center wins.
+    in.lastFreqMhz = 7.074000;
+    in.receiverAtPanCenter = false;
+    d = decide(in);
+    check(freqEq(d.freqMhz, 14.074000),
+          "7685: no receiver: the pan center still wins over LastFrequency (#3212)");
+
+    // No restored pan: the flag changes nothing.
+    in.hasRestoredPan = false;
+    in.receiverAtPanCenter = true;
+    d = decide(in);
+    check(d.action == Action::CreateNewPan && freqEq(d.freqMhz, 7.074000),
+          "7685: no restored pan: a new pan on LastFrequency, as before");
+}
+
 }  // namespace
 
 int main()
 {
+    testReceiverCenteredPanUsesLastFrequency();
     testIssue3212BundleScenario();
     testNoRestoredPanCreatesNew();
     testNoRestoredPanNoSettingsUsesDefaults();

@@ -69,7 +69,7 @@ If **Open** in **Settings → Radio Setup... → Serial & Controllers** fails, A
 
 > Permission denied: Can't open /dev/ttyUSB0 (errno 13)
 
-The status next to the buttons stays **Closed** and shows the same error, and **Open** stays available so you can retry. The same dialog appears if **Auto-open serial port on startup** fails.
+The status next to the buttons stays **Closed** and shows the same error, and **Open** stays available so you can retry. If **Auto-open serial port on startup** cannot find the device, the error appears in the status and log. Startup failures such as permission denied or a port in use still show their remedy in a dialog.
 
 For a permission error on a device owned by a serial group, the dialog names the group (read from the device, usually `dialout`, or `uucp` on Arch) and the command to run. AetherSDR only shows the commands; it never runs them:
 
@@ -93,7 +93,7 @@ Other errors get their own advice instead of group advice:
 
 - **Menus** are behind the **☰** button at the left of the title bar. Alt+letter mnemonics (Alt+F, Alt+S, …) still open each menu. See [Menu Reference](./menu-reference.md).
 - **Radio Setup** is **Settings → Radio Setup...**.
-- **Window frame:** AetherSDR draws a frameless window with a 6 px resize band on the sides and bottom. **View → Frameless Window** (Ctrl+Shift+F) turns it off if your compositor mishandles it.
+- **Window frame:** AetherSDR draws a frameless window with a 6 px resize band on the sides and bottom. In Sway, float the main window before dragging its title bar. Tiled and fullscreen windows stay in place. Under XWayland, AetherSDR needs access to the session’s `SWAYSOCK` for this drag. **View → Frameless Window** (Ctrl+Shift+F) turns it off if your compositor mishandles it.
 - **DAX virtual audio** is built in through PipeWire. Receive channels are native PipeWire streams, and they also appear through PipeWire's PulseAudio and JACK layers. DAX IQ channels appear as capture devices named **AetherSDR DAX IQ n**. See [DAX Virtual Audio](./dax-virtual-audio.md) and [DAX IQ Streaming](./dax-iq-streaming.md).
 - **CAT virtual serial ports** (PTY) are available as well as TCP ports, at `$XDG_RUNTIME_DIR/aethersdr/cat-A` … `cat-H`. See [CAT Control](./cat-control.md).
 - **Noise reduction:** **BNR** (NVIDIA Maxine, on an NVIDIA RTX/GeForce GPU) is available on Linux. **MNR** is macOS only and is grayed out. See [DSP Noise Mitigation](./dsp-noise-mitigation.md) and [BNR GPU Noise Removal](./bnr-gpu-noise-removal.md).
@@ -145,7 +145,6 @@ This is worth trying first on a Raspberry Pi whose Mesa driver is newer than its
 - On Ubuntu 26.04 under native Wayland, the panadapter and waterfall can update very slowly ([#4725](https://github.com/aethersdr/AetherSDR/issues/4725)).
 - On some X11 desktops with recent NVIDIA cards the AppImage shows no spectrum or waterfall and the Connect to Radio window never appears ([#4998](https://github.com/aethersdr/AetherSDR/issues/4998)).
 - On a Raspberry Pi 5 with software rendering, the spectrum heat-map fill can use almost all of the main thread, so the window stops responding to clicks under extra load ([#5192](https://github.com/aethersdr/AetherSDR/issues/5192)).
-- On a Bluetooth headset in hands-free mode, receive audio plays, but CW sidetone, the Quindar monitor, QSO recording playback, the Pudu monitor and the WAV player stay silent ([#7618](https://github.com/aethersdr/AetherSDR/issues/7618)).
 
 ## Troubleshooting
 
@@ -198,7 +197,11 @@ On source builds for Ubuntu or Linux Mint whose device lists show only "Dummy Ou
 
 In hands-free mode (HFP/HSP, the profile that also carries the headset's microphone), the headset's output is mono, often at 16 kHz. AetherSDR plays receive audio on it in mono, mixing the left and right channels at equal level, so a slice panned hard to one side is quieter than on a stereo output. For stereo receive audio, switch the headset to its A2DP profile and use another microphone.
 
+CW sidetone, Quindar, QSO recording playback, the Pudu monitor and the WAV player also play on a mono-only output. The [WFM audio output](./dax-iq-streaming.md#wfm-demodulator-satellite-data) does too, but only if the device also accepts 48 kHz Float audio. Stereo recordings are mixed at equal level, and the CW sidetone pan is applied first, so sidetone panned hard to one side is quieter than centered sidetone.
+
 If receive audio could not open on an output, it opens without a restart once you choose another output, or, if AetherSDR follows the system default, once the system default changes.
+
+If the headset's link fails and its output stops taking audio, see [When an output stops playing](./audio-settings.md#when-an-output-stops-playing).
 
 ### A USB knob, dial or Stream Deck is not found
 

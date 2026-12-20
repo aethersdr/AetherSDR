@@ -245,9 +245,19 @@ int main()
     const auto recallZeroTone = buildExtendedMemoryRecallFrames(
         0xA4, CivMode::Fm, false, 1, RepeaterOffsetDirection::Down,
         600'000, 0x01, 0.0, 0.0, 23, false, false);
-    check(recallZeroTone && recallZeroTone->size() == 4
-              && (*recallZeroTone)[3] == cmdSetFunction(0xA4, repeaterAccess::kFunction, 0x01),
-          "extended recall never emits an invalid 000.0 Hz CTCSS register write");
+    check(!recallZeroTone, "a missing required tone must not enable a stale register");
+    check(!buildExtendedMemoryRecallFrames(
+              0xA4, CivMode::Fm, false, 1, RepeaterOffsetDirection::Down,
+              0, 0x09, 141.3, 0.0, 23, false, false),
+          "two-tone recall refuses a missing receive tone");
+    for (const auto direction : {RepeaterOffsetDirection::Down, RepeaterOffsetDirection::Up}) {
+        const auto clearOffset = buildExtendedMemoryRecallFrames(
+            0xA4, CivMode::Fm, false, 1, direction, 0, 0, 0.0, 0.0, 23, false, false);
+        check(clearOffset && clearOffset->size() == 4
+                  && (*clearOffset)[1] == cmdSetRepeaterOffsetDirection(0xA4, direction)
+                  && (*clearOffset)[2] == cmdSetRepeaterOffset(0xA4, 0),
+              "duplex recall explicitly clears the previous channel's offset");
+    }
 
     const auto recallDtcsSimplex = buildExtendedMemoryRecallFrames(
         0xA4, CivMode::Fm, false, 1, RepeaterOffsetDirection::Simplex,

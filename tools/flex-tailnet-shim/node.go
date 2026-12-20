@@ -411,10 +411,12 @@ func (n *Node) start(parent context.Context, authKey string, timeout time.Durati
 		}
 		return err
 	}
-	var ip4 netip.Addr
+	var ip4, ip6 netip.Addr
 	for _, ip := range st.TailscaleIPs {
 		if ip.Is4() {
 			ip4 = ip
+		} else if ip.Is6() {
+			ip6 = ip
 		}
 	}
 	if !ip4.IsValid() {
@@ -438,24 +440,34 @@ func (n *Node) start(parent context.Context, authKey string, timeout time.Durati
 		n.setState(stateError, err.Error())
 		return err
 	}
-	listenUDP := func(port int) (net.PacketConn, error) {
-		pc, err := srv.ListenPacket("udp4", fmt.Sprintf("%s:%d", ip4, port))
+	listenUDP := func(network string, ip netip.Addr, port int) (net.PacketConn, error) {
+		pc, err := srv.ListenPacket(network, netip.AddrPortFrom(ip, uint16(port)).String())
 		if err == nil {
 			closers = append(closers, pc.Close)
 		}
 		return pc, err
 	}
-	tx, err := listenUDP(radioVitaInPort)
+	tx, err := listenUDP("udp4", ip4, radioVitaInPort)
 	if err != nil {
 		return fail(err)
 	}
-	prime, err := listenUDP(radioPrimePort)
+	prime, err := listenUDP("udp4", ip4, radioPrimePort)
 	if err != nil {
 		return fail(err)
 	}
-	out, err := listenUDP(4993)
+	out, err := listenUDP("udp4", ip4, 4993)
 	if err != nil {
 		return fail(err)
+	}
+	// The same ports on the IPv6 address serve clients that dialed it.
+	var tx6, prime6, out6 net.PacketConn
+	if ip6.IsValid() {
+		tx6, prime6, out6, err = openIPv6UDP(func(port int) (net.PacketConn, error) {
+			return listenUDP("udp6", ip6, port)
+		})
+		if err != nil {
+			log.Printf("no UDP on tailnet IPv6 address %v, so IPv6 clients get no VITA-49: %v", ip6, err)
+		}
 	}
 	ln, err := srv.Listen("tcp", fmt.Sprintf(":%d", radioAPIPort))
 	if err != nil {
@@ -472,6 +484,7 @@ func (n *Node) start(parent context.Context, authKey string, timeout time.Durati
 			return net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(local, 0)))
 		},
 		ClientTX: tx, ClientPrime: prime, ClientOut: out,
+		ClientTX6: tx6, ClientPrime6: prime6, ClientOut6: out6,
 		// Same source as ClientOut (the node's address, port 4993), so the
 		// client sees no difference between the two paths.
 		Inject:    srv.Sys().Tun.Get().InjectOutbound,

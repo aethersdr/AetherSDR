@@ -11,9 +11,12 @@
 
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTemporaryDir>
 
 #include <cstdio>
 
@@ -508,6 +511,55 @@ static void testConvAndStatusCommands()
     CHECK(client.mode() == TncTerminal::Mode::Converse, "CONV returns to converse mode");
 }
 
+// Destroying a terminal with session logging active must flush and close the
+// log file without emitting output(): parent widgets delete child views before
+// child QObjects in QWidget::~QWidget().
+static void testDestructorStopsLoggingWithoutEmittingOutput()
+{
+    QTemporaryDir tempDir;
+    CHECK(tempDir.isValid(), "temporary log directory created");
+    if (!tempDir.isValid()) {
+        return;
+    }
+
+    QStringList dtorOutput;
+    {
+        TncTerminal client;
+        client.setLogDirectory(tempDir.path());
+        client.setLogging(true);
+        CHECK(client.isLogging(), "session logging started");
+
+        QObject::connect(&client, &TncTerminal::output,
+                         [&](const QString& text) { dtorOutput.append(text); });
+    }
+
+    CHECK(dtorOutput.isEmpty(), "destructor closes log without emitting output");
+
+    const QStringList files = QDir(tempDir.path()).entryList(
+        {QStringLiteral("terminal-*.log")}, QDir::Files);
+    CHECK(files.size() == 1, "one session log file written");
+    if (!files.isEmpty()) {
+        QFile logFile(QDir(tempDir.path()).filePath(files.first()));
+        CHECK(logFile.open(QIODevice::ReadOnly | QIODevice::Text),
+              "session log file readable after destructor");
+        const QString contents = QString::fromUtf8(logFile.readAll());
+        CHECK(contents.contains(QLatin1String("Session logging stopped")),
+              "destructor still flushes closing footer to log file");
+    }
+
+    // Explicit setLogging(false) outside destruction still emits output.
+    QStringList explicitOutput;
+    TncTerminal client;
+    client.setLogDirectory(tempDir.path());
+    QObject::connect(&client, &TncTerminal::output,
+                     [&](const QString& text) { explicitOutput.append(text); });
+    client.setLogging(true);
+    explicitOutput.clear();
+    client.setLogging(false);
+    CHECK(explicitOutput.join(QString()).contains(QLatin1String("Session logging stopped")),
+          "explicit setLogging(false) still emits output");
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
@@ -525,6 +577,7 @@ int main(int argc, char** argv)
     testOutboundFramePolls();
     testRejectExceptionSuppressesStorm();
     testInvalidNrIgnored();
+    testDestructorStopsLoggingWithoutEmittingOutput();
 
     if (g_failures == 0)
         std::fprintf(stderr, "tnc_terminal_test: all checks passed\n");

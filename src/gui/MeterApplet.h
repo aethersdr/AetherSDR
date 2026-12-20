@@ -46,12 +46,14 @@ private:
     void onMeterUpdated(int index, float value);
     void updatePaTempDisplay();
     void updatePaInstrumentState();
+    void setHighVoltageScale(bool highVoltage);
     void resetSupplyVoltageDisplay();
 
     MeterModel* m_model{nullptr};
 
     HGauge* m_paTempGauge{nullptr};
     HGauge* m_supplyGauge{nullptr};
+    bool m_highVoltageScale{false};
     HGauge* m_fanGauge{nullptr};
 
     QPushButton* m_tempUnitBtn{nullptr};

@@ -97,6 +97,7 @@
 #include "core/PgxlConnection.h"
 #include "core/AcomConnection.h"
 #include "core/LpMeterConnection.h"
+#include "core/Lp500Connection.h"
 #include "core/SpeConnection.h"
 #include "core/VkampConnection.h"
 #include "core/Kpa500Connection.h"
@@ -171,6 +172,7 @@ class WorkspaceCanvas;
 class WorkspaceController;
 class WorkspaceWindow;
 class AdaptiveFilterEngine;
+class VoiceSignalDetector;
 class AppletPanel;
 class BandPlanManager;
 class NetworkDiagnosticsHistory;
@@ -193,6 +195,7 @@ class MemoryDialog;
 class NetSchedulerDialog;
 class NetReminderBanner;
 class NetScheduler;
+class NetScheduleService;
 struct NetEntry;
 struct MemoryEntry;
 class PropDashboardDialog;
@@ -231,6 +234,7 @@ class UlanziDialBackend;
 #endif
 class CwxPanel;
 class DvkPanel;
+class MicInputLevelController;
 class VoiceKeyerController;
 #ifdef HAVE_RADE
 class RADEEngine;
@@ -692,6 +696,13 @@ private:
     void enterSplit(int rxSliceId, std::optional<double> offsetMhz = std::nullopt);
     // Why enterSplit(rxSliceId) would refuse, or empty when it would not.
     QString splitEntryBlocker(int rxSliceId) const;
+    // Split on a radio with one receiver per pan (#7669): a second receiver,
+    // tuned to txFreqMhz, becomes the TX slice.
+    void enterSplitOnNewReceiver(SliceModel* rxSlice, double txFreqMhz);
+    // Closes the pan enterSplitOnNewReceiver() opened, when it still exists.
+    void closeSplitCreatedPan();
+    // Closes that pan by pointer, for a close deferred past the pan's removal.
+    void closeSplitPan(const QPointer<PanadapterModel>& pan);
     // Split Up N kHz (#311): retunes the TX slice, never the RX slice; with no
     // split yet, enters one at RX + N on rxSliceId (the active slice if -1).
     void applySplitOffsetKHz(double offsetKHz, int rxSliceId = -1);
@@ -761,11 +772,22 @@ private:
     void refreshTxMicReadyIndicators(); // MainWindow_DspApplets.cpp
     void noticeVoiceKeyWithoutInput(); // MainWindow_DspApplets.cpp
     NoInputVoiceKeyNotice m_noInputVoiceKeyNotice;
+    void wireMicInputLevel();          // MainWindow_DspApplets.cpp
+    bool computerMicVoiceKeyed() const; // MainWindow_DspApplets.cpp
+    void showMicInputNotice(const QString& message, bool canRaise,
+                            const QByteArray& deviceId); // MainWindow_DspApplets.cpp
+    void openRaiseInputLevel(const QByteArray& forDevice = {}); // MainWindow_DspApplets.cpp
+    void openSystemSoundSettings();    // MainWindow_DspApplets.cpp
+    MicInputLevelController* m_micInputLevel{nullptr};
     // Binds the Flex-shaped voice controls — PROC and its NOR/DX/DX+ level — to
     // the client-side compressor on a backend that modulates on this host, and
     // publishes that compressor's gain reduction as the TX:COMPPEAK meter.
     // MainWindow_DspApplets.cpp.
     void wireHostModulatedVoiceChain();
+    // The HL2 TX proc applet's owner view (TxProcessingOwnerView.h) pushed to
+    // the surfaces that show it: P/CW's Source line, the EQ applet's owner
+    // line and the AetherTX window's "In use by the radio" rows.
+    void syncTxProcOwners();
     // True when the connected radio modulates on this host, so the Flex command
     // plane is not where the TX audio chain lives. Same capability pair
     // MainWindow_Session.cpp tests before opening the mic.
@@ -949,11 +971,16 @@ private:
     void wirePureSignalApplet(AetherSDR::IRadioBackend* backend);
     void noteBandRecallForPan(const QString& panId);
     void wirePanadapter(PanadapterApplet* applet);
-    // Display panel → "Clone to all Pans". Copies every Display setting from
-    // `source` onto every other open panadapter (client-side appearance via the
-    // SpectrumWidget setters that persist it, radio-authoritative values via the
-    // same commands the live sliders send). Returns how many pans were written.
-    int cloneDisplaySettingsToAllPans(PanadapterApplet* source);
+    // Display panel → "Clone to all Pans": every Display setting from `source`
+    // onto every other open pan, radio-side values by the live sliders' commands.
+    // A pan whose band change is in flight takes its radio-side values when the
+    // change settles; `held` counts those pans among the `cloned` ones.
+    struct DisplayClone { int cloned{0}; int held{0}; };
+    DisplayClone cloneDisplaySettingsToAllPans(PanadapterApplet* source);
+    // Applies what Link Rates and Clone held for a pan, by the live controls'
+    // rules, once its band change settles.
+    void applyHeldPanDisplayWrites(const QString& panId);
+    void syncDisplayPanel(SpectrumWidget* sw);
     AetherSDR::DeferredSettingsWrites m_pendingDisplayWrites;
     // The waterfall rate, only where the backend declares the client the owner.
     bool clientPersistsWaterfallRate() const;
@@ -992,6 +1019,7 @@ private:
     // Feeds the tuning indicator's reading to the active slice's VFO flag and
     // blanks the bar it was on before (#1494).
     void applyTuningIndicator();
+    void applyZeroBeatAvailability();
     // Show a decoder panel on exactly one applet — the current decoder target —
     // and hide it on every other pan, so a moved target can't leave a stale
     // dock (#4409). `setter` is setCwPanelVisible or setRttyPanelVisible.
@@ -1198,7 +1226,7 @@ private:
     // Net Reminder Scheduler (MainWindow_Nets.cpp).
     void initNetScheduler();
     void showNetSchedulerDialog();
-    void persistNetSchedule(const QList<NetEntry>& nets);
+    QJsonObject handleNetReminder(const QString& action, const QJsonObject& params);
     void tuneToNet(const NetEntry& entry);
     void onNetReminderDue(const NetEntry& entry, const QDateTime& occurrenceUtc);
     MemoryEntry captureCurrentNetPreset() const;
@@ -1481,6 +1509,7 @@ private:
     PgxlConnection    m_pgxlConn;        // direct TCP 9008 to PGXL for telemetry
     AcomConnection    m_acomConn;        // ACOM S-series amplifier, serial or ser2net
     LpMeterConnection m_lpMeterConn;    // TelePost LP-100A wattmeter, serial or ser2net
+    Lp500Connection m_lp500Conn;        // TelePost LP-500 / LP-700 station monitor, USB HID
     SpeConnection     m_speConn;         // SPE Expert amplifier, serial or ser2net
     VkampConnection   m_vkampConn;       // VK3AMP amplifier, TCP control/status + UDP telemetry
     Kat500Model      m_kat500Model;
@@ -1505,6 +1534,7 @@ private:
     std::unique_ptr<DecoderAudioModel> m_cwAudio;
     std::unique_ptr<TuningIndicatorModel> m_tuningIndicator; // #1494
     QPointer<TuningIndicatorBar> m_tuningBarShown;
+    QPointer<VfoWidget> m_zeroBeatFlag; // the active slice's flag, told why Zero Beat is dimmed
     float             m_cwLastPitchHz{0.0f};
     float             m_cwLastSpeedWpm{0.0f};
     CwDecoder         m_cwDecoderTx;
@@ -1593,6 +1623,7 @@ private:
         qint64 suppressUntilMs{0};
         qint64 lastFrameMs{0};
         float  fpsEwma{25.0f};  // EWMA of observed frames/sec; starts at 25 fps
+        std::shared_ptr<VoiceSignalDetector> detector;
     };
     QHash<QString, QVector<SHistoryEntry>> m_sHistoryData;  // panId → entries
     QHash<QString, SHistoryPanState> m_sHistoryPanState;
@@ -1648,17 +1679,18 @@ private:
     // SerialPortOpen request setting.
     bool                  m_serialPortOpen{false};
     QString               m_serialPortDevice;
-    QString               m_serialPortError;      // empty unless the last open failed
+    QString               m_serialPortError;      // empty unless the last open failed or the device was lost
     int                   m_serialPortErrorCode{0};
     int                   m_serialPortFailureKind{0};  // SerialOpenFailureKind
     QString               m_serialPortGroup;
     QPointer<QMessageBox> m_serialOpenErrorBox;   // one at a time, never stacked
     quint64               m_serialSettingsRevision{0};
-    void queueSerialPortSettings();
+    void queueSerialPortSettings(SerialOpenOrigin origin = SerialOpenOrigin::Requested);
     void handleSerialConnectionState(bool open, const QString& device,
                                      const QString& error, int nativeCode,
-                                     int failureKind, const QString& group);
-    void showSerialOpenError(const SerialOpenFailure& failure);
+                                     int failureKind, const QString& group, SerialOpenOrigin origin);
+    void showSerialOpenError(const SerialOpenFailure& failure, const QString& title,
+                             const QString& summary);
 #endif
     QTimer               m_flexCoalesceTimer;
     double               m_flexTargetMhz{-1.0};
@@ -1942,6 +1974,7 @@ private:
     QPointer<RadioHealthDialog> m_radioHealthDialog;
     QPointer<NetSchedulerDialog> m_netSchedulerDialog;
     NetScheduler* m_netScheduler{nullptr};
+    NetScheduleService* m_netService{nullptr};
     NetReminderBanner* m_netReminderBanner{nullptr};
     QSystemTrayIcon* m_trayIcon{nullptr};
     QPointer<Ax25HfPacketDecodeDialog> m_ax25HfPacketDecodeDialog;
@@ -2123,6 +2156,8 @@ private:
     quint64 m_splitCreateTicket{0};
     quint64 m_splitCreateRevision{0};
     CreatedSliceReceipt m_splitCreatedSlice;
+    // The pan split opened for its TX receiver (one receiver per pan, #7669).
+    QPointer<PanadapterModel> m_splitCreatedPan;
     QPointer<SliceModel> m_splitRxIdentity;
     int  m_splitRxSliceId{-1};
     int  m_splitTxSliceId{-1};
@@ -2389,11 +2424,15 @@ private:
     // its enable state back onto PROC, and the shared ClientEq enables back onto
     // the graphic EQ. Neither has a change notification.
     QTimer m_hostVoiceChainTimer;
-    // Last PROC state pushed onto that compressor, so the NOR/DX/DX+ presets are
-    // only written when the operator actually changed the level (they overwrite
-    // the Aetherial strip's compressor settings, which share the object).
-    bool m_lastAppliedProcEnable{false};
-    int  m_lastAppliedProcLevel{-1};
+    // The PROC level that compressor is taken to hold, so a NOR/DX/DX+ preset
+    // is only written over the Aetherial strip's settings when the operator's
+    // level differs from it (procCompressorStep). -1: unset, seeded on the next
+    // host-modulating connect (procOnConnect, procAppliedLevelOnOtherConnect).
+    int  m_procAppliedLevel{-1};
+    // An operator PROC move made with no radio connected; the next
+    // host-modulating connect re-pushes it (procOnConnect). A connect to a
+    // radio that runs PROC itself clears it.
+    bool m_procMovedWhileAway{false};
     // True once a Flex-shaped voice control has written into the shared
     // ClientEq/ClientComp in this process, so they hold OUR layout. Gates the
     // connect-time re-push and the family-swap unwind

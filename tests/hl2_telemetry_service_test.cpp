@@ -1,5 +1,5 @@
-// The stream-free telemetry service must answer with NO backend and NO
-// connection. Roadmap #15; this is the test the feature should have had first.
+// The stream-free telemetry service must answer with no backend and no
+// connection.
 //
 // WHY IT EXISTS. The poller originally lived inside Hl2Backend. Everything
 // passed — the cadence rule's unit test, the protocol test, and a check that 32

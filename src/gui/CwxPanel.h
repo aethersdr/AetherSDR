@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DeferredSettingsWrites.h"
 #include <QWidget>
 #include <QString>
 #include <QVector>
@@ -168,6 +169,7 @@ private:
     QTextEdit*      m_macroEdits[12]{};
     QSpinBox*       m_delaySpin{nullptr};
     QSpinBox*       m_speedStepSpin{nullptr};
+    DeferredSettingsWrites m_pendingSpeedStepWrite;
     QPushButton*    m_qskBtn{nullptr};
 
     // Bottom bar

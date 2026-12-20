@@ -1,4 +1,4 @@
-// IcomCIV Phase 0 — RS-BA1 transport wire test. Pins the packet shapes, the
+// Icom RS-BA1 transport wire test. Pins the packet shapes, the
 // handshake, the ping stamp echo, the wrapping sequence comparison, the
 // credential obfuscation table, and the serial/audio envelopes.
 //
@@ -69,8 +69,9 @@ static void testPing()
     check(isPing(req), "recognises our own ping");
     check(req[0x10] == 0x00, "request marker is 0x00");
 
-    // The radio does NOT fill in the length byte on its pings — byte 0 is 0x00
-    // rather than 0x15 — so the recogniser must not depend on it.
+    auto invalid = req;
+    invalid[0] = kLenPing - 1;
+    check(!isPing(invalid) && !parsePing(invalid), "reject incorrect nonzero ping length");
     auto fromRadio = req;
     fromRadio[0] = 0x00;
     check(isPing(fromRadio), "recognises a radio ping with no length byte");
@@ -222,6 +223,10 @@ static void testLoginAndAuth()
     check(parsedFailedDeauth.valid && parsedFailedDeauth.op == 0x01
               && parsedFailedDeauth.status == 0xffffffffu,
           "control op reply preserves nonzero BE32 status");
+
+    auto wrongLength = deauthReply;
+    --wrongLength[0];
+    check(!parseControlOpReply(wrongLength).valid, "control reply must match the declared length");
 
     auto notAReply = deauthReply;
     notAReply[0x14] = 0x01;

@@ -11,6 +11,7 @@
 #include "core/RadioSettingsIdentity.h"
 #include "core/RadioSettingsScope.h"
 #include "core/TxCoordinator.h"
+#include "core/TxStripFacts.h"
 #include "core/PcmFrame.h"
 
 #include <map>
@@ -97,7 +98,8 @@ struct RadioConnectRequest {
 struct MemoryRecallDetails {
     int sliceId = -1;
     int filterPreset = 0;
-    bool dataMode = false;
+    int dataMode = 0; // 0 is off. A native memory can distinguish DATA 1, 2 and 3.
+    QString mode; // explicit because a receiver may still report the previous mode
     QString direction;
     double offsetHz = 0.0;
     QString toneMode;
@@ -466,7 +468,16 @@ public:
     // receiveAudioControl record: its authorization/readback contract is
     // narrower than the existing desktop controls. Unsupported is explicit,
     // never acceptance through an inherited empty implementation hook.
-    virtual ReceiveDispatch requestDspParameterReset(int, DspParameterResetTarget)
+    virtual ReceiveDispatch requestDspParameterReset(int, DspParameterResetTarget,
+                                                     const RadioControlFence& = {},
+                                                     const RadioControlCompletion& = {})
+    { return ReceiveDispatch::Unsupported; }
+    // A radio reply that arrives once the fence no longer holds reaches the
+    // completion as Cancelled, carrying the radio's code.
+    virtual ReceiveDispatch requestDspParameter(int, const DspParameterRequest&,
+                                                const RadioControlFence& = {},
+                                                const RadioControlCompletion& = {},
+                                                const std::optional<SessionCommandGuard>& = std::nullopt)
     { return ReceiveDispatch::Unsupported; }
     virtual ReceiveDispatch requestSliceDsp(int, const SliceDspRequest&)
     { return ReceiveDispatch::Unsupported; }
@@ -862,7 +873,7 @@ public:
     // Let receive audio through WHILE TRANSMITTING (normally muted on TX). For
     // diagnostics: demodulating our own transmission checks the sideband convention
     // independently, since the panadapter agrees with the transmitter by
-    // construction. See docs/HERMES.md 14.6 and 15.5. Default OFF.
+    // construction. Default OFF.
     virtual void setTxAudioMonitor(bool on) { Q_UNUSED(on); }
 
     // The operator-facing radio MON switch and level. This is deliberately
@@ -1067,7 +1078,7 @@ public:
     }
     virtual bool applyMemoryRecallDetails(const MemoryRecallDetails& details)
     {
-        Q_UNUSED(details.filterPreset); Q_UNUSED(details.dataMode);
+        Q_UNUSED(details.filterPreset); Q_UNUSED(details.dataMode); Q_UNUSED(details.mode);
         Q_UNUSED(details.rxToneHz); Q_UNUSED(details.dtcsCode);
         Q_UNUSED(details.dtcsTxReverse); Q_UNUSED(details.dtcsRxReverse);
         setSliceFmRepeater(details.sliceId, details.direction, details.offsetHz,
@@ -1086,7 +1097,8 @@ public:
     // Receive and transmit incremental tuning, Hz relative to the slice's VFO. Per
     // slice, as FlexLib's Slice.RITOn/RITFreq/XITOn/XITFreq: each slice keeps its own
     // pair and XIT applies when that slice transmits. A radio with one receiver may
-    // ignore the id. A radio without RIT does not implement these.
+    // ignore the id. If there is only one shared register, expose it on
+    // MAIN alone. A radio without RIT does not implement these.
     virtual void setSliceRitEnabled(int sliceId, bool on) { Q_UNUSED(sliceId); Q_UNUSED(on); }
     virtual void setSliceXitEnabled(int sliceId, bool on) { Q_UNUSED(sliceId); Q_UNUSED(on); }
     virtual void setSliceRitOffset(int sliceId, int hz) { Q_UNUSED(sliceId); Q_UNUSED(hz); }
@@ -1123,9 +1135,11 @@ public:
     // Processed transmit audio, int16 interleaved stereo at sampleRateHz, for
     // backends that modulate on the host (HL2); a Flex ignores it. Already shaped
     // (test tone, compressor, EQ) so every source reaches the air through one path.
-    // `source` is ORIGIN, not treatment: it decides whose level applies (the mic
-    // slider applies to Microphone and ClientLeveled, not EngineGenerated); see
-    // TxAudioSource.h. No default argument: defaults on virtuals bind statically.
+    // `source` is ORIGIN, not treatment: it decides whose level applies. On the
+    // HL2 the mic slider is the client PC mic gain, applied to the captured
+    // microphone before this call, as on a Flex; ClientLeveled (TCI/DAX) and
+    // EngineGenerated audio are not scaled by it. See TxAudioSource.h. No
+    // default argument: defaults on virtuals bind statically.
     virtual void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                                TxAudioSource source,
                                const TxCoordinator::Context& context)
@@ -1134,6 +1148,17 @@ public:
         Q_UNUSED(sampleRateHz);
         Q_UNUSED(source);
         Q_UNUSED(context);
+    }
+    // The same block with what the AetherTX strip did to it (TxStripFacts.h),
+    // for a backend whose modulator has voice stages of its own (HL2). The
+    // default drops the facts.
+    virtual void submitTxAudioBlock(const QByteArray& int16Stereo, int sampleRateHz,
+                                    TxAudioSource source,
+                                    const TxCoordinator::Context& context,
+                                    const TxStripFacts& strip)
+    {
+        Q_UNUSED(strip);
+        submitTxAudio(int16Stereo, sampleRateHz, source, context);
     }
 
     // Finish a finite processed-audio stream before its caller starts the PTT
@@ -1214,13 +1239,14 @@ public:
     // transfer: the source outlives every backend and nothing tells a backend it has
     // gone, so the owner hands the borrow back through this setter before destroying
     // it (RadioModel::releaseOfflineHealth()). A virtual rather than a
-    // concrete-backend cast (#5554 §2.8; docs/HERMES.md forbids new casts).
+    // concrete-backend cast (#5554 §2.8).
     virtual void setOfflineHealthSource(IOfflineHealthSource*) {}
 
     // What the DSP is ACTUALLY configured with, as opposed to what the model asked
     // for; the probe for model/DSP divergence, which `get_state` (model-side) cannot
     // see. One entry per chain, each with a `chain` key naming it, because chains
-    // need not share a vocabulary (HL2: WDSP on RX, a phasing modulator on TX).
+    // need not share a vocabulary (HL2: a WDSP RX channel and a TXA channel,
+    // configured by different structs).
     // Empty by default: a backend that cannot answer reports nothing, not zeros.
     virtual QVariantList dspChains() const { return {}; }
 
@@ -1322,6 +1348,11 @@ signals:
     // Radio-authoritative global dial-lock state. RadioModel fans this out to
     // every slice because a radio-global control must not look per-slice.
     void radioDialLockChanged(bool locked);
+    // Voice functions the radio's own modulator holds to the end of the
+    // current over (bit txIndex(TxVoiceFunction), TxProcessingPolicy.h): the
+    // AetherTX strip must skip them until then. 0 between overs. Only a
+    // backend with modulator voice stages (HL2) emits it.
+    void txRadioHeldFunctionsChanged(quint8 mask);
 
     // A fresh transport snapshot. Emitted on a FIXED cadence while connected,
     // not when traffic arrives — the tick has to keep coming after the radio

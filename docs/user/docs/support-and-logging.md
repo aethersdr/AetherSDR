@@ -21,6 +21,12 @@ or grant transmit permission. Select your display plan under **View → Band Pla
 
 In diagnostic JSON, `network.packet_drop_count` counts individual missing audio, FFT, waterfall and meter packets after the reorder wait, plus DAX sequence breaks. It matches **Session missing packets / DAX breaks** in **Tools → Network Diagnostics...**. A burst of three absent audio packets adds three to this count; the network-quality score still treats the burst as one gap.
 
+For TX audio, the JSON uses the explicit
+`voice_input_normalizing_to_48k`, `voice_egress_resampling_to_24k` and
+`rade_resampling_to_24k` fields instead of the ambiguous generic
+`resampling_active` key. RX, sidetone and Quindar endpoints retain
+`resampling_active`. While TX is not streaming, the three TX fields are `null`.
+
 Before you file a report, drop your log or support bundle on the [Log Analyzer](/log-analyzer). It checks for known problems and links the fix for each one it finds. It runs in your browser; the file is never uploaded. **Help → Log Analyzer** and the **Log Analyzer** button in **Help → Support & Diagnostics...** open it.
 
 The Help menu starts with **AetherSDR Documentation** (this site), **Printable Manual (PDF)** and **Log Analyzer**, which open in your browser. It also has **Getting Started...**, **AetherSDR Help...**, **What's New...**, three how-to guides (**Understanding Noise Cancellation...**, **Configuring AetherSDR Controls...**, **Configuring Data Modes...**), **AetherSDR Website**, **Donate to AetherSDR**, **Contributing to AetherSDR...**, **Check for Updates...**, **Check for Updates Automatically** and **About AetherSDR**. On Windows and Linux the menus are behind the **☰** button at the left of the title bar; on macOS they are in the system menu bar.
@@ -46,6 +52,8 @@ For refused audio-output or **Show TX in Waterfall** edits, the Protocol / Statu
 ### Log viewer
 
 Below the grid, the dialog shows the path of the current log file, its size, and the last part of the log. **Refresh** re-reads it, **Clear Log** empties it (handy just before reproducing a bug), and **Open Log Folder** opens the log directory in your file manager.
+
+Each log line starts with the time, severity, and category. Line breaks inside a message appear as spaces in the file. Audio summaries use one timestamped entry per detail line.
 
 ## Filing a bug report
 
@@ -79,6 +87,7 @@ For a crash, also attach the crash report your operating system kept: `coredumpc
 
 - Logs, the GitHub log tail and the support bundle are redacted as described under [What is redacted](#what-is-redacted), but **skim before you post publicly**.
 - `radio-info.json` carries your callsign in clear and the radio's serial and IP only in redacted form.
+- `audio-devices.json` and the audio summary in the log carry your audio device names in clear.
 - Passwords and tokens (SmartLink, MQTT, automation token, Copy Assist API key and others) are kept in the OS keychain, never in the settings, so they cannot appear in `settings.txt`.
 - On Linux, never attach a core file. Attach the `coredumpctl info` text instead.
 
@@ -181,7 +190,8 @@ For anything else, prefer the checkboxes in **Help → Support & Diagnostics...*
 | `aethersdr.log` (plus up to two older logs) | Recent logs, re-scrubbed on the way out |
 | `system-info.json` | AetherSDR version, Qt version, OS, kernel, CPU model with SIMD features, architecture, RAM, GPU, build date |
 | `radio-info.json` | Radio model, firmware, protocol version and callsign, with serial and IP redacted |
-| `settings.txt` | A sanitized dump of your AetherSDR settings with every password and token removed, plus any settings-store notice. See [Settings and Backups](./settings-and-backups.md). |
+| `audio-devices.json` | TX audio route (including the name of the selected audio input device) and DAX TX chain verdict from Slice Troubleshooting. Addresses, serials and credentials are redacted; device names are kept |
+| `settings.txt` | The same sanitized dump as **Export Sanitized...**: every password and token removed, your home directory shown as `~` in folder and file paths, and radio serials kept only to their last group. It also includes any settings-store notice, scrubbed the same way. See [Settings and Backups](./settings-and-backups.md). |
 | `enabled-categories.txt` | Which log categories were on |
 
 ## Known issues

@@ -29,10 +29,8 @@
  *
  * ************************************************************************** */
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h> // for memset
-#include <math.h>
 
 #include "common.h"
 //#include "platform.h"
@@ -92,50 +90,4 @@ void hal_BufferRelease(BufferDescriptor *buf_desc)
 		free(*buf_desc);		// un-thread-safe free
 		*buf_desc = NULL;
 	}
-}
-
-BufferDescriptor hal_BufferClone(BufferDescriptor buf)
-{
-	BufferDescriptor new_buf = hal_BufferRequest(buf->num_samples, buf->sample_size);
-	if(!new_buf)
-	{
-//		debug(LOG_DEV, TRUE, "Error allocating new buffer");
-		return 0;
-	}
-
-	// copy member variables
-	new_buf->stream_id = buf->stream_id;
-	new_buf->timestamp_int = buf->timestamp_int;
-	new_buf->timestamp_frac_h = buf->timestamp_frac_h;
-	new_buf->timestamp_frac_l = buf->timestamp_frac_l;
-	new_buf->vita_header = buf->vita_header;
-	new_buf->vita_packet_count = buf->vita_packet_count;
-	new_buf->vita_missing_packets = buf->vita_missing_packets;
-	new_buf->arrival_monotonic_ns = buf->arrival_monotonic_ns;
-	new_buf->correlation_id = buf->correlation_id;
-
-	// copy the actual buffer
-	memcpy(new_buf->buf_ptr,
-		   buf->buf_ptr,
-		   (size_t)buf->num_samples * buf->sample_size);
-
-	return new_buf;
-}
-
-void hal_BufferPrint(BufferDescriptor buf_desc)
-{
-	int i;
-	for(i=0; i<16; i++)
-		printf("%.2f ", ((float*)buf_desc->buf_ptr)[i]);
-}
-
-float hal_BufferMag(BufferDescriptor buf_desc)
-{
-	int i;
-	float sum = 0.0f;
-
-	for(i=0; i<buf_desc->num_samples*2; i++)
-		sum += fabs(((float*)buf_desc->buf_ptr)[i]);
-
-	return sum;
 }

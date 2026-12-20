@@ -1,6 +1,7 @@
 #include "core/backends/rtl/RtlReceivePipeline.h"
 #include "core/backends/rtl/RtlReceiveRecipe.h"
 #include "core/backends/rtl/RtlDcBlocker.h"
+#include "RtlPipelineTestFeed.h"
 #include <QCoreApplication>
 #include <QThreadPool>
 #include <algorithm>
@@ -93,7 +94,12 @@ Run feed(Pipeline& pipeline, std::uint64_t& position, double seconds, const Sign
             }
         }
         position += kChunk;
-        std::this_thread::sleep_for(6ms);
+        // Wait for the real WDSP worker to publish this chunk's output; burst
+        // feeding would test its ring underrun rather than its demodulation.
+        if (!AetherSDR::test::settleRtlDsp(pipeline)) {
+            check(false, "AM capture waits for actual WDSP output publication");
+            break;
+        }
     }
     check(!pipeline.needsRepair(), "AM workload has no receiver withdrawal");
     return result;
@@ -226,11 +232,21 @@ void fadesRetunesAndEpochs()
     const auto parked = feed(pipeline, position, 1.2, [](double t) { return am(t, 25300, 1000); });
     check(!parked.identities[0].instance, "parked SAM produces no PCM");
     recipe.token.revision++; recipe.receivingIds = {0, 1};
-    // Retirement is asynchronous; the public admission result identifies its retry.
+    // adopt() only marks the old bank retired; service() restarts the executor
+    // that destroys it and frees the slot, so waiting without it can stall.
     const auto deadline = std::chrono::steady_clock::now() + 10s;
-    auto submission = Pipeline::Submission::RetryRetiringSlot;
-    while (submission == Pipeline::Submission::RetryRetiringSlot && std::chrono::steady_clock::now() < deadline) {
-        submission = pipeline.prepareDetailed(recipe); std::this_thread::sleep_for(1ms);
+    auto submission = pipeline.prepareDetailed(recipe);
+    while ((submission == Pipeline::Submission::RetryRetiringSlot
+            || submission == Pipeline::Submission::RetryPlannerBusy)
+           && std::chrono::steady_clock::now() < deadline) {
+        (void)pipeline.service();
+        std::this_thread::sleep_for(1ms);
+        submission = pipeline.prepareDetailed(recipe);
+    }
+    if (submission != Pipeline::Submission::Accepted) {
+        std::fprintf(stderr, "parked SAM resume stopped on %s\n",
+            submission == Pipeline::Submission::RetryRetiringSlot ? "RetryRetiringSlot"
+            : submission == Pipeline::Submission::RetryPlannerBusy ? "RetryPlannerBusy" : "Failed");
     }
     check(submission == Pipeline::Submission::Accepted && ready(pipeline) && pipeline.adopt(), "parked SAM recreates");
     const auto resumed = feed(pipeline, position, 2.5, [](double t) { return am(t, 25300, 1000); });

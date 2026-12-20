@@ -5,6 +5,7 @@
 #include "TxController.h"
 #include "models/AprsDigipeaterModel.h"
 #include "models/ModeVocabulary.h"
+#include <QObject>
 #include <QPointer>
 #include <QScopeGuard>
 #include "core/AudioCompressionPolicy.h"
@@ -58,6 +59,7 @@
 #include "ModeVocabulary.h"
 #include <QCoreApplication>
 #include <QDebug>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -401,11 +403,8 @@ QJsonObject clientInfoToJson(quint32 handle,
 
 } // namespace
 
-// aetherd Gap A (HL2 Phase 1c): the minimal backend-selection seam. Maps a radio
-// family string to its IRadioBackend. "flex" (the default, and any unrecognized
-// value) preserves the historical hard-wired FlexBackend; "hl2" selects the
-// Hermes-Lite 2 backend and "icom" the Icom networked-radio backend. A fuller
-// step-3 registry supersedes this later.
+// Maps a radio family string ("flex", "hl2", "anan", "icom", "rtl", "sim") to
+// its IRadioBackend implementation.
 
 // Debounced store write of the operating state, for a backend whose declared
 // ClientSettingsDomains make the client its memory (#4603). Gated by the same
@@ -569,8 +568,7 @@ void RadioModel::setPcAudioEnabled(bool on)
     // The question this asks is "will this backend answer the icom namespace?",
     // and extensionNamespaces is the handshake that states it — a backend
     // pre-checks it before issuing invokeExtension(). Keying off family instead
-    // is the trap docs/architecture/radio-capabilities-map.md names: a gate that
-    // "looks identical to one that works" while asking a different question.
+    // looks identical to a working gate while asking the wrong question.
     // It also silently excludes anything that speaks the icom verbs without
     // being family "icom" — a gateway, or an Icom variant backend.
     if (!backendDeclaresExtension(QStringLiteral("icom"))) {
@@ -682,7 +680,8 @@ void RadioModel::handRestoredStateToBackend()
 // process-lifetime session cache primed by the connect dialog precisely so this
 // call cannot block on the keyring — see its header.
 static void populateFamilyParams(RadioConnectRequest& req, const QString& family,
-                                 const QHostAddress& sessionBindAddress = {})
+                                 const QHostAddress& sessionBindAddress = {},
+                                 const QHostAddress& probedAddress = {})
 {
     // The probe's winning local address is transport metadata, not a family
     // parameter. Keep it neutral so each backend can use the route without
@@ -722,6 +721,9 @@ static void populateFamilyParams(RadioConnectRequest& req, const QString& family
 
     if (family.compare(QLatin1String("icom"), Qt::CaseInsensitive) != 0)
         return;
+    if (!probedAddress.isNull()) {
+        req.params.insert(QStringLiteral("icom.probedAddress"), QVariant::fromValue(probedAddress));
+    }
     req.params.insert(QStringLiteral("icom.ic7110Market"), IcomSettings::ic7110Market(
         req.host, req.port ? req.port : IcomSettings::defaultBasePort()));
     req.params.insert(QStringLiteral("icom.username"), IcomSettings::username());
@@ -762,10 +764,8 @@ std::unique_ptr<IRadioBackend> RadioModel::makeBackend(const QString& family,
 {
     if (family.compare(QLatin1String("hl2"), Qt::CaseInsensitive) == 0)
         return std::make_unique<hl2::Hl2Backend>();
-    // ANAN-G2 (openHPSDR Protocol 2). Like HL2 this is a pure seam backend —
-    // it owns no RadioConnection and no PanadapterStream, so the
-    // dynamic_cast chain in setupBackend() correctly skips it too. RX-only
-    // in this phase (aetherd ANAN P2 Phase 1b); canTransmit is false.
+    // ANAN-G2 (openHPSDR Protocol 2). Pure seam backend — owns no
+    // RadioConnection or PanadapterStream; RX-only (canTransmit is false).
     if (family.compare(QLatin1String("anan"), Qt::CaseInsensitive) == 0)
         return std::make_unique<anan::AnanBackend>();
     // Icom networked radios (IC-705, IC-7300MK2, …). Like HL2 this is a pure
@@ -825,8 +825,8 @@ void RadioModel::setupBackend(const QString& family)
     m_radioDialLocked.reset();
     m_family = family.isEmpty() ? QStringLiteral("flex") : family.toLower();
     // A family that declares no offline health source releases the old one; the
-    // registry answers, no family is named (docs/HERMES.md). A switch between two
-    // declaring families is handled by ensureOfflineHealth(). Released only on a
+    // registry answers and no family is named. A switch between two declaring
+    // families is handled by ensureOfflineHealth(). Released only on a
     // family switch, never on disconnect: answering a disconnected radio is what the
     // offline source is for.
     if (!OfflineHealthRegistry::declaredFor(m_family))
@@ -1082,6 +1082,7 @@ void RadioModel::setupBackend(const QString& family)
             m_backendPanCenterMhz.remove(idx);
             m_backendPanBandwidthMhz.remove(idx);
             m_backendWfLastRowNs.remove(idx);
+            m_backendNonFiniteSpectrumPans.remove(idx);
         }
         m_panadapters.remove(modelPanId);
         m_panBandTransitions.forget(modelPanId);
@@ -1175,6 +1176,11 @@ void RadioModel::setupBackend(const QString& family)
         m_transmitFrequencyCheck = on;
         emit transmitFrequencyCheckChanged(on);
     });
+    connect(m_backend.get(), &IRadioBackend::txRadioHeldFunctionsChanged, this,
+            &RadioModel::txRadioHeldFunctionsChanged);
+    // A lost link ends the over: the strip must not stay suppressed.
+    connect(m_backend.get(), &IRadioBackend::disconnected, this,
+            [this] { emit txRadioHeldFunctionsChanged(0); });
     connect(m_backend.get(), &IRadioBackend::radioDialLockChanged, this,
             [this](bool locked) {
         m_radioDialLocked = locked;
@@ -1258,7 +1264,7 @@ void RadioModel::setupBackend(const QString& family)
             [this](const AmpDelta& delta) {
         // A TGXL's removal also arrives on the amplifier wire.
         if (delta.removed && !delta.handle.isEmpty() && delta.handle == m_tunerModel.handle()) {
-            m_tunerModel.setHandle({});
+            m_tunerModel.removeRadioRelay();
         }
         m_amplifier.applyChanges(delta);
         // AMP meters reach the amplifier by matching its handle.
@@ -1278,32 +1284,7 @@ void RadioModel::setupBackend(const QString& family)
 
     // aetherd RFC 2.3 (RadioModel residual): memory-slot / profile status
     // decoded in the backend drive RadioModel's own state via the apply* methods.
-    connect(m_backend.get(), &IRadioBackend::memoryChanged, this,
-            [this](const MemoryDelta& delta) { applyMemoryChanges(delta); });
-    connect(m_backend.get(), &IRadioBackend::memoryRefreshStarted, this,
-            [this](int total) {
-        m_memoryRefreshActive = true;
-        m_memoryImportFailures = 0;
-        emit memoryRefreshStarted(total);
-    });
-    connect(m_backend.get(), &IRadioBackend::memoryRefreshProgress, this,
-            &RadioModel::memoryRefreshProgress);
-    connect(m_backend.get(), &IRadioBackend::memoryRefreshFinished, this,
-            [this](bool success, int completed, int total) {
-        // The backend finishes only after publishing its final delta. Commit
-        // the bank before announcing success, including empty-channel removals.
-        const bool saved = !m_memoryRefreshActive || !usesLocalMemoryBank()
-            || m_localMemories.flush();
-        if (!saved) {
-            emit configurationWarning(QStringLiteral("Memory Sync could not save the bank: %1")
-                                          .arg(m_localMemories.lastError()));
-        }
-        const int stored = saved ? std::max(0, completed - m_memoryImportFailures) : 0;
-        success = success && saved && m_memoryImportFailures == 0;
-        m_memoryRefreshActive = false;
-        m_memoryImportFailures = 0;
-        emit memoryRefreshFinished(success, stored, total);
-    });
+    wireBackendMemories();
     connect(m_backend.get(), &IRadioBackend::profileChanged, this,
             [this](const ProfileDelta& delta) { applyProfileChanges(delta); });
     connect(m_backend.get(), &IRadioBackend::ntpSourceChanged, this,
@@ -1403,9 +1384,9 @@ void RadioModel::setupBackend(const QString& family)
         m_meterModel.updateValues(std::forward<decltype(values)>(values)...);
     });
 
-    // Seed a fresh backend with the mic gain the model holds: a new host modulator
-    // starts at 1.0 while TransmitModel::m_micLevel keeps the operator's position
-    // (not persisted). Gated on hostModulates because Icom
+    // Seed a fresh backend with the mic level the model holds, so its memory
+    // matches the slider until its own stored level is applied at connect
+    // (Hl2Backend::pushInitialState). Gated on hostModulates because Icom
     // owns the value on the radio (CI-V 14 0B; SET 0114 LAN MOD on an IC-9700) and
     // reports it on connect, so pushing would be an unrequested radio write. Slider
     // moves still reach Icom via the typed controlRequested route.
@@ -1786,8 +1767,15 @@ void RadioModel::wireBackendReceiverState()
                                     << sliceId << "from previous session";
                 m_slices.append(s);
                 s->setControlPolicy(m_backend->receiveControlPolicy());
-                s->setNrsLevelMaximum(backendCapabilities().nrsLevelControl
+                const RadioCapabilities caps = backendCapabilities();
+                s->setNrsLevelMaximum(caps.nrsLevelControl
                     .value_or(RadioCapabilities::NrsLevelControl{}).levelMaximum);
+                const QPointer<RadioModel> owner(this);
+                const QPointer<SliceModel> source(s);
+                s->setAdaptiveFilterAvailable(caps.filterControlForSlice(sliceId).presets.isEmpty());
+                if (!owner || !source || generation != m_backendReceiverGeneration || slice(sliceId) != s) {
+                    return;
+                }
                 s->applyChanges(mapped);
                 m_meterModel.setActiveTxSlice(activeTxSliceNum());
                 refreshTxPowerLimit();
@@ -1874,6 +1862,8 @@ void RadioModel::resetFrontEndOverload()
 
 void RadioModel::teardownBackend()
 {
+    // Replacing a backend can end its session without onDisconnected().
+    m_latencyCritical.set(false);
     resetRadioObservations();
     if (m_backend) { m_backend->retireReceiveData(); }
     retireObservationSession();
@@ -1958,6 +1948,7 @@ void RadioModel::teardownBackend()
     m_backendPanIdByIndex.clear();
     m_backendPanCenterMhz.clear();
     m_backendPanBandwidthMhz.clear();
+    m_backendNonFiniteSpectrumPans.clear();
     // What the transport could measure was a fact about the backend that just
     // died, not about the app. A Flex arriving after an HL2 must not inherit
     // "this wire has no round trip to time".
@@ -2301,11 +2292,11 @@ RadioModel::RadioModel(QObject* parent)
     qRegisterMetaType<SliceAgcRequest>();
     qRegisterMetaType<AgcThresholdMode>();
     connect(this, &RadioModel::infoChanged,
-            this, &RadioModel::refreshAutoAgcThresholdAvailability);
+            this, &RadioModel::refreshSliceReceiveAvailability);
     connect(this, &RadioModel::licenseFeaturesChanged,
-            this, &RadioModel::refreshAutoAgcThresholdAvailability);
+            this, &RadioModel::refreshSliceReceiveAvailability);
     connect(this, &RadioModel::capabilitiesChanged,
-            this, &RadioModel::refreshAutoAgcThresholdAvailability);
+            this, &RadioModel::refreshSliceReceiveAvailability);
     connect(this, &RadioModel::infoChanged,
             this, &RadioModel::panNoiseFloorRangeAvailabilityChanged);
     connect(this, &RadioModel::licenseFeaturesChanged,
@@ -2316,6 +2307,9 @@ RadioModel::RadioModel(QObject* parent)
             this, &RadioModel::panNoiseFloorRangeAvailabilityChanged);
     qRegisterMetaType<SliceDspRequest>();
     qRegisterMetaType<DspParameterResetTarget>();
+    qRegisterMetaType<DspParameter>();
+    qRegisterMetaType<DspParameterRequest>();
+    qRegisterMetaType<DspParameterValues>();
     qRegisterMetaType<SliceAudioRequest>();
     qRegisterMetaType<SliceSquelchRequest>();
     qRegisterMetaType<SliceWfmRequest>();
@@ -2786,6 +2780,7 @@ RadioModel::RadioModel(QObject* parent)
         (void)m_txCoordinator.requestIntentEnd(intent);
         m_cwxActive = false;
         m_cwxDrainArmed = false;
+        m_cwxUntrackedMacroQueued = false;
         if (m_backend && !backendCapabilities().cwTextControl
             && backendCapabilities().hasRadioSideCwKeyer) {
             m_backend->abortCwText(operation.permitsCleanup() ? operation : m_txCoordinator.cleanupFence(),
@@ -2807,6 +2802,7 @@ RadioModel::RadioModel(QObject* parent)
         if (!m_cwxDrainArmed) return;
         m_cwxDrainArmed = false;
         m_cwxActive = false;
+        m_cwxUntrackedMacroQueued = false;   // the radio played all it held
         endLocalTxActivity(m_cwxCommandIntent);
         if (!m_txCoordinator.hasIntents(m_txOperation)) {
             m_transmitModel.setMox(false);
@@ -3107,7 +3103,7 @@ bool RadioModel::isSlotForeign(int sliceId) const
 QString RadioModel::foreignSliceOwnerStation(int sliceId) const
 {
     if (auto r = m_reservedSlices.constFind(sliceId); r != m_reservedSlices.constEnd()) {
-        return r.value();
+        return r->label;
     }
     auto it = m_foreignSliceOwners.constFind(sliceId);
     if (it == m_foreignSliceOwners.constEnd()) return {};
@@ -4305,7 +4301,8 @@ void RadioModel::connectToRadio(const RadioInfo& info)
         req.serialIdentity = info.serialIdentity;
         req.requireExplicitLocalBind = info.bindSettings.mode == RadioBindMode::Explicit;
         req.explicitLocalBindAddress = info.bindSettings.bindAddress;
-        populateFamilyParams(req, info.family, info.sessionBindAddress);
+        populateFamilyParams(req, info.family, info.sessionBindAddress,
+                             info.isRouted && !info.hostname.isEmpty() ? info.address : QHostAddress());
         handRestoredStateToBackend();
         m_backend->connectRadio(req);
     }
@@ -7328,6 +7325,19 @@ bool RadioModel::dispatchPanBand(const QString& panId, const QString& bandKey)
     return true;
 }
 
+bool RadioModel::holdPanDisplayWrite(const QString& panId, PanDisplayField field, int value)
+{
+    return holdsPanDisplayWrites(panId) && m_panBandTransitions.hold(panId, controlSession(), field, value);
+}
+
+QHash<PanDisplayField, int> RadioModel::takeHeldPanDisplayWrites(const QString& panId)
+{
+    // A disconnect or session change can settle the band change before the
+    // transitions are cleared; what it held belongs to the session that ended.
+    const PanBandTransitions::HeldWrites held = m_panBandTransitions.release(panId);
+    return controlSessionCurrent(held.session) ? held.values : QHash<PanDisplayField, int>{};
+}
+
 void RadioModel::armProfileLoadPanWriteFlush()
 {
     // Re-arm for exactly when the hold lifts. The hold can be EXTENDED after we
@@ -7642,6 +7652,18 @@ void RadioModel::onBackendSpectrumFrame(int panId, const QByteArray& frame,
     QVector<float> bins(binCount);
     memcpy(bins.data(), frame.constData(),
            static_cast<std::size_t>(binCount) * sizeof(float));
+    // A dBm bin is finite. A NaN compares neither below nor at a threshold, so
+    // it hangs the threshold scans downstream; the frame stops here. One log
+    // line per run of dropped frames on a pan.
+    if (std::any_of(bins.cbegin(), bins.cend(), [](float v) { return !std::isfinite(v); })) {
+        if (!m_backendNonFiniteSpectrumPans.contains(panId)) {
+            m_backendNonFiniteSpectrumPans.insert(panId);
+            qCDebug(lcProtocol) << "RadioModel: dropping spectrum frames with non-finite bins"
+                                << "on backend pan" << panId;
+        }
+        return;
+    }
+    m_backendNonFiniteSpectrumPans.remove(panId);
 
     // Prefer the real pan's stream id; fall back to the neutral synthetic base only
     // when no PanadapterModel resolves. A pan claimed over a wire (the demo,
@@ -7822,6 +7844,7 @@ void RadioModel::onConnected()
     // turned it off (#6192). The only idle-sleep block AetherSDR takes.
     if (sleepInhibitWhileConnected())
         m_sleepInhibitor.acquire(QStringLiteral("AetherSDR connected to radio"));
+    m_latencyCritical.set(true);   // macOS: asks for timer precision while connected
 
     // A fresh command session is the one thing that makes a firmware retry
     // unambiguous again: any `file update` status arriving now belongs to this
@@ -9168,6 +9191,7 @@ void RadioModel::onDisconnected()
 
     // Release sleep inhibition on disconnect (#1420)
     m_sleepInhibitor.release();
+    m_latencyCritical.set(false);
 
 
     m_txRequested = false;
@@ -9178,6 +9202,7 @@ void RadioModel::onDisconnected()
     m_producerCwPaddleInputs.clear();
     m_cwxActive = false;
     m_cwxDrainArmed = false;
+    m_cwxUntrackedMacroQueued = false;
     m_cwxMayPlayUntilMs = 0;
     // Reset the CWX drain watch and bump its epoch so a watch armed mid-macro
     // at disconnect can't wedge the monotonic guard after reconnect. (#3949)
@@ -10144,6 +10169,36 @@ void RadioModel::resetAudioStreamDiagnostics()
     }
 }
 
+void RadioModel::wireBackendMemories()
+{
+    connect(m_backend.get(), &IRadioBackend::memoryChanged, this,
+            [this](const MemoryDelta& delta) { applyMemoryChanges(delta, true); });
+    connect(m_backend.get(), &IRadioBackend::memoryRefreshStarted, this,
+            [this](int total) {
+        m_memoryRefreshActive = true;
+        m_memoryImportFailures = 0;
+        emit memoryRefreshStarted(total);
+    });
+    connect(m_backend.get(), &IRadioBackend::memoryRefreshProgress, this,
+            &RadioModel::memoryRefreshProgress);
+    connect(m_backend.get(), &IRadioBackend::memoryRefreshFinished, this,
+            [this](bool success, int completed, int total) {
+        // The backend finishes only after publishing its final delta. Commit
+        // the bank before announcing success, including empty-channel removals.
+        const bool saved = !m_memoryRefreshActive || !usesLocalMemoryBank()
+            || m_localMemories.flush();
+        if (!saved) {
+            emit configurationWarning(QStringLiteral("Memory Sync could not save the bank: %1")
+                                          .arg(m_localMemories.lastError()));
+        }
+        const int stored = saved ? std::max(0, completed - m_memoryImportFailures) : 0;
+        success = success && saved && m_memoryImportFailures == 0;
+        m_memoryRefreshActive = false;
+        m_memoryImportFailures = 0;
+        emit memoryRefreshFinished(success, stored, total);
+    });
+}
+
 void RadioModel::handleMemoryStatus(int index, const QMap<QString, QString>& kvs)
 {
     // Folds values this client just wrote into the cache (the memory dialog
@@ -10283,12 +10338,8 @@ bool RadioModel::recallCachedMemory(int index)
     if (memory.step > 0)
         target->applyRecalledStepHz(memory.step);
 
-    // Tune BEFORE applying the repeater configuration.  The IC-705 has a
-    // documented frequency-change quirk that can clear repeater tone, so a
-    // recall that enabled tone and tuned afterwards looked correct in the UI
-    // while the radio had silently disabled it.  The grouped seam verb below
-    // writes tone enable last and always re-applies the complete memory, even
-    // when its values happen to equal the previous channel's model snapshot.
+    // Tuning can clear the IC-705 tone enable. Reapply the active repeater
+    // settings after tuning, with tone enable last even for unchanged values.
     if (memory.freq > 0.0)
         target->setFrequency(memory.freq);
 
@@ -10305,7 +10356,8 @@ bool RadioModel::recallCachedMemory(int index)
             MemoryRecallDetails details;
             details.sliceId = target->sliceId();
             details.filterPreset = memory.nativeFilter;
-            details.dataMode = memory.dataMode != 0;
+            details.dataMode = memory.dataMode;
+            details.mode = memory.mode;
             details.direction = direction;
             details.offsetHz = offsetMhz * 1.0e6;
             details.toneMode = toneMode;
@@ -10320,24 +10372,25 @@ bool RadioModel::recallCachedMemory(int index)
                     << index;
                 return false;
             }
-            // Publish the optimistic repeater state only after the backend has
-            // accepted and queued the complete command plan.
+            // A native recall writes only the active registers. Preserve the
+            // other values until the radio reports a change.
+            const QString access = toneMode.trimmed().toLower();
+            const bool txTone = access == "ctcss_tx" || access == "ctcss_txrx"
+                || access == "ctcss_tx_dtcs_rx";
+            const bool rxTone = access == "ctcss_rx" || access == "ctcss_txrx"
+                || access == "dtcs_tx_ctcss_rx";
+            const bool dtcs = access == "dtcs_tx" || access == "dtcs_txrx"
+                || access == "ctcss_tx_dtcs_rx" || access == "dtcs_tx_ctcss_rx";
             target->applyRecalledFmRepeaterState(
-                direction, offsetMhz, toneMode, memory.toneValue,
-                memory.rxToneValue, memory.dtcsCode,
-                memory.dtcsTxReverse, memory.dtcsRxReverse);
+                direction, direction == "simplex" ? target->fmRepeaterOffsetFreq() : offsetMhz,
+                toneMode, txTone ? details.txToneHz : target->fmToneValue().toDouble(),
+                rxTone ? details.rxToneHz : 0.0, dtcs ? details.dtcsCode : -1,
+                details.dtcsTxReverse, details.dtcsRxReverse);
         } else {
             target->applyRecalledFmRepeater(direction, offsetMhz, toneMode, toneHz);
         }
     }
-    // Only command squelch when the memory carries squelch state. Imported radio
-    // memories from rigs that do not store per-channel squelch leave squelch
-    // absent; commanding (false, 0) on recall would open FM squelch wide.
-    const bool applySquelch = memory.hasSquelch
-        || memory.squelch
-        || memory.squelchLevel > 0
-        || memory.importSource.isEmpty();
-    if (applySquelch) {
+    if (memory.storesSquelch()) {
         target->setSquelch(memory.squelch, memory.squelchLevel);
     }
 
@@ -10359,7 +10412,7 @@ void RadioModel::reportMemoryImportFailure(const QString& reason)
     }
 }
 
-void RadioModel::applyMemoryChanges(const MemoryDelta& d)
+void RadioModel::applyMemoryChanges(const MemoryDelta& d, bool fromBackend)
 {
     // A backend-provided import identity means this is a radio snapshot to fold
     // into the one client database. Its native slot number is not a client slot:
@@ -10413,6 +10466,7 @@ void RadioModel::applyMemoryChanges(const MemoryDelta& d)
     }
 
     if (d.removed) {
+        if (fromBackend && !usesLocalMemoryBank()) { emit radioMemoryObserved(d); }
         ++m_memorySlotRevisions[targetIndex];
         ++m_memorySlotRetirements[targetIndex];
         if (m_memories.remove(targetIndex) > 0) {
@@ -10491,6 +10545,7 @@ void RadioModel::applyMemoryChanges(const MemoryDelta& d)
     if (isImport) {
         m_localMemories.record(targetIndex, m);
     }
+    if (fromBackend && !usesLocalMemoryBank()) { emit radioMemoryObserved(d); }
     emit memoryChanged(targetIndex);
 }
 
@@ -10568,9 +10623,18 @@ void RadioModel::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                                TxAudioSource source,
                                const TxCoordinator::Context& context)
 {
+    submitTxAudio(int16Stereo, sampleRateHz, source, context,
+                  TxStripFacts::assumedFor(source));
+}
+
+void RadioModel::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
+                               TxAudioSource source,
+                               const TxCoordinator::Context& context,
+                               const TxStripFacts& strip)
+{
     const TxCoordinator::Dispatch dispatch = context.beginDispatch(txMonotonicMs());
     if (dispatch && m_backend) {
-        m_backend->submitTxAudio(int16Stereo, sampleRateHz, source, context);
+        m_backend->submitTxAudioBlock(int16Stereo, sampleRateHz, source, context, strip);
     }
 }
 
@@ -10995,7 +11059,12 @@ void RadioModel::wireSliceReceiveIntentsToBackend(SliceModel* s)
     }
     const QPointer<RadioModel> owner(this);
     const QPointer<SliceModel> source(s);
-    s->m_autoAgcThresholdSupported = backendCapabilities().autoAgcThresholdControl.has_value();
+    const RadioCapabilities caps = backendCapabilities();
+    s->m_autoAgcThresholdSupported = caps.autoAgcThresholdControl.has_value();
+    s->setAdaptiveFilterAvailable(caps.filterControlForSlice(s->sliceId()).presets.isEmpty());
+    if (!owner || !source) {
+        return;
+    }
     s->m_agcCalibrationAuthority = [owner, source] {
         return owner && source && owner->isConnected() && !owner->m_stagingReceiveModels
             && owner->slice(source->sliceId()) == source.data();
@@ -11141,9 +11210,11 @@ QString RadioModel::panNoiseFloorRangeUnavailableReason() const
     return {};
 }
 
-void RadioModel::refreshAutoAgcThresholdAvailability()
+void RadioModel::refreshSliceReceiveAvailability()
 {
-    const bool supported = backendCapabilities().autoAgcThresholdControl.has_value();
+    const QPointer<RadioModel> alive(this);
+    const RadioCapabilities caps = backendCapabilities();
+    const bool supported = caps.autoAgcThresholdControl.has_value();
     QList<QPointer<SliceModel>> sources;
     sources.reserve(m_slices.size());
     for (SliceModel* source : m_slices) {
@@ -11153,6 +11224,11 @@ void RadioModel::refreshAutoAgcThresholdAvailability()
         if (source && source->m_autoAgcThresholdSupported != supported) {
             source->m_autoAgcThresholdSupported = supported;
             emit source->agcThresholdModeChanged();
+            if (!alive) { return; }
+        }
+        if (source) {
+            source->setAdaptiveFilterAvailable(caps.filterControlForSlice(source->sliceId()).presets.isEmpty());
+            if (!alive) { return; }
         }
     }
     emit autoAgcThresholdAvailabilityChanged();
@@ -11198,7 +11274,8 @@ void RadioModel::reportReceiveDispatch(ReceiveDispatch result, const QString& op
 }
 
 QString RadioModel::dspParameterResetUnavailableReason(const SliceModel* source, quint64 session,
-                                                        DspParameterResetTarget target) const
+                                                        DspParameterResetTarget target,
+                                                        const RadioCapabilities* snapshot) const
 {
     if (QThread::currentThread() != thread() || !validDspParameterResetTarget(target)) {
         return tr("Invalid DSP parameter reset request");
@@ -11211,7 +11288,8 @@ QString RadioModel::dspParameterResetUnavailableReason(const SliceModel* source,
         || isSlotForeign(source->sliceId())) {
         return tr("DSP parameter reset requires a current, owned slice in this session");
     }
-    const std::optional<DspParameterResetControl> control = backendCapabilities().dspParameterReset;
+    const std::optional<DspParameterResetControl> control = snapshot
+        ? snapshot->dspParameterReset : backendCapabilities().dspParameterReset;
     if (!control) {
         return tr("Requires radio DSP parameter reset support (Flex SmartSDR 4.3.16 or later)");
     }
@@ -11235,12 +11313,145 @@ QString RadioModel::dspParameterResetUnavailableReason(const SliceModel* source,
 }
 
 bool RadioModel::requestDspParameterReset(SliceModel* source, quint64 session,
-                                         DspParameterResetTarget target)
+                                         DspParameterResetTarget target,
+                                         const RadioControlCompletion& completion)
 {
     if (!dspParameterResetUnavailableReason(source, session, target).isEmpty()) {
         return false;
     }
-    return m_backend->requestDspParameterReset(source->sliceId(), target) == ReceiveDispatch::Dispatched;
+    const RadioControlFence fence = dspCommandFence(source, session, target, std::nullopt);
+    return m_backend->requestDspParameterReset(source->sliceId(), target, fence, completion)
+        == ReceiveDispatch::Dispatched;
+}
+
+QString RadioModel::dspParameterUnavailableReason(const SliceModel* source, quint64 session,
+                                                  std::optional<DspParameter> parameter,
+                                                  const RadioCapabilities* snapshot) const
+{
+    const DspParameterSpec* spec = parameter ? dspParameterSpec(*parameter) : nullptr;
+    if (QThread::currentThread() != thread() || (parameter && !spec)) {
+        return tr("Invalid advanced DSP parameter request");
+    }
+    if (!isConnected() || !m_backend) {
+        return tr("Connect to a radio to edit advanced DSP parameters");
+    }
+    if (!source || m_stagingReceiveModels || session != m_receiveControlGeneration
+        || slice(source->sliceId()) != source || !m_ownedSliceIds.contains(source->sliceId())
+        || isSlotForeign(source->sliceId())) {
+        return tr("Advanced DSP parameters require a current, owned slice in this session");
+    }
+    const std::optional<DspParameterControl> control = snapshot
+        ? snapshot->dspParameters : backendCapabilities().dspParameters;
+    if (!control) {
+        return tr("This radio does not report advanced DSP parameters (FlexRadio SmartSDR 4.3.16 or later provides them)");
+    }
+    if (parameter && !control->supports(*parameter)) {
+        return tr("This radio model does not support this advanced DSP parameter");
+    }
+    const bool notch = spec && (spec->algorithm == DspParameterResetTarget::Anf
+        || spec->algorithm == DspParameterResetTarget::Anfl
+        || spec->algorithm == DspParameterResetTarget::Anft);
+    const std::optional<QString> reportedMode = source->receiveObservation().mode;
+    if (source->externalReceiveReplacementActive() || !reportedMode
+        || *reportedMode != source->mode() || !control->modes.contains(*reportedMode)
+        || (notch && !control->notchModes.contains(*reportedMode))) {
+        return tr("Advanced DSP parameters are unavailable for this receive mode");
+    }
+    if (control->advancedAccess != DspParameterResetControl::AdvancedAccess::Granted) {
+        return control->advancedAccess == DspParameterResetControl::AdvancedAccess::Unknown
+            ? tr("Waiting for Advanced Noise Mitigation entitlement from the radio")
+            : tr("Advanced DSP parameters require Advanced Noise Mitigation entitlement");
+    }
+    if (parameter && !source->dspParameter(*parameter)) {
+        return tr("Waiting for the radio to report this DSP parameter");
+    }
+    return {};
+}
+
+bool RadioModel::requestDspParameter(SliceModel* source, quint64 session,
+                                    const DspParameterRequest& request,
+                                    const RadioControlCompletion& completion)
+{
+    if (!request.valid() || !dspParameterUnavailableReason(source, session, request.parameter).isEmpty()) {
+        return false;
+    }
+    const SessionCommandGuard editGuard = m_sessionCommands.request();
+    const RadioControlFence fence = dspCommandFence(source, session,
+        dspParameterSpec(request.parameter)->algorithm, request.parameter, editGuard);
+    const QPointer<RadioModel> alive(this);
+    const QPointer<SliceModel> original(source);
+    const RadioControlSession control = controlSession();
+    const quint64 sliceGeneration = source->receiveSessionGeneration();
+    const RadioControlCompletion reply = [alive, original, control, sliceGeneration,
+                                          completion](const RadioControlReply& result) {
+        // An accepted setter changed the radio even when the edit lost its
+        // authority before the reply. Reading the value back needs only the
+        // same session and slice, not edit admission.
+        if (result.kind == RadioControlReply::Kind::Cancelled && result.code == 0 && alive && original
+            && original->receiveSessionGeneration() == sliceGeneration) {
+            alive->requestSliceInventoryRefresh(control);
+        }
+        if (completion) {
+            completion(result);
+        }
+    };
+    return m_backend->requestDspParameter(source->sliceId(), request, fence, reply, editGuard)
+        == ReceiveDispatch::Dispatched;
+}
+
+RadioControlFence RadioModel::dspCommandFence(SliceModel* source, quint64 session,
+                                             DspParameterResetTarget target,
+                                             std::optional<DspParameter> parameter,
+                                             const SessionCommandGuard& editGuard)
+{
+    const QPointer<RadioModel> owner(this);
+    const QPointer<SliceModel> original(source);
+    const QPointer<IRadioBackend> backend(m_backend.get());
+    const quint64 receiverGeneration = m_backendReceiverGeneration;
+    const quint64 sliceGeneration = source->receiveSessionGeneration();
+    const RadioControlFence current = [owner, original, backend, receiverGeneration,
+                                      sliceGeneration, session, parameter, target] {
+        return owner && original && backend && QThread::currentThread() == owner->thread()
+            && receiverGeneration == owner->m_backendReceiverGeneration
+            && session == owner->m_receiveControlGeneration
+            && owner->m_backend.get() == backend.data()
+            && sliceGeneration == original->receiveSessionGeneration()
+            && (parameter ? owner->dspParameterUnavailableReason(original.data(), session, parameter)
+                          : owner->dspParameterResetUnavailableReason(original.data(), session, target)).isEmpty();
+    };
+    // A changed base cancels the queued setter permanently. Once written, its
+    // own echo must not cancel the accepted reply's readback. Losing authority
+    // retires the setter, even if the same slice ID becomes available again;
+    // requestDspParameter still reads back an accepted reply in this session.
+    const SessionCommandGuard guard = m_sessionCommands.request();
+    const auto watch = std::make_shared<QObject>();
+    const auto recheck = [current, guard] {
+        if (!current()) {
+            guard.cancel();
+        }
+    };
+    if (parameter) {
+        const std::optional<int> base = source->dspParameter(*parameter);
+        connect(source, &SliceModel::dspParametersChanged, watch.get(),
+                [original, field = *parameter, base, editGuard] {
+            if (!original || original->dspParameter(field) != base) {
+                editGuard.cancel();
+            }
+        });
+    }
+    connect(this, &RadioModel::slotOccupancyChanged, watch.get(), recheck);
+    connect(this, &RadioModel::licenseFeaturesChanged, watch.get(), recheck);
+    connect(this, &RadioModel::capabilitiesChanged, watch.get(), recheck);
+    connect(this, &RadioModel::infoChanged, watch.get(), recheck);
+    connect(source, &SliceModel::modeChanged, watch.get(), recheck);
+    connect(source, &SliceModel::externalReceiveReplacementChanged, watch.get(), recheck);
+    connect(source, &SliceModel::receiveObservationChanged, watch.get(), recheck);
+    connect(source, &SliceModel::dspParametersChanged, watch.get(), recheck);
+    connect(source, &QObject::destroyed, watch.get(), [guard] { guard.cancel(); });
+    const RadioControlFence pending = [current, guard, watch] {
+        return guard.current() && current();
+    };
+    return pending.withWriteGuard(guard);
 }
 
 void RadioModel::dispatchSliceDsp(const SliceDspRequest& request)
@@ -11455,6 +11666,7 @@ void RadioModel::setBackendForTest(std::unique_ptr<IRadioBackend> backend,
     wireBackendPcm();
     wireRxDemodAudioBus();
     wireBackendReceiverState();
+    wireBackendMemories();
     // Injected backends bypass onConnected(), but replacement must still drain
     // the old session before test callers can exercise the new one.
     m_txSessionClosing = false;
@@ -12330,6 +12542,14 @@ void RadioModel::applyRadioChanges(const RadioDelta& d, const std::function<bool
         changed = true;
     }
     if (d.radioOptions) { m_radioOptions = *d.radioOptions; changed = true; }
+    if (d.peerAddress && !m_lastInfo.hostname.isEmpty()) {
+        QHostAddress peer;
+        if (peer.setAddress(*d.peerAddress)) {
+            m_lastInfo.address = peer;
+            m_ip = peer.toString();
+            changed = true;
+        }
+    }
     if (d.ip) { m_ip = *d.ip; changed = true; }
     if (d.netmask) { m_netmask = *d.netmask; changed = true; }
     if (d.gateway) { m_gateway = *d.gateway; changed = true; }
@@ -12524,9 +12744,14 @@ void RadioModel::reserveSlice(int sliceId, const QString& label)
         return;
     }
     const bool was = m_reservedSlices.contains(sliceId);
-    m_reservedSlices.insert(sliceId, label);
-    if (const SliceModel* adopted = slice(sliceId); adopted && adopted->daxChannel() > 0
-        && m_reservedDax.value(sliceId, -1) != adopted->daxChannel()) {
+    ReservedSlice& receiver = m_reservedSlices[sliceId];
+    receiver.label = label;
+    const SliceModel* adopted = slice(sliceId);
+    if (adopted) {
+        receiver.panId = adopted->panId();
+        receiver.frequencyMhz = adopted->reportedFrequency();
+    }
+    if (adopted && adopted->daxChannel() > 0 && m_reservedDax.value(sliceId, -1) != adopted->daxChannel()) {
         m_reservedDax.insert(sliceId, adopted->daxChannel());
         emit reservedDaxChanged();
     }
@@ -12547,8 +12772,8 @@ QString RadioModel::daxChannelReservedBy(int channel) const
     }
     for (auto it = m_reservedDax.constBegin(); it != m_reservedDax.constEnd(); ++it) {
         if (it.value() == channel) {
-            if (auto label = m_reservedSlices.constFind(it.key()); label != m_reservedSlices.constEnd()) {
-                return label.value();
+            if (auto receiver = m_reservedSlices.constFind(it.key()); receiver != m_reservedSlices.constEnd()) {
+                return receiver->label;
             }
         }
     }
@@ -12866,18 +13091,41 @@ void RadioModel::ensureDefaultSlicePreferringRestoredPan()
     auto& settings = AppSettings::instance();
 
     SliceRecreatePolicy::Inputs in;
-    in.lastFreqMhz = settings.value("LastFrequency", "0").toDouble();
+    bool parsed = false;
+    const double saved = settings.value("LastFrequency", "0").toString().toDouble(&parsed);
+    if (parsed && saved <= SliceModel::kMaximumReportedFrequencyMhz) {
+        in.lastFreqMhz = saved;
+    }
     in.lastMode = settings.value("LastMode", "").toString();
 
-    // If m_activePanId names a pan we already hold, the radio restored it for us
-    // (claimed well before the "slice list" query resolved — see #3212). Feed its
-    // center to the policy so the recreated slice lands inside the visible span.
     PanadapterModel* restored = (!m_activePanId.isEmpty())
         ? m_panadapters.value(m_activePanId, nullptr)
         : nullptr;
     if (restored) {
         in.hasRestoredPan = true;
         in.restoredPanCenterMhz = restored->centerMhz();
+        // Frequency can arrive before the pan ID. Until then only a matching center identifies the receiver.
+        in.receiverAtPanCenter = restored->centerKnown() && std::any_of(
+            m_reservedSlices.cbegin(), m_reservedSlices.cend(), [restored](const ReservedSlice& receiver) {
+                return (receiver.panId.isEmpty() || normalizePanadapterId(receiver.panId) == restored->panId())
+                    && SliceRecreatePolicy::usableFrequency(receiver.frequencyMhz)
+                    && qFuzzyCompare(receiver.frequencyMhz, restored->centerMhz());
+            });
+    }
+
+    // LastFrequency is written on close. On a reconnect the staged operator
+    // dial is newer, but only belongs to this pan on the same physical radio.
+    const QString serial = m_chassisSerial.isEmpty() && !m_wanConn ? m_lastInfo.serial : m_chassisSerial;
+    if (in.receiverAtPanCenter && !serial.isEmpty() && serial == m_staleSessionSerial) {
+        for (const SliceModel* previous : std::as_const(m_staleSlices)) {
+            if (previous && previous->panId() == restored->panId() && !isSlotForeign(previous->sliceId())
+                && (previous->isActive() || m_staleSlices.size() == 1)
+                && SliceRecreatePolicy::usableFrequency(previous->frequency())) {
+                in.lastFreqMhz = previous->frequency();
+                in.lastMode = previous->mode();
+                break;
+            }
+        }
     }
 
     const SliceRecreatePolicy::Decision d = SliceRecreatePolicy::decide(in);
@@ -12923,11 +13171,36 @@ void RadioModel::createDefaultSliceOnPan(const QString& panId,
     if (!valid) { return; }
     const QPointer<RadioModel> alive(this);
     const RadioControlSession session = controlSession();
+    QList<QPointer<SliceModel>> staged;
+    if (!pan->spanContainsMhz(frequencyHz / 1.0e6)) {
+        for (SliceModel* previous : std::as_const(m_staleSlices)) {
+            staged.append(previous);
+        }
+    }
     createSlice({pan->panId(), frequencyHz, mode, antenna}, this,
-        [alive, session](const SliceCreationResult& result) {
-            if (alive && alive->controlSessionCurrent(session)
-                && result.result.kind == RadioControlReply::Kind::Failed) {
+        [alive, session, staged, target = QPointer<PanadapterModel>(pan)](const SliceCreationResult& result) {
+            if (!alive || !alive->controlSessionCurrent(session)) { return; }
+            if (result.result.kind == RadioControlReply::Kind::Failed) {
                 emit alive->sliceCreateFailed(alive->maxSlices(), alive->m_model);
+                return;
+            }
+            if (staged.isEmpty() || result.result.kind != RadioControlReply::Kind::Accepted) { return; }
+            SliceModel* created = alive->resolveCreatedSlice(result.created);
+            if (!created || !staged.contains(created)) { return; }
+
+            // A reclaimed model skips sliceAdded and may already be active.
+            // Presence can precede the first frequency report for this session.
+            const auto reveal = [alive, target, receipt = result.created] {
+                SliceModel* s = alive ? alive->resolveCreatedSlice(receipt) : nullptr;
+                if (s && target && alive->panadapter(s->panId()) == target
+                    && s->frequencyReportedKnown() && !target->spanContainsMhz(s->reportedFrequency())) {
+                    emit alive->defaultSliceReclaimed(s);
+                }
+            };
+            if (created->frequencyReportedKnown()) {
+                reveal();
+            } else {
+                connect(created, &SliceModel::frequencyStatusReported, alive.data(), reveal, Qt::SingleShotConnection);
             }
         });
 }
@@ -13177,6 +13450,7 @@ void RadioModel::resetTransmitDaxSessionState()
     m_transmitDaxHolders = 0;
     m_transmitDaxBaseline = false;
     m_transmitDaxRestorePending = false;
+    m_transmitDaxOwnWriteMark = 0;
     m_interlockState.clear();
     m_radioTransmitting = false;
     m_transmitModel.resetDaxSessionState();
@@ -13193,6 +13467,7 @@ void RadioModel::acquireTransmitDax(DaxTxFlagHolder who)
     m_transmitDaxHolders |= transmitDaxHolderBit(who);
     if (!transmitDaxEffective()) {
         m_transmitModel.setDax(true);
+        m_transmitDaxOwnWriteMark = m_transmitModel.daxWrites();
     }
 }
 
@@ -13243,11 +13518,16 @@ void RadioModel::finishTransmitDaxRelease()
         return;
     }
     m_transmitDaxRestorePending = false;
-    // Holds only ever set the flag to 1, so there is something to hand back
-    // only when it was off before and is still on now. Off now means the
-    // operator or another client already chose; on before means nothing
-    // changed. Either way no command goes out (#2315).
+    // Hand back the 0 only if the flag was off before, is on now, and the
+    // hold's own write is still the last setDax(). Any later call, same-value
+    // included (a mode change into DIGU writes 1 over our 1), is a newer
+    // choice and stands (#7822). Off now or on before: nothing to send (#2315).
     if (!m_transmitDaxBaseline && transmitDaxEffective()) {
+        if (m_transmitModel.daxWrites() != m_transmitDaxOwnWriteMark) {
+            qCInfo(lcDax) << "RadioModel: transmit dax left on at release:"
+                          << "written after the hold took it";
+            return;
+        }
         m_transmitModel.setDax(false);
     }
 }

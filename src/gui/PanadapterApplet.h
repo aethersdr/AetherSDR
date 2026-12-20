@@ -256,6 +256,7 @@ private:
     QPushButton*  m_rttyRevBtn{nullptr};
     QSlider*      m_rttySensSlider{nullptr};
     bool          m_rttySensUnsaved{false};
+    void          restoreRttyBaudAndReverse();
     void          flushRttySens();
 };
 

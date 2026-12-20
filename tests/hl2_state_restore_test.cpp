@@ -1,10 +1,7 @@
-// HL2 state restore/capture (RFC #4603 PR 3) — the parts provable without
-// hardware: the band-key table, applyRestoredState's validation boundary
-// (Principle VII), the restored-rate/LNA seeding through connectRadio, and
-// the capture snapshot (currentOperatingState) round-trip including per-band
-// maps. The live link paths (pushInitialState's #4484 reconciliation, band
-// hops applying remembered drive on a keyed-up radio) are the bench half —
-// validated on real HL2 + Radioberry hardware (nigelfenton, PR #4614 thread).
+// HL2 state restore/capture (RFC #4603): verifies the band-key table,
+// applyRestoredState's validation boundary, restored-rate/LNA seeding through
+// connectRadio, and the currentOperatingState snapshot round-trip including
+// per-band maps.
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/RadioSettingsScope.h"
@@ -64,12 +61,16 @@ void check(bool condition, const char* label)
 // is what makes the per-receiver cases reachable at all: the constructor builds
 // ONE receiver with uiNumber 0, so setSliceAgc(1, ...) on an unconnected backend
 // resolves ddcForSlice(1) to -1 and returns without doing anything.
+//
+// boardMaxRx skips the connect's unicast discovery probe, which would wait out
+// its 400 ms timeout and then assume this same shipping-gateware count.
 RadioConnectRequest hl2Request(const QString& serial, int numRx = 1)
 {
     RadioConnectRequest req;
     req.host = QStringLiteral("192.0.2.1");   // TEST-NET-1, never routable
     req.port = 1024;
     req.serial = serial;
+    req.params.insert(QStringLiteral("boardMaxRx"), 4);
     if (numRx > 1)
         req.params.insert(QStringLiteral("numRx"), numRx);
     return req;
@@ -279,10 +280,7 @@ int main(int argc, char** argv)
         remembered.agcMode = QStringLiteral("slow");
         remembered.agcThreshold = 40;
         backend.applyRestoredState(remembered);
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");   // TEST-NET-1, never routable
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
 
         const RestoredRadioState snap = backend.currentOperatingState();
@@ -297,10 +295,7 @@ int main(int argc, char** argv)
         RestoredRadioState thresholdOnly;
         thresholdOnly.agcThreshold = 0;   // the sentinel's whole point
         backend.applyRestoredState(thresholdOnly);
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
 
         const RestoredRadioState snap = backend.currentOperatingState();
@@ -315,10 +310,7 @@ int main(int argc, char** argv)
         // made the document empty in the first place.
         hl2::Hl2Backend backend;
         backend.applyRestoredState(RestoredRadioState{});
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
         backend.setSliceAgc(0, QStringLiteral("fast"), 25);
 
@@ -451,10 +443,7 @@ int main(int argc, char** argv)
 
         // Unroutable target: connectRadio() seeds every pre-link member
         // synchronously before any network I/O succeeds.
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");   // TEST-NET-1, never routable
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
 
         const RestoredRadioState snapshot = backend.currentOperatingState();
@@ -482,10 +471,7 @@ int main(int argc, char** argv)
     {
         hl2::Hl2Backend backend;
         backend.applyRestoredState(RestoredRadioState{});   // no memory
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
 
         backend.setSliceFrequency(0, 14'074'000.0);   // 20m
@@ -511,10 +497,7 @@ int main(int argc, char** argv)
     {
         hl2::Hl2Backend backend;
         backend.applyRestoredState(RestoredRadioState{});
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
         // No setTxPower yet — no baseline. Hop off the start band.
         backend.setSliceFrequency(0, 7'074'000.0);
@@ -618,10 +601,7 @@ int main(int argc, char** argv)
                           QJsonObject{{QStringLiteral("40m"), 12}}}}}};
         backend.applyRestoredState(remembered);
 
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");
-        req.port = 1024;
-        req.serial = QStringLiteral("00:1C:C0:A2:13:DD");
+        RadioConnectRequest req = hl2Request(QStringLiteral("00:1C:C0:A2:13:DD"));
         backend.connectRadio(req);
 
         // The seed itself: the snapshot's current-band stamp is 12, and the
@@ -671,10 +651,7 @@ int main(int argc, char** argv)
     {
         hl2::Hl2Backend backend;
         backend.applyRestoredState(RestoredRadioState{});
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
         backend.setTxPower(100);   // the model-default connect push, verbatim
         check(!backend.currentOperatingState()
@@ -692,10 +669,7 @@ int main(int argc, char** argv)
         remembered.sampleRateHz = 192'000;
         backend.applyRestoredState(remembered);
 
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         req.params.insert(QStringLiteral("sampleRateHz"), 48'000);
         backend.connectRadio(req);
         check(backend.currentOperatingState().sampleRateHz == 48'000,
@@ -803,10 +777,7 @@ int main(int argc, char** argv)
                          {QStringLiteral("filterHighHz"), 4000}}}};
         backend.applyRestoredState(state);
 
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");   // TEST-NET-1, never routable
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
 
         check(echoedLow == 100 && echoedHigh == 4000,
@@ -1005,20 +976,20 @@ int main(int argc, char** argv)
         auto micLevelIn = [](const RestoredRadioState& s) {
             const QJsonObject tx =
                 s.extension.value(QStringLiteral("txSetpoints")).toObject();
-            return tx.contains(QStringLiteral("micLevel"))
-                       ? tx.value(QStringLiteral("micLevel")).toInt(-1)
+            return tx.contains(QStringLiteral("micPercent"))
+                       ? tx.value(QStringLiteral("micPercent")).toInt(-1)
                        : -1;
         };
 
-        check(micLevelIn(backend.currentOperatingState()) == 50,
-              "a radio with nothing stored captures the unity 50");
+        check(micLevelIn(backend.currentOperatingState()) == hl2::kMicLevelDefaultPercent,
+              "a radio with nothing stored captures the unity 100 %");
 
         backend.setMicGain(70);
         check(micLevelIn(backend.currentOperatingState()) == 70,
               "the operator's mic level reaches the capture snapshot");
 
         // ZERO IS A REAL POSITION, not "absent". 0 is the MUTE on this control
-        // (hl2::micSliderToLinear), so an operator who parked the slider there
+        // (the client attenuator at 0 %), so an operator who parked the slider there
         // must find it there — a capture that filtered 0 out as a default would
         // silently restore them to unity.
         backend.setMicGain(0);
@@ -1031,21 +1002,23 @@ int main(int argc, char** argv)
         check(micLevelIn(backend.currentOperatingState()) == 100,
               "an out-of-range level is clamped before it can be captured");
 
-        // THE CURVE IS STAMPED BESIDE THE LEVEL, and that is what makes the
-        // curve-1 migration one-shot rather than a ratchet. The arithmetic is
-        // deliberately NOT idempotent — hl2_tx_level_policy_test pins
-        // micLevelFromCurve1(micLevelFromCurve1(100)) == 63 — so a document
-        // that went back to disk without its stamp would be re-migrated on the
-        // next connect and again on the one after: 80 -> 65 -> 58 -> 54 -> 52
-        // -> 51, an operator's +12 dB walking down to +0.8 dB over five
-        // launches with nothing on the panel to say why. Nothing else in the
-        // suite notices if this key stops being written.
-        const QJsonObject stamped = backend.currentOperatingState()
+        // THE PERCENT HAS ITS OWN KEY, AND THE OLD KEY IS NOT WRITTEN. A build
+        // from before the attenuator reads `micLevel` as a curve-2 position
+        // (-20..+40 dB of modulator gain about 50) and takes any curve stamp
+        // above 1 as written, so a percent stored there would come back as up
+        // to +40 dB on a downgrade. With no `micLevel` in the document such a
+        // build stages nothing and keeps its live slider, whose default is
+        // unity. Nothing else notices if `micLevel` creeps back in.
+        backend.setMicGain(100);
+        const QJsonObject written = backend.currentOperatingState()
                                         .extension.value(QStringLiteral("txSetpoints"))
                                         .toObject();
-        check(stamped.value(QStringLiteral("micLevelCurve")).toInt(-1)
-                  == hl2::kMicLevelCurve,
-              "the capture stamps the mic curve beside the level");
+        check(written.value(QStringLiteral("micPercent")).toInt(-1) == 100,
+              "the capture stores the percent under micPercent");
+        check(!written.contains(QStringLiteral("micLevel")),
+              "the capture writes no micLevel, so an older build cannot read a percent as gain");
+        check(!written.contains(QStringLiteral("micLevelCurve")),
+              "and no micLevelCurve, which only ever described micLevel");
     }
 
     // ---- a restore does not fake the modulator's mirror --------------------
@@ -1068,13 +1041,13 @@ int main(int argc, char** argv)
         remembered.extensionSchemaVersion = 1;
         remembered.extension = QJsonObject{
             {QStringLiteral("txSetpoints"),
-             QJsonObject{{QStringLiteral("micLevel"), 70}}}};
+             QJsonObject{{QStringLiteral("micPercent"), 70}}}};
         backend.applyRestoredState(remembered);
 
         const QJsonObject tx = backend.currentOperatingState()
                                    .extension.value(QStringLiteral("txSetpoints"))
                                    .toObject();
-        check(tx.value(QStringLiteral("micLevel")).toInt(-1) == 50,
+        check(tx.value(QStringLiteral("micPercent")).toInt(-1) == 50,
               "a staged restore does not claim a gain the modulator lacks");
     }
 
@@ -1087,22 +1060,24 @@ int main(int argc, char** argv)
     // Verified through the mirror: a dropped restore leaves the staged sentinel
     // at -1, so the level the operator set before the restore survives it.
     {
+        // Both keys: the current micPercent and the legacy micLevel.
         const QJsonArray bogus{-10, 250, QStringLiteral("banana"), QJsonValue()};
-        for (const QJsonValue& value : bogus) {
-            hl2::Hl2Backend backend;
-            backend.setMicGain(70);
-            RestoredRadioState remembered;
-            remembered.extensionSchemaVersion = 1;
-            remembered.extension = QJsonObject{
-                {QStringLiteral("txSetpoints"),
-                 QJsonObject{{QStringLiteral("micLevel"), value}}}};
-            backend.applyRestoredState(remembered);
-            const QJsonObject tx =
-                backend.currentOperatingState()
-                    .extension.value(QStringLiteral("txSetpoints"))
-                    .toObject();
-            check(tx.value(QStringLiteral("micLevel")).toInt(-1) == 70,
-                  "an unreadable stored mic level leaves the live one alone");
+        for (const QString key : {QStringLiteral("micPercent"), QStringLiteral("micLevel")}) {
+            for (const QJsonValue& value : bogus) {
+                hl2::Hl2Backend backend;
+                backend.setMicGain(70);
+                RestoredRadioState remembered;
+                remembered.extensionSchemaVersion = 1;
+                remembered.extension = QJsonObject{
+                    {QStringLiteral("txSetpoints"), QJsonObject{{key, value}}}};
+                backend.applyRestoredState(remembered);
+                const QJsonObject tx =
+                    backend.currentOperatingState()
+                        .extension.value(QStringLiteral("txSetpoints"))
+                        .toObject();
+                check(tx.value(QStringLiteral("micPercent")).toInt(-1) == 70,
+                      "an unreadable stored mic level leaves the live one alone");
+            }
         }
     }
 

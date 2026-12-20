@@ -8,6 +8,7 @@
 #include <QConicalGradient>
 #include <QAccessibilityHints>
 #include <QGuiApplication>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QLabel>
 #include <QKeyEvent>
@@ -349,7 +350,6 @@ void paintCanonGround(QPainter& p, const QWidget* scope, const QSize& size, qrea
 QToolButton* makeCanonCloseButton(QWidget* parent)
 {
     auto* close = new QToolButton(parent);
-    close->setText(QStringLiteral("✕"));
     close->setAccessibleName(QStringLiteral("Close"));
     close->setToolTip(QStringLiteral("Close"));
     close->setFixedSize(kCloseSize, kCloseSize);
@@ -359,6 +359,8 @@ QToolButton* makeCanonCloseButton(QWidget* parent)
         "border-radius: 13px; font-size: 12px; }"
         "QToolButton:hover { background: {{color.canon.nested}}; color: {{color.canon.ink}}; border-color: {{color.canon.lineHi}}; }"
         "QToolButton:focus { border: 2px solid {{color.canon.cyan}}; }");
+    close->ensurePolished();
+    close->setText(close->fontMetrics().inFontUcs4(U'✕') ? QStringLiteral("✕") : QStringLiteral("×"));
     return close;
 }
 

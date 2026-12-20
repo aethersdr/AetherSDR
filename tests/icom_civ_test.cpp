@@ -1,4 +1,4 @@
-// IcomCIV Phase 1 — CI-V command-plane test. Pins the framing, the two BCD
+// Icom CI-V command-plane test. Pins the framing, the two BCD
 // endiannesses, the reassembler's resynchronisation rules, the mode vocabulary
 // mapping, and the scope command encodings.
 //
@@ -1160,7 +1160,19 @@ static void testNetworkSettingDecoding()
 static void testExtendedControlHelpers()
 {
     // IC-7300MK2 43-entry CW speed table (6..48 WPM).
-    check(kMk2CwSpeedRawStarts.size() == 43, "MK2 CW speed table has exactly 43 entries");
+    // Reported IC-7300MK2 readback thresholds. Check both sides of each
+    // boundary independently of the table shared by the encoder and decoder.
+    constexpr int starts[] = {
+        0, 7, 12, 19, 25, 31, 37, 43, 49, 55, 61, 67, 73, 79, 84,
+        91, 97, 103, 108, 114, 121, 128, 134, 140, 144, 151, 156, 164,
+        169, 175, 182, 188, 192, 199, 203, 211, 215, 224, 229, 234, 239, 244, 250,
+    };
+    for (int i = 0; i < 43; ++i) {
+        check(cwSpeedWpmToRaw(i + 6, true) == starts[i]
+                  && cwSpeedRawToWpm(starts[i], true) == i + 6
+                  && (i == 0 || cwSpeedRawToWpm(starts[i] - 1, true) == i + 5),
+              "each MK2 speed boundary matches the measured transition");
+    }
     check(cwSpeedWpmToRaw(6, true) == 0 && cwSpeedWpmToRaw(7, true) == 7
               && cwSpeedWpmToRaw(27, true) == 128 && cwSpeedWpmToRaw(48, true) == 250,
           "MK2 CW speed table matches measured firmware boundaries");

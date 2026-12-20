@@ -14,11 +14,15 @@
 //     zeroing a derived wattage is not an on-air claim.
 //
 // Frames are injected through the same test seam icom_power_derivation_test
-// uses; no session, no UDP peer.
+// uses. The worker test opens three in-memory streams with no UDP peer.
 #include "core/backends/icom/IcomCivBackend.h"
 #include "TxTestAuthority.h"
 
 #include <QCoreApplication>
+#include <QPointer>
+#include <QThread>
+
+#include <algorithm>
 
 #include <cstdint>
 #include <iostream>
@@ -29,7 +33,54 @@ using namespace AetherSDR::icom;
 
 namespace AetherSDR::icom {
 
+struct WorkerCapture {
+    std::vector<IcomStream::Role> roles;
+    std::vector<std::vector<std::uint8_t>> serial;
+    bool onWorker = true;
+};
+
+struct IcomStreamTestAccess {
+    static void open(IcomStream& stream, IcomStream::Role role,
+                     const std::shared_ptr<WorkerCapture>& capture)
+    {
+        capture->roles.push_back(role);
+        capture->onWorker &= QThread::currentThread() == stream.thread()
+            && stream.thread() != QCoreApplication::instance()->thread();
+        stream.m_config.role = role;
+        stream.m_testWriter = [role, capture](std::span<const std::uint8_t> packet) {
+            if (role == IcomStream::Role::Serial) {
+                capture->onWorker &= QThread::currentThread() != QCoreApplication::instance()->thread();
+                capture->serial.emplace_back(packet.begin(), packet.end());
+            }
+        };
+        stream.m_localSid = 0x11112222;
+        stream.m_remoteSid = 0x33334444;
+        stream.m_gotRemoteSid = true;
+        stream.m_ready = true;
+        stream.m_linkHealthy = true;
+        stream.m_activityClock.start();
+        stream.m_lastAcceptedRxAtMs = 0;
+    }
+};
+
 struct IcomCivBackendTestAccess {
+    static IcomSession* startWorker(IcomCivBackend& backend,
+                                    const std::shared_ptr<WorkerCapture>& capture,
+                                    bool invalidTiming = false)
+    {
+        auto session = std::make_unique<IcomSession>();
+        session->m_openStream = [capture](IcomStream& stream, const IcomStream::Config& cfg) {
+            IcomStreamTestAccess::open(stream, cfg.role, capture);
+            return true;
+        };
+        IcomSession::Params params;
+        params.enableTx = false;
+        if (invalidTiming) { params.tokenRenewalMs = 0; }
+        backend.m_civReported = backend.m_civModelId = params.civAddress;
+        backend.startSession(params, backend.m_sessionGeneration, std::move(session));
+        return backend.m_session.get();
+    }
+
     static void prepareGeneration(IcomCivBackend& backend, std::uint64_t generation)
     {
         backend.m_connected = true;
@@ -129,6 +180,62 @@ CivFrame pttReadback(std::uint8_t from, bool keyed)
     frame.sub = control::kPtt;
     frame.data = {static_cast<std::uint8_t>(keyed ? 0x01 : 0x00)};
     return frame;
+}
+
+void testStartedWorkerUnkeysBeforeClose()
+{
+    using Access = IcomCivBackendTestAccess;
+    const auto* model = modelForId(0xA4);
+    if (!model) { check(false, "worker fixture resolves IC-705"); return; }
+    auto capture = std::make_shared<WorkerCapture>();
+    int errors = 0, disconnected = 0;
+    bool ownerThread = false;
+    IcomCivBackend backend;
+    Access::prepareGeneration(backend, 1);
+    Access::selectModel(backend, *model);
+    QObject::connect(&backend, &IRadioBackend::connectionError, &backend,
+                     [&](const QString&) { ++errors; });
+    QObject::connect(&backend, &IRadioBackend::disconnected, &backend, [&] { ++disconnected; });
+    QObject::connect(&backend, &IRadioBackend::transmitChanged, &backend,
+                     [&](const TransmitDelta& delta) {
+        if (delta.mox.value_or(false)) { ownerThread = QThread::currentThread() == backend.thread(); }
+    }, Qt::DirectConnection);
+    QPointer<IcomSession> session = Access::startWorker(backend, capture);
+    // A worker barrier means the queued start() has completed. Inject a
+    // front-panel PTT report, never a key-on command.
+    QMetaObject::invokeMethod(session, [raw = session.data()] {
+        emit raw->civFrameReady(pttReadback(0xA4, true));
+    }, Qt::BlockingQueuedConnection);
+    QCoreApplication::processEvents();
+    check(ownerThread && Access::keyed(backend), "worker PTT reaches the backend on its owner thread");
+    QMetaObject::invokeMethod(session, [raw = session.data()] {
+        emit raw->disconnected(QStringLiteral("retired worker"));
+    }, Qt::BlockingQueuedConnection);
+    backend.disconnectRadio();
+    QCoreApplication::processEvents();
+    check(disconnected == 1 && errors == 0, "retired worker cannot signal a second disconnect or error");
+    check(session.isNull(), "disconnect drains and destroys the started worker session");
+    if (session) { return; }
+    using Role = IcomStream::Role;
+    check(capture->onWorker && capture->roles == std::vector<Role>{Role::Serial, Role::Audio, Role::Control},
+          "all three streams start on the worker and serial writes stay there");
+    const auto& packets = capture->serial;
+    const auto unkey = cmdSetPtt(0xA4, false);
+    auto off = std::find_if(packets.begin(), packets.end(), [&](const auto& packet) {
+        return packet.size() == kSerialPayloadOffset + unkey.size()
+            && std::equal(unkey.begin(), unkey.end(), packet.begin() + kSerialPayloadOffset);
+    });
+    auto close = std::find_if(packets.begin(), packets.end(), [](const auto& packet) {
+        return packet.size() == kLenOpenClose && packet[0x10] == 0xC0 && packet[0x15] == 0;
+    });
+    check(off < close && close != packets.end(), "emergency unkey reaches the writer before CI-V close");
+
+    // Early validation failure must report its reason exactly once.
+    session = Access::startWorker(backend, capture, true);
+    QMetaObject::invokeMethod(session, [] {}, Qt::BlockingQueuedConnection);
+    QCoreApplication::processEvents();
+    check(errors == 1, "failed worker startup publishes one connection error");
+    backend.disconnectRadio();
 }
 
 void testCommandIsIntentAndReadbackIsState()
@@ -360,6 +467,7 @@ void testEmergencyUnkeyPreemptsThreeInFlightTxMeters()
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    testStartedWorkerUnkeysBeforeClose();
     testCommandIsIntentAndReadbackIsState();
     testClientUnkeyClearsDerivedForwardPower();
     testEmergencyUnkeyPreemptsThreeInFlightTxMeters();

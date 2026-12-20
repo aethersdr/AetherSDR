@@ -51,7 +51,7 @@
 //      accepted.
 //
 // Tones are generated in WIRE convention (exp(-jwt) for a signal above centre)
-// wherever a DSP stage is involved -- see HERMES.md §16 and the banner in
+// wherever a DSP stage is involved -- see the banner in
 // tests/anan_rxdsp_handedness_test.cpp for why the textbook convention hides
 // exactly this class of bug. Where only a spectrum object is under test the
 // convention does not matter, because every assertion is an equality between two

@@ -71,6 +71,7 @@ public:
 
     // Phase control — main thread.  Atomic store; audio thread picks
     // it up on the next block.
+    void audition(bool intro) noexcept;
     void  startIntro() noexcept;     // → Engaging
     void  startOutro() noexcept;     // → Disengaging
     void  forceIdle() noexcept;      // → Idle (e.g. on disconnect)
@@ -105,14 +106,12 @@ public:
     // Local sidetone fill.  Called from the dedicated QuindarLocalSink
     // each audio block so the operator hears the tone the moment MOX
     // is hit — Quindar must always be locally audible whenever it's
-    // overlaying the TX stream.  Writes to the stereo float32 output
+    // overlaying the TX stream.  Writes to the mono or stereo float32 output
     // buffer using independent local-rate phase state (separate from
-    // process(), which runs in the fixed 48 kHz TX DSP domain).  When the
-    // atomic phase is Idle or Live, leaves the buffer as zeros.  Never
-    // mutates the atomic phase — the TX-path process() is the source
-    // of truth for transitions; this path just mirrors them.
-    void  processSidetone(float* stereoOut, int frames,
-                          double sidetoneSampleRate) noexcept;
+    // process(), which runs in the fixed 48 kHz TX DSP domain). Each
+    // tone edge or local preview plays once without changing TX phase.
+    void  processSidetone(float* output, int frames,
+                          double sidetoneSampleRate, int channels) noexcept;
 
     void  reset() noexcept;
 
@@ -181,6 +180,11 @@ private:
     // the sidetone sink thread, not the TX audio thread, so it must
     // not share counters with process() above.  Reads the same atomic
     // phase but never writes it.
+    // Only the monitor consumes auditions. Consecutive identical clicks
+    // must restart playback even when the generator stays idle.
+    std::atomic<unsigned> m_audition{0};
+    unsigned m_lastAudition{0};
+    Phase m_lastPublished{Phase::Idle};
     int    m_localPhaseFrame{0};
     float  m_localSinePhase{0.0f};
     Phase  m_localCurrentPhase{Phase::Idle};

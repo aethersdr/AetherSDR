@@ -2,9 +2,12 @@
 
 #include <QObject>
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QTimer>
 #include <QString>
+#include <QUrl>
 #include <array>
+#include <functional>
 
 namespace AetherSDR {
 
@@ -57,9 +60,11 @@ struct PropForecastDetail {
     bool valid{false};
 };
 
-// Fetches HF propagation conditions from NOAA SWPC public data.
-// Primary: wwv.txt (current K/A/SFI) once per hour.
-// Detail: 3-day-forecast.txt + daily-solar-indices.txt on demand.
+// Fetches HF propagation conditions.
+// Primary: NOAA wwv.txt (current K/A/SFI) once per hour.
+// Detail, on demand: NOAA's 3-day forecast, daily indices and GOES X-ray on
+// every call; HamQSL band conditions at most once per hour (HamQSL's limit).
+// Each source keeps its last good values until it parses again.
 //
 // Hardening:
 //   - Guards against overlapping in-flight requests.
@@ -67,6 +72,21 @@ class PropForecastClient : public QObject {
     Q_OBJECT
 
 public:
+    using Clock = std::function<qint64()>;
+
+    struct Endpoints {
+        QUrl wwv;
+        QUrl forecast;
+        QUrl indices;
+        QUrl band;
+        QUrl xray;
+    };
+
+    static constexpr int kHamQslIntervalMs = 60 * 60 * 1000;
+    // Detail refresh cadence for a window that stays open: two ticks clear the
+    // HamQSL limit even when the second tick runs with less latency.
+    static constexpr int kDetailRefreshMs = kHamQslIntervalMs / 2 + 1000;
+
     explicit PropForecastClient(QObject* parent = nullptr);
 
     void setEnabled(bool on);
@@ -75,9 +95,23 @@ public:
     PropForecast lastForecast() const { return m_last; }
     PropForecastDetail lastDetail() const { return m_detail; }
 
-    // Fetch detailed forecast (3-day + daily indices) for the dashboard.
-    // Emits detailUpdated() when complete.
+    // Fetch the detailed forecast for the dashboard and AetherMap.
+    // Emits detailUpdated() when every request of the batch has finished.
     void fetchDetail();
+
+    // prop_forecast_client_test seams.
+    void setEndpointsForTest(const Endpoints& endpoints) { m_endpoints = endpoints; }
+    void setClocksForTest(Clock monotonicMs, Clock wallMs)
+    {
+        m_monotonicClock = std::move(monotonicMs);
+        m_wallClock = std::move(wallMs);
+    }
+    // Feeds a HamQSL reply outcome straight to its handler, for the network
+    // errors a file:// fixture cannot produce.
+    void bandReplyForTest(QNetworkReply::NetworkError error, const QByteArray& body)
+    {
+        onBandReply(error, body);
+    }
 
 signals:
     void forecastUpdated(const PropForecast& forecast);
@@ -89,9 +123,11 @@ private slots:
 
 private:
     void fetch();
+    bool hamQslDue(qint64 monotonicMs, qint64 wallMs) const;
+    void onBandReply(QNetworkReply::NetworkError error, const QByteArray& body);
     void parseForecast(const QString& text);
     void parseDailyIndices(const QString& text);
-    void parseBandConditions(const QString& xml);
+    bool parseBandConditions(const QString& xml);
     void parseXrayFlux(const QByteArray& json);
 
     QNetworkAccessManager m_nam;
@@ -101,12 +137,22 @@ private:
     bool                 m_enabled{false};
     bool                 m_fetchInFlight{false};
     int                  m_detailPending{0};  // count of outstanding detail fetches
+    PropForecastDetail   m_pending;           // batch being built; published whole when it completes
+    QString              m_goesXrayClass;     // last good GOES class; it wins over HamQSL's
+    QString              m_hamQslXrayClass;   // last good HamQSL class
+    Endpoints            m_endpoints{
+        QUrl(QStringLiteral("https://services.swpc.noaa.gov/text/wwv.txt")),
+        QUrl(QStringLiteral("https://services.swpc.noaa.gov/text/3-day-forecast.txt")),
+        QUrl(QStringLiteral("https://services.swpc.noaa.gov/text/daily-solar-indices.txt")),
+        QUrl(QStringLiteral("https://www.hamqsl.com/solarxml.php")),
+        QUrl(QStringLiteral("https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.json")),
+    };
+    Clock                m_monotonicClock;
+    Clock                m_wallClock;
+    // -1: never requested, or the last request never reached HamQSL.
+    qint64               m_bandRequestMonotonicMs{-1};
+    qint64               m_bandRequestWallMs{-1};
 
-    static constexpr const char* kUrl         = "https://services.swpc.noaa.gov/text/wwv.txt";
-    static constexpr const char* kForecastUrl = "https://services.swpc.noaa.gov/text/3-day-forecast.txt";
-    static constexpr const char* kIndicesUrl  = "https://services.swpc.noaa.gov/text/daily-solar-indices.txt";
-    static constexpr const char* kBandUrl     = "https://www.hamqsl.com/solarxml.php";
-    static constexpr const char* kXrayUrl     = "https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.json";
     static constexpr int kIntervalMs  = 60 * 60 * 1000;  // 1 hour
 };
 
