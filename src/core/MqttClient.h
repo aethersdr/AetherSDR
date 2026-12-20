@@ -51,6 +51,8 @@ private:
                           const struct mosquitto_message* msg);
 
     mosquitto* m_mosq{nullptr};
+    // Only callbacks from the current broker transport may publish state or retry.
+    std::atomic<quint64> m_transportGeneration{0};
     QStringList m_pendingTopics;  // topics to subscribe after connect
 #endif
     QTimer m_reconnectTimer;

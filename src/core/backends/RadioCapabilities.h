@@ -642,6 +642,19 @@ struct RadioCapabilities {
     // Existing backends retain their offset controls; model-profile backends
     // explicitly decline this when their protocol has no repeater duplex verb.
     bool hasFmRepeaterOffset = true;
+    // Repeater duplex is a VFO-wide radio setting rather than a property of an
+    // FM slice: the radio keeps DUP+/DUP- after a change to SSB, data or CW and
+    // shifts the transmit frequency there too (Icom CI-V 0F on the IC-705, #7702).
+    // The GUI then shows a lingering duplex outside FM and amplifier/tuner
+    // follow adds the offset in every mode. Absent = the Flex shape, where the
+    // offset applies only in FM. A record, not a bool (#5262 M2): an absent
+    // optional is "not declared", never a considered "no".
+    struct VfoWideRepeaterDuplex {
+        // The command that reads and sets that duplex (Icom "CI-V 0F").
+        // Diagnostic: nothing branches on the string.
+        QString command;
+    };
+    std::optional<VfoWideRepeaterDuplex> vfoWideRepeaterDuplex;
     // Some audio-tone tune implementations cannot key a CW carrier.
     bool hasCwTune = true;
 
@@ -1095,19 +1108,32 @@ struct RadioCapabilities {
     struct HostCwKeyingControl {};
     std::optional<HostCwKeyingControl> hostCwKeyingControl;
 
-    // Shape of that text keyer. These fields keep shared callers honest when
-    // two radios both accept text but expose different surrounding contracts:
-    // Flex CWX has a progress counter, stored F-key macros, live typing and
-    // per-word speed changes; the verified Icom CI-V command 17 path has none
-    // of those and accepts one documented 30-character message at a time.
-    // Physical CW controls, independent of whether a text keyer is present.
-    // Defaults preserve the continuous controls used by existing backends.
+    // Physical keyer settings carried by requestTransmitControl. A receiver
+    // can declare receiveCwPitchControl independently of speed and break-in.
+    struct CwKeyerControl {
+        int minimumWpm = 5;
+        int maximumWpm = 100;
+        int minimumPitchHz = 100;
+        int maximumPitchHz = 6000;
+        int pitchStepHz = 10;
+    };
+    std::optional<CwKeyerControl> cwKeyerControl;
+
+    // Control ranges for backends that still own these settings separately.
     int cwSpeedMinWpm = 5;
     int cwSpeedMaxWpm = 100;
     int cwPitchMinHz = 100;
     int cwPitchMaxHz = 6000;
     int cwPitchStepHz = 10;
 
+    CwKeyerControl cwControlLimits() const
+    {
+        return cwKeyerControl.value_or(CwKeyerControl{
+            cwSpeedMinWpm, cwSpeedMaxWpm, cwPitchMinHz, cwPitchMaxHz, cwPitchStepHz});
+    }
+
+    // Flex CWX provides progress, stored macros, live typing, and speed
+    // modifiers. The CI-V text keyer sends a whole message at a time.
     QString cwTextKeyerName{QStringLiteral("CWX")};
     std::optional<CwTextControl> cwTextControl;
     int cwTextMinWpm = 5;

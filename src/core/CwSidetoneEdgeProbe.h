@@ -29,11 +29,11 @@ public:
             m_edges = std::make_unique<std::array<Edge, kMaxEdges>>();
     }
 
-    void scan(const float* interleaved, int frames)
+    void scan(const float* interleaved, int frames, int channels = 2)
     {
         if (!m_enabled) { return; }
         for (int i = 0; i < frames; ++i) {
-            float a = interleaved[2 * i];
+            float a = interleaved[channels * i];
             if (a < 0) a = -a;
             if (!m_tone) {
                 if (a > kThreshold) {

@@ -86,7 +86,14 @@ def check_file(path: Path) -> list:
     findings = []
     findings += check_interactive_labels(lines)
     findings += check_value_change_methods(lines)
-    findings += check_widget_constructor_names(lines)
+    declarations = ""
+    if path.suffix == ".cpp":
+        try:
+            declarations = path.with_suffix(".h").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            # Standalone source files can declare widgets without a companion header.
+            declarations = ""
+    findings += check_widget_constructor_names(lines, declarations)
     findings += check_custom_painted_widgets(lines, path)
     findings += check_disabled_reason_is_accessible(lines)
     return findings
@@ -225,73 +232,80 @@ def check_value_change_methods(lines: list) -> list:
 
 
 # ---------------------------------------------------------------------------
-# Check 3 -- Widget constructor with no setAccessibleName calls
+# Check 3 -- Widget construction with no setAccessibleName calls
 # ---------------------------------------------------------------------------
 
-def check_widget_constructor_names(lines: list) -> list:
-    findings = []
-    ctor_re = re.compile(r"^(\w+)::\1\s*\(")
+def balanced_cpp_end(code: str, start: int, opening: str, closing: str) -> int:
+    """Return the position after a matched group in comment-free C++."""
+    marks = re.compile(f"[{re.escape(opening + closing)}]")
+    depth = 0
+    for mark in marks.finditer(code, start):
+        depth += 1 if mark.group() == opening else -1
+        if depth == 0:
+            return mark.end()
+    return len(code)
+
+
+def cpp_body(code: str, arguments: int) -> str:
+    """Get an out-of-line function body, skipping constructor initializers."""
+    end = balanced_cpp_end(code, arguments, "(", ")")
+    next_group = re.compile(r"[({;]")
+    while match := next_group.search(code, end):
+        marker = match.group()
+        start = match.start()
+        if marker == ";":
+            break
+        if marker == "(":
+            end = balanced_cpp_end(code, start, "(", ")")
+            continue
+        end = balanced_cpp_end(code, start, "{", "}")
+        if re.match(r"\s*[,{]", code[end:]):
+            continue
+        return code[start + 1:end - 1]
+    return ""
+
+
+def check_widget_constructor_names(lines: list, declarations: str = "") -> list:
     qwidget_subclass_re = re.compile(
-        r"class\s+(\w+)\s*:[^{]*\bQ(?:Widget|Frame|Dialog|MainWindow|GroupBox|"
-        r"ScrollArea|StackedWidget|TabWidget|Splitter|DockWidget)\b"
+        r"\bclass\s+(\w+)\s*(?:final\s*)?:[^;{]*\b(?:CanonWindow|PersistentDialog|CanonApplet|Q(?:Widget|Frame|Dialog|MainWindow|GroupBox|"
+        r"ScrollArea|StackedWidget|TabWidget|Splitter|DockWidget))\b"
     )
+    helper_name = r"(?:build|setup)[A-Z]\w*"
+    definition = re.compile(r"^[ \t]*(?:void\s+)?(?P<owner>\w+)::"
+                            rf"(?P<method>(?P=owner)|{helper_name})\s*\(", re.MULTILINE)
+    helper_call = re.compile(r"(?:(\b\w+)\s*(?:->|\.|::)\s*)?"
+                             rf"\b({helper_name})\s*\(")
     new_qwidget_re = re.compile(r"\bnew\s+Q[A-Z]\w+\s*\(")
     accessible_name_re = re.compile(r"\bsetAccessibleName\s*\(")
-    full_text = "\n".join(lines)
 
-    widget_classes = set()
-    for m in qwidget_subclass_re.finditer(full_text):
-        widget_classes.add(m.group(1))
-
-    if not widget_classes:
-        return findings
-
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        m = ctor_re.search(line)
-        if m:
-            class_name = m.group(1)
-            if class_name not in widget_classes:
-                i += 1
-                continue
-
-            ctor_start = i + 1
-            brace_depth = 0
-            body_lines = []
-            j = i
-            found_open = False
-            while j < len(lines):
-                for ch in lines[j]:
-                    if ch == "{":
-                        brace_depth += 1
-                        found_open = True
-                    elif ch == "}":
-                        brace_depth -= 1
-                if found_open:
-                    body_lines.append(lines[j])
-                    if brace_depth == 0:
-                        break
-                j += 1
-
-            if found_open and body_lines:
-                body_text = "\n".join(body_lines)
-                creates_widgets = bool(new_qwidget_re.search(body_text))
-                has_names = bool(accessible_name_re.search(body_text))
-
-                if creates_widgets and not has_names:
-                    findings.append((
-                        ctor_start,
-                        "constructor-missing-accessible-names",
-                        f"{class_name}::{class_name}() creates child widgets but "
-                        "calls setAccessibleName() zero times -- AT users cannot "
-                        "identify controls. Add setAccessibleName(tr(\"...\")) for "
-                        "each interactive or informational child widget.",
-                    ))
-            i = j + 1
+    code = mask_cpp_non_code("\n".join(lines))
+    widget_classes = set(qwidget_subclass_re.findall(code + "\n" + mask_cpp_non_code(declarations)))
+    constructors = []
+    helpers = {}
+    for match in definition.finditer(code):
+        owner, method = match.group("owner", "method")
+        if owner not in widget_classes:
             continue
-        i += 1
+        body = cpp_body(code, match.end() - 1)
+        if owner == method:
+            constructors.append((owner, code.count("\n", 0, match.start()) + 1, body))
+        else:
+            helpers[(owner, method)] = body
 
+    findings = []
+    for owner, line, constructor in constructors:
+        called_builders = (helpers.get((owner, helper), "")
+                           for receiver, helper in helper_call.findall(constructor)
+                           if receiver in ("", "this", owner))
+        construction = "\n".join([constructor, *called_builders])
+        if new_qwidget_re.search(construction) and not accessible_name_re.search(construction):
+            findings.append((
+                line,
+                "constructor-missing-accessible-names",
+                f"{owner}::{owner}() creates child widgets directly or through a UI "
+                "builder but calls setAccessibleName() zero times. Add accessible "
+                "names for interactive or informational child widgets.",
+            ))
     return findings
 
 
@@ -411,14 +425,16 @@ ACCESSIBLE_RE = re.compile(RECEIVER + r"\s*->\s*(?:setAccessibleDescription|setS
 # entire blocks. Preserve newlines so annotations still point at source lines.
 CPP_NON_CODE_RE = re.compile(
     r'//[^\n]*|/\*.*?\*/|R"(?P<delimiter>[^ ()\\\t\r\n]{0,16})\(.*?\)(?P=delimiter)"'
-    r'|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', re.DOTALL)
+    r'|"(?:\\.|[^"\\])*"|(?<![0-9a-fA-F])\'(?:\\.|[^\'\\\n])*\'', re.DOTALL)
+
+
+def mask_cpp_non_code(text: str) -> str:
+    return CPP_NON_CODE_RE.sub(lambda match: re.sub(r"[^\n]", " ", match.group()), text)
 
 
 def check_disabled_reason_is_accessible(lines: list) -> list:
     findings = []
-    code = CPP_NON_CODE_RE.sub(
-        lambda m: "".join("\n" if c == "\n" else " " for c in m.group()),
-        "\n".join(lines)).splitlines()
+    code = mask_cpp_non_code("\n".join(lines)).splitlines()
     # A lexical block is deliberately narrower than a function: a reason in
     # another branch (or another function's local variable of the same name)
     # must not suppress this gate. This is a heuristic, not a C++ dataflow pass.

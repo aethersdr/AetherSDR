@@ -831,6 +831,7 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
     // After the trx map is seeded and wired, which the gain lines name.
     registerRxGainGroups();
     registerTxPowerMaxGroup();
+    registerActiveSliceGroup();
 }
 
 TciServer::~TciServer()
@@ -1039,11 +1040,39 @@ void TciServer::publishActiveTrx()
     for (auto& c : m_clients) {
         if (c.protocol) c.protocol->setActiveSlice(trx, letter);
     }
-    // trx < 0 means the focused slice is gone and nothing has claimed focus
-    // yet; stay silent rather than announce a slice that does not exist. The
-    // radio's next activeChanged brings us back.
-    if (trx >= 0 && !m_clients.isEmpty())
-        broadcast(QStringLiteral("active_slice:%1,%2;").arg(trx).arg(letter));
+    if (!m_clients.isEmpty()) {
+        if (const QString line = activeSliceStateLine(); !line.isEmpty()) {
+            broadcastExtension(line);
+        }
+    }
+}
+
+QString TciServer::activeSliceStateLine() const
+{
+    if (!m_model || !m_model->isConnected() || m_activeTrx < 0) {
+        return {};
+    }
+    return QStringLiteral("aethersdr_active_slice:%1,%2;").arg(m_activeTrx).arg(m_activeLetter);
+}
+
+void TciServer::registerActiveSliceGroup()
+{
+    TciExtensionSet::Group group;
+    group.token = QStringLiteral("active_slice");
+    group.commands = {QStringLiteral("aethersdr_active_slice")};
+    group.offered = [this] { return m_model && m_model->isConnected(); };
+    group.stateLines = [this] {
+        const QString line = activeSliceStateLine();
+        return line.isEmpty() ? QStringList{} : QStringList{line};
+    };
+    group.handle = [this](const QString&, const QStringList& args) {
+        TciExtensionSet::Result result;
+        if (args.isEmpty()) {
+            result.reply = activeSliceStateLine();
+        }
+        return result;
+    };
+    registerExtensionGroup(std::move(group));
 }
 
 void TciServer::setTxGain(float gain)
@@ -1128,10 +1157,7 @@ void TciServer::onClientOpened(std::shared_ptr<TciClientLifetime> lifetime,
 void TciServer::addClient(TciClient* ws)
 {
     auto* protocol = new TciProtocol(m_model, &m_routingState, &m_trxMap);
-    // Seed GUI focus so this client's init burst and any `active_slice`
-    // GET report the current slice, not a stale scan (#4160). Stays -1
-    // if no focus change has been observed yet, in which case the
-    // protocol falls back to scanning.
+    // Seed the legacy `active_slice` GET from the current GUI focus.
     protocol->setActiveSlice(m_activeTrx, m_activeLetter);
     // The IQ rate is shared across clients; a client joining after another
     // has moved it must not be told the 48000 default in its init burst.
@@ -3103,6 +3129,9 @@ void TciServer::holdKeyUpForRelease(TciClient* client, const TciProtocol::TrxReq
     // answering trx:true from that state would report a key-up never made.
     queuePendingTrxRequest(PendingTrxRequest { client, request, txRequest, wantsAudio, daxPermit,
                                                false, true, QDeadlineTimer(kTciPttReleaseHoldMs, Qt::PreciseTimer) });
+    qCDebug(lcCat) << "TCI PTT: trx" << request.trx
+                   << "held - the previous over is still unkeying; replayed once it ends,"
+                   << "declined after" << kTciPttReleaseHoldMs << "ms";
     const quint64 generation = ++m_heldKeyUpGeneration;
     QTimer::singleShot(kTciPttReleaseHoldMs, Qt::PreciseTimer, this, [this, generation] {
         if (generation == m_heldKeyUpGeneration && m_pendingTrxRequest
@@ -3316,6 +3345,24 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
             drainDeferredRoutingAndPtt();
         }
         return;
+    }
+
+    // The release that held this client's earlier key-up has ended, so this
+    // key-up starts a new over and takes that entry's place: dropped before the
+    // asynchronous promote, so the hold timer cannot decline, nor a drain held
+    // back by an owed route (#7589) replay, the request this over keys with. A
+    // key-up for another receiver refuses both, as it does during the release.
+    if (m_pendingTrxRequest && m_pendingTrxRequest->heldForRelease
+        && m_pendingTrxRequest->client == client) {
+        if (m_pendingTrxRequest->request.trx != request.trx) {
+            const QPointer<TciServer> self(this);
+            declinePendingKeyUp("the client asked for another receiver while it was held");
+            if (self) { refuse(); }
+            return;
+        }
+        qCDebug(lcCat) << "TCI PTT: trx" << request.trx
+                       << "starts a new over - the key-up held during the last unkey is dropped";
+        m_pendingTrxRequest.reset();
     }
 
     if (m_tciPttClient && m_tciPttClient != client) {
@@ -3630,7 +3677,7 @@ void TciServer::setAudioEngine(AudioEngine* audio)
         // One diagnostics read then covers both layers (#4640).
         audio->setTciTxAudioCounters(m_io->txAudioCounters());
         connect(m_io.get(), &TciIoWorker::txPcmReady, audio,
-                &AudioEngine::feedDaxTxAudio, Qt::QueuedConnection);
+                &AudioEngine::feedTciTxAudio, Qt::QueuedConnection);
         connect(audio, &QObject::destroyed, this, [this] {
             m_audio = nullptr;
             m_lineOutCaptureWanted = false;
@@ -4006,10 +4053,9 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
                       .arg(trx).arg(locked ? "true" : "false"));
     });
 
-    // GUI focus → `active_slice:trx;` broadcast (#4160) so control surfaces follow
-    // the operator. Only the true edge is relayed (the gaining slice's edge is
-    // authoritative). Focus is remembered by slice identity, since trx is
-    // positional (see publishActiveTrx()).
+    // Control surfaces follow GUI focus through the opt-in extension. Only
+    // the gaining slice's edge is authoritative, and the sticky map converts
+    // its identity to a TCI receiver number.
     connect(slice, &SliceModel::activeChanged, this, [this, slice](bool active) {
         if (!active) return;
         m_activeSlice = slice;
@@ -4181,7 +4227,7 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
     wireValue(&SliceModel::xitChanged, "xit_offset",
               [slice] { return QString::number(slice->xitFreq()); });
     wireValue(&SliceModel::agcModeChanged, "agc_mode",
-              [slice] { return slice->receiveAgcMode().toLower(); });
+              [slice] { return TciProtocol::tciAgcMode(slice->receiveAgcMode()); });
     const auto announceAgcGain = wireValue(&SliceModel::agcThresholdChanged, "agc_gain",
         [slice] { return QString::number(TciProtocol::agcGainDb(slice)); });
     connect(slice, &SliceModel::externalReceiveAgcThresholdChanged, this,
@@ -5968,11 +6014,11 @@ void TciServer::prepareTxAudio()
     // network instead of its mic jack. A host-modulating backend (HL2) has no
     // such stream and no such command set: its modulator is AudioEngine's, so
     // arranging a radio-side route here would send Flex text at a radio that
-    // does not speak it. AudioEngine::feedDaxTxAudio routes to the local
+    // does not speak it. AudioEngine::feedTciTxAudio routes to the local
     // modulator on that backend and never reaches the VITA-49 packetizers.
     if (m_model && !hostModulatingBackend()) {
         // Always dax=1 for TCI TX. The DaxTxLowLatency flag only controls
-        // VITA-49 packet format (PCC 0x03E3 vs 0x0123 in feedDaxTxAudio);
+        // VITA-49 packet format (PCC 0x03E3 vs 0x0123 in feedTciTxAudio);
         // both formats require dax=1 so the radio routes the dax_tx stream
         // to the modulator. Sending dax=0 keeps the radio on the physical
         // mic and silently discards every dax_tx packet. — fw v1.4.0.0
@@ -6340,7 +6386,7 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
         if (!m_model) {
             return;
         }
-        // Never key for a client that has gone away; a stop always applies.
+        // Never key for a client that has gone away.
         if (request.tune && !(client && client->live())) {
             return;
         }
@@ -6352,11 +6398,22 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
             if (!joining) {
                 m_tuneClient = client;
                 m_tuneClientTrx = request.trx;
+                // A repeated start changes nothing, so it does not restart
+                // TCI 2.1 §3.5's window.
+                m_tuneClientChangedAtMs = m_tuneNow();
             }
             tx.startTune(TransmitModel::PttSource::Dax);
             if (!joining && !tx.isTuning()) {
                 m_tuneClient.clear();
             }
+        } else if (m_tuneClient && m_tuneClient != client && m_tuneClient->live()
+                   && m_tuneNow() - m_tuneClientChangedAtMs < kTuneClientHoldMs) {
+            // TCI 2.1 §3.5: another client cannot take control of the tune
+            // until 200 ms after the client started it (#5873). Every non-TCI
+            // stop still applies, and the operator's tune stays stoppable over
+            // TCI (#6200).
+            qCWarning(lcCat) << "TCI: tune stop ignored: another client started the tune"
+                             << (m_tuneNow() - m_tuneClientChangedAtMs) << "ms ago";
         } else {
             tx.stopTune();
         }
@@ -6489,6 +6546,9 @@ void TciServer::onRadioTransmittingChanged(bool transmitting)
     const bool changed = transmitting != m_lastRadioTx;
     m_lastRadioTx = transmitting;
 
+    if (changed) {
+        m_io->post([io = m_io.get()] { io->resetStreamPacketCounts(); });
+    }
     if (changed && !transmitting) {
         // Same as the S-meter on un-key: the next over starts from rest, not
         // from the last over's held reading.
@@ -7253,8 +7313,9 @@ void TciServer::onWaterfallRowReady(quint32 streamId, const QVector<float>& bins
     }
 
     // TciAudioHeader (64 bytes) + float32 dBm bins.
-    // type=4 (SPECTRUM, AetherSDR extension — not in TCI spec v2.0).
-    // reserved[0] = low edge in Hz, reserved[1] = high edge in Hz.
+    // type=4 (SPECTRUM, frozen AetherSDR extension; TCI 2.1 assigns 4 to LINEOUT_STREAM, #7474).
+    // The legacy spectrum extension carries its edges in words 8 and 9.
+    // Word 8 serves as the packet counter only in RX_AUDIO and TX_CHRONO.
     QByteArray frame(static_cast<int>(sizeof(TciAudioHeader)) + nBins * static_cast<int>(sizeof(float)),
                      Qt::Uninitialized);
 
@@ -7264,8 +7325,8 @@ void TciServer::onWaterfallRowReady(quint32 streamId, const QVector<float>& bins
     hdr.length      = static_cast<quint32>(nBins);
     hdr.type        = 4;      // SPECTRUM (AetherSDR extension)
     hdr.channels    = 1;
-    hdr.reserved[0] = static_cast<quint32>(lowMhz  * 1'000'000.0);
-    hdr.reserved[1] = static_cast<quint32>(highMhz * 1'000'000.0);
+    hdr.count       = static_cast<quint32>(lowMhz  * 1'000'000.0);
+    hdr.reserved[0] = static_cast<quint32>(highMhz * 1'000'000.0);
     std::memcpy(frame.data(), &hdr, sizeof(hdr));
 
     auto* dst = reinterpret_cast<float*>(frame.data() + sizeof(hdr));

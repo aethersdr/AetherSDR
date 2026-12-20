@@ -32,6 +32,7 @@
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QGridLayout>
+#include <QHash>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QLineEdit>
@@ -44,6 +45,7 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardItemModel>
+#include <QStringList>
 #include <QTimer>
 #include <QTreeWidget>
 #include <cstdio>
@@ -68,15 +70,17 @@ struct AntennaGeniusModelTestAccess {
     {
         model.m_authCommandWriter = [](const QByteArray&) {};
     }
-    static void setPortAntennaStatus(AntennaGeniusModel& model, int rxAntenna, int txAntenna)
+    static void setPortAntennaStatus(AntennaGeniusModel& model, int rxAntenna, int txAntenna,
+                                     int band = 5)
     {
         const quint16 bandMask = quint16(1U << 5);
         model.m_antennas = {
             {1, QStringLiteral("Beam"), bandMask, bandMask, 0},
             {2, QStringLiteral("Vertical"), bandMask, bandMask, 0},
         };
-        model.m_bands = {{5, QStringLiteral("40m"), 7.0, 7.3}};
-        model.m_portA = {1, true, QStringLiteral("MANUAL"), 5,
+        model.m_bands = {{5, QStringLiteral("40m"), 7.0, 7.3},
+                         {6, QStringLiteral("20m"), 14.0, 14.35}};
+        model.m_portA = {1, true, QStringLiteral("MANUAL"), band,
                          rxAntenna, txAntenna, false, false};
         emit model.portStatusChanged(1);
     }
@@ -2165,7 +2169,7 @@ bool checkAgAntennaStatusLabel()
 {
     AntennaGeniusModel model;
     AntennaGeniusApplet applet;
-    applet.setModel(&model);
+    applet.setModel(&model, AntennaGeniusApplet::Discovery::Skip);
     QLabel* label = applet.findChild<QLabel*>(QStringLiteral("agPortAAntennaStatus"));
     if (!label) {
         return false;
@@ -2178,6 +2182,84 @@ bool checkAgAntennaStatusLabel()
 
     AntennaGeniusModelTestAccess::setPortAntennaStatus(model, 1, 2);
     return label->text() == QStringLiteral("RX:Beam  TX:Vertical");
+}
+
+bool checkAgAccessibility()
+{
+    AntennaGeniusModel model;
+    AntennaGeniusApplet applet;
+    applet.setModel(&model, AntennaGeniusApplet::Discovery::Skip);
+    QHash<QString, QWidget*> named;
+    for (QWidget* widget : applet.findChildren<QWidget*>()) {
+        named.insert(widget->accessibleName(), widget);
+    }
+    const QStringList expected{
+        "Antenna Genius device", "Antenna Genius connection", "Antenna Genius status",
+        "Antenna Genius address", "Antenna Genius Port A", "Antenna Genius Port B",
+        "Port A band", "Port B band", "Port A antenna selection", "Port B antenna selection",
+        "Port A automatic antenna selection", "Port B automatic antenna selection",
+    };
+    for (const QString& name : expected) {
+        if (!named.contains(name)) {
+            std::fprintf(stderr, "Missing Antenna Genius accessible name: %s\n", qPrintable(name));
+            return false;
+        }
+    }
+    QWidget* connection = named.value("Antenna Genius connection");
+    if (named.value("Antenna Genius address")->accessibleDescription().isEmpty()
+        || !connection->accessibleDescription().contains("connect")) {
+        return false;
+    }
+
+    static QObject* watched = nullptr;
+    static QStringList announcements;
+    watched = named.value("Antenna Genius status");
+    announcements.clear();
+    const bool wasActive = QAccessible::isActive();
+    const QAccessible::UpdateHandler previous =
+        QAccessible::installUpdateHandler([](QAccessibleEvent* event) {
+            if (event->object() == watched && event->type() == QAccessible::Announcement) {
+                const auto* message = static_cast<QAccessibleAnnouncementEvent*>(event);
+                if (message->politeness() == QAccessible::AnnouncementPoliteness::Polite) {
+                    announcements.append(message->message());
+                }
+            }
+        });
+    const auto restoreAccessibility = qScopeGuard([&] {
+        watched = nullptr;
+        QAccessible::installUpdateHandler(previous);
+        QAccessible::setActive(wasActive);
+    });
+    QAccessible::setActive(true);
+
+    AntennaGeniusModelTestAccess::markConnected(model);
+    AntennaGeniusModelTestAccess::setDeviceName(model, QStringLiteral("Fixture"));
+    emit model.connected();
+    emit model.deviceDiscovered(model.connectedDevice());
+    applet.show();
+    if (named.value("Antenna Genius status")->accessibleDescription() != "Connected — Fixture v") {
+        return false;
+    }
+    const bool connectNameStable = connection->accessibleName() == "Antenna Genius connection"
+                                   && connection->accessibleDescription().contains("disconnect");
+    AntennaGeniusModelTestAccess::setPortAntennaStatus(model, 1, 1);
+    AntennaGeniusModelTestAccess::setPortAntennaStatus(model, 1, 1);
+    AntennaGeniusModelTestAccess::setPortAntennaStatus(model, 1, 2);
+    AntennaGeniusModelTestAccess::setPortAntennaStatus(model, 1, 2, 6);
+    emit model.connectionError(QStringLiteral("No response"));
+    emit model.disconnected();
+    AntennaGeniusModelTestAccess::setDeviceName(model, QStringLiteral("ShackSwitch"));
+    emit model.connected();
+    emit model.connectionError(QStringLiteral("No response"));
+    emit model.disconnected();
+    return connectNameStable
+        && named.value("Port A band")->accessibleDescription() == "20m"
+        && named.value("Port A antenna selection")->accessibleDescription() == "RX:Beam  TX:Vertical"
+        && announcements == QStringList{
+            "Connected — Fixture v", "Port A band: 40m. Port A antenna: Beam",
+            "Port A antenna: RX:Beam  TX:Vertical", "Port A band: 20m",
+            "Error: No response", "Disconnected",
+        };
 }
 
 bool checkAgAntennaSelectionMode()
@@ -2193,7 +2275,7 @@ bool checkAgAntennaSelectionMode()
     AntennaGeniusModelTestAccess::prepareSelectionMode(model, commands);
     model.setSplitRxTxMode(true);
     AntennaGeniusApplet applet;
-    applet.setModel(&model);
+    applet.setModel(&model, AntennaGeniusApplet::Discovery::Skip);
     emit model.antennasChanged();
 
     QCheckBox* split = applet.findChild<QCheckBox*>(QStringLiteral("agSplitRxTxMode"));
@@ -2210,9 +2292,9 @@ bool checkAgAntennaSelectionMode()
     if (!split || split->isChecked() || !bothButton || !rxOnlyButton || !txBothButton
         || !port2Button || !port2TxButton
         || !rxOnlyButton->isEnabled() || !rxGrid
-        || rxOnlyButton->accessibleName() != QStringLiteral("Port 1 receive antenna Receive-only")
-        || txBothButton->accessibleName() != QStringLiteral("Port 1 transmit antenna Both")
-        || port2Button->accessibleName() != QStringLiteral("Port 2 receive antenna Both")
+        || rxOnlyButton->accessibleName() != QStringLiteral("Port A receive antenna Receive-only")
+        || txBothButton->accessibleName() != QStringLiteral("Port A transmit antenna Both")
+        || port2Button->accessibleName() != QStringLiteral("Port B receive antenna Both")
         || !txBothButton->parentWidget()->parentWidget()->isHidden()) {
         return false;
     }
@@ -2307,11 +2389,39 @@ bool checkAgAntennaSelectionMode()
         && politeAnnouncements
             == QStringList{QStringLiteral("Antenna can't change while transmitting.")};
 
+    commands.clear();
+    if (applet.toggleAutoFromShortcut(1) || applet.selectAntennaFromShortcut(1, 99)
+        || applet.cycleAntennaFromShortcut(3)) {
+        return false;
+    }
+    applet.selectAntennaFromShortcut(1, 3);
+    if (!commands.isEmpty()) {
+        return false;
+    }
+    AntennaGeniusModelTestAccess::processStatus(
+        model, QStringLiteral("port 2 auto=1 source=MANUAL band=5 rxant=1 txant=1 tx=0"));
+    AntennaGeniusModelTestAccess::processStatus(
+        model, QStringLiteral("port 1 auto=1 source=MANUAL band=5 rxant=3 txant=2 tx=0"));
+    if (!applet.selectAntennaFromShortcut(1, 3) || !applet.cycleAntennaFromShortcut(1)) {
+        return false;
+    }
+    if (commands.size() != 1 || !commands.constLast().contains("port set 1 rxant=2 txant=2")) {
+        return false;
+    }
+    AntennaGeniusModelTestAccess::processStatus(
+        model, QStringLiteral("port 1 auto=1 source=MANUAL band=5 rxant=2 txant=2 tx=0"));
+    applet.selectAntennaFromShortcut(2, 3);
+    applet.toggleAutoFromShortcut(2);
+    const bool shortcutsUsePortAndPreserveTx = commands.size() == 3
+        && commands[1].contains("port set 2 rxant=3 txant=1")
+        && commands[2].contains("port set 2 auto=0");
+
     return initializedFromModel && pendingSelectionNotShown && rxOnlyDefaultSelection
         && pendingClearNotShown && clearsByRx
         && pendingCoupledSelectionNotShown && coupled && splitEnabled
         && splitGridLayout && pendingSplitSelectionNotShown && splitSelection
-        && unknownBandTxBlocked && keyedPickRefused && disabledReasonDescribed;
+        && unknownBandTxBlocked && keyedPickRefused && disabledReasonDescribed
+        && shortcutsUsePortAndPreserveTx;
 }
 
 // A ShackSwitch shows and announces a refused pick on its own status line, and
@@ -3165,8 +3275,8 @@ int main(int argc, char** argv)
         return 1;
     }
     if (selected("ag-antenna-status") && runStage("ag-antenna-status", [] {
-            if (!checkAgAntennaStatusLabel()) {
-                std::fprintf(stderr, "Antenna Genius RX/TX status label regressed\n");
+            if (!checkAgAntennaStatusLabel() || !checkAgAccessibility()) {
+                std::fprintf(stderr, "Antenna Genius status or accessible information regressed\n");
                 return 1;
             }
             return 0;

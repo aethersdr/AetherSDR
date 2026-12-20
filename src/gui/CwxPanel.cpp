@@ -594,15 +594,15 @@ void CwxPanel::buildSetupView()
             this, [this](int v) { if (m_model) m_model->setDelay(v); });
     connect(m_qskBtn, &QPushButton::toggled,
             this, [this](bool on) { if (m_model) m_model->setQsk(on); });
-    // Live-update the model on every change (cheap, in-memory) but persist only
-    // on editingFinished (focus-out / Enter) so sweeping the arrows or wheel
-    // doesn't trigger one full atomic settings-file rewrite per tick. (#272)
+    // Apply every change immediately and coalesce disk writes during a sweep.
     connect(m_speedStepSpin, QOverload<int>::of(&QSpinBox::valueChanged),
             this, [this](int v) {
+                m_pendingSpeedStepWrite.schedule(QStringLiteral("speedStep"),
+                                                 [v] { writeSpeedStep(v); });
                 if (m_model) m_model->setSpeedStep(v);
             });
     connect(m_speedStepSpin, &QSpinBox::editingFinished, this, [this]() {
-        if (m_speedStepSpin) writeSpeedStep(m_speedStepSpin->value());
+        m_pendingSpeedStepWrite.flush();
     });
 
     // Style labels

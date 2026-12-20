@@ -175,6 +175,16 @@ uint32_t RtlSdrBackend::clampSampleRate(uint32_t requestedHz)
     return bestRate;
 }
 
+uint32_t RtlSdrBackend::restorableSampleRate(uint32_t savedHz)
+{
+    const uint32_t rate = clampSampleRate(savedHz);
+    if (rate <= kMaxRestoredSampleRateHz) { return rate; }
+    qCWarning(lcRtlReceive) << "RTL-SDR: saved sample rate" << savedHz
+        << "Hz exceeds the reliable" << kMaxRestoredSampleRateHz
+        << "Hz; restoring at" << kMaxRestoredSampleRateHz << "Hz (#6395)";
+    return kMaxRestoredSampleRateHz;
+}
+
 RtlSdrBackend::RtlSdrBackend(QObject* parent)
     : IRadioBackend(parent)
 {
@@ -234,6 +244,7 @@ RadioCapabilities RtlSdrBackend::capabilities() const
     c.radioPttObservation = std::nullopt;
     c.txSliceControl = std::nullopt;
     c.hasFmRepeaterOffset = false;
+    c.vfoWideRepeaterDuplex = std::nullopt;
     c.hasCwTune = false;
     c.twoToneGenerator = std::nullopt;
     c.boardIdentity = std::nullopt;
@@ -1596,6 +1607,10 @@ void RtlSdrBackend::restoreAcceptedSlices()
         }
         return;
     }
+    if (m_restoreFollowsSlice) {
+        desired.followReceiverId = desired.receivers.front().passband.stableId;
+        m_restoreFollowsSlice = false;
+    }
     if (requestCapture(desired)) { m_restoreToken = m_capture.requested(); }
     if (unsupportedAnalogFilter) { emit configurationWarning(analogWarning); }
 }
@@ -1613,6 +1628,7 @@ void RtlSdrBackend::applyRestoredState(const RestoredRadioState& state)
     m_dcSuppression = m_savedDeviceSettings.values.dcSuppression;
     m_receiveMetersEnabled = m_savedDeviceSettings.values.receiveMetersEnabled;
     m_directSampling = 0;
+    m_restoreFollowsSlice = false;
 
     if (state.rfFrequencyHz > 0) {
         const double clampedHz = clampFrequency(state.rfFrequencyHz);
@@ -1627,8 +1643,8 @@ void RtlSdrBackend::applyRestoredState(const RestoredRadioState& state)
         m_sliceFilterLow = qRound(state.filterLowHz);
         m_sliceFilterHigh = qRound(state.filterHighHz);
     }
-    if (state.sampleRateHz > 0) {
-        m_sampleRateHz = clampSampleRate(static_cast<uint32_t>(state.sampleRateHz));
+    if (state.sampleRateHz > 0 && m_savedSettings.status != RtlSliceSettings::ReadStatus::Ready) {
+        m_sampleRateHz = restorableSampleRate(static_cast<uint32_t>(state.sampleRateHz));
     }
 
     const QJsonObject rfGain =
@@ -1645,7 +1661,8 @@ void RtlSdrBackend::applyRestoredState(const RestoredRadioState& state)
             && saved.sampleRateHz == std::floor(saved.sampleRateHz)
             && clampSampleRate(static_cast<std::uint32_t>(saved.sampleRateHz)) == saved.sampleRateHz) {
             m_panCenterHz = saved.captureCenterHz;
-            m_sampleRateHz = static_cast<std::uint32_t>(saved.sampleRateHz);
+            m_sampleRateHz = restorableSampleRate(static_cast<std::uint32_t>(saved.sampleRateHz));
+            m_restoreFollowsSlice = m_sampleRateHz < saved.sampleRateHz;
         }
         m_sliceFreqHz = m_panCenterHz;
         const bool nativeRestore = RtlReceivePipeline::kQualifiedWfmEnabled

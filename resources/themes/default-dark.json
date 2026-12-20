@@ -145,6 +145,7 @@
             "sparkHot": "#e6fdff",
             "sparkGold": "#ffd970",
             "sparkGoldHot": "#fff6d8",
+            "danger":   "{color.red.500}",
             "bloom": { "blue": "#293aa7ff", "teal": "#1a7bf2dc" },
             "category": {
               "cyan": "#5de3ff", "aqua": "#8ef7e6", "blue": "#3aa7ff", "amber": "#f0a35e",
@@ -166,6 +167,34 @@
             "warning":  "#f0a35e",
             "critical": "#fca5a5",
             "number":   "#7bf2dc"
+          },
+          "terminal": {
+            "background": "#070e18",
+            "selection":  "#475de3ff",
+            "cursor":     "#5de3ff",
+            "cursorText": "#041019",
+            "ghost":      "#526884",
+            "prompt":     "#5de3ff",
+            "system":     "#8ef7e6",
+            "monitor":    "#6e84a3",
+            "ansi": {
+              "0":  "#0b1320",
+              "1":  "#cc444b",
+              "2":  "#38b764",
+              "3":  "#c7952d",
+              "4":  "#1f4ea8",
+              "5":  "#a455c4",
+              "6":  "#2fa4b8",
+              "7":  "#c4d4e8",
+              "8":  "#5b708c",
+              "9":  "#ff6b72",
+              "10": "#55e88a",
+              "11": "#ffd859",
+              "12": "#589bff",
+              "13": "#d88cff",
+              "14": "#5de3ff",
+              "15": "#f4f9ff"
+            }
           },
           "meter": {
             "crst":   "{color.red.500}",
@@ -348,7 +377,7 @@
             "accent.background.checked":  "{color.blue.700}",
             "accent.foreground.checked":  "{color.blue.500}",
             "accent.border.checked":      "{color.blue.500}",
-            "success.background.checked": "#006040",
+            "success.background.checked": "#004a33",
             "success.foreground.checked": "{color.green.500}",
             "success.border.checked":     "{color.green.500}",
             "warning.background.checked": "#5a3a0a",

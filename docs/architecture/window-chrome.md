@@ -113,11 +113,12 @@ item (`syncMenuCheckColumn()`, refreshed before each show).
   border to `color.background.app`, with Frameless Window on or off.
 - **Linux:** Qt's desktop Linux backends do not advertise expanded client
   areas. The fallback uses the shared caption cluster and `FramelessResizer`
-  (6 px edge band; no top-edge resize under the bar, #4886). Title dragging
-  calls `QWindow::startSystemMove()`, except on xcb, where the WM grab is
-  silently dropped under Mutter/XWayland (#4827) and the bar moves the window
-  itself. Disable
-  Frameless Window to use compositor decorations. Compositor decoration-
+  (6 px edge band; no top-edge resize under the bar, #4886). The main title
+  bar requests `QWindow::startSystemMove()` on Wayland and on xcb when
+  `SWAYSOCK` points to an existing path. Sway moves only floating windows.
+  Other xcb sessions keep manual movement because Mutter/XWayland can
+  silently drop the grab (#4827). Dialogs using `FramelessMoveHelper`
+  still use manual movement on xcb. Disable Frameless Window to use compositor decorations. Compositor decoration-
   preference negotiation is not implemented. Wayland/X11 snap and
   fractional-scale resize are native test items.
 
@@ -224,7 +225,7 @@ under the unified toolbar; Windows Snap Layouts, Aero Snap and top-edge drift
 
 A connection request captures its Location, path and operator before confirmation. Explicit choices supersede startup discovery, scheduled IP probes and credential continuations for that launch. The controller waits for source teardown before dispatching a replacement, and moves the active highlight only on a successful connection. Browsed Location and preferred paths are independent of the last successful connection.
 
-SmartLink replacement calls `RadioModel::prepareWanConnection()` after source teardown and before UDP prebinding and `requestConnect`. This retires a previous simulator or host-DSP backend through the existing production family switch, creates the real SmartLink/VITA transport, and performs no network dial. Connected or in-flight sessions refuse preparation. TLS validation and the existing `connectViaWan` handoff then retain their established ordering.
+SmartLink replacement calls `RadioModel::connectViaSmartLink()` after source teardown. It takes the radio from the signed-in account's current list and uses the same family switch as a LAN connection. `FlexWanSession` then owns the attempt: UDP setup, the broker request, TLS and certificate pinning, and `wan validate`.
 
 The radio shortcut set is bounded to two entries by `recentRadioShortcuts`.
 Active and pending radio targets take priority, then `RadioSwitcher.recentRadios`;

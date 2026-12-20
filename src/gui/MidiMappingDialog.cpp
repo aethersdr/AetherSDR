@@ -2,6 +2,7 @@
 #ifdef HAVE_MIDI
 
 #include "MidiMappingDialog.h"
+#include "CanonDestructiveStyle.h"
 #include "CanonIndicators.h"
 #include "CanonMessageBox.h"
 #include "CanonScrollBarStyle.h"
@@ -143,17 +144,18 @@ QString midiMappingSheet()
 
 // The fixed-size square glyph buttons in the table rows. The shared sheet's
 // button padding exceeds a 24 px button's width and would leave no room for
-// the glyph, so they carry their own. The delete glyph is drawn as destructive,
-// using the danger token for destructive actions.
+// the glyph, so they carry their own. The delete glyph is a destructive
+// button (CanonDestructiveStyle.h).
 // {{token}} templates: apply via ThemeManager::applyStyleSheet.
 static const QString kBtnGlyphStyle =
     "QPushButton { background: {{color.canon.control}}; color: {{color.canon.cyan}}; "
     "border: 1px solid {{color.canon.lineHi}}; padding: 0; border-radius: 4px; }"
     "QPushButton:hover { background: {{color.canon.nested}}; color: {{color.canon.aqua}}; }";
 static const QString kBtnGlyphDestructiveStyle =
-    "QPushButton { background: {{color.canon.control}}; color: {{color.accent.danger}}; "
+    QStringLiteral("QPushButton { background: {{color.canon.control}}; "
     "border: 1px solid {{color.canon.lineHi}}; padding: 0; border-radius: 4px; font-weight: bold; }"
-    "QPushButton:hover { background: {{color.canon.nested}}; }";
+    "QPushButton:hover { background: {{color.canon.nested}}; }")
+    + canonDestructiveButtonRules();
 
 MidiMappingDialog::MidiMappingDialog(MidiControlManager* manager, QWidget* parent)
     : CanonWindow(QStringLiteral("MIDI Controller Mapping"), parent, Kind::Workspace),
@@ -846,6 +848,7 @@ void MidiMappingDialog::refreshBindingTable()
         // Delete button
         auto* delBtn = new QPushButton("×");
         delBtn->setFixedSize(24, 24);
+        markCanonDestructive(delBtn);
         AetherSDR::ThemeManager::instance().applyStyleSheet(delBtn, kBtnGlyphDestructiveStyle);
         delBtn->setToolTip("Remove this binding");
         delBtn->setAccessibleName(QString("Remove binding for %1").arg(paramName));

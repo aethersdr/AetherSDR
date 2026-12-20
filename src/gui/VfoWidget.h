@@ -61,6 +61,8 @@ public:
 #ifdef HAVE_CW_RX_BACKENDS
     void refreshCwDecoderControls();
 #endif
+    // Why Zero Beat cannot act on this slice now; empty when it can.
+    void setZeroBeatUnavailableReason(const QString& reason);
 
     void setSlice(SliceModel* slice);
     int boundSliceId() const;
@@ -438,6 +440,7 @@ private:
     void setMeterMenuOpen(bool open);  // open/close the S-Meter/SmartMTR selector
     QRect meterBarRect() const;
     void updateTxBadgeStyle(bool isTx);
+    void updateDuplexBadge();
     void showTab(int index);
     void closeActiveTab();  // close any open DSP/Mode/... tab panel
     void updateDspTabAccent();
@@ -516,6 +519,8 @@ private:
     QLabel*      m_filterWidthLbl{nullptr};
     TuningIndicatorBar* m_tuningBar{nullptr};
     QPushButton* m_splitBadge{nullptr};
+    // DUP+/DUP- left on the radio outside FM (#7702); click for simplex.
+    QPushButton* m_duplexBadge{nullptr};
     QPushButton* m_txBadge{nullptr};
     QLabel*      m_sliceBadge{nullptr};
     QPointer<QPushButton> m_lockVfoBtn;
@@ -848,6 +853,8 @@ private:
     QPushButton* m_autotuneOnceBtn{nullptr};
     QPushButton* m_autotuneLoopBtn{nullptr};
     QPushButton* m_zeroBeatBtn{nullptr};
+    QString      m_zeroBeatUnavailableReason;
+    void applyZeroBeatState();
     bool         m_cwAutotuneLicensed{false};
     bool         m_hasExtendedDsp{false};
     // Whether the RADIO runs its own NR/NB/ANF (RadioCapabilities::

@@ -27,6 +27,8 @@
 
 #include "TestSettingsProfile.h"
 #include "core/ThemeManager.h"
+#include "core/backends/IRadioBackend.h"
+#include "gui/CanonMessageBox.h"
 #include "gui/RadioSetupDialog.h"
 #include "gui/RadioSetupDialogCommon.h"
 #include "models/RadioModel.h"
@@ -37,6 +39,8 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QtTest>
+
+#include <memory>
 
 using namespace AetherSDR;
 
@@ -72,6 +76,28 @@ QColor polished(QWidget* w, QPalette::ColorRole role)
     w->ensurePolished();
     return w->palette().color(role);
 }
+
+// A connected backend that declares a client reboot and sends nothing.
+class RebootableBackend final : public IRadioBackend {
+public:
+    RadioCapabilities capabilities() const override
+    {
+        RadioCapabilities caps;
+        caps.canReboot = true;
+        return caps;
+    }
+    bool isConnected() const override { return true; }
+    void connectRadio(const RadioConnectRequest&) override {}
+    void disconnectRadio() override {}
+    void setSliceFrequency(int, double) override {}
+    void setSliceMode(int, const QString&) override {}
+    void setSliceFilter(int, int, int) override {}
+    void setSliceAgc(int, const QString&, int) override {}
+    void setPanCenter(const QString&, double, PanCenterIntent) override {}
+    void setKeying(bool, const TxCoordinator::Operation&,
+                   const TxCoordinator::Completion&) override {}
+    void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
+};
 
 } // namespace
 
@@ -318,6 +344,78 @@ private slots:
         roles.sort();
         QCOMPARE(roles, QStringList({QStringLiteral("Client Side=select"),
                                      QStringLiteral("Radio Side=select")}));
+    }
+
+    // A button that acts at once and cannot be undone (KPA Restore, XVTR
+    // Remove) carries the Danger role and takes the canon danger ink.
+    void aDangerRoleButtonTakesTheCanonDanger()
+    {
+        auto& tm = ThemeManager::instance();
+        const QString before = tm.activeTheme();
+        for (const char* theme : {kDarkTheme, kLightTheme}) {
+            QVERIFY(tm.setActiveTheme(QLatin1String(theme)));
+            RadioModel model;
+            RadioSetupDialog dialog(&model);
+            auto* probe = new QPushButton(QStringLiteral("Remove"), dialog.bodyWidget());
+            setButtonRole(probe, ButtonRole::Danger);
+            dialog.show();
+            QCOMPARE(polished(probe, QPalette::ButtonText),
+                     tm.color(probe, QStringLiteral("color.canon.danger")));
+        }
+        QVERIFY(tm.setActiveTheme(before));
+    }
+
+    // Reboot Radio only opens a confirmation, so it is a neutral button; the
+    // confirmation, a CanonMessageBox, is where the operator commits: its OK
+    // is destructive, Cancel is the default, and Cancel reboots nothing.
+    void rebootOpensAConfirmationSoItIsNeutral()
+    {
+        RadioModel model;
+        model.setBackendForTest(std::make_unique<RebootableBackend>(), QStringLiteral("flex"));
+        RadioSetupDialog dialog(&model);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+        QPushButton* reboot = nullptr;
+        for (QPushButton* b : dialog.findChildren<QPushButton*>()) {
+            if (b->text() == QLatin1String("Reboot Radio"))
+                reboot = b;
+        }
+        QVERIFY(reboot);
+        QVERIFY2(!reboot->property("rsButton").isValid(),
+                 qPrintable(reboot->property("rsButton").toString()));
+        QVERIFY(polished(reboot, QPalette::ButtonText)
+                != ThemeManager::instance().color(reboot, QStringLiteral("color.canon.danger")));
+        QVERIFY(reboot->isEnabled());
+
+        bool asked = false;
+        bool okIsDestructive = false;
+        bool cancelIsDefault = false;
+        QTimer::singleShot(0, &dialog, [&] {
+            auto* box = dialog.findChild<CanonMessageBox*>(QStringLiteral("rebootRadioConfirmation"));
+            if (!box)
+                return;
+            asked = box->isVisible();
+            QPushButton* ok = nullptr;
+            QPushButton* cancel = nullptr;
+            for (QPushButton* b : box->findChildren<QPushButton*>()) {
+                if (b->text() == QLatin1String("OK"))
+                    ok = b;
+                else if (b->text() == QLatin1String("Cancel"))
+                    cancel = b;
+            }
+            okIsDestructive = ok && ok->property("role").toString() == QLatin1String("destructive");
+            cancelIsDefault = cancel && cancel->isDefault();
+            if (cancel)
+                cancel->click();
+            else
+                box->reject();
+        });
+        reboot->click();
+        QVERIFY(asked);
+        QVERIFY(okIsDestructive);
+        QVERIFY(cancelIsDefault);
+        QVERIFY(dialog.isVisible());
     }
 };
 

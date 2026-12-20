@@ -47,7 +47,6 @@
 
 // #define PROMPT "\033[92mSmartSDR> \033[m"
 
-extern char* CMD_UNRECOGNIZED;
 extern char* EEPROM_BAD_BYTE;
 extern char* EEPROM_TOO_LARGE;
 extern char* EEPROM_USAGE;
@@ -73,9 +72,5 @@ uint32 cmd_time(int requester_fd, int argc,char **argv);
 uint32 cmd_undefined(int requester_fd, int argc,char **argv);
 
 void get_line(char* line, int maxlen);
-
-char aether_getch(void);	// Read 1 character
-char aether_getche(void);	// Read 1 character with echo
-
 
 #endif /* CMD_H_ */

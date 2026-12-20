@@ -870,6 +870,133 @@ private slots:
         QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Off);
     }
 
+    void icomModeBeforeFirstSquelchReport()
+    {
+        RadioModel radio;
+        RadioModelWakeTestAccess::identity(radio, QStringLiteral("icom"),
+                                          QStringLiteral("icom:mode-before-sql"));
+        SliceModel slice(0);
+        status(slice, true, 26, "USB");
+        RxApplet rx;
+        rx.setRadioModel(&radio);
+        rx.setSlice(&slice);
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Manual);
+        rx.setSlice(nullptr);
+
+        // Re-selecting the receiver in this session keeps its valid threshold.
+        SliceDelta mode;
+        mode.mode = "LSB";
+        slice.applyChanges(mode);
+        QVERIFY(slice.squelchStateKnown());
+        rx.setSlice(&slice);
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Manual);
+        rx.setSlice(nullptr);
+
+        // A reclaimed slice retains old values but loses their authority.
+        slice.invalidateSquelchState();
+        QSignalSpy commands(&slice, &SliceModel::receiveSquelchRequested);
+        rx.setSlice(&slice);
+        mode.mode = "USB";
+        slice.applyChanges(mode);
+        slice.applyChanges(mode);
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Off);
+        SliceDelta off;
+        off.squelchOn = false; // Icom Off carries no threshold.
+        slice.applyChanges(off);
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Off);
+        QVERIFY(!RxAppletSquelchTestAccess::slider(rx)->isEnabled());
+        QVERIFY(commands.isEmpty());
+        status(slice, true, 32);
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Manual);
+        QCOMPARE(rx.sqlManualLevel(), 32);
+    }
+
+    void modeOnlyEchoReconcilesOnce()
+    {
+        SliceModel slice(0);
+        status(slice, true, 26, "USB");
+        RxApplet rx;
+        rx.setSlice(&slice);
+        QSignalSpy settled(&slice, &SliceModel::squelchModeReportSettled);
+        QSignalSpy commands(&slice, &SliceModel::receiveSquelchRequested);
+        SliceDelta report;
+        slice.setMode("CW");
+        report.mode = "CW";
+        slice.applyChanges(report);
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Off);
+        QCOMPARE(settled.size(), 1);
+        slice.setMode("USB");
+        QVERIFY(slice.squelchAwaitingModeReport());
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Off);
+        report.mode = "USB";
+        slice.applyChanges(report);
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Manual);
+        QVERIFY(!slice.squelchAwaitingModeReport());
+        for (int i = 0; i < 10; ++i) {
+            slice.applyChanges(report); // recurring Icom mode poll
+        }
+        QCOMPARE(settled.size(), 2);
+        QVERIFY(commands.isEmpty());
+    }
+
+    void sharedSquelchRestoresManual_data()
+    {
+        QTest::addColumn<bool>("vfoFirst");
+        QTest::addColumn<bool>("optimistic");
+        QTest::newRow("rx-first") << false << true;
+        QTest::newRow("vfo-first") << true << true;
+        QTest::newRow("rx-first-readback") << false << false;
+        QTest::newRow("vfo-first-readback") << true << false;
+    }
+
+    void sharedSquelchRestoresManual()
+    {
+        QFETCH(bool, vfoFirst);
+        QFETCH(bool, optimistic);
+        RadioModel radio;
+        auto backend = std::make_unique<EngineSqlBackend>();
+        RadioCapabilities caps;
+        caps.squelchLevelScale = legacyDbmSquelchScale();
+        backend->published = caps;
+        backend->optimisticPolicy = optimistic;
+        auto* source = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("test"));
+        SliceDelta initial;
+        initial.mode = "USB";
+        initial.squelchOn = true;
+        initial.squelchLevel = 42;
+        emit source->sliceChanged(0, initial);
+        SliceModel* slice = radio.slice(0);
+        QVERIFY(slice);
+        RxApplet rx;
+        rx.setRadioModel(&radio);
+        VfoWidget vfo;
+        vfo.setRadioModel(&radio);
+        vfo.setRxApplet(&rx);
+        if (vfoFirst) { vfo.setSlice(slice); rx.setSlice(slice); }
+        else { rx.setSlice(slice); vfo.setSlice(slice); }
+        slice->setMode("DIGU");
+        SliceDelta data;
+        data.mode = "DIGU";
+        slice->applyChanges(data);
+        QVERIFY(!source->requests.isEmpty());
+        QVERIFY(!source->requests.last().enabled);
+        status(*slice, false, 42);
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Off);
+        source->requests.clear();
+        slice->setMode("USB");
+        QVERIFY(source->requests.isEmpty());
+        status(*slice, false, 42, "USB");
+        QCOMPARE(source->requests.size(), 1);
+        QVERIFY(source->requests.first().enabled);
+        QCOMPARE(source->requests.first().level, 42);
+        status(*slice, true, 42);
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Manual);
+        QVERIFY(!slice->restoreManualSquelchAfterMode());
+        QVERIFY(RxAppletSquelchTestAccess::slider(rx)->isEnabled());
+        QCOMPARE(source->requests.size(), 1);
+    }
+
     void icomClientIntentSurvivesRecreation_data()
     {
         QTest::addColumn<bool>("automatic");
@@ -1381,6 +1508,201 @@ private slots:
         QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Off);
         QVERIFY(!slice.squelchOn());
         QVERIFY(commands.isEmpty());
+    }
+
+    void crossBucketModeExitHonorsRadioOff_data()
+    {
+        QTest::addColumn<QString>("srcMode");
+        QTest::addColumn<bool>("startAuto");
+        QTest::addColumn<int>("manualLevel");
+        QTest::addColumn<QString>("midMode");
+        QTest::addColumn<QString>("dstMode");
+        QTest::addColumn<bool>("vfoFirst");
+        QTest::newRow("usb-vfo-first-digu-usb") << "USB" << false << 45 << "DIGU" << "USB" << true;
+        QTest::newRow("fm-manual20-digu-usb")  << "FM"  << false << 20 << "DIGU" << "USB" << false;
+        QTest::newRow("fm-manual45-digu-usb")  << "FM"  << false << 45 << "DIGU" << "USB" << false;
+        QTest::newRow("fm-manual20-digl-usb")  << "FM"  << false << 20 << "DIGL" << "USB" << false;
+        QTest::newRow("fm-manual20-rtty-usb")  << "FM"  << false << 20 << "RTTY" << "USB" << false;
+        QTest::newRow("fm-manual20-dfm-usb")   << "FM"  << false << 20 << "DFM"  << "USB" << false;
+        QTest::newRow("fm-auto45-digu-usb")    << "FM"  << true  << 45 << "DIGU" << "USB" << false;
+        QTest::newRow("fm-auto45-cw-usb")      << "FM"  << true  << 45 << "CW"   << "USB" << false;
+        QTest::newRow("usb-manual20-digu-fm")  << "USB" << false << 20 << "DIGU" << "FM" << false;
+        QTest::newRow("usb-auto45-cw-fm")      << "USB" << true  << 45 << "CW"   << "FM" << false;
+    }
+
+    void crossBucketModeExitHonorsRadioOff()
+    {
+        QFETCH(QString, srcMode);
+        QFETCH(bool, startAuto);
+        QFETCH(int, manualLevel);
+        QFETCH(QString, midMode);
+        QFETCH(QString, dstMode);
+        QFETCH(bool, vfoFirst);
+
+        RadioModel radio;
+        auto backend = std::make_unique<EngineSqlBackend>();
+        backend->published = FlexBackend().capabilities();
+        backend->optimisticPolicy = true;
+        EngineSqlBackend* source = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("test"));
+
+        SliceDelta initial;
+        initial.panId = QStringLiteral("0x40000000");
+        initial.mode = srcMode;
+        initial.squelchOn = true;
+        initial.squelchLevel = manualLevel;
+        emit source->sliceChanged(0, initial);
+        SliceModel* slice = radio.slice(0);
+        QVERIFY(slice);
+
+        RxApplet rx;
+        rx.setRadioModel(&radio);
+        VfoWidget vfo;
+        vfo.setRadioModel(&radio);
+        vfo.setRxApplet(&rx);
+        if (vfoFirst) { vfo.setSlice(slice); rx.setSlice(slice); }
+        else { rx.setSlice(slice); vfo.setSlice(slice); }
+
+        if (startAuto) {
+            RxAppletSquelchTestAccess::mode(rx, RxApplet::SqlMode::Auto, false);
+            status(*slice, true, 63);
+            QCOMPARE(slice->manualSquelchLevel(), manualLevel);
+        }
+
+        // Enter unavailable mode; simulate Flex rejecting squelch=0 by reporting
+        // squelch=1 in the unavailable mode (#7874).
+        source->requests.clear();
+        slice->setMode(midMode);
+        status(*slice, true, 20, midMode);
+        rx.setAutoSqlAvailability(false, midMode);
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Off);
+
+        // Exit into a target mode whose radio-stored state is squelch=0.
+        source->requests.clear();
+        rx.setAutoSqlAvailability(true, {});
+        slice->setMode(dstMode);
+        status(*slice, false, 20, dstMode);
+
+        QVERIFY(source->requests.isEmpty());
+        QVERIFY(!slice->squelchOn());
+        QVERIFY(!slice->restoreManualSquelchAfterMode());
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Off);
+        QSlider* rxSlider = control<QSlider>(rx, QStringLiteral("Squelch threshold"));
+        QSlider* vfoSlider = control<QSlider>(vfo, QStringLiteral("Squelch threshold"));
+        QVERIFY(rxSlider && !rxSlider->isEnabled());
+        QVERIFY(vfoSlider && !vfoSlider->isEnabled());
+        QCOMPARE(slice->manualSquelchLevel(), manualLevel);
+    }
+
+    void recoveryWriteKeepsAppletSyncedWithoutEcho()
+    {
+        RadioModel radio;
+        auto backend = std::make_unique<EngineSqlBackend>();
+        backend->published = FlexBackend().capabilities();
+        backend->optimisticPolicy = true;
+        EngineSqlBackend* source = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("test"));
+
+        SliceDelta initial;
+        initial.panId = QStringLiteral("0x40000000");
+        initial.mode = QStringLiteral("USB");
+        initial.squelchOn = true;
+        initial.squelchLevel = 54;
+        emit source->sliceChanged(0, initial);
+        SliceModel* slice = radio.slice(0);
+        QVERIFY(slice);
+
+        RxApplet rx;
+        rx.setRadioModel(&radio);
+        VfoWidget vfo;
+        vfo.setRadioModel(&radio);
+        vfo.setRxApplet(&rx);
+        rx.setSlice(slice);
+        vfo.setSlice(slice);
+
+        RxAppletSquelchTestAccess::mode(rx, RxApplet::SqlMode::Auto, false);
+        status(*slice, true, 80);
+
+        slice->setMode(QStringLiteral("DIGU"));
+        status(*slice, true, 20, QStringLiteral("DIGU"));
+        rx.setAutoSqlAvailability(false, QStringLiteral("DIGU"));
+
+        // Return to USB where Flex reports squelch=1 at Auto's transient level 80.
+        // Real Flex replies R|0| to recovery's slice set without an S|slice echo.
+        source->requests.clear();
+        rx.setAutoSqlAvailability(true, {});
+        slice->setMode(QStringLiteral("USB"));
+        status(*slice, true, 80, QStringLiteral("USB"));
+
+        QCOMPARE(source->requests.size(), 1);
+        QVERIFY(source->requests.last().enabled);
+        QCOMPARE(source->requests.last().level, 54);
+        QVERIFY(slice->squelchOn());
+        QCOMPARE(slice->squelchLevel(), 54);
+        QCOMPARE(slice->manualSquelchLevel(), 54);
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Manual);
+        QSlider* rxSlider = control<QSlider>(rx, QStringLiteral("Squelch threshold"));
+        QSlider* vfoSlider = control<QSlider>(vfo, QStringLiteral("Squelch threshold"));
+        QVERIFY(rxSlider && rxSlider->isEnabled() && rxSlider->value() == 54);
+        QVERIFY(vfoSlider && vfoSlider->isEnabled() && vfoSlider->value() == 54);
+
+        // Moving to another eligible mode clears any un-echoed recovery latch
+        // so later radio-reported manual levels are adopted normally.
+        slice->setMode(QStringLiteral("LSB"));
+        status(*slice, true, 37, QStringLiteral("LSB"));
+        QVERIFY(!slice->restoreManualSquelchAfterMode());
+        QCOMPARE(slice->manualSquelchLevel(), 37);
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Manual);
+    }
+
+    void sameBucketManualRoundTripDoesNotRewriteRadio()
+    {
+        RadioModel radio;
+        auto backend = std::make_unique<EngineSqlBackend>();
+        backend->published = FlexBackend().capabilities();
+        backend->optimisticPolicy = true;
+        EngineSqlBackend* source = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("test"));
+
+        SliceDelta initial;
+        initial.panId = QStringLiteral("0x40000000");
+        initial.mode = QStringLiteral("USB");
+        initial.squelchOn = true;
+        initial.squelchLevel = 20;
+        emit source->sliceChanged(0, initial);
+        SliceModel* slice = radio.slice(0);
+        QVERIFY(slice);
+
+        RxApplet rx;
+        rx.setRadioModel(&radio);
+        VfoWidget vfo;
+        vfo.setRadioModel(&radio);
+        vfo.setRxApplet(&rx);
+        rx.setSlice(slice);
+        vfo.setSlice(slice);
+
+        // Entering DIGU sends a one-shot Off request without arming manual
+        // recovery; Flex rejects Off and keeps reporting squelch=1 level=20.
+        slice->setMode(QStringLiteral("DIGU"));
+        status(*slice, true, 20, QStringLiteral("DIGU"));
+        QVERIFY(!slice->restoreManualSquelchAfterMode());
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Off);
+
+        // Returning to USB at the same (on=true, level=20) reports mode=USB
+        // without changing squelchOn/squelchLevel. The client sends no
+        // squelch=1 write and reconciles the applet back to Manual.
+        source->requests.clear();
+        slice->setMode(QStringLiteral("USB"));
+        status(*slice, true, 20, QStringLiteral("USB"));
+
+        QVERIFY(source->requests.isEmpty());
+        QVERIFY(slice->squelchOn());
+        QCOMPARE(slice->squelchLevel(), 20);
+        QCOMPARE(rx.sqlMode(), RxApplet::SqlMode::Manual);
+        QSlider* rxSlider = control<QSlider>(rx, QStringLiteral("Squelch threshold"));
+        QSlider* vfoSlider = control<QSlider>(vfo, QStringLiteral("Squelch threshold"));
+        QVERIFY(rxSlider && rxSlider->isEnabled() && rxSlider->value() == 20);
+        QVERIFY(vfoSlider && vfoSlider->isEnabled() && vfoSlider->value() == 20);
     }
 };
 

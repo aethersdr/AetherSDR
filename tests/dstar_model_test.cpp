@@ -47,17 +47,40 @@ int main(int argc, char** argv)
     report("temporary persistence directory is available", temporaryDir.isValid());
     const QString historyPath = temporaryDir.filePath(QStringLiteral("dstar-traffic.json"));
 
-    DStarSerialPortMetadata windowsThumbDv;
-    windowsThumbDv.path = QStringLiteral("COM14");
-    windowsThumbDv.description = QStringLiteral("FT230X Basic UART");
-    windowsThumbDv.manufacturer = QStringLiteral("FTDI");
-    windowsThumbDv.serialNumber = QStringLiteral("DA016GZ6");
-    windowsThumbDv.vendorIdentifier = 0x0403;
-    windowsThumbDv.productIdentifier = 0x6015;
+    DStarSerialPortMetadata genericFtdiPort;
+    genericFtdiPort.path = QStringLiteral("COM14");
+    genericFtdiPort.description = QStringLiteral("FT230X Basic UART");
+    genericFtdiPort.manufacturer = QStringLiteral("FTDI");
+    genericFtdiPort.serialNumber = QStringLiteral("DA016GZ6");
+    genericFtdiPort.vendorIdentifier = 0x0403;
+    genericFtdiPort.productIdentifier = 0x6015;
     const DStarSerialDevice windowsCandidate =
-        DStarModel::classifySerialDevice(windowsThumbDv);
-    report("Windows FT230X identity is a high-confidence probe candidate",
-           windowsCandidate.highConfidence && windowsCandidate.score >= 120);
+        DStarModel::classifySerialDevice(genericFtdiPort);
+    report("default FTDI vendor and product IDs alone permit only manual selection",
+           !windowsCandidate.highConfidence && windowsCandidate.score > 0);
+    report("a generic FTDI device is labeled with its own description",
+           windowsCandidate.label == QStringLiteral("FT230X Basic UART, FTDI"));
+    const DStarSerialDevice chosenGenericPort =
+        DStarModel::classifySerialDevice(genericFtdiPort, QStringLiteral("COM14"));
+    report("a manually configured FTDI port remains eligible for verification",
+           chosenGenericPort.detail.startsWith(QStringLiteral("Configured device")));
+    report("an unverified FTDI port does not replace the selected port",
+           DStarModel::autoSelectedSerialPath({windowsCandidate}, QStringLiteral("COM9"))
+               == QStringLiteral("COM9"));
+
+    DStarSerialPortMetadata namedThumbDv = genericFtdiPort;
+    namedThumbDv.description = QStringLiteral("ThumbDV");
+    report("ThumbDV product name permits automatic verification",
+           DStarModel::classifySerialDevice(namedThumbDv).highConfidence);
+
+    DStarSerialPortMetadata usb3000 = genericFtdiPort;
+    usb3000.description = QStringLiteral("USB-3000");
+    report("USB-3000 product name permits automatic verification",
+           DStarModel::classifySerialDevice(usb3000).highConfidence);
+    usb3000.description.clear();
+    usb3000.path = QStringLiteral("/dev/serial/by-id/usb-FTDI_USB-3000_123-if00-port0");
+    report("USB-3000 in a stable path permits automatic verification",
+           DStarModel::classifySerialDevice(usb3000).highConfidence);
 
     DStarSerialPortMetadata unrelatedWindowsPort;
     unrelatedWindowsPort.path = QStringLiteral("COM9");
@@ -80,6 +103,9 @@ int main(int argc, char** argv)
         DStarModel::classifySerialDevice(stableLinuxPort);
     report("stable Linux by-id paths outrank transient tty aliases",
            stableCandidate.score > 30);
+    stableLinuxPort.path = QStringLiteral("/dev/serial/by-id/usb-NW_Digital_Radio_ThumbDV-fixture");
+    report("a named Linux by-id alias permits automatic verification without USB metadata",
+           DStarModel::classifySerialDevice(stableLinuxPort).highConfidence);
 
     DStarSerialDevice verifiedWindows = windowsCandidate;
     verifiedWindows.verification = DStarSerialDevice::Verification::Verified;

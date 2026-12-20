@@ -71,15 +71,7 @@ void output(const char *fmt,...)
     va_end(args);
 }
 
-int32 tsSubtract(struct timespec time1, struct timespec time2)
-{
-    int64 result;
-    result = (time1.tv_sec - time2.tv_sec) * 1000ll;
-    result += (time1.tv_nsec - time2.tv_nsec) / 1000000ll;
-    return (int32)result;
-}
-
-float tsfSubtract(struct timespec time1, struct timespec time2)
+static float tsfSubtract(struct timespec time1, struct timespec time2)
 {
     float result;
     result = (time1.tv_sec - time2.tv_sec) * 1000.0;
@@ -95,14 +87,6 @@ uint32 usSince(struct timespec time)
     clock_gettime(CLOCK_MONOTONIC, &delay);
     uint32 diff_us = (uint32)(tsfSubtract(delay, time) * 1000.0);
     return diff_us;
-}
-
-uint32 msSince(struct timespec time)
-{
-    struct timespec delay;
-    clock_gettime(CLOCK_MONOTONIC, &delay);
-    uint32 diff_ms = (uint32)(tsSubtract(delay, time));
-    return diff_ms;
 }
 
 uint32 getIP(char* text)
@@ -143,25 +127,4 @@ void safe_free(void* ptr)
         output(ANSI_RED "Utils: attempt to free a NULL pointer\n");
     }
     pthread_mutex_unlock(&_malloc_mutex);
-}
-
-void printIP(uint32 ip)
-{
-	output("%d.%d.%d.%d\n",((ip>>24)& 0xFF),((ip>>16)& 0xFF),((ip>>8)& 0xFF),(ip & 0xFF));
-}
-
-void charReplace( char * string, char oldChar, char newChar )
-{
-	if ( string == NULL ) {
-		output("Null string passed to charReplace\n");
-		return ;
-	}
-
-	while (*string != 0 ) {
-		if ( *string == oldChar )
-			*string = newChar;
-
-		string++;
-	}
-
 }

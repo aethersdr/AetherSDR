@@ -321,10 +321,26 @@ void testConfigureLists()
           "an antenna the radio doesn't list is kept after the radio's own");
     check(ft8::antennaChoices({}, QStringLiteral("ANT2")) == QStringList{QStringLiteral("ANT2")},
           "it is kept while the radio's list is still empty");
-    check(ft8::daxChoices(3) == QList<int>({1, 2, 3, 4}), "a saved channel 1 to 4 is already offered");
-    check(ft8::daxChoices(6) == QList<int>({1, 2, 3, 4, 6}), "a saved channel 5 to 8 is added");
-    check(ft8::daxChoices(0) == QList<int>({1, 2, 3, 4}) && ft8::daxChoices(9) == QList<int>({1, 2, 3, 4}),
-          "a channel the receiver refuses is not");
+}
+
+void testDaxChannelBound()
+{
+    const auto with = [](const char* fields) {
+        return ft8::parseStatus(QByteArray(R"({"agent":"AetherFT8","version":"0.1.9",)") + fields + "}");
+    };
+    const auto bound = with(R"("audio":true,"dax_channel_bound":2)");
+    check(bound && bound->daxChannelBound == 2, "the DAX channel the receiver's audio comes from is read");
+    const auto older = with(R"("audio":true)");
+    check(older && older->daxChannelBound == -1, "a receiver that doesn't report it reads as unknown");
+    const auto notYet = with(R"("audio":true,"dax_channel_bound":0)");
+    check(notYet && notYet->daxChannelBound == -1, "0, not bound yet, reads as unknown");
+    const auto stale = with(R"("audio":false,"dax_channel_bound":2)");
+    check(stale && stale->daxChannelBound == -1, "without audio the last channel is stale and ignored");
+    for (const char* bad : {R"("audio":true,"dax_channel_bound":9)", R"("audio":true,"dax_channel_bound":-1)",
+                            R"("audio":true,"dax_channel_bound":2.5)", R"("audio":true,"dax_channel_bound":"2")"}) {
+        const auto b = with(bad);
+        check(b && b->daxChannelBound == -1, (QByteArray("an unusable bound channel is unknown: ") + bad).constData());
+    }
 }
 
 void testSkippedCycles()
@@ -508,6 +524,7 @@ int main(int argc, char** argv)
     testReachable();
     testBundledPackages();
     testConfigureLists();
+    testDaxChannelBound();
     testSkippedCycles();
     testBands();
     testPanadapterSpot();

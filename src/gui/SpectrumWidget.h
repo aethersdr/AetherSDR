@@ -13,6 +13,7 @@
 #include <span>
 #include <vector>
 #include <QHash>
+#include <QSet>
 #include <QWidget>
 #include <QPushButton>
 #include <QVector>
@@ -56,6 +57,7 @@ class SpectralEnvelope;
 struct DecombScratch;
 class VfoWidget;
 class PanadapterRenderScheduler;
+struct PanadapterOverlayAction;
 struct PanadapterOverlayMessage;
 class PanadapterMessageOverlay;
 
@@ -255,6 +257,10 @@ public:
     void showNoticeCard(const QString& detail,
                         const QString& id,
                         int durationMs = 5000);
+    void showNoticeCard(const QString& detail,
+                        const QString& id,
+                        int durationMs,
+                        const QVector<PanadapterOverlayAction>& actions);
 
     // Feed a new FFT frame. bins are scaled dBm values. heldForPresentation:
     // Receive Sync queued it; `get tracedebug <pan> bins` refuses it.
@@ -457,7 +463,7 @@ public:
         if (m_edgeTaperEnabled == enabled)
             return;
         m_edgeTaperEnabled = enabled;
-        markOverlayDirty();
+        markOverlayDirty("edgeTaper");
     }
     // True when the crop above is applied to what this widget is showing now
     // (off for a Kiwi overlay, which brings its own uncropped span).
@@ -524,9 +530,13 @@ public:
     // exactly what the constructor built: enabled, no tooltip, no description.
     void setSpanControlPlacement(bool live, bool radioWide, bool spanFixed = false)
     {
+        const bool becameFixed = spanFixed && !m_spanControlFixed;
         m_spanControlLive = live;
         m_spanControlRadioWide = radioWide;
         m_spanControlFixed = spanFixed;
+        if (becameFixed) {
+            discardSpanGesture();
+        }
         QString outTip;
         QString inTip;
         QString desc;
@@ -607,7 +617,7 @@ public:
         if (m_wnbActive != on || m_wnbUpdating != updating) {
             m_wnbActive = on;
             m_wnbUpdating = updating;
-            markOverlayDirty();
+            markStaticOverlayDirty("wnb");
         }
     }
     void setRfGain(int gain) {
@@ -615,8 +625,8 @@ public:
             clearDbmReleaseRebase();
             m_rfGainValue = gain;
             reacquireNoiseFloorLock();
+            markStaticOverlayDirty("rfGain");
         }
-        markOverlayDirty();
     }
     void setRfGainPresentation(const QString& suffix, int neutralValue) {
         const QString normalized = normalizedRfGainUnitSuffix(suffix);
@@ -624,38 +634,59 @@ public:
             || m_rfGainNeutralValue != neutralValue) {
             m_rfGainUnitSuffix = normalized;
             m_rfGainNeutralValue = neutralValue;
-            markOverlayDirty();
+            markStaticOverlayDirty("rfGain");
         }
     }
     void setPreampIndicator(const QString& text) {
         if (m_preampIndicator != text) {
             m_preampIndicator = text;
-            markOverlayDirty();
+            markStaticOverlayDirty("preamp");
         }
     }
     void setWideActive(bool on) {
         if (m_wideActive != on) {
             m_wideActive = on;
-            markOverlayDirty();
+            markStaticOverlayDirty("wide");
         }
     }
 
     // HF propagation forecast overlay (K-index, A-index, and Solar Flux Index).
     // Values of -1 mean not yet fetched; visible only when enabled.
-    void setPropForecastVisible(bool on) { m_propForecastVisible = on; markOverlayDirty(); }
+    void setPropForecastVisible(bool on) {
+        if (m_propForecastVisible != on) {
+            m_propForecastVisible = on;
+            markStaticOverlayDirty("propForecast");
+        }
+    }
     void setPropForecast(double kIndex, int aIndex, int sfi) {
+        if (m_propKIndex == kIndex && m_propAIndex == aIndex && m_propSfi == sfi) {
+            return;
+        }
         m_propKIndex = kIndex;
         m_propAIndex = aIndex;
         m_propSfi = sfi;
-        markOverlayDirty();
+        if (m_propForecastVisible) {
+            markStaticOverlayDirty("propForecast");
+        }
     }
     bool propForecastVisible() const { return m_propForecastVisible; }
 
     // MQTT device status overlay (#699)
     void setMqttDisplayValue(const QString& key, const QString& value) {
-        m_mqttDisplayValues[key] = value; markOverlayDirty();
+        auto it = m_mqttDisplayValues.find(key);
+        if (it != m_mqttDisplayValues.end() && it.value() == value) {
+            return;
+        }
+        m_mqttDisplayValues[key] = value;
+        markStaticOverlayDirty("mqtt");
     }
-    void clearMqttDisplay() { m_mqttDisplayValues.clear(); markOverlayDirty(); }
+    void clearMqttDisplay() {
+        if (m_mqttDisplayValues.isEmpty()) {
+            return;
+        }
+        m_mqttDisplayValues.clear();
+        markStaticOverlayDirty("mqtt");
+    }
 
     // NB Waterfall Blanker (#277) — client-side impulse suppression
     void setWfBlankerEnabled(bool on);
@@ -664,15 +695,33 @@ public:
     bool  wfBlankerEnabled()   const { return m_wfBlankerEnabled; }
     float wfBlankerThreshold() const { return m_wfBlankerThreshold; }
     int   wfBlankerMode()      const { return m_wfBlankerMode; }
-    void setShowBandPlan(bool on) { m_bandPlanFontSize = on ? 6 : 0; update(); }
-    void setBandPlanFontSize(int pt) { m_bandPlanFontSize = pt; update(); }
-    void setBandPlanShowSpots(bool on) { m_bandPlanShowSpots = on; update(); }
+    void setShowBandPlan(bool on) { setBandPlanFontSize(on ? 6 : 0); }
+    void setBandPlanFontSize(int pt) {
+        if (m_bandPlanFontSize == pt) return;
+        m_bandPlanFontSize = pt;
+        markFrequencyOverlayDirty("bandPlan");
+    }
+    void setBandPlanShowSpots(bool on) {
+        if (m_bandPlanShowSpots == on) return;
+        m_bandPlanShowSpots = on;
+        markFrequencyOverlayDirty("bandPlan");
+    }
     bool bandPlanShowSpots() const { return m_bandPlanShowSpots; }
-    void setKiwiDxSpotsEnabled(bool on) { m_showKiwiDxSpots = on; markOverlayDirty(); update(); }
+    void setKiwiDxSpotsEnabled(bool on) {
+        if (m_showKiwiDxSpots != on) {
+            m_showKiwiDxSpots = on;
+            markFrequencyOverlayDirty("spots");
+        }
+    }
     bool showKiwiDxSpots() const { return m_showKiwiDxSpots; }
     void setBandPlanManager(class BandPlanManager* mgr);
     void setSingleClickTune(bool on) { m_singleClickTune = on; }
-    void setShowCursorFreq(bool on) { m_showCursorFreq = on; markOverlayDirty(); }
+    void setShowCursorFreq(bool on) {
+        if (m_showCursorFreq != on) {
+            m_showCursorFreq = on;
+            markStaticOverlayDirty("cursor");
+        }
+    }
     bool showCursorFreq() const { return m_showCursorFreq; }
     void setShowFpsMeters(bool on);
     bool showFpsMeters() const { return m_showFpsMeters; }
@@ -698,7 +747,13 @@ public:
     void setFloating(bool on) { m_isFloating = on; }
     void setBackgroundImage(const QString& path);
     QString backgroundImagePath() const { return m_bgImagePath; }
-    void setBackgroundOpacity(int pct) { m_bgOpacity = qBound(0, pct, 100); markOverlayDirty(); }
+    void setBackgroundOpacity(int pct) {
+        const int clamped = qBound(0, pct, 100);
+        if (m_bgOpacity != clamped) {
+            m_bgOpacity = clamped;
+            markBackgroundOverlayDirty("background");
+        }
+    }
     int backgroundOpacity() const { return m_bgOpacity; }
     void setBackgroundFillColor(const QColor& c);
 
@@ -907,6 +962,7 @@ public:
     void setSliceOverlayAdaptive(int sliceId, bool enabled);
     // Status of the adaptive fit (green/red ball after the high-cut label)
     void setSliceOverlayAdaptiveActive(int sliceId, bool active);
+    QString accessibleAdaptiveFilterSummary() const;
     void setCenterLockSliceId(int sliceId);
     int centerLockSliceId() const { return m_centerLockSliceId; }
     // Lock view (see PanViewLockPolicy.h). setViewLocked() is the programmatic
@@ -947,6 +1003,10 @@ public:
 
     // Mark two slices as a split pair (RX + TX). Pass -1 to clear.
     void setSplitPair(int rxSliceId, int txSliceId);
+    // What this spectrum presents for the slice, for `get flags`: split
+    // partner (-1 when none), marker width, hidden filter edges and the
+    // adaptive-filter markers. Empty when it holds no overlay for the slice.
+    Q_INVOKABLE QVariantMap automationSliceOverlay(int sliceId) const;
 
     // ── TNF overlay ─────────────────────────────────────────────────────
     struct TnfMarker {
@@ -1030,7 +1090,15 @@ public:
                            const QString& sourceLabel = {});
     void clearSwrSweepPoints();
 
-    void setShowSpots(bool on) { m_showSpots = on; m_hoveredSpotKey.clear(); update(); }
+    void setShowSpots(bool on) {
+        if (m_showSpots == on) return;
+        m_showSpots = on;
+        m_hoveredSpotKey.clear();
+        m_lastTooltipRect = {};
+        m_spotClickRects.clear();
+        m_spotClusters.clear();
+        markFrequencyOverlayDirty("spots");
+    }
     bool showSpots() const { return m_showSpots; }
     // Per-pan spot marker visibility (#5711). Gates drawSpotMarkers() and all
     // hit-testing for this pan independently of the global IsSpotsEnabled flag.
@@ -1042,47 +1110,89 @@ public:
     // effects as setSpotMarkersOnPan() (overlay dirty, hover/hit clear on
     // off), but no signal — the value was just read from disk. (#5711)
     void loadSpotMarkersOnPan(bool on);
-    void setShowSHistory(bool on)    { m_showSHistory = on;    update(); }
+    void setShowSHistory(bool on) {
+        if (m_showSHistory == on) return;
+        m_showSHistory = on;
+        markFrequencyOverlayDirty("sHistory");
+    }
     bool showSHistory() const         { return m_showSHistory; }
-    void setShowSHistoryQrm(bool on) { m_showSHistoryQrm = on; update(); }
+    void setShowSHistoryQrm(bool on) {
+        if (m_showSHistoryQrm == on) return;
+        m_showSHistoryQrm = on;
+        markFrequencyOverlayDirty("sHistory");
+    }
     bool showSHistoryQrm() const      { return m_showSHistoryQrm; }
     // Smart Spot Filtering: dim SSB/voice spots whose frequency is not within
     // ±1 kHz of a live S-History detection.  Once matched, a spot stays at full
     // opacity for 2 minutes after its last confirmation.  CW/digital spots are
     // always shown at full opacity regardless of this setting.
     void setSmartSpotFilter(bool on, qint64 enabledMs = 0) {
-        if (on && !m_smartSpotFilter)
+        if (m_smartSpotFilter == on) return;
+        if (on)
             m_smartSpotFilterEnabledMs = (enabledMs > 0) ? enabledMs
                                                          : QDateTime::currentMSecsSinceEpoch();
         m_smartSpotFilter = on;
-        update();
+        markFrequencyOverlayDirty("spots");
     }
     bool smartSpotFilter() const     { return m_smartSpotFilter; }
-    void setSmartSpotFilterOpacity(int pct) { m_smartSpotFilterOpacity = std::clamp(pct, 0, 100); update(); }
-    void setSmartSpotFilterDelayS(int s)    { m_smartSpotFilterDelayS  = std::max(0, s); }
+    void setSmartSpotFilterOpacity(int pct) {
+        const int next = std::clamp(pct, 0, 100);
+        if (m_smartSpotFilterOpacity == next) return;
+        m_smartSpotFilterOpacity = next;
+        markFrequencyOverlayDirty("spots");
+    }
+    void setSmartSpotFilterDelayS(int s) {
+        const int next = std::max(0, s);
+        if (m_smartSpotFilterDelayS == next) return;
+        m_smartSpotFilterDelayS = next;
+        markFrequencyOverlayDirty("spots");
+    }
     // Match window between a DX-cluster spot and an S-History voice
     // detection (Hz, clamped to 100–5000).  ±this many Hz around each
     // S-History center counts as a match.  Tight = fewer false confirms
     // on crowded phone bands; loose = better tolerance for cluster
     // operators who spot the QRG they tuned through rather than the
     // exact carrier.  (#2609)
-    void setSmartSpotFilterMatchHz(int hz)  { m_smartSpotFilterMatchHz = std::clamp(hz, 100, 5000); }
+    void setSmartSpotFilterMatchHz(int hz) {
+        const int next = std::clamp(hz, 100, 5000);
+        if (m_smartSpotFilterMatchHz == next) return;
+        m_smartSpotFilterMatchHz = next;
+        markFrequencyOverlayDirty("spots");
+    }
     // When on, click-to-tune on a SHistory/QRM marker rounds the target to
     // the nearest multiple of stepSize().  Compensates for the inherent
     // detector edge-bin imprecision (typically 100–300 Hz off carrier).
     void setSHistorySnapToStep(bool on) { m_sHistorySnapToStep = on; }
     bool sHistorySnapToStep() const     { return m_sHistorySnapToStep; }
     void setSHistoryMarkers(const QVector<SpotMarker>& markers);
-    void setSpotFontSize(int px) { m_spotFontSize = px; markOverlayDirty(); }
-    void setSpotMaxLevels(int n) { m_spotMaxLevels = n; markOverlayDirty(); }
-    void setSpotStartPct(int pct) { m_spotStartPct = pct; markOverlayDirty(); }
-    void setSpotOverrideColors(bool on) { m_spotOverrideColors = on; markOverlayDirty(); }
-    void setSpotOverrideBg(bool on) { m_spotOverrideBg = on; markOverlayDirty(); }
-    void setSpotShowLines(bool on) { m_spotShowLines = on; markOverlayDirty(); }
+    void setSpotFontSize(int px) {
+        if (m_spotFontSize != px) { m_spotFontSize = px; markFrequencyOverlayDirty("spots"); }
+    }
+    void setSpotMaxLevels(int n) {
+        if (m_spotMaxLevels != n) { m_spotMaxLevels = n; markFrequencyOverlayDirty("spots"); }
+    }
+    void setSpotStartPct(int pct) {
+        if (m_spotStartPct != pct) { m_spotStartPct = pct; markFrequencyOverlayDirty("spots"); }
+    }
+    void setSpotOverrideColors(bool on) {
+        if (m_spotOverrideColors != on) { m_spotOverrideColors = on; markFrequencyOverlayDirty("spots"); }
+    }
+    void setSpotOverrideBg(bool on) {
+        if (m_spotOverrideBg != on) { m_spotOverrideBg = on; markFrequencyOverlayDirty("spots"); }
+    }
+    void setSpotShowLines(bool on) {
+        if (m_spotShowLines != on) { m_spotShowLines = on; markFrequencyOverlayDirty("spots"); }
+    }
     bool spotShowLines() const { return m_spotShowLines; }
-    void setSpotColor(const QColor& c) { m_spotColor = c; markOverlayDirty(); }
-    void setSpotBgColor(const QColor& c) { m_spotBgColor = c; markOverlayDirty(); }
-    void setSpotBgOpacity(int pct) { m_spotBgOpacity = pct; markOverlayDirty(); }
+    void setSpotColor(const QColor& c) {
+        if (m_spotColor != c) { m_spotColor = c; markFrequencyOverlayDirty("spots"); }
+    }
+    void setSpotBgColor(const QColor& c) {
+        if (m_spotBgColor != c) { m_spotBgColor = c; markFrequencyOverlayDirty("spots"); }
+    }
+    void setSpotBgOpacity(int pct) {
+        if (m_spotBgOpacity != pct) { m_spotBgOpacity = pct; markFrequencyOverlayDirty("spots"); }
+    }
     void setTransmitting(bool tx);
     void setShowTxInWaterfall(bool on) { m_showTxInWaterfall = on; }
     void setHasTxSlice(bool has) { m_hasTxSlice = has; }
@@ -1196,6 +1306,14 @@ protected:
     void render(QRhiCommandBuffer* cb) override;
     void releaseResources() override;
     QSize fullFrameTextureSize() const;
+    // Shadows QRhiWidget::renderTarget() so all SpectrumWidget TUs (including
+    // SpectrumWidget_TimeMarkers.cpp) resolve to our color-only render target
+    // once setAutoRenderTarget(false) drops the unused DepthStencil buffer.
+    QRhiRenderTarget* renderTarget() const {
+        return m_colorOnlyRt
+            ? static_cast<QRhiRenderTarget*>(m_colorOnlyRt)
+            : QRhiWidget::renderTarget();
+    }
 #else
     void paintEvent(QPaintEvent* event) override;
 #endif
@@ -1221,7 +1339,8 @@ private:
     // the title; everything a warning card IS -- dismissible, Warning tone, a
     // floor of 1 ms -- is decided here once.
     void raiseWarningCard(const QString& id, const QString& title,
-                          const QString& detail, int durationMs);
+                          const QString& detail, int durationMs,
+                          const QVector<PanadapterOverlayAction>& actions);
     // Shared body for setSpotMarkersOnPan / loadSpotMarkersOnPan: flips
     // m_spotMarkersOnPan, clears hover/hit state on false, marks overlay
     // dirty. Returns true if the value changed. (#5711)
@@ -1365,6 +1484,7 @@ private:
     void beginPanDrag(const QMouseEvent& press);
     void endPanDrag();
     void endBandwidthDrag();
+    void discardSpanGesture();
     void schedulePanDragDeferredUpdate();
     void schedulePanDragSettleUpdate();
     void scheduleFrequencyRangeSettleUpdate(double centerMhz, double bandwidthMhz);
@@ -1378,20 +1498,38 @@ private:
     // `const WaterfallStreamState&`.
     class DeepCopyDssPtr {
     public:
-        DeepCopyDssPtr() : m_ptr(std::make_shared<DssRenderer>()) {}
+        DeepCopyDssPtr() = default;
         DeepCopyDssPtr(const DeepCopyDssPtr& other)
-            : m_ptr(std::make_shared<DssRenderer>(*other.m_ptr)) {}
+            : m_ptr(other.m_ptr
+                ? std::make_shared<DssRenderer>(*other.m_ptr)
+                : nullptr) {}
         DeepCopyDssPtr(DeepCopyDssPtr&&) noexcept = default;
         DeepCopyDssPtr& operator=(const DeepCopyDssPtr& other) {
-            m_ptr = std::make_shared<DssRenderer>(*other.m_ptr);
+            m_ptr = other.m_ptr
+                ? std::make_shared<DssRenderer>(*other.m_ptr)
+                : nullptr;
             return *this;
         }
         DeepCopyDssPtr& operator=(DeepCopyDssPtr&&) noexcept = default;
 
-        DssRenderer& operator*() { return *m_ptr; }
-        const DssRenderer& operator*() const { return *m_ptr; }
-        DssRenderer* operator->() { return m_ptr.get(); }
-        const DssRenderer* operator->() const { return m_ptr.get(); }
+        bool isNull() const { return !m_ptr; }
+        explicit operator bool() const { return m_ptr != nullptr; }
+        void reset() { m_ptr.reset(); }
+        DssRenderer& ensure() {
+            if (!m_ptr) {
+                m_ptr = std::make_shared<DssRenderer>();
+            }
+            return *m_ptr;
+        }
+        const DssRenderer* get() const { return m_ptr.get(); }
+
+        DssRenderer& operator*() { return ensure(); }
+        const DssRenderer& operator*() const {
+            static const DssRenderer empty;
+            return m_ptr ? *m_ptr : empty;
+        }
+        DssRenderer* operator->() { return &ensure(); }
+        const DssRenderer* operator->() const { return &**this; }
 
     private:
         std::shared_ptr<DssRenderer> m_ptr;
@@ -1817,6 +1955,7 @@ private:
     // Two-pass trimmed-mean noise floor (dBm), EMA-smoothed across ~20 frames.
     // -1000 = cold start (not yet measured).
     float m_measuredNoiseFloorDbm{-1000.0f};
+    float m_adaptiveMarkerFloorDbm{-1000.0f}; // floor at the last adaptive-marker repaint
 
     // Noise floor auto-adjust
     bool  m_noiseFloorEnable{false};
@@ -1858,6 +1997,7 @@ private:
     // so the auto-adjust display feature and auto-squelch are independent.
     // Squelch threshold overlay lines. Flex and KiwiSDR keep independent
     // state because they can be controlled from different receive surfaces.
+    bool  m_flexSquelchLineRequested{false};
     bool  m_flexSquelchLineVisible{false};
     int   m_flexSquelchLevel{0};
     std::optional<SquelchLevelScale> m_squelchScale;
@@ -2230,11 +2370,14 @@ private:
     int     m_topInset{0};   // setTopInset()
     int     m_topRightReserve{0};   // setTopRightReserve()
 
-    // Background image
-    QImage  m_bgImage;
-    QImage  m_bgScaled;     // cached at current specRect size
-    QString m_bgImagePath;
+    // Background image — decoded on demand at specRect size (never retained at
+    // full source resolution on CPU).
+    const QImage& scaledBackground(const QSize& size);
+    QImage  m_bgScaled;
     QSize   m_bgScaledSize;
+    QString m_bgImagePath;
+    QByteArray m_bgImageData; // encoded file contents
+    QImage  m_bgDragSource;   // decoded photo, held only during a divider drag
     int     m_bgOpacity{80};  // 0=full image, 100=solid dark (default 80%)
     // Solid fill colour painted BENEATH the bg image (#1741).  Default
     // matches the pre-feature compositing colour so visual is unchanged
@@ -2374,7 +2517,7 @@ private:
     struct SpotHitRect {
         QRect rect;
         double freqMhz;
-        int markerIndex;  // index into m_spotMarkers for tooltip data
+        int markerIndex;  // index into m_spotMarkers, or -1 for history
         QString callsign; // stable hover key (index can go stale on list rebuild)
     };
     QVector<SpotHitRect> m_spotClickRects;
@@ -2393,7 +2536,9 @@ private:
     int    m_smartSpotFilterOpacity{80};
     int    m_smartSpotFilterDelayS{30};
     int    m_smartSpotFilterMatchHz{1000};  // ±Hz to count as a spot↔S-History match (#2609)
+    QTimer m_spotFilterRefresh; // next warmup or confirmation expiry
     QHash<QString, qint64> m_spotConfirmedMs; // key = callsign@freqKHz → last confirmed ms
+    QSet<QString> m_spotsMatchedAtPaint; // same keys, matched by the painted S-History list
     QVector<SpotMarker> m_sHistoryMarkers;
     int  m_spotFontSize{16};
     int  m_spotMaxLevels{3};
@@ -2452,6 +2597,14 @@ private:
     bool m_kiwiSdrDisplaySourceKiwi{false};
 
 #ifdef AETHER_GPU_SPECTRUM
+    // Color-only render target wrapping QRhiWidget::colorTexture() with no
+    // depth/stencil renderbuffer (setAutoRenderTarget(false)).
+    QRhiTextureRenderTarget* m_colorOnlyRt{nullptr};
+    QRhiRenderPassDescriptor* m_colorOnlyRpDesc{nullptr};
+    QRhiTexture* m_colorOnlyRtTex{nullptr};
+    QSize m_colorOnlyRtSize;
+    bool ensureColorOnlyRenderTarget();
+
     QRhiTexture* m_wfTimeMarkerTexture{nullptr};
     QRhiShaderResourceBindings* m_wfTimeMarkerSrb{nullptr};
     QRhiBuffer* m_wfTimeMarkerVbo{nullptr};
@@ -2508,25 +2661,24 @@ private:
     QImage m_smartMtrLabelBaseStrip;
     QRect m_smartMtrLabelStripPx;
     bool m_smartMtrLabelsDirty{false};
+    bool m_dbmScaleDirty{false};
     bool m_overlayStaticDirty{true};
-    bool m_overlayFrequencyDirty{false};  // frequency layer only; see markFrequencyOverlayDirty()
+    bool m_overlayFrequencyDirty{true};
+    bool m_overlayBgDirty{true};
     bool m_overlayNeedsUpload{true};
     bool m_overlayFrequencyNeedsUpload{true};
     bool m_frequencyScalePreviewNeedsUpload{false};
 
-    // Background-image layer — kept separate from m_overlayStatic so it can
-    // render BELOW the FFT trace (parity with the software paint path).  Same
-    // pipeline + VBO + sampler as m_overlayStatic; we just rebind the SRB
-    // between draws so the same overlay shader can paint a different texture.
+    // Background-image layer — sized to specRect only (not full widget height)
+    // and rendered BELOW the FFT trace in the specRect viewport.
     QRhiShaderResourceBindings* m_bgSrb{nullptr};
     QRhiTexture* m_bgGpuTex{nullptr};
+    QSize m_bgGpuTexSize;
     QImage m_overlayBg;
     bool m_overlayBgNeedsUpload{true};
 
-    // 3DSS surface layer — the cached 3D image uploaded as a texture and drawn
-    // through the overlay pipeline (overlay.frag, premultiplied alpha) as a
-    // full-screen quad, above the 2D layers and below the static overlay. Reuses
-    // m_ovPipeline / m_ovVbo / m_ovSampler; only the texture + SRB are dedicated.
+    // 3DSS surface layer — lazily allocated only in Mode3D CPU fallback and
+    // freed when returning to Mode2D.
     QRhiShaderResourceBindings* m_dssSrb{nullptr};
     QRhiTexture* m_dssGpuTex{nullptr};
     bool m_dssTexNeedsUpload{true};
@@ -2534,11 +2686,8 @@ private:
     int m_dssTexW{0};
     int m_dssTexH{0};
 
-    // 3DSS GPU height-map mesh (preferred path). The DssRenderer ring store
-    // feeds a ring-buffered RGBA16F dBm + frequency-coverage texture; a static
-    // perspective grid samples it in dss_mesh.vert. Geometry never rebuilds,
-    // so pan/zoom are free. Falls back to the cached-image quad above when the
-    // pipeline can't be created.
+    // 3DSS GPU height-map mesh (preferred path), lazily allocated only when
+    // Mode3D is active and released when switching back to Mode2D.
     QRhiGraphicsPipeline* m_dssMeshFillPipeline{nullptr};  // alpha-blended triangles; outlines on OpenGL
     QRhiGraphicsPipeline* m_dssMeshLinePipeline{nullptr};  // dedicated ribbon triangles; null on OpenGL
     QRhiShaderResourceBindings* m_dssMeshSrb{nullptr};
@@ -2561,6 +2710,8 @@ private:
     QRhiSampler* m_dssHeightSampler{nullptr};
     QRhiSampler* m_dssPaletteSampler{nullptr};
     bool m_dssMeshReady{false};
+    bool m_dssMeshInitAttempted{false};
+    bool m_dssFallbackFailed{false};
     DssOutlinePipelineMode m_dssOutlinePipelineMode{
         DssOutlinePipelineMode::DedicatedRibbonPipeline};
     int  m_dssMeshHeadUploaded{-1};          // ring head last uploaded to heightTex
@@ -2572,7 +2723,10 @@ private:
     // so a backend shipping no supplemental overhang renders exactly as before.
     float m_dssRowSpanFactor{1.0f};
 
+    bool checkDssMeshSupported() const;
     void initDssMeshPipeline();
+    void ensureDssMeshPipeline(QRhiResourceUpdateBatch* batch);
+    void releaseDssGpuResources();
     // Frequency span each mesh row should cover, as a multiple of the on-screen
     // bandwidth. See dss_mesh.vert's rowSpanFactor.
     float dssRowSpanTarget(double targetBandwidthMhz) const;
@@ -2677,17 +2831,27 @@ private:
     // SmartMTR value change: GPU builds restore and re-upload only the label
     // band; otherwise identical to markOverlayDirty("smartMtr").
     void invalidateSmartMtrLabels();
-    // A slice frequency change: GPU builds repaint and re-upload only the
-    // frequency-anchored layer, since a tune moves nothing in the background
-    // or screen-space chrome. Falls back to markOverlayDirty() whenever the
-    // chrome reads slice positions too (see overlayRepaintForSliceChange()).
-    void markFrequencyOverlayDirty();
+    // Frequency-anchored overlay change (slices, spots, TNF, WSJT-X, SWR):
+    // GPU builds repaint and re-upload only the frequency layer, leaving the
+    // background and screen-space chrome untouched.
+    void markFrequencyOverlayDirty(const char* cause = "sliceFreqLayer");
+    // Background-only overlay change (bg image, opacity, fill color, grid).
+    void markBackgroundOverlayDirty(const char* cause = "background",
+                                    bool scheduleUpdate = true);
+    // Screen-space chrome-only change (indicators, time scale, SQL, cursor).
+    void markStaticOverlayDirty(const char* cause = "staticOverlay",
+                                bool scheduleUpdate = true);
+    // Amplitude scale change (e.g. noise-floor auto-leveling): updates only the
+    // opaque right-hand strip if grid, SQL and adaptive markers are inactive.
+    void markDbmScaleDirty(const char* cause = "dbmScale");
+    // Adaptive filter handles sit at the measured floor in the frequency layer.
+    void refreshAdaptiveMarkersForFloor();
     // The cursor frequency readout is on screen (same condition it paints under).
     bool cursorReadoutShowing() const;
     // Union of every flag's label band, in widget coordinates.
     QRect smartMtrLabelsCoverageRect() const;
 
-    // Mark the static overlay for repaint and schedule a frame update.
+    // Mark all three overlay layers dirty and schedule a frame update.
     // In non-GPU mode this is just update(). `cause` feeds the panstats
     // dirty-cause breakdown — annotate call sites that can fire at frame rate.
     void markOverlayDirty(const char* cause = nullptr, bool scheduleUpdate = true) {
@@ -2704,14 +2868,18 @@ private:
             }
             return;
         }
-        if (!m_overlayStaticDirty)
+        if (!m_overlayStaticDirty) {
             m_panStats.noteDirty(cause);
+        }
         m_overlayStaticDirty = true;
+        m_overlayFrequencyDirty = true;
+        m_overlayBgDirty = true;
 #else
         m_panStats.noteDirty(cause);
 #endif
-        if (scheduleUpdate)
+        if (scheduleUpdate) {
             update();
+        }
     }
 
     void reprojectWaterfall(double oldCenterMhz, double oldBandwidthMhz,
@@ -2724,6 +2892,10 @@ private:
     // A range, centre or edge-pan request the widget sent to the radio.
     void noteTraceGeometryRequest(double centerMhz, double bandwidthMhz);
     bool traceGeometryInFlight() const;
+
+    void scheduleAdaptiveAccessibilityUpdate();
+    QTimer m_adaptiveAccessibilityTimer;
+    QString m_lastAdaptiveAccessibilityValue;
 };
 
 } // namespace AetherSDR

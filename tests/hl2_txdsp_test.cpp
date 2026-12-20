@@ -2215,8 +2215,8 @@ int main(int argc, char** argv)
     // to 40 dB from where its own source wanted it.
     //
     // Nothing upstream should interleave two sources inside one transmission
-    // (startWsprPump's setDaxTxMode(true) fences the mic path, feedDaxTxAudio's
-    // m_wsprBeacon->isActive() fences the client path), but that is an argument
+    // (startWsprPump's setDaxTxMode(true) fences the mic path, feedExternalTxAudio's
+    // m_wsprBeacon->isActive() fences the client paths), but that is an argument
     // about call sites in another class. This is the structural half.
     {
         Hl2TxDsp tx;

@@ -187,6 +187,60 @@ int main()
         report("pans are tracked separately", t.settle(p0, a) && t.inFlight(p1));
     }
 
+    // ── Writes held for an in-flight pan (#7578). ───────────────────────────
+    {
+        using Field = PanDisplayField;
+        const RadioControlSession s1{1, 1};
+        const RadioControlSession s2{1, 2};
+        const QString pan = QStringLiteral("0x40000000");
+        PanBandTransitions t;
+        report("an idle pan holds nothing", !t.hold(pan, s1, Field::FrameRate, 30));
+        const quint64 a = t.begin(pan);
+        const quint64 b = t.begin(pan);
+        report("an in-flight pan holds a write", t.hold(pan, s1, Field::FrameRate, 30));
+        t.hold(pan, s1, Field::FrameRate, 40);
+        t.hold(pan, s1, Field::WaterfallRate, 70);
+        t.hold(pan, s1, Field::Average, 5);
+        t.supersede(pan, Field::Average);
+        report("nothing is released while a band change is outstanding",
+               t.release(pan).values.isEmpty());
+        t.settle(pan, a);
+        report("... including after the first of two replies", t.release(pan).values.isEmpty());
+        t.settle(pan, b);
+        const PanBandTransitions::HeldWrites held = t.release(pan);
+        report("the last reply releases the latest value of each field",
+               held.values.value(Field::FrameRate) == 40 && held.values.value(Field::WaterfallRate) == 70
+                   && held.values.size() == 2 && held.session == s1);
+        report("a superseded field is not released", !held.values.contains(Field::Average));
+        report("release hands the writes over once", t.release(pan).values.isEmpty());
+
+        const quint64 c = t.begin(pan);
+        t.hold(pan, s1, Field::FrameRate, 30);
+        t.hold(pan, s2, Field::WaterfallRate, 60);
+        t.settle(pan, c);
+        const PanBandTransitions::HeldWrites next = t.release(pan);
+        report("a write from a new session starts the held set over",
+               next.session == s2 && next.values.size() == 1
+                   && next.values.value(Field::WaterfallRate) == 60);
+
+        const quint64 d = t.begin(pan);
+        t.hold(pan, s2, Field::FrameRate, 20);
+        t.forget(pan);
+        report("forget (pan closed) drops the held writes", t.release(pan).values.isEmpty());
+        t.begin(pan);
+        t.hold(pan, s2, Field::FrameRate, 20);
+        t.clear();
+        report("clear (disconnect) drops the held writes", t.release(pan).values.isEmpty());
+        report("a reply for a cleared band change settles nothing", !t.settle(pan, d));
+        const quint64 e = t.begin(pan);
+        t.hold(pan, s2, Field::FrameRate, 20);
+        t.settle(pan, e);
+        const quint64 f = t.begin(pan);
+        t.settle(pan, f);
+        report("writes nobody took do not carry into the next band change",
+               t.release(pan).values.isEmpty());
+    }
+
     // ── Review scenario 1: two band changes before the first one's status. ──
     {
         Radio r = freshRadio();

@@ -11,13 +11,17 @@
 #include <QDrag>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <QEvent>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QMimeData>
 #include <utility>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QVBoxLayout>
+
+#include <functional>
 
 namespace AetherSDR {
 
@@ -37,21 +41,42 @@ QString stageMimeFor(const QString& prefix)
 // the whole row so what follows the cursor is what was grabbed.
 class StageGrip final : public QWidget {
 public:
-    explicit StageGrip(int stage, QString mime, QWidget* parent = nullptr)
+    explicit StageGrip(int stage, QString mime, std::function<void(int)> moveBy, QWidget* parent = nullptr)
         : QWidget(parent)
         , m_stage(stage)
         , m_mime(std::move(mime))
+        , m_moveBy(std::move(moveBy))
     {
         setCursor(Qt::OpenHandCursor);
         setFixedWidth(kGripWidth);
+        setFocusPolicy(Qt::StrongFocus);
         setToolTip(QObject::tr(
-            "Drag to move this stage in the chain. The order of the bar is "
-            "the order the audio passes through."));
+            "Drag this stage or focus its grip and press Up or Down to move it in the chain."));
     }
 
     static constexpr int kGripWidth = 12;
 
 protected:
+    bool event(QEvent* event) override
+    {
+        if (event->type() == QEvent::ShortcutOverride && hasFocus()
+            && moveKey(*static_cast<QKeyEvent*>(event))) {
+            event->accept();
+            return true;
+        }
+        return QWidget::event(event);
+    }
+
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (moveKey(*event)) {
+            event->accept();
+            m_moveBy(event->key() == Qt::Key_Up ? -1 : 1);
+            return;
+        }
+        QWidget::keyPressEvent(event);
+    }
+
     void paintEvent(QPaintEvent*) override
     {
         QPainter p(this);
@@ -68,6 +93,11 @@ protected:
             for (int c = 0; c < 2; ++c) {
                 p.drawEllipse(QPointF(x0 + c * kStep, y0 + r * kStep), kDot, kDot);
             }
+        }
+        if (hasFocus()) {
+            p.setPen(ThemeManager::instance().color(this, QStringLiteral("color.accent")));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 3, 3);
         }
     }
 
@@ -98,8 +128,16 @@ protected:
     }
 
 private:
+    static bool moveKey(const QKeyEvent& event)
+    {
+        // Qt also marks ordinary macOS arrow keys as keypad input.
+        return (event.modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier
+            && (event.key() == Qt::Key_Up || event.key() == Qt::Key_Down);
+    }
+
     int     m_stage;
     QString m_mime;
+    std::function<void(int)> m_moveBy;
     QPoint  m_press;
 };
 
@@ -211,9 +249,11 @@ void StageTabBar::addStage(int id, const QString& label, bool wantsCheckbox)
 
     const bool chainStage = m_host.isChainStage && m_host.isChainStage(id);
     if (chainStage) {
-        auto* grip = new StageGrip(id, m_mime);
+        auto* grip = new StageGrip(id, m_mime, [this, id](int direction) { moveStageBy(id, direction); });
         grip->setObjectName(m_prefix + QStringLiteral("Grip") + slug);
-        grip->setAccessibleName(label + QStringLiteral(" chain position"));
+        grip->setAccessibleName(tr("%1 chain position").arg(label));
+        grip->setAccessibleDescription(tr("Press Up or Down to move this stage."));
+        entry.grip = grip;
         rowBox->addWidget(grip);
     } else {
         // Not in the chain, so nothing to drag — but the label still starts
@@ -475,6 +515,19 @@ void StageTabBar::dropStageAt(int movedId, int y)
     relayoutRows();
 }
 
+void StageTabBar::moveStageBy(int id, int direction)
+{
+    if (!m_host.chainOrder || !m_host.commitChainOrder) { return; }
+    if (m_host.isChainStage && !m_host.isChainStage(id)) { return; }
+    QVector<int> order = m_host.chainOrder();
+    const qsizetype from = order.indexOf(id);
+    const qsizetype to = from + direction;
+    if (from < 0 || to < 0 || to >= order.size()) { return; }
+    order.move(from, to);
+    m_host.commitChainOrder(order);
+    relayoutRows();
+}
+
 void StageTabBar::relayoutRows()
 {
     if (!m_host.chainOrder) return;
@@ -506,6 +559,16 @@ void StageTabBar::relayoutRows()
             if (r.id != wanted[i]) continue;
             m_rows->removeWidget(r.row);
             m_rows->insertWidget(i, r.row);
+            const qsizetype position = chain.indexOf(r.id);
+            if (r.grip && position >= 0) {
+                const QString description = tr("Position %1 of %2. Press Up or Down to move this stage.")
+                    .arg(position + 1).arg(chain.size());
+                if (r.grip->accessibleDescription() != description) {
+                    r.grip->setAccessibleDescription(description);
+                    QAccessibleEvent event(r.grip, QAccessible::DescriptionChanged);
+                    QAccessible::updateAccessibility(&event);
+                }
+            }
             break;
         }
     }

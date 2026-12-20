@@ -25,6 +25,7 @@
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QJsonObject>
 #include <QFrame>
 #include <QLabel>
 #include <QLineEdit>
@@ -437,7 +438,7 @@ void SupportDialog::resetSettings(QWidget* parent)
     QApplication::quit();
 }
 
-void SupportDialog::fileIssue(QWidget* parent, RadioModel* radioModel)
+void SupportDialog::fileIssue(QWidget* parent, RadioModel* radioModel, const AudioEngine* audio)
 {
     // Create support bundle
     SupportBundle::RadioInfo radio;
@@ -451,7 +452,8 @@ void SupportDialog::fileIssue(QWidget* parent, RadioModel* radioModel)
         radio.connected = true;
         radio.hl2 = SupportBundle::collectHl2Info(radioModel);
     }
-    QString bundlePath = SupportBundle::createBundle(radio);
+    const QJsonObject radioSnapshot = radioModel ? radioModel->troubleshootingSnapshot() : QJsonObject{};
+    QString bundlePath = SupportBundle::createBundle(radio, radioSnapshot, audio);
     if (bundlePath.isEmpty()) {
         FramelessMessageBox::warning(parent, "Error",
             "Failed to create support bundle.");

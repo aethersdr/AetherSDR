@@ -924,7 +924,7 @@ void QsoRecorder::startPlaybackWithFormat(const QAudioDevice& device,
     if (error != QAudio::NoError) {
         qCWarning(lcAudio) << "QsoRecorder: playback sink failed to start (error"
                            << error << ") — aborting, RX left live";
-        releasePlaybackSink(false);
+        releasePlaybackSink(false, false);
         m_playBuffer.close();
         emit recordingError(tr("Cannot start the recording audio output (error %1).")
                                 .arg(static_cast<int>(error)));
@@ -963,21 +963,26 @@ QAudio::Error QsoRecorder::startPlaybackSink(const QAudioDevice& device,
     return QAudio::NoError;
 }
 
-void QsoRecorder::releasePlaybackSink(bool stop)
+void QsoRecorder::releasePlaybackSink(bool stop, bool playedToEnd)
 {
     if (m_releasePlaybackSinkForTest) {
-        m_releasePlaybackSinkForTest(stop);
+        m_releasePlaybackSinkForTest(stop, playedToEnd);
         return;
     }
     if (m_playSink) {
-        if (stop) {
+        // A recording that played to its end stops normally. Any other stop
+        // discards the queue: stop() keeps the backend stream until it drains,
+        // which a stalled output never does.
+        if (stop && playedToEnd) {
             m_playSink->stop();
+        } else if (stop) {
+            m_playSink->reset();
         }
         m_playSink->disconnect(this);
         // Must be deleteLater(): onPlaybackSinkState() is a direct connection from
         // QAudioSink::stateChanged, so end-of-file arrives with the sink's emit on the
         // stack. The sink then outlives m_playBuffer/m_playPcm until ~QObject, which
-        // is safe only because stop() above has already halted the pull.
+        // is safe only because stop() or reset() above has already halted the pull.
         m_playSink->deleteLater();
         m_playSink = nullptr;
     }
@@ -985,11 +990,16 @@ void QsoRecorder::releasePlaybackSink(bool stop)
 
 void QsoRecorder::stopPlayback()
 {
+    endPlayback(false);
+}
+
+void QsoRecorder::endPlayback(bool playedToEnd)
+{
     if (!m_playing) return;
     m_playing = false;
     const quint64 generation = ++m_playbackGeneration;
 
-    releasePlaybackSink(true);
+    releasePlaybackSink(true, playedToEnd);
     if (m_playBuffer.isOpen()) m_playBuffer.close();
 
     const QPointer<QsoRecorder> guard(this);
@@ -1003,7 +1013,7 @@ void QsoRecorder::stopPlayback()
 void QsoRecorder::onPlaybackSinkState(QAudio::State state)
 {
     if (state == QAudio::IdleState || state == QAudio::StoppedState) {
-        stopPlayback();
+        endPlayback(state == QAudio::IdleState);
     }
 }
 

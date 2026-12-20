@@ -55,6 +55,10 @@ struct RadioDelta {
     // DAX-IQ capacity
     std::optional<int>     daxiqCapacity;
     std::optional<int>     daxiqAvailable;
+
+    // Numeric transport peer, which may differ from the radio-reported IP behind NAT.
+    // Keep the shared status types usable by Qt Core consumers.
+    std::optional<QString> peerAddress;
 };
 
 }  // namespace AetherSDR

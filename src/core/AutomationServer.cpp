@@ -12,6 +12,7 @@
 #include "DigitalVoiceWaveformSettings.h"
 #include "TxKeyingMarker.h"       // kTxKeyingProperty — authoritative TX-guard marker
 #include "AudioEngine.h"
+#include "ClientQuindarTone.h"
 #include "DaxTxChain.h"
 #include "NvidiaBnrSettings.h"
 #include "NnrSettings.h"   // BNR intensity (in-process AFX, #3902)
@@ -35,6 +36,7 @@
 #include "IConnectionAutomation.h" // gui-free connect/disconnect/dialog hook
 #include "MemoryTelemetry.h"
 
+#include <QAccessible>
 #include <QAction>
 #include <QLocalServer>
 #include <QScopeGuard>
@@ -373,7 +375,7 @@ const char* cursorShapeName(Qt::CursorShape shape)
     }
 }
 
-QJsonObject describeWidget(const QWidget* w)
+QJsonObject describeWidget(QWidget* w, bool accessibilityAudit)
 {
     QJsonObject o;
     o[QStringLiteral("class")] = QString::fromUtf8(w->metaObject()->className());
@@ -391,6 +393,17 @@ QJsonObject describeWidget(const QWidget* w)
         o[QStringLiteral("toolTip")] = w->toolTip();
     o[QStringLiteral("enabled")] = w->isEnabled();
     o[QStringLiteral("visible")] = w->isVisible();
+
+    if (accessibilityAudit && w->isVisible()
+        && (w->focusPolicy() != Qt::NoFocus || qobject_cast<QAbstractButton*>(w))) {
+        const QAccessibleInterface* iface = QAccessible::queryAccessibleInterface(w);
+        const QAccessibleInterface* parent = iface ? iface->parent() : nullptr;
+        // Composite controls can hide their internal editors from the accessible tree.
+        if (!parent || parent->indexOfChild(iface) >= 0) {
+            o[QStringLiteral("accessibilityNamed")] =
+                iface && !iface->text(QAccessible::Name).trimmed().isEmpty();
+        }
+    }
 
     // Explicitly-set mouse cursor shape — only reported when this widget owns a
     // cursor (WA_SetCursor), so a driver can prove hover affordance (clickable
@@ -649,8 +662,8 @@ QJsonObject describeWidget(const QWidget* w)
 
     QJsonArray kids;
     const QObjectList children = w->children();
-    for (const QObject* child : children) {
-        if (auto* cw = qobject_cast<const QWidget*>(child)) {
+    for (QObject* child : children) {
+        if (auto* cw = qobject_cast<QWidget*>(child)) {
             // Any child that is itself a window is already enumerated by
             // doDumpTree()'s topLevelWidgets() loop — in Qt 6 that list is
             // exactly the isWindow() set, so skipping here drops a duplicate
@@ -662,7 +675,7 @@ QJsonObject describeWidget(const QWidget* w)
             // duplicate — two VfoWidgets for one slice.
             if (cw->isWindow())
                 continue;
-            kids.append(describeWidget(cw));
+            kids.append(describeWidget(cw, accessibilityAudit));
         }
     }
 
@@ -1834,6 +1847,15 @@ QJsonObject vfoFlagSnapshot(QWidget* vfo, RadioModel* radio)
     }
     if (spectrum) {
         flag[QStringLiteral("spectrumObjectName")] = spectrum->objectName();
+        QVariantMap overlay;
+        if (QMetaObject::invokeMethod(spectrum, "automationSliceOverlay", Qt::DirectConnection,
+                                      Q_RETURN_ARG(QVariantMap, overlay), Q_ARG(int, sliceId))) {
+            // Attached but with no overlay for the slice: no partner presented.
+            flag[QStringLiteral("splitPartnerId")] = -1;
+            for (auto it = overlay.cbegin(); it != overlay.cend(); ++it) {
+                flag.insert(it.key(), QJsonValue::fromVariant(it.value()));
+            }
+        }
         const QVariant panIndex = spectrum->property("panIndex");
         if (panIndex.isValid()) {
             flag[QStringLiteral("attachedPanIndex")] = panIndex.toInt();
@@ -1984,6 +2006,18 @@ QString atuStatusName(ATUStatus s)
     return QStringLiteral("unknown");
 }
 
+QString quindarPhaseName(ClientQuindarTone::Phase phase)
+{
+    using Phase = ClientQuindarTone::Phase;
+    switch (phase) {
+    case Phase::Idle:        return QStringLiteral("idle");
+    case Phase::Engaging:    return QStringLiteral("engaging");
+    case Phase::Live:        return QStringLiteral("live");
+    case Phase::Disengaging: return QStringLiteral("disengaging");
+    }
+    return QStringLiteral("unknown");
+}
+
 QJsonObject transmitSnapshot(const TransmitModel* t,
                              bool hasDownwardExpander,
                              bool hasTxFilterControls)
@@ -2041,6 +2075,11 @@ QJsonObject transmitSnapshot(const TransmitModel* t,
         {QStringLiteral("apdEnabled"),      t->apdEnabled()},
         {QStringLiteral("showTxInWaterfall"), t->showTxInWaterfall()},
     };
+    if (const ClientQuindarTone* tone = t->quindarTone()) {
+        const ClientQuindarTone::Phase phase = tone->phase();
+        snapshot.insert(QStringLiteral("quindarPhase"), quindarPhaseName(phase));
+        snapshot.insert(QStringLiteral("quindarActive"), t->isQuindarActive());
+    }
     if (hasDownwardExpander) {
         snapshot.insert(QStringLiteral("dexp"), t->dexpOn());
         snapshot.insert(QStringLiteral("dexpLevel"), t->dexpLevel());
@@ -2359,7 +2398,7 @@ QJsonObject metersSnapshot(MeterModel* m, const QString& radioModel)
     return QJsonObject{
         {QStringLiteral("temperature"), temperature},
         {QStringLiteral("voltage"), voltage},
-        {QStringLiteral("fwdPower"),        m->fwdPower()},           // Watts (smoothed)
+        {QStringLiteral("fwdPower"),        m->fwdPower()},           // Display watts, direct at slow cadence
         {QStringLiteral("fwdPowerInstant"), m->fwdPowerInstant()},    // Watts (peak)
         {QStringLiteral("fwdPowerAgeMs"),   age(m->fwdPowerUpdatedAtMs())},
         {QStringLiteral("reflectedPower"),  m->reflectedPower()},
@@ -2615,12 +2654,17 @@ bool AutomationServer::start(const QString& serverName)
 
     qCInfo(lcAutomation).noquote()
         << "automation bridge listening on" << fullServerName()
-        << QStringLiteral("(verbs: %1)").arg(verbNamesJoined());
+        << QStringLiteral("(verbs: %1)").arg(verbNamesJoined())
+        << QStringLiteral("(get models: %1)")
+               .arg(getModelNamesJoined(QStringLiteral(", ")));
     return true;
 }
 
 void AutomationServer::stop()
 {
+#ifdef HAVE_WEBSOCKETS
+    clearTciMonitor();
+#endif
     if (m_memoryAutomation) { m_memoryAutomation->cancelPending(); }
     clearAgentActivity();
     ++m_stationScheduleRevision;
@@ -2714,6 +2758,9 @@ void AutomationServer::stop()
 void AutomationServer::setAuthToken(const QString& token)
 {
     if (m_authToken != token) {
+#ifdef HAVE_WEBSOCKETS
+        clearTciMonitor();
+#endif
         m_authToken = token;
         if (m_memoryAutomation) { m_memoryAutomation->cancelPending(); }
         const QPointer<AutomationServer> self(this);
@@ -2727,6 +2774,11 @@ void AutomationServer::setReadOnly(bool readOnly)
 {
     if (m_readOnly != readOnly) {
         m_readOnly = readOnly;
+#ifdef HAVE_WEBSOCKETS
+        if (readOnly) {
+            clearTciMonitor();
+        }
+#endif
         if (readOnly && m_memoryAutomation) { m_memoryAutomation->cancelPending(); }
         const QPointer<AutomationServer> self(this);
         forceUnkey("automation observe-only permission changed");
@@ -3024,24 +3076,28 @@ QString vjoin(const QList<QByteArray>& p, int from)
     return rest.join(QLatin1Char(' '));
 }
 
-// Model names advertised by the `get` verb's required-model error. Kept as a
-// list (not a baked string) so the error and any future introspection derive
-// from one place.
+// Canonical model names handled by doGet(). Kept as a list so the startup
+// banner, missing-model error and unknown-model error cannot drift apart.
 const QStringList& getModelNames()
 {
     static const QStringList kModels{
-        QStringLiteral("radio"),      QStringLiteral("transmit"),
-        QStringLiteral("meters"),     QStringLiteral("slice"),
-        QStringLiteral("slices"),     QStringLiteral("pan"),
-        QStringLiteral("pans"),       QStringLiteral("panstats"),
-        QStringLiteral("gps"),        QStringLiteral("clock"),
-        QStringLiteral("renderstats"), QStringLiteral("repaintstats"),
-        QStringLiteral("eqstats"),    QStringLiteral("tracedebug"),
-        QStringLiteral("display"),
-        QStringLiteral("waveforms"),
-        QStringLiteral("daxtx"),
-        QStringLiteral("ntp"),
-        QStringLiteral("kiwi"),
+        QStringLiteral("audio"),        QStringLiteral("dsp"),
+        QStringLiteral("hostnb"),       QStringLiteral("clients"),
+        QStringLiteral("dax"),          QStringLiteral("waveforms"),
+        QStringLiteral("repaintstats"), QStringLiteral("eqstats"),
+        QStringLiteral("renderstats"),  QStringLiteral("panstats"),
+        QStringLiteral("display"),      QStringLiteral("tracedebug"),
+        QStringLiteral("rhi"),          QStringLiteral("wavestats"),
+        QStringLiteral("sync"),         QStringLiteral("kiwi"),
+        QStringLiteral("txtimer"),      QStringLiteral("serial"),
+        QStringLiteral("titlebar"),     QStringLiteral("clock"),
+        QStringLiteral("radio"),        QStringLiteral("gps"),
+        QStringLiteral("daxtx"),        QStringLiteral("ntp"),
+        QStringLiteral("transmit"),     QStringLiteral("cwx"),
+        QStringLiteral("equalizer"),    QStringLiteral("meters"),
+        QStringLiteral("slices"),       QStringLiteral("pans"),
+        QStringLiteral("flags"),        QStringLiteral("slice"),
+        QStringLiteral("pan"),
     };
     return kModels;
 }
@@ -3182,9 +3238,11 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
                                    {QStringLiteral("verbs"), arr}};
             });
 
-        add("dumpTree", {}, "serialize the full widget tree as JSON",
+        add("dumpTree", {}, "serialize the full widget tree as JSON (action accessibility adds audit fields)",
             parseTargetPath,
-            [](AutomationServer& s, A&, QLocalSocket*) { return s.doDumpTree(); });
+            [](AutomationServer& s, A& a, QLocalSocket*) {
+                return s.doDumpTree(a.action == QLatin1String("accessibility"));
+            });
 
         add("repaintScheduling", {}, "repaintScheduling <on|off> — compare display-paced window repaint delivery; does not change radio state",
             parseValueOnly,
@@ -3492,7 +3550,7 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
             [](AutomationServer& s, A& a, QLocalSocket*) -> QJsonObject {
                 if (a.model.isEmpty())
                     return err(QStringLiteral("get requires a model (")
-                               + getModelNames().join(QLatin1Char('|'))
+                               + getModelNamesJoined(QStringLiteral("|"))
                                + QLatin1Char(')'));
                 return s.doGet(a.model, a.selector, a.property);
             });
@@ -3861,12 +3919,12 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
         // help field directly after `{aliases},`, so either a comment there or
         // adjacent-literal concatenation drops this row from the verb table.
         add("tci", {},
-            "tci start|status|stop|send|trace|routes [@id] [rx=N] — TCI simulator (multi-client: @id names a client, rx=N its audio_start receiver) and protocol diagnostics",
+            "tci start|status|stop|send|trace|monitor|routes [@id] [rx=N] — TCI simulator (multi-client: @id names a client, rx=N its audio_start receiver) and protocol diagnostics",
             parseActionRest,
             [](AutomationServer& s, A& a, QLocalSocket*) -> QJsonObject {
                 if (a.action.isEmpty()) {
                     return err(QStringLiteral(
-                        "tci requires start|status|stop|send|trace|routes"));
+                        "tci requires start|status|stop|send|trace|monitor|routes"));
                 }
                 return s.doTci(a.action, a.value);
             });
@@ -4131,6 +4189,11 @@ QString AutomationServer::verbNamesJoined()
     return names.join(QStringLiteral(", "));
 }
 
+QString AutomationServer::getModelNamesJoined(const QString& separator)
+{
+    return getModelNames().join(separator);
+}
+
 QJsonObject AutomationServer::handleLine(const QByteArray& line, QLocalSocket* sock)
 {
     QString cmd;
@@ -4322,7 +4385,7 @@ QJsonObject AutomationServer::handleLine(const QByteArray& line, QLocalSocket* s
     return spec->dispatch(*this, a, sock);
 }
 
-QJsonObject AutomationServer::doDumpTree() const
+QJsonObject AutomationServer::doDumpTree(bool accessibilityAudit) const
 {
     QJsonArray roots;
     const QWidgetList tops = QApplication::topLevelWidgets();
@@ -4331,12 +4394,16 @@ QJsonObject AutomationServer::doDumpTree() const
         // snapshot stays focused on real UI.
         if (w->objectName() == QLatin1String("qt_scrollarea_viewport"))
             continue;
-        roots.append(describeWidget(w));
+        roots.append(describeWidget(w, accessibilityAudit));
     }
-    return QJsonObject{
+    QJsonObject reply{
         {QStringLiteral("ok"), true},
         {QStringLiteral("roots"), roots},
     };
+    if (accessibilityAudit) {
+        reply[QStringLiteral("accessibilityAudit")] = true;
+    }
+    return reply;
 }
 
 // Lightweight read of every spectrum's measured noise floors, keyed by
@@ -6181,6 +6248,14 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         // selector filters by pan index or objectName; property "reset"
         // zeroes the counters after the read so successive reads measure
         // disjoint intervals. GUI-header-free: snapshotted via meta-call.
+        if (!property.isEmpty() && property != QLatin1String("reset")) {
+            return err(QStringLiteral("unknown property '") + property
+                       + QStringLiteral("' for panstats (only 'reset')"));
+        }
+        if (selector == QLatin1String("reset") && !property.isEmpty()) {
+            return err(QStringLiteral("panstats reset must be a selector or a "
+                                      "property, not both"));
+        }
         const bool reset = property == QLatin1String("reset")
             || selector == QLatin1String("reset");
         const QString effectiveSelector = selector == QLatin1String("reset")
@@ -6233,6 +6308,10 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
                                           Q_ARG(bool, true));
             }
             pans.append(QJsonObject::fromVariantMap(snap));
+        }
+        if (!effectiveSelector.isEmpty() && pans.isEmpty()) {
+            return err(QStringLiteral("no panadapter for selector '")
+                       + effectiveSelector + QLatin1Char('\''));
         }
         QJsonObject out{{QStringLiteral("ok"), true},
                         {QStringLiteral("model"), model},
@@ -6689,7 +6768,9 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         data = panSnapshot(p, radio);
     } else {
         return err(QStringLiteral("unknown model: ") + model
-                   + QStringLiteral(" (use audio|dsp|hostnb|sync|radio|transmit|cwx|equalizer|meters|slice|slices|pan|pans|flags|panstats|renderstats|eqstats|tracedebug|display|clients|daxtx|kiwi|wavestats|clock)"));
+                   + QStringLiteral(" (use ")
+                   + getModelNamesJoined(QStringLiteral("|"))
+                   + QLatin1Char(')'));
     }
 
     // `get daxtx` also carries the DAX TX chain verdict, the block the Slice
@@ -9582,11 +9663,8 @@ QJsonObject AutomationServer::doRadioCert(const QString& phaseArg, const QString
             "Refusing to default to 'all', which keys the transmitter")
             .arg(phaseArg.trimmed()));
 
-    // tune and rx do not key; tx and all do, and are gated. `meters` is not gated:
-    // its inventory stage only reads MeterModel, and only stageMeterScale and
-    // stageControlEffect transmit, failing safe via the key-refusal path counted in
-    // `keyRefusals`. So a `meters` run without TX still reports whether meters are
-    // wired at all.
+    // TX and all require authorization. Meters can still report its receive
+    // checks and inventory when the runner skips the keyed stages.
     const bool keys = opts.phase == RadioCertification::Phase::Tx
                    || opts.phase == RadioCertification::Phase::All;
     if (keys && !m_txAllowed)
@@ -12597,41 +12675,12 @@ QJsonObject AutomationServer::doDss(const QString& action,
 // `tci start [port|sdc [port]] | status | stop [abrupt]`: in-process TCI client
 // simulator (#3305/#4009/#3913); `send`, `trace` and `routes` are diagnostics.
 #ifdef HAVE_WEBSOCKETS
-void AutomationServer::appendTciTrace(const QString& direction,
-                                      const QString& client, const QString& text)
-{
-    if (!m_tciTraceEnabled) {
-        return;
-    }
-    if (!m_tciTraceClock.isValid()) {
-        m_tciTraceClock.start();
-    }
-
-    const QStringList commands = text.split(QLatin1Char(';'), Qt::SkipEmptyParts);
-    for (const QString& command : commands) {
-        const QString normalized = command.trimmed();
-        if (normalized.isEmpty()) {
-            continue;
-        }
-        m_tciTrace.push_back(TciTraceEntry{
-            ++m_tciTraceSeq,
-            m_tciTraceClock.elapsed(),
-            direction,
-            client,
-            normalized + QLatin1Char(';'),
-        });
-        while (m_tciTrace.size() > kTciTraceMax) {
-            m_tciTrace.pop_front();
-        }
-    }
-}
-
 void AutomationServer::sendTciSimText(TciSimClient* sim, const QString& text)
 {
     if (!sim || !sim->socket) {
         return;
     }
-    appendTciTrace(QStringLiteral("client->server"), sim->id, text);
+    m_tciTrace.append(QStringLiteral("client->server"), sim->id, text);
     sim->socket->sendTextMessage(text);
 }
 
@@ -12701,12 +12750,12 @@ void AutomationServer::tciSimTeardown(TciSimClient* sim, bool abrupt)
         if (wasAudioStarted) {
             const QString stop
                 = QStringLiteral("audio_stop:%1;").arg(sim->receiver);
-            appendTciTrace(QStringLiteral("client->server"), sim->id, stop);
+            m_tciTrace.append(QStringLiteral("client->server"), sim->id, stop);
             socket->sendTextMessage(stop);
         }
         if (wasIqStarted) {
             const QString stop = QStringLiteral("iq_stop:%1;").arg(sim->receiver);
-            appendTciTrace(QStringLiteral("client->server"), sim->id, stop);
+            m_tciTrace.append(QStringLiteral("client->server"), sim->id, stop);
             socket->sendTextMessage(stop);
         }
         socket->close();
@@ -12722,31 +12771,67 @@ void AutomationServer::tciSimTeardown(TciSimClient* sim, bool abrupt)
     socket->deleteLater();
 }
 
-QJsonObject AutomationServer::tciTraceSnapshot(int limit) const
+void AutomationServer::clearTciMonitor()
 {
-    limit = std::clamp(limit, 1, static_cast<int>(kTciTraceMax));
-    QJsonArray entries;
-    const size_t first = m_tciTrace.size() > static_cast<size_t>(limit)
-        ? m_tciTrace.size() - static_cast<size_t>(limit)
-        : 0;
-    for (size_t i = first; i < m_tciTrace.size(); ++i) {
-        const TciTraceEntry& entry = m_tciTrace[i];
-        entries.append(QJsonObject{
-            {QStringLiteral("seq"), static_cast<qint64>(entry.seq)},
-            {QStringLiteral("elapsedMs"), entry.elapsedMs},
-            {QStringLiteral("direction"), entry.direction},
-            {QStringLiteral("client"), entry.client},
-            {QStringLiteral("text"), entry.text},
-        });
+    if (const auto trace = m_activeTciMonitor.lock()) {
+        trace->stop();
+        trace->clear();
     }
-    return QJsonObject{
-        {QStringLiteral("ok"), true},
-        {QStringLiteral("capturing"), m_tciTraceEnabled},
-        {QStringLiteral("count"), static_cast<qint64>(m_tciTrace.size())},
-        {QStringLiteral("lastSeq"), static_cast<qint64>(m_tciTraceSeq)},
-        {QStringLiteral("entries"), entries},
-    };
+    m_activeTciMonitor.reset();
 }
+
+namespace {
+
+QJsonObject handleTciTrace(TciTextTrace& trace, const QString& kind,
+                           const QString& action, const QString& arg)
+{
+    if (action.isEmpty() || action == QLatin1String("status")) {
+        bool ok = false;
+        const int limit = arg.toInt(&ok);
+        return trace.snapshot(ok ? limit : 100);
+    }
+    if (action == QLatin1String("start")) {
+        trace.start();
+        return trace.snapshot();
+    }
+    if (action == QLatin1String("stop")) {
+        trace.stop();
+        return trace.snapshot();
+    }
+    if (action == QLatin1String("clear")) {
+        trace.clear();
+        return trace.snapshot();
+    }
+    if (action == QLatin1String("export")) {
+        if (arg.isEmpty()) {
+            return err(QStringLiteral("tci %1 export requires a path").arg(kind));
+        }
+        QSaveFile file(arg);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            return err(QStringLiteral("cannot open %1 path: ").arg(kind) + file.errorString());
+        }
+#ifdef Q_OS_UNIX
+        if (kind == QLatin1String("monitor")
+            && !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+            return err(QStringLiteral("cannot restrict monitor export permissions"));
+        }
+#endif
+        const QByteArray payload = QJsonDocument(trace.snapshot(TciTextTrace::kMaxEntries))
+                                      .toJson(QJsonDocument::Indented);
+        if (file.write(payload) != payload.size() || !file.commit()) {
+            return err(QStringLiteral("cannot write %1 path: ").arg(kind) + file.errorString());
+        }
+        return QJsonObject{
+            {QStringLiteral("ok"), true},
+            {QStringLiteral("action"), kind + QStringLiteral("-export")},
+            {QStringLiteral("path"), QFileInfo(arg).absoluteFilePath()},
+            {QStringLiteral("bytes"), payload.size()},
+        };
+    }
+    return err(QStringLiteral("tci %1 requires start|stop|clear|status [limit]|export <path>").arg(kind));
+}
+
+} // namespace
 #endif
 
 QJsonObject AutomationServer::doTci(const QString& action, const QString& value)
@@ -12862,63 +12947,32 @@ QJsonObject AutomationServer::doTci(const QString& action, const QString& value)
             {QStringLiteral("action"), QStringLiteral("send")},
             {QStringLiteral("client"), sim->id},
             {QStringLiteral("command"), command},
-            {QStringLiteral("traceSeq"), static_cast<qint64>(m_tciTraceSeq)},
+            {QStringLiteral("traceSeq"), m_tciTrace.lastSequence()},
         };
     }
 
-    if (normalizedAction == QLatin1String("trace")) {
-        const QString simplified = value.simplified();
-        const QString traceAction = simplified.section(QLatin1Char(' '), 0, 0).toLower();
-        const QString traceArg = simplified.section(QLatin1Char(' '), 1).trimmed();
-        if (traceAction.isEmpty() || traceAction == QLatin1String("status")) {
-            bool ok = false;
-            const int requested = traceArg.toInt(&ok);
-            return tciTraceSnapshot(ok ? requested : 100);
+    if (normalizedAction == QLatin1String("trace") || normalizedAction == QLatin1String("monitor")) {
+        const QString trimmed = value.trimmed();
+        static const QRegularExpression separator(QStringLiteral("\\s"));
+        const qsizetype split = trimmed.indexOf(separator);
+        const QString captureAction = trimmed.left(split).toLower();
+        const QString arg = split < 0 ? QString() : trimmed.mid(split).trimmed();
+        if (normalizedAction == QLatin1String("trace")) {
+            return handleTciTrace(m_tciTrace, normalizedAction, captureAction, arg);
         }
-        if (traceAction == QLatin1String("start")) {
-            m_tciTrace.clear();
-            m_tciTraceSeq = 0;
-            m_tciTraceClock.start();
-            m_tciTraceEnabled = true;
-            return tciTraceSnapshot();
+        const bool start = captureAction == QLatin1String("start");
+        auto monitor = m_activeTciMonitor.lock();
+        if (start || !monitor) {
+            monitor = m_tciMonitorProvider ? m_tciMonitorProvider() : nullptr;
         }
-        if (traceAction == QLatin1String("stop")) {
-            m_tciTraceEnabled = false;
-            return tciTraceSnapshot();
+        if (!monitor) {
+            return err(QStringLiteral("TCI server monitor unavailable"));
         }
-        if (traceAction == QLatin1String("clear")) {
-            m_tciTrace.clear();
-            m_tciTraceSeq = 0;
-            if (m_tciTraceEnabled) {
-                m_tciTraceClock.start();
-            } else {
-                m_tciTraceClock.invalidate();
-            }
-            return tciTraceSnapshot();
+        if (start) {
+            clearTciMonitor();
+            m_activeTciMonitor = monitor;
         }
-        if (traceAction == QLatin1String("export")) {
-            if (traceArg.isEmpty()) {
-                return err(QStringLiteral("tci trace export requires a path"));
-            }
-            QSaveFile file(traceArg);
-            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                return err(QStringLiteral("cannot open trace path: ") + file.errorString());
-            }
-            const QByteArray payload
-                = QJsonDocument(tciTraceSnapshot(static_cast<int>(kTciTraceMax)))
-                      .toJson(QJsonDocument::Indented);
-            if (file.write(payload) != payload.size() || !file.commit()) {
-                return err(QStringLiteral("cannot write trace path: ") + file.errorString());
-            }
-            return QJsonObject{
-                {QStringLiteral("ok"), true},
-                {QStringLiteral("action"), QStringLiteral("trace-export")},
-                {QStringLiteral("path"), QFileInfo(traceArg).absoluteFilePath()},
-                {QStringLiteral("bytes"), payload.size()},
-            };
-        }
-        return err(QStringLiteral(
-            "tci trace requires start|stop|clear|status [limit]|export <path>"));
+        return handleTciTrace(*monitor, normalizedAction, captureAction, arg);
     }
 
     if (normalizedAction == QLatin1String("start")) {
@@ -12987,7 +13041,7 @@ QJsonObject AutomationServer::doTci(const QString& action, const QString& value)
         connect(sim->socket, &QWebSocket::textMessageReceived,
                 this, [this, sim](const QString& msg) {
             ++sim->textMsgs;
-            appendTciTrace(QStringLiteral("server->client"), sim->id, msg);
+            m_tciTrace.append(QStringLiteral("server->client"), sim->id, msg);
             if (sim->ready) return;
             const QStringList cmds = msg.split(QLatin1Char(';'));
             for (const QString& c : cmds) {
@@ -13116,7 +13170,7 @@ QJsonObject AutomationServer::doTci(const QString& action, const QString& value)
     }
 
     return err(QStringLiteral(
-        "tci requires start|status|stop|send|trace|routes"));
+        "tci requires start|status|stop|send|trace|monitor|routes"));
 #endif
 }
 

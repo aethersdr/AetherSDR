@@ -224,6 +224,7 @@ private:
     int m_pitchMinHz{100};
     int m_pitchMaxHz{6000};
     int m_pitchStepHz{10};
+    void syncPitchSlider(int pitchHz);
     void commitCwPitch(int value);
     QSlider*     m_pitchSlider{nullptr};
     QLineEdit*   m_pitchEdit{nullptr};

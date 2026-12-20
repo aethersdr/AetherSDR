@@ -1,5 +1,7 @@
 #include "core/tnc/KissFraming.h"
 
+#include <algorithm>
+
 namespace AetherSDR::kiss {
 
 QByteArray escape(const QByteArray& in)
@@ -104,6 +106,33 @@ bool splitTypeByte(const QByteArray& frameWithType, quint8& port, quint8& comman
     command = type & 0x0F;
     payload = frameWithType.mid(1);
     return true;
+}
+
+bool TxParameters::apply(quint8 command, const QByteArray& value)
+{
+    if (value.isEmpty()) {
+        return false;
+    }
+    const int param = static_cast<quint8>(value.at(0));
+    switch (command) { // times are in 10 ms units
+    case kCmdTxDelay:
+        txDelayMs = param * 10;
+        return true;
+    case kCmdPersistence:
+        persistence = param;
+        return true;
+    case kCmdSlotTime:
+        slotTimeMs = std::clamp(param * 10, 10, 2000);
+        return true;
+    case kCmdTxTail:
+        txTailMs = std::min(param * 10, 500);
+        return true;
+    case kCmdFullDuplex:
+        fullDuplex = param != 0;
+        return true;
+    default:
+        return false;
+    }
 }
 
 } // namespace AetherSDR::kiss
