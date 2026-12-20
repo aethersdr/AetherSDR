@@ -3388,12 +3388,24 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
         } else {
             // Keyed by something other than this client's TCI PTT: operator
             // MOX, VOX, tune, hardware PTT or another station. TCI does not
-            // take over that over, so the key-up is refused, and answered like
-            // every other refusal (#7970) rather than left without a reply.
+            // take over that over, so the key-up is not carried out (#7970).
+            // TCI has no refusal reply: a trx line from the server states a
+            // transceiver's state (TCI 2.1 §3.1, §4.7 note 6). So answer with
+            // this receiver's actual state, as the keyed-edge broadcast named
+            // it: true when it is the receiver on the air, false otherwise.
+            // No client holds TCI PTT here, so broadcastActualTxState() named
+            // the TX slice's trx, as this does.
+            const bool onAir = m_trxMap.trxForSlice(m_model, m_model->txSlice())
+                == effectiveTrx(client, request.trx);
             qCWarning(lcCat) << "TCI PTT: trx" << request.trx
-                             << "declined - the radio is already transmitting and TCI PTT is not keying it"
+                             << "not carried out - the radio is already transmitting and TCI PTT is not keying it"
                              << "peer=" << client->peerAddress().toString();
-            refuse();
+            retireTrxRequest(client, txRequest);
+            if (receiver && requester) {
+                replyText(requester, QStringLiteral("trx:%1,%2;")
+                                         .arg(request.trx)
+                                         .arg(onAir ? "true" : "false"));
+            }
         }
         return;
     }

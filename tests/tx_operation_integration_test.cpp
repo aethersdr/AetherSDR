@@ -5794,53 +5794,79 @@ void tciOtherReceiverAfterTheReleaseRefusesBoth()
 }
 
 // A TCI key-up while the radio is keyed by something else (operator MOX here;
-// VOX, tune, hardware PTT and another station reach the same branch) is
-// refused with trx:false (#7970). The operator's over carries on: nothing is
-// sent to the radio, and the refused key-up is not replayed when it ends.
-void tciKeyUpWhileOperatorMoxIsKeyedIsRefused()
+// VOX, tune, hardware PTT and another station reach the same branch) is not
+// carried out (#7970). The operator's over carries on: nothing is sent to the
+// radio, and the key-up is not replayed when it ends. TCI has no refusal
+// reply, so the key-up is answered with the receiver's actual state: true
+// when the over is on the receiver the client named, false when it is on
+// another receiver.
+void tciKeyUpWhileOperatorMoxIsKeyedIsNotCarriedOut()
 {
     using A = TxOperationIntegrationTestAccess;
-    Fixture f;
-    f.backend->caps.hasRadioPttReadback = true;
-    TciClient socket;
-    QStringList replies;
-    socket.textSink = [&replies](const QString& message) -> qint64 {
-        replies.append(message.trimmed());
-        return message.size();
-    };
-    TciServer server(&f.radio);
-    A::addTciClient(server, socket, f.radio);
-    const auto drain = [] {
-        for (int i = 0; i != 6; ++i) {
-            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+    for (const bool overOnAnotherReceiver : {false, true}) {
+        const QString label = overOnAnotherReceiver
+            ? QStringLiteral("keyed elsewhere, over on receiver 1: ")
+            : QStringLiteral("keyed elsewhere, over on receiver 0: ");
+        const QString answer = overOnAnotherReceiver ? QStringLiteral("trx:0,false;")
+                                                     : QStringLiteral("trx:0,true;");
+        Fixture f;
+        f.backend->caps.hasRadioPttReadback = true;
+        if (overOnAnotherReceiver) {
+            f.backend->connected = false;
+            if (!f.radio.automationApplySliceFixture(1, QStringLiteral("B")) || !f.radio.slice(1)) {
+                qFatal("Could not install the second disconnected slice fixture");
+            }
+            f.backend->connected = true;
+            SliceDelta notTx;
+            notTx.txSlice = false;
+            f.radio.slice(0)->applyChanges(notTx);
+            SliceDelta tx;
+            tx.txSlice = true;
+            tx.mode = QStringLiteral("USB");
+            tx.panId = QStringLiteral("0x40000000");
+            f.radio.slice(1)->applyChanges(tx);
+            f.commands.clear();
         }
-    };
+        TciClient socket;
+        QStringList replies;
+        socket.textSink = [&replies](const QString& message) -> qint64 {
+            replies.append(message.trimmed());
+            return message.size();
+        };
+        TciServer server(&f.radio);
+        A::addTciClient(server, socket, f.radio);
+        const auto drain = [] {
+            for (int i = 0; i != 6; ++i) {
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+            }
+        };
 
-    TransmitModel& tx = f.radio.transmitModel();
-    tx.setMox(true);
-    drain();
-    A::radioKeyedEdge(f.radio, true);
-    drain();
-    replies.clear();
-    f.commands.clear();
+        TransmitModel& tx = f.radio.transmitModel();
+        tx.setMox(true);
+        drain();
+        A::radioKeyedEdge(f.radio, true);
+        drain();
+        replies.clear();
+        f.commands.clear();
 
-    A::tciRequest(server, socket, true);
-    drain();
-    check(replies == QStringList{QStringLiteral("trx:0,false;")},
-          "keyed elsewhere: a TCI key-up is answered with exactly one trx:0,false;");
-    check(f.commands.isEmpty(),
-          "keyed elsewhere: a refused TCI key-up sends nothing to the radio");
-    check(!A::hasDeferredTciRequest(server),
-          "keyed elsewhere: a refused TCI key-up is not kept for later");
+        A::tciRequest(server, socket, true);
+        drain();
+        check(replies == QStringList{answer},
+              qPrintable(label + QStringLiteral("a TCI key-up is answered with exactly one ") + answer));
+        check(f.commands.isEmpty(),
+              qPrintable(label + QStringLiteral("the key-up sends nothing to the radio")));
+        check(!A::hasDeferredTciRequest(server),
+              qPrintable(label + QStringLiteral("the key-up is not kept for later")));
 
-    tx.setMox(false);
-    drain();
-    A::radioKeyedEdge(f.radio, false);
-    drain();
-    AetherTest::pumpFor(1500);
-    drain();
-    check(f.commands.count(QStringLiteral("mox:on")) == 0,
-          "keyed elsewhere: the refused key-up is not replayed when the operator's over ends");
+        tx.setMox(false);
+        drain();
+        A::radioKeyedEdge(f.radio, false);
+        drain();
+        AetherTest::pumpFor(1500);
+        drain();
+        check(f.commands.count(QStringLiteral("mox:on")) == 0,
+              qPrintable(label + QStringLiteral("the key-up is not replayed when the operator's over ends")));
+    }
 }
 
 void tciProducerLifetimes()
@@ -6578,7 +6604,7 @@ int main(int argc, char** argv)
     tciNewOverSupersedesItsHeldKeyUp();
     tciRadioEndedOverDoesNotReplayItsHeldKeyUp();
     tciOtherReceiverAfterTheReleaseRefusesBoth();
-    tciKeyUpWhileOperatorMoxIsKeyedIsRefused();
+    tciKeyUpWhileOperatorMoxIsKeyedIsNotCarriedOut();
     tciKeyerReleasesOnlyItsOwnKey();
     tciKeyerPracticeToneKeepsItsOwner();
     tciTuneStopsOnlyWhatItMayStop();
