@@ -10,7 +10,7 @@
 //
 //   RX:  24 kHz complex → 8 kHz → rade_rx() → features → FARGAN
 //        → 16 kHz speech → 24 kHz → decodedAudioReady()
-//   TX:  mic 24 kHz → 16 kHz → lpcnet features → rade_tx()
+//   TX:  mic 24 kHz → 16 kHz → rade_speech features → rade_tx()
 //        → 8 kHz → 24 kHz → modulatedAudioReady()
 //
 // ─── Three sample rates, and none of them is negotiable ────────────────────
@@ -57,11 +57,14 @@
 
 #include "core/RadeV2Tap.h"
 
-// Opaque here on purpose — the codec headers are C, and pulling opus/lpcnet
+// Opaque here on purpose — the codec headers are C, and pulling rade_speech.h
 // into every translation unit that merely wants to connect a signal is how a
 // vendored dependency leaks into the whole tree. Mirrors RADEEngine.h.
+// rade_speech.h typedefs these as struct tags, so the forward declarations
+// below are the same types the header declares, not look-alikes.
 struct rade;
-struct LPCNetEncState;
+struct rade_speech_enc;
+struct rade_speech_dec;
 
 namespace AetherSDR {
 
@@ -237,10 +240,9 @@ private:
     void queueModem(const float* modem8k, int count);
     void serveTick(int samples);
 
-    struct rade*    m_rade      = nullptr;
-    LPCNetEncState* m_lpcnetEnc = nullptr;
-    void*           m_fargan    = nullptr;   // FARGANState*, opaque here
-    bool            m_farganWarmedUp = false;
+    struct rade*            m_rade      = nullptr;
+    struct rade_speech_enc* m_speechEnc = nullptr;
+    struct rade_speech_dec* m_speechDec = nullptr;
 
     // Two resamplers for one complex stream, with IDENTICAL parameters. The I
     // and Q halves must stay phase-aligned, and each instance carries its own

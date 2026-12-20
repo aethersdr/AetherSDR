@@ -15,8 +15,12 @@
 #ifdef HAVE_RADE_V2
 extern "C" {
 #include "rade_api.h"
-#include "lpcnet.h"
-#include "fargan.h"
+// Speech <-> features goes through rade_c's own public header, added in API
+// 2.5, rather than reaching into the private copy of Opus that librade builds
+// its vocoders from. lpcnet.h and fargan.h are Opus DNN internals: nothing
+// upstream promises they keep their shape, and rade_c v2.0.0 made the point by
+// putting the vocoder state behind opaque handles for exactly this reason.
+#include "rade_speech.h"
 }
 // Already declares extern "C" itself, so it must NOT be nested in the block
 // above — upstream wrote it for C++ callers.
@@ -47,13 +51,11 @@ namespace {
 constexpr int kOpenFlags = RADE_USE_C_ENCODER | RADE_USE_C_DECODER
                          | RADE_MODE_V2 | RADE_VERBOSE_0;
 
-// One lpcnet analysis frame: 36 floats describing 10 ms of 16 kHz speech.
+// One analysis frame: 36 floats describing 10 ms of 16 kHz speech.
 // rade_n_features_in_out() is 144 for V2 — four of these, ≈40 ms per step.
-constexpr int kFeaturesPerFrame = NB_TOTAL_FEATURES;
-
-// FARGAN's warm-up wants five frames' worth of (zero) context before the first
-// real synthesis, exactly as V1 does it.
-constexpr int kFarganWarmupFrames = 5;
+// rade_speech.c carries a #if that fails the build if this ever stops matching
+// Opus's NB_TOTAL_FEATURES, so the two cannot drift apart silently.
+constexpr int kFeaturesPerFrame = RADE_SPEECH_NB_FEATURES;
 
 int msAt24k(int samples) { return samples * 1000 / RADEV2Engine::kWaveformRateHz; }
 
@@ -78,19 +80,31 @@ bool RADEV2Engine::start() {
         return false;
     }
 
-    m_lpcnetEnc = lpcnet_encoder_create();
-    if (!m_lpcnetEnc) {
-        qCWarning(lcRadeV2Codec) << "lpcnet_encoder_create() failed";
+    m_speechEnc = rade_speech_enc_open();
+    if (!m_speechEnc) {
+        qCWarning(lcRadeV2Codec) << "rade_speech_enc_open() failed";
         rade_close(m_rade);
         m_rade = nullptr;
         rade_finalize();
         return false;
     }
 
-    auto* fargan = new FARGANState;
-    fargan_init(fargan);
-    m_fargan = fargan;
-    m_farganWarmedUp = false;
+    // Returns the synthesizer already primed with silence, which is why there
+    // is no warm-up step on the RX path any more — see the synthesis loop.
+    //
+    // This one IS allowed to fail where `new FARGANState` was not: it returns
+    // NULL on allocation failure instead of throwing, so the check is new
+    // rather than redundant.
+    m_speechDec = rade_speech_dec_open();
+    if (!m_speechDec) {
+        qCWarning(lcRadeV2Codec) << "rade_speech_dec_open() failed";
+        rade_speech_enc_close(m_speechEnc);
+        m_speechEnc = nullptr;
+        rade_close(m_rade);
+        m_rade = nullptr;
+        rade_finalize();
+        return false;
+    }
 
     // RX runs the default transition band. Filter latency is a fidelity
     // question on this side, not a correctness one — nothing on RX depends on a
@@ -184,13 +198,13 @@ bool RADEV2Engine::start() {
 void RADEV2Engine::stop() {
     if (!m_rade) return;
 
-    if (m_lpcnetEnc) {
-        lpcnet_encoder_destroy(m_lpcnetEnc);
-        m_lpcnetEnc = nullptr;
+    if (m_speechEnc) {
+        rade_speech_enc_close(m_speechEnc);
+        m_speechEnc = nullptr;
     }
-    if (m_fargan) {
-        delete static_cast<FARGANState*>(m_fargan);
-        m_fargan = nullptr;
+    if (m_speechDec) {
+        rade_speech_dec_close(m_speechDec);
+        m_speechDec = nullptr;
     }
     rade_close(m_rade);
     m_rade = nullptr;
@@ -210,7 +224,6 @@ void RADEV2Engine::stop() {
     m_txActive = false;
     m_tailQueued = false;
     m_tailDone = false;
-    m_farganWarmedUp = false;
     m_synced = false;
     if (m_textChannel) rade_text_rx_reset(m_textChannel);
     // Catches an RX-only session, which never reaches the end-of-over path.
@@ -238,8 +251,7 @@ QString RADEV2Engine::versionString() {
 // ───────────────────────────────────────────────────────────────────────────
 
 void RADEV2Engine::onRxPassband(const std::vector<std::complex<float>>& block) {
-    if (!m_rade || !m_fargan || block.empty()) return;
-    auto* fargan = static_cast<FARGANState*>(m_fargan);
+    if (!m_rade || !m_speechDec || block.empty()) return;
     m_stats.rxPacketsIn++;
 
     // Deinterleave and resample the two components SEPARATELY through
@@ -328,16 +340,23 @@ void RADEV2Engine::onRxPassband(const std::vector<std::complex<float>>& block) {
         }
 
         while (int(m_rxFeatAccum.size()) >= kFeaturesPerFrame) {
-            if (!m_farganWarmedUp) {
-                float zeros[2 * LPCNET_FRAME_SIZE] = {0};
-                float warmup[kFarganWarmupFrames * kFeaturesPerFrame] = {0};
-                fargan_cont(fargan, zeros, warmup);
-                m_farganWarmedUp = true;
-            }
-            float pcm[LPCNET_FRAME_SIZE];
-            fargan_synthesize(fargan, pcm, m_rxFeatAccum.data());
-            RADE_V2_TAP_RX("rx3_speech_16k_mono", kSpeechRateHz, 1, pcm, LPCNET_FRAME_SIZE);
-            speech16k.insert(speech16k.end(), pcm, pcm + LPCNET_FRAME_SIZE);
+            // The explicit FARGAN warm-up that stood here is GONE, and that is
+            // not a behaviour change — it is the same code, moved behind the
+            // API. It called fargan_cont() on two all-zero buffers sized
+            // 2 * LPCNET_FRAME_SIZE and kFarganWarmupFrames * kFeaturesPerFrame;
+            // rade_speech_dec_open() ends in rade_speech_dec_prime(), which is
+            // fargan_init() then fargan_cont() on all-zero buffers sized
+            // FARGAN_CONT_SAMPLES and 5 * NB_TOTAL_FEATURES. Checked in the
+            // vendored Opus headers rather than assumed: FARGAN_CONT_SAMPLES is
+            // 320 and LPCNET_FRAME_SIZE is 160, NB_TOTAL_FEATURES is 36 and
+            // kFarganWarmupFrames was 5. Both buffers match in size and in
+            // content, so the only difference is that priming now happens once
+            // at open() instead of lazily on the first frame. m_farganWarmedUp
+            // went with it; rade_speech_dec_reset() re-primes if ever needed.
+            float pcm[RADE_SPEECH_FRAME_SAMPLES];
+            rade_speech_dec_frame(m_speechDec, m_rxFeatAccum.data(), pcm);
+            RADE_V2_TAP_RX("rx3_speech_16k_mono", kSpeechRateHz, 1, pcm, RADE_SPEECH_FRAME_SAMPLES);
+            speech16k.insert(speech16k.end(), pcm, pcm + RADE_SPEECH_FRAME_SAMPLES);
             m_rxFeatAccum.erase(m_rxFeatAccum.begin(),
                                 m_rxFeatAccum.begin() + kFeaturesPerFrame);
         }
@@ -420,7 +439,7 @@ void RADEV2Engine::beginTx() {
 }
 
 void RADEV2Engine::feedTxAudio(const QByteArray& stereo24k) {
-    if (!m_rade || !m_lpcnetEnc || !m_txActive || m_tailQueued) return;
+    if (!m_rade || !m_speechEnc || !m_txActive || m_tailQueued) return;
     if (stereo24k.isEmpty()) return;
 
     const auto* src = reinterpret_cast<const float*>(stereo24k.constData());
@@ -447,16 +466,21 @@ void RADEV2Engine::feedTxAudio(const QByteArray& stereo24k) {
 
 void RADEV2Engine::encodePendingFeatures(bool drain) {
     // Speech → lpcnet features, one 10 ms frame at a time.
-    while (int(m_txSpeech16k.size()) >= LPCNET_FRAME_SIZE
+    while (int(m_txSpeech16k.size()) >= RADE_SPEECH_FRAME_SAMPLES
            || (drain && !m_txSpeech16k.empty())) {
-        std::vector<qint16> frame(LPCNET_FRAME_SIZE, 0);
-        const int take = std::min<int>(LPCNET_FRAME_SIZE, int(m_txSpeech16k.size()));
+        std::vector<qint16> frame(RADE_SPEECH_FRAME_SAMPLES, 0);
+        const int take = std::min<int>(RADE_SPEECH_FRAME_SAMPLES, int(m_txSpeech16k.size()));
         std::copy(m_txSpeech16k.begin(), m_txSpeech16k.begin() + take, frame.begin());
         m_txSpeech16k.erase(m_txSpeech16k.begin(), m_txSpeech16k.begin() + take);
 
         float features[kFeaturesPerFrame];
-        lpcnet_compute_single_frame_features(
-            m_lpcnetEnc, reinterpret_cast<opus_int16*>(frame.data()), features, 0);
+        // NOT purely mechanical: the old call passed arch=0, pinning the scalar
+        // reference path. rade_speech_enc_frame() passes the arch that
+        // opus_select_arch() picked at open(), so this now runs the same SIMD
+        // path as upstream and as freedv-gui. That is the point — it is what
+        // the library is tested with — but it can move the feature values in
+        // the last bits, so it is a declared change, not a silent one.
+        rade_speech_enc_frame(m_speechEnc, frame.data(), features);
         m_txFeatAccum.insert(m_txFeatAccum.end(), features, features + kFeaturesPerFrame);
     }
 
