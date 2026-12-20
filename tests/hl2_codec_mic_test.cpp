@@ -642,6 +642,13 @@ static void keyOnAdmission()
         check(keyed, r.keys);
         check(!fed, r.what);
     }
+
+    // The slice's own mode decides at key-on, not only the source.
+    const bool cwFed = overAdmits(Ptt::Mox, "CW", &keyed);
+    check(keyed, "precondition: a CW MOX over keys the backend");
+    check(!cwFed, "CW MOX over: no codec block reaches the TX DSP");
+    const bool footswitchFed = overAdmits(Ptt::Footswitch, "LSB", &keyed);
+    check(keyed && footswitchFed, "LSB footswitch over: the codec feeds");
 }
 
 int main(int argc, char** argv)

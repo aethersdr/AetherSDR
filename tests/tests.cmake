@@ -2895,9 +2895,6 @@ target_include_directories(hl2_slice_meter_lifecycle_test PRIVATE src tests)
 target_link_libraries(hl2_slice_meter_lifecycle_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME hl2_slice_meter_lifecycle_test COMMAND hl2_slice_meter_lifecycle_test)
 
-# HL2 backend seam on a default-constructed backend: capabilities, link edges,
-# span policy, CW hang ownership, tune drive and its health rows, notch ids,
-# FFT AVG reaching an injected receiver chain. Binds nothing: link edges are MetisClient's own signals emitted in-process.
 # The HL2 companion-board (AK4951) microphone as a transmit source (#7869):
 # the EP6 mic word for numRx 1..4, the 96/192/384 kHz sample-and-hold undone,
 # a 1 kHz tone at a known level through decode -> 48 -> 24 kHz -> TX DSP input,
@@ -2907,6 +2904,9 @@ target_include_directories(hl2_codec_mic_test PRIVATE src tests)
 target_link_libraries(hl2_codec_mic_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME hl2_codec_mic_test COMMAND hl2_codec_mic_test)
 
+# HL2 backend seam on a default-constructed backend: capabilities, link edges,
+# span policy, CW hang ownership, tune drive and its health rows, notch ids,
+# FFT AVG reaching an injected receiver chain. Binds nothing: link edges are MetisClient's own signals emitted in-process.
 add_executable(hl2_backend_seam_test tests/hl2_backend_seam_test.cpp)
 target_include_directories(hl2_backend_seam_test PRIVATE src tests)
 target_link_libraries(hl2_backend_seam_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
