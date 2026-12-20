@@ -127,8 +127,6 @@ inline constexpr int kSwrSweepStepSettleMs = 160;
 inline constexpr int kSwrSweepMaxSettleMs = 900;
 inline constexpr int kSwrSweepTgxlBypassTimeoutMs = 3500;
 inline constexpr int kSwrSweepTgxlRelaySettleMs = 250;
-inline constexpr int kSwrSweepTuneStopWaitMs = 350;
-inline constexpr int kSwrSweepTuneStopTimeoutMs = 1800;
 inline constexpr int kSwrSweepTgxlRestoreTimeoutMs = 3500;
 inline constexpr int kSwrSweepMaxPoints = 260;
 
