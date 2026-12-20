@@ -1,10 +1,8 @@
 // #8057: a non-blocking Hl2RxDsp must not exchange a block into a WDSP output
-// underrun. A real Hl2RxDsp at 384 kHz is fed a steady tone in EP6-sized
-// packets; the WDSP worker is held at its handoff (deterministically late)
-// while a two-block burst arrives. Checks: no Underrun, no dropped input,
-// audio conserved against the input, and the audio carries no block that
-// repeats the one two blocks (128 samples) earlier and no phase step at a
-// 64-sample block boundary. Socket-free.
+// underrun. A steady tone arrives in EP6 packets while the WDSP worker is held
+// late; the burst stays under the hold cap. Checks: no Underrun, no drop, audio
+// conserved, no block repeating the one two blocks earlier, no boundary step.
+// Valid at 48/96/192/384 kHz (HL2_RX_OUTPUT_READY_RATE, default 384000).
 
 #include "core/backends/hl2/Hl2RxDsp.h"
 #include "core/backends/hl2/MetisProtocol.h"   // kEp6BlockSamples
@@ -13,10 +11,12 @@
 #include <QCoreApplication>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <thread>
 #include <vector>
@@ -36,10 +36,41 @@ void check(bool cond, const char* what)
 }
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr int kInputRateHz = 384000;
 constexpr int kAudioRateHz = 24000;
 constexpr int kBlock = 1024;
-constexpr double kToneHz = 1000.0;
+// Not a whole number of cycles per input block at any HL2 rate, so one
+// dropped block cannot make a live block match the one two blocks earlier.
+constexpr double kToneHz = 1100.0;
+int kInputRateHz = 384000;
+
+// A broken hold cap can stall the test (or spin inside processIqBlock); the
+// watchdog turns that into a FAIL line and exit 1 well inside the CTest timeout.
+std::atomic<const char*> g_phase{"start"};
+std::atomic<long long> g_deadlineMs{0};
+long long nowMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+void arm(const char* phase, int seconds)
+{
+    g_phase.store(phase);
+    g_deadlineMs.store(nowMs() + 1000LL * seconds);
+}
+void watchdog()
+{
+    for (;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const long long d = g_deadlineMs.load();
+        if (d > 0 && nowMs() > d) {
+            std::fprintf(stderr, "FAIL: %s did not finish in time (hold cap broken?)\n",
+                         g_phase.load());
+            std::fflush(stderr);
+            std::_Exit(1);
+        }
+    }
+}
 
 struct Feeder {
     Hl2RxDsp& dsp;
@@ -76,10 +107,11 @@ struct Feeder {
             }
         }
     }
-    // Keep packets arriving until less than a block waits.
+    // Keep packets arriving until less than a block waits (2 s bound).
     bool drain()
     {
-        for (int i = 0; i < 2000; ++i) {
+        const long long until = nowMs() + 2000;
+        while (nowMs() < until) {
             if (dsp.pendingInputSamples() < static_cast<std::size_t>(kBlock)) {
                 return true;
             }
@@ -92,7 +124,8 @@ struct Feeder {
 
 bool waitHeld()
 {
-    for (int i = 0; i < 2000; ++i) {
+    const long long until = nowMs() + 2000;
+    while (nowMs() < until) {
         if (WdspChannel::workerHandoffHeldForTest()) {
             return true;
         }
@@ -115,6 +148,17 @@ double rms(const float* x, std::size_t n)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    if (const char* env = std::getenv("HL2_RX_OUTPUT_READY_RATE")) {
+        kInputRateHz = std::atoi(env);
+    }
+    if (kInputRateHz != 48000 && kInputRateHz != 96000 && kInputRateHz != 192000
+        && kInputRateHz != 384000) {
+        std::fprintf(stderr, "FAIL: input rate %d is not an HL2 rate\n", kInputRateHz);
+        return 1;
+    }
+    std::fprintf(stderr, "input rate %d Hz, tone %.0f Hz\n", kInputRateHz, kToneHz);
+    arm("configure", 20);
+    std::thread(watchdog).detach();
 
     Hl2RxDsp dsp;
     Hl2RxDsp::Config cfg;
@@ -133,7 +177,11 @@ int main(int argc, char** argv)
         return 1;
     }
     const std::size_t outBlock = dsp.channelOutputBlockSize();
-    check(outBlock == 64, "384 kHz in, 24 kHz out: 64 audio samples per 1024-sample block");
+    check(outBlock == static_cast<std::size_t>(kBlock) * kAudioRateHz / kInputRateHz,
+          "audio samples per input block follow the rate ratio");
+    // Mirrors Hl2RxDsp::processIqBlock: input waiting beyond this is dropped.
+    const std::size_t holdCap = std::max<std::size_t>(
+        2 * kBlock, static_cast<std::size_t>(kInputRateHz) * Hl2RxDsp::kMaxHeldInputMs / 1000);
 
     std::vector<float> left;
     QObject::connect(&dsp, &Hl2RxDsp::audioReady, &dsp, [&](const std::vector<float>& pcm) {
@@ -143,19 +191,35 @@ int main(int argc, char** argv)
     });
 
     Feeder feed{dsp};
+    arm("warm-up", 20);
     feed.paced(kInputRateHz / 4);   // AGC and filters settle
     check(feed.drain(), "warm-up drains");
+    check(dsp.heldInputDrops() == 0, "no input dropped during warm-up");
     const std::size_t settledAt = left.size();
 
     constexpr int kCycles = 24;
     int heldCycles = 0;
     for (int cycle = 0; cycle < kCycles; ++cycle) {
+        arm("a held-worker cycle", 10);
         WdspChannel::setWorkerHandoffHoldForTest(true);
         feed.burst(kBlock);
         const bool held = waitHeld();
         heldCycles += held ? 1 : 0;
-        feed.burst(2 * kBlock);   // arrives while the worker is late
+        if (!held) {
+            WdspChannel::setWorkerHandoffHoldForTest(false);
+            check(false, "the worker reaches its handoff after one block");
+            break;
+        }
+        // Up to two blocks arrive while the worker is late, never past the cap.
+        const std::size_t waiting = dsp.pendingInputSamples();
+        const std::size_t room = holdCap > waiting + kEp6BlockSamples
+            ? holdCap - waiting - (kEp6BlockSamples - 1) : 0;
+        feed.burst(static_cast<int>(std::min<std::size_t>(2 * kBlock, room)));
         WdspChannel::setWorkerHandoffHoldForTest(false);
+        if (dsp.heldInputDrops() != 0) {
+            check(false, "no input dropped while the worker was late (cap below the burst)");
+            break;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
         if (!feed.drain()) {
             check(false, "input drains once the worker is released");
@@ -163,6 +227,7 @@ int main(int argc, char** argv)
         }
     }
     WdspChannel::setWorkerHandoffHoldForTest(false);
+    arm("the audio checks", 20);
     check(heldCycles == kCycles, "the worker was held in every cycle");
 
     const WdspProcessTally::Counts c = dsp.processTally();
@@ -181,11 +246,10 @@ int main(int argc, char** argv)
     check(dsp.heldInputDrops() == 0, "no input dropped while the worker was late");
     check(c.ok == exchanged, "every whole input block was exchanged, once");
     check(left.size() == exchanged * outBlock,
-          "audio sample count is conserved: 64 out per 1024 in");
+          "audio sample count is conserved: outBlock out per 1024 in");
 
-    // Stale splice: a block equal to the one two blocks (128 samples) earlier.
-    // A 1 kHz tone at 24 kHz is 5.33 cycles per 128 samples, so a live block
-    // differs from that one by about 1.7x its RMS.
+    // Stale splice: a block equal to the one two blocks earlier. At 1.1 kHz a
+    // live block differs from that one by at least 0.4x its RMS (48 kHz).
     const std::size_t blocks = left.size() / outBlock;
     const std::size_t first = settledAt / outBlock + 2;
     int repeats = 0;
@@ -232,8 +296,8 @@ int main(int argc, char** argv)
                  blocks - std::min(blocks, first), repeats, worstRepeat, steps, worstStep,
                  worstInterior);
     check(blocks > first + 60, "enough audio blocks after warm-up to judge");
-    check(repeats == 0, "no audio block repeats the one 128 samples earlier");
-    check(steps == 0, "no phase step at a 64-sample block boundary");
+    check(repeats == 0, "no audio block repeats the one two blocks earlier");
+    check(steps == 0, "no phase step at an output block boundary");
 
     if (g_failures == 0) {
         std::fprintf(stderr, "hl2_rx_output_ready_test: PASS\n");
