@@ -80,7 +80,8 @@ public:
 
     // Single-row read (used by import verification).
     // Returns true and fills `value` iff the row exists.
-    bool readApp(const QString& key, QString& value);
+    // readOk distinguishes an absent row (true) from a failed read.
+    bool readApp(const QString& key, QString& value, bool* readOk = nullptr);
     qint64 appCount();
 
     // radio_settings — one versioned feature document per (family, radio, feature)

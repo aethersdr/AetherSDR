@@ -616,14 +616,17 @@ bool SettingsDatabase::removeStationAll(const QString& station)
     return true;
 }
 
-bool SettingsDatabase::readApp(const QString& key, QString& value)
+bool SettingsDatabase::readApp(const QString& key, QString& value, bool* readOk)
 {
+    if (readOk) { *readOk = false; }
     Statement stmt(m_db, "SELECT value FROM app_settings WHERE key = ?1;");
     if (!stmt.valid()) {
         return false;
     }
     bindText(stmt.get(), 1, key);
-    if (sqlite3_step(stmt.get()) != SQLITE_ROW) {
+    const int rc = sqlite3_step(stmt.get());
+    if (readOk) { *readOk = rc == SQLITE_ROW || rc == SQLITE_DONE; }
+    if (rc != SQLITE_ROW) {
         return false;
     }
     value = columnText(stmt.get(), 0);
