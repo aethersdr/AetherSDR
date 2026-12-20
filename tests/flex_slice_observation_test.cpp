@@ -92,6 +92,14 @@ private slots:
         s->setDecodedAudioReplacement(false);
         QVERIFY(s->audioMute());
         QVERIFY(s->flexAudioMute());
+
+        // Ending with the operator unmuted gives the radio its audio back.
+        s->setAudioMute(false);
+        s->setDecodedAudioReplacement(true);
+        QVERIFY(s->flexAudioMute());
+        s->setDecodedAudioReplacement(false);
+        QVERIFY(!s->audioMute());
+        QVERIFY(!s->flexAudioMute());
     }
 
     void parserRejectsMalformedIdentityAndPreservesAbsence()
