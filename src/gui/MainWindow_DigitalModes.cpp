@@ -1779,7 +1779,8 @@ bool MainWindow::startCquamFlex(SliceModel* s)
     };
 
     auto demod = std::make_unique<CquamDemodulator>();
-    demod->setIqPanBinder(makeBinder(m_radioModel.panadapter(panId)));
+    m_cquamIqPan = m_radioModel.panadapter(panId);
+    demod->setIqPanBinder(makeBinder(m_cquamIqPan));
     demod->setVolume(s->audioGain());
     demod->setPan(s->audioPan());
     demod->setAudioBandwidthHz(static_cast<float>(std::max(std::abs(s->filterLow()), std::abs(s->filterHigh()))));
@@ -1845,34 +1846,33 @@ bool MainWindow::startCquamFlex(SliceModel* s)
     m_cquamFlexConns << connect(s, &SliceModel::frequencyChanged, this,
                                 [applyOffset]() { applyOffset(true); });
     m_cquamFlexConns << connect(s, &SliceModel::panIdChanged, this,
-        [this, d, makeBinder, followPan, applyOffset,
-         boundPan = QPointer<PanadapterModel>(m_radioModel.panadapter(panId))](const QString& id) mutable {
-            if (boundPan) {
-                m_radioModel.requestPanIqBinding(boundPan, 0);
+        [this, d, makeBinder, followPan, applyOffset](const QString& id) {
+            if (m_cquamIqPan) {
+                m_radioModel.requestPanIqBinding(m_cquamIqPan, 0);
             }
-            boundPan = m_radioModel.panadapter(id);
-            d->rebindPan(id, makeBinder(boundPan));
+            m_cquamIqPan = m_radioModel.panadapter(id);
+            d->rebindPan(id, makeBinder(m_cquamIqPan));
             followPan();
             applyOffset(true);
         });
+    // The slice's mute button and Mute All act on the decoded audio.
+    m_cquamFlexConns << connect(s, &SliceModel::audioMuteChanged, d,
+                                [d](bool muted) { d->setMuted(muted); });
     followPan();
     applyOffset(true);
     qCInfo(lcAudio) << "C-QUAM: slice" << s->sliceId() << "decoding Flex DAX IQ on pan" << panId;
     return true;
 }
 
-void MainWindow::setCquamSliceMuted(bool muted)
+void MainWindow::setCquamSliceMuted(bool replaced)
 {
     SliceModel* s = m_radioModel.slice(m_cquamSliceId);
-    if (muted && !m_cquamMutedSlice && s) {
-        m_cquamPrevMute = s->audioMute();
-        s->setAudioMute(true);
-        m_cquamMutedSlice = true;
-    } else if (!muted && m_cquamMutedSlice) {
-        if (s) {
-            s->setAudioMute(m_cquamPrevMute);
-        }
-        m_cquamMutedSlice = false;
+    if (!s) {
+        return;
+    }
+    s->setDecodedAudioReplacement(replaced);
+    if (replaced && m_cquamDemod) {
+        m_cquamDemod->setMuted(s->audioMute());
     }
 }
 
@@ -1887,6 +1887,11 @@ void MainWindow::stopCquamFlex()
     m_cquamFlexConns.clear();
     disconnect(m_cquamPanConn);
     disconnect(m_cquamDemod.get(), nullptr, this, nullptr);
+    // Don't leave the pan's IQ Ch set to a channel the operator never chose.
+    if (m_cquamIqPan) {
+        m_radioModel.requestPanIqBinding(m_cquamIqPan, 0);
+        m_cquamIqPan = nullptr;
+    }
     m_cquamDemod.reset();
     setCquamSliceMuted(false);
     if (SliceModel* s = m_radioModel.slice(m_cquamSliceId)) {

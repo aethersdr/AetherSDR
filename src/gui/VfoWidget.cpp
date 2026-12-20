@@ -8011,8 +8011,10 @@ void VfoWidget::updateCquamBadge()
     const bool on = m_slice && m_slice->cquamEnabled();
     const bool locked = on && m_slice->cquamPilotLocked();
     m_cquamStatusLabel->setVisible(on);
-    m_cquamStatusLabel->setToolTip(locked ? tr("AM stereo: pilot locked")
-                                          : tr("AM stereo: no pilot, playing mono"));
+    const QString status = locked ? tr("AM stereo: pilot locked")
+                                  : tr("AM stereo: no pilot, playing mono");
+    m_cquamStatusLabel->setToolTip(status);
+    m_cquamStatusLabel->setAccessibleDescription(status);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_cquamStatusLabel,
         locked ? "QLabel { color: {{color.accent}}; font-size: 10px; font-weight: bold;"
                  " background: transparent; border: none; padding: 0; margin: 0; }"

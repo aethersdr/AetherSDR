@@ -45,6 +45,10 @@ public:
     // audio decoded here.
     void setPan(int pan) { m_pan = std::clamp(pan, 0, 100); }
     void setAudioBandwidthHz(float hz);
+    // The operator's slice mute, which applies to the decoded audio while it
+    // stands in for the radio's.
+    void setMuted(bool muted) { m_muted = muted; }
+    bool isMuted() const { return m_muted; }
     void  setFreqOffsetHz(float offsetHz);
     // The carrier is outside the IQ window: stop producing audio, so the
     // radio's mono AM takes over, until it is back inside.
@@ -77,6 +81,7 @@ private:
     bool    m_active{false};
     bool    m_flowing{false};
     bool    m_suspended{false};
+    bool    m_muted{false};
     bool    m_lastPilotLocked{false};
     float   m_volume{1.0f};
     int     m_pan{50};

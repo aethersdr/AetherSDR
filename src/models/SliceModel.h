@@ -200,7 +200,8 @@ public:
                                              : m_agcOffLevel; }
     bool    audioMute()   const { return m_externalReceiveAudioReplacement
                                       ? m_externalReceiveAudioMute
-                                      : m_audioMute; }
+                                      : m_decodedAudioReplacement ? m_decodedAudioMute
+                                                                  : m_audioMute; }
     bool    flexAudioMute() const { return m_audioMute; }
     // Display-owned Auto intent is local to this receiver's lifetime. It is
     // separate from engine-owned Auto and never replays radio state on reconnect.
@@ -332,6 +333,11 @@ public:
     void setRfGain(float gain);
     void setAudioPan(int pan);
     void setAudioMute(bool mute);
+    // Audio decoded on this computer (C-QUAM) stands in for the radio's. While
+    // active the radio stays muted, and audioMute()/setAudioMute() are the
+    // operator's mute of the decoded audio. Unlike the external receiver
+    // replacement below, nothing but mute changes hands.
+    void setDecodedAudioReplacement(bool active);
     void setExternalReceiveAudioReplacementMute(bool active,
                                                 bool restoreMute = false);
     // A FLEX band-stack recall persists the slice's current audio_mute value.
@@ -783,6 +789,8 @@ private:
     bool    m_locked{false};
     bool    m_qsk{false};
     bool    m_audioMute{false};
+    bool    m_decodedAudioReplacement{false};
+    bool    m_decodedAudioMute{false};
     bool    m_externalReceiveAudioReplacement{false};
     bool    m_externalReceiveFlexAudioSuppressed{false};
     bool    m_externalReceiveAudioMute{false};

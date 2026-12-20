@@ -2676,11 +2676,10 @@ private:
     // when a KiwiSDR serves the slice, else from Flex DAX IQ channel 1.
     std::unique_ptr<CquamDemodulator> m_cquamDemod;
     int  m_cquamSliceId{-1};
-    bool m_cquamMutedSlice{false};   // slice audio_mute is ours to restore
-    bool m_cquamPrevMute{false};
     QList<QMetaObject::Connection> m_cquamConns;
     QList<QMetaObject::Connection> m_cquamFlexConns;   // Flex path only
     QMetaObject::Connection m_cquamPanConn;
+    QPointer<PanadapterModel> m_cquamIqPan;   // pan bound to the IQ channel
     void setCquamForSlice(int sliceId, bool on);
     void routeCquam();
     void setKiwiCquamEnabled(int sliceId, bool on);

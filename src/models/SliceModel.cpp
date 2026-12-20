@@ -1684,6 +1684,13 @@ void SliceModel::setAudioMute(bool mute)
         }
         return;
     }
+    if (m_decodedAudioReplacement) {
+        if (m_decodedAudioMute != mute) {
+            m_decodedAudioMute = mute;
+            emit audioMuteChanged(mute);
+        }
+        return;
+    }
 
     if (confirmsControls()) {
         ++m_audioIntentRevisions[1];
@@ -1698,6 +1705,26 @@ void SliceModel::setAudioMute(bool mute)
             emit audioMuteChanged(audioMute());
         }
     }, [this, mute] { emit receiveAudioRequested({SliceAudioRequest::Field::Mute, int(mute)}); });
+}
+
+void SliceModel::setDecodedAudioReplacement(bool active)
+{
+    if (refuseOffThread(__func__) || active == m_decodedAudioReplacement) { return; }
+    m_decodedAudioReplacement = active;
+    if (active) {
+        m_decodedAudioMute = m_audioMute;
+        if (!m_audioMute) {
+            m_audioMute = true;
+            emit receiveAudioRequested({SliceAudioRequest::Field::Mute, 1,
+                                        SliceAudioRequest::Origin::ExternalReceiveSuppression});
+        }
+        return;
+    }
+    // An external receiver keeps the radio muted and restores it itself.
+    if (!m_externalReceiveAudioReplacement && m_audioMute != m_decodedAudioMute) {
+        m_audioMute = m_decodedAudioMute;
+        emit receiveAudioRequested({SliceAudioRequest::Field::Mute, int(m_audioMute)});
+    }
 }
 
 void SliceModel::setExternalReceiveAudioReplacementMute(bool active,
@@ -2162,8 +2189,8 @@ void SliceModel::applyChanges(const SliceDelta& d)
         if (mute != m_audioMute) {
             const bool previousVisibleMute = audioMute();
             m_audioMute = mute;
-            if (m_externalReceiveAudioReplacement
-                && m_externalReceiveFlexAudioSuppressed && !m_audioMute) {
+            if (((m_externalReceiveAudioReplacement && m_externalReceiveFlexAudioSuppressed)
+                 || m_decodedAudioReplacement) && !m_audioMute) {
                 m_audioMute = true;
                 emit receiveAudioRequested({SliceAudioRequest::Field::Mute, 1,
                                             SliceAudioRequest::Origin::ExternalReceiveSuppression});
@@ -2181,8 +2208,8 @@ void SliceModel::applyChanges(const SliceDelta& d)
         // audio is actually playing. FLEX may persist audio_mute in a band-
         // stack entry; the handoff path above prevents our Kiwi-only mute from
         // becoming that persisted value (#4209).
-        if (m_externalReceiveAudioReplacement
-            && m_externalReceiveFlexAudioSuppressed) {
+        if ((m_externalReceiveAudioReplacement && m_externalReceiveFlexAudioSuppressed)
+            || m_decodedAudioReplacement) {
             emit receiveAudioRequested({SliceAudioRequest::Field::Mute, 1,
                                         SliceAudioRequest::Origin::ExternalReceiveSuppression});
             if (!alive) {

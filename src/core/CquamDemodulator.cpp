@@ -202,7 +202,7 @@ void CquamDemodulator::onIqSamples(int channel, QVector<float> iq, int sampleRat
     m_lastSamples.start();
     setFlowing(true);
 
-    if (m_audioBuf.empty()) {
+    if (m_muted || m_audioBuf.empty()) {
         return;
     }
     QByteArray pcm(static_cast<qsizetype>(m_audioBuf.size() * sizeof(float)), Qt::Uninitialized);
