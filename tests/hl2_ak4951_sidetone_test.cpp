@@ -232,13 +232,13 @@ void rotation()
         check(s.volume == ccCwSidetoneVolume(64) && s.pitch == ccCwSidetonePitch(700),
               "with the volume and pitch it was started with");
 
-        c.setGatewareSidetone(true, 0, 700);
+        c.setGatewareSidetone(true, 0, 700, 0);
         check(MetisClientTestAccess::oneShotQueued(c) == 1,
               "a volume change queues only the volume bank on a running session");
         radioReports(c, 2, false);
         const Seen after = scan(c, 16);
         check(after.volume == ccCwSidetoneVolume(0), "sidetone off reaches the wire as volume 0");
-        c.setGatewareSidetone(true, 0, 900);
+        c.setGatewareSidetone(true, 0, 900, 0);
         check(MetisClientTestAccess::oneShotQueued(c) == 1,
               "a pitch change queues only the pitch bank");
     }
@@ -247,7 +247,7 @@ void rotation()
         MetisClient::Params p;
         p.hasCodec = false;   // Codec::None
         MetisClientTestAccess::startWithoutSocket(c, p);
-        c.setGatewareSidetone(false, 64, 700);
+        c.setGatewareSidetone(false, 64, 700, 0);
         check(MetisClientTestAccess::oneShotQueued(c) == 0, "a bare HL2 queues neither bank");
         const Seen s = scan(c, 32);
         check(s.volumeBanks == 0 && s.pitchBanks == 0, "a bare HL2 never writes 0x0f or 0x10");
@@ -274,7 +274,7 @@ void rotation()
         p.sidetoneVolume = 64;
         p.sidetonePitchHz = 700;
         MetisClientTestAccess::startWithoutSocket(c, p);
-        c.setGatewareSidetone(true, 10, 900);
+        c.setGatewareSidetone(true, 10, 900, 0);
         check(MetisClientTestAccess::oneShotQueued(c) == 2,
               "a volume and pitch change queues both banks");
         c.stop();
@@ -294,10 +294,10 @@ void rotation()
         MetisClientTestAccess::startWithoutSocket(c, p);
         const Cc other = ccTxFreq(7'030'000);
         MetisClientTestAccess::queueOneShot(c, other);
-        c.setGatewareSidetone(true, 10, 900);
+        c.setGatewareSidetone(true, 10, 900, 0);
         check(MetisClientTestAccess::oneShotQueued(c) == 3,
               "a frequency one-shot, then a volume and a pitch change, are queued");
-        c.setGatewareSidetone(false, 10, 900);
+        c.setGatewareSidetone(false, 10, 900, 0);
         check(MetisClientTestAccess::oneShotQueued(c) == 1,
               "leaving AK4951 drops the queued sidetone banks and keeps the other one-shot");
         bool otherSent = false;
@@ -354,7 +354,7 @@ void timingGate()
         check(s.volume == ccCwSidetoneVolume(64) && s.pitch == ccCwSidetonePitch(700),
               "an applied bank keeps repeating while the keyer is keyed");
 
-        c.setGatewareSidetone(true, 10, 700);
+        c.setGatewareSidetone(true, 10, 700, 0);
         check(!anyBank(c, 32, ccCwSidetoneVolume(10)),
               "immediate: a changed 0x0f waits while the last frame reports keyed");
         check(MetisClientTestAccess::oneShotQueued(c) == 1,
@@ -373,14 +373,14 @@ void timingGate()
         check(s.volume == ccCwSidetoneVolume(10), "rotation: then repeats the new value");
 
         // An idle frame from BEFORE the change does not count.
-        c.setGatewareSidetone(true, 10, 900);
+        c.setGatewareSidetone(true, 10, 900, 0);
         check(!anyBank(c, 32, ccCwSidetonePitch(900)),
               "a changed 0x10 waits for a frame received after the change");
         radioReports(c, 5, false);
         check(anyBank(c, 32, ccCwSidetonePitch(900)), "and goes once one arrives idle");
 
         // A fresh idle report that is too old by the time the frame is built.
-        c.setGatewareSidetone(true, 20, 900);
+        c.setGatewareSidetone(true, 20, 900, 0);
         radioReports(c, 6, false);
         const qint64 late = MetisClientTestAccess::nowMs(c) + 1000;
         s = scanAt(c, 32, late);
@@ -409,8 +409,8 @@ void timingGate()
         radioReports(c, 1, false);
         Seen s = scan(c, 32);
         check(s.volumeBanks > 0, "applied on an idle radio");
-        c.setGatewareSidetone(false, 64, 700);
-        c.setGatewareSidetone(true, 64, 700);
+        c.setGatewareSidetone(false, 64, 700, 0);
+        c.setGatewareSidetone(true, 64, 700, 0);
         radioReports(c, 2, true);
         s = scan(c, 32);
         check(s.volumeBanks == 0 && s.pitchBanks == 0,

@@ -155,6 +155,38 @@ int main(int argc, char** argv)
         t.setBypass(true);
         CHECK(by.count() == 1 && by.takeFirst().at(0).toBool() == true);
         CHECK(t.isBypass() && st.count() == 2);
+        CHECK(!t.reportedBypass().has_value() && !t.reportedOperate().has_value());
+        TunerDelta unrelated;
+        unrelated.relayC1 = 42;
+        t.applyChanges(unrelated);
+        CHECK(!t.reportedBypass().has_value());
+        TunerDelta echoed;
+        echoed.operate = true;
+        echoed.bypass = true;
+        t.applyChanges(echoed);
+        CHECK(t.reportedBypass() == true && t.reportedOperate() == true);
+        t.setOperate(true);
+        t.setBypass(true);   // repeats the reported mode, so nothing is pending
+        CHECK(t.reportedBypass() == true && t.reportedOperate() == true);
+        const quint64 source = t.modeSourceGeneration();
+        t.setBypass(false);
+        CHECK(!t.reportedBypass().has_value());
+        echoed.bypass = false;
+        t.applyChanges(echoed);
+        CHECK(t.reportedBypass() == false);
+        t.setHandle("0x2001");
+        CHECK(!t.reportedBypass().has_value() && !t.reportedOperate().has_value()
+              && source != t.modeSourceGeneration());
+        TunerDelta current;
+        current.operate = true;
+        current.bypass = true;
+        t.applyChanges(current);
+        const quint64 beforeSwap = t.modeSourceGeneration();
+        TunerDelta swapped;
+        swapped.handle = QStringLiteral("0x2002");
+        t.applyChanges(swapped);
+        CHECK(!t.reportedBypass().has_value() && !t.reportedOperate().has_value()
+              && beforeSwap != t.modeSourceGeneration());
         t.autoTune();                                      // no direct conn → relay intent
         CHECK(at.count() == 1);
         CHECK(direct.count() == 0);   // relayed start never reports a direct tune

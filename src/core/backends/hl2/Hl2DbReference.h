@@ -37,6 +37,12 @@ public:
         m_fullScaleMeasured = true;
     }
 
+    void clearFullScaleDbm() noexcept
+    {
+        m_fullScaleDbm = kFullScaleDbmAtZeroGain;
+        m_fullScaleMeasured = false;
+    }
+
     double fullScaleDbm() const noexcept { return m_fullScaleDbm; }
 
     bool isCalibrated() const noexcept { return m_fullScaleMeasured; }

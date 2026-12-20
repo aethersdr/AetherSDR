@@ -20,6 +20,7 @@
 
 #include "core/backends/hl2/Hl2ControlRequest.h"
 #include "core/backends/hl2/Hl2BandMemoryPolicy.h"
+#include "core/backends/hl2/Hl2CodecMic.h"
 #include "core/backends/hl2/Hl2Settings.h"
 #include "core/backends/hl2/Hl2TxDsp.h"
 #include "core/backends/hl2/MetisProtocol.h"
@@ -56,6 +57,7 @@ public:
         bool gatewareSidetone = false;
         int sidetoneVolume = 0;
         int sidetonePitchHz = 600;
+        int cwHangTimeMs = 0;
 
         bool gatewareKeyer = false;
         CwKeyerSettings keyer;
@@ -132,7 +134,10 @@ public:
 
     Q_INVOKABLE void setLocalCodec(bool present);
 
-    Q_INVOKABLE void setGatewareSidetone(bool present, int volume, int pitchHz);
+    Q_INVOKABLE void setCodecMicCapture(bool on);
+    [[nodiscard]] bool codecMicCapture() const noexcept { return m_codecMicCapture; }
+
+    Q_INVOKABLE void setGatewareSidetone(bool present, int volume, int pitchHz, int cwHangTimeMs);
 
     void setGatewareKeyer(bool present, const CwKeyerSettings& keyer);
 
@@ -256,6 +261,7 @@ signals:
     void linkDown();
     void iqBlockReady(const std::vector<std::complex<float>>& block);
     void iqBlocksReady(const std::vector<std::vector<std::complex<float>>>& blocks);
+    void codecMicReady(const std::vector<float>& mono48);
     void dropsUpdated(quint64 drops);
     void rxSequenceGap(quint32 lost);
     void linkCountersUpdated(const AetherSDR::hl2::MetisClient::LinkCounters& c);
@@ -583,6 +589,10 @@ private:
     std::atomic<bool> m_running{false};
     bool m_linkUp = false;
     std::vector<std::vector<std::complex<float>>> m_blocks;
+    bool m_codecMicCapture = false;
+    CodecMicDecimator m_codecMicDecimator;
+    std::vector<std::int16_t> m_codecMicRounds;
+    std::vector<float> m_codecMicPending;
     Hl2Telemetry m_telemetry;
     bool m_radioPttArmed = false;
     std::uint32_t m_pttFenceSeq = 0;

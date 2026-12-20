@@ -1919,10 +1919,10 @@ void AppletPanel::setMicLevelMeterState(MicMeterSessionState session,
         m_phoneCwApplet->setMicLevelMeterState(session, available);
 }
 
-void AppletPanel::setSelectableMicInputs(bool selectable)
+void AppletPanel::setSelectableMicInputs(bool selectable, const QStringList& inputs)
 {
     if (m_phoneCwApplet)
-        m_phoneCwApplet->setSelectableMicInputs(selectable);
+        m_phoneCwApplet->setSelectableMicInputs(selectable, inputs);
 }
 
 void AppletPanel::setProfilesVisible(bool visible)

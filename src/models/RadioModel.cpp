@@ -868,6 +868,7 @@ void RadioModel::setupBackend(const QString& family)
         // published under this radio's rows.
         if (auto* offline = ensureOfflineHealth(m_family))
             m_backend->setOfflineHealthSource(offline);
+        m_backend->setHostMicrophoneHeld(m_hostMicHeld);
 
         if (auto* flex = dynamic_cast<FlexBackend*>(m_backend.get())) {
             flex->setModelProvider([this]{ return m_model; });
@@ -1911,6 +1912,7 @@ void RadioModel::teardownBackend()
     m_radioPttKeyed = false;             // and so does the key that followed it
     m_radioPttInput = {};
     m_radioPttProducer = {};
+    m_radioMicProducer = {};
     m_tgxlTune.reset();
     m_tgxlConfirmTimer.stop();
     if (m_backend) {
@@ -2272,6 +2274,9 @@ RadioModel::RadioModel(QObject* parent)
     connect(&m_daxTxGuardTimer, &QTimer::timeout, this, &RadioModel::refreshDaxTxOwnershipGuards);
     connect(this, &RadioModel::profileLoadStarted, this, &RadioModel::refreshDaxTxOwnershipGuards);
     connect(this, &RadioModel::profileLoadCompleted, this, &RadioModel::refreshDaxTxOwnershipGuards);
+    connect(this, &RadioModel::radioTransmitConfirmed, this, [this](bool keyed) {
+        m_tuneStopIdle = keyed ? 0 : m_tuneStopAwaitingIdle;
+    });
     connect(this, &RadioModel::radioTransmitConfirmed, this, &RadioModel::observePttForSelection);
     connect(this, &RadioModel::connectionStateChanged, this, &RadioModel::publishDaxTxOwnership);
     connect(this, &RadioModel::capabilitiesChanged, this, &RadioModel::publishDaxTxOwnership);
@@ -2553,6 +2558,34 @@ RadioModel::RadioModel(QObject* parent)
                 || m_transmitModel.cwPitch() != hz) { return; }
             m_cwPitchHandedToBackend = hz;
         }
+    });
+
+    // The rest of the CW surface a client-owned-CW backend keeps: an edit made
+    // while it connects is dropped by dispatchTransmitControl(), and no later
+    // edge repeats it. Nothing here keys; an unchanged value is a no-op there.
+    connect(this, &RadioModel::connectionStateChanged, this,
+            [this](bool connected) {
+        if (!connected || !m_backend
+            || !backendCapabilities().clientSettingsDomains.testFlag(
+                RadioCapabilities::ClientSettingsDomain::Cw)) {
+            return;
+        }
+        using Field = TransmitControlRequest::Field;
+        const QPointer<RadioModel> alive(this);
+        const QPointer<IRadioBackend> backend(m_backend.get());
+        const quint64 generation = m_backendReceiverGeneration;
+        const auto hand = [&](Field field, const TransmitControlRequest::Value& value) {
+            backend->requestTransmitControl({field, value}, TunePowerContext::Deferred);
+            return alive && backend && m_backendReceiverGeneration == generation;
+        };
+        const TransmitModel& tx = m_transmitModel;
+        (void)(hand(Field::CwDelay, tx.cwDelay())
+               && hand(Field::CwSidetone, tx.cwSidetone())
+               && hand(Field::CwMonitorGain, tx.monGainCw())
+               && hand(Field::CwSpeed, tx.cwSpeed())
+               && hand(Field::CwIambic, tx.cwIambic())
+               && hand(Field::CwIambicMode, tx.cwIambicMode())
+               && hand(Field::CwSwap, tx.cwSwapPaddles()));
     });
 
     // Primary keying intents have one typed route on every backend. Admission
@@ -3991,6 +4024,12 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
             m_radioTransmitting = radioTx;
             m_interlockState = state;
             m_daxTxSelectionRxObserved = radioReceivingForTransmitDax();
+            // UNKEY_REQUESTED can still have RF up. Wait for a settled state
+            // reported after this stop, even if the UI has already gone idle.
+            // NOT_READY is settled too: a radio that refuses TUNE reports it.
+            m_tuneStopIdle = (state == QLatin1String("READY") || state == QLatin1String("RECEIVE")
+                              || state == QLatin1String("NOT_READY"))
+                ? m_tuneStopAwaitingIdle : 0;
             emit radioTransmittingChanged(radioTx);
 
             // Hardware PTT (mic, ACC, RCA TXREQ) and VOX key the radio without
@@ -5911,6 +5950,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
         // stream so D-STAR is emitted only when that selected slice is DSTR.
         syncDigitalVoiceTxSelection(true);
         emit localTransmitEngaged();
+        engageRadioMicrophone(source);
     }
     // Key through the SEAM, not with a raw Flex command. This used to be
     // sendCmd("xmit N"), which meant IRadioBackend::setKeying had no callers at

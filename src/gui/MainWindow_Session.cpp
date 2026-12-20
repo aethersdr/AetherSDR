@@ -1883,9 +1883,18 @@ void MainWindow::wireRadioModel()
     // before capture starts.
     bindPcMicGain(m_radioModel.transmitModel(), this,
                   [this](int percent) { m_audio->setPcMicGain(percent); });
+    // The mode can change on any thread; deliver the current value, not the
+    // emitted one, so two writers cannot arrive out of order.
+    connect(m_audio, &AudioEngine::daxTxModeChanged, &m_radioModel, [this](bool) {
+        m_radioModel.setHostMicrophoneHeld(m_audio->isDaxTxMode());
+    });
+    m_radioModel.setHostMicrophoneHeld(m_audio->isDaxTxMode());
     // Start/stop PC audio TX when mic_selection changes
     connect(&m_radioModel.transmitModel(), &TransmitModel::micStateChanged,
-            this, [this]() {
+            this, [this, previousSelection = QString()]() mutable {
+        const QString selection = m_radioModel.transmitModel().micSelection();
+        const bool selectionChanged = selection != previousSelection;
+        previousSelection = selection;
 #ifdef Q_OS_MACOS
         const bool allowBluetoothTelephonyOutput =
             m_radioModel.transmitModel().micSelection() == "PC";
@@ -1900,7 +1909,11 @@ void MainWindow::wireRadioModel()
             // DAX bridge was running, switching mic_selection to PC for plain
             // SSB never started mic capture, so onTxAudioReady never fired and
             // there was no modulating audio. Accept either stream.
-            if (!m_audio->isTxStreaming() && m_audio->hasAnyTxStream()) {
+            if (!m_audio->isTxStreaming()
+                && txCaptureStartOnMicSelection(m_radioModel.isConnected(),
+                                                m_radioModel.backendCapabilities(),
+                                                selectionChanged,
+                                                m_audio->hasAnyTxStream())) {
                 audioStartTx(m_radioModel.radioAddress(), 4991);
             }
         } else {

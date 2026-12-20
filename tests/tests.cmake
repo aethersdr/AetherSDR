@@ -1991,6 +1991,15 @@ target_include_directories(hl2_ak4951_keyer_test PRIVATE src tests)
 target_link_libraries(hl2_ak4951_keyer_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_ak4951_keyer_test COMMAND hl2_ak4951_keyer_test)
 
+# The AK4951 gateware keyer's hang time in register 0x10 (#7870): the CW
+# break-in delay reaches it, clamped to 10 bits, only while the keyer reports
+# idle, Break In on or off alike, and never on a bare HL2.
+add_executable(hl2_ak4951_hang_time_test
+    tests/hl2_ak4951_hang_time_test.cpp)
+target_include_directories(hl2_ak4951_hang_time_test PRIVATE src tests)
+target_link_libraries(hl2_ak4951_hang_time_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_ak4951_hang_time_test COMMAND hl2_ak4951_hang_time_test)
+
 # The CL1 external reference, in the two places it fails silently: the OFF-table
 # recovery record (released only on a CONFIRMED send, kept per radio) and the
 # connect that restores "CL1 on" beside a stale manual ppb. Nothing about CL1 is
@@ -2003,6 +2012,12 @@ add_executable(hl2_cl1_reference_test
 target_include_directories(hl2_cl1_reference_test PRIVATE src tests)
 target_link_libraries(hl2_cl1_reference_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_cl1_reference_test COMMAND hl2_cl1_reference_test)
+
+add_executable(hl2_level_cal_test
+    tests/hl2_level_cal_test.cpp)
+target_include_directories(hl2_level_cal_test PRIVATE src tests)
+target_link_libraries(hl2_level_cal_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_level_cal_test COMMAND hl2_level_cal_test)
 
 # HL2 wideband bandscope (EP4) parser — the 12-bit ADC codes, the 20-bit
 # sequence counter and its forward-gap guard. Same shape as the target above:
@@ -2894,6 +2909,15 @@ add_executable(hl2_slice_meter_lifecycle_test tests/hl2_slice_meter_lifecycle_te
 target_include_directories(hl2_slice_meter_lifecycle_test PRIVATE src tests)
 target_link_libraries(hl2_slice_meter_lifecycle_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME hl2_slice_meter_lifecycle_test COMMAND hl2_slice_meter_lifecycle_test)
+
+# The HL2 companion-board (AK4951) microphone as a transmit source (#7869):
+# the EP6 mic word for numRx 1..4, the 96/192/384 kHz sample-and-hold undone,
+# a 1 kHz tone at a known level through decode -> 48 -> 24 kHz -> TX DSP input,
+# and the PC/MIC choice with and without the codec. Socket-free.
+add_executable(hl2_codec_mic_test tests/hl2_codec_mic_test.cpp)
+target_include_directories(hl2_codec_mic_test PRIVATE src tests)
+target_link_libraries(hl2_codec_mic_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME hl2_codec_mic_test COMMAND hl2_codec_mic_test)
 
 # HL2 backend seam on a default-constructed backend: capabilities, link edges,
 # span policy, CW hang ownership, tune drive and its health rows, notch ids,
@@ -13660,6 +13684,7 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    hl2_codec_mic_test
     adaptive_throttle_echo_order_test
     dsp_advanced_parameters_test
     dsp_advanced_parameters_gui_test

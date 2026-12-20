@@ -30,6 +30,7 @@
 #include "core/AppSettings.h"
 #include "core/RadioSettingsScope.h"
 #include "core/backends/hl2/Hl2FreqCal.h"
+#include "core/backends/hl2/Hl2LevelCal.h"
 #include "core/backends/hl2/Hl2Settings.h"
 
 #include <QByteArray>
@@ -234,6 +235,7 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
 
     m_metis = new MetisClient(nullptr);
     m_txDsp = new Hl2TxDsp(nullptr);
+    m_codecMicResampler = std::make_unique<hl2::CodecMicResampler>();
     m_ids.reset(1);
     m_rx.assign(1, Receiver{});
 
@@ -313,6 +315,8 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         const TxCoordinator::Completion completion = std::exchange(m_cwHangCompletion, {});
         applyKeying(false, m_cwHangOperation, completion, true);
     });
+
+    connect(m_metis, &MetisClient::codecMicReady, this, &Hl2Backend::onCodecMic);
 
     connect(m_metis, &MetisClient::iqBlocksReady, this,
             [this](const std::vector<std::vector<std::complex<float>>>& blocks) {
@@ -1937,7 +1941,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.panSpanModel = span;
 
     PanAmplitudeModel amplitude;
-    amplitude.calibratedDbm = m_dbRef.isCalibrated();
+    amplitude.calibratedDbm = false;
     amplitude.binsAbsolute = true;
     amplitude.clientPersistsDbmRange = true;
     c.panAmplitude = amplitude;
@@ -2065,7 +2069,10 @@ RadioCapabilities Hl2Backend::capabilities() const
     if (m_connected)
         c.widebandConverterView = widebandConverterViewRecord();
     c.hasProfiles = false;
-    c.hasSelectableMicInputs = false;
+    c.hasSelectableMicInputs = m_hw.hasCodecMicInput();
+    if (m_hw.hasCodecMicInput()) {
+        c.micInputSet = RadioCapabilities::MicInputSet{hl2::micInputNames(true)};
+    }
     c.hasDownwardExpander = false;
     c.hasAgcThreshold = true;
 
@@ -2200,6 +2207,13 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
         qCInfo(lcHl2) << "HL2: frequency calibration" << m_freqCalPpb << "ppb"
                       << "— effective clock"
                       << Hl2FreqCal::effectiveClockHz(m_freqCalPpb) << "Hz";
+    if (const auto fullScale = Hl2LevelCal::loadFullScaleDbm(
+            RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial))) {
+        m_dbRef.setFullScaleDbm(*fullScale);
+        qCInfo(lcHl2) << "HL2: RX level calibration, full scale" << *fullScale << "dBm";
+    } else {
+        m_dbRef.clearFullScaleDbm();
+    }
 
     loadBoardIdentity(request.version);
     normalizeCl1Calibration("restored settings disagree");
@@ -2315,6 +2329,7 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
     mp.gatewareSidetone = m_hw.hasGatewareSidetone();
     mp.sidetoneVolume   = hl2::sidetoneVolumeFor(m_cwSidetoneOn, m_cwMonitorGainPct);
     mp.sidetonePitchHz  = m_cwPitchHz;
+    mp.cwHangTimeMs     = m_cwBreakInDelayMs;
     mp.gatewareKeyer    = m_hw.hasGatewareKeyer();
     mp.keyer            = m_cwKeyer;
     mp.cl1RefClock = m_hw.cl1RefClock;
@@ -2996,12 +3011,22 @@ ReceiveDispatch Hl2Backend::requestTransmitControl(const TransmitControlRequest&
         m_cwKeyer.swapPaddles = std::get<bool>(request.value);
         pushGatewareKeyer();
         return ReceiveDispatch::LocalOnly;
-    case Field::ProcessorEnabled: case Field::ProcessorLevel:
-    case Field::CwBreakIn: case Field::CwDelay: case Field::CwMonitorPan:
+    case Field::CwDelay:
+        m_cwBreakInDelayMs = std::get<int>(request.value);
+        pushGatewareSidetone();
         return ReceiveDispatch::LocalOnly;
-    case Field::MicInput:
-        return std::get<QString>(request.value) == QLatin1String("PC")
-            ? ReceiveDispatch::LocalOnly : ReceiveDispatch::Unsupported;
+    case Field::ProcessorEnabled: case Field::ProcessorLevel:
+    case Field::CwBreakIn: case Field::CwMonitorPan:
+        return ReceiveDispatch::LocalOnly;
+    case Field::MicInput: {
+        const std::optional<hl2::MicSource> next =
+            hl2::micSourceFor(std::get<QString>(request.value), m_hw.hasCodecMicInput());
+        if (!next) {
+            return ReceiveDispatch::Unsupported;
+        }
+        selectMicSource(*next);
+        return ReceiveDispatch::LocalOnly;
+    }
     case Field::TuneMode: case Field::MicAccessory: case Field::Dax:
     case Field::MonitorEnabled: case Field::MonitorLevel: case Field::VoxEnabled:
     case Field::VoxLevel: case Field::VoxDelay: case Field::MicBoost:
@@ -3926,6 +3951,9 @@ void Hl2Backend::applyKeying(bool key, const TxCoordinator::Operation& operation
     const bool keyChanged = m_keyed != key;
     if (keyChanged && !key) {
         m_sinceUnkey.start();
+        // The codec mic context lives for one over: the next key-on hands a
+        // new one, or an empty one when that over is not the operator's voice.
+        m_radioMicContext = {};
     }
     if (keyChanged && key) {
         m_keyedSwrGateClears = 0;
@@ -4219,11 +4247,12 @@ void Hl2Backend::pushGatewareSidetone()
         m_pendingConnect->mp.gatewareSidetone = present;
         m_pendingConnect->mp.sidetoneVolume = volume;
         m_pendingConnect->mp.sidetonePitchHz = m_cwPitchHz;
+        m_pendingConnect->mp.cwHangTimeMs = m_cwBreakInDelayMs;
     }
     if (m_metis) {
         QMetaObject::invokeMethod(m_metis, "setGatewareSidetone", Qt::QueuedConnection,
                                   Q_ARG(bool, present), Q_ARG(int, volume),
-                                  Q_ARG(int, m_cwPitchHz));
+                                  Q_ARG(int, m_cwPitchHz), Q_ARG(int, m_cwBreakInDelayMs));
     }
 }
 
@@ -4434,6 +4463,17 @@ void Hl2Backend::applyHardwareOptions(const Hl2HardwareOptions& next, bool persi
     if (m_hw.hasGatewareKeyer() != before.hasGatewareKeyer()) {
         pushGatewareKeyer();
     }
+    if (m_hw.hasCodecMicInput() != before.hasCodecMicInput()) {
+        if (!m_hw.hasCodecMicInput() && m_micSource == hl2::MicSource::Codec) {
+            selectMicSource(hl2::MicSource::Pc);
+            TransmitDelta delta;
+            delta.micSelection = QStringLiteral("PC");
+            emit transmitChanged(delta);
+        }
+        if (m_connected) {
+            emit capabilitiesChanged();
+        }
+    }
     if (m_hw.hasLocalCodec() != before.hasLocalCodec()) {
         m_codecHavePrev = false;
         QMetaObject::invokeMethod(m_metis, "setLocalCodec", Qt::QueuedConnection,
@@ -4463,6 +4503,14 @@ void Hl2Backend::applyHardwareOptions(const Hl2HardwareOptions& next, bool persi
         applyBandFilter("hardware options");
         publishWideState();
     }
+}
+
+std::optional<int> Hl2Backend::pendingCwHangTimeMsForTest() const
+{
+    if (!m_pendingConnect) {
+        return std::nullopt;
+    }
+    return m_pendingConnect->mp.cwHangTimeMs;
 }
 
 std::optional<std::pair<bool, std::uint32_t>> Hl2Backend::pendingCl1ReferenceForTest() const
@@ -4514,6 +4562,124 @@ void Hl2Backend::applyFreqCalPpb(int ppb, bool persist)
     repushAllFrequencies();
 }
 
+QString Hl2Backend::applyRxFullScaleDbm(std::optional<double> fullScaleDbm)
+{
+    if (m_radioSerial.isEmpty()) {
+        return QStringLiteral("levelcal: no radio identity yet — connect the radio first");
+    }
+    if (!Hl2LevelCal::saveFullScaleDbm(
+            RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial), fullScaleDbm)) {
+        return QStringLiteral("levelcal: the settings store refused the write; nothing changed");
+    }
+    if (fullScaleDbm) {
+        m_dbRef.setFullScaleDbm(*fullScaleDbm);
+    } else {
+        m_dbRef.clearFullScaleDbm();
+    }
+    qCInfo(lcHl2) << "HL2: RX level calibration, full scale" << m_dbRef.fullScaleDbm()
+                  << "dBm" << (fullScaleDbm ? "(measured)" : "(derived default)");
+    for (auto& r : m_rx) {
+        r.sMeter.reset();
+    }
+    emit capabilitiesChanged();
+    return {};
+}
+
+QVariantMap Hl2Backend::levelCalReport() const
+{
+    return QVariantMap{
+        {QStringLiteral("fullScaleDbm"), m_dbRef.fullScaleDbm()},
+        {QStringLiteral("derivedFullScaleDbm"), hl2::Hl2DbReference::kFullScaleDbmAtZeroGain},
+        {QStringLiteral("calibrated"), m_dbRef.isCalibrated()},
+        {QStringLiteral("minFullScaleDbm"), Hl2LevelCal::kMinFullScaleDbm},
+        {QStringLiteral("maxFullScaleDbm"), Hl2LevelCal::kMaxFullScaleDbm},
+    };
+}
+
+void Hl2Backend::invokeLevelCal(const QString& verb, quint64 requestId, const QVariant& arg)
+{
+    auto refuse = [this, requestId](const QString& reason) {
+        if (requestId != 0) {
+            emit extensionError(requestId, reason);
+        }
+    };
+    std::optional<double> target;
+    double readDbm = 0.0;
+    if (verb == QLatin1String("levelcal.get")) {
+        if (requestId != 0) {
+            emit extensionResult(requestId, levelCalReport());
+        }
+        return;
+    }
+    if (verb == QLatin1String("levelcal.set")) {
+        bool ok = false;
+        const double dbm = arg.toDouble(&ok);
+        if (!ok || !std::isfinite(dbm) || dbm < Hl2LevelCal::kMinFullScaleDbm
+            || dbm > Hl2LevelCal::kMaxFullScaleDbm) {
+            refuse(QStringLiteral("levelcal: full scale must be %1 to %2 dBm")
+                       .arg(Hl2LevelCal::kMinFullScaleDbm)
+                       .arg(Hl2LevelCal::kMaxFullScaleDbm));
+            return;
+        }
+        target = dbm;
+    } else if (verb == QLatin1String("levelcal.calibrate")) {
+        const QVariantMap m = arg.toMap();
+        bool knownOk = false;
+        const double knownDbm = m.value(QStringLiteral("knownDbm")).toDouble(&knownOk);
+        const auto* ids = m_ids.byUi(m.value(QStringLiteral("slice"), -1).toInt());
+        Receiver* r = ids ? rx(ids->ddcIndex) : nullptr;
+        if (!knownOk || !std::isfinite(knownDbm)) {
+            refuse(QStringLiteral("levelcal: no known signal level given"));
+            return;
+        }
+        if (transmitPathBusy()) {
+            refuse(QStringLiteral("levelcal: not while transmitting"));
+            return;
+        }
+        if (m_lastFrontEndOverload.level != AetherSDR::FrontEndLevel::Unobserved
+            && m_lastFrontEndOverload.level != AetherSDR::FrontEndLevel::Clean) {
+            refuse(QStringLiteral("levelcal: the receiver is overloaded; lower the RF gain or "
+                                  "the signal and try again"));
+            return;
+        }
+        if (!r || !r->dsp) {
+            refuse(QStringLiteral("levelcal: no receiver for slice %1")
+                       .arg(m.value(QStringLiteral("slice"), -1).toInt()));
+            return;
+        }
+        if (!r->sMeter.hasValue()) {
+            refuse(QStringLiteral("levelcal: that slice has no S-meter reading yet"));
+            return;
+        }
+        readDbm = r->sMeter.value();
+        target = Hl2LevelCal::fullScaleFromReading(m_dbRef.fullScaleDbm(), knownDbm, readDbm);
+        if (!target) {
+            refuse(QStringLiteral("levelcal: the slice reads %1 dBm for a %2 dBm signal; that "
+                                  "puts full scale outside %3 to %4 dBm (more than 20 dB from "
+                                  "the datasheet value) — check the signal and the level entered")
+                       .arg(readDbm, 0, 'f', 1)
+                       .arg(knownDbm, 0, 'f', 1)
+                       .arg(Hl2LevelCal::kMinFullScaleDbm)
+                       .arg(Hl2LevelCal::kMaxFullScaleDbm));
+            return;
+        }
+    } else if (verb != QLatin1String("levelcal.reset")) {
+        refuse(QStringLiteral("hl2: unknown verb %1").arg(verb));
+        return;
+    }
+    if (const QString reason = applyRxFullScaleDbm(target); !reason.isEmpty()) {
+        refuse(reason);
+        return;
+    }
+    if (requestId != 0) {
+        QVariantMap report = levelCalReport();
+        if (verb == QLatin1String("levelcal.calibrate")) {
+            report.insert(QStringLiteral("readDbm"), readDbm);
+        }
+        emit extensionResult(requestId, report);
+    }
+}
+
 void Hl2Backend::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                                TxAudioSource source,
                                const TxCoordinator::Context& context)
@@ -4532,6 +4698,12 @@ void Hl2Backend::submitTxAudioBlock(const QByteArray& int16Stereo, int sampleRat
     }
     if (!m_txDsp || !m_keyed || int16Stereo.isEmpty())
         return;
+    if (!hl2::hostBlockPasses(m_micSource, source, strip.passesStrip)) {
+        return;
+    }
+    if (m_micSource == hl2::MicSource::Codec) {
+        m_otherTxAudioMs = TxCoordinator::monotonicMs();
+    }
     m_txAudioClientLeveled =
         m_txAudioClientLeveled || (source == TxAudioSource::ClientLeveled);
     m_txAudioEngineGenerated =
@@ -4557,6 +4729,57 @@ void Hl2Backend::submitTxAudioBlock(const QByteArray& int16Stereo, int sampleRat
     QMetaObject::invokeMethod(m_txDsp,
                               [dsp = m_txDsp, mono = std::move(mono), source, context, strip] {
         dsp->processAudioBlock(mono, source, context, strip);
+    }, Qt::QueuedConnection);
+}
+
+void Hl2Backend::setRadioMicrophoneContext(const TxCoordinator::Context& context)
+{
+    m_radioMicContext = context;
+}
+
+void Hl2Backend::setHostMicrophoneHeld(bool held)
+{
+    m_hostMicHeld = held;
+}
+
+void Hl2Backend::selectMicSource(hl2::MicSource source)
+{
+    const hl2::MicSource next = m_hw.hasCodecMicInput() ? source : hl2::MicSource::Pc;
+    if (next != m_micSource) {
+        m_micSource = next;
+        m_otherTxAudioMs = -1;
+        qCInfo(lcHl2) << "HL2: microphone input"
+                      << (next == hl2::MicSource::Codec ? "MIC (AK4951 codec)" : "PC");
+    }
+    if (m_metis) {
+        QMetaObject::invokeMethod(m_metis, "setCodecMicCapture", Qt::QueuedConnection,
+                                  Q_ARG(bool, m_micSource == hl2::MicSource::Codec));
+    }
+}
+
+void Hl2Backend::onCodecMic(const std::vector<float>& mono48)
+{
+    const qint64 now = TxCoordinator::monotonicMs();
+    if (!hl2::codecMicFeeds(m_micSource, m_keyed, m_hostMicHeld, now, m_otherTxAudioMs)
+        || !m_txDsp
+        || !m_radioMicContext.permitsDispatch(now)) {
+        if (m_codecMicResamplerPrimed) {
+            m_codecMicResampler->reset();
+            m_codecMicResamplerPrimed = false;
+        }
+        return;
+    }
+    m_codecMicResamplerPrimed = true;
+    std::vector<float> mono24 =
+        m_codecMicResampler->process(mono48, hl2::codecMicGain(m_micLevel));
+    if (mono24.empty()) {
+        return;
+    }
+    QMetaObject::invokeMethod(m_txDsp,
+                              [dsp = m_txDsp, mono = std::move(mono24),
+                               context = m_radioMicContext] {
+        dsp->processAudioBlock(mono, TxAudioSource::Microphone, context,
+                               TxStripFacts::assumedFor(TxAudioSource::Microphone));
     }, Qt::QueuedConnection);
 }
 
@@ -5141,6 +5364,10 @@ void Hl2Backend::invokeExtension(const QString& ns, const QString& verb, quint64
             invokeTxProcessing(verb, requestId, arg);
             return;
         }
+        if (verb.startsWith(QLatin1String("levelcal."))) {
+            invokeLevelCal(verb, requestId, arg);
+            return;
+        }
         if (verb == QLatin1String("freqcal.set")) {
             if (m_hw.cl1RefClock && Hl2FreqCal::clampPpb(arg.toInt()) != 0) {
                 if (requestId != 0) {
@@ -5627,6 +5854,8 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) con
                 return QVariant();
             return carried.join(QStringLiteral(" + "));
         }());
+    put("micInput", QStringLiteral("Microphone input (PC, or MIC on the AK4951 codec)"),
+        m_micSource == hl2::MicSource::Codec ? QStringLiteral("MIC") : QStringLiteral("PC"));
     put("txMicPeakDbfs", QStringLiteral("Mic peak this over (dBFS)"),
         m_txMicPeakMaxDbfs > -139.0f ? QVariant(m_txMicPeakMaxDbfs) : QVariant());
     put("alcTargetPeak",
@@ -5877,6 +6106,7 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
     m_driveDefaultPercent = -1;
     m_cwSidetoneOn = state.cwSidetone < 0 ? true : state.cwSidetone != 0;
     m_cwMonitorGainPct = state.monGainCw >= 0 && state.monGainCw <= 100 ? state.monGainCw : 50;
+    m_cwBreakInDelayMs = state.cwDelay >= 0 && state.cwDelay <= 2000 ? state.cwDelay : 500;
     pushGatewareSidetone();
     m_cwKeyer = hl2::CwKeyerSettings{};
     if (state.cwSpeed >= 5 && state.cwSpeed <= 100) {
@@ -6827,6 +7057,12 @@ void Hl2Backend::pushInitialState()
         delta.micLevel = restoredMicLevel;
         emit transmitChanged(delta);
         qCInfo(lcHl2) << "HL2: restored mic level" << restoredMicLevel;
+    }
+    selectMicSource(hl2::MicSource::Pc);
+    {
+        TransmitDelta delta;
+        delta.micSelection = QStringLiteral("PC");
+        emit transmitChanged(delta);
     }
     const int running = m_ids.empty() ? 1 : m_ids.size();
     int widestHz = kIqSampleRatesHz[0];

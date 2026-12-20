@@ -92,6 +92,33 @@ TxCoordinator::Context RadioModel::captureTxMedia(const TxCoordinator::Producer&
     return m_txCoordinator.mediaContext(producer, m_txOperation);
 }
 
+void RadioModel::setHostMicrophoneHeld(bool held)
+{
+    m_hostMicHeld = held;
+    if (m_backend) {
+        m_backend->setHostMicrophoneHeld(held);
+    }
+}
+
+void RadioModel::engageRadioMicrophone(TransmitModel::PttSource source)
+{
+    if (!m_backend) {
+        return;
+    }
+    m_backend->setHostMicrophoneHeld(m_hostMicHeld);
+    const QString txMode = txSlice() ? txSlice()->mode() : m_transmitModel.txSliceMode();
+    if (!TransmitModel::radioMicrophoneMayFeed(source, txMode)) {
+        m_backend->setRadioMicrophoneContext({});
+        return;
+    }
+    if (!m_radioMicProducer.valid()) {
+        m_radioMicProducer = registerTxProducer(m_backend.get());
+    }
+    if (m_radioMicProducer.valid()) {
+        m_backend->setRadioMicrophoneContext(captureTxMedia(m_radioMicProducer));
+    }
+}
+
 bool RadioModel::beginLocalTxActivity(TxActivity activity)
 {
     return beginTxActivity(activity, nullptr);
@@ -611,6 +638,20 @@ bool RadioModel::requestProducerAtuBypass(const TxCoordinator::Request& request)
     return true;
 }
 
+quint64 RadioModel::stopTuneForRestore()
+{
+    const quint64 expected = m_tuneCommandEpoch + 1;
+    m_transmitModel.stopTune();
+    return m_tuneCommandEpoch == expected ? expected : 0;
+}
+
+bool RadioModel::tuneStopConfirmed(quint64 receipt) const
+{
+    return receipt && receipt == m_tuneCommandEpoch && receipt == m_tuneStopIdle
+        && !m_transmitModel.isTuning() && !m_transmitModel.isMox()
+        && !m_transmitModel.isTransmitting() && !m_radioTransmitting;
+}
+
 bool RadioModel::dispatchTuneIntent(bool on, const TxCoordinator::Request* request)
 {
     const quint64 commandEpoch = ++m_tuneCommandEpoch;
@@ -649,12 +690,23 @@ bool RadioModel::dispatchTuneIntent(bool on, const TxCoordinator::Request* reque
             }
         }
         const QPointer<RadioModel> receiver(this);
-        const auto finished = request && !on ? std::function<void()>([receiver, intent] {
-            if (receiver) {
-                receiver->endLocalTxActivity(intent);
-            }
-        }) : std::function<void()>{};
         releaseQueued = request && !on;
+        std::function<void()> finished;
+        if (!on) {
+            finished = [receiver, intent, commandEpoch, releaseQueued] {
+                if (!receiver) {
+                    return;
+                }
+                // A dropped command also finishes the queue entry. Only a
+                // subsequent radio idle report can confirm the stop.
+                if (receiver->m_tuneCommandEpoch == commandEpoch) {
+                    receiver->m_tuneStopAwaitingIdle = commandEpoch;
+                }
+                if (releaseQueued) {
+                    receiver->endLocalTxActivity(intent);
+                }
+            };
+        }
         dispatched = true;
         m_backend->setTune(on, m_transmitModel.tunePower(), on ? operation : cleanup,
                            trackTxQueue(operation, finished));

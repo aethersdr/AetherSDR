@@ -253,6 +253,9 @@ public:
     bool transmitFrequencyCheck() const { return m_transmitFrequencyCheck; }
     void setTransmitFrequencyCheck(bool on);
     bool  isRadioTransmitting() const { return m_radioTransmitting; }
+    // Only a fresh radio idle report after this stop leaves the queue confirms it.
+    quint64 stopTuneForRestore();
+    bool tuneStopConfirmed(quint64 receipt) const;
     // True from a session's teardown until the next connect: transmit
     // admission is closed for that whole span.
     bool  isTxSessionClosing() const { return m_txSessionClosing; }
@@ -1106,6 +1109,14 @@ public:
     void setTxProducerAdmissionObserver(const TxCoordinator::Producer& producer,
                                         std::function<void()> observer);
     TxCoordinator::Context captureTxMedia(const TxCoordinator::Producer& producer) const;
+    // Hands the backend the media context for its own microphone input
+    // (IRadioBackend::setRadioMicrophoneContext) at each local transmit
+    // engagement, before keying: an empty one unless the over is the
+    // operator's voice (TransmitModel::radioMicrophoneMayFeed).
+    void engageRadioMicrophone(TransmitModel::PttSource source);
+    // Mirrors AudioEngine's DAX TX mode to the backend, so a radio-side
+    // microphone input is off whenever the computer microphone is.
+    void setHostMicrophoneHeld(bool held);
     TxCoordinator::Context captureTxMedia(const TxCoordinator::Request& request) const;
     TxCoordinator::Context captureDaxTxMedia(const TxCoordinator::Producer& producer) const;
     TxCoordinator::Context captureDaxTxMedia(const TxCoordinator::Request& request) const;
@@ -2617,6 +2628,8 @@ private:
     const std::shared_ptr<std::atomic<quint64>> m_transmitStopCount{std::make_shared<std::atomic<quint64>>(0)};
     quint64 m_txCommandEpoch{0};
     quint64 m_tuneCommandEpoch{0};
+    quint64 m_tuneStopAwaitingIdle{0};
+    quint64 m_tuneStopIdle{0};
     quint64 m_atuCommandEpoch{0};
     TxCoordinator::Intent m_atuCommandIntent; // captured before synchronous readback notifications
     TxCoordinator::Intent m_cwxCommandIntent;
@@ -2838,6 +2851,8 @@ private:
     // radio's falling edge. m_radioPttKeyed is false when the host was already
     // keyed or the key was refused, so that path never releases another's key.
     TxCoordinator::Producer m_radioPttProducer;
+    TxCoordinator::Producer m_radioMicProducer;
+    bool                    m_hostMicHeld{false};
     TxCoordinator::Request  m_radioPttInput;
     bool                    m_radioPttKeyed{false};
     bool        m_operatorTransmitting{false}; // owned MOX/PTT/VOX (not tune/ATU/TCI/DAX)
