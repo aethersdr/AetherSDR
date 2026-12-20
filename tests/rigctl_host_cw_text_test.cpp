@@ -170,6 +170,13 @@ void pumpFor(int ms)
     (void)pumpUntil([] { return false; }, ms);
 }
 
+// A refused send must stay silent for five Morse units at the fixture's speed:
+// time for a send that was queued anyway to key its first element.
+int noEdgeWindowMs(Fixture& f)
+{
+    return static_cast<int>(5 * 1200.0 / f.radio.transmitModel().cwSpeed());
+}
+
 double ms(Clock::duration d)
 {
     return std::chrono::duration<double, std::milli>(d).count();
@@ -254,7 +261,7 @@ void testUnsupportedCharacterRefusesWholeMessage()
 
     check("unsupported character: whole message refused",
           cat(port, QStringLiteral("b E#E")) == QLatin1String("RPRT -1"));
-    pumpFor(500);
+    pumpFor(noEdgeWindowMs(f));
     check("unsupported character: no partial message was keyed", f.edges.empty());
 }
 
@@ -264,6 +271,7 @@ void testStopMorseKeysUpAtOnce()
     RigctlProtocol port(&f.radio);
     port.setSliceIndex(0);
     (void)cat(port, QStringLiteral("L KEYSPD 20"));
+    const double unitMs = 1200.0 / f.radio.transmitModel().cwSpeed();
 
     // M: two dahs, so the key is down for 180 ms at a time.
     check("send_morse accepted",
@@ -277,7 +285,8 @@ void testStopMorseKeysUpAtOnce()
           cat(port, QStringLiteral("\\stop_morse")).endsWith(QLatin1String("RPRT 0")));
     check("the key is up as soon as the stop is processed",
           f.edges.size() == before + 1 && !f.edges.back().down);
-    pumpFor(800);
+    // A keyer still running would end this dah and key the next within 4 units.
+    pumpFor(static_cast<int>(8 * unitMs));
     check("and no further edge follows", f.edges.size() == before + 1);
 
     // A later send starts a fresh run.
@@ -295,6 +304,7 @@ void testDestroyedMidMessage()
     auto port = std::make_unique<RigctlProtocol>(&f.radio);
     port->setSliceIndex(0);
     (void)cat(*port, QStringLiteral("L KEYSPD 20"));
+    const double unitMs = 1200.0 / f.radio.transmitModel().cwSpeed();
     check("teardown: send_morse accepted",
           cat(*port, QStringLiteral("b MMMMMMMMMM")).endsWith(QLatin1String("RPRT 0")));
     check("teardown: the first key-down arrives", pumpUntil([&] { return !f.edges.empty(); }, 2000));
@@ -307,7 +317,7 @@ void testDestroyedMidMessage()
     port.reset();
     check("teardown: the key is up when the destructor returns",
           f.edges.size() == before + 1 && !f.edges.back().down);
-    pumpFor(800);
+    pumpFor(static_cast<int>(8 * unitMs));
     check("teardown: and no further edge follows, the queued send included", f.edges.size() == before + 1);
 }
 
@@ -319,7 +329,7 @@ void testRefusals()
         port.setSliceIndex(0);
         check("not CW: send_morse refused with RIG_ERJCTED",
               cat(port, QStringLiteral("b TEST")) == QLatin1String("RPRT -9"));
-        pumpFor(300);
+        pumpFor(noEdgeWindowMs(f));
         check("not CW: no edge", f.edges.empty());
     }
     {
@@ -331,7 +341,7 @@ void testRefusals()
               cat(port, QStringLiteral("b TEST")) == QLatin1String("RPRT -11"));
         check("receive-only: stop_morse refused with RIG_ENAVAIL",
               cat(port, QStringLiteral("\\stop_morse")) == QLatin1String("RPRT -11"));
-        pumpFor(300);
+        pumpFor(noEdgeWindowMs(f));
         check("receive-only: no edge", f.edges.empty());
     }
     {
@@ -341,7 +351,7 @@ void testRefusals()
         port.setSliceIndex(0);
         check("inhibited: send_morse refused with RIG_ERJCTED",
               cat(port, QStringLiteral("b TEST")) == QLatin1String("RPRT -9"));
-        pumpFor(300);
+        pumpFor(noEdgeWindowMs(f));
         check("inhibited: no edge", f.edges.empty());
     }
     {
@@ -350,7 +360,7 @@ void testRefusals()
         port.setSliceIndex(0);
         check("no TX slice: send_morse refused with RIG_ERJCTED",
               cat(port, QStringLiteral("b TEST")) == QLatin1String("RPRT -9"));
-        pumpFor(300);
+        pumpFor(noEdgeWindowMs(f));
         check("no TX slice: no edge", f.edges.empty());
     }
     {
@@ -367,7 +377,7 @@ void testRefusals()
               f.radio.hostCwTextRefusal() == RadioModel::HostCwTextRefusal::Tuning);
         check("TUNE: send_morse refused with RIG_ERJCTED",
               cat(port, QStringLiteral("b TEST")) == QLatin1String("RPRT -9"));
-        pumpFor(300);
+        pumpFor(noEdgeWindowMs(f));
         check("TUNE: no edge", f.edges.empty());
     }
     {
@@ -402,7 +412,7 @@ void testBreakInOff()
               f.radio.hostCwTextRefusal() == RadioModel::HostCwTextRefusal::BreakInOffUnkeyed);
         check("break-in off, not keyed: send_morse refused with RIG_ERJCTED",
               cat(port, QStringLiteral("b TEST")) == QLatin1String("RPRT -9"));
-        pumpFor(300);
+        pumpFor(noEdgeWindowMs(f));
         check("break-in off, not keyed: no edge", f.edges.empty());
     }
     {
@@ -437,7 +447,7 @@ void testLengthBounds()
               maxMessage == 511 && HostCwTextKeyer::kMaxPendingChars == 1024);
         check("bounds: 512 characters refused with RIG_ERJCTED",
               cat(port, QStringLiteral("b ") + longest + QLatin1Char('E')) == QLatin1String("RPRT -9"));
-        pumpFor(300);
+        pumpFor(noEdgeWindowMs(f));
         check("bounds: no edge for the refused message", f.edges.empty());
 
         check("bounds: 511 characters accepted",
@@ -472,7 +482,7 @@ void testLengthBounds()
 // A key-down refused mid-message ends the message (the keyer stops, as
 // stop_morse does). The refusal is lifted ten units later, after the next
 // element (T then E: the next key-down is six units in): a keyer still
-// running would key the rest of the text from then on.
+// running would key S from then on, a dit every two units, then T.
 void runMidMessageRefusal(const char* label, const std::function<void(Fixture&)>& refuse,
                           const std::function<void(Fixture&)>& lift, const QString& noticeKey)
 {
@@ -497,7 +507,7 @@ void runMidMessageRefusal(const char* label, const std::function<void(Fixture&)>
     const int downsAtRefusal = f.downs();
     pumpFor(static_cast<int>(10 * unitMs));
     lift(f);
-    pumpFor(2000);
+    pumpFor(static_cast<int>(20 * unitMs));
     check(name("no key-down after the refusal").constData(), f.downs() == downsAtRefusal);
     check(name("and the key ends up").constData(), !f.edges.empty() && !f.edges.back().down);
     check(name("the keyer stopped: nothing keys once the refusal is lifted").constData(),

@@ -28,6 +28,7 @@ AETHER_SEAM_PROBE(tuneOutputSuppressionObserved);
 AETHER_SEAM_PROBE(tuneOutputSuppressionCommandFinished);
 AETHER_SEAM_PROBE(transmitFrequencyCheckChanged);
 AETHER_SEAM_PROBE(radioDialLockChanged);
+AETHER_SEAM_PROBE(txRadioHeldFunctionsChanged);
 AETHER_SEAM_PROBE(linkStatsUpdated);
 AETHER_SEAM_PROBE(extensionResult);
 AETHER_SEAM_PROBE(extensionError);

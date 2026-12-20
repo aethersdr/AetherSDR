@@ -1,4 +1,4 @@
-// The HL2 RQST/ACK state machine (docs/HERMES.md §13 item 13, oracle §5).
+// The HL2 RQST/ACK state machine.
 //
 // What is actually under test is not "a request gets a reply". It is the three
 // properties that make this protocol not an RPC, each of which is a way to be
@@ -306,9 +306,9 @@ static void testTheDeadlineHasAWallClockFloor()
     // 504/(6*numRx+2) rounds, so frames per second rise with both the sample
     // rate and the receiver count; at 384 kHz with the three receivers
     // maxReceiversAtRate() admits, the same 32 frames is 2.08 ms and deadline
-    // plus quarantine is 4.17 ms. docs/HERMES.md records a 6.08 ms worst-case
-    // EP6 inter-arrival gap, which is HOST-SIDE and wall-clock: the frame count
-    // cannot see it, and could expire twice over inside one delivery gap.
+    // plus quarantine is 4.17 ms. A 6.08 ms worst-case host-side EP6
+    // inter-arrival gap is wall-clock: the frame count cannot see it, and could
+    // expire twice over inside one delivery gap.
     check(ep6RoundsPerFrame(1) == 63, "48 kHz / 1 RX: 63 rounds per frame");
     check(ep6RoundsPerFrame(3) == 25, "384 kHz / 3 RX: 25 rounds per frame");
     check(maxReceiversAtRate(384000) == 3, "the link budget admits 3 RX at 384 kHz");
@@ -374,10 +374,9 @@ static void testTheFrameCountStillRulesAStoppedStream()
 
 static void testOneDeliveryGapNoLongerWalksTheWholeMachine()
 {
-    // Blocker 1's concrete consequence. At 384 kHz with 3 receivers the 6.08 ms
-    // gap docs/HERMES.md records is ~93 frames, and they arrive in ONE
-    // onReadyRead() drain — wall-clock nearly instantaneous. 93 frames is the
-    // entire deadline and the entire quarantine with frames to spare.
+    // At 384 kHz with 3 receivers, a 6.08 ms gap is ~93 frames, and they arrive
+    // in ONE onReadyRead() drain — wall-clock nearly instantaneous. 93 frames
+    // is the entire deadline and the entire quarantine with frames to spare.
     const double framesPerSecond = 384000.0 / ep6RoundsPerFrame(3);
     const int framesInTheGap = static_cast<int>(6.08e-3 * framesPerSecond);
     check(framesInTheGap > Hl2ControlRequest::kDefaultDeadlineFrames

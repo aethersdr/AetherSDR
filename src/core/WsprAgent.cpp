@@ -15,6 +15,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 
+#include <algorithm>
 #include <cmath>
 
 namespace AetherSDR {
@@ -394,6 +395,20 @@ bool reachableRadio(bool overWan, const QHostAddress& address)
 bool reachableAddress(const QHostAddress& address)
 {
     return radioAgentReachable(address);
+}
+
+QList<int> daxChoices(int savedChannel, int radioChannels)
+{
+    const int supported = radioChannels > 0 ? std::min(radioChannels, 8) : 8;
+    const int usual = std::min(supported, 4);
+    QList<int> out;
+    for (int channel = 1; channel <= usual; ++channel) {
+        out.append(channel);
+    }
+    if (savedChannel > usual && savedChannel <= supported) {
+        out.append(savedChannel);
+    }
+    return out;
 }
 
 QString writeBundledPackage(const WsprPackage::Pin& pin, const QString& dir, QString* error)

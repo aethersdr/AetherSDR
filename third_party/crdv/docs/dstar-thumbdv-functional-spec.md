@@ -681,9 +681,9 @@ disconnect fails the current initialization generation.
 
 One encode request contains exactly 160 signed linear PCM samples representing
 20 ms at 8,000 samples/s. Samples are signed 16-bit, most-significant byte
-first. The speech packet is type `0x02`, uses linear-speech field `0x40`, and
-declares sample count `0x00a0`, followed by 320 PCM bytes. These field and byte
-order requirements are specified by
+first. The type-`0x02` request selects vocoder zero with field `0x40`.
+Its speech data field `0x00` carries the one-byte sample count `0xa0` followed
+by 320 PCM bytes. These field and byte order requirements are specified by
 [AMBE-3000F Manual §5.4 and §6 speech packets](https://www.dvsinc.com/manuals/AMBE-3000F_manual.pdf).
 
 The expected encode reply is a type-`0x01` channel packet containing channel
@@ -701,9 +701,10 @@ One decode request is exactly:
 
 It is a type-`0x01` packet with channel field `0x01`, bit count `0x48`, and
 72 channel bits. The expected reply is type `0x02` with speech field `0x00`,
-sample count `0x00a0`, and 320 bytes representing 160 signed linear,
-big-endian PCM samples. Packet directions, fields, bit/sample counts, and byte
-order come from [AMBE-3000F Manual §§5.4 and 6](https://www.dvsinc.com/manuals/AMBE-3000F_manual.pdf).
+one-byte sample count `0xa0`, and 320 bytes representing 160 signed linear,
+big-endian PCM samples. A complete three-byte DCMODE field can follow the
+sample data. Packet directions, fields, bit/sample counts, and byte order
+come from [AMBE-3000F Manual §§6.7–6.10](https://www.dvsinc.com/manuals/AMBE-3000F_manual.pdf).
 
 ### 6.6 Timing and transaction semantics
 

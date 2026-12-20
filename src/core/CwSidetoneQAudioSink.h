@@ -34,6 +34,7 @@ public:
     void stop() override;
     bool isRunning() const override { return m_sink != nullptr; }
     int  actualRateHz() const override { return m_actualRate; }
+    int  channelCount() const override { return m_channels; }
     const char* name() const override { return "QAudioSink"; }
     QString deviceDescription() const override { return m_deviceDescription; }
     bool fallbackOccurred() const override { return m_fallbackOccurred; }
@@ -56,6 +57,7 @@ private:
     // buffer; the chosen format is stored to keep the pump hot path branchless.
     QAudioFormat::SampleFormat m_sampleFormat{QAudioFormat::Float};
     QByteArray           m_scratch;
+    int                  m_channels{2};
 };
 
 } // namespace AetherSDR

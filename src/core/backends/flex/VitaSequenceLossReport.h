@@ -58,14 +58,10 @@ private:
     qint64 m_reportWindowMs{0};
 };
 
-// A bound on the sequence-error lines of all streams together: at most
-// kLinesPerInterval per kIntervalMs. The per-stream limiter lets the first error
-// of every stream id log at once, and the VITA socket does not filter by sender,
-// so without this a burst of new stream ids (many streams on a lossy link, or
-// stray datagrams) could log one line per id and push the cause out of a
-// support log's tail. Errors whose line the budget refuses are counted (a
-// refused stream asks again on each error), and the next line logged says how
-// many were held back.
+// Shared rate limit for sequence-error warnings. Two consecutive full
+// windows start backoff, and each further full window doubles its duration
+// up to 60 seconds. A window below budget or a skipped window restores the
+// initial cadence. The next warning reports how many requests were held.
 class VitaSequenceLossBudget {
 public:
     static constexpr int kLinesPerInterval = 8;
@@ -75,7 +71,15 @@ public:
     // counted as held back.
     bool allow(qint64 nowMs)
     {
-        if (m_windowStartMs < 0 || nowMs - m_windowStartMs >= kIntervalMs) {
+        if (m_windowStartMs < 0 || nowMs - m_windowStartMs >= m_intervalMs) {
+            const bool full = m_used == kLinesPerInterval
+                && nowMs - m_windowStartMs < 2 * m_intervalMs;
+            if (!full) {
+                m_intervalMs = kIntervalMs;
+            } else if (m_previousWindowFull) {
+                m_intervalMs = qMin(m_intervalMs * 2, kMaxIntervalMs);
+            }
+            m_previousWindowFull = full;
             m_windowStartMs = nowMs;
             m_used = 0;
         }
@@ -96,20 +100,23 @@ public:
     }
 
 private:
+    static constexpr qint64 kMaxIntervalMs = 60000;
+
     qint64 m_windowStartMs{-1};
+    qint64 m_intervalMs{kIntervalMs};
     int m_used{0};
     int m_suppressed{0};
+    bool m_previousWindowFull{false};
 };
 
 // Logged before the next line that gets through the budget, when some were
 // held back. Not matched by the analyzer rule: the lines around it are.
 inline QString formatVitaSequenceLossSuppressed(int errors)
 {
-    return QStringLiteral("PanadapterStream: %1 VITA-49 sequence error(s) held back: "
-                          "more than %2 line(s) in %3 s across all streams")
+    return QStringLiteral("PanadapterStream: %1 VITA-49 sequence error(s) held back "
+                          "by the shared limit of %2 detailed warnings per window")
         .arg(errors)
-        .arg(VitaSequenceLossBudget::kLinesPerInterval)
-        .arg(VitaSequenceLossBudget::kIntervalMs / 1000);
+        .arg(VitaSequenceLossBudget::kLinesPerInterval);
 }
 
 // The fixed prefix is matched by the docs Log Analyzer. Audio/display/meter

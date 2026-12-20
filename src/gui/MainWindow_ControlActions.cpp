@@ -11,6 +11,7 @@
 #include "PanadapterStack.h"
 #include "RxApplet.h"
 #include "SpectrumWidget.h"
+#include "models/ReceiveDspActionPolicy.h"
 
 #include <QDebug>
 #include <QMenu>
@@ -259,16 +260,14 @@ void MainWindow::registerControlActions()
         .inMidiCategory("RX").when(hasSlice));
 
     // ── Receive DSP: APF, and NB/NR/ANF/APF levels ─────────────────────
-    // Available where the radio declares the feature for the slice's mode;
-    // a radio with no ReceiveDspControl record keeps today's behavior
-    // (the VFO's own controls use the same rule).
     using Feature = ReceiveDspControl::Feature;
     const auto dsp = [this](Feature feature) {
         return [this, feature] {
             auto* s = activeSlice();
-            if (!m_radioModel.isConnected() || !s) return false;
-            const auto caps = m_radioModel.backendCapabilities();
-            return !caps.receiveDspControl || caps.receiveDspControl->supports(feature, s->mode());
+            if (!m_radioModel.isConnected() || !s) {
+                return false;
+            }
+            return receiveDspActionAvailable(m_radioModel.backendCapabilities(), feature, s->mode());
         };
     };
     reg.add(A::toggle("apf_toggle", "rx.apfEnable", "APF", "DSP",

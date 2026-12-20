@@ -18,7 +18,9 @@ LABEL org.opencontainers.image.source=https://github.com/aethersdr/AetherSDR
 # valid on every shipped configuration — PR #4646 hit exactly that with
 # QList::assign(), a Qt 6.6 addition.
 #
-# The base image still supplies gcc and glibc; only Qt is taken from aqt.
+# The base image still supplies glibc, binutils and the system headers; the
+# compiler is GCC 16 from this repository's gcc-16.2.0 release (below), and Qt
+# is taken from aqt.
 RUN apt-get update && apt-get install -y \
     cmake \
     ninja-build \
@@ -31,6 +33,7 @@ RUN apt-get update && apt-get install -y \
     make \
     python3 \
     python3-venv \
+    zstd \
     libgl1-mesa-dev \
     libasound2-dev \
     libfftw3-dev \
@@ -80,6 +83,33 @@ RUN apt-get update && apt-get install -y \
     libxkbcommon-dev \
     libxkbcommon-x11-dev \
     && rm -rf /var/lib/apt/lists/*
+
+# ── GCC 16, the compiler CMakeLists.txt requires ────────────────────────
+# Ubuntu 24.04 ships GCC 13 and 14 only. fetch-gcc.sh installs the toolchain
+# gcc-toolchain.env pins (built from GNU's release source by build-gcc.sh and
+# published on this repository's gcc-16.2.0 prerelease), checking its SHA-256
+# first; appimage.yml builds both release AppImages with the same archives, so
+# CI and releases compile with one GCC. It runs after the apt layer, so its
+# mkheaders step sees every system header the build uses.
+#
+# GCC 16 becomes the image's compiler: CC/CXX for CMake and autoconf (every
+# configure in ci.yml, full-suite.yml, codeql.yml, sanitizers.yml and
+# static-checks.yml is a plain `cmake -B`), and first on PATH for anything
+# that runs gcc, g++ or cc by name. Ubuntu's g++ 13 stays installed but
+# unused; CMakeLists.txt refuses it. The ld.so.conf entry makes GCC 16's
+# libstdc++, libgomp and sanitizer runtimes the ones every built test loads,
+# as an installed compiler's runtime would be. Programs built against 24.04's
+# older libstdc++ run on GCC 16's unchanged.
+COPY gcc-toolchain.env fetch-gcc.sh /tmp/gcc/
+RUN /tmp/gcc/fetch-gcc.sh /opt \
+    && rm -rf /tmp/gcc \
+    && ln -s gcc /opt/gcc-16/bin/cc \
+    && echo /opt/gcc-16/lib64 > /etc/ld.so.conf.d/000-gcc-16.conf \
+    && ldconfig \
+    && ldconfig -p | grep -m1 'libstdc++\.so\.6 ' | grep -q '/opt/gcc-16/lib64/'
+ENV CC=/opt/gcc-16/bin/gcc
+ENV CXX=/opt/gcc-16/bin/g++
+ENV PATH=/opt/gcc-16/bin:${PATH}
 
 # ── Qt 6.12.0 LTS (binary pin, and the source floor — #5487, #6055) ─────
 # Version and module list deliberately match appimage.yml and the Windows leg

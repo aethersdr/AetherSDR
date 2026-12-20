@@ -651,8 +651,8 @@ The M4 desktop command migration now removes raw Flex emitters from both
 operator intent and radio readback; Flex encoding lives behind `IRadioBackend`,
 with explicit native dispatch/refusal for HL2 and Icom and no new TX authority.
 HL2 host-consumed CW/sidetone settings return local-only receipts, suppressing
-the false unsupported notice (#6153); Icom's CW capability gate stays unchanged
-pending #6110. Local active-slice selection also remains available on RX-only
+the false unsupported notice (#6153); Icom gates receive pitch independently of speed,
+break-in and CW text. Local active-slice selection also remains available on RX-only
 backends. HL2 RIT/XIT commits each enabled/offset pair before publishing readback.
 Radio Setup, TX Band settings and USB-cable configuration now use typed desktop
 requests with backend-owned encoding. Radio-owned state still arrives through

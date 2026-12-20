@@ -2,6 +2,7 @@
 #include "CanonIndicators.h"
 #include "CanonMessageBox.h"
 #include "ComboStyle.h"
+#include "FlowLayout.h"
 #include "FramelessResizer.h"
 #include "KeyboardMapWidget.h"
 #include "ModemChrome.h"
@@ -165,21 +166,24 @@ void ShortcutDialog::buildUI()
             this, [this](Qt::Key key) { onKeySelected(key); });
 
     // ── Legend ──────────────────────────────────────────────────────────
-    auto* legendRow = new QHBoxLayout;
-    legendRow->setSpacing(12);
+    auto* legend = new FlowLayout(0, 12, 4);
     for (const auto& cat : ShortcutManager::categories()) {
-        auto* swatch = new QLabel;
+        auto* entry = new QWidget;
+        auto* row = new QHBoxLayout(entry);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(6);
+        auto* swatch = new QLabel(entry);
         swatch->setFixedSize(12, 12);
         QColor c = m_keyboardMap->categoryColor(cat);
         swatch->setStyleSheet(QString("background: %1; border: 1px solid %2; border-radius: 2px;")
             .arg(c.name(), c.lighter(140).name()));
-        legendRow->addWidget(swatch);
-        auto* lbl = new QLabel(cat);
+        row->addWidget(swatch);
+        auto* lbl = new QLabel(cat, entry);
         lbl->setProperty("shortcutRole", QStringLiteral("legend"));
-        legendRow->addWidget(lbl);
+        row->addWidget(lbl);
+        legend->addWidget(entry);
     }
-    legendRow->addStretch();
-    root->addLayout(legendRow);
+    root->addLayout(legend);
     // The editing rows stand a little apart from the map and its legend.
     root->addSpacing(6);
 

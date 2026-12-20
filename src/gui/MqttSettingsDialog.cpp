@@ -8,6 +8,7 @@
 #include "core/MqttSettings.h"
 #include "core/ThemeManager.h"
 
+#include <QAccessible>
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -207,9 +208,11 @@ void MqttSettingsDialog::buildUi()
     m_passEdit->setEchoMode(QLineEdit::Password);
     m_passEdit->setObjectName(QStringLiteral("mqttPassword"));
     m_passEdit->setAccessibleName(tr("MQTT broker password"));
+    connect(m_passEdit, &QLineEdit::textChanged, this, [this] { m_passwordEdited = true; });
     form->addRow(tr("Password:"), m_passEdit);
 
     m_tlsCheck = new QCheckBox(tr("Use TLS"));
+    m_tlsCheck->setObjectName(QStringLiteral("mqttUseTls"));
     form->addRow(tr("TLS:"), m_tlsCheck);
 
     auto* caRow = new QWidget;
@@ -223,6 +226,13 @@ void MqttSettingsDialog::buildUi()
     form->addRow(tr("CA cert:"), caRow);
 
     brokerLayout->addLayout(form);
+    m_plaintextWarning = new QLabel(brokerTab);
+    m_plaintextWarning->setObjectName(QStringLiteral("mqttSettingsPlaintextWarning"));
+    m_plaintextWarning->setWordWrap(true);
+    ThemeManager::instance().applyStyleSheet(m_plaintextWarning,
+        QStringLiteral("color: {{color.accent.warning}};"));
+    m_plaintextWarning->hide();
+    brokerLayout->addWidget(m_plaintextWarning);
     ModemChrome::insetSpinText(brokerTab, kFieldPadH + kFieldBorder);
     brokerLayout->addStretch();
     tabs->addTab(brokerTab, tr("Broker"));
@@ -234,6 +244,10 @@ void MqttSettingsDialog::buildUi()
             m_portSpin->setValue(1883);
         }
     });
+    connect(m_tlsCheck, &QCheckBox::toggled, this, &MqttSettingsDialog::updatePlaintextWarning);
+    connect(m_hostEdit, &QLineEdit::textChanged, this, &MqttSettingsDialog::updatePlaintextWarning);
+    connect(m_userEdit, &QLineEdit::textChanged, this, &MqttSettingsDialog::updatePlaintextWarning);
+    connect(m_passEdit, &QLineEdit::textChanged, this, &MqttSettingsDialog::updatePlaintextWarning);
     connect(browseCa, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(
             this, tr("Select MQTT CA Certificate"), m_caFileEdit->text());
@@ -338,6 +352,27 @@ void MqttSettingsDialog::buildUi()
             this, &MqttSettingsDialog::saveSettings);
 }
 
+void MqttSettingsDialog::updatePlaintextWarning()
+{
+    const bool sendsPassword = !m_userEdit->text().trimmed().isEmpty() && !m_passEdit->text().isEmpty();
+    QString warning = mqttPlaintextPasswordWarning(m_hostEdit->text(), m_tlsCheck->isChecked(), sendsPassword);
+#ifndef HAVE_MQTT_TLS
+    if (m_tlsCheck->isChecked()) {
+        warning = tr("MQTT TLS is unavailable in this build");
+    }
+#endif
+    if (m_plaintextWarning->text() == warning) {
+        return;
+    }
+    m_plaintextWarning->setText(warning);
+    m_plaintextWarning->setVisible(!warning.isEmpty());
+    m_tlsCheck->setAccessibleDescription(warning);
+    if (m_plaintextWarning->isVisible() && QAccessible::isActive()) {
+        QAccessibleAnnouncementEvent event(m_plaintextWarning, warning);
+        QAccessible::updateAccessibility(&event);
+    }
+}
+
 void MqttSettingsDialog::loadSettings()
 {
     const MqttConnectionConfig config = loadMqttConnectionConfig();
@@ -401,8 +436,13 @@ void MqttSettingsDialog::saveSettings()
     saveMqttTopicConfig(topicRows());
     saveMqttButtonConfig(buttonRows());
     AppSettings::instance().save();
-    savePasswordToKeychain(m_passEdit->text());
-    emit settingsSaved(m_passEdit->text());
+    // Until the keychain read has filled the field, or the operator has
+    // edited it, an empty field says nothing about the stored password.
+    if (m_passwordEdited || (m_passwordLoaded && !m_passEdit->text().isEmpty())) {
+        savePasswordToKeychain(m_passEdit->text());
+        emit passwordSaved(m_passEdit->text());
+    }
+    emit settingsSaved();
 }
 
 void MqttSettingsDialog::addTopicRow(const MqttTopicDef& def)
@@ -493,24 +533,23 @@ void MqttSettingsDialog::loadPasswordFromKeychain()
     auto& settings = AppSettings::instance();
     // A password diverted by the XML import (RFC #4603) normally reaches the
     // keychain during the import; the session vault covers a failed write.
-    QString legacy = settings.takeSessionCredential(mqttKeychainKey());
-    if (legacy.isEmpty())
-        legacy = settings.value(legacyMqttPasswordSettingKey()).toString();
+    const QString legacy = settings.takeSessionCredential(mqttKeychainKey());
     if (!legacy.isEmpty()) {
+        settings.setSessionCredential(mqttKeychainKey(), legacy);
         m_passEdit->setText(legacy);
+        m_passwordLoaded = true;
         auto* job = new QKeychain::WritePasswordJob(mqttKeychainService());
         job->setAutoDelete(true);
+        job->setInsecureFallback(false);
         job->setKey(mqttKeychainKey());
         job->setTextData(legacy);
         connect(job, &QKeychain::Job::finished, this, [](QKeychain::Job* j) {
             if (j->error() != QKeychain::NoError) {
                 qCWarning(lcMqtt) << "MqttSettingsDialog: keychain migration write failed:"
                                   << j->errorString()
-                                  << "- legacy plaintext entry preserved for retry";
+                                  << "— password retained for this session";
                 return;
             }
-            AppSettings::instance().remove(legacyMqttPasswordSettingKey());
-            AppSettings::instance().save();
             qCInfo(lcMqtt) << "MqttSettingsDialog: migrated MQTT password to keychain";
         });
         job->start();
@@ -524,9 +563,18 @@ void MqttSettingsDialog::loadPasswordFromKeychain()
         if (!m_passEdit)
             return;
         if (j->error() == QKeychain::NoError) {
-            auto* read = static_cast<QKeychain::ReadPasswordJob*>(j);
-            m_passEdit->setText(read->textData());
-        } else if (j->error() != QKeychain::EntryNotFound) {
+            // A password the operator already typed is never replaced.
+            if (!m_passwordEdited) {
+                auto* read = static_cast<QKeychain::ReadPasswordJob*>(j);
+                m_passEdit->setText(read->textData());
+                m_passwordEdited = false;
+            }
+            m_passwordLoaded = true;
+        } else if (j->error() == QKeychain::EntryNotFound) {
+            m_passwordLoaded = true;
+        } else {
+            // The field still says nothing about the stored password, so
+            // Save leaves it alone unless the operator edits the field.
             qCWarning(lcMqtt) << "MqttSettingsDialog: keychain read failed:"
                               << j->errorString();
         }
@@ -536,24 +584,21 @@ void MqttSettingsDialog::loadPasswordFromKeychain()
     // No keychain: session-only (RFC #4603 — credentials never persist in the
     // settings store). take + set keeps it available for later dialog opens.
     auto& settings = AppSettings::instance();
-    QString legacy = settings.takeSessionCredential(mqttKeychainKey());
-    if (legacy.isEmpty())
-        legacy = settings.value(legacyMqttPasswordSettingKey()).toString();
+    const QString legacy = settings.takeSessionCredential(mqttKeychainKey());
     if (!legacy.isEmpty()) {
         settings.setSessionCredential(mqttKeychainKey(), legacy);
         qCWarning(lcMqtt) << "MqttSettingsDialog: HAVE_KEYCHAIN not set - MQTT "
                              "password is session-only";
         m_passEdit->setText(legacy);
     }
+    m_passwordLoaded = true;
 #endif
 }
 
 void MqttSettingsDialog::savePasswordToKeychain(const QString& password)
 {
+    AppSettings::instance().setSessionCredential(mqttKeychainKey(), password);
 #ifdef HAVE_KEYCHAIN
-    AppSettings::instance().remove(legacyMqttPasswordSettingKey());
-    AppSettings::instance().save();
-
     if (password.isEmpty()) {
         auto* job = new QKeychain::DeletePasswordJob(mqttKeychainService());
         job->setAutoDelete(true);
@@ -571,6 +616,7 @@ void MqttSettingsDialog::savePasswordToKeychain(const QString& password)
 
     auto* job = new QKeychain::WritePasswordJob(mqttKeychainService());
     job->setAutoDelete(true);
+    job->setInsecureFallback(false);
     job->setKey(mqttKeychainKey());
     job->setTextData(password);
     connect(job, &QKeychain::Job::finished, this, [](QKeychain::Job* j) {
@@ -581,14 +627,9 @@ void MqttSettingsDialog::savePasswordToKeychain(const QString& password)
     });
     job->start();
 #else
-    // No keychain: session-only (RFC #4603 — never a plaintext copy in the
-    // settings store). Any stale legacy row is cleared while we're here.
     qCWarning(lcMqtt) << "MqttSettingsDialog: HAVE_KEYCHAIN not set - MQTT "
                          "password is session-only and must be re-entered "
                          "next launch";
-    AppSettings::instance().setSessionCredential(mqttKeychainKey(), password);
-    AppSettings::instance().remove(legacyMqttPasswordSettingKey());
-    AppSettings::instance().save();
 #endif
 }
 

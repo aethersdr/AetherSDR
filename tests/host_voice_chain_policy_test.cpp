@@ -73,7 +73,7 @@ int main()
     // Flex connect falls through to the unwind branch — as does every Flex
     // disconnect. Unbounded, that disabled the operator's own Aetherial RX EQ,
     // TX EQ and TX compressor on a session that never went near an HL2. Those
-    // tiles are family-agnostic by design (radio-capabilities-map.md): on a radio
+    // tiles are family-agnostic by design: on a radio
     // with no hardware DSP they are the only audio DSP there is, and a Flex's
     // receive audio runs through ClientEq like every other family's.
     check(!hostVoiceChainUnwindRequired(kConnected, kRadioModulates, kFlexPlane,

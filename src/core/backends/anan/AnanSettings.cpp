@@ -1,7 +1,7 @@
 #include "core/backends/anan/AnanSettings.h"
 
 #include "core/AppSettings.h"
-#include "core/backends/anan/P2Protocol.h"   // kDdc0RatesKsps
+#include "core/backends/anan/P2Protocol.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -11,11 +11,6 @@
 namespace AetherSDR::anan {
 namespace {
 
-// Single nested-JSON key holding this backend's config (Principle V).
-// Shape: {"ddc0RateKsps":int, "dither":bool,
-//         "random":bool, "ddc0AdcIndex":int, "bypassAdc0Filters":bool,
-//         "bypassAdc1Filters":bool, "speakerAudioEnabled":bool,
-//         "bandFilters":bool, "speakerAmpMuted":bool}
 const QString kRootKey = QStringLiteral("Anan");
 
 constexpr const char* kFieldDdc0RateKsps      = "ddc0RateKsps";
@@ -28,7 +23,7 @@ constexpr const char* kFieldBypassAdc1Filters = "bypassAdc1Filters";
 constexpr const char* kFieldBandFilters       = "bandFilters";
 constexpr const char* kFieldSpeakerAmpMuted   = "speakerAmpMuted";
 
-}  // namespace
+}
 
 QJsonObject AnanSettings::readObj()
 {
@@ -43,9 +38,6 @@ void AnanSettings::writeObj(const QJsonObject& obj)
     auto& s = AppSettings::instance();
     s.setValue(kRootKey,
                QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)));
-    // COMMIT -- setValue() only marks the row dirty; save() runs the
-    // transaction and there is no autosave timer. See IcomSettings::
-    // writeObj(), the sibling this is modelled on, for the same note.
     s.save();
 }
 
@@ -89,7 +81,7 @@ void AnanSettings::setRandomEnabled(bool on)
 int AnanSettings::ddc0AdcIndex()
 {
     const int v = readObj().value(QLatin1String(kFieldDdc0AdcIndex)).toInt(0);
-    return v == 1 ? 1 : 0;   // anything but a deliberate 1 reads as ADC0
+    return v == 1 ? 1 : 0;
 }
 
 void AnanSettings::setDdc0AdcIndex(int index)
@@ -113,10 +105,6 @@ void AnanSettings::setBypassAdc0Filters(bool on)
 
 bool AnanSettings::speakerAudioEnabled()
 {
-    // false, not true: an absent key must mean "off" here. Every other option in
-    // this file defaults true because absence means "the shipped hardware
-    // default"; this one's absence means the operator has never asked for an
-    // outbound stream, and starting one anyway is the wrong way to be wrong.
     return readObj().value(QLatin1String(kFieldSpeakerAudioEnabled)).toBool(false);
 }
 
@@ -141,8 +129,6 @@ void AnanSettings::setBypassAdc1Filters(bool on)
 
 bool AnanSettings::bandFiltersEnabled()
 {
-    // false on absence: an operator who never chose it has not asked for
-    // relays in the signal path.
     return readObj().value(QLatin1String(kFieldBandFilters)).toBool(false);
 }
 
@@ -155,7 +141,6 @@ void AnanSettings::setBandFiltersEnabled(bool on)
 
 bool AnanSettings::speakerAmpMuted()
 {
-    // false on absence: the radio powers up with its amplifier live.
     return readObj().value(QLatin1String(kFieldSpeakerAmpMuted)).toBool(false);
 }
 
@@ -180,4 +165,4 @@ void AnanSettings::reset()
     writeObj({});
 }
 
-}  // namespace AetherSDR::anan
+}

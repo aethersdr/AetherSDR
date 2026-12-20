@@ -19,9 +19,8 @@ inline constexpr double kPi = 3.14159265358979323846;
 // FFT because we are asking one question about one known frequency.
 //
 // `fs` MUST be the rate the samples were actually captured at. Passing a
-// constant here is the defect documented in docs/HERMES.md 1.9: the probe lands on
-// hz*(fsActual/fs), reads the noise floor, and the caller concludes "no signal"
-// from what is really "looked in the wrong place".
+// constant here makes the probe land on hz*(fsActual/fs), read the noise floor,
+// and misreport a real signal as "no signal".
 inline double tonePower(const std::vector<float>& mono, double hz, double fs)
 {
     if (mono.empty() || fs <= 0.0)
@@ -63,7 +62,7 @@ inline double tonePowerNear(const std::vector<float>& mono, double hz,
     return best;
 }
 
-// ---- control-domain probes (CERTIFICATION.md 1.41) ----
+// ---- control-domain probes ----
 
 // Values to write across a published 0..maximum control. Every step when the
 // range is small (COMP 0-10 snapped on two of its eleven), else both ends, their
@@ -111,7 +110,7 @@ inline Readback readbackOf(const std::vector<int>& samples, int written)
     return r;
 }
 
-// ---- coupled-control convergence (CERTIFICATION.md 1.42) ----
+// ---- coupled-control convergence ----
 
 struct TimedSample {
     int ms = 0;     // since the write
@@ -121,7 +120,7 @@ struct TimedSample {
 // How long a coupled control may take to show what the radio did to it. The
 // IC-7300MK2 answers a read queued 60 ms behind the write in ~0.2 s, and polls
 // its front end every 3 s; 0.5 s sits between them. A poll can land early, so
-// one transition proves little (CERTIFICATION.md 1.42).
+// one transition proves little.
 inline constexpr int kCoupledSettleBudgetMs = 500;
 
 // When a control coupled to the one written reached the value it finally held:
@@ -143,7 +142,7 @@ inline int settledAtMs(const std::vector<TimedSample>& samples)
     return settled;
 }
 
-// ---- squelch gate (CERTIFICATION.md 1.43) ----
+// ---- squelch gate ----
 
 // A gate is closed when audio that was audible with it open drops this far.
 // Far inside the measured gap: an Icom closes to digital silence, about
@@ -262,7 +261,7 @@ inline double median(std::vector<double> values)
     return n % 2 ? values[n / 2] : 0.5 * (values[n / 2 - 1] + values[n / 2]);
 }
 
-// ---- receive sidebands (docs/HERMES.md 15.3, 15.4) ----
+// ---- receive sidebands ----
 
 // How far the reference tone stands above everything else the mode delivered,
 // in dB of rms against rms. Relative on purpose: an absolute floor reads a
@@ -323,7 +322,7 @@ inline RxSidebandPattern rxSidebandPattern(bool usb, bool lsb, bool digu, bool d
                                    : RxSidebandPattern::Inverted;
 }
 
-// ---- mode map (docs/HERMES.md 15.7) ----
+// ---- mode map ----
 
 // How a mode that did not come back as written behaved when it was asked for
 // again from a different, known mode. A refusal leaves the slice where it was;

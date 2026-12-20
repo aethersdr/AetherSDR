@@ -12,9 +12,8 @@
 //
 //   2. THE ROW IS CAPABILITY-GATED. APF's only effect is `slice set <n> apf=`,
 //      a Flex firmware verb — hasRadioSideDsp is too coarse (Icom declares
-//      that for NR/NB/notch). Ungated on the always-visible CW face it is the
-//      HERMES §17 shape on an Icom: the button moves, the state persists, the
-//      audio never changes. §4.
+//      that for NR/NB/notch). Ungated on the always-visible CW face, the button
+//      would move and persist while the audio never changed. §4.
 //
 //   3. THE TWO DIRECTIONS ROUND-TRIP, AND THE LEVEL FOLLOWS ENGAGEMENT. The
 //      radio-side echo drives the UI (Principle II) and the slider is inert
@@ -32,7 +31,9 @@
 #include "models/TransmitModel.h"
 #include "core/backends/TransmitDelta.h"
 
+#include <QAccessible>
 #include <QApplication>
+#include <QWheelEvent>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -204,18 +205,56 @@ int main(int argc, char** argv)
     applet.setCwControlLimits(5, 100, 100, 6000, 10);
     check("subsequent Flex session restores CW speed endpoints",
           speed->minimum() == 5 && speed->maximum() == 100);
-    pitch->setText(QStringLiteral("1500"));
+    cwCommands.clear();
+    pitch->setText(QStringLiteral("2500"));
     QMetaObject::invokeMethod(pitch, "editingFinished", Qt::DirectConnection);
-    check("subsequent Flex session restores pitch range",
-          tx.cwPitch() == 1500 && pitchSlider->value() == 1500
-              && pitchSlider->minimum() == 100 && pitchSlider->maximum() == 6000
-              && pitchSlider->singleStep() == 10);
+    QAccessibleInterface* iface = QAccessible::queryAccessibleInterface(pitchSlider);
+    check("Flex pitch: the slider exposes a typed 2500 with one request",
+          tx.cwPitch() == 2500 && pitch->text() == QStringLiteral("2500")
+              && pitchSlider->value() == 2500
+              && pitchSlider->minimum() == 200 && pitchSlider->maximum() == 2500
+              && iface && iface->valueInterface()
+              && iface->valueInterface()->currentValue().toInt() == 2500
+              && pitchSlider->singleStep() == 10 && cwCommands.size() == 1);
+    cwCommands.clear();
+    applet.setCwControlLimits(5, 100, 100, 6000, 10);
+    check("refresh keeps the expanded pitch with no write",
+          pitchSlider->value() == 2500 && cwCommands.isEmpty());
+    auto wheel = [pitchSlider](int delta) {
+        QWheelEvent event({}, {}, {}, QPoint(0, delta), Qt::NoButton,
+                          Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(pitchSlider, &event);
+    };
+    wheel(-120);
+    check("one notch down from 2500 requests 2490",
+          tx.cwPitch() == 2490 && pitchSlider->value() == 2490
+              && pitchSlider->maximum() == 2490 && cwCommands.size() == 1);
     cwCommands.clear();
     AetherSDR::TransmitDelta echo;
+    echo.cwPitch = 100;
+    tx.applyChanges(echo);
+    check("low radio echo expands without writing",
+          pitchSlider->value() == 100 && pitchSlider->minimum() == 100
+              && pitchSlider->maximum() == 1200 && cwCommands.isEmpty());
+    wheel(120);
+    check("one notch up from 100 requests 110",
+          tx.cwPitch() == 110 && pitchSlider->value() == 110
+              && pitchSlider->minimum() == 110 && cwCommands.size() == 1);
+    cwCommands.clear();
+    pitchSlider->setSliderDown(true);
+    pitchSlider->setValue(500);
+    check("moving the handle keeps the drag scale steady",
+          pitchSlider->minimum() == 110 && pitchSlider->value() == 500);
+    pitchSlider->setSliderDown(false);
+    check("release restores the usual span without another command",
+          pitchSlider->minimum() == 200 && pitchSlider->maximum() == 1200
+              && pitchSlider->value() == 500 && cwCommands.size() == 1);
+    cwCommands.clear();
     echo.cwPitch = 733;
     tx.applyChanges(echo);
     check("radio echo preserves pitch without rounding or sending a request",
-          pitchSlider->value() == 733 && pitch->text() == QStringLiteral("733")
+          pitchSlider->minimum() == 200 && pitchSlider->maximum() == 1200
+              && pitchSlider->value() == 733 && pitch->text() == QStringLiteral("733")
               && cwCommands.isEmpty());
     applet.setCwControlLimits(6, 48, 300, 700, 5);
     check("capability clamp preserves the authoritative pitch readout",

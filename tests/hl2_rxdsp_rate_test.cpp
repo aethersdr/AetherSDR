@@ -70,7 +70,7 @@ static float demodPeakAt(int rateHz, std::size_t* outBlockSamples,
     // 0.5 s of a tone 1 kHz above centre, delivered as 126-sample EP6-shaped
     // blocks — IN WIRE ORDER, note the NEGATIVE sine. The HPSDR wire is the
     // conjugate of the analytic convention, so a signal above centre arrives as
-    // exp(-j.2.pi.f.t), and the demodulator is fed the raw wire (HERMES §16).
+    // exp(-j.2.pi.f.t), and the demodulator is fed the raw wire.
     // The textbook exp(+j...) is synthetic IQ no HL2 ever sends, and against
     // USB [150,3000] it is out of passband: this same generator produced
     // audible audio only while the chain inverted every sideband.

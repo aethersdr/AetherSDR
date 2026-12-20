@@ -3,12 +3,12 @@ title: "CWX Panel"
 slug: "/cwx-panel"
 description: "The CWX (CW Transmit) panel sends Morse code typed on your keyboard or stored in macros, keyed by the radio's own CW text keyer."
 status: "Supported"
-applies_to: ["FlexRadio", "IC-7300MK2", "IC-705"]
+applies_to: ["FlexRadio", "Networked Icom (IC-705 and IC-7300MK2 supported, IC-7300, IC-9700, IC-7610, IC-7760, IC-7850/7851 and IC-905 experimental)"]
 ---
 
 :::info[Status]
 
-**Status:** Supported · **Applies to:** FlexRadio, IC-7300MK2, IC-705
+**Status:** Supported · **Applies to:** FlexRadio, Networked Icom (IC-705 and IC-7300MK2 supported, IC-7300, IC-9700, IC-7610, IC-7760, IC-7850/7851 and IC-905 experimental)
 
 :::
 
@@ -18,13 +18,14 @@ The CWX (CW Transmit) panel sends Morse code typed on your keyboard or stored in
 
 - **Mode:** CWX keys the **transmit slice**, so it is available when the TX slice is in **CW** or **CWL**. The indicator is grayed out otherwise, and switching the TX slice out of CW closes the panel.
 - **Radio support:** the indicator is **hidden** on radios without a radio-side CW text keyer (for example the [Hermes-Lite 2](./hermes-lite-2.md)), and the panel closes with it.
-- **On Icom (CWK):** supported on the IC-705 and IC-7300MK2. The speed range follows the radio, and the **Live** and **Setup** views are hidden because the CI-V keyer has no live keying or stored macros.
+- The IC-705 and IC-7300MK2 support **CWK**. On the original IC-7300, IC-9700, IC-7610, IC-7760, IC-7850/7851 and IC-905, CWK is experimental. It follows Icom's CI-V guides and is **not hardware-confirmed**. The receive-only IC-7110 has no CWK.
+- In CW mode, an Icom transmits the text when **BK-IN** is on or the radio is already transmitting. **CWK** accepts up to 30 characters per message at 6–48 WPM. Only **Send** is available because the CI-V keyer has no live typing or stored macros.
 
 ## Using the CWX panel
 
 ### Opening CWX
 
-Click the **CWX** indicator in the status bar at the bottom of the screen, or Tab to it and press Enter (or use **Tools → CW Keyer**). The panel opens beside the panadapter.
+Click the **CWX** indicator (**CWK** on Icom) in the status bar at the bottom of the screen, or Tab to it and press Enter (or use **Tools → CW Keyer**). The panel opens beside the panadapter.
 
 The CWX panel and the [DVK Panel](./dvk-panel.md) share the same space — opening one closes the other.
 
@@ -159,6 +160,12 @@ The transmit slice is not in a CW mode.
 ### The CWX indicator is missing
 
 The radio has no radio-side CW text keyer, as on the [Hermes-Lite 2](./hermes-lite-2.md). Use the local keyer instead (see [Keyboard and MIDI keying](#keyboard-and-midi-keying-local-iambic-keyer)).
+
+### CWK refuses text after a MAIN/SUB change
+
+1. Check that the **TX** indicator is on the intended receiver. If the radio refused the change, select **TX** on that receiver again.
+2. Wait for the radio to confirm its frequency and CW mode. AetherSDR discards unsent text when you change transmit receivers or retune the transmit receiver.
+3. Check the frequency before sending a new message. Press **Escape** to stop text already sent to the radio.
 
 ### A paddle or key press sends nothing
 

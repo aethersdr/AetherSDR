@@ -112,8 +112,8 @@ public:
     //                       stop:0 #aabbcc, stop:1 #ddeeff)"
     //   - radial        → "qradialgradient(cx:.., cy:.., radius:.., fx:.., fy:..,
     //                       stop:0 #aabbcc, stop:1 #ddeeff)"
-    // Numeric tokens emit their value as a plain string ("12" — adding
-    // "px" / unit suffix is the caller's responsibility).
+    // Font family tokens include quotes. Numeric fragments leave the unit
+    // suffix to the caller.
     QString  cssFragment(const QString& token) const;
     QString  cssFragment(const QWidget* widget, const QString& token) const;
 
@@ -427,6 +427,8 @@ private:
     ThemeScope* scopeOrCreate(const QString& path);
     QVariant    resolveAlias(const QVariant& v) const;
     QVariant    lookupRaw(const QString& containerPath, const QString& key) const;
+    QString     cssFragmentAt(const QString& path, const QString& token) const;
+    void        warnStylesheetToken(const QString& token, bool invalid) const;
     void        rebuildScopePathIndex();
 
     // JSON schema helpers.  v2 themes are `{schemaVersion:2, primitives:{},
@@ -467,8 +469,8 @@ private:
     // the whole of ThemeManager's locking — every other member is
     // main-thread-only, as resolveFor()'s callers all terminate in
     // QWidget::setStyleSheet.
-    mutable QSet<QString>            m_warnedUnknownTokens;
-    mutable QMutex                   m_unknownTokenMutex;
+    mutable QSet<QString>            m_warnedStylesheetTokens;
+    mutable QMutex                   m_stylesheetTokenMutex;
 
     // Factory-default snapshot of whichever bundled theme the active theme
     // descends from (see factoryBaselinePath()).  Drives every "Reset to

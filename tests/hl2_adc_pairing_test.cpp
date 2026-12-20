@@ -1,6 +1,6 @@
 // The HL2's pre-DDC / post-DDC ADC pairing, as a deterministic decision.
 //
-// HERMES.md §13 item 16. Most of the behaviour this pins is otherwise reachable
+// Most of the behaviour this pins is otherwise reachable
 // only by driving a real AD9866 into a real overload with a real strong signal
 // placed inside or outside the slice — which is not something a test suite can
 // arrange, and is exactly why the decision is a seam rather than an inline

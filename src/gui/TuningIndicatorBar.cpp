@@ -29,7 +29,7 @@ public:
     {
     }
 
-    // Outside CW, and on other slices, there is nothing to read.
+    // Outside CW and RTTY, and on other slices, there is nothing to read.
     QAccessible::State state() const override
     {
         QAccessible::State s = QAccessibleWidget::state();
@@ -87,7 +87,8 @@ void TuningIndicatorBar::setReading(const TuningIndicatorModel::Reading& reading
     const bool visibilityChanged = (m_reading.state == State::Hidden) != (reading.state == State::Hidden);
     const bool routeChanged = m_reading.routeStatus != reading.routeStatus;
     const bool paintingChanged = m_reading.state != reading.state || m_reading.segment != reading.segment
-        || m_reading.segmentsPerSide != reading.segmentsPerSide;
+        || m_reading.segmentsPerSide != reading.segmentsPerSide || m_reading.rtty != reading.rtty
+        || m_reading.lower != reading.lower || m_reading.upper != reading.upper;
     m_reading = reading;
     if (visibilityChanged) {
         updateGeometry();
@@ -113,21 +114,36 @@ void TuningIndicatorBar::setReading(const TuningIndicatorModel::Reading& reading
     }
 }
 
-QString TuningIndicatorBar::accessibleValueText() const
+QString TuningIndicatorBar::stateText(TuningIndicatorModel::State state, int offsetHz) const
 {
     using State = TuningIndicatorModel::State;
-    switch (m_reading.state) {
+    switch (state) {
     case State::Centered:
         return tr("centered");
     case State::Off:
-        return m_reading.offsetHz > 0 ? tr("tuned %1 Hz high").arg(m_reading.offsetHz)
-                                      : tr("tuned %1 Hz low").arg(std::abs(m_reading.offsetHz));
+        return offsetHz > 0 ? tr("tuned %1 Hz high").arg(offsetHz) : tr("tuned %1 Hz low").arg(std::abs(offsetHz));
     case State::NoSignal:
         return tr("no signal");
     case State::Hidden:
         break;
     }
     return {};
+}
+
+QString TuningIndicatorBar::accessibleValueText() const
+{
+    using State = TuningIndicatorModel::State;
+    const TuningIndicatorModel::Tone& lower = m_reading.lower;
+    const TuningIndicatorModel::Tone& upper = m_reading.upper;
+    // RTTY: one statement when both blocks share a box (the offset is then the
+    // two tones' mean), else each tone by RF.
+    const bool oneStatement = !m_reading.rtty || m_reading.state == State::NoSignal
+        || (lower.state != State::NoSignal && upper.state != State::NoSignal && lower.segment == upper.segment);
+    if (oneStatement) {
+        return stateText(m_reading.state, m_reading.offsetHz);
+    }
+    return tr("lower tone %1, upper tone %2")
+        .arg(stateText(lower.state, lower.offsetHz), stateText(upper.state, upper.offsetHz));
 }
 
 QSize TuningIndicatorBar::sizeHint() const
@@ -150,29 +166,38 @@ void TuningIndicatorBar::paintEvent(QPaintEvent*)
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
 
-    const int perSide = std::clamp(m_reading.segmentsPerSide, 1, kMaxSegmentsPerSide);
     const int pitch = kSegmentWidth + kSegmentGap;
     const double centerX = width() / 2.0;
     const int top = kPointerHeight + 1;
-
-    // The pointer: a small down-triangle over the center segment (the pitch).
-    const QPolygonF pointer{QPointF(centerX - kSegmentWidth / 2.0, 0.0),
-                            QPointF(centerX + kSegmentWidth / 2.0, 0.0),
-                            QPointF(centerX, static_cast<double>(kPointerHeight))};
-    p.setPen(Qt::NoPen);
-    p.setBrush(theme.color(this, QStringLiteral("color.accent.bright")));
-    p.drawPolygon(pointer);
-
+    const QColor pointerColor = theme.color(this, QStringLiteral("color.accent.bright"));
     const QColor dim = theme.color(this, QStringLiteral("color.accent.dim"));
-    const QColor block = theme.color(this, m_reading.state == State::Centered
-                                               ? QStringLiteral("color.accent.success")
-                                               : QStringLiteral("color.accent.warning"));
-    const bool hasBlock = m_reading.state == State::Centered || m_reading.state == State::Off;
-    for (int i = -perSide; i <= perSide; ++i) {
-        const QRectF r(centerX - kSegmentWidth / 2.0 + i * pitch, top, kSegmentWidth, kSegmentHeight);
-        p.setBrush(hasBlock && i == m_reading.segment ? block : dim);
-        p.drawRect(r);
+    p.setPen(Qt::NoPen);
+
+    // A pointer (a small down-triangle) over the target's center segment, and
+    // segments -perSide..perSide around it with the block at `segment`.
+    const auto drawScale = [&](double x, int perSide, State state, int segment) {
+        const QPolygonF pointer{QPointF(x - kSegmentWidth / 2.0, 0.0), QPointF(x + kSegmentWidth / 2.0, 0.0),
+                                QPointF(x, static_cast<double>(kPointerHeight))};
+        p.setBrush(pointerColor);
+        p.drawPolygon(pointer);
+        const bool hasBlock = state == State::Centered || state == State::Off;
+        const QColor block = theme.color(this, state == State::Centered ? QStringLiteral("color.accent.success")
+                                                                        : QStringLiteral("color.accent.warning"));
+        for (int i = -perSide; i <= perSide; ++i) {
+            const QRectF r(x - kSegmentWidth / 2.0 + i * pitch, top, kSegmentWidth, kSegmentHeight);
+            p.setBrush(hasBlock && i == segment ? block : dim);
+            p.drawRect(r);
+        }
+    };
+
+    if (m_reading.rtty) {
+        // Lower RF tone left, upper right; the middle slot stays empty.
+        drawScale(centerX - 2 * pitch, 1, m_reading.lower.state, m_reading.lower.segment);
+        drawScale(centerX + 2 * pitch, 1, m_reading.upper.state, m_reading.upper.segment);
+        return;
     }
+    drawScale(centerX, std::clamp(m_reading.segmentsPerSide, 1, kMaxSegmentsPerSide), m_reading.state,
+              m_reading.segment);
 }
 
 } // namespace AetherSDR

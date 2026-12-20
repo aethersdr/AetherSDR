@@ -5,6 +5,7 @@
 
 namespace AetherSDR {
 
+class AudioEngine;
 class RadioModel;
 class LogManager;
 
@@ -34,7 +35,7 @@ public:
         QString boardVariant;            // the operator's declared board (hw.get codec)
         int sampleRateHz{0};             // IQ sample rate, 0 = not reported
         int receivers{0};                // running receivers, 0 = not reported
-        QString txModulator;             // "wdsp-txa" or "phasing", empty = not reported
+        QString txModulator;             // "wdsp-txa", empty = not reported
         QString mode;                    // mode(s) of the open slices
         qlonglong droppedPackets{-1};    // cumulative EP6 sequence gaps
         qlonglong ep4Drops{-1};          // cumulative EP4 (bandscope) gaps
@@ -91,7 +92,8 @@ public:
 
     // Create a timestamped support bundle archive.
     // Returns the full path to the archive, or empty string on failure.
-    static QString createBundle(const RadioInfo& radio);
+    static QString createBundle(const RadioInfo& radio, const QJsonObject& radioSnapshot = {},
+                                const AudioEngine* audio = nullptr);
 
     // Flush the log pipeline and return the last `lines` lines of the most
     // recent on-disk log (#3705).  The on-disk log is already secret-redacted

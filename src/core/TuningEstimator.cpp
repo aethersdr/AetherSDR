@@ -17,10 +17,9 @@ namespace AetherSDR {
 
 namespace {
 
-// A competing peak must be a local maximum at least this many bins from the
-// main peak: the Hann main lobe is +/-2 bins wide. The noise reference leaves
-// out the same lobe: in a 50 Hz filter it is half the bins.
-constexpr int kCompetingMinBins = 3;
+// The Hann main lobe is +/-2 bins wide: the noise reference leaves out the
+// bins nearer the peak than this. In a 50 Hz filter it is half the bins.
+constexpr int kMainLobeBins = 3;
 // The fewest noise bins a median is taken from.
 constexpr int kMinNoiseBins = 3;
 
@@ -94,7 +93,8 @@ TuningEstimator::TuningEstimator(int fftSize, double sampleRate)
 
 TuningEstimator::~TuningEstimator() = default;
 
-TuningEstimator::Frame TuningEstimator::analyze(std::span<const float> mono, Window search, Window noise)
+TuningEstimator::Frame TuningEstimator::analyze(std::span<const float> mono, Window search, Window noise,
+                                                int competingSkipBins)
 {
     Frame f;
     const int n = m_fftSize;
@@ -153,18 +153,19 @@ TuningEstimator::Frame TuningEstimator::analyze(std::span<const float> mono, Win
     }
     std::vector<double> levels;
     for (int k = nLo; k <= nHi; ++k) {
-        if (std::abs(k - kPeak) >= kCompetingMinBins) {
+        if (std::abs(k - kPeak) >= kMainLobeBins) {
             levels.push_back(dbAt(k));
         }
     }
     if (static_cast<int>(levels.size()) < kMinNoiseBins) {
         return f; // too narrow a filter to tell a tone from its noise
     }
+    f.noiseBins = static_cast<int>(levels.size());
     f.noiseDb = medianOf(levels);
     f.snrDb = f.peakDb - f.noiseDb;
 
     for (int k = kLo; k <= kHi; ++k) {
-        if (std::abs(k - kPeak) < kCompetingMinBins) {
+        if (std::abs(k - kPeak) < competingSkipBins) {
             continue;
         }
         if (dbAt(k) >= dbAt(k - 1) && dbAt(k) > dbAt(k + 1)
@@ -195,6 +196,12 @@ TuningEstimator::Window TuningEstimator::cwNoiseBand(int filterLo, int filterHi,
     return {pitchHz - half, pitchHz + half};
 }
 
+TuningEstimator::Window TuningEstimator::rttySearchWindow(int toneHz, int shiftHz)
+{
+    const int half = std::min(kRttyHalfWidthHz, shiftHz / 2 - kRttyLobeMarginHz);
+    return {toneHz - half, toneHz + half};
+}
+
 TuningSteadiness::Reading TuningSteadiness::push(const TuningEstimator::Frame& frame)
 {
     m_frames.push_back(frame);
@@ -207,14 +214,27 @@ TuningSteadiness::Reading TuningSteadiness::push(const TuningEstimator::Frame& f
     // by 10 dB or more, and a frame whose noise dips low reads its noise peak
     // as a tone.
     std::vector<double> noiseLevels;
+    int noiseBins = 0;
     for (const auto& f : m_frames) {
         if (f.valid) {
             noiseLevels.push_back(f.noiseDb);
+            noiseBins += f.noiseBins;
         }
     }
     const double noiseDb = noiseLevels.empty() ? 0.0 : medianOf(noiseLevels);
-    const auto isKeyed = [this, noiseDb](const TuningEstimator::Frame& f) {
-        return f.valid && f.peakDb - noiseDb >= m_params.minSnrDb;
+    // Just after a reset the reference rests on a few bins (3 a frame in a
+    // 50 Hz filter) and can sit low, so a frame must clear it by more; the
+    // extra falls as 1/sqrt(bins) and is 0 once the hold has holdFrames valid
+    // frames.
+    double minSnrDb = m_params.minSnrDb;
+    if (noiseBins > 0) {
+        const double fullBins = std::max(m_params.holdFrames, 1) * static_cast<double>(noiseBins)
+                                / static_cast<double>(noiseLevels.size());
+        minSnrDb += m_params.thinNoiseDb
+                    * std::max(0.0, 1.0 / std::sqrt(static_cast<double>(noiseBins)) - 1.0 / std::sqrt(fullBins));
+    }
+    const auto isKeyed = [minSnrDb, noiseDb](const TuningEstimator::Frame& f) {
+        return f.valid && f.peakDb - noiseDb >= minSnrDb;
     };
     Reading r;
     std::vector<double> keyed;

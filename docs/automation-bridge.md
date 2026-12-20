@@ -129,13 +129,66 @@ QT_QPA_PLATFORM=offscreen AETHER_AUTOMATION=1 ./build/AetherSDR.app/Contents/Mac
 
 ---
 
+## Repeatable CLI proofs
+
+Run `python3 tools/automation_probe.py --socket SOCKET batch proof.json`.
+Use `batch -` or just `batch` to read the same JSON array from stdin.
+For example, on a proof instance launched with TX disabled:
+
+```json
+[
+  {"request": {"cmd": "whoami"}, "expect": {"txAllowed": false}},
+  {"request": {"cmd": "grab", "target": "connectionPanel"}}
+]
+```
+
+The probe checks the plan's structure before connecting, reads the build SHA
+with `ping`, then runs the steps in order on the same authenticated connection.
+For a build-specific proof, add a first `ping` step with `expect` set to
+`{"build.sha": "YOUR_BUILD_SHA"}`. Use the exact value reported by `ping`,
+including its abbreviation. A request uses the bridge's JSON fields.
+`expect` maps dotted object paths to exact JSON scalar values. A missing field
+fails even when the expected value is `null`. All numbers must be finite.
+
+Review a plan before running it. Its commands can change controls and write
+files. Each `grab` without a path saves a separate temporary PNG, even when
+you capture the same widget twice. Use distinct output paths within a plan.
+The CLI resolves relative paths for `grab` and `audioCapture read` against
+its working directory. An explicit destination can replace an existing file.
+For positional captures, use `args` alone with `cmd`. Use named fields for
+widget names that contain spaces. A pan capture takes a string index such
+as `"selector": "1"`.
+
+For asynchronous model updates, put a separate read after the action:
+
+```json
+{"request": {"cmd": "get", "model": "slice", "selector": "active", "property": "mode"}, "expect": {"value": "USB"}, "wait_ms": 3000}
+```
+
+`wait_ms` accepts 1–120000 milliseconds and polls a successful `get`, `ping`,
+or `whoami` reply until its fields match. The deadline includes the first
+read and all reply time. A bridge error stops the batch.
+Other requests run once with a 120-second response timeout. Earlier actions
+may have taken effect when a later step fails. Use a specialized runner for
+operations that need conditional restoration, log subscriptions, or TX cleanup.
+
+Once execution starts, stdout contains one JSON verdict with the count of
+passed steps, the build SHA when available, and paths reported by successful
+`grab` and `audioCapture read` commands. A failed step adds its one-based
+index, command and error, plus the expected and observed field when available.
+Step zero identifies the initial connection and build check. The CLI exits
+0 on success or 1 on execution failure. Invalid plans, unreadable input and
+missing socket selection exit 2 with a diagnostic on stderr only. Ctrl-C
+during execution exits 130. A request already sent may still complete.
+Use `--verbose` to write individual replies to stderr.
+
 ## MCP server — drive the bridge from any AI assistant
 
 `tools/aether_mcp.py` wraps this bridge in the Model Context Protocol, so
 an MCP-capable coding assistant (Claude Code, Cursor, Copilot, Codex CLI,
 Gemini CLI, …) can validate your PR against the running app natively —
-no socket scripting required. This is the recommended way for
-contributors to self-verify UI changes before requesting review.
+no socket scripting required. Use MCP to explore a UI change interactively.
+Use a [CLI batch](#repeatable-cli-proofs) to rerun a known proof.
 
 **Setup** (zero dependencies — plain Python 3):
 
@@ -154,7 +207,7 @@ contributors to self-verify UI changes before requesting review.
 
 **Typed tools.** Activity reporting — `set_agent_activity`; process handoff — `app_instance`;
 introspection — `bridge_status`,
-`dump_tree` (with a `filter` arg), `grab_widget` (PNG inline; optional
+`dump_tree` (with a `filter` arg), `grab_widget` (set `inline: false` for metadata and file path only; optional
 `path` for where the PNG is written, else a temp file),
 `get_state`, `get_log`, `floors`, `streams`; driving — `invoke`, `gesture`
 (on a target-not-found failure it appends `did_you_mean` candidates),
@@ -389,7 +442,7 @@ transmit-gated verbs (refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — see
 | | [`get radio \| transmit \| eq \| meters`](#get) | Radio / TX-chain / EQ / meters snapshots. |
 | | [`get gps`](#get) | GPS fix, location, satellite-count, time, course, and reference snapshot. |
 | | [`get slice[s] \| pan[s]`](#get) | Slice & panadapter model snapshots. |
-| | [`get flags`](#get) | VFO flag attachment state for slice-to-pan assertions. |
+| | [`get flags`](#get) | VFO flag attachment state for slice-to-pan assertions, and the split pair and marker state each pan presents for its slices. |
 | | [`get cwx`](#get-cwx) | CWX keyer state + queue-drain watch (#3949). |
 | | [`get panstats`](#get-panstats) | Per-panadapter render-cost counters (profiling). |
 | | [`get renderstats`](#get-renderstats) | Combined 2D/3D pan, waterfall, DSS, scheduler, and WAVE profiling snapshot. |
@@ -410,7 +463,7 @@ transmit-gated verbs (refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — see
 | | [`disconnect`](#connect--disconnect) | Normal user disconnect. |
 | **Tuning & slices** | [`tune <mhz>`](#tune) | Set the active slice frequency (VFO; not keying). |
 | | [`targettune <mhz>`](#targettune) | Absolute tune through the commanded-target and band-stack path. |
-| | [`memory activate <index> [panId]`](#memory) | Recall a radio memory through the normal UI policy. |
+| | [`memory`](#memory) | Use `list`, `get`, `create`, `update` or `delete` for saved channels. Only `activate <index> [panId]` recalls one. |
 | | [`slice <action>`](#slice) | Per-slice actions — mode, filter, AGC, DSP, FM tone/offset, antennas, links, fixtures. The authoritative set is the [`slice` action table](#slice); it is pinned to the code by `tools/gen_bridge_docs.py --check`. |
 | **GPS fixtures** | [`gps fixture <6000\|8000>`](#gps) | Disconnected-only GPS status fixture using each production wire format. |
 | **Display / pans** | [`pan <action>`](#pan) | create / center / close a panadapter. |
@@ -419,7 +472,7 @@ transmit-gated verbs (refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — see
 | | [`streams [radio\|resync\|reset]`](#streams) | Radio-side display-stream leak detector. |
 | | [`txwaterfall on\|off`](#txwaterfall) | Toggle "show TX in waterfall". |
 | **DAX / TCI** | [`daxTx take\|release\|status`](#daxtx) | Request this client's DAX TX stream selection or yield; never keys TX. |
-| | [`tci start\|status\|stop\|send\|trace\|routes`](#tci) | TCI client simulator (multi-client via `@id` / `rx=N`) plus ordered protocol and route diagnostics. |
+| | [`tci start\|status\|stop\|send\|trace\|monitor\|routes`](#tci) | TCI client simulator (multi-client via `@id` / `rx=N`) plus ordered protocol and route diagnostics. |
 | **Observability** | [`log <action>`](#log) | Runtime log-category control + ring-buffer tail/subscribe. |
 | | [`mark <text>`](#mark) | Drop a sequenced timeline marker. |
 | | [`audioCapture <action>`](#audiocapture) | Bounded PCM capture for sync diagnostics. |
@@ -494,6 +547,21 @@ A widget that is itself a window — a floated pan, a dialog, a popup menu —
 appears exactly once, as a **root**, never nested under its `QObject` parent
 even when it has one. Walk `roots` to find them; do not expect to reach a
 floated pan (or a parented context menu) by descending from `MainWindow`.
+
+For a read-only audit of accessible names, run `python3 tools/audit_a11y_tree.py`
+or `python3 tools/automation_validate.py --a11y`. Open the panel or dialog to
+inspect before running the command. The audit checks visible focusable widgets
+and buttons exposed by Qt accessibility, including controls created when a
+device becomes available. Qt can derive a name from button text or an associated
+label. The report lists missing names and identifies disabled controls. Pass
+`--json FILE` to save the report for comparison.
+
+The scripts request `{"cmd":"dumpTree","action":"accessibility"}`. That mode
+adds `accessibilityAudit` to the reply and `accessibilityNamed` to each widget
+that was checked. Both fields are Boolean. Use the JSON request or the
+audit scripts. The positional `dumpTree` command returns the ordinary tree.
+A name derived from button text counts as present, even for a symbol. Review
+symbol-only names manually for clarity.
 
 Each `<node>`:
 
@@ -619,8 +687,9 @@ PNG capture of a single widget.
    "path":"/tmp/pan.png","width":2896,"height":1502,"bytes":2248854}
 ```
 
-- `path` is optional. If omitted, the PNG is written to
-  `${TMPDIR}/aether-grab-<target>.png` and the path is returned.
+- A raw `grab` without `path` writes to `${TMPDIR}/aether-grab-<target>.png`.
+  CLI batches and MCP `grab_widget` supply a unique temporary path by default.
+  Relative MCP paths start in the MCP server's working directory.
 - The panadapter is a GPU (`QRhiWidget`) surface; the bridge does the correct
   framebuffer readback for it, so the capture is the *real* rendered spectrum,
   not a blank.
@@ -831,7 +900,7 @@ connects).
 | `dsp` | — | client-side AetherDSP noise-reduction state, **plus a `backend` object** carrying the backend-owned DSP read-back (`family` and a `chains` list, each entry naming its `chain` and its `level`) when the active backend reports one — see [`get dsp`](#get-dsp) |
 | `radio` | — | radio snapshot (name, model, version, connected, **connectState**, fullDuplex, transmitting, txPower, paTemp, slice/pan counts) — see [`connectState`](#connectstate). `txPower` (measured forward power, Watts, **display-smoothed** — the same number as `get meters`.`fwdPower`; `get meters`.`fwdPowerInstant` is the unsmoothed sample, which is what a gate reading back a drive change wants) and `paTemp` are **null** unless a live sample says otherwise; neither reports a fabricated zero. The operator's requested drive is `get transmit`.`rfPower`, which is a different quantity. |
 | `gps` | — | GPS status, normalized `fixState` (`3D`, `2D`, `TIME_ONLY`, `NO_FIX`, `Unknown`), backend-normalized `positionValid`, `timeValid` and `source`, tracked/visible counts, grid, radio-format coordinates, altitude, speed, course, UTC time and date, frequency error, the Flex-hosted `ntpServerAddress`, the radio-owned NTP client state (`ntpClientEnabled`, `ntpClientServer`, `gpsTimeCorrection`, `ntpSyncStatus` — IC-705), and oscillator-reference state. This authenticated diagnostic response contains precise location data; the compact status bar and tooltip do not. |
-| `transmit` | — | TX-chain snapshot: RF/tune power, mic/processor/monitor, VOX/AM/DEXP, TX filter, CW (speed/pitch/break-in/delay/sidetone/iambic mode/paddle swap/CWL/monitor gain+pan), ATU, APD. Validate that a TX/Phone/CW applet control reached the radio model. |
+| `transmit` | — | TX-chain snapshot: RF/tune power, mic/processor/monitor, VOX/AM/DEXP, TX filter, CW (speed/pitch/break-in/delay/sidetone/iambic mode/paddle swap/CWL/monitor gain+pan), ATU, APD, Quindar phase and QUIN indicator. Validate that a TX/Phone/CW applet control reached the radio model. |
 | `cwx` | — | CWX keyer + queue-drain watch — see [`get cwx`](#get-cwx) |
 | `equalizer` (or `eq`) | — | 8-band RX+TX graphic EQ: `rxEnabled`/`txEnabled` and `rx`/`tx` band maps keyed by label (`63`…`8k`). Validate EQ-applet slider changes. |
 | `meters` | — | `{all:[…]}` — every radio meter with `name`, `value`, `unit`, `low`/`high`, `description`, and **`age_ms`** (staleness): a meter that updates has small `age_ms` and a tracking `value`. The reply also carries a few scalars beside `all`. **`sLevel`** (S-meter, dBm) is **null** in three distinct cases and a client cannot tell them apart from the value: no receiver declares a LEVEL meter; **two or more do**, in which case the scalar has no single answer and `all` is where you name the receiver you mean; or the newest sample is older than the vitals window, which is **1500 ms** and is NOT the 2000 ms window `txMetersFresh` two keys away reports on. If you need a specific receiver's S-meter, read `all` — the scalar is a convenience for the single-receiver case and declines rather than guessing. |
@@ -841,7 +910,7 @@ connects).
 | `clock` | — | AetherClock snapshot: `state`/`stateName` (NoSignal/Acquiring/Locked), `station`/`stationName` (WWV/WWVH/WWVB), `decodedUtc` (ISO-8601, empty until a decode), `offsetMs` (decoded − host at the second edge; positive = host behind broadcast), `lockQuality` (0–100), `sliceId` (bound slice, −1 when stopped), `gpsTimeAvailable`. Validate applet Start/Tune/station-switch actions and lock progress without pixels. |
 | `pans` | — | array of all panadapter snapshots |
 | `pan` | `active` (default) / `<panId>` e.g. `0x40000000` | one pan (centerMhz, bandwidthMhz, min/maxDbm, rxAntenna, rfGain, fps, `transmitInhibited`, `transmitInhibitReason`) |
-| `flags` (or `vfoFlags`) | `all` (default) / `<sliceId>` | VFO flag attachment snapshot: each flag’s slice id, expected radio pan id, attached UI pan id/index, geometry, visibility, and `attachedToExpectedPan`; also reports `missingSlices`. |
+| `flags` (or `vfoFlags`) | `all` (default) / `<sliceId>` | VFO flag snapshot: each flag’s slice id, expected radio pan id, attached UI pan id/index, geometry, visibility, and `attachedToExpectedPan`. State the attached spectrum presents for the slice: `splitPartnerId` (`-1` when it presents no partner, including when it has no overlay for the slice), and, when it has an overlay, `markerWidth` (0 = off, 1 or 3 px), `filterEdgesHidden`, `adaptiveEnabled` and `adaptiveActive`. A detached flag omits all five. Also reports `missingSlices`. |
 | `panstats` | `<panIndex>` / `<objectName>` (default: all) | per-panadapter render-cost counters — see [`get panstats`](#get-panstats) |
 | `eqstats` | Client EQ canvas objectName (default: all) | analyzer paint/cache counters — see [`get eqstats`](#get-eqstats) |
 | `tracedebug` | `<panIndex>` / `<objectName>` (default: all; property `bins` needs one) | per-panadapter Flex/Kiwi FFT and 3D trace diagnostics — see [`get tracedebug`](#get-tracedebug) |
@@ -865,6 +934,14 @@ uses `radio.iaru_region` and `slices[].chain_mode` for the same observations.
 
 Add a trailing **property** name to any single-object form to get just that
 field: `get slice active mode` → `{"value":"LSB"}`.
+
+`get transmit` reports `quindarPhase` as `idle`, `engaging`, `live`, or
+`disengaging` when the transmit model has a Quindar generator. `quindarActive`
+tracks the QUIN indicator, whose timer can finish independently of the audio
+samples. The generator advances as the voice processor consumes frames. If
+capture stalls, the phase can hold until processing resumes or the coordinator
+clears it. Bypassed audio skips both tones. Local auditions leave the generator
+and indicator alone. Use `transmitting` to read the radio's keying state.
 
 For `get audio`, `receivePresentationOutputSignalEmitCount` counts output
 chunks dispatched to Receive Presentation Sync analysis, while
@@ -1296,13 +1373,26 @@ remains available in supported modes.
 
 ### `radiocert tx`: the rf stimulus and the SWR gate
 
+The bridge refuses `radiocert tx` and `radiocert all` without TX permission.
+When the backend reports it cannot transmit, the transmit block attempts no key:
+it skips the transmit dial setup (`control-plane`) and `preconditions`, and
+`dsp-liveness`, `rf`, `carrier-suppression`, `sideband` and `lifecycle` each
+report `status: "skipped"` with the reason in `observation` and an empty
+`measured`. `keyRefusals` stays 0. In `radiocert all` the tune block then files
+`control-plane` itself. On a transmit-capable radio, a key the radio declines (a
+band limit, an interlock, or permission revoked mid-run) is still counted in
+`keyRefusals`.
+
 The `rf` and `meter-scale` stages key with a 1 kHz test tone at −20 dBFS;
 `tone=<dBFS>` (−60 to −3) sets that level for both, and every other keyed stage
 keeps −20. The run never raises the level or the drive by itself, and the
 `AETHER_AUTOMATION_TX_MAX_POWER` ceiling still clamps drive; the report's
 `radio.txPowerCeilingPercent` is that ceiling, `rfPowerClampedFromPercent` the
-operator setting it lowered. Where a backend withholds SWR below its own forward
-gate (the health keys `forwardPowerSwrGateCounts` and `forwardPowerSwrGateClears`), `rf`
+operator setting it lowered. The ceiling applies to phases that can transmit on
+the connected backend. Cleanup restores the previous RF power only while the
+same session still holds the diagnostic's setpoint. Where a backend withholds
+SWR below its own forward gate (the health keys `forwardPowerSwrGateCounts`
+and `forwardPowerSwrGateClears`), `rf`
 reports `swrResult: gate-not-reached` with the gate, the key's forward peak, the
 tone and the drive, instead of "no SWR reading".
 `meter-scale` publishes `swr` and `micPeakDbfs` only from a confirmed key and a
@@ -1331,13 +1421,52 @@ key. Missing readings are reported as `null`. The lifecycle stage records the
 peak sample amplitude across the output channels during transmit, including
 zero for a continuing stream of digital silence. Icom MONI returns transmitter
 monitor audio. The sideband stage on Icom leaves MONI alone and requests
-verification on a separate receiver.
+verification on a separate receiver. Receive-only backends cannot establish
+TX/RX agreement and report an inconclusive result when the probe runs.
+
+RadioCert treats the initial dial and each frequency it requests as possible
+radio echoes. A radio-side return to one of those frequencies can therefore
+look like a delayed reply. An independent local tuning command, an unrelated
+dial report, a superseding mode change or loss of the original slice or session
+blocks subsequent keys. Each key also checks the current RF power setpoint.
+Above the automation ceiling the diagnostic refuses to key and reports
+`diagnosticKeyRefusal`. Cleanup respects newer operator power commands,
+including commands that select the ceiling again.
+
+On Icom profiles with VFO-wide duplex, a keyed run requests simplex if
+a repeater shift is active. The control-plane stage waits up to about 14
+seconds for the radio to report simplex. A local request alone cannot
+authorize keying. A missing confirmation or a later duplex change prevents
+keying and sets `diagnosticKeyRefusal`. The report's
+`radio.duplexClearedForRun` gives the direction that prompted the request
+or `null` if no change was requested. Cleanup requests the original direction
+only after confirmed simplex, on the original slice and session with the
+original dial and mode, and without a superseding operator change. Check the
+radio's duplex setting after an interrupted run.
 
 ### `radiocert meters`: control readback, interlock and the SQL line
 
-`radiocert meters [freqMhz] [sql=<MHz>]` runs three non-keying stages before its
-keyed ones. With bridge TX permission off, every key is refused and counted in
-`keyRefusals`, and these three still run:
+`radiocert meters [freqMhz] [sql=<MHz>]` runs the checks below, then
+`meter-scale` and `control-effect`, then the meter inventory. `meter-scale` and
+the mic-gain half of `control-effect` key; the RF gain and AGC-T half of
+`control-effect` only receives. When the radio is disconnected, the backend is
+receive-only, or the run has no transmit authorization (bridge TX permission
+off), the run skips the keyed work and the transmit dial setup and
+`preconditions` stages that prepare it:
+
+- `meter-scale` reports `status: "skipped"` with the reason in `observation` and
+  an empty `measured`.
+- `control-effect` still runs its RF gain probe and reports
+  `micGainExercised: false` with the reason in `micGainNotExercised`. It writes
+  no mic gain.
+- The inventory names the reason for any transmit meter it could not judge.
+
+A run that skips its keyed work from the start (this, or a `tx` or `all` run on
+a receive-only backend) applies no RF power clamp, so
+`rfPowerClampedFromPercent` is null, and `radio.frequencyMhz` and `radio.mode`
+name the dial the keyed work would have used. The check repeats before
+`meter-scale` and before the mic-gain half, so `radiocert all` skips them for the
+same reasons, for example on a receive-only backend.
 
 | Stage | What it does | Concern when |
 |---|---|---|
@@ -1356,8 +1485,14 @@ Together the three stages add about 1.5–2 minutes of nested event loops to eve
 `radiocert meters` and `radiocert all`, and longer where Auto SQL is published
 and the noise gate is searched too. A two-minute `meters` run is not a hang. Use a steady
 groundwave carrier below S9, or the attenuator in front of a strong one. Each stage
-restores the slice, squelch, processor and front end it changed. See
-[CERTIFICATION.md](CERTIFICATION.md) §1.41–1.43.
+restores the slice, squelch, processor and front end it changed.
+
+### Slice state during `radiocert`
+
+The diagnostic restores frequency and mode independently on the original slice
+and session. Operator changes take priority over the diagnostic's remaining
+tuning and mode probes. The `restore` stage reports the controls it requested
+back to their original values and gives a reason for any skipped writes.
 
 ### `radiocert persist`
 
@@ -1402,14 +1537,13 @@ does not change polling or authorize TX.
 
 `trackedStateReady` is the conjunction of the fields whose per-field
 `gatesReadiness` is true — frequency, mode/DATA/filter, AGC, RF power and PTT,
-each of which `onLinkTick` reconciles on its own cadence. **Squelch is reported
-but does not gate it.** `level::kSquelch` is re-polled only under the model
-profile's `pollCwSquelchAndTxBandwidth`, which today only the IC-7300MK2 sets;
-on every other Icom it is read once at connect, so requiring it made the
-aggregate go false about five seconds into an IC-705 or IC-9700 session and stay
-there. `squelchPercent` still ages to `stale`, and that is accurate — nothing
-reconciles it on those models. Read `gatesReadiness` rather than assuming the
-membership of this list. Fields outside this list, including
+each reconciled on its own cadence. **Squelch is reported but does not gate
+readiness.** The IC-705 and IC-7300MK2 profiles enable
+`pollCwSquelchAndTxBandwidth`, which queues a squelch read every three link
+ticks. A profile without periodic squelch reads, such as the IC-9700, can
+report `squelchPercent` as `stale` five seconds after the initial snapshot
+even on a healthy link. Read `gatesReadiness` for each field.
+Fields outside this list, including
 filter width and AGC threshold/off level, carry no freshness claim. CI-V has no
 transaction identifiers, so delayed unsolicited data cannot prove physical
 intent correlation or an unobserved front-panel VFO change with identical mode
@@ -1567,8 +1701,6 @@ slider, and records each slice's FM entry/return before explicit cleanup.
 Stable AGC/filter changes may be restored only after recording the original
 retention result; peer changes, missing fields and unrelated drift stop the
 run. The expanded FM/AGC matrix is locally policy-tested but awaits a live run.
-See the [Flex-to-Icom handoff](research/persist-flex-to-icom-handoff-2026-09-08.md)
-for completed evidence, remaining gaps and the IC-7300MK2 receive-only plan.
 The single- and two-slice mutation runners remain Flex-only; Icom AGC modes do
 not imply support for Flex's AGC threshold/off-level controls. The controls runner
 above is the Icom-capable one.
@@ -1799,26 +1931,20 @@ inside AetherSDR on the host, not in radio firmware (#5401).
   cannot prove that they reached the DSP; backend read-backs such as this object
   and `get hostnb` expose that distinction.
 - `backend.chains[].chain` — **which** chain the entry describes: on a
-  Hermes-Lite 2, `rx-wdsp` (WDSP on receive) or `hl2-tx` (the SSB transmit
+  Hermes-Lite 2, `rx-wdsp` (WDSP on receive) or `hl2-tx` (the WDSP TXA transmit
   modulator, whose config is a different struct entirely). A backend may run
   more than one chain and they need not share a vocabulary, so key off `chain`
   rather than guessing from which fields are present. `rx-wdsp` entries also
   carry `receiver` — the **DDC index**, not a slice id.
-- `backend.chains[].modulator` — **which transmit modulator this binary was
-  built with**, on an `hl2-tx` entry: `wdsp-txa` (WDSP's TXA chain, selected
-  by default on a fresh configure or explicitly with `-DAETHER_HL2_TX_TXA=ON`)
-  or `phasing` (the in-tree fallback, selected with `-DAETHER_HL2_TX_TXA=OFF`).
-  Existing build caches retain their configured choice. It is decided by the
-  `AETHER_HL2_TX_TXA` compile flag and there is **no runtime switch** — the
-  other chain is not in the process, so an operator cannot select the wrong
-  one. It is reported because they can be running the wrong **build**, and a
-  transmit report that does not say which modulator produced the signal is not
-  actionable.
+- `backend.chains[].modulator` — **which transmit modulator produced the
+  signal**, on an `hl2-tx` entry: always `wdsp-txa` (WDSP's TXA chain). Builds
+  before #7758 could also report `phasing`, the in-tree modulator that has
+  since been removed; a transmit report that does not say which modulator
+  produced the signal is not actionable.
 - On TXA entries, `level` is `channel-config` and `filterLowHz` / `filterHighHz`
   are the signed passband last accepted by the channel (negative for LSB/DIGL).
   `dspBlockSize` is the channel's DSP-rate size; `inputBlockSize` is its audio-rate
-  size, and `dspRateHz` names the DSP rate. Refused requests leave applied values unchanged. Phasing entries retain
-  `dsp-config` and audio-domain positive passband magnitudes.
+  size, and `dspRateHz` names the DSP rate. Refused requests leave applied values unchanged.
 - `wdspChannelId`, `modulatorBlocks`, `modulatorFaultBlocks` — present only
   when the modulator has a WDSP channel behind it (so, `wdsp-txa` only).
   `modulatorFaultBlocks` counts blocks the modulator could not place on the
@@ -2079,6 +2205,66 @@ unchanged — same thresholds, same shared helper, `targettune` in the message:
 request was accepted and dispatched, not a confirmation that the radio landed
 there. Read the frequency back with [`get slices`](#get) if you need to know.
 
+### `net`
+
+Manage the operator's local reminder schedule through the same service and atomic save as
+the Net Scheduler window. No radio connection is required. JSON requests carry `cmd: "net"`,
+an `action` and a `params` object. Read operations and navigation work in observe-only mode.
+
+| Action | Parameters | Result |
+|---|---|---|
+| `list` | none | Entries with IDs, opaque revisions, local and UTC next start, and next enabled alert |
+| `get` | `id` | One entry |
+| `add` | client-generated UUID `id`, `fields` | Saved entry or the existing identical entry on retry |
+| `edit`, `delete` | `id`, `revision`; edit also takes `fields` | Confirmed write, or `stale_revision`, `not_found`, or `persist_failed` |
+| `open` | `id`, optional ISO instant `occurrenceUtc` | Raise the scheduler and select the net and occurrence |
+
+The CLI uses the same action with a single quoted JSON object, for example
+`python3 tools/automation_probe.py net list` or
+`python3 tools/automation_probe.py net get '{"id":"<id from list>"}'`.
+
+The corresponding MCP tools are `net_reminder_list|get|add|edit|delete|open`. An add requires
+`name`, `timeOfDay` (HH:MM), IANA `timezone`, `rrule`, `reminderLeadMinutes`, and a
+`preset` containing receiver dial frequency `freq` in **MHz** and `mode`. Use an empty
+rule with `startDate` for a one-time net. Supply an anchor date for intervals greater
+than one or a weekly rule without `BYDAY`. In the latter case the anchor sets the weekday.
+The editor supports intervals of 1–52 and receive filter edges from −12,000 to 12,000 Hz.
+Lead and duration each accept 0–525,600 minutes. Values outside these ranges return
+`invalid_field`. Optional `sourceUrl` records an HTTP(S) club schedule and `notes` records
+operator details. A patch merges supplied preset fields and preserves the rest.
+
+Each operation reads the saved schedule. Writers lock the file before checking revisions,
+including edits and imports from the GUI. On `stale_revision`, fetch the entry again and
+review the changes before retrying. A busy writer returns `persist_failed`. If the saved
+schedule is damaged or contains duplicate IDs, the same error identifies the file to
+repair. Reads and writes resume on the next request after repair.
+
+For example, after the operator selects a weekly net, an agent can call
+`net_reminder_add` with the following arguments (illustrative club and schedule).
+
+```json
+{
+  "id": "5245e49b-3362-43a0-afce-41f23ff3287d",
+  "fields": {
+    "name": "Tuesday club net",
+    "rrule": "FREQ=WEEKLY;BYDAY=TU",
+    "timeOfDay": "19:30",
+    "timezone": "America/Los_Angeles",
+    "reminderLeadMinutes": 15,
+    "preset": {"freq": 146.94, "mode": "FM"},
+    "sourceUrl": "https://example.org/club/nets"
+  }
+}
+```
+
+Retain the UUID across retries. A changed payload on the same UUID returns
+`id_conflict`. On a stale edit, get the latest entry and review the changed
+fields before retrying. Read `entry.nextOccurrenceLocal` for the next net
+start, and `entry.nextReminderUtc` for the next enabled alert. Either may be
+null when no future event is scheduled. `open` selects the reminder and
+returns `no_gui` when navigation is unavailable. The operator can use **Tune
+Now** in the scheduler.
+
 ### `memory`
 Recall a radio memory through `MainWindow::activateMemorySpot()`, including its
 cross-band preselection and delayed reveal behavior. The optional `panId`
@@ -2097,10 +2283,92 @@ connected). On the local bank there is no radio-side `memory apply`, so
 through SliceModel's operator-issue setters — the same path the panel controls
 use, so the write reaches the radio through the backend seam.
 
-`activate` is currently the only action. Saving, listing, and removing memories
-still require driving the GUI (the Memory dialog's Import/Export use NATIVE file
-dialogs, which the bridge cannot reach at all) — see the verb suggestions at the
-end of this document.
+Use the structured MCP tools or send `{"cmd":"memory","action":"list","params":{}}`
+to work with saved channels without recalling them. Each result includes the
+destination store. A Flex store belongs to that radio. The shared local bank
+belongs to AetherSDR, including entries imported from an Icom radio. Editing a
+local copy writes only the local bank.
+
+| MCP tool / bridge action | Parameters |
+|---|---|
+| `memory_list` / `list` | Optional exact `group`, integer `minHz` and `maxHz`, and original `store` ID |
+| `memory_get` / `get` | Opaque entry `id` |
+| `memory_create` / `create` | `store` from the list, a unique `requestId`, and `fields` with `name`, `group`, `frequencyHz` and `mode` |
+| `memory_update` / `update` | Entry `id`, observed `revision`, and the `fields` to patch |
+| `memory_delete` / `delete` | Entry `id` and observed `revision` |
+
+The CLI uses the same actions and parameters. Pass one quoted JSON object so
+channel and group names retain their spaces. For example:
+
+```sh
+python3 tools/automation_probe.py memory list '{"group":"Portland Metro"}'
+python3 tools/automation_probe.py memory update '{"id":"<entry-id>","revision":"<revision>","fields":{"group":"Beaverton Repeaters"}}'
+```
+
+Frequency and repeater offset are integer Hz. Give a nonnegative offset
+magnitude and choose its direction with `offsetDir`. A tone must be a multiple
+of 0.1 Hz. Use `off` or `ctcss_tx` for `toneMode` on Flex. Each store reports
+its `writableFields`. List and get work in Observe only.
+
+A create starts with the following defaults. An update changes only the supplied
+fields. If you give just one filter edge, it must leave the low edge strictly
+below the high edge after applying the default or retaining the existing edge.
+
+| Omitted field on create | Value |
+|---|---|
+| `owner` | Empty string |
+| `step` | 100 Hz |
+| `offsetDir`, `offsetHz` | `simplex`, 0 Hz |
+| `toneMode`, `toneValue` | `off`, 0 Hz |
+| `squelch`, `squelchLevel` | `false`, 0 |
+| `rttyMark`, `rttyShift` | 2125 Hz, 170 Hz |
+| `diglOffset`, `diguOffset` | 2210 Hz, 1500 Hz |
+| `rxFilterLow`, `rxFilterHigh` | Mode passband below |
+
+| Mode | Low / high (Hz) |
+|---|---|
+| FM, NFM, FMN, DFM | −8000 / 8000 |
+| WFM, WBFM | −40000 / 40000 |
+| USB, FDVU, FDV, DV, DSTR, DSTAR | 100 / 2900 |
+| LSB, FDVL | −2900 / −100 |
+| DIGU, NT | 150 / 3000 |
+| DIGL | −3000 / −150 |
+| RTTY | −285 / 115 |
+| CW, CWU, CWL, CWR | −250 / 250 |
+| AM, SAM, AME | −4000 / 4000 |
+| DSB | −3000 / 3000 |
+| DRM | −5000 / 5000 |
+
+The Flex subscription has no end-of-list marker. Its snapshot reports
+`complete: false` and a lost link also sets `stale`. A local bank reports
+`complete: false` during a radio import. Wait for sync to finish before
+deciding which channels are missing.
+
+A write holds the reply for up to five seconds. A confirmed radio write has
+matching status for the requested fields or a removal observation. A local
+write commits before it appears in the list. A `persist_failed` edit leaves
+the previous entry and revision intact. Stale revisions and changed
+destinations stop the edit. Data operations leave tuning and PTT alone.
+
+A timeout or permission change after dispatch can return `unverified` with
+`reconcile_original_store`. List the **original destination** and check any
+`candidateIndex` against the name, group, frequency and other requested fields.
+The bridge never deletes an uncertain slot. Within one store session, reuse
+the same create request ID and identical fields to retrieve the recorded
+outcome. A different payload returns `id_conflict`.
+
+Some radios, including a FLEX-6700 on 4.3.16.42034, acknowledge a write
+without sending the changed fields to the writer. The bridge marks that
+snapshot `stale`. Even a new list or get can show the initial allocation or
+the previous name. Updates and deletes of that slot return `stale_revision`
+until a new session. Reconnect to the same radio when it is safe to do so
+and check the fields in its fresh memory list.
+
+A reconnect changes the store and entry IDs and clears request history.
+Verify the original radio serial or the original local settings bank, list it
+again and reconcile any partial entry before deciding whether a new create is
+needed. Use fresh IDs and revisions for subsequent edits. Replaying the old
+request ID against a new store ID can create a duplicate.
 
 ### `slice`
 Slice lifecycle, mode, diversity, Center Lock, Slice Link, TX assignment,
@@ -3019,7 +3287,7 @@ read callback.
 ← {"ok":true,"disconnect":true,"requested":true,"deferred":true}
 ```
 
-For an IC-705 or IC-7300MK2 with **Enter standby on Disconnect** enabled in the connection dialog, `disconnect` follows the same standby checks as the visible Disconnect action. The bridge response acknowledges scheduling. Read the radio's connection state and the UI status message for the outcome. **Wake Icom on connect** is independent of standby.
+For an IC-705, IC-7300MK2 or IC-9700 with **Enter standby on Disconnect** enabled in the connection dialog, `disconnect` follows the same standby checks as the visible Disconnect action. The bridge response acknowledges scheduling. Read the radio's connection state and the UI status message for the outcome. **Wake Icom on connect** is independent of standby.
 
 Bare-line forms are also accepted:
 
@@ -3069,6 +3337,18 @@ uses the CI-V backend. They are disjoint — a Hermes-Lite 2 never answers the
 Flex probe and vice versa — so an address is only reached with the right type.
 A directed HL2 probe is the only way to reach a Hermes-Lite 2 that discovery
 broadcasts cannot see (VPN, routed subnet), and it is bounded at ~600 ms.
+
+For a headless Icom login with a fresh profile (`AETHER_SETTINGS_DIR`), set
+`AETHER_ICOM_USERNAME` and `AETHER_ICOM_PASSWORD` in the app's environment.
+Keep passwords out of bridge commands because the app logs those commands.
+
+An existing user name takes precedence over `AETHER_ICOM_USERNAME`. An entered
+password or a keychain credential bound to the selected connection takes
+precedence over `AETHER_ICOM_PASSWORD`, even while the keychain read is pending.
+For a connection without a bound credential, AetherSDR uses a matching legacy
+password if already loaded, then the environment, then a legacy keychain lookup
+if applicable. AetherSDR never saves the environment password to the keychain
+or reuses it as a cached legacy password.
 
 **Omit the type and discovery decides.** If the address appears in `connect
 list`, that entry's `family` is used, so `connect ip <addr>` reaches an HL2
@@ -3471,7 +3751,7 @@ When this client has no stream and another client holds the selected one, the
 
 `feed` holds those counters: blocks in on the DAX path, packets sent
 (FlexRadio), blocks handed to the host modulator (Hermes-Lite 2), and blocks
-dropped inside the audio engine by reason (`wspr_active`,
+dropped inside the audio engine by reason (`wspr_active`, `rade_active`, `dax_tx_mode_off`, `tci_active`,
 `stream_not_selected`, `no_tx_context`, `radio_not_transmitting`,
 `mic_voice_active`, `input_rejected`). Final stream-permit refusals count packets
 in `packets_dropped` and `dropped.packet_not_permitted`. Only whole input-block
@@ -3480,8 +3760,17 @@ refusals enter `blocks_dropped`. The snapshot includes
 `last_outcome_seq` and `keyed_seq` (stamped on the radio's rising transmit edge). `blocks_in` also counts audio AetherSDR sends on that path itself: the WSPR
 beacon, the AX.25 modem, RADE, the voice keyer and TX Playback. `packets_sent`
 means the packet left the audio engine: one refused at the very end of an over
-is still counted. On Linux and macOS, bridge audio stopped before the engine
-(RADE active, or the engine's DAX TX mode off) is not counted by either layer. `feed.tci` is the TCI layer's count
+is still counted. On Linux and macOS, AetherSDR checks the DAX bridge when
+a block arrives and again when the audio engine handles it. If RADE owns audio
+at either check, the block counts as `rade_active`. Otherwise, DAX TX mode off
+at either check counts as `dax_tx_mode_off`. These drops are ordered by arrival.
+A queued drop from before key-up still increments the totals but cannot set
+the current verdict or replace a newer outcome. The engine's DAX TX mode is reported as
+`audio_devices.dax_tx_mode` in the Slice Troubleshooting report. A `rade_active` drop does not set
+`last_drop` or `last_outcome`: RADE's own modem audio decides the over, so a
+program left playing into the bridge does not fail it. A `tci_active` drop
+(DAX audio while a TCI client has fed this over within the last 200 ms) is the
+same: the TCI client's audio decides the over. `feed.tci` is the TCI layer's count
 of frames that never got that far (`not_tx_client`, `tx_context_closed`,
 `malformed`, with its own `last_outcome`: `none`, `forwarded` or `dropped`); it
 is null only when the app has no TCI server object. A new drop reason is
@@ -3574,19 +3863,21 @@ connected and never keys.
 ```
 
 Fields: `open` (the port is actually open), `device` (full system path of the
-last open/close), `error` (summary of the last failed open, empty after a
-successful open or a close), `errorCode` (errno, or the Win32 error; 0 when not
-known), `failureKind` (0 none, 1 permission, 2 not found, 3 in use, 4 other),
-`group` (the group whose membership would grant access; set only for a Linux
-permission failure where that is the remedy), `errorDialogVisible` (the "Serial
-Port Open Failed" dialog is showing), `openRequested` (the session's
-`SerialPortOpen` request; a failed open withdraws it), `autoOpen` (the startup
-preference). `available` is false in builds without Qt SerialPort. A trailing
-property narrows it: `get serial open` → `{"value":false}`. To prove the failure
-path without transmitting, select a port the user cannot open (or one that is
-not present), run `invoke serialOpenButton click`, then assert `open=false`,
-`error` non-empty and `errorDialogVisible=true`. Use `serialCloseButton` for
-the serial PTT/CW **Close** control.
+last open/close), `error` (summary of a failed open, or of a device lost while
+open, which reads `<device> was disconnected: <OS error> (errno N)`; empty after
+a successful open or normal close), `errorCode` (errno, or the Win32 error; 0
+when not known), `failureKind` (0 none, 1 permission, 2 not found, 3 in use, 4
+other), `group` (the group whose membership would grant access; set only for a
+Linux permission failure where that is the remedy), `errorDialogVisible` (the
+"Serial Port Open Failed" dialog, or "Serial Device Disconnected" after a loss,
+is showing), `openRequested` (the session's `SerialPortOpen` request; a failed
+open or a device loss withdraws it), `autoOpen` (the startup preference).
+`available` is false in builds without Qt SerialPort. A trailing property
+narrows it: `get serial open` → `{"value":false}`. To prove the failure path
+without transmitting, select a port the user cannot open (or one that is not
+present), run `invoke serialOpenButton click`, then assert `open=false`, `error`
+non-empty and `errorDialogVisible=true`. Use `serialCloseButton` for the serial
+PTT/CW **Close** control.
 
 ### `get titlebar`
 Read the unified 52 px title bar — the single strip that owns the brand mark,
@@ -3852,6 +4143,28 @@ tci trace clear
 tci trace export /tmp/tci-trace.json
 tci routes
 ```
+
+Use `tci monitor` to diagnose a TCI client connected to AetherSDR's WebSocket
+listener. It captures admitted incoming commands and outgoing text accepted
+by the WebSocket, including the initial handshake and replies to one peer.
+The capture starts only on request. Each entry has a sequence number,
+monotonic elapsed time, direction and the peer's address and port. The listener
+capture has its own buffer alongside the simulator's `tci trace`.
+
+```text
+tci monitor start
+tci monitor status 50
+tci monitor stop
+tci monitor export /tmp/tci-monitor.json
+tci monitor clear
+```
+
+The listener keeps the most recent 512 commands, including up to 1,024 UTF-16
+code units per command plus its terminator. A shortened command includes
+`"truncated":true`. `stop` keeps the captured entries available for export.
+Closing the bridge, rotating its token or switching it to observe-only mode
+clears the listener capture. Exports contain peer addresses and protocol text.
+On Linux and macOS the export uses owner-only file permissions.
 
 The `ptt` counters and ages are payload-free and remain available without TCI
 wire tracing. If `onRequestCount` advances but `acceptedOnCount` does not, the
@@ -4272,9 +4585,9 @@ other side has.
 → {"cmd":"health"}
 ← {"ok":true,"connected":true,"rows":[
      {"key":"micLevel","section":"Transmit voice chain",
-      "label":"Mic slider (0-100, 50 = unity)","value":80},
+      "label":"Mic slider (0-100 %, client PC mic gain, 100 = unity)","value":80},
      {"key":"micGainAppliedLinear",
-      "label":"Mic gain at the modulator (linear)","value":15.849},
+      "label":"Mic gain at the modulator (linear)","value":1.0},
      {"key":"rfPowerPercent","label":"Drive requested (0-100)","value":60},
      {"key":"txDriveRegister","label":"Drive written (raw 0-255)","value":153},
      {"key":"txDriveGated","label":"Drive held at 0 by the TX gate","value":false},
@@ -4897,6 +5210,26 @@ at once.
 **`controls map`** — every CI-V message the backend names, with its wire address,
 raw and seam ranges, the seam verb it maps to, the UI control that drives it, and
 what it has actually done this session. Read-only; works with no radio attached.
+
+The `freq` row's `neutralRange` is the identified model's tuning envelope from
+the model table: the span of that model's published receive ranges across every
+version, gaps included. It reads `0..0 Hz` until the radio identifies itself as
+one of these models, and stays there for a CI-V model ID the table doesn't know.
+
+| Model | `freq` range |
+|---|---|
+| IC-705 | 30 kHz–470 MHz |
+| IC-7110 | 30 kHz–450 MHz (readback envelope across all regions) |
+| IC-7300, IC-7300MK2 | 30 kHz–74.8 MHz |
+| IC-7610, IC-7760, IC-7850/7851 | 30 kHz–60 MHz |
+| IC-9700 | 144 MHz–1.3 GHz |
+| IC-905 | 144 MHz–10.5 GHz (10 GHz needs the CX-10G) |
+
+The IC-7110's 450 MHz top comes from its US profile and is not
+hardware-confirmed. On the IC-7110, the selected region's profile limits tuning.
+Other rows, including the transmit frequency readback, keep their declared
+ranges.
+
 For Icom, `supported`, `profileFeature`, `profileEvidence`, and `profileSource`
 describe the effective active-model row; an unsupported row is declaration
 inventory, not a claim that the radio accepts it. Core controls and scope on a
@@ -4968,6 +5301,12 @@ admitted command completed its dispatch/readback transaction.
 Three outcomes, not two. `NOT-TESTED` is a real state — a control the scrub
 could not drive without changing the operator's setting — and collapsing it into
 either pass or fail would misreport it.
+
+On models with FM tone readback, `freq` requires current frequency and mode
+reports. In FM, the radio must also confirm that tone access is off and
+the tone transaction must have settled. Otherwise the row is `NOT-TESTED`.
+An IC-705 can clear tone access even when CI-V `05` repeats the current
+frequency. Acknowledging a tone change does not confirm its resulting value.
 
 `reachedWire` and `reachedScheduler` are deliberately separate. An idle
 scheduler with unchanged timeout count promotes the latter from accepted work
@@ -5438,14 +5777,14 @@ socket-free production-router tests; live firmware, visible GUI meters and
 audio devices require separate hardware validation.
 
 <!-- BEGIN GENERATED VERB TABLE (tools/gen_bridge_docs.py) -->
-<!-- Do not edit by hand — run tools/gen_bridge_docs.py. 84 verbs. -->
+<!-- Do not edit by hand — run tools/gen_bridge_docs.py. 85 verbs. -->
 
 | Verb | Aliases | Description |
 |---|---|---|
 | `agentActivity` | — | Report operator-visible activity on a held connection (JSON text, empty to release) |
 | `ping` | — | liveness check → app + version + build identity + whether a token is required |
 | `verbs` | — | list every bridge verb with aliases and help (this table) |
-| `dumpTree` | — | serialize the full widget tree as JSON |
+| `dumpTree` | — | serialize the full widget tree as JSON (action accessibility adds audit fields) |
 | `repaintScheduling` | — | repaintScheduling <on\|off> — compare display-paced window repaint delivery; does not change radio state |
 | `floors` | — | per-pan measured noise + display floor (dBm) |
 | `gauge` | `gauges` | gauge [<target>] — value, peak and painted fraction of one gauge, or every gauge when no target is given |
@@ -5485,7 +5824,7 @@ audio devices require separate hardware validation.
 | `bandscope` | — | bandscope [status\|on\|off] — Hermes-Lite 2 wideband bandscope gate (endpoint 0x04); uncalibrated pre-DDC ADC headroom, reported in `health` |
 | `droopcal` | — | droopcal [status\|start\|stop\|apply\|discard] — ANAN-G2 DDC droop calibration sweep (radios with a measured DDC edge droop) |
 | `targettune` | — | targettune <mhz> — absolute tune through band-stack preselection |
-| `memory` | — | memory activate <index> [panId] — recall a radio memory |
+| `memory` | — | memory activate <index> [panId] \| list\|get\|create\|update\|delete — manage saved channels |
 | `cwx` | — | cwx <send\|speed\|stop> [args] — CWX keyer (send is TX-gated) |
 | `sim` | — | sim <swr\|dropslice\|stallscope\|disconnect\|malformed\|clear> [arg] — demo fault injection (RFC #4288; only valid when the demo is connected) |
 | `record` | — | record <start\|stop\|status\|path\|dir> [args] |
@@ -5502,7 +5841,7 @@ audio devices require separate hardware validation.
 | `modem` | `aethermodem` | modem <status\|profile hf300\|profile vhf1200\|on\|off\|preamble <flags\|auto>\|digi [status\|on\|off\|beacon]> — AetherModem demod profile, TXDELAY, RX tap, WIDE1-1 fill-in digipeater, and decoder health |
 | `link` | `ax25` | link <status\|connect <call> [via <digi>]\|disconnect\|mycall <call>\|listen <call>\|alias <call>\|pms on\|off> — connected-mode AX.25 terminal + mailbox, with measured RTT vs configured T1 |
 | `memprofile` | — | memprofile <snapshot\|start\|sample\|status\|report\|samples\|stop\|reset> [intervalMs maxSamples] |
-| `tci` | — | tci start\|status\|stop\|send\|trace\|routes [@id] [rx=N] — TCI simulator (multi-client: @id names a client, rx=N its audio_start receiver) and protocol diagnostics |
+| `tci` | — | tci start\|status\|stop\|send\|trace\|monitor\|routes [@id] [rx=N] — TCI simulator (multi-client: @id names a client, rx=N its audio_start receiver) and protocol diagnostics |
 | `audioCapture` | — | audioCapture <start\|stop\|status\|read\|probeNr2Stereo\|probeDspStereo> [args] — RN2 probe accepts rate=Legacy24k\|Native48k output=PreserveRxStereo\|ProcessedMono blocks=<frames,...> |
 | `txwaterfall` | — | txwaterfall <on\|off> — show keyed TX in the waterfall |
 | `liveness` | — | liveness — per-class data ages and the producer->consumer meter join |
@@ -5525,6 +5864,7 @@ audio devices require separate hardware validation.
 | `telemetry` | — | telemetry target <ip\|off> — aim a discovered radio's offline health source WITHOUT connecting (read-only) |
 | `log` | — | log <categories\|get\|set\|reset\|tail\|subscribe\|unsubscribe> [args] |
 | `mark` | — | mark <text> — timestamped annotation in the log ring |
+| `net` | — | net list\|get\|add\|edit\|delete\|open — manage local net reminders |
 | `qrz` | — | qrz <status\|cached\|lookup\|spottext> [args] |
 
 <!-- END GENERATED VERB TABLE -->
@@ -5536,27 +5876,11 @@ audio devices require separate hardware validation.
 Gaps found while proving a feature against real hardware, kept here so the next
 person hits a note instead of the wall.
 
-### `memory save|list|remove`
+### Memory file transfers
 
-`memory` can only `activate`. Everything else about a memory channel has to be
-driven through the GUI: quick-save is a modal dialog whose QLineEdit has no
-`objectName` (it is reachable only via the scoped `QDialog/QLineEdit` form), and
-the Memory dialog's **Import…/Export… open NATIVE file dialogs, which the bridge
-cannot drive at all**. So the CSV round trip — the thing most likely to regress,
-because it is a chained `create`→`set` per record — has no automated proof at
-the GUI level today.
-
-Proposed:
-
-| Verb | Purpose |
-|---|---|
-| `memory save <name>` | Save the active slice as a memory; returns the new index. Covers `createMemoryFromSlice()` without the modal. |
-| `memory list` | Dump the memory cache as JSON — lets a test assert on channels without screenshotting a table. |
-| `memory remove <index>` | Delete a slot; makes tests self-cleaning instead of leaving channels in the operator's bank. |
-| `memory import <path>` / `memory export <path>` | Take a path directly, bypassing the native file dialog. The only way to get the CSV flows under automation. |
-
-All four are RX/config, no TX gate. `memory list` in particular would have
-replaced several screenshots in this feature's verification.
+The structured memory tools manage individual channels. The GUI currently
+owns CSV import and export through native file dialogs. CHIRP export and a
+bulk file preview/apply workflow are tracked separately from these actions.
 
 ### Persist observation and FFT provenance limits
 
@@ -5572,6 +5896,20 @@ waterfall rate still follow their existing radio-publication paths; this change
 does not establish whether their setters echo on every firmware version.
 The aetherd panadapter resource exposes the same Average/FPS request provenance
 and last radio publications as the bridge, including same-value confirmations.
+
+### Advanced radio DSP observations
+
+`get slice <id>` includes `advancedDsp`, with 17 neutral parameter names
+(`nrDelay`, `nrWindow`, `nrIsdft`, `nrAdapt`, corresponding `anf*`,
+`nrlDelay`/`nrlTaps`/`nrlLeakage`, corresponding `anfl*`, `anftMinDb`,
+`anftToneDiff`, `nrfWindow`). Unobserved values are JSON null. Mode choices are
+canonical strings; numbers are validated radio reports. Requests do not update
+these observations. Open the DSP tab and click `advancedDspButton` to show
+`advancedDspControls`. Select an algorithm by its tab label on `advancedDspAlgorithm`.
+For each parameter, `nrDelayConfirmed`, `nrDelayEditor`, `nrDelayApply` and
+`nrDelayError` illustrate the naming pattern. Editing alone sends no command.
+Apply requests one field on the current owned slice. The radio, mode, session
+and entitlement checks still apply.
 
 ### VOX shortcut admission probe
 

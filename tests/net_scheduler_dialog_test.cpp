@@ -2,14 +2,22 @@
 
 #include "core/AppSettings.h"
 #include "core/NetScheduleStore.h"
+#include "core/NetScheduleService.h"
 #include "core/ThemeManager.h"
 #include "gui/CanonMessageBox.h"
 #include "gui/CanonWindow.h"
+#include "gui/NetReminderBanner.h"
 #include "gui/NetSchedulerDialog.h"
+#include "gui/NetReminderBanner.h"
 #include "gui/ScopedChildWidget.h"
 
+#include <QAccessible>
+#include <QLabel>
 #include <QAbstractSpinBox>
+#include <QToolButton>
+#include <QFontDatabase>
 #include <QApplication>
+#include <QComboBox>
 #include <QImage>
 #include <QLineEdit>
 #include <QMenu>
@@ -19,10 +27,12 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTimeZone>
 #include <QtTest>
 
 #include <functional>
@@ -54,6 +64,16 @@ QPushButton* buttonByText(QWidget& parent, const QString& text)
     }
     return nullptr;
 }
+
+class TestSchedule {
+public:
+    TestSchedule() : service(dir.filePath("nets.json"))
+    {
+        for (const auto& entry : twoNets()) { service.write("add", entry); }
+    }
+    QTemporaryDir dir;
+    NetScheduleService service;
+};
 
 // Runs `act` on the modal box the next click opens, from inside its exec().
 // The box is closed afterwards even when a check in `act` fails, and the poll
@@ -92,9 +112,126 @@ class NetSchedulerDialogTest : public QObject {
 private slots:
     void init() { AppSettings::instance().remove(kGeometryKey); }
 
+    void externalAddSurvivesGuiToggle()
+    {
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
+        dlg.selectReminder(QStringLiteral("net-on"));
+        const auto stale = store.service.entries().first();
+        NetEntry extra = stale;
+        extra.id = NetScheduleStore::newId();
+        extra.name = "Club net";
+        extra.sourceUrl = "https://example.org/club";
+        QVERIFY(store.service.write("add",extra)["ok"].toBool());
+        auto* toggle = buttonByText(dlg, QStringLiteral("Disable"));
+        QVERIFY(toggle && toggle->isEnabled());
+        toggle->click();
+        QCOMPARE(store.service.entries().size(), 3);
+        QCOMPARE(store.service.write("delete",stale,stale.revision)["reason"].toString(), QString("stale_revision"));
+        dlg.selectReminder(extra.id);
+        auto* label = dlg.findChild<QLabel*>("netReminderSource");
+        QVERIFY(label);
+        QCOMPARE(label->text(), extra.sourceUrl);
+        QAccessibleInterface* accessible = QAccessible::queryAccessibleInterface(label);
+        QVERIFY(accessible);
+        QCOMPARE(accessible->text(QAccessible::Description), extra.sourceUrl);
+    }
+
+    void selectedOccurrenceBelongsToOneNet()
+    {
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, {});
+        QLabel* label = dlg.findChild<QLabel*>("netReminderSource");
+        QVERIFY(label);
+        const NetEntry first = store.service.entries().first();
+        const QDateTime start = QDateTime::fromString("2026-12-15T20:00:00Z", Qt::ISODate);
+        dlg.selectReminder(first.id, start);
+        NetEntry other = store.service.entries().last();
+        other.name = "Renamed elsewhere";
+        QVERIFY(store.service.write("edit", other, other.revision)["ok"].toBool());
+        QCOMPARE(label->text(), start.toString(Qt::ISODate));
+        QCOMPARE(label->accessibleDescription(), label->text());
+        NetEntry rescheduled = first;
+        rescheduled.timeOfDay = "21:00";
+        QVERIFY(store.service.write("edit", rescheduled, first.revision)["ok"].toBool());
+        QVERIFY(label->text().isEmpty());
+        dlg.selectReminder(first.id, start.addSecs(3600));
+        QVERIFY(!label->text().isEmpty());
+        const NetEntry current = store.service.entries().first();
+        QVERIFY(store.service.write("delete", current, current.revision)["ok"].toBool());
+        QVERIFY(label->text().isEmpty());
+        QVERIFY(label->accessibleDescription().isEmpty());
+    }
+
+    void editorPreservesAnchorWeekdayAndLead()
+    {
+        TestSchedule store;
+        NetEntry net = store.service.entries().first();
+        net.rrule = "FREQ=WEEKLY";
+        net.startDate = "2026-12-01";
+        net.reminderLeadMinutes = 17;
+        QVERIFY(store.service.write("edit", net, net.revision)["ok"].toBool());
+        NetSchedulerDialog dlg(store.service, {});
+        dlg.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+        dlg.selectReminder(net.id);
+        QPushButton* edit = buttonByText(dlg, QStringLiteral("Edit…"));
+        QVERIFY(edit);
+        onNextModal([](QWidget* modal) {
+            QPushButton* accept = buttonByText(*modal, QStringLiteral("OK"));
+            QVERIFY(accept);
+            accept->click();
+        });
+        edit->click();
+        const NetEntry saved = store.service.entries().first();
+        QCOMPARE(saved.rrule, QStringLiteral("FREQ=WEEKLY;BYDAY=TU"));
+        QCOMPARE(saved.reminderLeadMinutes, 17);
+    }
+
+    void modalEditCannotOverwriteANewerRevision()
+    {
+        TestSchedule store;
+        NetEntry net = store.service.entries().first();
+        net.reminderLeadMinutes = 1;
+        QVERIFY(store.service.write("edit", net, net.revision)["ok"].toBool());
+        NetSchedulerDialog dlg(store.service, {});
+        dlg.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+        dlg.selectReminder(net.id);
+        QPushButton* edit = buttonByText(dlg, QStringLiteral("Edit…"));
+        QVERIFY(edit);
+        bool sawConflict = false;
+        onNextModal([&](QWidget* editor) {
+            bool singular = false;
+            for (const QComboBox* combo : editor->findChildren<QComboBox*>()) {
+                singular |= combo->currentText() == QStringLiteral("1 minute before");
+            }
+            QVERIFY(singular);
+            NetEntry concurrent = store.service.entries().first();
+            concurrent.name = QStringLiteral("Newer name");
+            QVERIFY(store.service.write("edit", concurrent, concurrent.revision)["ok"].toBool());
+            QPushButton* accept = buttonByText(*editor, QStringLiteral("OK"));
+            QVERIFY(accept);
+            QTimer::singleShot(0, &dlg, [&sawConflict] {
+                auto* notice = qobject_cast<CanonMessageBox*>(QApplication::activeModalWidget());
+                if (notice) {
+                    for (const QLabel* label : notice->findChildren<QLabel*>()) {
+                        sawConflict |= label->text().contains(QStringLiteral("This reminder changed"));
+                    }
+                    notice->reject();
+                }
+            });
+            accept->click();
+        });
+        edit->click();
+        QVERIFY(sawConflict);
+        QCOMPARE(store.service.entries().first().name, QStringLiteral("Newer name"));
+    }
+
     void isACanonWorkspaceInTheCanonScope()
     {
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         QVERIFY(qobject_cast<CanonWindow*>(&dlg));
         QVERIFY(dlg.windowFlags().testFlag(Qt::FramelessWindowHint));
         QCOMPARE(dlg.windowFlags() & Qt::WindowType_Mask, Qt::Window);
@@ -109,7 +246,8 @@ private slots:
         // here: a fixed width would be clamped up under wider metrics, and the
         // case would test the clamp rather than the carry-over.
         const QSize seeded = [] {
-            NetSchedulerDialog probe(twoNets(), [] { return MemoryEntry{}; });
+            TestSchedule store;
+            NetSchedulerDialog probe(store.service, [] { return MemoryEntry{}; });
             return probe.minimumSize() + QSize(6, 6);
         }();
         QWidget legacy;
@@ -117,7 +255,8 @@ private slots:
         AppSettings::instance().setValue(kGeometryKey,
                                          QString::fromLatin1(legacy.saveGeometry().toBase64()));
 
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
         QCOMPARE(dlg.size(), seeded);
@@ -131,7 +270,8 @@ private slots:
         AppSettings::instance().setValue(kGeometryKey,
                                          QString::fromLatin1(legacy.saveGeometry().toBase64()));
 
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
         QVERIFY2(dlg.width() >= dlg.minimumWidth() && dlg.height() >= dlg.minimumHeight(),
@@ -160,7 +300,8 @@ private slots:
         wide.setLetterSpacing(QFont::PercentageSpacing, spacingPercent);
         QApplication::setFont(wide);
 
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
         const QSize needs = dlg.minimumSizeHint();
@@ -186,8 +327,9 @@ private slots:
     // Return in the Remove box takes Cancel, the default: the net stays.
     void removeDefaultsToCancel()
     {
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
-        QSignalSpy changed(&dlg, &NetSchedulerDialog::entriesChanged);
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
+        QSignalSpy changed(&store.service, &NetScheduleService::changed);
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
         dlg.findChild<QTableWidget*>()->setCurrentCell(0, 1);
@@ -213,8 +355,9 @@ private slots:
 
     void removeConfirmedDeletesTheSelectedNet()
     {
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
-        QSignalSpy changed(&dlg, &NetSchedulerDialog::entriesChanged);
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
+        QSignalSpy changed(&store.service, &NetScheduleService::changed);
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
         dlg.findChild<QTableWidget*>()->setCurrentCell(0, 1);
@@ -249,7 +392,8 @@ private slots:
             file.write(NetScheduleStore::serialize({incoming[0], incoming[1]}));
         }
 
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
 
@@ -286,10 +430,78 @@ private slots:
         QCOMPARE(dlg.entries().at(2).id, QStringLiteral("net-new"));
     }
 
+    void enabledColumnSpeaksBothStates()
+    {
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
+        auto* table = dlg.findChild<QTableWidget*>();
+        auto* iface = QAccessible::queryAccessibleInterface(table);
+        QVERIFY(iface && iface->tableInterface());
+        for (int row : {0, 1}) {
+            auto* cell = iface->tableInterface()->cellAt(row, 0);
+            QVERIFY(cell);
+            QCOMPARE(cell->text(QAccessible::Name), row == 0 ? QStringLiteral("Yes") : QStringLiteral("No"));
+        }
+    }
+
+    void reminderGlyphFollowsFont_data()
+    {
+        QTest::addColumn<QString>("path");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("missing") << QStringLiteral("/third_party/inter/Inter-Regular.ttf") << QStringLiteral("Net");
+        QTest::newRow("available") << QStringLiteral("/tools/docs/pdf/fonts/NotoSansSymbols2-Regular.ttf") << QStringLiteral("📻");
+    }
+
+    void reminderGlyphFollowsFont()
+    {
+        QFETCH(QString, path);
+        QFETCH(QString, expected);
+        const int id = QFontDatabase::addApplicationFont(QStringLiteral(AETHER_SOURCE_DIR) + path);
+        QVERIFY(id >= 0);
+        const QFont saved = QApplication::font();
+        const auto restore = qScopeGuard([&] {
+            QApplication::setFont(saved);
+            QFontDatabase::removeApplicationFont(id);
+        });
+        QFont font(QFontDatabase::applicationFontFamilies(id).first());
+        font.setStyleStrategy(QFont::NoFontMerging);
+        QApplication::setFont(font);
+        NetReminderBanner banner;
+        auto* label = banner.findChild<QLabel*>(QStringLiteral("netReminderGlyph"));
+        QVERIFY(label);
+        QCOMPARE(label->text(), expected);
+        auto* close = makeCanonCloseButton(&banner);
+        QCOMPARE(close->accessibleName(), QStringLiteral("Close"));
+        QCOMPARE(close->text(), expected == QStringLiteral("Net") ? QStringLiteral("×") : QStringLiteral("✕"));
+    }
+
+    void reminderUsesThemeAndExplainsDisabledTune()
+    {
+        NetReminderBanner banner;
+        banner.showReminder("net", "Reminder", "Detail", false);
+        auto* tune = banner.findChild<QPushButton*>(QStringLiteral("NetReminderTune"));
+        QVERIFY(tune);
+        QCOMPARE(tune->accessibleDescription(), QStringLiteral("Connect a radio to tune to this net"));
+        auto& theme = ThemeManager::instance();
+        bool sawHeadline = false;
+        for (auto* label : banner.findChildren<QLabel*>()) {
+            if (label->text() == QStringLiteral("Reminder")) {
+                label->ensurePolished();
+                QCOMPARE(label->palette().color(QPalette::WindowText),
+                         theme.color(label, QStringLiteral("color.text.primary")));
+                sawHeadline = true;
+            }
+        }
+        QVERIFY(sawHeadline);
+        banner.showReminder("net", "Reminder", "Detail", true);
+        QVERIFY(tune->accessibleDescription().isEmpty());
+    }
+
     // A disabled net's muted ink follows a theme change.
     void disabledRowFollowsTheTheme()
     {
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         auto* table = dlg.findChild<QTableWidget*>();
         const QColor fresh(0x12, 0x34, 0x56);
         ThemeManager::instance().setColor(QStringLiteral("color.canon.muted"), fresh);
@@ -300,7 +512,8 @@ private slots:
     // The Add / Edit editor is a canon dialog whose OK takes Return.
     void editorIsACanonDialogWithOkDefault()
     {
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
 
@@ -322,10 +535,137 @@ private slots:
         QCOMPARE(dlg.entries().size(), 2);
     }
 
+    // A new net defaults to the system zone, or to Etc/UTC when the system
+    // zone is a name for UTC or one the schedule cannot save. The list starts
+    // with that default, then Etc/UTC; every zone is listed once, and every
+    // open lists the same zones. TZ steers the system zone only on Linux.
+    void editorZoneListStartsWithTheDefault_data()
+    {
+        QTest::addColumn<QByteArray>("tz");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("inherited") << QByteArray() << QString();
+        QTest::newRow("local zone") << QByteArray("America/Chicago")
+                                    << QStringLiteral("America/Chicago");
+        QTest::newRow("Etc/UTC") << QByteArray("Etc/UTC") << QStringLiteral("Etc/UTC");
+        QTest::newRow("UTC") << QByteArray("UTC") << QStringLiteral("Etc/UTC");
+        QTest::newRow("unsaveable") << QByteArray("Nowhere/Invalid") << QStringLiteral("Etc/UTC");
+    }
+
+    void editorZoneListStartsWithTheDefault()
+    {
+        QFETCH(QByteArray, tz);
+        QFETCH(QString, expected);
+#ifndef Q_OS_LINUX
+        if (!tz.isEmpty())
+            QSKIP("TZ selects the system zone only on Linux");
+#endif
+        const bool hadTz = qEnvironmentVariableIsSet("TZ");
+        const QByteArray oldTz = qgetenv("TZ");
+        const auto restoreTz = qScopeGuard([hadTz, oldTz] {
+            if (hadTz)
+                qputenv("TZ", oldTz);
+            else
+                qunsetenv("TZ");
+        });
+        if (!tz.isEmpty())
+            qputenv("TZ", tz);
+
+        const QByteArray systemId = QTimeZone::systemTimeZoneId();
+        const QString utc = QStringLiteral("Etc/UTC");
+        if (expected.isEmpty()) {
+            expected = QTimeZone::isTimeZoneIdAvailable(systemId)
+                    && !QTimeZone(systemId).hasAlternativeName("Etc/UTC")
+                ? QString::fromUtf8(systemId) : utc;
+        }
+
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
+        dlg.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+        QPushButton* add = buttonByText(dlg, QStringLiteral("Add…"));
+        QVERIFY(add);
+
+        QList<QStringList> opens;
+        QStringList selected;
+        for (int i = 0; i < 2; ++i) {
+            const bool accept = i == 1;
+            onNextModal([&](QWidget* modal) {
+                auto* zone = modal->findChild<QComboBox*>(QStringLiteral("netEditorTimeZone"));
+                if (!zone)
+                    return;
+                QStringList rows;
+                for (int row = 0; row < zone->count(); ++row)
+                    rows << zone->itemText(row);
+                opens << rows;
+                selected << zone->currentText();
+                if (accept) {
+                    if (QPushButton* ok = buttonByText(*modal, QStringLiteral("OK")))
+                        ok->click();
+                }
+            });
+            add->click();
+        }
+
+        QCOMPARE(opens.size(), 2);
+        const QStringList& rows = opens.first();
+        QVERIFY(rows.size() > 2);
+        QCOMPARE(rows.at(0), expected);
+        if (expected != utc)
+            QCOMPARE(rows.at(1), utc);
+        QCOMPARE(QSet<QString>(rows.cbegin(), rows.cend()).size(), rows.size());
+        if (expected == utc && !systemId.isEmpty() && systemId != "Etc/UTC")
+            QVERIFY(!rows.mid(0, 2).contains(QString::fromUtf8(systemId)));
+        QCOMPARE(opens.at(1), rows);
+        QCOMPARE(selected, QStringList({expected, expected}));
+
+        QString savedZone;
+        for (const NetEntry& entry : store.service.entries()) {
+            if (entry.name == QStringLiteral("Unnamed Net"))
+                savedZone = entry.timezone;
+        }
+        QCOMPARE(savedZone, expected);
+    }
+
+    // Dismiss closes the reminder without tuning, and a disabled Tune Now
+    // gives its reason on the accessible channel as well as the tooltip.
+    void reminderBannerTuneReasonAndDismiss()
+    {
+        QWidget host;
+        host.resize(800, 600);
+        host.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&host));
+        NetReminderBanner banner(&host);
+        QSignalSpy tune(&banner, &NetReminderBanner::tuneRequested);
+
+        banner.showReminder(QStringLiteral("net-a"), QStringLiteral("Net starts in 10 min"),
+                            QStringLiteral("14.250 MHz · USB"), false);
+        auto* tuneButton = banner.findChild<QPushButton*>(QStringLiteral("NetReminderTune"));
+        QVERIFY(tuneButton);
+        QVERIFY(!tuneButton->isEnabled());
+        QVERIFY(!tuneButton->toolTip().isEmpty());
+        QCOMPARE(tuneButton->accessibleDescription(), tuneButton->toolTip());
+        QPushButton* dismiss = buttonByText(banner, QStringLiteral("Dismiss"));
+        QVERIFY(dismiss);
+        dismiss->click();
+        QVERIFY(!banner.isVisible());
+        QCOMPARE(tune.count(), 0);
+
+        banner.showReminder(QStringLiteral("net-b"), QStringLiteral("Net starts now"),
+                            QStringLiteral("14.250 MHz · USB"), true);
+        QVERIFY(tuneButton->isEnabled());
+        QVERIFY(tuneButton->toolTip().isEmpty());
+        QVERIFY(tuneButton->accessibleDescription().isEmpty());
+        tuneButton->click();
+        QVERIFY(!banner.isVisible());
+        QCOMPARE(tune.count(), 1);
+        QCOMPARE(tune.at(0).at(0).toString(), QStringLiteral("net-b"));
+    }
+
     // A spin box's text sits as far in from its border as a line edit's does.
     void editorSpinTextIsInset()
     {
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
 
@@ -355,7 +695,8 @@ private slots:
     // its panel back.
     void editorFieldMenuIsOpaque()
     {
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
 
@@ -404,8 +745,9 @@ private slots:
     void everyCloseDestroysTheWindow()
     {
         QFETCH(int, path);
+        TestSchedule store;
         QPointer<NetSchedulerDialog> dlg =
-            new NetSchedulerDialog(twoNets(), [] { return MemoryEntry{}; });
+            new NetSchedulerDialog(store.service, [] { return MemoryEntry{}; });
         dlg->setAttribute(Qt::WA_DeleteOnClose);
         dlg->show();
         QVERIFY(QTest::qWaitForWindowExposed(dlg));

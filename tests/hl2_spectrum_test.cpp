@@ -1,4 +1,4 @@
-// aetherd HL2 Phase 1a — Hl2Spectrum unit test. Feeds synthetic IQ through the
+// Hl2Spectrum unit test. Feeds synthetic IQ through the
 // FFT panadapter path and checks: a complex tone peaks at the expected
 // fftshifted bin, DC lands at the centre bin, partial frames accumulate across
 // calls, a large DC offset is removed so it does not swamp a real tone, and a
@@ -799,13 +799,7 @@ int main()
     // thread -- on EVERY HL2 connect. #5424 serialised it by taking
     // WdspChannel::fftwSetupLock() in this class's constructor and destructor.
     //
-    // It landed untested, and says so: the TSan evidence came from
-    // radiomodel_pan_id_mapping_test, one of the eight tests deleted as
-    // intermittent, and #5443 records the consequence in its own words --
-    // "#5424 ... now merges with nothing covering it, because the test that
-    // proved it was one of the eight". The race is not intermittent; only the
-    // instrument was. This is that coverage, and it needs no sanitizer: hold
-    // the lock and observe that construction and destruction WAIT for it.
+    // Holding the setup lock must block both construction and destruction.
     //
     // WHAT THIS DOES AND DOES NOT PROVE. It proves the two call sites take the
     // shared lock, which is the fact that can be deleted by an edit. It does

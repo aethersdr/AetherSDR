@@ -23,6 +23,7 @@
 
 #include "core/backends/SquelchLevelScale.h"
 #include "core/backends/DspParameterReset.h"
+#include "core/backends/DspParameter.h"
 
 namespace AetherSDR {
 
@@ -334,9 +335,8 @@ struct FirmwareUpdateSource {
     // FILLED IN BY THE BACKEND, not by whoever displays it. Finding out is
     // family work: it means knowing which page lists this vendor's releases and
     // how to read it, which is exactly the knowledge that must not climb above
-    // the radio seam (docs/HERMES.md §"For coding agents"; the engine-boundary
-    // gate enforces it). A consumer above the seam reads this record and asks
-    // no further questions.
+    // the radio seam (enforced by the engine-boundary gate). A consumer above
+    // the seam reads this record and asks no further questions.
     QMap<int, QString> publishedReleases;
 };
 
@@ -394,7 +394,7 @@ enum class FmTonePresentation {
 // ADDING A FIELD: feature-presence fields default to false/0/empty, so omitting
 // one declares the feature absent; shape fields of an established control default
 // to the legacy shape (e.g. PROC's 0..2). Set every field explicitly in every
-// backend and record it in docs/architecture/radio-capabilities-map.md.
+// backend.
 struct RadioCapabilities {
     // Identity
     QString family;   // backend id: "flex", "kiwi", … (stable, lowercase)
@@ -501,7 +501,7 @@ struct RadioCapabilities {
     // How much of the published pan span stays still while a slice tunes
     // inside it: what Lock view (gui/PanViewLockPolicy.h) can promise. Absent
     // refuses, so the lock button is dimmed with the reason instead of
-    // pretending. Per-family rationale: docs/architecture/radio-capabilities-map.md.
+    // pretending.
     struct PanViewHold {
         // Fraction (0, 1] of the published pan bandwidth, centered on the pan
         // center, inside which a tuned slice never moves the view. 1.0 = the
@@ -642,6 +642,19 @@ struct RadioCapabilities {
     // Existing backends retain their offset controls; model-profile backends
     // explicitly decline this when their protocol has no repeater duplex verb.
     bool hasFmRepeaterOffset = true;
+    // Repeater duplex is a VFO-wide radio setting rather than a property of an
+    // FM slice: the radio keeps DUP+/DUP- after a change to SSB, data or CW and
+    // shifts the transmit frequency there too (Icom CI-V 0F on the IC-705, #7702).
+    // The GUI then shows a lingering duplex outside FM and amplifier/tuner
+    // follow adds the offset in every mode. Absent = the Flex shape, where the
+    // offset applies only in FM. A record, not a bool (#5262 M2): an absent
+    // optional is "not declared", never a considered "no".
+    struct VfoWideRepeaterDuplex {
+        // The command that reads and sets that duplex (Icom "CI-V 0F").
+        // Diagnostic: nothing branches on the string.
+        QString command;
+    };
+    std::optional<VfoWideRepeaterDuplex> vfoWideRepeaterDuplex;
     // Some audio-tone tune implementations cannot key a CW carrier.
     bool hasCwTune = true;
 
@@ -785,12 +798,13 @@ struct RadioCapabilities {
     std::optional<NrsLevelControl> nrsLevelControl;
 
     std::optional<DspParameterResetControl> dspParameterReset;
+    std::optional<DspParameterControl> dspParameters;
     bool hasExtendedDsp = false;   // extended firmware DSP filters (NRS/RNN/NRF)
 
     // WDSP LMS/FFT filter family: NRL, ANFL, ANFT. Narrower than hasRadioSideDsp and
     // orthogonal to hasExtendedDsp: an Icom has radio-side NR/NB/notch but no LMS
-    // filters, so these buttons would reach no register (HERMES §17). Flex only
-    // today; named for the concept.
+    // filters, so these buttons would reach no register. Flex only today; named
+    // for the concept.
     bool hasLmsNoiseFilters = false;
 
     // CW audio peaking filter in radio firmware (Flex `slice set <n> apf=` /
@@ -830,8 +844,7 @@ struct RadioCapabilities {
 
     // The radio reports the PA supply-voltage rail (the status-bar readout under PA
     // temperature); false removes the readout. Named for the telemetry: an HL2 has a
-    // PA but reports no rail. Not hasAmplifier, which nothing reads
-    // (radio-capabilities-map.md).
+    // PA but reports no rail. Not hasAmplifier, which nothing reads.
     bool hasSupplyVoltageTelemetry = false;
 
     // The radio reports PA temperature as live telemetry. False means the
@@ -1088,19 +1101,32 @@ struct RadioCapabilities {
     struct HostCwKeyingControl {};
     std::optional<HostCwKeyingControl> hostCwKeyingControl;
 
-    // Shape of that text keyer. These fields keep shared callers honest when
-    // two radios both accept text but expose different surrounding contracts:
-    // Flex CWX has a progress counter, stored F-key macros, live typing and
-    // per-word speed changes; the verified Icom CI-V command 17 path has none
-    // of those and accepts one documented 30-character message at a time.
-    // Physical CW controls, independent of whether a text keyer is present.
-    // Defaults preserve the continuous controls used by existing backends.
+    // Physical keyer settings carried by requestTransmitControl. A receiver
+    // can declare receiveCwPitchControl independently of speed and break-in.
+    struct CwKeyerControl {
+        int minimumWpm = 5;
+        int maximumWpm = 100;
+        int minimumPitchHz = 100;
+        int maximumPitchHz = 6000;
+        int pitchStepHz = 10;
+    };
+    std::optional<CwKeyerControl> cwKeyerControl;
+
+    // Control ranges for backends that still own these settings separately.
     int cwSpeedMinWpm = 5;
     int cwSpeedMaxWpm = 100;
     int cwPitchMinHz = 100;
     int cwPitchMaxHz = 6000;
     int cwPitchStepHz = 10;
 
+    CwKeyerControl cwControlLimits() const
+    {
+        return cwKeyerControl.value_or(CwKeyerControl{
+            cwSpeedMinWpm, cwSpeedMaxWpm, cwPitchMinHz, cwPitchMaxHz, cwPitchStepHz});
+    }
+
+    // Flex CWX provides progress, stored macros, live typing, and speed
+    // modifiers. The CI-V text keyer sends a whole message at a time.
     QString cwTextKeyerName{QStringLiteral("CWX")};
     std::optional<CwTextControl> cwTextControl;
     int cwTextMinWpm = 5;

@@ -134,7 +134,7 @@ class TciRxAudioTest {
         {
             replaceBackend();
             for (float& gain : server.m_io->m_rxChannelGain) { gain = 1.0f; }
-            server.m_io->m_rxSend = [this](quint64 id, const QByteArray& packet) { TciClient* socket = server.clientById(id);
+            server.m_io->m_audioSend = [this](quint64 id, const QByteArray& packet) { TciClient* socket = server.clientById(id);
                 packets[socket].append(packet);
                 return packet.size();
             };
@@ -181,7 +181,7 @@ class TciRxAudioTest {
         check(!packets.isEmpty(), "accepted stream emits packets");
         for (const QByteArray& packet : packets) {
             bool reservedZero = true;
-            for (int i = 8; i < 16; ++i) { reservedZero &= word(packet, i) == 0; }
+            for (int i = 9; i < 16; ++i) { reservedZero &= word(packet, i) == 0; }
             check(word(packet,0) == static_cast<quint32>(receiver)
                 && word(packet,1) == static_cast<quint32>(rate)
                 && word(packet,2) == static_cast<quint32>(format)
@@ -284,8 +284,8 @@ public:
             fixture.command(failed, QStringLiteral("line_out_start:0;"));
             fixture.command(healthy, QStringLiteral("line_out_start:0;"));
             TciIoWorker& worker = *fixture.server.m_io;
-            const auto send = worker.m_rxSend;
-            worker.m_rxSend = [failed, failureMode, send](quint64 id, const QByteArray& packet) {
+            const auto send = worker.m_audioSend;
+            worker.m_audioSend = [failed, failureMode, send](quint64 id, const QByteArray& packet) {
                 return id == failed->id() && failureMode == 1 ? qint64{0} : send(id, packet);
             };
             worker.m_rxBacklog = [&fixture, failed, failureMode](quint64 id) {
@@ -308,7 +308,7 @@ public:
                 && worker.m_rxClients.value(failed->id()).config.audio,
                 "Line Out failure retires only that audio subscription before transport cleanup");
             check(closes == (failureMode == 0 ? 1 : 0), "only Line Out backlog requests a connection close");
-            worker.m_rxSend = send;
+            worker.m_audioSend = send;
             worker.m_rxBacklog = [](quint64) { return qint64{0}; };
             fixture.command(failed, QStringLiteral("line_out_start:0;"));
             worker.receiveLineOutPcm(frame(producer, 1024), false);
@@ -410,7 +410,7 @@ public:
             receivers.insert(word(packet, 0));
             check(word(packet, 1) == 48000 && word(packet, 2) == 3
                 && word(packet, 5) == 2048 && word(packet, 6) == 4
-                && word(packet, 7) == 2 && packet.size() == 64 + 2048 * 4,
+                && word(packet, 7) == 2 && word(packet, 8) == 0 && packet.size() == 64 + 2048 * 4,
                 "Line Out is fixed 48k stereo float32 type 4 despite RX negotiation");
         }
         check(receivers == QSet<quint32>{0, 1}, "Line Out labels each requested receiver without remapping RX");
@@ -540,6 +540,98 @@ public:
         f.feed(3,frame(a,3));
         check(f.packets[first].size()==1 && f.packets[second].size()==2, "earlier slice recreation never renumbers survivor");
     }
+    static void streamPacketCounts()
+    {
+        Fixture f;
+        f.backend->add(3);
+        f.backend->add(17);
+        TciClient* both = f.client(24000, -1);
+        TciClient* firstOnly = f.client(24000, 0);
+        PcmProducer a, b;
+        check(a.start(PcmPurpose::Slice, 3) && b.start(PcmPurpose::Slice, 17),
+              "start independent PCM feeds for the packet-counter test");
+
+        const auto counts = [&](TciClient* client, quint32 type, quint32 receiver) {
+            QList<quint32> values;
+            for (const QByteArray& packet : f.packets[client]) {
+                if (word(packet, 6) == type && word(packet, 0) == receiver) {
+                    values.append(word(packet, 8));
+                    if (type == 3) {
+                        check(packet.size() == 64 && word(packet, 9) == 0 && word(packet, 15) == 0,
+                              "TX_CHRONO remains a 64-byte header with zero reserved words");
+                    }
+                }
+            }
+            return values;
+        };
+
+        // The 2,048 frames in one input become two packets, each with its own count.
+        f.feed(3, frame(a, 2048));
+        f.feed(17, frame(b, 128));
+        TciClient* joining = f.client(24000, 0);
+        f.feed(3, frame(a, 128));
+        f.feed(17, frame(b, 128));
+        check(counts(both, 1, 0) == QList<quint32>{0, 1, 2}
+              && counts(both, 1, 1) == QList<quint32>{0, 1}
+              && counts(firstOnly, 1, 0) == QList<quint32>{0, 1, 2}
+              && counts(joining, 1, 0) == QList<quint32>{0},
+              "RX counts each packet separately for every client and receiver");
+
+        f.command(firstOnly, QStringLiteral("audio_stop:0;audio_start:0;"));
+        f.packets.clear();
+        f.feed(3, frame(a, 128));
+        check(counts(firstOnly, 1, 0) == QList<quint32>{0}
+              && counts(both, 1, 0) == QList<quint32>{3},
+              "an RX resubscription starts its own sequence");
+
+        emit f.model.radioTransmittingChanged(true);
+        f.packets.clear();
+        f.feed(3, frame(a, 128));
+        f.feed(17, frame(b, 128));
+        TciIoWorker& worker = *f.server.m_io;
+        worker.sendTxChronoFrame(both->id());
+        emit f.model.radioTransmittingChanged(true);
+        worker.sendTxChronoFrame(both->id());
+        f.feed(3, frame(a, 128));
+        check(counts(both, 1, 0) == QList<quint32>{0, 1}
+              && counts(both, 1, 1) == QList<quint32>{0}
+              && counts(both, 3, 0) == QList<quint32>{0, 1},
+              "the TX edge resets RX counts and chrono has a separate sequence");
+        check(worker.m_txChronoPacketCount == 2,
+              "an unchanged TX report does not reset packets");
+        worker.stopChrono();
+        worker.sendTxChronoFrame(both->id());
+        check(counts(both, 3, 0) == QList<quint32>{0, 1, 0},
+              "each over's TX_CHRONO sequence starts at 0 without a radio edge");
+
+        emit f.model.radioTransmittingChanged(false);
+        check(worker.m_txChronoPacketCount == 0, "returning to RX resets chrono");
+        f.packets.clear();
+        f.feed(17, frame(b, 128));
+        f.feed(3, frame(a, 128));
+        check(counts(both, 1, 0) == QList<quint32>{0}
+              && counts(both, 1, 1) == QList<quint32>{0}
+              && counts(firstOnly, 1, 0) == QList<quint32>{0},
+              "returning to RX resets every RX stream");
+    }
+
+    static void legacySpectrumHeader()
+    {
+        Fixture f;
+        TciClient* client = f.client();
+        QByteArray spectrum;
+        client->binarySink = [&spectrum](const QByteArray& packet) {
+            spectrum = packet;
+            return packet.size();
+        };
+        f.command(client, QStringLiteral("spectrum_event:on;"));
+        f.server.onWaterfallRowReady(0, {-115.0f, -98.0f}, 14.125, 14.250, 0, 0);
+        check(spectrum.size() == 72 && word(spectrum, 6) == 4
+              && word(spectrum, 8) == 14'125'000 && word(spectrum, 9) == 14'250'000
+              && word(spectrum, 10) == 0,
+              "legacy spectrum keeps its edge frequencies in the original header words");
+    }
+
     static void formatEncoding()
     {
         Fixture f; f.backend->add(3);
@@ -829,7 +921,7 @@ public:
         }
         f.command(client,QStringLiteral("audio_samplerate:24000;"));
         f.packets.clear();
-        f.server.m_io->m_rxSend = [&](quint64 id,const QByteArray& packet) { TciClient* socket = f.server.clientById(id);
+        f.server.m_io->m_audioSend = [&](quint64 id,const QByteArray& packet) { TciClient* socket = f.server.clientById(id);
             f.packets[socket].append(packet);
             f.backend->add(17,0); f.backend->add(3,2);
             return packet.size();
@@ -844,12 +936,12 @@ public:
         PcmProducer producer; producer.start(PcmPurpose::Slice,3);
         int sends=0;
         f.server.m_io->m_rxBacklog = [&](quint64) { producer.invalidate(); return qint64{0}; };
-        f.server.m_io->m_rxSend = [&](quint64,const QByteArray& packet) { ++sends; return packet.size(); };
+        f.server.m_io->m_audioSend = [&](quint64,const QByteArray& packet) { ++sends; return packet.size(); };
         f.server.onSlicePcmReady(3,frame(producer,4096));
         check(sends==0, "epoch revoked after conversion before send never crosses transport");
         producer.start(PcmPurpose::Slice,3);
         f.server.m_io->m_rxBacklog = [](quint64) { return qint64{0}; };
-        f.server.m_io->m_rxSend = [&](quint64 id,const QByteArray& packet) { TciClient* socket = f.server.clientById(id);
+        f.server.m_io->m_audioSend = [&](quint64 id,const QByteArray& packet) { TciClient* socket = f.server.clientById(id);
             ++sends;
             if(socket==client) { emit client->disconnected(); }
             f.packets[socket].append(packet); return packet.size();
@@ -857,7 +949,7 @@ public:
         f.server.onSlicePcmReady(3,frame(producer,4096));
         check(f.packets[client].size()==1 && f.packets[other].size()==4,
               "disconnect inside send retires only departing client and does not invalidate iteration");
-        f.server.m_io->m_rxSend = [&](quint64 id,const QByteArray& packet) { TciClient* socket = f.server.clientById(id);
+        f.server.m_io->m_audioSend = [&](quint64 id,const QByteArray& packet) { TciClient* socket = f.server.clientById(id);
             f.packets[socket].append(packet);
             f.command(socket,QStringLiteral("audio_stop;audio_start:0;audio_samplerate:48000;"));
             return packet.size();
@@ -876,7 +968,7 @@ public:
         server->m_clients.append(state);
         server->syncClient(state);
         server->m_io->m_rxBacklog = [](quint64) { return qint64{0}; };
-        server->m_io->m_rxSend = [&](quint64,const QByteArray& packet) { server.reset(); return packet.size(); };
+        server->m_io->m_audioSend = [&](quint64,const QByteArray& packet) { server.reset(); return packet.size(); };
         PcmProducer source; source.start(PcmPurpose::Slice,3);
         server->onSlicePcmReady(3,frame(source,4096));
         check(!server, "server may be destroyed by an output callback without use after free");
@@ -959,7 +1051,7 @@ public:
             revoked.store(true,std::memory_order_release);
             revoked.notify_one();
         });
-        f.server.m_io->m_rxSend = [&](quint64,const QByteArray& packet) {
+        f.server.m_io->m_audioSend = [&](quint64,const QByteArray& packet) {
             ++packets;
             request.store(true,std::memory_order_release);
             request.notify_one();
@@ -983,7 +1075,7 @@ public:
             TciClient* slow = f.client();
             TciClient* fast = f.client();
             int attempts = 0;
-            f.server.m_io->m_rxSend = [&](quint64 id, const QByteArray& packet) -> qint64 { TciClient* socket = f.server.clientById(id);
+            f.server.m_io->m_audioSend = [&](quint64 id, const QByteArray& packet) -> qint64 { TciClient* socket = f.server.clientById(id);
                 if (socket == slow) {
                     ++attempts;
                     return failed ? -1 : packet.size()-1;
@@ -1015,7 +1107,7 @@ public:
         std::unique_ptr<TciClient> departing(f.client());
         TciClient* fast = f.client();
         int attempts = 0;
-        f.server.m_io->m_rxSend = [&](quint64 id, const QByteArray& packet) -> qint64 { TciClient* socket = f.server.clientById(id);
+        f.server.m_io->m_audioSend = [&](quint64 id, const QByteArray& packet) -> qint64 { TciClient* socket = f.server.clientById(id);
             if (socket == departing.get()) {
                 ++attempts;
                 departing.reset();
@@ -1099,7 +1191,7 @@ public:
             TciClient* client = f.client();
             int closes = 0;
             f.server.m_io->m_rxClose = [&](quint64, QWebSocketProtocol::CloseCode, const QString&) { ++closes; };
-            f.server.m_io->m_rxSend = [&](quint64, const QByteArray& packet) -> qint64 {
+            f.server.m_io->m_audioSend = [&](quint64, const QByteArray& packet) -> qint64 {
                 return packet.size() - 1;
             };
             PcmProducer producer; producer.start(PcmPurpose::Slice,3);
@@ -1509,7 +1601,7 @@ public:
         streamOverflowRetiresNobody();
         controlOverflowStillRetires();
         lineOutCaptureConsent(); lineOutFailureIsolation(); lineOutProtocol(); lineOutDemandLifecycle(); lineOutDelivery(); eightNativeDaxConsumers(); nativeDaxEpochBoundaries();
-        ingressOutlivesController(); rateMatrixAndStereo(); unsupportedRatePreservesStream(); sparseRoutingAndSingleFeed(); formatEncoding(); nonFiniteInt16IsSilence(); receiveAttenuationAndMeter();
+        ingressOutlivesController(); rateMatrixAndStereo(); unsupportedRatePreservesStream(); sparseRoutingAndSingleFeed(); streamPacketCounts(); legacySpectrumHeader(); formatEncoding(); nonFiniteInt16IsSilence(); receiveAttenuationAndMeter();
         replayAndEpochs(); resetIsolation(); sampleTypeIsNamed(); subscriptionAndForwardGapStaging(); retiredRouteAndCapacity(); daxLifecycle(); daxOwnerTransition();
         staleFinalCheckAndChurn(); levelCallbackRetirement(); negotiationClientChurn(); lifecycleChurnAndConcurrentRevocation(); failedSendIsolation(); failedSendSocketDeletion(); backlogDiagnostics(); refusalCloseDistinction(); daxRouteSurvivesSliceRecreate(); daxRouteSurvivesStreamUnregister(); pressureAndReplacement();
         std::printf("TCI RX: %d checks, %d failures\n",checks,failures);

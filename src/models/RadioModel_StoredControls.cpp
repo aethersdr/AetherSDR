@@ -89,7 +89,7 @@ ReceiveDispatch RadioModel::requestProfile(const ProfileRequest& request,
 ReceiveDispatch RadioModel::requestMemory(const MemoryRequest& request,
                                          QObject* replyContext,
                                          const RadioControlCompletion& completion,
-                                         std::optional<RadioControlSession> expectedSession)
+                                         std::optional<RadioControlSession> expectedSession, MemoryWritePolicy policy)
 {
     if (QThread::currentThread() != thread()) { return ReceiveDispatch::Unsupported; }
     const QPointer<RadioModel> alive(this);
@@ -100,13 +100,13 @@ ReceiveDispatch RadioModel::requestMemory(const MemoryRequest& request,
     const quint64 revision = m_memorySlotRevisions.value(request.index);
     const auto intent = std::make_shared<quint64>(0);
     const RadioControlCompletion reply = fencedSetupCompletion(replyContext,
-        [alive, owner, session, local, request, original, revision, intent, completion](const RadioControlReply& result) {
+        [alive, owner, session, local, request, original, revision, intent, completion, policy](const RadioControlReply& result) {
         if (!alive) { return; }
         if (alive->usesLocalMemoryBank() != local) {
             if (completion) { completion({RadioControlReply::Kind::Cancelled, -1, QStringLiteral("Original memory store ended.")}); }
             return;
         }
-        if (!local && result.kind == RadioControlReply::Kind::Accepted
+        if (!local && policy == MemoryWritePolicy::Gui && result.kind == RadioControlReply::Kind::Accepted
             && *intent == alive->m_memoryWriteIntents.value(request.index)
             && alive->m_memorySlotRevisions.value(request.index) == revision
             && alive->m_memories.value(request.index) == original) {
@@ -142,12 +142,14 @@ ReceiveDispatch RadioModel::requestMemory(const MemoryRequest& request,
         return refuse(QStringLiteral("Unknown memory slot."));
     }
     if (local) {
+        const auto save = policy == MemoryWritePolicy::Gui
+            ? LocalMemoryBank::SavePolicy::Debounced : LocalMemoryBank::SavePolicy::BeforePublish;
         LocalMemoryBank::EditResult result;
         switch (request.action) {
         case MemoryRequest::Action::Create:
             return refuse(QStringLiteral("A local memory requires a complete snapshot."));
-        case MemoryRequest::Action::Update: result = m_localMemories.updateEntry(request.index, request.patch); break;
-        case MemoryRequest::Action::Remove: result = m_localMemories.removeEntry(request.index); break;
+        case MemoryRequest::Action::Update: result = m_localMemories.updateEntry(request.index, request.patch, save); break;
+        case MemoryRequest::Action::Remove: result = m_localMemories.removeEntry(request.index, save); break;
         case MemoryRequest::Action::Recall:
             if (!isConnected() || !recallCachedMemory(request.index)) {
                 return refuse(QStringLiteral("Memory cannot be recalled in this session."));
@@ -201,7 +203,8 @@ ReceiveDispatch RadioModel::requestMemory(const MemoryRequest& request,
 
 void RadioModel::createMemory(const MemoryEntry& entry, QObject* replyContext,
                              const MemoryCreateCompletion& completion,
-                             std::optional<RadioControlSession> expectedSession)
+                             std::optional<RadioControlSession> expectedSession, MemoryWritePolicy policy,
+                             const std::function<void(int)>& slotAllocated)
 {
     if (QThread::currentThread() != thread()) { return; }
     const QPointer<RadioModel> model(this);
@@ -218,7 +221,9 @@ void RadioModel::createMemory(const MemoryEntry& entry, QObject* replyContext,
         return;
     }
     if (local) {
-        const LocalMemoryBank::EditResult result = m_localMemories.createEntry(patch.appliedTo(entry));
+        const auto save = policy == MemoryWritePolicy::Gui
+            ? LocalMemoryBank::SavePolicy::Debounced : LocalMemoryBank::SavePolicy::BeforePublish;
+        const LocalMemoryBank::EditResult result = m_localMemories.createEntry(patch.appliedTo(entry), save);
         if (result.code == 0) {
             ++m_memorySlotRevisions[result.index];
             m_memories.insert(result.index, m_localMemories.entries().value(result.index));
@@ -242,7 +247,7 @@ void RadioModel::createMemory(const MemoryEntry& entry, QObject* replyContext,
     const QList<int> existingIndices = m_memories.keys();
     const QMap<int, quint64> retirements = m_memorySlotRetirements;
     requestMemory({MemoryRequest::Action::Create, -1, {}}, this,
-        [model, current, session, patch, existingIndices, retirements, notify](const RadioControlReply& created) {
+        [model, current, session, patch, existingIndices, retirements, notify, policy, slotAllocated](const RadioControlReply& created) {
         if (!current()) { notify({RadioControlReply::Kind::Cancelled, -1, QStringLiteral("Original memory session ended.")}, -1); return; }
         if (created.kind != RadioControlReply::Kind::Accepted) { notify(created, -1); return; }
         bool ok = false;
@@ -257,6 +262,10 @@ void RadioModel::createMemory(const MemoryEntry& entry, QObject* replyContext,
                     QStringLiteral("Original slot ended; population was not attempted.")}, index);
             return;
         }
+        if (slotAllocated) {
+            slotAllocated(index);
+            if (!current()) { return; }
+        }
         // A create response can precede the new slot's status; reserve it for the update.
         if (!model->m_memories.contains(index)) {
             MemoryEntry placeholder; placeholder.index = index;
@@ -264,7 +273,7 @@ void RadioModel::createMemory(const MemoryEntry& entry, QObject* replyContext,
         }
         const MemoryEntry allocated = model->m_memories.value(index);
         model->requestMemory({MemoryRequest::Action::Update, index, patch}, model,
-            [model, current, session, index, allocated, retirement, notify](const RadioControlReply& updated) {
+            [model, current, session, index, allocated, retirement, notify, policy](const RadioControlReply& updated) {
             if (!model) { return; }
             if (!current() || model->m_memorySlotRetirements.value(index) != retirement) {
                 notify({RadioControlReply::Kind::Cancelled, -1,
@@ -275,7 +284,7 @@ void RadioModel::createMemory(const MemoryEntry& entry, QObject* replyContext,
                 notify(updated, index);
                 return;
             }
-            if (model->m_memories.value(index) != allocated
+            if (policy == MemoryWritePolicy::AwaitRadioStatus || model->m_memories.value(index) != allocated
                 || updated.kind == RadioControlReply::Kind::Cancelled
                 || updated.code == -1) {
                 notify({updated.kind, updated.code, updated.message + QStringLiteral(" Partial slot cleanup was not attempted.")}, index);
@@ -289,8 +298,8 @@ void RadioModel::createMemory(const MemoryEntry& entry, QObject* replyContext,
                 }
                 notify(failure, index);
             }, session);
-        }, session);
-    }, session);
+        }, session, policy);
+    }, session, policy);
 }
 
 ReceiveDispatch RadioModel::recallMemory(int index, int sliceId)

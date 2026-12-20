@@ -41,6 +41,7 @@ public:
     // (#5262 M1). Action-time guards re-poll; this is not one.
     using AvailabilityPredicate =
         std::function<bool(bool connected, const RadioCapabilities& caps)>;
+    using RestrictionReason = std::function<QString(const RadioCapabilities&)>;
     // Optional: "is it engaged right now?". Absent means the control has no
     // engaged state and renders Inactive whenever it is available.
     using EngagedPredicate = std::function<bool()>;
@@ -52,7 +53,7 @@ public:
     // Optional capability records use this so legacy controls retain their own
     // checked styling, tooltips and accessibility descriptions.
     void registerRestriction(QWidget* widget, QString reason,
-                             AvailabilityPredicate available);
+                             AvailabilityPredicate available, RestrictionReason reasonFor = {});
 
     // Register a widget. `reason` is REQUIRED: while unavailable it replaces the
     // tooltip and accessibleDescription, because a dimmed control with no reason
@@ -77,6 +78,7 @@ public:
     // capabilitiesChanged on its own; engagement is driven by whatever the
     // control reflects, so its owner says when that moved.
     void refreshEngaged();
+    void refreshWithCapabilities(const RadioCapabilities& caps);
 
     [[nodiscard]] int registrationCount() const { return m_entries.size(); }
     // The state a registered widget currently renders. For tests and the
@@ -93,6 +95,7 @@ private:
         EngagedPredicate engaged;
         ControlAvailability state{ControlAvailability::Unavailable};
         bool availableWhenDisconnected = true;
+        RestrictionReason reasonFor;
         bool restrictionOnly = false;
         bool restricted = false;
         bool previouslyEnabled = true;

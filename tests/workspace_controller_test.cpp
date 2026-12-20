@@ -16,6 +16,7 @@
 #include "TestSettingsProfile.h"
 
 #include "core/AppSettings.h"
+#include "core/ThemeManager.h"
 #include "gui/containers/ContainerManager.h"
 #include "gui/containers/ContainerWidget.h"
 #include "gui/workspace/WorkspaceCanvas.h"
@@ -24,6 +25,7 @@
 #include "gui/workspace/WorkspaceStore.h"
 
 #include <QApplication>
+#include <QContextMenuEvent>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QJsonArray>
@@ -31,9 +33,11 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QMap>
+#include <QMenu>
 #include <QSet>
 #include <QMimeData>
 #include <QRect>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -176,6 +180,28 @@ int main(int argc, char** argv)
     {
         QString whyNot;
         report("enable succeeds", ctl.enable({"RX", "TX"}, &whyNot));
+        bool themedPopup = false;
+        QTimer::singleShot(0, &canvas, [&] {
+            for (QWidget* widget : QApplication::topLevelWidgets()) {
+                auto* menu = qobject_cast<QMenu*>(widget);
+                if (!menu || !menu->isVisible()) {
+                    continue;
+                }
+                auto& theme = AetherSDR::ThemeManager::instance();
+                const QString background = theme.cssFragment(QStringLiteral("color.background.0"));
+                const QString unavailable = theme.cssFragment(QStringLiteral("color.control.unavailable"));
+                const QString sheet = menu->styleSheet();
+                themedPopup = !background.isEmpty() && !unavailable.isEmpty()
+                    && sheet.contains(QStringLiteral("QMenu { background-color: %1;").arg(background))
+                    && sheet.contains(QStringLiteral("QMenu::item:disabled { color: %1;").arg(unavailable));
+                menu->close();
+                break;
+            }
+        });
+        const QPoint click(30, 30);
+        QContextMenuEvent contextMenu(QContextMenuEvent::Mouse, click, canvas.mapToGlobal(click));
+        QApplication::sendEvent(&canvas, &contextMenu);
+        report("the real canvas context menu uses the active theme", themedPopup);
         report("...and reports enabled", ctl.isEnabled());
         report("the FIRST enable (migration) opens editing",
                canvas.isEditMode());

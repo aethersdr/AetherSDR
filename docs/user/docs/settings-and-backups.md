@@ -65,10 +65,10 @@ Radio-specific state for radios that do not remember it themselves (for example 
 
 > **Upgrading from an older version:** releases before the SQLite store kept settings in an XML file, `AetherSDR.settings`. On the first launch of a newer version:
 >
-> - The XML file is imported automatically and verified key by key, then **left in place, untouched**, as a frozen snapshot of your settings on upgrade day.
-> - The MQTT password, the automation-bridge token and the Copy Assist remote API key are moved out of the settings and into the OS keychain.
+> - The XML file is imported automatically and verified key by key. AetherSDR keeps ordinary settings in the snapshot and removes known passwords and tokens from the XML and its recovery copies. It also cleans up snapshots from earlier imports. If a file is damaged or cannot be rewritten, it may still contain credentials. Keep those copies private.
+> - AetherSDR moves imported credentials such as the MQTT password, the automation-bridge token and the Copy Assist remote API key to the OS keychain. If the keychain is unavailable, the MQTT password remains available for this session. You may need to re-enter other credentials, including the automation token. Enter credentials again after restarting.
 > - If you roll back to an older release, it finds your settings as they were on upgrade day. Changes made in the newer version stay with the newer version.
-> - If an older release then writes to the XML file, the next launch of the newer version shows a one-time notice that those changes were not carried forward. Settings are never merged in either direction.
+> - If an older release then writes to the XML file, the next launch of the newer version shows a one-time notice that those changes were not carried forward. Settings are never merged in either direction. Manually restoring a database backup made before credential cleanup can trigger this notice even if no older version ran.
 
 ## Using the Settings Browser
 
@@ -84,8 +84,10 @@ It opens in a window of its own that remembers its size and position; choosing *
 - **Filter keys and values...** narrows the table as you type (case-insensitive).
 - **Add Key...**, **Delete**, **Refresh** and **Export Sanitized...** sit below the table.
 - Values stored as `True`/`False` get a True/False picker instead of free text. Feature documents open in a viewer; **Edit Raw JSON...** validates the JSON before saving.
-- Credential-shaped values are masked and read-only.
-- **Export Sanitized...** writes a secret-redacted dump for diagnosis. It is not a restorable backup.
+- Credential-shaped values are masked and read-only. A damaged value or feature document that names a credential is hidden whole.
+- **Add Key...**, editing a value and **Save** in the document viewer refuse anything that would be masked.
+- A masked setting can't be deleted here. To remove one, quit AetherSDR and run `AetherSDR --config unset <key>`. A masked feature document can still be deleted with **Delete**.
+- **Export Sanitized...** writes a redacted dump for diagnosis: secrets are removed, your home directory reads as `~`, and radio serials keep only their last group. It is not a restorable backup.
 
 > Edits in the Settings Browser apply immediately and bypass each feature's own validation. Prefer the feature's normal controls when one exists.
 
@@ -95,7 +97,9 @@ It opens in a window of its own that remembers its size and position; choosing *
 
 - Run it from a terminal, using the same program you normally launch, for example `./AetherSDR-*.AppImage --config path` on Linux or `/Applications/AetherSDR.app/Contents/MacOS/AetherSDR --config path` on macOS.
 - `set` and `unset` confirm the change by reading it back from the file, and report an error if it did not stick (for example when the store is read-only).
-- Credentials cannot be created with `set`. Enter them in the app, which stores them in the keychain.
+- `set` refuses a credential: a credential-shaped key, or a value whose JSON names a credential-shaped field. Enter credentials in the app, which stores them in the keychain.
+- `unset` removes the key from the app settings and from the current station's settings.
+- `list` and `get` print values exactly as stored. Use `export` or `features` for diagnostics. They mask recognized credentials and email addresses in settings documents. Review the output for other identifying details before sharing it.
 - An AetherSDR that is already running keeps its own copy of the settings in memory and will not see command-line changes until it is restarted. Quit AetherSDR before editing.
 - Advanced: the `AETHER_SETTINGS_DIR` environment variable points AetherSDR (and `--config`) at a different configuration folder.
 
@@ -134,16 +138,16 @@ The settings store holds **this computer's** preferences. FlexRadio global, TX a
 | `list [prefix]` | Print every setting as `key<TAB>value`, optionally only keys starting with `prefix` |
 | `get <key>` | Print one value (exit code 2 if the key does not exist) |
 | `set <key> <value>` | Create or change a setting |
-| `unset <key>` | Delete a setting |
-| `export` | Sanitized dump of the whole store, secrets redacted (diagnostic output, not a backup) |
+| `unset <key>` | Delete a setting, from the app settings and from the current station's settings |
+| `export` | Sanitized dump of the whole store, with secrets, home-directory paths and full radio serials redacted (diagnostic output, not a backup) |
 | `features [family]` | List radio-scoped feature documents (sanitized) |
 | `path` | Print the database path |
 
-## Known issues
-
-- Running two copies of AetherSDR on one computer, which share one settings store, can make the second copy wrongly report that it last closed unexpectedly while popping out a panadapter, and restore its panadapters docked ([#4901](https://github.com/aethersdr/AetherSDR/issues/4901)).
-
 ## Troubleshooting
+
+### Panadapters came back docked after AetherSDR closed unexpectedly
+
+If AetherSDR closes while a pop-out window is opening, the next launch restores its panadapters docked to avoid repeating the failure. Pop out the panadapter again to retry. Another running copy of this version or later that shares the same settings cannot trigger this recovery with its own pop-out. An older version running at the same time can.
 
 ### Your settings came back after you deleted `AetherSDR.db`
 
@@ -151,6 +155,14 @@ The next launch found the frozen `AetherSDR.settings` snapshot and imported it a
 
 1. For a real factory reset, use **Settings → Reset Settings...**.
 2. To remove a single troublesome value, quit AetherSDR and run `AetherSDR --config unset <key>`.
+
+### The Settings Browser won't edit or delete a setting
+
+Its name or contents look like a credential, so the value is masked, and a masked setting is read-only.
+
+1. Quit AetherSDR.
+2. Run `AetherSDR --config unset <key>` to remove it.
+3. If it was a credential, enter it again in the feature that uses it, which stores it in the keychain.
 
 ### A stored setting stops AetherSDR from starting
 

@@ -44,6 +44,7 @@ class Kxpa100Applet;
 class Kpa1500Applet;
 class RfkitApplet;
 class LpMeterApplet;
+class Lp500MeterApplet;
 class TxApplet;
 class PhoneCwApplet;
 enum class MicMeterSessionState;
@@ -53,6 +54,7 @@ class WaveApplet;
 class AetherClockApplet;
 class WfmApplet;
 class PureSignalApplet;
+class TxProcApplet;
 class MiniPanApplet;
 class ClientEqApplet;
 class ClientCompApplet;
@@ -128,6 +130,7 @@ public:
     Kpa1500Applet* kpa1500Applet() { return m_kpa1500Applet; }
     RfkitApplet*  rfkitApplet()   { return m_rfkitApplet; }
     LpMeterApplet* lpMeterApplet() { return m_lpMeterApplet; }
+    Lp500MeterApplet* lp500MeterApplet() { return m_lp500MeterApplet; }
     TxApplet*       txApplet()       { return m_txApplet; }
     PhoneCwApplet*  phoneCwApplet()  { return m_phoneCwApplet; }
     PhoneApplet*    phoneApplet()    { return m_phoneApplet; }
@@ -136,6 +139,7 @@ public:
     AetherClockApplet* aetherClockApplet() const { return m_aetherClockApplet; }
     WfmApplet* wfmApplet() const { return m_wfmApplet; }
     PureSignalApplet* pureSignalApplet() const { return m_pureSignalApplet; }
+    TxProcApplet* txProcApplet() const { return m_txProcApplet; }
     MiniPanApplet*  miniPanApplet() const { return m_miniPanApplet; }
     // Phase 7.1: each side has its own CEQ applet — clientEqTxApplet()
     // is the original "ceq" tile bound to TX, clientEqRxApplet() is
@@ -230,6 +234,8 @@ public:
     // answering (the tile shows NO DATA), so only an absent transport hides it.
 
     void setLpMeterVisible(bool visible);
+    // Same, for the LP-500 / LP-700 USB connection.
+    void setLp500Visible(bool visible);
 
     // Show/hide the AG button and applet based on Antenna Genius presence.
     void setAgVisible(bool visible);
@@ -413,6 +419,7 @@ private:
     void markHardwareConditional(const QString& id);
     void setWfmAvailable(bool available);
     void setPureSignalAvailable(bool available);
+    void setTxProcAvailable(bool available);
     // Shared by the two above: presentation follows availability, the
     // workspace's open/closed choice is left alone.
     void setPresentationAvailable(const QString& id, bool available);
@@ -451,6 +458,7 @@ private:
     RfkitApplet* m_rfkitApplet{nullptr};
     QPushButton* m_rfkitBtn{nullptr};
     LpMeterApplet* m_lpMeterApplet{nullptr};
+    Lp500MeterApplet* m_lp500MeterApplet{nullptr};
     QPushButton* m_vkampBtn{nullptr};
     Kat500Applet* m_kat500Applet{nullptr};
     Kxpa100Applet* m_kxpa100Applet{nullptr};
@@ -464,6 +472,7 @@ private:
     AetherClockApplet* m_aetherClockApplet{nullptr};
     WfmApplet* m_wfmApplet{nullptr};
     PureSignalApplet* m_pureSignalApplet{nullptr};
+    TxProcApplet* m_txProcApplet{nullptr};
     MiniPanApplet* m_miniPanApplet{nullptr};
     ClientEqApplet* m_clientEqTxApplet{nullptr};
     ClientEqApplet* m_clientEqRxApplet{nullptr};

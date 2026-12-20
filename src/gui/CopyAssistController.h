@@ -140,11 +140,8 @@ private:
     void buildEngine();  // (re)create the engine+tap for the current backend
     void applyTuning();  // push saved VAD tuning into the engine
     void applyLivePreview(); // switch the engine's live preview to the saved setting
-    // The recognizer the preview uses: the stored choice, or the other one when
-    // this computer cannot run the stored one.
     bool livePreviewOn() const; // the setting, or forced on by the None model
     bool speakerLabelsOn() const; // the setting, unless the None model has no segments
-    QString livePreviewRecognizer() const;
     // Copy Assist is on with the sherpa preview, so its model is needed now.
     bool previewModelWanted() const;
     // The sherpa (Kroko, English-only) preview is on while the transcription

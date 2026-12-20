@@ -139,7 +139,7 @@ AcomApplet::AcomApplet(QWidget* parent)
     // ── PWR row ───────────────────────────────────────────────────────────
     m_pwrLabel = makeValueLabel(this);
     m_pwrLabel->setText("PWR");
-    m_pwrGauge = new HGauge(0.0f, 700.0f, 600.0f, "", "",
+    m_pwrGauge = new HGauge(0.0f, 700.0f, 600.0f, "", tr("watts"),
         evenTicks(700.0f), this);
     m_pwrGauge->setWindowPeakEnabled(true);
     m_pwrGauge->setAccessibleName(tr("Forward power"));
@@ -152,7 +152,7 @@ AcomApplet::AcomApplet(QWidget* parent)
     // ── REF row (reflected power) ────────────────────────────────────────
     m_refLabel = makeValueLabel(this);
     m_refLabel->setText("REF");
-    m_refGauge = new HGauge(0.0f, 150.0f, 114.0f, "", "",
+    m_refGauge = new HGauge(0.0f, 150.0f, 114.0f, "", tr("watts"),
         evenTicks(150.0f), this);
     m_refGauge->setAccessibleName(tr("Reflected power"));
     auto* refRow = new QHBoxLayout;

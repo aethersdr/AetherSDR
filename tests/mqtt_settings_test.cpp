@@ -18,6 +18,21 @@ int main()
 {
     bool ok = true;
 
+    ok &= expect(!MqttConnectionConfig{}.useTls && MqttConnectionConfig{}.port == 1883,
+                 "a new MQTT configuration keeps its port and TLS defaults");
+    for (const auto* host : {"localhost", "LocalHost.", "127.2.3.4", "::1", "[::1]",
+                             "::ffff:127.0.0.1"}) {
+        ok &= expect(mqttPlaintextPasswordWarning(QString::fromLatin1(host), false, true).isEmpty(),
+                     host);
+    }
+    for (const auto* host : {"192.0.2.2", "fd00::1", "station.example", "localhost.example"}) {
+        const QString name = QString::fromLatin1(host);
+        ok &= expect(!mqttPlaintextPasswordWarning(name, false, true).isEmpty(), host);
+        ok &= expect(mqttPlaintextPasswordWarning(name, true, true).isEmpty(), "TLS clears warning");
+        ok &= expect(mqttPlaintextPasswordWarning(name, false, false).isEmpty(),
+                     "no password clears warning");
+    }
+
     {
         const QVector<MqttTopicDef> topics = parseMqttTopicConfig(
             QStringLiteral(" *rotator/pos, station/log, *ant/selected, , plain "));

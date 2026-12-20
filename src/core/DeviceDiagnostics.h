@@ -16,7 +16,6 @@ struct AudioBusType {
 };
 
 struct TxAudioResamplingRoute {
-    bool active{false};
     bool voiceInputNormalizingTo48k{false};
     bool voiceEgressResamplingTo24k{false};
     bool radeResamplingTo24k{false};
@@ -33,7 +32,6 @@ inline constexpr TxAudioResamplingRoute txAudioResamplingRoute(
 {
     if (radeMode) {
         return {
-            .active = radeInputNeedsResampling,
             .radeResamplingTo24k = radeInputNeedsResampling,
         };
     }
@@ -41,10 +39,22 @@ inline constexpr TxAudioResamplingRoute txAudioResamplingRoute(
         return {};
     }
     return {
-        .active = true,
         .voiceInputNormalizingTo48k = voiceInputNeedsNormalization,
         .voiceEgressResamplingTo24k = true,
     };
+}
+
+inline QJsonObject txAudioResamplingDiagnostics(
+    const TxAudioResamplingRoute& route, bool streaming)
+{
+    QJsonObject fields;
+    fields["voice_input_normalizing_to_48k"] =
+        streaming ? QJsonValue(route.voiceInputNormalizingTo48k) : QJsonValue();
+    fields["voice_egress_resampling_to_24k"] =
+        streaming ? QJsonValue(route.voiceEgressResamplingTo24k) : QJsonValue();
+    fields["rade_resampling_to_24k"] =
+        streaming ? QJsonValue(route.radeResamplingTo24k) : QJsonValue();
+    return fields;
 }
 
 inline AudioBusType inferAudioBusType(const QString& description, const QByteArray& id)

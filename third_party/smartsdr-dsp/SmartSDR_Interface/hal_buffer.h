@@ -83,11 +83,4 @@ BufferDescriptor hal_BufferRequest(uint32 size, uint32 sample_size);
 //! \param buf Buffer that is no longer in use
 void hal_BufferRelease(BufferDescriptor *buf);
 
-//! Does a deep copy of the buffer descriptor including the buffer
-//! \param buf The buffer descriptor to copy
-BufferDescriptor hal_BufferClone(BufferDescriptor buf);
-
-void hal_BufferPrint(BufferDescriptor buf_desc);
-float hal_BufferMag(BufferDescriptor buf_desc);
-
 #endif // _BUFFER_H

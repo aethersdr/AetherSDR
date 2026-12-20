@@ -11,8 +11,8 @@ original 1K-FA, the VK3AMP 600 / 1000 / 2000 W, the Elecraft KPA500 / KPA1500, a
 combination can be connected at once, alongside a PGXL.
 
 The 4O3A Power Genius XL is relayed by the FlexRadio and has its own applet,
-described on [Peripherals](./peripherals.md) (PGXL applet). The TelePost LP-100A wattmeter is
-covered at the end of this page.
+described on [Peripherals](./peripherals.md) (PGXL applet). The TelePost LP-100A wattmeter and
+the LP-500 / LP-700 station monitors are covered at the end of this page.
 
 An amplifier's applet button stays hidden from the applet bar until that
 amplifier is configured and present; it then appears on its own.
@@ -223,6 +223,9 @@ Waking the amp requires its rear power switch to be on. After a power-off reques
 or loss of replies, normal telemetry polling stops. A power-status query every
 five seconds detects front-panel power-on; a confirmed on reply resumes normal
 polling. The check never wakes the amp. Silence does not prove it is off.
+**Speaker alarm** controls the amplifier's audible fault warning. Its setting
+refreshes during normal polling, including after a front-panel power-on.
+Speaker queries use a command the bootloader ignores when the amp is off.
 **RF ACTIVE** and the red status banner mean the amplifier reports forward
 power above zero. Radio TX alone does not indicate amplifier activity. The
 published serial protocol does not report the RCA **KEY IN** / PTT input state,
@@ -588,9 +591,46 @@ The **LP-100A Meter** applet is in the **Metering** category and is
 - A status pill: `LIVE` (AetherSDR is polling the meter), `SHARED` (another
   program is already polling it; AetherSDR rides along instead of doubling
   the traffic), `NO DATA` (connected but the meter stopped answering) or
-  `OFFLINE`.
+  `OFFLINE`. In both built-in themes, `LIVE` and `SHARED` use the green
+  checked toggle colors and `NO DATA` uses the amber ones. Each of these
+  three labels has at least 4.5:1 contrast against its background.
 - The meter reports which range it is on but not its full-scale value. Right
   click the applet to set each range's full scale, or **Reset to defaults**.
+
+## Using the LP-500 or LP-700 station monitor
+
+The TelePost LP-500 and LP-700 connect to this computer by USB. Add one with
+**Peripherals → Add → LP-500/700 Meter**, pick it from the **Meter** list
+(**Refresh** looks again) and press **Connect**. There is no port, speed or
+address to set. AetherSDR asks the meter for a reading ten times a second.
+With **Reconnect automatically** on, it waits for an unplugged meter and
+reconnects when it comes back.
+
+The **LP-500/700 Meter** applet is in the **Metering** category:
+
+- The **power** bar shows average power, and its marker shows the meter's
+  peak. Its full scale follows the range the meter is using, including the
+  range it picked on Auto.
+- The **SWR** bar, and the meter's display mode (Average, Tune or Peak
+  Hold), peak power, range and coupler channel. In **Peak Hold** the peak
+  reads **Hold** and shows the peak the meter is holding, the same number as
+  its display; the bar still shows average power. A tune carrier often
+  overshoots at key-down, so the held peak can sit above the average.
+- **CH ▸** steps the meter to its next coupler channel and **RANGE ▸** to its
+  next power range, the same as the buttons on the meter. Each press is one
+  step; the applet shows the result when the meter next reports. Both are
+  dimmed while the meter is not sending readings.
+- A status pill: `LIVE`, `NO DATA` (the meter is open on USB but sends no
+  readings) or `OFFLINE` (the meter was unplugged; the tile stays, dimmed,
+  and comes back when the meter does).
+
+Only one program can use the meter at a time. Close TelePost's LP 500 VM
+before connecting AetherSDR, and disconnect AetherSDR before starting LP 500
+VM.
+
+The meter does not report reflected power, so the applet does not show it.
+If the meter stops, the applet says so; it never shows the radio's own power
+reading in its place.
 
 ## Reference
 
@@ -602,6 +642,7 @@ The **LP-100A Meter** applet is in the **Metering** category and is
 | Elecraft KPA500 | Serial, or network through a raw TCP ser2net proxy | 4800 8N1; selectable locally, configured on the server for TCP; TCP 2000 |
 | Elecraft KPA1500 | Network only: TCP or UDP | TCP or UDP 1500 |
 | LP-100A Meter | Serial, network through a ser2net proxy in raw mode, or a FlexRadio's USB port | 115200 8N1; TCP 2000; poll 100 ms |
+| LP-500/700 Meter | USB HID on this computer | poll 100 ms |
 
 ## Known issues
 
@@ -710,6 +751,29 @@ LCD mirror; on the 1K-FA the keys stay dimmed.
 
 1. Check the amplifier's connection in **Peripherals**.
 2. Wait for the LCD mirror to update; the keys come back with it.
+
+### The LP-500/700 Meter list says "No meter found on USB"
+
+1. Check the meter is powered and its USB cable is plugged into this
+   computer, then press **Refresh**.
+2. On Linux, your user needs read and write access to the meter's `hidraw`
+   device. Add a udev rule such as
+   `SUBSYSTEM=="hidraw", ATTRS{idVendor}=="04d8", ATTRS{idProduct}=="0001", MODE="0660", GROUP="plugdev"`
+   in `/etc/udev/rules.d/`, make sure you are in that group, reload the rules
+   and plug the meter in again.
+3. If it says "USB HID support is not in this build", this copy of AetherSDR
+   was built without hidapi and cannot use the meter.
+
+### The LP-500/700 Meter says "Cannot open the meter"
+
+Another program has the meter open, usually TelePost's LP 500 VM. Close it,
+then press **Connect** again.
+
+### The LP-500/700 applet shows NO DATA
+
+The meter is open on USB but has sent no valid reading for 1.5 seconds.
+Unplug the meter's USB cable and plug it back in; with **Reconnect
+automatically** on, AetherSDR reconnects when it comes back.
 
 ## See also
 

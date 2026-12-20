@@ -4,18 +4,22 @@
 #include "models/TransmitModel.h"
 
 #include <QObject>
+#include <QtGlobal>
 
 #include <utility>
 
 namespace AetherSDR {
 
 // The client-side PC mic gain (0-100) for the connected radio's microphone
-// path. The saved PcMicGain applies only to a PC input whose level the client
-// owns. Unity for a hardware mic, and on a host-modulating radio, whose MIC
-// slider sets the modulator's gain and cannot move the saved value.
+// path. A Flex PC input uses the saved PcMicGain; a hardware mic is unity. A
+// host-modulating radio's MIC slider is the same attenuator, kept per radio as
+// its mic level (Hl2Backend::setMicGain), so it never moves the saved value.
 inline int pcMicGainPercent(const TransmitModel& tx)
 {
-    if (tx.hostModulation() || tx.micSelection() != QLatin1String("PC")) {
+    if (tx.hostModulation()) {
+        return qBound(0, tx.micLevel(), 100);
+    }
+    if (tx.micSelection() != QLatin1String("PC")) {
         return 100;
     }
     return AppSettings::instance().value("PcMicGain", 100).toInt();
