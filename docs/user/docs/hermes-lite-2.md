@@ -73,13 +73,13 @@ One value corrects every band, receive and transmit. It is stored per radio (by 
 
 ### Receive level calibration
 
-**Settings → Radio Setup... → Calibration → Receive Level Calibration** sets the S-meter and the panadapter dBm scale from a signal of known level.
+**Settings → Radio Setup... → Calibration → Receive Level Calibration** sets the S-meter from a signal of known level.
 
 1. Feed a signal of known level into the antenna input: a signal generator, or a source behind a known attenuator.
-2. Tune the active slice so the signal falls inside the receive filter (CW or AM, or offset the dial in SSB), and let the S-meter settle.
+2. Tune the active slice so the signal falls inside the receive filter (CW or AM, or offset the dial in SSB), and let the S-meter settle with no overload showing.
 3. Enter the level in **Known level:** and click **Calibrate to Signal**.
 
-The correction moves the S-meter, the panadapter dBm scale and the squelch scale together. It does not change what you hear. It is stored per radio (by MAC), so a second HL2 does not inherit it. A reading that would put full scale more than 20 dB from the datasheet value is refused. **Reset to Default** returns to the datasheet scale.
+The panadapter and the squelch scale move by the same correction, but the panadapter draws a steady carrier about 6 dB above its S-meter reading, so read signal levels from the S-meter. The calibration does not change what you hear. It is stored per radio (by MAC), so a second HL2 does not inherit it. A reading that would put full scale more than 20 dB from the datasheet value is refused. **Reset to Default** returns to the datasheet scale.
 
 ## Receivers and Panadapters
 
@@ -97,7 +97,7 @@ The correction moves the S-meter, the panadapter dBm scale and the squelch scale
 ## RF Gain and the dBm Scale
 
 - **RF gain** is the HL2's LNA, −12 to +48 dB. It is remembered per band; a band you have not visited starts at +20 dB.
-- The dBm scale is derived from the LNA setting (full scale is +3 dBm at 0 dB LNA) until you calibrate it against a known signal (see [Receive level calibration](#receive-level-calibration)). Until then it is not a measurement.
+- The dBm scale is derived from the LNA setting (full scale is +3 dBm at 0 dB LNA) until you calibrate the S-meter against a known signal (see [Receive level calibration](#receive-level-calibration)). The panadapter scale is not a calibrated measurement, even after that.
 - Dragging the dBm scale or clicking its strip adjusts the display locally without an unsupported-command notice. The automatic noise-floor adjustment remains available.
 - **Auto RF gain** adjusts the LNA from the measured wideband headroom, in 6 dB steps, across the full range. It is on by default for a radio with no saved setting, such as one this installation has not connected before; on or off, your choice is saved per radio and kept. If it cannot arm, the reason appears on the checkbox and in a notice.
 - CAT `L RF` / `l RF` (rigctl) drive the panadapter RF gain across the same range; 0.5 is +18 dB.

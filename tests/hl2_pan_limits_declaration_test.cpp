@@ -268,38 +268,14 @@ int main(int argc, char** argv)
           "the dBm axis declaration matches Hl2DbReference on a fresh radio");
     check(caps.dbmAxisIsCalibrated() == hl2::Hl2DbReference{}.isCalibrated(),
           "and the accessor reports the declared field, not its absent default");
-    // STILL UNCALIBRATED, AND THIS PR BRIEFLY SAID OTHERWISE. A draft of this
-    // change flipped the expectation to `caps.dbmAxisIsCalibrated()` on the
-    // grounds that the reference is now DERIVED rather than per-unit. The
-    // derivation is real and the absolute offset it produces is the point of
-    // the PR — but `calibratedDbm` is not "a figure exists", it is
-    // RadioCapabilities.h's licence to compare this radio's levels with
-    // another station's, and only a measurement earns that. Hl2DbReference::
-    // isCalibrated() reports whether a measured figure is applied, and a fresh
-    // backend has none (hl2_level_cal_test pins the measured case).
+    // calibratedDbm licenses comparing this radio's levels with another
+    // station's. The HL2 reference is derived, and even a measured one sets the
+    // S-meter only: the spectrum reads a steady carrier about 6 dB above it.
     check(!caps.dbmAxisIsCalibrated(),
           "the axis is still dBFS wearing a dBm label — the reference is "
           "DERIVED, and derived is not measured");
 
-    // WHAT THESE THREE CANNOT SEE, said plainly because this file's own thesis
-    // is that a test carrying its own copy of the truth cannot detect the
-    // declaration and the code diverging.
-    //
-    // Hl2DbReference{}.isCalibrated() is false on a default-constructed
-    // reference by construction -- the measured flag starts clear and only
-    // setFullScaleDbm sets it -- so it is unconditionally false. Comparing
-    // the declaration against it therefore compares false with false: replace
-    // `amplitude.calibratedDbm = m_dbRef.isCalibrated()` in
-    // Hl2Backend::capabilities() with a literal `false` and every assertion
-    // above still passes. So "the day a per-unit fullScaleDbm is populated the
-    // declaration follows it" is NOT something this test observes — and worse
-    // than that, per aethersdr-agent on #5726: when that day comes the two
-    // sides of the comparison diverge and this assertion FAILS, because
-    // production reads the backend's m_dbRef and this reads a
-    // default-constructed one.
-    //
-    // hl2_level_cal_test covers that day: a stored per-radio full scale, applied
-    // at connect, must flip the declaration to calibrated.
+    // hl2_level_cal_test pins the same declaration with a measured full scale.
 
     // The permissive defaults these fields carry are load-bearing, and a
     // regression that flipped either would make every silent backend change its

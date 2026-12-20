@@ -47,6 +47,12 @@ struct Hl2LevelCalTestAccess {
     {
         emit b.rx(0)->dsp->meterUpdate(dbfs);
     }
+    static void setKeyed(Hl2Backend& b, bool on) { b.m_keyed = on; }
+    static void setTxTail(Hl2Backend& b, bool on) { b.m_txTailPending = on; }
+    static void setOverload(Hl2Backend& b, FrontEndLevel level)
+    {
+        b.m_lastFrontEndOverload.level = level;
+    }
     static double smoothed(Hl2Backend& b) { return b.rx(0)->sMeter.value(); }
 };
 }
@@ -226,7 +232,7 @@ void partB_storeAndVerbs()
           "the S-meter offset carries the stored full scale");
     check(near(squelchPanOffset(backend) - sqlUncal, 12.0),
           "the pan-axis squelch scale moves by the same 12 dB");
-    check(panCalibrated(backend), "and the pan is declared calibrated");
+    check(!panCalibrated(backend), "but the pan is not declared calibrated: it reads a carrier 6 dB high");
 
     // No meter reading has arrived on a socket-free backend.
     r = ask(backend, QStringLiteral("levelcal.calibrate"),
@@ -253,7 +259,7 @@ void partB_storeAndVerbs()
               && !r.map.value(QStringLiteral("calibrated")).toBool(),
           "levelcal.reset returns to the derived default, uncalibrated");
     check(!Hl2LevelCal::loadFullScaleDbm(measuredScope), "and removes the stored figure");
-    check(!panCalibrated(backend), "and the pan is no longer declared calibrated");
+    check(!panCalibrated(backend), "and the pan is still not declared calibrated");
     backend.disconnectRadio();
 }
 
@@ -276,7 +282,8 @@ void partC_swapOnOneBackend()
                      [&finished] { ++finished; });
 
     connectTo(backend, measured);
-    check(panCalibrated(backend), "radio A connects calibrated");
+    check(ask(backend, QStringLiteral("levelcal.get")).map.value(QStringLiteral("calibrated")).toBool(),
+          "radio A connects calibrated");
     backend.disconnectRadio();
     check(test::awaitDspBuild("hl2_level_cal_test", [&] { return finished >= 1; }),
           "radio A's superseded DSP build finishes");
@@ -323,6 +330,23 @@ void partD_calibrateSuccess()
         Access::meter(backend, dbfs);
     }
     check(near(Access::smoothed(backend), -85.0, 1e-3), "the slice reads -85 dBm");
+    // State flags only: nothing is keyed and there is no wire.
+    const auto refusedAndUnstored = [&] {
+        return ask(backend, QStringLiteral("levelcal.calibrate"), ask73).error
+               && !Hl2LevelCal::loadFullScaleDbm(scope);
+    };
+    Access::setKeyed(backend, true);
+    check(refusedAndUnstored(), "calibrate is refused while transmitting");
+    Access::setKeyed(backend, false);
+    Access::setTxTail(backend, true);
+    check(refusedAndUnstored(), "and during the transmit tail");
+    Access::setTxTail(backend, false);
+    for (const FrontEndLevel level :
+         {FrontEndLevel::Marginal, FrontEndLevel::Hot, FrontEndLevel::AtFloor}) {
+        Access::setOverload(backend, level);
+        check(refusedAndUnstored(), "and while the converter is overloaded");
+    }
+    Access::setOverload(backend, FrontEndLevel::Clean);
     const Reply r = ask(backend, QStringLiteral("levelcal.calibrate"), ask73);
     check(r.ok && near(r.map.value(QStringLiteral("fullScaleDbm")).toDouble(), 15.0, 1e-3)
               && r.map.value(QStringLiteral("calibrated")).toBool(),
@@ -332,7 +356,7 @@ void partD_calibrateSuccess()
     Access::meter(backend, dbfs);
     check(near(Access::smoothed(backend), -73.0, 1e-3),
           "the next reading of the same signal is -73 dBm, not blended with the old scale");
-    check(panCalibrated(backend), "and the pan is declared calibrated");
+    check(!panCalibrated(backend), "and the pan is still not declared calibrated");
 }
 
 }  // namespace

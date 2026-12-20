@@ -1937,7 +1937,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.panSpanModel = span;
 
     PanAmplitudeModel amplitude;
-    amplitude.calibratedDbm = m_dbRef.isCalibrated();
+    amplitude.calibratedDbm = false;
     amplitude.binsAbsolute = true;
     amplitude.clientPersistsDbmRange = true;
     c.panAmplitude = amplitude;
@@ -4590,8 +4590,14 @@ void Hl2Backend::invokeLevelCal(const QString& verb, quint64 requestId, const QV
             refuse(QStringLiteral("levelcal: no known signal level given"));
             return;
         }
-        if (m_keyed || m_radioPtt) {
+        if (transmitPathBusy()) {
             refuse(QStringLiteral("levelcal: not while transmitting"));
+            return;
+        }
+        if (m_lastFrontEndOverload.level != AetherSDR::FrontEndLevel::Unobserved
+            && m_lastFrontEndOverload.level != AetherSDR::FrontEndLevel::Clean) {
+            refuse(QStringLiteral("levelcal: the receiver is overloaded; lower the RF gain or "
+                                  "the signal and try again"));
             return;
         }
         if (!r || !r->dsp) {

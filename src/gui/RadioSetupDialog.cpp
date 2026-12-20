@@ -4315,7 +4315,7 @@ QWidget* RadioSetupDialog::buildCalibrationTab()
     };
     m_calibrationReseed();
 
-    // RX level (S-meter and panadapter dBm), per radio, through the hl2
+    // RX level (S-meter dBm), per radio, through the hl2
     // levelcal.* verbs (#7842). The backend owns the arithmetic and the store.
     auto levelReseed = buildLevelCalibrationGroup(vbox);
     m_calibrationReseed = [frequencyReseed = std::move(m_calibrationReseed), levelReseed] {
@@ -4338,8 +4338,10 @@ std::function<void()> RadioSetupDialog::buildLevelCalibrationGroup(QVBoxLayout* 
         "Feed a signal of known level into the antenna input (a signal generator, or "
         "one through a known attenuator), tune the active slice so the signal is inside "
         "the receive filter (CW or AM, or offset the dial in SSB), let the S-meter "
-        "settle, enter its level and press Calibrate. This sets the S-meter and the panadapter dBm scale at "
-        "every RF gain; it does not change what you hear.");
+        "settle with no overload showing, enter its level and press Calibrate to Signal. This sets the S-meter at "
+        "every RF gain. The panadapter moves by the same correction, but it draws a "
+        "steady carrier about 6 dB above its S-meter reading. It does not change what "
+        "you hear.");
     applyLabelStyle(intro);
     intro->setWordWrap(true);
     gvb->addWidget(intro);
