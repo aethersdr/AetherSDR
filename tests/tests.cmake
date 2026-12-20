@@ -8280,6 +8280,13 @@ target_compile_definitions(automation_tracedebug_bins_test PRIVATE
 target_link_libraries(automation_tracedebug_bins_test PRIVATE aethercore Qt6::Widgets)
 add_test(NAME automation_tracedebug_bins_test COMMAND automation_tracedebug_bins_test)
 set_tests_properties(automation_tracedebug_bins_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# `get panstats` selector/property validation and model discovery (#3960):
+# meta-object pans, no QLocalServer listener, no radio and no sockets.
+add_executable(automation_panstats_test tests/automation_panstats_test.cpp)
+target_include_directories(automation_panstats_test PRIVATE src)
+target_link_libraries(automation_panstats_test PRIVATE aethercore Qt6::Widgets)
+add_test(NAME automation_panstats_test COMMAND automation_panstats_test)
+set_tests_properties(automation_panstats_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # `get tracedebug <pan> bins` across Receive Sync on/off, pan and zoom (#6720):
 # real ReceivePresentationSync, queue, FrameCapture and bridge; no socket.
 add_executable(tracedebug_bins_held_frame_scenario_test
@@ -13919,6 +13926,7 @@ set(AETHER_AUTOMATION_SERVER_TESTS
     automation_ping_build_identity_test
     automation_gauge_verb_test
     automation_tracedebug_bins_test
+    automation_panstats_test
     tracedebug_bins_held_frame_scenario_test
     automation_persist_diagnostics_test
     automation_server_gesture_test
