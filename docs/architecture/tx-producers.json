@@ -1,0 +1,667 @@
+{
+  "generated_by": "tools/gen_tx_producers.py",
+  "activity_enum": [
+    "Atu",
+    "CwKey",
+    "CwPtt",
+    "Cwx",
+    "Mox",
+    "Navtex",
+    "Tune",
+    "VoiceKeyer"
+  ],
+  "producer_api": [
+    "abortProducerCwx",
+    "abortProducerPtt",
+    "abortTxProducerInputs",
+    "beginLocalTxActivity",
+    "canBindGrantedPtt",
+    "captureDaxTxMedia",
+    "captureTxMedia",
+    "cwxTextFrom",
+    "noteDaxTxInput",
+    "noteTxInputReleased",
+    "noteTxKeyDownRefused",
+    "prepareTciDaxTxStream",
+    "prepareWsprTransmit",
+    "producerCwPaddleHeld",
+    "producerRequestHasWork",
+    "queueProducerCwKeyEdge",
+    "releaseWsprTransmit",
+    "requestProducerAtu",
+    "requestProducerAtuBypass",
+    "requestProducerCw",
+    "requestProducerCwx",
+    "requestProducerPttOff",
+    "requestProducerPttOn",
+    "requestProducerTune",
+    "requestTransmitStop",
+    "requestVoxEnable",
+    "sendProducerRemoteCwKey",
+    "setProducerCwPaddleHeld",
+    "setProducerTransmit",
+    "setTxProducerAdmissionObserver",
+    "setVoxEnable",
+    "txProducerHasWork",
+    "txProducerInputPending"
+  ],
+  "controller_input_api": [
+    "abort",
+    "bypassAtu",
+    "send",
+    "sendChar",
+    "sendMacro",
+    "start",
+    "stop"
+  ],
+  "producers": [
+    {
+      "path": "src/core/AutomationServer.cpp",
+      "creates": [
+        "TxController constructor",
+        "capture",
+        "captureProgram"
+      ],
+      "calls": [
+        "TxController::Input::bypassAtu",
+        "TxController::Input::send",
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": [
+        "Atu",
+        "Cwx",
+        "Mox",
+        "Tune"
+      ]
+    },
+    {
+      "path": "src/core/IambicKeyer.cpp",
+      "creates": [
+        "derive TX input"
+      ],
+      "calls": [],
+      "activities": []
+    },
+    {
+      "path": "src/core/RadioCertification.cpp",
+      "creates": [
+        "capture"
+      ],
+      "calls": [
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": [
+        "Mox"
+      ]
+    },
+    {
+      "path": "src/core/RigctlProtocol.cpp",
+      "creates": [
+        "TxCoordinator::Producer::request",
+        "registerTxProducer"
+      ],
+      "calls": [
+        "abortProducerCwx",
+        "noteTxInputReleased",
+        "requestProducerCwx",
+        "setProducerTransmit",
+        "setVoxEnable"
+      ],
+      "activities": []
+    },
+    {
+      "path": "src/core/SerialPortController.cpp",
+      "creates": [
+        "TxCoordinator::Producer::request",
+        "derive TX input"
+      ],
+      "calls": [],
+      "activities": []
+    },
+    {
+      "path": "src/core/SmartCatProtocol.cpp",
+      "creates": [
+        "TxCoordinator::Producer::request",
+        "registerTxProducer"
+      ],
+      "calls": [
+        "abortProducerCwx",
+        "noteTxInputReleased",
+        "requestProducerCwx",
+        "setProducerTransmit"
+      ],
+      "activities": []
+    },
+    {
+      "path": "src/core/TciIoWorker.cpp",
+      "creates": [
+        "TxCoordinator::Producer::request"
+      ],
+      "calls": [],
+      "activities": []
+    },
+    {
+      "path": "src/core/TciServer.cpp",
+      "creates": [
+        "TxCoordinator::Producer::request",
+        "registerTxProducer"
+      ],
+      "calls": [
+        "abortProducerCwx",
+        "abortProducerPtt",
+        "captureDaxTxMedia",
+        "captureTxMedia",
+        "cwxTextFrom",
+        "noteDaxTxInput",
+        "noteTxInputReleased",
+        "noteTxKeyDownRefused",
+        "prepareTciDaxTxStream",
+        "producerRequestHasWork",
+        "requestProducerCwx",
+        "requestProducerPttOff",
+        "requestProducerPttOn",
+        "sendProducerRemoteCwKey",
+        "setProducerTransmit"
+      ],
+      "activities": []
+    },
+    {
+      "path": "src/core/TxCoordinator.cpp",
+      "creates": [
+        "producerRequests",
+        "registerProducer",
+        "requestsFrom"
+      ],
+      "calls": [],
+      "activities": [
+        "CwKey",
+        "CwPtt",
+        "Mox",
+        "Navtex"
+      ]
+    },
+    {
+      "path": "src/core/TxGrantManager.cpp",
+      "creates": [
+        "TxCoordinator::Producer::request",
+        "registerProducer"
+      ],
+      "calls": [],
+      "activities": []
+    },
+    {
+      "path": "src/core/VoiceKeyerTxRoute.cpp",
+      "creates": [
+        "TxCoordinator::Producer::request",
+        "registerTxProducer"
+      ],
+      "calls": [
+        "captureDaxTxMedia",
+        "noteDaxTxInput",
+        "requestProducerPttOff",
+        "requestProducerPttOn"
+      ],
+      "activities": []
+    },
+    {
+      "path": "src/core/aprs/AprsBeacon.cpp",
+      "creates": [
+        "derive TX input"
+      ],
+      "calls": [],
+      "activities": []
+    },
+    {
+      "path": "src/core/aprs/AprsMessenger.cpp",
+      "creates": [
+        "derive TX input"
+      ],
+      "calls": [],
+      "activities": []
+    },
+    {
+      "path": "src/core/control/ModelTransmitControlTarget.cpp",
+      "creates": [
+        "fromGrantedPtt"
+      ],
+      "calls": [
+        "TxController::Input::start"
+      ],
+      "activities": []
+    },
+    {
+      "path": "src/core/pms/PmsMailbox.cpp",
+      "creates": [
+        "derive TX input"
+      ],
+      "calls": [],
+      "activities": []
+    },
+    {
+      "path": "src/core/tnc/KissTncServer.cpp",
+      "creates": [
+        "captureProgram"
+      ],
+      "calls": [],
+      "activities": [
+        "Mox"
+      ]
+    },
+    {
+      "path": "src/core/tnc/TncTerminal.cpp",
+      "creates": [
+        "derive TX input"
+      ],
+      "calls": [],
+      "activities": []
+    },
+    {
+      "path": "src/gui/AtuPreTuneDialog.cpp",
+      "creates": [
+        "captureProgram",
+        "derive TX input"
+      ],
+      "calls": [
+        "TxController::Input::abort",
+        "TxController::Input::bypassAtu",
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": [
+        "Atu",
+        "Tune"
+      ]
+    },
+    {
+      "path": "src/gui/Ax25HfPacketDecodeDialog.cpp",
+      "creates": [
+        "TxController constructor",
+        "TxCoordinator::Producer::request",
+        "captureProgram",
+        "registerTxProducer"
+      ],
+      "calls": [
+        "TxController::Input::stop",
+        "abortProducerPtt",
+        "captureDaxTxMedia",
+        "noteDaxTxInput",
+        "requestProducerPttOff",
+        "requestProducerPttOn"
+      ],
+      "activities": [
+        "Mox"
+      ]
+    },
+    {
+      "path": "src/gui/CwxPanel.cpp",
+      "creates": [
+        "capture"
+      ],
+      "calls": [
+        "TxController::Input::send",
+        "TxController::Input::sendChar",
+        "TxController::Input::sendMacro"
+      ],
+      "activities": [
+        "Cwx"
+      ]
+    },
+    {
+      "path": "src/gui/MainWindow.cpp",
+      "creates": [
+        "TxController constructor",
+        "capture",
+        "captureProgram"
+      ],
+      "calls": [
+        "noteDaxTxInput",
+        "requestProducerCw",
+        "setProducerCwPaddleHeld"
+      ],
+      "activities": [
+        "CwKey",
+        "Mox"
+      ]
+    },
+    {
+      "path": "src/gui/MainWindow_ControlActions.cpp",
+      "creates": [
+        "capture"
+      ],
+      "calls": [
+        "TxController::Input::bypassAtu"
+      ],
+      "activities": [
+        "Atu",
+        "Cwx"
+      ]
+    },
+    {
+      "path": "src/gui/MainWindow_Controllers.cpp",
+      "creates": [
+        "capture",
+        "captureInputScope",
+        "captureProgram",
+        "captureRawInput",
+        "forNativeDevice",
+        "registerTxProducer"
+      ],
+      "calls": [
+        "TxController::Input::start",
+        "TxController::Input::stop",
+        "abortTxProducerInputs",
+        "requestProducerCw",
+        "setProducerCwPaddleHeld",
+        "setVoxEnable"
+      ],
+      "activities": [
+        "Mox",
+        "Tune"
+      ]
+    },
+    {
+      "path": "src/gui/MainWindow_DigitalModes.cpp",
+      "creates": [
+        "registerTxProducer"
+      ],
+      "calls": [
+        "captureDaxTxMedia"
+      ],
+      "activities": []
+    },
+    {
+      "path": "src/gui/MainWindow_Session.cpp",
+      "creates": [
+        "registerTxProducer"
+      ],
+      "calls": [
+        "captureTxMedia",
+        "queueProducerCwKeyEdge"
+      ],
+      "activities": []
+    },
+    {
+      "path": "src/gui/MainWindow_Shortcuts.cpp",
+      "creates": [
+        "capture",
+        "captureProgram"
+      ],
+      "calls": [
+        "TxController::Input::start",
+        "TxController::Input::stop",
+        "setProducerCwPaddleHeld",
+        "setVoxEnable"
+      ],
+      "activities": [
+        "Atu",
+        "CwKey",
+        "Mox",
+        "Tune"
+      ]
+    },
+    {
+      "path": "src/gui/MidiTxDispatch.h",
+      "creates": [
+        "capture"
+      ],
+      "calls": [
+        "TxController::Input::bypassAtu",
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": [
+        "Atu",
+        "Cwx",
+        "Mox",
+        "Tune"
+      ]
+    },
+    {
+      "path": "src/gui/ModemReceiveAction.h",
+      "creates": [
+        "captureProgram"
+      ],
+      "calls": [],
+      "activities": [
+        "Mox"
+      ]
+    },
+    {
+      "path": "src/gui/PhoneApplet.cpp",
+      "creates": [],
+      "calls": [
+        "setVoxEnable"
+      ],
+      "activities": []
+    },
+    {
+      "path": "src/gui/PskReporterMapDialog.cpp",
+      "creates": [
+        "TxController constructor",
+        "captureProgram"
+      ],
+      "calls": [
+        "abortProducerPtt",
+        "captureDaxTxMedia",
+        "noteDaxTxInput",
+        "prepareWsprTransmit",
+        "releaseWsprTransmit",
+        "requestProducerPttOff",
+        "requestProducerPttOn",
+        "setVoxEnable"
+      ],
+      "activities": [
+        "Mox"
+      ]
+    },
+    {
+      "path": "src/gui/RxPlaybackTransmitter.cpp",
+      "creates": [],
+      "calls": [
+        "abortProducerPtt",
+        "captureDaxTxMedia",
+        "noteDaxTxInput",
+        "requestProducerPttOff",
+        "requestProducerPttOn"
+      ],
+      "activities": []
+    },
+    {
+      "path": "src/gui/TxApplet.cpp",
+      "creates": [
+        "capture"
+      ],
+      "calls": [
+        "TxController::Input::bypassAtu",
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": [
+        "Atu",
+        "Mox",
+        "Tune"
+      ]
+    },
+    {
+      "path": "src/gui/TxPointerAction.cpp",
+      "creates": [
+        "captureInputScope"
+      ],
+      "calls": [],
+      "activities": []
+    },
+    {
+      "path": "src/models/AprsDigipeaterModel.cpp",
+      "creates": [
+        "derive TX input"
+      ],
+      "calls": [],
+      "activities": []
+    },
+    {
+      "path": "src/models/HostCwTextEngine.cpp",
+      "creates": [
+        "TxCoordinator::Producer::request",
+        "registerTxProducerFor"
+      ],
+      "calls": [
+        "abortTxProducerInputs",
+        "queueProducerCwKeyEdge",
+        "txProducerInputPending"
+      ],
+      "activities": []
+    },
+    {
+      "path": "src/models/HostCwTextKeyer.cpp",
+      "creates": [
+        "TxCoordinator::Producer::request",
+        "registerTxProducer"
+      ],
+      "calls": [
+        "abortTxProducerInputs",
+        "queueProducerCwKeyEdge"
+      ],
+      "activities": []
+    },
+    {
+      "path": "src/models/Kat500TxController.cpp",
+      "creates": [],
+      "calls": [
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": []
+    },
+    {
+      "path": "src/models/RadioModel.cpp",
+      "creates": [
+        "TxCoordinator::Producer::request",
+        "capture",
+        "registerTxProducer"
+      ],
+      "calls": [
+        "beginLocalTxActivity",
+        "releaseWsprTransmit",
+        "requestProducerCw",
+        "setProducerTransmit"
+      ],
+      "activities": [
+        "Atu",
+        "CwKey",
+        "CwPtt",
+        "Cwx",
+        "Mox",
+        "Tune"
+      ]
+    },
+    {
+      "path": "src/models/RadioModel_DaxTx.cpp",
+      "creates": [
+        "requestsFrom"
+      ],
+      "calls": [
+        "abortProducerPtt",
+        "captureTxMedia"
+      ],
+      "activities": []
+    },
+    {
+      "path": "src/models/RadioModel_TransmitServices.cpp",
+      "creates": [],
+      "calls": [
+        "beginLocalTxActivity"
+      ],
+      "activities": [
+        "Navtex",
+        "VoiceKeyer"
+      ]
+    },
+    {
+      "path": "src/models/RadioModel_TxCoordinator.cpp",
+      "creates": [
+        "TxController constructor",
+        "producerRequests",
+        "registerProducer",
+        "registerTxProducer",
+        "registerTxProducerFor"
+      ],
+      "calls": [
+        "abortProducerCwx",
+        "abortProducerPtt",
+        "noteTxInputReleased",
+        "producerCwPaddleHeld",
+        "producerRequestHasWork",
+        "requestProducerAtu",
+        "requestProducerCw",
+        "requestProducerCwx",
+        "requestProducerPttOff",
+        "requestProducerPttOn",
+        "requestProducerTune",
+        "requestTransmitStop",
+        "setProducerTransmit"
+      ],
+      "activities": [
+        "Atu",
+        "CwKey",
+        "CwPtt",
+        "Cwx",
+        "Mox",
+        "Navtex",
+        "Tune",
+        "VoiceKeyer"
+      ]
+    },
+    {
+      "path": "src/models/TxController.cpp",
+      "creates": [
+        "TxController constructor",
+        "TxCoordinator::Producer::request",
+        "capture",
+        "captureInputScope",
+        "captureProgram",
+        "captureRawInput",
+        "derive TX input",
+        "forNativeDevice",
+        "fromGrantedPtt",
+        "registerTxProducer"
+      ],
+      "calls": [
+        "abortProducerCwx",
+        "abortProducerPtt",
+        "abortTxProducerInputs",
+        "canBindGrantedPtt",
+        "captureTxMedia",
+        "producerRequestHasWork",
+        "requestProducerAtu",
+        "requestProducerAtuBypass",
+        "requestProducerCw",
+        "requestProducerCwx",
+        "requestProducerPttOff",
+        "requestProducerPttOn",
+        "requestProducerTune",
+        "setTxProducerAdmissionObserver",
+        "txProducerHasWork"
+      ],
+      "activities": [
+        "Atu",
+        "CwKey",
+        "CwPtt",
+        "Cwx",
+        "Mox",
+        "Navtex",
+        "Tune",
+        "VoiceKeyer"
+      ]
+    },
+    {
+      "path": "src/models/VoiceKeyerController.cpp",
+      "creates": [],
+      "calls": [
+        "requestVoxEnable"
+      ],
+      "activities": []
+    }
+  ]
+}

@@ -70,7 +70,13 @@ qint64 CrossNeedleRangeSelector::holdRemainingMs(qint64 nowMs) const {
     if (m_holdStartMs < 0) {
         return 0;
     }
-    return std::max<qint64>(0, m_holdStartMs + kDownRangeHoldMs - nowMs);
+    const qint64 elapsedMs = std::max(nowMs, m_holdStartMs) - m_holdStartMs;
+    return std::max<qint64>(0, m_holdMs - elapsedMs);
+}
+
+void CrossNeedleRangeSelector::setHoldMs(qint64 holdMs) {
+    m_holdMs = std::max<qint64>(1, holdMs);
+    cancelHold();
 }
 
 void CrossNeedleRangeSelector::cancelHold() {
@@ -138,7 +144,7 @@ bool CrossNeedleRangeSelector::observe(double forwardWatts, double reflectedDema
         // The hold lands on the range the LARGEST sample in it still fits.
         m_holdIndex = std::max(m_holdIndex, down);
     }
-    if (nowMs - m_holdStartMs < kDownRangeHoldMs) {
+    if (nowMs - m_holdStartMs < m_holdMs) {
         return false;
     }
     m_index = m_holdIndex;

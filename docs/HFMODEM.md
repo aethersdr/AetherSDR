@@ -1,7 +1,7 @@
 # HF 300-Baud Modem — Reliability Research and Roadmap
 
 Companion to [`MODEM.md`](MODEM.md). `MODEM.md` is the *decoder* logbook — the
-capture-replay experiment history that produced the current 21-lane HF demod.
+capture-replay experiment history that produced the earlier 21-lane HF demod.
 This file covers everything above and around it: the connected-mode data link,
 channel access, and the sensitivity work that is still open.
 
@@ -50,8 +50,8 @@ Findings from the review that motivated the current change set. Items marked
 - ✅ **paclen 128 on HF** — a 4.0 s frame on a QSB-prone path is a coin flip,
   and AX.25 has no partial-frame recovery: one hit destroys the whole frame.
   HF now defaults to 64.
-- ⏳ **T1 is static.** AX.25 2.2's adaptive T1 (smoothed round-trip → T1V)
-  would let the link find its own timing instead of trusting a model.
+- ✅ **Adaptive T1.** Auto starts from the route and framing model. Clean
+  I-frame acknowledgments then update the round-trip estimate (§3).
 
 ### Link liveness
 - ✅ **No T3.** With no I-frames outstanding, T1 is stopped, so a link whose
@@ -63,9 +63,11 @@ Findings from the review that motivated the current change set. Items marked
   retransmit forever.
 - ✅ **Retry counter reset without progress.** `ackUpTo()` cleared the retry
   counter even when N(R) acknowledged nothing new, so a peer repeating a
-  stale RR could hold the link in a permanent retransmit loop. The counter now
-  clears only on real progress (V(A) advanced) or on a genuine F=1 response to
-  our poll — AX.25 2.2's rule, and Karn-safe.
+  stale RR could hold the link in a permanent retransmit loop. A separate
+  N2 budget bounds resends triggered by busy/ready transitions, REJ and
+  SREJ until the peer acknowledges new data. Final responses to a poll
+  cannot replenish that budget.
+
 - ✅ **SABME silently ignored.** Only SABM (0x2F) was decoded; SABME (0x6F)
   fell through to `Unknown` and got no reply at all. Peers that try AX.25 v2.2
   first — Direwolf among them — burn their entire retry budget before falling
@@ -80,14 +82,21 @@ Findings from the review that motivated the current change set. Items marked
   `m_lineBuffer` without limit.
 
 ### Channel access
-- ⏳ **No DCD / CSMA.** TX is gated only on *our own* radio transmitting.
-  Nothing checks whether the channel is busy, so we key on top of a peer
-  mid-burst — and because we then go deaf, we miss the very frame we are
-  waiting for. This is the failure the REJ and T2 half-duplex comments in
-  `Ax25Connection` fight downstream instead of upstream. The ingredients
-  already exist (`receiveGateOpen`, `hdlcCodec.inFrame()`); what is missing is
-  a fast accessor (diagnostics only publish once per second) and a randomized
-  slot backoff.
+The shared half-duplex queue uses the flag-based carrier detector (§5.2)
+while the receiver is enabled. A missed preamble or a lock that times out
+can leave a real transmission undetected. A clear indication is no
+guarantee that the channel is free.
+
+- After a busy indication clears, wait 100 ms at 1200 baud or 200 ms at
+  300 baud (DWAIT). A recent decode also enforces this guard.
+- Only after observed contention, draw once per slot (defaults of 100 ms
+  and 64 chances in 256). Allow at most 20 persistence deferrals. The
+  slot generator starts with the same seed at each station. A frame
+  arriving on an already idle channel skips the draw.
+- The busy limit counts slots equivalent to about five seconds at the
+  configured slot time. At the limit the modem logs a warning and can
+  transmit **while the channel is still busy**. A KISS full-duplex
+  command bypasses these channel checks for the shared queue.
 
 ### Instrumentation
 - ✅ **No round-trip measurement.** There was no way to tell whether T1 was
@@ -113,13 +122,23 @@ T1 must cover a full round trip: our frame out, the peer's turnaround, its
 supervisory reply back, plus a margin.
 
 ```
-ourFrameMs  = airtime(paclen)   + localTxOverheadMs
-peerReplyMs = airtime(no info)  + peerTurnaroundMs
-T1          = 1.5 · (ourFrameMs + peerReplyMs)
+iAirMs      = airtime(paclen)
+replyAirMs  = airtime(no info)
+ourFrameMs  = iAirMs + localTxOverheadMs
+peerReplyMs = replyAirMs + peerTurnaroundMs
+relayMs     = digiHops · (iAirMs + replyAirMs + 2 · digiTurnaroundMs)
+roundTripMs = ourFrameMs + peerReplyMs + relayMs
+initialT1   = clamp(1.5 · roundTripMs, 2000, 60000)
 ```
 
-Worked values, with the preamble taken from the profile's actual
-`kTxPreambleFlags` so the two can never drift apart:
+The model adds 350 ms for each digipeater turnaround in each direction.
+Each hop also increases the address field on both legs. A settings refresh
+retains the active path. The 60 s ceiling still applies on long HF routes,
+even if the modelled round trip itself exceeds it.
+
+Direct paths with default preambles, eight trailing flags and a 500 ms
+keying budget (200 ms lead, 150 ms settle and 150 ms tail) give these
+initial estimates.
 
 | Profile | paclen | Our frame | Peer reply | Round trip | **T1** |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -127,9 +146,33 @@ Worked values, with the preamble taken from the profile's actual
 | HF 300 | 128 | 6.82 s | 3.31 s | 10.1 s | **15.2 s** |
 | VHF 1200 | 128 | 1.97 s | 1.10 s | 3.07 s | **4.6 s** |
 
-The VHF row is the model's validation: it reproduces, from first principles,
-the empirically-tuned 6 s that has worked on 2 m for a year. That is the
-reason to trust the 12.6 s it produces for HF.
+**Automatic T1** uses smoothed RTT plus four times the RTT variation.
+The first clean sample seeds the mean and a quarter of that sample
+seeds the variation. The floor is the larger of 2 s and 1.15 times the
+modelled round trip, capped at 60 s. Retransmitted frames contribute no
+samples. In the modem queue, only a matching raw frame can start the
+measurement or complete the pending TX wait. A watchdog covers the queue
+and key-up interval. A manual retry value disables RTT adjustment.
+
+Retries add 15% per attempt up to 1.5× for direct 1200 baud, and 50%
+up to 3× for HF or relayed paths, with up to 10% jitter and the 60 s cap.
+On timeout, multiple outstanding frames or at least 64 unacknowledged
+payload bytes can prompt a short RR poll before a full retransmission.
+Short single commands retry directly. Terminal defaults to 10 tries
+on both profiles and Mailbox uses 8.
+
+**Packet length** applies to new segments. From the second retry, a
+reduction halves the limit down to 32 bytes. Four clean acknowledgments
+allow 16 bytes of growth toward the configured and negotiated bounds.
+Shorter frames can reduce exposure to individual errors. They cost extra
+key-ups and acknowledgments and may use more airtime during a deep fade.
+
+**T2** defers acknowledgments during a burst. Its target is one third of
+T1, raised to at least 2.2 s on VHF or 4.5 s on HF, then limited to half
+of T1 and the range 0.5–10 s. Direct VHF at the default settings changes
+from about 1.53 s to 2.2 s. A busy channel can add eight 250 ms deferrals
+before the reply joins the TX queue. A peer with a short retry timer
+may retransmit before that acknowledgment arrives.
 
 **T3** (idle-link poll) is derived from T1 as `10 · T1`, floored at 60 s and
 capped at 300 s — long enough not to be chatty on a shared channel, short
@@ -167,68 +210,40 @@ independently instrumented.
 
 ## 5. Sensitivity — where the decoder actually loses frames
 
-From `MODEM.md`: the remaining misses are overwhelmingly *AX.25-looking
-candidates that fail FCS*. The decoder finds frame structure and then has a
-handful of bit errors. That is the cheapest possible place to buy sensitivity,
-and two levers are currently untouched.
+### 5.1 Confidence and FCS repair
 
-### 5.1 The demodulator's confidence output is discarded
-`libmodem::demod_result::confidence` is computed per bit and then used only
-for a smoothed display number (`lane.lastQuality`). Keeping the per-bit
-confidences for the frame in flight enables:
+Each slicer records the tone and confidence for each symbol. A burst can
+yield multiple copies. The decoder tries exact reception first within each
+audio block, then single-symbol repair, confidence-weighted combining and
+two-symbol repair. The default level is 2. A valid CRC after a search is
+evidence of a possible decode, not a guarantee of the original bytes. The
+offline replay tool accepts levels 0, 1 and 2 for comparison.
 
-- **Confidence-ranked FCS repair.** On FCS failure, flip the least-confident
-  bit and re-CRC, then the two least-confident, and so on. Direwolf's
-  `FIX_BITS` does this blind; ordering by confidence makes it dramatically
-  cheaper and far more likely to hit within the first few candidates.
-- **Cross-lane soft combining.** 21 lanes see the same burst at different
-  phases. When several produce AX.25-like candidates with matching address
-  headers but different FCS failures, a per-bit vote weighted by confidence
-  recovers frames no single lane can.
+### 5.2 Timing recovery
 
-`rejectBadFcs` already counts exactly the population this would rescue, so the
-before/after metric exists on the current captures.
+Each slicer has a digital phase-locked loop. HDLC preamble and frame state
+select the tracking inertia. Carrier detection looks for four aligned flags,
+with two locked lanes on banks of four or more. A receiver joining mid-packet
+can miss the flag train. The flag lock expires after 3,200 bits without a
+flag, so it may clear before an unusually long frame ends.
 
-### 5.2 21 free-running phase lanes is the wrong shape of brute force
-The HF lanes run with `pll_alpha = 0` — the Gardner TED is disabled outright
-and timing is covered by 21 static phases. Round 7 in `MODEM.md` found that a
-small PLL alpha made things *worse*, but that experiment ran the loop free, so
-it wandered on noise and silence between bursts.
+### 5.3 Frequency coverage
 
-The fix `MODEM.md` already points at ("packet-synchronous HDLC gating") is to
-**gate** the loop: update the TED only while the HDLC codec is in preamble or
-in frame, and freeze it otherwise. HF 300 hands us a ~2.1 s flag preamble to
-acquire on — an enormous, free training sequence. One gated lane should beat
-21 free ones.
+The HF bank decimates 24 kHz to 6 kHz. Nine I/Q offsets from −100 to +100 Hz
+at 25 Hz intervals each feed seven slicers. Seven FM discriminator slicers
+cover DC offsets equivalent to ±75 Hz. The receiver has 70 lanes in all.
 
-### 5.3 Spend the freed lanes on frequency, not phase
-The I/Q mixers sit at exactly 1600/1800 Hz. Nothing in the chain detects or
-corrects HF mistuning, and 50–100 Hz of offset degrades mark/space
-discrimination asymmetrically. A 5-lane offset bank (−60/−30/0/+30/+60 Hz)
-is a much better use of the same CPU than 21 phases.
+### 5.4 Receive gate
 
-The `TonePowerMeter` Goertzels already in the diagnostics could be extended to
-a small comb around each tone to drive a **"you are 40 Hz low"** readout —
-genuinely useful on HF, where the operator has no other cue that they are
-mistuned.
+Level tracking uses a one-second time constant. Opening or closing the
+level gate leaves demodulation running so a quiet packet can span the
+transition. Broadband level alone does not assert carrier detect.
 
-### 5.4 Receive gate details
-- `kReceiveGateMinimumDbfs = -32 dBFS` is an *absolute* floor, but the known
-  good captures ran at −21 dBFS RMS with −18 dBFS bursts. A genuinely weak
-  signal never opens the gate, so it never gets the burst-boundary decoder
-  reset that round 8 showed matters. Should be relative, or much lower.
-- The floor tracker's `alpha = 0.04` is applied **per audio block**, so its
-  time constant silently changes with the tap's block size. It should be
-  normalized to a time constant in seconds.
+### 5.5 Duplicate suppression
 
-### 5.5 Duplicate suppression window
-`kDuplicateSuppressSeconds = 2` exists to collapse the same frame seen by
-multiple lanes — which needs milliseconds, not seconds. At 2 s it can also
-swallow a legitimately repeated supervisory frame before `Ax25Connection` ever
-sees it. It should scale with frame airtime, and probably exempt frames
-addressed to our own callsign.
-
----
+A 100 ms window collapses simultaneous copies from different lanes. The
+signature includes the traversed digipeater path. A later retry can be
+delivered even if it contains identical data.
 
 ## 5.6 Measured baseline — first working HF session
 
@@ -312,32 +327,26 @@ frames should lower FER as well, so the two gains compound. Too few flags and
 the far end's AGC and PLL cannot settle and it copies nothing — that floor is
 what the sweep is looking for.
 
-**Change one thing at a time.** Adaptive T1 (§6.6) must wait until the sweep
-is done: it tracks measured RTT, and RTT is dominated by frame airtime, so
-tuning it first would be discarded the moment the preamble moves. It is also
-the one change that could be mistaken for the thing being measured — a T1 that
-runs short retransmits needlessly, which in the logs looks exactly like frame
-loss.
+For preamble comparisons, keep retry settings fixed and record measured
+RTT alongside airtime. Automatic T1 tracks the measured RTT, so changing
+the preamble also changes the timer. A short timeout can make a late
+acknowledgment look like a lost frame.
 
 ---
 
 ## 6. Roadmap
 
-Ordered by value per unit of risk. Items 1–2 are on this branch.
+Checked items describe the current implementation. Open items still need work.
 
 1. ✅ **Profile-derived T1 and paclen** (§3) — without this nothing else about
    HF connected mode is testable.
 2. ✅ **Link liveness**: T3 idle poll, bounded REJ recovery, retry-on-progress,
    SABME → DM, mailbox inactivity timeout and line-buffer cap (§2).
-3. ⏳ **Channel-busy TX inhibit** (DCD + slot backoff). Reuses machinery that
-   already exists; needs a sub-second gate accessor and a randomized slot.
-4. ⏳ **Confidence-ranked FCS repair** (§5.1). Highest sensitivity per line of
-   code, and Captures A/B/C give an immediate A/B on `framesAccepted` vs
-   `rejectBadFcs`.
-5. ⏳ **Gated timing loop + frequency-offset lanes** (§5.2, §5.3). The real
-   decoder fix; deserves its own capture-replay cycle in `MODEM.md`.
-6. ⏳ **Adaptive T1** (AX.25 2.2 SRT/T1V), fed by the RTT samples that §4 now
-   collects. The measurement had to come first.
+3. ✅ **Channel access** with bounded carrier sensing, DWAIT and slotted
+   contention after busy (§2). The busy cap allows transmission.
+4. ✅ **Confidence-ranked FCS repair** (§5.1).
+5. ✅ **Timing recovery and frequency-offset lanes** (§5.2, §5.3).
+6. ✅ **Adaptive T1** with route-aware estimates and measured RTT (§3).
 7. ⏳ **Mistuning readout** (§5.3) — small, and immediately useful to an
    operator hunting a marginal HF path.
 8. ⏳ **File transfer — YAPP** (§7). Works without anything below it, but only

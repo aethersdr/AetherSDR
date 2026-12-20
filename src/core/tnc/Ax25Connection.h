@@ -115,7 +115,14 @@ public:
     // modulator actually transmits. Everything below can be derived from it.
     // Setting a profile does NOT change the timers on its own — call
     // applyRecommendedTimers() for that, so an operator override survives.
-    void setLinkProfile(const ax25::LinkTimingProfile& profile) { m_profile = profile; }
+    void setLinkProfile(const ax25::LinkTimingProfile& profile)
+    {
+        m_profile = profile;
+        // Settings and KISS refresh framing, while the link owns its live route.
+        if (m_state != State::Disconnected) {
+            m_profile.digiHops = static_cast<int>(m_via.size());
+        }
+    }
     const ax25::LinkTimingProfile& linkProfile() const { return m_profile; }
 
     // Size T1/T2/T3 from the current profile and paclen. This is the intended
@@ -144,13 +151,13 @@ public:
     // External radio TX pacing: when enabled, T1 is armed with a safety
     // margin at enqueue and re-armed accurately when notifyTxCompleted() runs
     // after PTT releases, avoiding false T1 expiries during FIFO/PTT wait.
-    // Pass the active raw AX.25 frame when available so completion of an earlier
+    // Pass the active raw AX.25 frame so completion of an earlier
     // queued frame (e.g. an RR ack) never prematurely clears T1-pending for a
     // later I-frame still waiting in the TX FIFO.
     void setExternalTxPacing(bool enabled) { m_externalTxPacing = enabled; }
     bool externalTxPacing() const { return m_externalTxPacing; }
-    void notifyTxStarted(const QByteArray& raw = {});
-    void notifyTxCompleted(const QByteArray& raw = {});
+    void notifyTxStarted(const QByteArray& raw);
+    void notifyTxCompleted(const QByteArray& raw);
 
     // Optional carrier-sense provider so T2 defers emitting a standalone RR/REJ
     // if the peer is actively mid-frame on a half-duplex burst.
@@ -271,8 +278,8 @@ private:
     QByteArray transmit(ax25::Frame frame);
     QByteArray transmitWithVia(ax25::Frame frame, const QVector<ax25::Address>& via);
     static QVector<ax25::Address> reverseViaPath(const QVector<ax25::Address>& via);
-    void sendUFrame(ax25::FrameType type, bool pollFinal, bool command);
-    void sendSupervisory(ax25::FrameType type, bool pollFinal, bool command);
+    QByteArray sendUFrame(ax25::FrameType type, bool pollFinal, bool command);
+    QByteArray sendSupervisory(ax25::FrameType type, bool pollFinal, bool command);
     void sendSrejFor(int seq, bool pollFinal);
     void sendXidFrame(bool pollFinal, bool command);
     void pumpOutbound();             // segment send buffer -> I-frames
@@ -285,7 +292,7 @@ private:
     void updateAdaptivePaclenOnCleanAck();
     void syncTimersForHopCount();
     double nextJitterUnit() const;
-    void startT1();
+    void startT1(const QByteArray& queuedFrame = {});
     void stopT1();
     void onT1Timeout();
     void startT2();                  // (re)arm the deferred-ack/reject timer
@@ -300,9 +307,9 @@ private:
     // the same as "a frame arrived": a peer repeating a stale RR proves nothing
     // and must not be allowed to hold us below N2 forever.
     void noteLinkProgress();
-    // True when N(S) names a frame we have already accepted — the peer's copy
-    // of our acknowledgement was lost. Distinct from a sequence gap, and it
-    // must be answered rather than silently dropped.
+    bool beginRecovery(const QString& reason);
+    // Treat the trailing half of the ring as duplicates for ACK purposes.
+    // This cannot establish that a payload on the other half is new.
     bool isDuplicateIFrame(int ns) const;
     void recordRttSample(int seq);   // Karn-safe RTT capture on ack
     void logSessionOpen();
@@ -320,6 +327,13 @@ private:
     int m_va{0}; // V(A) last acknowledged send sequence
 
     int m_window{1}; // k: max outstanding I-frames; see setWindow() (half-duplex)
+    // Peer receive limits constrain outbound packets even with adaptation off.
+    int m_peerPaclen{256};
+    int m_peerWindow{7};
+    int transmitPaclen() const { return qMin(m_paclen, m_peerPaclen); }
+    int transmitWindow() const { return qMin(m_window, m_peerWindow); }
+    // Keep the negotiated selective-repeat window within half of mod-8.
+    int selectiveWindow() const { return qMin(4, m_peerWindow); }
     int m_paclen{128};
     int m_effectivePaclen{128};
     int m_n2{ax25::kAx25DefaultRetries};
@@ -330,8 +344,8 @@ private:
     bool m_t2ManualOverride{false};
     bool m_t3ManualOverride{false};
     int m_retryCount{0};
-    // REJ/SREJ-recovery rounds since the last real progress. Bounded by N2.
-    int m_rejRecoveries{0};
+    // REJ, SREJ and busy-clear retries share one N2 budget until V(A) advances.
+    int m_recoveryRounds{0};
     int m_rnrPollCount{0};
     ax25::LinkTimingProfile m_profile{};
     bool m_peerBusy{false};  // peer sent RNR
@@ -352,26 +366,22 @@ private:
     bool m_timerRecoveryEnabled{true};
     bool m_externalTxPacing{false};
     bool m_t1PendingTx{false};
-    bool m_t1TxOnAir{false};
-    QByteArray m_lastEmittedFrame;
     QByteArray m_t1PendingFrame;
     std::function<bool()> m_channelBusyProvider;
     int m_t2BusyDeferrals{0};
     bool m_deferUnpolledReject{false};
     bool m_useDeterministicJitter{false};
     double m_deterministicJitter{0.0};
-    mutable quint32 m_jitterState{0xA525C3D1u};
     double m_srttMs{0.0};
     double m_rttVarMs{0.0};
     bool m_srttInitialized{false};
     int m_cleanAckStreak{0};
-    int m_lastSentSeq{-1};
     qint64 m_lastTxStartedMs{-1};
 
     QByteArray m_sendBuffer;            // app data awaiting segmentation
     QByteArray m_sentIFrames[8];        // by N(S), for retransmission
     bool m_iFrameValid[8]{};            // slot occupied
-    // 7-slot out-of-sequence RX reorder buffer (mod-8, v2.0 & v2.2 compatible).
+    // Sequence-indexed slots, used only for negotiated selective reject.
     QByteArray m_rxReorderBuf[8];
     bool m_rxReorderValid[8]{};
     // RTT bookkeeping, by N(S). The send stamp is taken on FIRST transmission

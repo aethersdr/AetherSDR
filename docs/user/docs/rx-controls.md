@@ -58,8 +58,8 @@ Radios that publish their own filter widths (such as networked Icom) show
 those instead. On the IC-7610, IC-7760 and IC-7851, FIL1 through FIL3 select
 the radio’s saved slots for MAIN or SUB. Switching slots recalls the width
 stored on the radio. Dragging the passband edges edits the selected slot.
-The Adaptive RX filter, width changes sent through CAT or TCI, and memory
-recalls that set a passband also overwrite the width saved in that slot.
+Width changes sent through CAT or TCI and memory recalls that set a passband
+also overwrite the width saved in that slot.
 FM has fixed widths. Each VFO shows its own receiver’s filter, and the RX
 applet follows the active receiver.
 
@@ -76,6 +76,9 @@ applet: tick **Adaptive RX filter** and set the **Lo cut / Hi cut** bounds and
 the **SNR**, **Speed**, **Splat** and **Het** options. The filter readout shows
 **AUTO** while a fit is live, it is suspended while you transmit, and any
 manual filter change takes back control. See [VFO Widget](./vfo-widget.md).
+
+The checkbox is unavailable on Icom receivers with saved FIL slots. This
+protects the stored width while you listen.
 
 ### AF gain, pan and mute
 
@@ -174,13 +177,14 @@ measured noise floor on the active slice. It does not transmit.
 when Auto Sweep starts. In **DIGU** or **DIGL** with a DAX channel assigned, it
 measures the TCI audio for that channel — a TCI client (for example WSJT-X over
 TCI) must be receiving on the slice; no PC Audio required. In every other mode,
-in DIGU/DIGL with no DAX channel assigned, and while no TCI client streams
-receive audio, it measures this computer's audio,
-so turn **PC Audio** on first. If no audio arrives, Auto Sweep stops at its first
-step, puts the setting back and reports which source was silent. A slider move
-with no audio records no point and says which source is silent, unless a
-recommendation is on show; that stays. When the TCI source is in use, only
-radio-side NR blocks a sweep; client-side NR (NR2/NR4/DFNR etc.) does not
+in DIGU/DIGL with no DAX channel assigned, and when clients receive only
+other slices or no client receives audio, it measures this computer's audio,
+so turn **PC Audio** on first. On Flex radios, PC Audio can mix unmuted slices.
+Mute the other slices before sweeping with PC Audio. If no audio arrives, Auto
+Sweep stops at its first step, puts the setting back and reports which source
+was silent. A slider move with no audio records no point and says which source
+is silent, unless a recommendation is on show; that stays. When TCI is in use,
+only radio-side NR blocks a sweep; client-side NR (NR2/NR4/DFNR etc.) does not
 affect TCI audio. With AGC **Off** (TargetLevel strategy), the target-level solve
 always uses PC Audio regardless of mode.
 Close the window with the corner ✕, Esc or Ctrl+W; closing it during

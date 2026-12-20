@@ -113,7 +113,7 @@ struct TerminalSettings {
     // see Ax25LinkTiming.h. A non-zero value is an explicit operator override.
     static constexpr int kAuto = 0;
     static constexpr int kDefaultMaxTries = 10;
-    static constexpr int kDefaultTxTailMs = 40;
+    static constexpr int kDefaultTxTailMs = 150;
 
     QString myCall;
     QString lastCall;              // last station dialled, restored into the UI
@@ -498,7 +498,7 @@ private:
     QSpinBox* m_terminalTxTail{nullptr};
     // PTT tail (ms) after TX audio, before unkey. Operator-tunable to shrink the
     // half-duplex turnaround so we hear the peer's next frame sooner.
-    int m_txTailMs{40};
+    int m_txTailMs{TerminalSettings::kDefaultTxTailMs};
     QCheckBox* m_terminalLogEnable{nullptr};
     QTextEdit* m_terminalView{nullptr};
     QLineEdit* m_terminalInput{nullptr};

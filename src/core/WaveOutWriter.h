@@ -8,6 +8,8 @@
 #include <QObject>
 #include <QString>
 #include <QTimer>
+#include <atomic>
+#include <functional>
 #include <vector>
 
 namespace AetherSDR {
@@ -43,28 +45,46 @@ private:
 class WaveOutWriter : public QObject
 {
     Q_OBJECT
+    friend class WaveOutWriterTestAccess;
+
 public:
     explicit WaveOutWriter(QObject* parent = nullptr);
     ~WaveOutWriter() override;
 
+    // Opens the output for `channelCount`-channel Float at `sampleRate`, the
+    // layout write() takes. A stereo source opens one channel on a mono-only
+    // output (AudioDeviceNegotiator::localPlaybackChannels) and write() folds it.
+    // An output that refuses that layout is not opened, and errorString() says
+    // why: no other format can play the written bytes.
     bool open(const QString& deviceId, int sampleRate, int channelCount = 2);
+    bool openDevice(const QAudioDevice& device, int sampleRate, int channelCount = 2);
     void close();
 
-    // Write Int16 interleaved PCM into the ring buffer.  Thread-safe.
+    // Write Float interleaved PCM, in the layout open() took, into the ring
+    // buffer.  Thread-safe.
     void write(const QByteArray& pcm);
 
     bool isOpen() const { return m_sink != nullptr; }
     QString deviceName() const { return m_deviceName; }
+    QString errorString() const { return m_errorString; }
 
 private slots:
     void pushData();
 
 private:
+    QAudio::Error startSink(const QAudioDevice& device, const QAudioFormat& format);
+
     WfmRingBuffer m_ring;
     QAudioSink*   m_sink{nullptr};
     QIODevice*    m_io{nullptr};
     QTimer*       m_timer{nullptr};
     QString       m_deviceName;
+    QString       m_errorString;
+    std::atomic<int> m_sourceChannels{0};
+    std::atomic<int> m_sinkChannels{0};
+
+    // Tests replace only the sink start, after the format is chosen.
+    std::function<QAudio::Error(const QAudioFormat&)> m_startSinkForTest;
 };
 
 } // namespace AetherSDR

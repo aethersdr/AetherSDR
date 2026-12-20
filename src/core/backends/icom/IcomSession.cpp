@@ -1,45 +1,37 @@
 #include "core/backends/icom/IcomSession.h"
 #include "core/backends/icom/IcomModels.h"
 
+#include <QAbstractSocket>
 #include <QDateTime>
-
+#include <QDeadlineTimer>
 #include <QLoggingCategory>
+#include <QMetaObject>
+#include <QMutexLocker>
 #include <QPointer>
 #include <QRandomGenerator>
+#include <QScopeGuard>
 #include <QThread>
 #include <QTimer>
 
 #include <algorithm>
+#include <cstdlib>
 #include <utility>
 
 namespace AetherSDR::icom {
 
-// The RS-BA1 handshake is a multi-step chain with no error packet for most of
-// its failure modes — a radio that refuses at any step simply stops answering.
-// Without these lines the whole sequence is a black box that either works or
-// silently does not, which is exactly what happened on first contact with real
-// hardware. Off by default; enable with QT_LOGGING_RULES="aether.icom*=true".
 Q_LOGGING_CATEGORY(lcIcom, "aether.icom.session")
 
 namespace {
 
-// The radio consumes one 20 ms frame at a time; this timer is the wire clock.
-// Drain by ELAPSED TIME, bounded by kTxPumpMaxFramesPerTick: a late tick sends
-// the frames it owes so backlog can't ratchet into TxPacketizer's 250 ms
-// drop-oldest cap, while the modem's lead buffer never leaves as a burst.
 constexpr int kTxPumpMs = 20;
 constexpr qint64 kTxPumpMaxFramesPerTick = 3;
 
-// A partial CI-V frame older than this is abandoned. Without it, one truncated
-// frame swallows every subsequent byte and the radio appears to stop answering
-// while the link is demonstrably fine.
 constexpr int kCivFrameTimeoutMs = 100;
-// Re-send the CI-V data-stream open at the reference's cadence until the radio
-// starts streaming. Matches kappanhang / SDR9700 startCivDataTimer(100).
-constexpr int kCivOpenRetryMs = 100;
-// ~5 s of asking. Long enough for a slow radio, short enough that a radio which
-// will never answer says so rather than retrying silently forever.
-constexpr int kCivOpenMaxAttempts = 50;
+// Allow ten seconds for the first directed CI-V reply.
+constexpr int kCivOpenRetryMs = 250;
+constexpr int kCivOpenMaxAttempts = 40;
+constexpr int kSleepWatchIntervalMs = 1000;
+constexpr int kCleanupPollBudgetMs = 20;
 
 std::span<const std::uint8_t> asSpan(const QByteArray& b)
 {
@@ -47,40 +39,127 @@ std::span<const std::uint8_t> asSpan(const QByteArray& b)
             static_cast<std::size_t>(b.size())};
 }
 
-}  // namespace
+}
 
-IcomSession::IcomSession(QObject* parent) : QObject(parent) {}
+IcomSession::IcomSession(QObject* parent) : QObject(parent)
+{
+    m_leaseClock.start();
+    qRegisterMetaType<AetherSDR::icom::IcomSession::Params>();
+    qRegisterMetaType<AetherSDR::icom::CivFrame>();
+    qRegisterMetaType<std::vector<float>>();
+}
 
 IcomSession::~IcomSession() { stop(); }
+
+int IcomSession::computeAdaptiveTxBufferMs(int rttMs, int jitterMs) noexcept
+{
+    if (rttMs < 0) {
+        return static_cast<int>(kDefaultTxBufferMs);
+    }
+    const int clampedRtt = std::min(rttMs, 1000);
+    const int clampedJitter = std::clamp(jitterMs, 0, 1000);
+    const int raw = 80 + clampedRtt * 2 + clampedJitter * 4;
+    const int rounded = ((raw + 5) / 10) * 10;
+    return std::clamp(rounded, static_cast<int>(kMinAdaptiveTxBufferMs),
+                      static_cast<int>(kMaxAdaptiveTxBufferMs));
+}
+
+void IcomSession::recordHandshakeRttSample(int sampleMs) noexcept
+{
+    const int clamped = std::clamp(sampleMs, 0, 10000);
+    if (m_handshakeRttMs < 0) {
+        m_handshakeRttMs = clamped;
+        m_handshakeJitterMs = 0;
+    } else {
+        m_handshakeJitterMs = std::abs(clamped - m_handshakeRttMs);
+        m_handshakeRttMs = (m_handshakeRttMs + clamped) / 2;
+    }
+}
+
+void IcomSession::applyTxLowLatencyConfigLocked() noexcept
+{
+    if (m_txLowLatency.load(std::memory_order_acquire)) {
+        m_tx.setMaxPendingBytes(TxPacketizer::kLiveVoiceMaxPendingBytes);
+        m_tx.setTrimTargetBytes(TxPacketizer::kLiveVoiceTrimTargetBytes);
+    } else {
+        m_tx.setMaxPendingBytes(TxPacketizer::kMaxPendingBytes);
+    }
+}
+
+qint64 IcomSession::monotonicNowMs() const
+{
+    return m_leaseClock.elapsed();
+}
+
+void IcomSession::updateLinkHealth() noexcept
+{
+    const bool healthy = m_connected.load(std::memory_order_acquire)
+        && !m_failing
+        && m_authOk.load(std::memory_order_acquire)
+        && m_control && m_control->isLinkHealthy()
+        && m_serial && m_serial->isLinkHealthy()
+        && (!m_audio || !m_audioReady.load(std::memory_order_acquire) || m_audio->isLinkHealthy());
+    m_linkHealthy.store(healthy, std::memory_order_release);
+}
+
+QString IcomSession::deviceName() const
+{
+    QMutexLocker lock(&m_stateMutex);
+    return m_deviceName;
+}
 
 bool IcomSession::start(const Params& params)
 {
     stop();
-    m_params = params;
-    m_tokenRequestId = params.tokenRequestId != 0
-        ? params.tokenRequestId
-        : static_cast<quint16>(QRandomGenerator::global()->bounded(1, 0x10000));
-    m_lastAuthOkMs = 0;
-    m_lastRenewalSeq = 0;
-    m_lastRenewalResult = QStringLiteral("not sent");
-    m_lastRenewalResponse = 0;
-    m_renewAcceptedCount = 0;
-    m_tokenReissuedCount = 0;
-    m_renewRejectedCount = 0;
-    m_ignoredAuthReplies = 0;
-    m_ignoredControlPackets = 0;
-    m_tx = TxPacketizer(params.codec);
-    m_rxCodec = params.codec;
-    m_rx = RxAssembler(m_rxCodec);
-    m_rxReceivedPackets = 0;
-    m_rxReceivedFrames = 0;
-    m_rxConcealedFrames = 0;
-    m_rxConcealmentBlocks = 0;
+    m_failing = false;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        QMutexLocker txLock(&m_txMutex);
+        m_params = params;
+    }
+    m_civAddress.store(params.civAddress, std::memory_order_release);
+    m_negotiatedTxBufferMs.store(params.txBufferMs.value_or(kDefaultTxBufferMs),
+                                 std::memory_order_release);
+    m_loginSentMonoMs.reset();
+    m_initialRenewSentMonoMs.reset();
+    m_handshakeRttMs = -1;
+    m_handshakeJitterMs = 0;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        m_leaseClock.start();
+        m_tokenRequestId = params.tokenRequestId != 0
+            ? params.tokenRequestId
+            : static_cast<quint16>(QRandomGenerator::global()->bounded(1, 0x10000));
+        m_lastAuthOkMonoMs.reset();
+        m_lastWatchWallMs = QDateTime::currentMSecsSinceEpoch();
+        m_lastWatchMonoMs = m_leaseClock.elapsed();
+        m_wakeProbeDeadlineMs = -1;
+        m_wakeProbeBaselineRxMs = -1;
+        m_lastRenewalSeq = 0;
+        m_lastRenewalResult = QStringLiteral("not sent");
+        m_lastRenewalResponse = 0;
+        m_renewAcceptedCount = 0;
+        m_tokenReissuedCount = 0;
+        m_renewRejectedCount = 0;
+        m_ignoredAuthReplies = 0;
+        m_ignoredControlPackets = 0;
+        m_rxReceivedPackets = 0;
+        m_rxReceivedFrames = 0;
+        m_rxConcealedFrames = 0;
+        m_rxConcealmentBlocks = 0;
+    }
+    {
+        QMutexLocker txLock(&m_txMutex);
+        m_tx = TxPacketizer(params.codec);
+        applyTxLowLatencyConfigLocked();
+        m_txContext = {};
+        m_txPumpClock.invalidate();
+        m_txFramesSent = 0;
+    }
+    m_rxCodec.store(params.codec, std::memory_order_release);
+    m_rx = RxAssembler(params.codec);
 
     if (!codecSupported(params.codec)) {
-        // Refusing here rather than at decode time is deliberate: a codec we
-        // cannot decode, fed through the LPCM path, is full-scale noise into
-        // the operator's headphones.
         fail(QStringLiteral("audio codec %1 is not supported by this client")
                  .arg(static_cast<int>(params.codec)));
         return false;
@@ -91,14 +170,32 @@ bool IcomSession::start(const Params& params)
         fail(QStringLiteral("invalid RS-BA1 lease timing configuration"));
         return false;
     }
+    if (params.requireExplicitLocalBind) {
+        if (params.localBindAddress.isNull()
+            || params.localBindAddress.protocol() != QAbstractSocket::IPv4Protocol
+            || params.localBindAddress == QHostAddress::AnyIPv4) {
+            fail(QStringLiteral("explicit IPv4 local bind address is required"));
+            return false;
+        }
+    } else if (!params.localBindAddress.isNull()
+               && params.localBindAddress.protocol() != QAbstractSocket::IPv4Protocol) {
+        fail(QStringLiteral("local bind address %1 is not IPv4")
+                 .arg(params.localBindAddress.toString()));
+        return false;
+    }
 
-    // Bind the media sockets FIRST, without handshaking. The control stream's
-    // request has to announce their local ports, and it is sent before either
-    // may start — so we have to know the ports by then.
-    m_serial = new IcomStream(this);
-    m_audio  = new IcomStream(this);
-    IcomStream::Config serialCfg{params.host, params.serialPort, 0, IcomStream::Role::Serial};
-    IcomStream::Config audioCfg{params.host, params.audioPort, 0, IcomStream::Role::Audio};
+    auto* serial = new IcomStream(this);
+    auto* audio  = new IcomStream(this);
+    {
+        QMutexLocker lock(&m_stateMutex);
+        m_serial = serial;
+        m_audio  = audio;
+    }
+
+    IcomStream::Config serialCfg{params.host, params.serialPort, 0, IcomStream::Role::Serial,
+                                 params.localBindAddress, params.requireExplicitLocalBind};
+    IcomStream::Config audioCfg{params.host, params.audioPort, 0, IcomStream::Role::Audio,
+                                params.localBindAddress, params.requireExplicitLocalBind};
     if (!m_serial->bindOnly(serialCfg) || !m_audio->bindOnly(audioCfg)) {
         fail(QStringLiteral("cannot bind local UDP sockets for the CI-V and audio streams"));
         return false;
@@ -109,106 +206,198 @@ bool IcomSession::start(const Params& params)
     connect(m_serial, &IcomStream::failed, this, &IcomSession::fail);
     connect(m_audio, &IcomStream::ready, this, &IcomSession::onAudioReady);
     connect(m_audio, &IcomStream::payloadReady, this, &IcomSession::onAudioPayload);
-    connect(m_audio, &IcomStream::failed, this, &IcomSession::fail);
-    // Mono retains its legacy estimate. Stereo fills only proven media gaps
-    // below: outer gaps can be idles and are not an audio duration.
+    connect(m_audio, &IcomStream::failed, this, [this](const QString& reason) {
+        m_audioReady.store(false, std::memory_order_release);
+        updateLinkHealth();
+        fail(reason.isEmpty() ? QStringLiteral("the audio stream failed") : reason);
+    });
     connect(m_audio, &IcomStream::packetsLost, this, [this](int packets) {
         emit audioLost(packets);
-        if (packets <= 0)
+        if (packets <= 0) {
             return;
+        }
         auto fill = m_rx.concealLoss(packets, m_params.sampleRateHz);
         if (!fill.empty()) {
-            m_rxConcealedFrames += fill.size() / rxChannels();
-            ++m_rxConcealmentBlocks;
+            const int channels = std::max(1, rxChannels());
+            {
+                QMutexLocker lock(&m_stateMutex);
+                m_rxConcealedFrames += fill.size() / static_cast<std::size_t>(channels);
+                ++m_rxConcealmentBlocks;
+            }
             emit audioReady(fill);
         }
     });
 
-    m_control = new IcomStream(this);
+    auto* control = new IcomStream(this);
+    {
+        QMutexLocker lock(&m_stateMutex);
+        m_control = control;
+    }
     connect(m_control, &IcomStream::ready, this, &IcomSession::onControlReady);
     connect(m_control, &IcomStream::payloadReady, this, &IcomSession::onControlPayload);
     connect(m_control, &IcomStream::failed, this, &IcomSession::fail);
 
-    IcomStream::Config controlCfg{params.host, params.controlPort, 0, IcomStream::Role::Control};
-    return m_control->start(controlCfg);
+    IcomStream::Config controlCfg{params.host, params.controlPort, 0, IcomStream::Role::Control,
+                                  params.localBindAddress, params.requireExplicitLocalBind};
+    if (!m_control->start(controlCfg)) {
+        return false;
+    }
+
+    m_sleepWatchTimer = new QTimer(this);
+    connect(m_sleepWatchTimer, &QTimer::timeout, this, &IcomSession::onSleepWatchTick);
+    m_sleepWatchTimer->start(kSleepWatchIntervalMs);
+    return true;
+}
+
+QHostAddress IcomSession::peerAddress() const
+{
+    QMutexLocker lock(&m_stateMutex);
+    return m_params.host;
+}
+
+RadioId IcomSession::radioId() const
+{
+    QMutexLocker lock(&m_stateMutex);
+    return m_radioId;
+}
+
+quint16 IcomSession::nextInnerSequence()
+{
+    QMutexLocker lock(&m_stateMutex);
+    return m_innerSeq++;
 }
 
 void IcomSession::stop()
 {
-    for (QTimer** t : {&m_tokenTimer, &m_txTimer, &m_civTimeout, &m_civOpenRetry}) {
+    if (m_stopping) {
+        return;
+    }
+    m_stopping = true;
+    ++m_sessionGeneration;
+    const auto clearStopping = qScopeGuard([this] { m_stopping = false; });
+    m_connected.store(false, std::memory_order_release);
+    m_linkHealthy.store(false, std::memory_order_release);
+
+    for (QTimer** t : {&m_tokenTimer, &m_sleepWatchTimer, &m_txTimer,
+                       &m_civTimeout, &m_civOpenRetry}) {
         if (*t) {
             (*t)->stop();
             (*t)->deleteLater();
             *t = nullptr;
         }
     }
-    // Deauthenticate before teardown: a per-stream disconnect (0x05) closes the
-    // streams but not the SESSION, and the radio refuses the next login until it
-    // times out (kappanhang also sends auth 0x01 here). Send it TWICE as TRACKED
-    // packets so IcomStream stamps the outer sequence; an unstamped deauth is
-    // discarded and the next token request is rejected with 0xffffffff.
-    if (m_control && m_control->isReady()) {
-        const auto bye = buildAuth(m_control->localSessionId(),
-                                   m_control->remoteSessionId(), m_innerSeq++, m_authId,
-                                   AuthKind::Deauth);
-        m_control->sendTracked(bye);
-        m_control->sendTracked(bye);
-        // Flush, don't sleep: sendRaw() only fills the socket buffer, and blocking the
-        // event loop would stop Qt draining it (and freeze the GUI on every reconnect).
-        m_control->flush();
+    // Retire deliveries before any cleanup write can synchronously signal.
+    IcomStream* control = nullptr;
+    IcomStream* audio = nullptr;
+    IcomStream* serial = nullptr;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        control = std::exchange(m_control, nullptr);
+        audio = std::exchange(m_audio, nullptr);
+        serial = std::exchange(m_serial, nullptr);
     }
-
-    // Control FIRST now. It owns the session the other two hang off, so the
-    // deauth above must be the last thing the radio hears from us — tearing the
-    // media streams down first would put two more disconnects after it.
-    for (IcomStream** s : {&m_control, &m_serial, &m_audio}) {
-        if (*s) {
-            (*s)->stop();
-            (*s)->deleteLater();
-            *s = nullptr;
+    for (IcomStream* stream : {control, serial, audio}) {
+        if (stream) {
+            stream->disconnect(this);
         }
     }
-    m_authOk = false;
-    m_renewUnacked = false;
-    m_initialMaintenancePending = false;
-    m_renewRetries = 0;
-    m_pendingRenewals.clear();
-    m_haveRadioId = false;
-    m_advertisedCivAddress = 0;
-    m_streamsRequested = false;
-    m_streamGranted = false;
-    m_connected = false;
-    m_innerSeq = 0;
+
+    // Close CI-V and both media streams before releasing the control lease.
+    if (serial && serial->isReady() && !serial->hasLocalAddressFailure()) {
+        serial->sendTracked(buildSerialOpen(serial->localSessionId(),
+                                            serial->remoteSessionId(), m_serialSendSeq++, false));
+        serial->flush();
+    }
+    for (IcomStream* stream : {audio, serial}) {
+        if (stream) {
+            stream->prepareDisconnect();
+            stream->stop();
+            stream->deleteLater();
+        }
+    }
+
+    if (control) {
+        if (control->isReady() && control->prepareDisconnect()) {
+            const QDeadlineTimer deadline(kCleanupPollBudgetMs, Qt::PreciseTimer);
+            const quint32 local = control->localSessionId();
+            const quint32 remote = control->remoteSessionId();
+            if ((m_streamsRequested || m_streamGranted.load(std::memory_order_acquire))
+                && m_haveRadioId.load(std::memory_order_acquire)) {
+                const quint16 seq = nextInnerSequence();
+                control->sendTracked(buildAuthRelease(local, remote, seq, m_authId, m_radioId));
+                control->flush();
+                (void)control->takeControlReply(AuthKind::Release, seq, deadline);
+            }
+            const quint16 seq = nextInnerSequence();
+            const auto bye = buildAuth(local, remote, seq, m_authId, AuthKind::Deauth);
+            control->sendTracked(bye);
+            control->flush();
+            if (!control->takeControlReply(AuthKind::Deauth, seq, deadline)) {
+                control->sendTracked(bye);
+                control->flush();
+            }
+        }
+        control->stop();
+        control->deleteLater();
+    }
+
+    {
+        QMutexLocker lock(&m_stateMutex);
+        m_authOk.store(false, std::memory_order_release);
+        m_renewUnacked = false;
+        m_initialMaintenancePending = false;
+        m_renewRetries = 0;
+        m_pendingRenewals.clear();
+        m_haveRadioId.store(false, std::memory_order_release);
+        m_advertisedCivAddress.store(0, std::memory_order_release);
+        m_streamsRequested = false;
+        m_streamGranted.store(false, std::memory_order_release);
+        m_audioReady.store(false, std::memory_order_release);
+        m_connected.store(false, std::memory_order_release);
+        m_linkHealthy.store(false, std::memory_order_release);
+        m_civDataSeen.store(false, std::memory_order_release);
+        m_lastAuthOkMonoMs.reset();
+        m_lastWatchWallMs = -1;
+        m_lastWatchMonoMs = -1;
+        m_wakeProbeDeadlineMs = -1;
+        m_wakeProbeBaselineRxMs = -1;
+        m_innerSeq = 0;
+    }
     m_serialSendSeq = 0;
     m_audioSendSeq = 1;
+    m_loginSentMonoMs.reset();
+    m_initialRenewSentMonoMs.reset();
+    m_handshakeRttMs = -1;
+    m_handshakeJitterMs = 0;
+    m_negotiatedTxBufferMs.store(m_params.txBufferMs.value_or(kDefaultTxBufferMs),
+                                 std::memory_order_release);
     m_civ.reset();
-    m_tx.flush();
+    flushTxAudio();
 }
 
 void IcomSession::fail(const QString& reason)
 {
-    if (m_failing)
-        return;   // a teardown can make several streams fail at once
-    if (!m_connected && reason.isEmpty())
+    if (m_failing || m_stopping) {
         return;
+    }
+    if (!m_connected.load(std::memory_order_acquire) && reason.isEmpty()) {
+        return;
+    }
     m_failing = true;
     qCWarning(lcIcom) << "session failed:" << reason;
-    m_connected = false;
+    m_connected.store(false, std::memory_order_release);
+    m_linkHealthy.store(false, std::memory_order_release);
+    const quint64 generation = m_sessionGeneration;
     const QPointer<IcomSession> alive(this);
     emit disconnected(reason);
     if (!alive) {
-        return;  // The session destructor already stopped the streams.
+        return;
     }
 
-    // ACTUALLY TEAR DOWN. Emitting disconnected() and leaving the streams
-    // running left three UDP sockets open to the radio after a failed connect
-    // — and because an Icom serves ONE client, that held the radio's session
-    // slot so every later attempt timed out with "no answer". The operator sees
-    // a radio that worked once and then refuses to talk to anything.
-    //
-    // Deferred to the event loop because fail() is usually reached FROM a
-    // stream's own signal, and stop() deletes those streams.
-    QTimer::singleShot(0, this, [this] {
+    QTimer::singleShot(0, this, [this, generation] {
+        if (generation != m_sessionGeneration) {
+            return;
+        }
         stop();
         m_failing = false;
     });
@@ -219,12 +408,18 @@ void IcomSession::sendRenewal(const QString& reason)
     if (!m_control || !m_control->isReady()) {
         return;
     }
-    const quint16 seq = m_innerSeq++;
-    m_pendingRenewals.insert(seq);
-    m_lastRenewalSeq = seq;
-    m_lastRenewalResult = QStringLiteral("pending");
-    m_lastRenewalResponse = 0;
-    m_renewUnacked = true;
+    const quint16 seq = nextInnerSequence();
+    if (!m_authOk.load(std::memory_order_acquire) && !m_initialRenewSentMonoMs.has_value()) {
+        m_initialRenewSentMonoMs = monotonicNowMs();
+    }
+    {
+        QMutexLocker lock(&m_stateMutex);
+        m_pendingRenewals.insert(seq);
+        m_lastRenewalSeq = seq;
+        m_lastRenewalResult = QStringLiteral("pending");
+        m_lastRenewalResponse = 0;
+        m_renewUnacked = true;
+    }
     qCInfo(lcIcom).noquote() << "RS-BA1 token renewal sent: seq" << seq
                              << "reason" << reason
                              << "pending" << m_pendingRenewals.size();
@@ -245,27 +440,21 @@ bool IcomSession::isCurrentControlPacket(std::span<const std::uint8_t> packet) c
 
 void IcomSession::onControlReady()
 {
-    qCInfo(lcIcom) << "control stream ready — sending login for user"
-                   << m_params.username << "(password"
-                   << (m_params.password.isEmpty() ? "EMPTY)" : "supplied)")
-                   << "token request"
-                   << QStringLiteral("0x%1").arg(m_tokenRequestId, 4, 16, QLatin1Char('0'));
+    qCInfo(lcIcom) << "control stream ready — sending login";
+    m_loginSentMonoMs = monotonicNowMs();
     m_control->sendTracked(buildLogin(m_control->localSessionId(), m_control->remoteSessionId(),
-                                      m_innerSeq++, m_tokenRequestId,
+                                      nextInnerSequence(), m_tokenRequestId,
                                       m_params.username.toStdString(),
                                       m_params.password.toStdString()));
 }
 
 void IcomSession::onControlPayload(const QByteArray& packet)
 {
-    // Failure is terminal even while its deferred stream teardown is pending.
-    if (m_failing) {
+    if (m_failing || m_stopping || !m_control) {
         return;
     }
     const auto pkt = asSpan(packet);
 
-    // Dispatch on LENGTH, not on type: every one of these rides packet type
-    // 0x00, and the length is the only thing that distinguishes them.
     switch (packet.size()) {
     case static_cast<qsizetype>(kLenLoginReply): {
         qCInfo(lcIcom) << "got login reply";
@@ -274,19 +463,26 @@ void IcomSession::onControlPayload(const QByteArray& packet)
         case LoginResult::BadCredentials:
             fail(QStringLiteral("the radio rejected the username or password"));
             return;
+        case LoginResult::Busy:
+            fail(QStringLiteral("the radio is currently in use by another client"));
+            return;
+        case LoginResult::Error:
+            fail(QStringLiteral("the radio rejected the RS-BA1 login request"));
+            return;
         case LoginResult::NotALoginReply:
             return;
         case LoginResult::Ok:
             break;
         }
+        if (m_loginSentMonoMs.has_value()) {
+            recordHandshakeRttSample(static_cast<int>(
+                std::max<qint64>(0, monotonicNowMs() - *m_loginSentMonoMs)));
+            m_loginSentMonoMs.reset();
+        }
         m_authId = id;
         qCInfo(lcIcom) << "login accepted — sending first auth + token request";
-        // Two auths, in this order. The first establishes the session and the
-        // second requests the token that actually gates the media streams;
-        // sending only one leaves a session that looks logged in and never
-        // opens audio.
         m_control->sendTracked(buildAuth(m_control->localSessionId(),
-                                         m_control->remoteSessionId(), m_innerSeq++, m_authId,
+                                         m_control->remoteSessionId(), nextInnerSequence(), m_authId,
                                          AuthKind::First));
         sendRenewal(QStringLiteral("initial token request"));
         return;
@@ -295,15 +491,35 @@ void IcomSession::onControlPayload(const QByteArray& packet)
     case static_cast<qsizetype>(kLenToken): {
         const AuthReply reply = parseAuthReply(pkt);
         if (reply.result == AuthReplyResult::NotRenewal) {
+            if (!m_authOk.load(std::memory_order_acquire)) {
+                AuthId ignored{};
+                const LoginResult loginRes = parseLoginReply(pkt, ignored);
+                if (loginRes == LoginResult::BadCredentials) {
+                    fail(QStringLiteral("the radio rejected the username or password"));
+                    return;
+                }
+                if (loginRes == LoginResult::Busy) {
+                    fail(QStringLiteral("the radio is currently in use by another client"));
+                    return;
+                }
+            }
             return;
         }
-        const bool initialToken = !m_authOk && !m_streamsRequested && !m_streamGranted;
+        const bool initialToken = !m_authOk.load(std::memory_order_acquire)
+            && !m_streamsRequested && !m_streamGranted.load(std::memory_order_acquire);
         const bool mayRotateInitialToken = initialToken
             && reply.result == AuthReplyResult::Nonzero;
-        if (!isCurrentControlPacket(pkt)
-            || (reply.authId != m_authId && !mayRotateInitialToken)
-            || !m_pendingRenewals.remove(reply.innerSeq)) {
-            ++m_ignoredAuthReplies;
+        bool removed = false;
+        {
+            QMutexLocker lock(&m_stateMutex);
+            removed = isCurrentControlPacket(pkt)
+                && (reply.authId == m_authId || mayRotateInitialToken)
+                && m_pendingRenewals.remove(reply.innerSeq);
+            if (!removed) {
+                ++m_ignoredAuthReplies;
+            }
+        }
+        if (!removed) {
             qCWarning(lcIcom).noquote()
                 << "ignoring stale or duplicate RS-BA1 token reply: seq"
                 << reply.innerSeq << "response"
@@ -311,11 +527,17 @@ void IcomSession::onControlPayload(const QByteArray& packet)
                 << "pending" << m_pendingRenewals.size();
             return;
         }
-        m_lastRenewalSeq = reply.innerSeq;
-        m_lastRenewalResponse = reply.response;
+        {
+            QMutexLocker lock(&m_stateMutex);
+            m_lastRenewalSeq = reply.innerSeq;
+            m_lastRenewalResponse = reply.response;
+        }
         if (reply.result == AuthReplyResult::Nonzero && !initialToken) {
-            ++m_renewRejectedCount;
-            m_lastRenewalResult = QStringLiteral("rejected");
+            {
+                QMutexLocker lock(&m_stateMutex);
+                ++m_renewRejectedCount;
+                m_lastRenewalResult = QStringLiteral("rejected");
+            }
             qCWarning(lcIcom).noquote()
                 << "RS-BA1 token renewal rejected: seq" << reply.innerSeq
                 << "response"
@@ -327,70 +549,90 @@ void IcomSession::onControlPayload(const QByteArray& packet)
         }
 
         if (reply.result == AuthReplyResult::Nonzero) {
-            // wfview follows this exact reconnect path: the radio can answer
-            // the first post-login token request with 0xffffffff while
-            // returning the token that must be used for the stream request.
-            // The same response on an established lease is a real rejection,
-            // handled above. Context, not packet shape, is the discriminator.
             m_authId = reply.authId;
-            ++m_tokenReissuedCount;
-            m_lastRenewalResult = QStringLiteral("reissued");
+            {
+                QMutexLocker lock(&m_stateMutex);
+                ++m_tokenReissuedCount;
+                m_lastRenewalResult = QStringLiteral("reissued");
+            }
             qCWarning(lcIcom) << "RS-BA1 token reissued during reconnect: seq"
                               << reply.innerSeq;
         } else {
-            ++m_renewAcceptedCount;
-            m_lastRenewalResult = QStringLiteral("accepted");
+            {
+                QMutexLocker lock(&m_stateMutex);
+                ++m_renewAcceptedCount;
+                m_lastRenewalResult = QStringLiteral("accepted");
+            }
             qCInfo(lcIcom) << "RS-BA1 token renewal accepted: seq" << reply.innerSeq;
         }
-        m_pendingRenewals.clear();
-        m_authOk = true;
-        m_lastAuthOkMs = QDateTime::currentMSecsSinceEpoch();
-        m_renewUnacked = false;
-        m_renewRetries = 0;
-        // A live immediate reconnect received a media grant that went silent
-        // around 45 s even though the ordinary 60 s renewal was later accepted.
-        // Renew once at 30 s after initial authentication, then use the normal
-        // reference cadence for the rest of the session.
-        m_initialMaintenancePending = initialToken;
+        if (initialToken && m_initialRenewSentMonoMs.has_value()) {
+            recordHandshakeRttSample(static_cast<int>(
+                std::max<qint64>(0, monotonicNowMs() - *m_initialRenewSentMonoMs)));
+            m_initialRenewSentMonoMs.reset();
+        }
+        {
+            QMutexLocker lock(&m_stateMutex);
+            m_pendingRenewals.clear();
+            m_lastAuthOkMonoMs = monotonicNowMs();
+            m_renewUnacked = false;
+            m_renewRetries = 0;
+            m_initialMaintenancePending = initialToken;
+        }
+        m_authOk.store(true, std::memory_order_release);
         if (!m_tokenTimer) {
             m_tokenTimer = new QTimer(this);
             connect(m_tokenTimer, &QTimer::timeout, this, &IcomSession::onTokenRenew);
-            // This timer is both the 60 s renewal scheduler and the watchdog
-            // for a missing acknowledgement.
             m_tokenTimer->start(m_params.tokenAckGraceMs);
         }
+        updateLinkHealth();
         requestStreamsIfReady();
         return;
     }
 
-    case static_cast<qsizetype>(kLenCapabilities):
+    case static_cast<qsizetype>(kLenCapabilities): {
         qCInfo(lcIcom) << "got capabilities packet";
-        if (parseCapabilities(pkt, m_radioId)) {
-            m_haveRadioId = true;
-            m_advertisedCivAddress = parseCapabilitiesCivAddress(pkt);
+        RadioId id{};
+        if (parseCapabilities(pkt, id)) {
+            {
+                QMutexLocker lock(&m_stateMutex);
+                m_radioId = id;
+            }
+            m_haveRadioId.store(true, std::memory_order_release);
+            m_advertisedCivAddress.store(parseCapabilitiesCivAddress(pkt),
+                                         std::memory_order_release);
             m_radioName = QString::fromStdString(parseCapabilitiesName(pkt));
             requestStreamsIfReady();
         }
         return;
+    }
 
     case static_cast<qsizetype>(kLenStatus):
         switch (parseStatus(pkt)) {
-        case StatusKind::AuthFailed:
-            // There are two distinguishable late-teardown shapes. A previous
-            // session can carry its old header IDs, but the IC-7300MK2 also
-            // sends 0x50/ffffffff on the NEW control association after that
-            // association's stream grant. wfview applies the same lifecycle
-            // discriminator: the sentinel is fatal before streamOpened and is
-            // ignored afterwards. Keep the header check as stronger evidence,
-            // then preserve the proven post-grant exception even if the radio
-            // stamped the status with this session's IDs.
-            if (!isCurrentControlPacket(pkt)) {
+        case StatusKind::Busy:
+            // A delayed login status cannot revoke an established stream grant.
+            if (!isCurrentControlPacket(pkt) || (m_streamGranted.load(std::memory_order_acquire)
+                                                 && m_authOk.load(std::memory_order_acquire))) {
+                QMutexLocker lock(&m_stateMutex);
                 ++m_ignoredControlPackets;
+                return;
+            }
+            fail(QStringLiteral("the radio is currently in use by another client"));
+            return;
+        case StatusKind::AuthFailed:
+            if (!isCurrentControlPacket(pkt)) {
+                {
+                    QMutexLocker lock(&m_stateMutex);
+                    ++m_ignoredControlPackets;
+                }
                 qCWarning(lcIcom) << "ignoring auth-failure status for a stale control session";
                 return;
             }
-            if (m_streamGranted && m_authOk) {
-                ++m_ignoredControlPackets;
+            if (m_streamGranted.load(std::memory_order_acquire)
+                && m_authOk.load(std::memory_order_acquire)) {
+                {
+                    QMutexLocker lock(&m_stateMutex);
+                    ++m_ignoredControlPackets;
+                }
                 qCWarning(lcIcom) << "ignoring late auth-failure status after the current "
                                      "session's stream grant";
                 return;
@@ -406,11 +648,11 @@ void IcomSession::onControlPayload(const QByteArray& packet)
         }
 
     case static_cast<qsizetype>(kLenConnInfo): {
-        if (m_connected) {
+        if (m_connected.load(std::memory_order_acquire)) {
             const ConnectionUsage usage = parseConnectionUsage(pkt);
             if (usage.kind == ConnectionUsageKind::Available
                 && isCurrentControlPacket(pkt) && usage.authId == m_authId
-                && m_haveRadioId && usage.radioId == m_radioId) {
+                && m_haveRadioId.load(std::memory_order_acquire) && usage.radioId == m_radioId) {
                 fail(QStringLiteral("the radio released the serial and audio streams; "
                                     "reconnecting the Icom session"));
             }
@@ -419,29 +661,45 @@ void IcomSession::onControlPayload(const QByteArray& packet)
         const StreamGrant grant = parseStreamGrant(pkt);
         qCInfo(lcIcom) << "got stream-request reply, granted =" << grant.granted
                        << "byte0x60 =" << static_cast<quint8>(packet.at(0x60));
-        if (!grant.granted)
+        if (!grant.granted) {
             return;
-        if (!m_streamsRequested || !m_authOk
+        }
+        if (!m_streamsRequested || !m_authOk.load(std::memory_order_acquire)
             || grant.localSid != m_control->localSessionId()
             || grant.remoteSid != m_control->remoteSessionId()) {
-            ++m_ignoredControlPackets;
+            {
+                QMutexLocker lock(&m_stateMutex);
+                ++m_ignoredControlPackets;
+            }
             qCWarning(lcIcom) << "ignoring stale RS-BA1 stream grant: requested="
-                              << m_streamsRequested << "authenticated=" << m_authOk
+                              << m_streamsRequested << "authenticated="
+                              << m_authOk.load(std::memory_order_acquire)
                               << "headerMatches=" << isCurrentControlPacket(pkt);
             return;
         }
-        m_deviceName = QString::fromStdString(grant.deviceName);
+        {
+            QMutexLocker lock(&m_stateMutex);
+            m_deviceName = QString::fromStdString(grant.deviceName);
+        }
         m_authId = grant.authId;
-        m_streamGranted = true;
+        m_streamGranted.store(true, std::memory_order_release);
         openMediaStreams();
         return;
     }
 
     default:
-        // THE diagnostic that matters most on first contact: a control payload
-        // whose length we do not recognise means the radio answered with
-        // something this client does not model, and silently ignoring it is
-        // indistinguishable from the radio saying nothing at all.
+        if (!m_authOk.load(std::memory_order_acquire)) {
+            AuthId ignored{};
+            const LoginResult loginRes = parseLoginReply(pkt, ignored);
+            if (loginRes == LoginResult::BadCredentials) {
+                fail(QStringLiteral("the radio rejected the username or password"));
+                return;
+            }
+            if (loginRes == LoginResult::Busy) {
+                fail(QStringLiteral("the radio is currently in use by another client"));
+                return;
+            }
+        }
         qCWarning(lcIcom) << "UNHANDLED control payload, length" << packet.size()
                           << "first bytes" << packet.left(24).toHex(' ');
         return;
@@ -450,44 +708,78 @@ void IcomSession::onControlPayload(const QByteArray& packet)
 
 void IcomSession::requestStreamsIfReady()
 {
-    if (m_streamsRequested || !m_authOk || !m_haveRadioId) {
+    if (m_streamsRequested || !m_authOk.load(std::memory_order_acquire)
+        || !m_haveRadioId.load(std::memory_order_acquire)) {
         qCDebug(lcIcom) << "stream request not yet possible: requested="
-                        << m_streamsRequested << "authOk=" << m_authOk
-                        << "haveRadioId=" << m_haveRadioId;
+                        << m_streamsRequested << "authOk="
+                        << m_authOk.load(std::memory_order_acquire)
+                        << "haveRadioId=" << m_haveRadioId.load(std::memory_order_acquire);
         return;
     }
     qCInfo(lcIcom) << "requesting serial + audio streams; radio name =" << m_radioName
                    << "civ port =" << m_serial->localPort()
                    << "audio port =" << m_audio->localPort();
-    m_streamsRequested = true;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        m_streamsRequested = true;
+    }
 
     StreamRequest req;
     req.localSid  = m_control->localSessionId();
     req.remoteSid = m_control->remoteSessionId();
-    req.innerSeq  = m_innerSeq++;
+    req.innerSeq  = nextInnerSequence();
     req.authId    = m_authId;
     req.radioId   = m_radioId;
     req.radioName = m_radioName.toStdString();
     req.username  = m_params.username.toStdString();
-    const auto hint = m_params.modelHint ? m_params.modelHint : m_advertisedCivAddress;
+    const auto hint = m_params.modelHint
+        ? m_params.modelHint
+        : m_advertisedCivAddress.load(std::memory_order_acquire);
     const IcomModel* mediaModel = modelForId(hint);
     const bool receiveOnly = mediaModel && !mediaModel->hasTransmit;
     if (receiveOnly) {
+        QMutexLocker txLock(&m_txMutex);
         m_params.enableTx = false;
     }
     const bool stereoRx = !receiveOnly && (m_params.rxChannels == 2
         || (m_params.rxChannels == 0
             && preferredRxChannelsForModelHint(hint) == 2));
-    m_rxCodec = stereoRx ? AudioCodec::Lpcm2ch16 : m_params.codec;
-    m_rx = RxAssembler(m_rxCodec);
-    req.rxCodec   = m_rxCodec;
+    const AudioCodec rxCodec = stereoRx ? AudioCodec::Lpcm2ch16 : m_params.codec;
+    m_rxCodec.store(rxCodec, std::memory_order_release);
+    m_rx = RxAssembler(rxCodec);
+    req.rxCodec   = rxCodec;
     req.txCodec   = m_params.codec;
     req.sampleRateHz = m_params.sampleRateHz;
-    // The ports we ACTUALLY bound, not the defaults. This is why the media
-    // sockets are bound before the handshake runs.
     req.civLocalPort   = m_serial->localPort();
     req.audioLocalPort = m_audio->localPort();
-    req.txBufferMs = m_params.txBufferMs;
+
+    const IcomStream::Counters controlStats = m_control->counters();
+    int measuredRttMs = controlStats.rttMs;
+    int measuredJitterMs = controlStats.jitterMs;
+    const char* rttSource = "ping";
+    if (measuredRttMs < 0) {
+        if (m_handshakeRttMs >= 0) {
+            measuredRttMs = m_handshakeRttMs;
+            measuredJitterMs = m_handshakeJitterMs;
+            rttSource = "handshake";
+        } else {
+            rttSource = "unknown";
+        }
+    }
+    quint16 effectiveTxBufferMs = m_params.txBufferMs.value_or(kDefaultTxBufferMs);
+    if (m_params.adaptiveTxBuffer && !m_params.txBufferMs) {
+        effectiveTxBufferMs = static_cast<quint16>(
+            computeAdaptiveTxBufferMs(measuredRttMs, measuredJitterMs));
+    }
+    m_negotiatedTxBufferMs.store(static_cast<int>(effectiveTxBufferMs),
+                                 std::memory_order_release);
+    qCInfo(lcIcom) << "negotiated txBufferMs=" << effectiveTxBufferMs
+                   << "(adaptive=" << m_params.adaptiveTxBuffer
+                   << "configured=" << m_params.txBufferMs.value_or(kDefaultTxBufferMs)
+                   << "rttMs=" << measuredRttMs
+                   << "jitterMs=" << measuredJitterMs
+                   << "source=" << rttSource << ")";
+    req.txBufferMs = effectiveTxBufferMs;
     req.enableTx   = m_params.enableTx;
 
     m_control->sendTracked(buildStreamRequest(req));
@@ -495,43 +787,64 @@ void IcomSession::requestStreamsIfReady()
 
 void IcomSession::openMediaStreams()
 {
-    // The runtime rate check. IcomProtocol.h's static_assert only sees the
-    // compile-time kAudioRateHz; any other sampleRateHz here would still produce
-    // 1920-byte frames (60 ms at 16 kHz) and a transmitter that keys with zero
-    // forward power. Clamped rather than refused. Supporting another rate requires
-    // re-deriving the 1364/556 split.
     if (m_params.sampleRateHz != kAudioRateHz) {
         qCWarning(lcIcom) << "audio sample rate" << m_params.sampleRateHz
                           << "Hz cannot be honoured — the packet split is sized for"
                           << kAudioRateHz << "Hz; clamping. Changing the rate "
                              "requires re-deriving kAudioSplitLarge/Small.";
+        QMutexLocker lock(&m_stateMutex);
         m_params.sampleRateHz = kAudioRateHz;
+    }
+
+    if (m_control) {
+        const IcomStream::Counters controlStats = m_control->counters();
+        int fallbackRttMs = controlStats.rttMs;
+        int fallbackJitterMs = controlStats.jitterMs;
+        if (fallbackRttMs < 0 && m_handshakeRttMs >= 0) {
+            fallbackRttMs = m_handshakeRttMs;
+            fallbackJitterMs = m_handshakeJitterMs;
+        }
+        if (fallbackRttMs >= 0) {
+            if (m_serial) {
+                m_serial->setFallbackRtt(fallbackRttMs, fallbackJitterMs);
+            }
+            if (m_audio) {
+                m_audio->setFallbackRtt(fallbackRttMs, fallbackJitterMs);
+            }
+        }
     }
 
     m_serial->beginHandshake();
     m_audio->beginHandshake();
 }
 
-// Token ticker and renewal watchdog in one timer. The radio stops media
-// silently after the last accepted token (no disconnect packet; untokened idle
-// keepalives keep the transport and isConnected() alive). Observed on an
-// IC-7300MK2: ~90 s after an established token, ~45 s after a reconnect grant.
-// So: renew once at 30 s, then every 60 s, retry within 3 s, fail at 80 s.
 void IcomSession::onTokenRenew()
 {
-    if (!m_control || !m_control->isReady())
+    // A token tick can be the first callback after a suspended event loop.
+    const qint64 now = monotonicNowMs();
+    if (m_lastWatchMonoMs >= 0 && now - m_lastWatchMonoMs > kDelayedTimerMs) {
+        onSleepWatchTickAt(now, QDateTime::currentMSecsSinceEpoch());
+    }
+    if (!m_failing && m_wakeProbeDeadlineMs < 0) {
+        onTokenRenewAt(now);
+    }
+}
+
+void IcomSession::onTokenRenewAt(qint64 nowMonoMs)
+{
+    if (!m_control || !m_control->isReady()) {
         return;
+    }
 
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    if (m_lastAuthOkMs <= 0)
-        m_lastAuthOkMs = now;
+    QMutexLocker lock(&m_stateMutex);
+    if (!m_lastAuthOkMonoMs.has_value()) {
+        m_lastAuthOkMonoMs = nowMonoMs;
+    }
 
-    const qint64 sinceAck = now - m_lastAuthOkMs;
+    const qint64 sinceAck = std::max<qint64>(0, nowMonoMs - *m_lastAuthOkMonoMs);
 
-    // Nothing has been acknowledged for most of the contract. Report it while
-    // it is still true — a session that dies here used to be discovered minutes
-    // later as "the meters stopped".
     if (sinceAck > m_params.tokenDeadMs) {
+        lock.unlock();
         fail(QStringLiteral(
                  "the radio stopped renewing our session token (no acknowledgement "
                  "for %1 s). The link is up but the session has expired — this is "
@@ -540,11 +853,10 @@ void IcomSession::onTokenRenew()
         return;
     }
 
-    // A renewal is outstanding: resend it rather than waiting for the next
-    // interval, because the next interval may be past the expiry.
     if (m_renewUnacked) {
         if (m_renewRetries < kTokenRenewMaxRetries) {
             ++m_renewRetries;
+            lock.unlock();
             qCWarning(lcIcom) << "token renewal unacknowledged after"
                               << m_params.tokenAckGraceMs << "ms — resend" << m_renewRetries
                               << "of" << kTokenRenewMaxRetries;
@@ -552,56 +864,115 @@ void IcomSession::onTokenRenew()
                             .arg(m_renewRetries));
             return;
         }
-        // Release the latch: retries for THIS renewal are exhausted, but the token
-        // lives until tokenDeadMs, so fall through and let the cadence start a fresh
-        // renewal with a fresh budget — effectively continuous retry until the deadline.
         m_renewUnacked = false;
         m_renewRetries = 0;
     }
 
-    // A reconnect grant can have a shorter first window than an established
-    // lease. Cover it once, then return to the wfview/kappanhang 60 s cadence.
     const int cadenceMs = m_initialMaintenancePending
         ? std::min(m_params.tokenRenewalMs, m_params.initialMaintenanceMs)
         : m_params.tokenRenewalMs;
-    if (sinceAck < cadenceMs)
+    if (sinceAck < cadenceMs) {
         return;
+    }
     m_renewRetries = 0;
+    lock.unlock();
     sendRenewal(QStringLiteral("scheduled"));
+}
+
+void IcomSession::onSleepWatchTick()
+{
+    onSleepWatchTickAt(monotonicNowMs(), QDateTime::currentMSecsSinceEpoch());
+}
+
+void IcomSession::onSleepWatchTickAt(qint64 nowMonoMs, qint64 nowWallMs)
+{
+    if (m_failing || !m_control || !m_control->isReady()) {
+        m_lastWatchMonoMs = nowMonoMs;
+        m_lastWatchWallMs = nowWallMs;
+        return;
+    }
+
+    if (m_lastWatchWallMs >= 0 && m_lastWatchMonoMs >= 0) {
+        const qint64 wallDelta = nowWallMs - m_lastWatchWallMs;
+        const qint64 monoDelta = nowMonoMs - m_lastWatchMonoMs;
+        const qint64 sleepJump = wallDelta - monoDelta;
+        const bool wallAheadJump = sleepJump > kSleepJumpThresholdMs;
+        const bool bothJumped = monoDelta > kDelayedTimerMs
+            && wallDelta > kSleepJumpThresholdMs;
+
+        if (wallAheadJump || bothJumped) {
+            qCWarning(lcIcom) << "sleep/wake clock jump detected: wallDeltaMs=" << wallDelta
+                              << "monoDeltaMs=" << monoDelta << "— probing link";
+            if (m_wakeProbeDeadlineMs < 0) {
+                m_wakeProbeBaselineRxMs = m_control->lastAcceptedRxAtMs();
+                m_wakeProbeDeadlineMs = nowMonoMs + kWakeProbeTimeoutMs;
+            }
+            m_control->sendPingNow();
+            if (m_serial && m_serial->isReady()) {
+                m_serial->sendPingNow();
+            }
+            if (m_audio && m_audio->isReady()) {
+                m_audio->sendPingNow();
+            }
+        }
+    }
+
+    m_lastWatchMonoMs = nowMonoMs;
+    m_lastWatchWallMs = nowWallMs;
+
+    if (m_wakeProbeDeadlineMs >= 0) {
+        if (m_control->lastAcceptedRxAtMs() > m_wakeProbeBaselineRxMs) {
+            qCInfo(lcIcom) << "radio responded to post-wake ping probe — link alive";
+            m_wakeProbeDeadlineMs = -1;
+            m_wakeProbeBaselineRxMs = -1;
+            if (m_authOk.load(std::memory_order_acquire) && !m_renewUnacked) {
+                sendRenewal(QStringLiteral("post-wake lease check"));
+            }
+        } else if (nowMonoMs >= m_wakeProbeDeadlineMs) {
+            m_wakeProbeDeadlineMs = -1;
+            m_wakeProbeBaselineRxMs = -1;
+            fail(QStringLiteral("the radio did not respond after system sleep/wake"));
+            return;
+        }
+    }
+
+    updateLinkHealth();
+}
+
+void IcomSession::confirmCivReady()
+{
+    if (QThread::currentThread() != thread()) {
+        QMetaObject::invokeMethod(this, &IcomSession::confirmCivReady, Qt::QueuedConnection);
+        return;
+    }
+    if (!m_civDataSeen.exchange(true, std::memory_order_acq_rel)) {
+        if (m_civOpenRetry) {
+            m_civOpenRetry->stop();
+        }
+        qCInfo(lcIcom) << "CI-V stream confirmed live — open-retry stopped";
+    }
 }
 
 void IcomSession::onSerialReady()
 {
     qCInfo(lcIcom) << "serial stream ready — opening the CI-V pipe";
-    // Opening the CI-V pipe is a separate step from the stream handshake. A
-    // serial stream that handshakes and never opens carries keepalives forever
-    // and no commands.
     m_serial->sendTracked(buildSerialOpen(m_serial->localSessionId(),
                                           m_serial->remoteSessionId(), m_serialSendSeq++, true));
 
-    // One open is not enough: an IC-9700 can accept the CI-V open, report ready,
-    // and stream nothing (then the model never resolves and scope/TX stay off).
-    // Re-send the open on a timer until data flows, as kappanhang/SDR9700
-    // (startCivDataTimer, 100 ms) do.
-    m_civDataSeen = false;
+    m_civDataSeen.store(false, std::memory_order_release);
     m_civOpenAttempts = 0;
     if (!m_civOpenRetry) {
         m_civOpenRetry = new QTimer(this);
         connect(m_civOpenRetry, &QTimer::timeout, this, [this]() {
-            if (m_civDataSeen || !m_serial) {
+            if (m_civDataSeen.load(std::memory_order_acquire) || !m_serial) {
                 m_civOpenRetry->stop();
                 return;
             }
-            // Bounded. The reference retries indefinitely, but it is a headless
-            // bridge; here an unbounded 10 Hz stream of opens at a radio that is
-            // never going to answer is just noise that hides the real fault. Say
-            // so once and stop — a silent forever-retry is how "it just does not
-            // work" becomes unreportable.
             if (++m_civOpenAttempts > kCivOpenMaxAttempts) {
                 m_civOpenRetry->stop();
                 qCWarning(lcIcom)
-                    << "CI-V stream never started after" << kCivOpenMaxAttempts
-                    << "open attempts — the radio accepted the open and sent no data."
+                    << "CI-V stream never confirmed after" << kCivOpenMaxAttempts
+                    << "open attempts — the radio accepted the open and sent no command reply."
                     << "Check CI-V is enabled for the network port on the radio.";
                 return;
             }
@@ -618,53 +989,54 @@ void IcomSession::onSerialReady()
         m_civTimeout->start(kCivFrameTimeoutMs);
     }
 
-    if (!m_connected) {
-        m_connected = true;
-        emit connected(m_deviceName.isEmpty() ? m_radioName : m_deviceName);
+    if (!m_connected.load(std::memory_order_acquire)) {
+        m_connected.store(true, std::memory_order_release);
+        updateLinkHealth();
+        const QString name = deviceName();
+        emit connected(name.isEmpty() ? m_radioName : name);
     }
 }
 
 void IcomSession::onSerialPayload(const QByteArray& packet)
 {
     const auto payload = serialPayload(asSpan(packet));
-    if (payload.empty())
-        return;   // a keepalive idle, or the serial open/close echo
-
-    // First real CI-V payload: the stream is live, so stop asking it to open.
-    // The reference stops its timer on exactly this condition rather than after
-    // a fixed count, because a slow radio must not be abandoned early.
-    if (!m_civDataSeen) {
-        m_civDataSeen = true;
-        if (m_civOpenRetry)
-            m_civOpenRetry->stop();
-        qCInfo(lcIcom) << "CI-V stream live — open-retry stopped";
+    if (payload.empty()) {
+        return;
     }
 
     for (const auto& raw : m_civ.feed(payload)) {
         auto frame = parseFrame(raw);
-        if (!frame)
+        if (!frame) {
             continue;
-        // Drop our OWN commands: the radio echoes every frame on the CI-V bus, and an
-        // echo is never radio state. `from` ALONE is the test — `to` isn't reliable
-        // because setCivAddress() can move our target mid-session, and a 0x19 0x00
-        // query to broadcast 0x00 echoes as to=0x00, from=0xE0 (the echo arrives before
-        // the real reply). A radio's transceive to 0x00 still passes: its `from` is the
-        // radio's address.
-        if (frame->from == kControllerAddress)
+        }
+        if (frame->from == kControllerAddress) {
             continue;
+        }
+        // Broadcasts and scope sweeps can continue on a stale lease.
+        // Bare FB/FA acknowledgements carry no command identity.
+        if (!m_civDataSeen.load(std::memory_order_acquire)
+            && frame->to == kControllerAddress
+            && frame->cmd != cmd::kScope
+            && !frame->isOk()
+            && !frame->isNg()) {
+            confirmCivReady();
+        }
         emit civFrameReady(*frame);
     }
 }
 
 void IcomSession::onCivFrameTimeout()
 {
-    if (m_civ.framePending())
+    if (m_civ.framePending()) {
         m_civ.timeout();
+    }
 }
 
 void IcomSession::onAudioReady()
 {
     qCInfo(lcIcom) << "audio stream ready";
+    m_audioReady.store(true, std::memory_order_release);
+    updateLinkHealth();
     if (!m_txTimer && m_params.enableTx) {
         m_txTimer = new QTimer(this);
         m_txTimer->setTimerType(Qt::PreciseTimer);
@@ -676,90 +1048,122 @@ void IcomSession::onAudioReady()
 void IcomSession::onAudioPayload(const QByteArray& packet)
 {
     const auto payload = audioPayload(asSpan(packet));
-    if (payload.empty())
+    if (payload.empty()) {
         return;
+    }
     const auto bytes = asSpan(packet);
     const auto mediaSequence = static_cast<std::uint16_t>(
         (static_cast<std::uint16_t>(bytes[0x12]) << 8) | bytes[0x13]);
+    const int channels = std::max(1, rxChannels());
     for (const auto& silence : m_rx.concealBefore(payload, mediaSequence)) {
-        m_rxConcealedFrames += silence.size() / rxChannels();
-        ++m_rxConcealmentBlocks;
+        {
+            QMutexLocker lock(&m_stateMutex);
+            m_rxConcealedFrames += silence.size() / static_cast<std::size_t>(channels);
+            ++m_rxConcealmentBlocks;
+        }
         emit audioReady(silence);
     }
     auto samples = m_rx.accept(payload);
     if (!samples.empty()) {
-        ++m_rxReceivedPackets;
-        m_rxReceivedFrames += samples.size() / rxChannels();
+        {
+            QMutexLocker lock(&m_stateMutex);
+            ++m_rxReceivedPackets;
+            m_rxReceivedFrames += samples.size() / static_cast<std::size_t>(channels);
+        }
         emit audioReady(samples);
     }
 }
 
 void IcomSession::onTxPump()
 {
-    if (!m_txContext.permitsDispatch(TxCoordinator::monotonicMs())) {
-        flushTxAudio();
-    }
-    if (!m_audio || !m_audio->isReady())
-        return;
-    if (m_tx.pendingBytes() < kAudioFrameBytes) {
-        // Idle. Forget the reference clock so the gap between transmissions
-        // is not counted as frames owed to the next one.
-        m_txPumpClock.invalidate();
-        m_txFramesSent = 0;
-        return;
-    }
+    std::vector<TxPacketizer::Chunk> toSend;
+    TxCoordinator::Context activeContext;
+    {
+        QMutexLocker txLock(&m_txMutex);
+        if (!m_txContext.permitsDispatch(TxCoordinator::monotonicMs())) {
+            m_tx.flush();
+            m_txContext = {};
+            m_txPumpClock.invalidate();
+            m_txFramesSent = 0;
+        }
+        if (!m_audio || !m_audio->isReady()) {
+            return;
+        }
+        if (m_tx.pendingBytes() < kAudioFrameBytes) {
+            m_txPumpClock.invalidate();
+            m_txFramesSent = 0;
+            return;
+        }
 
-    // Frames due since this stream started flowing: one on the first tick,
-    // then one per kTxPumpMs of wall clock. AudioEngine and AetherModem may
-    // submit larger blocks to build a jitter cushion; that queue depth changes
-    // nothing here while ticks arrive on time, and only lateness is paid back.
-    qint64 due = 1;
-    qint64 shouldHaveSent = 1;
-    if (!m_txPumpClock.isValid()) {
-        m_txPumpClock.start();
-        m_txFramesSent = 0;
-    } else {
-        shouldHaveSent = 1 + m_txPumpClock.elapsed() / kTxPumpMs;
-        due = std::clamp<qint64>(shouldHaveSent - m_txFramesSent, 1,
-                                 kTxPumpMaxFramesPerTick);
-    }
+        if (m_txLowLatency.load(std::memory_order_acquire)
+            && m_tx.pendingBytes() >= TxPacketizer::kLiveVoiceMaxPendingBytes) {
+            (void)m_tx.trimOldestFramesTo(TxPacketizer::kLiveVoiceTrimTargetBytes);
+        }
 
-    qint64 sent = 0;
-    for (; sent < due; ++sent) {
-        const auto chunks = m_tx.takeFrame();
-        if (chunks.empty())
-            break;
-        for (const auto& c : chunks) {
-            m_audio->sendTrackedTxAudio(buildAudio(m_audio->localSessionId(),
-                                            m_audio->remoteSessionId(), 0, m_audioSendSeq++,
-                                            c.bytes), m_txContext);
+        qint64 due = 1;
+        qint64 shouldHaveSent = 1;
+        if (!m_txPumpClock.isValid()) {
+            m_txPumpClock.start();
+            m_txFramesSent = 0;
+        } else {
+            shouldHaveSent = 1 + m_txPumpClock.elapsed() / kTxPumpMs;
+            due = std::clamp<qint64>(shouldHaveSent - m_txFramesSent, 1,
+                                     kTxPumpMaxFramesPerTick);
+        }
+
+        activeContext = m_txContext;
+        qint64 sent = 0;
+        for (; sent < due; ++sent) {
+            auto chunks = m_tx.takeFrame();
+            if (chunks.empty()) {
+                break;
+            }
+            for (auto& c : chunks) {
+                toSend.push_back(std::move(c));
+            }
+        }
+        m_txFramesSent += sent;
+        if (sent < due) {
+            m_txFramesSent = shouldHaveSent;
         }
     }
-    m_txFramesSent += sent;
-    if (sent < due) {
-        // The queue ran short of what the clock says is owed: the producer,
-        // not this pump, is behind. Forgive the difference rather than burst
-        // it later when the producer catches up.
-        m_txFramesSent = shouldHaveSent;
+
+    if (!m_audio || !m_audio->isReady()) {
+        return;
+    }
+    for (const auto& c : toSend) {
+        m_audio->sendTrackedTxAudio(buildAudio(m_audio->localSessionId(),
+                                               m_audio->remoteSessionId(), 0, m_audioSendSeq++,
+                                               c.bytes), activeContext);
     }
 }
 
 int IcomSession::txAudioDrainMs() const
 {
-    if (!m_params.enableTx)
+    QMutexLocker txLock(&m_txMutex);
+    if (!m_params.enableTx) {
         return 0;
-    // Every codec's frame is 20 ms of audio, so pending bytes convert through
-    // the frame size regardless of sample width. The last partial or whole
-    // frame leaves on the next tick; then the radio plays out its own buffer.
+    }
     const std::size_t pendingFrames =
         (m_tx.pendingBytes() + kAudioFrameBytes - 1) / kAudioFrameBytes;
     return static_cast<int>(pendingFrames) * kTxPumpMs + kTxPumpMs
-        + static_cast<int>(m_params.txBufferMs);
+        + negotiatedTxBufferMs();
+}
+
+void IcomSession::setTxLowLatencyMode(bool enabled)
+{
+    QMutexLocker txLock(&m_txMutex);
+    m_txLowLatency.store(enabled, std::memory_order_release);
+    applyTxLowLatencyConfigLocked();
 }
 
 bool IcomSession::ownsCivStream() const noexcept
 {
-    return m_connected && m_authOk && m_haveRadioId && m_streamGranted
+    QMutexLocker lock(&m_stateMutex);
+    return m_connected.load(std::memory_order_acquire)
+        && m_authOk.load(std::memory_order_acquire)
+        && m_haveRadioId.load(std::memory_order_acquire)
+        && m_streamGranted.load(std::memory_order_acquire)
         && m_control && m_control->isReady() && m_serial && m_serial->isReady();
 }
 
@@ -767,8 +1171,19 @@ void IcomSession::sendCiv(std::span<const std::uint8_t> frame,
                           const std::optional<TxCoordinator::Command>& command,
                           std::function<bool()> replayAllowed)
 {
-    if (!m_serial || !m_serial->isReady())
+    if (QThread::currentThread() != thread()) {
+        std::vector<std::uint8_t> copy(frame.begin(), frame.end());
+        QMetaObject::invokeMethod(
+            this,
+            [this, bytes = std::move(copy), command, replay = std::move(replayAllowed)]() mutable {
+                sendCiv(bytes, command, std::move(replay));
+            },
+            Qt::QueuedConnection);
         return;
+    }
+    if (!m_serial || !m_serial->isReady()) {
+        return;
+    }
     if (command) {
         if (!command->permitsDispatch(TxCoordinator::monotonicMs())) {
             return;
@@ -784,6 +1199,14 @@ void IcomSession::sendCiv(std::span<const std::uint8_t> frame,
 
 bool IcomSession::reopenCivPipe()
 {
+    if (QThread::currentThread() != thread()) {
+        const bool eligible = ownsCivStream();
+        if (eligible) {
+            QMetaObject::invokeMethod(this, [this] { (void)reopenCivPipe(); },
+                                      Qt::QueuedConnection);
+        }
+        return eligible;
+    }
     if (!m_serial || !m_serial->isReady()) {
         return false;
     }
@@ -795,24 +1218,32 @@ bool IcomSession::reopenCivPipe()
 
 void IcomSession::sendAudio(std::span<const float> mono, const TxCoordinator::Context& context)
 {
+    QMutexLocker txLock(&m_txMutex);
     if (!m_params.enableTx || !context.permitsDispatch(TxCoordinator::monotonicMs())) {
         return;
     }
     if (!m_txContext.sameContext(context)) {
-        flushTxAudio();
+        m_tx.flush();
         m_txContext = context;
+        m_txPumpClock.invalidate();
+        m_txFramesSent = 0;
     }
     m_tx.submit(mono);
 }
 
 std::size_t IcomSession::padTxAudioToFrame(const TxCoordinator::Context& context)
 {
-    return m_params.enableTx && context.sameContext(m_txContext)
+    QMutexLocker txLock(&m_txMutex);
+    if (!m_params.enableTx) {
+        return 0;
+    }
+    return context.sameContext(m_txContext)
         && context.permitsDispatch(TxCoordinator::monotonicMs()) ? m_tx.padToFrame() : 0;
 }
 
 void IcomSession::flushTxAudio()
 {
+    QMutexLocker txLock(&m_txMutex);
     m_tx.flush();
     m_txContext = {};
     m_txPumpClock.invalidate();
@@ -822,21 +1253,31 @@ void IcomSession::flushTxAudio()
 IcomSession::Stats IcomSession::stats() const
 {
     Stats s;
-    if (m_control) s.control = m_control->counters();
-    if (m_serial)  s.serial  = m_serial->counters();
-    if (m_audio)   s.audio   = m_audio->counters();
+    QMutexLocker lock(&m_stateMutex);
+    if (m_control) {
+        s.control = m_control->counters();
+    }
+    if (m_serial) {
+        s.serial = m_serial->counters();
+    }
+    if (m_audio) {
+        s.audio = m_audio->counters();
+    }
     return s;
 }
 
 QVariantMap IcomSession::leaseDiagnostics() const
 {
     QVariantMap out;
-    const qint64 ageMs = m_lastAuthOkMs > 0
-        ? QDateTime::currentMSecsSinceEpoch() - m_lastAuthOkMs : -1;
-    out.insert(QStringLiteral("authenticated"), m_authOk);
-    out.insert(QStringLiteral("connected"), m_connected);
+    QMutexLocker lock(&m_stateMutex);
+    const qint64 ageMs = m_lastAuthOkMonoMs.has_value() && m_leaseClock.isValid()
+        ? std::max<qint64>(0, m_leaseClock.elapsed() - *m_lastAuthOkMonoMs) : -1;
+    out.insert(QStringLiteral("authenticated"), m_authOk.load(std::memory_order_acquire));
+    out.insert(QStringLiteral("connected"), m_connected.load(std::memory_order_acquire));
+    out.insert(QStringLiteral("linkHealthy"), m_linkHealthy.load(std::memory_order_acquire));
+    out.insert(QStringLiteral("civConfirmed"), m_civDataSeen.load(std::memory_order_acquire));
     out.insert(QStringLiteral("streamsRequested"), m_streamsRequested);
-    out.insert(QStringLiteral("streamGranted"), m_streamGranted);
+    out.insert(QStringLiteral("streamGranted"), m_streamGranted.load(std::memory_order_acquire));
     out.insert(QStringLiteral("nextInnerSequence"), m_innerSeq);
     out.insert(QStringLiteral("tokenRequestId"),
                QStringLiteral("0x%1").arg(m_tokenRequestId, 4, 16, QLatin1Char('0')));
@@ -882,9 +1323,12 @@ QVariantMap IcomSession::transportDiagnostics() const
                    QVariant::fromValue<qulonglong>(counters.rxLost));
         out.insert(QStringLiteral("retransmitsAsked"),
                    QVariant::fromValue<qulonglong>(counters.retransmitsAsked));
+        out.insert(QStringLiteral("retransmitDatagrams"),
+                   QVariant::fromValue<qulonglong>(counters.retransmitDatagrams));
         out.insert(QStringLiteral("retransmitsServed"),
                    QVariant::fromValue<qulonglong>(counters.retransmitsServed));
         out.insert(QStringLiteral("rttMs"), counters.rttMs);
+        out.insert(QStringLiteral("jitterMs"), counters.jitterMs);
         out.insert(QStringLiteral("lastRxAgeMs"), counters.lastRxAgeMs);
         out.insert(QStringLiteral("lastTxAgeMs"), counters.lastTxAgeMs);
         out.insert(QStringLiteral("lastPayloadAgeMs"), counters.lastPayloadAgeMs);
@@ -894,18 +1338,35 @@ QVariantMap IcomSession::transportDiagnostics() const
         out.insert(QStringLiteral("lastSocketError"), counters.lastSocketError);
         return out;
     };
+    quint32 sampleRateHz = 0;
+    quint64 rxPackets = 0;
+    quint64 rxFrames = 0;
+    quint64 rxConcealedFrames = 0;
+    quint64 rxConcealmentBlocks = 0;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        sampleRateHz = m_params.sampleRateHz;
+        rxPackets = m_rxReceivedPackets;
+        rxFrames = m_rxReceivedFrames;
+        rxConcealedFrames = m_rxConcealedFrames;
+        rxConcealmentBlocks = m_rxConcealmentBlocks;
+    }
     QVariantMap out;
+    out.insert(QStringLiteral("linkHealthy"), m_linkHealthy.load(std::memory_order_acquire));
+    out.insert(QStringLiteral("audioReady"), m_audioReady.load(std::memory_order_acquire));
     out.insert(QStringLiteral("control"), streamMap(snapshot.control));
     out.insert(QStringLiteral("serial"), streamMap(snapshot.serial));
     out.insert(QStringLiteral("audio"), streamMap(snapshot.audio));
     out.insert(QStringLiteral("media"), QVariantMap{
         {QStringLiteral("rxChannels"), rxChannels()},
-        {QStringLiteral("sampleRateHz"), m_params.sampleRateHz},
-        {QStringLiteral("receivedPackets"), QVariant::fromValue<qulonglong>(m_rxReceivedPackets)},
-        {QStringLiteral("receivedFrames"), QVariant::fromValue<qulonglong>(m_rxReceivedFrames)},
-        {QStringLiteral("concealedFrames"), QVariant::fromValue<qulonglong>(m_rxConcealedFrames)},
-        {QStringLiteral("concealmentBlocks"), QVariant::fromValue<qulonglong>(m_rxConcealmentBlocks)}});
+        {QStringLiteral("sampleRateHz"), sampleRateHz},
+        {QStringLiteral("txBufferMs"), negotiatedTxBufferMs()},
+        {QStringLiteral("txLowLatencyMode"), txLowLatencyMode()},
+        {QStringLiteral("receivedPackets"), QVariant::fromValue<qulonglong>(rxPackets)},
+        {QStringLiteral("receivedFrames"), QVariant::fromValue<qulonglong>(rxFrames)},
+        {QStringLiteral("concealedFrames"), QVariant::fromValue<qulonglong>(rxConcealedFrames)},
+        {QStringLiteral("concealmentBlocks"), QVariant::fromValue<qulonglong>(rxConcealmentBlocks)}});
     return out;
 }
 
-}  // namespace AetherSDR::icom
+}

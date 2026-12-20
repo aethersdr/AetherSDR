@@ -59,7 +59,7 @@ baud:        300
 mark:        1600 Hz
 space:       1800 Hz
 polarity:    Normal for these Dire Wolf A+ DIGU tests
-lanes:       21 timing phase lanes
+lanes:       63 I/Q slicers across nine offsets and seven FM slicers
 ```
 
 Reverse polarity produced no valid frames in the recorded replay tests. Keep Normal for the current Dire Wolf A+ / DIGU setup. Reverse remains useful for future USB/LSB tone-sense inversion cases.
@@ -73,7 +73,7 @@ The current build logs:
 - accepted frames
 - rejects by too-short, bad-FCS, and malformed class
 - last reject preview and FCS details
-- per-frame decode phase offset
+- per-frame lane tag (HF offset in Hz or VHF bank index)
 
 The packet activity graph uses AX.25-like candidate deltas rather than raw HDLC candidate deltas, because raw HDLC counts are lane-summed and noisy.
 
@@ -90,23 +90,22 @@ mark:              1200 Hz
 space:             2200 Hz
 samples/symbol:    20
 polarity:          Normal for upright FM-demodulated AFSK
-demodulator:       Direwolf-derived Profile A+ (9 amplitude slicers)
+demodulator:       two I/Q profiles and an FM discriminator (27 slicers)
 ```
 
-Unlike the HF 300-baud path (which uses libmodem's timing-phase bank described
-above), VHF 1200 baud uses a **Direwolf-derived AFSK demodulator** —
-`AetherAFSKDemod` in `third_party/direwolf_afsk/`, a C++20 rewrite of Dire
-Wolf's profile-A `demod_afsk.c` (GPL-2.0-or-later). It runs the **A+**
-configuration: a single IQ-mix → RRC-lowpass → envelope/AGC front end feeding
-**9 amplitude slicers** (`kVhf1200SpaceGains` in
-`src/core/tnc/AetherAx25LibmodemShim.cpp` — the exact Dire Wolf A+ space-gain
-series), each with its own DPLL chasing the symbol clock. This replaced the
-older libmodem free-running / Gardner-tracked lane bank on the VHF path (the HF
-300 path is unchanged). On a 1,875-packet overnight live run it out-copied both
-Dire Wolf and Graywolf (#3527).
+The default A+ configuration uses two shared I/Q front ends with ten
+slicers each and a quadrature FM discriminator with seven offset slicers.
+Each slicer tracks symbol timing independently. The level gate does not
+reset the decoders. Carrier detection uses repeated aligned HDLC flags
+and a 150 ms hold after activity. A missed preamble may leave the channel
+indicated as clear until a frame passes its CRC.
 
-Duplicate suppression collapses the same frame seen by several slicers into one
-emission, so the 9-slicer bank still reports each packet once.
+Both profiles use level 2 FCS repair by default. A successful repair can
+still produce incorrect bytes. Compare exact reception and repair by running
+`ax25_replay <capture.wav> <baud> <level>` on a 24 kHz mono float32 capture.
+Level 0 uses exact CRCs, level 1 adds single-symbol repair, and level 2 adds
+two-symbol repair. A 100 ms window suppresses duplicate decodes across lanes.
+See [HF modem details](./HFMODEM.md#5-sensitivity--where-the-decoder-actually-loses-frames).
 
 Polarity is **Normal** for upright FM-demodulated AFSK; use Reverse only as a
 tone-sense check if a mode/sideband change kills all decodes. Both receive and
@@ -197,13 +196,21 @@ any host packet/APRS application drives the modem:
 - Multiple clients are supported. Each gets an independent, resync-safe KISS
   decoder. Dead/stuck clients are reaped via TCP keepalive, a slow-consumer
   write-backlog cap, and an idle sweep; a client cap bounds resource use.
-- **RX → clients:** every decoded frame is forwarded to all clients as a KISS
-  data frame. The exact on-air bytes (address..info, no FCS) are captured at
-  decode (`Ax25DecodedFrame::ax25FrameNoFcs`) so hosts get a byte-faithful copy.
-- **clients → TX:** a client's KISS data frame is queued and keyed onto the air
-  with the baud profile selected on the AX.25 tab. The modem computes/->appends
-  the FCS (`buildTransmitAudioFromFrame`). Queued frames serialize through the
-  one-at-a-time TX path; the queue drains as each transmit completes.
+- **RX → clients** forwards the accepted AX.25 bytes from address through
+  information, without the FCS. This includes repaired frames. A successful
+  search can yield bytes different from the original transmission.
+- **Clients → TX** uses the shared queue and selected baud profile. The
+  modem appends the FCS. For the same source and destination, an incoming
+  RR or I-frame can replace a pending RR response even across KISS and
+  built-in sources. A final RR response can only be replaced by another
+  final RR response. The queue compares addresses and arrival order,
+  without checking N(R).
+- **KISS parameters** apply to the shared modem, including Terminal, Mailbox
+  and APRS. TXDELAY, SlotTime and TXTAIL use 10 ms units. TXDELAY becomes
+  1–255 flags at the active baud, SlotTime is limited to 10–2000 ms, and
+  TXTAIL to 0–500 ms. Persistence is 0–255. FullDuplex bypasses CSMA.
+  These are runtime changes. See [channel access](HFMODEM.md#channel-access)
+  for the busy limit and idle path.
 - Enabling the TNC also enables the modem (RX tap) for you; a slice must be
   attached and the radio ready for traffic to flow.
 
@@ -226,23 +233,24 @@ needs AX.25 v2.0 connected mode (LAPB, mod-8). Two reusable, RF-agnostic,
 unit-tested layers provide it:
 
 - `src/core/tnc/Ax25.{h,cpp}` — frame primitives: callsign/SSID `Address`
-  encode/decode and `Frame` parse/build for I, RR/RNR/REJ, SABM, SABME, DISC,
+  encode/decode and `Frame` parse/build for I, RR/RNR/REJ/SREJ, XID, TEST, SABM, SABME, DISC,
   DM, UA, FRMR, and UI frames (address..info, no FCS — the same convention as
   `buildTransmitAudioFromFrame`). SABME is decoded but never sent: we are mod-8,
   and answering a v2.2 caller's SABME with DM is what makes it fall back to
   SABM immediately instead of waiting out its own retry budget.
-- `src/core/tnc/Ax25LinkTiming.h` — the airtime model. Frame airtime, T1, T2,
-  T3, and paclen are all **derived from baud rate and framing**, never
-  hardcoded. This exists because the previous fixed defaults (T1 6 s, paclen
-  128) were sized for 1200-baud VHF FM and are physically impossible at 300
-  baud: T1 expired before the frame it was timing had finished transmitting, so
-  every HF I-frame retransmitted and every HF link died at N2. See
-  [`HFMODEM.md`](HFMODEM.md) §1 and §3.
+- `src/core/tnc/Ax25LinkTiming.h` derives the initial T1, T2, T3 and
+  packet length from the route, baud rate and framing. See
+  [HF modem timing](HFMODEM.md#3-the-airtime-model) for the adaptive
+  timers, keying budget and packet length tradeoffs.
 - `src/core/tnc/Ax25Connection.{h,cpp}` — a single-connection state machine:
   accepts an inbound SABM (→ UA), tracks V(S)/V(R)/V(A), acknowledges with RR,
   segments outbound data into I-frames (≤ paclen), and retransmits unacked
   I-frames on the T1 timeout up to N2 tries before declaring link failure.
-  Window is 1 (MAXFRAME=1) — on a half-duplex radio link each I-frame is its own
+  The link responds to TEST and supports XID on a connected link. The
+  normal connection sequence does not initiate XID. Go-back-N recovery
+  discards out-of-order data. Only negotiated mod-8 selective reject
+  retains successors, in a window of at most four sequence positions.
+  The default transmit window is 1 (MAXFRAME=1) — on a half-duplex radio link each I-frame is its own
   PTT keyup, so sending several back-to-back makes us deaf to the ack. T3 polls
   an idle link so a peer that vanishes cannot leave the session up forever, and
   REJ recovery is bounded so a REJ-looping peer cannot make us retransmit

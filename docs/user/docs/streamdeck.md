@@ -61,6 +61,8 @@ None, Toggle TX (MOX), Toggle Tune, Toggle RIT on/off, Toggle XIT on/off, Clear 
 
 Other choices: Slice Audio Volume, Headphone Volume, AGC Threshold, APF Level, CW Speed, RF Power, None.
 
+**Toggle APF** and **APF Level** work in CW modes on radios that provide an audio peaking filter for the active slice.
+
 **Master Volume** and the **Volume Up (+5)** / **Volume Down (−5)** keys move the level you are hearing: this computer's audio with PC Audio on, the radio's own output (line out) with PC Audio off.
 
 ### Dial push actions

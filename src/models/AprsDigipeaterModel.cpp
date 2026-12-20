@@ -45,8 +45,9 @@ void AprsDigipeaterModel::enqueue(const QByteArray& raw, bool digi,
     if (raw.isEmpty() || (digi && !m_enabled)) {
         return;
     }
-    // Coalesce stale un-transmitted RR responses for the same link when a newer
-    // RR or I-frame (carrying equal-or-newer N(R)) is queued behind them.
+    // All non-digipeat sources, including KISS, share this queue. Match
+    // endpoints in arrival order, without comparing N(R). Only another
+    // RR response with F=1 can replace one that owes a final response.
     if (!digi && !m_queue.isEmpty()) {
         const auto incoming = ax25::Frame::decode(raw);
         if (incoming && (incoming->type == ax25::FrameType::RR || incoming->type == ax25::FrameType::I)) {

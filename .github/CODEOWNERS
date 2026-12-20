@@ -325,6 +325,19 @@ packaging/update-signing.pub             @aethersdr/maintainers
 tools/offload_release_assets.py          @aethersdr/maintainers
 tools/release_manual_signing.py          @aethersdr/maintainers
 
+# TX authority and review checks (RFC #6435). Baseline growth and removal of
+# a producer row without removing its source require maintainer review.
+/src/models/TxController.*                @aethersdr/reviewers
+/src/core/TxCoordinator.*                 @aethersdr/reviewers
+/src/models/RadioModel_TxCoordinator.cpp  @aethersdr/reviewers
+/src/core/backends/flex/FlexPttWireSession.* @aethersdr/reviewers
+/docs/architecture/tx-producers.json      @aethersdr/reviewers
+/tools/check_tx_wire.py                   @aethersdr/reviewers
+/tools/gen_tx_producers.py                @aethersdr/reviewers
+/tools/tx_review_source.py                @aethersdr/reviewers
+/tools/test_check_tx_wire.py              @aethersdr/reviewers
+/tools/test_gen_tx_producers.py           @aethersdr/reviewers
+
 # The files that define a release signature. package-windows dot-sources
 # authenticode.ps1 in the job holding the Azure signing identity; it picks the
 # files to sign and pins the issuer. installer.iss signs the setup exe and its

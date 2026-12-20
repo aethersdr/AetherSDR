@@ -84,9 +84,9 @@ public:
     void setVerbose(bool on) { m_verbose = on; }
     bool isVerbose() const { return m_verbose; }
 
-    // The underlying data link, read-only — for status snapshots (the agent
-    // automation bridge's `link status` verb) that need the live counters and
-    // RTT samples rather than the formatted STATUS text.
+    // The modem supplies TX pacing and carrier state. The automation
+    // bridge reads the same link for live counters and RTT samples.
+    Ax25Connection* link() { return m_link; }
     const Ax25Connection* link() const { return m_link; }
 
     Mode mode() const { return m_mode; }

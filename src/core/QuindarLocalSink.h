@@ -33,6 +33,7 @@ public:
 
     bool isRunning() const { return m_sink != nullptr; }
     int  actualRateHz() const { return m_actualRate; }
+    int  channelCount() const { return m_channels; }
 
 private:
     void onTimerTick();
@@ -42,6 +43,7 @@ private:
     QTimer*              m_timer{nullptr};
     ClientQuindarTone*   m_tone{nullptr};
     int                  m_actualRate{0};
+    int                  m_channels{0};
 };
 
 } // namespace AetherSDR

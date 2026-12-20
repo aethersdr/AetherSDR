@@ -66,13 +66,13 @@ int main(int argc, char** argv)
     QObject::connect(&audio, &AudioEngine::txTransportPcmReady,
                      [&](const QByteArray&, TxAudioSource, const TxCoordinator::Context&) { ++transportFrames; });
     audio.setHostModulation(true);
-    audio.feedDaxTxAudio(newHalf, current);
+    audio.feedTciTxAudio(newHalf, current);
     check(monitorFrames == 1 && transportFrames == 0,
           "a local monitor tap is independent of cancelled transport authority");
     (void)coordinator.acknowledgeStopped(second);
     const auto third = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
     const auto live = coordinator.mediaContext(producer, third);
-    audio.feedDaxTxAudio(newHalf, live);
+    audio.feedTciTxAudio(newHalf, live);
     check(monitorFrames == 2 && transportFrames == 1,
           "valid producer audio reaches both local monitoring and the host-modulation seam");
     producer.invalidate();

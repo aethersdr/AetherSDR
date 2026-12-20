@@ -44,7 +44,9 @@ The modem controls are on the **APRS** tab:
 
 The 1200-baud receiver uses a Direwolf-derived AFSK demodulator. The 300-baud HF receiver is AetherModem's own multi-lane decoder.
 
-Packet length, retry timing and preamble are derived from the baud rate, not fixed values sized for VHF. On HF the packet length defaults to 64 bytes. The 1200-baud preamble is shorter than the HF one; raise it if a transverter's T/R switching clips the start of a burst.
+The modem chooses a starting packet length, retry timer and preamble for the baud rate. HF starts at 64 bytes and VHF at 128. Repeated retries can shorten subsequent packets. Shorter packets can help with isolated errors, but take more key-ups to carry the same message. The modem grows them again after clean acknowledgments. Raise **TXD flags** if a transverter clips the start of a burst.
+
+On a clear channel a queued packet can go out immediately. After detecting a busy channel the modem waits for a gap and spaces out attempts. It can miss an in-progress transmission or transmit after about five seconds even if the channel still sounds busy.
 
 **Tips for receive level:** avoid clipping (peaks around −10 dBFS are fine) and don't chase every missed decode with AF gain once the tones are clearly visible.
 
@@ -97,7 +99,8 @@ Turns AetherModem into a KISS-over-TCP TNC so other packet and APRS programs can
 
 - **KISS TNC SERVER:** **Enable TNC**, **Start TNC on Startup** and **TCP PORT** (default **8001**, listening on all network interfaces). All three are saved.
 - With **Start TNC on Startup**, the TNC runs in the background from launch and keeps running when the window is closed.
-- Several programs can connect at once. Every decoded frame goes to all of them; frames they send are transmitted with the baud profile chosen on the APRS tab.
+- Several programs can connect at once. All receive the frames the modem accepts, including repaired frames. Outbound packets share the APRS tab’s baud rate and the modem queue. A later packet for the same stations can replace a queued receive-ready acknowledgment, including one sent by a KISS program.
+- **Timing is shared.** A KISS program can change the preamble, transmit tail, slot timing and persistence for Terminal, Mailbox and APRS too. Its full-duplex setting can bypass the channel check for all of them. Check your client’s startup commands before enabling transmission.
 - Enabling the TNC turns the modem on, but a slice must be attached for traffic to flow.
 - **TNC STATUS** shows the port, the number of clients and RX/TX frame counts.
 
@@ -106,7 +109,7 @@ Turns AetherModem into a KISS-over-TCP TNC so other packet and APRS programs can
 A connected-mode AX.25 client for calling a packet BBS or another station's mailbox.
 
 - **MY CALLSIGN** and **CONNECT TO**, with **Connect**, **Cmd Mode** and **MHeard**.
-- **LINK PARAMETERS:** **Retry s**, **Tries**, **Paclen**, **TXD flags** and **TX Tail ms**. Retry, Paclen and TXD default to **Auto**, worked out from the current baud rate; set a number to override.
+- **LINK PARAMETERS:** **Retry s**, **Tries**, **Paclen**, **TXD flags** and **TX Tail ms**. Retry, Paclen and TXD default to **Auto**. Retry adapts to the route and measured round trips. Set a number to override the automatic starting value. New profiles start with **10** tries and a **150 ms** tail. Previously saved values stay in effect.
 - **Log session to file** records the session.
 - Each session's measured round-trip time is logged (the **AX.25 Link** log category), which tells a mis-sized timeout from a poor channel.
 - Asking to disconnect a second time ends a disconnect that is still retrying. Turning the modem off stops transmitting and drops the session.

@@ -138,19 +138,15 @@ constexpr auto kTerminalSettingsKey = "AetherModemTerminal";
 // value is an explicit operator override and is honoured as-is, except when it
 // is below the modelled round trip for the active profile (see
 // overrideImpossibleT1ForProfile). See docs/HFMODEM.md §1.
+static_assert(TerminalSettings::kDefaultMaxTries == ax25::kAx25DefaultRetries);
 constexpr int kTerminalAutoTiming = 0;
 constexpr int kTerminalDefaultRetrySecs = kTerminalAutoTiming;
-constexpr int kTerminalDefaultMaxTries = 10;
 constexpr int kTerminalDefaultPaclen = kTerminalAutoTiming;
 
 constexpr int kAudioCaptureSeconds = 180;
 constexpr int kTxDaxSettleMs = 150;
 constexpr int kTxLeadMs = 200;
 constexpr int kIcomPttConfirmTimeoutMs = 2000;
-// Default TX tail: safety floor after measured backend drain completes.
-// Keep short (40 ms; 3 HDLC postamble flags already flush the modulator) so
-// half-duplex TX->RX turnaround does not clip fast remote replies.
-constexpr int kTxTailDefaultMs = 150;
 constexpr int kCsmaVhfDwaitMs = 100;
 constexpr int kCsmaHfDwaitMs = 200;
 constexpr int kCsmaMaxBusyMs = 5000;
@@ -1303,7 +1299,7 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
     });
 
     // Mailbox (PMS) wiring.
-    if (auto* pmsLink = m_pms->findChild<Ax25Connection*>()) {
+    if (auto* pmsLink = m_pms->link()) {
         pmsLink->setExternalTxPacing(true);
         pmsLink->setDeferUnpolledReject(true);
         pmsLink->setChannelBusyProvider([this] {
@@ -1390,7 +1386,7 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
     }
 
     // TNC Terminal wiring.
-    if (auto* termLink = m_terminal->findChild<Ax25Connection*>()) {
+    if (auto* termLink = m_terminal->link()) {
         termLink->setExternalTxPacing(true);
         termLink->setDeferUnpolledReject(true);
         termLink->setChannelBusyProvider([this] {
@@ -1405,15 +1401,17 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
         }
         m_digi->enqueue(raw, false, input);
     });
-    connect(m_terminal, &TncTerminal::output, this, [this](const QString& text) {
-        if (!m_terminalView)
-            return;
-        m_terminalView->moveCursor(QTextCursor::End);
-        m_terminalView->insertPlainText(text);
-        m_terminalView->moveCursor(QTextCursor::End);
-        if (auto* bar = m_terminalView->verticalScrollBar())
-            bar->setValue(bar->maximum());
-    });
+    if (m_terminalView) {
+        connect(m_terminal, &TncTerminal::output, m_terminalView,
+                [view = m_terminalView](const QString& text) {
+            view->moveCursor(QTextCursor::End);
+            view->insertPlainText(text);
+            view->moveCursor(QTextCursor::End);
+            if (auto* bar = view->verticalScrollBar()) {
+                bar->setValue(bar->maximum());
+            }
+        });
+    }
     // Terminal protocol activity stays out of the shared decode log box (and out
     // of the transcript unless verbose), but it is always written to the support
     // log file so connect/RR/REJ/retransmit traces are available for debugging.
@@ -3870,12 +3868,12 @@ void Ax25HfPacketDecodeDialog::scheduleCsmaRetry(int delayMs)
 void Ax25HfPacketDecodeDialog::notifyLinksTxStarted(const QByteArray& raw)
 {
     if (m_terminal) {
-        if (auto* link = m_terminal->findChild<Ax25Connection*>()) {
+        if (auto* link = m_terminal->link()) {
             link->notifyTxStarted(raw);
         }
     }
     if (m_pms) {
-        if (auto* link = m_pms->findChild<Ax25Connection*>()) {
+        if (auto* link = m_pms->link()) {
             link->notifyTxStarted(raw);
         }
     }
@@ -3884,12 +3882,12 @@ void Ax25HfPacketDecodeDialog::notifyLinksTxStarted(const QByteArray& raw)
 void Ax25HfPacketDecodeDialog::notifyLinksTxCompleted(const QByteArray& raw)
 {
     if (m_terminal) {
-        if (auto* link = m_terminal->findChild<Ax25Connection*>()) {
+        if (auto* link = m_terminal->link()) {
             link->notifyTxCompleted(raw);
         }
     }
     if (m_pms) {
-        if (auto* link = m_pms->findChild<Ax25Connection*>()) {
+        if (auto* link = m_pms->link()) {
             link->notifyTxCompleted(raw);
         }
     }
@@ -4136,7 +4134,7 @@ QWidget* Ax25HfPacketDecodeDialog::buildTerminalPage()
                        "profile — at 300 baud one I-frame can take over 6 seconds to "
                        "transmit, so a VHF-sized T1 expires before the ack can arrive."));
     m_terminalRetrySecs->setSpecialValueText(QStringLiteral("Auto"));
-    m_terminalMaxTries = addSpin(QStringLiteral("Tries"), 1, 20, kTerminalDefaultMaxTries,
+    m_terminalMaxTries = addSpin(QStringLiteral("Tries"), 1, 20, TerminalSettings::kDefaultMaxTries,
         QStringLiteral("N2 — retransmit attempts before the link is declared dead."));
     m_terminalPaclen = addSpin(QStringLiteral("Paclen"), 0, 256, kTerminalDefaultPaclen,
         QStringLiteral("Max bytes per I-frame. Auto uses 64 on HF 300 (a 128-byte frame is "
@@ -4157,7 +4155,7 @@ QWidget* Ax25HfPacketDecodeDialog::buildTerminalPage()
                        "and reduces the chance of a hit. Too low and the far end's AGC "
                        "and PLL cannot settle, and it copies nothing."));
     m_terminalTxPreamble->setSpecialValueText(QStringLiteral("Auto"));
-    m_terminalTxTail = addSpin(QStringLiteral("TX Tail ms"), 0, 500, kTxTailDefaultMs,
+    m_terminalTxTail = addSpin(QStringLiteral("TX Tail ms"), 0, 500, TerminalSettings::kDefaultTxTailMs,
         QStringLiteral("PTT tail (ms) held after the TX audio before unkey. Lower = we hear "
                        "the peer's next frame sooner on a half-duplex link; too low clips the "
                        "end of our transmission so the peer can't decode it."));

@@ -33,18 +33,21 @@ constexpr quint8 kXidPiRxWindow = 8;
 constexpr quint8 kXidPiAckTimer = 9;
 constexpr quint8 kXidPiRetries = 10;
 
-// HDLC Optional Functions bits (AX.25 v2.2 §4.3.3.7, 3-byte field).
-constexpr quint32 kXidOptRej = 0x000002;
-constexpr quint32 kXidOptSrej = 0x000004;
+// AX.25 v2.2 §4.3.3.7, Figure 4.6. The first octet carries bits 0..7.
+// appendParam and the decoder treat the wire octets as a big-endian value.
+constexpr quint32 kXidOptRej = 0x020000;
+constexpr quint32 kXidOptSrej = 0x040000;
 constexpr quint32 kXidOptMod8 = 0x000400;
 constexpr quint32 kXidOptMod128 = 0x000800;
-constexpr quint32 kXidOptFcs16 = 0x000080;
-constexpr quint32 kXidOptSyncTx = 0x020000;
+constexpr quint32 kXidOptExtendedAddress = 0x800000;
+constexpr quint32 kXidOptTest = 0x002000;
+constexpr quint32 kXidOptFcs16 = 0x008000;
+constexpr quint32 kXidOptSyncTx = 0x000002;
 
-// Classes of Procedures bits (2-byte field).
-constexpr quint16 kXidClassBalancedAbm = 0x0001;
-constexpr quint16 kXidClassHalfDuplex = 0x0020;
-constexpr quint16 kXidClassFullDuplex = 0x0040;
+// Classes use the same bit order. ABM + half duplex is 21 00.
+constexpr quint16 kXidClassBalancedAbm = 0x0100;
+constexpr quint16 kXidClassHalfDuplex = 0x2000;
+constexpr quint16 kXidClassFullDuplex = 0x4000;
 
 // Reserved SSID-octet bits 5-6, conventionally set to 1.
 constexpr quint8 kSsidReserved = 0x60;
@@ -371,7 +374,7 @@ QByteArray encodeXidInfo(const XidParams& params)
         | (params.halfDuplex ? kXidClassHalfDuplex : kXidClassFullDuplex);
     appendParam(kXidPiClasses, classes, 2);
 
-    quint32 opts = kXidOptFcs16 | kXidOptSyncTx;
+    quint32 opts = kXidOptExtendedAddress | kXidOptTest | kXidOptFcs16 | kXidOptSyncTx;
     if (params.rejSupported) {
         opts |= kXidOptRej;
     }
@@ -443,9 +446,12 @@ std::optional<XidParams> decodeXidInfo(const QByteArray& info)
 
         switch (pi) {
         case kXidPiClasses:
+            if (pl != 2) { return std::nullopt; }
             params.halfDuplex = (val & kXidClassFullDuplex) == 0;
             break;
         case kXidPiHdlcOpts:
+            if (pl != 3) { return std::nullopt; }
+            params.hdlcOptionsPresent = true;
             params.rejSupported = (val & kXidOptRej) != 0;
             params.srejSupported = (val & kXidOptSrej) != 0;
             params.mod8 = (val & kXidOptMod8) != 0;
@@ -467,6 +473,7 @@ std::optional<XidParams> decodeXidInfo(const QByteArray& info)
             break;
         }
     }
+    if (pos != end) { return std::nullopt; }
     return params;
 }
 

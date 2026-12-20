@@ -76,6 +76,7 @@ struct XidParams {
     bool rejSupported{true};
     bool mod8{true};
     bool mod128{false};
+    bool hdlcOptionsPresent{false}; // On decode, absence preserves prior negotiation.
     int rxPaclenBytes{0}; // 0 = omitted
     int rxWindow{0};      // 0 = omitted
     int t1Ms{0};          // 0 = omitted

@@ -94,8 +94,9 @@ public:
     void setLinkProfile(const ax25::LinkTimingProfile& profile);
     // One-line description of the active link timing, for the GUI status panel.
     QString linkSummary() const;
-    // The underlying data link, read-only — for the automation bridge's
-    // `link status` snapshot (live counters and RTT samples).
+    // The modem supplies TX pacing and carrier state. The automation
+    // bridge reads the same link for live counters and RTT samples.
+    Ax25Connection* link() { return m_link; }
     const Ax25Connection* link() const { return m_link; }
 
     // How long a connected caller may sit silent before the mailbox hangs up.

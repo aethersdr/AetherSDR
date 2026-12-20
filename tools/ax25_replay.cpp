@@ -1,12 +1,15 @@
 // ax25_replay — offline AX.25 decode diagnostic.
 //
-// Loads a mono float32 WAV (e.g. an AetherModem "Capture 3m" recording) and
+// Loads a mono float32 WAV (e.g. an AetherModem "Capture 3m" RX recording) and
 // replays it through the AetherAx25LibmodemShim decoder, printing every decoded
 // frame plus the final reject diagnostics. This lets us debug an on-air decode
 // failure from a captured .wav with no radio in the loop.
 //
-// Usage: ax25_replay <capture.wav> [baud]
+// Usage: ax25_replay <capture.wav> [baud] [fixLevel]
+//   capture.wav: 24 kHz mono float32, the decoder's only rate.
 //   baud: 300 (HF) or 1200 (VHF). Default 1200.
+//   fixLevel: 0 (exact), 1 (single) or 2 (double, default).
+// Exit: 0 frames decoded, 1 load or sample-rate error, 2 usage, 3 no frames.
 
 #include "core/tnc/AetherAx25LibmodemShim.h"
 #include "Ax25ReplayWav.h"
@@ -32,14 +35,31 @@ QString hex(const QByteArray& b)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
-    if (argc < 2) {
+    if (argc < 2 || argc > 4) {
         std::fprintf(stderr, "usage: %s <capture.wav> [baud=1200] [fixLevel=2]\n", argv[0]);
         return 2;
     }
     const QString path = QString::fromLocal8Bit(argv[1]);
-    const int baud = (argc >= 3) ? QString::fromLocal8Bit(argv[2]).toInt() : 1200;
-    const int fixLevel = (argc >= 4) ? QString::fromLocal8Bit(argv[3]).toInt() : 2;
+    int baud = 1200;
+    if (argc >= 3) {
+        bool ok = false;
+        baud = QString::fromLocal8Bit(argv[2]).toInt(&ok);
+        if (!ok || (baud != 300 && baud != 1200)) {
+            std::fprintf(stderr, "unsupported baud: %s (expected 300 or 1200)\n"
+                                 "usage: %s <capture.wav> [baud=1200] [fixLevel=2]\n", argv[2], argv[0]);
+            return 2;
+        }
+    }
 
+    int fixLevel = 2;
+    if (argc >= 4) {
+        bool ok = false;
+        fixLevel = QString::fromLocal8Bit(argv[3]).toInt(&ok);
+        if (!ok || fixLevel < 0 || fixLevel > 2) {
+            std::fprintf(stderr, "unsupported repair level: %s (expected 0, 1 or 2)\n", argv[3]);
+            return 2;
+        }
+    }
     std::vector<float> samples;
     int sampleRate = 0;
     QString err;
@@ -47,12 +67,18 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "load failed: %s\n", err.toLocal8Bit().constData());
         return 1;
     }
-    std::printf("Loaded %zu samples @ %d Hz (%.1f s)\n",
-                samples.size(), sampleRate,
-                sampleRate > 0 ? double(samples.size()) / sampleRate : 0.0);
-
     const Ax25ModemProfile profile =
         (baud == 300) ? Ax25ModemProfile::Hf300 : Ax25ModemProfile::Vhf1200;
+    Ax25DemodConfig config = ax25DemodConfigForProfile(profile);
+    config.fcsFixLevel = fixLevel;
+    if (sampleRate != config.sampleRate) {
+        std::fprintf(stderr, "unsupported WAV sample rate: %d Hz (decoder requires %d Hz)\n",
+                     sampleRate, config.sampleRate);
+        return 1;
+    }
+
+    std::printf("Loaded %zu samples @ %d Hz (%.1f s)\n",
+                samples.size(), sampleRate, double(samples.size()) / sampleRate);
 
     // Sweep both tone polarities so a mark/space inversion (common between
     // different radios/TNCs) shows up immediately.
@@ -60,10 +86,8 @@ int main(int argc, char** argv)
     for (Ax25TonePolarity polarity : {Ax25TonePolarity::Normal, Ax25TonePolarity::Inverted}) {
     AetherAx25LibmodemShim shim;  // NOLINT — block intentionally indented one level
 
-    Ax25DemodConfig cfg = ax25DemodConfigForProfile(profile, polarity);
-    cfg.sampleRate = sampleRate;
-    cfg.fcsFixLevel = fixLevel;
-    shim.configure(cfg);
+    config.polarity = polarity;
+    shim.configure(config);
     std::printf("\n##### Decoder: %s #####\n", shim.demodDescription().toLocal8Bit().constData());
 
     int decoded = 0;

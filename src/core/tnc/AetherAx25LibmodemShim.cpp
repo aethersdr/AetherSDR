@@ -72,7 +72,7 @@ constexpr std::array<float, 7> kHf300SpaceGains = {
     -1.0f, 0.0f, 0.50f, 0.707107f, 1.0f, 1.414214f, 2.0f
 };
 
-// HF 300 quadrature FM discriminator DC offsets covering +-100 Hz (half-shift = 100 Hz).
+// HF 300 quadrature FM discriminator DC offsets covering +-75 Hz (half-shift = 100 Hz).
 constexpr std::array<float, 7> kHf300FmDcOffsets = {
     -0.75f, -0.50f, -0.25f, 0.0f, 0.25f, 0.50f, 0.75f
 };
@@ -123,9 +123,8 @@ QByteArray frameSignature(const Ax25DecodedFrame& frame)
 }
 
 // Parse a verified AX.25 frame (address..info, WITHOUT the 2-byte FCS).
-// Unlike libmodem's validate_frame(), accepts up to 512-byte frames, mod-128
-// 2-byte control fields, non-standard PIDs, and printable ASCII callsign bytes
-// when the frame already passed exact CRC-16.
+// Accepts up to 512 bytes including FCS, non-standard PIDs and printable
+// callsign characters. Only the one-byte mod-8 control is interpreted.
 bool parseExactCrcAx25Frame(const uint8_t* frameNoFcs,
                             size_t len,
                             double quality,
@@ -233,9 +232,8 @@ bool parseExactCrcAx25Frame(const uint8_t* frameNoFcs,
 }
 
 // Additional payload plausibility guard for FCS-repaired frames (bitsFlipped >= 1).
-// Never applied to exact 0-error CRC-16 frames. Rejects 1-in-65536 CRC collisions
-// on truncated/corrupted UI packets that contain stray non-ASCII bytes while
-// preserving valid Mic-E (bytes 0..8 in 0x1C..0x7F) and binary connected I-frames.
+// Exact frames bypass this check. A one-bit repair permits binary I-frames.
+// UI and two-bit repairs use a printable-text check with a Mic-E exception.
 bool isPlausibleRepairedPayload(const Ax25DecodedFrame& frame, int bitsFlipped)
 {
     if (bitsFlipped <= 0) {

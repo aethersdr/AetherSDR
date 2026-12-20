@@ -1,7 +1,8 @@
-// Socket-free bridge pointer checks: doubleClick/doubleClickAt and clickAt
-// event sequences, JSON x/y folding, dragAt argument and event fidelity,
-// parented-window de-duplication in dumpTree and floors, and the
-// authenticated positional `args` form. Requests go straight to handleLine.
+// Socket-free bridge checks: doubleClick/doubleClickAt and clickAt event
+// sequences, JSON x/y folding, dragAt argument and event fidelity,
+// parented-window de-duplication in dumpTree and floors, the authenticated
+// positional `args` form, and the slice overlay each VFO flag's spectrum
+// presents in `get flags`. Requests go straight to handleLine.
 #include "TestSettingsProfile.h"
 // AutomationServer's QPointer members require these complete types.
 #include "core/AudioEngine.h"
@@ -10,6 +11,8 @@
 #include "core/AutomationServer.h"
 
 #include <QApplication>
+#include <QFile>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -17,6 +20,7 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QStringList>
+#include <QVariantMap>
 #include <QVector>
 #include <QWidget>
 
@@ -32,6 +36,29 @@ public:
     }
 };
 } // namespace AetherSDR
+
+namespace FlagFixture {
+
+class SpectrumWidget final : public QWidget
+{
+    Q_OBJECT
+public:
+    using QWidget::QWidget;
+    QHash<int, QVariantMap> overlays;
+    Q_INVOKABLE QVariantMap automationSliceOverlay(int sliceId) const
+    {
+        return overlays.value(sliceId);
+    }
+};
+
+class VfoWidget final : public QWidget
+{
+    Q_OBJECT
+public:
+    using QWidget::QWidget;
+};
+
+} // namespace FlagFixture
 
 using namespace AetherSDR;
 
@@ -146,6 +173,87 @@ int countNodes(const QJsonObject& node, const QString& name)
     return n;
 }
 
+QVariantMap presented(int partner, int markerWidth = 1, bool edgesHidden = false,
+                      bool adaptiveEnabled = false, bool adaptiveActive = false)
+{
+    return {{QStringLiteral("splitPartnerId"), partner},
+            {QStringLiteral("markerWidth"), markerWidth},
+            {QStringLiteral("filterEdgesHidden"), edgesHidden},
+            {QStringLiteral("adaptiveEnabled"), adaptiveEnabled},
+            {QStringLiteral("adaptiveActive"), adaptiveActive}};
+}
+
+void sliceOverlayFlagReadback()
+{
+    RadioModel radio;
+    AutomationServer server;
+    server.setRadioModel(&radio);
+    FlagFixture::SpectrumWidget pan;
+    FlagFixture::VfoWidget rx(&pan);
+    rx.setProperty("sliceId", 4);
+    FlagFixture::VfoWidget tx(&pan);
+    tx.setProperty("sliceId", 7);
+    FlagFixture::VfoWidget withoutOverlay(&pan);
+    withoutOverlay.setProperty("sliceId", 5);
+    FlagFixture::VfoWidget detached;
+    detached.setProperty("sliceId", 9);
+    const auto flag = [&](int sliceId) {
+        const auto reply = AutomationServerTestAccess::request(
+            server, QByteArray("get flags ") + QByteArray::number(sliceId));
+        const QJsonArray flags = reply.value(QStringLiteral("flags")).toArray();
+        return flags.size() == 1 ? flags.at(0).toObject() : QJsonObject{};
+    };
+    const auto partner = [&](int sliceId) {
+        return flag(sliceId).value(QStringLiteral("splitPartnerId")).toInt(-2);
+    };
+
+    pan.overlays = {{4, presented(-1)}, {7, presented(-1)}};
+    const QJsonObject plain = flag(4);
+    check(partner(4) == -1 && partner(7) == -1
+              && plain.value(QStringLiteral("markerWidth")).toInt() == 1
+              && plain.contains(QStringLiteral("filterEdgesHidden"))
+              && !plain.value(QStringLiteral("filterEdgesHidden")).toBool()
+              && plain.contains(QStringLiteral("adaptiveEnabled"))
+              && !plain.value(QStringLiteral("adaptiveActive")).toBool(),
+          QStringLiteral("an unpaired overlay reports -1 and its default presentation"), plain);
+    pan.overlays = {{4, presented(7)}, {7, presented(4)}};
+    check(partner(4) == 7 && partner(7) == 4,
+          QStringLiteral("each flag reports the overlay's partner slice"));
+    pan.overlays = {{4, presented(-1)}, {7, presented(-1)}};
+    check(partner(4) == -1 && partner(7) == -1,
+          QStringLiteral("a cleared split does not leave a stale partner"));
+    pan.overlays[7] = presented(-1, 3, true, true, true);
+    const QJsonObject styled = flag(7);
+    check(styled.value(QStringLiteral("sliceId")).toInt() == 7
+              && styled.value(QStringLiteral("markerWidth")).toInt() == 3
+              && styled.value(QStringLiteral("filterEdgesHidden")).toBool()
+              && styled.value(QStringLiteral("adaptiveEnabled")).toBool()
+              && styled.value(QStringLiteral("adaptiveActive")).toBool(),
+          QStringLiteral("the presented marker style and adaptive markers pass through"), styled);
+    const QJsonObject bare = flag(5);
+    check(bare.contains(QStringLiteral("spectrumObjectName"))
+              && partner(5) == -1
+              && !bare.contains(QStringLiteral("markerWidth"))
+              && !bare.contains(QStringLiteral("adaptiveEnabled")),
+          QStringLiteral("a spectrum with no overlay for the slice reports only -1"), bare);
+    const QJsonObject orphan = flag(9);
+    check(orphan.value(QStringLiteral("sliceId")).toInt() == 9
+              && !orphan.contains(QStringLiteral("splitPartnerId"))
+              && !orphan.contains(QStringLiteral("markerWidth")),
+          QStringLiteral("a detached flag has no overlay readback"), orphan);
+}
+
+// SpectrumWidget links into no default-lane test, so the fixture above stands
+// in for it. Pin the real declaration the bridge looks up by name.
+void sliceOverlaySourcePin()
+{
+    QFile header(QStringLiteral(AETHER_SOURCE_DIR "/src/gui/SpectrumWidget.h"));
+    check(header.open(QIODevice::ReadOnly)
+              && header.readAll().contains(
+                  "Q_INVOKABLE QVariantMap automationSliceOverlay(int sliceId) const;"),
+          QStringLiteral("the real SpectrumWidget declares automationSliceOverlay as Q_INVOKABLE"));
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -156,6 +264,8 @@ int main(int argc, char** argv)
         return 1;
     }
     QApplication app(argc, argv);
+    sliceOverlayFlagReadback();
+    sliceOverlaySourcePin();
     AutomationServer server; // Never start(): no listener.
     const auto send = [&](const QByteArray& line) {
         const QJsonObject reply = AutomationServerTestAccess::request(server, line);
@@ -394,3 +504,5 @@ int main(int argc, char** argv)
     std::printf("\n%s\n", failures == 0 ? "ALL PASS" : "FAILURES PRESENT");
     return failures == 0 ? 0 : 1;
 }
+
+#include "automation_boundary_widgets_test.moc"

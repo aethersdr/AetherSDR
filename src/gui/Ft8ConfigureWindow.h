@@ -17,6 +17,7 @@ namespace AetherSDR {
 
 class RadioModel;
 class Ft8AgentClient;
+class ReceiverDaxCombo;
 
 // Configures the FT8 receiver running on the radio (tools/ft8-agent):
 // station, and receive (band, antenna, DAX channel). The receiver owns these
@@ -45,15 +46,18 @@ public:
     static Ft8ConfigureWindow* showFor(RadioModel* model, QWidget* parent);
 
 private:
+    friend struct ReceiverConfigureWindowTestAccess;
+
     void load();
-    // Rebuild ANTENNA and DAX CHANNEL from what the radio lists and what the
-    // receiver has saved (ft8::antennaChoices, ft8::daxChoices), keeping the
-    // selection. Run on every change to either input, so an entry the radio
-    // doesn't offer is in the list exactly while it is the saved one.
+    // Rebuild ANTENNA and DAX CHANNEL from what the radio has and what the
+    // receiver saved, keeping the selection where it is still offered.
     void fillAntennas();
     void fillDaxChannels();
     void showConfig(const Ft8Config& config, bool claimed);
     void showStatus(const Ft8Status& status);
+    // The status line naming the DAX channel in use when it isn't the saved one.
+    void showDaxBound();
+    void closeIfSessionEnded();
     void closeEvent(QCloseEvent* event) override;
     Ft8Config collect() const;
     void apply();
@@ -69,15 +73,19 @@ private:
     bool m_claimed{false};
     bool m_busy{false};
     std::optional<Ft8Config> m_loaded;   // as the receiver last reported it
+    int m_boundChannel{-1};              // Ft8Status::daxChannelBound, as last reported
+    int m_lastBound{-1};                 // the last of those that was a channel
+    bool m_tokenSaving{false};           // a new admin token is being stored
 
     QLabel* m_statusDot{nullptr};
     QLabel* m_stateLabel{nullptr};
     QLabel* m_decodeLabel{nullptr};      // decode time against the cycle budget
+    QLabel* m_daxBoundLabel{nullptr};    // showDaxBound()
     QLineEdit* m_callsignEdit{nullptr};
     QLineEdit* m_gridEdit{nullptr};
     QComboBox* m_bandCombo{nullptr};
     QComboBox* m_antennaCombo{nullptr};
-    QComboBox* m_daxCombo{nullptr};
+    ReceiverDaxCombo* m_daxCombo{nullptr};
     QLabel* m_messageLabel{nullptr};
     QPushButton* m_applyButton{nullptr};
 };

@@ -97,13 +97,18 @@ void check(bool condition, const char* message)
     failures += !condition;
 }
 
-// Subclasses the REAL Hl2Backend and overrides only the health snapshot, so
-// the gate key under test is the one the production backend publishes and the
-// family is genuinely "hl2". Never opens a transport or talks to a radio.
+// Uses the real HL2 capabilities and gate keys. The fixture advertises a
+// transmitter without opening a transport.
 class GatedBackend final : public hl2::Hl2Backend {
 public:
     HealthSnapshot healthSnapshot() const override { return m_health; }
     bool isConnected() const override { return true; }
+    RadioCapabilities capabilities() const override
+    {
+        RadioCapabilities result = Hl2Backend::capabilities();
+        result.canTransmit = true;
+        return result;
+    }
     HealthSnapshot m_health;
 };
 
@@ -222,7 +227,7 @@ int main(int argc, char** argv)
         check(concern.contains(QLatin1String("this run DID produce RF")),
               "the reason says plainly that the run radiated");
 
-        // The gate must NAME itself — CERTIFICATION.md 2.3.
+        // The gate must NAME itself.
         const QString reason = swr.value(QStringLiteral("inconclusiveReason")).toString();
         check(reason.contains(QLatin1String("320")),
               "the reason names the gate the backend applies");
@@ -563,7 +568,8 @@ int main(int argc, char** argv)
 
         RadioCertification cert(&radio, nullptr);
         RadioCertification::Options o;
-        o.phase = RadioCertification::Phase::Tune;   // keys nothing
+        // Without an audio engine or a TX controller this run cannot key.
+        o.phase = RadioCertification::Phase::Tx;
         o.maxRfPowerPercent = 40;
         const QJsonObject report = cert.run(o);
         const QJsonObject r = report.value(QStringLiteral("radio")).toObject();

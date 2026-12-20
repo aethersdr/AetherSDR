@@ -138,7 +138,7 @@ static void testDerivedTimersAndPaclen()
     CHECK(ax25::recommendedPaclen(1200) == 128, "VHF keeps the efficient 128-byte frame");
 
     const int t1 = ax25::recommendedT1Ms(hf300(), 64);
-    CHECK(ax25::recommendedT2Ms(t1) < t1,
+    CHECK(ax25::recommendedT2Ms(t1, 300) < t1,
           "T2 must be shorter than T1 or we retransmit before ever sending the ack");
     CHECK(ax25::recommendedT3Ms(t1) > t1,
           "T3 must be longer than T1 — polling while frames are in flight is pointless");
@@ -479,8 +479,7 @@ static void testRealGapStillUsesRejectException()
                                       FrameType::SABM, true, true));
 
     // V(R) is 0; the peer's frame 0 was lost and it sends 1, 2, 3 — a real gap.
-    // Frames 1, 2, 3 are retained in the 7-slot reorder buffer (not discarded),
-    // and exactly one REJ is emitted for the gap.
+    // With no negotiated SREJ the peer must resend the whole burst.
     QByteArray delivered;
     QObject::connect(&link, &Ax25Connection::dataReceived,
                      [&](const QByteArray& d) { delivered += d; });
@@ -496,14 +495,15 @@ static void testRealGapStillUsesRejectException()
         }
     }
     CHECK(rejCount == 1, "exactly one REJ per gap, not one per frame");
-    CHECK(link.stats().iBuffered == 3, "gap frames are buffered in reorder buffer");
+    CHECK(link.stats().iBuffered == 0 && link.stats().iDropped == 3,
+          "go-back-N discards every out-of-order payload");
     CHECK(link.stats().iDuplicate == 0, "and are not mistaken for duplicates");
 
-    // Delivering the single missing frame 0 drains 0, 1, 2, 3 in order!
+    // None of those discarded copies may drain as new data.
     link.onFrameReceived(Frame::makeI(call("N0PMS-1"), call("K7ABC"), 0, 0,
                                       /*pf=*/true, QByteArray("0")));
-    CHECK(delivered == QByteArray("0123"), "missing frame drains all buffered frames in order");
-    CHECK(link.recvSeq() == 4, "V(R) jumps straight past buffered frames to 4");
+    CHECK(delivered == QByteArray("0") && link.recvSeq() == 1,
+          "a REJ peer must retransmit the later frames");
 }
 
 // A duplicate whose N(R) frees our send window must not leave queued data
@@ -611,7 +611,8 @@ static void testSafetyNetCoversBranchesThatDoNotPump()
     sent.clear();
     link.onFrameReceived(Frame::makeI(call("N0PMS-1"), call("K7ABC"), /*ns=*/2, /*nr=*/1,
                                       /*pf=*/true, QByteArrayLiteral("gap")));
-    CHECK(link.stats().iBuffered == 1, "the gap frame is buffered, not delivered yet");
+    CHECK(link.stats().iDropped == 1 && link.stats().iBuffered == 0,
+          "unnegotiated gap payload is discarded even when N(R) advances");
     CHECK(link.stats().iDuplicate == 0, "and is not mistaken for a duplicate");
 
     CHECK(link.unacked() == 1,
@@ -724,6 +725,11 @@ static void testInboundDigipeatedSabmReversesPath()
 
     pms.onFrameReceived(sabm);
     CHECK(pms.isConnected(), "inbound digipeated SABM connects");
+    const int twoHopT1 = pms.retryTimeoutMs();
+    pms.setLinkProfile(vhf1200());
+    pms.applyRecommendedTimers();
+    CHECK(pms.linkProfile().digiHops == 2 && pms.retryTimeoutMs() == twoHopT1,
+          "refreshing an active profile preserves both digipeater hops and T1");
     CHECK(sent.size() == 1 && sent.first().type == FrameType::UA, "UA sent");
     CHECK(sent.first().via.size() == 2
               && sent.first().via.at(0) == call("DIGI2-2")
@@ -738,17 +744,22 @@ static void testInboundDigipeatedSabmReversesPath()
 static void testAdaptiveT1AndBackoff()
 {
     // Pure arithmetic backoff + jitter bounds.
-    const int b0 = ax25::backoffT1Ms(5000, 0, 0.0);
-    const int b1 = ax25::backoffT1Ms(5000, 1, 0.0);
-    const int b2 = ax25::backoffT1Ms(5000, 2, 0.0);
-    const int b4 = ax25::backoffT1Ms(5000, 4, 0.0);
-    const int b8 = ax25::backoffT1Ms(5000, 8, 0.0);
+    const int b0 = ax25::backoffT1Ms(5000, 0, 0.0, false);
+    const int b1 = ax25::backoffT1Ms(5000, 1, 0.0, false);
+    const int b2 = ax25::backoffT1Ms(5000, 2, 0.0, false);
+    const int b4 = ax25::backoffT1Ms(5000, 4, 0.0, false);
+    const int b8 = ax25::backoffT1Ms(5000, 8, 0.0, false);
     CHECK(b0 == 5000, "retry 0 is 1.0x");
     CHECK(b1 == 7500, "retry 1 is 1.5x");
     CHECK(b2 == 10000, "retry 2 is 2.0x");
     CHECK(b4 == 15000 && b8 == 15000, "backoff caps cleanly at 3.0x");
-    CHECK(ax25::backoffT1Ms(5000, 1, -1.0) == 6750 && ax25::backoffT1Ms(5000, 1, 1.0) == 8250,
+    CHECK(ax25::backoffT1Ms(5000, 1, -1.0, false) == 6750 && ax25::backoffT1Ms(5000, 1, 1.0, false) == 8250,
           "jitter spans +/-10%");
+
+    CHECK(ax25::backoffT1Ms(5000, 1, 0.0, true) == 5750
+              && ax25::backoffT1Ms(5000, 8, 0.0, true) == 7500
+              && ax25::backoffT1Ms(1000, 1, 0.0, true) == 1150,
+          "direct VHF uses a smaller backoff and keeps a manual 1 s base");
 
     // Live connection backoff on retries (HF 300 uses 1.5x..3.0x QSB backoff).
     Ax25Connection link;
@@ -809,9 +820,12 @@ static void testDeferredUnpolledRejViaT2()
               && sent.first().nr == 0 && sent.first().pollFinal,
           "polled end-of-burst frame emits single REJ(N(R)=0, F=1)");
 
-    // Peer resends ONLY frame 0 -> reorder buffer delivers A, B, C, D immediately!
-    link.onFrameReceived(Frame::makeI(call("N0AAA"), call("N0BBB"), 0, 0, true, QByteArray("A")));
-    CHECK(rx == QByteArray("ABCD"), "all 4 frames delivered in order when frame 0 arrives");
+    // REJ requests go-back-N. The peer resends the entire burst.
+    for (int i = 0; i < 4; ++i) {
+        link.onFrameReceived(Frame::makeI(call("N0AAA"), call("N0BBB"), i, 0,
+                                          i == 3, QByteArray(1, static_cast<char>('A' + i))));
+    }
+    CHECK(rx == QByteArray("ABCD"), "go-back-N delivers each payload exactly once");
     CHECK(link.recvSeq() == 4, "V(R) advances to 4");
 
     // Unpolled burst ending without P=1: T2 fires and emits deferred REJ.
@@ -820,6 +834,191 @@ static void testDeferredUnpolledRejViaT2()
     CHECK(sent.isEmpty(), "unpolled gap defers REJ to T2");
     const bool t2Rej = spinUntil([&] { return link.stats().rejSent >= 2; }, 1500);
     CHECK(t2Rej, "T2 timeout emits the deferred REJ once burst goes idle");
+}
+
+static void testReplayAcrossWrapAndNegotiatedWindow()
+{
+    const auto local = call("N0AAA");
+    const auto peer = call("N0BBB");
+    Ax25Connection link;
+    link.setLocalAddress(local);
+    QByteArray stream;
+    QVector<Frame> sent;
+    QObject::connect(&link, &Ax25Connection::dataReceived,
+                     [&](const QByteArray& bytes) { stream.append(bytes); });
+    QObject::connect(&link, &Ax25Connection::sendFrame, [&](const QByteArray& raw) {
+        if (const auto f = Frame::decode(raw)) { sent.append(*f); }
+    });
+    const auto open = [&] {
+        link.reset();
+        link.onFrameReceived(Frame::makeU(local, peer, FrameType::SABM, true, true));
+        stream.clear();
+        sent.clear();
+    };
+    const auto receive = [&](int ns, char byte, bool poll = false) {
+        link.onFrameReceived(Frame::makeI(local, peer, ns, 0, poll, QByteArray(1, byte)));
+    };
+    const auto negotiate = [&](int window) {
+        ax25::XidParams params;
+        params.srejSupported = true;
+        params.rxWindow = window;
+        auto xid = Frame::makeU(local, peer, FrameType::XID, true, true);
+        xid.info = ax25::encodeXidInfo(params);
+        link.onFrameReceived(xid);
+        sent.clear();
+    };
+    open();
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < 5; ++i) {
+            receive(i, static_cast<char>('a' + i), i == 4);
+        }
+    }
+    receive(5, 'F');
+    receive(6, 'G');
+    receive(7, 'H');
+    receive(0, 'I', true);
+    CHECK(stream == "abcdeFGHI" && link.recvSeq() == 1,
+          "a lost RR and replay of 0..4 cannot substitute old 0 for new 0 after wrap");
+    CHECK(link.stats().iBuffered == 0, "no reorder retention before XID");
+
+    open();
+    negotiate(4);
+    receive(1, 'B');
+    receive(2, 'C');
+    receive(3, 'D', true);
+    CHECK(stream.isEmpty() && link.stats().iBuffered == 3 && !sent.isEmpty()
+              && sent.first().type == FrameType::SREJ && sent.first().nr == 0,
+          "negotiated SREJ retains the three successors and requests the missing frame");
+    receive(0, 'A', true);
+    CHECK(stream == "ABCD" && link.recvSeq() == 4, "the contiguous receive window drains in order");
+    sent.clear();
+    receive(2, 'C');
+    CHECK(sent.isEmpty(), "an unpolled duplicate does not interrupt the retransmitted burst");
+    receive(3, 'D', true);
+    CHECK(stream == "ABCD" && sent.size() == 1 && sent.first().type == FrameType::RR
+              && sent.first().pollFinal && sent.first().nr == 4, "one final RR for duplicate burst");
+
+    open();
+    negotiate(2);
+    receive(2, 'x', true);
+    receive(0, 'A');
+    receive(1, 'B');
+    receive(2, 'C', true);
+    CHECK(stream == "ABC" && link.stats().iBuffered == 0, "V(R)+k is outside the negotiated window");
+    open();
+    negotiate(7);
+    receive(4, 'x');
+    CHECK(link.stats().iBuffered == 0, "modulo-8 never retains the ambiguous half-ring slot");
+}
+
+static void testBusyClearRetryBudget()
+{
+    const auto local = call("N0AAA");
+    const auto peer = call("N0BBB");
+    for (bool final : {false, true}) {
+        Ax25Connection link;
+        link.setLocalAddress(local);
+        link.setMaxRetries(2);
+        link.setPaclen(16);
+        int sent = 0;
+        QObject::connect(&link, &Ax25Connection::sendFrame, [&](const QByteArray& raw) {
+            if (const auto f = Frame::decode(raw); f && f->type == FrameType::I) { ++sent; }
+        });
+        link.onFrameReceived(Frame::makeU(local, peer, FrameType::SABM, true, true));
+        link.sendData(QByteArray(32, 'A'));
+        const auto toggle = [&](int nr) {
+            link.onFrameReceived(Frame::makeS(local, peer, FrameType::RNR, nr, final, false));
+            link.onFrameReceived(Frame::makeS(local, peer, FrameType::RR, nr, final, false));
+        };
+        toggle(0);
+        toggle(0);
+        CHECK(link.isConnected() && sent == 3, "first I-frame has two busy-clear retries");
+        link.onFrameReceived(Frame::makeS(local, peer, FrameType::RR, 1, true, false));
+        toggle(1);
+        toggle(1);
+        CHECK(link.isConnected() && sent == 6, "real progress replenishes the recovery budget");
+        toggle(1);
+        CHECK(!link.isConnected() && sent == 6, "RNR/RR cycles cannot bypass N2, even with F=1");
+    }
+}
+
+static void testNegotiatedTransmitLimits()
+{
+    const auto local = call("N0AAA");
+    const auto peer = call("N0BBB");
+    Ax25Connection link;
+    link.setLocalAddress(local);
+    link.setWindow(4);
+    link.setPaclen(128);
+    link.onFrameReceived(Frame::makeU(local, peer, FrameType::SABM, true, true));
+    ax25::XidParams limits;
+    limits.rxPaclenBytes = 32;
+    limits.rxWindow = 1;
+    auto xid = Frame::makeU(local, peer, FrameType::XID, true, true);
+    xid.info = ax25::encodeXidInfo(limits);
+    link.onFrameReceived(xid);
+    int packets = 0;
+    QObject::connect(&link, &Ax25Connection::sendFrame, [&](const QByteArray& raw) {
+        if (const auto f = Frame::decode(raw); f && f->type == FrameType::I) {
+            ++packets;
+            CHECK(f->info.size() == 32, "negotiated receive size bounds each outgoing frame");
+        }
+    });
+    link.sendData(QByteArray(32 * 10, 'P'));
+    for (int i = 1; i <= 10; ++i) {
+        CHECK(link.unacked() == 1, "peer receive window limits outstanding frames");
+        if (i == 6) {
+            link.setAdaptivePaclenEnabled(false);
+            link.setPaclen(128);
+        }
+        link.onFrameReceived(Frame::makeS(local, peer, FrameType::RR, i % 8, true, false));
+    }
+    CHECK(packets == 10 && link.unacked() == 0 && link.effectivePaclen() == 32,
+          "clean ACK growth and manual refresh both retain the negotiated size");
+    link.reset();
+    CHECK(link.effectivePaclen() == 128, "disconnect clears session limits");
+}
+
+static void testDeepRouteAndPacing()
+{
+    const auto local = call("N0AAA");
+    const auto peer = call("N0BBB");
+    Ax25Connection link;
+    link.setLocalAddress(local);
+    link.setLinkProfile(hf300());
+    link.setPaclen(64);
+    link.applyRecommendedTimers();
+    auto open = Frame::makeU(local, peer, FrameType::SABM, true, true);
+    open.via = {call("DIGI1"), call("DIGI2"), call("DIGI3"), call("DIGI4"), call("DIGI5")};
+    for (auto& hop : open.via) { hop.hasBeenRepeated = true; }
+    link.onFrameReceived(open);
+    CHECK(link.expectedRoundTripMs() * 1.15 > ax25::kAx25MaxT1Ms, "route exceeds timer cap");
+    link.sendData("HF");
+    link.onFrameReceived(Frame::makeS(local, peer, FrameType::RR, 1, true, false));
+    CHECK(link.stats().rttSamples == 1 && link.retryTimeoutMs() == ax25::kAx25MaxT1Ms,
+          "first ACK on five-hop HF clamps the model floor before adapting T1");
+
+    link.reset();
+    link.setExternalTxPacing(true);
+    link.setRetryTimeoutMs(1000);
+    QByteArray current;
+    QObject::connect(&link, &Ax25Connection::sendFrame,
+                     [&](const QByteArray& raw) { current = raw; });
+    link.onFrameReceived(Frame::makeU(local, peer, FrameType::SABM, true, true));
+    link.sendData("RTT");
+    link.notifyTxStarted(current);
+    link.notifyTxCompleted(current);
+    AetherTest::pumpFor(80);
+    link.notifyTxStarted(Frame::makeS(peer, local, FrameType::RR, 0, false, false).encode());
+    link.onFrameReceived(Frame::makeS(local, peer, FrameType::RR, 1, true, false));
+    CHECK(link.stats().rttLastMs >= 70, "an unrelated key-up cannot shorten the measured RTT");
+    CHECK(link.smoothedRttMs() == link.stats().rttLastMs
+              && link.rttVarianceMs() == 0.25 * link.smoothedRttMs(),
+          "a fresh link seeds RTTVAR with a quarter of its first clean sample");
+    link.onFrameReceived(Frame::makeS(local, peer, FrameType::RNR, 1, false, false));
+    link.sendData("queued");
+    CHECK(spinUntil([&] { return link.stats().t1Timeouts > 0; }, 2300),
+          "busy peer is polled on T1 without waiting for a stale TX completion");
 }
 
 static void testPeerIsolationAndStateGuards()
@@ -953,11 +1152,17 @@ static void testExternalTxPacingReArmsT1()
     link.setRetryTimeoutMs(1000);
     link.setDeterministicJitterForTest(0.0);
     link.setExternalTxPacing(true);
-    QObject::connect(&link, &Ax25Connection::sendFrame, [](const QByteArray&) {});
+    QByteArray pending;
+    QObject::connect(&link, &Ax25Connection::sendFrame, [&](const QByteArray& raw) {
+        pending = raw;
+    });
 
     link.onFrameReceived(Frame::makeU(call("N0AAA"), call("N0BBB"), FrameType::SABM, true, true));
     link.sendData(QByteArray("paced\r"));
 
+    // An unrelated manual transmission has no queued frame identity.
+    link.notifyTxStarted({});
+    link.notifyTxCompleted({});
     // Hold in simulated CSMA/FIFO queue for 1200 ms (> 1000 ms T1): T1 must NOT fire early!
     QDeadlineTimer fifoHold(1200);
     while (!fifoHold.hasExpired()) {
@@ -967,8 +1172,8 @@ static void testExternalTxPacingReArmsT1()
           "external TX pacing prevents premature T1 expiry while frame waits in FIFO/CSMA");
 
     // Radio keys and completes TX -> T1 now arms cleanly and expires ~1000 ms later.
-    link.notifyTxStarted();
-    link.notifyTxCompleted();
+    link.notifyTxStarted(pending);
+    link.notifyTxCompleted(pending);
     const bool expiredAfterTx = spinUntil([&] { return link.stats().t1Timeouts >= 1; }, 2200);
     CHECK(expiredAfterTx, "notifyTxCompleted() re-arms T1 so timeout fires on schedule after TX");
 }
@@ -983,6 +1188,18 @@ static void testSrejXidAndTestFrames()
     xp.t1Ms = 8000;
     xp.n2Retries = 12;
     const QByteArray xidBytes = ax25::encodeXidInfo(xp);
+    // External wire fixtures, independent of the encoder under test. Figure
+    // 4.6 advertises both REJ methods and modulo 128 in 86 A8 02.
+    const auto example = ax25::decodeXidInfo(QByteArray::fromHex("8280000902020020030386a802"));
+    CHECK(example && example->rejSupported && example->srejSupported
+              && example->mod128 && !example->mod8 && example->halfDuplex,
+          "AX.25 figure 4.6 optional functions have the specified octet order");
+    CHECK(xidBytes.mid(4) == QByteArray::fromHex("02022100030386a4020602020008010409021f400a010c"),
+          "half-duplex ABM, REJ/SREJ, mod-8, TEST, FCS and size fields match wire bytes");
+    CHECK(!ax25::decodeXidInfo(QByteArray::fromHex("82800004030286a4")),
+          "a truncated optional-functions field cannot negotiate SREJ");
+    CHECK(!ax25::decodeXidInfo(QByteArray::fromHex("8280000103")),
+          "a dangling XID parameter identifier is rejected");
     const auto decodedXp = ax25::decodeXidInfo(xidBytes);
     CHECK(decodedXp.has_value() && decodedXp->srejSupported
               && decodedXp->rxPaclenBytes == 64 && decodedXp->rxWindow == 4
@@ -1080,9 +1297,9 @@ static void testAdaptivePaclenAndV1Handling()
 
 // Discrete-event half-duplex RF simulation: 1-hop digipeater (RTT ~6.2 s),
 // 45% channel FER, and a 35-second deep QSB fade mid-transfer.
-// Compares baseline static VHF timing (4.6 s T1, no digi scaling, no backoff,
-// N2=8) against the optimized link timing (1-hop digi scaling, adaptive T1,
-// backoff + jitter, N2=10, Timer Recovery, reorder buffer).
+// This fixed-seed arithmetic check contrasts a 4.6 s timeout (shorter
+// than the simulated RTT) with hop scaling, jittered backoff and N2=10.
+// It exercises neither the state machine nor the RF decoder.
 static void testDistantLossyDigipeatedFadeSimulation()
 {
     struct SimResult {
@@ -1096,7 +1313,7 @@ static void testDistantLossyDigipeatedFadeSimulation()
         LinkTimingProfile prof = vhf1200();
         prof.digiHops = optimized ? 1 : 0;
         const int baseT1 = optimized ? ax25::recommendedT1Ms(prof, 128) : 4600;
-        const int n2 = optimized ? ax25::recommendedRetries(1200) : 8;
+        const int n2 = optimized ? ax25::kAx25DefaultRetries : 8;
         const int actualRttMs = 6200; // 1-hop digipeated VHF RTT
         const int fadeStartMs = 25000;
         const int fadeEndMs = 60000;  // 35 s deep QSB blackout
@@ -1117,7 +1334,7 @@ static void testDistantLossyDigipeatedFadeSimulation()
 
         while (framesRemaining > 0 && !failed) {
             const int curT1 = optimized
-                ? ax25::backoffT1Ms(baseT1, retries, nextFloat() * 2.0 - 1.0)
+                ? ax25::backoffT1Ms(baseT1, retries, nextFloat() * 2.0 - 1.0, false)
                 : baseT1;
             ++res.txFrames;
 
@@ -1294,6 +1511,10 @@ int main(int argc, char** argv)
     testInboundDigipeatedSabmReversesPath();
     testAdaptiveT1AndBackoff();
     testDeferredUnpolledRejViaT2();
+    testReplayAcrossWrapAndNegotiatedWindow();
+    testBusyClearRetryBudget();
+    testNegotiatedTransmitLimits();
+    testDeepRouteAndPacing();
     testPeerIsolationAndStateGuards();
     testRnrBusyPollingAndTimerRecovery();
     testExternalTxPacingReArmsT1();

@@ -9,7 +9,8 @@
 
 #include <errno.h>
 #include <pthread.h>
-#include <semaphore.h>
+
+#include "aether_sem_compat.h"
 
 typedef struct AetherSemaphore {
     int inUse;
@@ -36,7 +37,7 @@ static AetherSemaphore* lookupSemaphore(sem_t* sem)
     return entry;
 }
 
-int sem_init(sem_t* sem, int pshared, unsigned int value)
+int aether_sem_init(sem_t* sem, int pshared, unsigned int value)
 {
     if (sem == NULL || pshared != 0) {
         errno = EINVAL;
@@ -63,7 +64,7 @@ int sem_init(sem_t* sem, int pshared, unsigned int value)
     return -1;
 }
 
-int sem_destroy(sem_t* sem)
+int aether_sem_destroy(sem_t* sem)
 {
     pthread_mutex_lock(&registryMutex);
     AetherSemaphore* entry = lookupSemaphore(sem);
@@ -80,7 +81,7 @@ int sem_destroy(sem_t* sem)
     return 0;
 }
 
-int sem_post(sem_t* sem)
+int aether_sem_post(sem_t* sem)
 {
     AetherSemaphore* entry = lookupSemaphore(sem);
     if (entry == NULL) {
@@ -94,7 +95,7 @@ int sem_post(sem_t* sem)
     return 0;
 }
 
-int sem_wait(sem_t* sem)
+int aether_sem_wait(sem_t* sem)
 {
     AetherSemaphore* entry = lookupSemaphore(sem);
     if (entry == NULL) {
@@ -110,7 +111,7 @@ int sem_wait(sem_t* sem)
     return 0;
 }
 
-int sem_trywait(sem_t* sem)
+int aether_sem_trywait(sem_t* sem)
 {
     AetherSemaphore* entry = lookupSemaphore(sem);
     if (entry == NULL) {
@@ -128,7 +129,7 @@ int sem_trywait(sem_t* sem)
     return 0;
 }
 
-int sem_timedwait(sem_t* sem, const struct timespec* absolute_timeout)
+int aether_sem_timedwait(sem_t* sem, const struct timespec* absolute_timeout)
 {
     if (absolute_timeout == NULL) {
         errno = EINVAL;

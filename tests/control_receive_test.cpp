@@ -1082,6 +1082,21 @@ void cwPitchControl()
 {
     {
         Fixture f;
+        f.backend->caps.receiveCwPitchControl = ReceiveCwPitchControl{
+            SliceFrequencyControl::Authority::Unknown, 300, 900, 5};
+        auto params = f.params(ReceiveOperation::CwPitch);
+        params.insert("hz", 603);
+        f.reject(ReceiveOperation::CwPitch, params, "request.out_of_range");
+        params.insert("hz", 605);
+        const int before = f.backend->intents;
+        check(f.target->available(ReceiveOperation::CwPitch)
+                  && f.send(ReceiveOperation::CwPitch, params).contains("result")
+                  && f.backend->intents == before + 1 && f.backend->method == "pitch"
+                  && f.backend->args.value("hz").toInt() == 605,
+              "an Icom-shaped pitch record admits one on-step intent after readback");
+    }
+    {
+        Fixture f;
         const QJsonObject observed = f.store.get(f.sessionAddress)->value
             .value("receiveObservation").toObject().value("cwPitch").toObject();
         check(observed.value("known").toBool() && observed.value("hz").toInt() == 600,
@@ -1169,7 +1184,7 @@ void cwPitchControl()
 }
 
 // The production records: HL2 declares the pitch and reports what it adopted;
-// Flex, Demo, ANAN and Icom do not declare it.
+// Flex, Demo, ANAN and an Icom without a selected model do not declare it.
 void hl2CwPitchIsDeclaredAndReported()
 {
     FlexBackend flex;
@@ -1178,7 +1193,7 @@ void hl2CwPitchIsDeclaredAndReported()
     icom::IcomCivBackend icom;
     check(!flex.capabilities().receiveCwPitchControl && !sim.capabilities().receiveCwPitchControl
               && !anan.capabilities().receiveCwPitchControl && !icom.capabilities().receiveCwPitchControl,
-          "Flex, Demo, ANAN and Icom declare no receive CW pitch");
+          "Flex, Demo, ANAN and an unknown Icom model declare no receive CW pitch");
     hl2::Hl2Backend hl2;
     const RadioCapabilities caps = hl2.capabilities();
     check(caps.receiveCwPitchControl
@@ -1335,10 +1350,8 @@ void hl2ReceiveDspDrivesTheControlPlane()
               "an HL2 blanker change makes the blanker observed, on, at once");
         check(h.outcome(ReceiveOperation::NoiseBlanker) == QStringLiteral("result"),
               "so slice.setNoiseBlanker is admitted without a reconnect");
-        // Only a kind change and the connect announcement carry the blanker.
-        // SliceModel re-emits nbChanged, nbKindChanged and nbFillChanged for
-        // every echo that does, so a level drag or a TX-antenna re-announce
-        // must not.
+        // Only a kind change and the connect announcement carry the blanker,
+        // and SliceModel emits nbChanged only when the echo changes it.
         int nbEchoes = 0;
         int nbSignals = 0;
         const QMetaObject::Connection echoes = QObject::connect(&h.hl2, &IRadioBackend::sliceChanged,
@@ -1355,8 +1368,9 @@ void hl2ReceiveDspDrivesTheControlPlane()
         check(nbEchoes == 0 && nbSignals == 0,
               "a re-announce other than connect publishes no blanker echo");
         Access::announceAllSlices(h.hl2);
-        check(nbEchoes == 1 && nbSignals == 1,
-              "the connect announcement publishes the blanker once");
+        check(nbEchoes == 1 && nbSignals == 0,
+              "the connect announcement publishes the blanker once, and the unchanged "
+              "echo emits no nbChanged");
         NoiseBlankerKind echoedKind = NoiseBlankerKind::Off;
         const QMetaObject::Connection kinds = QObject::connect(&h.hl2, &IRadioBackend::sliceChanged,
             &h.hl2, [&](int, const SliceDelta& d) { if (d.nbKind) { echoedKind = *d.nbKind; } });

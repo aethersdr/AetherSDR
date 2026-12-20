@@ -210,48 +210,6 @@ void aether_dstar_protocol_reset_rx(aether_dstar_protocol *protocol)
     reset_slow_data(protocol);
 }
 
-bool aether_dstar_protocol_set_mycall(aether_dstar_protocol *protocol,
-                                      const char *value)
-{
-    return protocol != NULL
-        && copy_command_value(protocol->mycall, sizeof(protocol->mycall), value);
-}
-
-bool aether_dstar_protocol_set_suffix(aether_dstar_protocol *protocol,
-                                      const char *value)
-{
-    return protocol != NULL
-        && copy_command_value(protocol->suffix, sizeof(protocol->suffix), value);
-}
-
-bool aether_dstar_protocol_set_urcall(aether_dstar_protocol *protocol,
-                                      const char *value)
-{
-    return protocol != NULL
-        && copy_command_value(protocol->urcall, sizeof(protocol->urcall), value);
-}
-
-bool aether_dstar_protocol_set_rpt1(aether_dstar_protocol *protocol,
-                                    const char *value)
-{
-    return protocol != NULL
-        && copy_command_value(protocol->rpt1, sizeof(protocol->rpt1), value);
-}
-
-bool aether_dstar_protocol_set_rpt2(aether_dstar_protocol *protocol,
-                                    const char *value)
-{
-    return protocol != NULL
-        && copy_command_value(protocol->rpt2, sizeof(protocol->rpt2), value);
-}
-
-bool aether_dstar_protocol_set_message(aether_dstar_protocol *protocol,
-                                       const char *value)
-{
-    return protocol != NULL
-        && copy_command_value(protocol->message, sizeof(protocol->message), value);
-}
-
 crdv_result aether_dstar_protocol_configure(
     aether_dstar_protocol *protocol,
     const char *mycall,

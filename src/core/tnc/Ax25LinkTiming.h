@@ -4,10 +4,9 @@
 #include <cmath>
 
 // AX.25 airtime model: the single source of truth for a frame's time on air
-// and the link timers derived from it. Every timer that interacts with the air
-// interface is DERIVED from baud and framing, never hardcoded (a VHF-sized T1
-// expires before a 300-baud frame finishes; docs/HFMODEM.md §1). Pure
-// arithmetic, testable standalone.
+// and the initial link timers derived from it. Auto T1 adapts to RTT samples
+// in Ax25Connection. A VHF-sized timeout can expire before a 300-baud frame
+// finishes (docs/HFMODEM.md §1). Pure arithmetic, testable standalone.
 
 namespace AetherSDR::ax25 {
 
@@ -128,11 +127,6 @@ inline int roundTripMs(const LinkTimingProfile& profile, int paclen)
 // Retransmission timer T1. AX.25 wants roughly twice the time to send a
 // maximum frame and receive the response; 1.5x the modelled round trip lands in
 // the same place while leaving room for one slow turnaround rather than two.
-//
-// Sanity check that this model is trustworthy: at VHF 1200 / paclen 128 it
-// returns ~4.6 s, reproducing from first principles the empirically-tuned 6 s
-// that has worked on 2 m for a year. That is why its 12.6 s answer for
-// HF 300 / paclen 64 should be believed.
 inline constexpr int kAx25MinT1Ms = 2000;
 inline constexpr int kAx25MaxT1Ms = 60000;
 
@@ -167,11 +161,6 @@ inline int recommendedT2Ms(int t1Ms, int baud)
     return std::clamp(std::min(target, halfT1), 500, 10000);
 }
 
-inline int recommendedT2Ms(int t1Ms)
-{
-    return std::clamp(t1Ms / 3, 500, 10000);
-}
-
 // Maximum information bytes per I-frame. AX.25 has no partial-frame recovery:
 // a single bit error destroys the whole frame and costs a full retransmission.
 // At 300 baud a paclen-128 frame is 4.0 s of continuous air — a coin flip on a
@@ -182,25 +171,23 @@ inline int recommendedPaclen(int baud)
     return baud > 0 && baud <= 300 ? 64 : 128;
 }
 
-// Recommended N2 max-retry budget: 10 on VHF (AX.25 v2.2 default), 12 on HF
-// to bridge QSB fades without dropping active sessions prematurely.
+// Terminal default on both profiles. The mailbox configures its own N2.
 inline constexpr int kAx25DefaultRetries = 10;
 
-inline int recommendedRetries(int baud)
+// Bounded T1 backoff with up to 10% jitter. Preserve a manual base below
+// the automatic 2 s minimum. A direct VHF path needs less time than HF or
+// a digipeated route.
+inline int backoffT1Ms(int baseT1Ms, int retryCount, double jitterUnit, bool directVhf)
 {
-    return baud > 0 && baud <= 300 ? 12 : kAx25DefaultRetries;
-}
-
-// Retry backoff with bounded jitter for T1: scales 1.0x, 1.5x, 2.0x, 2.5x,
-// capped at 3.0x, with +/-10% jitter (`jitterUnit` in [-1.0, +1.0]) to break
-// synchronized half-duplex collisions and span 30-120 s QSB fades.
-inline int backoffT1Ms(int baseT1Ms, int retryCount, double jitterUnit = 0.0)
-{
-    const int clampedBase = std::clamp(baseT1Ms, kAx25MinT1Ms, kAx25MaxT1Ms);
-    const double scale = std::min(3.0, 1.0 + 0.5 * static_cast<double>(std::max(0, retryCount)));
+    const int base = std::clamp(baseT1Ms, 1000, kAx25MaxT1Ms);
+    if (retryCount <= 0) {
+        return base;
+    }
+    const double step = directVhf ? 0.15 : 0.5;
+    const double scale = std::min(directVhf ? 1.5 : 3.0, 1.0 + step * retryCount);
     const double jitter = 1.0 + 0.10 * std::clamp(jitterUnit, -1.0, 1.0);
-    const int backedOff = static_cast<int>(std::lround(clampedBase * scale * jitter));
-    return std::clamp(backedOff, kAx25MinT1Ms, kAx25MaxT1Ms);
+    const int backedOff = static_cast<int>(std::lround(base * scale * jitter));
+    return std::clamp(backedOff, std::min(base, kAx25MinT1Ms), kAx25MaxT1Ms);
 }
 
 } // namespace AetherSDR::ax25

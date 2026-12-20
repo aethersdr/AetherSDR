@@ -65,6 +65,36 @@ public:
 
     // Audio thread — process in place.  channels must be 1 or 2.
     void process(float* interleaved, int frames, int channels) noexcept;
+    // The same, with parts left out for this block while the radio holds the
+    // function (TxVoiceProcessor::setRadioHeldFunctions): `skipRotator` skips
+    // the phase rotator, `skipCompression` the drive and the curve (the
+    // limiter, a full-scale guard, still runs). Both false = process() above.
+    void process(float* interleaved, int frames, int channels,
+                 bool skipRotator, bool skipCompression) noexcept;
+
+    // One block's switches, read once. A caller that decides from them what
+    // the block runs (TxVoiceProcessor: suppression and TxStripFacts) passes
+    // the same snapshot to process(), so a control flipped from the UI between
+    // the decision and the processing cannot make them disagree. Audio thread:
+    // re-caches the parameters first, so the snapshot and the cached curve
+    // belong to one version.
+    struct BlockControls {
+        bool enabled = false;          // the compressor curve
+        float driveDb = 0.0f;
+        int phaseRotatorStages = 0;
+        bool limiterEnabled = false;
+    };
+    BlockControls blockControls() noexcept;
+    void process(float* interleaved, int frames, int channels, const BlockControls& controls,
+                 bool skipRotator, bool skipCompression) noexcept;
+    // Tests only: called at the end of every blockControls(), so a test can
+    // flip a switch between a caller's read and its processing (T-OWN-10).
+    using BlockControlsHookForTest = void (*)(void* context, ClientComp& comp);
+    void setBlockControlsHookForTest(BlockControlsHookForTest hook, void* context) noexcept
+    {
+        m_blockControlsHook = hook;
+        m_blockControlsHookContext = context;
+    }
 
     // Audio thread — flush envelope state (e.g. on TX start).
     void reset() noexcept;
@@ -113,6 +143,7 @@ private:
         float limAttackCoeff{0.0f};
         float limReleaseCoeff{0.0f};
         float driveLin{1.0f};              // 10^(driveDb / 20)
+        float driveDb{0.0f};
         int   phaseRotatorStages{0};
     };
 
@@ -148,6 +179,9 @@ private:
     // Drive + Phase + threshold + ratio + ceiling all act as a single
     // PAPR-reducing block on the chain's COMP card.
     std::unique_ptr<ClientPhaseRotator> m_phaseRotator;
+
+    BlockControlsHookForTest m_blockControlsHook{nullptr};
+    void* m_blockControlsHookContext{nullptr};
 };
 
 } // namespace AetherSDR

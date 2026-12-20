@@ -2640,10 +2640,8 @@ QString WaveformsDialog::selectedDStarSerialPort() const
     const int index = m_dstarSerialCombo->currentIndex();
     const QString editText = m_dstarSerialCombo->currentText().trimmed();
     if (index >= 0 && editText == m_dstarSerialCombo->itemText(index)) {
-        const QString path = m_dstarSerialCombo->itemData(index).toString().trimmed();
-        if (!path.isEmpty()) {
-            return path;
-        }
+        // The placeholder deliberately has an empty path.
+        return m_dstarSerialCombo->itemData(index).toString().trimmed();
     }
     return editText;
 }

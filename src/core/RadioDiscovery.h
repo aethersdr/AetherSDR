@@ -52,10 +52,8 @@ struct RadioBindSettings {
 
 // Represents a discovered FlexRadio on the network.
 struct RadioInfo {
-    // aetherd Gap B (Step 2b): radio family discriminator. "flex" (default, so
-    // every existing Flex discovery/probe path is unchanged) or "hl2"
-    // (Hermes-Lite 2, from HPSDR discovery / the manual HL2 path). RadioModel
-    // routes the connect through the matching backend based on this.
+    // Radio family discriminator ("flex" default, "hl2", "anan", "icom", "rtl",
+    // "sim"). RadioModel selects the matching backend from this.
     QString family{QStringLiteral("flex")};
     QString name;           // e.g. "FLEX-6600"
     QString model;
@@ -70,6 +68,10 @@ struct RadioInfo {
     QString nickname;
     QString callsign;
     QHostAddress address;
+    // Optional unresolved hostname (e.g. "ic-705.local") preserved alongside
+    // `address` so reconnects can re-resolve DNS instead of retrying a stale IP.
+    // Empty for IP-only and LAN-discovered radios.
+    QString hostname;
     quint16 port{4992};
     QString status;         // "Available" | "In_Use" | etc.
     int maxLicensedVersion{0};
@@ -100,6 +102,17 @@ struct RadioInfo {
     QStringList guiClientPrograms;
     QStringList guiClientIps;
     QStringList guiClientHosts;
+
+    QString connectHost() const {
+        if (!hostname.isEmpty()) {
+            return hostname;
+        }
+        return address.isNull() ? QString() : address.toString();
+    }
+
+    bool hasConnectTarget() const {
+        return !hostname.isEmpty() || !address.isNull();
+    }
 
     QString displayName() const {
         QString suffix;

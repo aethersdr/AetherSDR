@@ -2,9 +2,9 @@
 // published software page is read, which radios the verdict applies to, which
 // releases count as behind, and what the operator is told and offered.
 //
-// The gate is a DECLARED capability, never a family name (docs/HERMES.md
-// §"For coding agents"), so "which radios" here means "which backends declared
-// that their firmware versions are published".
+// The gate is a DECLARED capability, never a family name, so "which radios"
+// here means "which backends declared that their firmware versions are
+// published".
 
 #include "core/FirmwareCurrency.h"
 #include "TestSettingsProfile.h"

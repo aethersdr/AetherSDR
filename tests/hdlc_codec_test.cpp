@@ -2,6 +2,7 @@
 
 #include "bitstream.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -649,6 +650,10 @@ void testLowConfNonAdjacentTwoBitFlipRepair()
         }
     }
 
+    const auto defaultResult = codecLow.tryRepairLastFrame();
+    report("default repair recovers both weak symbols",
+           defaultResult.ok && defaultResult.bitsFlipped == 2
+           && bytesEqual(defaultResult.frameData.data(), defaultResult.frameSize, expected));
     report("non-adjacent 2-bit repair: Single cannot fix", !singleRes.ok);
     report("non-adjacent 2-bit repair: Double recovers low-conf pair",
            doubleLowRes.ok && doubleLowRes.bitsFlipped == 2
@@ -658,7 +663,8 @@ void testLowConfNonAdjacentTwoBitFlipRepair()
     HdlcCodec codecHigh;
     HdlcCodec::FcsRepairResult doubleHighRes;
     for (size_t i = 0; i < tones.size(); ++i) {
-        if (codecHigh.processBit(tones[i], 0.95f)) {
+        const float confidence = (i == err1 || i == err2) ? 0.70f : 0.95f;
+        if (codecHigh.processBit(tones[i], confidence)) {
             doubleHighRes = codecHigh.tryRepairLastFrame(HdlcCodec::FcsFixLevel::Double);
             break;
         }
@@ -743,7 +749,70 @@ void testTryRepairRawNrziStage0()
            && bytesEqual(direct.frameData.data(), direct.frameSize, expected));
 }
 
-void testZeroFalsePositivesOnRandomNoise()
+void testMalformedBodies()
+{
+    std::vector<uint8_t> bits;
+    appendFlagBits(bits);
+    appendFlagBits(bits);
+    bits.insert(bits.end(), 7, 1);
+    HdlcCodec codec;
+    feedBits(codec, nrziEncode(bits));
+    report("seven ones abort a preamble", codec.searching());
+
+    // Each bad buffer still has the original FCS so CRC alone cannot catch it.
+    const auto accepts = [](const std::vector<uint8_t>& bodyBits) {
+        const auto tones = nrziEncode(bodyBits);
+        return HdlcCodec::tryRepairRawNrzi(tones.data(), nullptr, tones.size(), 1).ok;
+    };
+    bits.clear();
+    auto body = testUiFrame(">six ones  ");
+    body[body.size() - 2] = 0xFF;
+    appendStuffedFrameBits(bits, body);
+    report("valid stuffing in binary payload", accepts(bits));
+    bits.insert(bits.end(), 3, 0);
+    report("refuse partial byte following valid FCS", !accepts(bits));
+    bits.resize(bits.size() - 3);
+    const std::array<uint8_t, 9> stuffed{1,1,1,1,1,0,1,1,1};
+    const auto run = std::search(bits.begin(), bits.end(), stuffed.begin(), stuffed.end());
+    if (run == bits.end()) {
+        report("located stuffed octet", false);
+        return;
+    }
+    bits.erase(run + 5);
+    report("refuse unstuffed run even with matching CRC", !accepts(bits));
+}
+
+void testRepairSanity()
+{
+    using Level = HdlcCodec::FcsFixLevel;
+    const auto candidate = [](const std::vector<uint8_t>& body, bool pair) {
+        std::vector<uint8_t> bits;
+        appendStuffedFrameBits(bits, body);
+        auto tones = nrziEncode(bits);
+        std::vector<float> conf(tones.size(), 0.95f);
+        tones[40] ^= 1u;
+        conf[40] = 0.1f;
+        if (pair) {
+            tones[41] ^= 1u;
+            conf[41] = 0.1f;
+        }
+        return HdlcCodec::tryRepairRawNrzi(tones.data(), conf.data(), tones.size(), 1,
+                                            pair ? Level::Double : Level::Single).ok;
+    };
+    for (bool pair : {false, true}) {
+        auto body = testUiFrame(">repair sanity");
+        report("valid candidate reaches sanity check", candidate(body, pair));
+        body[0] |= 1u;
+        report("reject invalid address even with repaired CRC", !candidate(body, pair));
+        if (pair) {
+            body[0] &= 0xFEu;
+            body.back() = 0x01;
+            report("reject non-text byte after two flips", !candidate(body, pair));
+        }
+    }
+}
+
+void testRandomNoiseSample()
 {
     constexpr size_t kNoiseBits = 600000;
     std::mt19937 rng(0xA37E5D12u);
@@ -799,7 +868,9 @@ int main()
     testLowConfNonAdjacentTwoBitFlipRepair();
     testMicETwoBitRepair();
     testTryRepairRawNrziStage0();
-    testZeroFalsePositivesOnRandomNoise();
+    testMalformedBodies();
+    testRepairSanity();
+    testRandomNoiseSample();
 
     if (g_failed == 0) {
         std::printf("All tests passed.\n");
