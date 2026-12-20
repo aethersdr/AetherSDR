@@ -73,8 +73,27 @@ void AprsDigipeaterModel::enqueue(const QByteArray& raw, bool digi,
         m_queue.dequeue();
         emit activity(QStringLiteral("Modem TX queue full; dropping oldest pending frame."));
     }
-    m_queue.enqueue({raw, digi, input, kiss});
+    m_queue.enqueue({raw, digi, input, kiss, ++m_lastFrameId});
     emit queued();
+}
+
+CsmaGate::Decision AprsDigipeaterModel::checkChannel(qint64 nowMs, bool channelBusy)
+{
+    const PendingFrame& frame = m_queue.head();
+    // The last frame may have keyed, been dropped, purged or replaced.
+    if (frame.id != m_waitingFrameId) {
+        m_waitingFrameId = frame.id;
+        m_channelAccess.finishFrame();
+    }
+    if (frame.kiss.fullDuplex) {
+        return {};
+    }
+    CsmaGate::Params params;
+    params.dwaitMs = m_baud <= 300 ? kHfDwaitMs : kVhfDwaitMs;
+    params.slotMs = frame.kiss.slotTimeMs.value_or(params.slotMs);
+    params.persistence = frame.kiss.persistence.value_or(params.persistence);
+    params.draw = !frame.digi;
+    return m_channelAccess.evaluate(nowMs, channelBusy, params);
 }
 
 void AprsDigipeaterModel::receiveFrame(const QByteArray& raw)

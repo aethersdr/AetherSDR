@@ -3,6 +3,7 @@
 #include "core/aprs/AprsFillInDigipeater.h"
 #include "core/aprs/AprsBeacon.h"
 #include "core/TxCoordinator.h"
+#include "core/tnc/CsmaGate.h"
 #include "core/tnc/KissFraming.h"
 #include <QQueue>
 
@@ -21,6 +22,7 @@ public:
         bool digi{false};
         TxCoordinator::Request input;
         kiss::TxParameters kiss; // set by a KISS client for its own frames
+        quint64 id{0};
     };
     static constexpr int kMaxQueueDepth = 64;
     bool isEnabled() const { return m_enabled; }
@@ -37,6 +39,11 @@ public:
     void clear() { m_queue.clear(); }
     const PendingFrame& head() const { return m_queue.head(); }
     PendingFrame dequeue() { return m_queue.dequeue(); }
+    // Whether the head frame may key now, must wait, or waited too long. Needs a
+    // non-empty queue. Only a KISS client that asked for full duplex skips the
+    // check, and only for its own frames.
+    CsmaGate::Decision checkChannel(qint64 nowMs, bool channelBusy);
+    void noteFrameReceived(qint64 nowMs) { m_channelAccess.noteFrameReceived(nowMs); }
     Stats stats() const { return m_engine.stats(); }
     void setMyAddress(const ax25::Address& address);
     ax25::Address myAddress() const { return m_engine.myAddress(); }
@@ -66,6 +73,11 @@ signals:
     void disarmed();
     void activity(const QString& line);
 private:
+    static constexpr int kVhfDwaitMs = 100;
+    static constexpr int kHfDwaitMs = 200;
+    CsmaGate m_channelAccess;
+    quint64 m_lastFrameId{0};
+    quint64 m_waitingFrameId{0};
     TxCoordinator::Request m_txProgram;
     AprsFillInDigipeater m_engine;
     AprsBeacon m_beacon;

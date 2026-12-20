@@ -4,8 +4,6 @@
 #include "models/RadioModel.h"
 #include "models/TxController.h"
 #include <array>
-#include "core/tnc/CsmaGate.h"
-#include "core/tnc/KissFraming.h"
 #include "models/Ax25ReceiveModel.h"
 
 #include <QByteArray>
@@ -38,6 +36,8 @@ class QToolButton;
 class QVBoxLayout;
 
 namespace AetherSDR {
+
+namespace kiss { struct TxParameters; }
 
 class AprsBeacon;
 class AprsDigipeaterModel;
@@ -433,7 +433,6 @@ private:
 
     // Channel access for the modem's shared TX queue.
     QTimer* m_csmaTimer{nullptr};
-    CsmaGate m_csmaGate;
     QElapsedTimer m_csmaClock;
 
     // Shared station-heard log (feeds the terminal MHEARD + quick-connect).

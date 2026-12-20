@@ -146,8 +146,6 @@ constexpr int kAudioCaptureSeconds = 180;
 constexpr int kTxDaxSettleMs = 150;
 constexpr int kTxLeadMs = 200;
 constexpr int kIcomPttConfirmTimeoutMs = 2000;
-constexpr int kCsmaVhfDwaitMs = 100;
-constexpr int kCsmaHfDwaitMs = 200;
 constexpr int kTxChunkMs = 20;
 // TX jitter buffer: how far ahead of real time we keep the radio's TX FIFO.
 // The pacer runs on the GUI thread, which jitters under RX-decode / diagnostics
@@ -2303,7 +2301,6 @@ void Ax25HfPacketDecodeDialog::applyDecodeEnabled(bool enabled)
         if (m_csmaTimer) {
             m_csmaTimer->stop();
         }
-        m_csmaGate.finishFrame();
         if (m_txActive || m_txPendingStream)
             finishTransmit(true, QStringLiteral("modem disabled"));
         if (!m_digi->isEmpty()) {
@@ -2341,7 +2338,7 @@ void Ax25HfPacketDecodeDialog::handleDecodedFrame(
     const auto current = [&] { return guard && context.current(); };
     if (!current()) { return; }
     if (frame.fcsOk) {
-        m_csmaGate.noteFrameReceived(m_csmaClock.elapsed());
+        m_digi->noteFrameReceived(m_csmaClock.elapsed());
     }
     appendFrame(frame, context);
     if (!current()) { return; }
@@ -4016,7 +4013,6 @@ void Ax25HfPacketDecodeDialog::notifyLinksTxDropped(const QByteArray& raw)
 
 void Ax25HfPacketDecodeDialog::dropQueuedTx()
 {
-    m_csmaGate.finishFrame();
     notifyLinksTxDropped(m_digi->dequeue().raw);
 }
 
@@ -4030,7 +4026,6 @@ void Ax25HfPacketDecodeDialog::dropAllQueuedTx()
 void Ax25HfPacketDecodeDialog::maybeStartNextKissTx()
 {
     if (m_digi->isEmpty()) {
-        m_csmaGate.finishFrame();
         return;
     }
     if (m_txActive || m_txPendingStream) {
@@ -4073,23 +4068,15 @@ void Ax25HfPacketDecodeDialog::maybeStartNextKissTx()
         return;
     }
 
-    const AprsDigipeaterModel::PendingFrame& head = m_digi->head();
-    if (!head.input.valid()) {
+    if (!m_digi->head().input.valid()) {
         dropQueuedTx();
         QTimer::singleShot(0, this, [this] { maybeStartNextKissTx(); });
         return;
     }
 
-    // Carrier sense. Only a KISS client that asked for full duplex skips it, and
-    // only for its own frames.
-    if (!head.kiss.fullDuplex && m_receive && m_receive->isEnabled()) {
-        CsmaGate::Params params;
-        params.dwaitMs = (m_shimConfig.baud <= 300) ? kCsmaHfDwaitMs : kCsmaVhfDwaitMs;
-        params.slotMs = head.kiss.slotTimeMs.value_or(params.slotMs);
-        params.persistence = head.kiss.persistence.value_or(params.persistence);
-        params.draw = !head.digi;
+    if (m_receive && m_receive->isEnabled()) {
         const CsmaGate::Decision decision =
-            m_csmaGate.evaluate(m_csmaClock.elapsed(), m_receive->channelBusy(), params);
+            m_digi->checkChannel(m_csmaClock.elapsed(), m_receive->channelBusy());
         if (decision.action == CsmaGate::Action::Wait) {
             scheduleCsmaRetry(decision.waitMs);
             return;
@@ -4104,7 +4091,6 @@ void Ax25HfPacketDecodeDialog::maybeStartNextKissTx()
             return;
         }
     }
-    m_csmaGate.finishFrame();
 
     const auto pending = m_digi->dequeue();
     const QByteArray frame = pending.raw;

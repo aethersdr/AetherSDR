@@ -51,6 +51,28 @@ int main(int argc, char** argv)
     const auto own = model.dequeue();
     check(own.raw == "from operator" && !own.kiss.fullDuplex && !own.kiss.txDelayMs,
           "the operator's next frame keeps the modem's settings");
+    using Action = CsmaGate::Action;
+    client = {};
+    client.persistence = 255;
+    model.setEnabled(true);
+    model.enqueue("repeat", true);
+    check(model.checkChannel(0, true).action == Action::Wait
+              && model.checkChannel(59999, true).action == Action::Wait, "a repeat waits out a busy channel");
+    model.enqueue("ours", false, {}, client);
+    model.setEnabled(false);
+    check(model.checkChannel(60000, true).action == Action::Wait,
+          "a frame behind a purged one gets its own 60 s");
+    check(model.checkChannel(120000, true).action == Action::Drop, "and is dropped after them");
+    check(model.checkChannel(120100, false).waitMs == 100, "VHF leaves 100 ms after a busy channel");
+    model.dequeue();
+    client.fullDuplex = true;
+    model.enqueue("duplex", false, {}, client);
+    model.enqueue("next");
+    check(model.checkChannel(130000, true).action == Action::Key, "full duplex skips the channel check");
+    model.dequeue();
+    check(model.checkChannel(130000, true).action == Action::Wait,
+          "the frame after a full-duplex one still listens first");
+    model.dequeue();
     model.enqueue("stale digi", true);
     check(model.isEmpty(), "late digi delivery refused");
     model.setEnabled(true);
@@ -60,7 +82,7 @@ int main(int argc, char** argv)
     check(model.size() == 64, "all producers share capacity bound");
     check(model.dequeue().raw == "6", "overflow discards oldest");
     model.setBaud(300);
-    check(!model.isEnabled() && disarms == 2, "profile switch disarms");
+    check(!model.isEnabled() && disarms == 3, "profile switch disarms");
     while (!model.isEmpty()) {
         check(!model.dequeue().digi, "profile switch purges only digi");
     }
