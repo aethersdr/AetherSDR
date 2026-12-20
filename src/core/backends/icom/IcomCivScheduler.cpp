@@ -391,6 +391,7 @@ void IcomCivScheduler::expireRead(std::int64_t nowMs)
         recordTransaction(expired, Completion::Timeout, nowMs, responseMs);
         m_stats.lastCompletedKey = expired.request.key;
         m_stats.lastTimeoutKey = expired.request.key;
+        m_timedOutKeys.insert(expired.request.key);
         m_expired.push_back(Expired{std::move(expired), nowMs + kLateReplyGraceMs});
         while (m_expired.size() > kMaxExpiredTracked) {
             m_expired.pop_front();
@@ -690,6 +691,7 @@ IcomCivScheduler::ResetResult IcomCivScheduler::reset(TerminalOutcome outcome) n
     m_queue.clear();
     m_inFlight.clear();
     m_expired.clear();
+    m_timedOutKeys.clear();
     m_generations.clear();
     m_lastDispatchMs = -1;
     m_lastReplyAtMs = -1;

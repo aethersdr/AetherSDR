@@ -50,6 +50,14 @@ struct IcomCivBackendTestAccess {
         IcomStreamTestAccess::capture(*session.m_serial, packets);
         return *session.m_serial;
     }
+    // No reply ever arrives, then the once-a-second link check runs.
+    static void loseEveryReply(IcomCivBackend& backend)
+    {
+        const qint64 start = backend.nowMs();
+        for (int i = 1; i <= 20; ++i) { backend.pumpCiv(start + i * 1000); }
+        backend.onLinkTick();
+        (void)backend.m_civScheduler.reset();
+    }
     static void captureUplink(IcomCivBackend& backend,
                               std::vector<std::vector<std::uint8_t>>& packets)
     {
@@ -1729,6 +1737,20 @@ int main(int argc, char** argv)
                         + (first ? " on then off" : " off then on") + " sends both requests";
                     check(firstIssued && Access::sentOrQueued(backend, wire(!first)), label.c_str());
                 }
+                // Switch on, lose the whole exchange, and ask again.
+                IcomCivBackend backend;
+                Access::prepare(backend, 0x8e);
+                const auto rx = static_cast<std::uint8_t>(receiver);
+                const auto on = item.perReceiver
+                    ? buildFrameSub(0x50, 0x29, rx, std::array<std::uint8_t, 3>{0x16, item.function, 1})
+                    : buildFrameSub(0x50, 0x16, item.function, std::array<std::uint8_t, 1>{1});
+                item.set(backend, receiver, true);
+                Access::loseEveryReply(backend);
+                Access::clearCommands(backend);
+                item.set(backend, receiver, true);
+                const std::string label = std::string(item.name) + (receiver ? " SUB" : "")
+                    + " is sent again after its replies were lost";
+                check(Access::sentOrQueued(backend, on), label.c_str());
             }
         }
     }

@@ -8839,7 +8839,9 @@ void IcomCivBackend::onLinkTick()
         m_civBacklogIncidentReported = false;
     }
     if (schedulerStats.timeouts > m_schedulerTimeoutsReported) {
-        clearConfirmedEnableGuard(schedulerStats.lastTimeoutKey);
+        for (const std::string& key : m_civScheduler.takeTimedOutKeys()) {
+            clearConfirmedEnableGuard(key);
+        }
         qCWarning(lcIcomScheduler)
             << "CI-V read timeout; scheduler recovered"
             << "timeouts" << schedulerStats.timeouts
