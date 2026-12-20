@@ -17,7 +17,7 @@
 #  - tune 06 01 with RF: 06 01 00 00, then 06 00 00 10 1.5 s later;
 #  - with RF, a power record every 200 ms (auto-status).
 # Modes:
-#  idle; rfawake (RF from 0.3 s); rflate / rflatemute (RF from 3 s; the
+#  idle; rfawake (RF from 0.3 s, 9.5 W reports); rfhigh (the same at 90 W); rflate / rflatemute (RF from 3 s; the
 #  latter drops the first on-air write, not carried out); mutestep (the
 #  first step's reply is lost, the step is carried out); bypassed (starts
 #  bypassed, nothing held: a toggle engages at C 0 / L 0); chainmiss (the
@@ -66,7 +66,7 @@ RL = 0.035
 buf=b""; last=None; awake=False; t0=time.time()
 once=set()
 sentrf=False
-rf_at = {"rfawake":0.3, "rflate":3.0, "rflatemute":3.0, "tunemute":0.3, "jump":0.3}.get(mode)
+rf_at = {"rfawake":0.3, "rfhigh":0.3, "rflate":3.0, "rflatemute":3.0, "tunemute":0.3, "jump":0.3}.get(mode)
 rf = False
 muted = False
 sentk=-1
@@ -93,6 +93,8 @@ while time.time()-t0 < runfor:
                 os.write(m,bytes.fromhex("FF000000001C")); time.sleep(0.1); os.write(m,b"\xFB"); awake=False
     if rf_at is not None and not sentrf and t>rf_at:
         os.write(m,bytes.fromhex("FA")+bytes.fromhex("FF0100000014")); awake=True; sentrf=True; rf=True; next_rec=t+0.2
+    if rf and t >= next_rec and mode == "rfhigh":
+        os.write(m,bytes([0xFF,0x09,0x00,0x00,0x50,flags()])); next_rec=t+0.2   # 90 W
     if rf and t >= next_rec and mode in ("rfawake","rflate","rflatemute","burst","autotune","tunemute","jump"):
         os.write(m,bytes([0xFF,0x00,0x95,0x00,0x05,flags()])); next_rec=t+0.2   # 9.5 W
     # Front-panel and RF events at 7 s

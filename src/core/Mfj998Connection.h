@@ -90,10 +90,9 @@ public:
     bool restoreAvailable() const { return m_snap.valid && m_snap.eligible; }
     // The rig's TX status: no read is started while it transmits.
     void setTransmitting(bool on) { m_transmitting = on; }
-    // Forward power on the line in watts (the RF-KIT's reading, the amp being
-    // ahead of the tuner). L / C may be changed on the air only at or under
-    // kHotMaxWatts, read within the last kHotPowerFreshMs.
-    void setLinePower(double watts, double refWatts = -1);
+    // L / C may be changed on the air only at or under kHotMaxWatts, by the
+    // tuner's own power report from the last kHotPowerFreshMs. The tuner is
+    // the only power source: no amplifier or other device is read.
     static constexpr double kHotMaxWatts = 20.0;  // MFJ-998 manual: manual tuning under 20 W
     static constexpr qint64 kHotPowerFreshMs = 1000;
 
@@ -104,9 +103,8 @@ public:
     // most three times a connection); nothing is written otherwise.
     void setTelemetryPreference(int value);
     int telemetryPreference() const { return m_telemetryWant; }
-    // Diagnostic: every raw FF record logged with the RF-KIT's readings over
-    // the same window, and every amp reading while the tuner is awake; the
-    // applet shows the raw reading (no smoothing).
+    // Diagnostic: every raw FF record logged; the applet shows the raw
+    // reading (no smoothing).
     void setDiagnostic(bool on);
 
     // Sends FE FE 06 01 01 00 F8 FD once, never again by itself. Returns false with a reason
@@ -169,18 +167,10 @@ private:
     int m_telemetryTries = 0;  // auto-status writes this connection (at most 3)
     bool m_telemetryBlockLogged = false;  // "not written, control off" logged once per connection
     bool m_diag = false;
-    struct AmpWindow {
-        int n = 0;
-        double sum = 0, sumSqrt = 0, max = 0, last = -1;
-        qint64 lastAtMs = -1;
-    };
-    AmpWindow m_ampWin;  // RF-KIT readings since the last FF record (diagnostic)
     qint64 m_diagPrevRecMs = -1;
-    double m_linePowerW = -1;
-    qint64 m_linePowerAtMs = -1;
     struct OverStats {
         int n = 0;
-        double sum = 0, max = 0, refMax = 0, ampMax = -1;
+        double sum = 0, max = 0, refMax = 0;
         int swrTenths = -1;  // the last 10 40 read during the over
         qint64 startMs = 0;
     };
@@ -199,7 +189,7 @@ private:
     void endOver();
     double m_tunerPowerW = -1;  // the tuner's own forward power (auto-status records)
     qint64 m_tunerPowerAtMs = -1;
-    bool powerNow(double* w) const;  // the tuner's reading if fresh, else the amp's
+    bool powerNow(double* w) const;  // the tuner's own reading, if fresh
     QTimer* m_pollTimer = nullptr;  // when the next round starts
     QTimer* m_periodicTimer = nullptr;  // every 60 s
     QTimer* m_stepTimer = nullptr;  // timeouts and gaps inside a round

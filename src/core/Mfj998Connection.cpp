@@ -238,12 +238,8 @@ void Mfj998Connection::onReadyRead()
         }
         changed = true;
         if (m_diag && e.kind == Mfj998::EventKind::Record) {
-            // One line per raw record against the RF-KIT over the same window
-            // (its readings since the previous record): mean power, mean of
-            // sqrt (an average of voltage, squared), max and the last one.
-            const AmpWindow& a = m_ampWin;
             qCInfo(lcMfj998).noquote() << QStringLiteral(
-                "MFJ-998 diag: rec cfg=%1 t=%2 dt=%3 raw=%4 fwd=%5 ref=%6 flags=%7 awake=%8 | amp n=%9 mean=%10 vmean2=%11 max=%12 last=%13 lastAge=%14")
+                "MFJ-998 diag: rec cfg=%1 t=%2 dt=%3 raw=%4 fwd=%5 ref=%6 flags=%7 awake=%8")
                                               .arg(m_tracker.status().autoStatus < 0 ? QStringLiteral("?") : cfgHex(m_tracker.status().autoStatus).remove(' '))
                                               .arg(now)
                                               .arg(m_diagPrevRecMs < 0 ? -1 : now - m_diagPrevRecMs)
@@ -251,19 +247,8 @@ void Mfj998Connection::onReadyRead()
                                               .arg(Mfj998::watts(e.fwd), 0, 'f', 1)
                                               .arg(Mfj998::watts(e.ref), 0, 'f', 1)
                                               .arg(QString::number(e.flags, 16).rightJustified(2, QLatin1Char('0')).toUpper())
-                                              .arg(m_tracker.status().awake ? 1 : 0)
-                                              .arg(a.n)
-                                              .arg(a.n ? a.sum / a.n : 0, 0, 'f', 1)
-                                              .arg(a.n ? (a.sumSqrt / a.n) * (a.sumSqrt / a.n) : 0, 0, 'f', 1)
-                                              .arg(a.max, 0, 'f', 0)
-                                              .arg(a.last, 0, 'f', 0)
-                                              .arg(a.lastAtMs < 0 ? -1 : now - a.lastAtMs);
+                                              .arg(m_tracker.status().awake ? 1 : 0);
             m_diagPrevRecMs = now;
-            const double keepLast = m_ampWin.last;
-            const qint64 keepAt = m_ampWin.lastAtMs;
-            m_ampWin = AmpWindow();
-            m_ampWin.last = keepLast;
-            m_ampWin.lastAtMs = keepAt;
         }
         // The key-down record (first after FA) carries the previous over's
         // measurement: it is not part of this over's peak or average.
@@ -659,69 +644,34 @@ Mfj998Connection::Op Mfj998Connection::readOp(Mfj998::Query q)
 
 bool Mfj998Connection::powerNow(double* w) const
 {
+    // The tuner's own forward power, if reported within kHotPowerFreshMs.
+    // No other device is read.
     const qint64 now = m_clock.elapsed();
-    // The higher of the fresh readings: the tuner's looks like a short average
-    // (SSB read under 10 % of the amp's peaks, 2026-12-15), the amp's is close
-    // to the peak, and the relays see the peaks.
-    bool any = false;
     *w = 0;
     if (m_tunerPowerAtMs >= 0 && now - m_tunerPowerAtMs <= kHotPowerFreshMs) {
-        *w = std::max(*w, m_tunerPowerW);
-        any = true;
+        *w = std::max(0.0, m_tunerPowerW);
+        return true;
     }
-    if (m_linePowerAtMs >= 0 && now - m_linePowerAtMs <= kHotPowerFreshMs) {
-        *w = std::max(*w, m_linePowerW);
-        any = true;
-    }
-    return any;
+    return false;
 }
 
 void Mfj998Connection::endOver()
 {
     m_swrReadAtMs = -1;
-    // One line per over: the tuner's readings (key-down record left out)
-    // against the amp's.
+    // One line per over: the tuner's readings (key-down record left out).
     if (m_overOpen && m_over.n > 0) {
-        qCInfo(lcMfj998).noquote() << QStringLiteral("MFJ-998: over %1 s - tuner %2 readings, avg %3 W, max %4 W, max ref %5 W | amp max %6")
+        qCInfo(lcMfj998).noquote() << QStringLiteral("MFJ-998: over %1 s - tuner %2 readings, avg %3 W, max %4 W, max ref %5 W")
                                           .arg((m_overLastMs - m_over.startMs) / 1000.0, 0, 'f', 1)
                                           .arg(m_over.n)
                                           .arg(m_over.sum / m_over.n, 0, 'f', 1)
                                           .arg(m_over.max, 0, 'f', 1)
-                                          .arg(m_over.refMax, 0, 'f', 1)
-                                          .arg(m_over.ampMax >= 0 ? QStringLiteral("%1 W").arg(m_over.ampMax, 0, 'f', 0) : QStringLiteral("-"));
+                                          .arg(m_over.refMax, 0, 'f', 1);
     }
     if (m_overOpen && m_over.n > 0) {
         m_lastOverStats = m_over;
     }
     m_over = OverStats();
     m_overOpen = false;
-}
-
-void Mfj998Connection::setLinePower(double watts, double refWatts)
-{
-    m_linePowerW = watts;
-    m_linePowerAtMs = m_clock.elapsed();
-    if (m_diag) {
-        m_ampWin.n++;
-        m_ampWin.sum += std::max(0.0, watts);
-        m_ampWin.sumSqrt += std::sqrt(std::max(0.0, watts));
-        m_ampWin.max = std::max(m_ampWin.max, watts);
-        m_ampWin.last = watts;
-        m_ampWin.lastAtMs = m_linePowerAtMs;
-        if (watts >= 1 || m_tracker.status().awake || m_overOpen) {
-            qCInfo(lcMfj998).noquote() << QStringLiteral("MFJ-998 diag: amp t=%1 fwd=%2 ref=%3")
-                                              .arg(m_linePowerAtMs)
-                                              .arg(watts, 0, 'f', 0)
-                                              .arg(refWatts, 0, 'f', 0);
-        }
-    }
-    if (m_tracker.status().awake || m_overOpen) {
-        m_over.ampMax = std::max(m_over.ampMax, watts);
-    }
-    if (m_pollState != PollState::Idle && !m_pollQueue.isEmpty() && relayMove(m_pollQueue.first())
-        && watts > kHotMaxWatts) {
-        endPoll("over 20 W on the line");
-    }
 }
 
 bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* reason)
@@ -1638,7 +1588,6 @@ void Mfj998Connection::setDiagnostic(bool on)
         return;
     }
     m_diag = on;
-    m_ampWin = AmpWindow();
     m_diagPrevRecMs = -1;
     qCInfo(lcMfj998).noquote() << "MFJ-998 diag:" << (on ? "on" : "off");
     publish();
