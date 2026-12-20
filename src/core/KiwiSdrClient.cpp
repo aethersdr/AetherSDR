@@ -1004,7 +1004,8 @@ void KiwiSdrClient::setTrackedSlice(int sliceId, double frequencyMhz,
     const bool bandChanged =
         (!m_trackedBandName.isEmpty() || !normalizedBandName.isEmpty())
         && m_trackedBandName != normalizedBandName;
-    if (m_cquamDsp && !qFuzzyCompare(m_trackedFrequencyMhz, frequencyMhz)) {
+    // Same threshold as the Flex path: a small nudge stays locked.
+    if (m_cquamDsp && std::abs(frequencyMhz - m_trackedFrequencyMhz) * 1e6 > 100.0) {
         m_cquamDsp->reset();   // a new carrier: reacquire instead of slewing
     }
     m_trackedSliceId = sliceId;

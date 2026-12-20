@@ -2679,6 +2679,8 @@ private:
     bool m_cquamMutedSlice{false};   // slice audio_mute is ours to restore
     bool m_cquamPrevMute{false};
     QList<QMetaObject::Connection> m_cquamConns;
+    QList<QMetaObject::Connection> m_cquamFlexConns;   // Flex path only
+    QMetaObject::Connection m_cquamPanConn;
     void setCquamForSlice(int sliceId, bool on);
     void routeCquam();
     void setKiwiCquamEnabled(int sliceId, bool on);

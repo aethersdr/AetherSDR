@@ -1768,51 +1768,21 @@ bool MainWindow::startCquamFlex(SliceModel* s)
 #endif
 
     const QString panId = s->panId();
-    auto centerPanAtSlice = [this, s]() -> bool {
-        const QString id = s->panId();
-        if (id.isEmpty()) {
-            return false;
-        }
-        const double freq = s->frequency();
-        auto* pan = m_radioModel.panadapter(id);
-        if (pan && qFuzzyCompare(m_radioModel.effectivePanCenterMhz(id), freq)) {
-            return qFuzzyCompare(pan->centerMhz(), freq);
-        }
-        return m_radioModel.requestPanCenter(id, freq);
+    const RadioControlSession iqSession = m_radioModel.controlSession();
+    auto makeBinder = [this, iqSession](PanadapterModel* pan) {
+        const QPointer<PanadapterModel> iqPan(pan);
+        return [this, iqSession, iqPan](const QString& id, int channel) {
+            return iqPan && iqPan->panId() == id && m_radioModel.controlSessionCurrent(iqSession)
+                && m_radioModel.panadapter(id) == iqPan
+                && m_radioModel.requestPanIqBinding(iqPan, channel) != ReceiveDispatch::Unsupported;
+        };
     };
 
     auto demod = std::make_unique<CquamDemodulator>();
-    const RadioControlSession iqSession = m_radioModel.controlSession();
-    const QPointer<PanadapterModel> iqPan(m_radioModel.panadapter(panId));
-    demod->setIqPanBinder([this, iqSession, iqPan](const QString& id, int channel) {
-        return iqPan && iqPan->panId() == id && m_radioModel.controlSessionCurrent(iqSession)
-            && m_radioModel.panadapter(id) == iqPan
-            && m_radioModel.requestPanIqBinding(iqPan, channel) != ReceiveDispatch::Unsupported;
-    });
+    demod->setIqPanBinder(makeBinder(m_radioModel.panadapter(panId)));
     demod->setVolume(s->audioGain());
     demod->setPan(s->audioPan());
     demod->setAudioBandwidthHz(static_cast<float>(std::max(std::abs(s->filterLow()), std::abs(s->filterHigh()))));
-
-    // Offset of the slice inside the pan-centred IQ window; recentre the pan
-    // only when the slice would leave it (same policy as WFM).
-    auto applyOffset = [this, s, centerPanAtSlice](double sliceMhz) {
-        if (!m_cquamDemod) {
-            return;
-        }
-        auto* pan = m_radioModel.panadapter(s->panId());
-        if (!pan) {
-            return;
-        }
-        const float offsetHz = static_cast<float>((sliceMhz - pan->centerMhz()) * 1e6);
-        const float maxHz = m_cquamDemod->maxFreqOffsetHz();
-        if (std::abs(offsetHz) <= maxHz) {
-            m_cquamDemod->setFreqOffsetHz(offsetHz);
-        } else if (centerPanAtSlice()) {
-            m_cquamDemod->setFreqOffsetHz(0.0f);
-        } else {
-            m_cquamDemod->setFreqOffsetHz(std::clamp(offsetHz, -maxHz, maxHz));
-        }
-    };
 
     if (!demod->start(&m_radioModel.daxIqModel(), panId)) {
         statusBar()->showMessage(tr("C-QUAM stereo needs DAX IQ channel 1 to be free."), 5000);
@@ -1820,6 +1790,39 @@ bool MainWindow::startCquamFlex(SliceModel* s)
     }
     m_cquamDemod = std::move(demod);
     CquamDemodulator* d = m_cquamDemod.get();
+
+    // Offset of the slice inside the pan-centred IQ window. A retune may
+    // recentre the pan (same policy as WFM). A pan or filter change must not,
+    // or it would fight the operator's drag: mono takes over instead.
+    auto applyOffset = [this, s](bool mayRecenter) {
+        if (!m_cquamDemod) {
+            return;
+        }
+        auto* pan = m_radioModel.panadapter(s->panId());
+        if (!pan) {
+            return;
+        }
+        const double freq = s->frequency();
+        float offsetHz = static_cast<float>((freq - pan->centerMhz()) * 1e6);
+        bool inWindow = std::abs(offsetHz) <= m_cquamDemod->maxFreqOffsetHz();
+        if (!inWindow && mayRecenter
+            && !qFuzzyCompare(m_radioModel.effectivePanCenterMhz(s->panId()), freq)
+            && m_radioModel.requestPanCenter(s->panId(), freq)) {
+            offsetHz = 0.0f;
+            inWindow = true;
+        }
+        if (inWindow) {
+            m_cquamDemod->setFreqOffsetHz(offsetHz);
+        }
+        m_cquamDemod->setSuspended(!inWindow);
+    };
+    auto followPan = [this, s, applyOffset]() {
+        disconnect(m_cquamPanConn);
+        if (auto* pan = m_radioModel.panadapter(s->panId())) {
+            m_cquamPanConn = connect(pan, &PanadapterModel::infoChanged, this,
+                                     [applyOffset]() { applyOffset(false); });
+        }
+    };
 
     connect(d, &CquamDemodulator::audioReady,
             m_audio, &AudioEngine::feedDecodedSpeech, Qt::QueuedConnection);
@@ -1831,13 +1834,29 @@ bool MainWindow::startCquamFlex(SliceModel* s)
             slice->setCquamPilotLocked(locked);
         }
     });
-    m_cquamConns << connect(s, &SliceModel::audioGainChanged, d, [d](float g) { d->setVolume(g); });
-    m_cquamConns << connect(s, &SliceModel::audioPanChanged, d, [d](int pan) { d->setPan(pan); });
-    m_cquamConns << connect(s, &SliceModel::filterChanged, d, [d](int lo, int hi) {
+    connect(d, &CquamDemodulator::iqRateChanged, this, [applyOffset]() { applyOffset(true); });
+    // Dropped in stopCquamFlex(), so reroutes don't stack handlers.
+    m_cquamFlexConns << connect(s, &SliceModel::audioGainChanged, d, [d](float g) { d->setVolume(g); });
+    m_cquamFlexConns << connect(s, &SliceModel::audioPanChanged, d, [d](int pan) { d->setPan(pan); });
+    m_cquamFlexConns << connect(s, &SliceModel::filterChanged, this, [d, applyOffset](int lo, int hi) {
         d->setAudioBandwidthHz(static_cast<float>(std::max(std::abs(lo), std::abs(hi))));
+        applyOffset(false);
     });
-    m_cquamConns << connect(s, &SliceModel::frequencyChanged, this, applyOffset);
-    applyOffset(s->frequency());
+    m_cquamFlexConns << connect(s, &SliceModel::frequencyChanged, this,
+                                [applyOffset]() { applyOffset(true); });
+    m_cquamFlexConns << connect(s, &SliceModel::panIdChanged, this,
+        [this, d, makeBinder, followPan, applyOffset,
+         boundPan = QPointer<PanadapterModel>(m_radioModel.panadapter(panId))](const QString& id) mutable {
+            if (boundPan) {
+                m_radioModel.requestPanIqBinding(boundPan, 0);
+            }
+            boundPan = m_radioModel.panadapter(id);
+            d->rebindPan(id, makeBinder(boundPan));
+            followPan();
+            applyOffset(true);
+        });
+    followPan();
+    applyOffset(true);
     qCInfo(lcAudio) << "C-QUAM: slice" << s->sliceId() << "decoding Flex DAX IQ on pan" << panId;
     return true;
 }
@@ -1862,6 +1881,11 @@ void MainWindow::stopCquamFlex()
     if (!m_cquamDemod) {
         return;
     }
+    for (const QMetaObject::Connection& c : std::as_const(m_cquamFlexConns)) {
+        disconnect(c);
+    }
+    m_cquamFlexConns.clear();
+    disconnect(m_cquamPanConn);
     disconnect(m_cquamDemod.get(), nullptr, this, nullptr);
     m_cquamDemod.reset();
     setCquamSliceMuted(false);

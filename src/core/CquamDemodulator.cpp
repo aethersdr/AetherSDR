@@ -41,6 +41,7 @@ bool CquamDemodulator::start(DaxIqModel* daxIq, const QString& panId)
     m_daxIq = daxIq;
     m_panId = panId;
     m_panSent = false;
+    m_suspended = false;
     connect(daxIq, &DaxIqModel::iqSamplesReady, this, &CquamDemodulator::onIqSamples);
     connect(daxIq, &DaxIqModel::streamChanged, this, &CquamDemodulator::onStreamChanged);
     if (!daxIq->createStream(DAX_CHANNEL)) {
@@ -102,6 +103,34 @@ void CquamDemodulator::setFreqOffsetHz(float offsetHz)
     }
 }
 
+void CquamDemodulator::setSuspended(bool suspended)
+{
+    if (suspended == m_suspended) {
+        return;
+    }
+    m_suspended = suspended;
+    if (!suspended) {
+        if (m_dsp) {
+            m_dsp->reset();
+        }
+        return;
+    }
+    setFlowing(false);
+    if (m_lastPilotLocked) {
+        m_lastPilotLocked = false;
+        emit pilotLockChanged(false);
+    }
+}
+
+void CquamDemodulator::rebindPan(const QString& panId,
+                                 std::function<bool(const QString&, int)> binder)
+{
+    m_panId = panId;
+    m_iqPanBinder = std::move(binder);
+    m_panSent = false;
+    onStreamChanged(DAX_CHANNEL);
+}
+
 float CquamDemodulator::maxFreqOffsetHz() const
 {
     // The 48 kHz default rate's value until the stream reports its own rate.
@@ -118,6 +147,7 @@ void CquamDemodulator::ensureDsp(int iqRateHz)
     m_dsp->setFreqOffsetHz(m_freqOffsetHz);
     qCInfo(lcAudio) << "CquamDemodulator: IQ rate" << iqRateHz << "Hz, max offset"
                     << m_dsp->maxFreqOffsetHz() << "Hz";
+    emit iqRateChanged();
 }
 
 void CquamDemodulator::onStreamChanged(int channel)
@@ -145,6 +175,9 @@ void CquamDemodulator::onIqSamples(int channel, QVector<float> iq, int sampleRat
         return;
     }
     ensureDsp(sampleRate > 0 ? sampleRate : 48000);
+    if (m_suspended) {
+        return;
+    }
 
     double power = 0.0;
     for (float v : iq) {

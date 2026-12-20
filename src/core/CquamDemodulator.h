@@ -46,12 +46,19 @@ public:
     void setPan(int pan) { m_pan = std::clamp(pan, 0, 100); }
     void setAudioBandwidthHz(float hz);
     void  setFreqOffsetHz(float offsetHz);
+    // The carrier is outside the IQ window: stop producing audio, so the
+    // radio's mono AM takes over, until it is back inside.
+    void setSuspended(bool suspended);
+    // Move the channel to another pan without recreating the stream.
+    void rebindPan(const QString& panId, std::function<bool(const QString&, int)> binder);
     float maxFreqOffsetHz() const;
 
 signals:
     void audioReady(const QByteArray& stereoFloat24k);
     void pilotLockChanged(bool locked);
     void flowingChanged(bool flowing);
+    // The stream reported its rate, so maxFreqOffsetHz() has changed.
+    void iqRateChanged();
 
 private slots:
     void onIqSamples(int channel, QVector<float> iqInterleaved, int sampleRate);
@@ -69,6 +76,7 @@ private:
     bool    m_panSent{false};
     bool    m_active{false};
     bool    m_flowing{false};
+    bool    m_suspended{false};
     bool    m_lastPilotLocked{false};
     float   m_volume{1.0f};
     int     m_pan{50};

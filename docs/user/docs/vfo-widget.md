@@ -90,7 +90,7 @@ The slice's filter width sets the audio bandwidth. One slice at a time can use *
 
 Where the stereo comes from depends on the slice's receiver:
 
-- **FlexRadio:** AetherSDR decodes the panadapter's DAX IQ on channel 1 and mutes the radio's own AM audio for that slice while stereo is playing. If the IQ stops, the radio's mono audio comes back by itself. It needs a radio with DAX IQ and DAX IQ channel 1 free (not used by WFM, the DAX IQ applet or TCI), and it can't run while RADE is active.
+- **FlexRadio:** AetherSDR decodes the panadapter's DAX IQ on channel 1 and mutes the radio's own AM audio for that slice while stereo is playing. If the IQ stops, the radio's mono audio comes back by itself. Turning **Stereo** on or retuning may recentre the panadapter on the slice; if you drag the panadapter too far from the station, you hear mono until it is back in range. The stereo audio plays even if the slice was muted beforehand. It needs a radio with DAX IQ and DAX IQ channel 1 free (not used by WFM, the DAX IQ applet or TCI), and it can't run while RADE is active.
 - **KiwiSDR or Web-888:** when the slice uses one as its RX antenna, AetherSDR asks the receiver for IQ and decodes it. See [KiwiSDR and Web-888](./kiwisdr-and-web-888.md).
 
 ### Filter widen and narrow shortcuts
