@@ -5038,11 +5038,6 @@ void IcomCivBackend::pumpCiv(qint64 nowMs)
                 command->completion.finish();
             }
         });
-        // ROUTINE = the high-rate loops only.  `>= Ptt` also swept up Control and
-        // Maintenance, which hid the startup snapshot and the scope on/output
-        // writes from the default `civ trace` — the frames behind the documented
-        // number-one "black panadapter" cause. Before the scheduler every outbound
-        // frame was shown; keep it that way for everything but the pollers.
         const bool routineDispatch = dispatch->priority == IcomCivScheduler::Priority::Ptt
             || dispatch->priority == IcomCivScheduler::Priority::ActiveMeter;
         traceCiv(/*outbound=*/true, dispatch->frame, routineDispatch);
@@ -5086,8 +5081,6 @@ void IcomCivBackend::pumpCiv(qint64 nowMs)
         m_session->sendCiv(dispatch->frame, dispatch->txCommand, std::move(replayAllowed));
         noteScopeEdgeDispatched(*dispatch, nowMs);
         if (dispatch->key == "scope.edgewin") {
-            // The hold and the blank-sweep drop run from the wire, not the queue:
-            // behind a memory recall's writes an edge write can wait seconds.
             m_scopeEdgeHoldUntilMs = nowMs + kScopeEdgeHoldMs;
             m_scopeBlankSweepUntilMs = nowMs + kScopeBlankSweepMs;
         } else if (hasDualReceivers() && dispatch->supersedes
@@ -6393,9 +6386,6 @@ void IcomCivBackend::setSliceNoiseReduction(int receiver, bool on, int level)
         sendUserCommand(wrap(cmdSetFunction(addr, func::kNoiseReduce, on ? 1 : 0)));
     }
     if (on) {
-        // The level register survives the function being switched off, so pushing
-        // it while disabled would silently change what the operator gets back when
-        // they re-enable. Only touch it when it can take effect.
         sendUserCommand(wrap(cmdSetLevel(addr, level::kNrLevel, nrPercentToRaw(level))));
     }
 }
@@ -8799,9 +8789,6 @@ void IcomCivBackend::onMeterTick()
             const MeterSpec* spec = meterSpecFor(id);
             if (!spec)
                 continue;
-            // Deliberately NOT sendUserCommand(): a meter poll must not reset the
-            // scheduler's own user-command guard, or metering would permanently
-            // suppress itself.
             const auto frame = cmdReadMeter(m_session->civAddress(), spec->sub);
             queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::ActiveMeter);
         }
@@ -8917,9 +8904,6 @@ void IcomCivBackend::onLinkTick()
         } else if (hasSelectedBandDualwatch()) {
             pollSelectedBandRadio();
         } else {
-            // CI-V Transceive is a low-latency hint, not a subscription. Queue bounded
-            // reconciliation groups; the scheduler turns them into one paced stream,
-            // coalesces duplicates and lets an operator command overtake all of them.
             const std::uint8_t addr = m_session->civAddress();
             const auto queueControl = [this](const std::vector<std::uint8_t>& frame) {
                 queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Control);
@@ -8939,8 +8923,6 @@ void IcomCivBackend::onLinkTick()
                 }
             }
 
-            // Switches whose front-panel state must feel live. NR/NB were the measured
-            // failure: Transceive sometimes announced them and sometimes did not.
             for (std::uint8_t fn : {func::kAutoNotch, func::kManualNotch,
                                     func::kNoiseReduce, func::kNoiseBlanker}) {
                 queueControl(cmdReadFunction(addr, fn));
@@ -9031,9 +9013,6 @@ void IcomCivBackend::onLinkTick()
                         addr, repeaterTone::kDtcs));
                 }
             }
-            // SET-menu changes can originate on the front panel. Refresh slowly: they
-            // are troubleshooting state, not interactive controls, and share this CI-V
-            // stream with tuning and meters.
             if (phase % 12 == 0) {
                 if (profile.setMenu.voxDelayItem >= 0) {
                     queueControl(cmdReadSetting(addr, profile.setMenu.voxDelayItem));
