@@ -1714,7 +1714,7 @@ void VfoWidget::buildTabContent()
         m_cquamBtn->setToolTip(tr("Decode C-QUAM AM stereo (AM and SAM modes)"));
         m_cquamBtn->setCheckable(true);
         m_cquamBtn->setFixedHeight(20);
-        m_cquamBtn->setStyleSheet(kDspToggle + kDisabledBtn);
+        AetherSDR::ThemeManager::instance().applyStyleSheet(m_cquamBtn, kDspToggle + kDisabledBtn);
         m_cquamBtn->hide();
         connect(m_cquamBtn, &QPushButton::toggled, this, [this](bool on) {
             if (!m_slice) {
