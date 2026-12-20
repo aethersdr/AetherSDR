@@ -130,7 +130,9 @@ bool decodeAndCheckRawNrzi(const uint8_t* rawBits,
         }
     }
 
-    if (bitIndex != 0 || byteCount < kMinFrameBytes || crc != kCrcValidResidue) {
+    // The closing flag is outside this buffer. Five trailing ones still
+    // require their own stuffed zero, even when the CRC is already valid.
+    if (ones == 5 || bitIndex != 0 || byteCount < kMinFrameBytes || crc != kCrcValidResidue) {
         return false;
     }
 
@@ -563,7 +565,8 @@ HdlcCodec::FcsRepairResult HdlcCodec::tryRepairRawNrzi(const uint8_t* rawBits,
                   });
     }
 
-    // Stage 1: single raw NRZI bit flip (equivalent to Dire Wolf -F 1).
+    // Stage 1 uses the single-bit search of Dire Wolf -F 1. Candidate
+    // acceptance follows our own AX.25 sanity checks below.
     for (size_t k = 0; k < count; ++k) {
         const size_t idx = order[k];
         if (decodeAndCheckRawNrzi(rawBits, count, prevNrzi, idx, kNoFlip,

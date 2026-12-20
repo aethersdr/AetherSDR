@@ -23,7 +23,7 @@ public:
 
     enum class FcsFixLevel : uint8_t {
         None   = 0,
-        Single = 1, // Up to 1 raw NRZI bit flip (equivalent to Dire Wolf -F 1)
+        Single = 1, // One raw NRZI bit flip with AX.25 sanity checks
         Double = 2, // Single + adjacent 2-raw-bit + confidence-gated top-K 2-raw-bit pairs
     };
 
