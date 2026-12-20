@@ -466,9 +466,9 @@ Kat500Applet::Kat500Applet(QWidget* parent) : CanonApplet(parent)
     m_follow = new QCheckBox(tr("Follow TX frequency"), this);
     m_follow->setObjectName("katFollowTx");
     m_follow->setAccessibleDescription(
-        tr("Follow the effective TX slice frequency including split and XIT. This sends frequency requests "
-           "only; it does not key a radio. Default off."));
-    m_follow->setChecked(prefs.value("FollowTx").toBool(false));
+        tr("Follow the effective TX slice frequency including split and XIT. This is on by default. "
+           "It sends frequency requests only and does not key a radio."));
+    m_follow->setChecked(prefs.value("FollowTx").toBool(true));
     settings->addWidget(m_follow);
     auto* preTune = button(tr("Pre-tune bands…"), "katPreTuneBands", settings);
     preTune->setAccessibleName(tr("KAT500 pre-tune bands"));
