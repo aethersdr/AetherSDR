@@ -2323,6 +2323,7 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
     mp.gatewareSidetone = m_hw.hasGatewareSidetone();
     mp.sidetoneVolume   = hl2::sidetoneVolumeFor(m_cwSidetoneOn, m_cwMonitorGainPct);
     mp.sidetonePitchHz  = m_cwPitchHz;
+    mp.cwHangTimeMs     = m_cwBreakInDelayMs;
     mp.gatewareKeyer    = m_hw.hasGatewareKeyer();
     mp.keyer            = m_cwKeyer;
     mp.cl1RefClock = m_hw.cl1RefClock;
@@ -3004,8 +3005,12 @@ ReceiveDispatch Hl2Backend::requestTransmitControl(const TransmitControlRequest&
         m_cwKeyer.swapPaddles = std::get<bool>(request.value);
         pushGatewareKeyer();
         return ReceiveDispatch::LocalOnly;
+    case Field::CwDelay:
+        m_cwBreakInDelayMs = std::get<int>(request.value);
+        pushGatewareSidetone();
+        return ReceiveDispatch::LocalOnly;
     case Field::ProcessorEnabled: case Field::ProcessorLevel:
-    case Field::CwBreakIn: case Field::CwDelay: case Field::CwMonitorPan:
+    case Field::CwBreakIn: case Field::CwMonitorPan:
         return ReceiveDispatch::LocalOnly;
     case Field::MicInput:
         return std::get<QString>(request.value) == QLatin1String("PC")
@@ -4227,11 +4232,12 @@ void Hl2Backend::pushGatewareSidetone()
         m_pendingConnect->mp.gatewareSidetone = present;
         m_pendingConnect->mp.sidetoneVolume = volume;
         m_pendingConnect->mp.sidetonePitchHz = m_cwPitchHz;
+        m_pendingConnect->mp.cwHangTimeMs = m_cwBreakInDelayMs;
     }
     if (m_metis) {
         QMetaObject::invokeMethod(m_metis, "setGatewareSidetone", Qt::QueuedConnection,
                                   Q_ARG(bool, present), Q_ARG(int, volume),
-                                  Q_ARG(int, m_cwPitchHz));
+                                  Q_ARG(int, m_cwPitchHz), Q_ARG(int, m_cwBreakInDelayMs));
     }
 }
 
@@ -4471,6 +4477,14 @@ void Hl2Backend::applyHardwareOptions(const Hl2HardwareOptions& next, bool persi
         applyBandFilter("hardware options");
         publishWideState();
     }
+}
+
+std::optional<int> Hl2Backend::pendingCwHangTimeMsForTest() const
+{
+    if (!m_pendingConnect) {
+        return std::nullopt;
+    }
+    return m_pendingConnect->mp.cwHangTimeMs;
 }
 
 std::optional<std::pair<bool, std::uint32_t>> Hl2Backend::pendingCl1ReferenceForTest() const
@@ -6007,6 +6021,7 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
     m_driveDefaultPercent = -1;
     m_cwSidetoneOn = state.cwSidetone < 0 ? true : state.cwSidetone != 0;
     m_cwMonitorGainPct = state.monGainCw >= 0 && state.monGainCw <= 100 ? state.monGainCw : 50;
+    m_cwBreakInDelayMs = state.cwDelay >= 0 && state.cwDelay <= 2000 ? state.cwDelay : 500;
     pushGatewareSidetone();
     m_cwKeyer = hl2::CwKeyerSettings{};
     if (state.cwSpeed >= 5 && state.cwSpeed <= 100) {

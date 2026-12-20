@@ -850,17 +850,20 @@ void MetisClient::setLocalCodec(bool present)
     }
 }
 
-void MetisClient::setGatewareSidetone(bool present, int volume, int pitchHz)
+void MetisClient::setGatewareSidetone(bool present, int volume, int pitchHz, int cwHangTimeMs)
 {
     const bool switchedOn = present && !m_params.gatewareSidetone;
     const bool volumeChanged = switchedOn || volume != m_params.sidetoneVolume;
-    const bool pitchChanged = switchedOn || pitchHz != m_params.sidetonePitchHz;
+    const bool hangPitchChanged = switchedOn
+        || ccCwSidetonePitch(pitchHz, cwHangTimeMs)
+            != ccCwSidetonePitch(m_params.sidetonePitchHz, m_params.cwHangTimeMs);
     m_params.gatewareSidetone = present;
     m_params.sidetoneVolume = volume;
     m_params.sidetonePitchHz = pitchHz;
+    m_params.cwHangTimeMs = cwHangTimeMs;
     if (volumeChanged)
         markGatedChanged(kC0CwConfig);
-    if (pitchChanged)
+    if (hangPitchChanged)
         markGatedChanged(kC0CwHangPitch);
     if (!present) {
         resetGatedBanks();
@@ -871,8 +874,10 @@ void MetisClient::setGatewareSidetone(bool present, int volume, int pitchHz)
     }
     if (volumeChanged)
         queueOneShotIfRunning(ccCwSidetoneVolume(volume));
-    if (pitchChanged)
-        queueOneShotIfRunning(ccCwSidetonePitch(pitchHz));
+    if (hangPitchChanged) {
+        std::erase_if(m_oneShot, [](const Cc& bank) { return bank[0] == kC0CwHangPitch; });
+        queueOneShotIfRunning(ccCwSidetonePitch(pitchHz, cwHangTimeMs));
+    }
 }
 
 void MetisClient::setGatewareKeyer(bool present, const CwKeyerSettings& keyer)
@@ -1753,7 +1758,8 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
             b = gatedRotationBank(ccCwSidetoneVolume(m_params.sidetoneVolume), nowMs)
                     .value_or(currentGainBank());
         else if (sidetoneSlots != 0 && slot == sidetoneAt + 1)
-            b = gatedRotationBank(ccCwSidetonePitch(m_params.sidetonePitchHz), nowMs)
+            b = gatedRotationBank(ccCwSidetonePitch(m_params.sidetonePitchHz, m_params.cwHangTimeMs),
+                                  nowMs)
                     .value_or(currentGainBank());
         else
             b = gatedRotationBank(ccCwKeyer(m_params.keyer), nowMs).value_or(currentGainBank());

@@ -56,6 +56,7 @@ public:
         bool gatewareSidetone = false;
         int sidetoneVolume = 0;
         int sidetonePitchHz = 600;
+        int cwHangTimeMs = 0;
 
         bool gatewareKeyer = false;
         CwKeyerSettings keyer;
@@ -132,7 +133,7 @@ public:
 
     Q_INVOKABLE void setLocalCodec(bool present);
 
-    Q_INVOKABLE void setGatewareSidetone(bool present, int volume, int pitchHz);
+    Q_INVOKABLE void setGatewareSidetone(bool present, int volume, int pitchHz, int cwHangTimeMs);
 
     void setGatewareKeyer(bool present, const CwKeyerSettings& keyer);
 
