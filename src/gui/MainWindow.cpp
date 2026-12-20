@@ -848,64 +848,18 @@ void MainWindow::startWanRadioConnect(const WanRadioInfo& info, bool promptForCl
         return;
     }
 
-    if (!m_radioModel.prepareWanConnection()) {
-        const QString reason = tr("Disconnect the current radio before preparing SmartLink.");
-        // As the guard below: let the next reconnect tick try again rather
-        // than re-arm behind an attempt that never started.
-        setPanadapterConnectionAnimation(false);
-        m_wanReconnectAttemptInProgress = false;
-        if (!m_pendingRadioTarget.isEmpty()) { failRadioSwitch(reason); }
-        else { m_connPanel->setStatusText(reason); }
-        return;
-    }
     m_userDisconnected = false;
-    m_radioModel.setKnownGuiClients(splitClientField(info.guiClientHandles),
-                                    splitClientField(info.guiClientPrograms),
-                                    splitClientField(info.guiClientStations),
-                                    splitClientField(info.guiClientIps),
-                                    splitClientField(info.guiClientHosts));
-    m_radioModel.setPendingClientDisconnects(disconnectHandles);
+    m_terminalConnectionError.clear();
+    m_pendingWanRadio = info;
+    m_pendingWanAccount = m_smartLink.accountId();
     m_connPanel->setStatusText("Requesting SmartLink connection…");
     setPanadapterConnectionAnimation(true, "Connecting to remote radio…");
-    // Store WAN radio info for when connect_ready arrives
-    m_pendingWanRadio = info;
-
-    // Pre-bind UDP socket for VITA-49 reception BEFORE requesting
-    // connection, so we can pass our port to the SmartLink server.
-    // The server tells the radio our public IP:port for UDP streaming.
-    if (!m_radioModel.panStream()) {
-        qWarning() << "MainWindow: WAN connect requested with no PanadapterStream"
-                   << "— Flex backend unavailable";
-        m_connPanel->setStatusText("SmartLink connection failed");
-        setPanadapterConnectionAnimation(false);
-        // From requestWanReconnect(), let the next tick try again rather than
-        // re-arm forever behind an attempt that never started.
+    if (!m_radioModel.connectViaSmartLink(info.serial, disconnectHandles)) {
         m_wanReconnectAttemptInProgress = false;
-        return;
-    }
-    m_smartLink.setAccountLocked(true);
-    quint16 udpPort = m_radioModel.panStream()->localPort();
-    if (udpPort == 0) {
-        // Not yet bound — start WAN early to get a port
-        const quint16 radioUdpPort = static_cast<quint16>(
-            info.publicUdpPort > 0 ? info.publicUdpPort : 4993);
-        auto* ps = m_radioModel.panStream();
-        QMetaObject::invokeMethod(ps, [ps, info, radioUdpPort]() {
-            ps->startWan(QHostAddress(info.publicIp), radioUdpPort);
-        }, Qt::BlockingQueuedConnection);
-        udpPort = ps->localPort();
-    }
-    qDebug() << "MainWindow: pre-bound UDP port" << udpPort << "for WAN hole punch";
-    auto requestSmartLinkConnect = [this, serial = info.serial, udpPort] {
-        if (serial != m_pendingWanRadio.serial)
-            return;
-        m_smartLink.requestConnect(serial, udpPort);
-    };
-    if (!disconnectHandles.isEmpty()) {
-        sendWanRadioClientDisconnects(info.serial, disconnectHandles);
-        QTimer::singleShot(350, this, requestSmartLinkConnect);
-    } else {
-        requestSmartLinkConnect();
+        const QString reason = tr("SmartLink is unavailable or another radio connection is still closing.");
+        if (!m_pendingRadioTarget.isEmpty()) { failRadioSwitch(reason); }
+        else { m_connPanel->setStatusText(reason); }
+        setPanadapterConnectionAnimation(false);
     }
 }
 
@@ -918,8 +872,16 @@ void MainWindow::requestWanReconnect()
         return;
     }
 
-    if (m_wanReconnectAttemptInProgress) {
+    if (m_wanReconnectAttemptInProgress || m_radioModel.isConnectAttemptInFlight()) {
         m_wanReconnectTimer.start();
+        return;
+    }
+
+    // Signing out, or switching or removing the account, ends the retry: the
+    // account now selected does not own this radio. Signing in again does not.
+    if (m_smartLink.accountId() != m_pendingWanAccount
+            || (!m_smartLink.isAuthenticated() && !m_smartLink.signInPending())) {
+        endWanReconnect(tr("the SmartLink account is no longer signed in"));
         return;
     }
 
@@ -935,6 +897,23 @@ void MainWindow::requestWanReconnect()
 
     startWanRadioConnect(m_pendingWanRadio, false);
     m_wanReconnectTimer.start();
+}
+
+void MainWindow::endWanReconnect(const QString& reason)
+{
+    m_wanReconnectTimer.stop();
+    m_wanReconnectAttemptInProgress = false;
+    m_pendingWanRadio = {};
+    m_connPanel->setStatusText("SmartLink sign-in required");
+    statusBar()->showMessage("SmartLink reconnect stopped: " + reason, 5000);
+    setPanadapterConnectionAnimation(false);
+    if (m_reconnectDlg) {
+        QDialog* reconnectDialog = m_reconnectDlg;
+        m_reconnectDlg = nullptr;
+        reconnectDialog->close();
+        reconnectDialog->deleteLater();
+    }
+    showConnectionDialog();
 }
 
 // Live RX leaves the shared sink while something plays audio back through it.
@@ -1060,7 +1039,6 @@ void MainWindow::showForcedDisconnectDialog(bool wasWan,
             m_reconnectDlg = nullptr;
         // Dismissed without Reconnect: release the SmartLink account.
         if (m_userDisconnected && !m_radioModel.isConnected()) {
-            m_smartLink.setAccountLocked(false);
             m_pendingWanRadio = {};
         }
     });
@@ -7507,6 +7485,7 @@ void MainWindow::onConnectionStateChanged(bool connected)
             layout->addWidget(body);
 
             auto* dismissBtn = new QPushButton(tr("Disconnect"), content);
+            dismissBtn->setObjectName(QStringLiteral("wanReconnectDisconnect"));
             dismissBtn->setFixedWidth(120);
             dismissBtn->setCursor(Qt::PointingHandCursor);
             layout->addWidget(dismissBtn, 0, Qt::AlignCenter);
@@ -7519,19 +7498,10 @@ void MainWindow::onConnectionStateChanged(bool connected)
                 reconnectDialog->deleteLater();
             });
             connect(dismissBtn, &QPushButton::clicked, this, [this]() {
-                m_smartLink.setAccountLocked(false);
-                m_pendingWanRadio = {};
-                m_userDisconnected = true;
-                m_wanReconnectTimer.stop();
-                m_wanReconnectAttemptInProgress = false;
-                setPanadapterConnectionAnimation(false);
+                disconnectFromRadioByUser();
                 if (m_reconnectDlg) {
                     m_reconnectDlg->close();
                 }
-                auto& s = AppSettings::instance();
-                s.remove("LastConnectedRadioSerial");
-                s.remove("LastRoutedRadioIp");
-                s.save();
                 showConnectionDialog();
             });
             m_reconnectDlg->show();
@@ -7554,7 +7524,7 @@ void MainWindow::onConnectionError(const QString& msg)
         setPanadapterConnectionAnimation(false);
 }
 
-void MainWindow::onWanCertFingerprintMismatch(const QString& host,
+void MainWindow::onWanCertFingerprintMismatch(quint64 attempt, const QString& host,
                                               const QString& expectedHex,
                                               const QString& presentedHex)
 {
@@ -7596,21 +7566,24 @@ void MainWindow::onWanCertFingerprintMismatch(const QString& host,
     auto* rejectBtn = box.addButton(tr("Reject and disconnect"),
                                     QMessageBox::RejectRole);
     box.setDefaultButton(rejectBtn);
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, &box, [&box](bool connected) {
+        if (!connected) { box.reject(); }
+    });
     box.exec();
 
+    if (!m_radioModel.wanCertificateDecisionPending(attempt)) { return; }
     if (box.clickedButton() == acceptBtn) {
-        statusBar()->showMessage(
-            tr("SmartLink certificate updated for %1").arg(host), 4000);
-        m_radioModel.acceptPresentedWanCert();
+        m_radioModel.acceptPresentedWanCert(attempt);
         // If the Radio Setup dialog is open with the SmartLink tab
         // showing, the just-updated pin needs to surface in the table
         // without requiring the operator to close+re-open the tab.
         if (m_radioSetupDialog)
             m_radioSetupDialog->refreshPinnedCertsTable();
     } else {
-        statusBar()->showMessage(
-            tr("SmartLink certificate rejected for %1").arg(host), 5000);
-        m_radioModel.rejectPresentedWanCert();
+        // Recorded here too: a link that drops now ends the attempt before its
+        // refusal arrives, and must not restart the reconnect.
+        showTerminalConnectionFailure(tr("SmartLink certificate rejected for %1").arg(host));
+        m_radioModel.rejectPresentedWanCert(attempt);
     }
 }
 
@@ -8052,7 +8025,7 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
     m_pendingMemoryRevealSliceId = sliceId;
     m_pendingMemoryRevealTargetMhz = hasMemoryFrequency ? memoryFreqMhz : 0.0;
     // The recall retunes this slice whether or not it preselected a band.
-    m_bandRecallTypedTune.cancelSlice(sliceId);
+    m_bandRecallTypedTune.cancelSlice(sliceId, slicePanId);
     if (m_radioModel.recallMemory(memoryIndex, sliceId) == ReceiveDispatch::Unsupported) {
         m_pendingMemoryRevealSliceId = -1;
         m_pendingMemoryRevealTargetMhz = 0.0;
@@ -8977,7 +8950,7 @@ void MainWindow::applyTuneRequest(SliceModel* slice, double mhz,
     const double oldFreqMhz = slice->frequency();
     // Any newer tune of this slice replaces a typed tune still waiting for a
     // band recall (#7664).
-    m_bandRecallTypedTune.cancelSlice(slice->sliceId());
+    m_bandRecallTypedTune.cancelSlice(slice->sliceId(), slice->panId());
 
     // Absolute-target intents (typed VFO entry, spectrum click, spot recall,
     // bandstack recall) must invalidate any in-flight encoder accumulator.
@@ -9066,6 +9039,11 @@ void MainWindow::applyTypedTuneAfterBandRecall(const BandRecallTypedTune::Tune& 
     SliceModel* slice = m_radioModel.slice(tune.sliceId);
     if (!slice) {
         reportTypedTuneLost(tune, "the slice is gone");
+        return;
+    }
+    if (m_radioModel.isSlotForeign(tune.sliceId)) {
+        // Never tune a slice that belongs to a program on the radio (#7760).
+        reportTypedTuneLost(tune, "the slice belongs to a program on the radio");
         return;
     }
     if (slice->isLocked()) {

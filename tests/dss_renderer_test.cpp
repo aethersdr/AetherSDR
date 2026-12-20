@@ -44,6 +44,58 @@ void appendStableHistoryPeak(DssRenderer& renderer, int bin, int count = 3)
     }
 }
 
+int testLazyStorageAndChunkWrap()
+{
+    DssRenderer renderer;
+    if (renderer.fixedStorageBytes() || renderer.historyStorageBytes()) {
+        return fail("empty renderer allocated live or history rows");
+    }
+    constexpr int capacity = 600;
+    constexpr int appended = 700;
+    constexpr quint64 rowBytes = DssRenderer::kCols * sizeof(qfloat16) + 2 * sizeof(double);
+    renderer.setHistoryCapacityRows(capacity);
+    if (renderer.historyStorageBytes()) {
+        return fail("setting a scrollback limit allocated rows");
+    }
+    for (int i = 0; i < appended; ++i) {
+        renderer.appendHistoryRow(rowWithPeak(i), 14.0, 1.0, -200.0f, {}, 0, 0, true);
+        if (i == 0 && renderer.historyStorageBytes() != 88 * rowBytes) {
+            return fail("first history row should allocate just the partial tail chunk");
+        }
+    }
+    if (renderer.historyStorageBytes() != capacity * rowBytes) {
+        return fail("wrapped history must allocate exactly the configured capacity");
+    }
+    // The newest row is at position 500. Cross both chunk boundaries
+    // and the end of the ring, then read the oldest surviving sample.
+    for (int offset : {0, 300, 599}) {
+        renderer.rebuildVisibleFromHistory(offset, 14.0, 1.0, -200.0f);
+        const int rows = std::min(DssRenderer::kRows, capacity - offset);
+        for (int age = 0; age < rows; ++age) {
+            const int ring = (renderer.headRing() + age) % renderer.rows();
+            const float* row = renderer.rowDataRing(ring);
+            const int bin = appended - 1 - offset - age;
+            if (!row || row[bin] != -30.0f) {
+                return fail("incorrect row across history chunks or ring wrap");
+            }
+        }
+    }
+    DssRenderer copy = renderer;
+    renderer.setHistoryCapacityRows(0);
+    renderer.clear();
+    if (renderer.fixedStorageBytes() || renderer.historyStorageBytes()) {
+        return fail("leaving 3D retained row storage");
+    }
+    if (strongestBin(copy) != 100) {
+        return fail("clearing the source changed the copied live rows");
+    }
+    copy.rebuildVisibleFromHistory(0, 14.0, 1.0, -200.0f);
+    if (strongestBin(copy) != appended - 1 || renderer.fixedStorageBytes()) {
+        return fail("parked history was not independent of the cleared source");
+    }
+    return 0;
+}
+
 int testCoherentCaptureHistory()
 {
     const auto storage = std::make_unique<DssRenderer>();
@@ -976,6 +1028,7 @@ int testSurfaceProjection()
 
 int main()
 {
+    if (int rc = testLazyStorageAndChunkWrap(); rc != 0) { return rc; }
     if (int rc = testCoherentCaptureHistory(); rc != 0) { return rc; }
     if (int rc = testFrequencyReprojection(); rc != 0) {
         return rc;

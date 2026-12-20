@@ -96,9 +96,10 @@ demodulator:       two I/Q profiles and an FM discriminator (27 slicers)
 The default A+ configuration uses two shared I/Q front ends with ten
 slicers each and a quadrature FM discriminator with seven offset slicers.
 Each slicer tracks symbol timing independently. The level gate does not
-reset the decoders. Carrier detection uses repeated aligned HDLC flags
-and a 150 ms hold after activity. A missed preamble may leave the channel
-indicated as clear until a frame passes its CRC.
+reset the decoders. Carrier detection uses repeated aligned HDLC flags,
+how closely each slicer's transitions follow its bit clock, and a 150 ms
+hold after activity. Section 5.2 of [HFMODEM.md](HFMODEM.md) describes both
+checks.
 
 Both profiles use level 2 FCS repair by default. A successful repair can
 still produce incorrect bytes. Compare exact reception and repair by running
@@ -205,12 +206,11 @@ any host packet/APRS application drives the modem:
   built-in sources. A final RR response can only be replaced by another
   final RR response. The queue compares addresses and arrival order,
   without checking N(R).
-- **KISS parameters** apply to the shared modem, including Terminal, Mailbox
-  and APRS. TXDELAY, SlotTime and TXTAIL use 10 ms units. TXDELAY becomes
-  1–255 flags at the active baud, SlotTime is limited to 10–2000 ms, and
-  TXTAIL to 0–500 ms. Persistence is 0–255. FullDuplex bypasses CSMA.
-  These are runtime changes. See [channel access](HFMODEM.md#channel-access)
-  for the busy limit and idle path.
+- **KISS parameters** apply to the frames of the client that set them, until
+  it disconnects. TXDELAY, SlotTime and TXTAIL use 10 ms units. TXDELAY
+  becomes 1–255 flags at the active baud, SlotTime is limited to 10–2000 ms,
+  and TXTAIL to 0–500 ms. Persistence is 0–255. FullDuplex skips the channel
+  check. See [channel access](HFMODEM.md#channel-access).
 - Enabling the TNC also enables the modem (RX tap) for you; a slice must be
   attached and the radio ready for traffic to flow.
 

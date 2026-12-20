@@ -749,15 +749,37 @@ void testTryRepairRawNrziStage0()
            && bytesEqual(direct.frameData.data(), direct.frameSize, expected));
 }
 
+// One tone error across the last two preamble flags merges them into fourteen
+// ones. The frame that follows must still decode.
+void testToneErrorBetweenLastPreambleFlags()
+{
+    const std::vector<uint8_t> body = testUiFrame(">last flag hit");
+    std::vector<uint8_t> bits;
+    for (int i = 0; i < 4; ++i) {
+        appendFlagBits(bits);
+    }
+    appendStuffedFrameBits(bits, body);
+    appendFlagBits(bits);
+    std::vector<uint8_t> tones = nrziEncode(bits);
+    tones[3 * 8 - 1] ^= 1u;
+
+    HdlcCodec codec;
+    bool valid = false;
+    for (uint8_t tone : tones) {
+        valid = (codec.processBit(tone) && codec.fcsValid()) || valid;
+    }
+    report("frame decodes after a tone error between the last two flags", valid);
+}
+
 void testMalformedBodies()
 {
     std::vector<uint8_t> bits;
     appendFlagBits(bits);
     appendFlagBits(bits);
-    bits.insert(bits.end(), 7, 1);
+    bits.insert(bits.end(), 8, 1);
     HdlcCodec codec;
     feedBits(codec, nrziEncode(bits));
-    report("seven ones abort a preamble", codec.searching());
+    report("eight ones abort a preamble", codec.searching());
 
     // Each bad buffer still has the original FCS so CRC alone cannot catch it.
     const auto accepts = [](const std::vector<uint8_t>& bodyBits) {
@@ -907,6 +929,7 @@ int main()
     testLowConfNonAdjacentTwoBitFlipRepair();
     testMicETwoBitRepair();
     testTryRepairRawNrziStage0();
+    testToneErrorBetweenLastPreambleFlags();
     testMalformedBodies();
     testRepairSanity();
     testRandomNoiseSample();

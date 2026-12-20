@@ -1615,6 +1615,7 @@ void MainWindow::syncActiveSliceSquelchLineToSpectrums()
         const bool eligible = DisplaySquelchRouting::scaleForSlice(owner,
             m_radioModel).has_value();
         sw->setSquelchLine(owner && eligible && owner->squelchOn()
+            && !owner->squelchAwaitingModeReport()
             && kiwiSdrProfileForPan(panId).isEmpty() && !sw->kiwiSdrWaterfallActive(),
             owner ? owner->squelchLevel() : 0);
     };
@@ -2503,13 +2504,18 @@ void MainWindow::onSliceAdded(SliceModel* s)
     });
     // Each pan renders its own slice's accepted threshold, including updates
     // to background Auto receivers.
-    connect(s, &SliceModel::squelchChanged, this, [this, s](bool on, int level) {
+    const auto syncSquelchLine = [this, s] {
         if (s != squelchSliceForPan(s->panId())) { return; }
         if (SpectrumWidget* sw = spectrumForSlice(s)) {
             const bool eligible = DisplaySquelchRouting::scaleForSlice(s, m_radioModel).has_value();
-            sw->setSquelchLine(on && eligible && !sw->kiwiSdrWaterfallActive(), level);
+            sw->setSquelchLine(s->squelchOn() && eligible && !s->squelchAwaitingModeReport()
+                && kiwiSdrProfileForPan(s->panId()).isEmpty() && !sw->kiwiSdrWaterfallActive(),
+                s->squelchLevel());
         }
-    });
+    };
+    connect(s, &SliceModel::squelchChanged, this, syncSquelchLine);
+    // A periodic same-mode poll must never restart a manual line's hide timer.
+    connect(s, &SliceModel::squelchModeReportSettled, this, syncSquelchLine);
     // The squelch scale is per mode (an HL2 FM gate has no dB place).
     connect(s, &SliceModel::modeChanged, this, [this, s](const QString&) {
         if (!DisplaySquelchRouting::scaleForSlice(s,
@@ -2522,8 +2528,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
                 && published->controlUnavailableModes.contains(s->mode())
                 && !isCwMode(s->mode())
                 && (s->squelchOn() || s->displayAutoSquelch())) {
-                s->setRestoreManualSquelchAfterMode(true);
-                s->setSquelch(false, s->squelchLevel());
+                s->suspendSquelchForDataMode();
             }
             s->setDisplayAutoSquelch(false);
         } else if (s != activeSlice() && !s->externalReceiveReplacementActive()

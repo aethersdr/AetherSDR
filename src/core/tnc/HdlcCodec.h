@@ -7,9 +7,9 @@
 namespace AetherSDR {
 
 // Pure C++ HDLC framing for AX.25.  Processes one NRZI tone at a time.
-// Replaces lm::ax25::bitstream_state + lm::ax25::try_decode_bitstream in the
-// VHF 1200-baud decode path, keeping libmodem only for HF demod and AX.25
-// structure parsing.  No Qt, no libmodem, no Direwolf derivation.
+// Both the VHF 1200 and HF 300 demodulators feed this codec. The receiver
+// uses libmodem to parse the resulting AX.25 frames. This framing layer
+// itself has no Qt or libmodem dependencies.
 //
 // Algorithm: Direwolf-style shift-register flag/stuff/abort detection with
 // incremental byte assembly and batch CRC validation at frame close.

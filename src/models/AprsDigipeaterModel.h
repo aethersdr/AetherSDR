@@ -3,6 +3,7 @@
 #include "core/aprs/AprsFillInDigipeater.h"
 #include "core/aprs/AprsBeacon.h"
 #include "core/TxCoordinator.h"
+#include "core/tnc/KissFraming.h"
 #include <QQueue>
 
 namespace AetherSDR {
@@ -15,7 +16,12 @@ class AprsDigipeaterModel : public QObject {
 public:
     explicit AprsDigipeaterModel(QObject* parent = nullptr);
     using Stats = AprsFillInDigipeater::Stats;
-    struct PendingFrame { QByteArray raw; bool digi{false}; TxCoordinator::Request input; };
+    struct PendingFrame {
+        QByteArray raw;
+        bool digi{false};
+        TxCoordinator::Request input;
+        kiss::TxParameters kiss; // set by a KISS client for its own frames
+    };
     static constexpr int kMaxQueueDepth = 64;
     bool isEnabled() const { return m_enabled; }
     void setEnabled(bool on);
@@ -24,10 +30,12 @@ public:
     void setBaud(int baud);
     void receiveFrame(const QByteArray& raw);
     void enqueue(const QByteArray& raw, bool digi = false,
-                 const TxCoordinator::Request& input = {});
+                 const TxCoordinator::Request& input = {},
+                 const kiss::TxParameters& kiss = {});
     bool isEmpty() const { return m_queue.isEmpty(); }
     int size() const { return m_queue.size(); }
     void clear() { m_queue.clear(); }
+    const PendingFrame& head() const { return m_queue.head(); }
     PendingFrame dequeue() { return m_queue.dequeue(); }
     Stats stats() const { return m_engine.stats(); }
     void setMyAddress(const ax25::Address& address);

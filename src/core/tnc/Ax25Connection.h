@@ -158,6 +158,8 @@ public:
     bool externalTxPacing() const { return m_externalTxPacing; }
     void notifyTxStarted(const QByteArray& raw);
     void notifyTxCompleted(const QByteArray& raw);
+    // The frame left the queue without being sent.
+    void notifyTxDropped(const QByteArray& raw);
 
     // Optional carrier-sense provider so T2 defers emitting a standalone RR/REJ
     // if the peer is actively mid-frame on a half-duplex burst.
@@ -209,6 +211,7 @@ public:
     // we defer the RR ack: a polled frame (P=1, peer is now listening) is acked
     // at once, an unpolled one starts T2 and the coalesced RR is sent when the
     // burst goes idle. Must be < T1.
+    int ackDelayMs() const { return m_t2Ms; }
     void setAckDelayMs(int t2) { m_t2Ms = qBound(200, t2, 10000); m_t2ManualOverride = true; }
 
     // Window k: max unacknowledged I-frames in flight (mod-8 caps it at 7).
@@ -281,6 +284,9 @@ private:
     QByteArray sendUFrame(ax25::FrameType type, bool pollFinal, bool command);
     QByteArray sendSupervisory(ax25::FrameType type, bool pollFinal, bool command);
     void sendSrejFor(int seq, bool pollFinal);
+    void sendReject(bool pollFinal);  // SREJ or REJ for the gap at V(R)
+    void sendPollReply();             // F=1, carrying any reject we owe
+    void ackPiggybacked();            // an I-frame's N(R) acknowledged everything
     void sendXidFrame(bool pollFinal, bool command);
     void pumpOutbound();             // segment send buffer -> I-frames
     void ackUpTo(int nr);            // slide window per received N(R)
@@ -328,9 +334,10 @@ private:
 
     int m_window{1}; // k: max outstanding I-frames; see setWindow() (half-duplex)
     // Peer receive limits constrain outbound packets even with adaptation off.
+    static constexpr int kMinPaclen = 16;
     int m_peerPaclen{256};
     int m_peerWindow{7};
-    int transmitPaclen() const { return qMin(m_paclen, m_peerPaclen); }
+    int transmitPaclen() const { return qMax(kMinPaclen, qMin(m_paclen, m_peerPaclen)); }
     int transmitWindow() const { return qMin(m_window, m_peerWindow); }
     // Keep the negotiated selective-repeat window within half of mod-8.
     int selectiveWindow() const { return qMin(4, m_peerWindow); }

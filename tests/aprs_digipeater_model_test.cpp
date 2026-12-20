@@ -40,6 +40,17 @@ int main(int argc, char** argv)
     const auto other = model.dequeue();
     check(other.raw == "terminal" && !other.digi, "unrelated producer preserved");
     check(!model.beaconEnabled() && !model.sendBeaconNow(), "disarm stops beacon");
+    kiss::TxParameters client;
+    client.fullDuplex = true;
+    client.txDelayMs = 500;
+    model.enqueue("from client", false, {}, client);
+    model.enqueue("from operator");
+    check(model.head().raw == "from client" && model.head().kiss.fullDuplex
+              && model.dequeue().kiss.txDelayMs == 500,
+          "a KISS client's parameters travel with its own frame");
+    const auto own = model.dequeue();
+    check(own.raw == "from operator" && !own.kiss.fullDuplex && !own.kiss.txDelayMs,
+          "the operator's next frame keeps the modem's settings");
     model.enqueue("stale digi", true);
     check(model.isEmpty(), "late digi delivery refused");
     model.setEnabled(true);

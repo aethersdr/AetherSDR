@@ -2987,8 +2987,7 @@ void RxApplet::connectSlice(SliceModel* s)
         // the button's enabled state can still describe the previous mode.
         const bool radioEnablesManual =
             on && m_sqlMode == SqlMode::Off
-            && squelchAvailableInMode(m_slice->mode())
-            && (externalReceive || !m_slice->restoreManualSquelchAfterMode());
+            && squelchAvailableInMode(m_slice->mode());
         // In Auto mode the slider represents the operator-chosen dB margin,
         // NOT the algorithm-suggested threshold — skip the value update so
         // the algorithm's tick-by-tick setSquelch echoes don't overwrite
@@ -3078,6 +3077,15 @@ void RxApplet::connectSlice(SliceModel* s)
 
     connect(s, &SliceModel::squelchGateChanged, this, [this] { applySqlGateVisuals(); });
     connect(s, &SliceModel::modeChanged, this, [this] { applySqlGateVisuals(); });
+    connect(s, &SliceModel::squelchModeReportSettled, this, [this] {
+        if (!m_slice || usingExternalReceiveSquelch() || m_clientSqlAwaitingReport
+            || !squelchAvailableInMode(m_slice->mode())) {
+            return;
+        }
+        if (m_slice->receiveSquelchOn() && m_sqlMode == SqlMode::Off) {
+            setSqlMode(SqlMode::Manual, /*propagateToRadio=*/false);
+        }
+    });
     connect(s, &SliceModel::squelchChanged, this, [this, applySquelchState](bool on, int level) {
         if (m_slice && m_slice->externalReceiveReplacementActive()) {
             return;
@@ -3509,22 +3517,27 @@ void RxApplet::updateModeSettings(const QString& mode)
     if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
     applySqlModeVisuals();
     if (sqlDisabled && m_slice) {
-        // CW keeps native SQL untouched; only a suspended Auto session needs
-        // manual recovery. Data modes pair their existing Off override with it.
+        // Keep the operator's threshold separate from the algorithm's last
+        // value. Manual recovery after a data-mode override depends on the
+        // receiver's mode memory (#2504, #7874).
         if (m_slice->displayAutoSquelch() || m_sqlMode == SqlMode::Auto) {
             m_slice->setRestoreManualSquelchAfterMode(true);
         }
         if ((m_slice->receiveSquelchOn() || m_sqlMode == SqlMode::Auto)
             && (mode == "DIGU" || mode == "DIGL" || mode == "NT" || mode == "RTTY"
                 || mode == "DFM")) {
-            m_slice->setRestoreManualSquelchAfterMode(true);
-            m_slice->setSquelch(false, m_slice->receiveSquelchLevel());
+            m_slice->suspendSquelchForDataMode();
         }
         setSqlMode(SqlMode::Off, /*propagateToRadio=*/false);
     } else if (!sqlDisabled && m_slice && !usingExternalReceiveSquelch()
-        && m_slice->restoreManualSquelchAfterMode()) {
-        m_slice->restoreManualSquelchAfterModeChange();
-        setSqlMode(SqlMode::Manual, /*propagateToRadio=*/false);
+               && !m_clientSqlAwaitingReport) {
+        if (m_slice->restoreManualSquelchAfterMode()) {
+            m_slice->restoreManualSquelchAfterModeChange();
+        }
+        if (!m_slice->squelchAwaitingModeReport() && m_slice->receiveSquelchOn()
+            && m_sqlMode == SqlMode::Off) {
+            setSqlMode(SqlMode::Manual, /*propagateToRadio=*/false);
+        }
     }
 
     // Step sizes are radio-authoritative — driven by SliceModel::stepChanged

@@ -921,6 +921,7 @@ set(CORE_SOURCES
     src/core/control/RadioResourceAdapter.cpp # normalized model resources
     src/core/control/AppControlHost.cpp # the app serving the local endpoint (--control-socket)
     src/core/control/RadioTelemetryAdapter.cpp # bounded read-only telemetry
+    src/core/control/SpectrumFrameTap.cpp     # data plane: latest-frame-wins spectrum + binary frame
     src/core/control/ModelSliceFrequencyTarget.cpp # validated non-keying intents
     src/core/control/ModelReceiveControlTarget.cpp # typed receive operations
     src/core/control/RadioCatalogue.cpp       # bounded normalized discovery resource
@@ -961,6 +962,10 @@ set(CORE_SOURCES
     src/core/backends/flex/CommandParser.cpp    # SmartSDR wire line parse/build
     src/core/backends/flex/PanadapterStream.cpp # SmartSDR VITA-49 UDP receiver (DAX/IQ)
     src/core/backends/flex/VitaDscpMarker.cpp
+    src/core/backends/flex/SmartLinkCredentials.cpp
+    src/core/backends/flex/FlexWanSession.cpp
+    src/models/SmartLinkAccountModel.h
+    src/core/backends/flex/SmartLinkAccountModel.cpp
     src/core/backends/flex/SmartLinkClient.cpp  # SmartLink WAN auth + radio list
     src/core/backends/flex/WanConnection.cpp    # SmartLink TLS transport (#5554 §2.6)
     src/core/backends/sim/SimBackend.cpp     # demo mode — 2nd IRadioBackend (RFC #4288)
@@ -1307,6 +1312,7 @@ set(CORE_SOURCES
     src/core/tnc/HeardList.cpp
     src/core/tnc/KissFraming.cpp
     src/core/tnc/KissTncServer.cpp
+    src/core/tnc/AnsiTerminalBuffer.cpp
     src/core/tnc/TncTerminal.cpp
     src/core/hfgateway/ModemHostProtocol.cpp
     src/core/hfgateway/ModemHostSession.cpp
@@ -1509,6 +1515,7 @@ set(GUI_SOURCES
     src/gui/NetworkDiagnosticsDialog.cpp
     src/gui/SystemInfoDialog.cpp
     src/gui/Ax25HfPacketDecodeDialog.cpp
+    src/gui/TncTerminalWidget.cpp
     src/gui/AprsRateGraph.cpp
     src/gui/DStarAccessibility.cpp
     src/gui/DStarModemPage.cpp

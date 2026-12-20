@@ -329,6 +329,50 @@ void DecimatingBpf::reset() noexcept
     m_phase = 0;
 }
 
+// ── ClockJitter ───────────────────────────────────────────────────────────────
+
+namespace {
+// A reset starts from what noise measures, so a lock has to be earned.
+constexpr float kNoiseJitter = 0.5f;
+constexpr float kNoiseTransitionsPerSymbol = 0.5f;
+// Flag fill has 0.25 transitions per symbol. A carrier or a much slower mode
+// has fewer than this.
+constexpr float kMinTransitionsPerSymbol = 0.15f;
+}
+
+void ClockJitter::configure(float averagingSymbols) noexcept
+{
+    m_alpha = 1.0f / std::max(averagingSymbols, 1.0f);
+    reset();
+}
+
+void ClockJitter::onTransition(int32_t pll) noexcept
+{
+    m_symbolSum += std::fabs(static_cast<float>(pll)) / 2147483648.0f;
+    m_symbolCount += 1.0f;
+}
+
+void ClockJitter::onSymbol() noexcept
+{
+    m_meanSum += m_alpha * (m_symbolSum - m_meanSum);
+    m_meanCount += m_alpha * (m_symbolCount - m_meanCount);
+    m_symbolSum = 0.0f;
+    m_symbolCount = 0.0f;
+}
+
+void ClockJitter::reset() noexcept
+{
+    m_symbolSum = 0.0f;
+    m_symbolCount = 0.0f;
+    m_meanCount = kNoiseTransitionsPerSymbol;
+    m_meanSum = kNoiseJitter * kNoiseTransitionsPerSymbol;
+}
+
+float ClockJitter::value() const noexcept
+{
+    return m_meanCount < kMinTransitionsPerSymbol ? 1.0f : m_meanSum / m_meanCount;
+}
+
 // ── AetherAFSKBank ────────────────────────────────────────────────────────────
 
 AetherAFSKBank::AetherAFSKBank(const BankProfileConfig& cfg)
@@ -379,7 +423,10 @@ AetherAFSKBank::AetherAFSKBank(const BankProfileConfig& cfg)
         }
     }
     if (m_slicers.empty()) {
-        m_slicers.push_back(Slicer{0.0f, 0, 0, false, false});
+        m_slicers.emplace_back();
+    }
+    for (Slicer& sl : m_slicers) {
+        sl.clockJitter.configure(cfg.clockJitterSym);
     }
 }
 
@@ -456,6 +503,7 @@ int AetherAFSKBank::processSample(float sample, BankBitResult* out) noexcept
             static_cast<uint32_t>(sl.pll) + static_cast<uint32_t>(m_pllStep));
 
         if (sl.pll < 0 && sl.prevPll >= 0) {
+            sl.clockJitter.onSymbol();
             const float conf = std::min(std::fabs(demodOut) / amplitude, 1.0f);
             out[readyCount++] = BankBitResult{
                 static_cast<uint8_t>(i),
@@ -466,6 +514,7 @@ int AetherAFSKBank::processSample(float sample, BankBitResult* out) noexcept
 
         const bool d = (demodOut > 0.0f);
         if (d != sl.prevDemod) {
+            sl.clockJitter.onTransition(sl.pll);
             const float inertia = sl.dataDetect ? m_pllLockedInertia : m_pllSearchInertia;
             sl.pll = static_cast<int32_t>(static_cast<float>(sl.pll) * inertia);
         }
@@ -478,6 +527,18 @@ void AetherAFSKBank::setSlicerDataDetect(size_t slicerIndex, bool active) noexce
 {
     if (slicerIndex < m_slicers.size()) {
         m_slicers[slicerIndex].dataDetect = active;
+    }
+}
+
+float AetherAFSKBank::slicerClockJitter(size_t slicerIndex) const noexcept
+{
+    return slicerIndex < m_slicers.size() ? m_slicers[slicerIndex].clockJitter.value() : 1.0f;
+}
+
+void AetherAFSKBank::resetClockJitter() noexcept
+{
+    for (Slicer& sl : m_slicers) {
+        sl.clockJitter.reset();
     }
 }
 
@@ -499,6 +560,7 @@ void AetherAFSKBank::reset() noexcept
         sl.prevPll = 0;
         sl.prevDemod = false;
         sl.dataDetect = false;
+        sl.clockJitter.reset();
     }
 }
 
@@ -554,7 +616,10 @@ AetherFmDiscBank::AetherFmDiscBank(const FmDiscBankConfig& cfg)
         m_slicers[i].dcOffset = cfg.dcOffsets[i];
     }
     if (m_slicers.empty()) {
-        m_slicers.push_back(Slicer{0.0f, 0, 0, false, false});
+        m_slicers.emplace_back();
+    }
+    for (Slicer& sl : m_slicers) {
+        sl.clockJitter.configure(cfg.clockJitterSym);
     }
 }
 
@@ -608,6 +673,7 @@ int AetherFmDiscBank::processSample(float sample, BankBitResult* out) noexcept
             static_cast<uint32_t>(sl.pll) + static_cast<uint32_t>(m_pllStep));
 
         if (sl.pll < 0 && sl.prevPll >= 0) {
+            sl.clockJitter.onSymbol();
             const float conf = std::min(std::fabs(demodOut), 1.0f);
             out[readyCount++] = BankBitResult{
                 static_cast<uint8_t>(i),
@@ -618,6 +684,7 @@ int AetherFmDiscBank::processSample(float sample, BankBitResult* out) noexcept
 
         const bool d = (demodOut > 0.0f);
         if (d != sl.prevDemod) {
+            sl.clockJitter.onTransition(sl.pll);
             const float inertia = sl.dataDetect ? m_pllLockedInertia : m_pllSearchInertia;
             sl.pll = static_cast<int32_t>(static_cast<float>(sl.pll) * inertia);
         }
@@ -630,6 +697,18 @@ void AetherFmDiscBank::setSlicerDataDetect(size_t slicerIndex, bool active) noex
 {
     if (slicerIndex < m_slicers.size()) {
         m_slicers[slicerIndex].dataDetect = active;
+    }
+}
+
+float AetherFmDiscBank::slicerClockJitter(size_t slicerIndex) const noexcept
+{
+    return slicerIndex < m_slicers.size() ? m_slicers[slicerIndex].clockJitter.value() : 1.0f;
+}
+
+void AetherFmDiscBank::resetClockJitter() noexcept
+{
+    for (Slicer& sl : m_slicers) {
+        sl.clockJitter.reset();
     }
 }
 
@@ -650,6 +729,7 @@ void AetherFmDiscBank::reset() noexcept
         sl.prevPll = 0;
         sl.prevDemod = false;
         sl.dataDetect = false;
+        sl.clockJitter.reset();
     }
 }
 

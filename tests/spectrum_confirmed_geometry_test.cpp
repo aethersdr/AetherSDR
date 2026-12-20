@@ -30,6 +30,7 @@
 #include <QTimer>
 #include <QSlider>
 #include <QPushButton>
+#include <QTemporaryDir>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -48,6 +49,13 @@ struct SpectrumOffscreenTestAccess {
     }
     static bool sqlHideTimerActive(const SpectrumWidget& widget) {
         return widget.m_squelchLineHideTimer->isActive();
+    }
+    static void expireSqlLine(SpectrumWidget& widget) {
+        widget.m_squelchLineHideTimer->stop();
+        QMetaObject::invokeMethod(widget.m_squelchLineHideTimer, "timeout");
+    }
+    static QImage background(SpectrumWidget& widget, QSize size) {
+        return widget.scaledBackground(size);
     }
     static void sqlBins(SpectrumWidget& widget) {
         widget.updateAutoSquelchFromBins(QVector<float>(256, -110.0f));
@@ -552,6 +560,20 @@ int main(int argc, char** argv)
     {
         SpectrumWidget sql;
         sql.setSquelchScale(legacyDbmSquelchScale());
+        sql.setSquelchLine(true, 60);
+        SpectrumOffscreenTestAccess::expireSqlLine(sql);
+        const QImage hidden = SpectrumOffscreenTestAccess::sqlImage(sql);
+        sql.setSquelchLine(true, 60);
+        check(!SpectrumOffscreenTestAccess::sqlHideTimerActive(sql)
+                  && SpectrumOffscreenTestAccess::sqlImage(sql) == hidden,
+              "identical SQL status leaves the expired line hidden");
+        sql.setSquelchLine(true, 61);
+        check(SpectrumOffscreenTestAccess::sqlHideTimerActive(sql)
+                  && SpectrumOffscreenTestAccess::sqlImage(sql) != hidden,
+              "manual SQL adjustment makes the threshold visible again");
+        sql.setSquelchLine(false, 0);
+        sql.setSquelchLine(true, 60);
+        SpectrumOffscreenTestAccess::expireSqlLine(sql);
         sql.setAutoSquelchEnable(true);
         sql.setSquelchLine(true, 60);
         int suggestions = 0;
@@ -586,6 +608,25 @@ int main(int argc, char** argv)
         const int unavailable = suggestions;
         SpectrumOffscreenTestAccess::sqlBins(sql);
         check(suggestions == unavailable, "unavailable scale stops estimator");
+    }
+    {
+        SpectrumWidget widget;
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("test.png"));
+        QImage bg(32, 32, QImage::Format_RGB32);
+        bg.fill(Qt::white);
+        check(dir.isValid() && bg.save(path), "write background fixture");
+        widget.setBackgroundImage(path);
+        const QSize size(16, 16);
+        const QImage first = SpectrumOffscreenTestAccess::background(widget, size);
+        const QImage second = SpectrumOffscreenTestAccess::background(widget, size);
+        check(!first.isNull() && first.cacheKey() == second.cacheKey(),
+              "overlay repaints reuse the decoded background");
+        check(SpectrumOffscreenTestAccess::background(widget, {8, 8}).size() == QSize(8, 8),
+              "background resize replaces the scaled image");
+        widget.setBackgroundImage({});
+        check(SpectrumOffscreenTestAccess::background(widget, {8, 8}).isNull(),
+              "clearing the path invalidates the cached image");
     }
     // Deterministic replay of the captured decode-before-release / ingest-after-
     // release ordering, including both shifts and a span change. The production

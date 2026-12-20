@@ -16,8 +16,10 @@
 #include <QDeadlineTimer>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QVector>
 
+#include <algorithm>
 #include <cstdio>
 
 using namespace AetherSDR;
@@ -1483,6 +1485,241 @@ void testBurstGuardT2AndFrameMatchedTxPacing()
           "matching notifyTxCompleted(iRaw) arms T1 accurately after I-frame finishes TX");
 }
 
+// A connected link that records what it sends. It calls itself N0AAA.
+struct TestLink {
+    Ax25Connection link;
+    QVector<Frame> sent;
+    QVector<QByteArray> raw;
+
+    TestLink()
+    {
+        link.setLocalAddress(call("N0AAA"));
+        link.setDeterministicJitterForTest(0.0);
+        QObject::connect(&link, &Ax25Connection::sendFrame, [this](const QByteArray& bytes) {
+            raw.append(bytes);
+            if (auto f = Frame::decode(bytes)) {
+                sent.append(*f);
+            }
+        });
+    }
+    void open(const char* peer = "N0BBB")
+    {
+        link.onFrameReceived(Frame::makeU(call("N0AAA"), call(peer), FrameType::SABM, true, true));
+        sent.clear();
+        raw.clear();
+    }
+    void receiveI(int ns, int nr, bool poll, const QByteArray& info = QByteArray("x"))
+    {
+        link.onFrameReceived(Frame::makeI(call("N0AAA"), call("N0BBB"), ns, nr, poll, info));
+    }
+    void receiveS(FrameType type, int nr, bool pollFinal, bool command)
+    {
+        link.onFrameReceived(Frame::makeS(call("N0AAA"), call("N0BBB"), type, nr, pollFinal, command));
+    }
+    void negotiate(int rxWindow = 7, int rxPaclen = 256)
+    {
+        ax25::XidParams params;
+        params.rejSupported = true;
+        params.srejSupported = true;
+        params.mod8 = true;
+        params.rxWindow = rxWindow;
+        params.rxPaclenBytes = rxPaclen;
+        Frame xid = Frame::makeU(call("N0AAA"), call("N0BBB"), FrameType::XID, true, true);
+        xid.info = ax25::encodeXidInfo(params);
+        link.onFrameReceived(xid);
+    }
+    int count(FrameType type) const
+    {
+        return static_cast<int>(std::count_if(sent.begin(), sent.end(),
+                                              [type](const Frame& f) { return f.type == type; }));
+    }
+    // What T1 was armed with. It is the only timer running while a frame is out.
+    int t1IntervalMs() const
+    {
+        for (const QTimer* timer : link.findChildren<QTimer*>()) {
+            if (timer->isActive()) {
+                return timer->interval();
+            }
+        }
+        return -1;
+    }
+};
+
+static void testLearnedT1StaysWithItsPeer()
+{
+    TestLink t;
+    t.link.setLinkProfile(vhf1200());
+    t.link.applyRecommendedTimers();
+    const int modelled = t.link.retryTimeoutMs();
+    t.open("N0BBB");
+    t.link.sendData("hello");
+    t.receiveS(FrameType::RR, 1, true, false);
+    CHECK(t.link.retryTimeoutMs() != modelled, "the first session adapts T1 to its round trips");
+    t.link.reset();
+    t.open("N0CCC");
+    CHECK(t.link.retryTimeoutMs() == modelled,
+          "a second direct session starts from the modelled T1, not the last peer's");
+}
+
+static void testDeferredRejectSurvivesOtherTraffic()
+{
+    for (const bool selective : {false, true}) {
+        const FrameType reject = selective ? FrameType::SREJ : FrameType::REJ;
+        const auto gap = [&](TestLink& t) {
+            t.link.setDeferUnpolledReject(true);
+            t.link.setAckDelayMs(250);
+            t.open();
+            if (selective) { t.negotiate(); }
+            t.receiveI(0, 0, false);
+            t.receiveI(2, 0, false);
+            t.sent.clear();
+        };
+
+        TestLink data;
+        gap(data);
+        data.link.sendData("ours");
+        CHECK(data.count(FrameType::I) == 1 && data.count(reject) == 0, "our data goes first");
+        CHECK(spinUntil([&] { return data.count(reject) == 1; }, 1500),
+              "sending data leaves the deferred reject armed");
+
+        TestLink duplicate;
+        gap(duplicate);
+        duplicate.receiveI(0, 0, true);
+        CHECK(duplicate.sent.size() == 1 && duplicate.sent.first().type == reject
+                  && duplicate.sent.first().pollFinal && duplicate.sent.first().nr == 1,
+              "a polled duplicate is answered with the pending reject, F=1");
+
+        for (const FrameType poll : {FrameType::RR, FrameType::RNR, FrameType::REJ}) {
+            TestLink polled;
+            gap(polled);
+            polled.receiveS(poll, 0, true, true);
+            CHECK(polled.sent.size() == 1 && polled.sent.first().type == reject
+                      && polled.sent.first().pollFinal && polled.sent.first().nr == 1,
+                  "a poll is answered with the pending reject, F=1");
+            AetherTest::pumpFor(350);
+            CHECK(polled.count(reject) == 1, "the reject is not sent a second time");
+        }
+    }
+}
+
+static void testDroppedFrameIsRetriedWithinN2()
+{
+    TestLink t;
+    t.link.setExternalTxPacing(true);
+    t.link.setRetryTimeoutMs(1000);
+    t.link.setRetryBackoffEnabled(false);
+    t.link.setMaxRetries(2);
+    t.open();
+    t.link.sendData("paced");
+    CHECK(t.t1IntervalMs() > 60000,
+          "T1 outlasts the 60 s a frame may wait for a busy channel");
+    t.link.notifyTxDropped(QByteArray("not ours"));
+    CHECK(t.t1IntervalMs() > 60000, "another sender's dropped frame changes nothing");
+    for (int attempt = 1; attempt <= 2; ++attempt) {
+        const int before = static_cast<int>(t.raw.size());
+        t.link.notifyTxDropped(t.raw.last());
+        CHECK(spinUntil([&] { return t.raw.size() > before; }, 1800),
+              "a frame the channel gate dropped is retried after T1");
+        CHECK(t.link.isConnected() && t.link.retries() == attempt, "each drop uses one retry");
+    }
+    t.link.notifyTxDropped(t.raw.last());
+    CHECK(spinUntil([&] { return !t.link.isConnected(); }, 1800),
+          "N2 ends a link whose frames keep being dropped");
+}
+
+static void testKeyUpShortensTheQueuedWatchdog()
+{
+    TestLink t;
+    t.link.setExternalTxPacing(true);
+    t.link.setRetryTimeoutMs(1000);
+    t.open();
+    t.link.sendData("paced");
+    t.link.notifyTxStarted(t.raw.last());
+    CHECK(t.t1IntervalMs() == 1000 + t.link.expectedIFrameAirtimeMs() + 10000,
+          "once a frame keys, T1 covers its airtime and no longer the wait");
+}
+
+static void testNegotiatedLimits()
+{
+    TestLink small;
+    small.open();
+    small.negotiate(7, 1);
+    small.sent.clear();
+    small.link.sendData(QByteArray(200, 'a'));
+    CHECK(small.sent.size() == 1 && small.sent.first().info.size() == 16,
+          "a peer advertising tiny packets still gets 16-byte ones");
+
+    TestLink xid;
+    xid.open();
+    xid.negotiate(7);
+    const auto reply = ax25::decodeXidInfo(xid.sent.first().info);
+    CHECK(reply && reply->rxWindow == 4, "we advertise a selective-repeat window of 4");
+
+    TestLink srej;
+    srej.link.setMaxRetries(3);
+    srej.open();
+    srej.negotiate();
+    srej.link.sendData("data");
+    for (int i = 0; i < 10 && srej.link.isConnected(); ++i) {
+        srej.receiveS(FrameType::SREJ, 0, false, false);
+    }
+    CHECK(!srej.link.isConnected() && srej.link.stats().iResent == 3,
+          "a peer repeating SREJ gets N2 copies, then the link ends");
+}
+
+static void testBusyPeerPolling()
+{
+    TestLink t;
+    t.link.setRetryTimeoutMs(1000);
+    t.link.setRetryBackoffEnabled(false);
+    t.open();
+    t.receiveS(FrameType::RNR, 0, false, false);
+    t.link.sendData("queued");
+    t.receiveI(0, 0, true);
+    t.sent.clear();
+    CHECK(spinUntil([&] { return t.count(FrameType::RR) == 1 && t.sent.first().command; }, 1800),
+          "a busy peer's own data leaves our busy poll running");
+
+    TestLink stuck;
+    stuck.link.setRetryTimeoutMs(1000);
+    stuck.link.setRetryBackoffEnabled(false);
+    stuck.link.setMaxRetries(1);
+    stuck.open();
+    stuck.receiveS(FrameType::RNR, 0, false, false);
+    stuck.link.sendData("queued");
+    for (int i = 0; i < 6 && stuck.link.isConnected(); ++i) {
+        const int before = static_cast<int>(stuck.sent.size());
+        if (!spinUntil([&] { return stuck.sent.size() > before; }, 1800)) { break; }
+        stuck.receiveS(FrameType::RNR, 0, true, false);
+    }
+    CHECK(!stuck.link.isConnected(), "a peer that stays busy is not polled forever");
+}
+
+static void testT2FollowsTheBaudRate()
+{
+    // Every place that resizes T2 must pass the baud rate: the recommended
+    // timers, a fresh route, and T1 adapting to a measured round trip.
+    for (const LinkTimingProfile& profile : {hf300(), vhf1200()}) {
+        TestLink t;
+        t.link.setLinkProfile(profile);
+        t.link.applyRecommendedTimers();
+        CHECK(t.link.ackDelayMs() == ax25::recommendedT2Ms(t.link.retryTimeoutMs(), profile.baud),
+              "the recommended T2 uses the link's baud rate");
+        auto open = Frame::makeU(call("N0AAA"), call("N0BBB"), FrameType::SABM, true, true);
+        open.via = {call("DIGI1")};
+        open.via.first().hasBeenRepeated = true;
+        t.link.onFrameReceived(open);
+        CHECK(t.link.ackDelayMs() == ax25::recommendedT2Ms(t.link.retryTimeoutMs(), profile.baud),
+              "T2 for a new route uses the link's baud rate");
+        const int routed = t.link.retryTimeoutMs();
+        t.link.sendData("x");
+        t.receiveS(FrameType::RR, 1, true, false);
+        CHECK(t.link.retryTimeoutMs() != routed
+                  && t.link.ackDelayMs() == ax25::recommendedT2Ms(t.link.retryTimeoutMs(), profile.baud),
+              "T2 after T1 adapts uses the link's baud rate");
+    }
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
@@ -1522,6 +1759,13 @@ int main(int argc, char** argv)
     testAdaptivePaclenAndV1Handling();
     testDistantLossyDigipeatedFadeSimulation();
     testBurstGuardT2AndFrameMatchedTxPacing();
+    testLearnedT1StaysWithItsPeer();
+    testDeferredRejectSurvivesOtherTraffic();
+    testDroppedFrameIsRetriedWithinN2();
+    testKeyUpShortensTheQueuedWatchdog();
+    testNegotiatedLimits();
+    testBusyPeerPolling();
+    testT2FollowsTheBaudRate();
 
     if (g_failures == 0)
         std::fprintf(stderr, "ax25_link_timing_test: all checks passed\n");

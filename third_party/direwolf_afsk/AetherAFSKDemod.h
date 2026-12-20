@@ -43,6 +43,28 @@ struct BankBitResult {
     float   confidence  = 0.0f;
 };
 
+// How far a slicer's data transitions fall from its bit clock, averaged over
+// recent symbols. A modem signal keeps them close to the clock; noise and voice
+// scatter them. It only observes the DPLL and never steers it.
+class ClockJitter {
+public:
+    void configure(float averagingSymbols) noexcept;
+    void onTransition(int32_t pll) noexcept;
+    void onSymbol() noexcept;
+    void reset() noexcept;
+
+    // Mean distance as a fraction of half a symbol: 0 is on the clock, about
+    // 0.5 is unrelated to it. Returns 1 when transitions are too sparse to tell.
+    float value() const noexcept;
+
+private:
+    float m_alpha         {0.01f};
+    float m_symbolSum     {0.0f};
+    float m_symbolCount   {0.0f};
+    float m_meanSum       {0.0f};
+    float m_meanCount     {0.0f};
+};
+
 struct BankProfileConfig {
     double     fMark             = 1200.0;
     double     fSpace            = 2200.0;
@@ -70,6 +92,7 @@ struct BankProfileConfig {
     // DPLL inertia (locked when HDLC DCD is active, searching otherwise)
     float      pllLockedInertia    = 0.74f;
     float      pllSearchingInertia = 0.50f;
+    float      clockJitterSym      = 96.0f;
 
     // Space-tone gain per slicer:
     //   < 0.0f = fast-decay AGC-normalized (tracks rapid HF QSB / mobile picket-fencing)
@@ -100,6 +123,7 @@ struct FmDiscBankConfig {
 
     float      pllLockedInertia    = 0.76f;
     float      pllSearchingInertia = 0.50f;
+    float      clockJitterSym      = 96.0f;
 
     // DC offset thresholds in normalized frequency units (1.0 = half shift).
     std::vector<float> dcOffsets;
@@ -141,6 +165,8 @@ public:
     int processSample(float sample, BankBitResult* out) noexcept;
 
     void setSlicerDataDetect(size_t slicerIndex, bool active) noexcept;
+    float slicerClockJitter(size_t slicerIndex) const noexcept;
+    void resetClockJitter() noexcept;
     size_t slicerCount() const noexcept { return m_slicers.size(); }
     void reset() noexcept;
 
@@ -151,6 +177,7 @@ private:
         int32_t prevPll    {0};
         bool    prevDemod  {false};
         bool    dataDetect {false};
+        ClockJitter clockJitter;
     };
 
     bool               m_usePrefilter {true};
@@ -201,6 +228,8 @@ public:
 
     int processSample(float sample, BankBitResult* out) noexcept;
     void setSlicerDataDetect(size_t slicerIndex, bool active) noexcept;
+    float slicerClockJitter(size_t slicerIndex) const noexcept;
+    void resetClockJitter() noexcept;
     size_t slicerCount() const noexcept { return m_slicers.size(); }
     void reset() noexcept;
 
@@ -211,6 +240,7 @@ private:
         int32_t prevPll    {0};
         bool    prevDemod  {false};
         bool    dataDetect {false};
+        ClockJitter clockJitter;
     };
 
     bool               m_usePrefilter {true};

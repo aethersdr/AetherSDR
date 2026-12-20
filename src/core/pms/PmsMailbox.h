@@ -67,6 +67,11 @@ public:
     void setAliasCallsign(const QString& callWithSsid);
     QString aliasCallsign() const { return m_alias.isValid() ? m_alias.toString() : QString(); }
     bool hasValidAddress() const { return m_listen.isValid(); }
+    bool answersTo(const ax25::Address& dest) const
+    {
+        return m_enabled && ((m_listen.isValid() && dest == m_listen)
+                             || (m_alias.isValid() && dest == m_alias));
+    }
     // The configured primary address (or, mid-session, the one the caller dialed).
     ax25::Address localAddress() const;
     void setVersionString(const QString& version) { m_version = version; }

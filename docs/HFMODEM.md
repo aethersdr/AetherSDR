@@ -82,21 +82,22 @@ Findings from the review that motivated the current change set. Items marked
   `m_lineBuffer` without limit.
 
 ### Channel access
-The shared half-duplex queue uses the flag-based carrier detector (§5.2)
-while the receiver is enabled. A missed preamble or a lock that times out
-can leave a real transmission undetected. A clear indication is no
-guarantee that the channel is free.
+The shared half-duplex queue uses the carrier detector (§5.2) while the
+receiver is enabled. A clear indication is no guarantee that the channel is
+free.
 
-- After a busy indication clears, wait 100 ms at 1200 baud or 200 ms at
-  300 baud (DWAIT). A recent decode also enforces this guard.
-- Only after observed contention, draw once per slot (defaults of 100 ms
-  and 64 chances in 256). Allow at most 20 persistence deferrals. The
-  slot generator starts with the same seed at each station. A frame
-  arriving on an already idle channel skips the draw.
-- The busy limit counts slots equivalent to about five seconds at the
-  configured slot time. At the limit the modem logs a warning and can
-  transmit **while the channel is still busy**. A KISS full-duplex
-  command bypasses these channel checks for the shared queue.
+- A frame never keys while the detector reports busy. After 60 s of a busy
+  channel it is dropped and logged. A connected link treats that like a frame
+  lost on the air: T1 retries it and N2 ends the link.
+- After the channel clears or a packet is received, wait 100 ms at 1200 baud
+  or 200 ms at 300 baud (DWAIT).
+- Then draw once per slot, on an idle channel too: 64 chances in 256, 100 ms
+  slots, at most 20 deferrals. Each station draws its own random sequence.
+  Digipeats skip the draw.
+- A KISS client's slot time, persistence, preamble, tail and full-duplex
+  settings apply to its own frames only.
+- On HF the detector can stay busy after a packet ends, typically for about
+  1 s and rarely for more than 10 s. A reply waits that long.
 
 ### Instrumentation
 - ✅ **No round-trip measurement.** There was no way to tell whether T1 was
@@ -222,10 +223,22 @@ offline replay tool accepts levels 0, 1 and 2 for comparison.
 ### 5.2 Timing recovery
 
 Each slicer has a digital phase-locked loop. HDLC preamble and frame state
-select the tracking inertia. Carrier detection looks for four aligned flags,
-with two locked lanes on banks of four or more. A receiver joining mid-packet
-can miss the flag train. The flag lock expires after 3,200 bits without a
-flag, so it may clear before an unusually long frame ends.
+select the tracking inertia.
+
+Carrier detection reports busy when either of two checks passes:
+
+- **Flag lock.** Four aligned flags, in two lanes on banks of four or more. It
+  catches a preamble early. It expires after the longest frame the receiver
+  accepts.
+- **Clock lock.** Enough lanes (8 on HF, 7 on VHF) whose data transitions fall
+  close to their bit clock. It holds through damaged frames and catches a
+  transmission joined partway. A lane that recently went eight bits without a
+  transition does not count, because bit stuffing rules that out in a packet
+  and power-line noise does it often.
+
+The clock measurement only observes the loop, so it cannot change decoding. On
+HF, packet signals near the decoding limit and steady pulse trains at exactly
+50, 60 or 100 Hz are the two cases it can get wrong.
 
 ### 5.3 Frequency coverage
 
@@ -343,7 +356,7 @@ Checked items describe the current implementation. Open items still need work.
 2. ✅ **Link liveness**: T3 idle poll, bounded REJ recovery, retry-on-progress,
    SABME → DM, mailbox inactivity timeout and line-buffer cap (§2).
 3. ✅ **Channel access** with bounded carrier sensing, DWAIT and slotted
-   contention after busy (§2). The busy cap allows transmission.
+   contention (§2).
 4. ✅ **Confidence-ranked FCS repair** (§5.1).
 5. ✅ **Timing recovery and frequency-offset lanes** (§5.2, §5.3).
 6. ✅ **Adaptive T1** with route-aware estimates and measured RTT (§3).

@@ -46,7 +46,7 @@ The 1200-baud receiver uses a Direwolf-derived AFSK demodulator. The 300-baud HF
 
 The modem chooses a starting packet length, retry timer and preamble for the baud rate. HF starts at 64 bytes and VHF at 128. Repeated retries can shorten subsequent packets. Shorter packets can help with isolated errors, but take more key-ups to carry the same message. The modem grows them again after clean acknowledgments. Raise **TXD flags** if a transverter clips the start of a burst.
 
-On a clear channel a queued packet can go out immediately. After detecting a busy channel the modem waits for a gap and spaces out attempts. It can miss an in-progress transmission or transmit after about five seconds even if the channel still sounds busy.
+Before sending, the modem listens for other packet stations. On a clear channel it waits a short random time, so two stations are less likely to key together. On a busy channel it waits for a gap. If the channel stays busy for 60 seconds it drops the packet and says so in the log. Terminal and Mailbox sessions then retry it. At 300 baud a reply can wait a second or more after the other station stops, because the modem needs that long to be sure the channel is clear.
 
 **Tips for receive level:** avoid clipping (peaks around −10 dBFS are fine) and don't chase every missed decode with AF gain once the tones are clearly visible.
 
@@ -100,17 +100,20 @@ Turns AetherModem into a KISS-over-TCP TNC so other packet and APRS programs can
 - **KISS TNC SERVER:** **Enable TNC**, **Start TNC on Startup** and **TCP PORT** (default **8001**, listening on all network interfaces). All three are saved.
 - With **Start TNC on Startup**, the TNC runs in the background from launch and keeps running when the window is closed.
 - Several programs can connect at once. All receive the frames the modem accepts, including repaired frames. Outbound packets share the APRS tab’s baud rate and the modem queue. A later packet for the same stations can replace a queued receive-ready acknowledgment, including one sent by a KISS program.
-- **Timing is shared.** A KISS program can change the preamble, transmit tail, slot timing and persistence for Terminal, Mailbox and APRS too. Its full-duplex setting can bypass the channel check for all of them. Check your client’s startup commands before enabling transmission.
+- **Each program has its own timing.** Preamble, transmit tail, slot time, persistence and full duplex set by a KISS program apply only to the packets it sends. Full duplex skips the channel check, so that program can transmit over other stations.
 - Enabling the TNC turns the modem on, but a slice must be attached for traffic to flow.
 - **TNC STATUS** shows the port, the number of clients and RX/TX frame counts.
 
 ### Terminal
 
-A connected-mode AX.25 client for calling a packet BBS or another station's mailbox.
+Use the 80-column **Terminal** to connect to a packet BBS or another station's mailbox. Click inside the terminal and type at the `cmd:` prompt. Press **Enter** to submit a line. Use **Tab** for completion, the up and down arrows for command history, and `HELP` for the command list.
 
-- **MY CALLSIGN** and **CONNECT TO**, with **Connect**, **Cmd Mode** and **MHeard**.
-- **LINK PARAMETERS:** **Retry s**, **Tries**, **Paclen**, **TXD flags** and **TX Tail ms**. Retry, Paclen and TXD default to **Auto**. Retry adapts to the route and measured round trips. Set a number to override the automatic starting value. New profiles start with **10** tries and a **150 ms** tail. Previously saved values stay in effect.
-- **Log session to file** records the session.
+- Set your callsign with `MYCALL <call>`, then use `CONNECT <call>` to call a station. In Converse mode, **Enter** sends the line to the peer. Press **Ctrl+C** to return to the command prompt without disconnecting. Use `CONV` to resume or `BYE` to disconnect.
+- Pasting stages text for review. Command mode turns line breaks into spaces. Converse mode keeps separate lines and asks for confirmation with an airtime estimate before a large send. Leaving Converse discards unsent text.
+- Incoming connections are off by default. `CONOK ON` allows the terminal to answer and transmit automatically when called. Use a callsign distinct from the enabled Mailbox callsign and alias. Check for **LISTENING (CONOK)** and use `CONOK OFF` to stop listening. Disconnecting or switching radios disarms listening.
+- Use `CHARSET CP437` for BBS graphics, `CHARSET LATIN1` for Latin-1 or `CHARSET UTF8` for UTF-8. `ANSI OFF` disables ANSI rendering.
+- `MONITOR ON` shows decoded frames at the prompt. `LOG ON` records the session. `MHEARD` lists heard stations and `STATUS` shows link counters.
+- `DISP` shows the link settings. Use `FRACK`, `RETRY`, `PACLEN`, `TXDELAY` and `TXTAIL` to adjust them. `FRACK`, `PACLEN` and `TXDELAY` accept `AUTO` for baud-dependent values. `RETRY` is 10 in new profiles.
 - Each session's measured round-trip time is logged (the **AX.25 Link** log category), which tells a mis-sized timeout from a poor channel.
 - Asking to disconnect a second time ends a disconnect that is still retrying. Turning the modem off stops transmitting and drops the session.
 
@@ -194,7 +197,7 @@ Arming the digipeater is never restored at startup; only its configuration is sa
 
 A transverter's T/R switching is cutting into the preamble, which is shorter at 1200 baud than on HF.
 
-1. On the **Terminal** tab, under **LINK PARAMETERS**, set **TXD flags** (the preamble, in HDLC flags before every frame) to a number higher than **Auto** gives.
+1. On the **Terminal** tab, enter `TXDELAY <flags>` at the command prompt. Choose a preamble length in HDLC flags higher than `AUTO` gives.
 
 ## See also
 

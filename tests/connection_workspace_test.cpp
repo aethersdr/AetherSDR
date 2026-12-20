@@ -1,4 +1,5 @@
 #include "TestSettingsProfile.h"
+#include "models/SmartLinkAccountModel.h"
 #include "core/AppSettings.h"
 #include "core/ThemeManager.h"
 #include "models/ConnectionWorkspace.h"
@@ -104,6 +105,9 @@ struct SmartLinkClientTestAccess {
     {
         return client.m_authRequestInProgress && !client.m_authReply && client.m_refreshToken.isEmpty();
     }
+};
+struct SmartLinkAccountModelTestAccess {
+    static SmartLinkClient& client(SmartLinkAccountModel& model) { return *model.m_client; }
 };
 struct ConnectionPanelSmartLinkTestAccess {
     static QString icomCredentialId(const ConnectionPanel& panel) { return panel.m_activeIcomCredentialId; }
@@ -399,6 +403,7 @@ int main(int argc, char** argv)
             CannedReply offline(QByteArray(), QNetworkReply::HostNotFoundError, 0);
             SmartLinkClientTestAccess::finishRefresh(client, &offline, current);
             check("a transport failure keeps the refresh token for the next retry", failures.count() == 1
+                && client.isAuthenticated() // MainWindow keeps its WAN retry on this
                 && SmartLinkClientTestAccess::refreshToken(client) == "test-refresh"
                 && SmartLinkClientTestAccess::cached(client, secondAccount));
             CannedReply rejected(QByteArray(R"({"error_description":"expired"})"), QNetworkReply::ContentAccessDenied, 403);
@@ -1131,11 +1136,12 @@ int main(int argc, char** argv)
         ConnectionWorkspace::save(freshState);
 
         ConnectionPanel freshPanel;
-        SmartLinkClient freshClient;
-        freshPanel.setSmartLinkClient(&freshClient);
+        SmartLinkAccountModel freshAccounts;
+        SmartLinkClient& freshClient = SmartLinkAccountModelTestAccess::client(freshAccounts);
+        freshPanel.setSmartLinkAccountModel(&freshAccounts);
         check("fresh profile without SmartLink accounts does not call tryAutoLogin",
               SmartLinkClientTestAccess::autoLoginAttempts(freshClient) == 0);
-        freshPanel.setSmartLinkClient(nullptr);
+        freshPanel.setSmartLinkAccountModel(nullptr);
 
         const QString savedAccountId(64, QLatin1Char('c'));
         QJsonObject withAccount = freshState;
@@ -1146,15 +1152,16 @@ int main(int argc, char** argv)
         ConnectionWorkspace::save(withAccount);
 
         ConnectionPanel savedPanel;
-        SmartLinkClient savedClient;
+        SmartLinkAccountModel savedAccounts;
+        SmartLinkClient& savedClient = SmartLinkAccountModelTestAccess::client(savedAccounts);
         SmartLinkClientTestAccess::holdAutoLoginAfterSwitch(savedClient, savedAccountId);
-        savedPanel.setSmartLinkClient(&savedClient);
+        savedPanel.setSmartLinkAccountModel(&savedAccounts);
         check("profile with a saved SmartLink account selects it and attempts auto-login",
               savedClient.accountId() == savedAccountId
               && SmartLinkClientTestAccess::autoLoginAttempts(savedClient) == 1);
         check("the held saved-account auto-login made no keychain read or refresh request",
               SmartLinkClientTestAccess::held(savedClient));
-        savedPanel.setSmartLinkClient(nullptr);
+        savedPanel.setSmartLinkAccountModel(nullptr);
 
         ConnectionWorkspace::save(savedState);
     }
@@ -1197,24 +1204,26 @@ int main(int argc, char** argv)
         const QVariant smartLinkEmail = settings.value("SmartLinkEmail");
         settings.remove("SmartLinkEmail");
         ConnectionPanel noEmailPanel;
-        SmartLinkClient noEmailClient;
+        SmartLinkAccountModel noEmailAccounts;
+        SmartLinkClient& noEmailClient = SmartLinkAccountModelTestAccess::client(noEmailAccounts);
         // Held so that a regression fails the check below without a keychain read.
         SmartLinkClientTestAccess::holdAutoLogin(noEmailClient);
-        noEmailPanel.setSmartLinkClient(&noEmailClient);
+        noEmailPanel.setSmartLinkAccountModel(&noEmailAccounts);
         check("an unavailable workspace without SmartLinkEmail does not auto-login",
               SmartLinkClientTestAccess::autoLoginAttempts(noEmailClient) == 0);
-        noEmailPanel.setSmartLinkClient(nullptr);
+        noEmailPanel.setSmartLinkAccountModel(nullptr);
         settings.setValue("SmartLinkEmail", QString::fromLatin1(QByteArray("op@example.invalid").toBase64()));
         ConnectionPanel legacyPanel;
-        SmartLinkClient legacyClient;
+        SmartLinkAccountModel legacyAccounts;
+        SmartLinkClient& legacyClient = SmartLinkAccountModelTestAccess::client(legacyAccounts);
         SmartLinkClientTestAccess::holdAutoLogin(legacyClient);
-        legacyPanel.setSmartLinkClient(&legacyClient);
+        legacyPanel.setSmartLinkAccountModel(&legacyAccounts);
         check("an unavailable workspace with SmartLinkEmail keeps legacy auto-login",
               legacyClient.accountId() == "legacy"
               && SmartLinkClientTestAccess::autoLoginAttempts(legacyClient) == 1);
         check("the held legacy auto-login made no keychain read or refresh request",
               SmartLinkClientTestAccess::held(legacyClient));
-        legacyPanel.setSmartLinkClient(nullptr);
+        legacyPanel.setSmartLinkAccountModel(nullptr);
         if (hadSmartLinkEmail) {
             settings.setValue("SmartLinkEmail", smartLinkEmail);
         } else {
