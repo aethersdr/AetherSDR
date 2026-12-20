@@ -2521,6 +2521,34 @@ RadioModel::RadioModel(QObject* parent)
         }
     });
 
+    // The rest of the CW surface a client-owned-CW backend keeps: an edit made
+    // while it connects is dropped by dispatchTransmitControl(), and no later
+    // edge repeats it. Nothing here keys; an unchanged value is a no-op there.
+    connect(this, &RadioModel::connectionStateChanged, this,
+            [this](bool connected) {
+        if (!connected || !m_backend
+            || !backendCapabilities().clientSettingsDomains.testFlag(
+                RadioCapabilities::ClientSettingsDomain::Cw)) {
+            return;
+        }
+        using Field = TransmitControlRequest::Field;
+        const QPointer<RadioModel> alive(this);
+        const QPointer<IRadioBackend> backend(m_backend.get());
+        const quint64 generation = m_backendReceiverGeneration;
+        const auto hand = [&](Field field, const TransmitControlRequest::Value& value) {
+            backend->requestTransmitControl({field, value}, TunePowerContext::Deferred);
+            return alive && backend && m_backendReceiverGeneration == generation;
+        };
+        const TransmitModel& tx = m_transmitModel;
+        (void)(hand(Field::CwDelay, tx.cwDelay())
+               && hand(Field::CwSidetone, tx.cwSidetone())
+               && hand(Field::CwMonitorGain, tx.monGainCw())
+               && hand(Field::CwSpeed, tx.cwSpeed())
+               && hand(Field::CwIambic, tx.cwIambic())
+               && hand(Field::CwIambicMode, tx.cwIambicMode())
+               && hand(Field::CwSwap, tx.cwSwapPaddles()));
+    });
+
     // Primary keying intents have one typed route on every backend. Admission
     // happens before the model changes optimistic state; there is no parallel
     // Flex-text copy to bypass the coordinator or issue a duplicate command.
