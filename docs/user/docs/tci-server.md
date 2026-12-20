@@ -787,10 +787,12 @@ At 100%, AetherSDR passes the source audio level without amplification.
 
 ### WSJT-X shows "TCI failed to set ptt"
 
-AetherSDR refused the PTT request. This happens when another TCI client already holds PTT, or when the requested receiver can't be resolved to a slice.
+WSJT-X got no answer to its PTT request within 1 second. AetherSDR confirms a key-up only once the radio reports that it is transmitting, so this happens when the radio does not start transmitting in time, or when the TCI connection has stopped responding.
 
-1. Stop the other client's transmission, then try again.
-2. Check that each WSJT-X instance uses its own receiver.
+1. Check that the radio can transmit on this frequency and that nothing is inhibiting transmit.
+2. Check that WSJT-X is still connected to the TCI server, then try again.
+
+If WSJT-X stops transmitting without this message, AetherSDR refused the request or the radio was already transmitting on another receiver. Stop the other transmission, and check that each WSJT-X instance uses its own receiver.
 
 ### TCI keys the wrong slice
 
