@@ -26,7 +26,7 @@ On Windows AetherSDR does not ship a DAX audio driver, so use TCI there (or Flex
 
 Audio flows over the TCI connection, so no sound-card devices need setting up. PC Audio does not have to be on in AetherSDR for WSJT-X to receive audio. WSJT-X's **Pwr** slider acts as a digital attenuator on the transmitted audio.
 
-Several WSJT-X instances can share one TCI server. Each one keys the slice it asked for, and a refused PTT is reported back so WSJT-X shows "TCI failed to set ptt" instead of keying the wrong slice. See [TCI Server](./tci-server.md).
+Several WSJT-X instances can share one TCI server. Each one keys the slice it asked for, and a refused PTT is reported back so WSJT-X turns its PTT off instead of keying the wrong slice. See [TCI Server](./tci-server.md).
 
 ### Option 2: CAT and DAX (Linux and macOS)
 

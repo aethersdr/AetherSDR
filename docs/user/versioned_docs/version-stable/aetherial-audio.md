@@ -79,8 +79,9 @@ AetherTX and AetherRX share one layout:
 
 - **The tab column on the left is the chain.** Each stage has a row with an
   enable checkbox and a drag grip. Tick the box to switch the stage on, and
-  drag a row to change the order the audio meets the stages. The order is
-  saved.
+  drag its grip to change the order the audio meets the stages. To move a
+  stage with the keyboard, focus its grip and press **Up** or **Down**. The
+  order is saved.
 - Click a row to show that stage. Every stage page has the same shape:
   switches along the top, the display under them, and every knob in one row
   at the foot.
@@ -298,7 +299,8 @@ about 80 ms, **Floor** −15 dB so the band never goes completely dead, and
 
 A parametric EQ with ten bands by default (high-pass, low shelf, peaking
 bands, high shelf and low-pass), each with frequency, gain and Q. Drag band
-handles on the response curve, or select a band and type values.
+handles on the response curve, or select a band and type values. Screen
+readers announce the band number and parameter for each edit field.
 
 In AetherRX, the **OUT** strip below the EQ curve displays the post-EQ level,
 with its numeric readout at the end of the strip.
@@ -471,6 +473,8 @@ The last stage before the radio.
 
 The horizontal meter shows the input peak, the output peak, gain reduction and
 the limiter ceiling as a draggable handle (−12 to 0 dB, default −0.5 dB).
+Focus **Limiter ceiling** and use the arrow keys to adjust it in 0.1 dB steps.
+**Home** selects −12 dB and **End** selects 0 dB.
 **OVR** latches red on a clip and clears itself; **LIMIT** lights while the
 limiter is clamping. The waveform scope below the meter shows what you are
 sending.

@@ -20,7 +20,7 @@ Open it from **Tools → Net Scheduler...**
 
 Click **Add…** and fill in (a new net starts as Weekly on today's weekday):
 
-<img src="/img/screens/net-scheduler-add-net.png" width="488" alt="Add Net dialog with its title in the canon header and a round close button in the top-right corner. Name: Tuesday 20 m Net. Repeats Weekly every 1 week(s), On with day buttons M, T, W, T, F, S, S. At 8:00 PM, Etc/UTC. Remind me 10 minutes before. Frequency 14.250000 MHz, USB, with a Capture current VFO button. Filter 100 Hz to 2800 Hz, an empty Notes field, the next occurrence in blue, and OK and Cancel buttons." />
+<img src="/img/screens/net-scheduler-add-net.png" width="573" alt="Add Net dialog with its title in the canon header and a round close button in the top-right corner. Name: Tuesday 20 m Net. Repeats Weekly every 1 week(s), On with day buttons M, T, W, T, F, S, S, with Tuesday selected. At 8:00 PM, Etc/UTC. Remind me 10 minutes before. Frequency 14.250000 MHz, USB, with a Capture current VFO button. Filter 100 Hz to 2900 Hz, an empty Notes field, the next occurrence in blue, and Cancel and OK buttons." />
 
 *Adding a net: name, repeat pattern, time, reminder and frequency.*
 
@@ -31,8 +31,10 @@ Click **Add…** and fill in (a new net starts as Weekly on today's weekday):
   - **Monthly:** pick the week and day, for example "on the **second**
     Tuesday". The choices are first, second, third, fourth, fifth and last.
   - **Once:** pick the date.
-- **At:** the start time and its time zone. The list offers your system time
-  zone and **Etc/UTC**; you can type another zone name.
+- **At:** the start time and its time zone. A new net starts in your system
+  time zone, or in **Etc/UTC** when the system zone is UTC or can't be used.
+  The list starts with that zone and **Etc/UTC**, followed by every other
+  installed zone; you can also type a zone name.
 - **Remind me:** **At start time**, or **5**, **10**, **15** or **30 minutes
   before**, or **1 hour before**.
 - **Frequency**, with **Capture current VFO** to copy the active slice's
@@ -58,6 +60,9 @@ At reminder time a banner appears in the main window with:
 - **Dismiss** — closes the reminder.
 
 AetherSDR also tries to show a desktop notification.
+If the installed fonts lack the radio symbol, the banner reads **Net**.
+If the close symbol is missing, the window uses **×**. When **Tune Now**
+is unavailable, screen readers explain that a radio connection is needed.
 
 On a supported radio, a captured preset also reapplies its tuning step and any
 saved repeater offset or tone fields. Fields absent from the preset are left
@@ -161,7 +166,7 @@ radio.
 Reminders are switched off for that net.
 
 1. Select the net and press **Enable**. Its **On** column shows that reminders
-   are on.
+   are on. Screen readers announce **Yes** for enabled reminders and **No** for disabled reminders.
 
 ## See also
 
