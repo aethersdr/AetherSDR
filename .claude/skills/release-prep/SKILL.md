@@ -188,11 +188,15 @@ what it means and what it costs. Then implement the answer and carry on.
   ```
 
   Read `conclusion`, not `status`. A red required job on the cutoff commit is
-  a stop-and-ask. A red test in the weekly sanitizer lane or a known failing
-  test on `main` is not fixed by a prep, but it is named in the PR body under
-  its own heading (v26.8.3's `hl2_state_restore_test`, v26.8.4's
-  `icom_session_test`) rather than shipped silently — and whether to proceed
-  is a decision.
+  a stop-and-ask. Full Suite runs one push at a time, so the cutoff's own run
+  can read `cancelled`: a newer merge replaced it while it waited, which is not
+  red. Its Linux test verdict is then the first finished Full Suite run on a
+  commit that contains the cutoff, and `/tag-release` re-runs the tagged
+  commit's own run before it tags. A red test in the weekly sanitizer lane or
+  a known failing test on `main` is not fixed by a prep, but it is named in
+  the PR body under its own heading (v26.8.3's `hl2_state_restore_test`,
+  v26.8.4's `icom_session_test`) rather than shipped silently — and whether to
+  proceed is a decision.
 
 ## 1. Release contents — the commit-to-PR API, not commit subjects
 

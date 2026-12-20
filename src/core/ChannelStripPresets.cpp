@@ -532,7 +532,7 @@ QJsonObject ChannelStripPresets::captureRxJson(AudioEngine* engine)
     // RX RN2 — same per-profile semantics as the TX `rn2` field
     // above (#3054).  Lives inside the `rx` block because the RX
     // RN2 toggle is bound to m_rn2Enabled, separate from the
-    // TX-side m_rn2TxEnabled atomic.
+    // TX RN2 flag that TxVoiceProcessor holds.
     rx["rn2"] = engine->rn2Enabled();
     return rx;
 }

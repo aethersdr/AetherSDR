@@ -1,6 +1,7 @@
 name: Full Suite
 
-# The sole Linux build shared by CI and the full test suite on each main push.
+# The sole Linux build shared by CI and the full test suite on main, one push
+# at a time.
 # The PR Linux gate in ci.yml builds production targets; this job builds the
 # entire default graph, runs unfiltered CTest, and publishes the shared Linux
 # compiler/dependency caches. Keep its configuration aligned with that PR gate.
@@ -11,12 +12,14 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# No `concurrency:` block, deliberately. Every push to main gets its own run
-# and nothing cancels anything: this lane is the record of whether THAT commit
-# is green, so a later push must not cancel an earlier commit's verdict, and
-# serialising would only delay the signal. The block that used to sit here put
-# `github.run_id` in the group, which gave every run a group of its own and
-# made the whole thing inert — the same behaviour, reached confusingly.
+# One push run at a time: a running run is never cancelled, and a newer push
+# replaces a waiting one (GitHub doesn't guarantee their order). Manual runs
+# and re-runs get a group of their own, so they can't replace the newest
+# commit's run. Burst coverage, attribution, and the remedy for a tip left with
+# only a cancelled run: docs/PR-WORKFLOW.md.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}${{ (github.event_name != 'push' || github.run_attempt != '1') && format('-{0}-{1}', github.run_id, github.run_attempt) || '' }}
+  cancel-in-progress: false
 
 # actions: read and pull-requests: read are for the tracking issue's
 # attribution lines (the parent commit's verdict, the commit's source PR).
@@ -40,7 +43,12 @@ jobs:
         - /usr/share/dotnet:/host-unused/dotnet
         - /opt/ghc:/host-unused/ghc
         - /opt/hostedtoolcache/CodeQL:/host-unused/codeql
-    timeout-minutes: 90
+    # Sized for a cold ccache, not a warm one. A compiler change (the CI
+    # image's GCC) misses every object, and the full graph then takes about
+    # 110 minutes to build on this runner; ccache is saved only after a build
+    # that finished, so a limit below that keeps every later run cold too.
+    # Warm runs take 36-80 minutes.
+    timeout-minutes: 180
     env:
       CCACHE_DIR: /ccache
       # Keep the cap sized for the full test graph (#7443). The active cache
@@ -126,7 +134,7 @@ jobs:
         id: build
         run: |
           rc=0
-          cmake --build build -j$(nproc) || rc=$?
+          cmake --build build -j"$(nproc)" || rc=$?
           df -h /__w
           exit "$rc"
 
@@ -348,9 +356,10 @@ jobs:
 
             // Attribution, so a human can decide fix-forward vs revert from the
             // issue alone (docs/PR-WORKFLOW.md §Recovering from a red main).
-            // Squash merges make the pushed commit the suspect, unless main was
-            // already red one commit earlier. Neither lookup may stop the issue
-            // from being filed, so each degrades to "unknown".
+            // Squash merges make the pushed commit the suspect, together with
+            // any earlier commits a burst left without a run, unless main was
+            // already red before them. No lookup may stop the issue from being
+            // filed, so each degrades to "unknown".
             let sourcePr = 'unknown';
             try {
               const prs = await github.rest.repos.listPullRequestsAssociatedWithCommit({
@@ -386,45 +395,121 @@ jobs:
               }
               return lists.size === 1 ? [...lists][0] : null;
             };
+            // Runs are serialized (the concurrency block), so walk first parents
+            // back to the nearest finished run; the commits passed on the way
+            // have none and are suspects too. A run that failed before CTest
+            // started (a build failure) says nothing about the tests, so a test
+            // failure here walks past it as well. Bounded, then "unknown".
+            const MAX_WALK = 25;
+            const finished = r => r.status === 'completed' && ['success', 'failure'].includes(r.conclusion);
+            const testsRanHere = !/^none\b/.test(process.env.FAILED || '');
+            const noCtest = new Map();
+            const isBase = async (r, commit) => {
+              if (!finished(r)) return false;
+              if (!testsRanHere || r.conclusion === 'success') return true;
+              const jobs = await github.rest.actions.listJobsForWorkflowRunAttempt({
+                ...repo, run_id: r.id, attempt_number: r.run_attempt,
+              });
+              const ran = jobs.data.jobs.some(j => (j.steps || []).some(s =>
+                s.name === 'Run the full test suite' && ['success', 'failure'].includes(s.conclusion)));
+              if (!ran) noCtest.set(commit, r.html_url);
+              return ran;
+            };
             let parentVerdict = 'unknown';
+            const untested = [];
+            let walkEnd = ' (a lookup failed here; older commits were not checked)';
             try {
-              const commit = await github.rest.repos.getCommit({ ...repo, ref: context.sha });
-              const parent = commit.data.parents[0]?.sha;
-              if (parent) {
+              let sha = context.sha;
+              let base = null;
+              let done = null;
+              while (untested.length < MAX_WALK) {
+                const commit = await github.rest.repos.getCommit({ ...repo, ref: sha });
+                const parent = commit.data.parents[0]?.sha;
+                if (!parent) break;
                 const runs = await github.rest.actions.listWorkflowRuns({
                   ...repo, workflow_id: 'full-suite.yml', head_sha: parent, per_page: 10,
                 });
-                const done = runs.data.workflow_runs.find(r =>
-                  r.status === 'completed' && ['success', 'failure'].includes(r.conclusion));
-                const p7 = parent.substring(0, 7);
-                const at = done ? `parent \`${p7}\` (${done.html_url})` : '';
-                if (!done) {
-                  parentVerdict = `no finished run for parent \`${p7}\``;
-                } else if (done.conclusion === 'success') {
-                  parentVerdict = `green at ${at} — this commit is the first red one`;
-                } else {
-                  const here = process.env.FAILED || '';
-                  const there = await failedAt(done.id);
-                  // A set difference needs two complete test lists: not a
-                  // missing entry, not a build failure ("none (the … step
-                  // failed)") or "unknown", and not a list capped at 25 names.
-                  const listed = s => s !== null && !/^(none|unknown)\b/.test(s) &&
-                    !/more$/.test(s) && testNames(s).size > 0;
-                  if (!listed(here) || !listed(there)) {
-                    parentVerdict = `red at ${at}. Tests that failed there too started earlier; ` +
-                      'a test failing here but not there starts at this commit';
-                  } else {
-                    const before = testNames(there);
-                    const added = [...testNames(here)].filter(t => !before.has(t));
-                    parentVerdict = added.length
-                      ? `red at ${at}, but ${added.map(t => `\`${t}\``).join(', ')} ` +
-                        'failed here and not there: those start at this commit'
-                      : `red at ${at}, and nothing fails here that passed there — look earlier`;
+                for (const r of runs.data.workflow_runs) {
+                  if (await isBase(r, parent)) { done = r; break; }
+                }
+                // A re-run without a verdict of its own hides its earlier attempts' verdicts.
+                for (const r of done ? [] : runs.data.workflow_runs) {
+                  for (let n = r.run_attempt - 1; !done && n >= 1; n--) {
+                    const prior = await github.rest.actions.getWorkflowRunAttempt({
+                      ...repo, run_id: r.id, attempt_number: n,
+                    });
+                    if (await isBase(prior.data, parent)) done = prior.data;
                   }
+                }
+                if (done) { base = parent; break; }
+                untested.push(parent);
+                sha = parent;
+              }
+              walkEnd = done || untested.length < MAX_WALK ? ''
+                : ` (the walk stops at ${MAX_WALK}; older commits were not checked)`;
+              const gap = untested.length;
+              const since = gap === 0 ? '' : gap === 1
+                ? ' or the untested commit before it'
+                : ` or one of the ${gap} untested commits before it`;
+              const b7 = base && base.substring(0, 7);
+              const at = !done ? '' : gap === 0
+                ? `parent \`${b7}\` (${done.html_url})`
+                : `\`${b7}\` (${done.html_url}), ${gap + 1} commits back`;
+              if (!done && gap === 1) {
+                parentVerdict = `no test verdict for parent \`${untested[0].substring(0, 7)}\`, ` +
+                  'so where this failure started is unknown';
+              } else if (!done && gap > 1) {
+                parentVerdict = `no test verdict in the ${gap} commits before this one, ` +
+                  'so where this failure started is unknown';
+              } else if (!done) {
+                // No parent at all: leave it "unknown".
+              } else if (done.conclusion === 'success') {
+                parentVerdict = `green at ${at} — this commit${since} is the first red one`;
+              } else {
+                const here = process.env.FAILED || '';
+                const there = await failedAt(done.id);
+                // A set difference needs two complete test lists: not a
+                // missing entry, not a build failure ("none (the … step
+                // failed)") or "unknown", and not a list capped at 25 names.
+                const listed = s => s !== null && !/^(none|unknown)\b/.test(s) &&
+                  !/more$/.test(s) && testNames(s).size > 0;
+                if (!listed(here) || !listed(there)) {
+                  parentVerdict = `red at ${at}. Tests that failed there too started earlier; ` +
+                    `a test failing here but not there starts at this commit${since}`;
+                } else {
+                  const before = testNames(there);
+                  const added = [...testNames(here)].filter(t => !before.has(t));
+                  parentVerdict = added.length
+                    ? `red at ${at}, but ${added.map(t => `\`${t}\``).join(', ')} ` +
+                      `failed here and not there: those start at this commit${since}`
+                    : `red at ${at}, and nothing fails here that passed there — look earlier`;
                 }
               }
             } catch (e) {
               core.warning(`parent verdict lookup failed: ${e.message}`);
+            }
+
+            // The commits passed on the walk, each with its merged PR and any run
+            // that failed before CTest, since any of them can be the cause. PR
+            // numbers only: an @-mention here would ping every author in the burst.
+            let untestedLine = '';
+            if (untested.length) {
+              const named = [];
+              for (const u of untested) {
+                const notes = [];
+                try {
+                  const prs = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                    ...repo, commit_sha: u,
+                  });
+                  const merged = prs.data.find(p => p.merged_at);
+                  if (merged) notes.push(`#${merged.number}`);
+                } catch (e) {
+                  core.warning(`source PR lookup for ${u} failed: ${e.message}`);
+                }
+                if (noCtest.has(u)) notes.push(`[run](${noCtest.get(u)}) failed before CTest`);
+                named.push(`\`${u.substring(0, 7)}\`${notes.length ? ` (${notes.join(', ')})` : ''}`);
+              }
+              untestedLine = `**Untested before this commit:** ${named.join(', ')}${walkEnd}`;
             }
 
             const body = [
@@ -432,6 +517,7 @@ jobs:
               `**Commit:** \`${sha}\``,
               `**Source PR:** ${sourcePr}`,
               `**Main before this commit:** ${parentVerdict}`,
+              ...(untestedLine ? [untestedLine] : []),
               `**Date:** ${date}`,
               `**Failed:** ${process.env.FAILED}`,
               '',

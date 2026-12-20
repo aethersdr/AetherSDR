@@ -211,6 +211,7 @@ public:
     bool isMuted() const       { return m_muted.load(); }
     void setMuted(bool m);
     bool isRxStreaming() const { return m_audioSink != nullptr; }
+    bool voiceProcessorRunning() const;
     bool isTxStreaming() const { return m_audioSource != nullptr; }
     // The last TX capture start found no audio input device at all (#7078).
     // Refreshed by every startTxStream(); a format failure leaves it false.
@@ -307,8 +308,8 @@ public:
     QJsonObject automationDspStereoProbe(const QString& mode) const;
 
     // Client-side PC mic gain (0-100 → 0.0-1.0, applied before Opus encoding)
-    void setPcMicGain(int level) { m_pcMicGain.store(qBound(0, level, 100) / 100.0f); }
-    int pcMicGain() const { return qRound(m_pcMicGain.load() * 100.0f); }
+    void setPcMicGain(int level);
+    int pcMicGain() const;
 
     // Opus TX encoding for SmartLink compressed audio
     void setOpusTxEnabled(bool on) { m_opusTxEnabled.store(on); }
@@ -357,6 +358,10 @@ public:
     // Call at bridge delivery (Linux and macOS). Captures the gates before
     // queueing the block and its accounting onto the engine thread (#4640).
     void feedDaxBridgeTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
+    // A TCI client's TX audio. While it keeps arriving, other audio on the
+    // DAX path (feedDaxTxAudio: the DAX bridge) is dropped as tci_active, so
+    // the two never interleave on the one TX stream (#7827).
+    void feedTciTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
 
     // Plays RADE decoded speech (int16 stereo 24kHz) bypassing m_radeMode block
     void feedDecodedSpeech(const QByteArray& pcm);
@@ -398,10 +403,11 @@ public:
 
     // Client-side RN2 — TX path (mic pre-amp).  Runs on the voice path
     // in onTxAudioReady() AFTER the RADE/DAX early-returns, so digital
-    // modes never see RN2.  Separate instance + atomic from m_rn2 so
-    // RX and TX can be toggled independently.  (#2813)
+    // modes never see RN2.  A separate instance from m_rn2, with its
+    // enable flag in TxVoiceProcessor, so RX and TX can be toggled
+    // independently.  (#2813)
     Q_INVOKABLE void setRn2TxEnabled(bool on);
-    bool rn2TxEnabled() const { return m_rn2TxEnabled.load(); }
+    bool rn2TxEnabled() const;
 
     // Client-side NR4 (libspecbleach spectral noise reduction)
     Q_INVOKABLE void setNr4Enabled(bool on);
@@ -545,10 +551,7 @@ public:
     static constexpr int kMaxTxChainStages = TxChainLayout::kSlots;
 
     // The packed order the audio thread loads each block. Tests only.
-    uint64_t txChainPackedForTest() const noexcept
-    {
-        return m_txChainPacked.load(std::memory_order_acquire);
-    }
+    uint64_t txChainPackedForTest() const noexcept;
 
     // RX chain — same packed-atomic dispatcher pattern as TX, applied
     // to playback audio after the radio's NR has run.  Phase 0 ships
@@ -728,6 +731,14 @@ public:
 #endif
     QAudioDevice outputDevice() const { return m_outputDevice; }
     QAudioDevice inputDevice()  const { return m_inputDevice; }
+    // The capture device in use, safe from any thread. session changes with every
+    // capture stream and device selection.
+    struct MicCaptureDevice {
+        QByteArray id;
+        QString    name;
+        quint64    session{0};
+    };
+    MicCaptureDevice micCaptureDevice() const;
     qsizetype rxBufferBytes() const { return m_rxBufferBytes.load(); }
     qsizetype rxBufferPeakBytes() const { return m_rxBufferPeakBytes.load(); }
     // Sum of queued durations across sources, excluding the device queue.
@@ -844,6 +855,7 @@ signals:
     // (QsoRecorder::feedTxAudio, #3556). Emitted on the audio thread. `source` is the
     // origin (contract in TxAudioSource.h):
     //   onTxAudioReady   -> Microphone (full voice TX DSP)
+    //   feedTciTxAudio,
     //   feedDaxTxAudio   -> ClientLeveled (external TCI/DAX owns its level, #4796)
     //   sendModemTxAudio -> Microphone (AX.25 AFSK at its fixed amplitude)
     //   startWsprPump    -> EngineGenerated (unattended)
@@ -911,6 +923,12 @@ signals:
                                              int sampleRate);
 
     void pcMicLevelChanged(float peakDbfs, float avgDbfs);  // client-side PC mic metering
+    // The captured microphone's mono peak over durationMs, before the AetherTX strip
+    // and every gain, with the capture device that produced it. Not emitted while TCI/DAX owns TX audio; tagged
+    // EngineGenerated while the test tone replaces the microphone.
+    void micCapturePeakMeasured(float peakDbfs, int durationMs, AetherSDR::TxAudioSource source,
+                                const QByteArray& deviceId, const QString& deviceName,
+                                quint64 session);
     void txInputDeviceMissingChanged(bool missing);
     void scopeSamplesReady(const QByteArray& monoFloat32Pcm, int sampleRate, bool tx);
     // Emitted on the local TX audio that will feed the radio. For PC mic
@@ -1028,6 +1046,8 @@ private:
     void processRxAudioData(const QByteArray& pcm, bool emitTncTap,
                             RxAudioBuffer targetBuffer = RxAudioBuffer::Main);
     void trimMainRxBuffers(qsizetype targetRawBytes);
+    void trimRxSourceBuffers(qsizetype targetRawBytes, RxDspSource source,
+                             ExternalRxAudioSourceState* externalSource = nullptr);
     void processMixedRxAudioData(const QByteArray& pcm,
                                  RxDspSource source = RxDspSource::Main,
                                  ExternalRxAudioSourceState* externalSource = nullptr);
@@ -1126,6 +1146,7 @@ private:
     // WSPR pump both feed with markExternalSource false, and only one of them is
     // EngineGenerated. Deriving the tag from the flag is what put AX.25 in the
     // beacon's bucket, and a beacon's bucket has no mic slider in it.
+    void feedExternalTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
     void feedDaxTxAudioInternal(const QByteArray& float32pcm,
                                 bool markExternalSource,
                                 bool forceRadioDaxRoute,
@@ -1209,7 +1230,6 @@ private:
     QByteArray    m_txFloatAccumulator;  // accumulate float32 PCM for RADE modem TX
     QByteArray    m_daxPreTxBuffer;      // short rolling pre-TX buffer for low-latency DAX mode
     std::atomic<bool> m_radeMode{false}; // RADE digital voice mode active (atomic: cross-thread)
-    std::atomic<float> m_pcMicGain{1.0f};     // client-side PC mic gain (0.0-1.0)
     std::atomic<quint64> m_daxTxModeWrites{0};
     std::atomic<bool>  m_daxTxMode{false};    // DAX TX mode: VirtualAudioBridge handles TX
     QElapsedTimer      m_txSourceStartTime;
@@ -1267,6 +1287,18 @@ private:
     double        m_pcMicSumSq{0.0};
     int           m_pcMicSampleCount{0};
     static constexpr int kMicMeterWindowSamples = 24000 / 20;  // ~50ms at 24kHz
+
+    // Canonical mono capture peak, over a ~50 ms window at the device rate (audio thread)
+    void accumulateMicCapturePeak(const QByteArray& canonical, bool float32,
+                                  const TxMicChannelNormalizer::Diagnostics& diagnostics);
+    void publishMicCaptureDevice(const QAudioDevice& dev);
+    float         m_micCapturePeak{0.0f};
+    double        m_micCaptureMs{0.0};
+    std::atomic<quint32> m_micCaptureTxEdge{0};
+    quint32       m_micCaptureTxEdgeSeen{0};
+    mutable QMutex   m_micCaptureDeviceMutex;
+    MicCaptureDevice m_micCaptureDevice;
+    static constexpr double kMicCaptureWindowMs = 50.0;
 
     QElapsedTimer m_lastRxScopeEmit;
     QElapsedTimer m_lastTxScopeEmit;
@@ -1391,6 +1423,7 @@ private:
 
     friend class AudioEngineRatesTestAccess;
     friend class AudioEngineTxInputMissingTestAccess;  // #7078
+    friend class AudioEngineMicCapturePeakTestAccess;
     void captureLineOutAudio(const QByteArray& pcm, int sampleRate);
     void resetLineOutCapture();
     PcmProducer m_lineOutProducer;
@@ -1451,11 +1484,10 @@ private:
     std::unique_ptr<RNNoiseFilter> m_kiwiSdrRn2;
     std::atomic<bool> m_rn2Enabled{false};
 
-    // Client-side RN2 — TX path (mic pre-amp).  Lazy-allocated under
-    // m_dspMutex on toggle-on, freed on toggle-off.  Mirrors the RX
-    // RN2 ownership pattern above.  (#2813)
+    // Client-side RN2 — TX path (mic pre-amp).  Constructed under
+    // m_dspMutex on the first enable and kept for the engine's lifetime,
+    // because a block may still hold the pointer after a disable.  (#2813)
     std::unique_ptr<RNNoiseFilter> m_rn2Tx;
-    std::atomic<bool> m_rn2TxEnabled{false};
 
     // Client-side DFNR (DeepFilterNet3)
 #ifdef HAVE_DFNR
@@ -1510,9 +1542,6 @@ private:
     std::unique_ptr<WsprBeacon>         m_wsprBeacon;
     std::unique_ptr<ClientQuindarTone>  m_clientQuindarTone;
     std::unique_ptr<TxVoiceProcessor>   m_txVoiceProcessor;
-    // Audio-thread only: prevents duplicate queued recovery work after the
-    // impossible matched-egress frame-count mismatch.
-    bool m_txVoiceEgressRecoveryQueued{false};
     // Audio-thread-loaded pointer for the post-final-limiter monitor
     // (final-output recording).  Same lock-free atomic pointer pattern
     // as m_txPostDspMonitor.
@@ -1520,11 +1549,6 @@ private:
     // Post-DSP TX monitor — owned by MainWindow; we just hold a
     // pointer the audio thread can load lock-free per block.
     std::atomic<ClientPuduMonitor*> m_txPostDspMonitor{nullptr};
-    // Generalised TX DSP chain, packed by TxChainLayout (4 bits per slot)
-    // so the audio thread loads the full order in a single atomic read per
-    // block. TxChainStage::None terminates the list; unused slots are zero.
-    // Default canonical order: [Tube, Eq, Comp, Enh, Reverb].
-    std::atomic<uint64_t> m_txChainPacked{0};
     // Master-bypass snapshot — the stages that were enabled at the
     // moment setTxBypassed(true) was called.  Used solely to restore
     // exactly that set when bypass is released; m_txBypassActive is
@@ -1590,14 +1614,22 @@ private:
     QElapsedTimer m_lastAudioFeedTime;
     static constexpr qint64 kAudioLivenessTimeoutMs = 15000;
 
-    // TCI client active-audio gate: started on every feedDaxTxAudio() frame
-    // so onTxAudioReady() can step the local mic capture aside while a TCI
-    // client is feeding TX audio. Otherwise both paths emit txPacketReady
-    // concurrently and the higher-rate mic stream drowns out the TCI tone
+    // External TX-audio gate: started by a feedTciTxAudio() or feedDaxTxAudio()
+    // frame that passes the stream permit and that its over admits (a bridge
+    // block dropped as tci_active never gets that far), so onTxAudioReady()
+    // can step the local mic capture aside while TCI or DAX audio is feeding.
+    // Otherwise both paths emit txPacketReady concurrently and the higher-rate
+    // mic stream drowns out the TCI tone
     // — most visible on macOS, where the default CoreAudio input is a real
     // webcam mic that produces continuous ambient packets.
+    std::atomic<qint64> m_voiceActiveUntil{0};
     QElapsedTimer m_tciAudioTimer;
     static constexpr qint64 kTciAudioActiveWindowMs = 200;
+    // Started only by TCI frames (feedTciTxAudio), unlike m_tciAudioTimer,
+    // which the DAX bridge starts too. Same window: TCI frames arrive in
+    // clumps up to ~55 ms apart, so 200 ms does not reopen the stream to the
+    // bridge between clumps of one over. (#7827)
+    QElapsedTimer m_tciTxSourceTimer;
     QTimer* m_wsprPumpTimer{nullptr};
     QElapsedTimer m_wsprPumpClock;
     qint64 m_wsprPumpedFrames{0};

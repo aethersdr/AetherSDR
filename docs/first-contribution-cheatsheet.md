@@ -295,7 +295,9 @@ sudo apt install qt6-base-dev qt6-base-private-dev qt6-multimedia-dev \
   libxkbcommon-dev libopengl0 gstreamer1.0-pulseaudio gstreamer1.0-plugins-base
 ```
 
-Build and run (from inside the clone the fork step below created):
+Build and run (from inside the clone the fork step below created). The build
+needs GCC 16; on a distribution that does not ship it, see
+[docs/BUILDING.md](BUILDING.md#compiler-gcc-16):
 
 ```bash
 cd AetherSDR

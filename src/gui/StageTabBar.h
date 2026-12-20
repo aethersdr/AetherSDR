@@ -122,6 +122,7 @@ protected:
 private:
     void beginFooter();
     void dropStageAt(int movedId, int y);
+    void moveStageBy(int id, int direction);
     void relayoutRows();
 
     QString       m_prefix;
@@ -138,6 +139,7 @@ private:
         int        id{-1};
         QWidget*   row{nullptr};
         QCheckBox* check{nullptr};
+        QWidget*   grip{nullptr};
         QWidget*   indent{nullptr};   // stands in for an absent grip
         QString    label;
         QString    note;

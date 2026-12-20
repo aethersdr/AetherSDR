@@ -89,6 +89,7 @@ public:
     // recognise a genuine manual filter edit without value-guessing. RFC #3878.
     quint64 userFilterEpoch() const { return m_userFilterEpoch; }
     // Getters — Adaptive RX filter (client-side ESSB auto-fit; RFC #3878)
+    bool    adaptiveFilterAvailable() const { return m_adaptiveFilterAvailable; }
     bool    adaptiveFilterEnabled() const { return m_adaptiveFilterEnabled; }
     int     adaptiveMinLowCut()     const { return m_adaptiveMinLowCut; }  // Hz
     int     adaptiveMaxHighCut()    const { return m_adaptiveMaxHighCut; } // Hz
@@ -206,6 +207,7 @@ public:
     bool restoreManualSquelchAfterMode() const { return m_restoreManualSquelchAfterMode; }
     bool squelchAwaitingModeReport() const { return m_squelchRecoveryAwaitingModeReport; }
     void setRestoreManualSquelchAfterMode(bool restore);
+    void suspendSquelchForDataMode();
     void restoreManualSquelchAfterModeChange();
     bool displayAutoSquelch() const { return m_displayAutoSquelch; }
     std::optional<int> displayAutoSquelchMarginDb() const { return m_displayAutoSquelchMarginDb; }
@@ -218,7 +220,14 @@ public:
     void setAutomaticSquelch(bool enabled, int marginDb);
     // Only inbound reports establish current-session truth; local setters do not.
     bool squelchStateKnown() const { return m_squelchOnKnown && m_squelchLevelKnown; }
-    void invalidateSquelchState() { m_squelchOnKnown = false; m_squelchLevelKnown = false; setRestoreManualSquelchAfterMode(false); m_squelchRecoveryAwaitingModeReport = false; setDisplayAutoSquelch(false); }
+    void invalidateSquelchState() {
+        m_squelchOnKnown = false;
+        m_squelchLevelKnown = false;
+        m_squelchOnReportedForMode = false;
+        setRestoreManualSquelchAfterMode(false);
+        m_squelchRecoveryAwaitingModeReport = false;
+        setDisplayAutoSquelch(false);
+    }
     bool    squelchOn()   const { return m_squelchOn; }
     bool    flexSquelchOn() const { return m_squelchOn; }
     bool    receiveSquelchOn() const { return m_externalReceiveAudioReplacement
@@ -436,6 +445,17 @@ public:
     // alongside them; every caller that sets duplex must send all three.
     // One copy, because three hand-rolled ones is how this drifted (#5102).
     static double txOffsetForDirection(const QString& dir, double magnitudeMhz);
+    // The offset the radio actually adds to the transmit frequency. In FM it is
+    // txOffsetFreq. Outside FM it is zero, unless the radio's duplex is VFO-wide
+    // (RadioCapabilities::vfoWideRepeaterDuplex) and still set: then
+    // an IC-705 left on DUP+ from a repeater transmits 14.200 USB on 14.700 (#7702).
+    static double effectiveTxOffsetMhz(const QString& mode, const QString& repeaterDir,
+                                       double txOffsetMhz, bool duplexAppliesInAllModes);
+    double effectiveTxOffsetMhz(bool duplexAppliesInAllModes) const
+    {
+        return effectiveTxOffsetMhz(m_mode, m_repeaterOffsetDir, m_txOffsetFreq,
+                                    duplexAppliesInAllModes);
+    }
     void setFmDeviation(int hz);
 
     // Apply a normalized, typed slice delta from the backend
@@ -466,6 +486,7 @@ signals:
     void receiveObservationChanged();
     void dspParametersChanged();
     void receiveModeReported(); // including same-value reports after an intent
+    void squelchModeReportSettled(); // first readback after an optimistic mode change
     // Legacy local-intent notifications, not backend dispatch. In particular,
     // linked slices consume frequencyChanged BEFORE frequencyCommandIssued
     // arms their echo expectation. Status application emits neither request.
@@ -513,6 +534,7 @@ signals:
     void chainModeChanged(const QString& chainMode);
     void filterChanged(int low, int high);
     void adaptiveFilterEnabledChanged(bool on);
+    void adaptiveFilterAvailabilityChanged();
     void adaptiveMinLowCutChanged(int hz);
     void adaptiveMaxHighCutChanged(int hz);
     void adaptiveMinSnrChanged(int level);
@@ -599,6 +621,7 @@ signals:
     void fmToneRxValueChanged(const QString& value);
     void fmDtcsChanged(int code, bool txReverse, bool rxReverse);
     void repeaterOffsetDirChanged(const QString& dir);
+    void repeaterOffsetDirReported(const QString& dir); // radio reports only, including unchanged values
     void fmRepeaterOffsetFreqChanged(double mhz);
     void txOffsetFreqChanged(double mhz);
     void fmDeviationChanged(int hz);
@@ -645,6 +668,7 @@ private:
         for (quint64& revision : m_controlIntentRevisions) { ++revision; }
     }
     friend class RadioModel;
+    void setAdaptiveFilterAvailable(bool available);
     bool refuseOffThread(const char* setter) const;
     void setNrsLevelMaximum(int maximum);
     int m_nrsLevelMaximum = 100;
@@ -725,6 +749,7 @@ private:
     // The filter edges themselves stay radio-authoritative (never persisted);
     // only enabled + the two bounds are persisted by the GUI.
     bool    m_adaptiveFilterEnabled{false};
+    bool    m_adaptiveFilterAvailable{true};
     int     m_adaptiveMinLowCut{0};      // Hz, one of {0,50,100,200}
     int     m_adaptiveMaxHighCut{4000};  // Hz, one of {3000,3500,4000,6000}
     int     m_adaptiveMinSnr{1};         // 0=Sensitive,1=Normal,2=Strong
@@ -793,6 +818,8 @@ private:
     QString m_agcMode{"med"};
     int     m_agcThreshold{65};
     int     m_agcOffLevel{10};
+    bool m_perModeSquelchMemory{false};
+    bool m_squelchOnReportedForMode{false};
     bool m_restoreManualSquelchAfterMode{false};
     bool m_manualSquelchRestoreSent{false};
     QString m_manualSquelchRestoreMode;

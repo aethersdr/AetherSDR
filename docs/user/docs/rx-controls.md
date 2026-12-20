@@ -58,8 +58,8 @@ Radios that publish their own filter widths (such as networked Icom) show
 those instead. On the IC-7610, IC-7760 and IC-7851, FIL1 through FIL3 select
 the radio’s saved slots for MAIN or SUB. Switching slots recalls the width
 stored on the radio. Dragging the passband edges edits the selected slot.
-The Adaptive RX filter, width changes sent through CAT or TCI, and memory
-recalls that set a passband also overwrite the width saved in that slot.
+Width changes sent through CAT or TCI and memory recalls that set a passband
+also overwrite the width saved in that slot.
 FM has fixed widths. Each VFO shows its own receiver’s filter, and the RX
 applet follows the active receiver.
 
@@ -76,6 +76,9 @@ applet: tick **Adaptive RX filter** and set the **Lo cut / Hi cut** bounds and
 the **SNR**, **Speed**, **Splat** and **Het** options. The filter readout shows
 **AUTO** while a fit is live, it is suspended while you transmit, and any
 manual filter change takes back control. See [VFO Widget](./vfo-widget.md).
+
+The checkbox is unavailable on Icom receivers with saved FIL slots. This
+protects the stored width while you listen.
 
 ### AF gain, pan and mute
 
@@ -131,8 +134,11 @@ The **SQL** button cycles through three states:
   transfer or discard the pending recovery. DFM and RADE use digital-voice
   synchronization, so an analog squelch threshold does not control their decoder.
 - On Hermes-Lite 2 and Icom profiles without mode-independent squelch, the
-  existing CW, RTTY and data-mode restrictions also apply. Supported mode-independent
-  Icom profiles retain native manual SQL in those modes.
+  existing CW, RTTY and data-mode restrictions also apply. When a receiver
+  shares one squelch setting across modes, AetherSDR restores manual SQL
+  after temporarily switching it off for data. If you started with SQL off,
+  it stays off. Icom profiles with mode-independent SQL retain native manual
+  squelch in those modes.
 - On radios that report their squelch gate (Hermes-Lite 2 in FM), the SQL
   slider's fill dims while the squelch is closed, and its tooltip ends with
   **Gate open: audio passes.** or **Gate closed: audio muted.**

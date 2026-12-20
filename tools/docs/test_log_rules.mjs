@@ -13,6 +13,7 @@
 //   3. a substring rule's needle is part of one of its source literals, so a
 //      rule cannot quietly match something the app never writes;
 //   4. it fires on its positive sample docs/user/log-samples/rules/<id>.log;
+//  4b. each WRN line of a bnr-* sample, alone, fires exactly its own rule;
 //   5. its docs link points at an existing page and heading anchor, in the
 //      Stable snapshot for /<page> or in docs/ for /next/<page>.
 // And, for the analyzer as a whole:
@@ -132,6 +133,20 @@ for (const r of rules) {
   if (!fs.existsSync(p)) { check(false, `rule ${r.id}: no positive sample ${path.relative(repo, p)}`); continue; }
   const {findings} = engine.analyzeLogs(compiled, [{name: `${r.id}.log`, text: fs.readFileSync(p, 'utf8')}]);
   check(findings.some((f) => f.id === r.id), `rule ${r.id} does not fire on its positive sample`);
+}
+
+// ── 4b. one finding per BNR failure line ──────────────────────────────────
+// Each WRN line of a BNR sample, analyzed alone, must fire exactly its own
+// rule: a missed variant or a second, conflicting recommendation fails here.
+for (const r of rules.filter((x) => x.id.startsWith('bnr-'))) {
+  const p = path.join(ruleSampleDir, `${r.id}.log`);
+  if (!fs.existsSync(p)) continue;
+  const entries = engine.parseLog(fs.readFileSync(p, 'utf8'));
+  for (const entry of entries.filter(({level}) => level === 'WRN')) {
+    const found = engine.runRules(compiled, [entry]).map((finding) => finding.id);
+    check(found.length === 1 && found[0] === r.id,
+      `${r.id} line ${entry.n} should only match ${r.id}; found ${found.join(', ') || 'none'}`);
+  }
 }
 
 // ── 7. orphaned samples ───────────────────────────────────────────────────

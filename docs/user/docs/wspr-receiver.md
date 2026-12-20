@@ -38,7 +38,7 @@ When the radio runs an older receiver than the one in this AetherSDR, its **Conf
 
 ## Configuring it
 
-Click **Configure...** on the **AetherWSPR** row in the Waveforms window, or in **SpotHub → WSPR**. The receiver keeps these settings itself, in a file on the radio, so they apply with no computer connected and survive a reboot. Click **Apply** to send your changes to the radio.
+Click **Configure...** on the **AetherWSPR** row in the Waveforms window, or in **SpotHub → WSPR**. The receiver keeps these settings itself, in a file on the radio, so they apply with no computer connected and survive a reboot. Click **Apply** to send your changes to the radio. The window closes when AetherSDR disconnects from the radio, once any save or update in progress has finished; if that fails, the window stays open to say why.
 
 The first computer to click **Apply** claims the receiver: AetherSDR keeps the receiver's admin token in your system keychain, and only that computer can change the settings afterward. On another computer, reinstall the receiver to start over.
 
@@ -53,7 +53,7 @@ The first computer to click **Apply** claims the receiver: AetherSDR keeps the r
 | **Band** | The band the receiver stays on when band hopping is off |
 | **Antenna** | The receive antenna for its slice; **Radio default** leaves the radio's choice |
 | **Decode depth** | How hard the decoder works, below |
-| **DAX channel** | The DAX audio channel its slice uses. Pick one you don't use for anything else |
+| **DAX channel** | The DAX audio channel its slice uses, 4 by default. Pick one you don't use for anything else. The list offers only the connected radio's channels, and a channel another receiver holds shows its name, such as **3 (FT8 receiver)**. If the saved channel isn't on the radio, the list shows it as unavailable: the receiver doesn't move to another channel by itself, so pick one the list offers |
 
 | Decode depth | What it does |
 |---|---|
@@ -93,7 +93,11 @@ Open **Settings → SpotHub...** and choose the **WSPR** tab, then click **Start
 - The radio removes the receiver's slice when its last GUI client disconnects, so closing SmartSDR or AetherSDR can lose the cycle in progress. The receiver makes a new slice at once and carries on with the next cycle.
 - It waits for the radio's clock to be set before it starts recording, up to about a minute and a half after the radio boots.
 - Removing or updating the receiver starts it over with default settings, and any computer can claim it again.
-- Decoding takes one processor core for about 10 to 25 seconds in each two-minute cycle, at low priority, so SmartSDR always comes first.
+- Decoding runs at low priority so SmartSDR can keep responding. Decode time depends on band activity, decode depth, and what else the radio is running.
+
+## Known issues
+
+- Running AetherFT8 beside WSPR on a FLEX-6300 can cause either receiver to miss cycles ([#7559](https://github.com/aethersdr/AetherSDR/issues/7559)).
 
 ## Related pages
 

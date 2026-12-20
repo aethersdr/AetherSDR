@@ -573,7 +573,7 @@ void RxApplet::buildUI()
         // re-theme in lockstep when the operator picks a new family in the
         // Theme Editor.
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_freqLabel, "QLabel { color: {{color.text.primary}}; font-size: {{font.size.freq}}px; font-weight: bold;"
-            " font-family: \"{{font.family.freq}}\";"
+            " font-family: {{font.family.freq}};"
             " background: transparent; padding: 0; margin: 0; }");
         m_freqLabel->installEventFilter(this);
         m_freqStack->addWidget(m_freqLabel);
@@ -582,7 +582,7 @@ void RxApplet::buildUI()
         m_freqEdit = freqEdit;
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_freqEdit, "QLineEdit { background: {{color.background.0}}; border: 1px solid {{color.accent}};"
             " border-radius: 3px; color: #00e5ff; font-size: 20px;"
-            " font-family: \"{{font.family.freq}}\";"
+            " font-family: {{font.family.freq}};"
             " font-weight: bold; padding: 0 4px; }");
         m_freqEdit->setAlignment(Qt::AlignRight);
         freqEdit->setHintText("MHz");
@@ -3077,8 +3077,8 @@ void RxApplet::connectSlice(SliceModel* s)
 
     connect(s, &SliceModel::squelchGateChanged, this, [this] { applySqlGateVisuals(); });
     connect(s, &SliceModel::modeChanged, this, [this] { applySqlGateVisuals(); });
-    connect(s, &SliceModel::receiveModeReported, this, [this] {
-        if (!m_slice || usingExternalReceiveSquelch()
+    connect(s, &SliceModel::squelchModeReportSettled, this, [this] {
+        if (!m_slice || usingExternalReceiveSquelch() || m_clientSqlAwaitingReport
             || !squelchAvailableInMode(m_slice->mode())) {
             return;
         }
@@ -3517,20 +3517,20 @@ void RxApplet::updateModeSettings(const QString& mode)
     if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
     applySqlModeVisuals();
     if (sqlDisabled && m_slice) {
-        // Only a suspended Auto session arms manual-threshold recovery so its
-        // algorithm level does not replace the operator's manual level on return.
-        // Data modes send a one-shot Off request (#2504) without writing
-        // squelch=1 over a different mode's stored radio state on exit (#3505, #7874).
+        // Keep the operator's threshold separate from the algorithm's last
+        // value. Manual recovery after a data-mode override depends on the
+        // receiver's mode memory (#2504, #7874).
         if (m_slice->displayAutoSquelch() || m_sqlMode == SqlMode::Auto) {
             m_slice->setRestoreManualSquelchAfterMode(true);
         }
         if ((m_slice->receiveSquelchOn() || m_sqlMode == SqlMode::Auto)
             && (mode == "DIGU" || mode == "DIGL" || mode == "NT" || mode == "RTTY"
                 || mode == "DFM")) {
-            m_slice->setSquelch(false, m_slice->receiveSquelchLevel());
+            m_slice->suspendSquelchForDataMode();
         }
         setSqlMode(SqlMode::Off, /*propagateToRadio=*/false);
-    } else if (!sqlDisabled && m_slice && !usingExternalReceiveSquelch()) {
+    } else if (!sqlDisabled && m_slice && !usingExternalReceiveSquelch()
+               && !m_clientSqlAwaitingReport) {
         if (m_slice->restoreManualSquelchAfterMode()) {
             m_slice->restoreManualSquelchAfterModeChange();
         }

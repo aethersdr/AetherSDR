@@ -22,8 +22,8 @@ class SettingsDatabase;
 // booleans are "True"/"False". Reads/writes hit an in-memory cache and save()
 // commits dirty rows in one transaction. Accessors are thread-safe, but save()
 // does I/O: never call it from the audio callback. First launch imports the
-// legacy XML store and leaves it in place; credentials go to QtKeychain / the
-// session vault, never the database.
+// legacy XML store and keeps a credential-free downgrade snapshot. Credentials
+// go to QtKeychain or the session vault.
 class AppSettings {
 public:
     static AppSettings& instance();
@@ -179,11 +179,13 @@ private:
     bool importLegacyXml(QMap<QString, QString> settings,
                          QMap<QString, QString> stationSettings,
                          const QString& stationName,
-                         const QString& sourcePath);
+                         const QString& sourcePath,
+                         const QString& sourceHash);
     // Divert every known credential out of the parsed XML into the session
     // vault (and on to the keychain) so it never reaches the database.
     void extractCredentials(QMap<QString, QString>& settings);
     void persistVaultToKeychain();
+    void scrubLegacyXmlArtifacts();
 
     void quarantineCorruptStore();
     bool restoreNewestVerifiedBackup();

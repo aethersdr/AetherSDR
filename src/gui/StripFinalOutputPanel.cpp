@@ -11,11 +11,15 @@
 #include "core/ClientQuindarTone.h"
 #include "core/ClientTxTestTone.h"
 
+#include <QAccessible>
+#include <QAccessibleWidget>
 #include <QDateTime>
 #include <QDialog>
+#include <QEvent>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLinearGradient>
 #include <QMouseEvent>
@@ -26,7 +30,9 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStringList>
 #include <QTimer>
+#include <QVariant>
 #include <QWindow>
 #include <QVBoxLayout>
 
@@ -50,6 +56,10 @@ constexpr const char* kWindowStyle =
 
 constexpr float kMeterMinDb = -60.0f;
 constexpr float kMeterMaxDb =   0.0f;
+constexpr float kCeilingMinDb = -12.0f;
+constexpr float kCeilingMaxDb =   0.0f;
+constexpr float kCeilingStepDb = 0.1f;
+constexpr float kCeilingCoarseStepDb = 1.0f;
 // Use the project-canonical MeterSmoother poll rate so this panel's
 // ballistics match every other meter in the app (ClientCompMeter,
 // HGauge, etc.).
@@ -88,14 +98,42 @@ public:
     // the engine's ceiling parameter directly without HorizMeter
     // needing Q_OBJECT (it lives in an anonymous namespace).
     using CeilingSetter = std::function<void(float dbCeiling)>;
-    void setCeilingSetter(CeilingSetter fn) { m_setCeiling = std::move(fn); }
+    void setCeilingSetter(CeilingSetter fn)
+    {
+        m_setCeiling = std::move(fn);
+        setFocusPolicy(ceilingEditable() ? Qt::StrongFocus : Qt::NoFocus);
+    }
+
+    bool ceilingEditable() const { return bool(m_setCeiling); }
+    float ceilingDb() const { return m_ceilingDb; }
+
+    void setCeilingDb(float db)
+    {
+        if (qFuzzyCompare(m_ceilingDb, db)) { return; }
+        m_ceilingDb = db;
+        update();
+        QAccessibleValueChangeEvent event(this, db);
+        QAccessible::updateAccessibility(&event);
+    }
+
+    void requestCeiling(float db)
+    {
+        if (m_setCeiling && isEnabled() && std::isfinite(db)) {
+            m_setCeiling(std::clamp(db, kCeilingMinDb, kCeilingMaxDb));
+        }
+    }
+
+    void stepCeiling(int steps, bool coarse = false)
+    {
+        const float step = coarse ? kCeilingCoarseStepDb : kCeilingStepDb;
+        requestCeiling(m_ceilingDb + step * static_cast<float>(steps));
+    }
 
     void setLevels(float inPeakDb, float outPeakDb, float rawOutPeakDb,
                    float grDb, float ceilingDb) {
         m_inPeakDb  = inPeakDb;
         m_outPeakDb = outPeakDb;
         m_grDb      = grDb;
-        m_ceilingDb = ceilingDb;
         // Peak-hold: track the highest *raw* engine block-peak in a
         // 1.5 s window via a millisecond timestamp.  Reading the raw
         // value (not the panel's smoothed display) catches single
@@ -111,9 +149,55 @@ public:
             }
         }
         update();
+        setCeilingDb(ceilingDb);
     }
 
 protected:
+    bool event(QEvent* event) override
+    {
+        if (event->type() == QEvent::ShortcutOverride && hasFocus() && ceilingEditable()
+            && ceilingKey(*static_cast<QKeyEvent*>(event))) {
+            event->accept();
+            return true;
+        }
+        return QWidget::event(event);
+    }
+
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (!ceilingEditable() || !ceilingKey(*event)) {
+            QWidget::keyPressEvent(event);
+            return;
+        }
+        const bool coarse = event->modifiers().testFlag(Qt::ControlModifier);
+        switch (event->key()) {
+        case Qt::Key_Up:
+        case Qt::Key_Right: stepCeiling(1, coarse); break;
+        case Qt::Key_Down:
+        case Qt::Key_Left: stepCeiling(-1, coarse); break;
+        case Qt::Key_Home: requestCeiling(kCeilingMinDb); break;
+        case Qt::Key_End: requestCeiling(kCeilingMaxDb); break;
+        }
+        event->accept();
+    }
+
+    static bool ceilingKey(const QKeyEvent& event)
+    {
+        const Qt::KeyboardModifiers modifiers = event.modifiers() & ~Qt::KeypadModifier;
+        if (modifiers != Qt::NoModifier && modifiers != Qt::ControlModifier) {
+            return false;
+        }
+        switch (event.key()) {
+        case Qt::Key_Up:
+        case Qt::Key_Right:
+        case Qt::Key_Down:
+        case Qt::Key_Left:
+        case Qt::Key_Home:
+        case Qt::Key_End: return true;
+        default: return false;
+        }
+    }
+
     QRectF barRect() const {
         // Bar lives in the bottom 28 px.  Top 22 px = numeric ceiling
         // readout (~10 px) stacked over the drag triangle (~10 px).
@@ -135,7 +219,7 @@ protected:
         // Limiter ceiling is clamped to [-12, 0] dB elsewhere; mirror
         // that here so the handle can't be dragged into a region the
         // engine would silently snap back from.
-        return std::clamp(db, -12.0f, 0.0f);
+        return std::clamp(db, kCeilingMinDb, kCeilingMaxDb);
     }
 
     bool isOverHandle(const QPoint& p) const {
@@ -157,7 +241,7 @@ protected:
     void mousePressEvent(QMouseEvent* ev) override {
         if (ev->button() == Qt::LeftButton && m_setCeiling) {
             m_dragging = true;
-            m_setCeiling(xToCeilingDb(ev->position().x()));
+            requestCeiling(xToCeilingDb(ev->position().x()));
             ev->accept();
             return;
         }
@@ -166,7 +250,7 @@ protected:
 
     void mouseMoveEvent(QMouseEvent* ev) override {
         if (m_dragging && (ev->buttons() & Qt::LeftButton) && m_setCeiling) {
-            m_setCeiling(xToCeilingDb(ev->position().x()));
+            requestCeiling(xToCeilingDb(ev->position().x()));
             ev->accept();
             return;
         }
@@ -191,10 +275,7 @@ protected:
         // multiplies by 10 for coarse adjustment.
         const int notches = ev->angleDelta().y() / 120;
         if (notches == 0) { QWidget::wheelEvent(ev); return; }
-        const float step = ev->modifiers().testFlag(Qt::ControlModifier)
-                         ? 1.0f : 0.1f;
-        const float target = m_ceilingDb + step * static_cast<float>(notches);
-        m_setCeiling(std::clamp(target, -12.0f, 0.0f));
+        stepCeiling(notches, ev->modifiers().testFlag(Qt::ControlModifier));
         ev->accept();
     }
 
@@ -204,7 +285,8 @@ protected:
         const QRectF r = barRect();
 
         // Track background.
-        p.setPen(QPen(ThemeManager::instance().color(this, "color.background.1"), 1));
+        p.setPen(QPen(ThemeManager::instance().color(this, hasFocus()
+            ? QStringLiteral("color.accent") : QStringLiteral("color.background.1")), 1));
         p.setBrush(ThemeManager::instance().color(this, "color.canvas.background"));
         p.drawRoundedRect(r, 3, 3);
 
@@ -348,6 +430,74 @@ private:
     bool   m_dragging{false};
     CeilingSetter m_setCeiling;
 };
+
+class HorizMeterAccessible final : public QAccessibleWidget, public QAccessibleValueInterface {
+public:
+    explicit HorizMeterAccessible(HorizMeter* meter)
+        : QAccessibleWidget(meter, QAccessible::Slider) {}
+
+    void* interface_cast(QAccessible::InterfaceType type) override
+    {
+        if (type == QAccessible::ValueInterface) {
+            return static_cast<QAccessibleValueInterface*>(this);
+        }
+        return QAccessibleWidget::interface_cast(type);
+    }
+
+    QString text(QAccessible::Text type) const override
+    {
+        if (type == QAccessible::Value) {
+            return QObject::tr("%1 dBFS").arg(meter()->ceilingDb(), 0, 'f', 1);
+        }
+        return QAccessibleWidget::text(type);
+    }
+
+    QAccessible::State state() const override
+    {
+        auto state = QAccessibleWidget::state();
+        state.readOnly = !meter()->ceilingEditable();
+        return state;
+    }
+
+    QVariant currentValue() const override { return meter()->ceilingDb(); }
+    QVariant minimumValue() const override { return kCeilingMinDb; }
+    QVariant maximumValue() const override { return kCeilingMaxDb; }
+    QVariant minimumStepSize() const override { return kCeilingStepDb; }
+
+    void setCurrentValue(const QVariant& value) override
+    {
+        bool valid = false;
+        const float db = value.toFloat(&valid);
+        if (valid) { meter()->requestCeiling(db); }
+    }
+
+    QStringList actionNames() const override
+    {
+        QStringList actions = QAccessibleWidget::actionNames();
+        if (meter()->ceilingEditable() && meter()->isEnabled()) {
+            actions << increaseAction() << decreaseAction();
+        }
+        return actions;
+    }
+
+    void doAction(const QString& action) override
+    {
+        if (action == increaseAction() || action == decreaseAction()) {
+            meter()->stepCeiling(action == increaseAction() ? 1 : -1);
+        } else {
+            QAccessibleWidget::doAction(action);
+        }
+    }
+
+private:
+    HorizMeter* meter() const { return static_cast<HorizMeter*>(widget()); }
+};
+
+QAccessibleInterface* finalOutputAccessibleFactory(const QString&, QObject* object)
+{
+    auto* meter = dynamic_cast<HorizMeter*>(object);
+    return meter ? new HorizMeterAccessible(meter) : nullptr;
+}
 
 } // namespace
 
@@ -519,8 +669,18 @@ StripFinalOutputPanel::StripFinalOutputPanel(AudioEngine* engine, QWidget* paren
             this, &StripFinalOutputPanel::applyLookahead);
     row->addWidget(m_lookahead);
 
+    static const bool accessibleFactoryInstalled = [] {
+        QAccessible::installFactory(finalOutputAccessibleFactory);
+        return true;
+    }();
+    Q_UNUSED(accessibleFactoryInstalled);
     auto* meter = new HorizMeter(this);
-    meter->setCeilingSetter([this](float db) { applyCeiling(db); });
+    meter->setAccessibleName(tr("Limiter ceiling"));
+    meter->setAccessibleDescription(tr("Use the arrow keys to adjust the ceiling. "
+                                        "Home sets the minimum and End sets the maximum."));
+    if (m_audio) {
+        meter->setCeilingSetter([this](float db) { applyCeiling(db); });
+    }
     m_meter = meter;
     row->addWidget(meter, 1);
 
@@ -713,6 +873,9 @@ void StripFinalOutputPanel::syncControlsFromEngine()
         QSignalBlocker b(m_lookahead);
         m_lookahead->setValue(lim->lookaheadMs());
     }
+    if (auto* meter = dynamic_cast<HorizMeter*>(m_meter)) {
+        meter->setCeilingDb(lim->ceilingDb());
+    }
     if (m_dcBtn) {
         QSignalBlocker b(m_dcBtn);
         m_dcBtn->setChecked(lim->dcBlockEnabled());
@@ -750,6 +913,9 @@ void StripFinalOutputPanel::applyCeiling(float db)
     if (auto* lim = m_audio->clientFinalLimiterTx()) {
         lim->setCeilingDb(db);
         m_audio->saveClientFinalLimiterSettings();
+        if (auto* meter = dynamic_cast<HorizMeter*>(m_meter)) {
+            meter->setCeilingDb(lim->ceilingDb());
+        }
     }
 }
 
@@ -1153,10 +1319,10 @@ void StripFinalOutputPanel::showQuindarEditor()
     // device whenever the engine has an RX stream open, so the
     // audition is audible immediately regardless of TX state.
     connect(testIntroBtn, &QPushButton::clicked, dlg, [this]() {
-        if (auto* qt = m_audio->clientQuindarTone()) qt->startIntro();
+        if (auto* qt = m_audio->clientQuindarTone()) { qt->audition(true); }
     });
     connect(testOutroBtn, &QPushButton::clicked, dlg, [this]() {
-        if (auto* qt = m_audio->clientQuindarTone()) qt->startOutro();
+        if (auto* qt = m_audio->clientQuindarTone()) { qt->audition(false); }
     });
 
     connect(doneBtn, &QPushButton::clicked, dlg, &QDialog::accept);
