@@ -180,8 +180,7 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   official package now bundles the backend. v26.10.3 adds SSB/CW and AM/SAM
   reception with accepted filter/DSP state and selected-receiver CW/Copy Assist
   audio. v26.12.4 restores a saved capture at no more than 2.4 MS/s.
-  The normal launch still opens one receiver. Remaining: production multi-receiver capacity qualification and
-  optional digital FM reception (RFC #6079).
+  The normal launch still opens one receiver. Remaining: production multi-receiver capacity qualification.
 - **Workspace canvas — experimental** — [RFC #4887](https://github.com/aethersdr/AetherSDR/issues/4887) landed complete in v26.8.3,
   all seven phases: pans and applets as freely placed, resizable, layered items
   on a canvas that can span several top-level windows, with named workspaces,
@@ -309,9 +308,6 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   Repeat/CQ automation, permanent CQ/Call chrome and external-control
   extensions remain; the umbrella is not declared complete.
 - **Extended region band plans** — DXCC entities outside IARU R1/R2/R3.
-- **macOS VirtualAudioBridge audit** ([#2940](https://github.com/aethersdr/AetherSDR/issues/2940))
-  — focused security review of the macOS shared-memory audio bridge.
-  (The RigctlPty side is resolved — RigctlPty was removed in #3380.)
 
 ### Approved RFCs (open)
 

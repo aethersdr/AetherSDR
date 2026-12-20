@@ -12,7 +12,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Stronger packet decoding and an ANSI-BBS terminal in AetherModem · a steadier networked Icom · live values and spoken status for screen readers · LP-500 and LP-700 wattmeters · SmartLink sessions owned by the engine
 
-174 merged changes from 11 human contributors, AetherClaude and three Dependabot updates within that total. AetherModem decodes weaker packets, holds connected links together on fading paths and gets a direct-typing terminal. Networked Icom sessions run on their own thread and keep a radio's host name, and the main panels, meters and tuner and amplifier controls tell a screen reader what changed. The Hermes-Lite 2 gains the AK4951 board's microphone and a receive level calibration. Underneath, the engine owns SmartLink accounts and sessions, the ThumbDV helper checks every reply it acts on, and source builds need GCC 16.
+176 merged changes from 11 human contributors, AetherClaude and three Dependabot updates within that total. AetherModem decodes weaker packets, holds connected links together on fading paths and gets a direct-typing terminal. Networked Icom sessions run on their own thread and keep a radio's host name, and the main panels, meters and tuner and amplifier controls tell a screen reader what changed. The Hermes-Lite 2 gains the AK4951 board's microphone and a receive level calibration. Underneath, the engine owns SmartLink accounts and sessions, the ThumbDV helper checks every reply it acts on, and source builds need GCC 16.
 
 **Before you update:**
 
@@ -35,7 +35,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - AetherTX's EQ values, limiter ceiling and stage order work from the keyboard (#7915).
 - Screen readers hear status as it changes: internal ATU failures at once (#7947), Tuner Genius XL mode changes and measured SWR (#7951), an unexpected TGXL or PGXL disconnect and its recovery (#7952), PGXL operating states and protection faults (#7950), Antenna Genius bands, antennas and errors (#7942), and WSPR beacon refusals and results (#7937).
 - 22 new shortcuts, unassigned until you bind them, cover the Antenna Genius, Power Genius XL and Tuner Genius XL (#7969). WIN keys now show by name and survive a save and reload. On Windows, pressing one may still go to the system instead (#7852).
-- Checked Success and Warning toggles and the LP meter's LIVE and NO DATA labels meet 4.5:1 contrast in both default themes (#7879, #7943). Destructive buttons and selected text use the canon colors (#7883, #7886). Three unnamed or misplaced startup controls are fixed (#7948).
+- Checked Success and Warning toggles and the LP meter's LIVE and NO DATA labels meet 4.5:1 contrast in both default themes (#7879, #7943). Destructive buttons and selected text use the canon colors (#7883, #7886). The applet panel and the EQ reset button have names, and the disconnected firmware label leaves the Tab order (#7948).
 - A read-only audit lists unnamed controls in the running app (#7945), the source check covers UI builder methods (#7940), and the Windows Store package is checked for Qt's UI Automation support (#7946).
 
 ### Panadapter, tuning and meters
@@ -96,13 +96,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Settings, privacy and diagnostics
 
-- Passwords left in settings files from before the move to the current store are removed from the old file and its backup copies (#7967). The Settings Browser and `--config` mask and protect credentials the same way, damaged documents included (#7981, #7882).
+- Passwords left in settings files from before the move to the current store are removed from the old file and its backup copies. If the keychain cannot be written during that move, credentials such as the automation token may need entering again (#7967). The Settings Browser and `--config` mask and protect credentials the same way, damaged documents included (#7981, #7882).
 - A failed or late keychain read no longer overwrites or blanks an MQTT password (#7859). MQTT Settings warns before a password goes to another computer without TLS (#7971).
 - Imported theme values are checked before use, so a theme file cannot restyle controls it was not meant to reach (#7936).
 - Support bundles include the transmit audio route and DAX verdict, and their settings dump is scrubbed like the logs (#7894). A logged message stays on one line (#7902), long packet loss writes fewer warnings (#7980), and the Log Analyzer tells an unavailable BNR package from a failed install (#7901).
 - Radio Setup shows the granted receive buffer in the units you chose (#7899). Receive state is kept for at most 256 streams (#7954).
 - HamQSL is asked for band conditions at most once an hour (#7911), and the solar image credits NASA's SDO teams (#7912).
-- The Net Scheduler shows readable text without symbol fonts, and its time-zone list opens faster and puts your own zone first (#7953, #7922).
+- The Net Scheduler shows readable text without symbol fonts, and its time-zone list puts your own zone first (#7953, #7922).
 
 ### Headless engine (aetherd) and backend seam
 
@@ -118,6 +118,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 ### Project and packaging
 
 - **GCC 16 for every Linux build (#7875).** CI and both AppImages use one pinned GCC 16.2 toolchain, which this repository also publishes for older distributions. The x86_64 AppImage still runs on Ubuntu 22.04, and the aarch64 one needs glibc 2.38.
+- Two build fixes already in the v26.12.3 downloads are credited here: the x86_64 AppImage builds again (#7865), and the Intel DMG build gets past its cache setup (#7868).
 - CI: raw keying commands outside the transmit owners fail a check, and the files that can request transmit are listed (#7949, RFC #6435). Full Suite runs one push at a time (#7984), Windows caches follow the compiler build (#8016), the system-libraries canary fits its runner (#8036), and a test program that never runs is flagged (#7898).
 - The D-STAR helper loses its unused code (#7972, #7974, #7976, #7978, #7979, #7982, #7985, #7988) and builds with compiler warnings on (#7989, #7990, #7991, #7992, #7993).
 - Tests: coverage retired with the old socket tests returns without sockets (#7927, #7928, #7932, #7958, #7959, #7961, #7962, #7963, #7964, #7966, #7983), log rotation and net recurrence are covered (#7893, #7919), and timing and build faults are fixed (#7906, #7907, #7973, #8009, #8014, #8018, #8047, #8058).
@@ -126,7 +127,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Contributors
 
-Thanks to **@ten9876** (128 commits — maintainer; screen-reader and keyboard access, the ThumbDV helper, GCC 16 builds, credential handling, receive audio, Icom fixes, CI and restored tests), **@jensenpat** (13 commits — AetherModem decoding, links and Terminal, the networked Icom session and scheduler, panadapter memory, squelch and power meters), **@on8st** (7 commits — the AK4951 microphone and keyer delay, receive level calibration, the quiet-microphone notice, TCI tune arbitration and the aetherd spectrum tap), **@nigelfenton** (6 commits — DAX and TCI transmit audio, slice restore, typed tuning and Icom duplex), **@k9mq** (5 commits — LP-500 and LP-700 wattmeters, toggle and meter contrast, WIN key names and the RTL-SDR capture rate), **@rfoust** (3 commits — SmartLink in the engine, AetherSweep's confirmations and a build repair), **@skerker** (3 commits — the CW Pitch slider, Zero Beat and TCI AGC words), **@sq9fk** (2 commits — TCI key-up answers), **@Ozy311** (1 commit — IC-9700 standby), **@SA7LAV** (1 commit — rigctld's frequency reply), **@xie-eix** (1 commit — `panstats` validation) and **@aethersdr-agent** (1 commit — AetherClaude orchestrator; the CW pitch guide). Dependabot contributed three dependency updates. Counts cover primary commit authors; co-author credit remains in the commit history.
+Thanks to **@ten9876** (129 commits — maintainer; screen-reader and keyboard access, the ThumbDV helper, GCC 16 builds, credential handling, receive audio, Icom fixes, CI and restored tests), **@jensenpat** (13 commits — AetherModem decoding, links and Terminal, the networked Icom session and scheduler, panadapter memory, squelch and power meters), **@on8st** (7 commits — the AK4951 microphone and keyer delay, receive level calibration, the quiet-microphone notice, TCI tune arbitration and the aetherd spectrum tap), **@nigelfenton** (7 commits — DAX and TCI transmit audio, slice restore, typed tuning, Icom duplex and the v26.12.3 AppImage build), **@k9mq** (5 commits — LP-500 and LP-700 wattmeters, toggle and meter contrast, WIN key names and the RTL-SDR capture rate), **@rfoust** (3 commits — SmartLink in the engine, AetherSweep's confirmations and a build repair), **@skerker** (3 commits — the CW Pitch slider, Zero Beat and TCI AGC words), **@sq9fk** (2 commits — TCI key-up answers), **@Ozy311** (1 commit — IC-9700 standby), **@SA7LAV** (1 commit — rigctld's frequency reply), **@xie-eix** (1 commit — `panstats` validation) and **@aethersdr-agent** (1 commit — AetherClaude orchestrator; the CW pitch guide). Dependabot contributed three dependency updates. Counts cover primary commit authors; co-author credit remains in the commit history.
 
 73, Jeremy KK7GWY & Claude (AI dev partner)
 
