@@ -6003,8 +6003,12 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) con
             QStringLiteral("DSP blocks processed") + suffix,
             seen ? QVariant(static_cast<qulonglong>(tally.blocks())) : QVariant());
         put(QStringLiteral("dspUnderruns%1").arg(ids.uiNumber).toUtf8().constData(),
-            QStringLiteral("DSP pipeline underruns (normal)") + suffix,
+            QStringLiteral("DSP pipeline underruns") + suffix,
             seen ? QVariant(static_cast<qulonglong>(tally.underrun)) : QVariant());
+        put(QStringLiteral("dspHeldDrops%1").arg(ids.uiNumber).toUtf8().constData(),
+            QStringLiteral("DSP input blocks dropped (worker behind)") + suffix,
+            seen ? QVariant(static_cast<qulonglong>(r->dsp->heldInputDrops()))
+                 : QVariant());
         QString faults;
         if (tally.faults() == 0) {
             faults = QStringLiteral("none");

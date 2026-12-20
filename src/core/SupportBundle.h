@@ -41,6 +41,7 @@ public:
         qlonglong ep4Drops{-1};          // cumulative EP4 (bandscope) gaps
         int txFifoFault{-1};             // TX pacing fault flag: 0 no, 1 yes
         qlonglong dspUnderruns{-1};      // RX DSP pipeline underruns, summed over receivers
+        qlonglong dspHeldDrops{-1};      // RX DSP input blocks dropped, worker behind, summed
         qlonglong dspFaults{-1};         // RX DSP processing faults, summed over receivers
         qlonglong txModulatorFaultBlocks{-1};
     };
