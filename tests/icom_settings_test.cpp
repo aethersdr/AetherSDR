@@ -7,7 +7,7 @@
 //
 // That matters more for this radio than for most. The Icom protocol does not
 // encrypt the password — it passes it through a fixed, trivially reversible
-// substitution table (icom-oracle §2.5) — so anyone with a LAN packet capture
+// substitution table — so anyone with a LAN packet capture
 // already has it. We cannot fix the radio; what we can avoid is writing the
 // same secret into a settings file that gets attached to bug reports.
 //
@@ -98,6 +98,53 @@ int main(int argc, char** argv)
     check(IcomSettings::serialPort() == 51002, "ports round-trip");
     check(!IcomSettings::usesDefaultPorts(), "a custom triplet is not reported as standard");
     check(IcomSettings::civAddress() == 0xB6, "the MK2's address round-trips");
+
+    // Hostname and IPv4 normalization: trim whitespace, strip [...] brackets and
+    // trailing DNS root dot, lowercase hostnames, canonicalize IPv4, and reject
+    // control characters or internal whitespace.
+    check(IcomSettings::normalizeHost(QStringLiteral("  IC7300.Example.LOCAL.  "))
+              == QStringLiteral("ic7300.example.local"),
+          "FQDN normalizes case, whitespace, and trailing dot");
+    check(IcomSettings::normalizeHost(QStringLiteral("[ic-705.local]"))
+              == QStringLiteral("ic-705.local"),
+          "bracketed hostname strips brackets");
+    check(IcomSettings::normalizeHost(QStringLiteral("[192.0.002.50]"))
+              == QStringLiteral("192.0.2.50"),
+          "bracketed IPv4 canonicalizes cleanly");
+    check(IcomSettings::normalizeHost(QStringLiteral("bad host\n")).isEmpty(),
+          "whitespace and control characters are rejected at boundary");
+    check(IcomSettings::normalizeHost(QStringLiteral("[]")).isEmpty(),
+          "empty brackets are rejected");
+
+    check(IcomSettings::normalizeHost(QStringLiteral("b\u00fccher.example."))
+              == QStringLiteral("xn--bcher-kva.example"),
+          "international hostnames and their ASCII form share an identity");
+    check(IcomSettings::normalizeHost(QStringLiteral("a..b")).isEmpty()
+              && IcomSettings::normalizeHost(QStringLiteral("a.-b")).isEmpty()
+              && IcomSettings::normalizeHost(QString(64, QLatin1Char('a')) + ".test").isEmpty(),
+          "malformed and overlong DNS labels are refused");
+    const auto storedIcom = [] {
+        return QJsonDocument::fromJson(AppSettings::instance().value("Icom").toString().toUtf8()).object();
+    };
+    const QJsonObject beforeInvalidMarket = storedIcom();
+    IcomSettings::setIc7110Market(QStringLiteral("bad host"), 50001, QStringLiteral("EU"));
+    check(storedIcom() == beforeInvalidMarket && IcomSettings::ic7110Market("bad host", 50001).isEmpty(),
+          "invalid host cannot create or read a market key");
+    IcomSettings::setLastHost(QStringLiteral("  [Radio.Example.LOCAL.]  "));
+    check(storedIcom().value("lastHost").toString() == QStringLiteral("radio.example.local"),
+          "the stored last host is normalized before reading it back");
+    check(IcomSettings::lastHost() == QStringLiteral("radio.example.local"),
+          "lastHost persists normalized FQDN without overwriting with IP");
+    IcomSettings::setLastHost(QStringLiteral("  198.51.100.20  "));
+    check(IcomSettings::lastHost() == QStringLiteral("198.51.100.20"),
+          "lastHost persists canonical IPv4");
+    IcomSettings::setLastHost(QStringLiteral("bad\nhost"));
+    check(IcomSettings::lastHost().isEmpty() && !storedIcom().contains("lastHost"),
+          "invalid lastHost clears the stored field");
+    IcomSettings::setIc7110Market(QStringLiteral("[Radio.Example.LOCAL]"), 50001, QStringLiteral("US"));
+    check(IcomSettings::ic7110Market(QStringLiteral("radio.example.local"), 50001)
+              == QStringLiteral("US"),
+          "endpoint market lookup normalizes bracketed and mixed-case hostnames");
 
     IcomSettings::setBasePort(52001);
     check(IcomSettings::controlPort() == 52001, "custom base port becomes control");

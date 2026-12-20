@@ -1883,23 +1883,30 @@ QWidget* DxClusterDialog::buildAgentTab(const AgentTabSpec& spec, AgentTab* tab)
     auto* colorBtn = new QPushButton;
     colorBtn->setFixedSize(18, 18);
     colorBtn->setAccessibleName(tr("%1 spot color").arg(name));
-    auto paintSwatch = [colorBtn](const QString& c) {
-        ThemeManager::instance().applyStyleSheet(colorBtn, QString(
-            "QPushButton { background: %1; border: 2px solid {{color.canon.lineHi}}; border-radius: 3px; }"
-            "QPushButton:hover { border-color: {{color.canon.ink}}; }").arg(c));
-    };
     const QString colorToken = QString::fromLatin1(spec.colorToken);
-    const auto swatchColor = [colorToken](const WsprSpotHubSettings& s) {
-        return s.color.isEmpty() ? ThemeManager::instance().value(colorToken) : s.color;
+    const auto paintSwatch = [colorBtn, colorToken](const QColor& color) {
+        const QString fill = color.isValid() ? color.name()
+                                             : QStringLiteral("{{%1}}").arg(colorToken);
+        ThemeManager::instance().applyStyleSheet(colorBtn, QStringLiteral(
+            "QPushButton { background: %1; border: 2px solid {{color.canon.lineHi}}; border-radius: 3px; }"
+            "QPushButton:hover { border-color: {{color.canon.ink}}; }").arg(fill));
     };
-    paintSwatch(swatchColor(settings));
-    connect(colorBtn, &QPushButton::clicked, this, [this, spec, name, paintSwatch, swatchColor] {
+    paintSwatch(QColor(settings.color));
+    connect(colorBtn, &QPushButton::clicked, this, [this, spec, name, paintSwatch, colorToken] {
         WsprSpotHubSettings s = spec.load();
-        const QColor c = getColorForLiveParent(QColor(swatchColor(s)), this, tr("%1 Spot Color").arg(name));
+        QColor initial(s.color);
+        if (!initial.isValid()) {
+            auto& theme = ThemeManager::instance();
+            initial = theme.color(colorToken);
+            if (!initial.isValid()) {
+                initial = theme.factoryColor(colorToken);
+            }
+        }
+        const QColor c = getColorForLiveParent(initial, this, tr("%1 Spot Color").arg(name));
         if (c.isValid()) {
             s.color = c.name();
             spec.save(s);
-            paintSwatch(s.color);
+            paintSwatch(c);
         }
     });
     consoleRow->addWidget(colorBtn);

@@ -2,6 +2,7 @@
 #include "core/backends/flex/FlexLanSession.h"
 #include "core/backends/flex/FlexWanSession.h"
 #include "FlexSessionControls.h"
+#include "FlexDspParameterWire.h"
 #include "core/backends/TuneOutputPolicy.h"
 #include "core/AppActivity.h"
 
@@ -219,6 +220,8 @@ ReceiveDispatch FlexBackend::requestLocalPtt(const RadioControlCompletion& compl
 
 void FlexBackend::setCommandSinkForTest(std::function<void(const QString&)> sink)
 {
+    ++m_commandSinkGeneration;
+    m_dspCommandSink = {};
     if (!sink) {
         m_sink = {};
         return;
@@ -234,6 +237,8 @@ void FlexBackend::setCommandSinkForTest(std::function<void(const QString&)> sink
 
 void FlexBackend::setCommandSinkForTest(std::function<bool(const QString&, CommandReply)> sink)
 {
+    ++m_commandSinkGeneration;
+    m_dspCommandSink = {};
     m_sink = std::move(sink);
 }
 
@@ -723,6 +728,7 @@ RadioCapabilities FlexBackend::capabilities() const
     caps.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
     caps.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
     caps.dspParameterReset = std::nullopt;
+    caps.dspParameters = std::nullopt;
     caps.receivePanCenterControl = std::nullopt; // unknown coverage including transverters
     caps.receivePanBandwidthControl = std::nullopt; // legacy coupled geometry path
     caps.txPowerBands = {};
@@ -766,6 +772,7 @@ RadioCapabilities FlexBackend::capabilities() const
     // squelch_level 0..100 is dBm above -160 on the calibrated pan axis, in
     // eligible voice modes, so the pan floor plus a margin is the level to send.
     caps.squelchLevelScale = legacyDbmSquelchScale();
+    caps.squelchLevelScale->perModeMemory = true;
     caps.squelchLevelScale->controlUnavailableModes = {
         "DIGU", "DIGL", "RTTY", "NT", "CW", "CWU", "CWL", "DFM"};
 
@@ -819,6 +826,16 @@ RadioCapabilities FlexBackend::capabilities() const
         reset.notchModes = {QStringLiteral("USB"), QStringLiteral("LSB"), QStringLiteral("AM"),
                            QStringLiteral("SAM"), QStringLiteral("DSB")};
         caps.dspParameterReset = reset;
+        DspParameterControl parameters;
+        parameters.modes = reset.modes;
+        parameters.notchModes = reset.notchModes;
+        parameters.advancedAccess = reset.advancedAccess;
+        for (const DspParameterSpec& spec : dspParameterSpecs()) {
+            if (reset.hardwareTargets.contains(spec.algorithm)) {
+                parameters.parameters.append(spec.parameter);
+            }
+        }
+        caps.dspParameters = parameters;
     }
     // The LMS/FFT family is base Flex firmware, not an 8000-series extra —
     // every radio with hasRadioSideDsp below also has NRL/ANFL/ANFT.
@@ -1182,11 +1199,19 @@ void FlexBackend::requestSliceAgc(int sliceId, const SliceAgcRequest& request)
     }
 }
 
-ReceiveDispatch FlexBackend::requestDspParameterReset(int sliceId, DspParameterResetTarget target)
+ReceiveDispatch FlexBackend::requestDspParameterReset(int sliceId, DspParameterResetTarget target,
+                                                       const RadioControlFence& current,
+                                                       const RadioControlCompletion& completion)
 {
+    if (QThread::currentThread() != thread()) {
+        return ReceiveDispatch::Unsupported;
+    }
+    const QPointer<FlexBackend> self(this);
+    const quint64 generation = m_commandSinkGeneration;
     const RadioCapabilities caps = capabilities();
     const std::optional<DspParameterResetControl> control = caps.dspParameterReset;
-    if (sliceId < 0 || sliceId >= caps.maxSlices || !control || !control->permits(target) || (!m_sliceSink && !m_sink)) {
+    if (sliceId < 0 || sliceId >= caps.maxSlices || !control || !control->permits(target)
+        || (current && !current()) || !self || generation != m_commandSinkGeneration) {
         return ReceiveDispatch::Unsupported;
     }
     QString algorithm;
@@ -1202,8 +1227,124 @@ ReceiveDispatch FlexBackend::requestDspParameterReset(int sliceId, DspParameterR
     case DspParameterResetTarget::Anft: algorithm = QStringLiteral("anft"); break;
     default: return ReceiveDispatch::Unsupported;
     }
-    sendSlice(QStringLiteral("slice reset %1 dsp_param=%2").arg(sliceId).arg(algorithm));
-    return ReceiveDispatch::Dispatched;
+    const QString command = QStringLiteral("slice reset %1 dsp_param=%2").arg(sliceId).arg(algorithm);
+    if (const auto observer = m_sliceSink; observer && !completion) {
+        observer(command);
+        return ReceiveDispatch::Dispatched;
+    }
+    const auto sink = m_dspCommandSink;
+    const auto fallback = m_sink;
+    const CommandReply reply = [self, generation, current, completion](int code, const QString&) {
+        if (!completion) {
+            return;
+        }
+        using Kind = RadioControlReply::Kind;
+        if (!self || generation != self->m_commandSinkGeneration || (current && !current())) {
+            completion({Kind::Cancelled, -1, {}});
+            return;
+        }
+        completion({code == 0 ? Kind::Accepted : code == -1 ? Kind::Failed : Kind::Refused, code, {}});
+    };
+    const bool dispatched = sink ? sink(command, current, reply, std::nullopt)
+                                 : fallback && fallback(command, reply);
+    return dispatched ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
+}
+
+ReceiveDispatch FlexBackend::requestDspParameter(int sliceId, const DspParameterRequest& request,
+                                                  const RadioControlFence& current,
+                                                  const RadioControlCompletion& completion,
+                                                  const std::optional<SessionCommandGuard>& editGuard)
+{
+    if (QThread::currentThread() != thread() || !request.valid()) {
+        return ReceiveDispatch::Unsupported;
+    }
+    const QPointer<FlexBackend> self(this);
+    const quint64 sinkGeneration = m_commandSinkGeneration;
+    const RadioControlFence fence = current;
+    const auto sink = m_dspCommandSink;
+    const auto fallback = m_sink;
+    const auto writer = [sink, fallback, fence](const QString& command, CommandReply reply,
+                                                const std::optional<SessionCommandGuard>& edit) {
+        return sink ? sink(command, fence, std::move(reply), edit) : fallback(command, std::move(reply));
+    };
+    const auto permitted = [self, sinkGeneration, fence] {
+        if (!self || QThread::currentThread() != self->thread()
+            || sinkGeneration != self->m_commandSinkGeneration) {
+            return false;
+        }
+        const bool allowed = !fence || fence();
+        // Trusted composition may synchronously retire or rebind the backend.
+        return allowed && self && sinkGeneration == self->m_commandSinkGeneration;
+    };
+    if ((!sink && !fallback) || !permitted()) {
+        return ReceiveDispatch::Unsupported;
+    }
+    const RadioCapabilities caps = capabilities();
+    if (sliceId < 0 || sliceId >= caps.maxSlices || !caps.dspParameters
+        || !caps.dspParameters->permits(request.parameter) || !permitted()) {
+        return ReceiveDispatch::Unsupported;
+    }
+    const DspParameterSpec* spec = dspParameterSpec(request.parameter);
+    const QString value = spec->choices.isEmpty() ? QString::number(request.value)
+        : spec->choices.at(request.value);
+    for (const DspParameterWire& wire : kDspParameterWire) {
+        if (wire.parameter != request.parameter) {
+            continue;
+        }
+        struct ReadbackState {
+            bool dispatchKnown{false};
+            bool dispatched{false};
+            bool replied{false};
+            int code{-1};
+            bool queued{false};
+        };
+        const auto state = std::make_shared<ReadbackState>();
+        const auto queueReply = [self, sinkGeneration, writer, permitted, state, completion] {
+            if (!state->dispatchKnown || !state->dispatched || !state->replied || state->queued) {
+                return;
+            }
+            state->queued = true;
+            if (!self || sinkGeneration != self->m_commandSinkGeneration) {
+                return;
+            }
+            QMetaObject::invokeMethod(self.data(), [self, sinkGeneration, writer, permitted, completion,
+                                                    code = state->code] {
+                using Kind = RadioControlReply::Kind;
+                if (!permitted()) {
+                    // The radio answered after this edit lost its authority. Say
+                    // so, with the radio's code, while this writer is current.
+                    if (completion && self && sinkGeneration == self->m_commandSinkGeneration) {
+                        completion({Kind::Cancelled, code, {}});
+                    }
+                    return;
+                }
+                if (completion) {
+                    completion({code == 0 ? Kind::Accepted : code == -1 ? Kind::Failed : Kind::Refused,
+                                code, {}});
+                }
+                if (code == 0 && (!completion || permitted())) {
+                    writer(QStringLiteral("sub slice all"), {}, std::nullopt);
+                }
+            }, Qt::QueuedConnection);
+        };
+        // Firmware can acknowledge this receive-only whitelist without a status
+        // echo. Ask once for authoritative readback after acceptance, never retry.
+        const bool dispatched = writer(QStringLiteral("slice set %1 %2=%3").arg(sliceId)
+            .arg(QString::fromLatin1(wire.command), value),
+            [state, queueReply](int code, const QString&) {
+                if (state->replied) {
+                    return;
+                }
+                state->replied = true;
+                state->code = code;
+                queueReply();
+            }, editGuard);
+        state->dispatched = dispatched;
+        state->dispatchKnown = true;
+        queueReply();
+        return dispatched ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
+    }
+    return ReceiveDispatch::Unsupported;
 }
 
 ReceiveDispatch FlexBackend::requestSliceDsp(int sliceId, const SliceDspRequest& request)
@@ -1235,7 +1376,8 @@ ReceiveDispatch FlexBackend::requestSliceDsp(int sliceId, const SliceDspRequest&
     }
     if (request.field == SliceDspRequest::Field::Level) {
         if (request.feature == SliceDspRequest::Feature::Rnn
-            || request.feature == SliceDspRequest::Feature::Anft) {
+            || request.feature == SliceDspRequest::Feature::Anft
+            || (request.feature == SliceDspRequest::Feature::Nrf && capabilities().dspParameters)) {
             return ReceiveDispatch::Unsupported;
         }
         key += QStringLiteral("_level");

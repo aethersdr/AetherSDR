@@ -92,6 +92,32 @@ int main()
 {
     bool ok = true;
 
+    {
+        CwSidetoneGenerator stereo(48000);
+        CwSidetoneGenerator mono(48000);
+        const auto start = std::chrono::steady_clock::now();
+        for (CwSidetoneGenerator* generator : {&stereo, &mono}) {
+            generator->setEnabled(true);
+            generator->setPan(0.25f);
+            generator->setVolume(0.8f);
+            generator->setKeyDown(true, start);
+        }
+        constexpr int frames = 512;
+        std::vector<float> stereoOutput(2 * frames);
+        std::vector<float> monoOutput(frames + 1, 0.125f);
+        stereo.process(stereoOutput.data(), frames);
+        mono.process(monoOutput.data(), frames, 1);
+        bool audible = false;
+        float maxError = 0.0f;
+        for (int i = 0; i < frames; ++i) {
+            const float average = 0.5f * (stereoOutput[2 * i] + stereoOutput[2 * i + 1]);
+            audible |= std::abs(average) > 0.1f;
+            maxError = std::max(maxError, std::abs(monoOutput[i] - (0.125f + average)));
+        }
+        ok &= expect(audible && maxError < 1e-6f && monoOutput.back() == 0.125f,
+                     "mono adds the average of the panned stereo samples using one float per frame");
+    }
+
     // ── 1. Disabled generator emits nothing ─────────────────────────────────
     {
         CwSidetoneGenerator gen(48000);

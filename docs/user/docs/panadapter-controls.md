@@ -34,7 +34,8 @@ A second press at the same zoom does nothing; Icom zoom is not a toggle. FlexRad
 - **View → Single-Click to Tune** (off by default) makes a single click tune instead of a double-click.
 - Clicking an empty part of a panadapter that has no slice on it adds a new slice there.
 - Dragging a slice to the edge of the pan keeps panning the display, unless [Lock view](#lock-view) is on. While it is on, dragging the display or the frequency scale and Ctrl+scroll do nothing.
-- On a trackpad, vertical scrolling tunes, sideways swipes are ignored, and pinch-to-zoom changes the span where the system delivers a zoom gesture.
+- When the radio's span is fixed, the − and + zoom buttons are dimmed and their tooltip says why. Ctrl+scroll, pinch-to-zoom, dragging the frequency scale and the zoom shortcuts leave the range unchanged. Dragging the spectrum or waterfall still moves the center if the radio allows it. A pane showing KiwiSDR still zooms the KiwiSDR view.
+- On a trackpad, scroll vertically to tune. Sideways swipes are ignored. If your system supports pinch-to-zoom, point at a signal in the spectrum or waterfall and pinch to change the span. The frequency under the pointer stays in place.
 - If the wheel tunes the wrong way for your mouse or trackball, turn on **Radio Setup → Appearance & Behavior → Reverse mouse-wheel tuning direction**.
 - Dragging any slider shows its value in a small popup.
 
@@ -46,11 +47,13 @@ On a touchscreen the panadapter and the rest of the app are fully operable by to
 |--------|------|
 | **Tap** | Same as a click — double-tap to tune (or single-tap with **Single-Click to Tune** on) |
 | **Drag** on the spectrum / waterfall | Pan the display |
-| **Two-finger pinch** | Zoom the span, anchored under your fingers |
+| **Two-finger pinch** | Zoom the span while keeping the frequency midway between your fingers in place |
 | **Press and hold** (about ⅔ of a second) | Acts as a right-click — opens the context menu |
 | **Drag** in a list or menu | Flick-scroll it, with momentum; a tap still selects the item |
 
 While [Lock view](#lock-view) is on, dragging the spectrum or waterfall and pinching do not change the range.
+
+When the radio's span is fixed, pinching does not change the range either. A pane showing KiwiSDR still zooms the KiwiSDR view.
 
 Touch-scroll works in every scrollable list and menu. The exception is the drag-to-rearrange lists — the applet panel down the left edge and the favorites picker — where a drag moves items instead of scrolling.
 
@@ -121,6 +124,8 @@ Drag the divider between the spectrum and the waterfall to resize them. The spli
 ### 3D Stacked Trace
 
 **Display → 3D VIEW → Spectrum: 3D Stacked Trace** turns the spectrum into a perspective surface built from recent traces receding into the distance. Ridge height is measured from the noise floor and colored from floor to peak, and single-frame impulse bursts are rejected. The waterfall, scales and every overlay (spots, memories, markers, band plan) still draw as normal, and the dBm scale stays on the right as a full-height axis. It works on KiwiSDR sources too, and uses the GPU where available (see [GPU Rendering](./gpu-rendering.md)).
+
+Each time you switch from 2D to 3D, the surface starts empty and fills one row per waterfall update. Slower waterfall rates take longer to fill the 96 rows. Switching back to 2D releases the 3D surface and its scrollback.
 
 <img src="/img/screens/pan-3d-stacked-trace.png" width="1340" alt="Panadapter in 3D Stacked Trace mode. Above the frequency scale from 14.150 to 14.350 MHz, successive spectrum traces are stacked into a blue landscape that recedes towards the top, with SSB signals standing out as green ridges running back in time. The slice A VFO flag sits at 14.250.000." />
 
@@ -239,6 +244,8 @@ radio status. Enabling full duplex does not start a transmission.
 ## Using the applet panel
 
 The applet panel holds the radio controls (S-Meter, RX, TX, Phone, P/CW, EQ and many more).
+Screen readers identify the scrollable area as **Applet panel**. In **EQ**,
+**Reset equalizer bands** sets all bands in the selected RX or TX view to 0 dB.
 
 ### Showing, hiding and moving the panel
 
@@ -293,6 +300,8 @@ Click **Display** in the overlay menu. The panel is divided into sections and sc
 
 *The Display panel, opened from the Display button on the panadapter overlay menu.*
 
+On a Flex radio, a band change that AetherSDR sends to a pan (a band button, a memory recall, or a frequency typed on another band) can bring that band's saved display settings with it. While the change is in progress, **Link Rates** and **Clone to all Pans** hold the values they would send to that pan (**FFT FPS**, **WtrFall Rate**, and Clone's averaging, waterfall gain and black level). When the change finishes, they apply the latest of each to the new band, in place of that band's saved value. A change you make on that pan yourself in the meantime takes precedence. Clone's confirmation says how many pans are still waiting.
+
 #### PANADAPTER
 
 | Control | Range / default | What it does |
@@ -300,7 +309,7 @@ Click **Display** in the overlay menu. The panel is divided into sections and sc
 | **Heat Map** | On by default | Colors the spectrum trace by signal strength instead of one color. |
 | **Grid** | On by default | Frequency and dB grid lines. |
 | **Wt Avg** | Off by default | Weighted averaging that favors recent frames. |
-| **Link Rates** | Off by default | While on, moving **FFT FPS** or **WtrFall Rate** on any pan sets every open pan to that rate. Turning it on changes no rate by itself; **Clone to all Pans** makes them match now. AetherSDR remembers it per radio. A pan showing a KiwiSDR waterfall keeps its own waterfall rate. **Reset to Defaults** still resets only its own pan. |
+| **Link Rates** | Off by default | While on, moving **FFT FPS** or **WtrFall Rate** on any pan sets every open pan to that rate. Turning it on changes no rate by itself; **Clone to all Pans** makes them match now, or, for a pan in the middle of a band change, once that change finishes (see above). AetherSDR remembers it per radio. A pan showing a KiwiSDR waterfall keeps its own waterfall rate. **Reset to Defaults** still resets only its own pan. |
 | **FFT AVG** | 0–100 | Frame averaging. Higher is smoother but slower to react; 0 is unaveraged. |
 | **FFT FPS** | 5–60, default 25 | Spectrum frame rate. While the spectrum is updating, the waterfall scroll and the SmartMTR value labels redraw at this rate too, together with the trace, so a lower FFT FPS also makes them move in coarser steps. With **Link Rates** on, it sets every open pan. |
 | **FFT Smooth** | Off–16 px, default Off | Smooths the trace across frequency by averaging each point with its neighbors this many pixels either side, in linear power, so a dB average doesn't drag the noise floor down; the smoothed floor reads its true average power, about 1–1.5 dB above the middle of the unsmoothed noise. FFT AVG smooths over time; this smooths across the band. Only the trace is affected, not the waterfall. |

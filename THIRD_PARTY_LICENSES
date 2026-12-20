@@ -873,7 +873,9 @@ identical in 2.7.0 and 3.0.2), built into the AetherWSPR binaries
 (resources/waveforms/AetherWSPR.ssdr_waveform). main() is renamed and FFTW is
 replaced by a small FFT (fftw_compat.c). wsprd/osdwspr.c and grayline.c are C
 translations of WSJT-X's Fortran (osdwspr.f90, indexx.f90, grayline.f90,
-sun.f90, grid2deg.f90). The GPL text is at tools/wspr-agent/wsprd/COPYING.
+sun.f90, grid2deg.f90). AetherSDR adjusts the Fano threshold loop in fano.c
+and reuses candidate codewords in osdwspr.c to reduce decoder CPU time.
+The GPL text is at tools/wspr-agent/wsprd/COPYING.
 
   Copyright: Copyright 2001-2018 Joe Taylor, K1JT
              Copyright 2014-2018 Steven Franke, K9AN
@@ -982,3 +984,22 @@ tools/wspr-agent/wsprd/COPYING.
              G4WJS, Steve Franke, K9AN, and the other WSJT-X authors
   License:   GPL-3.0-or-later
   Source:    https://sourceforge.net/projects/wsjt/
+
+
+43. GCC runtime libraries — libstdc++, libgcc_s and libgomp (Linux AppImage)
+-------------------------------------------------------------------------------
+The Linux AppImages and release tarballs are compiled with GCC 16.2.0, which
+.github/docker/build-gcc.sh builds from GNU's release source and this
+repository publishes on its gcc-16.2.0 prerelease (with that source, and the
+GMP, MPFR, MPC, ISL and gettext sources it builds with). They carry its runtime
+libraries, unmodified: libstdc++.so.6 and libgcc_s.so.1 in
+usr/optional/libstdc++ (put on the library path by AppRun only when the host's
+copy is older) and libgomp.so.1 in usr/lib. The license texts ship beside them
+in usr/optional/libstdc++ as COPYING3 and COPYING.RUNTIME, copied verbatim from
+the gcc-16.2.0 source into packaging/linux/gcc-runtime/.
+
+  Copyright: Copyright (C) Free Software Foundation, Inc.
+  License:   GPL-3.0-or-later WITH GCC-exception-3.1
+  Source:    https://gcc.gnu.org/
+             https://ftp.gnu.org/gnu/gcc/gcc-16.2.0/
+             https://github.com/aethersdr/AetherSDR/releases/tag/gcc-16.2.0

@@ -114,9 +114,10 @@ void recordsPerBackend()
     check(flex.squelchLevelScale.has_value(), "Flex publishes a squelch scale");
     if (flex.squelchLevelScale) {
         SquelchLevelScale expected = legacyDbmSquelchScale();
+        expected.perModeMemory = true;
         expected.controlUnavailableModes = {"DIGU", "DIGL", "RTTY", "NT", "CW", "CWU", "CWL", "DFM"};
         check(*flex.squelchLevelScale == expected,
-              "Flex: legacy dBm mapping with explicit unavailable control modes");
+              "Flex: legacy dBm mapping, per-mode memory and explicit unavailable modes");
     }
 
     const RadioCapabilities hl2caps = hl2::Hl2Backend().capabilities();

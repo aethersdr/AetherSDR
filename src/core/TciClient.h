@@ -4,6 +4,7 @@
 #include "TxCoordinator.h"
 #include <QAbstractSocket>
 #include <QHostAddress>
+#include <QMetaType>
 #include <QObject>
 #include <QWebSocketProtocol>
 #include <atomic>
@@ -22,6 +23,21 @@ struct TciClientLifetime {
     std::atomic<bool> live{true};
 };
 
+struct TciCwCounts {
+    quint64 clears{0};
+    quint64 stops{0};
+    bool operator==(const TciCwCounts&) const = default;
+    bool singleClearAfter(const TciCwCounts& before) const
+    {
+        return clears == before.clears + 1 && stops == before.stops;
+    }
+};
+
+struct TciCwIngress {
+    TciCwCounts counts;
+    qint64 receivedMs{0};
+};
+
 // Model-thread client identity and endpoint snapshot. This is NOT a socket;
 // the transport exchanges ids and owning values with it, never QObject pointers.
 class TciClient final : public QObject {
@@ -31,6 +47,7 @@ public:
     ~TciClient() override { lifetime->live.store(false, std::memory_order_release); }
     std::shared_ptr<TciClientLifetime> lifetime = std::make_shared<TciClientLifetime>();
     std::optional<TxCoordinator::Request> ingressRequest;
+    TciCwIngress cwIngress;
     QHostAddress address;
     quint16 endpointPort{0};
     // An in-process client (TciServer::attachLocalClient): no socket and no
@@ -74,4 +91,6 @@ signals:
     void errorOccurred(QAbstractSocket::SocketError error);
 };
 } // namespace AetherSDR
+
+Q_DECLARE_METATYPE(AetherSDR::TciCwIngress)
 #endif

@@ -281,6 +281,14 @@ baseline warn; a new violation or a grown baseline errors.
   `docs/architecture/aetherd-touchpoint-tags.json`. Accessory transports are
   `peripheral(...)`, USB input surfaces `ui-support`, and generic models fused
   with vendor relay (e.g. `TunerModel`) `mixed(flex)`; none are EB3-gated.
+- **Family-gating freeze** (#5443, `tools/check_family_gating.py`). Literal
+  radio-family comparisons on recognized family names, concrete radio backend casts and calls to
+  `usesFlexCommandPlane()` in `src/` outside `src/core/backends/` may only
+  shrink. The baseline records the expressions and their counts per file.
+  Remove unused baseline entries reported by notices in the same PR. Review
+  spare slots, renamed locals, named constants (such as ConnectionPanel's
+  `kFamilyIcom`), `SimBackend::familyName()`, aliases and runtime values by
+  hand. Use declared capabilities to select a radio control.
 - **Capability-boolean freeze** (#5262 M2, `tools/check_capability_records.py`).
   `RadioCapabilities`' boolean population may only shrink. **A new capability
   lands as a per-feature record** — `std::optional<FeatureRecord>`, engaged =
@@ -391,8 +399,9 @@ persist client identity; restore is fenced by session, ownership and newer edits
 MOX, TUNE and ATU start/stop still use the existing operation-fenced TX path;
 host TUNE-power edits additionally require a live locally admitted carrier.
 HL2 host-keyer, sidetone and compressor settings return local-only receipts;
-their existing local consumers still apply them (#6153). Icom CW controls retain
-the current keyer capability gate; its replacement belongs to #6110.
+their existing local consumers still apply them (#6153). Icom pitch uses
+`receiveCwPitchControl`. Speed and break-in require `cwKeyerControl` on a
+transmit-qualified profile. `hasRadioSideCwKeyer` gates CW text separately.
 
 Audio stream create/remove and IQ-rate intents use `AudioStreamRequest`;
 graphic EQ uses `GraphicEqRequest`, and pan IQ binding extends the typed display

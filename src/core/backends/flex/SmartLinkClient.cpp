@@ -296,7 +296,7 @@ void SmartLinkClient::forgetRefreshToken(const QString& id)
 
 void SmartLinkClient::tryAutoLogin()
 {
-    const quint64 attempt = ++m_autoLoginAttempt;
+    const quint64 attempt = ++m_autoLoginAttempts;
     if (m_authenticated) { reconnect(); return; }
     if (m_sessionCredentials.contains(m_accountId)) {
         loginWithRefreshToken(m_sessionCredentials.value(m_accountId));
@@ -304,7 +304,7 @@ void SmartLinkClient::tryAutoLogin()
     }
     const quint64 generation = m_authGeneration;
     m_credentials.read(m_accountId, [this, generation, attempt](bool ok, const QString& token) {
-        if (generation != m_authGeneration || attempt != m_autoLoginAttempt) { return; }
+        if (generation != m_authGeneration || attempt != m_autoLoginAttempts) { return; }
         if (!ok || token.isEmpty()) {
             qCDebug(lcSmartLink) << "SmartLinkClient: no stored credentials";
             emit savedCredentialUnavailable();

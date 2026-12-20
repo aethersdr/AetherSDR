@@ -7,12 +7,14 @@
 #include "TestSettingsProfile.h"
 // AutomationServer's QPointer members require these complete types.
 #include "core/AudioEngine.h"
+#include "core/ClientQuindarTone.h"
 #include "core/QsoRecorder.h"
 #include "core/AutomationServer.h"
 #include "core/IConnectionAutomation.h"
 #include "core/RadioDiscovery.h"
 #include "core/backends/sim/SimBackend.h"
 #include "models/RadioModel.h"
+#include "models/MemoryAutomation.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -23,6 +25,7 @@
 #include <QJsonObject>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -414,6 +417,77 @@ void memoryActivate()
         {QStringLiteral("value"), QStringLiteral("12 0x40000000")}});
     check(ok(reply) && index == 12 && pan == QStringLiteral("0x40000000"),
           "memory activate keeps index and pan", reply);
+    const auto mixed = Access::request(server, QJsonObject{
+        {"cmd", "memory"}, {"action", " Activate "}, {"value", "0"}});
+    check(ok(mixed) && index == 0 && pan.isEmpty(), "mixed-case recall keeps slot zero", mixed);
+    const auto upper = Access::request(server, QJsonObject{
+        {"cmd", "memory"}, {"action", "ACTIVATE"}, {"value", "7 0x40000000"}});
+    check(ok(upper) && index == 7 && pan == "0x40000000", "uppercase recall keeps pan", upper);
+    const auto ping = Access::request(server, QJsonObject{{"cmd", "ping"}, {"params", QJsonValue::Null}});
+    check(ok(ping), "unrelated verbs still ignore params", ping);
+    const auto invalid = Access::request(server, QJsonObject{
+        {"cmd", "memory"}, {"action", "list"}, {"params", QJsonValue::Null}});
+    check(!ok(invalid) && errorOf(invalid).contains("object"), "memory requires a params object", invalid);
+}
+
+void bridgeRevoked()
+{
+    for (bool allocated : {false, true}) {
+        RadioModel model;
+        RadioSetupTestBackend* backend = installRadioSetupBackend(model);
+        RadioSetupControlTestAccess::serial(model, "TEST-A");
+        AutomationServer server;
+        server.setRadioModel(&model);
+        auto* service = model.findChild<MemoryAutomation*>();
+        check(service != nullptr, "the server has a memory service");
+        if (!service) { return; }
+        QJsonObject list;
+        service->execute("list", {}, [&](const QJsonObject& r) { list = r; });
+        const QJsonObject fields{{"name", "Revoked"}, {"group", "Test"}, {"frequencyHz", 146520000}, {"mode", "FM"}};
+        const QJsonObject params{{"store", list["store"].toObject()["id"]},
+                                 {"requestId", "revoke"}, {"fields", fields}};
+        int replies = 0;
+        QJsonObject result;
+        service->execute("create", params, [&](const QJsonObject& r) { ++replies; result = r; });
+        if (allocated) {
+            backend->replyLast({RadioControlReply::Kind::Accepted, 0, "42"});
+        }
+        QJsonObject pending;
+        service->execute("create", params, [&](const QJsonObject& r) { pending = r; });
+        check(pending["outcome"] == "unverified" && pending.value("candidateIndex").toInt(-1) == (allocated ? 42 : -1),
+              "pending retry reports exactly the known allocation");
+        if (allocated) { server.setReadOnly(true); }
+        else { server.setAuthToken("rotated"); }
+        check(replies == 1 && result["outcome"] == "unverified"
+              && result.value("candidateIndex") == pending.value("candidateIndex")
+              && result["store"].toObject()["stale"].toBool() && result["reason"] == "reconcile_original_store",
+              "same-store permission loss does not claim cancellation", result);
+        backend->replyLast({RadioControlReply::Kind::Accepted, 0, "43"});
+        QJsonObject replay;
+        service->execute("create", params, [&](const QJsonObject& r) { replay = r; });
+        check(replies == 1 && replay == result && backend->commands.size() == (allocated ? 2 : 1),
+              "retired allocation cannot trigger population, cleanup or a second response");
+    }
+}
+
+void memoryObserveOnly()
+{
+    RadioModel radio;
+    AutomationServer server;
+    server.setRadioModel(&radio);
+    server.setReadOnly(true);
+    auto call = [&](const QString& action, const QJsonObject& params = {}) {
+        return Access::request(server, QJsonObject{{"cmd", "memory"}, {"action", action}, {"params", params}});
+    };
+    const auto listed = call("list");
+    check(ok(listed) && listed["store"].toObject()["kind"] == "local_bank", "observe-only can list the local bank", listed);
+    const QString store = listed["store"].toObject()["id"].toString();
+    const auto missing = call("get", {{"id", store + ":99999"}});
+    check(missing["reason"] == "not_found", "observe-only get reaches the entry lookup", missing);
+    for (const QString& action : {"create", "update", "delete", "activate"}) {
+        const auto refused = call(action);
+        check(!ok(refused) && errorOf(refused).contains("read-only mode"), "observe-only refuses memory " + action, refused);
+    }
 }
 
 class RefusingConnection final : public QObject, public IConnectionAutomation
@@ -597,6 +671,75 @@ void fmRepeaterAndTransmit()
     check(ok(send("slice clearfixture 0")), "slice fixture is removed again");
 }
 
+void quindarSnapshot()
+{
+    ClientQuindarTone tone;
+    RadioModel radio;
+    AutomationServer server;
+    server.setRadioModel(&radio);
+    const auto snapshot = [&] {
+        return Access::request(server, QByteArrayLiteral("get transmit"))
+            .value(QStringLiteral("transmit")).toObject();
+    };
+    const QJsonObject unattached = snapshot();
+    check(!unattached.isEmpty() && !unattached.contains(QStringLiteral("quindarPhase"))
+              && !unattached.contains(QStringLiteral("quindarActive")),
+          QStringLiteral("unattached transmit model omits Quindar"), unattached);
+
+    tone.setEnabled(true);
+    tone.setStyle(ClientQuindarTone::Style::Tone);
+    tone.setDurationMs(20);
+    tone.prepare(48'000);
+    radio.transmitModel().setQuindarTone(&tone);
+    const auto checkPhase = [&](const char* phase, bool active) {
+        const QJsonObject reply = snapshot();
+        const QJsonValue playing = reply.value(QStringLiteral("quindarActive"));
+        check(reply.value(QStringLiteral("quindarPhase")).toString() == QLatin1String(phase)
+                  && playing.isBool() && playing.toBool() == active,
+              QStringLiteral("Quindar snapshot reports %1").arg(QLatin1String(phase)), reply);
+    };
+    checkPhase("idle", false);
+    tone.startIntro();
+    checkPhase("engaging", false);
+    const QJsonObject chip = Access::request(server, QJsonObject{
+        {QStringLiteral("cmd"), QStringLiteral("get")},
+        {QStringLiteral("model"), QStringLiteral("transmit")},
+        {QStringLiteral("property"), QStringLiteral("quindarActive")},
+    });
+    check(ok(chip) && chip.value(QStringLiteral("value")) == QJsonValue(false),
+          QStringLiteral("Quindar indicator property preserves false during a raw intro"), chip);
+    const QJsonObject property = Access::request(server, QJsonObject{
+        {QStringLiteral("cmd"), QStringLiteral("get")},
+        {QStringLiteral("model"), QStringLiteral("transmit")},
+        {QStringLiteral("property"), QStringLiteral("quindarPhase")},
+    });
+    check(ok(property) && property.value(QStringLiteral("value")).toString() == QLatin1String("engaging"),
+          QStringLiteral("Quindar phase is accessible through a property query"), property);
+
+    std::array<float, 4801> audio{};
+    tone.process(audio.data(), static_cast<int>(audio.size()), 1);
+    checkPhase("live", false);
+    tone.startOutro();
+    checkPhase("disengaging", false);
+    tone.process(audio.data(), static_cast<int>(audio.size()), 1);
+    checkPhase("idle", false);
+    check(!radio.transmitModel().isMox() && !radio.transmitModel().isTransmitting(),
+          QStringLiteral("reading Quindar keeps the transmitter idle"));
+    auto& tx = radio.transmitModel();
+    tx.setTxModeGetter([] { return QStringLiteral("USB"); });
+    // Drive only the coordinator. The disconnected fixture has no producer
+    // or backend and the injected engage callback sends no command.
+    tx.setPttPreflight({});
+    tx.requestPttOn(TransmitModel::PttSource::Mox,
+                    [] { return TransmitModel::KeyingPermit([] { return true; }); }, [] {});
+    checkPhase("engaging", true);
+    tone.process(audio.data(), static_cast<int>(audio.size()), 1);
+    checkPhase("live", true);
+    tx.cancelPttRelease();
+    checkPhase("idle", false);
+    tx.setQuindarTone(nullptr);
+}
+
 void dexpOmittedOnSim()
 {
     RadioModel radio;
@@ -625,6 +768,38 @@ void dexpOmittedOnSim()
     radio.disconnectFromRadio();
 }
 
+
+// Cover the real parser and permission gate without starting its listener.
+void netReminderBridge()
+{
+    AutomationServer server;
+    const QJsonObject params{{"id", "saved-net"}};
+    const auto request = [&](const QString& action, const QJsonValue& args) {
+        return Access::request(server, QJsonObject{{"cmd", "net"}, {"action", action}, {"params", args}});
+    };
+    check(request("open", params)["reason"] == "no_gui", "net open reports an unavailable GUI");
+    int calls = 0;
+    server.setNetReminderHandler([&](const QString& action, const QJsonObject& received) {
+        ++calls;
+        return QJsonObject{{"ok", true}, {"action", action}, {"params", received}};
+    });
+    const QJsonObject fields{{"name", "City net"}, {"preset", QJsonObject{{"mode", "FM"}}}};
+    const QJsonObject addParams{{"id", "saved-net"}, {"fields", fields}};
+    const auto added = request("add", addParams);
+    check(ok(added) && added["params"].toObject() == addParams, "net add preserves nested fields", added);
+    check(!ok(request("add", QJsonArray{})), "net rejects a non-object params envelope");
+    check(ok(Access::request(server, QJsonObject{{"cmd", "ping"}, {"params", QJsonArray{}}})),
+          "net envelope validation leaves other commands unchanged");
+    server.setReadOnly(true);
+    for (const QString& action : {"list", "get", "open"}) {
+        check(ok(request(action, params)), "observe-only permits net " + action);
+    }
+    for (const QString& action : {"add", "edit", "delete"}) {
+        const auto refused = request(action, params);
+        check(!ok(refused), "observe-only refuses net " + action, refused);
+    }
+    check(calls == 4, "refused net requests never reach the schedule owner");
+}
 
 // titlebar / applet (#6198 review): validate synchronously, activate on the
 // next main-loop turn — never inside the socket read callback, where a tab
@@ -699,9 +874,13 @@ int main(int argc, char** argv)
     interlockProbe();
     jsonIdAndMhzContract();
     memoryActivate();
+    memoryObserveOnly();
+    bridgeRevoked();
     deferredConnectFailures();
     fmRepeaterAndTransmit();
+    quindarSnapshot();
     dexpOmittedOnSim();
+    netReminderBridge();
     titleBarAndAppletDeferral();
     std::printf("\n%s\n", failures == 0 ? "ALL PASS" : "FAILURES PRESENT");
     return failures == 0 ? 0 : 1;

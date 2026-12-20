@@ -413,7 +413,7 @@ int main(int argc, char** argv)
         EXPECT_EQ(tm.color("color.toggle.accent.background.checked").name().toLower(),
                   QString("#0070c0"));   // {color.blue.700}
         EXPECT_EQ(tm.color("color.toggle.success.background.checked").name().toLower(),
-                  QString("#006040"));   // color.background.success
+                  QString("#004a33"));   // literal, deeper than color.background.success (#7322)
         EXPECT_EQ(tm.color("color.toggle.warning.background.checked").name().toLower(),
                   QString("#5a3a0a"));   // color.background.warning (new primitive)
     }
@@ -442,7 +442,7 @@ int main(int argc, char** argv)
         EXPECT_TRUE(tm.isOverriddenAt("applet/comp", "color.toggle.accent.background.checked"));
         // Success + Warning tribes — semantic, no per-applet shift.
         EXPECT_EQ(tm.colorAt("applet/tx",  "color.toggle.success.background.checked").name().toLower(),
-                  QString("#006040"));
+                  QString("#004a33"));
         EXPECT_EQ(tm.colorAt("applet/tx",  "color.toggle.warning.background.checked").name().toLower(),
                   QString("#5a3a0a"));
         EXPECT_TRUE(!tm.isOverriddenAt("applet/tx", "color.toggle.success.background.checked"));
@@ -1380,6 +1380,88 @@ int main(int argc, char** argv)
         qInstallMessageHandler(s_verPrev);
     }
 
+    {
+        QTemporaryDir source;
+        EXPECT_TRUE(source.isValid());
+        const QString path = source.filePath(QStringLiteral("stylesheet-tokens.json"));
+        QFile f(path);
+        EXPECT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(R"({
+          "schemaVersion": 2,
+          "name": "Stylesheet Tokens",
+          "baseTheme": "Default Light",
+          "primitives": { "incorrect": "unknown-color", "valid": "#80112233" },
+          "scopes": { "root": {
+            "tokens": {
+              "color.accent": "{incorrect}",
+              "color.test.named": "steelblue",
+              "color.test.alpha": "{valid}",
+              "color.test.missing": "unknown-color",
+              "color.test.gradient": { "type": "linear-gradient", "angle": 45,
+                "stops": [ {"at": 0, "color": "#123456"}, {"at": 1, "color": "#abcdef"} ] },
+              "font.family.ui": { "family": "DejaVu Sans", "size": 13 },
+              "font.family.mono": "Noto Sans Mono",
+              "font.size.test": "14.5"
+            },
+            "scopes": {
+              "fixture": { "tokens": {
+                "color.accent": "#112244",
+                "font.family.ui": "Noto Sans"
+              }, "scopes": {
+                "child": { "tokens": {
+                  "color.accent": "unknown-color",
+                  "color.test.gradient": { "type": "linear-gradient", "stops": [] },
+                  "font.family.ui": { "family": "", "size": 13 }
+                } }
+              } }
+            }
+          } }
+        })");
+        f.close();
+
+        QString error;
+        EXPECT_EQ(tm.importThemeFromFile(path, &error), QString("Stylesheet Tokens"));
+        EXPECT_TRUE(error.isEmpty());
+        EXPECT_EQ(tm.cssFragment("color.accent"), QString("#0088b0"));
+        EXPECT_EQ(tm.cssFragment("color.test.named"), QString("#4682b4"));
+        EXPECT_EQ(tm.cssFragment("color.test.alpha"), QString("rgba(17, 34, 51, 0.502)"));
+        EXPECT_TRUE(tm.cssFragment("color.test.missing").isEmpty());
+        EXPECT_TRUE(tm.cssFragment("color.test.gradient").startsWith("qlineargradient("));
+        EXPECT_EQ(tm.cssFragment("font.family.ui"), QString("\"DejaVu Sans\""));
+        EXPECT_EQ(tm.cssFragment("font.family.mono"), QString("\"Noto Sans Mono\""));
+        EXPECT_EQ(tm.cssFragment("font.size.test"), QString("14.5"));
+
+        QWidget applet;
+        applet.setProperty("themeContainer", QStringLiteral("fixture/child"));
+        QLabel label(&applet);
+        tm.applyStyleSheet(&label, QStringLiteral(
+            "color: {{color.accent}}; font-family: {{font.family.ui}};"));
+        label.ensurePolished();
+        EXPECT_EQ(label.palette().color(label.foregroundRole()), QColor("#112244"));
+        EXPECT_EQ(label.font().family(), QString("Noto Sans"));
+
+        // A gradient without stops is invalid: the parent scope's gradient is
+        // used and the token is logged.
+        static int s_gradientWarnings = 0;
+        static QtMessageHandler s_gradientPrev = nullptr;
+        s_gradientWarnings = 0;
+        s_gradientPrev = qInstallMessageHandler(
+            [](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+                if (type == QtWarningMsg && msg.contains("ignoring invalid stylesheet token")
+                    && msg.contains("color.test.gradient")) {
+                    ++s_gradientWarnings;
+                }
+                if (s_gradientPrev) {
+                    s_gradientPrev(type, ctx, msg);
+                }
+            });
+        EXPECT_EQ(tm.cssFragment(&applet, "color.test.gradient"),
+                  tm.cssFragment("color.test.gradient"));
+        EXPECT_EQ(s_gradientWarnings, 1);
+        qInstallMessageHandler(s_gradientPrev);
+        EXPECT_TRUE(tm.setActiveTheme("Default Dark"));
+    }
+
     // ---- reset-to-factory follows the ACTIVE theme's base (#3184) ----
     //
     // The factory snapshot was hardcoded to default-dark.json, so pressing
@@ -1419,7 +1501,7 @@ int main(int argc, char** argv)
         const QStringList canonTokens = {
             "ground", "raised", "nested", "control", "ink", "inkSoft", "muted",
             "line", "lineHi", "cyan", "aqua", "onAccent", "sparkHot", "sparkGold",
-            "sparkGoldHot", "bloom.blue", "bloom.teal", "grid",
+            "sparkGoldHot", "danger", "bloom.blue", "bloom.teal", "grid",
             "category.cyan", "category.aqua", "category.blue", "category.amber",
             "category.violet", "category.rose", "category.teal",
         };
@@ -1453,6 +1535,9 @@ int main(int argc, char** argv)
                 {"inkSoft", "nested", 4.5},   // build-card values
                 {"muted", "ground", 4.5},     // version line, close button
                 {"sparkGold", "control", 3.0},  // Logbook button focus ring
+                // A destructive button's text on the button fill, and on the
+                // hover fill some canon sheets use (#7120).
+                {"danger", "control", 4.5}, {"danger", "nested", 4.5},
                 // Updates window: chapter dots and highlight-card edges are
                 // non-text marks on the ground and the raised card (3:1).
                 {"category.cyan", "ground", 3.0},   {"category.cyan", "raised", 3.0},
@@ -1886,6 +1971,47 @@ int main(int argc, char** argv)
                     EXPECT_TRUE(contrast(theme.color(QStringLiteral("color.text.primary")), fill) >= 4.5);
                 }
             }
+        }
+        EXPECT_TRUE(theme.setActiveTheme(originalTheme));
+    }
+
+    // Checked Success toggles (WNB, CAT enable, KiwiDX, ...) carry text, so
+    // their label must meet WCAG AA 4.5:1 against the checked fill in both
+    // bundled themes (#7322). The border is non-text and needs only 3:1.
+    {
+        auto& theme = ThemeManager::instance();
+        const QString originalTheme = theme.activeTheme();
+        const auto luminance = [](const QColor& color) {
+            const auto linear = [](double value) {
+                return value <= 0.04045 ? value / 12.92
+                    : std::pow((value + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF())
+                + 0.0722 * linear(color.blueF());
+        };
+        const auto contrast = [&](const QColor& a, const QColor& b) {
+            const double first = luminance(a);
+            const double second = luminance(b);
+            return (std::max(first, second) + 0.05) / (std::min(first, second) + 0.05);
+        };
+        for (const QString& name : {QStringLiteral("Default Dark"), QStringLiteral("Default Light")}) {
+            EXPECT_TRUE(theme.setActiveTheme(name));
+            const QColor fill = theme.color(QStringLiteral("color.toggle.success.background.checked"));
+            const QColor text = theme.color(QStringLiteral("color.toggle.success.foreground.checked"));
+            const QColor border = theme.color(QStringLiteral("color.toggle.success.border.checked"));
+            EXPECT_TRUE(fill.isValid() && fill.alpha() == 255);
+            EXPECT_TRUE(text.isValid() && text.alpha() == 255);
+            EXPECT_TRUE(contrast(text, fill) >= 4.5);
+            EXPECT_TRUE(contrast(border, fill) >= 3.0);
+            // Some dialogs draw canon ink on the same fill.
+            EXPECT_TRUE(contrast(theme.color(QStringLiteral("color.canon.ink")), fill) >= 4.5);
+            // Checked Warning toggles and the LP meter's NO DATA pill draw
+            // text on the Warning pair (#7939).
+            const QColor warnFill = theme.color(QStringLiteral("color.toggle.warning.background.checked"));
+            const QColor warnText = theme.color(QStringLiteral("color.toggle.warning.foreground.checked"));
+            EXPECT_TRUE(warnFill.isValid() && warnFill.alpha() == 255);
+            EXPECT_TRUE(warnText.isValid() && warnText.alpha() == 255);
+            EXPECT_TRUE(contrast(warnText, warnFill) >= 4.5);
         }
         EXPECT_TRUE(theme.setActiveTheme(originalTheme));
     }

@@ -10,8 +10,8 @@ name: CI
 # portability, #4559's Windows-only separator failure) — not because Linux
 # cannot run them; most of them also run on the weekly Linux lane. That list
 # does not grow. The full suite runs unfiltered in two places, and a test that
-# the default configure builds joins BOTH the moment it is declared: on every
-# push to main (full-suite.yml, minutes after a merge — that is the one that
+# the default configure builds joins BOTH the moment it is declared:
+# post-merge on main (full-suite.yml, one run at a time — that is the one that
 # will tell you) and again weekly under the sanitizers (sanitizers.yml). So a
 # new test needs no step here — do not add one, however invisible the defect
 # it pins. tools/check_ci_test_gate.py (Static checks) fails any -R pattern
@@ -25,8 +25,8 @@ on:
   # Post-merge guard. We dropped the "Require branches up to date before
   # merging" branch-protection bit because it forced a CI rerun on every
   # PR whenever main moved (~15–25 min × N stale PRs per batch day).
-  # Windows and macOS validate the merged commit in CI. Full Suite validates
-  # Linux on the same main push.
+  # Windows and macOS validate every merged commit in CI. Full Suite validates
+  # Linux on main one run at a time, so a burst of merges shares a run.
   push:
     branches: [main]
 
@@ -481,12 +481,19 @@ jobs:
       # CMake selects by default on windows-latest.  Switch to Ninja so
       # cl.exe invocations actually route through sccache.  msvc-dev-cmd
       # puts the MSVC toolchain on PATH (cl.exe, link.exe, etc.) so
-      # Ninja can find them. It runs before the sccache restore because it
-      # also exports VCToolsVersion, which the cache key needs.
+      # Ninja and the cache key step can resolve the same compiler.
       - name: Setup MSVC environment
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
         with:
           arch: x64
+
+      - name: Identify MSVC compiler for sccache
+        id: msvc-cache
+        shell: pwsh
+        run: |
+          $compiler = Get-Command cl.exe -CommandType Application -ErrorAction Stop
+          $compilerHash = (Get-FileHash -LiteralPath $compiler.Path -Algorithm SHA256 -ErrorAction Stop).Hash
+          "prefix=sccache-windows-sha256-$compilerHash-${{ env.SCCACHE_VERSION }}-" >> $env:GITHUB_OUTPUT
 
       # Restored BEFORE sccache first runs, so the server sees a populated
       # SCCACHE_DIR when it starts. The prefix fallback is the entire point,
@@ -494,24 +501,18 @@ jobs:
       # miss 100%. Same save-on-main split as the Linux compiler cache, whose
       # main save is Full Suite's "Save ccache objects" step (full-suite.yml).
       #
-      # The key carries the MSVC toolset version because sccache hashes the
-      # compiler, so objects from another MSVC are a 100% miss. GitHub rolls a
-      # new runner image out over days and serves both meanwhile: with one
-      # shared entry, whichever MSVC saved last made every run on the other
-      # build cold, overrun the Build timeout and never save (2026-11-18/19,
-      # 14.51 vs 14.52). cache-cleanup.yml keeps one entry PER VERSION. The
-      # bare-prefix fallback only matters when this version has no entry yet;
-      # it may restore the wrong MSVC's objects, which miss, which costs only
-      # the ~10 s download, and sccache's LRU replaces them as it saves.
+      # Runner images can ship different cl.exe builds under the same
+      # VCToolsVersion (#8015). Hash the binary so both images keep their
+      # own compiler objects. The legacy toolset prefix can seed the first
+      # archive if its objects match the current compiler.
       - name: Restore sccache objects
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: D:\sccache
-          key: sccache-windows-${{ env.VCToolsVersion }}-${{ env.SCCACHE_VERSION }}-
+          key: ${{ steps.msvc-cache.outputs.prefix }}
           restore-keys: |
+            ${{ steps.msvc-cache.outputs.prefix }}
             sccache-windows-${{ env.VCToolsVersion }}-${{ env.SCCACHE_VERSION }}-
-            sccache-windows-${{ env.VCToolsVersion }}-
-            sccache-windows-
 
       - name: Setup sccache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
@@ -678,7 +679,7 @@ jobs:
         # the 6-hour job limit.
         #
         # No job in this file runs the Linux test suite; the full suite runs
-        # unfiltered on full-suite.yml (every push to main) and again weekly on
+        # unfiltered on full-suite.yml (post-merge on main) and again weekly on
         # sanitizers.yml. The tests built and run here are the ones whose claim
         # is about the MSVC toolchain, which a Linux lane cannot make.
         #
@@ -770,7 +771,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: D:\sccache
-          key: sccache-windows-${{ env.VCToolsVersion }}-${{ env.SCCACHE_VERSION }}-${{ github.run_id }}
+          key: ${{ steps.msvc-cache.outputs.prefix }}${{ github.run_id }}
 
   # macOS build check — runs on every PR (no path gating), same rationale
   # as check-windows above.  Catches Q_OS_MACOS / CoreAudio / Cocoa-bridge
@@ -996,7 +997,7 @@ jobs:
         run: bash scripts/setup/setup-qtkeychain.sh
 
       - name: Set up ccache
-        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af
         with:
           key: ccache-macos-ci
           max-size: 500M

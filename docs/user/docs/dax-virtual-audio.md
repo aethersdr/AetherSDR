@@ -93,6 +93,8 @@ When the stream exists but reads **Not selected**, AetherSDR does not select it 
 
 To see which step is missing when audio is sent and no power comes out, read `txChain` in the automation bridge's `get daxtx`, or `tx_chain` in the report from **Help → Slice Troubleshooting…**. It names the first missing stage: no stream, not selected (and which client holds it), the radio's DAX source off while transmitting, the radio in receive, or the most recent audio not being sent, with the reason. If a DAX source change is pending, the report shows the last value received from the radio. WSPR requires the radio's DAX source. In a multi-client session, traffic from another TCI client leaves the transmitting client's last fault visible.
 
+On Linux and macOS, `dax_tx_mode_off` means the bridge received audio while the engine's DAX TX mode was off, or the mode switched off before the engine handled it. Check `audio_devices.dax_tx_mode` in the report. TCI restores the previous mode unless another change has taken precedence. A `rade_active` count means RADE owned transmit audio. RADE's own audio determines the verdict. A `tci_active` count means a TCI client was sending transmit audio for the current transmission, so audio played into the DAX TX device was not sent. It is sent again about 200 ms after the TCI client's audio stops. The TCI client's audio determines the verdict. The counters include earlier transmissions and receive time, while the verdict covers only the current transmission.
+
 ### Wiring WSJT-X (Linux and macOS)
 
 This transmit-capable setup applies to FlexRadio.

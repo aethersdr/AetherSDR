@@ -1,35 +1,5 @@
 #pragma once
 
-// The HL2 side of TxProcessingPolicy.h: per block, which TXA voice stages the
-// modulator runs, from the operator's request, the block's own strip facts, the
-// mode and whether an over is running. Pure; Hl2TxDsp applies the result.
-//
-// Rules on top of the policy:
-//  * Where the policy holds a radio stage and suppresses the strip's
-//    (aetherTxSuppressed), the strip is told beforehand
-//    (TxVoiceProcessor::setRadioHeldFunctions) and marks the function
-//    suppressed in the block's facts: the radio keeps it to the end of the
-//    over. A block on which the strip nevertheless ran it (it had not heard
-//    the hold yet) releases the radio's stage instead: never two owners.
-//  * While an over (one admitted transmission) runs, stages only stop;
-//    parameters and starts wait for the next over, also across a change of
-//    source inside it. A stop mid-over is a RELEASE: the owner is off at once,
-//    and the stage leaves the audio before the block that released it is
-//    processed (Hl2TxDsp), by the cheapest change that does not splatter
-//    (hl2-lab runs/maxi-release-steps-2026-11):
-//      - phase rotator and EQ: their run flags drop (a csDSP assignment; no
-//        neutral rotator exists, phrot.c SetTXAPHROTCorner reallocates, and an
-//        EQ ramp would redesign its filter on the I/O thread each step);
-//      - compressor: bypassed (WDSP patch 25): no gain and no clip from that
-//        block on, with its run flag and bp1 kept, because dropping the flag
-//        takes bp1 out of the chain (TXASetupBPFilters) and splatters;
-//      - leveler and CFC: ramped to neutral (hl2TxNeutralised) with their flags
-//        on; the CFC's flag would drop its 15872-sample delay. The strip has no
-//        leveler or CFC, so these release only when the voice gate closes.
-//    Run flags follow the owners again at the next over (reset()).
-// CESSB is never requested from here (working assumption pending ON8ST: not
-// offered on the HL2 while it runs minimum phase).
-
 #include "core/TxProcessingPolicy.h"
 #include "core/TxProcessingSettings.h"
 #include "core/TxStripFacts.h"
@@ -42,8 +12,6 @@
 
 namespace AetherSDR::hl2 {
 
-// The mode as the policy's vocabulary spells it. SPEC and an unlisted mode are
-// not in knownModeStrings(), so the gate fails closed on them.
 inline QString txPolicyModeString(WdspChannel::Mode mode)
 {
     switch (mode) {
@@ -64,7 +32,6 @@ inline QString txPolicyModeString(WdspChannel::Mode mode)
     return QStringLiteral("SPEC");
 }
 
-// Whether stage `f` is on in `s`. CESSB rides on the compressor.
 inline bool txStageEnabled(const WdspChannel::TxVoiceStages& s, TxVoiceFunction f) noexcept
 {
     switch (f) {
@@ -102,7 +69,6 @@ inline TxProcessingInputs hl2TxPolicyInputs(const WdspChannel::TxVoiceStages& wa
     return in;
 }
 
-// `params` with exactly the stages the radio owns switched on.
 inline WdspChannel::TxVoiceStages hl2RadioOwnedStages(const WdspChannel::TxVoiceStages& params,
                                                       const TxProcessingDecision& d) noexcept
 {
@@ -116,8 +82,6 @@ inline WdspChannel::TxVoiceStages hl2RadioOwnedStages(const WdspChannel::TxVoice
     return out;
 }
 
-// The operator's TxProcessing document as the channel's stage request:
-// `wanted` becomes `enabled`. CESSB is not requested (see the top).
 inline WdspChannel::TxVoiceStages hl2TxVoiceStagesFrom(const TxProcessingSettings& s)
 {
     WdspChannel::TxVoiceStages out;
@@ -137,23 +101,16 @@ inline WdspChannel::TxVoiceStages hl2TxVoiceStagesFrom(const TxProcessingSetting
     return out;
 }
 
-// Bit txIndex(f) of a function mask.
 constexpr std::uint8_t txFunctionBit(TxVoiceFunction f) noexcept
 {
     return static_cast<std::uint8_t>(1u << txIndex(f));
 }
 
-// The stages a mid-over release ramps to neutral; see the top for the others.
 inline bool txStageRampsOnRelease(TxVoiceFunction f) noexcept
 {
     return f == TxVoiceFunction::Leveler || f == TxVoiceFunction::Cfc;
 }
 
-// `base`'s stages in `mask` moved toward neutral by `fraction` (0 = as they
-// are, 1 = neutral), every gain scaled linearly in dB: EQ preamp and bands to
-// flat, leveler maximum gain to 0 dB, CFC precompression, per-point
-// compression and post-EQ to 0 dB, compressor gain to 0 dB. Frequencies,
-// times, band counts and run flags are kept: only gains move, never up.
 inline WdspChannel::TxVoiceStages hl2TxNeutralised(const WdspChannel::TxVoiceStages& base,
                                                    std::uint8_t mask, double fraction) noexcept
 {
@@ -180,20 +137,13 @@ inline WdspChannel::TxVoiceStages hl2TxNeutralised(const WdspChannel::TxVoiceSta
 }
 
 struct Hl2TxVoiceOwnerStep {
-    WdspChannel::TxVoiceStages stages;   // what the radio owns from this block on
-    TxProcessingDecision decision;       // owner and target per function
+    WdspChannel::TxVoiceStages stages;
+    TxProcessingDecision decision;
     TxTransmission transmission;
-    // Owned in `applied` and released by this step while the over runs on
-    // (no boundary): the channel ramps these to neutral, run flag on.
     std::uint8_t releasedMidOver = 0;
-    // What the radio owns after this step: the strip must skip these.
     std::uint8_t radioOwned = 0;
 };
 
-// `applied` is what the radio owned until now (its stages' parameters as the
-// over started them); `overRunning` whether this block continues a
-// transmission whose stages are already latched (Hl2TxDsp: from its first
-// block to reset()). Updates `state`.
 inline Hl2TxVoiceOwnerStep hl2TxVoiceOwnerStep(TxProcessingState& state,
                                                const WdspChannel::TxVoiceStages& wanted,
                                                const WdspChannel::TxVoiceStages& applied,
@@ -210,8 +160,6 @@ inline Hl2TxVoiceOwnerStep hl2TxVoiceOwnerStep(TxProcessingState& state,
     constexpr auto kComp = txIndex(TxVoiceFunction::Compressor);
     constexpr auto kCessb = txIndex(TxVoiceFunction::Cessb);
     for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
-        // The policy holds the radio's stage and suppresses the strip's. The
-        // strip skipped it (suppressed): kept. It ran it anyway: released.
         if (aetherTxSuppressed(in[i], out.transmission, out.decision[i])
             && out.decision[i].owner == TxFunctionOwner::Radio
             && strip.ran(static_cast<TxVoiceFunction>(i))) {
@@ -227,7 +175,6 @@ inline Hl2TxVoiceOwnerStep hl2TxVoiceOwnerStep(TxProcessingState& state,
     if (!overRunning) {
         out.stages = target;
     } else {
-        // Mid-over: what runs keeps its parameters; only what lost the radio stops.
         out.stages = applied;
         for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
             const auto f = static_cast<TxVoiceFunction>(i);
@@ -250,4 +197,4 @@ inline Hl2TxVoiceOwnerStep hl2TxVoiceOwnerStep(TxProcessingState& state,
     return out;
 }
 
-}  // namespace AetherSDR::hl2
+}

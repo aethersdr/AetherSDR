@@ -140,7 +140,7 @@ ControlAvailabilityRegistry::~ControlAvailabilityRegistry()
 }
 
 void ControlAvailabilityRegistry::registerRestriction(QWidget* widget, QString reason,
-                                                     AvailabilityPredicate available)
+                                                     AvailabilityPredicate available, RestrictionReason reasonFor)
 {
     if (!widget || !available) {
         return;
@@ -150,6 +150,7 @@ void ControlAvailabilityRegistry::registerRestriction(QWidget* widget, QString r
     entry.reason = std::move(reason);
     entry.available = std::move(available);
     entry.restrictionOnly = true;
+    entry.reasonFor = std::move(reasonFor);
     m_entries.push_back(entry);
     applyOne(m_entries.last(), m_model.isConnected(), m_model.backendCapabilities());
 }
@@ -209,7 +210,12 @@ void ControlAvailabilityRegistry::registerAction(QAction* action,
 
 void ControlAvailabilityRegistry::refreshEngaged()
 {
-    applyAll(m_model.isConnected(), m_model.backendCapabilities());
+    refreshWithCapabilities(m_model.backendCapabilities());
+}
+
+void ControlAvailabilityRegistry::refreshWithCapabilities(const RadioCapabilities& caps)
+{
+    applyAll(m_model.isConnected(), caps);
 }
 
 void ControlAvailabilityRegistry::applyAll(bool connected, const RadioCapabilities& caps)
@@ -246,8 +252,9 @@ void ControlAvailabilityRegistry::applyOne(Entry& entry,
                 entry.restricted = true;
             }
             widget->setEnabled(false);
-            widget->setToolTip(entry.reason);
-            widget->setAccessibleDescription(entry.reason);
+            const QString reason = entry.reasonFor ? entry.reasonFor(caps) : QString();
+            widget->setToolTip(reason.isEmpty() ? entry.reason : reason);
+            widget->setAccessibleDescription(widget->toolTip());
             ThemeManager::instance().setWidgetForegroundToken(
                 widget, treatmentToken(ControlAvailability::Unavailable));
         }

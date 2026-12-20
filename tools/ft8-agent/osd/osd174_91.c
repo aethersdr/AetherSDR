@@ -92,6 +92,12 @@ static void indexx(const float* v, int n, int* idx)
     }
 }
 
+static void xor_codeword(uint8_t codeword[N], const uint8_t row[N])
+{
+    for (int j = 0; j < N; j++)
+        codeword[j] ^= row[j];
+}
+
 /* mrbencode91: codeword = XOR of the g2 columns selected by me.
  * g2 is the transpose of genmrb, so g2[j][i] == genmrb[i][j]; this takes
  * genmrb directly and indexes it the other way round, which avoids
@@ -103,11 +109,7 @@ static void mrbencode91(const uint8_t* me, uint8_t* codeword,
     for (int i = 0; i < k; i++)
     {
         if (me[i])
-        {
-            const uint8_t* row = genmrb[i];
-            for (int j = 0; j < N; j++)
-                codeword[j] ^= row[j];
-        }
+            xor_codeword(codeword, genmrb[i]);
     }
 }
 
@@ -367,71 +369,56 @@ int osd174_91_decode(const float llr[174], int k, osd_depth_t depth,
         while (iflag >= 0)
         {
             int iend = (iorder == nord && npre1 == 0) ? iflag : 0;
+            /* iflag is the lowest bit set in misub. The first candidate
+             * applies misub to c0. Each later candidate also flips n1,
+             * which adds just its generator row to the same codeword. */
+            uint8_t base_candidate[N];
+            memcpy(base_candidate, c0, N);
             float d1 = 0.0f;
-            uint8_t e2sub[N], e2[N];
-            memset(e2sub, 0, sizeof e2sub);
+            for (int i = 0; i < k; i++)
+            {
+                if (misub[i])
+                    xor_codeword(base_candidate, genmrb[i]);
+                d1 += (float)misub[i] * absrxp[i];
+            }
+            uint8_t e2sub[N];
+            for (int i = k; i < N; i++)
+                e2sub[i - k] = (uint8_t)(base_candidate[i] ^ hdecp[i]);
 
             for (int n1 = iflag; n1 >= iend; n1--)
             {
-                uint8_t mi[KMAX], me[KMAX];
-                memcpy(mi, misub, (size_t)k);
-                mi[n1] = 1;
-
-                for (int i = 0; i < k; i++)
-                    me[i] = (uint8_t)(m0[i] ^ mi[i]);
-
-                int nd1kpt;
-                if (n1 == iflag)
+                uint8_t e2[N];
+                const uint8_t* parity_errors = e2sub;
+                int nd1kpt = 1;
+                if (n1 != iflag)
                 {
-                    mrbencode91(me, ce, genmrb, k);
-                    int s = 0;
-                    for (int i = k; i < N; i++)
-                    {
-                        e2sub[i - k] = (uint8_t)(ce[i] ^ hdecp[i]);
-                        e2[i - k] = e2sub[i - k];
-                    }
-                    for (int i = 0; i < nt && i < N - k; i++)
-                        s += e2sub[i];
-                    nd1kpt = s + 1;
-                    d1 = 0.0f;
-                    for (int i = 0; i < k; i++)
-                        d1 += (float)(me[i] ^ hdecp[i]) * absrxp[i];
-                }
-                else
-                {
-                    int s = 0;
                     for (int i = 0; i < N - k; i++)
                         e2[i] = (uint8_t)(e2sub[i] ^ genmrb[n1][k + i]);
-                    for (int i = 0; i < nt && i < N - k; i++)
-                        s += e2[i];
-                    nd1kpt = s + 2;
+                    parity_errors = e2;
+                    nd1kpt = 2;
                 }
+                for (int i = 0; i < nt && i < N - k; i++)
+                    nd1kpt += parity_errors[i];
+                if (nd1kpt > ntheta)
+                    continue;
 
-                if (nd1kpt <= ntheta)
+                float dd = d1;
+                if (n1 != iflag)
                 {
-                    mrbencode91(me, ce, genmrb, k);
-                    float dd;
-                    if (n1 == iflag)
-                    {
-                        dd = d1;
-                        for (int i = 0; i < N - k; i++)
-                            dd += (float)e2sub[i] * absrxp[k + i];
-                    }
-                    else
-                    {
-                        dd = d1 + (float)(ce[n1] ^ hdecp[n1]) * absrxp[n1];
-                        for (int i = 0; i < N - k; i++)
-                            dd += (float)e2[i] * absrxp[k + i];
-                    }
-                    if (dd < dmin)
-                    {
-                        dmin = dd;
-                        memcpy(cw, ce, N);
-                        int nh = 0;
-                        for (int i = 0; i < N; i++)
-                            nh += ce[i] ^ hdecp[i];
-                        nhardmin = nh;
-                    }
+                    const int candidate_bit = base_candidate[n1] ^ genmrb[n1][n1];
+                    dd += (float)(candidate_bit ^ hdecp[n1]) * absrxp[n1];
+                }
+                for (int i = 0; i < N - k; i++)
+                    dd += (float)parity_errors[i] * absrxp[k + i];
+                if (dd < dmin)
+                {
+                    dmin = dd;
+                    memcpy(cw, base_candidate, N);
+                    if (n1 != iflag)
+                        xor_codeword(cw, genmrb[n1]);
+                    nhardmin = 0;
+                    for (int i = 0; i < N; i++)
+                        nhardmin += cw[i] ^ hdecp[i];
                 }
             }
             iflag = nextpat91(misub, k, iorder);

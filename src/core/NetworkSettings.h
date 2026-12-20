@@ -21,6 +21,16 @@ public:
     static constexpr int kMinRcvBufBytes     = 256 * 1024;      // 256 KiB
     static constexpr int kMaxRcvBufBytes     = 4 * 1024 * 1024; // 4 MiB
 
+    static constexpr int vitaReceiveBufferGrant(int kernelBytes)
+    {
+#ifdef Q_OS_LINUX
+        // SO_RCVBUF readback includes Linux's doubled bookkeeping allowance.
+        return kernelBytes / 2;
+#else
+        return kernelBytes;
+#endif
+    }
+
     static int vitaReceiveBufferBytes()
     {
         const int v = readObj()

@@ -12,6 +12,9 @@ import (
 // would a netstack packet. On a FLEX-6000's single core the netstack's UDP
 // write (a route lookup per packet, a buffer copy and a goroutine hand-off)
 // cost about 0.3 ms of every 0.8–0.9 ms the shim spent per packet (#6990).
+// InjectOutbound bypasses the capture hook, so a Tailscale debug capture on
+// the shim's node lacks injected radio-to-client datagrams; one on the
+// client still has them.
 
 // injectMaxPacket is the tailnet MTU. Larger datagrams take the netstack
 // path, which fragments; the shim clamps the radio's network MTU below this

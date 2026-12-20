@@ -914,7 +914,7 @@ void MainWindow::wireDiscovery()
             if (!m_radioModel.isWan()) {
                 settings.setValue("LastConnectedRadioSerial", m_radioModel.serial());
                 const RadioInfo info = m_radioModel.lastRadioInfo();
-                if (info.isRouted) { settings.setValue("LastRoutedRadioIp", info.address.toString()); }
+                if (info.isRouted) { settings.setValue("LastRoutedRadioIp", info.connectHost()); }
                 else { settings.remove("LastRoutedRadioIp"); }
             }
             settings.save();
@@ -1647,6 +1647,16 @@ void MainWindow::wireRadioModel()
     });
     connect(&m_radioModel, &RadioModel::sliceAdded,
             this, &MainWindow::onSliceAdded);
+    connect(&m_radioModel, &RadioModel::defaultSliceReclaimed, this, [this](SliceModel* slice) {
+        if (m_shuttingDown || m_applyingLayout || !slice
+            || m_bandRecallSelection.isActive(slice->panId(), QDateTime::currentMSecsSinceEpoch())) {
+            return;
+        }
+        const SliceModel* selected = activeSlice();
+        if (selected && selected != slice) { return; }
+        revealFrequencyIfNeeded(slice, slice->reportedFrequency(), TuneIntent::RevealOffscreen,
+                                "default-slice-reclaimed");
+    });
     connect(&m_radioModel, &RadioModel::sliceRemoved,
             this, &MainWindow::onSliceRemoved);
     // A removed TX slice hands a radio-wide span control to the fallback
@@ -1747,14 +1757,25 @@ void MainWindow::wireRadioModel()
         setKiwiSdrVirtualAntennaForSliceInternal(s->sliceId(), profileId,
                                                  /*selectSlice=*/false);
     });
-    // The slice a band recall re-created: send the typed frequency that was
-    // waiting for it (#7664). Queued, so every sliceAdded handler has run and
-    // the slice's widgets exist before the tune and its reveal.
+    // Send a typed frequency held for a band recall to the slice re-created on
+    // its pan (#7664, #7760). Queued, so every sliceAdded handler has run and
+    // the slice's widgets exist first. GEN on either side passes the band check.
+    // The foreign-slot check is belt-and-braces: such slots never reach here.
     connect(&m_radioModel, &RadioModel::sliceAdded, this, [this](SliceModel* s) {
-        if (!s) {
+        if (!s || m_radioModel.isSlotForeign(s->sliceId())) {
             return;
         }
-        if (const auto tune = m_bandRecallTypedTune.sliceAdded(s->sliceId())) {
+        const auto onTargetBand = [s](const BandRecallTypedTune::Tune& held) {
+            if (s->frequency() <= 0.0) {
+                return true;
+            }
+            const QString sliceBand = BandSettings::bandForFrequency(s->frequency());
+            const QString targetBand = BandSettings::bandForFrequency(held.mhz);
+            return sliceBand == targetBand || sliceBand == QLatin1String("GEN")
+                   || targetBand == QLatin1String("GEN");
+        };
+        if (const auto tune = m_bandRecallTypedTune.sliceAdded(s->sliceId(), s->panId(),
+                                                               onTargetBand)) {
             QTimer::singleShot(0, this, [this, tune = *tune]() {
                 applyTypedTuneAfterBandRecall(tune);
             });
@@ -3563,6 +3584,9 @@ bool MainWindow::startAutomationBridge(const QString& sockName)
         });
     m_automation->setReceiveSyncSnapshotHandler(
         [this]() { return automationReceiveSyncSnapshot(); });
+    m_automation->setNetReminderHandler([this](const QString& action, const QJsonObject& params) {
+        return handleNetReminder(action, params);
+    });
     m_automation->setKiwiSdrSnapshotHandler(
         [this]() { return automationKiwiSdrSnapshot(); });
     m_automation->setTxTimerSnapshotHandler(
@@ -3592,6 +3616,11 @@ bool MainWindow::startAutomationBridge(const QString& sockName)
         }
         return tciServer()->routingSnapshot();
     });
+#ifdef HAVE_WEBSOCKETS
+    m_automation->setTciMonitorProvider([this] {
+        return tciServer() ? tciServer()->textMonitor() : std::shared_ptr<TciTextTrace>{};
+    });
+#endif
     m_automation->setLabHandler([this](const QString& action, const QString& value) {
         return antennaAnalyzerModel()->automation(action, value);
     });
@@ -3877,8 +3906,7 @@ void MainWindow::showUnsupportedControlNotice(const QString& message)
 // calls cannot drift the way per-event deltas can.
 //
 // Disconnected reads as NOT radio-wide, so a disconnect restores every pane's
-// pair live with no tooltip -- the permissive value HERMES.md asks for when a
-// capability gate lets go.
+// pair live with no tooltip (permissive fallback when a capability gate lets go).
 //
 // Not ControlAvailabilityRegistry: its predicate sees (connected, caps) and
 // re-applies on capabilitiesChanged only, while which pane stays live also

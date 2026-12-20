@@ -160,7 +160,7 @@ QVector<WeatherRadarObservation> WeatherRadarSource::parseTimeline(
             if (frame.value(QStringLiteral("path")).toString() != QStringLiteral("/v2/radar/%1").arg(stamp)) { return {}; }
             previous = stamp;
             const QDateTime time = QDateTime::fromSecsSinceEpoch(stamp, QTimeZone::UTC);
-            frames.append({time, time, {}});
+            frames.append(WeatherRadarObservation{time, time, {}});
         }
         // Only published past frames. The nowcast array is deliberately ignored.
         if (now - previous > 1800) { return {}; }
@@ -182,7 +182,7 @@ QVector<WeatherRadarObservation> WeatherRadarSource::parseTimeline(
             const QDateTime time = QDateTime::fromSecsSinceEpoch(qint64(epoch), QTimeZone::UTC);
             if (previous.isValid() && time <= previous) { return {}; }
             previous = time;
-            frames.append({time, time, {}});
+            frames.append(WeatherRadarObservation{time, time, {}});
         }
         if (!frames.isEmpty()) {
             const QDateTime first = frames.last().frameTime.addSecs(-std::clamp(hours, 1, 4) * 3600);
@@ -205,7 +205,7 @@ QVector<WeatherRadarObservation> WeatherRadarSource::parseTimeline(
             time.setTimeZone(QTimeZone::UTC);
             if (!time.isValid() || url != operaFrameUrl(time) || time > now.addSecs(600)
                 || time < now.addSecs(-5 * 3600) || seen.contains(time)) { continue; }
-            seen.insert(time); frames.append({time, time, {}});
+            seen.insert(time); frames.append(WeatherRadarObservation{time, time, {}});
         }
         std::sort(frames.begin(), frames.end(), [](const auto& a, const auto& b) { return a.frameTime < b.frameTime; });
         if (!frames.isEmpty()) {
@@ -259,7 +259,7 @@ QVector<WeatherRadarObservation> WeatherRadarSource::parseTimeline(
             const QDateTime earliest = last.addSecs(-std::clamp(hours, 1, 3) * 3600);
             for (QDateTime time = first; time <= last; time = time.addSecs(step.captured(1).toInt() * 60)) {
                 if (time >= earliest) {
-                    result.append({time, time, {}});
+                    result.append(WeatherRadarObservation{time, time, {}});
                 }
             }
         }

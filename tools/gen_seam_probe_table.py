@@ -16,8 +16,8 @@ line, and left the mechanism intact. #5868 (G6PWY-Chris) asks for the static
 check this file's --check mode provides; the generation is the extra half.
 
 WHY THE PR COULD NOT SEE IT — the narrow version, because the broad ones are
-false. Detection was not absent: full-suite.yml runs unfiltered ctest on every
-push to main and files a sticky issue, which is how this surfaced. Nor is the
+false. Detection was not absent: full-suite.yml runs unfiltered ctest
+post-merge on main and files a sticky issue, which is how this surfaced. Nor is the
 per-PR lane blind to whole-tree invariants: static-checks.yml runs nine
 build-free whole-tree checkers on every PR. The true statement is narrower —
 this particular invariant was expressed as a ctest rather than as a static
@@ -449,7 +449,8 @@ def main() -> int:
     args = ap.parse_args()
 
     try:
-        names = seam_signals(BACKEND_H.read_text(errors="replace"))
+        names = seam_signals(
+            BACKEND_H.read_text(encoding="utf-8", errors="replace"))
     except SystemExit as refusal:
         # A refusal is the most deliberately designed failure this tool has —
         # it must not be the one GitHub declines to annotate. SystemExit writes
@@ -465,7 +466,11 @@ def main() -> int:
     out = render(names)
 
     if args.check:
-        current = PROBE_TABLE.read_text() if PROBE_TABLE.is_file() else ""
+        # Explicit utf-8 so the locale codec gets no say, but default
+        # (universal) newline handling: a core.autocrlf=true checkout
+        # materializes the committed LF as CRLF, and that file is pristine.
+        current = (PROBE_TABLE.read_text(encoding="utf-8")
+                   if PROBE_TABLE.is_file() else "")
         if current == out:
             print(f"seam probe table up to date ({len(names)} signals)")
             return 0
@@ -490,7 +495,10 @@ def main() -> int:
         return 1
 
     PROBE_TABLE.parent.mkdir(parents=True, exist_ok=True)
-    PROBE_TABLE.write_text(out)
+    # Explicit utf-8: a cp1252 locale would write the header's em dash as the
+    # single byte 0x97, which is not UTF-8 (#6987). newline="" pins LF, so
+    # the committed file is identical on every platform.
+    PROBE_TABLE.write_text(out, encoding="utf-8", newline="")
     print(f"wrote {PROBE_TABLE.relative_to(REPO)}: {len(names)} seam signals")
     return 0
 

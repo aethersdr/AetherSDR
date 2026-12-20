@@ -2,6 +2,7 @@
 #include "CredentialStartup.h"
 #include "GracefulStop.h"
 #include "GrantAdminClient.h"
+#include "core/BundledRuntime.h"
 #include "core/HostTransmitPolicy.h"
 #include "core/control/ControlCredentialVault.h"
 #include "core/control/ControlEngine.h"
@@ -34,6 +35,9 @@
 
 int main(int argc, char* argv[])
 {
+    // As in the app's main(): the C++ runtime AppRun chose is for this tree's
+    // binaries, not for programs the engine starts (BundledRuntime.h).
+    AetherSDR::BundledRuntime::detachFromEnvironment();
 #ifdef Q_OS_MACOS
     // QtKeychain's Apple backend delivers completions on the native main
     // dispatch queue. Qt's default QCoreApplication UNIX dispatcher does not

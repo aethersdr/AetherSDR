@@ -131,8 +131,8 @@ private:
     Failed m_failed;
     QTimer m_connectDeadline;
     QString m_accountId{QStringLiteral("legacy")};
-    quint64 m_autoLoginAttempt{0};
     quint64 m_authGeneration{0};
+    quint64 m_autoLoginAttempts{0};
     QPointer<QNetworkReply> m_authReply;
     bool m_accountLocked{false};
     QMap<QString, QString> m_sessionCredentials;

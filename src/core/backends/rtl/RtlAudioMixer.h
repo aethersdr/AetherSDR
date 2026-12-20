@@ -5,9 +5,6 @@
 #include <span>
 
 namespace AetherSDR::rtl {
-// Acquisition-owned, bounded 48 kHz stereo mixer. Slot taps precede this
-// component. Silence fills expired holes; a late receiver cannot move the
-// speaker clock or hold back a healthy sibling. No allocations after creation.
 class RtlAudioMixer final {
 public:
     static constexpr std::size_t kSlots = 8;
@@ -29,15 +26,13 @@ public:
         virtual ~Sink() = default;
         virtual void speakerBlock(std::uint64_t firstSample,
             std::span<const float> interleaved, bool discontinuity) noexcept = 0;
-        // Acquisition-owned fixed data only. Bit n names the exact missing
-        // contribution at firstSample+n; reporting cannot affect the deadline.
         virtual void missingFrames(const Input&, std::uint64_t firstSample,
             std::uint64_t captureClock, const MissingMask&) noexcept
         { (void)firstSample; (void)captureClock; }
     };
     bool configure(std::uint64_t session, std::uint64_t captureGeneration,
                    std::span<const Input> inputs, std::uint64_t firstSample) noexcept;
-    void reset() noexcept; // discard buffered audio; retain lifetime diagnostics
+    void reset() noexcept;
     bool push(int slot, std::uint64_t instance, std::uint64_t epoch,
               std::uint64_t firstSample, std::span<const float> left,
               std::span<const float> right) noexcept;
@@ -58,4 +53,4 @@ private:
     std::size_t m_count = 0;
     bool m_first = true;
 };
-} // namespace AetherSDR::rtl
+}

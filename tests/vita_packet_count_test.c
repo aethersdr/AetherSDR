@@ -58,7 +58,11 @@ int main(void)
     vita_output_resetPacketCounts();
     failed += vita_output_nextPacketCount(0x100U) != 0U;
 
-    Complex samples[128] = {{0.0f, 0.0f}};
+    Complex samples[128] = {{0.75f, -0.625f}, {-0.0f, 2.5f}};
+    const unsigned char expected_payload[] = {
+        0x3FU, 0x40U, 0x00U, 0x00U, 0xBFU, 0x20U, 0x00U, 0x00U,
+        0x80U, 0x00U, 0x00U, 0x00U, 0x40U, 0x20U, 0x00U, 0x00U,
+    };
     buffer_descriptor descriptor;
     memset(&descriptor, 0, sizeof(descriptor));
     descriptor.buf_ptr = samples;
@@ -76,6 +80,10 @@ int main(void)
     failed += captured_udp_port != 4991U;
     failed += ntohl(packet->stream_id) != descriptor.stream_id;
     failed += ((ntohl(packet->header) & VITA_HEADER_PACKET_COUNT_MASK) >> 16U) != 0U;
+    if (memcmp(captured_packet + 28U, expected_payload, sizeof(expected_payload)) != 0) {
+        puts("[FAIL] VITA payload does not preserve I/Q bits in network byte order");
+        failed++;
+    }
 
     vita_packet_sequence_tracker tracker;
     vita_packet_sequence_reset(&tracker);

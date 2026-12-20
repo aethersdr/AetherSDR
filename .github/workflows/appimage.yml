@@ -22,6 +22,9 @@ jobs:
             require_gpu: 'ON'   # x86_64 ships the whisper Vulkan GPU backend
             gpu_spectrum: 'ON'  # Qt 6.8+ already enabled it here; 6.12 keeps it
             glslc_source: lunarg
+            # The image must run on Ubuntu 22.04: nothing in it may need a
+            # newer glibc than jammy's. tools/check_appimage_abi.py enforces it.
+            glibc_floor: '2.35'
           # Stays on noble, and must. Qt builds its linux_arm64 desktop binaries
           # on Ubuntu 24.04 (the packages are literally named
           # Linux-Ubuntu_24_04-GCC-...-AARCH64), and the shipped libQt6Gui.so.6
@@ -53,6 +56,9 @@ jobs:
             # so the Pi gets the same renderer as every other platform.
             gpu_spectrum: 'ON'
             glslc_source: apt
+            # Qt's arm64 QtGui needs GLIBC_2.38, so this image cannot go lower;
+            # v26.12.2 needed exactly 2.38. Do not let it rise.
+            glibc_floor: '2.38'
 
     runs-on: ${{ matrix.runner }}
 
@@ -115,7 +121,7 @@ jobs:
             gstreamer1.0-alsa gstreamer1.0-pulseaudio gstreamer1.0-gl \
             libgstreamer-gl1.0-0 libgstreamer-plugins-base1.0-0 \
             libgstreamer-plugins-bad1.0-0 \
-            libfuse2 file desktop-file-utils imagemagick \
+            libfuse2 file desktop-file-utils imagemagick zstd \
             python3-pip autoconf automake libtool libasound2-dev \
             libfftw3-dev libudev-dev libhidapi-dev portaudio19-dev \
             libsecret-1-dev
@@ -160,6 +166,34 @@ jobs:
           grep -q 'VK_EXT_pipeline_robustness' /usr/include/vulkan/vulkan_core.h \
             || { echo "ERROR: Vulkan headers predate VK_EXT_pipeline_robustness — ggml-vulkan will not build"; exit 1; }
 
+      # GCC 16, the compiler CMakeLists.txt requires. Neither runner's Ubuntu
+      # ships it. fetch-gcc.sh downloads the toolchain gcc-toolchain.env pins
+      # from this repository's gcc-16.2.0 prerelease (built on Ubuntu 22.04 from
+      # GNU's release source by build-gcc.sh), refuses it unless the SHA-256
+      # matches, and remakes GCC's fixed headers from this runner's. The CI
+      # image installs the same archives. Its libstdc++ and libgcc_s need glibc
+      # 2.35 at most, so bundling them raises neither image's floor.
+      #
+      # After the apt and LunarG installs, so mkheaders sees every system
+      # header the build will use. CC/CXX reach every compile below: the setup
+      # scripts' qtkeychain, rtl-deps and Opus builds as well as AetherSDR. The
+      # toolchain carries the defaults Ubuntu's GCC has (build-gcc.sh), so no
+      # CFLAGS are needed for them. LD_LIBRARY_PATH lets what they build run
+      # here (ggml's shader generator runs at build time) and makes linuxdeploy
+      # bundle GCC 16's libgomp, not the runner's.
+      - name: Install the GCC 16 toolchain
+        run: |
+          sudo .github/docker/fetch-gcc.sh /opt
+          . .github/docker/gcc-toolchain.env
+          GCC_ROOT="/opt/gcc-${GCC_TOOLCHAIN_VERSION%%.*}"
+          libdir=$(dirname "$("$GCC_ROOT/bin/g++" -print-file-name=libstdc++.so.6)")
+          {
+            echo "CC=$GCC_ROOT/bin/gcc"
+            echo "CXX=$GCC_ROOT/bin/g++"
+            echo "PATH=$GCC_ROOT/bin:$PATH"
+            echo "LD_LIBRARY_PATH=$libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          } >> "$GITHUB_ENV"
+
       # Both arches now take aqt. aarch64 used to build against the distro's Qt
       # because, when the split landed (49ea8a50, 2026-03), Qt published no
       # prebuilt ARM64 Linux binaries — the commit says exactly that. Qt has
@@ -177,11 +211,13 @@ jobs:
       # The aarch64 AppImage's glibc floor has two contributors. Qt sets the hard
       # lower bound: final arm64 QtBase needs GLIBC_2.38 (including QtGui),
       # so no runner choice can take it below that. The
-      # app's own objects then link against the builder's glibc on top, so the
-      # artifact assembled on noble floors at 2.39. Target check against that: Pi
+      # app's own objects then link against the builder's glibc on top; measured
+      # on v26.12.2's aarch64 image with tools/check_appimage_abi.py, nothing
+      # needs more than GLIBC_2.38, and that check now holds every build to it.
+      # Target check against that: Pi
       # OS Trixie is glibc 2.41 (Debian 13, Mesa 25.0.7) and runs it; Pi OS
-      # Bookworm is 2.36 and cannot. Bookworm is not a regression here — today's
-      # aarch64 AppImage already builds on noble and already floors at 2.39.
+      # Bookworm is 2.36 and cannot. Bookworm is not a regression here — the
+      # aarch64 AppImage already built on noble and already needed 2.38.
       - name: Install Qt 6.12.0 LTS via aqtinstall
         run: |
           pip3 install "aqtinstall==${AQTINSTALL_VERSION}"
@@ -441,20 +477,48 @@ jobs:
           # an Arch ARM host). Deployed by linuxdeploy so it gets an $ORIGIN
           # RUNPATH and resolves the image's own GLib set.
           LIBSECRET=$(ls /usr/lib/${{ matrix.arch }}-linux-gnu/libsecret-1.so.0)
+          # packaging/linux/AppRun replaces the AppRun -> usr/bin/AetherSDR
+          # symlink linuxdeploy would make: it chooses between the host's
+          # libstdc++ and the bundled one (next step) before starting the app.
           ./linuxdeploy-${{ matrix.arch }}.AppImage \
             --appdir AppDir \
             --library "$LIBSECRET" \
             --plugin qt \
+            --custom-apprun packaging/linux/AppRun \
             --desktop-file AppDir/usr/share/applications/AetherSDR.desktop \
             --icon-file AppDir/usr/share/icons/hicolor/256x256/apps/aethersdr.png
+
+      # linuxdeploy's excludelist leaves libstdc++ and libgcc_s to the host,
+      # which was right while the binaries were built with the runner's own
+      # GCC. Built with GCC 16 they need GCC 16's, which Ubuntu 22.04 does not
+      # have. They go in usr/optional/libstdc++, not usr/lib: AppRun puts
+      # them on the library path only when the host's copy is older (see the
+      # comment at the top of packaging/linux/AppRun). Their license, GPL-3.0
+      # with the GCC Runtime Library Exception 3.1 (which also covers the
+      # libgomp in usr/lib), ships beside them, copied verbatim from the
+      # gcc-16.2.0 source.
+      - name: Bundle GCC 16's C++ runtime for AppRun
+        run: |
+          dest=AppDir/usr/optional/libstdc++
+          mkdir -p "$dest"
+          for lib in libstdc++.so.6 libgcc_s.so.1; do
+            cp -L "$("$CXX" -print-file-name="$lib")" "$dest/$lib"
+          done
+          strip --strip-unneeded "$dest"/*.so.*
+          cp packaging/linux/gcc-runtime/COPYING3 packaging/linux/gcc-runtime/COPYING.RUNTIME "$dest/"
+          test -f AppDir/AppRun && test ! -L AppDir/AppRun \
+            || { echo "::error::AppDir/AppRun is not packaging/linux/AppRun"; ls -l AppDir/AppRun; exit 1; }
+          ls -l AppDir/AppRun "$dest"
 
       - name: Validate RTL AppDir runtime closure
         run: python3 tools/check_rtl_package.py AppDir --platform linux
 
       # install(TARGETS aetherd … OPTIONAL) skips a missing engine silently, so
       # without this a dropped engine_target would ship an image whose
-      # `--aetherd` exits 127, from a green run. Running it through the app's own
-      # hand-off also catches a library linuxdeploy did not bundle for it.
+      # `--aetherd` exits 127, from a green run. Running it through AppRun and the
+      # app's own hand-off also catches a library linuxdeploy did not bundle for
+      # it, and a C++ runtime AppRun failed to provide: LD_LIBRARY_PATH is
+      # cleared, so the toolchain's libstdc++ is out of reach.
       # The keychain's backend: qtkeychain dlopen()s libsecret, so nothing else
       # notices it missing, and a host copy breaks against the bundled GLib.
       - name: Assert libsecret was bundled with an $ORIGIN runpath
@@ -471,8 +535,8 @@ jobs:
         run: |
           test -x "AppDir/usr/bin/$ENGINE" \
             || { echo "::error::$ENGINE is not in AppDir/usr/bin"; exit 1; }
-          env -u LD_LIBRARY_PATH AppDir/usr/bin/AetherSDR --aetherd --version \
-            || { echo "::error::AetherSDR --aetherd --version failed from the AppDir"; exit 1; }
+          env -u LD_LIBRARY_PATH AETHER_APPRUN_DEBUG=1 AppDir/AppRun --aetherd --version \
+            || { echo "::error::AppRun --aetherd --version failed from the AppDir"; exit 1; }
 
       # Nothing else in the build would notice these plugins going missing: Qt
       # dlopen()s them at runtime rather than linking them, so no dependency walk
@@ -540,6 +604,39 @@ jobs:
           export LD_LIBRARY_PATH="$PWD/AppDir/usr/lib:$PWD/third_party/rtl-deps/lib:$PWD/third_party/qtkeychain/lib:$PWD/third_party/onnxruntime/lib:$PWD/third_party/sherpa-onnx/lib:${LD_LIBRARY_PATH:-}"
           ./linuxdeploy-${{ matrix.arch }}.AppImage --appdir AppDir --output appimage
 
+      # The promise that matters most to users of the prebuilt image: it runs
+      # on the oldest distribution it claims. Checked on the packaged image,
+      # not the AppDir. check_appimage_abi.py fails on any file needing a
+      # glibc above the floor, and on any version a bundled library (the C++
+      # runtime included) does not define. Then the image is started here:
+      # this runner IS the floor's distribution for x86_64 (22.04), and its
+      # libstdc++ is older than GCC 16's on both legs, so AppRun must choose
+      # the bundled copy for Qt and the app to load. --update-selftest is the
+      # in-app updater's own check: Qt and its platform plugin load, then it
+      # writes the version and exits, before any window, setting or radio.
+      # The image bundles the xcb and Wayland platform plugins only, so it
+      # runs on Xvfb.
+      - name: Check the glibc floor and start the AppImage on this runner
+        env:
+          GLIBC_FLOOR: ${{ matrix.glibc_floor }}
+        run: |
+          set -euo pipefail
+          SAFE_REF="${GITHUB_REF_NAME//[^A-Za-z0-9._-]/_}"
+          image="$PWD/AetherSDR-${SAFE_REF}-${{ matrix.arch }}.AppImage"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          (cd "$work" && "$image" --appimage-extract > /dev/null)
+          python3 tools/check_appimage_abi.py "$work/squashfs-root" --max-glibc "$GLIBC_FLOOR"
+          sudo apt-get install -y -q xvfb > /dev/null
+          mkdir -p "$work/home"
+          xvfb-run -a env -u LD_LIBRARY_PATH HOME="$work/home" XDG_CONFIG_HOME="$work/home/.config" \
+            XDG_DATA_HOME="$work/home/.local/share" XDG_CACHE_HOME="$work/home/.cache" \
+            QT_QPA_PLATFORM=xcb AETHER_APPRUN_DEBUG=1 \
+            "$work/squashfs-root/AppRun" --update-selftest "$work/selftest-marker"
+          test -s "$work/selftest-marker" \
+            || { echo "::error::the AppImage did not complete its self-test"; exit 1; }
+          echo "self-test marker: $(cat "$work/selftest-marker")"
+
       - name: Validate RTL runtime in the completed AppImage
         run: |
           set -euo pipefail
@@ -604,7 +701,7 @@ jobs:
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5
         with:
           files: |
             AetherSDR-*.AppImage

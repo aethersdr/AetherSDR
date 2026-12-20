@@ -13,6 +13,7 @@
 #include <QSslConfiguration>
 #include <QVariant>
 #include <utility>
+#include <memory>
 
 namespace AetherSDR {
 
@@ -253,11 +254,13 @@ void WanConnection::abortConnection()
 // ─── Command dispatch ────────────────────────────────────────────────────────
 
 namespace {
+constexpr int kNotDispatchedCode = 0x50000063;
+
 FlexCommandSession::Completion wanReply(WanConnection::ResponseCallback callback)
 {
     if (!callback) { return {}; }
     return [callback = std::move(callback)](const FlexCommandSession::Reply& reply) {
-        callback(reply.kind == FlexCommandSession::ReplyKind::NotDispatched ? 0x50000063 : reply.code,
+        callback(reply.kind == FlexCommandSession::ReplyKind::NotDispatched ? kNotDispatchedCode : reply.code,
                  reply.body);
     };
 }
@@ -281,8 +284,25 @@ quint32 WanConnection::sendAdministrationCommand(const QString& command, quint64
 
 quint32 WanConnection::sendCommand(const QString& command, ResponseCallback callback)
 {
-    if (!m_connected) { return 0; }
-    return m_commands.submit(command, {}, wanReply(std::move(callback)));
+    if (!m_connected) {
+        if (callback) { callback(kNotDispatchedCode, QStringLiteral("SmartLink radio is disconnected.")); }
+        return 0;
+    }
+    if (!callback) { return m_commands.submit(command, {}); }
+
+    // A writer can complete synchronously before submit returns zero.
+    const auto pending = std::make_shared<ResponseCallback>(std::move(callback));
+    const auto complete = wanReply([pending](int code, const QString& body) {
+        if (const ResponseCallback notify = std::exchange(*pending, {})) {
+            notify(code, body);
+        }
+    });
+    const quint32 sequence = m_commands.submit(command, {}, complete);
+    if (!sequence) {
+        complete({FlexCommandSession::ReplyKind::NotDispatched, -1,
+                  QStringLiteral("SmartLink command was not dispatched.")});
+    }
+    return sequence;
 }
 
 // ─── TLS Socket Callbacks ────────────────────────────────────────────────────

@@ -19,6 +19,9 @@ import sys
 import tarfile
 
 NAME = "flex-tailnet-shim"
+# The native launcher (native/shim.sh) sets the same, so neither variant
+# uploads Tailscale's logs.
+IMAGE_ENV = ["TS_NO_LOGS_NO_SUPPORT=true"]
 EPOCH = 0  # every timestamp; SOURCE_DATE_EPOCH is deliberately not consulted
 
 
@@ -107,7 +110,8 @@ def main() -> int:
         binary = f.read()
     with open(licenses_path, "rb") as f:
         licenses = f.read()
-    image = build_image(NAME, [(NAME, binary, 0o755), ("LICENSES", licenses, 0o644)], version)
+    image = build_image(NAME, [(NAME, binary, 0o755), ("LICENSES", licenses, 0o644)], version,
+                        env=IMAGE_ENV)
     with open(out_path, "wb") as f:
         f.write(image)
     print(f"{hashlib.sha256(image).hexdigest()}  {len(image)}  {out_path}")

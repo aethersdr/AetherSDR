@@ -23,7 +23,7 @@ struct Layout {
     int addressBytes, groupBytes, firstGroup, lastGroup, firstChannel, lastChannel;
     int singleBytes, splitBytes, selectOffset, frequencyOffset, modeOffset;
     int filterOffset, dataOffset, accessOffset, txToneOffset, rxToneOffset;
-    int dtcsOffset, offsetOffset;
+    int dtcsOffset, offsetOffset, nameBytes;
 };
 
 constexpr Layout layoutFor(MemoryDialect dialect)
@@ -31,13 +31,16 @@ constexpr Layout layoutFor(MemoryDialect dialect)
     switch (dialect) {
     case MemoryDialect::Ic705:
         return {4, 2, 0, 99, 0, 99, 68, 115, 4, 5, 10, 11, 12, 13,
-                15, 18, 21, 25};
+                15, 18, 21, 25, 16};
     case MemoryDialect::Ic7300Mk2:
         return {2, 0, -1, -1, 1, 99, 33, 47, 2, 3, 8, 9, 10, 10,
-                11, 14, -1, -1};
+                11, 14, -1, -1, 16};
     case MemoryDialect::Ic9700:
         return {3, 1, 1, 3, 1, 99, 67, 114, 3, 4, 9, 10, 11, 12,
-                14, 17, 20, 24};
+                14, 17, 20, 24, 16};
+    case MemoryDialect::Ic7851:
+        return {2, 0, -1, -1, 1, 99, 27, 27, 2, 3, 8, 9, 10, 10,
+                11, 14, -1, -1, 10};
     }
     return {};
 }
@@ -100,6 +103,8 @@ DecodedMode decodeMode(std::uint8_t value, bool dataMode)
     case 0x05: mode = CivMode::Fm; break;
     case 0x07: mode = CivMode::CwR; break;
     case 0x08: mode = CivMode::RttyR; break;
+    case 0x12: return {"PSK", std::nullopt};
+    case 0x13: return {"PSK-R", std::nullopt};
     case 0x17: return {"DV", std::nullopt};
     case 0x22: return {"DD", std::nullopt};
     default: return {};
@@ -107,7 +112,7 @@ DecodedMode decodeMode(std::uint8_t value, bool dataMode)
     return {modeToNeutral(*mode, dataMode), mode};
 }
 
-}  // namespace
+}
 
 std::vector<std::uint8_t> cmdReadMemory(
     std::uint8_t to, MemoryDialect dialect, int group, int channel)
@@ -156,14 +161,18 @@ std::optional<IcomMemoryChannel> decodeMemory(
         && payload[static_cast<std::size_t>(layout.addressBytes)] == 0xff) {
         return memory;
     }
-    if (payload.size() != static_cast<std::size_t>(layout.singleBytes)
-        && payload.size() != static_cast<std::size_t>(layout.splitBytes)) {
+    if (dialect == MemoryDialect::Ic7851) {
+        const std::size_t minBytes = static_cast<std::size_t>(
+            layout.singleBytes - layout.nameBytes);
+        if (payload.size() < minBytes
+            || payload.size() > static_cast<std::size_t>(layout.singleBytes)) {
+            return std::nullopt;
+        }
+    } else if (payload.size() != static_cast<std::size_t>(layout.singleBytes)
+               && payload.size() != static_cast<std::size_t>(layout.splitBytes)) {
         return std::nullopt;
     }
 
-    // IC-705 and IC-7300MK2 replies can carry both frequency blocks with
-    // Split OFF. Use their explicit split flag below. IC-9700 indicates
-    // split by the presence of the second frequency block.
     memory.split = dialect == MemoryDialect::Ic9700
         && payload.size() == static_cast<std::size_t>(layout.splitBytes);
     const std::optional<std::uint64_t> frequency = decodeFreqExact(
@@ -171,12 +180,14 @@ std::optional<IcomMemoryChannel> decodeMemory(
         kFreqBytes);
     const std::uint8_t dataByte = payload[static_cast<std::size_t>(layout.dataOffset)];
     const int dataNibble = (dataByte >> 4) & 0x0f;
+    const bool packedDataNibble = dialect == MemoryDialect::Ic7300Mk2
+        || dialect == MemoryDialect::Ic7851;
     if ((dialect == MemoryDialect::Ic7300Mk2 && dataNibble > 1)
-        || (dialect != MemoryDialect::Ic7300Mk2 && dataByte > 1)) {
+        || (dialect == MemoryDialect::Ic7851 && dataNibble > 3)
+        || (!packedDataNibble && dataByte > 1)) {
         return std::nullopt;
     }
-    const bool dataMode = dialect == MemoryDialect::Ic7300Mk2
-        ? dataNibble != 0 : dataByte == 0x01;
+    const bool dataMode = packedDataNibble ? dataNibble != 0 : dataByte == 0x01;
     const DecodedMode mode = decodeMode(
         payload[static_cast<std::size_t>(layout.modeOffset)], dataMode);
     const std::uint8_t filterByte = payload[static_cast<std::size_t>(layout.filterOffset)];
@@ -187,10 +198,10 @@ std::optional<IcomMemoryChannel> decodeMemory(
     }
 
     const std::uint8_t accessByte = payload[static_cast<std::size_t>(layout.accessOffset)];
-    const int duplex = dialect == MemoryDialect::Ic7300Mk2 ? 0 : (accessByte >> 4) & 0x0f;
+    const int duplex = packedDataNibble ? 0 : (accessByte >> 4) & 0x0f;
     const int toneMode = accessByte & 0x0f;
     if (duplex > 3 || toneMode > 3
-        || (dialect == MemoryDialect::Ic7300Mk2 && toneMode > 2)) {
+        || (packedDataNibble && toneMode > 2)) {
         return std::nullopt;
     }
     const std::optional<double> txTone = decodeRepeaterToneHz(
@@ -205,7 +216,7 @@ std::optional<IcomMemoryChannel> decodeMemory(
     memory.frequencyHz = *frequency;
     memory.mode = mode.name;
     memory.filter = filter;
-    memory.dataMode = dataMode ? 1 : 0;
+    memory.dataMode = dialect == MemoryDialect::Ic7851 ? dataNibble : (dataMode ? 1 : 0);
     memory.duplex = duplex;
     memory.toneMode = toneMode;
     memory.txToneHz = *txTone;
@@ -221,8 +232,6 @@ std::optional<IcomMemoryChannel> decodeMemory(
         }
         memory.split = memory.split || ((selectByte >> 4) != 0);
     }
-    // Neutral recall cannot represent the second frequency block or RPS.
-    // Keep split and RPS records visible but non-recallable.
     memory.recallable = mode.mode.has_value() && !memory.split && duplex != 3;
 
     if (layout.dtcsOffset >= 0) {
@@ -239,7 +248,13 @@ std::optional<IcomMemoryChannel> decodeMemory(
         memory.dtcsRxReverse = dtcs->rxReverse;
         memory.offsetHz = *offset;
     }
-    memory.name = decodeName(payload.last(16));
+    if (dialect == MemoryDialect::Ic7851) {
+        const std::size_t nameStart = static_cast<std::size_t>(
+            layout.singleBytes - layout.nameBytes);
+        memory.name = decodeName(payload.subspan(nameStart));
+    } else {
+        memory.name = decodeName(payload.last(static_cast<std::size_t>(layout.nameBytes)));
+    }
     return memory;
 }
 
@@ -281,28 +296,54 @@ std::optional<std::vector<std::vector<std::uint8_t>>> buildExtendedMemoryRecallF
     std::uint8_t to, CivMode mode, bool dataMode, int filter,
     RepeaterOffsetDirection direction, int offsetHz, std::uint8_t accessMode,
     double txToneHz, double rxToneHz, int dtcsCode,
-    bool dtcsTxReverse, bool dtcsRxReverse)
+    bool dtcsTxReverse, bool dtcsRxReverse, bool includeMode)
 {
     static constexpr std::array<std::uint8_t, 8> accessModes{{0, 1, 2, 3, 6, 7, 8, 9}};
+    const bool needsTxCtcss = accessMode == 0x01 || accessMode == 0x07 || accessMode == 0x09;
+    const bool needsRxCtcss = accessMode == 0x02 || accessMode == 0x08 || accessMode == 0x09;
+    const bool needsDtcs = accessMode == 0x03 || accessMode == 0x06
+        || accessMode == 0x07 || accessMode == 0x08;
+
     if (filter < 1 || filter > 3 || offsetHz < 0 || offsetHz > 99'999'900
         || !std::isfinite(txToneHz) || txToneHz < 0.0 || txToneHz > 299.9
         || !std::isfinite(rxToneHz) || rxToneHz < 0.0 || rxToneHz > 299.9
-        || std::ranges::find(kDtcsCodes, dtcsCode) == kDtcsCodes.end()
+        || dtcsCode < 0
         || std::ranges::find(accessModes, accessMode) == accessModes.end()) {
         return std::nullopt;
     }
-    return std::vector<std::vector<std::uint8_t>>{
-        cmdSetVfoMode(to, mode, dataMode, filter),
-        cmdSetRepeaterOffset(to, offsetHz),
-        cmdSetRepeaterOffsetDirection(to, direction),
-        cmdSetRepeaterToneRegister(to, repeaterTone::kTxCtcss,
-                                   static_cast<int>(std::lround(txToneHz * 10.0))),
-        cmdSetRepeaterToneRegister(to, repeaterTone::kRxCtcss,
-                                   static_cast<int>(std::lround(rxToneHz * 10.0))),
-        cmdSetRepeaterToneRegister(to, repeaterTone::kDtcs, dtcsCode,
-                                   dtcsTxReverse, dtcsRxReverse),
-        cmdSetFunction(to, repeaterAccess::kFunction, accessMode),
-    };
+    if (needsDtcs && std::ranges::find(kDtcsCodes, dtcsCode) == kDtcsCodes.end()) {
+        return std::nullopt;
+    }
+
+    const int txTenths = static_cast<int>(std::lround(txToneHz * 10.0));
+    const int rxTenths = static_cast<int>(std::lround(rxToneHz * 10.0));
+
+    if ((needsTxCtcss && txTenths == 0) || (needsRxCtcss && rxTenths == 0)) {
+        return std::nullopt;
+    }
+
+    std::vector<std::vector<std::uint8_t>> frames;
+    frames.reserve(7);
+    if (includeMode) {
+        frames.push_back(cmdSetVfoMode(to, mode, dataMode, filter));
+    }
+    frames.push_back(cmdSetRepeaterOffsetDirection(to, direction));
+    // An active duplex direction must also clear a previous nonzero shift.
+    if (direction != RepeaterOffsetDirection::Simplex) {
+        frames.push_back(cmdSetRepeaterOffset(to, offsetHz));
+    }
+    if (needsTxCtcss) {
+        frames.push_back(cmdSetRepeaterToneRegister(to, repeaterTone::kTxCtcss, txTenths));
+    }
+    if (needsRxCtcss) {
+        frames.push_back(cmdSetRepeaterToneRegister(to, repeaterTone::kRxCtcss, rxTenths));
+    }
+    if (needsDtcs && dtcsCode > 0) {
+        frames.push_back(cmdSetRepeaterToneRegister(to, repeaterTone::kDtcs, dtcsCode,
+                                                    dtcsTxReverse, dtcsRxReverse));
+    }
+    frames.push_back(cmdSetFunction(to, repeaterAccess::kFunction, accessMode));
+    return frames;
 }
 
-}  // namespace AetherSDR::icom
+}

@@ -90,7 +90,7 @@ Use the [TCI Server](./tci-server.md) on Linux, macOS or Windows. On Linux and m
 
 The process-only evaluation setting admits 2, 4 or 8 receivers on Linux x86-64, Windows x64 and macOS arm64. It requires both `AETHER_AUTOMATION=1` and `AETHER_RTL_EVALUATION_RECEIVERS=2`, `4` or `8` at launch; it is not saved and cannot resize a running session. Use an isolated settings profile for evaluation. It does **not** change the one-receiver production limit or qualify a platform for sustained multi-receiver use.
 
-AM, SAM, FM, FM-N, analog WFM, USB, LSB, CW and CWR can share the capture in this evaluation. Each receiver retains its frequency, filter, squelch and audio controls when parked. Selecting another slice does not retune the capture or change its audio settings. See the [evaluation procedure](https://github.com/aethersdr/AetherSDR/blob/main/docs/rtl-multirx-analog.md) for the validation boundaries.
+AM, SAM, FM, FM-N, analog WFM, USB, LSB, CW and CWR can share the capture in this evaluation. Each receiver retains its frequency, filter, squelch and audio controls when parked. Selecting another slice does not retune the capture or change its audio settings.
 
 ## Reference
 
@@ -108,7 +108,7 @@ The page shows the values the dongle actually applied and whether they were save
 
 ### What is remembered
 
-Frequency, mode, passband, sample rate and RF gain are saved per dongle, keyed by the serial number it reports. Dongles that report no serial share one family-wide entry, and so do two dongles that report the same serial.
+Frequency, mode, passband, sample rate and RF gain are saved per dongle, keyed by the serial number it reports. A saved sample rate above 2.4 MS/s is restored at 2.4 MS/s, because faster rates can drop samples on some computers. The capture then moves if needed to keep the saved receiver in range. Dongles that report no serial share one family-wide entry, and so do two dongles that report the same serial.
 
 > **Upgrading from an older version:** saved RTL-SDR state used to be keyed by USB position. On the first connection after upgrading, a dongle whose only saved state is under the old key may start from defaults once. It then saves under its serial number (or the family-wide entry). The old entries are left in place but no longer read.
 
@@ -165,5 +165,3 @@ The dongle's crystal is off.
 - [Supported Radios](./supported-radios.md)
 - [Building from Source](./building-from-source.md)
 - [Panadapter Controls](./panadapter-controls.md)
-- [`docs/rtl-m1-runtime.md`](https://github.com/aethersdr/AetherSDR/blob/main/docs/rtl-m1-runtime.md)
-- [`docs/rtl-slice-settings.md`](https://github.com/aethersdr/AetherSDR/blob/main/docs/rtl-slice-settings.md)

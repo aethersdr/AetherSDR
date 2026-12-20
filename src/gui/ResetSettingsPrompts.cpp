@@ -1,4 +1,5 @@
 #include "ResetSettingsPrompts.h"
+#include "CanonDestructiveStyle.h"
 #include "CanonIndicators.h"
 #include "CanonMessageBox.h"
 #include "CanonWindow.h"
@@ -42,8 +43,8 @@ bool confirm(QWidget* parent, const QString& backupDir, const QStringList& paths
         return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
                + QStringLiteral(
                    "QPushButton { padding: 6px 18px; }"
-                   "QPushButton:default { color: {{color.canon.cyan}}; border-color: {{color.canon.cyan}}; }"
-                   "QPushButton[role=\"destructive\"] { color: {{color.canon.sparkGold}}; }");
+                   "QPushButton:default { color: {{color.canon.cyan}}; border-color: {{color.canon.cyan}}; }")
+               + canonDestructiveButtonRules();
     });
 
     auto* root = new QVBoxLayout(dlg.bodyWidget());
@@ -84,7 +85,7 @@ bool confirm(QWidget* parent, const QString& backupDir, const QStringList& paths
     cancel->setObjectName(QStringLiteral("resetSettingsCancel"));
     auto* yes = new QPushButton(tr("Yes"));
     yes->setObjectName(QStringLiteral("resetSettingsConfirm"));
-    yes->setProperty("role", QStringLiteral("destructive"));
+    markCanonDestructive(yes);
     yes->setAccessibleDescription(
         tr("Back up, then remove AetherSDR's local settings and quit."));
     buttons->addWidget(cancel);

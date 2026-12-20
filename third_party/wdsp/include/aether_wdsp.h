@@ -233,8 +233,8 @@ void SetEXTNOBThreshold(int id, double thresh);
 // ── Manual notch filters (the notched-bandpass stage, nbp0) ────────────────
 //
 // This is the host-side equivalent of a Flex TNF, and on a direct-sampling
-// radio it is the ONLY notch there is: the HL2 protocol carries no DSP at all
-// (HL2 oracle addendum 3 §B4), so a notch either happens here or not at all.
+// radio it is the ONLY notch there is: the HL2 protocol carries no DSP at all,
+// so a notch either happens here or not at all.
 //
 // COORDINATE SPACE — the one thing to get right. Notch centres are ABSOLUTE
 // frequencies in the same units the host feeds RXANBPSetTuneFrequency(); WDSP

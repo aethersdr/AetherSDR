@@ -31,16 +31,23 @@ class AntennaGeniusApplet : public QWidget {
 public:
     explicit AntennaGeniusApplet(QWidget* parent = nullptr);
 
-    void setModel(AntennaGeniusModel* model);
+    enum class Discovery { Start, Skip };
+    void setModel(AntennaGeniusModel* model, Discovery discovery = Discovery::Start);
+    bool selectAntennaFromShortcut(int portId, int antennaId);
+    bool cycleAntennaFromShortcut(int portId);
+    bool toggleAutoFromShortcut(int portId);
 
 private:
+    bool hasShortcutPort(int portId) const;
     void buildUI();
     void tryManualConnect();
     void attemptDirectConnection(const AgDeviceInfo& info, bool force = false);
     void setConnectionSource(bool connected);
+    void setConnectionStatus(const QString& text, bool announce = false);
+    void announceStatus(const QString& text);
     void syncFromModel();
     void rebuildAntennaButtons();
-    void updatePortDisplay(int portId);
+    void updatePortDisplay(int portId, bool announceChanges = false);
     void applyAntennaSelectionMode();
 
     AntennaGeniusModel* m_model{nullptr};

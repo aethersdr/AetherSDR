@@ -5,8 +5,7 @@
 // Each event runs before input chunk kEvent (1.000 s) of a 2.0 s over. Some go
 // through Hl2TxDsp as Hl2Backend::setSliceMode does (setMode, then setFilter);
 // others call ONE WdspChannel setter on the open channel (pureSignalChannel()),
-// to isolate which call does it. One JSON object per line on stdout. Metric
-// definitions: hl2-lab streams/bench-runner/runs/tx-keyed-mode-change-2026-11.
+// to isolate which call does it. One JSON object per line on stdout.
 
 #include "core/backends/hl2/Hl2TxDsp.h"
 #include "TxTestAuthority.h"

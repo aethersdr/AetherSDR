@@ -13,10 +13,15 @@ AetherSDR has several ways to read signal strength, power, SWR and the radio's h
 | **MTR** | Radio Vitals | PA temperature, supply voltage, fan speed |
 | **HLTH** | Antenna Health | SWR and power trend with a health score (in *Antennas & Switching*) |
 | **LP100** | LP-100A Meter | TelePost LP-100A wattmeter readings (see [Peripherals](./peripherals.md)) |
+| **LP500** | LP-500/700 Meter | TelePost LP-500 or LP-700 station monitor readings (see [Peripherals](./peripherals.md)) |
 
 To add an applet to the bar or move it into the favorites row, right-click the button bar and choose **Customize Button Bar** (see [Panadapter Controls](./panadapter-controls.md)).
 
 ## Using the meters
+
+Use **Tab** to focus a horizontal gauge in the transmit, peripheral or Radio
+Vitals applet. A screen reader can read the gauge's current value and will
+receive updates while the gauge has focus.
 
 ### S-Meter applet (VU)
 
@@ -92,6 +97,12 @@ While connected to a radio without supply-voltage telemetry, **Supply Voltage** 
 ### Antenna Health (HLTH)
 
 A scrolling trend of **SWR**, **RL** (return loss, computed from SWR) and **PWR** (smoothed forward power) while you transmit, with incident markers.
+
+When **SRC** reads **RAD**, **HLTH** uses a separate power trend to track
+activity. Brief dips around 0.75 W can leave the trend active. Only fresh
+forward-power readings at or above 0.75 W qualify a new SWR sample for a
+warning. The **RF Pwr** gauge in [TX Controls](./tx-controls.md) can move
+faster than the **PWR** trend.
 
 <img src="/img/screens/antenna-health.png" width="248" alt="Antenna Health applet. A green OK badge, SRC TUN and a score of 100 sit at the top. Below, a chart has three flat trend lanes labeled SWR, RL and PWR, and a footer reads SWR 1.00, RL 45dB, PWR 1.00 W and VAR 0.00." />
 
