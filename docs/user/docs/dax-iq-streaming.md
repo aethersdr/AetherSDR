@@ -57,6 +57,8 @@ AetherSDR can FM-demodulate a panadapter's DAX IQ stream on the computer, for G3
 2. Press **WFM**, directly below it. It works in any slice mode, on the flyout's slice.
 3. The first time, a **Select WFM Audio Output Device** dialog asks for the output. Choose a virtual cable (for example Hi-Fi Cable, BlackHole or a PipeWire null sink) and optionally remember the choice.
 
+The output must take 48 kHz Float audio. On a mono-only output, except on macOS, WFM sends mono. If the output refuses 48 kHz Float, WFM does not start: the button releases, the remembered output is cleared so the dialog asks again, and the log names the output and the format it refused.
+
 WFM needs a radio with DAX IQ; on other radios it is refused with a notice.
 WFM needs channel 1 to be free; it does not borrow a stream
 already used by the DAX IQ applet or TCI. Stopping WFM releases only its original

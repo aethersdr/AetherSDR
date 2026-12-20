@@ -56,6 +56,7 @@ class SpectralEnvelope;
 struct DecombScratch;
 class VfoWidget;
 class PanadapterRenderScheduler;
+struct PanadapterOverlayAction;
 struct PanadapterOverlayMessage;
 class PanadapterMessageOverlay;
 
@@ -255,6 +256,10 @@ public:
     void showNoticeCard(const QString& detail,
                         const QString& id,
                         int durationMs = 5000);
+    void showNoticeCard(const QString& detail,
+                        const QString& id,
+                        int durationMs,
+                        const QVector<PanadapterOverlayAction>& actions);
 
     // Feed a new FFT frame. bins are scaled dBm values. heldForPresentation:
     // Receive Sync queued it; `get tracedebug <pan> bins` refuses it.
@@ -524,9 +529,13 @@ public:
     // exactly what the constructor built: enabled, no tooltip, no description.
     void setSpanControlPlacement(bool live, bool radioWide, bool spanFixed = false)
     {
+        const bool becameFixed = spanFixed && !m_spanControlFixed;
         m_spanControlLive = live;
         m_spanControlRadioWide = radioWide;
         m_spanControlFixed = spanFixed;
+        if (becameFixed) {
+            discardSpanGesture();
+        }
         QString outTip;
         QString inTip;
         QString desc;
@@ -944,6 +953,7 @@ public:
     void setSliceOverlayAdaptive(int sliceId, bool enabled);
     // Status of the adaptive fit (green/red ball after the high-cut label)
     void setSliceOverlayAdaptiveActive(int sliceId, bool active);
+    QString accessibleAdaptiveFilterSummary() const;
     void setCenterLockSliceId(int sliceId);
     int centerLockSliceId() const { return m_centerLockSliceId; }
     // Lock view (see PanViewLockPolicy.h). setViewLocked() is the programmatic
@@ -984,6 +994,10 @@ public:
 
     // Mark two slices as a split pair (RX + TX). Pass -1 to clear.
     void setSplitPair(int rxSliceId, int txSliceId);
+    // What this spectrum presents for the slice, for `get flags`: split
+    // partner (-1 when none), marker width, hidden filter edges and the
+    // adaptive-filter markers. Empty when it holds no overlay for the slice.
+    Q_INVOKABLE QVariantMap automationSliceOverlay(int sliceId) const;
 
     // ── TNF overlay ─────────────────────────────────────────────────────
     struct TnfMarker {
@@ -1284,7 +1298,8 @@ private:
     // the title; everything a warning card IS -- dismissible, Warning tone, a
     // floor of 1 ms -- is decided here once.
     void raiseWarningCard(const QString& id, const QString& title,
-                          const QString& detail, int durationMs);
+                          const QString& detail, int durationMs,
+                          const QVector<PanadapterOverlayAction>& actions);
     // Shared body for setSpotMarkersOnPan / loadSpotMarkersOnPan: flips
     // m_spotMarkersOnPan, clears hover/hit state on false, marks overlay
     // dirty. Returns true if the value changed. (#5711)
@@ -1428,6 +1443,7 @@ private:
     void beginPanDrag(const QMouseEvent& press);
     void endPanDrag();
     void endBandwidthDrag();
+    void discardSpanGesture();
     void schedulePanDragDeferredUpdate();
     void schedulePanDragSettleUpdate();
     void scheduleFrequencyRangeSettleUpdate(double centerMhz, double bandwidthMhz);
@@ -1921,6 +1937,7 @@ private:
     // so the auto-adjust display feature and auto-squelch are independent.
     // Squelch threshold overlay lines. Flex and KiwiSDR keep independent
     // state because they can be controlled from different receive surfaces.
+    bool  m_flexSquelchLineRequested{false};
     bool  m_flexSquelchLineVisible{false};
     int   m_flexSquelchLevel{0};
     std::optional<SquelchLevelScale> m_squelchScale;
@@ -2295,10 +2312,9 @@ private:
 
     // Background image — decoded on demand at specRect size (never retained at
     // full source resolution on CPU).
-#ifndef AETHER_GPU_SPECTRUM
-    QImage  m_bgScaled;     // software-path cache at current specRect size
+    const QImage& scaledBackground(const QSize& size);
+    QImage  m_bgScaled;
     QSize   m_bgScaledSize;
-#endif
     QString m_bgImagePath;
     int     m_bgOpacity{80};  // 0=full image, 100=solid dark (default 80%)
     // Solid fill colour painted BENEATH the bg image (#1741).  Default
@@ -2810,6 +2826,10 @@ private:
     // A range, centre or edge-pan request the widget sent to the radio.
     void noteTraceGeometryRequest(double centerMhz, double bandwidthMhz);
     bool traceGeometryInFlight() const;
+
+    void scheduleAdaptiveAccessibilityUpdate();
+    QTimer m_adaptiveAccessibilityTimer;
+    QString m_lastAdaptiveAccessibilityValue;
 };
 
 } // namespace AetherSDR

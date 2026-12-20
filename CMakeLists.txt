@@ -9,6 +9,94 @@ endif()
 
 project(AetherSDR VERSION 26.12.3 LANGUAGES C CXX)
 
+# Source builds require the current GCC (maintainer ruling, 2026-12-13): the
+# compiler CI and the release AppImages build with. An older GCC fails here,
+# with the way out, rather than hundreds of lines into the build: GCC 11 cannot
+# use std::vector in a constant expression, which is how v26.12.3's x86_64
+# AppImage failed (#7864). The prebuilt AppImage still runs on Ubuntu 22.04; it
+# carries GCC 16's C++ runtime (packaging/linux/AppRun).
+set(AETHER_MIN_GCC 16)
+foreach(_aether_lang IN ITEMS C CXX)
+    if(CMAKE_${_aether_lang}_COMPILER_ID STREQUAL "GNU"
+       AND CMAKE_${_aether_lang}_COMPILER_VERSION VERSION_LESS AETHER_MIN_GCC)
+        message(FATAL_ERROR
+            "GCC ${CMAKE_${_aether_lang}_COMPILER_VERSION} found "
+            "(${CMAKE_${_aether_lang}_COMPILER}), but AetherSDR requires GCC "
+            "${AETHER_MIN_GCC} or newer to build from source.\n"
+            "Install GCC ${AETHER_MIN_GCC}, then configure a new build directory with it:\n"
+            "    cmake -B build -G Ninja -DCMAKE_C_COMPILER=gcc-${AETHER_MIN_GCC} "
+            "-DCMAKE_CXX_COMPILER=g++-${AETHER_MIN_GCC}\n"
+            "(an existing build directory keeps the compiler it was configured with). "
+            "docs/BUILDING.md#compiler-gcc-16 says where to get it on each distribution. "
+            "The prebuilt AppImage does not need it.")
+    endif()
+endforeach()
+
+# Clang on Linux is held to the current release the same way. AppleClang (its
+# own compiler ID) and clang-cl on Windows are not affected.
+set(AETHER_MIN_CLANG 23)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    foreach(_aether_lang IN ITEMS C CXX)
+        if(CMAKE_${_aether_lang}_COMPILER_ID STREQUAL "Clang"
+           AND CMAKE_${_aether_lang}_COMPILER_VERSION VERSION_LESS AETHER_MIN_CLANG)
+            message(FATAL_ERROR
+                "Clang ${CMAKE_${_aether_lang}_COMPILER_VERSION} found "
+                "(${CMAKE_${_aether_lang}_COMPILER}), but AetherSDR requires Clang "
+                "${AETHER_MIN_CLANG} or newer on Linux, or GCC ${AETHER_MIN_GCC}. "
+                "docs/BUILDING.md#compiler-gcc-16 says where to get GCC ${AETHER_MIN_GCC}.")
+        endif()
+    endforeach()
+endif()
+
+# The compiler is half of it: GCC 11's libstdc++ is what could not build a
+# std::vector constant expression (#7864), and Clang on Linux compiles against
+# the system's libstdc++ unless told otherwise. So whichever compiler it is, a
+# libstdc++ older than GCC ${AETHER_MIN_GCC}'s is refused too. The probe reads
+# _GLIBCXX_RELEASE out of a compiled object, so CMAKE_CXX_FLAGS (-stdlib=,
+# --gcc-install-dir=) count, and it never runs anything. Other standard
+# libraries (libc++, MSVC's) are not checked here.
+set(_aether_stdlib_probe [=[
+#include <cstddef>
+#define AETHER_STR2(x) #x
+#define AETHER_STR(x) AETHER_STR2(x)
+#if defined(__GLIBCXX__) && defined(_GLIBCXX_RELEASE)
+const char aether_stdlib[] = "AETHER_LIBSTDCXX_RELEASE=" AETHER_STR(_GLIBCXX_RELEASE);
+#elif defined(__GLIBCXX__)
+const char aether_stdlib[] = "AETHER_LIBSTDCXX_RELEASE=0";
+#else
+const char aether_stdlib[] = "AETHER_LIBSTDCXX_RELEASE=other";
+#endif
+int aether_stdlib_probe(int i) { return aether_stdlib[i]; }
+]=])
+set(_aether_try_type "${CMAKE_TRY_COMPILE_TARGET_TYPE}")
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+set(_aether_stdlib_object "${CMAKE_BINARY_DIR}/CMakeFiles/aether_stdlib_probe.a")
+try_compile(_aether_stdlib_built
+    SOURCE_FROM_CONTENT aether_stdlib_probe.cpp "${_aether_stdlib_probe}"
+    NO_CACHE
+    CXX_STANDARD 20
+    COPY_FILE "${_aether_stdlib_object}"
+    OUTPUT_VARIABLE _aether_stdlib_log)
+set(CMAKE_TRY_COMPILE_TARGET_TYPE "${_aether_try_type}")
+if(NOT _aether_stdlib_built)
+    message(FATAL_ERROR "Could not compile a probe of the C++ standard library:\n${_aether_stdlib_log}")
+endif()
+file(STRINGS "${_aether_stdlib_object}" _aether_stdlib_line
+    REGEX "AETHER_LIBSTDCXX_RELEASE=[0-9a-z]+" LIMIT_COUNT 1)
+string(REGEX MATCH "AETHER_LIBSTDCXX_RELEASE=([0-9a-z]+)" _aether_stdlib_match "${_aether_stdlib_line}")
+set(AETHER_LIBSTDCXX_RELEASE "${CMAKE_MATCH_1}")
+if(AETHER_LIBSTDCXX_RELEASE MATCHES "^[0-9]+$" AND AETHER_LIBSTDCXX_RELEASE LESS AETHER_MIN_GCC)
+    message(FATAL_ERROR
+        "The C++ standard library is libstdc++ from GCC ${AETHER_LIBSTDCXX_RELEASE} "
+        "(_GLIBCXX_RELEASE), but AetherSDR requires GCC ${AETHER_MIN_GCC}'s or newer. "
+        "Clang uses the newest GCC installation it finds (`clang++ -v` names it); "
+        "install GCC ${AETHER_MIN_GCC} (docs/BUILDING.md#compiler-gcc-16), or point Clang "
+        "at one with -DCMAKE_CXX_FLAGS=--gcc-install-dir=<dir>, in a new build directory.")
+elseif(NOT AETHER_LIBSTDCXX_RELEASE)
+    message(WARNING "The C++ standard library probe compiled, but its result was not found in "
+                    "${_aether_stdlib_object}; the libstdc++ version is not checked.")
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -938,6 +1026,7 @@ set(CORE_SOURCES
     src/core/backends/rtl/RtlRfExtractor.cpp
     src/core/backends/rtl/RtlReceiverRegistry.cpp # RFC #5468 prepared receiver ownership; no USB dependency
     ${AETHER_SETTINGS_SOURCES}
+    src/core/SettingsCli.cpp        # AetherSDR --config
     src/core/RadioStateMemory.cpp   # RFC #4603 client-side radio memory
     src/core/RtlSliceSettings.cpp   # RFC #5468 persistence foundation
     src/core/RtlDeviceSettings.cpp  # accepted per-device calibration and IQ controls
@@ -963,6 +1052,7 @@ set(CORE_SOURCES
     src/core/AudioEngine.cpp
     src/core/TxCaptureBuffer.cpp
     src/core/TxMicChannelNormalizer.cpp
+    src/core/OsInputVolume.cpp
     src/core/TxVoiceProcessor.cpp
     src/core/ChannelStripPresets.cpp
     src/core/AetherRxProfiles.cpp
@@ -1106,6 +1196,8 @@ set(CORE_SOURCES
     src/core/RfkitConnection.cpp
     src/core/LpMeterProtocol.cpp
     src/core/LpMeterConnection.cpp
+    src/core/Lp500Protocol.cpp
+    src/core/Lp500Connection.cpp
     src/core/FirmwareUploader.cpp
     src/core/WaveformInstaller.cpp
     src/core/TailnetShimClient.cpp    # in-radio tailnet shim provisioning API (prototype)
@@ -1149,6 +1241,7 @@ set(CORE_SOURCES
     src/core/UpdateInstaller.cpp
     src/core/UpdateController.cpp
     src/core/LinuxInstall.cpp
+    src/core/BundledRuntime.cpp
     src/core/MacInstall.cpp
     src/core/NetworkDiagnostics.cpp
     src/core/WindowsFirewall.cpp
@@ -1448,6 +1541,7 @@ set(GUI_SOURCES
     src/gui/TailnetShimDialog.cpp
     src/gui/WsprConfigureWindow.cpp
     src/gui/Ft8ConfigureWindow.cpp
+    src/gui/ReceiverDaxCombo.cpp
     src/gui/QrCodeImage.cpp
     src/gui/ClientRxDspApplet.cpp
     src/gui/DragValuePopup.cpp
@@ -1477,6 +1571,7 @@ set(GUI_SOURCES
     src/gui/Kpa1500Applet.cpp
     src/gui/RfkitApplet.cpp
     src/gui/LpMeterApplet.cpp
+    src/gui/Lp500MeterApplet.cpp
     src/gui/Ctr2ProxyPanel.cpp
     src/gui/FirmwareInstallDialog.cpp
     src/gui/MeterApplet.cpp
@@ -1490,6 +1585,7 @@ set(GUI_SOURCES
     src/gui/CanonSurface.cpp
     src/gui/PanadapterHeader.cpp
     src/gui/FramelessMessageBox.cpp
+    src/gui/MicInputLevelController.cpp
     src/gui/ProfileManagerDialog.cpp
     src/gui/SettingsBrowserDialog.cpp
     src/gui/ProfileImportExportDialog.cpp
@@ -1499,6 +1595,7 @@ set(GUI_SOURCES
     src/gui/MiniPanApplet.cpp
     src/gui/RangeSlider.cpp
     src/gui/PanadapterStack.cpp
+    src/gui/FloatingRestoreMarkers.cpp
     src/gui/PanLayoutDialog.cpp
     src/gui/AppletPanel.cpp
     src/gui/KiwiSdrApplet.cpp
@@ -2594,7 +2691,6 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_smartsdr_command.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_tcp_frame_buffer.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_vita_packet_validator.c
-        ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/discovery_client.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/digital_voice_mode_registry.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/digital_voice_slice_ownership.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/digital_voice_tx_gate.c
@@ -2613,7 +2709,6 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/vita_packet_sequence.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/vita_output.c
-        ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/bit_pattern_matcher.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/gmsk_modem.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/aether_vocoder_backend.cpp
@@ -2623,18 +2718,6 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         ${DIGITAL_VOICE_WAVEFORM_DIR}/main.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/resampler.c
     )
-
-    # ThumbDV is vendored C code and is also compiled directly by its queue
-    # test, so suppress platform deprecation warnings at the source boundary.
-    if(MSVC)
-        set_source_files_properties(
-            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
-            PROPERTIES COMPILE_FLAGS "/w")
-    else()
-        set_source_files_properties(
-            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
-            PROPERTIES COMPILE_FLAGS "-w")
-    endif()
 
     add_executable(aether-dv-waveform ${DIGITAL_VOICE_WAVEFORM_SOURCES})
     set_target_properties(aether-dv-waveform PROPERTIES
@@ -2682,7 +2765,9 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         RUNTIME_OUTPUT_DIRECTORY "${DIGITAL_VOICE_WAVEFORM_RUNTIME_DIR}"
     )
     if(NOT MSVC)
-        target_compile_options(aether-dv-waveform PRIVATE -w)
+        # The vendor command and thread callbacks have fixed signatures.
+        target_compile_options(aether-dv-waveform PRIVATE
+            -Wall -Wextra -Wno-unused-parameter)
     endif()
     add_custom_command(TARGET aether-dv-waveform POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${DIGITAL_VOICE_WAVEFORM_CONFIG_DIR}"

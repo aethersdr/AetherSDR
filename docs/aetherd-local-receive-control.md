@@ -143,7 +143,14 @@ capability, ownership and resource changes; advertisement reserves nothing.
 | HL2 | USB/LSB, DSB, DIGU/DIGL, AM/SAM, CW/CWL, FM | USB/LSB, DIGU/DIGL, AM/SAM, DSB, CW/CWL, FM | supported | 100 kHz–38.4 MHz | unavailable: radio-wide rate can retire receivers | 100–6000 Hz, step 10 |
 | ANAN | USB/LSB, DSB, DIGU/DIGL, AM/SAM, CW/CWL, FM | USB/LSB, DIGU/DIGL, AM/SAM, DSB, CW/CWL, FM | supported | unavailable: also retunes slice | 48 kHz–1.536 MHz; backend selects actual rate; rate changes rebuild DSP and restart the P2 session, interrupting streams | not yet qualified |
 | RTL-SDR | AM/SAM, FM/FMN/WFM, USB/LSB, CW/CWR | unavailable: DSP does not consume cuts | supported | unavailable: also retunes slice | 225001 Hz–3 MHz; observe actual result | 100–6000 Hz, step 10 |
-| Icom | not yet qualified | profile/preset contract needed | not yet qualified | not yet qualified | not yet qualified | not yet qualified |
+| Icom | not yet qualified | profile/preset contract needed | not yet qualified | not yet qualified | not yet qualified | desktop control socket, 300–900 Hz on the profile step |
+
+The desktop's opt-in `--control-socket` offers `radioSession.setCwPitch` on
+Icom profiles that declare receive pitch once the session has a reported pitch
+and the transmit guard permits the request. The pitch check accepts the
+profile's `unknown` authority. It dispatches a radio setting (CI-V `14 09`).
+Read back the observed pitch to confirm the result. This does not add Icom to
+the standalone daemon's catalogue or expose CW text, speed or break-in.
 
 HL2 and RTL demodulate on this host, so the pitch is their receive BFO and the
 record is `receiveCwPitchControl`. The HL2 reports the pitch it adopted on every

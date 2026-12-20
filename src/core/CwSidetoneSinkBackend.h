@@ -38,6 +38,10 @@ public:
     // phase increments match.
     virtual int actualRateHz() const = 0;
 
+    // Channels the device was opened with (1 on a mono-only output, else 2).
+    // Undefined when not running.
+    virtual int channelCount() const = 0;
+
     // Short backend name for logs ("QAudioSink" / "PortAudio").
     virtual const char* name() const = 0;
 

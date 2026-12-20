@@ -27,7 +27,7 @@ The **Radio IP address** group starts with two rows:
 | Row | What to enter |
 |-----|---------------|
 | **Radio type:** | The radio family to look for: **FlexRadio**, **Hermes-Lite 2**, **ANAN-G2**, **Icom (network)** or **RTL-SDR (USB)**. Only this family is probed. |
-| **Radio IP:** | The IP address or host name, for example `10.0.0.25`. |
+| **Radio IP:** | The IP address or host name, for example `10.0.0.25` or `ic-705.local`. |
 
 **RTL-SDR (USB)** appears only in builds that include the RTL-SDR backend. Choosing **Icom (network)** adds its connection rows. **ANAN-G2** shows a pointer to **Settings → Radio Setup... → Radio → ANAN Front End**, where its receive options are configured before connecting; see [Networked Icom](./networked-icom.md) and [ANAN-G2](./anan-g2.md). For every family's status, see [Supported Radios](./supported-radios.md).
 
@@ -64,6 +64,10 @@ For a networked Icom behind NAT, see the **Icom ports:** row on [Networked Icom]
 ### Auto-reconnect
 
 If a FlexRadio connection drops unexpectedly, AetherSDR retries every five seconds. During a radio reboot, **Connection refused** can appear until the radio's command service is ready. The retries continue in the same running app. If an explicitly selected source interface is unavailable, AetherSDR keeps retrying that source instead of switching interfaces. Disconnecting deliberately stops these retries.
+
+For **Icom (network)**, enter a host name such as `ic-705.local` to follow address changes. AetherSDR saves the name in lowercase and looks it up again on automatic reconnect and at startup. It uses the first IPv4 address, even when IPv6 appears first. RS-BA1 needs IPv4, so a name with only IPv6 addresses cannot connect.
+
+If you previously connected to an Icom by host name, your first connection by name after updating starts with fresh per-radio settings. This happens once. Operating state, band stacks, CWX macros, transverters and display settings saved under the old IP address stay under that address. Connections entered by IP keep their settings.
 
 Connect by IP remembers the radio type you chose and the addresses you have used. With **Connect to last radio on start up** checked, AetherSDR reconnects to the last radio on the next launch. If startup auto-connect gives up, the Connect to Radio window opens again.
 

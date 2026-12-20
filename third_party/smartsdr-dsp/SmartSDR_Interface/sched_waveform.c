@@ -34,7 +34,6 @@
 
 #include <stdlib.h>
 #include <pthread.h>
-#include <semaphore.h>
 #include <string.h>		// for memset
 #include <unistd.h>
 #include <fcntl.h>
@@ -47,6 +46,7 @@
 #include "common.h"
 #include "aether_buffer_queue.h"
 #include "aether_dstar_protocol.h"
+#include "aether_sem_compat.h"
 #include "aether_smartsdr_command.h"
 #include "datatypes.h"
 #include "hal_buffer.h"
@@ -94,15 +94,19 @@ enum {
 };
 
 static void _dsp_convertBufEndian( BufferDescriptor buf_desc ) {
-    int i;
-
-    if ( buf_desc->sample_size != 8 ) {
-        //TODO: horrendous error here
+    if ( buf_desc->sample_size != 2U * sizeof( uint32 ) ) {
         return;
     }
 
-    for ( i = 0; i < buf_desc->num_samples * 2; i++ )
-        ( ( int32 * )buf_desc->buf_ptr )[i] = htonl( ( ( int32 * )buf_desc->buf_ptr )[i] );
+    unsigned char* bytes = buf_desc->buf_ptr;
+    const size_t word_count = (size_t)buf_desc->num_samples * 2U;
+    for ( size_t i = 0U; i < word_count; i++ ) {
+        uint32 bits;
+        memcpy( &bits, bytes, sizeof( bits ) );
+        bits = ntohl( bits );
+        memcpy( bytes, &bits, sizeof( bits ) );
+        bytes += sizeof( bits );
+    }
 }
 
 static BufferDescriptor _WaveformList_UnlinkHead( void ) {
@@ -185,8 +189,6 @@ short RX3_buff[( DV_PACKET_SAMPLES * 12 ) + 1];		// RX3 Vocoder output buffer
 float RX4_buff[( DV_PACKET_SAMPLES * 12 * 40 ) + 1];		// RX4 Packet output Buffer
 
 float TX1_buff[( DV_PACKET_SAMPLES * 12 ) + 1];		// TX1 Packet Input Buffer
-short TX2_buff[( DV_PACKET_SAMPLES * 12 ) + 1];		// TX2 Vocoder input buffer
-short TX3_buff[( DV_PACKET_SAMPLES * 12 ) + 1];		// TX3 Vocoder output buffer
 float TX4_buff[( DV_PACKET_SAMPLES * 12 * 40 ) + 1];		// TX4 Packet output Buffer
 
 circular_short_buffer rx3_cb;
@@ -196,10 +198,6 @@ Circular_Float_Buffer RX4_cb = &rx4_cb;
 
 circular_float_buffer tx1_cb;
 Circular_Float_Buffer TX1_cb = &tx1_cb;
-circular_short_buffer tx2_cb;
-Circular_Short_Buffer TX2_cb = &tx2_cb;
-circular_short_buffer tx3_cb;
-Circular_Short_Buffer TX3_cb = &tx3_cb;
 circular_float_buffer tx4_cb;
 Circular_Float_Buffer TX4_cb = &tx4_cb;
 
@@ -843,79 +841,6 @@ void sched_waveform_sendStatus( uint32 slice ) {
     }
 }
 
-static void _dstar_report_invalid_setting( const char * name ) {
-    output( "AETHER_DSTAR_ERROR invalid %s configuration value\n", name );
-}
-
-void sched_waveform_setDestinationRptr( uint32 slice,
-                                        const char * destination_rptr ) {
-    pthread_rwlock_wrlock( &_dstar_config_lock );
-    aether_dstar_protocol_set_slice( _dstar, slice );
-    const BOOL accepted = aether_dstar_protocol_set_rpt2(
-        _dstar, destination_rptr );
-    pthread_rwlock_unlock( &_dstar_config_lock );
-    if ( !accepted ) {
-        _dstar_report_invalid_setting( "RPT2" );
-    }
-}
-
-void sched_waveform_setDepartureRptr( uint32 slice,
-                                      const char * departure_rptr ) {
-    pthread_rwlock_wrlock( &_dstar_config_lock );
-    aether_dstar_protocol_set_slice( _dstar, slice );
-    const BOOL accepted = aether_dstar_protocol_set_rpt1(
-        _dstar, departure_rptr );
-    pthread_rwlock_unlock( &_dstar_config_lock );
-    if ( !accepted ) {
-        _dstar_report_invalid_setting( "RPT1" );
-    }
-}
-
-void sched_waveform_setCompanionCall( uint32 slice,
-                                      const char * companion_call ) {
-    pthread_rwlock_wrlock( &_dstar_config_lock );
-    aether_dstar_protocol_set_slice( _dstar, slice );
-    const BOOL accepted = aether_dstar_protocol_set_urcall(
-        _dstar, companion_call );
-    pthread_rwlock_unlock( &_dstar_config_lock );
-    if ( !accepted ) {
-        _dstar_report_invalid_setting( "URCALL" );
-    }
-}
-
-void sched_waveform_setOwnCall1( uint32 slice, const char * owncall1 ) {
-    pthread_rwlock_wrlock( &_dstar_config_lock );
-    aether_dstar_protocol_set_slice( _dstar, slice );
-    const BOOL accepted = aether_dstar_protocol_set_mycall(
-        _dstar, owncall1 );
-    pthread_rwlock_unlock( &_dstar_config_lock );
-    if ( !accepted ) {
-        _dstar_report_invalid_setting( "MYCALL" );
-    }
-}
-
-void sched_waveform_setOwnCall2( uint32 slice, const char * owncall2 ) {
-    pthread_rwlock_wrlock( &_dstar_config_lock );
-    aether_dstar_protocol_set_slice( _dstar, slice );
-    const BOOL accepted = aether_dstar_protocol_set_suffix(
-        _dstar, owncall2 );
-    pthread_rwlock_unlock( &_dstar_config_lock );
-    if ( !accepted ) {
-        _dstar_report_invalid_setting( "MYCALL suffix" );
-    }
-}
-
-void sched_waveform_setMessage( uint32 slice, const char * message ) {
-    pthread_rwlock_wrlock( &_dstar_config_lock );
-    aether_dstar_protocol_set_slice( _dstar, slice );
-    const BOOL accepted = aether_dstar_protocol_set_message(
-        _dstar, message );
-    pthread_rwlock_unlock( &_dstar_config_lock );
-    if ( !accepted ) {
-        _dstar_report_invalid_setting( "message" );
-    }
-}
-
 BOOL sched_waveform_configureDStar( uint32 slice,
                                     const char * mycall,
                                     const char * suffix,
@@ -1069,18 +994,6 @@ static void * _sched_waveform_thread( void * param ) {
     TX1_cb->elems = TX1_buff;
     strncpy( TX1_cb->name, "TX1", 4 );
 
-    TX2_cb->size  = DV_PACKET_SAMPLES * 12 + 1;		// size = no.elements in array+1
-    TX2_cb->start = 0;
-    TX2_cb->end	  = 0;
-    TX2_cb->elems = TX2_buff;
-    strncpy( TX2_cb->name, "TX2", 4 );
-
-    TX3_cb->size  = DV_PACKET_SAMPLES * 12 + 1;		// size = no.elements in array+1
-    TX3_cb->start = 0;
-    TX3_cb->end	  = 0;
-    TX3_cb->elems = TX3_buff;
-    strncpy( TX3_cb->name, "TX3", 4 );
-
     TX4_cb->size  = DV_PACKET_SAMPLES * ( 12 * 40 ) + 1;		// size = no.elements in array+1
     TX4_cb->start = 0;
     TX4_cb->end	  = 0;
@@ -1099,7 +1012,6 @@ static void * _sched_waveform_thread( void * param ) {
     uint32 dstar_rx_zero_output_buffer_count = 0;
     uint32 dstar_tx_input_buffer_count = 0;
     uint32 dstar_tx_output_buffer_count = 0;
-    uint32 dstar_tx_zero_output_buffer_count = 0;
     uint32 dstar_tx_voice_frame_count = 0;
     uint32 dstar_tx_null_voice_frame_count = 0;
     uint32 dstar_tx_pcm_clip_count = 0U;
@@ -1162,8 +1074,6 @@ static void * _sched_waveform_thread( void * param ) {
                 aether_vocoder_flush_lists();
                 dstar_tx_stream_reset( &tx_stream, TX4_cb );
                 TX1_cb->start = TX1_cb->end = 0U;
-                TX2_cb->start = TX2_cb->end = 0U;
-                TX3_cb->start = TX3_cb->end = 0U;
                 gmsk_resetMODFilter( _gmsk_mod );
                 dstar_tx_drain_started_ns = 0U;
                 dstar_tx_partial_flushed = FALSE;
@@ -1192,8 +1102,6 @@ static void * _sched_waveform_thread( void * param ) {
                 }
                 aether_vocoder_flush_lists();
                 TX1_cb->start = TX1_cb->end = 0U;
-                TX2_cb->start = TX2_cb->end = 0U;
-                TX3_cb->start = TX3_cb->end = 0U;
                 gmsk_resetMODFilter( _gmsk_mod );
                 dstar_tx_drain_started_ns = 0U;
                 dstar_tx_partial_flushed = FALSE;
@@ -1327,19 +1235,19 @@ static void * _sched_waveform_thread( void * param ) {
                      && ( current_phase == DSTAR_TRANSMIT_DRAINING
                           || dstar_tx_stream_pendingSamples(
                                  &tx_stream, TX4_cb ) > 0U ) ) {
-                    const digital_voice_stream_map * streams =
+                    const digital_voice_stream_map streams =
                         digital_voice_mode_registry_streams();
-                    if ( streams->valid ) {
+                    if ( streams.valid ) {
                         buf_desc = hal_BufferRequest(
                             PACKET_SAMPLES, sizeof( Complex ) );
                         if ( buf_desc != NULL ) {
-                            buf_desc->stream_id = streams->tx_stream_in_id;
+                            buf_desc->stream_id = streams.tx_stream_in_id;
                             synthetic_tx_buffer = TRUE;
                         }
                     }
                     if ( buf_desc == NULL ) {
                         output( "AETHER_DV_ERROR tx_drain_buffer_unavailable streams_valid=%d\n",
-                                streams->valid );
+                                streams.valid );
                         aether_vocoder_flush_lists();
                         dstar_tx_stream_reset( &tx_stream, TX4_cb );
                         sched_waveform_cancelTransmit();
@@ -1494,8 +1402,6 @@ static void * _sched_waveform_thread( void * param ) {
                             initial_rx = FALSE;
                             if ( tx_stream.phase != DSTAR_TX_STREAM_IDLE ) {
                                 TX1_cb->start = TX1_cb->end = 0U;
-                                TX2_cb->start = TX2_cb->end = 0U;
-                                TX3_cb->start = TX3_cb->end = 0U;
                                 dstar_tx_stream_reset( &tx_stream, TX4_cb );
                                 gmsk_resetMODFilter( _gmsk_mod );
                             }
@@ -1726,8 +1632,6 @@ static void * _sched_waveform_thread( void * param ) {
 
                         if ( !transmit_enabled ) {
                             TX1_cb->start = TX1_cb->end = 0U;
-                            TX2_cb->start = TX2_cb->end = 0U;
-                            TX3_cb->start = TX3_cb->end = 0U;
                             if ( tx_stream.phase != DSTAR_TX_STREAM_IDLE ) {
                                 aether_vocoder_flush_lists();
                                 dstar_tx_stream_reset( &tx_stream, TX4_cb );
@@ -1737,8 +1641,6 @@ static void * _sched_waveform_thread( void * param ) {
                             if ( tx_stream.phase == DSTAR_TX_STREAM_IDLE
                                  && transmit_phase == DSTAR_TRANSMIT_ACTIVE ) {
                                 TX1_cb->start = TX1_cb->end = 0U;
-                                TX2_cb->start = TX2_cb->end = 0U;
-                                TX3_cb->start = TX3_cb->end = 0U;
                                 memset( tx_float_in_24k, 0,
                                         MEM_24 * sizeof( float ) );
                                 aether_vocoder_flush_lists();
@@ -1886,8 +1788,6 @@ static void * _sched_waveform_thread( void * param ) {
                                             _tx_sample_gain,
                                             cfbContains( TX4_cb ) );
                                 }
-                            } else {
-                                dstar_tx_zero_output_buffer_count++;
                             }
 
                             dstar_tx_null_voice_frame_count =
@@ -1973,8 +1873,6 @@ static void * _sched_waveform_thread( void * param ) {
                                     dstar_tx_stream_reset(
                                         &tx_stream, TX4_cb );
                                     TX1_cb->start = TX1_cb->end = 0U;
-                                    TX2_cb->start = TX2_cb->end = 0U;
-                                    TX3_cb->start = TX3_cb->end = 0U;
                                     dstar_tx_tail_deadline_valid = FALSE;
                                 } else {
                                     _dstar_set_deadline_after_usec(

@@ -425,9 +425,9 @@ private:
     TxCoordinator::Context m_txIqContext;
     static constexpr std::size_t kTxQueueMax = 12000;
     static constexpr std::size_t kTxPrimeBlockSamples =
-        static_cast<std::size_t>(Hl2TxDsp::Config{}.dspBlockSize)
-        * static_cast<std::size_t>(Hl2TxDsp::Config{}.outputSampleRateHz
-                                   / Hl2TxDsp::Config{}.inputSampleRateHz);
+        static_cast<std::size_t>(Hl2TxDsp::kDefaultDspBlockSize)
+        * static_cast<std::size_t>(Hl2TxDsp::kDefaultOutputSampleRateHz
+                                   / Hl2TxDsp::kDefaultInputSampleRateHz);
     static constexpr std::size_t kTxPrimeMarginSamples = 2048;
     static constexpr std::size_t kTxPrimeTargetSamples =
         kTxPrimeMarginSamples + kTxPrimeBlockSamples;

@@ -2,6 +2,7 @@
 // Socket-free model, backend encoding and protocol routing. Observations and
 // replies are injected independently; no peer, radio, TX or listening server.
 #include "TestSettingsProfile.h"
+#include "core/AppSettings.h"
 #include "RadioSetupControlFixture.h"
 #include "core/backends/flex/RadioConnection.h"
 #include "core/Ft8AgentClient.h"
@@ -46,6 +47,13 @@ public:
     static void gate(RadioModel& radio, std::function<void()> continuation, bool sessionCurrent = true)
     { radio.runRegistrationGateThen(std::move(continuation), [sessionCurrent] { return sessionCurrent; }); }
     static qsizetype retirementCount(const RadioModel& radio) { return radio.m_sliceRetirements.size(); }
+    static void ensureDefaultSlice(RadioModel& radio) { radio.ensureDefaultSlicePreferringRestoredPan(); }
+    static void stageReconnect(RadioModel& radio, bool sameRadio)
+    {
+        radio.m_staleSessionSerial = QStringLiteral("first");
+        radio.m_lastInfo.serial = sameRadio ? QStringLiteral("first") : QStringLiteral("second");
+        radio.stageSessionModelsForReconnectForTest();
+    }
     static auto pendingReference(const RadioModel& radio, quint64 ticket)
     { return std::weak_ptr<RadioModel::PendingSliceCreate>(radio.m_pendingSliceCreates.value(ticket)); }
     static void quarantine(RadioModel& radio, int id)
@@ -677,6 +685,127 @@ void receiverSliceFromFeed()
     f.backend->live = false;
     emit feed.receiverSlice(3);
     check(!f.radio.isSliceReserved(3), "a feed status while disconnected reserves nothing");
+}
+
+// Exercise both arrival orders: reservation before status and after adoption.
+void defaultSliceBesideReservedReceiver()
+{
+    auto& settings = AppSettings::instance();
+    settings.setValue(QStringLiteral("LastFrequency"), QStringLiteral("7.100000"));
+    settings.setValue(QStringLiteral("LastMode"), QStringLiteral("USB"));
+    const auto restore = qScopeGuard([&settings] {
+        settings.remove(QStringLiteral("LastFrequency"));
+        settings.remove(QStringLiteral("LastMode"));
+    });
+    const auto expectDial = [](Fixture& fixture, double hz, const char* message) {
+        RadioModelSliceLifecycleTestAccess::ensureDefaultSlice(fixture.radio);
+        check(fixture.backend->creates.size() == 1
+                  && fixture.backend->creates.front().panId == "capture/one"
+                  && fixture.backend->creates.front().frequencyHz == hz
+                  && fixture.radio.slices().isEmpty() && fixture.backend->removes.empty(), message);
+    };
+    {
+        Fixture empty;
+        applyFlexSliceStatus(empty.radio, 0, {{"in_use", "0"}}, true);
+        expectDial(empty, 14200000.0, "no reserved slot opens the default slice at the restored center");
+    }
+    {
+        Fixture adopted;
+        adopted.radio.reserveSlice(0, "FT8 receiver");
+        expectDial(adopted, 7100000.0, "reserving an adopted slice at the center restores the saved dial");
+    }
+    {
+        Fixture receiver;
+        receiver.radio.reserveSlice(0, "WSPR receiver");
+        emit receiver.backend->panCenterBandwidthChanged("capture/one", 14.0956, 0.1);
+        applyFlexSliceStatus(receiver.radio, 0, {{"RF_frequency", "14.095600"}});
+        expectDial(receiver, 7100000.0, "a matching WSPR report restores the saved dial before a pan ID arrives");
+    }
+    {
+        Fixture other;
+        other.radio.reserveSlice(0, "WSPR receiver");
+        applyFlexSliceStatus(other.radio, 0, {{"pan", "0x40000001"}, {"RF_frequency", "14.200000"}});
+        expectDial(other, 14200000.0, "a receiver on another pan cannot displace an equal center");
+    }
+    {
+        Fixture different;
+        different.radio.reserveSlice(0, "FT8 receiver");
+        applyFlexSliceStatus(different.radio, 0, {{"RF_frequency", "14.074000"}});
+        expectDial(different, 14200000.0, "a different receiver frequency preserves the operator's view");
+    }
+    {
+        Fixture unknown;
+        unknown.radio.reserveSlice(0, "FT8 receiver");
+        unknown.radio.releaseReservedSlice(0);
+        unknown.radio.reserveSlice(0, "WSPR receiver");
+        expectDial(unknown, 14200000.0, "reusing a reservation without a reported dial preserves the center");
+    }
+    for (const char* invalid : {"inf", "1e999", "1e30", "0.0000001", "-1", "bad"}) {
+        settings.setValue("LastFrequency", QString::fromLatin1(invalid));
+        Fixture corrupt;
+        corrupt.radio.reserveSlice(0, "FT8 receiver");
+        expectDial(corrupt, 14200000.0, "an invalid saved dial still creates one slice at the center");
+    }
+}
+
+void reconnectBesideReservedReceiver()
+{
+    auto& settings = AppSettings::instance();
+    settings.setValue("LastFrequency", "7.100000");
+    settings.setValue("LastMode", "USB");
+    const auto restore = qScopeGuard([&settings] {
+        settings.remove("LastFrequency");
+        settings.remove("LastMode");
+    });
+    enum class Case { Reclaim, LateFrequency, StaleReply, NewId, OtherRadio, Visible };
+    for (const Case scenario : {Case::Reclaim, Case::LateFrequency, Case::StaleReply,
+                                Case::NewId, Case::OtherRadio, Case::Visible}) {
+        Fixture f;
+        f.radio.reserveSlice(0, "FT8 receiver");
+        const QString dial = scenario == Case::Visible ? QStringLiteral("14.100000") : QStringLiteral("7.150000");
+        applyFlexSliceStatus(f.radio, 1, {{"in_use", "1"}, {"pan", f.radio.panId()}, {"active", "1"},
+                                          {"RF_frequency", dial}, {"mode", "LSB"}});
+        const QPointer<SliceModel> previous = f.radio.slice(1);
+        check(previous && previous->isActive(), "operator was active before the disconnect");
+        RadioModelSliceLifecycleTestAccess::stageReconnect(f.radio, scenario != Case::OtherRadio);
+        beginFlexStatusSession(f.radio);
+        emit f.backend->panCenterBandwidthChanged("capture/one", 14.074, 0.2);
+        f.radio.reserveSlice(0, "FT8 receiver");
+        applyFlexSliceStatus(f.radio, 0, {{"in_use", "1"}, {"pan", f.radio.panId()}});
+        applyFlexSliceStatus(f.radio, 0, {{"RF_frequency", "14.074000"}});
+        f.radio.reserveSlice(0, "FT8 receiver");
+
+        QSignalSpy added(&f.radio, &RadioModel::sliceAdded);
+        QSignalSpy revealed(&f.radio, &RadioModel::defaultSliceReclaimed);
+        RadioModelSliceLifecycleTestAccess::ensureDefaultSlice(f.radio);
+        const bool same = scenario != Case::OtherRadio;
+        const QString requested = same ? dial : QStringLiteral("7.100000");
+        check(f.backend->creates.size() == 1 && f.backend->creates.front().panId == "capture/one"
+                  && qFuzzyCompare(f.backend->creates.front().frequencyHz, requested.toDouble() * 1e6)
+                  && f.backend->creates.front().mode == (same ? QStringLiteral("LSB") : QStringLiteral("USB")),
+              "only an operator on the same radio supplies a newer dial and mode than a clean close");
+        if (f.backend->creates.empty()) { continue; }
+        const int id = scenario == Case::NewId ? 2 : 1;
+        const bool delayed = scenario == Case::LateFrequency || scenario == Case::StaleReply;
+        if (delayed) { f.acknowledge(0, id); }
+        applyFlexSliceStatus(f.radio, id, {{"in_use", "1"}, {"pan", f.radio.panId()}, {"active", "1"}});
+        if (delayed) {
+            settle();
+            check(revealed.isEmpty(), "presence alone cannot reveal a pre-disconnect frequency");
+            if (scenario == Case::StaleReply) { RadioModelSliceLifecycleTestAccess::endSession(f.radio); }
+        }
+        applyFlexSliceStatus(f.radio, id, {{"RF_frequency", requested}});
+        if (!delayed) { f.acknowledge(0, id); }
+        settle();
+        const bool reclaimed = same && scenario != Case::NewId;
+        check(f.radio.slice(id) && (f.radio.slice(id) == previous) == reclaimed
+                  && added.size() == (reclaimed ? 0 : 1) && !f.radio.slice(0) && f.radio.isSliceReserved(0),
+              "only a new operator object emits sliceAdded and the receiver stays reserved");
+        const bool reveal = scenario == Case::Reclaim || scenario == Case::LateFrequency;
+        check(revealed.size() == (reveal ? 1 : 0)
+                  && (!reveal || revealed.front().front().value<SliceModel*>() == previous),
+              "only a current off-screen reclaim asks the UI to reveal its reported frequency");
+    }
 }
 
 // Registration waits for the gate, runs once, and never waits forever.
@@ -1467,6 +1596,8 @@ int main(int argc, char** argv)
     receiverSliceFromStatus();
     receiverSliceReadFence();
     receiverSliceFromFeed();
+    defaultSliceBesideReservedReceiver();
+    reconnectBesideReservedReceiver();
     registrationGate();
     completedCreationReleasesState();
     answeredSelectionAndInhibit();

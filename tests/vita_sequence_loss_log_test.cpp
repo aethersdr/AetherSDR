@@ -6,6 +6,7 @@
 
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/flex/VitaSequenceLossReport.h"
+#include "core/OpusCodec.h"
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -19,6 +20,57 @@
 namespace AetherSDR {
 class VitaSequenceLossLogTestAccess {
 public:
+    struct Retirement {
+        bool atCapacity;
+        bool recentRetained;
+        bool oldestRetired;
+        bool audioReleased;
+        bool freshGeneration;
+    };
+
+    // Exercise bookkeeping directly without opening or feeding a socket.
+    static Retirement retireOldEntries(PanadapterStream& stream, quint32 meterId)
+    {
+        QMutexLocker lock(&stream.m_statsMutex);
+        constexpr quint32 kOld = 1;
+        constexpr quint32 kRecent = 2;
+        const int limit = PanadapterStream::kMaxTrackedStreams;
+        auto& old = stream.streamStatsForPacketLocked(kOld);
+        const quint64 oldGeneration = old.generation;
+        old.reorder.add(0, {}, 0);
+        old.reorder.add(2, {}, 1, QByteArray("held"));
+        stream.m_pendingRxStreams.insert(kOld);
+        const qsizetype heldBytes = old.reorder.queuedBytes();
+        stream.m_queuedAudioBytes += heldBytes;
+        stream.m_audioStreamStats[kOld] = {};
+        stream.m_audioPlc[kOld] = {};
+        stream.m_audioPlcGenerations[kOld] = oldGeneration;
+        stream.m_opusCodecs.try_emplace(kOld);
+        for (quint32 id = kRecent; id < static_cast<quint32>(limit); ++id) {
+            stream.streamStatsForPacketLocked(id);
+        }
+        stream.streamStatsForPacketLocked(kRecent);
+        stream.streamStatsForPacketLocked(static_cast<quint32>(limit));
+        stream.streamStatsForPacketLocked(static_cast<quint32>(limit + 1));
+        // A third eviction separates recency from insertion order: kRecent
+        // was inserted before id 3 but used after it.
+        stream.streamStatsForPacketLocked(static_cast<quint32>(limit + 2));
+        // The meter and the idle audio entry were used earliest.
+        const bool atCapacity = stream.m_streamStats.size() == limit;
+        const bool recentRetained = stream.m_streamStats.contains(kRecent)
+            && !stream.m_streamStats.contains(kRecent + 1);
+        const bool oldestRetired = !stream.m_streamStats.contains(meterId)
+            && !stream.m_streamStats.contains(kOld);
+        const bool audioReleased = heldBytes > 0 && stream.m_queuedAudioBytes == 0
+            && !stream.m_pendingRxStreams.contains(kOld)
+            && !stream.m_audioStreamStats.contains(kOld)
+            && !stream.m_audioPlc.contains(kOld)
+            && !stream.m_audioPlcGenerations.contains(kOld)
+            && !stream.m_opusCodecs.contains(kOld);
+        const bool freshGeneration = stream.streamStatsForPacketLocked(kOld).generation != oldGeneration;
+        return {atCapacity, recentRetained, oldestRetired, audioReleased, freshGeneration};
+    }
+
     static void flush(PanadapterStream& stream)
     {
         stream.m_rxReorderNowForTest = stream.rxReorderNowMs() + VitaRxReorder::kWaitMs;
@@ -89,6 +141,25 @@ int main(int argc, char** argv)
     }
 
     {
+        PanadapterStream stream;
+        const auto previousHandler = qInstallMessageHandler(capture);
+        constexpr quint32 kMeterStream = 0x7000000Cu;
+        VitaSequenceLossLogTestAccess::feedMeter(stream, kMeterStream, 0);
+        VitaSequenceLossLogTestAccess::feedMeter(stream, kMeterStream, 2);
+        VitaSequenceLossLogTestAccess::flush(stream);
+        qInstallMessageHandler(previousHandler);
+        g_warnings.clear();
+        const auto result = VitaSequenceLossLogTestAccess::retireOldEntries(stream, kMeterStream);
+        report("stream tracking stays at the configured capacity", result.atCapacity);
+        report("most recent state survives retirement", result.recentRetained);
+        report("least-recent state is retired", result.oldestRetired);
+        report("retirement releases reorder bytes and decoder state", result.audioReleased);
+        report("a recreated stream id receives a fresh generation", result.freshGeneration);
+        report("retirement preserves cumulative packet and gap totals",
+               stream.packetTotalCount() == 2 && stream.packetErrorCount() == 1);
+    }
+
+    {
         // A steady error stream yields one line per interval, never one per packet.
         VitaSequenceLossLimiter l;
         l.start(0);
@@ -154,8 +225,57 @@ int main(int argc, char** argv)
         report("budget: the count resets", b.takeSuppressed() == 0);
         report("budget: held-back text",
                formatVitaSequenceLossSuppressed(12)
-                   == QStringLiteral("PanadapterStream: 12 VITA-49 sequence error(s) held back: "
-                                     "more than 8 line(s) in 10 s across all streams"));
+                   == QStringLiteral("PanadapterStream: 12 VITA-49 sequence error(s) held back "
+                                     "by the shared limit of 8 detailed warnings per window"));
+    }
+
+    const auto fillBudget = [](VitaSequenceLossBudget& budget, qint64 nowMs) {
+        for (int i = 0; i < VitaSequenceLossBudget::kLinesPerInterval; ++i) {
+            if (!budget.allow(nowMs)) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    {
+        VitaSequenceLossBudget budget;
+        report("backoff: two full windows need no refused requests",
+               fillBudget(budget, 0) && fillBudget(budget, 10000)
+                   && budget.takeSuppressed() == 0);
+        report("backoff: the third window lasts 20 seconds",
+               fillBudget(budget, 20000) && !budget.allow(39999));
+        report("backoff: the fourth window lasts 40 seconds",
+               fillBudget(budget, 40000) && !budget.allow(79999));
+        report("backoff: the fifth window lasts 60 seconds",
+               fillBudget(budget, 80000) && !budget.allow(139999));
+        report("backoff: later windows stay capped at 60 seconds",
+               fillBudget(budget, 140000) && !budget.allow(199999)
+                   && fillBudget(budget, 200000));
+        report("backoff: all refused requests carry forward",
+               budget.takeSuppressed() == 4);
+        report("backoff: a skipped window restores 10 seconds",
+               fillBudget(budget, 320000) && !budget.allow(329999)
+                   && budget.allow(330000));
+    }
+
+    {
+        VitaSequenceLossBudget budget;
+        report("backoff: establish two consecutive full windows",
+               fillBudget(budget, 0) && fillBudget(budget, 10000));
+        report("backoff: the extended window can finish under budget",
+               budget.allow(20000));
+        report("backoff: an under-budget window restores 10 seconds",
+               fillBudget(budget, 40000) && !budget.allow(49999)
+                   && fillBudget(budget, 50000));
+    }
+
+    {
+        VitaSequenceLossBudget budget;
+        report("backoff: an intervening light window breaks the streak",
+               fillBudget(budget, 0) && budget.allow(10000)
+                   && fillBudget(budget, 20000) && fillBudget(budget, 30000)
+                   && fillBudget(budget, 40000) && !budget.allow(49999));
     }
 
     {

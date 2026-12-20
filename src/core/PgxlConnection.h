@@ -69,6 +69,7 @@ public:
 signals:
     void connected();
     void disconnected();
+    void connectionLost();
     void connectionFailed(const QString& errorString);
     // An automatic attempt never reached the device over TCP; carries the host
     // it asked for. Not sent after a deliberate disconnect or once auth has

@@ -3,11 +3,31 @@
 #include "AppSettings.h"
 #include "MqttAntennaAlias.h"
 
+#include <QCoreApplication>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 
 namespace AetherSDR {
+
+QString mqttPlaintextPasswordWarning(const QString& host, bool useTls, bool hasPassword)
+{
+    if (useTls || !hasPassword) {
+        return {};
+    }
+    QString address = host.trimmed();
+    if (address.startsWith(QLatin1Char('[')) && address.endsWith(QLatin1Char(']'))) {
+        address = address.mid(1, address.size() - 2);
+    }
+    if (address.isEmpty() || address.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0
+        || address.compare(QLatin1String("localhost."), Qt::CaseInsensitive) == 0
+        || QHostAddress(address).isLoopback()) {
+        return {};
+    }
+    return QCoreApplication::translate(
+        "MqttSettings", "TLS is off. This broker's password can be sent without encryption.");
+}
 
 namespace {
 
@@ -24,7 +44,7 @@ namespace {
 //   }
 // Loading falls back to the eight legacy flat keys when absent; the first save
 // removes them. The password lives in the keychain (mqttKeychainService /
-// mqttKeychainKey), legacy fallback kLegacyPasswordKey.
+// mqttKeychainKey) or the session vault.
 constexpr const char* kMqttSettingsKey = "MqttSettings";
 
 // Legacy flat keys (pre-#3051 schema).  Read for one-shot migration on
@@ -41,7 +61,6 @@ constexpr const char* kMqttEnabledKey = "MqttEnabled";
 
 constexpr const char* kKeychainService = "AetherSDR";
 constexpr const char* kKeychainKey = "mqtt_password";
-constexpr const char* kLegacyPasswordKey = "MqttPass";
 
 QString trimmed(const QString& value)
 {
@@ -162,11 +181,6 @@ QString mqttKeychainService()
 QString mqttKeychainKey()
 {
     return QString::fromLatin1(kKeychainKey);
-}
-
-QString legacyMqttPasswordSettingKey()
-{
-    return QString::fromLatin1(kLegacyPasswordKey);
 }
 
 bool mqttConnectionEnabled()

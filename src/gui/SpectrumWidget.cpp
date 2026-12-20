@@ -75,6 +75,7 @@
 #include <QApplication>
 #include <QAccessible>
 #include <QAccessibleValueChangeEvent>
+#include <QAccessibleWidget>
 #include <QCoreApplication>
 #include <QCursor>
 #include <QGuiApplication>
@@ -2098,9 +2099,76 @@ void SpectrumWidget::applyNativeWindowIsolationPolicy()
 #endif
 }
 
+namespace {
+
+bool hasAdaptiveFilterMarkers(const SpectrumWidget::SliceOverlay& overlay)
+{
+    return overlay.adaptiveEnabled && (overlay.mode == QLatin1String("USB")
+                                    || overlay.mode == QLatin1String("LSB"));
+}
+
+class SpectrumWidgetAccessible final : public QAccessibleWidget {
+public:
+    explicit SpectrumWidgetAccessible(SpectrumWidget* spectrum)
+        : QAccessibleWidget(spectrum, QAccessible::Graphic) {}
+
+    QString text(QAccessible::Text kind) const override
+    {
+        const auto* spectrum = static_cast<const SpectrumWidget*>(widget());
+        if (kind == QAccessible::Value && spectrum) {
+            return spectrum->accessibleAdaptiveFilterSummary();
+        }
+#ifdef Q_OS_LINUX
+        // AT-SPI carries the text readout through Description, since Value is numeric.
+        if (kind == QAccessible::Description && spectrum) {
+            const QString description = QAccessibleWidget::text(kind);
+            const QString readout = spectrum->accessibleAdaptiveFilterSummary();
+            return description.isEmpty() ? readout : readout + QLatin1Char(' ') + description;
+        }
+#endif
+        return QAccessibleWidget::text(kind);
+    }
+};
+
+QAccessibleInterface* spectrumAccessibleFactory(const QString& key, QObject* object)
+{
+    if (key == QLatin1String("AetherSDR::SpectrumWidget")) {
+        if (auto* spectrum = qobject_cast<SpectrumWidget*>(object)) {
+            return new SpectrumWidgetAccessible(spectrum);
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
 SpectrumWidget::SpectrumWidget(QWidget* parent)
     : SPECTRUM_BASE_CLASS(parent)
 {
+    static const bool accessibleFactoryInstalled = [] {
+        QAccessible::installFactory(spectrumAccessibleFactory);
+        return true;
+    }();
+    Q_UNUSED(accessibleFactoryInstalled);
+    m_adaptiveAccessibilityTimer.setSingleShot(true);
+    m_adaptiveAccessibilityTimer.setInterval(250);
+    connect(&m_adaptiveAccessibilityTimer, &QTimer::timeout, this, [this]() {
+        if (!isVisible() || !QAccessible::isActive()) {
+            return;
+        }
+        const QString value = accessibleAdaptiveFilterSummary();
+        if (value == m_lastAdaptiveAccessibilityValue) {
+            return;
+        }
+        m_lastAdaptiveAccessibilityValue = value;
+#ifdef Q_OS_LINUX
+        QAccessibleEvent event(this, QAccessible::DescriptionChanged);
+#else
+        QAccessibleValueChangeEvent event(this, value);
+#endif
+        QAccessible::updateAccessibility(&event);
+    });
+
     // Container declaration — every token lookup made by this widget or
     // any of its children (without their own declaration) resolves
     // through the "spectrum" scope chain.  Token migration into this
@@ -2485,6 +2553,9 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
     // Send both bandwidth AND current center to prevent the radio from
     // auto-centering the panadapter (which causes band jumps).
     auto emitZoom = [this](double factor) {
+        if (m_spanControlFixed) {
+            return;
+        }
         // Clamp to limits so the final click always reaches the exact min/max,
         // matching mouse-drag which uses std::clamp (#1458).
         const double newBw = std::clamp(m_bandwidthMhz * factor, m_minBwMhz, m_maxBwMhz);
@@ -3472,6 +3543,7 @@ void SpectrumWidget::setFreqGridSpacing(int khz) {
     auto& s = AppSettings::instance();
     s.setValue(settingsKey("DisplayFreqGridSpacing"), QString::number(khz));
     s.save();
+    markStaticOverlayDirty("gridSpacing");
     if (m_showGrid) {
         markBackgroundOverlayDirty("grid");
     }
@@ -4860,13 +4932,15 @@ void SpectrumWidget::setWfLineDuration(int ms) {
 void SpectrumWidget::setSquelchLine(bool visible, int level)
 {
     const int clampedLevel = std::clamp(level, 0, 100);
-    const bool changed = (m_flexSquelchLineVisible != visible)
-        || (visible && m_flexSquelchLevel != clampedLevel);
-    m_flexSquelchLineVisible = visible;
-    m_flexSquelchLevel = clampedLevel;
-    if (!changed) {
+    // The timer changes only what is drawn. Periodic capability refreshes
+    // repeat the same request and must not restart a hidden manual line.
+    if (m_flexSquelchLineRequested == visible
+        && (!visible || m_flexSquelchLevel == clampedLevel)) {
         return;
     }
+    m_flexSquelchLineRequested = visible;
+    m_flexSquelchLineVisible = visible;
+    m_flexSquelchLevel = clampedLevel;
     markStaticOverlayDirty("squelch");
     // Manual SQL: 3 s auto-hide; each slider adjustment restarts the timer.
     // Auto SQL: line stays pinned to the tracked floor level — no timer.
@@ -4963,6 +5037,7 @@ void SpectrumWidget::setKiwiSdrSquelchLine(bool visible, int marginDb,
         m_kiwiSdrSquelchPinnedDisplayNorm = -1.0f;
         m_kiwiSdrSquelchPinnedDisplayNormValid = false;
     }
+    m_flexSquelchLineRequested = false;
     m_flexSquelchLineVisible = false;
     m_flexSquelchLevel = 0;
     const bool changed = shouldPin
@@ -5101,6 +5176,17 @@ void SpectrumWidget::drawSquelchLine(QPainter& p, const QRect& specRect)
 
 void SpectrumWidget::setAutoSquelchEnable(bool on, bool showFloor)
 {
+    const bool wasPinned = m_autoSquelchEnabled && m_autoSquelchFloorVisible;
+    if (m_flexSquelchLineRequested && wasPinned != (on && showFloor)
+        && !m_kiwiSdrWaterfallActive) {
+        m_flexSquelchLineVisible = true;
+        if (on && showFloor) {
+            m_squelchLineHideTimer->stop();
+        } else if (on) {
+            m_squelchLineHideTimer->start();
+        }
+        markStaticOverlayDirty("squelch");
+    }
     if (m_autoSquelchFloorVisible != showFloor) {
         m_autoSquelchFloorVisible = showFloor;
         markStaticOverlayDirty("autoSql");
@@ -7615,11 +7701,12 @@ void SpectrumWidget::showInterlockNotification(const QString& message,
     const bool txFailed = key.startsWith(QStringLiteral("tx-failed:"));
     raiseWarningCard(QStringLiteral("interlock.active"),
                      txFailed ? tr("TX failed") : txBlock ? tr("Transmit disabled") : tr("Notice"),
-                     text, durationMs);
+                     text, durationMs, {});
 }
 
 void SpectrumWidget::raiseWarningCard(const QString& id, const QString& title,
-                                     const QString& detail, int durationMs)
+                                     const QString& detail, int durationMs,
+                                     const QVector<PanadapterOverlayAction>& actions)
 {
     PanadapterOverlayMessage overlay;
     overlay.id = id;
@@ -7628,12 +7715,21 @@ void SpectrumWidget::raiseWarningCard(const QString& id, const QString& title,
     overlay.timeoutMs = qMax(1, durationMs);
     overlay.dismissible = true;
     overlay.tone = PanadapterOverlayMessageTone::Warning;
+    overlay.actions = actions;
     upsertOverlayMessage(std::move(overlay));
 }
 
 void SpectrumWidget::showNoticeCard(const QString& detail,
                                     const QString& id,
                                     int durationMs)
+{
+    showNoticeCard(detail, id, durationMs, {});
+}
+
+void SpectrumWidget::showNoticeCard(const QString& detail,
+                                    const QString& id,
+                                    int durationMs,
+                                    const QVector<PanadapterOverlayAction>& actions)
 {
     const QString text = detail.trimmed();
     if (text.isEmpty() || id.trimmed().isEmpty()) {
@@ -7648,7 +7744,7 @@ void SpectrumWidget::showNoticeCard(const QString& detail,
     //
     // Never "Transmit disabled". Nothing here is refusing to key, and a card
     // that says otherwise teaches the operator to distrust the one that means it.
-    raiseWarningCard(id.trimmed(), tr("Notice"), text, durationMs);
+    raiseWarningCard(id.trimmed(), tr("Notice"), text, durationMs, actions);
 }
 
 void SpectrumWidget::showTxFilterNotification(const QString& title,
@@ -7662,7 +7758,7 @@ void SpectrumWidget::showTxFilterNotification(const QString& title,
     // and so it never collides with "interlock.active" -- the two describe
     // different things and either must be able to appear without evicting the
     // other.
-    raiseWarningCard(QStringLiteral("txfilter.audio-loss"), title, detail, durationMs);
+    raiseWarningCard(QStringLiteral("txfilter.audio-loss"), title, detail, durationMs, {});
 }
 
 void SpectrumWidget::drawConnectionAnimation(QPainter& p, const QRect& contentRect)
@@ -8761,6 +8857,7 @@ void SpectrumWidget::setSliceOverlay(int sliceId, double freq, int fLow, int fHi
             markOverlayDirty("slice");
         }
     }
+    scheduleAdaptiveAccessibilityUpdate();
 }
 
 void SpectrumWidget::setSliceOverlayInCapture(int sliceId, bool inCapture)
@@ -8789,6 +8886,7 @@ void SpectrumWidget::setSliceOverlayAdaptive(int sliceId, bool enabled)
     auto& o = m_sliceOverlays[idx];
     if (o.adaptiveEnabled == enabled) return;
     o.adaptiveEnabled = enabled;
+    scheduleAdaptiveAccessibilityUpdate();
     markFrequencyOverlayDirty("sliceAdaptive");
 }
 
@@ -8799,7 +8897,39 @@ void SpectrumWidget::setSliceOverlayAdaptiveActive(int sliceId, bool active)
     auto& o = m_sliceOverlays[idx];
     if (o.adaptiveActive == active) return;
     o.adaptiveActive = active;
+    scheduleAdaptiveAccessibilityUpdate();
     markFrequencyOverlayDirty("sliceAdaptive");
+}
+
+QString SpectrumWidget::accessibleAdaptiveFilterSummary() const
+{
+    QStringList markers;
+    for (const SliceOverlay& overlay : m_sliceOverlays) {
+        if (!hasAdaptiveFilterMarkers(overlay)) {
+            continue;
+        }
+        const qint64 edge1 = qAbs(qint64{overlay.filterLowHz});
+        const qint64 edge2 = qAbs(qint64{overlay.filterHighHz});
+        const QString status = overlay.adaptiveActive ? tr("AUTO engaged") : tr("AUTO idle");
+        const QString summary = tr("Slice %1. %2. Audio low cut %L3 Hz. High cut %L4 Hz.")
+            .arg(SliceLabel::plainText(overlay.sliceId, overlay.perClientLetter), status)
+            .arg(std::min(edge1, edge2))
+            .arg(std::max(edge1, edge2));
+        if (overlay.isActive) {
+            markers.prepend(summary);
+        } else {
+            markers.append(summary);
+        }
+    }
+    return markers.isEmpty() ? tr("No adaptive RX filter markers on this panadapter.")
+                             : markers.join(QLatin1Char(' '));
+}
+
+void SpectrumWidget::scheduleAdaptiveAccessibilityUpdate()
+{
+    if (isVisible() && QAccessible::isActive() && !m_adaptiveAccessibilityTimer.isActive()) {
+        m_adaptiveAccessibilityTimer.start();
+    }
 }
 
 void SpectrumWidget::setCapturePlacementAction(QAction* action)
@@ -8830,14 +8960,12 @@ void SpectrumWidget::setViewLocked(bool locked)
         return;
     }
     if (locked) {
-        // A restore or the bridge can lock mid-gesture. A span drag ends here
-        // and a zoom still settling lands now, so nothing moves the view once
-        // it is locked; a pan drag already goes inert under the lock.
-        if (m_draggingBandwidth) {
-            endBandwidthDrag();
-            m_spotClickConsumed = true;  // the press began a drag, not a click
-        } else {
-            finishFrequencyRangeSettleUpdate();
+        // A restore or the bridge can lock mid-gesture. The span gesture is
+        // dropped, not landed. A pan drag goes inert under the lock, so the
+        // owner re-pushes the radio's range once it is released.
+        discardSpanGesture();
+        if (m_draggingPan && !m_kiwiSdrDisplaySourceKiwi) {
+            deferIncomingRange(m_centerMhz, m_bandwidthMhz);
         }
     }
     m_viewLocked = locked;
@@ -8994,6 +9122,7 @@ void SpectrumWidget::setSliceOverlayLetter(int sliceId, const QString& letter)
         if (so.sliceId == sliceId) {
             if (so.perClientLetter == letter) return;
             so.perClientLetter = letter;
+            scheduleAdaptiveAccessibilityUpdate();
             markFrequencyOverlayDirty("sliceLetter");
             return;
         }
@@ -9007,6 +9136,7 @@ void SpectrumWidget::removeSliceOverlay(int sliceId)
         return;
     }
     m_sliceOverlays.remove(idx);
+    scheduleAdaptiveAccessibilityUpdate();
     markFrequencyOverlayDirty("sliceRemove");
 }
 
@@ -9032,6 +9162,22 @@ void SpectrumWidget::setSplitPair(int rxSliceId, int txSliceId)
     }
 }
 
+QVariantMap SpectrumWidget::automationSliceOverlay(int sliceId) const
+{
+    const int index = overlayIndex(sliceId);
+    if (index < 0) {
+        return {};
+    }
+    const SliceOverlay& overlay = m_sliceOverlays.at(index);
+    return {
+        {QStringLiteral("splitPartnerId"), overlay.splitPartnerId},
+        {QStringLiteral("markerWidth"), overlay.markerWidth},
+        {QStringLiteral("filterEdgesHidden"), overlay.filterEdgesHidden},
+        {QStringLiteral("adaptiveEnabled"), overlay.adaptiveEnabled},
+        {QStringLiteral("adaptiveActive"), overlay.adaptiveActive},
+    };
+}
+
 // ─── Legacy single-slice convenience wrappers ────────────────────────────────
 
 void SpectrumWidget::setVfoFrequency(double freqMhz)
@@ -9055,6 +9201,7 @@ void SpectrumWidget::setVfoFilter(int lowHz, int highHz)
     }
     o->filterLowHz = lowHz;
     o->filterHighHz = highHz;
+    scheduleAdaptiveAccessibilityUpdate();
     markFrequencyOverlayDirty("vfoFilter");
 }
 
@@ -10550,8 +10697,8 @@ void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
             return;
         }
 
-        if (m_viewLocked) {
-            ev->accept();  // frozen range: no span drag
+        if (m_viewLocked || m_spanControlFixed) {
+            ev->accept();
             return;
         }
         m_draggingBandwidth = true;
@@ -11518,6 +11665,51 @@ void SpectrumWidget::endBandwidthDrag()
     finishFrequencyRangeSettleUpdate();
 }
 
+// The range can no longer change (the span became fixed or the view locked),
+// so the span gesture in flight requests nothing more. The owner re-pushes the
+// radio's geometry instead of the preview landing. Pan and VFO drags own the
+// view until their release, so the re-sync waits for them.
+void SpectrumWidget::discardSpanGesture()
+{
+    if (!frequencyRangeGestureActive() && !m_frequencyRangeCommandThrottle.hasPending()) {
+        return;
+    }
+    if (m_draggingBandwidth) {
+        m_draggingBandwidth = false;
+        m_spotClickConsumed = true;  // the press began a drag, not a click
+        setSpectrumCursor(Qt::CrossCursor);
+    }
+    m_frequencyRangeSettlePending = false;
+    m_frequencyRangePendingValid = false;
+    m_frequencyRangeCommandThrottle.clear();
+    for (QTimer* timer : {m_frequencyRangeSettleTimer, m_frequencyRangeCommandTimer}) {
+        if (timer) { timer->stop(); }
+    }
+    // A pane still showing KiwiSDR owns its range, and on leaving KiwiSDR
+    // MainWindow's reconcile brings the radio to this view: no re-sync.
+    const bool resync = !m_kiwiSdrDisplaySourceKiwi;
+    if (m_draggingPan || m_draggingVfo) {
+        // A pan drag shares the zoom's preview and commits it on release; a
+        // VFO drag does not, so the dropped zoom's preview lands here.
+        if (!m_draggingPan) {
+            commitFrequencyPreview();
+        }
+        if (resync) {
+            deferIncomingRange(m_centerMhz, m_bandwidthMhz);
+        }
+        return;
+    }
+    commitFrequencyPreview();
+    if (resync) {
+        emit panGeometryResyncNeeded();
+    }
+    if (m_dssZoomFloorSyncTimer) {
+        m_dssZoomFloorSyncTimer->stop();
+    }
+    armDssZoomFloorSyncAfterSettle();
+    emit frequencyRangeSettled(m_centerMhz, m_bandwidthMhz);
+}
+
 void SpectrumWidget::beginPanDrag(const QMouseEvent& press)
 {
     m_draggingPan = true;
@@ -11902,6 +12094,7 @@ void SpectrumWidget::mouseMoveEvent(QMouseEvent* ev)
         } else {
             ao->filterHighHz = hz;
         }
+        scheduleAdaptiveAccessibilityUpdate();
         markFrequencyOverlayDirty("filterDrag");
         emit filterChangeRequested(ao->filterLowHz, ao->filterHighHz);
         ev->accept();
@@ -11954,6 +12147,8 @@ void SpectrumWidget::mouseMoveEvent(QMouseEvent* ev)
         const QRect wfRect(0, wfY, width(), height() - wfY);
         if (waterfallLiveButtonRect(wfRect).contains(ev->position().toPoint())) {
             setSpectrumCursor(Qt::PointingHandCursor);
+        } else if (m_viewLocked || m_spanControlFixed) {
+            setSpectrumCursor(Qt::CrossCursor);  // the span drag is refused here
         } else {
             setSpectrumCursor(Qt::SizeHorCursor);
         }
@@ -12539,13 +12734,20 @@ void SpectrumWidget::coalescedUpdate()
     }
 }
 
+const QImage& SpectrumWidget::scaledBackground(const QSize& size)
+{
+    if (m_bgScaledSize != size) {
+        m_bgScaled = loadScaledBackgroundImage(m_bgImagePath, size);
+        m_bgScaledSize = size;
+    }
+    return m_bgScaled;
+}
+
 void SpectrumWidget::setBackgroundImage(const QString& path)
 {
     m_bgImagePath = path;
-#ifndef AETHER_GPU_SPECTRUM
     m_bgScaled = {};
     m_bgScaledSize = {};
-#endif
     if (!path.isEmpty()) {
         QImageReader reader(path);
         const bool readable = reader.canRead();
@@ -12631,8 +12833,8 @@ bool SpectrumWidget::event(QEvent* ev)
 bool SpectrumWidget::applyAnchoredZoom(double bandwidthFactor,
                                        const QPointF& globalPosition)
 {
-    // A locked view's range is frozen, whichever pinch path got here.
-    if (m_viewLocked) {
+    // An anchored center is meaningful only if the span can change too.
+    if (m_viewLocked || m_spanControlFixed) {
         return true;
     }
     // No-op (and NaN/non-positive) factors are consumed but change nothing.
@@ -12787,6 +12989,11 @@ void SpectrumWidget::wheelEvent(QWheelEvent* ev)
     const int mx = static_cast<int>(ev->position().x());
     const int rightStripW = (ev->position().y() >= wfY) ? waterfallStripWidth() : DBM_STRIP_W;
     if (mx >= width() - rightStripW) {
+        ev->accept();
+        return;
+    }
+
+    if ((ev->modifiers() & Qt::ControlModifier) && m_spanControlFixed) {
         ev->accept();
         return;
     }
@@ -15474,8 +15681,7 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                 QPainter bp(&m_overlayBg);
                 bp.setRenderHint(QPainter::Antialiasing, false);
                 if (!m_bgImagePath.isEmpty()) {
-                    const QImage scaledBg =
-                        loadScaledBackgroundImage(m_bgImagePath, specRect.size());
+                    const QImage& scaledBg = scaledBackground(specRect.size());
                     if (!scaledBg.isNull()) {
                         bp.setOpacity(1.0 - m_bgOpacity / 100.0);
                         bp.drawImage(specRect.topLeft(), scaledBg);
@@ -15485,8 +15691,7 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                 drawGrid(bp, specRect);
             } else if (!m_bgImagePath.isEmpty()) {
                 m_overlayBg.setDevicePixelRatio(1.0);
-                const QImage scaledBg =
-                    loadScaledBackgroundImage(m_bgImagePath, m_bgGpuTexSize);
+                const QImage& scaledBg = scaledBackground(m_bgGpuTexSize);
                 if (!scaledBg.isNull()) {
                     QPainter bp(&m_overlayBg);
                     bp.setRenderHint(QPainter::Antialiasing, false);
@@ -16071,18 +16276,19 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             const int specPhDev = qMax(1, qRound(specH * fbDpr));
             const double sc = qMin(1.0, qMin(double(kDssMaxW) / specPwDev,
                                              double(kDssMaxH) / specPhDev));
-            const int dssW = qMax(2, static_cast<int>(specPwDev * sc));
-            const int dssH = qMax(2, static_cast<int>(specPhDev * sc));
-            const QImage& surf = buildDssImage(QSize(dssW, dssH), 0,
-                                               dssFrameFloorDbm);
+            // Keep the RGBA8 allocation even-aligned for older D3D11 drivers.
+            const QSize dssSize = evenAlignedRhiSize(QSize(
+                qMax(2, static_cast<int>(specPwDev * sc)),
+                qMax(2, static_cast<int>(specPhDev * sc))));
+            const QImage& surf = buildDssImage(dssSize, 0, dssFrameFloorDbm);
             // m_dssGpuTex/m_dssSrb/m_ovSampler come from initOverlayPipeline();
             // guard against a partial GPU init (OOM / device loss) so the
             // fallback never dereferences a null resource.
             if (!surf.isNull() && m_dssGpuTex && m_dssSrb && m_ovSampler) {
-                if (m_dssTexW != dssW || m_dssTexH != dssH) {
-                    m_dssTexW = dssW;
-                    m_dssTexH = dssH;
-                    m_dssGpuTex->setPixelSize(QSize(dssW, dssH));
+                if (m_dssTexW != dssSize.width() || m_dssTexH != dssSize.height()) {
+                    m_dssTexW = dssSize.width();
+                    m_dssTexH = dssSize.height();
+                    m_dssGpuTex->setPixelSize(dssSize);
                     m_dssGpuTex->create();
                     m_dssSrb->setBindings({
                         QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, m_dssGpuTex, m_ovSampler),
@@ -16615,13 +16821,10 @@ void SpectrumWidget::paintEvent(QPaintEvent* ev)
         // Composition z-order: bg fill → bg image → grid → FFT trace.
         p.fillRect(specRect, m_bgFillColor);
         if (!m_bgImagePath.isEmpty()) {
-            if (m_bgScaledSize != specRect.size()) {
-                m_bgScaled = loadScaledBackgroundImage(m_bgImagePath, specRect.size());
-                m_bgScaledSize = specRect.size();
-            }
-            if (!m_bgScaled.isNull()) {
+            const QImage& scaledBg = scaledBackground(specRect.size());
+            if (!scaledBg.isNull()) {
                 p.setOpacity(1.0 - m_bgOpacity / 100.0);
-                p.drawImage(specRect.topLeft(), m_bgScaled);
+                p.drawImage(specRect.topLeft(), scaledBg);
                 p.setOpacity(1.0);
             }
         }
@@ -18477,10 +18680,6 @@ void SpectrumWidget::drawSmartMtrValueLabels(QPainter& p)
     }
 }
 
-// TODO(a11y): QAccessibleInterface needed — the adaptive-filter markers drawn
-// here (edge triangles, audio low/high cut labels, AUTO status ball) are
-// data-bearing content a screen reader can't introspect. Expose via a
-// SpectrumWidget QAccessibleInterface. Tracked in aethersdr/AetherSDR#3957.
 SpectrumWidget::DssDepthGeometry
 SpectrumWidget::buildDssDepthGeometry(const QRect& specRect,
                                       float floorDbm) const
@@ -19046,9 +19245,7 @@ void SpectrumWidget::drawSliceMarkers(QPainter& p, const QRect& specRect, const 
         // body. Shown whenever the feature is enabled (even at the baseline
         // width); hidden only when the passband is too narrow to read two
         // markers. White (#ffffff) to match the SmartMTR extreme triangles.
-        const bool adaptiveSsb = so.adaptiveEnabled &&
-            (so.mode == QStringLiteral("USB") || so.mode == QStringLiteral("LSB"));
-        if (adaptiveSsb && fW >= 14) {
+        if (hasAdaptiveFilterMarkers(so) && fW >= 14) {
             float floorDbm = m_measuredNoiseFloorDbm;
             float norm;
             if (floorDbm > -500.0f && m_dynamicRange > 0.0f) {
