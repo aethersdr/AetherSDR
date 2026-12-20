@@ -74,7 +74,7 @@ If the tuner starts a tune by itself (AUTO) while a command is on its way, the c
 
 An L or C change made on the air may not last: after you unkey and key again, the tuner can return to its stored match. Press **STORE** to keep a setting in the tuner's memory.
 
-**STORE** saves the L and C in use in the tuner's memory for this frequency. It is sent only when you press it.
+**STORE** saves the L and C in use in the tuner's memory for this frequency. It is sent only when you press it. For 3 seconds afterwards the key shows the result: green **ACK'D** when the tuner acknowledged it, red **NO REPLY** when it did not answer (it is not sent again). An acknowledgement does not prove the memory changed: the tuner's memory cannot be read back, and the tuner does not store a setting over SWR 3.0. One beep from the tuner means the memory was overwritten.
 
 **C TX** / **C ANT** shows which side of the coil the capacitor bank is on, the transmitter side or the antenna side. Press it to switch sides. It works only while the radio receives.
 

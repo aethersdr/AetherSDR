@@ -69,6 +69,12 @@ private:
 
     QJsonObject m_snap;
     QTimer m_refusalTimer;
+    // STORE flashes its result for 3 s: "good" ACK'D (the tuner acknowledged)
+    // or "bad" NO REPLY. An acknowledgement is not proof the memory changed.
+    void flashStore(const QString& flash);
+    bool m_storePending = false;  // a STORE was sent; its result not yet seen
+    QString m_storeFlash;  // "", "good" or "bad"
+    QTimer m_storeFlashTimer;
 };
 
 }  // namespace AetherSDR

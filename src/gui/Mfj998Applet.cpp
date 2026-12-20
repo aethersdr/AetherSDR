@@ -60,7 +60,12 @@ QString buttonStyle()
         "QPushButton[lit=\"true\"] { background: {{color.accent.success}}; border: 1px solid {{color.accent.success}}; "
         "color: {{color.background.0}}; }"
         "QPushButton:disabled { background: {{color.background.0}}; border: 1px solid {{color.border.subtle}}; "
-        "color: {{color.text.disabled}}; }");
+        "color: {{color.text.disabled}}; }"
+        // STORE's 3 s result flash, shown even while the key is dimmed.
+        "QPushButton[flash=\"good\"] { background: {{color.accent.success}}; border: 1px solid {{color.accent.success}}; "
+        "color: {{color.background.0}}; }"
+        "QPushButton[flash=\"bad\"] { background: {{color.accent.danger}}; border: 1px solid {{color.accent.danger}}; "
+        "color: {{color.background.0}}; }");
 }
 
 // A read-only tile: neutral, or green / orange / red by its "tone" property.
@@ -301,6 +306,9 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
     m_refusalTimer.setSingleShot(true);
     m_refusalTimer.setInterval(6000);
     connect(&m_refusalTimer, &QTimer::timeout, m_refusal, &QLabel::clear);
+    m_storeFlashTimer.setSingleShot(true);
+    m_storeFlashTimer.setInterval(3000);
+    connect(&m_storeFlashTimer, &QTimer::timeout, this, [this]() { flashStore(QString()); });
     refresh();
 }
 
@@ -383,11 +391,47 @@ void Mfj998Applet::showRefusal(const QString& reason)
     m_refusalTimer.start();
 }
 
+void Mfj998Applet::flashStore(const QString& flash)
+{
+    m_storeFlash = flash;
+    m_store->setText(flash == QLatin1String("good") ? tr("ACK'D") : flash == QLatin1String("bad") ? tr("NO REPLY") : tr("STORE"));
+    m_store->setProperty("flash", flash);
+    m_store->style()->unpolish(m_store);
+    m_store->style()->polish(m_store);
+    if (flash.isEmpty()) {
+        m_storeFlashTimer.stop();
+    } else {
+        m_storeFlashTimer.start();
+    }
+    refresh();
+}
+
 void Mfj998Applet::setSnapshot(const QJsonObject& snapshot)
 {
+    // STORE: "sending", then its result. Flash the result on the key.
+    const QJsonObject cmd = snapshot.value("lastCommand").toObject();
+    const bool isStore = cmd.value("what").toString() == QLatin1String("store memory");
+    const QString result = cmd.value("result").toString();
+    QString flash;
+    if (isStore && result == QLatin1String("sending")) {
+        m_storePending = true;
+    } else if (m_storePending && isStore) {
+        m_storePending = false;
+        if (cmd.value("ok").toBool()) {
+            flash = QStringLiteral("good");
+        } else if (result.startsWith(QLatin1String("sent, no reply"))) {
+            flash = QStringLiteral("bad");
+        }
+    } else if (m_storePending && !isStore) {
+        m_storePending = false;  // another command replaced it
+    }
     m_snap = snapshot;
     updatePower();
-    refresh();
+    if (!flash.isEmpty()) {
+        flashStore(flash);  // refreshes
+    } else {
+        refresh();
+    }
 }
 
 void Mfj998Applet::updatePower()
@@ -554,6 +598,15 @@ void Mfj998Applet::refresh()
     m_mode->setText(mode == QLatin1String("semi") ? tr("SEMI") : mode == QLatin1String("auto") ? tr("AUTO") : tr("MODE —"));
     enableWithReason(m_mode, rx, tr("Switch between AUTO and SEMI tuning. Receive only."));
     enableWithReason(m_store, ctl, tr("Store L and C in the tuner's memory for this frequency. The tuner does not store a setting over SWR 3.0."));
+    if (m_storeFlash == QLatin1String("good")) {
+        m_store->setToolTip(tr("ACK'D: the tuner acknowledged STORE. Its memory cannot be read back, and it does not store a "
+                               "setting over SWR 3.0: one beep from the tuner means the memory was overwritten."));
+        m_store->setAccessibleDescription(m_store->toolTip());
+    } else if (m_storeFlash == QLatin1String("bad")) {
+        m_store->setToolTip(tr("NO REPLY: the tuner did not answer STORE. It was not sent again; the setting may or may not "
+                               "have been stored."));
+        m_store->setAccessibleDescription(m_store->toolTip());
+    }
 
     // Capacitor side: shown on its key; a press toggles it (04 00). Receive only.
     const QString side = lc.value("cSide").toString();

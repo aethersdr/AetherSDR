@@ -7,10 +7,12 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QEventLoop>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QPushButton>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <cstdio>
@@ -235,6 +237,41 @@ int main(int argc, char** argv)
     done["lastTune"] = lt;
     applet->setSnapshot(done);
     report("last tune tooltip names the source", label(applet, "Last tune")->toolTip().contains("Started by the tuner's AUTO mode"));
+    // STORE: "sending", then the tuner's acknowledgement: the key flashes ACK'D.
+    QJsonObject st = json(kTuneReady);
+    QJsonObject c;
+    c["what"] = QStringLiteral("store memory");
+    c["result"] = QStringLiteral("sending");
+    c["ok"] = true;
+    st["lastCommand"] = c;
+    applet->setSnapshot(st);
+    report("STORE sending: no flash yet", key(applet, "Store L and C for this frequency")->text() == "STORE");
+    c["result"] = QStringLiteral("done (reply FE FE 30 00 00 00 D0 FD)");
+    st["lastCommand"] = c;
+    applet->setSnapshot(st);
+    report("STORE acknowledged: key flashes green ACK'D", key(applet, "Store L and C for this frequency")->text() == "ACK'D"
+           && key(applet, "Store L and C for this frequency")->property("flash").toString() == "good"
+           && key(applet, "Store L and C for this frequency")->accessibleDescription().contains("acknowledged"));
+    save(&frame, "mfj998-store-ackd");
+    applet->setSnapshot(st);  // the same result again: no new flash state change
+    report("STORE: the same result does not flash again", key(applet, "Store L and C for this frequency")->text() == "ACK'D");
+    c["result"] = QStringLiteral("sending");
+    st["lastCommand"] = c;
+    applet->setSnapshot(st);
+    c["result"] = QStringLiteral("sent, no reply - not sent again; there is no read-back for it");
+    c["ok"] = false;
+    st["lastCommand"] = c;
+    applet->setSnapshot(st);
+    report("STORE no reply: key flashes red NO REPLY", key(applet, "Store L and C for this frequency")->text() == "NO REPLY"
+           && key(applet, "Store L and C for this frequency")->property("flash").toString() == "bad");
+    save(&frame, "mfj998-store-noreply");
+    {
+        QEventLoop wait;
+        QTimer::singleShot(3200, &wait, &QEventLoop::quit);
+        wait.exec();
+    }
+    report("STORE flash ends after 3 s", key(applet, "Store L and C for this frequency")->text() == "STORE"
+           && key(applet, "Store L and C for this frequency")->property("flash").toString().isEmpty());
     QJsonObject ampOff = json(kTuneReady);
     ampOff["tuneReady"] = QStringLiteral("ampbypassoff");
     applet->setSnapshot(ampOff);
