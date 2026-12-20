@@ -10480,6 +10480,7 @@ void AudioEngine::setDaxTxMode(bool on)
                        << (on ? "enabled" : "disabled")
                        << "route=" << (m_daxTxUseRadioRoute ? "radio-dax" : "float32-dax-tx")
                        << "stream=0x" + QString::number(m_txStreamId, 16);
+        emit daxTxModeChanged(on);
     }
 }
 

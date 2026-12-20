@@ -467,6 +467,10 @@ int ep6Samples(std::span<const std::uint8_t> pkt,
 int ep6SamplesMulti(std::span<const std::uint8_t> pkt,
                     std::span<std::vector<std::complex<float>>> out) noexcept;
 
+int ep6SamplesMulti(std::span<const std::uint8_t> pkt,
+                    std::span<std::vector<std::complex<float>>> out,
+                    std::vector<std::int16_t>& mic) noexcept;
+
 [[nodiscard]] constexpr double hl2TemperatureCelsius(int raw) noexcept
 {
     return (3.26 * (static_cast<double>(raw) / 4096.0) - 0.5) / 0.01;
