@@ -759,6 +759,7 @@ RadioCapabilities FlexBackend::capabilities() const
     // squelch_level 0..100 is dBm above -160 on the calibrated pan axis, in
     // eligible voice modes, so the pan floor plus a margin is the level to send.
     caps.squelchLevelScale = legacyDbmSquelchScale();
+    caps.squelchLevelScale->perModeMemory = true;
     caps.squelchLevelScale->controlUnavailableModes = {
         "DIGU", "DIGL", "RTTY", "NT", "CW", "CWU", "CWL", "DFM"};
 

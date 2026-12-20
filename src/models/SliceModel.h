@@ -205,7 +205,9 @@ public:
     // Display-owned Auto intent is local to this receiver's lifetime. It is
     // separate from engine-owned Auto and never replays radio state on reconnect.
     bool restoreManualSquelchAfterMode() const { return m_restoreManualSquelchAfterMode; }
+    bool squelchAwaitingModeReport() const { return m_squelchRecoveryAwaitingModeReport; }
     void setRestoreManualSquelchAfterMode(bool restore);
+    void suspendSquelchForDataMode();
     void restoreManualSquelchAfterModeChange();
     bool displayAutoSquelch() const { return m_displayAutoSquelch; }
     std::optional<int> displayAutoSquelchMarginDb() const { return m_displayAutoSquelchMarginDb; }
@@ -218,7 +220,14 @@ public:
     void setAutomaticSquelch(bool enabled, int marginDb);
     // Only inbound reports establish current-session truth; local setters do not.
     bool squelchStateKnown() const { return m_squelchOnKnown && m_squelchLevelKnown; }
-    void invalidateSquelchState() { m_squelchOnKnown = false; m_squelchLevelKnown = false; setRestoreManualSquelchAfterMode(false); m_squelchRecoveryAwaitingModeReport = false; setDisplayAutoSquelch(false); }
+    void invalidateSquelchState() {
+        m_squelchOnKnown = false;
+        m_squelchLevelKnown = false;
+        m_squelchOnReportedForMode = false;
+        setRestoreManualSquelchAfterMode(false);
+        m_squelchRecoveryAwaitingModeReport = false;
+        setDisplayAutoSquelch(false);
+    }
     bool    squelchOn()   const { return m_squelchOn; }
     bool    flexSquelchOn() const { return m_squelchOn; }
     bool    receiveSquelchOn() const { return m_externalReceiveAudioReplacement
@@ -477,6 +486,7 @@ signals:
     void receiveObservationChanged();
     void dspParametersChanged();
     void receiveModeReported(); // including same-value reports after an intent
+    void squelchModeReportSettled(); // first readback after an optimistic mode change
     // Legacy local-intent notifications, not backend dispatch. In particular,
     // linked slices consume frequencyChanged BEFORE frequencyCommandIssued
     // arms their echo expectation. Status application emits neither request.
@@ -808,6 +818,8 @@ private:
     QString m_agcMode{"med"};
     int     m_agcThreshold{65};
     int     m_agcOffLevel{10};
+    bool m_perModeSquelchMemory{false};
+    bool m_squelchOnReportedForMode{false};
     bool m_restoreManualSquelchAfterMode{false};
     bool m_manualSquelchRestoreSent{false};
     QString m_manualSquelchRestoreMode;

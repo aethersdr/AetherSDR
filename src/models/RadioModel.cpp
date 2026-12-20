@@ -11060,6 +11060,7 @@ void RadioModel::wireSliceReceiveIntentsToBackend(SliceModel* s)
     const QPointer<SliceModel> source(s);
     const RadioCapabilities caps = backendCapabilities();
     s->m_autoAgcThresholdSupported = caps.autoAgcThresholdControl.has_value();
+    s->m_perModeSquelchMemory = caps.squelchLevelScale && caps.squelchLevelScale->perModeMemory;
     s->setAdaptiveFilterAvailable(caps.filterControlForSlice(s->sliceId()).presets.isEmpty());
     if (!owner || !source) {
         return;
