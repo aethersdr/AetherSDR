@@ -103,6 +103,8 @@ typedef struct {
     /* Test mode: disable unsync after this many seconds (0 = disabled) */
     float disable_unsync;
 
+    /* Architecture (for Opus math functions) */
+    int arch;
 } rade_rx_state;
 
 /*---------------------------------------------------------------------------*\

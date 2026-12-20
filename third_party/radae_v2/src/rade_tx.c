@@ -33,6 +33,9 @@
   SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
+#include "config.h"
+#include "cpu_support.h"
+
 #include "rade_tx.h"
 #include "rade_enc_data.h"
 #include <string.h>
@@ -49,6 +52,7 @@ int rade_tx_init(rade_tx_state *tx, const RADEEnc *enc_model, int bottleneck, in
     tx->auxdata = auxdata;
     tx->num_features = RADE_NUM_FEATURES + (auxdata ? 1 : 0);
     tx->bpf_en = bpf_en;
+    tx->arch = opus_select_arch();
 
     /* Initialize OFDM modulator */
     rade_ofdm_init(&tx->ofdm, bottleneck);
@@ -123,7 +127,6 @@ int rade_tx_process(rade_tx_state *tx, RADE_COMP *tx_out, const float *features_
     int num_features = tx->num_features;
     int num_used_features = RADE_NUM_FEATURES;
     int nb_total_features = RADE_NB_TOTAL_FEATURES;
-    int arch = 0;  /* CPU architecture for optimized routines */
 
     /* Number of encoder calls per modem frame */
     int n_feature_vecs = Nzmf * enc_stride;
@@ -155,7 +158,7 @@ int rade_tx_process(rade_tx_state *tx, RADE_COMP *tx_out, const float *features_
 
         /* Run core encoder */
         rade_core_encoder(&tx->enc_state, &tx->enc_model,
-                         &z[c * latent_dim], enc_features, arch, tx->bottleneck);
+                         &z[c * latent_dim], enc_features, tx->arch, tx->bottleneck);
     }
 
     /* Modulate latent vectors to IQ samples */

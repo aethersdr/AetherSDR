@@ -56,6 +56,7 @@ typedef struct {
                                      RADEv2Transmitter, which filters data and EOO through
                                      the same persistent filter (a real SSB radio's front
                                      end doesn't distinguish data samples from EOO ones) */
+    int arch;                    /* for Opus math functions */
 } rade_tx_v2_state;
 
 /* Initialise V2 transmitter (loads built-in weights).

@@ -173,6 +173,8 @@ typedef struct {
     /* Verbosity */
     int verbose;
 
+    /* Architecture (for Opus math functions) */
+    int arch;
 } rade_rx_v2_state;
 
 /*---------------------------------------------------------------------------*\

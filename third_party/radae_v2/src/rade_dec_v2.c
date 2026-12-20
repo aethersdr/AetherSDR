@@ -40,9 +40,7 @@
      output:    928 -> 84   linear  (FRAMES_PER_STEP * NUM_FEATURES)
 */
 
-#ifdef HAVE_CONFIG_H
 #include "config.h"
-#endif
 
 #include "rade_dec_v2.h"
 #include "rade_v2_constants.h"

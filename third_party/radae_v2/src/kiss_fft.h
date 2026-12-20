@@ -1,3 +1,5 @@
+/* Part of KISS FFT. Copyright (c) 2003-2010, Mark Borgerding; BSD 3-Clause
+   licence, as given in full in kiss_fft.c. */
 #ifndef KISS_FFT_H
 #define KISS_FFT_H
 

@@ -668,11 +668,17 @@ if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
     # than one per codec version. Upstream's copy is kept for reference only.
     #
     # But V2 needs one thing V1 does not: MAX_CONV_INPUTS_ALL raised from 1536
-    # to 2048, for decoder conv layers up to 1792 inputs. Upstream ships that as
-    # src/opus-nnet.c.diff and applies it alongside opus-nnet.h.diff; our
-    # pre-baked snapshot carries only the .h change. Without it V2 builds and
-    # links cleanly and then aborts on the first rade_tx() — and under NDEBUG
-    # would write past the buffer instead of asserting.
+    # to 2048, for decoder conv layers up to 1792 inputs. Our pre-baked snapshot
+    # carries only the matching .h change. Without it V2 builds and links
+    # cleanly and then aborts on the first rade_tx() — and under NDEBUG would
+    # write past the buffer instead of asserting.
+    #
+    # At v2.0.0 upstream stopped shipping this as src/opus-nnet.{c,h}.diff and
+    # applies cmake/PatchOpus.cmake instead, which is vendored alongside ours
+    # for reference. We still need OUR script rather than theirs: theirs runs
+    # inside upstream's own BuildOpus.cmake, which downloads Opus 1.6.1 from
+    # xiph.org at configure time. AetherSDR builds Opus offline from
+    # third_party/opus-rade, so the hook below is what carries the change.
     #
     # Applied POST-EXTRACT and only on this path, so the V1 build is untouched
     # (an empty PATCH_COMMAND is a no-op). TEMPORARY: fold both patches into
@@ -689,6 +695,10 @@ if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
     # the same reason.
     set(RADE_SOURCES
         ${RADE_V2_DIR}/src/rade_api.c
+        # Public speech<->features and 16->48 kHz widening (rade_speech.h), new
+        # in API 2.5. RADEV2Engine calls these instead of reaching into the
+        # private copy of Opus that librade builds its vocoders from.
+        ${RADE_V2_DIR}/src/rade_speech.c
         ${RADE_V2_DIR}/src/rade_dsp.c
         ${RADE_V2_DIR}/src/rade_ofdm.c
         ${RADE_V2_DIR}/src/rade_bpf.c

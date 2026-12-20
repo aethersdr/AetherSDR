@@ -1,9 +1,10 @@
 /* Auto generated from checkpoint checkpoint_epoch_100.pth */
 
 
-#ifdef HAVE_CONFIG_H
 #include "config.h"
-#endif
+/* Keep the float weights: Opus's config.h sets DISABLE_DEBUG_FLOAT, which would
+   leave only the int8 copies of the quantised layers. */
+#undef DISABLE_DEBUG_FLOAT
 
 #include "rade_dec_data.h"
 

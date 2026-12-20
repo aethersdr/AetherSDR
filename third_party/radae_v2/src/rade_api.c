@@ -34,16 +34,16 @@
 */
 
 #define VERSION       2  /* Bump on breaking API changes */
-#define VERSION_MINOR 4  /* Bump on non-breaking additions (e.g. new flags, new functions) */
+#define VERSION_MINOR 5  /* Bump on non-breaking additions (e.g. new flags, new functions) */
+
+#include "config.h"
 
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
-#include "rade_api.h"
-#include "rade_tx_v2.h"
-#include "rade_rx_v2.h"
+#include "rade_internal.h"
 
 /*---------------------------------------------------------------------------*\
                         INITIALIZATION

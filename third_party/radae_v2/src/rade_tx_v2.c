@@ -33,6 +33,9 @@
   SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
+#include "config.h"
+#include "cpu_support.h"
+
 #include "rade_tx_v2.h"
 #include "rade_enc_v2_data.h"
 #include <string.h>
@@ -46,6 +49,7 @@ int rade_tx_v2_init(rade_tx_v2_state *tx, int bpf_en) {
     memset(&tx->enc_state, 0, sizeof(tx->enc_state));
     rade_v2_ofdm_init(&tx->ofdm);
     tx->data_symbol = -1.0f;
+    tx->arch = opus_select_arch();
 
     tx->bpf_en = bpf_en;
     if (bpf_en) {
@@ -75,7 +79,6 @@ int rade_tx_v2_process(rade_tx_v2_state *tx, RADE_COMP *tx_out, const float *fea
     int nb_total     = RADE_V2_NB_TOTAL_FEATURES;
     int num_used     = RADE_V2_NUM_USED_FEATURES;
     int num_features = RADE_V2_NUM_FEATURES;   /* 21: 20 + auxdata */
-    int arch         = 0;
 
     /* Reformat: strip padding, append auxdata=-1 */
     float enc_features[RADE_V2_FRAMES_PER_STEP * RADE_V2_NUM_FEATURES];
@@ -89,7 +92,7 @@ int rade_tx_v2_process(rade_tx_v2_state *tx, RADE_COMP *tx_out, const float *fea
 
     /* Encode: enc_stride feature frames -> latent_dim floats */
     float z[RADE_V2_LATENT_DIM];
-    rade_core_encoder_v2(&tx->enc_state, &tx->enc_model, z, enc_features, arch);
+    rade_core_encoder_v2(&tx->enc_state, &tx->enc_model, z, enc_features, tx->arch);
 
     /* Modulate: z -> IQ samples */
     int n_out = rade_v2_ofdm_mod_frame(&tx->ofdm, tx_out, z);

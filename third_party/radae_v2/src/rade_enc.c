@@ -27,9 +27,7 @@
 
 #include <math.h>
 
-#ifdef HAVE_CONFIG_H
 #include "config.h"
-#endif
 
 
 #include "rade_enc.h"

@@ -32,9 +32,7 @@
    Returns a single float in [0, 1].
 */
 
-#ifdef HAVE_CONFIG_H
 #include "config.h"
-#endif
 
 #include "rade_sync.h"
 #include "rade_v2_constants.h"

@@ -11,9 +11,14 @@
 #   Fatal (internal) error in dnn/nnet.c, line 128:
 #   assertion failed: layer->nb_inputs <= MAX_CONV_INPUTS_ALL
 #
-# Upstream radae_nopy ships this as src/opus-nnet.c.diff and applies it
-# alongside opus-nnet.h.diff. AetherSDR's vendored opus-rade snapshot is
-# pre-patched with the .h change only — correct for V1, too small for V2.
+# AetherSDR's vendored opus-rade snapshot is pre-patched with the matching .h
+# change only — correct for V1, too small for V2.
+#
+# Upstream shipped this as src/opus-nnet.{c,h}.diff until rade_c v2.0.0, which
+# replaced both with cmake/PatchOpus.cmake (vendored beside this file). We keep
+# our own because theirs runs inside upstream's BuildOpus.cmake, which fetches
+# Opus 1.6.1 from xiph.org at configure time; AetherSDR builds Opus offline
+# from third_party/opus-rade. The matching below is taken from theirs.
 #
 # NOTE this is a REAL correctness fix, not a debug-only annoyance. The
 # assertion is what makes the failure visible; with NDEBUG it is compiled out
@@ -54,21 +59,29 @@ if(_contents MATCHES "MAX_CONV_INPUTS_ALL 2048")
     return()
 endif()
 
-string(REPLACE
-    "#define MAX_CONV_INPUTS_ALL DRED_MAX_CONV_INPUTS"
+# Match the whole #define rather than one spelling of its value. Our 940d4e5a
+# snapshot writes DRED_MAX_CONV_INPUTS; Opus 1.6.1 writes
+# IMAX(DRED_MAX_CONV_INPUTS, 1024). Upstream's cmake/PatchOpus.cmake does the
+# same, and this is the one place worth copying from it: a literal match would
+# hard-error on a snapshot bump that is otherwise fine.
+#
+# Insisting on EXACTLY one match is the control. A no-op replace would leave the
+# build looking healthy right up to the runtime abort — exactly the
+# silent-success shape this project keeps getting bitten by — and two matches
+# would mean the file gained a conditional definition we have not read.
+string(REGEX MATCHALL "#define MAX_CONV_INPUTS_ALL [^\n]*" _found "${_contents}")
+list(LENGTH _found _count)
+if(NOT _count EQUAL 1)
+    message(FATAL_ERROR
+        "PatchOpusForV2: expected exactly one '#define MAX_CONV_INPUTS_ALL' in "
+        "${_nnet}, found ${_count}. The vendored Opus snapshot has changed; "
+        "re-derive this patch against third_party/radae_v2/cmake/PatchOpus.cmake "
+        "(upstream's own version) before continuing.")
+endif()
+
+string(REGEX REPLACE "#define MAX_CONV_INPUTS_ALL [^\n]*"
     "#define MAX_CONV_INPUTS_ALL 2048 /* AetherSDR: RADE V2 decoder needs 1792 */"
     _patched "${_contents}")
-
-# Fail loudly if the anchor moved. A no-op replace would leave the build
-# looking healthy right up to the runtime abort — exactly the silent-success
-# shape this project keeps getting bitten by.
-if(_patched STREQUAL _contents)
-    message(FATAL_ERROR
-        "PatchOpusForV2: could not find '#define MAX_CONV_INPUTS_ALL "
-        "DRED_MAX_CONV_INPUTS' in ${_nnet}. The vendored Opus snapshot has "
-        "changed; re-derive this patch from "
-        "third_party/radae_v2/src/opus-nnet.c.diff before continuing.")
-endif()
 
 file(WRITE "${_nnet}" "${_patched}")
 message(STATUS "PatchOpusForV2: raised MAX_CONV_INPUTS_ALL to 2048 for RADE V2")

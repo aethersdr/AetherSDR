@@ -49,6 +49,12 @@
 // exactly the same problem, so the delta stays. Gated on RADE_BUILD_DLL so a DLL
 // build still gets upstream behaviour. Same shape as the fix already carried in
 // third_party/radae (V1).
+//
+// v2.0.0 note: rade.map does NOT retire this. That is a GNU ld version script,
+// applied only on the `elseif(NOT WIN32)` branch of upstream's src/CMakeLists.txt
+// ("Windows needs nothing here", upstream's own comment). It controls which
+// symbols leave a shared object on ELF; it says nothing about dllimport or the
+// calling convention on a static Windows link.
 #if IS_BUILDING_RADE_API
 #if defined(_WIN32) && defined(RADE_BUILD_DLL)
 #define RADE_EXPORT __declspec(dllexport) __stdcall
@@ -76,11 +82,6 @@ typedef struct {
   float imag;
 } RADE_COMP;
 #endif
-
-#include "rade_tx.h"
-#include "rade_rx.h"
-#include "rade_tx_v2.h"
-#include "rade_rx_v2.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -125,19 +126,10 @@ RADE_EXPORT void rade_initialize(void);
 // Should be called when done with RADE.
 RADE_EXPORT void rade_finalize(void);
 
-struct rade {
-    int flags;
-    int auxdata;
-    int bottleneck;
-
-    /* V1 state */
-    rade_tx_state    tx;
-    rade_rx_state    rx;
-
-    /* V2 state */
-    rade_tx_v2_state tx_v2;
-    rade_rx_v2_state rx_v2;
-};
+// The context is opaque: its layout (the transmitter and receiver state)
+// belongs to the library and changes between releases, and isn't part of
+// the API or ABI. Only use it through a pointer from rade_open().
+struct rade;
 
 // note single context only in this version, one context has one Tx, and one Rx
 RADE_EXPORT struct rade *rade_open(char model_file[], int flags);

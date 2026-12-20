@@ -4,8 +4,6 @@
 #ifndef RADE_CONSTANTS_H
 #define RADE_CONSTANTS_H
 
-#include "nnet.h"
-
 
 #define RADE_FRAMES_PER_STEP 4
 
