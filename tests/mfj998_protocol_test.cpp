@@ -94,6 +94,8 @@ void testTracker()
     report("tuning by AUTO", t.status().tuning && t.status().tuneBy == "auto");
     run("FE FE 06 00 00 10 EA FD", 39484);
     report("tune finished, duration", !t.status().tuning && t.status().lastTuneResult == "finished" && t.status().lastTuneMs == 38516 && t.status().tunesCompleted == 1);
+    report("last tune started by AUTO", t.status().lastTuneBy == "auto"
+           && toJson(t.status(), 39485)["lastTune"].toObject()["by"].toString() == "auto");
     run("FF 00 00 00 00 1C FB", 43484);
     report("asleep after RF off", !t.status().awake && !t.status().live.valid);
 
@@ -132,6 +134,17 @@ void testTracker()
     run("FE FE 06 01 00 00 F9 FD", 130000);
     run("FE FE 06 01 81 00 78 FD", 131000);
     report("tune refused, raw kept", !t.status().tuning && t.status().lastTuneResult == "failed" && t.status().lastTuneRaw == "81 00");
+    // A start that answers AetherSDR's own TUNE request.
+    run("FE FE 06 01 01 00 F8 FD", 140000);
+    t.markTuneByHost();
+    report("tuning by AetherSDR", t.status().tuning && t.status().tuneBy == "aethersdr"
+           && toJson(t.status(), 140001)["tuneBy"].toString() == "aethersdr");
+    run("FE FE 06 00 00 10 EA FD", 142000);
+    report("last tune by AetherSDR", t.status().lastTuneBy == "aethersdr");
+    // A finish with no start seen: the source is not known.
+    run("FE FE 06 00 00 10 EA FD", 150000);
+    report("finish without a start: source unknown", t.status().lastTuneBy.isEmpty()
+           && !toJson(t.status(), 150001)["lastTune"].toObject().contains("by"));
 }
 
 void testCurve()

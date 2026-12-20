@@ -49,7 +49,15 @@ The tiles show:
 - **ANT 1** or **ANT 2**.
 - **NET IN** or **NET BYP**: the matching network in circuit or bypassed, as the tuner reports it.
 - **STICKY ON** or **STICKY OFF**: the tuner's StickyTune setting, read from the tuner.
-- The last tune: **TUNE DONE**, **TUNE FAIL** or **TUNE INT** (interrupted). The tooltip shows the tuner's raw result bytes; what they mean is not confirmed, so read **SWR** for the result.
+- The last tune: **TUNING** while the tuner tunes, then **TUNE DONE**, **TUNE FAIL** or **TUNE INT** (interrupted). The tooltip says who started it and shows the tuner's raw result bytes; what they mean is not confirmed, so read **SWR** for the result.
+
+While the tuner tunes, the state indicator at the top right reads **AUTO TUNING** and the seconds when the tuner started by itself in AUTO mode (its SWR threshold was exceeded at key-down), and **TUNING** otherwise. Its tooltip names the source:
+
+- **AetherSDR's TUNE key**: the tuner's start message answered AetherSDR's own request.
+- **AUTO mode**: the tuner sent its AUTO start message (`06 01 01 00`) with no request from AetherSDR.
+- **The front panel or another program**: the tuner's command start message (`06 01 00 00`) with no request from AetherSDR. This message has been reported but not yet seen in a capture.
+
+The tuner sends a start message whoever started the tune. A tune whose start was not seen (for example, one already running when AetherSDR connected) shows the source as not known.
 
 Under the tiles, **Last measured** shows the last RF frequency the tuner measured. It is the tuner's own reading, not the radio's frequency, and it can be old.
 

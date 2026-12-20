@@ -479,6 +479,7 @@ void Tracker::apply(const Event& e, qint64 nowMs)
         if (st_.tuning) {  // RF went before "tune finished"
             st_.tuning = false;
             st_.lastTuneResult = QStringLiteral("interrupted");
+            st_.lastTuneBy = st_.tuneBy;
             st_.lastTuneMs = nowMs - st_.tuneStartMs;
             st_.lastTuneEndMs = nowMs;
         }
@@ -542,6 +543,7 @@ void Tracker::apply(const Event& e, qint64 nowMs)
         if (b1 == 0x06 && b2 == 0x01 && b3 >= 0x80) {
             // Refused (the handoff saw 80 with no RF; W9MDB names 80 / 81 /
             // 82 more power / less power / overload - unconfirmed): raw.
+            st_.lastTuneBy = st_.tuning ? st_.tuneBy : QString();
             if (st_.tuning) {
                 st_.lastTuneMs = nowMs - st_.tuneStartMs;
             }
@@ -557,6 +559,7 @@ void Tracker::apply(const Event& e, qint64 nowMs)
                                     : QStringLiteral("command");
             st_.tuneStartMs = nowMs;
         } else if (b1 == 0x06 && b2 == 0x00) {
+            st_.lastTuneBy = st_.tuning ? st_.tuneBy : QString();
             if (st_.tuning) {
                 st_.lastTuneMs = nowMs - st_.tuneStartMs;
             }
@@ -718,6 +721,9 @@ QJsonObject toJson(const Status& st, qint64 nowMs)
         QJsonObject t;
         t["result"] = st.lastTuneResult;
         t["durationMs"] = double(st.lastTuneMs);
+        if (!st.lastTuneBy.isEmpty()) {
+            t["by"] = st.lastTuneBy;
+        }
         if (!st.lastTuneRaw.isEmpty()) {
             t["raw"] = st.lastTuneRaw;
         }

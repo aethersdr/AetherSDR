@@ -95,6 +95,14 @@ const char* kKeyed = R"js({"type":"tuner","model":"MFJ-998","connected":true,"aw
  "telemetryMs":200,"controlAllowed":true,"tuneAllowed":true,"tuneReady":"tunehigh",
  "over":{"n":120,"max":393.0,"avg":67.5,"refMax":4.0}})js";
 
+// An AUTO tune in progress (the tuner started it at key-down).
+const char* kAutoTuning = R"js({"type":"tuner","model":"MFJ-998","connected":true,"awake":true,"tuning":true,
+ "tuneBy":"auto","tuneElapsedMs":4200,"antenna":1,"network":"in","stickyTune":false,
+ "live":{"fwd":150,"ref":20,"flags":"18","noValue":false,"watts":15.0,"refWatts":2.0,"swr":2.13},
+ "frequency":{"kHz":7150,"agoMs":0},
+ "lc":{"cPf":186,"lUh":0.85,"antenna":1,"ampRelay":true,"mode":"auto","agoMs":9000},
+ "telemetryMs":200,"controlAllowed":true,"tuneAllowed":true,"tuneReady":"tuning"})js";
+
 // A 15 W carrier with the Amplifier Bypass Control on: the manual's TUNE
 // conditions hold, the TUNE key is lit.
 const char* kTuneReady = R"js({"type":"tuner","model":"MFJ-998","connected":true,"awake":true,"tuning":false,
@@ -210,6 +218,23 @@ int main(int argc, char** argv)
            && key(applet, "Ask the tuner to tune")->property("lit").toBool()
            && key(applet, "Ask the tuner to tune")->accessibleDescription().contains("Ready to tune"));
     save(&frame, "mfj998-tune-ready");
+    applet->setSnapshot(json(kAutoTuning));
+    report("AUTO tune: pill AUTO TUNING with the source", label(applet, "Tuner state")->text() == "AUTO TUNING 4 s"
+           && label(applet, "Tuner state")->toolTip().contains("AUTO mode") && label(applet, "Last tune")->text() == "TUNING");
+    report("AUTO tune: TUNE and L / C dimmed, the tuner is tuning", !key(applet, "Ask the tuner to tune")->isEnabled()
+           && !key(applet, "Capacitance up one step")->isEnabled());
+    save(&frame, "mfj998-autotuning");
+    QJsonObject ours = json(kAutoTuning);
+    ours["tuneBy"] = QStringLiteral("aethersdr");
+    applet->setSnapshot(ours);
+    report("our tune: pill TUNING, source AetherSDR", label(applet, "Tuner state")->text() == "TUNING 4 s"
+           && label(applet, "Tuner state")->toolTip().contains("AetherSDR's TUNE key"));
+    QJsonObject done = json(kIdle);
+    QJsonObject lt = done["lastTune"].toObject();
+    lt["by"] = QStringLiteral("auto");
+    done["lastTune"] = lt;
+    applet->setSnapshot(done);
+    report("last tune tooltip names the source", label(applet, "Last tune")->toolTip().contains("Started by the tuner's AUTO mode"));
     QJsonObject ampOff = json(kTuneReady);
     ampOff["tuneReady"] = QStringLiteral("ampbypassoff");
     applet->setSnapshot(ampOff);

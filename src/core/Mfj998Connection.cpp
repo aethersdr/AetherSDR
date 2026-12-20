@@ -540,6 +540,7 @@ void Mfj998Connection::onReadyRead()
             }
             if (m_tunePending && quint8(e.bytes[3]) == 0x01) {
                 m_tunePending = false;
+                m_tracker.markTuneByHost();  // the start answers our own TUNE
                 commandResult(QStringLiteral("tune"), refusedTune ? QStringLiteral("refused by the tuner: ") + Mfj998::frameName(e.bytes)
                                                                   : QStringLiteral("ok: tune started"),
                     !refusedTune);

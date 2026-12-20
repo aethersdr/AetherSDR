@@ -256,7 +256,10 @@ struct Reading {
 struct Status {
     bool awake = false;  // RF present (or woken by a byte)
     bool tuning = false;
-    QString tuneBy;  // "auto" / "command"
+    QString tuneBy;  // who started the tune in progress: "auto" (06 01 01 00, seen), "command" (06 01 00 00,
+                     // reported: front panel or a command), "sticky" (06 01 02 00, unconfirmed) or
+                     // "aethersdr" (a start answering AetherSDR's own request; markTuneByHost)
+    QString lastTuneBy;  // the same for the last tune that ended; "" when its start was not seen
     qint64 tuneStartMs = 0;
     qint64 lastTuneMs = 0;  // duration of the last completed tune
     QString lastTuneResult;  // "finished" / "interrupted" / "failed: ..."
@@ -303,6 +306,15 @@ public:
     // While a read is in flight the FA it causes is not RF: it must not
     // mark the tuner awake or make the next record the previous over.
     void setPolling(bool on) { polling_ = on; }
+    // A tune start (or refusal) that answers AetherSDR's own TUNE request.
+    void markTuneByHost()
+    {
+        if (st_.tuning) {
+            st_.tuneBy = QStringLiteral("aethersdr");
+        } else {
+            st_.lastTuneBy = QStringLiteral("aethersdr");
+        }
+    }
 
 private:
     Status st_;

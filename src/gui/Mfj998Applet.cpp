@@ -111,6 +111,24 @@ void enableWithReason(QWidget* w, const QString& reason, const QString& help)
     w->setAccessibleDescription(reason.isEmpty() ? help : reason);
 }
 
+// Who started a tune, from the snapshot's tuneBy / lastTune.by.
+QString tuneSourceText(const QString& by)
+{
+    if (by == QLatin1String("aethersdr")) {
+        return QObject::tr("AetherSDR's TUNE key");
+    }
+    if (by == QLatin1String("auto")) {
+        return QObject::tr("the tuner's AUTO mode (SWR over its threshold at key-down; 06 01 01 00)");
+    }
+    if (by == QLatin1String("sticky")) {
+        return QObject::tr("the tuner, probably StickyTune (06 01 02 00, unconfirmed)");
+    }
+    if (by == QLatin1String("command")) {
+        return QObject::tr("the tuner's front panel or another program (06 01 00 00)");
+    }
+    return QObject::tr("not known (its start was not seen)");
+}
+
 }  // namespace
 
 Mfj998Applet::Mfj998Applet(QWidget* parent)
@@ -407,12 +425,19 @@ void Mfj998Applet::refresh()
     const QJsonObject live = s.value("live").toObject();
 
     // Status pill
+    m_statusPill->setToolTip(QString());
+    m_statusPill->setAccessibleDescription(QString());
     if (!connected) {
         m_statusPill->setText(tr("OFFLINE"));
         setTone(m_statusPill, QStringLiteral("bad"));
     } else if (tuning) {
-        m_statusPill->setText(tr("TUNING %1 s").arg(s.value("tuneElapsedMs").toDouble() / 1000.0, 0, 'f', 0));
+        // AUTO is named on the pill: the tuner started by itself at key-down.
+        const QString by = s.value("tuneBy").toString();
+        const QString secs = QString::number(s.value("tuneElapsedMs").toDouble() / 1000.0, 'f', 0);
+        m_statusPill->setText(by == QLatin1String("auto") ? tr("AUTO TUNING %1 s").arg(secs) : tr("TUNING %1 s").arg(secs));
         setTone(m_statusPill, QStringLiteral("busy"));
+        m_statusPill->setToolTip(tr("The tuner is tuning, started by %1.").arg(tuneSourceText(by)));
+        m_statusPill->setAccessibleDescription(m_statusPill->toolTip());
     } else if (awake || held) {
         m_statusPill->setText(tr("RF"));
         setTone(m_statusPill, QStringLiteral("warn"));
@@ -460,9 +485,11 @@ void Mfj998Applet::refresh()
     const QJsonObject lastTune = s.value("lastTune").toObject();
     if (tuning) {
         m_tuneTile->setText(tr("TUNING"));
+        m_tuneTile->setToolTip(tr("Tuning now, started by %1.").arg(tuneSourceText(s.value("tuneBy").toString())));
         setTone(m_tuneTile, QStringLiteral("busy"));
     } else if (lastTune.isEmpty()) {
         m_tuneTile->setText(tr("TUNE —"));
+        m_tuneTile->setToolTip(tr("No tune seen this session."));
         setTone(m_tuneTile, QString());
     } else {
         const QString result = lastTune.value("result").toString();
@@ -472,6 +499,7 @@ void Mfj998Applet::refresh()
         // not confirmed (00 10 every time so far). The SWR is the meter's.
         const QString raw = lastTune.value("raw").toString();
         m_tuneTile->setToolTip(tr("Last tune: %1, %2 s").arg(result).arg(lastTune.value("durationMs").toDouble() / 1000.0, 0, 'f', 1)
+            + QStringLiteral("\n") + tr("Started by %1.").arg(tuneSourceText(lastTune.value("by").toString()))
             + (raw.isEmpty() ? QString() : QStringLiteral("\n") + tr("Tuner result bytes: %1 (raw)").arg(raw)));
         setTone(m_tuneTile, finished ? QStringLiteral("good") : QStringLiteral("bad"));
     }
