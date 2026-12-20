@@ -2464,6 +2464,7 @@ private:
     bool m_resettingAdministration{false};
     friend class WaveformEnvTestAccess;
     friend class NtpSourcesTestAccess;
+    friend struct Ax25DialogTestAccess;
     friend class StoredControlTestAccess;
     friend class TciServerReviewTest;
     friend class TciSpanExtensionTest;
