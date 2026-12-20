@@ -347,6 +347,14 @@ void testReference()
            && autoStatusCommand(0x30, 0x05) == hex("FE FE 21 16 30 05 94 FD")
            && isKnownTelemetry(kTelemetry100) && isKnownTelemetry(kTelemetry200) && isKnownTelemetry(kTelemetry500)
            && !isKnownTelemetry(0x0000));
+    report("ref: 11 15 read and the 57600 reply (FE FE 11 15 04 00 D6 FD)",
+           queryCommand(Query::SerialSpeed) == hex("FE FE 11 15 00 00 DA FD")
+               && isReplyTo(hex("FE FE 11 15 04 00 D6 FD"), Query::SerialSpeed)
+               && replyValue(hex("FE FE 11 15 04 00 D6 FD"), Query::SerialSpeed) == 4
+               && baudForIndex(replyValue(hex("FE FE 11 15 04 00 D6 FD"), Query::SerialSpeed)) == 57600
+               && baudForIndex(0) == 4800 && baudForIndex(1) == 9600 && baudForIndex(5) == -1
+               && replyValue(hex("FE FE 11 15 07 00 D3 FD"), Query::SerialSpeed) == -1
+               && frameName(hex("FE FE 11 15 04 00 D6 FD")) == "serial speed 57600");
     report("ref: serial speeds 4800-57600, anything else falls back to 4800",
           tunerBaud(4800) == 4800 && tunerBaud(9600) == 9600 && tunerBaud(19200) == 19200 && tunerBaud(38400) == 38400
               && tunerBaud(57600) == 57600 && tunerBaud(115200) == 4800 && tunerBaud(0) == 4800);

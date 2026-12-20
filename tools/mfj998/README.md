@@ -19,6 +19,10 @@ Developer tools for `src/core/Mfj998Connection` (Linux or macOS; they use a pty)
     reply); togglemute (the toggle's reply is lost, the toggle carried out);
   - recall / antchange / burst / autotune (at 7 s: the network engaged from
     the front panel, ANT 2, one second of RF, an AUTO tune);
+  - any mode@speed, e.g. idle@57600: the tuner at that serial speed (4800
+    by default); bytes at another speed are noise to it (unanswered; a wake
+    gets a garbled byte back), and 11 15 reads its speed; dead (never
+    answers); speedchange (4800, then 9600 from 7 s);
   - nofa (the first wake after 3 s gets no FA); fbwake (that wake meets the
     tuner going to sleep: FB instead of FA); jump (RF; a 50 W report comes
     right after the first on-air 00 after 3.9 s); tuneduring (an AUTO tune
@@ -27,7 +31,11 @@ Developer tools for `src/core/Mfj998Connection` (Linux or macOS; they use a pty)
   each command result with the time since start (CMD … | t ms), refusals
   and an END summary. `mfj998_harness <pty> <case> [seconds]`. Cases and
   the mock mode each needs:
-  - idle, freq, tel200, baud, baud57, all, busy, side, store, toggledirect,
+  - automatic serial speed: abaud4800 (idle), abaud96 (idle@9600), abaud38
+    (idle@38400), abaud57 (idle@57600), abaudnone (dead), abaudchange
+    (speedchange; C steps at 9 s and 12 s);
+  - baud (idle@9600), baud57 (idle@57600): a fixed speed;
+  - idle, freq, tel200, all, busy, side, store, toggledirect,
     bypass, bypassrestore, bypasstwice, restorenone: idle;
   - tx, sidetx, bypasstx (transmitting, refused): idle;
   - lup, ldown, lhigh, tune, txstore, txhot, txhigh, swr: rfawake;

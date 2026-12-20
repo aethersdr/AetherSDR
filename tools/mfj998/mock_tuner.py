@@ -32,11 +32,21 @@
 #  first on-air 00 is followed at once by a 50 W report); tuneduring (an
 #  AUTO tune starts instead of the first C step's reply; nothing moves).
 # Replies come RL after the frame (30-60 ms on the tuner).
-import os, pty, sys, time, select, tty
+# A mode may end in @speed (idle@57600): the tuner's serial speed (4800 by
+# default). Bytes sent at another speed are noise to it: unanswered, and a
+# wake byte gets a garbled byte back. 11 15 reads the speed's index. Mode
+# dead: never answers; speedchange: 4800, then 9600 from 7 s.
+import os, pty, sys, time, select, tty, termios
 m, s = pty.openpty(); tty.setraw(s)
 os.symlink(os.ttyname(s), sys.argv[1])
 log = open(sys.argv[2], "w")
-mode = sys.argv[3]
+mode, _, speed = sys.argv[3].partition("@")
+TS = int(speed) if speed else 4800
+SPEEDS = [4800, 9600, 19200, 38400, 57600]
+BCONST = {termios.B4800: 4800, termios.B9600: 9600, termios.B19200: 19200, termios.B38400: 38400, termios.B57600: 57600}
+def pc_speed():
+    try: return BCONST.get(termios.tcgetattr(s)[4], 0)
+    except Exception: return 0
 runfor = float(sys.argv[4]) if len(sys.argv) > 4 else 12
 # 12 C steps = 186 pF, 9 L steps = 0.85 uH
 st = {"Cs": 12, "Ls": 9, "side": 0, "ant": 0, "relay": 1, "mode": 0, "as": (0, 0),
@@ -67,6 +77,8 @@ next_rec=0.0   # next auto-status record while RF is on
 done_event=False
 while time.time()-t0 < runfor:
     r,_,_ = select.select([m],[],[],0.01); now=time.time(); t=now-t0
+    if mode=="speedchange" and TS==4800 and t >= 7.0:
+        TS=9600; say(t, "EVENT front-panel serial speed 9600")
     if mode=="ssb":
         # 4.0 s: five words of 0.4 s with 0.3 s pauses (FB in each), then a
         # 2 s silence, then one more word at 9.0 s (a second over).
@@ -104,6 +116,12 @@ while time.time()-t0 < runfor:
         os.write(m,fr(bytes([6,0,0,0x10]))); tune_end=None; last=now
     if r:
         d=os.read(m,100); last=now
+        if mode=="dead":
+            continue
+        if pc_speed() != TS:
+            say(t, f"NOISE at {pc_speed()} ({d.hex(' ').upper()})")
+            if b"\x00" in d: time.sleep(0.004); os.write(m,b"\x9A")   # a garbled FA
+            continue
         for b in d:
             say(t, f"RX {b:02X}")
             if not awake and b==0 and mode=="nofa" and "nofa" not in once and t > 3:
@@ -154,6 +172,7 @@ while time.time()-t0 < runfor:
                 elif b1==0x11 and b2==0x05: rep=fr(bytes([0x11,0x05,st["sticky"],0]))
                 elif b1==0x11 and b2==0x80: rep=fr(bytes([0x11,0x81,0x42,0x25]))
                 elif b1==0x11 and b2==0x16: rep=fr(bytes([0x11,0x16])+bytes(st["as"]))
+                elif b1==0x11 and b2==0x15: rep=fr(bytes([0x11,0x15,SPEEDS.index(TS),0]))
                 elif b1==0x21 and b2==0x16: st["as"]=(x[0],x[1]); rep=f
                 elif b1==0x11 and b2 in (3,6,0x14): rep=fr(bytes([0x11,b2,{3:st["ant"],6:st["relay"],0x14:st["mode"]}[b2],0]))
                 elif b1 in (0x02,0x03) and b2 in (0,1):

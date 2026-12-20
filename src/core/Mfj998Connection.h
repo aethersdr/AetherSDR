@@ -50,10 +50,15 @@ public:
     bool isOpen() const;
     // "COM12 (4800 8N1)", or the port and why it is not open.
     QString description() const;
-    // 4800 (the tuner's default) or 9600; it must match the tuner's own
-    // setting. Takes effect at the next open().
+    // 4800 to 57600 (Mfj998::kTunerBauds); it must match the tuner's own
+    // setting. 0 = automatic: at each open the port tries the speeds, sending
+    // only the wake byte 00 at each, and takes the one where the tuner
+    // answers FA and its 11 15 read gives that same speed (startDetect).
+    // Takes effect at the next open().
     void setBaudRate(int baud);
-    int baudRate() const { return m_baud; }
+    int baudRate() const { return m_activeBaud; }  // the port's speed now
+    bool autoBaud() const { return m_autoBaud; }
+    bool detectingBaud() const { return m_detect != DetectState::Off; }
     QString portName() const { return m_portName; }
 
     void setTuneAllowed(bool on) { m_tuneAllowed = on; }
@@ -141,7 +146,25 @@ private:
     bool m_tuneAllowed = false;
     bool m_readsEnabled = true;
     bool m_transmitting = false;
-    int m_baud = 4800;
+    int m_baud = 4800;  // the chosen speed; 0 = automatic
+    int m_activeBaud = 4800;  // the speed the port uses now
+    bool m_autoBaud = false;
+    int m_foundBaud = 0;  // confirmed by 11 15 this session; tried first
+    // Automatic speed: one candidate at a time, the wake byte only, then
+    // 11 15 once the tuner answers FA. Nothing received meanwhile goes to the
+    // tracker (bytes at the wrong speed are noise).
+    enum class DetectState { Off, WaitFa, WaitReply, Pause, Retry };
+    DetectState m_detect = DetectState::Off;
+    QVector<int> m_detectQueue;
+    int m_detectBaud = 0;
+    bool m_detectNoise = false;  // bytes that are not the tuner's at this speed
+    int m_noFaRounds = 0;  // read rounds whose wakes got no FA (re-detects at 1)
+    QTimer* m_detectTimer = nullptr;
+    void startDetect();
+    void detectNext();
+    void detectTimeout();
+    void detectEvent(const Mfj998::Event& e);
+    void setPortSpeed(int baud);
     int m_telemetryWant = -1;  // -1: leave the tuner's setting as found
     int m_telemetryTries = 0;  // auto-status writes this connection (at most 3)
     bool m_telemetryBlockLogged = false;  // "not written, control off" logged once per connection

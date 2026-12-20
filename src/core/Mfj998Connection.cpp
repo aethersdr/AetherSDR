@@ -37,6 +37,9 @@ Mfj998Connection::Mfj998Connection(QObject* parent)
     m_periodicTimer = new QTimer(this);
     m_periodicTimer->setInterval(60000);
     connect(m_periodicTimer, &QTimer::timeout, this, &Mfj998Connection::startPoll);
+    m_detectTimer = new QTimer(this);
+    m_detectTimer->setSingleShot(true);
+    connect(m_detectTimer, &QTimer::timeout, this, &Mfj998Connection::detectTimeout);
     m_stepTimer = new QTimer(this);
     m_stepTimer->setSingleShot(true);
     connect(m_stepTimer, &QTimer::timeout, this, &Mfj998Connection::pollTimeout);
@@ -84,6 +87,8 @@ void Mfj998Connection::close()
     // A reconnection: the tuner may have been changed meanwhile.
     invalidateRestore(QStringLiteral("the tuner was disconnected"));
     m_tunePending = false;
+    m_detect = DetectState::Off;
+    m_detectTimer->stop();
     m_reopenTimer->stop();
     m_pollTimer->stop();
     m_periodicTimer->stop();
@@ -109,7 +114,11 @@ void Mfj998Connection::close()
 QString Mfj998Connection::description() const
 {
     if (isOpen()) {
-        return QStringLiteral("%1 (%2 8N1)").arg(m_portName).arg(m_baud);
+        if (detectingBaud()) {
+            return QStringLiteral("%1 (finding the serial speed)").arg(m_portName);
+        }
+        return m_autoBaud ? QStringLiteral("%1 (%2 8N1, found automatically)").arg(m_portName).arg(m_activeBaud)
+                          : QStringLiteral("%1 (%2 8N1)").arg(m_portName).arg(m_activeBaud);
     }
     if (m_portName.isEmpty()) {
         return QStringLiteral("no serial port set");
@@ -132,7 +141,7 @@ void Mfj998Connection::tryOpen()
     auto* serial = new QSerialPort(this);
     m_port = serial;
     serial->setPortName(m_portName);
-    serial->setBaudRate(m_baud);
+    serial->setBaudRate(m_activeBaud);
     serial->setDataBits(QSerialPort::Data8);
     serial->setParity(QSerialPort::NoParity);
     serial->setStopBits(QSerialPort::OneStop);
@@ -152,7 +161,8 @@ void Mfj998Connection::tryOpen()
     }
     // Leave DTR/RTS as they are: the tuner does not use them.
     m_lastError.clear();
-    qCInfo(lcMfj998).noquote() << "MFJ-998: listening on" << m_portName << QStringLiteral("(%1 8N1)").arg(m_baud);
+    qCInfo(lcMfj998).noquote() << "MFJ-998: listening on" << m_portName
+                               << QStringLiteral("(%1 8N1%2)").arg(m_activeBaud).arg(m_autoBaud ? QStringLiteral(", automatic") : QString());
     emit connected();
     connect(serial, &QSerialPort::readyRead, this, &Mfj998Connection::onReadyRead);
     connect(serial, &QSerialPort::errorOccurred, this, [this](QSerialPort::SerialPortError e) {
@@ -173,6 +183,8 @@ void Mfj998Connection::tryOpen()
             m_decoder.reset();
             m_tracker.reset();
             m_tunePending = false;
+            m_detect = DetectState::Off;
+            m_detectTimer->stop();
             invalidateRestore(QStringLiteral("the tuner was disconnected"));
             m_overEndTimer->stop();
             m_overOpen = false;
@@ -193,7 +205,9 @@ void Mfj998Connection::tryOpen()
     return;
 #endif
     publish();
-    if (m_readsEnabled) {
+    if (m_autoBaud && m_readsEnabled) {
+        startDetect();
+    } else if (m_readsEnabled) {
         schedulePoll(2000);
         m_periodicTimer->start();
     }
@@ -207,12 +221,20 @@ void Mfj998Connection::onReadyRead()
     const QByteArray data = m_port->readAll();
     const qint64 now = m_clock.elapsed();
     m_lastRxMs = now;
+    if (detectingBaud()) {
+        for (const Mfj998::Event& e : m_decoder.feed(data)) {
+            detectEvent(e);
+        }
+        return;
+    }
     bool changed = false;
     for (const Mfj998::Event& e : m_decoder.feed(data)) {
         const Mfj998::Status before = m_tracker.status();
         m_tracker.apply(e, now);
         if (e.kind == Mfj998::EventKind::Sleep) {
             m_lastSleepMs = now;
+        } else if (e.kind == Mfj998::EventKind::Wake) {
+            m_noFaRounds = 0;
         }
         changed = true;
         if (m_diag && e.kind == Mfj998::EventKind::Record) {
@@ -494,7 +516,16 @@ void Mfj998Connection::onReadyRead()
                 qCInfo(lcMfj998).noquote() << "MFJ-998: unexpected during a command:"
                                            << e.bytes.toHex(' ').toUpper() << Mfj998::frameName(e.bytes);
                 const bool tune = e.kind == K::Frame && e.bytes.size() == 8 && quint8(e.bytes[2]) == 0x06;
-                endPoll(tune ? "a tune started" : "unexpected bytes");
+                if (m_pollState == PollState::WaitWake && e.kind != K::Frame) {
+                    // Noise where FA should be: the PC and the tuner are
+                    // probably not at the same speed (changed on the tuner?).
+                    endPoll("noise instead of FA - the serial speed may not match the tuner's");
+                    if (m_autoBaud) {
+                        QTimer::singleShot(0, this, &Mfj998Connection::startDetect);
+                    }
+                } else {
+                    endPoll(tune ? "a tune started" : "unexpected bytes");
+                }
             }
         } else if (e.kind == Mfj998::EventKind::Sleep && before.awake && m_readsEnabled) {
             // An over, a tune or a front-panel key ended: L / C may have moved.
@@ -570,6 +601,13 @@ void Mfj998Connection::setReadsEnabled(bool on)
     if (!on) {
         m_pollTimer->stop();
         m_periodicTimer->stop();
+        if (detectingBaud()) {
+            // Detection sends a wake and a read: not with reads off.
+            m_detect = DetectState::Off;
+            m_detectTimer->stop();
+        }
+    } else if (isOpen() && m_autoBaud && !m_foundBaud) {
+        startDetect();
     } else if (isOpen()) {
         schedulePoll(2000);
         m_periodicTimer->start();
@@ -695,6 +733,9 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
     }
     if (!isOpen()) {
         return refuse("offline");
+    }
+    if (detectingBaud()) {
+        return refuse("detecting");
     }
     const Mfj998::Status& st = m_tracker.status();
     if (st.tuning) {
@@ -958,6 +999,11 @@ void Mfj998Connection::pollTimeout()
             m_stepTimer->start(kAfterSleepMs);
         } else {
             endPoll("no FA after the wake byte (twice)");
+            if (m_autoBaud && ++m_noFaRounds >= 1) {
+                // Automatic speed: the tuner's speed may have been changed
+                // on its front panel. Find it again.
+                QTimer::singleShot(0, this, &Mfj998Connection::startDetect);
+            }
         }
         break;
     case PollState::WaitReply:
@@ -1253,6 +1299,9 @@ bool Mfj998Connection::requestBypass(QString* reason)
     if (!isOpen()) {
         return refuse("offline");
     }
+    if (detectingBaud()) {
+        return refuse("detecting");
+    }
     const Mfj998::Status& st = m_tracker.status();
     if (st.tuning) {
         return refuse("tuning");
@@ -1292,6 +1341,9 @@ bool Mfj998Connection::requestRestore(QString* reason)
     if (!isOpen()) {
         return refuse("offline");
     }
+    if (detectingBaud()) {
+        return refuse("detecting");
+    }
     const Mfj998::Status& st = m_tracker.status();
     if (st.tuning) {
         return refuse("tuning");
@@ -1323,7 +1375,145 @@ bool Mfj998Connection::requestRestore(QString* reason)
 
 void Mfj998Connection::setBaudRate(int baud)
 {
-    m_baud = Mfj998::tunerBaud(baud);
+    m_autoBaud = baud == 0;
+    m_baud = m_autoBaud ? 0 : Mfj998::tunerBaud(baud);
+    m_activeBaud = m_autoBaud ? (m_foundBaud ? m_foundBaud : 4800) : m_baud;
+}
+
+// ---- Automatic serial speed --------------------------------------------
+// At each candidate speed only the wake byte 00 goes out (a single byte is
+// no command: a frame needs FE FE, four bytes, a checksum and FD). Only a
+// tuner at that speed answers a clean FA; then 11 15 must name the same
+// speed (it read 04 00 at 57600, 2026-12-20), so an adapter's echo or
+// noise is not taken for the tuner. Nothing received while searching goes
+// to the tracker. AetherSDR never changes the tuner's speed.
+
+void Mfj998Connection::startDetect()
+{
+    if (!isOpen() || !m_autoBaud || !m_readsEnabled) {
+        return;
+    }
+    if (m_pollState != PollState::Idle) {
+        endPoll(nullptr);
+    }
+    m_pollTimer->stop();
+    m_periodicTimer->stop();
+    m_detectQueue.clear();
+    for (int b : { m_foundBaud, 4800, 9600, 57600, 19200, 38400 }) {
+        if (b > 0 && !m_detectQueue.contains(b)) {
+            m_detectQueue.append(b);
+        }
+    }
+    qCInfo(lcMfj998).noquote() << "MFJ-998: finding the tuner's serial speed (wake byte only at each speed)";
+    detectNext();
+    publish();
+}
+
+void Mfj998Connection::setPortSpeed(int baud)
+{
+#ifdef HAVE_SERIALPORT
+    if (auto* serial = qobject_cast<QSerialPort*>(m_port)) {
+        serial->setBaudRate(baud);
+    }
+#endif
+    m_activeBaud = baud;
+}
+
+void Mfj998Connection::detectNext()
+{
+    if (!isOpen()) {
+        m_detect = DetectState::Off;
+        return;
+    }
+    if (m_detectQueue.isEmpty()) {
+        qCWarning(lcMfj998).noquote() << "MFJ-998: no answer at any serial speed (4800-57600) - is the tuner on and "
+                                         "connected? Trying again in 30 s";
+        m_lastError = QStringLiteral("no answer at any serial speed");
+        m_detect = DetectState::Retry;
+        m_detectTimer->start(30000);
+        publish();
+        return;
+    }
+    m_detectBaud = m_detectQueue.takeFirst();
+    setPortSpeed(m_detectBaud);
+    m_port->readAll();  // bytes from the previous speed
+    m_decoder.reset();
+    m_detectNoise = false;
+    m_detect = DetectState::WaitFa;
+    m_wakeSentMs = m_clock.elapsed();
+    m_port->write(QByteArray(1, '\0'));
+    m_detectTimer->start(200);
+}
+
+void Mfj998Connection::detectEvent(const Mfj998::Event& e)
+{
+    if (e.kind == Mfj998::EventKind::Stray || e.kind == Mfj998::EventKind::BadFrame) {
+        // Noise: the wrong speed. An FA that came with it is not trusted,
+        // and 11 15 is not sent at this speed.
+        m_detectNoise = true;
+        return;
+    }
+    if (m_detect == DetectState::WaitFa && e.kind == Mfj998::EventKind::Wake && !m_detectNoise) {
+        m_detect = DetectState::WaitReply;
+        m_detectTimer->stop();
+        const int sinceWake = int(m_clock.elapsed() - m_wakeSentMs);
+        const int delay = qMax(Mfj998::kFaToFrameMs, Mfj998::kWakeToFrameMs - sinceWake);
+        const int baud = m_detectBaud;
+        QTimer::singleShot(delay, Qt::PreciseTimer, this, [this, baud]() {
+            if (m_detect != DetectState::WaitReply || m_detectBaud != baud || !m_port) {
+                return;
+            }
+            if (m_detectNoise) {
+                m_detect = DetectState::Pause;
+                m_detectTimer->start(300);
+                return;
+            }
+            m_port->write(Mfj998::queryCommand(Mfj998::Query::SerialSpeed));
+            m_detectTimer->start(400);
+        });
+        return;
+    }
+    if (m_detect == DetectState::WaitReply && e.kind == Mfj998::EventKind::Frame
+        && Mfj998::isReplyTo(e.bytes, Mfj998::Query::SerialSpeed)) {
+        m_detectTimer->stop();
+        const int reads = Mfj998::baudForIndex(Mfj998::replyValue(e.bytes, Mfj998::Query::SerialSpeed));
+        if (reads != m_detectBaud) {
+            qCInfo(lcMfj998).noquote() << QStringLiteral("MFJ-998: at %1 the reply to 11 15 was %2 - not taken")
+                                              .arg(m_detectBaud)
+                                              .arg(QString::fromLatin1(e.bytes.toHex(' ').toUpper()));
+            m_detect = DetectState::Pause;
+            m_detectTimer->start(300);
+            return;
+        }
+        m_detect = DetectState::Off;
+        m_foundBaud = m_detectBaud;
+        m_noFaRounds = 0;
+        m_lastError.clear();
+        m_decoder.reset();
+        qCInfo(lcMfj998).noquote() << QStringLiteral("MFJ-998: serial speed %1 found (FA, and 11 15 reads %2)")
+                                          .arg(m_foundBaud)
+                                          .arg(QString::fromLatin1(e.bytes.mid(4, 2).toHex(' ').toUpper()));
+        publish();
+        // Reads begin once the tuner is back asleep.
+        schedulePoll(500);
+        m_periodicTimer->start();
+    }
+}
+
+void Mfj998Connection::detectTimeout()
+{
+    switch (m_detect) {
+    case DetectState::WaitFa:
+    case DetectState::WaitReply:
+        qCDebug(lcMfj998).noquote() << "MFJ-998: no answer at" << m_detectBaud;
+        // Let the tuner go back to sleep (FB ~0.1 s after its last byte).
+        m_detect = DetectState::Pause;
+        m_detectTimer->start(300);
+        break;
+    case DetectState::Pause: detectNext(); break;
+    case DetectState::Retry: startDetect(); break;
+    case DetectState::Off: break;
+    }
 }
 
 void Mfj998Connection::setTelemetryPreference(int value)
@@ -1401,6 +1591,9 @@ bool Mfj998Connection::requestTune(QString* reason)
     }
     if (!isOpen()) {
         return refuse("offline");
+    }
+    if (detectingBaud()) {
+        return refuse("detecting");
     }
     if (!m_tracker.status().awake) {
         return refuse("norf");  // the tuner tunes only with RF
@@ -1500,7 +1693,11 @@ QJsonObject Mfj998Connection::snapshot() const
         o["bypassSnapshot"] = m;
     }
     o["telemetrySetting"] = m_telemetryWant < 0 ? 0 : (m_telemetryWant & 0xFF) * 100;  // 0 = as found
-    o["baud"] = m_baud;
+    o["baud"] = m_activeBaud;
+    o["baudAuto"] = m_autoBaud;
+    if (detectingBaud()) {
+        o["detectingBaud"] = true;
+    }
     if (m_diag) {
         o["diag"] = true;
     }

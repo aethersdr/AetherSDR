@@ -152,7 +152,8 @@ enum class Query { Capacitance,
     NetworkState,  // 10 43
     Swr,  // 10 40
     StickyTune,  // 11 05
-    Frequency };  // 11 80
+    Frequency,  // 11 80
+    SerialSpeed };  // 11 15: the tuner's serial-speed setting, index 00-04
 
 // Auto-status (power telemetry), 21 16 b3 b4 / read 11 16. Tested on this
 // 998 (firmware 1208) 2026-12-15, probe r5: each setting was echoed and read
@@ -173,6 +174,12 @@ QByteArray autoStatusCommand(quint8 b3, quint8 b4);
 // 19200 and 38400 fill the indices between and are not yet confirmed. The PC
 // speed must match the tuner's.
 inline constexpr int kTunerBauds[] = { 4800, 9600, 19200, 38400, 57600 };
+// 11 15's index (00 00 4800, 01 00 9600, 04 00 57600 read back on this 998;
+// 02 / 03 inferred) as baud; -1 for anything else.
+inline int baudForIndex(int i)
+{
+    return i >= 0 && i < 5 ? kTunerBauds[i] : -1;
+}
 inline int tunerBaud(int b)
 {
     for (int v : kTunerBauds) {

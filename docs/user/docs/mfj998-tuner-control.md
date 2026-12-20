@@ -20,7 +20,7 @@ AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune on
 ## Requirements
 
 - An MFJ-998 with its factory firmware, connected through the rear DB-9 to a USB serial adapter.
-- The serial link uses 8 data bits, no parity, 1 stop bit, at the speed set on the tuner: 4800 baud unless it was changed there. AetherSDR never changes the tuner's speed.
+- The serial link uses 8 data bits, no parity, 1 stop bit, at the speed set on the tuner: 4800 baud unless it was changed there. AetherSDR finds that speed by itself, or uses the one you choose; it never changes the tuner's speed.
 - A build of AetherSDR with Qt SerialPort. Without it, the row does not appear in **Peripherals**.
 - Only one application can own the tuner's serial port.
 
@@ -32,7 +32,9 @@ AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune on
    - **Read L, C, antenna and relay** (on by default): reads the tuner's settings while it is idle and the radio is receiving.
    - **Allow TUNE** (off by default): enables the applet's **TUNE** key.
    - **Allow control writes** (off by default): enables the L and C steps, the capacitor side, **BYPASS** / **RESTORE**, antenna, amplifier relay, AUTO / SEMI and **STORE**. With control writes off, AetherSDR writes nothing to the tuner.
-   - **Serial speed** (4800 by default): must match the speed set on the tuner. 4800 answered nearly every read with RF on the line in the owner's tests. 57600 works on the tuner but lost most reads while transmitting in one test. 19200 and 38400 are the tuner's other settings and are marked untested.
+   - **Serial speed** (**Automatic** by default): **Automatic** finds the speed set on the tuner each time the port opens, and again if the tuner stops answering at that speed (for example after the speed is changed on the tuner). At each speed it sends only a wake byte, which is not a command, and it takes the speed where the tuner answers and its own speed setting reads the same. The search takes up to a few seconds; the keys are dimmed until it ends. If nothing answers at any speed, it tries again every 30 seconds. It needs **Read L, C, antenna and relay** on; with reads off, AetherSDR listens at 4800 or at the speed found last.
+
+     A fixed speed must match the speed set on the tuner. 4800 answered nearly every read with RF on the line in the owner's tests. 57600 works on the tuner but lost most reads while transmitting in one test. 19200 and 38400 are the tuner's other settings and are marked untested.
    - **Power reports while keyed** (**As found** by default): how often the tuner sends its power reading while RF is on the line. **As found** writes nothing and uses the tuner's own setting. **Every 100 ms**, **Every 200 ms** or **Every 500 ms** is written to the tuner when it differs, and only with control writes allowed.
 4. The **MFJ** button appears in the applet bar, under **Transmit**, while the port is open.
 
@@ -98,10 +100,10 @@ On the air the tuner is already awake, and it answers a command only after a wak
 | Read L, C, antenna and relay | on | `Mfj998 → Reads` |
 | Allow TUNE | off | `Mfj998 → AllowTune` |
 | Allow control writes | off | `Mfj998 → AllowControl` |
-| Serial speed | 4800 | `Mfj998 → BaudRate` |
+| Serial speed | Automatic | `Mfj998 → BaudRate` (0 = automatic) |
 | Power reports while keyed | As found | `Mfj998 → TelemetryMs` (0 = as found) |
 
-Log messages are in the **MFJ-998 Tuner** category (`aether.mfj998`): reads, each write and its read-back, the bypass snapshot and why RESTORE stopped being offered, refusals, anything unexpected from the tuner, wakes the tuner did not answer, frames the program sent late, and one line per over.
+Log messages are in the **MFJ-998 Tuner** category (`aether.mfj998`): reads, each write and its read-back, the bypass snapshot and why RESTORE stopped being offered, refusals, anything unexpected from the tuner, wakes the tuner did not answer, frames the program sent late, the serial speed found, and one line per over.
 
 ## Troubleshooting
 
@@ -115,7 +117,7 @@ The serial port is not open.
 
 ### Nothing is read, or every read times out
 
-Check that **Serial speed** matches the speed set on the tuner. The PC and the tuner must use the same speed.
+With a fixed **Serial speed**, check that it matches the speed set on the tuner; the log says "the serial speed may not match the tuner's" when the tuner's answers arrive garbled. Or choose **Automatic**. With **Automatic**, the log says "no answer at any serial speed" when nothing answered: check that the tuner is on, the cable is in its rear DB-9 and no other program has the port open.
 
 ### L and C show a dash
 

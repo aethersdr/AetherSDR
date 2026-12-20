@@ -14,9 +14,9 @@ struct Mfj998Settings {
     bool allowTune{false};
     bool reads{true};
     bool allowControl{false};
-    // 4800 to 57600 (Mfj998::kTunerBauds): must match the tuner's own
-    // serial-speed setting.
-    int baud{4800};
+    // 0 = automatic (found at each connection); or 4800 to 57600
+    // (Mfj998::kTunerBauds), which must match the tuner's own setting.
+    int baud{0};
     // Power reports while keyed (auto-status): 0 leaves the tuner's setting
     // as found (nothing written); 100, 200 or 500 ms is written when it
     // differs and control writes are allowed.
@@ -33,7 +33,8 @@ struct Mfj998Settings {
         s.allowTune = PeripheralSettings::deviceInt(kGroup, QStringLiteral("AllowTune"), 0) != 0;
         s.reads = PeripheralSettings::deviceInt(kGroup, QStringLiteral("Reads"), 1) != 0;
         s.allowControl = PeripheralSettings::deviceInt(kGroup, QStringLiteral("AllowControl"), 0) != 0;
-        s.baud = Mfj998::tunerBaud(PeripheralSettings::deviceInt(kGroup, QStringLiteral("BaudRate"), 4800));
+        const int baud = PeripheralSettings::deviceInt(kGroup, QStringLiteral("BaudRate"), 0);
+        s.baud = baud == 0 ? 0 : Mfj998::tunerBaud(baud);
         const int t = PeripheralSettings::deviceInt(kGroup, QStringLiteral("TelemetryMs"), 0);
         s.telemetryMs = (t == 100 || t == 200 || t == 500) ? t : 0;
         return s;

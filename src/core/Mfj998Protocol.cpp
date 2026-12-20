@@ -183,6 +183,10 @@ QString frameName(const QByteArray& f)
     if (quint8(f[2]) == 0x11 && quint8(f[3]) == 0x05) {
         return QStringLiteral("StickyTune %1").arg(quint8(f[4]) ? "on" : "off");
     }
+    if (quint8(f[2]) == 0x11 && quint8(f[3]) == 0x15) {
+        const int baud = quint8(f[5]) == 0x00 ? baudForIndex(quint8(f[4])) : -1;
+        return baud > 0 ? QStringLiteral("serial speed %1").arg(baud) : QStringLiteral("serial speed (unknown setting)");
+    }
     if (quint8(f[2]) == 0x11 && quint8(f[3]) >= 0x80 && quint8(f[3]) <= 0x82) {
         const int v = replyValue(f, Query::Frequency);
         return v > 0 ? QStringLiteral("last measured %1 MHz").arg(v / 1000.0, 0, 'f', 3)
@@ -300,6 +304,10 @@ void queryCode(Query q, quint8& fn, quint8& sub)
     case Query::Frequency:
         fn = 0x11;
         sub = 0x80;
+        break;
+    case Query::SerialSpeed:
+        fn = 0x11;
+        sub = 0x15;
         break;
     }
 }
@@ -438,6 +446,7 @@ int replyValue(const QByteArray& f, Query q)
         const int v = bcd2(b3, b4);
         return v < 0 ? -1 : (quint8(f[3]) & 0x0F) * 10000 + v;
     }
+    case Query::SerialSpeed: return b4 == 0x00 && baudForIndex(b3) > 0 ? int(b3) : -1;
     }
     return -1;
 }

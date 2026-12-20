@@ -42,6 +42,9 @@ int main(int argc, char** argv)
     if (which == "baud57") {
         c.setBaudRate(57600);
     }
+    if (which.startsWith("abaud")) {
+        c.setBaudRate(0);  // automatic
+    }
     static QByteArray lastSsb, lastCmd;
     QObject::connect(&c, &Mfj998Connection::statusChanged, [&](const QJsonObject& o) {
         if (which == "ssb") {
@@ -67,6 +70,12 @@ int main(int argc, char** argv)
     });
     c.open(QString::fromLocal8Bit(argv[1]));
     std::printf("PORT %s\n", qPrintable(c.description()));
+    if (which == "abaudchange") {
+        // The tuner's speed changes at 7 s (mock speedchange): a C step at
+        // 9 s finds no FA, and the speed is found again.
+        QTimer::singleShot(9000, [&]() { QString w; say("C up at 9 s", c.requestControl(C::CUp, 0, &w), w); });
+        QTimer::singleShot(12000, [&]() { QString w; say("C up at 12 s", c.requestControl(C::CUp, 0, &w), w); });
+    }
     QTimer::singleShot(3500, [&]() {
         QString why;
         bool ok = true;
@@ -75,7 +84,8 @@ int main(int argc, char** argv)
             QTimer::singleShot(1500, [&]() { QString w; c.requestControl(C::LUp, 0, &w); });
             QTimer::singleShot(3000, [&]() { QString w; c.requestControl(C::CDown, 0, &w); });
             QTimer::singleShot(4500, [&]() { QString w; c.requestControl(C::Antenna, 2, &w); });
-        } else if (which == "idle" || which == "freq" || which == "tel200" || which == "baud" || which == "baud57" || which == "swr") {
+        } else if (which == "idle" || which == "freq" || which == "tel200" || which == "baud" || which == "baud57" || which == "swr"
+                   || which.startsWith("abaud")) {
             ok = true;
         } else if (which == "nofa" || which == "fbwake" || which == "tuneduring") {
             ok = c.requestControl(C::CUp, 0, &why);  // receive: 02 00 00 01

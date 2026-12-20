@@ -1649,12 +1649,13 @@ void RadioSetupDialog::buildMfj998Options(PeripheralDeviceUi& ui)
         return combo;
     };
     auto* baud = addCombo(tr("Serial speed"),
-        tr("Must match the tuner's own serial-speed setting (4800 unless it was changed on the tuner). 8 data bits, "
-           "no parity, 1 stop bit. 4800 is recommended: it answered nearly every read with RF on the line. "
-           "57600 was confirmed on the tuner but lost most reads while transmitting in one capture. "
-           "19200 and 38400 are the tuner's other settings, not yet tested."),
+        tr("Automatic finds the speed set on the tuner each time the port opens: it sends only a wake byte at each "
+           "speed and takes the one where the tuner answers and reports that same speed. AetherSDR never changes "
+           "the tuner's speed. A fixed speed must match the tuner's setting (4800 unless it was changed on the "
+           "tuner). 8 data bits, no parity, 1 stop bit. 4800 answered nearly every read with RF on the line; "
+           "57600 lost most reads while transmitting in one capture. 19200 and 38400 are not yet tested."),
         QStringLiteral("mfj998Baud"),
-        { { QStringLiteral("4800"), 4800 }, { QStringLiteral("9600"), 9600 }, { tr("19200 (untested)"), 19200 },
+        { { tr("Automatic"), 0 }, { QStringLiteral("4800"), 4800 }, { QStringLiteral("9600"), 9600 }, { tr("19200 (untested)"), 19200 },
           { tr("38400 (untested)"), 38400 }, { QStringLiteral("57600"), 57600 } }, saved.baud);
     connect(baud, &QComboBox::currentIndexChanged, this, [this, baud]() {
         Mfj998Settings s = Mfj998Settings::load();
