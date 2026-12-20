@@ -1078,6 +1078,17 @@ void SliceModel::setRestoreManualSquelchAfterMode(bool restore)
     if (restore) { m_squelchEchoIsManual = false; }
 }
 
+void SliceModel::suspendSquelchForDataMode()
+{
+    if (refuseOffThread(__func__)) { return; }
+    // A shared threshold needs its manual setting back after our own Off.
+    // A receiver with per-mode memory will report the returning mode's SQL.
+    if (!m_perModeSquelchMemory && !externalReceiveReplacementActive() && m_squelchOn) {
+        setRestoreManualSquelchAfterMode(true);
+    }
+    setSquelch(false, receiveSquelchLevel());
+}
+
 void SliceModel::restoreManualSquelchAfterModeChange()
 {
     if (refuseOffThread(__func__) || !m_restoreManualSquelchAfterMode
@@ -1087,6 +1098,12 @@ void SliceModel::restoreManualSquelchAfterModeChange()
     // The mode setter can be optimistic. Restore only after radio mode
     // readback; retained Auto levels remain non-manual until recovery echoes.
     if (m_squelchRecoveryAwaitingModeReport || m_receiveObservation.mode != m_mode) { return; }
+    if (m_perModeSquelchMemory && m_squelchOnReportedForMode && m_squelchOnKnown && !m_squelchOn) {
+        // The radio reported SQL Off for this returning mode; honor it rather
+        // than writing squelch=1 over a different mode's stored state.
+        setRestoreManualSquelchAfterMode(false);
+        return;
+    }
     m_manualSquelchRestoreSent = true;
     // A previous mode's snapshot must not suppress either recovery field.
     m_squelchOnKnown = false;
@@ -1889,6 +1906,7 @@ void SliceModel::applyChanges(const SliceDelta& d)
     if (dspParametersReported) {
         ++m_dspParametersRevision;
     }
+    const bool settlingSquelch = d.mode && m_squelchRecoveryAwaitingModeReport;
     if (d.mode) {
         m_squelchRecoveryAwaitingModeReport = false;
         // A mode change invalidates the old mode's passband. Partial filter
@@ -1896,6 +1914,13 @@ void SliceModel::applyChanges(const SliceDelta& d)
         if (m_receiveObservation.mode != d.mode) {
             m_receiveObservation.filterLowHz.reset();
             m_receiveObservation.filterHighHz.reset();
+            // A mode poll does not invalidate current-session SQL on reattach.
+            // Only the recovery decision needs mode-specific provenance.
+            m_squelchOnReportedForMode = false;
+            if (m_manualSquelchRestoreSent && !m_manualSquelchRestoreMode.isEmpty()
+                && *d.mode != m_manualSquelchRestoreMode) {
+                setRestoreManualSquelchAfterMode(false);
+            }
         }
         m_receiveObservation.mode = d.mode->isEmpty() || d.mode->size() > 32
             ? std::nullopt : d.mode;
@@ -2426,7 +2451,14 @@ void SliceModel::applyChanges(const SliceDelta& d)
         m_squelchLevelKnown |= d.squelchLevel.has_value();
         if (d.squelchOn.has_value()) {
             m_squelchOn = *d.squelchOn;
-            if (!m_squelchOn) { setDisplayAutoSquelch(false); }
+            m_squelchOnReportedForMode = !m_squelchRecoveryAwaitingModeReport;
+            if (!m_squelchOn) {
+                if (m_perModeSquelchMemory && m_manualSquelchRestoreSent
+                    && m_receiveObservation.mode == m_manualSquelchRestoreMode) {
+                    setRestoreManualSquelchAfterMode(false);
+                }
+                setDisplayAutoSquelch(false);
+            }
         }
         if (d.squelchLevel.has_value()) {
             m_squelchLevel = *d.squelchLevel;
@@ -2618,6 +2650,9 @@ void SliceModel::applyChanges(const SliceDelta& d)
     }
     if (d.mode) {
         emit receiveModeReported();
+        if (alive && settlingSquelch && !m_squelchRecoveryAwaitingModeReport) {
+            emit squelchModeReportSettled();
+        }
     }
     if (!alive) { return; }
     // Publish after the matching mode/filter state; a newer nested report

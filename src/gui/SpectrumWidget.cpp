@@ -43,6 +43,12 @@
 #include <QFile>
 #endif
 
+#ifdef Q_OS_MACOS
+#include <malloc/malloc.h>
+#elif defined(Q_OS_LINUX) && defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 #include <QPainter>
 #include <QPainterPath>
 #include <QResizeEvent>
@@ -915,6 +921,18 @@ static bool qrhiDeviceNameLooksSoftware(const QString& deviceName)
 }
 #endif
 
+static void reclaimUnusedLargeHeapPages()
+{
+#ifdef Q_OS_MACOS
+    // Return empty Malloc Large / small-magazine pages to the kernel after
+    // tearing down 3D mesh VBOs/textures so 3D -> 2D releases physical RAM.
+    malloc_zone_pressure_relief(nullptr, 0);
+#elif defined(Q_OS_LINUX) && defined(__GLIBC__)
+    // glibc can retain the freed 256-row chunks in its heap arenas.
+    malloc_trim(0);
+#endif
+}
+
 QString SpectrumWidget::rendererDescription() const
 {
 #ifdef AETHER_GPU_SPECTRUM
@@ -1130,10 +1148,12 @@ QVariantMap SpectrumWidget::panstatsSnapshot(bool reset)
             state.waterfallHistory.allocatedBytes());
         cachedWaterfallHistoryBytes += static_cast<quint64>(
             state.waterfallSupplementalHistory.allocatedBytes());
-        dssFixedBytes += state.dss->fixedStorageBytes();
-        dssHistoryBytes += state.dss->historyStorageBytes();
-        dssCacheBytes += state.dss->cacheStorageBytes();
-        ++dssRendererCount;
+        if (!state.dss.isNull()) {
+            dssFixedBytes += state.dss->fixedStorageBytes();
+            dssHistoryBytes += state.dss->historyStorageBytes();
+            dssCacheBytes += state.dss->cacheStorageBytes();
+            ++dssRendererCount;
+        }
     };
     accountState(m_nativeWaterfallState);
     accountState(m_kiwiWaterfallState);
@@ -1972,13 +1992,16 @@ QVariantMap SpectrumWidget::traceDebugSnapshot()
     m[QStringLiteral("dssFloorAnchorValid")] = m_dssFloorAnchorValid;
     m[QStringLiteral("dssRows")] = m_dss.visibleRowCount();
     m[QStringLiteral("dssCapacityRows")] = m_dss.rows();
-    const DssRenderer& flexDss =
-        m_kiwiSdrWaterfallActive ? *m_nativeWaterfallState.dss : m_dss;
-    m[QStringLiteral("flexDssRows")] = flexDss.visibleRowCount();
+    const int flexDssRows = m_kiwiSdrWaterfallActive
+        ? (!m_nativeWaterfallState.dss.isNull()
+            ? m_nativeWaterfallState.dss->visibleRowCount() : 0)
+        : m_dss.visibleRowCount();
+    m[QStringLiteral("flexDssRows")] = flexDssRows;
     const WaterfallStreamState* kiwiState = activeKiwiWaterfallStateConst();
     m[QStringLiteral("kiwiDssRows")] = m_kiwiSdrWaterfallActive
         ? m_dss.visibleRowCount()
-        : (kiwiState ? kiwiState->dss->visibleRowCount() : 0);
+        : (kiwiState && !kiwiState->dss.isNull()
+            ? kiwiState->dss->visibleRowCount() : 0);
 
     m[QStringLiteral("kiwiDisplayRangeValid")] = m_kiwiSdrDisplayRangeValid;
     m[QStringLiteral("kiwiDisplayRangeAutoRange")] =
@@ -3416,10 +3439,13 @@ void SpectrumWidget::prepareForFftPixelScaleChange()
     // the visible surface and retained history across a resize. The settle gate
     // rejects ambiguous in-flight rows; only its temporal filter inputs need
     // resetting. Keep Kiwi state untouched when the hidden Flex decoder changes.
-    DssRenderer& flexDss = m_kiwiSdrWaterfallActive
-        ? *m_nativeWaterfallState.dss
-        : m_dss;
-    flexDss.resetInputSmoothing();
+    if (m_kiwiSdrWaterfallActive) {
+        if (!m_nativeWaterfallState.dss.isNull()) {
+            m_nativeWaterfallState.dss->resetInputSmoothing();
+        }
+    } else {
+        m_dss.resetInputSmoothing();
+    }
 }
 
 void SpectrumWidget::setFftWeightedAvg(bool on) {
@@ -5231,12 +5257,21 @@ void SpectrumWidget::setSpectrumRenderMode(int mode) {
             ensureWaterfallHistory();
         } else {
             m_dss.setHistoryCapacityRows(0);
-            m_nativeWaterfallState.dss->setHistoryCapacityRows(0);
-            m_kiwiWaterfallState.dss->setHistoryCapacityRows(0);
+            m_dss.clear();
+            auto releaseParkedDss = [](WaterfallStreamState& st) {
+                if (!st.dss.isNull()) {
+                    st.dss->setHistoryCapacityRows(0);
+                    st.dss->clear();
+                    st.dss.reset();
+                }
+            };
+            releaseParkedDss(m_nativeWaterfallState);
+            releaseParkedDss(m_kiwiWaterfallState);
             for (auto it = m_kiwiProfileWaterfallStates.begin();
                  it != m_kiwiProfileWaterfallStates.end(); ++it) {
-                it->dss->setHistoryCapacityRows(0);
+                releaseParkedDss(it.value());
             }
+            reclaimUnusedLargeHeapPages();
         }
         // Force a full rebuild of the 3DSS surface + its GPU texture, and the
         // overlay (grid/scales differ between modes).
@@ -5692,6 +5727,9 @@ void SpectrumWidget::appendDssWaterfallRow(const QVector<float>& binsDbm,
                                            double supplementalBandwidthMhz,
                                            bool preserveInput)
 {
+    if (m_spectrumRenderMode != SpectrumRenderMode::Mode3D) {
+        return;
+    }
     if (!m_kiwiSdrWaterfallActive && flexDssFftScaleSettling()) {
         return;
     }
@@ -7193,7 +7231,12 @@ void SpectrumWidget::saveCurrentWaterfallStreamState()
     updated.kiwiLastWaterfallCenterMhz = m_kiwiSdrLastWaterfallCenterMhz;
     updated.kiwiLastWaterfallBandwidthMhz = m_kiwiSdrLastWaterfallBandwidthMhz;
     updated.kiwiLastWaterfallFrameValid = m_kiwiSdrLastWaterfallFrameValid;
-    *updated.dss = std::move(m_dss);
+    if (m_dss.hasData() || m_dss.historyCapacityRows() > 0) {
+        *updated.dss = std::move(m_dss);
+    } else {
+        updated.dss.reset();
+        m_dss.clear();
+    }
     updated.kiwiDisplayFloorDbm = m_kiwiSdrDisplayFloorDbm;
     updated.kiwiDisplayCeilDbm = m_kiwiSdrDisplayCeilDbm;
     updated.kiwiDisplayRangeValid = m_kiwiSdrDisplayRangeValid;
@@ -7228,7 +7271,9 @@ void SpectrumWidget::discardRetainedHistory(WaterfallStreamState& state)
     state.historySupplementalBwMhz.clear();
     state.rowsSinceRateChange = 0;
     state.live = true;
-    state.dss->setHistoryCapacityRows(0);
+    if (!state.dss.isNull()) {
+        state.dss->setHistoryCapacityRows(0);
+    }
 }
 
 void SpectrumWidget::restoreCurrentWaterfallStreamState()
@@ -7330,7 +7375,11 @@ void SpectrumWidget::restoreCurrentWaterfallStreamState()
     m_kiwiSdrLastWaterfallCenterMhz = restored.kiwiLastWaterfallCenterMhz;
     m_kiwiSdrLastWaterfallBandwidthMhz = restored.kiwiLastWaterfallBandwidthMhz;
     m_kiwiSdrLastWaterfallFrameValid = restored.kiwiLastWaterfallFrameValid;
-    m_dss = std::move(*restored.dss);
+    if (!restored.dss.isNull()) {
+        m_dss = std::move(*restored.dss);
+    } else {
+        m_dss = DssRenderer{};
+    }
     m_kiwiSdrDisplayFloorDbm = restored.kiwiDisplayFloorDbm;
     m_kiwiSdrDisplayCeilDbm = restored.kiwiDisplayCeilDbm;
     m_kiwiSdrDisplayRangeValid = restored.kiwiDisplayRangeValid;
@@ -9525,13 +9574,16 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
     const std::array<QRgb, 256> colorLut = waterfallHistoryColorLut();
     // Every row delivered by one native tile shares this calibration. Keep the
     // overlap scan, quantile sort, and whole-tile conversion out of the row
-    // loop if a backend ever delivers more than one row per update.
-    const QVector<float> dssSupplemental =
-        buildNativeDssSupplementalRow(
-            binsIntensity, lowFreqMhz, highFreqMhz, coherentSpectrumCoverage);
+    // loop if a backend ever delivers more than one row per update. Skip it
+    // entirely in 2D mode since appendDssWaterfallRow() is a no-op there.
+    const bool is3DMode = (m_spectrumRenderMode == SpectrumRenderMode::Mode3D);
+    const QVector<float> dssSupplemental = is3DMode
+        ? buildNativeDssSupplementalRow(
+            binsIntensity, lowFreqMhz, highFreqMhz, coherentSpectrumCoverage)
+        : QVector<float>{};
     QVector<float> coherentPrimary;
     double coherentCenterMhz = 0, coherentBandwidthMhz = 0;
-    if (coherentSpectrumCoverage) {
+    if (is3DMode && coherentSpectrumCoverage) {
         // A later live FFT may already have reached the widget while this
         // history row waited for presentation. Derive both surfaces from THIS
         // observation. Keep the close-view bin density and stamp only genuine
@@ -13334,6 +13386,9 @@ void SpectrumWidget::pushDssRowForWaterfallStream(bool kiwiStream,
                                                   double frameBandwidthMhz,
                                                   bool updateLiveSurface)
 {
+    if (m_spectrumRenderMode != SpectrumRenderMode::Mode3D) {
+        return;
+    }
     if (!kiwiStream && flexDssFftScaleSettling()) {
         return;
     }
@@ -14057,18 +14112,10 @@ void SpectrumWidget::initOverlayPipeline()
     m_overlayBg.setDevicePixelRatio(dpr);
     m_overlayBg.fill(Qt::transparent);
 
-    // 3DSS surface layer — parallel texture + SRB so the overlay pipeline can
-    // paint the cached 3D image as a full-screen quad in 3D mode. The image is
-    // built/uploaded on demand in renderGpuFrame().
-    m_dssGpuTex = r->newTexture(QRhiTexture::RGBA8, QSize(pw, ph));
-    m_dssGpuTex->create();
-    m_dssTexW = pw;
-    m_dssTexH = ph;
-    m_dssSrb = r->newShaderResourceBindings();
-    m_dssSrb->setBindings({
-        QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, m_dssGpuTex, m_ovSampler),
-    });
-    m_dssSrb->create();
+    // 3DSS CPU-fallback texture (m_dssGpuTex/m_dssSrb) is NOT created here;
+    // it is lazily allocated only in Mode3D when the GPU mesh path is unavailable.
+    m_dssTexW = 0;
+    m_dssTexH = 0;
     m_dssTexNeedsUpload = true;
     m_dssLastUploadedGen = ~0ull;
 
@@ -14212,6 +14259,120 @@ float SpectrumWidget::dssRowSpanTarget(double targetBandwidthMhz) const
         m_dss.newestSupplementalBandwidthMhz(targetBandwidthMhz),
         targetBandwidthMhz,
         m_dssRowSpanPct);
+}
+
+bool SpectrumWidget::checkDssMeshSupported() const
+{
+    QRhi* r = rhi();
+    if (!r || !r->isTextureFormatSupported(QRhiTexture::RGBA16F, {})) {
+        return false;
+    }
+    const QShader vs = loadShader(":/shaders/resources/shaders/dss_mesh.vert.qsb");
+    const QShader fs = loadShader(":/shaders/resources/shaders/dss_mesh.frag.qsb");
+    return vs.isValid() && fs.isValid();
+}
+
+void SpectrumWidget::ensureDssMeshPipeline(QRhiResourceUpdateBatch* batch)
+{
+    if (m_dssMeshInitAttempted) {
+        return;
+    }
+    m_dssMeshInitAttempted = true;
+    initDssMeshPipeline();
+    if (m_overlayMenu) {
+        m_overlayMenu->setDssRowSpanSupported(
+            AetherSDR::dssRowSpanSupported(kGpuSpectrumBuild, m_dssMeshReady));
+    }
+    if (!m_dssMeshReady) {
+        // Release any partially-created buffers/textures on failure, while
+        // keeping m_dssMeshInitAttempted = true so we do not retry every frame.
+        releaseDssGpuResources();
+        m_dssMeshInitAttempted = true;
+        return;
+    }
+    if (!batch) {
+        return;
+    }
+    // 3DSS mesh: build the static perspective grid once on first Mode3D entry.
+    // Mesh columns, NOT texture columns: the mesh is wider than the viewport
+    // so a widened row keeps texel density on screen.
+    const int cols = DssRenderer::kMeshCols;
+    const int rows = DssRenderer::kVisibleRows;
+    QVector<float> fill;
+    QVector<float> line;
+    fill.reserve(rows * dssFillVerticesPerRow() * 3);
+    line.reserve(rows * dssLineVerticesPerRow() * 3);
+    for (int rr = rows - 1; rr >= 0; --rr) {
+        const float v = static_cast<float>(rr) / rows;   // 0 front .. ~1 back
+        for (int layer = 0; layer < 2; ++layer) {
+            const float fillTag = layer == 0 ? 0.0f : 2.0f;
+            const float floorTag = layer == 0 ? 1.0f : 3.0f;
+            const float ribbonLowerTag = layer == 0 ? -10.0f : -20.0f;
+            const float ribbonUpperTag = layer == 0 ? -11.0f : -21.0f;
+            for (int cc = 0; cc + 1 < cols; ++cc) {
+                const float u0 = static_cast<float>(cc) / (cols - 1);
+                const float u1 = static_cast<float>(cc + 1) / (cols - 1);
+                appendDssVertex(fill, u0, v, fillTag);
+                appendDssVertex(fill, u0, v, floorTag);
+                appendDssVertex(fill, u1, v, fillTag);
+                appendDssVertex(fill, u1, v, fillTag);
+                appendDssVertex(fill, u0, v, floorTag);
+                appendDssVertex(fill, u1, v, floorTag);
+                appendDssVertex(line, u0, v, ribbonLowerTag);
+                appendDssVertex(line, u0, v, ribbonUpperTag);
+                appendDssVertex(line, u1, v, ribbonLowerTag);
+                appendDssVertex(line, u1, v, ribbonLowerTag);
+                appendDssVertex(line, u0, v, ribbonUpperTag);
+                appendDssVertex(line, u1, v, ribbonUpperTag);
+            }
+        }
+    }
+    batch->uploadStaticBuffer(m_dssMeshVbo, fill.constData());
+    batch->uploadStaticBuffer(m_dssMeshLineVbo, line.constData());
+}
+
+void SpectrumWidget::releaseDssGpuResources()
+{
+    const auto releaseAfterFrame = [](QRhiResource* resource) {
+        if (resource) {
+            resource->deleteLater();
+        }
+    };
+    releaseAfterFrame(std::exchange(m_dssSrb, nullptr));
+    releaseAfterFrame(std::exchange(m_dssGpuTex, nullptr));
+    m_dssTexW = 0;
+    m_dssTexH = 0;
+    m_dssTexNeedsUpload = true;
+    m_dssLastUploadedGen = ~0ull;
+
+    releaseAfterFrame(std::exchange(m_dssMeshFillPipeline, nullptr));
+    releaseAfterFrame(std::exchange(m_dssMeshLinePipeline, nullptr));
+    releaseAfterFrame(std::exchange(m_dssMeshSrb, nullptr));
+    releaseAfterFrame(std::exchange(m_dssMeshVbo, nullptr));
+    releaseAfterFrame(std::exchange(m_dssMeshLineVbo, nullptr));
+    releaseAfterFrame(std::exchange(m_dssMeshUbo, nullptr));
+    releaseAfterFrame(std::exchange(m_dssHeightTex, nullptr));
+    releaseAfterFrame(std::exchange(m_dssPaletteTex, nullptr));
+    releaseAfterFrame(std::exchange(m_dssHeightSampler, nullptr));
+    releaseAfterFrame(std::exchange(m_dssPaletteSampler, nullptr));
+    m_dssMeshReady = false;
+    m_dssMeshInitAttempted = false;
+    m_dssFallbackFailed = false;
+    m_dssMeshHeadUploaded = -1;
+    m_dssMeshRowGenUploaded = ~0ull;
+    m_dssLutToken = ~0ull;
+    m_dssRowScratch.clear();
+    m_dssRowScratch.squeeze();
+    m_dssTextureScratch.clear();
+    m_dssTextureScratch.squeeze();
+
+    releaseAfterFrame(std::exchange(m_dssDepthPipeline, nullptr));
+    releaseAfterFrame(std::exchange(m_dssDepthSrb, nullptr));
+    releaseAfterFrame(std::exchange(m_dssDepthVbo, nullptr));
+    m_dssDepthVertices.clear();
+    m_dssDepthVertices.squeeze();
+    m_dssDepthVertexCount = 0;
+    reclaimUnusedLargeHeapPages();
 }
 
 void SpectrumWidget::initDssMeshPipeline()
@@ -14545,17 +14706,13 @@ void SpectrumWidget::initialize(QRhiCommandBuffer* cb)
     }
     initOverlayPipeline();
     initSpectrumPipeline();
-    initDssMeshPipeline();
+    // Defer 3DSS GPU mesh VBOs (~35 MB GPU + staging) until Mode3D is active.
+    // Check format/shader availability cheaply so the menu control stays accurate.
     if (m_overlayMenu) {
-        // m_dssMeshReady is only final once every pipeline, texture and sampler
-        // in initDssMeshPipeline() has succeeded, so ask after it returns
-        // rather than from inside it.
         m_overlayMenu->setDssRowSpanSupported(
-            AetherSDR::dssRowSpanSupported(kGpuSpectrumBuild, m_dssMeshReady));
+            AetherSDR::dssRowSpanSupported(kGpuSpectrumBuild, checkDssMeshSupported()));
     }
-    // initDssDepthPipeline() is deliberately NOT called here — its ~458 KB VBO
-    // and pipeline are only used on the CPU-image fallback, which most GPU
-    // systems never hit. Built lazily on first fallback use in renderGpuFrame.
+    // initDssDepthPipeline() is also lazy — built only on Mode3D CPU fallback.
 
     // Upload quad vertex data for both pipelines
     QRhiResourceUpdateBatch* batch = r->nextResourceUpdateBatch();
@@ -14564,51 +14721,8 @@ void SpectrumWidget::initialize(QRhiCommandBuffer* cb)
     batch->uploadStaticBuffer(m_wfVbo, kQuadData);
     batch->uploadStaticBuffer(m_ovVbo, kQuadData);
 
-    // 3DSS mesh: build the static perspective grid once (geometry never changes —
-    // height comes from the ring-buffered texture sampled per-vertex).
-    if (m_dssMeshReady) {
-        // Mesh columns, NOT texture columns: the mesh is wider than the
-        // viewport so a widened row keeps texel density on screen.
-        const int cols = DssRenderer::kMeshCols;
-        const int rows = DssRenderer::kVisibleRows;
-        QVector<float> fill;
-        QVector<float> line;
-        fill.reserve(rows * dssFillVerticesPerRow() * 3);
-        line.reserve(rows * dssLineVerticesPerRow() * 3);
-        for (int rr = rows - 1; rr >= 0; --rr) {
-            const float v = static_cast<float>(rr) / rows;   // 0 front .. ~1 back
-            // Base first, overlay second. Curtains use both only at the fixed
-            // front/rear boundaries; ridge outlines use both at every fixed
-            // depth for exact-row crossfades.
-            for (int layer = 0; layer < 2; ++layer) {
-                const float fillTag = layer == 0 ? 0.0f : 2.0f;
-                const float floorTag = layer == 0 ? 1.0f : 3.0f;
-                const float ribbonLowerTag =
-                    layer == 0 ? -10.0f : -20.0f;
-                const float ribbonUpperTag =
-                    layer == 0 ? -11.0f : -21.0f;
-                for (int cc = 0; cc + 1 < cols; ++cc) {
-                    const float u0 = static_cast<float>(cc) / (cols - 1);
-                    const float u1 = static_cast<float>(cc + 1) / (cols - 1);
-                    appendDssVertex(fill, u0, v, fillTag);
-                    appendDssVertex(fill, u0, v, floorTag);
-                    appendDssVertex(fill, u1, v, fillTag);
-                    appendDssVertex(fill, u1, v, fillTag);
-                    appendDssVertex(fill, u0, v, floorTag);
-                    appendDssVertex(fill, u1, v, floorTag);
-                    appendDssVertex(line, u0, v, ribbonLowerTag);
-                    appendDssVertex(line, u0, v, ribbonUpperTag);
-                    appendDssVertex(line, u1, v, ribbonLowerTag);
-                    appendDssVertex(line, u1, v, ribbonLowerTag);
-                    appendDssVertex(line, u0, v, ribbonUpperTag);
-                    appendDssVertex(line, u1, v, ribbonUpperTag);
-                }
-            }
-        }
-        batch->uploadStaticBuffer(m_dssMeshVbo, fill.constData());
-        batch->uploadStaticBuffer(m_dssMeshLineVbo, line.constData());
-        // The palette LUT is baked from the live floor/range on the first 3D
-        // frame (renderGpuFrame) before the surface is drawn — no init upload.
+    if (m_spectrumRenderMode == SpectrumRenderMode::Mode3D) {
+        ensureDssMeshPipeline(batch);
     }
 
     // Initial full waterfall texture upload (convert RGB32→RGBA8)
@@ -15598,6 +15712,17 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             m_overlayBgNeedsUpload = false;
         }
 
+        // 3DSS GPU resources are lazily allocated in Mode3D and released when
+        // switching back to Mode2D so 2D mode pays zero for 3DSS VBOs/textures.
+        if (!is3D) {
+            if (m_dssMeshInitAttempted || m_dssMeshFillPipeline || m_dssMeshVbo
+                || m_dssGpuTex || m_dssDepthVbo) {
+                releaseDssGpuResources();
+            }
+        } else if (!m_dssMeshInitAttempted) {
+            ensureDssMeshPipeline(batch);
+        }
+
         // 3DSS surface texture — 3D mode only, rebuilt/uploaded only when the
         // cached surface actually changed (generation bump). Rendered at a
         // CAPPED resolution (the surface is intrinsically 56x256, so a smaller
@@ -15970,8 +16095,10 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                 kDssRowFramesOffset + DssRenderer::kRows * 4
                     == kDssMeshUboFloats,
                 "DSS row frames must fill the mesh UBO");
-            batch->updateDynamicBuffer(
-                m_dssMeshUbo, 0, sizeof(ubo), ubo.data());
+            if (m_dss.visibleRowCount() > 0 && m_dssMeshFillPipeline && m_dssMeshSrb) {
+                batch->updateDynamicBuffer(
+                    m_dssMeshUbo, 0, sizeof(ubo), ubo.data());
+            }
         } else if (is3D) {
             // CPU cached-image fallback (no mesh pipeline). Rendered at a capped
             // resolution and stretched to the specRect viewport.
@@ -15981,26 +16108,38 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             const int specPhDev = qMax(1, qRound(specH * fbDpr));
             const double sc = qMin(1.0, qMin(double(kDssMaxW) / specPwDev,
                                              double(kDssMaxH) / specPhDev));
-            // Keep the RGBA8 allocation even-aligned for older D3D11 drivers.
+            // The CPU fallback uses even dimensions on older D3D11 drivers.
             const QSize dssSize = evenAlignedRhiSize(QSize(
                 qMax(2, static_cast<int>(specPwDev * sc)),
                 qMax(2, static_cast<int>(specPhDev * sc))));
             const QImage& surf = buildDssImage(dssSize, 0, dssFrameFloorDbm);
-            // m_dssGpuTex/m_dssSrb/m_ovSampler come from initOverlayPipeline();
-            // guard against a partial GPU init (OOM / device loss) so the
-            // fallback never dereferences a null resource.
-            if (!surf.isNull() && m_dssGpuTex && m_dssSrb && m_ovSampler) {
-                if (m_dssTexW != dssSize.width() || m_dssTexH != dssSize.height()) {
+            if (!surf.isNull() && m_ovSampler && !m_dssFallbackFailed
+                && (!m_dssGpuTex || m_dssGpuTex->pixelSize() != dssSize)) {
+                // Retire the old pair after its last frame. A failed allocation
+                // must not be retried every frame or leave stale bindings.
+                if (m_dssSrb) {
+                    std::exchange(m_dssSrb, nullptr)->deleteLater();
+                }
+                if (m_dssGpuTex) {
+                    std::exchange(m_dssGpuTex, nullptr)->deleteLater();
+                }
+                std::unique_ptr<QRhiTexture> texture(r->newTexture(QRhiTexture::RGBA8, dssSize));
+                std::unique_ptr<QRhiShaderResourceBindings> bindings(r->newShaderResourceBindings());
+                bindings->setBindings({
+                    QRhiShaderResourceBinding::sampledTexture(
+                        1, QRhiShaderResourceBinding::FragmentStage, texture.get(), m_ovSampler),
+                });
+                if (texture->create() && bindings->create()) {
+                    m_dssGpuTex = texture.release();
+                    m_dssSrb = bindings.release();
                     m_dssTexW = dssSize.width();
                     m_dssTexH = dssSize.height();
-                    m_dssGpuTex->setPixelSize(dssSize);
-                    m_dssGpuTex->create();
-                    m_dssSrb->setBindings({
-                        QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, m_dssGpuTex, m_ovSampler),
-                    });
-                    m_dssSrb->create();
                     m_dssTexNeedsUpload = true;
+                } else {
+                    m_dssFallbackFailed = true;
                 }
+            }
+            if (!surf.isNull() && m_dssGpuTex && m_dssSrb && m_ovSampler) {
                 if (m_dssTexNeedsUpload
                     || m_dss.generation() != m_dssLastUploadedGen) {
                     QRhiTextureSubresourceUploadDescription dssDesc(surf);
@@ -16013,7 +16152,7 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             }
         }
 
-        if (!m_dssMeshReady) {
+        if (is3D && !m_dssMeshReady) {
             // Lazily build the fallback pipeline/VBO on first use (runs before
             // beginPass, so resource creation is outside the render pass). Only
             // when the effect is on — buildDssDepthGeometry returns empty
@@ -16423,14 +16562,21 @@ void SpectrumWidget::releaseResources()
     delete m_dssHeightSampler;    m_dssHeightSampler = nullptr;
     delete m_dssPaletteSampler;   m_dssPaletteSampler = nullptr;
     m_dssMeshReady = false;
+    m_dssMeshInitAttempted = false;
+    m_dssFallbackFailed = false;
     m_dssMeshHeadUploaded = -1;
     m_dssMeshRowGenUploaded = ~0ull;
     m_dssLutToken = ~0ull;
+    m_dssRowScratch.clear();
+    m_dssRowScratch.squeeze();
+    m_dssTextureScratch.clear();
+    m_dssTextureScratch.squeeze();
 
     delete m_dssDepthPipeline; m_dssDepthPipeline = nullptr;
     delete m_dssDepthSrb;      m_dssDepthSrb = nullptr;
     delete m_dssDepthVbo;      m_dssDepthVbo = nullptr;
     m_dssDepthVertices.clear();
+    m_dssDepthVertices.squeeze();
     m_dssDepthVertexCount = 0;
 
     delete m_fftScopePipeline; m_fftScopePipeline = nullptr;
@@ -16441,6 +16587,7 @@ void SpectrumWidget::releaseResources()
     m_fftColTexW = 0;
 
     m_rhiInitialized = false;
+    reclaimUnusedLargeHeapPages();
     qDebug() << "SpectrumWidget: QRhi resources released";
 }
 

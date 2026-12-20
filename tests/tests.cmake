@@ -575,6 +575,16 @@ target_include_directories(control_protocol_codec_test PRIVATE src)
 target_link_libraries(control_protocol_codec_test PRIVATE Qt6::Core)
 add_test(NAME control_protocol_codec_test COMMAND control_protocol_codec_test)
 
+# AetherD data plane, first slice: one subscriber's latest-frame-wins spectrum
+# tap and its binary frame codec. QtCore only; no socket, model or backend.
+add_executable(control_spectrum_frame_tap_test
+    tests/control_spectrum_frame_tap_test.cpp
+    src/core/control/SpectrumFrameTap.cpp
+)
+target_include_directories(control_spectrum_frame_tap_test PRIVATE src)
+target_link_libraries(control_spectrum_frame_tap_test PRIVATE Qt6::Core)
+add_test(NAME control_spectrum_frame_tap_test COMMAND control_spectrum_frame_tap_test)
+
 # Socket-free session authorization and revocation; only the real protocol
 # service/store/session are compiled. No sockets, radio models, or settings.
 add_executable(control_authorization_test
@@ -8280,6 +8290,13 @@ target_compile_definitions(automation_tracedebug_bins_test PRIVATE
 target_link_libraries(automation_tracedebug_bins_test PRIVATE aethercore Qt6::Widgets)
 add_test(NAME automation_tracedebug_bins_test COMMAND automation_tracedebug_bins_test)
 set_tests_properties(automation_tracedebug_bins_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# `get panstats` selector/property validation and model discovery (#3960):
+# meta-object pans, no QLocalServer listener, no radio and no sockets.
+add_executable(automation_panstats_test tests/automation_panstats_test.cpp)
+target_include_directories(automation_panstats_test PRIVATE src)
+target_link_libraries(automation_panstats_test PRIVATE aethercore Qt6::Widgets)
+add_test(NAME automation_panstats_test COMMAND automation_panstats_test)
+set_tests_properties(automation_panstats_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # `get tracedebug <pan> bins` across Receive Sync on/off, pan and zoom (#6720):
 # real ReceivePresentationSync, queue, FrameCapture and bridge; no socket.
 add_executable(tracedebug_bins_held_frame_scenario_test
@@ -9238,8 +9255,8 @@ target_link_libraries(hl2_pan_center_range_test PRIVATE
     aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_pan_center_range_test COMMAND hl2_pan_center_range_test)
 
-# TCI agc_gain in dB (TCI 2.1 §AGC_GAIN): socket-free stub backend and
-# TciProtocol driven by command text. Nothing is bound, opened or keyed.
+# TCI agc_gain in dB and agc_mode words (TCI 2.1 §AGC_GAIN, §AGC_MODE): socket-free
+# stub backend and TciProtocol driven by command text. Nothing is bound, opened or keyed.
 add_executable(tci_agc_gain_test tests/tci_agc_gain_test.cpp)
 target_include_directories(tci_agc_gain_test PRIVATE src tests)
 target_link_libraries(tci_agc_gain_test PRIVATE aethercore Qt6::Core Qt6::Network)
@@ -13919,6 +13936,7 @@ set(AETHER_AUTOMATION_SERVER_TESTS
     automation_ping_build_identity_test
     automation_gauge_verb_test
     automation_tracedebug_bins_test
+    automation_panstats_test
     tracedebug_bins_held_frame_scenario_test
     automation_persist_diagnostics_test
     automation_server_gesture_test

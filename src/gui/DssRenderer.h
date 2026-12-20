@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <memory>
 
 // Perspective stacked-trace spectrum stream: FFT history rows drawn
 // back-to-front as a receding trapezoid, newest full-width at the front, each
@@ -28,6 +29,14 @@ public:
     static constexpr int kTransitionRows = 8;
     static constexpr int kRows = kVisibleRows + kTransitionRows;
     static constexpr int kCols = 768;  // resampled columns per row
+    static constexpr int kHistoryChunkRows = 256;
+
+    DssRenderer() = default;
+    ~DssRenderer() = default;
+    DssRenderer(const DssRenderer&) = default;
+    DssRenderer& operator=(const DssRenderer&) = default;
+    DssRenderer(DssRenderer&&) noexcept = default;
+    DssRenderer& operator=(DssRenderer&&) noexcept = default;
 
     // Perspective geometry of the surface, shared by this CPU renderer and the
     // GPU mesh UBO (SpectrumWidget::renderGpuFrame). dss_mesh.vert applies the
@@ -253,19 +262,10 @@ public:
         return std::min(m_count, kVisibleRows);
     }
     int headRing() const { return m_head; }       // ring index of the newest row
-    const float* rowDataRing(int ringIndex) const { return m_rows[ringIndex].data(); }
-    const quint8* rowCoverageRing(int ringIndex) const
-    {
-        return m_rowCoverage[ringIndex].data();
-    }
-    const float* rowSupplementalDataRing(int ringIndex) const
-    {
-        return m_rowSupplemental[ringIndex].data();
-    }
-    const quint8* rowSupplementalCoverageRing(int ringIndex) const
-    {
-        return m_rowSupplementalCoverage[ringIndex].data();
-    }
+    const float* rowDataRing(int ringIndex) const;
+    const quint8* rowCoverageRing(int ringIndex) const;
+    const float* rowSupplementalDataRing(int ringIndex) const;
+    const quint8* rowSupplementalCoverageRing(int ringIndex) const;
     double rowCenterMhzAtAge(int age) const;
     double rowBandwidthMhzAtAge(int age) const;
     double rowSupplementalCenterMhzAtAge(int age) const;
@@ -288,6 +288,55 @@ public:
     quint64 generation() const { return m_generation; }
 
 private:
+    struct LiveStorage {
+        // Circular store: m_head indexes the newest row.
+        std::array<std::array<float, kCols>, kRows> rows{};
+        // One byte per bin records whether that frequency existed in the captured
+        // row. Reprojection-created gaps remain drawable floor lines, but the
+        // marker lets both renderers keep their height/colour independent of later
+        // zoom and dBm-range changes.
+        std::array<std::array<quint8, kCols>, kRows> rowCoverage{};
+        // Native FLEX waterfall tiles cover more spectrum than the FFT viewport.
+        // Keep that calibrated overhang in separate channels so it can fill only
+        // frequencies the exact FFT row never captured; it must never resample or
+        // replace the working FFT trace.
+        std::array<std::array<float, kCols>, kRows> rowSupplemental{};
+        std::array<std::array<quint8, kCols>, kRows> rowSupplementalCoverage{};
+        // Each live row keeps the frequency frame in which its bins were captured.
+        // The GPU maps rows independently during pan previews, allowing retained
+        // off-screen data and newly received radio coverage to coexist.
+        std::array<double, kRows> rowCenterMhz{};
+        std::array<double, kRows> rowBandwidthMhz{};
+        std::array<double, kRows> rowSupplementalCenterMhz{};
+        std::array<double, kRows> rowSupplementalBandwidthMhz{};
+        std::array<bool, kRows> preserveSupplementalFrame{};
+
+        // Last two RAW (pre-smoothing) resampled rows, for temporal median-of-3
+        // impulse rejection of broadband interference bursts.
+        std::array<float, kCols> rawPrev1{};
+        std::array<float, kCols> rawPrev2{};
+        // Independent smoothing state for the calibrated native-tile overhang.
+        std::array<float, kCols> supplementalRawPrev1{};
+        std::array<float, kCols> supplementalRawPrev2{};
+    };
+
+    struct HistorySmoothingState {
+        std::array<float, kCols> rawPrev1{};
+        std::array<float, kCols> rawPrev2{};
+    };
+
+    struct HistoryChunk {
+        QVector<qfloat16> rows;
+        QVector<double> centerMhz;
+        QVector<double> bandwidthMhz;
+
+        bool isAllocated() const { return !rows.isEmpty(); }
+    };
+
+    static int historyChunkCount(int capacityRows);
+    int historyChunkRowCount(int chunkIndex) const;
+    LiveStorage& ensureLive();
+    HistorySmoothingState& ensureHistorySmoothing();
     bool historyStorageMatchesCapacity() const;
     void restoreHistorySupplemental(int historyRing, int visibleRing);
     void resetHistorySmoothing();
@@ -298,45 +347,48 @@ private:
     // Returns the dBm row at the given age (0 = newest/front).
     const std::array<float, kCols>& rowAt(int age) const;
 
-    // Circular store: m_head indexes the newest row.
-    std::array<std::array<float, kCols>, kRows> m_rows{};
-    // One byte per bin records whether that frequency existed in the captured
-    // row. Reprojection-created gaps remain drawable floor lines, but the
-    // marker lets both renderers keep their height/colour independent of later
-    // zoom and dBm-range changes.
-    std::array<std::array<quint8, kCols>, kRows> m_rowCoverage{};
-    // Native FLEX waterfall tiles cover more spectrum than the FFT viewport.
-    // Keep that calibrated overhang in separate channels so it can fill only
-    // frequencies the exact FFT row never captured; it must never resample or
-    // replace the working FFT trace.
-    std::array<std::array<float, kCols>, kRows> m_rowSupplemental{};
-    std::array<std::array<quint8, kCols>, kRows>
-        m_rowSupplementalCoverage{};
-    // Each live row keeps the frequency frame in which its bins were captured.
-    // The GPU maps rows independently during pan previews, allowing retained
-    // off-screen data and newly received radio coverage to coexist.
-    std::array<double, kRows> m_rowCenterMhz{};
-    std::array<double, kRows> m_rowBandwidthMhz{};
-    std::array<double, kRows> m_rowSupplementalCenterMhz{};
-    std::array<double, kRows> m_rowSupplementalBandwidthMhz{};
-    std::array<bool, kRows> m_preserveSupplementalFrame{};
+    // Parked waterfall states have value semantics even when a row store
+    // has been allocated. Keep copying local to the owning pointer.
+    template<typename T>
+    class LazyStorage {
+    public:
+        LazyStorage() = default;
+        LazyStorage(LazyStorage&&) noexcept = default;
+        LazyStorage& operator=(LazyStorage&&) noexcept = default;
+        LazyStorage(const LazyStorage& other)
+            : m_data(other ? std::make_unique<T>(*other) : nullptr) {}
+        LazyStorage& operator=(const LazyStorage& other) {
+            if (this != &other) {
+                m_data = other ? std::make_unique<T>(*other) : nullptr;
+            }
+            return *this;
+        }
+        T& ensure() {
+            if (!m_data) {
+                m_data = std::make_unique<T>();
+            }
+            return *m_data;
+        }
+        void reset() { m_data.reset(); }
+        explicit operator bool() const { return bool(m_data); }
+        T& operator*() { return *m_data; }
+        const T& operator*() const { return *m_data; }
+        T* operator->() { return m_data.get(); }
+        const T* operator->() const { return m_data.get(); }
+    private:
+        std::unique_ptr<T> m_data;
+    };
+
+    // Heap-allocated lazily on first 3DSS row push and freed on clear(), so
+    // idle 2D panadapters and parked stream states pay zero for 3DSS rings.
+    LazyStorage<LiveStorage> m_live;
     int     m_head  = 0;         // index of the newest row
     int     m_count = 0;         // number of valid rows (0..kRows)
     bool    m_dirty = true;
     quint64 m_generation = 0;    // bumped on each rebuild
     quint64 m_rowGeneration = 0; // bumped whenever stored row contents change
 
-    // Last two RAW (pre-smoothing) resampled rows, for temporal median-of-3
-    // impulse rejection of broadband interference bursts.
-    std::array<float, kCols> m_rawPrev1{};
-    std::array<float, kCols> m_rawPrev2{};
     int m_rawHistCount = 0;
-    // The calibrated native-tile overhang needs an independent copy of the
-    // same smoothing chain. Sharing FFT history would blend different
-    // frequency frames; storing it raw exaggerates isolated tile maxima until
-    // exact FFT coverage replaces them.
-    std::array<float, kCols> m_supplementalRawPrev1{};
-    std::array<float, kCols> m_supplementalRawPrev2{};
     int m_supplementalRawHistCount = 0;
 
     // One-shot flags: after resetInputSmoothing() the next pushed row must not
@@ -349,22 +401,14 @@ private:
     bool m_skipSupplementalTemporalBlendOnce = false;
     bool m_skipHistoryTemporalBlendOnce = false;
 
-    // Retained scrollback store. This is intentionally separate from the
-    // 96-row visible surface above: waterfall history can be much deeper, and
-    // the visible 3D mesh is rebuilt from this ring only while viewing history.
-    QVector<qfloat16> m_historyRows;      // flat [history row][kCols]
-    QVector<double> m_historyRowCenterMhz;
-    QVector<double> m_historyRowBandwidthMhz;
-    // Allocated only when a producer actually supplies retained wider data.
-    // Capacity and lifetime are the same bounded ring as the primary history.
-    QVector<qfloat16> m_historySupplementalRows;
-    QVector<double> m_historySupplementalCenterMhz;
-    QVector<double> m_historySupplementalBandwidthMhz;
+    // Retained scrollback store, lazily allocated in kHistoryChunkRows chunks
+    // as history fills rather than upfront at full 20-minute capacity.
+    QVector<HistoryChunk> m_historyChunks;
+    QVector<HistoryChunk> m_historySupplementalChunks;
     int m_historyCapacityRows = 0;
     int m_historyWriteRow = 0;            // ring index of newest retained row
     int m_historyRowCount = 0;
-    std::array<float, kCols> m_historyRawPrev1{};
-    std::array<float, kCols> m_historyRawPrev2{};
+    LazyStorage<HistorySmoothingState> m_historySmoothing;
     int m_historyRawHistCount = 0;
 
     // Cache + the parameters it was built for (rebuild on any change).

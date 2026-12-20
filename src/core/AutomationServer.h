@@ -389,6 +389,7 @@ private:
     static const std::vector<VerbSpec>& verbRegistry();
     static const VerbSpec* findVerb(const QString& cmd);
     static QString verbNamesJoined();
+    static QString getModelNamesJoined(const QString& separator);
 
     QJsonObject doDumpTree(bool accessibilityAudit) const;
     QJsonObject doLab(const QString& action, const QString& value) const;
