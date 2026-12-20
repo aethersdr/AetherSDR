@@ -253,6 +253,9 @@ public:
     bool transmitFrequencyCheck() const { return m_transmitFrequencyCheck; }
     void setTransmitFrequencyCheck(bool on);
     bool  isRadioTransmitting() const { return m_radioTransmitting; }
+    // Only a fresh radio idle report after this stop leaves the queue confirms it.
+    quint64 stopTuneForRestore();
+    bool tuneStopConfirmed(quint64 receipt) const;
     // True from a session's teardown until the next connect: transmit
     // admission is closed for that whole span.
     bool  isTxSessionClosing() const { return m_txSessionClosing; }
@@ -2625,6 +2628,8 @@ private:
     const std::shared_ptr<std::atomic<quint64>> m_transmitStopCount{std::make_shared<std::atomic<quint64>>(0)};
     quint64 m_txCommandEpoch{0};
     quint64 m_tuneCommandEpoch{0};
+    quint64 m_tuneStopAwaitingIdle{0};
+    quint64 m_tuneStopIdle{0};
     quint64 m_atuCommandEpoch{0};
     TxCoordinator::Intent m_atuCommandIntent; // captured before synchronous readback notifications
     TxCoordinator::Intent m_cwxCommandIntent;

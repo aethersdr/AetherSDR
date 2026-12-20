@@ -269,7 +269,9 @@ void serverBehaviour()
     backend->filterRequests.clear();
 
     // Gate: a connected radio without TX cutoffs offers nothing.
-    check(model.isConnected() && TciTxPassbandExtensionTest::offeredTokens(server).isEmpty(),
+    check(model.isConnected()
+              && !TciTxPassbandExtensionTest::offeredTokens(server).contains(
+                  QStringLiteral("tx_filter_band")),
           "a radio without TX cutoffs is not offered tx_filter_band");
     a.send("aethersdr_ext_enable:true;");
     check(listReply(a.take(), false, nullptr), "its enable reply does not list it");

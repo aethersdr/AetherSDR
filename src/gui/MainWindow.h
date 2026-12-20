@@ -21,6 +21,7 @@
 #include "models/AntennaGeniusModel.h"
 #include "models/MicrohamTrioModel.h"
 #include "models/SliceLinkPolicy.h"
+#include "models/SwrSweepTarget.h"
 #include "core/AppSettings.h"
 #include "core/FirmwareCurrency.h"
 #include "models/VoiceKeyerSource.h"
@@ -1367,6 +1368,8 @@ private:
     void saveSwrSweepCsv();
     void advanceSwrSweep();
     void finishSwrSweep(bool aborted, const QString& reason = {});
+    bool swrSweepTargetReady(const SwrSweepTarget& target, const QString& pan,
+                             std::optional<double> frequency) const;
     void beginSwrSweepRf();
     void finishSwrSweepAfterTuneStopped();
     void completeSwrSweepFinish();
@@ -2405,9 +2408,11 @@ private:
         int originalTunePower{0};
         int sweepTunePower{1};
         bool tuneStarted{false};
+        bool viewMoved{false};   // the sweep has moved the slice and pan
         bool finalAborted{false};
         bool clearPlotOnFinish{false};
-        bool tgxlOriginalOperate{false};
+        SwrSweepTarget target;
+        quint64 stopReceipt{0};
         bool tgxlOriginalBypass{false};
         bool tgxlBypassRequested{false};
         bool tgxlRestoreNeeded{false};

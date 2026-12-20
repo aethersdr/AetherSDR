@@ -30,6 +30,7 @@
 #include "core/AppSettings.h"
 #include "core/RadioSettingsScope.h"
 #include "core/backends/hl2/Hl2FreqCal.h"
+#include "core/backends/hl2/Hl2LevelCal.h"
 #include "core/backends/hl2/Hl2Settings.h"
 
 #include <QByteArray>
@@ -1940,7 +1941,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.panSpanModel = span;
 
     PanAmplitudeModel amplitude;
-    amplitude.calibratedDbm = m_dbRef.isCalibrated();
+    amplitude.calibratedDbm = false;
     amplitude.binsAbsolute = true;
     amplitude.clientPersistsDbmRange = true;
     c.panAmplitude = amplitude;
@@ -2206,6 +2207,13 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
         qCInfo(lcHl2) << "HL2: frequency calibration" << m_freqCalPpb << "ppb"
                       << "— effective clock"
                       << Hl2FreqCal::effectiveClockHz(m_freqCalPpb) << "Hz";
+    if (const auto fullScale = Hl2LevelCal::loadFullScaleDbm(
+            RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial))) {
+        m_dbRef.setFullScaleDbm(*fullScale);
+        qCInfo(lcHl2) << "HL2: RX level calibration, full scale" << *fullScale << "dBm";
+    } else {
+        m_dbRef.clearFullScaleDbm();
+    }
 
     loadBoardIdentity(request.version);
     normalizeCl1Calibration("restored settings disagree");
@@ -2321,6 +2329,7 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
     mp.gatewareSidetone = m_hw.hasGatewareSidetone();
     mp.sidetoneVolume   = hl2::sidetoneVolumeFor(m_cwSidetoneOn, m_cwMonitorGainPct);
     mp.sidetonePitchHz  = m_cwPitchHz;
+    mp.cwHangTimeMs     = m_cwBreakInDelayMs;
     mp.gatewareKeyer    = m_hw.hasGatewareKeyer();
     mp.keyer            = m_cwKeyer;
     mp.cl1RefClock = m_hw.cl1RefClock;
@@ -3002,8 +3011,12 @@ ReceiveDispatch Hl2Backend::requestTransmitControl(const TransmitControlRequest&
         m_cwKeyer.swapPaddles = std::get<bool>(request.value);
         pushGatewareKeyer();
         return ReceiveDispatch::LocalOnly;
+    case Field::CwDelay:
+        m_cwBreakInDelayMs = std::get<int>(request.value);
+        pushGatewareSidetone();
+        return ReceiveDispatch::LocalOnly;
     case Field::ProcessorEnabled: case Field::ProcessorLevel:
-    case Field::CwBreakIn: case Field::CwDelay: case Field::CwMonitorPan:
+    case Field::CwBreakIn: case Field::CwMonitorPan:
         return ReceiveDispatch::LocalOnly;
     case Field::MicInput: {
         const std::optional<hl2::MicSource> next =
@@ -4234,11 +4247,12 @@ void Hl2Backend::pushGatewareSidetone()
         m_pendingConnect->mp.gatewareSidetone = present;
         m_pendingConnect->mp.sidetoneVolume = volume;
         m_pendingConnect->mp.sidetonePitchHz = m_cwPitchHz;
+        m_pendingConnect->mp.cwHangTimeMs = m_cwBreakInDelayMs;
     }
     if (m_metis) {
         QMetaObject::invokeMethod(m_metis, "setGatewareSidetone", Qt::QueuedConnection,
                                   Q_ARG(bool, present), Q_ARG(int, volume),
-                                  Q_ARG(int, m_cwPitchHz));
+                                  Q_ARG(int, m_cwPitchHz), Q_ARG(int, m_cwBreakInDelayMs));
     }
 }
 
@@ -4491,6 +4505,14 @@ void Hl2Backend::applyHardwareOptions(const Hl2HardwareOptions& next, bool persi
     }
 }
 
+std::optional<int> Hl2Backend::pendingCwHangTimeMsForTest() const
+{
+    if (!m_pendingConnect) {
+        return std::nullopt;
+    }
+    return m_pendingConnect->mp.cwHangTimeMs;
+}
+
 std::optional<std::pair<bool, std::uint32_t>> Hl2Backend::pendingCl1ReferenceForTest() const
 {
     if (!m_pendingConnect) {
@@ -4538,6 +4560,124 @@ void Hl2Backend::applyFreqCalPpb(int ppb, bool persist)
                   << "— effective clock"
                   << Hl2FreqCal::effectiveClockHz(clamped) << "Hz";
     repushAllFrequencies();
+}
+
+QString Hl2Backend::applyRxFullScaleDbm(std::optional<double> fullScaleDbm)
+{
+    if (m_radioSerial.isEmpty()) {
+        return QStringLiteral("levelcal: no radio identity yet — connect the radio first");
+    }
+    if (!Hl2LevelCal::saveFullScaleDbm(
+            RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial), fullScaleDbm)) {
+        return QStringLiteral("levelcal: the settings store refused the write; nothing changed");
+    }
+    if (fullScaleDbm) {
+        m_dbRef.setFullScaleDbm(*fullScaleDbm);
+    } else {
+        m_dbRef.clearFullScaleDbm();
+    }
+    qCInfo(lcHl2) << "HL2: RX level calibration, full scale" << m_dbRef.fullScaleDbm()
+                  << "dBm" << (fullScaleDbm ? "(measured)" : "(derived default)");
+    for (auto& r : m_rx) {
+        r.sMeter.reset();
+    }
+    emit capabilitiesChanged();
+    return {};
+}
+
+QVariantMap Hl2Backend::levelCalReport() const
+{
+    return QVariantMap{
+        {QStringLiteral("fullScaleDbm"), m_dbRef.fullScaleDbm()},
+        {QStringLiteral("derivedFullScaleDbm"), hl2::Hl2DbReference::kFullScaleDbmAtZeroGain},
+        {QStringLiteral("calibrated"), m_dbRef.isCalibrated()},
+        {QStringLiteral("minFullScaleDbm"), Hl2LevelCal::kMinFullScaleDbm},
+        {QStringLiteral("maxFullScaleDbm"), Hl2LevelCal::kMaxFullScaleDbm},
+    };
+}
+
+void Hl2Backend::invokeLevelCal(const QString& verb, quint64 requestId, const QVariant& arg)
+{
+    auto refuse = [this, requestId](const QString& reason) {
+        if (requestId != 0) {
+            emit extensionError(requestId, reason);
+        }
+    };
+    std::optional<double> target;
+    double readDbm = 0.0;
+    if (verb == QLatin1String("levelcal.get")) {
+        if (requestId != 0) {
+            emit extensionResult(requestId, levelCalReport());
+        }
+        return;
+    }
+    if (verb == QLatin1String("levelcal.set")) {
+        bool ok = false;
+        const double dbm = arg.toDouble(&ok);
+        if (!ok || !std::isfinite(dbm) || dbm < Hl2LevelCal::kMinFullScaleDbm
+            || dbm > Hl2LevelCal::kMaxFullScaleDbm) {
+            refuse(QStringLiteral("levelcal: full scale must be %1 to %2 dBm")
+                       .arg(Hl2LevelCal::kMinFullScaleDbm)
+                       .arg(Hl2LevelCal::kMaxFullScaleDbm));
+            return;
+        }
+        target = dbm;
+    } else if (verb == QLatin1String("levelcal.calibrate")) {
+        const QVariantMap m = arg.toMap();
+        bool knownOk = false;
+        const double knownDbm = m.value(QStringLiteral("knownDbm")).toDouble(&knownOk);
+        const auto* ids = m_ids.byUi(m.value(QStringLiteral("slice"), -1).toInt());
+        Receiver* r = ids ? rx(ids->ddcIndex) : nullptr;
+        if (!knownOk || !std::isfinite(knownDbm)) {
+            refuse(QStringLiteral("levelcal: no known signal level given"));
+            return;
+        }
+        if (transmitPathBusy()) {
+            refuse(QStringLiteral("levelcal: not while transmitting"));
+            return;
+        }
+        if (m_lastFrontEndOverload.level != AetherSDR::FrontEndLevel::Unobserved
+            && m_lastFrontEndOverload.level != AetherSDR::FrontEndLevel::Clean) {
+            refuse(QStringLiteral("levelcal: the receiver is overloaded; lower the RF gain or "
+                                  "the signal and try again"));
+            return;
+        }
+        if (!r || !r->dsp) {
+            refuse(QStringLiteral("levelcal: no receiver for slice %1")
+                       .arg(m.value(QStringLiteral("slice"), -1).toInt()));
+            return;
+        }
+        if (!r->sMeter.hasValue()) {
+            refuse(QStringLiteral("levelcal: that slice has no S-meter reading yet"));
+            return;
+        }
+        readDbm = r->sMeter.value();
+        target = Hl2LevelCal::fullScaleFromReading(m_dbRef.fullScaleDbm(), knownDbm, readDbm);
+        if (!target) {
+            refuse(QStringLiteral("levelcal: the slice reads %1 dBm for a %2 dBm signal; that "
+                                  "puts full scale outside %3 to %4 dBm (more than 20 dB from "
+                                  "the datasheet value) — check the signal and the level entered")
+                       .arg(readDbm, 0, 'f', 1)
+                       .arg(knownDbm, 0, 'f', 1)
+                       .arg(Hl2LevelCal::kMinFullScaleDbm)
+                       .arg(Hl2LevelCal::kMaxFullScaleDbm));
+            return;
+        }
+    } else if (verb != QLatin1String("levelcal.reset")) {
+        refuse(QStringLiteral("hl2: unknown verb %1").arg(verb));
+        return;
+    }
+    if (const QString reason = applyRxFullScaleDbm(target); !reason.isEmpty()) {
+        refuse(reason);
+        return;
+    }
+    if (requestId != 0) {
+        QVariantMap report = levelCalReport();
+        if (verb == QLatin1String("levelcal.calibrate")) {
+            report.insert(QStringLiteral("readDbm"), readDbm);
+        }
+        emit extensionResult(requestId, report);
+    }
 }
 
 void Hl2Backend::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
@@ -5222,6 +5362,10 @@ void Hl2Backend::invokeExtension(const QString& ns, const QString& verb, quint64
         }
         if (verb.startsWith(QLatin1String("txprocessing."))) {
             invokeTxProcessing(verb, requestId, arg);
+            return;
+        }
+        if (verb.startsWith(QLatin1String("levelcal."))) {
+            invokeLevelCal(verb, requestId, arg);
             return;
         }
         if (verb == QLatin1String("freqcal.set")) {
@@ -5962,6 +6106,7 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
     m_driveDefaultPercent = -1;
     m_cwSidetoneOn = state.cwSidetone < 0 ? true : state.cwSidetone != 0;
     m_cwMonitorGainPct = state.monGainCw >= 0 && state.monGainCw <= 100 ? state.monGainCw : 50;
+    m_cwBreakInDelayMs = state.cwDelay >= 0 && state.cwDelay <= 2000 ? state.cwDelay : 500;
     pushGatewareSidetone();
     m_cwKeyer = hl2::CwKeyerSettings{};
     if (state.cwSpeed >= 5 && state.cwSpeed <= 100) {

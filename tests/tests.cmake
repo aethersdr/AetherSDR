@@ -1991,6 +1991,15 @@ target_include_directories(hl2_ak4951_keyer_test PRIVATE src tests)
 target_link_libraries(hl2_ak4951_keyer_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_ak4951_keyer_test COMMAND hl2_ak4951_keyer_test)
 
+# The AK4951 gateware keyer's hang time in register 0x10 (#7870): the CW
+# break-in delay reaches it, clamped to 10 bits, only while the keyer reports
+# idle, Break In on or off alike, and never on a bare HL2.
+add_executable(hl2_ak4951_hang_time_test
+    tests/hl2_ak4951_hang_time_test.cpp)
+target_include_directories(hl2_ak4951_hang_time_test PRIVATE src tests)
+target_link_libraries(hl2_ak4951_hang_time_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_ak4951_hang_time_test COMMAND hl2_ak4951_hang_time_test)
+
 # The CL1 external reference, in the two places it fails silently: the OFF-table
 # recovery record (released only on a CONFIRMED send, kept per radio) and the
 # connect that restores "CL1 on" beside a stale manual ppb. Nothing about CL1 is
@@ -2003,6 +2012,12 @@ add_executable(hl2_cl1_reference_test
 target_include_directories(hl2_cl1_reference_test PRIVATE src tests)
 target_link_libraries(hl2_cl1_reference_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_cl1_reference_test COMMAND hl2_cl1_reference_test)
+
+add_executable(hl2_level_cal_test
+    tests/hl2_level_cal_test.cpp)
+target_include_directories(hl2_level_cal_test PRIVATE src tests)
+target_link_libraries(hl2_level_cal_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_level_cal_test COMMAND hl2_level_cal_test)
 
 # HL2 wideband bandscope (EP4) parser — the 12-bit ADC codes, the 20-bit
 # sequence counter and its forward-gap guard. Same shape as the target above:

@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 317 touchpoint headers (254 core, 63 models) — 317/317 tagged, 0/317 converted.
+**Totals:** 318 touchpoint headers (254 core, 64 models) — 318/318 tagged, 0/318 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -316,6 +316,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/SmartLinkAccountModel.h` | 4 | mixed(flex) — Engine-owned SmartLink account model: the UI consumes account and discovery snapshots and typed connection requests. Credential jobs, broker transport and certificate storage stay behind the model; SmartLink remains a Flex-specific service. | unconverted |
 | `models/SpotModel.h` | 1 | universal — Panadapter spot store (callsign/freq/mode/lifetime/priority) on canonical state; kv ingest is trivially generic | unconverted |
 | `models/StationAntenna.h` | 1 | universal — Plain data for a station device outside the radio, an antenna switch, as the RX ANT and TX ANT menus offer it in a submenu per device beside the radio's own ports: tokens, labels and the shared refusal sentences, never the device. Family-neutral; a device registers in RadioModel's registry of station devices (addStationAntennaSource), not behind IRadioBackend. | unconverted |
+| `models/SwrSweepTarget.h` | 2 | universal — AetherSweep checks the original radio session, TX slice and tuner identity and requires confirmed bypass and receive state through the shared models. | unconverted |
 | `models/TnfModel.h` | 1 | universal — Tracking notch filter state (freq/width/depth/permanent, global enable) — generic DSP notch surface; kv parse is transport detail | unconverted |
 | `models/TransmitModel.h` | 18 | mixed(flex) — TX state model: power/MOX/VOX/CW/filter are core-profile; ATU, DAX, APD, profiles, interlock are Flex. | unconverted |
 | `models/TunerModel.h` | 4 | mixed(flex) — External-tuner state model, intended to become vendor-neutral (usable by any 3rd-party tuner). Fuses universal tuner state with Flex-specific TGXL wiring, so it's mixed — NOT peripheral (that's the transport TgxlConnection) and NOT pure vendor. Distinct from the radio's own built-in ATU (TransmitModel). | unconverted |

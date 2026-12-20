@@ -245,8 +245,9 @@ struct PanAmplitudeModel {
     // (Flex). False means dBFS under a dBm label: relative levels hold but the zero
     // point is arbitrary, so no value may be compared across stations, published as
     // a spot level or used as an absolute threshold. The Icom scope is uncalibrated
-    // (IcomScope.h) and its record is absent. A backend sets this from its own
-    // reference where it has one (HL2: Hl2DbReference::isCalibrated()).
+    // (IcomScope.h) and its record is absent. The HL2 stays false even after its
+    // receive level calibration: that sets the S-meter, and the spectrum draws a
+    // steady carrier about 6 dB above it (Hl2Spectrum::kToneGainDb).
     bool calibratedDbm = false;
 
     // Spectrum bins are absolute levels computed host-side, so a bin does not move

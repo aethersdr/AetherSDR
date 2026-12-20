@@ -7,6 +7,7 @@
 // every move (span, receiver, pan, capability) notified to enabled clients
 // only. Two pans and two receivers, so trx 1 is exercised. Socket-free.
 
+#include "TciExtensionTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/TciClient.h"
@@ -52,7 +53,8 @@ public:
     }
     static QStringList offeredTokens(TciServer& server)
     {
-        return server.m_extensions.offeredTokens();
+        return TciExtensionTestSupport::withoutActiveSliceToken(
+            server.m_extensions.offeredTokens());
     }
     static TxCoordinator& coordinator(RadioModel& model) { return model.m_txCoordinator; }
     static bool registerGroup(TciServer& server, TciExtensionSet::Group group)
@@ -209,7 +211,7 @@ struct Wire {
     // one notice are in trx order, but nothing below depends on that.
     QStringList take()
     {
-        QStringList out = extensionLines(rx);
+        QStringList out = TciExtensionTestSupport::withoutActiveSlice(extensionLines(rx));
         rx.clear();
         out.sort();
         return out;

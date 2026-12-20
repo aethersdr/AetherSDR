@@ -265,6 +265,63 @@ void cwPitchBackendLifetime()
           "a pitch handed only to the old backend is dispatched to its replacement");
 }
 
+// A CW edit made while the radio connects is dropped at the seam, so the
+// connected edge hands the client-owned CW surface over as the panel shows it.
+void cwEditsWhileConnectingReachTheBackend()
+{
+    using Field = TransmitControlRequest::Field;
+    Fixture f;
+    f.backend->handled = true;
+    f.backend->result = ReceiveDispatch::LocalOnly;
+    f.backend->caps.clientSettingsDomains = RadioCapabilities::ClientSettingsDomain::Cw;
+    f.backend->connected = false;
+    TransmitModel& tx = f.radio.transmitModel();
+    tx.setCwDelay(120);
+    tx.setCwSidetone(false);
+    tx.setMonGainCw(35);
+    tx.setCwSpeed(27);
+    tx.setCwIambic(false);
+    tx.setCwIambicMode(1);
+    tx.setCwSwapPaddles(true);
+    check(f.backend->requests.empty(), "CW edits made while connecting do not reach the backend");
+
+    f.backend->connected = true;
+    emit f.radio.connectionStateChanged(true);
+    const auto handed = [&f](Field field, auto value) {
+        int matches = 0;
+        int sent = 0;
+        for (const TransmitControlRequest& request : f.backend->requests) {
+            if (request.field == field) {
+                ++sent;
+                const auto* got = std::get_if<decltype(value)>(&request.value);
+                matches += got && *got == value;
+            }
+        }
+        return sent == 1 && matches == 1;
+    };
+    check(handed(Field::CwDelay, 120), "the connected edge hands over the break-in delay");
+    check(handed(Field::CwSidetone, false), "the connected edge hands over sidetone on/off");
+    check(handed(Field::CwMonitorGain, 35), "the connected edge hands over the sidetone level");
+    check(handed(Field::CwSpeed, 27), "the connected edge hands over the keyer speed");
+    check(handed(Field::CwIambic, false), "the connected edge hands over iambic on/off");
+    check(handed(Field::CwIambicMode, 1), "the connected edge hands over the iambic mode");
+    check(handed(Field::CwSwap, true), "the connected edge hands over the paddle swap");
+    check(f.backend->requests.size() == 7 && f.backend->keyCalls == 0
+              && f.backend->tunes.isEmpty() && f.dropped.isEmpty(),
+          "the hand-over sends nothing else, keys nothing and shows no notice");
+
+    f.backend->requests.clear();
+    emit f.radio.connectionStateChanged(false);
+    check(f.backend->requests.empty(), "the disconnected edge hands nothing over");
+
+    Fixture radioOwned;
+    radioOwned.backend->handled = true;
+    radioOwned.backend->result = ReceiveDispatch::Dispatched;
+    emit radioOwned.radio.connectionStateChanged(true);
+    check(radioOwned.backend->requests.empty(),
+          "a radio that keeps its own CW settings is never sent the client's");
+}
+
 void icomMicReadbackWindow()
 {
     using Access = icom::IcomCivBackendTestAccess;
@@ -368,6 +425,7 @@ int main(int argc, char** argv)
     tuneOwnership();
     filterWarningReentrancy();
     cwPitchBackendLifetime();
+    cwEditsWhileConnectingReachTheBackend();
     icomMicReadbackWindow();
     txSliceSelectionNotice();
     transmitChangeRefusedNotice();
