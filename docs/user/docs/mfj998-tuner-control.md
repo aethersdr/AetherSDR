@@ -13,7 +13,7 @@ platforms: ["Linux", "macOS", "Windows"]
 
 :::
 
-The **MFJ** applet shows an MFJ-998 IntelliTuner connected to the computer by its rear serial port: forward power, SWR, the antenna, whether the matching network is in or bypassed, the last tune, and the L and C in use. It can also ask the tuner to tune and, once you allow it, step L and C, bypass the tuner and restore the match it had before, and change the antenna and other settings. The tuner is independent of any amplifier: PWR and SWR are the tuner's own readings, and the only thing AetherSDR tells it is whether the radio is transmitting.
+The **MFJ** applet shows an MFJ-998 IntelliTuner connected to the computer by its rear serial port: forward power, SWR, the antenna, whether the matching network is in or bypassed, the last tune, and the L and C in use. It can also ask the tuner to tune and, once you allow it, step L and C, bypass the tuner and restore the match it had before, and change the antenna and other settings. The tuner is independent of any amplifier: PWR and SWR are the tuner's own readings, and all AetherSDR takes from the radio is whether it is transmitting and whether its TUNE carrier is on.
 
 AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune only while RF is already on the line.
 
@@ -62,7 +62,7 @@ Under the tiles, **Last measured** shows the last RF frequency the tuner measure
 - **C▼**/**C▲** move one capacitor relay step.
 - **L▼**/**L▲** move one coil relay step.
 
-Both work with or without RF on the line; on the air see the 20 W limit below. Each change is read back from the tuner, and the line at the bottom of the applet shows what was asked and what the tuner now reports.
+Both work with or without RF on the line; on the air they work only during the radio's TUNE carrier under 20 W (see below). Each change is read back from the tuner, and the line at the bottom of the applet shows what was asked and what the tuner now reports.
 
 A step is relative: the tuner moves from wherever it is. If the tuner does not answer a step, AetherSDR does not send it again, because the step may have been carried out with only the answer lost and a second one would move twice. The read-back shows where the tuner is: "not carried out (no reply), still … - press again" when it did not move, or "no reply; reads …" when it did. No command is ever sent again by AetherSDR: not a step, the capacitor side, **BYPASS** / **RESTORE**, **TUNE** or **STORE**. When **TUNE** gets no answer within 1.5 s, the line says so; press it again if no tune started.
 
@@ -100,9 +100,9 @@ Before any command with the radio in receive, AetherSDR also checks the tuner's 
 
 On the air, AetherSDR follows the MFJ-998 manual (Version 1G):
 
-- **L and C steps**: "Manual tuning must only be attempted under low power (less than 20 watts) conditions." A step needs the tuner's own power reading from the last second under 20 W, and no reading of 20 W or more in the last 1.2 s. The check is made again just before the step is sent.
+- **L and C steps**: "Manual tuning must only be attempted under low power (less than 20 watts) conditions." On the air a step works only while the radio's own **TUNE** carrier is on: the tuner's power reading is smoothed, so on SSB, CW or any other transmission the relays could switch above 20 W between readings. During the TUNE carrier a step also needs the tuner's own power reading from the last second under 20 W, and no reading of 20 W or more in the last 1.2 s. Both checks are made again just before the step is sent. The L and C keys are dimmed on the air outside the TUNE carrier.
 - **TUNE**: the transmitter must be keyed "with at least five watts", and the manual allows at most 100 W while tuning (20 W without foldback); tune at about 10-30 W. The manual also says "any in-line amplifier must be bypassed" while tuning, so **TUNE** is refused unless the tuner reports its Amplifier Bypass Control on. The **TUNE** key lights green while these conditions hold, by the tuner's own power reading; otherwise it is dimmed and its tooltip says why.
-- **STORE**: "Settings with SWR greater than 3.0 will not be stored." **STORE** is refused when the tuner's own SWR reading is over 3.0: on the air the reading on this carrier, with no RF the last one. The manual sets no power limit and needs no RF for it (the front panel's TUNE + C-DN + L-DN works either way).
+- **STORE**: "Settings with SWR greater than 3.0 will not be stored." **STORE** is refused when the tuner's own SWR reading is over 3.0: on the air the reading on this carrier, with no RF the last one. The manual sets no power limit and needs no RF for it (the front panel's TUNE + C-DN + L-DN works either way). **STORE** is also refused, on the air or not, when C and L both read 0: the tuner would store the bypass as a match over the memory for this frequency. It is refused too until C and L have been read.
 
 Without a fresh power reading these requests are refused. A power reading the tuner sends garbled counts as unknown, never as zero.
 
@@ -146,9 +146,9 @@ The tuner has not been read yet. Reads run only while the tuner is idle, the rad
 
 ### L, C, STORE or TUNE are refused on the air
 
-- **L or C**: the power is 20 W or more, was 20 W or more in the last 1.2 s, or the tuner has not reported power in the last second. Reduce power below 20 W.
+- **L or C**: the radio's **TUNE** carrier is not on (SSB, CW or any other transmission), or the power is 20 W or more, was 20 W or more in the last 1.2 s, or the tuner has not reported power in the last second. Use the radio's TUNE carrier at under 20 W.
 - **TUNE**: the power is under 5 W or over 100 W, the carrier is not steady (SSB voice: the manual says to tune on a CW, FM or AM carrier), or the tuner reports its Amplifier Bypass Control off. Key about 10-30 W with any amplifier bypassed, and turn the Amplifier Bypass Control on at the tuner (MODE + L-UP + L-DN).
-- **STORE**: the tuner's SWR reading (this carrier's, or the last one with no RF) is over 3.0.
+- **STORE**: the tuner's SWR reading (this carrier's, or the last one with no RF) is over 3.0, or C and L both read 0 (bypassed).
 
 If the tuner sends no power reports while keyed, set its power-report rate at the tuner's front panel (every 200 ms is recommended). AetherSDR reads this setting but never writes it: any settings change takes the tuner out of bypass.
 

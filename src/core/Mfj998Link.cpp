@@ -105,6 +105,11 @@ void Mfj998Link::setTransmitting(bool on)
     call([on](Mfj998Connection* e) { e->setTransmitting(on); });
 }
 
+void Mfj998Link::setRadioTune(bool on)
+{
+    call([on](Mfj998Connection* e) { e->setRadioTune(on); });
+}
+
 void Mfj998Link::requestTune()
 {
     call([](Mfj998Connection* e) {

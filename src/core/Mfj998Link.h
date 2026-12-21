@@ -44,6 +44,7 @@ public:
     void setReadsEnabled(bool on);
     void setControlAllowed(bool on);
     void setTransmitting(bool on);
+    void setRadioTune(bool on);
 
     void requestTune();
     void requestBypass();

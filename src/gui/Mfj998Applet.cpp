@@ -351,6 +351,14 @@ QString Mfj998Applet::refusalText(const QString& reason) const
     if (reason == QLatin1String("ampunknown")) {
         return tr("The tuner's Amplifier Bypass Control has not been read yet.");
     }
+    if (reason == QLatin1String("notunecarrier")) {
+        return tr("On the air, L and C steps work only during the radio's TUNE carrier under 20 W: the tuner's reading is "
+                  "smoothed, so on SSB, CW or other transmissions the relays could switch above the MFJ-998 manual's 20 W.");
+    }
+    if (reason == QLatin1String("storebypass")) {
+        return tr("STORE: C and L both read 0 (bypass). The tuner would store the bypass as a match over the memory for "
+                  "this frequency.");
+    }
     if (reason == QLatin1String("swrhigh")) {
         return tr("STORE: SWR over 3.0 is not stored (MFJ-998 manual).");
     }
@@ -577,10 +585,15 @@ void Mfj998Applet::refresh()
     const QString ctl = !common.isEmpty() ? common : !control ? refusalText(QStringLiteral("nocontrol")) : QString();
     const QString rx = !ctl.isEmpty() ? ctl : (awake || held) ? refusalText(QStringLiteral("rf")) : QString();
 
-    enableWithReason(m_lDown, ctl, tr("L down one relay step, with or without RF; on the air only under 20 W (MFJ-998 manual)."));
-    enableWithReason(m_lUp, ctl, tr("L up one relay step, with or without RF; on the air only under 20 W (MFJ-998 manual)."));
-    enableWithReason(m_cDown, ctl, tr("C down one relay step, with or without RF; on the air only under 20 W (MFJ-998 manual)."));
-    enableWithReason(m_cUp, ctl, tr("C up one relay step, with or without RF; on the air only under 20 W (MFJ-998 manual)."));
+    // On the air the steps wait for the radio's TUNE carrier (RFC #8030
+    // condition 1); the connection checks the 20 W limit when one is pressed.
+    const QString step = !ctl.isEmpty() ? ctl
+        : ((awake || held) && !s.value("radioTune").toBool()) ? refusalText(QStringLiteral("notunecarrier"))
+                                                              : QString();
+    enableWithReason(m_lDown, step, tr("L down one relay step, with or without RF; on the air only during the radio's TUNE carrier under 20 W (MFJ-998 manual)."));
+    enableWithReason(m_lUp, step, tr("L up one relay step, with or without RF; on the air only during the radio's TUNE carrier under 20 W (MFJ-998 manual)."));
+    enableWithReason(m_cDown, step, tr("C down one relay step, with or without RF; on the air only during the radio's TUNE carrier under 20 W (MFJ-998 manual)."));
+    enableWithReason(m_cUp, step, tr("C up one relay step, with or without RF; on the air only during the radio's TUNE carrier under 20 W (MFJ-998 manual)."));
     enableWithReason(m_ant1, rx, tr("Select antenna 1. Receive only."));
     enableWithReason(m_ant2, rx, tr("Select antenna 2. Receive only."));
     m_ant1->setChecked(ant == 1);

@@ -89,6 +89,10 @@ public:
     bool restoreAvailable() const { return m_snap.valid && m_snap.eligible; }
     // The rig's TX status: no read is started while it transmits.
     void setTransmitting(bool on) { m_transmitting = on; }
+    // The radio's own TUNE carrier. On the air an L / C step is allowed only
+    // while it is on (RFC #8030 condition 1): the tuner's power reading is
+    // smoothed, so on SSB or CW the relays could switch above 20 W.
+    void setRadioTune(bool on);
     // On the air (MFJ-998 manual, Version 1G). Manual tuning "must only be
     // attempted under low power (less than 20 watts)": an L / C step needs the
     // tuner's own power report from the last kHotPowerFreshMs under
@@ -104,10 +108,6 @@ public:
     static constexpr qint64 kPeakWindowMs = 1200;
     static constexpr int kStoreMaxSwrTenths = 30;  // manual: over SWR 3.0 is not stored
     static constexpr qint64 kHotPowerFreshMs = 1000;
-
-    // Diagnostic: every raw FF record logged; the applet shows the raw
-    // reading (no smoothing).
-    void setDiagnostic(bool on);
 
     // Sends FE FE 06 01 01 00 F8 FD once, never again by itself. Returns false with a reason
     // (tuneReadiness(), or "busy") when it does not.
@@ -154,8 +154,7 @@ private:
     bool m_tuneAllowed = false;
     bool m_readsEnabled = true;
     bool m_transmitting = false;
-    bool m_diag = false;
-    qint64 m_diagPrevRecMs = -1;
+    bool m_radioTune = false;
     struct OverStats {
         int n = 0;
         double sum = 0, max = 0, refMax = 0;

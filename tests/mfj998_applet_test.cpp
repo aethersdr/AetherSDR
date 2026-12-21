@@ -203,11 +203,20 @@ int main(int argc, char** argv)
     report("keyed: SWR read from the tuner (10 40)", widget(applet, "Tuner SWR")
            && widget(applet, "Tuner SWR")->toolTip().contains("10 40"));
     report("keyed: antenna dimmed (receive only)", !key(applet, "Antenna 2")->isEnabled());
-    report("keyed: L / C steps usable (20 W rule judged by the connection)",
+    report("keyed, not the radio's TUNE carrier: L / C steps dimmed with the reason (RFC #8030 condition 1)",
+           !key(applet, "Capacitance up one step")->isEnabled() && !key(applet, "Inductance up one step")->isEnabled()
+           && key(applet, "Inductance up one step")->toolTip().contains("TUNE carrier"));
+    {
+        QJsonObject k = json(kKeyed);
+        k["radioTune"] = true;
+        applet->setSnapshot(k);
+    }
+    report("keyed during the radio's TUNE carrier: L / C steps usable (20 W rule judged by the connection)",
            key(applet, "Capacitance up one step")->isEnabled() && key(applet, "Inductance up one step")->isEnabled());
     key(applet, "Inductance up one step")->click();
     key(applet, "Inductance down one step")->click();
     report("keyed: L keys ask for lUp / lDown", requested == QStringList{"lUp", "lDown"});
+    applet->setSnapshot(json(kKeyed));
     report("keyed at 393 W: TUNE dark and dimmed, the manual's 100 W limit in the tooltip",
            !key(applet, "Ask the tuner to tune")->isEnabled() && !key(applet, "Ask the tuner to tune")->property("lit").toBool()
            && key(applet, "Ask the tuner to tune")->toolTip().contains("100 W"));
@@ -326,6 +335,10 @@ int main(int argc, char** argv)
 
     applet->showRefusal(QStringLiteral("power"));
     report("refusal text", label(applet, "Why the tuner refused")->text().contains("20 W"));
+    applet->showRefusal(QStringLiteral("notunecarrier"));
+    report("refusal text: steps outside the radio's TUNE carrier", label(applet, "Why the tuner refused")->text().contains("TUNE carrier"));
+    applet->showRefusal(QStringLiteral("storebypass"));
+    report("refusal text: STORE at C 0 / L 0", label(applet, "Why the tuner refused")->text().contains("bypass"));
 
     std::printf("%s\n", g_failed ? "FAILED" : "ALL PASSED");
     return g_failed ? 1 : 0;

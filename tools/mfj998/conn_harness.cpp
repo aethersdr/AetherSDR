@@ -79,6 +79,7 @@ int main(int argc, char** argv)
             ok = c.requestControl(C::CUp, 0, &why);  // receive: 02 00 00 01
         } else if (which == "ljump" || which == "lpeak") {
             c.setTransmitting(true);
+            c.setRadioTune(true);  // the radio's TUNE carrier (RFC #8030 condition 1)
             ok = c.requestControl(C::LUp, 0, &why);  // a 50 W report in the 30 ms before the frame
         } else if (which == "lidle") {
             ok = c.requestControl(C::LUp, 0, &why);  // no RF: 03 00 00 01
@@ -158,23 +159,32 @@ int main(int argc, char** argv)
             ok = c.requestControl(C::BypassToggle, 0, &why);  // only through BYPASS / RESTORE
         } else if (which == "lup") {
             c.setTransmitting(true);
+            c.setRadioTune(true);  // the radio's TUNE carrier (RFC #8030 condition 1)
             ok = c.requestControl(C::LUp, 0, &why);
         } else if (which == "ldown") {
             c.setTransmitting(true);
+            c.setRadioTune(true);  // the radio's TUNE carrier (RFC #8030 condition 1)
             ok = c.requestControl(C::LDown, 0, &why);
         } else if (which == "lmute") {
             c.setTransmitting(true);
+            c.setRadioTune(true);  // the radio's TUNE carrier (RFC #8030 condition 1)
             ok = c.requestControl(C::LUp, 0, &why);
         } else if (which == "lhigh") {
             c.setTransmitting(true);
+            c.setRadioTune(true);  // the radio's TUNE carrier (RFC #8030 condition 1)
             ok = c.requestControl(C::LUp, 0, &why);
         } else if (which == "tune" || which == "tunemute" || which == "tunelow" || which == "tunehigh"
                    || which == "tuneampoff") {
             c.setTuneAllowed(true);
             ok = c.requestTune(&why);
         } else if (which == "ssb") {
-            c.setDiagnostic(true);  // the tuner's own records only
             ok = true;
+        } else if (which == "lssb") {
+            c.setTransmitting(true);  // keyed, not the radio's TUNE carrier: refused
+            ok = c.requestControl(C::LUp, 0, &why);
+        } else if (which == "storebypass") {
+            ok = c.requestBypass(&why);
+            QTimer::singleShot(6000, [&]() { QString w; say("store while bypassed", c.requestControl(C::StoreMemory, 0, &w), w); });
         } else if (which == "txstore") {
             c.setTransmitting(true);
             ok = c.requestControl(C::StoreMemory, 0, &why);
@@ -189,12 +199,15 @@ int main(int argc, char** argv)
             say("second", c.requestControl(C::CUp, 0, &w), w);
         } else if (which == "txhot") {
             c.setTransmitting(true);
+            c.setRadioTune(true);  // the radio's TUNE carrier (RFC #8030 condition 1)
             ok = c.requestControl(C::CUp, 0, &why);
         } else if (which == "txhigh") {
             c.setTransmitting(true);
+            c.setRadioTune(true);  // the radio's TUNE carrier (RFC #8030 condition 1)
             ok = c.requestControl(C::CUp, 0, &why);
         } else if (which == "txnopow") {
             c.setTransmitting(true);
+            c.setRadioTune(true);  // the radio's TUNE carrier (RFC #8030 condition 1)
             ok = c.requestControl(C::CUp, 0, &why);
         } else if (which == "txant") {
             c.setTransmitting(true);

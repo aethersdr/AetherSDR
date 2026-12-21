@@ -31,10 +31,15 @@ void MainWindow::wireMfj998()
         m_appletPanel->setMfj998Visible(false);
     });
 
-    // Reads and writes wait for receive; this is the only input from the rig.
+    // Reads and writes wait for receive. The rig's TX state and its own TUNE
+    // carrier (on-air L / C steps, RFC #8030 condition 1) are the only inputs
+    // from the rig.
     connect(&m_radioModel.transmitModel(), &TransmitModel::transmittingChanged,
             &m_mfj998Conn, &Mfj998Link::setTransmitting);
     m_mfj998Conn.setTransmitting(m_radioModel.transmitModel().isTransmitting());
+    connect(&m_radioModel.transmitModel(), &TransmitModel::tuneChanged,
+            &m_mfj998Conn, &Mfj998Link::setRadioTune);
+    m_mfj998Conn.setRadioTune(m_radioModel.transmitModel().isTuning());
 
     // Requests go to the tuner's thread; a refusal comes back as a signal.
     connect(&m_mfj998Conn, &Mfj998Link::refused, applet, &Mfj998Applet::showRefusal);

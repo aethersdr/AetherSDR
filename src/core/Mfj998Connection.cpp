@@ -15,14 +15,6 @@ Q_LOGGING_CATEGORY(lcMfj998, "aether.mfj998", QtInfoMsg)
 
 namespace AetherSDR {
 
-namespace {
-// An auto-status value as the bytes on the wire: 0x3005 -> "30 05".
-QString cfgHex(int v)
-{
-    return QStringLiteral("%1 %2").arg(v >> 8 & 0xFF, 2, 16, QLatin1Char('0')).arg(v & 0xFF, 2, 16, QLatin1Char('0')).toUpper();
-}
-}  // namespace
-
 Mfj998Connection::Mfj998Connection(QObject* parent)
     : QObject(parent)
 {
@@ -235,19 +227,6 @@ void Mfj998Connection::onReadyRead()
             m_lastSleepMs = now;
         }
         changed = true;
-        if (m_diag && e.kind == Mfj998::EventKind::Record) {
-            qCInfo(lcMfj998).noquote() << QStringLiteral(
-                "MFJ-998 diag: rec cfg=%1 t=%2 dt=%3 raw=%4 fwd=%5 ref=%6 flags=%7 awake=%8")
-                                              .arg(m_tracker.status().autoStatus < 0 ? QStringLiteral("?") : cfgHex(m_tracker.status().autoStatus).remove(' '))
-                                              .arg(now)
-                                              .arg(m_diagPrevRecMs < 0 ? -1 : now - m_diagPrevRecMs)
-                                              .arg(QString(e.bytes.toHex(' ').toUpper()))
-                                              .arg(Mfj998::watts(e.fwd), 0, 'f', 1)
-                                              .arg(Mfj998::watts(e.ref), 0, 'f', 1)
-                                              .arg(QString::number(e.flags, 16).rightJustified(2, QLatin1Char('0')).toUpper())
-                                              .arg(m_tracker.status().awake ? 1 : 0);
-            m_diagPrevRecMs = now;
-        }
         if (e.kind == Mfj998::EventKind::Record) {
             // Handoff rule 8: the network (0x10) or antenna (0x01) bit
             // changed by itself (front panel, InstantRecall, AUTO): read the
@@ -738,9 +717,22 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
         if (swr > kStoreMaxSwrTenths) {
             return refuse("swrhigh");
         }
+        // RFC #8030 condition 4: the tuner stores a bypass (C 0 / L 0) as a
+        // match (bench test), which would overwrite a good memory.
+        if (st.capPf < 0 || st.indUh < 0) {
+            return refuse("lcunknown");
+        }
+        if (st.capPf == 0 && st.indUh < 0.005) {
+            return refuse("storebypass");
+        }
     } else if (hot) {
         if (!lc) {
             return refuse(m_transmitting ? "transmitting" : "rf");
+        }
+        // RFC #8030 condition 1: on the air only during the radio's own TUNE
+        // carrier, never on SSB, CW or any other transmission.
+        if (!m_radioTune || !m_transmitting) {
+            return refuse("notunecarrier");
         }
         if (const char* why = carrierCheck(); *why) {
             return refuse(why);
@@ -881,6 +873,10 @@ void Mfj998Connection::pollStep()
     ++m_sendGen;  // a frame still scheduled from before is not sent
     if (m_pollQueue.first().hot) {
         double w = 0;
+        if (relayMove(m_pollQueue.first()) && !m_radioTune) {
+            endPoll("the radio's TUNE carrier is off");
+            return;
+        }
         if (relayMove(m_pollQueue.first()) && powerNow(&w) && w >= kHotMaxWatts) {
             endPoll("20 W or more on the line");
             return;
@@ -963,6 +959,10 @@ void Mfj998Connection::sendInWindow(quint32 gen)
             return;
         }
         if (relayMove(op)) {
+            if (!m_radioTune) {
+                endPoll("the radio's TUNE carrier is off");
+                return;
+            }
             if (const char* why = carrierCheck(); *why) {
                 endPoll(qstrcmp(why, "powerunknown") == 0 ? "power on the line not known" : "20 W or more on the line");
                 return;
@@ -1714,14 +1714,12 @@ bool Mfj998Connection::requestTune(QString* reason)
     return true;
 }
 
-void Mfj998Connection::setDiagnostic(bool on)
+void Mfj998Connection::setRadioTune(bool on)
 {
-    if (m_diag == on) {
+    if (m_radioTune == on) {
         return;
     }
-    m_diag = on;
-    m_diagPrevRecMs = -1;
-    qCInfo(lcMfj998).noquote() << "MFJ-998 diag:" << (on ? "on" : "off");
+    m_radioTune = on;
     publish();
 }
 
@@ -1774,9 +1772,7 @@ QJsonObject Mfj998Connection::snapshot() const
         o["bypassSnapshot"] = m;
     }
     o["baud"] = Mfj998::kBaud;
-    if (m_diag) {
-        o["diag"] = true;
-    }
+    o["radioTune"] = m_radioTune;
     o["connected"] = isOpen();
     if (!m_unknownWhy.isEmpty()) {
         o["stateUnknown"] = m_unknownWhy;  // keys held until the tuner is read again

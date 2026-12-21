@@ -18,7 +18,7 @@
 #  - tune 06 01 with RF: 06 01 00 00, then 06 00 00 10 1.5 s later;
 #  - with RF, a power record every 200 ms (auto-status).
 # Modes:
-#  idle; rfawake (RF from 0.3 s, 9.5 W reports); rfhigh (90 W from 3 s); rflow (3 W from 3 s); rfampoff (9.5 W from 3 s, amp relay off); rfbadswr (SWR 3.5); mute30 is on the air; rflate / rflatemute (RF from 3 s; the
+#  idle; rfawake (RF from 0.3 s, 9.5 W reports); rfhigh (90 W from 3 s); rflow (3 W from 3 s); rfampoff (9.5 W from 3 s, amp relay off); rfbadswr (SWR 3.5); mute30 is on the air from 3 s; rflate / rflatemute (RF from 3 s; the
 #  latter drops the first on-air write, not carried out); mutestep (the
 #  first step's reply is lost, the step is carried out); bypassed (starts
 #  bypassed, nothing held: a toggle engages at C 0 / L 0); chainmiss (the
@@ -85,7 +85,7 @@ RL = 0.39 if SLOW else 0.035
 buf=b""; last=None; awake=False; t0=time.time()
 once=set()
 sentrf=False
-rf_at = {"rfawake":0.3, "rfhigh":3.0, "rflow":3.0, "rfampoff":3.0, "rfbadswr":0.3, "mute30":0.3, "rflate":3.0, "rflatemute":3.0, "tunemute":3.0, "jump":0.3, "peak":0.3}.get(mode)
+rf_at = {"rfawake":0.3, "rfhigh":3.0, "rflow":3.0, "rfampoff":3.0, "rfbadswr":0.3, "mute30":3.0, "rflate":3.0, "rflatemute":3.0, "tunemute":3.0, "jump":0.3, "peak":0.3}.get(mode)
 rf = False
 muted = False
 sentk=-1
