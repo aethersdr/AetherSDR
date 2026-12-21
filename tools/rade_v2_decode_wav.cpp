@@ -48,6 +48,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -252,7 +253,7 @@ Result decode(const std::vector<float>& x, int rate, double shiftHz, bool verbos
     if (wantSpeech) fargan_init(&fargan);
 
     size_t pos = 0;
-    const double w = -2.0 * M_PI * shiftHz / double(rate);
+    const double w = -2.0 * std::numbers::pi * shiftHz / double(rate);
     bool wasSynced = false;
 
     while (pos + size_t(rade_nin(rade)) <= x.size()) {
