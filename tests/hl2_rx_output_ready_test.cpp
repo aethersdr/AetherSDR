@@ -76,7 +76,7 @@ struct Feeder {
     Hl2RxDsp& dsp;
     std::size_t fed = 0;
 
-    // One EP6 packet of a +1 kHz tone, in wire order (negative sine).
+    // One EP6 packet of a +1.1 kHz tone, in wire order (negative sine).
     void packet()
     {
         std::vector<std::complex<float>> blk;
