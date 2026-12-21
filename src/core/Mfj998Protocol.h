@@ -98,6 +98,7 @@ class Decoder {
 public:
     QVector<Event> feed(const QByteArray& data);
     void reset() { buf_.clear(); }
+    bool pending() const { return !buf_.isEmpty(); }  // part of a frame or record held
 
 private:
     QByteArray buf_;
@@ -169,32 +170,27 @@ inline bool isKnownTelemetry(int v)
 }
 QByteArray autoStatusCommand(quint8 b3, quint8 b4);
 
-// Serial speeds (the tuner's own setting, read as 11 15 = speed index 00-04;
-// AetherSDR never writes it). 4800, 9600 and 57600 were read back on this 998;
-// 19200 and 38400 fill the indices between and are not yet confirmed. The PC
-// speed must match the tuner's.
+// The serial speed: 4800 8N1 only (the tuner's default, and the only speed
+// the integration handoff tested). The tuner's speed setting (11 15, index
+// 00-04) is never read or written; its reply is only named if one is seen.
+inline constexpr int kBaud = 4800;
 inline constexpr int kTunerBauds[] = { 4800, 9600, 19200, 38400, 57600 };
-// 11 15's index (00 00 4800, 01 00 9600, 04 00 57600 read back on this 998;
-// 02 / 03 inferred) as baud; -1 for anything else.
 inline int baudForIndex(int i)
 {
     return i >= 0 && i < 5 ? kTunerBauds[i] : -1;
-}
-inline int tunerBaud(int b)
-{
-    for (int v : kTunerBauds) {
-        if (v == b) {
-            return b;
-        }
-    }
-    return 4800;
 }
 
 // Wake timing. The frame goes no sooner than kWakeToFrameMs after the wake
 // byte 00 (the guided RF tests that answered 404 of 405 reads used a ~31 ms
 // median), and when the tuner answers FA, no sooner than kFaToFrameMs after it.
+// Integration handoff (tested on the station): FA within ~350 ms of the 00;
+// the frame 30-80 ms after the 00 (later, wake again); the reply within
+// ~850 ms.
 inline constexpr int kWakeToFrameMs = 30;
 inline constexpr int kFaToFrameMs = 5;
+inline constexpr int kFrameLatestMs = 80;
+inline constexpr int kFaWaitMs = 350;
+inline constexpr int kReplyMs = 850;
 QByteArray queryCommand(Query q);
 
 // Step counts the step commands and RESTORE accept (BCD on the wire). 255:

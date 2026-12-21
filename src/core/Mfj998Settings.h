@@ -14,9 +14,6 @@ struct Mfj998Settings {
     bool allowTune{false};
     bool reads{true};
     bool allowControl{false};
-    // 0 = automatic (found at each connection); or 4800 to 57600
-    // (Mfj998::kTunerBauds), which must match the tuner's own setting.
-    int baud{0};
     // Power reports while keyed (auto-status): 0 leaves the tuner's setting
     // as found (nothing written); 100, 200 or 500 ms is written when it
     // differs and control writes are allowed.
@@ -33,8 +30,6 @@ struct Mfj998Settings {
         s.allowTune = PeripheralSettings::deviceInt(kGroup, QStringLiteral("AllowTune"), 0) != 0;
         s.reads = PeripheralSettings::deviceInt(kGroup, QStringLiteral("Reads"), 1) != 0;
         s.allowControl = PeripheralSettings::deviceInt(kGroup, QStringLiteral("AllowControl"), 0) != 0;
-        const int baud = PeripheralSettings::deviceInt(kGroup, QStringLiteral("BaudRate"), 0);
-        s.baud = baud == 0 ? 0 : Mfj998::tunerBaud(baud);
         const int t = PeripheralSettings::deviceInt(kGroup, QStringLiteral("TelemetryMs"), 0);
         s.telemetryMs = (t == 100 || t == 200 || t == 500) ? t : 0;
         return s;
@@ -46,7 +41,6 @@ struct Mfj998Settings {
         PeripheralSettings::setDeviceInt(kGroup, QStringLiteral("AllowTune"), allowTune ? 1 : 0);
         PeripheralSettings::setDeviceInt(kGroup, QStringLiteral("Reads"), reads ? 1 : 0);
         PeripheralSettings::setDeviceInt(kGroup, QStringLiteral("AllowControl"), allowControl ? 1 : 0);
-        PeripheralSettings::setDeviceInt(kGroup, QStringLiteral("BaudRate"), baud);
         PeripheralSettings::setDeviceInt(kGroup, QStringLiteral("TelemetryMs"), telemetryMs);
     }
 
@@ -59,14 +53,13 @@ struct Mfj998Settings {
                                   : -1;
     }
 
-    // Everything but the port, which open() takes (the baud rate too takes
-    // effect at the next open).
+    // Everything but the port, which open() takes. The serial speed is fixed
+    // at 4800 8N1; an old BaudRate entry is ignored.
     void applyTo(Mfj998Connection& conn) const
     {
         conn.setTuneAllowed(allowTune);
         conn.setReadsEnabled(reads);
         conn.setControlAllowed(allowControl);
-        conn.setBaudRate(baud);
         conn.setTelemetryPreference(telemetryValue());
     }
 };

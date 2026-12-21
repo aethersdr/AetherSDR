@@ -368,10 +368,16 @@ void testReference()
                && baudForIndex(0) == 4800 && baudForIndex(1) == 9600 && baudForIndex(5) == -1
                && replyValue(hex("FE FE 11 15 07 00 D3 FD"), Query::SerialSpeed) == -1
                && frameName(hex("FE FE 11 15 04 00 D6 FD")) == "serial speed 57600");
-    report("ref: serial speeds 4800-57600, anything else falls back to 4800",
-          tunerBaud(4800) == 4800 && tunerBaud(9600) == 9600 && tunerBaud(19200) == 19200 && tunerBaud(38400) == 38400
-              && tunerBaud(57600) == 57600 && tunerBaud(115200) == 4800 && tunerBaud(0) == 4800);
-    report("ref: the frame waits 30 ms after the wake, 5 ms after FA", kWakeToFrameMs == 30 && kFaToFrameMs == 5);
+    report("ref: serial speed fixed at 4800", kBaud == 4800);
+    report("ref: handoff timing - FA in 350 ms, frame 30-80 ms after the wake (5 ms after FA), reply in 850 ms",
+           kFaWaitMs == 350 && kWakeToFrameMs == 30 && kFrameLatestMs == 80 && kFaToFrameMs == 5 && kReplyMs == 850);
+    {
+        Decoder d;
+        d.feed(hex("FF 00 79"));
+        const bool held = d.pending();
+        d.feed(hex("00 00 1C"));
+        report("decoder: a record's head is held until its tail arrives (no frame goes over it)", held && !d.pending());
+    }
     // Responses.
     report("ref: model response checksums", frameChecksumOk(hex("FE FE 10 00 09 98 4F FD")));
     report("ref: 186 pF, 2.37 uH", replyValue(hex("FE FE 10 41 01 86 28 FD"), Query::Capacitance) == 186

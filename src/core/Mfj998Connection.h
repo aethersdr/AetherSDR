@@ -50,15 +50,9 @@ public:
     bool isOpen() const;
     // "COM12 (4800 8N1)", or the port and why it is not open.
     QString description() const;
-    // 4800 to 57600 (Mfj998::kTunerBauds); it must match the tuner's own
-    // setting. 0 = automatic: at each open the port tries the speeds, sending
-    // only the wake byte 00 at each, and takes the one where the tuner
-    // answers FA and its 11 15 read gives that same speed (startDetect).
-    // Takes effect at the next open().
-    void setBaudRate(int baud);
-    int baudRate() const { return m_activeBaud; }  // the port's speed now
-    bool autoBaud() const { return m_autoBaud; }
-    bool detectingBaud() const { return m_detect != DetectState::Off; }
+    // Always 4800 8N1 (Mfj998::kBaud): the tuner's default and the only
+    // speed the integration handoff tested.
+    int baudRate() const { return Mfj998::kBaud; }
     QString portName() const { return m_portName; }
 
     void setTuneAllowed(bool on) { m_tuneAllowed = on; }
@@ -159,25 +153,6 @@ private:
     bool m_tuneAllowed = false;
     bool m_readsEnabled = true;
     bool m_transmitting = false;
-    int m_baud = 4800;  // the chosen speed; 0 = automatic
-    int m_activeBaud = 4800;  // the speed the port uses now
-    bool m_autoBaud = false;
-    int m_foundBaud = 0;  // confirmed by 11 15 this session; tried first
-    // Automatic speed: one candidate at a time, the wake byte only, then
-    // 11 15 once the tuner answers FA. Nothing received meanwhile goes to the
-    // tracker (bytes at the wrong speed are noise).
-    enum class DetectState { Off, WaitFa, WaitReply, Pause, Retry };
-    DetectState m_detect = DetectState::Off;
-    QVector<int> m_detectQueue;
-    int m_detectBaud = 0;
-    bool m_detectNoise = false;  // bytes that are not the tuner's at this speed
-    int m_noFaRounds = 0;  // read rounds whose wakes got no FA (re-detects at 1)
-    QTimer* m_detectTimer = nullptr;
-    void startDetect();
-    void detectNext();
-    void detectTimeout();
-    void detectEvent(const Mfj998::Event& e);
-    void setPortSpeed(int baud);
     int m_telemetryWant = -1;  // -1: leave the tuner's setting as found
     int m_telemetryTries = 0;  // auto-status writes this connection (at most 3)
     bool m_telemetryBlockLogged = false;  // "not written, control off" logged once per connection
@@ -225,12 +200,12 @@ private:
         int stage = 0;
         // In receive (every op but the on-air ones): follows the previous
         // reply in the same wake, 5 ms after it (~150 ms for BYPASS, against
-        // ~2 s one wake each). A chained read with no answer in 200 ms goes
-        // once more (chainRetried), then once more after a fresh wake
-        // (wakeRetried). A write is never sent again.
+        // ~2 s one wake each). A read with no reply in 850 ms goes again
+        // after a fresh wake of its own, at most twice (retries). A write is
+        // never sent again.
         bool chain = false;
-        bool chainRetried = false;
-        bool wakeRetried = false;
+        int retries = 0;
+        int windowMisses = 0;  // wakes whose 30-80 ms window passed unsent
         bool airRead = false;  // the SWR read while RF is on the line
         bool afterNoReply = false;  // read-back of a write that got no reply
         bool hot = false;  // L / C on the air (20 W or less): no wake byte while the tuner is awake
@@ -263,7 +238,11 @@ private:
     bool seqActive() const;
     Op seqRead(Mfj998::Query q, int seq, int stage, bool chain = false) const;
     void sendOnAir(const QByteArray& frame);  // 00, then the frame 30 ms later (the tune request)
-    void sendHotFrame(quint32 gen);  // the queued on-air frame, 30 ms after its 00
+    void sendInWindow(quint32 gen);  // the head op's frame, 30-80 ms after its 00, on a quiet line
+    void sendTuneFrame(const QByteArray& frame);  // the tune request, the same window
+    bool lineBusy() const;  // bytes still arriving (or part of a frame held)
+    static int replyWaitMs(const Op& op);
+    static QString opName(const Op& op);
     void noteLate(qint64 dueMs);  // logs a frame the event loop sent late
     void waitForSleep();  // after a reply: the tuner's FB, or a quiet line
     quint32 m_sendGen = 0;  // a scheduled frame goes only if this is unchanged
@@ -275,6 +254,11 @@ private:
     // tuner, 2026-12-18); 300 ms between background reads.
     static constexpr int kAfterSleepMs = 50;
     static constexpr int kLateMs = 25;  // a frame this late is logged
+    static constexpr int kQuietMs = 10;  // no frame within this of the last byte received
+    static constexpr int kReadRetries = 2;  // a read is sent at most three times
+    static constexpr int kWindowMisses = 3;  // wakes whose window passes before the op is dropped
+    static constexpr int kChainQuietMaxMs = 40;  // a chained frame waits this long for a quiet line
+    qint64 m_lastReplyMs = 0;  // when the last reply ended (m_clock)
     void sendChained();  // the head op, in the wake the previous reply came in
     bool m_pollAwake = false;  // during a round: FA seen since the last FB
     qint64 m_wakeSentMs = 0;   // when the last wake byte 00 went (m_clock)

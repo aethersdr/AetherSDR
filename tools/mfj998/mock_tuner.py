@@ -33,6 +33,9 @@
 #  report after every on-air 00 from 3.45 s); tuneduring (an
 #  AUTO tune starts instead of the first C step's reply; nothing moves).
 # Replies come RL after the frame (30-60 ms on the tuner).
+# A mode may end in +slow (idle+slow): the station's timing on 2026-12-20 -
+# replies ~390 ms after the frame, and the wake's no-power record arriving
+# in two pieces 20 ms apart.
 # A mode may end in @speed (idle@57600): the tuner's serial speed (4800 by
 # default). Bytes sent at another speed are noise to it: unanswered, and a
 # wake byte gets a garbled byte back. 11 15 reads the speed's index. Mode
@@ -42,6 +45,8 @@ m, s = pty.openpty(); tty.setraw(s)
 os.symlink(os.ttyname(s), sys.argv[1])
 log = open(sys.argv[2], "w")
 mode, _, speed = sys.argv[3].partition("@")
+mode, _, extra = mode.partition("+")
+SLOW = extra == "slow"
 TS = int(speed) if speed else 4800
 SPEEDS = [4800, 9600, 19200, 38400, 57600]
 BCONST = {termios.B4800: 4800, termios.B9600: 9600, termios.B19200: 19200, termios.B38400: 38400, termios.B57600: 57600}
@@ -65,7 +70,7 @@ def unbcd(b): return (b[0]>>4)*1000+(b[0]&15)*100+(b[1]>>4)*10+(b[1]&15)
 def fr(b): return b"\xFE\xFE"+b+bytes([(-sum(b))&255])+b"\xFD"
 def clamp(v): return max(0, min(255, v))
 def say(t, what): log.write(f"{t:.3f} {what}\n"); log.flush()
-RL = 0.035
+RL = 0.39 if SLOW else 0.035
 buf=b""; last=None; awake=False; t0=time.time()
 once=set()
 sentrf=False
@@ -137,7 +142,12 @@ while time.time()-t0 < runfor:
                 once.add("fbwake"); time.sleep(0.003); os.write(m,b"\xFB"); say(t, "FB INSTEAD OF FA"); continue
             if not awake and b==0:
                 # The 998 sends a no-power record with its flags at a wake.
-                time.sleep(0.0045); os.write(m,b"\xFA"+bytes([0xFF,0,0,0,0,flags()])); awake=True; buf=b""
+                time.sleep(0.0045)
+                if SLOW:
+                    os.write(m,b"\xFA\xFF\x00\x00"); time.sleep(0.02); os.write(m,bytes([0,0,flags()]))
+                else:
+                    os.write(m,b"\xFA"+bytes([0xFF,0,0,0,0,flags()]))
+                awake=True; buf=b""
                 if mode=="ffzero": time.sleep(0.009); os.write(m,bytes.fromhex("FF0001000018"))
                 continue
             if awake and rf and b==0 and not buf:

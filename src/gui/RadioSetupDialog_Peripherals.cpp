@@ -1627,8 +1627,7 @@ void RadioSetupDialog::buildMfj998Options(PeripheralDeviceUi& ui)
         saved.allowControl, [](Mfj998Settings& s, bool on) { s.allowControl = on; });
     control->setObjectName(QStringLiteral("mfj998AllowControl"));
 
-    // Two choices, each written at once: the serial speed (reconnects an
-    // open port) and the tuner's power reports while keyed.
+    // One choice, written at once: the tuner's power reports while keyed.
     auto addCombo = [box, form](const QString& label, const QString& help, const QString& objectName,
                                 const QVector<QPair<QString, int>>& items, int current) {
         auto* row = new QHBoxLayout;
@@ -1648,26 +1647,15 @@ void RadioSetupDialog::buildMfj998Options(PeripheralDeviceUi& ui)
         form->addLayout(row);
         return combo;
     };
-    auto* baud = addCombo(tr("Serial speed"),
-        tr("Automatic finds the speed set on the tuner each time the port opens: it sends only a wake byte at each "
-           "speed and takes the one where the tuner answers and reports that same speed. AetherSDR never changes "
-           "the tuner's speed. A fixed speed must match the tuner's setting (4800 unless it was changed on the "
-           "tuner). 8 data bits, no parity, 1 stop bit. 4800 answered nearly every read with RF on the line; "
-           "57600 lost most reads while transmitting in one capture. 19200 and 38400 are not yet tested."),
-        QStringLiteral("mfj998Baud"),
-        { { tr("Automatic"), 0 }, { QStringLiteral("4800"), 4800 }, { QStringLiteral("9600"), 9600 }, { tr("19200 (untested)"), 19200 },
-          { tr("38400 (untested)"), 38400 }, { QStringLiteral("57600"), 57600 } }, saved.baud);
-    connect(baud, &QComboBox::currentIndexChanged, this, [this, baud]() {
-        Mfj998Settings s = Mfj998Settings::load();
-        s.baud = baud->currentData().toInt();
-        s.save();
-        if (m_mfj998) {
-            s.applyTo(*m_mfj998);
-            if (m_mfj998->isOpen()) {
-                m_mfj998->open(m_mfj998->portName());  // reopens at the new speed
-            }
-        }
-    });
+    // The serial speed is fixed: 4800 8N1, the tuner's default and the only
+    // speed the integration handoff tested.
+    auto* serialLine = new QLabel(tr("Serial: 4800 baud, 8 data bits, no parity, 1 stop bit; DTR and RTS on. "
+                                     "The tuner must be at its default speed of 4800."),
+        box);
+    serialLine->setObjectName(QStringLiteral("mfj998Serial"));
+    serialLine->setWordWrap(true);
+    serialLine->setAccessibleName(tr("Serial settings"));
+    form->addWidget(serialLine);
     auto* telemetry = addCombo(tr("Power reports while keyed"),
         tr("How often the tuner sends its power reading while RF is on the line. \"As found\" writes nothing and "
            "uses the tuner's own setting. A rate is written to the tuner when it differs, and only with control "

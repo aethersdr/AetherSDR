@@ -20,7 +20,7 @@ AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune on
 ## Requirements
 
 - An MFJ-998 with its factory firmware, connected through the rear DB-9 to a USB serial adapter.
-- The serial link uses 8 data bits, no parity, 1 stop bit, at the speed set on the tuner: 4800 baud unless it was changed there. AetherSDR finds that speed by itself, or uses the one you choose; it never changes the tuner's speed.
+- The serial link is fixed at 4800 baud, 8 data bits, no parity, 1 stop bit, with DTR and RTS on and no flow control. 4800 is the tuner's default; if the speed was changed on the tuner, set it back to 4800 there. AetherSDR never reads or changes the tuner's speed setting.
 - A build of AetherSDR with Qt SerialPort. Without it, the row does not appear in **Peripherals**.
 - Only one application can own the tuner's serial port.
 
@@ -32,9 +32,6 @@ AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune on
    - **Read L, C, antenna and relay** (on by default): reads the tuner's settings while it is idle and the radio is receiving.
    - **Allow TUNE** (off by default): enables the applet's **TUNE** key.
    - **Allow control writes** (off by default): enables the L and C steps, the capacitor side, **BYPASS** / **RESTORE**, antenna, amplifier relay, AUTO / SEMI and **STORE**. With control writes off, AetherSDR writes nothing to the tuner.
-   - **Serial speed** (**Automatic** by default): **Automatic** finds the speed set on the tuner each time the port opens, and again if the tuner stops answering at that speed (for example after the speed is changed on the tuner). At each speed it sends only a wake byte, which is not a command, and it takes the speed where the tuner answers and its own speed setting reads the same. The search takes up to a few seconds; the keys are dimmed until it ends. If nothing answers at any speed, it tries again every 30 seconds. It needs **Read L, C, antenna and relay** on; with reads off, AetherSDR listens at 4800 or at the speed found last.
-
-     A fixed speed must match the speed set on the tuner. 4800 answered nearly every read with RF on the line in the owner's tests. 57600 works on the tuner but lost most reads while transmitting in one test. 19200 and 38400 are the tuner's other settings and are marked untested.
    - **Power reports while keyed** (**As found** by default): how often the tuner sends its power reading while RF is on the line. **As found** writes nothing and uses the tuner's own setting. **Every 100 ms**, **Every 200 ms** or **Every 500 ms** is written to the tuner when it differs, and only with control writes allowed.
 4. The **MFJ** button appears in the applet bar, under **Transmit**, while the port is open.
 
@@ -106,7 +103,12 @@ Without a fresh power reading these requests are refused. A power reading the tu
 
 AetherSDR does not see or check the amplifier itself. The tuner's Amplifier Bypass Control takes the amplifier off-line while it tunes and when the SWR is over its Amp Bypass SWR setting. That works only when the amplifier's enable line runs through the tuner's AMP ENABLE IN / OUT jacks, which MFJ recommends always. Some amplifiers do not un-key while RF is present: with those the manual advises against fully automatic tuning. Use SEMI mode, take the amplifier off-line yourself, then press **TUNE**.
 
-On the air the tuner is already awake, and it answers a command only after a wake byte: AetherSDR sends one 30 ms before each command.
+Every command follows a wake byte, with the timing measured on the station:
+
+- AetherSDR sends the wake byte 00 and waits up to 350 ms for the tuner's FA. If FB (sleep) comes instead, it tries the wake again.
+- The command goes 30 to 80 ms after the wake byte, and never while bytes from the tuner are still arriving (the end of a power report, for example). If that moment passes, the command is not sent; AetherSDR wakes the tuner again for it.
+- The reply may take up to 850 ms. A read can follow the previous reply in the same wake; a read that gets no reply is sent again after a fresh wake of its own, at most twice. A command that changes the tuner is never sent twice; its read-back shows what it did.
+- On the air the tuner is already awake, and it still answers a command only after a wake byte, so the same timing applies.
 
 ## Reference
 
@@ -116,10 +118,9 @@ On the air the tuner is already awake, and it answers a command only after a wak
 | Read L, C, antenna and relay | on | `Mfj998 → Reads` |
 | Allow TUNE | off | `Mfj998 → AllowTune` |
 | Allow control writes | off | `Mfj998 → AllowControl` |
-| Serial speed | Automatic | `Mfj998 → BaudRate` (0 = automatic) |
 | Power reports while keyed | As found | `Mfj998 → TelemetryMs` (0 = as found) |
 
-Log messages are in the **MFJ-998 Tuner** category (`aether.mfj998`): reads, each write and its read-back, the bypass snapshot and why RESTORE stopped being offered, refusals, anything unexpected from the tuner, wakes the tuner did not answer, frames the program sent late, the serial speed found, and one line per over.
+Log messages are in the **MFJ-998 Tuner** category (`aether.mfj998`): reads, each write and its read-back, the bypass snapshot and why RESTORE stopped being offered, refusals, anything unexpected from the tuner, wakes the tuner did not answer, frames the program sent late or did not send because the moment after the wake had passed, reads sent again, and one line per over.
 
 ## Troubleshooting
 

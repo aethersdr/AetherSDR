@@ -319,15 +319,6 @@ int main(int argc, char** argv)
     report("read-only: TUNE says it is off", key(applet, "Ask the tuner to tune")->toolTip().contains("TUNE is off"));
     save(&frame, "mfj998-readonly");
 
-    {
-        QJsonObject finding = json(kIdle);
-        finding["detectingBaud"] = true;
-        applet->setSnapshot(finding);
-        report("finding the speed: keys dimmed with the reason", !key(applet, "Bypass the tuner")->isEnabled()
-               && key(applet, "Bypass the tuner")->toolTip().contains("Finding the tuner's serial speed")
-               && !key(applet, "Capacitance up one step")->isEnabled());
-    }
-
     applet->setSnapshot(json(kOffline));
     report("offline: pill", label(applet, "Tuner state")->text() == "OFFLINE");
     report("offline: everything dimmed", !key(applet, "Antenna 1")->isEnabled() && !key(applet, "Store L and C for this frequency")->isEnabled());

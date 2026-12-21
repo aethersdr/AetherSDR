@@ -36,15 +36,6 @@ int main(int argc, char** argv)
     if (which == "tel200") {
         c.setTelemetryPreference(Mfj998::kTelemetry200);
     }
-    if (which == "baud") {
-        c.setBaudRate(9600);
-    }
-    if (which == "baud57") {
-        c.setBaudRate(57600);
-    }
-    if (which.startsWith("abaud")) {
-        c.setBaudRate(0);  // automatic
-    }
     static QByteArray lastSsb, lastCmd;
     QObject::connect(&c, &Mfj998Connection::statusChanged, [&](const QJsonObject& o) {
         if (which == "ssb") {

@@ -360,9 +360,6 @@ QString Mfj998Applet::refusalText(const QString& reason) const
     if (reason == QLatin1String("range")) {
         return tr("That value is out of range.");
     }
-    if (reason == QLatin1String("detecting")) {
-        return tr("Finding the tuner's serial speed.");
-    }
     if (reason == QLatin1String("alreadybypassed")) {
         return tr("Already bypassed: nothing to do.");
     }
@@ -567,8 +564,6 @@ void Mfj998Applet::refresh()
     QString common;
     if (!connected) {
         common = refusalText(QStringLiteral("offline"));
-    } else if (s.value("detectingBaud").toBool()) {
-        common = refusalText(QStringLiteral("detecting"));
     } else if (tuning) {
         common = refusalText(QStringLiteral("tuning"));
     }
