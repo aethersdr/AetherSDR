@@ -6148,6 +6148,23 @@ void tciKeyerRefusedWhileAnotherClientHoldsTciPtt()
     send(other, "keyer:0,true,0;");
     check(f.commands.contains("cw:on"), "once no client holds TCI PTT the other client keys again");
     send(other, "keyer:0,false,0;");
+
+    // A client whose element is already running when another client takes TCI
+    // PTT cannot extend it: its next press is refused, not re-armed.
+    {
+        Fixture g;
+        TciClient first;
+        TciClient second;
+        TciServer held(&g.radio);
+        TxOperationIntegrationTestAccess::addTciTextClient(held, first, g.radio);
+        TxOperationIntegrationTestAccess::addTciTextClient(held, second, g.radio);
+        send(second, "keyer:0,true,150;");
+        TxOperationIntegrationTestAccess::tciRequest(held, first, true);
+        g.commands.clear();
+        send(second, "keyer:0,true,4000;");
+        check(AetherTest::waitFor([&g] { return g.commands.contains("cw:off"); }, 3000),
+              "a refused press does not extend the element the client already has down");
+    }
 }
 
 // CwKeyer sends each paddle element as keyer:0,true,<ms>; with no key-up.
