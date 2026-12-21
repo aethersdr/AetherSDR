@@ -8538,6 +8538,11 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
             !connected || caps.cwTextSupportsLive,
             !connected || caps.cwTextHasStoredMacros);
     }
+    if (!cwx) {
+        // No keyer, so no panel to show or clear the mode: leave practice here,
+        // or a flag set on another radio would silence this one unseen.
+        m_radioModel.cwxModel().setPracticeMode(false);
+    }
     if (!cwx && m_cwxPanel) {
         m_cwxPanel->hide();
     }

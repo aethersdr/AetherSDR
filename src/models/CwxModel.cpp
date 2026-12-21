@@ -574,6 +574,12 @@ void CwxModel::erase(int numChars)
     // Post-erase sent-index semantics need hardware qualification (#3949).
     // Preserve the existing cancellation behavior without guessing a new tail;
     // the original operation must retain this erase through terminal delivery.
+    if (m_practice) {
+        // Nothing leaves the client in practice, not even an erase that could
+        // cut a real message still queued on the radio.
+        emit practiceSidetoneCancelled();
+        return;
+    }
     const QPointer<CwxModel> self(this);
     dispatchRequest({CwTextRequest::Field::Erase, numChars}, m_drainEpoch, -1);
     if (!self) { return; }

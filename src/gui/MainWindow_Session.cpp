@@ -2062,6 +2062,10 @@ void MainWindow::wireRadioModel()
         });
         // Leaving practice cuts any practice sidetone still playing. This is
         // local only: it must not abort the radio's CWX queue.
+        connect(&m_radioModel.cwxModel(), &CwxModel::practiceSidetoneCancelled,
+                this, [this]() {
+            if (m_cwxLocalKeyer) m_cwxLocalKeyer->stop();
+        });
         connect(&m_radioModel.cwxModel(), &CwxModel::practiceModeChanged,
                 this, [this](bool on) {
             if (!on && m_cwxLocalKeyer) m_cwxLocalKeyer->stop();

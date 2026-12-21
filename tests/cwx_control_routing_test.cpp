@@ -643,6 +643,13 @@ void practiceModeStaysLocal()
     model.send(QStringLiteral("+FAST slow"));
     check(played.size() == 2, "practice still expands +/- speed modifiers into segments");
 
+    int cancels = 0;
+    QObject::connect(&model, &CwxModel::practiceSidetoneCancelled, [&] { ++cancels; });
+    commands = 0;
+    model.erase(1);
+    check(commands == 0 && cancels == 1,
+          "a practice erase sends no radio command and only cancels the local sidetone");
+
     model.setPracticeMode(false);
     model.send(QStringLiteral("QRZ"));
     check(commands > 0 && admissions > 0, "leaving practice restores normal radio dispatch");

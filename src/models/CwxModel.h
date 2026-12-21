@@ -189,6 +189,9 @@ signals:
     void dxCallChanged(const QString& call);
     void liveChanged(bool on);
     void practiceModeChanged(bool on);
+    // Practice-only cancel (a live Backspace): stops the local sidetone and
+    // touches nothing on the radio, unlike transmissionCancelled.
+    void practiceSidetoneCancelled();
     // Emitted whenever new text is sent to the radio's keyer — used by
     // CwxLocalKeyer to drive a sidetone-matching local Morse stream.
     // Includes the WPM in effect at send time so playback timing is
