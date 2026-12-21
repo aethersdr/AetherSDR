@@ -630,7 +630,7 @@ void Mfj998Connection::startPoll()
     m_pollQueue = { readOp(Mfj998::Query::Capacitance), readOp(Mfj998::Query::Inductance),
         readOp(Mfj998::Query::NetworkState), readOp(Mfj998::Query::CSteps), readOp(Mfj998::Query::LSteps),
         readOp(Mfj998::Query::CSide), readOp(Mfj998::Query::Antenna), readOp(Mfj998::Query::AmpRelay),
-        readOp(Mfj998::Query::StickyTune), readOp(Mfj998::Query::Frequency),
+        readOp(Mfj998::Query::TuningMode), readOp(Mfj998::Query::StickyTune), readOp(Mfj998::Query::Frequency),
         readOp(Mfj998::Query::AutoStatus) };
     m_tracker.setPolling(true);
     pollStep();
@@ -753,6 +753,25 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
             return refuse(why);
         }
     }
+    // Manual: the Amplifier Bypass Control "MUST be used when implementing
+    // Auto-Tune". Never AUTO with it off, either way round, and never on a
+    // guess: both settings must have been read.
+    if (c == Mfj998::Control::AmpRelay && value == 0) {
+        if (st.tuningMode < 0) {
+            return refuse("modeunknown");
+        }
+        if (st.tuningMode != 1) {
+            return refuse("ampoffauto");  // SEMI first
+        }
+    }
+    if (c == Mfj998::Control::TuningMode && value == 0) {
+        if (st.ampRelay < 0) {
+            return refuse("ampunknown");
+        }
+        if (st.ampRelay == 0) {
+            return refuse("autoampoff");
+        }
+    }
     if (!m_unknownWhy.isEmpty()) {
         return refuse("stateunknown");  // a command's result is not known yet
     }
@@ -822,6 +841,12 @@ QVector<Mfj998Connection::Op> Mfj998Connection::controlOps(Mfj998::Control c, in
             : q == Mfj998::Query::CSide            ? st.cSide
                                                    : st.tuningMode;
         ops.append(r);
+    }
+    if (c == Mfj998::Control::AmpRelay) {
+        // Manual: toggling the Amplifier Bypass Control disables StickyTune.
+        Op s = readOp(Mfj998::Query::StickyTune);
+        s.chain = true;
+        ops.append(s);
     }
     if (w.fn == 0x21 && !hot) {
         // Any settings write can take the tuner out of bypass (6 of 6 in the

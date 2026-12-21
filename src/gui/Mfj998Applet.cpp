@@ -348,6 +348,15 @@ QString Mfj998Applet::refusalText(const QString& reason) const
         return tr("The tuner's Amplifier Bypass Control is off, so it would not take an amplifier off-line while tuning. "
                   "Turn it on at the tuner (MODE + L-UP + L-DN) or bypass the amplifier, as the MFJ-998 manual requires.");
     }
+    if (reason == QLatin1String("ampoffauto")) {
+        return tr("The tuner is in AUTO: the MFJ-998 manual requires the Amplifier Bypass Control for AUTO. Select SEMI first.");
+    }
+    if (reason == QLatin1String("autoampoff")) {
+        return tr("The tuner's Amplifier Bypass Control is off: the MFJ-998 manual requires it for AUTO. Turn it on first.");
+    }
+    if (reason == QLatin1String("modeunknown")) {
+        return tr("The tuner's AUTO / SEMI setting has not been read yet.");
+    }
     if (reason == QLatin1String("ampunknown")) {
         return tr("The tuner's Amplifier Bypass Control has not been read yet.");
     }

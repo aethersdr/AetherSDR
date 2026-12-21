@@ -29,14 +29,14 @@ AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune on
 1. Open **Settings → Radio Setup... → Peripherals**, click **Add** and pick **MFJ-998 IntelliTuner**.
 2. Pick the tuner's port in **Address/Serial Port** and click **Connect**.
 3. Under **MFJ-998 options**, choose what AetherSDR may do:
-   - **Read L, C, antenna and relay** (on by default): reads the tuner's settings while it is idle and the radio is receiving. They are read again after every over, once a minute, and whenever the tuner's power reports show the network or the antenna changing by itself (front panel, memory recall, AUTO).
+   - **Read L, C, antenna and relay** (on by default): reads the tuner's settings, including AUTO / SEMI and StickyTune, while it is idle and the radio is receiving. They are read again after every over, once a minute, and whenever the tuner's power reports show the network or the antenna changing by itself (front panel, memory recall, AUTO).
    - **Allow TUNE** (off by default): enables the applet's **TUNE** key.
    - **Allow control writes** (off by default): enables the L and C steps, the capacitor side, **BYPASS** / **RESTORE**, antenna, amplifier relay, AUTO / SEMI and **STORE**. With control writes off, AetherSDR writes nothing to the tuner.
 4. The **MFJ** button appears in the applet bar, under **Transmit**, while the port is open.
 
 ## Using the applet
 
-**PWR** shows the tuner's forward power, moving like AetherSDR's other meters, and a white marker holds the highest reading of the last few seconds. After you unkey it shows **S.PK**, the highest reading of that over, with the average beneath. The tuner reports a smoothed value a few times a second, so **S.PK** is a sampled peak, not a PEP reading.
+**PWR** shows the tuner's forward power, moving like AetherSDR's other meters, and a white marker holds the highest reading of the last few seconds. After you unkey it shows **S.PK**, the highest reading of that over, with the average beneath. The tuner reports a smoothed value a few times a second, so **S.PK** is a sampled peak, not a PEP reading. The tuner reports up to 1600 W, the top of its scale; from 1000 W it reports whole watts.
 
 **SWR** is the tuner's own SWR reading while RF is on the line: AetherSDR reads it about once a second, right after a power report. When that reading is missing it is calculated from the forward and reflected power and the label reads **SWR\***. The tooltip says which one is shown.
 
@@ -75,6 +75,14 @@ An L or C change made on the air may not last: after you unkey and key again, th
 **C TX** / **C ANT** shows which side of the coil the capacitor bank is on, the transmitter side or the antenna side. Press it to switch sides. It works only while the radio receives.
 
 **AMP** shows the tuner's amplifier relay setting. Its tooltip also shows two status bits that probably follow the amplifier permission and protection; they are shown for information only and are not used as an interlock.
+
+The MFJ-998 manual says the Amplifier Bypass Control "MUST be used when implementing Auto-Tune", so AetherSDR never lets AUTO and a disabled amplifier relay meet:
+
+- Turning the amplifier relay off is refused while the tuner is in **AUTO**. Select **SEMI** first.
+- **AUTO** is refused while the amplifier relay is off. Turn it on first.
+- Both are refused until AetherSDR has read the tuner's AUTO / SEMI and amplifier relay settings.
+
+Changing the amplifier relay turns the tuner's StickyTune off (manual). AetherSDR reads StickyTune right after every amplifier relay change, so **STICKY** shows the new setting at once.
 
 ### Bypass and restore
 

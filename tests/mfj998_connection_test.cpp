@@ -90,7 +90,7 @@ class FakeTuner : public QIODevice {
 public:
     // 12 C steps = 186 pF, 9 L steps = 0.85 uH, transmitter side, ANT 1,
     // amplifier relay on, AUTO, network engaged.
-    int cSteps = 12, lSteps = 9, side = 0, ant = 0, relay = 1, mode = 0;
+    int cSteps = 12, lSteps = 9, side = 0, ant = 0, relay = 1, mode = 0, sticky = 1;
     bool net = true;
     bool held = false;
     int heldC = 0, heldL = 0, heldSide = 0;
@@ -272,7 +272,7 @@ private:
         } else if (b1 == 0x11 && b2 == 0x02) {
             rep = frame(0x11, 0x02, quint8(side), 0);
         } else if (b1 == 0x11 && b2 == 0x05) {
-            rep = frame(0x11, 0x05, 1, 0);
+            rep = frame(0x11, 0x05, quint8(sticky), 0);
         } else if (b1 == 0x11 && b2 == 0x80) {
             rep = frame(0x11, 0x81, 0x42, 0x25);
         } else if (b1 == 0x11 && b2 == 0x16) {
@@ -304,6 +304,9 @@ private:
         } else if (b1 == 0x21 && (b2 == 0x03 || b2 == 0x06 || b2 == 0x14)) {
             unbypass();
             (b2 == 0x03 ? ant : b2 == 0x06 ? relay : mode) = x0;
+            if (b2 == 0x06) {
+                sticky = 0;  // manual: the amp relay toggle disables StickyTune
+            }
             rep = f;
         } else if (b1 == 0x30) {
             rep = f;
@@ -637,6 +640,31 @@ void testOtherRefusals()
     }
 }
 
+void testAutoAmpInterlock()
+{
+    Rig r;  // AUTO, amp relay on
+    report("interlock: AUTO and the amp relay read in the poll",
+           waitFor([&r]() { return r.lc().value("mode").toString() == QLatin1String("auto") && r.lc().contains("ampRelay"); }, 10000));
+    report("interlock: amp relay off in AUTO: refused ampoffauto", r.control(C::AmpRelay, 0) == QLatin1String("ampoffauto"));
+    report("interlock: no 21 06 sent", r.tuner->count(0x21, 0x06) == 0);
+    const QString semi = r.control(C::TuningMode, 1);
+    report("interlock: SEMI accepted", semi == QLatin1String("accepted") && r.done(QStringLiteral("tuning mode semi-auto")), semi);
+    report("interlock: StickyTune read on", waitFor([&r]() { return r.snap().value("stickyTune").toBool(); }, 8000));
+    waitMs(300);
+    const QString off = r.control(C::AmpRelay, 0);
+    report("interlock: amp relay off in SEMI: accepted", off == QLatin1String("accepted") && r.done(QStringLiteral("amp relay off")), off);
+    report("interlock: StickyTune read back off after the relay write",
+           waitFor([&r]() { return r.snap().contains("stickyTune") && !r.snap().value("stickyTune").toBool(); }, 3000));
+    waitMs(300);
+    report("interlock: AUTO with the amp relay off: refused autoampoff", r.control(C::TuningMode, 0) == QLatin1String("autoampoff"));
+    report("interlock: one 21 14 sent (SEMI only)", r.tuner->count(0x21, 0x14) == 1);
+    const QString on = r.control(C::AmpRelay, 1);
+    report("interlock: amp relay on: accepted", on == QLatin1String("accepted") && r.done(QStringLiteral("amp relay on")), on);
+    waitMs(300);
+    const QString au = r.control(C::TuningMode, 0);
+    report("interlock: then AUTO: accepted", au == QLatin1String("accepted") && r.done(QStringLiteral("tuning mode auto")), au);
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -651,6 +679,7 @@ int main(int argc, char** argv)
     testStateUnknown();
     testTuneRefusals();
     testOtherRefusals();
+    testAutoAmpInterlock();
     std::printf("%s\n", g_failed ? "FAILED" : "ALL PASSED");
     return g_failed ? 1 : 0;
 }

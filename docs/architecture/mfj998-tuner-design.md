@@ -158,6 +158,14 @@ refuse anyway.
     1.2 s or fewer than two readings in this over.
   - The Amplifier Bypass Control on.
   - Never keys the radio.
+- **AUTO and the amplifier relay (MFJ manual: the Amplifier Bypass Control
+  "MUST be used when implementing Auto-Tune"):**
+  - relay off refused in AUTO (`ampoffauto`), or with AUTO / SEMI not read
+    (`modeunknown`);
+  - AUTO refused with the relay off (`autoampoff`), or not read
+    (`ampunknown`);
+  - StickyTune (`11 05`) read right after every `21 06`: the manual says
+    the relay toggle disables StickyTune.
 - **STORE:**
   - refused over SWR 3.0 (MFJ manual);
   - refused when C and L both read 0 (RFC condition 4), because the tuner
