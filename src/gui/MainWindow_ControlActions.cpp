@@ -179,6 +179,79 @@ void MainWindow::registerControlActions()
         },
         [this]() -> float { auto* s = activeSlice(); return s && s->nrOn() ? 1 : 0; })
         .inMidiCategory("RX").when(sliceReady));
+    // Client-side AetherNR methods that postdate the legacy NR2/RN2/NR4/DFNR
+    // registrations: unbound by default, gated on build/runtime availability
+    // and RX bypass, and honoring the mode-override policy like their siblings.
+    reg.add(A::toggle("nnr_toggle", "rx.nnrEnable", "NNR (Neural NR)", "DSP",
+        [this](float v) {
+            const bool on = v > 0.5f;
+            if (on != m_audio->nnrEnabled()) {
+                m_aetherDspModePolicy.noteUserOverride();
+            }
+            QMetaObject::invokeMethod(m_audio, [audio = m_audio, on]() {
+                audio->setNnrEnabled(on);
+            });
+        },
+        [this]() -> float { return m_audio && m_audio->nnrEnabled() ? 1 : 0; })
+        .inMidiCategory("RX")
+        .when([this] { return m_audio && !m_audio->isRxBypassed(); }));
+    reg.add(A::toggle("mnr_toggle", "rx.mnrEnable", "MNR (Apple)", "DSP",
+        [this](float v) {
+            const bool on = v > 0.5f;
+            if (on != m_audio->mnrEnabled()) {
+                m_aetherDspModePolicy.noteUserOverride();
+            }
+            QMetaObject::invokeMethod(m_audio, [audio = m_audio, on]() {
+                audio->setMnrEnabled(on);
+            });
+        },
+        [this]() -> float { return m_audio && m_audio->mnrEnabled() ? 1 : 0; })
+        .inMidiCategory("RX")
+        .when([this] {
+            return m_audio && AudioEngine::isMnrSupported() && !m_audio->isRxBypassed();
+        }));
+    reg.add(A::toggle("bnr_toggle", "rx.bnrEnable", "BNR (NVIDIA GPU)", "DSP",
+        [this](float v) {
+            const bool on = v > 0.5f;
+            if (on != m_audio->nvAfxEnabled()) {
+                m_aetherDspModePolicy.noteUserOverride();
+            }
+            QMetaObject::invokeMethod(m_audio, [audio = m_audio, on]() {
+                audio->setNvAfxEnabled(on);
+            });
+        },
+        [this]() -> float { return m_audio && m_audio->nvAfxEnabled() ? 1 : 0; })
+        .inMidiCategory("RX")
+        .when([this] {
+            return m_audio && !m_audio->isRxBypassed()
+                && (m_audio->nvAfxEnabled() || AudioEngine::isBnrAvailable());
+        }));
+    // Radio-side noise-reduction filters beyond base NR (Flex LMS / extended DSP).
+    struct RadioNrToggle {
+        const char* key; const char* midiId; const char* name; RadioNoiseReduction filter;
+        void (SliceModel::*set)(bool); bool (SliceModel::*get)() const;
+    };
+    static const RadioNrToggle kRadioNrToggles[] = {
+        {"nrl_toggle", "rx.nrlEnable", "NRL (Leaky LMS)",    RadioNoiseReduction::Nrl, &SliceModel::setNrl, &SliceModel::nrlOn},
+        {"nrs_toggle", "rx.nrsEnable", "NRS (Speech)",       RadioNoiseReduction::Nrs, &SliceModel::setNrs, &SliceModel::nrsOn},
+        {"rnn_toggle", "rx.rnnEnable", "RNN (Radio Neural)", RadioNoiseReduction::Rnn, &SliceModel::setRnn, &SliceModel::rnnOn},
+        {"nrf_toggle", "rx.nrfEnable", "NRF (Spectral)",     RadioNoiseReduction::Nrf, &SliceModel::setNrf, &SliceModel::nrfOn},
+    };
+    for (const auto& nr : kRadioNrToggles) {
+        const auto filter = nr.filter;
+        const auto set = nr.set;
+        const auto get = nr.get;
+        reg.add(A::toggle(nr.key, nr.midiId, nr.name, "DSP",
+            [this, set](float v) { if (auto* s = activeSlice()) (s->*set)(v > 0.5f); },
+            [this, get]() -> float { auto* s = activeSlice(); return s && (s->*get)() ? 1 : 0; })
+            .inMidiCategory("RX")
+            .when([this, filter] {
+                auto* s = activeSlice();
+                return m_radioModel.isConnected() && s
+                    && radioNoiseReductionActionAvailable(m_radioModel.backendCapabilities(),
+                                                          filter, s->mode());
+            }));
+    }
 
     // ── TX levels (not keying) ─────────────────────────────────────────
     reg.add(A::level("rf_power", "tx.rfPower", "RF Power", "TX", 0, 100, 5,

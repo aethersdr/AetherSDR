@@ -113,8 +113,8 @@ The tables below cover the long-standing parameters. The full list, including ev
 | AGC Threshold | Slider | 0–100 |
 | Audio Pan | Slider | 0–100 |
 | VFO Tune Knob | Slider | 0–127 (relative, center 64) |
-| Noise Blanker, Adaptive RX Filter, Noise Reduction, Auto Notch | Toggle | on/off |
-| NR2 (Spectral), RN2 (RNNoise), NR4 (Spectral Bleach), DFNR (DeepFilter) | Toggle | on/off |
+| Noise Blanker, Adaptive RX Filter, Noise Reduction, NRL, NRS, RNN, NRF, Auto Notch | Toggle | on/off |
+| NR2 (Spectral), RN2 (RNNoise), NR4 (Spectral Bleach), DFNR (DeepFilter), NNR (Neural NR), MNR (Apple), BNR (NVIDIA GPU) | Toggle | on/off |
 | Squelch Enable, Audio Mute, Tune Lock, Center Lock | Toggle | on/off |
 | RIT Enable, XIT Enable | Toggle | on/off |
 | Step Size Up, Step Size Down | Trigger | momentary |

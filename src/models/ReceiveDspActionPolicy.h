@@ -19,4 +19,40 @@ inline bool receiveDspActionAvailable(const RadioCapabilities& caps,
     return !caps.receiveDspControl || caps.receiveDspControl->supports(feature, mode);
 }
 
+enum class RadioNoiseReduction {
+    Nrl,
+    Nrs,
+    Rnn,
+    Nrf,
+};
+
+inline bool isFmDspExcludedMode(QStringView mode)
+{
+    return mode == u"FM" || mode == u"NFM" || mode == u"DFM" || mode == u"DSTR"
+        || mode == u"FMN" || mode == u"WFM" || mode == u"WBFM";
+}
+
+// Radio-side noise-reduction availability matches the VFO DSP grid:
+// NRL requires radio-side DSP plus the LMS filter family; NRS, RNN and NRF
+// require extended firmware DSP (FLEX-8000 / Aurora). FM-family modes hide
+// radio-side DSP, and RNN is additionally unavailable in CW modes.
+inline bool radioNoiseReductionActionAvailable(const RadioCapabilities& caps,
+                                               RadioNoiseReduction filter,
+                                               const QString& mode)
+{
+    if (mode.isEmpty() || isFmDspExcludedMode(mode) || !caps.hasRadioSideDsp) {
+        return false;
+    }
+    switch (filter) {
+    case RadioNoiseReduction::Nrl:
+        return caps.hasLmsNoiseFilters;
+    case RadioNoiseReduction::Nrs:
+    case RadioNoiseReduction::Nrf:
+        return caps.hasExtendedDsp;
+    case RadioNoiseReduction::Rnn:
+        return caps.hasExtendedDsp && !isCwMode(mode);
+    }
+    return false;
+}
+
 }  // namespace AetherSDR

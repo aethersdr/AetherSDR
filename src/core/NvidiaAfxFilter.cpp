@@ -155,6 +155,12 @@ static QString findModel(const QString& packDir)
     return {};
 }
 
+bool NvidiaAfxFilter::isPackPresent(const QString& explicitDir)
+{
+    const QString dir = resolvePackDir(explicitDir);
+    return QDir(dir).exists() && !findModel(dir).isEmpty();
+}
+
 // ─── Lifecycle ──────────────────────────────────────────────────────────────
 NvidiaAfxFilter::NvidiaAfxFilter(const QString& packDir, int sampleRate)
     : m_sampleRate(sampleRate)
