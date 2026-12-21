@@ -155,11 +155,8 @@ void Mfj998Connection::tryOpen()
     // the tuner itself has no flow control).
     serial->setDataTerminalReady(true);
     serial->setRequestToSend(true);
-    m_lastError.clear();
     qCInfo(lcMfj998).noquote() << "MFJ-998: listening on" << m_portName
                                << QStringLiteral("(%1 8N1, DTR and RTS on)").arg(Mfj998::kBaud);
-    emit connected();
-    connect(serial, &QSerialPort::readyRead, this, &Mfj998Connection::onReadyRead);
     connect(serial, &QSerialPort::errorOccurred, this, [this](QSerialPort::SerialPortError e) {
         if (e == QSerialPort::NoError || !m_port) {
             return;
@@ -197,6 +194,24 @@ void Mfj998Connection::tryOpen()
     publish();
     return;
 #endif
+    portOpened();
+}
+
+void Mfj998Connection::openDevice(QIODevice* device, const QString& name)
+{
+    close();
+    m_portName = name;
+    device->setParent(this);
+    m_port = device;
+    qCInfo(lcMfj998).noquote() << "MFJ-998: listening on" << m_portName << "(test device)";
+    portOpened();
+}
+
+void Mfj998Connection::portOpened()
+{
+    m_lastError.clear();
+    emit connected();
+    connect(m_port, &QIODevice::readyRead, this, &Mfj998Connection::onReadyRead);
     publish();
     if (m_readsEnabled) {
         schedulePoll(2000);

@@ -1,0 +1,656 @@
+// Mfj998Connection against a scripted MFJ-998 on an injected QIODevice (no
+// socket or pty). Covers RFC #8030's conditions (1: on-air L / C steps only
+// during the radio's TUNE carrier under 20 W; 4: STORE refused at C 0 / L 0;
+// BYPASS / RESTORE with the tuner's own 05 01 toggle, which replaces the
+// stepping RESTORE of conditions 2 and 3), every refusal the connection can
+// give, and that no command is ever sent twice.
+//
+// The fake tuner follows the captures behind the protocol reference: asleep
+// it answers only a 00 (FA and a no-power record); on the air a frame is
+// taken only after a 00; replies come 35 ms after the frame; it sleeps (FB)
+// ~100 ms after the last byte with no RF. Runs in real time (about a minute).
+
+#include "core/Mfj998Connection.h"
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QIODevice>
+#include <QJsonObject>
+#include <QSet>
+#include <QTimer>
+
+#include <cstdio>
+#include <functional>
+#include <memory>
+
+using namespace AetherSDR;
+using C = Mfj998::Control;
+
+namespace {
+
+int g_failed = 0;
+
+void report(const char* what, bool ok, const QString& detail = QString())
+{
+    std::printf("[%s] %s%s%s\n", ok ? " OK " : "FAIL", what, detail.isEmpty() ? "" : " - ",
+                qPrintable(detail));
+    if (!ok) {
+        g_failed = 1;
+    }
+}
+
+void waitMs(int ms)
+{
+    QEventLoop loop;
+    QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+bool waitFor(const std::function<bool()>& cond, int timeoutMs)
+{
+    QElapsedTimer t;
+    t.start();
+    while (!cond()) {
+        if (t.elapsed() > timeoutMs) {
+            return false;
+        }
+        waitMs(20);
+    }
+    return true;
+}
+
+QByteArray bcd(int v)
+{
+    QByteArray b(2, '\0');
+    b[0] = char(((v / 1000) << 4) | ((v / 100) % 10));
+    b[1] = char((((v / 10) % 10) << 4) | (v % 10));
+    return b;
+}
+
+int unbcd(quint8 hi, quint8 lo)
+{
+    return (hi >> 4) * 1000 + (hi & 15) * 100 + (lo >> 4) * 10 + (lo & 15);
+}
+
+QByteArray frame(quint8 a, quint8 b, quint8 c, quint8 d)
+{
+    QByteArray f;
+    f.append(char(0xFE)).append(char(0xFE)).append(char(a)).append(char(b)).append(char(c)).append(char(d));
+    f.append(char(-(a + b + c + d) & 0xFF)).append(char(0xFD));
+    return f;
+}
+
+QByteArray frame(quint8 a, quint8 b, const QByteArray& x)
+{
+    return frame(a, b, quint8(x[0]), quint8(x[1]));
+}
+
+class FakeTuner : public QIODevice {
+public:
+    // 12 C steps = 186 pF, 9 L steps = 0.85 uH, transmitter side, ANT 1,
+    // amplifier relay on, AUTO, network engaged.
+    int cSteps = 12, lSteps = 9, side = 0, ant = 0, relay = 1, mode = 0;
+    bool net = true;
+    bool held = false;
+    int heldC = 0, heldL = 0, heldSide = 0;
+    bool awake = false, rf = false, pre00 = false;
+    int rfTenths = 95;    // power on the air, tenths of a watt
+    int swrTenths = 12;   // SWR on the air
+    bool records = true;  // power records while RF is on
+    QSet<quint8> muteNext;  // carried out, reply lost (once per function)
+    int deafAfter = -1;     // carried out, then nothing answered for 6 s (once)
+    qint64 deafUntil = -1;  // answers nothing until then
+    QList<QByteArray> frames;
+
+    FakeTuner()
+    {
+        m_clock.start();
+        m_sleep.setSingleShot(true);
+        m_sleep.setInterval(100);
+        QObject::connect(&m_sleep, &QTimer::timeout, [this]() {
+            if (awake && !rf) {
+                awake = false;
+                out(QByteArray(1, char(0xFB)), 0);
+            }
+        });
+        m_records.setInterval(200);
+        QObject::connect(&m_records, &QTimer::timeout, [this]() {
+            if (rf && records) {
+                out(record(rfTenths), 0);
+            }
+        });
+        open(QIODevice::ReadWrite);
+    }
+
+    bool isSequential() const override { return true; }
+    qint64 bytesAvailable() const override { return m_out.size() + QIODevice::bytesAvailable(); }
+
+    int count(quint8 fn, int sub = -1) const
+    {
+        int n = 0;
+        for (const QByteArray& f : frames) {
+            if (quint8(f[2]) == fn && (sub < 0 || quint8(f[3]) == sub)) {
+                ++n;
+            }
+        }
+        return n;
+    }
+
+    bool engaged() const { return net && (cSteps || lSteps); }
+    quint8 flags() const { return quint8((engaged() ? 0x1C : 0x0C) | (ant ? 1 : 0)); }
+
+    QByteArray record(int fwdTenths) const
+    {
+        QByteArray r(1, char(0xFF));
+        r += bcd(fwdTenths);
+        r += bcd(0);
+        r += char(flags());
+        return r;
+    }
+
+    // The transmitter keyed (or unkeyed) at the tuner's input.
+    void setRf(bool on, int tenths = 95)
+    {
+        rfTenths = tenths;
+        if (on && !rf) {
+            rf = true;
+            awake = true;
+            out(QByteArray(1, char(0xFA)) + record(0), 0);
+            m_records.start();
+        } else if (!on && rf) {
+            rf = false;
+            m_records.stop();
+            out(record(0), 0);
+            m_sleep.start();
+        }
+    }
+
+    // One power record now (SSB: a 0 W report between words).
+    void sendRecord(int tenths) { out(record(tenths), 0); }
+
+    // AUTO starts a tune by itself and keeps tuning until finishTune().
+    void startAutoTune() { out(frame(0x06, 0x01, 0x01, 0x00), 0); }
+    void finishTune() { out(frame(0x06, 0x00, 0x00, 0x10), 0); }
+
+protected:
+    qint64 readData(char* data, qint64 max) override
+    {
+        const qint64 n = qMin<qint64>(max, m_out.size());
+        memcpy(data, m_out.constData(), size_t(n));
+        m_out.remove(0, int(n));
+        return n;
+    }
+
+    qint64 writeData(const char* data, qint64 len) override
+    {
+        for (qint64 i = 0; i < len; ++i) {
+            take(quint8(data[i]));
+        }
+        return len;
+    }
+
+private:
+    void out(const QByteArray& bytes, int delayMs)
+    {
+        QTimer::singleShot(delayMs, this, [this, bytes]() {
+            m_out += bytes;
+            emit readyRead();
+            if (awake && !rf) {
+                m_sleep.start();
+            }
+        });
+    }
+
+    void take(quint8 b)
+    {
+        if (deafUntil >= 0 && m_clock.elapsed() < deafUntil) {
+            return;
+        }
+        if (!awake && b == 0) {
+            awake = true;
+            m_buf.clear();
+            out(QByteArray(1, char(0xFA)) + record(0), 4);
+            return;
+        }
+        if (awake && rf && b == 0 && m_buf.isEmpty()) {
+            pre00 = true;
+            out(QByteArray(1, char(0xFA)), 2);
+            return;
+        }
+        if (awake && !rf) {
+            m_sleep.start();
+        }
+        m_buf.append(char(b));
+        if (m_buf.size() >= 8 && b == 0xFD) {
+            const QByteArray f = m_buf.right(8);
+            int sum = 0;
+            for (int k = 2; k < 7; ++k) {
+                sum += quint8(f[k]);
+            }
+            if (quint8(f[0]) == 0xFE && quint8(f[1]) == 0xFE && (sum & 0xFF) == 0) {
+                m_buf.clear();
+                onFrame(f);
+            }
+        }
+    }
+
+    void unbypass()
+    {
+        if (!net && held) {
+            cSteps = heldC;
+            lSteps = heldL;
+            side = heldSide;
+            net = true;
+        }
+    }
+
+    void onFrame(const QByteArray& f)
+    {
+        frames.append(f);
+        if (!awake) {
+            return;
+        }
+        if (rf && !pre00) {
+            return;  // on the air a frame needs a 00 first
+        }
+        pre00 = false;
+        const quint8 b1 = quint8(f[2]), b2 = quint8(f[3]), x0 = quint8(f[4]), x1 = quint8(f[5]);
+        QByteArray rep;
+        if (b1 == 0x10 && b2 == 0x40) {
+            rep = frame(0x10, 0x40, bcd(rf ? swrTenths : 10));
+        } else if (b1 == 0x10 && b2 == 0x41) {
+            rep = frame(0x10, 0x41, bcd(int(cSteps * 15.5)));
+        } else if (b1 == 0x10 && b2 == 0x42) {
+            rep = frame(0x10, 0x42, bcd(int(lSteps * 9.5)));
+        } else if (b1 == 0x10 && b2 == 0x43) {
+            rep = frame(0x10, 0x43, engaged() ? 1 : 0, 0);
+        } else if (b1 == 0x11 && b2 == 0x00) {
+            rep = frame(0x11, 0x00, bcd(cSteps));
+        } else if (b1 == 0x11 && b2 == 0x01) {
+            rep = frame(0x11, 0x01, bcd(lSteps));
+        } else if (b1 == 0x11 && b2 == 0x02) {
+            rep = frame(0x11, 0x02, quint8(side), 0);
+        } else if (b1 == 0x11 && b2 == 0x05) {
+            rep = frame(0x11, 0x05, 1, 0);
+        } else if (b1 == 0x11 && b2 == 0x80) {
+            rep = frame(0x11, 0x81, 0x42, 0x25);
+        } else if (b1 == 0x11 && b2 == 0x16) {
+            rep = frame(0x11, 0x16, 0, 0);
+        } else if (b1 == 0x11 && (b2 == 0x03 || b2 == 0x06 || b2 == 0x14)) {
+            rep = frame(0x11, b2, quint8(b2 == 0x03 ? ant : b2 == 0x06 ? relay : mode), 0);
+        } else if ((b1 == 0x02 || b1 == 0x03) && b2 <= 1) {
+            int& v = b1 == 0x02 ? cSteps : lSteps;
+            v = qBound(0, v + (b2 == 0 ? 1 : -1) * unbcd(x0, x1), 255);
+            net = true;
+            rep = frame(b1, b2, bcd(v));
+        } else if (b1 == 0x04 && b2 == 0x00) {
+            side ^= 1;
+            rep = frame(0x04, 0x00, quint8(side), 0);
+        } else if (b1 == 0x05 && b2 == 0x01 && x0 == 0 && x1 == 0) {
+            if (engaged()) {
+                held = true;
+                heldC = cSteps;
+                heldL = lSteps;
+                heldSide = side;
+                cSteps = lSteps = 0;
+                net = false;
+                rep = frame(0x05, 0x01, 0, 0);
+            } else {
+                unbypass();
+                net = true;
+                rep = frame(0x05, 0x01, 1, 0);
+            }
+        } else if (b1 == 0x21 && (b2 == 0x03 || b2 == 0x06 || b2 == 0x14)) {
+            unbypass();
+            (b2 == 0x03 ? ant : b2 == 0x06 ? relay : mode) = x0;
+            rep = f;
+        } else if (b1 == 0x30) {
+            rep = f;
+        } else if (b1 == 0x06 && b2 == 0x01) {
+            rep = rf ? frame(0x06, 0x01, 0, 0) : frame(0x06, 0x01, 0x80, 0);
+        } else {
+            rep = frame(0x00, 0x01, 1, 0);
+        }
+        if (muteNext.remove(b1)) {
+            return;  // carried out, the reply lost
+        }
+        if (deafAfter == b1) {
+            deafAfter = -1;
+            deafUntil = m_clock.elapsed() + 6000;
+            return;
+        }
+        out(rep, 35);
+    }
+
+    QByteArray m_out;
+    QByteArray m_buf;
+    QTimer m_sleep;
+    QTimer m_records;
+    QElapsedTimer m_clock;
+};
+
+struct Rig {
+    std::unique_ptr<Mfj998Connection> conn = std::make_unique<Mfj998Connection>();
+    FakeTuner* tuner = new FakeTuner;  // owned by the connection
+
+    explicit Rig(bool control = true)
+    {
+        conn->setReadsEnabled(true);
+        conn->setControlAllowed(control);
+        conn->setTuneAllowed(true);
+        conn->openDevice(tuner, QStringLiteral("fake"));
+    }
+
+    QJsonObject snap() const { return conn->snapshot(); }
+    QJsonObject lc() const { return snap().value("lc").toObject(); }
+    QString network() const { return snap().value("network").toString(); }
+    QJsonObject last() const { return snap().value("lastCommand").toObject(); }
+    // The first full read: C, L, network, side, antenna, relay ...
+    bool idleRead()
+    {
+        return waitFor([this]() { return lc().value("cPf").toInt(-1) == 186 && lc().contains("ampRelay"); }, 10000);
+    }
+    bool done(const QString& what)
+    {
+        return waitFor([this, what]() {
+            const QJsonObject c = last();
+            return c.value("what").toString() == what && c.value("result").toString() != QLatin1String("sending");
+        }, 8000);
+    }
+    QString control(C c, int v = 0)
+    {
+        QString why;
+        return conn->requestControl(c, v, &why) ? QStringLiteral("accepted") : why;
+    }
+    QString bypass()
+    {
+        QString why;
+        return conn->requestBypass(&why) ? QStringLiteral("accepted") : why;
+    }
+    QString restore()
+    {
+        QString why;
+        return conn->requestRestore(&why) ? QStringLiteral("accepted") : why;
+    }
+    QString tune()
+    {
+        QString why;
+        return conn->requestTune(&why) ? QStringLiteral("accepted") : why;
+    }
+    // Keyed: the radio transmits, the tuner sees RF.
+    void key(int tenths, bool radioTune)
+    {
+        conn->setTransmitting(true);
+        conn->setRadioTune(radioTune);
+        tuner->setRf(true, tenths);
+        waitMs(700);  // a few power records
+    }
+    void unkey()
+    {
+        tuner->setRf(false);
+        conn->setRadioTune(false);
+        conn->setTransmitting(false);
+        waitMs(1500);
+    }
+};
+
+void testReceiveStep()
+{
+    Rig r;
+    report("reads: C, L and the network read from the tuner", r.idleRead() && r.network() == QLatin1String("in"));
+    const QString a = r.control(C::LUp);
+    report("receive: L up accepted", a == QLatin1String("accepted"), a);
+    report("receive: L up done", r.done(QStringLiteral("L up")) && r.last().value("ok").toBool(),
+           r.last().value("result").toString());
+    report("receive: one 03 frame, L moved one step", r.tuner->count(0x03) == 1 && r.tuner->lSteps == 10);
+}
+
+void testCondition1()
+{
+    Rig r;
+    r.idleRead();
+    r.key(95, false);
+    report("condition 1: on the air outside the radio's TUNE carrier: refused notunecarrier",
+           r.control(C::LUp) == QLatin1String("notunecarrier"));
+    report("condition 1: nothing sent", r.tuner->count(0x03) == 0);
+    r.conn->setRadioTune(true);
+    const QString a = r.control(C::LUp);
+    report("condition 1: during the radio's TUNE carrier at 9.5 W: accepted", a == QLatin1String("accepted"), a);
+    report("condition 1: the step was carried out once", r.done(QStringLiteral("L up"))
+           && r.tuner->count(0x03) == 1 && r.tuner->lSteps == 10, r.last().value("result").toString());
+    r.tuner->rfTenths = 500;  // 50 W
+    waitMs(700);
+    report("condition 1: TUNE carrier at 50 W: refused power", r.control(C::CUp) == QLatin1String("power"));
+    r.conn->setRadioTune(false);
+    report("on the air: antenna refused (transmitting)", r.control(C::Antenna, 2) == QLatin1String("transmitting"));
+    report("on the air: BYPASS refused (transmitting)", r.bypass() == QLatin1String("transmitting"));
+    r.unkey();
+}
+
+void testPowerUnknown()
+{
+    Rig r;
+    r.idleRead();
+    r.tuner->records = false;
+    r.key(95, true);
+    waitMs(1200);  // the key-down record is more than a second old
+    report("condition 1: TUNE carrier with no fresh power reading: refused powerunknown",
+           r.control(C::LUp) == QLatin1String("powerunknown"));
+    r.unkey();
+}
+
+void testRfWithoutTransmit()
+{
+    Rig r;
+    r.idleRead();
+    r.tuner->setRf(true, 95);  // RF on the line, the radio not transmitting
+    waitMs(700);
+    report("RF on the line: antenna refused rf", r.control(C::Antenna, 2) == QLatin1String("rf"));
+    report("RF on the line, not the radio's TUNE carrier: L refused notunecarrier",
+           r.control(C::LUp) == QLatin1String("notunecarrier"));
+    r.tuner->setRf(false);
+}
+
+void testBypassRestoreAndStore()
+{
+    Rig r;
+    r.idleRead();
+    report("RESTORE with no BYPASS this session: refused nosnapshot", r.restore() == QLatin1String("nosnapshot"));
+    report("RESTORE while engaged: refused", r.restore() != QLatin1String("accepted"));
+    report("direct 05 01 refused (only through BYPASS / RESTORE)", r.control(C::BypassToggle) == QLatin1String("range"));
+    const QString a = r.bypass();
+    report("BYPASS accepted", a == QLatin1String("accepted"), a);
+    report("BYPASS: network reads bypassed, RESTORE available", waitFor([&r]() {
+        return r.network() == QLatin1String("bypass")
+            && r.snap().value("bypassSnapshot").toObject().value("restoreAvailable").toBool();
+    }, 8000), r.last().value("result").toString());
+    report("BYPASS: one 05 01 sent", r.tuner->count(0x05, 0x01) == 1);
+    waitMs(300);
+    report("BYPASS while bypassed: refused alreadybypassed", r.bypass() == QLatin1String("alreadybypassed"));
+    report("condition 4: STORE at C 0 / L 0: refused storebypass", r.control(C::StoreMemory) == QLatin1String("storebypass"));
+    report("condition 4: no 30 frame sent", r.tuner->count(0x30) == 0);
+    const QString b = r.restore();
+    report("RESTORE accepted", b == QLatin1String("accepted"), b);
+    report("RESTORE: the snapshot's C and L back, network engaged", waitFor([&r]() {
+        return r.network() == QLatin1String("in") && r.lc().value("cPf").toInt() == 186
+            && qAbs(r.lc().value("lUh").toDouble() - 0.85) < 0.005;
+    }, 8000), r.last().value("result").toString());
+    report("RESTORE: a second 05 01, no relay steps", r.tuner->count(0x05, 0x01) == 2 && r.tuner->count(0x02) == 0
+           && r.tuner->count(0x03) == 0);
+    waitMs(300);
+    report("RESTORE again after it was used: refused", r.restore() != QLatin1String("accepted"));
+    const QString s = r.control(C::StoreMemory);
+    report("STORE with the match in: accepted", s == QLatin1String("accepted"), s);
+    report("STORE: one 30 frame", r.done(QStringLiteral("store memory")) && r.tuner->count(0x30) == 1);
+}
+
+void testNoResend()
+{
+    Rig r;
+    r.idleRead();
+    r.tuner->muteNext.insert(0x03);
+    r.control(C::LUp);
+    report("no resend: lost step reply settled by the read-back", r.done(QStringLiteral("L up")),
+           r.last().value("result").toString());
+    waitMs(1500);
+    report("no resend: one 03 frame, the step carried out once", r.tuner->count(0x03) == 1 && r.tuner->lSteps == 10);
+
+    r.tuner->muteNext.insert(0x05);
+    r.bypass();
+    waitFor([&r]() { return r.network() == QLatin1String("bypass"); }, 8000);
+    waitMs(1500);
+    report("no resend: one 05 01 when its reply was lost", r.tuner->count(0x05, 0x01) == 1);
+    r.restore();
+    waitFor([&r]() { return r.network() == QLatin1String("in"); }, 8000);
+    waitMs(1000);
+
+    r.tuner->muteNext.insert(0x30);
+    r.control(C::StoreMemory);
+    r.done(QStringLiteral("store memory"));
+    waitMs(1500);
+    report("no resend: one 30 frame when STORE got no answer", r.tuner->count(0x30) == 1,
+           r.last().value("result").toString());
+    report("no resend: STORE's lost answer reported", !r.last().value("ok").toBool());
+}
+
+void testStateUnknown()
+{
+    Rig r;
+    r.idleRead();
+    // The toggle is carried out, then the tuner answers nothing for 6 s.
+    r.tuner->deafAfter = 0x05;
+    r.bypass();
+    const bool held = waitFor([&r]() { return r.snap().contains("stateUnknown"); }, 9000);
+    report("state unknown: keys held while the tuner cannot be read", held);
+    report("state unknown: L refused stateunknown", r.control(C::LUp) == QLatin1String("stateunknown"));
+    report("state unknown: RESTORE refused", r.restore() != QLatin1String("accepted"));
+    report("state unknown: cleared by itself once the tuner answers",
+           waitFor([&r]() { return !r.snap().contains("stateUnknown"); }, 12000));
+    report("state unknown: the tuner read as bypassed afterwards", r.network() == QLatin1String("bypass"));
+    report("state unknown: the toggle was never sent again", r.tuner->count(0x05, 0x01) == 1);
+}
+
+void testTuneRefusals()
+{
+    {
+        Rig r;
+        r.conn->setTuneAllowed(false);
+        r.idleRead();
+        report("TUNE off in Setup: refused disabled", r.tune() == QLatin1String("disabled"));
+    }
+    Rig r;
+    r.idleRead();
+    report("TUNE with no RF: refused norf", r.tune() == QLatin1String("norf"));
+    r.conn->setTransmitting(true);
+    r.tuner->setRf(true, 95);
+    waitMs(900);
+    r.tuner->sendRecord(0);  // a pause between words: not a steady carrier
+    waitMs(300);
+    const QString ns = r.tune();
+    report("TUNE with a 0 W report in the last 1.2 s (SSB): refused notsteady", ns == QLatin1String("notsteady"), ns);
+    waitMs(1300);
+    r.tuner->rfTenths = 30;
+    waitMs(500);
+    report("TUNE at 3 W: refused tunelow", r.tune() == QLatin1String("tunelow"));
+    r.tuner->rfTenths = 1500;
+    waitMs(500);
+    report("TUNE at 150 W: refused tunehigh", r.tune() == QLatin1String("tunehigh"));
+    r.tuner->rfTenths = 95;
+    waitMs(500);
+    const QString a = r.tune();
+    report("TUNE on a steady 9.5 W carrier: accepted", a == QLatin1String("accepted"), a);
+    report("TUNE: one 06 01 sent", waitFor([&r]() { return r.tuner->count(0x06, 0x01) == 1; }, 3000));
+    report("TUNE again within 3 s: refused busy", r.tune() == QLatin1String("busy"));
+    r.unkey();
+
+    Rig off;
+    off.tuner->relay = 0;  // the tuner's Amplifier Bypass Control off
+    off.idleRead();
+    off.conn->setTransmitting(true);
+    off.tuner->setRf(true, 95);
+    waitMs(1600);  // past the key-down record's 0 W
+    const QString ab = off.tune();
+    report("TUNE with the Amplifier Bypass Control off: refused ampbypassoff", ab == QLatin1String("ampbypassoff"), ab);
+    off.unkey();
+}
+
+void testOtherRefusals()
+{
+    {
+        Rig r(false);
+        r.idleRead();
+        report("control writes off: refused nocontrol", r.control(C::LUp) == QLatin1String("nocontrol")
+               && r.bypass() == QLatin1String("nocontrol") && r.restore() == QLatin1String("nocontrol"));
+    }
+    {
+        Mfj998Connection c;
+        c.setControlAllowed(true);
+        QString why;
+        c.requestControl(C::LUp, 0, &why);
+        report("not connected: refused offline", why == QLatin1String("offline"));
+    }
+    {
+        Rig r;
+        report("STORE before C and L were read: refused lcunknown", r.control(C::StoreMemory) == QLatin1String("lcunknown"));
+        r.idleRead();
+        const QString a = r.control(C::LUp);
+        report("a second command while one is in progress: refused busy",
+               a == QLatin1String("accepted") && r.control(C::CUp) == QLatin1String("busy"));
+        r.done(QStringLiteral("L up"));
+    }
+    {
+        Rig r;
+        r.idleRead();
+        r.tuner->swrTenths = 35;
+        r.key(95, true);
+        waitMs(1500);  // an on-air SWR read
+        report("STORE over SWR 3.0: refused swrhigh", r.control(C::StoreMemory) == QLatin1String("swrhigh"));
+        r.unkey();
+    }
+    {
+        Rig r;
+        r.idleRead();
+        r.tuner->setRf(true, 95);
+        r.tuner->startAutoTune();
+        waitMs(300);
+        report("while the tuner tunes: refused tuning", r.control(C::LUp) == QLatin1String("tuning")
+               && r.bypass() == QLatin1String("tuning"));
+        r.tuner->finishTune();
+        r.tuner->setRf(false);
+    }
+    {
+        Rig r;
+        r.idleRead();
+        r.bypass();
+        waitFor([&r]() { return r.network() == QLatin1String("bypass"); }, 8000);
+        waitMs(300);
+        // The front panel engages the network: RESTORE is no longer valid.
+        r.control(C::Antenna, 2);
+        waitFor([&r]() { return !r.snap().value("bypassSnapshot").toObject().value("restoreAvailable").toBool(); }, 8000);
+        r.tuner->cSteps = r.tuner->lSteps = 0;
+        r.tuner->net = false;
+        waitMs(2500);
+        const QString why = r.restore();
+        report("RESTORE after a settings write engaged the network: refused", why == QLatin1String("restoreinvalid")
+               || why == QLatin1String("notbypassed"), why);
+    }
+}
+
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    QCoreApplication app(argc, argv);
+    testReceiveStep();
+    testCondition1();
+    testPowerUnknown();
+    testRfWithoutTransmit();
+    testBypassRestoreAndStore();
+    testNoResend();
+    testStateUnknown();
+    testTuneRefusals();
+    testOtherRefusals();
+    std::printf("%s\n", g_failed ? "FAILED" : "ALL PASSED");
+    return g_failed ? 1 : 0;
+}

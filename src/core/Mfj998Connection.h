@@ -48,6 +48,9 @@ public:
     ~Mfj998Connection() override;
 
     void open(const QString& portName);
+    // Tests: use an already-open device in place of a serial port (no
+    // socket or pty). The connection takes ownership; nothing reopens it.
+    void openDevice(QIODevice* device, const QString& name);
     void close();
     bool isOpen() const;
     // "COM12 (4800 8N1)", or the port and why it is not open.
@@ -133,6 +136,7 @@ signals:
 private:
     void onReadyRead();
     void tryOpen();
+    void portOpened();  // logging, signals and polling once m_port is open
     void publish();
     void schedulePoll(int ms);
     void startPoll();
