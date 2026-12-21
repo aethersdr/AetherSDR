@@ -13,9 +13,9 @@ namespace AetherSDR {
 class HGauge;
 
 // TelePost LP-500 / LP-700 station monitor applet, a sibling of LpMeterApplet
-// (docs/architecture/lp-500-wattmeter-design.md). The power bar shows average
-// power with the meter's own peak as its marker; SWR is a ratio and keeps a
-// fixed axis. Reflected power is not on the wire and is never derived.
+// (docs/architecture/lp-500-wattmeter-design.md). The AVG bar shows average
+// power with the meter's own peak as its marker, the PK bar fills to that peak,
+// and SWR is a ratio on a fixed axis. Reflected power is not on the wire and is never derived.
 class Lp500MeterApplet : public QWidget {
     Q_OBJECT
 
@@ -40,8 +40,10 @@ private:
     void refreshControls();
 
     HGauge* m_pwrGauge{nullptr};
+    HGauge* m_peakGauge{nullptr};
     HGauge* m_swrGauge{nullptr};
     QLabel* m_pwrValue{nullptr};
+    QLabel* m_peakValue{nullptr};
     QLabel* m_swrValue{nullptr};
     QLabel* m_statusPill{nullptr};
     QLabel* m_sourceLabel{nullptr};

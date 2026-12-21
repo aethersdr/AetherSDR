@@ -39,7 +39,7 @@ Lp500Connection (src/core/Lp500Connection.h/.cpp)
   Lp500HidPort     injection boundary; production port runs hidapi on ExtControllers
   poll at 100 ms, stall watchdog, retry while unplugged
 Lp500MeterApplet (src/gui/Lp500MeterApplet.h/.cpp)
-  power bar (avg, peak marker), SWR bar, mode/peak/range/channel, CH and RANGE steps
+  AVG bar (peak marker), PK bar, SWR bar, mode/peak/range/channel, CH and RANGE steps
 AppletPanel        "LP500", Metering, markHardwareConditional, not in kDefaultOrder
 RadioSetupDialog   Peripherals page "lp500" (Kind::UsbHid)
 ```
@@ -175,9 +175,9 @@ next reset in Peak Hold. That is the 6.0 W the meter showed in Peak Hold while
 the applet showed 5.4 W average. In the first capture, `[1]` = `0x28` (8.0 W)
 is the same latch: `[8]` was 0, Peak Hold, throughout that capture.
 
-The applet shows the mode, and in Peak Hold its peak marker and readout use
-the larger of `[0..1]` and the live peak, so they match the meter's display.
-The power bar itself is always the average.
+The applet shows the mode, and in Peak Hold its peak marker, PK bar and readout
+use the larger of `[0..1]` and the live peak, so they match the meter's display.
+The AVG bar is always the average, and the PK bar is always the peak.
 - **The step commands' order** (does channel step past 4 to Auto; does range
   step past 10 kW to Auto). The applet never assumes; it shows the next report.
 
