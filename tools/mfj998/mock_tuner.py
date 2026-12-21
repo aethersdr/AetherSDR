@@ -33,6 +33,7 @@
 #  first on-air 00 is followed at once by a 50 W report); peak (RF; a 50 W
 #  report after every on-air 00 from 3.45 s); tuneduring (an
 #  AUTO tune starts instead of the first C step's reply; nothing moves).
+# badburst: burst with SWR 3.5.
 # blackout: the first 05 01 is carried out, then the tuner answers nothing
 # for 5 s (its state cannot be read back).
 # ffsparse: a report on one wake in four, and one after every 10 43 reply;
@@ -117,12 +118,12 @@ while time.time()-t0 < runfor:
         os.write(m,bytes([0xFF,0x00,0x30,0x00,0x01,flags()])); next_rec=t+0.2   # 3 W
     if rf and t >= next_rec and mode in ("rfawake","rflate","rflatemute","autotune","tunemute","jump","peak","rfbadswr","mute30","rfampoff"):
         os.write(m,bytes([0xFF,0x00,0x95,0x00,0x05,flags()])); next_rec=t+0.2   # 9.5 W
-    if rf and t >= next_rec and mode == "burst":
+    if rf and t >= next_rec and mode in ("burst","badburst"):
         # 3.8 W, under AUTO's 5 W: the tuner stays bypassed (native log
         # 2026-12-20 16:23:19) and RESTORE still brings the snapshot back.
         os.write(m,bytes([0xFF,0x00,0x38,0x00,0x01,flags()])); next_rec=t+0.2
     # Front-panel and RF events at 7 s
-    if not done_event and t >= 7.0 and mode in ("recall","antchange","burst","autotune"):
+    if not done_event and t >= 7.0 and mode in ("recall","antchange","burst","badburst","autotune"):
         done_event=True
         if mode=="recall":       # a short TUNE press brings the last match back
             if st["held"]: st["Cs"], st["Ls"], st["side"] = st["held"]
@@ -131,12 +132,12 @@ while time.time()-t0 < runfor:
         elif mode=="antchange":
             st["ant"]=1; say(t, "EVENT front-panel ANT 2")
             os.write(m,b"\xFA"+bytes([0xFF,0,0,0,0,flags()])); time.sleep(0.1); os.write(m,b"\xFB")
-        elif mode=="burst":
+        elif mode in ("burst","badburst"):
             say(t, "EVENT RF burst"); os.write(m,b"\xFA"+bytes([0xFF,0,0,0,0,flags()])); awake=True; rf=True; next_rec=t
         elif mode=="autotune":
             say(t, "EVENT AUTO tune"); os.write(m,b"\xFA"+fr(bytes([6,1,1,0]))); awake=True; rf=True
             next_rec=t+0.05; tune_end=now+1.0
-    if mode in ("burst","autotune") and rf and t >= 8.5:
+    if mode in ("burst","badburst","autotune") and rf and t >= 8.5:
         os.write(m,bytes([0xFF,0,0,0,0,flags()])); time.sleep(0.1); os.write(m,b"\xFB"); awake=False; rf=False
     if tune_end is not None and now >= tune_end:
         os.write(m,fr(bytes([6,0,0,0x10]))); tune_end=None; last=now
@@ -198,7 +199,7 @@ while time.time()-t0 < runfor:
                     once.add("tune"); time.sleep(0.02); os.write(m,fr(bytes([6,1,1,0]))); last=time.time()
                     say(t, "AUTO TUNE STARTED"); continue
                 if rep: pass
-                elif b1==0x10 and b2==0x40: rep=fr(bytes([0x10,0x40])+bcd((35 if mode=="rfbadswr" else 12) if rf else 10))
+                elif b1==0x10 and b2==0x40: rep=fr(bytes([0x10,0x40])+bcd((35 if mode in ("rfbadswr","badburst") else 12) if rf else 10))
                 elif b1==0x10 and b2==0x41: rep=fr(bytes([0x10,0x41])+bcd(cpf()))
                 elif b1==0x10 and b2==0x42: rep=fr(bytes([0x10,0x42])+bcd(lhund()))
                 elif b1==0x10 and b2==0x43: rep=fr(bytes([0x10,0x43,engaged(),0]))

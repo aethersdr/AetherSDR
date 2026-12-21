@@ -756,8 +756,11 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
     const bool hot = m_transmitting || st.awake;
     if (store) {
         // Manual: "Settings with SWR greater than 3.0 will not be stored."
-        // No power limit (STORE moves no relay).
-        if (hot && m_over.swrTenths > kStoreMaxSwrTenths) {
+        // Nothing else: no power limit and no RF needed (the front panel's
+        // TUNE + C-DN + L-DN works with or without RF). The SWR is the
+        // tuner's own reading: on this carrier, or with no RF the last one.
+        const int swr = hot ? m_over.swrTenths : m_lastOverStats.swrTenths;
+        if (swr > kStoreMaxSwrTenths) {
             return refuse("swrhigh");
         }
     } else if (hot) {

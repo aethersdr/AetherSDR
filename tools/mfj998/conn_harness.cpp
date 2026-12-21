@@ -97,6 +97,11 @@ int main(int argc, char** argv)
                 QString w;
                 say("restore", c.requestRestore(&w), w);
             });
+        } else if (which == "storeafter") {
+            // mock badburst: a carrier at SWR 3.5 from 7 s; STORE with no RF
+            // after it is refused (manual: over 3.0 is not stored).
+            ok = true;
+            QTimer::singleShot(7000, [&]() { QString w; say("store after the carrier", c.requestControl(C::StoreMemory, 0, &w), w); });
         } else if (which == "blackout") {
             // The toggle is carried out, then nothing answers for 5 s: keys
             // held (C up refused), then back once the network reads again.

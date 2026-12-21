@@ -103,7 +103,7 @@ On the air, AetherSDR follows the MFJ-998 manual (Version 1G):
 
 - **L and C steps**: "Manual tuning must only be attempted under low power (less than 20 watts) conditions." A step needs the tuner's own power reading from the last second under 20 W, and no reading of 20 W or more in the last 1.2 s. The check is made again just before the step is sent.
 - **TUNE**: the transmitter must be keyed "with at least five watts", and the manual allows at most 100 W while tuning (20 W without foldback); tune at about 10-30 W. The manual also says "any in-line amplifier must be bypassed" while tuning, so **TUNE** is refused unless the tuner reports its Amplifier Bypass Control on. The **TUNE** key lights green while these conditions hold, by the tuner's own power reading; otherwise it is dimmed and its tooltip says why.
-- **STORE**: "Settings with SWR greater than 3.0 will not be stored." On the air, **STORE** is refused when the SWR read on this carrier is over 3.0. The manual sets no power limit for it.
+- **STORE**: "Settings with SWR greater than 3.0 will not be stored." **STORE** is refused when the tuner's own SWR reading is over 3.0: on the air the reading on this carrier, with no RF the last one. The manual sets no power limit and needs no RF for it (the front panel's TUNE + C-DN + L-DN works either way).
 
 Without a fresh power reading these requests are refused. A power reading the tuner sends garbled counts as unknown, never as zero.
 
@@ -150,7 +150,7 @@ The tuner has not been read yet. Reads run only while the tuner is idle, the rad
 
 - **L or C**: the power is 20 W or more, was 20 W or more in the last 1.2 s, or the tuner has not reported power in the last second. Reduce power below 20 W.
 - **TUNE**: the power is under 5 W or over 100 W, or the tuner reports its Amplifier Bypass Control off. Key about 10-30 W with any amplifier bypassed, and turn the Amplifier Bypass Control on at the tuner (MODE + L-UP + L-DN).
-- **STORE**: the SWR on this carrier is over 3.0.
+- **STORE**: the tuner's SWR reading (this carrier's, or the last one with no RF) is over 3.0.
 
 If the tuner sends no power reports while keyed, choose a setting under **Power reports while keyed** (with control writes allowed).
 
