@@ -7,7 +7,7 @@ if(POLICY CMP0156)
     cmake_policy(SET CMP0156 NEW)
 endif()
 
-project(AetherSDR VERSION 26.12.3 LANGUAGES C CXX)
+project(AetherSDR VERSION 26.12.4 LANGUAGES C CXX)
 
 # Source builds require the current GCC (maintainer ruling, 2026-12-13): the
 # compiler CI and the release AppImages build with. An older GCC fails here,

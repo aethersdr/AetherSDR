@@ -10,7 +10,7 @@
 
 AetherSDR brings full FlexRadio operation to Linux, macOS, and Windows — each a native build, no Wine or virtual machines. A native aarch64 build also runs on Raspberry Pi and other embedded ARM devices. Built from the ground up with Qt6 and C++20, it speaks the SmartSDR protocol natively and aims to replicate the full SmartSDR experience.
 
-**Current version: 26.12.3** — CalVer (`YY.M.patch[.hotfix]`). | [Download](https://github.com/aethersdr/AetherSDR/releases/latest) | [Discussions](https://github.com/aethersdr/AetherSDR/discussions) | [What's New](https://github.com/aethersdr/AetherSDR/releases)
+**Current version: 26.12.4** — CalVer (`YY.M.patch[.hotfix]`). | [Download](https://github.com/aethersdr/AetherSDR/releases/latest) | [Discussions](https://github.com/aethersdr/AetherSDR/discussions) | [What's New](https://github.com/aethersdr/AetherSDR/releases)
 
 > **Native builds for Linux, macOS, and Windows** — Linux AppImage (x86-64 + aarch64), macOS DMG (Apple Silicon + Intel), Windows installer and portable ZIP. Every platform is built, tested in CI, and released together.
 
@@ -28,7 +28,7 @@ AetherSDR brings full FlexRadio operation to Linux, macOS, and Windows — each 
 - **AetherTX and AetherRX** — the transmit and receive chains, one window each. AetherTX is the channel strip (tube, EQ, compressor, AetherVoice exciter, reverb and a look-ahead brickwall limiter, on by default) behind RNNoise mic denoising, with a preset library and scope; AetherRX puts noise reduction, gate, EQ, compressor, tube, AetherVoice and the output meter on tabs down its left edge
 - **Seven client-side noise-reduction engines**, each denoising left and right independently so pans and diversity survive them — NR2 (spectral), RN2 (RNNoise), NR4 (libspecbleach), NNR (WDSP's Neural Noise Reduction), DFNR (DeepFilterNet3), BNR (the NVIDIA Maxine denoiser, in-process on a local RTX/GeForce GPU, Linux + Windows — [`docs/nvidia-bnr.md`](docs/nvidia-bnr.md)) and MNR (macOS)
 - **DAX virtual audio + IQ** — up to 8 RX audio channels (radio-dependent) plus 1 TX, and 4 channels of raw I/Q at 24–192 kHz for WSJT-X / fldigi / VARA / JS8Call, with a per-slice **WFM demodulator** for satellite data
-- **AetherModem packet radio** — KISS-over-TCP TNC, connected-mode AX.25 BBS, a personal mailbox, a WIDE1-1 fill-in digipeater, and an **APRS client** (station table, GPS beacon, messaging) on a Direwolf-derived VHF demodulator, plus a receive-only **HF Data** monitor for Data2G
+- **AetherModem packet radio** — KISS-over-TCP TNC, a direct-typing ANSI-BBS terminal for connected-mode AX.25, a personal mailbox, a WIDE1-1 fill-in digipeater, and an **APRS client** (station table, GPS beacon, messaging) on multi-lane 1200 and 300 baud demodulators (derived from Direwolf) that repair damaged frames, plus a receive-only **HF Data** monitor for Data2G
 - **AetherLab** — an experimental vector network analyzer workspace for the RigExpert Stick Pro over USB, a proof of concept with hardware sweeps qualified on one Stick Pro 108 on macOS: SWR, return loss, impedance and series/parallel R, X, L and C with markers and JSON session export
 - **AetherSweep** — in-panadapter SWR analyzer with log scale, threshold-band shading and interpolated bandwidth at SWR ≤ 1.5 / 2.0
 - **AetherFT8** — an experimental receive-only FT8 decoder that runs on a FlexRadio and sends its decodes to SpotHub and the panadapter when AetherSDR is connected
@@ -117,7 +117,9 @@ supported on its own (both below); FlexRadio remains the primary target:
   noise reduction and auto notch, PA current in amps, receiver IQ for TCI
   clients, WDSP's phase rotator, EQ, leveler, CFC and compressor in the
   modulator (off by default), a MIC slider that works as a Flex's PC mic gain,
-  SPLIT on a second receiver, and automatic RF gain armed on a new profile.
+  SPLIT on a second receiver, automatic RF gain armed on a new profile, a
+  receive level calibration for the S-meter, and the AK4951 companion board's
+  microphone as a transmit source (not yet keyed on hardware).
 - **Networked Icom** — the **IC-705** ([RFC #7595](https://github.com/aethersdr/AetherSDR/issues/7595))
   and the **IC-7300MK2** ([RFC #5517](https://github.com/aethersdr/AetherSDR/issues/5517))
   are **Supported**. Add the radio in **File → Connect to Radio...** and select
@@ -134,7 +136,9 @@ supported on its own (both below); FlexRadio remains the primary target:
   The IC-905 is **experimental**: it is in the model chooser but not verified.
   CW text (CWK) is offered on every transmit-capable profile; the six
   profiles that gained it in v26.12.3 have not been keyed with it on the air.
-  Scope-capable models get native Band and Segment Zoom.
+  Scope-capable models get native Band and Segment Zoom. A repeater duplex left
+  on outside FM is shown beside the frequency, because the radio still shifts
+  transmit there.
 - **ANAN-G2** — **experimental, receive-only**. openHPSDR Protocol 2 discovery
   with two receivers (the second on DDC3 with its own panadapter), spectrum
   and audio, live tuning and zoom, live DDC rate changes, and DDC0 edge-droop
@@ -174,6 +178,7 @@ MIDI, and generic USB-serial adapters:
 - AetherPad — an Arduino Giga R1 running the [aether-pad](https://github.com/nigelfenton/aether-pad) RC-28 emulator firmware; over USB HID (hidapi builds) it drives the same RC-28 controls and LEDs
 - Ulanzi Dial Bluetooth HID dial on Linux, Windows (hidapi builds) and macOS, its rotary and buttons mapped in Settings → Ulanzi Dial Mapping...
 - Elgato Stream Deck+ natively over USB HID (hidapi builds), driving the LCD keys and the four encoder dials
+- TelePost LP-500 and LP-700 wattmeters over USB HID (hidapi builds): power, SWR, mode, range and channel (tested with an LP-700 on Windows)
 - ELAD/WoodBoxRadio TMate 2 over USB HID (hidapi builds): three encoders, nine keys, and the LCD and backlight
 - Other Stream Deck models, on any platform, through the TCI server or the automation bridge using the control-surface software of your choice — AetherSDR provides the protocol, not the button layer
 - USB-serial PTT/CW interfaces for foot switches, straight keys, iambic paddles,
@@ -299,7 +304,8 @@ Currently in flight:
   controls, slice lifecycle and split routing, panadapter/waterfall control,
   CW, radio administration and band-stack recall now use that seam too, every
   Flex status line arrives as a typed observation, and aetherd serves
-  receive-only remote clients with pairing; per-client propagation, transmit for the other
+  receive-only remote clients with pairing. The engine now owns SmartLink
+  accounts and Flex remote sessions; per-client propagation, transmit for the other
   families and a thin client to replace direct model access have not.
 - **Non-Flex backends** — Hermes-Lite 2 (supported in the desktop application;
   aetherd and other gateware or boards experimental), networked Icom
