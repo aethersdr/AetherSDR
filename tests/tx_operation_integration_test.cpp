@@ -3670,6 +3670,29 @@ void producerCwxQueue()
     completion.finish();
 }
 
+void practiceCwxStaysOffTheAir()
+{
+    Fixture f;
+    f.radio.cwxModel().setPracticeMode(true);
+    const TxCoordinator::Request request = f.radio.registerTxProducer().request();
+    QStringList played;
+    QObject::connect(&f.radio.cwxModel(), &CwxModel::transmissionRequested,
+                     [&](const QString& text, int) { played << text; });
+    const qsizetype before = f.commands.size();
+    int admitted = 0;
+    check(f.radio.requestProducerCwx(request, QStringLiteral("TEST"), [&] { ++admitted; }),
+          "practice reports a producer's CW text as handled");
+    check(admitted == 1 && played == QStringList{QStringLiteral("TEST")},
+          "practice runs the admitted callback once and plays the text locally");
+    check(f.commands.size() == before,
+          "practice sends no radio command and takes no TX activity through a producer");
+    check(!f.radio.requestProducerCwx(request, {}, {}, 1) && f.commands.size() == before,
+          "practice refuses a macro with no local text instead of asking the radio to send it");
+    f.radio.cwxModel().setPracticeMode(false);
+    check(f.radio.requestProducerCwx(request, QStringLiteral("LIVE")) && f.commands.size() > before,
+          "leaving practice restores normal producer dispatch");
+}
+
 void nativeCwxUsesOperatorProducer()
 {
     Fixture f;
@@ -6568,6 +6591,7 @@ int main(int argc, char** argv)
     producerNormalTails();
     producerTuneAndAtu();
     producerCwxQueue();
+    practiceCwxStaysOffTheAir();
     nativeCwxUsesOperatorProducer();
     cwQueueDoesNotOwnManualPtt();
     protocolCwxLifetimes();

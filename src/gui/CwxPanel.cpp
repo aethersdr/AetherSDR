@@ -297,6 +297,13 @@ CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
     m_liveBtn->setStyleSheet(kBtnStyle);
     barLayout->addWidget(m_liveBtn);
 
+    m_practiceBtn = new QPushButton("Practice");
+    m_practiceBtn->setObjectName(QStringLiteral("cwxPracticeBtn"));
+    m_practiceBtn->setCheckable(true);
+    m_practiceBtn->setToolTip(tr("Practice: CWX plays local sidetone only. Nothing is sent to the radio."));
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_practiceBtn, kBtnStyle);
+    m_practiceBtn->setText(tr("Practice: sidetone only, no TX"));
+
     m_setupBtn = new QPushButton("Setup");
     m_setupBtn->setCheckable(true);
     m_setupBtn->setStyleSheet(QString(kBtnStyle) +
@@ -316,6 +323,8 @@ CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
         "border-radius: 2px; font-size: 11px; padding: 2px; }");
     barLayout->addWidget(m_speedSpin);
 
+    // Own row: the panel is a fixed 250 px, too narrow for a fourth bar button.
+    vbox->addWidget(m_practiceBtn);
     vbox->addWidget(bar);
 
     // ── Connections ─────────────────────────────────────────────
@@ -343,6 +352,9 @@ CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
         m_setupBtn->setChecked(false);
         if (m_model) m_model->setLive(on);
         showSendView();
+    });
+    connect(m_practiceBtn, &QPushButton::clicked, this, [this](bool on) {
+        if (m_model) m_model->setPracticeMode(on);
     });
     connect(m_setupBtn, &QPushButton::clicked, this, [this]() {
         if (m_model)
@@ -464,6 +476,19 @@ void CwxPanel::setModel(CwxModel* model)
         m_liveBtn->setChecked(m_model->isLive());
     }
 
+    if (m_practiceBtn) {
+        QSignalBlocker b(m_practiceBtn);
+        m_practiceBtn->setChecked(m_model->practiceMode());
+    }
+    connect(m_model, &CwxModel::practiceModeChanged, this, [this](bool on) {
+        if (m_practiceBtn) {
+            QSignalBlocker b(m_practiceBtn);
+            m_practiceBtn->setChecked(on);
+        }
+        applyPracticeTint(on);
+    });
+    applyPracticeTint(m_model->practiceMode());
+
     connect(m_model, &CwxModel::charSent, this, &CwxPanel::onCharSent);
     connect(m_model, &CwxModel::speedChanged, this, &CwxPanel::onSpeedChanged);
     connect(m_model, &CwxModel::transmissionCancelled,
@@ -551,6 +576,19 @@ void CwxPanel::buildSendView()
     m_textEdit->setFixedHeight(60);
     m_textEdit->installEventFilter(this);
     vbox->addWidget(m_textEdit, 0);
+}
+
+void CwxPanel::applyPracticeTint(bool on)
+{
+    if (!m_textEdit) { return; }
+    QString style = kTextStyle + QString(" QTextEdit { border-top: 1px solid {{color.background.2}}; }");
+    if (on) {
+        // Mode confusion is the hazard: make practice unmistakable.
+        style += QStringLiteral(" QTextEdit { border: 2px solid {{color.accent.warning}}; }");
+    }
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_textEdit, style);
+    m_textEdit->setPlaceholderText(on ? tr("PRACTICE: no TX, sidetone only")
+                                      : tr("Type CW message..."));
 }
 
 void CwxPanel::buildSetupView()
