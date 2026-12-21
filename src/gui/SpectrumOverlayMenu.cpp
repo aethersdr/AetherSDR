@@ -11,6 +11,7 @@
 #include "SpectrumWidget.h"
 #include "SpectrumOverlayWheelGuard.h"
 #include "AutoBlackMode.h"
+#include "WaterfallScrollback.h"
 #include "GuardedSlider.h"
 #include "FftTraceDecomb.h"
 #include "FftTraceSmoothing.h"
@@ -101,6 +102,11 @@ SliceModel* antennaTargetSliceForPan(RadioModel* radioModel,
 }
 
 // FFT Smooth / De-comb value label: 0 is "Off", anything else the number.
+static QString scrollbackMinutesText(int minutes)
+{
+    return SpectrumOverlayMenu::tr("%1 min").arg(minutes);
+}
+
 static QString offOrValueText(int value)
 {
     return value == 0 ? SpectrumOverlayMenu::tr("Off") : QString::number(value);
@@ -2242,6 +2248,37 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         emit wfBlankerThresholdChanged(t);
     });
 
+    // Scrollback + Off/On
+    makeRowWithBtn(tr("Scrollback:"), WaterfallScrollback::kMinMinutes,
+                   WaterfallScrollback::kMaxMinutes,
+                   WaterfallScrollback::kDefaultMinutes, m_wfScrollbackSlider,
+                   m_wfScrollbackLabel, m_wfScrollbackBtn, tr("On"));
+    m_wfScrollbackSlider->setObjectName("displayWfScrollbackSlider");
+    m_wfScrollbackSlider->setAccessibleName(tr("Waterfall scrollback length"));
+    m_wfScrollbackSlider->setPageStep(5);
+    static_cast<GuardedSlider*>(m_wfScrollbackSlider)->setDragValueFormatter(
+        scrollbackMinutesText);
+    m_wfScrollbackBtn->setObjectName("displayWfScrollbackBtn");
+    m_wfScrollbackBtn->setAccessibleName(tr("Waterfall scrollback"));
+    m_wfScrollbackBtn->setToolTip(
+        tr("On: keep waterfall history to scroll back through. Off: keep only "
+           "what is on screen, in 16-bit, so level and color changes apply to "
+           "every visible row."));
+    connect(m_wfScrollbackBtn, &QPushButton::toggled, this, [this](bool on) {
+        showWfScrollbackState(on);
+        emit wfScrollbackEnabledChanged(on);
+    });
+    connect(m_wfScrollbackSlider, &QSlider::valueChanged, this, [this](int v) {
+        m_wfScrollbackLabel->setText(scrollbackMinutesText(v));
+        if (!m_wfScrollbackSlider->isSliderDown()) {
+            emit wfScrollbackMinutesChanged(v);
+        }
+    });
+    connect(m_wfScrollbackSlider, &QSlider::sliderReleased, this, [this] {
+        emit wfScrollbackMinutesChanged(m_wfScrollbackSlider->value());
+    });
+    syncWaterfallScrollback(true, WaterfallScrollback::kDefaultMinutes);
+
     // Black + Auto.  Single slider with two roles depending on AUTO state:
     //   AUTO off → manual black-level (0..100), value persists in
     //              m_blackManualValue and emits wfBlackLevelChanged.
@@ -3135,6 +3172,30 @@ void SpectrumOverlayMenu::syncLinkPanDisplayRates(bool on)
     }
     const QSignalBlocker blocker(m_linkRatesBtn);
     m_linkRatesBtn->setChecked(on);
+}
+
+void SpectrumOverlayMenu::showWfScrollbackState(bool on)
+{
+    m_wfScrollbackBtn->setText(on ? tr("On") : tr("Off"));
+    m_wfScrollbackSlider->setEnabled(on);
+    const QString description = on
+        ? tr("Minutes of waterfall history to keep, 1 to 20.")
+        : tr("Unavailable while Scrollback is off. The length is kept.");
+    m_wfScrollbackSlider->setAccessibleDescription(description);
+    m_wfScrollbackSlider->setToolTip(description);
+}
+
+void SpectrumOverlayMenu::syncWaterfallScrollback(bool on, int minutes)
+{
+    if (!m_wfScrollbackBtn || !m_wfScrollbackSlider) {
+        return;
+    }
+    const QSignalBlocker blockButton(m_wfScrollbackBtn);
+    const QSignalBlocker blockSlider(m_wfScrollbackSlider);
+    m_wfScrollbackBtn->setChecked(on);
+    m_wfScrollbackSlider->setValue(minutes);
+    m_wfScrollbackLabel->setText(scrollbackMinutesText(minutes));
+    showWfScrollbackState(on);
 }
 
 void SpectrumOverlayMenu::syncExtraDisplaySettings(bool blankerOn, float blankerThresh,

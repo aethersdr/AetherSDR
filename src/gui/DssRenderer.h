@@ -211,6 +211,8 @@ public:
     void setHistoryCapacityRows(int rows);
     int historyCapacityRows() const { return m_historyCapacityRows; }
     int historyRowCount() const { return m_historyRowCount; }
+    // Keep at most the newest `rows` retained rows and free expired chunks.
+    void trimHistory(int rows);
     quint64 fixedStorageBytes() const;
     quint64 historyStorageBytes() const;
     quint64 cacheStorageBytes() const;

@@ -3083,6 +3083,7 @@ if(AETHER_GPU_SPECTRUM)
             resources/shaders/texturedquad.vert
             resources/shaders/texturedquad.frag
             resources/shaders/texturedquad_rowframes.frag
+            resources/shaders/texturedquad_rowvalues.frag
             resources/shaders/overlay.vert
             resources/shaders/overlay.frag
             resources/shaders/overlay_frequency_preview.frag

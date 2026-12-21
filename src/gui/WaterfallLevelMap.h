@@ -78,8 +78,13 @@ struct Params {
     bool  rowsAreAbsoluteDb{false};
 };
 
-// One row sample to a 0..1 colour level.
-inline float level(float value, const Params& p)
+// The black point and the black-to-full range, both in the row's own unit.
+struct Window {
+    float low{0.0f};
+    float range{1.0f};
+};
+
+inline Window window(const Params& p)
 {
     // Radio-authoritative auto black: the radio's per-tile level is the black
     // point and the white point follows highThresholdRaw. Otherwise the client's
@@ -107,7 +112,24 @@ inline float level(float value, const Params& p)
         rangeWidth  = gainRangeWidth(p.colorGain);
     }
 
-    return bound(0.0f, (value - blackThresh) / rangeWidth, 1.0f);
+    return {blackThresh, rangeWidth};
+}
+
+// One row sample to a 0..1 colour level.
+inline float level(float value, const Params& p)
+{
+    const Window w = window(p);
+    return bound(0.0f, (value - w.low) / w.range, 1.0f);
+}
+
+// FFT-derived rows (stale-tile fallback and transmit) are dBm above a fixed
+// floor. A higher black level raises that floor; a higher gain narrows the
+// range from 80 dB down to 10 dB.
+inline Window fftDbmWindow(float minDbm, int blackLevel, int colorGain)
+{
+    const float low = minDbm + static_cast<float>(125 - blackLevel) * 0.4f;
+    const float high = low + (80.0f - static_cast<float>(colorGain) * 0.7f);
+    return {low, high - low};
 }
 
 }  // namespace AetherSDR::WaterfallLevelMap

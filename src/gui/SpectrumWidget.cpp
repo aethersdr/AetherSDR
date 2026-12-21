@@ -35,6 +35,10 @@
 #include "core/backends/NoiseFloorAutoAdjustGate.h"
 #include "NoiseFloorEstimator.h"
 #include "WaterfallImpulseBlanker.h"
+
+#include <functional>
+#include <utility>
+
 #include <QVariant>
 #include <QVariantAnimation>
 
@@ -391,7 +395,6 @@ static constexpr float kMaxDisplayRangeDb = 180.0f;
 // this widget cannot disagree about the range if there is only one of it. (#4606)
 static constexpr int kWaterfallRateMin = AetherSDR::WaterfallRate::kMin;
 static constexpr int kWaterfallRateMax = AetherSDR::WaterfallRate::kMax;
-static constexpr int kWaterfallHistoryCapacityMsPerRow = 50;
 // A real millisecond floor, for the fallback repaint timers below — deliberately
 // NOT the rate minimum, which used to stand in for it and happened to share the
 // value 1.
@@ -1241,6 +1244,8 @@ QVariantMap SpectrumWidget::panstatsSnapshot(bool reset)
             ? 0
             : static_cast<quint64>(
                 state.waterfallSupplemental.sizeInBytes());
+        cachedWaterfallVisibleBytes += static_cast<quint64>(
+            state.visibleValues.allocatedBytes());
         cachedWaterfallHistoryBytes += static_cast<quint64>(
             state.waterfallHistory.allocatedBytes());
         cachedWaterfallHistoryBytes += static_cast<quint64>(
@@ -1270,7 +1275,8 @@ QVariantMap SpectrumWidget::panstatsSnapshot(bool reset)
     m[QStringLiteral("currentWaterfallVisibleBytes")] =
         static_cast<qulonglong>(
             currentWaterfallVisibleBytes
-            + currentWaterfallSupplementalVisibleBytes);
+            + currentWaterfallSupplementalVisibleBytes
+            + static_cast<quint64>(m_wfVisibleValues.allocatedBytes()));
     m[QStringLiteral("currentWaterfallHistoryBytes")] =
         static_cast<qulonglong>(currentWaterfallHistoryBytes);
     m[QStringLiteral("cachedWaterfallVisibleBytes")] =
@@ -1470,6 +1476,21 @@ QVariantMap SpectrumWidget::automationDssSnapshot() const
     m[QStringLiteral("waterfallScrollAnimating")] =
         m_waterfallScrollTimer && m_waterfallScrollTimer->isActive();
     m[QStringLiteral("waterfallHistoryRows")] = m_wfHistoryRowCount;
+    m[QStringLiteral("waterfallScrollbackEnabled")] = m_wfScrollback.enabled;
+    m[QStringLiteral("waterfallScrollbackMinutes")] = m_wfScrollback.minutes;
+    m[QStringLiteral("waterfallSampleBits")] = m_wfScrollback.enabled ? 8 : 16;
+    m[QStringLiteral("waterfallHistorySpanMs")] =
+        m_wfHistoryRowCount > 0
+        ? m_wfHistoryTimestamps.value(historyRowIndexForAge(0))
+            - m_wfHistoryTimestamps.value(
+                historyRowIndexForAge(m_wfHistoryRowCount - 1))
+        : qint64{0};
+#ifdef AETHER_GPU_SPECTRUM
+    m[QStringLiteral("waterfallValuePipeline")] =
+        m_wfValuePathActive && !m_wfScrollback.enabled;
+    m[QStringLiteral("waterfallValueFallbackReason")] =
+        m_wfValueFallbackReason;
+#endif
     m[QStringLiteral("waterfallHistoryCapacityRows")] =
         m_waterfallHistory.capacityRows();
     m[QStringLiteral("waterfallHistoryWidth")] = m_waterfallHistory.width();
@@ -1885,6 +1906,13 @@ QVariantMap SpectrumWidget::automationDssSetScrollback(bool live,
         };
     }
 
+    if (!live && !m_wfScrollback.enabled) {
+        return QVariantMap{
+            {QStringLiteral("ok"), false},
+            {QStringLiteral("error"), QStringLiteral("waterfall scrollback is off")},
+        };
+    }
+
     if (live) {
         setWaterfallLive(true);
     } else {
@@ -1931,6 +1959,8 @@ QVariantMap SpectrumWidget::automationDisplaySettingsSnapshot() const
     snap[QStringLiteral("wfBlankerEnabled")] = m_wfBlankerEnabled;
     snap[QStringLiteral("wfBlankerThreshold")] = m_wfBlankerThreshold;
     snap[QStringLiteral("wfBlankerMode")] = m_wfBlankerMode;
+    snap[QStringLiteral("wfScrollbackEnabled")] = m_wfScrollback.enabled;
+    snap[QStringLiteral("wfScrollbackMinutes")] = m_wfScrollback.minutes;
     snap[QStringLiteral("wfBlackLevel")] = m_wfBlackLevel;
     snap[QStringLiteral("wfAutoBlack")] = m_wfAutoBlack;
     snap[QStringLiteral("wfAutoBlackOffset")] = m_wfAutoBlackOffset;
@@ -2879,6 +2909,10 @@ void SpectrumWidget::loadSettings()
     m_wfBlankerMode      = s.value(settingsKey("WaterfallBlankingMode"), "0").toInt();
     m_wfBlankerThreshold = std::clamp(
         s.value(settingsKey("WaterfallBlankingThreshold"), "1.15").toFloat(), 1.05f, 2.0f);
+    const WaterfallScrollback::Settings scrollback = WaterfallScrollback::fromJson(
+        s.value(wfScrollbackSettingsKey(), QString()).toString());
+    m_wfScrollback.minutes = scrollback.minutes;
+    applyWfScrollbackEnabled(scrollback.enabled);
     // Migrate old ShowBandPlan bool → BandPlanFontSize int
     if (s.value("BandPlanFontSize").toString().isEmpty()) {
         m_bandPlanFontSize = s.value("ShowBandPlan", "True").toString() == "True" ? 6 : 0;
@@ -2958,6 +2992,8 @@ void SpectrumWidget::loadSettings()
         m_overlayMenu->syncExtraDisplaySettings(m_wfBlankerEnabled,
             m_wfBlankerThreshold, m_bgOpacity, m_freqGridSpacingKhz, m_bgFillColor,
             m_freqScaleFontPt, m_fftSmoothing, m_fftDecombHz);
+        m_overlayMenu->syncWaterfallScrollback(m_wfScrollback.enabled,
+                                               m_wfScrollback.minutes);
     }
     // Refresh the noise-floor target so the slider position takes effect
     // even when the overlay menu is built but not yet shown.
@@ -4886,6 +4922,7 @@ void SpectrumWidget::setWfColorGain(int gain) {
         auto& s = AppSettings::instance();
         s.setValue(settingsKey("DisplayWfColorGain"), QString::number(m_wfColorGain));
         s.save();
+        refreshWaterfallValueLevels();
     }
     update();
 }
@@ -4896,6 +4933,7 @@ void SpectrumWidget::setWfBlackLevel(int level) {
         auto& s = AppSettings::instance();
         s.setValue(settingsKey("DisplayWfBlackLevel"), QString::number(m_wfBlackLevel));
         s.save();
+        refreshWaterfallValueLevels();
     }
     update();
 }
@@ -4904,6 +4942,7 @@ void SpectrumWidget::setWfAutoBlack(bool on) {
     auto& s = AppSettings::instance();
     s.setValue(settingsKey("DisplayWfAutoBlack"), on ? "True" : "False");
     s.save();
+    refreshWaterfallValueLevels();
     update();
 }
 void SpectrumWidget::setWfAutoBlackOffset(int level) {
@@ -4913,6 +4952,7 @@ void SpectrumWidget::setWfAutoBlackOffset(int level) {
         auto& s = AppSettings::instance();
         s.setValue(settingsKey("DisplayWfAutoBlackOffset"), QString::number(m_wfAutoBlackOffset));
         s.save();
+        refreshWaterfallValueLevels();
     }
     update();
 }
@@ -4937,6 +4977,7 @@ void SpectrumWidget::setRadioSideAutoBlackAvailable(bool available) {
         // from the previous radio must not keep driving the floor.
         m_radioAutoBlackRaw = 0.0f;
     }
+    refreshWaterfallValueLevels();
     update();
 }
 
@@ -4948,6 +4989,7 @@ void SpectrumWidget::setWfAutoBlackRadioSide(bool radioSide) {
     auto& s = AppSettings::instance();
     s.setValue(settingsKey("DisplayWfAutoBlackRadioSide"), radioSide ? "True" : "False");
     s.save();
+    refreshWaterfallValueLevels();
     // Drop any stale radio level when switching back to client-side so the
     // client estimate takes over immediately; a fresh tile repopulates it.
     if (!radioSide) {
@@ -5473,6 +5515,8 @@ void SpectrumWidget::resetWfBlankerState()
     m_wfBlankerRingIdx = 0;
     m_wfLastGoodLevels.clear();
     m_wfLastGoodSupplementalLevels.clear();
+    m_wfLastGoodValues.clear();
+    m_wfLastGoodSupplementalValues.clear();
     m_wfLastGoodFrames = {};
 }
 
@@ -5491,6 +5535,216 @@ void SpectrumWidget::setWfBlankerMode(int mode)
     auto& s = AppSettings::instance();
     s.setValue(settingsKey("WaterfallBlankingMode"), QString::number(m_wfBlankerMode));
     s.save();
+}
+
+// ── Waterfall scrollback (#8077) ─────────────────────────────────────────────
+
+QString SpectrumWidget::wfScrollbackSettingsKey() const
+{
+    return settingsKey(QStringLiteral("WaterfallScrollback"));
+}
+
+void SpectrumWidget::saveWfScrollback()
+{
+    auto& s = AppSettings::instance();
+    s.setValue(wfScrollbackSettingsKey(),
+               WaterfallScrollback::toJson(m_wfScrollback));
+    s.save();
+}
+
+void SpectrumWidget::setWfScrollbackEnabled(bool on)
+{
+    applyWfScrollbackEnabled(on);
+    saveWfScrollback();
+}
+
+void SpectrumWidget::setWfScrollbackMinutes(int minutes)
+{
+    m_wfScrollback.minutes = WaterfallScrollback::clampMinutes(minutes);
+    saveWfScrollback();
+    trimWaterfallHistory();
+    m_dss.trimHistory(m_wfHistoryRowCount);
+    if (m_wfHistoryOffsetRows > maxWaterfallHistoryOffsetRows()) {
+        // Paused on rows that no longer exist: rebuild clamps to the oldest.
+        rebuildWaterfallViewport();
+    }
+    markStaticOverlayDirty("scrollbackLength");
+}
+
+WaterfallHistoryBuffer::Format SpectrumWidget::waterfallHistoryFormat() const
+{
+    return m_wfScrollback.enabled ? WaterfallHistoryBuffer::Format::Level8
+                                  : WaterfallHistoryBuffer::Format::Value16;
+}
+
+int SpectrumWidget::minimumWaterfallHistoryRows() const
+{
+    // With scrollback off the kept rows are sized for the whole widget, so
+    // dragging the divider up never uncovers an empty strip.
+    return m_wfScrollback.enabled
+        ? m_waterfall.height()
+        : WaterfallScrollback::liveRows(std::max(height(), m_waterfall.height()));
+}
+
+void SpectrumWidget::trimWaterfallHistory()
+{
+    if (!m_waterfallHistory.isConfigured() || m_wfHistoryRowCount <= 0) {
+        return;
+    }
+    const int keep = m_wfScrollback.enabled
+        ? WaterfallScrollback::rowsWithinLength(
+              m_wfHistoryRowCount, minimumWaterfallHistoryRows(),
+              m_wfScrollback.minutes,
+              [this](int age) {
+                  return m_wfHistoryTimestamps.value(historyRowIndexForAge(age));
+              })
+        : std::min(m_wfHistoryRowCount, minimumWaterfallHistoryRows());
+    if (keep >= m_wfHistoryRowCount) {
+        return;
+    }
+    m_wfHistoryRowCount = keep;
+    m_waterfallHistory.releaseExpiredChunks(m_wfHistoryWriteRow, keep);
+    m_waterfallSupplementalHistory.releaseExpiredChunks(m_wfHistoryWriteRow, keep);
+}
+
+void SpectrumWidget::discardParkedWaterfallHistory()
+{
+    discardRetainedHistory(m_nativeWaterfallState);
+    discardRetainedHistory(m_kiwiWaterfallState);
+    for (auto it = m_kiwiProfileWaterfallStates.begin();
+         it != m_kiwiProfileWaterfallStates.end(); ++it) {
+        discardRetainedHistory(it.value());
+    }
+}
+
+void SpectrumWidget::applyWfScrollbackEnabled(bool on)
+{
+    if (on == m_wfScrollback.enabled) {
+        return;
+    }
+    commitFrequencyPreview();
+    if (!on) {
+        setWaterfallLive(true);
+    }
+    discardParkedWaterfallHistory();
+    resetWfBlankerState();
+    m_prevTileLevels.clear();
+    m_wfVisibleValues.release();
+    m_wfScrollback.enabled = on;
+
+    if (m_waterfallHistory.isConfigured()) {
+        // Convert the newest screenful in place, at the same ring slots, so the
+        // per-row timestamps and frequency frames stay valid.
+        trimWaterfallHistory();
+        const WaterfallHistoryBuffer source = std::move(m_waterfallHistory);
+        const WaterfallHistoryBuffer supplementalSource =
+            std::move(m_waterfallSupplementalHistory);
+        const int width = source.width();
+        const int capacity = source.capacityRows();
+        const WaterfallHistoryBuffer::Format format = waterfallHistoryFormat();
+        m_waterfallHistory.configure(width, capacity, format);
+        m_waterfallSupplementalHistory.configure(width, capacity, format);
+        for (int age = 0; age < m_wfHistoryRowCount; ++age) {
+            const int row = historyRowIndexForAge(age);
+            if (on) {
+                const WaterfallValue::CodeWindow window =
+                    waterfallValueWindow(m_wfHistoryRowScales.value(row));
+                const auto toLevels = [width, &window](quint8* dst,
+                                                       const quint16* src) {
+                    if (dst && src) {
+                        std::transform(src, src + width, dst,
+                                       [&window](quint16 code) {
+                                           return WaterfallValue::levelByte(
+                                               code, window);
+                                       });
+                    }
+                };
+                toLevels(m_waterfallHistory.writableRow(row),
+                         source.valueRow(row));
+                toLevels(m_waterfallSupplementalHistory.writableRow(row),
+                         supplementalSource.valueRow(row));
+            } else {
+                const auto toValues = [width](quint16* dst, const quint8* src) {
+                    if (dst && src) {
+                        std::transform(src, src + width, dst,
+                                       WaterfallValue::encodeLevel);
+                    }
+                };
+                toValues(m_waterfallHistory.writableValueRow(row),
+                         source.row(row));
+                toValues(m_waterfallSupplementalHistory.writableValueRow(row),
+                         supplementalSource.row(row));
+            }
+            if (row >= 0 && row < m_wfHistoryRowScales.size()) {
+                m_wfHistoryRowScales[row] = WaterfallValue::RowScale{};
+            }
+        }
+        ensureWaterfallHistory();
+        recolorWaterfallViewport();
+    }
+    if (!on) {
+        reclaimUnusedLargeHeapPages();
+    }
+    markStaticOverlayDirty("scrollback");
+    update();
+}
+
+void SpectrumWidget::refreshWaterfallValueLevels()
+{
+    if (m_wfScrollback.enabled) {
+        return;
+    }
+#ifdef AETHER_GPU_SPECTRUM
+    if (m_wfValuePathActive) {
+        // The shader maps the rows; only their windows change.
+        m_wfValueWindowDirty = true;
+        update();
+        return;
+    }
+#endif
+    recolorWaterfallViewport();
+}
+
+WaterfallValue::Controls SpectrumWidget::waterfallValueControls() const
+{
+    WaterfallValue::Controls controls;
+    controls.autoBlack = m_wfAutoBlack;
+    controls.radioSideAutoBlack = effectiveWfAutoBlackRadioSide();
+    controls.autoBlackOffset = m_wfAutoBlackOffset;
+    controls.blackLevel = m_wfBlackLevel;
+    controls.colorGain = m_wfColorGain;
+    controls.kiwiManualRange =
+        m_kiwiSdrDisplayRangeValid && !m_kiwiSdrDisplayRangeAutoRange;
+    controls.kiwiFloorDbm = m_kiwiSdrDisplayFloorDbm;
+    controls.kiwiCeilDbm = m_kiwiSdrDisplayCeilDbm;
+    return controls;
+}
+
+WaterfallValue::CodeWindow SpectrumWidget::waterfallValueWindow(
+    const WaterfallValue::RowScale& scale) const
+{
+    return WaterfallValue::codeWindow(scale, waterfallValueControls());
+}
+
+WaterfallValue::RowScale SpectrumWidget::tileRowScale() const
+{
+    return {WaterfallValue::RowKind::Tile, m_panBinsAbsolute,
+            m_autoBlackThresh, m_radioAutoBlackRaw};
+}
+
+const QVector<QRgb>& SpectrumWidget::waterfallValuePalette() const
+{
+    const quint64 token = waterfallPaletteToken();
+    if (m_wfValuePalette.isEmpty() || m_wfValuePaletteToken != token) {
+        m_wfValuePalette.resize(WaterfallValue::kPaletteSize);
+        for (int i = 0; i < WaterfallValue::kPaletteSize; ++i) {
+            m_wfValuePalette[i] = waterfallLevelToRgb(
+                static_cast<float>(i)
+                / static_cast<float>(WaterfallValue::kPaletteSize - 1));
+        }
+        m_wfValuePaletteToken = token;
+    }
+    return m_wfValuePalette;
 }
 
 void SpectrumWidget::resetWfTimeScale() {
@@ -5559,14 +5813,17 @@ void SpectrumWidget::resetWfTimeScale() {
 
 int SpectrumWidget::waterfallHistoryCapacityRows() const
 {
-    // Keep history capacity bounded; radio line_duration accepts 1 ms, but
-    // allocating 20 minutes at that cadence would be disproportionate.
-    const int msPerRow = kWaterfallHistoryCapacityMsPerRow;
-    return static_cast<int>((kWaterfallHistoryMs + msPerRow - 1) / msPerRow);
+    // The ring never changes size: the scrollback setting only decides how many
+    // of its rows are kept, so no control or resize can wipe history. Slots cost
+    // bookkeeping; sample storage follows the rows that are kept.
+    return WaterfallScrollback::kMaxRows;
 }
 
 int SpectrumWidget::maxWaterfallHistoryOffsetRows() const
 {
+    if (!m_wfScrollback.enabled) {
+        return 0;
+    }
     return std::max(0, m_wfHistoryRowCount - m_waterfall.height());
 }
 
@@ -5771,8 +6028,12 @@ void SpectrumWidget::ensureWaterfallHistory()
 
     const bool retainDssHistory =
         m_waterfallWriteVisible
+        && m_wfScrollback.enabled
         && m_spectrumRenderMode == SpectrumRenderMode::Mode3D;
-    if (m_waterfallHistory.size() == desiredSize
+    const WaterfallHistoryBuffer::Format format = waterfallHistoryFormat();
+    const bool formatMatches = m_waterfallHistory.format() == format;
+    if (formatMatches
+        && m_waterfallHistory.size() == desiredSize
         && m_waterfallSupplementalHistory.size() == desiredSize) {
         m_dss.setHistoryCapacityRows(retainDssHistory ? desiredSize.height() : 0);
         return;
@@ -5780,18 +6041,20 @@ void SpectrumWidget::ensureWaterfallHistory()
 
     // Preserve allocated chunks across width changes (e.g. band stack toggle,
     // settled window resize). Unreached history remains unallocated.
-    const bool resizedExisting = m_waterfallHistory.isConfigured()
+    const bool resizedExisting = formatMatches
+        && m_waterfallHistory.isConfigured()
         && m_waterfallHistory.capacityRows() == desiredSize.height()
         && m_waterfallHistory.resizeWidth(desiredSize.width());
     const bool resizedSupplemental =
-        m_waterfallSupplementalHistory.isConfigured()
+        m_waterfallSupplementalHistory.format() == format
+        && m_waterfallSupplementalHistory.isConfigured()
         && m_waterfallSupplementalHistory.capacityRows()
             == desiredSize.height()
         && m_waterfallSupplementalHistory.resizeWidth(
             desiredSize.width());
     if (!resizedExisting) {
         m_waterfallHistory.configure(
-            desiredSize.width(), desiredSize.height());
+            desiredSize.width(), desiredSize.height(), format);
         m_wfHistoryTimestamps = QVector<qint64>(desiredSize.height(), 0);
         m_wfHistoryRowCenterMhz = QVector<double>(desiredSize.height(), 0.0);
         m_wfHistoryRowBwMhz = QVector<double>(desiredSize.height(), 0.0);
@@ -5799,6 +6062,8 @@ void SpectrumWidget::ensureWaterfallHistory()
             QVector<double>(desiredSize.height(), 0.0);
         m_wfHistorySupplementalBwMhz =
             QVector<double>(desiredSize.height(), 0.0);
+        m_wfHistoryRowScales =
+            QVector<WaterfallValue::RowScale>(desiredSize.height());
         m_wfHistoryWriteRow = 0;
         m_wfHistoryRowCount = 0;
         m_wfHistoryOffsetRows = 0;
@@ -5806,7 +6071,7 @@ void SpectrumWidget::ensureWaterfallHistory()
     }
     if (!resizedSupplemental) {
         m_waterfallSupplementalHistory.configure(
-            desiredSize.width(), desiredSize.height());
+            desiredSize.width(), desiredSize.height(), format);
         if (resizedExisting) {
             m_wfHistorySupplementalCenterMhz =
                 QVector<double>(desiredSize.height(), 0.0);
@@ -5856,6 +6121,7 @@ void SpectrumWidget::appendDssHistoryRow(const QVector<float>& binsDbm,
                         stampFrame.centerMhz, stampFrame.bandwidthMhz,
                         dssHistoryFallbackDbm(), supplementalBinsDbm,
                         supplementalCenterMhz, supplementalBandwidthMhz, preserveInput);
+    m_dss.trimHistory(m_wfHistoryRowCount);
 }
 
 namespace {
@@ -6047,7 +6313,8 @@ void SpectrumWidget::appendVisibleRow(const QRgb* rowData,
                                       bool startScrollAnimation,
                                       const QRgb* supplementalRowData,
                                       double supplementalCenterMhz,
-                                      double supplementalBandwidthMhz)
+                                      double supplementalBandwidthMhz,
+                                      const WaterfallValue::RowSamples& values)
 {
     if (m_waterfall.isNull() || rowData == nullptr) {
         return;
@@ -6087,6 +6354,21 @@ void SpectrumWidget::appendVisibleRow(const QRgb* rowData,
     } else {
         std::fill_n(supplementalRow, m_waterfall.width(), qRgb(0, 0, 0));
     }
+    if (values.primary != nullptr) {
+        m_wfVisibleValues.ensure(m_waterfall.width(), h);
+        std::copy_n(values.primary, m_waterfall.width(),
+                    m_wfVisibleValues.primaryRow(m_wfWriteRow));
+        quint16* supplementalValues =
+            m_wfVisibleValues.supplementalRow(m_wfWriteRow);
+        if (values.supplemental != nullptr) {
+            std::copy_n(values.supplemental, m_waterfall.width(),
+                        supplementalValues);
+        } else {
+            std::fill_n(supplementalValues, m_waterfall.width(),
+                        WaterfallValue::kNoData);
+        }
+        m_wfVisibleValues.scales[m_wfWriteRow] = values.scale;
+    }
     if (m_wfVisibleRowCenterMhz.size() != h
         || m_wfVisibleRowBwMhz.size() != h
         || m_wfVisibleSupplementalCenterMhz.size() != h
@@ -6103,6 +6385,10 @@ void SpectrumWidget::appendVisibleRow(const QRgb* rowData,
         supplementalFrame.isValid() ? supplementalFrame.bandwidthMhz : 0.0;
 #ifdef AETHER_GPU_SPECTRUM
     m_wfFrameTexDirty = true;
+    if (++m_wfRowsSinceUpload >= h) {
+        // The write row lapped the ring; an incremental upload would miss rows.
+        m_wfTexFullUpload = true;
+    }
 #endif
     if (m_frequencyPreviewActive && m_waterfallWriteVisible) {
         ++m_frequencyPreviewNativeVisibleRows;
@@ -6123,7 +6409,8 @@ void SpectrumWidget::appendHistoryRow(const quint8* intensityData,
                                       double frameBandwidthMhz,
                                       const quint8* supplementalIntensityData,
                                       double supplementalCenterMhz,
-                                      double supplementalBandwidthMhz)
+                                      double supplementalBandwidthMhz,
+                                      const WaterfallValue::RowSamples& values)
 {
     m_wfIncomingTimestampMs = timestampMs;
     // A hidden Flex/Kiwi source keeps only its small viewport and 96-row live
@@ -6136,27 +6423,46 @@ void SpectrumWidget::appendHistoryRow(const quint8* intensityData,
     QElapsedTimer timer;
     timer.start();
     ensureWaterfallHistory();
-    if (!m_waterfallHistory.isConfigured() || intensityData == nullptr) {
+    if (!m_waterfallHistory.isConfigured()
+        || (intensityData == nullptr && values.primary == nullptr)) {
         return;
     }
 
     const int h = m_waterfallHistory.capacityRows();
     m_wfHistoryWriteRow = (m_wfHistoryWriteRow - 1 + h) % h;
-    quint8* row = m_waterfallHistory.writableRow(m_wfHistoryWriteRow);
-    if (!row) {
-        return;
-    }
-    std::memcpy(row, intensityData, m_waterfallHistory.width());
-    quint8* supplementalRow =
-        m_waterfallSupplementalHistory.writableRow(m_wfHistoryWriteRow);
-    if (supplementalRow != nullptr) {
-        if (supplementalIntensityData != nullptr) {
-            std::memcpy(supplementalRow, supplementalIntensityData,
-                        m_waterfallHistory.width());
+    const int width = m_waterfallHistory.width();
+    const auto storeRow = [width](auto* row, const auto* samples) {
+        if (samples != nullptr) {
+            std::copy_n(samples, width, row);
         } else {
-            std::fill_n(supplementalRow, m_waterfallHistory.width(),
-                        quint8(0));
+            std::fill_n(row, width, std::decay_t<decltype(*row)>(0));
         }
+    };
+    if (values.primary != nullptr) {
+        quint16* row = m_waterfallHistory.writableValueRow(m_wfHistoryWriteRow);
+        quint16* supplementalRow =
+            m_waterfallSupplementalHistory.writableValueRow(m_wfHistoryWriteRow);
+        if (!row) {
+            return;
+        }
+        storeRow(row, values.primary);
+        if (supplementalRow != nullptr) {
+            storeRow(supplementalRow, values.supplemental);
+        }
+    } else {
+        quint8* row = m_waterfallHistory.writableRow(m_wfHistoryWriteRow);
+        quint8* supplementalRow =
+            m_waterfallSupplementalHistory.writableRow(m_wfHistoryWriteRow);
+        if (!row) {
+            return;
+        }
+        storeRow(row, intensityData);
+        if (supplementalRow != nullptr) {
+            storeRow(supplementalRow, supplementalIntensityData);
+        }
+    }
+    if (m_wfHistoryWriteRow < m_wfHistoryRowScales.size()) {
+        m_wfHistoryRowScales[m_wfHistoryWriteRow] = values.scale;
     }
     if (m_wfHistoryWriteRow >= 0 && m_wfHistoryWriteRow < m_wfHistoryTimestamps.size()) {
         m_wfHistoryTimestamps[m_wfHistoryWriteRow] = timestampMs;
@@ -6185,6 +6491,7 @@ void SpectrumWidget::appendHistoryRow(const quint8* intensityData,
     if (m_wfRowsSinceRateChange < h) {
         ++m_wfRowsSinceRateChange;
     }
+    trimWaterfallHistory();
     updateWaterfallMsPerRowFromHistory();
     if (!m_wfLive) {
         m_wfHistoryOffsetRows = std::min(m_wfHistoryOffsetRows + 1, maxWaterfallHistoryOffsetRows());
@@ -6205,7 +6512,10 @@ void SpectrumWidget::appendHistoryRow(const quint8* intensityData,
 // a zoom-out, so its path preserves the strongest normalized source sample
 // covered by each destination column instead of point-sampling carriers out of
 // existence.
-static quint8 peakPreservedWaterfallSample(const quint8* src, int w,
+// Sample is an 8-bit level or a WaterfallValue code; both order by strength
+// and both use 0 for "nothing captured here".
+template <typename Sample>
+static Sample peakPreservedWaterfallSample(const Sample* src, int w,
                                            double srcLeft, double srcRight,
                                            double srcCenter)
 {
@@ -6223,7 +6533,7 @@ static quint8 peakPreservedWaterfallSample(const quint8* src, int w,
 
     const int first = std::clamp(static_cast<int>(std::floor(clampedLeft)), 0, w - 1);
     const int last = std::clamp(static_cast<int>(std::ceil(clampedRight)) - 1, 0, w - 1);
-    quint8 best = src[first];
+    Sample best = src[first];
     for (int i = first + 1; i <= last; ++i) {
         if (src[i] > best) {
             best = src[i];
@@ -6357,7 +6667,8 @@ const QVector<float>& SpectrumWidget::remapPreviewDssRow(
     return m_frequencyPreviewDssScratch;
 }
 
-static quint8 sampleWaterfallHistoryFrame(const quint8* src, int w,
+template <typename Sample>
+static Sample sampleWaterfallHistoryFrame(const Sample* src, int w,
                                           double sourceCenterMhz,
                                           double sourceBandwidthMhz,
                                           double destinationCenterMhz,
@@ -6392,23 +6703,26 @@ static quint8 sampleWaterfallHistoryFrame(const quint8* src, int w,
         src, w, sourceLeft, sourceRight, sourceX);
 }
 
+// map() turns a source sample into a destination one: a palette lookup for
+// 8-bit levels, the identity for 16-bit values.
+template <typename Destination, typename Sample, typename Map>
 static void remapHistoryRowInto(
-    QRgb* dst,
-    const quint8* src,
+    Destination* dst,
+    const Sample* src,
     int w,
-    const std::array<QRgb, 256>& colorLut,
+    const Map& map,
     double rowCenterMhz,
     double rowBwMhz,
     double curCenterMhz,
     double curBwMhz,
     bool preservePeaks,
-    const quint8* supplementalSrc = nullptr,
+    const Sample* supplementalSrc = nullptr,
     double supplementalCenterMhz = 0.0,
     double supplementalBandwidthMhz = 0.0)
 {
     if (rowBwMhz <= 0.0 || curBwMhz <= 0.0) {
         for (int x = 0; x < w; ++x) {
-            dst[x] = colorLut[src[x]];
+            dst[x] = map(src[x]);
         }
         return;
     }
@@ -6430,24 +6744,24 @@ static void remapHistoryRowInto(
         const double freqRightMhz = curStartMhz
             + static_cast<double>(x + 1) / w * curBwMhz;
         if (freqRightMhz > rowStartMhz && freqLeftMhz < rowEndMhz) {
-            dst[x] = colorLut[sampleWaterfallHistoryFrame(
+            dst[x] = map(sampleWaterfallHistoryFrame(
                 src, w, rowCenterMhz, rowBwMhz,
-                curCenterMhz, curBwMhz, x, preservePeaks)];
+                curCenterMhz, curBwMhz, x, preservePeaks));
             continue;
         }
         if (haveSupplemental
             && freqRightMhz > supplementalStartMhz
             && freqLeftMhz < supplementalEndMhz) {
-            dst[x] = colorLut[sampleWaterfallHistoryFrame(
+            dst[x] = map(sampleWaterfallHistoryFrame(
                 supplementalSrc, w,
                 supplementalCenterMhz, supplementalBandwidthMhz,
-                curCenterMhz, curBwMhz, x, preservePeaks)];
+                curCenterMhz, curBwMhz, x, preservePeaks));
             continue;
         }
         // No frame covers this column. Palette floor, not a black gap -- same
-        // reasoning as reprojectWaterfallImage()'s fill; colorLut[0] is
-        // waterfallFloorRgb() by construction.
-        dst[x] = colorLut[0];
+        // reasoning as reprojectWaterfallImage()'s fill; level 0 is
+        // waterfallFloorRgb() by construction, and code 0 is kNoData.
+        dst[x] = map(Sample(0));
     }
 }
 
@@ -6616,6 +6930,13 @@ void SpectrumWidget::paintWaterfallRowsFromHistory(
         m_waterfallSupplemental.size() == m_waterfall.size();
     const FrequencyFrame viewportFrame{centerMhz, bandwidthMhz};
     const std::array<QRgb, 256> colorLut = waterfallHistoryColorLut();
+    const bool valueRows = m_waterfallHistory.format()
+        == WaterfallHistoryBuffer::Format::Value16;
+    const QVector<QRgb> valuePalette =
+        valueRows ? waterfallValuePalette() : QVector<QRgb>{};
+    if (valueRows) {
+        m_wfVisibleValues.ensure(w, height);
+    }
     for (int age = 0; age < height; ++age) {
         const int rowIndex = historyRowIndexForAge(
             m_wfHistoryOffsetRows + age);
@@ -6624,7 +6945,8 @@ void SpectrumWidget::paintWaterfallRowsFromHistory(
         }
 
         const quint8* src = m_waterfallHistory.row(rowIndex);
-        if (!src) {
+        const quint16* valueSrc = m_waterfallHistory.valueRow(rowIndex);
+        if (!src && !valueSrc) {
             continue;
         }
 
@@ -6657,7 +6979,37 @@ void SpectrumWidget::paintWaterfallRowsFromHistory(
                 FrequencyFrame{supplementalCenter, supplementalBw},
                 viewportFrame);
         bool wroteSupplemental = false;
-        if (recolorPlan.retainNativeFrames) {
+        if (valueSrc) {
+            const WaterfallValue::RowScale scale =
+                m_wfHistoryRowScales.value(rowIndex);
+            const WaterfallValue::CodeWindow window = waterfallValueWindow(scale);
+            const quint16* supplementalValueSrc =
+                m_waterfallSupplementalHistory.valueRow(rowIndex);
+            quint16* valueDst = m_wfVisibleValues.primaryRow(destinationRow);
+            if (recolorPlan.retainNativeFrames) {
+                std::copy_n(valueSrc, w, valueDst);
+                if (supplementalValueSrc
+                    && recolorPlan.supplementalFrame.isValid()
+                    && supplementalWritable) {
+                    std::copy_n(supplementalValueSrc, w,
+                                m_wfVisibleValues.supplementalRow(destinationRow));
+                    WaterfallValue::colorizeRow(
+                        reinterpret_cast<QRgb*>(
+                            m_waterfallSupplemental.scanLine(destinationRow)),
+                        supplementalValueSrc, w, window, valuePalette);
+                    wroteSupplemental = true;
+                }
+            } else {
+                remapHistoryRowInto(valueDst, valueSrc, w, std::identity{},
+                                    rowCenter, rowBw,
+                                    centerMhz, bandwidthMhz,
+                                    m_kiwiSdrWaterfallActive,
+                                    supplementalValueSrc,
+                                    supplementalCenter, supplementalBw);
+            }
+            WaterfallValue::colorizeRow(dst, valueDst, w, window, valuePalette);
+            m_wfVisibleValues.scales[destinationRow] = scale;
+        } else if (recolorPlan.retainNativeFrames) {
             colorizeHistoryRowInto(dst, src, w, colorLut);
             if (supplementalSrc
                 && recolorPlan.supplementalFrame.isValid()
@@ -6669,7 +7021,10 @@ void SpectrumWidget::paintWaterfallRowsFromHistory(
                 wroteSupplemental = true;
             }
         } else {
-            remapHistoryRowInto(dst, src, w, colorLut,
+            remapHistoryRowInto(dst, src, w,
+                                [&colorLut](quint8 level) {
+                                    return colorLut[level];
+                                },
                                 rowCenter, rowBw,
                                 centerMhz, bandwidthMhz,
                                 m_kiwiSdrWaterfallActive,
@@ -6717,14 +7072,15 @@ void SpectrumWidget::recolorWaterfallViewport()
     m_wfHistoryOffsetRows = std::clamp(
         m_wfHistoryOffsetRows, 0, maxWaterfallHistoryOffsetRows());
 
-    // Rebuild only the already-visible RGB images from the retained,
-    // palette-independent intensity history. Keep the current visible ring
+    // Rebuild only the already-visible images from the retained,
+    // palette-independent history. Keep the current visible ring
     // position and scroll clock intact so a palette change cannot move the
     // waterfall while it is live or paused.
     m_waterfall.fill(waterfallFloorRgb());
     if (!m_waterfallSupplemental.isNull()) {
         m_waterfallSupplemental.fill(waterfallFloorRgb());
     }
+    m_wfVisibleValues.blank();
     // Effective (cropped) bandwidth -- see rebuildWaterfallViewportForFrame()'s
     // matching comment; this function doesn't route through it.
     const double effectiveBw = effectiveBandwidthMhz();
@@ -6783,6 +7139,7 @@ void SpectrumWidget::rebuildWaterfallViewportForFrame(double centerMhz,
     if (!m_waterfallSupplemental.isNull()) {
         m_waterfallSupplemental.fill(waterfallFloorRgb());
     }
+    m_wfVisibleValues.blank();
     m_wfWriteRow = 0;
     m_wfVisibleTimeRows = QVector<WaterfallTimeRow>(m_waterfall.height());
     resetVisibleWaterfallFrequencyFrames(centerMhz, bandwidthMhz);
@@ -7215,6 +7572,7 @@ void SpectrumWidget::clearCurrentWaterfallRows()
     if (!m_waterfallSupplemental.isNull()) {
         m_waterfallSupplemental.fill(waterfallFloorRgb());
     }
+    m_wfVisibleValues.blank();
     if (m_waterfallHistory.isConfigured()) {
         m_waterfallHistory.discardRows();
     }
@@ -7228,6 +7586,7 @@ void SpectrumWidget::clearCurrentWaterfallRows()
               m_wfHistorySupplementalCenterMhz.end(), 0.0);
     std::fill(m_wfHistorySupplementalBwMhz.begin(),
               m_wfHistorySupplementalBwMhz.end(), 0.0);
+    m_wfHistoryRowScales.fill(WaterfallValue::RowScale{});
     m_wfWriteRow = 0;
     resetVisibleWaterfallFrequencyFrames(m_centerMhz, m_bandwidthMhz);
     m_wfHistoryWriteRow = 0;
@@ -7288,10 +7647,11 @@ void SpectrumWidget::resetCurrentWaterfallRowsForSize(
             QSize(waterfallSize.width(), waterfallHistoryCapacityRows());
     }
     if (!desiredHistorySize.isEmpty()) {
+        const WaterfallHistoryBuffer::Format format = waterfallHistoryFormat();
         m_waterfallHistory.configure(desiredHistorySize.width(),
-                                     desiredHistorySize.height());
+                                     desiredHistorySize.height(), format);
         m_waterfallSupplementalHistory.configure(
-            desiredHistorySize.width(), desiredHistorySize.height());
+            desiredHistorySize.width(), desiredHistorySize.height(), format);
         m_waterfallHistoryStreamSizeHint = desiredHistorySize;
         m_wfHistoryTimestamps = QVector<qint64>(desiredHistorySize.height(), 0);
         m_wfHistoryRowCenterMhz = QVector<double>(desiredHistorySize.height(), 0.0);
@@ -7300,8 +7660,10 @@ void SpectrumWidget::resetCurrentWaterfallRowsForSize(
             QVector<double>(desiredHistorySize.height(), 0.0);
         m_wfHistorySupplementalBwMhz =
             QVector<double>(desiredHistorySize.height(), 0.0);
-        const bool retainDssHistory =
-            m_spectrumRenderMode == SpectrumRenderMode::Mode3D;
+        m_wfHistoryRowScales =
+            QVector<WaterfallValue::RowScale>(desiredHistorySize.height());
+        const bool retainDssHistory = m_wfScrollback.enabled
+            && m_spectrumRenderMode == SpectrumRenderMode::Mode3D;
         m_dss.setHistoryCapacityRows(
             retainDssHistory ? desiredHistorySize.height() : 0);
     } else {
@@ -7313,6 +7675,7 @@ void SpectrumWidget::resetCurrentWaterfallRowsForSize(
         m_wfHistoryRowBwMhz.clear();
         m_wfHistorySupplementalCenterMhz.clear();
         m_wfHistorySupplementalBwMhz.clear();
+        m_wfHistoryRowScales.clear();
         m_dss.setHistoryCapacityRows(0);
     }
 
@@ -7378,6 +7741,7 @@ void SpectrumWidget::saveCurrentWaterfallStreamState()
         std::move(m_wfVisibleSupplementalCenterMhz);
     updated.visibleSupplementalBwMhz =
         std::move(m_wfVisibleSupplementalBwMhz);
+    updated.visibleValues = std::exchange(m_wfVisibleValues, {});
     updated.waterfallHistory = std::move(m_waterfallHistory);
     updated.waterfallSupplementalHistory =
         std::move(m_waterfallSupplementalHistory);
@@ -7391,6 +7755,7 @@ void SpectrumWidget::saveCurrentWaterfallStreamState()
         std::move(m_wfHistorySupplementalCenterMhz);
     updated.historySupplementalBwMhz =
         std::move(m_wfHistorySupplementalBwMhz);
+    updated.historyRowScales = std::move(m_wfHistoryRowScales);
     updated.live = m_wfLive;
     updated.rowsSinceRateChange = m_wfRowsSinceRateChange;
     updated.prevTileLevels = std::move(m_prevTileLevels);
@@ -7438,6 +7803,7 @@ void SpectrumWidget::discardRetainedHistory(WaterfallStreamState& state)
     state.historyRowBwMhz.clear();
     state.historySupplementalCenterMhz.clear();
     state.historySupplementalBwMhz.clear();
+    state.historyRowScales.clear();
     state.rowsSinceRateChange = 0;
     state.live = true;
     if (!state.dss.isNull()) {
@@ -7519,6 +7885,7 @@ void SpectrumWidget::restoreCurrentWaterfallStreamState()
             != m_waterfall.height()) {
         resetVisibleWaterfallFrequencyFrames(m_centerMhz, m_bandwidthMhz);
     }
+    m_wfVisibleValues = std::move(restored.visibleValues);
     m_waterfallHistory = std::move(restored.waterfallHistory);
     m_waterfallSupplementalHistory =
         std::move(restored.waterfallSupplementalHistory);
@@ -7535,6 +7902,7 @@ void SpectrumWidget::restoreCurrentWaterfallStreamState()
         std::move(restored.historySupplementalCenterMhz);
     m_wfHistorySupplementalBwMhz =
         std::move(restored.historySupplementalBwMhz);
+    m_wfHistoryRowScales = std::move(restored.historyRowScales);
     m_wfLive = restored.live;
     m_wfRowsSinceRateChange = restored.rowsSinceRateChange;
     m_prevTileLevels = std::move(restored.prevTileLevels);
@@ -8096,6 +8464,7 @@ void SpectrumWidget::reprojectWaterfall(double oldCenterMhz, double oldBandwidth
             ? newBandwidthMhz * (1.0 - 2.0 * kEdgeTaperFraction) : newBandwidthMhz;
         reprojectWaterfallImage(m_waterfall, oldCenterMhz, effOldBw,
                                 newCenterMhz, effNewBw, waterfallFloorRgb());
+        m_wfVisibleValues.blank();
         resetVisibleWaterfallFrequencyFrames(newCenterMhz, effNewBw);
     }
     m_prevTileLevels.clear();
@@ -9577,7 +9946,10 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
     // Client-side auto-black: track the noise floor from tile data and adjust
     // the black threshold to sit just above it. This replaces the radio's
     // auto_black which targets SmartSDR's different rendering engine.
-    if (m_wfAutoBlack && !m_transmitting) {
+    // 16-bit rows record the estimate even while it is unused, so turning
+    // auto-black on maps the rows already on screen correctly.
+    const bool valueRows = !m_wfScrollback.enabled;
+    if ((m_wfAutoBlack || valueRows) && !m_transmitting) {
         // Estimate noise floor from incoming tiles using a two-pass trimmed mean.
         // Freeze during TX; threshold is restored to pre-TX value on TX→RX transition.
         // Pass 1: compute overall mean (sampled every 8th bin for speed).
@@ -9632,8 +10004,13 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
     const double displayBw = effectiveBandwidthMhz();
     const double panStartMhz = m_centerMhz - displayBw / 2.0;
 
-    QVector<quint8> levels(destWidth, 0);
-    QVector<quint8> supplementalLevels(destWidth, 0);
+    // One pair is filled: levels with scrollback on, values with it off.
+    QVector<quint8> levels(valueRows ? 0 : destWidth, 0);
+    QVector<quint8> supplementalLevels(valueRows ? 0 : destWidth, 0);
+    QVector<quint16> values(valueRows ? destWidth : 0, WaterfallValue::kNoData);
+    QVector<quint16> supplementalValues(valueRows ? destWidth : 0,
+                                        WaterfallValue::kNoData);
+    WaterfallValue::RowScale rowScale = tileRowScale();
     if (tileBw > 0) {
         for (int x = 0; x < destWidth; ++x) {
             const double freq = panStartMhz + (static_cast<double>(x) / destWidth) * displayBw;
@@ -9644,8 +10021,13 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
                 const float frac = static_cast<float>(binF - binIdx);
                 const float i0 = binsIntensity[binIdx];
                 const float i1 = (binIdx + 1 < srcSize) ? binsIntensity[binIdx + 1] : i0;
-                levels[x] = encodeWaterfallLevel(
-                    intensityToWaterfallLevel(i0 + frac * (i1 - i0)));
+                const float intensity = i0 + frac * (i1 - i0);
+                if (valueRows) {
+                    values[x] = WaterfallValue::encode(intensity);
+                } else {
+                    levels[x] = encodeWaterfallLevel(
+                        intensityToWaterfallLevel(intensity));
+                }
             }
 
             // Preserve the complete native tile independently from the exact
@@ -9667,8 +10049,13 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
                 + supplementalFrac
                     * (binsIntensity[supplementalNext]
                        - binsIntensity[supplementalBin]);
-            supplementalLevels[x] = encodeWaterfallLevel(
-                intensityToWaterfallLevel(supplementalIntensity));
+            if (valueRows) {
+                supplementalValues[x] =
+                    WaterfallValue::encode(supplementalIntensity);
+            } else {
+                supplementalLevels[x] = encodeWaterfallLevel(
+                    intensityToWaterfallLevel(supplementalIntensity));
+            }
         }
     }
 
@@ -9721,13 +10108,21 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
             // two pixel rows and their frequency frames are one value: mixing
             // an old viewport row with the rejected tile's supplemental row
             // produces a permanently misregistered line after pan/zoom.
-            const bool haveCachedBundle =
-                m_wfLastGoodLevels.size() == destWidth
-                && m_wfLastGoodSupplementalLevels.size() == destWidth
-                && m_wfLastGoodFrames.isValid();
+            const bool haveCachedBundle = m_wfLastGoodFrames.isValid()
+                && (valueRows
+                        ? m_wfLastGoodValues.size() == destWidth
+                            && m_wfLastGoodSupplementalValues.size() == destWidth
+                        : m_wfLastGoodLevels.size() == destWidth
+                            && m_wfLastGoodSupplementalLevels.size()
+                                == destWidth);
             if (haveCachedBundle) {
                 levels = m_wfLastGoodLevels;
                 supplementalLevels = m_wfLastGoodSupplementalLevels;
+                values = m_wfLastGoodValues;
+                supplementalValues = m_wfLastGoodSupplementalValues;
+                if (valueRows) {
+                    rowScale = m_wfLastGoodScale;
+                }
                 outputFrames = waterfallBlankerFrameBundleForOutput(
                     true, m_wfLastGoodFrames, incomingFrames);
             } else {
@@ -9737,11 +10132,16 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
                 std::fill(levels.begin(), levels.end(), floorLevel);
                 std::fill(supplementalLevels.begin(),
                           supplementalLevels.end(), floorLevel);
+                values.fill(WaterfallValue::encode(baseline));
+                supplementalValues.fill(WaterfallValue::encode(baseline));
             }
             blankerSubstitutedRow = true;
         } else {
             m_wfLastGoodLevels = levels;
             m_wfLastGoodSupplementalLevels = supplementalLevels;
+            m_wfLastGoodValues = values;
+            m_wfLastGoodSupplementalValues = supplementalValues;
+            m_wfLastGoodScale = rowScale;
             m_wfLastGoodFrames = incomingFrames;
         }
         static_assert(WF_BLANKER_N == WaterfallImpulseBlanker::kRingRows,
@@ -9791,6 +10191,10 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
         coherentBandwidthMhz = (end - first) * tileBw;
         coherentCenterMhz = lowFreqMhz + (first + (end - first) / 2.0) * tileBw;
     }
+    WaterfallValue::RowSamples valueRow;
+    if (valueRows) {
+        valueRow = {values.constData(), supplementalValues.constData(), rowScale};
+    }
     for (int r = 0; r < rowsToPush; ++r) {
         QVector<quint8> interpolatedLevels(destWidth, 0);
         QVector<QRgb> interpolatedRow(destWidth, qRgb(0, 0, 0));
@@ -9809,18 +10213,29 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
         } else {
             interpolatedLevels = levels;
         }
-        for (int x = 0; x < destWidth; ++x) {
-            interpolatedRow[x] = colorLut[interpolatedLevels[x]];
-            supplementalRow[x] = colorLut[supplementalLevels[x]];
+        if (valueRows) {
+            const WaterfallValue::CodeWindow window =
+                waterfallValueWindow(rowScale);
+            const QVector<QRgb>& palette = waterfallValuePalette();
+            WaterfallValue::colorizeRow(interpolatedRow.data(), values.constData(),
+                                        destWidth, window, palette);
+            WaterfallValue::colorizeRow(supplementalRow.data(),
+                                        supplementalValues.constData(),
+                                        destWidth, window, palette);
+        } else {
+            for (int x = 0; x < destWidth; ++x) {
+                interpolatedRow[x] = colorLut[interpolatedLevels[x]];
+                supplementalRow[x] = colorLut[supplementalLevels[x]];
+            }
         }
 
         appendHistoryRow(
-            interpolatedLevels.constData(), nowMs,
+            valueRows ? nullptr : interpolatedLevels.constData(), nowMs,
             outputFrames.primaryFrame.centerMhz,
             outputFrames.primaryFrame.bandwidthMhz,
-            supplementalLevels.constData(),
+            valueRows ? nullptr : supplementalLevels.constData(),
             outputFrames.supplementalFrame.centerMhz,
-            outputFrames.supplementalFrame.bandwidthMhz);
+            outputFrames.supplementalFrame.bandwidthMhz, valueRow);
         if (coherentSpectrumCoverage) {
             appendDssWaterfallRow(coherentPrimary, coherentCenterMhz, coherentBandwidthMhz,
                 true, dssSupplemental, incomingSupplementalCenterMhz,
@@ -9850,7 +10265,7 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
                 /*startScrollAnimation=*/false,
                 supplementalRow.constData(),
                 outputFrames.supplementalFrame.centerMhz,
-                outputFrames.supplementalFrame.bandwidthMhz);
+                outputFrames.supplementalFrame.bandwidthMhz, valueRow);
         } else {
             rebuildWaterfallViewport();
         }
@@ -9899,12 +10314,7 @@ void SpectrumWidget::setKiwiSdrWaterfallActive(bool active)
     // Retained intensity/DSS scrollback follows the visible source. Keep the
     // small live viewport/DSS rings in every cached state for an immediate
     // toggle, but release all deep histories before choosing the new owner.
-    discardRetainedHistory(m_nativeWaterfallState);
-    discardRetainedHistory(m_kiwiWaterfallState);
-    for (auto it = m_kiwiProfileWaterfallStates.begin();
-         it != m_kiwiProfileWaterfallStates.end(); ++it) {
-        discardRetainedHistory(it.value());
-    }
+    discardParkedWaterfallHistory();
     m_kiwiSdrWaterfallActive = active;
     m_noiseFloorReacquisition.cancel();
     m_noiseFloorScaleSettlingUntilMs = 0;
@@ -9990,12 +10400,7 @@ void SpectrumWidget::setKiwiSdrWaterfallProfile(const QString& profileId)
     if (m_kiwiSdrWaterfallActive) {
         commitFrequencyPreview();
         saveCurrentWaterfallStreamState();
-        discardRetainedHistory(m_nativeWaterfallState);
-        discardRetainedHistory(m_kiwiWaterfallState);
-        for (auto it = m_kiwiProfileWaterfallStates.begin();
-             it != m_kiwiProfileWaterfallStates.end(); ++it) {
-            discardRetainedHistory(it.value());
-        }
+        discardParkedWaterfallHistory();
     }
     m_kiwiSdrWaterfallProfileId = normalized;
     if (m_kiwiSdrWaterfallActive) {
@@ -10227,6 +10632,9 @@ void SpectrumWidget::setKiwiSdrWaterfallDisplayRange(float minDbm,
     m_kiwiSdrDisplayRangeValid = true;
     m_kiwiSdrDisplayRangeAutoRange = autoRange;
     resetDssUploadState();
+    if (m_kiwiSdrWaterfallActive) {
+        refreshWaterfallValueLevels();
+    }
     if (m_kiwiSdrWaterfallActive) {
         coalescedUpdate();
     }
@@ -13402,18 +13810,9 @@ QRgb SpectrumWidget::dbmToRgb(float dbm) const
 
 float SpectrumWidget::dbmToWaterfallLevel(float dbm) const
 {
-    // Black level shifts the floor: higher black_level = more of the noise is black.
-    // Color gain controls the visible range: higher gain = narrower range = more contrast.
-    // black_level 0-125: higher = floor moves closer to signals (more black)
-    // color_gain 0-100: higher = narrower visible range = more contrast
-    const float floorShift = (125 - m_wfBlackLevel) * 0.4f;  // inverted: 0=max shift, 125=no shift
-    const float visRange = 80.0f - m_wfColorGain * 0.7f;  // 80 dB down to 10 dB
-    const float effectiveMin = m_wfMinDbm + floorShift;
-    const float effectiveMax = effectiveMin + visRange;
-
-    return qBound(0.0f,
-                  (dbm - effectiveMin) / (effectiveMax - effectiveMin),
-                  1.0f);
+    const WaterfallLevelMap::Window window = WaterfallLevelMap::fftDbmWindow(
+        m_wfMinDbm, m_wfBlackLevel, m_wfColorGain);
+    return qBound(0.0f, (dbm - window.low) / window.range, 1.0f);
 }
 
 QRgb SpectrumWidget::dssStrengthToRgb(float s) const
@@ -13678,7 +14077,7 @@ QRgb SpectrumWidget::kiwiSdrLevelToRgb(float level) const
     return waterfallLevelToRgb(kiwiSdrWaterfallLevel(level));
 }
 
-float SpectrumWidget::kiwiSdrWaterfallLevel(float level) const
+WaterfallLevelMap::Window SpectrumWidget::kiwiSdrWaterfallRange() const
 {
     // Kiwi direct W/F bytes are decoded to the server's wrapped negative dB
     // scale; color aperture is still Kiwi-only and independent of Flex.
@@ -13693,9 +14092,14 @@ float SpectrumWidget::kiwiSdrWaterfallLevel(float level) const
     const float ceilDbm = m_kiwiSdrDisplayRangeValid
         ? m_kiwiSdrDisplayCeilDbm
         : defaultRange.maxDbm;
-    const float adjustedCeilDbm = qMax(floorDbm + 1.0f, ceilDbm);
+    return {floorDbm, qMax(floorDbm + 1.0f, ceilDbm) - floorDbm};
+}
+
+float SpectrumWidget::kiwiSdrWaterfallLevel(float level) const
+{
+    const WaterfallLevelMap::Window range = kiwiSdrWaterfallRange();
     return KiwiSdrProtocol::waterfallColorIndex(
-        level, floorDbm, adjustedCeilDbm);
+        level, range.low, range.low + range.range);
 }
 
 // Map native waterfall tile intensity to RGB.
@@ -13802,7 +14206,10 @@ void SpectrumWidget::pushWaterfallRow(const QVector<float>& bins, int destWidth,
     const double panStartMhz = m_centerMhz - effectiveBw / 2.0;
 
     const std::array<QRgb, 256> colorLut = waterfallHistoryColorLut();
-    QVector<quint8> levels(destWidth, 0);
+    // One is filled: levels with scrollback on, values with it off.
+    const bool valueRows = !m_wfScrollback.enabled;
+    QVector<quint8> levels(valueRows ? 0 : destWidth, 0);
+    QVector<quint16> values(valueRows ? destWidth : 0, WaterfallValue::kNoData);
     QVector<QRgb> scanline(destWidth, qRgb(0, 0, 0));
     for (int x = 0; x < destWidth; ++x) {
         if (useTxFilterMask) {
@@ -13833,31 +14240,48 @@ void SpectrumWidget::pushWaterfallRow(const QVector<float>& bins, int destWidth,
             const float b1 = std::max(croppedBins[nextIdx], kMinDisplayDbm);
             dbm = b0 + frac * (b1 - b0);
         }
-        const float level = dbmToWaterfallLevel(dbm);
-        levels[x] = encodeWaterfallLevel(level);
-        scanline[x] = colorLut[levels[x]];
+        if (valueRows) {
+            values[x] = WaterfallValue::encode(dbm);
+        } else {
+            levels[x] = encodeWaterfallLevel(dbmToWaterfallLevel(dbm));
+            scanline[x] = colorLut[levels[x]];
+        }
     }
+    WaterfallValue::RowSamples valueRow;
+    if (valueRows) {
+        valueRow = {values.constData(), nullptr,
+                    {WaterfallValue::RowKind::FftDbm, false, m_wfMinDbm, 0.0f}};
+        WaterfallValue::colorizeRow(scanline.data(), values.constData(),
+                                    destWidth,
+                                    waterfallValueWindow(valueRow.scale),
+                                    waterfallValuePalette());
+    }
+    const quint8* levelRow = valueRows ? nullptr : levels.constData();
 
     const std::optional<FrequencyFrame> croppedFrame = edgeCroppedWaterfallFrame(
         FrequencyFrame{m_centerMhz, m_bandwidthMhz}, panEdgeCropActive());
     if (croppedFrame) {
         // The retained pixels, live pixels and DSS bins all cover this span.
-        appendHistoryRow(levels.constData(), QDateTime::currentMSecsSinceEpoch(),
-                         croppedFrame->centerMhz, croppedFrame->bandwidthMhz);
+        appendHistoryRow(levelRow, QDateTime::currentMSecsSinceEpoch(),
+                         croppedFrame->centerMhz, croppedFrame->bandwidthMhz,
+                         nullptr, -1.0, -1.0, valueRow);
         appendDssWaterfallRow(croppedBins,
                              croppedFrame->centerMhz, croppedFrame->bandwidthMhz);
     } else {
         // Preserve the pre-crop fallback behavior for every other capability
         // profile, including DSS's untagged preview-base selection.
-        appendHistoryRow(levels.constData(), QDateTime::currentMSecsSinceEpoch());
+        appendHistoryRow(levelRow, QDateTime::currentMSecsSinceEpoch(),
+                         -1.0, -1.0, nullptr, -1.0, -1.0, valueRow);
         appendDssWaterfallRow(bins);
     }
     if (m_wfLive) {
         if (croppedFrame) {
             appendVisibleRow(scanline.constData(),
-                             croppedFrame->centerMhz, croppedFrame->bandwidthMhz);
+                             croppedFrame->centerMhz, croppedFrame->bandwidthMhz,
+                             true, nullptr, -1.0, -1.0, valueRow);
         } else {
-            appendVisibleRow(scanline.constData());
+            appendVisibleRow(scanline.constData(), -1.0, -1.0,
+                             true, nullptr, -1.0, -1.0, valueRow);
         }
     } else {
         rebuildWaterfallViewport();
@@ -13888,8 +14312,10 @@ void SpectrumWidget::pushKiwiSdrWaterfallRow(const QVector<float>& bins,
     }
 
     const std::array<QRgb, 256> colorLut = waterfallHistoryColorLut();
-    QVector<quint8> levels(destWidth, 0);
-    QVector<QRgb> scanline(destWidth, qRgb(0, 0, 0));
+    // One is filled: levels with scrollback on, values with it off.
+    const bool valueRows = !m_wfScrollback.enabled;
+    QVector<quint8> levels(valueRows ? 0 : destWidth, 0);
+    QVector<quint16> values(valueRows ? destWidth : 0, WaterfallValue::kNoData);
     for (int x = 0; x < destWidth; ++x) {
         const double srcLeft = static_cast<double>(x)
             * static_cast<double>(srcSize) / static_cast<double>(destWidth);
@@ -13899,23 +14325,51 @@ void SpectrumWidget::pushKiwiSdrWaterfallRow(const QVector<float>& bins,
             * static_cast<double>(srcSize) / static_cast<double>(destWidth) - 0.5;
         const float level = peakPreservedBinSample(
             bins, srcLeft, srcRight, srcCenter, kKiwiSdrWaterfallMinDbm);
-        const float normalized = kiwiSdrWaterfallLevel(level);
-        levels[x] = encodeWaterfallLevel(normalized);
-        scanline[x] = colorLut[levels[x]];
+        if (valueRows) {
+            values[x] = WaterfallValue::encode(level);
+        } else {
+            levels[x] = encodeWaterfallLevel(kiwiSdrWaterfallLevel(level));
+        }
+    }
+    WaterfallValue::RowSamples valueRow;
+    if (valueRows) {
+        const WaterfallLevelMap::Window range = kiwiSdrWaterfallRange();
+        valueRow = {values.constData(), nullptr,
+                    {WaterfallValue::RowKind::Kiwi, true, range.low,
+                     range.low + range.range}};
     }
 
     const qint64 rowTimestampMs = QDateTime::currentMSecsSinceEpoch();
     observeKiwiSdrWaterfallCadence(rowTimestampMs);
-    appendHistoryRow(levels.constData(), rowTimestampMs,
-                     rowCenterMhz, rowBandwidthMhz);
+    appendHistoryRow(valueRows ? nullptr : levels.constData(), rowTimestampMs,
+                     rowCenterMhz, rowBandwidthMhz,
+                     nullptr, -1.0, -1.0, valueRow);
     if (m_wfLive) {
         QVector<QRgb> visibleLine(destWidth, qRgb(0, 0, 0));
-        remapHistoryRowInto(visibleLine.data(), levels.constData(), destWidth,
-                            colorLut,
-                            rowCenterMhz, rowBandwidthMhz,
-                            m_centerMhz, m_bandwidthMhz,
-                            true);
-        appendVisibleRow(visibleLine.constData());
+        if (valueRows) {
+            QVector<quint16> visibleValues(destWidth, WaterfallValue::kNoData);
+            remapHistoryRowInto(visibleValues.data(), values.constData(),
+                                destWidth, std::identity{},
+                                rowCenterMhz, rowBandwidthMhz,
+                                m_centerMhz, m_bandwidthMhz,
+                                true);
+            WaterfallValue::colorizeRow(visibleLine.data(),
+                                        visibleValues.constData(), destWidth,
+                                        waterfallValueWindow(valueRow.scale),
+                                        waterfallValuePalette());
+            appendVisibleRow(visibleLine.constData(), -1.0, -1.0, true, nullptr,
+                             -1.0, -1.0,
+                             {visibleValues.constData(), nullptr, valueRow.scale});
+        } else {
+            remapHistoryRowInto(visibleLine.data(), levels.constData(), destWidth,
+                                [&colorLut](quint8 level) {
+                                    return colorLut[level];
+                                },
+                                rowCenterMhz, rowBandwidthMhz,
+                                m_centerMhz, m_bandwidthMhz,
+                                true);
+            appendVisibleRow(visibleLine.constData());
+        }
     } else {
         rebuildWaterfallViewport();
     }
@@ -13957,6 +14411,7 @@ void SpectrumWidget::releaseWaterfallFramePipelineResources()
             resource->deleteLater();
         }
     };
+    releaseWaterfallValueResources();
     releaseAfterFrame(std::exchange(m_wfFramePipeline, nullptr));
     releaseAfterFrame(std::exchange(m_wfFrameSrb, nullptr));
     releaseAfterFrame(std::exchange(m_wfFrameTex, nullptr));
@@ -13966,6 +14421,246 @@ void SpectrumWidget::releaseWaterfallFramePipelineResources()
     m_wfFrameTexDirty = true;
     m_wfPipelineMode = WaterfallPipelineMode::Legacy;
     m_wfFrameUpload.clear();
+}
+
+void SpectrumWidget::releaseWaterfallValueResources()
+{
+    // deleteLater() for the same reason as the frame resources above.
+    const auto releaseAfterFrame = [](QRhiResource* resource) {
+        if (resource) {
+            resource->deleteLater();
+        }
+    };
+    releaseAfterFrame(std::exchange(m_wfValuePipeline, nullptr));
+    releaseAfterFrame(std::exchange(m_wfValueSrb, nullptr));
+    releaseAfterFrame(std::exchange(m_wfValueTex, nullptr));
+    releaseAfterFrame(std::exchange(m_wfSupplementalValueTex, nullptr));
+    releaseAfterFrame(std::exchange(m_wfValueWindowTex, nullptr));
+    releaseAfterFrame(std::exchange(m_wfValuePaletteTex, nullptr));
+    releaseAfterFrame(std::exchange(m_wfValuePaletteSampler, nullptr));
+    m_wfValueSrbFrameTex = nullptr;
+    m_wfValueWindowUpload.clear();
+}
+
+bool SpectrumWidget::createWaterfallValueResources()
+{
+    releaseWaterfallValueResources();
+    const auto fail = [this](const QString& reason) {
+        // Not retried until the QRhi is rebuilt; the CPU maps the rows instead.
+        m_wfValuePathFailed = true;
+        m_wfValueFallbackReason = reason;
+        qCWarning(lcGui)
+            << "SpectrumWidget: mapping 16-bit waterfall rows on the CPU:"
+            << reason;
+        return false;
+    };
+    QRhi* r = rhi();
+    if (!r->isTextureFormatSupported(QRhiTexture::R16, {})) {
+        return fail(QStringLiteral("R16 texture unsupported"));
+    }
+
+    const QSize rowsSize(m_wfGpuTexW, m_wfGpuTexH);
+    std::unique_ptr<QRhiTexture> values(
+        r->newTexture(QRhiTexture::R16, rowsSize));
+    std::unique_ptr<QRhiTexture> supplementalValues(
+        r->newTexture(QRhiTexture::R16, rowsSize));
+    std::unique_ptr<QRhiTexture> windows(r->newTexture(
+        QRhiTexture::RGBA32F, QSize(1, m_wfGpuTexH)));
+    std::unique_ptr<QRhiTexture> palette(r->newTexture(
+        QRhiTexture::RGBA8, QSize(WaterfallValue::kPaletteSize, 1)));
+    std::unique_ptr<QRhiSampler> paletteSampler(r->newSampler(
+        QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
+        QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+    if (!values->create() || !supplementalValues->create()
+        || !windows->create() || !palette->create()
+        || !paletteSampler->create()) {
+        return fail(QStringLiteral("16-bit row texture creation failed"));
+    }
+
+    using Binding = QRhiShaderResourceBinding;
+    std::unique_ptr<QRhiShaderResourceBindings> bindings(
+        r->newShaderResourceBindings());
+    bindings->setBindings({
+        Binding::uniformBuffer(0, Binding::FragmentStage, m_wfUbo),
+        Binding::sampledTexture(1, Binding::FragmentStage,
+                                values.get(), m_wfFrameSampler),
+        Binding::sampledTexture(2, Binding::FragmentStage,
+                                m_wfFrameTex, m_wfFrameSampler),
+        Binding::sampledTexture(3, Binding::FragmentStage,
+                                supplementalValues.get(), m_wfFrameSampler),
+        Binding::sampledTexture(4, Binding::FragmentStage,
+                                windows.get(), m_wfFrameSampler),
+        Binding::sampledTexture(5, Binding::FragmentStage,
+                                palette.get(), paletteSampler.get()),
+    });
+    if (!bindings->create()) {
+        return fail(QStringLiteral("16-bit row bindings creation failed"));
+    }
+
+    const QShader vertexShader = loadShader(
+        ":/shaders/resources/shaders/texturedquad.vert.qsb");
+    const QShader fragmentShader = loadShader(
+        ":/shaders/resources/shaders/texturedquad_rowvalues.frag.qsb");
+    if (!vertexShader.isValid() || !fragmentShader.isValid()) {
+        return fail(QStringLiteral("16-bit row shader load failed"));
+    }
+    QRhiVertexInputLayout layout;
+    layout.setBindings({{4 * sizeof(float)}});
+    layout.setAttributes({
+        {0, 0, QRhiVertexInputAttribute::Float2, 0},
+        {0, 1, QRhiVertexInputAttribute::Float2, 2 * sizeof(float)},
+    });
+    std::unique_ptr<QRhiGraphicsPipeline> pipeline(r->newGraphicsPipeline());
+    pipeline->setShaderStages({
+        {QRhiShaderStage::Vertex, vertexShader},
+        {QRhiShaderStage::Fragment, fragmentShader},
+    });
+    pipeline->setVertexInputLayout(layout);
+    pipeline->setTopology(QRhiGraphicsPipeline::TriangleStrip);
+    pipeline->setShaderResourceBindings(bindings.get());
+    pipeline->setRenderPassDescriptor(renderTarget()->renderPassDescriptor());
+    if (!pipeline->create()) {
+        return fail(QStringLiteral("16-bit row pipeline creation failed"));
+    }
+
+    m_wfValueTex = values.release();
+    m_wfSupplementalValueTex = supplementalValues.release();
+    m_wfValueWindowTex = windows.release();
+    m_wfValuePaletteTex = palette.release();
+    m_wfValuePaletteSampler = paletteSampler.release();
+    m_wfValueSrb = bindings.release();
+    m_wfValuePipeline = pipeline.release();
+    m_wfValueSrbFrameTex = m_wfFrameTex;
+    m_wfValuePaletteTexToken = ~0ull;
+    m_wfValueWindowDirty = true;
+    m_wfTexFullUpload = true;
+    m_wfValueFallbackReason.clear();
+    return true;
+}
+
+bool SpectrumWidget::updateWaterfallValuePath()
+{
+    // Decides, once per frame, whether the shader or the CPU colors the rows.
+    bool active = false;
+    if (m_wfScrollback.enabled) {
+        releaseWaterfallValueResources();
+    } else if (m_wfPipelineMode == WaterfallPipelineMode::RowFrequencyFrames
+               && m_wfFrameTexReady && !m_wfValuePathFailed) {
+        const bool current = m_wfValuePipeline
+            && m_wfValueTex->pixelSize() == QSize(m_wfGpuTexW, m_wfGpuTexH)
+            && m_wfValueSrbFrameTex == m_wfFrameTex;
+        active = current || createWaterfallValueResources();
+    }
+    if (active != m_wfValuePathActive) {
+        m_wfValuePathActive = active;
+        m_wfTexFullUpload = true;
+        if (!active && !m_wfScrollback.enabled) {
+            // The shader applied the controls, so m_waterfall can be behind.
+            recolorWaterfallViewport();
+        }
+    }
+    return active;
+}
+
+void SpectrumWidget::uploadWaterfallValueRows(QRhiResourceUpdateBatch* batch)
+{
+    const int width = m_wfGpuTexW;
+    const int height = m_wfGpuTexH;
+    m_wfVisibleValues.ensure(width, height);
+    const quint32 rowBytes = static_cast<quint32>(width) * sizeof(quint16);
+    const auto describe = [&](const quint16* samples, int firstRow, int rows) {
+        QRhiTextureSubresourceUploadDescription desc(
+            samples, rowBytes * static_cast<quint32>(rows));
+        desc.setDataStride(rowBytes);
+        desc.setSourceSize(QSize(width, rows));
+        desc.setDestinationTopLeft(QPoint(0, firstRow));
+        return QRhiTextureUploadEntry(0, 0, desc);
+    };
+
+    const bool perfEnabled = PerfTelemetry::instance().enabled();
+    if (m_wfTexFullUpload) {
+        batch->uploadTexture(
+            m_wfValueTex, describe(m_wfVisibleValues.primaryRow(0), 0, height));
+        batch->uploadTexture(
+            m_wfSupplementalValueTex,
+            describe(m_wfVisibleValues.supplementalRow(0), 0, height));
+        m_panStats.wfUploadBytes += 2ull * rowBytes * height;
+        if (perfEnabled) {
+            PerfTelemetry::instance().recordGpuUpload(
+                PerfTelemetry::GpuUploadKind::WaterfallFull);
+        }
+        m_wfTexFullUpload = false;
+    } else if (m_wfWriteRow != m_wfLastUploadedRow) {
+        QVector<QRhiTextureUploadEntry> entries;
+        QVector<QRhiTextureUploadEntry> supplementalEntries;
+        int row = m_wfLastUploadedRow;
+        for (int i = 0; i < height && row != m_wfWriteRow; ++i) {
+            row = (row - 1 + height) % height;
+            entries.append(
+                describe(m_wfVisibleValues.primaryRow(row), row, 1));
+            supplementalEntries.append(
+                describe(m_wfVisibleValues.supplementalRow(row), row, 1));
+        }
+        QRhiTextureUploadDescription uploadDesc;
+        uploadDesc.setEntries(entries.cbegin(), entries.cend());
+        batch->uploadTexture(m_wfValueTex, uploadDesc);
+        QRhiTextureUploadDescription supplementalUploadDesc;
+        supplementalUploadDesc.setEntries(supplementalEntries.cbegin(),
+                                          supplementalEntries.cend());
+        batch->uploadTexture(m_wfSupplementalValueTex, supplementalUploadDesc);
+        m_panStats.wfUploadBytes += 2ull * rowBytes * entries.size();
+        if (perfEnabled) {
+            PerfTelemetry::instance().recordGpuUpload(
+                PerfTelemetry::GpuUploadKind::WaterfallIncremental);
+        }
+    }
+    m_wfLastUploadedRow = m_wfWriteRow;
+    m_wfRowsSinceUpload = 0;
+}
+
+void SpectrumWidget::uploadWaterfallValueMapping(QRhiResourceUpdateBatch* batch)
+{
+    const quint64 token = waterfallPaletteToken();
+    if (m_wfValuePaletteTexToken != token) {
+        const QVector<QRgb>& palette = waterfallValuePalette();
+        const QImage image =
+            QImage(reinterpret_cast<const uchar*>(palette.constData()),
+                   WaterfallValue::kPaletteSize, 1,
+                   WaterfallValue::kPaletteSize * static_cast<int>(sizeof(QRgb)),
+                   QImage::Format_RGB32)
+                .convertToFormat(QImage::Format_RGBA8888);
+        batch->uploadTexture(
+            m_wfValuePaletteTex,
+            QRhiTextureUploadEntry(
+                0, 0, QRhiTextureSubresourceUploadDescription(image)));
+        m_wfValuePaletteTexToken = token;
+    }
+
+    if (!m_wfValueWindowDirty) {
+        return;
+    }
+    const int height = m_wfGpuTexH;
+    const WaterfallValue::Controls controls = waterfallValueControls();
+    m_wfValueWindowUpload.resize(height * 4);
+    for (int row = 0; row < height; ++row) {
+        const WaterfallValue::CodeWindow window = WaterfallValue::codeWindow(
+            m_wfVisibleValues.scales.value(row), controls);
+        // The sampler returns code / kMaxCode.
+        m_wfValueWindowUpload[row * 4] =
+            window.lowCode / WaterfallValue::kMaxCode;
+        m_wfValueWindowUpload[row * 4 + 1] =
+            window.levelPerCode * WaterfallValue::kMaxCode;
+        m_wfValueWindowUpload[row * 4 + 2] = static_cast<float>(m_wfGpuTexW);
+        m_wfValueWindowUpload[row * 4 + 3] = 0.0f;
+    }
+    const quint32 bytes = static_cast<quint32>(
+        m_wfValueWindowUpload.size() * static_cast<qsizetype>(sizeof(float)));
+    QRhiTextureSubresourceUploadDescription desc(
+        m_wfValueWindowUpload.constData(), bytes);
+    desc.setSourceSize(QSize(1, height));
+    batch->uploadTexture(m_wfValueWindowTex, QRhiTextureUploadEntry(0, 0, desc));
+    m_panStats.wfUploadBytes += bytes;
+    m_wfValueWindowDirty = false;
 }
 
 bool SpectrumWidget::ensureColorOnlyRenderTarget()
@@ -15288,7 +15983,11 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             && m_wfFrameTexReady
             && m_wfSupplementalGpuTex != nullptr
             && m_waterfallSupplemental.size() == m_waterfall.size();
-        if (m_wfTexFullUpload && waterfallTextureMatchesSource) {
+        const bool waterfallValuePath =
+            waterfallTextureMatchesSource && updateWaterfallValuePath();
+        if (waterfallValuePath) {
+            uploadWaterfallValueRows(batch);
+        } else if (m_wfTexFullUpload && waterfallTextureMatchesSource) {
             // Full upload (init or resize)
             QImage rgba = m_waterfall.convertToFormat(QImage::Format_RGBA8888);
             QRhiTextureSubresourceUploadDescription desc(rgba);
@@ -15309,6 +16008,7 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             if (perfEnabled)
                 PerfTelemetry::instance().recordGpuUpload(PerfTelemetry::GpuUploadKind::WaterfallFull);
             m_wfLastUploadedRow = m_wfWriteRow;
+            m_wfRowsSinceUpload = 0;
             m_wfTexFullUpload = false;
         } else if (waterfallTextureMatchesSource
                    && m_wfWriteRow != m_wfLastUploadedRow) {
@@ -15379,6 +16079,7 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                 }
             }
             m_wfLastUploadedRow = m_wfWriteRow;
+            m_wfRowsSinceUpload = 0;
         }
 
         const double maxReferenceDriftMhz = std::max(
@@ -15391,6 +16092,7 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
         if (waterfallTextureMatchesSource
             && m_wfPipelineMode == WaterfallPipelineMode::RowFrequencyFrames
             && m_wfFrameTexReady && m_wfFrameTexDirty) {
+            m_wfValueWindowDirty = true;
             prepareWaterfallFrameUpload();
             QRhiTextureSubresourceUploadDescription frameDesc(
                 m_wfFrameUpload.constData(),
@@ -15401,6 +16103,9 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             m_panStats.wfUploadBytes += static_cast<quint64>(
                 m_wfFrameUpload.size() * static_cast<int>(sizeof(float)));
             m_wfFrameTexDirty = false;
+        }
+        if (waterfallValuePath) {
+            uploadWaterfallValueMapping(batch);
         }
     }
 
@@ -16650,10 +17355,14 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
         m_wfPipelineMode == WaterfallPipelineMode::RowFrequencyFrames
         && m_wfFramePipeline && m_wfFrameSrb && m_wfFrameTexReady
         && m_wfSupplementalGpuTex != nullptr;
-    QRhiGraphicsPipeline* waterfallPipeline = useRowFrequencyPipeline
-        ? m_wfFramePipeline : m_wfPipeline;
-    QRhiShaderResourceBindings* waterfallSrb = useRowFrequencyPipeline
-        ? m_wfFrameSrb : m_wfSrb;
+    const bool useValuePipeline =
+        useRowFrequencyPipeline && m_wfValuePathActive && m_wfValuePipeline;
+    QRhiGraphicsPipeline* waterfallPipeline = useValuePipeline
+        ? m_wfValuePipeline
+        : useRowFrequencyPipeline ? m_wfFramePipeline : m_wfPipeline;
+    QRhiShaderResourceBindings* waterfallSrb = useValuePipeline
+        ? m_wfValueSrb
+        : useRowFrequencyPipeline ? m_wfFrameSrb : m_wfSrb;
     if (waterfallPipeline && waterfallSrb) {
         cb->setGraphicsPipeline(waterfallPipeline);
         cb->setShaderResources(waterfallSrb);
@@ -16885,6 +17594,8 @@ void SpectrumWidget::releaseResources()
     delete m_wfGpuTex;       m_wfGpuTex = nullptr;
     delete m_wfSampler;      m_wfSampler = nullptr;
     m_wfPipelineFallbackReason.clear();
+    m_wfValuePathFailed = false;
+    m_wfValueFallbackReason.clear();
 
     delete m_ovPipeline;     m_ovPipeline = nullptr;
     delete m_ovSrb;          m_ovSrb = nullptr;

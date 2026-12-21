@@ -1,5 +1,7 @@
 #include "DssRenderer.h"
 
+#include "WaterfallScrollback.h"
+
 #include <QPainter>
 #include <QPolygonF>
 
@@ -570,6 +572,26 @@ void DssRenderer::setHistoryCapacityRows(int rows)
         m_historySmoothing.reset();
     }
     resetHistorySmoothing();
+}
+
+void DssRenderer::trimHistory(int rows)
+{
+    rows = std::max(0, rows);
+    if (rows >= m_historyRowCount) {
+        return;
+    }
+    m_historyRowCount = rows;
+    for (int chunkIdx = 0; chunkIdx < m_historyChunks.size(); ++chunkIdx) {
+        if (AetherSDR::WaterfallScrollback::ringRowsTouchChunk(
+                m_historyWriteRow, rows, m_historyCapacityRows,
+                chunkIdx * kHistoryChunkRows, historyChunkRowCount(chunkIdx))) {
+            continue;
+        }
+        m_historyChunks[chunkIdx] = HistoryChunk{};
+        if (chunkIdx < m_historySupplementalChunks.size()) {
+            m_historySupplementalChunks[chunkIdx] = HistoryChunk{};
+        }
+    }
 }
 
 bool DssRenderer::historyStorageMatchesCapacity() const

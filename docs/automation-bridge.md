@@ -1746,6 +1746,7 @@ comparing screenshots.
    "wfBlackLevel":15,"wfAutoBlack":true,"wfAutoBlackOffset":50,
    "wfAutoBlackRadioSide":false,"effectiveWfAutoBlackRadioSide":false,
    "wfColorGain":50,"wfLineDuration":100,
+   "wfScrollbackEnabled":true,"wfScrollbackMinutes":20,
    "backgroundImage":":/bg-default.jpg","backgroundOpacity":80,
    "backgroundFillColor":"#0a0a14",
    "freqGridSpacing":0,"freqScaleFontPt":8,"wfColorScheme":0,
@@ -4528,7 +4529,7 @@ Actions:
 | `snapshot` | optional pan target | Read `live`, current center/bandwidth MHz, waterfall/DSS history row counts, visible DSS row count, the current front-row peak bin/min/max/span, localized plateau metrics (`dssVisibleFrontMinValueBins`, `dssVisibleFrontLongestFlatRunBins`, and visible maxima), flat/non-flat visible-row counts, and the waterfall time-marker state (`waterfallTimeMarkerSeconds`, `waterfallTimeMarkers`). |
 | `reset` | `native` or `kiwi` | Clear the selected stream's current/history rows and make that stream active for subsequent injection. |
 | `inject` | `<count> <firstPeakBin> <stepBin> [native\|kiwi [rowLowMhz rowHighMhz]]` | Add synthetic rows with one strong peak per row. `count` is rejected if it exceeds the retained waterfall history capacity. Native injection adds one fallback-style waterfall/DSS row per input row; Kiwi injection drives `updateKiwiSdrWaterfallRow()`. Kiwi frame arguments override the source row's frequency span, so tests can cover partial-overlap rows. |
-| `scrollback` | `<offsetRows>` | Enter waterfall history mode and rebuild the 3D surface using the same offset. |
+| `scrollback` | `<offsetRows>` | Enter waterfall history mode and rebuild the 3D surface using the same offset. Fails with `waterfall scrollback is off` when Display → **Scrollback** is off. |
 | `live` | none | Return to live mode. |
 
 The paused/live-history assertion is: enter `scrollback`, inject more rows,
@@ -4538,6 +4539,20 @@ on the same paused historical row, then set `scrollback 0` and confirm the newly
 injected peak becomes visible. The total row counts are still returned, but the
 `*RowsAdded` fields are the deterministic assertion surface if live data is also
 arriving between bridge requests.
+
+### Waterfall scrollback state
+
+`dss snapshot` also reports the Display → **Scrollback** row (#8077), which is
+driven with `invoke displayWfScrollbackBtn click` and
+`invoke displayWfScrollbackSlider setValue <minutes>`:
+
+| field | meaning |
+|---|---|
+| `waterfallScrollbackEnabled` / `waterfallScrollbackMinutes` | The saved setting for this pan. |
+| `waterfallSampleBits` | `8` with scrollback on, `16` with it off. |
+| `waterfallHistorySpanMs` | Time between the newest and oldest kept rows. |
+| `waterfallValuePipeline` | `true` when the shader maps 16-bit rows. `false` with scrollback off means the CPU does. |
+| `waterfallValueFallbackReason` | Why the shader path is unavailable; empty otherwise. |
 
 ### Waterfall time markers
 

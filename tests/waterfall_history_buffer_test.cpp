@@ -95,6 +95,35 @@ int main()
         return fail("discardRows did not release chunks while retaining shape");
     }
 
+    // Rows 590..599 then 0..9 are kept: the ends of the ring stay, and the chunk
+    // between them goes.
+    history.writableRow(599);
+    history.writableRow(300);
+    history.writableRow(0)[0] = 5;
+    history.releaseExpiredChunks(590, 20);
+    if (history.allocatedChunkCount() != 2 || history.row(300) != nullptr
+        || !history.row(599) || !history.row(0) || history.row(0)[0] != 5) {
+        return fail("releasing expired chunks did not keep exactly the live rows");
+    }
+
+    history.configure(4, 600, WaterfallHistoryBuffer::Format::Value16);
+    if (history.allocatedBytes() != 0 || history.writableRow(0) != nullptr
+        || history.writableValueRow(599) == nullptr) {
+        return fail("changing format did not start an empty 16-bit ring");
+    }
+    quint16* values = history.writableValueRow(599);
+    for (int x = 0; x < 4; ++x) {
+        values[x] = static_cast<quint16>(1000 * (x + 1));
+    }
+    if (history.row(599) != nullptr
+        || history.allocatedBytes() != (600 - 512) * 4 * 2) {
+        return fail("a 16-bit row was not stored as two bytes a sample");
+    }
+    if (!history.resizeWidth(2) || history.valueRow(599)[0] != 1000
+        || history.valueRow(599)[1] != 3000) {
+        return fail("width resize did not preserve 16-bit samples");
+    }
+
     history.reset();
     if (history.isConfigured() || history.writableRow(0) != nullptr) {
         return fail("reset did not clear the logical history shape");

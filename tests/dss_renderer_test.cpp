@@ -1026,8 +1026,38 @@ int testSurfaceProjection()
 
 } // namespace
 
+int testTrimHistory()
+{
+    DssRenderer renderer;
+    renderer.setHistoryCapacityRows(1024);
+    for (int i = 0; i < 700; ++i) {
+        renderer.appendHistoryRow(rowWithPeak(i), 14.0, 1.0, -200.0f, {}, 0, 0, true);
+    }
+    const quint64 fullBytes = renderer.historyStorageBytes();
+    renderer.trimHistory(800);
+    if (renderer.historyRowCount() != 700
+        || renderer.historyStorageBytes() != fullBytes) {
+        return fail("trimming above the row count changed history");
+    }
+    renderer.trimHistory(200);
+    if (renderer.historyRowCount() != 200
+        || renderer.historyStorageBytes() >= fullBytes) {
+        return fail("trimming did not free expired history chunks");
+    }
+    renderer.rebuildVisibleFromHistory(150, 14.0, 1.0, -200.0f);
+    if (renderer.rowDataRing(renderer.headRing())[699 - 150] != -30.0f) {
+        return fail("trimming moved the rows it kept");
+    }
+    renderer.appendHistoryRow(rowWithPeak(900), 14.0, 1.0, -200.0f, {}, 0, 0, true);
+    if (renderer.historyRowCount() != 201) {
+        return fail("history did not grow again after a trim");
+    }
+    return 0;
+}
+
 int main()
 {
+    if (int rc = testTrimHistory(); rc != 0) { return rc; }
     if (int rc = testLazyStorageAndChunkWrap(); rc != 0) { return rc; }
     if (int rc = testCoherentCaptureHistory(); rc != 0) { return rc; }
     if (int rc = testFrequencyReprojection(); rc != 0) {
