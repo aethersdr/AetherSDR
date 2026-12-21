@@ -43,7 +43,6 @@ public:
     void setTuneAllowed(bool on);
     void setReadsEnabled(bool on);
     void setControlAllowed(bool on);
-    void setTelemetryPreference(int value);
     void setTransmitting(bool on);
 
     void requestTune();

@@ -338,6 +338,9 @@ QString Mfj998Applet::refusalText(const QString& reason) const
     if (reason == QLatin1String("tunelow")) {
         return tr("Under 5 W on the line: the tuner needs at least 5 W to tune (MFJ-998 manual).");
     }
+    if (reason == QLatin1String("notsteady")) {
+        return tr("TUNE needs a steady carrier: the MFJ-998 manual says to tune on a CW, FM or AM carrier, not SSB voice.");
+    }
     if (reason == QLatin1String("tunehigh")) {
         return tr("Over 100 W on the line: the MFJ-998 manual allows at most 100 W while tuning. Tune at about 10-30 W with any amplifier bypassed.");
     }

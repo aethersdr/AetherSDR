@@ -74,6 +74,19 @@ void testGarbage()
     Decoder d;
     auto a = d.feed(hex("12 FE 34"));
     report("stray bytes reported", a.size() == 3 && a[0].kind == EventKind::Stray && a[1].kind == EventKind::Stray && a[2].kind == EventKind::Stray);
+    {
+        // A stray FF must not swallow the frame or the record after it.
+        Decoder f;
+        auto x = f.feed(hex("FF FE FE 10 43 01 00 AC FD"));
+        report("stray FF before a frame", x.size() == 2 && x[0].kind == EventKind::Stray && x[1].kind == EventKind::Frame
+            && frameName(x[1].bytes).contains("network"));
+        auto y = f.feed(hex("FF 00 FF 00 00 00 00 1C"));
+        // (A record cut short: its FF and 00 go as stray, the next record whole.)
+        report("stray FF before a record", y.size() == 3 && y[0].kind == EventKind::Stray && y[0].bytes.size() == 1
+            && y[2].kind == EventKind::Record && y[2].flags == 0x1C);
+        auto z = f.feed(hex("FF FB"));
+        report("stray FF before FB", z.size() == 2 && z[0].kind == EventKind::Stray && z[1].kind == EventKind::Sleep);
+    }
     QByteArray junk = hex("FE FE");
     junk.append(QByteArray(45, '\x11'));
     auto b = d.feed(junk);
@@ -223,9 +236,7 @@ void testReads()
     }
     report("error cleared by the next reply", errShown && k.status().lastError == -1);
 
-    // Auto-status (probe r5, 2026-12-15): 21 16 00 02 echoed, 11 16 read back,
-    // then an FF record every 200 ms while keyed.
-    report("auto-status frame", autoStatusCommand(0x00, 0x02) == hex("FE FE 21 16 00 02 C7 FD") && autoStatusCommand(0x10, 0x01) == hex("FE FE 21 16 10 01 B8 FD") && autoStatusCommand(0x30, 0x05) == hex("FE FE 21 16 30 05 94 FD"));
+    // Auto-status (11 16): read only; 00 02 = a report every 200 ms while keyed.
     report("auto-status read", queryCommand(Query::AutoStatus) == hex("FE FE 11 16 00 00 D9 FD") && replyValue(hex("FE FE 11 16 00 02 D7 FD"), Query::AutoStatus) == 0x0002 && replyValue(hex("FE FE 11 16 30 05 A4 FD"), Query::AutoStatus) == 0x3005 && frameName(hex("FE FE 11 16 00 02 D7 FD")) == "auto-status 00 02");
     Tracker s;
     Decoder d4;
@@ -354,12 +365,7 @@ void testReference()
            && controlCommand(Control::CDown, 1) == hex("FE FE 02 01 00 01 FC FD")
            && controlCommand(Control::LUp, 1) == hex("FE FE 03 00 00 01 FC FD")
            && controlCommand(Control::LDown, 1) == hex("FE FE 03 01 00 01 FB FD")
-           && controlCommand(Control::CSideToggle, 0) == hex("FE FE 04 00 00 00 FC FD")
-           && autoStatusCommand(0x10, 0x01) == hex("FE FE 21 16 10 01 B8 FD")
-           && autoStatusCommand(0x00, 0x02) == hex("FE FE 21 16 00 02 C7 FD")
-           && autoStatusCommand(0x30, 0x05) == hex("FE FE 21 16 30 05 94 FD")
-           && isKnownTelemetry(kTelemetry100) && isKnownTelemetry(kTelemetry200) && isKnownTelemetry(kTelemetry500)
-           && !isKnownTelemetry(0x0000));
+           && controlCommand(Control::CSideToggle, 0) == hex("FE FE 04 00 00 00 FC FD"));
     report("ref: 11 15 read and the 57600 reply (FE FE 11 15 04 00 D6 FD)",
            queryCommand(Query::SerialSpeed) == hex("FE FE 11 15 00 00 DA FD")
                && isReplyTo(hex("FE FE 11 15 04 00 D6 FD"), Query::SerialSpeed)

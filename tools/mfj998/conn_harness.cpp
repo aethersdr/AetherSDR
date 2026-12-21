@@ -33,9 +33,6 @@ int main(int argc, char** argv)
     Mfj998Connection c;
     const QByteArray which(argv[2]);
     c.setControlAllowed(which != "off");
-    if (which == "tel200") {
-        c.setTelemetryPreference(Mfj998::kTelemetry200);
-    }
     static QByteArray lastSsb, lastCmd;
     QObject::connect(&c, &Mfj998Connection::statusChanged, [&](const QJsonObject& o) {
         if (which == "ssb") {
@@ -97,6 +94,13 @@ int main(int argc, char** argv)
                 QString w;
                 say("restore", c.requestRestore(&w), w);
             });
+        } else if (which == "tunessb") {
+            // mock ssb: words of 0.4 s with 0 W reports between them. TUNE
+            // in the second word: refused (no steady carrier, manual: tune
+            // on a CW, FM or AM carrier).
+            c.setTuneAllowed(true);
+            ok = true;
+            QTimer::singleShot(1550, [&]() { QString w; say("tune during SSB", c.requestTune(&w), w); });
         } else if (which == "storeafter") {
             // mock badburst: a carrier at SWR 3.5 from 7 s; STORE with no RF
             // after it is refused (manual: over 3.0 is not stored).
@@ -203,11 +207,11 @@ int main(int argc, char** argv)
     const int secs = argc > 3 ? atoi(argv[3]) : 14;
     QTimer::singleShot(secs * 1000 - 200, [&]() {
         const QJsonObject o = c.snapshot();
-        std::printf("END net=%s sticky=%s freq=%s swrRead=%s snapshot=%s tel=%d tune=%s\n",
+        std::printf("END net=%s sticky=%s freq=%s swrRead=%s snapshot=%s tune=%s\n",
                     qPrintable(o["network"].toString("-")),
                     o.contains("stickyTune") ? (o["stickyTune"].toBool() ? "on" : "off") : "-",
                     compact(o["frequency"]).constData(), compact(o["swrRead"]).constData(),
-                    compact(o["bypassSnapshot"]).constData(), o["telemetrySetting"].toInt(),
+                    compact(o["bypassSnapshot"]).constData(),
                     compact(o["lastTune"]).constData());
         std::fflush(stdout);
     });

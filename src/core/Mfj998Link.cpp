@@ -100,11 +100,6 @@ void Mfj998Link::setControlAllowed(bool on)
     call([on](Mfj998Connection* e) { e->setControlAllowed(on); });
 }
 
-void Mfj998Link::setTelemetryPreference(int value)
-{
-    call([value](Mfj998Connection* e) { e->setTelemetryPreference(value); });
-}
-
 void Mfj998Link::setTransmitting(bool on)
 {
     call([on](Mfj998Connection* e) { e->setTransmitting(on); });

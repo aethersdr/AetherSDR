@@ -156,19 +156,11 @@ enum class Query { Capacitance,
     Frequency,  // 11 80
     SerialSpeed };  // 11 15: the tuner's serial-speed setting, index 00-04
 
-// Auto-status (power telemetry), 21 16 b3 b4 / read 11 16. Tested on this
-// 998 (firmware 1208) 2026-12-15, probe r5: each setting was echoed and read
-// back; with RF the tuner then sends an FF record every b4 x 100 ms
-// (00 02 -> 200 ms, 10 01 -> 100 ms, 30 05 -> 500 ms), none without RF and
-// none after FB. The tuner was found at 00 00 (records only at wake / flag
-// change / RF off). b3's meaning is unknown: only these three are sent.
-// AetherSDR writes one only when the operator chose it in Setup.
-inline constexpr int kTelemetry100 = 0x1001, kTelemetry200 = 0x0002, kTelemetry500 = 0x3005;
-inline bool isKnownTelemetry(int v)
-{
-    return v == kTelemetry100 || v == kTelemetry200 || v == kTelemetry500;
-}
-QByteArray autoStatusCommand(quint8 b3, quint8 b4);
+// Power reports (auto-status), read 11 16: with RF the tuner sends an FF
+// record every b4 x 100 ms (00 02 -> 200 ms, 10 01 -> 100 ms, 30 05 ->
+// 500 ms). Read only: the rate is the operator's front-panel setting (200 ms
+// recommended by the integration handoff), and no write builder exists for
+// 21 16 - any settings write takes the tuner out of bypass.
 
 // The serial speed: 4800 8N1 only (the tuner's default, and the only speed
 // the integration handoff tested). The tuner's speed setting (11 15, index

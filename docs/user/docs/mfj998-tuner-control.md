@@ -29,10 +29,9 @@ AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune on
 1. Open **Settings → Radio Setup... → Peripherals**, click **Add** and pick **MFJ-998 IntelliTuner**.
 2. Pick the tuner's port in **Address/Serial Port** and click **Connect**.
 3. Under **MFJ-998 options**, choose what AetherSDR may do:
-   - **Read L, C, antenna and relay** (on by default): reads the tuner's settings while it is idle and the radio is receiving.
+   - **Read L, C, antenna and relay** (on by default): reads the tuner's settings while it is idle and the radio is receiving. They are read again after every over, once a minute, and whenever the tuner's power reports show the network or the antenna changing by itself (front panel, memory recall, AUTO).
    - **Allow TUNE** (off by default): enables the applet's **TUNE** key.
    - **Allow control writes** (off by default): enables the L and C steps, the capacitor side, **BYPASS** / **RESTORE**, antenna, amplifier relay, AUTO / SEMI and **STORE**. With control writes off, AetherSDR writes nothing to the tuner.
-   - **Power reports while keyed** (**As found** by default): how often the tuner sends its power reading while RF is on the line. **As found** writes nothing and uses the tuner's own setting. **Every 100 ms**, **Every 200 ms** or **Every 500 ms** is written to the tuner when it differs, and only with control writes allowed.
 4. The **MFJ** button appears in the applet bar, under **Transmit**, while the port is open.
 
 ## Using the applet
@@ -124,7 +123,6 @@ Every command follows a wake byte, with the timing measured on the station:
 | Read L, C, antenna and relay | on | `Mfj998 → Reads` |
 | Allow TUNE | off | `Mfj998 → AllowTune` |
 | Allow control writes | off | `Mfj998 → AllowControl` |
-| Power reports while keyed | As found | `Mfj998 → TelemetryMs` (0 = as found) |
 
 Log messages are in the **MFJ-998 Tuner** category (`aether.mfj998`): reads, each write and its read-back, the bypass snapshot and why RESTORE stopped being offered, refusals, anything unexpected from the tuner, wakes the tuner did not answer, frames the program sent late or did not send because the moment after the wake had passed, reads sent again, and one line per over.
 
@@ -149,10 +147,10 @@ The tuner has not been read yet. Reads run only while the tuner is idle, the rad
 ### L, C, STORE or TUNE are refused on the air
 
 - **L or C**: the power is 20 W or more, was 20 W or more in the last 1.2 s, or the tuner has not reported power in the last second. Reduce power below 20 W.
-- **TUNE**: the power is under 5 W or over 100 W, or the tuner reports its Amplifier Bypass Control off. Key about 10-30 W with any amplifier bypassed, and turn the Amplifier Bypass Control on at the tuner (MODE + L-UP + L-DN).
+- **TUNE**: the power is under 5 W or over 100 W, the carrier is not steady (SSB voice: the manual says to tune on a CW, FM or AM carrier), or the tuner reports its Amplifier Bypass Control off. Key about 10-30 W with any amplifier bypassed, and turn the Amplifier Bypass Control on at the tuner (MODE + L-UP + L-DN).
 - **STORE**: the tuner's SWR reading (this carrier's, or the last one with no RF) is over 3.0.
 
-If the tuner sends no power reports while keyed, choose a setting under **Power reports while keyed** (with control writes allowed).
+If the tuner sends no power reports while keyed, set its power-report rate at the tuner's front panel (every 200 ms is recommended). AetherSDR reads this setting but never writes it: any settings change takes the tuner out of bypass.
 
 ### RESTORE is dimmed
 

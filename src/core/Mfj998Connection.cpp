@@ -76,8 +76,6 @@ Mfj998Connection::~Mfj998Connection()
 void Mfj998Connection::open(const QString& portName)
 {
     close();
-    m_telemetryTries = 0;
-    m_telemetryBlockLogged = false;
     m_portName = portName.trimmed();
     if (!m_portName.isEmpty()) {
         tryOpen();
@@ -91,6 +89,7 @@ void Mfj998Connection::close()
     m_tunePending = false;
     m_zeroAtMs = -1;
     m_lastRfMs = -1;
+    m_lastFlags = -1;
     m_verifyPending = false;  // a held state stays held until read
     m_reopenTimer->stop();
     m_pollTimer->stop();
@@ -248,6 +247,19 @@ void Mfj998Connection::onReadyRead()
                                               .arg(QString::number(e.flags, 16).rightJustified(2, QLatin1Char('0')).toUpper())
                                               .arg(m_tracker.status().awake ? 1 : 0);
             m_diagPrevRecMs = now;
+        }
+        if (e.kind == Mfj998::EventKind::Record) {
+            // Handoff rule 8: the network (0x10) or antenna (0x01) bit
+            // changed by itself (front panel, InstantRecall, AUTO): read the
+            // tuner again once the line is quiet (not during our own
+            // command: that reads back what it changed).
+            if (m_lastFlags >= 0 && ((e.flags ^ m_lastFlags) & 0x11) && m_pollState == PollState::Idle) {
+                qCInfo(lcMfj998).noquote() << QStringLiteral("MFJ-998: flags %1 -> %2 - reading the tuner again")
+                                                  .arg(m_lastFlags, 2, 16, QLatin1Char('0'))
+                                                  .arg(e.flags, 2, 16, QLatin1Char('0'));
+                schedulePoll(500);
+            }
+            m_lastFlags = e.flags;
         }
         if (e.kind == Mfj998::EventKind::Record) {
             // Handoff rule 1 evidence, from every report (the key-down one
@@ -449,43 +461,6 @@ void Mfj998Connection::onReadyRead()
                     } else {
                         commandResult(op.label, (v == op.before ? QStringLiteral("no change: ") : QStringLiteral("ok: ")) + was + now,
                             v >= 0 && v != op.before);
-                    }
-                }
-                // Power telemetry: the read cycle checks the auto-status
-                // setting and sets the chosen target when it is anything else
-                // (the tuner was found at 00 00; a power cycle may reset it).
-                // Only with control writes allowed: with them off nothing is
-                // ever written, and the tuner's own setting is used as found.
-                if (!op.write && !op.readback && !refused && op.query == Mfj998::Query::AutoStatus
-                    && m_telemetryWant >= 0) {
-                    const int want = m_telemetryWant;
-                    const int v = Mfj998::replyValue(e.bytes, op.query);
-                    if (!m_controlAllowed && v >= 0 && v != want && !m_telemetryBlockLogged) {
-                        m_telemetryBlockLogged = true;
-                        qCInfo(lcMfj998).noquote() << "MFJ-998: auto-status reads" << cfgHex(v)
-                                                   << QStringLiteral("(setting %1); not written, control writes are off").arg(cfgHex(want));
-                    }
-                    bool queued = false;  // a write already waiting (two reads in one round)
-                    for (const Op& q : m_pollQueue) {
-                        if (q.write && q.fn == 0x21 && q.sub == 0x16) {
-                            queued = true;
-                        }
-                    }
-                    if (m_controlAllowed && v >= 0 && v != want && m_telemetryTries < 3 && !queued) {
-                        ++m_telemetryTries;
-                        Op w;
-                        w.frame = Mfj998::autoStatusCommand(quint8(want >> 8), quint8(want));
-                        w.fn = 0x21;
-                        w.sub = 0x16;
-                        w.write = true;
-                        w.label = QStringLiteral("power telemetry (auto-status %1, was %2)").arg(cfgHex(want), cfgHex(v));
-                        Op r = readOp(Mfj998::Query::AutoStatus);
-                        r.readback = true;
-                        r.label = w.label;
-                        r.expect = want;
-                        r.before = v;
-                        m_pollQueue.append(w);
-                        m_pollQueue.append(r);
                     }
                 }
                 if (!m_unknownWhy.isEmpty() && !op.write && !refused && op.query == m_verifyQuery
@@ -1549,13 +1524,6 @@ bool Mfj998Connection::requestRestore(QString* reason)
     return true;
 }
 
-void Mfj998Connection::setTelemetryPreference(int value)
-{
-    m_telemetryWant = Mfj998::isKnownTelemetry(value) ? value : -1;
-    m_telemetryTries = 0;
-    m_telemetryBlockLogged = false;
-}
-
 // The SWR (10 40) at most once a second while RF is on the line, right
 // after a fresh power report: the tuner's own
 // reading, not one worked out from forward and reflected. Not during a tune
@@ -1688,6 +1656,13 @@ const char* Mfj998Connection::tuneReadiness() const
     if (w > kTuneMaxWatts) {
         return "tunehigh";
     }
+    // Manual: tune on "a carrier of 5-30 watts CW, FM or AM". A carrier:
+    // two power reports or more on this over and no 0 W report in the last
+    // kPeakWindowMs (SSB voice sends 0 W reports between words, 2026-12-20
+    // wfweb log).
+    if (m_over.n < 2 || (m_zeroAtMs >= 0 && m_clock.elapsed() - m_zeroAtMs <= kPeakWindowMs)) {
+        return "notsteady";
+    }
     if (st.ampRelay < 0) {
         return "ampunknown";
     }
@@ -1797,7 +1772,6 @@ QJsonObject Mfj998Connection::snapshot() const
         }
         o["bypassSnapshot"] = m;
     }
-    o["telemetrySetting"] = m_telemetryWant < 0 ? 0 : (m_telemetryWant & 0xFF) * 100;  // 0 = as found
     o["baud"] = Mfj998::kBaud;
     if (m_diag) {
         o["diag"] = true;

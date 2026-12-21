@@ -1657,22 +1657,6 @@ void RadioSetupDialog::buildMfj998Options(PeripheralDeviceUi& ui)
     serialLine->setWordWrap(true);
     serialLine->setAccessibleName(tr("Serial settings"));
     form->addWidget(serialLine);
-    auto* telemetry = addCombo(tr("Power reports while keyed"),
-        tr("How often the tuner sends its power reading while RF is on the line. \"As found\" writes nothing and "
-           "uses the tuner's own setting. A rate is written to the tuner when it differs, and only with control "
-           "writes allowed. The 20 W limit for L / C steps on the air needs a fresh reading."),
-        QStringLiteral("mfj998Telemetry"),
-        { { tr("As found (write nothing)"), 0 }, { tr("Every 100 ms"), 100 }, { tr("Every 200 ms"), 200 },
-          { tr("Every 500 ms"), 500 } },
-        saved.telemetryMs);
-    connect(telemetry, &QComboBox::currentIndexChanged, this, [this, telemetry]() {
-        Mfj998Settings s = Mfj998Settings::load();
-        s.telemetryMs = telemetry->currentData().toInt();
-        s.save();
-        if (m_mfj998) {
-            s.applyTo(*m_mfj998);
-        }
-    });
 
     auto* layout = qobject_cast<QVBoxLayout*>(ui.page->layout());
     if (layout) {

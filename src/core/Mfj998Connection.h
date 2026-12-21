@@ -105,13 +105,6 @@ public:
     static constexpr int kStoreMaxSwrTenths = 30;  // manual: over SWR 3.0 is not stored
     static constexpr qint64 kHotPowerFreshMs = 1000;
 
-    // Power telemetry (auto-status, 21 16): the operator's Setup choice,
-    // Mfj998::kTelemetry100 / 200 / 500, or -1 to leave the tuner's own
-    // setting as found (the default). With a choice and control writes
-    // allowed, the read cycle writes it when the tuner reads otherwise (at
-    // most three times a connection); nothing is written otherwise.
-    void setTelemetryPreference(int value);
-    int telemetryPreference() const { return m_telemetryWant; }
     // Diagnostic: every raw FF record logged; the applet shows the raw
     // reading (no smoothing).
     void setDiagnostic(bool on);
@@ -122,7 +115,8 @@ public:
     // "" when the MFJ-998 manual's TUNE conditions hold: RF at 5 - 100 W by
     // the tuner's own fresh reading and its Amplifier Bypass Control on;
     // else disabled, offline, detecting, norf, tuning, powerunknown,
-    // tunelow, tunehigh, ampunknown or ampbypassoff.
+    // tunelow, tunehigh, notsteady (no steady carrier: SSB voice), ampunknown
+    // or ampbypassoff.
     const char* tuneReadiness() const;
 
     // The current snapshot: decoded state plus connection fields.
@@ -160,9 +154,6 @@ private:
     bool m_tuneAllowed = false;
     bool m_readsEnabled = true;
     bool m_transmitting = false;
-    int m_telemetryWant = -1;  // -1: leave the tuner's setting as found
-    int m_telemetryTries = 0;  // auto-status writes this connection (at most 3)
-    bool m_telemetryBlockLogged = false;  // "not written, control off" logged once per connection
     bool m_diag = false;
     qint64 m_diagPrevRecMs = -1;
     struct OverStats {
@@ -327,6 +318,7 @@ private:
     QTimer* m_recoverTimer = nullptr;
     static constexpr qint64 kVerifyMs = 3000;
     static constexpr int kRecoverEveryMs = 3000;
+    int m_lastFlags = -1;  // the last report's flags byte (handoff rule 8)
     qint64 m_zeroAtMs = -1;  // the last 0 W report (m_clock); -1 none / not readable
     qint64 m_lastRfMs = -1;  // the last report with power (m_clock)
     qint64 m_lastRxMs = -100000;

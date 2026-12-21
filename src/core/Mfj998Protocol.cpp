@@ -34,6 +34,26 @@ QVector<Event> Decoder::feed(const QByteArray& data)
             out.append(e);
             ++i;
         } else if (b == 0xFF) {
+            // A stray FF (a lost byte, line noise) must not swallow what
+            // follows (integration handoff): a record's five bytes are four
+            // BCD digits pairs and a flags byte, never FA, FB, FE or FF. One
+            // of those among the bytes so far: the FF goes alone, as stray.
+            bool stray = false;
+            for (int k = i + 1; k < n && k <= i + 5; ++k) {
+                const quint8 x = quint8(buf_[k]);
+                if (x == 0xFA || x == 0xFB || x == 0xFE || x == 0xFF) {
+                    stray = true;
+                    break;
+                }
+            }
+            if (stray) {
+                Event e;
+                e.kind = EventKind::Stray;
+                e.bytes = buf_.mid(i, 1);
+                out.append(e);
+                ++i;
+                continue;
+            }
             if (n - i < 6) {
                 break;  // wait for the rest
             }
@@ -340,11 +360,6 @@ QByteArray queryCommand(Query q)
     quint8 fn = 0, sub = 0;
     queryCode(q, fn, sub);
     return frame4(fn, sub, 0, 0);
-}
-
-QByteArray autoStatusCommand(quint8 b3, quint8 b4)
-{
-    return frame4(0x21, 0x16, b3, b4);
 }
 
 bool isRelative(Control c)
