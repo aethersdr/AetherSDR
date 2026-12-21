@@ -155,13 +155,14 @@ settings. In FM, the frequency check runs only after the radio confirms
 tone access is off. If a setting is still being confirmed, wait for the
 radio to update before running the check again.
 
-On radios that keep repeater duplex active across modes, a yellow **+** (DUP+)
-or **−** (DUP−) appears inside the VFO frequency box when the FM controls are
-hidden. Hover over it to see the shift and the transmit frequency, for example
-`Duplex −6 MHz: transmits on 433.000000 MHz`, when the offset is known. Click
-it to request simplex. Changing modes alone leaves the radio's duplex setting
-alone. Amplifier and tuner frequency tracking includes the active shift even
-outside FM.
+On radios that keep repeater duplex active across modes, **DUP+** or
+**DUP−** appears beside the VFO frequency when the FM controls are hidden,
+except in CW and RTTY. Set simplex before using those modes: the radio still
+applies the shift.
+Hover over the badge to check the transmit frequency when the offset is
+known. Click the badge to request simplex. Changing modes alone leaves the
+radio's duplex setting alone. Amplifier and tuner frequency tracking includes
+the active shift even outside FM.
 
 Outside FM, AetherSDR checks for a held **XFC** button about once a second.
 A brief press between checks can go unseen. On the IC-705 and IC-9700, a
