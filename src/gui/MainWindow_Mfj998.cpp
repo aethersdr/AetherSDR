@@ -17,25 +17,28 @@ void MainWindow::wireMfj998()
 {
     Mfj998Applet* applet = m_appletPanel->mfj998Applet();
 
-    connect(&m_mfj998Conn, &Mfj998Connection::statusChanged, applet, &Mfj998Applet::setSnapshot);
-    connect(&m_mfj998Conn, &Mfj998Connection::connected, this, [this]() {
+    // The serial engine runs on the ExtControllers thread with the other
+    // serial controllers (#502): the wake-to-frame window (30-80 ms) must
+    // not wait for painting on the main thread. wireExternalControllers()
+    // has started that thread.
+    m_mfj998Conn.moveEngineTo(m_extCtrlThread);
+
+    connect(&m_mfj998Conn, &Mfj998Link::statusChanged, applet, &Mfj998Applet::setSnapshot);
+    connect(&m_mfj998Conn, &Mfj998Link::connected, this, [this]() {
         m_appletPanel->setMfj998Visible(true);
     });
-    connect(&m_mfj998Conn, &Mfj998Connection::disconnected, this, [this]() {
+    connect(&m_mfj998Conn, &Mfj998Link::disconnected, this, [this]() {
         m_appletPanel->setMfj998Visible(false);
     });
 
     // Reads and writes wait for receive; this is the only input from the rig.
     connect(&m_radioModel.transmitModel(), &TransmitModel::transmittingChanged,
-            &m_mfj998Conn, &Mfj998Connection::setTransmitting);
+            &m_mfj998Conn, &Mfj998Link::setTransmitting);
     m_mfj998Conn.setTransmitting(m_radioModel.transmitModel().isTransmitting());
 
-    connect(applet, &Mfj998Applet::tuneRequested, this, [this, applet]() {
-        QString why;
-        if (!m_mfj998Conn.requestTune(&why)) {
-            applet->showRefusal(why);
-        }
-    });
+    // Requests go to the tuner's thread; a refusal comes back as a signal.
+    connect(&m_mfj998Conn, &Mfj998Link::refused, applet, &Mfj998Applet::showRefusal);
+    connect(applet, &Mfj998Applet::tuneRequested, this, [this]() { m_mfj998Conn.requestTune(); });
     connect(applet, &Mfj998Applet::controlRequested, this,
             [this, applet](const QString& action, double value) {
         using C = Mfj998::Control;
@@ -44,17 +47,12 @@ void MainWindow::wireMfj998()
         // L / C keys are one step each (02 / 03 0d 00 01). BYPASS and
         // RESTORE are sequences of their own in the connection (one 05 01
         // toggle each, verified by reads).
-        QString why;
         if (action == QLatin1String("bypass")) {
-            if (!m_mfj998Conn.requestBypass(&why)) {
-                applet->showRefusal(why);
-            }
+            m_mfj998Conn.requestBypass();
             return;
         }
         if (action == QLatin1String("restore")) {
-            if (!m_mfj998Conn.requestRestore(&why)) {
-                applet->showRefusal(why);
-            }
+            m_mfj998Conn.requestRestore();
             return;
         }
         if (action == QLatin1String("lUp")) {
@@ -82,9 +80,7 @@ void MainWindow::wireMfj998()
             applet->showRefusal(QStringLiteral("range"));
             return;
         }
-        if (!m_mfj998Conn.requestControl(c, v, &why)) {
-            applet->showRefusal(why);
-        }
+        m_mfj998Conn.requestControl(c, v);
     });
 
     const Mfj998Settings settings = Mfj998Settings::load();

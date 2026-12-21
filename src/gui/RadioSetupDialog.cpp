@@ -1198,7 +1198,7 @@ RadioSetupDialog::RadioSetupDialog(RadioModel* model, AudioEngine* audio,
                                    Kat500Model* kat500, Kxpa100Model* kxpa100,
                                    RfkitConnection* rfkit,
                                    MicrohamTrioModel* trio,
-                                   Lp500Connection* lp500, Mfj998Connection* mfj998)
+                                   Lp500Connection* lp500, Mfj998Link* mfj998)
     : CanonWindow(QStringLiteral("Radio Setup"), parent, Kind::Workspace),
       m_model(model), m_audio(audio),
       m_tgxl(tgxl), m_pgxl(pgxl), m_ag(ag),

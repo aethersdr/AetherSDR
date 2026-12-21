@@ -1203,6 +1203,7 @@ set(CORE_SOURCES
     src/core/RfkitConnection.cpp
     src/core/Mfj998Protocol.cpp
     src/core/Mfj998Connection.cpp
+    src/core/Mfj998Link.cpp
     src/core/LpMeterProtocol.cpp
     src/core/LpMeterConnection.cpp
     src/core/Lp500Protocol.cpp

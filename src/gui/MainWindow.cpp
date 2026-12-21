@@ -2113,10 +2113,11 @@ MainWindow::MainWindow(QWidget* parent)
     // Meter wiring (S-Meter / Tuner / MTR / HLTH / TX applets) →
     // wireMeters() (MainWindow_Wiring.cpp, #3351 Phase 2a).
     wireMeters();
-    wireMfj998();
     // External-controller wiring → wireExternalControllers()
     // (MainWindow_Controllers.cpp, #3351 Phase 2a).
     wireExternalControllers();
+    // After the ExtControllers thread starts: the MFJ-998 engine runs there.
+    wireMfj998();
 
     // Client-DSP applet wiring (P/CW, PHNE, EQ, client DSP family, TX chain,
     // PUDU monitor, RX chain edit) → wireDspApplets()
@@ -2847,6 +2848,13 @@ MainWindow::~MainWindow()
     m_audio = nullptr;
 
 
+
+    // The MFJ-998 engine: its port closed and the engine deleted on the
+    // ExtControllers thread, before that thread stops.
+    {
+        ShutdownTrace trace("controllers.mfj998.close");
+        m_mfj998Conn.shutdown();
+    }
 
     // Stop external controller thread (#502)
     if (m_extCtrlThread && m_extCtrlThread->isRunning()) {

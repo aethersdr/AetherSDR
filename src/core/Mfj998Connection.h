@@ -1,6 +1,8 @@
 #pragma once
 
-// MFJ-998 IntelliTuner on a serial port (rear DB-9, 4800 to 57600 8N1).
+// MFJ-998 IntelliTuner on a serial port (rear DB-9, 4800 8N1).
+// Single-threaded: in AetherSDR it lives on the ExtControllers thread and
+// the GUI reaches it only through Mfj998Link (queued calls and signals).
 // Listens to what the tuner reports by itself and publishes it as a
 // snapshot. It writes only:
 //  - the tune request (Mfj998::tuneCommand), when allowed by the operator,
@@ -128,6 +130,8 @@ signals:
     void disconnected();
     void statusChanged(const QJsonObject& snapshot);
     void connectionFailed(const QString& errorString);
+    // A request refused (Mfj998Link's asynchronous requests): the reason code.
+    void refused(const QString& reason);
 
 private:
     void onReadyRead();
@@ -254,7 +258,8 @@ private:
     // tuner, 2026-12-18); 300 ms between background reads.
     static constexpr int kAfterSleepMs = 50;
     static constexpr int kLateMs = 25;  // a frame this late is logged
-    static constexpr int kQuietMs = 10;  // no frame within this of the last byte received
+    static constexpr int kQuietMs = 10;
+    static constexpr int kStalePartMs = 30;  // a partial record or frame older than this is dropped  // no frame within this of the last byte received
     static constexpr int kReadRetries = 2;  // a read is sent at most three times
     static constexpr int kWindowMisses = 3;  // wakes whose window passes before the op is dropped
     static constexpr int kChainQuietMaxMs = 40;  // a chained frame waits this long for a quiet line

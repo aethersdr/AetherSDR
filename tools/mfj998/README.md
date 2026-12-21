@@ -55,3 +55,12 @@ Then, for one case:
 python3 -I tools/mfj998/mock_tuner.py $PWD/tty0 rx.log idle & sleep 0.5
 QT_LOGGING_RULES="aether.mfj998.info=true" /tmp/mfj998_harness $PWD/tty0 idle
 ```
+- `thread_harness.cpp`: drives `Mfj998Link` (the GUI side) with the engine
+  on a worker thread, as AetherSDR runs it on ExtControllers, while the
+  main thread busy-waits <stall> ms every <every> ms (the Windows logs of
+  2026-12-20 showed frames 90-209 ms late with the engine on the main
+  thread). `mfj998_thread_harness <pty> <reads|antswap|bypassrestore>
+  <thread|main> <stall> <every> [seconds]`; "main" keeps the engine on the
+  main thread for comparison. With 200 ms stalls every 230 ms (antswap,
+  idle+slow): main - nothing read, ANT 1 refused busy; thread - ANT 2 and
+  back to ANT 1, each read back.

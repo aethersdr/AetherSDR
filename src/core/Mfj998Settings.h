@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/Mfj998Connection.h"
+#include "core/Mfj998Protocol.h"
 #include "core/PeripheralSettings.h"
 
 #include <QString>
@@ -55,7 +55,9 @@ struct Mfj998Settings {
 
     // Everything but the port, which open() takes. The serial speed is fixed
     // at 4800 8N1; an old BaudRate entry is ignored.
-    void applyTo(Mfj998Connection& conn) const
+    // Mfj998Link in AetherSDR; Mfj998Connection in the harness.
+    template <typename Conn>
+    void applyTo(Conn& conn) const
     {
         conn.setTuneAllowed(allowTune);
         conn.setReadsEnabled(reads);

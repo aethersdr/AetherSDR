@@ -36,6 +36,7 @@
 #include "core/PgxlConnection.h"
 #include "core/MicrohamTrioSettings.h"
 #include "core/RfkitConnection.h"
+#include "core/Mfj998Link.h"
 #include "core/Mfj998Settings.h"
 #include "core/SpeConnection.h"
 #include "core/TgxlConnection.h"

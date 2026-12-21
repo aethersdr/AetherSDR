@@ -106,6 +106,7 @@ void Mfj998Connection::close()
     }
     m_decoder.reset();
     m_tracker.reset();
+    publish();
 }
 
 QString Mfj998Connection::description() const
@@ -213,6 +214,13 @@ void Mfj998Connection::onReadyRead()
     }
     const QByteArray data = m_port->readAll();
     const qint64 now = m_clock.elapsed();
+    if (m_decoder.pending() && now - m_lastRxMs > kStalePartMs) {
+        // Part of a record or frame that never finished (a byte lost): it
+        // would swallow the next FA or FB as its own bytes. A live tail
+        // comes within a few ms (the tuner sends a record in ~12 ms).
+        qCDebug(lcMfj998).noquote() << "MFJ-998: unfinished bytes dropped after" << (now - m_lastRxMs) << "ms";
+        m_decoder.reset();
+    }
     m_lastRxMs = now;
     bool changed = false;
     for (const Mfj998::Event& e : m_decoder.feed(data)) {
@@ -1580,6 +1588,7 @@ QJsonObject Mfj998Connection::snapshot() const
         o["diag"] = true;
     }
     o["connected"] = isOpen();
+    o["description"] = description();
     o["port"] = m_portName;
     o["tuneAllowed"] = m_tuneAllowed;
     o["tuneReady"] = QString::fromLatin1(tuneReadiness());  // "" = the manual's TUNE conditions hold

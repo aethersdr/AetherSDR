@@ -785,6 +785,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/Mfj998Link.h": {
+  "tag": "peripheral(mfj998)",
+  "note": "The GUI's side of the MFJ-998: queues calls to core/Mfj998Connection.h on its worker thread (ExtControllers) and brings its signals back, keeping the last snapshot. Peripheral accessory plumbing, no radio state; NOT behind the IRadioBackend radio seam.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/Mfj998Protocol.h": {
   "tag": "peripheral(mfj998)",
   "note": "Wire codec for the MFJ-998 peripheral: a streaming decoder for its wake/sleep bytes, status records and checksummed frames, a state tracker, and the read and write builders. From W9MDB's open-source AmpAutoTunerUtil driver and passive captures of the tuner on the wire, clean-room inputs (Constitution Principle IV). Peripheral accessory wire, NOT behind the IRadioBackend radio seam.",
@@ -793,7 +799,7 @@
  },
  "core/Mfj998Settings.h": {
   "tag": "peripheral(mfj998)",
-  "note": "MFJ-998 options (serial port, reads, TUNE, control writes, power telemetry) in the device's Peripherals settings object, and how they apply to core/Mfj998Connection.h. Peripheral accessory settings; no radio state.",
+  "note": "MFJ-998 options (serial port, reads, TUNE, control writes, power telemetry) in the device's Peripherals settings object, and how they apply to core/Mfj998Link.h. Peripheral accessory settings; no radio state.",
   "split": "",
   "confidence": "high"
  },
