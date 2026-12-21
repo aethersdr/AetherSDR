@@ -727,6 +727,33 @@ if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
     # Fixing 1 without 2 is impossible -- the defines only take effect once the
     # right config.h resolves -- so both are done here, on RADE_SOURCES only, and
     # BuildOpus.cmake is left alone so V1 and every other consumer are untouched.
+    # BUILD_OSX_UNIVERSAL makes build_opus an add_custom_target that lipos two
+    # per-architecture ExternalProjects together (BuildOpus.cmake, the
+    # `elseif(APPLE AND BUILD_OSX_UNIVERSAL)` branch), so it has no BINARY_DIR
+    # and ExternalProject_Get_Property below would fail with CMake's own
+    # "is not an external project" error, naming neither the cause nor the fix.
+    #
+    # Unreachable by any supported configuration: ENABLE_RADE_V2 forces
+    # ENABLE_RADE=OFF above, BUILD_OSX_UNIVERSAL is set only inside the V1 block,
+    # and macos-dmg.yml builds each architecture on its own native runner. It is
+    # reachable only by passing -DBUILD_OSX_UNIVERSAL=ON by hand.
+    #
+    # And it cannot simply be implemented. A universal compile is ONE clang
+    # invocation carrying two -arch flags and ONE include path, while the two
+    # Opus builds generate two different config.h files with different arch
+    # macros. No single directory serves both, so this needs per-architecture
+    # compilation of the RADE sources, not a wider include path. Failing here
+    # with a reason is the honest outcome; before this block existed the same
+    # configuration built quietly against mosquitto's config.h with arch = 0.
+    if(APPLE AND BUILD_OSX_UNIVERSAL)
+        message(FATAL_ERROR
+            "ENABLE_RADE_V2 with BUILD_OSX_UNIVERSAL is not supported. A "
+            "universal build compiles each source once for both architectures "
+            "with a single include path, but Opus generates a separate config.h "
+            "per architecture and the vendored RADE V2 sources include it "
+            "unconditionally. Build each architecture separately, as "
+            ".github/workflows/macos-dmg.yml does.")
+    endif()
     ExternalProject_Get_Property(build_opus BINARY_DIR)
     set(RADE_V2_OPUS_BUILD_DIR "${BINARY_DIR}")
 
@@ -762,25 +789,53 @@ if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
     # assumption above can be checked against what Opus actually built. A
     # mismatch means librade and libopus disagree about which kernels exist,
     # which is an ODR hazard across the static link, not a performance note.
-    set(_rade_v2_opus_cache "${RADE_V2_OPUS_BUILD_DIR}/CMakeCache.txt")
-    if(EXISTS "${_rade_v2_opus_cache}")
-        foreach(_rade_v2_feat SSE SSE2 SSE4_1 AVX2)
-            file(STRINGS "${_rade_v2_opus_cache}" _rade_v2_hit
-                 REGEX "^OPUS_X86_MAY_HAVE_${_rade_v2_feat}:BOOL=")
-            list(FIND RADE_V2_OPUS_ARCH_MACROS
-                 "OPUS_X86_MAY_HAVE_${_rade_v2_feat}" _rade_v2_idx)
-            if(_rade_v2_hit MATCHES "=ON$" AND _rade_v2_idx EQUAL -1)
-                message(WARNING
-                    "RADE V2: libopus was built with OPUS_X86_MAY_HAVE_${_rade_v2_feat}=ON "
-                    "but the vendored RADE sources are not getting it. "
-                    "See the Opus CPU dispatch comment in CMakeLists.txt.")
-            elseif(_rade_v2_hit MATCHES "=OFF$" AND NOT _rade_v2_idx EQUAL -1)
-                message(WARNING
-                    "RADE V2: libopus was built WITHOUT OPUS_X86_MAY_HAVE_${_rade_v2_feat} "
-                    "but the vendored RADE sources assume it is available. "
-                    "See the Opus CPU dispatch comment in CMakeLists.txt.")
-            endif()
-        endforeach()
+    #
+    # Keyed on whether the macro list is EMPTY, deliberately, not on the
+    # processor family. On a target with no macros the honest report is a STATUS
+    # line, because a warning that fires on every configure of every ARM machine
+    # until ARM support lands teaches people to ignore the guard. The moment
+    # someone appends an ARM macro the list stops being empty and the checks arm
+    # themselves for ARM with no further edit here; keying on `if(ARM)` would
+    # instead leave a dead branch that somebody has to notice and enable.
+    #
+    # ARM's names are not symmetric with x86, so a future list needs more than a
+    # pattern swap: cpu_support.h takes the ARM branch on
+    #   defined(OPUS_HAVE_RTCD) && (defined(OPUS_ARM_ASM) ||
+    #                               defined(OPUS_ARM_MAY_HAVE_NEON_INTR))
+    # making NEON_INTR the load-bearing flag, while OPUS_ARM_ASM is a separate
+    # switch with no MAY_HAVE/PRESUME pair at all. The feature set is
+    # {EDSP, MEDIA, NEON, NEON_INTR, DOTPROD}, PRESUME lacking NEON_INTR.
+    if(NOT RADE_V2_OPUS_ARCH_MACROS)
+        message(STATUS
+            "RADE V2: ${CMAKE_SYSTEM_PROCESSOR} has no Opus CPU-dispatch macros "
+            "here, so the vendored RADE sources compile against Opus's scalar "
+            "reference kernels (arch = 0). Correct but unoptimised, unchanged "
+            "from before the config.h fix, and not measured on this target.")
+    else()
+        set(_rade_v2_opus_cache "${RADE_V2_OPUS_BUILD_DIR}/CMakeCache.txt")
+        if(EXISTS "${_rade_v2_opus_cache}")
+            foreach(_rade_v2_feat
+                    OPUS_X86_MAY_HAVE_SSE OPUS_X86_MAY_HAVE_SSE2
+                    OPUS_X86_MAY_HAVE_SSE4_1 OPUS_X86_MAY_HAVE_AVX2
+                    OPUS_ARM_MAY_HAVE_EDSP OPUS_ARM_MAY_HAVE_MEDIA
+                    OPUS_ARM_MAY_HAVE_NEON OPUS_ARM_MAY_HAVE_NEON_INTR
+                    OPUS_ARM_MAY_HAVE_DOTPROD)
+                file(STRINGS "${_rade_v2_opus_cache}" _rade_v2_hit
+                     REGEX "^${_rade_v2_feat}:BOOL=")
+                list(FIND RADE_V2_OPUS_ARCH_MACROS "${_rade_v2_feat}" _rade_v2_idx)
+                if(_rade_v2_hit MATCHES "=ON$" AND _rade_v2_idx EQUAL -1)
+                    message(WARNING
+                        "RADE V2: libopus was built with ${_rade_v2_feat}=ON but the "
+                        "vendored RADE sources are not getting it. "
+                        "See the Opus CPU dispatch comment in CMakeLists.txt.")
+                elseif(_rade_v2_hit MATCHES "=OFF$" AND NOT _rade_v2_idx EQUAL -1)
+                    message(WARNING
+                        "RADE V2: libopus was built WITHOUT ${_rade_v2_feat} but the "
+                        "vendored RADE sources assume it is available. "
+                        "See the Opus CPU dispatch comment in CMakeLists.txt.")
+                endif()
+            endforeach()
+        endif()
     endif()
 
     # radae_tx.c / radae_rx.c are standalone programs upstream (the renamed

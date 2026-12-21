@@ -400,6 +400,119 @@ This is the kind of difference that does not show up until the MinGW link step
 and reads as a mysterious missing symbol, so it is recorded rather than
 rediscovered.
 
+## The sources include `config.h` unconditionally, so Opus's build dir must be on the path
+
+All 16 V2 `rade_c` sources open with a bare `#include "config.h"` — `rade_api.c`,
+`rade_tx.c`, `rade_rx.c`, `rade_enc*.c`, `rade_dec*.c`, `rade_sync*.c`,
+`rade_speech.c` and the `_v2` variants. **V1's equivalents wrap it in
+`#ifdef HAVE_CONFIG_H`**, which nothing in this project defines, so V1 never
+asks for the file at all and is immune to everything below.
+
+`BuildOpus.cmake` puts only Opus's **source** directories on the include path,
+never its **binary** directory, and the generated `config.h` lives in the binary
+directory. So until `807dca465` that include resolved to the first `config.h`
+anywhere on the path, which was `third_party/mosquitto/src/config.h`.
+
+Measured, not inferred:
+
+```
+ninja -t deps CMakeFiles/aethercore.dir/third_party/radae_v2/src/rade_speech.c.obj
+  -> third_party/mosquitto/src/config.h          <-- wrong file
+  -> build_opus-prefix/.../celt/cpu_support.h
+  (zero hits for build_opus-build, where Opus's real config.h lives)
+```
+
+Two silent consequences, both fixed in `807dca465`:
+
+1. **Everything ran scalar.** Without `OPUS_HAVE_RTCD`, `celt/cpu_support.h`
+   takes its fallback `static OPUS_INLINE int opus_select_arch(void)
+   { return 0; }`, so `tx->arch`, `rx->arch` and `enc->arch` were all 0 — the
+   core NN encoder, the core NN decoder and lpcnet feature extraction, on every
+   platform. libopus itself was built with full dispatch all along (183 of its
+   objects carry `-DOPUS_HAVE_RTCD`, and `nnet_avx2.c` / `nnet_sse4_1.c` are
+   compiled), which is why a probe calling `opus_select_arch()` **linked against
+   libopus** reported AVX2 and looked like confirmation. It was measuring the
+   library's copy, not these call sites.
+2. **The build only worked because mosquitto was there.** With
+   `ENABLE_MQTT=OFF` or `USE_SYSTEM_LIBMOSQUITTO=ON` nothing supplies a
+   `config.h` and `rade_speech.c` fails with
+   `fatal error C1083: Cannot open include file: 'config.h'`.
+
+### How to check it, and what does *not* check it
+
+The discriminating measurement is the **symbol kind**, because
+`opus_select_arch` changes from a locally-defined fallback to an external
+reference resolved from libopus:
+
+```
+before   SECT4 ... Static   | opus_select_arch     (the local return-0 copy)
+after    UNDEF ... External | opus_select_arch     (libopus's dispatcher)
+```
+
+`dumpbin /symbols` on Windows, `nm` elsewhere. **Print the lines — do not count
+matches.** Both states produce exactly one match for the name, so a count shows
+no difference and reads as "the fix did nothing".
+
+**The loopback figure does not discriminate and must not be cited here.** It
+reads `225 synced, 113 decoded, SNR 24.3 dB` both before and after. Two integer
+counts and an SNR rounded to a tenth of a dB cannot resolve low-order numeric
+differences in a neural decoder. An expectation that it would move was written
+down, and it was wrong.
+
+**Test wall time does not corroborate either, and the attempt is recorded here
+so that nobody repeats it.** A post-fix run initially showed codec 0.88s to
+0.17s and seam 3.32s to 0.86s in one build directory, which was read as a SIMD
+effect and written down as confirmation. It is not. Re-measured immediately
+afterwards, three consecutive runs in each of two build directories -- both
+carrying the defines, both with `opus_select_arch` resolving externally -- gave
+the same times:
+
+```
+AetherBuild-MSVC-radev2      codec 0.67 / 0.70 / 0.66   seam 3.04 / 2.99 / 2.98
+AetherBuild-MSVC-rv2timing   codec 0.68 / 0.71 / 0.65   seam 3.20 / 3.08 / 3.11
+```
+
+The fast figures did not reproduce. The two directories differ only in
+`ENABLE_RADE_V2_TAP*`, which writes WAV files and would make the tapped build
+*slower*, so that does not explain them either; the cause was never identified.
+ctest wall time here is dominated by process start, Qt DLL loading and paging in
+62 MB of weight arrays, and is not a usable signal for this change in either
+direction. Use the symbol kind.
+
+### ARM compiles these sources scalar, and that is unmeasured
+
+The macro list is filled only for x86 processors, so **arm64 and aarch64 get no
+dispatch macros and still take the `return 0` fallback.** Apple Silicon and
+Linux aarch64 therefore run the RADE sources on Opus's scalar reference kernels.
+This is unchanged from before the fix rather than a regression, but it is also
+unimproved and has never been measured on an ARM target.
+
+Doing it properly needs more than a pattern swap. `cpu_support.h` takes the ARM
+branch on `defined(OPUS_HAVE_RTCD) && (defined(OPUS_ARM_ASM) ||
+defined(OPUS_ARM_MAY_HAVE_NEON_INTR))`, making `NEON_INTR` the load-bearing
+flag, while `OPUS_ARM_ASM` is a separate switch with **no `MAY_HAVE`/`PRESUME`
+pair at all**. The feature set is `{EDSP, MEDIA, NEON, NEON_INTR, DOTPROD}`,
+with `PRESUME` lacking `NEON_INTR`.
+
+The drift guard in `CMakeLists.txt` already reads the ARM names from Opus's
+cache, so it will start reporting as soon as an ARM list exists.
+
+### macOS universal is refused, not unimplemented
+
+`ENABLE_RADE_V2` with `BUILD_OSX_UNIVERSAL` now stops at configure with an
+explanatory `FATAL_ERROR`. A universal build compiles each source **once** with
+two `-arch` flags and **one** include path, while the two per-architecture Opus
+builds generate two different `config.h` files with different arch macros. No
+single directory serves both, so this needs per-architecture compilation of the
+RADE sources rather than a wider include path.
+
+It is unreachable in any supported configuration — `ENABLE_RADE_V2` forces
+`ENABLE_RADE=OFF`, `BUILD_OSX_UNIVERSAL` is set only inside the V1 block, and
+`macos-dmg.yml` builds each architecture on its own native runner — so only a
+hand-passed `-DBUILD_OSX_UNIVERSAL=ON` reaches it. Before the guard existed that
+combination configured and built quietly against mosquitto's `config.h` with
+`arch = 0`.
+
 ## Clean-room note
 
 This is BSD-2 and is **linked**, not read-for-protocol. It is unrelated to the
