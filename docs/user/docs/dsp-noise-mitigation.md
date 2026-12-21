@@ -188,6 +188,7 @@ All client-side methods live in **AetherRX**, on its **AetherNR** tab. Open it w
 - A status strip shows the active method and its key setting.
 - **BYPASS**, at the foot of the AetherRX window beside the settings gear, suppresses every receive stage at once, AetherNR included. Click it again to restore what was on. Use it to A/B processed and unprocessed audio.
 - The **NR Cycle** action (Off → NR → NR2 → NR4 → DFNR) can be bound to a key under **Settings → Configure Shortcuts...** or to a MIDI control. On radios other than FlexRadio it skips the radio-side NR and goes straight to NR2.
+- Every individual radio-side (**NR**, **NRL**, **NRS**, **RNN**, **NRF**) and client-side (**NR2**, **RN2**, **NR4**, **DFNR**, **NNR**, **MNR**, **BNR**) noise reduction method also has an unbound toggle action in **Settings → Configure Shortcuts...** (under **DSP**) and in **MIDI Mapping** (under **RX**). Actions that are unavailable for your current platform, build, radio or mode announce a refusal in the status bar instead of silently doing nothing.
 - AetherRX profiles save the active NR method together with the rest of the receive chain. See [Aetherial Audio](./aetherial-audio.md).
 
 ### Rules that apply to all seven
