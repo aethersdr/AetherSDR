@@ -250,6 +250,7 @@ class VfoWidget;
 class TuningIndicatorBar;
 class WfmDemodulator;
 class CquamDemodulator;
+class DaxIqChannelLease;
 
 // Wheel mode for FlexControl: determines what the encoder knob adjusts.
 //
@@ -2675,6 +2676,7 @@ private:
     // C-QUAM AM stereo (#176), one slice at a time. Decoded from the Kiwi's IQ
     // when a KiwiSDR serves the slice, else from Flex DAX IQ channel 1.
     std::unique_ptr<CquamDemodulator> m_cquamDemod;
+    std::unique_ptr<DaxIqChannelLease> m_cquamLease;   // Flex DAX IQ feeding m_cquamDemod
     int  m_cquamSliceId{-1};
     QList<QMetaObject::Connection> m_cquamConns;
     QList<QMetaObject::Connection> m_cquamFlexConns;   // Flex path only

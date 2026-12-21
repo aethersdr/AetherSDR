@@ -1,7 +1,6 @@
 #include "core/CquamDemodulator.h"
 #include "core/CquamDsp.h"
 #include "core/LogManager.h"
-#include "models/DaxIqModel.h"
 
 #include <QTimer>
 
@@ -31,30 +30,14 @@ CquamDemodulator::~CquamDemodulator()
     stop();
 }
 
-bool CquamDemodulator::start(DaxIqModel* daxIq, const QString& panId)
+void CquamDemodulator::start()
 {
     stop();
-    if (!daxIq || daxIq->stream(DAX_CHANNEL).exists || daxIq->createPending(DAX_CHANNEL)) {
-        qCWarning(lcAudio) << "CquamDemodulator: DAX IQ channel" << DAX_CHANNEL << "is already in use";
-        return false;
-    }
-    m_daxIq = daxIq;
-    m_panId = panId;
-    m_panSent = false;
     m_suspended = false;
-    connect(daxIq, &DaxIqModel::iqSamplesReady, this, &CquamDemodulator::onIqSamples);
-    connect(daxIq, &DaxIqModel::streamChanged, this, &CquamDemodulator::onStreamChanged);
-    if (!daxIq->createStream(DAX_CHANNEL)) {
-        disconnect(daxIq, nullptr, this, nullptr);
-        m_daxIq = nullptr;
-        return false;
-    }
-    m_iqRevision = daxIq->streamRevision(DAX_CHANNEL);
     m_active = true;
     m_lastSamples.invalidate();
     m_stallTimer->start();
-    qCInfo(lcAudio) << "CquamDemodulator: started, pan" << panId;
-    return true;
+    qCInfo(lcAudio) << "CquamDemodulator: started";
 }
 
 void CquamDemodulator::stop()
@@ -64,15 +47,6 @@ void CquamDemodulator::stop()
     }
     m_active = false;
     m_stallTimer->stop();
-    if (m_daxIq) {
-        // Only remove the stream this demodulator created; a newer revision
-        // belongs to someone else.
-        if (m_daxIq->streamRevision(DAX_CHANNEL) == m_iqRevision) {
-            m_daxIq->removeStream(DAX_CHANNEL);
-        }
-        disconnect(m_daxIq.data(), nullptr, this, nullptr);
-        m_daxIq = nullptr;
-    }
     m_dsp.reset();
     setFlowing(false);
     if (m_lastPilotLocked) {
@@ -122,15 +96,6 @@ void CquamDemodulator::setSuspended(bool suspended)
     }
 }
 
-void CquamDemodulator::rebindPan(const QString& panId,
-                                 std::function<bool(const QString&, int)> binder)
-{
-    m_panId = panId;
-    m_iqPanBinder = std::move(binder);
-    m_panSent = false;
-    onStreamChanged(DAX_CHANNEL);
-}
-
 float CquamDemodulator::maxFreqOffsetHz() const
 {
     // The 48 kHz default rate's value until the stream reports its own rate.
@@ -150,24 +115,9 @@ void CquamDemodulator::ensureDsp(int iqRateHz)
     emit iqRateChanged();
 }
 
-void CquamDemodulator::onStreamChanged(int channel)
+void CquamDemodulator::feedIq(QVector<float> iq, int sampleRate)
 {
-    if (!m_daxIq || channel != DAX_CHANNEL || m_panSent || m_panId.isEmpty()) {
-        return;
-    }
-    const auto& s = m_daxIq->stream(DAX_CHANNEL);
-    if (!s.exists || s.streamId == 0) {
-        return;
-    }
-    m_panSent = m_iqPanBinder && m_iqPanBinder(m_panId, DAX_CHANNEL);
-    if (!m_panSent) {
-        qCWarning(lcAudio) << "CquamDemodulator: could not bind DAX IQ channel to pan" << m_panId;
-    }
-}
-
-void CquamDemodulator::onIqSamples(int channel, QVector<float> iq, int sampleRate)
-{
-    if (channel != DAX_CHANNEL || !m_active) {
+    if (!m_active) {
         return;
     }
     const int frames = static_cast<int>(iq.size() / 2);

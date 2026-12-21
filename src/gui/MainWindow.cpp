@@ -10,6 +10,7 @@
 
 #include "MainWindow.h"
 #include "core/CquamDemodulator.h"
+#include "models/DaxIqChannelLease.h"
 #include <utility>
 #include "core/AppActivity.h"
 #include "core/backends/AutoRfGainControl.h"

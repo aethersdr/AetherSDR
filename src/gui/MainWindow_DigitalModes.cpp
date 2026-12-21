@@ -55,6 +55,7 @@
 #include "core/WfmDemodulator.h"
 #include "core/WfmSettings.h"
 #include "models/BandPlanManager.h"
+#include "models/DaxIqChannelLease.h"
 #include "models/RadioModel.h"
 #include "models/DaxReceiveModel.h"
 #include "models/SliceModel.h"
@@ -1780,15 +1781,19 @@ bool MainWindow::startCquamFlex(SliceModel* s)
 
     auto demod = std::make_unique<CquamDemodulator>();
     m_cquamIqPan = m_radioModel.panadapter(panId);
-    demod->setIqPanBinder(makeBinder(m_cquamIqPan));
     demod->setVolume(s->audioGain());
     demod->setPan(s->audioPan());
     demod->setAudioBandwidthHz(static_cast<float>(std::max(std::abs(s->filterLow()), std::abs(s->filterHigh()))));
 
-    if (!demod->start(&m_radioModel.daxIqModel(), panId)) {
+    auto lease = std::make_unique<DaxIqChannelLease>(m_radioModel, CquamDemodulator::DAX_CHANNEL);
+    connect(lease.get(), &DaxIqChannelLease::iqSamples, demod.get(), &CquamDemodulator::feedIq);
+    if (!lease->acquire(panId, makeBinder(m_cquamIqPan))) {
         statusBar()->showMessage(tr("C-QUAM stereo needs DAX IQ channel 1 to be free."), 5000);
+        m_cquamIqPan = nullptr;
         return false;
     }
+    demod->start();
+    m_cquamLease = std::move(lease);
     m_cquamDemod = std::move(demod);
     CquamDemodulator* d = m_cquamDemod.get();
 
@@ -1846,12 +1851,12 @@ bool MainWindow::startCquamFlex(SliceModel* s)
     m_cquamFlexConns << connect(s, &SliceModel::frequencyChanged, this,
                                 [applyOffset]() { applyOffset(true); });
     m_cquamFlexConns << connect(s, &SliceModel::panIdChanged, this,
-        [this, d, makeBinder, followPan, applyOffset](const QString& id) {
+        [this, makeBinder, followPan, applyOffset](const QString& id) {
             if (m_cquamIqPan) {
                 m_radioModel.requestPanIqBinding(m_cquamIqPan, 0);
             }
             m_cquamIqPan = m_radioModel.panadapter(id);
-            d->rebindPan(id, makeBinder(m_cquamIqPan));
+            m_cquamLease->rebindPan(id, makeBinder(m_cquamIqPan));
             followPan();
             applyOffset(true);
         });
@@ -1892,6 +1897,7 @@ void MainWindow::stopCquamFlex()
         m_radioModel.requestPanIqBinding(m_cquamIqPan, 0);
         m_cquamIqPan = nullptr;
     }
+    m_cquamLease.reset();   // before the demodulator: stops the IQ first
     m_cquamDemod.reset();
     setCquamSliceMuted(false);
     if (SliceModel* s = m_radioModel.slice(m_cquamSliceId)) {

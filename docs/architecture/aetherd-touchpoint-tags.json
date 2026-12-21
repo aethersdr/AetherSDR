@@ -325,8 +325,8 @@
  },
  "core/CquamDemodulator.h": {
   "tag": "mixed(flex)",
-  "note": "C-QUAM AM stereo decode around CquamDsp: stereo decode intent is core; IQ source on FlexRadio is DAX IQ, with typed pan binding",
-  "split": "C-QUAM decode capability + freq-offset/volume/pan intent = core-profile; DAX IQ stream and DaxIqModel wiring = flex. Command encoding is behind IRadioBackend.",
+  "note": "C-QUAM AM stereo decode around CquamDsp: stereo decode intent is core; IQ arrives through feedIq() from whichever source the owner wires (Flex DAX IQ via models/DaxIqChannelLease.h)",
+  "split": "C-QUAM decode capability + freq-offset/volume/pan intent = core-profile; DAX IQ stream and DaxIqModel wiring moved to DaxIqChannelLease = flex. Command encoding is behind IRadioBackend.",
   "confidence": "high"
  },
  "core/CwDecoder.h": {
@@ -1107,6 +1107,12 @@
   "tag": "universal",
   "note": "Plain-text CW keyer intent: typed WPM/delay/QSK, macro and send/erase requests, batch cancellation and bounded speed-echo bookkeeping. Command encoding and queue-reply decoding live below the seam; legacy CWX status parsing remains.",
   "split": "",
+  "confidence": "high"
+ },
+ "models/DaxIqChannelLease.h": {
+  "tag": "mixed(flex)",
+  "note": "Holds one Flex DAX IQ channel for a client-side decoder: stream create/remove with revision guard, typed pan binding, IQ forwarding; reaches DaxIqModel through RadioModel",
+  "split": "Lease lifecycle and IQ forwarding shape = core-profile; DAX IQ stream and pan binding = flex. Command encoding is behind IRadioBackend.",
   "confidence": "high"
  },
  "models/DaxIqModel.h": {
