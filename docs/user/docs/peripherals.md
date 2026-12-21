@@ -79,7 +79,6 @@ Ports**. The ShackSwitch page has a **⚙ Web UI** button that opens the
 device's own web interface. Connection defaults for every device type are
 under [Reference](#reference).
 
-
 The **Elecraft KXPA100** page combines amplifier and optional tuner controls. Click **Use with current radio** to associate it explicitly; this enables its VU/PWR metering and applet frequency context for that radio. TX Controls remains radio-side. The **Advanced** section provides antenna configuration, native backup/restore, faults and memory tools. See [KXPA100 Amplifier and Tuner](./kxpa100-amplifier-control.md).
 
 ### Connecting automatically
@@ -284,15 +283,6 @@ per-device toggles (`Peripherals.<id>.AutoConnect`, ids `tgxl`, `pgxl`, `ag`,
 `shackswitch`) and the ACOM, SPE, VK3AMP, KPA1500, RF-KIT and LP-100A connection
 settings live in the `Peripherals` document in `AetherSDR.db`. Access codes
 live only in the OS keychain. See [Settings and Backups](./settings-and-backups.md).
-
-## Known issues
-
-- The AMP applet stays hidden for a PGXL connected directly by its IP address unless the radio also reports the amplifier ([#6010](https://github.com/aethersdr/AetherSDR/issues/6010)).
-- A PGXL reached directly over the internet accepts its access code, shows Connected, then drops straight away ([#6222](https://github.com/aethersdr/AetherSDR/issues/6222)).
-- TUNE can fail on a remote FLEX-8600 while the Genius peripherals are connected in AetherSDR ([#6001](https://github.com/aethersdr/AetherSDR/issues/6001)).
-- MEffA is not restored when AetherSDR starts; turn it on again each session ([#5956](https://github.com/aethersdr/AetherSDR/issues/5956)).
-- The Antenna Genius applet's own **Connect** always uses port 9007 and ignores the port set in Peripherals ([#5997](https://github.com/aethersdr/AetherSDR/issues/5997)).
-- The Antenna Genius applet can show a band on Port A that the device did not report, taken from the active slice ([#6151](https://github.com/aethersdr/AetherSDR/issues/6151)).
 
 ## Troubleshooting
 

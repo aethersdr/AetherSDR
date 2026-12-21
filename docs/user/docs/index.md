@@ -154,7 +154,7 @@ Prefer paper? Download the [printable manual](pathname:///AetherSDR-Manual.pdf) 
 ## Contributing
 
 - [Contributing Guide](./contributing-guide.md) — How to contribute code and features
-- [Docs Style Guide](./docs-style-guide.md) — How pages are laid out and written: page types, skeleton, status, Known issues
+- [Docs Style Guide](./docs-style-guide.md) — How pages are laid out and written: page types, skeleton, status, Troubleshooting
 - [Translating the Docs](./translating-the-docs.md) — Adding and maintaining a translation of these docs
 - [AI-Assisted Development](./ai-assisted-development.md) — Contributing with AI tools; AGENTS.md
 - [Building from Source](./building-from-source.md) — Compile AetherSDR yourself (Qt 6.12)

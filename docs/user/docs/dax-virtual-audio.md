@@ -159,12 +159,6 @@ On Windows, **DAX: Unavailable** describes AetherSDR's missing local virtual aud
 
 *The DAX Audio applet with the local audio bridge enabled and AetherSDR’s TX stream selected.*
 
-## Known issues
-
-- On macOS, a digital-mode program's transmit audio can reach the **AetherSDR TX** meter while the radio sends no RF ([#4554](https://github.com/aethersdr/AetherSDR/issues/4554)).
-- On macOS, DAX transmit can stop sending audio to the radio altogether until AetherSDR is restarted ([#5870](https://github.com/aethersdr/AetherSDR/issues/5870)).
-- On macOS with a FLEX-8000-series radio, DAX receive audio can come out chopped and very quiet ([#3837](https://github.com/aethersdr/AetherSDR/issues/3837)).
-
 ## Troubleshooting
 
 ### The program hears no audio

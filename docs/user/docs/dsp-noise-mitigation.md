@@ -340,12 +340,6 @@ The seven client-side methods automatically switch off when an audible slice use
 | **DIGU/DIGL** | NR, NB, NRL, NRS, RNN, NRF | ANF, ANFL, ANFT |
 | **FM/NFM** | Hidden (OPT tab replaces DSP) | All |
 
-## Known issues
-
-- NR2 can sound scratchy or produce clicks and artifacts on voice ([#632](https://github.com/aethersdr/AetherSDR/issues/632)).
-- NNR's **Premium** model makes receive audio choppy and broken up; the **Standard** model does not ([#5989](https://github.com/aethersdr/AetherSDR/issues/5989)).
-- DFNR can switch itself back on in every profile after you turn it off and save the profile ([#4018](https://github.com/aethersdr/AetherSDR/issues/4018)).
-
 ## Troubleshooting
 
 ### Client-side noise reduction makes no difference

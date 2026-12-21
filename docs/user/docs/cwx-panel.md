@@ -141,15 +141,11 @@ The legend under the macros lists the special characters:
 - **Speed changes:** `+word` sends that word faster, `-word` slower; `++` / `--` change by twice the step. A `+` or `-` only counts as a speed prefix at the start of a word — a standalone `+` is still AR.
 - **DX call:** `{CALL}` is replaced by the call in the **DX call** box (see [The DX call placeholder](#the-dx-call-placeholder)).
 
-## Known issues
-
-- Receive audio can go silent after a CW transmission and only return after a **TUNE** cycle ([#5312](https://github.com/aethersdr/AetherSDR/issues/5312)).
-
 ## Troubleshooting
 
 ### Receive audio goes silent for about a minute after sending CWX
 
-On FLEX firmware v4.2.18, a CWX break-in delay of 0 makes the radio mute all receive audio for roughly 70 seconds after CWX text is sent. The panadapter keeps running, but audio, the CW decoder and the S-meter go dead. This is a firmware defect, fixed in v4.2.20 ([#5945](https://github.com/aethersdr/AetherSDR/issues/5945)).
+On FLEX firmware v4.2.18, a CWX break-in delay of 0 makes the radio mute all receive audio for roughly 70 seconds after CWX text is sent. The panadapter keeps running, but audio, the CW decoder and the S-meter go dead. This is a firmware defect, fixed in v4.2.20.
 
 1. Update the radio to firmware v4.2.20 or later. See [Firmware Update](./firmware-update.md).
 

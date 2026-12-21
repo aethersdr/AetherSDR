@@ -81,14 +81,6 @@ If the saved channel isn't on the connected radio, the list shows **Saved channe
 - If another program makes the receiver's slice the transmit slice, or takes it out of DIGU, the receiver sets it back. It doesn't choose another transmit slice for you, so pick one again.
 - The score in the decode list and in a spot's comment is the decoder's own measure of signal strength. It isn't an SNR in dB.
 
-## Known issues
-
-These are limits of the receiver as approved in [#7114](https://github.com/aethersdr/AetherSDR/issues/7114).
-
-- Decode time depends on how many candidate signals the receiver evaluates. On a busy band, a decode can run past the 2-second target. If it is still running one second into the next cycle, the receiver skips that capture. The Configure window shows the last decode time and the number of skipped captures ([#7558](https://github.com/aethersdr/AetherSDR/issues/7558)).
-- On a FLEX-6300, running it beside the [WSPR receiver](./wspr-receiver.md) slows both, and each misses some cycles ([#7559](https://github.com/aethersdr/AetherSDR/issues/7559)).
-- On a FLEX-6300, **Radio default** puts the receiver's slice on ANT1. If your antenna is on ANT2, it decodes nothing until you set **ANTENNA** ([#7560](https://github.com/aethersdr/AetherSDR/issues/7560)).
-
 ## Troubleshooting
 
 ### The receiver is running but decodes nothing

@@ -116,11 +116,6 @@ AetherSDR registers the SmartLink UDP endpoint every 50 ms until it receives a p
 - Port forwarding (or working UPnP) is required at the radio's location.
 - Profile import/export (**Profiles → Import/Export Profiles...**) is disabled over SmartLink; use a direct LAN connection for it.
 
-## Known issues
-
-- **TUNE** may not work on a remote radio over SmartLink while AetherSDR is connected to Genius peripherals (Antenna Genius, PGXL, TGXL) ([#6001](https://github.com/aethersdr/AetherSDR/issues/6001)).
-- On a remote link, receive audio can drop out briefly several times a minute when packets arrive out of order ([#6051](https://github.com/aethersdr/AetherSDR/issues/6051)).
-
 ## Troubleshooting
 
 Before reporting a SmartLink problem, turn on the **SmartLink**, **Audio** and **VITA-49** log categories in **Help → Support & Diagnostics...**.

@@ -96,11 +96,6 @@ A KiwiSDR can take one side of a diversity pair, so you hear your radio and the 
 
 The **Kiwi DX** toggle in **SpotHub → Display** overlays the KiwiSDR DX Community database on the panadapter. It is off by default. See [SpotHub](./spothub.md).
 
-## Known issues
-
-- Buzzing, crackling or popping can be heard while a KiwiSDR is a slice's RX antenna ([#4993](https://github.com/aethersdr/AetherSDR/issues/4993)).
-- On receivers that share their waterfall across all channels, AetherSDR can show "KiwiSDR waterfall unavailable" although the receiver sends one ([#5656](https://github.com/aethersdr/AetherSDR/issues/5656)).
-
 ## Troubleshooting
 
 ### The receiver shows Busy or Waiting

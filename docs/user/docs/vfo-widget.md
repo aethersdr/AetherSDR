@@ -171,10 +171,6 @@ On the panadapter spectrum display, screen readers can read each adaptive filter
 
 DAX IQ channels and the WFM satellite-data demodulator are in the panadapter's overlay **DAX** flyout, not on the flag. See [DAX Virtual Audio](./dax-virtual-audio.md) and [DAX IQ Streaming](./dax-iq-streaming.md).
 
-## Known issues
-
-- With **Client Side** recording, the slice recording stops capturing audio when you transmit, so your own transmission is not recorded ([#4141](https://github.com/aethersdr/AetherSDR/issues/4141)).
-
 ## Troubleshooting
 
 ### Tuning does nothing and a "LOCKED" notice appears

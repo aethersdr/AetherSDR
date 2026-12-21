@@ -237,9 +237,10 @@ contributors.
   page edits go in `docs/user/docs/`.
 - **Follow the Docs Style Guide** (`docs/user/docs/docs-style-guide.md`): fixed
   section order; where support varies by radio, the `status` / `applies_to`
-  front matter and the `:::info[Status]` callout, kept in step; *Known issues*
-  citing open GitHub issues; *Troubleshooting* as symptom → fix. State current
-  behaviour, never history. Use exact UI labels and menu paths from the source.
+  front matter and the `:::info[Status]` callout, kept in step; do not add
+  *Known issues* sections or track GitHub issues in docs (open issues live in
+  GitHub Issues); *Troubleshooting* as symptom → fix. State current behaviour,
+  never history. Use exact UI labels and menu paths from the source.
 - **New page?** Add it to `docs/user/sidebars.js`; link pages with relative
   `./slug.md` links.
 - **Generated pages** (`docs/user/docs/generated/`: shortcuts, MIDI and

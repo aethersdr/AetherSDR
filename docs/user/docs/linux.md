@@ -139,13 +139,6 @@ This is worth trying first on a Raspberry Pi whose Mesa driver is newer than its
 | `AETHER_SETTINGS_DIR=<dir>` | Use a different configuration folder |
 | `QT_LOGGING_RULES="aether.cat.info=true"` | Raise a log category before the GUI opens |
 
-## Known issues
-
-- On Wayland, the GPU spectrum can intermittently freeze the whole window at startup, seen most on a Raspberry Pi 5 ([#4704](https://github.com/aethersdr/AetherSDR/issues/4704)).
-- On Ubuntu 26.04 under native Wayland, the panadapter and waterfall can update very slowly ([#4725](https://github.com/aethersdr/AetherSDR/issues/4725)).
-- On some X11 desktops with recent NVIDIA cards the AppImage shows no spectrum or waterfall and the Connect to Radio window never appears ([#4998](https://github.com/aethersdr/AetherSDR/issues/4998)).
-- On a Raspberry Pi 5 with software rendering, the spectrum heat-map fill can use almost all of the main thread, so the window stops responding to clicks under extra load ([#5192](https://github.com/aethersdr/AetherSDR/issues/5192)).
-
 ## Troubleshooting
 
 ### AetherSDR will not start: `error while loading shared libraries: libOpenGL.so.0`

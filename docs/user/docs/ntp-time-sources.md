@@ -20,7 +20,7 @@ A radio running SmartSDR v4.3.16 or later sets its own clock from a list of NTP 
 
 On older firmware, on a radio model AetherSDR doesn't know, or with no radio connected, the **Time** page is still there but dimmed, and it says why.
 
-On a FLEX-6300 running SmartSDR 4.3.16, the radio reports its sources and accepts enabling one, but it refuses adding a source and removing a missing one ([#7154](https://github.com/aethersdr/AetherSDR/issues/7154)). Disabling or removing a real source there has not been tested. When the radio refuses a change, the page shows the radio's error, and the list stays as the radio reports it.
+On a FLEX-6300 running SmartSDR 4.3.16, the radio reports its sources and accepts enabling one, but it refuses adding a source and removing a missing one. Disabling or removing a real source there has not been tested. When the radio refuses a change, the page shows the radio's error, and the list stays as the radio reports it.
 
 ## Using the dashboard
 
@@ -51,10 +51,6 @@ Status refreshes preserve text being edited in the current tab; untouched fields
 Updates from another client keep existing source tab assignments stable. New radio sources use tabs without add drafts first. If all ten tabs fill, reported sources take priority and the page names any discarded draft. When the radio removes a source, its edit draft is discarded with **The radio no longer lists** and the source ID.
 
 An added source keeps its requested tab while AetherSDR waits for the radio to report it, even if the command reply arrives first. The tab shows **Adding…** and cannot be edited during that wait. A failed create or ended session releases the reservation. Reconnecting refreshes an empty tab’s form for the new session. Any change to the source list restarts the radio's time service, so statistics may briefly be unreported.
-
-## Known issues
-
-On a FLEX-6300 running SmartSDR 4.3.16, source creation is refused by the radio ([#7154](https://github.com/aethersdr/AetherSDR/issues/7154)). The dashboard displays the refusal and continues to follow the radio's source list.
 
 ## See also
 

@@ -100,10 +100,6 @@ A raw serial tunnel: bytes sent to one end come out the other. Used to talk dire
 
 - **Serial parameters:** Speed, Data Bits, Parity, Stop Bits, Flow
 
-## Known issues
-
-- A CAT cable with **Source** set to TX Ant or RX Ant has no choice of which antenna port to follow; only Bit cables offer **Antenna/Slice** ([#4816](https://github.com/aethersdr/AetherSDR/issues/4816)).
-
 ## Troubleshooting
 
 ### A new cable shows the Unconfigured page

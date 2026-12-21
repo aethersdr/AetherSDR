@@ -194,10 +194,6 @@ For anything else, prefer the checkboxes in **Help → Support & Diagnostics...*
 | `settings.txt` | The same sanitized dump as **Export Sanitized...**: every password and token removed, your home directory shown as `~` in folder and file paths, and radio serials kept only to their last group. It also includes any settings-store notice, scrubbed the same way. See [Settings and Backups](./settings-and-backups.md). |
 | `enabled-categories.txt` | Which log categories were on |
 
-## Known issues
-
-None currently documented.
-
 ## Troubleshooting
 
 ### The log has no detail about your problem

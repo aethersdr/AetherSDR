@@ -119,12 +119,6 @@ See also [AetherSweep](./aethersweep.md) for an SWR sweep across the band.
 
 Hover over the TX applet's **RF Pwr** or **SWR** gauge, or the P/CW applet's mic **Level**, **Compression** or **ALC** gauge, to get a small badge with the exact value (for example `12 W` or `1.12:1`). It updates live, only one shows at a time, and it disappears about half a second after the pointer leaves. See [TX Controls](./tx-controls.md).
 
-## Known issues
-
-- The cross-needle **PWR** meter can read a different SWR from the TX applet's SWR gauge and from external meters ([#4436](https://github.com/aethersdr/AetherSDR/issues/4436)).
-- **Antenna Health** can show flat lines and no SWR or power during TUNE with a Tuner Genius XL in line ([#4511](https://github.com/aethersdr/AetherSDR/issues/4511)).
-- The S-Meter applet can't be dragged to a new place in the applet panel; it stays at the top ([#4347](https://github.com/aethersdr/AetherSDR/issues/4347)).
-
 ## Troubleshooting
 
 ### A meter applet isn't in the button bar

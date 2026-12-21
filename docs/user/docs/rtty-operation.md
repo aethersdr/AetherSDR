@@ -144,10 +144,6 @@ See [DAX Virtual Audio](./dax-virtual-audio.md) and [CAT Control](./cat-control.
 | 15m | 21.080 – 21.100 MHz | RTTY ~21.085 |
 | 10m | 28.080 – 28.100 MHz | RTTY ~28.085 |
 
-## Known issues
-
-- The squelch threshold line can still appear on the panadapter in RTTY, although squelch is off in that mode ([#6276](https://github.com/aethersdr/AetherSDR/issues/6276)).
-
 ## Troubleshooting
 
 ### Mark/Space lines are in the wrong position

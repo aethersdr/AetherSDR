@@ -88,15 +88,6 @@ To enable the overlay, right-click on a panadapter and tick **Show WSJT-X Rx/Tx 
 
 To post decoded stations as spots independently of the overlay, use the **Post decoded stations as spots** checkbox on the WSJT-X tab in [SpotHub](./spothub.md). The two settings can be used in any combination.
 
-## Known issues
-
-- FT8 transmit audio can drop out for about half a second roughly one second into each transmission ([#5469](https://github.com/aethersdr/AetherSDR/issues/5469)).
-- FT8 transmitted on slice B can show heavy ALC and be decoded far less often than the same signal on slice A ([#5340](https://github.com/aethersdr/AetherSDR/issues/5340)).
-- Over TCI, the mic profile, **MIC** level and **PROC** in the Phone/CW applet change the transmitted digital signal ([#5844](https://github.com/aethersdr/AetherSDR/issues/5844)).
-- Over TCI, the transmitted FT8 signal can show random jumps ([#5133](https://github.com/aethersdr/AetherSDR/issues/5133)).
-- **(FlexRadio, firmware v4.3 and later)** A footswitch or other hardware PTT transmits the selected TX source, so with DAX on it sends WSJT-X's audio, not your microphone. Turn on **PTT Mic Override** to make a hardware PTT use the microphone instead. See [Hardware PTT and the TX source](./tx-controls.md#hardware-ptt-and-the-tx-source).
-- On macOS, DAX transmit can stop sending audio to the radio until AetherSDR is restarted ([#5870](https://github.com/aethersdr/AetherSDR/issues/5870)).
-
 ## Troubleshooting
 
 ### Nothing decodes
