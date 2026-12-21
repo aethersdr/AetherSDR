@@ -1377,6 +1377,15 @@ public:
     ReceiveDispatch requestWaveformEnv(const WaveformEnvRequest& request,
                                        QObject* replyContext = nullptr,
                                        const RadioControlCompletion& completion = {});
+    // A waveform this client hosts (capabilities().waveformHost): open, close
+    // and its TX steps. Everything after Open's answer arrives on
+    // waveformSessionEvent / waveformRxBlock / waveformTxClock.
+    ReceiveDispatch requestWaveformSession(const WaveformSessionRequest& request,
+                                           QObject* replyContext = nullptr,
+                                           const RadioControlCompletion& completion = {});
+    // Host audio back to an open waveform; see IRadioBackend::submitWaveformAudio.
+    void submitWaveformAudio(const QString& name, WaveformAudioPath path,
+                             const std::vector<float>& mono);
     // Replace a container's environment and recreate it: clear the staged
     // environment, stage each variable, recreate, wait for the radio's `waveform
     // restarted` status and for a container status carrying the new environment,
@@ -1621,6 +1630,11 @@ signals:
     // Only a backend that demodulates in this process emits it; Flex per-slice
     // audio arrives as DAX channels instead.
     void backendSliceAudioFrameReady(int sliceId, const AetherSDR::PcmFrame& pcm);
+    // A hosted waveform's lifecycle, passband and transmit clock, relayed from
+    // the IRadioBackend signals of the same names for the current backend only.
+    void waveformSessionEvent(const AetherSDR::WaveformSessionEvent& event);
+    void waveformRxBlock(const AetherSDR::WaveformRxBlock& block);
+    void waveformTxClock(const QString& name, int samples, bool synthesized);
     // ONE slice's raw IQ, relayed from IRadioBackend::sliceIqFrameReady.
     void backendSliceIqFrameReady(int sliceId, const QByteArray& iqFloat32, int sampleRate);
 
@@ -2291,6 +2305,7 @@ private:
     // m_backend and m_panStream are both settled for the new family.
     void wireRxDemodAudioBus();
     void wireBackendPcm();
+    void wireBackendWaveformSessions();
 
     // aetherd RFC step 2 (§5.5): the radio-facing seam. Held via std::unique_ptr
     // (owned via unique_ptr below). As of 2.2b it OWNS the RadioConnection +

@@ -24,13 +24,14 @@
 // cited inline by their §7.1 id. Do not "simplify" a cited line without reading
 // the section: several of these look like mistakes and are not.
 
-#ifdef AETHER_ENABLE_RADE_V2
 
 #include <functional>
 
 #include <QObject>
 #include <QString>
 #include <QtGlobal>
+
+#include "core/backends/WaveformSession.h"
 
 namespace AetherSDR {
 
@@ -105,11 +106,12 @@ public:
     //           must never be surfaced as an operator control.
     // §7.1 R8 — needs no slice and no panadapter.
     //
-    // Asynchronous: completion arrives as registered() or failed(). udpPort is
+    // Asynchronous: completion arrives as registered() or failed(); an invalid
+    // spec fails before anything is sent. udpPort is
     // where the radio should send our VITA-49 streams; the caller owns that
     // listener. Registering with a port nothing is listening on is legal and is
     // exactly what the control-plane-only tests do.
-    void registerWaveform(quint16 udpPort);
+    void registerWaveform(const WaveformSpec& spec, quint16 udpPort);
     void removeWaveform();
 
     bool isRegistered() const;
@@ -134,4 +136,3 @@ private:
 
 }  // namespace AetherSDR
 
-#endif  // AETHER_ENABLE_RADE_V2

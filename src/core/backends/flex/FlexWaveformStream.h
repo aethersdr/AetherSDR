@@ -34,7 +34,6 @@
 // therefore convert in static functions with mutation-checked tests, rather
 // than sharing one "obviously reusable" helper — the reuse IS the bug.
 
-#ifdef AETHER_ENABLE_RADE_V2
 
 #include <complex>
 #include <span>
@@ -100,6 +99,10 @@ public:
     quint32 txStreamId() const;
 
     // Where emitted packets go — the radio's address, port 4991 (§7.1 E4).
+    // Once set, it is also the only sender whose datagrams are read: the port
+    // is bound on every interface, and a stream id is not a secret, so without
+    // this any host that can reach the port could feed the receiver or, through
+    // tx_stream_in, drive the transmit clock.
     void setRadioAddress(const QHostAddress& addr);
     QHostAddress radioAddress() const;
 
@@ -180,6 +183,7 @@ public:
         quint64 accepted       = 0;   // matched the stream id and parsed
         quint64 samples        = 0;   // complex samples emitted
         quint64 wrongStream    = 0;   // some other stream on our port
+        quint64 foreignSender  = 0;   // sent by a host other than the radio
         quint64 malformed      = 0;   // too short, or a partial float pair
         quint64 settleDropped  = 0;   // discarded by the X3 window
         quint64 sequenceGaps   = 0;   // §7.1 E3 counter discontinuities
@@ -224,4 +228,3 @@ private:
 
 }  // namespace AetherSDR
 
-#endif  // AETHER_ENABLE_RADE_V2

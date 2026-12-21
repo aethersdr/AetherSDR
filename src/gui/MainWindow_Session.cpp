@@ -6,6 +6,9 @@
 // at its original constructor position.
 
 #include "MainWindow.h"
+#ifdef AETHER_ENABLE_RADE_V2
+#include "core/RadeV2Controller.h"
+#endif
 #include "models/AntennaAnalyzerModel.h"
 
 #include "MeterApplet.h"
@@ -1569,18 +1572,20 @@ void MainWindow::wireRadioModel()
     connect(&m_radioModel, &RadioModel::capabilitiesChanged,
             this, &MainWindow::applyTxAudioCapabilities);
 #ifdef AETHER_ENABLE_RADE_V2
-    // Register the RAD2 waveform as soon as there is a radio to register it
-    // with. This is what makes `RAD2` appear in each slice's mode list, so it
-    // MUST NOT wait for the mode to be selected — that would be a deadlock,
-    // and was one until it was found by launching the app and looking at the
-    // dropdown. §7.1 R8: registration needs no slice and no panadapter, which
-    // is why connect time is early enough.
+    if (!m_radeV2) {
+        m_radeV2 = std::make_unique<RadeV2Controller>(m_radioModel);
+        connect(m_radeV2.get(), &RadeV2Controller::engaged, this, &MainWindow::onRadeV2Engaged);
+        connect(m_radeV2.get(), &RadeV2Controller::disengaged, this, &MainWindow::onRadeV2Disengaged);
+    }
+    m_radeV2->setAudioEngine(m_audio);
+    // Register on connect, not on selecting RAD2: the radio offers RAD2 in the
+    // mode list only once it is registered (§7.1 R8: no slice or pan needed).
     connect(&m_radioModel, &RadioModel::connectionStateChanged,
             this, [this](bool connected) {
         if (connected)
-            ensureRadeV2Waveform();
+            m_radeV2->ensureRegistered();
         else
-            teardownRadeV2Waveform();
+            m_radeV2->teardown();
     });
 #endif
 

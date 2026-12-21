@@ -1,6 +1,5 @@
 #include "core/backends/flex/FlexWaveformStream.h"
 
-#ifdef AETHER_ENABLE_RADE_V2
 
 #include <bit>
 #include <chrono>
@@ -296,6 +295,12 @@ void FlexWaveformStream::readPending() {
         const QByteArray data = dg.data();
         d->stats.datagrams++;
 
+        if (!d->radioAddr.isNull()
+            && !dg.senderAddress().isEqual(d->radioAddr, QHostAddress::ConvertV4MappedToIPv4)) {
+            d->stats.foreignSender++;
+            continue;
+        }
+
         VitaHeader hdr;
         if (!parseHeader(data.constData(), data.size(), hdr)) {
             d->stats.malformed++;
@@ -367,4 +372,3 @@ void FlexWaveformStream::resetStats() { d->stats = Stats{}; }
 
 }  // namespace AetherSDR
 
-#endif  // AETHER_ENABLE_RADE_V2

@@ -1,0 +1,413 @@
+#include "core/RadeV2Controller.h"
+
+#ifdef AETHER_ENABLE_RADE_V2
+
+#include "core/AppSettings.h"
+#include "core/AudioEngine.h"
+#include "core/DigitalVoiceModeRegistry.h"
+#include "core/LogManager.h"
+#include "core/RADEV2Engine.h"
+#include "models/RadioModel.h"
+#include "models/SliceModel.h"
+
+#include <QThread>
+
+#include <utility>
+
+namespace AetherSDR {
+
+namespace {
+constexpr auto kRad2 = "RAD2";
+}
+
+RadeV2Controller::RadeV2Controller(RadioModel& radio, QObject* parent)
+    : QObject(parent), m_radio(radio), m_waveformName(waveformSpec().name)
+{
+    connect(&m_radio, &RadioModel::waveformSessionEvent, this, &RadeV2Controller::onSessionEvent);
+    connect(&m_radio, &RadioModel::waveformRxBlock, this, [this](const WaveformRxBlock& block) {
+        if (!m_engine || block.name != m_waveformName) { return; }
+        RADEV2Engine* engine = m_engine;
+        QMetaObject::invokeMethod(engine, [engine, iq = block.iq] { engine->onRxPassband(iq); },
+                                  Qt::QueuedConnection);
+    });
+    connect(&m_radio, &RadioModel::waveformTxClock, this,
+            [this](const QString& name, int samples, bool synthesized) {
+        if (!m_engine || name != m_waveformName) { return; }
+        RADEV2Engine* engine = m_engine;
+        QMetaObject::invokeMethod(engine, [engine, samples, synthesized] {
+            engine->onTxClockTick(samples, synthesized);
+        }, Qt::QueuedConnection);
+    });
+}
+
+RadeV2Controller::~RadeV2Controller()
+{
+    deactivate();
+}
+
+void RadeV2Controller::setAudioEngine(AudioEngine* audio)
+{
+    m_audio = audio;
+}
+
+// RFC §10.1, derived from the V2 OFDM source rather than from V1, whose modem
+// is wider and carries pilots:
+//
+//   Nc=14 carriers, 62.5 Hz spacing, indices 17–30 = 1062.5–1875.0 Hz
+//   null-to-null occupancy ~1000–1937.5 Hz, centroid 1468.75 Hz (not 1500)
+//   receiver acquisition range ±31.25 Hz
+//
+// rx_filter [800, 2200] leaves ~181 Hz of guard below the modem's own BPF edge
+// and ~244 Hz above, both far beyond what the receiver can acquire over, so
+// nothing decodable is clipped. Measured flat 1000–2000 Hz with a brick-wall
+// transition (RFC §10.3). The name and the modes come from the registry: RAD2
+// on DIGU, the data variant on every band, with no DIGL (§10.1, §10.11).
+WaveformSpec RadeV2Controller::waveformSpec()
+{
+    const DigitalVoiceModeDescriptor& mode =
+        DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::RadeV2);
+    WaveformSpec spec;
+    spec.name = mode.waveformName;
+    spec.radioMode = mode.radioMode;
+    spec.underlyingMode = mode.underlyingMode;
+    spec.version = QStringLiteral("0.0.1");
+    spec.rxFilterLowHz = 800;
+    spec.rxFilterHighHz = 2200;
+    spec.rxFilterDepth = 256;
+    spec.transmits = true;
+    return spec;
+}
+
+void RadeV2Controller::ensureRegistered()
+{
+    if (m_registered || m_registering || !m_radio.isConnected()
+        || !m_radio.backendCapabilities().waveformHost.has_value()) {
+        return;
+    }
+    const WaveformSpec spec = waveformSpec();
+    m_registering = true;
+    const ReceiveDispatch dispatched = m_radio.requestWaveformSession(
+        {WaveformSessionRequest::Action::Open, spec.name, spec, {}}, this,
+        [this](const RadioControlReply& reply) {
+            m_registering = false;
+            if (reply.kind != RadioControlReply::Kind::Accepted) {
+                // The visible symptom of a failed registration is a mode that
+                // never appears, which looks like nothing happening at all.
+                qCWarning(lcRade) << "RAD2 waveform registration failed —" << reply.message
+                                  << "— RAD2 will not be offered";
+            }
+        });
+    if (dispatched == ReceiveDispatch::Unsupported) { m_registering = false; }
+}
+
+void RadeV2Controller::teardown()
+{
+    deactivate();
+    if (m_registered || m_registering) {
+        request(WaveformSessionRequest::Action::Close);
+    }
+    m_registered = false;
+    m_registering = false;
+    // Release the registry claim taken on registration, or the next session,
+    // and any other digital-voice mode, finds RAD2 still holding it.
+    DigitalVoiceModeRegistry::instance().deactivateMode(DigitalVoiceModeId::RadeV2);
+}
+
+void RadeV2Controller::request(WaveformSessionRequest::Action action, const QString& reason)
+{
+    m_radio.requestWaveformSession({action, m_waveformName, {}, reason});
+}
+
+void RadeV2Controller::onSessionEvent(const WaveformSessionEvent& event)
+{
+    if (event.name != m_waveformName) { return; }
+    using Kind = WaveformSessionEvent::Kind;
+    switch (event.kind) {
+    case Kind::Opened: {
+        m_registered = true;
+        // Registering with the radio is only half of it. SliceModel::setMode()
+        // resolves RAD2 through the registry and refuses unless the mode is
+        // running; refused, it returns early, so the mode combo shows RAD2
+        // while the slice stays in USB and keying sends nothing. D-STAR
+        // satisfies the same gate when its helper starts.
+        QString ownershipError;
+        if (!DigitalVoiceModeRegistry::instance().activateMode(DigitalVoiceModeId::RadeV2,
+                                                               &ownershipError)) {
+            // Expected when D-STAR already holds the registry: one
+            // digital-voice mode at a time, by design.
+            qCWarning(lcRade) << "RAD2 registered with the radio but cannot claim a slice —"
+                              << ownershipError;
+            return;
+        }
+        qCInfo(lcRade) << "RAD2 waveform registered; the radio offers it in each slice's mode list";
+        // The radio can restore a slice to RAD2 as soon as `waveform create`
+        // answers, before the rest of registration is done.
+        if (const int pending = std::exchange(m_pendingSliceId, -1); pending >= 0) {
+            const SliceModel* slice = m_radio.slice(pending);
+            if (slice && slice->mode().compare(QLatin1String(kRad2), Qt::CaseInsensitive) == 0) {
+                activate(pending);
+            }
+        }
+        break;
+    }
+    case Kind::Failed:
+        qCWarning(lcRade) << "RAD2 waveform failed —" << event.message;
+        break;
+    case Kind::Closed:
+        m_registered = false;
+        deactivate();
+        DigitalVoiceModeRegistry::instance().deactivateMode(DigitalVoiceModeId::RadeV2);
+        break;
+    case Kind::ReadyToUnkey:
+        onReadyToUnkey();
+        break;
+    case Kind::TxStateChanged:
+    case Kind::TxCancelled:
+        break;
+    }
+}
+
+void RadeV2Controller::activate(int sliceId)
+{
+    if (m_sliceId == sliceId && m_engine) { return; }
+    if (m_sliceId >= 0 && m_sliceId != sliceId) { deactivate(); }
+
+    SliceModel* slice = m_radio.slice(sliceId);
+    if (!slice) { return; }
+
+    // Normally registered already: the slice could not be in RAD2 otherwise.
+    // Kept for the radio restoring the mode across a reconnect.
+    ensureRegistered();
+    if (!m_registered) {
+        if (m_registering) {
+            m_pendingSliceId = sliceId;
+            return;
+        }
+        qCWarning(lcRade) << "slice" << sliceId << "is in RAD2 but no waveform is registered";
+        return;
+    }
+    m_pendingSliceId = -1;
+
+    // The waveform's transmit clock is the radio's tx_stream_in for this slice,
+    // so it must be the TX slice to transmit at all.
+    if (!slice->isTxSlice()) { slice->setTxSlice(true); }
+
+    m_sliceId = sliceId;
+
+    m_engine = new RADEV2Engine;  // no parent: moved to the worker
+    m_thread = new QThread(this);
+    m_thread->setObjectName(QStringLiteral("RADEV2Engine"));
+    m_engine->moveToThread(m_thread);
+    connect(m_thread, &QThread::finished, m_engine, &QObject::deleteLater);
+    m_thread->start();
+
+    bool started = false;
+    RADEV2Engine* engine = m_engine;
+    QMetaObject::invokeMethod(engine, [engine, &started] { started = engine->start(); },
+                              Qt::BlockingQueuedConnection);
+    if (!started) {
+        qCWarning(lcRade) << "RADE V2 engine failed to start";
+        deactivate();
+        return;
+    }
+
+    // Codec → radio. Each crosses from the worker to this thread.
+    const QString name = m_waveformName;
+    connect(m_engine, &RADEV2Engine::decodedAudioReady, this,
+            [this, name](const std::vector<float>& mono) {
+        m_radio.submitWaveformAudio(name, WaveformAudioPath::Receive, mono);
+    });
+    connect(m_engine, &RADEV2Engine::modulatedAudioReady, this,
+            [this, name](const std::vector<float>& mono) {
+        m_radio.submitWaveformAudio(name, WaveformAudioPath::Transmit, mono);
+    });
+    // §7.1 T3: the codec, not the PTT hook, starts the drain, because only the
+    // codec knows when the over is really over. Nothing else starts the host's
+    // synthesized clock, and without it the tail never goes out and
+    // ReadyToUnkey never arrives.
+    connect(m_engine, &RADEV2Engine::txTailQueued, this,
+            [this] { request(WaveformSessionRequest::Action::EndTx); });
+    connect(m_engine, &RADEV2Engine::txTailComplete, this,
+            [this] { request(WaveformSessionRequest::Action::TailComplete); });
+
+    connect(m_engine, &RADEV2Engine::syncChanged, this, &RadeV2Controller::syncChanged);
+    connect(m_engine, &RADEV2Engine::snrChanged, this, &RadeV2Controller::snrChanged);
+    connect(m_engine, &RADEV2Engine::freqOffsetChanged, this, &RadeV2Controller::freqOffsetChanged);
+    connect(m_engine, &RADEV2Engine::textDecoded, this, &RadeV2Controller::textDecoded);
+
+    // §7.1b: sync alone checks nothing. A conjugation error acquires and stays
+    // acquired; SNR is the only tell, so the two are always logged together.
+    connect(m_engine, &RADEV2Engine::syncChanged, this, [this](bool synced) {
+        qCInfo(lcRade) << "RADE V2: sync" << synced << "snr"
+                       << (m_engine ? m_engine->snrDb() : 0.0f) << "dB";
+    });
+
+    emit engaged(sliceId);
+
+    // §9: the transmit clock comes from the radio and the audio from the PC mic.
+    // setRadeMode() is the raw-mic tap: AudioEngine emits txRawPcmReady and
+    // skips the voice path, which is all V2 wants.
+    if (m_audio) {
+        m_audio->setRadeMode(true);
+        connect(m_audio, &AudioEngine::txRawPcmReady, m_engine, &RADEV2Engine::feedTxAudio,
+                Qt::QueuedConnection);
+    }
+
+    // §7.1 T3: after the operator unkeys, the ~120 ms end-of-over tail still
+    // has to go out, so the unkey is intercepted, the tail is clocked out, and
+    // only ReadyToUnkey releases the transmitter.
+    //
+    // Layer 1: the PTT-off hook runs before setMox(false), so the carrier is
+    // still up while the tail drains.
+    m_radio.transmitModel().setPttOffHook([this](TransmitModel::PttRelease release) {
+        if (m_unkeyPending) { return; }
+        m_unkeyPending = true;
+        // Captured, not rebuilt later: it carries the fence for this over.
+        m_pttRelease = std::move(release);
+        endOverWithoutRelease();
+    });
+
+    // Layer 3: MOX edges and PTT intent. Keying takes media authority from
+    // TxCoordinator; an unkey with no interception (hardware PTT, interlock)
+    // still has to drain the tail. Layer 2 is onReadyToUnkey().
+    m_producer = m_radio.registerTxProducer(m_engine);
+    m_pttIntentConn = connect(&m_radio, &RadioModel::localTransmitEngaged, this,
+                              &RadeV2Controller::beginOver);
+    m_moxConn = connect(&m_radio.transmitModel(), &TransmitModel::moxChanged, this,
+                        [this](bool tx) {
+        if (!m_engine) { return; }
+        if (tx) {
+            beginOver();
+        } else if (!m_unkeyPending && m_txActive) {
+            m_unkeyPending = true;
+            endOverWithoutRelease();
+        }
+    });
+
+    applyTxCallsign();
+
+    // Leaving RAD2 by any route (another client, a profile load, TCI) is the
+    // deactivation. §7.1 N1: the radio reverts the slice on its own, so this
+    // tears down our side only.
+    m_sliceModeConn = connect(slice, &SliceModel::modeChanged, this, [this](const QString& mode) {
+        if (mode.compare(QLatin1String(kRad2), Qt::CaseInsensitive) != 0) { deactivate(); }
+    });
+
+    qCInfo(lcRade) << "RADE V2 codec running on slice" << sliceId;
+}
+
+void RadeV2Controller::beginOver()
+{
+    if (!m_engine) { return; }
+    if (m_txActive && !m_unkeyPending) { return; }
+    m_txActive = true;
+    m_unkeyPending = false;
+    request(WaveformSessionRequest::Action::BeginTx);
+    if (m_producer) { setRawMicrophoneContext(m_radio.captureTxMedia(*m_producer)); }
+    // flush() is terminal inside the codec, so a new over resets it (§7.1 T9).
+    RADEV2Engine* engine = m_engine;
+    QMetaObject::invokeMethod(engine, [engine] { engine->beginTx(); }, Qt::QueuedConnection);
+}
+
+void RadeV2Controller::endOverWithoutRelease()
+{
+    setRawMicrophoneContext({});
+    if (!m_engine) { return; }
+    RADEV2Engine* engine = m_engine;
+    QMetaObject::invokeMethod(engine, [engine] { engine->endTx(); }, Qt::QueuedConnection);
+}
+
+// Layer 2: the tail is out (complete, timed out, cancelled, or never keyed).
+// Only now may the carrier drop, and a stuck codec cannot hold it up: the host
+// times the tail out.
+void RadeV2Controller::onReadyToUnkey()
+{
+    if (!m_unkeyPending) { return; }
+    m_unkeyPending = false;
+    m_txActive = false;
+    setRawMicrophoneContext({});
+    // The captured release is fenced to the over whose tail just drained, so it
+    // does nothing if that over was superseded. setTransmit(false) covers an
+    // unkey that was never intercepted (hardware PTT, interlock), which brings
+    // no release.
+    const TransmitModel::PttRelease release = std::exchange(m_pttRelease, {});
+    if (release.current()) {
+        release.release();
+    } else if (!release.isCurrent) {
+        m_radio.setTransmit(false);
+    }
+}
+
+void RadeV2Controller::setRawMicrophoneContext(const TxCoordinator::Context& context)
+{
+    if (!m_audio) { return; }
+    AudioEngine* audio = m_audio.data();
+    QMetaObject::invokeMethod(audio, [audio, context] { audio->setRawMicrophoneContext(context); },
+                              Qt::QueuedConnection);
+}
+
+void RadeV2Controller::applyTxCallsign()
+{
+    auto& settings = AppSettings::instance();
+    QString callsign;
+    if (settings.value("FreeDvUseRadioCallsign", "True").toString() == "True"
+        && !m_radio.callsign().isEmpty()) {
+        callsign = m_radio.callsign();
+    } else {
+        callsign = settings.value("FreeDvMyCallsign", "").toString().trimmed().toUpper();
+    }
+    if (callsign.isEmpty()) {
+        // The data symbol is sticky (rade_tx_v2.c:48): never setting it sends a
+        // continuous run of -1, with nothing to starve and no underrun to
+        // report, so the channel looks alive and carries nothing.
+        qCWarning(lcRade) << "RAD2 TX callsign not set — the inline data channel will "
+                             "transmit nothing; configure callsign in SpotHub FreeDV tab";
+        return;
+    }
+    RADEV2Engine* engine = m_engine;
+    QMetaObject::invokeMethod(engine, [engine, callsign] { engine->setTxCallsign(callsign); },
+                              Qt::QueuedConnection);
+}
+
+void RadeV2Controller::deactivate()
+{
+    m_pendingSliceId = -1;
+    if (m_sliceId < 0 && !m_engine) { return; }
+
+    disconnect(m_sliceModeConn);
+    if (m_sliceId >= 0) { emit disengaged(m_sliceId); }
+    m_sliceId = -1;
+
+    m_radio.transmitModel().clearPttOffHook();
+    disconnect(m_pttIntentConn);
+    disconnect(m_moxConn);
+    m_unkeyPending = false;
+    m_txActive = false;
+    m_producer.reset();
+
+    if (m_audio) {
+        m_audio->setRawMicrophoneContext({});
+        m_audio->setRadeMode(false);
+        if (m_engine) { disconnect(m_audio, &AudioEngine::txRawPcmReady, m_engine, nullptr); }
+    }
+
+    // The registration deliberately survives. Leaving RAD2 must not stop RAD2
+    // being offered, or the operator could never switch back; only teardown()
+    // unregisters.
+    if (m_engine) {
+        disconnect(m_engine, nullptr, this, nullptr);
+        QMetaObject::invokeMethod(m_engine, &RADEV2Engine::stop, Qt::BlockingQueuedConnection);
+        if (m_thread) {
+            m_thread->quit();
+            m_thread->wait(2000);
+            m_thread->deleteLater();
+            m_thread = nullptr;
+        }
+        m_engine = nullptr;  // deleteLater on thread finish owns it
+    }
+    qCInfo(lcRade) << "RADE V2 deactivated";
+}
+
+} // namespace AetherSDR
+
+#endif // AETHER_ENABLE_RADE_V2

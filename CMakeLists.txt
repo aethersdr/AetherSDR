@@ -131,7 +131,7 @@ option(ENABLE_DSTAR "Build the local D-STAR waveform helper (vendored smartsdr-d
 option(ENABLE_DATA2G "Build the Data2G HF data modem core (vendored, receive-only monitor; RFC #7159)" ON)
 # RADE V2 as an in-process Flex waveform (docs/architecture/rade-v2-waveform-design.md).
 # OFF until the release phase (RFC §7) — RADE V1 is untouched and unaffected either way.
-option(ENABLE_RADE_V2 "Build the in-process RADE V2 Flex waveform provider (in development)" OFF)
+option(ENABLE_RADE_V2 "Build the RADE V2 codec and offer RAD2 on radios that host client waveforms (in development)" OFF)
 # Bench WAV taps along the RAD2 chain (src/core/RadeV2Tap.h). Options rather
 # than raw -D flags because a hand-passed compile definition is easy to miss and
 # fails SILENTLY: you get a perfectly normal binary that taps nothing, and the
@@ -1131,9 +1131,10 @@ set(CORE_SOURCES
     src/core/backends/flex/SmartLinkAccountModel.cpp
     src/core/backends/flex/SmartLinkClient.cpp  # SmartLink WAN auth + radio list
     src/core/backends/flex/WanConnection.cpp    # SmartLink TLS transport (#5554 §2.6)
-    src/core/backends/flex/FlexWaveformProvider.cpp  # RADE V2 waveform (ENABLE_RADE_V2)
-    src/core/backends/flex/FlexWaveformStream.cpp    # RADE V2 data plane (ENABLE_RADE_V2)
-    src/core/backends/flex/FlexWaveformTransport.cpp # RADE V2 codec seam (ENABLE_RADE_V2)
+    src/core/backends/flex/FlexWaveformSessionControls.cpp  # client-hosted waveform seam
+    src/core/backends/flex/FlexWaveformProvider.cpp  # waveform create/set/remove
+    src/core/backends/flex/FlexWaveformStream.cpp    # waveform VITA-49 passband UDP
+    src/core/backends/flex/FlexWaveformTransport.cpp # one hosted waveform + TX clock
     src/core/backends/sim/SimBackend.cpp     # demo mode — 2nd IRadioBackend (RFC #4288)
     src/core/backends/sim/SimSignalSource.cpp  # demo RX engine, worker thread (#4878)
     src/core/backends/sim/SpectrumPatternGenerator.cpp  # demo mode — signal engine (RFC #4288 Phase 2)
@@ -1442,6 +1443,7 @@ set(CORE_SOURCES
     src/core/NnrFilter.cpp
     src/core/RADEEngine.cpp
     src/core/RADEV2Engine.cpp                # RADE V2 codec core (ENABLE_RADE_V2)
+    src/core/RadeV2Controller.cpp            # RAD2 lifecycle + TX sequence (ENABLE_RADE_V2)
     src/core/AsyncLogWriter.cpp
     src/core/LogManager.cpp
     src/core/SupportBundle.cpp
@@ -1548,6 +1550,7 @@ set(MODEL_SOURCES
     src/models/RadioModel_RadioObservations.cpp
     src/models/RadioModel_TransferControls.cpp
     src/models/RadioModel_WaveformEnv.cpp
+    src/models/RadioModel_WaveformSession.cpp
     src/models/RadioModel_NtpSources.cpp
     src/models/RadioModel_SliceLifecycle.cpp
     src/models/RadioModel_SliceObservations.cpp
@@ -3786,11 +3789,11 @@ else()
         "(run scripts/setup/setup-sherpa-onnx.sh to enable)")
 endif()
 
-# RADE V2 in-process waveform provider (docs/architecture/rade-v2-waveform-design.md).
-# The source is always compiled; its contents are wrapped in
-# #ifdef AETHER_ENABLE_RADE_V2, so with the option OFF it is an empty
-# translation unit and the default build is byte-identical. RADE V1 is
-# untouched by this flag in either state.
+# RADE V2 (docs/architecture/rade-v2-waveform-design.md). The codec and the
+# RAD2 wiring are wrapped in #ifdef AETHER_ENABLE_RADE_V2; the Flex
+# client-hosted waveform seam under src/core/backends/flex/ is codec-neutral
+# and always built, so its tests run with the option OFF. RADE V1 is untouched
+# by this flag in either state.
 if(ENABLE_RADE_V2)
     target_compile_definitions(aethercore PUBLIC AETHER_ENABLE_RADE_V2)
 

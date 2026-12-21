@@ -4,6 +4,7 @@
 #include "FlexCwControls.h"
 #include "FlexStatusIngress.h"
 #include "FlexCommandSession.h"
+#include <QHostAddress>
 #include <QPointer>
 #include <optional>
 
@@ -28,6 +29,7 @@ class FlexLanSession;
 class FlexWanSession;
 class PanadapterStream;
 class FlexReceiveData;
+class FlexWaveformTransport;
 
 // FlexBackend — the IRadioBackend for the SmartSDR / FlexRadio wire stack.
 // Owns the RadioConnection and PanadapterStream and their two worker threads:
@@ -227,6 +229,14 @@ public:
     ReceiveDispatch requestWaveformEnv(const WaveformEnvRequest& request,
                                        const RadioControlCompletion& completion = {},
                                        const RadioControlFence& current = {}) override;
+    ReceiveDispatch requestWaveformSession(const WaveformSessionRequest& request,
+                                           const RadioControlCompletion& completion = {},
+                                           const RadioControlFence& current = {}) override;
+    void submitWaveformAudio(const QString& name, WaveformAudioPath path,
+                             const std::vector<float>& mono) override;
+    // Where a hosted waveform's streams go, without a connected radio.
+    void setWaveformRadioAddressForTest(const QHostAddress& address)
+    { m_waveformRadioAddressForTest = address; }
     ReceiveDispatch requestNtpSource(const NtpSourceRequest& request,
                                      const RadioControlCompletion& completion = {},
                                      const RadioControlFence& current = {}) override;
@@ -302,6 +312,13 @@ signals:
 
 private:
     void initializeCommands();
+    // Close the hosted waveform, if any: unregister it, release its streams and
+    // report Closed (unless `report` is false, for the destructor).
+    void closeWaveformSession(const QString& reason, bool report = true);
+    QPointer<FlexWaveformTransport> m_waveformSession;  // owned; at most one
+    QString m_waveformSessionName;
+    RadioControlCompletion m_waveformOpenCompletion;     // until Opened or Failed
+    QHostAddress m_waveformRadioAddressForTest;
     bool dispatchCommand(const QString& command, const FlexCommandSession::Options& options,
                          FlexCommandSession::Completion completion);
     bool dispatchControl(const QString& command, const RadioControlCompletion& completion,

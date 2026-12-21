@@ -26,7 +26,9 @@ const QList<DigitalVoiceModeDescriptor> kSupportedModes {
         // and there is deliberately no DIGL variant — the modem is not
         // sideband-symmetric and §10.11 established upper sideband is correct.
         QStringLiteral("DIGU"),
-        QStringLiteral("AetherRADEV2"),
+        // The name RAD2 registers under (RadeV2Controller builds its
+        // WaveformSpec from this entry).
+        QStringLiteral("AetherRADEv2"),
         // In-process codec — no helper. See the field's comment: this is the
         // difference between RAD2 appearing in the mode list and vanishing from
         // it silently on a build without the D-STAR helper.

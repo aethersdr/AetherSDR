@@ -1,28 +1,17 @@
 #pragma once
 
-// FlexWaveformTransport — the object the codec talks to, and the only one it
-// ever sees (RFC: docs/architecture/rade-v2-waveform-design.md §6 decision 7,
-// §7.2, §12).
+// FlexWaveformTransport — one client-hosted waveform on a Flex radio
+// (docs/architecture/rade-v2-waveform-design.md).
 //
 // Owns the control plane (FlexWaveformProvider) and the data plane
-// (FlexWaveformStream) and presents the transport half of the codec↔transport
-// seam:  *passband PCM in ↔ modem PCM out + control*.
+// (FlexWaveformStream). FlexBackend owns one per open waveform and relays it
+// through IRadioBackend::requestWaveformSession, submitWaveformAudio and the
+// waveform* signals, so the codec that consumes it never sees this class:
 //
-// ─── Why this class exists at all ──────────────────────────────────────────
-// §7.2: `FlexBackend` is not modified and does not know RADE exists.
-// `IRadioBackend` is a *radio* abstraction with three implementors already;
-// RADE is a *codec* with one transport. So the transport is handed a command
-// sink from outside and the dependency points one way:
+//     codec  ↔  RadioModel  ↔  IRadioBackend  ↔  FlexBackend  →  this
 //
-//     RADEV2Engine  →  FlexWaveformTransport  →  command sink
-//
-// Enforced by rade_v2_backend_boundary_test, not by good intentions.
-//
-// ─── Why the seam is signals, not an interface pointer ─────────────────────
-// The codec is a worker-thread QObject. Signal/slot connections auto-queue
-// across that boundary; a raw interface pointer would need every caller to get
-// the threading right, and getting it wrong produces data races rather than
-// compile errors. So there is no `IWaveformCodec` — connect to the signals.
+// Nothing here knows which codec it carries; the waveform's name, modes and
+// filter arrive as a WaveformSpec.
 //
 // ─── The constraint that shapes the whole TX side ──────────────────────────
 // §7.1 T1: **there is no free-running transmit clock anywhere.** The radio's
@@ -40,7 +29,6 @@
 // because while PTT is held the real clock is still running. The guard has to
 // assert that ticks continue *with inbound stopped*.
 
-#ifdef AETHER_ENABLE_RADE_V2
 
 #include <complex>
 #include <vector>
@@ -63,15 +51,15 @@ public:
     explicit FlexWaveformTransport(QObject* parent = nullptr);
     ~FlexWaveformTransport() override;
 
-    // §7.2 — the transport is GIVEN its way onto the wire. It does not reach
-    // for a backend, and no backend reaches for it.
+    // FlexBackend owns one transport per open waveform and hands it the
+    // backend's own command path; nothing above the seam sees it.
     void setCommandSink(FlexWaveformProvider::CommandSink sink);
     void setRadioAddress(const QHostAddress& addr);
 
     // Bind the UDP port, then register. Order matters: §7.1 R1 sends `udpport`
     // last, so the port must exist before registration begins. Returns false if
     // the bind failed; registration success arrives asynchronously as ready().
-    bool start(quint16 preferredUdpPort = 0);
+    bool start(const WaveformSpec& spec, quint16 preferredUdpPort = 0);
     void stop();
 
     // ─── TX lifecycle ──────────────────────────────────────────────────────
@@ -166,4 +154,3 @@ private:
 
 }  // namespace AetherSDR
 
-#endif  // AETHER_ENABLE_RADE_V2

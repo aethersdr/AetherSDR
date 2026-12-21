@@ -4,6 +4,9 @@
 // panFollowVfo()/revealFrequencyIfNeeded().
 
 #include "MainWindow.h"
+#ifdef AETHER_ENABLE_RADE_V2
+#include "core/RadeV2Controller.h"
+#endif
 #include "core/ThemeManager.h"
 #include "ControlAvailabilityRegistry.h"
 #include "HGauge.h"
@@ -2660,10 +2663,11 @@ void MainWindow::onSliceAdded(SliceModel* s)
         // statement, so selecting RAD2 from any surface — our combos, a remote
         // SmartSDR client, a profile load, TCI — starts the waveform, and
         // there is no second control to keep in sync with it.
-        if (mode.compare(QLatin1String("RAD2"), Qt::CaseInsensitive) == 0)
-            activateRADEV2(s->sliceId());
-        else if (m_radeV2SliceId == s->sliceId())
-            deactivateRADEV2();
+        if (m_radeV2 && mode.compare(QLatin1String("RAD2"), Qt::CaseInsensitive) == 0) {
+            m_radeV2->activate(s->sliceId());
+        } else if (m_radeV2 && m_radeV2->sliceId() == s->sliceId()) {
+            m_radeV2->deactivate();
+        }
 #endif
     });
 
@@ -2978,8 +2982,8 @@ void MainWindow::onSliceRemoved(int id)
 
 #ifdef AETHER_ENABLE_RADE_V2
     // The RAD2 slice was closed out from under us.
-    if (id == m_radeV2SliceId)
-        deactivateRADEV2();
+    if (m_radeV2 && id == m_radeV2->sliceId())
+        m_radeV2->deactivate();
 #endif
 #ifdef HAVE_RADE
     // If the RADE slice was closed, deactivate RADE

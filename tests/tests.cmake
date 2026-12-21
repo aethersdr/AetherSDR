@@ -13961,37 +13961,50 @@ target_link_libraries(CAT_Flex_test PRIVATE Qt6::Core Qt6::Network)
 # RADE V2 waveform-create reply parsing (RFC §7.1 R6/R7). Only built with the
 # feature, since the class does not exist without it. Guards a SILENT failure:
 # a partial parse yields zeroed stream ids that read as ordinary defaults.
-if(ENABLE_RADE_V2)
-    add_executable(flex_waveform_provider_test tests/flex_waveform_provider_test.cpp)
-    target_include_directories(flex_waveform_provider_test PRIVATE src)
-    target_link_libraries(flex_waveform_provider_test PRIVATE aethercore Qt6::Core Qt6::Test)
-    set_target_properties(flex_waveform_provider_test PROPERTIES AUTOMOC ON)
-    add_test(NAME flex_waveform_provider_test COMMAND flex_waveform_provider_test)
+# The Flex client-hosted waveform seam (FlexWaveformProvider/Stream/Transport
+# and FlexBackend::requestWaveformSession). Codec-neutral and always compiled,
+# so these run with ENABLE_RADE_V2 OFF too.
+add_executable(flex_waveform_provider_test tests/flex_waveform_provider_test.cpp)
+target_include_directories(flex_waveform_provider_test PRIVATE src)
+target_link_libraries(flex_waveform_provider_test PRIVATE aethercore Qt6::Core Qt6::Test)
+set_target_properties(flex_waveform_provider_test PROPERTIES AUTOMOC ON)
+add_test(NAME flex_waveform_provider_test COMMAND flex_waveform_provider_test)
 
-    # RADE V2 RX ingest (RFC §7.1 X1/X2/E3). X2 is the reason this exists: the
-    # inbound I/Q is CONJUGATE, and feeding the modem A+jB mirrors the spectrum
-    # with no error, no level change and no rate change — it just never decodes.
-    add_executable(flex_waveform_stream_test tests/flex_waveform_stream_test.cpp)
-    target_include_directories(flex_waveform_stream_test PRIVATE src)
-    target_link_libraries(flex_waveform_stream_test PRIVATE
-        aethercore Qt6::Core Qt6::Network Qt6::Test)
-    set_target_properties(flex_waveform_stream_test PROPERTIES AUTOMOC ON)
-    add_test(NAME flex_waveform_stream_test COMMAND flex_waveform_stream_test)
+# RADE V2 RX ingest (RFC §7.1 X1/X2/E3). X2 is the reason this exists: the
+# inbound I/Q is CONJUGATE, and feeding the modem A+jB mirrors the spectrum
+# with no error, no level change and no rate change — it just never decodes.
+add_executable(flex_waveform_stream_test tests/flex_waveform_stream_test.cpp)
+target_include_directories(flex_waveform_stream_test PRIVATE src)
+target_link_libraries(flex_waveform_stream_test PRIVATE
+    aethercore Qt6::Core Qt6::Network Qt6::Test)
+set_target_properties(flex_waveform_stream_test PROPERTIES AUTOMOC ON)
+add_test(NAME flex_waveform_stream_test COMMAND flex_waveform_stream_test)
 
-    # RADE V2 transport + TX pump (RFC §7.1 T1/T2/T3/T8). T3 is why this exists:
-    # there is no free-running transmit clock, so the ~120 ms EOO tail cannot go
-    # out on the normal path — it needs synthesized ticks. A test that keys,
-    # waits, and unkeys passes with the whole mechanism deleted, so the guards
-    # assert ticks continue with INBOUND STOPPED.
-    add_executable(flex_waveform_transport_test tests/flex_waveform_transport_test.cpp)
-    target_include_directories(flex_waveform_transport_test PRIVATE src)
-    target_link_libraries(flex_waveform_transport_test PRIVATE
-        aethercore Qt6::Core Qt6::Network Qt6::Test)
-    set_target_properties(flex_waveform_transport_test PROPERTIES AUTOMOC ON)
-    add_test(NAME flex_waveform_transport_test COMMAND flex_waveform_transport_test)
-    set_tests_properties(flex_waveform_transport_test PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-endif()
+# RADE V2 transport + TX pump (RFC §7.1 T1/T2/T3/T8). T3 is why this exists:
+# there is no free-running transmit clock, so the ~120 ms EOO tail cannot go
+# out on the normal path — it needs synthesized ticks. A test that keys,
+# waits, and unkeys passes with the whole mechanism deleted, so the guards
+# assert ticks continue with INBOUND STOPPED.
+add_executable(flex_waveform_transport_test tests/flex_waveform_transport_test.cpp)
+target_include_directories(flex_waveform_transport_test PRIVATE src)
+target_link_libraries(flex_waveform_transport_test PRIVATE
+    aethercore Qt6::Core Qt6::Network Qt6::Test)
+set_target_properties(flex_waveform_transport_test PROPERTIES AUTOMOC ON)
+add_test(NAME flex_waveform_transport_test COMMAND flex_waveform_transport_test)
+set_tests_properties(flex_waveform_transport_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# FlexBackend owns the hosted waveform: the wire sequence through the seam, the
+# refusals that keep a malformed spec off the wire, a reply landing after close,
+# and a backend destroyed with a waveform open.
+add_executable(flex_waveform_session_test tests/flex_waveform_session_test.cpp)
+target_include_directories(flex_waveform_session_test PRIVATE src)
+target_link_libraries(flex_waveform_session_test PRIVATE
+    aethercore Qt6::Core Qt6::Network Qt6::Test)
+set_target_properties(flex_waveform_session_test PROPERTIES AUTOMOC ON)
+add_test(NAME flex_waveform_session_test COMMAND flex_waveform_session_test)
+set_tests_properties(flex_waveform_session_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # RFC §7.2 — the RADE V2 / radio-backend dependency points ONE way. Deliberately
 # OUTSIDE the ENABLE_RADE_V2 guard: a check that only runs when the feature is on

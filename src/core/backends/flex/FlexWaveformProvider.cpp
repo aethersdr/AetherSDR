@@ -1,7 +1,5 @@
 #include "core/backends/flex/FlexWaveformProvider.h"
 
-#ifdef AETHER_ENABLE_RADE_V2
-
 #include <QLoggingCategory>
 #include <QRegularExpression>
 #include <QStringList>
@@ -11,28 +9,7 @@ namespace AetherSDR {
 
 Q_LOGGING_CATEGORY(lcRadeV2, "aether.radev2")
 
-// Registration parameters — RFC §10.1, derived from the V2 OFDM source rather
-// than from V1 (V1's modem is wider and carries pilots, so it is the WRONG
-// proxy for any of this).
-//
-//   Nc=14 carriers, 62.5 Hz spacing, indices 17–30 = 1062.5–1875.0 Hz
-//   null-to-null occupancy ~1000–1937.5 Hz, centroid 1468.75 Hz (not 1500)
-//   receiver acquisition range ±31.25 Hz
-//
-// rx_filter [800, 2200] leaves ~181 Hz of guard below the modem's own internal
-// BPF edge and ~244 Hz above — both far beyond what the receiver can acquire
-// over, so nothing decodable is clipped. Measured flat 1000–2000 Hz with a
-// brick-wall transition (RFC §10.3).
 namespace {
-constexpr auto kWaveformName   = "AetherRADEv2";
-constexpr auto kRadioMode      = "RAD2";
-constexpr auto kUnderlyingMode = "DIGU";   // §10.1 — the data variant, per
-                                           // D-Star's DFM-not-FM precedent;
-                                           // DIGU on every band, no DIGL.
-constexpr auto kVersion        = "0.0.1";
-constexpr int  kRxFilterLowHz  = 800;
-constexpr int  kRxFilterHighHz = 2200;
-constexpr int  kFilterDepth    = 256;
 
 // Pull "<key>=<hex>" out of a create reply. The radio emits an uppercase "0X"
 // prefix on some fields and none on others, so normalise before converting
@@ -57,6 +34,7 @@ bool takeHexField(const QStringList& tokens, const QString& key, quint32& out) {
 struct FlexWaveformProvider::Private {
     FlexWaveformProvider::CommandSink commandSink;
     WaveformStreams streams;
+    WaveformSpec spec;      // what was registered, for remove
     bool registered = false;
 
     // The R1-ordered tail of the registration sequence, sent one at a time
@@ -109,7 +87,11 @@ bool FlexWaveformProvider::parseCreateReply(const QString& body, WaveformStreams
     return true;
 }
 
-void FlexWaveformProvider::registerWaveform(quint16 udpPort) {
+void FlexWaveformProvider::registerWaveform(const WaveformSpec& spec, quint16 udpPort) {
+    if (!spec.valid()) {
+        emit failed(QStringLiteral("invalid waveform spec"));
+        return;
+    }
     if (!d->commandSink) {
         emit failed(QStringLiteral("no command sink"));
         return;
@@ -119,12 +101,14 @@ void FlexWaveformProvider::registerWaveform(quint16 udpPort) {
         return;
     }
     d->inFlight = true;
+    d->spec = spec;
+    const QString name = spec.name;
 
     // Defensive pre-clean. The radio auto-removes a waveform when its client
     // disconnects (§7.1 N1), so a stale registration should be impossible — but
     // this is idempotent and costs one command, and a create over a surviving
     // name would fail in a way that reads like a protocol error.
-    d->commandSink(QStringLiteral("waveform remove %1").arg(kWaveformName), nullptr);
+    d->commandSink(QStringLiteral("waveform remove %1").arg(name), nullptr);
 
     // §7.1 R1 — the tail, in order. udpport LAST.
     // §7.1 R2 — one field per command; these do NOT combine onto one line.
@@ -135,22 +119,18 @@ void FlexWaveformProvider::registerWaveform(quint16 udpPort) {
     //           Sending it would imply a control we do not have. Band-limiting
     //           happens in our own TX chain instead (§7.1 T6).
     d->pendingSteps = {
-        QStringLiteral("waveform set %1 tx=1").arg(kWaveformName),
-        QStringLiteral("waveform set %1 rx_filter low_cut=%2")
-            .arg(kWaveformName).arg(kRxFilterLowHz),
-        QStringLiteral("waveform set %1 rx_filter high_cut=%2")
-            .arg(kWaveformName).arg(kRxFilterHighHz),
-        QStringLiteral("waveform set %1 rx_filter depth=%2")
-            .arg(kWaveformName).arg(kFilterDepth),
-        QStringLiteral("waveform set %1 udpport=%2")
-            .arg(kWaveformName).arg(udpPort),
+        QStringLiteral("waveform set %1 tx=%2").arg(name).arg(spec.transmits ? 1 : 0),
+        QStringLiteral("waveform set %1 rx_filter low_cut=%2").arg(name).arg(spec.rxFilterLowHz),
+        QStringLiteral("waveform set %1 rx_filter high_cut=%2").arg(name).arg(spec.rxFilterHighHz),
+        QStringLiteral("waveform set %1 rx_filter depth=%2").arg(name).arg(spec.rxFilterDepth),
+        QStringLiteral("waveform set %1 udpport=%2").arg(name).arg(udpPort),
     };
 
     const QString create =
         QStringLiteral("waveform create name=%1 mode=%2 underlying_mode=%3 version=%4")
-            .arg(kWaveformName, kRadioMode, kUnderlyingMode, kVersion);
+            .arg(name, spec.radioMode, spec.underlyingMode, spec.version);
 
-    qCDebug(lcRadeV2) << "registering" << kWaveformName << "udpport" << udpPort;
+    qCDebug(lcRadeV2) << "registering" << name << "udpport" << udpPort;
 
     d->commandSink(create, [this](int code, const QString& body) {
         if (code != 0) {
@@ -198,7 +178,7 @@ void FlexWaveformProvider::sendNextStep() {
 void FlexWaveformProvider::removeWaveform() {
     if (!d->registered && !d->inFlight) return;
     if (d->commandSink)
-        d->commandSink(QStringLiteral("waveform remove %1").arg(kWaveformName), nullptr);
+        d->commandSink(QStringLiteral("waveform remove %1").arg(d->spec.name), nullptr);
     d->inFlight = false;
     d->pendingSteps.clear();
     d->registered = false;
@@ -219,4 +199,3 @@ const WaveformStreams& FlexWaveformProvider::streams() const {
 
 }  // namespace AetherSDR
 
-#endif  // AETHER_ENABLE_RADE_V2

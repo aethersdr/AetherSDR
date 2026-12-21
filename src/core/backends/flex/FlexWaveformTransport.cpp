@@ -1,6 +1,5 @@
 #include "core/backends/flex/FlexWaveformTransport.h"
 
-#ifdef AETHER_ENABLE_RADE_V2
 
 #include <QElapsedTimer>
 #include <QLoggingCategory>
@@ -21,6 +20,8 @@ constexpr double kTickMs         = 1000.0 * kSamplesPerTick
                                  / FlexWaveformStream::kRxSampleRateHz;   // 5.333
 constexpr int    kDrainTimerMs   = 2;
 constexpr int    kDefaultTailTimeoutMs = 500;   // EOO is ~120 ms; backstop only
+static_assert(FlexWaveformStream::kRxSampleRateHz == WaveformSpec::kSampleRateHz,
+              "the seam promises the rate the stream carries");
 }  // namespace
 
 struct FlexWaveformTransport::Private {
@@ -75,7 +76,7 @@ void FlexWaveformTransport::setRadioAddress(const QHostAddress& addr) {
     d->stream->setRadioAddress(addr);
 }
 
-bool FlexWaveformTransport::start(quint16 preferredUdpPort) {
+bool FlexWaveformTransport::start(const WaveformSpec& spec, quint16 preferredUdpPort) {
     // §7.1 R1 — bind FIRST. `udpport` is the last thing registration sends, so
     // the number has to exist before the conversation starts. This ordering is
     // the reason the provider and the stream are separate objects at all.
@@ -85,7 +86,7 @@ bool FlexWaveformTransport::start(quint16 preferredUdpPort) {
         return false;
     }
     qCDebug(lcRadeV2Tx) << "bound" << port << "— registering";
-    d->provider->registerWaveform(port);
+    d->provider->registerWaveform(spec, port);
     return true;
 }
 
@@ -271,4 +272,3 @@ void FlexWaveformTransport::submitModulatedAudio(const std::vector<float>& mono)
 
 }  // namespace AetherSDR
 
-#endif  // AETHER_ENABLE_RADE_V2

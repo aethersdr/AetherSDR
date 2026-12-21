@@ -925,6 +925,7 @@ void RadioModel::setupBackend(const QString& family)
         m_lastSpectrumMs = QDateTime::currentMSecsSinceEpoch();
     });
     wireBackendPcm();
+    wireBackendWaveformSessions();
 
     // Pick the one producer for the normalized RX-audio bus. Done here, once
     // per backend, so every consumer of rxDemodAudioReady is family-blind and
@@ -2242,6 +2243,10 @@ RadioModel::RadioModel(QObject* parent)
     connect(this, &RadioModel::sliceRemoved, this, &RadioModel::updateAtuAvailability);
     connect(this, &RadioModel::capabilitiesChanged, this, &RadioModel::updateAtuAvailability);
     qRegisterMetaType<PcmFrame>();
+    qRegisterMetaType<WaveformSessionEvent>();
+    qRegisterMetaType<WaveformRxBlock>();
+    qRegisterMetaType<WaveformTxState>();
+    qRegisterMetaType<WaveformAudioPath>();
     qRegisterMetaType<ParsedMessage>();
     qRegisterMetaType<FirmwareUpdateStatus>();
     qRegisterMetaType<TxBandDelta>();
@@ -11497,6 +11502,7 @@ void RadioModel::setBackendForTest(std::unique_ptr<IRadioBackend> backend,
     m_panStream = panStream;
     m_family = family;
     wireBackendPcm();
+    wireBackendWaveformSessions();
     wireRxDemodAudioBus();
     wireBackendReceiverState();
     wireBackendMemories();

@@ -1,5 +1,7 @@
-// The codec↔transport seam, wired exactly as MainWindow::activateRADEV2()
-// wires it, with the engine on a REAL worker thread.
+// The codec↔transport handshake, with the engine on a REAL worker thread. In
+// the app RadeV2Controller carries these same signals through RadioModel and
+// FlexBackend::requestWaveformSession (flex_waveform_session_test pins that
+// half); this pins the two ends and the thread boundary between them.
 //
 // Stage 6b tested the engine alone and stage 5 tested the transport alone.
 // Both passed while the thing between them did not exist. This is the graph
@@ -40,6 +42,7 @@
 #include <QtTest>
 
 #include "core/RADEV2Engine.h"
+#include "core/RadeV2Controller.h"
 #include "core/backends/flex/FlexWaveformStream.h"
 #include "core/backends/flex/FlexWaveformTransport.h"
 
@@ -47,6 +50,7 @@ using AetherSDR::FlexWaveformProvider;
 using AetherSDR::FlexWaveformStream;
 using AetherSDR::FlexWaveformTransport;
 using AetherSDR::RADEV2Engine;
+using AetherSDR::RadeV2Controller;
 
 namespace {
 
@@ -125,7 +129,7 @@ private:
 void RadeV2SeamTest::init() {
     m_transport = new FlexWaveformTransport;
     m_transport->setCommandSink(makeSink());
-    QVERIFY(m_transport->start(0));
+    QVERIFY(m_transport->start(RadeV2Controller::waveformSpec(), 0));
     m_port = m_transport->stream()->boundPort();
     QVERIFY(m_port != 0);
 

@@ -245,8 +245,7 @@ class VoiceKeyerController;
 class RADEEngine;
 #endif
 #ifdef AETHER_ENABLE_RADE_V2
-class RADEV2Engine;
-class FlexWaveformTransport;
+class RadeV2Controller;
 #endif
 #if defined(Q_OS_MACOS)
 class VirtualAudioBridge;
@@ -2522,41 +2521,14 @@ private:
     TxCoordinator::Producer m_microphoneTxProducer;
 
 #ifdef AETHER_ENABLE_RADE_V2
-    // ─── RADE V2 (RFC docs/architecture/rade-v2-waveform-design.md) ────────
-    //
-    // Deliberately a PARALLEL block, not a generalisation of V1's below. V1 is
-    // never touched; it is deleted wholesale later. Note how much smaller this
-    // is, and that the difference is the point: no mute to remember and
-    // restore, no DAX channel to acquire and reference-count, no mode to
-    // rewrite and put back. RAD2 *is* the slice's mode, and the radio routes
-    // its audio natively.
-    RADEV2Engine*         m_radeV2Engine{nullptr};
-    QThread*              m_radeV2Thread{nullptr};
-    FlexWaveformTransport* m_radeV2Transport{nullptr};
-    int  m_radeV2SliceId{-1};
-    bool m_radeV2TxActive{false};
-    bool m_radeV2UnkeyPending{false};
-    // The deferred release captured when PttOffHook intercepts an unkey. It
-    // owns the cancellation fence for THAT over, so completing the unkey must
-    // go through it rather than calling setTransmit(false) — a bare
-    // setTransmit(false) would also unkey a NEWER over that started while the
-    // V2 tail was still draining. Empty when the unkey was not intercepted
-    // (hardware PTT, interlock), which Layer 2 handles separately.
-    TransmitModel::PttRelease m_radeV2PttRelease;
-    QMetaObject::Connection m_radeV2PttIntentConn;
-    QMetaObject::Connection m_radeV2MoxConn;
-    QMetaObject::Connection m_radeV2ModeConn;
-    // Registration is SEPARATE from activation, and the order is forced: the
-    // radio only offers `RAD2` in a slice's mode_list once the waveform is
-    // registered, so registering on mode-select would be a deadlock — the mode
-    // could never be picked. Registration happens on connect (§7.1 R8: it
-    // needs no slice and no panadapter); selecting RAD2 then only starts the
-    // codec.
-    void ensureRadeV2Waveform();
-    void teardownRadeV2Waveform();
-    void activateRADEV2(int sliceId);
-    void deactivateRADEV2();
-    void onRadeV2SliceModeChanged(const QString& mode);
+    // RADE V2 (docs/architecture/rade-v2-waveform-design.md). The controller
+    // owns registration, the codec and the transmit sequence; MainWindow
+    // connects it to the telemetry widgets and starts and stops mic capture.
+    // Declared after m_sessions so it is destroyed before the RadioModel it
+    // holds a reference to.
+    std::unique_ptr<RadeV2Controller> m_radeV2;
+    void onRadeV2Engaged(int sliceId);
+    void onRadeV2Disengaged(int sliceId);
 #endif
 
 #ifdef HAVE_RADE

@@ -82,7 +82,7 @@ receive/transmit limits. Compiling a backend does not establish hardware support
 | Option | Default | Purpose and prerequisites |
 |---|---|---|
 | `ENABLE_RADE` | ON | RADE digital voice using the vendored RADE/Opus sources. Forced OFF when `ENABLE_RADE_V2` is ON. |
-| `ENABLE_RADE_V2` | OFF | In-process RADE **V2** Flex waveform provider (`RAD2` mode), from the vendored `freedv/rade_c` plus the freedv-backend LDPC text channel. **In development.** Turning it ON forces `ENABLE_RADE` OFF and logs that it has: V1 and V2 export the same `rade_*` symbols and cannot be linked into one binary, so a V2 build has no V1 digital voice. See [the vendoring notes](third_party/radae_v2/AETHER_VENDORING.md). |
+| `ENABLE_RADE_V2` | OFF | The RADE **V2** codec (`RAD2` mode), from the vendored `freedv/rade_c` plus the freedv-backend LDPC text channel, offered on radios that can host a client waveform (today, Flex on a LAN connection). **In development.** OFF still builds the backend's generic waveform-hosting seam and its tests; only the codec and the RAD2 controller are left out. Turning it ON forces `ENABLE_RADE` OFF and logs that it has: V1 and V2 export the same `rade_*` symbols and cannot be linked into one binary, so a V2 build has no V1 digital voice. See [the vendoring notes](third_party/radae_v2/AETHER_VENDORING.md). |
 | `ENABLE_DSTAR` | ON | Local D-STAR waveform helper using vendored smartsdr-dsp/ThumbDV support. |
 | `ENABLE_DATA2G` | ON | Vendored Data2G HF data modem core (`third_party/data2g`, RFC #7159) and AetherModem's receive-only **HF Data** tab. OFF builds without the core and hides the tab. |
 | `ENABLE_SPECBLEACH` | ON | NR4 spectral noise reduction. MSVC builds also need `clang-cl`; otherwise CMake disables it. |
