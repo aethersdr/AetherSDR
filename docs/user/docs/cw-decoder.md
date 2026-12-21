@@ -163,11 +163,6 @@ Colors are based on ggmorse's cost function:
 - Runs on a dedicated worker thread — does not block audio playback
 - CPU usage: negligible
 
-## Known issues
-
-- The decoder shows no text on some FLEX-8600 setups ([#6158](https://github.com/aethersdr/AetherSDR/issues/6158)).
-- The squelch threshold line can appear on the panadapter in CW, although squelch is unavailable there ([#6276](https://github.com/aethersdr/AetherSDR/issues/6276)).
-
 ## Troubleshooting
 
 ### The decode panel doesn't appear

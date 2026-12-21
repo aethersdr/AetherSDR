@@ -269,13 +269,6 @@ the radio cannot do them: antenna choices the radio has no port for, WFM,
 CWL, and NR/ANF from MIDI or keyboard shortcuts. On these radios the **NR cycle** keyboard/controller action goes straight to
 the client NR2 method, because the radio has no NR of its own. See [Supported Radios](./supported-radios.md).
 
-## Known issues
-
-- Programmatic/manual SQL admission across CAT, TCI, controllers, automation
-  and memory recall remains under review
-  ([#6276](https://github.com/aethersdr/AetherSDR/issues/6276)).
-- Switching a slice from DIGU to USB can turn squelch on, silencing the audio until you switch it off ([#3505](https://github.com/aethersdr/AetherSDR/issues/3505)).
-
 ## Troubleshooting
 
 ### A slice is still muted after you reconnect

@@ -18,7 +18,7 @@ Open **Settings → Radio Setup... → Serial & Controllers** and look at the **
 
 The dial is detected before it is claimed, so nothing happens (and no permission prompt appears) until a dial is actually plugged in.
 
-> **Upgrading from an older version:** an install with no saved Ulanzi setting now claims a connected dial automatically. The built-in **MOX** and **TUNE** defaults on the two media-key pills were removed. If you used them, bind them again in the mapper ([#5964](https://github.com/aethersdr/AetherSDR/issues/5964)).
+> **Upgrading from an older version:** an install with no saved Ulanzi setting now claims a connected dial automatically. The built-in **MOX** and **TUNE** defaults on the two media-key pills were removed. If you used them, bind them again in the mapper.
 
 ### macOS: Input Monitoring
 
@@ -62,7 +62,7 @@ No default keys the transmitter. MOX, TUNE, PTT and CW keying are only ever boun
 
 ### Press-and-hold transmit and CW keying
 
-Keys bound to **PTT (Hold)**, the straight key, either paddle, or a held MIDI action work press-and-hold: press to key, release to un-key. Releases are honored even when two keys are held together or arrive out of order, and if the dial is unplugged while it is holding the transmitter, everything it was holding is released immediately ([#4611](https://github.com/aethersdr/AetherSDR/issues/4611)).
+Keys bound to **PTT (Hold)**, the straight key, either paddle, or a held MIDI action work press-and-hold: press to key, release to un-key. Releases are honored even when two keys are held together or arrive out of order, and if the dial is unplugged while it is holding the transmitter, everything it was holding is released immediately.
 
 ## Reference
 
@@ -100,11 +100,6 @@ Zoom and other actions the connected radio cannot perform are refused rather tha
 | Right Bottom | (unassigned) |
 | Dial Press | Mute Toggle |
 
-## Known issues
-
-- On macOS, a dial without the Input Monitoring permission shows only **Disconnected**, with no hint that permission is missing ([#5247](https://github.com/aethersdr/AetherSDR/issues/5247)).
-- A Bluetooth-paired Ulanzi D100H stays **Disconnected** on Windows ([#3485](https://github.com/aethersdr/AetherSDR/issues/3485)).
-
 ## Troubleshooting
 
 ### The dial does nothing
@@ -132,7 +127,7 @@ AetherSDR does not have the Input Monitoring permission. macOS applies a new gra
 
 ### macOS: the trackpad or keyboard misbehaves
 
-An older release grabbed other input devices as well as the dial ([#5147](https://github.com/aethersdr/AetherSDR/issues/5147)). Current releases claim only the dial.
+An older release grabbed other input devices as well as the dial. Current releases claim only the dial.
 
 1. Update to a current release.
 

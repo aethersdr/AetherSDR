@@ -60,13 +60,6 @@ The editor can be closed while the radio works. The Waveforms window still shows
 | **Environment not applied** | The radio refused a step, or the connection ended, before the container was recreated. The editor names the step. |
 | **Recreated, but clearing staged variables failed** | The container is rebuilt, but the radio did not confirm that the staged variables are gone. Docker installs on that radio stay blocked until a clear succeeds: AetherSDR tries again on the next connection, or use **Clear Staged Variables** in the editor. |
 
-## Known issues
-
-- A value can be a password or key. AetherSDR keeps values out of its logs, the support bundle and the automation bridge (which lists variable names only and masks the editor's value fields in its screenshots), but the radio itself sends them back over the network in plain text.
-- Because staging is shared by every client on the radio, two clients changing environments at the same moment can apply each other's variables. Change environments from one client at a time.
-- While AetherSDR cannot tell whether a radio still holds variables it staged (a clear that was refused, or a connection that ended mid-change), Docker installs on **that radio** wait, since an install would pick them up. Other radios are not affected.
-- The next time AetherSDR connects to that radio it sends one clear of the staged variables by itself, and the block lifts when the radio accepts it. Like every clear, this one is radio-wide: it also discards variables another client has staged on that radio and not yet applied. If the radio refuses it, **Clear Staged Variables** in the editor is the manual way out.
-
 ## See also
 
 - [Remote Access (Tailscale)](./tailscale-remote-access.md), which installs a waveform container

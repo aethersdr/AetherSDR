@@ -178,11 +178,6 @@ Authorization: `auth <code>`. Manual relay command:
 Direct mode commands: `operate set=<0|1>` (standby / operate) and
 `bypass set=<0|1>` (in line / bypass).
 
-## Known issues
-
-- TUNE can fail on a remote FLEX-8600 while the Genius peripherals are connected in AetherSDR ([#6001](https://github.com/aethersdr/AetherSDR/issues/6001)).
-- On the radio-relay path, the TUN indicator may not change the tuner's state, and the OPERATE cycle can disagree with the tuner's real state ([#4946](https://github.com/aethersdr/AetherSDR/issues/4946)).
-
 ## Troubleshooting
 
 ### A tune stops with "LOW RF POWER"

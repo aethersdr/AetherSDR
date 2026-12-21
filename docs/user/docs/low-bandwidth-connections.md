@@ -159,10 +159,6 @@ EF marking can help on a congested network that honors DSCP. Switches, routers, 
 | Tailscale on routers only (site to site) | 1200 |
 | Satellite / high-overhead tunnels | 1300–1400 |
 
-## Known issues
-
-- The network-quality indicator in the status bar is averaged, so it can stay green while the link is bad; use **Tools → Network Diagnostics...** for live conditions ([#2825](https://github.com/aethersdr/AetherSDR/issues/2825)).
-
 ## Troubleshooting
 
 ### Audio works, but the spectrum and waterfall stay empty over a VPN

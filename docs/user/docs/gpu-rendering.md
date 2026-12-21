@@ -81,14 +81,6 @@ A value you set yourself always wins.
 - On macOS, docked panadapters share their window's composition surface to reduce backing-store copying. Floating panadapters keep their own top-level window. The VFO meter skips redraws when its displayed bar pixels have not changed.
 - The **3D Stacked Trace** view (see [Panadapter Controls](./panadapter-controls.md)) also runs on the GPU.
 
-## Known issues
-
-- On Linux under native Wayland, the GPU spectrum can freeze the whole window at startup; it happens on some launches and not others ([#4704](https://github.com/aethersdr/AetherSDR/issues/4704)).
-- On some Linux Wayland desktops the panadapter and waterfall update very slowly ([#4725](https://github.com/aethersdr/AetherSDR/issues/4725)).
-- On some Linux systems (reported with an NVIDIA RTX 5080 on an X11 session) the spectrum and waterfall area stays empty and the connection window does not appear ([#4998](https://github.com/aethersdr/AetherSDR/issues/4998)).
-- With the CPU renderer on a slow computer such as a Raspberry Pi 5, the **Heat Map** fill can use almost all of the main thread and leave the window unresponsive ([#5192](https://github.com/aethersdr/AetherSDR/issues/5192)).
-- On Windows, popping out a panadapter has crashed AetherSDR with an older AMD Radeon HD 7000 series graphics card ([#5990](https://github.com/aethersdr/AetherSDR/issues/5990)).
-
 ## Troubleshooting
 
 ### A macOS panadapter becomes blank after floating or docking

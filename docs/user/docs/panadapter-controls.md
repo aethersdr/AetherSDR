@@ -363,13 +363,6 @@ On a Flex radio, a band change that AetherSDR sends to a pan (a band button, a m
 | **Clone to all Pans** | Copies every Display setting from this pan to all other open pans: colors, fill, scheme, floor, 3D settings, background, and the radio-side values (FFT AVG, FPS, weighted average, waterfall rate, gain, black level). |
 | **Reset to Defaults** | Resets this pan's display settings, including turning the grid back on and the line width to 1.0 px. |
 
-## Known issues
-
-- With **FFT Floor Auto** off, the reference level can jump on its own when you tune to another frequency ([#5525](https://github.com/aethersdr/AetherSDR/issues/5525)).
-- After switching profiles several times, **FFT Floor Auto** can stay highlighted but stop following the noise floor until you turn it off and on ([#3186](https://github.com/aethersdr/AetherSDR/issues/3186)).
-- At a fractional UI scale (for example 85 %), mouse-wheel tuning can leave a stale, doubled strip along the top of the panadapter for about 15 seconds ([#6270](https://github.com/aethersdr/AetherSDR/issues/6270)).
-- The S-Meter applet can't be dragged to a new place in the applet panel ([#4347](https://github.com/aethersdr/AetherSDR/issues/4347)).
-
 ## Troubleshooting
 
 ### Clicking the spectrum doesn't tune

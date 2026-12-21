@@ -143,11 +143,6 @@ On Linux, GNOME and KDE block only automatic sleep, so choosing **Sleep** from t
 | **ACC** | Accessory connector |
 | **PC** | The computer microphone selected above, streamed to the radio |
 
-## Known issues
-
-- On remote links that deliver packets out of order, received audio has short dropouts because late packets are treated as lost ([#6051](https://github.com/aethersdr/AetherSDR/issues/6051)).
-- Client-side recordings can sound noisier than the audio you hear when client-side noise reduction is on ([#6246](https://github.com/aethersdr/AetherSDR/issues/6246)).
-
 ## Troubleshooting
 
 ### No audio from the speaker

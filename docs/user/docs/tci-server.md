@@ -251,8 +251,7 @@ removing the subscription. The radio audio stream is released after the last
 Line Out listener stops unless PC playback still needs it; consent alone does
 not keep the stream open.
 Server-side `line_out_recorder_*` file recording is not implemented.
-Live TX, MON and multi-client recording qualification remain outstanding
-([#6410](https://github.com/aethersdr/AetherSDR/issues/6410)).
+Live TX, MON and multi-client recording qualification remain outstanding.
 
 ### TX overflow handling
 
@@ -463,9 +462,7 @@ spec-compliance bug. The older extensions (`rx_record`, `rx_play`, `tx_gain`,
 `active_slice`, `rx_ctun_ex`) and the `dsb` modulation value are frozen: they
 keep working but gain nothing new. Only the maintainer can waive an item, by
 saying so on the pull request. The contributor rules are in
-[`AGENTS.md`](https://github.com/aethersdr/AetherSDR/blob/main/AGENTS.md#tci-extensions-beyond-tci-21)
-and were ruled on
-[#7312](https://github.com/aethersdr/AetherSDR/issues/7312).
+[`AGENTS.md`](https://github.com/aethersdr/AetherSDR/blob/main/AGENTS.md#tci-extensions-beyond-tci-21).
 
 #### Focused slice: `active_slice`
 
@@ -745,13 +742,6 @@ aethersdr_tx_power_max:0;         # the same, naming the transmitting receiver
 - A receive-only radio, such as an RTL-SDR, is not offered it, and neither is
   a radio with no reported ceiling: one that has not reported it yet, or an
   Icom without a power table.
-
-## Known issues
-
-- If a client that holds PTT dies without closing its connection (power loss, a pulled cable, a dropped Wi-Fi link), the radio stays keyed until the operating system gives up on the TCP connection ([#5985](https://github.com/aethersdr/AetherSDR/issues/5985)).
-- Transmit audio from a TCI client passes through the Phone/CW microphone chain, so the mic profile, **MIC** level and **PROC** change what a digital-mode client puts on the air ([#5844](https://github.com/aethersdr/AetherSDR/issues/5844)).
-- A cross-band tune from a TCI client does not recall the radio's band stack, so the per-band antenna, mode and filters are not restored ([#3543](https://github.com/aethersdr/AetherSDR/issues/3543)).
-- The TCI port listens on every network interface with no password, so any machine that can reach it can tune and key the radio ([#5296](https://github.com/aethersdr/AetherSDR/issues/5296)).
 
 ## Troubleshooting
 

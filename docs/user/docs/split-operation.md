@@ -152,10 +152,6 @@ Active Slice** and **Monitor TX Frequency** actions. See
 On radios that cannot do split, split controls and controller bindings refuse
 with a notice instead of silently doing nothing.
 
-## Known issues
-
-- After closing a split and switching to another slice on a different band, clicking that band's panadapter can retune Slice A instead of the slice you are on ([#2102](https://github.com/aethersdr/AetherSDR/issues/2102)).
-
 ## Troubleshooting
 
 ### Clicking SPLIT shows a notice and nothing happens

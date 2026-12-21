@@ -12,7 +12,7 @@ applies_to: ["Hermes-Lite 2"]
 
 :::
 
-AetherSDR can operate a **Hermes-Lite 2** (HL2) over openHPSDR Protocol 1. The HL2 is **supported** in the desktop application: board id 6 over Ethernet, with gateware 74 ([#7257](https://github.com/aethersdr/AetherSDR/issues/7257)). **Windows is not yet certified**: no Windows `radiocert` run has been posted yet ([#5678](https://github.com/aethersdr/AetherSDR/issues/5678)). Other gateware, other boards, the wider Hermes-Lite family and aetherd remain experimental (see [Supported Radios](./supported-radios.md)). An HL2 on gateware 74 shows no EXPERIMENTAL badge. Other gateware, or a board that names itself in its gateware version (such as **SQUARE SDR 2 gateware**), shows the **EXPERIMENTAL** badge in the title bar and an "Experimental radio support" notice when you connect.
+AetherSDR can operate a **Hermes-Lite 2** (HL2) over openHPSDR Protocol 1. The HL2 is **supported** in the desktop application: board id 6 over Ethernet, with gateware 74. **Windows is not yet certified**: no Windows `radiocert` run has been posted yet. Other gateware, other boards, the wider Hermes-Lite family and aetherd remain experimental (see [Supported Radios](./supported-radios.md)). An HL2 on gateware 74 shows no EXPERIMENTAL badge. Other gateware, or a board that names itself in its gateware version (such as **SQUARE SDR 2 gateware**), shows the **EXPERIMENTAL** badge in the title bar and an "Experimental radio support" notice when you connect.
 
 The HL2 has no on-board DSP, so AetherSDR does the demodulation, filtering, AGC, noise blanking, noise reduction and transmit modulation on your computer, using WDSP.
 
@@ -287,40 +287,6 @@ AetherSDR remembers **PureSignal** on or off, **Auto**, **Auto-attenuate feedbac
 - Line out and headphone controls: the **Line Out:** and **Headphone:** rows under **Settings → Radio Setup... → Audio → Radio Audio Outputs** are dimmed. A codec board's speaker level is under **HL2 Hardware**.
 - Transmit timings. The fields under **Settings → Radio Setup... → Transmit → Timings (in ms)** are dimmed: "Unavailable: this radio does not accept transmit timings from here. No delay or timeout set here is applied." The transmit time-out that applies is **Transmit time-out (this computer)** on the same page; see [Transmit time-out](./tx-controls.md#transmit-time-out).
 - Controls the HL2 cannot honor are dimmed with their reason, or refuse with a notice.
-
-## Known issues
-
-- RF1's output level against the RF power slider, and its harmonics, have not been measured ([#7257](https://github.com/aethersdr/AetherSDR/issues/7257)). Start low and use a fixed attenuator before any receiver or analyzer.
-- Each over starts with keyed silence before your audio is transmitted: about 125 ms from the microphone and 175 to 195 ms from a TCI client, longer when the client's audio arrives unevenly ([#6052](https://github.com/aethersdr/AetherSDR/issues/6052)).
-- With no audio input device on the computer, a voice transmit still keys the HL2 but sends no RF. The AetherTX notice says so, and the first voice transmission in that state also shows the notice on the panadapter; CW, TUNE and TCI audio are not affected. See [Aetherial Audio](./aetherial-audio.md#requirements) ([#7078](https://github.com/aethersdr/AetherSDR/issues/7078)).
-- A CW key on the HL2's own key jack gives no sidetone on the computer: the radio makes the CW itself, the receiver is muted while it does, and the client sidetone follows only AetherSDR's own keyer ([#5909](https://github.com/aethersdr/AetherSDR/issues/5909)). An HL2+ with the AK4951 selected plays its own sidetone instead; see **Local Audio** above.
-- On an HL2+ (AK4951), CW keyed by AetherSDR (a paddle on the computer, CW text, or a TCI or CAT keyer) has no sidetone on the radio's headphone output ([#7651](https://github.com/aethersdr/AetherSDR/issues/7651)).
-- On an HL2+ (AK4951), AetherSDR sets the radio keyer's CW PTT delay to 0 and its hang time to the CW **Delay:** (1023 ms at most), replacing values another program may have set since the radio was powered on. A changed setting is sent only after the radio reports its keyer idle, so a change to **Speed:**, sidetone level, pitch or **Delay:** made while the radio is transmitting or within its hang time applies once the radio has dropped out of transmit. A key-down in the few milliseconds before that write reaches the radio can still hold the radio in transmit for about 5.5 s with no carrier before the first element goes out: the radio's keyer ends a delay only on an exact count, and a delay shortened under a running count waits for its counter to wrap. A shorter **Delay:** strands the hang the same way only if it reaches the radio more than one element, one space and the new hang time after that idle report; the radio then stays in transmit with no carrier for about 5.5 s after the last element. The keyer speed from the CW sidebar is sent the same way. A dot at the 60 WPM cap lasts 20 ms, so a speed change can only strand an element if it reaches the radio more than about 20 ms after that idle report; then a dah can stay keyed, with carrier, for about 5.5 s.
-- Paddle CW from AetherSDR's keyer goes on the air at least the **Edge lead:** after the sidetone (**HL2 Hardware → CW Timing**, 40 ms unless you change it), so that a busy computer does not change dit and dah lengths. If the app stalls for longer than that, the rest of that transmission goes out later by the stall, with the same element lengths, and the gap before it is that much longer. A stall of more than a quarter second beyond the edge lead stops the carrier until the transmission ends, and the panadapter shows a "TX failed" notice reading "CW keying fell too far behind" once for that transmission ([#5065](https://github.com/aethersdr/AetherSDR/issues/5065)).
-- The HL2+ (AK4951) **MIC** input has not yet been tested on the air or with a companion board. The codec's 20 dB microphone boost is not offered, so a dynamic microphone can be quiet even at Mic Level 100 % ([#7869](https://github.com/aethersdr/AetherSDR/issues/7869)).
-- One user reports a row of evenly spaced peaks on the 10 m panadapter while transmitting FT8 at 28.074 MHz. It is not confirmed: a receive-only check of 10 m on another HL2 found none on a dummy load ([#6577](https://github.com/aethersdr/AetherSDR/issues/6577)).
-- One user reports that a transmission keyed over TCI on v26.11.2 drops out every few seconds. It is not reproduced: in 31 TCI overs into a dummy load on another HL2, on v26.11.2 and on main of 2026-11-12 (`50ed5fff2`), transmit and audio held for the whole over ([#7188](https://github.com/aethersdr/AetherSDR/issues/7188)).
-
-### What has not been tested
-
-This page was checked with one Hermes-Lite 2 (gateware 74) at one station. `radiocert` `tune`, `rx`, `tx`, `meters`, `persist` and `all` ran on macOS and on Linux; on Linux without a desktop and with null audio devices. Reports from other setups are welcome ([#5678](https://github.com/aethersdr/AetherSDR/issues/5678)).
-
-Field time continues after the Supported label: at least 20 hours on the air with a released build, from at least two stations (one of them not ON8ST's), over at least two weeks, with no open bug against the supported HL2 in that time. Each station posts its hours, modes, OS, version, gateware and board on [#5678](https://github.com/aethersdr/AetherSDR/issues/5678).
-
-Not yet tested:
-
-- Windows: not yet certified. That waits for a Windows `radiocert` run posted on [#5678](https://github.com/aethersdr/AetherSDR/issues/5678). Boards built on the HL2 are not tested either.
-- Transmitting into an antenna: every transmit test went into a dummy load.
-- Calibrated power: the forward power and SWR readings are not checked against a calibrated meter, so they are not calibrated watts.
-- Transmit linearity: intermodulation (IMD) has not been measured with a calibrated instrument.
-- CW sent with a key on the radio's own jack.
-- What the radio does when AetherSDR disconnects, hangs or crashes while transmitting. Refusing to transmit while the session is stopped is checked by automated tests only, not on a radio.
-- Receive audio in each mode, end to end on a radio. AGC, a manual notch, squelch, NR and ANF are checked by automated tests without a radio, in USB only (NR and ANF also in CW for the mode rule).
-- Receive on 10 m free of spurs from the radio itself.
-- A change made from a CAT or TCI program reaching both the on-screen control and the radio.
-- Modes, filters and bands coming back after a restart are checked by automated tests without a radio; saved filter presets are not covered.
-- Two HL2s used from one computer.
-- aetherd, the headless server: only connecting and receive controls have been checked, with one HL2. Its AGC threshold, noise blanker, noise reduction, RIT and RF gain controls are checked by automated tests only. aetherd does not transmit with an HL2.
 
 ## Troubleshooting
 

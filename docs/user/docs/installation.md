@@ -103,12 +103,6 @@ The expected result is **"Good signature from AetherSDR Release Signing"**, and 
 
 Each release also has per-platform debug-symbol archives (`…-symbols.tar.xz`). From v26.11.4 they are at `https://updates.aethersdr.com/releases/vX.Y.Z/`, not on the release page. You do not need them to run AetherSDR; they let developers read crash reports. See [Support and Logging](./support-and-logging.md).
 
-## Known issues
-
-- On Ubuntu 26.04 under native Wayland, the AppImage's panadapter and waterfall can update very slowly ([#4725](https://github.com/aethersdr/AetherSDR/issues/4725)).
-- On Linux under native Wayland, the GPU spectrum can occasionally freeze the whole window at startup, seen on a Raspberry Pi 5 ([#4704](https://github.com/aethersdr/AetherSDR/issues/4704)).
-- With the software (CPU) spectrum renderer on a Raspberry Pi 5, painting the spectrum takes nearly all of the interface thread, so the window can stop responding to clicks under extra load ([#5192](https://github.com/aethersdr/AetherSDR/issues/5192)).
-
 ## Troubleshooting
 
 ### AetherSDR won't start: `error while loading shared libraries: libOpenGL.so.0`

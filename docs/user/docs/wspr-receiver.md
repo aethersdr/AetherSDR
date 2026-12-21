@@ -95,10 +95,6 @@ Open **Settings → SpotHub...** and choose the **WSPR** tab, then click **Start
 - Removing or updating the receiver starts it over with default settings, and any computer can claim it again.
 - Decoding runs at low priority so SmartSDR can keep responding. Decode time depends on band activity, decode depth, and what else the radio is running.
 
-## Known issues
-
-- Running AetherFT8 beside WSPR on a FLEX-6300 can cause either receiver to miss cycles ([#7559](https://github.com/aethersdr/AetherSDR/issues/7559)).
-
 ## Related pages
 
 - [SpotHub](./spothub.md)

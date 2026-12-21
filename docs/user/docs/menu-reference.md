@@ -248,10 +248,6 @@ With **View → Propagation Conditions** on, click the K, A and solar flux reado
 
 Click the solar image, or focus it and press Space, to step through the five solar views. The line under the image's wavelength label reads “Courtesy of NASA/SDO and the AIA, EVE, and HMI science teams.”
 
-## Known issues
-
-- **View → Pan Follows VFO** has no visible effect for most tuning; it does not keep the slice centered the way Center Lock does ([#5622](https://github.com/aethersdr/AetherSDR/issues/5622)).
-
 ## Troubleshooting
 
 ### A menu item is dimmed
