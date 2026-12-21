@@ -135,7 +135,15 @@ int bcd2(quint8 hi, quint8 lo)
 
 double watts(quint16 raw)
 {
-    const int v = bcd2(quint8(raw >> 8), quint8(raw & 0xFF));
+    const quint8 hi = quint8(raw >> 8), lo = quint8(raw & 0xFF);
+    if ((hi >> 4) == 0x0A) {
+        // 1000 W and over: whole watts with the leading 1 sent as A
+        // (A4 39 = 1439 W, A6 00 = 1600 W, the top of the tuner's scale;
+        // VE3NSV station logs 2026-12-21).
+        const int v = bcd2(quint8(hi & 0x0F), lo);
+        return v < 0 ? -1.0 : 1000.0 + v;
+    }
+    const int v = bcd2(hi, lo);
     return v < 0 ? -1.0 : v / 10.0;
 }
 

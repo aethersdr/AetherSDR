@@ -167,6 +167,10 @@ void testCurve()
     report("bcd 0x8110 = 811.0 W", near(watts(0x8110), 811.0, 0.001));
     report("bcd 0x0287 = 28.7 W", near(watts(0x0287), 28.7, 0.001));
     report("not BCD -> -1", watts(0x00A0) < 0 && bcd2(0x1A, 0x00) == -1);
+    report("1000 W and over: A4 39 = 1439 W, A0 05 = 1005 W", near(watts(0xA439), 1439.0, 1e-9) && near(watts(0xA005), 1005.0, 1e-9));
+    report("top of scale: A6 00 = 1600 W", near(watts(0xA600), 1600.0, 1e-9));
+    report("9970 = 997.0 W just below", near(watts(0x9970), 997.0, 1e-9));
+    report("B0 00 / AA 00 / A0 0A not valid", watts(0xB000) < 0 && watts(0xAA00) < 0 && watts(0xA00A) < 0);
     report("SWR 811.0/1.1 ~1.08", near(swr(0x8110, 0x0011), 1.08, 0.01));
     report("no SWR without forward", swr(0x0001, 0x0000) == 0.0);
 }
@@ -442,6 +446,10 @@ void testReference()
     const Event r2 = Decoder().feed(hex("FF 78 60 01 68 1C")).value(0);
     const Event r3 = Decoder().feed(hex("FF 00 71 00 50 18")).value(0);
     const Event r4 = Decoder().feed(hex("FF 00 00 00 00 0C")).value(0);
+    const QVector<Event> rk = Decoder().feed(hex("FF A4 39 01 80 1C FF A6 00 02 10 1C"));
+    report("record over 1000 W decoded whole: 1439 W / 18.0 W, then 1600 W",
+           rk.size() == 2 && rk[0].kind == EventKind::Record && near(watts(rk[0].fwd), 1439.0, 1e-9)
+           && near(watts(rk[0].ref), 18.0, 1e-9) && near(watts(rk[1].fwd), 1600.0, 1e-9));
     report("ref: 9.5 W / 0 W", near(watts(r1.fwd), 9.5, 1e-9) && watts(r1.ref) == 0.0);
     report("ref: 786.0 W / 16.8 W, SWR about 1.34", near(watts(r2.fwd), 786.0, 1e-9) && near(watts(r2.ref), 16.8, 1e-9)
            && near(swr(r2.fwd, r2.ref), 1.34, 0.01));

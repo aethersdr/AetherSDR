@@ -28,6 +28,8 @@ The applet shows those readings and nothing from any other device.
 ```
 Mfj998Protocol (src/core/Mfj998Protocol.h/.cpp)   -- pure, Qt6::Core only
   Decoder        streaming: FA / FB, FF power records, FE FE frames
+                 (power: BCD tenths of a watt; from 1000 W whole watts with
+                 the leading 1 as A, A6 00 = 1600 W, top of scale)
   Tracker        the tuner's state from the events
   builders       the reads and writes in §4, nothing else
 

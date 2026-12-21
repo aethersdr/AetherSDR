@@ -127,8 +127,10 @@ inline bool flagNetworkIn(quint8 f)
 // Forward and reflected are packed BCD in tenths of a watt, high byte first
 // (W9MDB's MFJ-928 driver; every record captured from this MFJ-998, 37
 // distinct bytes, is valid BCD - FF 81 10 = 811.0 W, FF 03 27 = 32.7 W).
-// The earlier power-law curve was BCD read as binary. Returns -1 when a
-// nibble is over 9 (not BCD).
+// The earlier power-law curve was BCD read as binary. From 1000 W the
+// tuner sends whole watts with the leading 1 as A in the high nibble
+// (A4 39 = 1439 W; A6 00 = 1600 W, its top of scale). bcd2 returns -1 when
+// a nibble is over 9; watts returns -1 when the reading is neither form.
 int bcd2(quint8 hi, quint8 lo);
 double watts(quint16 raw);
 // SWR from forward / reflected watts. 0 when not computable.
