@@ -317,7 +317,7 @@ void Lp500MeterApplet::refreshLabels()
 
     m_pwrValue->setText(wattsText(r.avgW));
     m_pwrGauge->setAccessibleDescription(tr("%1 average, %2 peak, of %3 full scale")
-        .arg(wattsText(r.avgW), wattsText(r.peakW), Lp500::wattsLabel(m_fullScaleW)));
+        .arg(wattsText(r.avgW), wattsText(markerWatts(r)), Lp500::wattsLabel(m_fullScaleW)));
     m_peakValue->setText(wattsText(markerWatts(r)));
     m_peakGauge->setAccessibleDescription(isPeakHold(r)
         ? tr("%1 held peak, of %2 full scale")
