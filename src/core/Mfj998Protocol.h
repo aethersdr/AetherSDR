@@ -2,11 +2,13 @@
 
 // MFJ-998 IntelliTuner rear DB-9 serial protocol (factory firmware 1208),
 // as decoded from captures at VE3NSV, 2026-12-15 to 2026-12-20 ("MFJ-998
-// serial protocol reference", field edition 1.0). Nothing here comes from
-// MFJ documentation.
+// serial protocol reference", field edition 1.0), with the frame format and
+// part of the command table from W9MDB's AmpAutoTunerUtil (public domain).
+// MFJ publishes no serial protocol; the on-air limits come from its manual.
+// docs/architecture/mfj998-tuner-design.md gives the source of each command.
 //
-// Link: 4800 or 9600 8N1 (the tuner's own setting, read with 11 15). The
-// tuner sleeps between overs and talks only while awake:
+// Link: 4800 8N1 (the tuner's default; its speed setting is read with 11 15,
+// never written). The tuner sleeps between overs and talks only while awake:
 //
 //   FA                       wake (RF arrived, or a byte was received)
 //   FB                       sleep (~98 ms after the last byte it received
@@ -52,15 +54,14 @@
 //                         itself.
 //   21 03 aa 00  antenna (aa = antenna - 1)      21 06 rr 00  amp relay
 //   21 14 mm 00  mode (1 = SEMI)                 30 00 00 00  store
-//   21 16 b3 b4  auto-status: only 10 01, 00 02 and 30 05 (100 / 200 /
-//                500 ms), and only when the operator chose one in Setup
 //   06 01 01 00  tune request (needs RF)
 // Toggles, steps, tune and store are never sent again by this code when an
 // answer is missing: a lost reply after the move would make a second move.
 // The reads that follow show what happened.
 // Never built: function 31 (stopped the tuner answering until a power
-// cycle) and 33 (bootloader), 42 4C, 05 00, 07 xx, 21 00 / 21 01, 21 02
-// and 21 0D (memory recall, depends on frequency).
+// cycle) and 33 (bootloader), 42 4C, 05 00, 07 xx, 21 00 / 21 01, 21 02,
+// 21 0D (memory recall, depends on frequency), 21 15 (serial speed) and
+// 21 16 (power-report rate).
 //
 // Every request goes after a wake byte: idle, 00, FA, the frame 5 ms
 // later (30 ms after the 00 at the earliest); on the air the tuner is

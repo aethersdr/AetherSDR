@@ -1,0 +1,211 @@
+# MFJ-998 IntelliTuner Support — Design Note
+
+**Status:** Draft for maintainer review under RFC #8030 (approved with
+conditions) and PR #8023. The one open departure from the approval is
+BYPASS / RESTORE: it uses the tuner's own `05 01` toggle with one key, which
+the approval had excluded. §6 explains the change; it awaits the maintainer's
+agreement.
+
+**Scope:** a standalone serial peripheral. It has a pure codec
+(`Mfj998Protocol`), a connection engine (`Mfj998Connection`), a facade for the
+GUI thread (`Mfj998Link`), the **MFJ** applet (`Mfj998Applet`) and a
+Peripherals Setup row (`Mfj998Settings`). It has no link to any amplifier.
+From the radio it takes only two facts: whether the radio is transmitting,
+and whether its TUNE carrier is on.
+
+---
+
+## 1. Why this is a peripheral, not a backend
+
+The MFJ-998 is an automatic antenna tuner on its own RS-232 port, and the
+radio knows nothing about it. Like the ACOM, SPE, KPA500 and LP-100A
+integrations, it lives under `src/core/` outside the radio seam and never
+touches `IRadioBackend`. The tuner measures power and SWR at its own coupler.
+The applet shows those readings and nothing from any other device.
+
+## 2. What gets added
+
+```
+Mfj998Protocol (src/core/Mfj998Protocol.h/.cpp)   -- pure, Qt6::Core only
+  Decoder        streaming: FA / FB, FF power records, FE FE frames
+  Tracker        the tuner's state from the events
+  builders       the reads and writes in §4, nothing else
+
+Mfj998Connection (src/core/Mfj998Connection.h/.cpp)
+  QIODevice*     a QSerialPort at 4800 8N1, or any open device
+                 (openDevice(), for tests)
+  the wake / frame / reply sequencer (§3), the refusals (§5), the
+  read-back of every write, the BYPASS snapshot
+
+Mfj998Link (src/core/Mfj998Link.h/.cpp)
+  Owns the engine and moves it to the ExtControllers thread (#502) with
+  the other serial controllers, so painting on the main thread cannot
+  delay a frame past the tuner's window. Requests cross by queued call;
+  status and refusals come back as signals.
+
+Mfj998Applet (src/gui/Mfj998Applet.h/.cpp)   -- the MFJ applet
+RadioSetupDialog_Peripherals                 -- the Setup row
+MainWindow_Mfj998.cpp                        -- the wiring
+```
+
+From the radio the wiring passes only `TransmitModel::transmittingChanged`
+and `TransmitModel::tuneChanged`.
+
+## 3. Link and timing
+
+- **Line settings:** 4800 8N1, DTR and RTS on, no flow control. 4800 is
+  the tuner's default and the only speed tested. The tuner's speed setting
+  (`11 15`) is read and never written.
+- **Sleep and wake:** the tuner sleeps between overs (FB) and answers
+  nothing while asleep.
+  - Every request starts with a wake byte `00`.
+  - The tuner answers FA within 350 ms. The frame then goes 30–80 ms after
+    the `00`, and at least 5 ms after FA.
+  - The reply is due within 850 ms.
+  - Chained reads go 5 ms after a reply.
+  - On the air the tuner is already awake, but a frame still needs a `00`
+    first.
+- **Retries:** a missing reply to a read is read again after a new wake. A
+  write is never sent again (§5).
+- **Writes in receive** need two things:
+  - a 0 W report from the tuner no older than 1.5 s, with no RF reported in
+    the last 1.2 s;
+  - when the report is older, the connection reads the network (`10 43`) until
+    a fresh one comes: up to 8 reads within 2 s.
+- **Flag changes:** a change of the network or antenna flag bit, from the
+  front panel, AUTO or a memory recall, makes the connection read the tuner
+  again once the line is quiet.
+
+## 4. Commands and where each comes from
+
+Sources:
+
+- **W9MDB:** W9MDB's AmpAutoTunerUtil, `TunerMFJ928.cs` / `TunerMFJ928X.cs`.
+  It is public domain (Unlicense). It gives the frame format and the commands
+  marked W9MDB.
+- **Capture:** passive captures of the tuner's own serial traffic, at the
+  author's station, 2026-12-15 to 2026-12-20 ("MFJ-998 serial protocol
+  reference").
+- **Bench:** black-box tests on the author's MFJ-998 (firmware 1208), with
+  no RF. Each was a single frame from an allow-list, and the tuner was read
+  back after each one.
+- **Handoff:** the tuner owner's integration handoff. Its timing and `05 01`
+  use were tested on their native app, and `05 01` was confirmed from
+  AetherSDR on 2026-12-21.
+
+| Frame | Meaning | Source |
+|---|---|---|
+| `10 41` / `10 42` | read C (pF) / L (0.01 µH) | W9MDB |
+| `10 40` | read SWR (live only with RF) | capture |
+| `10 43` | read network engaged / bypassed | capture, bench |
+| `11 00` / `11 01` | read C / L relay step counts | capture, bench |
+| `11 02` | read capacitor side | capture, bench |
+| `11 03` / `21 03` | read / set antenna | W9MDB |
+| `11 05` | read StickyTune | bench |
+| `11 06` / `21 06` | read / set amplifier relay (Amplifier Bypass Control) | W9MDB |
+| `11 14` / `21 14` | read / set AUTO or SEMI | W9MDB (`21 14`), bench (`11 14`) |
+| `11 15` | read the serial-speed setting | bench |
+| `11 16` | read the power-report rate | W9MDB (as `21 16`), bench |
+| `11 80` | read the last measured frequency | capture, bench |
+| `02 00` / `02 01` | C up / down one step | W9MDB |
+| `03 00` / `03 01` | L up / down one step | bench (2026-12-18) |
+| `04 00` | capacitor side toggle | bench |
+| `05 01` | the tuner's own bypass toggle | capture (2026-12-18), handoff |
+| `06 01` | tune request (needs RF) | W9MDB |
+| `30 00` | store L and C for this frequency | W9MDB |
+
+**Never built:**
+
+| Frame | Why |
+|---|---|
+| `31` | stopped the tuner answering until a power cycle |
+| `33` and `42 4C` | the bootloader |
+| `05 00` | an older bypass; `05 01` replaces it |
+| `07 xx` | not confirmed |
+| `21 00` / `21 01` / `21 02` | absolute L / C / side writes |
+| `21 0D` | memory recall (depends on frequency) |
+| `21 15` | serial speed |
+| `21 16` | power-report rate |
+
+Any settings write also takes the tuner out of bypass, which is one more
+reason the code sends as few writes as it can.
+
+## 5. Safety rules and where they are enforced
+
+All in `Mfj998Connection`; the applet only dims what the connection would
+refuse anyway.
+
+- **No resend:** no step, toggle, TUNE or STORE is sent twice.
+  - Each write is followed by the read that shows its effect (`readbackFor`).
+  - When the reply is lost, the read-back decides the result.
+  - When the read-back cannot be read either, the state is held as
+    "unknown": every key is refused (`stateunknown`). The tuner is read every
+    3 s until it answers, then the hold clears by itself.
+- **L / C steps on the air (RFC condition 1):** allowed only while the
+  radio's own TUNE carrier is on and the tuner's fresh reading is under
+  20 W, with no reading of 20 W or more in the last 1.2 s. Anything else is
+  refused (`notunecarrier`, `power`, `powerunknown`). The tuner's reading is
+  smoothed, so on SSB the relays could switch above the manual's 20 W.
+  - Checked in `requestControl`, again before the wake byte and again just
+    before the frame.
+  - Steps in receive have no power condition.
+- **Receive only:** antenna, amplifier relay, AUTO / SEMI, capacitor side,
+  BYPASS and RESTORE (`transmitting`, `rf`).
+- **TUNE (MFJ manual):**
+  - RF 5–100 W on a steady carrier. Not steady means a 0 W report in the last
+    1.2 s or fewer than two readings in this over.
+  - The Amplifier Bypass Control on.
+  - Never keys the radio.
+- **STORE:**
+  - refused over SWR 3.0 (MFJ manual);
+  - refused when C and L both read 0 (RFC condition 4), because the tuner
+    would store the bypass as a match;
+  - refused until C and L have been read.
+
+## 6. BYPASS / RESTORE with `05 01`
+
+The RFC proposed a RESTORE that stepped C and L back from a saved match.
+Conditions 2 and 3 of the approval address that design's failure cases: an
+interrupted RESTORE losing the saved match, and the capacitor side changed
+after C.
+
+The code now uses the tuner's own toggle instead.
+
+**BYPASS:**
+1. Takes a snapshot: network, C, L, side, antenna.
+2. Sends `05 01` once.
+3. Reads back that the network is bypassed with C 0 / L 0.
+
+**RESTORE:**
+1. Sends `05 01` once.
+2. The tuner puts back the match it held, even one that was never stored.
+3. The read-back is compared with the snapshot.
+
+No relay is stepped, so there is no half-restored state and no side-ordering
+problem.
+
+**When RESTORE is no longer offered:**
+- after a tune;
+- after the network is seen engaged by anything else: a settings write, a
+  step, a memory recall or the front panel;
+- after an antenna change;
+- after an unreadable power report;
+- after a disconnect.
+
+RF alone does not end it.
+
+## 7. Tests
+
+- `mfj998_protocol_test`: the codec, including stray bytes and frames split
+  across reads.
+- `mfj998_applet_test`: every applet state, rendered offscreen.
+- `mfj998_connection_test`: the connection against a scripted tuner on an
+  injected `QIODevice`, with no socket or pty, at the tuner's real timing. It
+  covers:
+  - conditions 1 and 4;
+  - BYPASS / RESTORE with `05 01`;
+  - every refusal;
+  - the held unknown state;
+  - that no command is sent twice.
+- `tools/mfj998/` keeps the Python mock tuner and the timing harnesses for
+  runs by hand.
