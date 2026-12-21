@@ -281,18 +281,26 @@ void CquamDsp::processSample(float inI, float inQ, float& outL, float& outR)
         // phase is mostly noise and 1/cos(phase) amplifies it into spikes.
         // Cap the angle at ~66° (legitimate C-QUAM peaks at 63°) and fade
         // L-R out as the envelope falls below 20 % of the carrier.
+        // With the filtered I and Q both exactly 0 (a stopped stream sends
+        // zeros) there is no phase to measure; env*rQ/cosPart would be 0/0 and
+        // a NaN would latch in the PLL until reset().
         const double cosPart = std::max(rI, kMinCos * env);
-        const double depth = std::clamp((env / carrier - kTroughLo) / (kTroughHi - kTroughLo), 0.0, 1.0);
-        const double weight = depth * depth * (3.0 - 2.0 * depth);
-        diff = std::clamp(weight * (env * rQ / cosPart) / carrier, -2.0, 2.0);
+        if (cosPart > 1e-12) {
+            const double depth = std::clamp((env / carrier - kTroughLo) / (kTroughHi - kTroughLo), 0.0, 1.0);
+            const double weight = depth * depth * (3.0 - 2.0 * depth);
+            diff = std::clamp(weight * (env * rQ / cosPart) / carrier, -2.0, 2.0);
+        }
     }
 
     // Carrier PLL. The raw C-QUAM phase is not zero-mean (atan of
     // (L-R)/(1+L+R) is asymmetric), so tracking it biases the reference and
     // leaks crosstalk. Once locked, steer on the corrected L-R instead, which
     // is zero-mean (the Motorola decoder's loop); acquire on the raw phase.
-    const double err = m_carrierLocked ? std::clamp(diff, -1.0, 1.0)
-                                       : std::atan2(rQ, rI);
+    double err = m_carrierLocked ? std::clamp(diff, -1.0, 1.0)
+                                 : std::atan2(rQ, rI);
+    if (!std::isfinite(err)) {
+        err = 0.0;   // never let a bad sample into the loop state
+    }
     m_pllFreq += m_beta * err;
     const double maxFreq = kTwoPi * kMaxCarrierOffsetHz / kAudioRate;
     m_pllFreq = std::clamp(m_pllFreq, -maxFreq, maxFreq);
@@ -316,6 +324,12 @@ void CquamDsp::processSample(float inI, float inQ, float& outL, float& outR)
     const double hr = m_hpR[1].step(m_hpR[0].step(r));
     outL = static_cast<float>(std::clamp(hl * gain, -1.0, 1.0));
     outR = static_cast<float>(std::clamp(hr * gain, -1.0, 1.0));
+    // The audio mixer's final clamp lets NaN through, so one bad sample here
+    // would spoil every source on the device. Emit silence instead.
+    if (!std::isfinite(outL) || !std::isfinite(outR)) {
+        outL = 0.0f;
+        outR = 0.0f;
+    }
 }
 
 void CquamDsp::updatePilot(double diff)

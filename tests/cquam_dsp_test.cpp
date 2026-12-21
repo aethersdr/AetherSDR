@@ -303,6 +303,33 @@ void testAcquisitionRangeAndWeakPilot()
 
 } // namespace
 
+void testZeroIqAfterLockStaysFinite()
+{
+    // A stopped DAX stream sends exact zeros. Once the filters have decayed to
+    // 0 while the envelope average (80 ms time constant, about 1.5 s down to
+    // the 1e-9 floor) is still up, the phase term is 0/0; a NaN there used to
+    // latch in the carrier loop and reach the shared output mix. The gap that
+    // trips it depends on the filter decay, so try several.
+    Program p;
+    p.left = tone(0.4, 400.0);
+    const std::vector<float> signal = modulate(p, 48000.0, 4.0);
+    bool finite = true;
+    bool relocked = true;
+    for (const double gapSec : {0.3, 0.6, 0.9, 1.2, 1.4}) {
+        CquamDsp dsp(48000.0);
+        std::vector<float> iq = signal;
+        iq.insert(iq.end(), static_cast<size_t>(2.0 * 48000.0 * gapSec), 0.0f);
+        iq.insert(iq.end(), signal.begin(), signal.end());
+        const Run run = demodulate(dsp, iq);
+        for (size_t i = 0; i < run.left.size(); ++i) {
+            finite = finite && std::isfinite(run.left[i]) && std::isfinite(run.right[i]);
+        }
+        relocked = relocked && run.carrierLocked && run.pilotLocked;
+    }
+    report("zeros after lock (0.3-1.4 s): every output sample stays finite", finite);
+    report("zeros after lock: stereo locks again when the signal returns", relocked);
+}
+
 int main()
 {
     testFlexSeparation();
@@ -314,6 +341,7 @@ int main()
     testStrongStereoModulationKeepsLock();
     testAcquisitionRangeAndWeakPilot();
     testPinchOffNoSpikes();
+    testZeroIqAfterLockStaysFinite();
     std::printf("\n%s (%d failure%s)\n", g_failed ? "FAILED" : "PASSED", g_failed,
                 g_failed == 1 ? "" : "s");
     return g_failed ? 1 : 0;
