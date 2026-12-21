@@ -690,6 +690,99 @@ if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
         -P ${RADE_V2_DIR}/cmake/PatchOpusForV2.cmake)
     include(${RADE_DIR}/cmake/BuildOpus.cmake)
 
+    # -- Opus CPU dispatch for the vendored RADE V2 sources -----------------
+    # Every V2 rade_c source opens with an UNCONDITIONAL #include "config.h"
+    # (16 files: rade_api, rade_tx/rx, rade_enc/dec, rade_sync, rade_speech and
+    # the _v2 variants). V1's equivalents wrap it in #ifdef HAVE_CONFIG_H, which
+    # nothing in this project defines, so V1 never asks for the file at all.
+    #
+    # BuildOpus.cmake puts only Opus's SOURCE dirs on the include path and never
+    # its BINARY dir -- and the generated config.h lives in the binary dir. So
+    # that include resolved to the first config.h anywhere on the path, which is
+    # third_party/mosquitto/src/config.h. Measured, not inferred:
+    #   ninja -t deps CMakeFiles/aethercore.dir/.../rade_speech.c.obj
+    # listed mosquitto's config.h and nothing from build_opus-build at all.
+    #
+    # Two consequences, both silent:
+    #
+    #  1. Those TUs compiled without OPUS_HAVE_RTCD, so celt/cpu_support.h took
+    #     its fallback  static inline int opus_select_arch(void) { return 0; }
+    #     That made tx->arch (rade_tx.c), rx->arch (rade_rx.c) and enc->arch
+    #     (rade_speech.c) all 0, so the core NN encoder, the core NN decoder and
+    #     lpcnet feature extraction ran the SCALAR reference path on every
+    #     platform -- while libopus itself was built with full dispatch (183
+    #     objects carry -DOPUS_HAVE_RTCD and the MAY_HAVE set, and nnet_avx2.c /
+    #     nnet_sse4_1.c are compiled). A Linux probe calling opus_select_arch()
+    #     linked against libopus reported AVX2 and looked like confirmation; it
+    #     was measuring the library's copy, not these call sites.
+    #
+    #  2. The V2 build compiled at all only because mosquitto happened to supply
+    #     a config.h. With ENABLE_MQTT=OFF or USE_SYSTEM_LIBMOSQUITTO=ON nothing
+    #     provides one and the build fails outright:
+    #       rade_speech.c(38): fatal error C1083: Cannot open include file:
+    #       'config.h'
+    #     Confirmed by compiling that one file with the mosquitto include removed
+    #     and nothing else changed.
+    #
+    # Fixing 1 without 2 is impossible -- the defines only take effect once the
+    # right config.h resolves -- so both are done here, on RADE_SOURCES only, and
+    # BuildOpus.cmake is left alone so V1 and every other consumer are untouched.
+    ExternalProject_Get_Property(build_opus BINARY_DIR)
+    set(RADE_V2_OPUS_BUILD_DIR "${BINARY_DIR}")
+
+    # This mirrors Opus's own architecture defaults rather than reading its
+    # CMakeCache, because that cache does not exist until ExternalProject BUILDS
+    # Opus, which happens after this point on a clean tree. Reading it when
+    # present and guessing when absent would make the compiler command line
+    # differ between the first and second configure of the same tree and rebuild
+    # the world for no reason. The drift guard below covers the risk instead.
+    set(RADE_V2_OPUS_ARCH_MACROS "")
+    string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _rade_v2_proc)
+    if(_rade_v2_proc MATCHES "^(x86_64|amd64|x64|x86|i[3-6]86)$")
+        list(APPEND RADE_V2_OPUS_ARCH_MACROS
+            OPUS_HAVE_RTCD
+            OPUS_X86_MAY_HAVE_SSE
+            OPUS_X86_MAY_HAVE_SSE2
+            OPUS_X86_MAY_HAVE_SSE4_1
+            OPUS_X86_MAY_HAVE_AVX2)
+        if(_rade_v2_proc MATCHES "^(x86_64|amd64|x64)$")
+            # x86-64 guarantees SSE and SSE2, so Opus presumes them and leaves
+            # only SSE4.1 and AVX2 to runtime detection.
+            list(APPEND RADE_V2_OPUS_ARCH_MACROS
+                OPUS_X86_PRESUME_SSE
+                OPUS_X86_PRESUME_SSE2)
+        endif()
+    endif()
+    set(RADE_V2_OPUS_ARCH_FLAGS "")
+    foreach(_rade_v2_macro IN LISTS RADE_V2_OPUS_ARCH_MACROS)
+        string(APPEND RADE_V2_OPUS_ARCH_FLAGS " -D${_rade_v2_macro}")
+    endforeach()
+
+    # Drift guard. On an incremental tree Opus's cache already exists, so the
+    # assumption above can be checked against what Opus actually built. A
+    # mismatch means librade and libopus disagree about which kernels exist,
+    # which is an ODR hazard across the static link, not a performance note.
+    set(_rade_v2_opus_cache "${RADE_V2_OPUS_BUILD_DIR}/CMakeCache.txt")
+    if(EXISTS "${_rade_v2_opus_cache}")
+        foreach(_rade_v2_feat SSE SSE2 SSE4_1 AVX2)
+            file(STRINGS "${_rade_v2_opus_cache}" _rade_v2_hit
+                 REGEX "^OPUS_X86_MAY_HAVE_${_rade_v2_feat}:BOOL=")
+            list(FIND RADE_V2_OPUS_ARCH_MACROS
+                 "OPUS_X86_MAY_HAVE_${_rade_v2_feat}" _rade_v2_idx)
+            if(_rade_v2_hit MATCHES "=ON$" AND _rade_v2_idx EQUAL -1)
+                message(WARNING
+                    "RADE V2: libopus was built with OPUS_X86_MAY_HAVE_${_rade_v2_feat}=ON "
+                    "but the vendored RADE sources are not getting it. "
+                    "See the Opus CPU dispatch comment in CMakeLists.txt.")
+            elseif(_rade_v2_hit MATCHES "=OFF$" AND NOT _rade_v2_idx EQUAL -1)
+                message(WARNING
+                    "RADE V2: libopus was built WITHOUT OPUS_X86_MAY_HAVE_${_rade_v2_feat} "
+                    "but the vendored RADE sources assume it is available. "
+                    "See the Opus CPU dispatch comment in CMakeLists.txt.")
+            endif()
+        endforeach()
+    endif()
+
     # radae_tx.c / radae_rx.c are standalone programs upstream (the renamed
     # *_nopy tools), not library sources — V1's list omits their equivalents for
     # the same reason.
@@ -744,9 +837,13 @@ if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
     else()
         set(RADE_C_STD_FLAG "")
     endif()
+    # RADE_V2_OPUS_BUILD_DIR comes FIRST so that Opus's own config.h is found
+    # ahead of any other config.h that a sibling third_party tree puts on the
+    # path. It is a normal include, not SYSTEM, so it also wins against the
+    # SYSTEM entries added later on the aethercore target.
     set_source_files_properties(${RADE_SOURCES} PROPERTIES
-        COMPILE_FLAGS "${RADE_WARN_FLAG}${RADE_C_STD_FLAG} -DIS_BUILDING_RADE_API=1 -DRADE_PYTHON_FREE=1"
-        INCLUDE_DIRECTORIES "${RADE_V2_DIR}/src"
+        COMPILE_FLAGS "${RADE_WARN_FLAG}${RADE_C_STD_FLAG} -DIS_BUILDING_RADE_API=1 -DRADE_PYTHON_FREE=1${RADE_V2_OPUS_ARCH_FLAGS}"
+        INCLUDE_DIRECTORIES "${RADE_V2_OPUS_BUILD_DIR};${RADE_V2_DIR}/src"
     )
     # The V2 callsign/text channel. A SEPARATE vendored tree because it comes
     # from a different upstream (tmiw/freedv-backend, the shared backend
