@@ -746,6 +746,8 @@ private:
     qint64 m_otherTxAudioMs = -1;
     bool m_hostMicHeld = false;
     void selectMicSource(hl2::MicSource source);
+    void setCodecMicBoost(bool on);
+    void pushCodecMicBoost();
     void onCodecMic(const std::vector<float>& mono48);
 
     int m_restoredMicLevel = -1;

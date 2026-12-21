@@ -921,8 +921,10 @@ struct RadioCapabilities {
     // With hasSelectableMicInputs, the inputs when they are not the Flex connectors:
     // exactly these names, in order, with no accessory mix (an HL2 with the AK4951
     // codec: PC and the codec's MIC jack). Absent: MIC/BAL/LINE/ACC/PC.
+    // hasMicBoost: those inputs have a +20 dB mic boost (the Flex connectors do).
     struct MicInputSet {
         QStringList inputs;
+        bool hasMicBoost = false;
     };
     std::optional<MicInputSet> micInputSet;
 

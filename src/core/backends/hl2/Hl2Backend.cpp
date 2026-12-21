@@ -2071,7 +2071,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.hasProfiles = false;
     c.hasSelectableMicInputs = m_hw.hasCodecMicInput();
     if (m_hw.hasCodecMicInput()) {
-        c.micInputSet = RadioCapabilities::MicInputSet{hl2::micInputNames(true)};
+        c.micInputSet = RadioCapabilities::MicInputSet{hl2::micInputNames(true), true};
     }
     c.hasDownwardExpander = false;
     c.hasAgcThreshold = true;
@@ -2326,6 +2326,8 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
     mp.ditherBit   = m_hw.ditherBitOnWire();
     mp.randomBit   = m_hw.randomBit;
     mp.hasCodec    = m_hw.hasLocalCodec();
+    mp.codecMicInput = m_hw.hasCodecMicInput();
+    mp.codecMicBoost = m_hw.codecMicBoostOnWire();
     mp.gatewareSidetone = m_hw.hasGatewareSidetone();
     mp.sidetoneVolume   = hl2::sidetoneVolumeFor(m_cwSidetoneOn, m_cwMonitorGainPct);
     mp.sidetonePitchHz  = m_cwPitchHz;
@@ -2400,6 +2402,7 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
         TransmitDelta delta;
         delta.txFilterLow = tc.filterLowHz;
         delta.txFilterHigh = tc.filterHighHz;
+        delta.micBoost = m_hw.codecMicBoostOnWire();
         emit transmitChanged(delta);
     }
 
@@ -3027,9 +3030,15 @@ ReceiveDispatch Hl2Backend::requestTransmitControl(const TransmitControlRequest&
         selectMicSource(*next);
         return ReceiveDispatch::LocalOnly;
     }
+    case Field::MicBoost:
+        if (!m_hw.hasCodecMicInput()) {
+            return ReceiveDispatch::Unsupported;
+        }
+        setCodecMicBoost(std::get<bool>(request.value));
+        return ReceiveDispatch::LocalOnly;
     case Field::TuneMode: case Field::MicAccessory: case Field::Dax:
     case Field::MonitorEnabled: case Field::MonitorLevel: case Field::VoxEnabled:
-    case Field::VoxLevel: case Field::VoxDelay: case Field::MicBoost:
+    case Field::VoxLevel: case Field::VoxDelay:
     case Field::MicBias: case Field::AmCarrier: case Field::ExpanderEnabled:
     case Field::ExpanderLevel: case Field::CwlEnabled: case Field::TxProfile:
     case Field::MicProfile: case Field::ApdEnabled: case Field::ApdSampler:
@@ -3929,14 +3938,23 @@ void Hl2Backend::applyKeying(bool key, const TxCoordinator::Operation& operation
                                  " out quiet. Raise the MIC slider (currently"
                               << m_micLevel << "%).";
             } else {
+                // The codec MIC jack does not pass through the operating system.
+                const char* remedy =
+                    m_micSource != hl2::MicSource::Codec
+                        ? "Raise the microphone's input level in the operating system"
+                          " (or the mic's own control)."
+                    : m_hw.codecMicBoostOnWire()
+                        ? "The codec's +20 dB mic boost is already on: raise the"
+                          " level at the microphone itself."
+                        : "Switch on Mic +20 dB Boost (Radio Setup, Phone & CW)"
+                          " for the codec's MIC jack.";
                 qCInfo(lcHl2) << "HL2 TX: microphone peaked at" << m_txMicPeakMaxDbfs
                               << "dBFS for the whole transmission, about"
                               << shortfallDb
                               << "dB under the ALC target of" << targetDbfs
                               << "dBFS, and the MIC slider at" << m_micLevel
                               << "% can give back only" << travelLeftDb
-                              << "dB. Raise the microphone's input level in the"
-                                 " operating system (or the mic's own control).";
+                              << "dB." << remedy;
             }
         }
     }
@@ -4470,6 +4488,10 @@ void Hl2Backend::applyHardwareOptions(const Hl2HardwareOptions& next, bool persi
             delta.micSelection = QStringLiteral("PC");
             emit transmitChanged(delta);
         }
+        pushCodecMicBoost();
+        TransmitDelta boost;
+        boost.micBoost = m_hw.codecMicBoostOnWire();
+        emit transmitChanged(boost);
         if (m_connected) {
             emit capabilitiesChanged();
         }
@@ -4754,6 +4776,36 @@ void Hl2Backend::selectMicSource(hl2::MicSource source)
     if (m_metis) {
         QMetaObject::invokeMethod(m_metis, "setCodecMicCapture", Qt::QueuedConnection,
                                   Q_ARG(bool, m_micSource == hl2::MicSource::Codec));
+    }
+}
+
+void Hl2Backend::setCodecMicBoost(bool on)
+{
+    if (on == m_hw.codecMicBoost) {
+        return;
+    }
+    m_hw.codecMicBoost = on;
+    qCInfo(lcHl2) << "HL2: AK4951 mic boost" << (on ? "+20 dB" : "off");
+    if (m_radioSerial.isEmpty()) {
+        qCWarning(lcHl2) << "HL2: not persisting the mic boost —"
+                         << "no radio identity yet; applying for this session only";
+    } else {
+        Hl2HardwareOptions::save(RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial), m_hw,
+                                 !m_hwCodecSuggested, !m_hwFilterBoardSuggested);
+    }
+    pushCodecMicBoost();
+}
+
+void Hl2Backend::pushCodecMicBoost()
+{
+    if (m_pendingConnect) {
+        m_pendingConnect->mp.codecMicInput = m_hw.hasCodecMicInput();
+        m_pendingConnect->mp.codecMicBoost = m_hw.codecMicBoostOnWire();
+    }
+    if (m_metis) {
+        QMetaObject::invokeMethod(m_metis, "setCodecMicBoost", Qt::QueuedConnection,
+                                  Q_ARG(bool, m_hw.hasCodecMicInput()),
+                                  Q_ARG(bool, m_hw.codecMicBoostOnWire()));
     }
 }
 

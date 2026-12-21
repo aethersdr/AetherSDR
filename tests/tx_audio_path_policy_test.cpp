@@ -194,5 +194,16 @@ int main()
               txCaptureStartOnMicSelection(true, flex, true, false), false);
     checkBool("networked Icom without a TX stream is left to its capabilities",
               txCaptureStartOnMicSelection(true, icom, true, false), false);
+    checkBool("Flex connectors offer the mic boost", micBoostSelectable(flex), true);
+    checkBool("networked Icom offers no mic boost", micBoostSelectable(icom), false);
+    RadioCapabilities hl2Codec;
+    hl2Codec.hasSelectableMicInputs = true;
+    hl2Codec.micInputSet = RadioCapabilities::MicInputSet{{QStringLiteral("PC"), QStringLiteral("MIC")}};
+    checkBool("a declared input set without a boost offers none", micBoostSelectable(hl2Codec), false);
+    hl2Codec.micInputSet->hasMicBoost = true;
+    checkBool("a declared input set with a boost offers it", micBoostSelectable(hl2Codec), true);
+    hl2Codec.hasSelectableMicInputs = false;
+    checkBool("no selectable inputs: no boost, whatever the set says",
+              micBoostSelectable(hl2Codec), false);
     return failures == 0 ? 0 : 1;
 }
