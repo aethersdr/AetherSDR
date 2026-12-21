@@ -911,15 +911,15 @@ void VfoWidget::buildUI()
     // is hidden. The radio then keys off frequency (an IC-705 on 14.200 USB
     // transmits on 14.700 and inhibits RF). Shown, never cleared silently: the
     // click is the operator's choice of simplex.
-    m_duplexBadge = new QPushButton(QStringLiteral("DUP+"));
+    m_duplexBadge = new QPushButton(QStringLiteral("+"));
+    m_duplexBadge->setObjectName(QStringLiteral("vfoDuplexBadge"));
     m_duplexBadge->setFlat(true);
-    m_duplexBadge->setFixedHeight(20);
-    m_duplexBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    m_duplexBadge->setFixedSize(16, 16);
     m_duplexBadge->setCursor(Qt::PointingHandCursor);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_duplexBadge,
         "QPushButton { background: {{color.accent.warning}}; color: {{color.background.0}}; "
-        "border: none; border-radius: 2px; font-size: 11px; font-weight: bold; "
-        "padding: 0px 3px; }");
+        "border: none; border-radius: 2px; font-size: 14px; font-weight: bold; "
+        "padding: 0px; }");
     m_duplexBadge->hide();
     connect(m_duplexBadge, &QPushButton::clicked, this, [this] {
         if (!m_slice) {
@@ -931,7 +931,7 @@ void VfoWidget::buildUI()
             slice->setTxOffsetFreq(0.0);
         }
     });
-    // Placed in the frequency row below: the header has no width to spare.
+    // Placed inside the frequency box below: neither row has width to spare.
 
     hdr->addStretch(1);
 
@@ -1159,7 +1159,7 @@ void VfoWidget::buildUI()
         m_freqStack->setCurrentIndex(0);
     });
 
-    // ── Frequency row: [RADE badge] [DUP badge] [stretch] [tuning bar] [frequency] ──
+    // ── Frequency row: [RADE badge] [stretch] [tuning bar] [frequency] ──
     {
         auto* freqRow = new QHBoxLayout;
         freqRow->setContentsMargins(0, 0, 0, 0);
@@ -1173,9 +1173,12 @@ void VfoWidget::buildUI()
         m_radeStatusLabel->hide();
         freqRow->addWidget(m_radeStatusLabel);
 #endif
-        // Left of the readout it describes, in space the row leaves empty;
-        // in the header it squeezed the antenna and filter labels (#7702).
-        freqRow->addWidget(m_duplexBadge, 0, Qt::AlignVCenter);
+        // Inside the box, left of the right-aligned digits, and in no layout:
+        // in the header it squeezed the antenna and filter labels (#7702), and
+        // in this row it and the CW/RTTY tuning bar together pushed the
+        // frequency off the flag's right edge.
+        m_duplexBadge->setParent(m_freqLabel);
+        m_duplexBadge->move(4, (m_freqStack->height() - m_duplexBadge->height()) / 2);
         freqRow->addStretch(1);
         // Tuning indicator (#1494), left of the readout; blank until fed.
         m_tuningBar = new TuningIndicatorBar(this);
@@ -1581,7 +1584,6 @@ void VfoWidget::buildUI()
     m_filterWidthLbl->setAccessibleName("Filter width");
     m_splitBadge->setAccessibleName("Split mode");
     m_splitBadge->setAccessibleDescription("Toggle split transmit frequency");
-    m_duplexBadge->setAccessibleName("Repeater duplex outside FM");
     m_duplexBadge->setAccessibleDescription("Set the radio to simplex");
     m_txBadge->setAccessibleName("TX slice selector");
     m_sliceBadge->setAccessibleName("Slice letter");
@@ -5671,15 +5673,18 @@ void VfoWidget::updateDuplexBadge()
         return;
     }
     const bool up = dir == QLatin1String("up");
-    m_duplexBadge->setText(up ? QStringLiteral("DUP+")
-                              : QString::fromUtf8("DUP\xe2\x88\x92"));
+    m_duplexBadge->setText(up ? QStringLiteral("+") : QString::fromUtf8("\xe2\x88\x92"));
+    // The sign alone does not say what it is to a screen reader.
+    m_duplexBadge->setAccessibleName(up ? tr("Repeater duplex plus, outside FM")
+                                        : tr("Repeater duplex minus, outside FM"));
     const double offsetMhz = m_slice->effectiveTxOffsetMhz(true);
     m_duplexBadge->setToolTip(offsetMhz != 0.0
-        ? tr("Repeater duplex is still on at the radio: it transmits on %1 MHz, "
-             "not on this frequency. Click to set simplex.")
+        ? tr("Duplex %1%2 MHz: transmits on %3 MHz. Click to set simplex.")
+              .arg(m_duplexBadge->text(), QString::number(std::abs(offsetMhz), 'g', 9))
               .arg(m_slice->frequency() + offsetMhz
                    + (m_slice->xitOn() ? m_slice->xitFreq() / 1.0e6 : 0.0), 0, 'f', 6)
-        : tr("Repeater duplex is on. No offset is reported. Click to set simplex."));
+        : tr("Duplex %1: the radio reports no offset. Click to set simplex.")
+              .arg(m_duplexBadge->text()));
     m_duplexBadge->show();
 }
 

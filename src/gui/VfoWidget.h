@@ -519,7 +519,8 @@ private:
     QLabel*      m_filterWidthLbl{nullptr};
     TuningIndicatorBar* m_tuningBar{nullptr};
     QPushButton* m_splitBadge{nullptr};
-    // DUP+/DUP- left on the radio outside FM (#7702); click for simplex.
+    // "+" / "−" inside the frequency box: DUP+/DUP- left on the radio outside
+    // FM (#7702); click for simplex.
     QPushButton* m_duplexBadge{nullptr};
     QPushButton* m_txBadge{nullptr};
     QLabel*      m_sliceBadge{nullptr};
