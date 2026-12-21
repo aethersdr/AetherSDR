@@ -354,6 +354,10 @@ QString Mfj998Applet::refusalText(const QString& reason) const
     if (reason == QLatin1String("powerunknown")) {
         return tr("Power on the line is not known: the tuner has not reported power in the last second.");
     }
+    if (reason == QLatin1String("stateunknown")) {
+        return tr("The last command got no answer and the tuner could not be read back, so its state is not known. "
+                  "AetherSDR is reading the tuner; the keys come back as soon as it answers. Nothing was sent again.");
+    }
     if (reason == QLatin1String("busy")) {
         return tr("Another tuner command is in progress.");
     }

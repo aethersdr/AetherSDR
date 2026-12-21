@@ -306,6 +306,27 @@ private:
     static constexpr qint64 kIdleNoRfMs = 1200;
     static constexpr int kZeroRefreshes = 8;
     static constexpr qint64 kZeroCheckMs = 2000;
+    // Handoff rule 6, operator's form (2026-12-21): a command sent with no
+    // reply is never sent again; its read-back decides what it did (the
+    // network for BYPASS / RESTORE, the step count for L / C, ...). Read-
+    // backs of an unanswered command go again, each after a wake of its
+    // own, for up to kVerifyMs. If the state still cannot be read, the keys
+    // are held ("stateunknown") and the setting is read every
+    // kRecoverEveryMs until a read gives it; then they come back by
+    // themselves. No unlock key.
+    void beginVerify(const Op& write);  // a command with a read-back has gone out
+    void endVerify();  // its read-back answered
+    void stateUnknown(const QString& why);
+    void recoverState();
+    bool m_verifyPending = false;
+    qint64 m_verifySentMs = 0;
+    Mfj998::Query m_verifyQuery = Mfj998::Query::NetworkState;
+    QString m_verifyLabel;
+    bool m_verifyToggle = false;  // the BYPASS / RESTORE toggle
+    QString m_unknownWhy;  // non-empty: keys held until m_verifyQuery reads
+    QTimer* m_recoverTimer = nullptr;
+    static constexpr qint64 kVerifyMs = 3000;
+    static constexpr int kRecoverEveryMs = 3000;
     qint64 m_zeroAtMs = -1;  // the last 0 W report (m_clock); -1 none / not readable
     qint64 m_lastRfMs = -1;  // the last report with power (m_clock)
     qint64 m_lastRxMs = -100000;

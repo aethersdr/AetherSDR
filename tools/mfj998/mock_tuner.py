@@ -33,6 +33,8 @@
 #  first on-air 00 is followed at once by a 50 W report); peak (RF; a 50 W
 #  report after every on-air 00 from 3.45 s); tuneduring (an
 #  AUTO tune starts instead of the first C step's reply; nothing moves).
+# blackout: the first 05 01 is carried out, then the tuner answers nothing
+# for 5 s (its state cannot be read back).
 # ffsparse: a report on one wake in four, and one after every 10 43 reply;
 # ffnone: no report at all (no 0 W evidence: commands are not sent).
 # Replies come RL after the frame (30-60 ms on the tuner).
@@ -146,6 +148,8 @@ while time.time()-t0 < runfor:
             say(t, f"NOISE at {pc_speed()} ({d.hex(' ').upper()})")
             if b"\x00" in d: time.sleep(0.004); os.write(m,b"\x9A")   # a garbled FA
             continue
+        if st.get("deaf_until",0) > t:
+            say(t, f"DEAF ({d.hex(' ').upper()})"); continue
         for b in d:
             say(t, f"RX {b:02X}")
             if not awake and b==0 and mode=="nofa" and "nofa" not in once and t > 3:
@@ -222,6 +226,8 @@ while time.time()-t0 < runfor:
                         if st["held"]: st["Cs"],st["Ls"],st["side"]=st["held"]
                         st["net"]=1; rep=fr(bytes([5,1,1,0]))
                     if mode=="togglemute" and not muted: muted=True; say(t, "TOGGLE REPLY LOST"); rep=None
+                    if mode=="blackout" and not muted:
+                        muted=True; rep=None; st["deaf_until"]=t+5.0; say(t, "TOGGLE DONE, THEN SILENT FOR 5 S")
                     if mode=="sleepafter" and not muted and rep:
                         muted=True; time.sleep(0.005); os.write(m,rep); os.write(m,b"\xFB"); awake=False
                         say(t, "SLEPT after the toggle"); rep=None

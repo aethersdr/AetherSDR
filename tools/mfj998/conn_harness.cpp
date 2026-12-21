@@ -97,6 +97,12 @@ int main(int argc, char** argv)
                 QString w;
                 say("restore", c.requestRestore(&w), w);
             });
+        } else if (which == "blackout") {
+            // The toggle is carried out, then nothing answers for 5 s: keys
+            // held (C up refused), then back once the network reads again.
+            ok = c.requestBypass(&why);
+            QTimer::singleShot(5000, [&]() { QString w; say("C up while unknown", c.requestControl(C::CUp, 0, &w), w); });
+            QTimer::singleShot(12000, [&]() { QString w; say("C up after", c.requestControl(C::CUp, 0, &w), w); });
         } else if (which == "sparsebypass" || which == "norecbypass") {
             ok = c.requestBypass(&why);  // ffsparse: 10 43 brings the report; ffnone: not sent
         } else if (which == "afterburst") {
