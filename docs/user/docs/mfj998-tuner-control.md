@@ -93,7 +93,11 @@ When a key cannot be used, it is dimmed and its tooltip says why. If the tuner r
 
 ### On the air
 
-Antenna, amplifier relay, AUTO / SEMI, the capacitor side, **BYPASS** and **RESTORE** are refused while the radio transmits or RF is on the line. On the air, AetherSDR follows the MFJ-998 manual (Version 1G):
+Antenna, amplifier relay, AUTO / SEMI, the capacitor side, **BYPASS** and **RESTORE** are refused while the radio transmits or RF is on the line.
+
+Before any command with the radio in receive, AetherSDR also checks the tuner's own power reports: the last report with power must be at least 1.2 seconds old, and a 0 W report must have come in the last 1.5 seconds. The tuner does not send a report with every reply, so when the last 0 W report is older than 0.9 seconds AetherSDR first reads the tuner's network state (a read changes nothing) until a report comes, for up to 2 seconds. If none comes, or RF is reported, the command is not sent and the applet says why: press the key again. This catches RF from anything the radio does not know about, such as another transmitter on the same tuner.
+
+On the air, AetherSDR follows the MFJ-998 manual (Version 1G):
 
 - **L and C steps**: "Manual tuning must only be attempted under low power (less than 20 watts) conditions." A step needs the tuner's own power reading from the last second under 20 W, and no reading of 20 W or more in the last 1.2 s. The check is made again just before the step is sent.
 - **TUNE**: the transmitter must be keyed "with at least five watts", and the manual allows at most 100 W while tuning (20 W without foldback); tune at about 10-30 W. The manual also says "any in-line amplifier must be bypassed" while tuning, so **TUNE** is refused unless the tuner reports its Amplifier Bypass Control on. The **TUNE** key lights green while these conditions hold, by the tuner's own power reading; otherwise it is dimmed and its tooltip says why.

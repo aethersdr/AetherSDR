@@ -33,6 +33,8 @@
 #  first on-air 00 is followed at once by a 50 W report); peak (RF; a 50 W
 #  report after every on-air 00 from 3.45 s); tuneduring (an
 #  AUTO tune starts instead of the first C step's reply; nothing moves).
+# ffsparse: a report on one wake in four, and one after every 10 43 reply;
+# ffnone: no report at all (no 0 W evidence: commands are not sent).
 # Replies come RL after the frame (30-60 ms on the tuner).
 # A mode may end in +slow (idle+slow): the station's timing on 2026-12-20 -
 # replies ~390 ms after the frame, and the wake's no-power record arriving
@@ -153,7 +155,10 @@ while time.time()-t0 < runfor:
             if not awake and b==0:
                 # The 998 sends a no-power record with its flags at a wake.
                 time.sleep(0.0045)
-                if SLOW:
+                st["wakes"]=st.get("wakes",0)+1
+                if mode=="ffnone" or (mode=="ffsparse" and st["wakes"]%4):
+                    os.write(m,b"\xFA")   # no report on this wake
+                elif SLOW:
                     os.write(m,b"\xFA\xFF\x00\x00"); time.sleep(0.02); os.write(m,bytes([0,0,flags()]))
                 else:
                     os.write(m,b"\xFA"+bytes([0xFF,0,0,0,0,flags()]))
@@ -226,6 +231,8 @@ while time.time()-t0 < runfor:
                 elif b1==0x30: rep=None if mode=="mute30" else f
                 elif b1==0x02: rep=fr(bytes([0,1,2,0]))
                 else: rep=fr(bytes([0,1,1,0]))
+                if rep and mode=="ffsparse" and b1==0x10 and b2==0x43:
+                    rep+=bytes([0xFF,0,0,0,0,flags()])   # a report after the network reply
                 if rep: time.sleep(RL); os.write(m,rep); last=time.time()
     if awake and last and now-last>0.098 and not rf and not inword:
         os.write(m,b"\xFB"); awake=False

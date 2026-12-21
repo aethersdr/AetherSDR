@@ -216,6 +216,8 @@ private:
         bool airRead = false;  // the SWR read while RF is on the line
         bool afterNoReply = false;  // read-back of a write that got no reply
         bool hot = false;  // L / C on the air (20 W or less): no wake byte while the tuner is awake
+        int zeroRefreshes = 0;  // 10 43 reads put before this write to refresh the 0 W evidence
+        qint64 zeroCheckStartMs = -1;  // when the first of them was queued (m_clock)
         int expect = -1;  // readback: the value the write asked for (-1 = report only)
         int before = -1;  // readback: the value before the write
         Mfj998::Query query = Mfj998::Query::Capacitance;
@@ -286,6 +288,26 @@ private:
     // An L / C step on the air: the 20 W limit applies to it (a read,
     // STORE and the read-backs move no relay).
     static bool relayMove(const Op& op) { return op.hot && op.write && (op.fn == 0x02 || op.fn == 0x03); }
+    // Integration handoff rule 1: a command in receive goes only with a 0 W
+    // report from the tuner under kZeroFreshMs old and no RF report in the
+    // last kIdleNoRfMs. The tuner does not send a report on every exchange
+    // (104 of 500 network reads were followed by one in the native logs),
+    // and AetherSDR does not read all the time while idle as the native app
+    // does. So if the 0 W report is over kZeroRefreshMs old, 10 43 reads go
+    // first, each after a wake of its own, until a report comes - for up to
+    // kZeroCheckMs and kZeroRefreshes reads (operator's choice, 2026-12-21;
+    // the handoff's app, polling constantly, reads twice at most). Reads
+    // only. One 0 W report among RF reports (SSB, 2026-12-20 wfweb log) is
+    // not idle: the no-RF window decides.
+    enum class Gate { Ok, Refresh, Rf, Stale };
+    Gate idleGate();  // for the op at the head, before it is sent
+    static constexpr qint64 kZeroFreshMs = 1500;
+    static constexpr qint64 kZeroRefreshMs = 900;
+    static constexpr qint64 kIdleNoRfMs = 1200;
+    static constexpr int kZeroRefreshes = 8;
+    static constexpr qint64 kZeroCheckMs = 2000;
+    qint64 m_zeroAtMs = -1;  // the last 0 W report (m_clock); -1 none / not readable
+    qint64 m_lastRfMs = -1;  // the last report with power (m_clock)
     qint64 m_lastRxMs = -100000;
     int m_pollFailures = 0;
     qint64 m_lastTuneRequestMs = 0;

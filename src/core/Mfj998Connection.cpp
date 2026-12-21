@@ -86,6 +86,8 @@ void Mfj998Connection::close()
     // A reconnection: the tuner may have been changed meanwhile.
     invalidateRestore(QStringLiteral("the tuner was disconnected"));
     m_tunePending = false;
+    m_zeroAtMs = -1;
+    m_lastRfMs = -1;
     m_reopenTimer->stop();
     m_pollTimer->stop();
     m_periodicTimer->stop();
@@ -242,6 +244,18 @@ void Mfj998Connection::onReadyRead()
                                               .arg(QString::number(e.flags, 16).rightJustified(2, QLatin1Char('0')).toUpper())
                                               .arg(m_tracker.status().awake ? 1 : 0);
             m_diagPrevRecMs = now;
+        }
+        if (e.kind == Mfj998::EventKind::Record) {
+            // Handoff rule 1 evidence, from every report (the key-down one
+            // too: power in it counts as RF). Not readable: not idle.
+            const double w = Mfj998::watts(e.fwd);
+            if (w < 0) {
+                m_zeroAtMs = -1;
+            } else if (w > 0.2) {
+                m_lastRfMs = now;
+            } else {
+                m_zeroAtMs = now;
+            }
         }
         // The key-down record (first after FA) carries the previous over's
         // measurement: it is not part of this over's peak or average.
@@ -950,19 +964,26 @@ void Mfj998Connection::sendInWindow(quint32 gen)
             }
         }
     }
-    op.sent = true;
-    noteSent(op);
-    m_rfRecordLogged = false;
-    if (op.airRead) {
-        // Once a second while keyed: the debug log only.
-        qCDebug(lcMfj998).noquote() << "MFJ-998: SWR read (on the air) -" << op.frame.toHex(' ').toUpper();
-    } else if (op.write || op.hot) {
-        qCInfo(lcMfj998).noquote() << "MFJ-998:" << opName(op)
-                                   << (op.hot ? (op.write ? "(on the air) -" : "read-back (on the air) -") : "-")
-                                   << op.frame.toHex(' ').toUpper();
+    switch (idleGate()) {
+    case Gate::Rf: endPoll("RF reported by the tuner in the last 1.2 s"); return;
+    case Gate::Stale: endPoll("no fresh 0 W report from the tuner"); return;
+    case Gate::Ok:
+    case Gate::Refresh: break;  // the head is now the 10 43 read
     }
-    m_port->write(op.frame);
-    m_stepTimer->start(replyWaitMs(op));
+    Op& head = m_pollQueue.first();
+    head.sent = true;
+    noteSent(head);
+    m_rfRecordLogged = false;
+    if (head.airRead) {
+        // Once a second while keyed: the debug log only.
+        qCDebug(lcMfj998).noquote() << "MFJ-998: SWR read (on the air) -" << head.frame.toHex(' ').toUpper();
+    } else if (head.write || head.hot) {
+        qCInfo(lcMfj998).noquote() << "MFJ-998:" << opName(head)
+                                   << (head.hot ? (head.write ? "(on the air) -" : "read-back (on the air) -") : "-")
+                                   << head.frame.toHex(' ').toUpper();
+    }
+    m_port->write(head.frame);
+    m_stepTimer->start(replyWaitMs(head));
 }
 
 // How long the op waits for its reply: 850 ms (handoff), longer for the
@@ -1137,6 +1158,51 @@ QString Mfj998Connection::lcText(int cPf, int lHund, int side)
         .arg(cPf)
         .arg(lHund / 100.0, 0, 'f', 2)
         .arg(side == 1 ? QStringLiteral("antenna") : side == 0 ? QStringLiteral("transmitter") : QStringLiteral("unknown"));
+}
+
+// Handoff rule 1, for a command in receive (an on-air L / C step or STORE
+// has its own carrier checks): no RF report in the last 1.2 s and a 0 W
+// report under 1.5 s old. Past 0.9 s 10 43 reads go first, each with a
+// wake of its own, until a report comes (up to 2 s, 8 reads); each is put
+// at the head of the queue.
+Mfj998Connection::Gate Mfj998Connection::idleGate()
+{
+    Op& op = m_pollQueue.first();
+    if (!op.write || op.hot) {
+        return Gate::Ok;
+    }
+    const qint64 now = m_clock.elapsed();
+    if (m_lastRfMs >= 0 && now - m_lastRfMs < kIdleNoRfMs) {
+        qCInfo(lcMfj998).noquote() << "MFJ-998:" << opName(op) << QStringLiteral("- not sent: RF reported %1 ms ago").arg(now - m_lastRfMs);
+        return Gate::Rf;
+    }
+    const qint64 age = m_zeroAtMs < 0 ? -1 : now - m_zeroAtMs;
+    if (age >= 0 && age <= kZeroRefreshMs) {
+        return Gate::Ok;
+    }
+    if (op.zeroCheckStartMs < 0) {
+        op.zeroCheckStartMs = now;
+    }
+    if (op.zeroRefreshes < kZeroRefreshes && now - op.zeroCheckStartMs < kZeroCheckMs) {
+        ++op.zeroRefreshes;
+        // A wake of its own: a report comes after a wake or a reply, not
+        // during a chain of reads already under way.
+        Op r = readOp(Mfj998::Query::NetworkState);
+        r.chain = false;
+        if (op.zeroRefreshes == 1) {
+            qCInfo(lcMfj998).noquote() << "MFJ-998:" << opName(op)
+                                       << QStringLiteral("- 0 W report %1; reading the network until a fresh one comes")
+                                              .arg(age < 0 ? QStringLiteral("missing") : QStringLiteral("%1 ms old").arg(age));
+        }
+        m_pollQueue.insert(0, r);
+        return Gate::Refresh;
+    }
+    if (age >= 0 && age <= kZeroFreshMs) {
+        return Gate::Ok;
+    }
+    qCInfo(lcMfj998).noquote() << "MFJ-998:" << opName(op)
+                               << QStringLiteral("- not sent: no 0 W report from the tuner after %1 network reads").arg(op.zeroRefreshes);
+    return Gate::Stale;
 }
 
 // A frame is going out. RESTORE's toggle uses the snapshot up (one toggle a
@@ -1466,16 +1532,23 @@ void Mfj998Connection::sendChained()
         waitForSleep();
         return;
     }
-    op.sent = true;
-    noteSent(op);
-    m_rfRecordLogged = false;
-    if (op.write) {
-        qCInfo(lcMfj998).noquote() << "MFJ-998:" << opName(op) << "-" << op.frame.toHex(' ').toUpper();
+    switch (idleGate()) {
+    case Gate::Rf: endPoll("RF reported by the tuner in the last 1.2 s"); return;
+    case Gate::Stale: endPoll("no fresh 0 W report from the tuner"); return;
+    case Gate::Ok:
+    case Gate::Refresh: break;  // the head is now the 10 43 read
     }
-    m_port->write(op.frame);
+    Op& head = m_pollQueue.first();
+    head.sent = true;
+    noteSent(head);
+    m_rfRecordLogged = false;
+    if (head.write) {
+        qCInfo(lcMfj998).noquote() << "MFJ-998:" << opName(head) << "-" << head.frame.toHex(' ').toUpper();
+    }
+    m_port->write(head.frame);
     // 850 ms for every reply (a read's reply came ~390 ms after it on
     // 2026-12-20; 200 ms resent reads whose replies were on the way).
-    m_stepTimer->start(replyWaitMs(op));
+    m_stepTimer->start(replyWaitMs(head));
 }
 
 // "" when the MFJ-998 manual's conditions for TUNE hold; else the reason.

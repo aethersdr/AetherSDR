@@ -97,6 +97,14 @@ int main(int argc, char** argv)
                 QString w;
                 say("restore", c.requestRestore(&w), w);
             });
+        } else if (which == "sparsebypass" || which == "norecbypass") {
+            ok = c.requestBypass(&why);  // ffsparse: 10 43 brings the report; ffnone: not sent
+        } else if (which == "afterburst") {
+            // mock burst: RF 7-8.6 s. ANT 2 just after it is not sent (RF in
+            // the last 1.2 s); ANT 2 again 2 s later goes.
+            ok = true;
+            QTimer::singleShot(5000, [&]() { QString w; say("ant 2 after RF", c.requestControl(C::Antenna, 2, &w), w); });
+            QTimer::singleShot(7500, [&]() { QString w; say("ant 2 later", c.requestControl(C::Antenna, 2, &w), w); });
         } else if (which == "setbypass") {
             // BYPASS, a settings write from bypass (it engages the network),
             // then RESTORE: refused, the network read engaged after the write.
