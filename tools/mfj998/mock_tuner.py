@@ -10,7 +10,8 @@
 #    04 00 toggles the capacitor side (reply = new side);
 #  - 05 01 is the native bypass toggle: engaged -> bypassed (C 0 / L 0,
 #    reply 05 01 00 00, flags 0C); bypassed -> engaged with the match in use
-#    before (reply 05 01 01 00, flags 1C). It sends no status record;
+#    before (reply 05 01 01 00, flags 1C). It sends no status record. A
+#    settings write (21 03 / 06 / 14) from bypass engages the held match;
 #  - reads 10 40 (SWR), 10 41 / 10 42, 10 43 (01 00 engaged, 00 00 bypassed
 #    or C 0 / L 0), 11 00 / 01 / 02 / 03 / 05 / 06 / 14 / 16, and 11 80 for
 #    the last measured frequency (answered 11 81 42 25: 14.225 MHz);
@@ -25,7 +26,7 @@
 #  the first 05 01 reply, as FlexWeb's mock15); togglemute (the first 05 01
 #  reply is lost, the toggle is carried out); recall (7 s: the network is
 #  engaged again from the front panel); antchange (7 s: ANT 2 from the front
-#  panel); burst (7 s: one second of RF); autotune (7 s: an AUTO tune with
+#  panel); burst (7 s: 1.5 s of RF at 3.8 W); autotune (7 s: an AUTO tune with
 #  RF); tunemute (tune requests get no answer); ssb; ffzero; mute30 (STORE
 #  gets no answer); nofa (the first wake byte gets no FA); fbwake (the
 #  first wake byte meets the tuner going to sleep: FB, no FA); jump (RF; the
@@ -64,6 +65,11 @@ if mode == "bypassed":
 def cpf(): return int(st["Cs"] * 15.5)
 def lhund(): return int(st["Ls"] * 9.5)
 def engaged(): return 1 if (st["net"] and (st["Cs"] or st["Ls"])) else 0
+def unbypass():
+    # A settings write takes the tuner out of bypass (6 of 6 in the native
+    # logs, 2026-12-20): the held match is back.
+    if not st["net"] and st["held"]:
+        st["Cs"],st["Ls"],st["side"]=st["held"]; st["net"]=1
 def flags(): return (0x1C if engaged() else 0x0C) | (1 if st["ant"] else 0)
 def bcd(v): return bytes([((v//1000)<<4)|((v//100)%10), (((v//10)%10)<<4)|(v%10)])
 def unbcd(b): return (b[0]>>4)*1000+(b[0]&15)*100+(b[1]>>4)*10+(b[1]&15)
@@ -105,8 +111,12 @@ while time.time()-t0 < runfor:
         os.write(m,bytes([0xFF,0x09,0x00,0x00,0x50,flags()])); next_rec=t+0.2   # 90 W
     if rf and t >= next_rec and mode == "rflow":
         os.write(m,bytes([0xFF,0x00,0x30,0x00,0x01,flags()])); next_rec=t+0.2   # 3 W
-    if rf and t >= next_rec and mode in ("rfawake","rflate","rflatemute","burst","autotune","tunemute","jump","peak","rfbadswr","mute30","rfampoff"):
+    if rf and t >= next_rec and mode in ("rfawake","rflate","rflatemute","autotune","tunemute","jump","peak","rfbadswr","mute30","rfampoff"):
         os.write(m,bytes([0xFF,0x00,0x95,0x00,0x05,flags()])); next_rec=t+0.2   # 9.5 W
+    if rf and t >= next_rec and mode == "burst":
+        # 3.8 W, under AUTO's 5 W: the tuner stays bypassed (native log
+        # 2026-12-20 16:23:19) and RESTORE still brings the snapshot back.
+        os.write(m,bytes([0xFF,0x00,0x38,0x00,0x01,flags()])); next_rec=t+0.2
     # Front-panel and RF events at 7 s
     if not done_event and t >= 7.0 and mode in ("recall","antchange","burst","autotune"):
         done_event=True
@@ -123,7 +133,7 @@ while time.time()-t0 < runfor:
             say(t, "EVENT AUTO tune"); os.write(m,b"\xFA"+fr(bytes([6,1,1,0]))); awake=True; rf=True
             next_rec=t+0.05; tune_end=now+1.0
     if mode in ("burst","autotune") and rf and t >= 8.5:
-        os.write(m,bytes.fromhex("FF000000001C")); time.sleep(0.1); os.write(m,b"\xFB"); awake=False; rf=False
+        os.write(m,bytes([0xFF,0,0,0,0,flags()])); time.sleep(0.1); os.write(m,b"\xFB"); awake=False; rf=False
     if tune_end is not None and now >= tune_end:
         os.write(m,fr(bytes([6,0,0,0x10]))); tune_end=None; last=now
     if r:
@@ -210,9 +220,9 @@ while time.time()-t0 < runfor:
                     if mode=="sleepafter" and not muted and rep:
                         muted=True; time.sleep(0.005); os.write(m,rep); os.write(m,b"\xFB"); awake=False
                         say(t, "SLEPT after the toggle"); rep=None
-                elif b1==0x21 and b2==3: st["ant"]=x[0]; rep=f
-                elif b1==0x21 and b2==6: st["relay"]=x[0]; rep=f
-                elif b1==0x21 and b2==0x14: st["mode"]=x[0]; rep=f
+                elif b1==0x21 and b2==3: unbypass(); st["ant"]=x[0]; rep=f
+                elif b1==0x21 and b2==6: unbypass(); st["relay"]=x[0]; rep=f
+                elif b1==0x21 and b2==0x14: unbypass(); st["mode"]=x[0]; rep=f
                 elif b1==0x30: rep=None if mode=="mute30" else f
                 elif b1==0x02: rep=fr(bytes([0,1,2,0]))
                 else: rep=fr(bytes([0,1,1,0]))

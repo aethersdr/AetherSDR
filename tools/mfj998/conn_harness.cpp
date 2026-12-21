@@ -97,6 +97,18 @@ int main(int argc, char** argv)
                 QString w;
                 say("restore", c.requestRestore(&w), w);
             });
+        } else if (which == "setbypass") {
+            // BYPASS, a settings write from bypass (it engages the network),
+            // then RESTORE: refused, the network read engaged after the write.
+            ok = c.requestBypass(&why);
+            QTimer::singleShot(3000, [&]() {
+                QString w;
+                say("semi-auto", c.requestControl(C::TuningMode, 1, &w), w);
+            });
+            QTimer::singleShot(6000, [&]() {
+                QString w;
+                say("restore", c.requestRestore(&w), w);
+            });
         } else if (which == "bypasstwice") {
             ok = c.requestBypass(&why);
             QTimer::singleShot(3000, [&]() {

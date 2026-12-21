@@ -76,9 +76,12 @@ public:
     // bypassed: nothing is sent.
     bool requestBypass(QString* reason);
     // RESTORE (receive only): only while the snapshot of this session's own
-    // BYPASS is still valid - RF, a tune, the network engaged by anything
-    // else (memory recall, front panel), an antenna change or a reconnection
-    // end that ("restoreinvalid"; "nosnapshot" when there is none). Checks
+    // BYPASS is still valid - a tune, the network read or reported engaged
+    // (a settings write, memory recall, the front panel), an antenna change,
+    // an unreadable power report or a reconnection end that
+    // ("restoreinvalid"; "nosnapshot" when there is none). RF alone does
+    // not: it only blocks commands while it is on. A RESTORE stopped before
+    // its toggle went keeps RESTORE available. Checks
     // the network still reads bypassed and the antenna is the same, sends
     // 05 01 once and compares the network, C, L and side with the snapshot.
     // A mismatch is reported; nothing is corrected by itself.
@@ -238,6 +241,7 @@ private:
     };
     BypassSnapshot m_snap;
     void invalidateRestore(const QString& why);
+    void noteSent(const Op& op);  // RESTORE's toggle uses the snapshot up
     static QString lcText(int cPf, int lHund, int side);
     bool seqActive() const;
     Op seqRead(Mfj998::Query q, int seq, int stage, bool chain = false) const;

@@ -258,11 +258,16 @@ void Mfj998Connection::onReadyRead()
                     m_highPowerAtMs = now;
                 }
             }
+            if (fw < 0) {
+                // Handoff: meter data that cannot be read ends RESTORE.
+                invalidateRestore(QStringLiteral("a power report that could not be read"));
+            }
             if (fw > 0.2) {
-                // RF: the bypass snapshot no longer describes what RESTORE
-                // would bring back (AUTO may tune; the operator may have
-                // changed something on the air).
-                invalidateRestore(QStringLiteral("RF since the bypass"));
+                // RF alone does not end RESTORE (handoff rule 2): a 3.8 W
+                // carrier left the tuner bypassed and RESTORE brought back
+                // the snapshot (native log 2026-12-20 16:23:19-16:23:33).
+                // AUTO's tune at 5 W or more does, by its 06 frame or the
+                // network engaging (below).
                 // The on-air SWR read goes right after a fresh report, at
                 // most once a second: the request is answered before the
                 // tuner's next report (v0.7 design: one read per report).
@@ -537,7 +542,14 @@ void Mfj998Connection::onReadyRead()
             // panel): what RESTORE would bring back is not the snapshot.
             if ((st.network == 1 && st.networkAtMs != before.networkAtMs)
                 || (st.capPf > 0 && st.lcAtMs != before.lcAtMs) || (st.indUh > 0 && st.lcAtMs != before.lcAtMs)) {
-                invalidateRestore(QStringLiteral("the network was engaged since the bypass (memory recall or front panel)"));
+                invalidateRestore(QStringLiteral("the network was engaged since the bypass (a settings write, a memory recall or the front panel)"));
+            }
+            // A record's network bit (0x10): engaged. Every settings write
+            // sent from bypass engaged the network in the native logs
+            // (6 of 6, 2026-12-20); RESTORE ends when a record or read shows
+            // it, not when the write is sent.
+            if (e.kind == Mfj998::EventKind::Record && (e.flags & 0x10)) {
+                invalidateRestore(QStringLiteral("the network was engaged since the bypass"));
             }
             int ant = 0;
             if (e.kind == Mfj998::EventKind::Record) {
@@ -785,6 +797,14 @@ QVector<Mfj998Connection::Op> Mfj998Connection::controlOps(Mfj998::Control c, in
                                                    : st.tuningMode;
         ops.append(r);
     }
+    if (w.fn == 0x21 && !hot) {
+        // Any settings write can take the tuner out of bypass (6 of 6 in the
+        // native logs): the network is read after it, and RESTORE ends if
+        // it reads engaged.
+        Op n = readOp(Mfj998::Query::NetworkState);
+        n.chain = true;
+        ops.append(n);
+    }
     return ops;
 }
 
@@ -931,6 +951,7 @@ void Mfj998Connection::sendInWindow(quint32 gen)
         }
     }
     op.sent = true;
+    noteSent(op);
     m_rfRecordLogged = false;
     if (op.airRead) {
         // Once a second while keyed: the debug log only.
@@ -1118,6 +1139,17 @@ QString Mfj998Connection::lcText(int cPf, int lHund, int side)
         .arg(side == 1 ? QStringLiteral("antenna") : side == 0 ? QStringLiteral("transmitter") : QStringLiteral("unknown"));
 }
 
+// A frame is going out. RESTORE's toggle uses the snapshot up (one toggle a
+// press); nothing before it does, so a RESTORE stopped before the toggle
+// went keeps RESTORE available.
+void Mfj998Connection::noteSent(const Op& op)
+{
+    if (op.write && op.seq == kSeqRestore && m_snap.valid) {
+        m_snap.eligible = false;
+        m_snap.blockedBy = QStringLiteral("used by RESTORE");
+    }
+}
+
 void Mfj998Connection::invalidateRestore(const QString& why)
 {
     if (!m_snap.valid || !m_snap.eligible) {
@@ -1221,7 +1253,7 @@ void Mfj998Connection::seqReply(const Op& op, int v)
     } else if (op.seq == kSeqRestore) {
         if (op.stage == 2) {  // network and antenna read
             if (m_seq.net != 0) {
-                invalidateRestore(QStringLiteral("the network was engaged since the bypass (memory recall or front panel)"));
+                invalidateRestore(QStringLiteral("the network was engaged since the bypass (a settings write, a memory recall or the front panel)"));
                 seqFail(op, QStringLiteral("refused: the network reads engaged - nothing sent; RESTORE is no longer available"));
                 return;
             }
@@ -1231,9 +1263,8 @@ void Mfj998Connection::seqReply(const Op& op, int v)
                     .arg(m_seq.antenna).arg(m_snap.antenna));
                 return;
             }
-            // One toggle per press: the snapshot cannot be used again.
-            m_snap.eligible = false;
-            m_snap.blockedBy = QStringLiteral("used by RESTORE");
+            // The snapshot is used up when the toggle goes (noteSent): a
+            // RESTORE stopped before it keeps RESTORE available.
             next = { seqWrite(C::BypassToggle, 0, kSeqRestore, 3), seqRead(Q::NetworkState, kSeqRestore, 4, true),
                 seqRead(Q::Capacitance, kSeqRestore, 5, true), seqRead(Q::Inductance, kSeqRestore, 6, true),
                 seqRead(Q::CSide, kSeqRestore, 7, true) };
@@ -1436,6 +1467,7 @@ void Mfj998Connection::sendChained()
         return;
     }
     op.sent = true;
+    noteSent(op);
     m_rfRecordLogged = false;
     if (op.write) {
         qCInfo(lcMfj998).noquote() << "MFJ-998:" << opName(op) << "-" << op.frame.toHex(' ').toUpper();
