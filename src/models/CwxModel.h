@@ -36,6 +36,16 @@ public:
     int   speedStep() const { return m_speedStep; }
     bool  qskOn()     const { return m_qsk; }
     bool  isLive()    const { return m_live; }
+    // Practice mode: CWX text plays only as local sidetone. Nothing is sent to
+    // the radio and no TX activity is admitted (#324). Not persisted: it is off
+    // at every launch so a stored flag can never silence a real transmission.
+    bool  practiceMode() const { return m_practice; }
+    void  setPracticeMode(bool on);
+    // Plays `text` (with +/- speed modifiers expanded) as local sidetone only.
+    void  practiceSend(const QString& text);
+    // Plays stored macro `idx` (1-based) as local sidetone. False when its
+    // local copy is empty or its {CALL} cannot be filled; requestRejected says why.
+    bool  practiceSendMacro(int idx);
     int   sentIndex() const { return m_sentIndex; }
     // radio_index of the last char in the queued batch we are waiting to drain,
     // or -1 when not tracking. queueEmpty() fires once sentIndex() reaches this.
@@ -178,6 +188,7 @@ signals:
     void macroChanged(int idx, const QString& text);  // 0-based
     void dxCallChanged(const QString& call);
     void liveChanged(bool on);
+    void practiceModeChanged(bool on);
     // Emitted whenever new text is sent to the radio's keyer — used by
     // CwxLocalKeyer to drive a sidetone-matching local Morse stream.
     // Includes the WPM in effect at send time so playback timing is
@@ -223,6 +234,7 @@ private:
     std::shared_ptr<std::atomic<bool>> m_speedIntentValid{std::make_shared<std::atomic<bool>>(true)};
     bool    m_qsk{false};
     bool    m_live{false};
+    bool    m_practice{false};
     bool    m_speedModifiersEnabled{true};
     int     m_sentIndex{-1};
     quint64 m_nextBlock{1};

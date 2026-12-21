@@ -377,9 +377,55 @@ void CwxModel::send(const QString& text)
     send(text, {});
 }
 
+void CwxModel::setPracticeMode(bool on)
+{
+    if (on != m_practice) {
+        m_practice = on;
+        emit practiceModeChanged(m_practice);
+    }
+}
+
+void CwxModel::practiceSend(const QString& text)
+{
+    if (text.isEmpty()) {
+        return;
+    }
+    const QPointer<CwxModel> self(this);
+    const QVector<SpeedSegment> segs = m_speedModifiersEnabled
+        ? expandSpeedModifiers(text, m_speed, m_speedStep)
+        : QVector<SpeedSegment>{{text, m_speed}};
+    for (const SpeedSegment& seg : segs) {
+        if (!seg.text.isEmpty()) {
+            emit transmissionRequested(seg.text, seg.wpm);
+            if (!self || !m_practice) { return; }
+        }
+    }
+}
+
+bool CwxModel::practiceSendMacro(int idx)
+{
+    if (idx < 1 || idx > 12) {
+        return false;
+    }
+    const std::optional<QString> resolved = resolveForSend(m_macros[idx - 1]);
+    if (!resolved) {
+        return false;
+    }
+    if (resolved->isEmpty()) {
+        emit requestRejected(tr("Practice: macro F%1 is empty or not loaded yet.").arg(idx));
+        return false;
+    }
+    practiceSend(*resolved);
+    return true;
+}
+
 void CwxModel::send(const QString& text, const TransmissionRoute& route)
 {
     if (text.isEmpty()) {
+        return;
+    }
+    if (m_practice) {   // before admission: practice never takes TX
+        practiceSend(text);
         return;
     }
     const TransmissionPermit permit = admitTransmission(route);
@@ -408,6 +454,7 @@ void CwxModel::sendChar(const QString& ch)
 void CwxModel::sendChar(const QString& ch, const TransmissionRoute& route)
 {
     if (ch.isEmpty()) return;
+    if (m_practice) { practiceSend(ch); return; }
     const TransmissionPermit permit = admitTransmission(route);
     if (!permit) {
         return;
@@ -437,6 +484,7 @@ void CwxModel::sendMacro(int idx)
 void CwxModel::sendMacro(int idx, const TransmissionRoute& route)
 {
     if (idx < 1 || idx > 12) return;
+    if (m_practice) { practiceSendMacro(idx); return; }
     // Resolve before admission: a macro whose placeholder cannot be filled
     // must not acquire TX.
     const std::optional<QString> resolved = resolveForSend(m_macros[idx - 1]);
