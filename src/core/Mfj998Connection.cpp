@@ -1372,8 +1372,9 @@ void Mfj998Connection::seqReply(const Op& op, int v)
             snap.atMs = m_clock.elapsed();
             snap.blockedBy = QStringLiteral("the bypass was not verified");
             m_snap = snap;
-            qCInfo(lcMfj998).noquote() << "MFJ-998: bypass - snapshot" << lcText(snap.cPf, snap.lHund, snap.side)
-                                       << QStringLiteral(", ANT %1, network engaged").arg(snap.antenna);
+            qCInfo(lcMfj998).noquote() << "MFJ-998: bypass - snapshot"
+                                       << lcText(snap.cPf, snap.lHund, snap.side)
+                                              + QStringLiteral(", ANT %1, network engaged").arg(snap.antenna);
             next = { seqWrite(C::BypassToggle, 0, kSeqBypass, 6), seqRead(Q::NetworkState, kSeqBypass, 7, true),
                 seqRead(Q::Capacitance, kSeqBypass, 8, true), seqRead(Q::Inductance, kSeqBypass, 9, true),
                 seqRead(Q::CSide, kSeqBypass, 10, true) };
