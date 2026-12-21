@@ -301,7 +301,7 @@ CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
     m_practiceBtn->setObjectName(QStringLiteral("cwxPracticeBtn"));
     m_practiceBtn->setCheckable(true);
     m_practiceBtn->setToolTip(tr("Practice: CWX plays local sidetone only. Nothing is sent to the radio."));
-    m_practiceBtn->setStyleSheet(kBtnStyle);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_practiceBtn, kBtnStyle);
     m_practiceBtn->setText(tr("Practice: sidetone only, no TX"));
 
     m_setupBtn = new QPushButton("Setup");
@@ -581,14 +581,12 @@ void CwxPanel::buildSendView()
 void CwxPanel::applyPracticeTint(bool on)
 {
     if (!m_textEdit) { return; }
-    QString style = kTextStyle + QString(" QTextEdit { border-top: 1px solid #304050; }");
+    QString style = kTextStyle + QString(" QTextEdit { border-top: 1px solid {{color.background.2}}; }");
     if (on) {
         // Mode confusion is the hazard: make practice unmistakable.
-        const QString amber = AetherSDR::ThemeManager::instance()
-                                  .color(this, QStringLiteral("color.accent.warning")).name();
-        style += QStringLiteral(" QTextEdit { border: 2px solid %1; }").arg(amber);
+        style += QStringLiteral(" QTextEdit { border: 2px solid {{color.accent.warning}}; }");
     }
-    m_textEdit->setStyleSheet(style);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_textEdit, style);
     m_textEdit->setPlaceholderText(on ? tr("PRACTICE: no TX, sidetone only")
                                       : tr("Type CW message..."));
 }
