@@ -65,6 +65,18 @@ static void testLength()
     check(WS::liveRows(1 << 30) == WS::kMaxRows, "live rows stay in the ring");
 }
 
+static void testTurnedOn()
+{
+    // 406 rows on screen and 768 held for redraw: only the screen becomes
+    // history, so nothing is rewindable until a new row arrives.
+    check(WS::rowsWhenTurnedOn(768, 406) == 406,
+          "turning on starts from the rows on screen");
+    check(WS::rowsWhenTurnedOn(120, 406) == 120
+              && WS::rowsWhenTurnedOn(0, 406) == 0
+              && WS::rowsWhenTurnedOn(120, 0) == 0,
+          "never more rows than there are");
+}
+
 static void testChunks()
 {
     // Against a brute-force scan of a ring with a partial last chunk.
@@ -107,6 +119,7 @@ static void testSettings()
 int main()
 {
     testLength();
+    testTurnedOn();
     testChunks();
     testSettings();
     return g_failed == 0 ? 0 : 1;

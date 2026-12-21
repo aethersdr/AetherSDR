@@ -213,6 +213,9 @@ public:
     int historyRowCount() const { return m_historyRowCount; }
     // Keep at most the newest `rows` retained rows and free expired chunks.
     void trimHistory(int rows);
+    // Fill empty history with the live rows as drawn, so history that starts
+    // mid-stream can rebuild the surface already on screen.
+    void seedHistoryFromLive();
     quint64 fixedStorageBytes() const;
     quint64 historyStorageBytes() const;
     quint64 cacheStorageBytes() const;
@@ -342,6 +345,18 @@ private:
     bool historyStorageMatchesCapacity() const;
     void restoreHistorySupplemental(int historyRing, int visibleRing);
     void resetHistorySmoothing();
+    // Advance the history ring by one row. A bin that is not finite was never
+    // captured. A null supplemental row leaves the slot without one.
+    void storeHistoryRow(const std::array<float, kCols>& row,
+                         double centerMhz, double bandwidthMhz,
+                         const std::array<float, kCols>* supplemental,
+                         double supplementalCenterMhz,
+                         double supplementalBandwidthMhz);
+    // One stored row. Bins nothing captured read as fallbackDbm, uncovered.
+    void loadHistoryRow(int historyRing, float fallbackDbm,
+                        std::array<float, kCols>& row,
+                        std::array<quint8, kCols>& coverage,
+                        double& centerMhz, double& bandwidthMhz) const;
     void rebuild(const QSize& px, int scaleStripPx, float floorDbm,
                  float rangeDb, float zCurve, const PaletteFn& palette,
                  const QColor& bgFill);

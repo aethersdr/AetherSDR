@@ -3,6 +3,7 @@
 
 #include "TestSettingsProfile.h"
 #include "gui/SpectrumOverlayMenu.h"
+#include "gui/WaterfallValue.h"
 
 #include <QApplication>
 #include <QGridLayout>
@@ -109,5 +110,33 @@ int main(int argc, char* argv[])
     check(slider->isEnabled() && slider->value() == 12 && button->isChecked()
               && value && value->text() == QStringLiteral("12 min"),
           "sync updates the whole row");
+
+    // The Black Level slider sends an offset in SW and HW. What it sends has to
+    // move FFT-derived rows (fallback and transmit) as well as tile rows.
+    auto* black = parent.findChild<QSlider*>(
+        QStringLiteral("displayBlackLevelSlider"));
+    auto* blackMode = parent.findChild<QPushButton*>(
+        QStringLiteral("displayAutoBlackBtn"));
+    check(black && blackMode && blackMode->text() == QStringLiteral("SW"),
+          "Black Level starts in SW");
+    if (black) {
+        QSignalSpy offsets(&menu, &SpectrumOverlayMenu::wfAutoBlackOffsetChanged);
+        QSignalSpy manual(&menu, &SpectrumOverlayMenu::wfBlackLevelChanged);
+        black->setValue(30);
+        black->setValue(70);
+        check(offsets.size() == 2 && manual.isEmpty(),
+              "in SW the slider sends the offset only");
+        const auto levelFor = [&offsets](int index) {
+            WaterfallValue::Controls controls;
+            controls.autoBlackOffset = offsets.value(index).value(0).toInt();
+            return WaterfallValue::level(
+                WaterfallValue::encode(-70.0f),
+                WaterfallValue::codeWindow(
+                    {WaterfallValue::RowKind::FftDbm, false, -130.0f, 0.0f},
+                    controls));
+        };
+        check(levelFor(1) > levelFor(0),
+              "raising the slider brightens a stored FFT-derived row");
+    }
     return g_failed == 0 ? 0 : 1;
 }

@@ -84,6 +84,13 @@ inline int liveRows(int widgetHeight)
     return std::min(kMaxRows, (rows + kStep - 1) / kStep * kStep);
 }
 
+// Rows that become history when scrollback turns on: the ones on screen. The
+// rest of the live rows are redraw reserve the operator could not reach.
+inline int rowsWhenTurnedOn(int rowCount, int viewportRows)
+{
+    return std::clamp(viewportRows, 0, std::max(0, rowCount));
+}
+
 // Whether a chunk of a ring holds any of the `rowCount` rows starting at
 // `newestRow` and running up through the ring.
 inline bool ringRowsTouchChunk(int newestRow, int rowCount, int capacityRows,

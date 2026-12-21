@@ -5599,6 +5599,11 @@ void SpectrumWidget::trimWaterfallHistory()
                   return m_wfHistoryTimestamps.value(historyRowIndexForAge(age));
               })
         : std::min(m_wfHistoryRowCount, minimumWaterfallHistoryRows());
+    keepNewestWaterfallHistoryRows(keep);
+}
+
+void SpectrumWidget::keepNewestWaterfallHistoryRows(int keep)
+{
     if (keep >= m_wfHistoryRowCount) {
         return;
     }
@@ -5633,9 +5638,13 @@ void SpectrumWidget::applyWfScrollbackEnabled(bool on)
     m_wfScrollback.enabled = on;
 
     if (m_waterfallHistory.isConfigured()) {
-        // Convert the newest screenful in place, at the same ring slots, so the
+        // Convert the kept rows in place, at the same ring slots, so the
         // per-row timestamps and frequency frames stay valid.
         trimWaterfallHistory();
+        if (on) {
+            keepNewestWaterfallHistoryRows(WaterfallScrollback::rowsWhenTurnedOn(
+                m_wfHistoryRowCount, m_waterfall.height()));
+        }
         const WaterfallHistoryBuffer source = std::move(m_waterfallHistory);
         const WaterfallHistoryBuffer supplementalSource =
             std::move(m_waterfallSupplementalHistory);
@@ -5680,6 +5689,12 @@ void SpectrumWidget::applyWfScrollbackEnabled(bool on)
             }
         }
         ensureWaterfallHistory();
+        if (on) {
+            // 3D history restarts from the traces on the surface, so a rewind
+            // and the return to live find the same rows in both views.
+            m_dss.seedHistoryFromLive();
+            m_dss.trimHistory(m_wfHistoryRowCount);
+        }
         recolorWaterfallViewport();
     }
     if (!on) {
@@ -13811,7 +13826,8 @@ QRgb SpectrumWidget::dbmToRgb(float dbm) const
 float SpectrumWidget::dbmToWaterfallLevel(float dbm) const
 {
     const WaterfallLevelMap::Window window = WaterfallLevelMap::fftDbmWindow(
-        m_wfMinDbm, m_wfBlackLevel, m_wfColorGain);
+        m_wfMinDbm, m_wfAutoBlack, m_wfAutoBlackOffset, m_wfBlackLevel,
+        m_wfColorGain);
     return qBound(0.0f, (dbm - window.low) / window.range, 1.0f);
 }
 

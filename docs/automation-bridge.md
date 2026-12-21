@@ -4532,13 +4532,14 @@ Actions:
 | `scrollback` | `<offsetRows>` | Enter waterfall history mode and rebuild the 3D surface using the same offset. Fails with `waterfall scrollback is off` when Display → **Scrollback** is off. |
 | `live` | none | Return to live mode. |
 
-The paused/live-history assertion is: enter `scrollback`, inject more rows,
-confirm both `waterfallHistoryRowsAdded` and `dssHistoryRowsAdded` match the
-injected count while `historyOffsetRows` advances and `dssVisiblePeakBin` stays
-on the same paused historical row, then set `scrollback 0` and confirm the newly
-injected peak becomes visible. The total row counts are still returned, but the
-`*RowsAdded` fields are the deterministic assertion surface if live data is also
-arriving between bridge requests.
+The paused/live-history assertion is: with Scrollback on, in 3D, and before
+history fills or expires, enter `scrollback`, inject more rows, confirm both
+`waterfallHistoryRowsAdded` and `dssHistoryRowsAdded` match the injected count
+while `historyOffsetRows` advances and `dssVisiblePeakBin` stays on the same
+paused historical row, then set `scrollback 0` and confirm the newly injected
+peak becomes visible. The `*RowsAdded` fields are the deterministic assertion
+surface if live data is also arriving between bridge requests. They measure net
+growth, so they can be zero once old rows expire, and with Scrollback off.
 
 ### Waterfall scrollback state
 

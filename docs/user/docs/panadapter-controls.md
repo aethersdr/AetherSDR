@@ -296,7 +296,7 @@ or double-clicking empty panel space does not tune the spectrum behind it.
 
 Click **Display** in the overlay menu. The panel is divided into sections and scrolls when the window is short. Settings apply to the panadapter you opened it from.
 
-<img src="/img/screens/display-panel.png" width="381" alt="The Display panel open beside the overlay menu, with the Display button lit. It has sections Panadapter (Heat Map and Grid on, Wt Avg off, FFT averaging, FPS, line and fill colors and floor), Waterfall (NB blanker, black level, gain and rate), Background (Choose, Clear, Off, opacity and color), Appearance (grid, scale text and scheme), 3D View (Spectrum set to 2D Waterfall, 3D floor, gain and span), and System (GPU set to Auto (system default)), with Clone to all Pans and Reset to Defaults buttons at the bottom." />
+<img src="/img/screens/display-panel.png" width="381" alt="The Display panel open beside the overlay menu, with the Display button lit. It has sections Panadapter (Heat Map and Grid on, Wt Avg and Link Rates off, FFT averaging, FPS, smoothing, de-comb, line and fill colors, floor and range), Waterfall (NB blanker, scrollback on at 20 minutes, black level, gain and rate), Background (Choose, Clear, Off, opacity and color), Appearance (grid, scale text and scheme), 3D View (Spectrum set to 2D Waterfall, 3D floor, gain and span), and System (GPU set to Auto (system default)), with Clone to all Pans and Reset to Defaults buttons at the bottom." />
 
 *The Display panel, opened from the Display button on the panadapter overlay menu.*
 
@@ -331,7 +331,7 @@ On a Flex radio, a band change that AetherSDR sends to a pan (a band button, a m
 
 ##### Waterfall scrollback
 
-With **Scrollback** on, drag the waterfall time scale to look back through the history, and click **LIVE** to return. Rows are stored in 8-bit after black level and gain are applied, so changing **Black Level** or **WtrFall Gain** affects new rows only. The history also stops at 30,000 rows, which is 20 minutes at the fastest rate.
+With **Scrollback** on, drag the waterfall time scale to look back through the history, and click **LIVE** to return. Rows are stored in 8-bit after black level and gain are applied, so changing **Black Level** or **WtrFall Gain** affects new rows only. The history also stops at 30,000 rows, which is 20 minutes at the fastest rate. At slow rates, the waterfall keeps at least one screenful, even when that spans more time than the selected length.
 
 With **Scrollback** off, rows are kept in 16-bit before black level and gain are applied. Moving **Black Level** or **WtrFall Gain** then changes every visible row at once, and lowering black can bring out a weak signal that has already gone by. The waterfall is always live, and dragging the time scale does not scroll back; **Ctrl+drag** (Cmd on macOS) still changes the rate. The slider is dimmed and keeps its value.
 

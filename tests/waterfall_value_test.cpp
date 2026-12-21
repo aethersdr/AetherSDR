@@ -95,6 +95,8 @@ static void testFftRows()
     for (const int black : {0, 15, 100}) {
         for (const int gain : {0, 50, 100}) {
             WV::Controls controls;
+            controls.autoBlack = false;
+            controls.autoBlackOffset = 0;   // ignored in manual mode
             controls.blackLevel = black;
             controls.colorGain = gain;
             const WV::CodeWindow window = WV::codeWindow(
@@ -109,6 +111,32 @@ static void testFftRows()
         }
     }
     check(matches, "FFT-derived rows map like the 8-bit path");
+}
+
+static void testFftRowsInAutoMode()
+{
+    // In SW and HW the slider sends the offset, half a dB a step.
+    const auto levelAt = [](bool autoBlack, bool radioSide, int offset) {
+        WV::Controls controls;
+        controls.autoBlack = autoBlack;
+        controls.radioSideAutoBlack = radioSide;
+        controls.autoBlackOffset = offset;
+        return WV::level(WV::encode(-70.0f),
+                         WV::codeWindow({WV::RowKind::FftDbm, false, -130.0f, 0.0f},
+                                        controls));
+    };
+    constexpr float kRangeDb = 45.0f;
+    for (const bool radioSide : {false, true}) {
+        check(levelAt(true, radioSide, 50) == levelAt(false, radioSide, 50)
+                  && sameLevel(levelAt(true, radioSide, 50), 16.0f / kRangeDb,
+                               kRangeDb),
+              "no offset leaves an FFT-derived row where manual puts it");
+        check(sameLevel(levelAt(true, radioSide, 70), 26.0f / kRangeDb, kRangeDb)
+                  && sameLevel(levelAt(true, radioSide, 30), 6.0f / kRangeDb,
+                               kRangeDb)
+                  && levelAt(true, radioSide, 0) == 0.0f,
+              "the offset moves FFT-derived rows, higher is brighter");
+    }
 }
 
 static void testKiwiRows()
@@ -221,6 +249,7 @@ int main()
     testEncoding();
     testTileRows();
     testFftRows();
+    testFftRowsInAutoMode();
     testKiwiRows();
     testLoweringBlackRevealsSignal();
     testLevelRows();

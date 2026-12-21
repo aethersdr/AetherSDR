@@ -101,12 +101,12 @@ SliceModel* antennaTargetSliceForPan(RadioModel* radioModel,
     return currentSlice;
 }
 
-// FFT Smooth / De-comb value label: 0 is "Off", anything else the number.
 static QString scrollbackMinutesText(int minutes)
 {
     return SpectrumOverlayMenu::tr("%1 min").arg(minutes);
 }
 
+// FFT Smooth / De-comb value label: 0 is "Off", anything else the number.
 static QString offOrValueText(int value)
 {
     return value == 0 ? SpectrumOverlayMenu::tr("Off") : QString::number(value);

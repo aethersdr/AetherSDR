@@ -1687,6 +1687,7 @@ private:
     WaterfallHistoryBuffer::Format waterfallHistoryFormat() const;
     int minimumWaterfallHistoryRows() const;
     void trimWaterfallHistory();
+    void keepNewestWaterfallHistoryRows(int keep);
     void discardParkedWaterfallHistory();
     // Redraw the 16-bit rows after a black level, gain or range change.
     void refreshWaterfallValueLevels();

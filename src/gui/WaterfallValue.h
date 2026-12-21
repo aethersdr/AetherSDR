@@ -99,7 +99,8 @@ inline CodeWindow codeWindow(const RowScale& row, const Controls& controls)
     }
     case RowKind::FftDbm:
         window = WaterfallLevelMap::fftDbmWindow(
-            row.low, controls.blackLevel, controls.colorGain);
+            row.low, controls.autoBlack, controls.autoBlackOffset,
+            controls.blackLevel, controls.colorGain);
         break;
     case RowKind::Kiwi: {
         const float floorDbm =
