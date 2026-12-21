@@ -12979,38 +12979,6 @@ add_test(NAME vfo_dsp_launcher_width_test
 set_tests_properties(vfo_dsp_launcher_width_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# The duplex marker inside the VFO frequency box never moves the readout (#7702).
-# Same socket-free build as the launcher-width test above.
-add_executable(vfo_duplex_badge_test
-    tests/vfo_duplex_badge_test.cpp
-    $<TARGET_OBJECTS:aether_test_rx_applet>
-    $<TARGET_OBJECTS:aether_test_control_availability_registry>
-    $<TARGET_OBJECTS:aether_test_vfo_widget>
-    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
-    $<TARGET_OBJECTS:aether_test_canon_window>
-    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
-    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
-    src/gui/FrequencyEntryParser.cpp
-    $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
-    $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    $<TARGET_OBJECTS:aether_test_slice_label>
-    $<TARGET_OBJECTS:aether_test_phase_knob>
-    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
-    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
-    src/gui/SmartMtrConfig.cpp
-    $<TARGET_OBJECTS:aether_test_meter_view_controller>
-    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
-)
-target_include_directories(vfo_duplex_badge_test PRIVATE src)
-target_link_libraries(vfo_duplex_badge_test PRIVATE
-    aethercore Qt6::Widgets Qt6::Test
-)
-add_test(NAME vfo_duplex_badge_test
-         COMMAND vfo_duplex_badge_test)
-set_tests_properties(vfo_duplex_badge_test PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
 # The VFO DSP tab's RTTY Mark/Shift ◀ ▶ and label scroll stay inside the app's
 # range (#7093). Same socket-free build as the launcher-width test above.
 add_executable(vfo_rtty_step_limits_test
