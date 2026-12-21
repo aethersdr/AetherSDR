@@ -302,7 +302,7 @@ CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
     m_practiceBtn->setCheckable(true);
     m_practiceBtn->setToolTip(tr("Practice: CWX plays local sidetone only. Nothing is sent to the radio."));
     m_practiceBtn->setStyleSheet(kBtnStyle);
-    barLayout->addWidget(m_practiceBtn);
+    m_practiceBtn->setText(tr("Practice: sidetone only, no TX"));
 
     m_setupBtn = new QPushButton("Setup");
     m_setupBtn->setCheckable(true);
@@ -323,6 +323,8 @@ CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
         "border-radius: 2px; font-size: 11px; padding: 2px; }");
     barLayout->addWidget(m_speedSpin);
 
+    // Own row: the panel is a fixed 250 px, too narrow for a fourth bar button.
+    vbox->addWidget(m_practiceBtn);
     vbox->addWidget(bar);
 
     // ── Connections ─────────────────────────────────────────────
@@ -587,7 +589,7 @@ void CwxPanel::applyPracticeTint(bool on)
         style += QStringLiteral(" QTextEdit { border: 2px solid %1; }").arg(amber);
     }
     m_textEdit->setStyleSheet(style);
-    m_textEdit->setPlaceholderText(on ? tr("PRACTICE: sidetone only, nothing is transmitted")
+    m_textEdit->setPlaceholderText(on ? tr("PRACTICE: no TX, sidetone only")
                                       : tr("Type CW message..."));
 }
 
