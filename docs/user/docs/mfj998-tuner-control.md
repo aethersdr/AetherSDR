@@ -138,7 +138,7 @@ The serial port is not open.
 
 ### Nothing is read, or every read times out
 
-With a fixed **Serial speed**, check that it matches the speed set on the tuner; the log says "the serial speed may not match the tuner's" when the tuner's answers arrive garbled. Or choose **Automatic**. With **Automatic**, the log says "no answer at any serial speed" when nothing answered: check that the tuner is on, the cable is in its rear DB-9 and no other program has the port open.
+AetherSDR talks to the tuner at 4800 baud only. If the speed was changed on the tuner, set it back to 4800 there. The log says "no FA after the wake byte" when the tuner did not answer: check that the tuner is on, the cable is in its rear DB-9 and no other program has the port open.
 
 ### L and C show a dash
 
