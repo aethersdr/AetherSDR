@@ -799,7 +799,7 @@
  },
  "core/Mfj998Settings.h": {
   "tag": "peripheral(mfj998)",
-  "note": "MFJ-998 options (serial port, reads, TUNE, control writes, power telemetry) in the device's Peripherals settings object, and how they apply to core/Mfj998Link.h. Peripheral accessory settings; no radio state.",
+  "note": "MFJ-998 options (serial port, reads, TUNE, control writes) in the device's Peripherals settings object, and how they apply to core/Mfj998Link.h. Peripheral accessory settings; no radio state.",
   "split": "",
   "confidence": "high"
  },
