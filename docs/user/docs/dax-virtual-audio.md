@@ -82,7 +82,7 @@ AetherSDR creates its DAX TX stream when something below asks for one. Until the
 - **A TCI key-up that carries audio.** The stream is created at the key-up, not when the program connects. The key-up waits for the radio to confirm the new stream, for up to three seconds.
 - **The DAX bridge on Linux and macOS.** The stream is created when **DAX** is switched on, in any mode. The **Enabled** setting is remembered, so if DAX was left on, that is about three seconds after connecting. On Windows there is no built-in bridge, so this route does not apply.
 - **A digital TX mode on Linux and macOS.** When the TX slice is in DIGU, DIGL, RTTY, DFM, NFM or NT, at connect or when it changes to one of them, the stream is created and `transmit dax` is turned on, whether or not DAX is enabled. That includes a mode change made by a TCI or CAT program.
-- **AetherSDR's own audio sources.** AetherModem (AX.25), the WSPR beacon, the voice keyer and TX Playback create it when they start a transmission. RADE creates it when RADE is switched on for a slice.
+- **AetherSDR's own audio sources.** AetherModem (AX.25), the WSPR beacon, the voice keyer and TX Playback create it when they start a transmission. RADE digital voice (RAD2) doesn't use DAX.
 
 Two things do not create it:
 

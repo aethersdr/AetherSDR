@@ -167,8 +167,10 @@ Things that differ on a FLEX-6000:
   Waveform (.ssdr_waveform)...**.
 
 The container can run alongside other waveform containers, such as FreeDV.
-AetherSDR has its own RADE digital voice, so it doesn't need the FreeDV
-container (see [RADE Digital Voice](./rade-digital-voice.md)).
+AetherSDR's own [RADE Digital Voice](./rade-digital-voice.md) (RAD2) doesn't
+work through this service, which carries only one UDP port per client. RAD2
+may still appear in the mode list. To use it remotely, connect through a VPN
+to the radio's own network.
 
 Waveform installation stays with the radio connection that started it. If the
 radio reconnects while you choose or prepare the package, start the install

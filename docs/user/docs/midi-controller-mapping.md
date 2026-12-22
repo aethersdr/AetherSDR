@@ -178,7 +178,7 @@ Gate parameters follow the button: press to key, release to un-key.
 
 Digital-voice modes that need a helper (such as DSTR) are only offered when that helper is available. **Mode Up / Mode Down** step only through the modes the radio reports, in the order above, so a mode the radio lacks (CWL on some FlexRadio models, for example) is skipped. On a radio that reports no mode list, they step through the whole list except FDVU and FDVL. Either way they skip DSTR while the D-STAR helper is not running.
 
-**RADE Modem** turns the RADE modem on or off on the TX slice, or on the active slice while a SPLIT badge shows. Turning it on switches the slice to DIGU or DIGL and makes it the TX slice; if RADE is running on another slice, it moves to that one. Turning it off leaves the slice in DIGU/DIGL. RADE needs DAX audio, so on a radio without it the press is ignored. The parameter is present in builds with RADE support.
+**RADE Modem** puts the TX slice, or the active slice while a SPLIT badge shows, in **RAD2** ([RADE Digital Voice](./rade-digital-voice.md)) or takes it out. Turning it on makes the slice the TX slice; if another slice is in RAD2, RAD2 moves to this one. Turning it off returns the slice to the mode it had before. When the radio doesn't offer RAD2, the press is ignored. The parameter is present in builds with RADE support.
 
 ### Coming from SmartSDR for Mac
 

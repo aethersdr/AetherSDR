@@ -1,7 +1,7 @@
 ---
 title: "RADE Digital Voice"
 slug: "/rade-digital-voice"
-description: "AetherSDR includes RADE v1, an AI-based digital voice codec from the FreeDV project."
+description: "AetherSDR includes RADE V2, FreeDV's AI-based digital voice mode, as the RAD2 mode on a FlexRadio."
 status: "Supported"
 applies_to: ["FlexRadio"]
 ---
@@ -12,68 +12,77 @@ applies_to: ["FlexRadio"]
 
 :::
 
-AetherSDR includes RADE v1, an AI-based digital voice codec from the [FreeDV](https://freedv.org/) project. RADE uses a neural network to encode speech into an OFDM waveform for transmission over HF radio, then decode it back to speech on the receiving end. All the encoding and decoding happens on your PC; the radio just carries the waveform in a data mode.
+AetherSDR includes RADE V2, an AI-based digital voice mode from the [FreeDV](https://freedv.org/) project. RADE uses a neural network to turn speech into a narrow signal for HF, and to turn it back into speech at the other end. You don't need the FreeDV application or anything installed on the radio.
 
-The radio is set to DIGU or DIGL (SSB passthrough) — it just transmits and receives the raw OFDM waveform. On your PC:
+On a FlexRadio, RADE V2 is a mode called **RAD2**, in the same list as USB and CW. While AetherSDR is connected, the radio passes the RAD2 slice's receive audio to your computer, AetherSDR decodes it, and the radio plays the speech through the slice as it does for any other mode. When you transmit, AetherSDR encodes your microphone and the radio puts the signal on the air.
 
-- **TX path:** microphone → LPCNet feature extraction → RADE encoder → OFDM modulation → radio transmits
-- **RX path:** receive audio from the radio → RADE demodulator → neural decoder → FARGAN vocoder → speaker
-
-*Contributed by @pepefrog1234*
+> **Upgrading from an older version:** RAD2 replaces the **RADE** entry in the mode list, which was RADE V1. The two versions can't decode each other, so the station you talk to needs RADE V2 as well. FreeDV made the same change in FreeDV GUI 3.0. RADE V1 also worked over SmartLink; RAD2 doesn't.
 
 ## Requirements
 
-- **A FlexRadio.** RADE's modem receives on a DAX channel, and only a FlexRadio offers one. On other radio families AetherSDR refuses to start RADE.
-- **A build with RADE support.** RADE appears in the mode list only when AetherSDR is built with it, which the Linux, macOS and Windows release builds include.
-- **Both stations** must be running RADE — one station transmits RADE OFDM, the other decodes it.
-- Compatible with other FreeDV RADE v1 implementations (FreeDV GUI, etc.).
+- **A FlexRadio on your own network, or through a VPN to the radio's network.** RAD2 isn't offered over [SmartLink](./smartlink-setup.md), and it doesn't work through AetherSDR's [Tailscale Remote Access](./tailscale-remote-access.md) service inside the radio.
+- **A build with RADE support.** The Linux, macOS and Windows release builds include it.
+- **RADE V2 at the other station**, such as AetherSDR's RAD2 or FreeDV GUI 3.0 or later.
+- **A microphone on your computer** to transmit. RAD2 doesn't use a microphone plugged into the radio.
 
 ## Using RADE
 
-### Turn RADE on
+### Turn RAD2 on
 
-Select **RADE** from the mode dropdown in either the RX applet or the VFO widget. AetherSDR then:
+Select **RAD2** from the mode list in the RX applet or the VFO flag. The slice then:
 
-- sets the radio to **DIGU** or **DIGL** using the band's usual sideband (LSB bands get DIGL; 60 m uses DIGU);
-- sets the filter to **750–2250 Hz** (mirrored for DIGL);
-- makes the RADE slice the **TX slice**;
-- turns on the radio's **DAX** transmit input, which carries RADE's modem audio. On Windows (and Linux builds without PipeWire), turning RADE off or moving TX to another slice puts DAX back the way it was. On macOS and PipeWire builds, DAX follows the slice's mode instead, so it stays on while the slice is still in DIGU/DIGL ([#6595](https://github.com/aethersdr/AetherSDR/issues/6595)).
+- becomes the **TX slice**;
+- receives upper sideband on every band, including 160, 80 and 40 m. This is FreeDV's recommendation for RADE V2;
+- gets a receive filter of **800–2200 Hz**. The signal is narrower than that, so there is nothing to gain from a tighter filter.
 
-RADE stays active across PTT cycles. It switches itself off if the radio or another client changes the slice to a mode other than DIGU/DIGL. If the RADE engine fails to start, the slice's previous mode, filter and TX assignment are restored.
+To turn RAD2 off, select another mode.
 
-You can also start RADE from **Tools → FreeDV Reporter...**: double-clicking a station tunes to it and switches the slice to RADE.
+Only one slice at a time can use a digital voice mode, and [D-STAR](./d-star-thumbdv.md) counts as one. If you select RAD2 on a second slice, the first returns to the mode it had before.
 
-A MIDI controller or [Ulanzi Dial](./ulanzi-dial.md) button mapped to **RADE Modem** turns RADE on and off on the active slice. Turning it off leaves the slice in DIGU/DIGL. See [MIDI Controller Mapping](./midi-controller-mapping.md).
+You can also turn RAD2 on:
+
+- from **Tools → FreeDV Reporter...**, by double-clicking a station. AetherSDR tunes to it and selects RAD2;
+- by clicking a FreeDV spot on the panadapter;
+- with a MIDI controller or [Ulanzi Dial](./ulanzi-dial.md) button mapped to **RADE Modem**. See [MIDI Controller Mapping](./midi-controller-mapping.md).
+
+The first two select RAD2 only while **Auto** is on in **SpotHub → Display**. With it off, they only tune.
+
+### Talk
+
+RAD2 always transmits from the microphone selected in AetherSDR, even when the radio's mic source is set to another input. Choose **PC** as the mic source to set its level with the mic level slider in the P/CW applet. [AetherTX](./aetherial-audio.md) processing doesn't apply to RAD2.
+
+When you unkey, the transmitter stays on for a fraction of a second while the end of your over goes out.
+
+You can transmit on another slice while the RAD2 slice keeps receiving. Move TX to that slice first.
 
 ### Read sync and SNR
 
-While RADE is active, the VFO flag shows:
+While a slice is in RAD2, its VFO flag shows:
 
-<img src="/img/screens/rade-vfo-badge.png" width="316" alt="VFO flag in RADE mode. A RADE label with a hollow sync dot sits left of the frequency 14.250.000, with --- below it in place of the SNR, a 1.5K filter width, and the mode tab reading DIGU." />
+- a **RAD2** label with a sync dot: **green ●** when a RADE signal is being received, gray ○ when it isn't;
+- the **SNR** in dB, or `---` without sync;
+- the **frequency offset** of the received signal in Hz, while there is sync.
 
-*A slice in RADE, before any RADE signal is decoded: the sync dot is hollow and the SNR reads ---.*
+The **RADE Status** applet (button **RADE**, in the applet drawer) shows the same readings and the text received from the other station. Without RAD2 it says "RADE inactive".
 
-- a **RADE** badge with a sync LED next to the frequency — **green ●** when the modem is synchronized, gray ○ when it is not;
-- a **RADE info row** below the frequency with the far-end **callsign** (when received), the decoded **SNR** and the **frequency offset**.
+A sync dot alone doesn't prove that you are decoding the station. RAD2 can hold sync on a signal you are tuned to wrongly. If the dot is green but you hear no clear speech, check the frequency.
 
-The same readouts are in the **RADE Status** applet (button **RADE**, in the applet drawer, closed by default), which shows "RADE inactive" when RADE is off.
+If the FreeDV waveform is installed on the radio, its **FDVU** and **FDVL** modes use the same display, labeled **FreeDV**. When one slice is in RAD2 and another in FDVU or FDVL, the applet shows RAD2.
 
-The RADE modem uses pilot symbols for synchronization and can acquire signals down to approximately 0 dB SNR. Its receive filter and frequency tracking hold their level for as long as RADE runs, so the SNR readout does not fall away over a long session.
+### Callsigns
 
-### End-of-over callsign
+RADE V2 sends your callsign along with your voice and repeats it for the whole over. A callsign of up to eight characters takes about 4.5 seconds to send once, so a very short over may end before it gets through. Longer ones take two or more times as long.
 
-At the end of each over, RADE sends an **end-of-over (EOO)** frame that carries the transmitting station's callsign.
-
-- **Receiving:** the far end's callsign is decoded from its EOO frame, shown in the RADE info row and the RADE Status applet, and posted to FreeDV Reporter when reporting is on.
-- **Transmitting:** AetherSDR encodes **your** callsign into your EOO frame and holds the transmitter until the frame has played out. The callsign comes from **SpotHub → FreeDV**: the radio's callsign when **Use radio** is ticked, otherwise the **Callsign** you entered there. If neither is set, no callsign is sent.
+- **Your callsign** comes from **SpotHub → FreeDV**: the radio's callsign when **Use radio** is ticked, otherwise the **Callsign** entered there. AetherSDR reads it when you select RAD2, so after changing it, select another mode and then RAD2 again. If neither is set, no callsign is sent.
+- **The other station's text** appears in the RADE Status applet after **Received Text:**. It is usually a callsign, but a station can send other text.
 
 ### Report to FreeDV Reporter
 
-FreeDV Reporter is the FreeDV community's live view of who is on the air.
+FreeDV Reporter is the FreeDV community's live public map of who is on the air.
 
-- Turn on reporting in **SpotHub → FreeDV** with **Enable FreeDV Reporter reporting when RADE is active**, and set **Callsign** (or **Use radio**), **Grid Square** (or **Use GPS**) and **Station Msg**.
-- **Tools → FreeDV Reporter...** opens the reporter panel. Its **Message** field is the same setting as SpotHub's **Station Msg** — the two stay in sync, and changes go out live. The field is disabled while reporting is off.
-- Double-click a station in the panel to tune to it and force RADE.
+- Turn on reporting in **SpotHub → FreeDV** with **Enable FreeDV Reporter reporting when RADE is active**, and set **Callsign** (or **Use radio**), **Grid Square** (or **Use GPS**) and **Station Msg**. Reporting doesn't start without a callsign and a grid square.
+- While RAD2 is on, your station is listed with its frequency and whether you are transmitting. Stations you receive are reported once their callsign has been decoded. Received text that isn't a callsign is shown in the applet but not reported.
+- **Tools → FreeDV Reporter...** opens the station list. Its **Message** field is the same setting as SpotHub's **Station Msg**, and it is disabled while reporting is off.
 
 See [SpotHub](./spothub.md) for the FreeDV spot feed.
 
@@ -81,45 +90,49 @@ See [SpotHub](./spothub.md) for the FreeDV spot feed.
 
 | Item | Value |
 |---|---|
-| **Codec** | RADE v1 (Radio Autoencoder) by David Rowe VK5DGR |
-| **Library** | [radae_nopy](https://github.com/drowe67/radae_nopy) (BSD-2 license), bundled |
-| **Dependency** | Opus with FARGAN/LPCNet, built from a vendored snapshot — nothing is downloaded during the build |
-| **Resampling** | r8brain-free-src polyphase resampler for all rate conversions |
-| **Mode selection** | DIGU or DIGL following the band's conventional sideband |
-| **Filter** | 750–2250 Hz for DIGU, −2250 to −750 Hz for DIGL (set automatically) |
+| **Mode name** | RAD2 |
+| **Codec** | RADE V2 (Radio Autoencoder) from the FreeDV project |
+| **Library** | [rade_c](https://github.com/freedv/rade_c) 2.0.0 (BSD-2-Clause), bundled |
+| **Callsign format** | [freedv-backend](https://github.com/freedv/freedv-backend) 2.0.0 (BSD-2-Clause), bundled |
+| **Sideband** | Upper, on every band |
+| **Signal** | About 1000–1940 Hz above the dial frequency |
+| **Receive filter** | 800–2200 Hz (set automatically) |
+| **Text** | Up to 32 characters: letters, digits and `/` |
 
 ## Troubleshooting
 
-### "RADE Unavailable" when selecting RADE
+### RAD2 is missing from the mode list
 
-The connected radio has no DAX audio. RADE's modem receives on a DAX channel, and only a FlexRadio provides one, so AetherSDR declines and resets the RADE control. The slice's mode is left as it was.
+AetherSDR couldn't offer the mode to the radio.
 
-1. Connect to a FlexRadio to use RADE.
+1. Check the connection. RAD2 is only offered on a local or VPN connection to a FlexRadio, not over SmartLink.
+2. Check that no other copy of AetherSDR is connected to the same radio. The radio keeps one RAD2, so a second copy can take it from the first.
+3. Disconnect and connect again.
+4. If it is still missing, turn on **RADE** and **Flex waveform** in [Support and Logging](./support-and-logging.md) and reconnect. The log gives the radio's answer.
 
-### RADE is missing from the mode list
+### RAD2 is selected, but there is no sync or audio
 
-The build was made without RADE support.
+The other station may not be using RADE V2, or the radio's data isn't reaching your computer.
 
-1. Install a Linux, macOS or Windows release build, which include RADE.
+1. Check that the other station uses RADE V2. RADE V1 (FreeDV GUI 2.x and older AetherSDR versions) can't be decoded.
+2. Check the frequency. RAD2 uses upper sideband, also on the low bands.
+3. If you connect through AetherSDR's Tailscale service inside the radio, use a VPN to the radio's network instead.
+4. Allow AetherSDR through your computer's firewall. The radio sends RAD2 data to a separate UDP port.
 
-### RADE turned itself off
+### The other station receives no callsign
 
-The radio or another client changed the slice to a mode other than DIGU/DIGL.
-
-1. Select **RADE** again from the mode dropdown.
-
-### The far end receives no callsign
-
-No callsign is set for the end-of-over frame.
+No callsign is set, or the over was too short.
 
 1. Open **SpotHub → FreeDV**.
 2. Tick **Use radio**, or enter your **Callsign**.
+3. Select another mode, then **RAD2** again.
+4. Keep each over longer than about ten seconds.
 
 ## See also
 
 - [SpotHub](./spothub.md)
-- [DAX Virtual Audio](./dax-virtual-audio.md)
+- [D-STAR (ThumbDV)](./d-star-thumbdv.md)
 - [TX Controls](./tx-controls.md)
 - [FlexRadio](./flexradio.md)
 - [FreeDV project](https://freedv.org/)
-- [radae_nopy](https://github.com/drowe67/radae_nopy)
+- [rade_c](https://github.com/freedv/rade_c)

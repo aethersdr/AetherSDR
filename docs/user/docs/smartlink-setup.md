@@ -115,6 +115,7 @@ AetherSDR registers the SmartLink UDP endpoint every 50 ms until it receives a p
 
 - Port forwarding (or working UPnP) is required at the radio's location.
 - Profile import/export (**Profiles → Import/Export Profiles...**) is disabled over SmartLink; use a direct LAN connection for it.
+- [RADE Digital Voice](./rade-digital-voice.md) (RAD2) isn't offered over SmartLink; use a direct LAN connection or a VPN to the radio's network.
 
 ## Known issues
 

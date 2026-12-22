@@ -116,7 +116,7 @@ Screen readers receive an announcement when the beacon refuses to start, stops o
 
 If this computer's transmit time-out is holding transmission off, the beacon refuses to arm. Release every PTT input and wait for the radio to return to receive before arming again. If the time-out stops a transmission while the beacon is armed, the beacon is cancelled once the transmitter returns to receive, and its status gives the reason.
 
-The beacon refuses to start when RADE is active, the radio cannot transmit, the transmitter is already in use, there is no TX slice or the TX slice is locked. It also refuses when either time-out is shorter than a WSPR frame (about 111.6 s): the radio's **Timeout (sec):**, or the [transmit time-out](./tx-controls.md#transmit-time-out) on this computer, if it is on. Both must be at least 120 s, or off, and the beacon checks them again just before it keys. With this computer's time-out at exactly 120 s and the default 10 s **Warn before (sec):**, its notice and beep come at 110 s, during the frame. They are only a warning: the frame is not cut, and the beacon unkeys before the time-out would stop it. It unkeys if the audio stream is lost, you close the window or you press Cancel.
+The beacon refuses to start when the TX slice is in RAD2 (RADE digital voice), the radio cannot transmit, the transmitter is already in use, there is no TX slice or the TX slice is locked. It also refuses when either time-out is shorter than a WSPR frame (about 111.6 s): the radio's **Timeout (sec):**, or the [transmit time-out](./tx-controls.md#transmit-time-out) on this computer, if it is on. Both must be at least 120 s, or off, and the beacon checks them again just before it keys. With this computer's time-out at exactly 120 s and the default 10 s **Warn before (sec):**, its notice and beep come at 110 s, during the frame. They are only a warning: the frame is not cut, and the beacon unkeys before the time-out would stop it. It unkeys if the audio stream is lost, you close the window or you press Cancel.
 
 ## Reference
 
@@ -128,9 +128,9 @@ All map choices (callsign, filters, layers, weather sources, playback history an
 
 ### The WSPR beacon won't start
 
-The beacon refuses to start when RADE is active, the radio cannot transmit, the transmitter is already in use, there is no TX slice, the TX slice is locked, or a time-out is shorter than 120 s.
+The beacon refuses to start when the TX slice is in RAD2 (RADE digital voice), the radio cannot transmit, the transmitter is already in use, there is no TX slice, the TX slice is locked, or a time-out is shorter than 120 s.
 
-1. Turn RADE off if it is active.
+1. If the status says **Stop RADE first**, change the TX slice from RAD2 to another mode.
 2. Make sure a slice holds TX and is not locked.
 3. In **Radio Setup → Transmit**, set **Timeout (sec):** and **Stop transmitting after** to at least 120 s, or turn the transmit time-out off.
 4. Wait until nothing else is transmitting, then press **Transmit once** again.

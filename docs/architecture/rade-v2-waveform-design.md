@@ -47,7 +47,8 @@ second backend could host `RAD2` by implementing that seam, with no change to th
 - Backends other than Flex. None can carry voice TX on a per-slice port today (§12).
 - `aetherd` and the headless engine.
 - SmartLink. A deliberate trade-off against V1, which does run over SmartLink. A VPN to the
-  radio's network gives remote stations a LAN connection (§6 decision 11).
+  radio's network gives remote stations a LAN connection (§6 decision 11). AetherSDR's own
+  in-radio Tailscale service is not such a VPN and does not carry `RAD2` today (§16 Q15).
 - FreeDV's on-radio `freedv-flex` container. It is FreeDV's product and coexists with this work.
 - Shipping V1 and V2 together. V2 replaces V1 (§16 Q9).
 
@@ -190,7 +191,7 @@ Each decision cites the measurement or source that settles it.
     because they are Flex wire protocol and the backend rules keep wire text below the seam. The
     codec, its constants and the `RAD2` lifecycle stay above it (§7.2).
 11. **LAN only, by choice.** `RAD2` is offered on a LAN connection, which includes a VPN to the
-    radio's network: Tailscale, WireGuard and similar VPNs give a remote station a LAN-like
+    radio's network: a Tailscale subnet router, WireGuard and similar VPNs give a remote station a LAN-like
     connection, and §10.8 measured the return path over one. It is not offered over SmartLink.
     V1 does run over SmartLink, because it rides DAX, so this is a trade-off, made deliberately:
     - **The waveform provider is the point of this design.** Hosting `RAD2` through the radio's
@@ -204,7 +205,8 @@ Each decision cites the measurement or source that settles it.
       application, and FreeDV's on-radio `freedv-flex` container.
 
     `FlexBackend` declares `RadioCapabilities::waveformHost` only when not in WAN mode, so `RAD2` is
-    never offered where it does not work.
+    never offered over SmartLink. It is still offered through AetherSDR's in-radio Tailscale
+    service, where it does not work (§16 Q15).
 
 ## 7. Components and placement
 
@@ -423,7 +425,9 @@ this radio host a client waveform?"
 - **No file under `src/core/backends/` refers to RADE in code** (`rade_v2_backend_boundary_test`,
   `tests/verify_rade_v2_backend_boundary.cmake`). It strips comments before matching, fails if it
   scans no files, and is not gated on `ENABLE_RADE_V2`, so it catches a commit that turns the
-  feature off and leaves the coupling behind.
+  feature off and leaves the coupling behind. Any spelling counts, strings included, so the
+  backend's log categories are `aether.flex.waveform`, `.rx` and `.tx`. The one exception is
+  V1's `DaxConsumer::Rade` in `PanadapterStream`, which goes when V1 does.
 - **Nothing above the seam includes the Flex waveform classes.** They are tagged `vendor(flex)` in
   the touchpoint manifest, and the engine-boundary check enforces it.
 
@@ -570,8 +574,10 @@ its other columns are the accumulator V1's sparse form leaves implicit.
 
 **Integration rules:**
 
-- `rade_text_rx_reset()` **must** be called on sync loss: the position within the TX cycle is
-  unknown afterwards. `RADEV2Engine` calls it on start and stop.
+- `rade_text_rx_reset()` **must** be called when reception breaks: the position within the TX cycle
+  is unknown afterwards, and the next station may be a different one. `RADEV2Engine` calls it on
+  start, on sync loss, and on the first receive block after our own over, because sync need not drop
+  across an over. The combining skip in `v2.0.0` makes this matter more (§10.21).
 - There is **no TX-side reset.** The block cycle runs continuously and is restarted only by
   `rade_text_generate_tx_string()`. Keying does not restart it, as in freedv-gui, because a
   receiver that joins mid-over depends on back-to-back copies.
@@ -1377,13 +1383,13 @@ verification submission.
 
 **The text framer is a separate tree.** `rade_c` has no `rade_text` implementation; v2.0.0's
 `rade_v2_text_test.c` tests the raw symbol transport with a throwaway framer. The callsign framer is
-`third_party/radae_v2_text`, from `freedv/freedv-backend` (formerly `tmiw/freedv-backend`), pinned at
-`e78628c5`. Moving it to freedv-backend `v2.0.0` changes, in what we compile:
+`third_party/radae_v2_text`, from `freedv/freedv-backend` (formerly `tmiw/freedv-backend`) at tag
+**`v2.0.0`** (`43761e38`, 2026-12-21). Compared with our previous pin, `e78628c5`, it changes, in
+what we compile:
 
 - one decode-behaviour change in `rade_text.cpp`: a second `rx_cycle_blocks` skip, in the
-  block-combining loop. Our copy already has the first, in slip tracking (line 964). It is live for
-  any callsign over eight characters, which takes two or more blocks: measured with `KH6/NF0T/P`, it
-  fired on 314 of 404 evaluations and the callsign still decoded. The new skip is not yet measured;
+  block-combining loop. The previous pin already had the first, in slip tracking. Both act only on
+  text over eight characters, which takes two or more blocks. Measured below;
 - per-block BER debug statistics;
 - a deleted copy constructor;
 - in `util/audio_spin_mutex.h`, `std::atomic<bool> flag = ATOMIC_FLAG_INIT` becomes
@@ -1393,7 +1399,22 @@ verification submission.
 - otherwise comments.
 
 The LDPC code, interleaver and encoder are byte-identical, so the bump does not change what goes on
-the air. The pin moves before the implementation PR opens (§14).
+the air.
+
+**The combining skip, measured** on a bench that feeds symbols straight to `rade_text`, with no
+codec and no radio: old pin against new on the same noise, 8 runs of 2 minutes per case, messages of
+1, 2 and 3 blocks at 20, −3 and −5 dB. Both decode the same copies in the same median time and none
+wrong; at −5 dB neither decodes anything. The gain is CPU:
+
+| at 20 dB | combined evaluations | µs per symbol |
+|---|---|---|
+| `KH6/NF0T/P` (2 blocks) | 76652 → 36550 | 475 → 197 |
+| a 3-block message | — | 526 → 141 |
+
+A one-block callsign never skips. **The skip makes the receive reset matter more.** When a one-block
+station follows a two-block one at −4 dB, the old code without a reset decoded the new station in 4
+of 8 runs and `v2.0.0` in 1 of 8. With the reset, both decoded it in 3 of 8. The sample is small, but
+it is why the reset sites in §9.2 are required.
 
 ## 11. Fidelity and licensing
 
@@ -1407,7 +1428,7 @@ audio.
 | Tree | Upstream | Pin | Licence | Local changes |
 |---|---|---|---|---|
 | `third_party/radae_v2` | `freedv/rade_c` | `v2.0.0` = `9d7a950d` | BSD-2-Clause | Win32 `RADE_EXPORT` gate in `rade_api.h` and `rade_speech.h`, so that a static link works on Windows |
-| `third_party/radae_v2_text` | `freedv/freedv-backend` | `radev2-dev` `e78628c5`; to move to `v2.0.0` (`43761e38`) | BSD-2-Clause | none in the eight vendored files; a ~50-line `util/logging/ulog.h` shim sits beside them |
+| `third_party/radae_v2_text` | `freedv/freedv-backend` | `v2.0.0` = `43761e38` | BSD-2-Clause | none in the ten vendored files; a ~50-line `util/logging/ulog.h` shim sits beside them |
 | `third_party/opus-rade` | Opus release tarball, shared with SmartLink audio | `1.6.1` | BSD-3-Clause | none in the archive; `PatchOpusForV2.cmake` raises `MAX_CONV_INPUTS_ALL` to 2048 at build time |
 
 - **`radae_v2`'s export gate.** `rade.map` is an ELF version script and does nothing for Windows
@@ -1415,11 +1436,10 @@ audio.
 - **`radae_v2_text` mirrors upstream's directory layout**, so `rade_text.cpp`'s
   `#include "../util/logging/ulog.h"` finds the shim with no edit to vendored source. The shim maps
   upstream's two logging macros onto the `aether.radev2.text` Qt category instead of vendoring a
-  logging framework for six call sites.
-- **Against freedv-backend `v2.0.0`**, six of the eight vendored files are byte-identical.
-  `rade_text.cpp` and `rade_text.h` differ in debug BER statistics, a deleted copy constructor and
-  an RX-side check that skips combining on block counts the transmitter's cycle rules out. None
-  of that changes the wire format. The pin moves to the tag before the implementation PR opens (§14).
+  logging framework for eight call sites.
+- **The ten files taken from freedv-backend are byte-identical to `v2.0.0`** (compared by git blob
+  hash). All are BSD-2-Clause: `util/freedv_sanitizers.h`, which carried a GPL notice at the previous
+  pin, was relicensed upstream.
 - **Opus.** AetherSDR vendors the unmodified Opus 1.6.1 release, checks its SHA-256 at build time
   and downloads nothing. It is the release `rade_c` v2.0.0 is built with. The codec needs only the
   buffer-size change above, and the patch script stops the build unless it finds exactly one
@@ -1482,7 +1502,7 @@ a radio driver that already knows about RADE.
 | `flex_waveform_provider_test` | R7: all six stream ids parsed from the `create` reply; partial and garbage replies refused |
 | `flex_waveform_session_test` | The wire sequence through `FlexBackend`'s seam, the refusals that keep a malformed spec off the wire, a reply that lands after the session closed, and a backend destroyed with a session open |
 | `resampler_flush_test` | T9: `flush()` recovers the tail `process()` never emits, is idempotent and terminal, and `reset()` restores use |
-| `rade_v2_engine_test` | The codec core, mutation-checked: the ≥ 15 dB X2 separation (§7.1b), the callsign end to end (coded BER 0.000), D1, D2 |
+| `rade_v2_engine_test` | The codec core, mutation-checked: the ≥ 15 dB X2 separation (§7.1b), the callsign end to end (coded BER 0.000), D1, D2, and the text reset on sync loss and after an over (§9.2) |
 | `rade_v2_codec_test` | The vendored codec: opens in V2 mode, buffer sizes, the EOO API, modulate and demodulate |
 | `rade_v2_seam_test` | `RadeV2Controller` wired as `MainWindow` wires it: microphone audio crosses the thread boundary to the wire; the tail is emitted before the transmitter is released; the unkey is not announced while the tail is queued |
 | `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; `RAD2` registers while D-STAR runs |
@@ -1514,14 +1534,22 @@ changes, and it is not evidence for or against a build change.
 4. **Linux and macOS builds** with V2 on and Opus 1.6.1 (§17). macOS has never built V2.
 5. **The transmit changes on a radio:** the tail and unkey under T3 and T11, and transmitting on
    another slice while `RAD2` receives (T12). So far they are tested only without a radio.
+6. **The GUI paths, which have no automated test and have not run on a radio:** the display for the
+   radio's own FreeDV waveform (`FDVU`/`FDVL`) in a V2 build, including `RAD2` on another slice at the
+   same time, when `RAD2` has the applet; double-clicking a station in FreeDV Reporter and clicking a
+   FreeDV spot, which select `RAD2` where the radio offers it while SpotHub's **Auto** is on; and the
+   `global.rade` MIDI action, which selects `RAD2` on the active slice and, turned off, returns the
+   slice to its earlier mode.
+7. **FreeDV Reporter on air** as `RADEV2` (§9.3). It publishes the operator's callsign on a public map.
+8. **A `RAD2` screenshot** for the user guide. The page had one of V1's badge, now removed.
 
 ## 14. Rollout
 
 1. **Done:** development on the fork, rebased on current `main`; the backend refactor; the rade_c
-   v2.0.0 re-vendor; the CPU-dispatch fix; Windows and Linux builds with V2 on and off.
-2. **The `[RFC]` issue.** No PR before it is approved (GOVERNANCE). **Before the PR opens**, the
-   text-channel pin also moves to freedv-backend `v2.0.0`, so that everything after it, the on-air
-   interop test included, runs on FreeDV's released callsign code.
+   v2.0.0 re-vendor; the CPU-dispatch fix; the text channel at freedv-backend `v2.0.0`, so that
+   everything after it, the on-air interop test included, runs on FreeDV's released callsign code;
+   Windows and Linux builds with V2 on and off (Linux before Opus 1.6.1, §17).
+2. **The `[RFC]` issue** (#8112). No PR before it is approved (GOVERNANCE).
 3. **The implementation PR makes the cut, opened as a draft.** `ENABLE_RADE_V2` defaults ON,
    which turns V1 off. No workflow sets the option, so every existing CI and packaging job then
    builds V2 and none builds V1. That is the hard cut, with V2 coverage on every platform. The
@@ -1537,8 +1565,8 @@ changes, and it is not evidence for or against a build change.
    SmartLink (§6 decision 11).
 6. **Other follow-ups, each its own PR:** LSB if operators need it (§16 Q10).
 
-No CHANGELOG entry (release prep writes those). The existing RADE user page,
-`docs/user/docs/rade-digital-voice.md`, is rewritten for `RAD2`.
+No CHANGELOG entry (release prep writes those). The RADE user page,
+`docs/user/docs/rade-digital-voice.md`, describes `RAD2`.
 
 ## 15. Alternatives considered
 
@@ -1622,6 +1650,17 @@ Numbered as cited from the code; closed questions keep their numbers.
 14. **Should entering `RAD2` take transmit?** **Open.** It does today, however the slice got there:
     the operator, a profile, another client or TCI. The alternative is to take transmit only when
     the operator picks the mode in this client.
+15. **`RAD2` through AetherSDR's in-radio Tailscale service.** **Open.** From reading
+    `tools/flex-tailnet-shim/relay.go`, not measured: it does not work, although `RAD2` is offered,
+    because the client sees an ordinary LAN session. The relay carries one UDP port per client.
+    - It rewrites `client udpport N` to its own port. `waveform set … udpport=N` passes through
+      unchanged, so the radio sends waveform data to a port on the relay's address where nothing listens.
+    - It drops datagrams from any client port other than the registered one, so audio sent from the
+      waveform socket does not reach the radio.
+
+    A VPN that routes to the radio's own network, such as a Tailscale subnet router or WireGuard at
+    the station, has no such relay (§10.8 was measured over WireGuard). Two ways to settle it: teach
+    the relay to carry a waveform's port, or detect the service and do not offer `RAD2` over it.
 
 ## 17. Cross-platform impact
 

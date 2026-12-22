@@ -3663,41 +3663,6 @@
       "alt": "Two VFO flags on 144.200 MHz. On the left, the diversity child slice D on the Loops antenna. To its right, the parent slice A on the 18XXX antenna has its audio tab open, with DIV and ESC lit green, a phase slider at 160° with a +180 button, a gain slider at 1.95, a polar display of the ESC phase and gain, and an ESC level meter."
     },
     {
-      "id": "rade-vfo-badge",
-      "page": "rade-digital-voice",
-      "anchor_heading": "Read sync and SNR",
-      "steps": [
-        {
-          "cmd": "invoke",
-          "target": "Operating mode",
-          "action": "setCurrentText",
-          "value": "RADE",
-          "_sleep": 6
-        }
-      ],
-      "grab": {
-        "target": "pan-visible",
-        "selector": "0"
-      },
-      "crop": {
-        "union": [
-          "VfoFlagShadow"
-        ],
-        "pad": 4
-      },
-      "cleanup": [
-        {
-          "cmd": "invoke",
-          "target": "Operating mode",
-          "action": "setCurrentText",
-          "value": "USB",
-          "_sleep": 2
-        }
-      ],
-      "caption": "A slice in RADE, before any RADE signal is decoded: the sync dot is hollow and the SNR reads ---.",
-      "alt": "VFO flag in RADE mode. A RADE label with a hollow sync dot sits left of the frequency 14.250.000, with --- below it in place of the SNR, a 1.5K filter width, and the mode tab reading DIGU."
-    },
-    {
       "id": "tnf-markers",
       "page": "tnf-tracking-notch-filters",
       "anchor_heading": "Creating a TNF",

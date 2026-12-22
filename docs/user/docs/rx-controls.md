@@ -120,8 +120,8 @@ The **SQL** button cycles through three states:
   (applet, VFO flag, MIDI or other controllers, the radio or another client).
   Auto tracking never overwrites it, so switching back from AUTO returns to
   your manual level.
-- On FlexRadio, SQL and AUTO are unavailable in **DIGU, DIGL, RTTY, NT,
-  DFM and CW**. **RADE** follows its underlying DIGU/DIGL slice. Both panadapter
+- On FlexRadio, SQL and AUTO are unavailable in **DIGU, DIGL, RAD2, RTTY, NT,
+  DFM and CW**. Both panadapter
   squelch lines disappear and Auto tracking stops in these modes, including
   after incoming radio status. Data modes request SQL Off without overriding
   another mode's radio-stored squelch state when you leave; firmware may reject
@@ -131,7 +131,7 @@ The **SQL** button cycles through three states:
   mode cancels AUTO; returning to a supported mode honors SQL Off if the radio
   reports it for that mode, or restores the slice's remembered manual threshold
   when the returning mode reports SQL on. Selecting another slice does not
-  transfer or discard the pending recovery. DFM and RADE use digital-voice
+  transfer or discard the pending recovery. DFM and RAD2 use digital-voice
   synchronization, so an analog squelch threshold does not control their decoder.
 - On Hermes-Lite 2 and Icom profiles without mode-independent squelch, the
   existing CW, RTTY and data-mode restrictions also apply. When a receiver

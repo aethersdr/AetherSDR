@@ -1,5 +1,10 @@
 # RADE Integration Verification Report — AetherSDR
 
+> **SUPERSEDED.** Records a run on 2026-08-03 against `radae_nopy@dr-radev2`. AetherSDR now
+> vendors `freedv/rade_c` `v2.0.0` and `freedv/freedv-backend` `v2.0.0`; the current design and
+> what is still to be tested are in `docs/architecture/rade-v2-waveform-design.md` (§10.21, §13).
+> Everything below describes the older version.
+
 > **STATUS: INCOMPLETE — NOT YET SUBMITTABLE.** Level 1 passes. The procedure
 > requires **at least one of Level 2 or Level 3**, and neither has been done.
 > Level 2 (OTAC) is genuinely N/A for this integration; Level 3 (OTC) is
