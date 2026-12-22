@@ -48,9 +48,12 @@ WaveformSessionRequest step(WaveformSessionRequest::Action action)
 // Answers like the radio, or holds the create reply for the test to release.
 struct FakeRadio {
     QStringList log;
+    int creates() const { return int(log.filter(QStringLiteral("waveform create")).size()); }
+    int removes() const { return int(log.filter(QStringLiteral("waveform remove")).size()); }
     int createCode = 0;
     bool holdCreate = false;
     FlexBackend::CommandReply heldCreate;
+    QString refuseStep;  // the `waveform set` containing this is rejected
 
     std::function<bool(const QString&, FlexBackend::CommandReply)> sink()
     {
@@ -63,6 +66,8 @@ struct FakeRadio {
                 } else {
                     reply(createCode, createCode == 0 ? QString::fromLatin1(kCreateReply) : QString());
                 }
+            } else if (!refuseStep.isEmpty() && command.contains(refuseStep)) {
+                reply(0x50000016, {});
             } else {
                 reply(0, {});
             }
@@ -76,6 +81,7 @@ std::unique_ptr<FlexBackend> makeBackend(FakeRadio& radio)
     auto backend = std::make_unique<FlexBackend>();
     backend->setCommandSinkForTest(radio.sink());
     backend->setWaveformRadioAddressForTest(QHostAddress::LocalHost);
+    backend->setWaveformCreateRetryForTest(0, 0);
     return backend;
 }
 
@@ -111,15 +117,15 @@ private slots:
 
         QVERIFY(answer && answer->kind == RadioControlReply::Kind::Accepted);
         QCOMPARE(kinds(events), QList<WaveformSessionEvent::Kind>{WaveformSessionEvent::Kind::Opened});
-        QCOMPARE(radio.log.size(), 7);
-        QCOMPARE(radio.log.at(0), QStringLiteral("waveform remove AetherRADEv2"));
-        QCOMPARE(radio.log.at(1), QStringLiteral(
+        // No `remove` first: the name may be another client's.
+        QCOMPARE(radio.log.size(), 6);
+        QCOMPARE(radio.log.at(0), QStringLiteral(
             "waveform create name=AetherRADEv2 mode=RAD2 underlying_mode=DIGU version=0.0.1"));
-        QCOMPARE(radio.log.at(2), QStringLiteral("waveform set AetherRADEv2 tx=1"));
-        QCOMPARE(radio.log.at(3), QStringLiteral("waveform set AetherRADEv2 rx_filter low_cut=800"));
-        QCOMPARE(radio.log.at(4), QStringLiteral("waveform set AetherRADEv2 rx_filter high_cut=2200"));
-        QCOMPARE(radio.log.at(5), QStringLiteral("waveform set AetherRADEv2 rx_filter depth=256"));
-        QVERIFY(radio.log.at(6).startsWith(QStringLiteral("waveform set AetherRADEv2 udpport=")));
+        QCOMPARE(radio.log.at(1), QStringLiteral("waveform set AetherRADEv2 tx=1"));
+        QCOMPARE(radio.log.at(2), QStringLiteral("waveform set AetherRADEv2 rx_filter low_cut=800"));
+        QCOMPARE(radio.log.at(3), QStringLiteral("waveform set AetherRADEv2 rx_filter high_cut=2200"));
+        QCOMPARE(radio.log.at(4), QStringLiteral("waveform set AetherRADEv2 rx_filter depth=256"));
+        QVERIFY(radio.log.at(5).startsWith(QStringLiteral("waveform set AetherRADEv2 udpport=")));
     }
 
     void refusesWhatMustNotReachTheWire_data()
@@ -192,9 +198,73 @@ private slots:
         QVERIFY(answer && answer->kind == RadioControlReply::Kind::Failed);
         QCOMPARE(kinds(events), (QList<WaveformSessionEvent::Kind>{
             WaveformSessionEvent::Kind::Failed, WaveformSessionEvent::Kind::Closed}));
+        QVERIFY2(radio.removes() == 0, "removed a waveform that belongs to another client");
 
         radio.createCode = 0;
         QCOMPARE(backend->requestWaveformSession(open()), ReceiveDispatch::Dispatched);
+    }
+
+    // After a dropped connection the radio may still hold our old registration.
+    void aRefusedNameIsRetriedUntilItIsFree()
+    {
+        FakeRadio radio;
+        radio.createCode = 0x50000016;
+        auto backend = makeBackend(radio);
+        backend->setWaveformCreateRetryForTest(1000, 1);
+        QSignalSpy events(backend.get(), &IRadioBackend::waveformSessionEvent);
+        QCOMPARE(backend->requestWaveformSession(open()), ReceiveDispatch::Dispatched);
+        QTRY_VERIFY(radio.creates() >= 3);
+        QCOMPARE(events.count(), 0);
+
+        radio.createCode = 0;
+        QTRY_COMPARE(kinds(events),
+                     QList<WaveformSessionEvent::Kind>{WaveformSessionEvent::Kind::Opened});
+        QCOMPARE(radio.removes(), 0);
+    }
+
+    void retriesRunOut()
+    {
+        FakeRadio radio;
+        radio.createCode = 0x50000016;
+        auto backend = makeBackend(radio);
+        backend->setWaveformCreateRetryForTest(2, 1);
+        std::optional<RadioControlReply> answer;
+        QCOMPARE(backend->requestWaveformSession(open(), [&](const RadioControlReply& r) { answer = r; }),
+                 ReceiveDispatch::Dispatched);
+        QTRY_VERIFY(answer.has_value());
+        QCOMPARE(answer->kind, RadioControlReply::Kind::Failed);
+        QVERIFY(answer->message.contains(QStringLiteral("0x50000016")));
+        QCOMPARE(radio.creates(), 3);
+        QCOMPARE(radio.removes(), 0);
+    }
+
+    void closingStopsTheRetries()
+    {
+        FakeRadio radio;
+        radio.createCode = 0x50000016;
+        auto backend = makeBackend(radio);
+        backend->setWaveformCreateRetryForTest(1000, 1);
+        QCOMPARE(backend->requestWaveformSession(open()), ReceiveDispatch::Dispatched);
+        QTRY_VERIFY(radio.creates() >= 2);
+        QCOMPARE(backend->requestWaveformSession(step(WaveformSessionRequest::Action::Close)),
+                 ReceiveDispatch::Dispatched);
+        const int sent = radio.creates();
+        QTest::qWait(50);
+        QCOMPARE(radio.creates(), sent);
+        QCOMPARE(radio.removes(), 0);
+    }
+
+    // Left behind, it would refuse our own next attempt.
+    void aHalfFinishedRegistrationIsTakenBack()
+    {
+        FakeRadio radio;
+        radio.refuseStep = QStringLiteral("rx_filter depth");
+        auto backend = makeBackend(radio);
+        QSignalSpy events(backend.get(), &IRadioBackend::waveformSessionEvent);
+        QCOMPARE(backend->requestWaveformSession(open()), ReceiveDispatch::Dispatched);
+        QCOMPARE(kinds(events), (QList<WaveformSessionEvent::Kind>{
+            WaveformSessionEvent::Kind::Failed, WaveformSessionEvent::Kind::Closed}));
+        QCOMPARE(radio.removes(), 1);
     }
 
     void closeUnregistersAndReportsClosed()
@@ -238,8 +308,17 @@ private slots:
         QVERIFY(readyAfterIdle);
     }
 
+    void aReplyAfterCloseLandsNowhere_data()
+    {
+        QTest::addColumn<int>("code");
+        QTest::addColumn<int>("removes");
+        QTest::newRow("the name became ours") << 0 << 1;
+        QTest::newRow("the name is another client's") << 0x50000016 << 0;
+    }
     void aReplyAfterCloseLandsNowhere()
     {
+        QFETCH(int, code);
+        QFETCH(int, removes);
         FakeRadio radio;
         radio.holdCreate = true;
         auto backend = makeBackend(radio);
@@ -250,9 +329,22 @@ private slots:
         QCOMPARE(backend->requestWaveformSession(step(WaveformSessionRequest::Action::Close)),
                  ReceiveDispatch::Dispatched);
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        radio.heldCreate(0, QString::fromLatin1(kCreateReply));
+        QCOMPARE(radio.removes(), 0);  // not known yet whose the name is
+        radio.heldCreate(code, code == 0 ? QString::fromLatin1(kCreateReply) : QString());
+        QCOMPARE(radio.removes(), removes);
 
         QVERIFY(!kinds(events).contains(WaveformSessionEvent::Kind::Opened));
+    }
+
+    void aReplyAfterTheBackendIsGoneIsIgnored()
+    {
+        FakeRadio radio;
+        radio.holdCreate = true;
+        auto backend = makeBackend(radio);
+        QCOMPARE(backend->requestWaveformSession(open()), ReceiveDispatch::Dispatched);
+        backend.reset();
+        radio.heldCreate(0, QString::fromLatin1(kCreateReply));
+        QCOMPARE(radio.removes(), 0);  // nothing left to send it through
     }
 
     void destroyingTheBackendUnregistersSilently()

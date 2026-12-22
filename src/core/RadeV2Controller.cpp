@@ -105,6 +105,7 @@ void RadeV2Controller::ensureRegistered()
                 // never appears, which looks like nothing happening at all.
                 qCWarning(lcRade) << "RAD2 waveform registration failed —" << reply.message
                                   << "— RAD2 will not be offered";
+                if (reply.kind == RadioControlReply::Kind::Failed) { emit unavailable(reply.message); }
             }
         });
     if (dispatched == ReceiveDispatch::Unsupported) { m_registering = false; }
@@ -189,10 +190,6 @@ void RadeV2Controller::activate(int sliceId)
         return;
     }
     m_pendingSliceId = -1;
-
-    // The waveform's transmit clock is the radio's tx_stream_in for this slice,
-    // so it must be the TX slice to transmit at all.
-    if (!slice->isTxSlice()) { slice->setTxSlice(true); }
 
     m_sliceId = sliceId;
 

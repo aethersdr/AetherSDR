@@ -7,6 +7,7 @@
 #include <QHostAddress>
 #include <QPointer>
 #include <optional>
+#include <utility>
 
 #include <QMap>
 #include <QSet>
@@ -237,6 +238,8 @@ public:
     // Where a hosted waveform's streams go, without a connected radio.
     void setWaveformRadioAddressForTest(const QHostAddress& address)
     { m_waveformRadioAddressForTest = address; }
+    void setWaveformCreateRetryForTest(int retries, int intervalMs)
+    { m_waveformCreateRetryForTest = {retries, intervalMs}; }
     ReceiveDispatch requestNtpSource(const NtpSourceRequest& request,
                                      const RadioControlCompletion& completion = {},
                                      const RadioControlFence& current = {}) override;
@@ -319,6 +322,7 @@ private:
     QString m_waveformSessionName;
     RadioControlCompletion m_waveformOpenCompletion;     // until Opened or Failed
     QHostAddress m_waveformRadioAddressForTest;
+    std::optional<std::pair<int, int>> m_waveformCreateRetryForTest;
     bool dispatchCommand(const QString& command, const FlexCommandSession::Options& options,
                          FlexCommandSession::Completion completion);
     bool dispatchControl(const QString& command, const RadioControlCompletion& completion,

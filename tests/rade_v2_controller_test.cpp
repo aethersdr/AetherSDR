@@ -31,6 +31,7 @@ class HostBackend final : public IRadioBackend {
 public:
     bool connected{false};
     QList<Action> actions;
+    bool refuseOpen{false};
 
     RadioCapabilities capabilities() const override
     {
@@ -57,6 +58,12 @@ public:
                                            const RadioControlFence&) override
     {
         actions << request.action;
+        if (refuseOpen && request.action == Action::Open) {
+            if (completion) {
+                completion({RadioControlReply::Kind::Failed, -1, QStringLiteral("refused")});
+            }
+            return ReceiveDispatch::Dispatched;
+        }
         if (completion) { completion({RadioControlReply::Kind::Accepted, 0, {}}); }
         using Kind = WaveformSessionEvent::Kind;
         switch (request.action) {
@@ -210,6 +217,34 @@ private slots:
         QVERIFY(b.audio.isRadeMode());
         b.key();
         QCOMPARE(b.count(Action::BeginTx), 1);
+    }
+
+    // No mode takes transmit, however the slice got there.
+    void enteringRad2DoesNotTakeTransmit()
+    {
+        Bench b;
+        b.controller->deactivate();
+        b.setTxSlice(1);
+        QSignalSpy moved(b.radio.slice(0), &SliceModel::txSliceCommandIssued);
+
+        b.controller->activate(0);
+        QCOMPARE(b.controller->sliceId(), 0);  // receiving
+        QCOMPARE(moved.count(), 0);
+        QVERIFY(!b.radio.slice(0)->isTxSlice());
+        QVERIFY(b.radio.slice(1)->isTxSlice());
+        QVERIFY(!b.audio.isRadeMode());
+    }
+
+    void aRefusedRegistrationIsReported()
+    {
+        Bench b;
+        b.controller->teardown();
+        QSignalSpy unavailable(b.controller.get(), &RadeV2Controller::unavailable);
+        b.backend->refuseOpen = true;
+        b.controller->ensureRegistered();
+        QCOMPARE(unavailable.count(), 1);
+        QCOMPARE(unavailable.at(0).at(0).toString(), QStringLiteral("refused"));
+        QVERIFY(!b.controller->isRegistered());
     }
 
     void transmitMovingAwayReleasesAHeldUnkey()

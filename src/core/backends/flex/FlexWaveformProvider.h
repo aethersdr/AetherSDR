@@ -111,8 +111,16 @@ public:
     // where the radio should send our VITA-49 streams; the caller owns that
     // listener. Registering with a port nothing is listening on is legal and is
     // exactly what the control-plane-only tests do.
+    //
+    // Waveform names are radio-wide, so the name may belong to another client.
+    // Registration never removes it: only a registration this object made is
+    // ever removed. A refused create is retried for a short while, because after
+    // a dropped connection the name can still be held by our own old session.
     void registerWaveform(const WaveformSpec& spec, quint16 udpPort);
     void removeWaveform();
+
+    // How often a refused create is tried again, and how far apart.
+    void setCreateRetry(int retries, int intervalMs);
 
     bool isRegistered() const;
     const WaveformStreams& streams() const;
@@ -125,6 +133,10 @@ signals:
     void failed(const QString& reason);
 
 private:
+    void sendCreate();
+    void onCreateReply(int code, const QString& body);
+    void fail(const QString& reason);
+
     // Advance the R1-ordered registration queue. Each step waits for the
     // previous reply, because the order is a protocol requirement (§7.1 R1/R2),
     // not a stylistic choice.

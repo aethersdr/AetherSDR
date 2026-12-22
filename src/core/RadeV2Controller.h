@@ -25,7 +25,8 @@ class RadioModel;
 // (capabilities().waveformHost). Registers the waveform when the radio
 // connects, runs the codec on a worker thread while a slice is in RAD2, and
 // owns the transmit sequence: key, clock out the end-of-over tail after the
-// operator unkeys, and only then release PTT. It takes the PC mic and holds the
+// operator unkeys, and only then release PTT. Entering RAD2 never moves transmit
+// to its slice, as no other mode does. It takes the PC mic and holds the
 // unkey only while the RAD2 slice is the TX slice; otherwise the slice receives
 // and transmitting on another slice is none of its business.
 //
@@ -59,6 +60,10 @@ public:
     bool isRegistered() const { return m_registered; }
 
 signals:
+    // The radio would not register the waveform, so RAD2 is not offered on this
+    // connection. Not sent when the connection simply ended.
+    void unavailable(const QString& reason);
+
     // The codec is running on sliceId. Fired before the raw-mic tap is enabled,
     // so the GUI can start mic capture first.
     void engaged(int sliceId);

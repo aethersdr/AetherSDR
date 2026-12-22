@@ -51,22 +51,22 @@ ReceiveDispatch FlexBackend::requestWaveformSession(const WaveformSessionRequest
         m_waveformSessionName = name;
         m_waveformOpenCompletion = completion;
 
-        // The provider's replies arrive after the command went out. If the
-        // session closed in between, the reply has nothing left to land on.
-        const QPointer<FlexWaveformTransport> alive(transport);
+        // A reply can arrive after the session closed. The provider sorts that
+        // out itself, because an unanswered create still needs cleaning up; it
+        // may then send through this sink, so the sink must not outlive us.
+        const QPointer<FlexBackend> self(this);
         transport->setCommandSink(
-            [this, alive](const QString& command, FlexWaveformProvider::ReplyFn reply) {
-                CommandReply guarded;
-                if (reply) {
-                    guarded = [alive, reply](int code, const QString& body) {
-                        if (alive) { reply(code, body); }
-                    };
-                }
-                if (!m_sink || !m_sink(command, guarded)) {
-                    if (guarded) { guarded(-1, QStringLiteral("not dispatched")); }
+            [self, this](const QString& command, FlexWaveformProvider::ReplyFn reply) {
+                if (!self) { return; }
+                if (!m_sink || !m_sink(command, reply)) {
+                    if (reply) { reply(-1, QStringLiteral("not dispatched")); }
                 }
             });
         transport->setRadioAddress(radio);
+        if (m_waveformCreateRetryForTest) {
+            transport->provider()->setCreateRetry(m_waveformCreateRetryForTest->first,
+                                                  m_waveformCreateRetryForTest->second);
+        }
 
         connect(transport, &FlexWaveformTransport::ready, this, [this, name] {
             if (const auto done = std::exchange(m_waveformOpenCompletion, {})) {

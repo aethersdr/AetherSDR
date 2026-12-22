@@ -1576,6 +1576,13 @@ void MainWindow::wireRadioModel()
         m_radeV2 = std::make_unique<RadeV2Controller>(m_radioModel);
         connect(m_radeV2.get(), &RadeV2Controller::engaged, this, &MainWindow::onRadeV2Engaged);
         connect(m_radeV2.get(), &RadeV2Controller::disengaged, this, &MainWindow::onRadeV2Disengaged);
+        connect(m_radeV2.get(), &RadeV2Controller::unavailable, this, [this](const QString& reason) {
+            // Another client holding the name is the likely cause, but the radio's
+            // reply for that has not been measured, so it is not stated as fact.
+            statusBar()->showMessage(
+                tr("RAD2 is not available: another client may already be providing it "
+                   "on this radio (%1). Reconnect to try again.").arg(reason), 15000);
+        });
     }
     m_radeV2->setAudioEngine(m_audio);
     // Register on connect, not on selecting RAD2: the radio offers RAD2 in the

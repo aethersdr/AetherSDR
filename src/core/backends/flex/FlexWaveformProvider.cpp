@@ -1,15 +1,27 @@
 #include "core/backends/flex/FlexWaveformProvider.h"
 
 #include <QLoggingCategory>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QStringList>
+#include <QTimer>
 #include <QVector>
+
+#include <memory>
 
 namespace AetherSDR {
 
 Q_LOGGING_CATEGORY(lcFlexWaveform, "aether.flex.waveform")
 
 namespace {
+
+// About 15 s: long enough for the radio to notice that a previous connection of
+// ours is gone. How long that takes has not been measured.
+constexpr int kCreateRetries = 10;
+constexpr int kCreateRetryMs = 1500;
+
+// The sink's answer when the command never left; trying again cannot help.
+constexpr int kNotDispatched = -1;
 
 // Pull "<key>=<hex>" out of a create reply. The radio emits an uppercase "0X"
 // prefix on some fields and none on others, so normalise before converting
@@ -36,6 +48,17 @@ struct FlexWaveformProvider::Private {
     WaveformStreams streams;
     WaveformSpec spec;      // what was registered, for remove
     bool registered = false;
+    bool created = false;   // the radio holds a registration that we made
+
+    // Set while a create is unanswered. If we stop caring before the reply, the
+    // reply handler has to clean up, and it can outlive this object.
+    struct CreateTicket { bool abandoned = false; };
+    std::shared_ptr<CreateTicket> createTicket;
+
+    QString createCommand;
+    QTimer* retryTimer = nullptr;
+    int retries = kCreateRetries;
+    int retriesLeft = 0;
 
     // The R1-ordered tail of the registration sequence, sent one at a time
     // AFTER `waveform create` has returned the stream ids. A queue rather than
@@ -47,7 +70,12 @@ struct FlexWaveformProvider::Private {
 };
 
 FlexWaveformProvider::FlexWaveformProvider(QObject* parent)
-    : QObject(parent), d(new Private) {}
+    : QObject(parent), d(new Private) {
+    d->retryTimer = new QTimer(this);
+    d->retryTimer->setSingleShot(true);
+    d->retryTimer->setInterval(kCreateRetryMs);
+    connect(d->retryTimer, &QTimer::timeout, this, &FlexWaveformProvider::sendCreate);
+}
 
 FlexWaveformProvider::~FlexWaveformProvider() {
     // §7.1 N1 — the radio reverts the slice cleanly on `waveform remove`, on
@@ -59,6 +87,11 @@ FlexWaveformProvider::~FlexWaveformProvider() {
 
 void FlexWaveformProvider::setCommandSink(CommandSink sink) {
     d->commandSink = std::move(sink);
+}
+
+void FlexWaveformProvider::setCreateRetry(int retries, int intervalMs) {
+    d->retries = retries;
+    d->retryTimer->setInterval(intervalMs);
 }
 
 bool FlexWaveformProvider::parseCreateReply(const QString& body, WaveformStreams& out) {
@@ -104,12 +137,6 @@ void FlexWaveformProvider::registerWaveform(const WaveformSpec& spec, quint16 ud
     d->spec = spec;
     const QString name = spec.name;
 
-    // Defensive pre-clean. The radio auto-removes a waveform when its client
-    // disconnects (§7.1 N1), so a stale registration should be impossible — but
-    // this is idempotent and costs one command, and a create over a surviving
-    // name would fail in a way that reads like a protocol error.
-    d->commandSink(QStringLiteral("waveform remove %1").arg(name), nullptr);
-
     // §7.1 R1 — the tail, in order. udpport LAST.
     // §7.1 R2 — one field per command; these do NOT combine onto one line.
     // §7.1 R3 — rx_filter is latched at registration/mode entry, so it must be
@@ -126,32 +153,68 @@ void FlexWaveformProvider::registerWaveform(const WaveformSpec& spec, quint16 ud
         QStringLiteral("waveform set %1 udpport=%2").arg(name).arg(udpPort),
     };
 
-    const QString create =
+    d->createCommand =
         QStringLiteral("waveform create name=%1 mode=%2 underlying_mode=%3 version=%4")
             .arg(name, spec.radioMode, spec.underlyingMode, spec.version);
 
     qCDebug(lcFlexWaveform) << "registering" << name << "udpport" << udpPort;
 
-    d->commandSink(create, [this](int code, const QString& body) {
-        if (code != 0) {
-            d->inFlight = false;
-            d->pendingSteps.clear();
-            emit failed(QStringLiteral("waveform create rejected: 0x%1")
-                            .arg(code, 8, 16, QLatin1Char('0')));
+    d->retriesLeft = d->retries;
+    sendCreate();
+}
+
+void FlexWaveformProvider::sendCreate() {
+    const auto ticket = std::make_shared<Private::CreateTicket>();
+    d->createTicket = ticket;
+    const QPointer<FlexWaveformProvider> self(this);
+    // Copied: the reply can arrive after this object is gone.
+    const CommandSink sink = d->commandSink;
+    const QString name = d->spec.name;
+    sink(d->createCommand, [self, ticket, sink, name](int code, const QString& body) {
+        if (ticket->abandoned) {
+            // Closed before the radio answered. Only now is it known whether
+            // the name became ours, and so whether it is ours to remove.
+            if (code == 0) { sink(QStringLiteral("waveform remove %1").arg(name), nullptr); }
             return;
         }
-        if (!parseCreateReply(body, d->streams)) {
-            d->inFlight = false;
-            d->pendingSteps.clear();
-            emit failed(QStringLiteral("waveform create reply unparsable: %1").arg(body));
-            return;
-        }
-        qCDebug(lcFlexWaveform).nospace()
-            << "streams rx_in=0x" << Qt::hex << d->streams.rxStreamIn
-            << " tx_in=0x" << d->streams.txStreamIn
-            << " byte_in=0x" << d->streams.byteStreamIn;
-        sendNextStep();
+        if (self) { self->onCreateReply(code, body); }
     });
+}
+
+void FlexWaveformProvider::onCreateReply(int code, const QString& body) {
+    d->createTicket.reset();
+    if (code != 0) {
+        // Any refusal is retried: what the radio answers for a name in use has
+        // not been measured, so it cannot be told from the others.
+        if (code != kNotDispatched && d->retriesLeft > 0) {
+            --d->retriesLeft;
+            qCDebug(lcFlexWaveform).nospace()
+                << "create refused: 0x" << Qt::hex << quint32(code) << Qt::dec
+                << ", retries left " << d->retriesLeft;
+            d->retryTimer->start();
+            return;
+        }
+        fail(QStringLiteral("waveform create rejected: 0x%1")
+                 .arg(quint32(code), 8, 16, QLatin1Char('0')));
+        return;
+    }
+    d->created = true;
+    if (!parseCreateReply(body, d->streams)) {
+        fail(QStringLiteral("waveform create reply unparsable: %1").arg(body));
+        return;
+    }
+    qCDebug(lcFlexWaveform).nospace()
+        << "streams rx_in=0x" << Qt::hex << d->streams.rxStreamIn
+        << " tx_in=0x" << d->streams.txStreamIn
+        << " byte_in=0x" << d->streams.byteStreamIn;
+    sendNextStep();
+}
+
+void FlexWaveformProvider::fail(const QString& reason) {
+    // Nothing else would take back a registration that got only part of the way,
+    // and it would refuse our own next attempt.
+    removeWaveform();
+    emit failed(reason);
 }
 
 void FlexWaveformProvider::sendNextStep() {
@@ -163,22 +226,29 @@ void FlexWaveformProvider::sendNextStep() {
         return;
     }
     const QString step = d->pendingSteps.takeFirst();
-    d->commandSink(step, [this, step](int code, const QString&) {
+    const QPointer<FlexWaveformProvider> self(this);
+    d->commandSink(step, [self, step](int code, const QString&) {
+        if (!self || !self->d->inFlight) return;
         if (code != 0) {
-            d->inFlight = false;
-            d->pendingSteps.clear();
-            emit failed(QStringLiteral("'%1' rejected: 0x%2")
-                            .arg(step).arg(code, 8, 16, QLatin1Char('0')));
+            self->fail(QStringLiteral("'%1' rejected: 0x%2")
+                           .arg(step).arg(quint32(code), 8, 16, QLatin1Char('0')));
             return;
         }
-        sendNextStep();
+        self->sendNextStep();
     });
 }
 
 void FlexWaveformProvider::removeWaveform() {
     if (!d->registered && !d->inFlight) return;
-    if (d->commandSink)
+    d->retryTimer->stop();
+    if (d->createTicket) {
+        d->createTicket->abandoned = true;
+        d->createTicket.reset();
+    }
+    // Never on a name the radio refused us: that one is somebody else's.
+    if (d->created && d->commandSink)
         d->commandSink(QStringLiteral("waveform remove %1").arg(d->spec.name), nullptr);
+    d->created = false;
     d->inFlight = false;
     d->pendingSteps.clear();
     d->registered = false;
