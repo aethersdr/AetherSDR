@@ -1465,8 +1465,8 @@ operator set it (the build reads a derived `AETHER_BUILD_RADE_V1`), so `-DENABLE
 the same build directory brings V1 back. Making them coexist is not planned:
 V2 replaces V1 (§6 decision 6), so the collision disappears when V1 is deleted.
 
-**CPU dispatch.** Every V2 `rade_c` source does `#include "config.h"` unconditionally. Until
-`807dca465` that include found Mosquitto's `config.h`, so the V2 sources compiled without Opus's
+**CPU dispatch.** Every V2 `rade_c` source does `#include "config.h"` unconditionally. Early
+in development that include found Mosquitto's `config.h`, so the V2 sources compiled without Opus's
 dispatch settings and ran the scalar code for the encoder, the decoder and feature extraction.
 The build now puts Opus's own build directory and x86 dispatch settings on those sources only,
 leaving the vendored files untouched. Verified on MSVC and GCC 16 against the previous commit:
