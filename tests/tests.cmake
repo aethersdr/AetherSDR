@@ -12269,6 +12269,10 @@ add_executable(hl2_client_side_spots_declaration_test tests/hl2_client_side_spot
 target_include_directories(hl2_client_side_spots_declaration_test PRIVATE src tests)
 target_link_libraries(hl2_client_side_spots_declaration_test PRIVATE aethercore Qt6::Core)
 add_test(NAME hl2_client_side_spots_declaration_test COMMAND hl2_client_side_spots_declaration_test)
+add_executable(receive_only_client_side_spots_test tests/receive_only_client_side_spots_test.cpp)
+target_include_directories(receive_only_client_side_spots_test PRIVATE src tests)
+target_link_libraries(receive_only_client_side_spots_test PRIVATE aethercore Qt6::Core)
+add_test(NAME receive_only_client_side_spots_test COMMAND receive_only_client_side_spots_test)
 add_executable(hl2_band_memory_test
     tests/hl2_band_memory_test.cpp
 )
@@ -13891,6 +13895,7 @@ set(AETHER_SETTINGS_CONSUMERS
     tx_processing_settings_test
     hl2_mode_vocabulary_test
     hl2_client_side_spots_declaration_test
+    receive_only_client_side_spots_test
     hl2_gain_split_test
     hl2_auto_gain_law_test
     hl2_adc_age_gate_test

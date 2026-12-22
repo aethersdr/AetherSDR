@@ -337,6 +337,7 @@ RadioCapabilities RtlSdrBackend::capabilities() const
     c.persistsMemories = false;
     c.hasSupplyVoltageTelemetry = false;
     c.hasMultiClientSessions = false;
+    c.alwaysUseClientSideSpots = true;
     c.hasAudioPeakingFilter = true;
 
     c.clientSettingsDomains = RadioCapabilities::ClientSettingsDomain::Tuning
