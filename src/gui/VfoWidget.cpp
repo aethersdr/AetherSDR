@@ -550,6 +550,10 @@ VfoWidget::VfoWidget(QWidget* parent)
     });
 
     buildUI();
+    m_frequencySize = VfoDisplayDefaults::frequencySize();
+    applyFrequencySize();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
+            this, &VfoWidget::applyFrequencySize);
 
     // Meter view (standard S-Meter vs SmartMTR) is a global, live-updating
     // choice owned by MeterViewController.  Apply the current value, then track
@@ -1060,9 +1064,6 @@ void VfoWidget::buildUI()
 
     // ── Collapsed-mode frequency label (child of parent like close/lock) ───
     m_collapsedFreqLabel = new QLabel(btnParent);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_collapsedFreqLabel, "QLabel { background: rgba(10,10,20,220); border: 1px solid rgba(255,255,255,60);"
-        " border-radius: 3px; color: {{color.text.primary}}; font-size: 14px; font-weight: bold;"
-        " padding: 1px 4px; }");
     m_collapsedFreqLabel->setAlignment(Qt::AlignCenter);
     m_collapsedFreqLabel->hide();
     // Right-click → Add Spot must work in collapsed mode too (#4455); without
@@ -1072,36 +1073,24 @@ void VfoWidget::buildUI()
 
     // ── Frequency row (right-aligned, double-click to edit) ────────────────
     m_freqStack = new QStackedWidget;
-    m_freqStack->setFixedHeight(30);
 
     m_freqLabel = new QLabel("14.225.000");
     // font-family resolves via the user-pickable font.family.freq token —
     // RxApplet's frequency label reads the same token so both surfaces
     // re-theme in lockstep when the operator picks a new family in the
     // Theme Editor.
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_freqLabel, "QLabel { background: transparent;"
-                                " border: 1px solid rgba(255,255,255,80);"
-                                " border-radius: 3px;"
-                                " color: {{color.text.primary}}; font-size: {{font.size.freq}}px; font-weight: bold;"
-                                " font-family: {{font.family.freq}};"
-                                " padding: 0 0 0 2px; }");
     m_freqLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_freqLabel->installEventFilter(this);
     m_freqStack->addWidget(m_freqLabel);
 
     auto* freqEdit = new FreqLineEdit;
     m_freqEdit = freqEdit;
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_freqEdit, "QLineEdit { background: {{color.background.0}}; border: 1px solid {{color.accent}};"
-        " border-radius: 3px; color: #00e5ff; font-size: 22px;"
-        " font-family: {{font.family.freq}};"
-        " font-weight: bold; padding: 0 2px 0 0; }");
     m_freqEdit->setAlignment(Qt::AlignRight);
     // Size to fit "0000.000.000" at the label font size (4-digit MHz for XVTR/SHF)
     QFont labelFont;
     labelFont.setPixelSize(26);
     labelFont.setBold(true);
-    const int stackW = QFontMetrics(labelFont).horizontalAdvance("0000.000.000") + 8;
-    m_freqStack->setFixedWidth(stackW);
+    m_freqStackBaseWidth = QFontMetrics(labelFont).horizontalAdvance("0000.000.000") + 8;
     freqEdit->setHintText("MHz (e.g. 14.225)");
     m_freqEdit->installEventFilter(this);
     m_freqStack->addWidget(m_freqEdit);
@@ -3451,8 +3440,8 @@ void VfoWidget::setCollapsed(bool collapsed)
         }
     } else {
         // Restore full width, remove fixed height constraint
-        setMinimumWidth(WIDGET_W);
-        setMaximumWidth(WIDGET_W);
+        setMinimumWidth(m_expandedWidth);
+        setMaximumWidth(m_expandedWidth);
         setMinimumHeight(0);
         setMaximumHeight(QWIDGETSIZE_MAX);
 
@@ -3491,7 +3480,7 @@ void VfoWidget::setCollapsed(bool collapsed)
             if (m_lastOnLeft)
                 btnX = pos().x() - btnSize - gap;
             else
-                btnX = pos().x() + WIDGET_W + gap;
+                btnX = pos().x() + m_expandedWidth + gap;
 
             int btnY = pos().y();
             if (m_closeSliceBtn && !m_hiddenBeforeCollapse.contains(m_closeSliceBtn)) {
@@ -3981,6 +3970,76 @@ void VfoWidget::setFilterEdgesHidden(bool hide, bool persist)
     if (m_edgesBtn) m_edgesBtn->setChecked(!hide);
 }
 
+void VfoWidget::setFrequencySize(VfoDisplayDefaults::FrequencySize size)
+{
+    if (m_frequencySize == size) {
+        return;
+    }
+    m_frequencySize = size;
+    applyFrequencySize();
+}
+
+void VfoWidget::applyFrequencySize()
+{
+    auto& theme = ThemeManager::instance();
+    const double scale = VfoDisplayDefaults::frequencyScale(m_frequencySize);
+    const QString token = QStringLiteral("font.size.freq");
+    const QString labelPx = m_frequencySize == VfoDisplayDefaults::FrequencySize::Small
+        ? QStringLiteral("{{%1}}").arg(token)
+        : QString::number(qRound(theme.cssFragment(this, token).toInt() * scale));
+
+    theme.applyStyleSheet(m_freqLabel, QStringLiteral(
+        "QLabel { background: transparent;"
+        " border: 1px solid rgba(255,255,255,80);"
+        " border-radius: 3px;"
+        " color: {{color.text.primary}}; font-size: %1px; font-weight: bold;"
+        " font-family: {{font.family.freq}};"
+        " padding: 0 0 0 2px; }").arg(labelPx));
+    theme.applyStyleSheet(m_freqEdit, QStringLiteral(
+        "QLineEdit { background: {{color.background.0}}; border: 1px solid {{color.accent}};"
+        " border-radius: 3px; color: #00e5ff; font-size: %1px;"
+        " font-family: {{font.family.freq}};"
+        " font-weight: bold; padding: 0 2px 0 0; }").arg(qRound(22 * scale)));
+    if (m_collapsedFreqLabel) {
+        theme.applyStyleSheet(m_collapsedFreqLabel, QStringLiteral(
+            "QLabel { background: rgba(10,10,20,220); border: 1px solid rgba(255,255,255,60);"
+            " border-radius: 3px; color: {{color.text.primary}}; font-size: %1px; font-weight: bold;"
+            " padding: 1px 4px; }").arg(qRound(14 * scale)));
+    }
+
+    updateFrequencyGeometry();
+    updateCollapsedFrequencyLabel();
+}
+
+void VfoWidget::updateFrequencyGeometry()
+{
+    m_freqLabel->ensurePolished();
+    m_freqEdit->ensurePolished();
+    const double scale = VfoDisplayDefaults::frequencyScale(m_frequencySize);
+    const QString mhz(m_freqMhzDigits, QLatin1Char('0'));
+    const QFontMetrics labelMetrics = m_freqLabel->fontMetrics();
+    const int labelWidth = m_freqLabel->sizeHint().width()
+        - labelMetrics.horizontalAdvance(m_freqLabel->text())
+        + labelMetrics.horizontalAdvance(mhz + QStringLiteral(".000.000"));
+    const int editWidth =
+        m_freqEdit->fontMetrics().horizontalAdvance(mhz + QStringLiteral(".000000")) + 8;
+    const int digitsWidth = std::max(labelWidth, editWidth);
+    const QSize readout(
+        digitsWidth > m_freqStackBaseWidth ? digitsWidth + 2 : m_freqStackBaseWidth,
+        std::max({qRound(30 * scale), m_freqLabel->sizeHint().height(),
+                  m_freqEdit->minimumSizeHint().height()}));
+    if (m_freqStack->minimumSize() == readout) {
+        return;
+    }
+    m_freqStack->setFixedSize(readout);
+    m_expandedWidth = WIDGET_W + readout.width() - m_freqStackBaseWidth;
+    if (!m_collapsed) {
+        setMinimumWidth(m_expandedWidth);
+        setMaximumWidth(m_expandedWidth);
+        relayoutToCurrentContent();
+    }
+}
+
 void VfoWidget::loadDisplayPrefs()
 {
     if (!m_slice) return;
@@ -4061,9 +4120,10 @@ void VfoWidget::updatePosition(int vfoX, int specTop, FlagDir dir)
 
     // Skip all moves if position unchanged — prevents repaint cascade on QRhiWidget
     const QPoint newPos = placement.rect.topLeft();
-    if (pos() == newPos && m_lastOnLeft == onLeft)
+    if (pos() == newPos && m_lastOnLeft == onLeft && m_positionedWidth == w)
         return;
     m_lastOnLeft = onLeft;
+    m_positionedWidth = w;
 
     move(newPos);
     syncShadowGeometry();
@@ -4104,19 +4164,7 @@ void VfoWidget::updatePosition(int vfoX, int specTop, FlagDir dir)
     }
 
     // Position collapsed frequency label next to the collapsed widget
-    if (m_collapsedFreqLabel && m_collapsed) {
-        const int freqGap = 2;
-        int freqX;
-        int freqH = m_collapsedFreqLabel->sizeHint().height();
-        int freqY = newPos.y() + (height() - freqH) / 2;  // vertically centered
-        int freqW = m_collapsedFreqLabel->sizeHint().width();
-        if (onLeft) {
-            freqX = newPos.x() - freqW - freqGap;
-        } else {
-            freqX = newPos.x() + w + freqGap;
-        }
-        m_collapsedFreqLabel->move(freqX, freqY);
-    }
+    updateCollapsedFrequencyLabel();
 }
 
 void VfoWidget::syncShadowGeometry()
@@ -6018,6 +6066,11 @@ void VfoWidget::updateFreqLabel()
         .arg(khzPart, 3, 10, QChar('0'))
         .arg(hzPart, 3, 10, QChar('0'));
     m_freqLabel->setText(freqText);
+    const int mhzDigits = std::max(2, static_cast<int>(QString::number(mhzPart).size()));
+    if (m_freqMhzDigits != mhzDigits) {
+        m_freqMhzDigits = mhzDigits;
+        updateFrequencyGeometry();
+    }
     scheduleFrequencyAnnouncement(freqText);
 
     // Keep collapsed frequency label in sync
@@ -6035,13 +6088,27 @@ void VfoWidget::updateCollapsedFrequencyLabel()
         : m_freqLabel->text();
     if (m_collapsedFreqLabel->text() != text) {
         m_collapsedFreqLabel->setText(text);
-        m_collapsedFreqLabel->adjustSize();
+    }
+    const QSize labelSize = m_collapsedFreqLabel->sizeHint();
+    if (m_collapsedFreqLabel->size() != labelSize) {
+        m_collapsedFreqLabel->resize(labelSize);
     }
     const int gap = 2;
-    const int x = m_lastOnLeft
-        ? pos().x() - m_collapsedFreqLabel->sizeHint().width() - gap
-        : pos().x() + COLLAPSED_W + gap;
-    const int y = pos().y() + (height() - m_collapsedFreqLabel->sizeHint().height()) / 2;
+    const int leftX = pos().x() - labelSize.width() - gap;
+    const int rightX = pos().x() + COLLAPSED_W + gap;
+    int x = m_lastOnLeft ? leftX : rightX;
+    const QWidget* labelParent = m_collapsedFreqLabel->parentWidget();
+    if (labelParent && labelParent != this && geometry().intersects(labelParent->rect())) {
+        const int maxX = labelParent->width() - labelSize.width();
+        const auto fits = [maxX](int candidate) {
+            return candidate >= 0 && candidate <= maxX;
+        };
+        if (!fits(x)) {
+            const int otherX = m_lastOnLeft ? rightX : leftX;
+            x = fits(otherX) ? otherX : std::max(0, std::min(x, maxX));
+        }
+    }
+    const int y = pos().y() + (height() - labelSize.height()) / 2;
     m_collapsedFreqLabel->move(x, y);
 }
 

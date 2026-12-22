@@ -136,6 +136,37 @@ void testMalformedDocumentFallsBack()
     CHECK_EQ(VfoDisplayDefaults::markerWidth(), 3, "non-object doc falls back to 3 px");
 }
 
+void testFrequencySize()
+{
+    using Size = VfoDisplayDefaults::FrequencySize;
+    AppSettings::instance().load();
+    AppSettings::instance().remove(QStringLiteral("VfoDisplayDefaults"));
+    CHECK_EQ(VfoDisplayDefaults::frequencySize(), Size::Small,
+             "fresh profile keeps the original frequency size");
+    CHECK(VfoDisplayDefaults::frequencyScale(Size::Small) == 1.0,
+          "Small is the original size");
+    CHECK(VfoDisplayDefaults::frequencyScale(Size::Medium) > 1.0,
+          "Medium is larger than the original size");
+    CHECK(VfoDisplayDefaults::frequencyScale(Size::Large)
+              > VfoDisplayDefaults::frequencyScale(Size::Medium),
+          "Large is larger than Medium");
+
+    VfoDisplayDefaults::setMarkerWidth(1);
+    for (const Size size : {Size::Medium, Size::Large, Size::Small}) {
+        VfoDisplayDefaults::setFrequencySize(size);
+        AppSettings::instance().load();
+        CHECK_EQ(VfoDisplayDefaults::frequencySize(), size,
+                 "frequency size survives a reload from disk");
+    }
+    CHECK_EQ(VfoDisplayDefaults::markerWidth(), 1,
+             "changing the frequency size must not clear the marker width");
+
+    AppSettings::instance().setValue(QStringLiteral("VfoDisplayDefaults"),
+                                     QStringLiteral("{\"frequencySize\":\"huge\"}"));
+    CHECK_EQ(VfoDisplayDefaults::frequencySize(), Size::Small,
+             "an unknown stored size falls back to Small");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -148,6 +179,7 @@ int main(int argc, char** argv)
     testStorageShape();
     testPropertiesAreIndependent();
     testMalformedDocumentFallsBack();
+    testFrequencySize();
 
     if (g_failures == 0) {
         std::printf("vfo_display_defaults_test: all assertions passed\n");
