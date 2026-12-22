@@ -73,19 +73,34 @@ void RadeV2ModeIdentityTest::aSliceCannotClaimRad2UntilTheModeIsRunning() {
     // Registration is what makes it claimable, which is why activateMode() is
     // called from the transport's ready() handler and not from the mode-change
     // path that depends on it.
-    QVERIFY2(registry.activateMode(DigitalVoiceModeId::RadeV2, &error),
-             qPrintable(error));
+    registry.activateMode(DigitalVoiceModeId::RadeV2);
     QVERIFY2(registry.claimSlice(DigitalVoiceModeId::RadeV2, 0, &error),
              qPrintable(QStringLiteral("slice could not claim RAD2 even with the "
                                        "mode running: %1").arg(error)));
 
-    // One digital-voice mode at a time — D-STAR must be refused while RAD2
-    // holds the registry, which is also why activateMode() failing on
-    // registration is warned about rather than ignored.
-    QVERIFY(!registry.activateMode(DigitalVoiceModeId::DStar, &error));
-    QVERIFY2(!error.contains(QLatin1String("ThumbDV")),
-             "the exclusion message still blames the ThumbDV, which RADE V2 "
-             "does not use");
+    // RAD2 runs from connect to disconnect, so its running must not keep D-STAR
+    // from starting. Only the slice is exclusive, and the operator can move it.
+    registry.activateMode(DigitalVoiceModeId::DStar);
+    QVERIFY(registry.isModeActive(DigitalVoiceModeId::DStar));
+    QVERIFY(registry.isModeActive(DigitalVoiceModeId::RadeV2));
+    QVERIFY(!registry.claimSlice(DigitalVoiceModeId::DStar, 1, &error));
+    std::optional<AetherSDR::DigitalVoiceSliceClaim> displaced;
+    QVERIFY(registry.transferSlice(DigitalVoiceModeId::DStar, 1, QStringLiteral("FM"),
+                                   &displaced, &error));
+    QVERIFY(displaced.has_value());
+    QCOMPARE(displaced->mode, DigitalVoiceModeId::RadeV2);
+    QCOMPARE(displaced->sliceId, 0);
+    QCOMPARE(registry.activeSliceId(DigitalVoiceModeId::DStar), 1);
+    QCOMPARE(registry.activeSliceId(DigitalVoiceModeId::RadeV2), -1);
+
+    // The same slice changes mode: the radio's report is enough, and the mode to
+    // go back to is still the one from before the first.
+    QVERIFY(registry.claimSlice(DigitalVoiceModeId::RadeV2, 1, &error));
+    QCOMPARE(registry.activeClaim()->mode, DigitalVoiceModeId::RadeV2);
+    QCOMPARE(registry.activeClaim()->previousMode, QStringLiteral("FM"));
+    // D-STAR stopping has nothing to restore and leaves RAD2 its slice.
+    QVERIFY(!registry.deactivateMode(DigitalVoiceModeId::DStar).has_value());
+    QCOMPARE(registry.activeSliceId(DigitalVoiceModeId::RadeV2), 1);
 
     registry.deactivateMode(DigitalVoiceModeId::RadeV2);
     QVERIFY2(!registry.claimSlice(DigitalVoiceModeId::RadeV2, 0, &error),

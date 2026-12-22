@@ -94,6 +94,8 @@ private slots:
     void tailIsEmittedAfterInboundStops();   // §7.1 T3 — the load-bearing one
     void tailIsNotDrivenByInbound();         // proves the above is real
     void tailTimeoutReleasesPtt();
+    void tailTimeoutHoldsWhileTheRadioClocks();
+    void onlyTheRadioClocksWhileItClocks();
     void cancelReleasesPttAndStopsEmitting();// §7.1 T8
     void unkeyWithoutKeyStillAnswers();
     void ignoresTxClockFromAnotherHost();    // Principle VII
@@ -262,6 +264,66 @@ void FlexWaveformTransportTest::tailTimeoutReleasesPtt() {
     // notifyTxTailComplete() is deliberately never called.
     QTRY_VERIFY_WITH_TIMEOUT(unkeySpy.count() == 1, 1000);
     QCOMPARE(t.txState(), FlexWaveformTransport::TxState::Idle);
+}
+
+// PTT is held through the tail, so the radio keeps sending its clock: this, not
+// silence, is the normal drain. Each packet restarts our pacing and must not
+// restart the timeout.
+void FlexWaveformTransportTest::tailTimeoutHoldsWhileTheRadioClocks() {
+    FlexWaveformTransport t;
+    t.setCommandSink(makeSink(nullptr));
+    QVERIFY(t.start(testSpec(), 0));
+    t.setRadioAddress(QHostAddress::LocalHost);
+    t.setTailTimeoutMs(100);
+
+    QUdpSocket radio;
+    int count = 0;
+    QTimer clock;
+    clock.setTimerType(Qt::PreciseTimer);
+    connect(&clock, &QTimer::timeout, this, [&] {
+        radio.writeDatagram(txClockDatagram(count++), QHostAddress::LocalHost,
+                            t.stream()->boundPort());
+    });
+    QSignalSpy unkeySpy(&t, &FlexWaveformTransport::readyToUnkey);
+    t.beginTx();
+    clock.start(5);
+    QTRY_VERIFY(t.stream()->stats().datagrams > 3);
+    t.requestEndTx();
+    QTRY_VERIFY_WITH_TIMEOUT(unkeySpy.count() == 1, 1000);
+    QVERIFY(clock.isActive());
+}
+
+// A synthesized tick on top of each real one would clock the tail out faster
+// than the radio plays it.
+void FlexWaveformTransportTest::onlyTheRadioClocksWhileItClocks() {
+    FlexWaveformTransport t;
+    t.setCommandSink(makeSink(nullptr));
+    QVERIFY(t.start(testSpec(), 0));
+    t.setRadioAddress(QHostAddress::LocalHost);
+    t.setTailTimeoutMs(5000);
+
+    QUdpSocket radio;
+    int count = 0;
+    QTimer clock;
+    clock.setTimerType(Qt::PreciseTimer);
+    connect(&clock, &QTimer::timeout, this, [&] {
+        radio.writeDatagram(txClockDatagram(count++), QHostAddress::LocalHost,
+                            t.stream()->boundPort());
+    });
+    t.beginTx();
+    clock.start(8);  // late against the 5.3 ms period, but not stopped
+    QTRY_VERIFY(t.stream()->stats().datagrams > 3);
+
+    int synthesized = 0;
+    connect(&t, &FlexWaveformTransport::txClockTick, this,
+            [&synthesized](int, bool s) { synthesized += s ? 1 : 0; });
+    t.requestEndTx();
+    QTest::qWait(250);
+    QVERIFY2(synthesized <= 10, qPrintable(QString::number(synthesized)));
+
+    clock.stop();
+    const int before = synthesized;
+    QTRY_VERIFY(synthesized > before + 20);
 }
 
 void FlexWaveformTransportTest::cancelReleasesPttAndStopsEmitting() {

@@ -1,0 +1,274 @@
+// RadeV2Controller on a real RadioModel with a socket-free backend, the real
+// codec on its real worker thread. The seam test covers the codec and the Flex
+// transport; this covers what sits between them and the operator's PTT: when the
+// unkey is held, and that it is always let go.
+
+#include "TestSettingsProfile.h"
+#include "core/AudioEngine.h"
+#include "core/DigitalVoiceModeRegistry.h"
+#include "core/RADEV2Engine.h"
+#include "core/RadeV2Controller.h"
+#include "core/backends/IRadioBackend.h"
+#include "models/RadioModel.h"
+#include "models/SliceModel.h"
+
+#include <QApplication>
+#include <QSemaphore>
+#include <QThread>
+#include <QtTest>
+
+#include <memory>
+
+using namespace AetherSDR;
+
+namespace {
+
+using Action = WaveformSessionRequest::Action;
+
+// Hosts a waveform the way FlexBackend does, minus the radio: a tail is out when
+// the codec says so, a cancel is answered at once.
+class HostBackend final : public IRadioBackend {
+public:
+    bool connected{false};
+    QList<Action> actions;
+
+    RadioCapabilities capabilities() const override
+    {
+        RadioCapabilities caps;
+        caps.family = QStringLiteral("flex");
+        caps.canTransmit = true;
+        caps.waveformHost = RadioCapabilities::WaveformHost{};
+        return caps;
+    }
+    bool isConnected() const override { return connected; }
+    void connectRadio(const RadioConnectRequest&) override { connected = true; }
+    void disconnectRadio() override { connected = false; }
+    void setSliceFrequency(int, double) override {}
+    void setSliceMode(int, const QString&) override {}
+    void setSliceFilter(int, int, int) override {}
+    void setSliceAgc(int, const QString&, int) override {}
+    void setPanCenter(const QString&, double, PanCenterIntent) override {}
+    void setKeying(bool, const TxCoordinator::Operation&,
+                   const TxCoordinator::Completion&) override {}
+    void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
+
+    ReceiveDispatch requestWaveformSession(const WaveformSessionRequest& request,
+                                           const RadioControlCompletion& completion,
+                                           const RadioControlFence&) override
+    {
+        actions << request.action;
+        if (completion) { completion({RadioControlReply::Kind::Accepted, 0, {}}); }
+        using Kind = WaveformSessionEvent::Kind;
+        switch (request.action) {
+        case Action::Open: report(request.name, Kind::Opened); break;
+        case Action::TailComplete:
+        case Action::CancelTx: report(request.name, Kind::ReadyToUnkey); break;
+        default: break;
+        }
+        return ReceiveDispatch::Dispatched;
+    }
+
+private:
+    void report(const QString& name, WaveformSessionEvent::Kind kind)
+    {
+        emit waveformSessionEvent({name, kind, WaveformTxState::Idle, {}});
+    }
+};
+
+// Holds the codec's worker thread, as a stalled codec would.
+class StalledCodec {
+public:
+    explicit StalledCodec(const RadeV2Controller& controller)
+    {
+        QThread* thread = controller.findChild<QThread*>(QStringLiteral("RADEV2Engine"));
+        QVERIFY(thread);
+        m_onThread = new QObject;
+        m_onThread->moveToThread(thread);
+        QMetaObject::invokeMethod(m_onThread, [gate = m_gate] { gate->acquire(); },
+                                  Qt::QueuedConnection);
+    }
+    ~StalledCodec() { resume(); }
+    void resume()
+    {
+        if (m_onThread) { m_gate->release(); m_onThread->deleteLater(); m_onThread = nullptr; }
+    }
+
+private:
+    std::shared_ptr<QSemaphore> m_gate{std::make_shared<QSemaphore>()};
+    QObject* m_onThread{nullptr};
+};
+
+struct Bench {
+    RadioModel radio;
+    HostBackend* backend{nullptr};
+    AudioEngine audio;
+    std::unique_ptr<RadeV2Controller> controller;
+
+    // Slice 0 is in RAD2, slice 1 in USB; slice 0 has transmit.
+    Bench()
+    {
+        auto owned = std::make_unique<HostBackend>();
+        backend = owned.get();
+        radio.setBackendForTest(std::move(owned), QStringLiteral("flex"));
+        radio.automationApplySliceFixture(0, QStringLiteral("A"));
+        radio.automationApplySliceFixture(1, QStringLiteral("B"));
+        backend->connected = true;
+        setTxSlice(0);
+        controller = std::make_unique<RadeV2Controller>(radio);
+        controller->setAudioEngine(&audio);
+        controller->ensureRegistered();
+        SliceDelta mode;
+        mode.mode = QStringLiteral("RAD2");
+        radio.slice(0)->applyChanges(mode);
+        controller->activate(0);
+    }
+    ~Bench()
+    {
+        controller->teardown();
+        controller.reset();
+    }
+
+    // The radio reports the old slice's tx=0, then the new one's tx=1.
+    void setTxSlice(int id)
+    {
+        SliceDelta off;
+        off.txSlice = false;
+        radio.slice(1 - id)->applyChanges(off);
+        SliceDelta on;
+        on.txSlice = true;
+        radio.slice(id)->applyChanges(on);
+    }
+    void key() { radio.transmitModel().setMox(true); }
+    void unkey() { radio.transmitModel().requestPttOff(TransmitModel::PttSource::Mox); }
+    bool keyed() { return radio.transmitModel().isTransmitting(); }
+    int count(Action action) const { return int(backend->actions.count(action)); }
+};
+
+} // namespace
+
+class RadeV2ControllerTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void theUnkeyWaitsForTheTail()
+    {
+        Bench b;
+        QCOMPARE(b.controller->sliceId(), 0);
+        QVERIFY(b.audio.isRadeMode());
+        b.key();
+        QCOMPARE(b.count(Action::BeginTx), 1);
+
+        b.unkey();
+        QVERIFY2(b.keyed(), "PTT dropped before the end-of-over could go out");
+        QTRY_COMPARE(b.count(Action::EndTx), 1);
+        // The tail leaves on the host's clock.
+        const QString name = RadeV2Controller::waveformSpec().name;
+        for (int i = 0; i < 2000 && b.keyed(); ++i) {
+            emit b.backend->waveformTxClock(name, 128, true);
+            QCoreApplication::processEvents();
+            QTest::qWait(0);
+        }
+        QVERIFY(!b.keyed());
+        QCOMPARE(b.count(Action::TailComplete), 1);
+        QCOMPARE(b.count(Action::CancelTx), 0);
+    }
+
+    // The host times the tail out only once the codec says it is queued, so a
+    // codec that never says so needs its own deadline.
+    void aStalledCodecStillUnkeys()
+    {
+        Bench b;
+        b.key();
+        StalledCodec stall(*b.controller);
+        b.unkey();
+        QVERIFY(b.keyed());
+        QTRY_VERIFY_WITH_TIMEOUT(!b.keyed(), 1500);
+        QCOMPARE(b.count(Action::EndTx), 0);
+        QCOMPARE(b.count(Action::CancelTx), 1);
+
+        // The operator keys again; then the codec wakes and reports the old tail.
+        b.key();
+        stall.resume();
+        QTest::qWait(200);
+        QVERIFY2(b.keyed(), "the previous over's tail ended the new one");
+        QCOMPARE(b.count(Action::EndTx), 0);
+    }
+
+    void anotherTxSliceIsLeftAlone()
+    {
+        Bench b;
+        b.setTxSlice(1);
+        QVERIFY2(!b.audio.isRadeMode(), "RAD2 kept the mic from the slice that transmits");
+        QCOMPARE(b.controller->sliceId(), 0);  // still receiving
+
+        b.key();
+        QCOMPARE(b.count(Action::BeginTx), 0);
+        b.unkey();
+        QVERIFY2(!b.keyed(), "RAD2 held the unkey of a slice it is not on");
+
+        b.setTxSlice(0);
+        QVERIFY(b.audio.isRadeMode());
+        b.key();
+        QCOMPARE(b.count(Action::BeginTx), 1);
+    }
+
+    void transmitMovingAwayReleasesAHeldUnkey()
+    {
+        Bench b;
+        b.key();
+        b.unkey();
+        QVERIFY(b.keyed());
+        b.setTxSlice(1);
+        QVERIFY(!b.keyed());
+        QCOMPARE(b.count(Action::CancelTx), 1);
+    }
+
+    void transmitMovingAwayMidOverDoesNotUnkey()
+    {
+        Bench b;
+        b.key();
+        b.setTxSlice(1);
+        QCOMPARE(b.count(Action::CancelTx), 1);
+        QVERIFY(b.keyed());
+        b.unkey();
+        QVERIFY(!b.keyed());
+    }
+
+    void leavingRad2ReleasesAHeldUnkey()
+    {
+        Bench b;
+        b.key();
+        b.unkey();
+        QVERIFY(b.keyed());
+        b.controller->deactivate();
+        QVERIFY(!b.keyed());
+        QVERIFY(!b.audio.isRadeMode());
+    }
+
+    // D-STAR's helper starting first used to leave RAD2 offered by the radio and
+    // refused by every slice.
+    void registersWhileDStarRuns()
+    {
+        DigitalVoiceModeRegistry& registry = DigitalVoiceModeRegistry::instance();
+        registry.activateMode(DigitalVoiceModeId::DStar);
+        {
+            Bench b;
+            QCOMPARE(b.radio.slice(0)->mode(), QStringLiteral("RAD2"));
+            QCOMPARE(registry.activeSliceId(DigitalVoiceModeId::RadeV2), 0);
+        }
+        QVERIFY(registry.isModeActive(DigitalVoiceModeId::DStar));
+        QVERIFY(!registry.isModeActive(DigitalVoiceModeId::RadeV2));
+        registry.deactivateMode(DigitalVoiceModeId::DStar);
+    }
+};
+
+int main(int argc, char** argv)
+{
+    TestSettingsProfile profile(QStringLiteral("rade-v2-controller"));
+    if (!profile.isValid()) { return 1; }
+    QApplication app(argc, argv);
+    RadeV2ControllerTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "rade_v2_controller_test.moc"

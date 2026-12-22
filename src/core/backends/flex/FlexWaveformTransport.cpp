@@ -19,6 +19,9 @@ constexpr int    kSamplesPerTick = FlexWaveformStream::kTxSamplesPerPkt;
 constexpr double kTickMs         = 1000.0 * kSamplesPerTick
                                  / FlexWaveformStream::kRxSampleRateHz;   // 5.333
 constexpr int    kDrainTimerMs   = 2;
+// The radio sends a tick every 5.3 ms while it is keyed. Past this gap it has
+// stopped, rather than jittered, and the drain clocks the tail itself.
+constexpr int    kRadioQuietMs   = 40;
 constexpr int    kDefaultTailTimeoutMs = 500;   // EOO is ~120 ms; backstop only
 static_assert(FlexWaveformStream::kRxSampleRateHz == WaveformSpec::kSampleRateHz,
               "the seam promises the rate the stream carries");
@@ -32,7 +35,9 @@ struct FlexWaveformTransport::Private {
     QHostAddress radioAddr;
 
     QTimer*       drainTimer = nullptr;
-    QElapsedTimer drainClock;
+    QElapsedTimer radioClock;     // since the radio's last tick
+    QElapsedTimer drainClock;     // paces the synthesized ticks; restarted by real ones
+    QElapsedTimer drainDeadline;  // started once per drain; nothing restarts it
     qint64        ticksEmitted = 0;
     int           tailTimeoutMs = kDefaultTailTimeoutMs;
 };
@@ -138,13 +143,17 @@ void FlexWaveformTransport::beginTx() {
 
 void FlexWaveformTransport::onTxClockPacket(int samples) {
     if (d->txState == TxState::Cancelled) return;
+    d->radioClock.start();
 
-    // A real tick arriving during Draining means the radio is still keyed and
-    // still asking — so prefer it over our synthesized one and reset the drain
-    // clock. This is not expected (T2 says the stream stops at unkey) but if it
-    // happens, the radio's cadence is authoritative and ours is a fallback.
-    if (d->txState == TxState::Draining)
+    // A real tick during Draining is the normal case, not the exception: PTT is
+    // held until the tail is out, so the radio is still keyed and still asking.
+    // Its cadence is authoritative and ours only fills in, so our pacing starts
+    // again from here. The deadline does not: a radio that keeps clocking must
+    // not postpone the unkey.
+    if (d->txState == TxState::Draining) {
         d->drainClock.restart();
+        d->ticksEmitted = 0;
+    }
 
     emit txClockTick(samples > 0 ? samples : kSamplesPerTick, /*synthesized=*/false);
 }
@@ -161,13 +170,14 @@ void FlexWaveformTransport::requestEndTx() {
     // ─────────────────────────────────────────────────────────────────────
     // §7.1 T3 — THE TRAP.
     //
-    // The radio has stopped, or is about to stop, delivering tx_stream_in.
+    // The radio may have stopped, or be about to stop, delivering tx_stream_in:
+    // a hardware or interlock unkey does not wait for our tail.
     // With no free-running clock (T1), the ~120 ms EOO tail would simply never
-    // be emitted: the pump has nothing driving it. Holding PTT does not help —
-    // the radio is not asking us for anything, so nothing goes out. The far end
-    // then never sees an end-of-over.
+    // be emitted: the pump has nothing driving it. The far end then never sees
+    // an end-of-over.
     //
-    // So from here the transport synthesizes the clock itself, exactly as the
+    // So from here, once the radio goes quiet, the transport synthesizes the
+    // clock itself, exactly as the
     // vendored D-Star provider does when it stamps its own buffer descriptors
     // during drain. That mechanism is the design we reuse (§10.5 item 4); the
     // code is reimplemented, not linked (§11).
@@ -180,6 +190,7 @@ void FlexWaveformTransport::requestEndTx() {
     setTxState(TxState::Draining);
     d->ticksEmitted = 0;
     d->drainClock.start();
+    d->drainDeadline.start();
     d->drainTimer->start();
     qCDebug(lcRadeV2Tx) << "tx end requested — draining tail (synthesized clock)";
 }
@@ -190,22 +201,24 @@ void FlexWaveformTransport::driveDrain() {
         return;
     }
 
-    const qint64 elapsed = d->drainClock.elapsed();
-
     // Safety backstop before anything else. A codec that never reports
     // completion must not hold the transmitter keyed: a truncated EOO is a
     // decode problem, a stuck carrier is an interference problem.
-    if (d->tailTimeoutMs > 0 && elapsed > d->tailTimeoutMs) {
-        qCWarning(lcRadeV2Tx) << "tail timeout after" << elapsed
+    if (d->tailTimeoutMs > 0 && d->drainDeadline.elapsed() > d->tailTimeoutMs) {
+        qCWarning(lcRadeV2Tx) << "tail timeout after" << d->drainDeadline.elapsed()
                               << "ms — unkeying with the EOO incomplete";
         finishDrain("timeout");
         return;
     }
 
+    // While the radio clocks, only the radio clocks. A tick of ours on top of a
+    // merely late one would push the tail out faster than the radio plays it.
+    if (d->radioClock.isValid() && d->radioClock.elapsed() < kRadioQuietMs) return;
+
     // Emit however many ticks are owed rather than one per timer fire, so the
     // tail keeps the modem's real cadence under timer jitter instead of
     // drifting slow.
-    const qint64 owed = static_cast<qint64>(elapsed / kTickMs) - d->ticksEmitted;
+    const qint64 owed = static_cast<qint64>(d->drainClock.elapsed() / kTickMs) - d->ticksEmitted;
     for (qint64 i = 0; i < owed; ++i) {
         d->ticksEmitted++;
         emit txClockTick(kSamplesPerTick, /*synthesized=*/true);

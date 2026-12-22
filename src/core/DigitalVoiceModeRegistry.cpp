@@ -2,6 +2,8 @@
 
 #include <QMutexLocker>
 
+#include <utility>
+
 namespace AetherSDR {
 
 namespace {
@@ -72,45 +74,27 @@ std::optional<DigitalVoiceModeId> DigitalVoiceModeRegistry::modeForRadioMode(
     return std::nullopt;
 }
 
-bool DigitalVoiceModeRegistry::activateMode(DigitalVoiceModeId id, QString* error)
+void DigitalVoiceModeRegistry::activateMode(DigitalVoiceModeId id)
 {
     QMutexLocker locker(&m_mutex);
-    if (m_activeMode.has_value() && m_activeMode.value() != id) {
-        if (error) {
-            // Was "already owns the ThumbDV". Only one digital-voice mode may
-            // hold a slice at a time, and with RAD2 registered that reason is
-            // no longer about the ThumbDV — RADE V2 does not use one.
-            *error = QStringLiteral("%1 is already active; only one digital-voice "
-                                    "mode can hold a slice at a time")
-                         .arg(descriptor(m_activeMode.value()).displayName);
-        }
-        return false;
+    if (!m_activeModes.contains(id)) {
+        m_activeModes.append(id);
     }
-    m_activeMode = id;
-    return true;
 }
 
 std::optional<DigitalVoiceSliceClaim> DigitalVoiceModeRegistry::deactivateMode(
     DigitalVoiceModeId id)
 {
     std::optional<DigitalVoiceSliceClaim> claim;
-    bool releasedSlice = false;
     {
         QMutexLocker locker(&m_mutex);
-        if (!m_activeMode.has_value() || m_activeMode.value() != id) {
+        m_activeModes.removeAll(id);
+        if (!m_claim.has_value() || m_claim->mode != id) {
             return std::nullopt;
         }
-        if (m_activeSliceId >= 0) {
-            claim = DigitalVoiceSliceClaim{id, m_activeSliceId, m_previousMode};
-            releasedSlice = true;
-        }
-        m_activeMode.reset();
-        m_activeSliceId = -1;
-        m_previousMode.clear();
+        claim = std::exchange(m_claim, std::nullopt);
     }
-    if (releasedSlice) {
-        emit activeSliceChanged(-1);
-    }
+    emit activeSliceChanged(-1);
     return claim;
 }
 
@@ -136,39 +120,39 @@ bool DigitalVoiceModeRegistry::transferSlice(
     std::optional<DigitalVoiceSliceClaim>* displaced,
     QString* error)
 {
-    bool changedSlice = false;
+    bool changed = false;
     {
         QMutexLocker locker(&m_mutex);
-        if (!m_activeMode.has_value() || m_activeMode.value() != id) {
+        if (!m_activeModes.contains(id)) {
             if (error) {
                 *error = QStringLiteral("The requested digital-voice mode is not running");
             }
             return false;
         }
-        if (m_activeSliceId >= 0 && m_activeSliceId != sliceId) {
-            if (displaced == nullptr) {
-                if (error) {
-                    *error = QStringLiteral("Digital voice is already active on slice %1")
-                        .arg(m_activeSliceId);
-                }
-                return false;
+        const bool moved = m_claim.has_value() && m_claim->sliceId != sliceId;
+        if (moved && displaced == nullptr) {
+            if (error) {
+                *error = QStringLiteral("Digital voice is already active on slice %1")
+                    .arg(m_claim->sliceId);
             }
-            *displaced = DigitalVoiceSliceClaim{id, m_activeSliceId, m_previousMode};
-        } else if (displaced != nullptr) {
-            displaced->reset();
+            return false;
+        }
+        if (displaced != nullptr) {
+            *displaced = moved ? m_claim : std::nullopt;
         }
         QString restoreMode = previousMode.trimmed().toUpper();
         if (restoreMode.isEmpty() || modeForRadioMode(restoreMode).has_value()) {
             restoreMode = descriptor(id).underlyingMode;
         }
-        const bool moved = m_activeSliceId >= 0 && m_activeSliceId != sliceId;
-        changedSlice = m_activeSliceId != sliceId;
-        m_activeSliceId = sliceId;
-        if (m_previousMode.isEmpty() || moved) {
-            m_previousMode = restoreMode;
+        // A slice going from one digital-voice mode to another keeps the mode it
+        // had before the first.
+        if (m_claim.has_value() && !moved && !m_claim->previousMode.isEmpty()) {
+            restoreMode = m_claim->previousMode;
         }
+        changed = !m_claim.has_value() || moved || m_claim->mode != id;
+        m_claim = DigitalVoiceSliceClaim{id, sliceId, restoreMode};
     }
-    if (changedSlice) {
+    if (changed) {
         emit activeSliceChanged(sliceId);
     }
     return true;
@@ -176,43 +160,38 @@ bool DigitalVoiceModeRegistry::transferSlice(
 
 void DigitalVoiceModeRegistry::releaseSlice(int sliceId)
 {
-    bool releasedSlice = false;
     {
         QMutexLocker locker(&m_mutex);
-        if (m_activeSliceId == sliceId) {
-            m_activeSliceId = -1;
-            m_previousMode.clear();
-            releasedSlice = true;
+        if (!m_claim.has_value() || m_claim->sliceId != sliceId) {
+            return;
         }
+        m_claim.reset();
     }
-    if (releasedSlice) {
-        emit activeSliceChanged(-1);
-    }
+    emit activeSliceChanged(-1);
 }
 
-std::optional<DigitalVoiceModeId> DigitalVoiceModeRegistry::activeMode() const
+bool DigitalVoiceModeRegistry::isModeActive(DigitalVoiceModeId id) const
 {
     QMutexLocker locker(&m_mutex);
-    return m_activeMode;
+    return m_activeModes.contains(id);
 }
 
 int DigitalVoiceModeRegistry::activeSliceId() const
 {
     QMutexLocker locker(&m_mutex);
-    return m_activeSliceId;
+    return m_claim.has_value() ? m_claim->sliceId : -1;
+}
+
+int DigitalVoiceModeRegistry::activeSliceId(DigitalVoiceModeId id) const
+{
+    QMutexLocker locker(&m_mutex);
+    return m_claim.has_value() && m_claim->mode == id ? m_claim->sliceId : -1;
 }
 
 std::optional<DigitalVoiceSliceClaim> DigitalVoiceModeRegistry::activeClaim() const
 {
     QMutexLocker locker(&m_mutex);
-    if (!m_activeMode.has_value() || m_activeSliceId < 0) {
-        return std::nullopt;
-    }
-    return DigitalVoiceSliceClaim{
-        m_activeMode.value(),
-        m_activeSliceId,
-        m_previousMode,
-    };
+    return m_claim;
 }
 
 } // namespace AetherSDR

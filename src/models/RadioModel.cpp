@@ -6119,16 +6119,13 @@ void RadioModel::applyPendingDStarRuntimeConfiguration()
 
     const DigitalVoiceWaveformProcess& process =
         DigitalVoiceWaveformProcess::instance();
-    const std::optional<DigitalVoiceModeId> activeMode =
-        DigitalVoiceModeRegistry::instance().activeMode();
     if (process.state() != DigitalVoiceWaveformProcess::State::Running
-        || !process.registrationVerified()
-        || !activeMode.has_value()
-        || activeMode.value() != DigitalVoiceModeId::DStar) {
+        || !process.registrationVerified()) {
         return;
     }
 
-    const int sliceId = DigitalVoiceModeRegistry::instance().activeSliceId();
+    const int sliceId =
+        DigitalVoiceModeRegistry::instance().activeSliceId(DigitalVoiceModeId::DStar);
     if (sliceId < 0) {
         return;
     }
@@ -6156,21 +6153,20 @@ void RadioModel::applyPendingDStarRuntimeConfiguration()
 
 void RadioModel::syncDigitalVoiceTxSelection(bool force)
 {
+    // tx_select is the D-STAR helper's command: only a D-STAR slice sends it,
+    // never one RAD2 holds while the helper happens to be running.
     DigitalVoiceWaveformProcess& process = DigitalVoiceWaveformProcess::instance();
-    const std::optional<DigitalVoiceModeId> activeMode =
-        DigitalVoiceModeRegistry::instance().activeMode();
     if (!isConnected()
         || process.state() != DigitalVoiceWaveformProcess::State::Running
-        || !process.registrationVerified()
-        || !activeMode.has_value()) {
+        || !process.registrationVerified()) {
         m_lastDigitalVoiceTxSelectionKey.clear();
         return;
     }
 
     const DigitalVoiceModeDescriptor& descriptor =
-        DigitalVoiceModeRegistry::descriptor(activeMode.value());
+        DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::DStar);
     const int controlledSliceId =
-        DigitalVoiceModeRegistry::instance().activeSliceId();
+        DigitalVoiceModeRegistry::instance().activeSliceId(DigitalVoiceModeId::DStar);
     SliceModel* commandSlice = controlledSliceId >= 0
         ? slice(controlledSliceId)
         : nullptr;

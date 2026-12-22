@@ -18,11 +18,21 @@ namespace AetherSDR {
 
 namespace {
 constexpr auto kRad2 = "RAD2";
+// The ~120 ms end-of-over tail plus the audio queued ahead of it. Longer than the
+// host's own 500 ms, which starts later and says more about what went wrong.
+constexpr int kUnkeyDeadlineMs = 750;
 }
 
 RadeV2Controller::RadeV2Controller(RadioModel& radio, QObject* parent)
     : QObject(parent), m_radio(radio), m_waveformName(waveformSpec().name)
 {
+    m_unkeyDeadline.setSingleShot(true);
+    m_unkeyDeadline.setInterval(kUnkeyDeadlineMs);
+    connect(&m_unkeyDeadline, &QTimer::timeout, this, [this] {
+        qCWarning(lcRade) << "RAD2 end-of-over did not finish in" << kUnkeyDeadlineMs
+                          << "ms; unkeying without it";
+        cancelOver(QStringLiteral("end-of-over deadline"));
+    });
     connect(&m_radio, &RadioModel::waveformSessionEvent, this, &RadeV2Controller::onSessionEvent);
     connect(&m_radio, &RadioModel::waveformRxBlock, this, [this](const WaveformRxBlock& block) {
         if (!m_engine || block.name != m_waveformName) { return; }
@@ -130,15 +140,7 @@ void RadeV2Controller::onSessionEvent(const WaveformSessionEvent& event)
         // running; refused, it returns early, so the mode combo shows RAD2
         // while the slice stays in USB and keying sends nothing. D-STAR
         // satisfies the same gate when its helper starts.
-        QString ownershipError;
-        if (!DigitalVoiceModeRegistry::instance().activateMode(DigitalVoiceModeId::RadeV2,
-                                                               &ownershipError)) {
-            // Expected when D-STAR already holds the registry: one
-            // digital-voice mode at a time, by design.
-            qCWarning(lcRade) << "RAD2 registered with the radio but cannot claim a slice —"
-                              << ownershipError;
-            return;
-        }
+        DigitalVoiceModeRegistry::instance().activateMode(DigitalVoiceModeId::RadeV2);
         qCInfo(lcRade) << "RAD2 waveform registered; the radio offers it in each slice's mode list";
         // The radio can restore a slice to RAD2 as soon as `waveform create`
         // answers, before the rest of registration is done.
@@ -225,10 +227,15 @@ void RadeV2Controller::activate(int sliceId)
     // codec knows when the over is really over. Nothing else starts the host's
     // synthesized clock, and without it the tail never goes out and
     // ReadyToUnkey never arrives.
-    connect(m_engine, &RADEV2Engine::txTailQueued, this,
-            [this] { request(WaveformSessionRequest::Action::EndTx); });
-    connect(m_engine, &RADEV2Engine::txTailComplete, this,
-            [this] { request(WaveformSessionRequest::Action::TailComplete); });
+    //
+    // Only for the over being ended: a codec that stalled past the deadline can
+    // report the old tail after the operator has keyed again.
+    connect(m_engine, &RADEV2Engine::txTailQueued, this, [this] {
+        if (m_unkeyPending) { request(WaveformSessionRequest::Action::EndTx); }
+    });
+    connect(m_engine, &RADEV2Engine::txTailComplete, this, [this] {
+        if (m_unkeyPending) { request(WaveformSessionRequest::Action::TailComplete); }
+    });
 
     connect(m_engine, &RADEV2Engine::syncChanged, this, &RadeV2Controller::syncChanged);
     connect(m_engine, &RADEV2Engine::snrChanged, this, &RadeV2Controller::snrChanged);
@@ -245,27 +252,16 @@ void RadeV2Controller::activate(int sliceId)
     emit engaged(sliceId);
 
     // §9: the transmit clock comes from the radio and the audio from the PC mic.
-    // setRadeMode() is the raw-mic tap: AudioEngine emits txRawPcmReady and
-    // skips the voice path, which is all V2 wants.
+    // AudioEngine emits txRawPcmReady while updateTxRouting() has the raw-mic tap
+    // on.
     if (m_audio) {
-        m_audio->setRadeMode(true);
         connect(m_audio, &AudioEngine::txRawPcmReady, m_engine, &RADEV2Engine::feedTxAudio,
                 Qt::QueuedConnection);
     }
 
-    // §7.1 T3: after the operator unkeys, the ~120 ms end-of-over tail still
-    // has to go out, so the unkey is intercepted, the tail is clocked out, and
-    // only ReadyToUnkey releases the transmitter.
-    //
-    // Layer 1: the PTT-off hook runs before setMox(false), so the carrier is
-    // still up while the tail drains.
-    m_radio.transmitModel().setPttOffHook([this](TransmitModel::PttRelease release) {
-        if (m_unkeyPending) { return; }
-        m_unkeyPending = true;
-        // Captured, not rebuilt later: it carries the fence for this over.
-        m_pttRelease = std::move(release);
-        endOverWithoutRelease();
-    });
+    m_sliceTxConn = connect(slice, &SliceModel::txSliceChanged, this,
+                            &RadeV2Controller::updateTxRouting);
+    updateTxRouting();
 
     // Layer 3: MOX edges and PTT intent. Keying takes media authority from
     // TxCoordinator; an unkey with no interception (hardware PTT, interlock)
@@ -279,8 +275,7 @@ void RadeV2Controller::activate(int sliceId)
         if (tx) {
             beginOver();
         } else if (!m_unkeyPending && m_txActive) {
-            m_unkeyPending = true;
-            endOverWithoutRelease();
+            holdUnkey();
         }
     });
 
@@ -296,17 +291,66 @@ void RadeV2Controller::activate(int sliceId)
     qCInfo(lcRade) << "RADE V2 codec running on slice" << sliceId;
 }
 
+// Follows the TX slice. The operator can transmit on another slice while RAD2
+// goes on receiving; that over needs the ordinary voice path and an unkey that
+// nothing delays.
+void RadeV2Controller::updateTxRouting()
+{
+    const SliceModel* slice = m_radio.slice(m_sliceId);
+    const bool owns = m_engine && slice && slice->isTxSlice();
+    if (owns == m_ownsTx) { return; }
+    m_ownsTx = owns;
+
+    if (!owns) {
+        m_radio.transmitModel().clearPttOffHook();
+        if (m_txActive) {
+            // Transmit moved away mid-over. The far end loses the end-of-over;
+            // an unkey already held must still be let go.
+            cancelOver(QStringLiteral("the TX slice moved"));
+            m_txActive = false;
+            setRawMicrophoneContext({});
+        }
+        // The raw-mic tap: on, AudioEngine emits txRawPcmReady and skips the voice
+        // path, which is all V2 wants and nothing any other slice can use.
+        if (m_audio) { m_audio->setRadeMode(false); }
+        return;
+    }
+
+    if (m_audio) { m_audio->setRadeMode(true); }
+    // §7.1 T3: after the operator unkeys, the ~120 ms end-of-over tail still
+    // has to go out, so the unkey is intercepted, the tail is clocked out, and
+    // only ReadyToUnkey releases the transmitter.
+    //
+    // Layer 1: the PTT-off hook runs before setMox(false), so the carrier is
+    // still up while the tail drains.
+    m_radio.transmitModel().setPttOffHook([this](TransmitModel::PttRelease release) {
+        if (m_unkeyPending) { return; }
+        // Captured, not rebuilt later: it carries the fence for this over.
+        m_pttRelease = std::move(release);
+        holdUnkey();
+    });
+}
+
 void RadeV2Controller::beginOver()
 {
-    if (!m_engine) { return; }
+    if (!m_engine || !m_ownsTx) { return; }
     if (m_txActive && !m_unkeyPending) { return; }
     m_txActive = true;
     m_unkeyPending = false;
+    m_unkeyDeadline.stop();
+    m_pttRelease = {};  // the previous over's, if this one cut its tail short
     request(WaveformSessionRequest::Action::BeginTx);
     if (m_producer) { setRawMicrophoneContext(m_radio.captureTxMedia(*m_producer)); }
     // flush() is terminal inside the codec, so a new over resets it (§7.1 T9).
     RADEV2Engine* engine = m_engine;
     QMetaObject::invokeMethod(engine, [engine] { engine->beginTx(); }, Qt::QueuedConnection);
+}
+
+void RadeV2Controller::holdUnkey()
+{
+    m_unkeyPending = true;
+    m_unkeyDeadline.start();
+    endOverWithoutRelease();
 }
 
 void RadeV2Controller::endOverWithoutRelease()
@@ -319,10 +363,11 @@ void RadeV2Controller::endOverWithoutRelease()
 
 // Layer 2: the tail is out (complete, timed out, cancelled, or never keyed).
 // Only now may the carrier drop, and a stuck codec cannot hold it up: the host
-// times the tail out.
+// times the tail out, and m_unkeyDeadline covers the wait before the host starts.
 void RadeV2Controller::onReadyToUnkey()
 {
     if (!m_unkeyPending) { return; }
+    m_unkeyDeadline.stop();
     m_unkeyPending = false;
     m_txActive = false;
     setRawMicrophoneContext({});
@@ -335,6 +380,16 @@ void RadeV2Controller::onReadyToUnkey()
         release.release();
     } else if (!release.isCurrent) {
         m_radio.setTransmit(false);
+    }
+}
+
+// Ends the over without its tail, and lets go of an unkey already held.
+void RadeV2Controller::cancelOver(const QString& reason)
+{
+    request(WaveformSessionRequest::Action::CancelTx, reason);
+    onReadyToUnkey();  // no-op if the host answered the cancel; covers a closed session
+    if (RADEV2Engine* engine = m_engine) {
+        QMetaObject::invokeMethod(engine, [engine] { engine->cancelTx(); }, Qt::QueuedConnection);
     }
 }
 
@@ -375,13 +430,19 @@ void RadeV2Controller::deactivate()
     if (m_sliceId < 0 && !m_engine) { return; }
 
     disconnect(m_sliceModeConn);
+    disconnect(m_sliceTxConn);
     if (m_sliceId >= 0) { emit disengaged(m_sliceId); }
     m_sliceId = -1;
 
     m_radio.transmitModel().clearPttOffHook();
     disconnect(m_pttIntentConn);
     disconnect(m_moxConn);
-    m_unkeyPending = false;
+    if (m_unkeyPending) {
+        // Leaving RAD2 with the unkey held (a mode change, a disconnect) would
+        // otherwise leave the transmitter keyed with nothing left to release it.
+        cancelOver(QStringLiteral("RAD2 ended"));
+    }
+    m_ownsTx = false;
     m_txActive = false;
     m_producer.reset();
 

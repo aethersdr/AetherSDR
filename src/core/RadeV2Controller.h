@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QTimer>
 
 #include <optional>
 
@@ -24,7 +25,9 @@ class RadioModel;
 // (capabilities().waveformHost). Registers the waveform when the radio
 // connects, runs the codec on a worker thread while a slice is in RAD2, and
 // owns the transmit sequence: key, clock out the end-of-over tail after the
-// operator unkeys, and only then release PTT.
+// operator unkeys, and only then release PTT. It takes the PC mic and holds the
+// unkey only while the RAD2 slice is the TX slice; otherwise the slice receives
+// and transmitting on another slice is none of its business.
 //
 // The GUI keeps what is GUI: the VFO and applet telemetry (relayed here as
 // signals), and starting and stopping mic capture on engaged()/disengaged().
@@ -70,9 +73,12 @@ signals:
 private:
     void onSessionEvent(const WaveformSessionEvent& event);
     void request(WaveformSessionRequest::Action action, const QString& reason = {});
+    void updateTxRouting();
     void beginOver();
+    void holdUnkey();
     void endOverWithoutRelease();
     void onReadyToUnkey();
+    void cancelOver(const QString& reason);
     void setRawMicrophoneContext(const TxCoordinator::Context& context);
     void applyTxCallsign();
 
@@ -89,15 +95,21 @@ private:
 
     bool m_registering{false};
     bool m_registered{false};
+    bool m_ownsTx{false};  // the RAD2 slice is the TX slice
     bool m_txActive{false};
     bool m_unkeyPending{false};
     // Fenced to the over whose tail is draining; see TransmitModel::PttRelease.
     TransmitModel::PttRelease m_pttRelease;
+    // Started when the unkey is held. The host times the tail out itself, but
+    // only from the moment the codec says it is queued; this covers a codec
+    // that never says so.
+    QTimer m_unkeyDeadline;
     std::optional<TxCoordinator::Producer> m_producer;
 
     QMetaObject::Connection m_pttIntentConn;
     QMetaObject::Connection m_moxConn;
     QMetaObject::Connection m_sliceModeConn;
+    QMetaObject::Connection m_sliceTxConn;
 };
 
 } // namespace AetherSDR

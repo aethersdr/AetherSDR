@@ -134,8 +134,9 @@ int main(int argc, char** argv)
                    == QStringLiteral("DSTR")
                && DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::DStar)
                       .requiresLocalHelper);
+    modeRegistry.activateMode(DigitalVoiceModeId::DStar);
     report("mode registry: activates D-STAR ThumbDV ownership",
-           modeRegistry.activateMode(DigitalVoiceModeId::DStar));
+           modeRegistry.isModeActive(DigitalVoiceModeId::DStar));
     report("mode registry: first slice obtains exclusive ownership",
            modeRegistry.claimSlice(DigitalVoiceModeId::DStar,
                                    1,

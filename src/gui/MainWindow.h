@@ -523,6 +523,7 @@ private:
     void audioStopRx();
     void audioStartTx(const QHostAddress& addr, quint16 port);
     void audioStopTx();
+    bool radeV2NeedsMicCapture() const;
     void updatePcAudioTooltip();
     void setupAudioDeviceChangeMonitor();
     void scheduleAudioDeviceChangeCheck();

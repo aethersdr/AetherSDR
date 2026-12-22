@@ -14072,6 +14072,17 @@ if(RADE_V2_FOUND)
     set_tests_properties(rade_v2_seam_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # The controller between the codec, the backend and the operator's PTT: the
+    # unkey is held only for a RAD2 over, and always let go. Socket-free.
+    add_executable(rade_v2_controller_test tests/rade_v2_controller_test.cpp)
+    target_include_directories(rade_v2_controller_test PRIVATE src tests)
+    target_link_libraries(rade_v2_controller_test PRIVATE
+        aethercore Qt6::Widgets Qt6::Test)
+    set_target_properties(rade_v2_controller_test PROPERTIES AUTOMOC ON)
+    add_test(NAME rade_v2_controller_test COMMAND rade_v2_controller_test)
+    set_tests_properties(rade_v2_controller_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Offline decoder for RADE V2 recordings — the V2 analogue of V1's
     # rade_demod_wav, and the only way to check a transmission that was
     # received somewhere else (a websdr, a second station, an old recording).

@@ -505,6 +505,14 @@ void MainWindow::onRadeV2Engaged(int sliceId)
     }
 }
 
+// RAD2 transmits the PC mic whatever mic the radio has selected, so a radio-side
+// selection must not stop capture while a slice is in RAD2, also while transmit
+// is on another slice: it can come back at any time.
+bool MainWindow::radeV2NeedsMicCapture() const
+{
+    return m_radeV2 && m_radeV2->sliceId() >= 0;
+}
+
 void MainWindow::onRadeV2Disengaged(int sliceId)
 {
     stopFreeDvReporting(sliceId);
@@ -535,6 +543,8 @@ void MainWindow::onRadeV2Disengaged(int sliceId)
         }
     }
 }
+#else
+bool MainWindow::radeV2NeedsMicCapture() const { return false; }
 #endif  // AETHER_ENABLE_RADE_V2
 
 #ifdef HAVE_RADE

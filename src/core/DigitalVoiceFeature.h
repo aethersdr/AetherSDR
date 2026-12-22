@@ -52,9 +52,9 @@ inline QStringList modeActionModes()
 }
 
 // Whether a slice can be put in radioMode right now. A digital-voice mode is
-// accepted only while its local helper runs: SliceModel::setMode() is refused
-// by DigitalVoiceModeRegistry::transferSlice() otherwise and the slice keeps
-// its mode. Every other mode is left to the radio.
+// accepted only while it runs (D-STAR's helper, RAD2's registration):
+// SliceModel::setMode() is refused by DigitalVoiceModeRegistry::transferSlice()
+// otherwise and the slice keeps its mode. Every other mode is left to the radio.
 inline bool digitalVoiceModeSelectable(const QString& radioMode)
 {
     const std::optional<DigitalVoiceModeId> id =
@@ -62,13 +62,11 @@ inline bool digitalVoiceModeSelectable(const QString& radioMode)
     if (!id.has_value()) {
         return true;
     }
-    if constexpr (!kLocalDigitalVoiceWaveformAvailable) {
+    if (!kLocalDigitalVoiceWaveformAvailable
+        && DigitalVoiceModeRegistry::descriptor(id.value()).requiresLocalHelper) {
         return false;
-    } else {
-        const std::optional<DigitalVoiceModeId> active =
-            DigitalVoiceModeRegistry::instance().activeMode();
-        return active.has_value() && active.value() == id.value();
     }
+    return DigitalVoiceModeRegistry::instance().isModeActive(id.value());
 }
 
 // Modes a radio-side waveform provides (the FreeDV waveform on a Flex). A
