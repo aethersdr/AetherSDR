@@ -335,6 +335,14 @@ class DispatchingPanBackend final : public FlexBackend {
 public:
     DispatchingPanBackend() { setModelProvider([] { return QStringLiteral("FLEX-6700"); }); }
     bool isConnected() const override { return true; }
+    ReceiveDispatch requestProfile(const ProfileRequest& request, const RadioControlCompletion& completion,
+                                   const RadioControlFence& current) override
+    {
+        lastProfileCompletion = completion;
+        return refusesProfiles ? ReceiveDispatch::Unsupported : FlexBackend::requestProfile(request, completion, current);
+    }
+    RadioControlCompletion lastProfileCompletion;
+    bool refusesProfiles{false};
 };
 
 void profileLoadKeepsUserPanWrites()
@@ -412,6 +420,21 @@ void profileLoadKeepsUserPanWrites()
     TxOperationIntegrationTestAccess::expireProfileRecovery(radio);
     events(20);
     check(unconfirmed == 2, "the newer unanswered load recovers once");
+
+    load(QStringLiteral("Five"));
+    replies.first()(0x50000061, {});
+    check(!TxOperationIntegrationTestAccess::profileRecoveryArmed(radio), "a refused load cancels the fallback recovery");
+    TxOperationIntegrationTestAccess::expireProfileRecovery(radio);
+    events(20);
+    check(unconfirmed == 2 && completed == 2, "a refused load runs no recovery");
+
+    load(QStringLiteral("Unknown"));
+    backend->lastProfileCompletion({RadioControlReply::Kind::Failed, -1, {}});
+    check(TxOperationIntegrationTestAccess::profileRecoveryArmed(radio), "an unknown outcome keeps the fallback recovery");
+
+    backend->refusesProfiles = true;
+    radio.requestProfile({ProfileRequest::Kind::Global, ProfileRequest::Action::Load, QStringLiteral("Six")});
+    check(!TxOperationIntegrationTestAccess::profileRecoveryArmed(radio), "an undispatched load arms no recovery");
     TxOperationIntegrationTestAccess::release(radio);
 }
 
