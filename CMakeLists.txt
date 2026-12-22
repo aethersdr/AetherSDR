@@ -749,8 +749,9 @@ if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
     # and ExternalProject_Get_Property below would fail with CMake's own
     # "is not an external project" error, naming neither the cause nor the fix.
     #
-    # Unreachable by any supported configuration: ENABLE_RADE_V2 forces
-    # ENABLE_RADE=OFF above, BUILD_OSX_UNIVERSAL is set only inside the V1 block,
+    # Unreachable by any supported configuration: with ENABLE_RADE_V2 on,
+    # AETHER_BUILD_RADE_V1 is OFF above (ENABLE_RADE itself is left as set), so
+    # the V1 block does not run and BUILD_OSX_UNIVERSAL is set only inside it,
     # and macos-dmg.yml builds each architecture on its own native runner. It is
     # reachable only by passing -DBUILD_OSX_UNIVERSAL=ON by hand.
     #

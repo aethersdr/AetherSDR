@@ -14722,7 +14722,8 @@ add_test(NAME system_inventory_test COMMAND system_inventory_test)
 # frequency-offset phase must be renormalized or float32 rounding shrinks them
 # without bound. Socket-free DSP assertions on the vendored C directly, seeding
 # the drift rather than waiting hours for it. Needs the vendored RADE tree, so
-# it is declared only where aethercore carries it (ENABLE_RADE, default ON);
+# it is declared only where aethercore carries it (RADE_FOUND, which either the
+# V1 or the V2 block sets, so this builds under both);
 # it links aethercore for the RADE objects and Opus include paths.
 if(RADE_FOUND)
     add_executable(rade_phase_renorm_test tests/rade_phase_renorm_test.cpp)
