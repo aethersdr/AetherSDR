@@ -1393,7 +1393,7 @@ verification submission.
 - otherwise comments.
 
 The LDPC code, interleaver and encoder are byte-identical, so the bump does not change what goes on
-the air. It is a separate follow-up from the implementation PR.
+the air. The pin moves before the implementation PR opens (§14).
 
 ## 11. Fidelity and licensing
 
@@ -1419,7 +1419,7 @@ audio.
 - **Against freedv-backend `v2.0.0`**, six of the eight vendored files are byte-identical.
   `rade_text.cpp` and `rade_text.h` differ in debug BER statistics, a deleted copy constructor and
   an RX-side check that skips combining on block counts the transmitter's cycle rules out. None
-  of that changes the wire format. The pin moves to the tag before merge (§14).
+  of that changes the wire format. The pin moves to the tag before the implementation PR opens (§14).
 - **Opus.** AetherSDR vendors the unmodified Opus 1.6.1 release, checks its SHA-256 at build time
   and downloads nothing. It is the release `rade_c` v2.0.0 is built with. The codec needs only the
   buffer-size change above, and the patch script stops the build unless it finds exactly one
@@ -1519,7 +1519,9 @@ changes, and it is not evidence for or against a build change.
 
 1. **Done:** development on the fork, rebased on current `main`; the backend refactor; the rade_c
    v2.0.0 re-vendor; the CPU-dispatch fix; Windows and Linux builds with V2 on and off.
-2. **The `[RFC]` issue.** No PR before it is approved (GOVERNANCE).
+2. **The `[RFC]` issue.** No PR before it is approved (GOVERNANCE). **Before the PR opens**, the
+   text-channel pin also moves to freedv-backend `v2.0.0`, so that everything after it, the on-air
+   interop test included, runs on FreeDV's released callsign code.
 3. **The implementation PR makes the cut, opened as a draft.** `ENABLE_RADE_V2` defaults ON,
    which turns V1 off. No workflow sets the option, so every existing CI and packaging job then
    builds V2 and none builds V1. That is the hard cut, with V2 coverage on every platform. The
@@ -1528,7 +1530,7 @@ changes, and it is not evidence for or against a build change.
    `AETHER_SHARED_CORE=ON`, which nobody has built. The PR also replaces the RADE V1 user
    documentation with `RAD2`'s, and reports `RAD2` to FreeDV Reporter (§9.3).
 4. **Before it leaves draft:** the items owed in §13, including the on-air interop test against
-   freedv-gui 3.0.0, and the text-channel pin moved to freedv-backend `v2.0.0`.
+   freedv-gui 3.0.0.
 5. **A follow-up PR removes V1's code**, unbuilt since the cut: `RADEEngine`, `third_party/radae`,
    V1's DAX tap, its slice muting and PTT intercept layers, and the V1-only UI paths. It is separate
    so that the implementation PR stays reviewable. After the cut, AetherSDR has no RADE over
