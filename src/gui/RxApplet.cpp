@@ -350,15 +350,8 @@ void RxApplet::buildUI()
             }
             const QString cur = slice->rxAntenna();
             // A station switch with no radio port beside it is the whole list.
-            QStringList menuOptions =
-                published || !station ? rxAntennaOptions() : QStringList{};
-            if (m_kiwiSdrManager) {
-                for (const QString& ant : m_kiwiSdrManager->virtualAntennaTokens()) {
-                    if (!ant.isEmpty() && !menuOptions.contains(ant)) {
-                        menuOptions.append(ant);
-                    }
-                }
-            }
+            QStringList menuOptions = withKiwiReceivers(
+                published || !station ? rxAntennaOptions() : QStringList{});
             if (menuOptions.isEmpty() && !station) {
                 menuOptions << QStringLiteral("ANT1") << QStringLiteral("ANT2");
             }
@@ -2638,6 +2631,28 @@ QStringList RxApplet::rxAntennaOptions() const
     return options;
 }
 
+QStringList RxApplet::withKiwiReceivers(QStringList options) const
+{
+    if (m_kiwiSdrManager) {
+        for (const QString& ant : m_kiwiSdrManager->virtualAntennaTokens()) {
+            if (!ant.isEmpty() && !options.contains(ant)) {
+                options.append(ant);
+            }
+        }
+    }
+    return options;
+}
+
+QString RxApplet::currentRxAntennaChoice() const
+{
+    if (!m_slice) { return {}; }
+    const QString profileId = m_kiwiSdrManager
+        ? m_kiwiSdrManager->assignedProfileForSlice(m_slice->sliceId())
+        : QString();
+    return profileId.isEmpty() ? m_slice->rxAntenna()
+                               : m_kiwiSdrManager->virtualAntennaToken(profileId);
+}
+
 QStringList RxApplet::txAntennaOptions() const
 {
     if (m_radioModel && m_radioModel->isConnected()
@@ -3303,7 +3318,7 @@ void RxApplet::applyFilterPreset(int widthHz)
 
 bool RxApplet::selectRxAntenna(const QString& token)
 {
-    if (!m_slice || token.isEmpty() || !rxAntennaOptions().contains(token)) return false;
+    if (!m_slice || token.isEmpty() || !rxAntennaChoices().contains(token)) return false;
     const QString profileId = m_kiwiSdrManager
         ? m_kiwiSdrManager->profileIdForVirtualAntennaToken(token)
         : QString();

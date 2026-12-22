@@ -106,8 +106,9 @@ public:
     // The antenna choices the RX/TX antenna menus offer, and a pick from them
     // through the same path as the menu. False when there is no slice or the
     // token is not offered.
-    QStringList rxAntennaChoices() const { return rxAntennaOptions(); }
+    QStringList rxAntennaChoices() const { return withKiwiReceivers(rxAntennaOptions()); }
     QStringList txAntennaChoices() const { return txAntennaOptions(); }
+    QString currentRxAntennaChoice() const;
     bool selectRxAntenna(const QString& token);
     bool selectTxAntenna(const QString& token);
 
@@ -200,6 +201,7 @@ private:
     void updateFreqLabel();
     void scheduleFrequencyAnnouncement(const QString& text);
     QStringList rxAntennaOptions() const;
+    QStringList withKiwiReceivers(QStringList options) const;
     QStringList txAntennaOptions() const;
     QString antennaMenuLabel(const QString& token, const QStringList& options) const;
 

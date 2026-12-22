@@ -609,7 +609,7 @@ void MainWindow::registerControlActions()
                     .transmitSetup());
     }
 
-    // ── Antennas: pick by position in the radio's own list, or step ────
+    // ── Antennas: pick by position in the menu's list, or step ─────
     // Position N is the Nth choice the RX/TX antenna menu offers, so the
     // binding means the same thing on any radio that lists antennas.
     const auto rxApplet = [this]() -> RxApplet* {
@@ -642,7 +642,7 @@ void MainWindow::registerControlActions()
         const bool tx = ap.tx;
         const int n = ap.n;
         reg.add(A::trigger(ap.key, ap.midiId, ap.name, ap.category,
-                           [this, antennaChoices, pickAntenna, tx, n](float) {
+                           [this, rxApplet, antennaChoices, pickAntenna, tx, n](float) {
                                const QStringList choices = antennaChoices(tx);
                                auto* s = activeSlice();
                                if (!s || choices.isEmpty()) return;
@@ -650,7 +650,8 @@ void MainWindow::registerControlActions()
                                    if (n <= choices.size()) pickAntenna(tx, choices.at(n - 1));
                                    return;
                                }
-                               const int at = choices.indexOf(tx ? s->txAntenna() : s->rxAntenna());
+                               const int at = choices.indexOf(tx ? s->txAntenna()
+                                                              : rxApplet()->currentRxAntennaChoice());
                                pickAntenna(tx, choices.at((at + 1) % choices.size()));
                            })
                     .inMidiCategory(ap.midiCategory)
