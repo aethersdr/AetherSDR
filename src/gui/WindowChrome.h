@@ -249,6 +249,31 @@ inline QRect savedNativeClientRect(const QJsonObject& doc, const QString& role, 
     return QRect(n[0], n[1], n[2], n[3]);  // invalid when empty
 }
 
+enum class NativeRectSource { None, Client, NormalPlacement };
+
+inline NativeRectSource nativeRectSource(Qt::WindowFlags flags, Qt::WindowStates state,
+                                         bool hasResizeFrame)
+{
+    if (!flags.testFlag(Qt::ExpandedClientAreaHint) || state.testFlag(Qt::WindowMinimized)
+        || (state.testFlag(Qt::WindowFullScreen) && !hasResizeFrame)) {
+        return NativeRectSource::None;
+    }
+    return state.testFlag(Qt::WindowMaximized) ? NativeRectSource::NormalPlacement
+                                               : NativeRectSource::Client;
+}
+
+inline QRect screenRectFromPlacement(const QRect& placement, const QRect& monitor,
+                                     const QRect& workArea)
+{
+    return placement.translated(workArea.topLeft() - monitor.topLeft());
+}
+
+inline QRect placementFromScreenRect(const QRect& screenRect, const QRect& monitor,
+                                     const QRect& workArea)
+{
+    return screenRect.translated(monitor.topLeft() - workArea.topLeft());
+}
+
 // Windows 11's native resize band is in device pixels. Round up when
 // reserving logical space for controls so a fractional scale cannot clip
 // the last pixel (#7077). The caption occupies the top edge.

@@ -3901,6 +3901,11 @@ void MainWindow::applyWindowsCaptionStyles()
     }
 }
 
+static QRect rectFromNative(const RECT& r)
+{
+    return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+}
+
 QRect MainWindow::nativeClientRect() const
 {
     HWND hwnd = reinterpret_cast<HWND>(winId());
@@ -3928,10 +3933,57 @@ void MainWindow::setNativeClientRect(const QRect& client)
                  SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
 }
 
-bool MainWindow::nativeClientRectRestorable() const
+QRect MainWindow::nativeNormalRect() const
 {
-    return isVisible() && windowFlags().testFlag(Qt::ExpandedClientAreaHint)
-        && !(windowState() & (Qt::WindowMinimized | Qt::WindowMaximized | Qt::WindowFullScreen));
+    HWND hwnd = reinterpret_cast<HWND>(winId());
+    WINDOWPLACEMENT placement{};
+    placement.length = sizeof(placement);
+    if (!hwnd || !GetWindowPlacement(hwnd, &placement)) {
+        return {};
+    }
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(MonitorFromRect(&placement.rcNormalPosition, MONITOR_DEFAULTTONEAREST),
+                         &info)) {
+        return {};
+    }
+    return WindowChrome::screenRectFromPlacement(rectFromNative(placement.rcNormalPosition),
+                                                 rectFromNative(info.rcMonitor),
+                                                 rectFromNative(info.rcWork));
+}
+
+void MainWindow::setNativeNormalRect(const QRect& normal)
+{
+    HWND hwnd = reinterpret_cast<HWND>(winId());
+    if (!hwnd || !normal.isValid() || !IsZoomed(hwnd)) {
+        return;
+    }
+    const RECT target{normal.x(), normal.y(),
+                      normal.x() + normal.width(), normal.y() + normal.height()};
+    const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    WINDOWPLACEMENT placement{};
+    placement.length = sizeof(placement);
+    if (MonitorFromRect(&target, MONITOR_DEFAULTTONULL) != monitor
+        || !GetMonitorInfoW(monitor, &info) || !GetWindowPlacement(hwnd, &placement)) {
+        return;
+    }
+    const QRect rect = WindowChrome::placementFromScreenRect(
+        normal, rectFromNative(info.rcMonitor), rectFromNative(info.rcWork));
+    placement.rcNormalPosition = RECT{rect.x(), rect.y(),
+                                      rect.x() + rect.width(), rect.y() + rect.height()};
+    SetWindowPlacement(hwnd, &placement);
+}
+
+WindowChrome::NativeRectSource MainWindow::nativeRectSource() const
+{
+    if (!isVisible()) {
+        return WindowChrome::NativeRectSource::None;
+    }
+    const LONG_PTR style = GetWindowLongPtr(reinterpret_cast<HWND>(winId()), GWL_STYLE);
+    return WindowChrome::nativeRectSource(windowFlags(), windowState(),
+                                          (style & WS_THICKFRAME) != 0);
 }
 
 void MainWindow::saveNativeClientRect(const QString& role)
@@ -3939,7 +3991,10 @@ void MainWindow::saveNativeClientRect(const QString& role)
     auto& s = AppSettings::instance();
     QJsonObject doc = QJsonDocument::fromJson(
         s.value(WindowChrome::kNativeGeometryKey).toString().toUtf8()).object();
-    const QRect client = nativeClientRectRestorable() ? nativeClientRect() : QRect();
+    const WindowChrome::NativeRectSource source = nativeRectSource();
+    const QRect client = source == WindowChrome::NativeRectSource::Client ? nativeClientRect()
+        : source == WindowChrome::NativeRectSource::NormalPlacement ? nativeNormalRect()
+                                                                    : QRect();
     if (client.isValid()) {
         doc = WindowChrome::withNativeClientRect(doc, role, client, devicePixelRatioF());
     } else {
@@ -3951,14 +4006,17 @@ void MainWindow::saveNativeClientRect(const QString& role)
 
 void MainWindow::restoreNativeClientRect(const QString& role)
 {
-    if (!nativeClientRectRestorable()) {
+    const WindowChrome::NativeRectSource source = nativeRectSource();
+    if (source == WindowChrome::NativeRectSource::None) {
         return;
     }
     const QJsonObject doc = QJsonDocument::fromJson(
         AppSettings::instance().value(WindowChrome::kNativeGeometryKey).toString().toUtf8())
         .object();
     const QRect saved = WindowChrome::savedNativeClientRect(doc, role, devicePixelRatioF());
-    if (saved.isValid()) {
+    if (source == WindowChrome::NativeRectSource::NormalPlacement) {
+        setNativeNormalRect(saved);
+    } else {
         setNativeClientRect(saved);
     }
 }
@@ -4474,8 +4532,9 @@ void MainWindow::closeEvent(QCloseEvent* event)
     s.setValue("MainWindowState",   saveState().toBase64());
 #ifdef Q_OS_WIN
     // Read back on the next launch by reapplyStartupGeometryAfterShow(). A
-    // maximized close keeps the last normal rect rather than erasing it.
-    if (nativeClientRectRestorable()) {
+    // minimized or full-screen close keeps the last normal rect rather than
+    // erasing it.
+    if (nativeRectSource() != WindowChrome::NativeRectSource::None) {
         saveNativeClientRect(QStringLiteral("main"));
     }
 #endif
