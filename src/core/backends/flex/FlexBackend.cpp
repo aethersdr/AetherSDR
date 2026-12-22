@@ -1039,9 +1039,13 @@ RadioCapabilities FlexBackend::capabilities() const
         caps.waveformEnvControl = RadioCapabilities::WaveformEnvControl{};
     }
     // A client-hosted waveform (`waveform create` on this connection, its
-    // streams as UDP to the radio) on a LAN session; SmartLink carries no path
-    // for the streams. Measured on a FLEX-8400; the D-STAR helper uses the same
-    // API from a PC against every SmartSDR platform, so no platform is excluded.
+    // streams as UDP to the radio), on a LAN session only, which includes a VPN
+    // to the radio's network. LAN-only is a deliberate trade-off (design doc §6
+    // decision 11). Over SmartLink the radio accepts the registration and offers
+    // the mode, but sends no waveform data down SmartLink's UDP path (measured on
+    // a FLEX-8400, §16 Q12), so the mode is not offered there. No platform is
+    // excluded: the D-STAR helper uses the same API from a PC against every
+    // SmartSDR platform.
     if (!m_wanMode) {
         caps.waveformHost = RadioCapabilities::WaveformHost{1};
     }
