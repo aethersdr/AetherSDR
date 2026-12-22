@@ -12869,6 +12869,38 @@ add_test(NAME vfo_meter_overlay_invalidation_test
 set_tests_properties(vfo_meter_overlay_invalidation_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_executable(vfo_frequency_size_test
+    tests/vfo_frequency_size_test.cpp
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
+    src/gui/FrequencyEntryParser.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
+    $<TARGET_OBJECTS:aether_test_slice_color_manager>
+    $<TARGET_OBJECTS:aether_test_slice_label>
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
+    src/gui/SmartMtrConfig.cpp
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
+)
+target_include_directories(vfo_frequency_size_test PRIVATE src tests)
+target_compile_definitions(vfo_frequency_size_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(vfo_frequency_size_test PRIVATE
+    aethercore Qt6::Widgets Qt6::Test
+)
+add_test(NAME vfo_frequency_size_test
+         COMMAND vfo_frequency_size_test)
+set_tests_properties(vfo_frequency_size_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Socket-free: the VFO DAX list names a reserved slot's channel (#7139).
 add_executable(vfo_dax_reserved_test
     tests/vfo_dax_reserved_test.cpp

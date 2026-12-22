@@ -17,6 +17,7 @@
 
 #include "core/KiwiSdrProtocol.h"
 #include "core/backends/RadioCapabilities.h"
+#include "gui/VfoDisplayDefaults.h"
 
 class QPushButton;
 class ScrollableLabel;
@@ -700,7 +701,16 @@ public:
     static void setDefaultFilterEdgesHidden(bool hide);
     void setMarkerWidth(int widthPx, bool persist = true);
     void setFilterEdgesHidden(bool hide, bool persist = true);
+    void setFrequencySize(VfoDisplayDefaults::FrequencySize size);
 private:
+    void applyFrequencySize();
+    void updateFrequencyGeometry();
+    VfoDisplayDefaults::FrequencySize m_frequencySize{
+        VfoDisplayDefaults::FrequencySize::Small};
+    int m_freqStackBaseWidth{0};
+    int m_freqMhzDigits{2};
+    int m_expandedWidth{WIDGET_W};
+    int m_positionedWidth{0};
     int  m_markerWidth{1};
     bool m_filterEdgesHidden{false};
     // Marker: single button cycling Off → 1 px → 3 px on click.  Label
