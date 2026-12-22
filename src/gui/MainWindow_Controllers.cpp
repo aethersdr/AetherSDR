@@ -9,6 +9,7 @@
 #include "models/AntennaAnalyzerModel.h"
 
 #include "FlexControlDialog.h"
+#include "FlexControlKnobPress.h"
 #include "FramelessMessageBox.h"
 #include "MainWindowHelpers.h"
 #include "MidiTxDispatch.h"
@@ -505,17 +506,18 @@ void MainWindow::handleFlexControlButton(int button, int action)
 void MainWindow::handleFlexControlButton(int button, int action,
                                         const std::shared_ptr<TxController>& controller)
 {
-    // Knob press while a wheel function is active returns to frequency mode (#1354).
-    if (button == 4 && action == 0 && m_flexWheelMode != FlexWheelMode::Frequency) {
+    const QString actionName = flexControlButtonAction(button, action);
+    FlexWheelMode requestedWheelMode = FlexWheelMode::Frequency;
+    const bool actionControlsWheel = flexWheelModeForAction(actionName, requestedWheelMode);
+    // An unconfigured knob press while a wheel function is active returns to frequency mode.
+    if (button == 4 && action == 0 && m_flexWheelMode != FlexWheelMode::Frequency
+        && flexKnobTapReturnsToTuning(
+            actionName, actionControlsWheel && requestedWheelMode == m_flexWheelMode)) {
         m_flexWheelMode = FlexWheelMode::Frequency;
         setFlexControlHardwareIndicator(0);
         syncFlexControlDialog();
         return;
     }
-
-    const QString actionName = flexControlButtonAction(button, action);
-    FlexWheelMode requestedWheelMode = FlexWheelMode::Frequency;
-    const bool actionControlsWheel = flexWheelModeForAction(actionName, requestedWheelMode);
     if (button >= 1 && button <= 3 && action == 0 && !actionControlsWheel) {
         m_flexWheelMode = FlexWheelMode::Frequency;
         setFlexControlHardwareIndicator(0);
