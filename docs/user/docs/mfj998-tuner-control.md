@@ -29,7 +29,7 @@ AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune on
 1. Open **Settings → Radio Setup... → Peripherals**, click **Add** and pick **MFJ-998 IntelliTuner**.
 2. Pick the tuner's port in **Address/Serial Port** and click **Connect**.
 3. Under **MFJ-998 options**, choose what AetherSDR may do:
-   - **Read L, C, antenna and relay** (on by default): reads the tuner's settings, including AUTO / SEMI and StickyTune, while it is idle and the radio is receiving. They are read again after every over, once a minute, and whenever the tuner's power reports show the network, the antenna, the amplifier relay or AUTO / SEMI changing (front panel, memory recall, AUTO). A change that comes in while AetherSDR is reading the tuner or sending a command is read once that finishes.
+   - **Read L, C, antenna and relay** (on by default): reads the tuner's settings, including AUTO / SEMI and StickyTune, while it is idle and the radio is receiving. L, C and the capacitor side are also read once on the air, about 0.3 seconds after a tune ends with RF still on. They are read again after every over, once a minute, and whenever the tuner's power reports show the network, the antenna, the amplifier relay or AUTO / SEMI changing (front panel, memory recall, AUTO). A change that comes in while AetherSDR is reading the tuner or sending a command is read once that finishes.
    - **Allow TUNE** (off by default): enables the applet's **TUNE** key.
    - **Allow control writes** (off by default): enables the L and C steps, the capacitor side, **BYPASS** / **RESTORE**, antenna, amplifier relay, AUTO / SEMI and **STORE**. With control writes off, AetherSDR writes nothing to the tuner.
 4. The **MFJ** button appears in the applet bar, under **Transmit**, while the port is open.
@@ -84,6 +84,8 @@ An L or C change made on the air may not last: after you unkey and key again, th
 **STORE** saves the L and C in use in the tuner's memory for this frequency. It is sent only when you press it. For 3 seconds afterwards the key shows the result: green **ACK'D** when the tuner acknowledged it, red **NO REPLY** when it did not answer (it is not sent again). An acknowledgement does not prove the memory changed: the tuner's memory cannot be read back, and the tuner does not store a setting over SWR 3.0. One beep from the tuner means the memory was overwritten.
 
 **C TX** / **C ANT** shows which side of the coil the capacitor bank is on, the transmitter side or the antenna side. Press it to switch sides. It works only while the radio receives.
+
+While you transmit, power, SWR, NET IN / NET BYP, AMP and AUTO / SEMI stay current. L, C and the capacitor side update after a tune; any other change to them, such as a stored match the tuner recalls at key-down, shows after you unkey. StickyTune and the last measured frequency also update after you unkey.
 
 **AMP** shows the tuner's amplifier relay setting: **AMP ON** or **AMP OFF**. An orange **AMP HELD** means the setting is on but the tuner reports the amplifier held off, as it does while tuning and when the SWR is over its Amp Bypass SWR setting (default 2.0). It can stay held after you unkey; a tune that ends at a low SWR normally clears it. AMP HELD follows a status bit seen in use and not documented by MFJ: it is shown for information only and blocks nothing. Do not rely on it to know that the amplifier cannot key. The tooltip shows both status bits.
 
@@ -161,7 +163,7 @@ AetherSDR talks to the tuner at 4800 baud only. If the speed was changed on the 
 
 ### L and C show a dash
 
-The tuner has not been read yet. Reads run only while the tuner is idle, the radio is receiving and the line has been quiet briefly; the first read comes about half a second after the tuner goes back to sleep. Check that **Read L, C, antenna and relay** is on, then wait a moment after unkeying.
+The tuner has not been read yet. Apart from SWR and the read after a tune, reads run only while the tuner is idle, the radio is receiving and the line has been quiet briefly; the first read comes about half a second after the tuner goes back to sleep. Check that **Read L, C, antenna and relay** is on, then wait a moment after unkeying.
 
 ### L, C, STORE or TUNE are refused on the air
 

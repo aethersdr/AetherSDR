@@ -8,7 +8,7 @@
 // The fake tuner follows the captures behind the protocol reference: asleep
 // it answers only a 00 (FA and a no-power record); on the air a frame is
 // taken only after a 00; replies come 35 ms after the frame; it sleeps (FB)
-// ~100 ms after the last byte with no RF. Runs in real time (about a minute).
+// ~100 ms after the last byte with no RF. Runs in real time (about three minutes).
 
 #include "core/Mfj998Connection.h"
 
@@ -99,6 +99,7 @@ public:
     int swrTenths = 12;   // SWR on the air
     bool records = true;  // power records while RF is on
     QSet<quint8> muteNext;  // carried out, reply lost (once per function)
+    int muteRead = -1;      // this read (function << 8 | selector) gets no reply, once
     int deafAfter = -1;     // carried out, then nothing answered for 6 s (once)
     qint64 deafUntil = -1;  // answers nothing until then
     QList<QByteArray> frames;
@@ -314,6 +315,10 @@ private:
             rep = rf ? frame(0x06, 0x01, 0, 0) : frame(0x06, 0x01, 0x80, 0);
         } else {
             rep = frame(0x00, 0x01, 1, 0);
+        }
+        if (muteRead == (b1 << 8 | b2)) {
+            muteRead = -1;
+            return;
         }
         if (muteNext.remove(b1)) {
             return;  // carried out, the reply lost
@@ -738,8 +743,8 @@ void testRefreshOwed()
     }
 }
 
-// STORE never saves a bypass, by the live network bit: C and L are not read
-// on the air.
+// STORE never saves a bypass, by the live network bit: on the air C and L are
+// read only after a tune.
 void testStoreLiveNetwork()
 {
     {
@@ -769,7 +774,8 @@ void testStoreLiveNetwork()
         r.tuner->lSteps = 2;
         r.tuner->net = true;
         r.tuner->finishTune();
-        waitMs(700);
+        // The network bit comes with the next report, before the read after the tune.
+        waitFor([&r]() { return r.network() == QLatin1String("in"); }, 1000);
         const int shown = r.lc().value("cPf").toInt(-1);
         QString a;
         waitFor([&]() { a = r.control(C::StoreMemory); return a != QLatin1String("busy"); }, 2000);
@@ -827,6 +833,104 @@ void testAmpRelayFlag()
            waitFor([&r]() { return !r.lc().value("ampRelay").toBool(true); }, 8000));
 }
 
+// C, L and the side are read once after a tune that ends with RF still on;
+// a command goes first, and a lost reply is not asked for again.
+void testReadAfterTune()
+{
+    Rig r;
+    r.idleRead();
+    auto tuneTo = [&r](int c, int l) {
+        r.tuner->startAutoTune();
+        waitMs(300);
+        r.tuner->cSteps = c;
+        r.tuner->lSteps = l;
+        r.tuner->frames.clear();
+        r.tuner->finishTune();
+    };
+    auto reads = [&r]() {
+        return r.tuner->count(0x10, 0x41) + r.tuner->count(0x10, 0x42) + r.tuner->count(0x11, 0x02);
+    };
+    r.key(95, true);
+    r.tuner->side = 1;
+    tuneTo(20, 30);
+    const bool shown = waitFor([&r]() {
+        const QJsonObject lc = r.lc();
+        return lc.value("cPf").toInt() == 310 && qAbs(lc.value("lUh").toDouble() - 2.85) < 0.001
+            && lc.value("cSide").toString() == QLatin1String("antenna");
+    }, 1500);
+    report("read after a tune: C, L and the side shown while still keyed", shown);
+    waitMs(1500);
+    report("read after a tune: each read once, nothing written", reads() == 3 && r.tuner->count(0x02) == 0
+           && r.tuner->count(0x03) == 0 && r.tuner->count(0x30) == 0, QString::number(reads()));
+
+    tuneTo(24, 9);
+    waitFor([&r]() { return r.tuner->count(0x10, 0x41) == 1; }, 1500);
+    const QString a = r.control(C::LUp);
+    r.done(QStringLiteral("L up"));
+    waitMs(700);
+    int step = -1, side = -1;
+    for (int i = 0; i < r.tuner->frames.size(); ++i) {
+        const QByteArray& f = r.tuner->frames.at(i);
+        if (quint8(f[2]) == 0x03) {
+            step = i;
+        } else if (quint8(f[2]) == 0x11 && quint8(f[3]) == 0x02) {
+            side = i;
+        }
+    }
+    report("read after a tune: an L step goes next and the reads are dropped",
+           a == QLatin1String("accepted") && step >= 0 && side < 0 && r.tuner->count(0x03) == 1 && r.tuner->lSteps == 10, a);
+
+    waitMs(1500);
+    tuneTo(28, 9);
+    r.tuner->muteRead = 0x1041;
+    waitFor([&r]() { return r.tuner->count(0x10, 0x41) == 1; }, 1500);
+    const QString b = r.control(C::LUp);
+    report("read after a tune: no answer to it does not lose the L step", b == QLatin1String("accepted")
+           && r.done(QStringLiteral("L up")) && r.tuner->count(0x03) == 1 && r.tuner->lSteps == 10,
+           r.last().value("result").toString());
+    waitMs(1500);
+    report("read after a tune: not asked again on the air", r.tuner->count(0x10, 0x41) == 1);
+
+    tuneTo(30, 9);
+    waitMs(100);
+    r.tuner->startAutoTune();
+    waitMs(1500);
+    report("read after a tune: none while another tune runs", reads() == 0, QString::number(reads()));
+    r.tuner->finishTune();
+    waitMs(50);
+    r.unkey();
+    waitMs(3000);  // the read after the over
+    r.tuner->frames.clear();
+    r.key(95, false);
+    waitMs(800);
+    report("read after a tune: RF off drops it, none at the next key-down", reads() == 0, QString::number(reads()));
+    r.unkey();
+}
+
+// AUTO / SEMI and the amplifier relay changed at the front panel while keyed
+// show from the power reports, with nothing sent.
+void testLiveSettings()
+{
+    Rig r;
+    r.idleRead();
+    waitFor([&r]() { return r.lc().value("mode").toString() == QLatin1String("auto"); }, 8000);
+    r.key(95, false);
+    r.tuner->frames.clear();
+    r.tuner->mode = 1;
+    r.tuner->relay = 0;
+    const bool shown = waitFor([&r]() {
+        return r.lc().value("mode").toString() == QLatin1String("semi") && !r.lc().value("ampRelay").toBool(true);
+    }, 1000);
+    report("on the air: SEMI and AMP OFF show from the power reports", shown);
+    report("on the air: neither setting was read", r.tuner->count(0x11) == 0);
+    r.tuner->mode = 0;
+    r.tuner->relay = 1;
+    report("on the air: AUTO and AMP ON show again", waitFor([&r]() {
+        return r.lc().value("mode").toString() == QLatin1String("auto") && r.lc().value("ampRelay").toBool(false);
+    }, 1000));
+    r.unkey();
+}
+
 // A command on the line when the port closes does not stay "sending".
 void testCloseMidCommand()
 {
@@ -861,6 +965,8 @@ int main(int argc, char** argv)
     testStoreLiveNetwork();
     testTuneAnswerWindow();
     testAmpRelayFlag();
+    testReadAfterTune();
+    testLiveSettings();
     testCloseMidCommand();
     std::printf("%s\n", g_failed ? "FAILED" : "ALL PASSED");
     return g_failed ? 1 : 0;

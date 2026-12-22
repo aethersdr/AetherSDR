@@ -77,6 +77,12 @@ and `TransmitModel::tuneChanged`.
 - **Flag changes:** a change of the network (0x10), antenna (0x01), SEMI
   (0x20) or amplifier relay (0x08) flag bit, from the front panel, AUTO, a memory recall or a command,
   makes the connection read the tuner again once the line is quiet.
+  On the air, AUTO / SEMI and the relay setting are shown from those bits.
+- **Read after a tune:** a tune that ends with RF still on is followed, 300 ms
+  later and right after a power report, by one read each of C, L, the side and
+  SWR (`10 41`, `10 42`, `11 02`, `10 40`). A command goes ahead of them and
+  drops the rest; another tune or RF going off stops them; a lost reply is not
+  asked for again. No other settings are read on the air.
 - **Refresh owed:** a refresh asked for while a read pass or a command is on
   the line is kept (`m_refreshOwed`) and runs once, half a second after that
   work ends. Several become one. The connection's own wakes and sleeps never
@@ -183,7 +189,7 @@ refuse anyway.
     RF, or not yet measured, STORE is sent;
   - refused when the network bit reads bypassed, or C and L both read 0 (RFC
     condition 4), because the tuner would store the bypass as a match. C and
-    L are not read on the air: a 0 / 0 read before a tune or before the
+    L are read on the air only after a tune: a 0 / 0 read before a tune or before the
     network engaged does not count. Checked again just before the frame;
   - refused until C and L have been read.
 

@@ -83,6 +83,7 @@ void Mfj998Connection::close()
     m_zeroAtMs = -1;
     m_lastRfMs = -1;
     m_lastFlags = -1;
+    m_lcAirReadDueMs = -1;
     m_refreshOwed = false;
     m_verifyPending = false;  // a held state stays held until read
     m_reopenTimer->stop();
@@ -178,6 +179,7 @@ void Mfj998Connection::tryOpen()
             m_decoder.reset();
             m_tracker.reset();
             m_tunePending = false;
+            m_lcAirReadDueMs = -1;
             invalidateRestore(QStringLiteral("the tuner was disconnected"));
             dropPendingCommand();
             m_overEndTimer->stop();
@@ -300,7 +302,11 @@ void Mfj998Connection::onReadyRead()
                 // The on-air SWR read goes right after a fresh report, at
                 // most once a second: the request is answered before the
                 // tuner's next report (v0.7 design: one read per report).
-                if (m_swrReadAtMs < 0 || now - m_swrReadAtMs >= 1000) {
+                if (m_lcAirReadDueMs >= 0 && now >= m_lcAirReadDueMs) {
+                    QTimer::singleShot(0, this, [this]() {
+                        readOnAir({ Mfj998::Query::Capacitance, Mfj998::Query::Inductance, Mfj998::Query::CSide, Mfj998::Query::Swr });
+                    });
+                } else if (m_swrReadAtMs < 0 || now - m_swrReadAtMs >= 1000) {
                     m_swrReadAtMs = now;
                     QTimer::singleShot(0, this, &Mfj998Connection::readSwrOnAir);
                 }
@@ -559,6 +565,14 @@ void Mfj998Connection::onReadyRead()
             if (st.tunesCompleted != before.tunesCompleted || (before.network == 0 && st.network == 1)) {
                 m_matchSinceMs = now;
             }
+            // A tune that ended with RF still on: C, L and the side are read
+            // once, on this carrier. RF going off drops it (the read after
+            // every over follows), and so does another tune.
+            if (st.tunesCompleted != before.tunesCompleted) {
+                m_lcAirReadDueMs = now + kLcAfterTuneMs;
+            } else if (st.tuning || !st.awake) {
+                m_lcAirReadDueMs = -1;
+            }
         }
         if (m_overOpen && m_tracker.status().swrAtMs != before.swrAtMs) {
             m_over.swrTenths = m_tracker.status().swrTenths;
@@ -792,7 +806,7 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
         if (st.tuningMode < 0) {
             return refuse("modeunknown");
         }
-        if (st.tuningMode != 1) {
+        if (Mfj998::tuningModeNow(st) != 1 || st.tuningMode != 1) {
             return refuse("ampoffauto");  // SEMI first
         }
     }
@@ -815,6 +829,7 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
             return refuse("busy");
         }
     }
+    dropAirReads();
     QVector<Op> ops = controlOps(c, value, hot);
     if (ops.isEmpty()) {
         return refuse("range");
@@ -960,8 +975,8 @@ bool Mfj998Connection::storeWouldSaveBypass() const
 void Mfj998Connection::pollStep()
 {
     const bool awake = m_tracker.status().awake;
-    // The on-air SWR read means something only with RF, and never during a
-    // tune (reads pause while the tuner tunes).
+    // On-air reads go only with RF, and never during a tune (reads pause
+    // while the tuner tunes).
     while (!m_pollQueue.isEmpty() && m_pollQueue.first().airRead
         && (!awake || m_tracker.status().tuning)) {
         m_pollQueue.removeFirst();
@@ -1091,8 +1106,8 @@ void Mfj998Connection::sendInWindow(quint32 gen)
     noteSent(head);
     m_rfRecordLogged = false;
     if (head.airRead) {
-        // Once a second while keyed: the debug log only.
-        qCDebug(lcMfj998).noquote() << "MFJ-998: SWR read (on the air) -" << head.frame.toHex(' ').toUpper();
+        // SWR goes once a second while keyed: the debug log only.
+        qCDebug(lcMfj998).noquote() << "MFJ-998:" << opName(head) << "(on the air) -" << head.frame.toHex(' ').toUpper();
     } else if (head.write || head.hot) {
         qCInfo(lcMfj998).noquote() << "MFJ-998:" << opName(head)
                                    << (head.hot ? (head.write ? "(on the air) -" : "read-back (on the air) -") : "-")
@@ -1157,9 +1172,15 @@ void Mfj998Connection::pollTimeout()
         break;
     case PollState::WaitReply:
         if (!m_pollQueue.isEmpty() && m_pollQueue.first().airRead) {
-            // The on-air SWR read: the next one comes in a second.
-            qCDebug(lcMfj998).noquote() << "MFJ-998: SWR read on the air - no reply";
-            endPoll(nullptr);
+            // Not sent again on the air: SWR is read every second, C / L after the over.
+            qCDebug(lcMfj998).noquote() << "MFJ-998:" << opName(m_pollQueue.first()) << "(on the air) - no reply";
+            m_pollQueue.removeFirst();
+            dropAirReads();
+            if (m_pollQueue.isEmpty()) {
+                endPoll(nullptr);
+            } else {
+                pollStep();  // a command pressed meanwhile still goes
+            }
             break;
         }
         if (!m_pollQueue.isEmpty() && !m_pollQueue.first().write && m_port
@@ -1657,6 +1678,21 @@ bool Mfj998Connection::requestRestore(QString* reason)
 // or a command, and only with fresh RF evidence (FA alone is not RF).
 void Mfj998Connection::readSwrOnAir()
 {
+    readOnAir({ Mfj998::Query::Swr });
+}
+
+void Mfj998Connection::dropAirReads()
+{
+    const bool inFlight = m_pollState == PollState::WaitReply;
+    for (int i = m_pollQueue.size() - 1; i >= (inFlight ? 1 : 0); --i) {
+        if (m_pollQueue.at(i).airRead) {
+            m_pollQueue.removeAt(i);
+        }
+    }
+}
+
+void Mfj998Connection::readOnAir(const QVector<Mfj998::Query>& queries)
+{
     const Mfj998::Status& st = m_tracker.status();
     const qint64 now = m_clock.elapsed();
     const bool rf = m_tunerPowerAtMs >= 0 && now - m_tunerPowerAtMs <= 1500 && m_tunerPowerW > 0.2;
@@ -1666,10 +1702,19 @@ void Mfj998Connection::readSwrOnAir()
     if (m_pollState != PollState::Idle) {
         return;
     }
-    Op op = readOp(Mfj998::Query::Swr);
-    op.hot = true;
-    op.airRead = true;
-    enqueue({ op });
+    QVector<Op> ops;
+    for (Mfj998::Query q : queries) {
+        Op op = readOp(q);
+        op.hot = true;
+        op.airRead = true;
+        op.label = q == Mfj998::Query::Swr ? QStringLiteral("SWR read") : QStringLiteral("read after the tune");
+        ops.append(op);
+    }
+    if (queries.first() != Mfj998::Query::Swr) {
+        m_lcAirReadDueMs = -1;
+        m_swrReadAtMs = now;
+    }
+    enqueue(ops);
 }
 
 // On the air the tuner is awake and no wake byte went before a frame - and
@@ -1821,8 +1866,9 @@ bool Mfj998Connection::requestTune(QString* reason)
     if (!m_unknownWhy.isEmpty()) {
         return refuse("stateunknown");
     }
-    // The on-air SWR read gives way to the operator's request.
-    if (m_pollState != PollState::Idle && m_pollQueue.size() == 1 && m_pollQueue.first().airRead) {
+    // On-air reads give way to the operator's request.
+    if (m_pollState != PollState::Idle && !m_pollQueue.isEmpty()
+        && std::all_of(m_pollQueue.cbegin(), m_pollQueue.cend(), [](const Op& op) { return op.airRead; })) {
         endPoll(nullptr);
     }
     if (m_pollState != PollState::Idle) {

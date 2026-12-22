@@ -175,6 +175,7 @@ private:
     // settings write, a recall, an antenna or engaged change), and when this
     // over's last 10 40 reading came.
     qint64 m_networkChangedMs = 0;
+    qint64 m_lcAirReadDueMs = -1;  // when C, L and the side are read on the air after a tune (-1: not owed)
     qint64 m_matchSinceMs = 0;  // a tune finished or the network engaged: C and L read before are old
     qint64 m_overSwrAtMs = -1;
     static constexpr int kStoreMaxSwrTenths = 30;  // manual: over SWR 3.0 is not stored
@@ -221,7 +222,7 @@ private:
         bool chain = false;
         int retries = 0;
         int windowMisses = 0;  // wakes whose 30-80 ms window passed unsent
-        bool airRead = false;  // the SWR read while RF is on the line
+        bool airRead = false;  // a read while RF is on the line: never sent again, gives way to a command
         bool afterNoReply = false;  // read-back of a write that got no reply
         bool hot = false;  // sent on the air: its own 00 first, no FA awaited
         int zeroRefreshes = 0;  // 10 43 reads put before this write to refresh the 0 W evidence
@@ -274,6 +275,7 @@ private:
     static constexpr int kLateMs = 25;  // a frame this late is logged
     static constexpr int kQuietMs = 10;
     static constexpr int kStalePartMs = 30;  // a partial record or frame older than this is dropped  // no frame within this of the last byte received
+    static constexpr int kLcAfterTuneMs = 300;  // from the tune's end to reading C and L on the air
     static constexpr int kReadRetries = 2;  // a read is sent at most three times
     static constexpr int kWindowMisses = 3;  // wakes whose window passes before the op is dropped
     static constexpr int kChainQuietMaxMs = 40;  // a chained frame waits this long for a quiet line
@@ -283,6 +285,8 @@ private:
     qint64 m_wakeSentMs = 0;   // when the last wake byte 00 went (m_clock)
     qint64 m_swrReadAtMs = -1;  // the last on-air SWR read (m_clock); one a second at most
     void readSwrOnAir();
+    void readOnAir(const QVector<Mfj998::Query>& queries);
+    void dropAirReads();  // for an operator's command; the read on the line finishes
     Op seqWrite(Mfj998::Control c, int value, int seq, int stage) const;
     void seqReply(const Op& op, int value);  // a sequence read's value
     void seqFail(const Op& op, const QString& why);

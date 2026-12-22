@@ -120,6 +120,10 @@ inline bool flagAmpBit3(quint8 f)
 {
     return f & 0x08;
 }
+inline bool flagSemi(quint8 f)
+{
+    return f & 0x20;
+}
 inline bool flagNetworkIn(quint8 f)
 {
     return f & 0x10;
@@ -272,6 +276,7 @@ struct Status {
     int ampRelay = -1;  // read with 11 06 (1 on, 0 off, -1 not read)
     qint64 ampRelayAtMs = 0;
     int tuningMode = -1;  // read with 11 14 (raw byte, -1 not read)
+    qint64 tuningModeAtMs = 0;
     int autoStatus = -1;  // read with 11 16: b3 << 8 | b4 (-1 not read)
     int cSteps = -1;  // read with 11 00, or the reply to a C step
     int lSteps = -1;  // read with 11 01, or the reply to an L step
@@ -293,6 +298,17 @@ struct Status {
 inline bool ampRelayOff(const Status& st)
 {
     return st.ampRelay == 0 || (st.flagsKnown && !flagAmpBit3(st.flags) && st.flagsAtMs > st.ampRelayAtMs);
+}
+
+// The settings as shown: the last read, or the flag bit of a later report
+// (changed at the front panel). A setting never read stays unknown.
+inline int ampRelayNow(const Status& st)
+{
+    return st.ampRelay >= 0 && st.flagsKnown && st.flagsAtMs > st.ampRelayAtMs ? (flagAmpBit3(st.flags) ? 1 : 0) : st.ampRelay;
+}
+inline int tuningModeNow(const Status& st)
+{
+    return st.tuningMode >= 0 && st.flagsKnown && st.flagsAtMs > st.tuningModeAtMs ? (flagSemi(st.flags) ? 1 : 0) : st.tuningMode;
 }
 
 // Folds decoder events into a Status. Timestamps are the caller's clock.

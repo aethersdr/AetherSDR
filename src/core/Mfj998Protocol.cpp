@@ -596,6 +596,7 @@ void Tracker::apply(const Event& e, qint64 nowMs)
             st_.lastTuneRaw = raw34;
             st_.lastTuneEndMs = nowMs;
             ++st_.tunesCompleted;
+            st_.cSteps = st_.lSteps = -1;  // moved by the tune: not known until read
         } else if (b1 == 0x00 && b2 == 0x01 && b4 == 0x00) {
             st_.lastError = b3;
         } else if (b1 == 0x10 && (b2 == 0x41 || b2 == 0x42)) {
@@ -616,6 +617,7 @@ void Tracker::apply(const Event& e, qint64 nowMs)
             st_.ampRelayAtMs = nowMs;
         } else if (b1 == 0x11 && b2 == 0x14) {
             st_.tuningMode = b3;
+            st_.tuningModeAtMs = nowMs;
         } else if (b1 == 0x11 && b2 == 0x16) {
             st_.autoStatus = b3 << 8 | b4;
         } else if ((b1 == 0x11 || b1 == 0x02 || b1 == 0x03) && b2 <= 0x01) {
@@ -773,7 +775,7 @@ QJsonObject toJson(const Status& st, qint64 nowMs)
             n["antenna"] = st.antennaSel;
         }
         if (st.ampRelay >= 0) {
-            n["ampRelay"] = st.ampRelay == 1;
+            n["ampRelay"] = ampRelayNow(st) == 1;
         }
         if (st.cSteps >= 0) {
             n["cSteps"] = st.cSteps;
@@ -784,10 +786,10 @@ QJsonObject toJson(const Status& st, qint64 nowMs)
         if (st.cSide >= 0) {
             n["cSide"] = st.cSide == 1 ? QStringLiteral("antenna") : QStringLiteral("transmitter");
         }
-        if (st.tuningMode >= 0) {
-            n["mode"] = st.tuningMode == 1 ? QStringLiteral("semi")
-                : st.tuningMode == 0       ? QStringLiteral("auto")
-                                           : QString::number(st.tuningMode, 16).toUpper();
+        if (const int mode = tuningModeNow(st); mode >= 0) {
+            n["mode"] = mode == 1 ? QStringLiteral("semi")
+                : mode == 0       ? QStringLiteral("auto")
+                                  : QString::number(mode, 16).toUpper();
         }
         n["agoMs"] = double(nowMs - st.lcAtMs);
         if (!o.contains("antenna") && st.antennaSel) {

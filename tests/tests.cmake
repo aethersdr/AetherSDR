@@ -7334,7 +7334,7 @@ add_test(NAME mfj998_protocol_test COMMAND mfj998_protocol_test)
 
 # Mfj998Connection against a scripted tuner on an injected QIODevice (no
 # socket or pty): RFC #8030's conditions, every refusal, no command sent twice.
-# Runs in real time (the tuner's wake and reply timing), about a minute.
+# Runs in real time (the tuner's wake and reply timing), about three minutes.
 add_executable(mfj998_connection_test
     tests/mfj998_connection_test.cpp
     src/core/Mfj998Connection.cpp
@@ -7345,7 +7345,7 @@ target_include_directories(mfj998_connection_test PRIVATE src src/core)
 target_link_libraries(mfj998_connection_test PRIVATE Qt6::Core)
 set_target_properties(mfj998_connection_test PROPERTIES AUTOMOC ON)
 add_test(NAME mfj998_connection_test COMMAND mfj998_connection_test)
-set_tests_properties(mfj998_connection_test PROPERTIES TIMEOUT 240)
+set_tests_properties(mfj998_connection_test PROPERTIES TIMEOUT 400)
 
 # Mfj998Applet resolves its colours through ThemeManager, so it takes the same
 # theming stack as modem_chrome_test. MFJ998_RENDER_DIR saves each state as PNG.
