@@ -310,10 +310,12 @@ void RadeV2Controller::updateTxRouting()
         // The raw-mic tap: on, AudioEngine emits txRawPcmReady and skips the voice
         // path, which is all V2 wants and nothing any other slice can use.
         if (m_audio) { m_audio->setRadeMode(false); }
+        emit microphoneTaken(false);
         return;
     }
 
     if (m_audio) { m_audio->setRadeMode(true); }
+    emit microphoneTaken(true);
     // §7.1 T3: after the operator unkeys, the ~120 ms end-of-over tail still
     // has to go out, so the unkey is intercepted, the tail is clocked out, and
     // only ReadyToUnkey releases the transmitter.
@@ -439,7 +441,7 @@ void RadeV2Controller::deactivate()
         // otherwise leave the transmitter keyed with nothing left to release it.
         cancelOver(QStringLiteral("RAD2 ended"));
     }
-    m_ownsTx = false;
+    const bool hadMicrophone = std::exchange(m_ownsTx, false);
     m_txActive = false;
     m_producer.reset();
 
@@ -448,6 +450,7 @@ void RadeV2Controller::deactivate()
         m_audio->setRadeMode(false);
         if (m_engine) { disconnect(m_audio, &AudioEngine::txRawPcmReady, m_engine, nullptr); }
     }
+    if (hadMicrophone) { emit microphoneTaken(false); }
 
     // The registration deliberately survives. Leaving RAD2 must not stop RAD2
     // being offered, or the operator could never switch back; only teardown()

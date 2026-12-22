@@ -1,6 +1,6 @@
 #pragma once
 
-// FlexWaveformStream — the RADE V2 waveform DATA plane (RFC:
+// FlexWaveformStream — the DATA plane of a hosted waveform (RFC:
 // docs/architecture/rade-v2-waveform-design.md).
 //
 // FlexWaveformProvider owns the control plane: it registers the waveform and
@@ -11,7 +11,7 @@
 // port can be bound BEFORE registration, which matters: §7.1 R1 requires
 // `udpport` to be the last thing sent, so the port number has to exist first.
 //
-// Gated behind ENABLE_RADE_V2 (OFF by default), same as the provider.
+// Codec-agnostic and always built, same as the provider.
 //
 // ─── The constraints this class exists to honour ───────────────────────────
 // X1  24 kHz Complex-float32, big-endian, 128 samples/packet   (inbound)

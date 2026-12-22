@@ -69,6 +69,33 @@ inline bool digitalVoiceModeSelectable(const QString& radioMode)
     return DigitalVoiceModeRegistry::instance().isModeActive(id.value());
 }
 
+// A VFO quick-mode button's saved assignment. "RADE" was V1's button, which V2
+// replaces; sent as a mode, the radio would not know it. The saved value is left
+// as it is, so going back to a V1 build keeps the button.
+inline QString quickModeAssignment(const QString& saved)
+{
+#ifdef AETHER_ENABLE_RADE_V2
+    if (saved == QLatin1String("RADE")) {
+        return DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::RadeV2).radioMode;
+    }
+#endif
+    return saved;
+}
+
+// What a quick-mode button can be assigned: RAD2 only while the radio offers it.
+inline QStringList quickModeChoices()
+{
+    QStringList modes = filterUnavailableDigitalVoiceModes(
+        {"USB", "LSB", "SSB", "CW", "AM", "SAM",
+         "FM", "NFM", "DFM", "DSTR", "RTTY", "DIGU", "DIGL", "DIG"});
+#ifdef AETHER_ENABLE_RADE_V2
+    const QString rad2 =
+        DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::RadeV2).radioMode;
+    if (digitalVoiceModeSelectable(rad2)) { modes.append(rad2); }
+#endif
+    return modes;
+}
+
 // Modes a radio-side waveform provides (the FreeDV waveform on a Flex). A
 // cycle stop only when the radio reports them: an empty mode_list must not
 // offer a mode the backend does not have.

@@ -2976,9 +2976,9 @@ void VfoWidget::buildTabContent()
         // Right-click any button to reassign its mode.
         // SSB toggles USB↔LSB; DIG toggles DIGU↔DIGL.
         auto& settings = AppSettings::instance();
-        m_quickModeAssign[0] = settings.value("ModeButton0", "USB").toString();
-        m_quickModeAssign[1] = settings.value("ModeButton1", "CW").toString();
-        m_quickModeAssign[2] = settings.value("ModeButton2", "AM").toString();
+        m_quickModeAssign[0] = quickModeAssignment(settings.value("ModeButton0", "USB").toString());
+        m_quickModeAssign[1] = quickModeAssignment(settings.value("ModeButton1", "CW").toString());
+        m_quickModeAssign[2] = quickModeAssignment(settings.value("ModeButton2", "AM").toString());
 
         auto* modeRow = new QHBoxLayout;
         modeRow->setSpacing(2);
@@ -3012,6 +3012,9 @@ void VfoWidget::buildTabContent()
                     m_slice->setMode(m_slice->mode() == "USB" ? "LSB" : "USB");
                 } else if (assign == "DIG") {
                     m_slice->setMode(m_slice->mode() == "DIGU" ? "DIGL" : "DIGU");
+                } else if (!digitalVoiceModeSelectable(assign)) {
+                    // The slice would refuse it; do not leave the button lit.
+                    updateQuickModeButtons();
                 } else {
                     m_slice->setMode(assign);
                 }
@@ -3021,9 +3024,7 @@ void VfoWidget::buildTabContent()
             btn->setContextMenuPolicy(Qt::CustomContextMenu);
             connect(btn, &QPushButton::customContextMenuRequested, this, [this, i, btn](const QPoint& pos) {
                 QMenu menu;
-                const QStringList modes = filterUnavailableDigitalVoiceModes(
-                    {"USB", "LSB", "SSB", "CW", "AM", "SAM",
-                     "FM", "NFM", "DFM", "DSTR", "RTTY", "DIGU", "DIGL", "DIG"});
+                const QStringList modes = quickModeChoices();
                 for (const QString& m : modes) {
                     menu.addAction(m, [this, i, m] {
                         m_quickModeAssign[i] = m;

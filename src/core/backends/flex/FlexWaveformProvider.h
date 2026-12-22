@@ -1,12 +1,14 @@
 #pragma once
 
-// FlexWaveformProvider — RADE V2 as an in-process Flex *waveform* (RFC:
-// docs/architecture/rade-v2-waveform-design.md). Registers a real slice mode on
-// the radio, receives the demodulated modem passband, and hands decoded audio
-// back — so the radio routes the slice natively and there is nothing to mute.
+// FlexWaveformProvider — registers an in-process Flex *waveform*. RADE V2 is the
+// one we host (docs/architecture/rade-v2-waveform-design.md, cited below as RFC),
+// but nothing here knows the codec: the caller's WaveformSpec says what to
+// register. It becomes a real slice mode on the radio: we receive the
+// demodulated modem passband and hand decoded audio back, so the radio routes
+// the slice natively and there is nothing to mute.
 //
-// Gated behind ENABLE_RADE_V2 (OFF by default) until the release phase. Lives in
-// the backend tree because it speaks the Flex wire protocol directly, which EB3
+// Built whether or not ENABLE_RADE_V2 (ON by default) is set. Lives in the
+// backend tree because it speaks the Flex wire protocol directly, which EB3
 // permits only below the radio seam.
 //
 // Clean-room: implemented against the public waveform protocol and AetherSDR's

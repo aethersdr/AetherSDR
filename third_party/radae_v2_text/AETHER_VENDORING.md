@@ -144,7 +144,7 @@ act on without forking it. The include path needs the tree **root** as well as
 
 Only the text channel. freedv-backend is a whole audio pipeline (its own AGC,
 FIFOs, resampling, reporting client); AetherSDR has those already. Keeping the
-import to the eight files plus a shim is what makes the boundary reviewable.
+import to the ten files plus a shim is what makes the boundary reviewable.
 
 ## Clean-room note
 

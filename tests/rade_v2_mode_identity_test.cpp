@@ -43,7 +43,21 @@ private slots:
     void dstarStaysOutOfTheDigitalFamily();    // the classification is not "any DV mode"
     void rad2SurvivesTheHelperAvailabilityFilter();
     void aSliceCannotClaimRad2UntilTheModeIsRunning();
+    void quickModeButtonsOfferRad2InPlaceOfRade();
 };
+
+void RadeV2ModeIdentityTest::quickModeButtonsOfferRad2InPlaceOfRade() {
+    // Saved by a V1 build; the radio has no mode called RADE.
+    QCOMPARE(AetherSDR::quickModeAssignment(QStringLiteral("RADE")), QStringLiteral("RAD2"));
+    QCOMPARE(AetherSDR::quickModeAssignment(QStringLiteral("SSB")), QStringLiteral("SSB"));
+
+    DigitalVoiceModeRegistry& registry = DigitalVoiceModeRegistry::instance();
+    registry.deactivateMode(DigitalVoiceModeId::RadeV2);
+    QVERIFY(!AetherSDR::quickModeChoices().contains(QStringLiteral("RAD2")));
+    registry.activateMode(DigitalVoiceModeId::RadeV2);
+    QCOMPARE(AetherSDR::quickModeChoices().count(QStringLiteral("RAD2")), 1);
+    registry.deactivateMode(DigitalVoiceModeId::RadeV2);
+}
 
 void RadeV2ModeIdentityTest::aSliceCannotClaimRad2UntilTheModeIsRunning() {
     // ─────────────────────────────────────────────────────────────────────

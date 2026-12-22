@@ -14,12 +14,13 @@ namespace AetherSDR {
 // path. A Flex PC input uses the saved PcMicGain; a hardware mic is unity. A
 // host-modulating radio's MIC slider is the same attenuator, kept per radio as
 // its mic level (Hl2Backend::setMicGain), so it never moves the saved value.
-inline int pcMicGainPercent(const TransmitModel& tx)
+// RADE transmits the PC mic whatever input the radio has selected (radeHasMic).
+inline int pcMicGainPercent(const TransmitModel& tx, bool radeHasMic = false)
 {
     if (tx.hostModulation()) {
         return qBound(0, tx.micLevel(), 100);
     }
-    if (tx.micSelection() != QLatin1String("PC")) {
+    if (!radeHasMic && tx.micSelection() != QLatin1String("PC")) {
         return 100;
     }
     return AppSettings::instance().value("PcMicGain", 100).toInt();

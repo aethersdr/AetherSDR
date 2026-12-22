@@ -1576,6 +1576,15 @@ void MainWindow::wireRadioModel()
         m_radeV2 = std::make_unique<RadeV2Controller>(m_radioModel);
         connect(m_radeV2.get(), &RadeV2Controller::engaged, this, &MainWindow::onRadeV2Engaged);
         connect(m_radeV2.get(), &RadeV2Controller::disengaged, this, &MainWindow::onRadeV2Disengaged);
+        connect(m_radeV2.get(), &RadeV2Controller::microphoneTaken, this, [this](bool taken) {
+            if (m_audio) {
+                m_audio->setPcMicGain(pcMicGainPercent(m_radioModel.transmitModel(), taken));
+            }
+            // The mic slider sets whichever microphone is transmitted.
+            if (m_appletPanel && m_appletPanel->phoneCwApplet()) {
+                m_appletPanel->phoneCwApplet()->setRadeActive(taken);
+            }
+        });
         connect(m_radeV2.get(), &RadeV2Controller::unavailable, this, [this](const QString& reason) {
             // Another client holding the name is the likely cause, but the radio's
             // reply for that has not been measured, so it is not stated as fact.
@@ -1930,7 +1939,11 @@ void MainWindow::wireRadioModel()
     // Connected ahead of the capture start/stop below: the gain is in place
     // before capture starts.
     bindPcMicGain(m_radioModel.transmitModel(), this,
-                  [this](int percent) { m_audio->setPcMicGain(percent); });
+                  [this](int percent) {
+        // A mic status update must not put RADE's gain back to unity.
+        m_audio->setPcMicGain(m_audio->isRadeMode()
+            ? pcMicGainPercent(m_radioModel.transmitModel(), true) : percent);
+    });
     // The mode can change on any thread; deliver the current value, not the
     // emitted one, so two writers cannot arrive out of order.
     connect(m_audio, &AudioEngine::daxTxModeChanged, &m_radioModel, [this](bool) {

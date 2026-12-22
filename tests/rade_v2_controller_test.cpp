@@ -235,6 +235,25 @@ private slots:
         QVERIFY(!b.audio.isRadeMode());
     }
 
+    void theMicrophoneFollowsTheTxSlice()
+    {
+        Bench b;
+        QSignalSpy taken(b.controller.get(), &RadeV2Controller::microphoneTaken);
+        b.setTxSlice(1);
+        b.setTxSlice(0);
+        b.controller->deactivate();
+        QCOMPARE(taken.count(), 3);
+        QCOMPARE(taken.at(0).at(0).toBool(), false);
+        QCOMPARE(taken.at(1).at(0).toBool(), true);
+        QCOMPARE(taken.at(2).at(0).toBool(), false);
+
+        // Receiving only: there is nothing to give back.
+        b.setTxSlice(1);
+        b.controller->activate(0);
+        b.controller->deactivate();
+        QCOMPARE(taken.count(), 3);
+    }
+
     void aRefusedRegistrationIsReported()
     {
         Bench b;

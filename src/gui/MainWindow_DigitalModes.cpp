@@ -496,13 +496,9 @@ void MainWindow::onRadeV2Engaged(int sliceId)
         startFreeDvReporting(sliceId);
     }
 
-    if (m_audio) {
-        // The radio's mic input is unused in RAD2, so PcMicGain applies whatever
-        // the mic selection is.
-        m_audio->setPcMicGain(AppSettings::instance().value("PcMicGain", 100).toInt());
-        if (!m_audio->isTxStreaming()) {
-            audioStartTx(m_radioModel.radioAddress(), 4991);
-        }
+    // The gain follows microphoneTaken().
+    if (m_audio && !m_audio->isTxStreaming()) {
+        audioStartTx(m_radioModel.radioAddress(), 4991);
     }
 }
 
@@ -540,13 +536,9 @@ void MainWindow::onRadeV2Disengaged(int sliceId)
             applet->setRadeSynced(m_fdvSynced);
         }
     }
-    // Hardware mics go back to full gain, since the radio sets their level; the
-    // PC mic keeps PcMicGain so SSB is unaffected.
-    if (m_audio && m_radioModel.transmitModel().micSelection() != "PC") {
-        m_audio->setPcMicGain(100);
-        if (m_audio->isTxStreaming()) {
-            audioStopTx();
-        }
+    if (m_audio && m_radioModel.transmitModel().micSelection() != "PC"
+        && m_audio->isTxStreaming()) {
+        audioStopTx();
     }
 }
 

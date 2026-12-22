@@ -70,6 +70,10 @@ signals:
     // The codec stopped on sliceId. Fired before the raw-mic tap is disabled.
     void disengaged(int sliceId);
 
+    // RAD2 took the PC mic for transmit, or gave it back. It has it only while
+    // its slice is the TX slice.
+    void microphoneTaken(bool taken);
+
     void syncChanged(bool synced);
     void snrChanged(float snrDb);
     void freqOffsetChanged(float hz);
