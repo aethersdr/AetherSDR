@@ -112,6 +112,14 @@ void testTracker()
     run("FF 00 00 00 00 1C FB", 43484);
     report("asleep after RF off", !t.status().awake && !t.status().live.valid);
 
+    // RF whose FA was taken for the answer to our own wake byte.
+    t.setPolling(true);
+    run("FA FF 00 00 00 00 1C", 50000);
+    t.setPolling(false);
+    run("FF 00 95 00 00 1C", 50200);
+    report("power reported while thought asleep: awake, a live reading", t.status().awake && t.status().live.valid && t.status().live.fwd == 149);
+    run("FF 00 00 00 00 1C FB", 50400);
+
     // 12:49:51 UTC on 80 m: SWR-OK clears mid-over, a live reading of this carrier.
     run("FA FF 01 70 00 00 1C", 100000);
     run("FF 03 27 00 73 18", 100953);
@@ -304,11 +312,14 @@ void testControls()
     report("antenna 2", controlCommand(Control::Antenna, 2) == hex("FE FE 21 03 01 00 DB FD"));
     report("amp relay on", controlCommand(Control::AmpRelay, 1) == hex("FE FE 21 06 01 00 D8 FD"));
     report("semi-auto", controlCommand(Control::TuningMode, 1) == hex("FE FE 21 14 01 00 CA FD"));
+    report("StickyTune on / off", controlCommand(Control::StickyTune, 1) == hex("FE FE 21 05 01 00 D9 FD")
+           && controlCommand(Control::StickyTune, 0) == hex("FE FE 21 05 00 00 DA FD") && controlCommand(Control::StickyTune, 2).isEmpty());
     report("store memory", controlCommand(Control::StoreMemory, 0) == hex("FE FE 30 00 00 00 D0 FD"));
     report("out of range is empty", controlCommand(Control::Antenna, 3).isEmpty() && controlCommand(Control::AmpRelay, 2).isEmpty());
     bool allOk = true;
     for (Control c : { Control::CUp, Control::CDown, Control::LUp, Control::LDown, Control::CSideToggle,
-             Control::BypassToggle, Control::Antenna, Control::AmpRelay, Control::TuningMode, Control::StoreMemory }) {
+             Control::BypassToggle, Control::Antenna, Control::AmpRelay, Control::TuningMode,
+             Control::StickyTune, Control::StoreMemory }) {
         const QByteArray f = controlCommand(c, 1);
         allOk = allOk && !f.isEmpty() && frameChecksumOk(f);
     }
@@ -317,7 +328,8 @@ void testControls()
     // no 07, no 21 02 / 21 0D (recall), never 31 or 33.
     bool onlyKnown = true;
     for (Control c : { Control::CUp, Control::CDown, Control::LUp, Control::LDown, Control::CSideToggle,
-             Control::BypassToggle, Control::Antenna, Control::AmpRelay, Control::TuningMode, Control::StoreMemory }) {
+             Control::BypassToggle, Control::Antenna, Control::AmpRelay, Control::TuningMode,
+             Control::StickyTune, Control::StoreMemory }) {
         const QByteArray f = controlCommand(c, 1);
         const quint8 b1 = quint8(f[2]), b2 = quint8(f[3]);
         onlyKnown = onlyKnown && b1 != 0x31 && b1 != 0x33 && b1 != 0x07 && !(b1 == 0x05 && b2 != 0x01)

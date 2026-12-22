@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 
 namespace AetherSDR {
 
@@ -86,6 +87,24 @@ QString tileStyle()
         "QLabel[tone=\"bad\"] { border: 1px solid {{color.accent.danger}}; color: {{color.accent.danger}}; }"
         "QLabel[tone=\"alert\"] { background: {{color.accent.warning}}; border: 1px solid {{color.accent.warning}}; "
         "color: {{color.background.0}}; }");
+}
+
+// STICKY sits among the tiles and reads like one, also while it is dimmed.
+QString tileButtonStyle()
+{
+    return QStringLiteral(
+        "QPushButton { background: {{color.background.1}}; border: 1px solid {{color.border.strong}}; "
+        "border-radius: 3px; color: {{color.text.primary}}; font-size: 10px; font-weight: bold; padding: 2px 4px; }"
+        "QPushButton:hover:enabled, QPushButton:focus { border: 1px solid {{color.accent}}; }");
+}
+
+// The manual's SWR beeps: 1.5 or less, up to 3.0, over 3.0. Empty: no reading.
+QString swrTone(double swr)
+{
+    return swr <= 0 ? QString()
+        : swr <= 1.55 ? QStringLiteral("good")
+        : swr <= 3.05 ? QStringLiteral("warn")
+                      : QStringLiteral("bad");
 }
 
 void setTone(QWidget* w, const QString& tone)
@@ -219,11 +238,12 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
     m_antTile = makeTile(tr("Antenna"), this);
     m_netTile = makeTile(tr("Matching network"), this);
     m_netTile->setToolTip(tr("Matching network engaged, or bypassed (C 0 / L 0): read with 10 43 and status flag bit 4."));
-    m_stickyTile = makeTile(tr("StickyTune"), this);
-    m_stickyTile->setToolTip(tr("The tuner's StickyTune setting, read with 11 05."));
+    m_sticky = new QPushButton(this);
+    m_sticky->setAccessibleName(tr("StickyTune"));
+    theme.applyStyleSheet(m_sticky, tileButtonStyle());
     m_tuneTile = makeTile(tr("Last tune"), this);
     auto* tiles = new QHBoxLayout;
-    for (QLabel* t : {m_antTile, m_netTile, m_stickyTile, m_tuneTile}) {
+    for (QWidget* t : std::initializer_list<QWidget*>{m_antTile, m_netTile, m_sticky, m_tuneTile}) {
         tiles->addWidget(t, 1);
     }
     vbox->addLayout(tiles);
@@ -315,6 +335,9 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
         const bool semi = m_snap.value("lc").toObject().value("mode").toString() == QLatin1String("semi");
         emit controlRequested(QStringLiteral("mode"), semi ? 0 : 1);
     });
+    connect(m_sticky, &QPushButton::clicked, this, [this]() {
+        emit controlRequested(QStringLiteral("sticky"), m_snap.value("stickyTune").toBool() ? 0 : 1);
+    });
     connect(m_store, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("store"), 0); });
     connect(m_bypassRestore, &QPushButton::clicked, this, [this]() {
         // The connection checks the tuner again before it acts.
@@ -387,6 +410,10 @@ QString Mfj998Applet::refusalText(const QString& reason) const
     }
     if (reason == QLatin1String("modeunknown")) {
         return tr("The tuner's AUTO / SEMI setting has not been read yet.");
+    }
+    if (reason == QLatin1String("stickyampoff")) {
+        return tr("StickyTune tunes at every key-down, and the MFJ-998 manual requires the Amplifier Bypass Control for that. "
+                  "Turn the amplifier relay on first.");
     }
     if (reason == QLatin1String("ampunknown")) {
         return tr("The tuner's Amplifier Bypass Control has not been read yet.");
@@ -559,8 +586,7 @@ void Mfj998Applet::refresh()
                                      .arg(tuneSourceText(by)));
         m_statusPill->setAccessibleDescription(m_statusPill->toolTip());
     } else if (awake || held) {
-        m_statusPill->setText(tr("RF"));
-        setTone(m_statusPill, QStringLiteral("warn"));
+        m_statusPill->setText(tr("RF"));  // coloured by the SWR below
     } else {
         m_statusPill->setText(tr("IDLE"));
         setTone(m_statusPill, QString());
@@ -586,6 +612,11 @@ void Mfj998Applet::refresh()
         swr = s.value("lastOver").toObject().value("swr").toDouble(0);
     }
     m_swrGauge->setValue(swrGaugePosition(swr));
+    if (connected && !tuneAlert && (awake || held)) {
+        setTone(m_statusPill, swrTone(swr));
+        m_statusPill->setToolTip(tr("RF on the line. Green: SWR 1.5 or less; amber: up to 3.0; red: over 3.0; plain: no reading."));
+        m_statusPill->setAccessibleDescription(m_statusPill->toolTip());
+    }
     m_swrGauge->setAccessibleReadout(swr > 0 ? QStringLiteral("%1:1").arg(swr, 0, 'f', measured ? 1 : 2) : QStringLiteral("—"));
     const QString swrSource = measured ? tr("SWR read from the tuner (10 40).")
                                        : tr("SWR calculated from the tuner's forward and reflected power.");
@@ -599,9 +630,9 @@ void Mfj998Applet::refresh()
     const QString net = s.value("network").toString();
     m_netTile->setText(net == QLatin1String("in") ? tr("NET IN") : net == QLatin1String("bypass") ? tr("NET BYP") : tr("NET —"));
     setTone(m_netTile, net == QLatin1String("bypass") ? QStringLiteral("warn") : QString());
-    m_stickyTile->setText(!s.contains("stickyTune") ? tr("STICKY —")
-        : s.value("stickyTune").toBool()               ? tr("STICKY ON")
-                                                       : tr("STICKY OFF"));
+    m_sticky->setText(!s.contains("stickyTune") ? tr("STICKY —")
+        : s.value("stickyTune").toBool()           ? tr("STICKY ON")
+                                                   : tr("STICKY OFF"));
     const QJsonObject lastTune = s.value("lastTune").toObject();
     if (tuning) {
         m_tuneTile->setText(tr("TUNING"));
@@ -611,12 +642,19 @@ void Mfj998Applet::refresh()
         m_tuneTile->setText(tr("TUNE —"));
         m_tuneTile->setToolTip(tr("No tune seen this session."));
         setTone(m_tuneTile, QString());
+    } else if (lastTune.value("matchChanged").toBool()) {
+        m_tuneTile->setText(tr("TUNE —"));
+        m_tuneTile->setToolTip(tr("The tuner is no longer on the match its last tune found: a stored match, an L / C change or a bypass."));
+        setTone(m_tuneTile, QString());
+        m_tuneTile->setAccessibleDescription(m_tuneTile->toolTip());
     } else {
         const QString result = lastTune.value("result").toString();
         const bool finished = result == QLatin1String("finished");
         const double swr = lastTune.value("swr").toDouble();  // 0: not readable
-        const bool high = swr > 3.05;
-        const bool over = swr > 1.55 && !high;
+        const QString band = swrTone(swr);
+        const bool high = band == QLatin1String("bad");
+        const bool over = band == QLatin1String("warn");
+        const bool earlier = lastTune.value("earlier").toBool();
         m_tuneTile->setText(finished ? (high ? tr("HIGH SWR") : swr > 0 ? tr("TUNED %1").arg(swr, 0, 'f', 1) : tr("TUNE DONE"))
             : result.startsWith(QLatin1String("failed")) ? tr("TUNE FAIL") : tr("TUNE INT"));
         // The bands are the manual's SWR beeps: one for 1.5 or less (the
@@ -629,10 +667,8 @@ void Mfj998Applet::refresh()
                : over ? QStringLiteral("\n") + tr("Over 1.5, the tuner's default target. AetherSDR does not read the target set on the tuner.")
                       : QString())
             + (raw.isEmpty() ? QString() : QStringLiteral("\n") + tr("Tuner result bytes: %1 (raw)").arg(raw)));
-        setTone(m_tuneTile, !finished || high ? QStringLiteral("bad")
-                : over                        ? QStringLiteral("warn")
-                : swr > 0                     ? QStringLiteral("good")
-                                              : QString());
+        // Coloured until the next over: this one may be on another match.
+        setTone(m_tuneTile, earlier ? QString() : finished ? band : QStringLiteral("bad"));
         m_tuneTile->setAccessibleDescription(m_tuneTile->toolTip());
     }
 
@@ -705,6 +741,14 @@ void Mfj998Applet::refresh()
     const QString mode = lc.value("mode").toString();
     m_mode->setText(mode == QLatin1String("semi") ? tr("SEMI") : mode == QLatin1String("auto") ? tr("AUTO") : tr("MODE —"));
     enableWithReason(m_mode, rx, tr("Switch between AUTO and SEMI tuning. Receive only."));
+    const bool stickyKnown = s.contains("stickyTune");
+    const bool stickyOffer = stickyKnown && !s.value("stickyTune").toBool();  // a press would turn it on
+    enableWithReason(m_sticky, !rx.isEmpty() ? rx
+            : !stickyKnown || (stickyOffer && !relayKnown) ? refusalText(QStringLiteral("lcunknown"))
+            : stickyOffer && !lc.value("ampRelay").toBool() ? refusalText(QStringLiteral("stickyampoff"))
+                                                            : QString(),
+        tr("Switch the tuner's StickyTune (read with 11 05). While it is on, the tuner tunes at every key-down of 5 W or more, "
+           "in AUTO and SEMI. Receive only."));
     enableWithReason(m_store, ctl, tr("Store L and C in the tuner's memory for this frequency. The tuner does not store a setting over SWR 3.0."));
     if (m_storeFlash == QLatin1String("good")) {
         m_store->setToolTip(tr("ACK'D: the tuner acknowledged STORE. Its memory cannot be read back, and it does not store a "
@@ -792,7 +836,9 @@ void Mfj998Applet::refresh()
         m_lastCommand->setText(s.contains("error") ? s.value("error").toString() : QString());
         setTone(m_lastCommand, s.contains("error") ? QStringLiteral("bad") : QString());
     } else {
-        m_lastCommand->setText(QStringLiteral("%1: %2").arg(cmd.value("what").toString(), cmd.value("result").toString()));
+        QString line = QStringLiteral("%1: %2").arg(cmd.value("what").toString(), cmd.value("result").toString());
+        line[0] = line.at(0).toUpper();
+        m_lastCommand->setText(line);
         setTone(m_lastCommand, cmd.value("ok").toBool() ? QStringLiteral("good") : QStringLiteral("bad"));
     }
 }

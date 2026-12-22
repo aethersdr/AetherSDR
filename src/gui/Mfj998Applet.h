@@ -46,7 +46,7 @@ private:
     QLabel* m_statusPill{nullptr};
     QLabel* m_antTile{nullptr};
     QLabel* m_netTile{nullptr};
-    QLabel* m_stickyTile{nullptr};  // StickyTune, read with 11 05
+    QPushButton* m_sticky{nullptr};  // StickyTune (11 05): shows and switches it
     QLabel* m_tuneTile{nullptr};
     QLabel* m_lValue{nullptr};  // read only
     QLabel* m_cValue{nullptr};  // read only

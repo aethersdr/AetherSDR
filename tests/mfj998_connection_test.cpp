@@ -17,6 +17,7 @@
 #include <QEventLoop>
 #include <QIODevice>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTimer>
 
@@ -30,6 +31,7 @@ using C = Mfj998::Control;
 namespace {
 
 int g_failed = 0;
+QString g_messageWithBytes;  // a message for the operator that shows protocol bytes
 
 void report(const char* what, bool ok, const QString& detail = QString())
 {
@@ -302,9 +304,9 @@ private:
                 net = true;
                 rep = frame(0x05, 0x01, 1, 0);
             }
-        } else if (b1 == 0x21 && (b2 == 0x03 || b2 == 0x06 || b2 == 0x14)) {
+        } else if (b1 == 0x21 && (b2 == 0x03 || b2 == 0x05 || b2 == 0x06 || b2 == 0x14)) {
             unbypass();
-            (b2 == 0x03 ? ant : b2 == 0x06 ? relay : mode) = x0;
+            (b2 == 0x03 ? ant : b2 == 0x05 ? sticky : b2 == 0x06 ? relay : mode) = x0;
             if (b2 == 0x06) {
                 sticky = 0;  // manual: the amp relay toggle disables StickyTune
             }
@@ -347,6 +349,13 @@ struct Rig {
         conn->setReadsEnabled(true);
         conn->setControlAllowed(control);
         conn->setTuneAllowed(true);
+        QObject::connect(conn.get(), &Mfj998Connection::statusChanged, conn.get(), [](const QJsonObject& s) {
+            const QString text = s.value("lastCommand").toObject().value("result").toString();
+            static const QRegularExpression bytes(QStringLiteral("\\b[0-9A-F]{2} [0-9A-F]{2}\\b|\\bF[AB]\\b"));
+            if (text.contains(bytes)) {
+                g_messageWithBytes = text;
+            }
+        });
         conn->openDevice(tuner, QStringLiteral("fake"));
     }
 
@@ -696,6 +705,8 @@ void testAutoAmpInterlock()
            waitFor([&r]() { return r.snap().contains("stickyTune") && !r.snap().value("stickyTune").toBool(); }, 3000));
     waitMs(300);
     report("interlock: AUTO with the amp relay off: refused autoampoff", r.control(C::TuningMode, 0) == QLatin1String("autoampoff"));
+    report("interlock: StickyTune on with the amp relay off: refused stickyampoff, nothing sent",
+           r.control(C::StickyTune, 1) == QLatin1String("stickyampoff") && r.tuner->count(0x21, 0x05) == 0);
     report("interlock: one 21 14 sent (SEMI only)", r.tuner->count(0x21, 0x14) == 1);
     const QString on = r.control(C::AmpRelay, 1);
     report("interlock: amp relay on: accepted", on == QLatin1String("accepted") && r.done(QStringLiteral("amp relay on")), on);
@@ -907,6 +918,77 @@ void testReadAfterTune()
     r.unkey();
 }
 
+// StickyTune: one write each, read back, receive only.
+void testStickyTune()
+{
+    Rig r;
+    r.idleRead();
+    waitFor([&r]() { return r.snap().value("stickyTune").toBool(); }, 8000);
+    waitMs(1500);
+    const QString off = r.control(C::StickyTune, 0);
+    report("sticky: off accepted, sent once, read back", off == QLatin1String("accepted") && r.done(QStringLiteral("StickyTune off"))
+           && r.last().value("ok").toBool() && r.tuner->count(0x21, 0x05) == 1 && r.tuner->sticky == 0
+           && !r.snap().value("stickyTune").toBool(true), r.last().value("result").toString());
+    waitMs(1500);
+    const QString on = r.control(C::StickyTune, 1);
+    report("sticky: on accepted, sent once, read back", on == QLatin1String("accepted") && r.done(QStringLiteral("StickyTune on"))
+           && r.last().value("ok").toBool() && r.tuner->count(0x21, 0x05) == 2 && r.tuner->sticky == 1
+           && r.snap().value("stickyTune").toBool(), r.last().value("result").toString());
+    r.key(95, true);
+    report("sticky: refused on the air", r.control(C::StickyTune, 0) == QLatin1String("transmitting") && r.tuner->count(0x21, 0x05) == 2);
+    r.unkey();
+}
+
+// The last tune's result belongs to the match it found.
+void testLastTuneMatch()
+{
+    Rig r;
+    r.idleRead();
+    auto tune = [&r]() { return r.snap().value("lastTune").toObject(); };
+    r.key(95, false);
+    r.tuner->startAutoTune();
+    waitMs(300);
+    r.tuner->cSteps = 128;
+    r.tuner->finishTune();
+    waitMs(1200);
+    report("last tune: current after it ends", tune().contains("earlier") && !tune().value("earlier").toBool()
+           && !tune().value("matchChanged").toBool(true));
+    r.unkey();
+    waitMs(2500);
+    report("last tune: still current after the over", !tune().value("earlier").toBool(true) && !tune().value("matchChanged").toBool(true));
+    r.key(95, false);  // another band: the tuner recalls a stored match, no 06 frame
+    r.tuner->cSteps = 10;
+    report("last tune: from an earlier over at the next key-down", tune().value("earlier").toBool());
+    r.unkey();
+    report("last tune: the match changed without a tune", waitFor([&]() { return tune().value("matchChanged").toBool(); }, 8000));
+    r.tuner->cSteps = 128;
+    r.key(95, false);
+    r.unkey();
+    report("last tune: back on that match", waitFor([&]() { return !tune().value("matchChanged").toBool(true); }, 8000));
+}
+
+// Keyed just after a round of reads: the over is seen, and L / C read after it.
+void testKeyAfterReads()
+{
+    Rig r;
+    r.idleRead();
+    waitMs(2000);
+    r.key(95, false);
+    r.tuner->frames.clear();
+    r.tuner->setRf(false);
+    r.conn->setTransmitting(false);
+    waitFor([&r]() { return r.tuner->count(0x11, 0x16) > 0; }, 5000);
+    waitMs(250);  // the tuner has just gone to sleep
+    r.tuner->cSteps = 20;
+    r.key(95, false);
+    report("keyed just after the reads: RF and power shown", r.snap().value("awake").toBool()
+           && qAbs(r.snap().value("live").toObject().value("watts").toDouble() - 9.5) < 0.1);
+    report("keyed just after the reads: SWR read", r.tuner->count(0x10, 0x40) >= 1);
+    r.unkey();
+    report("keyed just after the reads: C read after the over",
+           waitFor([&r]() { return r.lc().value("cPf").toInt() == 310; }, 5000));
+}
+
 // AUTO / SEMI and the amplifier relay changed at the front panel while keyed
 // show from the power reports, with nothing sent.
 void testLiveSettings()
@@ -967,7 +1049,11 @@ int main(int argc, char** argv)
     testAmpRelayFlag();
     testReadAfterTune();
     testLiveSettings();
+    testStickyTune();
+    testLastTuneMatch();
+    testKeyAfterReads();
     testCloseMidCommand();
+    report("no message shows protocol bytes", g_messageWithBytes.isEmpty(), g_messageWithBytes);
     std::printf("%s\n", g_failed ? "FAILED" : "ALL PASSED");
     return g_failed ? 1 : 0;
 }

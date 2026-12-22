@@ -226,6 +226,7 @@ enum class Control { CUp,
     Antenna,
     AmpRelay,
     TuningMode,
+    StickyTune,
     StoreMemory };
 // True for the relative moves and toggles: never resent.
 bool isRelative(Control c);
@@ -262,6 +263,10 @@ struct Status {
     int lastTuneSwrTenths = -1;  // of a finished tune; -1 when not BCD
     QString lastTuneRaw;  // b3 b4 of the 06 00 / 06 01 8x frame, as received ("00 10")
     qint64 lastTuneEndMs = 0;
+    bool lastTuneEarlier = false;  // a new over began since that tune
+    // The match that tune found: the first reads after it (-1 not read yet).
+    int tunedCapPf = -1, tunedCSide = -1;
+    double tunedIndUh = -1;
     int tunesCompleted = 0;
     bool flagsKnown = false;
     quint8 flags = 0;
@@ -311,6 +316,14 @@ inline int tuningModeNow(const Status& st)
     return st.tuningMode >= 0 && st.flagsKnown && st.flagsAtMs > st.tuningModeAtMs ? (flagSemi(st.flags) ? 1 : 0) : st.tuningMode;
 }
 
+// The tuner is no longer on the match its last tune found: a recalled match,
+// a step or a bypass.
+inline bool matchChangedSinceTune(const Status& st)
+{
+    return (st.tunedCapPf >= 0 && st.capPf != st.tunedCapPf) || (st.tunedIndUh >= 0 && st.indUh != st.tunedIndUh)
+        || (st.tunedCSide >= 0 && st.cSide != st.tunedCSide) || (st.network == 0 && st.networkAtMs > st.lastTuneEndMs);
+}
+
 // Folds decoder events into a Status. Timestamps are the caller's clock.
 class Tracker {
 public:
@@ -326,6 +339,8 @@ public:
     // mark the tuner awake or make the next record the previous over.
     void setPolling(bool on) { polling_ = on; }
     // A tune start (or refusal) that answers AetherSDR's own TUNE request.
+    // A new over began: the last tune's result is from an earlier one.
+    void markTuneEarlier() { st_.lastTuneEarlier = true; }
     void markTuneByHost()
     {
         if (st_.tuning) {

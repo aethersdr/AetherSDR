@@ -31,7 +31,7 @@ AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune on
 3. Under **MFJ-998 options**, choose what AetherSDR may do:
    - **Read L, C, antenna and relay** (on by default): reads the tuner's settings, including AUTO / SEMI and StickyTune, while it is idle and the radio is receiving. L, C and the capacitor side are also read once on the air, about 0.3 seconds after a tune ends with RF still on. They are read again after every over, once a minute, and whenever the tuner's power reports show the network, the antenna, the amplifier relay or AUTO / SEMI changing (front panel, memory recall, AUTO). A change that comes in while AetherSDR is reading the tuner or sending a command is read once that finishes.
    - **Allow TUNE** (off by default): enables the applet's **TUNE** key.
-   - **Allow control writes** (off by default): enables the L and C steps, the capacitor side, **BYPASS** / **RESTORE**, antenna, amplifier relay, AUTO / SEMI and **STORE**. With control writes off, AetherSDR writes nothing to the tuner.
+   - **Allow control writes** (off by default): enables the L and C steps, the capacitor side, **BYPASS** / **RESTORE**, antenna, amplifier relay, AUTO / SEMI, StickyTune and **STORE**. With control writes off, AetherSDR writes nothing to the tuner.
 4. The **MFJ** button appears in the applet bar, under **Transmit**, while the port is open.
 
 ## Using the applet
@@ -44,7 +44,7 @@ The tiles show:
 
 - **ANT 1** or **ANT 2**.
 - **NET IN** or **NET BYP**: the matching network in circuit or bypassed, as the tuner reports it.
-- **STICKY ON** or **STICKY OFF**: the tuner's StickyTune setting, read from the tuner.
+- **STICKY ON** or **STICKY OFF**: the tuner's StickyTune setting. Press it to switch StickyTune, only while the radio receives. While it is on, the tuner tunes at every key-down of 5 W or more, in AUTO and in SEMI.
 - The last tune: **TUNING** while the tuner tunes, then how it ended:
 
   | Shows | Meaning |
@@ -56,9 +56,11 @@ The tiles show:
   | **TUNE FAIL** (red) | The tuner refused to tune. |
   | **TUNE INT** (red) | RF went before the tune ended. |
 
-  The ranges are those of the manual's SWR beeps. The SWR comes from the tuner's own result message; its meaning was found by observation and is not documented by MFJ. The tooltip says who started the tune and shows the raw bytes.
+  The result keeps its colour until the next time you transmit. It changes to **TUNE —** when the tuner leaves that match without tuning: a stored match recalled on another band, an L or C change, or a bypass. The ranges are those of the manual's SWR beeps. The SWR comes from the tuner's own result message; its meaning was found by observation and is not documented by MFJ. The tooltip says who started the tune and shows the raw bytes.
 
-While the tuner tunes, the state indicator at the top right reads **AUTO TUNING** and the seconds when the tuner started by itself in AUTO mode (its SWR threshold was exceeded at key-down), and **TUNING** otherwise. It flashes amber until the tune ends, and for at least 2 seconds, because many tunes take well under a second; the time shown stops when the tune ends. If your system is set to reduce motion it stays solid amber. Its tooltip names the source:
+The state indicator at the top right reads **IDLE** or, with RF on the line, **RF**: green at SWR 1.5 or less, orange up to 3.0, red above.
+
+While the tuner tunes, the state indicator reads **AUTO TUNING** and the seconds when the tuner started by itself in AUTO mode (its SWR threshold was exceeded at key-down), and **TUNING** otherwise. It flashes amber until the tune ends, and for at least 2 seconds, because many tunes take well under a second; the time shown stops when the tune ends. If your system is set to reduce motion it stays solid amber. Its tooltip names the source:
 
 - **AetherSDR's TUNE key**: the tuner's start message answered AetherSDR's own request.
 - **AUTO mode**: the tuner sent its AUTO start message (`06 01 01 00`) with no request from AetherSDR.
@@ -73,7 +75,7 @@ Under the tiles, **Last measured** shows the last RF frequency the tuner measure
 - **C▼**/**C▲** move one capacitor relay step.
 - **L▼**/**L▲** move one coil relay step.
 
-Both work with or without RF on the line; on the air they work only during the radio's TUNE carrier under 20 W (see below). Each change is read back from the tuner, and the line at the bottom of the applet shows what was asked and what the tuner now reports.
+Both work with or without RF on the line; on the air they work only during the radio's TUNE carrier under 20 W (see below). Each change is read back from the tuner, and the line at the bottom of the applet shows, in plain words, what was asked and what the tuner now reports; the log also has the protocol bytes.
 
 A step is relative: the tuner moves from wherever it is. If the tuner does not answer a step, AetherSDR does not send it again, because the step may have been carried out with only the answer lost and a second one would move twice. The read-back shows where the tuner is: "not carried out (no reply), still … - press again" when it did not move, or "carried out (reply lost): …" when it did. No command is ever sent again by AetherSDR: not a step, the capacitor side, **BYPASS** / **RESTORE**, **TUNE** or **STORE**. When **TUNE** gets no answer within 1.5 s, the line says so; press it again if no tune started.
 
@@ -93,9 +95,10 @@ The MFJ-998 manual says the Amplifier Bypass Control "MUST be used when implemen
 
 - Turning the amplifier relay off is refused while the tuner is in **AUTO**. Select **SEMI** first.
 - **AUTO** is refused while the amplifier relay is off. Turn it on first.
-- Both are refused until AetherSDR has read the tuner's AUTO / SEMI and amplifier relay settings.
+- Turning StickyTune on is refused while the amplifier relay is off, for the same reason.
+- These are refused until AetherSDR has read the tuner's AUTO / SEMI and amplifier relay settings.
 
-Changing the amplifier relay turns the tuner's StickyTune off (manual). AetherSDR reads StickyTune right after every amplifier relay change, so **STICKY** shows the new setting at once.
+Changing the amplifier relay turns the tuner's StickyTune off (manual); press **STICKY** to turn it back on. AetherSDR reads StickyTune right after every amplifier relay change, so **STICKY** shows the new setting at once.
 
 ### Bypass and restore
 
@@ -115,7 +118,7 @@ When a key cannot be used, it is dimmed and its tooltip says why. If a request i
 
 ### On the air
 
-Antenna, amplifier relay, AUTO / SEMI, the capacitor side, **BYPASS** and **RESTORE** are refused while the radio transmits or RF is on the line.
+Antenna, amplifier relay, AUTO / SEMI, StickyTune, the capacitor side, **BYPASS** and **RESTORE** are refused while the radio transmits or RF is on the line.
 
 Before any command with the radio in receive, AetherSDR also checks the tuner's own power reports: the last report with power must be at least 1.2 seconds old, and a 0 W report must have come in the last 1.5 seconds. The tuner does not send a report with every reply, so when the last 0 W report is older than 0.9 seconds AetherSDR first reads the tuner's network state (a read changes nothing) until a report comes, for up to 2 seconds. If none comes, or RF is reported, the command is not sent and the applet says why: press the key again. This catches RF from anything the radio does not know about, such as another transmitter on the same tuner.
 

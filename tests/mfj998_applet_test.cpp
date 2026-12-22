@@ -173,7 +173,7 @@ int main(int argc, char** argv)
            key(applet, "Bypass the tuner") && !key(applet, "Restore the match from before BYPASS") && key(applet, "Capacitor side")
            && !key(applet, "Power telemetry A, 200 ms") && !key(applet, "Diagnostic logging of raw readings")
            && !key(applet, "Inductance") && label(applet, "Inductance") && label(applet, "Capacitance"));
-    report("no MATCH tile; StickyTune tile", !label(applet, "Match") && label(applet, "StickyTune"));
+    report("no MATCH tile; StickyTune tile", !label(applet, "Match") && key(applet, "StickyTune"));
 
     applet->setSnapshot(json(kIdle));
     report("idle: L / C shown read only", label(applet, "Inductance")->text().contains("0.85")
@@ -191,9 +191,9 @@ int main(int argc, char** argv)
     report("idle: relay step counts in the L / C tooltips", label(applet, "Inductance")->toolTip().contains("L relay steps: 9")
            && label(applet, "Capacitance")->toolTip().contains("C relay steps: 12"));
     report("idle: last measured frequency", label(applet, "Last measured frequency")->text() == "Last measured 14.225 MHz");
-    report("idle: STICKY from 11 05", label(applet, "StickyTune")->toolTip().contains("11 05"));
+    report("idle: STICKY from 11 05", key(applet, "StickyTune")->toolTip().contains("11 05"));
     report("idle: amp bits shown as provisional", key(applet, "Amplifier relay")->toolTip().contains("provisional"));
-    report("idle: StickyTune off (bit 2 set)", label(applet, "StickyTune")->text() == "STICKY OFF");
+    report("idle: StickyTune off (bit 2 set)", key(applet, "StickyTune")->text() == "STICKY OFF");
     report("idle: last tune tile, its SWR and the raw result in the tooltip", label(applet, "Last tune")->text() == "TUNED 1.0"
            && label(applet, "Last tune")->property("tone").toString() == "good"
            && label(applet, "Last tune")->toolTip().contains("00 10 (raw)"));
@@ -340,13 +340,14 @@ int main(int argc, char** argv)
     st["lastCommand"] = c;
     applet->setSnapshot(st);
     report("STORE sending: no flash yet", key(applet, "Store L and C for this frequency")->text() == "STORE");
-    c["result"] = QStringLiteral("done (reply FE FE 30 00 00 00 D0 FD)");
+    c["result"] = QStringLiteral("done");
     st["lastCommand"] = c;
     applet->setSnapshot(st);
     report("STORE acknowledged: key flashes green ACK'D", key(applet, "Store L and C for this frequency")->text() == "ACK'D"
            && key(applet, "Store L and C for this frequency")->property("flash").toString() == "good"
            && key(applet, "Store L and C for this frequency")->accessibleDescription().contains("acknowledged"));
     save(&frame, "mfj998-store-ackd");
+    report("message line in plain words", label(applet, "Last tuner command")->text() == "Store memory: done");
     applet->setSnapshot(st);  // the same result again: no new flash state change
     report("STORE: the same result does not flash again", key(applet, "Store L and C for this frequency")->text() == "ACK'D");
     c["result"] = QStringLiteral("sending");
@@ -425,6 +426,55 @@ int main(int argc, char** argv)
     report("offline: pill", label(applet, "Tuner state")->text() == "OFFLINE");
     report("offline: everything dimmed", !key(applet, "Antenna 1")->isEnabled() && !key(applet, "Store L and C for this frequency")->isEnabled());
     save(&frame, "mfj998-offline");
+
+    // RF box: the SWR bands of the manual's beeps.
+    applet->setSnapshot(json(kOffline));
+    auto rf = [&](double swr) {
+        QJsonObject k = json(kKeyed);
+        QJsonObject rd;
+        rd["swr"] = swr;
+        rd["agoMs"] = 100;
+        k["swrRead"] = rd;
+        applet->setSnapshot(k);
+        return label(applet, "Tuner state")->text() + label(applet, "Tuner state")->property("tone").toString();
+    };
+    report("RF box: green to 1.5, amber to 3.0, red above", rf(1.0) == "RFgood" && rf(1.5) == "RFgood" && rf(1.6) == "RFwarn"
+           && rf(3.0) == "RFwarn" && rf(3.1) == "RFbad");
+    rf(1.1);
+    save(&frame, "mfj998-rf-good");
+    QJsonObject old = json(kIdle);
+    QJsonObject oldTune = old["lastTune"].toObject();
+    oldTune["result"] = QStringLiteral("finished");
+    oldTune["swr"] = 2.2;
+    old["lastTune"] = oldTune;
+    applet->setSnapshot(old);
+    report("last tune: 2.2 in amber", label(applet, "Last tune")->text() == "TUNED 2.2" && label(applet, "Last tune")->property("tone").toString() == "warn");
+    oldTune["earlier"] = true;
+    old["lastTune"] = oldTune;
+    applet->setSnapshot(old);
+    report("last tune: no colour from the next over on", label(applet, "Last tune")->text() == "TUNED 2.2" && label(applet, "Last tune")->property("tone").toString().isEmpty());
+    oldTune["matchChanged"] = true;
+    old["lastTune"] = oldTune;
+    applet->setSnapshot(old);
+    report("last tune: cleared when the match changed", label(applet, "Last tune")->text() == QString::fromUtf8("TUNE \xe2\x80\x94")
+           && label(applet, "Last tune")->property("tone").toString().isEmpty());
+
+    QJsonObject sticky = json(kIdle);
+    applet->setSnapshot(sticky);
+    requested.clear();
+    key(applet, "StickyTune")->click();
+    report("STICKY OFF: a press asks for it", requested == QStringList{"sticky"} && key(applet, "StickyTune")->toolTip().contains("every key-down"));
+    QJsonObject slc = sticky["lc"].toObject();
+    slc["ampRelay"] = false;
+    sticky["lc"] = slc;
+    applet->setSnapshot(sticky);
+    report("STICKY OFF with the amp relay off: dimmed with the reason", !key(applet, "StickyTune")->isEnabled()
+           && key(applet, "StickyTune")->toolTip().contains("Amplifier Bypass Control"));
+    sticky["stickyTune"] = true;
+    applet->setSnapshot(sticky);
+    report("STICKY ON with the amp relay off: can be turned off", key(applet, "StickyTune")->isEnabled());
+    applet->setSnapshot(json(kKeyed));
+    report("keyed: STICKY dimmed", !key(applet, "StickyTune")->isEnabled());
 
     applet->showRefusal(QStringLiteral("power"));
     report("refusal text", label(applet, "Why the tuner refused")->text().contains("20 W"));

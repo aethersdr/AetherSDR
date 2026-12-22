@@ -15,6 +15,22 @@ Q_LOGGING_CATEGORY(lcMfj998, "aether.mfj998", QtInfoMsg)
 
 namespace AetherSDR {
 
+namespace {
+
+// An error reply (00 01 code) for the applet's message line; the log has the bytes.
+QString refusalInWords(const QByteArray& f)
+{
+    switch (quint8(f[4])) {
+    case 0x01:
+    case 0x02: return QStringLiteral("the tuner does not know this command");
+    case 0x03: return QStringLiteral("the tuner does not accept this value");
+    case 0x05: return QStringLiteral("the tuner received it garbled");
+    default: return QStringLiteral("the tuner reported an error");
+    }
+}
+
+}  // namespace
+
 Mfj998Connection::Mfj998Connection(QObject* parent)
     : QObject(parent)
 {
@@ -329,6 +345,7 @@ void Mfj998Connection::onReadyRead()
                 m_over.startMs = now;
                 m_heldLive = Mfj998::Reading();
                 m_overOpen = true;
+                m_tracker.markTuneEarlier();
             }
         }
         if (before.awake && !m_tracker.status().awake && m_overOpen) {
@@ -420,24 +437,24 @@ void Mfj998Connection::onReadyRead()
                         endVerify();  // the tuner says it was not carried out
                     }
                     if (refused && op.seq) {
-                        seqFail(op, QStringLiteral("refused: ") + Mfj998::frameName(e.bytes));
+                        seqFail(op, QStringLiteral("refused: ") + refusalInWords(e.bytes));
                     } else if (refused) {
                         // Error = not executed: drop its read-back.
                         if (!m_pollQueue.isEmpty() && m_pollQueue.first().readback) {
                             m_pollQueue.removeFirst();
                         }
-                        commandResult(op.label, QStringLiteral("refused: ") + Mfj998::frameName(e.bytes), false);
+                        commandResult(op.label, QStringLiteral("refused: ") + refusalInWords(e.bytes), false);
                     } else if (!op.seq && (m_pollQueue.isEmpty() || !m_pollQueue.first().readback)) {
-                        commandResult(op.label, QStringLiteral("done (reply %1)").arg(QString::fromLatin1(e.bytes.toHex(' ').toUpper())), true);
+                        commandResult(op.label, QStringLiteral("done"), true);
                     }
                 } else if (refused && op.seq) {
-                    seqFail(op, QStringLiteral("read refused: ") + Mfj998::frameName(e.bytes));
+                    seqFail(op, QStringLiteral("read refused: ") + refusalInWords(e.bytes));
                 } else if (op.seq) {
                     seqReply(op, Mfj998::replyValue(e.bytes, op.query));
                 } else if (refused) {
                     qCInfo(lcMfj998).noquote() << "MFJ-998: read refused -" << Mfj998::frameName(e.bytes);
                     if (op.readback) {
-                        commandResult(op.label, QStringLiteral("read-back refused: ") + Mfj998::frameName(e.bytes), false);
+                        commandResult(op.label, QStringLiteral("read-back refused: ") + refusalInWords(e.bytes), false);
                     }
                 } else if (op.readback) {
                     const int v = Mfj998::replyValue(e.bytes, op.query);
@@ -448,6 +465,8 @@ void Mfj998Connection::onReadyRead()
                         return op.query == Mfj998::Query::Inductance ? QStringLiteral("%1 uH").arg(x / 100.0, 0, 'f', 2)
                             : op.query == Mfj998::Query::Capacitance ? QStringLiteral("%1 pF").arg(x)
                             : op.query == Mfj998::Query::AmpRelay    ? QString(x ? "on" : "off")
+                            : op.query == Mfj998::Query::StickyTune  ? QString(x ? "on" : "off")
+                            : op.query == Mfj998::Query::TuningMode  ? QString(x == 1 ? "SEMI" : x == 0 ? "AUTO" : "unknown")
                             : op.query == Mfj998::Query::Antenna     ? QStringLiteral("ANT %1").arg(x)
                             : op.query == Mfj998::Query::AutoStatus  ? QString::number(x, 16).rightJustified(4, QLatin1Char('0')).toUpper()
                             : op.query == Mfj998::Query::CSide       ? QString(x ? "antenna side" : "transmitter side")
@@ -477,8 +496,7 @@ void Mfj998Connection::onReadyRead()
                              Mfj998::Query::CSide, Mfj998::Query::Antenna }) {
                         m_pollQueue.append(readOp(q));
                     }
-                    commandResult(m_verifyLabel, QStringLiteral("state read again: %1 - keys available")
-                        .arg(QString::fromLatin1(e.bytes.mid(4, 2).toHex(' ').toUpper())), true);
+                    commandResult(m_verifyLabel, QStringLiteral("the tuner was read again - keys available"), true);
                 }
                 if (refused && !op.write && !op.readback && !op.airRead) {
                     endPoll("refused");
@@ -513,10 +531,14 @@ void Mfj998Connection::onReadyRead()
                 // Let it settle before the next wake: 300 ms between
                 // background reads, 50 ms before an operator's command or
                 // its read-back (5 of 5 good on the tuner, 2026-12-18).
-                m_pollState = PollState::Gap;
-                const bool operatorOp = !m_pollQueue.isEmpty()
-                    && (m_pollQueue.first().seq || m_pollQueue.first().write || m_pollQueue.first().readback);
-                m_stepTimer->start(operatorOp ? kAfterSleepMs : 300);
+                // Nothing left: done now, so the next FA is a key-down's.
+                if (m_pollQueue.isEmpty()) {
+                    endPoll(nullptr);
+                } else {
+                    m_pollState = PollState::Gap;
+                    const Op& next = m_pollQueue.first();
+                    m_stepTimer->start(next.seq || next.write || next.readback ? kAfterSleepMs : 300);
+                }
             } else if (e.kind == K::Frame || e.kind == K::BadFrame || e.kind == K::Stray) {
                 qCInfo(lcMfj998).noquote() << "MFJ-998: unexpected during a command:"
                                            << e.bytes.toHex(' ').toUpper() << Mfj998::frameName(e.bytes);
@@ -546,7 +568,7 @@ void Mfj998Connection::onReadyRead()
             if (m_tunePending && quint8(e.bytes[3]) == 0x01) {
                 m_tunePending = false;
                 m_tracker.markTuneByHost();  // the start answers our own TUNE
-                commandResult(QStringLiteral("tune"), refusedTune ? QStringLiteral("refused by the tuner: ") + Mfj998::frameName(e.bytes)
+                commandResult(QStringLiteral("tune"), refusedTune ? QStringLiteral("refused by the tuner")
                                                                   : QStringLiteral("ok: tune started"),
                     !refusedTune);
             }
@@ -610,7 +632,8 @@ void Mfj998Connection::onReadyRead()
             const bool lcChanged = st.capPf != before.capPf || st.indUh != before.indUh
                 || st.antennaSel != before.antennaSel;
             const QString name = Mfj998::frameName(e.bytes);
-            if (!lcFrame || lcChanged) {
+            const bool swrChanged = st.swrTenths != before.swrTenths;
+            if (!lcFrame || lcChanged || swrChanged) {
                 qCInfo(lcMfj998).noquote() << "MFJ-998:" << e.bytes.toHex(' ').toUpper()
                                            << (name.isEmpty() ? QStringLiteral("(unknown frame)") : name);
             }
@@ -810,12 +833,14 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
             return refuse("ampoffauto");  // SEMI first
         }
     }
-    if (c == Mfj998::Control::TuningMode && value == 0) {
+    // StickyTune tunes at every key-down, in AUTO and SEMI: the same rule.
+    const bool stickyOn = c == Mfj998::Control::StickyTune && value == 1;
+    if (stickyOn || (c == Mfj998::Control::TuningMode && value == 0)) {
         if (st.ampRelay < 0) {
             return refuse("ampunknown");
         }
         if (Mfj998::ampRelayOff(st)) {
-            return refuse("autoampoff");
+            return refuse(stickyOn ? "stickyampoff" : "autoampoff");
         }
     }
     if (!m_unknownWhy.isEmpty()) {
@@ -852,6 +877,7 @@ QString Mfj998Connection::controlLabel(Mfj998::Control c, int value)
     case Mfj998::Control::Antenna: return QStringLiteral("antenna %1").arg(value);
     case Mfj998::Control::AmpRelay: return QStringLiteral("amp relay %1").arg(value ? "on" : "off");
     case Mfj998::Control::TuningMode: return QStringLiteral("tuning mode %1").arg(value ? "semi-auto" : "auto");
+    case Mfj998::Control::StickyTune: return QStringLiteral("StickyTune %1").arg(value ? "on" : "off");
     case Mfj998::Control::StoreMemory: return QStringLiteral("store memory");
     }
     return QString();
@@ -892,6 +918,7 @@ QVector<Mfj998Connection::Op> Mfj998Connection::controlOps(Mfj998::Control c, in
             : q == Mfj998::Query::Antenna          ? (st.antennaSel ? st.antennaSel : -1)
             : q == Mfj998::Query::AmpRelay         ? st.ampRelay
             : q == Mfj998::Query::CSide            ? st.cSide
+            : q == Mfj998::Query::StickyTune       ? st.stickyTune
                                                    : st.tuningMode;
         ops.append(r);
     }
@@ -1063,7 +1090,7 @@ void Mfj998Connection::sendInWindow(quint32 gen)
     if (sinceWake > Mfj998::kFrameLatestMs || lineBusy()) {
         ++m_sendGen;
         if (++op.windowMisses >= kWindowMisses) {
-            endPoll(sinceWake > Mfj998::kFrameLatestMs ? "frame could not go within 80 ms of the wake (the program was busy)"
+            endPoll(sinceWake > Mfj998::kFrameLatestMs ? "the program was too busy to send it in time"
                                                        : "the line never went quiet after the wake");
             return;
         }
@@ -1167,7 +1194,7 @@ void Mfj998Connection::pollTimeout()
             m_pollState = PollState::Gap;
             m_stepTimer->start(kAfterSleepMs);
         } else {
-            endPoll("no FA after the wake byte");
+            endPoll("the tuner did not wake up");
         }
         break;
     case PollState::WaitReply:
@@ -1499,7 +1526,7 @@ void Mfj998Connection::seqReply(const Op& op, int v)
     if (op.seq == kSeqBypass) {
         if (op.stage == 5) {  // network, C, L, side and antenna read
             if (m_seq.net == 0) {
-                seqFail(op, QStringLiteral("refused: the network already reads bypassed (10 43 00 00) - nothing sent; the snapshot is unchanged"));
+                seqFail(op, QStringLiteral("refused: the network already reads bypassed - nothing sent; the snapshot is unchanged"));
                 return;
             }
             // The snapshot. Not eligible until the bypass is verified.
@@ -1750,7 +1777,7 @@ void Mfj998Connection::sendTuneFrame(const QByteArray& frame)
     if (sinceWake > Mfj998::kFrameLatestMs || lineBusy()) {
         m_tunePending = false;
         qCInfo(lcMfj998).noquote() << QStringLiteral("MFJ-998: tune request not sent (%1 ms after the wake) - press TUNE again").arg(sinceWake);
-        commandResult(QStringLiteral("tune"), QStringLiteral("not sent: the moment after the wake was missed - press TUNE again"), false);
+        commandResult(QStringLiteral("tune"), QStringLiteral("not sent: the program was too busy to send it in time - press TUNE again"), false);
         return;
     }
     if (!m_radioTune) {

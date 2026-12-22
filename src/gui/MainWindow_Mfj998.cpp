@@ -79,6 +79,9 @@ void MainWindow::wireMfj998()
         } else if (action == QLatin1String("mode")) {
             c = C::TuningMode;
             v = value != 0 ? 1 : 0;
+        } else if (action == QLatin1String("sticky")) {
+            c = C::StickyTune;
+            v = value != 0 ? 1 : 0;
         } else if (action == QLatin1String("store")) {
             c = C::StoreMemory;
         } else {

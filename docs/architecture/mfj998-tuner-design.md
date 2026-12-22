@@ -178,6 +178,10 @@ refuse anyway.
     (`modeunknown`);
   - AUTO refused with the relay off (`autoampoff`), or not read
     (`ampunknown`);
+  - StickyTune on (`21 05 01 00`) refused with the relay off
+    (`stickyampoff`) or not read: it tunes at every key-down. Receive only,
+    sent once and read back with `11 05`. Not in the RFC: for maintainer
+    review;
   - StickyTune (`11 05`) read right after every `21 06`: the manual says
     the relay toggle disables StickyTune.
 - **STORE:**
@@ -201,6 +205,11 @@ AMP HELD (relay setting on, flag bit 0x04 clear). Neither refuses anything.
 tuner tunes and for at least 2 s, so a remote operator sees a short AUTO tune.
 Steady amber under the OS reduced-motion setting. The style guide asks for an
 RFC before new animation: for maintainer review.
+
+**State box and last tune:** with RF on the line the state box is coloured by
+the SWR in the manual's beep bands. The last tune's result loses its colour at
+the next over and is cleared when C, L or the side no longer read as they did
+after that tune, or the network is bypassed.
 
 ## 6. BYPASS / RESTORE with `05 01`
 

@@ -408,6 +408,11 @@ QByteArray controlCommand(Control c, int value)
             return QByteArray();
         }
         return frame4(0x21, 0x14, quint8(value), 0x00);
+    case Control::StickyTune:
+        if (value != 0 && value != 1) {
+            return QByteArray();
+        }
+        return frame4(0x21, 0x05, quint8(value), 0x00);
     case Control::StoreMemory: return frame4(0x30, 0x00, 0x00, 0x00);
     }
     return QByteArray();
@@ -424,6 +429,7 @@ bool readbackFor(Control c, Query* q)
     case Control::Antenna: *q = Query::Antenna; return true;
     case Control::AmpRelay: *q = Query::AmpRelay; return true;
     case Control::TuningMode: *q = Query::TuningMode; return true;
+    case Control::StickyTune: *q = Query::StickyTune; return true;
     case Control::BypassToggle: *q = Query::NetworkState; return true;
     case Control::StoreMemory: return false;
     }
@@ -505,6 +511,9 @@ void Tracker::apply(const Event& e, qint64 nowMs)
             st_.lastTuneBy = st_.tuneBy;
             st_.lastTuneMs = nowMs - st_.tuneStartMs;
             st_.lastTuneEndMs = nowMs;
+            st_.lastTuneEarlier = false;
+            st_.tunedCapPf = st_.tunedCSide = -1;
+            st_.tunedIndUh = -1;
         }
         break;
     case EventKind::Record: {
@@ -526,6 +535,10 @@ void Tracker::apply(const Event& e, qint64 nowMs)
         if (polling_ && !st_.awake) {  // RF arrived during a read
             st_.awake = true;
             expectKeydown_ = true;
+        } else if (!st_.awake && fwdW > 0.2) {
+            // RF whose FA was taken for the answer to our own wake byte.
+            st_.awake = true;
+            st_.live = Reading();
         }
         Reading r;
         r.valid = true;
@@ -576,6 +589,9 @@ void Tracker::apply(const Event& e, qint64 nowMs)
             st_.lastTuneResult = QStringLiteral("failed");
             st_.lastTuneRaw = raw34;
             st_.lastTuneEndMs = nowMs;
+            st_.lastTuneEarlier = false;
+            st_.tunedCapPf = st_.tunedCSide = -1;
+            st_.tunedIndUh = -1;
         } else if (b1 == 0x06 && b2 == 0x01 && b4 == 0x00) {
             st_.tuning = true;
             // 00 command / button, 01 AUTO (SWR over threshold), 02 StickyTune
@@ -595,6 +611,9 @@ void Tracker::apply(const Event& e, qint64 nowMs)
             st_.lastTuneSwrTenths = bcd2(b3, b4);
             st_.lastTuneRaw = raw34;
             st_.lastTuneEndMs = nowMs;
+            st_.lastTuneEarlier = false;
+            st_.tunedCapPf = st_.tunedCSide = -1;
+            st_.tunedIndUh = -1;
             ++st_.tunesCompleted;
             st_.cSteps = st_.lSteps = -1;  // moved by the tune: not known until read
         } else if (b1 == 0x00 && b2 == 0x01 && b4 == 0x00) {
@@ -604,8 +623,14 @@ void Tracker::apply(const Event& e, qint64 nowMs)
             if (v >= 0) {
                 if (b2 == 0x41) {
                     st_.capPf = v;
+                    if (st_.tunedCapPf < 0 && st_.network != 0) {
+                        st_.tunedCapPf = v;
+                    }
                 } else {
                     st_.indUh = v / 100.0;
+                    if (st_.tunedIndUh < 0 && st_.network != 0) {
+                        st_.tunedIndUh = st_.indUh;
+                    }
                 }
                 st_.lcAtMs = nowMs;
             }
@@ -629,6 +654,9 @@ void Tracker::apply(const Event& e, qint64 nowMs)
             }
         } else if ((b1 == 0x11 && b2 == 0x02) || (b1 == 0x04 && b2 == 0x00)) {
             st_.cSide = b3 ? 1 : 0;
+            if (st_.tunedCSide < 0 && b1 == 0x11 && st_.network != 0) {
+                st_.tunedCSide = st_.cSide;
+            }
         } else if (b1 == 0x10 && b2 == 0x43) {
             const int v = replyValue(e.bytes, Query::NetworkState);
             if (v >= 0) {
@@ -760,6 +788,8 @@ QJsonObject toJson(const Status& st, qint64 nowMs)
             t["swr"] = st.lastTuneSwrTenths / 10.0;
         }
         t["agoMs"] = double(nowMs - st.lastTuneEndMs);
+        t["earlier"] = st.lastTuneEarlier;
+        t["matchChanged"] = matchChangedSinceTune(st);
         o["lastTune"] = t;
     }
     o["tunesCompleted"] = st.tunesCompleted;
