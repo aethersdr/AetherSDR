@@ -132,7 +132,7 @@ option(ENABLE_DATA2G "Build the Data2G HF data modem core (vendored, receive-onl
 # RADE V2 as an in-process Flex waveform (docs/architecture/rade-v2-waveform-design.md).
 # ON by default: V2 is the hard cut from V1, which FreeDV removed in 3.0.0
 # (freedv-gui #1664). Because the two define the same symbols, turning this ON
-# forces ENABLE_RADE OFF below, so a DEFAULT BUILD HAS NO V1 DIGITAL VOICE.
+# suppresses the V1 build below, so a DEFAULT BUILD HAS NO V1 DIGITAL VOICE.
 # Configure with -DENABLE_RADE_V2=OFF to get V1 back until its code is deleted.
 option(ENABLE_RADE_V2 "Build the RADE V2 codec and offer RAD2 on radios that host client waveforms" ON)
 # Bench WAV taps along the RAD2 chain (src/core/RadeV2Tap.h). Options rather
@@ -586,16 +586,25 @@ option(RADE_WAV_TAP "Write diagnostic WAV files at RADE TX tap points (Taps A/B/
 # fatal error would make every default configure fail. The message is loud so
 # the override is never a surprise -- it now fires on an ordinary configure, not
 # only when someone asked for V2.
+# ENABLE_RADE stays exactly as the operator set it, so CMakeCache.txt keeps
+# recording what was ASKED FOR. AETHER_BUILD_RADE_V1 is what actually gets
+# BUILT. Overwriting ENABLE_RADE itself was misleading -- a non-CACHE set()
+# leaves the cache entry reading ON while V1 is not built -- and forcing the
+# cache instead would be worse: the OFF would persist, so a later
+# -DENABLE_RADE_V2=OFF reconfigure would NOT bring V1 back, silently breaking
+# the one escape hatch this design depends on.
+set(AETHER_BUILD_RADE_V1 ${ENABLE_RADE})
 if(ENABLE_RADE_V2 AND ENABLE_RADE)
     message(STATUS
-        "RADE V2 is enabled — forcing ENABLE_RADE=OFF. V1 and V2 define the same "
+        "RADE V2 is enabled — not building RADE V1. V1 and V2 define the same "
         "symbols and cannot be linked together; V1 digital voice is unavailable "
         "in this build. Configure with -DENABLE_RADE_V2=OFF for a V1 build. "
+        "ENABLE_RADE itself is left as you set it. "
         "See third_party/radae_v2/AETHER_VENDORING.md.")
-    set(ENABLE_RADE OFF)
+    set(AETHER_BUILD_RADE_V1 OFF)
 endif()
 
-if(ENABLE_RADE AND EXISTS "${RADE_DIR}/src/rade_api.h")
+if(AETHER_BUILD_RADE_V1 AND EXISTS "${RADE_DIR}/src/rade_api.h")
     # macOS universal binary: build Opus for both architectures
     if(APPLE AND CMAKE_OSX_ARCHITECTURES MATCHES "x86_64.*arm64|arm64.*x86_64")
         set(BUILD_OSX_UNIVERSAL ON)
@@ -656,8 +665,10 @@ if(ENABLE_RADE AND EXISTS "${RADE_DIR}/src/rade_api.h")
 else()
     set(RADE_FOUND FALSE)
     set(RADE_SOURCES "")
-    if(ENABLE_RADE)
+    if(AETHER_BUILD_RADE_V1)
         message(STATUS "RADE source not found at ${RADE_DIR}. Digital voice disabled.")
+    elseif(ENABLE_RADE_V2 AND ENABLE_RADE)
+        message(STATUS "RADE V1 not built: superseded by RADE V2 in this build.")
     else()
         message(STATUS "RADE disabled by ENABLE_RADE=OFF.")
     endif()
