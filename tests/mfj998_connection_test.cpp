@@ -1,14 +1,7 @@
 // Mfj998Connection against a scripted MFJ-998 on an injected QIODevice (no
-// socket or pty). Covers RFC #8030's conditions (1: on-air L / C steps only
-// during the radio's TUNE carrier under 20 W; 4: STORE refused at C 0 / L 0;
-// BYPASS / RESTORE with the tuner's own 05 01 toggle, which replaces the
-// stepping RESTORE of conditions 2 and 3), every refusal the connection can
-// give, and that no command is ever sent twice.
-//
-// The fake tuner follows the captures behind the protocol reference: asleep
-// it answers only a 00 (FA and a no-power record); on the air a frame is
-// taken only after a 00; replies come 35 ms after the frame; it sleeps (FB)
-// ~100 ms after the last byte with no RF. Runs in real time (about three minutes).
+// socket or pty), at the tuner's real timing: asleep it answers only a 00; on the
+// air a frame is taken only after a 00; replies come 35 ms after the frame; FB
+// ~100 ms after the last byte with no RF. Runs in real time (about four minutes).
 
 #include "core/Mfj998Connection.h"
 
@@ -330,7 +323,7 @@ private:
             deafUntil = m_clock.elapsed() + 6000;
             return;
         }
-        out(rep, b1 == 0x06 ? 350 : 35);  // the station answers 06 01 after ~350 ms
+        out(rep, b1 == 0x06 ? 350 : 35);  // 06 01 is answered after ~350 ms
     }
 
     QByteArray m_out;
@@ -634,7 +627,7 @@ void testOtherRefusals()
         waitMs(1500);  // an on-air SWR read
         report("STORE on the air, this setting reads SWR 3.5: refused swrhigh, nothing sent",
                r.control(C::StoreMemory) == QLatin1String("swrhigh") && r.tuner->count(0x30) == 0);
-        // A step changes the setting: the 3.5 is no longer of it.
+        // A step changes the setting: the 3.5 does not apply to it.
         const QString l = r.control(C::LUp);
         r.done(QStringLiteral("L up"));
         const QString s = r.control(C::StoreMemory);
@@ -676,7 +669,7 @@ void testOtherRefusals()
         r.bypass();
         waitFor([&r]() { return r.network() == QLatin1String("bypass"); }, 8000);
         waitMs(300);
-        // The front panel engages the network: RESTORE is no longer valid.
+        // The front panel engages the network: RESTORE ends.
         r.control(C::Antenna, 2);
         waitFor([&r]() { return !r.snap().value("bypassSnapshot").toObject().value("restoreAvailable").toBool(); }, 8000);
         r.tuner->cSteps = r.tuner->lSteps = 0;

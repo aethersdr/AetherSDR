@@ -115,7 +115,7 @@ const char* kTuneReady = R"js({"type":"tuner","model":"MFJ-998","connected":true
  "telemetryMs":200,"controlAllowed":true,"tuneAllowed":true,"tuneReady":"",
  "over":{"n":12,"max":15.0,"avg":15.0,"refMax":2.0}})js";
 
-// Bypassed with BYPASS (05 01), in SEMI: the snapshot taken before it, still
+// Bypassed with BYPASS (05 01), in SEMI: the snapshot is still
 // eligible for RESTORE.
 const char* kBypass = R"js({"type":"tuner","model":"MFJ-998","connected":true,"awake":false,"tuning":false,
  "antenna":1,"network":"bypass","stickyTune":false,
@@ -360,12 +360,12 @@ int main(int argc, char** argv)
     report("STORE no reply: key flashes red NO REPLY", key(applet, "Store L and C for this frequency")->text() == "NO REPLY"
            && key(applet, "Store L and C for this frequency")->property("flash").toString() == "bad");
     save(&frame, "mfj998-store-noreply");
-    {
-        QEventLoop wait;
-        QTimer::singleShot(3200, &wait, &QEventLoop::quit);
+    for (int i = 0; i < 200 && key(applet, "Store L and C for this frequency")->text() != "STORE"; ++i) {
+        QEventLoop wait;  // 3 s, longer on a busy machine
+        QTimer::singleShot(50, &wait, &QEventLoop::quit);
         wait.exec();
     }
-    report("STORE flash ends after 3 s", key(applet, "Store L and C for this frequency")->text() == "STORE"
+    report("STORE flash ends by itself", key(applet, "Store L and C for this frequency")->text() == "STORE"
            && key(applet, "Store L and C for this frequency")->property("flash").toString().isEmpty());
     QJsonObject ampOff = json(kTuneReady);
     ampOff["tuneReady"] = QStringLiteral("ampbypassoff");

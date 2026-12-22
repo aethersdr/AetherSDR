@@ -35,9 +35,8 @@ QVector<Event> Decoder::feed(const QByteArray& data)
             ++i;
         } else if (b == 0xFF) {
             // A stray FF (a lost byte, line noise) must not swallow what
-            // follows (integration handoff): a record's five bytes are four
-            // BCD digits pairs and a flags byte, never FA, FB, FE or FF. One
-            // of those among the bytes so far: the FF goes alone, as stray.
+            // follows. A record's five bytes are BCD digit pairs and flags, never
+            // FA, FB, FE or FF: with one of those inside, the FF is stray.
             bool stray = false;
             for (int k = i + 1; k < n && k <= i + 5; ++k) {
                 const quint8 x = quint8(buf_[k]);
@@ -138,8 +137,7 @@ double watts(quint16 raw)
     const quint8 hi = quint8(raw >> 8), lo = quint8(raw & 0xFF);
     if ((hi >> 4) == 0x0A) {
         // 1000 W and over: whole watts with the leading 1 sent as A
-        // (A4 39 = 1439 W, A6 00 = 1600 W, the top of the tuner's scale;
-        // VE3NSV station logs 2026-12-21).
+        // (A4 39 = 1439 W, A6 00 = 1600 W, the top of the tuner's scale).
         const int v = bcd2(quint8(hi & 0x0F), lo);
         return v < 0 ? -1.0 : 1000.0 + v;
     }
@@ -333,10 +331,6 @@ void queryCode(Query q, quint8& fn, quint8& sub)
         fn = 0x11;
         sub = 0x80;
         break;
-    case Query::SerialSpeed:
-        fn = 0x11;
-        sub = 0x15;
-        break;
     }
 }
 
@@ -475,7 +469,6 @@ int replyValue(const QByteArray& f, Query q)
         const int v = bcd2(b3, b4);
         return v < 0 ? -1 : (quint8(f[3]) & 0x0F) * 10000 + v;
     }
-    case Query::SerialSpeed: return b4 == 0x00 && baudForIndex(b3) > 0 ? int(b3) : -1;
     }
     return -1;
 }
@@ -519,7 +512,7 @@ void Tracker::apply(const Event& e, qint64 nowMs)
     case EventKind::Record: {
         // A no-power record during our own exchange is not an over: keep
         // the last one shown.
-        // Its flags are current, though: 0C after a bypass (2026-12-18).
+        // Its flags are current, though.
         st_.network = flagNetworkIn(e.flags) ? 1 : 0;  // bit 4, as current as 10 43
         st_.networkAtMs = nowMs;
         // No power: a valid reading of 0.2 W or less. A record that is not
@@ -579,8 +572,7 @@ void Tracker::apply(const Event& e, qint64 nowMs)
                      b3 = quint8(e.bytes[4]), b4 = quint8(e.bytes[5]);
         const QString raw34 = QString::fromLatin1(e.bytes.mid(4, 2).toHex(' ').toUpper());
         if (b1 == 0x06 && b2 == 0x01 && b3 >= 0x80) {
-            // Refused (the handoff saw 80 with no RF; W9MDB names 80 / 81 /
-            // 82 more power / less power / overload - unconfirmed): raw.
+            // Refused: kept raw, the codes 80 / 81 / 82 are not confirmed.
             st_.lastTuneBy = st_.tuning ? st_.tuneBy : QString();
             if (st_.tuning) {
                 st_.lastTuneMs = nowMs - st_.tuneStartMs;
@@ -605,8 +597,7 @@ void Tracker::apply(const Event& e, qint64 nowMs)
                 st_.lastTuneMs = nowMs - st_.tuneStartMs;
             }
             st_.tuning = false;
-            // The final SWR in BCD tenths, by observation: 02 55 came with a
-            // 10 40 reading of 25.5. Shown only, never used to refuse.
+            // The final SWR in BCD tenths, by observation: shown, never used to refuse.
             st_.lastTuneResult = QStringLiteral("finished");
             st_.lastTuneSwrTenths = bcd2(b3, b4);
             st_.lastTuneRaw = raw34;
@@ -664,9 +655,8 @@ void Tracker::apply(const Event& e, qint64 nowMs)
                 st_.networkAtMs = nowMs;
             }
         } else if (b1 == 0x05 && b2 == 0x01 && b4 == 0x00 && b3 <= 0x01) {
-            // The toggle's reply is the new state. Bypassed: L and C are 0
-            // (2026-12-18: 0 / 0 after it); engaged: the reads that follow
-            // give L and C.
+            // The toggle's reply is the new state. Bypassed: L and C are 0;
+            // engaged: the reads that follow give them.
             st_.network = b3;
             st_.networkAtMs = nowMs;
             if (b3 == 0) {

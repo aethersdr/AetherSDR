@@ -169,9 +169,8 @@ void Mfj998Connection::tryOpen()
         m_reopenTimer->start();
         return;
     }
-    // DTR and RTS on, as the integration handoff's tested app sets them
-    // (some adapters and interface boxes take power or an enable from them;
-    // the tuner itself has no flow control).
+    // DTR and RTS on: some adapters and interface boxes take power or an
+    // enable from them. The tuner itself has no flow control.
     serial->setDataTerminalReady(true);
     serial->setRequestToSend(true);
     qCInfo(lcMfj998).noquote() << "MFJ-998: listening on" << m_portName
@@ -279,8 +278,8 @@ void Mfj998Connection::onReadyRead()
             m_lastFlags = e.flags;
         }
         if (e.kind == Mfj998::EventKind::Record) {
-            // Handoff rule 1 evidence, from every report (the key-down one
-            // too: power in it counts as RF). Not readable: not idle.
+            // Every report counts, the key-down one too: power in it is RF. One that
+            // cannot be read is not evidence of an idle line.
             const double w = Mfj998::watts(e.fwd);
             if (w < 0) {
                 m_zeroAtMs = -1;
@@ -306,18 +305,14 @@ void Mfj998Connection::onReadyRead()
                 }
             }
             if (fw < 0) {
-                // Handoff: meter data that cannot be read ends RESTORE.
+                // The tuner's state is not known: RESTORE ends.
                 invalidateRestore(QStringLiteral("a power report that could not be read"));
             }
             if (fw > 0.2) {
-                // RF alone does not end RESTORE (handoff rule 2): a 3.8 W
-                // carrier left the tuner bypassed and RESTORE brought back
-                // the snapshot (native log 2026-12-20 16:23:19-16:23:33).
-                // AUTO's tune at 5 W or more does, by its 06 frame or the
-                // network engaging (below).
-                // The on-air SWR read goes right after a fresh report, at
-                // most once a second: the request is answered before the
-                // tuner's next report (v0.7 design: one read per report).
+                // RF alone does not end RESTORE; AUTO's tune does, by its 06 frame or
+                // the network engaging (below).
+                // The on-air SWR read goes right after a report, at most once a
+                // second, so it is answered before the next one.
                 if (m_lcAirReadDueMs >= 0 && now >= m_lcAirReadDueMs) {
                     QTimer::singleShot(0, this, [this]() {
                         readOnAir({ Mfj998::Query::Capacitance, Mfj998::Query::Inductance, Mfj998::Query::CSide, Mfj998::Query::Swr });
@@ -378,13 +373,10 @@ void Mfj998Connection::onReadyRead()
                 }
             }
             if (e.kind == K::Record) {
-                // 2026-12-15 12:38:37: a record came 9 ms after a frame with no
-                // RF on the line. Only one that shows power is RF.
+                // The tuner also sends a no-power record in a read: only one that
+                // shows power is RF.
                 const bool power = !(Mfj998::watts(e.fwd) <= 0.2 && e.ref == 0);
-                // With auto-status on, our own wake brings a no-power record
-                // every 200 ms: only a record with power is worth the log.
-                // With RF the tuner sends a record every 100 ms: one line per
-                // command, not one per record (2026-12-16 log).
+                // With RF a record comes every 100-200 ms: one log line per command.
                 if (power && !m_rfRecordLogged) {
                     qCInfo(lcMfj998).noquote() << "MFJ-998: record during a command"
                                                << e.bytes.toHex(' ').toUpper() << "- RF";
@@ -402,9 +394,8 @@ void Mfj998Connection::onReadyRead()
                 }
             } else if (e.kind == K::Wake && m_pollState == PollState::WaitWake) {
                 m_wakeTries = 0;
-                // FA: the frame goes 30-80 ms after the wake byte (handoff:
-                // never sooner, and a later one is not sent - the tuner may be
-                // going back to sleep), and at least 5 ms after FA.
+                // The frame goes 30-80 ms after the wake byte and at least 5 ms after
+                // FA. A later one is not sent: the tuner may be going back to sleep.
                 m_pollState = PollState::WaitReply;
                 m_stepTimer->stop();
                 const int sinceWake = int(m_clock.elapsed() - m_wakeSentMs);
@@ -434,7 +425,7 @@ void Mfj998Connection::onReadyRead()
                         m_seq.toggleReply = quint8(e.bytes[4]);
                     }
                     if (refused) {
-                        endVerify();  // the tuner says it was not carried out
+                        endVerify();  // refused: not carried out
                     }
                     if (refused && op.seq) {
                         seqFail(op, QStringLiteral("refused: ") + refusalInWords(e.bytes));
@@ -477,8 +468,7 @@ void Mfj998Connection::onReadyRead()
                     if (op.afterNoReply && v == op.before) {
                         commandResult(op.label, QStringLiteral("not carried out (no reply), still %1 - press again").arg(now), false);
                     } else if (op.afterNoReply) {
-                        // Read back changed: the command was carried out
-                        // (its reply was lost). Not sent again.
+                        // Changed: carried out, only the reply is missing. Not sent again.
                         commandResult(op.label, QStringLiteral("carried out (reply lost): %1%2").arg(was, now), true);
                     } else if (op.expect >= 0) {
                         commandResult(op.label, (v == op.expect ? QStringLiteral("ok: ") : QStringLiteral("asked %1, reads ").arg(show(op.expect))) + was + now, v == op.expect);
@@ -528,10 +518,9 @@ void Mfj998Connection::onReadyRead()
                     waitForSleep();
                 }
             } else if (e.kind == K::Sleep && m_pollState == PollState::WaitSleep) {
-                // Let it settle before the next wake: 300 ms between
-                // background reads, 50 ms before an operator's command or
-                // its read-back (5 of 5 good on the tuner, 2026-12-18).
-                // Nothing left: done now, so the next FA is a key-down's.
+                // Let it settle before the next wake: 300 ms between background reads,
+                // 50 ms before an operator's command or its read-back.
+                // Nothing left: end at once, so the next FA is taken as a key-down.
                 if (m_pollQueue.isEmpty()) {
                     endPoll(nullptr);
                 } else {
@@ -553,9 +542,7 @@ void Mfj998Connection::onReadyRead()
             }
         } else if (e.kind == Mfj998::EventKind::Sleep && before.awake && m_readsEnabled) {
             // An over, a tune or a front-panel key ended: L / C may have moved.
-            // Read half a second after the tuner sleeps (it was 3 s, and a
-            // front-panel L press showed 3.5 s late, 2026-12-17); the read
-            // stops by itself if RF comes back.
+            // The read stops by itself if RF comes back.
             schedulePoll(500);
         }
         if (e.kind == Mfj998::EventKind::Frame && e.bytes.size() == 8 && quint8(e.bytes[2]) == 0x06) {
@@ -608,10 +595,9 @@ void Mfj998Connection::onReadyRead()
                 || (st.capPf > 0 && st.lcAtMs != before.lcAtMs) || (st.indUh > 0 && st.lcAtMs != before.lcAtMs)) {
                 invalidateRestore(QStringLiteral("the network was engaged since the bypass (a settings write, a memory recall or the front panel)"));
             }
-            // A record's network bit (0x10): engaged. Every settings write
-            // sent from bypass engaged the network in the native logs
-            // (6 of 6, 2026-12-20); RESTORE ends when a record or read shows
-            // it, not when the write is sent.
+            // The network bit (0x10): any settings write sent from bypass engages
+            // the network. RESTORE ends when a record or read shows it, not when
+            // the write is sent.
             if (e.kind == Mfj998::EventKind::Record && (e.flags & 0x10)) {
                 invalidateRestore(QStringLiteral("the network was engaged since the bypass"));
             }
@@ -638,8 +624,7 @@ void Mfj998Connection::onReadyRead()
                                            << (name.isEmpty() ? QStringLiteral("(unknown frame)") : name);
             }
         } else if (e.kind == Mfj998::EventKind::BadFrame || e.kind == Mfj998::EventKind::Stray) {
-            // Info, not debug: what the tuner says to an unexpected command
-            // (a tune request with no RF, 2026-12-17) was not in the log.
+            // Info, not debug: an answer this code does not know must reach the log.
             qCInfo(lcMfj998).noquote() << "MFJ-998: unexpected bytes" << e.bytes.toHex(' ').toUpper()
                                        << (e.kind == Mfj998::EventKind::BadFrame ? "(bad frame)" : "(stray)");
         }
@@ -784,25 +769,20 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
     const bool lc = c == Mfj998::Control::CUp || c == Mfj998::Control::CDown
         || c == Mfj998::Control::LUp || c == Mfj998::Control::LDown;
     if (lc) {
-        value = 1;  // one step a press (03 0d 00 01 for L since 2026-12-18)
+        value = 1;  // one step a press
     }
     const bool store = c == Mfj998::Control::StoreMemory;
     const bool hot = m_transmitting || st.awake;
     if (store) {
-        // As the front panel's TUNE + C-DN + L-DN: no power limit, with or
-        // without RF. The tuner itself applies the manual's "Settings with
-        // SWR greater than 3.0 will not be stored". AetherSDR refuses only
-        // when it knows the tuner will not store: on the air, the tuner's
-        // own SWR reading of the setting in it now (read on this carrier
-        // after the network last changed, no tune running) is over 3.0.
-        // Otherwise (no RF, or not measured since a change) it is sent and
-        // the tuner decides.
+        // As the front panel's TUNE + C-DN + L-DN: the tuner itself applies the
+        // manual's "Settings with SWR greater than 3.0 will not be stored".
+        // Refused here only when that is known: on the air, a tuner SWR reading
+        // over 3.0 on this carrier, taken after the network last changed.
         if (hot && m_overOpen && !st.tuning && m_over.swrTenths > kStoreMaxSwrTenths
             && m_overSwrAtMs > m_networkChangedMs) {
             return refuse("swrhigh");
         }
-        // RFC #8030 condition 4: the tuner stores a bypass (C 0 / L 0) as a
-        // match (bench test), which would overwrite a good memory.
+        // The tuner stores a bypass (C 0 / L 0) as a match, over a good memory (#8030).
         if (st.capPf < 0 || st.indUh < 0) {
             return refuse("lcunknown");
         }
@@ -900,8 +880,7 @@ QVector<Mfj998Connection::Op> Mfj998Connection::controlOps(Mfj998::Control c, in
     // In receive the command follows the reply on the line in the same wake;
     // a write is still never sent twice.
     w.chain = !hot;
-    // In receive a large step count or the toggle may take longer (one L reply
-    // came ~3 s late, 2026-12-18); on the air every step is one step.
+    // In receive the relays may take longer (an L reply can take 3 s).
     w.replyMs = !hot && (w.fn == 0x02 || w.fn == 0x03 || w.fn == 0x05) ? 3000 : 600;
     w.label = controlLabel(c, value);
     QVector<Op> ops { w };
@@ -929,9 +908,8 @@ QVector<Mfj998Connection::Op> Mfj998Connection::controlOps(Mfj998::Control c, in
         ops.append(s);
     }
     if (w.fn == 0x21 && !hot) {
-        // Any settings write can take the tuner out of bypass (6 of 6 in the
-        // native logs): the network is read after it, and RESTORE ends if
-        // it reads engaged.
+        // Any settings write can take the tuner out of bypass: read the network
+        // after it. RESTORE ends if it reads engaged.
         Op n = readOp(Mfj998::Query::NetworkState);
         n.chain = true;
         ops.append(n);
@@ -1046,16 +1024,14 @@ void Mfj998Connection::pollStep()
         return;
     }
     // Not straight after the tuner's FB: a wake byte that meets the tuner
-    // going to sleep gets no FA (v0.5 sent a wake before the last FB, and
-    // the read was lost).
+    // going to sleep gets no FA.
     const qint64 sinceSleep = m_clock.elapsed() - m_lastSleepMs;
     if (m_lastSleepMs >= 0 && sinceSleep < kAfterSleepMs) {
         m_pollState = PollState::Gap;
         m_stepTimer->start(int(kAfterSleepMs - sinceSleep));
         return;
     }
-    // The decoder is not reset here: a power record's tail still arriving
-    // would be read as stray bytes (2026-12-20 logs).
+    // The decoder is not reset: a power record's tail may still be arriving.
     m_pollState = PollState::WaitWake;
     m_pollAwake = false;
     m_wakeSentMs = m_clock.elapsed();
@@ -1073,9 +1049,9 @@ bool Mfj998Connection::lineBusy() const
 }
 
 // The head op's frame, 30-80 ms after its wake byte and never while bytes are
-// arriving (integration handoff). On the air, an L / C step goes only with
-// fresh power under 20 W (power can rise in those 30 ms). A frame that cannot
-// go by 80 ms is not sent: the op gets a fresh wake.
+// arriving. On the air an L / C step goes only with fresh power under 20 W
+// (power can rise in those 30 ms). A frame that cannot go by 80 ms is not
+// sent: the op gets a fresh wake.
 void Mfj998Connection::sendInWindow(quint32 gen)
 {
     if (gen != m_sendGen || m_pollState != PollState::WaitReply || !m_port || m_pollQueue.isEmpty()) {
@@ -1144,8 +1120,7 @@ void Mfj998Connection::sendInWindow(quint32 gen)
     m_stepTimer->start(replyWaitMs(head));
 }
 
-// How long the op waits for its reply: 850 ms (handoff), longer for the
-// relay-stepping writes that take seconds.
+// How long the op waits for its reply: longer for the relay-stepping writes.
 int Mfj998Connection::replyWaitMs(const Op& op)
 {
     return op.write ? qMax(op.replyMs, Mfj998::kReplyMs) : Mfj998::kReplyMs;
@@ -1215,10 +1190,9 @@ void Mfj998Connection::pollTimeout()
                 // The read-back of a command that may have changed the
                 // tuner: again until it answers, for up to kVerifyMs.
                 || (m_verifyPending && m_pollQueue.first().readback && m_clock.elapsed() - m_verifySentMs < kVerifyMs))) {
-            // A read with no reply in 850 ms: again, at most twice, each
-            // time after the tuner's FB and a fresh wake of its own (handoff:
-            // a chained read that misses falls back to a wake for that read
-            // only). A read is safe to send again; a write never is.
+            // A read with no reply in 850 ms: again, at most twice, each after the
+            // tuner's FB and a wake of its own. A read is safe to send again; a
+            // write never is.
             Op& op = m_pollQueue.first();
             ++op.retries;
             op.sent = false;
@@ -1308,14 +1282,11 @@ void Mfj998Connection::endPoll(const char* why)
     publish();
 }
 
-// ---- BYPASS / RESTORE: the tuner's native toggle, 05 01 -----------------
-// Captured 2026-12-18: 05 01 answered 05 01 00 00 (bypassed, flags 0C), a
-// second 05 01 answered 05 01 01 00 (engaged, flags 1C) and brought back the
-// unsaved match in use before (124 pF / 2.37 uH). Each operator press sends
-// it once; nothing here sends it twice in a row or falls back to stepping
-// relays. Both are receive only and run as one queue of reads and the
-// toggle, chained in one wake; a read's value decides what follows
-// (seqReply).
+// BYPASS / RESTORE with the tuner's own toggle, 05 01: bypassed -> engaged
+// brings back the match in use before, stored or not. Sent once per operator
+// press, receive only, as one queue of reads and the toggle in one wake; a
+// read's value decides what follows (seqReply).
+// docs/architecture/mfj998-tuner-design.md section 6.
 
 bool Mfj998Connection::seqActive() const
 {
@@ -1398,11 +1369,10 @@ void Mfj998Connection::recoverState()
     m_recoverTimer->start(kRecoverEveryMs);
 }
 
-// Handoff rule 1, for a command in receive (an on-air L / C step or STORE
-// has its own carrier checks): no RF report in the last 1.2 s and a 0 W
-// report under 1.5 s old. Past 0.9 s 10 43 reads go first, each with a
-// wake of its own, until a report comes (up to 2 s, 8 reads); each is put
-// at the head of the queue.
+// For a command in receive (an on-air L / C step or STORE has its own carrier
+// checks): no RF report in the last 1.2 s and a 0 W report under 1.5 s old.
+// Past 0.9 s, 10 43 reads go first, each with its own wake, until a report
+// comes (up to 2 s, 8 reads).
 Mfj998Connection::Gate Mfj998Connection::idleGate()
 {
     Op& op = m_pollQueue.first();
@@ -1443,9 +1413,8 @@ Mfj998Connection::Gate Mfj998Connection::idleGate()
     return Gate::Stale;
 }
 
-// A frame is going out. RESTORE's toggle uses the snapshot up (one toggle a
-// press); nothing before it does, so a RESTORE stopped before the toggle
-// went keeps RESTORE available.
+// A frame is going out. Only RESTORE's toggle uses the snapshot up: a RESTORE
+// stopped earlier keeps it available.
 void Mfj998Connection::noteSent(const Op& op)
 {
     if (op.write && !op.hot) {
@@ -1574,8 +1543,7 @@ void Mfj998Connection::seqReply(const Op& op, int v)
                     .arg(m_seq.antenna).arg(m_snap.antenna));
                 return;
             }
-            // The snapshot is used up when the toggle goes (noteSent): a
-            // RESTORE stopped before it keeps RESTORE available.
+            // The snapshot is used up when the toggle goes (noteSent).
             next = { seqWrite(C::BypassToggle, 0, kSeqRestore, 3), seqRead(Q::NetworkState, kSeqRestore, 4, true),
                 seqRead(Q::Capacitance, kSeqRestore, 5, true), seqRead(Q::Inductance, kSeqRestore, 6, true),
                 seqRead(Q::CSide, kSeqRestore, 7, true) };
@@ -1744,13 +1712,8 @@ void Mfj998Connection::readOnAir(const QVector<Mfj998::Query>& queries)
     enqueue(ops);
 }
 
-// On the air the tuner is awake and no wake byte went before a frame - and
-// the first command of every transmission got no reply and was not carried
-// out (2026-12-18 03:33:38 L up, 03:34:15 L up, 03:35:36 C down; every later
-// one in the same transmission answered; the first tune request of a carrier
-// too, 2026-12-17). So the frame goes as in receive: 00 first, the frame
-// 30 ms later (it was 10 ms; the guided RF tests that answered 404 of 405
-// reads used ~31 ms).
+// On the air the tuner is awake, but without a 00 first the first frame of a
+// transmission is lost. So the frame goes as in receive: 30 ms after a 00.
 void Mfj998Connection::sendOnAir(const QByteArray& frame)
 {
     if (!m_port) {
@@ -1829,8 +1792,6 @@ void Mfj998Connection::sendChained()
         qCInfo(lcMfj998).noquote() << "MFJ-998:" << opName(head) << "-" << head.frame.toHex(' ').toUpper();
     }
     m_port->write(head.frame);
-    // 850 ms for every reply (a read's reply came ~390 ms after it on
-    // 2026-12-20; 200 ms resent reads whose replies were on the way).
     m_stepTimer->start(replyWaitMs(head));
 }
 
@@ -1867,10 +1828,9 @@ const char* Mfj998Connection::tuneReadiness() const
     if (w > kTuneMaxWatts) {
         return "tunehigh";
     }
-    // Manual: tune on "a carrier of 5-30 watts CW, FM or AM". A carrier:
-    // two power reports or more on this over and no 0 W report in the last
-    // kPeakWindowMs (SSB voice sends 0 W reports between words, 2026-12-20
-    // wfweb log).
+    // Manual: tune on "a carrier of 5-30 watts CW, FM or AM". A carrier: two
+    // power reports or more on this over and no 0 W report in the last
+    // kPeakWindowMs (SSB voice sends 0 W reports between words).
     if (m_over.n < 2 || (m_zeroAtMs >= 0 && m_clock.elapsed() - m_zeroAtMs <= kPeakWindowMs)) {
         return "notsteady";
     }

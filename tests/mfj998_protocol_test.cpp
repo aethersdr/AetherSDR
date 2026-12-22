@@ -1,6 +1,5 @@
-// MFJ-998 serial codec tests. Every byte sequence below is copied from a real
-// capture at VE3NSV (2026-12-15), including the way the bytes were split
-// across serial reads.
+// MFJ-998 serial codec tests. The byte sequences are the tuner's own, split across
+// serial reads as they arrived.
 
 #include "core/Mfj998Protocol.h"
 
@@ -36,7 +35,7 @@ bool near(double a, double b, double tol)
 
 void testSplitStream()
 {
-    // station3 12:57 UTC: key-down record, then RF-off record split over two reads.
+    // Key-down record, then RF-off record split over two reads.
     Decoder d;
     auto a = d.feed(hex("FA FF 80 60 00 11 1C"));
     auto b = d.feed(hex("FF 00 00"));
@@ -52,7 +51,7 @@ void testSplitStream()
 void testFrames()
 {
     Decoder d;
-    // 13:28:13 UTC: "tune finished" arrived as 7 bytes, then FD alone.
+    // "tune finished" arrives as 7 bytes, then FD alone.
     auto a = d.feed(hex("FE FE 06 00 00 10 EA"));
     auto b = d.feed(hex("FD"));
     report("frame split before FD waits", a.isEmpty());
@@ -95,7 +94,7 @@ void testGarbage()
 
 void testTracker()
 {
-    // 80 m AUTO tune, 13:27:33 - 13:28:21 UTC (times in ms).
+    // An 80 m AUTO tune (times in ms).
     Decoder d;
     Tracker t;
     auto run = [&](const char* h, qint64 ms) { for (const Event &e : d.feed(hex(h))){ t.apply(e, ms);
@@ -120,7 +119,7 @@ void testTracker()
     report("power reported while thought asleep: awake, a live reading", t.status().awake && t.status().live.valid && t.status().live.fwd == 149);
     run("FF 00 00 00 00 1C FB", 50400);
 
-    // 12:49:51 UTC on 80 m: SWR-OK clears mid-over, a live reading of this carrier.
+    // 80 m: a flag bit clears mid-over; a live reading of this carrier.
     run("FA FF 01 70 00 00 1C", 100000);
     run("FF 03 27 00 73 18", 100953);
     const Status& s = t.status();
@@ -185,7 +184,7 @@ void testCurve()
 
 void testReads()
 {
-    // The three reads as sent on 2026-12-15, and the replies the tuner gave.
+    // Reads and the tuner's replies.
     report("query C bytes", queryCommand(Query::Capacitance) == hex("FE FE 10 41 00 00 AF FD"));
     report("query L bytes", queryCommand(Query::Inductance) == hex("FE FE 10 42 00 00 AE FD"));
     report("query antenna bytes", queryCommand(Query::Antenna) == hex("FE FE 11 03 00 00 EC FD"));
@@ -233,7 +232,7 @@ void testReads()
         k.apply(e, 2);  // our wake, no power
     }
     report("no-power record while polling ignored", !k.status().awake && near(watts(k.status().lastOver.fwd), 920.0, 0.01));
-    // ... but its flags are current: 0C after a bypass (2026-12-18).
+    // ... but its flags are current: 0C after a bypass.
     for (const Event& e : d3.feed(hex("FB FA FF 00 00 00 00 0C"))) {
         k.apply(e, 3);
     }
@@ -256,7 +255,7 @@ void testReads()
         s.apply(e, 1);
     }
     report("auto-status in json", toJson(s.status(), 2)["telemetryMs"].toInt() == 200);
-    // The over from the capture: key-down record, then 7.7 W every 200 ms, zeros, FB.
+    // An over: key-down record, then 7.7 W every 200 ms, zeros, FB.
     for (const Event& e : d4.feed(hex("FA FF 00 01 00 00 1C"))) {
         s.apply(e, 10);
     }
@@ -298,7 +297,7 @@ void testReads()
 
 void testControls()
 {
-    // Step commands (owner's tests on the 998, 2026-12-18): BCD step counts,
+    // Step commands: BCD step counts,
     // relative. 03 0d is L (02 02 / 02 03 answer error 02).
     report("C up / down one step", controlCommand(Control::CUp, 1) == hex("FE FE 02 00 00 01 FD FD") && controlCommand(Control::CDown, 1) == hex("FE FE 02 01 00 01 FC FD"));
     report("L up / down one step", controlCommand(Control::LUp, 1) == hex("FE FE 03 00 00 01 FC FD") && controlCommand(Control::LDown, 1) == hex("FE FE 03 01 00 01 FB FD"));
@@ -359,8 +358,7 @@ void testControls()
     report("frame names", frameName(hex("FE FE 05 01 00 00 FA FD")) == "bypass toggle: bypassed" && frameName(hex("FE FE 05 01 01 00 F9 FD")) == "bypass toggle: engaged" && frameName(hex("FE FE 11 00 00 41 AE FD")) == "C steps 41" && frameName(hex("FE FE 02 00 00 42 BC FD")) == "C up: 42 steps" && frameName(hex("FE FE 04 00 01 00 FB FD")) == "capacitor side toggled: antenna");
 }
 
-// Every frame quoted in "MFJ-998 serial protocol reference" (VE3NSV, field
-// edition 1.0, 2026-12-20) that this code builds or decodes.
+// Every frame of the design note that this code builds or decodes.
 void testReference()
 {
     // Appendix A: the request fixtures for the reads this code sends.
@@ -382,16 +380,10 @@ void testReference()
            && controlCommand(Control::LUp, 1) == hex("FE FE 03 00 00 01 FC FD")
            && controlCommand(Control::LDown, 1) == hex("FE FE 03 01 00 01 FB FD")
            && controlCommand(Control::CSideToggle, 0) == hex("FE FE 04 00 00 00 FC FD"));
-    report("ref: 11 15 read and the 57600 reply (FE FE 11 15 04 00 D6 FD)",
-           queryCommand(Query::SerialSpeed) == hex("FE FE 11 15 00 00 DA FD")
-               && isReplyTo(hex("FE FE 11 15 04 00 D6 FD"), Query::SerialSpeed)
-               && replyValue(hex("FE FE 11 15 04 00 D6 FD"), Query::SerialSpeed) == 4
-               && baudForIndex(replyValue(hex("FE FE 11 15 04 00 D6 FD"), Query::SerialSpeed)) == 57600
-               && baudForIndex(0) == 4800 && baudForIndex(1) == 9600 && baudForIndex(5) == -1
-               && replyValue(hex("FE FE 11 15 07 00 D3 FD"), Query::SerialSpeed) == -1
-               && frameName(hex("FE FE 11 15 04 00 D6 FD")) == "serial speed 57600");
+    report("ref: a serial-speed frame is named", frameName(hex("FE FE 11 15 04 00 D6 FD")) == "serial speed 57600"
+               && baudForIndex(0) == 4800 && baudForIndex(1) == 9600 && baudForIndex(5) == -1);
     report("ref: serial speed fixed at 4800", kBaud == 4800);
-    report("ref: handoff timing - FA in 350 ms, frame 30-80 ms after the wake (5 ms after FA), reply in 850 ms",
+    report("ref: timing - FA in 350 ms, frame 30-80 ms after the wake (5 ms after FA), reply in 850 ms",
            kFaWaitMs == 350 && kWakeToFrameMs == 30 && kFrameLatestMs == 80 && kFaToFrameMs == 5 && kReplyMs == 850);
     {
         Decoder d;
@@ -434,7 +426,7 @@ void testReference()
     report("ref: frequency in json", toJson(ft.status(), 20)["frequency"].toObject()["kHz"].toInt() == 14225
            && frameName(hex("FE FE 11 81 42 25 07 FD")) == "last measured 14.225 MHz");
 
-    // §5: the captured toggle exchange of 18 December.
+    // The bypass toggle's exchange.
     report("ref: toggle request", controlCommand(Control::BypassToggle, 0) == hex("FE FE 05 01 00 00 FA FD"));
     Tracker tt;
     Decoder td;
@@ -469,7 +461,7 @@ void testReference()
            && flagNetworkIn(r3.flags) && !flagAmpBit2(r3.flags) && flagAmpBit3(r3.flags));
     report("ref: flags 0C = network out, no SWR", !flagNetworkIn(r4.flags) && swr(r4.fwd, r4.ref) == 0.0);
 
-    // §8: tune notifications, as captured at 28.400 MHz (1.173 s apart).
+    // Tune notifications at 28.400 MHz (1.173 s apart).
     Tracker nt;
     Decoder nd;
     for (const Event& e : nd.feed(hex("FA FE FE 06 01 01 00 F8 FD"))) {

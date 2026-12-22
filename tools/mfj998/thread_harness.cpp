@@ -1,11 +1,8 @@
-// Drives Mfj998Link (the GUI side) with its engine on a worker thread, as
-// AetherSDR runs it on ExtControllers, while the main thread is made busy:
-// a stall of <stall> ms every <every> ms (2026-12-20 Windows logs: frames
-// 90-209 ms late with the engine on the main thread). "main" keeps the
-// engine on the main thread, for comparison.
+// Drives Mfj998Link with its engine on a worker thread while the main thread is
+// stalled <stall> ms every <every> ms; "main" keeps the engine on the main thread.
 //   mfj998_thread_harness <pty> <case> <thread|main> <stall ms> <every ms> [seconds]
-// Cases: reads (startup reads), antswap (ANT 2 at 4 s, ANT 1 at 7 s),
-// bypassrestore (BYPASS at 4 s, RESTORE at 8 s).
+// Cases: reads (startup), antswap (ANT 2 at 4 s, ANT 1 at 7 s), bypassrestore
+// (BYPASS at 4 s, RESTORE at 8 s).
 #include "core/Mfj998Link.h"
 
 #include <QCoreApplication>

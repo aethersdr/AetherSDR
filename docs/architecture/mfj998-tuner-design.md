@@ -88,6 +88,29 @@ and `TransmitModel::tuneChanged`.
   work ends. Several become one. The connection's own wakes and sleeps never
   ask for one.
 
+### Bytes on the wire
+
+| Bytes | Meaning |
+|---|---|
+| `FA` | wake: RF arrived, or a byte was received |
+| `FB` | sleep: about 98 ms after the last byte with no RF, or at RF off |
+| `FF f1 f0 r1 r0 fl` | status record: forward and reflected power in packed BCD tenths of a watt, and flags. From 1000 W, whole watts with the leading 1 sent as `A` (`A4 39` = 1439 W) |
+| `FE FE b1 b2 b3 b4 ck FD` | frame; `b1+b2+b3+b4+ck` = 0 mod 256. The checksum can itself be `FD` |
+
+**Flags:** 0x01 ANT 2; 0x10 network engaged (clear = bypassed or C 0 / L 0);
+0x20 SEMI; 0x08 the amplifier relay setting; 0x04 undocumented, probably that
+the amplifier may key. StickyTune is not in the flags: read it with `11 05`.
+
+**Tune frames received:** `06 01 01 00` started by AUTO; `06 01 00 00` started
+by a command or button; `06 00 b3 b4` finished; `06 01 8x yy` refused.
+
+**Error reply:** `00 01 cc 00`, with `cc` 01 unknown function, 02 unknown
+selector, 03 bad data, 05 bad checksum.
+
+**Reads** are `fn sel 00 00`, and the reply repeats `fn sel`. C, L, SWR and the
+step counts are BCD. `11 80` replies with selector 80, 81 or 82, whose low
+nibble is the ten-thousands digit of kHz (`11 81 42 25` = 14 225 kHz).
+
 ## 4. Commands and where each comes from
 
 Sources:
@@ -95,15 +118,11 @@ Sources:
 - **W9MDB:** W9MDB's AmpAutoTunerUtil, `TunerMFJ928.cs` / `TunerMFJ928X.cs`.
   It is public domain (Unlicense). It gives the frame format and the commands
   marked W9MDB.
-- **Capture:** passive captures of the tuner's own serial traffic, at the
-  author's station, 2026-12-15 to 2026-12-20 ("MFJ-998 serial protocol
-  reference").
+- **Capture:** passive captures of an MFJ-998's own serial traffic.
 - **Bench:** black-box tests on the author's MFJ-998 (firmware 1208), with
   no RF. Each was a single frame from an allow-list, and the tuner was read
   back after each one.
-- **Handoff:** the tuner owner's integration handoff. Its timing and `05 01`
-  use were tested on their native app, and `05 01` was confirmed from
-  AetherSDR on 2026-12-21.
+- **Hardware run:** confirmed from AetherSDR on that tuner.
 
 | Frame | Meaning | Source |
 |---|---|---|
@@ -113,15 +132,15 @@ Sources:
 | `11 00` / `11 01` | read C / L relay step counts | capture, bench |
 | `11 02` | read capacitor side | capture, bench |
 | `11 03` / `21 03` | read / set antenna | W9MDB |
-| `11 05` | read StickyTune | bench |
+| `11 05` / `21 05` | read / set StickyTune | bench |
 | `11 06` / `21 06` | read / set amplifier relay (Amplifier Bypass Control) | W9MDB |
 | `11 14` / `21 14` | read / set AUTO or SEMI | W9MDB (`21 14`), bench (`11 14`) |
 | `11 16` | read the power-report rate | W9MDB (as `21 16`), bench |
 | `11 80` | read the last measured frequency | capture, bench |
 | `02 00` / `02 01` | C up / down one step | W9MDB |
-| `03 00` / `03 01` | L up / down one step | bench (2026-12-18) |
+| `03 00` / `03 01` | L up / down one step | bench |
 | `04 00` | capacitor side toggle | bench |
-| `05 01` | the tuner's own bypass toggle | capture (2026-12-18), handoff |
+| `05 01` | the tuner's own bypass toggle | capture, hardware run |
 | `06 01` | tune request (needs RF) | W9MDB |
 | `30 00` | store L and C for this frequency | W9MDB |
 

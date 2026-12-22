@@ -1,75 +1,9 @@
 #pragma once
 
-// MFJ-998 IntelliTuner rear DB-9 serial protocol (factory firmware 1208),
-// as decoded from captures at VE3NSV, 2026-12-15 to 2026-12-20 ("MFJ-998
-// serial protocol reference", field edition 1.0), with the frame format and
-// part of the command table from W9MDB's AmpAutoTunerUtil (public domain).
-// MFJ publishes no serial protocol; the on-air limits come from its manual.
-// docs/architecture/mfj998-tuner-design.md gives the source of each command.
-//
-// Link: 4800 8N1 (the tuner's default; its speed setting, 11 15, is never
-// read or written). The tuner sleeps between overs and talks only while awake:
-//
-//   FA                       wake (RF arrived, or a byte was received)
-//   FB                       sleep (~98 ms after the last byte it received
-//                            when there is no RF; at RF off otherwise)
-//   FF f1 f0 r1 r0 fl        status record: forward and reflected power,
-//                            packed BCD tenths of a watt, and a flags byte.
-//   FE FE b1 b2 b3 b4 ck FD  frame; b1+b2+b3+b4+ck = 0 mod 256. The
-//                            checksum byte can itself be FD.
-//
-// Flags: bit 0 ANT 2; bit 4 network engaged (clear = bypass or C 0 / L 0,
-// verified against 10 43); bit 5 SEMI. Bit 3 follows the amplifier relay
-// setting (11 06): clear, it refuses TUNE and AUTO (ampRelayOff); set, it
-// allows nothing by itself. Bit 2 is provisional (probably the live amplifier
-// permission): shown raw, never used as an interlock.
-// Bit 2 is NOT StickyTune; that is read with 11 05.
-//
-// Frames received: 06 01 01 00 tune started by AUTO, 06 01 00 00 tune
-// started by command / button, 06 00 b3 b4 tune finished (b3 b4 kept raw:
-// the final SWR in BCD tenths, by observation; not documented by MFJ), 06 01 8x yy tune refused
-// (kept raw), 00 01 cc 00 error cc (01 unknown function, 02 unknown
-// selector, 03 bad data, 05 bad checksum).
-//
-// Reads this code builds (fn sel 00 00; the reply repeats fn sel):
-//   10 40  SWR, BCD tenths; live only while RF is on the line
-//   10 41  C, BCD pF            10 42  L, BCD 0.01 uH
-//   10 43  network: 00 00 bypass (or C 0 / L 0), 01 00 engaged
-//   11 00  C relay steps (BCD)  11 01  L relay steps (BCD)
-//   11 02  capacitor side: 00 transmitter, 01 antenna
-//   11 03  antenna: 00 ANT 1, 01 ANT 2
-//   11 05  StickyTune: 00 00 off, 01 00 on
-//   11 06  amplifier relay      11 14  mode: 00 AUTO, 01 SEMI
-//   11 16  auto-status (power records while keyed)
-//   11 80  last measured frequency: the reply's selector is 80, 81 or 82
-//          and its low nibble is the ten-thousands digit of kHz
-//          (11 81 42 25 = 14 225 kHz); 0 = nothing measured yet
-// Writes this code builds, and nothing else:
-//   02 00 / 02 01 hh ll   C up / down by hhll steps (BCD, relative)
-//   03 00 / 03 01 hh ll   L up / down by hhll steps (BCD, relative)
-//   04 00 00 00           capacitor side toggle; reply 04 00 ss 00
-//   05 01 00 00           native bypass toggle: reply 05 01 00 00 =
-//                         bypassed, 05 01 01 00 = engaged again with the
-//                         match in use before (2026-12-18 capture). Sent
-//                         once per operator press, never twice in a row by
-//                         itself.
-//   21 03 aa 00  antenna (aa = antenna - 1)      21 06 rr 00  amp relay
-//   21 14 mm 00  mode (1 = SEMI)                 30 00 00 00  store
-//   06 01 01 00  tune request (needs RF)
-// Toggles, steps, tune and store are never sent again by this code when an
-// answer is missing: a lost reply after the move would make a second move.
-// The reads that follow show what happened.
-// Never built: function 31 (stopped the tuner answering until a power
-// cycle) and 33 (bootloader), 42 4C, 05 00, 07 xx, 21 00 / 21 01, 21 02,
-// 21 0D (memory recall, depends on frequency), 21 15 (serial speed) and
-// 21 16 (power-report rate).
-//
-// Every request goes after a wake byte: idle, 00, FA, the frame 5 ms
-// later (30 ms after the 00 at the earliest); on the air the tuner is
-// already awake and the frame goes 30 ms after the 00 (without it the first
-// command of a transmission was lost),
-// and an FA while awake is the answer to that 00, not a new over.
-//
+// MFJ-998 IntelliTuner rear DB-9 serial protocol (firmware 1208). MFJ publishes
+// none: the frame format and part of the commands are from W9MDB's
+// AmpAutoTunerUtil (public domain), the rest from captures. Frames, flags,
+// commands and what is never sent: docs/architecture/mfj998-tuner-design.md.
 // Pure codec: Qt Core only, so tests/mfj998_protocol_test.cpp links it alone.
 
 #include <QByteArray>
@@ -111,7 +45,8 @@ inline bool flagAntenna2(quint8 f)
 {
     return f & 0x01;
 }
-// Bit 2 provisional, bit 3 the amplifier relay setting (see the header).
+// Bit 3 follows the amplifier relay setting. Bit 2 is undocumented (probably that
+// the amplifier may key): shown, never used as an interlock.
 inline bool flagAmpBit2(quint8 f)
 {
     return f & 0x04;
@@ -129,13 +64,10 @@ inline bool flagNetworkIn(quint8 f)
     return f & 0x10;
 }
 
-// Forward and reflected are packed BCD in tenths of a watt, high byte first
-// (W9MDB's MFJ-928 driver; every record captured from this MFJ-998, 37
-// distinct bytes, is valid BCD - FF 81 10 = 811.0 W, FF 03 27 = 32.7 W).
-// The earlier power-law curve was BCD read as binary. From 1000 W the
-// tuner sends whole watts with the leading 1 as A in the high nibble
-// (A4 39 = 1439 W; A6 00 = 1600 W, its top of scale). bcd2 returns -1 when
-// a nibble is over 9; watts returns -1 when the reading is neither form.
+// Forward and reflected power: packed BCD tenths of a watt, high byte first
+// (03 27 = 32.7 W). From 1000 W, whole watts with the leading 1 as A in the high
+// nibble (A4 39 = 1439 W). bcd2 returns -1 when a nibble is over 9; watts returns
+// -1 when the reading is neither form.
 int bcd2(quint8 hi, quint8 lo);
 double watts(quint16 raw);
 // SWR from forward / reflected watts. 0 when not computable.
@@ -148,7 +80,7 @@ QString frameName(const QByteArray& frame);  // "" when unknown
 // Start a tune. The tuner tunes only with RF present.
 QByteArray tuneCommand();
 
-// The read-only queries (see the header comment).
+// The read-only queries (design note section 4).
 enum class Query { Capacitance,
     Inductance,
     Antenna,
@@ -161,18 +93,14 @@ enum class Query { Capacitance,
     NetworkState,  // 10 43
     Swr,  // 10 40
     StickyTune,  // 11 05
-    Frequency,  // 11 80
-    SerialSpeed };  // 11 15: the tuner's serial-speed setting, index 00-04
+    Frequency };  // 11 80
 
-// Power reports (auto-status), read 11 16: with RF the tuner sends an FF
-// record every b4 x 100 ms (00 02 -> 200 ms, 10 01 -> 100 ms, 30 05 ->
-// 500 ms). Read only: the rate is the operator's front-panel setting (200 ms
-// recommended by the integration handoff), and no write builder exists for
-// 21 16 - any settings write takes the tuner out of bypass.
+// Power reports (auto-status), read 11 16: with RF the tuner sends an FF record
+// every b4 x 100 ms (00 02 -> 200 ms, 10 01 -> 100 ms). Read only: the rate is a
+// front-panel setting, and any settings write takes the tuner out of bypass.
 
-// The serial speed: 4800 8N1 only (the tuner's default, and the only speed
-// the integration handoff tested). The tuner's speed setting (11 15, index
-// 00-04) is never read or written; its reply is only named if one is seen.
+// 4800 8N1 only, the tuner's default. Its speed setting (11 15, index 00-04) is
+// never read or written; its reply is only named if one is seen.
 inline constexpr int kBaud = 4800;
 inline constexpr int kTunerBauds[] = { 4800, 9600, 19200, 38400, 57600 };
 inline int baudForIndex(int i)
@@ -180,12 +108,9 @@ inline int baudForIndex(int i)
     return i >= 0 && i < 5 ? kTunerBauds[i] : -1;
 }
 
-// Wake timing. The frame goes no sooner than kWakeToFrameMs after the wake
-// byte 00 (the guided RF tests that answered 404 of 405 reads used a ~31 ms
-// median), and when the tuner answers FA, no sooner than kFaToFrameMs after it.
-// Integration handoff (tested on the station): FA within ~350 ms of the 00;
-// the frame 30-80 ms after the 00 (later, wake again); the reply within
-// ~850 ms.
+// Wake timing. FA comes within kFaWaitMs of the wake byte 00. The frame goes
+// kWakeToFrameMs to kFrameLatestMs after the 00 (later, wake again) and at least
+// kFaToFrameMs after FA; its reply comes within kReplyMs.
 inline constexpr int kWakeToFrameMs = 30;
 inline constexpr int kFaToFrameMs = 5;
 inline constexpr int kFrameLatestMs = 80;
@@ -197,13 +122,8 @@ QByteArray queryCommand(Query q);
 // set L over 255 steps got error 03, and 255 C steps is 3950 pF.
 inline constexpr int kStepMax = 255;
 
-// L is a count of 0.095 uH steps (the smallest coil on the schematic:
-// .095 .095 .19 .38 .76 1.52 3.04 6.08 12.16 uH). Every L read so far is
-// steps x 9.5 hundredths, truncated (0.85 = 9, 0.95 = 10, 2.37 = 25,
-// 3.13 = 33). Set L (21 01) takes the step count in BCD: on 2026-12-15
-// 21 01 01 05 (105 steps) was answered 21 01 00 33 and L read 3.13 uH
-// (33 steps - clamped, probably by the LC limit), 21 01 03 03 and 03 23
-// (over 255 steps) got error 03.
+// L is a count of 0.095 uH steps, the smallest coil on the schematic; every
+// reading is steps x 9.5 hundredths, truncated (0.85 = 9, 2.37 = 25).
 inline int lSteps(int hundredths)
 {
     return int(hundredths / 9.5 + 0.5);

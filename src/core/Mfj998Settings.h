@@ -37,11 +37,9 @@ struct Mfj998Settings {
         PeripheralSettings::setDeviceInt(kGroup, QStringLiteral("AllowControl"), allowControl ? 1 : 0);
     }
 
-    // Everything but the port, which open() takes. The serial speed is fixed
-    // at 4800 8N1; an old BaudRate entry is ignored. The tuner's power-report
-    // rate (11 16) is never written: it is a front-panel setting, and any
-    // settings write takes the tuner out of bypass (an old TelemetryMs entry
-    // is ignored).
+    // Everything but the port, which open() takes. The serial speed is fixed and
+    // the tuner's power-report rate is never written; old BaudRate and
+    // TelemetryMs entries are ignored.
     // Mfj998Link in AetherSDR; Mfj998Connection in the harness.
     template <typename Conn>
     void applyTo(Conn& conn) const

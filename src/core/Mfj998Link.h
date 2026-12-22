@@ -1,14 +1,9 @@
 #pragma once
 
-// Mfj998Link: the GUI's side of the MFJ-998. The serial engine
-// (Mfj998Connection) runs on a worker thread - in AetherSDR the
-// ExtControllers thread the other serial controllers use - so the 30-80 ms
-// between the wake byte and the frame does not wait for spectrum painting
-// or the radio connection on the main thread (2026-12-20: frames 90-209 ms
-// late, most commands lost). Every call is queued to the engine; its
-// signals come back queued. The link keeps the last snapshot, so isOpen(),
-// description() and snapshot() answer at once on the main thread. Requests
-// do not return a verdict: a refusal arrives as refused(reason).
+// The GUI's side of the MFJ-998. Mfj998Connection runs on the ExtControllers
+// thread, so the 30-80 ms between wake byte and frame does not wait for the main
+// thread. Calls and signals are queued; isOpen(), description() and snapshot()
+// answer from the last snapshot. A refusal arrives as refused(reason).
 
 #include "Mfj998Protocol.h"
 

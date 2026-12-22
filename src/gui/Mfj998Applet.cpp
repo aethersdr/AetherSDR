@@ -289,7 +289,7 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
     }
     vbox->addLayout(keys1);
     m_cSide = makeKey(QStringLiteral("C —"), tr("Capacitor side"), this);
-    // One key, as on the FlexWeb panel: its name follows what it will do.
+    // One key: its name follows what it will do.
     m_bypassRestore = makeKey(QStringLiteral("BYPASS"), tr("Bypass the tuner"), this);
     m_store = makeKey(QStringLiteral("STORE"), tr("Store L and C for this frequency"), this);
     m_tune = makeKey(QStringLiteral("TUNE"), tr("Ask the tuner to tune"), this);

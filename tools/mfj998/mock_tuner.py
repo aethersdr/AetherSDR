@@ -1,51 +1,6 @@
-# Mock MFJ-998 with state, for conn_harness. Usage:
-#   mock_tuner.py <link to create> <log file> <mode> [seconds]
-# Behaviour, from the station captures ("MFJ-998 serial protocol reference",
-# 2026-12-20) and the owner's tests:
-#  - asleep it answers nothing but a 00, which it answers FA and a no-power
-#    record with its flags; it sleeps (FB) ~98 ms after the last byte;
-#  - on the air a frame is answered only after a 00 (answered FA while
-#    awake); without it the frame is lost;
-#  - 02 / 03 0d nn step C / L by nn (BCD, relative), reply = the new count;
-#    04 00 toggles the capacitor side (reply = new side);
-#  - 05 01 is the native bypass toggle: engaged -> bypassed (C 0 / L 0,
-#    reply 05 01 00 00, flags 0C); bypassed -> engaged with the match in use
-#    before (reply 05 01 01 00, flags 1C). It sends no status record. A
-#    settings write (21 03 / 06 / 14) from bypass engages the held match;
-#  - reads 10 40 (SWR), 10 41 / 10 42, 10 43 (01 00 engaged, 00 00 bypassed
-#    or C 0 / L 0), 11 00 / 01 / 02 / 03 / 05 / 06 / 14 / 16, and 11 80 for
-#    the last measured frequency (answered 11 81 42 25: 14.225 MHz);
-#  - tune 06 01 with RF: 06 01 00 00, then 06 00 00 10 1.5 s later;
-#  - with RF, a power record every 200 ms (auto-status).
-# Modes:
-#  idle; rfawake (RF from 0.3 s, 9.5 W reports); rfhigh (90 W from 3 s); rflow (3 W from 3 s); rfampoff (9.5 W from 3 s, amp relay off); rfbadswr (SWR 3.5); mute30 is on the air from 3 s; rflate / rflatemute (RF from 3 s; the
-#  latter drops the first on-air write, not carried out); mutestep (the
-#  first step's reply is lost, the step is carried out); bypassed (starts
-#  bypassed, nothing held: a toggle engages at C 0 / L 0); chainmiss (the
-#  first 10 42 after a 05 01 gets no reply); sleepafter (sleeps right after
-#  the first 05 01 reply, as FlexWeb's mock15); togglemute (the first 05 01
-#  reply is lost, the toggle is carried out); recall (7 s: the network is
-#  engaged again from the front panel); antchange (7 s: ANT 2 from the front
-#  panel); burst (7 s: 1.5 s of RF at 3.8 W); autotune (7 s: an AUTO tune with
-#  RF); tunemute (tune requests get no answer); ssb; ffzero; mute30 (STORE
-#  gets no answer); nofa (the first wake byte gets no FA); fbwake (the
-#  first wake byte meets the tuner going to sleep: FB, no FA); jump (RF; the
-#  first on-air 00 is followed at once by a 50 W report); peak (RF; a 50 W
-#  report after every on-air 00 from 3.45 s); tuneduring (an
-#  AUTO tune starts instead of the first C step's reply; nothing moves).
-# badburst: burst with SWR 3.5.
-# blackout: the first 05 01 is carried out, then the tuner answers nothing
-# for 5 s (its state cannot be read back).
-# ffsparse: a report on one wake in four, and one after every 10 43 reply;
-# ffnone: no report at all (no 0 W evidence: commands are not sent).
-# Replies come RL after the frame (30-60 ms on the tuner).
-# A mode may end in +slow (idle+slow): the station's timing on 2026-12-20 -
-# replies ~390 ms after the frame, and the wake's no-power record arriving
-# in two pieces 20 ms apart.
-# A mode may end in @speed (idle@57600): the tuner's serial speed (4800 by
-# default). Bytes sent at another speed are noise to it: unanswered, and a
-# wake byte gets a garbled byte back. 11 15 reads the speed's index. Mode
-# dead: never answers; speedchange: 4800, then 9600 from 7 s.
+# Mock MFJ-998 with state, for conn_harness and thread_harness. Usage:
+#   mock_tuner.py <link to create> <log file> <mode>[+slow][@speed] [seconds]
+# Behaviour and modes: README.md. Speed is the tuner's own (4800 by default).
 import os, pty, sys, time, select, tty, termios
 m, s = pty.openpty(); tty.setraw(s)
 os.symlink(os.ttyname(s), sys.argv[1])
@@ -71,8 +26,7 @@ def cpf(): return int(st["Cs"] * 15.5)
 def lhund(): return int(st["Ls"] * 9.5)
 def engaged(): return 1 if (st["net"] and (st["Cs"] or st["Ls"])) else 0
 def unbypass():
-    # A settings write takes the tuner out of bypass (6 of 6 in the native
-    # logs, 2026-12-20): the held match is back.
+    # A settings write takes the tuner out of bypass: the held match is back.
     if not st["net"] and st["held"]:
         st["Cs"],st["Ls"],st["side"]=st["held"]; st["net"]=1
 def flags(): return (0x10 if engaged() else 0) | (0x0C if st["relay"] else 0) | (1 if st["ant"] else 0)
@@ -119,8 +73,7 @@ while time.time()-t0 < runfor:
     if rf and t >= next_rec and mode in ("rfawake","rflate","rflatemute","autotune","tunemute","jump","peak","rfbadswr","mute30","rfampoff"):
         os.write(m,bytes([0xFF,0x00,0x95,0x00,0x05,flags()])); next_rec=t+0.2   # 9.5 W
     if rf and t >= next_rec and mode in ("burst","badburst"):
-        # 3.8 W, under AUTO's 5 W: the tuner stays bypassed (native log
-        # 2026-12-20 16:23:19) and RESTORE still brings the snapshot back.
+        # 3.8 W, under AUTO's 5 W: the tuner stays bypassed.
         os.write(m,bytes([0xFF,0x00,0x38,0x00,0x01,flags()])); next_rec=t+0.2
     # Front-panel and RF events at 7 s
     if not done_event and t >= 7.0 and mode in ("recall","antchange","burst","badburst","autotune"):
