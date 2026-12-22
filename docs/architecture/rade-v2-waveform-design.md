@@ -1410,7 +1410,9 @@ audio.
 
 **V1 and V2 cannot be linked together.** Both trees define `rade_open`, `rade_tx`, `rade_rx` and
 the `rade_text_*` callsign functions, so linking both is a duplicate-symbol error. `ENABLE_RADE_V2=ON`
-therefore sets `ENABLE_RADE` OFF, with a configure message. Making them coexist is not planned:
+therefore does not build V1, and the configure output says so. `ENABLE_RADE` itself is left as the
+operator set it (the build reads a derived `AETHER_BUILD_RADE_V1`), so `-DENABLE_RADE_V2=OFF` on
+the same build directory brings V1 back. Making them coexist is not planned:
 V2 replaces V1 (§6 decision 6), so the collision disappears when V1 is deleted.
 
 **CPU dispatch.** Every V2 `rade_c` source does `#include "config.h"` unconditionally. Until
