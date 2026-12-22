@@ -188,7 +188,7 @@ bool SerialPortController::open(const QString& portName, int baudRate,
                     ? "\\\\.\\" + portName : portName;
 
     // Non-overlapped: WaitCommEvent is called synchronously in the watcher thread,
-    // which blocks until a pin change occurs. SetCommMask(0) aborts it on close.
+    // which blocks until a pin change occurs. CancelSynchronousIo aborts it on close.
     // Overlapped mode causes silent WaitCommEvent failures on some FTDI VCP drivers.
     HANDLE hPort = ::CreateFileW(
         reinterpret_cast<LPCWSTR>(devPath.utf16()),
@@ -314,21 +314,34 @@ void SerialPortController::closePort(SerialOpenFailure failure)
     m_lastDitActive = false;
     m_lastDahActive = false;
 
+    // Stop watcher thread: flag it, then abort the pending WaitCommEvent
+    m_stopWinWatch.store(true);
+    if (m_winWatchThread) {
+        QElapsedTimer stopTimer;
+        stopTimer.start();
+        bool slowStopLogged = false;
+        do {
+            if (HANDLE hWatcher = static_cast<HANDLE>(m_hWinWatchThread.load())) {
+                ::CancelSynchronousIo(hWatcher);
+            }
+            if (!slowStopLogged && stopTimer.elapsed() >= 3000) {
+                slowStopLogged = true;
+                qCWarning(lcDevices) << "SerialPortController: watcher thread still waiting on"
+                                     << closedPort << "after cancel";
+            }
+        } while (!m_winWatchThread->wait(20));
+        delete m_winWatchThread;
+        m_winWatchThread = nullptr;
+        if (HANDLE hWatcher = static_cast<HANDLE>(m_hWinWatchThread.exchange(nullptr))) {
+            ::CloseHandle(hWatcher);
+        }
+    }
+
     // Deassert configured output pins
     if (m_dtrFn != PinFunction::None)
         ::EscapeCommFunction(hPort, m_dtrActiveHigh ? CLRDTR : SETDTR);
     if (m_rtsFn != PinFunction::None)
         ::EscapeCommFunction(hPort, m_rtsActiveHigh ? CLRRTS : SETRTS);
-
-    // Stop watcher thread: flag it, then abort the pending WaitCommEvent
-    m_stopWinWatch.store(true);
-    ::SetCommMask(hPort, 0);    // causes pending WaitCommEvent to return immediately
-
-    if (m_winWatchThread) {
-        m_winWatchThread->wait(3000);
-        delete m_winWatchThread;
-        m_winWatchThread = nullptr;
-    }
 
     ::CloseHandle(hPort);
     m_hWin        = nullptr;
@@ -399,11 +412,20 @@ void SerialPortController::runWinWatcher()
         queuePortLoss(portEpoch, std::move(failure));
     };
 
+    HANDLE hSelf = nullptr;
+    if (::DuplicateHandle(::GetCurrentProcess(), ::GetCurrentThread(), ::GetCurrentProcess(),
+                          &hSelf, THREAD_TERMINATE, FALSE, 0)) {
+        m_hWinWatchThread.store(hSelf);
+    } else {
+        qCWarning(lcDevices) << "SerialPortController: no cancel handle for the watcher thread:"
+                             << qt_error_string(static_cast<int>(::GetLastError())).trimmed();
+    }
+
     qCDebug(lcDevices) << "SerialPortController: watcher thread started";
 
     while (!m_stopWinWatch.load()) {
         DWORD evtMask = 0;
-        // Synchronous blocking call — returns when a pin changes or SetCommMask(0) aborts it
+        // Synchronous blocking call — returns when a pin changes or CancelSynchronousIo aborts it
         if (!::WaitCommEvent(hPort, &evtMask, nullptr)) {
             reportWatcherFailure(::GetLastError());
             break;
