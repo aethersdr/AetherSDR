@@ -15,6 +15,7 @@ class ClientCompThresholdFader : public QWidget {
 
 public:
     explicit ClientCompThresholdFader(QWidget* parent = nullptr);
+    ~ClientCompThresholdFader() override;
 
     void setThresholdDb(float db);
     float thresholdDb() const { return m_thresholdDb; }
