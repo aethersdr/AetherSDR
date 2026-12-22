@@ -10,6 +10,7 @@
 #include <QHash>
 #include <QDateTime>
 #include <QMetaType>
+#include <QUrl>
 #include <atomic>
 #include "DxClusterClient.h"  // for DxSpot
 
@@ -59,16 +60,26 @@ public:
     //
     // FreeDV Reporter has no enumeration — it takes whatever string the client
     // sends and groups the map by it, so this has to match what the rest of the
-    // ecosystem sends or our spots sort into a category of one. freedv-gui's V2
-    // branch returns "RADEV2" (ms-rade-v2, freedv_interface.cpp), which is
-    // implementation rather than published spec — their own protocol doc still
-    // shows "RADEV1" in its examples.
+    // ecosystem sends. Both strings are in freedv-backend v2.0.0's
+    // docs/reporting-protocol.md.
     //
-    // Defaults to RADEV1, which is what every current caller means. This exists
-    // so the string stops being hardcoded in three places; it does NOT by itself
-    // make V2 report (see the note on reportTxState()).
-    void setReportingMode(const QString& mode);
+    // `sideband` goes out with every freq_change: "USB", "LSB", or "" when not
+    // known. Set both before enableReporting().
+    static constexpr const char* ModeRadeV1 = "RADEV1";
+    static constexpr const char* ModeRadeV2 = "RADEV2";
+    void setReportingMode(const QString& mode, const QString& sideband = QString());
     QString reportingMode() const;
+
+    // Whether the whole of `text` is a callsign in amateur format. The rule is
+    // freedv-gui 3.0.0's (Callsign::IsValid), which the server enforces too.
+    // Never report a callsign-shaped part of a longer text: that once turned
+    // "109HA2376" into "109HA".
+    static bool isReportableCallsign(const QString& text);
+
+    // Tests point this at a local server, so that they never publish to the
+    // public map. Call before startConnection().
+    void setServerUrl(const QUrl& url) { m_serverUrl = url; }
+
     QString myGrid() const { return m_myGrid; }
     QHash<QString, StationInfo> stations() const { return m_stations; }
 
@@ -101,16 +112,8 @@ public slots:
     void disableReporting();
 
     void reportFreqChange(double freqMhz);
-    // NOTE: nothing wires RADE **V2** into this client yet, deliberately.
-    // RFC §9.3 gates V2 reporting on three things. Two are now met: the
-    // framing is published and adopted (third_party/radae_v2_text), and a
-    // CRC-8-validated LDPC codeword is a far stronger decode-confidence
-    // signal than rade_sync(), which §7.1b showed stays lit through a
-    // sideband error. The third is not a technical gate: publishing V2 spots
-    // puts them on a SHARED PUBLIC map while FreeDV's own status notice still
-    // says on-air V2 use is not recommended outside their test campaign. That
-    // is the operator's call, not a default. Until then V2 reports nothing
-    // rather than reporting as V1.
+    // Sent on change, and again on every (re)connect: it is also how the
+    // server learns the mode of a station that has not transmitted yet.
     void reportTxState(bool transmitting);
     void updateMessage(const QString& message);
 
@@ -121,6 +124,11 @@ public slots:
     // Feed decoded far-end callsign from RADEEngine::eooCallsignReceived.
     // Included in the next rx_report sent to qso.freedv.org.
     void updateRxCallsign(const QString& callsign);
+
+    // Feed received text from RadeV2Controller::textDecoded. V2 text is free
+    // text that repeats through the over, so only a whole callsign is reported:
+    // at once when it is new, then by the 1 s timer.
+    void updateRxText(const QString& text);
 
 private slots:
     void onWsConnected();
@@ -143,7 +151,10 @@ private:
     void onBulkUpdate(const QJsonArray& pairs);
 
     void sendEvent(const QString& name, const QJsonObject& data);
-    void sendInitialFreqChange();
+    void sendFreqChange(double freqMhz);
+    void sendTxReport();
+    // Does nothing unless reporting, connected and the SNR is known.
+    void sendRxReport();
 
     QWebSocket*  m_ws{nullptr};
     QTimer*      m_pingTimer{nullptr};
@@ -157,7 +168,8 @@ private:
     std::atomic<bool> m_reportingEnabled{false};
     // Guarded because reporting runs off a timer thread as well as the GUI.
     mutable QMutex m_reportingModeMutex;
-    QString m_reportingMode{QStringLiteral("RADEV1")};
+    QString m_reportingMode{QString::fromLatin1(ModeRadeV1)};
+    QString m_reportingSideband;
     bool    m_authNeedsRefresh{false};  // reconnect in progress for auth change
     QString m_myCallsign;
     QString m_myGrid;
@@ -166,6 +178,7 @@ private:
     double  m_myFreqMhz{0.0};
     float   m_lastSnr{-99.0f};
     bool    m_radeSynced{false};
+    bool    m_transmitting{false};
     QString m_rxCallsign;
 
     std::atomic<bool> m_connected{false};
@@ -174,8 +187,8 @@ private:
     int     m_reconnectAttempts{0};
     int     m_pingIntervalMs{25000};
 
-    static constexpr const char* WsUrl =
-        "wss://qso.freedv.org/socket.io/?EIO=4&transport=websocket";
+    QUrl    m_serverUrl{QStringLiteral(
+        "wss://qso.freedv.org/socket.io/?EIO=4&transport=websocket")};
     static constexpr int MaxReconnectDelayMs     = 60000;
     static constexpr int InitialReconnectDelayMs  = 5000;
 };

@@ -9,6 +9,9 @@
 
 #include "MainWindow.h"
 #include "models/CwDecodeSettings.h"
+#ifdef AETHER_ENABLE_RADE_V2
+#include "core/RadeV2Controller.h"
+#endif
 #include "AetherBuildIdentity.h"   // generated at build time (#5804)
 
 #include "workspace/WorkspaceController.h"
@@ -796,15 +799,23 @@ void MainWindow::buildMenuBar()
                 this, [this](const QString& msg) {
             QMetaObject::invokeMethod(m_freedvClient, [this, msg] { m_freedvClient->updateMessage(msg); });
         });
-#ifdef HAVE_RADE
+#if defined(HAVE_RADE) || defined(AETHER_ENABLE_RADE_V2)
         connect(dlg, &DxClusterDialog::freedvReportingToggled,
                 this, [this](bool on) {
-                    if (on) {
-                        if (m_radeEngine)
-                            startFreeDvReporting(m_radeSliceId);
-                    } else {
-                        stopFreeDvReporting(m_radeSliceId);
+                    if (!on) {
+                        stopFreeDvReporting(m_freedvReportSliceId);
+                        return;
                     }
+#ifdef AETHER_ENABLE_RADE_V2
+                    if (m_radeV2 && m_radeV2->sliceId() >= 0) {
+                        startFreeDvReporting(m_radeV2->sliceId());
+                        return;
+                    }
+#endif
+#ifdef HAVE_RADE
+                    if (m_radeEngine)
+                        startFreeDvReporting(m_radeSliceId);
+#endif
                 });
 #endif
 #endif

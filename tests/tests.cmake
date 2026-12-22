@@ -11529,6 +11529,16 @@ if(Qt6WebSockets_FOUND)
              COMMAND freedv_reporter_message_test)
     set_tests_properties(freedv_reporter_message_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # What FreeDvClient publishes for RADE, frame by frame, against a server on
+    # this machine. Never reaches qso.freedv.org.
+    add_executable(freedv_reporter_wire_test tests/freedv_reporter_wire_test.cpp)
+    target_include_directories(freedv_reporter_wire_test PRIVATE src)
+    target_link_libraries(freedv_reporter_wire_test PRIVATE
+        aethercore Qt6::Core Qt6::WebSockets Qt6::Test
+    )
+    add_test(NAME freedv_reporter_wire_test COMMAND freedv_reporter_wire_test)
+    set_tests_properties(freedv_reporter_wire_test PROPERTIES TIMEOUT 60)
 endif()
 
 # Regression guard for #3662: the AetherControl window must never demand a

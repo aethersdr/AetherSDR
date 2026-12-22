@@ -2520,6 +2520,15 @@ private:
 
     TxCoordinator::Producer m_microphoneTxProducer;
 
+#if defined(HAVE_RADE) || defined(AETHER_ENABLE_RADE_V2)
+    // FreeDV Reporter station reporting, for whichever RADE engine owns the
+    // slice. One slice reports at a time; stop is a no-op for any other.
+    void startFreeDvReporting(int sliceId);
+    void stopFreeDvReporting(int sliceId);
+    int m_freedvReportSliceId{-1};
+    QVector<QMetaObject::Connection> m_freedvReportConns;
+#endif
+
 #ifdef AETHER_ENABLE_RADE_V2
     // RADE V2 (docs/architecture/rade-v2-waveform-design.md). The controller
     // owns registration, the codec and the transmit sequence; MainWindow
@@ -2538,7 +2547,6 @@ private:
     bool m_radePrevMute{false};
     int m_radeDaxChannel{0};  // DAX channel RADE holds via PanadapterStream (#3305)
     QMetaObject::Connection m_radeDaxReconcileConn;  // RADE slice dax= change → move the Rade hold
-    QMetaObject::Connection m_freedvMoxConn;
     QMetaObject::Connection m_radeMoxFallbackConn;
     QMetaObject::Connection m_radePttIntentConn;
     QString m_lastRadeRxCallsign;
@@ -2553,8 +2561,6 @@ private:
     void activateRADE(int sliceId);
     void deactivateRADE();
     void onRadeSliceModeChanged(const QString& mode);
-    void startFreeDvReporting(int sliceId);
-    void stopFreeDvReporting(int sliceId);
     // FreeDV Docker waveform sync/SNR display state
     int  m_fdvDisplaySliceId{-1};
     int  m_fdvSnrMeterIndex{-1};
