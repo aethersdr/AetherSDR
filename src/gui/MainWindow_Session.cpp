@@ -250,6 +250,17 @@ QString radioTargetLabel(const QJsonObject& target, const QString& fallback = {}
     return location.isEmpty() ? name : location + QStringLiteral(" · ") + name;
 }
 
+bool typedTuneMayUseSlice(const SliceModel* slice, double mhz)
+{
+    if (slice->frequency() <= 0.0) {
+        return true;
+    }
+    const QString sliceBand = BandSettings::bandForFrequency(slice->frequency());
+    const QString targetBand = BandSettings::bandForFrequency(mhz);
+    return sliceBand == targetBand || sliceBand == QLatin1String("GEN")
+           || targetBand == QLatin1String("GEN");
+}
+
 } // namespace
 
 void MainWindow::scheduleRadioTabRefresh()
@@ -1761,19 +1772,28 @@ void MainWindow::wireRadioModel()
             return;
         }
         const auto onTargetBand = [s](const BandRecallTypedTune::Tune& held) {
-            if (s->frequency() <= 0.0) {
-                return true;
-            }
-            const QString sliceBand = BandSettings::bandForFrequency(s->frequency());
-            const QString targetBand = BandSettings::bandForFrequency(held.mhz);
-            return sliceBand == targetBand || sliceBand == QLatin1String("GEN")
-                   || targetBand == QLatin1String("GEN");
+            return typedTuneMayUseSlice(s, held.mhz);
         };
         if (const auto tune = m_bandRecallTypedTune.sliceAdded(s->sliceId(), s->panId(),
                                                                onTargetBand)) {
             QTimer::singleShot(0, this, [this, tune = *tune]() {
                 applyTypedTuneAfterBandRecall(tune);
             });
+        }
+    });
+    connect(&m_radioModel, &RadioModel::panBandSettled, this, [this](const QString& panId) {
+        const auto activeSliceFor = [this, &panId](const BandRecallTypedTune::Tune& held) {
+            for (const SliceModel* s : m_radioModel.slices()) {
+                if (s->isActive() && s->panId() == panId
+                    && !m_radioModel.isSlotForeign(s->sliceId())
+                    && typedTuneMayUseSlice(s, held.mhz)) {
+                    return s->sliceId();
+                }
+            }
+            return -1;
+        };
+        if (const auto tune = m_bandRecallTypedTune.bandSettled(panId, activeSliceFor)) {
+            applyTypedTuneAfterBandRecall(*tune);
         }
     });
     connect(&m_radioModel, &RadioModel::memoryChanged,

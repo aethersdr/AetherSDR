@@ -91,6 +91,8 @@ enum class MeterCalibration : std::uint8_t {
     Ic9700,
     Ic7300Mk2,
     Ic7851,
+    Ic7610,
+    Ic7760,
 };
 
 [[nodiscard]] std::span<const CurvePoint>

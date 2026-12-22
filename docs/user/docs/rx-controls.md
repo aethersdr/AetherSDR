@@ -140,8 +140,10 @@ The **SQL** button cycles through three states:
   it stays off. Icom profiles with mode-independent SQL retain native manual
   squelch in those modes.
 - On radios that report their squelch gate (Hermes-Lite 2 in FM), the SQL
-  slider's fill dims while the squelch is closed, and its tooltip ends with
-  **Gate open: audio passes.** or **Gate closed: audio muted.**
+  sliders in RX Controls and on the VFO flag dim when the gate closes.
+  Each tooltip shows **Gate open: audio passes.** or **Gate closed: audio muted.**
+  The screen reader description updates after the gate has held steady for
+  250 ms, so rapid changes near the threshold do not trigger repeated announcements.
 - The squelch scale, the panadapter SQL line and Auto SQL follow each radio's
   own scale. On radios where Auto SQL is not available, a slice set to AUTO
   drops to manual at its manual level.

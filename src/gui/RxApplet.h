@@ -28,6 +28,7 @@ class QToolButton;
 
 namespace AetherSDR {
 
+class SquelchSlider;
 class SliceModel;
 class RadioModel;
 class ControlAvailabilityRegistry;
@@ -247,7 +248,6 @@ private:
     // exclusiveSquelchScaleValue(caps.squelchLevelScale): the receiver's own gate.
     std::optional<SquelchLevelScale> m_exclusiveSquelch;
     QStringList m_squelchGateModes;
-    QString m_paintedSquelchGateLine;
     QPushButton* m_filterUnavailable{nullptr};
     KiwiSdrManager* m_kiwiSdrManager{nullptr};
     QStringList m_antList{"ANT1", "ANT2"};   // populated from ant_list key
@@ -342,7 +342,7 @@ private:
     // takes over driving the squelch level; Manual mode uses the slider.
     // SqlMode is declared in the public section above so VfoWidget can mirror.
     QPushButton* m_sqlBtn{nullptr};
-    QSlider*     m_sqlSlider{nullptr};
+    SquelchSlider* m_sqlSlider{nullptr};
     SqlMode      m_sqlMode{SqlMode::Off};
     // Fallback only, for the rare case no slice is attached (#3326): Auto
     // mode overwrites the slice's squelchLevel with algorithm-suggested

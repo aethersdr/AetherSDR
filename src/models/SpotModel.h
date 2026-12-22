@@ -33,6 +33,7 @@ public:
 
     void applySpotStatus(int index, const QMap<QString, QString>& kvs);
     void removeSpot(int index);
+    void removeExpiredTciSpots(qint64 nowMs);
     void clear();
     void refresh();
 

@@ -17,6 +17,7 @@
 
 #include "core/KiwiSdrProtocol.h"
 #include "core/backends/RadioCapabilities.h"
+#include "gui/VfoDisplayDefaults.h"
 
 class QPushButton;
 class ScrollableLabel;
@@ -37,6 +38,7 @@ class QShowEvent;
 
 namespace AetherSDR {
 
+class SquelchSlider;
 class SliceModel;
 class TransmitModel;
 class RadioModel;
@@ -475,6 +477,7 @@ private:
     std::optional<ReceiveFilterControl> m_receiveFilterControl;
     // exclusiveSquelchScaleValue(caps.squelchLevelScale): the receiver's own gate.
     std::optional<SquelchLevelScale> m_exclusiveSquelch;
+    QStringList m_squelchGateModes;
     QPushButton* m_filterUnavailable{nullptr};
     QVector<int> defaultFilterWidths(const QString& mode) const;
     bool acceptsFilterEdges(int low, int high) const;
@@ -648,6 +651,7 @@ private:
     int agcThresholdMinimum() const;
     int agcThresholdMaximum() const;
     void syncSqlVisuals();
+    void applySqlGateVisuals();
 public:
     void setDiversityAllowed(bool allowed);
     void setCwAutotuneLicensed(bool licensed);
@@ -697,7 +701,16 @@ public:
     static void setDefaultFilterEdgesHidden(bool hide);
     void setMarkerWidth(int widthPx, bool persist = true);
     void setFilterEdgesHidden(bool hide, bool persist = true);
+    void setFrequencySize(VfoDisplayDefaults::FrequencySize size);
 private:
+    void applyFrequencySize();
+    void updateFrequencyGeometry();
+    VfoDisplayDefaults::FrequencySize m_frequencySize{
+        VfoDisplayDefaults::FrequencySize::Small};
+    int m_freqStackBaseWidth{0};
+    int m_freqMhzDigits{2};
+    int m_expandedWidth{WIDGET_W};
+    int m_positionedWidth{0};
     int  m_markerWidth{1};
     bool m_filterEdgesHidden{false};
     // Marker: single button cycling Off → 1 px → 3 px on click.  Label
@@ -714,7 +727,7 @@ private:
     // recreated on each SSB grid rebuild, bound to the slice as source of truth.
     class AdaptiveFilterControls* m_adaptive{nullptr};
 
-    QSlider* m_sqlSlider{nullptr};
+    SquelchSlider* m_sqlSlider{nullptr};
     QComboBox* m_agcCmb{nullptr};
     QSlider* m_agcTSlider{nullptr};
     QLabel* m_agcValueLbl{nullptr};
