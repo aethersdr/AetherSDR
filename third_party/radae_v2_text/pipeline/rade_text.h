@@ -99,7 +99,9 @@ extern "C"
        confirmed by a second decode of the same block at the same alignment
        before it's delivered (disabled by default). Cancels out the extra
        false decodes combining otherwise adds, at the cost of up to ~1 dB
-       and one more codeword (~4.5s) of latency near threshold. */
+       and, near threshold, one more cycle of the message of latency (the
+       same block comes round again only once per cycle): ~4.5s per block,
+       up to ~18s for four. */
     void rade_text_enable_rx_combine_confirm(rade_text_t ptr, int enable);
 
 #ifdef __cplusplus

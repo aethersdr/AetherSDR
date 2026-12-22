@@ -1,12 +1,48 @@
+//==========================================================================
+// Name:            audio_spin_mutex.h
+//
+// Purpose:         A spin lock for data shared with real-time audio threads,
+//                  which mustn't block in the kernel: spins, then backs off,
+//                  and only yields the CPU once it has waited about 1 ms.
+// Created:         December 14, 2026
+// Authors:         Mooneer Salem
+//
+// All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions
+// are met:
+//
+// - Redistributions of source code must retain the above copyright
+// notice, this list of conditions and the following disclaimer.
+//
+// - Redistributions in binary form must reproduce the above copyright
+// notice, this list of conditions and the following disclaimer in the
+// documentation and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
+// OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+// EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+// PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+// PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+// LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+// NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+// SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//
+//==========================================================================
 
 #ifndef AUDIO_SPIN_MUTEX
 #define AUDIO_SPIN_MUTEX
 
-#include <thread>
 #include <atomic>
+#include <thread>
 
 #include "freedv_sanitizers.h"
 
+// Tells the CPU this is a spin-wait loop.
 #if defined(__aarch64__)
 // Not wfe: unlock() is a plain store that signals no event, so a waiter parked
 // in wfe wakes at the kernel's event latency rather than at the release. On a
@@ -18,71 +54,73 @@
 #include <emmintrin.h>
 #define PAUSE_CPU _mm_pause()
 #else
-// fall back to yield()
+// No hint for this CPU: give up the time slice instead.
 #define PAUSE_CPU std::this_thread::yield()
 #endif // defined(__aarch64__) || defined(__x86_64__)
 
-struct audio_spin_mutex 
+// Satisfies Lockable, so std::lock_guard/std::unique_lock work with it.
+struct audio_spin_mutex
 {
     void lock() noexcept
     {
-        // approx. 5x5 ns (= 25 ns), 10x40 ns (= 400 ns), and 3000x350 ns 
-        // (~ 1 ms), respectively, when measured on a 2.9 GHz Intel i9
-        constexpr int iterations[] = {5, 10, 3000};
+        // Three stages, each waiting longer between attempts than the last.
+        // On a 2.9 GHz x86 CPU they last roughly 25 ns, 400 ns and 1 ms; after
+        // that the thread yields, so that whichever one holds the lock can run,
+        // and starts the last stage again.
+        constexpr int TRIES_WITHOUT_PAUSE = 5;
+        constexpr int TRIES_WITH_ONE_PAUSE = 10;
+        constexpr int TRIES_WITH_TEN_PAUSES = 3000;
 
-        for (int i = 0; i < iterations[0]; ++i) 
+        for (int attempt = 0; attempt < TRIES_WITHOUT_PAUSE; ++attempt)
         {
             if (try_lock())
+            {
                 return;
+            }
         }
 
-        for (int i = 0; i < iterations[1]; ++i) 
+        for (int attempt = 0; attempt < TRIES_WITH_ONE_PAUSE; ++attempt)
         {
             if (try_lock())
+            {
                 return;
-
+            }
             PAUSE_CPU;
         }
 
-        while (true) 
+        for (;;)
         {
-            for (int i = 0; i < iterations[2]; ++i) 
+            for (int attempt = 0; attempt < TRIES_WITH_TEN_PAUSES; ++attempt)
             {
                 if (try_lock())
+                {
                     return;
-
-                PAUSE_CPU;
-                PAUSE_CPU;
-                PAUSE_CPU;
-                PAUSE_CPU;
-                PAUSE_CPU;
-                PAUSE_CPU;
-                PAUSE_CPU;
-                PAUSE_CPU;
-                PAUSE_CPU;
-                PAUSE_CPU;
+                }
+                for (int pause = 0; pause < 10; ++pause)
+                {
+                    PAUSE_CPU;
+                }
             }
-
-            // waiting longer than we should, let's give other threads 
-            // a chance to recover
             std::this_thread::yield();
         }
     }
 
     bool try_lock() FREEDV_NONBLOCKING
     {
-        // Test + Test and Set is better than just TAS. More info:
-        // https://en.wikipedia.org/wiki/Test_and_test-and-set
-        return !flag.load(std::memory_order_relaxed) && !flag.exchange(true, std::memory_order_acquire);
+        // Reads before trying to take it, so that waiting threads only share
+        // the cache line rather than each claiming it exclusively on every
+        // attempt ("test and test-and-set").
+        return !locked_.load(std::memory_order_relaxed) &&
+            !locked_.exchange(true, std::memory_order_acquire);
     }
 
     void unlock() FREEDV_NONBLOCKING
     {
-        flag.store(false, std::memory_order_release);
+        locked_.store(false, std::memory_order_release);
     }
 
 private:
-    std::atomic<bool> flag = ATOMIC_FLAG_INIT;
+    std::atomic<bool> locked_{false};
 };
 
 #endif // AUDIO_SPIN_MUTEX
