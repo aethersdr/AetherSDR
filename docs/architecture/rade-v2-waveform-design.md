@@ -3,7 +3,7 @@
 > **Status:** design for the implementation PR that follows the `[RFC]` issue.
 > **Radio under test:** FLEX-8400. Registration, slice mode and the receive stream were
 > re-confirmed on firmware 4.3.19.42208. Earlier measurements in §8 and §10 were taken on
-> 4.2.20.41343 and are labelled with it. The protocol reference is FlexLib 4.3.19.42208.
+> 4.2.20.41343 and are labelled with it. The sources for the protocol are in §4.
 >
 > **Related documents:** `digital-voice-thumbdv-waveform.md` (D-STAR, the closest existing
 > waveform), `aetherd-iradiobackend-design.md` (the backend seam), `docs/agents/backends.md`
@@ -108,9 +108,13 @@ V1 and V2 do not decode each other.
 
 ## 4. Protocol authority (Constitution Principle I)
 
-- **Flex Waveform API:** FlexLib 4.3.19.42208, FlexRadio's public `waveform-sdk` (LGPL-3.0, read
-  for the protocol and not linked), and behaviour observed on the wire on the radio under test.
+- **Flex Waveform API, `waveform create` / `set` / `remove`:** FlexRadio's public `waveform-sdk`
+  (LGPL-3.0, read and not linked), FlexRadio's waveform glue in `third_party/smartsdr-dsp` (read for
+  the protocol, not linked), and our own wire captures on a FLEX-8400 (§8, §10). **FlexLib is not a
+  source for these commands:** neither the project's canonical 4.3.16.42034 nor 4.3.19.42208 sends
+  them. FlexLib handles waveforms installed on the radio, not ones a client registers.
   Every wire-level constraint in §7.1 cites the measurement in §10 that established it.
+- **Slices, filters, mode lists and VITA-49:** FlexLib 4.3.16.42034, the canonical version.
 - **RADE codec:** `freedv/rade_c` `v2.0.0`, BSD-2-Clause, vendored with provenance.
 - **Callsign framing:** `freedv/freedv-backend`, BSD-2-Clause, `docs/reporting-protocol.md` §1.
 
@@ -179,9 +183,9 @@ Each decision cites the measurement or source that settles it.
 7. **The codec and the transport meet at a typed seam on `IRadioBackend`**: `WaveformSpec`,
    `WaveformSessionRequest`, `WaveformSessionEvent`, `WaveformRxBlock` and three signals. The seam
    says nothing about RADE (§7.2).
-8. **Clean-room in Principle IV's sense.** The provider is written from FlexLib, the public
-   `waveform-sdk` and observed wire behaviour. Nothing is derived from a binary, and no GPL-3.0
-   `smartsdr-dsp` code is linked (§11).
+8. **Clean-room in Principle IV's sense.** The provider is written from the public
+   `waveform-sdk`, FlexRadio's published waveform glue and observed wire behaviour (§4). Nothing is
+   derived from a binary, and no GPL-3.0 `smartsdr-dsp` code is linked (§11).
 9. **`RAD2` registers on `DIGU`, with an RX filter of 800–2200 Hz, upper sideband on every band.**
    The modem occupies about 1000–1940 Hz and band-limits its own input, so the radio's filter is
    deliberately wider than the modem: narrowing it makes the reported SNR read high without
@@ -1454,9 +1458,9 @@ audio.
   byte-identical features and speech. SmartLink's Opus packets are also byte-identical over 20 s of
   audio. That comparison ran on Windows/MSVC only. Linux builds with 1.6.1 and passes the V2
   tests; macOS has not been built with it (§17).
-- **The Flex provider** is written from FlexLib (Principle I), the public `waveform-sdk` (LGPL-3.0,
-  read and not linked) and observed wire behaviour. No code from `smartsdr-dsp` or from any
-  binary is used (Principle IV). `THIRD_PARTY_LICENSES` and each tree's `AETHER_VENDORING.md`
+- **The Flex provider** is written from the public `waveform-sdk` (LGPL-3.0, read and not linked),
+  FlexRadio's published waveform glue, read for the protocol (§4), and observed wire behaviour. No
+  code from `smartsdr-dsp` or from any binary is used (Principle IV). `THIRD_PARTY_LICENSES` and each tree's `AETHER_VENDORING.md`
   record provenance.
 
 **V1 and V2 cannot be linked together.** Both trees define `rade_open`, `rade_tx`, `rade_rx` and
@@ -1728,6 +1732,6 @@ Opus patch, compiled by each platform's compiler and linker.
 - `freedv/rade_c` `v2.0.0`: `RadeAPIUse.md`, `rade_api.h`, `rade_speech.h`.
 - `freedv/freedv-backend` `v2.0.0`: `docs/reporting-protocol.md` (callsign framing, Reporter modes).
 - FreeDV-036, *RADE Introduction and Operator Guide*; FreeDV-060, *RADE V2 Test Report*.
-- FlexLib 4.3.19.42208; FlexRadio `waveform-sdk`.
+- FlexRadio `waveform-sdk`: the waveform commands. FlexLib 4.3.16.42034: slices, filters and VITA-49.
 - Issues: #6058 (implementing RADE V2), #5554 (backend architecture review), #4603 (settings
   store), #2173 (FreeDV Reporter).
