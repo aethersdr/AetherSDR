@@ -812,8 +812,24 @@ if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
             "reference kernels (arch = 0). Correct but unoptimised, unchanged "
             "from before the config.h fix, and not measured on this target.")
     else()
+        # The guard reports what it compared, and says when it compared nothing.
+        # file(STRINGS ... REGEX) leaves the result EMPTY when the cache holds no
+        # such entry, and an empty result matches neither "=ON$" nor "=OFF$" --
+        # so without the two cases below, "no warning" would mean either "libopus
+        # and we agree" or "the entry is absent and nothing was ever compared".
+        # A check whose pass and whose no-op look identical is not a check.
         set(_rade_v2_opus_cache "${RADE_V2_OPUS_BUILD_DIR}/CMakeCache.txt")
-        if(EXISTS "${_rade_v2_opus_cache}")
+        if(NOT EXISTS "${_rade_v2_opus_cache}")
+            # Normal on a clean tree: build_opus has not configured yet, so there
+            # is nothing to compare against until the next configure.
+            message(STATUS
+                "RADE V2: libopus is not configured yet, so the Opus "
+                "CPU-dispatch drift check did not run. It runs on the next "
+                "configure, once build_opus has written its cache. No warning "
+                "below means it was skipped, not that it agreed.")
+        else()
+            set(_rade_v2_compared 0)
+            set(_rade_v2_drift 0)
             foreach(_rade_v2_feat
                     OPUS_X86_MAY_HAVE_SSE OPUS_X86_MAY_HAVE_SSE2
                     OPUS_X86_MAY_HAVE_SSE4_1 OPUS_X86_MAY_HAVE_AVX2
@@ -823,18 +839,50 @@ if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
                 file(STRINGS "${_rade_v2_opus_cache}" _rade_v2_hit
                      REGEX "^${_rade_v2_feat}:BOOL=")
                 list(FIND RADE_V2_OPUS_ARCH_MACROS "${_rade_v2_feat}" _rade_v2_idx)
-                if(_rade_v2_hit MATCHES "=ON$" AND _rade_v2_idx EQUAL -1)
-                    message(WARNING
-                        "RADE V2: libopus was built with ${_rade_v2_feat}=ON but the "
-                        "vendored RADE sources are not getting it. "
-                        "See the Opus CPU dispatch comment in CMakeLists.txt.")
-                elseif(_rade_v2_hit MATCHES "=OFF$" AND NOT _rade_v2_idx EQUAL -1)
-                    message(WARNING
-                        "RADE V2: libopus was built WITHOUT ${_rade_v2_feat} but the "
-                        "vendored RADE sources assume it is available. "
-                        "See the Opus CPU dispatch comment in CMakeLists.txt.")
+                if(_rade_v2_hit STREQUAL "")
+                    # No such entry. Expected for the other architecture family
+                    # and for options this libopus predates, so it is silent --
+                    # UNLESS we are passing the macro anyway, which means the
+                    # option was renamed or removed out from under us and our
+                    # -D now reaches nothing.
+                    if(NOT _rade_v2_idx EQUAL -1)
+                        set(_rade_v2_drift 1)
+                        message(WARNING
+                            "RADE V2: the vendored RADE sources are compiled with "
+                            "-D${_rade_v2_feat}, but libopus's cache has no "
+                            "${_rade_v2_feat} entry at all, so this libopus does not "
+                            "honour that macro. It was most likely renamed or removed "
+                            "upstream, which makes our define inert and can leave "
+                            "these sources running scalar while looking configured. "
+                            "See the Opus CPU dispatch comment in CMakeLists.txt.")
+                    endif()
+                else()
+                    math(EXPR _rade_v2_compared "${_rade_v2_compared} + 1")
+                    if(_rade_v2_hit MATCHES "=ON$" AND _rade_v2_idx EQUAL -1)
+                        set(_rade_v2_drift 1)
+                        message(WARNING
+                            "RADE V2: libopus was built with ${_rade_v2_feat}=ON but the "
+                            "vendored RADE sources are not getting it. "
+                            "See the Opus CPU dispatch comment in CMakeLists.txt.")
+                    elseif(_rade_v2_hit MATCHES "=OFF$" AND NOT _rade_v2_idx EQUAL -1)
+                        set(_rade_v2_drift 1)
+                        message(WARNING
+                            "RADE V2: libopus was built WITHOUT ${_rade_v2_feat} but the "
+                            "vendored RADE sources assume it is available. "
+                            "See the Opus CPU dispatch comment in CMakeLists.txt.")
+                    endif()
                 endif()
             endforeach()
+            if(NOT _rade_v2_drift)
+                # Positive confirmation, so nobody has to read the cache by hand
+                # to find out whether silence meant agreement. A count of 0 here
+                # is itself the signal that the comparison never happened.
+                message(STATUS
+                    "RADE V2: Opus CPU-dispatch drift check compared "
+                    "${_rade_v2_compared} cache entries against the "
+                    "${CMAKE_SYSTEM_PROCESSOR} macro set; libopus and the vendored "
+                    "RADE sources agree.")
+            endif()
         endif()
     endif()
 
