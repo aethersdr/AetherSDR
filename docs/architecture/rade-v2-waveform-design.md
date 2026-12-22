@@ -1452,7 +1452,8 @@ audio.
   definition. It replaced an older Opus snapshot for upkeep, not for audio: the networks we compile
   are the same in both, and seven off-air recordings and one receive capture decode to
   byte-identical features and speech. SmartLink's Opus packets are also byte-identical over 20 s of
-  audio. Measured on Windows/MSVC; Linux and macOS have not been built with 1.6.1 yet (§17).
+  audio. That comparison ran on Windows/MSVC only. Linux builds with 1.6.1 and passes the V2
+  tests; macOS has not been built with it (§17).
 - **The Flex provider** is written from FlexLib (Principle I), the public `waveform-sdk` (LGPL-3.0,
   read and not linked) and observed wire behaviour. No code from `smartsdr-dsp` or from any
   binary is used (Principle IV). `THIRD_PARTY_LICENSES` and each tree's `AETHER_VENDORING.md`
@@ -1537,7 +1538,8 @@ changes, and it is not evidence for or against a build change.
 2. **Two clients on one radio**, and an abrupt reconnect of one client (§16 Q6).
 3. **Recall of a `RAD2` memory before registration** (S2). The mode-identity test covers claiming
    `RAD2` before the mode runs, but not the memory-bank route.
-4. **Linux and macOS builds** with V2 on and Opus 1.6.1 (§17). macOS has never built V2.
+4. **macOS and Clang builds** with V2 on and Opus 1.6.1 (§17). macOS has never built V2, and Linux
+   has been built only with GCC. Also a Linux retest with V2 off, after the fix in §17.
 5. **The transmit changes on a radio:** the tail and unkey under T3 and T11, and transmitting on
    another slice while `RAD2` receives (T12). So far they are tested only without a radio.
 6. **The GUI paths, which have no automated test and have not run on a radio:** the display for the
@@ -1547,7 +1549,8 @@ changes, and it is not evidence for or against a build change.
    `global.rade` MIDI action, which selects `RAD2` on the active slice and, turned off, returns the
    slice to its earlier mode.
    Also the P/CW mic slider and level gauge in `RAD2`, and the VFO quick-mode buttons.
-7. **FreeDV Reporter on air** as `RADEV2` (§9.3). It publishes the operator's callsign on a public map.
+7. **FreeDV Reporter on air** as `RADEV2` (§9.3): our station listed, transmit shown, and a received
+   station reported once its callsign decodes.
 8. **A `RAD2` screenshot** for the user guide. The page had one of V1's badge, now removed.
 
 ## 14. Rollout
@@ -1555,7 +1558,7 @@ changes, and it is not evidence for or against a build change.
 1. **Done:** development on the fork, rebased on current `main`; the backend refactor; the rade_c
    v2.0.0 re-vendor; the CPU-dispatch fix; the text channel at freedv-backend `v2.0.0`, so that
    everything after it, the on-air interop test included, runs on FreeDV's released callsign code;
-   Windows and Linux builds with V2 on and off (Linux before Opus 1.6.1, §17).
+   Windows and Linux builds with V2 on, on Opus 1.6.1 (§17).
 2. **The `[RFC]` issue** (#8112). No PR before it is approved (GOVERNANCE).
 3. **The implementation PR makes the cut, opened as a draft.** `ENABLE_RADE_V2` defaults ON,
    which turns V1 off. No workflow sets the option, so every existing CI and packaging job then
@@ -1686,9 +1689,14 @@ Opus patch, compiled by each platform's compiler and linker.
 | Platform | `ENABLE_RADE_V2=ON` | `ENABLE_RADE_V2=OFF` |
 |---|---|---|
 | Windows, MSVC | built and tested (manually), with Opus 1.6.1 | built and tested (manually) before Opus 1.6.1; since then the V1 and Opus sources compile, not linked or run |
-| Linux, GCC 16 | built and tested (manually) before Opus 1.6.1 | built and tested (manually) before Opus 1.6.1 |
+| Linux, GCC 16 | built and tested (manually), with Opus 1.6.1 | built and tested (manually) before Opus 1.6.1; with it, the app and `aetherd` link, but the V1 tool `rade_demod_wav` failed to compile. Fixed, **not yet retested** |
 | macOS, Apple Clang | **never built**; the implementation PR's macOS jobs are the first build | built by today's CI; after the flip no macOS job builds it (the only `OFF` job is the Linux system-libraries canary) |
 
+- **Last full runs, 2026-12-22, on the branch rebased onto `main`:** Linux (GCC 16.2, Qt 6.12), 23 of
+  23 selected tests; Windows (MSVC, Qt 6.12), 17 of 18, plus the backend boundary check. The Windows
+  failure is `freedv_reporter_message_test`, which finds a window button too narrow on Qt's offscreen
+  platform and passes that check on the normal one. This work does not change the test, the dialog or
+  the window frame; it has not been run on plain `main` to confirm.
 - **No CI job builds V2 yet.** Once V2 is on by default, every existing job builds it (§14).
 - **macOS is the open risk.** Upstream `rade_c`'s own three-platform CI caught an Apple-linker-only
   failure in its build files (`--whole-archive`, `freedv/rade_c#24`, since fixed). AetherSDR does
