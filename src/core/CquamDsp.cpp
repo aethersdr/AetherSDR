@@ -240,6 +240,13 @@ void CquamDsp::process(const float* iqInterleaved, int frames, std::vector<float
 
 void CquamDsp::processSample(float inI, float inQ, float& outL, float& outR)
 {
+    // A non-finite input sample (a corrupt network payload) would latch in the
+    // channel and high-pass filter state for good. Drop it as silence so the
+    // decoder recovers when clean IQ returns.
+    if (!std::isfinite(inI) || !std::isfinite(inQ)) {
+        inI = 0.0f;
+        inQ = 0.0f;
+    }
     const double I = m_chanI[1].step(m_chanI[0].step(inI));
     const double Q = m_chanQ[1].step(m_chanQ[0].step(inQ));
 

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <functional>
 #include <numbers>
@@ -330,6 +331,35 @@ void testZeroIqAfterLockStaysFinite()
     report("zeros after lock: stereo locks again when the signal returns", relocked);
 }
 
+void testNonFiniteInputRecovers()
+{
+    // A corrupt payload (for example from a KiwiSDR) can carry NaN or inf. It
+    // must not latch in the filters: the decoder has to relock on clean IQ.
+    Program p;
+    p.left = tone(0.4, 400.0);
+    const std::vector<float> signal = modulate(p, 48000.0, 4.0);
+    std::vector<float> iq = signal;
+    std::vector<float> bad(2 * 480, 0.0f);   // 10 ms
+    for (size_t i = 0; i + 1 < bad.size(); i += 8) {
+        bad[i] = std::numeric_limits<float>::quiet_NaN();
+        bad[i + 1] = std::numeric_limits<float>::infinity();
+    }
+    iq.insert(iq.end(), bad.begin(), bad.end());
+    iq.insert(iq.end(), signal.begin(), signal.end());
+    CquamDsp dsp(48000.0);
+    const Run run = demodulate(dsp, iq);
+    bool finite = true;
+    for (size_t i = 0; i < run.left.size(); ++i) {
+        finite = finite && std::isfinite(run.left[i]) && std::isfinite(run.right[i]);
+    }
+    report("non-finite input: every output sample stays finite", finite);
+    report("non-finite input: stereo locks again on clean IQ",
+           run.carrierLocked && run.pilotLocked);
+    const double l400 = toneAmplitude(run.left, 400.0, 1.0);
+    report("non-finite input: the tone is back after the burst", l400 > 0.1,
+           fmt("L=%.3f", l400));
+}
+
 int main()
 {
     testFlexSeparation();
@@ -342,6 +372,7 @@ int main()
     testAcquisitionRangeAndWeakPilot();
     testPinchOffNoSpikes();
     testZeroIqAfterLockStaysFinite();
+    testNonFiniteInputRecovers();
     std::printf("\n%s (%d failure%s)\n", g_failed ? "FAILED" : "PASSED", g_failed,
                 g_failed == 1 ? "" : "s");
     return g_failed ? 1 : 0;
