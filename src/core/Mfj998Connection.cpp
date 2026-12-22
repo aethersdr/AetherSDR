@@ -543,8 +543,21 @@ void Mfj998Connection::onReadyRead()
                     !refusedTune);
             }
         }
+        {
+            // The network changed: an SWR reading before this is not of the
+            // setting in the tuner now.
+            const Mfj998::Status& st = m_tracker.status();
+            if (st.capPf != before.capPf || st.indUh != before.indUh || st.cSide != before.cSide
+                || st.cSteps != before.cSteps || st.lSteps != before.lSteps
+                || st.network != before.network || st.antennaSel != before.antennaSel
+                || st.tuning != before.tuning || st.tunesCompleted != before.tunesCompleted
+                || (st.flagsKnown && before.flagsKnown && ((st.flags ^ before.flags) & 0x11))) {
+                m_networkChangedMs = m_clock.elapsed();
+            }
+        }
         if (m_overOpen && m_tracker.status().swrAtMs != before.swrAtMs) {
             m_over.swrTenths = m_tracker.status().swrTenths;
+            m_overSwrAtMs = m_clock.elapsed();
         }
         if (m_snap.eligible) {
             const Mfj998::Status& st = m_tracker.status();
@@ -698,6 +711,7 @@ void Mfj998Connection::endOver()
         m_lastOverStats = m_over;
     }
     m_over = OverStats();
+    m_overSwrAtMs = -1;
     m_overOpen = false;
 }
 
@@ -733,8 +747,16 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
     if (store) {
         // As the front panel's TUNE + C-DN + L-DN: no power limit, with or
         // without RF. The tuner itself applies the manual's "Settings with
-        // SWR greater than 3.0 will not be stored"; AetherSDR does not
-        // second-guess it with an SWR reading of its own.
+        // SWR greater than 3.0 will not be stored". AetherSDR refuses only
+        // when it knows the tuner will not store: on the air, the tuner's
+        // own SWR reading of the setting in it now (read on this carrier
+        // after the network last changed, no tune running) is over 3.0.
+        // Otherwise (no RF, or not measured since a change) it is sent and
+        // the tuner decides.
+        if (hot && m_overOpen && !st.tuning && m_over.swrTenths > kStoreMaxSwrTenths
+            && m_overSwrAtMs > m_networkChangedMs) {
+            return refuse("swrhigh");
+        }
         // RFC #8030 condition 4: the tuner stores a bypass (C 0 / L 0) as a
         // match (bench test), which would overwrite a good memory.
         if (st.capPf < 0 || st.indUh < 0) {
@@ -887,6 +909,11 @@ void Mfj998Connection::commandResult(const QString& label, const QString& result
     m_lastCommand["result"] = result;
     m_lastCommand["ok"] = ok;
     m_lastCommand["atMs"] = double(m_clock.elapsed());
+    if (label != QLatin1String("store memory")) {
+        // A step, a toggle, a tune or a settings write: the network may
+        // have moved before any read shows it.
+        m_networkChangedMs = m_clock.elapsed();
+    }
     if (result != QLatin1String("sending")) {
         qCInfo(lcMfj998).noquote() << "MFJ-998:" << label << "-" << result;
     }

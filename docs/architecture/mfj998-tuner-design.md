@@ -171,8 +171,12 @@ refuse anyway.
   - StickyTune (`11 05`) read right after every `21 06`: the manual says
     the relay toggle disables StickyTune.
 - **STORE:**
-  - no SWR check of its own: the tuner applies the manual's SWR 3.0 rule
-    itself, as for its front-panel STORE;
+  - the tuner applies the manual's SWR 3.0 rule itself, as for its
+    front-panel STORE. AetherSDR refuses (`swrhigh`) only when it knows:
+    on the air, a `10 40` reading taken on this carrier after the network
+    last changed (any command but STORE, a C / L / side / antenna /
+    engaged / tune change seen in a read or record) is over 3.0. With no
+    RF, or not yet measured, STORE is sent;
   - refused when C and L both read 0 (RFC condition 4), because the tuner
     would store the bypass as a match;
   - refused until C and L have been read.

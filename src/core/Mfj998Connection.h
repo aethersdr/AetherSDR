@@ -166,6 +166,13 @@ private:
     };
     OverStats m_over;
     OverStats m_lastOverStats;  // the last over that had readings
+    // STORE: the tuner's SWR reading counts only for the setting it
+    // measured. When the network last changed (a step, a toggle, a tune, a
+    // settings write, a recall, an antenna or engaged change), and when this
+    // over's last 10 40 reading came.
+    qint64 m_networkChangedMs = 0;
+    qint64 m_overSwrAtMs = -1;
+    static constexpr int kStoreMaxSwrTenths = 30;  // manual: over SWR 3.0 is not stored
     // On SSB the tuner sleeps ~100 ms into every pause between words. A gap
     // under kOverHoldMs is the same over: one log line, and the applet keeps
     // RF and the last reading (rfHeld) instead of flickering to IDLE. The

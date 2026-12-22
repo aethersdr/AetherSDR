@@ -608,8 +608,30 @@ void testOtherRefusals()
         r.tuner->swrTenths = 35;
         r.key(95, true);
         waitMs(1500);  // an on-air SWR read
+        report("STORE on the air, this setting reads SWR 3.5: refused swrhigh, nothing sent",
+               r.control(C::StoreMemory) == QLatin1String("swrhigh") && r.tuner->count(0x30) == 0);
+        // A step changes the setting: the 3.5 is no longer of it.
+        const QString l = r.control(C::LUp);
+        r.done(QStringLiteral("L up"));
         const QString s = r.control(C::StoreMemory);
-        report("STORE at SWR 3.5: sent - the tuner applies the manual's 3.0 rule itself",
+        report("STORE right after an L step, not measured yet: sent - the tuner decides",
+               l == QLatin1String("accepted") && s == QLatin1String("accepted")
+                   && r.done(QStringLiteral("store memory")) && r.tuner->count(0x30) == 1, l + " / " + s);
+        waitMs(1500);  // the next on-air SWR read measures the new setting
+        report("STORE once the new setting reads SWR 3.5: refused swrhigh",
+               r.control(C::StoreMemory) == QLatin1String("swrhigh") && r.tuner->count(0x30) == 1);
+        r.unkey();
+        const QString rx = r.control(C::StoreMemory);
+        report("STORE with no RF after a bad over: sent - no reading of this moment, the tuner decides",
+               rx == QLatin1String("accepted") && r.done(QStringLiteral("store memory")) && r.tuner->count(0x30) == 2, rx);
+    }
+    {
+        Rig r;
+        r.idleRead();
+        r.key(95, true);
+        waitMs(1500);  // SWR 1.2
+        const QString s = r.control(C::StoreMemory);
+        report("STORE on the air at SWR 1.2: sent",
                s == QLatin1String("accepted") && r.done(QStringLiteral("store memory")) && r.tuner->count(0x30) == 1, s);
         r.unkey();
     }

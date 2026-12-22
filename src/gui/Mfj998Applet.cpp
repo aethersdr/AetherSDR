@@ -364,6 +364,9 @@ QString Mfj998Applet::refusalText(const QString& reason) const
         return tr("On the air, L and C steps work only during the radio's TUNE carrier under 20 W: the tuner's reading is "
                   "smoothed, so on SSB, CW or other transmissions the relays could switch above the MFJ-998 manual's 20 W.");
     }
+    if (reason == QLatin1String("swrhigh")) {
+        return tr("STORE: this setting reads SWR over 3.0 on this carrier; the tuner will not store it (MFJ-998 manual).");
+    }
     if (reason == QLatin1String("storebypass")) {
         return tr("STORE: C and L both read 0 (bypass). The tuner would store the bypass as a match over the memory for "
                   "this frequency.");
