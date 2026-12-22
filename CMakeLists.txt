@@ -4009,8 +4009,10 @@ endif()
 # RADE V2 (docs/architecture/rade-v2-waveform-design.md). The codec and the
 # RAD2 wiring are wrapped in #ifdef AETHER_ENABLE_RADE_V2; the Flex
 # client-hosted waveform seam under src/core/backends/flex/ is codec-neutral
-# and always built, so its tests run with the option OFF. RADE V1 is untouched
-# by this flag in either state.
+# and always built, so its tests run with the option OFF. Since the default
+# flip (59df76fe3) this flag does decide whether V1 is built: ENABLE_RADE_V2=ON
+# leaves AETHER_BUILD_RADE_V1 OFF, and HAVE_RADE undefined with it, so V1's
+# engine compiles to an empty translation unit. See the HAVE_RADE note below.
 if(ENABLE_RADE_V2)
     target_compile_definitions(aethercore PUBLIC AETHER_ENABLE_RADE_V2)
 
