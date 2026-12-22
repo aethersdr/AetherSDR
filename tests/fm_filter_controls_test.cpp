@@ -632,6 +632,74 @@ private slots:
         QVERIFY(attachedFill->parentWidget()->isHidden());
     }
 
+    void rttyFloorFollowsShiftInBothWidgets()
+    {
+        const QString key = QStringLiteral("FilterPresets_RTTY");
+        AppSettings::instance().remove(key);
+        const auto clearPresets = qScopeGuard([key] { AppSettings::instance().remove(key); });
+        const auto labels = [](QWidget& widget) {
+            QStringList found;
+            for (const char* text : {"250", "270", "300", "350", "400", "500", "550", "950",
+                                     "1K", "1.0K", "1.5K", "3K", "3.0K"}) {
+                if (button(widget, QString::fromLatin1(text))) {
+                    found.append(QString::fromLatin1(text));
+                }
+            }
+            return found;
+        };
+        const auto setShift = [](SliceModel& slice, int shift) {
+            SliceDelta delta;
+            delta.rttyShift = shift;
+            slice.applyChanges(delta);
+        };
+        for (const int margin : {50, 0}) {
+            RadioModel model;
+            auto backend = std::make_unique<FilterBackend>();
+            backend->caps.receiveFilterControl = ReceiveFilterControl{
+                SliceFrequencyControl::Authority::Radio, {}, margin};
+            model.setBackendForTest(std::move(backend), QStringLiteral("test"));
+            SliceModel slice(0);
+            setShift(slice, 170);
+            setMode(slice, QStringLiteral("RTTY"));
+            RxApplet rx;
+            VfoWidget vfo;
+            rx.setRadioModel(&model);
+            vfo.setRadioModel(&model);
+            rx.setSlice(&slice);
+            vfo.setSlice(&slice);
+            for (QWidget* surface : {static_cast<QWidget*>(&rx), static_cast<QWidget*>(&vfo)}) {
+                QCOMPARE(labels(*surface).first(), margin ? QStringLiteral("270") : QStringLiteral("250"));
+                QCOMPARE(labels(*surface).contains("250"), margin == 0);
+            }
+            setShift(slice, 450);
+            for (QWidget* surface : {static_cast<QWidget*>(&rx), static_cast<QWidget*>(&vfo)}) {
+                QCOMPARE(labels(*surface).first(), margin ? QStringLiteral("550") : QStringLiteral("250"));
+                QCOMPARE(labels(*surface).contains("500"), margin == 0);
+            }
+            if (margin) {
+                QSignalSpy intents(&slice, &SliceModel::filterCommandIssued);
+                for (QWidget* surface : {static_cast<QWidget*>(&rx), static_cast<QWidget*>(&vfo)}) {
+                    intents.clear();
+                    button(*surface, QStringLiteral("550"))->click();
+                    QCOMPARE(intents.count(), 1);
+                    QCOMPARE(intents.at(0).at(0).toInt(), -500);
+                    QCOMPARE(intents.at(0).at(1).toInt(), 50);
+                }
+            }
+            setShift(slice, 170);
+            QCOMPARE(labels(rx).first(), margin ? QStringLiteral("270") : QStringLiteral("250"));
+            AppSettings::instance().setValue(key, QStringLiteral("250,300"));
+            setMode(slice, QStringLiteral("CW"));
+            setMode(slice, QStringLiteral("RTTY"));
+            setShift(slice, 450);
+            for (QWidget* surface : {static_cast<QWidget*>(&rx), static_cast<QWidget*>(&vfo)}) {
+                QCOMPARE(labels(*surface), (QStringList{"250", "300"}));
+            }
+            QCOMPARE(AppSettings::instance().value(key).toString(), QStringLiteral("250,300"));
+            AppSettings::instance().remove(key);
+        }
+    }
+
     void fixedRadioLadderStillWins()
     {
         RadioModel model;

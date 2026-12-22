@@ -210,6 +210,7 @@ private:
     bool squelchAvailableInMode(const QString& mode) const;
     void rebuildFilterButtons();
     QVector<int> defaultFilterWidths(const QString& mode) const;
+    void refreshRttyFilterFloor();
     bool acceptsFilterEdges(int low, int high) const;
 public:
     // Narrow the filter buttons to the widths a radio can actually reach.

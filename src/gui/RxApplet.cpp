@@ -2917,6 +2917,9 @@ void RxApplet::connectSlice(SliceModel* s)
         m_filterPassband->setMode(mode);
         refreshFilterWidth();
     });
+    connect(s, &SliceModel::rttyShiftChanged, this, [this](int) {
+        refreshRttyFilterFloor();
+    });
     // Keep the width label switching between "AUTO" and the number as the
     // adaptive filter engages/disengages, matching the VFO flag. (#3945 review)
     connect(s, &SliceModel::adaptiveActiveChanged, this, [this](bool) {
@@ -3599,7 +3602,26 @@ QVector<int> RxApplet::defaultFilterWidths(const QString& mode) const
             m_receiveFilterControl ? &*m_receiveFilterControl : nullptr);
         return widths.mid(0, 6);
     }
-    return modeSettingsFor(mode).filterWidths;
+    return ModeFilters::raiseRttyFloor(mode, modeSettingsFor(mode).filterWidths,
+        m_receiveFilterControl ? &*m_receiveFilterControl : nullptr,
+        m_slice ? m_slice->rttyShift() : 0);
+}
+
+void RxApplet::refreshRttyFilterFloor()
+{
+    if (!m_slice || m_slice->mode() != "RTTY" || !m_radioFilterWidths.isEmpty()
+        || !AppSettings::instance().value("FilterPresets_RTTY", "").toString().isEmpty()) {
+        return;
+    }
+    const QVector<int> widths = defaultFilterWidths(m_slice->mode());
+    if (widths == m_filterWidths) {
+        return;
+    }
+    m_filterWidths = widths;
+    m_filterCustomLo.fill(INT_MIN, widths.size());
+    m_filterCustomHi.fill(INT_MIN, widths.size());
+    rebuildFilterButtons();
+    updateFilterButtons();
 }
 
 void RxApplet::setRadioFilterWidths(const QList<int>& widthsHz)
@@ -3773,8 +3795,11 @@ void RxApplet::rebuildFilterButtons()
                 menu.addAction("Reset to Default", btn, [this, i] {
                     if (!m_slice) return;
                     const QVector<int> factory = defaultFilterWidths(m_slice->mode());
-                    if (i >= factory.size()) return;
-                    m_filterWidths[i] = factory[i];
+                    const int folded = m_slice->mode() == "RTTY"
+                        ? std::max<int>(0, m_filterWidths.size() - factory.size()) : 0;
+                    const int factoryIndex = std::max(0, i - folded);
+                    if (factoryIndex >= factory.size()) return;
+                    m_filterWidths[i] = factory[factoryIndex];
                     m_filterCustomLo[i] = INT_MIN;
                     m_filterCustomHi[i] = INT_MIN;
                     saveFilterPresets();

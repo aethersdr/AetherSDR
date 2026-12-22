@@ -2660,7 +2660,10 @@ void MainWindow::onSliceAdded(SliceModel* s)
     });
     connect(s, &SliceModel::rttyShiftChanged, this, [this, s](int) {
         pushSliceOverlay(s);
-        if (s->sliceId() == m_activeSliceId) refreshRttyDecodeState();
+        if (s->sliceId() == m_activeSliceId) {
+            refreshRttyDecodeState();
+            pushRxFilterCutoffsToEq();
+        }
     });
 
     connect(s, &SliceModel::ritChanged, this, [this, s](bool, int) { pushSliceOverlay(s); });
