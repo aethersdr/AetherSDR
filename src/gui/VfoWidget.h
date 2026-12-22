@@ -37,6 +37,7 @@ class QShowEvent;
 
 namespace AetherSDR {
 
+class SquelchSlider;
 class SliceModel;
 class TransmitModel;
 class RadioModel;
@@ -475,6 +476,7 @@ private:
     std::optional<ReceiveFilterControl> m_receiveFilterControl;
     // exclusiveSquelchScaleValue(caps.squelchLevelScale): the receiver's own gate.
     std::optional<SquelchLevelScale> m_exclusiveSquelch;
+    QStringList m_squelchGateModes;
     QPushButton* m_filterUnavailable{nullptr};
     QVector<int> defaultFilterWidths(const QString& mode) const;
     bool acceptsFilterEdges(int low, int high) const;
@@ -648,6 +650,7 @@ private:
     int agcThresholdMinimum() const;
     int agcThresholdMaximum() const;
     void syncSqlVisuals();
+    void applySqlGateVisuals();
 public:
     void setDiversityAllowed(bool allowed);
     void setCwAutotuneLicensed(bool licensed);
@@ -714,7 +717,7 @@ private:
     // recreated on each SSB grid rebuild, bound to the slice as source of truth.
     class AdaptiveFilterControls* m_adaptive{nullptr};
 
-    QSlider* m_sqlSlider{nullptr};
+    SquelchSlider* m_sqlSlider{nullptr};
     QComboBox* m_agcCmb{nullptr};
     QSlider* m_agcTSlider{nullptr};
     QLabel* m_agcValueLbl{nullptr};

@@ -80,6 +80,8 @@ once per block. `WdspChannel::fmSquelchGateOpen()` reads it while the stage runs
 The HL2 receive DSP passes each block's reading through `SquelchGateReporter`,
 which publishes a change at most every 100 ms of processed audio, and the backend
 sends it as `SliceDelta::squelchGate`. The backend lists the modes it reports in
-`RadioCapabilities::squelchGateModes`. In those modes, with SQL not Off, the RX
-applet's SQL slider fill dims while the gate is closed, and its tooltip and
-accessible description say whether the gate is open or closed.
+`RadioCapabilities::squelchGateModes`. In those modes, with SQL enabled, the RX
+applet and each VFO flag use the gate of their own slice. The SQL slider fill
+dims when the gate closes and the tooltip follows every change. The accessible
+description keeps the last state that held for 250 ms. It clears immediately
+when the gate becomes unavailable or the slider switches slices.
