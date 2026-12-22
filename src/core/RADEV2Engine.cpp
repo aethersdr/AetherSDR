@@ -184,6 +184,7 @@ bool RADEV2Engine::start() {
     m_txOut24k.clear();
     m_synced = false;
     m_snrDb  = 0.0f;
+    m_textStaleAfterTx = false;
     m_stats  = Stats{};
 
     qCDebug(lcRadeV2Codec) << "started — n_features=" << rade_n_features_in_out(m_rade)
@@ -225,7 +226,6 @@ void RADEV2Engine::stop() {
     m_tailQueued = false;
     m_tailDone = false;
     m_synced = false;
-    if (m_textChannel) rade_text_rx_reset(m_textChannel);
     // Catches an RX-only session, which never reaches the end-of-over path.
     RADE_V2_TAP_RX_FLUSH();
 
@@ -253,6 +253,14 @@ QString RADEV2Engine::versionString() {
 void RADEV2Engine::onRxPassband(const std::vector<std::complex<float>>& block) {
     if (!m_rade || !m_speechDec || block.empty()) return;
     m_stats.rxPacketsIn++;
+
+    // Receive resumes after our own over. Sync may never have visibly dropped
+    // (rade_sync() can still report 1), so the sync-loss reset below does not
+    // cover this. Upstream resets here too (RADEReceiveStep::reset()).
+    if (m_textStaleAfterTx && !m_txActive) {
+        m_textStaleAfterTx = false;
+        resetRxText();
+    }
 
     // Deinterleave and resample the two components SEPARATELY through
     // identically-configured filters. The block is a genuine analytic signal —
@@ -392,6 +400,7 @@ void RADEV2Engine::onRxPassband(const std::vector<std::complex<float>>& block) {
     const bool synced = rade_sync(m_rade) != 0;
     if (synced != m_synced) {
         m_synced = synced;
+        if (!synced) { resetRxText(); }
         emit syncChanged(synced);
     }
     if (synced) {
@@ -412,6 +421,7 @@ void RADEV2Engine::beginTx() {
     if (!m_rade) return;
 
     m_txActive   = true;
+    m_textStaleAfterTx = true;
     m_tailQueued = false;
     m_tailDone   = false;
     m_txSpeech16k.clear();
@@ -757,6 +767,16 @@ void RADEV2Engine::cancelTx() {
         emit txTailQueued();
         emit txTailComplete();
     }
+}
+
+// The far end's position in its text cycle is lost across a break in reception,
+// and rade_text combines repeats by arrival count, so symbols from before the
+// break must not be combined with those after it. They may not even be from the
+// same station.
+void RADEV2Engine::resetRxText() {
+    if (!m_textChannel) return;
+    rade_text_rx_reset(m_textChannel);
+    m_stats.rxTextResets++;
 }
 
 void RADEV2Engine::onTextRx(void* /*rt*/, const char* text, int length, void* state) {

@@ -26,7 +26,7 @@ public slots:
     //
     // V1 leaves this empty and shows the value bare, which is right: its EOO
     // payload IS a callsign and reads as one. V2's inline channel carries
-    // arbitrary text (§9.2 — a 4-bit length field, up to 15 characters), so
+    // arbitrary text (§9.2 — one to four blocks, up to 32 characters), so
     // showing it bare would present whatever arrived as if it were a station
     // identifier. Set once at activation, not per decode.
     void setRadeTextCaption(const QString& caption);

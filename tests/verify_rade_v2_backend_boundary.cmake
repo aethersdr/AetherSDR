@@ -57,17 +57,21 @@ foreach(file IN LISTS backend_files)
     string(REGEX REPLACE "//[^\n]*" " " code "${code}")
 
     # Rule 1 — nothing in the backend tree references RADE in code.
-    # Case-insensitive on the stem so RADEV2Engine, rade_api.h, radae/ and
-    # RadeV2 are all caught.
+    # Any spelling counts, in identifiers and in strings: a log category named
+    # after the codec is coupling too, and naming only the engine class and the
+    # rade_*() calls let three of those through. Ordinary words that contain
+    # the stem (upgrade, degrade, trade) are taken out first.
     string(TOLOWER "${code}" lowered)
-    if(lowered MATCHES "rade")
-        if(code MATCHES "#[ \t]*include[^\n]*[Rr][Aa][Dd][AaEe]"
-           OR code MATCHES "RADEV2Engine"
-           OR code MATCHES "RadeV2Engine"
-           OR code MATCHES "rade_[a-z_]*\\(")
-            list(APPEND violations
-                 "${rel}: references RADE in code; the backend tree must not know the codec exists")
-        endif()
+    string(REGEX REPLACE "[gt]rade" "" lowered "${lowered}")
+    # PanadapterStream names RADE V1 as one of the clients that can hold a DAX
+    # channel (DaxConsumer::Rade). That predates this rule and goes with V1;
+    # until then exactly those mentions are allowed there, and nothing else.
+    if(rel MATCHES "flex/PanadapterStream\\.(h|cpp)$")
+        string(REGEX REPLACE "daxconsumer::rade|rade[ \t]*=[ \t]*2|\"rade\"" "" lowered "${lowered}")
+    endif()
+    if(lowered MATCHES "rade|radae|rad2")
+        list(APPEND violations
+             "${rel}: references RADE in code; the backend tree must not know the codec exists")
     endif()
 endforeach()
 

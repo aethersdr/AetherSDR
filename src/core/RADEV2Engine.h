@@ -109,6 +109,7 @@ public:
     struct Stats {
         quint64 rxPacketsIn      = 0;   // passband blocks from the transport
         quint64 rxFramesDecoded  = 0;   // rade_rx() calls that yielded features
+        quint64 rxTextResets    = 0;   // text combining restarted (sync loss, own over)
         quint64 rxSpeechSamples  = 0;   // 24 kHz samples handed back
         quint64 txSteps          = 0;   // rade_tx() calls
         quint64 txTicks          = 0;   // clock ticks served
@@ -236,6 +237,7 @@ private:
     // only emits — Qt queues the signal to whichever thread is connected.
     static void onTextRx(void* rt, const char* text, int length, void* state);
 
+    void resetRxText();
     void encodePendingFeatures(bool drain);
     void queueModem(const float* modem8k, int count);
     void serveTick(int samples);
@@ -281,6 +283,8 @@ private:
     // rade_text_t is a void* typedef, kept opaque here so the codec headers
     // stay out of every TU that merely connects a signal.
     void* m_textChannel = nullptr;
+
+    bool  m_textStaleAfterTx = false;  // reset text on the first receive after an over
 
     bool  m_synced = false;
     float m_snrDb  = 0.0f;

@@ -88,6 +88,8 @@ private slots:
     void rxDecodesTheAnalyticSignalTheRadioSends();
     void conjugatedInputWrecksSnrWithoutLosingSync();    // §7.1 X2 + a correction
     void rxRecoversTheInlineCallsign();                  // §9.2 end-to-end
+    void losingSyncRestartsTheText();
+    void receivingAgainAfterAnOverRestartsTheText();
 
 private:
     // The modem signal the radio would hand us: rade_tx() output, upsampled to
@@ -480,6 +482,60 @@ void RadeV2EngineTest::rxRecoversTheInlineCallsign() {
     // worse outcome than no callsign — it is somebody else's identity.
     for (const auto& call : textSpy)
         QCOMPARE(call.at(0).toString(), QStringLiteral("NF0T"));
+}
+
+namespace {
+void feed(RADEV2Engine& e, const std::vector<std::complex<float>>& sig, size_t from, size_t to)
+{
+    for (size_t pos = from; pos + 128 <= std::min(to, sig.size()); pos += 128) {
+        e.onRxPassband({sig.begin() + qsizetype(pos), sig.begin() + qsizetype(pos) + 128});
+    }
+}
+}  // namespace
+
+// Symbols from before a break in reception must not combine with those after it:
+// the position in the sender's text cycle is unknown, and it may be another
+// station.
+void RadeV2EngineTest::losingSyncRestartsTheText() {
+    RADEV2Engine e;
+    QVERIFY(e.start());
+    feed(e, probe(), 0, probe().size());
+    QVERIFY2(e.isSynced(), "the probe never acquired, so there is no sync to lose");
+    const quint64 before = e.stats().rxTextResets;
+
+    QSignalSpy sync(&e, &RADEV2Engine::syncChanged);
+    const std::vector<std::complex<float>> silence(24000 * 10);
+    feed(e, silence, 0, silence.size());
+    QVERIFY2(!e.isSynced(), "10 s of silence did not drop sync");
+    quint64 lost = 0;
+    for (const auto& change : sync) { lost += change.at(0).toBool() ? 0 : 1; }
+    QCOMPARE(e.stats().rxTextResets - before, lost);
+}
+
+// Sync need not drop across our own over, so losing it cannot be the only cue.
+void RadeV2EngineTest::receivingAgainAfterAnOverRestartsTheText() {
+    RADEV2Engine e;
+    QVERIFY(e.start());
+    const auto& sig = probe();
+    const size_t half = (sig.size() / 2 / 128) * 128;
+    feed(e, sig, 0, half);
+    QVERIFY(e.isSynced());
+    const quint64 before = e.stats().rxTextResets;
+
+    e.beginTx();
+    feed(e, sig, half, half + 128);
+    QCOMPARE(e.stats().rxTextResets, before);  // not until the over is out
+
+    e.endTx();
+    QSignalSpy done(&e, &RADEV2Engine::txTailComplete);
+    for (int k = 0; k < 200 && done.isEmpty(); ++k) { e.onTxClockTick(128, true); }
+    QCOMPARE(done.count(), 1);
+
+    feed(e, sig, half + 128, half + 256);
+    QVERIFY(e.isSynced());
+    QCOMPARE(e.stats().rxTextResets, before + 1);
+    feed(e, sig, half + 256, half + 2560);
+    QCOMPARE(e.stats().rxTextResets, before + 1);  // once per over
 }
 
 void RadeV2EngineTest::conjugatedInputWrecksSnrWithoutLosingSync() {

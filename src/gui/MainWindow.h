@@ -244,6 +244,9 @@ class VoiceKeyerController;
 #ifdef HAVE_RADE
 class RADEEngine;
 #endif
+#if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
+class RadeApplet;
+#endif
 #ifdef AETHER_ENABLE_RADE_V2
 class RadeV2Controller;
 #endif
@@ -2539,6 +2542,9 @@ private:
     std::unique_ptr<RadeV2Controller> m_radeV2;
     void onRadeV2Engaged(int sliceId);
     void onRadeV2Disengaged(int sliceId);
+    // Puts the slice in RAD2, for controls that mean "RADE" rather than name a
+    // mode. False, changing nothing, when this radio does not offer RAD2.
+    bool selectRad2(SliceModel* slice);
 #endif
 
 #ifdef HAVE_RADE
@@ -2562,7 +2568,11 @@ private:
     void activateRADE(int sliceId);
     void deactivateRADE();
     void onRadeSliceModeChanged(const QString& mode);
-    // FreeDV Docker waveform sync/SNR display state
+#endif
+
+#if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
+    // Sync/SNR display for the FreeDV waveform running on the radio (FDVU/FDVL).
+    // Shares the VFO and applet widgets with whichever RADE engine is built.
     int  m_fdvDisplaySliceId{-1};
     int  m_fdvSnrMeterIndex{-1};
     bool m_fdvSynced{false};
@@ -2570,6 +2580,8 @@ private:
     void deactivateFdvDisplay();
     void onFdvMeterUpdated(int index, float value);
     void onFdvMetersChanged();
+    // The applet, or null while a RAD2 slice has it: there is only one.
+    RadeApplet* fdvApplet() const;
 #endif
 
     // Center Lock — per-pan mode that keeps a selected slice centered while

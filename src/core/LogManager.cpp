@@ -103,10 +103,10 @@ LogManager::LogManager()
         // "the category was filtered". Registering them is what makes the
         // toggle exist at all; a category not in this list has no way to be
         // turned on.
-        {"aether.radev2",     "RADE V2 (RAD2)",    "Waveform registration and control plane: waveform create/set/remove and the stream ids"},
+        {"aether.flex.waveform", "Flex waveform",  "Waveform registration and control plane: waveform create/set/remove and the stream ids"},
         {"aether.radev2.codec", "RADE V2 codec",   "Codec core: start-up geometry, TX/RX callsign on the inline data channel, and end-of-over tail sizing"},
-        {"aether.radev2.rx",  "RADE V2 RX",        "Inbound data plane: UDP bind, stream ids, VITA-49 sequence gaps"},
-        {"aether.radev2.tx",  "RADE V2 TX",        "Transmit lifecycle: key, tail drain on the synthesized clock, and when it is safe to unkey"},
+        {"aether.flex.waveform.rx", "Flex waveform RX", "Inbound data plane: UDP bind, stream ids, VITA-49 sequence gaps"},
+        {"aether.flex.waveform.tx", "Flex waveform TX", "Transmit lifecycle: key, tail drain on the synthesized clock, and when it is safe to unkey"},
         {"aether.smartlink",  "SmartLink",    "Auth0 login, TLS tunnel, WAN streaming"},
         // Label leads with TCI: TciServer.cpp owns most of this category's call sites.
         // Not split into aether.tci because filter rules and saved settings key off the

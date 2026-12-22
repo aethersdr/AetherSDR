@@ -9,7 +9,7 @@
 
 namespace AetherSDR {
 
-Q_LOGGING_CATEGORY(lcRadeV2Tx, "aether.radev2.tx")
+Q_LOGGING_CATEGORY(lcFlexWaveformTx, "aether.flex.waveform.tx")
 
 namespace {
 // One packet's worth of clock, at the measured rate: 128 samples / 24 kHz.
@@ -90,7 +90,7 @@ bool FlexWaveformTransport::start(const WaveformSpec& spec, quint16 preferredUdp
         emit failed(QStringLiteral("could not bind a UDP port for the waveform streams"));
         return false;
     }
-    qCDebug(lcRadeV2Tx) << "bound" << port << "— registering";
+    qCDebug(lcFlexWaveformTx) << "bound" << port << "— registering";
     d->provider->registerWaveform(spec, port);
     return true;
 }
@@ -110,7 +110,7 @@ void FlexWaveformTransport::onRegistered(const WaveformStreams& streams) {
     d->stream->setTxStreamId(streams.txStreamIn);
     if (!d->radioAddr.isNull())
         d->stream->setRadioAddress(d->radioAddr);
-    qCDebug(lcRadeV2Tx) << "ready";
+    qCDebug(lcFlexWaveformTx) << "ready";
     emit ready();
 }
 
@@ -138,7 +138,7 @@ void FlexWaveformTransport::beginTx() {
     // §7.1 T2 — nothing flows until the radio starts it. Entering Voice here is
     // a statement of intent; the first real tick still comes from the radio.
     setTxState(TxState::Voice);
-    qCDebug(lcRadeV2Tx) << "tx begin";
+    qCDebug(lcFlexWaveformTx) << "tx begin";
 }
 
 void FlexWaveformTransport::onTxClockPacket(int samples) {
@@ -192,7 +192,7 @@ void FlexWaveformTransport::requestEndTx() {
     d->drainClock.start();
     d->drainDeadline.start();
     d->drainTimer->start();
-    qCDebug(lcRadeV2Tx) << "tx end requested — draining tail (synthesized clock)";
+    qCDebug(lcFlexWaveformTx) << "tx end requested — draining tail (synthesized clock)";
 }
 
 void FlexWaveformTransport::driveDrain() {
@@ -205,7 +205,7 @@ void FlexWaveformTransport::driveDrain() {
     // completion must not hold the transmitter keyed: a truncated EOO is a
     // decode problem, a stuck carrier is an interference problem.
     if (d->tailTimeoutMs > 0 && d->drainDeadline.elapsed() > d->tailTimeoutMs) {
-        qCWarning(lcRadeV2Tx) << "tail timeout after" << d->drainDeadline.elapsed()
+        qCWarning(lcFlexWaveformTx) << "tail timeout after" << d->drainDeadline.elapsed()
                               << "ms — unkeying with the EOO incomplete";
         finishDrain("timeout");
         return;
@@ -234,7 +234,7 @@ void FlexWaveformTransport::notifyTxTailComplete() {
 void FlexWaveformTransport::finishDrain(const char* why) {
     d->drainTimer->stop();
     setTxState(TxState::Idle);
-    qCDebug(lcRadeV2Tx) << "drain finished:" << why << "— safe to unkey";
+    qCDebug(lcFlexWaveformTx) << "drain finished:" << why << "— safe to unkey";
 
     // §10.19 — what we EMIT decodes and what comes off the air does not, so the
     // damage is downstream of this socket. `emitFailed` counts sends that never
@@ -246,11 +246,11 @@ void FlexWaveformTransport::finishDrain(const char* why) {
     // to the log, but a dirty one must not stay quiet.
     const auto s = d->stream->stats();
     if (s.emitFailed > 0) {
-        qCWarning(lcRadeV2Tx).nospace()
+        qCWarning(lcFlexWaveformTx).nospace()
             << "tx emit failures " << s.emitFailed << " of " << s.emitted
             << " packets — each is a gap in the radio's playout";
     } else {
-        qCInfo(lcRadeV2Tx) << "tx emitted" << s.emitted << "packets, 0 send failures";
+        qCInfo(lcFlexWaveformTx) << "tx emitted" << s.emitted << "packets, 0 send failures";
     }
 
     emit readyToUnkey();
@@ -264,7 +264,7 @@ void FlexWaveformTransport::cancelTx(const QString& reason) {
     // it on our say-so and must be released on every exit path.
     d->drainTimer->stop();
     setTxState(TxState::Cancelled);
-    qCWarning(lcRadeV2Tx) << "tx cancelled:" << reason;
+    qCWarning(lcFlexWaveformTx) << "tx cancelled:" << reason;
     emit txCancelled(reason);
     emit readyToUnkey();
     setTxState(TxState::Idle);

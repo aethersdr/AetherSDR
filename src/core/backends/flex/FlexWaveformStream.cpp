@@ -14,7 +14,7 @@
 
 namespace AetherSDR {
 
-Q_LOGGING_CATEGORY(lcRadeV2Rx, "aether.radev2.rx")
+Q_LOGGING_CATEGORY(lcFlexWaveformRx, "aether.flex.waveform.rx")
 
 namespace {
 
@@ -95,7 +95,7 @@ quint16 FlexWaveformStream::open(quint16 preferredPort) {
     // observed elsewhere in this codebase to deliver to the v6 side instead.
     if (!d->socket->bind(QHostAddress(QHostAddress::AnyIPv4), preferredPort,
                          QUdpSocket::DefaultForPlatform)) {
-        qCWarning(lcRadeV2Rx) << "bind failed on port" << preferredPort << ":"
+        qCWarning(lcFlexWaveformRx) << "bind failed on port" << preferredPort << ":"
                               << d->socket->errorString();
         delete d->socket;
         d->socket = nullptr;
@@ -104,7 +104,7 @@ quint16 FlexWaveformStream::open(quint16 preferredPort) {
     d->port = d->socket->localPort();
     connect(d->socket, &QUdpSocket::readyRead,
             this, &FlexWaveformStream::readPending);
-    qCDebug(lcRadeV2Rx) << "bound udp port" << d->port;
+    qCDebug(lcFlexWaveformRx) << "bound udp port" << d->port;
     return d->port;
 }
 
@@ -115,7 +115,7 @@ void FlexWaveformStream::close() {
     d->socket = nullptr;
     d->port = 0;
     d->resetStreamState();
-    qCDebug(lcRadeV2Rx) << "closed";
+    qCDebug(lcFlexWaveformRx) << "closed";
 }
 
 bool FlexWaveformStream::isOpen() const { return d->socket != nullptr; }
@@ -127,7 +127,7 @@ void FlexWaveformStream::setRxStreamId(quint32 id) {
     // §7.1 R6 — ids are recycled, so a new id is a genuinely new stream even if
     // the number looks familiar. Everything per-stream restarts.
     d->resetStreamState();
-    qCDebug(lcRadeV2Rx).nospace() << "rx stream id = 0x" << Qt::hex << id;
+    qCDebug(lcFlexWaveformRx).nospace() << "rx stream id = 0x" << Qt::hex << id;
 }
 
 quint32 FlexWaveformStream::rxStreamId() const { return d->rxStreamId; }
@@ -136,7 +136,7 @@ void FlexWaveformStream::setTxStreamId(quint32 id) {
     if (d->txStreamId == id) return;
     d->txStreamId = id;
     d->emitCount.erase(id);   // §7.1 R6 + E3 — new stream, count restarts at 0
-    qCDebug(lcRadeV2Rx).nospace() << "tx stream id = 0x" << Qt::hex << id;
+    qCDebug(lcFlexWaveformRx).nospace() << "tx stream id = 0x" << Qt::hex << id;
 }
 
 quint32 FlexWaveformStream::txStreamId() const { return d->txStreamId; }
@@ -270,7 +270,7 @@ bool FlexWaveformStream::emitOn(quint32 streamId, std::span<const float> mono) {
     const qint64 sent = d->socket->writeDatagram(pkt, d->radioAddr, kVitaOutPort);
     if (sent != pkt.size()) {
         d->stats.emitFailed++;
-        qCWarning(lcRadeV2Rx) << "emit short write" << sent << "of" << pkt.size();
+        qCWarning(lcFlexWaveformRx) << "emit short write" << sent << "of" << pkt.size();
         return false;
     }
     d->stats.emitted++;
@@ -341,7 +341,7 @@ void FlexWaveformStream::readPending() {
             const int expected = (d->lastCount + 1) & 0x0F;
             if (hdr.packetCount != expected) {
                 d->stats.sequenceGaps++;
-                qCDebug(lcRadeV2Rx) << "sequence gap: expected" << expected
+                qCDebug(lcFlexWaveformRx) << "sequence gap: expected" << expected
                                     << "got" << hdr.packetCount;
             }
         }
@@ -360,7 +360,7 @@ void FlexWaveformStream::readPending() {
 
         if (!d->announcedLive) {
             d->announcedLive = true;
-            qCDebug(lcRadeV2Rx) << "stream live," << n << "samples/packet";
+            qCDebug(lcFlexWaveformRx) << "stream live," << n << "samples/packet";
             emit rxStreamLive();
         }
         emit rxPassband(d->block);

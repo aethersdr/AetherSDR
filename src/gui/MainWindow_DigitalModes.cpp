@@ -462,8 +462,9 @@ void MainWindow::refreshRttyDecodeState()
 // does is show the codec's telemetry and run the PC mic.
 void MainWindow::onRadeV2Engaged(int sliceId)
 {
-    // Labelled RAD2, not RADE: both engines can be in one binary and drive these
-    // same widgets, and the operator must be able to tell which one is talking.
+    // Labelled RAD2, not RADE: the radio's own FreeDV waveform drives these same
+    // widgets, and V1 and V2 cannot decode each other, so the operator must be
+    // able to tell which one is talking.
     if (auto* sw = spectrumForSlice(m_radioModel.slice(sliceId))) {
         if (auto* vfo = sw->vfoWidget(sliceId)) {
             vfo->setRadeActive(true, QStringLiteral("RAD2"));
@@ -473,7 +474,7 @@ void MainWindow::onRadeV2Engaged(int sliceId)
             connect(m_radeV2.get(), &RadeV2Controller::freqOffsetChanged,
                     vfo, &VfoWidget::setRadeFreqOffset);
             // Received text goes to the applet only. The VFO flag is a glanceable
-            // status beside the slice marker, and up to 15 characters of decoded
+            // status beside the slice marker, and up to 32 characters of decoded
             // text there would compete with the frequency readout.
         }
     }
@@ -531,8 +532,13 @@ void MainWindow::onRadeV2Disengaged(int sliceId)
         disconnect(m_radeV2.get(), nullptr, applet, nullptr);
         applet->setRadeSynced(false);
         applet->setRadeCallsign(QString());
-        applet->setRadeTextCaption(QString());  // or a later V1 session inherits it
+        applet->setRadeTextCaption(QString());  // or the FreeDV display inherits it
         applet->setRadeActive(false);
+        // The radio's own FreeDV waveform may still be running on another slice.
+        if (m_fdvDisplaySliceId >= 0) {
+            applet->setRadeActive(true, QStringLiteral("FreeDV"));
+            applet->setRadeSynced(m_fdvSynced);
+        }
     }
     // Hardware mics go back to full gain, since the radio sets their level; the
     // PC mic keeps PcMicGain so SSB is unaffected.
@@ -542,6 +548,16 @@ void MainWindow::onRadeV2Disengaged(int sliceId)
             audioStopTx();
         }
     }
+}
+
+bool MainWindow::selectRad2(SliceModel* slice)
+{
+    const QString rad2 =
+        DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::RadeV2).radioMode;
+    if (!slice || !digitalVoiceModeSelectable(rad2)) { return false; }
+    // The mode change itself starts the codec; see the modeChanged wiring.
+    if (slice->mode().compare(rad2, Qt::CaseInsensitive) != 0) { slice->setMode(rad2); }
+    return true;
 }
 #else
 bool MainWindow::radeV2NeedsMicCapture() const { return false; }
@@ -1093,6 +1109,17 @@ void MainWindow::onRadeSliceModeChanged(const QString& mode)
         deactivateRADE();
 }
 
+#endif  // HAVE_RADE
+
+#if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
+RadeApplet* MainWindow::fdvApplet() const
+{
+#ifdef AETHER_ENABLE_RADE_V2
+    if (m_radeV2 && m_radeV2->sliceId() >= 0) { return nullptr; }
+#endif
+    return m_appletPanel ? m_appletPanel->radeApplet() : nullptr;
+}
+
 void MainWindow::activateFdvDisplay(int sliceId)
 {
     if (m_fdvDisplaySliceId == sliceId)
@@ -1113,12 +1140,10 @@ void MainWindow::activateFdvDisplay(int sliceId)
         }
     }
 
-#ifdef HAVE_RADE
-    if (auto* applet = m_appletPanel->radeApplet()) {
+    if (auto* applet = fdvApplet()) {
         applet->setRadeActive(true, QStringLiteral("FreeDV"));
         applet->setRadeSynced(false);
     }
-#endif
 
     m_fdvSnrMeterIndex = m_radioModel.meterModel()
                              .findMeter("EXT_WVF", "FreeDV_SNR");
@@ -1146,10 +1171,8 @@ void MainWindow::deactivateFdvDisplay()
         }
     }
 
-#ifdef HAVE_RADE
-    if (auto* applet = m_appletPanel->radeApplet())
+    if (auto* applet = fdvApplet())
         applet->setRadeActive(false);
-#endif
 
     disconnect(&m_radioModel.meterModel(), &MeterModel::meterUpdated,
                this, &MainWindow::onFdvMeterUpdated);
@@ -1178,17 +1201,13 @@ void MainWindow::onFdvMeterUpdated(int index, float value)
     if (synced != m_fdvSynced) {
         m_fdvSynced = synced;
         vfo->setRadeSynced(synced);
-#ifdef HAVE_RADE
-        if (auto* applet = m_appletPanel->radeApplet())
+        if (auto* applet = fdvApplet())
             applet->setRadeSynced(synced);
-#endif
     }
     if (synced) {
         vfo->setRadeSnr(value);
-#ifdef HAVE_RADE
-        if (auto* applet = m_appletPanel->radeApplet())
+        if (auto* applet = fdvApplet())
             applet->setRadeSnr(value);
-#endif
     }
 }
 
@@ -1198,7 +1217,7 @@ void MainWindow::onFdvMetersChanged()
                              .findMeter("EXT_WVF", "FreeDV_SNR");
 }
 
-#endif  // HAVE_RADE
+#endif  // HAVE_RADE || HAVE_RADE_V2
 
 #if defined(HAVE_RADE) || defined(AETHER_ENABLE_RADE_V2)
 void MainWindow::startFreeDvReporting(int sliceId)
@@ -1377,6 +1396,11 @@ void MainWindow::showFreeDvReporter()
             if (m_radioModel.panStream()
                     && AppSettings::instance().value("SpotAutoSwitchMode", "True").toString() == "True")
                 activateRADE(sl->sliceId());
+#elif defined(AETHER_ENABLE_RADE_V2)
+            // Where RAD2 is not offered this only tunes, as V1 does without DAX.
+            if (AppSettings::instance().value("SpotAutoSwitchMode", "True").toString() == "True") {
+                selectRad2(sl);
+            }
 #endif
         });
         // Seed: reporting may already be on when the dialog is first opened.

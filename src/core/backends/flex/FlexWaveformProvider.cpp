@@ -7,7 +7,7 @@
 
 namespace AetherSDR {
 
-Q_LOGGING_CATEGORY(lcRadeV2, "aether.radev2")
+Q_LOGGING_CATEGORY(lcFlexWaveform, "aether.flex.waveform")
 
 namespace {
 
@@ -130,7 +130,7 @@ void FlexWaveformProvider::registerWaveform(const WaveformSpec& spec, quint16 ud
         QStringLiteral("waveform create name=%1 mode=%2 underlying_mode=%3 version=%4")
             .arg(name, spec.radioMode, spec.underlyingMode, spec.version);
 
-    qCDebug(lcRadeV2) << "registering" << name << "udpport" << udpPort;
+    qCDebug(lcFlexWaveform) << "registering" << name << "udpport" << udpPort;
 
     d->commandSink(create, [this](int code, const QString& body) {
         if (code != 0) {
@@ -146,7 +146,7 @@ void FlexWaveformProvider::registerWaveform(const WaveformSpec& spec, quint16 ud
             emit failed(QStringLiteral("waveform create reply unparsable: %1").arg(body));
             return;
         }
-        qCDebug(lcRadeV2).nospace()
+        qCDebug(lcFlexWaveform).nospace()
             << "streams rx_in=0x" << Qt::hex << d->streams.rxStreamIn
             << " tx_in=0x" << d->streams.txStreamIn
             << " byte_in=0x" << d->streams.byteStreamIn;
@@ -158,7 +158,7 @@ void FlexWaveformProvider::sendNextStep() {
     if (d->pendingSteps.isEmpty()) {
         d->inFlight = false;
         d->registered = true;
-        qCDebug(lcRadeV2) << "registered";
+        qCDebug(lcFlexWaveform) << "registered";
         emit registered(d->streams);
         return;
     }
@@ -185,7 +185,7 @@ void FlexWaveformProvider::removeWaveform() {
     // §7.1 R6 — ids are RECYCLED across create/remove. Clearing them here means
     // a stale id can never be mistaken for a live one after teardown.
     d->streams = WaveformStreams{};
-    qCDebug(lcRadeV2) << "removed";
+    qCDebug(lcFlexWaveform) << "removed";
     emit unregistered();
 }
 
