@@ -137,13 +137,13 @@ void testTracker()
     run("FA FF 00 01 00 00 1C", 110000);
     report("no-value key-down flagged", t.status().lastOver.noValue && !toJson(t.status(), 110000)["lastOver"].toObject().contains("swr"));
 
-    // The tune-finished bytes are kept raw (their meaning is unconfirmed;
-    // 10 40 is the SWR), and so is a refusal.
+    // The tune-finished bytes are kept raw and read as the final SWR (seen in
+    // use, not documented). A refusal is kept raw too.
     run("FE FE 06 01 00 00 F9 FD", 120000);
     run("FE FE 06 00 00 15 E5 FD", 125000);
     report("tune finished, result kept raw", t.status().lastTuneResult == "finished" && t.status().lastTuneRaw == "00 15"
            && t.status().tuneBy == "command" && toJson(t.status(), 125001)["lastTune"].toObject()["raw"].toString() == "00 15"
-           && !toJson(t.status(), 125001)["lastTune"].toObject().contains("swr"));
+           && toJson(t.status(), 125001)["lastTune"].toObject()["swr"].toDouble() == 1.5);
     run("FE FE 06 01 00 00 F9 FD", 130000);
     run("FE FE 06 01 81 00 78 FD", 131000);
     report("tune refused, raw kept", !t.status().tuning && t.status().lastTuneResult == "failed" && t.status().lastTuneRaw == "81 00");

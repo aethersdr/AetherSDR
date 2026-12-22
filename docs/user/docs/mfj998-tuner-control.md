@@ -45,7 +45,18 @@ The tiles show:
 - **ANT 1** or **ANT 2**.
 - **NET IN** or **NET BYP**: the matching network in circuit or bypassed, as the tuner reports it.
 - **STICKY ON** or **STICKY OFF**: the tuner's StickyTune setting, read from the tuner.
-- The last tune: **TUNING** while the tuner tunes, then **TUNE DONE**, **TUNE FAIL** or **TUNE INT** (interrupted). The tooltip says who started it and shows the tuner's raw result bytes; what they mean is not confirmed, so read **SWR** for the result.
+- The last tune: **TUNING** while the tuner tunes, then how it ended:
+
+  | Shows | Meaning |
+  | --- | --- |
+  | **TUNED 1.1** (green) | Ended at SWR 1.5 or less, the tuner's default target. |
+  | **TUNED 2.6** (orange) | Ended at SWR 1.6 to 3.0: over the default target. AetherSDR does not read the target set on the tuner. |
+  | **HIGH SWR** (red) | Ended over SWR 3.0. The tuner does not store such a setting. |
+  | **TUNE DONE** | Ended, but the tuner's result could not be read as an SWR. |
+  | **TUNE FAIL** (red) | The tuner refused to tune. |
+  | **TUNE INT** (red) | RF went before the tune ended. |
+
+  The ranges are those of the manual's SWR beeps. The SWR comes from the tuner's own result message; its meaning was found by observation and is not documented by MFJ. The tooltip says who started the tune and shows the raw bytes.
 
 While the tuner tunes, the state indicator at the top right reads **AUTO TUNING** and the seconds when the tuner started by itself in AUTO mode (its SWR threshold was exceeded at key-down), and **TUNING** otherwise. Its tooltip names the source:
 
@@ -74,7 +85,7 @@ An L or C change made on the air may not last: after you unkey and key again, th
 
 **C TX** / **C ANT** shows which side of the coil the capacitor bank is on, the transmitter side or the antenna side. Press it to switch sides. It works only while the radio receives.
 
-**AMP** shows the tuner's amplifier relay setting. Its tooltip also shows two status bits that probably follow the amplifier permission and protection; they are shown for information only and are not used as an interlock.
+**AMP** shows the tuner's amplifier relay setting: **AMP ON** or **AMP OFF**. An orange **AMP HELD** means the setting is on but the tuner reports the amplifier held off, as it does while tuning and when the SWR is over its Amp Bypass SWR setting (default 2.0). It can stay held after you unkey; a tune that ends at a low SWR normally clears it. AMP HELD follows a status bit seen in use and not documented by MFJ: it is shown for information only and blocks nothing. Do not rely on it to know that the amplifier cannot key. The tooltip shows both status bits.
 
 The MFJ-998 manual says the Amplifier Bypass Control "MUST be used when implementing Auto-Tune", so AetherSDR never lets AUTO and a disabled amplifier relay meet:
 

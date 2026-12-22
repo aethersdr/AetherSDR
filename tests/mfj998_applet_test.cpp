@@ -80,7 +80,7 @@ void save(QWidget* frame, const char* name)
 // Idle on 80 m after a tune: L / C read, control on, last write confirmed.
 const char* kIdle = R"js({"type":"tuner","model":"MFJ-998","connected":true,"awake":false,"tuning":false,
  "antenna":1,"network":"in","stickyTune":false,"tunesCompleted":1,
- "lastTune":{"result":"finished","durationMs":38516,"raw":"00 10","agoMs":120000},
+ "lastTune":{"result":"finished","durationMs":38516,"raw":"00 10","swr":1.0,"agoMs":120000},
  "frequency":{"kHz":14225,"agoMs":120000},"ampFlags":{"bit2":true,"bit3":true},
  "lastOver":{"fwd":848,"ref":14,"flags":"1C","noValue":false,"watts":84.8,"refWatts":1.4,"swr":1.30},
  "lc":{"cPf":186,"lUh":0.85,"cSteps":12,"lSteps":9,"cSide":"transmitter","antenna":1,"ampRelay":true,"mode":"auto","agoMs":2000},
@@ -194,9 +194,48 @@ int main(int argc, char** argv)
     report("idle: STICKY from 11 05", label(applet, "StickyTune")->toolTip().contains("11 05"));
     report("idle: amp bits shown as provisional", key(applet, "Amplifier relay")->toolTip().contains("provisional"));
     report("idle: StickyTune off (bit 2 set)", label(applet, "StickyTune")->text() == "STICKY OFF");
-    report("idle: last tune tile, raw result in the tooltip", label(applet, "Last tune")->text() == "TUNE DONE"
+    report("idle: last tune tile, its SWR and the raw result in the tooltip", label(applet, "Last tune")->text() == "TUNED 1.0"
+           && label(applet, "Last tune")->property("tone").toString() == "good"
            && label(applet, "Last tune")->toolTip().contains("00 10 (raw)"));
     save(&frame, "mfj998-idle");
+
+    // The last tune by its final SWR, in the manual's SWR beep bands.
+    const auto tuned = [&](double swr) {
+        QJsonObject o = json(kIdle);
+        QJsonObject t = o["lastTune"].toObject();
+        t.remove("swr");
+        if (swr > 0) {
+            t["swr"] = swr;
+        }
+        o["lastTune"] = t;
+        applet->setSnapshot(o);
+        return label(applet, "Last tune")->text() + QLatin1Char('/') + label(applet, "Last tune")->property("tone").toString();
+    };
+    const QStringList bands { tuned(1.5), tuned(1.6), tuned(3.0), tuned(3.1), tuned(25.5), tuned(0) };
+    report("last tune: green to 1.5, amber to 3.0, HIGH SWR above, neutral when not readable",
+           bands == QStringList { "TUNED 1.5/good", "TUNED 1.6/warn", "TUNED 3.0/warn", "HIGH SWR/bad", "HIGH SWR/bad", "TUNE DONE/" });
+    // Relay setting on, permission bit clear (flags 18): held off.
+    {
+        QJsonObject o = json(kIdle);
+        o["ampFlags"] = QJsonObject { { "bit2", false }, { "bit3", true } };
+        QJsonObject t = o["lastTune"].toObject();
+        t["raw"] = QStringLiteral("00 26");
+        t["swr"] = 2.6;
+        o["lastTune"] = t;
+        applet->setSnapshot(o);
+        QPushButton* amp = key(applet, "Amplifier relay");
+        report("amp held off: AMP HELD, still usable, the reason in the tooltip", amp->text() == "AMP HELD"
+               && amp->property("held").toBool() && amp->isEnabled() && amp->toolTip().contains("held off"));
+        save(&frame, "mfj998-amp-held");
+        o["ampFlags"] = QJsonObject { { "bit2", false }, { "bit3", false } };
+        QJsonObject lc = o["lc"].toObject();
+        lc["ampRelay"] = false;
+        o["lc"] = lc;
+        applet->setSnapshot(o);
+        report("amp relay setting off: AMP OFF, not HELD", amp->text() == "AMP OFF" && !amp->property("held").toBool());
+        applet->setSnapshot(json(kIdle));
+        report("amp free again: AMP ON", amp->text() == "AMP ON" && !amp->property("held").toBool());
+    }
 
     applet->setSnapshot(json(kKeyed));
     report("keyed: pill RF", label(applet, "Tuner state")->text() == "RF");

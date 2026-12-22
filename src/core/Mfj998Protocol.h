@@ -27,8 +27,7 @@
 //
 // Frames received: 06 01 01 00 tune started by AUTO, 06 01 00 00 tune
 // started by command / button, 06 00 b3 b4 tune finished (b3 b4 kept raw:
-// 00 10, 00 12, 00 15 and 02 55 seen, probably the final SWR in BCD tenths,
-// unconfirmed), 06 01 8x yy tune refused
+// the final SWR in BCD tenths, by observation; not documented by MFJ), 06 01 8x yy tune refused
 // (kept raw), 00 01 cc 00 error cc (01 unknown function, 02 unknown
 // selector, 03 bad data, 05 bad checksum).
 //
@@ -256,6 +255,7 @@ struct Status {
     qint64 tuneStartMs = 0;
     qint64 lastTuneMs = 0;  // duration of the last completed tune
     QString lastTuneResult;  // "finished" / "interrupted" / "failed: ..."
+    int lastTuneSwrTenths = -1;  // of a finished tune; -1 when not BCD
     QString lastTuneRaw;  // b3 b4 of the 06 00 / 06 01 8x frame, as received ("00 10")
     qint64 lastTuneEndMs = 0;
     int tunesCompleted = 0;

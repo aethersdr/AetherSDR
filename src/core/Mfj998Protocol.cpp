@@ -589,9 +589,10 @@ void Tracker::apply(const Event& e, qint64 nowMs)
                 st_.lastTuneMs = nowMs - st_.tuneStartMs;
             }
             st_.tuning = false;
-            // Kept raw: probably the final SWR in BCD tenths (00 10, 00 15,
-            // 02 55 seen), unconfirmed. 10 40 is the SWR.
+            // The final SWR in BCD tenths, by observation: 02 55 came with a
+            // 10 40 reading of 25.5. Shown only, never used to refuse.
             st_.lastTuneResult = QStringLiteral("finished");
+            st_.lastTuneSwrTenths = bcd2(b3, b4);
             st_.lastTuneRaw = raw34;
             st_.lastTuneEndMs = nowMs;
             ++st_.tunesCompleted;
@@ -752,6 +753,9 @@ QJsonObject toJson(const Status& st, qint64 nowMs)
         }
         if (!st.lastTuneRaw.isEmpty()) {
             t["raw"] = st.lastTuneRaw;
+        }
+        if (st.lastTuneResult == QLatin1String("finished") && st.lastTuneSwrTenths >= 10) {
+            t["swr"] = st.lastTuneSwrTenths / 10.0;
         }
         t["agoMs"] = double(nowMs - st.lastTuneEndMs);
         o["lastTune"] = t;

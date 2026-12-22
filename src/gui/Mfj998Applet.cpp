@@ -61,6 +61,9 @@ QString buttonStyle()
         "color: {{color.background.0}}; }"
         "QPushButton:disabled { background: {{color.background.0}}; border: 1px solid {{color.border.subtle}}; "
         "color: {{color.text.disabled}}; }"
+        // AMP HELD: the amplifier held off, shown keyed (dimmed) or not.
+        "QPushButton[held=\"true\"] { background: {{color.accent.warning}}; border: 1px solid {{color.accent.warning}}; "
+        "color: {{color.background.0}}; }"
         // STORE's 3 s result flash, shown even while the key is dimmed.
         "QPushButton[flash=\"good\"] { background: {{color.accent.success}}; border: 1px solid {{color.accent.success}}; "
         "color: {{color.background.0}}; }"
@@ -562,14 +565,26 @@ void Mfj998Applet::refresh()
     } else {
         const QString result = lastTune.value("result").toString();
         const bool finished = result == QLatin1String("finished");
-        m_tuneTile->setText(finished ? tr("TUNE DONE") : result.startsWith(QLatin1String("failed")) ? tr("TUNE FAIL") : tr("TUNE INT"));
-        // The tuner's result bytes are shown as received: their meaning is
-        // not confirmed. The SWR is the meter's.
+        const double swr = lastTune.value("swr").toDouble();  // 0: not readable
+        const bool high = swr > 3.05;
+        const bool over = swr > 1.55 && !high;
+        m_tuneTile->setText(finished ? (high ? tr("HIGH SWR") : swr > 0 ? tr("TUNED %1").arg(swr, 0, 'f', 1) : tr("TUNE DONE"))
+            : result.startsWith(QLatin1String("failed")) ? tr("TUNE FAIL") : tr("TUNE INT"));
+        // The bands are the manual's SWR beeps: one for 1.5 or less (the
+        // default target), four up to 3.0, "SWR" in Morse above (not stored).
         const QString raw = lastTune.value("raw").toString();
         m_tuneTile->setToolTip(tr("Last tune: %1, %2 s").arg(result).arg(lastTune.value("durationMs").toDouble() / 1000.0, 0, 'f', 1)
             + QStringLiteral("\n") + tr("Started by %1.").arg(tuneSourceText(lastTune.value("by").toString()))
+            + (swr <= 0 ? QString() : QStringLiteral("\n") + tr("It ended at SWR %1, by the tuner's result bytes (observed, not documented by MFJ).").arg(swr, 0, 'f', 1))
+            + (high ? QStringLiteral("\n") + tr("Over 3.0: the tuner does not store this setting (MFJ-998 manual).")
+               : over ? QStringLiteral("\n") + tr("Over 1.5, the tuner's default target. AetherSDR does not read the target set on the tuner.")
+                      : QString())
             + (raw.isEmpty() ? QString() : QStringLiteral("\n") + tr("Tuner result bytes: %1 (raw)").arg(raw)));
-        setTone(m_tuneTile, finished ? QStringLiteral("good") : QStringLiteral("bad"));
+        setTone(m_tuneTile, !finished || high ? QStringLiteral("bad")
+                : over                        ? QStringLiteral("warn")
+                : swr > 0                     ? QStringLiteral("good")
+                                              : QString());
+        m_tuneTile->setAccessibleDescription(m_tuneTile->toolTip());
     }
 
     // L / C values, with the step counts in the tooltips
@@ -612,15 +627,32 @@ void Mfj998Applet::refresh()
     m_ant2->setChecked(ant == 2);
     const bool relayKnown = lc.contains("ampRelay");
     m_ampRelay->setChecked(relayKnown && lc.value("ampRelay").toBool());
-    m_ampRelay->setText(relayKnown ? (lc.value("ampRelay").toBool() ? tr("AMP ON") : tr("AMP OFF")) : tr("AMP —"));
     // Flag bit 2 is provisional and shown only; bit 3 follows the relay setting.
     const QJsonObject ampFlags = s.value("ampFlags").toObject();
+    // Setting on, permission bit clear: the tuner is holding the amplifier off.
+    const bool ampHeld = relayKnown && lc.value("ampRelay").toBool() && ampFlags.value("bit3").toBool()
+        && !ampFlags.value("bit2").toBool();
+    m_ampRelay->setText(!relayKnown ? tr("AMP —") : ampHeld ? tr("AMP HELD")
+                            : lc.value("ampRelay").toBool() ? tr("AMP ON") : tr("AMP OFF"));
+    if (m_ampRelay->property("held").toBool() != ampHeld) {
+        m_ampRelay->setProperty("held", ampHeld);
+        m_ampRelay->style()->unpolish(m_ampRelay);
+        m_ampRelay->style()->polish(m_ampRelay);
+    }
     const QString ampBits = ampFlags.isEmpty() ? QString()
         : QStringLiteral("\n") + tr("Status flags: bit 2 %1 (probably the amplifier permission; provisional, not an interlock), "
                                     "bit 3 %2 (follows the amplifier relay setting; TUNE and AUTO are refused while it is clear).")
                                      .arg(ampFlags.value("bit2").toBool() ? tr("set") : tr("clear"),
                                           ampFlags.value("bit3").toBool() ? tr("set") : tr("clear"));
-    enableWithReason(m_ampRelay, rx, tr("The tuner's amplifier relay. Receive only.") + ampBits);
+    enableWithReason(m_ampRelay, rx, tr("The tuner's amplifier relay. Receive only."));
+    if (ampHeld) {
+        m_ampRelay->setToolTip(tr("The relay setting is on, but the tuner reports the amplifier held off. It does this while "
+                                  "tuning and when the SWR is over its Amp Bypass SWR setting (MFJ-998 manual; default 2.0). "
+                                  "Shown by a status bit seen in use, not documented by MFJ.")
+            + QStringLiteral("\n") + m_ampRelay->toolTip());
+    }
+    m_ampRelay->setToolTip(m_ampRelay->toolTip() + ampBits);
+    m_ampRelay->setAccessibleDescription(m_ampRelay->toolTip());
     const QString mode = lc.value("mode").toString();
     m_mode->setText(mode == QLatin1String("semi") ? tr("SEMI") : mode == QLatin1String("auto") ? tr("AUTO") : tr("MODE —"));
     enableWithReason(m_mode, rx, tr("Switch between AUTO and SEMI tuning. Receive only."));

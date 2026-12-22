@@ -187,6 +187,10 @@ refuse anyway.
     network engaged does not count. Checked again just before the frame;
   - refused until C and L have been read.
 
+**Display only, from observed and undocumented data:** the last tune's final
+SWR (the `06 00` result bytes, BCD tenths) in the manual's SWR beep bands, and
+AMP HELD (relay setting on, flag bit 0x04 clear). Neither refuses anything.
+
 ## 6. BYPASS / RESTORE with `05 01`
 
 The RFC proposed a RESTORE that stepped C and L back from a saved match.
