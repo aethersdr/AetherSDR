@@ -29,6 +29,7 @@
 #include "ComboStyle.h"
 #include "FrequencyEntryParser.h"
 #include "GuardedSlider.h"
+#include "SquelchSlider.h"
 #include "CenterMarkSlider.h"
 #include "RxApplet.h"
 #include "SliceColorManager.h"
@@ -1691,11 +1692,10 @@ void VfoWidget::buildTabContent()
         m_sqlBtn->setFixedHeight(20);
         m_sqlBtn->setStyleSheet(kDspToggle + kDisabledBtn);
         sqlRow->addWidget(m_sqlBtn);
-        m_sqlSlider = new GuardedSlider(Qt::Horizontal);
+        m_sqlSlider = new SquelchSlider(this);
         m_sqlSlider->setAccessibleName("Squelch threshold");
         m_sqlSlider->setRange(0, 100);
         m_sqlSlider->setValue(20);
-        applyPrimarySliderStyle(m_sqlSlider);
         sqlRow->addWidget(m_sqlSlider, 1);
         m_sqlValueLbl = new QLabel("20");
         m_sqlValueLbl->setStyleSheet(kLabelStyle);
@@ -5081,6 +5081,9 @@ void VfoWidget::setSlice(SliceModel* slice)
              << "old:" << (m_slice ? m_slice->sliceId() : -1);
     if (m_slice)
         m_slice->disconnect(this);
+    if (m_slice != slice) {
+        m_sqlSlider->setGate(SquelchGateState::Unavailable);
+    }
     m_slice = slice;
     syncAutoAgcThreshold();
     m_dspResetSlice = slice;
@@ -5477,6 +5480,7 @@ void VfoWidget::setSlice(SliceModel* slice)
         m_updatingFromModel = false;
         syncSqlVisuals();
     };
+    connect(m_slice, &SliceModel::squelchGateChanged, this, &VfoWidget::applySqlGateVisuals);
     connect(m_slice, &SliceModel::squelchChanged, this, [this, updateSquelchUi](bool on, int level) {
         if (m_slice && m_slice->externalReceiveReplacementActive()) {
             return;
@@ -6962,9 +6966,19 @@ void VfoWidget::syncAutoAgcThreshold()
     }
 }
 
+void VfoWidget::applySqlGateVisuals()
+{
+    const bool on = mirrorsRxAppletSql() ? m_rxApplet->sqlMode() != RxApplet::SqlMode::Off
+                                         : standaloneSqlMode() != LocalSqlMode::Off;
+    const bool reported = on && m_slice && !m_slice->externalReceiveReplacementActive()
+        && m_squelchGateModes.contains(m_slice->mode(), Qt::CaseInsensitive);
+    m_sqlSlider->setGate(reported ? m_slice->squelchGate() : SquelchGateState::Unavailable);
+}
+
 void VfoWidget::syncSqlVisuals()
 {
     if (!m_sqlBtn || !m_sqlSlider) return;
+    const auto paintGate = qScopeGuard([this] { applySqlGateVisuals(); });
     const auto describeThreshold = qScopeGuard([this] {
         if (!m_exclusiveSquelch || !m_sqlSlider->isEnabled()
             || (m_slice && m_slice->externalReceiveReplacementActive())) { return; }
@@ -7308,6 +7322,8 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         ? m_radioModel->backendCapabilities().receiveFilterControl : std::nullopt;
     m_exclusiveSquelch = m_radioModel && m_radioModel->isConnected()
         ? exclusiveSquelchScaleValue(m_radioModel->backendCapabilities().squelchLevelScale) : std::nullopt;
+    m_squelchGateModes = m_radioModel && m_radioModel->isConnected()
+        ? m_radioModel->backendCapabilities().squelchGateModes : QStringList{};
     if (m_radioModel) {
         m_filterAvailability = new ControlAvailabilityRegistry(*m_radioModel, this);
         m_filterAvailability->registerRestriction(m_txAntBtn,
@@ -7424,6 +7440,7 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 [this](bool connected, const RadioCapabilities& caps) {
             m_receiveFilterControl = connected ? caps.receiveFilterControl : std::nullopt;
             m_exclusiveSquelch = connected ? exclusiveSquelchScaleValue(caps.squelchLevelScale) : std::nullopt;
+            m_squelchGateModes = connected ? caps.squelchGateModes : QStringList{};
             updateAntennaButtons();
             configureRepeaterReverseControl();
             configureFmToneControls();
@@ -7446,6 +7463,7 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
     if (m_slice) {
         updateModeTab();
     }
+    applySqlGateVisuals();
 }
 
 void VfoWidget::configureFmToneControls()

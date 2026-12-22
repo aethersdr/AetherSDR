@@ -6,6 +6,7 @@
 #include "core/backends/SquelchLevelScale.h"
 #include "core/backends/SliceDelta.h"
 #include "gui/RxApplet.h"
+#include "gui/SquelchSlider.h"
 #include "gui/DisplaySquelchRouting.h"
 #include "gui/VfoWidget.h"
 #include "models/SliceModel.h"
@@ -312,6 +313,14 @@ private slots:
         RxAppletSquelchTestAccess::mode(rx, RxApplet::SqlMode::Manual, false);
         QSlider* sql = RxAppletSquelchTestAccess::slider(rx);
         QVERIFY(sql);
+        VfoWidget flag;
+        flag.setRadioModel(&radio);
+        flag.setSlice(slice);
+        flag.setRxApplet(&rx);
+        auto* flagSql = control<QSlider>(flag, QStringLiteral("Squelch threshold"));
+        QVERIFY(flagSql);
+        flagSql->resize(200, 20);
+        const QImage flagOpen = flagSql->grab().toImage();
         QCOMPARE(rx.shownSquelchGate(), SquelchGateState::Unavailable);
         QCOMPARE(sql->property("squelchGate").toString(), QString());
         QVERIFY(!sql->toolTip().contains(QStringLiteral("Gate ")));
@@ -323,7 +332,21 @@ private slots:
         QCOMPARE(rx.shownSquelchGate(), SquelchGateState::Closed);
         QCOMPARE(sql->property("squelchGate").toString(), QStringLiteral("closed"));
         QVERIFY(sql->toolTip().endsWith(QStringLiteral("\nGate closed: audio muted.")));
-        QVERIFY(sql->accessibleDescription().endsWith(QStringLiteral(" Gate closed: audio muted.")));
+        QCOMPARE(flagSql->property("squelchGate").toString(), QStringLiteral("closed"));
+        QVERIFY(flagSql->toolTip().endsWith(QStringLiteral("Gate closed: audio muted.")));
+        QVERIFY(flagSql->grab().toImage() != flagOpen);
+        for (QSlider* slider : {sql, flagSql}) {
+            QVERIFY(!slider->accessibleDescription().contains(QStringLiteral("Gate ")));
+        }
+        report(SquelchGateState::Open);
+        QTest::qWait(100);
+        report(SquelchGateState::Closed);
+        for (QSlider* slider : {sql, flagSql}) {
+            QVERIFY(!slider->accessibleDescription().contains(QStringLiteral("Gate ")));
+        }
+        for (QSlider* slider : {sql, flagSql}) {
+            QTRY_VERIFY(slider->accessibleDescription().endsWith(QStringLiteral("Gate closed: audio muted.")));
+        }
         // The fill dims, by the sheet's property rule: the sheet itself is not
         // rewritten on a gate flip.
         QCOMPARE(sql->styleSheet(), unreportedStyle);
@@ -333,9 +356,18 @@ private slots:
         QCOMPARE(sql->property("squelchGate").toString(), QStringLiteral("open"));
         QVERIFY(sql->toolTip().endsWith(QStringLiteral("\nGate open: audio passes.")));
         QCOMPARE(sql->toolTip().count(QStringLiteral("Gate ")), 1);   // replaced, not stacked
-        QCOMPARE(sql->accessibleDescription().count(QStringLiteral("Gate ")), 1);
+        QCOMPARE(flagSql->grab().toImage(), flagOpen);
+        for (QSlider* slider : {sql, flagSql}) {
+            QVERIFY(slider->toolTip().endsWith(QStringLiteral("Gate open: audio passes.")));
+            QVERIFY(slider->accessibleDescription().endsWith(QStringLiteral("Gate closed: audio muted.")));
+        }
+        for (QSlider* slider : {sql, flagSql}) {
+            QTRY_VERIFY(slider->accessibleDescription().endsWith(QStringLiteral("Gate open: audio passes.")));
+            QCOMPARE(slider->accessibleDescription().count(QStringLiteral("Gate ")), 1);
+        }
         QCOMPARE(sql->styleSheet(), unreportedStyle);
         QCOMPARE(sql->grab().toImage(), unreportedFill);
+        report(SquelchGateState::Closed);
 
         // A mode the backend does not report the gate in shows none, whatever
         // the slice last held.
@@ -343,7 +375,11 @@ private slots:
         QCOMPARE(rx.shownSquelchGate(), SquelchGateState::Unavailable);
         QCOMPARE(sql->property("squelchGate").toString(), QString());
         QVERIFY(!sql->toolTip().contains(QStringLiteral("Gate ")));
-        QVERIFY(!sql->accessibleDescription().contains(QStringLiteral("Gate ")));
+        QTest::qWait(300);
+        for (QSlider* slider : {sql, flagSql}) {
+            QVERIFY(!slider->accessibleDescription().contains(QStringLiteral("Gate ")));
+            QVERIFY(!slider->toolTip().contains(QStringLiteral("Gate ")));
+        }
 
         report(SquelchGateState::Closed, QStringLiteral("FM"));
         RxAppletSquelchTestAccess::mode(rx, RxApplet::SqlMode::Manual, false);
@@ -355,12 +391,30 @@ private slots:
         QCOMPARE(rx.shownSquelchGate(), SquelchGateState::Closed);
         QCOMPARE(sql->toolTip().count(QStringLiteral("Gate ")), 1);
 
+        QCOMPARE(flagSql->property("squelchGate").toString(), QStringLiteral("closed"));
+        flag.setSlice(nullptr);
+        QVERIFY(!flagSql->toolTip().contains(QStringLiteral("Gate ")));
+        SliceDelta other;
+        other.panId = "0x40000000";
+        other.mode = "FM";
+        other.squelchOn = true;
+        other.squelchLevel = 30;
+        other.squelchGate = SquelchGateState::Open;
+        emit source->sliceChanged(1, other);
+        QVERIFY(radio.slice(1));
+        flag.setSlice(radio.slice(1));
+        QCOMPARE(flagSql->property("squelchGate").toString(), QStringLiteral("open"));
+        QCOMPARE(sql->property("squelchGate").toString(), QStringLiteral("closed"));
+        flag.setSlice(slice);
+        QCOMPARE(flagSql->property("squelchGate").toString(), QStringLiteral("closed"));
+
         // Declared by capability: the same report with no declared mode shows nothing.
         source->published->squelchGateModes.clear();
         emit radio.capabilitiesChanged(true, *source->published);
         QCoreApplication::processEvents();
         QCOMPARE(rx.shownSquelchGate(), SquelchGateState::Unavailable);
         QCOMPARE(sql->property("squelchGate").toString(), QString());
+        QCOMPARE(flagSql->property("squelchGate").toString(), QString());
     }
 
     void detachedBackgroundRadioOffCancelsAuto()
