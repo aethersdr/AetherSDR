@@ -92,11 +92,11 @@ void RadioMessagePresenter::showInDialog(const Notice& notice)
         });
     }
 
-    if (m_notices.size() == kMaximumDialogNotices) {
+    m_notices.append(notice);
+    if (m_notices.size() > kMaximumDialogNotices) {
         m_notices.erase(std::ranges::min_element(m_notices, {}, &Notice::severity));
         m_noticesDropped = true;
     }
-    m_notices.append(notice);
 
     const MessageSeverity severity =
         std::ranges::max_element(m_notices, {}, &Notice::severity)->severity;
@@ -107,7 +107,7 @@ void RadioMessagePresenter::showInDialog(const Notice& notice)
                                                                : tr("Radio"));
     QStringList lines;
     if (m_noticesDropped) {
-        lines.append(tr("Earlier messages are in the log."));
+        lines.append(tr("More messages are in the log."));
     }
     for (const Notice& shown : std::as_const(m_notices)) {
         lines.append(shown.text);

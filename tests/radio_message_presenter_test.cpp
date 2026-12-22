@@ -208,10 +208,29 @@ void testLongListStaysBounded()
     const QStringList lines = boxes.isEmpty()
         ? QStringList() : boxes.constFirst()->text().split(QStringLiteral("\n\n"));
     check(boxes.size() == 1 && lines.size() == 9
-              && lines.constFirst() == QStringLiteral("Earlier messages are in the log.")
+              && lines.constFirst() == QStringLiteral("More messages are in the log.")
               && lines.at(1) == QStringLiteral("synthetic fatal")
               && lines.constLast() == QStringLiteral("synthetic warning 20"),
           "a long run keeps the worst and the newest messages in view");
+    dismissAll();
+}
+
+void testWarningNeverReplacesAnError()
+{
+    QMainWindow window;
+    window.show();
+    RadioMessagePresenter presenter(&window);
+    QStringList expected{QStringLiteral("More messages are in the log.")};
+    for (int i = 1; i <= 8; ++i) {
+        const QString text = QStringLiteral("synthetic error %1").arg(i);
+        presenter.present(text, MessageSeverity::Error);
+        expected.append(text);
+    }
+    presenter.present(QStringLiteral("late warning"), MessageSeverity::Warning);
+    const auto boxes = visibleBoxes();
+    check(boxes.size() == 1
+              && boxes.constFirst()->text().split(QStringLiteral("\n\n")) == expected,
+          "a full list of errors keeps every error when a warning arrives");
     dismissAll();
 }
 
@@ -236,6 +255,7 @@ int main(int argc, char** argv)
     testBurstSharesOneDialog();
     testRepeatAfterDismissal();
     testLongListStaysBounded();
+    testWarningNeverReplacesAnError();
     check(!g_nestedLoop, "no radio message starts a nested event loop");
     std::printf("%d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
