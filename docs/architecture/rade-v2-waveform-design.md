@@ -516,7 +516,8 @@ Both, and the wait for a quiet radio, are covered by tests. Neither has been exe
 
 **Transmit on another slice.** The controller takes the microphone and holds the unkey only while
 the `RAD2` slice is the TX slice (T12). Otherwise the slice goes on receiving and the other slice
-transmits as usual. Entering `RAD2` currently makes its slice the TX slice (§16 Q14).
+transmits as usual. Entering `RAD2` never moves transmit, however the slice got there; to transmit
+`RAD2`, the operator makes its slice the TX slice (§16 Q14).
 
 ### 9.1 Receive audio: the waveform return path
 
@@ -684,7 +685,6 @@ with AetherSDR as the only client.
 **The command sequence** (as sent today; R1, R2, R4):
 
 ```
-waveform remove <X>                          first run: "Waveform referenced not found", expected
 waveform create name=<X> mode=RAD2 underlying_mode=DIGU version=<v>
         → tx/rx_stream_in, tx/rx_stream_out, byte_stream_in/out (six ids, R7)
 waveform set <X> tx=1
@@ -693,6 +693,9 @@ waveform set <X> rx_filter high_cut=2200
 waveform set <X> rx_filter depth=256
 waveform set <X> udpport=<P>                 last (R1)
 ```
+
+The hardware runs so far also sent `waveform remove <X>` first; the sequence without it is tested
+only without a radio (§16 Q6).
 
 `tx_filter` is not sent: the radio ignores it (R4, §10.10). One field per command follows
 FlexRadio's own waveform glue (`third_party/smartsdr-dsp/SmartSDR_Interface/digital_voice_mode_registry.c`,
@@ -1500,12 +1503,12 @@ a radio driver that already knows about RADE.
 | `flex_waveform_stream_test` | X2 and E2, which are opposites: inbound negates Q and the sign is detectable; outbound is stereo audio, not I/Q, and round-trips through the RX decode. E3 (per-stream count), E4 (header), malformed and short datagrams |
 | `flex_waveform_transport_test` | R1 (socket bound before registration, `udpport` last); E1 (only inbound ids wired); T1–T3 (the radio's clock drives ticks; the tail is emitted after inbound stops and is not driven by it); the 500 ms deadline, also while the radio keeps ticking (T11); cancel; a TX clock from another host is ignored |
 | `flex_waveform_provider_test` | R7: all six stream ids parsed from the `create` reply; partial and garbage replies refused |
-| `flex_waveform_session_test` | The wire sequence through `FlexBackend`'s seam, the refusals that keep a malformed spec off the wire, a reply that lands after the session closed, and a backend destroyed with a session open |
+| `flex_waveform_session_test` | The wire sequence through `FlexBackend`'s seam; a refused create retried, retries running out, and a close during them; a half-finished registration taken back; a close with the create unanswered; the refusals that keep a malformed spec off the wire, a reply that lands after the session closed, and a backend destroyed with a session open |
 | `resampler_flush_test` | T9: `flush()` recovers the tail `process()` never emits, is idempotent and terminal, and `reset()` restores use |
 | `rade_v2_engine_test` | The codec core, mutation-checked: the ≥ 15 dB X2 separation (§7.1b), the callsign end to end (coded BER 0.000), D1, D2, and the text reset on sync loss and after an over (§9.2) |
 | `rade_v2_codec_test` | The vendored codec: opens in V2 mode, buffer sizes, the EOO API, modulate and demodulate |
 | `rade_v2_seam_test` | `RadeV2Controller` wired as `MainWindow` wires it: microphone audio crosses the thread boundary to the wire; the tail is emitted before the transmitter is released; the unkey is not announced while the tail is queued |
-| `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; `RAD2` registers while D-STAR runs |
+| `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; a refused registration is reported; `RAD2` registers while D-STAR runs |
 | `freedv_reporter_wire_test` | §9.3, against a local server: mode and sideband, freedv-gui 3.0.0's callsign cases, when a report goes out, and V1's unchanged behaviour |
 | `rade_v2_mode_identity_test` | G1–G4 (four mutations) and G5: a slice cannot claim `RAD2` until the mode is running |
 | `rade_v2_tap_test` | The bench WAV taps: ring behaviour and sample alignment. Built in OFF configurations too, by design |
@@ -1528,7 +1531,7 @@ changes, and it is not evidence for or against a build change.
 
 1. **On-air interop with freedv-gui 3.0.0**, both directions, including the callsign. This also
    closes §16 Q11.
-2. **Two clients on one radio** (§16 Q6).
+2. **Two clients on one radio**, and an abrupt reconnect of one client (§16 Q6).
 3. **Recall of a `RAD2` memory before registration** (S2). The mode-identity test covers claiming
    `RAD2` before the mode runs, but not the memory-bank route.
 4. **Linux and macOS builds** with V2 on and Opus 1.6.1 (§17). macOS has never built V2.
@@ -1610,16 +1613,16 @@ Numbered as cited from the code; closed questions keep their numbers.
    (`flex_waveform_tier2_probe.py`, §10.9–§10.11).
 5. **A per-slice audio port on `IRadioBackend`.** Closed: the waveform seam is that port for
    hosted waveforms (§12).
-6. **Two clients on one radio.** **Open.** Waveform names are radio-wide, but a registration lasts
-   only as long as the connection that made it (N1). The provider removes before creating, which
-   clears a stale registration of ours after an abrupt reconnect, and also means a second AetherSDR
-   on the same radio takes the waveform from the first. D-STAR has the same issue with its fixed
-   name, but only when its helper starts; `RAD2` registers on every LAN connect, so the second
-   client only has to connect. The effect on a contact in progress has not been measured. Whether to
-   send `remove` on every connect is part of this question; one alternative is to try `create` first
-   and remove only if the radio refuses the name, which depends on what the radio answers for a
-   duplicate name. Settle with a two-connection test. Proposed interim behaviour: the last client to connect
-   wins, and the first reports that it lost `RAD2`.
+6. **Two clients on one radio.** **Partly decided.** Waveform names are radio-wide, but a registration
+   lasts only as long as the connection that made it (N1). `RAD2` registers on every LAN connect.
+   - **Decided:** we remove only a registration we made, so connecting never takes `RAD2` from another
+     client. Registration starts with `waveform create`. A refused create is retried 10 times, 1.5 s
+     apart, in case the name is still held by our own dropped connection. After that the status bar
+     says `RAD2` is not available, that another client may already be providing it, and to reconnect
+     to try again. Every refusal is retried, because the radio's answer for a name in use is unknown.
+   - **Open, for the two-client test:** what the radio answers for a duplicate name; how long it holds
+     the name of a dropped connection, so whether 15 s is enough; and whether a second client can
+     receive through the first one's `RAD2`. A control to take `RAD2` over waits for those answers.
 7. **FreeDV Reporter.** Closed: the implementation PR reports `RAD2`, since V2 replaces V1 (§9.3).
 8. **DAX and TCI on a `RAD2` slice.** **Open.** Not measured. The expected result is that DAX
    carries the decoded speech returned to the radio.
@@ -1645,12 +1648,12 @@ Numbered as cited from the code; closed questions keep their numbers.
       connection, which is empty on SmartLink. It would need fixing if SmartLink were ever
       revisited, for example if Flex routed waveform streams over the WAN registration.
 
-13. **`RAD2` on one slice and D-STAR on another.** **Open.** Both can be registered, but one
-    digital-voice slice in total is allowed, as the D-STAR user guide already says. The radio may
-    allow both at once; that has not been tested.
-14. **Should entering `RAD2` take transmit?** **Open.** It does today, however the slice got there:
-    the operator, a profile, another client or TCI. The alternative is to take transmit only when
-    the operator picks the mode in this client.
+13. **`RAD2` on one slice and D-STAR on another.** Decided for now: one digital-voice slice in total,
+    as the D-STAR user guide already says. Both can be registered. Whether the radio allows both
+    modes at once has not been tested.
+14. **Should entering `RAD2` take transmit?** Closed: no, by any route, including FreeDV Reporter
+    and spot clicks. No other mode does, and taking it stopped the operator from receiving `RAD2` on
+    one slice while transmitting on another.
 15. **`RAD2` through AetherSDR's in-radio Tailscale service.** **Known limitation, to be handled
     separately from the implementation PR.** From reading
     `tools/flex-tailnet-shim/relay.go`, not measured: it does not work, although `RAD2` is offered,

@@ -31,11 +31,10 @@ On a FlexRadio, RADE V2 is a mode called **RAD2**, in the same list as USB and C
 
 Select **RAD2** from the mode list in the RX applet or the VFO flag. The slice then:
 
-- becomes the **TX slice**;
 - receives upper sideband on every band, including 160, 80 and 40 m. This is FreeDV's recommendation for RADE V2;
 - gets a receive filter of **800–2200 Hz**. The signal is narrower than that, so there is nothing to gain from a tighter filter.
 
-To turn RAD2 off, select another mode.
+Selecting RAD2 doesn't change which slice transmits. To turn RAD2 off, select another mode.
 
 Only one slice at a time can use a digital voice mode, and [D-STAR](./d-star-thumbdv.md) counts as one. If you select RAD2 on a second slice, the first returns to the mode it had before.
 
@@ -49,11 +48,11 @@ The first two select RAD2 only while **Auto** is on in **SpotHub → Display**. 
 
 ### Talk
 
+To transmit in RAD2, make its slice the **TX slice**. If TX is on another slice, you transmit there in that slice's mode, while the RAD2 slice keeps receiving.
+
 RAD2 always transmits from the microphone selected in AetherSDR, even when the radio's mic source is set to another input. Choose **PC** as the mic source to set its level with the mic level slider in the P/CW applet. [AetherTX](./aetherial-audio.md) processing doesn't apply to RAD2.
 
 When you unkey, the transmitter stays on for a fraction of a second while the end of your over goes out.
-
-You can transmit on another slice while the RAD2 slice keeps receiving. Move TX to that slice first.
 
 ### Read sync and SNR
 
@@ -103,10 +102,10 @@ See [SpotHub](./spothub.md) for the FreeDV spot feed.
 
 ### RAD2 is missing from the mode list
 
-AetherSDR couldn't offer the mode to the radio.
+The radio didn't accept RAD2 from this copy of AetherSDR. Another copy of AetherSDR may already be providing it. AetherSDR keeps trying for about 15 seconds, then shows **RAD2 is not available** in the status bar.
 
 1. Check the connection. RAD2 is only offered on a local or VPN connection to a FlexRadio, not over SmartLink.
-2. Check that no other copy of AetherSDR is connected to the same radio. The radio keeps one RAD2, so a second copy can take it from the first.
+2. Close any other copy of AetherSDR that is connected to the same radio.
 3. Disconnect and connect again.
 4. If it is still missing, turn on **RADE** and **Flex waveform** in [Support and Logging](./support-and-logging.md) and reconnect. The log gives the radio's answer.
 
