@@ -244,6 +244,12 @@ private slots:
     // An error Qt raised on m_port, with its text; a device loss queues the close.
     void handlePortError(QSerialPort::SerialPortError error, const QString& errorText);
     static constexpr int POLL_INTERVAL_MS = 10;
+    static constexpr int OUTPUT_SETTLE_MS = 50;
+    PinFunction   m_baseDtrFn{PinFunction::None};
+    PinFunction   m_baseRtsFn{PinFunction::None};
+    bool          m_baseDtrActiveHigh{true};
+    bool          m_baseRtsActiveHigh{true};
+    bool restOutputs(bool dtr, bool rts);
 
 private slots:
     void pollInputPins();
