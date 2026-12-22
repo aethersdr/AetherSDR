@@ -108,6 +108,20 @@ void SpotModel::removeSpot(int index)
         emit spotRemoved(index);
 }
 
+void SpotModel::removeExpiredTciSpots(qint64 nowMs)
+{
+    QVector<int> expired;
+    for (const SpotData& spot : std::as_const(m_spots)) {
+        if (spot.source == QLatin1String("TCI") && spot.lifetimeSeconds > 0
+            && spot.addedMs + qint64(spot.lifetimeSeconds) * 1000 <= nowMs) {
+            expired.append(spot.index);
+        }
+    }
+    for (int index : std::as_const(expired)) {
+        removeSpot(index);
+    }
+}
+
 void SpotModel::clear()
 {
     m_spots.clear();

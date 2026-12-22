@@ -95,7 +95,7 @@ Click a label along the bottom of the flag to open its tab. Controls the slice's
 
 - **AF** slider with mute
 - **Pan** (left/right) with a center marker
-- **SQL** — squelch on/off and level
+- **SQL** — squelch on/off and level. When the receiver reports the gate, the slider dims while the gate is closed. Its tooltip shows the gate state for this slice.
 - **AGC-T** — AGC mode (Off / Slow / Med / Fast) and threshold
 - **Auto** — radio-controlled AGC threshold, independent of AGC speed. The
   slider remains enabled; moving it returns threshold control to manual.

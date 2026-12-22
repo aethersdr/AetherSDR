@@ -2263,6 +2263,11 @@ target_link_libraries(icom_power_derivation_test PRIVATE
     aethercore Qt6::Core Qt6::Test)
 add_test(NAME icom_power_derivation_test COMMAND icom_power_derivation_test)
 
+add_executable(icom_power_unit_test tests/icom_power_unit_test.cpp)
+target_include_directories(icom_power_unit_test PRIVATE src)
+target_link_libraries(icom_power_unit_test PRIVATE aethercore Qt6::Core)
+add_test(NAME icom_power_unit_test COMMAND icom_power_unit_test)
+
 # Socket-free CI-V identity and late TX-audio lifecycle. IcomSession is never
 # started; literal replies enter the existing injected frame-handler seam.
 add_executable(icom_identity_test tests/icom_identity_test.cpp)
@@ -9341,6 +9346,14 @@ add_executable(tci_sql_level_test tests/tci_sql_level_test.cpp)
 target_include_directories(tci_sql_level_test PRIVATE src tests)
 target_link_libraries(tci_sql_level_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME tci_sql_level_test COMMAND tci_sql_level_test)
+
+add_executable(tci_spot_lifetime_test tests/tci_spot_lifetime_test.cpp)
+target_include_directories(tci_spot_lifetime_test PRIVATE src tests)
+target_compile_definitions(tci_spot_lifetime_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(tci_spot_lifetime_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME tci_spot_lifetime_test COMMAND tci_spot_lifetime_test)
+
 # TCI hw_sensors_enable / hw_sensors (TCI 2.1 §HW_SENSORS): a TciClient text
 # sink attached to the production onTextMessage(). Socket-free: nothing is
 # bound, opened or keyed.
@@ -12261,6 +12274,10 @@ add_executable(hl2_client_side_spots_declaration_test tests/hl2_client_side_spot
 target_include_directories(hl2_client_side_spots_declaration_test PRIVATE src tests)
 target_link_libraries(hl2_client_side_spots_declaration_test PRIVATE aethercore Qt6::Core)
 add_test(NAME hl2_client_side_spots_declaration_test COMMAND hl2_client_side_spots_declaration_test)
+add_executable(receive_only_client_side_spots_test tests/receive_only_client_side_spots_test.cpp)
+target_include_directories(receive_only_client_side_spots_test PRIVATE src tests)
+target_link_libraries(receive_only_client_side_spots_test PRIVATE aethercore Qt6::Core)
+add_test(NAME receive_only_client_side_spots_test COMMAND receive_only_client_side_spots_test)
 add_executable(hl2_band_memory_test
     tests/hl2_band_memory_test.cpp
 )
@@ -13735,6 +13752,7 @@ set(AETHER_SETTINGS_CONSUMERS
     tci_rx_volume_test
     hl2_bandstack_digital_agc_test
     tci_sql_level_test
+    tci_spot_lifetime_test
     tci_hw_sensors_test
     hl2_pan_center_range_test
     tci_agc_gain_test
@@ -13889,6 +13907,7 @@ set(AETHER_SETTINGS_CONSUMERS
     tx_processing_settings_test
     hl2_mode_vocabulary_test
     hl2_client_side_spots_declaration_test
+    receive_only_client_side_spots_test
     hl2_gain_split_test
     hl2_auto_gain_law_test
     hl2_adc_age_gate_test

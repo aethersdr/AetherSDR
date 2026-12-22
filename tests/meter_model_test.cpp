@@ -560,6 +560,26 @@ void testReflectedPowerHonoursItsDeclaredUnit()
     }
 }
 
+void testPercentDirectionalPowerNeverBecomesWatts()
+{
+    MeterModel model;
+    model.defineMeter(txMeter(8, "FWDPWR", "Percent"));
+    model.defineMeter(txMeter(9, "REFPWR", "Percent"));
+    model.defineMeter(txMeter(10, "SWR", "SWR"));
+    model.updateValues({8, 9, 10}, {56, 40, rawDb(1.5f)});
+    report("a FWDPWR meter declared in Percent is not converted from dBm",
+           nearlyEqual(model.fwdPowerInstant(), 0.0f) && nearlyEqual(model.fwdPower(), 0.0f));
+    report("a Percent FWDPWR is not offered as live watts", !model.fwdPowerIfLive());
+    report("a REFPWR meter declared in Percent is not converted from dBm",
+           nearlyEqual(model.reflectedPower(), 0.0f));
+    report("a Percent REFPWR is not a measured reflected power",
+           !model.hasRecentReflectedPower(2000));
+    report("the native percent reading is preserved", nearlyEqual(model.value(8), 56.0f));
+    report("SWR stays live beside a non-zero Percent FWDPWR", model.swrIfLive().has_value());
+    model.updateValues({8}, {0});
+    report("SWR is withdrawn beside a zero Percent FWDPWR", !model.swrIfLive());
+}
+
 void testAlcPercentIsMappedOntoTheGaugeRange()
 {
     // The ALC consumers are a -20..0 dBFS gauge. A radio running its own ALC
@@ -2330,6 +2350,7 @@ int main(int argc, char** argv)
     testMicPeakAvailabilityTracksTheMeterList();
     testForwardPowerHonoursItsDeclaredUnit();
     testReflectedPowerHonoursItsDeclaredUnit();
+    testPercentDirectionalPowerNeverBecomesWatts();
     testAlcPercentIsMappedOntoTheGaugeRange();
     testActiveTxSliceSelectsAlcAndItsUnit();
     testMixedSourceAlcUsesManifestSliceContext();
