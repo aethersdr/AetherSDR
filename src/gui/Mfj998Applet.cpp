@@ -76,7 +76,8 @@ QString tileStyle()
 {
     return QStringLiteral(
         "QLabel { background: {{color.background.1}}; border: 1px solid {{color.border.strong}}; "
-        "border-radius: 3px; color: {{color.text.label}}; font-size: 10px; font-weight: bold; padding: 2px 4px; }"
+        "border-radius: 3px; color: {{color.text.primary}}; font-size: 10px; font-weight: bold; padding: 2px 4px; }"
+        "QLabel[value=\"true\"] { font-size: 12px; }"
         "QLabel[tone=\"good\"] { border: 1px solid {{color.accent.success}}; color: {{color.accent.success}}; }"
         "QLabel[tone=\"warn\"] { border: 1px solid {{color.accent.warning}}; color: {{color.accent.warning}}; }"
         "QLabel[tone=\"bad\"] { border: 1px solid {{color.accent.danger}}; color: {{color.accent.danger}}; }"
@@ -225,9 +226,11 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
     lc->setHorizontalSpacing(3);
     m_lDown = makeKey(QString::fromUtf8("L\xe2\x96\xbc"), tr("Inductance down one step"), this);
     m_lValue = makeTile(tr("Inductance"), this);
+    m_lValue->setProperty("value", true);
     m_lUp = makeKey(QString::fromUtf8("L\xe2\x96\xb2"), tr("Inductance up one step"), this);
     m_cDown = makeKey(QString::fromUtf8("C\xe2\x96\xbc"), tr("Capacitance down one step"), this);
     m_cValue = makeTile(tr("Capacitance"), this);
+    m_cValue->setProperty("value", true);
     m_cUp = makeKey(QString::fromUtf8("C\xe2\x96\xb2"), tr("Capacitance up one step"), this);
     lc->addWidget(m_lDown, 0, 0);
     lc->addWidget(m_lValue, 0, 1);
