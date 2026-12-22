@@ -2263,6 +2263,11 @@ target_link_libraries(icom_power_derivation_test PRIVATE
     aethercore Qt6::Core Qt6::Test)
 add_test(NAME icom_power_derivation_test COMMAND icom_power_derivation_test)
 
+add_executable(icom_power_unit_test tests/icom_power_unit_test.cpp)
+target_include_directories(icom_power_unit_test PRIVATE src)
+target_link_libraries(icom_power_unit_test PRIVATE aethercore Qt6::Core)
+add_test(NAME icom_power_unit_test COMMAND icom_power_unit_test)
+
 # Socket-free CI-V identity and late TX-audio lifecycle. IcomSession is never
 # started; literal replies enter the existing injected frame-handler seam.
 add_executable(icom_identity_test tests/icom_identity_test.cpp)
