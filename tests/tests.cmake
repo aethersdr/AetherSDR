@@ -6414,6 +6414,17 @@ if(TARGET Qt6::SerialPort)
     add_test(NAME serial_open_state_test COMMAND serial_open_state_test)
 endif()
 
+if(TARGET Qt6::SerialPort AND UNIX)
+    add_library(serial_line_fake SHARED tests/serial_line_fake.cpp)
+    target_link_libraries(serial_line_fake PRIVATE ${CMAKE_DL_LIBS})
+    add_executable(serial_output_line_test tests/serial_output_line_test.cpp)
+    target_include_directories(serial_output_line_test PRIVATE src tests)
+    target_link_libraries(serial_output_line_test PRIVATE
+        serial_line_fake aethercore Qt6::Core Qt6::SerialPort)
+    add_test(NAME serial_output_line_test COMMAND serial_output_line_test)
+    set_tests_properties(serial_output_line_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+endif()
+
 add_executable(spectrum_preview_logic_test
     tests/spectrum_preview_logic_test.cpp
 )
@@ -13951,6 +13962,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_gain_restore_test
     hl2_rx_only_tx_chain_test
     hl2_automation_no_tx_gate_test
+    serial_output_line_test
     serial_cw_key_baseline_test
     serial_open_state_test
     serial_win32_close_test
