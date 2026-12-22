@@ -3992,11 +3992,13 @@ void MainWindow::saveNativeClientRect(const QString& role)
     QJsonObject doc = QJsonDocument::fromJson(
         s.value(WindowChrome::kNativeGeometryKey).toString().toUtf8()).object();
     const WindowChrome::NativeRectSource source = nativeRectSource();
-    const QRect client = source == WindowChrome::NativeRectSource::Client ? nativeClientRect()
-        : source == WindowChrome::NativeRectSource::NormalPlacement ? nativeNormalRect()
-                                                                    : QRect();
-    if (client.isValid()) {
-        doc = WindowChrome::withNativeClientRect(doc, role, client, devicePixelRatioF());
+    const bool includesFrame = source == WindowChrome::NativeRectSource::NormalPlacement;
+    const QRect rect = source == WindowChrome::NativeRectSource::Client ? nativeClientRect()
+        : includesFrame ? nativeNormalRect()
+                        : QRect();
+    if (rect.isValid()) {
+        doc = WindowChrome::withNativeClientRect(doc, role, rect, devicePixelRatioF(),
+                                                 includesFrame);
     } else {
         doc.remove(role);
     }
@@ -4014,10 +4016,24 @@ void MainWindow::restoreNativeClientRect(const QString& role)
         AppSettings::instance().value(WindowChrome::kNativeGeometryKey).toString().toUtf8())
         .object();
     const QRect saved = WindowChrome::savedNativeClientRect(doc, role, devicePixelRatioF());
-    if (source == WindowChrome::NativeRectSource::NormalPlacement) {
-        setNativeNormalRect(saved);
-    } else {
+    if (!saved.isValid()) {
+        return;
+    }
+    switch (WindowChrome::nativeRectRestore(
+        source, WindowChrome::savedNativeRectIncludesFrame(doc, role))) {
+    case WindowChrome::NativeRectRestore::ClientRect:
         setNativeClientRect(saved);
+        break;
+    case WindowChrome::NativeRectRestore::WindowRect:
+        SetWindowPos(reinterpret_cast<HWND>(winId()), nullptr, saved.x(), saved.y(),
+                     saved.width(), saved.height(),
+                     SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+        break;
+    case WindowChrome::NativeRectRestore::NormalPlacement:
+        setNativeNormalRect(saved);
+        break;
+    case WindowChrome::NativeRectRestore::None:
+        break;
     }
 }
 

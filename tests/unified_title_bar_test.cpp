@@ -643,6 +643,28 @@ int main(int argc, char** argv)
                   Qt::WindowMaximized, true) == Source::None,
               "system decorations leave the geometry to Qt");
 
+        using Restore = WindowChrome::NativeRectRestore;
+        const QString role = QStringLiteral("fullMode");
+        const auto restoreAfterSave = [&role](Source saved, Source current) {
+            const QJsonObject doc = WindowChrome::withNativeClientRect(
+                {}, role, QRect(157, 44, 1115, 348), 1.0, saved == Source::NormalPlacement);
+            const QJsonObject stored = QJsonDocument::fromJson(
+                QJsonDocument(doc).toJson(QJsonDocument::Compact)).object();
+            return WindowChrome::nativeRectRestore(
+                current, WindowChrome::savedNativeRectIncludesFrame(stored, role));
+        };
+        check(restoreAfterSave(Source::NormalPlacement, Source::Client) == Restore::WindowRect,
+              "a rect saved while maximized returns a normal window by its outer rect");
+        check(restoreAfterSave(Source::Client, Source::Client) == Restore::ClientRect,
+              "a rect saved from a normal window returns by its client rect");
+        check(restoreAfterSave(Source::NormalPlacement, Source::NormalPlacement)
+                  == Restore::NormalPlacement,
+              "a rect saved while maximized returns to a maximized window's placement");
+        check(restoreAfterSave(Source::Client, Source::NormalPlacement) == Restore::None,
+              "a client rect is never used as a maximized window's placement");
+        check(restoreAfterSave(Source::NormalPlacement, Source::None) == Restore::None,
+              "a window with no rect to keep restores none");
+
         const QRect normal(100, 200, 1364, 742);
         const QRect monitor(-1920, 0, 1920, 1080);
         const QRect leftBar(-1858, 0, 1858, 1080);

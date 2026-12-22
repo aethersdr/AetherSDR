@@ -199,9 +199,9 @@ inline QRect windowRectForClient(const QRect& client, const QRect& windowNow, co
                  client.width() + left + right, client.height() + top + bottom);
 }
 
-// Windows: the main window's native client rects, one per window role
+// Windows: the main window's native rects, one per window role
 // ("main", "fullMode", "minimalMode"), each with the device pixel ratio it
-// was measured at. Persisted as one object under kNativeGeometryKey
+// was measured at. A rect is the client area unless marked includesFrame. Persisted as one object under kNativeGeometryKey
 // (Principle V). Reading gives an invalid rect when the role is missing or
 // malformed, out of range, or measured at another ratio (UI or display scale
 // changed), so the caller falls back to Qt's own restore. (#6303)
@@ -212,17 +212,27 @@ inline constexpr int kNativeGeometrySchemaVersion = 1;
 inline constexpr int kMaxNativeCoordinate = 32767;
 
 inline QJsonObject withNativeClientRect(QJsonObject doc, const QString& role,
-                                        const QRect& client, qreal dpr)
+                                        const QRect& client, qreal dpr,
+                                        bool includesFrame = false)
 {
     doc.insert(QStringLiteral("schemaVersion"), kNativeGeometrySchemaVersion);
-    doc.insert(role, QJsonObject{
+    QJsonObject entry{
         {QStringLiteral("x"), client.x()},
         {QStringLiteral("y"), client.y()},
         {QStringLiteral("width"), client.width()},
         {QStringLiteral("height"), client.height()},
         {QStringLiteral("dpr"), dpr},
-    });
+    };
+    if (includesFrame) {
+        entry.insert(QStringLiteral("includesFrame"), true);
+    }
+    doc.insert(role, entry);
     return doc;
+}
+
+inline bool savedNativeRectIncludesFrame(const QJsonObject& doc, const QString& role)
+{
+    return doc.value(role).toObject().value(QStringLiteral("includesFrame")).toBool();
 }
 
 inline QRect savedNativeClientRect(const QJsonObject& doc, const QString& role, qreal dpr)
@@ -260,6 +270,21 @@ inline NativeRectSource nativeRectSource(Qt::WindowFlags flags, Qt::WindowStates
     }
     return state.testFlag(Qt::WindowMaximized) ? NativeRectSource::NormalPlacement
                                                : NativeRectSource::Client;
+}
+
+enum class NativeRectRestore { None, ClientRect, WindowRect, NormalPlacement };
+
+inline NativeRectRestore nativeRectRestore(NativeRectSource current, bool savedIncludesFrame)
+{
+    switch (current) {
+    case NativeRectSource::Client:
+        return savedIncludesFrame ? NativeRectRestore::WindowRect : NativeRectRestore::ClientRect;
+    case NativeRectSource::NormalPlacement:
+        return savedIncludesFrame ? NativeRectRestore::NormalPlacement : NativeRectRestore::None;
+    case NativeRectSource::None:
+        break;
+    }
+    return NativeRectRestore::None;
 }
 
 inline QRect screenRectFromPlacement(const QRect& placement, const QRect& monitor,
