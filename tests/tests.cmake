@@ -9341,6 +9341,14 @@ add_executable(tci_sql_level_test tests/tci_sql_level_test.cpp)
 target_include_directories(tci_sql_level_test PRIVATE src tests)
 target_link_libraries(tci_sql_level_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME tci_sql_level_test COMMAND tci_sql_level_test)
+
+add_executable(tci_spot_lifetime_test tests/tci_spot_lifetime_test.cpp)
+target_include_directories(tci_spot_lifetime_test PRIVATE src tests)
+target_compile_definitions(tci_spot_lifetime_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(tci_spot_lifetime_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME tci_spot_lifetime_test COMMAND tci_spot_lifetime_test)
+
 # TCI hw_sensors_enable / hw_sensors (TCI 2.1 §HW_SENSORS): a TciClient text
 # sink attached to the production onTextMessage(). Socket-free: nothing is
 # bound, opened or keyed.
@@ -13728,6 +13736,7 @@ set(AETHER_SETTINGS_CONSUMERS
     tci_rx_volume_test
     hl2_bandstack_digital_agc_test
     tci_sql_level_test
+    tci_spot_lifetime_test
     tci_hw_sensors_test
     hl2_pan_center_range_test
     tci_agc_gain_test
