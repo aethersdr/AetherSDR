@@ -12,7 +12,7 @@ name: Static Checks
 # deleted, rather than left as a fourth near-identical workflow.
 #
 # `Static checks` IS a required status check (flipped 2026-09-12). The required
-# contexts are build / check-windows / check-macos / Static checks, so a red run
+# contexts are build / check-windows / macos-gate / Static checks, so a red run
 # here blocks a merge — the frozen per-PR test gate
 # (tools/check_ci_test_gate.py) included, which is what the #5405 rollout was
 # for.
