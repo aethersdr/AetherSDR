@@ -74,9 +74,13 @@ and `TransmitModel::tuneChanged`.
     the last 1.2 s;
   - when the report is older, the connection reads the network (`10 43`) until
     a fresh one comes: up to 8 reads within 2 s.
-- **Flag changes:** a change of the network or antenna flag bit, from the
-  front panel, AUTO or a memory recall, makes the connection read the tuner
-  again once the line is quiet.
+- **Flag changes:** a change of the network (0x10), antenna (0x01) or SEMI
+  (0x20) flag bit, from the front panel, AUTO, a memory recall or a command,
+  makes the connection read the tuner again once the line is quiet.
+- **Refresh owed:** a refresh asked for while a read pass or a command is on
+  the line is kept (`m_refreshOwed`) and runs once, half a second after that
+  work ends. Several become one. The connection's own wakes and sleeps never
+  ask for one.
 
 ## 4. Commands and where each comes from
 

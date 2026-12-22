@@ -189,6 +189,9 @@ private:
     QTimer* m_periodicTimer = nullptr;  // every 60 s
     QTimer* m_stepTimer = nullptr;  // timeouts and gaps inside a round
     PollState m_pollState = PollState::Idle;
+    // A refresh asked for while a read pass or a command was on the line
+    // (a flag change, a front-panel key): it runs once that work ends.
+    bool m_refreshOwed = false;
     struct Op {
         QByteArray frame;
         quint8 fn = 0, sub = 0;

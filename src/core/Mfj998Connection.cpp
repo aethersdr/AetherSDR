@@ -82,6 +82,7 @@ void Mfj998Connection::close()
     m_zeroAtMs = -1;
     m_lastRfMs = -1;
     m_lastFlags = -1;
+    m_refreshOwed = false;
     m_verifyPending = false;  // a held state stays held until read
     m_reopenTimer->stop();
     m_pollTimer->stop();
@@ -172,6 +173,7 @@ void Mfj998Connection::tryOpen()
             m_stepTimer->stop();
             m_pollState = PollState::Idle;
             m_pollQueue.clear();
+            m_refreshOwed = false;
             m_decoder.reset();
             m_tracker.reset();
             m_tunePending = false;
@@ -243,11 +245,12 @@ void Mfj998Connection::onReadyRead()
         }
         changed = true;
         if (e.kind == Mfj998::EventKind::Record) {
-            // Handoff rule 8: the network (0x10) or antenna (0x01) bit
-            // changed by itself (front panel, InstantRecall, AUTO): read the
-            // tuner again once the line is quiet (not during our own
-            // command: that reads back what it changed).
-            if (m_lastFlags >= 0 && ((e.flags ^ m_lastFlags) & 0x11) && m_pollState == PollState::Idle) {
+            // Handoff rule 8: the network (0x10), antenna (0x01) or SEMI
+            // (0x20) bit changed (front panel, InstantRecall, AUTO, or a
+            // command of ours): read the tuner again once the line is quiet.
+            // During a read pass or a command the refresh is owed and runs
+            // when that work ends (schedulePoll), never lost.
+            if (m_lastFlags >= 0 && ((e.flags ^ m_lastFlags) & 0x31)) {
                 qCInfo(lcMfj998).noquote() << QStringLiteral("MFJ-998: flags %1 -> %2 - reading the tuner again")
                                                   .arg(m_lastFlags, 2, 16, QLatin1Char('0'))
                                                   .arg(e.flags, 2, 16, QLatin1Char('0'));
@@ -608,7 +611,11 @@ void Mfj998Connection::setReadsEnabled(bool on)
 
 void Mfj998Connection::schedulePoll(int ms)
 {
-    if (!m_readsEnabled || m_pollState != PollState::Idle) {
+    if (!m_readsEnabled) {
+        return;
+    }
+    if (m_pollState != PollState::Idle) {
+        m_refreshOwed = true;  // endPoll runs it; several become one
         return;
     }
     if (!m_pollTimer->isActive() || m_pollTimer->remainingTime() > ms) {
@@ -1169,6 +1176,15 @@ void Mfj998Connection::endPoll(const char* why)
     m_pollQueue.clear();
     m_seq = SeqState();
     m_tracker.setPolling(false);
+    if (m_refreshOwed) {
+        // Asked for while this work was on the line: one full read, after
+        // the usual half second and only when the line is quiet (startPoll).
+        m_refreshOwed = false;
+        if (isOpen()) {
+            qCInfo(lcMfj998).noquote() << "MFJ-998: reading the tuner again (asked for while busy)";
+            schedulePoll(500);
+        }
+    }
     if (why) {
         if (++m_pollFailures == 1 || m_pollFailures % 10 == 0) {
             qCInfo(lcMfj998).noquote() << "MFJ-998: L/C read stopped -" << why

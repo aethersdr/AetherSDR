@@ -138,7 +138,7 @@ public:
     }
 
     bool engaged() const { return net && (cSteps || lSteps); }
-    quint8 flags() const { return quint8((engaged() ? 0x1C : 0x0C) | (ant ? 1 : 0)); }
+    quint8 flags() const { return quint8((engaged() ? 0x1C : 0x0C) | (ant ? 1 : 0) | (mode ? 0x20 : 0)); }
 
     QByteArray record(int fwdTenths) const
     {
@@ -665,6 +665,45 @@ void testAutoAmpInterlock()
     report("interlock: then AUTO: accepted", au == QLatin1String("accepted") && r.done(QStringLiteral("tuning mode auto")), au);
 }
 
+void testRefreshOwed()
+{
+    {
+        Rig r;
+        r.idleRead();
+        waitMs(3000);  // the first pass and its follow-ups are over
+        const int before = r.tuner->count(0x10, 0x41);
+        waitMs(4000);
+        report("refresh: our own wakes and sleeps start no reads", r.tuner->count(0x10, 0x41) == before,
+               QString::number(r.tuner->count(0x10, 0x41) - before));
+        // Front panel during a command: a memory recall moves C and the
+        // antenna while the L step is on the line.
+        const QString a = r.control(C::LUp);
+        waitMs(60);
+        r.tuner->cSteps = 20;
+        r.tuner->ant = 1;
+        r.tuner->sendRecord(0);
+        report("refresh: L up accepted", a == QLatin1String("accepted") && r.done(QStringLiteral("L up")), a);
+        report("refresh: a flag change during a command is read after it",
+               waitFor([&r]() { return r.lc().value("cPf").toInt() == 310; }, 8000),
+               QString::number(r.lc().value("cPf").toInt()));
+    }
+    {
+        Rig r;
+        r.idleRead();
+        waitFor([&r]() { return r.lc().value("mode").toString() == QLatin1String("auto"); }, 8000);
+        waitMs(1500);
+        // The SEMI bit changes in a report during a command (front panel MODE).
+        const QString a = r.control(C::LDown);
+        waitMs(60);
+        r.tuner->mode = 1;
+        r.tuner->sendRecord(0);
+        report("refresh: L down accepted", a == QLatin1String("accepted") && r.done(QStringLiteral("L down")), a);
+        report("refresh: a SEMI bit change is read (AUTO / SEMI reads SEMI)",
+               waitFor([&r]() { return r.lc().value("mode").toString() == QLatin1String("semi"); }, 8000),
+               r.lc().value("mode").toString());
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -680,6 +719,7 @@ int main(int argc, char** argv)
     testTuneRefusals();
     testOtherRefusals();
     testAutoAmpInterlock();
+    testRefreshOwed();
     std::printf("%s\n", g_failed ? "FAILED" : "ALL PASSED");
     return g_failed ? 1 : 0;
 }

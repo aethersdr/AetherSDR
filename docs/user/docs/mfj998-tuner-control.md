@@ -29,7 +29,7 @@ AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune on
 1. Open **Settings → Radio Setup... → Peripherals**, click **Add** and pick **MFJ-998 IntelliTuner**.
 2. Pick the tuner's port in **Address/Serial Port** and click **Connect**.
 3. Under **MFJ-998 options**, choose what AetherSDR may do:
-   - **Read L, C, antenna and relay** (on by default): reads the tuner's settings, including AUTO / SEMI and StickyTune, while it is idle and the radio is receiving. They are read again after every over, once a minute, and whenever the tuner's power reports show the network or the antenna changing by itself (front panel, memory recall, AUTO).
+   - **Read L, C, antenna and relay** (on by default): reads the tuner's settings, including AUTO / SEMI and StickyTune, while it is idle and the radio is receiving. They are read again after every over, once a minute, and whenever the tuner's power reports show the network, the antenna or AUTO / SEMI changing (front panel, memory recall, AUTO). A change that comes in while AetherSDR is reading the tuner or sending a command is read once that finishes.
    - **Allow TUNE** (off by default): enables the applet's **TUNE** key.
    - **Allow control writes** (off by default): enables the L and C steps, the capacitor side, **BYPASS** / **RESTORE**, antenna, amplifier relay, AUTO / SEMI and **STORE**. With control writes off, AetherSDR writes nothing to the tuner.
 4. The **MFJ** button appears in the applet bar, under **Transmit**, while the port is open.
