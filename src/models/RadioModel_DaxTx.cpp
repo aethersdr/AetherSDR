@@ -294,10 +294,12 @@ void RadioModel::publishDaxTxOwnership()
         && m_daxTxStreamId == 0 && !m_daxTxUncertain && !releasing && !m_daxTxOwnershipIntent;
     if (!(ready && m_daxTxAudioPermit.permitsStream(m_daxTxStreamId))
         && !(unallocated && m_daxTxAudioPermit.allowsStreamCreation())) {
-        const bool hadGrant = !m_daxTxAudioPermit.sameGrant(DaxTxAudioPermit::blocked());
+        // Only losing a stream retires the transmits waiting on it. Leaving
+        // unallocated() is the stream they asked for being created (#8069).
+        const bool hadStream = m_daxTxAudioPermit.forStream();
         m_daxTxAudioPermit.revoke();
         m_daxTxAudioPermit = DaxTxAudioPermit::blocked();
-        if (hadGrant) { retireDaxTxInputs(); }
+        if (hadStream) { retireDaxTxInputs(); }
         if (!self || session != m_daxTxSession || incarnation != m_daxTxIncarnation
             || revision != m_daxTxObservationRevision) { return; }
         if (ready) { m_daxTxAudioPermit = DaxTxAudioPermit::confirmed(m_daxTxStreamId); }

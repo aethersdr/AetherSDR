@@ -9112,6 +9112,39 @@ set_tests_properties(ax25_conok_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 60)
 
+# #8069: the first transmit on a Flex with no dax_tx stream yet, through the real
+# AX.25 window, RX playback and voice keyer. A fake Flex, no radio socket; real
+# waits, about 9 s.
+add_executable(dax_tx_first_stream_test
+    tests/dax_tx_first_stream_test.cpp
+    src/gui/Ax25HfPacketDecodeDialog.cpp
+    src/gui/RxPlaybackTransmitter.cpp
+    src/gui/TncTerminalWidget.cpp
+    src/gui/AprsRateGraph.cpp
+    src/gui/DStarAccessibility.cpp
+    src/gui/DStarModemPage.cpp
+    src/gui/Data2gMonitorPage.cpp
+    src/gui/HfGatewayPage.cpp
+    src/gui/AprsMessagesDialog.cpp
+    src/gui/AprsSymbolIcons.cpp
+    src/gui/CanonPrompt.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(dax_tx_first_stream_test PRIVATE src tests)
+target_link_libraries(dax_tx_first_stream_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Multimedia)
+set_target_properties(dax_tx_first_stream_test PROPERTIES AUTOMOC ON)
+add_test(NAME dax_tx_first_stream_test COMMAND dax_tx_first_stream_test)
+set_tests_properties(dax_tx_first_stream_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
 add_executable(cwx_speed_modifier_test
     tests/cwx_speed_modifier_test.cpp
     src/models/CwxModel.cpp
