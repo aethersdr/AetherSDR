@@ -270,7 +270,8 @@ bool FlexWaveformStream::emitOn(quint32 streamId, std::span<const float> mono) {
     const qint64 sent = d->socket->writeDatagram(pkt, d->radioAddr, kVitaOutPort);
     if (sent != pkt.size()) {
         d->stats.emitFailed++;
-        qCWarning(lcFlexWaveformRx) << "emit short write" << sent << "of" << pkt.size();
+        qCWarning(lcFlexWaveformRx) << "emit short write" << sent << "of" << pkt.size()
+                                    << d->socket->error() << d->socket->errorString();
         return false;
     }
     d->stats.emitted++;

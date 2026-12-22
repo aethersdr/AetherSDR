@@ -106,7 +106,9 @@ public slots:
     // ─── codec → transport ─────────────────────────────────────────────────
     //
     // Decoded speech, to be heard on the slice. Goes out on rx_stream_IN
-    // (§7.1 E1) as duplicated stereo audio (§7.1 E2).
+    // (§7.1 E1) as duplicated stereo audio (§7.1 E2), one packet per packet
+    // the radio sends (FlexWaveformRxPacer), with its pauses made truly silent
+    // (FlexWaveformSilenceGate).
     void submitDecodedAudio(const std::vector<float>& mono);
 
     // Modulated passband, to be transmitted. Out on tx_stream_IN, same rules.
@@ -144,6 +146,7 @@ signals:
 private:
     void onRegistered(const WaveformStreams& streams);
     void onTxClockPacket(int samples);
+    void onRxClock(int samples);
     void driveDrain();
     void setTxState(TxState next);
     void finishDrain(const char* why);

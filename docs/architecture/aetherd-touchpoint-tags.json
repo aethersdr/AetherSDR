@@ -47,6 +47,18 @@
   "split": "",
   "confidence": "high"
  },
+ "core/backends/flex/FlexWaveformRxPacer.h": {
+  "tag": "vendor(flex)",
+  "note": "Paces a hosted waveform's decoded audio to one packet per rx_stream_in packet. Plain C++, used only by FlexWaveformTransport.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformSilenceGate.h": {
+  "tag": "vendor(flex)",
+  "note": "Zeroes the pauses in a hosted waveform's decoded audio, which the radio otherwise amplifies. Plain C++, used only by FlexWaveformTransport.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/backends/flex/FlexWaveformStream.h": {
   "tag": "vendor(flex)",
   "note": "SmartSDR waveform VITA-49 passband UDP: FlexLib PCCs, stream ids, packet counters.",

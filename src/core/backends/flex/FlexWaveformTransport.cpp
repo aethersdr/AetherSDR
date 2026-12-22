@@ -5,6 +5,8 @@
 #include <QLoggingCategory>
 #include <QTimer>
 
+#include "core/backends/flex/FlexWaveformRxPacer.h"
+#include "core/backends/flex/FlexWaveformSilenceGate.h"
 #include "core/backends/flex/FlexWaveformStream.h"
 
 namespace AetherSDR {
@@ -40,6 +42,9 @@ struct FlexWaveformTransport::Private {
     QElapsedTimer drainDeadline;  // started once per drain; nothing restarts it
     qint64        ticksEmitted = 0;
     int           tailTimeoutMs = kDefaultTailTimeoutMs;
+
+    FlexWaveformSilenceGate silenceGate;
+    FlexWaveformRxPacer     rxPacer;
 };
 
 FlexWaveformTransport::FlexWaveformTransport(QObject* parent)
@@ -56,6 +61,10 @@ FlexWaveformTransport::FlexWaveformTransport(QObject* parent)
     // X2 conjugation, so there is nothing left for the transport to do to it.
     connect(d->stream, &FlexWaveformStream::rxPassband,
             this, &FlexWaveformTransport::rxPassband);
+    connect(d->stream, &FlexWaveformStream::rxPassband, this,
+            [this](const std::vector<std::complex<float>>& block) {
+        onRxClock(static_cast<int>(block.size()));
+    });
 
     // §7.1 T1 — the radio's packets ARE the transmit clock.
     connect(d->stream, &FlexWaveformStream::txClockPacket,
@@ -100,6 +109,12 @@ void FlexWaveformTransport::stop() {
     d->provider->removeWaveform();
     d->stream->close();
     setTxState(TxState::Idle);
+    if (const auto s = d->rxPacer.stats(); s.underruns > 0 || s.droppedSamples > 0) {
+        qCDebug(lcFlexWaveformTx) << "receive audio: ran dry" << s.underruns << "times, dropped"
+                                  << s.droppedSamples << "samples";
+    }
+    d->rxPacer = {};
+    d->silenceGate.reset();
 }
 
 void FlexWaveformTransport::onRegistered(const WaveformStreams& streams) {
@@ -274,7 +289,13 @@ void FlexWaveformTransport::submitDecodedAudio(const std::vector<float>& mono) {
     if (mono.empty()) return;
     // §7.1 E1/E2 — inbound id, stereo audio, no conjugation. All of that lives
     // in the stream; the transport must not "help" by pre-converting.
-    d->stream->emitRxReturn(mono);
+    d->rxPacer.push(d->silenceGate.process(mono));
+}
+
+// The radio's receive packets are its sample clock: 128 samples in is room for
+// 128 samples out.
+void FlexWaveformTransport::onRxClock(int samples) {
+    if (samples > 0) d->stream->emitRxReturn(d->rxPacer.pull(static_cast<std::size_t>(samples)));
 }
 
 void FlexWaveformTransport::submitModulatedAudio(const std::vector<float>& mono) {

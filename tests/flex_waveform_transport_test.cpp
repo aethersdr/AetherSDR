@@ -19,17 +19,23 @@
 // checking the stream received no datagrams at all during the drain. That is
 // the difference between testing the tail and testing the transmitter.
 
+#include <algorithm>
 #include <vector>
 
+#include <QNetworkDatagram>
 #include <QSignalSpy>
 #include <QUdpSocket>
 #include <QtEndian>
 #include <QtTest>
 
+#include "core/backends/flex/FlexWaveformRxPacer.h"
+#include "core/backends/flex/FlexWaveformSilenceGate.h"
 #include "core/backends/flex/FlexWaveformStream.h"
 #include "core/backends/flex/FlexWaveformTransport.h"
 
 using AetherSDR::FlexWaveformProvider;
+using AetherSDR::FlexWaveformRxPacer;
+using AetherSDR::FlexWaveformSilenceGate;
 using AetherSDR::FlexWaveformStream;
 using AetherSDR::FlexWaveformTransport;
 
@@ -42,6 +48,7 @@ const char* kCreateReply =
     "byte_stream_in_id=0X80100002 byte_stream_out_id=0X100002";
 
 constexpr quint32 kTxStreamIn = 0x81000005u;
+constexpr quint32 kRxStreamIn = 0x81000004u;
 
 AetherSDR::WaveformSpec testSpec() {
     AetherSDR::WaveformSpec spec;
@@ -69,17 +76,25 @@ FlexWaveformProvider::CommandSink makeSink(QStringList* log) {
 }
 
 // One tx_stream_in datagram, as the radio would send it: type 3, 128 samples.
-QByteArray txClockDatagram(int count) {
+QByteArray txClockDatagram(int count, quint32 streamId = kTxStreamIn) {
     QByteArray d;
     d.resize(28 + 128 * 8);
     d.fill('\0');
     char* p = d.data();
     const quint32 word0 = 0x30000000u | (static_cast<quint32>(count & 0x0F) << 16);
     qToBigEndian(word0, p);
-    qToBigEndian(kTxStreamIn, p + 4);
+    qToBigEndian(streamId, p + 4);
     qToBigEndian(quint32(0x001C2Du), p + 8);
     qToBigEndian(quint32(FlexWaveformStream::kPccIfNarrow), p + 12);
     return d;
+}
+
+// A block as the codec hands it over, counting up from `from` so any sample
+// lost, repeated or moved shows.
+std::vector<float> ramp(int from, int count) {
+    std::vector<float> v;
+    for (int i = 0; i < count; ++i) v.push_back(static_cast<float>(from + i));
+    return v;
 }
 
 }  // namespace
@@ -99,6 +114,15 @@ private slots:
     void cancelReleasesPttAndStopsEmitting();// §7.1 T8
     void unkeyWithoutKeyStillAnswers();
     void ignoresTxClockFromAnotherHost();    // Principle VII
+    void pacerKeepsBurstyAudioWhole();
+    void pacerRefillsAfterRunningDry();
+    void pacerPlaysAudioTooShortToFillIt();
+    void pacerDropsTheOldestWhenTooFarBehind();
+    void pausesBecomeTrueSilence();
+    void theGateLeavesSpeechAlone();
+    void theGateDoesNotClick();
+    void whatTheRadioGetsIsGated();
+    void steadySendsOnePacketPerPacketReceived();
 };
 
 void FlexWaveformTransportTest::bindsBeforeRegisteringAndUdpPortIsLast() {
@@ -390,6 +414,150 @@ void FlexWaveformTransportTest::ignoresTxClockFromAnotherHost() {
     for (int i = 3; i < 5; ++i)
         other.writeDatagram(txClockDatagram(i), QHostAddress::LocalHost, port);
     QTRY_COMPARE(tickSpy.count(), 2);
+}
+
+// 960 samples every 7.5 packets, the shape the codec produces: once playing, the
+// output is the input with nothing missing and no silence in it.
+void FlexWaveformTransportTest::pacerKeepsBurstyAudioWhole() {
+    FlexWaveformRxPacer pacer;
+    std::vector<float> heard;
+    int decoded = 1;
+    int owed = 0;
+    for (int packet = 0; packet < 300; ++packet) {
+        owed += 128;
+        if (owed >= 960) {
+            owed -= 960;
+            pacer.push(ramp(decoded, 960));
+            decoded += 960;
+        }
+        const auto out = pacer.pull(128);
+        QCOMPARE(out.size(), std::size_t(128));
+        heard.insert(heard.end(), out.begin(), out.end());
+    }
+    const auto first = std::find_if(heard.begin(), heard.end(), [](float s) { return s != 0.0f; });
+    const std::vector<float> played(first, heard.end());
+    // Two 40 ms blocks to fill it, so sound starts within 100 ms.
+    QVERIFY(first - heard.begin() <= 2400);
+    QCOMPARE(played, ramp(1, static_cast<int>(played.size())));
+    QCOMPARE(pacer.stats().underruns, std::size_t(0));
+}
+
+void FlexWaveformTransportTest::pacerRefillsAfterRunningDry() {
+    FlexWaveformRxPacer pacer;
+    pacer.push(ramp(1, 1440 + 40));
+    for (int i = 0; i < 11; ++i) pacer.pull(128);
+    // 72 left: they still play, then silence.
+    const auto last = pacer.pull(128);
+    QCOMPARE(last[71], 1480.0f);
+    QCOMPARE(last[72], 0.0f);
+    QCOMPARE(pacer.stats().underruns, std::size_t(1));
+    // One more block is not enough to start again; two are.
+    pacer.push(ramp(1, 960));
+    QCOMPARE(pacer.pull(128)[0], 0.0f);
+    pacer.push(ramp(961, 960));
+    QCOMPARE(pacer.pull(128), ramp(1, 128));
+}
+
+void FlexWaveformTransportTest::pacerPlaysAudioTooShortToFillIt() {
+    FlexWaveformRxPacer pacer;
+    pacer.push(ramp(1, 960));
+    int silent = 0;
+    while (silent < 100 && pacer.pull(128)[0] == 0.0f) ++silent;
+    QCOMPARE(silent, 29);
+}
+
+void FlexWaveformTransportTest::pacerDropsTheOldestWhenTooFarBehind() {
+    FlexWaveformRxPacer pacer;
+    pacer.push(ramp(1, 6000));
+    QCOMPARE(pacer.depth(), std::size_t(6000));
+    pacer.push(ramp(6001, 1));
+    QCOMPARE(pacer.depth(), std::size_t(1440));
+    QCOMPARE(pacer.stats().droppedSamples, std::size_t(4561));
+    QCOMPARE(pacer.pull(1)[0], 4562.0f);
+}
+
+// -100 dBFS is what the codec leaves in a pause.
+void FlexWaveformTransportTest::pausesBecomeTrueSilence() {
+    const std::vector<float> speech(128, 0.1f), residue(128, 1.0e-5f), silence(128, 0.0f);
+    FlexWaveformSilenceGate gate;
+    QCOMPARE(gate.process(residue), silence);  // closed until there is speech
+    gate.process(speech);
+    // Held for 20 ms, faded out over one block, then nothing at all.
+    for (int i = 0; i < 4; ++i) QCOMPARE(gate.process(residue), residue);
+    const auto fade = gate.process(residue);
+    QVERIFY(fade.front() > 0.9e-5f);
+    QCOMPARE(fade.back(), 0.0f);
+    for (int i = 0; i < 50; ++i) QCOMPARE(gate.process(residue), silence);
+}
+
+void FlexWaveformTransportTest::theGateLeavesSpeechAlone() {
+    // -70 dBFS: a quiet word ending, above the threshold.
+    const std::vector<float> loud(128, 0.1f), faint(128, 3.2e-4f), residue(128, 1.0e-5f);
+    FlexWaveformSilenceGate gate;
+    gate.process(loud);
+    for (int i = 0; i < 50; ++i) QCOMPARE(gate.process(faint), faint);
+    // A dip shorter than the hold does not close it, however often it happens.
+    for (int i = 0; i < 20; ++i) {
+        for (int k = 0; k < 4; ++k) QCOMPARE(gate.process(residue), residue);
+        QCOMPARE(gate.process(loud), loud);
+    }
+}
+
+void FlexWaveformTransportTest::theGateDoesNotClick() {
+    const std::vector<float> loud(128, 0.1f);
+    FlexWaveformSilenceGate gate;
+    const auto first = gate.process(loud);
+    QCOMPARE(first[0], 0.0f);
+    for (std::size_t i = 1; i < first.size(); ++i) QVERIFY(first[i] - first[i - 1] < 0.004f);
+    // Full level again within the ramp, so the word's start is kept.
+    QCOMPARE(first[32], 0.1f);
+}
+
+void FlexWaveformTransportTest::steadySendsOnePacketPerPacketReceived() {
+    FlexWaveformTransport t;
+    t.setCommandSink(makeSink(nullptr));
+    t.setRadioAddress(QHostAddress::LocalHost);
+    t.stream()->setSettleMs(0);
+    QVERIFY(t.start(testSpec(), 0));
+
+    // Decoded audio alone sends nothing: it waits for the radio's clock.
+    for (int i = 0; i < 20; ++i) t.submitDecodedAudio(std::vector<float>(128, 0.1f));
+    QCOMPARE(t.stream()->stats().emitted, quint64(0));
+
+    QUdpSocket radio;
+    for (int i = 0; i < 5; ++i)
+        radio.writeDatagram(txClockDatagram(i, kRxStreamIn), QHostAddress::LocalHost,
+                            t.stream()->boundPort());
+    QTRY_COMPARE(t.stream()->stats().accepted, quint64(5));
+    QCOMPARE(t.stream()->stats().emitted, quint64(5));
+}
+
+// Read off the wire, so it covers the gate, the pacer and the order they run in.
+void FlexWaveformTransportTest::whatTheRadioGetsIsGated() {
+    QUdpSocket radio;
+    if (!radio.bind(QHostAddress::LocalHost, FlexWaveformStream::kVitaOutPort))
+        QSKIP("UDP port 4991 is in use on this machine");
+    FlexWaveformTransport t;
+    t.setCommandSink(makeSink(nullptr));
+    t.setRadioAddress(QHostAddress::LocalHost);
+    t.stream()->setSettleMs(0);
+    QVERIFY(t.start(testSpec(), 0));
+
+    // A pause as the codec leaves it, then speech: 12 packets of each.
+    for (int i = 0; i < 12; ++i) t.submitDecodedAudio(std::vector<float>(128, 1.0e-5f));
+    for (int i = 0; i < 12; ++i) t.submitDecodedAudio(std::vector<float>(128, 0.1f));
+    int silent = 0;
+    int loud = 0;
+    for (int i = 0; i < 24; ++i) {
+        radio.writeDatagram(txClockDatagram(i, kRxStreamIn), QHostAddress::LocalHost,
+                            t.stream()->boundPort());
+        QTRY_VERIFY(radio.hasPendingDatagrams());
+        const QByteArray payload = radio.receiveDatagram().data().mid(28);
+        QCOMPARE(payload.size(), 128 * 8);
+        if (payload.count('\0') == payload.size()) ++silent; else ++loud;
+    }
+    QCOMPARE(silent, 12);
+    QCOMPARE(loud, 12);
 }
 
 QTEST_MAIN(FlexWaveformTransportTest)
