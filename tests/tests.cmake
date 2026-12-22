@@ -3982,6 +3982,22 @@ if(AETHER_BUILD_SPECTRUM_GESTURE_TEST)
     set_tests_properties(tx_waterfall_mask_filter_drag_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
 
+    add_executable(aether_dsp_selection_persistence_test
+        tests/aether_dsp_selection_persistence_test.cpp ${_spectrum_gesture_sources})
+    target_include_directories(aether_dsp_selection_persistence_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(aether_dsp_selection_persistence_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_DEFINITIONS>)
+    target_compile_options(aether_dsp_selection_persistence_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_OPTIONS>)
+    target_link_libraries(aether_dsp_selection_persistence_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,LINK_LIBRARIES> Qt6::Test)
+    add_test(NAME aether_dsp_selection_persistence_test
+        COMMAND aether_dsp_selection_persistence_test)
+    set_tests_properties(aether_dsp_selection_persistence_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1"
+        TIMEOUT 180)
+
     # Lock view on a real SpectrumWidget: locked gestures change nothing, a
     # dragged slice stops at the hold window. Its own executable for the same
     # reason as above (no librtlsdr needed). Socket-free: no MainWindow.
