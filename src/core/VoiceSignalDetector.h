@@ -19,7 +19,7 @@ struct DetectedVoiceSignal {
 };
 
 // Returns true if a band-plan segment label designates a voice allocation
-// (PHONE, SSB, USB, AM, FM/RPT).
+// (PHONE, SSB, USB, AM, FM/RPT) or an all-mode allocation (ALL, ALLA).
 bool isVoiceSegmentLabel(const QString& label);
 
 // Detects signals in one panadapter's FFT frames. The scratch buffers make an

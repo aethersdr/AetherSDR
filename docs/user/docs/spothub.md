@@ -238,7 +238,9 @@ Comments and application-specific fields are skipped using their declared length
 
 ### Signal History
 
-Shapes the **Signals** and **QRM** markers (the toggles on the top row decide whether they are shown):
+Signal History looks for voice signals in the active band plan’s voice and all-mode segments, including **ALL** in the IARU plans and **ALLA** in the Swedish SSA plan.
+
+This section controls the **Signals** and **QRM** markers (the toggles on the top row decide whether they are shown):
 
 - **Marker Lifetime** — 15–300 s, default 60. How long an inactive marker stays.
 - **QRM Gate** — 3–30 s, default 6. How long a narrow carrier or wideband signal must persist before it counts as QRM.
