@@ -36,6 +36,16 @@ Four of the ten files: `rade_text.{cpp,h}`, `audio_spin_mutex.h` and
 - `freedv_sanitizers.h` carried a GPL notice; upstream relicensed it BSD-2-Clause,
   like the rest of the tree.
 
+## Licence of the ten files
+
+Upstream's `LICENSES/README.md` lists the files in that repo that are not
+BSD-2-Clause: websocketpp and the two headers derived from it
+(`ulog_logger.h`, `websocketpp_config.h`), yyjson, `src/util/logging/ulog.{c,h}`
+(microlog, MIT) and `src/util/timespec.{c,h}`. None of the ten vendored files is
+on that list (checked at v2.0.0). Our `util/logging/ulog.h` has the same name as
+one that is, but it is our own shim and shares no code with it. Check the list
+again at every re-vendor.
+
 ## Why this is a SEPARATE tree from `third_party/radae_v2`
 
 Different upstream, different release cadence. `radae_v2` is the **codec**

@@ -261,8 +261,10 @@ void RadeV2Controller::activate(int sliceId)
     updateTxRouting();
 
     // Layer 3: MOX edges and PTT intent. Keying takes media authority from
-    // TxCoordinator; an unkey with no interception (hardware PTT, interlock)
-    // still has to drain the tail. Layer 2 is onReadyToUnkey().
+    // TxCoordinator. Transmit ending while an over is still open is an unkey this
+    // class did not finish: an interlock, a stop, the time-out, a lost connection,
+    // or PTT released at the radio. The carrier is already gone or going, so there
+    // is no tail to send and nothing to hold. Layer 2 is onReadyToUnkey().
     m_producer = m_radio.registerTxProducer(m_engine);
     m_pttIntentConn = connect(&m_radio, &RadioModel::localTransmitEngaged, this,
                               &RadeV2Controller::beginOver);
@@ -271,8 +273,13 @@ void RadeV2Controller::activate(int sliceId)
         if (!m_engine) { return; }
         if (tx) {
             beginOver();
-        } else if (!m_unkeyPending && m_txActive) {
-            holdUnkey();
+        } else if (m_txActive) {
+            cancelOver(QStringLiteral("transmit was ended"));
+        }
+    });
+    m_txInhibitConn = connect(&m_radio, &RadioModel::panTransmitInhibitChanged, this, [this] {
+        if (m_unkeyPending && transmitInhibited()) {
+            cancelOver(QStringLiteral("transmit is inhibited"));
         }
     });
 
@@ -304,8 +311,6 @@ void RadeV2Controller::updateTxRouting()
             // Transmit moved away mid-over. The far end loses the end-of-over;
             // an unkey already held must still be let go.
             cancelOver(QStringLiteral("the TX slice moved"));
-            m_txActive = false;
-            setRawMicrophoneContext({});
         }
         // The raw-mic tap: on, AudioEngine emits txRawPcmReady and skips the voice
         // path, which is all V2 wants and nothing any other slice can use.
@@ -327,7 +332,15 @@ void RadeV2Controller::updateTxRouting()
         // Captured, not rebuilt later: it carries the fence for this over.
         m_pttRelease = std::move(release);
         holdUnkey();
+        // The end-of-over never delays a safety unkey (Principle VI).
+        if (transmitInhibited()) { cancelOver(QStringLiteral("transmit is inhibited")); }
     });
+}
+
+bool RadeV2Controller::transmitInhibited() const
+{
+    const SliceModel* slice = m_radio.slice(m_sliceId);
+    return slice && m_radio.panTransmitInhibited(slice->panId());
 }
 
 void RadeV2Controller::beginOver()
@@ -345,15 +358,12 @@ void RadeV2Controller::beginOver()
     QMetaObject::invokeMethod(engine, [engine] { engine->beginTx(); }, Qt::QueuedConnection);
 }
 
+// Only for a release that came through the PTT-off hook, which is the ordinary end
+// of an over. Every forced unkey goes to cancelOver() instead.
 void RadeV2Controller::holdUnkey()
 {
     m_unkeyPending = true;
     m_unkeyDeadline.start();
-    endOverWithoutRelease();
-}
-
-void RadeV2Controller::endOverWithoutRelease()
-{
     setRawMicrophoneContext({});
     if (!m_engine) { return; }
     RADEV2Engine* engine = m_engine;
@@ -371,20 +381,16 @@ void RadeV2Controller::onReadyToUnkey()
     m_txActive = false;
     setRawMicrophoneContext({});
     // The captured release is fenced to the over whose tail just drained, so it
-    // does nothing if that over was superseded. setTransmit(false) covers an
-    // unkey that was never intercepted (hardware PTT, interlock), which brings
-    // no release.
-    const TransmitModel::PttRelease release = std::exchange(m_pttRelease, {});
-    if (release.current()) {
-        release.release();
-    } else if (!release.isCurrent) {
-        m_radio.setTransmit(false);
-    }
+    // does nothing if that over was superseded or already stopped. Never a bare
+    // setTransmit(false): it could end a newer over.
+    std::exchange(m_pttRelease, {}).release();
 }
 
 // Ends the over without its tail, and lets go of an unkey already held.
 void RadeV2Controller::cancelOver(const QString& reason)
 {
+    m_txActive = false;  // first: the release below reports transmit off again
+    setRawMicrophoneContext({});
     request(WaveformSessionRequest::Action::CancelTx, reason);
     onReadyToUnkey();  // no-op if the host answered the cancel; covers a closed session
     if (RADEV2Engine* engine = m_engine) {
@@ -436,6 +442,7 @@ void RadeV2Controller::deactivate()
     m_radio.transmitModel().clearPttOffHook();
     disconnect(m_pttIntentConn);
     disconnect(m_moxConn);
+    disconnect(m_txInhibitConn);
     if (m_unkeyPending) {
         // Leaving RAD2 with the unkey held (a mode change, a disconnect) would
         // otherwise leave the transmitter keyed with nothing left to release it.

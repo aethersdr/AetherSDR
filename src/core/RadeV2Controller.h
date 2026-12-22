@@ -85,9 +85,9 @@ private:
     void updateTxRouting();
     void beginOver();
     void holdUnkey();
-    void endOverWithoutRelease();
     void onReadyToUnkey();
     void cancelOver(const QString& reason);
+    bool transmitInhibited() const;
     void setRawMicrophoneContext(const TxCoordinator::Context& context);
     void applyTxCallsign();
 
@@ -117,6 +117,7 @@ private:
 
     QMetaObject::Connection m_pttIntentConn;
     QMetaObject::Connection m_moxConn;
+    QMetaObject::Connection m_txInhibitConn;
     QMetaObject::Connection m_sliceModeConn;
     QMetaObject::Connection m_sliceTxConn;
 };

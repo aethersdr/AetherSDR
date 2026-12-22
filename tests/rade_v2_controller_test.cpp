@@ -19,6 +19,15 @@
 
 #include <memory>
 
+namespace AetherSDR {
+class TxTimeoutTestAccess {
+public:
+    static void expire(RadioModel& radio) { radio.expireTransmitTimeout(); }
+    // What the backend's disconnected() reaches; a test backend is not wired to it.
+    static void loseConnection(RadioModel& radio) { radio.onDisconnected(); }
+};
+} // namespace AetherSDR
+
 using namespace AetherSDR;
 
 namespace {
@@ -264,6 +273,101 @@ private slots:
         QCOMPARE(unavailable.count(), 1);
         QCOMPARE(unavailable.at(0).at(0).toString(), QStringLiteral("refused"));
         QVERIFY(!b.controller->isRegistered());
+    }
+
+    // The end-of-over hold applies only to the operator's own release. Every
+    // forced unkey drops transmit before the call that forced it returns, sends no
+    // tail, and leaves nothing behind that could end the next over.
+    void aForcedUnkeyIsNeverDelayed_data()
+    {
+        QTest::addColumn<QString>("path");
+        QTest::addColumn<bool>("held");  // the operator had already released
+        for (const char* path : {"interlock", "inhibit", "disconnect", "time-out", "stop",
+                                 "emergency stop", "producer abort"}) {
+            QTest::addRow("%s, mid-over", path) << QString::fromLatin1(path) << false;
+            QTest::addRow("%s, unkey held", path) << QString::fromLatin1(path) << true;
+        }
+    }
+    void aForcedUnkeyIsNeverDelayed()
+    {
+        QFETCH(QString, path);
+        QFETCH(bool, held);
+        Bench b;
+        SliceDelta pan;
+        pan.panId = QStringLiteral("0x40000000");
+        b.radio.slice(0)->applyChanges(pan);
+        const TxCoordinator::Producer producer = b.radio.registerTxProducer();
+        const TxCoordinator::Request request = producer.request();
+        QVERIFY(b.radio.requestProducerPttOn(request, TransmitModel::PttSource::Mox));
+        QVERIFY(b.keyed());
+        QCOMPARE(b.count(Action::BeginTx), 1);
+        // Holds the codec, so only the forced unkey can end the over here.
+        StalledCodec stall(*b.controller);
+        const auto release = [&] {
+            b.radio.requestProducerPttOff(request, TransmitModel::PttSource::Mox);
+        };
+        if (held) {
+            release();
+            QVERIFY2(b.keyed(), "the operator's release was not held for the tail");
+        }
+
+        if (path == QLatin1String("interlock")) {
+            b.radio.transmitModel().setTransmitting(false);
+        } else if (path == QLatin1String("inhibit")) {
+            // An inhibit stops new transmissions and moves the TX slice. It does
+            // not unkey by itself, so mid-over the release must not be held.
+            b.radio.setPanTransmitInhibited(*pan.panId, true, QStringLiteral("receive only"));
+            if (!held) { release(); }
+        } else if (path == QLatin1String("disconnect")) {
+            b.backend->connected = false;
+            TxTimeoutTestAccess::loseConnection(b.radio);
+        } else if (path == QLatin1String("time-out")) {
+            TxTimeoutTestAccess::expire(b.radio);
+        } else if (path == QLatin1String("stop")) {
+            b.radio.cancelLocalTransmit();
+        } else if (path == QLatin1String("emergency stop")) {
+            b.radio.emergencyTransmitStop();
+        } else {
+            b.radio.abortProducerPtt(request, TransmitModel::PttSource::Mox);
+        }
+        QVERIFY2(!b.keyed(), "a forced unkey waited for the end-of-over");
+        // A lost connection has no waveform session left to cancel.
+        const int cancels = path == QLatin1String("disconnect") ? 0 : 1;
+        QCOMPARE(b.count(Action::CancelTx), cancels);
+
+        // Past the deadline, with the codec free to report whatever it still had.
+        QSignalSpy commands(&b.radio.transmitModel(), &TransmitModel::moxCommandIssued);
+        stall.resume();
+        QTest::qWait(900);
+        QCOMPARE(commands.count(), 0);
+        QCOMPARE(b.count(Action::EndTx), 0);
+        QCOMPARE(b.count(Action::TailComplete), 0);
+        QCOMPARE(b.count(Action::CancelTx), cancels);
+    }
+
+    // The same, with the operator keying again straight away.
+    void aForcedUnkeyDoesNotReachTheNextOver_data()
+    {
+        QTest::addColumn<bool>("held");
+        QTest::newRow("mid-over") << false;
+        QTest::newRow("unkey held") << true;
+    }
+    void aForcedUnkeyDoesNotReachTheNextOver()
+    {
+        QFETCH(bool, held);
+        Bench b;
+        b.key();
+        StalledCodec stall(*b.controller);
+        if (held) { b.unkey(); }
+        b.radio.transmitModel().setTransmitting(false);  // interlock
+        QVERIFY(!b.keyed());
+        b.key();
+        QCOMPARE(b.count(Action::BeginTx), 2);
+        stall.resume();
+        QTest::qWait(900);
+        QVERIFY2(b.keyed(), "the stopped over's release ended the new one");
+        QCOMPARE(b.count(Action::EndTx), 0);
+        QCOMPARE(b.count(Action::CancelTx), 1);
     }
 
     void transmitMovingAwayReleasesAHeldUnkey()
