@@ -1770,7 +1770,12 @@ QString TciProtocol::cmdSpot(const QStringList& args)
     kvs["source"] = "TCI";
     if (!color.isEmpty()) kvs["color"] = color;
     if (!comment.isEmpty()) kvs["comment"] = comment;
-    kvs["lifetime_seconds"] = "1800";
+    const auto& settings = AppSettings::instance();
+    int lifetimeSec = settings.value("DxClusterSpotLifetimeSec", 0).toInt();
+    if (lifetimeSec <= 0) {
+        lifetimeSec = settings.value("DxClusterSpotLifetime", 30).toInt() * 60;
+    }
+    kvs["lifetime_seconds"] = QString::number(lifetimeSec);
 
     QMetaObject::invokeMethod(m_model, [model = m_model, kvs]() {
         static int idx = 10000;
