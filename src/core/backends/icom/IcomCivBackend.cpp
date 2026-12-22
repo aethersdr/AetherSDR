@@ -218,7 +218,10 @@ const MemoryProfile* recallableMemoryProfile(const IcomModel* model) noexcept
 
 bool hasThirtyDbCompression(MeterCalibration calibration) noexcept
 {
-    return calibration == MeterCalibration::Ic7300Mk2 || calibration == MeterCalibration::Ic7851;
+    return calibration == MeterCalibration::Ic7300Mk2
+        || calibration == MeterCalibration::Ic7851
+        || calibration == MeterCalibration::Ic7610
+        || calibration == MeterCalibration::Ic7760;
 }
 
 bool supportsTransmitFrequencyCheck(const IcomModel* model) noexcept

@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <cmath>
+#include <optional>
 #include <type_traits>
 
 namespace AetherSDR {
@@ -78,6 +79,23 @@ double fwdPowerDecayTauSec()
 {
     static const double kTau = -kFwdPowerRefDtSec / std::log(1.0 - kFwdPowerLegacyDecayAlpha);
     return kTau;
+}
+
+bool isRelativePowerUnit(const QString& unit)
+{
+    return unit.compare(QLatin1String("Percent"), Qt::CaseInsensitive) == 0;
+}
+
+std::optional<float> directionalPowerWatts(const QString& unit, float value)
+{
+    if (isRelativePowerUnit(unit)) {
+        return std::nullopt;
+    }
+    if (unit.compare(QLatin1String("Watts"), Qt::CaseInsensitive) == 0
+        || unit.compare(QLatin1String("W"), Qt::CaseInsensitive) == 0) {
+        return value;
+    }
+    return std::pow(10.0f, value / 10.0f) / 1000.0f;
 }
 
 float compressionValueForGauge(float compPeakDb, float maximumDb)
@@ -1019,6 +1037,11 @@ bool MeterModel::swrSampleLive(qint64 swrMaxAgeMs) const
         && swrAge <= swrMaxAgeMs;
     if (!swrFresh)
         return false;
+    if (isRelativePowerUnit(m_fwdPwrUnit)) {
+        const qint64 relativeAge = valueAgeMs(m_fwdPwrIdx);
+        return relativeAge >= 0 && relativeAge <= kDirectionalMeterFreshnessMs
+            && m_values.value(m_fwdPwrIdx, 0.0f) > 0.0f;
+    }
     // Backend never published forward power (HL2): SWR self-gates upstream.
     if (m_lastFwdPowerUpdateMs == 0)
         return true;
@@ -1279,7 +1302,6 @@ void MeterModel::applyValues(const QVector<quint16>& ids, const QVector<Value>& 
         } else if (idx == m_fwdPwrIdx) {
             m_lastTxMeterUpdateMs = packetUpdatedMs;
             m_lastTxMeterReceivedNs = receipt.monotonicNs;
-            m_lastFwdPowerUpdateMs = m_lastTxMeterUpdateMs;
             // HONOUR THE DECLARED UNIT. This used to convert unconditionally
             // from dBm, which is right for a Flex or an HL2 and wrong for any
             // backend that publishes watts directly — an IC-705 reporting 5 W
@@ -1287,27 +1309,25 @@ void MeterModel::applyValues(const QVector<quint16>& ids, const QVector<Value>& 
             //
             // dBm remains the default for a backend that declares nothing,
             // because that is what every backend predating this field meant.
-            const bool alreadyWatts =
-                m_fwdPwrUnit.compare(QLatin1String("Watts"), Qt::CaseInsensitive) == 0
-                || m_fwdPwrUnit.compare(QLatin1String("W"), Qt::CaseInsensitive) == 0;
-            float watts = alreadyWatts ? v : std::pow(10.0f, v / 10.0f) / 1000.0f;
-            m_fwdPowerInstant = watts;
-            fwdInstantChanged = true;
+            if (const std::optional<float> watts = directionalPowerWatts(m_fwdPwrUnit, v)) {
+                m_lastFwdPowerUpdateMs = m_lastTxMeterUpdateMs;
+                m_fwdPowerInstant = *watts;
+                m_fwdPower.update(*watts, receipt.monotonicNs);
+                fwdInstantChanged = true;
+            }
             directionalChanged = true;
-            m_fwdPower.update(watts, receipt.monotonicNs);
             txChanged = true;
         } else if (idx == m_refPwrIdx) {
             m_lastTxMeterUpdateMs = packetUpdatedMs;
             m_lastTxMeterReceivedNs = receipt.monotonicNs;
-            m_lastReflectedPowerUpdateMs = m_lastTxMeterUpdateMs;
             // REFPWR is an independent directional-coupler reading: keep it in watts and
             // honour the declared unit, as FWDPWR does. MeterSurfaces.h advertises this
             // consumer as accepting Watts, so `liveness` reports unit agreement on it.
-            const bool refAlreadyWatts =
-                m_refPwrUnit.compare(QLatin1String("Watts"), Qt::CaseInsensitive) == 0
-                || m_refPwrUnit.compare(QLatin1String("W"), Qt::CaseInsensitive) == 0;
-            m_reflectedPower = refAlreadyWatts ? v : std::pow(10.0f, v / 10.0f) / 1000.0f;
-            directionalChanged = true;
+            if (const std::optional<float> watts = directionalPowerWatts(m_refPwrUnit, v)) {
+                m_lastReflectedPowerUpdateMs = m_lastTxMeterUpdateMs;
+                m_reflectedPower = *watts;
+                directionalChanged = true;
+            }
         } else if (idx == m_swrIdx) {
             m_lastTxMeterUpdateMs = packetUpdatedMs;
             m_lastTxMeterReceivedNs = receipt.monotonicNs;
