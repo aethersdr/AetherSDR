@@ -23,7 +23,8 @@ slice's normal audio, and clocks transmit audio from AetherSDR when the operator
 
 The codec is FreeDV's `rade_c` v2.0.0, vendored and built in-tree with no network access at
 build time. The callsign channel is FreeDV's own implementation from `freedv-backend`. Everything
-is behind `ENABLE_RADE_V2`, which defaults OFF.
+is behind `ENABLE_RADE_V2`. The implementation PR turns it on by default, which turns V1 off in
+every build: the hard cut from V1 to V2 (§6 decision 6).
 
 The scope is Flex only, which is where V1 is today. The work is layered so that the codec and the
 `RAD2` controller know nothing about Flex, and the backend seam they use is not RADE-specific. A
@@ -39,7 +40,8 @@ second backend could host `RAD2` by implementing that seam, with no change to th
 - **No slice muting, no mode the radio does not know about, and no second audio path.** These are
   the three things wrong with V1's integration (§3.1).
 - Keep the radio protocol below `IRadioBackend` and the codec above it.
-- Leave RADE V1 shipping and unmodified.
+- Leave RADE V1 unmodified until it is removed. V2 replaces V1, as it does in FreeDV 3.0.0 (§6
+  decision 6, §14).
 
 **Non-goals for this work**
 - Backends other than Flex. None can carry voice TX on a per-slice port today (§12).
@@ -47,8 +49,7 @@ second backend could host `RAD2` by implementing that seam, with no change to th
 - SmartLink. A deliberate trade-off against V1, which does run over SmartLink. A VPN to the
   radio's network gives remote stations a LAN connection (§6 decision 11).
 - FreeDV's on-radio `freedv-flex` container. It is FreeDV's product and coexists with this work.
-- FreeDV Reporter for V2. It is now unblocked, and it is a separate follow-up (§9.3).
-- Building V1 and V2 into one binary. A follow-up (§16 Q9).
+- Shipping V1 and V2 together. V2 replaces V1 (§16 Q9).
 
 ## 3. Background
 
@@ -90,7 +91,13 @@ V1 and V2 do not decode each other.
 
 - **Codec:** `freedv/rade_c`, tag `v2.0.0` (`9d7a950d`, 2026-12-17), API version 2.5. FreeDV now
   calls V1 and V2 **stable waveforms**: any change to the waveform or the model ships as a new
-  mode, not as an update to an existing one. The C port began as `drowe67/radae_nopy` branch
+  mode, not as an update to an existing one. That freezes the formats; it does not keep V1 in
+  the applications. `rade_c` still implements both, and opens V1 unless `RADE_MODE_V2` is set.
+- **FreeDV 3.0.0 is a hard cut from V1 to V2.** Its release notes: "Remove RADEV1 in favour of
+  RADEV2" (freedv-gui #1664), and "Legacy FreeDV modes (700D/700E/1600) have been removed due to
+  low use, as has RADEV1 in favour of RADEV2. FreeDV 2.4.x is still available if one wishes to
+  operate these modes." The plan was stated in freedv-gui #1392 (2026-06-12):
+  "'Start Modem' will only start RADEV2 with no ability to override." No release ships both. The C port began as `drowe67/radae_nopy` branch
   `dr-radev2`, which is frozen at the commit `rade_c`'s history starts from.
 - **Callsign channel:** `freedv/freedv-backend`, tag `v2.0.0` (`43761e38`, 2026-12-21).
 - **FreeDV 3.0:** `freedv-gui` `v3.0.0` (2026-12-22) builds `freedv-backend` `v2.0.0`, which builds
@@ -161,9 +168,11 @@ Each decision cites the measurement or source that settles it.
    alike. On-radio containers are 8000-class only and are FreeDV's to ship.
 5. **`RAD2` is registered through `DigitalVoiceModeRegistry`**, as D-STAR is, so claiming, releasing
    and restoring the mode is owned in one place and cannot strand a slice (§7.1 G5).
-6. **V1 is left as it is.** No shared base class, no changes to V1's wiring. V1 and V2 cannot yet be
-   linked into one binary (§11), so a V2 build leaves V1 out. FreeDV now treats both as stable,
-   so V1 is not scheduled for removal; building both together is a follow-up (§16 Q9).
+6. **V2 replaces V1, as in FreeDV 3.0.0.** V1 and V2 cannot be linked into one binary (§11), so a
+   build has one or the other and no shipped build has both. The implementation PR makes the cut by
+   turning `ENABLE_RADE_V2` on by default. V1's code is not modified; it stays in the tree, unbuilt,
+   until a follow-up PR deletes it (§14). Operators who need V1 stay on the last release that has
+   it, as FreeDV points V1 users to 2.4.x.
 7. **The codec and the transport meet at a typed seam on `IRadioBackend`**: `WaveformSpec`,
    `WaveformSessionRequest`, `WaveformSessionEvent`, `WaveformRxBlock` and three signals. The seam
    says nothing about RADE (§7.2).
@@ -197,7 +206,7 @@ Each decision cites the measurement or source that settles it.
 
 ## 7. Components and placement
 
-All new code is behind `ENABLE_RADE_V2` (default OFF), except the backend seam and the Flex
+All new code is behind `ENABLE_RADE_V2`, except the backend seam and the Flex
 transport, which are built in every configuration so that they and their tests stay compiled.
 
 | Component | Location | Role |
@@ -564,27 +573,39 @@ addition.
 
 ### 9.3 FreeDV Reporter
 
-RADE V1 reports to the public FreeDV Reporter map (`FreeDvClient`, PR #2173). **V2 reports nothing
-in this work**, and that is a scoping decision, not a gap: nothing now blocks it.
+RADE V1 reports to the public FreeDV Reporter map (`FreeDvClient`, PR #2173). **V2 reports in the
+implementation PR.** V2 replaces V1 there (§6 decision 6), so leaving it out would take reporting
+away from every RADE operator, and nothing now blocks it:
 
 | Earlier blocker | Now |
 |---|---|
 | A trustworthy far-end callsign | Met. A decoded callsign is an LDPC codeword that converged, passed CRC-8 and won its sweep, stronger evidence than V1's EOO CRC |
-| An agreed mode string | Met. freedv-backend `v2.0.0` `docs/reporting-protocol.md` lists `"RADEV2"` as a valid mode. `FreeDvClient` already takes the mode as a parameter (`setReportingMode()`, default `"RADEV1"`) |
-| FreeDV discouraging on-air V2 use | Gone. V2 is released and FreeDV calls it stable |
+| An agreed mode string | Met. freedv-backend `v2.0.0` `docs/reporting-protocol.md` lists `"RADEV2"` as a valid mode. `FreeDvClient` already takes the mode as a parameter (`setReportingMode()`, default `"RADEV1"`, no caller yet) |
+| FreeDV discouraging on-air V2 use | Gone. V2 is released, FreeDV calls it stable, and freedv-gui 3.0.0 reports it |
 
-**What the follow-up must do differently from V1:**
+**What V2 reports, and how it differs from V1:**
 
-- **Gate on SNR as well as sync.** A conjugated or mistuned V2 signal acquires and stays acquired
-  (§7.1b). Off frequency by 30–140 Hz, the receiver produced *more* synced blocks than on
-  frequency (489 against 394) while mean SNR fell to about 7 dB (§10.13). V1's sync-only gate
-  would report signals we are not decoding. Stage one: sync, an SNR floor taken from real decodes,
-  and a short dwell. Stage two: a validated callsign.
+- **Mode `"RADEV2"`**, set through `setReportingMode()` when `RAD2` starts reporting.
+- **Only a whole callsign.** V2's text channel carries free text, not just a callsign. A received
+  text is reported only if all of it is a callsign in amateur format, the rule freedv-gui 3.0.0
+  applies (`Callsign::IsValid`, PR #1670) and the server enforces (freedv-backend#91). Matching a
+  callsign-shaped part of the text once reported "109HA2376" as "109HA". Text that fails is shown
+  in the applet and not reported.
 - **Drop V1's EOO trigger.** V1 reports immediately when the EOO callsign decodes, because sync
-  drops soon after. V2's EOO carries no data, and the callsign is continuous, so periodic
-  reporting fits better.
-- **Reuse the rest:** station presence, `freq_change`, `tx_report`, the tune/ATU guard from #2173,
-  and the refusal to start with an empty callsign or grid.
+  drops soon after. V2's EOO carries no data and its callsign repeats through the over. V2 reports
+  immediately on a new callsign, a new frequency, or the first decode after sync is gained, and the
+  existing 1 s report carries it after that. This is freedv-gui 3.0.0's cadence.
+- **Gate the 1 s report on SNR as well as sync.** Here AetherSDR is stricter than freedv-gui, whose
+  report needs sync only. A conjugated or mistuned V2 signal acquires and stays acquired (§7.1b).
+  Off frequency by 30–140 Hz, the receiver produced *more* synced blocks than on frequency (489
+  against 394) while mean SNR fell to about 7 dB (§10.13). A sync-only gate would report signals we
+  are not decoding. The gate is sync plus an SNR floor taken from real decodes, with a short dwell.
+  A validated callsign needs no extra gate.
+- **`freq_change` gains `sideband`.** Protocol version 2 always sends it, and again whenever it
+  changes. `FreeDvClient` omits it today, for V1 too. `RAD2` is upper sideband in this PR, so the
+  value is `"USB"` until LSB lands (§16 Q10).
+- **Reuse the rest:** station presence, `tx_report`, the tune/ATU guard from #2173, and the
+  refusal to start with an empty callsign or grid.
 - If several slices could report, `RAD2` joins the existing priority order rather than getting a
   path of its own.
 
@@ -1274,7 +1295,7 @@ end to end. It does not re-test the low-level case, since the Flex delivers its 
 
 The telemetry gap this test exposed is closed. Sync, SNR, frequency offset and decoded callsign now
 reach the VFO indicator and the RADE applet (`MainWindow_DigitalModes.cpp:427-447`). FreeDV Reporter
-is the remaining consumer and is a follow-up (§9.3).
+is the remaining consumer, and the implementation PR connects it (§9.3).
 
 ### 10.21 The vendored library: `rade_c` v2.0.0
 
@@ -1389,9 +1410,8 @@ audio.
 
 **V1 and V2 cannot be linked together.** Both trees define `rade_open`, `rade_tx`, `rade_rx` and
 the `rade_text_*` callsign functions, so linking both is a duplicate-symbol error. `ENABLE_RADE_V2=ON`
-therefore sets `ENABLE_RADE` OFF, with a configure message. Building both (§16 Q9) needs the shared
-symbols resolved, for example by serving both modes from one `rade_c` tree as FreeDV does, and
-`rade_phase_renorm_test` kept working against V1's internals.
+therefore sets `ENABLE_RADE` OFF, with a configure message. Making them coexist is not planned:
+V2 replaces V1 (§6 decision 6), so the collision disappears when V1 is deleted.
 
 **CPU dispatch.** Every V2 `rade_c` source does `#include "config.h"` unconditionally. Until
 `807dca465` that include found Mosquitto's `config.h`, so the V2 sources compiled without Opus's
@@ -1471,15 +1491,20 @@ changes, and it is not evidence for or against a build change.
 1. **Done:** development on the fork, rebased on current `main`; the backend refactor; the rade_c
    v2.0.0 re-vendor; the CPU-dispatch fix; Windows and Linux builds with V2 on and off.
 2. **The `[RFC]` issue.** No PR before it is approved (GOVERNANCE).
-3. **The implementation PR, opened as a draft**, with a CI job that builds with `ENABLE_RADE_V2=ON`
-   as a separate matrix entry. It must not flip the existing jobs, because V2 turns V1 off and
-   flipping would trade V1's coverage for V2's.
-4. **Before it leaves draft:** the items owed in §13, and the text-channel pin moved to
-   freedv-backend `v2.0.0`.
-5. **`ENABLE_RADE_V2` stays OFF by default** in this PR. Turning it on is a separate decision, tied
-   to building V1 and V2 together (§16 Q9).
-6. **Follow-ups, each its own PR:** FreeDV Reporter for V2 (§9.3); V1 and V2 in one build; LSB if
-   operators need it (§16 Q10); SmartLink if a transport exists for it.
+3. **The implementation PR makes the cut, opened as a draft.** `ENABLE_RADE_V2` defaults ON,
+   which turns V1 off. No workflow sets the option, so every existing CI and packaging job then
+   builds V2 and none builds V1. That is the hard cut, with V2 coverage on every platform. The
+   system-libraries canary passes `-DENABLE_RADE=OFF` to keep the vendored codec out, and gets
+   `-DENABLE_RADE_V2=OFF` too. Otherwise it would build vendored V2 with
+   `AETHER_SHARED_CORE=ON`, which nobody has built. The PR also replaces the RADE V1 user
+   documentation with `RAD2`'s, and reports `RAD2` to FreeDV Reporter (§9.3).
+4. **Before it leaves draft:** the items owed in §13, including the on-air interop test against
+   freedv-gui 3.0.0, and the text-channel pin moved to freedv-backend `v2.0.0`.
+5. **A follow-up PR removes V1's code**, unbuilt since the cut: `RADEEngine`, `third_party/radae`,
+   V1's DAX tap, its slice muting and PTT intercept layers, and the V1-only UI paths. It is separate
+   so that the implementation PR stays reviewable. After the cut, AetherSDR has no RADE over
+   SmartLink (§6 decision 11).
+6. **Other follow-ups, each its own PR:** LSB if operators need it (§16 Q10).
 
 No CHANGELOG entry (release prep writes those). The PR adds a user page under `docs/user`.
 
@@ -1505,6 +1530,9 @@ No CHANGELOG entry (release prep writes those). The PR adds a user page under `d
 - **Use FreeDV's on-radio `freedv-flex` container.** Not an AetherSDR feature: it is FreeDV's,
   8000-class only, and coexists with this work.
 - **Modify V1 to carry V2.** Rejected: the waveforms, models and callsign channels all differ.
+- **Ship V1 and V2 together for a transition period.** Rejected. FreeDV did not: 3.0.0 is a hard
+  cut (§3.3). The two trees collide at link time (§11), so coexistence would mean renaming one
+  side, and keeping V1 keeps every DAX hook this design removes.
 
 ## 16. Open questions
 
@@ -1527,10 +1555,11 @@ Numbered as cited from the code; closed questions keep their numbers.
    on the same radio takes the waveform from the first. D-STAR has the same issue with its fixed
    name. Settle with a two-connection test. Proposed interim behaviour: the last client to connect
    wins, and the first reports that it lost `RAD2`.
-7. **FreeDV Reporter.** Unblocked; a follow-up PR (§9.3).
+7. **FreeDV Reporter.** Closed: the implementation PR reports `RAD2`, since V2 replaces V1 (§9.3).
 8. **DAX and TCI on a `RAD2` slice.** **Open.** Not measured. The expected result is that DAX
    carries the decoded speech returned to the radio.
-9. **V1 and V2 in one build.** **Open.** Should it block enabling V2 by default, or follow it?
+9. **V1 and V2 in one build.** Closed: not planned. V2 replaces V1, following FreeDV 3.0.0. The
+   implementation PR makes the cut and a follow-up deletes V1's code (§6 decision 6, §14).
 10. **LSB.** FreeDV allows LSB where regulations require it. This work registers on `DIGU` only. A
     second registration on `DIGL` is possible but would add a second mode to the list. Proposed:
     wait for an operator who needs it.
@@ -1561,16 +1590,17 @@ Opus patch, compiled by each platform's compiler and linker.
 |---|---|---|
 | Windows, MSVC | built and tested (manually) | built and tested (manually) |
 | Linux, GCC 16 | built and tested (manually) | built and tested (manually) |
-| macOS, Apple Clang | **never built** | covered by existing CI: the seam and transport are in the default build |
+| macOS, Apple Clang | **never built**; the implementation PR's macOS jobs are the first build | covered by existing CI: the seam and transport are in every build |
 
-- **No CI job builds V2 yet.** The implementation PR adds one (§14).
+- **No CI job builds V2 yet.** Once V2 is on by default, every existing job builds it (§14).
 - **macOS is the open risk.** Upstream `rade_c`'s own three-platform CI caught an Apple-linker-only
   failure in its build files (`--whole-archive`, `freedv/rade_c#24`, since fixed). AetherSDR does
   not use those build files, but that is the kind of failure only a macOS build finds. The shipped
   DMGs are built per architecture on native runners, which the CPU-dispatch gating handles; a
   two-architecture V2 build is refused at configure (§11).
 - **ARM** (Apple Silicon, Linux aarch64) compiles the codec on the scalar path. Safe, slower,
-  unmeasured.
+  unmeasured. With V2 on by default this ships to ARM users, so measure its CPU load there before
+  release.
 - **Byte order.** The VITA-49 code byte-swaps a big-endian wire format. Every supported target is
   little-endian, so that code has only run one way.
 - **`PatchOpusForV2.cmake`** is a CMake string replacement, not a `patch` or `sh` call, so it needs
