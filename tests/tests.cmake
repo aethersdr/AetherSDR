@@ -11568,6 +11568,31 @@ if(TARGET Qt6::SerialPort)
     add_test(NAME serial_cw_key_baseline_test COMMAND serial_cw_key_baseline_test)
 endif()
 
+if(NOT WIN32)
+    set(_serial_win32_close_dir "${CMAKE_CURRENT_BINARY_DIR}/serial_win32_close")
+    set(_serial_win32_close_moc
+        "${_serial_win32_close_dir}/serial_port_controller_win32_moc.inc")
+    file(MAKE_DIRECTORY "${_serial_win32_close_dir}")
+    add_custom_command(
+        OUTPUT "${_serial_win32_close_moc}"
+        COMMAND Qt6::moc -DQ_OS_WIN
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/core/SerialPortController.h"
+            -o "${_serial_win32_close_moc}"
+        DEPENDS src/core/SerialPortController.h
+        VERBATIM
+    )
+    add_executable(serial_win32_close_test
+        tests/serial_win32_close_test.cpp
+        "${_serial_win32_close_moc}"
+    )
+    set_target_properties(serial_win32_close_test PROPERTIES AUTOMOC OFF)
+    target_include_directories(serial_win32_close_test PRIVATE
+        src src/core tests tests/win32_serial "${_serial_win32_close_dir}")
+    target_link_libraries(serial_win32_close_test PRIVATE aethercore Qt6::Core)
+    add_test(NAME serial_win32_close_test COMMAND serial_win32_close_test)
+    set_tests_properties(serial_win32_close_test PROPERTIES TIMEOUT 60)
+endif()
+
 add_executable(pan_layout_dialog_size_test
     tests/pan_layout_dialog_size_test.cpp
     src/gui/PanLayoutDialog.cpp
@@ -13928,6 +13953,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_automation_no_tx_gate_test
     serial_cw_key_baseline_test
     serial_open_state_test
+    serial_win32_close_test
     hl2_receive_only_mode_key_test
     hl2_persist_restart_test
     hl2_tx_mode_reconnect_test

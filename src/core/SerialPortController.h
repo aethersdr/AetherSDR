@@ -224,6 +224,7 @@ private:
     QString       m_winPortName;
     int           m_winBaudRate{0};
     QThread*      m_winWatchThread{nullptr};
+    std::atomic<void*> m_hWinWatchThread{nullptr};
     std::atomic<bool> m_stopWinWatch{false};
 
     void runWinWatcher();
