@@ -12671,6 +12671,13 @@ add_executable(radiomodel_spot_status_test tests/radiomodel_spot_status_test.cpp
 target_include_directories(radiomodel_spot_status_test PRIVATE src tests)
 target_link_libraries(radiomodel_spot_status_test PRIVATE aethercore Qt6::Core)
 add_test(NAME radiomodel_spot_status_test COMMAND radiomodel_spot_status_test)
+add_executable(spot_duplicates_test
+    tests/spot_duplicates_test.cpp
+    src/models/SpotModel.cpp
+)
+target_include_directories(spot_duplicates_test PRIVATE src)
+target_link_libraries(spot_duplicates_test PRIVATE Qt6::Core)
+add_test(NAME spot_duplicates_test COMMAND spot_duplicates_test)
 
 # RadioModel's own client-owned state on an ANAN: the master-volume read-back,
 # the restored line-out level, and the Tuning-domain step. Socket-free, through
