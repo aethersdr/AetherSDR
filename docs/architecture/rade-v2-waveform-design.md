@@ -1543,7 +1543,7 @@ changes, and it is not evidence for or against a build change.
 3. **Recall of a `RAD2` memory before registration** (S2). The mode-identity test covers claiming
    `RAD2` before the mode runs, but not the memory-bank route.
 4. **macOS and Clang builds** with V2 on and Opus 1.6.1 (§17). macOS has never built V2, and Linux
-   has been built only with GCC. Also a Linux retest with V2 off, after the fix in §17.
+   has been built only with GCC.
 5. **The transmit changes on a radio:** the tail and unkey under T3 and T11, and transmitting on
    another slice while `RAD2` receives (T12). So far they are tested only without a radio.
 6. **The GUI paths, which have no automated test and have not run on a radio:** the display for the
@@ -1693,11 +1693,11 @@ Opus patch, compiled by each platform's compiler and linker.
 | Platform | `ENABLE_RADE_V2=ON` | `ENABLE_RADE_V2=OFF` |
 |---|---|---|
 | Windows, MSVC | built and tested (manually), with Opus 1.6.1 | built and tested (manually) before Opus 1.6.1; since then the V1 and Opus sources compile, not linked or run |
-| Linux, GCC 16 | built and tested (manually), with Opus 1.6.1 | built and tested (manually) before Opus 1.6.1; with it, the app and `aetherd` link, but the V1 tool `rade_demod_wav` failed to compile. Fixed, **not yet retested** |
+| Linux, GCC 16 | built and tested (manually), with Opus 1.6.1 | built and tested (manually) before Opus 1.6.1; with it, every target builds and links. The V1 tool `rade_demod_wav` runs on a silent file; V1 decoding has not been retested |
 | macOS, Apple Clang | **never built**; the implementation PR's macOS jobs are the first build | built by today's CI; after the flip no macOS job builds it (the only `OFF` job is the Linux system-libraries canary) |
 
 - **Last full runs, 2026-12-22, on the branch rebased onto `main`:** Linux (GCC 16.2, Qt 6.12), 23 of
-  23 selected tests; Windows (MSVC, Qt 6.12), 17 of 18, plus the backend boundary check. The Windows
+  23 selected tests with V2 on, and a clean build of every target with V2 off; Windows (MSVC, Qt 6.12), 17 of 18, plus the backend boundary check. The Windows
   failure is `freedv_reporter_message_test`, which finds a window button too narrow on Qt's offscreen
   platform and passes that check on the normal one. This work does not change the test, the dialog or
   the window frame; it has not been run on plain `main` to confirm.
