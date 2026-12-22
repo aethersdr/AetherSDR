@@ -7,24 +7,22 @@ message(STATUS "Will build vendored opus with FARGAN")
 # the top-level CMakeLists.txt) to raise MAX_CONV_INPUTS_ALL, which V2's wider
 # decoder needs and V1 does not.
 #
-# TEMPORARY. The permanent fix is to re-bake opus-rade-prepared.tar.gz with both
-# of upstream's nnet patches, best done once V1 is gone and the snapshot has a
-# single consumer. Raising the bound is V1-safe, so one snapshot can serve both
-# and this hook can then be deleted outright.
+# A hook rather than a patched archive, so the vendored archive stays the
+# unmodified upstream release.
 if(NOT DEFINED OPUS_EXTRA_PATCH_COMMAND)
     set(OPUS_EXTRA_PATCH_COMMAND "")
 endif()
 
 set(OPUS_VENDOR_DIR "${CMAKE_SOURCE_DIR}/third_party/opus-rade")
-if (NOT DEFINED OPUS_PREPARED_ARCHIVE)
-set(OPUS_PREPARED_ARCHIVE "${OPUS_VENDOR_DIR}/opus-rade-prepared.tar.gz")
-endif (NOT DEFINED OPUS_PREPARED_ARCHIVE)
-if (NOT DEFINED OPUS_PREPARED_ARCHIVE_HASH)
-set(OPUS_PREPARED_ARCHIVE_HASH "SHA256=118539b194c82b3aedb843b4ef8499f223bd12c433871b80c4cbb853bcd463a7")
-endif (NOT DEFINED OPUS_PREPARED_ARCHIVE_HASH)
+if (NOT DEFINED OPUS_ARCHIVE)
+set(OPUS_ARCHIVE "${OPUS_VENDOR_DIR}/opus-1.6.1.tar.gz")
+endif (NOT DEFINED OPUS_ARCHIVE)
+if (NOT DEFINED OPUS_ARCHIVE_HASH)
+set(OPUS_ARCHIVE_HASH "SHA256=6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1")
+endif (NOT DEFINED OPUS_ARCHIVE_HASH)
 
-if (NOT EXISTS "${OPUS_PREPARED_ARCHIVE}")
-message(FATAL_ERROR "Vendored RADE Opus archive not found: ${OPUS_PREPARED_ARCHIVE}")
+if (NOT EXISTS "${OPUS_ARCHIVE}")
+message(FATAL_ERROR "Vendored RADE Opus archive not found: ${OPUS_ARCHIVE}")
 endif ()
 
 include(ExternalProject)
@@ -80,8 +78,8 @@ if(WIN32)
 
     ExternalProject_Add(build_opus
         DOWNLOAD_EXTRACT_TIMESTAMP NO
-        URL "${OPUS_PREPARED_ARCHIVE}"
-        URL_HASH ${OPUS_PREPARED_ARCHIVE_HASH}
+        URL "${OPUS_ARCHIVE}"
+        URL_HASH ${OPUS_ARCHIVE_HASH}
         PATCH_COMMAND ${OPUS_EXTRA_PATCH_COMMAND}
         CMAKE_ARGS
             ${OPUS_CMAKE_ARGS}
@@ -131,8 +129,8 @@ if(WIN32)
 elseif(APPLE AND BUILD_OSX_UNIVERSAL)
     ExternalProject_Add(build_opus_x86
         DOWNLOAD_EXTRACT_TIMESTAMP NO
-        URL "${OPUS_PREPARED_ARCHIVE}"
-        URL_HASH ${OPUS_PREPARED_ARCHIVE_HASH}
+        URL "${OPUS_ARCHIVE}"
+        URL_HASH ${OPUS_ARCHIVE_HASH}
         PATCH_COMMAND ${OPUS_EXTRA_PATCH_COMMAND}
         CMAKE_ARGS
             ${OPUS_CMAKE_ARGS}
@@ -142,8 +140,8 @@ elseif(APPLE AND BUILD_OSX_UNIVERSAL)
     )
     ExternalProject_Add(build_opus_arm
         DOWNLOAD_EXTRACT_TIMESTAMP NO
-        URL "${OPUS_PREPARED_ARCHIVE}"
-        URL_HASH ${OPUS_PREPARED_ARCHIVE_HASH}
+        URL "${OPUS_ARCHIVE}"
+        URL_HASH ${OPUS_ARCHIVE_HASH}
         PATCH_COMMAND ${OPUS_EXTRA_PATCH_COMMAND}
         CMAKE_ARGS
             ${OPUS_CMAKE_ARGS}
@@ -179,8 +177,8 @@ elseif(APPLE AND BUILD_OSX_UNIVERSAL)
 else()
     ExternalProject_Add(build_opus
         DOWNLOAD_EXTRACT_TIMESTAMP NO
-        URL "${OPUS_PREPARED_ARCHIVE}"
-        URL_HASH ${OPUS_PREPARED_ARCHIVE_HASH}
+        URL "${OPUS_ARCHIVE}"
+        URL_HASH ${OPUS_ARCHIVE_HASH}
         PATCH_COMMAND ${OPUS_EXTRA_PATCH_COMMAND}
         CMAKE_ARGS
             ${OPUS_CMAKE_ARGS}

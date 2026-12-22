@@ -1,22 +1,26 @@
-# Vendored Opus for RADE
+# Vendored Opus
 
-This directory stores the prepared local Opus snapshot used by RADE-enabled
-builds. The build consumes `opus-rade-prepared.tar.gz` via CMake
-`ExternalProject`, so no network download is required at configure or build
-time.
+`opus-1.6.1.tar.gz` is the Opus 1.6.1 release, unmodified, as published at
+<https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz>.
 
-- Upstream Opus commit: `940d4e5af64351ca8ba8390df3f555484c567fbb`
-- Archive SHA256:
-  `118539b194c82b3aedb843b4ef8499f223bd12c433871b80c4cbb853bcd463a7`
-- RADE export patch applied from:
-  `third_party/radae/src/opus-nnet.h.diff`
-- Generated DNN data included from model hash:
-  `4ed9445b96698bad25d852e912b41495ddfa30c8dbc8a55f9cde5826ed793453`
+- SHA256: `6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1`,
+  checked at build time by `third_party/radae/cmake/BuildOpus.cmake`.
+- It is the release and hash that RADE's own build (`rade_c` v2.0.0,
+  `third_party/radae_v2/cmake/BuildOpus.cmake`) downloads. AetherSDR keeps it
+  here so that no build needs the network.
+- The release already contains the generated neural-network sources (FARGAN,
+  LPCNet features, OSCE, DRED). There is nothing to download or generate.
 
-The prepared archive intentionally omits `dnn/models/*.pth`. The build only
-needs the generated `*_data.c` / `*_data.h` sources that are already baked into
-the archive.
+Two parts of AetherSDR use it: RADE, for its speech features and vocoder, and
+SmartLink compressed audio (`src/core/OpusCodec.cpp`), through the public API.
 
-To refresh this dependency, download the pinned upstream snapshot, extract the
-matching Opus model tarball into the source tree, apply the RADE patch, remove
-`dnn/models/`, and recreate `opus-rade-prepared.tar.gz`.
+One line is changed, after extraction and only for RADE V2:
+`third_party/radae_v2/cmake/PatchOpusForV2.cmake` raises `MAX_CONV_INPUTS_ALL`
+in `dnn/nnet.c` to 2048. The archive itself stays as upstream shipped it.
+
+## Updating
+
+Follow `rade_c`: its `BuildOpus.cmake` names the release and hash RADE is built
+and tested with. Replace the archive, then update `OPUS_ARCHIVE` and
+`OPUS_ARCHIVE_HASH` in `third_party/radae/cmake/BuildOpus.cmake`, `COMMIT`, and
+this file. The patch script stops the build if Opus changed the line it edits.

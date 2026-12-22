@@ -346,8 +346,8 @@ Bundled at third_party/radae/
   Source:  https://github.com/drowe67/radae
 
 
-9. opus-rade — Opus Codec (RADE variant)
------------------------------------------
+9. Opus — Opus Codec 1.6.1
+--------------------------
 Bundled at third_party/opus-rade/
 
   Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,
@@ -355,7 +355,7 @@ Bundled at third_party/opus-rade/
                       CSIRO, Gregory Maxwell, Mark Borgerding,
                       Erik de Castro Lopo, Mozilla, Amazon
   License: BSD-3-Clause
-  Source:  https://github.com/nicoboss/opus-rade
+  Source:  https://opus-codec.org/
 
 
 10. DeepFilterNet — Deep Noise Suppression

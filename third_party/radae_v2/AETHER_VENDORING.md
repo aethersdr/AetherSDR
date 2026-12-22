@@ -54,14 +54,19 @@ ahead, 0 behind -- so this was a fast-forward, not a divergent re-base.
 - **`src/rade.map` and `src/public_headers_check/`**, upstream's export list and
   its compile-test. Neither retires our export delta -- see the delta-set notes.
 - **Upstream moved to Opus 1.6.1** and replaced `src/opus-nnet.{c,h}.diff` with
-  `cmake/PatchOpus.cmake`. **We did not follow**, deliberately: upstream's
-  `BuildOpus.cmake` downloads Opus from xiph.org at configure time, and
-  AetherSDR builds it offline from `third_party/opus-rade` (local delta 4,
-  unchanged). `PatchOpusForV2.cmake` therefore stays live; what it borrowed from
-  upstream is the *matching*, now a regex over the whole `#define` so a future
-  snapshot bump does not hard-error on a spelling change. Opus 1.6.1 writes
-  `MAX_CONV_INPUTS_ALL` as `IMAX(DRED_MAX_CONV_INPUTS, 1024)`; our `940d4e5a`
-  snapshot writes the bare macro.
+  `cmake/PatchOpus.cmake`. **We followed on 2026-12-22**: the same release, with
+  the same SHA-256, vendored in `third_party/opus-rade` because upstream's
+  `BuildOpus.cmake` downloads it (local delta 4). It does not change the audio:
+  the FARGAN and pitch-estimator data files differ from our old `940d4e5a`
+  snapshot only by unused float copies that 1.6.1 dropped (they sat behind
+  `DISABLE_DEBUG_FLOAT`, which Opus's CMake build defines). Eight recordings
+  decoded to byte-identical features and speech with both versions.
+  `PatchOpusForV2.cmake` stays; what it borrowed from upstream is the
+  *matching*, a regex over the whole `#define`.
+- **`rade_speech.c` needs Opus's `kiss_fft.h` forced in.** 1.6.1's `dnn/freq.h`
+  uses `kiss_fft_state`, which only Opus's `kiss_fft.h` declares, and rade_c's
+  header of the same name is found first. The top-level `CMakeLists.txt`
+  force-includes the right one for that file. No vendored source is changed.
 - **Interop is preserved, which is the property this file opens with.**
   freedv-backend's `radev2-dev` pins `v2.0.0` as of `31f8227f`, so we again
   compile what FreeDV's own builds compile.
@@ -313,8 +318,8 @@ re-vendor.
    as it does for V1.
 3. **`RADE_EXPORT` on Win32** — see below. This one is load-bearing.
 4. **Upstream `cmake/BuildOpus.cmake` is NOT used.** It fetches Opus over the
-   network at configure time (`OPUS_URL`, a GitHub zip of commit `940d4e5a`).
-   AetherSDR builds Opus from a vendored local snapshot
+   network at configure time. AetherSDR builds the same release from a vendored
+   copy of its tarball
    (`third_party/opus-rade`, via `third_party/radae/cmake/BuildOpus.cmake`) so
    builds stay offline and reproducible. The V2 build reuses that same script —
    Opus is one shared dependency, not one per codec version. Upstream's copy is
@@ -334,12 +339,12 @@ Fatal (internal) error in .../build_opus/dnn/nnet.c, line 128:
 assertion failed: layer->nb_inputs <= MAX_CONV_INPUTS_ALL
 ```
 
-The cause is not the Opus *version*. AetherSDR's vendored snapshot is already
+The cause was not the Opus *version*. AetherSDR's vendored snapshot was then
 commit `940d4e5a`, byte-identical to the commit upstream's `BuildOpus.cmake`
 pins — that hypothesis was checked and disproved.
 
-The cause is that upstream applies **two** patches to Opus and AetherSDR
-applies only one. `third_party/radae/src/` carries `opus-nnet.h.diff`;
+The cause was that upstream applied **two** patches to Opus and AetherSDR
+applied only one. `third_party/radae/src/` carries `opus-nnet.h.diff`;
 `third_party/radae_v2/src/` carries that **and** `opus-nnet.c.diff`, which says
 exactly what it is for:
 
@@ -359,8 +364,7 @@ a stack buffer and guards it with an assertion; nothing about it is visible to
 the linker. A release build with `NDEBUG` would skip the assertion and **write
 past the buffer instead** — so this must be fixed, not configured around.
 
-**Fix as applied.** `BuildOpus.cmake` builds from a pre-patched
-`opus-rade-prepared.tar.gz`, so rather than re-baking the snapshot now, the
+**Fix as applied.** The vendored archive is left as upstream ships it, and the
 change is applied **post-extract** through a new `OPUS_EXTRA_PATCH_COMMAND`
 hook on `ExternalProject_Add`. The hook is empty by default — an empty
 `PATCH_COMMAND` is a no-op — so **the V1 build is unchanged**; only the

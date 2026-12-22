@@ -126,7 +126,7 @@ option(REQUIRE_KEYCHAIN "Fail if Qt6Keychain is not found (use for release build
 option(REQUIRE_ASR_ONNX "Fail if ONNX Runtime is not found (Silero VAD + speaker labeling + signal classifier; use for release builds)" OFF)
 option(REQUIRE_ASR_GPU "Fail if no ASR GPU backend (Vulkan/Metal) is enabled (use for release builds)" OFF)
 option(REQUIRE_ASR_SHERPA "Fail if sherpa-onnx is not found (non-whisper ASR backend; use for release builds)" OFF)
-option(ENABLE_RADE "Build with RADE digital voice support (uses vendored Opus snapshot)" ON)
+option(ENABLE_RADE "Build with RADE digital voice support (uses vendored Opus)" ON)
 option(ENABLE_DSTAR "Build the local D-STAR waveform helper (vendored smartsdr-dsp/ThumbDV)" ON)
 option(ENABLE_DATA2G "Build the Data2G HF data modem core (vendored, receive-only monitor; RFC #7159)" ON)
 # RADE V2 as an in-process Flex waveform (docs/architecture/rade-v2-waveform-design.md).
@@ -568,7 +568,7 @@ if(NOT FFTW3_FOUND)
 endif()
 
 # Bundled RADE (BSD-2) — FreeDV Radio Autoencoder digital voice codec
-# Opus (with FARGAN/LPCNet) is built from a vendored local snapshot via ExternalProject
+# Opus (with FARGAN/LPCNet) is built from its vendored release via ExternalProject
 set(RADE_DIR ${CMAKE_SOURCE_DIR}/third_party/radae)
 option(RADE_WAV_TAP "Write diagnostic WAV files at RADE TX tap points (Taps A/B/D/E/F) for offline demod analysis" OFF)
 
@@ -641,7 +641,7 @@ if(AETHER_BUILD_RADE_V1 AND EXISTS "${RADE_DIR}/src/rade_api.h")
         INCLUDE_DIRECTORIES "${RADE_DIR}/src"
     )
     set(RADE_FOUND TRUE)
-    message(STATUS "RADE enabled (bundled vendored Opus snapshot)")
+    message(STATUS "RADE enabled (bundled vendored Opus)")
 
     # Standalone offline diagnostic tool: demodulate a WAV file and decode the EOO callsign.
     # Guarded by source-file existence so builds against vendored RADE snapshots that
@@ -679,27 +679,20 @@ endif()
 # See third_party/radae_v2/AETHER_VENDORING.md for provenance and local deltas.
 set(RADE_V2_DIR ${CMAKE_SOURCE_DIR}/third_party/radae_v2)
 if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
-    # Opus comes from AetherSDR's VENDORED snapshot, not upstream's fetch-from-
-    # GitHub script — offline, reproducible, and one shared dependency rather
-    # than one per codec version. Upstream's copy is kept for reference only.
+    # Opus is the release RADE itself is built with, but VENDORED: upstream's
+    # script downloads it. Offline, reproducible, and one shared dependency
+    # rather than one per codec version. Upstream's copy is for reference only.
     #
     # But V2 needs one thing V1 does not: MAX_CONV_INPUTS_ALL raised from 1536
-    # to 2048, for decoder conv layers up to 1792 inputs. Our pre-baked snapshot
-    # carries only the matching .h change. Without it V2 builds and links
+    # to 2048, for decoder conv layers up to 1792 inputs. Without it V2 builds and links
     # cleanly and then aborts on the first rade_tx() — and under NDEBUG would
     # write past the buffer instead of asserting.
     #
-    # At v2.0.0 upstream stopped shipping this as src/opus-nnet.{c,h}.diff and
-    # applies cmake/PatchOpus.cmake instead, which is vendored alongside ours
-    # for reference. We still need OUR script rather than theirs: theirs runs
-    # inside upstream's own BuildOpus.cmake, which downloads Opus 1.6.1 from
-    # xiph.org at configure time. AetherSDR builds Opus offline from
-    # third_party/opus-rade, so the hook below is what carries the change.
+    # Upstream makes the same change with cmake/PatchOpus.cmake, vendored
+    # alongside ours for reference; ours can also be re-run on a patched tree.
     #
     # Applied POST-EXTRACT and only on this path, so the V1 build is untouched
-    # (an empty PATCH_COMMAND is a no-op). TEMPORARY: fold both patches into
-    # opus-rade-prepared.tar.gz once V1 is removed and the snapshot has a single
-    # consumer, then delete this and the hook in BuildOpus.cmake.
+    # (an empty PATCH_COMMAND is a no-op).
     set(OPUS_EXTRA_PATCH_COMMAND
         ${CMAKE_COMMAND}
         -DOPUS_SRC=<SOURCE_DIR>
@@ -964,6 +957,27 @@ if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
     set_source_files_properties(${RADE_SOURCES} PROPERTIES
         COMPILE_FLAGS "${RADE_WARN_FLAG}${RADE_C_STD_FLAG} -DIS_BUILDING_RADE_API=1 -DRADE_PYTHON_FREE=1${RADE_V2_OPUS_ARCH_FLAGS}"
         INCLUDE_DIRECTORIES "${RADE_V2_OPUS_BUILD_DIR};${RADE_V2_DIR}/src"
+        # Opus's headers are unpacked during the build, after Ninja has already
+        # decided what is out of date. Without this, the first build after an Opus
+        # change links these objects as compiled against the previous headers.
+        OBJECT_DEPENDS "${OPUS_ARCHIVE};${RADE_V2_DIR}/cmake/PatchOpusForV2.cmake"
+    )
+    # rade_c and Opus each have a kiss_fft.h, with the same include guard. Opus's
+    # dnn/freq.h (reached from rade_speech.c through fargan.h) needs Opus's, which
+    # declares kiss_fft_state, but finds rade_c's:
+    #   freq.h(51): error C2061: syntax error: identifier 'kfft'
+    # Include order cannot fix it: MSVC also searches the directory of the .c file
+    # that started the include chain, ahead of every -I. So name Opus's header
+    # outright, after config.h, which it relies on. Only this file needs it; the
+    # other rade_c sources use rade_c's own FFT.
+    ExternalProject_Get_Property(build_opus SOURCE_DIR)
+    if(MSVC)
+        set(_rade_force_include "/FI")
+    else()
+        set(_rade_force_include "-include")
+    endif()
+    set_source_files_properties(${RADE_V2_DIR}/src/rade_speech.c PROPERTIES
+        COMPILE_OPTIONS "${_rade_force_include}${RADE_V2_OPUS_BUILD_DIR}/config.h;${_rade_force_include}${SOURCE_DIR}/celt/kiss_fft.h"
     )
     # The V2 callsign/text channel. A SEPARATE vendored tree because it comes
     # from a different upstream (freedv/freedv-backend, the shared backend
@@ -1000,8 +1014,7 @@ elseif(ENABLE_RADE_V2)
 endif()
 
 # Opus codec — required for SmartLink compressed audio, independent of RADE.
-# When RADE is enabled, Opus comes from AetherSDR's vendored RADE snapshot
-# (with FARGAN/OSCE).
+# When RADE is enabled, Opus is the vendored release (with FARGAN/OSCE).
 # When RADE is disabled, find system libopus.
 # Windows: run scripts/setup/setup-opus.ps1 first to download prebuilt DLLs
 # Linux:   apt install libopus-dev

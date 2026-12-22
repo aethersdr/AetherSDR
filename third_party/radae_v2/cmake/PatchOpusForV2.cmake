@@ -5,20 +5,16 @@
 #
 # ─── Why this exists ───────────────────────────────────────────────────────
 # V2's decoder has conv layers up to 1792 inputs (896 channels x kernel_size 2).
-# Stock Opus sizes a stack buffer with MAX_CONV_INPUTS_ALL = DRED_MAX_CONV_INPUTS
-# = 1536 and guards it with an assertion, so V2 aborts on the first rade_tx():
+# Stock Opus sizes a stack buffer with MAX_CONV_INPUTS_ALL = 1536 and guards it
+# with an assertion, so V2 aborts on the first rade_tx():
 #
 #   Fatal (internal) error in dnn/nnet.c, line 128:
 #   assertion failed: layer->nb_inputs <= MAX_CONV_INPUTS_ALL
 #
-# AetherSDR's vendored opus-rade snapshot is pre-patched with the matching .h
-# change only — correct for V1, too small for V2.
-#
 # Upstream shipped this as src/opus-nnet.{c,h}.diff until rade_c v2.0.0, which
-# replaced both with cmake/PatchOpus.cmake (vendored beside this file). We keep
-# our own because theirs runs inside upstream's BuildOpus.cmake, which fetches
-# Opus 1.6.1 from xiph.org at configure time; AetherSDR builds Opus offline
-# from third_party/opus-rade. The matching below is taken from theirs.
+# replaced both with cmake/PatchOpus.cmake (vendored beside this file). The
+# matching below is taken from theirs. Ours can also be re-run on a tree that is
+# already patched, and says what goes wrong when the line is missing.
 #
 # NOTE this is a REAL correctness fix, not a debug-only annoyance. The
 # assertion is what makes the failure visible; with NDEBUG it is compiled out
@@ -30,13 +26,6 @@
 # missing `patch` would fail the build in a way that looks nothing like its
 # cause. A string replacement through CMake itself needs no external tooling
 # and behaves identically on every platform we build for.
-#
-# ─── Lifetime ──────────────────────────────────────────────────────────────
-# TEMPORARY BRIDGE. The permanent fix is to re-bake opus-rade-prepared.tar.gz
-# with both patches, which is best done when RADE V1 is removed and the
-# snapshot has exactly one consumer. Raising the ceiling is V1-safe — a larger
-# bound changes no V1 behaviour — so one shared snapshot can serve both, and
-# this hook can then simply be deleted.
 
 if(NOT DEFINED OPUS_SRC)
     message(FATAL_ERROR "PatchOpusForV2: OPUS_SRC is required")
@@ -59,11 +48,8 @@ if(_contents MATCHES "MAX_CONV_INPUTS_ALL 2048")
     return()
 endif()
 
-# Match the whole #define rather than one spelling of its value. Our 940d4e5a
-# snapshot writes DRED_MAX_CONV_INPUTS; Opus 1.6.1 writes
-# IMAX(DRED_MAX_CONV_INPUTS, 1024). Upstream's cmake/PatchOpus.cmake does the
-# same, and this is the one place worth copying from it: a literal match would
-# hard-error on a snapshot bump that is otherwise fine.
+# Match the whole #define rather than one spelling of its value: it changes
+# between Opus versions (1.6.1 writes IMAX(DRED_MAX_CONV_INPUTS, 1024)).
 #
 # Insisting on EXACTLY one match is the control. A no-op replace would leave the
 # build looking healthy right up to the runtime abort — exactly the
@@ -74,7 +60,7 @@ list(LENGTH _found _count)
 if(NOT _count EQUAL 1)
     message(FATAL_ERROR
         "PatchOpusForV2: expected exactly one '#define MAX_CONV_INPUTS_ALL' in "
-        "${_nnet}, found ${_count}. The vendored Opus snapshot has changed; "
+        "${_nnet}, found ${_count}. The vendored Opus has changed; "
         "re-derive this patch against third_party/radae_v2/cmake/PatchOpus.cmake "
         "(upstream's own version) before continuing.")
 endif()
