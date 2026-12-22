@@ -54,8 +54,32 @@ void DaxIqChannelLease::release()
     m_binder = nullptr;
 }
 
+bool DaxIqChannelLease::stillOwner()
+{
+    if (!m_held) {
+        return false;
+    }
+    if (m_daxIq && m_daxIq->streamRevision(m_channel) == m_revision) {
+        return true;
+    }
+    // Removed (revision moved on) or recreated by someone else: that stream
+    // and whatever pan it is bound to are not ours to read, bind or remove.
+    qCWarning(lcAudio) << "DaxIqChannelLease: DAX IQ channel" << m_channel << "changed owner; releasing";
+    m_held = false;
+    m_panSent = false;
+    m_binder = nullptr;
+    if (m_daxIq) {
+        disconnect(m_daxIq.data(), nullptr, this, nullptr);
+    }
+    emit lost();
+    return false;
+}
+
 void DaxIqChannelLease::rebindPan(const QString& panId, PanBinder binder)
 {
+    if (!stillOwner()) {
+        return;
+    }
     m_panId = panId;
     m_binder = std::move(binder);
     m_panSent = false;
@@ -64,14 +88,17 @@ void DaxIqChannelLease::rebindPan(const QString& panId, PanBinder binder)
 
 void DaxIqChannelLease::onIqSamples(int channel, QVector<float> iq, int sampleRate)
 {
-    if (channel == m_channel && m_held) {
+    if (channel == m_channel && stillOwner()) {
         emit iqSamples(std::move(iq), sampleRate);
     }
 }
 
 void DaxIqChannelLease::onStreamChanged(int channel)
 {
-    if (!m_held || !m_daxIq || channel != m_channel || m_panSent || m_panId.isEmpty()) {
+    if (!m_held || !m_daxIq || channel != m_channel || !stillOwner()) {
+        return;
+    }
+    if (m_panSent || m_panId.isEmpty()) {
         return;
     }
     const auto& s = m_daxIq->stream(m_channel);

@@ -108,6 +108,7 @@ void CquamDemodulator::ensureDsp(int iqRateHz)
         return;
     }
     m_dsp = std::make_unique<CquamDsp>(iqRateHz);
+    m_loggedNonFinite = 0;   // the new DSP counts from zero
     m_dsp->setAudioBandwidthHz(m_bandwidthHz);
     m_dsp->setFreqOffsetHz(m_freqOffsetHz);
     qCInfo(lcAudio) << "CquamDemodulator: IQ rate" << iqRateHz << "Hz, max offset"

@@ -12663,6 +12663,13 @@ target_link_libraries(audio_control_routing_test PRIVATE aethercore Qt6::Core Qt
 add_test(NAME audio_control_routing_test COMMAND audio_control_routing_test)
 set_tests_properties(audio_control_routing_test PROPERTIES TIMEOUT 30)
 
+# A DAX IQ lease that loses its channel to another owner stops forwarding and binding.
+add_executable(dax_iq_channel_lease_test tests/dax_iq_channel_lease_test.cpp)
+target_include_directories(dax_iq_channel_lease_test PRIVATE src tests)
+target_link_libraries(dax_iq_channel_lease_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME dax_iq_channel_lease_test COMMAND dax_iq_channel_lease_test)
+set_tests_properties(dax_iq_channel_lease_test PROPERTIES TIMEOUT 30)
+
 # Socket-free Flex status parsing through RadioModel's real routing seam.
 add_executable(radiomodel_spot_status_test tests/radiomodel_spot_status_test.cpp)
 target_include_directories(radiomodel_spot_status_test PRIVATE src tests)

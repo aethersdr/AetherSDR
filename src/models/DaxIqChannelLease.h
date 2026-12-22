@@ -41,12 +41,20 @@ public:
 signals:
     // Interleaved I,Q floats from the held channel only.
     void iqSamples(QVector<float> iqInterleaved, int sampleRate);
+    // The channel's stream was removed or replaced by another owner. The lease
+    // is already released (without touching the successor's stream or pan
+    // binding); the owner should stop decoding and restore mono.
+    void lost();
 
 private slots:
     void onIqSamples(int channel, QVector<float> iqInterleaved, int sampleRate);
     void onStreamChanged(int channel);
 
 private:
+    // True while this lease still owns the stream it created. Otherwise drops
+    // the lease, leaves the successor alone, and emits lost().
+    bool stillOwner();
+
     QPointer<DaxIqModel> m_daxIq;
     const int m_channel;
     PanBinder m_binder;
