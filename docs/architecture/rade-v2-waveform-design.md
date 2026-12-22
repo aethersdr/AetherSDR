@@ -1592,7 +1592,7 @@ Opus patch, compiled by each platform's compiler and linker.
 |---|---|---|
 | Windows, MSVC | built and tested (manually) | built and tested (manually) |
 | Linux, GCC 16 | built and tested (manually) | built and tested (manually) |
-| macOS, Apple Clang | **never built**; the implementation PR's macOS jobs are the first build | covered by existing CI: the seam and transport are in every build |
+| macOS, Apple Clang | **never built**; the implementation PR's macOS jobs are the first build | built by today's CI; after the flip no macOS job builds it (the only `OFF` job is the Linux system-libraries canary) |
 
 - **No CI job builds V2 yet.** Once V2 is on by default, every existing job builds it (§14).
 - **macOS is the open risk.** Upstream `rade_c`'s own three-platform CI caught an Apple-linker-only
