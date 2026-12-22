@@ -655,6 +655,10 @@ if(AETHER_BUILD_RADE_V1 AND EXISTS "${RADE_DIR}/src/rade_api.h")
         set_source_files_properties(${RADE_DIR}/src/rade_demod_wav.c PROPERTIES
             COMPILE_FLAGS "${RADE_WARN_FLAG} -DIS_BUILDING_RADE_API=1 -DRADE_PYTHON_FREE=1"
             INCLUDE_DIRECTORIES "${RADE_DIR}/src"
+            # fargan.h needs Opus's kiss_fft.h, and "${RADE_DIR}/src" has its own
+            # with the same include guard. Naming Opus's first settles it.
+            # SOURCE_DIR is Opus's, set by BuildOpus.cmake.
+            COMPILE_OPTIONS "-include${SOURCE_DIR}/celt/kiss_fft.h"
         )
         target_include_directories(rade_demod_wav PRIVATE ${RADE_DIR}/src)
         target_link_libraries(rade_demod_wav PRIVATE opus
@@ -4022,8 +4026,8 @@ endif()
 # RADE V2 (docs/architecture/rade-v2-waveform-design.md). The codec and the
 # RAD2 wiring are wrapped in #ifdef AETHER_ENABLE_RADE_V2; the Flex
 # client-hosted waveform seam under src/core/backends/flex/ is codec-neutral
-# and always built, so its tests run with the option OFF. Since the default
-# flip (59df76fe3) this flag does decide whether V1 is built: ENABLE_RADE_V2=ON
+# and always built, so its tests run with the option OFF. The option is ON by
+# default and also decides whether V1 is built: ENABLE_RADE_V2=ON
 # leaves AETHER_BUILD_RADE_V1 OFF, and HAVE_RADE undefined with it, so V1's
 # engine compiles to an empty translation unit. See the HAVE_RADE note below.
 if(ENABLE_RADE_V2)
