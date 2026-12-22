@@ -3428,22 +3428,39 @@ void MainWindow::scheduleProfileLoadRecovery(const QString& profileType,
     });
     QTimer::singleShot(kProfileLoadDeferredPanFlushDelayMs, this, [this]() {
         flushPendingProfileLoadPanDimensions();
-        // Deferred pan WRITES (center/bandwidth/band) are replayed by
-        // RadioModel, not here: this pass waits for the profile-load ACK,
+        // Deferred pan WRITES are replayed by RadioModel, not here: this pass waits for the profile-load ACK,
         // which a large topology can stall past a force-disconnect. Ordering
         // vs dimensions does not matter, since each VITA-49 tile carries its
         // own FrameLowFreq/BinBandwidth (#4142).
     });
-    QTimer::singleShot(kProfileLoadPostHoldRecoveryDelayMs, this, [this]() {
-        m_profileLoadPendingFftYpixels.clear();
-        m_profileLoadPanDimensionsSettlingUntilMs.clear();
-        reacquireNoiseFloorLocksAfterProfileLoad();
+    QTimer::singleShot(kProfileLoadPostHoldRecoveryDelayMs, this,
+                       &MainWindow::finishProfileLoadRecovery);
+}
+
+void MainWindow::recoverUnconfirmedProfileLoad(const QString& profileType,
+                                               const QString& profileName,
+                                               bool sameSession)
+{
+    if (m_shuttingDown || !m_radioModel.isConnected()) {
+        return;
+    }
+    if (sameSession) {
+        runProfileLoadRecoveryPass(profileType, profileName, true, false);
+    }
+    flushPendingProfileLoadPanDimensions();
+    finishProfileLoadRecovery();
+}
+
+void MainWindow::finishProfileLoadRecovery()
+{
+    m_profileLoadPendingFftYpixels.clear();
+    m_profileLoadPanDimensionsSettlingUntilMs.clear();
+    reacquireNoiseFloorLocksAfterProfileLoad();
 #ifdef HAVE_WEBSOCKETS
-        if (tciServer()) {
-            tciServer()->rearmDaxForProfileLoad();
-        }
+    if (tciServer()) {
+        tciServer()->rearmDaxForProfileLoad();
+    }
 #endif
-    });
 }
 
 void MainWindow::runProfileLoadRecoveryPass(const QString& profileType,

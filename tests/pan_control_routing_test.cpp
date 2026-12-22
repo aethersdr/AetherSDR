@@ -331,6 +331,90 @@ void deferredGeometry()
           "replacement ID cannot receive old detached geometry");
 }
 
+class DispatchingPanBackend final : public FlexBackend {
+public:
+    DispatchingPanBackend() { setModelProvider([] { return QStringLiteral("FLEX-6700"); }); }
+    bool isConnected() const override { return true; }
+};
+
+void profileLoadKeepsUserPanWrites()
+{
+    RadioConnection identity;
+    RadioModel radio;
+    auto owned = std::make_unique<DispatchingPanBackend>();
+    DispatchingPanBackend* backend = owned.get();
+    radio.setBackendForTest(std::move(owned), QStringLiteral("flex"), backend->panStream());
+    TxOperationIntegrationTestAccess::identity(radio, identity, backend);
+    const QString id = QStringLiteral("0x40000000");
+    TxOperationIntegrationTestAccess::status(radio, QStringLiteral("display pan 0x40000000"),
+        {{QStringLiteral("client_handle"), QStringLiteral("0x71")},
+         {QStringLiteral("center"), QStringLiteral("14.1")}, {QStringLiteral("bandwidth"), QStringLiteral("0.2")}});
+    PanadapterModel* pan = radio.panadapter(id);
+    QStringList sent;
+    QList<FlexCommandTestAccess::Reply> replies;
+    FlexCommandTestAccess::record(*backend, [&](const QString& command, FlexCommandTestAccess::Reply reply) {
+        sent.append(command);
+        replies.append(std::move(reply));
+    });
+    int completed = 0;
+    int unconfirmed = 0;
+    bool sameSession = false;
+    QStringList dropped;
+    QObject::connect(&radio, &RadioModel::profileLoadCompleted, &radio, [&] { ++completed; });
+    QObject::connect(&radio, &RadioModel::profileLoadUnconfirmed, &radio,
+        [&](const QString&, const QString&, bool same) { ++unconfirmed; sameSession = same; });
+    QObject::connect(&radio, &RadioModel::commandDropped, &radio,
+        [&](const QString& command) { dropped.append(command); });
+    const auto load = [&](const QString& name) {
+        sent.clear();
+        replies.clear();
+        radio.requestProfile({ProfileRequest::Kind::Global, ProfileRequest::Action::Load, name});
+    };
+
+    load(QStringLiteral("One"));
+    check(sent == QStringList{QStringLiteral("profile global load \"One\"")}, "profile load reaches the dispatcher");
+    sent.clear();
+    const int gainBefore = pan->rfGain();
+    radio.setPanRfGainFor(id, 10);
+    radio.setPanRfGainFor(id, 20);
+    radio.requestPanDisplay(pan, {PanDisplayField::Wnb, true});
+    radio.requestPanDisplay(pan, {PanDisplayField::WnbLevel, 35}, {}, false);
+    radio.requestPanControl(pan, {PanControlField::ReceiveAntenna, QStringLiteral("ANT2")});
+    radio.requestPanBand(id, QStringLiteral("40"));
+    radio.setPanRfGainFor(id, 30);
+    check(sent.isEmpty() && pan->rfGain() == gainBefore, "nothing reaches the wire or the model during the hold");
+    check(dropped.isEmpty(), "a deferred user write is not reported as dropped");
+    check(radio.panBandDeferred(id), "the band write is reported as deferred");
+    backend->setRadioStateWriteHold(0);
+    TxOperationIntegrationTestAccess::flush(radio);
+    check(sent == QStringList{QStringLiteral("display pan set 0x40000000 rfgain=20"),
+                              QStringLiteral("display pan set 0x40000000 wnb=1"),
+                              QStringLiteral("display pan set 0x40000000 rxant=ANT2"),
+                              QStringLiteral("display pan set 0x40000000 band=40"),
+                              QStringLiteral("display pan set 0x40000000 rfgain=30")},
+          "the last user value per field is replayed once, on the band it was set for");
+    check(!radio.panBandDeferred(id), "the replayed band write is no longer deferred");
+
+    TxOperationIntegrationTestAccess::expireProfileRecovery(radio);
+    events(20);
+    check(unconfirmed == 1 && sameSession && completed == 0, "a load with no reply still triggers recovery");
+
+    load(QStringLiteral("Two"));
+    replies.first()(0, {});
+    check(completed == 1 && !TxOperationIntegrationTestAccess::profileRecoveryArmed(radio),
+          "an accepted load cancels the fallback recovery");
+
+    load(QStringLiteral("Three"));
+    radio.requestProfile({ProfileRequest::Kind::Global, ProfileRequest::Action::Load, QStringLiteral("Four")});
+    replies.first()(0, {});
+    check(TxOperationIntegrationTestAccess::profileRecoveryArmed(radio),
+          "an earlier load's reply does not cancel the newer load's fallback");
+    TxOperationIntegrationTestAccess::expireProfileRecovery(radio);
+    events(20);
+    check(unconfirmed == 2, "the newer unanswered load recovers once");
+    TxOperationIntegrationTestAccess::release(radio);
+}
+
 void staleDisplayAndGainInfo()
 {
     PanControlFixture f;
@@ -564,6 +648,7 @@ int main(int argc, char** argv)
     initializationAndReadback();
     removal();
     deferredGeometry();
+    profileLoadKeepsUserPanWrites();
     staleDisplayAndGainInfo();
     bandTransitionHoldsAdaptiveCap();
     heldDisplayWritesFollowTheBandChange();

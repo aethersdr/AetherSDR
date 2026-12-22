@@ -7998,7 +7998,7 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
             // stack recall would move the view to that band's saved center.
             clearSwrSweepForBandChange(-1, slicePanId, memoryBand);
             m_bandSettings.setCurrentBand(memoryBand);
-        } else if (memoryBand != currentBand) {
+        } else if (memoryBand != currentBand || m_radioModel.panBandDeferred(slicePanId)) {
             const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
             const auto stackKeyResult =
                 XvtrPolicy::resolveBandStackKey(memoryBand, xvtrs, m_radioModel.capabilities());
@@ -8024,6 +8024,14 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
                 QTimer::singleShot(300, this, [this, slicePanId]() {
                     reassertUnmutedSliceAudioForPan(slicePanId);
                 });
+                if (m_radioModel.panBandDeferred(slicePanId)) {
+                    const quint64 generation = m_bandRecallTypedTune.request(
+                        slicePanId, sliceId, memoryFreqMhz, slice->frequency(),
+                        QStringLiteral("memory-recall"), typedTuneNowMs(), memoryIndex);
+                    armTypedTuneExpiry(slicePanId, generation,
+                                       m_bandRecallTypedTune.rebuildMaxMs());
+                    return true;
+                }
             } else {
                 qCWarning(lcProtocol).noquote().nospace()
                     << "MainWindow: memory recall cannot preselect band stack memory="
@@ -8035,10 +8043,15 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
         }
     }
 
-    m_pendingMemoryRevealSliceId = sliceId;
-    m_pendingMemoryRevealTargetMhz = hasMemoryFrequency ? memoryFreqMhz : 0.0;
     // The recall retunes this slice whether or not it preselected a band.
     m_bandRecallTypedTune.cancelSlice(sliceId, slicePanId);
+    return sendMemoryRecall(memoryIndex, sliceId, memoryFreqMhz);
+}
+
+bool MainWindow::sendMemoryRecall(int memoryIndex, int sliceId, double memoryFreqMhz)
+{
+    m_pendingMemoryRevealSliceId = sliceId;
+    m_pendingMemoryRevealTargetMhz = memoryFreqMhz > 0.0 ? memoryFreqMhz : 0.0;
     if (m_radioModel.recallMemory(memoryIndex, sliceId) == ReceiveDispatch::Unsupported) {
         m_pendingMemoryRevealSliceId = -1;
         m_pendingMemoryRevealTargetMhz = 0.0;
@@ -9074,6 +9087,12 @@ void MainWindow::applyTypedTuneAfterBandRecall(const BandRecallTypedTune::Tune& 
         reportTypedTuneLost(tune, "an SWR sweep is running");
         return;
     }
+    if (tune.memoryIndex >= 0) {
+        if (!sendMemoryRecall(tune.memoryIndex, tune.sliceId, tune.mhz)) {
+            reportTypedTuneLost(tune, "the memory recall was not sent");
+        }
+        return;
+    }
     holdCenterLockTuneTarget(slice, tune.mhz);
     pushSliceFrequencyToOverlays(slice, tune.mhz);
     slice->tuneAndRecenter(tune.mhz);
@@ -9090,7 +9109,8 @@ void MainWindow::expireTypedTuneAfterBandRecall(const QString& panId, quint64 ge
 {
     const BandRecallTypedTune::Expiry expiry = m_bandRecallTypedTune.expire(
         panId, generation, typedTuneNowMs(),
-        m_radioModel.slice(m_bandRecallTypedTune.pendingSliceId(panId)) != nullptr);
+        m_radioModel.slice(m_bandRecallTypedTune.pendingSliceId(panId)) != nullptr,
+        m_radioModel.panBandDeferred(panId));
     switch (expiry.verdict) {
     case BandRecallTypedTune::Verdict::None:
         if (expiry.retryInMs > 0) {
@@ -9136,7 +9156,9 @@ void MainWindow::reportTypedTuneLost(const BandRecallTypedTune::Tune& tune, cons
         << " freq_mhz=" << QString::number(tune.mhz, 'f', 6)
         << " reason=" << why;
     statusBar()->showMessage(
-        tr("The band changed, but %1 MHz could not be tuned. Enter the frequency again.")
+        (tune.memoryIndex >= 0
+             ? tr("The memory on %1 MHz could not be recalled. Recall it again.")
+             : tr("The band changed, but %1 MHz could not be tuned. Enter the frequency again."))
             .arg(QString::number(tune.mhz, 'f', 6)),
         8000);
 }

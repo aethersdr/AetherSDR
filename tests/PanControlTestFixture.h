@@ -50,6 +50,9 @@ public:
     static void hold(RadioModel& radio) { radio.m_profileLoadRadioStateWriteHoldUntilMs = QDateTime::currentMSecsSinceEpoch() + 60000; }
     static void flush(RadioModel& radio)
     { radio.m_profileLoadRadioStateWriteHoldUntilMs = 0; radio.flushPendingProfileLoadPanWrites(); }
+    static bool profileRecoveryArmed(const RadioModel& radio) { return radio.m_profileLoadRecoveryTimer.isActive(); }
+    static void expireProfileRecovery(RadioModel& radio)
+    { if (radio.m_profileLoadRecoveryTimer.isActive()) { radio.m_profileLoadRecoveryTimer.start(0); } }
 };
 
 // Records production encoder requests without binding or connecting a transport.

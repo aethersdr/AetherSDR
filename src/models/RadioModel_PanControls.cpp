@@ -215,7 +215,23 @@ ReceiveDispatch RadioModel::requestPanDisplay(PanadapterModel* pan, const PanDis
     const quint64 colorIntent = pan->displayIntentRevision(PanDisplayField::WaterfallColorGain);
     const quint64 blackIntent = pan->displayIntentRevision(PanDisplayField::WaterfallBlackLevel);
     const quint64 autoBlackIntent = pan->displayIntentRevision(PanDisplayField::WaterfallAutoBlack);
-    const auto control = backendCapabilities().panDisplayControl;
+    const RadioCapabilities caps = backendCapabilities();
+    const auto control = caps.panDisplayControl;
+    if (announce && !completion && profileLoadDefersPanDisplayField(request.field)) {
+        if (caps.hasProfiles && profileLoadRadioStateWritesHeld() && control
+            && control->supports(request.field) && pan->ownedByClient(clientHandle())) {
+            const int* number = std::get_if<int>(&request.value);
+            m_pendingProfileLoadPanWrites.deferDisplay(pan->panId(), request.field,
+                number ? std::variant<int, bool>(*number) : std::get<bool>(request.value));
+            qCDebug(lcProtocol).noquote()
+                << "RadioModel: deferring pan display write during profile load"
+                << QStringLiteral("pan=%1").arg(pan->panId())
+                << QStringLiteral("field=%1").arg(static_cast<int>(request.field));
+            armProfileLoadPanWriteFlush();
+            return ReceiveDispatch::LocalOnly;
+        }
+        m_pendingProfileLoadPanWrites.supersedeDisplay(pan->panId(), request.field);
+    }
     const RadioControlFence current = [alive, original, session, revision, request, intent,
                                       waterfallId, waterfallRetired, historyEpoch,
                                       colorIntent, blackIntent, autoBlackIntent] {
