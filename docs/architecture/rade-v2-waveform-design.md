@@ -517,7 +517,9 @@ Both, and the wait for a quiet radio, are covered by tests. Neither has been exe
 **Transmit on another slice.** The controller takes the microphone and holds the unkey only while
 the `RAD2` slice is the TX slice (T12). Otherwise the slice goes on receiving and the other slice
 transmits as usual. Entering `RAD2` never moves transmit, however the slice got there; to transmit
-`RAD2`, the operator makes its slice the TX slice (§16 Q14).
+`RAD2`, the operator makes its slice the TX slice (§16 Q14). While `RAD2` has the microphone, the
+P/CW mic slider and level gauge are the PC microphone's, whatever source the radio has selected;
+when transmit moves away, both go back to the selected source.
 
 ### 9.1 Receive audio: the waveform return path
 
@@ -937,8 +939,9 @@ TX pump, and once it has unkeyed, synthesized ticks are the only way the EOO tai
 
 **Design consequence: `tx_stream_in` is the clock, `AudioEngine` is the audio.** The transport
 takes only a sample count from each inbound TX packet and never reads the payload. Keyed, the
-stream was measured flowing but carrying silence (§10.9), so whether it could carry the microphone
-does not matter.
+stream was measured flowing but carrying silence (§10.9). That says nothing about whether it can
+carry the radio's own microphone: the source was set to PC with no PC audio, so silence was expected
+either way. This design does not depend on the answer (§16 Q16).
 
 ### 10.7 The return path is not band-limited
 
@@ -1508,9 +1511,9 @@ a radio driver that already knows about RADE.
 | `rade_v2_engine_test` | The codec core, mutation-checked: the ≥ 15 dB X2 separation (§7.1b), the callsign end to end (coded BER 0.000), D1, D2, and the text reset on sync loss and after an over (§9.2) |
 | `rade_v2_codec_test` | The vendored codec: opens in V2 mode, buffer sizes, the EOO API, modulate and demodulate |
 | `rade_v2_seam_test` | `RadeV2Controller` wired as `MainWindow` wires it: microphone audio crosses the thread boundary to the wire; the tail is emitted before the transmitter is released; the unkey is not announced while the tail is queued |
-| `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; a refused registration is reported; `RAD2` registers while D-STAR runs |
+| `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; when `RAD2` takes the microphone and gives it back; a refused registration is reported; `RAD2` registers while D-STAR runs |
 | `freedv_reporter_wire_test` | §9.3, against a local server: mode and sideband, freedv-gui 3.0.0's callsign cases, when a report goes out, and V1's unchanged behaviour |
-| `rade_v2_mode_identity_test` | G1–G4 (four mutations) and G5: a slice cannot claim `RAD2` until the mode is running |
+| `rade_v2_mode_identity_test` | G1–G4 (four mutations) and G5: a slice cannot claim `RAD2` until the mode is running; the VFO quick-mode button mapping and list |
 | `rade_v2_tap_test` | The bench WAV taps: ring behaviour and sample alignment. Built in OFF configurations too, by design |
 | `rade_v2_backend_boundary_test` | §7.2: no RADE in `src/core/backends/`. Not gated on `ENABLE_RADE_V2` |
 
@@ -1543,6 +1546,7 @@ changes, and it is not evidence for or against a build change.
    FreeDV spot, which select `RAD2` where the radio offers it while SpotHub's **Auto** is on; and the
    `global.rade` MIDI action, which selects `RAD2` on the active slice and, turned off, returns the
    slice to its earlier mode.
+   Also the P/CW mic slider and level gauge in `RAD2`, and the VFO quick-mode buttons.
 7. **FreeDV Reporter on air** as `RADEV2` (§9.3). It publishes the operator's callsign on a public map.
 8. **A `RAD2` screenshot** for the user guide. The page had one of V1's badge, now removed.
 
@@ -1667,6 +1671,10 @@ Numbered as cited from the code; closed questions keep their numbers.
     the station, has no such relay (§10.8 was measured over WireGuard). The limitation is solvable:
     the relay can be taught to carry a waveform's port as it does the client's. That is a change to the
     service, not to RADE. Until then the user guide states the limitation.
+16. **The radio's own microphone inputs.** **Open, a possible follow-up.** `RAD2` transmits only the PC
+    microphone. The D-STAR waveform encodes the speech it receives on `tx_stream_in`, so a microphone
+    on the radio may be usable the same way. Not measured: our one keyed capture had the source set to
+    PC (§10.6). Settle by capturing `tx_stream_in` while keyed with a radio input selected.
 
 ## 17. Cross-platform impact
 

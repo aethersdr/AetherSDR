@@ -42,6 +42,7 @@ You can also turn RAD2 on:
 
 - from **Tools → FreeDV Reporter...**, by double-clicking a station. AetherSDR tunes to it and selects RAD2;
 - by clicking a FreeDV spot on the panadapter;
+- with a quick mode button on the [VFO flag](./vfo-widget.md). Right-click the button while the radio offers RAD2 to assign it. A button already set to **RADE** selects RAD2;
 - with a MIDI controller or [Ulanzi Dial](./ulanzi-dial.md) button mapped to **RADE Modem**. See [MIDI Controller Mapping](./midi-controller-mapping.md).
 
 The first two select RAD2 only while **Auto** is on in **SpotHub → Display**. With it off, they only tune.
@@ -50,7 +51,7 @@ The first two select RAD2 only while **Auto** is on in **SpotHub → Display**. 
 
 To transmit in RAD2, make its slice the **TX slice**. If TX is on another slice, you transmit there in that slice's mode, while the RAD2 slice keeps receiving.
 
-RAD2 always transmits from the microphone selected in AetherSDR, even when the radio's mic source is set to another input. Choose **PC** as the mic source to set its level with the mic level slider in the P/CW applet. [AetherTX](./aetherial-audio.md) processing doesn't apply to RAD2.
+RAD2 always transmits from the microphone selected in AetherSDR, even when the radio's mic source is set to another input. While the RAD2 slice is the TX slice, the mic level slider and level gauge in the P/CW applet are for that microphone, whatever the mic source. When TX is on another slice, they go back to the selected source. [AetherTX](./aetherial-audio.md) processing doesn't apply to RAD2.
 
 When you unkey, the transmitter stays on for a fraction of a second while the end of your over goes out.
 
