@@ -13,7 +13,13 @@
 
 namespace AetherSDR {
 namespace {
-constexpr int kOwnershipTimeoutMs = 3000;
+// A selection counts only once a status shows it (completeDaxTxOwnership), and a
+// FLEX-6500 on 4.2.20 reports an existing dax_tx stream's tx= on a 5 s cycle, up to
+// 4.7 s after the command (#8066). This is that cycle plus a margin.
+constexpr int kOwnershipTimeoutMs = 8000;
+// A TCI key-up waits this long for the stream it creates. Kept short: the over starts
+// when the wait ends, and a new stream's status comes at once.
+constexpr int kTciStreamWaitMs = 3000;
 constexpr qsizetype kMaxRetiredStreams = 256;
 
 QString streamToken(quint32 id)
@@ -117,7 +123,7 @@ bool RadioModel::prepareTciDaxTxStream(const TxCoordinator::Request& input,
     connect(this, &RadioModel::daxTxOwnershipChanged, timer, inspect);
     connect(this, &RadioModel::txAudioStreamReady, timer, inspect);
     connect(timer, &QTimer::timeout, timer, [finish] { finish(DaxTxAudioPermit::blocked()); });
-    timer->start(kOwnershipTimeoutMs);
+    timer->start(kTciStreamWaitMs);
     if (!ensureDaxTxStream(DaxTxRequestReason::TciTxAudio)) {
         finish(DaxTxAudioPermit::blocked());
     } else if (self) {
