@@ -320,7 +320,6 @@ Some useful setting keys, for the **Settings Browser** (**Settings → Settings 
 
 ## Known issues
 
-- On ANAN-G2 and RTL-SDR, cluster, RBN, WSJT-X, POTA and manual spots never appear on the panadapter ([#6039](https://github.com/aethersdr/AetherSDR/issues/6039)).
 - Repeated spots of the same station on the same frequency can stack into a block of overlapping labels ([#5231](https://github.com/aethersdr/AetherSDR/issues/5231)).
 
 ## Troubleshooting
