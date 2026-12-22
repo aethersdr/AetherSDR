@@ -5092,18 +5092,27 @@ bool RadioModel::applyClientOwnedSliceStep(int sliceId, int hz)
     return true;
 }
 
-bool RadioModel::radioSideNoiseReductionAvailable() const
+bool RadioModel::radioSideNoiseReductionAvailable(const QString& mode) const
 {
     // Fails open without a backend: the pre-connect behaviour is unchanged.
-    return !m_backend || backendCapabilities().hasRadioSideDsp;
+    if (!m_backend) {
+        return true;
+    }
+    const RadioCapabilities caps = backendCapabilities();
+    return caps.receiveDspControl
+        ? caps.receiveDspControl->supports(ReceiveDspControl::Feature::Nr, mode)
+        : caps.hasRadioSideDsp;
 }
 
-bool RadioModel::radioSideAutoNotchAvailable() const
+bool RadioModel::radioSideAutoNotchAvailable(const QString& mode) const
 {
+    if (const auto controls = backendCapabilities().receiveDspControl) {
+        return controls->supports(ReceiveDspControl::Feature::Anf, mode);
+    }
     // Flex and radio-side DSP use their backend ANF adapters. Demo also accepts
     // ANF via SimBackend::requestSliceDsp, which controls its real generator,
     // although it declares no radio-side DSP.
-    return hasCommandPlane() || radioSideNoiseReductionAvailable();
+    return hasCommandPlane() || radioSideNoiseReductionAvailable(mode);
 }
 
 bool RadioModel::requestRadioNoiseReduction(SliceModel* slice, bool on)
@@ -5112,9 +5121,9 @@ bool RadioModel::requestRadioNoiseReduction(SliceModel* slice, bool on)
         return false;
     }
     // OFF is already true where the radio has none, so only ON is refused.
-    if (on && !radioSideNoiseReductionAvailable()) {
+    if (on && !radioSideNoiseReductionAvailable(slice->mode())) {
         qCWarning(lcProtocol) << "RadioModel: radio noise reduction refused:"
-                              << "this radio declares no radio-side DSP";
+                              << "this radio declares none in mode" << slice->mode();
         return false;
     }
     slice->setNr(on);
@@ -5126,9 +5135,9 @@ bool RadioModel::requestRadioAutoNotch(SliceModel* slice, bool on)
     if (!slice) {
         return false;
     }
-    if (on && !radioSideAutoNotchAvailable()) {
+    if (on && !radioSideAutoNotchAvailable(slice->mode())) {
         qCWarning(lcProtocol) << "RadioModel: radio auto notch refused:"
-                              << "this radio declares no radio-side DSP";
+                              << "this radio declares none in mode" << slice->mode();
         return false;
     }
     slice->setAnf(on);

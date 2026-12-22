@@ -90,6 +90,7 @@ class LoggingBackend final : public IRadioBackend
 {
 public:
     RadioCapabilities caps;
+    ReceiveControlPolicy policy{ReceiveControlPolicy::Optimistic};
     bool connected{true};
 
     struct Agc { int slice; QString mode; int threshold; };
@@ -110,6 +111,7 @@ public:
     }
 
     RadioCapabilities capabilities() const override { return caps; }
+    ReceiveControlPolicy receiveControlPolicy() const override { return policy; }
     void connectRadio(const RadioConnectRequest&) override {}
     void disconnectRadio() override { connected = false; }
     bool isConnected() const override { return connected; }
@@ -179,10 +181,12 @@ struct Fixture {
     LoggingBackend* backend{nullptr};
     SliceModel* slice{nullptr};
 
-    explicit Fixture(void (*configure)(RadioCapabilities&) = nullptr)
+    explicit Fixture(void (*configure)(RadioCapabilities&) = nullptr,
+                     ReceiveControlPolicy policy = ReceiveControlPolicy::Optimistic)
     {
         auto owned = std::make_unique<LoggingBackend>();
         backend = owned.get();
+        backend->policy = policy;
         if (configure) {
             configure(backend->caps);
         }
@@ -297,7 +301,7 @@ void testRigctlSetTsRefusesZero()
 void testRadioNrAndAnfRefuseWithoutRadioDsp()
 {
     Fixture f;
-    check(!f.radio.radioSideNoiseReductionAvailable(),
+    check(!f.radio.radioSideNoiseReductionAvailable(f.slice->mode()),
           "NR: a radio with no radio-side DSP reports none (nr_cycle skips its NR step)");
     check(!f.radio.requestRadioNoiseReduction(f.slice, true),
           "NR: a MIDI/controller request is refused, for the caller to announce");
@@ -317,7 +321,7 @@ void testRadioNrAndAnfRouteWhereTheRadioHasThem()
 {
     // Icom's shape: radio-side NR and ANF behind seam verbs.
     Fixture f([](RadioCapabilities& c) { c.hasRadioSideDsp = true; });
-    check(f.radio.radioSideNoiseReductionAvailable(), "NR/icom: available");
+    check(f.radio.radioSideNoiseReductionAvailable(f.slice->mode()), "NR/icom: available");
     check(f.radio.requestRadioNoiseReduction(f.slice, true), "NR/icom: accepted");
     check(f.slice->nrOn() && f.backend->nr.size() == 1 && f.backend->nr.back().on,
           "NR/icom: reaches setSliceNoiseReduction");
@@ -768,6 +772,132 @@ void testBandStackRecallLeavesTheKiwiAgcAlone()
 
 // ── Row 14 (filter half): a net's filter on Tune Now ────────────────────────
 
+void declareHostNrAndAnf(RadioCapabilities& caps)
+{
+    caps.receiveDspControl = ReceiveDspControl{
+        {QStringLiteral("USB"), QStringLiteral("AM")},
+        {ReceiveDspControl::Feature::Nr, ReceiveDspControl::Feature::Anf},
+        {{ReceiveDspControl::Feature::Nr, {QStringLiteral("USB")}},
+         {ReceiveDspControl::Feature::Anf, {QStringLiteral("USB")}}}};
+}
+
+void expectNrAndAnfOnEverySurface(Fixture& f, bool accepted, const char* label)
+{
+    enum class Feature { Nr, Anf };
+    const auto expect = [&f, accepted, label](Feature feature, const char* surface,
+                                              const auto& requestOn) {
+        f.slice->setNr(false);
+        f.slice->setAnf(false);
+        f.backend->nr.clear();
+        f.backend->anf.clear();
+        const bool answered = requestOn();
+        QCoreApplication::processEvents();
+        const bool nr = feature == Feature::Nr;
+        const auto& log = nr ? f.backend->nr : f.backend->anf;
+        const bool on = nr ? f.slice->nrOn() : f.slice->anfOn();
+        const bool applied = on == accepted
+            && (accepted ? !log.empty() && log.back().on : log.empty());
+        check(answered && applied, qPrintable(QStringLiteral("%1: %2")
+            .arg(QString::fromLatin1(label), QString::fromLatin1(surface))));
+    };
+
+    expect(Feature::Nr, "controller NR", [&] {
+        return f.radio.requestRadioNoiseReduction(f.slice, true) == accepted;
+    });
+    expect(Feature::Anf, "controller and shortcut ANF", [&] {
+        return f.radio.requestRadioAutoNotch(f.slice, true) == accepted;
+    });
+
+    RigctlProtocol rig(&f.radio);
+    rig.setSliceIndex(0);
+    const QString rprt = accepted ? QStringLiteral("RPRT 0") : QStringLiteral("RPRT -11");
+    expect(Feature::Nr, "rigctl set_func NR 1", [&] {
+        return rig.handleLine(QStringLiteral("\\set_func NR 1")).trimmed() == rprt;
+    });
+    expect(Feature::Anf, "rigctl set_func ANF 1", [&] {
+        return rig.handleLine(QStringLiteral("\\set_func ANF 1")).trimmed() == rprt;
+    });
+
+    TciProtocol tci(&f.radio);
+    const QString state = accepted ? QStringLiteral("true;") : QStringLiteral("false;");
+    expect(Feature::Nr, "TCI rx_nr_enable", [&] {
+        (void)tci.handleCommand(QStringLiteral("rx_nr_enable:0,true"));
+        return tci.pendingNotification() == QStringLiteral("rx_nr_enable:0,") + state;
+    });
+    expect(Feature::Anf, "TCI rx_anf_enable", [&] {
+        (void)tci.handleCommand(QStringLiteral("rx_anf_enable:0,true"));
+        return tci.pendingNotification() == QStringLiteral("rx_anf_enable:0,") + state;
+    });
+
+    SmartCatProtocol cat(&f.radio, 0);
+    const QString reply = accepted ? QString() : QStringLiteral("?;");
+    expect(Feature::Nr, "SmartCAT ZZNR1", [&] {
+        return cat.processCommand(QStringLiteral("ZZNR1")) == reply;
+    });
+    expect(Feature::Nr, "SmartCAT NR1", [&] {
+        return cat.processCommand(QStringLiteral("NR1")) == reply;
+    });
+    expect(Feature::Anf, "SmartCAT NT1", [&] {
+        return cat.processCommand(QStringLiteral("NT1")) == reply;
+    });
+
+    AutomationServer bridge;
+    bridge.setRadioModel(&f.radio);
+    const auto bridgeOk = [&bridge](const QByteArray& line) {
+        return AutomationServerTestAccess::handleLine(bridge, line)
+            .value(QStringLiteral("ok")).toBool();
+    };
+    expect(Feature::Nr, "bridge slice dsp nr on", [&] {
+        return bridgeOk(QByteArrayLiteral("slice dsp nr on")) == accepted;
+    });
+    expect(Feature::Anf, "bridge slice dsp anf on", [&] {
+        return bridgeOk(QByteArrayLiteral("slice dsp anf on")) == accepted;
+    });
+}
+
+void testReceiveDspRecordDecidesNrAndAnfInTheSliceMode()
+{
+    Fixture host(declareHostNrAndAnf);
+    expectNrAndAnfOnEverySurface(host, true, "record, declared mode");
+    setMode(host, "AM");
+    expectNrAndAnfOnEverySurface(host, false, "record, undeclared mode");
+
+    Fixture narrowed([](RadioCapabilities& c) {
+        c.hasRadioSideDsp = true;
+        c.receiveDspControl = ReceiveDspControl{
+            {QStringLiteral("USB")}, {ReceiveDspControl::Feature::Agc}, {}};
+    });
+    RadioConnection unopened;
+    RerouteDeadControlsTestAccess::useCommandPlane(narrowed.radio, &unopened);
+    expectNrAndAnfOnEverySurface(narrowed, false, "record without NR/ANF over legacy flags");
+    RerouteDeadControlsTestAccess::useCommandPlane(narrowed.radio, nullptr);
+}
+
+void testBandStackRecallRestoresNrInTheRecalledMode()
+{
+    const auto recalled = [](const char* from, const char* to, ReceiveControlPolicy policy) {
+        Fixture f(declareHostNrAndAnf, policy);
+        setMode(f, from);
+        BandStackEntry entry = bookmark();
+        entry.mode = QString::fromLatin1(to);
+        f.radio.recallBandStack(f.slice, entry, [](SliceModel*, double) {});
+        const auto& log = f.backend->nr;
+        return std::any_of(log.begin(), log.end(),
+                           [](const LoggingBackend::Toggle& t) { return t.on; })
+            && std::any_of(log.begin(), log.end(), [&entry](const LoggingBackend::Toggle& t) {
+                   return t.level == entry.nrLevel;
+               });
+    };
+    check(recalled("USB", "USB", ReceiveControlPolicy::Optimistic),
+          "band stack/record: NR and its level reach the seam in a declared mode");
+    check(!recalled("AM", "AM", ReceiveControlPolicy::Optimistic),
+          "band stack/record: NR stays out in an undeclared mode");
+    check(recalled("AM", "USB", ReceiveControlPolicy::Confirmed),
+          "band stack/record: the recalled mode decides before the radio confirms it");
+    check(!recalled("USB", "AM", ReceiveControlPolicy::Confirmed),
+          "band stack/record: a pending undeclared mode keeps NR out");
+}
+
 void testNetFilterReachesTheSeam()
 {
     // tuneToNet now calls SliceModel::setFilterWidth instead of writing `filt`.
@@ -837,6 +967,8 @@ int main(int argc, char** argv)
     testBandStackRecallReachesTheSeam();
     testBandStackRecallWritesTheSameFlexWireText();
     testBandStackRecallLeavesTheKiwiAgcAlone();
+    testReceiveDspRecordDecidesNrAndAnfInTheSliceMode();
+    testBandStackRecallRestoresNrInTheRecalledMode();
     testNetFilterReachesTheSeam();
     testNetFilterIsNormalisedForLowerSideband();
 

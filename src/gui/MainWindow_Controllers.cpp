@@ -2075,9 +2075,9 @@ void MainWindow::registerMidiParams()
         },
         [this]() -> float { auto* s = activeSlice(); return s && s->adaptiveFilterEnabled() ? 1 : 0; });
 
-    // The RADIO's own NR and ANF, refused where the radio has none (HL2,
-    // ANAN, RTL: the VFO hides these buttons). The host modules (NR2, RN2,
-    // NR4, DFNR) have their own parameters below.
+    // The receiver's own NR and ANF, refused where the radio has none in the
+    // slice's mode. The host modules (NR2, RN2, NR4, DFNR) have their own
+    // parameters below.
     // rx.nrEnable is a registry action (MainWindow_ControlActions.cpp).
 
     reg("rx.anfEnable", "Auto Notch", "RX", P::Toggle, 0, 1,

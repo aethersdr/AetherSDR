@@ -78,7 +78,7 @@ Save your bindings as named profiles to switch between controllers or layouts.
 
 ## Using MIDI with non-Flex radios
 
-On Hermes-Lite 2, Icom, ANAN-G2 and RTL-SDR, bindings for features the radio does not have (for example CWL, NR/ANF on, split or CWX) refuse with a warning and a once-per-session notice instead of silently doing nothing. On these radios **NR Cycle** goes straight to NR2.
+On Hermes-Lite 2, Icom, ANAN-G2 and RTL-SDR, bindings for features the radio does not have (for example split or CWX, or NR/ANF on in a mode where the radio does not offer them) refuse with a warning and a once-per-session notice instead of silently doing nothing. **NR Cycle** goes straight to NR2 where the radio offers no NR in the slice's mode.
 
 **Master Volume** sets a FlexRadio's line-out gain. On the other radios it moves the title-bar master volume while PC Audio is on, and is refused while PC Audio is off. **Headphone Volume** is refused on radios without a headphone output.
 

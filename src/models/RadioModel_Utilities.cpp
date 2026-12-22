@@ -129,7 +129,7 @@ void RadioModel::recallBandStack(SliceModel* target, BandStackEntry entry,
             original->setNbLevel(entry.nbLevel);
         }
     })) { return; }
-    if (radioSideNoiseReductionAvailable()) {
+    if (radioSideNoiseReductionAvailable(entry.mode)) {
         if (!apply([&] { if (entry.nrOn != original->nrOn()) { original->setNr(entry.nrOn); } })) { return; }
         if (!apply([&] {
             if (entry.nrLevel >= 0 && entry.nrLevel <= 100 && entry.nrLevel != original->nrLevel()) {
