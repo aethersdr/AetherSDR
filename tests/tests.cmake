@@ -1991,6 +1991,15 @@ target_include_directories(hl2_ak4951_keyer_test PRIVATE src tests)
 target_link_libraries(hl2_ak4951_keyer_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_ak4951_keyer_test COMMAND hl2_ak4951_keyer_test)
 
+# The AK4951 gateware keyer's hang time in register 0x10 (#7870): the CW
+# break-in delay reaches it, clamped to 10 bits, only while the keyer reports
+# idle, Break In on or off alike, and never on a bare HL2.
+add_executable(hl2_ak4951_hang_time_test
+    tests/hl2_ak4951_hang_time_test.cpp)
+target_include_directories(hl2_ak4951_hang_time_test PRIVATE src tests)
+target_link_libraries(hl2_ak4951_hang_time_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_ak4951_hang_time_test COMMAND hl2_ak4951_hang_time_test)
+
 # The CL1 external reference, in the two places it fails silently: the OFF-table
 # recovery record (released only on a CONFIRMED send, kept per radio) and the
 # connect that restores "CL1 on" beside a stale manual ppb. Nothing about CL1 is
@@ -2253,6 +2262,11 @@ target_include_directories(icom_power_derivation_test PRIVATE src)
 target_link_libraries(icom_power_derivation_test PRIVATE
     aethercore Qt6::Core Qt6::Test)
 add_test(NAME icom_power_derivation_test COMMAND icom_power_derivation_test)
+
+add_executable(icom_power_unit_test tests/icom_power_unit_test.cpp)
+target_include_directories(icom_power_unit_test PRIVATE src)
+target_link_libraries(icom_power_unit_test PRIVATE aethercore Qt6::Core)
+add_test(NAME icom_power_unit_test COMMAND icom_power_unit_test)
 
 # Socket-free CI-V identity and late TX-audio lifecycle. IcomSession is never
 # started; literal replies enter the existing injected frame-handler seam.
@@ -2900,6 +2914,15 @@ add_executable(hl2_slice_meter_lifecycle_test tests/hl2_slice_meter_lifecycle_te
 target_include_directories(hl2_slice_meter_lifecycle_test PRIVATE src tests)
 target_link_libraries(hl2_slice_meter_lifecycle_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME hl2_slice_meter_lifecycle_test COMMAND hl2_slice_meter_lifecycle_test)
+
+# The HL2 companion-board (AK4951) microphone as a transmit source (#7869):
+# the EP6 mic word for numRx 1..4, the 96/192/384 kHz sample-and-hold undone,
+# a 1 kHz tone at a known level through decode -> 48 -> 24 kHz -> TX DSP input,
+# and the PC/MIC choice with and without the codec. Socket-free.
+add_executable(hl2_codec_mic_test tests/hl2_codec_mic_test.cpp)
+target_include_directories(hl2_codec_mic_test PRIVATE src tests)
+target_link_libraries(hl2_codec_mic_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME hl2_codec_mic_test COMMAND hl2_codec_mic_test)
 
 # HL2 backend seam on a default-constructed backend: capabilities, link edges,
 # span policy, CW hang ownership, tune drive and its health rows, notch ids,
@@ -3963,6 +3986,22 @@ if(AETHER_BUILD_SPECTRUM_GESTURE_TEST)
         COMMAND tx_waterfall_mask_filter_drag_test)
     set_tests_properties(tx_waterfall_mask_filter_drag_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
+
+    add_executable(aether_dsp_selection_persistence_test
+        tests/aether_dsp_selection_persistence_test.cpp ${_spectrum_gesture_sources})
+    target_include_directories(aether_dsp_selection_persistence_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(aether_dsp_selection_persistence_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_DEFINITIONS>)
+    target_compile_options(aether_dsp_selection_persistence_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_OPTIONS>)
+    target_link_libraries(aether_dsp_selection_persistence_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,LINK_LIBRARIES> Qt6::Test)
+    add_test(NAME aether_dsp_selection_persistence_test
+        COMMAND aether_dsp_selection_persistence_test)
+    set_tests_properties(aether_dsp_selection_persistence_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1"
+        TIMEOUT 180)
 
     # Lock view on a real SpectrumWidget: locked gestures change nothing, a
     # dragged slice stops at the hold window. Its own executable for the same
@@ -9338,6 +9377,14 @@ add_executable(tci_sql_level_test tests/tci_sql_level_test.cpp)
 target_include_directories(tci_sql_level_test PRIVATE src tests)
 target_link_libraries(tci_sql_level_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME tci_sql_level_test COMMAND tci_sql_level_test)
+
+add_executable(tci_spot_lifetime_test tests/tci_spot_lifetime_test.cpp)
+target_include_directories(tci_spot_lifetime_test PRIVATE src tests)
+target_compile_definitions(tci_spot_lifetime_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(tci_spot_lifetime_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME tci_spot_lifetime_test COMMAND tci_spot_lifetime_test)
+
 # TCI hw_sensors_enable / hw_sensors (TCI 2.1 §HW_SENSORS): a TciClient text
 # sink attached to the production onTextMessage(). Socket-free: nothing is
 # bound, opened or keyed.
@@ -12258,6 +12305,10 @@ add_executable(hl2_client_side_spots_declaration_test tests/hl2_client_side_spot
 target_include_directories(hl2_client_side_spots_declaration_test PRIVATE src tests)
 target_link_libraries(hl2_client_side_spots_declaration_test PRIVATE aethercore Qt6::Core)
 add_test(NAME hl2_client_side_spots_declaration_test COMMAND hl2_client_side_spots_declaration_test)
+add_executable(receive_only_client_side_spots_test tests/receive_only_client_side_spots_test.cpp)
+target_include_directories(receive_only_client_side_spots_test PRIVATE src tests)
+target_link_libraries(receive_only_client_side_spots_test PRIVATE aethercore Qt6::Core)
+add_test(NAME receive_only_client_side_spots_test COMMAND receive_only_client_side_spots_test)
 add_executable(hl2_band_memory_test
     tests/hl2_band_memory_test.cpp
 )
@@ -12854,6 +12905,38 @@ target_link_libraries(vfo_meter_overlay_invalidation_test PRIVATE
 add_test(NAME vfo_meter_overlay_invalidation_test
          COMMAND vfo_meter_overlay_invalidation_test)
 set_tests_properties(vfo_meter_overlay_invalidation_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(vfo_frequency_size_test
+    tests/vfo_frequency_size_test.cpp
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
+    src/gui/FrequencyEntryParser.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
+    $<TARGET_OBJECTS:aether_test_slice_color_manager>
+    $<TARGET_OBJECTS:aether_test_slice_label>
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
+    src/gui/SmartMtrConfig.cpp
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
+)
+target_include_directories(vfo_frequency_size_test PRIVATE src tests)
+target_compile_definitions(vfo_frequency_size_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(vfo_frequency_size_test PRIVATE
+    aethercore Qt6::Widgets Qt6::Test
+)
+add_test(NAME vfo_frequency_size_test
+         COMMAND vfo_frequency_size_test)
+set_tests_properties(vfo_frequency_size_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Socket-free: the VFO DAX list names a reserved slot's channel (#7139).
@@ -13688,6 +13771,7 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    hl2_codec_mic_test
     adaptive_throttle_echo_order_test
     dsp_advanced_parameters_test
     dsp_advanced_parameters_gui_test
@@ -13731,6 +13815,7 @@ set(AETHER_SETTINGS_CONSUMERS
     tci_rx_volume_test
     hl2_bandstack_digital_agc_test
     tci_sql_level_test
+    tci_spot_lifetime_test
     tci_hw_sensors_test
     hl2_pan_center_range_test
     tci_agc_gain_test
@@ -13885,6 +13970,7 @@ set(AETHER_SETTINGS_CONSUMERS
     tx_processing_settings_test
     hl2_mode_vocabulary_test
     hl2_client_side_spots_declaration_test
+    receive_only_client_side_spots_test
     hl2_gain_split_test
     hl2_auto_gain_law_test
     hl2_adc_age_gate_test

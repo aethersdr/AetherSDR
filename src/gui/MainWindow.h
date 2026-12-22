@@ -1446,6 +1446,7 @@ private:
     DxccColorProvider m_dxccProvider;
     AudioEngine*      m_audio{nullptr};
     AetherDspModePolicy m_aetherDspModePolicy;
+    bool m_nr2DisabledForCompression{false};
     QThread*          m_audioThread{nullptr};
     QMediaDevices*    m_audioDeviceMonitor{nullptr};
     QTimer            m_audioDeviceChangeTimer;
@@ -2306,6 +2307,7 @@ private:
     // so they push every change into the engine identically.
     void wireAetherDspWidget(class AetherDspWidget* widget);
     void updateAetherDspModePolicy();
+    void persistAetherDspSelection();
     QString activeAetherDspMethod() const;
     void setAetherDspMethodEnabled(const QString& method, bool enabled);
     class ClientCompEditor* m_clientCompEditor{nullptr}; // lazy — created on first Edit… click

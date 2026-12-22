@@ -250,6 +250,17 @@ QString radioTargetLabel(const QJsonObject& target, const QString& fallback = {}
     return location.isEmpty() ? name : location + QStringLiteral(" · ") + name;
 }
 
+bool typedTuneMayUseSlice(const SliceModel* slice, double mhz)
+{
+    if (slice->frequency() <= 0.0) {
+        return true;
+    }
+    const QString sliceBand = BandSettings::bandForFrequency(slice->frequency());
+    const QString targetBand = BandSettings::bandForFrequency(mhz);
+    return sliceBand == targetBand || sliceBand == QLatin1String("GEN")
+           || targetBand == QLatin1String("GEN");
+}
+
 } // namespace
 
 void MainWindow::scheduleRadioTabRefresh()
@@ -1762,19 +1773,28 @@ void MainWindow::wireRadioModel()
             return;
         }
         const auto onTargetBand = [s](const BandRecallTypedTune::Tune& held) {
-            if (s->frequency() <= 0.0) {
-                return true;
-            }
-            const QString sliceBand = BandSettings::bandForFrequency(s->frequency());
-            const QString targetBand = BandSettings::bandForFrequency(held.mhz);
-            return sliceBand == targetBand || sliceBand == QLatin1String("GEN")
-                   || targetBand == QLatin1String("GEN");
+            return typedTuneMayUseSlice(s, held.mhz);
         };
         if (const auto tune = m_bandRecallTypedTune.sliceAdded(s->sliceId(), s->panId(),
                                                                onTargetBand)) {
             QTimer::singleShot(0, this, [this, tune = *tune]() {
                 applyTypedTuneAfterBandRecall(tune);
             });
+        }
+    });
+    connect(&m_radioModel, &RadioModel::panBandSettled, this, [this](const QString& panId) {
+        const auto activeSliceFor = [this, &panId](const BandRecallTypedTune::Tune& held) {
+            for (const SliceModel* s : m_radioModel.slices()) {
+                if (s->isActive() && s->panId() == panId
+                    && !m_radioModel.isSlotForeign(s->sliceId())
+                    && typedTuneMayUseSlice(s, held.mhz)) {
+                    return s->sliceId();
+                }
+            }
+            return -1;
+        };
+        if (const auto tune = m_bandRecallTypedTune.bandSettled(panId, activeSliceFor)) {
+            applyTypedTuneAfterBandRecall(*tune);
         }
     });
     connect(&m_radioModel, &RadioModel::memoryChanged,
@@ -1883,9 +1903,18 @@ void MainWindow::wireRadioModel()
     // before capture starts.
     bindPcMicGain(m_radioModel.transmitModel(), this,
                   [this](int percent) { m_audio->setPcMicGain(percent); });
+    // The mode can change on any thread; deliver the current value, not the
+    // emitted one, so two writers cannot arrive out of order.
+    connect(m_audio, &AudioEngine::daxTxModeChanged, &m_radioModel, [this](bool) {
+        m_radioModel.setHostMicrophoneHeld(m_audio->isDaxTxMode());
+    });
+    m_radioModel.setHostMicrophoneHeld(m_audio->isDaxTxMode());
     // Start/stop PC audio TX when mic_selection changes
     connect(&m_radioModel.transmitModel(), &TransmitModel::micStateChanged,
-            this, [this]() {
+            this, [this, previousSelection = QString()]() mutable {
+        const QString selection = m_radioModel.transmitModel().micSelection();
+        const bool selectionChanged = selection != previousSelection;
+        previousSelection = selection;
 #ifdef Q_OS_MACOS
         const bool allowBluetoothTelephonyOutput =
             m_radioModel.transmitModel().micSelection() == "PC";
@@ -1900,7 +1929,11 @@ void MainWindow::wireRadioModel()
             // DAX bridge was running, switching mic_selection to PC for plain
             // SSB never started mic capture, so onTxAudioReady never fired and
             // there was no modulating audio. Accept either stream.
-            if (!m_audio->isTxStreaming() && m_audio->hasAnyTxStream()) {
+            if (!m_audio->isTxStreaming()
+                && txCaptureStartOnMicSelection(m_radioModel.isConnected(),
+                                                m_radioModel.backendCapabilities(),
+                                                selectionChanged,
+                                                m_audio->hasAnyTxStream())) {
                 audioStartTx(m_radioModel.radioAddress(), 4991);
             }
         } else {
@@ -2046,6 +2079,16 @@ void MainWindow::wireRadioModel()
         connect(&m_radioModel.cwxModel(), &CwxModel::transmissionCancelled,
                 this, [this]() {
             if (m_cwxLocalKeyer) m_cwxLocalKeyer->stop();
+        });
+        // Leaving practice cuts any practice sidetone still playing. This is
+        // local only: it must not abort the radio's CWX queue.
+        connect(&m_radioModel.cwxModel(), &CwxModel::practiceSidetoneCancelled,
+                this, [this]() {
+            if (m_cwxLocalKeyer) m_cwxLocalKeyer->stop();
+        });
+        connect(&m_radioModel.cwxModel(), &CwxModel::practiceModeChanged,
+                this, [this](bool on) {
+            if (!on && m_cwxLocalKeyer) m_cwxLocalKeyer->stop();
         });
 
         // Local iambic keyer — when iambic mode is on, this state machine drives

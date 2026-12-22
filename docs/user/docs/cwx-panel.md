@@ -49,11 +49,29 @@ When the CWX queue empties, AetherSDR releases its text-send intent. A separatel
 
 Text is not automatically resent after a lost connection. Reconnect before starting a new send.
 
+### Practice mode
+
+**Practice** is a button on its own row above **Send**, **Live** and **Setup**. Use it to practise sending without going on the air. While it is on:
+
+- Text from **Send**, **Live** and the F1–F12 macros plays only as **local sidetone**, at the panel's speed, with `+` and `-` speed changes working as usual. Nothing is sent to the radio's CW keyer and the transmitter is not keyed.
+- The entry box gets an amber border and reads "PRACTICE: no TX, sidetone only".
+- It covers everything that sends CWX text, including F1–F12 with the panel closed and other programs that send CW over TCI, rigctl or SmartCAT. Those programs are not told the text was held back, so a logger believes it transmitted when only your sidetone played.
+- **Backspace** in **Live** cuts the sidetone and sends nothing. **Escape** still clears the radio's CWX queue, so it can always abort.
+- **Speed** still changes the radio's keyer speed. That is a setting, not a transmission.
+
+Things to know:
+
+- Practice needs the radio's **Sidetone** turned on, because the sidetone is its only output. With sidetone off, nothing audible plays.
+- Turning Practice on does **not** stop text that is already queued on the radio. That text keeps sending while the panel shows "no TX". Press **Escape** first if a message is still going out.
+- Practice is **not saved**. It is off every time AetherSDR starts, and it turns itself off if you connect a radio that has no CW text keyer, where the panel is hidden.
+- Practised messages appear as history bubbles like sent ones, so the history does not show what went on the air.
+- It plays through the local keyer, which exists once a radio is connected. The [demo radio](./demo-mode.md) has no CW text keyer, so the panel is hidden there.
+
 ### Macros and shortcuts
 
 | Key | Action |
 |---|---|
-| **F1–F12** | Send the matching macro. Works app-wide while the TX slice is in CW/CWL, even with the panel closed. |
+| **F1–F12** | Send the matching macro (sidetone only in [Practice mode](#practice-mode)). Works app-wide while the TX slice is in CW/CWL, even with the panel closed. |
 | **Escape** | Abort the CW being sent |
 
 F1–F12 follow the transmit slice's mode: in CW they fire CWX macros, in voice modes they play DVK recordings (see [DVK Panel](./dvk-panel.md)), and only one of the two responds. CWX macros 1–12 can also be assigned to FlexControl, MIDI and other controller buttons.

@@ -847,20 +847,36 @@ void MetisClient::setLocalCodec(bool present)
     m_params.hasCodec = present;
     if (!present) {
         m_speakerAudio.clear();
+        m_codecMicPending.clear();
+        m_codecMicDecimator.reset();
     }
 }
 
-void MetisClient::setGatewareSidetone(bool present, int volume, int pitchHz)
+void MetisClient::setCodecMicCapture(bool on)
+{
+    if (on == m_codecMicCapture) {
+        return;
+    }
+    m_codecMicCapture = on;
+    m_codecMicPending.clear();
+    m_codecMicRounds.clear();
+    m_codecMicDecimator.reset();
+}
+
+void MetisClient::setGatewareSidetone(bool present, int volume, int pitchHz, int cwHangTimeMs)
 {
     const bool switchedOn = present && !m_params.gatewareSidetone;
     const bool volumeChanged = switchedOn || volume != m_params.sidetoneVolume;
-    const bool pitchChanged = switchedOn || pitchHz != m_params.sidetonePitchHz;
+    const bool hangPitchChanged = switchedOn
+        || ccCwSidetonePitch(pitchHz, cwHangTimeMs)
+            != ccCwSidetonePitch(m_params.sidetonePitchHz, m_params.cwHangTimeMs);
     m_params.gatewareSidetone = present;
     m_params.sidetoneVolume = volume;
     m_params.sidetonePitchHz = pitchHz;
+    m_params.cwHangTimeMs = cwHangTimeMs;
     if (volumeChanged)
         markGatedChanged(kC0CwConfig);
-    if (pitchChanged)
+    if (hangPitchChanged)
         markGatedChanged(kC0CwHangPitch);
     if (!present) {
         resetGatedBanks();
@@ -871,8 +887,10 @@ void MetisClient::setGatewareSidetone(bool present, int volume, int pitchHz)
     }
     if (volumeChanged)
         queueOneShotIfRunning(ccCwSidetoneVolume(volume));
-    if (pitchChanged)
-        queueOneShotIfRunning(ccCwSidetonePitch(pitchHz));
+    if (hangPitchChanged) {
+        std::erase_if(m_oneShot, [](const Cc& bank) { return bank[0] == kC0CwHangPitch; });
+        queueOneShotIfRunning(ccCwSidetonePitch(pitchHz, cwHangTimeMs));
+    }
 }
 
 void MetisClient::setGatewareKeyer(bool present, const CwKeyerSettings& keyer)
@@ -1753,7 +1771,8 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
             b = gatedRotationBank(ccCwSidetoneVolume(m_params.sidetoneVolume), nowMs)
                     .value_or(currentGainBank());
         else if (sidetoneSlots != 0 && slot == sidetoneAt + 1)
-            b = gatedRotationBank(ccCwSidetonePitch(m_params.sidetonePitchHz), nowMs)
+            b = gatedRotationBank(ccCwSidetonePitch(m_params.sidetonePitchHz, m_params.cwHangTimeMs),
+                                  nowMs)
                     .value_or(currentGainBank());
         else
             b = gatedRotationBank(ccCwKeyer(m_params.keyer), nowMs).value_or(currentGainBank());
@@ -2068,9 +2087,24 @@ void MetisClient::handleDatagram(std::span<const std::uint8_t> bytes)
     for (auto& b : m_blocks)
         b.clear();
 
-    if (ep6SamplesMulti(bytes, m_blocks) > 0) {
+    if (!m_codecMicCapture || !m_params.hasCodec) {
+        if (ep6SamplesMulti(bytes, m_blocks) > 0) {
+            emit iqBlockReady(m_blocks[0]);
+            emit iqBlocksReady(m_blocks);
+        }
+        return;
+    }
+    m_codecMicRounds.clear();
+    if (ep6SamplesMulti(bytes, m_blocks, m_codecMicRounds) > 0) {
         emit iqBlockReady(m_blocks[0]);
         emit iqBlocksReady(m_blocks);
+    }
+    m_codecMicDecimator.setRxRate(sampleRateHz(m_params.sampleRate));
+    m_codecMicDecimator.push(m_codecMicRounds, m_codecMicPending);
+    if (m_codecMicPending.size() >= kCodecMicEmitSamples) {
+        std::vector<float> block;
+        block.swap(m_codecMicPending);
+        emit codecMicReady(block);
     }
 }
 

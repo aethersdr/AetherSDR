@@ -10,6 +10,7 @@
 // accepted again after an over whose stop the radio never confirms, once fresh
 // RX is seen. Socket-free; the over keys only this test's backend.
 
+#include "TciExtensionTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/TciAntennaExtension.h"
@@ -57,7 +58,8 @@ public:
     }
     static QStringList offeredTokens(TciServer& server)
     {
-        return server.m_extensions.offeredTokens();
+        return TciExtensionTestSupport::withoutActiveSliceToken(
+            server.m_extensions.offeredTokens());
     }
     // A TCI key accepted, before MOX is visible on the model.
     static void holdTciPtt(TciServer& server, TciClient* client)
@@ -205,7 +207,7 @@ struct Wire {
     void send(const char* text) { emit client->textMessageReceived(QString::fromLatin1(text)); }
     QStringList take()
     {
-        QStringList out = rx;
+        QStringList out = TciExtensionTestSupport::withoutActiveSlice(rx);
         rx.clear();
         return out;
     }

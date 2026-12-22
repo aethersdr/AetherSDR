@@ -8280,8 +8280,23 @@ void AudioEngine::setNr4SuppressionStrength(float) {}
 #endif // HAVE_SPECBLEACH
 
 // MNR (macOS MMSE-Wiener noise reduction)
+bool AudioEngine::isMnrSupported()
+{
+#ifdef Q_OS_MACOS
+    return true;
+#else
+    return false;
+#endif
+}
+
 void AudioEngine::setMnrEnabled(bool on)
 {
+#ifndef Q_OS_MACOS
+    if (on) {
+        emit mnrEnabledChanged(false);
+    }
+    return;
+#else
     if (on && m_rxBypassActive) {
         emit mnrEnabledChanged(false);
         return;
@@ -8289,7 +8304,6 @@ void AudioEngine::setMnrEnabled(bool on)
     if (m_mnrEnabled == on) return;
     std::unique_lock<std::recursive_mutex> lock(m_dspMutex);
     ++m_dspConfigurationGeneration;
-#ifdef __APPLE__
     if (on) {
         // Disable all other noise-reduction modes — they're mutually exclusive
         if (m_nr2Enabled)  setNr2Enabled(false);
@@ -8309,6 +8323,7 @@ void AudioEngine::setMnrEnabled(bool on)
         }
         m_mnrEnabled = true;
     } else {
+        m_mnrEnabled = false;
         m_mnr.reset();
         m_kiwiSdrMnr.reset();
         for (const auto& source : m_externalKiwiSources) {
@@ -8317,13 +8332,12 @@ void AudioEngine::setMnrEnabled(bool on)
             }
         }
     }
-#endif
-    m_mnrEnabled = on;
     lock.unlock();
     if (on) {
         scheduleAllKiwiDspStateInitialization();
     }
     emit mnrEnabledChanged(on);
+#endif
 }
 
 void AudioEngine::setMnrStrength(float normalized)
@@ -8678,6 +8692,15 @@ void AudioEngine::setDfnrPostFilterBeta(float) {}
 #endif // HAVE_DFNR
 
 // ─── NVIDIA AFX GPU denoiser (optional, runtime-loaded) ──────────────────────
+
+bool AudioEngine::isBnrAvailable()
+{
+#ifdef HAVE_NVIDIA_AFX
+    return NvidiaAfxFilter::isPackPresent();
+#else
+    return false;
+#endif
+}
 
 #ifdef HAVE_NVIDIA_AFX
 
@@ -10482,6 +10505,7 @@ void AudioEngine::setDaxTxMode(bool on)
                        << (on ? "enabled" : "disabled")
                        << "route=" << (m_daxTxUseRadioRoute ? "radio-dax" : "float32-dax-tx")
                        << "stream=0x" + QString::number(m_txStreamId, 16);
+        emit daxTxModeChanged(on);
     }
 }
 

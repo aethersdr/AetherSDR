@@ -42,7 +42,7 @@ To update it, remove it and install it again. That starts it over with default s
 
 ## Configuring the receiver
 
-Click **Configure...** on the **AetherFT8** row in the Waveforms window, or in **SpotHub → FT8**. The receiver keeps these settings itself, on the radio, so they apply with no computer connected. Click **Apply** to send your changes to the radio. The receiver applies them on its next cycle.
+Click **Configure...** on the **AetherFT8** row in the Waveforms window, or in **SpotHub → FT8**. The receiver keeps these settings itself, on the radio, so they apply with no computer connected. Click **Apply** to send your changes to the radio. The receiver applies them on its next cycle. The window closes when AetherSDR disconnects from the radio, once any save in progress has finished; if the save fails, the window stays open to say why.
 
 The first computer to click **Apply** claims the receiver: AetherSDR keeps the receiver's admin token in your system keychain, and only that computer can change the settings afterward. On another computer, reinstall the receiver to start over.
 
@@ -69,12 +69,15 @@ The receiver keeps decoding on the radio whether or not AetherSDR is reading it.
 |---|---|
 | **BAND** | The band the receiver listens on, 2200 m to 2 m, at the standard FT8 frequency for that band. It stays there: band hopping isn't set up from this window |
 | **ANTENNA** | The receive antenna for its slice; **Radio default** leaves the radio's choice |
-| **DAX CHANNEL** | The DAX audio channel its slice uses, 3 by default. It must differ from any other receiver's: the WSPR receiver starts on 4. If the radio refuses the channel, the receiver steps down to the next one |
+| **DAX CHANNEL** | The DAX audio channel the receiver asks for its slice, 3 by default. It must differ from any other receiver's: the WSPR receiver starts on 4. The list offers only the connected radio's channels, and a channel another receiver holds shows its name, such as **4 (WSPR receiver)**. If the radio refuses the channel, the receiver tries the next lower one that no other slice is using |
+
+If the saved channel isn't on the connected radio, the list shows **Saved channel 3 is unavailable** and the receiver uses a lower channel. The line under the status says which, such as **Receiving on DAX channel 2. The radio refused channel 3.** You don't have to change it, and applying changes to other settings keeps it. If you pick a channel yourself, that replaces the saved one, and the receiver asks for it even if another slice is using it.
 
 ### What the receiver does to the radio
 
 - Its audio never leaves the radio. Its slice stays muted, and if any program unmutes it, the receiver mutes it again. It records from DAX, which the mute doesn't affect.
 - AetherSDR leaves the receiver's slice alone: its letter shows as taken, labeled **FT8 receiver**, and AetherSDR opens a slice of its own. Other programs, SmartSDR among them, may still show it as theirs. Don't tune it there, because the receiver moves it back.
+- If the radio restores a panadapter centered on the receiver and you have no slice of your own, AetherSDR opens yours on that panadapter at your last saved frequency. After a dropped connection, it first tries the frequency you were using on that radio and panadapter. If neither is available, your slice opens at the panadapter center.
 - If another program makes the receiver's slice the transmit slice, or takes it out of DIGU, the receiver sets it back. It doesn't choose another transmit slice for you, so pick one again.
 - The score in the decode list and in a spot's comment is the decoder's own measure of signal strength. It isn't an SNR in dB.
 
@@ -82,10 +85,9 @@ The receiver keeps decoding on the radio whether or not AetherSDR is reading it.
 
 These are limits of the receiver as approved in [#7114](https://github.com/aethersdr/AetherSDR/issues/7114).
 
-- On a busy band, a decode can run past the 2-second target. If it is still running one second into the next cycle, the receiver skips that capture. The Configure window shows the elapsed decode time and the receiver's count of the captures it skipped this way ([#7558](https://github.com/aethersdr/AetherSDR/issues/7558)).
+- Decode time depends on how many candidate signals the receiver evaluates. On a busy band, a decode can run past the 2-second target. If it is still running one second into the next cycle, the receiver skips that capture. The Configure window shows the last decode time and the number of skipped captures ([#7558](https://github.com/aethersdr/AetherSDR/issues/7558)).
 - On a FLEX-6300, running it beside the [WSPR receiver](./wspr-receiver.md) slows both, and each misses some cycles ([#7559](https://github.com/aethersdr/AetherSDR/issues/7559)).
 - On a FLEX-6300, **Radio default** puts the receiver's slice on ANT1. If your antenna is on ANT2, it decodes nothing until you set **ANTENNA** ([#7560](https://github.com/aethersdr/AetherSDR/issues/7560)).
-- **DAX CHANNEL** offers 1 to 4 on every radio, including a radio that has only two ([#7561](https://github.com/aethersdr/AetherSDR/issues/7561)).
 
 ## Troubleshooting
 

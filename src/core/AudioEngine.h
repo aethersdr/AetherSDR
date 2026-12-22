@@ -421,6 +421,7 @@ public:
     void setNr4SuppressionStrength(float v);
 
     // Client-side MNR (macOS MMSE-Wiener spectral noise reduction)
+    static bool isMnrSupported();
     Q_INVOKABLE void setMnrEnabled(bool on);
     bool mnrEnabled() const { return m_mnrEnabled.load(); }
     void setMnrStrength(float normalized);
@@ -451,6 +452,7 @@ public:
     int nnrModel() const { return m_nnrModel.load(); }
 
     // Optional NVIDIA Maxine AFX GPU denoiser (runtime-loaded; NVIDIA RTX/GeForce).
+    static bool isBnrAvailable();
     Q_INVOKABLE void setNvAfxEnabled(bool on);
     bool nvAfxEnabled() const { return m_nvAfxEnabled.load(); }
     void setNvAfxIntensity(float ratio);
@@ -944,6 +946,8 @@ signals:
     void rxPostChainScopeReady(const QByteArray& monoFloat32Pcm, int sampleRate);
     void tncRxAudioReady(const QByteArray& monoFloat32Pcm, int sampleRate);
     void radioTransmittingChanged(bool tx);
+    // Emitted from the thread that changed the mode; read isDaxTxMode() on arrival.
+    void daxTxModeChanged(bool on);
     void mutedChanged(bool muted);                          // local audio output mute state
     void inputDeviceChanged();
     void outputDeviceChanged();

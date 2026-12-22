@@ -108,7 +108,7 @@ The page shows the values the dongle actually applied and whether they were save
 
 ### What is remembered
 
-Frequency, mode, passband, sample rate and RF gain are saved per dongle, keyed by the serial number it reports. Dongles that report no serial share one family-wide entry, and so do two dongles that report the same serial.
+Frequency, mode, passband, sample rate and RF gain are saved per dongle, keyed by the serial number it reports. A saved sample rate above 2.4 MS/s is restored at 2.4 MS/s, because faster rates can drop samples on some computers. The capture then moves if needed to keep the saved receiver in range. Dongles that report no serial share one family-wide entry, and so do two dongles that report the same serial.
 
 > **Upgrading from an older version:** saved RTL-SDR state used to be keyed by USB position. On the first connection after upgrading, a dongle whose only saved state is under the old key may start from defaults once. It then saves under its serial number (or the family-wide entry). The old entries are left in place but no longer read.
 

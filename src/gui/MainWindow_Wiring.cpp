@@ -5830,8 +5830,9 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         // matching SmartSDR. addSliceOnPan honors the radio's max-slices
         // limit via sliceCreateFailed. Fixes #3086.
         const QString panId = resolveClickedPanId();
-        if (!panId.isEmpty())
+        if (m_bandRecallSelection.allowsClickToCreate(panId, QDateTime::currentMSecsSinceEpoch())) {
             m_radioModel.addSliceOnPan(panId, mhz);
+        }
     });
     connect(sw, &SpectrumWidget::kiwiSpotClicked,
             this, [this, resolveSpectrumTuneTarget, resolveClickedPanId](double mhz, const QString& mode, int loHz, int hiHz) {
@@ -5842,8 +5843,9 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             // that slice lives on a different pan (#3086). slice create is
             // async, so the mode/filter below cannot target the new slice.
             const QString panId = resolveClickedPanId();
-            if (!panId.isEmpty())
+            if (m_bandRecallSelection.allowsClickToCreate(panId, QDateTime::currentMSecsSinceEpoch())) {
                 m_radioModel.addSliceOnPan(panId, mhz);
+            }
             return;
         }
         queueActiveSliceForSpectrumTarget(target->sliceId());

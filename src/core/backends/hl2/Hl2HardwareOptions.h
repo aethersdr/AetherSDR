@@ -73,6 +73,11 @@ struct Hl2HardwareOptions {
         return codec == Codec::Ak4951;
     }
 
+    [[nodiscard]] constexpr bool hasCodecMicInput() const noexcept
+    {
+        return codec == Codec::Ak4951;
+    }
+
     [[nodiscard]] constexpr float speakerGain() const noexcept
     {
         if (!hasLocalCodec())

@@ -167,7 +167,9 @@ Several TCI programs can be connected at once, and each keys the slice it asked 
 - `trx` keys **the receiver the client named**. A plain `trx:0` resolves against the receiver the client declared in its `audio_start`, so a second WSJT-X instance does not take transmit from the first.
 - An externally selected TX slice only wins when split was requested, or when VFO B set up a route for that exact receiver, so satellite and cross-band split still work.
 - A receiver that cannot be resolved is **declined**, never keyed on slice A instead.
-- **Every refused PTT is answered with `trx:<n>,false;`**, including a second client trying to key while another holds TCI PTT. WSJT-X shows this as "TCI failed to set ptt".
+- **Every refused PTT is answered with `trx:<n>,false;`**, including a second client trying to key while another holds TCI PTT.
+- A key-up while the radio is already transmitting for another reason (MOX, VOX, tune, a hardware PTT or another station) is not carried out. AetherSDR accepts no transmit audio from that client, the transmission carries on, and the key-up is not carried out when it ends either. TCI has no separate refusal reply, so the key-up is answered with that receiver's actual state: `trx:<n>,true;` when it is the receiver on the air, `trx:<n>,false;` when another receiver is transmitting.
+- WSJT-X reports "TCI failed to set ptt" when its key-up gets no answer. A `trx:<n>,false;` answer turns its PTT off without that message.
 - A client that keys again while the radio is still unkeying from its own `trx:<n>,false;` (VOX, a voice keyer) is answered once the radio is back in receive: the new key-up is carried out then and confirmed with `trx:<n>,true;`. The `trx:<n>,false;` for the finished over arrives first; it reports the unkey and is not the answer to the new key-up. If the radio does not get back to receive within about 1.25 s of the first key-up, the key-up is refused with `trx:<n>,false;`; repeating it does not extend that time. A key-up for a different receiver from a client whose key-up is held refuses both, each with `trx:<n>,false;`. If the session ends first (the transmitting client disconnects or its TX slice closes), the held key-up is refused with `trx:<n>,false;`. A radio disconnect answers with `trx:<n>,false;` every key-up still waiting, held or queued, and one the radio has not yet confirmed; a key-up sent while transmit is moving to another slice can go unanswered.
 - On Icom, AetherSDR waits for CI-V to confirm receive after an unkey. A key-up sent within about 0.5 s of the release, by the client that released or by another, is held the same way, under the same 1.25 s deadline. Within that 0.5 s, a key-up from another client takes its place, and the earlier one is refused with `trx:<n>,false;`. After that 0.5 s, while receive is still unconfirmed, a key-up from a client with nothing held is answered at once and is not carried out: the transmitting client gets `trx:<n>,true;`, the state AetherSDR last reported, and any other client gets `trx:<n>,false;`. If the radio disconnects while receive is still unconfirmed, AetherSDR reports `trx:<n>,false;` itself. A late confirmation cannot restart an expired transmission request.
 - After a refusal, a new request uses its own microphone or transmit-audio source. On FlexRadio, a TCI transmit-audio request also requires AetherSDR’s **TX stream** to be **Selected** in **DAX Audio** (see [DAX Virtual Audio](./dax-virtual-audio.md#the-dax-audio-applet)).
@@ -272,7 +274,7 @@ The init burst announces `device:AetherSDR;` and `protocol:ExpertSDR3,2.1;`, fol
 
 ### Protocol coverage
 
-AetherSDR implements the TCI 2.0 command set, including:
+AetherSDR implements the TCI 2.1 command set, including:
 
 | Category | Commands |
 |----------|----------|
@@ -371,9 +373,15 @@ cw_macros_stop;                   # stop
 cw_keyer_speed:25;                # speed
 keyer:0,true;                     # key down
 keyer:0,false;                    # key up
+keyer:0,true,60;                  # key down, see below for the 60
+keyer:0,false,60;                 # key up after a 60 ms hold (TCI 2.1)
 ```
 
-A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does nothing; when something else lifted the key, the client sends its key-up before its next key-down keys again.
+The third argument is read per client. In TCI 2.1 it is the length of the state the event ends: on a key-down the pause before it, on a key-up how long the key was held. A client that has sent a key-up with a duration above 0 is read as TCI 2.1 from then on: its key-down stays down until its key-up, whatever pause it carries. Until then, as CwKeyer sends them, a key-down with a duration is one Morse element: the key comes up by itself after that time, and the same client's next `keyer:` command replaces it. A duration of 0, or none, is an ordinary key-down under both readings. A negative duration, or one that is not a whole number (`60.0` included), is taken as a key-up; so is a duration above 5000 ms on a key-down that is read as an element. A TCI 2.1 client should therefore send `keyer:0,true,0;` first after it connects: until its first timed key-up, the pause on a key-down is read as an element length, so that element comes up early or, above 5000 ms, does not key at all.
+
+A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does not key again; it only replaces the pending timed release, if any. When something else lifted the key, the client sends its key-up before its next key-down keys again.
+
+While one client holds TCI PTT (`trx:<n>,true;`), a `keyer:` key-down from any other client is refused: it does not key, it holds nothing, and its key-up releases nothing. `keyer:` has no reply, so the refusal shows only in the log. A client that holds TCI PTT keys its own CW as before, and with no client holding TCI PTT every client may key.
 
 TCI 2.1 defines two forms of `cw_msg`.
 
@@ -785,10 +793,12 @@ At 100%, AetherSDR passes the source audio level without amplification.
 
 ### WSJT-X shows "TCI failed to set ptt"
 
-AetherSDR refused the PTT request. This happens when another TCI client already holds PTT, or when the requested receiver can't be resolved to a slice.
+WSJT-X got no answer to its PTT request within 1 second. AetherSDR confirms a key-up only once the radio reports that it is transmitting, so this happens when the radio does not start transmitting in time, or when the TCI connection has stopped responding.
 
-1. Stop the other client's transmission, then try again.
-2. Check that each WSJT-X instance uses its own receiver.
+1. Check that the radio can transmit on this frequency and that nothing is inhibiting transmit.
+2. Check that WSJT-X is still connected to the TCI server, then try again.
+
+If WSJT-X stops transmitting without this message, AetherSDR refused the request or the radio was already transmitting on another receiver. Stop the other transmission, and check that each WSJT-X instance uses its own receiver.
 
 ### TCI keys the wrong slice
 

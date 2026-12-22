@@ -41,6 +41,13 @@ const QString kOtherPan = QStringLiteral("0x40000001");
 // The caller's band check, for the cases where the band is not the point.
 const auto anyBand = [](const Tune&) { return true; };
 
+const auto noActiveSlice = [](const Tune&) { return -1; };
+
+auto activeSlice(int sliceId)
+{
+    return [sliceId](const Tune&) { return sliceId; };
+}
+
 // The caller's band check for a slice the radio put on sliceMhz: HF and VHF
 // are enough to tell a 20 m receiver slice from a 2 m one here.
 auto sliceOn(double sliceMhz)
@@ -67,6 +74,7 @@ int main()
         check(rebuilding && rebuilding->generation == gen && rebuilding->panId == kPan && policy.pending(kPan),
               "the slice's removal is the rebuild starting, and the tune stays held");
         check(!policy.sliceRemoved(0, 370), "a second removal report is not a second rebuild");
+        policy.bandSettled(kPan, noActiveSlice);
         const auto tune = policy.sliceAdded(0, kPan, anyBand);
         check(tune && tune->mhz == 14.200 && tune->sliceId == 0 && tune->panId == kPan
                   && tune->oldFreqMhz == 144.200 && tune->source == QStringLiteral("typed"),
@@ -87,6 +95,7 @@ int main()
         check(policy.expire(kPan, gen, kNoRebuildGraceMs + 1, false).verdict == Verdict::None,
               "nor is the no-rebuild grace, once a rebuild has started");
         check(policy.pending(kPan), "the tune is still held 1.5 s in");
+        policy.bandSettled(kPan, noActiveSlice);
         const auto tune = policy.sliceAdded(0, kPan, anyBand);
         check(tune && tune->mhz == 144.200, "a slice back after 3.1 s still gets the typed frequency");
     }
@@ -140,6 +149,7 @@ int main()
               "a slice removed and added before the band write is not the rebuild");
         policy.dispatched(kPan, 5000);
         policy.sliceRemoved(0, 5100);
+        policy.bandSettled(kPan, noActiveSlice);
         const auto tune = policy.sliceAdded(0, kPan, anyBand);
         check(tune && tune->mhz == 144.200, "the rebuild after the late band write releases it");
     }
@@ -182,6 +192,7 @@ int main()
         check(policy.expire(kPan, first, 100 + kNoRebuildGraceMs, true).verdict == Verdict::None,
               "the older tune's time-out does not fire the newer tune");
         policy.sliceRemoved(0, 200);
+        policy.bandSettled(kPan, noActiveSlice);
         const auto tune = policy.sliceAdded(0, kPan, anyBand);
         check(tune && tune->mhz == 432.100, "the newer frequency is the one applied");
     }
@@ -255,6 +266,7 @@ int main()
         policy.dispatched(kPan, 0);
         check(!policy.sliceRemoved(0, 70), "the receiver's slice going is not the held slice going");
         check(policy.sliceRemoved(1, 75).has_value(), "the held slice going is the rebuild starting");
+        policy.bandSettled(kPan, noActiveSlice);
         const auto tune = policy.sliceAdded(0, kPan, sliceOn(144.200));
         check(tune && tune->sliceId == 0 && tune->mhz == 144.260 && tune->panId == kPan,
               "numbers swapped: the slice re-created on the pan gets the typed frequency under its new number");
@@ -274,6 +286,7 @@ int main()
         policy.sliceRemoved(1, 75);
         check(!policy.sliceAdded(1, kOtherPan, sliceOn(14.0956)) && policy.pending(kPan),
               "a slice under the held number on another pan does not take the typed frequency");
+        policy.bandSettled(kPan, noActiveSlice);
         const auto tune = policy.sliceAdded(0, kPan, sliceOn(144.200));
         check(tune && tune->sliceId == 0 && tune->mhz == 144.260,
               "the pan's own slice still gets it when it arrives second");
@@ -286,6 +299,7 @@ int main()
         policy.dispatched(kPan, 0);
         policy.sliceRemoved(0, 70);
         policy.sliceRemoved(2, 75);
+        policy.bandSettled(kPan, noActiveSlice);
         const auto tune = policy.sliceAdded(0, kPan, sliceOn(144.200));
         check(tune && tune->sliceId == 0 && tune->mhz == 144.260,
               "a new number with no swap: the pan's slice gets the typed frequency");
@@ -303,6 +317,7 @@ int main()
         policy.sliceRemoved(0, 75);
         check(!policy.sliceAdded(1, kPan, sliceOn(14.0956)) && policy.pending(kPan),
               "a slice back on the pan but on another band is refused, and the tune stays held");
+        policy.bandSettled(kPan, noActiveSlice);
         const auto tune = policy.sliceAdded(0, kPan, sliceOn(144.200));
         check(tune && tune->sliceId == 0 && tune->mhz == 144.260,
               "the slice on the typed band gets it");
@@ -314,6 +329,70 @@ int main()
         check(never.expire(kPan, gen2, 75 + kRebuildMaxMs, true).verdict == Verdict::Lost,
               "if only the refused slice ever comes back, the tune is reported lost, not sent to it");
         (void)gen;
+    }
+
+    {
+        auto policy = makePolicy();
+        const quint64 gen = policy.request(kPan, 0, 14.230, 144.250, QStringLiteral("typed"), 0);
+        policy.dispatched(kPan, 0);
+        policy.sliceRemoved(0, 113);
+        check(!policy.sliceAdded(0, kPan, anyBand) && !policy.sliceAdded(1, kPan, anyBand)
+                  && !policy.sliceAdded(2, kPan, anyBand) && policy.pending(kPan),
+              "three slices back from one: nothing is sent before the band write settles");
+        const auto tune = policy.bandSettled(kPan, activeSlice(2));
+        check(tune && tune->sliceId == 2 && tune->mhz == 14.230,
+              "the slice the radio leaves active gets the typed frequency");
+        check(!policy.pending(kPan) && !policy.bandSettled(kPan, activeSlice(2))
+                  && policy.expire(kPan, gen, 113 + kRebuildMaxMs, true).verdict == Verdict::None,
+              "and it gets it once");
+    }
+
+    {
+        auto policy = makePolicy();
+        policy.request(kPan, 1, 14.240, 144.300, QStringLiteral("typed"), 0);
+        policy.dispatched(kPan, 0);
+        policy.sliceRemoved(0, 90);
+        policy.sliceRemoved(1, 122);
+        policy.sliceAdded(0, kPan, anyBand);
+        policy.sliceAdded(1, kPan, anyBand);
+        policy.sliceAdded(2, kPan, anyBand);
+        const auto tune = policy.bandSettled(kPan, activeSlice(2));
+        check(tune && tune->sliceId == 2 && tune->mhz == 14.240,
+              "three slices back from two: neither the held number nor the first one gets it");
+    }
+
+    {
+        auto policy = makePolicy();
+        policy.request(kPan, 1, 144.260, 14.100, QStringLiteral("typed"), 0);
+        policy.dispatched(kPan, 0);
+        policy.sliceRemoved(1, 75);
+        policy.sliceAdded(0, kPan, anyBand);
+        const auto tune = policy.bandSettled(kPan, noActiveSlice);
+        check(tune && tune->sliceId == 0 && tune->mhz == 144.260,
+              "with no active slice to use on the pan, the re-created slice gets it");
+    }
+
+    {
+        auto policy = makePolicy();
+        const quint64 gen = policy.request(kPan, 0, 14.230, 144.250, QStringLiteral("typed"), 0);
+        policy.dispatched(kPan, 0);
+        policy.sliceRemoved(0, 100);
+        policy.sliceAdded(0, kPan, anyBand);
+        const auto expiry = policy.expire(kPan, gen, 100 + kRebuildMaxMs, true);
+        check(expiry.verdict == Verdict::Tune && expiry.tune.sliceId == 0,
+              "a band write that never settles does not lose the tune once the slice is back");
+    }
+
+    {
+        auto policy = makePolicy();
+        policy.request(kPan, 0, 14.230, 144.250, QStringLiteral("typed"), 0);
+        policy.dispatched(kPan, 0);
+        policy.sliceRemoved(0, 100);
+        policy.sliceAdded(0, kPan, anyBand);
+        policy.sliceAdded(1, kPan, anyBand);
+        policy.cancelSlice(1, kPan);
+        check(!policy.bandSettled(kPan, activeSlice(1)),
+              "the operator's own tune before the band write settles is the one that counts");
     }
 
     // Before the held slice is removed, only its own number counts: a slice a
@@ -335,6 +414,7 @@ int main()
         policy.sliceRemoved(1, 75);
         check(!policy.sliceAdded(0, kOtherPan, anyBand) && policy.pending(kPan),
               "a slice on another pan does not take the typed frequency, whatever its band");
+        policy.bandSettled(kPan, noActiveSlice);
         const auto tune = policy.sliceAdded(2, kPan, anyBand);
         check(tune && tune->sliceId == 2 && tune->mhz == 144.260,
               "the held pan's own slice still gets it");

@@ -3386,7 +3386,26 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
         if (m_tciPttClient == client) {
             replyText(client, QStringLiteral("trx:%1,true;").arg(request.trx));
         } else {
+            // Keyed by something other than this client's TCI PTT: operator
+            // MOX, VOX, tune, hardware PTT or another station. TCI does not
+            // take over that over, so the key-up is not carried out (#7970).
+            // TCI has no refusal reply: a trx line from the server states a
+            // transceiver's state (TCI 2.1 §3.1, §4.7 note 6). So answer with
+            // this receiver's actual state, as the keyed-edge broadcast named
+            // it: true when it is the receiver on the air, false otherwise.
+            // No client holds TCI PTT here, so broadcastActualTxState() named
+            // the TX slice's trx, as this does.
+            const bool onAir = m_trxMap.trxForSlice(m_model, m_model->txSlice())
+                == effectiveTrx(client, request.trx);
+            qCWarning(lcCat) << "TCI PTT: trx" << request.trx
+                             << "not carried out - the radio is already transmitting and TCI PTT is not keying it"
+                             << "peer=" << client->peerAddress().toString();
             retireTrxRequest(client, txRequest);
+            if (receiver && requester) {
+                replyText(requester, QStringLiteral("trx:%1,%2;")
+                                         .arg(request.trx)
+                                         .arg(onAir ? "true" : "false"));
+            }
         }
         return;
     }
@@ -6422,11 +6441,11 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
     }, Qt::QueuedConnection);
 }
 
-// keyer: keys through this client's TX producer. The key-up reuses the
-// key-down's request, so it can only release a key this client pressed, never
-// the operator's or another client's (#5873). A key-down refused while host CW
-// text plays leaves nothing held, so its key-up is ignored (#7347 ruling); one
-// the radio declined while practising holds its practice sidetone instead.
+// keyer: keys through this client's TX producer; the key-up reuses the
+// key-down's request, so it releases only this client's key (#5873). A refused
+// key-down holds nothing, so its key-up is ignored (#7347); a declined one while
+// practising holds its sidetone. A timed key-down is released through that key-up
+// path. A key-down from a client other than the TCI PTT owner is refused.
 void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRequest& request)
 {
     if (!m_model || !client) {
@@ -6438,7 +6457,7 @@ void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRe
     TxCoordinator::Request input;
     if (request.down) {
         ClientState* state = clientStateFor(client);
-        if (!state || !client->live() || state->keyerHeld) {
+        if (!state || !client->live()) {
             return;
         }
         input = client->ingressRequest ? *client->ingressRequest : state->txProducer.request();
@@ -6455,7 +6474,24 @@ void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRe
             releaseTciKeyer(*state);
             return;
         }
-        if (!client->live() || state->keyerHeld) {
+        if (!client->live()) {
+            return;
+        }
+        // TCI PTT has one owner: while another client holds it, this client's
+        // key-down is refused, as its trx: is, and holds nothing, so its key-up
+        // lifts nothing. keyer: has no reply; the refusal is logged once a run.
+        if (m_tciPttClient && m_tciPttClient != client) {
+            if (!state->keyerRefusalLogged) {
+                state->keyerRefusalLogged = true;
+                qCWarning(lcCat) << "TCI keyer: key-down declined - another client holds TCI PTT"
+                                 << "peer=" << client->peerAddress().toString();
+            }
+            return;
+        }
+        state->keyerRefusalLogged = false;
+        if (state->keyerHeld) {
+            // Still down: only its pending release is replaced or cancelled.
+            armTciKeyerRelease(client, *state, request.durationMs);
             return;
         }
         state->keyerRequest = input;
@@ -6468,11 +6504,32 @@ void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRe
             state->keyerRequest = {};
             state->keyerHeld = false;
         }
+        if (state->keyerHeld) {
+            armTciKeyerRelease(client, *state, request.durationMs);
+        }
     }, Qt::QueuedConnection);
+}
+
+// The release is this client's own key-up, so it lifts only what this client
+// holds; a later keyer command or a release cancels it.
+void TciServer::armTciKeyerRelease(TciClient* client, ClientState& state, int durationMs)
+{
+    const quint64 generation = ++state.keyerReleaseGeneration;
+    if (durationMs <= 0) {
+        return;
+    }
+    QTimer::singleShot(std::chrono::milliseconds(durationMs), Qt::PreciseTimer, this,
+                       [this, client = QPointer<TciClient>(client), generation]() {
+        ClientState* held = client ? clientStateFor(client) : nullptr;
+        if (held && held->keyerReleaseGeneration == generation) {
+            releaseTciKeyer(*held);
+        }
+    });
 }
 
 void TciServer::releaseTciKeyer(ClientState& state)
 {
+    ++state.keyerReleaseGeneration;
     if (!state.keyerHeld) {
         return;
     }

@@ -1238,6 +1238,12 @@ MainWindow::MainWindow(QWidget* parent)
     AetherSDR::startStreamThread(m_audioThread);   // High QoS; see AppActivity.h
     const auto updateAetherDspPolicy = [this](bool) {
         updateAetherDspModePolicy();
+        const bool nr2DisabledForCompression =
+            std::exchange(m_nr2DisabledForCompression, false)
+            && activeAetherDspMethod().isEmpty();
+        if (!m_shuttingDown && !nr2DisabledForCompression) {
+            persistAetherDspSelection();
+        }
     };
     connect(m_audio, &AudioEngine::nr2EnabledChanged,
             this, updateAetherDspPolicy);
@@ -4342,6 +4348,30 @@ void MainWindow::changeEvent(QEvent* event)
     });
 }
 
+void MainWindow::persistAetherDspSelection()
+{
+    // Persist an automatically-disabled method as enabled so quitting while an
+    // audible CW/digital slice is present does not erase the user's selection.
+    // A manual button override clears the remembered method, so actual visible
+    // state remains authoritative in that case.
+    const QString persistedAetherDspMethod =
+        m_aetherDspModePolicy.methodForPersistence(activeAetherDspMethod());
+    Nr2SettingsModel::instance().setEnabled(
+        persistedAetherDspMethod == QStringLiteral("NR2"));
+    auto& s = AppSettings::instance();
+    s.setValue("ClientRn2Enabled",
+               persistedAetherDspMethod == QStringLiteral("RN2") ? "True" : "False");
+    s.setValue("ClientNr4Enabled",
+               persistedAetherDspMethod == QStringLiteral("NR4") ? "True" : "False");
+    s.setValue("ClientDfnrEnabled",
+               persistedAetherDspMethod == QStringLiteral("DFNR") ? "True" : "False");
+    s.setValue("ClientMnrEnabled",
+               persistedAetherDspMethod == QStringLiteral("MNR") ? "True" : "False");
+    NnrSettings::setEnabled(persistedAetherDspMethod == QStringLiteral("NNR"));
+    // BNR not persisted — requires manual enable each session
+    s.save();
+}
+
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     m_pendingDisplayWrites.flush();
@@ -4527,24 +4557,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // DAX IQ channel is radio-authoritative — no client-side persistence needed.
     // The radio echoes daxiq_channel in pan status on reconnect.
 
-    // Persist an automatically-disabled method as enabled so quitting while an
-    // audible CW/digital slice is present does not erase the user's selection.
-    // A manual button override clears the remembered method, so actual visible
-    // state remains authoritative in that case.
-    const QString persistedAetherDspMethod =
-        m_aetherDspModePolicy.methodForPersistence(activeAetherDspMethod());
-    Nr2SettingsModel::instance().setEnabled(
-        persistedAetherDspMethod == QStringLiteral("NR2"));
-    s.setValue("ClientRn2Enabled",
-               persistedAetherDspMethod == QStringLiteral("RN2") ? "True" : "False");
-    s.setValue("ClientNr4Enabled",
-               persistedAetherDspMethod == QStringLiteral("NR4") ? "True" : "False");
-    s.setValue("ClientDfnrEnabled",
-               persistedAetherDspMethod == QStringLiteral("DFNR") ? "True" : "False");
-    s.setValue("ClientMnrEnabled",
-               persistedAetherDspMethod == QStringLiteral("MNR") ? "True" : "False");
-    NnrSettings::setEnabled(persistedAetherDspMethod == QStringLiteral("NNR"));
-    // BNR not persisted — requires manual enable each session
+    persistAetherDspSelection();
 
     s.save();
 
@@ -8244,7 +8257,9 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         }
         m_appletPanel->meterApplet()->setMainFanTelemetryState(
             connected, caps.hasMainFanTelemetry);
-        m_appletPanel->setSelectableMicInputs(!connected || caps.hasSelectableMicInputs);
+        m_appletPanel->setSelectableMicInputs(
+            !connected || caps.hasSelectableMicInputs,
+            connected && caps.micInputSet ? caps.micInputSet->inputs : QStringList{});
         m_appletPanel->phoneCwApplet()->setMonitorAvailable(
             !connected || caps.txMonitorControl.has_value());
         m_appletPanel->meterApplet()->setPaInstrumentTelemetryState(
@@ -8541,6 +8556,11 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
             connected ? caps.cwTextMaxWpm : 100,
             !connected || caps.cwTextSupportsLive,
             !connected || caps.cwTextHasStoredMacros);
+    }
+    if (!cwx) {
+        // No keyer, so no panel to show or clear the mode: leave practice here,
+        // or a flag set on another radio would silence this one unseen.
+        m_radioModel.cwxModel().setPracticeMode(false);
     }
     if (!cwx && m_cwxPanel) {
         m_cwxPanel->hide();
@@ -10124,6 +10144,7 @@ void MainWindow::updateNr2Availability()
 
     // If Opus just became active and NR2 is running, disable it
     if (opusActive && m_audio->nr2Enabled()) {
+        m_nr2DisabledForCompression = true;
         QMetaObject::invokeMethod(m_audio, [this]() { m_audio->setNr2Enabled(false); });
         statusBar()->showMessage("NR2 disabled — not available with compressed (SmartLink) audio", 4000);
     }
@@ -10211,6 +10232,7 @@ void MainWindow::enableNr2WithWisdom()
                 if (m_rxDialog) {
                     m_rxDialog->syncFromEngine();
                 }
+                persistAetherDspSelection();
                 statusBar()->showMessage("NR2 was not enabled; audio is unchanged", 4000);
                 QTimer::singleShot(800, this, [dlg, thread]() {
                     dlg->accept();

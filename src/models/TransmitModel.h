@@ -307,6 +307,12 @@ public:
     // Resets to Mox on full unkey so a subsequent hardware/VOX key (which never
     // flows through a source-bearing entry point) is treated as operator TX.
     PttSource activePttSource() const { return m_activePttSource; }
+
+    // Whether an over keyed from this source in this TX mode is the operator
+    // talking, so a radio-side microphone (the HL2 codec) may feed it. Only
+    // MOX/PTT and a footswitch in a voice mode qualify; TCI, DAX, CAT, WSPR,
+    // tune and ATU overs never take it.
+    static bool radioMicrophoneMayFeed(PttSource source, const QString& txMode);
     void      noteActivePttSource(PttSource source) { m_activePttSource = source; }
 
     // ── Command methods (emit typed controlRequested) ──────────────────────
