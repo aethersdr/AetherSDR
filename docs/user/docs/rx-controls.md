@@ -50,7 +50,7 @@ Mode-dependent filter width buttons (FlexRadio):
 - **CW**: 50, 100, 250, 400, 500, 600, 800, 1K
 - **AM/SAM**: 5.6K, 6K, 8K, 10K, 12K, 14K, 16K, 20K
 - **DIGU/DIGL**: 100, 300, 600, 1K, 1.5K, 2K, 3K, 6K
-- **RTTY**: 250, 300, 350, 400, 500, 1K, 1.5K, 3K
+- **RTTY**: 270, 300, 350, 400, 500, 1K, 1.5K, 3K at the standard 170 Hz shift. The lowest button is the narrowest width the radio accepts, the shift plus 100 Hz.
 - **DFM**: 6K to 20K in 2K steps
 - **FM/NFM**: fixed by the radio
 

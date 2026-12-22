@@ -8777,8 +8777,11 @@ void MainWindow::pushRxFilterCutoffsToEq()
         StripEqPanel* eq = m_rxDialog->eqPanel();
         eq->setRxFilterCutoffs(audioLow, audioHigh);
         if (auto* s = activeSlice()) {
+            const std::optional<ReceiveFilterControl> control = m_radioModel.isConnected()
+                ? m_radioModel.backendCapabilities().receiveFilterControl : std::nullopt;
             eq->setRxFilterPresets(
-                ModeFilters::widthsForMode(s->mode()),
+                ModeFilters::raiseRttyFloor(s->mode(), ModeFilters::widthsForMode(s->mode()),
+                                            control ? &*control : nullptr, s->rttyShift()),
                 ModeFilters::widthForEdges(s->mode(), s->filterLow(),
                                            s->filterHigh()));
         } else {
