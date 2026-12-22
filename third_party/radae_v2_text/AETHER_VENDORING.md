@@ -1,6 +1,8 @@
 # Vendoring: RADE V2 callsign/text channel (freedv-backend)
 
-- **Upstream:** https://github.com/tmiw/freedv-backend
+- **Upstream:** https://github.com/freedv/freedv-backend
+  (was `tmiw/freedv-backend`, which redirects here: the repo moved to the
+  `freedv` org, `fork: false` with no parent. Verified 2026-12-22.)
 - **Branch:** `radev2-dev`
 - **Commit:** `e78628c533793530e76e2ab2cb67aacbd03d14c2` (2026-12-09)
   (was `6053eaab` 2026-10-10; re-vendored 2026-12-13, 87 upstream commits)
@@ -10,8 +12,9 @@
 
 Vendored 2026-10-10, replacing AetherSDR's own interim framing
 (`src/core/RadeV2TextChannel`, now deleted). This is the wire format FreeDV's
-beta freedv-gui 3.0 transmits, so adopting it is what makes our callsign channel
-interoperable rather than merely present.
+released freedv-gui 3.0 transmits (v3.0.0, 2026-12-22, not a prerelease), so
+adopting it is what makes our callsign channel interoperable rather than
+merely present.
 
 ## Why this is a SEPARATE tree from `third_party/radae_v2`
 
