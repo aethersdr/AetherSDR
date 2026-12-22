@@ -165,10 +165,10 @@ Each decision cites the measurement or source that settles it.
    connection can register a waveform (§8).
 3. **Decoded speech returns to the radio; it is not rendered locally.** The return path is flat to
    at least 8 kHz and is not shaped by the registered RX filter (§10.7). It adds about 16 ms
-   on-site and about 22 ms over a VPN (§10.8), small next to RADE's own framing. Local rendering
-   would be the second audio path again (§9.1). Doing both is rejected: the radio would play our
-   decoded audio back to us, and only a global mute could stop it. **Revisit if** on-air use with
-   the real codec shows audible problems on the return path.
+   on-site and about 22 ms over a VPN (§10.8), plus a 60 ms prebuffer (E6), small next to RADE's
+   own framing. Local rendering would be the second audio path again (§9.1). Doing both is rejected: the radio would play our
+   decoded audio back to us, and only a global mute could stop it. On-air use did show audible
+   problems on the return path; both had a fix on that path (§10.22), so the decision stands.
 4. **A PC-side waveform, not an on-radio container.** It works on 6000 and 8000 class radios
    alike. On-radio containers are 8000-class only and are FreeDV's to ship.
 5. **`RAD2` is registered through `DigitalVoiceModeRegistry`**, as D-STAR is, so claiming, releasing
@@ -292,6 +292,8 @@ cannot catch it: nothing about `imag = b` says it should be `-b`. §13 lists whi
 | E2 | 🔇 **Outbound is stereo audio, not I/Q.** Duplicate mono into both slots and do **not** conjugate | conjugating inverts the sideband: every meter looks normal and nobody decodes it | §10.5, §10.11 |
 | E3 | 🔇 The packet count is a **per-stream** 4-bit counter starting at 0 | a shared counter breaks as soon as two streams run | §10.5 |
 | E4 | Header `IF_DATA_WITH_STREAM_ID \| CLASS_ID \| TSI_UTC \| TSF_REAL_TIME \| (count<<16) \| (7+n*2)`; `class_id_h=0x001C2D`, `class_id_l=0x534C03E3`; UTC seconds plus fractional **picoseconds**; to the radio's port 4991 | rejected or ignored | §10.5 |
+| E5 | **Receive audio: pauses go back as true zero.** Decoded audio that stays under −80 dBFS for about 20 ms is faded to zero (`FlexWaveformSilenceGate`) | the codec's residue comes back as noise between words, close to speech level | §10.22 |
+| E6 | **Receive audio: one packet out per `rx_stream_in` packet**, from a 60 ms prebuffer, silence when there is nothing to play (`FlexWaveformRxPacer`) | the codec's bursts of 7 or 8 packets leave holes and timing slips in the playback | §10.22 |
 
 ### Transmit
 
@@ -490,8 +492,9 @@ header says so, and this document is what to believe.
 length, negates the imaginary part (X2), and `FlexBackend` emits `waveformRxBlock`. The controller
 passes the block to `RADEV2Engine`, which resamples to 8 kHz, runs `rade_rx()`, synthesizes
 speech with `rade_speech_dec_*`, and returns 24 kHz audio. The controller sends it back with
-`submitWaveformAudio(name, Receive, …)`, and the backend emits it on `rx_stream_in_id` (E1). The
-operator hears it through the slice's audio. The callsign channel is read on every successful
+`submitWaveformAudio(name, Receive, …)`. In the backend, `FlexWaveformTransport` turns the pauses
+into true silence (E5), queues the audio, and sends one packet on `rx_stream_in_id` (E1) for each
+packet the radio sends on that stream (E6). The operator hears it through the slice's audio. The callsign channel is read on every successful
 `rade_rx()` step (D2).
 
 **Transmit.** When the operator keys, `RadeV2Controller` (a `TxCoordinator` producer) takes the
@@ -533,7 +536,7 @@ Decided on measurement. The two options:
 |---|---|---|
 | Fidelity | full | equal: flat to at least 8 kHz (§10.7) |
 | Other clients hear the slice | no | yes |
-| Added latency | none | about 16 ms on-site, about 22 ms over a VPN (§10.8) |
+| Added latency | none from the radio | about 16 ms on-site, about 22 ms over a VPN (§10.8), plus a 60 ms prebuffer (E6) |
 | Slice volume and mute work | no: needs its own plumbing | yes |
 | A second audio path | **yes** | no |
 
@@ -548,7 +551,10 @@ local render. The only way to stop that is `audio_mute`, which is shared and wou
 the slice for the other clients B serves. This double-back was observed directly: injected audio
 came back in our own monitor (§10.6).
 
-**Revisit if** on-air use with the real codec shows audible problems on the return path.
+**The return path did show audible problems on air:** noise between words, and holes in the audio.
+Both had causes we could remove before sending (E5, E6, §10.22), so B stands. One consequence is
+worth knowing: the radio processes audio we return, so a level that is inaudible when sent is not
+necessarily inaudible when played.
 
 ### 9.2 Callsign and text
 
@@ -1426,6 +1432,29 @@ station follows a two-block one at −4 dB, the old code without a reset decoded
 of 8 runs and `v2.0.0` in 1 of 8. With the reset, both decoded it in 3 of 8. The sample is small, but
 it is why the reset sites in §9.2 are required.
 
+### 10.22 Receive audio on air: noise in pauses, and bursts (2026-12-22)
+
+Live RADE V2 stations on the FLEX-8400 had noise between words that freedv-gui does not have. The
+audio we sent and the radio's playback of it were recorded and compared.
+
+- **The noise is our own codec residue, made louder in the radio.** The residue is near −100 dBFS
+  when sent. About 200 ms into a pause the radio's playback of it rises by about 64 dB, close to
+  the level of the speech. **The slice AGC is the likely cause; it was not isolated.**
+- **Bursts left holes.** The codec decodes a block at a time, and its audio went back 7 or 8 packets
+  at once. The playback had small holes and timing slips. D-STAR and FreeDV's own Flex waveform send
+  one packet per packet received.
+
+The fixes are E5 and E6. Zero stays zero at any gain, so E5 does not depend on what raises it.
+
+| Radio playback | Before | After |
+|---|---|---|
+| Median level in pauses over 250 ms | −39 dBFS | complete silence |
+| Speech level | −34 dBFS | −32 dBFS |
+
+The operator judged the result much better by ear. **Limits:** "after" is a development build with
+the same fix plus test tools; the commit on the feature branch has not been on a radio yet. One
+weak resync dropped about 0.4 s of audio, cause unknown.
+
 ## 11. Fidelity and licensing
 
 **Fidelity.** The waveform transport is 24 kHz complex float32, the same as V1's internal audio
@@ -1509,7 +1538,7 @@ a radio driver that already knows about RADE.
 | Test | Guards |
 |---|---|
 | `flex_waveform_stream_test` | X2 and E2, which are opposites: inbound negates Q and the sign is detectable; outbound is stereo audio, not I/Q, and round-trips through the RX decode. E3 (per-stream count), E4 (header), malformed and short datagrams |
-| `flex_waveform_transport_test` | R1 (socket bound before registration, `udpport` last); E1 (only inbound ids wired); T1–T3 (the radio's clock drives ticks; the tail is emitted after inbound stops and is not driven by it); the 500 ms deadline, also while the radio keeps ticking (T11); cancel; a TX clock from another host is ignored |
+| `flex_waveform_transport_test` | R1 (socket bound before registration, `udpport` last); E1 (only inbound ids wired); T1–T3 (the radio's clock drives ticks; the tail is emitted after inbound stops and is not driven by it); the 500 ms deadline, also while the radio keeps ticking (T11); cancel; a TX clock from another host is ignored; E5 and E6, separately and read together off the wire |
 | `flex_waveform_provider_test` | R7: all six stream ids parsed from the `create` reply; partial and garbage replies refused |
 | `flex_waveform_session_test` | The wire sequence through `FlexBackend`'s seam; a refused create retried, retries running out, and a close during them; a half-finished registration taken back; a close with the create unanswered; the refusals that keep a malformed spec off the wire, a reply that lands after the session closed, and a backend destroyed with a session open |
 | `resampler_flush_test` | T9: `flush()` recovers the tail `process()` never emits, is idempotent and terminal, and `reset()` restores use |
@@ -1555,7 +1584,9 @@ changes, and it is not evidence for or against a build change.
    Also the P/CW mic slider and level gauge in `RAD2`, and the VFO quick-mode buttons.
 7. **FreeDV Reporter on air** as `RADEV2` (§9.3): our station listed, transmit shown, and a received
    station reported once its callsign decodes.
-8. **A `RAD2` screenshot** for the user guide. The page had one of V1's badge, now removed.
+8. **Receive audio on the feature branch's own build** (E5, E6, §10.22), and the cause of the 0.4 s
+   dropped on one weak resync.
+9. **A `RAD2` screenshot** for the user guide. The page had one of V1's badge, now removed.
 
 ## 14. Rollout
 
@@ -1697,10 +1728,13 @@ Opus patch, compiled by each platform's compiler and linker.
 | macOS, Apple Clang | **never built**; the implementation PR's macOS jobs are the first build | built by today's CI; after the flip no macOS job builds it (the only `OFF` job is the Linux system-libraries canary) |
 
 - **Last full runs, 2026-12-22, on the branch rebased onto `main`:** Linux (GCC 16.2, Qt 6.12), 23 of
-  23 selected tests with V2 on, and a clean build of every target with V2 off; Windows (MSVC, Qt 6.12), 17 of 18, plus the backend boundary check. The Windows
-  failure is `freedv_reporter_message_test`, which finds a window button too narrow on Qt's offscreen
-  platform and passes that check on the normal one. This work does not change the test, the dialog or
-  the window frame; it has not been run on plain `main` to confirm.
+  23 selected tests with V2 on, and a clean build of every target with V2 off; Windows (MSVC,
+  Qt 6.12), 17 of 18, plus the backend boundary check. The Windows failure is
+  `freedv_reporter_message_test`, which finds a window button too narrow on Qt's offscreen platform
+  and passes that check on the normal one. This work does not change the test, the dialog or the
+  window frame; it has not been run on plain `main` to confirm.
+- **After the receive-audio fix (§10.22)**, later the same day, only the related tests were run: 7
+  test programs pass on Windows and 6 on Linux, and the app builds on both.
 - **No CI job builds V2 yet.** Once V2 is on by default, every existing job builds it (§14).
 - **macOS is the open risk.** Upstream `rade_c`'s own three-platform CI caught an Apple-linker-only
   failure in its build files (`--whole-archive`, `freedv/rade_c#24`, since fixed). AetherSDR does
