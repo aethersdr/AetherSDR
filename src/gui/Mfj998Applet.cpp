@@ -368,9 +368,6 @@ QString Mfj998Applet::refusalText(const QString& reason) const
         return tr("STORE: C and L both read 0 (bypass). The tuner would store the bypass as a match over the memory for "
                   "this frequency.");
     }
-    if (reason == QLatin1String("swrhigh")) {
-        return tr("STORE: SWR over 3.0 is not stored (MFJ-998 manual).");
-    }
     if (reason == QLatin1String("powerunknown")) {
         return tr("Power on the line is not known: the tuner has not reported power in the last second.");
     }

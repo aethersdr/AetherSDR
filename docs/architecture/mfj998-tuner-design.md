@@ -171,7 +171,8 @@ refuse anyway.
   - StickyTune (`11 05`) read right after every `21 06`: the manual says
     the relay toggle disables StickyTune.
 - **STORE:**
-  - refused over SWR 3.0 (MFJ manual);
+  - no SWR check of its own: the tuner applies the manual's SWR 3.0 rule
+    itself, as for its front-panel STORE;
   - refused when C and L both read 0 (RFC condition 4), because the tuner
     would store the bypass as a match;
   - refused until C and L have been read.

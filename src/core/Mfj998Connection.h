@@ -109,7 +109,6 @@ public:
     static constexpr double kTuneMinWatts = 5.0;    // manual: at least five watts to tune
     static constexpr double kTuneMaxWatts = 100.0;  // manual: 100 W while tuning, with foldback
     static constexpr qint64 kPeakWindowMs = 1200;
-    static constexpr int kStoreMaxSwrTenths = 30;  // manual: over SWR 3.0 is not stored
     static constexpr qint64 kHotPowerFreshMs = 1000;
 
     // Sends FE FE 06 01 01 00 F8 FD once, never again by itself. Returns false with a reason

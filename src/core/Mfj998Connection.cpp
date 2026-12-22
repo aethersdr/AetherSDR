@@ -731,14 +731,10 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
     const bool store = c == Mfj998::Control::StoreMemory;
     const bool hot = m_transmitting || st.awake;
     if (store) {
-        // Manual: "Settings with SWR greater than 3.0 will not be stored."
-        // Nothing else: no power limit and no RF needed (the front panel's
-        // TUNE + C-DN + L-DN works with or without RF). The SWR is the
-        // tuner's own reading: on this carrier, or with no RF the last one.
-        const int swr = hot ? m_over.swrTenths : m_lastOverStats.swrTenths;
-        if (swr > kStoreMaxSwrTenths) {
-            return refuse("swrhigh");
-        }
+        // As the front panel's TUNE + C-DN + L-DN: no power limit, with or
+        // without RF. The tuner itself applies the manual's "Settings with
+        // SWR greater than 3.0 will not be stored"; AetherSDR does not
+        // second-guess it with an SWR reading of its own.
         // RFC #8030 condition 4: the tuner stores a bypass (C 0 / L 0) as a
         // match (bench test), which would overwrite a good memory.
         if (st.capPf < 0 || st.indUh < 0) {

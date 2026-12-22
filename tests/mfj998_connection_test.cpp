@@ -608,7 +608,9 @@ void testOtherRefusals()
         r.tuner->swrTenths = 35;
         r.key(95, true);
         waitMs(1500);  // an on-air SWR read
-        report("STORE over SWR 3.0: refused swrhigh", r.control(C::StoreMemory) == QLatin1String("swrhigh"));
+        const QString s = r.control(C::StoreMemory);
+        report("STORE at SWR 3.5: sent - the tuner applies the manual's 3.0 rule itself",
+               s == QLatin1String("accepted") && r.done(QStringLiteral("store memory")) && r.tuner->count(0x30) == 1, s);
         r.unkey();
     }
     {
