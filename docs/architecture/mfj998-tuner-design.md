@@ -225,6 +225,10 @@ tuner tunes and for at least 2 s, so a remote operator sees a short AUTO tune.
 Steady amber under the OS reduced-motion setting. The style guide asks for an
 RFC before new animation: for maintainer review.
 
+**No power seen:** after 1.5 s of the radio's TUNE carrier with nothing from the
+tuner, the applet says to unkey, press BYPASS, then tune, as the manual does for
+a band change. Display only: nothing is sent. For maintainer review.
+
 **State box and last tune:** with RF on the line the state box is coloured by
 the SWR in the manual's beep bands. The last tune's result loses its colour at
 the next over and is cleared when C, L or the side no longer read as they did

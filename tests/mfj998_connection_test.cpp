@@ -960,6 +960,59 @@ void testLastTuneMatch()
     report("last tune: back on that match", waitFor([&]() { return !tune().value("matchChanged").toBool(true); }, 8000));
 }
 
+// The radio's TUNE carrier is on and the tuner reports nothing.
+void testNoPower()
+{
+    Rig r;
+    r.idleRead();
+    waitMs(1500);
+    const auto shown = [&r]() { return r.snap().value("noPower").toBool(); };
+    r.conn->setTransmitting(true);
+    waitMs(2000);
+    report("no power: not said for MOX or voice, only the TUNE carrier", !shown());
+    r.tuner->frames.clear();
+    r.conn->setRadioTune(true);
+    waitMs(1000);
+    const bool early = shown();
+    waitMs(800);
+    report("no power: said 1.5 s into a TUNE carrier", !early && shown());
+    report("no power: nothing sent, BYPASS refused while transmitting", r.bypass() == QLatin1String("transmitting") && r.tuner->frames.isEmpty());
+    r.conn->setRadioTune(false);
+    r.conn->setTransmitting(false);
+    waitMs(500);
+    report("no power: still said after unkeying", shown());
+    report("no power: BYPASS clears it", r.bypass() == QLatin1String("accepted") && waitFor([&]() { return !shown(); }, 5000));
+    waitFor([&r]() { return r.last().value("result").toString().startsWith(QLatin1String("ok")); }, 5000);
+    waitMs(1500);
+    r.conn->setTransmitting(true);
+    r.conn->setRadioTune(true);
+    waitMs(2000);
+    report("no power: not said with the tuner bypassed", !shown());
+}
+
+void testNoPowerEndsWithPower()
+{
+    Rig r;
+    r.idleRead();
+    waitMs(1500);
+    r.conn->setTransmitting(true);
+    r.conn->setRadioTune(true);
+    waitMs(1800);
+    const bool said = r.snap().value("noPower").toBool();
+    r.tuner->setRf(true, 95);
+    waitMs(700);
+    report("no power: ends when the tuner sees power", said && !r.snap().value("noPower").toBool());
+    r.unkey();
+    bool ever = false;
+    QObject::connect(r.conn.get(), &Mfj998Connection::statusChanged, r.conn.get(),
+                     [&ever](const QJsonObject& o) { ever = ever || o.value("noPower").toBool(); });
+    r.key(95, true);
+    waitMs(1500);
+    report("no power: never said on a normal TUNE carrier", !ever);
+    r.unkey();
+    QObject::disconnect(r.conn.get(), &Mfj998Connection::statusChanged, r.conn.get(), nullptr);
+}
+
 // Keyed just after a round of reads: the over is seen, and L / C read after it.
 void testKeyAfterReads()
 {
@@ -1045,6 +1098,8 @@ int main(int argc, char** argv)
     testStickyTune();
     testLastTuneMatch();
     testKeyAfterReads();
+    testNoPower();
+    testNoPowerEndsWithPower();
     testCloseMidCommand();
     report("no message shows protocol bytes", g_messageWithBytes.isEmpty(), g_messageWithBytes);
     std::printf("%s\n", g_failed ? "FAILED" : "ALL PASSED");

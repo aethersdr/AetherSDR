@@ -367,6 +367,19 @@ int main(int argc, char** argv)
     }
     report("STORE flash ends by itself", key(applet, "Store L and C for this frequency")->text() == "STORE"
            && key(applet, "Store L and C for this frequency")->property("flash").toString().isEmpty());
+    {
+        QJsonObject n = json(kIdle);
+        n["noPower"] = true;
+        n["controlAllowed"] = true;
+        applet->setSnapshot(n);
+        const QString text = QStringLiteral("Tuner sees no power. Unkey, press BYPASS, then tune.");
+        report("no power: said on the panel and on TUNE", label(applet, "Tuner sees no power")->isVisible()
+               && label(applet, "Tuner sees no power")->text() == text && key(applet, "Ask the tuner to tune")->toolTip().contains(text));
+        save(&frame, "mfj998-no-power");
+        n["noPower"] = false;
+        applet->setSnapshot(n);
+        report("no power: gone when it ends", !label(applet, "Tuner sees no power")->isVisible());
+    }
     QJsonObject ampOff = json(kTuneReady);
     ampOff["tuneReady"] = QStringLiteral("ampbypassoff");
     applet->setSnapshot(ampOff);

@@ -51,6 +51,19 @@ Mfj998Connection::Mfj998Connection(QObject* parent)
     m_recoverTimer = new QTimer(this);
     m_recoverTimer->setSingleShot(true);
     connect(m_recoverTimer, &QTimer::timeout, this, &Mfj998Connection::recoverState);
+    m_noPowerTimer = new QTimer(this);
+    m_noPowerTimer->setSingleShot(true);
+    m_noPowerTimer->setInterval(kNoPowerMs);
+    connect(m_noPowerTimer, &QTimer::timeout, this, [this]() {
+        // Only for a tuner that answers its reads and is not known bypassed.
+        const Mfj998::Status& st = m_tracker.status();
+        if (!isOpen() || st.awake || m_overOpen || st.network != 1 || m_pollFailures > 0) {
+            return;
+        }
+        m_noPower = true;
+        qCInfo(lcMfj998).noquote() << "MFJ-998: the radio's TUNE carrier is on but the tuner reports no power";
+        publish();
+    });
     m_overEndTimer = new QTimer(this);
     m_overEndTimer->setSingleShot(true);
     m_overEndTimer->setInterval(kOverHoldMs);
@@ -107,6 +120,8 @@ void Mfj998Connection::close()
     m_periodicTimer->stop();
     m_stepTimer->stop();
     m_overEndTimer->stop();
+    m_noPowerTimer->stop();
+    m_noPower = false;
     m_overOpen = false;
     m_lastOverStats = OverStats();
     m_pollState = PollState::Idle;
@@ -631,6 +646,9 @@ void Mfj998Connection::onReadyRead()
     }
     if ((m_tracker.status().tuning || m_tracker.status().awake) && !m_tickTimer->isActive()) {
         m_tickTimer->start();
+    }
+    if (m_noPower && (m_tracker.status().awake || m_tracker.status().network == 0)) {
+        m_noPower = false;
     }
     if (changed && m_pollState == PollState::Idle) {
         publish();
@@ -1891,7 +1909,23 @@ void Mfj998Connection::setRadioTune(bool on)
         return;
     }
     m_radioTune = on;
+    watchCarrier();
     publish();
+}
+
+void Mfj998Connection::setTransmitting(bool on)
+{
+    m_transmitting = on;
+    watchCarrier();
+}
+
+void Mfj998Connection::watchCarrier()
+{
+    if (!m_radioTune || !m_transmitting) {
+        m_noPowerTimer->stop();
+    } else if (!m_noPowerTimer->isActive()) {
+        m_noPowerTimer->start();
+    }
 }
 
 QJsonObject Mfj998Connection::snapshot() const
@@ -1944,6 +1978,7 @@ QJsonObject Mfj998Connection::snapshot() const
     }
     o["baud"] = Mfj998::kBaud;
     o["radioTune"] = m_radioTune;
+    o["noPower"] = m_noPower;
     o["connected"] = isOpen();
     if (!m_unknownWhy.isEmpty()) {
         o["stateUnknown"] = m_unknownWhy;  // keys held until the tuner is read again

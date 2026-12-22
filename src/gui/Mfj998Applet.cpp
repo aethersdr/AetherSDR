@@ -312,6 +312,13 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
         "QLabel[tone=\"good\"] { color: {{color.accent.success}}; }"
         "QLabel[tone=\"bad\"] { color: {{color.accent.danger}}; }");
     vbox->addWidget(m_lastCommand);
+    m_noPower = new QLabel(this);
+    m_noPower->setWordWrap(true);
+    m_noPower->setAccessibleName(tr("Tuner sees no power"));
+    theme.applyStyleSheet(m_noPower, "QLabel { color: {{color.accent.warning}}; font-size: 9px; font-weight: bold; }");
+    m_noPower->hide();
+    vbox->addWidget(m_noPower);
+
     m_refusal = new QLabel(this);
     m_refusal->setWordWrap(true);
     m_refusal->setAccessibleName(tr("Why the tuner refused"));
@@ -808,11 +815,19 @@ void Mfj998Applet::refresh()
     // TUNE is lit (green) and usable only while the MFJ-998 manual's
     // conditions hold: the radio's TUNE carrier at 5 - 100 W and the tuner's Amplifier Bypass
     // Control on. Otherwise it is dimmed with the reason.
+    QString noPower;
+    if (s.value("connected").toBool() && s.value("noPower").toBool()) {
+        noPower = s.value("controlAllowed").toBool()
+            ? tr("Tuner sees no power. Unkey, press BYPASS, then tune.")
+            : tr("Tuner sees no power. Unkey, bypass it at the tuner, then tune.");
+    }
+    m_noPower->setText(noPower);
+    m_noPower->setVisible(!noPower.isEmpty());
     QString tuneWhy = common;
     if (tuneWhy.isEmpty() && !s.value("tuneAllowed").toBool()) {
         tuneWhy = refusalText(QStringLiteral("disabled"));
     } else if (tuneWhy.isEmpty() && !awake) {
-        tuneWhy = refusalText(QStringLiteral("norf"));
+        tuneWhy = noPower.isEmpty() ? refusalText(QStringLiteral("norf")) : noPower;
     } else if (tuneWhy.isEmpty()) {
         const QString ready = s.contains("tuneReady") ? s.value("tuneReady").toString() : QStringLiteral("powerunknown");
         if (!ready.isEmpty()) {

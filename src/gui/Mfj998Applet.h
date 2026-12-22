@@ -65,6 +65,7 @@ private:
     QPushButton* m_store{nullptr};
     QPushButton* m_tune{nullptr};
     QLabel* m_lastCommand{nullptr};
+    QLabel* m_noPower{nullptr};
     QLabel* m_refusal{nullptr};
 
     QJsonObject m_snap;

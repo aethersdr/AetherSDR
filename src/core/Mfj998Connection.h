@@ -67,7 +67,7 @@ public:
     bool requestRestore(QString* reason);
     bool restoreAvailable() const { return m_snap.valid && m_snap.eligible; }
     // The rig's TX status: no read is started while it transmits.
-    void setTransmitting(bool on) { m_transmitting = on; }
+    void setTransmitting(bool on);
     // The radio's own TUNE carrier. On the air an L / C step is allowed only
     // while it is on: the tuner's power reading is smoothed, so on SSB or CW
     // the relays could switch above 20 W (#8030).
@@ -151,6 +151,13 @@ private:
     // go by it.
     static constexpr int kOverHoldMs = 1500;
     QTimer* m_overEndTimer = nullptr;
+    // The radio's TUNE carrier is on and the tuner reports no power: the match in
+    // it may hide the RF after a band change (manual: bypass, then tune). Display
+    // only; kept after unkeying until the tuner sees power or is bypassed.
+    void watchCarrier();
+    QTimer* m_noPowerTimer = nullptr;
+    bool m_noPower = false;
+    static constexpr int kNoPowerMs = 1500;
     bool m_overOpen = false;
     qint64 m_overLastMs = 0;  // when the tuner last went to sleep in this over
     Mfj998::Reading m_heldLive;  // the over's last reading with power

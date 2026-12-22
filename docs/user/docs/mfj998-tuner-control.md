@@ -176,6 +176,10 @@ The tuner has not been read yet. Apart from SWR and the read after a tune, reads
 
 If the tuner sends no power reports while keyed, set its power-report rate at the tuner's front panel (every 200 ms is recommended). AetherSDR reads this setting but never writes it: any settings change takes the tuner out of bypass.
 
+### "Tuner sees no power"
+
+The radio's **TUNE** carrier has been on for 1.5 seconds and the tuner reports nothing. After a band or antenna change the match still in the tuner can be so far off that it detects no power (MFJ-998 manual). Unkey, press **BYPASS**, then tune. The message goes when the tuner sees power or is bypassed; AetherSDR never bypasses it for you. If the tuner still shows no power after **BYPASS**, check the cables.
+
 ### RESTORE is dimmed
 
 No bypass was made by AetherSDR in this session, or something happened since it: the tooltip and the snapshot line say what. Step L and C by hand or let the tuner tune.
