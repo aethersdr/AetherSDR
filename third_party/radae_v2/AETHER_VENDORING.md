@@ -435,23 +435,46 @@ Two silent consequences, both fixed in `807dca465`:
    library's copy, not these call sites.
 2. **The build only worked because mosquitto was there.** With
    `ENABLE_MQTT=OFF` or `USE_SYSTEM_LIBMOSQUITTO=ON` nothing supplies a
-   `config.h` and `rade_speech.c` fails with
-   `fatal error C1083: Cannot open include file: 'config.h'`.
+   `config.h` and `rade_speech.c` fails to compile — MSVC with
+   `fatal error C1083: Cannot open include file: 'config.h'`, GCC 16.2 with
+   `rade_speech.c:38:10: fatal error: config.h: No such file or directory`.
+   Both were measured at `7bcd07d46` with `-DENABLE_MQTT=OFF`: MSVC as a
+   single-file compile, GCC as a full CMake configuration.
 
 ### How to check it, and what does *not* check it
 
 The discriminating measurement is the **symbol kind**, because
 `opus_select_arch` changes from a locally-defined fallback to an external
-reference resolved from libopus:
+reference resolved from libopus. `dumpbin /symbols` on Windows, `nm`
+elsewhere. **Print the lines — do not count matches**, and expect a different
+"before" on each toolchain:
 
-```
-before   SECT4 ... Static   | opus_select_arch     (the local return-0 copy)
-after    UNDEF ... External | opus_select_arch     (libopus's dispatcher)
-```
+| | before the fix | after the fix |
+|---|---|---|
+| MSVC 2022, `dumpbin /symbols` | `SECT4 ... Static` | `UNDEF ... External` |
+| GCC 16.2, `nm -C` | *no symbol at all* | `U opus_select_arch` |
 
-`dumpbin /symbols` on Windows, `nm` elsewhere. **Print the lines — do not count
-matches.** Both states produce exactly one match for the name, so a count shows
-no difference and reads as "the fix did nothing".
+On MSVC the local `return 0` copy survives as a static definition and both
+states produce exactly one match for the name, so a count shows no difference
+and reads as "the fix did nothing". On GCC the count does differ — 0 against
+1 — but it reads the wrong way round, as a *missing* symbol rather than a
+constant that was folded in. GCC at `-O2` inlines the fallback and leaves
+nothing behind; MSVC keeps the local definition. **Neither "one match" nor "no
+match" is the pass condition**, and a check written against one toolchain's
+before-state will mis-read the other's.
+
+**The portable question is whether an undefined external reference is
+present.** Before the fix there is none — the fallback is either defined
+locally (MSVC) or gone entirely (GCC). After the fix there is one, on both
+toolchains. That is the only form of the question that travels.
+
+Do not infer the inlining from the absent symbol either; that is the same
+mistake one layer down. Preprocess the control's exact compile command
+(`-E -dD`) and look for the definition. On GCC 16.2 at `7bcd07d46` that prints
+`static inline int opus_select_arch(void) { return 0; }` together with
+`enc->arch = opus_select_arch();`, in a translation unit carrying no
+`OPUS_HAVE_RTCD` and no `OPUS_X86_*` define — which is the actual evidence that
+the arch was a compile-time zero rather than an unresolved call.
 
 **The loopback figure does not discriminate and must not be cited here.** It
 reads `225 synced, 113 decoded, SNR 24.3 dB` both before and after. Two integer
@@ -478,6 +501,47 @@ The fast figures did not reproduce. The two directories differ only in
 ctest wall time here is dominated by process start, Qt DLL loading and paging in
 62 MB of weight arrays, and is not a usable signal for this change in either
 direction. Use the symbol kind.
+
+### Verified on both toolchains, with controls
+
+The fix was measured on Windows at `807dca465` and re-measured end to end on
+Linux at `c001e675e`, each time against a `7bcd07d46` control built with the
+same flags. Both runs agree.
+
+| | MSVC 2022 / Windows | GCC 16.2 / Debian 13 |
+|---|---|---|
+| `config.h` resolved, control | `third_party/mosquitto/src/config.h` | `third_party/mosquitto/src/config.h` |
+| `config.h` resolved, fixed | `build_opus-build/config.h` + `celt/x86/x86cpu.h` | `build_opus-build/config.h` + `celt/x86/x86cpu.h` |
+| `opus_select_arch`, control | `SECT4 ... Static` | *absent (inlined)* |
+| `opus_select_arch`, fixed | `UNDEF ... External` | `U opus_select_arch` |
+| `ENABLE_MQTT=OFF`, control | `C1083` | `fatal error: config.h` |
+| `ENABLE_MQTT=OFF`, fixed | builds, codec test 6/6 | builds, codec test 6/6 |
+| Drift guard | silent | silent |
+| Tests | 5 V2 tests + boundary test pass | 18/18 pass |
+
+`ninja -t deps` reports no mosquitto line on any of `rade_tx`, `rade_rx` or
+`rade_speech` after the fix, on either toolchain.
+
+**The drift guard's silence was made checkable before it was trusted.** A silent
+guard is ambiguous on its own, because `file(STRINGS ... REGEX)` returning
+nothing matches neither the `=ON$` nor the `=OFF$` branch — so "no warning"
+could mean agreement or could mean the cache entry is absent and the comparison
+never ran. The Linux run therefore printed the entries rather than relying on
+the silence: all four of `OPUS_X86_MAY_HAVE_{SSE,SSE2,SSE4_1,AVX2}` were present
+and `ON`, so the guard did compare all four and its silence is a real agree.
+If you re-run this, print the cache entries. An absent `RADE V2:` line proves
+nothing by itself.
+
+**What is still inference.** A standalone probe linked against this machine's
+`libopus.a` returns 4 (the AVX2 tier), so the three RADE call sites should now
+select 4 — but the call sites themselves were not instrumented, so that last
+step is reasoning, not measurement. It is the same shape as the pre-fix probe
+that reported AVX2 and was measuring the library's own copy. Whether FARGAN
+picks up SIMD through `fargan_init()` inside libopus was not checked separately
+on either platform.
+
+Measurement timings are deliberately absent; see the wall-time retraction above.
+The Linux run reported none for that reason.
 
 ### ARM compiles these sources scalar, and that is unmeasured
 
