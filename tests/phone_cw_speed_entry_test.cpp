@@ -255,8 +255,7 @@ int main(int argc, char** argv)
     }
 
     // The accessible Value reads the pan the way the operator sees it. That is
-    // what Windows UI Automation's ValuePattern reports; macOS VoiceOver reads
-    // the number instead.
+    // what Windows UI Automation's ValuePattern reports.
     if (pan) {
         pan->setValue(20);
         QAccessibleInterface* a11y = QAccessible::queryAccessibleInterface(pan);
@@ -267,6 +266,11 @@ int main(int argc, char** argv)
         check(a11y && a11y->valueInterface()
                   && a11y->valueInterface()->currentValue().toInt() == 20,
               "the numeric value is still there for assistive tech that wants it");
+#ifndef Q_OS_MACOS
+        check(a11y && a11y->valueInterface()
+                  && a11y->valueInterface()->currentValue().typeId() == QMetaType::Int,
+              "the numeric value stays a plain integer outside macOS");
+#endif
         pan->setValue(50);
         check(a11y && a11y->text(QAccessible::Value) == QStringLiteral("C"),
               "the centred pan reads C");
