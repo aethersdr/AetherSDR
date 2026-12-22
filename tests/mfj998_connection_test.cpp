@@ -545,9 +545,20 @@ void testTuneRefusals()
     Rig r;
     r.idleRead();
     report("TUNE with no RF: refused norf", r.tune() == QLatin1String("norf"));
-    r.conn->setTransmitting(true);
-    r.tuner->setRf(true, 95);
-    waitMs(900);
+    r.key(95, false);  // MOX: a steady 9.5 W carrier, not the radio's TUNE
+    waitMs(1300);
+    const QString mox = r.tune();
+    waitMs(100);
+    report("TUNE during MOX: refused tuneradio, nothing sent", mox == QLatin1String("tuneradio") && r.tuner->count(0x06) == 0, mox);
+    // The TUNE carrier dropped between the 00 and the frame.
+    r.conn->setRadioTune(true);
+    const QString late = r.tune();
+    r.conn->setRadioTune(false);
+    waitMs(200);
+    report("TUNE carrier off before the frame: not sent", late == QLatin1String("accepted") && r.tuner->count(0x06) == 0
+               && r.last().value("result").toString().startsWith(QLatin1String("not sent")), late);
+    r.conn->setRadioTune(true);
+    waitMs(3000);
     r.tuner->sendRecord(0);  // a pause between words: not a steady carrier
     waitMs(300);
     const QString ns = r.tune();
@@ -570,9 +581,8 @@ void testTuneRefusals()
     Rig off;
     off.tuner->relay = 0;  // the tuner's Amplifier Bypass Control off
     off.idleRead();
-    off.conn->setTransmitting(true);
-    off.tuner->setRf(true, 95);
-    waitMs(1600);  // past the key-down record's 0 W
+    off.key(95, true);
+    waitMs(900);  // past the key-down record's 0 W
     const QString ab = off.tune();
     report("TUNE with the Amplifier Bypass Control off: refused ampbypassoff", ab == QLatin1String("ampbypassoff"), ab);
     off.unkey();

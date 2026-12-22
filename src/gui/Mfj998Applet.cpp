@@ -338,6 +338,9 @@ QString Mfj998Applet::refusalText(const QString& reason) const
     if (reason == QLatin1String("tunelow")) {
         return tr("Under 5 W on the line: the tuner needs at least 5 W to tune (MFJ-998 manual).");
     }
+    if (reason == QLatin1String("tuneradio")) {
+        return tr("TUNE works only during the radio's own TUNE carrier, not during MOX or any other transmission.");
+    }
     if (reason == QLatin1String("notsteady")) {
         return tr("TUNE needs a steady carrier: the MFJ-998 manual says to tune on a CW, FM or AM carrier, not SSB voice.");
     }
@@ -678,7 +681,7 @@ void Mfj998Applet::refresh()
                              .arg(snapText, snap.value("blockedBy").toString()));
     }
     // TUNE is lit (green) and usable only while the MFJ-998 manual's
-    // conditions hold: RF at 5 - 100 W and the tuner's Amplifier Bypass
+    // conditions hold: the radio's TUNE carrier at 5 - 100 W and the tuner's Amplifier Bypass
     // Control on. Otherwise it is dimmed with the reason.
     QString tuneWhy = common;
     if (tuneWhy.isEmpty() && !s.value("tuneAllowed").toBool()) {
@@ -698,9 +701,9 @@ void Mfj998Applet::refresh()
         m_tune->style()->polish(m_tune);
     }
     enableWithReason(m_tune, tuneWhy,
-        lit ? tr("Ready to tune: RF at 5 - 100 W and the tuner's Amplifier Bypass Control on (MFJ-998 manual). "
+        lit ? tr("Ready to tune: the radio's TUNE carrier at 5 - 100 W and the tuner's Amplifier Bypass Control on (MFJ-998 manual). "
                  "Press to ask the tuner to tune; nothing here keys the radio.")
-            : tr("Ask the tuner to tune. Lights green when RF is at 5 - 100 W and the tuner's Amplifier Bypass "
+            : tr("Ask the tuner to tune. Lights green when the radio's TUNE carrier is at 5 - 100 W and the tuner's Amplifier Bypass "
                  "Control is on (MFJ-998 manual); nothing here keys the radio."));
 
     const QJsonObject cmd = s.value("lastCommand").toObject();

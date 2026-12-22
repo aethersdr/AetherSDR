@@ -157,6 +157,8 @@ refuse anyway.
 - **Receive only:** antenna, amplifier relay, AUTO / SEMI, capacitor side,
   BYPASS and RESTORE (`transmitting`, `rf`).
 - **TUNE (MFJ manual):**
+  - Only during the radio's own TUNE carrier (`tuneradio` otherwise), checked
+    again just before the frame.
   - RF 5–100 W on a steady carrier. Not steady means a 0 W report in the last
     1.2 s or fewer than two readings in this over.
   - The Amplifier Bypass Control on: `11 06` reads on, and no later power

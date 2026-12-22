@@ -1708,6 +1708,11 @@ void Mfj998Connection::sendTuneFrame(const QByteArray& frame)
         commandResult(QStringLiteral("tune"), QStringLiteral("not sent: the moment after the wake was missed - press TUNE again"), false);
         return;
     }
+    if (!m_radioTune) {
+        m_tunePending = false;
+        commandResult(QStringLiteral("tune"), QStringLiteral("not sent: the radio's TUNE carrier is off"), false);
+        return;
+    }
     m_port->write(frame);
 }
 
@@ -1773,6 +1778,9 @@ const char* Mfj998Connection::tuneReadiness() const
     }
     if (st.tuning) {
         return "tuning";
+    }
+    if (!m_radioTune) {
+        return "tuneradio";  // MOX, SSB, CW ...: only the radio's TUNE carrier
     }
     // Manual: "keyed first with at least five watts", at most "100 watts with
     // foldback" while tuning, and "any in-line amplifier must be bypassed":

@@ -117,9 +117,10 @@ public:
     // Sends FE FE 06 01 01 00 F8 FD once, never again by itself. Returns false with a reason
     // (tuneReadiness(), or "busy") when it does not.
     bool requestTune(QString* reason);
-    // "" when the MFJ-998 manual's TUNE conditions hold: RF at 5 - 100 W by
-    // the tuner's own fresh reading and its Amplifier Bypass Control on;
-    // else disabled, offline, norf, tuning, powerunknown,
+    // "" when the MFJ-998 manual's TUNE conditions hold: the radio's TUNE
+    // carrier at 5 - 100 W by the tuner's own fresh reading and its Amplifier Bypass Control on;
+    // else disabled, offline, norf, tuning, tuneradio (not the
+    // radio's own TUNE carrier), powerunknown,
     // tunelow, tunehigh, notsteady (no steady carrier: SSB voice), ampunknown
     // or ampbypassoff.
     const char* tuneReadiness() const;

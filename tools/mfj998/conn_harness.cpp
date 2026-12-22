@@ -97,8 +97,7 @@ int main(int argc, char** argv)
             });
         } else if (which == "tunessb") {
             // mock ssb: words of 0.4 s with 0 W reports between them. TUNE
-            // in the second word: refused (no steady carrier, manual: tune
-            // on a CW, FM or AM carrier).
+            // in the second word: refused (not the radio's TUNE carrier).
             c.setTuneAllowed(true);
             ok = true;
             QTimer::singleShot(1550, [&]() { QString w; say("tune during SSB", c.requestTune(&w), w); });
@@ -176,6 +175,7 @@ int main(int argc, char** argv)
         } else if (which == "tune" || which == "tunemute" || which == "tunelow" || which == "tunehigh"
                    || which == "tuneampoff") {
             c.setTuneAllowed(true);
+            c.setRadioTune(true);  // TUNE needs the radio's own TUNE carrier
             ok = c.requestTune(&why);
         } else if (which == "ssb") {
             ok = true;

@@ -288,6 +288,14 @@ int main(int argc, char** argv)
            && !key(applet, "Ask the tuner to tune")->property("lit").toBool()
            && key(applet, "Ask the tuner to tune")->accessibleDescription().contains("Amplifier Bypass Control is off"));
 
+    QJsonObject mox = json(kTuneReady);
+    mox["tuneReady"] = QStringLiteral("tuneradio");
+    mox["radioTune"] = false;
+    applet->setSnapshot(mox);
+    report("MOX: TUNE and the L / C keys dark, reason given", !key(applet, "Ask the tuner to tune")->isEnabled()
+           && key(applet, "Ask the tuner to tune")->accessibleDescription().contains("not during MOX")
+           && !key(applet, "Inductance up one step")->isEnabled() && !key(applet, "Capacitance down one step")->isEnabled());
+
     applet->setSnapshot(json(kBypass));
     report("bypass: L / C read 0", label(applet, "Inductance")->text().contains("0.00")
                                    && label(applet, "Capacitance")->text() == "C 0 pF");

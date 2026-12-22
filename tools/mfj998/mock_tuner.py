@@ -75,7 +75,7 @@ def unbypass():
     # logs, 2026-12-20): the held match is back.
     if not st["net"] and st["held"]:
         st["Cs"],st["Ls"],st["side"]=st["held"]; st["net"]=1
-def flags(): return (0x1C if engaged() else 0x0C) | (1 if st["ant"] else 0)
+def flags(): return (0x10 if engaged() else 0) | (0x0C if st["relay"] else 0) | (1 if st["ant"] else 0)
 def bcd(v): return bytes([((v//1000)<<4)|((v//100)%10), (((v//10)%10)<<4)|(v%10)])
 def unbcd(b): return (b[0]>>4)*1000+(b[0]&15)*100+(b[1]>>4)*10+(b[1]&15)
 def fr(b): return b"\xFE\xFE"+b+bytes([(-sum(b))&255])+b"\xFD"
@@ -111,7 +111,7 @@ while time.time()-t0 < runfor:
             elif ws+0.4 <= t < ws+0.42 and awake:
                 os.write(m,bytes.fromhex("FF000000001C")); time.sleep(0.1); os.write(m,b"\xFB"); awake=False
     if rf_at is not None and not sentrf and t>rf_at:
-        os.write(m,bytes.fromhex("FA")+bytes.fromhex("FF0100000014")); awake=True; sentrf=True; rf=True; next_rec=t+0.2
+        os.write(m,b"\xFA"+bytes([0xFF,0x01,0,0,0,flags()])); awake=True; sentrf=True; rf=True; next_rec=t+0.2
     if rf and t >= next_rec and mode == "rfhigh":
         os.write(m,bytes([0xFF,0x09,0x00,0x00,0x50,flags()])); next_rec=t+0.2   # 90 W
     if rf and t >= next_rec and mode == "rflow":
