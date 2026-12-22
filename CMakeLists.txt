@@ -130,8 +130,11 @@ option(ENABLE_RADE "Build with RADE digital voice support (uses vendored Opus sn
 option(ENABLE_DSTAR "Build the local D-STAR waveform helper (vendored smartsdr-dsp/ThumbDV)" ON)
 option(ENABLE_DATA2G "Build the Data2G HF data modem core (vendored, receive-only monitor; RFC #7159)" ON)
 # RADE V2 as an in-process Flex waveform (docs/architecture/rade-v2-waveform-design.md).
-# OFF until the release phase (RFC §7) — RADE V1 is untouched and unaffected either way.
-option(ENABLE_RADE_V2 "Build the RADE V2 codec and offer RAD2 on radios that host client waveforms (in development)" OFF)
+# ON by default: V2 is the hard cut from V1, which FreeDV removed in 3.0.0
+# (freedv-gui #1664). Because the two define the same symbols, turning this ON
+# forces ENABLE_RADE OFF below, so a DEFAULT BUILD HAS NO V1 DIGITAL VOICE.
+# Configure with -DENABLE_RADE_V2=OFF to get V1 back until its code is deleted.
+option(ENABLE_RADE_V2 "Build the RADE V2 codec and offer RAD2 on radios that host client waveforms" ON)
 # Bench WAV taps along the RAD2 chain (src/core/RadeV2Tap.h). Options rather
 # than raw -D flags because a hand-passed compile definition is easy to miss and
 # fails SILENTLY: you get a perfectly normal binary that taps nothing, and the
@@ -579,14 +582,16 @@ option(RADE_WAV_TAP "Write diagnostic WAV files at RADE TX tap points (Taps A/B/
 # V1 is NOT modified or deleted here (RFC §6 decision 6): it is simply not built
 # in a V2 configuration. V1 is removed later as a clean subtraction.
 #
-# Overriding rather than erroring, because ENABLE_RADE defaults ON and a fatal
-# error would make every V2 configure fail on a default nobody chose. The
-# message is loud so the override is never a surprise.
+# Overriding rather than erroring, because BOTH options now default ON and a
+# fatal error would make every default configure fail. The message is loud so
+# the override is never a surprise -- it now fires on an ordinary configure, not
+# only when someone asked for V2.
 if(ENABLE_RADE_V2 AND ENABLE_RADE)
     message(STATUS
-        "RADE V2 selected — forcing ENABLE_RADE=OFF. V1 and V2 define the same "
+        "RADE V2 is enabled — forcing ENABLE_RADE=OFF. V1 and V2 define the same "
         "symbols and cannot be linked together; V1 digital voice is unavailable "
-        "in this build. See third_party/radae_v2/AETHER_VENDORING.md.")
+        "in this build. Configure with -DENABLE_RADE_V2=OFF for a V1 build. "
+        "See third_party/radae_v2/AETHER_VENDORING.md.")
     set(ENABLE_RADE OFF)
 endif()
 
@@ -4017,7 +4022,7 @@ if(ENABLE_RADE_V2)
     if(ENABLE_RADE_V2_TAP OR ENABLE_RADE_V2_TAP_RX)
         message(STATUS "RADE V2 bench taps: TX=${ENABLE_RADE_V2_TAP} RX=${ENABLE_RADE_V2_TAP_RX} dir=${RADE_V2_TAP_DIR}")
     endif()
-    message(STATUS "RADE V2 in-process waveform provider ENABLED (in development)")
+    message(STATUS "RADE V2 in-process waveform provider ENABLED")
 endif()
 
 if(RADE_V2_FOUND)
