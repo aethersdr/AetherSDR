@@ -1217,6 +1217,8 @@ void MainWindow::dispatchHidAction(const QString& actionName,
         } else {
             disableSplit();
         }
+    } else if (actionName == "NextFilterPreset") {
+        if (auto* rx = m_appletPanel->rxApplet()) { rx->cycleFilterPreset(); }
     // ── RC-28 extended actions (#3323) ─────────────────────────────────────
     } else if (actionName == "TuneFast") {
         m_hidFastTune = !m_hidFastTune;
@@ -1485,6 +1487,7 @@ void MainWindow::refreshStreamDeckLabels()
         {QStringLiteral("VolumeDown"),       QStringLiteral("VOL -")},
         {QStringLiteral("SplitActiveSlice"), QStringLiteral("SPLIT")},
         {QStringLiteral("SplitMonitorTx"),   QStringLiteral("MON\nTX")},
+        {QStringLiteral("NextFilterPreset"), QStringLiteral("NEXT\nFILTER")},
     };
     const QColor kDefaultKeyBg(20, 28, 45);
 

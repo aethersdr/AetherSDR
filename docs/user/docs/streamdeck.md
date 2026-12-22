@@ -48,7 +48,7 @@ Other Stream Deck models (MK.2, XL, Mini, Pedal and so on) can still control Aet
 
 ### Key actions
 
-None, Toggle TX (MOX), Toggle Tune, Toggle RIT on/off, Toggle XIT on/off, Clear RIT offset, Clear XIT offset, Step Size Up, Step Size Down, Toggle Mute, Toggle Slice Lock, Toggle APF, Cycle AGC Mode, Toggle Band Zoom, Toggle Segment Zoom, Next Slice, Previous Slice, Volume Up (+5), Volume Down (−5), Toggle Split, Monitor TX Frequency.
+None, Toggle TX (MOX), Toggle Tune, Toggle RIT on/off, Toggle XIT on/off, Clear RIT offset, Clear XIT offset, Step Size Up, Step Size Down, Toggle Mute, Toggle Slice Lock, Toggle APF, Cycle AGC Mode, Toggle Band Zoom, Toggle Segment Zoom, Next Slice, Previous Slice, Volume Up (+5), Volume Down (−5), Toggle Split, Monitor TX Frequency, Next Filter Preset.
 
 ### Dial turn actions
 
