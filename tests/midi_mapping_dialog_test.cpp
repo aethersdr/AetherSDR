@@ -6,13 +6,17 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/MidiControlManager.h"
+#include "core/MidiSettings.h"
 #include "core/ThemeManager.h"
 #include "gui/CanonMessageBox.h"
 #include "gui/CanonWindow.h"
 #include "gui/MidiMappingDialog.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
+#include <QFile>
 #include <QDialog>
 #include <QImage>
 #include <QKeySequence>
@@ -23,6 +27,7 @@
 #include <QPalette>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStandardPaths>
 #include <QTableWidget>
 #include <QTest>
 #include <QAbstractScrollArea>
@@ -457,6 +462,135 @@ void geometryCarriesOver()
     restored.hide();
 }
 
+void failedSaveStaysOnScreen()
+{
+    const QString folder = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                           + QStringLiteral("/AetherSDR");
+    const QString path = folder + QStringLiteral("/midi.settings");
+    const auto block = [&] {
+        QDir().mkpath(folder);
+        QFile::remove(path);
+        return QDir().mkdir(path);
+    };
+    const auto unblock = [&] { return QDir().rmdir(path); };
+    auto& settings = MidiSettings::instance();
+
+    MidiControlManager manager;
+    registerParams(manager);
+    MidiBinding binding;
+    binding.channel = 0;
+    binding.msgType = MidiBinding::CC;
+    binding.number = 7;
+    binding.paramId = QStringLiteral("rx.afGain");
+    manager.addBinding(binding);
+    check(settings.saveBindings(manager.bindings())
+              && settings.saveProfile(QStringLiteral("Contest"), manager.bindings()),
+          "the starting bindings and a profile are saved");
+
+    MidiMappingDialog dialog(&manager);
+    dialog.show();
+    QTest::qWaitForWindowExposed(&dialog);
+    auto* warning = dialog.findChild<QLabel*>("midiSaveWarning");
+    auto* table = dialog.findChild<QTableWidget*>("midiBindingTable");
+    auto* clearAll = dialog.findChild<QPushButton*>("midiClearAllButton");
+    auto* load = dialog.findChild<QPushButton*>("midiProfileLoadButton");
+    auto* profile = dialog.findChild<QComboBox*>("midiProfileCombo");
+    auto* param = dialog.findChild<QComboBox*>("midiParamCombo");
+    auto* manual = dialog.findChild<QPushButton*>("midiManualAddButton");
+    QCheckBox* autoConnect = nullptr;
+    for (QCheckBox* box : dialog.findChildren<QCheckBox*>())
+        if (box->text() == QLatin1String("Auto-connect on startup")) autoConnect = box;
+    if (!warning || !table || !clearAll || !load || !profile || !param || !manual || !autoConnect) {
+        check(false, "the save warning and every saving control exist");
+        return;
+    }
+    check(!warning->isVisible(), "no warning while everything is saved");
+    const auto cellBox = [&](int column) {
+        return qobject_cast<QCheckBox*>(table->cellWidget(0, column));
+    };
+    const auto recovers = [&](const char* name) {
+        const bool shown = warning->isVisible() && warning->text().contains("active but not saved")
+                           && warning->text().contains("settings folder is writable");
+        const bool reopened = unblock();
+        const bool saved = settings.saveBindings(manager.bindings());
+        dialog.hide();
+        dialog.show();
+        QTest::qWaitForWindowExposed(&dialog);
+        check(shown && reopened && saved, name);
+    };
+    const auto noticeFor = [&](QPushButton* button) {
+        Driver<CanonMessageBox> notice(QStringLiteral("MIDI Changes Not Saved"),
+                                       click<CanonMessageBox>("OK"));
+        button->click();
+        QTest::qWait(30);
+        return notice.seen;
+    };
+
+    check(block(), "midi.settings can be made unwritable");
+    autoConnect->toggle();
+    recovers("a failed auto-connect save warns");
+
+    block();
+    cellBox(3)->toggle();
+    dialog.findChild<QPushButton*>("midiConnectButton")->click();
+    recovers("a failed Invert save warns, and the port status does not replace it");
+
+    block();
+    cellBox(4)->toggle();
+    recovers("a failed Relative save warns");
+
+    block();
+    qobject_cast<QPushButton*>(table->cellWidget(0, 6))->click();
+    check(manager.bindings().isEmpty(), "the deleted binding is gone for this session");
+    recovers("a failed row delete warns");
+
+    block();
+    param->setCurrentIndex(param->findData(QStringLiteral("rx.afGain")));
+    {
+        Driver<CanonWindow> editor(QStringLiteral("Add MIDI Binding"), click<CanonWindow>("OK"));
+        manual->click();
+        QTest::qWait(30);
+    }
+    check(manager.bindings().size() == 1, "the manual binding is active");
+    recovers("a failed manual add warns");
+
+    block();
+    manager.startLearn(QStringLiteral("rx.rfGain"));
+    emit manager.learnCompleted(QStringLiteral("rx.rfGain"), binding);
+    recovers("a failed Learn save warns");
+
+    block();
+    check(noticeFor(clearAll), "a failed Clear All also shows a message box");
+    check(manager.bindings().isEmpty(), "Clear All still applies for this session");
+    check(warning->isVisible(), "a failed Clear All warns");
+    profile->setCurrentText(QStringLiteral("Contest"));
+    check(noticeFor(load), "a failed profile Load also shows a message box");
+    check(manager.bindings().size() == 1, "the profile still applies for this session");
+    check(warning->isVisible(), "a failed profile Load warns");
+
+    {
+        MidiMappingDialog reopened(&manager);
+        reopened.show();
+        QTest::qWaitForWindowExposed(&reopened);
+        auto* again = reopened.findChild<QLabel*>("midiSaveWarning");
+        check(again && again->isVisible(), "reopening the window keeps the warning");
+        reopened.hide();
+    }
+
+    dialog.resize(QSize(1, 1));
+    QTest::qWait(50);
+    check(warning->height() >= warning->heightForWidth(warning->width()),
+          "the warning is not clipped at the smallest size");
+
+    unblock();
+    autoConnect->toggle();
+    check(warning->isVisible(), "a preference save alone keeps the unsaved bindings warning");
+    check(!noticeFor(load), "a successful profile Load shows no message box");
+    check(!warning->isVisible(), "a successful binding save clears the warning");
+    check(settings.loadBindings().size() == 1, "the bindings reached the file");
+    dialog.hide();
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -475,6 +609,7 @@ int main(int argc, char** argv)
     returnInProfileFieldClicksNothing();
     manualEditorAndSourceQuestion();
     geometryCarriesOver();
+    failedSaveStaysOnScreen();
 
     return g_failures ? 1 : 0;
 }
