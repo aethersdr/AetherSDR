@@ -42,6 +42,9 @@ public:
 
     bool  carrierLocked() const { return m_carrierLocked; }
     bool  pilotLocked()   const { return m_pilotLocked; }
+    // Samples the NaN/inf guards had to replace since construction. Not zero
+    // means something upstream is feeding bad IQ or the loop was disturbed.
+    unsigned long long nonFiniteCount() const { return m_nonFiniteCount; }
     // Diagnostics: pilot amplitude as a fraction of the carrier (nominal 0.04)
     // and carrier coherence (0 = noise, ~1 = steady carrier).
     float pilotLevel()       const { return m_pilotLevel; }
@@ -112,6 +115,7 @@ private:
 
     // Stereo blend and output conditioning
     double m_blend{0.0};
+    unsigned long long m_nonFiniteCount{0};
     Biquad m_hpL[2], m_hpR[2];
 };
 

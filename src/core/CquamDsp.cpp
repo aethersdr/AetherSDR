@@ -246,6 +246,7 @@ void CquamDsp::processSample(float inI, float inQ, float& outL, float& outR)
     if (!std::isfinite(inI) || !std::isfinite(inQ)) {
         inI = 0.0f;
         inQ = 0.0f;
+        ++m_nonFiniteCount;
     }
     const double I = m_chanI[1].step(m_chanI[0].step(inI));
     const double Q = m_chanQ[1].step(m_chanQ[0].step(inQ));
@@ -307,6 +308,7 @@ void CquamDsp::processSample(float inI, float inQ, float& outL, float& outR)
                                  : std::atan2(rQ, rI);
     if (!std::isfinite(err)) {
         err = 0.0;   // never let a bad sample into the loop state
+        ++m_nonFiniteCount;
     }
     m_pllFreq += m_beta * err;
     const double maxFreq = kTwoPi * kMaxCarrierOffsetHz / kAudioRate;
@@ -336,6 +338,7 @@ void CquamDsp::processSample(float inI, float inQ, float& outL, float& outR)
     if (!std::isfinite(outL) || !std::isfinite(outR)) {
         outL = 0.0f;
         outR = 0.0f;
+        ++m_nonFiniteCount;
     }
 }
 

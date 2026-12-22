@@ -310,10 +310,12 @@ void testZeroIqAfterLockStaysFinite()
     // 0 while the envelope average (80 ms time constant, about 1.5 s down to
     // the 1e-9 floor) is still up, the phase term is 0/0; a NaN there used to
     // latch in the carrier loop and reach the shared output mix. The gap that
-    // trips it depends on the filter decay, so try several.
+    // trips it depends on the filter decay, so try several. The tone before the
+    // zeros is 3 s long on purpose: at exactly 4 s or 5 s the same gaps happen
+    // not to trip it.
     Program p;
     p.left = tone(0.4, 400.0);
-    const std::vector<float> signal = modulate(p, 48000.0, 4.0);
+    const std::vector<float> signal = modulate(p, 48000.0, 3.0);
     bool finite = true;
     bool relocked = true;
     for (const double gapSec : {0.3, 0.6, 0.9, 1.2, 1.4}) {

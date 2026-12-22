@@ -137,6 +137,16 @@ void CquamDemodulator::feedIq(QVector<float> iq, int sampleRate)
 
     m_dsp->process(iq.constData(), frames, m_audioBuf);
 
+    // The DSP guards keep a bad sample from latching, but a guard firing means
+    // bad IQ upstream: say so, at most once a second, rather than fail silently.
+    if (m_dsp->nonFiniteCount() != m_loggedNonFinite
+        && (!m_nonFiniteLogTimer.isValid() || m_nonFiniteLogTimer.elapsed() > 1000)) {
+        qCWarning(lcAudio) << "CquamDemodulator: replaced" << (m_dsp->nonFiniteCount() - m_loggedNonFinite)
+                           << "non-finite sample(s) in the IQ or decoder; check the IQ source";
+        m_loggedNonFinite = m_dsp->nonFiniteCount();
+        m_nonFiniteLogTimer.start();
+    }
+
     const bool locked = m_dsp->pilotLocked();
     if (locked != m_lastPilotLocked) {
         m_lastPilotLocked = locked;

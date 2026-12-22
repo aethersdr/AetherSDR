@@ -85,6 +85,8 @@ private:
     std::vector<float>        m_audioBuf;
     QTimer*                   m_stallTimer{nullptr};
     QElapsedTimer             m_lastSamples;
+    unsigned long long        m_loggedNonFinite{0};
+    QElapsedTimer             m_nonFiniteLogTimer;
 };
 
 } // namespace AetherSDR
