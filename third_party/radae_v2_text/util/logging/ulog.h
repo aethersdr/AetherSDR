@@ -6,7 +6,7 @@
 //
 // This file is NOT upstream code. Everything else under
 // third_party/radae_v2_text/pipeline/ is byte-identical to
-// tmiw/freedv-backend, and this shim is what keeps it that way: the vendored
+// freedv/freedv-backend, and this shim is what keeps it that way: the vendored
 // tree mirrors upstream's directory shape (pipeline/ beside util/logging/) so
 // the relative include resolves here instead of needing the source edited.
 // A re-vendor is therefore a straight copy with no patch step.

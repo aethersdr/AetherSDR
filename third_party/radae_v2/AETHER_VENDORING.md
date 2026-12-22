@@ -153,7 +153,7 @@ files include only `rade_api.h` (V1's also `rade_dsp.h` / `rade_ofdm.h`), and
 `rade_text.h` anywhere in the tree. Those tests cover the raw symbol
 *transport*; they are not a framer.
 
-So `third_party/radae_v2_text` (tmiw/freedv-backend) is still required: it is
+So `third_party/radae_v2_text` (freedv/freedv-backend) is still required: it is
 what turns the raw symbol stream into callsign text (LDPC + CRC). Its pin was
 **not** refreshed in this re-vendor, on purpose -- the tree includes no `rade_c`
 header at all, so the opaque-struct change cannot reach it, and bundling an

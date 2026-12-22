@@ -949,7 +949,7 @@ if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
         INCLUDE_DIRECTORIES "${RADE_V2_OPUS_BUILD_DIR};${RADE_V2_DIR}/src"
     )
     # The V2 callsign/text channel. A SEPARATE vendored tree because it comes
-    # from a different upstream (tmiw/freedv-backend, the shared backend
+    # from a different upstream (freedv/freedv-backend, the shared backend
     # freedv-gui builds on) than the codec, and moves on its own schedule.
     # BSD-2-Clause. See third_party/radae_v2_text/AETHER_VENDORING.md.
     #
