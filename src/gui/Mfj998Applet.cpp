@@ -2,13 +2,16 @@
 #include "HGauge.h"
 #include "core/ThemeManager.h"
 
+#include <QAccessibilityHints>
 #include <QGridLayout>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QLabel>
 #include <QPushButton>
 #include <QStyle>
+#include <QStyleHints>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -81,7 +84,8 @@ QString tileStyle()
         "QLabel[tone=\"good\"] { border: 1px solid {{color.accent.success}}; color: {{color.accent.success}}; }"
         "QLabel[tone=\"warn\"] { border: 1px solid {{color.accent.warning}}; color: {{color.accent.warning}}; }"
         "QLabel[tone=\"bad\"] { border: 1px solid {{color.accent.danger}}; color: {{color.accent.danger}}; }"
-        "QLabel[tone=\"busy\"] { border: 1px solid {{color.accent}}; color: {{color.accent}}; }");
+        "QLabel[tone=\"alert\"] { background: {{color.accent.warning}}; border: 1px solid {{color.accent.warning}}; "
+        "color: {{color.background.0}}; }");
 }
 
 void setTone(QWidget* w, const QString& tone)
@@ -101,6 +105,16 @@ QLabel* makeTile(const QString& name, QWidget* parent)
     l->setAccessibleName(name);
     ThemeManager::instance().applyStyleSheet(l, tileStyle());
     return l;
+}
+
+bool prefersReducedMotion()
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    const auto* a11y = QGuiApplication::styleHints()->accessibility();
+    return a11y && a11y->motionPreference() == Qt::MotionPreference::ReducedMotion;
+#else
+    return false;
+#endif
 }
 
 QPushButton* makeKey(const QString& text, const QString& name, QWidget* parent)
@@ -315,6 +329,14 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
     m_storeFlashTimer.setSingleShot(true);
     m_storeFlashTimer.setInterval(3000);
     connect(&m_storeFlashTimer, &QTimer::timeout, this, [this]() { flashStore(QString()); });
+    m_tuneHoldTimer.setSingleShot(true);
+    m_tuneHoldTimer.setInterval(2000);
+    connect(&m_tuneHoldTimer, &QTimer::timeout, this, &Mfj998Applet::refresh);
+    m_tuneFlashTimer.setInterval(250);  // 2 flashes a second
+    connect(&m_tuneFlashTimer, &QTimer::timeout, this, [this]() {
+        m_tuneFlashOn = !m_tuneFlashOn || prefersReducedMotion();
+        setTone(m_statusPill, m_tuneFlashOn ? QStringLiteral("alert") : QStringLiteral("warn"));
+    });
     refresh();
 }
 
@@ -455,12 +477,32 @@ void Mfj998Applet::setSnapshot(const QJsonObject& snapshot)
     } else if (m_storePending && !isStore) {
         m_storePending = false;  // another command replaced it
     }
+    // A short tune can start and end between two snapshots: only the count shows it.
+    const bool tuneStarted = snapshot.value("tuning").toBool() && !m_snap.value("tuning").toBool();
+    const bool tuneMissed = !m_snap.value("tuning").toBool() && m_snap.value("connected").toBool()
+        && snapshot.value("tunesCompleted").toInt() > m_snap.value("tunesCompleted").toInt();
+    if (!snapshot.value("connected").toBool()) {
+        m_tuneHoldTimer.stop();
+    } else if (tuneStarted || tuneMissed) {
+        m_tuneHoldTimer.start();
+    }
     m_snap = snapshot;
     updatePower();
     if (!flash.isEmpty()) {
         flashStore(flash);  // refreshes
     } else {
         refresh();
+    }
+}
+
+void Mfj998Applet::showTuneAlert(bool on)
+{
+    if (!on) {
+        m_tuneFlashTimer.stop();
+    } else if (!m_tuneFlashTimer.isActive()) {
+        m_tuneFlashOn = true;
+        setTone(m_statusPill, QStringLiteral("alert"));
+        m_tuneFlashTimer.start();
     }
 }
 
@@ -501,16 +543,20 @@ void Mfj998Applet::refresh()
     // Status pill
     m_statusPill->setToolTip(QString());
     m_statusPill->setAccessibleDescription(QString());
+    const bool tuneAlert = connected && (tuning || m_tuneHoldTimer.isActive());
+    showTuneAlert(tuneAlert);
     if (!connected) {
         m_statusPill->setText(tr("OFFLINE"));
         setTone(m_statusPill, QStringLiteral("bad"));
-    } else if (tuning) {
+    } else if (tuneAlert) {
         // AUTO is named on the pill: the tuner started by itself at key-down.
-        const QString by = s.value("tuneBy").toString();
-        const QString secs = QString::number(s.value("tuneElapsedMs").toDouble() / 1000.0, 'f', 0);
+        const QJsonObject ended = s.value("lastTune").toObject();
+        const QString by = tuning ? s.value("tuneBy").toString() : ended.value("by").toString();
+        const QString secs = tuning ? QString::number(s.value("tuneElapsedMs").toDouble() / 1000.0, 'f', 0)
+                                    : QString::number(ended.value("durationMs").toDouble() / 1000.0, 'f', 1);
         m_statusPill->setText(by == QLatin1String("auto") ? tr("AUTO TUNING %1 s").arg(secs) : tr("TUNING %1 s").arg(secs));
-        setTone(m_statusPill, QStringLiteral("busy"));
-        m_statusPill->setToolTip(tr("The tuner is tuning, started by %1.").arg(tuneSourceText(by)));
+        m_statusPill->setToolTip((tuning ? tr("The tuner is tuning, started by %1.") : tr("The tuner has just tuned, started by %1."))
+                                     .arg(tuneSourceText(by)));
         m_statusPill->setAccessibleDescription(m_statusPill->toolTip());
     } else if (awake || held) {
         m_statusPill->setText(tr("RF"));
@@ -560,7 +606,7 @@ void Mfj998Applet::refresh()
     if (tuning) {
         m_tuneTile->setText(tr("TUNING"));
         m_tuneTile->setToolTip(tr("Tuning now, started by %1.").arg(tuneSourceText(s.value("tuneBy").toString())));
-        setTone(m_tuneTile, QStringLiteral("busy"));
+        setTone(m_tuneTile, QStringLiteral("warn"));
     } else if (lastTune.isEmpty()) {
         m_tuneTile->setText(tr("TUNE —"));
         m_tuneTile->setToolTip(tr("No tune seen this session."));

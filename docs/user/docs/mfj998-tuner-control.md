@@ -58,7 +58,7 @@ The tiles show:
 
   The ranges are those of the manual's SWR beeps. The SWR comes from the tuner's own result message; its meaning was found by observation and is not documented by MFJ. The tooltip says who started the tune and shows the raw bytes.
 
-While the tuner tunes, the state indicator at the top right reads **AUTO TUNING** and the seconds when the tuner started by itself in AUTO mode (its SWR threshold was exceeded at key-down), and **TUNING** otherwise. Its tooltip names the source:
+While the tuner tunes, the state indicator at the top right reads **AUTO TUNING** and the seconds when the tuner started by itself in AUTO mode (its SWR threshold was exceeded at key-down), and **TUNING** otherwise. It flashes amber until the tune ends, and for at least 2 seconds, because many tunes take well under a second; the time shown stops when the tune ends. If your system is set to reduce motion it stays solid amber. Its tooltip names the source:
 
 - **AetherSDR's TUNE key**: the tuner's start message answered AetherSDR's own request.
 - **AUTO mode**: the tuner sent its AUTO start message (`06 01 01 00`) with no request from AetherSDR.

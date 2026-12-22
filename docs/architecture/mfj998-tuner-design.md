@@ -197,6 +197,11 @@ refuse anyway.
 SWR (the `06 00` result bytes, BCD tenths) in the manual's SWR beep bands, and
 AMP HELD (relay setting on, flag bit 0x04 clear). Neither refuses anything.
 
+**Tuning indicator:** the applet's state box flashes amber at 2 Hz while the
+tuner tunes and for at least 2 s, so a remote operator sees a short AUTO tune.
+Steady amber under the OS reduced-motion setting. The style guide asks for an
+RFC before new animation: for maintainer review.
+
 ## 6. BYPASS / RESTORE with `05 01`
 
 The RFC proposed a RESTORE that stepped C and L back from a saved match.

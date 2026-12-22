@@ -75,6 +75,12 @@ private:
     bool m_storePending = false;  // a STORE was sent; its result not yet seen
     QString m_storeFlash;  // "", "good" or "bad"
     QTimer m_storeFlashTimer;
+    // The state box flashes amber while the tuner tunes, and for at least 2 s:
+    // many tunes end within 0.3 s. Steady amber under reduced motion.
+    void showTuneAlert(bool on);
+    QTimer m_tuneHoldTimer;
+    QTimer m_tuneFlashTimer;
+    bool m_tuneFlashOn = true;
 };
 
 }  // namespace AetherSDR

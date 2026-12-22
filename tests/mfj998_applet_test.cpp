@@ -273,7 +273,53 @@ int main(int argc, char** argv)
            && label(applet, "Tuner state")->toolTip().contains("AUTO mode") && label(applet, "Last tune")->text() == "TUNING");
     report("AUTO tune: TUNE and L / C dimmed, the tuner is tuning", !key(applet, "Ask the tuner to tune")->isEnabled()
            && !key(applet, "Capacitance up one step")->isEnabled());
+    auto wait = [](int ms) {
+        QEventLoop loop;
+        QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+        loop.exec();
+    };
+    QLabel* pill = label(applet, "Tuner state");
+    report("AUTO tune: the state box is solid amber, the tile amber", pill->property("tone").toString() == "alert"
+           && label(applet, "Last tune")->property("tone").toString() == "warn");
     save(&frame, "mfj998-autotuning");
+    int changes = 0;
+    QString tone = pill->property("tone").toString();
+    for (int i = 0; i < 100; ++i) {
+        wait(20);
+        applet->setSnapshot(json(kAutoTuning));  // snapshots do not disturb the flashing
+        if (pill->property("tone").toString() != tone) {
+            tone = pill->property("tone").toString();
+            ++changes;
+        }
+    }
+    report("AUTO tune: the state box flashes, at most three times a second", changes >= 4 && changes <= 12);
+    // A tune shorter than the time between two snapshots.
+    applet->setSnapshot(json(kIdle));
+    wait(2100);
+    report("idle: no amber", pill->text() == "IDLE" && pill->property("tone").toString().isEmpty());
+    QJsonObject quick = json(kIdle);
+    quick["tunesCompleted"] = 2;
+    QJsonObject quickTune = quick["lastTune"].toObject();
+    quickTune["by"] = QStringLiteral("auto");
+    quickTune["durationMs"] = 300;
+    quick["lastTune"] = quickTune;
+    applet->setSnapshot(quick);
+    report("a tune seen only by its end: AUTO TUNING 0.3 s in amber, the tile shows its result",
+           pill->text() == "AUTO TUNING 0.3 s" && pill->property("tone").toString() == "alert"
+               && label(applet, "Last tune")->text().startsWith("TUNE"));
+    wait(1500);
+    applet->setSnapshot(quick);
+    report("a short tune: still shown after 1.5 s", pill->text() == "AUTO TUNING 0.3 s");
+    wait(800);
+    report("a short tune: gone after 2 s", pill->text() == "IDLE" && pill->property("tone").toString().isEmpty());
+    quick["tunesCompleted"] = 3;
+    applet->setSnapshot(quick);
+    applet->setSnapshot(json(kOffline));
+    report("the tuner disconnects: OFFLINE at once", pill->text() == "OFFLINE" && pill->property("tone").toString() == "bad");
+    wait(400);
+    report("the tuner disconnects: no more flashing", pill->property("tone").toString() == "bad");
+    applet->setSnapshot(quick);
+    report("connecting: an earlier tune is not flashed", pill->text() == "IDLE");
     QJsonObject ours = json(kAutoTuning);
     ours["tuneBy"] = QStringLiteral("aethersdr");
     applet->setSnapshot(ours);
