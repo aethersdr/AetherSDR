@@ -1,32 +1,73 @@
 #include "IssueReport.h"
 #include "AsyncLogWriter.h"  // redactPii — GHSA-ccrg-j8cp-qhc4
 
+#include <QRegularExpression>
+
 namespace AetherSDR {
+
+namespace {
+
+// GitHub refuses an issue title over 256 characters.
+constexpr int kMaxTitleChars = 200;
+
+// Take a leading "### Title: ..." line (any heading level, bold or plain) out
+// of the description. Empty when its first line is not one.
+QString takeTitle(QString& description)
+{
+    static const QRegularExpression re(
+        QStringLiteral(R"(\A\s*(?:#{1,6}[ \t]*)?(?:\*\*)?Title:(?:\*\*)?[ \t]*([^\n]*)(?:\n|\z))"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch match = re.match(description);
+    const QString title = match.captured(1).simplified();
+    if (title.isEmpty())
+        return {};
+    description.remove(0, match.capturedEnd());
+    return title.left(kMaxTitleChars);
+}
+
+QUrl issueUrl(const QString& title, const QString& body)
+{
+    // Encoded by hand: QUrlQuery::addQueryItem() reads a "%41" in the text as an
+    // escape and leaves "+" bare, which GitHub decodes as a space.
+    return QUrl::fromEncoded("https://github.com/aethersdr/AetherSDR/issues/new?title="
+                             + QUrl::toPercentEncoding(title)
+                             + "&body=" + QUrl::toPercentEncoding(body));
+}
+
+} // namespace
 
 QString buildIssueReport(const SupportBundle::SystemInfo& sys,
                          const SupportBundle::RadioInfo& radio,
-                         const QString& logTail)
+                         const QString& logTail,
+                         const QString& userDescription)
 {
     QString body;
+    const QString description = redactPii(userDescription).trimmed();
 
     // State the concrete privacy guarantees without implying that arbitrary
     // user-authored log text can be proven free of every kind of PII.
     body += "<!-- Pre-filled by AetherSDR (Help \xE2\x86\x92 File an Issue). "
             "Known sensitive fields are redacted: authentication tokens, "
             "network/radio identifiers, GPS coordinates, and SmartLink "
-            "account names. Please review the report, then "
-            "replace the italic placeholders with your own words. -->\n\n";
+            "account names. Please review the report";
+    body += description.isEmpty()
+        ? ", then replace the italic placeholders with your own words. -->\n\n"
+        : " before you submit it. -->\n\n";
 
-    body += "### What happened?\n";
-    body += "_Describe what went wrong (e.g. \"the waterfall freezes after "
-            "about 10 minutes\")._\n\n";
+    if (description.isEmpty()) {
+        body += "### What happened?\n";
+        body += "_Describe what went wrong (e.g. \"the waterfall freezes after "
+                "about 10 minutes\")._\n\n";
 
-    body += "### What did you expect?\n";
-    body += "_Describe the expected behavior._\n\n";
+        body += "### What did you expect?\n";
+        body += "_Describe the expected behavior._\n\n";
 
-    body += "### Steps to reproduce\n";
-    body += "1. _First step_\n";
-    body += "2. _\xE2\x80\xA6_\n\n";
+        body += "### Steps to reproduce\n";
+        body += "1. _First step_\n";
+        body += "2. _\xE2\x80\xA6_\n\n";
+    } else {
+        body += description + "\n\n";
+    }
     // Release builds ship symbols as release assets, so the OS crash report is
     // what turns "it crashed" into a stack trace (docs/debugging-crashes.md).
     body += "_If AetherSDR crashed, please attach the crash report your system "
@@ -119,8 +160,7 @@ QString buildIssueReport(const SupportBundle::SystemInfo& sys,
     body += "### Recent log\n";
     if (logTail.isEmpty()) {
         body += "_(Recent log omitted from this link to keep it short \xE2\x80\x94 "
-                "see the attached support bundle, or paste it from your "
-                "clipboard.)_\n";
+                "see the attached support bundle.)_\n";
     } else {
         body += QString("Last %1 lines, secret-redacted:\n\n")
                     .arg(kIssueLogTailLines);
@@ -133,6 +173,44 @@ QString buildIssueReport(const SupportBundle::SystemInfo& sys,
     }
 
     return body;
+}
+
+IssueSubmission prepareIssueSubmission(const SupportBundle::SystemInfo& sys,
+                                       const SupportBundle::RadioInfo& radio,
+                                       const QString& logTail,
+                                       const QString& userDescription)
+{
+    // Redacted before the title is taken from it: the title goes in the link too.
+    QString description = redactPii(userDescription);
+    description.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    QString title = takeTitle(description);
+    if (title.isEmpty()) {
+        title = radio.connected
+            ? QStringLiteral("%1 v%2").arg(radio.model, sys.aetherVersion)
+            : QStringLiteral("AetherSDR v%1").arg(sys.aetherVersion);
+    }
+    if (!title.startsWith(QLatin1String("[bug]"), Qt::CaseInsensitive))
+        title.prepend(QLatin1String("[bug] "));
+
+    const auto fits = [](const QUrl& url) {
+        return url.toEncoded().size() <= kIssueUrlMaxBytes;
+    };
+
+    IssueSubmission out;
+    out.url = issueUrl(title, buildIssueReport(sys, radio, logTail, description));
+    if (fits(out.url))
+        return out;
+
+    const QString withoutLog = buildIssueReport(sys, radio, QString(), description);
+    out.url = issueUrl(title, withoutLog);
+    if (fits(out.url))
+        return out;
+
+    out.clipboardText = withoutLog;
+    out.url = issueUrl(title, QStringLiteral(
+        "_The report was too long for this link, so AetherSDR copied it to your "
+        "clipboard. Paste it here in place of this line._\n"));
+    return out;
 }
 
 } // namespace AetherSDR

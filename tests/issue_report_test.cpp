@@ -2,6 +2,8 @@
 #include "core/SupportBundle.h"
 
 #include <QString>
+#include <QUrl>
+#include <QUrlQuery>
 
 #include <cstdio>
 
@@ -230,6 +232,93 @@ void testHl2MacRedacted()
     report("radio IP is absent from body", !body.contains("192.168.50.77"));
 }
 
+QString queryValue(const QUrl& url, const char* key)
+{
+    return QUrlQuery(url).queryItemValue(QLatin1String(key), QUrl::FullyDecoded);
+}
+
+// The operator's text (#8076) replaces the placeholders and nothing else.
+void testUserDescription()
+{
+    const QString blank = buildIssueReport(sampleSys(), sampleRadio(), "line");
+    report("a blank description leaves the report unchanged",
+           buildIssueReport(sampleSys(), sampleRadio(), "line", " \n ") == blank);
+    report("without a description the placeholders stay",
+           blank.contains("_Describe what went wrong") && blank.contains("1. _First step_"));
+
+    const QString body = buildIssueReport(
+        sampleSys(), sampleRadio(), "line",
+        "### What happened?\nAudio stops on 20 m\naccess_token=SECRET123abcdefghijklmnop\n"
+        "Radio at 192.168.50.121");
+    report("the description is in the body", body.contains("Audio stops on 20 m"));
+    report("the description replaces the placeholders",
+           !body.contains("_Describe") && !body.contains("_First step_")
+           && !body.contains("italic placeholders")
+           && body.count("### What happened?") == 1);
+    report("the generated sections still follow it",
+           body.contains("docs/debugging-crashes.md") && body.contains("- Model: FLEX-6600")
+           && body.contains("### OS & version") && body.contains("```text"));
+    report("secrets in the description are redacted",
+           !body.contains("SECRET123abcdefghijklmnop") && !body.contains("192.168.50.121"));
+}
+
+void testSubmissionTitle()
+{
+    const auto title = [](const SupportBundle::RadioInfo& radio, const QString& text) {
+        return queryValue(prepareIssueSubmission(sampleSys(), radio, "line", text).url, "title");
+    };
+    report("default title names the radio, with no trailing dash",
+           title(sampleRadio(), {}) == "[bug] FLEX-6600 v26.7.3");
+    report("default title without a radio",
+           title({}, {}) == "[bug] AetherSDR v26.7.3");
+    report("heading title is used", title({}, "### Title: Audio stops\r\nBody") == "[bug] Audio stops");
+    report("bold title is used", title({}, "\n**Title:** Audio stops\nBody") == "[bug] Audio stops");
+    report("an existing [bug] prefix is not doubled",
+           title({}, "Title: [bug] Audio stops") == "[bug] Audio stops");
+    report("a title further down is left alone",
+           title({}, "Body\nTitle: no") == "[bug] AetherSDR v26.7.3");
+    report("a secret in the title is redacted",
+           !title({}, "Title: fails at 192.168.50.121").contains("192.168.50"));
+
+    const IssueSubmission s =
+        prepareIssueSubmission(sampleSys(), {}, "line", "### Title: Audio stops\nBody text");
+    report("the title line leaves the body",
+           !queryValue(s.url, "body").contains("Title:")
+           && queryValue(s.url, "body").contains("Body text"));
+    report("no labels parameter", !QUrlQuery(s.url).hasQueryItem("labels"));
+}
+
+void testSubmissionEncodingAndLength()
+{
+    const QString tricky = "a+b & c=d #4 %41 100% \xC2\xB5";
+    const IssueSubmission small = prepareIssueSubmission(sampleSys(), {}, "short log", tricky);
+    report("reserved characters survive the link",
+           queryValue(small.url, "body").contains(tricky)
+           && small.url.toEncoded().contains("a%2Bb") && small.url.toEncoded().contains("%2541"));
+    report("a report that fits keeps its log and leaves the clipboard alone",
+           queryValue(small.url, "body").contains("short log") && small.clipboardText.isEmpty());
+
+    const IssueSubmission longLog =
+        prepareIssueSubmission(sampleSys(), {}, QString(9000, 'x'), "My words");
+    report("a long log is dropped first, without using the clipboard",
+           longLog.clipboardText.isEmpty()
+           && queryValue(longLog.url, "body").contains("My words")
+           && queryValue(longLog.url, "body").contains("Recent log omitted")
+           && !queryValue(longLog.url, "body").contains("clipboard")
+           && longLog.url.toEncoded().size() <= kIssueUrlMaxBytes);
+
+    const QString essay = QString(9000, 'y');
+    const IssueSubmission longText =
+        prepareIssueSubmission(sampleSys(), {}, "short log", "Title: T\n" + essay);
+    report("a long description goes to the clipboard whole",
+           longText.clipboardText.contains(essay)
+           && longText.clipboardText.contains("### OS & version"));
+    report("and the short link asks for it to be pasted",
+           queryValue(longText.url, "title") == "[bug] T"
+           && queryValue(longText.url, "body").contains("Paste it here")
+           && longText.url.toEncoded().size() <= kIssueUrlMaxBytes);
+}
+
 } // namespace
 
 int main(int, char**)
@@ -242,6 +331,9 @@ int main(int, char**)
     testHl2BlockPresent();
     testHl2BlockAbsentElsewhere();
     testHl2MacRedacted();
+    testUserDescription();
+    testSubmissionTitle();
+    testSubmissionEncodingAndLength();
 
     std::printf("\n%s\n", g_failed == 0 ? "ALL PASSED" : "FAILURES PRESENT");
     return g_failed == 0 ? 0 : 1;

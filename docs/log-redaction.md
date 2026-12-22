@@ -98,5 +98,6 @@ gap in one rule does not depend on which path a user takes:
   `redactPii()` into the archive rather than copied, so a bundle generated
   after an upgrade does not carry pre-upgrade lines out verbatim. The source
   log on disk is left untouched.
-- `IssueReport::buildIssueReport` — re-scrubs the log tail at render time.
+- `IssueReport::buildIssueReport` — re-scrubs the log tail at render time,
+  and scrubs the description the user pasted in.
 - `AutomationServer` log-event serialization — re-scrubs each event's message.

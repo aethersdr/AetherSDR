@@ -1,9 +1,9 @@
 #include "SupportDialog.h"
 #include "DocsLinks.h"
-#include "FramelessMessageBox.h"
 #include "CanonIndicators.h"
 #include "CanonScrollBarStyle.h"
 #include "FramelessResizer.h"
+#include "IssueReportDialog.h"
 #include "ModemChrome.h"
 #include "ResetSettingsPrompts.h"
 #include "core/AppSettings.h"
@@ -31,15 +31,16 @@
 #include <QLineEdit>
 #include <QScrollArea>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QStringList>
 #include <QUrl>
-#include <QUrlQuery>
-#include <QClipboard>
 #include <QApplication>
 #include <QVBoxLayout>
 #include "core/ThemeManager.h"
+
+#include <utility>
 
 namespace AetherSDR {
 
@@ -440,184 +441,43 @@ void SupportDialog::resetSettings(QWidget* parent)
 
 void SupportDialog::fileIssue(QWidget* parent, RadioModel* radioModel, const AudioEngine* audio)
 {
-    // Create support bundle
-    SupportBundle::RadioInfo radio;
-    if (radioModel && radioModel->isConnected()) {
-        radio.model = radioModel->model();
-        radio.serial = radioModel->serial();
-        radio.firmware = radioModel->version();
-        radio.protocolVersion = radioModel->protocolVersion();
-        radio.callsign = radioModel->callsign();
-        radio.ip = radioModel->radioAddress().toString();
-        radio.connected = true;
-        radio.hl2 = SupportBundle::collectHl2Info(radioModel);
-    }
-    const QJsonObject radioSnapshot = radioModel ? radioModel->troubleshootingSnapshot() : QJsonObject{};
-    QString bundlePath = SupportBundle::createBundle(radio, radioSnapshot, audio);
-    if (bundlePath.isEmpty()) {
-        FramelessMessageBox::warning(parent, "Error",
-            "Failed to create support bundle.");
+    // Choosing File an Issue again returns to the open window, with whatever
+    // the operator already pasted into it.
+    static QPointer<IssueReportDialog> open;
+    if (open) {
+        open->showAndActivate();
         return;
     }
 
-    // Collect system info
-    QString version = QCoreApplication::applicationVersion();
-    QString qt = qVersion();
-    QString os;
-#if defined(Q_OS_MACOS)
-    os = "macOS";
-#elif defined(Q_OS_WIN)
-    os = "Windows";
-#else
-    os = "Linux";
-#endif
-    QString radioInfo = (radioModel && radioModel->isConnected())
-        ? QString("%1 fw %2").arg(radioModel->model(), radioModel->version())
-        : "not connected";
+    // The window is not modal, so neither object is assumed to outlive it.
+    const QPointer<RadioModel> model(radioModel);
+    const QPointer<const AudioEngine> engine(audio);
 
-    // Diagnostic prompt for AI
-    static const QString kPromptTemplate =
-        "I'm experiencing an issue with AetherSDR, a Linux/macOS/Windows SDR client\n"
-        "for FlexRadio transceivers (https://github.com/aethersdr/AetherSDR).\n\n"
-        "My system:\n"
-        "- AetherSDR version: %1\n"
-        "- Qt version: %2\n"
-        "- OS: %3\n"
-        "- Radio: %4\n\n"
-        "Before writing the bug report, please read the AetherSDR project context at\n"
-        "https://raw.githubusercontent.com/aethersdr/AetherSDR/main/AGENTS.md\n"
-        "for architecture overview, data flow, protocol details, and known issues.\n\n"
-        "Based on my description below, write a complete GitHub bug report.\n"
-        "Do NOT ask me follow-up questions — just write the best report you can\n"
-        "from what I've provided. Output it in one response, ready to paste.\n"
-        "Use GitHub-flavored Markdown formatting (headers, code blocks, bullet points).\n\n"
-        "Format it as:\n"
-        "### Title: (short, descriptive)\n"
-        "### What happened?\n"
-        "(expand on my description with clear, specific language)\n"
-        "### What did you expect?\n"
-        "(infer the expected behavior from context)\n"
-        "### Steps to reproduce\n"
-        "(numbered steps based on my description)\n"
-        "### Radio model & firmware\n"
-        "(pre-filled above)\n"
-        "### OS & version\n"
-        "(pre-filled above)\n"
-        "### Developer Notes\n"
-        "(After reviewing the codebase, suggest which source files and functions\n"
-        "are most likely involved, what logging categories to enable in\n"
-        "Help → Support to capture diagnostic data, and any potential root causes\n"
-        "based on the code architecture. Reference specific file paths and line\n"
-        "numbers where possible.)\n\n"
-        "Here is my issue:\n\n"
-        "[Describe what went wrong — for example: \"The waterfall freezes after\n"
-        "about 10 minutes\" or \"Audio cuts out when I switch bands\"]";
-
-    QString prompt = kPromptTemplate.arg(version, qt, os, radioInfo);
-    QApplication::clipboard()->setText(prompt);
-
-    FramelessMessageBox dlg(parent);
-    dlg.setWindowTitle("AI-Assisted Bug Report");
-    dlg.setIcon(QMessageBox::Information);
-    dlg.setText(
-        "<h3>Get Help Describing Your Issue</h3>"
-        "<p>Use any AI assistant to help you write a clear bug report. "
-        "A diagnostic prompt with your system info has been copied to your clipboard.</p>"
-        "<ol>"
-        "<li><b>Choose your AI</b> — click one of the buttons below</li>"
-        "<li><b>Paste the prompt</b> — your system info is pre-filled</li>"
-        "<li><b>Describe what happened</b> — the AI will help you structure it</li>"
-        "<li><b>Copy the AI's output</b> and click <b>Submit Bug Report</b></li>"
-        "<li><b>Drag your support bundle</b> into the GitHub issue form</li>"
-        "</ol>"
-        "<p style='color:#8aa8c0; font-size:11px;'>"
-        "Your support bundle (logs + settings) is ready to attach.</p>");
-
-    auto* claudeBtn   = dlg.addButton("Claude", QMessageBox::ActionRole);
-    auto* chatgptBtn  = dlg.addButton("ChatGPT", QMessageBox::ActionRole);
-    auto* geminiBtn   = dlg.addButton("Gemini", QMessageBox::ActionRole);
-    auto* grokBtn     = dlg.addButton("Grok", QMessageBox::ActionRole);
-    auto* perplexBtn  = dlg.addButton("Perplexity", QMessageBox::ActionRole);
-    auto* issueBtn    = dlg.addButton("Submit Bug Report", QMessageBox::ActionRole);
-    dlg.addButton(QMessageBox::Close);
-
-    dlg.exec();
-
-    auto* clicked = dlg.clickedButton();
-    bool openedLLM = false;
-    if (clicked == claudeBtn) {
-        QDesktopServices::openUrl(QUrl("https://claude.ai/new"));
-        openedLLM = true;
-    } else if (clicked == chatgptBtn) {
-        QDesktopServices::openUrl(QUrl("https://chat.openai.com/"));
-        openedLLM = true;
-    } else if (clicked == geminiBtn) {
-        QDesktopServices::openUrl(QUrl("https://gemini.google.com/"));
-        openedLLM = true;
-    } else if (clicked == grokBtn) {
-        QDesktopServices::openUrl(QUrl("https://grok.x.ai/"));
-        openedLLM = true;
-    } else if (clicked == perplexBtn) {
-        QDesktopServices::openUrl(QUrl("https://www.perplexity.ai/"));
-        openedLLM = true;
-    } else if (clicked == issueBtn) {
-        // Pre-fill the issues/new form with the snapshot + a redacted recent-
-        // log tail (#3705).  The log tail is already secret-redacted on disk
-        // and re-scrubbed at the render boundary in buildIssueReport().
-        auto sys = SupportBundle::collectSystemInfo();
-        const QString logTail = SupportBundle::recentLogTail(kIssueLogTailLines);
-        const QString fullBody = buildIssueReport(sys, radio, logTail);
-
-        const QString title = radio.connected
-            ? QString("[bug] %1 v%2 \xE2\x80\x94 ").arg(radio.model, sys.aetherVersion)
-            : QString("[bug] AetherSDR v%1 \xE2\x80\x94 ").arg(sys.aetherVersion);
-
-        const auto makeUrl = [&title](const QString& body) {
-            QUrl url("https://github.com/aethersdr/AetherSDR/issues/new");
-            QUrlQuery query;
-            query.addQueryItem("labels", "bug");
-            query.addQueryItem("title", title);
-            query.addQueryItem("body", body);
-            url.setQuery(query);
-            return url;
-        };
-
-        // First try the full body; if the encoded URL exceeds the ceiling,
-        // re-render without the log block and hand the full report to the
-        // clipboard so nothing is lost.
-        QUrl url = makeUrl(fullBody);
-        bool logTrimmed = false;
-        if (url.toEncoded().size() > kIssueUrlMaxBytes) {
-            url = makeUrl(buildIssueReport(sys, radio, QString()));
-            QApplication::clipboard()->setText(fullBody);
-            logTrimmed = true;
+    IssueReportDialog::Hooks hooks;
+    hooks.radioInfo = [model] {
+        SupportBundle::RadioInfo radio;
+        if (model && model->isConnected()) {
+            radio.model = model->model();
+            radio.serial = model->serial();
+            radio.firmware = model->version();
+            radio.protocolVersion = model->protocolVersion();
+            radio.callsign = model->callsign();
+            radio.ip = model->radioAddress().toString();
+            radio.connected = true;
+            radio.hl2 = SupportBundle::collectHl2Info(model);
         }
-        QDesktopServices::openUrl(url);
+        return radio;
+    };
+    hooks.logTail = [] { return SupportBundle::recentLogTail(kIssueLogTailLines); };
+    hooks.createBundle = [model, engine](const SupportBundle::RadioInfo& radio) {
+        const QJsonObject snapshot = model ? model->troubleshootingSnapshot() : QJsonObject{};
+        return SupportBundle::createBundle(radio, snapshot, engine);
+    };
+    hooks.openUrl = [](const QUrl& url) { return QDesktopServices::openUrl(url); };
 
-        // Open support bundle folder for drag-and-drop
-        QFileInfo fi(ExternalFilePath::resolve(bundlePath));
-        QDesktopServices::openUrl(QUrl::fromLocalFile(fi.absolutePath()));
-
-        FramelessMessageBox::information(parent, "Submit Bug Report",
-            QString("Your browser and support folder have been opened.\n\n"
-                    "The issue form is pre-filled with your system + radio "
-                    "snapshot%1.\n"
-                    "1. Fill in what happened / expected / steps\n"
-                    "2. Drag and drop the support bundle: %2")
-                .arg(logTrimmed
-                         ? " (the recent log was too long for the link \xE2\x80\x94 "
-                           "it's on your clipboard; paste it in or just attach "
-                           "the bundle)"
-                         : " and a redacted recent-log tail",
-                     fi.fileName()));
-    }
-
-    if (openedLLM) {
-        FramelessMessageBox::information(parent, "Prompt Copied",
-            "The diagnostic prompt has been copied to your clipboard.\n\n"
-            "Paste it into the AI, describe your issue, then come back\n"
-            "and click \"Submit Bug Report\" to file it on GitHub.");
-    }
+    open = new IssueReportDialog(std::move(hooks), parent);
+    open->setAttribute(Qt::WA_DeleteOnClose);
+    open->showAndActivate();
 }
 
 void SupportDialog::enableAll()
