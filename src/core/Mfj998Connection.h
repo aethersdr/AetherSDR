@@ -20,11 +20,10 @@
 //    later);
 //  - the writes (Mfj998::controlCommand) when control is allowed, each
 //    followed by the read that shows what it did. Receive only, except L / C
-//    steps at 20 W or less and store memory; never while tuning. In receive
+//    steps under 20 W and store memory; never while tuning. In receive
 //    a command follows the reply on the line in the same wake; on the air
 //    the power is checked again just before the frame. No write is ever
 //    sent twice by this code: an uncertain outcome is read back;
-//  - the auto-status setting the operator chose in Setup (none by default);
 //  - BYPASS and RESTORE (receive only): see requestBypass / requestRestore.
 // See Mfj998Protocol.h.
 
@@ -71,6 +70,10 @@ public:
     // move one step (value is ignored). CSideToggle (04 00) is receive only.
     // BypassToggle is refused here ("range"): see requestBypass.
     bool requestControl(Mfj998::Control c, int value, QString* reason);
+    // The control's name in the log and on the applet's last-command line.
+    static QString controlLabel(Mfj998::Control c, int value);
+    // Logs a refused request and emits refused().
+    void reportRefusal(const QString& what, const QString& reason);
 
     // BYPASS (receive only), with the tuner's native toggle (05 01): reads
     // the network (10 43), C, L, the capacitor side and the antenna - the
@@ -116,7 +119,7 @@ public:
     bool requestTune(QString* reason);
     // "" when the MFJ-998 manual's TUNE conditions hold: RF at 5 - 100 W by
     // the tuner's own fresh reading and its Amplifier Bypass Control on;
-    // else disabled, offline, detecting, norf, tuning, powerunknown,
+    // else disabled, offline, norf, tuning, powerunknown,
     // tunelow, tunehigh, notsteady (no steady carrier: SSB voice), ampunknown
     // or ampbypassoff.
     const char* tuneReadiness() const;
@@ -171,6 +174,7 @@ private:
     // settings write, a recall, an antenna or engaged change), and when this
     // over's last 10 40 reading came.
     qint64 m_networkChangedMs = 0;
+    qint64 m_matchSinceMs = 0;  // a tune finished or the network engaged: C and L read before are old
     qint64 m_overSwrAtMs = -1;
     static constexpr int kStoreMaxSwrTenths = 30;  // manual: over SWR 3.0 is not stored
     // On SSB the tuner sleeps ~100 ms into every pause between words. A gap
@@ -218,7 +222,7 @@ private:
         int windowMisses = 0;  // wakes whose 30-80 ms window passed unsent
         bool airRead = false;  // the SWR read while RF is on the line
         bool afterNoReply = false;  // read-back of a write that got no reply
-        bool hot = false;  // L / C on the air (20 W or less): no wake byte while the tuner is awake
+        bool hot = false;  // sent on the air: its own 00 first, no FA awaited
         int zeroRefreshes = 0;  // 10 43 reads put before this write to refresh the 0 W evidence
         qint64 zeroCheckStartMs = -1;  // when the first of them was queued (m_clock)
         int expect = -1;  // readback: the value the write asked for (-1 = report only)
@@ -287,6 +291,11 @@ private:
     bool m_controlAllowed = false;
     QJsonObject m_lastCommand;
     void commandResult(const QString& label, const QString& result, bool ok);
+    void dropPendingCommand();  // disconnected: a command still "sending" has no result
+    // The tuner would store the bypass as a match: the network bit reads
+    // bypassed, or C and L read 0. C and L are not read on the air, so a 0 / 0
+    // read before a tune or before the network engaged does not count.
+    bool storeWouldSaveBypass() const;
     static Op readOp(Mfj998::Query q);
     // An L / C step on the air: the 20 W limit applies to it (a read,
     // STORE and the read-backs move no relay).

@@ -57,7 +57,7 @@ and `TransmitModel::tuneChanged`.
 
 - **Line settings:** 4800 8N1, DTR and RTS on, no flow control. 4800 is
   the tuner's default and the only speed tested. The tuner's speed setting
-  (`11 15`) is read and never written.
+  (`11 15`) is never read or written.
 - **Sleep and wake:** the tuner sleeps between overs (FB) and answers
   nothing while asleep.
   - Every request starts with a wake byte `00`.
@@ -74,8 +74,8 @@ and `TransmitModel::tuneChanged`.
     the last 1.2 s;
   - when the report is older, the connection reads the network (`10 43`) until
     a fresh one comes: up to 8 reads within 2 s.
-- **Flag changes:** a change of the network (0x10), antenna (0x01) or SEMI
-  (0x20) flag bit, from the front panel, AUTO, a memory recall or a command,
+- **Flag changes:** a change of the network (0x10), antenna (0x01), SEMI
+  (0x20) or amplifier relay (0x08) flag bit, from the front panel, AUTO, a memory recall or a command,
   makes the connection read the tuner again once the line is quiet.
 - **Refresh owed:** a refresh asked for while a read pass or a command is on
   the line is kept (`m_refreshOwed`) and runs once, half a second after that
@@ -110,7 +110,6 @@ Sources:
 | `11 05` | read StickyTune | bench |
 | `11 06` / `21 06` | read / set amplifier relay (Amplifier Bypass Control) | W9MDB |
 | `11 14` / `21 14` | read / set AUTO or SEMI | W9MDB (`21 14`), bench (`11 14`) |
-| `11 15` | read the serial-speed setting | bench |
 | `11 16` | read the power-report rate | W9MDB (as `21 16`), bench |
 | `11 80` | read the last measured frequency | capture, bench |
 | `02 00` / `02 01` | C up / down one step | W9MDB |
@@ -160,8 +159,11 @@ refuse anyway.
 - **TUNE (MFJ manual):**
   - RF 5–100 W on a steady carrier. Not steady means a 0 W report in the last
     1.2 s or fewer than two readings in this over.
-  - The Amplifier Bypass Control on.
+  - The Amplifier Bypass Control on: `11 06` reads on, and no later power
+    report has flag bit 0x08 clear (switched off at the front panel).
   - Never keys the radio.
+  - Until the tuner answers the request (about 0.35 s, 1.5 s at most) nothing
+    else is sent and every other key is refused (`busy`).
 - **AUTO and the amplifier relay (MFJ manual: the Amplifier Bypass Control
   "MUST be used when implementing Auto-Tune"):**
   - relay off refused in AUTO (`ampoffauto`), or with AUTO / SEMI not read
@@ -177,8 +179,10 @@ refuse anyway.
     last changed (any command but STORE, a C / L / side / antenna /
     engaged / tune change seen in a read or record) is over 3.0. With no
     RF, or not yet measured, STORE is sent;
-  - refused when C and L both read 0 (RFC condition 4), because the tuner
-    would store the bypass as a match;
+  - refused when the network bit reads bypassed, or C and L both read 0 (RFC
+    condition 4), because the tuner would store the bypass as a match. C and
+    L are not read on the air: a 0 / 0 read before a tune or before the
+    network engaged does not count. Checked again just before the frame;
   - refused until C and L have been read.
 
 ## 6. BYPASS / RESTORE with `05 01`

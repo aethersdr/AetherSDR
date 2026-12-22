@@ -115,7 +115,7 @@ void Mfj998Link::requestTune()
     call([](Mfj998Connection* e) {
         QString why;
         if (!e->requestTune(&why)) {
-            emit e->refused(why);
+            e->reportRefusal(QStringLiteral("tune"), why);
         }
     });
 }
@@ -125,7 +125,7 @@ void Mfj998Link::requestBypass()
     call([](Mfj998Connection* e) {
         QString why;
         if (!e->requestBypass(&why)) {
-            emit e->refused(why);
+            e->reportRefusal(QStringLiteral("bypass"), why);
         }
     });
 }
@@ -135,7 +135,7 @@ void Mfj998Link::requestRestore()
     call([](Mfj998Connection* e) {
         QString why;
         if (!e->requestRestore(&why)) {
-            emit e->refused(why);
+            e->reportRefusal(QStringLiteral("restore"), why);
         }
     });
 }
@@ -145,7 +145,7 @@ void Mfj998Link::requestControl(Mfj998::Control c, int value)
     call([c, value](Mfj998Connection* e) {
         QString why;
         if (!e->requestControl(c, value, &why)) {
-            emit e->refused(why);
+            e->reportRefusal(Mfj998Connection::controlLabel(c, value), why);
         }
     });
 }

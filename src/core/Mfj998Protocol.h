@@ -7,8 +7,8 @@
 // MFJ publishes no serial protocol; the on-air limits come from its manual.
 // docs/architecture/mfj998-tuner-design.md gives the source of each command.
 //
-// Link: 4800 8N1 (the tuner's default; its speed setting is read with 11 15,
-// never written). The tuner sleeps between overs and talks only while awake:
+// Link: 4800 8N1 (the tuner's default; its speed setting, 11 15, is never
+// read or written). The tuner sleeps between overs and talks only while awake:
 //
 //   FA                       wake (RF arrived, or a byte was received)
 //   FB                       sleep (~98 ms after the last byte it received
@@ -19,14 +19,16 @@
 //                            checksum byte can itself be FD.
 //
 // Flags: bit 0 ANT 2; bit 4 network engaged (clear = bypass or C 0 / L 0,
-// verified against 10 43); bit 5 SEMI. Bits 2 and 3 are provisional
-// amplifier indications (bit 2 probably the live amplifier permission, bit 3
-// the amplifier protection setting): shown raw, never used as an interlock.
+// verified against 10 43); bit 5 SEMI. Bit 3 follows the amplifier relay
+// setting (11 06): clear, it refuses TUNE and AUTO (ampRelayOff); set, it
+// allows nothing by itself. Bit 2 is provisional (probably the live amplifier
+// permission): shown raw, never used as an interlock.
 // Bit 2 is NOT StickyTune; that is read with 11 05.
 //
 // Frames received: 06 01 01 00 tune started by AUTO, 06 01 00 00 tune
 // started by command / button, 06 00 b3 b4 tune finished (b3 b4 kept raw:
-// 00 10 seen every time, its meaning unconfirmed), 06 01 8x yy tune refused
+// 00 10, 00 12, 00 15 and 02 55 seen, probably the final SWR in BCD tenths,
+// unconfirmed), 06 01 8x yy tune refused
 // (kept raw), 00 01 cc 00 error cc (01 unknown function, 02 unknown
 // selector, 03 bad data, 05 bad checksum).
 //
@@ -110,7 +112,7 @@ inline bool flagAntenna2(quint8 f)
 {
     return f & 0x01;
 }
-// Bits 2 and 3: provisional amplifier indications (see the header).
+// Bit 2 provisional, bit 3 the amplifier relay setting (see the header).
 inline bool flagAmpBit2(quint8 f)
 {
     return f & 0x04;
@@ -259,6 +261,7 @@ struct Status {
     int tunesCompleted = 0;
     bool flagsKnown = false;
     quint8 flags = 0;
+    qint64 flagsAtMs = 0;
     Reading live;  // mid-over status record (current carrier)
     Reading lastOver;  // key-down record: the previous over
     bool keydownRecord = false;  // the last record was that key-down record
@@ -267,6 +270,7 @@ struct Status {
     double indUh = -1;  // read with 10 42
     int antennaSel = 0;  // read with 11 03 (1 / 2, 0 = not read)
     int ampRelay = -1;  // read with 11 06 (1 on, 0 off, -1 not read)
+    qint64 ampRelayAtMs = 0;
     int tuningMode = -1;  // read with 11 14 (raw byte, -1 not read)
     int autoStatus = -1;  // read with 11 16: b3 << 8 | b4 (-1 not read)
     int cSteps = -1;  // read with 11 00, or the reply to a C step
@@ -282,6 +286,14 @@ struct Status {
     qint64 freqAtMs = 0;
     QString lastFrame;  // hex of the last frame of any kind
 };
+
+// The amplifier relay (Amplifier Bypass Control) is off: read off, or flag
+// bit 3 clear in a report no older than that read (switched off at the front
+// panel). False when neither says so: ampRelay -1 is still "not read".
+inline bool ampRelayOff(const Status& st)
+{
+    return st.ampRelay == 0 || (st.flagsKnown && !flagAmpBit3(st.flags) && st.flagsAtMs > st.ampRelayAtMs);
+}
 
 // Folds decoder events into a Status. Timestamps are the caller's clock.
 class Tracker {

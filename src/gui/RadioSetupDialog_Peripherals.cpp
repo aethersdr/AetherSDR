@@ -1623,33 +1623,12 @@ void RadioSetupDialog::buildMfj998Options(PeripheralDeviceUi& ui)
         saved.allowTune, [](Mfj998Settings& s, bool on) { s.allowTune = on; });
     tune->setObjectName(QStringLiteral("mfj998AllowTune"));
     auto* control = addCheck(tr("Allow control writes"),
-        tr("L / C steps, capacitor side, BYPASS / RESTORE, antenna, amplifier relay, AUTO / SEMI, store and the "
-           "power-report setting chosen below. Receive only, except store and the L / C steps at 20 W or less."),
+        tr("L / C steps, capacitor side, BYPASS / RESTORE, antenna, amplifier relay, AUTO / SEMI and store. "
+           "Receive only, except store, and the L / C steps during the radio's TUNE carrier under 20 W."),
         saved.allowControl, [](Mfj998Settings& s, bool on) { s.allowControl = on; });
     control->setObjectName(QStringLiteral("mfj998AllowControl"));
 
-    // One choice, written at once: the tuner's power reports while keyed.
-    auto addCombo = [box, form](const QString& label, const QString& help, const QString& objectName,
-                                const QVector<QPair<QString, int>>& items, int current) {
-        auto* row = new QHBoxLayout;
-        auto* text = new QLabel(label, box);
-        auto* combo = new QComboBox(box);
-        combo->setObjectName(objectName);
-        combo->setAccessibleName(label);
-        combo->setAccessibleDescription(help);
-        combo->setToolTip(help);
-        for (const auto& item : items) {
-            combo->addItem(item.first, item.second);
-        }
-        combo->setCurrentIndex(qMax(0, combo->findData(current)));
-        text->setBuddy(combo);
-        row->addWidget(text);
-        row->addWidget(combo, 1);
-        form->addLayout(row);
-        return combo;
-    };
-    // The serial speed is fixed: 4800 8N1, the tuner's default and the only
-    // speed the integration handoff tested.
+    // The serial speed is fixed: 4800 8N1, the tuner's default.
     auto* serialLine = new QLabel(tr("Serial: 4800 baud, 8 data bits, no parity, 1 stop bit; DTR and RTS on. "
                                      "The tuner must be at its default speed of 4800."),
         box);
@@ -2986,11 +2965,11 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
     }
 #ifdef HAVE_SERIALPORT
     if (m_mfj998) {
-        // MFJ-998 IntelliTuner: serial only, 4800 to 57600 8N1 (its options),
+        // MFJ-998 IntelliTuner: serial only, fixed at 4800 8N1,
         // independent of any amplifier.
         auto ui = serialDevice(QString::fromLatin1(Mfj998Settings::kAutoConnectId), tr("MFJ-998 IntelliTuner"),
             QStringLiteral("MFJ-998 tuner"), QString::fromLatin1(Mfj998Settings::kGroup), 0,
-            QStringLiteral("4800 - 57600 8N1"), QString(), QString(), QString());
+            QStringLiteral("4800 8N1"), QString(), QString(), QString());
         ui->serialOnly = true;
         ui->isConnected = [this]() { return m_mfj998->isOpen(); };
         ui->disconnectNow = [this]() { m_mfj998->close(); };

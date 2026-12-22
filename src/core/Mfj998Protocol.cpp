@@ -520,6 +520,7 @@ void Tracker::apply(const Event& e, qint64 nowMs)
         if (polling_ && !st_.awake && zero) {
             st_.flagsKnown = true;
             st_.flags = e.flags;
+            st_.flagsAtMs = nowMs;
             break;
         }
         if (polling_ && !st_.awake) {  // RF arrived during a read
@@ -535,6 +536,7 @@ void Tracker::apply(const Event& e, qint64 nowMs)
         r.noValue = zero;
         st_.flagsKnown = true;
         st_.flags = e.flags;
+        st_.flagsAtMs = nowMs;
         st_.keydownRecord = expectKeydown_;
         if (expectKeydown_) {  // first record after FA: the previous over
             expectKeydown_ = false;
@@ -587,8 +589,8 @@ void Tracker::apply(const Event& e, qint64 nowMs)
                 st_.lastTuneMs = nowMs - st_.tuneStartMs;
             }
             st_.tuning = false;
-            // 06 00 00 10 every time so far: kept raw, not read as an SWR
-            // (10 40 is the SWR).
+            // Kept raw: probably the final SWR in BCD tenths (00 10, 00 15,
+            // 02 55 seen), unconfirmed. 10 40 is the SWR.
             st_.lastTuneResult = QStringLiteral("finished");
             st_.lastTuneRaw = raw34;
             st_.lastTuneEndMs = nowMs;
@@ -610,6 +612,7 @@ void Tracker::apply(const Event& e, qint64 nowMs)
             st_.lcAtMs = nowMs;
         } else if (b1 == 0x11 && b2 == 0x06) {
             st_.ampRelay = b3 ? 1 : 0;
+            st_.ampRelayAtMs = nowMs;
         } else if (b1 == 0x11 && b2 == 0x14) {
             st_.tuningMode = b3;
         } else if (b1 == 0x11 && b2 == 0x16) {

@@ -368,7 +368,7 @@ QString Mfj998Applet::refusalText(const QString& reason) const
         return tr("STORE: this setting reads SWR over 3.0 on this carrier; the tuner will not store it (MFJ-998 manual).");
     }
     if (reason == QLatin1String("storebypass")) {
-        return tr("STORE: C and L both read 0 (bypass). The tuner would store the bypass as a match over the memory for "
+        return tr("STORE: the tuner is bypassed (or C and L both read 0). The tuner would store the bypass as a match over the memory for "
                   "this frequency.");
     }
     if (reason == QLatin1String("powerunknown")) {
@@ -561,7 +561,7 @@ void Mfj998Applet::refresh()
         const bool finished = result == QLatin1String("finished");
         m_tuneTile->setText(finished ? tr("TUNE DONE") : result.startsWith(QLatin1String("failed")) ? tr("TUNE FAIL") : tr("TUNE INT"));
         // The tuner's result bytes are shown as received: their meaning is
-        // not confirmed (00 10 every time so far). The SWR is the meter's.
+        // not confirmed. The SWR is the meter's.
         const QString raw = lastTune.value("raw").toString();
         m_tuneTile->setToolTip(tr("Last tune: %1, %2 s").arg(result).arg(lastTune.value("durationMs").toDouble() / 1000.0, 0, 'f', 1)
             + QStringLiteral("\n") + tr("Started by %1.").arg(tuneSourceText(lastTune.value("by").toString()))
@@ -610,11 +610,11 @@ void Mfj998Applet::refresh()
     const bool relayKnown = lc.contains("ampRelay");
     m_ampRelay->setChecked(relayKnown && lc.value("ampRelay").toBool());
     m_ampRelay->setText(relayKnown ? (lc.value("ampRelay").toBool() ? tr("AMP ON") : tr("AMP OFF")) : tr("AMP —"));
-    // Flag bits 2 and 3: provisional amplifier indications, shown only.
+    // Flag bit 2 is provisional and shown only; bit 3 follows the relay setting.
     const QJsonObject ampFlags = s.value("ampFlags").toObject();
     const QString ampBits = ampFlags.isEmpty() ? QString()
-        : QStringLiteral("\n") + tr("Status flags (provisional, not an interlock): bit 2 %1 (probably the amplifier permission), "
-                                    "bit 3 %2 (probably the amplifier protection setting).")
+        : QStringLiteral("\n") + tr("Status flags: bit 2 %1 (probably the amplifier permission; provisional, not an interlock), "
+                                    "bit 3 %2 (follows the amplifier relay setting; TUNE and AUTO are refused while it is clear).")
                                      .arg(ampFlags.value("bit2").toBool() ? tr("set") : tr("clear"),
                                           ampFlags.value("bit3").toBool() ? tr("set") : tr("clear"));
     enableWithReason(m_ampRelay, rx, tr("The tuner's amplifier relay. Receive only.") + ampBits);

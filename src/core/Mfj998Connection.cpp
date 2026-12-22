@@ -78,6 +78,7 @@ void Mfj998Connection::close()
 {
     // A reconnection: the tuner may have been changed meanwhile.
     invalidateRestore(QStringLiteral("the tuner was disconnected"));
+    dropPendingCommand();
     m_tunePending = false;
     m_zeroAtMs = -1;
     m_lastRfMs = -1;
@@ -178,6 +179,7 @@ void Mfj998Connection::tryOpen()
             m_tracker.reset();
             m_tunePending = false;
             invalidateRestore(QStringLiteral("the tuner was disconnected"));
+            dropPendingCommand();
             m_overEndTimer->stop();
             m_overOpen = false;
             publish();
@@ -245,12 +247,12 @@ void Mfj998Connection::onReadyRead()
         }
         changed = true;
         if (e.kind == Mfj998::EventKind::Record) {
-            // Handoff rule 8: the network (0x10), antenna (0x01) or SEMI
-            // (0x20) bit changed (front panel, InstantRecall, AUTO, or a
+            // The network (0x10), antenna (0x01), SEMI (0x20) or amplifier
+            // relay (0x08) bit changed (front panel, InstantRecall, AUTO, or a
             // command of ours): read the tuner again once the line is quiet.
             // During a read pass or a command the refresh is owed and runs
             // when that work ends (schedulePoll), never lost.
-            if (m_lastFlags >= 0 && ((e.flags ^ m_lastFlags) & 0x31)) {
+            if (m_lastFlags >= 0 && ((e.flags ^ m_lastFlags) & 0x39)) {
                 qCInfo(lcMfj998).noquote() << QStringLiteral("MFJ-998: flags %1 -> %2 - reading the tuner again")
                                                   .arg(m_lastFlags, 2, 16, QLatin1Char('0'))
                                                   .arg(e.flags, 2, 16, QLatin1Char('0'));
@@ -554,6 +556,9 @@ void Mfj998Connection::onReadyRead()
                 || (st.flagsKnown && before.flagsKnown && ((st.flags ^ before.flags) & 0x11))) {
                 m_networkChangedMs = m_clock.elapsed();
             }
+            if (st.tunesCompleted != before.tunesCompleted || (before.network == 0 && st.network == 1)) {
+                m_matchSinceMs = now;
+            }
         }
         if (m_overOpen && m_tracker.status().swrAtMs != before.swrAtMs) {
             m_over.swrTenths = m_tracker.status().swrTenths;
@@ -643,7 +648,7 @@ void Mfj998Connection::startPoll()
     }
     const Mfj998::Status& st = m_tracker.status();
     const qint64 quiet = m_clock.elapsed() - m_lastRxMs;
-    if (st.awake || st.tuning || m_transmitting || quiet < 400) {
+    if (st.awake || st.tuning || m_transmitting || m_tunePending || quiet < 400) {
         schedulePoll(1000);  // try again when it is quiet
         return;
     }
@@ -729,11 +734,13 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
     if (st.tuning) {
         return refuse("tuning");
     }
+    if (m_tunePending) {
+        return refuse("busy");  // the tune request has not been answered yet
+    }
     // On the air only the matching network may be trimmed, and only at low
     // power: the relays switch under RF (manual, Manual Tuning: "less than 20
-    // watts"). Store moves no relay and is the manual's own on-air step (it
-    // refuses a setting over SWR 3.0, so it needs RF; W9MDB stores right after
-    // a tune): any power. Antenna, amp relay and mode stay receive-only.
+    // watts"). Store moves no relay: any power, with or without RF. Antenna,
+    // amp relay and mode stay receive-only.
     if (c == Mfj998::Control::BypassToggle) {
         return refuse("range");  // requestBypass / requestRestore only
     }
@@ -762,7 +769,7 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
         if (st.capPf < 0 || st.indUh < 0) {
             return refuse("lcunknown");
         }
-        if (st.capPf == 0 && st.indUh < 0.005) {
+        if (storeWouldSaveBypass()) {
             return refuse("storebypass");
         }
     } else if (hot) {
@@ -793,7 +800,7 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
         if (st.ampRelay < 0) {
             return refuse("ampunknown");
         }
-        if (st.ampRelay == 0) {
+        if (Mfj998::ampRelayOff(st)) {
             return refuse("autoampoff");
         }
     }
@@ -817,6 +824,24 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
     return true;
 }
 
+QString Mfj998Connection::controlLabel(Mfj998::Control c, int value)
+{
+    const QString n = value > 1 ? QStringLiteral(" %1 steps").arg(value) : QString();
+    switch (c) {
+    case Mfj998::Control::CUp: return QStringLiteral("C up") + n;
+    case Mfj998::Control::CDown: return QStringLiteral("C down") + n;
+    case Mfj998::Control::LUp: return QStringLiteral("L up") + n;
+    case Mfj998::Control::LDown: return QStringLiteral("L down") + n;
+    case Mfj998::Control::CSideToggle: return QStringLiteral("capacitor side toggle");
+    case Mfj998::Control::BypassToggle: return QStringLiteral("bypass toggle");
+    case Mfj998::Control::Antenna: return QStringLiteral("antenna %1").arg(value);
+    case Mfj998::Control::AmpRelay: return QStringLiteral("amp relay %1").arg(value ? "on" : "off");
+    case Mfj998::Control::TuningMode: return QStringLiteral("tuning mode %1").arg(value ? "semi-auto" : "auto");
+    case Mfj998::Control::StoreMemory: return QStringLiteral("store memory");
+    }
+    return QString();
+}
+
 // The write and its read-back for one control; empty when out of range.
 QVector<Mfj998Connection::Op> Mfj998Connection::controlOps(Mfj998::Control c, int value, bool hot) const
 {
@@ -837,19 +862,7 @@ QVector<Mfj998Connection::Op> Mfj998Connection::controlOps(Mfj998::Control c, in
     // In receive a large step count or the toggle may take longer (one L reply
     // came ~3 s late, 2026-12-18); on the air every step is one step.
     w.replyMs = !hot && (w.fn == 0x02 || w.fn == 0x03 || w.fn == 0x05) ? 3000 : 600;
-    const QString n = value > 1 ? QStringLiteral(" %1 steps").arg(value) : QString();
-    switch (c) {
-    case Mfj998::Control::CUp: w.label = QStringLiteral("C up") + n; break;
-    case Mfj998::Control::CDown: w.label = QStringLiteral("C down") + n; break;
-    case Mfj998::Control::LUp: w.label = QStringLiteral("L up") + n; break;
-    case Mfj998::Control::LDown: w.label = QStringLiteral("L down") + n; break;
-    case Mfj998::Control::CSideToggle: w.label = QStringLiteral("capacitor side toggle"); break;
-    case Mfj998::Control::BypassToggle: w.label = QStringLiteral("bypass toggle"); break;
-    case Mfj998::Control::Antenna: w.label = QStringLiteral("antenna %1").arg(value); break;
-    case Mfj998::Control::AmpRelay: w.label = QStringLiteral("amp relay %1").arg(value ? "on" : "off"); break;
-    case Mfj998::Control::TuningMode: w.label = QStringLiteral("tuning mode %1").arg(value ? "semi-auto" : "auto"); break;
-    case Mfj998::Control::StoreMemory: w.label = QStringLiteral("store memory"); break;
-    }
+    w.label = controlLabel(c, value);
     QVector<Op> ops { w };
     Mfj998::Query q;
     if (Mfj998::readbackFor(c, &q)) {
@@ -918,6 +931,30 @@ void Mfj998Connection::commandResult(const QString& label, const QString& result
         qCInfo(lcMfj998).noquote() << "MFJ-998:" << label << "-" << result;
     }
     publish();
+}
+
+void Mfj998Connection::reportRefusal(const QString& what, const QString& reason)
+{
+    qCInfo(lcMfj998).noquote() << "MFJ-998:" << what << "refused -" << reason;
+    emit refused(reason);
+}
+
+void Mfj998Connection::dropPendingCommand()
+{
+    if (m_lastCommand.value("result").toString() == QLatin1String("sending")) {
+        commandResult(m_lastCommand.value("what").toString(),
+            QStringLiteral("stopped: the tuner was disconnected before its result was known"), false);
+    }
+}
+
+bool Mfj998Connection::storeWouldSaveBypass() const
+{
+    const Mfj998::Status& st = m_tracker.status();
+    if (st.network == 0) {
+        return true;
+    }
+    const bool zero = st.capPf == 0 && st.indUh < 0.005;
+    return zero && !(st.network == 1 && st.lcAtMs < m_matchSinceMs);
 }
 
 void Mfj998Connection::pollStep()
@@ -1046,6 +1083,10 @@ void Mfj998Connection::sendInWindow(quint32 gen)
     case Gate::Refresh: break;  // the head is now the 10 43 read
     }
     Op& head = m_pollQueue.first();
+    if (head.write && head.fn == 0x30 && storeWouldSaveBypass()) {
+        endPoll("the network is bypassed");
+        return;
+    }
     head.sent = true;
     noteSent(head);
     m_rfRecordLogged = false;
@@ -1534,6 +1575,9 @@ bool Mfj998Connection::requestBypass(QString* reason)
     if (st.tuning) {
         return refuse("tuning");
     }
+    if (m_tunePending) {
+        return refuse("busy");
+    }
     if (m_transmitting) {
         return refuse("transmitting");
     }
@@ -1576,6 +1620,9 @@ bool Mfj998Connection::requestRestore(QString* reason)
     if (st.tuning) {
         return refuse("tuning");
     }
+    if (m_tunePending) {
+        return refuse("busy");
+    }
     if (m_transmitting) {
         return refuse("transmitting");
     }
@@ -1613,7 +1660,7 @@ void Mfj998Connection::readSwrOnAir()
     const Mfj998::Status& st = m_tracker.status();
     const qint64 now = m_clock.elapsed();
     const bool rf = m_tunerPowerAtMs >= 0 && now - m_tunerPowerAtMs <= 1500 && m_tunerPowerW > 0.2;
-    if (!isOpen() || !m_readsEnabled || !st.awake || st.tuning || !rf) {
+    if (!isOpen() || !m_readsEnabled || !st.awake || st.tuning || m_tunePending || !rf) {
         return;
     }
     if (m_pollState != PollState::Idle) {
@@ -1694,6 +1741,10 @@ void Mfj998Connection::sendChained()
     case Gate::Refresh: break;  // the head is now the 10 43 read
     }
     Op& head = m_pollQueue.first();
+    if (head.write && head.fn == 0x30 && storeWouldSaveBypass()) {
+        endPoll("the network is bypassed");
+        return;
+    }
     head.sent = true;
     noteSent(head);
     m_rfRecordLogged = false;
@@ -1746,7 +1797,7 @@ const char* Mfj998Connection::tuneReadiness() const
     if (st.ampRelay < 0) {
         return "ampunknown";
     }
-    if (st.ampRelay == 0) {
+    if (Mfj998::ampRelayOff(st)) {
         return "ampbypassoff";
     }
     return "";

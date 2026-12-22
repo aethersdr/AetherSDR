@@ -138,7 +138,7 @@ public:
     }
 
     bool engaged() const { return net && (cSteps || lSteps); }
-    quint8 flags() const { return quint8((engaged() ? 0x1C : 0x0C) | (ant ? 1 : 0) | (mode ? 0x20 : 0)); }
+    quint8 flags() const { return quint8((engaged() ? 0x10 : 0) | (relay ? 0x0C : 0) | (ant ? 1 : 0) | (mode ? 0x20 : 0)); }
 
     QByteArray record(int fwdTenths) const
     {
@@ -323,7 +323,7 @@ private:
             deafUntil = m_clock.elapsed() + 6000;
             return;
         }
-        out(rep, 35);
+        out(rep, b1 == 0x06 ? 350 : 35);  // the station answers 06 01 after ~350 ms
     }
 
     QByteArray m_out;
@@ -728,6 +728,110 @@ void testRefreshOwed()
     }
 }
 
+// STORE never saves a bypass, by the live network bit: C and L are not read
+// on the air.
+void testStoreLiveNetwork()
+{
+    {
+        Rig r;
+        r.idleRead();
+        r.key(95, true);
+        r.tuner->held = true;
+        r.tuner->cSteps = r.tuner->lSteps = 0;
+        r.tuner->net = false;  // bypassed at the front panel
+        waitFor([&r]() { return r.network() == QLatin1String("bypass"); }, 3000);
+        const QString a = r.control(C::StoreMemory);
+        waitMs(300);
+        report("store: refused on the air after a front-panel bypass (C still shows the old match)",
+               a == QLatin1String("storebypass") && r.lc().value("cPf").toInt() == 186 && r.tuner->count(0x30) == 0, a);
+    }
+    {
+        Rig r;
+        r.idleRead();
+        r.bypass();
+        r.done(QStringLiteral("bypass"));
+        waitMs(2500);
+        report("store: refused while bypassed in receive", r.control(C::StoreMemory) == QLatin1String("storebypass"));
+        r.key(95, true);
+        r.tuner->startAutoTune();
+        waitMs(300);
+        r.tuner->cSteps = 48;
+        r.tuner->lSteps = 2;
+        r.tuner->net = true;
+        r.tuner->finishTune();
+        waitMs(700);
+        const int shown = r.lc().value("cPf").toInt(-1);
+        QString a;
+        waitFor([&]() { a = r.control(C::StoreMemory); return a != QLatin1String("busy"); }, 2000);
+        r.done(QStringLiteral("store memory"));
+        report("store: sent on the air after a tune from bypass (C / L read before it are old)",
+               shown == 0 && a == QLatin1String("accepted") && r.tuner->count(0x30) == 1, a);
+    }
+}
+
+// Nothing else goes to the tuner between a TUNE request and its answer.
+void testTuneAnswerWindow()
+{
+    Rig r;
+    r.idleRead();
+    r.key(150, true);
+    waitMs(1500);
+    int asked = 0, early = 0;
+    QString step, store;
+    for (int k = 0; k < 8; ++k) {
+        waitMs(3100 + k * 125);  // spread over the once-a-second SWR read
+        r.tuner->frames.clear();
+        if (r.tune() != QLatin1String("accepted")) {
+            continue;
+        }
+        ++asked;
+        waitMs(120);
+        step = r.control(C::LUp);
+        store = r.control(C::StoreMemory);
+        waitMs(200);
+        early += r.tuner->frames.size() - r.tuner->count(0x06);
+        waitMs(400);
+        r.tuner->finishTune();
+    }
+    report("tune: no frame between the request and its answer", asked >= 5 && early == 0,
+           QStringLiteral("%1 in %2 requests").arg(early).arg(asked));
+    report("tune: a step and STORE are refused until it is answered",
+           step == QLatin1String("busy") && store == QLatin1String("busy"), step + QLatin1Char('/') + store);
+}
+
+// The amplifier relay switched off at the front panel shows in flag bit 3.
+void testAmpRelayFlag()
+{
+    Rig r;
+    r.idleRead();
+    r.key(150, true);
+    waitMs(1200);
+    r.tuner->relay = 0;
+    waitMs(600);
+    const QString a = r.tune();
+    waitMs(100);
+    report("amp relay off at the front panel on the air: TUNE refused",
+           a == QLatin1String("ampbypassoff") && r.tuner->count(0x06) == 0, a);
+    r.unkey();
+    report("amp relay: the setting is read again after the over",
+           waitFor([&r]() { return !r.lc().value("ampRelay").toBool(true); }, 8000));
+}
+
+// A command on the line when the port closes does not stay "sending".
+void testCloseMidCommand()
+{
+    Rig r;
+    r.idleRead();
+    waitMs(1600);
+    const QString a = r.control(C::Antenna, 2);
+    r.conn->close();
+    const QJsonObject c = r.last();
+    report("close mid-command: the last command says it was stopped",
+           a == QLatin1String("accepted") && !c.value("ok").toBool(true)
+               && c.value("result").toString().startsWith(QLatin1String("stopped")),
+           a + QLatin1Char(' ') + c.value("result").toString());
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -744,6 +848,10 @@ int main(int argc, char** argv)
     testOtherRefusals();
     testAutoAmpInterlock();
     testRefreshOwed();
+    testStoreLiveNetwork();
+    testTuneAnswerWindow();
+    testAmpRelayFlag();
+    testCloseMidCommand();
     std::printf("%s\n", g_failed ? "FAILED" : "ALL PASSED");
     return g_failed ? 1 : 0;
 }
