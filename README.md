@@ -54,7 +54,7 @@ AetherSDR brings full FlexRadio operation to Linux, macOS, and Windows — each 
 AetherSDR is developed through an AI-augmented open-source workflow. The project
 lead (Jeremy KK7GWY) and a core contributor team work primarily through Claude
 Code; contributors use a mix of AI tools (Codex, Copilot, Cursor, Gemini,
-Aider); and the [AetherClaude](https://github.com/aethersdr/aetherclaude)
+Aider); and the [AetherClaude](https://github.com/ten9876/aetherclaude)
 orchestrator bot triages incoming issues, drafts implementation plans and opens
 PRs for anything labelled `aetherclaude-eligible`.
 

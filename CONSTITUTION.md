@@ -1,14 +1,14 @@
 <!--
 SYNC IMPACT REPORT — maintained by /speckit.constitution
 ═══════════════════════════════════════════════════════
-Version change   : 2.0.0 → 2.1.0  [MINOR: the orchestrator diff gate's documented scope is narrowed from every PR to the PRs AetherClaude opens; gate references reworded to name their source of truth.]
-Principles       : None added, removed or renumbered. VIII, IX, XI and XII reworded where they named specific CI jobs or a fixed count of required checks. Scope narrowed (MINOR): VIII's verification and the Development Workflow gate now require the orchestrator's diff gate only for PRs AetherClaude opens, matching where it can run. Every PR still needs every required status check and CODEOWNERS review.
-Sections changed : VIII, IX, XI, XII (gate references); Development Workflow (PR gate scope, CI requirement, build-time figure removed); Compliance review (mechanical check scope); Downstream artifacts table (agent-guide row now points at AGENTS.md and checks the summary, not a count).
+Version change   : 2.1.0 → 2.1.1  [PATCH: the link to the AetherClaude repository is corrected.]
+Principles       : None added, removed, renumbered or reworded.
+Sections changed : Purpose (AetherClaude link).
 Drift rule       : This file names the SOURCE OF TRUTH for anything that changes over time, never a copy of its current value. The required checks are whatever branch protection on `main` requires; the orchestrator's diff gate is identified by its role and location, and applies to the PRs that orchestrator opens. Downstream summaries describe the principles; they do not state a count or a version.
-Downstream re-check      : .specify/memory/constitution.md (byte mirror) ✓  AGENTS.md (summary names the principles, no count or version) ✓  CONTRIBUTING.md (still points contributors at this file; count and version removed) ✓  README.md / GEMINI.md / .github/copilot-instructions.md (count removed) ✓  aetherclaude/skills/implement-fix.md (its one citation, Principle I, still matches) ✓  aetherclaude/bin/codegraph-extract-docs.py (.specify/memory/constitution.md still in its corpus list) ✓
+Downstream re-check      : .specify/memory/constitution.md (byte mirror) ✓  README.md and docs/user/docs/ai-assisted-development.md (same link, corrected with this version) ✓  AGENTS.md / CONTRIBUTING.md / GEMINI.md / .github/copilot-instructions.md (point at this file; no version, no link to the repository) ✓  aetherclaude/skills/implement-fix.md (its one citation, Principle I, still matches) ✓  aetherclaude/bin/codegraph-extract-docs.py (.specify/memory/constitution.md still in its corpus list) ✓
 Follow-up TODOs  : a future revision may renumber to retire the refilled-numeral ambiguity introduced in 2.0.0; pre-commit check to enforce .specify/memory/constitution.md ≡ CONSTITUTION.md byte-equality
-Last sync        : 2026-10-01
-Rationale        : The 2.0.0 text listed specific CI jobs and a fixed number of required checks; branch protection has since changed, and one listed job no longer exists. It also described AetherClaude's diff gate as the gate for every PR, though only that orchestrator's PRs pass through it. A constitution that copies operational facts goes stale silently, and agents then enforce the stale copy. Pointing at the authoritative source keeps every principle checkable without the text having to change when CI does.
+Last sync        : 2026-12-22
+Rationale        : The Purpose section linked to aethersdr/aetherclaude, which does not exist. The repository is ten9876/aetherclaude. No principle requires anything different.
 ═══════════════════════════════════════════════════════
 This block is regenerated on every constitution change; do not hand-edit below the rule.
 -->
@@ -17,7 +17,7 @@ This block is regenerated on every constitution change; do not hand-edit below t
 
 | Field | Value |
 |---|---|
-| **Version** | 2.1.0 |
+| **Version** | 2.1.1 |
 | **Status** | `STABLE` |
 | **Applies to** | All AetherSDR contributions: source code, documentation, automation, release artifacts |
 
@@ -34,7 +34,7 @@ radios. Authored using the
 template and conformant with the
 [Cisco Foundry Constitution](https://github.com/CiscoDevNet/foundry-security-spec/blob/main/constitution.md)
 structural specification. Consumed at PR-time by the
-[AetherClaude](https://github.com/aethersdr/aetherclaude) issue-triage
+[AetherClaude](https://github.com/ten9876/aetherclaude) issue-triage
 agent, which is required to cite the principle it is honoring when
 implementing a fix.
 

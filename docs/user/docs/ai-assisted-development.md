@@ -4,7 +4,7 @@ slug: "/ai-assisted-development"
 description: "AetherSDR is developed through an AI-augmented open-source workflow."
 ---
 
-AetherSDR is developed through an AI-augmented open-source workflow. The project lead (Jeremy, KK7GWY) and the core contributors work mainly through [Claude Code](https://claude.com/claude-code); other contributors use Codex, Copilot, Cursor, Gemini, Aider and more; and the [AetherClaude](https://github.com/aethersdr/aetherclaude) bot triages issues, drafts implementation plans and opens PRs for issues labeled `aetherclaude-eligible`.
+AetherSDR is developed through an AI-augmented open-source workflow. The project lead (Jeremy, KK7GWY) and the core contributors work mainly through [Claude Code](https://claude.com/claude-code); other contributors use Codex, Copilot, Cursor, Gemini, Aider and more; and the [AetherClaude](https://github.com/ten9876/aetherclaude) bot triages issues, drafts implementation plans and opens PRs for issues labeled `aetherclaude-eligible`.
 
 Every change passes the same gate whichever tool (or person) produced it: signed commits, green CI and human code-owner review before anything reaches `main`.
 
