@@ -114,7 +114,7 @@ The toggle is never sent again by AetherSDR. If its answer is lost, the reads th
 
 The same goes for every command: AetherSDR never sends one twice. If a command gets no answer, AetherSDR reads the setting it changed (the network for BYPASS and RESTORE, the L or C value, the antenna, and so on) and shows what the tuner now reads. If the tuner does not answer those reads either for about 3 seconds, the result is not known: the applet shows **tuner state unknown - reading**, every key is refused, and RESTORE ends if it was the bypass toggle. AetherSDR keeps reading the tuner every 3 seconds, and the keys come back by themselves as soon as it answers. There is no unlock key to press. Both keys work only while the radio receives and no RF is on the line. In **AUTO** mode the tuner may tune again at the next key-down if the SWR is over its threshold; to stay bypassed on the air, switch to **SEMI** before pressing **BYPASS**. Any settings change made while bypassed (AUTO / SEMI, antenna, amplifier relay) takes the tuner out of bypass; AetherSDR reads the network after every settings change.
 
-When a key cannot be used, it is dimmed and its tooltip says why. If a request is refused, the reason appears in orange under the last command and in the log.
+When a key cannot be used, it is dimmed and its tooltip says why. If a request is refused, the reason appears in orange under the last command and in the log. A successful **RESTORE** message clears when a new tune starts, because the tuner is then no longer on the match it names.
 
 ### On the air
 

@@ -566,6 +566,12 @@ void Mfj998Connection::onReadyRead()
             if (!refusedTune) {
                 // A tune (ours, AUTO's or the front panel's) sets a new match.
                 invalidateRestore(QStringLiteral("a tune since the bypass"));
+                // "matches the snapshot" is no longer true. A failure or a
+                // RESTORE still under way keeps its message.
+                if (m_lastCommand.value("what").toString() == seqLabel(kSeqRestore) && m_lastCommand.value("ok").toBool()
+                    && m_lastCommand.value("result").toString() != QLatin1String("sending")) {
+                    m_lastCommand = QJsonObject();
+                }
             }
             if (m_tunePending && quint8(e.bytes[3]) == 0x01) {
                 m_tunePending = false;

@@ -932,6 +932,40 @@ void testStickyTune()
     r.unkey();
 }
 
+// RESTORE's "matches the snapshot" is about the match a new tune replaces.
+void testRestoreMessage()
+{
+    Rig r;
+    r.idleRead();
+    r.bypass();
+    waitFor([&r]() { return r.snap().value("bypassSnapshot").toObject().value("restoreAvailable").toBool(); }, 8000);
+    waitMs(300);
+    r.restore();
+    const bool shown = waitFor([&r]() {
+        return r.last().value("result").toString().contains(QLatin1String("matches the snapshot"));
+    }, 8000);
+    r.key(95, false);
+    waitMs(500);
+    report("restore message: shown, and kept at key-down without a tune", shown
+           && r.last().value("what").toString() == QLatin1String("restore"));
+    r.tuner->startAutoTune();
+    report("restore message: cleared when a tune starts", waitFor([&r]() { return r.last().isEmpty(); }, 1000),
+           r.last().value("result").toString());
+    r.tuner->finishTune();
+    waitMs(500);
+    r.unkey();
+    waitMs(2000);
+    const QString s = r.control(C::StoreMemory);
+    const bool stored = r.done(QStringLiteral("store memory"));
+    r.key(95, false);
+    r.tuner->startAutoTune();
+    waitMs(500);
+    report("restore message: a tune leaves another command's result", s == QLatin1String("accepted") && stored
+           && r.last().value("what").toString() == QLatin1String("store memory"), s);
+    r.tuner->finishTune();
+    r.unkey();
+}
+
 // The last tune's result belongs to the match it found.
 void testLastTuneMatch()
 {
@@ -1097,6 +1131,7 @@ int main(int argc, char** argv)
     testLiveSettings();
     testStickyTune();
     testLastTuneMatch();
+    testRestoreMessage();
     testKeyAfterReads();
     testNoPower();
     testNoPowerEndsWithPower();
