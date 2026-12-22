@@ -1563,7 +1563,8 @@ changes, and it is not evidence for or against a build change.
    V1's DAX tap, its slice muting and PTT intercept layers, and the V1-only UI paths. It is separate
    so that the implementation PR stays reviewable. After the cut, AetherSDR has no RADE over
    SmartLink (§6 decision 11).
-6. **Other follow-ups, each its own PR:** LSB if operators need it (§16 Q10).
+6. **Other follow-ups, each its own PR:** `RAD2` through the in-radio Tailscale service (§16 Q15);
+   LSB if operators need it (§16 Q10).
 
 No CHANGELOG entry (release prep writes those). The RADE user page,
 `docs/user/docs/rade-digital-voice.md`, describes `RAD2`.
@@ -1650,7 +1651,8 @@ Numbered as cited from the code; closed questions keep their numbers.
 14. **Should entering `RAD2` take transmit?** **Open.** It does today, however the slice got there:
     the operator, a profile, another client or TCI. The alternative is to take transmit only when
     the operator picks the mode in this client.
-15. **`RAD2` through AetherSDR's in-radio Tailscale service.** **Open.** From reading
+15. **`RAD2` through AetherSDR's in-radio Tailscale service.** **Known limitation, to be handled
+    separately from the implementation PR.** From reading
     `tools/flex-tailnet-shim/relay.go`, not measured: it does not work, although `RAD2` is offered,
     because the client sees an ordinary LAN session. The relay carries one UDP port per client.
     - It rewrites `client udpport N` to its own port. `waveform set … udpport=N` passes through
@@ -1659,8 +1661,9 @@ Numbered as cited from the code; closed questions keep their numbers.
       waveform socket does not reach the radio.
 
     A VPN that routes to the radio's own network, such as a Tailscale subnet router or WireGuard at
-    the station, has no such relay (§10.8 was measured over WireGuard). Two ways to settle it: teach
-    the relay to carry a waveform's port, or detect the service and do not offer `RAD2` over it.
+    the station, has no such relay (§10.8 was measured over WireGuard). The limitation is solvable:
+    the relay can be taught to carry a waveform's port as it does the client's. That is a change to the
+    service, not to RADE. Until then the user guide states the limitation.
 
 ## 17. Cross-platform impact
 
