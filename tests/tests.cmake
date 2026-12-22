@@ -5332,6 +5332,21 @@ set_tests_properties(atu_fault_announcement_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     SKIP_RETURN_CODE 77)
 
+add_executable(radio_message_presenter_test
+    tests/radio_message_presenter_test.cpp
+    src/gui/RadioMessagePresenter.cpp
+    src/gui/FramelessMessageBox.cpp
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+)
+target_include_directories(radio_message_presenter_test PRIVATE src tests)
+target_link_libraries(radio_message_presenter_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+set_target_properties(radio_message_presenter_test PROPERTIES AUTOMOC ON)
+add_test(NAME radio_message_presenter_test COMMAND radio_message_presenter_test)
+set_tests_properties(radio_message_presenter_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 30)
+
 # #7078: socket-free voice-key notice and MIC readiness policy.
 add_executable(tx_voice_key_notice_test tests/tx_voice_key_notice_test.cpp)
 target_include_directories(tx_voice_key_notice_test PRIVATE src)
@@ -10327,6 +10342,13 @@ target_include_directories(radiomodel_amp_meter_routing_test PRIVATE src)
 target_link_libraries(radiomodel_amp_meter_routing_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME radiomodel_amp_meter_routing_test COMMAND radiomodel_amp_meter_routing_test)
 
+add_executable(radiomodel_tx_filter_loss_test tests/radiomodel_tx_filter_loss_test.cpp)
+target_include_directories(radiomodel_tx_filter_loss_test PRIVATE src tests)
+target_compile_definitions(radiomodel_tx_filter_loss_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(radiomodel_tx_filter_loss_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME radiomodel_tx_filter_loss_test COMMAND radiomodel_tx_filter_loss_test)
+
 add_executable(radiomodel_tnf_removal_status_test tests/radiomodel_tnf_removal_status_test.cpp)
 target_include_directories(radiomodel_tnf_removal_status_test PRIVATE src)
 target_link_libraries(radiomodel_tnf_removal_status_test PRIVATE aethercore Qt6::Core Qt6::Test)
@@ -13914,6 +13936,8 @@ set(AETHER_SETTINGS_CONSUMERS
     profile_import_export_dialog_test
     midi_mapping_dialog_test
     support_dialog_test
+    radio_message_presenter_test
+    radiomodel_tx_filter_loss_test
     theme_editor_dialog_test
     canon_message_box_test
     shortcut_dialog_test
