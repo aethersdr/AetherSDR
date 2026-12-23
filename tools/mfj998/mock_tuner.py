@@ -161,6 +161,8 @@ while time.time()-t0 < runfor:
                 elif b1==0x11 and b2==0x02: rep=fr(bytes([0x11,0x02,st["side"],0]))
                 elif b1==0x11 and b2==0x05: rep=fr(bytes([0x11,0x05,st["sticky"],0]))
                 elif b1==0x11 and b2==0x80: rep=fr(bytes([0x11,0x81,0x42,0x25]))
+                elif b1==0x10 and b2==0x10: rep=fr(bytes([0x10,0x10,0x12,0x08]))
+                elif b1==0x10 and b2==0x11: rep=fr(bytes([0x10,0x11,0x02,0x01]))
                 elif b1==0x11 and b2==0x16: rep=fr(bytes([0x11,0x16])+bytes(st["as"]))
                 elif b1==0x11 and b2==0x15: rep=fr(bytes([0x11,0x15,SPEEDS.index(TS),0]))
                 elif b1==0x21 and b2==0x16: st["as"]=(x[0],x[1]); rep=f

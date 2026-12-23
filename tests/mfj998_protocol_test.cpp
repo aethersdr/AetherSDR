@@ -392,7 +392,12 @@ void testReference()
            && queryCommand(Query::AmpRelay) == hex("FE FE 11 06 00 00 E9 FD")
            && queryCommand(Query::TuningMode) == hex("FE FE 11 14 00 00 DB FD")
            && queryCommand(Query::AutoStatus) == hex("FE FE 11 16 00 00 D9 FD")
-           && queryCommand(Query::Frequency) == hex("FE FE 11 80 00 00 6F FD"));
+           && queryCommand(Query::Frequency) == hex("FE FE 11 80 00 00 6F FD")
+           && queryCommand(Query::Firmware) == hex("FE FE 10 10 00 00 E0 FD")
+           && queryCommand(Query::FirmwareBuild) == hex("FE FE 10 11 00 00 DF FD"));
+    report("ref: firmware 1208, build 02.01", frameChecksumOk(hex("FE FE 10 10 12 08 C6 FD")) && frameChecksumOk(hex("FE FE 10 11 02 01 DC FD"))
+           && replyValue(hex("FE FE 10 10 12 08 C6 FD"), Query::Firmware) == 1208
+           && replyValue(hex("FE FE 10 11 02 01 DC FD"), Query::FirmwareBuild) == 201);
     report("ref: write fixtures", controlCommand(Control::CUp, 1) == hex("FE FE 02 00 00 01 FD FD")
            && controlCommand(Control::CDown, 1) == hex("FE FE 02 01 00 01 FC FD")
            && controlCommand(Control::LUp, 1) == hex("FE FE 03 00 00 01 FC FD")

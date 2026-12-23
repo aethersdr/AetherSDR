@@ -144,6 +144,7 @@ Sources:
 | `11 14` / `21 14` | read / set AUTO or SEMI | W9MDB (`21 14`), bench (`11 14`) |
 | `11 16` | read the power-report rate | W9MDB (as `21 16`), bench |
 | `11 80` | read the last measured frequency | capture, bench |
+| `10 10` / `10 11` | read the firmware version (`12 08` + `02 01` = 1208.02.01), once per connection, for the log only | capture, front panel |
 | `02 00` / `02 01` | C up / down one step | W9MDB |
 | `03 00` / `03 01` | L up / down one step | bench |
 | `04 00` | capacitor side toggle | bench |

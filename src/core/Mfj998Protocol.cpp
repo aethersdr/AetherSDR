@@ -230,6 +230,9 @@ QString frameName(const QByteArray& f)
     if (body == "01000000") {
         return QStringLiteral("function 01 ack");
     }
+    if (quint8(f[2]) == 0x10 && (quint8(f[3]) == 0x10 || quint8(f[3]) == 0x11)) {
+        return QStringLiteral("firmware %1 %2").arg(quint8(f[3]) == 0x10 ? "version" : "build", raw34);
+    }
     if (quint8(f[2]) == 0x10 && quint8(f[3]) == 0x41) {
         const int v = bcd2(quint8(f[4]), quint8(f[5]));
         return v >= 0 ? QStringLiteral("C %1 pF").arg(v) : QStringLiteral("C (not BCD)");
@@ -368,6 +371,14 @@ void queryCode(Query q, quint8& fn, quint8& sub)
         fn = 0x11;
         sub = 0x80;
         break;
+    case Query::Firmware:
+        fn = 0x10;
+        sub = 0x10;
+        break;
+    case Query::FirmwareBuild:
+        fn = 0x10;
+        sub = 0x11;
+        break;
     }
 }
 
@@ -499,7 +510,9 @@ int replyValue(const QByteArray& f, Query q)
     case Query::CSide: return b3 ? 1 : 0;
     case Query::NetworkState:
         return b3 == 0x01 && b4 == 0x00 ? 1 : b3 == 0x00 && b4 == 0x00 ? 0 : -1;
-    case Query::Swr: return bcd2(b3, b4);
+    case Query::Swr:
+    case Query::Firmware:
+    case Query::FirmwareBuild: return bcd2(b3, b4);
     case Query::StickyTune:
         return b3 == 0x01 && b4 == 0x00 ? 1 : b3 == 0x00 && b4 == 0x00 ? 0 : -1;
     case Query::Frequency: {

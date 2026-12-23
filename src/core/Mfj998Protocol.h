@@ -96,7 +96,9 @@ enum class Query { Capacitance,
     NetworkState,  // 10 43
     Swr,  // 10 40
     StickyTune,  // 11 05
-    Frequency };  // 11 80
+    Frequency,  // 11 80
+    Firmware,  // 10 10: YYWW of the version
+    FirmwareBuild };  // 10 11: BB.RR of the version
 
 // Power reports (auto-status), read 11 16: with RF the tuner sends an FF record
 // every b4 x 100 ms (00 02 -> 200 ms, 10 01 -> 100 ms). Read only: the rate is a

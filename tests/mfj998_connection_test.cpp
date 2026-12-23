@@ -98,6 +98,7 @@ public:
     int muteRead = -1;      // this read (function << 8 | selector) gets no reply, once
     int deafAfter = -1;     // carried out, then nothing answered for 6 s (once)
     qint64 deafUntil = -1;  // answers nothing until then
+    bool knowsFirmware = true;
     int splitMs = 0;        // the second half of every frame and record is this late
     QList<QByteArray> frames;
 
@@ -282,6 +283,8 @@ private:
         QByteArray rep;
         if (b1 == 0x10 && b2 == 0x40) {
             rep = frame(0x10, 0x40, bcd(rf ? swrTenths : 10));
+        } else if (b1 == 0x10 && (b2 == 0x10 || b2 == 0x11) && knowsFirmware) {
+            rep = b2 == 0x10 ? frame(0x10, 0x10, 0x12, 0x08) : frame(0x10, 0x11, 0x02, 0x01);
         } else if (b1 == 0x10 && b2 == 0x41) {
             rep = frame(0x10, 0x41, bcd(int(cSteps * 15.5)));
         } else if (b1 == 0x10 && b2 == 0x42) {
@@ -1137,6 +1140,44 @@ void testCloseMidCommand()
            a + QLatin1Char(' ') + c.value("result").toString());
 }
 
+QStringList g_log;
+
+// The firmware version goes to the log once per connection, and a tuner that does
+// not give it is asked nothing more.
+void testFirmware()
+{
+    const QtMessageHandler before = qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString& m) {
+        if (m.contains(QLatin1String("firmware"))) {
+            g_log.append(m);
+        }
+    });
+    auto logged = [](int ms) { return waitFor([]() { return !g_log.isEmpty(); }, ms); };
+    {
+        Rig r;
+        r.tuner->muteRead = 0x1010;  // the first answer is lost
+        const bool ok = logged(10000);
+        report("firmware: the version is logged", ok && g_log.value(0) == QLatin1String("MFJ-998: firmware 1208.02.01"), g_log.join('|'));
+        const int c = r.tuner->count(0x10, 0x41);
+        r.conn->setReadsEnabled(true);  // another full read
+        const bool again = waitFor([&r, c]() { return r.tuner->count(0x10, 0x41) > c; }, 6000);
+        waitMs(1500);
+        report("firmware: read once per connection",
+               again && r.tuner->count(0x10, 0x10) == 2 && r.tuner->count(0x10, 0x11) == 1 && g_log.size() == 1,
+               QStringLiteral("%1 %2 %3").arg(r.tuner->count(0x10, 0x10)).arg(r.tuner->count(0x10, 0x11)).arg(g_log.size()));
+    }
+    g_log.clear();
+    {
+        Rig r;
+        r.tuner->knowsFirmware = false;
+        const bool ok = logged(10000);
+        waitMs(1000);
+        report("firmware: a refusal is logged and asked no more",
+               ok && g_log.value(0).contains(QLatin1String("not known")) && r.tuner->count(0x10, 0x10) == 1 && r.tuner->count(0x10, 0x11) == 0);
+        report("firmware: the keys work after a refusal", r.control(C::CUp) == QLatin1String("accepted") && r.done(QStringLiteral("C up")) && r.last().value("ok").toBool());
+    }
+    qInstallMessageHandler(before);
+}
+
 // A USB adapter that holds back the second half of what the tuner sent.
 void testLateBytes()
 {
@@ -1208,6 +1249,7 @@ int main(int argc, char** argv)
     testNoPowerEndsWithPower();
     testCloseMidCommand();
     testLateBytes();
+    testFirmware();
     report("no message shows protocol bytes", g_messageWithBytes.isEmpty(), g_messageWithBytes);
     std::printf("%s\n", g_failed ? "FAILED" : "ALL PASSED");
     return g_failed ? 1 : 0;

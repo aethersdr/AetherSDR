@@ -148,7 +148,7 @@ Every command follows a wake byte, with the timing measured on the station:
 | Allow TUNE | off | `Mfj998 → AllowTune` |
 | Allow control writes | off | `Mfj998 → AllowControl` |
 
-Log messages are in the **MFJ-998 Tuner** category (`aether.mfj998`): reads, each write and its read-back, the bypass snapshot and why RESTORE stopped being offered, refusals, anything unexpected from the tuner, wakes the tuner did not answer, frames the program sent late or did not send because the moment after the wake had passed, reads sent again, and one line per over.
+Log messages are in the **MFJ-998 Tuner** category (`aether.mfj998`): the tuner's firmware version (once each time it connects), reads, each write and its read-back, the bypass snapshot and why RESTORE stopped being offered, refusals, anything unexpected from the tuner, wakes the tuner did not answer, frames the program sent late or did not send because the moment after the wake had passed, reads sent again, and one line per over.
 
 ## Troubleshooting
 

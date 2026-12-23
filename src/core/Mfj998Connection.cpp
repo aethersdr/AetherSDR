@@ -30,6 +30,11 @@ QString refusalInWords(const QByteArray& f)
     }
 }
 
+bool isFirmware(Mfj998::Query q)
+{
+    return q == Mfj998::Query::Firmware || q == Mfj998::Query::FirmwareBuild;
+}
+
 }  // namespace
 
 Mfj998Connection::Mfj998Connection(QObject* parent)
@@ -247,6 +252,8 @@ void Mfj998Connection::openDevice(QIODevice* device, const QString& name)
 void Mfj998Connection::portOpened()
 {
     m_lastError.clear();
+    m_firmwareDone = false;
+    m_firmware = m_firmwareBuild = -1;
     emit connected();
     connect(m_port, &QIODevice::readyRead, this, &Mfj998Connection::onReadyRead);
     publish();
@@ -440,6 +447,7 @@ void Mfj998Connection::onReadyRead()
                 m_stepTimer->stop();
                 const Op op = m_pollQueue.takeFirst();
                 const bool refused = quint8(e.bytes[2]) == 0x00 && quint8(e.bytes[3]) == 0x01;
+                const bool garbled = refused && quint8(e.bytes[4]) == 0x05;  // not an answer: asked again later
                 if (op.write) {
                     qCInfo(lcMfj998).noquote() << "MFJ-998:" << op.label << "reply"
                                                << e.bytes.toHex(' ').toUpper() << Mfj998::frameName(e.bytes);
@@ -464,6 +472,15 @@ void Mfj998Connection::onReadyRead()
                     seqFail(op, QStringLiteral("read refused: ") + refusalInWords(e.bytes));
                 } else if (op.seq) {
                     seqReply(op, Mfj998::replyValue(e.bytes, op.query));
+                } else if (isFirmware(op.query) && !garbled) {
+                    if (refused) {
+                        m_pollQueue.removeIf([](const Op& o) { return isFirmware(o.query) && !o.write; });
+                    } else {
+                        (op.query == Mfj998::Query::Firmware ? m_firmware : m_firmwareBuild) = Mfj998::replyValue(e.bytes, op.query);
+                    }
+                    if (refused || op.query == Mfj998::Query::FirmwareBuild) {
+                        logFirmware();
+                    }
                 } else if (refused) {
                     qCInfo(lcMfj998).noquote() << "MFJ-998: read refused -" << Mfj998::frameName(e.bytes);
                     if (op.readback) {
@@ -510,7 +527,7 @@ void Mfj998Connection::onReadyRead()
                     }
                     commandResult(m_verifyLabel, QStringLiteral("the tuner was read again - keys available"), true);
                 }
-                if (refused && !op.write && !op.readback && !op.airRead) {
+                if (refused && !op.write && !op.readback && !op.airRead && (garbled || !isFirmware(op.query))) {
                     endPoll("refused");
                 } else if (m_pollQueue.isEmpty() && (op.airRead || m_tracker.status().awake)) {
                     // On the air nothing waits for FB: done.
@@ -710,8 +727,25 @@ void Mfj998Connection::startPoll()
         readOp(Mfj998::Query::CSide), readOp(Mfj998::Query::Antenna), readOp(Mfj998::Query::AmpRelay),
         readOp(Mfj998::Query::TuningMode), readOp(Mfj998::Query::StickyTune), readOp(Mfj998::Query::Frequency),
         readOp(Mfj998::Query::AutoStatus) };
+    if (!m_firmwareDone) {
+        m_pollQueue.append(readOp(Mfj998::Query::Firmware));
+        m_pollQueue.append(readOp(Mfj998::Query::FirmwareBuild));
+    }
     m_tracker.setPolling(true);
     pollStep();
+}
+
+void Mfj998Connection::logFirmware()
+{
+    m_firmwareDone = true;
+    QString v = QStringLiteral("not known (no answer)");
+    if (m_firmware >= 0) {
+        v = QStringLiteral("%1").arg(m_firmware, 4, 10, QLatin1Char('0'));
+        if (m_firmwareBuild >= 0) {
+            v += QStringLiteral(".%1.%2").arg(m_firmwareBuild / 100, 2, 10, QLatin1Char('0')).arg(m_firmwareBuild % 100, 2, 10, QLatin1Char('0'));
+        }
+    }
+    qCInfo(lcMfj998).noquote() << "MFJ-998: firmware" << v;
 }
 
 Mfj998Connection::Op Mfj998Connection::readOp(Mfj998::Query q)
@@ -1248,6 +1282,12 @@ void Mfj998Connection::pollTimeout()
             } else {
                 m_pollQueue.first().afterNoReply = true;
             }
+            waitForSleep();
+            break;
+        }
+        if (!m_pollQueue.isEmpty() && isFirmware(m_pollQueue.first().query)) {
+            logFirmware();
+            m_pollQueue.removeIf([](const Op& o) { return isFirmware(o.query) && !o.write; });
             waitForSleep();
             break;
         }

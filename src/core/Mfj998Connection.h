@@ -310,6 +310,11 @@ private:
     qint64 m_zeroAtMs = -1;  // the last 0 W report (m_clock); -1 none / not readable
     qint64 m_lastRfMs = -1;  // the last report with power (m_clock)
     qint64 m_lastRxMs = -100000;
+    // The tuner's firmware version, read once per connection for the log.
+    void logFirmware();
+    bool m_firmwareDone = false;  // read, refused or not answered
+    int m_firmware = -1;
+    int m_firmwareBuild = -1;
     qint64 m_partAtMs = 0;  // when the held part of a record or frame came
     int m_pollFailures = 0;
     qint64 m_lastTuneRequestMs = 0;
