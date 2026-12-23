@@ -122,6 +122,26 @@ constexpr double maskFloorMarkerPosition()
 // position: -25.2 dB rather than -25.0.
 inline constexpr int kMaskFloorDefaultStrength = 38;
 
+// WDSP's model slots: 0/1 are the voice-trained Standard/Premium, 2/3 the
+// CW-trained pair in the same order (nnet.c nnr_builtin). The operator picks
+// Standard or Premium; the receive mode picks the pair, as PowerSDR's NR5/NR6.
+inline constexpr int kCwModelSlotOffset = 2;
+
+constexpr int modelSlotFor(int choice, bool cw)
+{
+    return (choice == 1 ? 1 : 0) + (cw ? kCwModelSlotOffset : 0);
+}
+
+// The Standard/Premium choice a WDSP slot belongs to.
+constexpr int modelChoiceForSlot(int slot)
+{
+    return slot >= kCwModelSlotOffset ? slot - kCwModelSlotOffset : slot;
+}
+
+static_assert(modelSlotFor(0, false) == 0 && modelSlotFor(1, false) == 1
+              && modelSlotFor(0, true) == 2 && modelSlotFor(1, true) == 3);
+static_assert(modelChoiceForSlot(2) == 0 && modelChoiceForSlot(3) == 1);
+
 // A marker outside its own control's travel would place a tick off the end of
 // the slider, so the ranges check themselves at compile time in every
 // translation unit that includes this header. tests/nnr_controls_test.cpp is

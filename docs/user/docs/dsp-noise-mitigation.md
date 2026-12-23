@@ -241,11 +241,11 @@ NR4 is powered by Luciano Dato's open-source `libspecbleach` library. It spends 
 ### NNR — WDSP Neural Noise Reduction
 **Purpose:** Neural noise reduction trained specifically on off-air HF — over a hundred noise recordings from real receivers, with speech passed through an SSB transmit chain before mixing.
 
-NNR comes from the WDSP library. It is meant for voice: it treats a steady carrier as noise and removes it.
+NNR comes from the WDSP library. Its voice models treat a steady carrier as noise and remove it, so in CW it switches to the CW-trained models.
 
 **Settings:**
 - **Strength** — how far NNR may attenuate each frequency bin. The marker on the slider shows the default; lower settings leave more real band noise in place, which often sounds more natural.
-- **Model** — **Standard** (the default, about 13 % of one CPU core) or **Premium** (measurably better at poor signal-to-noise, about twice the CPU; not suitable for a Raspberry Pi).
+- **Model** — **Standard** (the default, about 13 % of one CPU core) or **Premium** (measurably better at poor signal-to-noise, about twice the CPU; not suitable for a Raspberry Pi). When the active slice is in CW, NNR uses the matching CW-trained model instead, with no setting to change. NNR still switches itself off when an audible slice changes to CW; turn it back on there to use the CW models.
 - **Advanced** — Alpha, Knee, Tau, Max gain, Attack and Release. WDSP leaves these undocumented; the defaults are a good place to stay.
 
 **Tips:**

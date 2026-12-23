@@ -139,6 +139,17 @@ int main()
     runDb(filter, false, 20, 0);
     check(filter.modelSlot() == 0, "Standard did not become the active slot");
 
+    // The CW-trained pair the main RX selects in CW modes.
+    filter.setModel(2);
+    runDb(filter, false, 20, 0);
+    check(filter.modelSlot() == 2, "CW Standard did not become the active slot");
+    filter.setModel(3);
+    runDb(filter, false, 20, 0);
+    check(filter.modelSlot() == 3, "CW Premium did not become the active slot");
+    filter.setModel(0);
+    runDb(filter, false, 20, 0);
+    check(filter.modelSlot() == 0, "Standard did not return from the CW slots");
+
     // A slot that does not exist leaves the active one alone.
     filter.setModel(7);
     runDb(filter, false, 20, 0);

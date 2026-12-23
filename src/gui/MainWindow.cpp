@@ -10177,6 +10177,12 @@ void MainWindow::refreshCwDecodeState()
     auto* s = activeSlice();
     const bool isCw = s && isCwMode(s->mode());
 
+    // NNR's main RX follows the same slice onto the CW-trained models. This
+    // function runs on every active-slice mode change and switch.
+    if (m_audio) {
+        m_audio->setRxModeCw(isCw);
+    }
+
     // Panel is visible only in CW receive mode — the operator's CW
     // text view is anchored to a CW slice's panadapter.  TX-side
     // decode is shown in the same panel, so if there's no CW slice in
