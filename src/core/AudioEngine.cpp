@@ -1928,11 +1928,11 @@ AudioEngine::AudioEngine(QObject* parent)
     };
     m_txVoiceProcessor->setProcessors(txProcessors);
     m_txVoiceProcessor->prepare(DEFAULT_SAMPLE_RATE, 16384);
-    m_wsprPumpTimer = new QTimer(this);
-    m_wsprPumpTimer->setTimerType(Qt::PreciseTimer);
-    m_wsprPumpTimer->setInterval(5);
-    connect(m_wsprPumpTimer, &QTimer::timeout,
-            this, &AudioEngine::pumpWsprBeacon);
+    m_generatedPumpTimer = new QTimer(this);
+    m_generatedPumpTimer->setTimerType(Qt::PreciseTimer);
+    m_generatedPumpTimer->setInterval(5);
+    connect(m_generatedPumpTimer, &QTimer::timeout,
+            this, &AudioEngine::pumpGeneratedSource);
     loadClientEqSettings();      // restore persisted bands before first audio
     loadClientCompSettings();    // restore persisted comp params + chain order
     loadClientGateRxSettings();  // restore persisted RX gate params
@@ -10921,68 +10921,95 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
 
 void AudioEngine::startWsprPump(const TxCoordinator::Context& context)
 {
-    if (!context.permitsDispatch(TxCoordinator::monotonicMs())) {
-        return;
-    }
-    m_wsprContext = context;
-    // Suppress the local mic capture path for the whole frame. onTxAudioReady()
-    // only bails out on m_daxTxMode; the WSPR feed passes
-    // markExternalSource=false (it is not TCI, and claiming so would corrupt
-    // the TCI-active diagnostics), so without this the mic path keeps building
-    // TX packets that share and advance m_txPacketCount with the WSPR dax_tx
-    // packets — two producers interleaving on one UDP path to the radio, with a
-    // scrambled packet-count sequence. The PipeWire DAX route happens to hold
-    // the mic silent, which is why this only bites on Windows and on Linux
-    // without PipeWire. Save/restore mirrors the AX.25 TX path.
-    if (!m_wsprSavedDaxTxMode) {
-        m_wsprPreviousDaxTxMode = isDaxTxMode();
-        m_wsprSavedDaxTxMode = true;
-    }
-    setDaxTxMode(true);
-    m_wsprPumpedFrames = 0;
-    m_wsprPumpClock.start();
-    m_wsprPumpTimer->start();
+    startGeneratedPump(m_wsprBeacon.get(), context);
 }
 
 void AudioEngine::stopWsprPumpIfCurrent(const TxCoordinator::Context& context)
 {
-    if (m_wsprContext.sameContext(context)) {
-        stopWsprPump();
-    }
+    stopGeneratedPumpIfCurrent(context);
 }
 
 void AudioEngine::stopWsprPump()
 {
-    m_wsprPumpTimer->stop();
-    m_wsprPumpClock.invalidate();
-    m_wsprPumpedFrames = 0;
-    m_wsprContext = {};
-    m_txFloatAccumulator.clear();
-    // The forced WSPR feed buffers in the radio-native int16 route, so drop that
-    // residue too — a stop mid-symbol otherwise leaves a partial packet to be
-    // prepended to whatever fills the DAX TX stream next.
-    m_daxPreTxBuffer.clear();
-    // Guarded so the early-return callers in pumpWsprBeacon() (and a queued
-    // stop that lands after another one already ran) cannot clobber a genuine
-    // DAX TX mode with a stale saved value.
-    if (m_wsprSavedDaxTxMode) {
-        setDaxTxMode(m_wsprPreviousDaxTxMode);
-        m_wsprSavedDaxTxMode = false;
+    // Only the beacon's own pump, never another source's.
+    if (m_generatedSource == nullptr || m_generatedSource == m_wsprBeacon.get()) {
+        stopGeneratedPump();
     }
 }
 
-void AudioEngine::pumpWsprBeacon()
+void AudioEngine::startGeneratedPump(GeneratedTxSource* source, const TxCoordinator::Context& context)
 {
-    if (!m_wsprBeacon || !m_wsprBeacon->isActive()
-        || !m_wsprPumpClock.isValid()
-        || !m_wsprContext.permitsDispatch(TxCoordinator::monotonicMs())) {
-        stopWsprPump();
+    if (source == nullptr || !context.permitsDispatch(TxCoordinator::monotonicMs())) {
+        return;
+    }
+    // One pump, one source: a different source asking while another is being
+    // pumped is refused, so two generators can never interleave on one stream.
+    if (m_generatedSource != nullptr && m_generatedSource != source
+        && m_generatedPumpTimer->isActive()) {
+        return;
+    }
+    m_generatedSource = source;
+    m_generatedContext = context;
+    // Suppress the local mic capture path for the whole frame. onTxAudioReady()
+    // only bails out on m_daxTxMode; the generated feed passes
+    // markExternalSource=false (it is not TCI, and claiming so would corrupt
+    // the TCI-active diagnostics), so without this the mic path keeps building
+    // TX packets that share and advance m_txPacketCount with the generated dax_tx
+    // packets — two producers interleaving on one UDP path to the radio, with a
+    // scrambled packet-count sequence. The PipeWire DAX route happens to hold
+    // the mic silent, which is why this only bites on Windows and on Linux
+    // without PipeWire. Save/restore mirrors the AX.25 TX path.
+    if (!m_generatedSavedDaxTxMode) {
+        m_generatedPreviousDaxTxMode = isDaxTxMode();
+        m_generatedSavedDaxTxMode = true;
+    }
+    setDaxTxMode(true);
+    m_generatedPumpedFrames = 0;
+    m_generatedPumpClock.start();
+    m_generatedPumpTimer->start();
+}
+
+void AudioEngine::stopGeneratedPumpIfCurrent(const TxCoordinator::Context& context)
+{
+    if (m_generatedContext.sameContext(context)) {
+        stopGeneratedPump();
+    }
+}
+
+void AudioEngine::stopGeneratedPump()
+{
+    m_generatedPumpTimer->stop();
+    m_generatedPumpClock.invalidate();
+    m_generatedPumpedFrames = 0;
+    m_generatedContext = {};
+    m_generatedSource = nullptr;
+    m_txFloatAccumulator.clear();
+    // The forced generated feed buffers in the radio-native int16 route, so drop that
+    // residue too — a stop mid-symbol otherwise leaves a partial packet to be
+    // prepended to whatever fills the DAX TX stream next.
+    m_daxPreTxBuffer.clear();
+    // Guarded so the early-return callers in pumpGeneratedSource() (and a queued
+    // stop that lands after another one already ran) cannot clobber a genuine
+    // DAX TX mode with a stale saved value.
+    if (m_generatedSavedDaxTxMode) {
+        setDaxTxMode(m_generatedPreviousDaxTxMode);
+        m_generatedSavedDaxTxMode = false;
+    }
+}
+
+void AudioEngine::pumpGeneratedSource()
+{
+    GeneratedTxSource* const source = m_generatedSource;
+    if (source == nullptr || !source->isActive()
+        || !m_generatedPumpClock.isValid()
+        || !m_generatedContext.permitsDispatch(TxCoordinator::monotonicMs())) {
+        stopGeneratedPump();
         return;
     }
 
-    const qint64 targetFrames = WsprBeacon::framesForElapsedNanoseconds(
-        m_wsprPumpClock.nsecsElapsed());
-    const qint64 dueFrames = targetFrames - m_wsprPumpedFrames;
+    const qint64 targetFrames = GeneratedTxSource::framesForElapsedNanoseconds(
+        m_generatedPumpClock.nsecsElapsed(), source->sampleRate());
+    const qint64 dueFrames = targetFrames - m_generatedPumpedFrames;
     if (dueFrames <= 0) {
         return;
     }
@@ -10992,42 +11019,41 @@ void AudioEngine::pumpWsprBeacon()
     // wall clock — it does not shift symbol timing within the frame. This
     // thread also carries the RX DSP chain, where a >100 ms hiccup (model
     // load under m_dspMutex, device change, load spike) is ordinary, and
-    // aborting would cost the operator the whole 111.6 s frame plus a
-    // two-minute wait for the next slot. Only give up once the lag exceeds
-    // what a WSPR decoder tolerates against the slot boundary (~1 s).
-    constexpr qint64 kMaximumRecoverableFrames = WsprBeacon::kSampleRate;
-    if (dueFrames > kMaximumRecoverableFrames) {
+    // aborting would cost the operator the whole frame plus the wait for the
+    // next slot. Only give up once the lag exceeds what the source's decoder
+    // tolerates against the slot boundary (WSPR ~1 s).
+    if (dueFrames > source->maxRecoverableLagFrames()) {
         qCWarning(lcAudio)
-            << "AudioEngine: WSPR pacing deadline missed by"
-            << dueFrames << "frames; aborting beacon";
-        m_wsprBeacon->stop();
-        stopWsprPump();
+            << "AudioEngine: generated TX pacing deadline missed by"
+            << dueFrames << "frames; aborting";
+        source->stop();
+        stopGeneratedPump();
         return;
     }
 
     // Drain a backlog over several ticks so one catch-up never bursts more
-    // than ~340 ms (half a symbol) of packets at the radio in a single go.
-    constexpr qint64 kMaximumCatchUpFrames = WsprBeacon::kFramesPerSymbol / 2;
+    // than the source's catch-up limit (WSPR: ~340 ms, half a symbol) of
+    // packets at the radio in a single go.
     const int frames = static_cast<int>(
-        std::min(dueFrames, kMaximumCatchUpFrames));
+        std::min<qint64>(dueFrames, source->maxCatchUpFrames()));
     // Straight to float. This used to generate int16 and divide by 32768 right
     // back into float, which bought nothing and cost an undithered
     // quantization of a pure tone — the one signal for which quantization
     // error is harmonically correlated rather than noise-like.
-    m_wsprFloatScratch.resize(
+    m_generatedFloatScratch.resize(
         frames * 2 * static_cast<int>(sizeof(float)));
-    // process() leaves the buffer untouched if the beacon was stopped from the
+    // process() leaves the buffer untouched if the source was stopped from the
     // GUI thread since the isActive() check above, and QByteArray::resize does
     // not initialize the bytes it adds. Clear first so a stop landing inside
     // that window can never put uninitialized memory on the air.
-    m_wsprFloatScratch.fill('\0');
-    m_wsprBeacon->process(
-        reinterpret_cast<float*>(m_wsprFloatScratch.data()), frames, 2);
+    m_generatedFloatScratch.fill('\0');
+    source->process(
+        reinterpret_cast<float*>(m_generatedFloatScratch.data()), frames, 2);
     // The one EngineGenerated source in the tree: a WSPR frame keys for 111.6 s
     // with nobody at the microphone, so the mic slider must not move it.
-    feedDaxTxAudioInternal(m_wsprFloatScratch, false, true,
-                           TxAudioSource::EngineGenerated, m_wsprContext);
-    m_wsprPumpedFrames += frames;
+    feedDaxTxAudioInternal(m_generatedFloatScratch, false, true,
+                           TxAudioSource::EngineGenerated, m_generatedContext);
+    m_generatedPumpedFrames += frames;
 }
 
 void AudioEngine::feedDecodedSpeech(const QByteArray& pcm)
