@@ -2653,6 +2653,26 @@ QString RxApplet::currentRxAntennaChoice() const
                                : m_kiwiSdrManager->virtualAntennaToken(profileId);
 }
 
+QString RxApplet::nextRxAntennaChoice() const
+{
+    if (!m_slice) { return {}; }
+    const QStringList choices = rxAntennaChoices();
+    const QString current = currentRxAntennaChoice();
+    const int at = static_cast<int>(choices.indexOf(current));
+    for (int step = 1; step <= choices.size(); ++step) {
+        const QString& choice = choices.at((at + step) % choices.size());
+        const QString profileId = m_kiwiSdrManager
+            ? m_kiwiSdrManager->profileIdForVirtualAntennaToken(choice)
+            : QString();
+        const int user = profileId.isEmpty()
+            ? -1 : m_kiwiSdrManager->assignedSliceForProfile(profileId);
+        if (choice != current && (user < 0 || user == m_slice->sliceId())) {
+            return choice;
+        }
+    }
+    return {};
+}
+
 QStringList RxApplet::txAntennaOptions() const
 {
     if (m_radioModel && m_radioModel->isConnected()

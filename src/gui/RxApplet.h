@@ -109,6 +109,7 @@ public:
     QStringList rxAntennaChoices() const { return withKiwiReceivers(rxAntennaOptions()); }
     QStringList txAntennaChoices() const { return txAntennaOptions(); }
     QString currentRxAntennaChoice() const;
+    QString nextRxAntennaChoice() const;
     bool selectRxAntenna(const QString& token);
     bool selectTxAntenna(const QString& token);
 

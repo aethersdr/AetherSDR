@@ -652,16 +652,20 @@ void MainWindow::registerControlActions()
                                    if (n <= choices.size()) pickAntenna(tx, choices.at(n - 1));
                                    return;
                                }
-                               const int at = choices.indexOf(tx ? s->txAntenna()
-                                                              : rxApplet()->currentRxAntennaChoice());
-                               pickAntenna(tx, choices.at((at + 1) % choices.size()));
+                               if (!tx) {
+                                   pickAntenna(false, rxApplet()->nextRxAntennaChoice());
+                                   return;
+                               }
+                               const int at = choices.indexOf(s->txAntenna());
+                               pickAntenna(true, choices.at((at + 1) % choices.size()));
                            })
                     .inMidiCategory(ap.midiCategory)
                     .transmitSetup(ap.tx)
-                    .when([this, antennaChoices, canTransmit, notKeyed, tx, n] {
+                    .when([this, rxApplet, antennaChoices, canTransmit, notKeyed, tx, n] {
                         return m_radioModel.isConnected() && activeSlice()
                             && (!tx || (canTransmit() && notKeyed()))
-                            && antennaChoices(tx).size() >= (n == 0 ? 2 : n);
+                            && antennaChoices(tx).size() >= (n == 0 ? 2 : n)
+                            && (tx || n > 0 || !rxApplet()->nextRxAntennaChoice().isEmpty());
                     }));
     }
 

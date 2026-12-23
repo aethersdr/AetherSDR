@@ -198,6 +198,78 @@ private slots:
         QVERIFY(!rx.selectRxAntenna(kiwi));
     }
 
+    void nextRxAntennaSkipsReceiversOtherSlicesUse()
+    {
+        RadioModel model;
+        auto backend = std::make_unique<FilterBackend>();
+        FilterBackend* source = backend.get();
+        source->caps.canTransmit = true;
+        model.setBackendForTest(std::move(backend), QStringLiteral("test"));
+        SliceDelta initial;
+        initial.rxAntenna = "ANT1"; initial.rxAntennaList = QStringList{"ANT1", "ANT2"};
+        emit source->sliceChanged(3, initial);
+        SliceModel* slice = model.slice(3);
+        QVERIFY(slice);
+
+        KiwiSdrManager receivers(nullptr, std::make_shared<SilentCredentialStore>());
+        for (const KiwiSdrAntennaProfile& saved : receivers.profiles()) {
+            receivers.removeProfile(saved.id);
+        }
+        const QString first = receivers.addProfile("First", "one.example.test:8073");
+        const QString second = receivers.addProfile("Second", "two.example.test:8073");
+        const QString firstToken = receivers.virtualAntennaToken(first);
+        const QString secondToken = receivers.virtualAntennaToken(second);
+        const auto assign = [&receivers](int sliceId, const QString& id) {
+            receivers.assignSliceToProfile(sliceId, id, 14.1, "USB", 100, 2800, "", "20m", 600);
+        };
+        RxApplet rx;
+        QVERIFY(rx.nextRxAntennaChoice().isEmpty());
+        rx.setSlice(slice);
+        rx.setRadioModel(&model);
+        rx.setKiwiSdrManager(&receivers);
+        connect(&rx, &RxApplet::kiwiRxAntennaSelected, &receivers, assign);
+        connect(&rx, &RxApplet::flexRxAntennaSelected, &receivers,
+                &KiwiSdrManager::clearSliceAssignment);
+        const QStringList all = rx.rxAntennaChoices();
+        QCOMPARE(all.size(), 4);
+        const auto cycle = [&rx](int presses) {
+            QStringList heard;
+            for (int i = 0; i < presses; ++i) {
+                rx.selectRxAntenna(rx.nextRxAntennaChoice());
+                heard.append(rx.currentRxAntennaChoice());
+            }
+            return heard;
+        };
+
+        QCOMPARE(cycle(4), (QStringList{all.at(1), all.at(2), all.at(3), all.at(0)}));
+
+        assign(5, first);
+        QCOMPARE(rx.rxAntennaChoices(), all);
+        QCOMPARE(cycle(3), (QStringList{"ANT2", secondToken, "ANT1"}));
+        QCOMPARE(receivers.assignedSliceForProfile(first), 5);
+
+        assign(6, second);
+        QCOMPARE(cycle(2), (QStringList{"ANT2", "ANT1"}));
+        QCOMPARE(receivers.assignedSliceForProfile(first), 5);
+        QCOMPARE(receivers.assignedSliceForProfile(second), 6);
+
+        SliceModel onePort(7);
+        SliceDelta single;
+        single.rxAntenna = "ANT1"; single.rxAntennaList = QStringList{"ANT1"};
+        onePort.applyChanges(single);
+        RxApplet onePortRx;
+        onePortRx.setAntennaList({"ANT1"});
+        onePortRx.setSlice(&onePort);
+        onePortRx.setKiwiSdrManager(&receivers);
+        QCOMPARE(onePortRx.rxAntennaChoices(), (QStringList{"ANT1", firstToken, secondToken}));
+        QVERIFY(onePortRx.nextRxAntennaChoice().isEmpty());
+
+        QVERIFY(rx.selectRxAntenna(firstToken));
+        QCOMPARE(receivers.assignedSliceForProfile(first), 3);
+        receivers.removeProfile(first);
+        receivers.removeProfile(second);
+    }
+
     void captureActionUsesLiveCapabilityAndModelIntent()
     {
         RadioModel model;
