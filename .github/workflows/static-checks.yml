@@ -162,6 +162,23 @@ jobs:
 
           exit "$fail"
 
+      # A static and an AETHER_SHARED_CORE build must compile with the same
+      # flags, or ccache cannot reuse the objects of one in the other. Two more
+      # configures, nothing compiled. In this job because it needs Qt; the
+      # checker's self-test is in Static checks.
+      - name: Static and shared builds compile with the same flags
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -eu
+          for core in OFF ON; do
+            cmake -B "/tmp/cfg-flags-$core" -S . -G Ninja \
+                  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+                  -DAETHER_SHARED_CORE="$core" > "/tmp/flags-$core.log" 2>&1 \
+              || { echo "::error::AETHER_SHARED_CORE=$core failed to configure"; tail -30 "/tmp/flags-$core.log"; exit 1; }
+          done
+          python3 tools/check_shared_core_flags.py /tmp/cfg-flags-OFF /tmp/cfg-flags-ON
+
   static-checks:
     name: Static checks
     runs-on: ubuntu-latest
@@ -300,6 +317,12 @@ jobs:
       - name: WDSP test-links checker self-test
         if: ${{ !cancelled() }}
         run: python tools/test_check_wdsp_test_links.py
+
+      # The checker itself runs in the `Sanitizer option configures` job, which
+      # has Qt.
+      - name: Shared-core flags checker self-test
+        if: ${{ !cancelled() }}
+        run: python tools/test_check_shared_core_flags.py
 
       # ── #5262 M2: the capability descriptor's boolean population is FROZEN.
       # A new capability lands as a per-feature record (std::optional<Record>:
