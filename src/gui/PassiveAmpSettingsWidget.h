@@ -15,6 +15,7 @@ class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QSpinBox;
 
 namespace AetherSDR {
 
@@ -45,6 +46,11 @@ public:
     QLineEdit* nameEdit() const { return m_nameEdit; }
     QLabel* radioLabel() const { return m_radioLabel; }
     QPushButton* bindRadioButton() const { return m_bindRadioButton; }
+    QCheckBox* measureCheck() const { return m_measureCheck; }
+    QSpinBox* feedbackAttSpin() const { return m_feedbackAttSpin; }
+    QDoubleSpinBox* portLossSpin() const { return m_portLossSpin; }
+    QDoubleSpinBox* couplingSpin() const { return m_couplingSpin; }
+    QLabel* measureNote() const { return m_measureNote; }
 
     // Re-reads the model into the fields.
     void reload();
@@ -54,6 +60,7 @@ private:
     // Applies `edit` to the model's config; a preset figure turns it into Manual configuration.
     void editConfig(const std::function<void(PassiveAmpConfig&)>& edit, bool presetFigure);
     void updateNotes();
+    void updateMeasure();
     const PassiveAmpPreset* presetById(const QString& id) const;
 
     QPointer<PassiveAmpModel> m_model;
@@ -74,6 +81,11 @@ private:
     QHash<QString, QCheckBox*> m_bandCovered;
     QHash<QString, QDoubleSpinBox*> m_bandGain;
     QHash<QString, QDoubleSpinBox*> m_bandNominal;
+    QCheckBox* m_measureCheck{nullptr};
+    QSpinBox* m_feedbackAttSpin{nullptr};
+    QDoubleSpinBox* m_portLossSpin{nullptr};
+    QDoubleSpinBox* m_couplingSpin{nullptr};
+    QLabel* m_measureNote{nullptr};
 };
 
 } // namespace AetherSDR

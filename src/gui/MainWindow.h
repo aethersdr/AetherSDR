@@ -982,6 +982,13 @@ private:
     // the new one is built, so no duplicates. Guarded anyway - see the body.
     void wireBackendSeam(AetherSDR::IRadioBackend* backend);
     void wirePureSignalApplet(AetherSDR::IRadioBackend* backend);
+    // The passive amplifier's output measured through the radio's feedback
+    // input, when the backend offers it (hl2.psmeasure).
+    void wirePassiveAmpFeedback(AetherSDR::IRadioBackend* backend);
+    void sendPassiveAmpFeedbackRequest(bool force);
+    QPointer<AetherSDR::IRadioBackend> m_passiveAmpFeedbackBackend;
+    QVector<QMetaObject::Connection> m_passiveAmpFeedbackConnections;
+    QVariantMap m_passiveAmpFeedbackSent;
     void noteBandRecallForPan(const QString& panId);
     void wirePanadapter(PanadapterApplet* applet);
     // Display panel → "Clone to all Pans": every Display setting from `source`

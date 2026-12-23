@@ -12272,6 +12272,15 @@ target_include_directories(hl2_puresignal_test PRIVATE src)
 target_link_libraries(hl2_puresignal_test PRIVATE aethercore Qt6::Core)
 add_test(NAME hl2_puresignal_test COMMAND hl2_puresignal_test)
 
+# Output power from the PureSignal feedback: window meter, refusals, dBFS to
+# dBm, and measure-only against a real offline TXA channel. Socket-free.
+add_executable(hl2_ps_power_meter_test
+    tests/hl2_ps_power_meter_test.cpp
+)
+target_include_directories(hl2_ps_power_meter_test PRIVATE src)
+target_link_libraries(hl2_ps_power_meter_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_ps_power_meter_test COMMAND hl2_ps_power_meter_test)
+
 # Private disk profile, child-process restart, injected link edges and applet
 # error presentation. MetisClient is never started: no socket or peer.
 add_executable(hl2_puresignal_state_test tests/hl2_puresignal_state_test.cpp

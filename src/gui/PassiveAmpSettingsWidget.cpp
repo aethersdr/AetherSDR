@@ -14,6 +14,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -233,6 +234,69 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
     }
     vbox->addWidget(bands);
 
+    auto* measure = new QGroupBox(tr("Measured output"), this);
+    auto* measureGrid = new QGridLayout(measure);
+    measureGrid->setHorizontalSpacing(12);
+    measureGrid->setVerticalSpacing(4);
+    m_measureCheck = new QCheckBox(tr("Measure output from the PureSignal feedback"), measure);
+    m_measureCheck->setObjectName(QStringLiteral("passiveAmpMeasureFeedback"));
+    m_measureCheck->setAccessibleName(tr("Measure output from the PureSignal feedback"));
+    measureGrid->addWidget(m_measureCheck, 0, 0, 1, 2);
+    m_feedbackAttSpin = new QSpinBox(measure);
+    m_feedbackAttSpin->setObjectName(QStringLiteral("passiveAmpFeedbackAtt"));
+    m_feedbackAttSpin->setSuffix(tr(" dB"));
+    m_feedbackAttSpin->setSpecialValueText(tr("Default"));
+    m_feedbackAttSpin->setKeyboardTracking(false);
+    m_feedbackAttSpin->setAccessibleName(tr("Feedback attenuation"));
+    m_portLossSpin = makeSpin(measure, -0.1, 60, 0.1, 1, tr(" dB"),
+        QStringLiteral("passiveAmpFeedbackPortLoss"), tr("Feedback port loss"),
+        tr("Loss between the radio's feedback port and its antenna connector reference."));
+    m_portLossSpin->setSpecialValueText(tr("Not entered (0 dB)"));
+    m_couplingSpin = makeSpin(measure, 0, 80, 0.1, 1, tr(" dB"),
+        QStringLiteral("passiveAmpSamplerCoupling"), tr("Sampler coupling"),
+        tr("The sampler's coupling factor at the amplifier output."));
+    m_couplingSpin->setSpecialValueText(tr("Not entered (%1 dB)")
+        .arg(PassiveAmpConfig::kDefaultSamplerCouplingDb, 0, 'f', 0));
+    const QList<std::pair<QString, QWidget*>> measureRows = {
+        {tr("Feedback attenuation:"), m_feedbackAttSpin},
+        {tr("Feedback port loss:"), m_portLossSpin},
+        {tr("Sampler coupling:"), m_couplingSpin},
+    };
+    int measureRow = 1;
+    for (const auto& [caption, field] : measureRows) {
+        auto* label = new QLabel(caption, measure);
+        label->setBuddy(field);
+        measureGrid->addWidget(label, measureRow, 0);
+        measureGrid->addWidget(field, measureRow, 1);
+        ++measureRow;
+    }
+    m_measureNote = new QLabel(measure);
+    m_measureNote->setObjectName(QStringLiteral("passiveAmpMeasureNote"));
+    m_measureNote->setWordWrap(true);
+    measureGrid->addWidget(m_measureNote, measureRow, 0, 1, 2);
+    vbox->addWidget(measure);
+    connect(m_measureCheck, &QCheckBox::toggled, this, [this](bool on) {
+        editConfig([on](PassiveAmpConfig& c) { c.measureFromFeedback = on; }, false);
+    });
+    connect(m_feedbackAttSpin, &QSpinBox::valueChanged, this, [this](int v) {
+        const bool unset = v == m_feedbackAttSpin->minimum();
+        editConfig([unset, v](PassiveAmpConfig& c) {
+            c.feedbackAttenuationDb = unset ? std::nullopt : std::optional<int>(v);
+        }, false);
+    });
+    connect(m_portLossSpin, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        const bool unset = v < 0.0;
+        editConfig([unset, v](PassiveAmpConfig& c) {
+            c.feedbackPortLossDb = unset ? std::nullopt : std::optional<double>(v);
+        }, false);
+    });
+    connect(m_couplingSpin, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        const bool unset = v <= 0.0;
+        editConfig([unset, v](PassiveAmpConfig& c) {
+            c.samplerCouplingDb = unset ? std::nullopt : std::optional<double>(v);
+        }, false);
+    });
+
     m_validityLabel = new QLabel(this);
     m_validityLabel->setObjectName(QStringLiteral("passiveAmpValidity"));
     m_validityLabel->setWordWrap(true);
@@ -263,6 +327,10 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
     if (m_model) {
         connect(m_model, &PassiveAmpModel::configChanged, this, &PassiveAmpSettingsWidget::reload);
         connect(m_model, &PassiveAmpModel::stateChanged, this, &PassiveAmpSettingsWidget::updateNotes);
+        connect(m_model, &PassiveAmpModel::feedbackMeasureChanged, this,
+                &PassiveAmpSettingsWidget::updateMeasure);
+        connect(m_model, &PassiveAmpModel::stateChanged, this,
+                &PassiveAmpSettingsWidget::updateMeasure);
     }
     reload();
 }
@@ -303,8 +371,59 @@ void PassiveAmpSettingsWidget::reload()
         nominal->setValue(c.bandNominalWatts.value(band, 0.0));
         nominal->setEnabled(covered);
     }
+    m_measureCheck->setChecked(c.measureFromFeedback);
+    m_portLossSpin->setValue(c.feedbackPortLossDb.value_or(m_portLossSpin->minimum()));
+    m_couplingSpin->setValue(c.samplerCouplingDb.value_or(m_couplingSpin->minimum()));
     m_loading = false;
     updateNotes();
+    updateMeasure();
+}
+
+void PassiveAmpSettingsWidget::updateMeasure()
+{
+    if (!m_model) {
+        return;
+    }
+    const PassiveAmpConfig& c = m_model->config();
+    const PassiveAmpModel::FeedbackMeasure& fm = m_model->feedbackMeasure();
+    {
+        // The range is the radio's; until it reports one, only Default is offered.
+        const QSignalBlocker block(m_feedbackAttSpin);
+        const int lo = fm.attMax > fm.attMin ? fm.attMin : 0;
+        const int hi = fm.attMax > fm.attMin ? fm.attMax : 0;
+        m_feedbackAttSpin->setRange(lo - 1, hi);
+        m_feedbackAttSpin->setValue(c.feedbackAttenuationDb
+            ? std::clamp(*c.feedbackAttenuationDb, lo, hi) : lo - 1);
+    }
+    const QString attHelp = tr("Fixed while measuring: more attenuation keeps a strong "
+                               "sampler signal below overload. Default is the most attenuation.");
+    const QString unavailable = m_model->connectedRadio().isEmpty()
+        ? tr("Connect a radio with a PureSignal feedback input to measure the output.")
+        : tr("The connected radio has no PureSignal feedback input to measure from.");
+    const QList<QWidget*> fields = {m_measureCheck, m_feedbackAttSpin, m_portLossSpin,
+                                    m_couplingSpin};
+    for (QWidget* field : fields) {
+        field->setEnabled(fm.available);
+    }
+    m_measureCheck->setAccessibleDescription(fm.available
+        ? tr("Off by default. The radio's PureSignal receivers read the amplifier output "
+             "through a sampler; nothing is corrected and what is transmitted does not "
+             "change. It uses two receivers while on.")
+        : unavailable);
+    m_measureCheck->setToolTip(m_measureCheck->accessibleDescription());
+    m_feedbackAttSpin->setAccessibleDescription(fm.available ? attHelp : unavailable);
+    m_feedbackAttSpin->setToolTip(m_feedbackAttSpin->accessibleDescription());
+
+    QString note;
+    if (!fm.available) {
+        note = unavailable;
+    } else if (c.measureFromFeedback && !fm.measuring && !fm.reason.isEmpty()) {
+        note = tr("Not measuring: %1").arg(fm.reason);
+    } else if (c.measureFromFeedback && !c.feedbackCalibrated()) {
+        note = tr("The measured output is uncalibrated until the feedback port loss and the "
+                  "sampler coupling are entered.");
+    }
+    setNote(m_measureNote, note);
 }
 
 void PassiveAmpSettingsWidget::choosePreset(int index)

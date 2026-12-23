@@ -138,8 +138,11 @@ void PassiveAmpApplet::refresh()
     const QString gainSource = passiveAmpGainSourceText(e.gain);
     if (e.available) {
         setLabelText(m_outputLabel, tr("Output %1 W").arg(e.watts, 0, 'f', 0));
-        setLabelDetail(m_outputLabel, e.measured
+        setLabelDetail(m_outputLabel, e.measured && e.measuredCalibrated
             ? tr("Measured at the amplifier output.")
+            : e.measured
+            ? tr("Measured at the amplifier output, uncalibrated: enter the feedback port "
+                 "loss and the sampler coupling in the amplifier's settings.")
             : tr("Calculated from the radio's forward power and the gain on %1 "
                  "(%2 dB; gain source: %3).")
                   .arg(m_model->band()).arg(e.gain.db, 0, 'f', 1).arg(gainSource));

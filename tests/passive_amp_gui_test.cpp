@@ -25,6 +25,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRect>
+#include <QSpinBox>
 #include <QTest>
 
 #include <cmath>
@@ -276,6 +277,13 @@ void applet()
            output->text() == QStringLiteral("Output 88 W")
            && output->toolTip().startsWith(QStringLiteral("Measured"))
            && output->accessibleDescription() == output->toolTip(), output->text().toStdString());
+    report("applet: a calibrated measurement does not say uncalibrated",
+           !output->toolTip().contains(QStringLiteral("uncalibrated")));
+    model.setMeasuredOutput(87.0, false);
+    report("applet: an uncalibrated measurement says so",
+           output->text() == QStringLiteral("Output 87 W")
+           && output->toolTip().contains(QStringLiteral("uncalibrated"))
+           && output->accessibleDescription() == output->toolTip());
 }
 
 // Bounding box of the pixels that differ; empty when the images match.
@@ -349,6 +357,20 @@ void meters()
     sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
     report("S-meter: power marked as measured",
            sMeter.accessibleValueText().contains(QStringLiteral("measured amplifier output")));
+    report("S-meter: a calibrated measurement does not say uncalibrated",
+           !sMeter.toolTip().contains(QStringLiteral("uncalibrated")));
+    sMeter.setTxPowerQualifier(TxPowerQualifier::MeasuredUncalibrated);
+    report("S-meter: an uncalibrated measurement says so in value, tooltip and description",
+           sMeter.accessibleValueText().contains(QStringLiteral("uncalibrated"))
+           && sMeter.toolTip().contains(QStringLiteral("uncalibrated"))
+           && sMeter.toolTip().contains(QStringLiteral("sampler coupling"))
+           && sMeter.accessibleDescription() == sMeter.toolTip());
+    {
+        const QImage measuredUncal = sMeter.grab().toImage();
+        sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
+        report("S-meter: no estimate mark on an uncalibrated measurement",
+               sMeter.grab().toImage() == measuredUncal);
+    }
     sMeter.setTxPowerQualifier(TxPowerQualifier::None);
     report("S-meter: mark cleared with the source",
            sMeter.accessibleValueText() == QStringLiteral("Transmit power, 100 watts")
@@ -388,6 +410,12 @@ void meters()
     cross.setTxPowerQualifier(TxPowerQualifier::Measured);
     report("cross-needle: a measured reading paints exactly as a plain one",
            crossFace(1.0f) == crossPlain);
+    cross.setTxPowerQualifier(TxPowerQualifier::MeasuredUncalibrated);
+    report("cross-needle: an uncalibrated measurement paints as a plain one, says so",
+           crossFace(1.0f) == crossPlain
+           && cross.accessibleValueText().contains(QStringLiteral("uncalibrated"))
+           && cross.toolTip().contains(QStringLiteral("uncalibrated"))
+           && cross.accessibleDescription() == cross.toolTip());
     cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
     const QRect crossMark = differingPixels(crossPlain, crossFace(1.0f));
     report("cross-needle: an estimate is marked on the face", !crossMark.isEmpty());
@@ -411,6 +439,44 @@ void meters()
            cross.accessibleDescription() == crossDescription);
 }
 
+void measureForm()
+{
+    PassiveAmpModel model;
+    model.setConfig(PassiveAmpConfig{});
+    model.setPresent(true);
+    PassiveAmpSettingsWidget form(&model, {});
+    report("measure: off by default", !form.measureCheck()->isChecked());
+    report("measure: dimmed with a stated reason without a feedback input",
+           !form.measureCheck()->isEnabled() && !form.portLossSpin()->isEnabled()
+           && form.measureCheck()->accessibleDescription().contains(QStringLiteral("Connect a radio"))
+           && form.measureNote()->isVisibleTo(&form));
+    model.setConnectedRadio({QStringLiteral("flex"), QStringLiteral("F1"), QStringLiteral("Flex")});
+    report("measure: another radio says it has no feedback input",
+           form.measureCheck()->accessibleDescription().contains(QStringLiteral("no PureSignal")));
+    model.setFeedbackMeasure({true, false, QString(), -28, 31});
+    report("measure: enabled when the radio offers it",
+           form.measureCheck()->isEnabled() && form.feedbackAttSpin()->isEnabled()
+           && form.feedbackAttSpin()->minimum() == -29 && form.feedbackAttSpin()->maximum() == 31
+           && form.feedbackAttSpin()->value() == -29);
+    form.measureCheck()->setChecked(true);
+    report("measure: the switch reaches the config", model.config().measureFromFeedback);
+    report("measure: uncalibrated until both figures are entered",
+           form.measureNote()->text().contains(QStringLiteral("uncalibrated")));
+    form.feedbackAttSpin()->setValue(18);
+    form.portLossSpin()->setValue(20.7);
+    report("measure: one figure is not enough",
+           model.config().feedbackPortLossDb && !model.config().feedbackCalibrated()
+           && model.config().feedbackAttenuationDb == 18);
+    form.couplingSpin()->setValue(54.0);
+    report("measure: both figures entered, the note clears",
+           model.config().feedbackCalibrated() && !form.measureNote()->isVisibleTo(&form));
+    form.portLossSpin()->setValue(form.portLossSpin()->minimum());
+    report("measure: the special value unsets a figure", !model.config().feedbackPortLossDb);
+    model.setFeedbackMeasure({true, false, QStringLiteral("Close receivers down to two"), -28, 31});
+    report("measure: the radio's refusal is shown",
+           form.measureNote()->text().contains(QStringLiteral("Close receivers down to two")));
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -429,6 +495,7 @@ int main(int argc, char** argv)
     routing();
     applet();
     meters();
+    measureForm();
 
     std::printf("\n%s (%d failed)\n", g_failed == 0 ? "ALL PASSED" : "FAILED", g_failed);
     return g_failed == 0 ? 0 : 1;

@@ -9,6 +9,7 @@
 #include "core/AppSettings.h"
 #include "core/PeripheralSettings.h"
 #include "gui/SharedTxMeterSelection.h"
+#include "models/MeterModel.h"
 #include "models/PassiveAmpModel.h"
 
 #include <QCoreApplication>
@@ -166,6 +167,194 @@ void measuredWins()
     report("model: fresh measurement wins", model.estimate().measured && near(model.estimate().watts, 90.0));
     model.clearMeasuredOutput();
     report("model: cleared measurement falls back to the estimate", !model.estimate().measured);
+}
+
+void feedbackSettings()
+{
+    PassiveAmpConfig c = referenceConfig();
+    report("feedback: measuring is off by default, figures unset",
+           !c.measureFromFeedback && !c.feedbackAttenuationDb && !c.feedbackPortLossDb
+           && !c.samplerCouplingDb && !c.feedbackCalibrated());
+    c.measureFromFeedback = true;
+    c.feedbackAttenuationDb = 20;
+    c.feedbackPortLossDb = 21.5;
+    report("feedback: one figure entered is not calibrated", !c.feedbackCalibrated());
+    c.samplerCouplingDb = 54.2;
+    report("feedback: both figures entered is calibrated", c.feedbackCalibrated());
+    report("feedback: json round trip", PassiveAmpConfig::fromJson(c.toJson()) == c);
+    PassiveAmpConfig unset = referenceConfig();
+    unset.measureFromFeedback = true;
+    const PassiveAmpConfig back = PassiveAmpConfig::fromJson(unset.toJson());
+    report("feedback: unset figures stay unset through json",
+           back == unset && !back.feedbackPortLossDb && !back.samplerCouplingDb
+           && !back.feedbackAttenuationDb);
+    c.samplerCouplingDb = 50.0;
+    report("feedback: a changed figure is a changed config", c != PassiveAmpConfig::fromJson(
+        [&] { PassiveAmpConfig d = c; d.samplerCouplingDb = 54.2; return d.toJson(); }()));
+}
+
+void feedbackRequest()
+{
+    PassiveAmpModel model;
+    PassiveAmpConfig c = referenceConfig();
+    model.setConfig(c);
+    model.setPresent(true);
+    model.setConnectedRadio({QStringLiteral("hl2"), QStringLiteral("R1"), QStringLiteral("HL2")});
+    QVariantMap r = model.feedbackMeasureRequest();
+    report("request: off until the operator turns measuring on",
+           !r.value(QStringLiteral("on")).toBool() && !r.contains(QStringLiteral("att"))
+           && near(r.value(QStringLiteral("couplingDb")).toDouble(), 55.0)
+           && near(r.value(QStringLiteral("portLossDb")).toDouble(), 0.0));
+    c = model.config();
+    c.measureFromFeedback = true;
+    c.feedbackAttenuationDb = 12;
+    c.feedbackPortLossDb = 20.7;
+    c.samplerCouplingDb = 54.0;
+    model.setConfig(c);
+    r = model.feedbackMeasureRequest();
+    report("request: on, with the entered figures",
+           r.value(QStringLiteral("on")).toBool() && r.value(QStringLiteral("att")).toInt() == 12
+           && near(r.value(QStringLiteral("portLossDb")).toDouble(), 20.7)
+           && near(r.value(QStringLiteral("couplingDb")).toDouble(), 54.0));
+    model.setInLine(false);
+    report("request: off while bypassed", !model.feedbackMeasureRequest().value("on").toBool());
+    model.setInLine(true);
+    model.setConnectedRadio({QStringLiteral("hl2"), QStringLiteral("R2"), QStringLiteral("other")});
+    report("request: off while another radio is connected",
+           !model.feedbackMeasureRequest().value("on").toBool());
+    model.setConnectedRadio({});
+    report("request: off with no radio", !model.feedbackMeasureRequest().value("on").toBool());
+}
+
+void measuredCalibration()
+{
+    PassiveAmpModel model;
+    model.setConfig(referenceConfig());
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.2, true);
+    model.setMeasuredOutput(70.0, false);
+    PassiveAmpEstimate e = model.estimate();
+    report("measured: an uncalibrated measurement still wins over the estimate",
+           e.measured && near(e.watts, 70.0) && !e.measuredCalibrated);
+    model.setMeasuredOutput(71.0, true);
+    e = model.estimate();
+    report("measured: a calibrated one is marked calibrated", e.measured && e.measuredCalibrated);
+}
+
+void meterFeedsModel()
+{
+    MeterModel meters;
+    MeterDef d;
+    d.index = 16;
+    d.source = QStringLiteral("TX");
+    d.name = QStringLiteral("EXTFWD");
+    d.unit = QStringLiteral("dBm");
+    meters.defineMeter(d);
+    PassiveAmpModel model;
+    model.setConfig(referenceConfig());
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.2, true);
+    QObject::connect(&meters, &MeterModel::externalOutputMeasured, &model,
+                     [&model](float w) { model.setMeasuredOutput(w, false); });
+    const bool fed = meters.updateValueByName(QStringLiteral("TX"), QStringLiteral("EXTFWD"), 50.0f);
+    const PassiveAmpEstimate e = model.estimate();
+    report("meter: TX:EXTFWD 50 dBm reaches the model as 100 W and wins over the estimate",
+           fed && e.measured && near(e.watts, 100.0, 1e-3), num(e.watts));
+    meters.removeMeter(16);
+    model.clearMeasuredOutput();
+    meters.updateValueByName(QStringLiteral("TX"), QStringLiteral("EXTFWD"), 50.0f);
+    report("meter: a withdrawn EXTFWD feeds nothing", !model.estimate().measured);
+}
+
+void gainLearner()
+{
+    PassiveAmpGainLearner l;
+    const QString b = QStringLiteral("40m");
+    for (int i = 0; i < PassiveAmpGainLearner::kMinSamples - 1; ++i) {
+        report("learner: nothing before kMinSamples", !l.observe(b, 14.0, 13.0));
+    }
+    const std::optional<double> g = l.observe(b, 14.0, 13.0);
+    report("learner: offers the band's gain after kMinSamples", g && near(*g, 13.0));
+    report("learner: an implausible sample is dropped", !l.observe(b, 14.0, 25.0)
+           && l.samples(b) == PassiveAmpGainLearner::kMinSamples);
+    const std::optional<double> moved = l.observe(b, 14.0, 14.0);
+    report("learner: moves by kAlpha per sample", moved && near(*moved, 13.2), num(moved.value_or(0)));
+    report("learner: bands are separate", !l.observe(QStringLiteral("20m"), 14.0, 13.0));
+}
+
+void modelLearnsGain()
+{
+    qint64 now = 0;
+    const auto setUp = [&now](PassiveAmpModel& model, PassiveAmpGainSource source) {
+        model.setClock([&now]() { return now; });
+        PassiveAmpConfig c = referenceConfig();
+        c.defaultGain.source = source;
+        model.setConfig(c);
+        model.setPresent(true);
+        model.setTxFrequencyMhz(7.1);
+    };
+    // 4 W in, 13 dB: 79.6 W out.
+    const double out = 4.0 * std::pow(10.0, 1.3);
+    const auto feed = [&now, out](PassiveAmpModel& model, double drive, bool calibrated,
+                                  double watts = -1.0) {
+        for (int i = 0; i < PassiveAmpGainLearner::kMinSamples + 2; ++i) {
+            now += 2000;
+            model.setRadioForwardInstant(drive);
+            model.setMeasuredOutput(watts < 0.0 ? out : watts, calibrated);
+        }
+    };
+    {
+        PassiveAmpModel model;
+        setUp(model, PassiveAmpGainSource::Datasheet);
+        feed(model, 4.0, true);
+        const PassiveAmpGain g = model.config().gainForBand(QStringLiteral("40m"));
+        report("learn: a datasheet gain becomes a measured 13.0 dB on 40m",
+               model.config().bandGain.contains(QStringLiteral("40m"))
+               && g.source == PassiveAmpGainSource::Measured && near(g.db, 13.0)
+               && g.date == QDate::currentDate(), num(g.db));
+    }
+    {
+        PassiveAmpModel model;
+        setUp(model, PassiveAmpGainSource::Datasheet);
+        feed(model, 4.0, false);
+        report("learn: nothing from an uncalibrated measurement",
+               !model.config().bandGain.contains(QStringLiteral("40m")));
+    }
+    {
+        PassiveAmpModel model;
+        setUp(model, PassiveAmpGainSource::User);
+        feed(model, 4.0, true);
+        report("learn: a gain the user entered is never overwritten",
+               !model.config().bandGain.contains(QStringLiteral("40m")));
+    }
+    {
+        PassiveAmpModel model;
+        setUp(model, PassiveAmpGainSource::Datasheet);
+        feed(model, 6.0, true, 6.0 * std::pow(10.0, 1.3));
+        report("learn: nothing while the drive is above the maximum input",
+               !model.config().bandGain.contains(QStringLiteral("40m")));
+    }
+    {
+        PassiveAmpModel model;
+        setUp(model, PassiveAmpGainSource::Datasheet);
+        feed(model, 4.0, true, 125.0);
+        report("learn: nothing at the saturation ceiling",
+               !model.config().bandGain.contains(QStringLiteral("40m")));
+    }
+    {
+        PassiveAmpModel model;
+        setUp(model, PassiveAmpGainSource::Datasheet);
+        for (int i = 0; i < PassiveAmpGainLearner::kMinSamples + 2; ++i) {
+            now += 10;
+            model.setRadioForwardInstant(4.0);  // the held peak
+            model.setRadioForwardInstant(2.0);  // the drive now, decaying
+            model.setMeasuredOutput(2.0 * std::pow(10.0, 1.3), true);
+        }
+        report("learn: nothing while the drive decays under its held peak",
+               !model.config().bandGain.contains(QStringLiteral("40m")));
+    }
 }
 
 void validity()
@@ -520,6 +709,12 @@ int main(int argc, char** argv)
     perBandOverride();
     perBandNominal();
     measuredWins();
+    feedbackSettings();
+    feedbackRequest();
+    measuredCalibration();
+    meterFeedsModel();
+    gainLearner();
+    modelLearnsGain();
     validity();
     bandWindows();
     settingsRoundTrip();

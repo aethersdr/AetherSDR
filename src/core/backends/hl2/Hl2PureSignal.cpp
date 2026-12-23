@@ -158,6 +158,8 @@ Hl2PureSignal::Hl2PureSignal(Hl2TxDsp* tx, QObject* parent)
     : QObject(parent), m_tx(tx)
 {
     qRegisterMetaType<Hl2PureSignalStatus>("AetherSDR::hl2::Hl2PureSignalStatus");
+    qRegisterMetaType<Hl2PsPowerWindow>("AetherSDR::hl2::Hl2PsPowerWindow");
+    m_meter.setSampleRateHz(m_feedbackRateHz);
     m_txBuf.assign(2 * kFeedChunk, 0.0);
     m_rxBuf.assign(2 * kFeedChunk, 0.0);
 }
@@ -169,7 +171,7 @@ void Hl2PureSignal::startController()
     m_ctl.reset();
     m_lastInfo = {};
     m_measured.reset();
-    if (m_wantAuto)
+    if (m_wantAuto && !m_measureOnly)
         m_ctl.selectAuto();
 }
 
@@ -216,7 +218,8 @@ void Hl2PureSignal::setEnabled(bool on, quint64 generation)
         if (WdspChannel* ch = channel())
             seedChannel(ch);
         startController();
-        applyAttenuation(m_ctl.attenuationDb());
+        applyAttenuation(currentAttenuationDb());
+        m_meter.reset();
         m_timer->start();
         qCInfo(lcHl2Ps) << "HL2 PureSignal: on";
     } else {
@@ -252,6 +255,7 @@ void Hl2PureSignal::setKeyed(bool keyed)
         return;
     m_keyed = keyed;
     m_fill = 0;
+    m_meter.reset();
     if (m_enabled) {
         if (WdspChannel* ch = channel())
             ch->pureSignalMox(keyed);
@@ -264,6 +268,7 @@ void Hl2PureSignal::setFeedbackRateHz(int hz)
         return;
     m_feedbackRateHz = hz;
     m_fill = 0;
+    m_meter.setSampleRateHz(hz);
     if (WdspChannel* ch = m_tx ? m_tx->pureSignalChannel() : nullptr)
         ch->pureSignalConfigure(kHwPeak, m_feedbackRateHz, kMoxDelaySec, kLoopDelaySec,
                                 kTxDelaySec);
@@ -272,7 +277,7 @@ void Hl2PureSignal::setFeedbackRateHz(int hz)
 void Hl2PureSignal::setAutoCalibrate(bool on)
 {
     m_wantAuto = on;
-    if (m_enabled) {
+    if (m_enabled && !m_measureOnly) {
         if (on)
             m_ctl.selectAuto();
         else {
@@ -288,7 +293,7 @@ void Hl2PureSignal::setAutoCalibrate(bool on)
 void Hl2PureSignal::calibrateOnce()
 {
     m_wantAuto = false;
-    if (m_enabled)
+    if (m_enabled && !m_measureOnly)
         m_ctl.selectSingle();
     publish();
 }
@@ -296,7 +301,7 @@ void Hl2PureSignal::calibrateOnce()
 void Hl2PureSignal::resetCorrection()
 {
     m_wantAuto = false;
-    if (m_enabled)
+    if (m_enabled && !m_measureOnly)
         m_ctl.selectOff();
     publish();
 }
@@ -310,7 +315,8 @@ void Hl2PureSignal::setAutoAttenuate(bool on)
 void Hl2PureSignal::setAttenuationDb(int att)
 {
     m_ctl.setAttenuationDb(att);
-    applyAttenuation(m_ctl.attenuationDb());
+    if (!m_measureOnly)
+        applyAttenuation(m_ctl.attenuationDb());
     publish();
 }
 
@@ -329,7 +335,7 @@ void Hl2PureSignal::saveCorrection(const QString& path)
 
 void Hl2PureSignal::restoreCorrection(const QString& path)
 {
-    if (!m_enabled)
+    if (!m_enabled || m_measureOnly)
         return;
     const QByteArray p = path.toLocal8Bit();
     if (p.size() >= 256) {
@@ -345,6 +351,43 @@ void Hl2PureSignal::restoreCorrection(const QString& path)
     }
 }
 
+void Hl2PureSignal::setMeasureOnly(bool on, int att)
+{
+    const int clamped = Hl2PsGain::clampAtt(att);
+    if (on == m_measureOnly && clamped == m_measureAtt) {
+        return;
+    }
+    const bool entering = on && !m_measureOnly;
+    m_measureOnly = on;
+    m_measureAtt = clamped;
+    m_meter.reset();
+    if (m_enabled) {
+        if (entering) {
+            m_ctl.reset();
+            m_measured.reset();
+            if (WdspChannel* ch = channel()) {
+                ch->pureSignalControl(true, false, false, false);
+                pumpIdle(ch);
+                pumpIdle(ch);
+            }
+        } else if (!on) {
+            startController();
+        }
+        applyAttenuation(currentAttenuationDb());
+    }
+    if (on) {
+        qCInfo(lcHl2Ps).nospace() << "HL2 PureSignal: measure only, attenuation " << clamped;
+    } else {
+        qCInfo(lcHl2Ps) << "HL2 PureSignal: measure only off";
+    }
+    publish();
+}
+
+int Hl2PureSignal::currentAttenuationDb() const noexcept
+{
+    return m_measureOnly ? m_measureAtt : m_ctl.attenuationDb();
+}
+
 void Hl2PureSignal::applyAttenuation(int att)
 {
     if (m_txGainSink)
@@ -352,9 +395,16 @@ void Hl2PureSignal::applyAttenuation(int att)
 }
 
 void Hl2PureSignal::feed(const std::vector<std::complex<float>>& txRef,
-                         const std::vector<std::complex<float>>& feedback)
+                         const std::vector<std::complex<float>>& feedback,
+                         const Hl2PsFeedContext& context)
 {
-    if (!m_enabled || !m_keyed)
+    if (!m_enabled)
+        return;
+    if (const auto window = m_meter.add(feedback.data(), feedback.size(), m_keyed,
+                                        currentAttenuationDb(), context)) {
+        emit feedbackWindow(*window);
+    }
+    if (!m_keyed)
         return;
     const std::size_t n = std::min(txRef.size(), feedback.size());
     for (std::size_t i = 0; i < n; ++i) {
@@ -396,6 +446,10 @@ void Hl2PureSignal::onTick()
     WdspChannel::PureSignalInfo info;
     ch->pureSignalInfo(&info);
     m_lastInfo = info;
+    if (m_measureOnly) {
+        publish();
+        return;
+    }
     m_measured.observe(info.feedbackFresh, info.attempts, m_ctl.attenuationDb());
     const auto out = m_ctl.step({info.state, info.correcting, info.feedbackLevel,
                                  info.feedbackFresh, info.attempts});
@@ -423,8 +477,9 @@ void Hl2PureSignal::publish()
     s.autoAttenuate = m_ctl.autoAttenuate();
     s.calibrating = m_enabled && m_ctl.calibrating();
     s.singleCalibrating = m_enabled && m_ctl.mode() == Hl2PsController::Mode::Single;
-    s.attenuationDb = m_ctl.attenuationDb();
+    s.attenuationDb = currentAttenuationDb();
     s.keyed = m_keyed;
+    s.measureOnly = m_measureOnly;
     if (m_enabled) {
         s.correcting = info.correcting;
         s.fileError = info.fileError;
@@ -456,7 +511,7 @@ void Hl2PureSignal::publish()
         && s.feedbackLevel == m_last.feedbackLevel
         && s.calibrationCount == m_last.calibrationCount && s.engineState == m_last.engineState
         && s.attenuationDb == m_last.attenuationDb && s.feedbackLimit == m_last.feedbackLimit
-        && s.keyed == m_last.keyed
+        && s.keyed == m_last.keyed && s.measureOnly == m_last.measureOnly
         && std::abs(s.maxTx - m_last.maxTx) < 1e-4;
     m_last = s;
     m_havePublished = true;
@@ -487,6 +542,7 @@ QVariantMap pureSignalStatusFields(const Hl2PureSignalStatus& s)
         {QStringLiteral("feedbackWindowHigh"), Hl2PsGain::kWindowHigh},
         {QStringLiteral("maxTx"), s.maxTx},
         {QStringLiteral("keyed"), s.keyed},
+        {QStringLiteral("measureOnly"), s.measureOnly},
     };
 }
 

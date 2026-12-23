@@ -178,6 +178,16 @@ QJsonObject PassiveAmpConfig::toJson() const
     obj[QStringLiteral("BandNominalWatts")] = nominals;
     obj[QStringLiteral("UncoveredBands")] = QJsonArray::fromStringList(uncoveredBands);
     obj[QStringLiteral("InLine")] = inLine;
+    obj[QStringLiteral("MeasureFromFeedback")] = measureFromFeedback;
+    if (feedbackAttenuationDb) {
+        obj[QStringLiteral("FeedbackAttenuationDb")] = *feedbackAttenuationDb;
+    }
+    if (feedbackPortLossDb) {
+        obj[QStringLiteral("FeedbackPortLossDb")] = *feedbackPortLossDb;
+    }
+    if (samplerCouplingDb) {
+        obj[QStringLiteral("SamplerCouplingDb")] = *samplerCouplingDb;
+    }
     if (!radio.isEmpty()) {
         QJsonObject r;
         r[QStringLiteral("Family")] = radio.family;
@@ -221,6 +231,16 @@ PassiveAmpConfig PassiveAmpConfig::fromJson(const QJsonObject& obj)
         }
     }
     c.inLine = obj.value(QStringLiteral("InLine")).toBool(true);
+    c.measureFromFeedback = obj.value(QStringLiteral("MeasureFromFeedback")).toBool(false);
+    if (const QJsonValue v = obj.value(QStringLiteral("FeedbackAttenuationDb")); v.isDouble()) {
+        c.feedbackAttenuationDb = v.toInt();
+    }
+    if (const QJsonValue v = obj.value(QStringLiteral("FeedbackPortLossDb")); v.isDouble()) {
+        c.feedbackPortLossDb = v.toDouble();
+    }
+    if (const QJsonValue v = obj.value(QStringLiteral("SamplerCouplingDb")); v.isDouble()) {
+        c.samplerCouplingDb = v.toDouble();
+    }
     // Settings without a radio bind to the first radio connected.
     const QJsonObject r = obj.value(QStringLiteral("Radio")).toObject();
     const QString radioId = r.value(QStringLiteral("RadioId")).toString();
@@ -241,7 +261,32 @@ bool PassiveAmpConfig::operator==(const PassiveAmpConfig& o) const
         && maxOutputWatts == o.maxOutputWatts && maxInputWatts == o.maxInputWatts
         && defaultGain == o.defaultGain && bandGain == o.bandGain
         && bandNominalWatts == o.bandNominalWatts && a == b
-        && inLine == o.inLine && radio == o.radio;
+        && inLine == o.inLine && radio == o.radio
+        && measureFromFeedback == o.measureFromFeedback
+        && feedbackAttenuationDb == o.feedbackAttenuationDb
+        && feedbackPortLossDb == o.feedbackPortLossDb && samplerCouplingDb == o.samplerCouplingDb;
+}
+
+std::optional<double> PassiveAmpGainLearner::observe(const QString& band, double referenceGainDb,
+                                                     double gainDb)
+{
+    if (band.isEmpty() || !std::isfinite(gainDb) || !std::isfinite(referenceGainDb)) {
+        return std::nullopt;
+    }
+    auto it = m_bands.find(band);
+    if (it == m_bands.end()) {
+        it = m_bands.insert(band, Band{referenceGainDb, gainDb, 0});
+    }
+    Band& b = it.value();
+    if (std::fabs(gainDb - b.anchorDb) > kPlausibleDb) {
+        return std::nullopt;
+    }
+    b.emaDb = b.n == 0 ? gainDb : b.emaDb + kAlpha * (gainDb - b.emaDb);
+    ++b.n;
+    if (b.n < kMinSamples) {
+        return std::nullopt;
+    }
+    return std::round(b.emaDb * 10.0) / 10.0;
 }
 
 PassiveAmpEstimate estimatePassiveAmpOutput(const PassiveAmpConfig& config,
@@ -553,6 +598,7 @@ double PassiveAmpModel::heldDrivePeakWatts() const
 void PassiveAmpModel::setRadioForwardInstant(double watts)
 {
     const double w = std::isfinite(watts) ? std::max(0.0, watts) : 0.0;
+    m_lastDriveWatts = w;
     const double held = heldDrivePeakWatts();
     if (w < held) {
         return;
@@ -568,14 +614,74 @@ void PassiveAmpModel::setRadioForwardInstant(double watts)
     }
 }
 
-void PassiveAmpModel::setMeasuredOutput(double watts)
+void PassiveAmpModel::setMeasuredOutput(double watts, bool calibrated)
 {
     if (!std::isfinite(watts) || watts < 0.0) {
         return;
     }
     m_measuredWatts = watts;
+    m_measuredCalibrated = calibrated;
     m_measuredStamp.start();
+    if (calibrated) {
+        learnGain(watts);
+    }
     emit estimateChanged();
+}
+
+void PassiveAmpModel::learnGain(double outputWatts)
+{
+    const double drive = m_lastDriveWatts;
+    const double held = heldDrivePeakWatts();
+    if (!m_present || !m_config.inLine || !boundRadioConnected()
+        || !m_config.invalidReason().isEmpty() || !m_config.coversBand(m_band)
+        || drive < kMinLearnDriveWatts || drive < kSteadyDriveRatio * held
+        || !(outputWatts > 0.0)) {
+        return;
+    }
+    const PassiveAmpGain current = m_config.gainForBand(m_band);
+    if (current.source == PassiveAmpGainSource::User) {
+        return;
+    }
+    const PassiveAmpEstimate predicted =
+        estimatePassiveAmpOutput(m_config, m_band, drive, std::nullopt, held);
+    if (predicted.saturated || predicted.inputAboveMaximum
+        || outputWatts >= m_config.maxOutputWatts) {
+        return;
+    }
+    const std::optional<double> learned =
+        m_learner.observe(m_band, current.db, 10.0 * std::log10(outputWatts / drive));
+    if (!learned || (current.source == PassiveAmpGainSource::Measured
+                     && std::fabs(*learned - current.db) < 0.05)) {
+        return;
+    }
+    PassiveAmpConfig c = m_config;
+    c.bandGain.insert(m_band, {*learned, PassiveAmpGainSource::Measured, QDate::currentDate()});
+    setConfig(c);
+}
+
+void PassiveAmpModel::setFeedbackMeasure(const FeedbackMeasure& state)
+{
+    if (state == m_feedbackMeasure) {
+        return;
+    }
+    m_feedbackMeasure = state;
+    emit feedbackMeasureChanged();
+}
+
+QVariantMap PassiveAmpModel::feedbackMeasureRequest() const
+{
+    const bool on = m_present && m_config.measureFromFeedback && m_config.inLine
+        && !m_connectedRadio.isEmpty() && boundRadioConnected();
+    QVariantMap m{
+        {QStringLiteral("on"), on},
+        {QStringLiteral("portLossDb"), m_config.feedbackPortLossDb.value_or(0.0)},
+        {QStringLiteral("couplingDb"),
+         m_config.samplerCouplingDb.value_or(PassiveAmpConfig::kDefaultSamplerCouplingDb)},
+    };
+    if (m_config.feedbackAttenuationDb) {
+        m.insert(QStringLiteral("att"), *m_config.feedbackAttenuationDb);
+    }
+    return m;
 }
 
 void PassiveAmpModel::clearMeasuredOutput()
@@ -608,8 +714,10 @@ PassiveAmpEstimate PassiveAmpModel::estimate() const
             : QStringLiteral("Set up for %1, which is not connected").arg(name);
         return e;
     }
-    return estimatePassiveAmpOutput(m_config, m_band, m_radioWatts, freshMeasurement(),
-                                    heldDrivePeakWatts());
+    PassiveAmpEstimate e = estimatePassiveAmpOutput(m_config, m_band, m_radioWatts,
+                                                    freshMeasurement(), heldDrivePeakWatts());
+    e.measuredCalibrated = e.measured && m_measuredCalibrated;
+    return e;
 }
 
 double PassiveAmpModel::outputWattsForDrive(double radioForwardWatts) const

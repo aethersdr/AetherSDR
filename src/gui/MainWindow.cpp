@@ -7911,6 +7911,7 @@ void MainWindow::wireBackendSeam(IRadioBackend* backend)
     }
 
     wirePureSignalApplet(backend);
+    wirePassiveAmpFeedback(backend);
 
     // HL2 only: opening its client-side WDSP chains measures FFTW plans, ~20 s
     // without cached wisdom, so the operator needs a visible explanation. The

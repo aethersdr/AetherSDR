@@ -9,6 +9,7 @@
 #include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <QVariantMap>
 #include <QVector>
 
 #include <functional>
@@ -72,6 +73,15 @@ struct PassiveAmpConfig {
     bool inLine{true};             // false: bypassed
     PassiveAmpRadio radio;         // the radio it is set up for
 
+    // Measuring the output through a sampler into the radio's feedback input
+    // (HL2 PureSignal). Unset figures use the defaults and read uncalibrated.
+    static constexpr double kDefaultSamplerCouplingDb = 55.0;
+    bool measureFromFeedback{false};
+    std::optional<int> feedbackAttenuationDb;  // unset: the radio's own default
+    std::optional<double> feedbackPortLossDb;  // unset: 0 dB
+    std::optional<double> samplerCouplingDb;   // unset: kDefaultSamplerCouplingDb
+    bool feedbackCalibrated() const { return feedbackPortLossDb && samplerCouplingDb; }
+
     // Empty when the limits make sense; otherwise why no estimate is made.
     QString invalidReason() const;
     bool coversBand(const QString& band) const;
@@ -91,6 +101,7 @@ struct PassiveAmpEstimate {
     QString unavailableReason;     // set when !available
     double watts{0.0};             // output, capped at maxOutputWatts when estimated
     bool measured{false};          // watts is a fresh measurement, not an estimate
+    bool measuredCalibrated{false}; // the measurement's path figures were entered
     PassiveAmpGain gain;           // the gain the estimate used
     bool saturated{false};         // uncapped estimate exceeded maxOutputWatts
     bool overNominal{false};
@@ -115,6 +126,28 @@ PassiveAmpEstimate estimatePassiveAmpOutput(const PassiveAmpConfig& config,
                                             double radioForwardWatts,
                                             std::optional<double> measuredWatts = std::nullopt,
                                             std::optional<double> peakDriveWatts = std::nullopt);
+
+// Learns a band's gain from measured output against the radio's drive, both
+// peak readings. A sample further than kPlausibleDb from the gain the band had
+// when learning began is dropped; a value is offered after kMinSamples.
+class PassiveAmpGainLearner {
+public:
+    static constexpr int kMinSamples = 5;
+    static constexpr double kAlpha = 0.2;
+    static constexpr double kPlausibleDb = 6.0;
+
+    std::optional<double> observe(const QString& band, double referenceGainDb, double gainDb);
+    int samples(const QString& band) const { return m_bands.value(band).n; }
+    void reset() { m_bands.clear(); }
+
+private:
+    struct Band {
+        double anchorDb{0.0};
+        double emaDb{0.0};
+        int n{0};
+    };
+    QMap<QString, Band> m_bands;
+};
 
 // A preset is data (resources/passiveamp/presets.json), not code: one entry
 // per amplifier model with where its numbers come from.
@@ -173,12 +206,32 @@ public:
     double radioSwr() const { return m_radioSwr; }
     bool radioSwrValid() const { return m_radioSwrValid; }
 
-    // A measurement of the amplifier's output from an instrument that can see
-    // it. It wins over the estimate for kMeasuredFreshMs after each sample.
-    // Nothing feeds it yet.
-    void setMeasuredOutput(double watts);
+    // A peak measurement of the amplifier's output from an instrument that can
+    // see it. It wins over the estimate for kMeasuredFreshMs after each sample.
+    // A calibrated one also teaches the band's gain unless the user entered it.
+    void setMeasuredOutput(double watts, bool calibrated = true);
     void clearMeasuredOutput();
     static constexpr qint64 kMeasuredFreshMs = 1500;
+    // Drive under this, or decaying below kSteadyDriveRatio of the held peak,
+    // teaches nothing.
+    static constexpr double kMinLearnDriveWatts = 0.1;
+    static constexpr double kSteadyDriveRatio = 0.8;
+
+    // What the connected radio offers for measuring through its feedback
+    // input, as the wiring reads it from the radio. Not persisted.
+    struct FeedbackMeasure {
+        bool available{false};
+        bool measuring{false};
+        QString reason;  // why it is not measuring, when wanted
+        int attMin{0};
+        int attMax{0};
+        bool operator==(const FeedbackMeasure&) const = default;
+    };
+    void setFeedbackMeasure(const FeedbackMeasure& state);
+    const FeedbackMeasure& feedbackMeasure() const { return m_feedbackMeasure; }
+    // The request for the radio: on while wanted, present, in line and the
+    // bound radio connected.
+    QVariantMap feedbackMeasureRequest() const;
 
     PassiveAmpEstimate estimate() const;
     // The output for one raw forward sample, for a consumer that does its own
@@ -212,6 +265,7 @@ signals:
     void configChanged();
     // present, in-line, band or estimating() changed
     void stateChanged();
+    void feedbackMeasureChanged();
     void estimateChanged();
 
 private:
@@ -227,7 +281,12 @@ private:
     double m_radioSwr{1.0};
     bool m_radioSwrValid{false};
     std::optional<double> m_measuredWatts;
+    bool m_measuredCalibrated{false};
     QElapsedTimer m_measuredStamp;
+    double m_lastDriveWatts{0.0};
+    PassiveAmpGainLearner m_learner;
+    FeedbackMeasure m_feedbackMeasure;
+    void learnGain(double outputWatts);
     PassiveAmpRadio m_connectedRadio;
     double m_peakWatts{0.0};
     qint64 m_peakAtMs{-1};

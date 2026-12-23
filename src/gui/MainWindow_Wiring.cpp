@@ -7141,8 +7141,10 @@ void MainWindow::updatePassiveAmpMeterQualifier()
     }
     TxPowerQualifier qualifier = TxPowerQualifier::None;
     if (sharedTxMeterSelection().source == SharedTxMeterSource::PassiveAmplifier) {
-        qualifier = m_passiveAmpModel.estimate().measured ? TxPowerQualifier::Measured
-                                                          : TxPowerQualifier::Estimated;
+        const PassiveAmpEstimate e = m_passiveAmpModel.estimate();
+        qualifier = !e.measured ? TxPowerQualifier::Estimated
+            : e.measuredCalibrated ? TxPowerQualifier::Measured
+                                   : TxPowerQualifier::MeasuredUncalibrated;
     }
     m_appletPanel->setMeterTxPowerQualifier(qualifier);
 }
@@ -8691,6 +8693,17 @@ void MainWindow::wireMeters()
         updatePowerScale();
     });
     connect(&m_passiveAmpModel, &PassiveAmpModel::configChanged, this, updatePowerScale);
+    // TX:EXTFWD is published only from a feedback input today, so its path
+    // figures decide whether the reading is calibrated.
+    connect(&m_radioModel.meterModel(), &MeterModel::externalOutputMeasured, this,
+            [this](float watts) {
+        m_passiveAmpModel.setMeasuredOutput(watts,
+                                            m_passiveAmpModel.config().feedbackCalibrated());
+    });
+    connect(&m_passiveAmpModel, &PassiveAmpModel::configChanged, this,
+            [this]() { sendPassiveAmpFeedbackRequest(false); });
+    connect(&m_passiveAmpModel, &PassiveAmpModel::stateChanged, this,
+            [this]() { sendPassiveAmpFeedbackRequest(false); });
     connect(&m_passiveAmpModel, &PassiveAmpModel::estimateChanged,
             this, &MainWindow::updatePassiveAmpMeterQualifier);
     updatePowerScale();
@@ -9406,6 +9419,109 @@ void MainWindow::announceAntennaChoiceRefused(bool tx)
     showUnsupportedControlNotice();
 }
 
+
+namespace {
+
+bool passiveAmpFeedbackSupported(const RadioCapabilities& caps)
+{
+    return caps.extensionNamespaces.contains(QStringLiteral("hl2"))
+        && caps.extensions.value(QStringLiteral("hl2")).toMap()
+               .value(QStringLiteral("psmeasure")).toInt() == 1;
+}
+
+quint64 nextPassiveAmpFeedbackRequest()
+{
+    // GUI thread only. A range of its own, apart from other extension clients.
+    static quint64 sequence = 0x5041000000000000ULL;   // "PA"
+    return ++sequence;
+}
+
+}  // namespace
+
+void MainWindow::wirePassiveAmpFeedback(IRadioBackend* backend)
+{
+    if (backend && !passiveAmpFeedbackSupported(backend->capabilities())) {
+        backend = nullptr;
+    }
+    if (backend == m_passiveAmpFeedbackBackend.data()) {
+        return;
+    }
+    for (const QMetaObject::Connection& c : std::as_const(m_passiveAmpFeedbackConnections)) {
+        disconnect(c);
+    }
+    m_passiveAmpFeedbackConnections.clear();
+    m_passiveAmpFeedbackSent.clear();
+    m_passiveAmpFeedbackBackend = backend;
+    PassiveAmpModel::FeedbackMeasure state;
+    if (backend) {
+        state.available = true;
+        const QPointer<IRadioBackend> source = backend;
+        const auto onFields = [this](const QVariantMap& f) {
+                PassiveAmpModel::FeedbackMeasure s = m_passiveAmpModel.feedbackMeasure();
+                s.available = true;
+                s.measuring = f.value(QStringLiteral("measuring"), s.measuring).toBool();
+                s.attMin = f.value(QStringLiteral("attMin"), s.attMin).toInt();
+                s.attMax = f.value(QStringLiteral("attMax"), s.attMax).toInt();
+                if (s.measuring) {
+                    s.reason.clear();
+                } else if (f.contains(QStringLiteral("unavailableReason"))) {
+                    s.reason = f.value(QStringLiteral("unavailableReason")).toString();
+                }
+                m_passiveAmpModel.setFeedbackMeasure(s);
+        };
+        m_passiveAmpFeedbackConnections.append(connect(backend, &IRadioBackend::extensionStatus,
+            this, [this, source, onFields](const QString& ns, const QString& kind,
+                                           const QVariantMap& f) {
+                if (source && source == m_passiveAmpFeedbackBackend
+                    && ns == QLatin1String("hl2") && kind == QLatin1String("puresignal")) {
+                    onFields(f);
+                }
+            }));
+        m_passiveAmpFeedbackConnections.append(connect(backend, &IRadioBackend::extensionResult,
+            this, [this, source, onFields](quint64 id, const QVariant& value) {
+                if (source && source == m_passiveAmpFeedbackBackend
+                    && (id >> 48) == (0x5041000000000000ULL >> 48)) {
+                    onFields(value.toMap());
+                }
+            }));
+        m_passiveAmpFeedbackConnections.append(connect(backend, &IRadioBackend::extensionError,
+            this, [this, source](quint64 id, const QString& reason) {
+                if (!source || source != m_passiveAmpFeedbackBackend
+                    || (id >> 48) != (0x5041000000000000ULL >> 48)) {
+                    return;
+                }
+                PassiveAmpModel::FeedbackMeasure s = m_passiveAmpModel.feedbackMeasure();
+                s.measuring = false;
+                s.reason = reason;
+                m_passiveAmpModel.setFeedbackMeasure(s);
+            }));
+        m_passiveAmpFeedbackConnections.append(connect(backend, &QObject::destroyed, this, [this] {
+            wirePassiveAmpFeedback(nullptr);
+        }));
+        m_passiveAmpFeedbackConnections.append(connect(backend, &IRadioBackend::connected, this,
+            [this] { sendPassiveAmpFeedbackRequest(true); }));
+    }
+    m_passiveAmpModel.setFeedbackMeasure(state);
+    if (m_passiveAmpModel.estimate().measured) {
+        m_passiveAmpModel.clearMeasuredOutput();
+    }
+    sendPassiveAmpFeedbackRequest(true);
+}
+
+void MainWindow::sendPassiveAmpFeedbackRequest(bool force)
+{
+    IRadioBackend* backend = m_passiveAmpFeedbackBackend.data();
+    if (!backend) {
+        return;
+    }
+    const QVariantMap request = m_passiveAmpModel.feedbackMeasureRequest();
+    if (!force && request == m_passiveAmpFeedbackSent) {
+        return;
+    }
+    m_passiveAmpFeedbackSent = request;
+    backend->invokeExtension(QStringLiteral("hl2"), QStringLiteral("puresignal.measure"),
+                             nextPassiveAmpFeedbackRequest(), request);
+}
 
 void MainWindow::wirePureSignalApplet(IRadioBackend* backend)
 {

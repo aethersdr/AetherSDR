@@ -361,6 +361,17 @@ private:
     bool m_psAutoAttenuate = true;
     int m_psAttenuationDb = Hl2PsGain::kAttMax;
     bool m_psWanted = false;
+    // Measuring the amplifier's output from the feedback: the GUI's request,
+    // and whether the wire is on for that alone (the operator's PS is off).
+    bool m_psMeasureWanted = false;
+    bool m_psMeasureOnly = false;
+    int m_psMeasureAttDb = Hl2PsGain::kAttMax;
+    Hl2PsSamplerPath m_psSamplerPath;
+    [[nodiscard]] bool pureSignalOperatorOn() const noexcept { return m_psEnabled && !m_psMeasureOnly; }
+    void syncPureSignalMeasure();
+    static constexpr int kPureSignalOutputMeterIndex = 16;
+    void definePureSignalOutputMeter(bool withdrawUnwanted);
+    void onPureSignalFeedbackWindow(const Hl2PsPowerWindow& window);
     void restorePureSignalEnabled();
     void loadPureSignalPreferences();
     void savePureSignalPreferences();
@@ -371,7 +382,7 @@ private:
     [[nodiscard]] QVariantMap txProcessingFields() const;
     void applyTxProcessingWanted(const TxProcessingSettings& s);
     void refreshPureSignalAvailability();
-    void applyPureSignalWire(bool on);
+    void applyPureSignalWire(bool on, bool measureOnly = false);
     bool m_connected = false;
 
     Hl2TelemetryService* m_telemetryService = nullptr;

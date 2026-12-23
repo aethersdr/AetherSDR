@@ -5,10 +5,10 @@ namespace AetherSDR {
 enum class SharedTxMeterSource { Radio, Amplifier, RadioKeyBlocked, Kxpa100, PassiveAmplifier };
 
 // How the shared meters qualify the TX power of an amplifier with no data
-// link: an estimate, or a measurement made outside the amplifier. Under either,
-// the radio's SWR is the amplifier input's, so the shared meters show no SWR
-// and no reflected power.
-enum class TxPowerQualifier { None, Estimated, Measured };
+// link: an estimate, or a measurement made outside the amplifier, calibrated or
+// not. Under each, the radio's SWR is the amplifier input's, so the shared
+// meters show no SWR and no reflected power.
+enum class TxPowerQualifier { None, Estimated, Measured, MeasuredUncalibrated };
 
 struct SharedTxMeterSelection {
     SharedTxMeterSource source{SharedTxMeterSource::Radio};

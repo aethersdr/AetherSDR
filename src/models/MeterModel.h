@@ -386,6 +386,10 @@ signals:
     // Peak-hold consumers need each peak even when display smoothing is active. (#2561)
     void txPeakChanged(float fwdPowerInstant);
 
+    // TX:EXTFWD: an amplifier's output measured outside the radio's own
+    // forward sensor (watts, one sample per measurement window).
+    void externalOutputMeasured(float watts);
+
     // Emitted when mic meters change (instantaneous level, compression,
     // and peak values for peak-hold markers).
     void micMetersChanged(float micLevel, float compLevel,
@@ -507,6 +511,8 @@ private:
 
     int m_fwdPwrIdx{-1};     // "FWDPWR"
     int m_refPwrIdx{-1};     // "REFPWR"
+    int m_extFwdIdx{-1};     // "EXTFWD"
+    QString m_extFwdUnit;
     int m_swrIdx{-1};        // "SWR"
     int m_micPeakIdx{-1};    // "COD-" / "MICPEAK" (hardware mic)
     int m_micLevelIdx{-1};   // "COD-" / "MIC" (hardware mic RX level)

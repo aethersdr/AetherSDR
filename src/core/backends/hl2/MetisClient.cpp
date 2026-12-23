@@ -2065,8 +2065,10 @@ void MetisClient::handleDatagram(std::span<const std::uint8_t> bytes)
                     if (!ep6Fresh) {
                         m_psAdcWindowGeneration = 0;
                     }
-                    if (*m_telemetry.adcOverload)
+                    if (*m_telemetry.adcOverload) {
                         ++m_adcWindowOverload;
+                        ++m_adcOverloadReports;
+                    }
                 }
             }
         }

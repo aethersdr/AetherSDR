@@ -272,6 +272,8 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
                                  pureSignalFields());
         }
     }, Qt::QueuedConnection);
+    connect(m_pureSignal, &Hl2PureSignal::feedbackWindow, this,
+            &Hl2Backend::onPureSignalFeedbackWindow, Qt::QueuedConnection);
     AetherSDR::startStreamThread(m_ioThread);
     QMetaObject::invokeMethod(m_metis, "setCwEdgeLeadMs", Qt::QueuedConnection,
                               Q_ARG(int, Hl2Settings::cwEdgeLeadMs()));
@@ -325,8 +327,10 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
             if (m_ioDsps[i])
                 m_ioDsps[i]->processIqBlock(blocks[i]);
         }
-        if (blocks.size() >= 4 && m_pureSignal)
-            m_pureSignal->feed(blocks[3], blocks[2]);
+        if (blocks.size() >= 4 && m_pureSignal) {
+            m_pureSignal->feed(blocks[3], blocks[2],
+                               {m_metis->adcOverloadReports(), m_metis->telemetry().ptt});
+        }
     }, Qt::DirectConnection);
 
     connect(m_metis, &MetisClient::rxSequenceGap, this, [this](quint32) {
@@ -356,6 +360,7 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         replayRestoredSession();
         refreshPureSignalAvailability();
         restorePureSignalEnabled();
+        syncPureSignalMeasure();
         applyIoBoardFrequency();
         publishWideState();
         if (m_autoRfGainWanted && !m_autoRfGainEnabled) {
@@ -1449,18 +1454,29 @@ QString Hl2Backend::pureSignalBlocker() const
     return {};
 }
 
-void Hl2Backend::applyPureSignalWire(bool on)
+void Hl2Backend::applyPureSignalWire(bool on, bool measureOnly)
 {
-    if (on == m_psEnabled)
+    measureOnly = on && measureOnly;
+    if (on == m_psEnabled) {
+        if (on && measureOnly != m_psMeasureOnly) {
+            m_psMeasureOnly = measureOnly;
+            QMetaObject::invokeMethod(m_pureSignal, "setMeasureOnly", Qt::QueuedConnection,
+                                      Q_ARG(bool, measureOnly), Q_ARG(int, m_psMeasureAttDb));
+            qCInfo(lcHl2) << "HL2: PureSignal" << (measureOnly ? "measuring only" : "correcting");
+        }
         return;
+    }
     m_psEnabled = on;
+    m_psMeasureOnly = measureOnly;
     const quint64 generation = ++m_psGeneration;
     m_psAdcOverload = false;
     m_psStatus.feedbackLimit = 0;
     QMetaObject::invokeMethod(m_metis,
-        [metis = m_metis, controller = m_pureSignal, on, generation] {
+        [metis = m_metis, controller = m_pureSignal, on, measureOnly,
+         att = m_psMeasureAttDb, generation] {
             if (on) {
                 metis->setPureSignal(true, generation);
+                controller->setMeasureOnly(measureOnly, att);
                 controller->setEnabled(true, generation);
             } else {
                 controller->setEnabled(false, generation);
@@ -1468,7 +1484,8 @@ void Hl2Backend::applyPureSignalWire(bool on)
             }
         }, Qt::QueuedConnection);
     qCInfo(lcHl2) << "HL2: PureSignal" << (on ? "on — DDC 2/3 claimed, receiver ceiling 2"
-                                              : "off");
+                                              : "off")
+                  << (measureOnly ? "(measuring only)" : "");
     announceReceiverCeilingRevision();
 }
 
@@ -1502,13 +1519,35 @@ bool Hl2Backend::setPureSignalEnabled(bool on)
             return false;
         }
     }
-    applyPureSignalWire(on);
+    applyPureSignalWire(on || m_psMeasureWanted, !on);
     return true;
+}
+
+void Hl2Backend::syncPureSignalMeasure()
+{
+    if (!m_pureSignal || !m_metis || m_keyed || pureSignalOperatorOn())
+        return;
+    if (!m_psMeasureWanted) {
+        if (m_psMeasureOnly)
+            applyPureSignalWire(false);
+        return;
+    }
+    refreshPureSignalAvailability();
+    if (m_psAvailable || m_psEnabled)
+        applyPureSignalWire(true, true);
+}
+
+void Hl2Backend::onPureSignalFeedbackWindow(const Hl2PsPowerWindow& window)
+{
+    if (!window.valid() || !m_psMeasureWanted || !m_psEnabled || !m_keyed)
+        return;
+    const double dbm = hl2PsOutputDbm(window.peakDbfs, window.attDb, m_dbRef, m_psSamplerPath);
+    emit meterUpdate(QStringLiteral("TX:EXTFWD"), dbm);
 }
 
 void Hl2Backend::restorePureSignalEnabled()
 {
-    if (!m_psWanted || m_psEnabled || m_keyed || !m_pureSignal || !m_metis)
+    if (!m_psWanted || pureSignalOperatorOn() || m_keyed || !m_pureSignal || !m_metis)
         return;
     if (setPureSignalEnabled(true))
         qCInfo(lcHl2) << "HL2: PureSignal on again, as the operator left it";
@@ -1520,7 +1559,8 @@ void Hl2Backend::restorePureSignalEnabled()
 QVariantMap Hl2Backend::pureSignalFields() const
 {
     Hl2PureSignalStatus s = m_psStatus;
-    s.enabled = m_psEnabled;
+    s.enabled = pureSignalOperatorOn();
+    s.measureOnly = m_psMeasureOnly;
     s.available = m_psAvailable;
     s.unavailableReason = m_psUnavailableReason;
     s.autoCalibrate = m_psAutoCalibrate;
@@ -1534,7 +1574,9 @@ QVariantMap Hl2Backend::pureSignalFields() const
     } else if (m_psAdcOverload) {
         s.feedbackLimit = 2;
     }
-    return pureSignalStatusFields(s);
+    QVariantMap fields = pureSignalStatusFields(s);
+    fields.insert(QStringLiteral("measuring"), m_psMeasureWanted && m_psEnabled);
+    return fields;
 }
 
 namespace {
@@ -1610,7 +1652,7 @@ void Hl2Backend::invokePureSignal(const QString& verb, quint64 requestId, const 
     } else if (verb == QLatin1String("puresignal.enable")) {
         if (!boolArg(on))
             return refuse(QStringLiteral("puresignal.enable: expects a bool"));
-        if (on != m_psEnabled && m_keyed)
+        if (on != pureSignalOperatorOn() && m_keyed)
             return refuse(tr("Unkey to change PureSignal"));
         if (!setPureSignalEnabled(on))
             return refuse(m_psUnavailableReason);
@@ -1649,7 +1691,7 @@ void Hl2Backend::invokePureSignal(const QString& verb, quint64 requestId, const 
         }
     } else if (verb == QLatin1String("puresignal.single")
                || verb == QLatin1String("puresignal.reset")) {
-        if (!m_psEnabled)
+        if (!pureSignalOperatorOn())
             return refuse(QStringLiteral("PureSignal is off"));
         clearPureSignalAutoCalibrate();
         if (verb == QLatin1String("puresignal.single"))
@@ -1664,7 +1706,7 @@ void Hl2Backend::invokePureSignal(const QString& verb, quint64 requestId, const 
         if (path.toLocal8Bit().size() >= kPureSignalMaxPathBytes)
             return refuse(QStringLiteral("%1: the file path is too long for WDSP (at most %2 bytes)").arg(verb)
                               .arg(kPureSignalMaxPathBytes - 1));
-        if (!m_psEnabled)
+        if (!pureSignalOperatorOn())
             return refuse(QStringLiteral("PureSignal is off"));
         if (verb == QLatin1String("puresignal.save")) {
             savePureSignalCorrection(path);
@@ -1672,6 +1714,29 @@ void Hl2Backend::invokePureSignal(const QString& verb, quint64 requestId, const 
             clearPureSignalAutoCalibrate();
             restorePureSignalCorrection(path);
         }
+    } else if (verb == QLatin1String("puresignal.measure")) {
+        const QVariantMap m = arg.toMap();
+        if (!m.contains(QStringLiteral("on")))
+            return refuse(QStringLiteral("puresignal.measure: expects {on, att, portLossDb, couplingDb}"));
+        const bool want = m.value(QStringLiteral("on")).toBool();
+        const int att = Hl2PsGain::clampAtt(
+            m.value(QStringLiteral("att"), Hl2PsGain::kAttMax).toInt());
+        m_psSamplerPath.portLossDb = m.value(QStringLiteral("portLossDb"), 0.0).toDouble();
+        m_psSamplerPath.couplingDb =
+            m.value(QStringLiteral("couplingDb"), Hl2PsSamplerPath::kDefaultCouplingDb).toDouble();
+        const bool attChanged = att != m_psMeasureAttDb;
+        const bool wantChanged = want != m_psMeasureWanted;
+        m_psMeasureWanted = want;
+        if (wantChanged && m_connected)
+            definePureSignalOutputMeter(true);
+        m_psMeasureAttDb = att;
+        if (attChanged && m_psMeasureOnly)
+            QMetaObject::invokeMethod(m_pureSignal, "setMeasureOnly", Qt::QueuedConnection,
+                                      Q_ARG(bool, true), Q_ARG(int, att));
+        syncPureSignalMeasure();
+        if (want && !m_psEnabled && !m_keyed)
+            return refuse(m_psUnavailableReason.isEmpty() ? tr("Connect to the radio")
+                                                          : m_psUnavailableReason);
     } else {
         return refuse(QStringLiteral("hl2: unknown verb %1").arg(verb));
     }
@@ -2063,6 +2128,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     {
         QVariantMap hl2Ext = c.extensions.value(QStringLiteral("hl2")).toMap();
         hl2Ext.insert(QStringLiteral("puresignal"), 1);
+        hl2Ext.insert(QStringLiteral("psmeasure"), 1);
         hl2Ext.insert(QStringLiteral("txprocessing"), 1);
         c.extensions.insert(QStringLiteral("hl2"), hl2Ext);
     }
@@ -3981,6 +4047,8 @@ void Hl2Backend::applyKeying(bool key, const TxCoordinator::Operation& operation
         QMetaObject::invokeMethod(m_pureSignal, "setKeyed", Qt::QueuedConnection,
                                   Q_ARG(bool, key));
     }
+    if (keyChanged && !key)
+        syncPureSignalMeasure();
     publishTransmitState();
     const bool muteWhileKeyed = (key || m_radioPtt) && !m_txMonitor;
     if (muteWhileKeyed) {
@@ -7206,7 +7274,26 @@ void Hl2Backend::defineMeters()
         -140.0, 0.0,   QStringLiteral("Modulated transmit IQ, the modulator's output"));
     def(12, QStringLiteral("RAD"), QStringLiteral("PACURRENT"), QStringLiteral("Amps"),
         0.0, hl2PaCurrentAmps(4095), QStringLiteral("PA drain current"));
+    definePureSignalOutputMeter(false);
     defineTxStageMeters(false);
+}
+
+void Hl2Backend::definePureSignalOutputMeter(bool withdrawUnwanted)
+{
+    if (!m_psMeasureWanted) {
+        if (withdrawUnwanted)
+            emit meterRemoved(kPureSignalOutputMeterIndex);
+        return;
+    }
+    MeterDef d;
+    d.index = kPureSignalOutputMeterIndex;
+    d.source = QStringLiteral("TX");
+    d.name = QStringLiteral("EXTFWD");
+    d.unit = QStringLiteral("dBm");
+    d.low = 0.0;
+    d.high = 70.0;
+    d.description = QStringLiteral("Amplifier output, peak, measured from the PureSignal feedback");
+    emit meterDefined(d);
 }
 
 void Hl2Backend::defineTxStageMeters(bool withdrawUnwanted)
