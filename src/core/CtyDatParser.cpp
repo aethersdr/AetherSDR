@@ -4,6 +4,7 @@
 #include <QTextStream>
 #include <QRegularExpression>
 #include <algorithm>
+#include <utility>
 
 namespace AetherSDR {
 
@@ -201,19 +202,38 @@ void CtyDatParser::parse(const QStringList& lines)
 // Callsign resolution
 // ---------------------------------------------------------------------------
 
-// The side of a compound call that decides its entity: PJ4/W1XX and W1XX/PJ4 are PJ4,
-// W1XX/R and W1XX/4 are W1XX, W1XX/KH6/P is KH6.
-static QString effectiveCall(QString call)
+// The parts of a call that can decide its entity, the likelier first: the shorter side
+// of a compound call, then the other. PJ4/W1XX and W1XX/PJ4 are PJ4 first, W1XX/R and
+// W1XX/4 are only W1XX, W1XX/KH6/P is KH6 first.
+static std::pair<QString, QString> decidingParts(QString call)
 {
     // WSJT-X's Radio.cpp non_prefix_suffix. Trailing ones are dropped first, so a third
     // part doesn't change which of the other two is the shorter.
-    static const QRegularExpression suffix(R"(/([0-9AMPQR]|QRP|F[DF]|[AM]M|L[HT]|LGT)\z)");
-    while (call.contains(suffix))
-        call.truncate(call.lastIndexOf('/'));
-    const qsizetype slash = call.indexOf('/');
-    if (slash < 0) return call;
+    static const QRegularExpression suffix(R"(\A([0-9AMPQR]|QRP|F[DF]|[AM]M|L[HT]|LGT)\z)");
+    qsizetype slash = call.lastIndexOf('/');
+    while (slash >= 0 && call.size() - slash <= 4 && suffix.match(call.mid(slash + 1)).hasMatch()) {
+        call.truncate(slash);
+        slash = call.lastIndexOf('/');
+    }
+    slash = call.indexOf('/');
+    if (slash < 0) return {call, {}};
+    const QString left = call.left(slash);
     const QString right = call.mid(slash + 1);
-    return right.size() < slash ? right : call.left(slash);
+    return right.size() < left.size() ? std::pair{right, left} : std::pair{left, right};
+}
+
+QString CtyDatParser::matchedPrefix(const QString& call) const
+{
+    for (int len = std::min(m_maxPrefixLen, (int)call.length()); len >= 1; --len) {
+        const QString prefix = call.left(len);
+        if (!m_prefixTable.contains(prefix)) continue;
+        // cty.dat can't express this one: only 2x2 KG4 calls (KG4AB) are Guantanamo Bay.
+        if (prefix == QLatin1String("KG4") && call.size() != 3 && call.size() != 5
+            && m_prefixTable.contains(QStringLiteral("K")))
+            return QStringLiteral("K");
+        return prefix;
+    }
+    return {};
 }
 
 QString CtyDatParser::matchedEntry(const QString& callsign) const
@@ -226,19 +246,13 @@ QString CtyDatParser::matchedEntry(const QString& callsign) const
 
     // 1. Exact match first, on the whole call: cty.dat lists some with a suffix (=GB3LER/B).
     if (m_exactMatch.contains(call)) return call;
-    const QString base = effectiveCall(call);
 
-    // 2. Longest-prefix match (try from longest to shortest)
-    for (int len = std::min(m_maxPrefixLen, (int)base.length()); len >= 1; --len) {
-        const QString prefix = base.left(len);
-        if (!m_prefixTable.contains(prefix)) continue;
-        // cty.dat can't express this one: only 2x2 KG4 calls (KG4AB) are Guantanamo Bay.
-        if (prefix == QLatin1String("KG4") && base.size() != 3 && base.size() != 5
-            && m_prefixTable.contains(QStringLiteral("K")))
-            return QStringLiteral("K");
-        return prefix;
-    }
-    return {};
+    // 2. Longest-prefix match. A part that is no prefix leaves it to the other: a beacon's
+    //    W1AW/B is W1AW. (WSJT-X finds no entity there.) But 1S/W1ABC is not W1ABC: 1S
+    //    names Spratly, although cty.dat doesn't list it as a prefix.
+    const auto [first, second] = decidingParts(call);
+    const QString prefix = matchedPrefix(first);
+    return prefix.isEmpty() && !m_entityByPrefix.contains(first) ? matchedPrefix(second) : prefix;
 }
 
 QString CtyDatParser::resolveDxccPrefix(const QString& callsign) const

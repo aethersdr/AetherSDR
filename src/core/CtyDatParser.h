@@ -33,7 +33,8 @@ struct DxccEntity {
 //    apply to the calls it matches;
 //  - KG4 calls other than 2x2 are the United States, not Guantanamo Bay;
 //  - in a compound call the shorter side decides, unless it is a suffix that is
-//    never a prefix (/P, /R, /4, ...); /MM and /AM are in no entity.
+//    never a prefix (/P, /R, /4, ...) or matches nothing (/B, /50); /MM and /AM
+//    are in no entity.
 // ---------------------------------------------------------------------------
 class CtyDatParser {
 public:
@@ -62,6 +63,8 @@ private:
 
     // The key of the entry (exact call or prefix) that matches, or empty.
     QString matchedEntry(const QString& callsign) const;
+    // The longest listed prefix of one part of a call, or empty.
+    QString matchedPrefix(const QString& call) const;
 
     // exact-match table:  "=VK9XX"  -> primaryPrefix
     QHash<QString, QString> m_exactMatch;

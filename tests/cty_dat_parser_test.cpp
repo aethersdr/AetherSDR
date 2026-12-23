@@ -5,6 +5,7 @@
 #include "core/DxccColorProvider.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QTemporaryDir>
@@ -63,6 +64,13 @@ void lookups(const CtyDatParser& cty)
         {"W1ABC/KH6", "Hawaii", "KH6", "a visitor in Hawaii"},
         {"W1ABC/KH6/P", "Hawaii", "KH6", "a third part changes nothing"},
         {"WA1ABC/KH6/P", "Hawaii", "KH6", "...whatever the call's length"},
+        {"W1AW/B", "United States", "K", "a beacon: B is no prefix, so the call decides"},
+        {"W1ABC/BCN", "United States", "K", "/BCN"},
+        {"W1ABC/P/B", "United States", "K", "a beacon after another suffix"},
+        {"DL1ABC/50", "Fed. Rep. of Germany", "DL", "a band"},
+        {"W1ABC/QRPP", "United States", "K", "/QRPP"},
+        {"1S/W1ABC", "", "", "a visitor to an entity whose own prefix isn't listed is not at home"},
+        {"W1ABC/BS7", "", "", "...nor after the call"},
         {"W1ABC/MM", "", "", "maritime mobile"},
         {"W1ABC/AM", "", "", "aeronautical mobile"},
         {"w1abc", "United States", "K", "lower case"},
@@ -75,6 +83,15 @@ void lookups(const CtyDatParser& cty)
         check(name == QLatin1String(c.entity) && dxcc == QLatin1String(c.dxcc),
               QStringLiteral("%1: %2 [%3], DXCC [%4]").arg(c.call, c.rule, name, dxcc));
     }
+
+    // Spots arrive from the network: a hostile call must not stall the GUI thread. The work
+    // is linear in its length; rescanning the call for each suffix took 33 s.
+    QElapsedTimer timer;
+    timer.start();
+    const QString hostile = QStringLiteral("W1ABC") + QStringLiteral("/P").repeated(30000);
+    const bool found = cty.resolveDxccPrefix(hostile) == QLatin1String("K");
+    const qint64 took = timer.elapsed();
+    check(found && took < 500, QStringLiteral("60,000 characters of suffixes take %1 ms").arg(took));
 }
 
 void overrides(const CtyDatParser& cty)
