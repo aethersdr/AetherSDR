@@ -2554,6 +2554,17 @@ MainWindow::MainWindow(QWidget* parent)
         }
     });
 
+    connect(m_connPanel, &ConnectionPanel::startupSmartLinkRadioFound,
+            this, [this](const WanRadioInfo& info) {
+        if (m_userDisconnected || m_startupConnectSuperseded || !m_pendingRadioTarget.isEmpty()
+            || m_radioModel.isConnected() || m_radioModel.isConnectAttemptInFlight()) { return; }
+        startWanRadioConnect(info);
+        if (!m_radioModel.isConnectAttemptInFlight() && !m_radioModel.isConnected()) {
+            m_userDisconnected = true;
+            showConnectionDialog();
+        }
+    });
+
     // A startup auto-connect that gives up must hand the window back. The
     // no-saved-radio popup above is suppressed whenever LastConnectedRadioSerial
     // is set, so without this a saved radio that cannot be reached leaves the
