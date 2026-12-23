@@ -385,6 +385,45 @@ static void testAtuBit()
     check(ccTxDrive(200, true, true)[1] == 200, "drive level intact");
 }
 
+
+// The AK4951 mic boost on the drive register: C2 bit 0 (DATA[16]). The
+// gateware writes the codec's input volume (0x0D = 0xC7, about +20 dB, or
+// 0x91, 0 dB) when the bit changes, so a stray bit is a 20 dB jump in the
+// transmitted voice and a missing one is the quiet mic of #7869.
+static void testMicBoostBit()
+{
+    check(ccTxDrive(120, false, false, true)[2] == 0x01, "boost only");
+    check(ccTxDrive(120, false, false, false)[2] == 0x00, "boost off: C2 clear");
+    check(ccTxDrive(120, true)[2] == 0x08, "boost defaults off");
+    check(ccTxDrive(120, true, true, true)[2] == 0x19, "boost beside PA and tune");
+    check(ccTxDrive(200, true, true, true)[1] == 200, "boost leaves the drive level");
+    check(ccTxDrive(200, true, true, true)[3] == 0 && ccTxDrive(200, true, true, true)[4] == 0,
+          "boost leaves C3 and C4");
+    // The boost is a codec setting, not a transmit one: a closed transmit gate
+    // zeroes the drive and the PA enable, and keeps the bit as set.
+    const Cc shut = ccTxDriveForRoute(TxRoute::Ant, 150, false, false, true);
+    check(shut[1] == 0 && shut[2] == 0x01, "TX gate closed: drive 0, PA off, boost kept");
+    const Cc open = ccTxDriveForRoute(TxRoute::Ant, 150, true, false, true);
+    check(open[1] == 150 && open[2] == 0x09, "TX gate open: PA and boost");
+    check(ccTxDriveForRoute(TxRoute::Rf1, 150, true, true, true)[2] == 0x11,
+          "RF1: no PA, tune and boost");
+    check(ccTxDriveForRoute(TxRoute::Ant, 150, true, false)[2] == 0x08,
+          "route helper: boost defaults off");
+
+    // Policy: the bit goes out only with the AK4951 declared, whatever was stored.
+    Hl2HardwareOptions o;
+    o.codecMicBoost = true;
+    o.codec = Hl2HardwareOptions::Codec::None;
+    check(!o.codecMicBoostOnWire(), "codec None: stored boost stays off the wire");
+    o.codec = Hl2HardwareOptions::Codec::SquareSdr2;
+    check(!o.codecMicBoostOnWire(), "SquareSDR 2: no codec mic, no boost");
+    o.codec = Hl2HardwareOptions::Codec::Ak4951;
+    check(o.codecMicBoostOnWire(), "AK4951 with boost on: on the wire");
+    o.codecMicBoost = false;
+    check(!o.codecMicBoostOnWire(), "AK4951 with boost off: off the wire");
+    check(!Hl2HardwareOptions{}.codecMicBoost, "boost defaults off");
+}
+
 // ---------------------------------------------------------------------------
 // The CL1 VersaClock sequence.
 // ---------------------------------------------------------------------------
@@ -615,6 +654,7 @@ int main()
     testClamps();
     testConfigDitherRandom();
     testAtuBit();
+    testMicBoostBit();
     testVersaClock();
     testEp2Audio();
     if (g_failures == 0)

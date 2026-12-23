@@ -131,7 +131,12 @@ Cc ccTxLnaGain(int rxGainDb, bool pureSignal) noexcept;
 Cc ccPipelineReset() noexcept;
 
 Cc ccTxFreq(std::uint32_t hz) noexcept;
-Cc ccTxDrive(int level, bool paEnable = false, bool atuTune = false) noexcept;
+// C2 bit 0 (DATA[16]) is the AK4951 codec's +20 dB mic boost: the gateware
+// writes the codec's input-volume register when it changes, and drops that
+// write while its I2C bus is busy, so the bit is repeated, not sent once.
+inline constexpr std::uint8_t kTxDriveMicBoost = 0x01;
+Cc ccTxDrive(int level, bool paEnable = false, bool atuTune = false,
+             bool micBoost = false) noexcept;
 
 inline constexpr int kSidetoneVolumeMax = 127;
 Cc ccCwSidetoneVolume(int volume, bool cwxEnable = false, int pttDelayMs = 0) noexcept;
@@ -155,7 +160,8 @@ struct CwKeyerSettings {
 Cc ccCwKeyer(const CwKeyerSettings& keyer, int weight = kKeyerWeightNominal) noexcept;
 
 enum class TxRoute : std::uint8_t { Ant, Rf1 };
-Cc ccTxDriveForRoute(TxRoute route, int level, bool txAllowed, bool atuTune) noexcept;
+Cc ccTxDriveForRoute(TxRoute route, int level, bool txAllowed, bool atuTune,
+                     bool micBoost = false) noexcept;
 
 inline constexpr std::uint8_t kC0Ad9866Spi = 0x76;
 inline constexpr std::uint8_t kC0I2c1 = 0x78;
