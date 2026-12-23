@@ -701,6 +701,7 @@ private:
     double m_heldCeilingWatts = 0.0;
     [[nodiscard]] std::optional<double> driveCeilingWattsNow() const;
     void refreshDriveCeiling();
+    void reportDriveCeiling();
     hl2::TxRoute m_txRoute = hl2::TxRoute::Ant;
     static constexpr int kRf1StartDrivePercent = 0;
     int m_rf1DrivePercent = kRf1StartDrivePercent;

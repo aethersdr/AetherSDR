@@ -4219,6 +4219,14 @@ std::optional<double> Hl2Backend::driveCeilingWattsNow() const
     return m_driveCeiling.wattsAt(m_txRfHz);
 }
 
+void Hl2Backend::reportDriveCeiling()
+{
+    TransmitDelta delta;
+    delta.driveCeilingPercent = m_heldCeilingPercent.value_or(-1);
+    delta.driveCeilingWatts = m_heldCeilingWatts;
+    emit transmitChanged(delta);
+}
+
 void Hl2Backend::refreshDriveCeiling()
 {
     std::optional<int> percent;
@@ -4251,10 +4259,7 @@ void Hl2Backend::refreshDriveCeiling()
     if (m_driveRequestPercent >= 0) {
         setTxDriveLevel(driveLevelFor(m_driveRequestPercent));
     }
-    TransmitDelta delta;
-    delta.driveCeilingPercent = percent.value_or(-1);
-    delta.driveCeilingWatts = m_heldCeilingWatts;
-    emit transmitChanged(delta);
+    reportDriveCeiling();
     qCInfo(lcHl2) << "HL2: drive ceiling"
                   << (percent ? QString::number(*percent) + QStringLiteral(" %") : QStringLiteral("none"))
                   << "at" << m_txRfHz << "Hz";
@@ -7086,6 +7091,8 @@ void Hl2Backend::notifyOperatingStateChanged()
 
 void Hl2Backend::pushInitialState()
 {
+    // The ceiling may have been held since construction, before RadioModel listened.
+    reportDriveCeiling();
     if (const Receiver* txRx = rx(m_txDdc))
         setTxFrequency(txRx->sliceFreqHz);
 

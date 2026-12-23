@@ -62,6 +62,7 @@ struct Hl2DriveCeilingTestAccess {
         b.finishTxTail();
     }
     static int rfPowerPercent(const Hl2Backend& b) { return b.m_rfPowerPercent; }
+    static void pushInitialState(Hl2Backend& b) { b.pushInitialState(); }
     static void seedConnectDrive(Hl2Backend& b, int percent)
     {
         b.m_haveRestoredState = true;
@@ -242,6 +243,21 @@ static void connectSeed()
     check(Access::wireDrive(b) == driveFor(20), "the connect-time drive push is held");
 }
 
+static void reportedAtLinkUp()
+{
+    Hl2Backend b;
+    b.setTransmitDriveCeiling(flat(1.0));  // held before anyone listens
+    QSignalSpy deltas(&b, &IRadioBackend::transmitChanged);
+    Access::pushInitialState(b);
+    bool reported = false;
+    for (const QList<QVariant>& args : deltas) {
+        const TransmitDelta d = args.at(0).value<TransmitDelta>();
+        if (d.driveCeilingPercent == 20 && d.driveCeilingWatts == 1.0)
+            reported = true;
+    }
+    check(reported, "a ceiling held since construction is reported when the link comes up");
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("hl2-drive-ceiling-test"));
@@ -260,6 +276,7 @@ int main(int argc, char** argv)
     tuneAndTail();
     rf1Output();
     connectSeed();
+    reportedAtLinkUp();
 
     std::fprintf(stderr, "%s (%d failed)\n", g_failures == 0 ? "ALL PASSED" : "FAILED", g_failures);
     return g_failures == 0 ? 0 : 1;
