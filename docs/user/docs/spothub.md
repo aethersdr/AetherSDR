@@ -320,10 +320,6 @@ Some useful setting keys, for the **Settings Browser** (**Settings → Settings 
 | `SpotForwardToCluster` | `False` | Forward hand-added spots to the cluster |
 | `GoCluster` | `{}` | GoCluster options: `{"hideUnverified": {"cluster": false, "rbn": false}}` is **Hide Unverified** on the Cluster / RBN tab |
 
-## Known issues
-
-- Repeated spots of the same station on the same frequency can stack into a block of overlapping labels ([#5231](https://github.com/aethersdr/AetherSDR/issues/5231)).
-
 ## Troubleshooting
 
 ### No spots appear on the panadapter

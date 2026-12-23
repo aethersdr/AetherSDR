@@ -12,6 +12,7 @@
 
 class ScrollableLabel;
 namespace AetherSDR { class FilterPassbandWidget; }
+namespace AetherSDR::ModeFilters { struct Edges; }
 
 class QButtonGroup;
 class QHBoxLayout;
@@ -99,6 +100,7 @@ public:
     // through applyFilterPreset so all modes (LSB/CWL/DIGL/RTTY/AM/CW/USB) get
     // mode-correct edge geometry.
     void stepFilterWidth(int steps);
+    void cycleFilterPreset();
     // Set the passband to the reachable width nearest widthHz: the radio's own
     // list when it declared one, else widthHz itself, placed for the mode.
     // False when there is no slice or the mode refuses those edges.
@@ -106,8 +108,10 @@ public:
     // The antenna choices the RX/TX antenna menus offer, and a pick from them
     // through the same path as the menu. False when there is no slice or the
     // token is not offered.
-    QStringList rxAntennaChoices() const { return rxAntennaOptions(); }
+    QStringList rxAntennaChoices() const { return withKiwiReceivers(rxAntennaOptions()); }
     QStringList txAntennaChoices() const { return txAntennaOptions(); }
+    QString currentRxAntennaChoice() const;
+    QString nextRxAntennaChoice() const;
     bool selectRxAntenna(const QString& token);
     bool selectTxAntenna(const QString& token);
 
@@ -200,16 +204,20 @@ private:
     void updateFreqLabel();
     void scheduleFrequencyAnnouncement(const QString& text);
     QStringList rxAntennaOptions() const;
+    QStringList withKiwiReceivers(QStringList options) const;
     QStringList txAntennaOptions() const;
     QString antennaMenuLabel(const QString& token, const QStringList& options) const;
 
     void applyFilterPreset(int widthHz);
+    void activateFilterPreset(int index);
+    ModeFilters::Edges filterPresetEdges(int index) const;
     void updateFilterButtons();
     void refreshFilterWidth();   // "AUTO" while adaptive is live, else the width
     void updateModeSettings(const QString& mode);
     bool squelchAvailableInMode(const QString& mode) const;
     void rebuildFilterButtons();
     QVector<int> defaultFilterWidths(const QString& mode) const;
+    void refreshRttyFilterFloor();
     bool acceptsFilterEdges(int low, int high) const;
 public:
     // Narrow the filter buttons to the widths a radio can actually reach.

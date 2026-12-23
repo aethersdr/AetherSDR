@@ -920,14 +920,13 @@ void MainWindow::wireDiscovery()
             }
             switcher["version"] = 1;
             switcher["recentRadios"] = recent;
+            if (m_radioModel.isWan()) { switcher["lastSmartLinkSerial"] = m_radioModel.serial(); }
+            else { switcher.remove("lastSmartLinkSerial"); }
             settings.setValue("RadioSwitcher", QString::fromUtf8(QJsonDocument(switcher).toJson(QJsonDocument::Compact)));
-            // Persist only LAN endpoints for discovery-based reconnect.
-            if (!m_radioModel.isWan()) {
-                settings.setValue("LastConnectedRadioSerial", m_radioModel.serial());
-                const RadioInfo info = m_radioModel.lastRadioInfo();
-                if (info.isRouted) { settings.setValue("LastRoutedRadioIp", info.connectHost()); }
-                else { settings.remove("LastRoutedRadioIp"); }
-            }
+            settings.setValue("LastConnectedRadioSerial", m_radioModel.serial());
+            const RadioInfo info = m_radioModel.lastRadioInfo();
+            if (info.isRouted) { settings.setValue("LastRoutedRadioIp", info.connectHost()); }
+            else { settings.remove("LastRoutedRadioIp"); }
             settings.save();
             if (!supersededTarget.isEmpty()) {
                 // The live session is a real connection, not a failed switch:
@@ -1850,6 +1849,8 @@ void MainWindow::wireRadioModel()
             this, &MainWindow::beginProfileLoadRadioStateWriteHold);
     connect(&m_radioModel, &RadioModel::profileLoadCompleted,
             this, &MainWindow::scheduleProfileLoadRecovery);
+    connect(&m_radioModel, &RadioModel::profileLoadUnconfirmed,
+            this, &MainWindow::recoverUnconfirmedProfileLoad);
     connect(&m_radioModel.spotModel(), &SpotModel::spotsCleared,
             this, &MainWindow::rebuildMemorySpotFeed);
 
