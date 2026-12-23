@@ -141,6 +141,10 @@ class QSystemTrayIcon;
 
 class QStackedWidget;
 
+namespace AetherSDR::WindowChrome {
+enum class NativeRectSource;
+}
+
 namespace AetherSDR {
 
 enum class RadioSliceSelectionSource;
@@ -398,10 +402,13 @@ protected:
     // client area (#6303).
     QRect nativeClientRect() const;
     void setNativeClientRect(const QRect& client);
+    QRect nativeNormalRect() const;
+    void setNativeNormalRect(const QRect& normal);
     // Per window role ("main", "fullMode", "minimalMode") through the
-    // WindowChrome::kNativeGeometryKey document; only in the normal state
-    // under the expanded client area, the only place Qt's margins are wrong.
-    bool nativeClientRectRestorable() const;
+    // WindowChrome::kNativeGeometryKey document; only under the expanded
+    // client area, the only place Qt's margins are wrong. A maximized window
+    // uses its normal rect.
+    WindowChrome::NativeRectSource nativeRectSource() const;
     void saveNativeClientRect(const QString& role);
     void restoreNativeClientRect(const QString& role);
     // Windows 11: colour the DWM window border to color.background.app.
@@ -528,6 +535,9 @@ private:
                                       const QAudioDevice& outputDevice,
                                       bool reinitializePcInput);
     SliceModel* activeSlice() const;
+    SliceModel* controlSlice() const;
+    PanadapterModel* controlPanadapter() const;
+    bool splitBadgeShown() const;
 
     // Push the connected backend's reported tuning range into one overlay
     // menu's band panel, so bands the radio cannot reach are disabled rather
@@ -1834,7 +1844,9 @@ private:
     // paramActionTrace signal (worker thread cannot call them directly). (#502)
     QHash<QString, std::function<void(float)>> m_midiSetters;
     QHash<QString, std::function<float()>>     m_midiGetters;
+    QSet<QString>                              m_midiToggleIds;
 #endif
+    std::optional<QPointer<SliceModel>>        m_midiToggleSlice;
 
     // GUI — left sidebar
     AntennaAnalyzerModel* m_antennaAnalyzer{nullptr};

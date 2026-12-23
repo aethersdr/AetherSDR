@@ -172,12 +172,12 @@ void MainWindow::registerControlActions()
     // rx.nrEnable predates the registry; its id is what saved MIDI maps hold.
     reg.add(A::toggle("nr_toggle", "rx.nrEnable", "Noise Reduction", "DSP",
         [this](float v) {
-            if (auto* s = activeSlice()) {
+            if (auto* s = controlSlice()) {
                 if (!m_radioModel.requestRadioNoiseReduction(s, v > 0.5f))
                     showUnsupportedControlNotice();
             }
         },
-        [this]() -> float { auto* s = activeSlice(); return s && s->nrOn() ? 1 : 0; })
+        [this]() -> float { auto* s = controlSlice(); return s && s->nrOn() ? 1 : 0; })
         .inMidiCategory("RX").when(sliceReady));
     // Client-side AetherNR methods that postdate the legacy NR2/RN2/NR4/DFNR
     // registrations: unbound by default, gated on build/runtime availability
@@ -242,11 +242,11 @@ void MainWindow::registerControlActions()
         const auto set = nr.set;
         const auto get = nr.get;
         reg.add(A::toggle(nr.key, nr.midiId, nr.name, "DSP",
-            [this, set](float v) { if (auto* s = activeSlice()) (s->*set)(v > 0.5f); },
-            [this, get]() -> float { auto* s = activeSlice(); return s && (s->*get)() ? 1 : 0; })
+            [this, set](float v) { if (auto* s = controlSlice()) (s->*set)(v > 0.5f); },
+            [this, get]() -> float { auto* s = controlSlice(); return s && (s->*get)() ? 1 : 0; })
             .inMidiCategory("RX")
             .when([this, filter] {
-                auto* s = activeSlice();
+                auto* s = controlSlice();
                 return m_radioModel.isConnected() && s
                     && radioNoiseReductionActionAvailable(m_radioModel.backendCapabilities(),
                                                           filter, s->mode());
@@ -336,7 +336,7 @@ void MainWindow::registerControlActions()
     using Feature = ReceiveDspControl::Feature;
     const auto dsp = [this](Feature feature) {
         return [this, feature] {
-            auto* s = activeSlice();
+            auto* s = controlSlice();
             if (!m_radioModel.isConnected() || !s) {
                 return false;
             }
@@ -344,8 +344,8 @@ void MainWindow::registerControlActions()
         };
     };
     reg.add(A::toggle("apf_toggle", "rx.apfEnable", "APF", "DSP",
-        [this](float v) { if (auto* s = activeSlice()) s->setApf(v > 0.5f); },
-        [this]() -> float { auto* s = activeSlice(); return s && s->apfOn() ? 1 : 0; })
+        [this](float v) { if (auto* s = controlSlice()) s->setApf(v > 0.5f); },
+        [this]() -> float { auto* s = controlSlice(); return s && s->apfOn() ? 1 : 0; })
         .inMidiCategory("RX").when(dsp(Feature::Apf)));
     struct DspLevel {
         const char* key; const char* midiId; const char* name; Feature feature;
@@ -671,11 +671,11 @@ void MainWindow::registerControlActions()
     };
     reg.add(A::toggle("wnb_toggle", "rx.wnbEnable", "WNB", "DSP",
         [this](float v) {
-            m_radioModel.requestPanDisplay(m_radioModel.activePanadapter(),
+            m_radioModel.requestPanDisplay(controlPanadapter(),
                                            {PanDisplayField::Wnb, v > 0.5f});
         },
         [this]() -> float {
-            auto* pan = m_radioModel.activePanadapter();
+            auto* pan = controlPanadapter();
             return pan && m_radioModel.effectivePanWnb(pan->panId()) ? 1 : 0;
         })
         .inMidiCategory("RX").when(wnbAvailable));
@@ -703,11 +703,11 @@ void MainWindow::registerControlActions()
         }));
     // Diversity: offered where the VFO's DIV button is (a diversity-capable radio).
     reg.add(A::toggle("diversity_toggle", "rx.diversity", "Diversity RX", "Slice",
-        [this](float v) { if (auto* s = activeSlice()) s->setDiversity(v > 0.5f); },
-        [this]() -> float { auto* s = activeSlice(); return s && s->diversity() ? 1 : 0; })
+        [this](float v) { if (auto* s = controlSlice()) s->setDiversity(v > 0.5f); },
+        [this]() -> float { auto* s = controlSlice(); return s && s->diversity() ? 1 : 0; })
         .inMidiCategory("RX")
         .when([this] {
-            return m_radioModel.isConnected() && activeSlice() && m_radioModel.isDiversityAllowed();
+            return m_radioModel.isConnected() && controlSlice() && m_radioModel.isDiversityAllowed();
         }));
 
     // ── ATU memories (not keying; ATU tune and bypass stay on the TX path) ─

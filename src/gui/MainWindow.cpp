@@ -2554,6 +2554,17 @@ MainWindow::MainWindow(QWidget* parent)
         }
     });
 
+    connect(m_connPanel, &ConnectionPanel::startupSmartLinkRadioFound,
+            this, [this](const WanRadioInfo& info) {
+        if (m_userDisconnected || m_startupConnectSuperseded || !m_pendingRadioTarget.isEmpty()
+            || m_radioModel.isConnected() || m_radioModel.isConnectAttemptInFlight()) { return; }
+        startWanRadioConnect(info);
+        if (!m_radioModel.isConnectAttemptInFlight() && !m_radioModel.isConnected()) {
+            m_userDisconnected = true;
+            showConnectionDialog();
+        }
+    });
+
     // A startup auto-connect that gives up must hand the window back. The
     // no-saved-radio popup above is suppressed whenever LastConnectedRadioSerial
     // is set, so without this a saved radio that cannot be reached leaves the
@@ -3901,6 +3912,11 @@ void MainWindow::applyWindowsCaptionStyles()
     }
 }
 
+static QRect rectFromNative(const RECT& r)
+{
+    return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+}
+
 QRect MainWindow::nativeClientRect() const
 {
     HWND hwnd = reinterpret_cast<HWND>(winId());
@@ -3928,10 +3944,57 @@ void MainWindow::setNativeClientRect(const QRect& client)
                  SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
 }
 
-bool MainWindow::nativeClientRectRestorable() const
+QRect MainWindow::nativeNormalRect() const
 {
-    return isVisible() && windowFlags().testFlag(Qt::ExpandedClientAreaHint)
-        && !(windowState() & (Qt::WindowMinimized | Qt::WindowMaximized | Qt::WindowFullScreen));
+    HWND hwnd = reinterpret_cast<HWND>(winId());
+    WINDOWPLACEMENT placement{};
+    placement.length = sizeof(placement);
+    if (!hwnd || !GetWindowPlacement(hwnd, &placement)) {
+        return {};
+    }
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(MonitorFromRect(&placement.rcNormalPosition, MONITOR_DEFAULTTONEAREST),
+                         &info)) {
+        return {};
+    }
+    return WindowChrome::screenRectFromPlacement(rectFromNative(placement.rcNormalPosition),
+                                                 rectFromNative(info.rcMonitor),
+                                                 rectFromNative(info.rcWork));
+}
+
+void MainWindow::setNativeNormalRect(const QRect& normal)
+{
+    HWND hwnd = reinterpret_cast<HWND>(winId());
+    if (!hwnd || !normal.isValid() || !IsZoomed(hwnd)) {
+        return;
+    }
+    const RECT target{normal.x(), normal.y(),
+                      normal.x() + normal.width(), normal.y() + normal.height()};
+    const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    WINDOWPLACEMENT placement{};
+    placement.length = sizeof(placement);
+    if (MonitorFromRect(&target, MONITOR_DEFAULTTONULL) != monitor
+        || !GetMonitorInfoW(monitor, &info) || !GetWindowPlacement(hwnd, &placement)) {
+        return;
+    }
+    const QRect rect = WindowChrome::placementFromScreenRect(
+        normal, rectFromNative(info.rcMonitor), rectFromNative(info.rcWork));
+    placement.rcNormalPosition = RECT{rect.x(), rect.y(),
+                                      rect.x() + rect.width(), rect.y() + rect.height()};
+    SetWindowPlacement(hwnd, &placement);
+}
+
+WindowChrome::NativeRectSource MainWindow::nativeRectSource() const
+{
+    if (!isVisible()) {
+        return WindowChrome::NativeRectSource::None;
+    }
+    const LONG_PTR style = GetWindowLongPtr(reinterpret_cast<HWND>(winId()), GWL_STYLE);
+    return WindowChrome::nativeRectSource(windowFlags(), windowState(),
+                                          (style & WS_THICKFRAME) != 0);
 }
 
 void MainWindow::saveNativeClientRect(const QString& role)
@@ -3939,9 +4002,14 @@ void MainWindow::saveNativeClientRect(const QString& role)
     auto& s = AppSettings::instance();
     QJsonObject doc = QJsonDocument::fromJson(
         s.value(WindowChrome::kNativeGeometryKey).toString().toUtf8()).object();
-    const QRect client = nativeClientRectRestorable() ? nativeClientRect() : QRect();
-    if (client.isValid()) {
-        doc = WindowChrome::withNativeClientRect(doc, role, client, devicePixelRatioF());
+    const WindowChrome::NativeRectSource source = nativeRectSource();
+    const bool includesFrame = source == WindowChrome::NativeRectSource::NormalPlacement;
+    const QRect rect = source == WindowChrome::NativeRectSource::Client ? nativeClientRect()
+        : includesFrame ? nativeNormalRect()
+                        : QRect();
+    if (rect.isValid()) {
+        doc = WindowChrome::withNativeClientRect(doc, role, rect, devicePixelRatioF(),
+                                                 includesFrame);
     } else {
         doc.remove(role);
     }
@@ -3951,15 +4019,32 @@ void MainWindow::saveNativeClientRect(const QString& role)
 
 void MainWindow::restoreNativeClientRect(const QString& role)
 {
-    if (!nativeClientRectRestorable()) {
+    const WindowChrome::NativeRectSource source = nativeRectSource();
+    if (source == WindowChrome::NativeRectSource::None) {
         return;
     }
     const QJsonObject doc = QJsonDocument::fromJson(
         AppSettings::instance().value(WindowChrome::kNativeGeometryKey).toString().toUtf8())
         .object();
     const QRect saved = WindowChrome::savedNativeClientRect(doc, role, devicePixelRatioF());
-    if (saved.isValid()) {
+    if (!saved.isValid()) {
+        return;
+    }
+    switch (WindowChrome::nativeRectRestore(
+        source, WindowChrome::savedNativeRectIncludesFrame(doc, role))) {
+    case WindowChrome::NativeRectRestore::ClientRect:
         setNativeClientRect(saved);
+        break;
+    case WindowChrome::NativeRectRestore::WindowRect:
+        SetWindowPos(reinterpret_cast<HWND>(winId()), nullptr, saved.x(), saved.y(),
+                     saved.width(), saved.height(),
+                     SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+        break;
+    case WindowChrome::NativeRectRestore::NormalPlacement:
+        setNativeNormalRect(saved);
+        break;
+    case WindowChrome::NativeRectRestore::None:
+        break;
     }
 }
 
@@ -4474,8 +4559,9 @@ void MainWindow::closeEvent(QCloseEvent* event)
     s.setValue("MainWindowState",   saveState().toBase64());
 #ifdef Q_OS_WIN
     // Read back on the next launch by reapplyStartupGeometryAfterShow(). A
-    // maximized close keeps the last normal rect rather than erasing it.
-    if (nativeClientRectRestorable()) {
+    // minimized or full-screen close keeps the last normal rect rather than
+    // erasing it.
+    if (nativeRectSource() != WindowChrome::NativeRectSource::None) {
         saveNativeClientRect(QStringLiteral("main"));
     }
 #endif
@@ -8761,6 +8847,29 @@ SliceModel* MainWindow::activeSlice() const
     return nullptr;
 }
 
+SliceModel* MainWindow::controlSlice() const
+{
+    return m_midiToggleSlice ? m_midiToggleSlice->data() : activeSlice();
+}
+
+PanadapterModel* MainWindow::controlPanadapter() const
+{
+    if (!m_midiToggleSlice) {
+        return m_radioModel.activePanadapter();
+    }
+    const SliceModel* slice = m_midiToggleSlice->data();
+    return slice ? m_radioModel.panadapter(slice->panId()) : nullptr;
+}
+
+bool MainWindow::splitBadgeShown() const
+{
+    QHash<QString, SliceModel*> txByPan;
+    QHash<QString, SliceModel*> rxByPan;
+    resolveSplitPairs(txByPan, rxByPan);
+    return std::any_of(rxByPan.cbegin(), rxByPan.cend(),
+                       [](const SliceModel* rx) { return rx != nullptr; });
+}
+
 void MainWindow::pushRxFilterCutoffsToEq()
 {
     int audioLow = 0;
@@ -8790,8 +8899,11 @@ void MainWindow::pushRxFilterCutoffsToEq()
         StripEqPanel* eq = m_rxDialog->eqPanel();
         eq->setRxFilterCutoffs(audioLow, audioHigh);
         if (auto* s = activeSlice()) {
+            const std::optional<ReceiveFilterControl> control = m_radioModel.isConnected()
+                ? m_radioModel.backendCapabilities().receiveFilterControl : std::nullopt;
             eq->setRxFilterPresets(
-                ModeFilters::widthsForMode(s->mode()),
+                ModeFilters::raiseRttyFloor(s->mode(), ModeFilters::widthsForMode(s->mode()),
+                                            control ? &*control : nullptr, s->rttyShift()),
                 ModeFilters::widthForEdges(s->mode(), s->filterLow(),
                                            s->filterHigh()));
         } else {
