@@ -191,7 +191,7 @@ void AdifParser::parseFileAsync(const QString& path)
             // multi-hundred-ms stalls for large logs (e.g. 125k QSOs).
             if (m_ctyParser) {
                 for (auto& r : records)
-                    r.dxccPrefix = m_ctyParser->resolvePrimaryPrefix(r.callsign);
+                    r.dxccPrefix = m_ctyParser->resolveDxccPrefix(r.callsign);
             }
             emit finished(records);
             return;

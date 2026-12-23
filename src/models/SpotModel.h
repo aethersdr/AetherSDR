@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QObject>
 #include <QMap>
 #include <QString>
@@ -30,9 +31,11 @@ public:
     explicit SpotModel(QObject* parent = nullptr) : QObject(parent) {}
 
     const QMap<int, SpotData>& spots() const { return m_spots; }
+    QHash<int, int> duplicateSpots() const;
 
     void applySpotStatus(int index, const QMap<QString, QString>& kvs);
     void removeSpot(int index);
+    void removeExpiredTciSpots(qint64 nowMs);
     void clear();
     void refresh();
 

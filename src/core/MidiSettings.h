@@ -55,6 +55,7 @@ public:
     // set. Each call re-evaluates the file; the app calls it once. (#6683)
     QVector<MidiBinding> loadStartupBindings();
     bool savesBlocked() const { return m_savesBlocked; }
+    bool hasUnsavedChanges() const { return m_bindingsUnsaved || m_preferencesUnsaved; }
 
     // Device preferences
     QString lastDevice() const { return m_lastDevice; }
@@ -119,6 +120,8 @@ private:
     QString m_lastDevice;
     bool    m_autoConnect{true};
     bool    m_savesBlocked{false};
+    bool    m_bindingsUnsaved{false};
+    bool    m_preferencesUnsaved{false};
 };
 
 } // namespace AetherSDR

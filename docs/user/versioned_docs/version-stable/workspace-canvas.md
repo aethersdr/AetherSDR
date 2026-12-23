@@ -34,6 +34,8 @@ The canvas is **off by default**. If you never turn it on, the Classic layout is
 - **Locked** (the default) is for operating. Items stay put and every control works normally.
 - **Edit** is for arranging. Turn it on with **View → Workspace Canvas → Edit Layout**, or **Edit layout** at the top of the canvas right-click menu.
 
+The right-click menu follows the active AetherSDR theme.
+
 ### Placing items
 
 In edit posture:

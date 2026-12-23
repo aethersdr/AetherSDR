@@ -1009,8 +1009,9 @@ only while an explicit window is active.
 Icom's ALC percentage is not a dBFS measurement. `swAlc` remains a legacy
 normalized value for compatibility; use `alc` for physical readings. The
 Phone/CW gauges use the native units, including percent on Icom, and retain
-dBFS on Flex/HL2. IC-7300MK2 compression uses the guide's 0/15/30 dB calibration
-points and a 30 dB face; other radio compression faces retain their old range.
+dBFS on Flex/HL2. IC-7300MK2, IC-7610, IC-7760 and IC-7850/7851 compression
+uses each guide's 0/15/30 dB calibration points and a 30 dB face; other radio
+compression faces retain their old range.
 
 `get meters.fwdPower` and live `get radio.txPower` follow the model's display
 value in watts, before any gauge animation. The model smooths steady 20 Hz

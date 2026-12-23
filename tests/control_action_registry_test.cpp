@@ -343,6 +343,80 @@ private slots:
         for (const auto& a : sm.actions())
             QVERIFY2(ControlActionRegistry::isValidShortcutId(a.id), qPrintable(a.id));
     }
+
+    void radioNoiseReductionAvailability_data()
+    {
+        QTest::addColumn<RadioCapabilities>("caps");
+        QTest::addColumn<int>("filter");
+        QTest::addColumn<QString>("mode");
+        QTest::addColumn<bool>("available");
+
+        RadioCapabilities noRadioDsp;
+        RadioCapabilities radioDspOnly;
+        radioDspOnly.hasRadioSideDsp = true;
+
+        RadioCapabilities flex6000 = radioDspOnly;
+        flex6000.hasLmsNoiseFilters = true;
+
+        RadioCapabilities flex8000 = flex6000;
+        flex8000.hasExtendedDsp = true;
+
+        using F = RadioNoiseReduction;
+        QTest::newRow("no radio DSP blocks NRL") << noRadioDsp << int(F::Nrl) << QStringLiteral("USB") << false;
+        QTest::newRow("radio DSP without LMS blocks NRL") << radioDspOnly << int(F::Nrl) << QStringLiteral("USB") << false;
+        QTest::newRow("Flex 6000 allows NRL in USB") << flex6000 << int(F::Nrl) << QStringLiteral("USB") << true;
+        QTest::newRow("Flex 6000 allows NRL in CW") << flex6000 << int(F::Nrl) << QStringLiteral("CW") << true;
+        QTest::newRow("Flex 6000 blocks NRL in FM") << flex6000 << int(F::Nrl) << QStringLiteral("FM") << false;
+        QTest::newRow("Flex 6000 blocks NRL in DFM") << flex6000 << int(F::Nrl) << QStringLiteral("DFM") << false;
+        QTest::newRow("Flex 6000 blocks NRL in DSTR") << flex6000 << int(F::Nrl) << QStringLiteral("DSTR") << false;
+        QTest::newRow("Flex 6000 blocks NRL in empty mode") << flex6000 << int(F::Nrl) << QString() << false;
+        QTest::newRow("Flex 6000 blocks NRS") << flex6000 << int(F::Nrs) << QStringLiteral("USB") << false;
+        QTest::newRow("Flex 6000 blocks RNN") << flex6000 << int(F::Rnn) << QStringLiteral("USB") << false;
+        QTest::newRow("Flex 6000 blocks NRF") << flex6000 << int(F::Nrf) << QStringLiteral("USB") << false;
+        QTest::newRow("Flex 8000 allows NRS in USB") << flex8000 << int(F::Nrs) << QStringLiteral("USB") << true;
+        QTest::newRow("Flex 8000 allows NRS in CW") << flex8000 << int(F::Nrs) << QStringLiteral("CW") << true;
+        QTest::newRow("Flex 8000 blocks NRS in NFM") << flex8000 << int(F::Nrs) << QStringLiteral("NFM") << false;
+        QTest::newRow("Flex 8000 allows NRF in RTTY") << flex8000 << int(F::Nrf) << QStringLiteral("RTTY") << true;
+        QTest::newRow("Flex 8000 blocks NRF in WFM") << flex8000 << int(F::Nrf) << QStringLiteral("WFM") << false;
+        QTest::newRow("Flex 8000 allows RNN in USB") << flex8000 << int(F::Rnn) << QStringLiteral("USB") << true;
+        QTest::newRow("Flex 8000 allows RNN in DIGU") << flex8000 << int(F::Rnn) << QStringLiteral("DIGU") << true;
+        QTest::newRow("Flex 8000 blocks RNN in CW") << flex8000 << int(F::Rnn) << QStringLiteral("CW") << false;
+        QTest::newRow("Flex 8000 blocks RNN in CWL") << flex8000 << int(F::Rnn) << QStringLiteral("CWL") << false;
+        QTest::newRow("Flex 8000 blocks RNN in FM") << flex8000 << int(F::Rnn) << QStringLiteral("FM") << false;
+    }
+
+    void radioNoiseReductionAvailability()
+    {
+        QFETCH(RadioCapabilities, caps);
+        QFETCH(int, filter);
+        QFETCH(QString, mode);
+        QFETCH(bool, available);
+
+        const auto nrFilter = static_cast<RadioNoiseReduction>(filter);
+        QCOMPARE(radioNoiseReductionActionAvailable(caps, nrFilter, mode), available);
+
+        ControlActionRegistry reg;
+        float state = 0.0f;
+        QStringList refused;
+        reg.setRefusalHandler([&](const ControlAction& a) { refused << a.name; });
+        QVERIFY(reg.add(ControlAction::toggle(
+            "rnn_toggle", "rx.rnnEnable", "RNN (Radio Neural)", "DSP",
+            [&](float v) { state = v; }, [&] { return state; })
+            .inMidiCategory("RX")
+            .when([&] { return radioNoiseReductionActionAvailable(caps, nrFilter, mode); })));
+        ShortcutManager sm;
+        publish(reg, sm);
+        const auto* action = find(sm, "rnn_toggle");
+        QVERIFY(action);
+        QVERIFY(action->defaultKey.isEmpty());
+        QVERIFY(action->currentKey.isEmpty());
+        QCOMPARE(reg.midiIdForShortcut("rnn_toggle"), QStringLiteral("rx.rnnEnable"));
+        QCOMPARE(reg.shortcutIdForMidi("rx.rnnEnable"), QStringLiteral("rnn_toggle"));
+
+        action->handler();
+        QCOMPARE(state, available ? 1.0f : 0.0f);
+        QCOMPARE(refused.size(), available ? 0 : 1);
+    }
 };
 
 QTEST_MAIN(ControlActionRegistryTest)

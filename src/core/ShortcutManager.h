@@ -110,6 +110,14 @@ inline bool isShortcutModifierKey(int key)
 
 enum class ShortcutNativePlatform { Windows, MacOS, Xkb };
 
+#if defined(Q_OS_WIN)
+inline constexpr ShortcutNativePlatform kShortcutNativePlatform = ShortcutNativePlatform::Windows;
+#elif defined(Q_OS_MACOS)
+inline constexpr ShortcutNativePlatform kShortcutNativePlatform = ShortcutNativePlatform::MacOS;
+#else
+inline constexpr ShortcutNativePlatform kShortcutNativePlatform = ShortcutNativePlatform::Xkb;
+#endif
+
 // Which physical side a modifier key event came from, from the platform's
 // native key data; Qt::Key_unknown when it cannot tell (synthetic events carry
 // zero native data). Pure so every platform's table is testable on any host.
@@ -159,19 +167,53 @@ inline Qt::Key shortcutSidedKeyFor(ShortcutNativePlatform platform, int key,
     return Qt::Key_unknown;
 }
 
-inline Qt::Key shortcutSidedKeyFromEvent(const QKeyEvent* ev)
+inline Qt::Key shortcutSuperKeyFor(ShortcutNativePlatform platform, int key,
+                                   quint32 nativeScanCode, quint32 nativeVirtualKey)
+{
+    if (key == Qt::Key_Super_L || key == Qt::Key_Super_R)
+        return static_cast<Qt::Key>(key);
+    if (key != Qt::Key_Meta)
+        return Qt::Key_unknown;
+    switch (platform) {
+    case ShortcutNativePlatform::Windows:
+        if (nativeScanCode == 0xe05b || nativeVirtualKey == 0x5b)
+            return Qt::Key_Super_L;
+        if (nativeScanCode == 0xe05c || nativeVirtualKey == 0x5c)
+            return Qt::Key_Super_R;
+        return Qt::Key_unknown;
+    case ShortcutNativePlatform::MacOS:
+        return Qt::Key_unknown;
+    case ShortcutNativePlatform::Xkb:
+        if (nativeVirtualKey == 0xffeb)
+            return Qt::Key_Super_L;
+        if (nativeVirtualKey == 0xffec)
+            return Qt::Key_Super_R;
+        return Qt::Key_unknown;
+    }
+    return Qt::Key_unknown;
+}
+
+inline Qt::Key shortcutSuperKeyFromEvent(const QKeyEvent* ev, ShortcutNativePlatform platform)
+{
+    return ev ? shortcutSuperKeyFor(platform, ev->key(), ev->nativeScanCode(),
+                                    ev->nativeVirtualKey())
+              : Qt::Key_unknown;
+}
+
+inline bool shortcutPressOpensStartMenu(const QKeyEvent* ev, ShortcutNativePlatform platform)
+{
+    return platform == ShortcutNativePlatform::Windows
+        && ev && ev->type() == QEvent::KeyPress && ev->key() == Qt::Key_Meta
+        && shortcutSuperKeyFromEvent(ev, platform) != Qt::Key_unknown;
+}
+
+inline Qt::Key shortcutSidedKeyFromEvent(const QKeyEvent* ev,
+                                         ShortcutNativePlatform platform = kShortcutNativePlatform)
 {
     if (!ev)
         return Qt::Key_unknown;
     if (isShortcutSidedKey(ev->key()))   // an injected sided key
         return static_cast<Qt::Key>(ev->key());
-#if defined(Q_OS_WIN)
-    constexpr auto platform = ShortcutNativePlatform::Windows;
-#elif defined(Q_OS_MACOS)
-    constexpr auto platform = ShortcutNativePlatform::MacOS;
-#else
-    constexpr auto platform = ShortcutNativePlatform::Xkb;
-#endif
     return shortcutSidedKeyFor(platform, ev->key(), ev->nativeScanCode(),
                                ev->nativeVirtualKey());
 }
@@ -182,13 +224,17 @@ inline Qt::Key shortcutSidedKeyFromEvent(const QKeyEvent* ev)
 // squeezed paddle's), which would turn a "Control" binding into Ctrl+Control
 // that never matches on press (#7354). It resolves to its sided key when the
 // native data names the side.
-inline QKeySequence shortcutSequenceFromKeyEvent(const QKeyEvent* ev)
+inline QKeySequence shortcutSequenceFromKeyEvent(
+    const QKeyEvent* ev, ShortcutNativePlatform platform = kShortcutNativePlatform)
 {
     if (!ev || ev->key() == Qt::Key_unknown)
         return {};
 
     if (isShortcutModifierKey(ev->key())) {
-        const Qt::Key sided = shortcutSidedKeyFromEvent(ev);
+        const Qt::Key superKey = shortcutSuperKeyFromEvent(ev, platform);
+        if (superKey != Qt::Key_unknown)
+            return QKeySequence(superKey);
+        const Qt::Key sided = shortcutSidedKeyFromEvent(ev, platform);
         return QKeySequence(sided != Qt::Key_unknown ? sided : ev->key());
     }
 
@@ -421,6 +467,8 @@ private:
 // (Windows: GetKeyState); std::nullopt elsewhere.
 std::optional<quint8> shortcutPollSidedModifierState();
 
+void shortcutSendStartMenuMask();
+
 class ShortcutManager : public QObject {
     Q_OBJECT
 public:
@@ -514,6 +562,13 @@ public:
     void setShortcutsEnabled(bool enabled);
     bool shortcutsEnabled() const { return m_shortcutsEnabled; }
 
+    bool dispatchSuperKey(const QKeyEvent* ev,
+                          const std::function<bool(bool applicationWide)>& contextActive,
+                          ShortcutNativePlatform platform = kShortcutNativePlatform);
+    void maskStartMenu(const QKeyEvent* ev,
+                       ShortcutNativePlatform platform = kShortcutNativePlatform) const;
+    void setStartMenuMaskSender(std::function<void()> sender);
+
     // Query
     const QVector<Action>& actions() const { return m_actions; }
     Action* action(const QString& id);
@@ -539,6 +594,8 @@ private:
     QVector<Action> m_actions;
     QVector<QShortcut*> m_shortcuts;
     QVector<QShortcut*> m_windowShortcuts;
+    std::function<bool()> m_guardFn;
+    std::function<void()> m_startMenuMaskSender{shortcutSendStartMenuMask};
     bool m_shortcutsEnabled{true};
 };
 

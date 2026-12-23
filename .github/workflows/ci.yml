@@ -1137,6 +1137,44 @@ jobs:
           path: third_party/qtkeychain
           key: ${{ steps.cache-qtkeychain-mac.outputs.cache-primary-key }}
 
+  # Required check in place of check-macos while GitHub's hosted macOS pool is
+  # short of capacity (from 2026-11-02; GitHub expects recovery Jan–Feb 2027,
+  # orgs/community discussion #211885). A starved job is cancelled after 15
+  # minutes without ever getting a runner (runner_id 0, no steps), and a
+  # cancelled required check blocks the merge although nothing was tested.
+  # This passes on success, passes with a warning on that starvation shape,
+  # and fails on everything else, so a real macOS failure still blocks.
+  # macos-runner-retry.yml re-runs starved jobs, and every merged commit runs
+  # check-macos again on main.
+  macos-gate:
+    needs: check-macos
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Accept success or runner starvation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.check-macos.result }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ "$RESULT" = success ]; then exit 0; fi
+          # A starved job reaches `needs` as "abandoned" (undocumented), not
+          # "cancelled", so decide from the REST record, which reports it as
+          # cancelled with no runner and no steps.
+          job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --paginate \
+            --jq '.jobs[] | select(.name == "check-macos") | "\(.conclusion) \(.runner_id // 0) \(.steps | length)"')
+          if [ "$job" = "cancelled 0 0" ]; then
+            echo "::warning title=check-macos never got a runner::GitHub's macOS pool had no runner for 15 minutes, so check-macos was cancelled untested. macos-runner-retry.yml will re-run it."
+            exit 0
+          fi
+          echo "check-macos REST record: $job"
+          echo "::error::check-macos result: $RESULT"
+          exit 1
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Compiler-cache strategy: restore everywhere, save only on main
 # ─────────────────────────────────────────────────────────────────────────────

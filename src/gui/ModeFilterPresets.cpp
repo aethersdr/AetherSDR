@@ -127,6 +127,21 @@ QVector<int> widthsForMode(const QString& mode, const ReceiveFilterControl* cont
     return widths;
 }
 
+QVector<int> raiseRttyFloor(const QString& mode, QVector<int> widths,
+                            const ReceiveFilterControl* control, int rttyShift)
+{
+    if (mode != "RTTY" || !control || control->rttyToneMarginHz <= 0 || widths.isEmpty()) {
+        return widths;
+    }
+    const int floor = rttyShift + 2 * control->rttyToneMarginHz;
+    if (floor <= widths.first()) {
+        return widths;
+    }
+    widths.removeIf([floor](int width) { return width <= floor; });
+    widths.prepend(floor);
+    return widths;
+}
+
 const QVector<int>& widthsForMode(const QString& mode)
 {
     // From docs/data/vfo_mode_filters.csv — 8 presets per mode, 4x2 grid

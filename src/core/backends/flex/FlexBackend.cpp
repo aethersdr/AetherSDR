@@ -724,7 +724,7 @@ RadioCapabilities FlexBackend::capabilities() const
         {QStringLiteral("DIGL"), -12000, -10, -11990, 0, 10, 12000},
         {QStringLiteral("AM"), -12000, -10, 10, 12000, 20, 24000},
         {QStringLiteral("SAM"), -12000, -10, 10, 12000, 20, 24000},
-        {QStringLiteral("DSB"), -12000, -10, 10, 12000, 20, 24000}}};
+        {QStringLiteral("DSB"), -12000, -10, 10, 12000, 20, 24000}}, 50};
     caps.receiveAudioControl = std::nullopt; // legacy wire mixer path has not migrated
     caps.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
     caps.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply

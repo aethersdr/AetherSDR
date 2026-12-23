@@ -220,6 +220,13 @@ These are the actions you can bind in **Settings → Configure Shortcuts...**, w
 | NR Cycle (Off/NR/NR2/NR4/DFNR) | `nr_cycle` |   |   |
 | ANF Toggle | `anf_toggle` |   |   |
 | Noise Reduction | `nr_toggle` |   |   |
+| NNR (Neural NR) | `nnr_toggle` |   |   |
+| MNR (Apple) | `mnr_toggle` |   |   |
+| BNR (NVIDIA GPU) | `bnr_toggle` |   |   |
+| NRL (Leaky LMS) | `nrl_toggle` |   |   |
+| NRS (Speech) | `nrs_toggle` |   |   |
+| RNN (Radio Neural) | `rnn_toggle` |   |   |
+| NRF (Spectral) | `nrf_toggle` |   |   |
 | APF | `apf_toggle` |   |   |
 | NB Level Up | `nb_level_up` |   | Repeats while held |
 | NB Level Down | `nb_level_down` |   | Repeats while held |

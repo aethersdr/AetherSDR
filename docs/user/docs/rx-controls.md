@@ -50,7 +50,7 @@ Mode-dependent filter width buttons (FlexRadio):
 - **CW**: 50, 100, 250, 400, 500, 600, 800, 1K
 - **AM/SAM**: 5.6K, 6K, 8K, 10K, 12K, 14K, 16K, 20K
 - **DIGU/DIGL**: 100, 300, 600, 1K, 1.5K, 2K, 3K, 6K
-- **RTTY**: 250, 300, 350, 400, 500, 1K, 1.5K, 3K
+- **RTTY**: 270, 300, 350, 400, 500, 1K, 1.5K, 3K at the standard 170 Hz shift. The lowest button is the narrowest width the radio accepts, the shift plus 100 Hz.
 - **DFM**: 6K to 20K in 2K steps
 - **FM/NFM**: fixed by the radio
 
@@ -140,8 +140,10 @@ The **SQL** button cycles through three states:
   it stays off. Icom profiles with mode-independent SQL retain native manual
   squelch in those modes.
 - On radios that report their squelch gate (Hermes-Lite 2 in FM), the SQL
-  slider's fill dims while the squelch is closed, and its tooltip ends with
-  **Gate open: audio passes.** or **Gate closed: audio muted.**
+  sliders in RX Controls and on the VFO flag dim when the gate closes.
+  Each tooltip shows **Gate open: audio passes.** or **Gate closed: audio muted.**
+  The screen reader description updates after the gate has held steady for
+  250 ms, so rapid changes near the threshold do not trigger repeated announcements.
 - The squelch scale, the panadapter SQL line and Auto SQL follow each radio's
   own scale. On radios where Auto SQL is not available, a slice set to AUTO
   drops to manual at its manual level.

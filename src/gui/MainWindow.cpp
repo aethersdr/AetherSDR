@@ -1236,6 +1236,12 @@ MainWindow::MainWindow(QWidget* parent)
     AetherSDR::startStreamThread(m_audioThread);   // High QoS; see AppActivity.h
     const auto updateAetherDspPolicy = [this](bool) {
         updateAetherDspModePolicy();
+        const bool nr2DisabledForCompression =
+            std::exchange(m_nr2DisabledForCompression, false)
+            && activeAetherDspMethod().isEmpty();
+        if (!m_shuttingDown && !nr2DisabledForCompression) {
+            persistAetherDspSelection();
+        }
     };
     connect(m_audio, &AudioEngine::nr2EnabledChanged,
             this, updateAetherDspPolicy);
@@ -2545,6 +2551,17 @@ MainWindow::MainWindow(QWidget* parent)
             m_connPanel->setStatusText("Auto-connecting…");
             setPanadapterConnectionAnimation(true, "Connecting to radio…");
             m_radioModel.connectToRadio(info);
+        }
+    });
+
+    connect(m_connPanel, &ConnectionPanel::startupSmartLinkRadioFound,
+            this, [this](const WanRadioInfo& info) {
+        if (m_userDisconnected || m_startupConnectSuperseded || !m_pendingRadioTarget.isEmpty()
+            || m_radioModel.isConnected() || m_radioModel.isConnectAttemptInFlight()) { return; }
+        startWanRadioConnect(info);
+        if (!m_radioModel.isConnectAttemptInFlight() && !m_radioModel.isConnected()) {
+            m_userDisconnected = true;
+            showConnectionDialog();
         }
     });
 
@@ -3895,6 +3912,11 @@ void MainWindow::applyWindowsCaptionStyles()
     }
 }
 
+static QRect rectFromNative(const RECT& r)
+{
+    return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+}
+
 QRect MainWindow::nativeClientRect() const
 {
     HWND hwnd = reinterpret_cast<HWND>(winId());
@@ -3922,10 +3944,57 @@ void MainWindow::setNativeClientRect(const QRect& client)
                  SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
 }
 
-bool MainWindow::nativeClientRectRestorable() const
+QRect MainWindow::nativeNormalRect() const
 {
-    return isVisible() && windowFlags().testFlag(Qt::ExpandedClientAreaHint)
-        && !(windowState() & (Qt::WindowMinimized | Qt::WindowMaximized | Qt::WindowFullScreen));
+    HWND hwnd = reinterpret_cast<HWND>(winId());
+    WINDOWPLACEMENT placement{};
+    placement.length = sizeof(placement);
+    if (!hwnd || !GetWindowPlacement(hwnd, &placement)) {
+        return {};
+    }
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(MonitorFromRect(&placement.rcNormalPosition, MONITOR_DEFAULTTONEAREST),
+                         &info)) {
+        return {};
+    }
+    return WindowChrome::screenRectFromPlacement(rectFromNative(placement.rcNormalPosition),
+                                                 rectFromNative(info.rcMonitor),
+                                                 rectFromNative(info.rcWork));
+}
+
+void MainWindow::setNativeNormalRect(const QRect& normal)
+{
+    HWND hwnd = reinterpret_cast<HWND>(winId());
+    if (!hwnd || !normal.isValid() || !IsZoomed(hwnd)) {
+        return;
+    }
+    const RECT target{normal.x(), normal.y(),
+                      normal.x() + normal.width(), normal.y() + normal.height()};
+    const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    WINDOWPLACEMENT placement{};
+    placement.length = sizeof(placement);
+    if (MonitorFromRect(&target, MONITOR_DEFAULTTONULL) != monitor
+        || !GetMonitorInfoW(monitor, &info) || !GetWindowPlacement(hwnd, &placement)) {
+        return;
+    }
+    const QRect rect = WindowChrome::placementFromScreenRect(
+        normal, rectFromNative(info.rcMonitor), rectFromNative(info.rcWork));
+    placement.rcNormalPosition = RECT{rect.x(), rect.y(),
+                                      rect.x() + rect.width(), rect.y() + rect.height()};
+    SetWindowPlacement(hwnd, &placement);
+}
+
+WindowChrome::NativeRectSource MainWindow::nativeRectSource() const
+{
+    if (!isVisible()) {
+        return WindowChrome::NativeRectSource::None;
+    }
+    const LONG_PTR style = GetWindowLongPtr(reinterpret_cast<HWND>(winId()), GWL_STYLE);
+    return WindowChrome::nativeRectSource(windowFlags(), windowState(),
+                                          (style & WS_THICKFRAME) != 0);
 }
 
 void MainWindow::saveNativeClientRect(const QString& role)
@@ -3933,9 +4002,14 @@ void MainWindow::saveNativeClientRect(const QString& role)
     auto& s = AppSettings::instance();
     QJsonObject doc = QJsonDocument::fromJson(
         s.value(WindowChrome::kNativeGeometryKey).toString().toUtf8()).object();
-    const QRect client = nativeClientRectRestorable() ? nativeClientRect() : QRect();
-    if (client.isValid()) {
-        doc = WindowChrome::withNativeClientRect(doc, role, client, devicePixelRatioF());
+    const WindowChrome::NativeRectSource source = nativeRectSource();
+    const bool includesFrame = source == WindowChrome::NativeRectSource::NormalPlacement;
+    const QRect rect = source == WindowChrome::NativeRectSource::Client ? nativeClientRect()
+        : includesFrame ? nativeNormalRect()
+                        : QRect();
+    if (rect.isValid()) {
+        doc = WindowChrome::withNativeClientRect(doc, role, rect, devicePixelRatioF(),
+                                                 includesFrame);
     } else {
         doc.remove(role);
     }
@@ -3945,15 +4019,32 @@ void MainWindow::saveNativeClientRect(const QString& role)
 
 void MainWindow::restoreNativeClientRect(const QString& role)
 {
-    if (!nativeClientRectRestorable()) {
+    const WindowChrome::NativeRectSource source = nativeRectSource();
+    if (source == WindowChrome::NativeRectSource::None) {
         return;
     }
     const QJsonObject doc = QJsonDocument::fromJson(
         AppSettings::instance().value(WindowChrome::kNativeGeometryKey).toString().toUtf8())
         .object();
     const QRect saved = WindowChrome::savedNativeClientRect(doc, role, devicePixelRatioF());
-    if (saved.isValid()) {
+    if (!saved.isValid()) {
+        return;
+    }
+    switch (WindowChrome::nativeRectRestore(
+        source, WindowChrome::savedNativeRectIncludesFrame(doc, role))) {
+    case WindowChrome::NativeRectRestore::ClientRect:
         setNativeClientRect(saved);
+        break;
+    case WindowChrome::NativeRectRestore::WindowRect:
+        SetWindowPos(reinterpret_cast<HWND>(winId()), nullptr, saved.x(), saved.y(),
+                     saved.width(), saved.height(),
+                     SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+        break;
+    case WindowChrome::NativeRectRestore::NormalPlacement:
+        setNativeNormalRect(saved);
+        break;
+    case WindowChrome::NativeRectRestore::None:
+        break;
     }
 }
 
@@ -4339,6 +4430,30 @@ void MainWindow::changeEvent(QEvent* event)
     });
 }
 
+void MainWindow::persistAetherDspSelection()
+{
+    // Persist an automatically-disabled method as enabled so quitting while an
+    // audible CW/digital slice is present does not erase the user's selection.
+    // A manual button override clears the remembered method, so actual visible
+    // state remains authoritative in that case.
+    const QString persistedAetherDspMethod =
+        m_aetherDspModePolicy.methodForPersistence(activeAetherDspMethod());
+    Nr2SettingsModel::instance().setEnabled(
+        persistedAetherDspMethod == QStringLiteral("NR2"));
+    auto& s = AppSettings::instance();
+    s.setValue("ClientRn2Enabled",
+               persistedAetherDspMethod == QStringLiteral("RN2") ? "True" : "False");
+    s.setValue("ClientNr4Enabled",
+               persistedAetherDspMethod == QStringLiteral("NR4") ? "True" : "False");
+    s.setValue("ClientDfnrEnabled",
+               persistedAetherDspMethod == QStringLiteral("DFNR") ? "True" : "False");
+    s.setValue("ClientMnrEnabled",
+               persistedAetherDspMethod == QStringLiteral("MNR") ? "True" : "False");
+    NnrSettings::setEnabled(persistedAetherDspMethod == QStringLiteral("NNR"));
+    // BNR not persisted — requires manual enable each session
+    s.save();
+}
+
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     m_pendingDisplayWrites.flush();
@@ -4444,8 +4559,9 @@ void MainWindow::closeEvent(QCloseEvent* event)
     s.setValue("MainWindowState",   saveState().toBase64());
 #ifdef Q_OS_WIN
     // Read back on the next launch by reapplyStartupGeometryAfterShow(). A
-    // maximized close keeps the last normal rect rather than erasing it.
-    if (nativeClientRectRestorable()) {
+    // minimized or full-screen close keeps the last normal rect rather than
+    // erasing it.
+    if (nativeRectSource() != WindowChrome::NativeRectSource::None) {
         saveNativeClientRect(QStringLiteral("main"));
     }
 #endif
@@ -4524,24 +4640,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // DAX IQ channel is radio-authoritative — no client-side persistence needed.
     // The radio echoes daxiq_channel in pan status on reconnect.
 
-    // Persist an automatically-disabled method as enabled so quitting while an
-    // audible CW/digital slice is present does not erase the user's selection.
-    // A manual button override clears the remembered method, so actual visible
-    // state remains authoritative in that case.
-    const QString persistedAetherDspMethod =
-        m_aetherDspModePolicy.methodForPersistence(activeAetherDspMethod());
-    Nr2SettingsModel::instance().setEnabled(
-        persistedAetherDspMethod == QStringLiteral("NR2"));
-    s.setValue("ClientRn2Enabled",
-               persistedAetherDspMethod == QStringLiteral("RN2") ? "True" : "False");
-    s.setValue("ClientNr4Enabled",
-               persistedAetherDspMethod == QStringLiteral("NR4") ? "True" : "False");
-    s.setValue("ClientDfnrEnabled",
-               persistedAetherDspMethod == QStringLiteral("DFNR") ? "True" : "False");
-    s.setValue("ClientMnrEnabled",
-               persistedAetherDspMethod == QStringLiteral("MNR") ? "True" : "False");
-    NnrSettings::setEnabled(persistedAetherDspMethod == QStringLiteral("NNR"));
-    // BNR not persisted — requires manual enable each session
+    persistAetherDspSelection();
 
     s.save();
 
@@ -7985,7 +8084,7 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
             // stack recall would move the view to that band's saved center.
             clearSwrSweepForBandChange(-1, slicePanId, memoryBand);
             m_bandSettings.setCurrentBand(memoryBand);
-        } else if (memoryBand != currentBand) {
+        } else if (memoryBand != currentBand || m_radioModel.panBandDeferred(slicePanId)) {
             const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
             const auto stackKeyResult =
                 XvtrPolicy::resolveBandStackKey(memoryBand, xvtrs, m_radioModel.capabilities());
@@ -8011,6 +8110,14 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
                 QTimer::singleShot(300, this, [this, slicePanId]() {
                     reassertUnmutedSliceAudioForPan(slicePanId);
                 });
+                if (m_radioModel.panBandDeferred(slicePanId)) {
+                    const quint64 generation = m_bandRecallTypedTune.request(
+                        slicePanId, sliceId, memoryFreqMhz, slice->frequency(),
+                        QStringLiteral("memory-recall"), typedTuneNowMs(), memoryIndex);
+                    armTypedTuneExpiry(slicePanId, generation,
+                                       m_bandRecallTypedTune.rebuildMaxMs());
+                    return true;
+                }
             } else {
                 qCWarning(lcProtocol).noquote().nospace()
                     << "MainWindow: memory recall cannot preselect band stack memory="
@@ -8022,10 +8129,15 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
         }
     }
 
-    m_pendingMemoryRevealSliceId = sliceId;
-    m_pendingMemoryRevealTargetMhz = hasMemoryFrequency ? memoryFreqMhz : 0.0;
     // The recall retunes this slice whether or not it preselected a band.
     m_bandRecallTypedTune.cancelSlice(sliceId, slicePanId);
+    return sendMemoryRecall(memoryIndex, sliceId, memoryFreqMhz);
+}
+
+bool MainWindow::sendMemoryRecall(int memoryIndex, int sliceId, double memoryFreqMhz)
+{
+    m_pendingMemoryRevealSliceId = sliceId;
+    m_pendingMemoryRevealTargetMhz = memoryFreqMhz > 0.0 ? memoryFreqMhz : 0.0;
     if (m_radioModel.recallMemory(memoryIndex, sliceId) == ReceiveDispatch::Unsupported) {
         m_pendingMemoryRevealSliceId = -1;
         m_pendingMemoryRevealTargetMhz = 0.0;
@@ -8538,6 +8650,11 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
             !connected || caps.cwTextSupportsLive,
             !connected || caps.cwTextHasStoredMacros);
     }
+    if (!cwx) {
+        // No keyer, so no panel to show or clear the mode: leave practice here,
+        // or a flag set on another radio would silence this one unseen.
+        m_radioModel.cwxModel().setPracticeMode(false);
+    }
     if (!cwx && m_cwxPanel) {
         m_cwxPanel->hide();
     }
@@ -8730,6 +8847,29 @@ SliceModel* MainWindow::activeSlice() const
     return nullptr;
 }
 
+SliceModel* MainWindow::controlSlice() const
+{
+    return m_midiToggleSlice ? m_midiToggleSlice->data() : activeSlice();
+}
+
+PanadapterModel* MainWindow::controlPanadapter() const
+{
+    if (!m_midiToggleSlice) {
+        return m_radioModel.activePanadapter();
+    }
+    const SliceModel* slice = m_midiToggleSlice->data();
+    return slice ? m_radioModel.panadapter(slice->panId()) : nullptr;
+}
+
+bool MainWindow::splitBadgeShown() const
+{
+    QHash<QString, SliceModel*> txByPan;
+    QHash<QString, SliceModel*> rxByPan;
+    resolveSplitPairs(txByPan, rxByPan);
+    return std::any_of(rxByPan.cbegin(), rxByPan.cend(),
+                       [](const SliceModel* rx) { return rx != nullptr; });
+}
+
 void MainWindow::pushRxFilterCutoffsToEq()
 {
     int audioLow = 0;
@@ -8759,8 +8899,11 @@ void MainWindow::pushRxFilterCutoffsToEq()
         StripEqPanel* eq = m_rxDialog->eqPanel();
         eq->setRxFilterCutoffs(audioLow, audioHigh);
         if (auto* s = activeSlice()) {
+            const std::optional<ReceiveFilterControl> control = m_radioModel.isConnected()
+                ? m_radioModel.backendCapabilities().receiveFilterControl : std::nullopt;
             eq->setRxFilterPresets(
-                ModeFilters::widthsForMode(s->mode()),
+                ModeFilters::raiseRttyFloor(s->mode(), ModeFilters::widthsForMode(s->mode()),
+                                            control ? &*control : nullptr, s->rttyShift()),
                 ModeFilters::widthForEdges(s->mode(), s->filterLow(),
                                            s->filterHigh()));
         } else {
@@ -9056,6 +9199,12 @@ void MainWindow::applyTypedTuneAfterBandRecall(const BandRecallTypedTune::Tune& 
         reportTypedTuneLost(tune, "an SWR sweep is running");
         return;
     }
+    if (tune.memoryIndex >= 0) {
+        if (!sendMemoryRecall(tune.memoryIndex, tune.sliceId, tune.mhz)) {
+            reportTypedTuneLost(tune, "the memory recall was not sent");
+        }
+        return;
+    }
     holdCenterLockTuneTarget(slice, tune.mhz);
     pushSliceFrequencyToOverlays(slice, tune.mhz);
     slice->tuneAndRecenter(tune.mhz);
@@ -9072,7 +9221,8 @@ void MainWindow::expireTypedTuneAfterBandRecall(const QString& panId, quint64 ge
 {
     const BandRecallTypedTune::Expiry expiry = m_bandRecallTypedTune.expire(
         panId, generation, typedTuneNowMs(),
-        m_radioModel.slice(m_bandRecallTypedTune.pendingSliceId(panId)) != nullptr);
+        m_radioModel.slice(m_bandRecallTypedTune.pendingSliceId(panId)) != nullptr,
+        m_radioModel.panBandDeferred(panId));
     switch (expiry.verdict) {
     case BandRecallTypedTune::Verdict::None:
         if (expiry.retryInMs > 0) {
@@ -9118,7 +9268,9 @@ void MainWindow::reportTypedTuneLost(const BandRecallTypedTune::Tune& tune, cons
         << " freq_mhz=" << QString::number(tune.mhz, 'f', 6)
         << " reason=" << why;
     statusBar()->showMessage(
-        tr("The band changed, but %1 MHz could not be tuned. Enter the frequency again.")
+        (tune.memoryIndex >= 0
+             ? tr("The memory on %1 MHz could not be recalled. Recall it again.")
+             : tr("The band changed, but %1 MHz could not be tuned. Enter the frequency again."))
             .arg(QString::number(tune.mhz, 'f', 6)),
         8000);
 }
@@ -10120,6 +10272,7 @@ void MainWindow::updateNr2Availability()
 
     // If Opus just became active and NR2 is running, disable it
     if (opusActive && m_audio->nr2Enabled()) {
+        m_nr2DisabledForCompression = true;
         QMetaObject::invokeMethod(m_audio, [this]() { m_audio->setNr2Enabled(false); });
         statusBar()->showMessage("NR2 disabled — not available with compressed (SmartLink) audio", 4000);
     }
@@ -10207,6 +10360,7 @@ void MainWindow::enableNr2WithWisdom()
                 if (m_rxDialog) {
                     m_rxDialog->syncFromEngine();
                 }
+                persistAetherDspSelection();
                 statusBar()->showMessage("NR2 was not enabled; audio is unchanged", 4000);
                 QTimer::singleShot(800, this, [dlg, thread]() {
                     dlg->accept();

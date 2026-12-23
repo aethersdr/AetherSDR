@@ -891,7 +891,7 @@
       "match": {
         "regex": "NvidiaAfxPack: install failed: (no (?:win_amd64|manylinux x86_64) wheel for |assembled pack missing )"
       },
-      "docs": "/next/bnr-gpu-noise-removal#the-download-fails-with-a-missing-wheel-or-assembled-pack-missing",
+      "docs": "/bnr-gpu-noise-removal#the-download-fails-with-a-missing-wheel-or-assembled-pack-missing",
       "source": [
         {
           "file": "src/core/NvidiaAfxPack.cpp",

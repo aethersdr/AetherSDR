@@ -937,6 +937,17 @@ bool RadioModel::requestProducerCwx(const TxCoordinator::Request& request, const
         }
         return false;
     }
+    if (m_cwxModel.practiceMode()) {
+        // Practice (#324): local sidetone only. Taken before any TX activity,
+        // host-keyer admission or backend dispatch, so every producer (panel,
+        // macros, live typing, automation, TCI, rigctl) stays off the air.
+        const bool played = macroIndex != 0 ? m_cwxModel.practiceSendMacro(macroIndex)
+                                            : (m_cwxModel.practiceSend(text), !text.isEmpty());
+        if (played && onAdmitted) {
+            onAdmitted();
+        }
+        return played;
+    }
     const bool host = hostCwTextRoute();
     if (host) {
         bool held = false;
