@@ -77,7 +77,8 @@ private:
     void waterfallUpdate(const float* block);
     double powerDensity(double f0, double bw) const;
     void setFreq(double freq);
-    double readShare() const;
+    enum class ShareWindow { Centered, Ending };
+    double readShare(ShareWindow window) const;
     void emitStatistics();
 
     Settings m_settings;
@@ -124,7 +125,8 @@ private:
     std::vector<double> m_eUpper, m_eLower;   // per-sample tone energy, last m_symbollen samples
     long long m_sampleIndex = 0;
     double m_cleanShare = 0.9;
-    double m_frameWeakest = 1.0;
+    double m_frameWeakest = 1.0;    // for LOCKED and the level
+    double m_letterWeakest = 1.0;   // for the letter's score
     double m_avgShare = 0.0;
     int m_avgFrames = 0;
     long long m_samplesSinceFrame = 0;

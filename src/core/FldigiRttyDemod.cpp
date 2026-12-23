@@ -230,7 +230,7 @@ void FldigiRttyDemod::restart()
     m_eUpper.assign(m_symbollen, 0.0);
     m_eLower.assign(m_symbollen, 0.0);
     m_sampleIndex = 0;
-    m_frameWeakest = 1.0;
+    m_frameWeakest = m_letterWeakest = 1.0;
     m_avgShare = 0.0;
     m_avgFrames = 0;
     m_samplesSinceFrame = 0;
@@ -352,14 +352,17 @@ bool FldigiRttyDemod::isMarkSpace(int& correction) const
     return false;
 }
 
-double FldigiRttyDemod::readShare() const
+double FldigiRttyDemod::readShare(ShareWindow window) const
 {
-    // The 0.4 bit ending at the decision isMark() reads, half a symbol back.
+    // 0.4 bit, at the decision isMark() reads, half a symbol back. Centered on it for the letter's
+    // score. Ending there for LOCKED and the level: that takes in the change from the previous bit,
+    // so it is the stricter reading, and cleanly keyed gibberish (the wrong REV) rarely locks.
     const int sl = m_symbollen;
     const int delay = sl - 1 - sl / 2;
-    const int window = std::max(1, static_cast<int>(std::lround(kEnergyWindowBits * sl)));
+    const int length = std::max(2, static_cast<int>(std::lround(kEnergyWindowBits * sl)));
+    const int newest = window == ShareWindow::Centered ? -length / 2 : 0;
     double eu = 0, el = 0;
-    for (int k = 0; k < window; ++k) {
+    for (int k = newest; k < newest + length; ++k) {
         const long long s = m_sampleIndex - 1 - delay - k;
         if (s < 0) break;
         eu += m_eUpper[static_cast<size_t>(s % sl)];
@@ -392,7 +395,7 @@ bool FldigiRttyDemod::rx(bool bit)
                 m_counter = m_symbollen;
                 m_bitcntr = 0;
                 m_rxdata = 0;
-                m_frameWeakest = 1.0;
+                m_frameWeakest = m_letterWeakest = 1.0;
             } else {
                 m_rxstate = RxState::Idle;
             }
@@ -400,7 +403,8 @@ bool FldigiRttyDemod::rx(bool bit)
         break;
     case RxState::Data:
         if (--m_counter == 0) {
-            m_frameWeakest = std::min(m_frameWeakest, readShare());
+            m_frameWeakest = std::min(m_frameWeakest, readShare(ShareWindow::Ending));
+            m_letterWeakest = std::min(m_letterWeakest, readShare(ShareWindow::Centered));
             m_rxdata |= (isMark() ? 1 : 0) << m_bitcntr++;
             m_counter = m_symbollen;
         }
@@ -428,7 +432,7 @@ bool FldigiRttyDemod::rx(bool bit)
                         if (!repeat && character) {
                             const int out = m_settings.lowercase ? std::tolower(c) : c;
                             character(static_cast<char>(out),
-                                      static_cast<float>(scoreFromShare(m_frameWeakest, m_cleanShare)));
+                                      static_cast<float>(scoreFromShare(m_letterWeakest, m_cleanShare)));
                         }
                         m_lastchar = c;
                     }

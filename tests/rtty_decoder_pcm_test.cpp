@@ -193,6 +193,7 @@ int main(int argc, char** argv)
         struct DemoRun {
             bool copied = false;
             int chars = 0;
+            int green = 0;          // characters scored above 0.85
             float minConf = 1.0f;
             double sumConf = 0.0;
             int readings = 0;       // every statsUpdated, the two neutral ones at the start included
@@ -238,6 +239,7 @@ int main(int argc, char** argv)
                 if (over()) { return; }
                 text += t;
                 ++result.chars;
+                result.green += conf > 0.85f ? 1 : 0;
                 result.minConf = std::min(result.minConf, conf);
                 result.sumConf += conf;
             });
@@ -320,6 +322,18 @@ int main(int argc, char** argv)
         const DemoRun noisy = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, false, noisyDb);
         check(noisy.copied && noisy.sumConf / noisy.chars < clean.sumConf / clean.chars - 0.05,
               "demo station in white noise the decoder can take: still copies, the average confidence falls");
+        if (!inTree) {
+            // fldigi's letters are scored in the middle of each bit. Measured here: 61 of 62 green
+            // (the other is a stray one at the start); over the 0.4 bit before the reading point, 53.
+            const DemoRun light = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, false, -8.0);
+            check(light.copied && light.chars - light.green <= 3,
+                  "demo station in light white noise: still copies, and all but a few characters are green");
+            // Wrong REV keys gibberish cleanly. Measured here: LOCKED at 0 of 25 readings; 13 with
+            // LOCKED taken from the letters' centered window.
+            const DemoRun wrongRev = run({NoiseMixer::Channel::RttyReversed, NoiseMixer::Channel::White}, 2125, 2295, false, -6.0);
+            check(!wrongRev.copied && wrongRev.ticks > 0 && wrongRev.lockedTicks <= 3,
+                  "demo RTTY reversed in white noise, REV off: gibberish, and LOCKED almost never");
+        }
         const DemoRun buried = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, false, buriedDb);
         check(!buried.copied && !buried.everLocked && buried.maxLevel < 0.5f,
               "demo station under white noise: no copy, LOCKED never, the level bar under half");
