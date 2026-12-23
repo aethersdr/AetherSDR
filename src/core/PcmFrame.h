@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QDateTime>
 #include <QMetaType>
 #include <QVector>
 
@@ -94,6 +95,11 @@ public:
     qsizetype frameCount() const { return m_samples.size() / stream().format.channels(); }
     quint64 firstSample() const { return m_firstSample; }
     bool discontinuity() const { return m_discontinuity; }
+    // Wall clock (ms since the epoch, UTC) when the producer handed the frame over: the earliest
+    // point that knows the clock, after the radio and the network and before any queued delivery.
+    // It is the arrival time of the frame's LAST sample, not a capture time; DecoderPcmAdapter
+    // turns it into one.
+    qint64 producedMs() const { return m_producedMs; }
     bool current() const
     {
         return m_epoch && m_epoch->active.load(std::memory_order_acquire);
@@ -118,6 +124,7 @@ private:
     std::shared_ptr<const detail::PcmEpoch> m_epoch;
     QVector<float> m_samples;
     quint64 m_firstSample = 0;
+    qint64 m_producedMs = 0;
     bool m_discontinuity = false;
 };
 
@@ -185,7 +192,8 @@ public:
 
     std::optional<PcmFrame> produce(QVector<float> samples,
                                     std::optional<quint64> firstSample = std::nullopt,
-                                    bool discontinuity = false)
+                                    bool discontinuity = false,
+                                    std::optional<qint64> producedMs = std::nullopt)
     {
         if (!m_epoch || !m_epoch->active.load(std::memory_order_acquire)) {
             return std::nullopt;
@@ -213,6 +221,7 @@ public:
         frame.m_epoch = m_epoch;
         frame.m_samples = std::move(samples);
         frame.m_firstSample = position;
+        frame.m_producedMs = producedMs.value_or(QDateTime::currentMSecsSinceEpoch());
         frame.m_discontinuity = m_first || discontinuity;
         m_nextSample = position + count;
         m_first = false;

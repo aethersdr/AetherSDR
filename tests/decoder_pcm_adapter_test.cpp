@@ -404,6 +404,105 @@ void sharedRxDemodLane()
           "isolated DAX lane still admits its own producer");
 }
 
+// The capture time (DecoderPcmBlock::captureMs) comes from the producers' hand-over stamps and the
+// sample count, never from when the block is processed: a delayed delivery, a burst or jitter leaves
+// it alone, and a discontinuity re-anchors it.
+void captureTime()
+{
+    constexpr qint64 kT0 = 1'800'000'000'000;   // an arbitrary wall clock
+    // 24 kHz mono, 240-frame (10 ms) frames handed over exactly when their last sample was in.
+    PcmProducer producer;
+    producer.start(PcmPurpose::Slice, 4, {24000, PcmLayout::Mono}, 8, 11);
+    DecoderPcmAdapter adapter;
+    adapter.selectRoute(Lane::NativeSlice, 4);
+    const QVector<float> tenMs(240, 0.1f);
+    std::vector<DecoderPcmBlock> blocks;
+    for (int i = 0; i < 100; ++i) {
+        const auto frame = producer.produce(tenMs, std::nullopt, false, kT0 + 10 * (i + 1));
+        const auto block = adapter.accept(*frame);
+        if (block) blocks.push_back(*block);
+    }
+    check(blocks.size() == 100, "capture: every frame yields a block");
+    if (blocks.size() != 100) return;
+    check(blocks[0].captureMs == kT0, "capture: the first sample was heard one frame before its hand-over");
+    check(blocks[50].captureMs == kT0 + 500 && blocks[99].captureMs == kT0 + 990,
+          "capture: later blocks advance by the sample count");
+
+    // A burst: 20 frames handed over late and together (a stalled network thread), then on time.
+    // Processing is not involved at all; only the stamps are. The least delayed frame wins.
+    PcmProducer burst;
+    burst.start(PcmPurpose::Slice, 4, {24000, PcmLayout::Mono}, 9, 12);
+    DecoderPcmAdapter second;
+    second.selectRoute(Lane::NativeSlice, 4);
+    std::vector<DecoderPcmBlock> late;
+    for (int i = 0; i < 40; ++i) {
+        // frames 0..19 arrive together 2 s late, 20..39 on time
+        const qint64 handedOver = i < 20 ? kT0 + 2000 : kT0 + 10 * (i + 1);
+        const auto frame = burst.produce(tenMs, std::nullopt, false, handedOver);
+        late.push_back(*second.accept(*frame));
+    }
+    // The first block was anchored on the delayed stamp (nothing better was known yet): 2 s late.
+    check(late[0].captureMs == kT0 + 2000 - 10, "capture: a first frame delivered late is dated by its stamp");
+    // The on-time frames pull the anchor back to the truth, and every block after that is exact.
+    check(late[39].captureMs == kT0 + 390, "capture: on-time frames after a burst restore the exact time");
+    check(late[30].captureMs == kT0 + 300, "capture: a block mid-way is exact once re-anchored");
+
+    // The reverse: on time first, then a stall delivers frames 1 s late. The least delayed frame
+    // seen so far still sets the time, so the late frames are dated by the samples, not the stamps.
+    PcmProducer stall;
+    stall.start(PcmPurpose::Slice, 4, {24000, PcmLayout::Mono}, 13, 16);
+    DecoderPcmAdapter stalled;
+    stalled.selectRoute(Lane::NativeSlice, 4);
+    std::vector<DecoderPcmBlock> afterStall;
+    for (int i = 0; i < 30; ++i) {
+        const qint64 handedOver = kT0 + 10 * (i + 1) + (i >= 10 && i < 20 ? 1000 : 0);
+        afterStall.push_back(*stalled.accept(*stall.produce(tenMs, std::nullopt, false, handedOver)));
+    }
+    check(afterStall[15].captureMs == kT0 + 150 && afterStall[25].captureMs == kT0 + 250,
+          "capture: frames handed over 1 s late are still dated by their sample count");
+
+    // Jitter: handed over 0..7 ms late, never early: the estimate stays within the jitter.
+    PcmProducer jitter;
+    jitter.start(PcmPurpose::Slice, 4, {24000, PcmLayout::Mono}, 10, 13);
+    DecoderPcmAdapter third;
+    third.selectRoute(Lane::NativeSlice, 4);
+    qint64 worst = 0;
+    for (int i = 0; i < 300; ++i) {
+        const auto frame = jitter.produce(tenMs, std::nullopt, false, kT0 + 10 * (i + 1) + (i * 37) % 8);
+        const auto block = third.accept(*frame);
+        worst = std::max<qint64>(worst, std::llabs(block->captureMs - (kT0 + 10 * i)));
+    }
+    check(worst <= 7, "capture: within the delivery jitter");
+
+    // A discontinuity (a gap of 1 s of audio) re-anchors on the next stamp instead of extrapolating.
+    PcmProducer gap;
+    gap.start(PcmPurpose::Slice, 4, {24000, PcmLayout::Mono}, 11, 14);
+    DecoderPcmAdapter fourth;
+    fourth.selectRoute(Lane::NativeSlice, 4);
+    fourth.accept(*gap.produce(tenMs, std::nullopt, false, kT0 + 10));
+    const auto before = fourth.accept(*gap.produce(tenMs, std::nullopt, false, kT0 + 20));
+    // The next frame starts 24000 frames on and was handed over 5 s later: the radio was down.
+    const auto after = fourth.accept(*gap.produce(tenMs, 480 + 24000, true, kT0 + 5000));
+    check(before && !before->discontinuity && before->captureMs == kT0 + 10, "capture: continuous before the gap");
+    check(after && after->discontinuity && after->captureMs == kT0 + 4990,
+          "capture: a discontinuity re-anchors on its own stamp");
+
+    // 48 kHz input: the output sample carries the audio of 48 kHz frame (2k - delay), so the stamp of
+    // a block is the time of that frame, group delay included.
+    PcmProducer wide;
+    wide.start(PcmPurpose::Slice, 4, {48000, PcmLayout::Mono}, 12, 15);
+    DecoderPcmAdapter fifth;
+    fifth.selectRoute(Lane::NativeSlice, 4);
+    const QVector<float> twentyMs(960, 0.1f);
+    std::vector<DecoderPcmBlock> wideBlocks;
+    for (int i = 0; i < 20; ++i)
+        wideBlocks.push_back(*fifth.accept(*wide.produce(twentyMs, std::nullopt, false, kT0 + 20 * (i + 1))));
+    const DecoderPcmBlock& w = wideBlocks[10];
+    const double expected = double(kT0) + (double(w.firstOutputSample) * 2 - w.groupDelayInputFrames) / 48.0;
+    check(w.groupDelayInputFrames > 0 && std::llabs(w.captureMs - qint64(std::llround(expected))) <= 1,
+          "capture: 48 kHz output index and group delay are carried into the stamp");
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication application(argc, argv);
@@ -414,6 +513,7 @@ int main(int argc, char** argv)
     transitionHistoryAndBounds();
     independentConsumers();
     extremeInputAndOrdering();
+    captureTime();
     std::printf("decoder_pcm_adapter_test: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

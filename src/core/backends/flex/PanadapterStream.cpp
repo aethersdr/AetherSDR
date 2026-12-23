@@ -2149,13 +2149,14 @@ const char* PanadapterStream::daxConsumerName(DaxConsumer who)
     case DaxConsumer::RttyDecoder: return "rtty-decoder";
     case DaxConsumer::Ax25Decoder: return "ax25-decoder";
     case DaxConsumer::TuningIndicator: return "tuning-indicator";
+    case DaxConsumer::Ft8Decoder: return "ft8-decoder";
     }
     return "?";
 }
 
-static inline quint8 daxHolderBit(PanadapterStream::DaxConsumer who)
+static inline quint16 daxHolderBit(PanadapterStream::DaxConsumer who)
 {
-    return quint8(1u << quint8(who));
+    return quint16(1u << quint8(who));
 }
 
 quint32 PanadapterStream::acquireDaxChannel(int channel, DaxConsumer who)
@@ -2166,7 +2167,7 @@ quint32 PanadapterStream::acquireDaxChannel(int channel, DaxConsumer who)
     {
         QMutexLocker lock(&m_streamMutex);
         auto& st = m_daxChannelStates[channel];
-        const quint8 bit = daxHolderBit(who);
+        const quint16 bit = daxHolderBit(who);
         const bool alreadyHeld = st.holders & bit;
         st.holders |= bit;
         // Any acquire invalidates a pending deferred removal.
@@ -2194,7 +2195,7 @@ void PanadapterStream::releaseDaxChannel(int channel, DaxConsumer who)
     QMutexLocker lock(&m_streamMutex);
     auto it = m_daxChannelStates.find(channel);
     if (it == m_daxChannelStates.end()) return;
-    const quint8 bit = daxHolderBit(who);
+    const quint16 bit = daxHolderBit(who);
     if (!(it->holders & bit)) return;
     it->holders &= ~bit;
     it->generation = ++m_daxGenCounter;
@@ -2285,7 +2286,7 @@ QVector<PanadapterStream::DaxChannelSnapshot> PanadapterStream::daxChannelSnapsh
         for (DaxConsumer who : {DaxConsumer::Bridge, DaxConsumer::Tci, DaxConsumer::Rade,
                                 DaxConsumer::Clock, DaxConsumer::CwDecoder,
                                 DaxConsumer::RttyDecoder, DaxConsumer::Ax25Decoder,
-                                DaxConsumer::TuningIndicator}) {
+                                DaxConsumer::TuningIndicator, DaxConsumer::Ft8Decoder}) {
             if (it->holders & daxHolderBit(who))
                 s.holders << QString::fromLatin1(daxConsumerName(who));
         }

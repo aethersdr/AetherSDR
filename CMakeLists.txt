@@ -1297,6 +1297,7 @@ set(CORE_SOURCES
     src/core/CtyDatParser.cpp
     src/core/AdifParser.cpp
     src/core/DxccWorkedStatus.cpp
+    src/core/WorkedBefore.cpp
     src/core/DxccColorProvider.cpp
     src/core/SleepInhibitor.cpp
     src/core/LocalMemoryBank.cpp

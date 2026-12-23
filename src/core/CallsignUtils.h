@@ -34,6 +34,23 @@ inline QString normalized(const QString& call)
     return call.trimmed().toUpper();
 }
 
+// The call a station is known by, without a prefix or suffix: the longest part of a
+// compound call that has a letter and a digit. "W1/K1ABC/P" -> "K1ABC".
+inline QString baseCall(const QString& call)
+{
+    QString best;
+    for (const QString& part : call.split(QLatin1Char('/'), Qt::SkipEmptyParts)) {
+        bool letter = false;
+        bool digit = false;
+        for (const QChar ch : part) {
+            letter = letter || ch.isLetter();
+            digit = digit || ch.isDigit();
+        }
+        if (letter && digit && part.size() >= 3 && part.size() > best.size()) { best = part; }
+    }
+    return best.isEmpty() ? call : best;
+}
+
 // The callsign under a text cursor, or empty. `cursor` is a position between
 // characters, as QTextCursor::position() reports it; the word runs to the
 // whitespace on either side, so "K1ABC/P" is one word. Punctuation around the

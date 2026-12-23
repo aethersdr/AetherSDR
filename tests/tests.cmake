@@ -8533,6 +8533,14 @@ target_compile_definitions(cty_dat_parser_test PRIVATE
 target_link_libraries(cty_dat_parser_test PRIVATE aethercore Qt6::Core)
 add_test(NAME cty_dat_parser_test COMMAND cty_dat_parser_test)
 
+# RFC #8044: what a log has worked before, and the ADIF fields that takes.
+add_executable(worked_before_test tests/worked_before_test.cpp)
+target_include_directories(worked_before_test PRIVATE src)
+target_compile_definitions(worked_before_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(worked_before_test PRIVATE aethercore Qt6::Core)
+add_test(NAME worked_before_test COMMAND worked_before_test)
+
 add_executable(shortcut_manager_test
     tests/shortcut_manager_test.cpp
     $<TARGET_OBJECTS:aether_test_shortcut_manager>
