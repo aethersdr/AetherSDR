@@ -668,6 +668,18 @@ void bridgeBankProof()
           && model.memories().isEmpty(),"delete is verified");
     check(call("get",{{"id",row["id"]}})["reason"]=="not_found","deleted entry unavailable");
 
+    // Without edges of its own, a RAD2 memory gets the filter the RADE V2 mode
+    // registers; the USB default would do, but is twice as wide as the signal.
+    auto rade = params;
+    rade["requestId"] = "rad2";
+    rade["fields"] = QJsonObject{{"name","RADE net"},{"group","Nets"},{"frequencyHz",14236000},{"mode","RAD2"}};
+    const auto radeRow = call("create", rade)["entry"].toObject();
+    const MemoryEntry radeEntry = model.memories().value(radeRow["index"].toInt());
+    check(radeEntry.mode == "RAD2" && radeEntry.rxFilterLow == 800 && radeEntry.rxFilterHigh == 2200,
+          "a RAD2 memory defaults to the mode's own filter");
+    check(call("delete",{{"id",radeRow["id"]},{"revision",radeRow["revision"]}})["ok"].toBool()
+          && model.memories().isEmpty(), "the RAD2 memory is deleted again");
+
     auto keep = params;
     keep["requestId"] = "keep";
     const auto kept = call("create", keep)["entry"].toObject();

@@ -296,6 +296,7 @@ public:
             {"FDVU", "digu"}, {"fdvu", "digu"}, {"FdVu", "digu"},
             {"FDVL", "digl"}, {"fdvl", "digl"}, {"FdVl", "digl"},
             {"FDV", "digu"}, {"fdv", "digu"}, {"FdV", "digu"},
+            {"RAD2", "digu"}, {"rad2", "digu"},
         };
         for (const ModeEntry& entry : modes) {
             if (TciProtocol::smartsdrToTci(QString::fromLatin1(entry.radioMode))

@@ -7,6 +7,7 @@
 // Socket-free: an injected stub backend that records slice intents, and the
 // protocol objects driven by command text. Nothing is keyed.
 
+#include "core/DigitalVoiceModeRegistry.h"
 #include "TestSettingsProfile.h"
 #include "core/RigctlProtocol.h"
 #include "core/SmartCatProtocol.h"
@@ -188,6 +189,55 @@ void testRigctlReportsAndKeepsFreeDv()
     check(d.backend->modes == QStringList{"DIGL"}, "rigctld M PKTLSB on DIGU: still sets DIGL");
 }
 
+// RAD2 is not a radio mode, but CAT clients see it as they see FDVU, and their
+// echo of that code must not switch the slice out of it.
+void testRad2ReportsAsFreeDvAndIsKept()
+{
+    const QStringList list = kModes43 + QStringList{"RAD2"};
+    // As registering the waveform does; a slice refuses RAD2 without it.
+    auto& registry = DigitalVoiceModeRegistry::instance();
+    registry.activateMode(DigitalVoiceModeId::RadeV2);
+    {
+        Fixture f(QStringLiteral("RAD2"), list);
+        SmartCatProtocol cat(&f.radio, 0, 1, true);
+        check(cat.processCommand("ZZMD") == "ZZMD20;", "SmartCAT ZZMD; on RAD2 answers 20");
+        check(cat.processCommand("MD") == "MD9;", "SmartCAT MD; on RAD2 answers 9");
+        cat.processCommand("ZZMD20");
+        cat.processCommand("MD9");
+        QCoreApplication::processEvents();
+        check(f.backend->modes.isEmpty() && f.slice->mode() == "RAD2",
+              "SmartCAT ZZMD20 / MD9 echoed back on RAD2: the slice stays RAD2");
+        cat.processCommand("MD2");
+        QCoreApplication::processEvents();
+        check(f.backend->modes == QStringList{"USB"}, "SmartCAT MD2 on RAD2: still sets USB");
+    }
+    {
+        Fixture f(QStringLiteral("RAD2"), list);
+        RigctlProtocol rig(&f.radio);
+        rig.setSliceIndex(0);
+        check(rig.handleLine(QStringLiteral("m")).startsWith(QLatin1String("PKTUSB\n")),
+              "rigctld m on RAD2: answers PKTUSB");
+        rig.handleLine(QStringLiteral("M PKTUSB 500"));
+        QCoreApplication::processEvents();
+        check(f.backend->modes.isEmpty() && f.slice->mode() == "RAD2",
+              "rigctld M PKTUSB on RAD2: the slice stays RAD2");
+        check(!f.backend->filters.empty() && f.backend->filters.back().lo == 800
+                  && f.backend->filters.back().hi == 2200,
+              "rigctld M PKTUSB 500 on RAD2: the passband still holds the modem");
+        rig.handleLine(QStringLiteral("M USB 0"));
+        QCoreApplication::processEvents();
+        check(f.backend->modes == QStringList{"USB"}, "rigctld M USB on RAD2: still sets USB");
+    }
+    // Every width has to hold the modem's 1000-1940 Hz and be as wide as asked.
+    bool holds = true;
+    for (int width = 50; width <= 6000; width += 50) {
+        const auto [lo, hi] = RigctlProtocol::passbandEdges("RAD2", width);
+        holds = holds && lo >= 0 && lo <= 1000 && hi >= 1940 && hi - lo >= width;
+    }
+    registry.deactivateMode(DigitalVoiceModeId::RadeV2);
+    check(holds, "rigctld passband: RAD2 edges never cut the modem");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -197,6 +247,7 @@ int main(int argc, char** argv)
     testSmartCatReportsModernTokens();
     testSmartCatZz20PicksTheRadiosToken();
     testRigctlReportsAndKeepsFreeDv();
+    testRad2ReportsAsFreeDvAndIsKept();
     std::printf("%s\n", g_failed == 0 ? "ALL PASSED" : "FAILURES");
     return g_failed == 0 ? 0 : 1;
 }

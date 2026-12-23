@@ -3051,6 +3051,8 @@ bool TciServer::trxWantsAudio(TciClient* client, const TciProtocol::TrxRequest& 
         return false;
     }
     const QString mode = txSlice->mode().trimmed().toUpper();
+    // RAD2 is left out on purpose: it sends the PC microphone, not a client's
+    // audio, so its trx is a plain key.
     return mode == QStringLiteral("DIGU") || mode == QStringLiteral("DIGL")
         || mode == QStringLiteral("RTTY") || mode == QStringLiteral("FDV")
         || mode == QStringLiteral("FDVU") || mode == QStringLiteral("FDVL");

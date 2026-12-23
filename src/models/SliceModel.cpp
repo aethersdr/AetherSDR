@@ -49,6 +49,7 @@ bool SliceModel::filterPolarityUsbFamily(const QString& mode)
 {
     return mode == "USB" || mode == "DIGU"
         || mode == "FDV" || mode == "FDVU"   // FlexLib USB-family (FDV incl.)
+        || mode == "RAD2"                    // RADE V2: DIGU underneath
         || mode == "NT";                     // NAVTEX: USB-family digital (v4.2.18)
 }
 
