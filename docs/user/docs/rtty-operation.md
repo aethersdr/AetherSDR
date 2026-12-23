@@ -72,7 +72,7 @@ The M/S lines appear only in **RTTY** mode. A DIGL slice shows the normal carrie
 
 When the selected slice is in **RTTY**, a decoder pane opens below the waterfall and shows the decoded text (Baudot/ITA2, with LTRS/FIGS shift tracking). Its controls are listed under [Decoder controls](#decoder-controls).
 
-The stats bar updates about twice a second. Its level bar and **LOCKED** / **UNLOCK** follow how cleanly recent characters were received: a full bar and LOCKED on a clean copy, an empty bar and UNLOCK when nothing is being decoded, a steady carrier included. LOCKED means the decoder is receiving clean characters, not that the text is right. If the text is garbage, press **REV**. The dB figure compares the two tones over the same characters, so it depends on the shift as well as the signal: a clean copy reads about 6 dB at 170 Hz and 45.45 baud, about 3 dB at 85 Hz and about 9 dB at 850 Hz. Each letter is colored by how cleanly it was received: green, yellow, orange, then red. Green means clean and red means doubtful, not wrong: on a strong signal many red letters are still right. A clean letter can also be wrong, for example after a missed shift between letters and figures. On a signal too weak to read, the colors tell you nothing. Baud, REV and Sens are remembered. Mark and Shift are not: they are the slice's mark and shift, which the radio holds, and a new slice starts at a 170 Hz shift. When you select an RTTY slice on another panadapter, its decoder uses your latest **Baud**, **REV** and **Sens** settings.
+The stats bar updates about twice a second. Its level bar and **LOCKED** / **UNLOCK** follow how cleanly recent characters were received: a full bar and LOCKED on a clean copy, an empty bar and UNLOCK when nothing is being decoded, a steady carrier included. LOCKED means the decoder is receiving clean characters, not that the text is right. If the text is garbage, press **REV**. The dB figure compares the two tones over the same characters, so it depends on the shift as well as the signal: with the AetherSDR decoder a clean copy reads about 6 dB at 170 Hz and 45.45 baud, about 3 dB at 85 Hz and about 9 dB at 850 Hz, and with the fldigi decoder about 14 dB at each of them. Each letter is colored by how cleanly it was received: green, yellow, orange, then red. Green means clean and red means doubtful, not wrong: on a strong signal many red letters are still right. A clean letter can also be wrong, for example after a missed shift between letters and figures. On a signal too weak to read, the colors tell you nothing. Baud, REV and Sens are remembered. Mark and Shift are not: they are the slice's mark and shift, which the radio holds, and a new slice starts at a 170 Hz shift. When you select an RTTY slice on another panadapter, its decoder uses your latest **Baud**, **REV** and **Sens** settings.
 
 <img src="/img/screens/rtty-decoder-pane.png" width="1226" alt="The bottom of a zoomed panadapter in RTTY mode. Under the waterfall, the decoder pane's control row reads RTTY, (selected slice), Mark: 2125, Shift: 170, Baud: 45.45, a REV button, a Sens slider, a green tuning bar with a lock status, and CPY ALL, CLR and close buttons, above an empty text area." />
 
@@ -96,9 +96,9 @@ These suit most amateur RTTY and are the defaults. Tune so that both blocks of t
 | Setting | Start with | Change it when |
 |---|---|---|
 | **Mark** / **Shift** / **Baud** | 2125 / 170 / 45.45 | The station uses another shift or speed. |
-| **REV** | Off | LOCKED shows but the text is garbage. |
+| **REV** | Off | The text is garbage. |
 | **Sens** | 0 | Noise fills the pane. Raise it in small steps: every step hides some correct letters too. |
-| **AFC** and **Squelch** (fldigi) | Both on, squelch level 5.0 | A weak station prints nothing: lower the squelch level first. At 100 baud and faster, squelch can also cut parts of a strong station: turn both off. |
+| **AFC** and **Squelch** (fldigi) | Both on, squelch level 5.0 | A weak station prints nothing: lower the squelch level first. Squelch can also cut parts of a strong station, sooner at higher speeds, with quiet audio or a very clean signal: turn both off. |
 
 #### Which audio is decoded
 
@@ -155,7 +155,7 @@ These are fldigi's receive settings. Your choices are saved with the decoder.
 | **AFC speed** | Slow, **Normal**, Fast | How quickly AFC follows. |
 | **Squelch** | **On** / off | Print nothing while the signal is below the squelch level. |
 | **Squelch level** | 0–100 (default 5.0) | How far the two tones must stand out from what lies between them, on fldigi's own scale. |
-| **Decode** | **Both tones**, Mark only, Space only | Use one tone when the other is faded or covered by interference. |
+| **Decode** | **Both tones**, Mark only, Space only | Use one tone when the other is faded or covered by interference. With one tone gone, correct letters can still show red with UNLOCK, so keep **Sens** at 0. |
 | **Unshift on space** | **On** / off | Return to letters after every space. |
 | **Figures** | **US-TTY**, ITA2 | Which punctuation set to print. |
 | **Lowercase** | On / **off** | Print the text in lowercase. |

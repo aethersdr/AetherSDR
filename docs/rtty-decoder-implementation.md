@@ -77,8 +77,10 @@ stricter reading: with the wrong REV, gibberish rarely locks.
 The decoder differs from fldigi in two places: tones up to 3900 Hz are decoded where the
 slice puts them (fldigi stops its cursor at 3000 Hz), and switching AFC off returns the
 filters to Mark. As in fldigi, AFC runs on noise while squelch is off, so it can drift.
-The squelch metric is fldigi's too: at 100 baud and faster it can fall below the level on a
-strong station.
+The squelch metric is fldigi's too: it can fall below the level on a strong station, sooner at
+higher speeds, with quiet audio or a very clean signal. fldigi calls its upper filter mark; the
+slice's mark is the lower audio tone unless REV is on, so the backend exchanges fldigi's
+mark-only and space-only settings to match.
 
 `rtty_replay` (`tools/rtty_replay.cpp`, not built by default) runs a recording through
 either decoder: `cmake --build build --target rtty_replay`, then
