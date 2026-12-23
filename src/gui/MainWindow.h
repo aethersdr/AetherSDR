@@ -535,6 +535,9 @@ private:
                                       const QAudioDevice& outputDevice,
                                       bool reinitializePcInput);
     SliceModel* activeSlice() const;
+    SliceModel* controlSlice() const;
+    PanadapterModel* controlPanadapter() const;
+    bool splitBadgeShown() const;
 
     // Push the connected backend's reported tuning range into one overlay
     // menu's band panel, so bands the radio cannot reach are disabled rather
@@ -1840,7 +1843,9 @@ private:
     // paramActionTrace signal (worker thread cannot call them directly). (#502)
     QHash<QString, std::function<void(float)>> m_midiSetters;
     QHash<QString, std::function<float()>>     m_midiGetters;
+    QSet<QString>                              m_midiToggleIds;
 #endif
+    std::optional<QPointer<SliceModel>>        m_midiToggleSlice;
 
     // GUI — left sidebar
     AntennaAnalyzerModel* m_antennaAnalyzer{nullptr};

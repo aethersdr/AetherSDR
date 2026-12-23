@@ -8834,6 +8834,29 @@ SliceModel* MainWindow::activeSlice() const
     return nullptr;
 }
 
+SliceModel* MainWindow::controlSlice() const
+{
+    return m_midiToggleSlice ? m_midiToggleSlice->data() : activeSlice();
+}
+
+PanadapterModel* MainWindow::controlPanadapter() const
+{
+    if (!m_midiToggleSlice) {
+        return m_radioModel.activePanadapter();
+    }
+    const SliceModel* slice = m_midiToggleSlice->data();
+    return slice ? m_radioModel.panadapter(slice->panId()) : nullptr;
+}
+
+bool MainWindow::splitBadgeShown() const
+{
+    QHash<QString, SliceModel*> txByPan;
+    QHash<QString, SliceModel*> rxByPan;
+    resolveSplitPairs(txByPan, rxByPan);
+    return std::any_of(rxByPan.cbegin(), rxByPan.cend(),
+                       [](const SliceModel* rx) { return rx != nullptr; });
+}
+
 void MainWindow::pushRxFilterCutoffsToEq()
 {
     int audioLow = 0;
