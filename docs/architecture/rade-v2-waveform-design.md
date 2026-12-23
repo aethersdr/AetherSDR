@@ -537,8 +537,10 @@ asked for while inhibited, completes at once.
   release, so the hold applies, for 750 ms at most (T11):
   - the voice keyer, when it has keyed the radio but gets no permission to send audio
     (`VoiceKeyerTxRoute::keyOn()`);
-  - a TCI client that disconnects with its own unkey still waiting to be handled
-    (`TciServer::retireTrxRequest()`). This one is from reading the code, not a test.
+  - a TCI client that is keyed, sends `trx:true` again, and disconnects before that repeat is
+    handled (`TciServer::retireTrxRequest()`).
+
+  Both are from reading the code, and both are rare.
 
 **`TUNE` and the ATU start no over** (T14). They key the radio's own carrier, so there is nothing for
 `RAD2` to send. PTT still starts one, even while a tune status is late to clear.
@@ -1778,6 +1780,11 @@ Numbered as cited from the code; closed questions keep their numbers.
      the name of a dropped connection, so whether 15 s is enough; and whether a second client can
      receive through the first one's `RAD2`. The RFC ruling accepts that the first client keeps `RAD2`;
      a control to take it over waits for those answers.
+   - **To check in the same test, and in the memory-recall test (§13):** from reading the code, when the
+     radio reports `RAD2` on a slice while our waveform is not registered, or while another slice holds
+     digital voice, `SliceModel` refuses the claim and asks the radio for the slice's previous mode.
+     That could take a slice out of `RAD2` while another client provides it, or on a reconnect before
+     registration finishes.
 7. **FreeDV Reporter.** Closed: the implementation PR reports `RAD2`, since V2 replaces V1 (§9.3).
 8. **DAX and TCI on a `RAD2` slice.** **Open; must be measured before the PR leaves draft, with the
    result in the user guide** (RFC ruling). Not measured. The expected result is that DAX
