@@ -182,7 +182,7 @@ int main(int argc, char** argv)
     }
 
     RttyRxModel model;
-    if (!backend.isEmpty() && backend != model.backendKey()) {
+    if (!backend.isEmpty() && !model.selectBackend(backend)) {
         std::fprintf(stderr, "backend '%s' not available (--list)\n", qPrintable(backend));
         return 2;
     }

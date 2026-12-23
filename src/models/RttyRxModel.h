@@ -36,16 +36,19 @@ public:
     ~RttyRxModel() override;
     static QStringList availableBackends();
     QString backendKey() const { return m_key; }
+    // Stops the current backend; the caller starts the selected one. Mark, Shift, Baud and
+    // REV carry over. An unknown key changes nothing and returns false.
+    bool selectBackend(const QString& key);
     void start() { m_backend->start(); }
     void stop() { m_backend->stop(); }
     bool isRunning() const { return m_backend->isRunning(); }
 public slots:
     void feedPcmBlock(const AetherSDR::DecoderPcmBlock& block) { m_backend->feedPcmBlock(block); }
     void resetInput() { m_backend->resetInput(); }
-    void setMarkFreqHz(int hz) { m_backend->setMarkFreqHz(hz); }
-    void setShiftHz(int hz) { m_backend->setShiftHz(hz); }
-    void setBaudRate(float baud) { m_backend->setBaudRate(baud); }
-    void setReversePolarity(bool reverse) { m_backend->setReversePolarity(reverse); }
+    void setMarkFreqHz(int hz) { m_markHz = hz; m_backend->setMarkFreqHz(hz); }
+    void setShiftHz(int hz) { m_shiftHz = hz; m_backend->setShiftHz(hz); }
+    void setBaudRate(float baud) { m_baud = baud; m_backend->setBaudRate(baud); }
+    void setReversePolarity(bool reverse) { m_reverse = reverse; m_backend->setReversePolarity(reverse); }
 signals:
     void textDecoded(const QString& text, float confidence);
     void statsUpdated(float level, float snrDb, bool locked);
@@ -54,5 +57,10 @@ private:
     void bind();
     std::unique_ptr<RttyRxBackend> m_backend;
     QString m_key = QStringLiteral("aethersdr");
+    // RttyDecoder's defaults until set; handed to each selected backend.
+    int m_markHz = 2125;
+    int m_shiftHz = 170;
+    float m_baud = 45.45f;
+    bool m_reverse = false;
 };
 }

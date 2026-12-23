@@ -53,6 +53,43 @@ public:
         write(o);
     }
 
+    // The pane's receive decoder: an RttyRxModel backend key.
+    static QString backend()
+    {
+        return readObj().value("backend").toString(QStringLiteral("aethersdr"));
+    }
+
+    static void setBackend(const QString& key)
+    {
+        QJsonObject o = readObj();
+        o["backend"] = key;
+        write(o);
+    }
+
+    // Sens of one decoder: each decoder's confidence is on its own scale. The in-tree
+    // decoder ("aethersdr") keeps the "sensitivity" field; the others are keyed in
+    // "sensitivityByBackend".
+    static int sensitivity(const QString& backend)
+    {
+        if (backend == QLatin1String("aethersdr")) return sensitivity();
+        const QJsonValue v = readObj().value("sensitivityByBackend").toObject().value(backend);
+        const int s = v.isDouble() ? v.toInt() : kRttySensitivityDefault;
+        return s < 0 ? 0 : (s > 100 ? 100 : s);
+    }
+
+    static void setSensitivity(const QString& backend, int v)
+    {
+        if (backend == QLatin1String("aethersdr")) {
+            setSensitivity(v);
+            return;
+        }
+        QJsonObject o = readObj();
+        QJsonObject perBackend = o.value("sensitivityByBackend").toObject();
+        perBackend[backend] = v;
+        o["sensitivityByBackend"] = perBackend;
+        write(o);
+    }
+
 private:
     static QJsonObject readObj()
     {

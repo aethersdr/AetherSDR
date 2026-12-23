@@ -2,6 +2,7 @@
 #include "PanSliceTitle.h"
 #include "PanadapterHeader.h"
 #include "models/CwRxModel.h"
+#include "models/RttyRxModel.h"
 #include "RttyDecodeSettings.h"
 #include "RttyDecoderSensitivity.h"
 #ifdef AETHER_ASR_ENABLED
@@ -555,14 +556,33 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
         "orange ones too, and 78 keeps only the green ones. Affects display only —\n"
         "nothing is retuned and no audio changes."));
     m_rttySensSlider->setRange(0, 100);
-    const int savedRttySens = RttyDecodeSettings::sensitivity();
-    m_rttySensSlider->setValue(savedRttySens);
+    // The slider shows and saves the selected decoder's own Sens.
+    const QString savedRttyBackend = RttyDecodeSettings::backend();
+    m_rttySensBackend = RttyRxModel::availableBackends().contains(savedRttyBackend)
+        ? savedRttyBackend : QStringLiteral("aethersdr");
+    m_rttySensSlider->setValue(RttyDecodeSettings::sensitivity(m_rttySensBackend));
     m_rttySensSlider->setFixedWidth(60);
     applyPrimarySliderStyle(m_rttySensSlider);
     connectSliderSetting(m_rttySensSlider,
         [this](int) { m_rttySensUnsaved = true; },
         [this](int) { flushRttySens(); });
     rttyBar->addWidget(m_rttySensSlider);
+
+    // Receive decoder: the RttyRxModel backends this build has.
+    m_rttyEngineCombo = new GuardedComboBox(this);
+    m_rttyEngineCombo->setObjectName(QStringLiteral("rttyRxEngine"));
+    m_rttyEngineCombo->setAccessibleName(tr("RTTY receive decoder"));
+    m_rttyEngineCombo->setToolTip(tr("RTTY receive decoder"));
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyEngineCombo, comboStyle);
+    for (const QString& key : RttyRxModel::availableBackends()) {
+        const QString label = key == QLatin1String("aethersdr") ? tr("AetherSDR") : key;
+        m_rttyEngineCombo->addItem(label, key);
+    }
+    m_rttyEngineCombo->setCurrentIndex(std::max(0, m_rttyEngineCombo->findData(m_rttySensBackend)));
+    connect(m_rttyEngineCombo, &QComboBox::currentIndexChanged, this, [this](int index) {
+        emit rttyEngineChanged(m_rttyEngineCombo->itemData(index).toString());
+    });
+    rttyBar->addWidget(m_rttyEngineCombo);
 
     // Stats
     m_rttyStatsLabel = new QLabel;
@@ -1277,7 +1297,7 @@ void PanadapterApplet::setRttyPanelVisible(bool visible)
         flushRttySens();
         restoreRttyBaudAndReverse();
         const QSignalBlocker blocker(m_rttySensSlider);
-        m_rttySensSlider->setValue(RttyDecodeSettings::sensitivity());
+        m_rttySensSlider->setValue(RttyDecodeSettings::sensitivity(m_rttySensBackend));
     } else {
         flushRttySens();
     }
@@ -1314,8 +1334,24 @@ void PanadapterApplet::restoreRttyBaudAndReverse()
 void PanadapterApplet::flushRttySens()
 {
     if (m_rttySensUnsaved) {
-        RttyDecodeSettings::setSensitivity(m_rttySensSlider->value());
+        RttyDecodeSettings::setSensitivity(m_rttySensBackend, m_rttySensSlider->value());
         m_rttySensUnsaved = false;
+    }
+}
+
+void PanadapterApplet::setRttyBackend(const QString& backend)
+{
+    // An edit still pending is saved for the decoder it was made for.
+    if (backend != m_rttySensBackend) {
+        flushRttySens();
+        m_rttySensBackend = backend;
+        const QSignalBlocker blocker(m_rttySensSlider);
+        m_rttySensSlider->setValue(RttyDecodeSettings::sensitivity(backend));
+    }
+    const int index = m_rttyEngineCombo->findData(backend);
+    if (index >= 0 && index != m_rttyEngineCombo->currentIndex()) {
+        const QSignalBlocker blocker(m_rttyEngineCombo);
+        m_rttyEngineCombo->setCurrentIndex(index);
     }
 }
 

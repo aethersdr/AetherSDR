@@ -22,9 +22,14 @@ public:
 private:
     RttyDecoder m_decoder;
 };
+std::unique_ptr<RttyRxBackend> makeBackend(const QString& key)
+{
+    if (key == QLatin1String("aethersdr")) { return std::make_unique<AetherSdrRttyRxBackend>(); }
+    return {};
+}
 }
 RttyRxModel::RttyRxModel(QObject* parent)
-    : QObject(parent), m_backend(std::make_unique<AetherSdrRttyRxBackend>())
+    : QObject(parent), m_backend(makeBackend(QStringLiteral("aethersdr")))
 {
     bind();
 }
@@ -35,6 +40,22 @@ RttyRxModel::~RttyRxModel()
 QStringList RttyRxModel::availableBackends()
 {
     return {QStringLiteral("aethersdr")};
+}
+bool RttyRxModel::selectBackend(const QString& key)
+{
+    if (key == m_key) { return true; }
+    std::unique_ptr<RttyRxBackend> next = makeBackend(key);
+    if (!next) { return false; }
+    m_backend->disconnect(this);
+    m_backend->stop();
+    m_backend = std::move(next);
+    m_key = key;
+    m_backend->setMarkFreqHz(m_markHz);
+    m_backend->setShiftHz(m_shiftHz);
+    m_backend->setBaudRate(m_baud);
+    m_backend->setReversePolarity(m_reverse);
+    bind();
+    return true;
 }
 void RttyRxModel::bind()
 {

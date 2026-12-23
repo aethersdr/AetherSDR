@@ -102,6 +102,39 @@ int main(int argc, char** argv)
     RttyDecodeSettings::setSensitivity(250);
     check(RttyDecodeSettings::sensitivity() == 100, "clamped above");
 
+    // ---- the receive decoder and each decoder's own Sens (#7680) -------------
+    check(RttyDecodeSettings::backend() == QStringLiteral("aethersdr"),
+          "the receive decoder defaults to the in-tree one");
+    RttyDecodeSettings::setBackend(QStringLiteral("fldigi"));
+    check(RttyDecodeSettings::backend() == QStringLiteral("fldigi"), "backend round-trips");
+    RttyDecodeSettings::setSensitivity(40);
+    RttyDecodeSettings::setSensitivity(QStringLiteral("fldigi"), 65);
+    check(RttyDecodeSettings::sensitivity(QStringLiteral("aethersdr")) == 40
+              && RttyDecodeSettings::sensitivity() == 40,
+          "the in-tree decoder's Sens is the sensitivity field, untouched by another's");
+    check(RttyDecodeSettings::sensitivity(QStringLiteral("fldigi")) == 65,
+          "another decoder keeps its own Sens");
+    check(RttyDecodeSettings::sensitivity(QStringLiteral("deeprtty")) == kRttySensitivityDefault,
+          "a decoder with no saved Sens starts at the default");
+    {
+        const QJsonObject o = QJsonDocument::fromJson(
+            AppSettings::instance().value("RttyDecoder").toString().toUtf8()).object();
+        check(o.value("backend").toString() == QStringLiteral("fldigi")
+                  && o.value("sensitivity").toInt() == 40
+                  && o.value("sensitivityByBackend").toObject().value("fldigi").toInt() == 65
+                  && !o.value("enabled").toString().isEmpty(),
+              "backend and per-decoder Sens are fields of the same object, beside enabled");
+    }
+    RttyDecodeSettings::setSensitivity(QStringLiteral("aethersdr"), 33);
+    check(RttyDecodeSettings::sensitivity() == 33
+              && !QJsonDocument::fromJson(
+                      AppSettings::instance().value("RttyDecoder").toString().toUtf8())
+                      .object().value("sensitivityByBackend").toObject().contains("aethersdr"),
+          "saving the in-tree decoder's Sens by key writes the sensitivity field");
+    RttyDecodeSettings::setSensitivity(QStringLiteral("fldigi"), 250);
+    check(RttyDecodeSettings::sensitivity(QStringLiteral("fldigi")) == 100,
+          "another decoder's Sens is clamped too");
+
     std::printf("%s (%d failures)\n", g_failures ? "FAIL" : "OK", g_failures);
     return g_failures ? 1 : 0;
 }

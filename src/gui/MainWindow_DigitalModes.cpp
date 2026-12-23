@@ -355,6 +355,25 @@ void MainWindow::onRttyDecoderShiftChosen(int hz)
     if (auto* s = activeSlice()) { s->setRttyShift(hz); }
 }
 
+void MainWindow::selectRttyRxBackend(const QString& backend)
+{
+    // Only the pane on screen speaks for the decoder.
+    if (sender() != m_rttyDecoderApplet) { return; }
+    if (!m_rttyDecoder.selectBackend(backend)) { return; }
+    RttyDecodeSettings::setBackend(backend);
+    // Every pan's pane shows the selection and that decoder's Sens.
+    if (m_panStack) {
+        for (PanadapterApplet* applet : m_panStack->allApplets()) { applet->setRttyBackend(backend); }
+    } else if (m_rttyDecoderApplet) {
+        m_rttyDecoderApplet->setRttyBackend(backend);
+    }
+    if (m_rttyDecoderApplet) {
+        m_rttyDecoderApplet->clearRttyText();
+        m_rttyDecoderApplet->setRttyStats(0.0f, 0.0f, false);
+    }
+    refreshRttyDecodeState();
+}
+
 void MainWindow::onRttyPanelCloseRequested()
 {
     // The ✕ on the RTTY pane is the operator saying "I don't want this
@@ -392,6 +411,11 @@ void MainWindow::refreshRttyDecodeState()
     // Can't push params or start without the applet — Baud and REV live in
     // its combos. Mark and Shift come from the slice.
     if (!m_rttyDecoderApplet) return;
+
+    // The saved decoder when this build has it, else the in-tree one.
+    const QString savedBackend = RttyDecodeSettings::backend();
+    m_rttyDecoder.selectBackend(RttyRxModel::availableBackends().contains(savedBackend)
+                                    ? savedBackend : QStringLiteral("aethersdr"));
 
     m_rttyDecoder.setMarkFreqHz(s->rttyMark());
     m_rttyDecoderApplet->setRttyMarkHz(s->rttyMark());
