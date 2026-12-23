@@ -775,7 +775,10 @@ public:
     QJsonObject daxTxChainState() const;
     QString daxTxOwnershipUnavailableReason(bool take) const;
     bool requestDaxTxOwnership(bool take);
+    // Radio-confirmed, on this thread. AudioEngine::txStreamId() follows it through a
+    // queued call, so a producer waiting for the stream asks this.
     bool daxTxStreamReady() const;
+    quint32 daxTxStreamId() const { return daxTxStreamReady() ? m_daxTxStreamId : 0; }
     // A DAX-audio key-up refused because this client's dax_tx stream is
     // confirmed deselected tells the operator why, as an interlock notice and
     // a log line (#4640). `requester` names who asked ("TCI", "DAX"). Silent,

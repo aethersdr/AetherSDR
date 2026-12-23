@@ -480,6 +480,42 @@ void createOrderingAndGuardRefresh()
           "reentrant backend replacement during intent publication cannot dispatch the old request");
 }
 
+// #8069: creating the missing stream must not retire the transmits waiting for it, the
+// one that asked or another; losing the stream still does.
+void creationKeepsTheNotedRequests()
+{
+    for (const bool wspr : {false, true}) {
+        for (const bool statusFirst : {false, true}) {
+            Fixture f;
+            f.stream(false);
+            f.removed();
+            check(f.model.daxTxAudioPermit().allowsStreamCreation(), "there is no stream, and one may be created");
+            const TxCoordinator::Producer producer = f.model.registerTxProducer(&f.audio);
+            const TxCoordinator::Producer other = f.model.registerTxProducer(&f.bridge);
+            const TxCoordinator::Request input = producer.request();
+            const TxCoordinator::Request waiting = other.request();
+            f.model.noteDaxTxInput(input);
+            f.model.noteDaxTxInput(waiting);
+            check(wspr ? f.model.prepareWsprTransmit(input)
+                       : f.model.ensureDaxTxStream(DaxTxRequestReason::AetherModemAx25Tx),
+                  wspr ? "the beacon asks for a stream" : "a producer asks for a stream");
+            const auto create = DaxTxOwnershipTestAccess::takeCreateReply(f.model);
+            check(bool(create), "one stream is created");
+            if (statusFirst) { f.stream(true, QStringLiteral("0x12345678"), kStream + 1); }
+            if (create) { create(0, QStringLiteral("0x4a000002")); }
+            check(input.valid() && waiting.valid(),
+                  statusFirst ? "status first: both requests outlive the creation"
+                              : "create reply first: both requests outlive the creation");
+            if (!statusFirst) { f.stream(true, QStringLiteral("0x12345678"), kStream + 1); }
+            check(input.valid() && waiting.valid() && f.model.daxTxStreamReady()
+                  && f.model.daxTxStreamId() == kStream + 1, "the stream is confirmed for the original requests");
+            f.model.handleStatusForTest(QStringLiteral("stream 0x4a000002 removed"), {});
+            check(!input.valid() && !waiting.valid(), "losing the stream still ends both");
+            f.model.releaseWsprTransmit(input);
+        }
+    }
+}
+
 void creationAndBusy()
 {
     Fixture f;
@@ -1610,6 +1646,51 @@ void deselectedStreamRefusalSaysWhy()
     run(false, "an absent stream, which a producer may still be creating, raises no notice");
 }
 
+// #8066: a FLEX-6500 reports an existing stream's tx= on a 5 s cycle, so its status can
+// follow the command by almost that. In real time, since the guard is a real timer; the
+// three radios wait together.
+void selectionOutlastsTheStatusCycle()
+{
+    const auto wait = [](int milliseconds) {
+        QEventLoop loop;
+        QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
+        loop.exec();
+    };
+    struct Beacon : Fixture {
+        TxCoordinator::Producer producer;
+        TxCoordinator::Request input;
+        Beacon()
+        {
+            stream(false);
+            producer = model.registerTxProducer(&audio);
+            input = producer.request();
+            check(model.prepareWsprTransmit(input) && writes.size() == 1, "the beacon selects the stream");
+            reply(0);
+        }
+    };
+    Beacon select;
+    Beacon silent;
+    Fixture release;
+    release.stream(true);
+    check(release.action(QStringLiteral("release")).value("ok").toBool(), "the operator deselects the stream");
+    release.reply(0);
+
+    wait(4700);
+    check(select.input.valid(), "a beacon still waits for its status 4.7 s after the command");
+    check(release.snapshot().value("pending").toBool(), "...and so does a release");
+    select.stream(true);
+    check(select.input.valid() && select.model.hasWsprTxStream(), "a status after 4.7 s arms the beacon");
+    release.stream(false);
+    const QJsonObject released = release.snapshot();
+    check(!released.value("pending").toBool() && released.value("error").toString().isEmpty()
+          && !released.value("owned").toBool(), "a status after 4.7 s completes a release");
+
+    wait(4000);
+    check(!silent.input.valid(), "without a status the selection still expires");
+    silent.stream(true);
+    check(!silent.input.valid() && !silent.model.hasWsprTxStream(), "a status after the deadline revives nothing");
+}
+
 // Silent while a take is in flight or its outcome is unconfirmed.
 void pendingSelectionRefusalIsSilent()
 {
@@ -1639,8 +1720,10 @@ int main(int argc, char** argv)
     ordering(false); ordering(true);
     failuresAndClients(); mediaAndSourceFlags(); lifecycle(); creationAndBusy();
     exactInputAndKeyFences(); cancellationAndMalformedStatus(); createOrderingAndGuardRefresh();
+    creationKeepsTheNotedRequests();
     interruptBeforeDispatch(); catKeysWithForeignDaxStream(); moxKeysFlexDigitalMode();
     deselectedStreamRefusalSaysWhy(); pendingSelectionRefusalIsSilent();
+    selectionOutlastsTheStatusCycle();
     feedDropsAreCountedByReason(); tciAudioOwnsTheStream(); packetRefusalsAndOversizedWarnings(); dropLogIsOncePerEpisode();
     chainNamesFirstMissingStage(); chainNamesTheBridgeGate(); chainIgnoresBridgeAudioUnderRade(); chainIgnoresBridgeAudioDuringTciOver();
     queuedBridgeGates(); chainBridgeUnderRadeBorrowsNoOutcome(); chainNamesRadeFirstWithModeOff();

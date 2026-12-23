@@ -219,10 +219,12 @@ void RttyDecoder::recalcFilterCoeffs()
     const double markHz  = m_markFreqHz.load();
     const double shift   = m_shiftHz.load();
     const double baud    = m_baudRate.load();
-    // Rev=false: space below mark (standard HF RTTY in USB)
-    // Rev=true:  space above mark (LSB, or reversed polarity signal)
-    const double spaceHz = m_reverse.load() ? markHz + shift : markHz - shift;
+    // RTTY-mode slice audio is lower sideband: the panadapter's lower line,
+    // Shift below the dial in RF, arrives Shift above Mark in audio. REV moves
+    // no filter; it swaps which tone decodeLoop() reads as mark (#7408).
+    const double spaceHz = markHz + shift;
     const double bw      = baud * 3.0;  // 3× baud: selectivity vs. fast tracking
+    m_decodeSwapped = m_reverse.load();
 
     // A tone at 0 Hz divides by zero in designBandpass(), and a negative one
     // builds the filter at its mirror image; neither gives a usable filter.
@@ -385,9 +387,13 @@ void RttyDecoder::decodeLoop()
                 ++m_samplesSinceFrame;
             }
 
+            // REV: the lower RF tone is mark and the dial's tone is space.
+            const double markEnv  = m_decodeSwapped ? m_spaceEnv : m_markEnv;
+            const double spaceEnv = m_decodeSwapped ? m_markEnv : m_spaceEnv;
+
             // Schmitt trigger: hysteresis prevents chattering at the boundary
-            if (m_markEnv  > m_spaceEnv * (1.0 + kHyst))  curBit = 1;
-            else if (m_spaceEnv > m_markEnv * (1.0 + kHyst))  curBit = 0;
+            if (markEnv  > spaceEnv * (1.0 + kHyst))  curBit = 1;
+            else if (spaceEnv > markEnv * (1.0 + kHyst))  curBit = 0;
             // else: keep curBit
 
             // Start-bit detection: falling edge (mark→space) while idle
@@ -419,8 +425,9 @@ void RttyDecoder::decodeLoop()
                 if (bitCount < 5) {
                     // Energy share of the tone this bit was read as.
                     const double eTotal = m_eSumMark + m_eSumSpace;
+                    const bool   onDial = (curBit == 1) != m_decodeSwapped;
                     const double share  = eTotal > 1e-18
-                        ? (curBit ? m_eSumMark : m_eSumSpace) / eTotal : 0.5;
+                        ? (onDial ? m_eSumMark : m_eSumSpace) / eTotal : 0.5;
                     m_frameWeakest = std::min(m_frameWeakest, share);
                     shiftReg |= (curBit << bitCount);
                     ++bitCount;
