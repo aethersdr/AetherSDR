@@ -24,6 +24,7 @@
 #include <QGeoView/QGVProjection.h>
 #include <QGeoView/QGVWidgetScale.h>
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QAbstractAnimation>
 #include <QDateTime>
@@ -369,29 +370,13 @@ MapView::MapView(QWidget* parent, ViewportMode viewportMode)
     // has focus — it would otherwise consume the arrows for scrolling.
     m_map->geoView()->setFocusProxy(this);
 
-    connect(m_map, &QGVMap::mapMousePress, this, [this](QPointF projPos) {
-        if (m_markerBatch == nullptr) {
-            return;
-        }
-        const int index = m_markerBatch->markerAt(projPos);
-        if (index >= 0) {
-            emit markerClicked(m_markerBatch->marker(index));
-        }
-    });
-    // Double-click anywhere: zoom in anchored on the clicked point.
-    connect(m_map, &QGVMap::mapMouseDoubleClicked, this,
-            [this](QPointF projPos) {
-                m_map->cameraTo(QGVCameraActions(m_map)
-                                    .moveTo(projPos)
-                                    .scaleBy(kZoomStep),
-                                true);
-            });
-
     // Instant hover tooltip. QGeoView's built-in tooltip fires on the OS
     // QEvent::ToolTip (a multi-second wake-up delay), and its mapMouseMove
     // signal doesn't fire for plain hovering (the inner QGraphicsView
     // viewport consumes move events without forwarding). So disable the
-    // delayed tooltip and watch the viewport's mouse-move directly.
+    // delayed tooltip and watch the viewport's mouse events directly. Its
+    // press and double-click signals need mouse tracking on the QGVMap and
+    // don't say which button it was, so eventFilter() handles those too.
     m_map->setMouseAction(QGV::MouseAction::Tooltip, false);
     configureViewportInput(m_map->geoView()->viewport());
 
@@ -454,6 +439,10 @@ bool MapView::eventFilter(QObject* watched, QEvent* event)
         if (event->type() == QEvent::MouseMove) {
             auto* me = static_cast<QMouseEvent*>(event);
             if (me->buttons() != Qt::NoButton) {
+                if (m_clickStart
+                    && (me->pos() - *m_clickStart).manhattanLength() >= QApplication::startDragDistance()) {
+                    m_clickStart.reset();   // a drag, even one that comes back
+                }
                 m_hoverMarkerIndex = -1;
                 m_hoverCard->hide();
                 clearHoverPath();
@@ -465,6 +454,31 @@ bool MapView::eventFilter(QObject* watched, QEvent* event)
             m_hoverMarkerIndex = -1;
             m_hoverCard->hide();
             clearHoverPath();
+        } else if (event->type() == QEvent::MouseButtonPress) {
+            const auto* me = static_cast<QMouseEvent*>(event);
+            m_clickStart.reset();
+            if (me->button() == Qt::LeftButton) {
+                m_clickStart = me->pos();
+            }
+        } else if (event->type() == QEvent::MouseButtonRelease) {
+            const auto* me = static_cast<QMouseEvent*>(event);
+            const bool click = me->button() == Qt::LeftButton && m_clickStart.has_value();
+            m_clickStart.reset();
+            const int index = click && m_markerBatch != nullptr
+                ? m_markerBatch->markerAt(m_map->geoView()->mapToScene(me->pos())) : -1;
+            if (index >= 0) {
+                emit markerClicked(m_markerBatch->marker(index));
+            }
+        } else if (event->type() == QEvent::MouseButtonDblClick) {
+            const auto* me = static_cast<QMouseEvent*>(event);
+            m_clickStart.reset();   // its release is not another click
+            if (me->button() == Qt::LeftButton) {
+                // Zoom in, centered on the clicked point.
+                m_map->cameraTo(QGVCameraActions(m_map)
+                                    .moveTo(m_map->geoView()->mapToScene(me->pos()))
+                                    .scaleBy(kZoomStep),
+                                true);
+            }
         }
     }
     return QWidget::eventFilter(watched, event);

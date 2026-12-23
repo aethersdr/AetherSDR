@@ -696,6 +696,77 @@ private slots:
         QTRY_VERIFY(centerGreen() < 200);
     }
 
+    void flatMapClicksAndDoubleClicks()
+    {
+        InstalledRadarNetwork network;
+        MapView map(nullptr, MapView::ViewportMode::Raster);
+        map.resize(900, 500);
+        map.setHomePosition(41, -73);
+        map.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&map));
+        MapView::Marker marker;
+        marker.lat = 45;
+        marker.lon = -80;
+        marker.label = QStringLiteral("W1AW");
+        map.setMarkers({marker});
+        QGVMap* flat = map.map();
+        QWidget* viewport = flat->geoView()->viewport();
+        const auto dot = [flat] {
+            return flat->geoView()->mapFromScene(flat->getProjection()->geoToProj(QGV::GeoPos(45, -80)));
+        };
+        const auto scale = [flat] { return flat->getCamera().scale(); };
+        QStringList clicked;
+        connect(&map, &MapView::markerClicked, this,
+                [&clicked](const MapView::Marker& m) { clicked.append(m.label); });
+        QVERIFY(viewport->rect().adjusted(150, 150, -150, -150).contains(dot()));
+
+        QTest::mousePress(viewport, Qt::LeftButton, Qt::NoModifier, dot());
+        QVERIFY2(clicked.isEmpty(), "Not on the press: it may start a drag");
+        QTest::mouseRelease(viewport, Qt::LeftButton, Qt::NoModifier, dot());
+        QCOMPARE(clicked, QStringList(QStringLiteral("W1AW")));
+        clicked.clear();
+        QTest::mouseClick(viewport, Qt::RightButton, Qt::NoModifier, dot());
+        QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, dot() + QPoint(100, 100));
+        QVERIFY2(clicked.isEmpty(), "Only the left button, and only on a marker");
+
+        // The marker follows the drag, so it is under the pointer at the end; the way back is a drag too.
+        const auto drag = [viewport](QPoint from, const QList<QPoint>& through) {
+            QTest::mousePress(viewport, Qt::LeftButton, Qt::NoModifier, from);
+            for (const QPoint& p : through) {
+                QMouseEvent move(QEvent::MouseMove, p, viewport->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(viewport, &move);
+            }
+            QTest::mouseRelease(viewport, Qt::LeftButton, Qt::NoModifier, through.last());
+        };
+        const QPoint start = dot();
+        drag(start, {start + QPoint(30, 0), start + QPoint(60, 0)});
+        QVERIFY2((dot() - start).x() > 40, "A drag that starts on a marker still pans");
+        const QPoint again = dot();
+        drag(again, {again + QPoint(40, 0), again});
+        QVERIFY2(clicked.isEmpty(), "A drag is not a click");
+
+        // As a mouse sends it; QTest::mouseDClick is the double-click event alone.
+        const auto doubleClick = [viewport](Qt::MouseButton button, QPoint at) {
+            QTest::mouseClick(viewport, button, Qt::NoModifier, at);
+            QTest::mouseDClick(viewport, button, Qt::NoModifier, at);
+            QTest::mouseRelease(viewport, button, Qt::NoModifier, at);
+        };
+        const double before = scale();
+        const QPoint empty = dot() + QPoint(100, 100);
+        doubleClick(Qt::RightButton, empty);
+        QTest::qWait(600);
+        QCOMPARE(scale(), before);
+        doubleClick(Qt::LeftButton, empty);
+        QTRY_VERIFY(scale() > before * 1.9);
+        QVERIFY(clicked.isEmpty());
+        // Let the zoom end, then: one click, not two.
+        QTest::qWait(600);
+        map.resetToHome();
+        QTest::qWait(600);
+        doubleClick(Qt::LeftButton, dot());
+        QCOMPARE(clicked.size(), 1);
+    }
+
     void partialHistoryRetriesMissingOriginal_data()
     {
         QTest::addColumn<int>("failedIndex");

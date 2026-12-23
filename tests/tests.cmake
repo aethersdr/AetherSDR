@@ -4273,6 +4273,7 @@ set(_weather_radar_loading_cases
         noRegionsReturnsTransparentPixelsWithoutNetwork
         cityLightsGlobeDrawsAboveDetailAndBelowRadar
         cityLightsFlatWrapAndOpacity
+        flatMapClicksAndDoubleClicks
         partialHistoryRetriesMissingOriginal
         completedLiveTilesSurviveSmallPan
         liveTilesRetryWithoutCameraMovement
