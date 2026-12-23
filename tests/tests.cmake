@@ -3138,6 +3138,13 @@ target_compile_definitions(split_entry_policy_test PRIVATE
     AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME split_entry_policy_test COMMAND split_entry_policy_test)
 
+add_executable(midi_toggle_target_test tests/midi_toggle_target_test.cpp)
+target_include_directories(midi_toggle_target_test PRIVATE src)
+target_link_libraries(midi_toggle_target_test PRIVATE Qt6::Core)
+target_compile_definitions(midi_toggle_target_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME midi_toggle_target_test COMMAND midi_toggle_target_test)
+
 # The mode-filter width -> passband rule, moved out of VfoWidget; each clause
 # pins a specific radio behavior.
 add_executable(mode_filter_presets_test
