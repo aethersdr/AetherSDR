@@ -164,12 +164,12 @@ GracefulStop::GracefulStop(QCoreApplication&, std::chrono::seconds grace)
 
 GracefulStop::~GracefulStop()
 {
-    // Unregistered first, so no new event reaches a QCoreApplication that is
-    // about to be destroyed; then a handler already waiting is released.
-    SetConsoleCtrlHandler(onConsoleControl, FALSE);
+    // Windows can wait for an active console handler during removal. Release
+    // its teardown wait first, while the application still exists.
     if (g_finished) {
         SetEvent(g_finished);
     }
+    SetConsoleCtrlHandler(onConsoleControl, FALSE);
 }
 
 bool GracefulStop::stopRequested() const noexcept
