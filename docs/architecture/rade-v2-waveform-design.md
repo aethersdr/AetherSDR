@@ -1,6 +1,8 @@
 # RADE V2 as a client-hosted Flex waveform
 
-> **Status:** design for the implementation PR that follows the `[RFC]` issue.
+> **Status:** RFC #8112, approved with conditions on 2026-12-22. This is the design for its
+> implementation PR. The RFC's own text stays as it was approved; changes since then are in its
+> comments and here.
 > **Radio under test:** FLEX-8400. Registration, slice mode and the receive stream were
 > re-confirmed on firmware 4.3.19.42208. Earlier measurements in §8 and §10 were taken on
 > 4.2.20.41343 and are labelled with it. The sources for the protocol are in §4.
@@ -178,9 +180,9 @@ Each decision cites the measurement or source that settles it.
    does not block D-STAR. One slice in total can be in a digital-voice mode at a time (§16 Q13).
 6. **V2 replaces V1, as in FreeDV 3.0.0.** V1 and V2 cannot be linked into one binary (§11), so a
    build has one or the other and no shipped build has both. The implementation PR makes the cut by
-   turning `ENABLE_RADE_V2` on by default. V1's code is not modified; it stays in the tree, unbuilt,
-   until a follow-up PR deletes it (§14). Operators who need V1 stay on the last release that has
-   it, as FreeDV points V1 users to 2.4.x.
+   turning `ENABLE_RADE_V2` on by default, **and deletes V1's code in the same PR, in its own
+   commits** (RFC #8112 ruling), so unbuilt V1 code never lands on `main` (§14). Operators who need
+   V1 stay on the last release that has it, as FreeDV points V1 users to 2.4.x.
 7. **The codec and the transport meet at a typed seam on `IRadioBackend`**: `WaveformSpec`,
    `WaveformSessionRequest`, `WaveformSessionEvent`, `WaveformRxBlock` and three signals. The seam
    says nothing about RADE (§7.2).
@@ -1561,9 +1563,9 @@ audio.
 **V1 and V2 cannot be linked together.** Both trees define `rade_open`, `rade_tx`, `rade_rx` and
 the `rade_text_*` callsign functions, so linking both is a duplicate-symbol error. `ENABLE_RADE_V2=ON`
 therefore does not build V1, and the configure output says so. `ENABLE_RADE` itself is left as the
-operator set it (the build reads a derived `AETHER_BUILD_RADE_V1`), so `-DENABLE_RADE_V2=OFF` on
-the same build directory brings V1 back. Making them coexist is not planned:
-V2 replaces V1 (§6 decision 6), so the collision disappears when V1 is deleted.
+operator set it (the build reads a derived `AETHER_BUILD_RADE_V1`). Making them coexist is not
+planned: V2 replaces V1 (§6 decision 6), so the collision disappears when V1 is deleted. From then
+on `-DENABLE_RADE_V2=OFF` means a build with no RADE; until then it still brings V1 back.
 
 **CPU dispatch.** Every V2 `rade_c` source does `#include "config.h"` unconditionally. Early
 in development that include found Mosquitto's `config.h`, so the V2 sources compiled without Opus's
@@ -1637,7 +1639,7 @@ changes, and it is not evidence for or against a build change.
    (§10.23). Owed: a voice contact both ways with a station known to run 3.0.0, which also closes
    §16 Q11, and the far end detecting our end-of-over.
 2. **Two clients on one radio**, and an abrupt reconnect of one client (§16 Q6).
-3. **Recall of a `RAD2` memory before registration** (S2). The mode-identity test covers claiming
+3. **A test for recalling a `RAD2` memory before registration** (S2), in this PR by ruling. The mode-identity test covers claiming
    `RAD2` before the mode runs, but not the memory-bank route.
 4. **macOS and Clang builds** with V2 on and Opus 1.6.1 (§17). macOS has never built V2, and Linux
    has been built only with GCC.
@@ -1657,6 +1659,20 @@ changes, and it is not evidence for or against a build change.
    (§10.23).
 8. **The 0.4 s of receive audio dropped** on one weak resync (§10.22): find the cause.
 9. **A `RAD2` screenshot** for the user guide. The page had one of V1's badge, now removed.
+10. **`RAD2` says when it receives nothing.** If a `RAD2` slice gets no waveform stream within a few
+    seconds, the status bar says so and why it may be. Not written yet. It covers the in-radio
+    Tailscale service (§16 Q15) and any other path that registers but carries no data.
+11. **DAX and TCI on a `RAD2` slice**, measured, with the result in the user guide (§16 Q8).
+12. **`RAD2` in the CAT, TCI and memory mode tables.** It has no entry in `TciProtocol`,
+    `RigctlProtocol`, `SmartCatProtocol`, `MemoryFieldValues::modes()` or
+    `SliceModel::filterPolarityUsbFamily()`. TCI and rigctld report it as plain USB, and a width set
+    through rigctld starts at 95 Hz, so a narrow one cuts into the modem.
+13. **V2 with `AETHER_SHARED_CORE=ON`**, built by hand. The scheduled sanitizer jobs use that
+    combination and nobody has built it. They do not run on PRs.
+14. **V1 deleted** (§14), then every platform built again.
+15. **Installer, AppImage, Flatpak and DMG sizes** (§17).
+16. **The `docs/agents/backends.md` checklist**, item by item on the merge base and the head, with any
+    ratchet change in the PR body.
 
 ## 14. Rollout
 
@@ -1664,22 +1680,30 @@ changes, and it is not evidence for or against a build change.
    v2.0.0 re-vendor; the CPU-dispatch fix; the text channel at freedv-backend `v2.0.0`, so that
    everything after it, the on-air interop test included, runs on FreeDV's released callsign code;
    Windows and Linux builds with V2 on, on Opus 1.6.1 (§17).
-2. **The `[RFC]` issue** (#8112). No PR before it is approved (GOVERNANCE).
+2. **Done: RFC #8112**, approved with conditions on 2026-12-22.
 3. **The implementation PR makes the cut, opened as a draft.** `ENABLE_RADE_V2` defaults ON,
-   which turns V1 off. No workflow sets the option, so every existing CI and packaging job then
-   builds V2 and none builds V1. That is the hard cut, with V2 coverage on every platform. The
-   system-libraries canary passes `-DENABLE_RADE=OFF` to keep the vendored codec out, and gets
-   `-DENABLE_RADE_V2=OFF` too. Otherwise it would build vendored V2 with
-   `AETHER_SHARED_CORE=ON`, which nobody has built. The PR also replaces the RADE V1 user
-   documentation with `RAD2`'s, and reports `RAD2` to FreeDV Reporter (§9.3).
-4. **Before it leaves draft:** the items owed in §13, including the on-air interop test against
-   freedv-gui 3.0.0.
-5. **A follow-up PR removes V1's code**, unbuilt since the cut: `RADEEngine`, `third_party/radae`,
-   V1's DAX tap, its slice muting and PTT intercept layers, and the V1-only UI paths. It is separate
-   so that the implementation PR stays reviewable. After the cut, AetherSDR has no RADE over
-   SmartLink (§6 decision 11).
-6. **Other follow-ups, each its own PR:** `RAD2` through the in-radio Tailscale service (§16 Q15);
-   LSB if operators need it (§16 Q10).
+   which turns V1 off, so every existing CI and packaging job then builds V2 and none builds V1.
+   The PR also replaces the RADE V1 user documentation with `RAD2`'s, and reports `RAD2` to FreeDV
+   Reporter (§9.3).
+4. **The same PR deletes V1's code, in its own commits**, so it can be reviewed apart from the new
+   code: `RADEEngine`, `third_party/radae`, V1's DAX tap, its slice muting and PTT intercept layers,
+   and the V1-only UI paths. Two things need care:
+   - **Opus outlives V1.** SmartLink's compressed audio uses it too, and V2's build includes its
+     recipe from `third_party/radae/cmake/BuildOpus.cmake`, which has to move first.
+   - **V1's own tests and tools go with it**, `rade_phase_renorm_test` and `rade_demod_wav` among
+     them.
+5. **Workflow changes.**
+   - `system-libs-canary.yml` gets `-DENABLE_RADE_V2=OFF` and nothing else. Approved. Without it the
+     job would build vendored V2.
+   - `codeql.yml` builds `rade_demod_wav` by name, a V1 tool the V2 build does not declare. It has to
+     drop that target, and the branch lists the two V2 offline tools instead. **Not yet approved:**
+     the ruling asks for a separate OK for any other workflow change. CodeQL does not run on PRs, so
+     the PR's own checks would not show the breakage.
+6. **Before it leaves draft:** the items owed in §13.
+7. **Follow-ups, each its own PR:** `RAD2` through the in-radio Tailscale service (§16 Q15); LSB if
+   operators need it (§16 Q10).
+
+After the cut, AetherSDR has no RADE over SmartLink (§6 decision 11).
 
 No CHANGELOG entry (release prep writes those). The RADE user page,
 `docs/user/docs/rade-digital-voice.md`, describes `RAD2`.
@@ -1734,15 +1758,17 @@ Numbered as cited from the code; closed questions keep their numbers.
      to try again. Every refusal is retried, because the radio's answer for a name in use is unknown.
    - **Open, for the two-client test:** what the radio answers for a duplicate name; how long it holds
      the name of a dropped connection, so whether 15 s is enough; and whether a second client can
-     receive through the first one's `RAD2`. A control to take `RAD2` over waits for those answers.
+     receive through the first one's `RAD2`. The RFC ruling accepts that the first client keeps `RAD2`;
+     a control to take it over waits for those answers.
 7. **FreeDV Reporter.** Closed: the implementation PR reports `RAD2`, since V2 replaces V1 (§9.3).
-8. **DAX and TCI on a `RAD2` slice.** **Open.** Not measured. The expected result is that DAX
+8. **DAX and TCI on a `RAD2` slice.** **Open; must be measured before the PR leaves draft, with the
+   result in the user guide** (RFC ruling). Not measured. The expected result is that DAX
    carries the decoded speech returned to the radio.
 9. **V1 and V2 in one build.** Closed: not planned. V2 replaces V1, following FreeDV 3.0.0. The
-   implementation PR makes the cut and a follow-up deletes V1's code (§6 decision 6, §14).
+   implementation PR makes the cut and deletes V1's code (§6 decision 6, §14).
 10. **LSB.** FreeDV allows LSB where regulations require it. This work registers on `DIGU` only. A
-    second registration on `DIGL` is possible but would add a second mode to the list. Proposed:
-    wait for an operator who needs it.
+    second registration on `DIGL` is possible but would add a second mode to the list. Closed: wait
+    for an operator who needs it (RFC ruling).
 11. **Opus interop.** **Open, narrowed.** AetherSDR and FreeDV now build the same Opus release, so
     no version difference is left (§11). The callsign works both ways on air with freedv-gui 3.0.0
     (§10.23), but it does not pass through Opus; the voice contact owed in §13 closes this.
@@ -1760,8 +1786,8 @@ Numbered as cited from the code; closed questions keep their numbers.
       connection, which is empty on SmartLink. It would need fixing if SmartLink were ever
       revisited, for example if Flex routed waveform streams over the WAN registration.
 
-13. **`RAD2` on one slice and D-STAR on another.** Decided for now: one digital-voice slice in total,
-    as the D-STAR user guide already says. Both can be registered. Whether the radio allows both
+13. **`RAD2` on one slice and D-STAR on another.** Closed: one digital-voice slice in total (RFC
+    ruling), as the D-STAR user guide already says. Both can be registered. Whether the radio allows both
     modes at once has not been tested.
 14. **Should entering `RAD2` take transmit?** Closed: no, by any route, including FreeDV Reporter
     and spot clicks. No other mode does, and taking it stopped the operator from receiving `RAD2` on
@@ -1796,6 +1822,9 @@ The code is not platform-specific. It is radio-specific by design: hosting a wav
 feature (§7.2a). Nothing in the engine, the controller, the seam or the transport uses platform
 APIs beyond Qt networking. The platform risk is in toolchains: the vendored C and C++, and the
 Opus patch, compiled by each platform's compiler and linker.
+
+The `OFF` column was taken while `OFF` still built V1. Once V1 is deleted, `OFF` is a build with no
+RADE and has to be built again.
 
 | Platform | `ENABLE_RADE_V2=ON` | `ENABLE_RADE_V2=OFF` |
 |---|---|---|
