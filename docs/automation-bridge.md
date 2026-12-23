@@ -4672,7 +4672,10 @@ The companion rows are `dspBlocksN` (blocks WDSP turned into audio) and
 `dspUnderrunsN` (the pipeline had no input ready). **Underruns are not faults**
 and are counted separately on purpose — an underrun is the normal shape of a
 starved pipeline, while a fault is WDSP refusing data it was given. Summing them
-turns a healthy idle radio into a broken one. `N` is the zero-based receiver
+turns a healthy idle radio into a broken one. `dspHeldDropsN` counts input
+blocks discarded because the WDSP worker fell more than 50 ms behind; the
+receiver waits for output instead of underrunning, so this row, not
+`dspUnderrunsN`, is where a lagging worker shows. `N` is the zero-based receiver
 index, so a single-receiver radio publishes `dspBlocks0` and no suffix appears
 in the label.
 

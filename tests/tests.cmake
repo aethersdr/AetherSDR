@@ -2456,6 +2456,15 @@ target_include_directories(hl2_rxdsp_unmute_return_test PRIVATE src)
 target_link_libraries(hl2_rxdsp_unmute_return_test PRIVATE aethercore Qt6::Core)
 add_test(NAME hl2_rxdsp_unmute_return_test COMMAND hl2_rxdsp_unmute_return_test)
 
+# #8057: a non-blocking Hl2RxDsp exchanges a block only when WDSP's output is
+# ready. A real Hl2RxDsp at 384 kHz with the WDSP worker held at its handoff;
+# checks no underrun, conserved audio, no stale-block repeat; socket-free.
+add_executable(hl2_rx_output_ready_test tests/hl2_rx_output_ready_test.cpp)
+target_include_directories(hl2_rx_output_ready_test PRIVATE src)
+target_link_libraries(hl2_rx_output_ready_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_rx_output_ready_test COMMAND hl2_rx_output_ready_test)
+set_tests_properties(hl2_rx_output_ready_test PROPERTIES TIMEOUT 120)
+
 # #5942: the HL2 RX chain opens RXA's panel at unity, not WDSP's 4.0. A real
 # Hl2RxDsp fed a known tone; socket-free.
 add_executable(hl2_rx_panel_gain_test tests/hl2_rx_panel_gain_test.cpp)
