@@ -28,6 +28,7 @@
 #include <QOpenGLFunctions>
 #include <QPointer>
 #include <QSignalSpy>
+#include <QToolTip>
 #include <QTest>
 #include <QUrlQuery>
 
@@ -717,16 +718,24 @@ private slots:
         const auto scale = [flat] { return flat->getCamera().scale(); };
         QStringList clicked;
         connect(&map, &MapView::markerClicked, this,
-                [&clicked](const MapView::Marker& m) { clicked.append(m.label); });
+                [&clicked](const MapView::Marker& m) {
+                    clicked.append(m.label);
+                    QToolTip::showText(QCursor::pos(), QStringLiteral("card"));   // as AetherMap shows it
+                });
         QVERIFY(viewport->rect().adjusted(150, 150, -150, -150).contains(dot()));
 
         QTest::mousePress(viewport, Qt::LeftButton, Qt::NoModifier, dot());
+        QCoreApplication::processEvents();
         QVERIFY2(clicked.isEmpty(), "Not on the press: it may start a drag");
         QTest::mouseRelease(viewport, Qt::LeftButton, Qt::NoModifier, dot());
-        QCOMPARE(clicked, QStringList(QStringLiteral("W1AW")));
+        QTRY_COMPARE(clicked, QStringList(QStringLiteral("W1AW")));
+        QTest::qWait(50);
+        QVERIFY2(QToolTip::isVisible(), "The click's own release must not close the card it opened");
+        QToolTip::hideText();
         clicked.clear();
         QTest::mouseClick(viewport, Qt::RightButton, Qt::NoModifier, dot());
         QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, dot() + QPoint(100, 100));
+        QCoreApplication::processEvents();
         QVERIFY2(clicked.isEmpty(), "Only the left button, and only on a marker");
 
         // The marker follows the drag, so it is under the pointer at the end; the way back is a drag too.
@@ -743,6 +752,7 @@ private slots:
         QVERIFY2((dot() - start).x() > 40, "A drag that starts on a marker still pans");
         const QPoint again = dot();
         drag(again, {again + QPoint(40, 0), again});
+        QCoreApplication::processEvents();
         QVERIFY2(clicked.isEmpty(), "A drag is not a click");
 
         // As a mouse sends it; QTest::mouseDClick is the double-click event alone.
@@ -764,6 +774,7 @@ private slots:
         map.resetToHome();
         QTest::qWait(600);
         doubleClick(Qt::LeftButton, dot());
+        QTest::qWait(50);
         QCOMPARE(clicked.size(), 1);
     }
 

@@ -467,7 +467,10 @@ bool MapView::eventFilter(QObject* watched, QEvent* event)
             const int index = click && m_markerBatch != nullptr
                 ? m_markerBatch->markerAt(m_map->geoView()->mapToScene(me->pos())) : -1;
             if (index >= 0) {
-                emit markerClicked(m_markerBatch->marker(index));
+                // Once this release has been delivered: a tooltip shown before that closes on it.
+                QMetaObject::invokeMethod(this, [this, marker = m_markerBatch->marker(index)] {
+                    emit markerClicked(marker);
+                }, Qt::QueuedConnection);
             }
         } else if (event->type() == QEvent::MouseButtonDblClick) {
             const auto* me = static_cast<QMouseEvent*>(event);
