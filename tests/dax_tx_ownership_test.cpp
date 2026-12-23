@@ -1610,6 +1610,51 @@ void deselectedStreamRefusalSaysWhy()
     run(false, "an absent stream, which a producer may still be creating, raises no notice");
 }
 
+// #8066: a FLEX-6500 reports an existing stream's tx= on a 5 s cycle, so its status can
+// follow the command by almost that. In real time, since the guard is a real timer; the
+// three radios wait together.
+void selectionOutlastsTheStatusCycle()
+{
+    const auto wait = [](int milliseconds) {
+        QEventLoop loop;
+        QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
+        loop.exec();
+    };
+    struct Beacon : Fixture {
+        TxCoordinator::Producer producer;
+        TxCoordinator::Request input;
+        Beacon()
+        {
+            stream(false);
+            producer = model.registerTxProducer(&audio);
+            input = producer.request();
+            check(model.prepareWsprTransmit(input) && writes.size() == 1, "the beacon selects the stream");
+            reply(0);
+        }
+    };
+    Beacon select;
+    Beacon silent;
+    Fixture release;
+    release.stream(true);
+    check(release.action(QStringLiteral("release")).value("ok").toBool(), "the operator deselects the stream");
+    release.reply(0);
+
+    wait(4700);
+    check(select.input.valid(), "a beacon still waits for its status 4.7 s after the command");
+    check(release.snapshot().value("pending").toBool(), "...and so does a release");
+    select.stream(true);
+    check(select.input.valid() && select.model.hasWsprTxStream(), "a status after 4.7 s arms the beacon");
+    release.stream(false);
+    const QJsonObject released = release.snapshot();
+    check(!released.value("pending").toBool() && released.value("error").toString().isEmpty()
+          && !released.value("owned").toBool(), "a status after 4.7 s completes a release");
+
+    wait(4000);
+    check(!silent.input.valid(), "without a status the selection still expires");
+    silent.stream(true);
+    check(!silent.input.valid() && !silent.model.hasWsprTxStream(), "a status after the deadline revives nothing");
+}
+
 // Silent while a take is in flight or its outcome is unconfirmed.
 void pendingSelectionRefusalIsSilent()
 {
@@ -1641,6 +1686,7 @@ int main(int argc, char** argv)
     exactInputAndKeyFences(); cancellationAndMalformedStatus(); createOrderingAndGuardRefresh();
     interruptBeforeDispatch(); catKeysWithForeignDaxStream(); moxKeysFlexDigitalMode();
     deselectedStreamRefusalSaysWhy(); pendingSelectionRefusalIsSilent();
+    selectionOutlastsTheStatusCycle();
     feedDropsAreCountedByReason(); tciAudioOwnsTheStream(); packetRefusalsAndOversizedWarnings(); dropLogIsOncePerEpisode();
     chainNamesFirstMissingStage(); chainNamesTheBridgeGate(); chainIgnoresBridgeAudioUnderRade(); chainIgnoresBridgeAudioDuringTciOver();
     queuedBridgeGates(); chainBridgeUnderRadeBorrowsNoOutcome(); chainNamesRadeFirstWithModeOff();
