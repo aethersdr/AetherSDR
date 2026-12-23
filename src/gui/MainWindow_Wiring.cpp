@@ -6709,6 +6709,11 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
         syncFlexRxPanToAudioEngine();
         updateAetherDspModePolicy();
     });
+    // A KiwiSDR source taking over or releasing the slice's audio moves it
+    // into or out of the radio's mixed stream.
+    connect(s, &SliceModel::externalReceiveReplacementChanged, this, [this](bool) {
+        updateAetherDspModePolicy();
+    });
     connect(s, &SliceModel::audioPanChanged, this, [this, s](int) {
         updateKiwiSdrVirtualAudioControlsForSlice(s);
     });

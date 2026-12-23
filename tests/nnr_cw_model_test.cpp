@@ -1,6 +1,6 @@
-// The main RX's NNR runs WDSP's CW-trained slots (2/3) while the active slice
-// is in a CW mode and the voice slots (0/1) otherwise, as PowerSDR's NR5/NR6
-// do. The operator's Standard/Premium choice is what nnrModel() reports and
+// The main RX's NNR runs WDSP's CW-trained slots (2/3) while setRxModeCw()
+// says the audible main mix is all CW (AetherDspMixState::mainRxCw) and the
+// voice slots (0/1) otherwise, as PowerSDR's NR5/NR6 do. The operator's Standard/Premium choice is what nnrModel() reports and
 // what NnrSettings persists; the CW offset never leaks into either. A managed
 // Kiwi source follows its own slice's CW flag, independent of the main RX.
 //

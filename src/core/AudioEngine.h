@@ -456,11 +456,12 @@ public:
     // The WDSP slot (0..3) the main RX has live, or would seed with while NNR
     // is off. Converges after the next processed RX block, like nnrModel().
     int nnrAppliedSlot() const { return m_nnrAppliedSlot.load(); }
-    // Mirror of "the active RX slice is a CW mode" (VoiceModeGate isCwMode),
-    // pushed by MainWindow::refreshCwDecodeState() on every active-slice mode
-    // change and switch. Callable from any thread; a change re-targets the
-    // main RX's NNR on this object's thread without rebuilding it. Managed
-    // Kiwi sources follow their own slice (setKiwiSdrAudioSourceCwMode).
+    // Mirror of "the audible slices in the radio's mixed RX stream are all CW"
+    // (AetherDspMixState::mainRxCw), pushed by
+    // MainWindow::updateAetherDspModePolicy() on every change to that set.
+    // Callable from any thread; a change re-targets the main RX's NNR on this
+    // object's thread without rebuilding it. Managed Kiwi sources follow their
+    // own slice (setKiwiSdrAudioSourceCwMode).
     void setRxModeCw(bool cw);
     bool rxModeCw() const { return m_rxModeIsCw.load(std::memory_order_acquire); }
 
