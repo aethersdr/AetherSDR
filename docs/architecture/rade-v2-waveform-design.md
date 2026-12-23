@@ -1,7 +1,7 @@
 # RADE V2 as a client-hosted Flex waveform
 
 > **Status:** RFC #8112, approved with conditions on 2026-12-22. This is the design for its
-> implementation PR. The RFC's own text stays as it was approved; changes since then are in its
+> implementation PR, #8146, open as a draft. The RFC's own text stays as it was approved; changes since then are in its
 > comments and here.
 > **Radio under test:** FLEX-8400. Registration, slice mode and the receive stream were
 > re-confirmed on firmware 4.3.19.42208. Earlier measurements in §8 and §10 were taken on
@@ -1880,7 +1880,7 @@ RADE and has to be built again.
 |---|---|---|
 | Windows, MSVC | built and tested (manually), with Opus 1.6.1 | built and tested (manually) before Opus 1.6.1; since then the V1 and Opus sources compile, not linked or run |
 | Linux, GCC 16 | built and tested (manually), with Opus 1.6.1 | built and tested (manually) before Opus 1.6.1; with it, every target builds and links. The V1 tool `rade_demod_wav` runs on a silent file; V1 decoding has not been retested |
-| macOS, Apple Clang | **never built**; the implementation PR's macOS jobs are the first build | built by today's CI; after the flip no macOS job builds it (the only `OFF` job is the Linux system-libraries canary) |
+| macOS, Apple Clang | **never built**: PR #8146's first macOS job was cancelled without getting a runner | built by today's CI; after the flip no macOS job builds it (the only `OFF` job is the Linux system-libraries canary) |
 
 - **Last full runs, 2026-12-22, on the branch rebased onto `main`:** Linux (GCC 16.2, Qt 6.12), 23 of
   23 selected tests with V2 on, and a clean build of every target with V2 off; Windows (MSVC,
@@ -1890,7 +1890,9 @@ RADE and has to be built again.
   window frame; it has not been run on plain `main` to confirm.
 - **After the receive-audio fix (§10.22)**, later the same day, only the related tests were run: 7
   test programs pass on Windows and 6 on Linux, and the app builds on both.
-- **No CI job builds V2 yet.** Once V2 is on by default, every existing job builds it (§14).
+- **CI builds V2 by default** (§14). On PR #8146's first run, 2026-12-23, the Linux and Windows jobs
+  passed. The macOS job got no runner and never started; `macos-gate` still shows green in that case,
+  so a green gate is not a macOS build.
 - **macOS is the open risk.** Upstream `rade_c`'s own three-platform CI caught an Apple-linker-only
   failure in its build files (`--whole-archive`, `freedv/rade_c#24`, since fixed). AetherSDR does
   not use those build files, but that is the kind of failure only a macOS build finds. The shipped
