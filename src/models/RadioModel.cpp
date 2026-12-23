@@ -2626,6 +2626,9 @@ RadioModel::RadioModel(QObject* parent)
     m_profileLoadPanWriteFlushTimer.setSingleShot(true);
     connect(&m_profileLoadPanWriteFlushTimer, &QTimer::timeout,
             this, &RadioModel::flushPendingProfileLoadPanWrites);
+    m_profileLoadRecoveryTimer.setSingleShot(true);
+    connect(&m_profileLoadRecoveryTimer, &QTimer::timeout,
+            this, &RadioModel::recoverUnconfirmedProfileLoad);
 
     // Route tuner relay intents to the radio through the backend seam (#4092).
     // The model emits neutral intents; FlexBackend translates them to the SmartSDR
@@ -6772,6 +6775,21 @@ QString describePanWrites(const AetherSDR::PanWrites& writes)
     if (writes.bandwidthMhz) {
         parts << QStringLiteral("bandwidth=%1").arg(*writes.bandwidthMhz, 0, 'f', 6);
     }
+    const auto describeFrontEnd = [&parts](const AetherSDR::PanFrontEndWrites& frontEnd) {
+        for (auto it = frontEnd.display.cbegin(); it != frontEnd.display.cend(); ++it) {
+            const char* name = it.key() == AetherSDR::PanDisplayField::RfGain ? "rfgain"
+                : it.key() == AetherSDR::PanDisplayField::Wnb ? "wnb"
+                : it.key() == AetherSDR::PanDisplayField::WnbLevel ? "wnb_level"
+                : it.key() == AetherSDR::PanDisplayField::LoopA ? "loopa" : "loopb";
+            const int value = std::visit([](auto v) { return static_cast<int>(v); }, it.value());
+            parts << QStringLiteral("%1=%2").arg(QLatin1String(name)).arg(value);
+        }
+        if (frontEnd.rxAntenna) {
+            parts << QStringLiteral("rxant=%1").arg(*frontEnd.rxAntenna);
+        }
+    };
+    describeFrontEnd(writes.frontEndBeforeBand);
+    describeFrontEnd(writes.frontEnd);
     return parts.join(QLatin1Char(' '));
 }
 
@@ -6913,11 +6931,11 @@ bool RadioModel::requestPanCenter(const QString& panId,
         // Whoever defers a write owns scheduling its replay. Do NOT rely on the
         // profile-load ACK to schedule the flush: the hold is armed when the
         // profile-load command is SENT, but MainWindow's recovery pass (and its
-        // flush timers) only runs on profileLoadCompleted, which is emitted on
-        // ACK. A large topology (8 pans / 8 slices, verified on a 6700) can stall
-        // the radio long enough that it misses pings and the client force-
-        // disconnects BEFORE the ACK ever arrives — in which case no flush would
-        // ever have been scheduled and this request would be stranded forever.
+        // flush timers) runs on profileLoadCompleted, which is emitted on ACK,
+        // or on the later profileLoadUnconfirmed fallback. A large topology
+        // (8 pans / 8 slices, verified on a 6700) can stall the radio long
+        // enough that it misses pings and the client force-disconnects BEFORE
+        // the ACK ever arrives.
         armProfileLoadPanWriteFlush();
         return false;
     }
@@ -7135,6 +7153,11 @@ bool RadioModel::requestPanBand(const QString& panId, const QString& bandKey)
     return dispatchPanBand(panId, bandKey);
 }
 
+bool RadioModel::panBandDeferred(const QString& panId) const
+{
+    return m_pendingProfileLoadPanWrites.pendingBand(panId).has_value();
+}
+
 // Sanity ceiling for a CAT-commanded tune (MHz): above every amateur allocation
 // (~250 GHz), so only the physically impossible is rejected; the radio enforces
 // band limits. It does not bound UP step arithmetic (an int step count tops out
@@ -7211,6 +7234,33 @@ double RadioModel::effectivePanCenterMhz(const QString& panId) const
         return pan->centerMhz();
     }
     return std::numeric_limits<double>::quiet_NaN();
+}
+
+int RadioModel::effectivePanRfGain(const QString& panId) const
+{
+    if (const auto pending = m_pendingProfileLoadPanWrites.pendingDisplay(panId, PanDisplayField::RfGain)) {
+        return std::get<int>(*pending);
+    }
+    const PanadapterModel* pan = panadapter(panId);
+    return pan ? pan->rfGain() : 0;
+}
+
+bool RadioModel::effectivePanWnb(const QString& panId) const
+{
+    if (const auto pending = m_pendingProfileLoadPanWrites.pendingDisplay(panId, PanDisplayField::Wnb)) {
+        return std::get<bool>(*pending);
+    }
+    const PanadapterModel* pan = panadapter(panId);
+    return pan && pan->wnbActive();
+}
+
+int RadioModel::effectivePanWnbLevel(const QString& panId) const
+{
+    if (const auto pending = m_pendingProfileLoadPanWrites.pendingDisplay(panId, PanDisplayField::WnbLevel)) {
+        return std::get<int>(*pending);
+    }
+    const PanadapterModel* pan = panadapter(panId);
+    return pan ? pan->wnbLevel() : 0;
 }
 
 double RadioModel::effectivePanBandwidthMhz(const QString& panId) const
@@ -7366,6 +7416,7 @@ void RadioModel::flushPendingProfileLoadPanWrites()
         quint64 ownership;
         quint64 geometryIntent;
         quint64 bandIntent;
+        QHash<PanDisplayField, quint64> displayIntents;
     };
     const QPointer<RadioModel> alive(this);
     const RadioControlSession session = controlSession();
@@ -7376,7 +7427,12 @@ void RadioModel::flushPendingProfileLoadPanWrites()
         if (PanadapterModel* pan = panadapter(it.key())) {
             targets.insert(it.key(), {pan, pan->ownershipRevision(),
                 pan->displayIntentRevision(PanDisplayField::Geometry),
-                pan->displayIntentRevision(PanDisplayField::Band)});
+                pan->displayIntentRevision(PanDisplayField::Band), {}});
+            for (const PanFrontEndWrites* writes : {&it->frontEndBeforeBand, &it->frontEnd}) {
+                for (const PanDisplayField field : writes->display.keys()) {
+                    targets[it.key()].displayIntents.insert(field, pan->displayIntentRevision(field));
+                }
+            }
         }
     }
 
@@ -7385,7 +7441,7 @@ void RadioModel::flushPendingProfileLoadPanWrites()
     for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
         const QString& panId = it.key();
         const PanWrites& writes = it.value();
-        const Target target = targets.value(panId);
+        Target target = targets.value(panId);
         const auto current = [alive, session, target, panId] {
             return alive && target.pan && alive->controlSessionCurrent(session)
                 && alive->panadapter(panId) == target.pan
@@ -7404,6 +7460,32 @@ void RadioModel::flushPendingProfileLoadPanWrites()
                 << describePanWrites(writes);
             continue;
         }
+
+        const auto sendFrontEnd = [&](const PanFrontEndWrites& frontEnd) {
+            for (auto field = frontEnd.display.cbegin(); field != frontEnd.display.cend(); ++field) {
+                if (!current()
+                    || target.pan->displayIntentRevision(field.key()) != target.displayIntents.value(field.key())) {
+                    continue;
+                }
+                PanDisplayRequest request;
+                request.field = field.key();
+                std::visit([&request](auto value) { request.value = value; }, field.value());
+                const bool accepted = requestPanDisplay(target.pan, request) != ReceiveDispatch::Unsupported;
+                if (!alive) { return; }
+                if (target.pan) {
+                    ++target.displayIntents[field.key()];
+                }
+                ++(accepted ? sent : voided);
+            }
+            if (frontEnd.rxAntenna && current()) {
+                const bool accepted = requestPanControl(target.pan,
+                    {PanControlField::ReceiveAntenna, *frontEnd.rxAntenna}) != ReceiveDispatch::Unsupported;
+                if (!alive) { return; }
+                ++(accepted ? sent : voided);
+            }
+        };
+        sendFrontEnd(writes.frontEndBeforeBand);
+        if (!alive) { return; }
 
         // Band first, then center+bandwidth merged — the same order as the
         // live cross-band path: the band-stack swap lands, then the explicit
@@ -7429,6 +7511,8 @@ void RadioModel::flushPendingProfileLoadPanWrites()
                 ++voided;
             }
         }
+        if (!alive) { return; }
+        sendFrontEnd(writes.frontEnd);
         if (!alive) { return; }
     }
 

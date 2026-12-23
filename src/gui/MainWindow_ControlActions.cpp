@@ -683,7 +683,7 @@ void MainWindow::registerControlActions()
         },
         [this]() -> float {
             auto* pan = controlPanadapter();
-            return pan && pan->wnbActive() ? 1 : 0;
+            return pan && m_radioModel.effectivePanWnb(pan->panId()) ? 1 : 0;
         })
         .inMidiCategory("RX").when(wnbAvailable));
     reg.add(A::level("wnb_level", "rx.wnbLevel", "WNB Level", "DSP", 0, 100, 5,
@@ -693,7 +693,7 @@ void MainWindow::registerControlActions()
         },
         [this]() -> float {
             auto* pan = m_radioModel.activePanadapter();
-            return pan ? pan->wnbLevel() : 0;
+            return pan ? m_radioModel.effectivePanWnbLevel(pan->panId()) : 0;
         })
         .inMidiCategory("RX").when(wnbAvailable));
     // Binaural: a radio setup field, offered where the radio declares it.

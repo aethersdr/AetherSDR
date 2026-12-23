@@ -589,6 +589,7 @@ private:
     // Monotonic milliseconds for m_bandRecallTypedTune; not a wall clock.
     qint64 typedTuneNowMs();
     void reportTypedTuneLost(const BandRecallTypedTune::Tune& tune, const char* why);
+    bool sendMemoryRecall(int memoryIndex, int sliceId, double memoryFreqMhz);
     // Shared band selection for overlay band buttons and band_* shortcut/MIDI
     // actions (#4543). Flex: sends a band-stack recall (display pan set <panId>
     // band=<key>) and the radio restores freq/mode/filters/antenna; freqMhz/mode
@@ -2292,6 +2293,9 @@ private:
                                                SpectrumWidget* sw) const;
     void retryProfileLoadPanDimensions(const QString& panId, SpectrumWidget* sw);
     void scheduleProfileLoadRecovery(const QString& profileType, const QString& profileName);
+    void recoverUnconfirmedProfileLoad(const QString& profileType, const QString& profileName,
+                                       bool sameSession);
+    void finishProfileLoadRecovery();
     void runProfileLoadRecoveryPass(const QString& profileType, const QString& profileName,
                                     bool rearmDaxIq, bool resetDaxRxStreams);
     void requestPanDimensionsForRadio(const QString& panId,

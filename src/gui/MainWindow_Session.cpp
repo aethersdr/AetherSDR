@@ -1849,6 +1849,8 @@ void MainWindow::wireRadioModel()
             this, &MainWindow::beginProfileLoadRadioStateWriteHold);
     connect(&m_radioModel, &RadioModel::profileLoadCompleted,
             this, &MainWindow::scheduleProfileLoadRecovery);
+    connect(&m_radioModel, &RadioModel::profileLoadUnconfirmed,
+            this, &MainWindow::recoverUnconfirmedProfileLoad);
     connect(&m_radioModel.spotModel(), &SpotModel::spotsCleared,
             this, &MainWindow::rebuildMemorySpotFeed);
 
