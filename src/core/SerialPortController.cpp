@@ -8,6 +8,7 @@
 
 #ifndef Q_OS_WIN
 #ifdef HAVE_SERIALPORT
+#include <QThread>
 #include <cerrno>
 #endif
 #endif
@@ -188,7 +189,7 @@ bool SerialPortController::open(const QString& portName, int baudRate,
                     ? "\\\\.\\" + portName : portName;
 
     // Non-overlapped: WaitCommEvent is called synchronously in the watcher thread,
-    // which blocks until a pin change occurs. SetCommMask(0) aborts it on close.
+    // which blocks until a pin change occurs. CancelSynchronousIo aborts it on close.
     // Overlapped mode causes silent WaitCommEvent failures on some FTDI VCP drivers.
     HANDLE hPort = ::CreateFileW(
         reinterpret_cast<LPCWSTR>(devPath.utf16()),
@@ -314,21 +315,34 @@ void SerialPortController::closePort(SerialOpenFailure failure)
     m_lastDitActive = false;
     m_lastDahActive = false;
 
+    // Stop watcher thread: flag it, then abort the pending WaitCommEvent
+    m_stopWinWatch.store(true);
+    if (m_winWatchThread) {
+        QElapsedTimer stopTimer;
+        stopTimer.start();
+        bool slowStopLogged = false;
+        do {
+            if (HANDLE hWatcher = static_cast<HANDLE>(m_hWinWatchThread.load())) {
+                ::CancelSynchronousIo(hWatcher);
+            }
+            if (!slowStopLogged && stopTimer.elapsed() >= 3000) {
+                slowStopLogged = true;
+                qCWarning(lcDevices) << "SerialPortController: watcher thread still waiting on"
+                                     << closedPort << "after cancel";
+            }
+        } while (!m_winWatchThread->wait(20));
+        delete m_winWatchThread;
+        m_winWatchThread = nullptr;
+        if (HANDLE hWatcher = static_cast<HANDLE>(m_hWinWatchThread.exchange(nullptr))) {
+            ::CloseHandle(hWatcher);
+        }
+    }
+
     // Deassert configured output pins
     if (m_dtrFn != PinFunction::None)
         ::EscapeCommFunction(hPort, m_dtrActiveHigh ? CLRDTR : SETDTR);
     if (m_rtsFn != PinFunction::None)
         ::EscapeCommFunction(hPort, m_rtsActiveHigh ? CLRRTS : SETRTS);
-
-    // Stop watcher thread: flag it, then abort the pending WaitCommEvent
-    m_stopWinWatch.store(true);
-    ::SetCommMask(hPort, 0);    // causes pending WaitCommEvent to return immediately
-
-    if (m_winWatchThread) {
-        m_winWatchThread->wait(3000);
-        delete m_winWatchThread;
-        m_winWatchThread = nullptr;
-    }
 
     ::CloseHandle(hPort);
     m_hWin        = nullptr;
@@ -399,11 +413,20 @@ void SerialPortController::runWinWatcher()
         queuePortLoss(portEpoch, std::move(failure));
     };
 
+    HANDLE hSelf = nullptr;
+    if (::DuplicateHandle(::GetCurrentProcess(), ::GetCurrentThread(), ::GetCurrentProcess(),
+                          &hSelf, THREAD_TERMINATE, FALSE, 0)) {
+        m_hWinWatchThread.store(hSelf);
+    } else {
+        qCWarning(lcDevices) << "SerialPortController: no cancel handle for the watcher thread:"
+                             << qt_error_string(static_cast<int>(::GetLastError())).trimmed();
+    }
+
     qCDebug(lcDevices) << "SerialPortController: watcher thread started";
 
     while (!m_stopWinWatch.load()) {
         DWORD evtMask = 0;
-        // Synchronous blocking call — returns when a pin changes or SetCommMask(0) aborts it
+        // Synchronous blocking call — returns when a pin changes or CancelSynchronousIo aborts it
         if (!::WaitCommEvent(hPort, &evtMask, nullptr)) {
             reportWatcherFailure(::GetLastError());
             break;
@@ -517,12 +540,9 @@ bool SerialPortController::open(const QString& portName, int baudRate,
     }
 
     // Deassert output pins that have a PTT/CW function assigned — prevents spurious TX
-    // on open. Pins with no function are left at the OS default (HIGH), which provides
-    // the source voltage for foot switch circuits that loop an output back to DSR/CTS.
-    if (m_dtrFn != PinFunction::None)
-        m_port.setDataTerminalReady(!m_dtrActiveHigh);
-    if (m_rtsFn != PinFunction::None)
-        m_port.setRequestToSend(!m_rtsActiveHigh);
+    // on open. Pins with no function are held HIGH, which provides the source
+    // voltage for foot switch circuits that loop an output back to DSR/CTS.
+    restOutputs(true, true);
 
     // Sample actual pin state so the first poll doesn't fire a spurious PTT event
     {
@@ -646,6 +666,28 @@ void SerialPortController::updatePolling()
 }
 
 #ifdef HAVE_SERIALPORT
+bool SerialPortController::restOutputs(bool dtr, bool rts)
+{
+    const QSerialPort::PinoutSignals before = m_port.pinoutSignals();
+    const bool dtrLevel = m_dtrFn == PinFunction::None || !m_dtrActiveHigh;
+    const bool rtsLevel = m_rtsFn == PinFunction::None || !m_rtsActiveHigh;
+    bool moved = false;
+    if (dtr && m_port.setDataTerminalReady(dtrLevel)) {
+        moved |= before.testFlag(QSerialPort::DataTerminalReadySignal) != dtrLevel;
+    }
+    if (rts && m_port.setRequestToSend(rtsLevel)) {
+        moved |= before.testFlag(QSerialPort::RequestToSendSignal) != rtsLevel;
+    }
+    m_baseDtrFn = m_dtrFn;
+    m_baseRtsFn = m_rtsFn;
+    m_baseDtrActiveHigh = m_dtrActiveHigh;
+    m_baseRtsActiveHigh = m_rtsActiveHigh;
+    if (moved) {
+        QThread::msleep(OUTPUT_SETTLE_MS);
+    }
+    return moved;
+}
+
 void SerialPortController::pollInputPins()
 {
     if (!m_port.isOpen()) return;
@@ -1014,6 +1056,9 @@ bool SerialPortController::loadSettings(SerialOpenOrigin origin)
 #else
 #  ifdef HAVE_SERIALPORT
             {
+                const bool outputsMoved = restOutputs(
+                    m_dtrFn != m_baseDtrFn || m_dtrActiveHigh != m_baseDtrActiveHigh,
+                    m_rtsFn != m_baseRtsFn || m_rtsActiveHigh != m_baseRtsActiveHigh);
                 if (m_port.error() != QSerialPort::NoError) {
                     m_port.clearError();
                 }
@@ -1024,7 +1069,12 @@ bool SerialPortController::loadSettings(SerialOpenOrigin origin)
                              pinState.testFlag(QSerialPort::DataSetReadySignal),
                              pinState.testFlag(QSerialPort::DataCarrierDetectSignal)};
                 }
-                rebaselineInPlace(lines.cts, lines.dsr, lines.dcd);
+                if (outputsMoved) {
+                    releaseHeldTxInputs();
+                    baselineInputs(lines.cts, lines.dsr, lines.dcd);
+                } else {
+                    rebaselineInPlace(lines.cts, lines.dsr, lines.dcd);
+                }
             }
             updatePolling();
 #  endif

@@ -527,6 +527,8 @@ void productionCapabilityContracts()
     for (const ReceiveFilterMode& mode : flexCaps.receiveFilterControl->modes) {
         unsafeFlexFilter |= mode.mode == "CW" || mode.mode == "FM" || mode.mode == "NFM" || mode.mode == "RTTY";
     }
+    check(flexCaps.receiveFilterControl->rttyToneMarginHz == 50,
+        "Flex keeps 50 Hz outside each RTTY tone");
     check(!unsafeFlexFilter, "pitch/preset/shift-dependent Flex filters are not guessed");
     QStringList flexCommands;
     flex.setSliceCommandSinkForTest([&](const QString& command) { flexCommands.append(command); });

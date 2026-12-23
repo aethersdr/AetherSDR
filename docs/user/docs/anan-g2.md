@@ -108,10 +108,6 @@ The G2 stores none of its settings, so AetherSDR keeps these per radio: frequenc
 
 Controls the G2 cannot honor are dimmed with a reason, or refuse with a notice; see [Supported Radios](./supported-radios.md).
 
-## Known issues
-
-- DX cluster, RBN, WSJT-X, POTA and manual spots are never drawn on the panadapter ([#6039](https://github.com/aethersdr/AetherSDR/issues/6039)).
-
 ## Troubleshooting
 
 ### Nothing is received at all

@@ -238,7 +238,9 @@ Comments and application-specific fields are skipped using their declared length
 
 ### Signal History
 
-Shapes the **Signals** and **QRM** markers (the toggles on the top row decide whether they are shown):
+Signal History looks for voice signals in the active band plan’s voice and all-mode segments, including **ALL** in the IARU plans and **ALLA** in the Swedish SSA plan.
+
+This section controls the **Signals** and **QRM** markers (the toggles on the top row decide whether they are shown):
 
 - **Marker Lifetime** — 15–300 s, default 60. How long an inactive marker stays.
 - **QRM Gate** — 3–30 s, default 6. How long a narrow carrier or wideband signal must persist before it counts as QRM.
@@ -317,11 +319,6 @@ Some useful setting keys, for the **Settings Browser** (**Settings → Settings 
 | `ManualSpotLifetime` | `1800` | Default lifetime of hand-added spots (s) |
 | `SpotForwardToCluster` | `False` | Forward hand-added spots to the cluster |
 | `GoCluster` | `{}` | GoCluster options: `{"hideUnverified": {"cluster": false, "rbn": false}}` is **Hide Unverified** on the Cluster / RBN tab |
-
-## Known issues
-
-- On ANAN-G2 and RTL-SDR, cluster, RBN, WSJT-X, POTA and manual spots never appear on the panadapter ([#6039](https://github.com/aethersdr/AetherSDR/issues/6039)).
-- Repeated spots of the same station on the same frequency can stack into a block of overlapping labels ([#5231](https://github.com/aethersdr/AetherSDR/issues/5231)).
 
 ## Troubleshooting
 

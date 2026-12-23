@@ -2660,7 +2660,10 @@ void MainWindow::onSliceAdded(SliceModel* s)
     });
     connect(s, &SliceModel::rttyShiftChanged, this, [this, s](int) {
         pushSliceOverlay(s);
-        if (s->sliceId() == m_activeSliceId) refreshRttyDecodeState();
+        if (s->sliceId() == m_activeSliceId) {
+            refreshRttyDecodeState();
+            pushRxFilterCutoffsToEq();
+        }
     });
 
     connect(s, &SliceModel::ritChanged, this, [this, s](bool, int) { pushSliceOverlay(s); });
@@ -3428,22 +3431,39 @@ void MainWindow::scheduleProfileLoadRecovery(const QString& profileType,
     });
     QTimer::singleShot(kProfileLoadDeferredPanFlushDelayMs, this, [this]() {
         flushPendingProfileLoadPanDimensions();
-        // Deferred pan WRITES (center/bandwidth/band) are replayed by
-        // RadioModel, not here: this pass waits for the profile-load ACK,
+        // Deferred pan WRITES are replayed by RadioModel, not here: this pass waits for the profile-load ACK,
         // which a large topology can stall past a force-disconnect. Ordering
         // vs dimensions does not matter, since each VITA-49 tile carries its
         // own FrameLowFreq/BinBandwidth (#4142).
     });
-    QTimer::singleShot(kProfileLoadPostHoldRecoveryDelayMs, this, [this]() {
-        m_profileLoadPendingFftYpixels.clear();
-        m_profileLoadPanDimensionsSettlingUntilMs.clear();
-        reacquireNoiseFloorLocksAfterProfileLoad();
+    QTimer::singleShot(kProfileLoadPostHoldRecoveryDelayMs, this,
+                       &MainWindow::finishProfileLoadRecovery);
+}
+
+void MainWindow::recoverUnconfirmedProfileLoad(const QString& profileType,
+                                               const QString& profileName,
+                                               bool sameSession)
+{
+    if (m_shuttingDown || !m_radioModel.isConnected()) {
+        return;
+    }
+    if (sameSession) {
+        runProfileLoadRecoveryPass(profileType, profileName, true, false);
+    }
+    flushPendingProfileLoadPanDimensions();
+    finishProfileLoadRecovery();
+}
+
+void MainWindow::finishProfileLoadRecovery()
+{
+    m_profileLoadPendingFftYpixels.clear();
+    m_profileLoadPanDimensionsSettlingUntilMs.clear();
+    reacquireNoiseFloorLocksAfterProfileLoad();
 #ifdef HAVE_WEBSOCKETS
-        if (tciServer()) {
-            tciServer()->rearmDaxForProfileLoad();
-        }
+    if (tciServer()) {
+        tciServer()->rearmDaxForProfileLoad();
+    }
 #endif
-    });
 }
 
 void MainWindow::runProfileLoadRecoveryPass(const QString& profileType,
@@ -5094,10 +5114,14 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         auto* s = &m_radioModel.spotModel();
         const bool showMemories =
             AppSettings::instance().value("IsMemorySpotsEnabled", "False").toString() == "True";
+        const QHash<int, int> duplicates = s->duplicateSpots();
         QVector<SpectrumWidget::SpotMarker> markers;
         for (const auto& spot : s->spots()) {
             if (spot.source == "Memory" && !showMemories)
                 continue;
+            if (duplicates.contains(spot.index)) {
+                continue;
+            }
             qint64 tsMs = 0;
             if (spot.source != "Memory") {
                 tsMs = (spot.timestamp.isValid() && spot.timestamp.toMSecsSinceEpoch() > 0)
@@ -5826,8 +5850,9 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         // matching SmartSDR. addSliceOnPan honors the radio's max-slices
         // limit via sliceCreateFailed. Fixes #3086.
         const QString panId = resolveClickedPanId();
-        if (!panId.isEmpty())
+        if (m_bandRecallSelection.allowsClickToCreate(panId, QDateTime::currentMSecsSinceEpoch())) {
             m_radioModel.addSliceOnPan(panId, mhz);
+        }
     });
     connect(sw, &SpectrumWidget::kiwiSpotClicked,
             this, [this, resolveSpectrumTuneTarget, resolveClickedPanId](double mhz, const QString& mode, int loHz, int hiHz) {
@@ -5838,8 +5863,9 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             // that slice lives on a different pan (#3086). slice create is
             // async, so the mode/filter below cannot target the new slice.
             const QString panId = resolveClickedPanId();
-            if (!panId.isEmpty())
+            if (m_bandRecallSelection.allowsClickToCreate(panId, QDateTime::currentMSecsSinceEpoch())) {
                 m_radioModel.addSliceOnPan(panId, mhz);
+            }
             return;
         }
         queueActiveSliceForSpectrumTarget(target->sliceId());
@@ -6150,7 +6176,11 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             }
         }
     });
-    connect(sw, &SpectrumWidget::spotRemoveRequested, this, [this](int spotIndex) {
+    connect(sw, &SpectrumWidget::spotRemoveRequested, this, [this, sw](int spotIndex) {
+        const QList<int> duplicates = m_radioModel.spotModel().duplicateSpots().keys(spotIndex);
+        for (int duplicate : duplicates) {
+            emit sw->spotRemoveRequested(duplicate);
+        }
         // Only a radio-owned spot reaches the wire. Passive-local and
         // TCI-injected spots are client-side and are dropped from the model
         // here; TCI IDs are positive (TciProtocol::cmdSpot, from 10000 up),

@@ -872,11 +872,17 @@ int main(int argc, char** argv)
                      "midi.settings: saveBindings to an unwritable path returns false");
         ok &= expect(!settings.save(),
                      "midi.settings: save to an unwritable path returns false");
+        ok &= expect(settings.hasUnsavedChanges(),
+                     "midi.settings: a failed save is remembered as unsaved");
         QDir().rmdir(settingsPath);
+        ok &= expect(settings.save() && settings.hasUnsavedChanges(),
+                     "midi.settings: saving preferences does not clear unsaved bindings");
 
         // 4. Failed write leaves previous midi.settings intact
         ok &= expect(settings.saveBindings(saved),
                      "midi.settings: rewrite valid settings");
+        ok &= expect(!settings.hasUnsavedChanges(),
+                     "midi.settings: a successful binding save clears the unsaved state");
 #ifndef Q_OS_WIN
         if (::geteuid() != 0) {
             // Make config dir read-only so QSaveFile temp file creation or rename fails

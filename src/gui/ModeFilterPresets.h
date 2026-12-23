@@ -35,6 +35,8 @@ const QVector<int>& widthsForMode(const QString& mode);
 // for WFM/WBFM, intersected with its declared bounds.
 // The conservative headless record does not gate unrelated desktop modes.
 QVector<int> widthsForMode(const QString& mode, const ReceiveFilterControl* control);
+QVector<int> raiseRttyFloor(const QString& mode, QVector<int> widths,
+                            const ReceiveFilterControl* control, int rttyShift);
 // Analog FM spellings. DFM retains its existing separate preset behavior.
 bool isFmMode(const QString& mode);
 

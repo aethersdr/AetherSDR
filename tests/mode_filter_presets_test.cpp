@@ -26,6 +26,8 @@ private slots:
     void amAndFmStraddleIt();
     void diguCentresOnItsOffsetAndClampsAt95();
     void rttyStraddlesMarkAndSpace();
+    void rttyFloorFollowsTheShift_data();
+    void rttyFloorFollowsTheShift();
     void laddersAreNarrowToWide();
     void unknownModesGetTheSsbLadder();
     void fmLaddersRequireDeclaredControl();
@@ -165,6 +167,42 @@ void ModeFilterPresetsTest::rttyStraddlesMarkAndSpace()
     QCOMPARE((e.lo + e.hi) / 2, -85);        // midway between the two tones
     QCOMPARE(e.hi - e.lo, 500);
     QVERIFY(e.lo < -170 && e.hi > 0);        // both tones inside the passband
+}
+
+void ModeFilterPresetsTest::rttyFloorFollowsTheShift_data()
+{
+    QTest::addColumn<int>("shift");
+    QTest::addColumn<QVector<int>>("expected");
+    QTest::newRow("narrow") << 100 << QVector<int>{250, 300, 350, 400, 500, 1000, 1500, 3000};
+    QTest::newRow("equal") << 150 << QVector<int>{250, 300, 350, 400, 500, 1000, 1500, 3000};
+    QTest::newRow("standard") << 170 << QVector<int>{270, 300, 350, 400, 500, 1000, 1500, 3000};
+    QTest::newRow("on-a-preset") << 200 << QVector<int>{300, 350, 400, 500, 1000, 1500, 3000};
+    QTest::newRow("wide") << 850 << QVector<int>{950, 1000, 1500, 3000};
+    QTest::newRow("beyond") << 4000 << QVector<int>{4100};
+}
+
+void ModeFilterPresetsTest::rttyFloorFollowsTheShift()
+{
+    QFETCH(int, shift);
+    QFETCH(QVector<int>, expected);
+    const QString rtty = QStringLiteral("RTTY");
+    const AetherSDR::ReceiveFilterControl limited{
+        AetherSDR::SliceFrequencyControl::Authority::Radio, {}, 50};
+    const AetherSDR::ReceiveFilterControl unlimited{
+        AetherSDR::SliceFrequencyControl::Authority::Engine, {}};
+    QCOMPARE(raiseRttyFloor(rtty, widthsForMode(rtty), &limited, shift), expected);
+    QCOMPARE(raiseRttyFloor(rtty, widthsForMode(rtty), &unlimited, shift), widthsForMode(rtty));
+    QCOMPARE(raiseRttyFloor(rtty, widthsForMode(rtty), nullptr, shift), widthsForMode(rtty));
+    for (const QString mode : {QStringLiteral("CW"), QStringLiteral("DIGL")}) {
+        QCOMPARE(raiseRttyFloor(mode, widthsForMode(mode), &limited, shift), widthsForMode(mode));
+    }
+    if (expected.first() == shift + 100) {
+        SliceContext ctx;
+        ctx.rttyShift = shift;
+        const Edges edges = edgesForWidth(rtty, expected.first(), ctx);
+        QCOMPARE(edges.hi, 50);
+        QCOMPARE(edges.lo, -(shift + 50));
+    }
 }
 
 void ModeFilterPresetsTest::laddersAreNarrowToWide()

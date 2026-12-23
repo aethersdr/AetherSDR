@@ -92,6 +92,7 @@ struct ReceiveFilterMode {
 struct ReceiveFilterControl {
     SliceFrequencyControl::Authority authority{SliceFrequencyControl::Authority::Unknown};
     QList<ReceiveFilterMode> modes;
+    int rttyToneMarginHz{0};
 };
 // Supported host receive signal controls and their qualified mode family.
 // An absent record preserves existing radio-side capability semantics.

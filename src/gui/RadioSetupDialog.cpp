@@ -9804,6 +9804,7 @@ QWidget* RadioSetupDialog::buildSerialTab()
             {"VolumeDown",       "Volume Down (-5)"},
             {"SplitActiveSlice", "Toggle Split"},
             {"SplitMonitorTx",   "Monitor TX Frequency"},
+            {"NextFilterPreset", "Next Filter Preset"},
         };
 
         // 8 keys laid out as 2 columns of 4
