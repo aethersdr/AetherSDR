@@ -383,6 +383,8 @@ A `keyer:` key-up releases only the key that same client pressed. It never relea
 
 While one client holds TCI PTT (`trx:<n>,true;`), a `keyer:` key-down from any other client is refused: it does not key, it holds nothing, and its key-up releases nothing. `keyer:` has no reply, so the refusal shows only in the log. A client that holds TCI PTT keys its own CW as before, and with no client holding TCI PTT every client may key.
 
+The same rule applies to `cw_macros` and `cw_msg`: while one client holds TCI PTT, text from any other client is not sent, and a refused `cw_msg` does not clear that client's earlier text. The check is made when the text is about to be sent, so text received before another client took TCI PTT is refused too; text already sending keeps sending. These verbs have no reply either, so the refusal shows only in the log. `cw_macros_stop` is never refused.
+
 TCI 2.1 defines two forms of `cw_msg`.
 
 - The long form `cw_msg:<trx>,<prefix>,<callsign>,<suffix>;` keys the prefix, callsign and suffix with one space between them. Use `_` for an empty prefix. A single `$N` at the end of a nonempty callsign repeats it 1 to 9 times. For example, `CALL$2` keys `CALL CALL`. Any other repeat syntax, including two repeat markers, rejects the whole message.

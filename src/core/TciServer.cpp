@@ -6284,6 +6284,13 @@ void TciServer::sendCwMsgWhenAdmitted(QPointer<TciClient> client, PendingCwMsg m
         qCWarning(lcCat) << "TCI: cw_msg dropped — admission deadline expired";
         return;
     }
+    // TCI PTT has one owner, as for keyer: (#7688). Checked on every attempt,
+    // before the replacing clear, so a refused message clears nothing.
+    if (m_tciPttClient && m_tciPttClient != client) {
+        qCWarning(lcCat) << "TCI: cw_msg declined - another client holds TCI PTT"
+                         << "peer=" << client->peerAddress().toString();
+        return;
+    }
     if (!model->hasRadioSideCwKeyer()) {
         qCWarning(lcCat) << "TCI: cw_msg dropped — radio has no radio-side CW keyer";
         return;
@@ -6367,7 +6374,13 @@ void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSen
                                                server = QPointer<TciServer>(this),
                                                client = QPointer<TciClient>(client)]() {
         // Capability check runs HERE, on the model's thread, with the model's
-        // state as it is when the text is sent.
+        // state as it is when the text is sent. So does the TCI PTT owner rule.
+        if (server && server->m_tciPttClient && server->m_tciPttClient != client) {
+            qCWarning(lcCat).noquote() << "TCI:" << send.verb
+                                       << "declined - another client holds TCI PTT"
+                                       << "peer=" << (client ? client->peerAddress().toString() : QString());
+            return;
+        }
         if (!model->hasRadioSideCwKeyer()) {
             qCWarning(lcCat).noquote() << "TCI:" << send.verb
                                        << "ignored — radio has no radio-side CW keyer";

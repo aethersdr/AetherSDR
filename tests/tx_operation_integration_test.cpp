@@ -6190,6 +6190,82 @@ void tciKeyerRefusedWhileAnotherClientHoldsTciPtt()
     }
 }
 
+// cw_macros: and cw_msg: follow keyer:'s TCI PTT owner rule (#8081): while one
+// client holds TCI PTT, another client's text is not sent. The owner is read
+// when the text is sent, not when it is received.
+void tciCwTextRefusedWhileAnotherClientHoldsTciPtt()
+{
+    using Access = TxOperationIntegrationTestAccess;
+    const auto sent = [](const QStringList& commands) {
+        return commands.filter(QRegularExpression(QStringLiteral("^cwx:(?!abort)")));
+    };
+    for (const QString& verb : {QStringLiteral("cw_macros:0,CQ TEST;"), QStringLiteral("cw_msg:0,_,CQ,TEST;")}) {
+        const QString name = verb.section(QLatin1Char(':'), 0, 0);
+        Fixture f;
+        TciClient owner;
+        TciClient other;
+        TciServer server(&f.radio);
+        Access::addTciTextClient(server, owner, f.radio);
+        Access::addTciTextClient(server, other, f.radio);
+
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: one client holds TCI PTT");
+        f.commands.clear();
+        Access::tciText(other, verb);
+        settleCwAdmission();
+        check(sent(f.commands).isEmpty(), qPrintable(name + " from another client is refused while a client holds TCI PTT"));
+
+        Access::tciText(owner, verb);
+        settleCwAdmission();
+        check(sent(f.commands) == QStringList({QStringLiteral("cwx:CQ TEST")}), qPrintable(name + " from the TCI PTT owner is sent"));
+
+        Access::tciRequest(server, owner, false);
+        check(Access::tciPttOwner(server) == nullptr, "fixture: the owner released TCI PTT");
+        f.commands.clear();
+        Access::tciText(other, verb);
+        settleCwAdmission();
+        check(sent(f.commands) == QStringList({QStringLiteral("cwx:CQ TEST")}),
+              qPrintable(name + " from the other client is sent once no client holds TCI PTT"));
+    }
+    // Received with no owner, sent after another client took TCI PTT: refused.
+    for (const QString& verb : {QStringLiteral("cw_macros:0,CQ TEST;"), QStringLiteral("cw_msg:0,_,CQ,TEST;")}) {
+        const QString name = verb.section(QLatin1Char(':'), 0, 0);
+        Fixture f;
+        TciClient owner;
+        TciClient other;
+        TciServer server(&f.radio);
+        Access::addTciTextClient(server, owner, f.radio);
+        Access::addTciTextClient(server, other, f.radio);
+        emit other.textMessageReceived(verb);
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: TCI PTT taken before the text is sent");
+        settleCwAdmission();
+        check(sent(f.commands).isEmpty(), qPrintable(name + " received before another client took TCI PTT is refused when sent"));
+    }
+    // A refused cw_msg does not clear the same client's earlier text.
+    {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        Access::injectTcp(f.radio, connection, tcp);
+        TciClient owner;
+        TciClient other;
+        TciServer server(&f.radio);
+        Access::addTciTextClient(server, owner, f.radio);
+        Access::addTciTextClient(server, other, f.radio);
+        Access::tciText(other, QStringLiteral("cw_macros:0,TEST VU2CPL TEST;"));
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).size() == 1, "fixture: the other client's macro reaches the radio");
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: then a client takes TCI PTT");
+        tcp.clear();
+        Access::tciText(other, QStringLiteral("cw_msg:0,_,VU2NEW,5NN;"));
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).isEmpty() && tcp.filter(QStringLiteral("cwx clear")).isEmpty(),
+              "a refused cw_msg sends nothing and clears none of that client's earlier text");
+    }
+}
+
 // CwKeyer sends each paddle element as keyer:0,true,<ms>; with no key-up.
 // The duration ends the element: the key comes up after <ms> through the same
 // owner path as the client's own key-up, and any later keyer command from that
@@ -6908,6 +6984,7 @@ int main(int argc, char** argv)
     tciKeyerPracticeToneKeepsItsOwner();
     tciKeyerDurationEndsTheElement();
     tciKeyerRefusedWhileAnotherClientHoldsTciPtt();
+    tciCwTextRefusedWhileAnotherClientHoldsTciPtt();
     tciTuneStopsOnlyWhatItMayStop();
     tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath();
     tciCwTextEndsWithItsClient();
