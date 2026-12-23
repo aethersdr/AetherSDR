@@ -105,8 +105,9 @@ private:
     BiquadCoeffs m_spaceCoeffs;
     BiquadState  m_markState;
     BiquadState  m_spaceState;
-    double       m_markEnv{};
-    double       m_spaceEnv{};
+    double       m_markEnv{};    // the tone at Mark (the dial)
+    double       m_spaceEnv{};   // the tone at Mark + Shift
+    bool         m_decodeSwapped{false};  // REV as last applied to the filters
 
     // Character score and LOCKED (worker thread only). Each data bit is scored by the
     // tone energy over the settled 0.4 bit before it is read; a character scores its

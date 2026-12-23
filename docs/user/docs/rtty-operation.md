@@ -30,7 +30,7 @@ The mark belongs to the slice (the radio's `rtty_mark`). The decoder's **Mark** 
 
 The shift is the frequency difference between the Mark and Space tones. The standard amateur RTTY shift is **170 Hz**. Other shifts exist (for example 850 Hz for military/commercial) but are uncommon on the amateur bands.
 
-The shift belongs to the slice (the radio's `rtty_shift`). The decoder's **Shift** and **Shift** on the VFO's **DSP** tab show and set the same value, and the panadapter's space line sits that far below the mark line.
+The shift belongs to the slice (the radio's `rtty_shift`). The decoder's **Shift** and **Shift** on the VFO's **DSP** tab show and set the same value, and the panadapter's lower tone line sits that far below the upper one.
 
 Changing the shift leaves the receive filter as it is, so a filter narrower than the shift does not pass both tones. For a wide shift, choose a filter width wider than the shift, for example **1K** for an 850 Hz shift; AetherSDR centers it between the mark and space tones.
 
@@ -42,7 +42,9 @@ RTTY transmits binary data by switching between two audio frequencies, Mark and 
 
 When you switch to RTTY mode, AetherSDR displays two dashed vertical lines on the panadapter labeled **M** (Mark) and **S** (Space). These lines show exactly where the two RTTY tones sit in the audio passband, and they move with your VFO frequency.
 
-When you tune to an RTTY signal, position the two dashed lines so that the Mark line sits on the higher-frequency tone and the Space line sits on the lower-frequency tone. When both tones fall on their respective lines, the signal is properly tuned and can be decoded.
+When you tune to an RTTY signal, position the two dashed lines on the signal's two tones: the line at the dial on the higher-frequency tone, the other on the lower-frequency tone. When both tones fall on the lines, the signal is properly tuned and can be decoded.
+
+Most stations send mark on the higher tone, and copy with the decoder's **REV** off. Some send mark on the lower tone. For those, turn **REV** on and leave the dial where it is: the lines stay put, and their letters and colors change places, so the line at the dial reads **S** and the lower one **M**.
 
 <img src="/img/screens/rtty-ms-lines.png" width="680" alt="Panadapter zoomed to a few kilohertz in RTTY mode. A shaded passband holds a dashed red line marked S and a dashed green line marked M, 170 Hz apart, beside the VFO flag reading 14.083.500 in RTTY mode. The flag's DSP tab is open: noise-filter buttons, the AetherRX and AetherTX launchers, a Parameters row, and Mark 2125 and Shift 170, each between a left and a right arrow button." />
 
@@ -59,7 +61,7 @@ Panadapter view (RTTY mode):
     ┊ ╱      ╲╱      ╲
   Space     Mark
   tone      tone
-  (1955 Hz) (2125 Hz)
+  (2295 Hz) (2125 Hz)   ← in the slice's audio
 
   ←── 170 Hz shift ───→
 ```
@@ -70,7 +72,7 @@ The M/S lines appear only in **RTTY** mode. A DIGL slice shows the normal carrie
 
 When the selected slice is in **RTTY**, a decoder pane opens below the waterfall and shows the decoded text (Baudot/ITA2, with LTRS/FIGS shift tracking). Its controls are listed under [Decoder controls](#decoder-controls).
 
-The stats bar updates about twice a second. Its level bar and **LOCKED** / **UNLOCK** follow how cleanly recent characters were received: a full bar and LOCKED on a clean copy, an empty bar and UNLOCK when nothing is being decoded, a steady carrier included. The dB figure compares the two tones over the same characters, so it depends on the shift as well as the signal: a clean copy reads about 6 dB at 170 Hz and 45.45 baud, about 3 dB at 85 Hz and about 9 dB at 850 Hz. Each letter is colored by how cleanly it was received: green, yellow, orange, then red. Baud, REV and Sens are remembered. Mark and Shift are not: they are the slice's mark and shift, which the radio holds, and a new slice starts at a 170 Hz shift. When you select an RTTY slice on another panadapter, its decoder uses your latest **Baud**, **REV** and **Sens** settings.
+The stats bar updates about twice a second. Its level bar and **LOCKED** / **UNLOCK** follow how cleanly recent characters were received: a full bar and LOCKED on a clean copy, an empty bar and UNLOCK when nothing is being decoded, a steady carrier included. LOCKED means the decoder is receiving clean characters, not that the text is right. If the text is garbage, press **REV**. The dB figure compares the two tones over the same characters, so it depends on the shift as well as the signal: a clean copy reads about 6 dB at 170 Hz and 45.45 baud, about 3 dB at 85 Hz and about 9 dB at 850 Hz. Each letter is colored by how cleanly it was received: green, yellow, orange, then red. Baud, REV and Sens are remembered. Mark and Shift are not: they are the slice's mark and shift, which the radio holds, and a new slice starts at a 170 Hz shift. When you select an RTTY slice on another panadapter, its decoder uses your latest **Baud**, **REV** and **Sens** settings.
 
 <img src="/img/screens/rtty-decoder-pane.png" width="1226" alt="The bottom of a zoomed panadapter in RTTY mode. Under the waterfall, the decoder pane's control row reads RTTY, (selected slice), Mark: 2125, Shift: 170, Baud: 45.45, a REV button, a Sens slider, a green tuning bar with a lock status, and CPY ALL, CLR and close buttons, above an empty text area." />
 
@@ -101,17 +103,19 @@ See [DAX Virtual Audio](./dax-virtual-audio.md) and [CAT Control](./cat-control.
 
 | Tone | Meaning | Default frequency |
 |------|---------|-------------------|
-| **Mark** (M) | Binary 1 — the "key down" tone | 2125 Hz above the carrier |
-| **Space** (S) | Binary 0 — the "key up" tone | 2125 − 170 = 1955 Hz above the carrier |
+| **Mark** (M) | Binary 1 — the "key down" tone | 2125 Hz |
+| **Space** (S) | Binary 0 — the "key up" tone | 2125 + 170 = 2295 Hz |
+
+These are the tones in the slice's audio. RTTY mode receives lower sideband, so the lower tone on the air is the higher one in the audio. With **REV** on, mark and space change places.
 
 ### Decoder controls
 
 | Control | Options | What it does |
 |---|---|---|
 | **Mark** | 500, 850, 915, 1000, 1275, 1700, **2125**, 2210 Hz | The slice's Mark tone, the same value as **Mark** on the VFO's **DSP** tab. A mark set there in 25 Hz steps (for example 2150 Hz) is listed as its own entry. |
-| **Shift** | 45, 50, 75, 100, **170**, 182, 200, 240, 425, 450, 500, 850 Hz | The slice's mark-to-space shift, the same value as **Shift** on the VFO's **DSP** tab; the panadapter's space line follows it. A shift set there in 5 Hz steps (for example 175 Hz) is listed as its own entry. |
+| **Shift** | 45, 50, 75, 100, **170**, 182, 200, 240, 425, 450, 500, 850 Hz | The slice's mark-to-space shift, the same value as **Shift** on the VFO's **DSP** tab; the panadapter's lower tone line follows it. A shift set there in 5 Hz steps (for example 175 Hz) is listed as its own entry. |
 | **Baud** | **45.45**, 50, 75, 100, 110, 150, 300 | Symbol rate |
-| **REV** | On / off | Reverse polarity — space above mark (inverted signal) |
+| **REV** | On / **off** | Swap mark and space, for a station that sends mark on the lower tone. No retuning is needed. |
 | **Sens** | 0–100 (default 0) | Display squelch: hides characters the decoder is not confident about, so noise between transmissions doesn't fill the pane. 0 shows everything; 23 hides the red letters, 45 the orange ones too, and 78 keeps only the green ones. Display only — nothing is retuned. |
 | **CPY ALL** | — | Copy all decoded text to the clipboard |
 | **CLR** | — | Clear the text |
@@ -179,11 +183,11 @@ The decoder is printing noise while it has no lock.
 
 The tones are not on the M and S lines, or the decoder settings don't match the signal.
 
-The built-in decoder stays idle while either tone is at or below 0 Hz. It resumes automatically when both tones are above 0 Hz.
+The built-in decoder stays idle while **Mark** is 0 Hz. It resumes automatically when **Mark** is above 0 Hz.
 
-1. Tune your VFO until both tones sit on their respective dashed lines.
-2. Check that **Shift**, **Baud** and **REV** match the signal.
-3. With **REV** off, keep **Mark** above **Shift**. With **REV** on, keep **Mark** above 0 Hz.
+1. Tune until both blocks of the [tuning indicator](./vfo-widget.md#tuning-indicator-cw-and-rtty) on the VFO flag are green: the tones are on the lines.
+2. Look for **LOCKED** in the decoder pane: the decoder is reading characters. If it shows **UNLOCK**, check that **Shift** and **Baud** match the signal.
+3. Read the text. If it is garbage, press **REV**: the station may be sending mark and space the other way round.
 4. If you use external software, verify the DAX channel is routing audio correctly.
 
 ## See also
