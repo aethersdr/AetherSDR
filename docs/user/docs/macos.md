@@ -88,6 +88,14 @@ Automatic discovery needs incoming network broadcasts and Local Network permissi
 3. For a local source build, configure with `-DAETHER_MACOS_ADHOC_SIGN=ON`, then rebuild the complete **AetherSDR** target before launching its `.app`. This development-only option signs the finished bundle so macOS recognizes its permission identity; production signing and release CI leave it disabled. See [macOS development identity](./building-from-source.md#macos-development-identity).
 4. If broadcasts are blocked by a router or VPN, use **Connect by IP**. See [Manual Connection](./manual-connection.md).
 
+### `aetherd` refuses an EC key at startup
+
+When you run the remote engine on a Mac with Qt's SecureTransport backend, its TLS listener requires an RSA key. This restriction applies only to the Mac hosting the engine.
+
+1. Set `--tls-key` to an RSA private key and `--tls-cert` to its matching certificate, both in PEM format.
+2. Restart `aetherd` with `--remote-listen`.
+3. Pair each desktop again under **Remote engine** in **Nearby radios**. The new certificate has a different fingerprint.
+
 ### Enabling DAX shows "DAX Audio Driver Missing"
 
 The DAX Virtual Audio Driver is not installed on this Mac.

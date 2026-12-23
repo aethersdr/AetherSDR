@@ -130,7 +130,11 @@ written only while a remote record exists; version-1 vaults read unchanged.
 
 - **TLS:** `--remote-listen <address>:<port>` with `--tls-cert <file>` and
   `--tls-key <file>`, in Qt's secure WebSocket mode. A wildcard address
-  (`0.0.0.0`, `::`) is refused at startup.
+  (`0.0.0.0`, `::`) is refused at startup. When Qt uses SecureTransport on
+  macOS, the listener requires an RSA private key and matching certificate.
+  It rejects EC keys before opening the port. Qt's OpenSSL backend accepts
+  both EC and RSA keys. Changing the certificate changes its fingerprint,
+  so pair each client again.
 - **Tailnet:** `--remote-listen-tailnet <address>:<port>`, plain WebSocket. It is
   refused unless the address belongs to a WireGuard interface (a `tailscale*` or
   `wg*` interface) at startup. If that address isn't up, aetherd does not

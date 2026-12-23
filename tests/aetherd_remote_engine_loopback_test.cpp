@@ -13,6 +13,7 @@
 //  - a wrong certificate fingerprint fails before hello; keying sends nothing.
 // Binds 127.0.0.1 on an ephemeral port and a local socket in a private runtime
 // directory. Needs the openssl tool; exits 77 (skipped) without it.
+#include "RemoteControlTestFiles.h"
 #include "TestSettingsProfile.h"
 #include "core/RadioDiscovery.h"
 #include "core/backends/aetherd/RemoteEngineBackend.h"
@@ -28,13 +29,10 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
-#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QProcess>
 #include <QSignalSpy>
 #include <QStandardPaths>
-#include <QTemporaryDir>
 #include <QThread>
 #include <QUuid>
 #include <cstdio>
@@ -150,9 +148,11 @@ int main(int argc, char* argv[])
 {
     TestSettingsProfile profile(QStringLiteral("aetherd-remote-engine-loopback"));
     if (!profile.isValid()) { return 1; }
-    QTemporaryDir runtime;
-    qputenv("XDG_RUNTIME_DIR", runtime.path().toLocal8Bit());
-    QFile::setPermissions(runtime.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    RemoteControlTestFiles files;
+    if (!files.prepareRuntime()) {
+        std::printf("FAIL: cannot create a private socket directory\n");
+        return 1;
+    }
     QCoreApplication app(argc, argv);
 
     const QString openssl = QStandardPaths::findExecutable("openssl");
@@ -160,14 +160,12 @@ int main(int argc, char* argv[])
         std::printf("SKIP: no openssl tool for a throwaway certificate\n");
         return 77;
     }
-    QTemporaryDir tls;
-    const QString cert = tls.filePath("cert.pem");
-    const QString key = tls.filePath("key.pem");
-    const int made = QProcess::execute(openssl, {"req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-        "-nodes", "-days", "1", "-subj", "/CN=aetherd-test", "-keyout", key, "-out", cert});
     QString why;
-    const auto identity = RemoteControlServer::loadTlsIdentity(cert, key, &why);
-    if (made != 0 || !identity) { std::printf("FAIL: no throwaway certificate (%s)\n", qPrintable(why)); return 1; }
+    const auto identity = files.makeIdentity(openssl, why);
+    if (!identity) {
+        std::printf("FAIL: no throwaway certificate (%s)\n", qPrintable(why));
+        return 1;
+    }
     const QString fingerprint = RemoteControlServer::certificateSha256(*identity);
 
     ControlEngine engine;
@@ -193,7 +191,7 @@ int main(int argc, char* argv[])
                                       LocalControlServer::ListenMode::ReserveEndpoint);
     if (!remote.setTlsConfiguration(*identity)) { std::printf("FAIL: TLS refused\n"); return 1; }
     if (!localUp || !remote.listen({QHostAddress::LocalHost, 0}, &why)) {
-        std::printf("SKIP: cannot bind the test listeners (%s)\n", qPrintable(why));
+        std::printf("SKIP: cannot bind the test listeners (%s)\n", qPrintable(localUp ? why : local.listenError()));
         return 77;
     }
     if (!local.startServing() || !remote.startServing()) { std::printf("FAIL: not serving\n"); return 1; }

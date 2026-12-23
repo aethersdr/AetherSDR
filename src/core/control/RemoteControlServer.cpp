@@ -8,6 +8,7 @@
 #include <QScopeGuard>
 #include <QSslCertificate>
 #include <QSslKey>
+#include <QSslSocket>
 #include <QThread>
 #include <QTimer>
 #include <QWebSocket>
@@ -118,10 +119,20 @@ std::optional<QSslConfiguration> RemoteControlServer::loadTlsIdentity(
         return fail(QStringLiteral("cannot read the TLS key '%1'").arg(keyPath));
     }
     const QByteArray keyBytes = keyFile.readAll();
-    QSslKey key(keyBytes, QSsl::Ec, QSsl::Pem, QSsl::PrivateKey);
-    if (key.isNull()) { key = QSslKey(keyBytes, QSsl::Rsa, QSsl::Pem, QSsl::PrivateKey); }
+    // Trying EC first makes Qt warn that loading failed even for a valid RSA pair.
+    const bool rsaFirst = chain.first().publicKey().algorithm() == QSsl::Rsa;
+    QSslKey key(keyBytes, rsaFirst ? QSsl::Rsa : QSsl::Ec, QSsl::Pem, QSsl::PrivateKey);
+    if (key.isNull()) {
+        key = QSslKey(keyBytes, rsaFirst ? QSsl::Ec : QSsl::Rsa, QSsl::Pem, QSsl::PrivateKey);
+    }
     if (key.isNull()) {
         return fail(QStringLiteral("'%1' holds no PEM EC or RSA private key").arg(keyPath));
+    }
+    // Qt 6.12's SecureTransport backend imports the server identity at handshake
+    // time. Its PKCS#12 encoder omits the key algorithm for EC keys (#8131).
+    if (key.algorithm() == QSsl::Ec && QSslSocket::activeBackend() == QLatin1String("securetransport")) {
+        return fail(QStringLiteral("Qt SecureTransport cannot serve the EC key '%1'. "
+                                   "Use an RSA private key and matching certificate.").arg(keyPath));
     }
     QSslConfiguration configuration = QSslConfiguration::defaultConfiguration();
     configuration.setLocalCertificateChain(chain);
