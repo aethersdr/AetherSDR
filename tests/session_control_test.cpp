@@ -597,6 +597,7 @@ private slots:
         QTimer* old = bind();
         QTimer* live = bind();
         QVERIFY(old && live && old != live);
+        QCOMPARE(live->timerType(), Qt::PreciseTimer);
         QVERIFY(fire(old));
         QCOMPARE(missing.size(), 0);
         FlexReceiveDataTestAccess::firstPacket(*backend, true);

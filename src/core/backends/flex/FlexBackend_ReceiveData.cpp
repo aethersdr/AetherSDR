@@ -112,6 +112,8 @@ void FlexBackend::registerReceivePort(const SessionCommandGuard& guard, const Ra
         if (!wan) {
             auto* watchdog = new QTimer(owner.data());
             watchdog->setSingleShot(true);
+            // A coarse timeout can report a missing packet before the 10 s grace period ends.
+            watchdog->setTimerType(Qt::PreciseTimer);
             connect(watchdog, &QTimer::timeout, watchdog, &QObject::deleteLater);
             connect(watchdog, &QTimer::timeout, owner.data(), [owner, binding, guard] {
                 if (owner && binding == owner->m_receiveBinding && guard.current()
