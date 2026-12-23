@@ -289,6 +289,20 @@ void RadeV2Controller::activate(int sliceId)
             cancelOver(QStringLiteral("transmit was ended"));
         }
     });
+    // An unkey from the radio's side: PTT released at the radio, or another client.
+    // The radio holds UNKEY_REQUESTED, with RF up, for as long as its transmit
+    // packets are answered (up to 9.8 s on a FLEX-8400), and transmit is not
+    // reported ended until READY. So the answers stop here.
+    m_interlockConn = connect(&m_radio, &RadioModel::ownInterlockStateReported, this,
+                              [this](const QString& state) {
+        if (!m_txActive) { return; }
+        if (state == QLatin1String("TRANSMITTING")) {
+            m_radioKeyed = true;
+        } else if (m_radioKeyed && state == QLatin1String("UNKEY_REQUESTED")) {
+            // Before TRANSMITTING, the report belongs to the previous over.
+            cancelOver(QStringLiteral("the radio is unkeying"));
+        }
+    });
     m_txInhibitConn = connect(&m_radio, &RadioModel::panTransmitInhibitChanged, this, [this] {
         if (m_unkeyPending && transmitInhibited()) {
             cancelOver(QStringLiteral("transmit is inhibited"));
@@ -341,6 +355,10 @@ void RadeV2Controller::updateTxRouting()
     // still up while the tail drains.
     m_radio.transmitModel().setPttOffHook([this](TransmitModel::PttRelease release) {
         if (m_unkeyPending) { return; }
+        if (!m_txActive) {  // the over was cancelled: no tail to wait for
+            release.release();
+            return;
+        }
         // Captured, not rebuilt later: it carries the fence for this over.
         m_pttRelease = std::move(release);
         holdUnkey();
@@ -365,6 +383,8 @@ void RadeV2Controller::beginOver()
 {
     if (!m_engine || !m_ownsTx) { return; }
     if (m_txActive && !m_unkeyPending) { return; }
+    // Keyed again during the tail, the radio never left TRANSMITTING.
+    if (!m_txActive) { m_radioKeyed = false; }
     m_txActive = true;
     m_unkeyPending = false;
     m_unkeyDeadline.stop();
@@ -460,6 +480,7 @@ void RadeV2Controller::deactivate()
     m_radio.transmitModel().clearPttOffHook();
     disconnect(m_pttIntentConn);
     disconnect(m_moxConn);
+    disconnect(m_interlockConn);
     disconnect(m_txInhibitConn);
     if (m_unkeyPending) {
         // Leaving RAD2 with the unkey held (a mode change, a disconnect) would

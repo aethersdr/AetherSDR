@@ -1758,6 +1758,11 @@ signals:
     void txAudioGateChanged(bool transmitting);
     // Raw interlock TX state (regardless of ownership — for DAX passthrough).
     void radioTransmittingChanged(bool transmitting);
+    // The radio's interlock state while the transmitter is ours or nobody's.
+    // Emitted for every report, repeats included, after the transmit state above
+    // has followed it. A radio-side unkey shows here as UNKEY_REQUESTED while the
+    // local request is still on.
+    void ownInterlockStateReported(const QString& state);
     // Accepted local PTT intent, including re-engage during a deferred tail.
     // Not radio readback: never use this to publish observed transmit state.
     void localTransmitEngaged();

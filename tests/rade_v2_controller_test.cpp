@@ -486,6 +486,74 @@ private slots:
         QTRY_COMPARE(b.count(Action::EndTx), 1);
     }
 
+    // The radio keeps RF up in UNKEY_REQUESTED while its packets are answered, so
+    // the over must end there and not at READY.
+    void anUnkeyFromTheRadioEndsTheOver_data()
+    {
+        QTest::addColumn<QByteArray>("source");
+        QTest::addColumn<bool>("local");
+        QTest::newRow("another client's xmit 0") << QByteArray("SW") << true;
+        QTest::newRow("PTT released at the radio") << QByteArray("MIC") << false;
+    }
+    void anUnkeyFromTheRadioEndsTheOver()
+    {
+        QFETCH(QByteArray, source);
+        QFETCH(bool, local);
+        Bench b;
+        if (local) { b.key(); }
+        b.interlock("PTT_REQUESTED", source.constData());
+        b.interlock("TRANSMITTING", source.constData());
+        QCOMPARE(b.count(Action::BeginTx), 1);
+        b.interlock("UNKEY_REQUESTED", source.constData());
+        QCOMPARE(b.count(Action::CancelTx), 1);
+        b.interlock("UNKEY_REQUESTED", source.constData());
+        b.interlock("READY");
+        QCOMPARE(b.count(Action::CancelTx), 1);
+        QCOMPARE(b.count(Action::EndTx), 0);
+    }
+
+    void anUnkeyFromTheRadioDuringTheTailReleasesTheHeldUnkey()
+    {
+        Bench b;
+        b.key();
+        b.interlock("TRANSMITTING", "SW");
+        b.unkey();
+        QVERIFY(b.keyed());
+        b.key();  // keyed again in the tail: no new TRANSMITTING follows
+        b.unkey();
+        QVERIFY(b.keyed());
+        b.interlock("UNKEY_REQUESTED", "SW");
+        QCOMPARE(b.count(Action::CancelTx), 1);
+        QVERIFY(!b.keyed());
+    }
+
+    // The report for the last over's unkey can arrive after the next one began.
+    void aLateUnkeyReportDoesNotEndTheNextOver()
+    {
+        Bench b;
+        b.key();
+        b.interlock("TRANSMITTING", "SW");
+        b.unkey();
+        QTRY_VERIFY(!b.keyed());
+        const int cancels = b.count(Action::CancelTx);
+        b.key();
+        QCOMPARE(b.count(Action::BeginTx), 2);
+        b.interlock("UNKEY_REQUESTED", "SW");
+        QCOMPARE(b.count(Action::CancelTx), cancels);
+        QVERIFY(b.keyed());
+    }
+
+    void aCancelledOverLeavesNothingToWaitFor()
+    {
+        Bench b;
+        b.key();
+        b.interlock("TRANSMITTING", "SW");
+        b.interlock("UNKEY_REQUESTED", "SW");
+        QVERIFY(b.keyed());
+        b.unkey();
+        QVERIFY2(!b.keyed(), "the release waited for a tail that is not coming");
+    }
+
     void transmitMovingAwayReleasesAHeldUnkey()
     {
         Bench b;

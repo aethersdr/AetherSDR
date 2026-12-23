@@ -107,6 +107,7 @@ private:
     bool m_registered{false};
     bool m_ownsTx{false};  // the RAD2 slice is the TX slice
     bool m_txActive{false};
+    bool m_radioKeyed{false};  // the radio has reported TRANSMITTING for this over
     bool m_unkeyPending{false};
     // Fenced to the over whose tail is draining; see TransmitModel::PttRelease.
     TransmitModel::PttRelease m_pttRelease;
@@ -118,6 +119,7 @@ private:
 
     QMetaObject::Connection m_pttIntentConn;
     QMetaObject::Connection m_moxConn;
+    QMetaObject::Connection m_interlockConn;
     QMetaObject::Connection m_txInhibitConn;
     QMetaObject::Connection m_sliceModeConn;
     QMetaObject::Connection m_sliceTxConn;

@@ -4051,6 +4051,7 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
                 m_transmitModel.isTuning(), m_lastInterlockSource, m_transmitModel.voxEnable());
             reconcileInterlockTx(m_transmitModel, m_txAudioGate, m_cwxActive, state, keepLocalTx,
                                  [this](bool on) { emit txAudioGateChanged(on); });
+            if (m_txOwnedByUs) { emit ownInterlockStateReported(state); }
 
             // Clear persisted PTT source once interlock confirms we're fully
             // out of TX, so a stale hardware-PTT source can't outlive the
