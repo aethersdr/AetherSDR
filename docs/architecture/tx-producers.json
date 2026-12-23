@@ -208,6 +208,7 @@
         "registerTxProducer"
       ],
       "calls": [
+        "abortProducerPtt",
         "captureDaxTxMedia",
         "noteDaxTxInput",
         "requestProducerPttOff",

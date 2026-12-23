@@ -3078,8 +3078,16 @@ void TciServer::retireTrxRequest(TciClient* client, const TxCoordinator::Request
         // (an off released in handleTrxRequest()), or, in the Icom unkey
         // settle, the holder's own repeat, held only until the next unkey.
         m_model->noteTxKeyDownRefused(request);
-        m_model->requestProducerPttOff(request, wantsAudio ? TransmitModel::PttSource::Dax
-                                                        : TransmitModel::PttSource::TciHardware);
+        const TransmitModel::PttSource source = wantsAudio
+            ? TransmitModel::PttSource::Dax : TransmitModel::PttSource::TciHardware;
+        if (client->live()) {
+            m_model->requestProducerPttOff(request, source);
+        } else {
+            // A keyed client's repeated trx true can reach here after its socket
+            // closed, naming the key it holds. Losing the client is an abort, as
+            // in abortTciPtt(): no outro or end-of-over may delay the unkey.
+            m_model->abortProducerPtt(request, source);
+        }
     }
 }
 

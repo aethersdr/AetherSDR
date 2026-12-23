@@ -291,7 +291,7 @@ void RadeV2Controller::activate(int sliceId)
     });
     // An unkey from the radio's side: PTT released at the radio, or another client.
     // The radio holds UNKEY_REQUESTED, with RF up, for as long as its transmit
-    // packets are answered (up to 9.8 s on a FLEX-8400), and transmit is not
+    // packets are answered (up to 10.2 s on a FLEX-8400), and transmit is not
     // reported ended until READY. So the answers stop here.
     m_interlockConn = connect(&m_radio, &RadioModel::ownInterlockStateReported, this,
                               [this](const QString& state) {
