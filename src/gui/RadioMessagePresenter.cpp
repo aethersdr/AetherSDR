@@ -72,10 +72,12 @@ void RadioMessagePresenter::showInDialog(const Notice& notice)
             return;
         }
     } else {
-        if (m_notices.contains(notice) && m_sinceAcknowledged.durationElapsed() < m_repeatWindow) {
-            // An ongoing error or fatal opens the dialog again; a repeating warning does not.
-            if (notice.severity == MessageSeverity::Warning) {
-                m_sinceAcknowledged.start();
+        // An ongoing error or fatal opens the dialog again; a repeating warning does not.
+        const bool warning = notice.severity == MessageSeverity::Warning;
+        const QElapsedTimer& since = warning ? m_sinceWarningRepeat : m_sinceAcknowledged;
+        if (m_notices.contains(notice) && since.durationElapsed() < m_repeatWindow) {
+            if (warning) {
+                m_sinceWarningRepeat.start();
             }
             showOnStatusBar(notice.text);
             return;
@@ -91,6 +93,7 @@ void RadioMessagePresenter::showInDialog(const Notice& notice)
         connect(m_box, &QDialog::finished, this, [this] {
             m_box = nullptr;
             m_sinceAcknowledged.start();
+            m_sinceWarningRepeat.start();
         });
     }
 

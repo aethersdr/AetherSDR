@@ -40,6 +40,7 @@ private:
     QList<Notice> m_notices;
     bool m_noticesDropped{false};
     QElapsedTimer m_sinceAcknowledged;
+    QElapsedTimer m_sinceWarningRepeat;
 };
 
 }

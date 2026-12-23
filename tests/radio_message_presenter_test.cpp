@@ -232,6 +232,27 @@ void testOngoingFaultReopensTheDialog()
     }
 }
 
+void testRepeatingWarningDoesNotHoldBackAnError()
+{
+    const QString warning = QStringLiteral("synthetic repeating warning");
+    const QString error = QStringLiteral("synthetic ongoing error");
+    QMainWindow window;
+    window.show();
+    RadioMessagePresenter presenter(&window, 1000ms);
+    presenter.present(warning, MessageSeverity::Warning);
+    presenter.present(error, MessageSeverity::Error);
+    dismissAll();
+    QTest::qWait(600);
+    presenter.present(warning, MessageSeverity::Warning);
+    QTest::qWait(600);
+    presenter.present(warning, MessageSeverity::Warning);
+    check(visibleBoxes().isEmpty(), "the warning keeps repeating on the status bar");
+    presenter.present(error, MessageSeverity::Error);
+    check(visibleBoxes().size() == 1 && visibleBoxes().constFirst()->text() == error,
+          "a repeating warning does not hold back an ongoing error");
+    dismissAll();
+}
+
 void testLongListStaysBounded()
 {
     QMainWindow window;
@@ -302,6 +323,7 @@ int main(int argc, char** argv)
     testBurstSharesOneDialog();
     testRepeatAfterDismissal();
     testOngoingFaultReopensTheDialog();
+    testRepeatingWarningDoesNotHoldBackAnError();
     testLongListStaysBounded();
     testWarningNeverReplacesAnError();
     check(!g_nestedLoop, "no radio message starts a nested event loop");
