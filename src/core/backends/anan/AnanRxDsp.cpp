@@ -163,7 +163,6 @@ void AnanRxDsp::installChannel(RebuildResult result)
                                            m_config.noiseReductionLevel)) {
         qCWarning(lcAnanRxDsp) << "noise reduction refused by the rebuilt channel";
     }
-    result.channel->setNoiseBlankerHold(m_audioMuted);
 
     if (m_channel && !m_channel->setRunning(false)) {
         qCWarning(lcAnanRxDsp)
@@ -212,11 +211,12 @@ void AnanRxDsp::setAgcFixedGain(double fixedGainDb)
 
 void AnanRxDsp::setAudioMuted(bool muted)
 {
-    if (m_audioMuted && !muted)
+    const bool resuming = m_audioMuted && !muted;
+    if (resuming)
         armMeterSettle();
     m_audioMuted = muted;
-    if (m_channel)
-        m_channel->setNoiseBlankerHold(muted);
+    if (resuming && m_channel)
+        m_channel->rearmNoiseBlanker();
 }
 
 void AnanRxDsp::setNoiseBlanker(WdspChannel::NoiseBlanker kind, int level,

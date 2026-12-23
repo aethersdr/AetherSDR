@@ -209,7 +209,6 @@ void Hl2RxDsp::installChannel(RebuildResult result)
         addNotch(static_cast<int>(index), notch.centerHz, notch.widthHz, notch.active);
     }
     m_channel->setNotchesEnabled(m_notchesEnabled);
-    m_channel->setNoiseBlankerHold(m_audioMuted);
     m_nbAppliedKind.store(result.builtNbKind, std::memory_order_relaxed);
     m_nbAppliedLevel.store(result.builtNbLevel, std::memory_order_relaxed);
     m_nbAppliedFill.store(result.builtNbFill, std::memory_order_relaxed);
@@ -424,11 +423,12 @@ void Hl2RxDsp::setAgc(int agcMode, double maximumGainDb)
 
 void Hl2RxDsp::setAudioMuted(bool muted)
 {
-    if (m_audioMuted && !muted)
+    const bool resuming = m_audioMuted && !muted;
+    if (resuming)
         armMeterSettle();
     m_audioMuted = muted;
-    if (m_channel)
-        m_channel->setNoiseBlankerHold(muted);
+    if (resuming && m_channel)
+        m_channel->rearmNoiseBlanker();
 }
 
 void Hl2RxDsp::setSpectrumRateFps(int fps)

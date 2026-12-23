@@ -27,7 +27,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
@@ -109,6 +109,35 @@ typedef float  dOUTREAL;
 	all.  They are declared here so a console does not have to
 	include a WDSP internal header to name a mode or a meter.     */
 
+/*  from analyzer.h  */
+enum displayAverageMode			// SetDisplayAverageMode (int disp, int pixout, int mode)
+{
+	AVERAGE_MODE_PEAK_HOLD     = -1,	// peak hold
+	AVERAGE_MODE_NONE          =  0,	// no averaging
+	AVERAGE_MODE_RECURSIVE     =  1,	// weighted (recursive) averaging of linear data
+	AVERAGE_MODE_TIME_WINDOW   =  2,	// averaging of linear data over a time window
+	AVERAGE_MODE_LOG_RECURSIVE =  3	// weighted averaging of log data
+};
+
+/*  from analyzer.h  */
+enum displayDetectorMode		// SetDisplayDetectorMode (int disp, int pixout, int mode)
+{
+	DETECTOR_MODE_PEAK         =  0,	// positive peak
+	DETECTOR_MODE_ROSENFELL    =  1,	// Rosenfell
+	DETECTOR_MODE_AVERAGE      =  2,	// average, adjusted for ENB
+	DETECTOR_MODE_SAMPLE       =  3,	// sample, adjusted likewise
+	DETECTOR_MODE_RMS          =  4	// RMS across pixel bins and frame of FFTs
+};
+
+/*  from analyzer.h  */
+enum displayError				// SetAnalyzer (int disp, ...)
+{
+	DISPLAY_OK                 =  0,
+	DISPLAY_ERR_NUMBER         = -1,	// the display number is not 0 to dMAX_DISPLAYS - 1 (71)
+	DISPLAY_ERR_NOT_CREATED    = -2,	// display not created or destroyed
+	DISPLAY_ERR_PARAM          = -7	// a value is outside its range
+};
+
 /*  from RXA.h  */
 enum rxaMeterType
 {
@@ -182,6 +211,30 @@ enum txaMode
 	TXA_AM_USB
 };
 
+/*  from channel.h  */
+enum wdspChannelError
+{
+	WDSP_OK				=  0,
+	WDSP_ERR_CHANNEL	= -1,		// the channel number is not 0 to MAX_CHANNELS - 1 (31)
+	WDSP_ERR_NOT_OPEN	= -2,		// the channel is not open
+	WDSP_ERR_OPEN		= -3,		// OpenChannel ():  the channel is already open
+	WDSP_ERR_TYPE		= -4,		// type is not 0 (RXA) or 1 (TXA), or call to wrong type
+	WDSP_ERR_SIZE		= -5,		// in_size or dsp_size breaks the rules
+	WDSP_ERR_RATE		= -6,		// the sample rates break the rules
+	WDSP_ERR_PARAM		= -7,		// bad state, time or filter length
+	WDSP_ERR_THREAD		= -8		// the channel's DSP thread or flush thread could not be started
+};
+
+/*  from iobuffs.h  */
+enum wdspExchangeError
+{
+	WDSP_EXCH_OK		=  0,
+	WDSP_EXCH_OVERRUN	= -1,		// this input overwrote input the DSP thread had not yet taken
+	WDSP_EXCH_NO_OUTPUT	= -2,		// bfo = 0:  no output was ready;  zeros were returned
+	WDSP_EXCH_BOTH		= -3,		// both
+	WDSP_EXCH_CHANNEL	= -4		// illegal channel number: nothing exchanged
+};
+
 /*  A Windows DWORD is 32-bit.  `unsigned long` is 32-bit on Windows
 	but 64-bit on Linux, so the obvious substitution would change
 	the ABI.  Use a fixed width instead.                          */
@@ -194,7 +247,7 @@ typedef unsigned int WDSP_DWORD;
 /*  ---- RXA.c ------------------------------------------------------------- */
 
 WDSP_API void RXASetMP (int channel, int mp);
-WDSP_API void RXASetNC (int channel, int nc);
+WDSP_API int RXASetNC (int channel, int nc);
 WDSP_API void RXASetPassband (int channel, double f_low, double f_high);
 WDSP_API void SetRXAMode (int channel, int mode);
 
@@ -204,7 +257,7 @@ WDSP_API void SetTXABandpassFreqs (int channel, double f_low, double f_high);
 WDSP_API void SetTXAFMAFFilter (int channel, double low, double high);
 WDSP_API void SetTXAMode (int channel, int mode);
 WDSP_API void TXASetMP (int channel, int mp);
-WDSP_API void TXASetNC (int channel, int nc);
+WDSP_API int TXASetNC (int channel, int nc);
 
 /*  ---- amd.c ------------------------------------------------------------- */
 
@@ -234,11 +287,12 @@ WDSP_API double GetDisplayENB (int disp);
 WDSP_API void GetPixels (int disp, int pixout, dOUTREAL *pix, int *flag);
 WDSP_API void OpenBuffer (int disp, int ss, int LO, void **Ipointer, void **Qpointer);
 WDSP_API void ResetPixelBuffers (int disp);
-WDSP_API void SetAnalyzer (int disp, int n_pixout, int n_fft, int typ, int *flp, int sz, int bf_sz, int win_type, double pi, int ovrlp, int clp, double fscLin, double fscHin, int n_pix, int n_stch, int calset, double fmin, double fmax, int max_w);
+WDSP_API int SetAnalyzer (int disp, int n_pixout, int n_fft, int typ, int *flp, int sz, int bf_sz, int win_type, double pi, int ovrlp, int clp, double fscLin, double fscHin, int n_pix, int n_stch, int calset, double fmin, double fmax, int max_w);
 WDSP_API void SetCalibration (int disp, int set_num, int n_points, double (*cal)[dMAX_M+1]);
 WDSP_API void SetDisplayAvBackmult (int disp, int pixout, double mult);
 WDSP_API void SetDisplayAverageMode (int disp, int pixout, int mode);
 WDSP_API void SetDisplayDetectorMode (int disp, int pixout, int mode);
+WDSP_API void SetDisplayFrameDemand (int disp, int demand);
 WDSP_API void SetDisplayNormOneHz (int disp, int pixout, int norm);
 WDSP_API void SetDisplayNumAverage (int disp, int pixout, int num);
 WDSP_API void SetDisplaySampleRate (int disp, int rate);
@@ -270,6 +324,30 @@ WDSP_API void SetRXAANRRun (int channel, int run);
 WDSP_API void SetRXAANRTaps (int channel, int taps);
 WDSP_API void SetRXAANRVals (int channel, int taps, int delay, double gain, double leakage);
 
+/*  ---- anull.c ----------------------------------------------------------- */
+
+WDSP_API void GetEXTANULLCombineInfo (int id, double* info);
+WDSP_API void GetEXTANULLInfo (int id, double* info);
+WDSP_API void GetEXTANULLSearchInfo (int id, double* info);
+WDSP_API void GetEXTANULLWeights (int id, double* Iw, double* Qw);
+WDSP_API void SetEXTANULLAcquire (int id);
+WDSP_API void SetEXTANULLCombine (int id, int combine);
+WDSP_API void SetEXTANULLEstBand (int id, double guard, double half_width);
+WDSP_API void SetEXTANULLHold (int id, int hold);
+WDSP_API void SetEXTANULLMode (int id, int mode);
+WDSP_API void SetEXTANULLNNRModel (int id, int slot);
+WDSP_API void SetEXTANULLNr (int id, int nr, int ref);
+WDSP_API void SetEXTANULLPassband (int id, double f_low, double f_high);
+WDSP_API void SetEXTANULLRun (int id, int run);
+WDSP_API void SetEXTANULLSamplerate (int id, int rate);
+WDSP_API void SetEXTANULLShift (int id, double fshift);
+WDSP_API void SetEXTANULLTau (int id, double tau);
+WDSP_API void SetEXTANULLThreshold (int id, double min_coh);
+WDSP_API void create_anullEXT (int id, int run, int nr, int ref, int rate);
+WDSP_API void destroy_anullEXT (int id);
+WDSP_API void flush_anullEXT (int id);
+WDSP_API void xanullEXT (int id, int nsamples, double** in);
+
 /*  ---- apfshadow.c ------------------------------------------------------- */
 
 WDSP_API void SetRXASPCWBandwidth (int channel, double bandwidth);
@@ -282,11 +360,11 @@ WDSP_API void SetRXASPCWSelection (int channel, int selection);
 
 WDSP_API void SetRXABandpassFreqs (int channel, double f_low, double f_high);
 WDSP_API void SetRXABandpassMP (int channel, int mp);
-WDSP_API void SetRXABandpassNC (int channel, int nc);
+WDSP_API int SetRXABandpassNC (int channel, int nc);
 WDSP_API void SetRXABandpassRun (int channel, int run);
 WDSP_API void SetRXABandpassWindow (int channel, int wintype);
 WDSP_API void SetTXABandpassMP (int channel, int mp);
-WDSP_API void SetTXABandpassNC (int channel, int nc);
+WDSP_API int SetTXABandpassNC (int channel, int nc);
 WDSP_API void SetTXABandpassRun (int channel, int run);
 WDSP_API void SetTXABandpassWindow (int channel, int wintype);
 
@@ -324,6 +402,7 @@ WDSP_API void GetTXACFCOMPPeqDraw (int channel, double* X, double* Y);
 WDSP_API void SetTXACFCOMPCompCurve (int channel, int deg, int r, int umethod);
 WDSP_API void SetTXACFCOMPCompWeights (int channel, int nfreq, double* weights);
 WDSP_API void SetTXACFCOMPEprofile (int channel, int nfreqs, double* F, double* E);
+WDSP_API int SetTXACFCOMPFFTSize (int channel, int fsize);
 WDSP_API void SetTXACFCOMPGprofile (int channel, int nfreqs, double* F, double* G);
 WDSP_API void SetTXACFCOMPPeqCurve (int channel, int deg, int r, int umethod);
 WDSP_API void SetTXACFCOMPPeqRun (int channel, int run);
@@ -337,25 +416,26 @@ WDSP_API void SetTXACFCOMPprofile (int channel, int nfreqs, double* F, double* G
 /*  ---- cfir.c ------------------------------------------------------------ */
 
 WDSP_API void SetTXACFIRCurve (int channel, int DD, int R, int Pairs, int runrate, int cicrate, double cutoff, int xtype, double xbw);
-WDSP_API void SetTXACFIRNC (int channel, int nc);
+WDSP_API int SetTXACFIRNC (int channel, int nc);
 WDSP_API void SetTXACFIRRun (int channel, int run);
 
 /*  ---- channel.c --------------------------------------------------------- */
 
-WDSP_API void CloseChannel (int channel);
-WDSP_API void OpenChannel (int channel, int in_size, int dsp_size, int input_samplerate, int dsp_rate, int output_samplerate, int type, int state, double tdelayup, double tslewup, double tdelaydown, double tslewdown, int bfo);
-WDSP_API void SetAllRates (int channel, int in_rate, int dsp_rate, int out_rate);
+WDSP_API int CloseChannel (int channel);
+WDSP_API int OpenChannel (int channel, int in_size, int dsp_size, int input_samplerate, int dsp_rate, int output_samplerate, int type, int state, double tdelayup, double tslewup, double tdelaydown, double tslewdown, int bfo);
+WDSP_API int SetAllRates (int channel, int in_rate, int dsp_rate, int out_rate);
+WDSP_API int SetChannelSizesAndRates (int channel, int in_size, int dsp_size, int in_rate, int dsp_rate, int out_rate);
 WDSP_API int SetChannelState (int channel, int state, int dmode);
-WDSP_API void SetChannelTDelayDown (int channel, double time);
-WDSP_API void SetChannelTDelayUp (int channel, double time);
-WDSP_API void SetChannelTSlewDown (int channel, double time);
-WDSP_API void SetChannelTSlewUp (int channel, double time);
-WDSP_API void SetDSPBuffsize (int channel, int dsp_size);
-WDSP_API void SetDSPSamplerate (int channel, int dsp_rate);
-WDSP_API void SetInputBuffsize (int channel, int in_size);
-WDSP_API void SetInputSamplerate (int channel, int in_rate);
-WDSP_API void SetOutputSamplerate (int channel, int out_rate);
-WDSP_API void SetType (int channel, int type);
+WDSP_API int SetChannelTDelayDown (int channel, double time);
+WDSP_API int SetChannelTDelayUp (int channel, double time);
+WDSP_API int SetChannelTSlewDown (int channel, double time);
+WDSP_API int SetChannelTSlewUp (int channel, double time);
+WDSP_API int SetDSPBuffsize (int channel, int dsp_size);
+WDSP_API int SetDSPSamplerate (int channel, int dsp_rate);
+WDSP_API int SetInputBuffsize (int channel, int in_size);
+WDSP_API int SetInputSamplerate (int channel, int in_rate);
+WDSP_API int SetOutputSamplerate (int channel, int out_rate);
+WDSP_API int SetType (int channel, int type);
 
 /*  ---- compress.c -------------------------------------------------------- */
 
@@ -399,6 +479,7 @@ WDSP_API void xdexp (int id);
 
 /*  ---- div.c ------------------------------------------------------------- */
 
+WDSP_API void SetEXTDIVAutoNull (int id, int anull_id);
 WDSP_API void SetEXTDIVBuffsize (int id, int size);
 WDSP_API void SetEXTDIVNr (int id, int nr);
 WDSP_API void SetEXTDIVOutput (int id, int output);
@@ -465,7 +546,7 @@ WDSP_API void SetRXAEMNRtrainZetaThresh (int channel, double thresh);
 /*  ---- emph.c ------------------------------------------------------------ */
 
 WDSP_API void SetTXAFMEmphMP (int channel, int mp);
-WDSP_API void SetTXAFMEmphNC (int channel, int nc);
+WDSP_API int SetTXAFMEmphNC (int channel, int nc);
 WDSP_API void SetTXAFMEmphPosition (int channel, int position);
 WDSP_API void SetTXAFMPreEmphFreqs (int channel, double low, double high);
 
@@ -494,6 +575,14 @@ WDSP_API void SetTXAEQWintype (int channel, int wintype);
 WDSP_API void SetTXAGrphEQ (int channel, int *txeq);
 WDSP_API void SetTXAGrphEQ10 (int channel, int *txeq);
 
+/*  ---- fir.c ------------------------------------------------------------- */
+
+WDSP_API void destroy_impulse_cache (void);
+WDSP_API void init_impulse_cache (int use);
+WDSP_API int read_impulse_cache (const char* path);
+WDSP_API int save_impulse_cache (const char* path);
+WDSP_API void use_impulse_cache (int use);
+
 /*  ---- fmd.c ------------------------------------------------------------- */
 
 WDSP_API void SetRXACTCSSFreq (int channel, double freq);
@@ -504,8 +593,8 @@ WDSP_API void SetRXAFMLimGain (int channel, double gaindB);
 WDSP_API void SetRXAFMLimRun (int channel, int run);
 WDSP_API void SetRXAFMMPaud (int channel, int mp);
 WDSP_API void SetRXAFMMPde (int channel, int mp);
-WDSP_API void SetRXAFMNCaud (int channel, int nc);
-WDSP_API void SetRXAFMNCde (int channel, int nc);
+WDSP_API int SetRXAFMNCaud (int channel, int nc);
+WDSP_API int SetRXAFMNCde (int channel, int nc);
 
 /*  ---- fmmod.c ----------------------------------------------------------- */
 
@@ -514,12 +603,12 @@ WDSP_API void SetTXACTCSSRun (int channel, int run);
 WDSP_API void SetTXAFMAFFreqs (int channel, double low, double high);
 WDSP_API void SetTXAFMDeviation (int channel, double deviation);
 WDSP_API void SetTXAFMMP (int channel, int mp);
-WDSP_API void SetTXAFMNC (int channel, int nc);
+WDSP_API int SetTXAFMNC (int channel, int nc);
 
 /*  ---- fmsq.c ------------------------------------------------------------ */
 
 WDSP_API void SetRXAFMSQMP (int channel, int mp);
-WDSP_API void SetRXAFMSQNC (int channel, int nc);
+WDSP_API int SetRXAFMSQNC (int channel, int nc);
 WDSP_API void SetRXAFMSQRun (int channel, int run);
 WDSP_API void SetRXAFMSQThreshold (int channel, double threshold);
 WDSP_API int GetRXAFMSQGateOpen (int channel);   // AetherSDR patch 24
@@ -604,14 +693,6 @@ WDSP_API void SetRXAmpeakFilGain (int channel, int fil, double gain);
 WDSP_API void SetRXAmpeakNpeaks (int channel, int npeaks);
 WDSP_API void SetRXAmpeakRun (int channel, int run);
 
-/*  ---- impulse_cache.c --------------------------------------------------- */
-
-WDSP_API void destroy_impulse_cache (void);
-WDSP_API void init_impulse_cache (int use);
-WDSP_API int read_impulse_cache (const char* path);
-WDSP_API int save_impulse_cache (const char* path);
-WDSP_API void use_impulse_cache (int use);
-
 /*  ---- iobuffs.c --------------------------------------------------------- */
 
 WDSP_API void fexchange0 (int channel, double* in, double* out, int* error);
@@ -639,7 +720,7 @@ WDSP_API void RXANBPGetNumNotches (int channel, int* nnotches);
 WDSP_API void RXANBPSetAutoIncrease (int channel, int autoincr);
 WDSP_API void RXANBPSetFreqs (int channel, double flow, double fhigh);
 WDSP_API void RXANBPSetMP (int channel, int mp);
-WDSP_API void RXANBPSetNC (int channel, int nc);
+WDSP_API int RXANBPSetNC (int channel, int nc);
 WDSP_API void RXANBPSetNotchesRun (int channel, int run);
 WDSP_API void RXANBPSetRun (int channel, int run);
 WDSP_API void RXANBPSetShiftFrequency (int channel, double shift);
@@ -692,7 +773,6 @@ WDSP_API void pSetRCVRANBTau (ANB a, double tau);
 WDSP_API void pSetRCVRANBThreshold (ANB a, double thresh);
 WDSP_API void xanb (ANB a);
 WDSP_API void xanbEXT (int id, double* in, double* out);
-WDSP_API void xanbEXTF (int id, float *I, float *Q);
 
 /*  ---- nobII.c ----------------------------------------------------------- */
 
@@ -722,7 +802,6 @@ WDSP_API void pSetRCVRNOBTau (NOB a, double tau);
 WDSP_API void pSetRCVRNOBThreshold (NOB a, double thresh);
 WDSP_API void xnob (NOB a);
 WDSP_API void xnobEXT (int id, double* in, double* out);
-WDSP_API void xnobEXTF (int id, float *I, float *Q);
 
 /*  ---- osctrl.c ---------------------------------------------------------- */
 
@@ -824,7 +903,7 @@ WDSP_API void SetTXAuSlewTime (int channel, double time);
 /*  ---- snb.c ------------------------------------------------------------- */
 
 WDSP_API void RXABPSNBASetMP (int channel, int mp);
-WDSP_API void RXABPSNBASetNC (int channel, int nc);
+WDSP_API int RXABPSNBASetNC (int channel, int nc);
 WDSP_API void SetRXASNBAOutputBandwidth (int channel, double flow, double fhigh);
 WDSP_API void SetRXASNBARun (int channel, int run);
 WDSP_API void SetRXASNBAasize (int channel, int size);
@@ -849,6 +928,9 @@ WDSP_API void SetRXASSQLThreshold (int channel, double threshold);
 #if defined(_WIN32) || defined(_WIN64)
 WDSP_API void DestroyCriticalSection (void* cs_ptr);
 #endif
+#if defined(_WIN32) || defined(_WIN64)
+WDSP_API void * NewCriticalSection (void);
+#endif
 WDSP_API int create_bfcu (int id, int min_size, int max_size, double rate, double corner, int points);
 WDSP_API void destroy_bfcu (int id);
 WDSP_API void getFilterCorners (int id, int* lower_index, int* upper_index);
@@ -864,12 +946,17 @@ WDSP_API void xvarsampV (double* input, double* output, int numsamps, double var
 
 /*  ---- version.c --------------------------------------------------------- */
 
+WDSP_API int GetWDSPBuildInfo (char* info, int size);
 WDSP_API int GetWDSPVersion (void);
 
 /*  ---- wbfm.c ------------------------------------------------------------ */
 
 #include "../include/aether_wbfm_observation.h"
+WDSP_API double GetRXAWBFMSignalQuality (int channel);
 WDSP_API int GetRXAWBFMStereoIndicator (int channel);
+WDSP_API void SetRXAWBFMSQMethod (int channel, int method);
+WDSP_API void SetRXAWBFMSQThreshold (int channel, double threshold);
+WDSP_API void SetRXAWBFMDiscriminatorCompensation (int channel, int enabled);
 WDSP_API void SetRXAWBFMForceMono (int channel, int forceMono);
 WDSP_API int GetRXAWBFMReception (int channel, AetherWdspWbfmObservation* observation);
 WDSP_API void SetRXAWBFMdmph (int channel, int dmph_run, int dmph_continent);
@@ -896,6 +983,7 @@ WDSP_API void SetTXAALCDecay (int channel, int decay);
 WDSP_API void SetTXAALCHang (int channel, int hang);
 WDSP_API void SetTXAALCMaxGain (int channel, double maxgain);
 WDSP_API void SetTXAALCSt (int channel, int state);
+WDSP_API void SetTXAALCTruePeak (int channel, int run);
 WDSP_API void SetTXALevelerAttack (int channel, int attack);
 WDSP_API void SetTXALevelerDecay (int channel, int decay);
 WDSP_API void SetTXALevelerHang (int channel, int hang);

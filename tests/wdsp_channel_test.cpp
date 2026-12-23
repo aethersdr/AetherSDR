@@ -183,14 +183,14 @@ bool runVector(WdspChannel::Direction direction)
                        : "TX vector produced no IQ output");
 }
 
-// #5734, AetherSDR WDSP patch 13: A BLOCKED processIq() MUST NOT BE RELEASED
+// #5734: A BLOCKED processIq() MUST NOT BE RELEASED
 // BEFORE THE WORKER HAS TAKEN ITS INPUT.
 //
 // With blockForOutput and inputBlockSize == dspBlockSize, WDSP's input ring
 // holds two blocks. Worker iteration w reads the slot host call w wrote, and
 // host call w + 2 writes that same slot again. The only thing keeping them
-// apart is ordering inside dexchange(): upstream released the host (Sem_OutReady)
-// FIRST and copied its input slot out SECOND. A worker preempted between the two
+// apart is ordering inside dexchange(): WDSP 2.11 released the host
+// (Sem_OutReady) FIRST and copied its input slot out SECOND; 2.2.0 copies first. A worker preempted between the two
 // processed block w + 2, or a torn mix of w and w + 2, in place of block w --
 // and nothing reported it. runVector() above caught it as two identical channels
 // diverging under CPU load (0.058 on #5734's box); on an idle one the window is
@@ -198,13 +198,14 @@ bool runVector(WdspChannel::Direction direction)
 //
 // This case makes the host win on purpose, so it does not need a loaded
 // machine: the port's test-only pause puts the worker to sleep right after the
-// release, which is exactly the preemption #5734's load produced. Before patch
-// 13 the input copy was still pending at that point. Measured with the reorder
+// release (AetherSDR WDSP patch 20 keeps that hook), which is exactly the
+// preemption #5734's load produced. On 2.11 the input copy was still pending at
+// that point. Measured with the reorder
 // reverted: RX differs by 0.00205633 at block 3 -- the same figure #5734
 // recorded on Arch under load, to every printed digit -- and TX by 1.0e-5 at
 // block 6, on every run. At RX block 3 the correct stream is exact zeros (the
 // mute delay-up) and the overwritten one is a later, ramped block, which is
-// the "rmsB=0" #5734 read as a channel that wrote nothing. With patch 13 the
+// the "rmsB=0" #5734 read as a channel that wrote nothing. Now the
 // copy is already done, the pause is only a slower worker, and the output is
 // the same stream an unpaused channel produces.
 //
@@ -752,11 +753,12 @@ bool runStartStopTest()
 // and only a reconfigure() recovered it. AetherSDR patch 7 makes case 1 cancel
 // the pending ramp (third_party/wdsp/AETHERSDR-PATCHES.md).
 //
-// HOW THIS GOES RED. Not on the mirror — isRunning() reports true either way,
-// which is the whole complaint. It clocks the channel after the restart and
-// requires real energy out of it, which is the only observable that separates
-// "running" from "believes it is running". With patch 7 reverted every one of
-// the three scenarios below fails on that assertion with energy exactly 0.
+// HOW THIS GOES RED. On WDSP 2.11 a revert of patch 7 left the channel silent
+// with isRunning() true, so the test clocks the channel after the restart and
+// requires real energy out of it. WDSP 2.2.0's SetChannelState forces a stuck
+// ramp off after 100 ms (wait_turnoff), so a revert there no longer silences
+// the channel; it makes every start with the ramp pending take that 100 ms,
+// which the start-latency check catches.
 //
 // All three ways in are covered, because they differ in WHERE the ramp is when
 // the start arrives and a fix could plausibly catch one and miss another.
@@ -795,8 +797,8 @@ bool runRestartDuringRampTest()
     // defect with a different fix: by then fexchange2 has already released
     // Sem_Flush, and the flushChannel thread — runnable, not necessarily
     // scheduled — will set exec_bypass whenever it gets a slot, possibly after
-    // case 1 has cleared it. That is patch 8's window, and 3 is where it bites:
-    // the probe behind that patch measured 20 of 20 blocking trials hung at
+    // case 1 has cleared it. wait_turnoff() in case 1 (upstream since 2.2.0)
+    // waits that flush out, and 3 is where it bites: the 2.11 probe measured 20 of 20 blocking trials hung at
     // spacing 3 and none at 4 or 5, so 3 is the row with the mutation
     // sensitivity and 4 and 5 are the shoulders that say where it stops.
     //
@@ -870,7 +872,21 @@ bool runRestartDuringRampTest()
 
         const uint64_t allocationsBeforeStart =
             WdspChannel::allocationSequenceForTest();
-        if (!require(channel->setRunning(true), "the channel refused to start") ||
+        const auto startedAt = std::chrono::steady_clock::now();
+        const bool started = channel->setRunning(true);
+        const auto startMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - startedAt).count();
+        // With the ramp still pending (spacings 0 and 1, and reconfigure()),
+        // patch 7 cancels it at once. Without it, WDSP 2.2.0 waits out its own
+        // 100 ms turn-off timeout before forcing the ramp off, so every T/R
+        // restart would cost that much.
+        if (scenario.blocksBetween < 3 &&
+            !require(startMs < 50.0,
+                     "a start with the down-ramp pending took 50 ms or more")) {
+            std::cerr << "       start took " << startMs << " ms\n";
+            return fail("start latency");
+        }
+        if (!require(started, "the channel refused to start") ||
             !require(channel->isRunning(),
                      "the channel did not report itself running") ||
             !require(WdspChannel::allocationSequenceForTest() ==
@@ -885,10 +901,10 @@ bool runRestartDuringRampTest()
         //
         // ON ITS OWN THREAD, UNDER A DEADLINE, and that is not defensive
         // dressing. The past-the-ramp scenarios have two distinct failure
-        // modes and only one of them is an assertion. Without patch 7 the
-        // channel goes SILENT: exchange is clear, fexchange2 returns having
-        // touched nothing, and the energy assertion below catches it. Without
-        // patch 8 in blocking mode the channel HANGS: exec_bypass is set, so
+        // modes and only one of them is an assertion. If a start leaves the
+        // channel SILENT, exchange is clear, fexchange2 returns having touched
+        // nothing, and the energy assertion below catches it. If a start does
+        // not wait out the flush, in blocking mode the channel HANGS: exec_bypass is set, so
         // wdspmain never reaches dexchange, Sem_OutReady is never released,
         // and fexchange2's `if (a->bfo) WaitForSingleObject (..., INFINITE)`
         // never returns. Clocked inline that is a ctest TIMEOUT — a red with
@@ -1100,9 +1116,9 @@ bool runStoppedCloseTest()
 // rxa[channel] chain destroy_rxa frees.
 //
 // Nothing in CloseChannel waited for it. CloseChannel is exactly
-// pre_main_destroy; destroy_main; post_main_destroy. AetherSDR patch 4's exit
-// handshake in pre_main_destroy waits for the wdspmain WORKER. Upstream's
-// flushChannel handshake existed too — but inside destroy_iobuffs, which
+// pre_main_destroy; destroy_main; post_main_destroy. The exit handshake in
+// pre_main_destroy waits for the wdspmain WORKER. In WDSP 2.11 the flushChannel
+// handshake existed too — but inside destroy_iobuffs, which
 // post_main_destroy calls AFTER destroy_main. So destroy_main -> destroy_rxa
 // freed the chain while flushChannel was inside flush_rxa on it.
 //
@@ -1113,8 +1129,8 @@ bool runStoppedCloseTest()
 // stayed parked for the whole of teardown. This PR's contract — "while stopped,
 // processIq() still runs and returns silence" — is what makes the crashing
 // shape a documented one (used by T/R muting). Found by ten9876 in review of
-// #5628; fixed as AetherSDR patch 9,
-// which moves the handshake into pre_main_destroy.
+// #5628; fixed then as AetherSDR patch 9, and upstream since 2.2.0, which runs
+// the handshake in pre_main_destroy.
 //
 // HOW THIS GOES RED: IT CRASHES OR IT HANGS. There is no assertion that can
 // catch a use-after-free from inside the process that is committing it, so this
@@ -1125,7 +1141,7 @@ bool runStoppedCloseTest()
 // has already reported.
 //
 // THE THREE VARIABLES THAT MATTER, all measured on this tree (macOS arm64,
-// AppleClang, RelWithDebInfo, one trial per process, patch 9 reverted):
+// AppleClang, RelWithDebInfo, one trial per process, WDSP 2.11 without patch 9):
 //
 //   create -> clock -> destroy, never stopped          clean 15/15
 //   create -> clock -> setRunning(false) -> destroy    clean 15/15
@@ -1135,14 +1151,14 @@ bool runStoppedCloseTest()
 // so the single distinguishing variable is CLOCKING AFTER THE STOP, which is
 // what identifies the flush thread rather than the stop itself. A control that
 // sleeps 50 ms before the destroy — giving that thread its slot — was clean
-// 30/30 on the same binary. With patch 9 the crashing shape is clean 80/80
+// 30/30 on the same binary. With the fix the crashing shape is clean 80/80
 // across both output modes.
 //
 // NON-BLOCKING, unlike every other case in this file, and that is deliberate.
 // The crash rate is scheduling-dependent and the non-blocking form is both the
 // faster reproducer here and what production actually uses: Hl2RxDsp and
 // AnanRxDsp leave Config::blockForOutput false. Measured per-cycle on this box
-// with patch 9 reverted, 8 of 30 non-blocking against 1 of 30 blocking — both
+// on 2.11 without patch 9, 8 of 30 non-blocking against 1 of 30 blocking — both
 // non-zero, so this is not a mode-specific defect, but the cheaper one is the
 // right one to run every build. CYCLES is sized against that 8-in-30: at 24
 // independent cycles an unfixed tree escapes with probability 0.73^24, under
@@ -3591,27 +3607,27 @@ bool runSquelchRoutingTest()
     expect(Stage::Level, true, -105.0, "USB squelch on did not run amsq alone");
     ok = require(channel->setMode(WdspChannel::Mode::Am), "setMode(AM) refused") && ok;
     expect(Stage::Level, true, -105.0, "AM did not keep the squelch on amsq");
-    // FM at its default width, where the width offset is 0 (see
+    // FM at its default width, with that width's offset (see
     // runFmSquelchWidthTest); amsq's thresholds do not depend on the filter.
     ok = require(channel->setFilter(-8000.0, 8000.0), "setFilter(+-8000) refused") && ok;
     expect(Stage::Level, true, -105.0, "a filter change moved amsq's threshold");
     ok = require(channel->setMode(WdspChannel::Mode::Fm), "setMode(FM) refused") && ok;
-    expect(Stage::Fm, true, 0.1, "FM did not move the squelch to fmsq");
+    expect(Stage::Fm, true, WdspChannel::fmSquelchThresholdFor(50, 8000.0), "FM did not move the squelch to fmsq");
     ok = require(channel->setMode(WdspChannel::Mode::Cwu), "setMode(CWU) refused") && ok;
     expect(Stage::None, false, 0.0, "CW left a squelch stage running");
     ok = require(channel->setMode(WdspChannel::Mode::Digu), "setMode(DIGU) refused") && ok;
     expect(Stage::None, false, 0.0, "DIGU left a squelch stage running");
     ok = require(channel->setMode(WdspChannel::Mode::Fm), "setMode(FM) refused") && ok;
-    expect(Stage::Fm, true, 0.1, "returning to FM did not restore fmsq");
+    expect(Stage::Fm, true, WdspChannel::fmSquelchThresholdFor(50, 8000.0), "returning to FM did not restore fmsq");
     ok = require(channel->setSquelch(true, 80, 0.0), "setSquelch level change refused") && ok;
-    expect(Stage::Fm, true, std::pow(10.0, -1.6), "a level change did not reach fmsq");
+    expect(Stage::Fm, true, WdspChannel::fmSquelchThresholdFor(80, 8000.0), "a level change did not reach fmsq");
     ok = require(channel->config().squelchEnabled && channel->config().squelchLevel == 80,
                  "the squelch pair is not in the channel's Config") && ok;
     // The offset moves amsq's gate and only amsq's (#6092).
     ok = require(nearly(WdspChannel::levelSquelchThresholdDbfsForLevel(50, 32.0), -73.0),
                  "the level map does not add its offset") && ok;
     ok = require(channel->setSquelch(true, 80, 32.0), "setSquelch with an offset refused") && ok;
-    expect(Stage::Fm, true, std::pow(10.0, -1.6), "the offset moved fmsq's threshold");
+    expect(Stage::Fm, true, WdspChannel::fmSquelchThresholdFor(80, 8000.0), "the offset moved fmsq's threshold");
     ok = require(channel->setMode(WdspChannel::Mode::Usb), "setMode(USB) refused") && ok;
     expect(Stage::Level, true, -140.0 + 0.7 * 80 + 32.0, "the offset did not reach amsq");
     ok = require(!channel->setSquelch(true, 80, std::nan("")),
@@ -3638,10 +3654,10 @@ bool runSquelchRoutingTest()
     if (!require(channel->reconfigure(rebuilt, &error), "squelch channel failed to reconfigure")) {
         return false;
     }
-    expect(Stage::Fm, true, std::pow(10.0, -1.6), "reconfigure() lost the squelch");
+    expect(Stage::Fm, true, WdspChannel::fmSquelchThresholdFor(80, 8000.0), "reconfigure() lost the squelch");
 
     ok = require(channel->setSquelch(false, 80, 0.0), "squelch off refused") && ok;
-    expect(Stage::Fm, false, std::pow(10.0, -1.6), "squelch off left fmsq running");
+    expect(Stage::Fm, false, WdspChannel::fmSquelchThresholdFor(80, 8000.0), "squelch off left fmsq running");
     ok = require(channel->setSquelch(true, 400, 0.0) && channel->config().squelchLevel == 100,
                  "an out-of-range level was not clamped to 100") && ok;
 
@@ -3815,41 +3831,43 @@ bool runSquelchGateTest()
 bool runFmSquelchWidthCurveTest()
 {
     bool ok = true;
-    // Noise-alone 50 % duty level of the plain map, median of 8 seeds
-    // (6381-data/filterwidth2/RESULT.md, Q1). The fit claims 1.1 levels.
+    // Noise-alone 50 % duty level of the plain map on WDSP 2.2.0, median of 8
+    // seeds (docs/architecture/fm-squelch-width-compensation.md). The fit
+    // claims 1.9 levels.
     const std::pair<double, double> medians[] = {
-        {1500, 60.2}, {1750, 48.8}, {2000, 41.7}, {2500, 30.5}, {3000, 23.0}, {3500, 16.5},
-        {4000, 11.5}, {4500, 8.2},  {5000, 4.7},  {5500, 1.4},  {6000, -0.7},
+        {1500, 80.1}, {1750, 69.3}, {2000, 61.4}, {2500, 51.7}, {3000, 45.0}, {3500, 37.7},
+        {4000, 30.5}, {4500, 28.5}, {5000, 23.6}, {5500, 19.0}, {6000, 16.0}, {7000, 10.5},
+        {8000, 6.0},
     };
     double worst = 0.0;
     for (const auto& [halfWidth, level] : medians) {
         worst = std::max(worst,
             std::abs(WdspChannel::fmSquelchNoiseLevelForHalfWidth(halfWidth) - level));
     }
-    std::cout << "FM squelch fit: max residual " << worst << " levels over 1500..6000 Hz\n";
-    ok = require(worst <= 1.15, "the FM squelch fit is not within 1.1 levels of the "
-                                "measured noise-alone 50 % points over 1500..6000 Hz") && ok;
+    std::cout << "FM squelch fit: max residual " << worst << " levels over 1500..8000 Hz\n";
+    ok = require(worst <= 1.95, "the FM squelch fit is not within 1.9 levels of the "
+                                "measured noise-alone 50 % points over 1500..8000 Hz") && ok;
 
     using C = WdspChannel;
-    ok = require(nearly(C::fmSquelchWidthOffsetLevels(6000.0), 0.0) &&
-                 nearly(C::fmSquelchWidthOffsetLevels(5000.0), 4.70, 0.01) &&
-                 nearly(C::fmSquelchWidthOffsetLevels(2500.0), 31.18, 0.01) &&
-                 nearly(C::fmSquelchWidthOffsetLevels(1500.0), 59.39, 0.01),
-                 "the FM squelch width offsets are not 0 / 4.7 / 31.2 / 59.4 at "
-                 "+-6000 / 5000 / 2500 / 1500 Hz") && ok;
-    // Held at the ends, never extrapolated: the fit would go negative above
-    // 6000 Hz and keep rising below 1500 Hz.
-    ok = require(C::fmSquelchWidthOffsetLevels(8000.0) == 0.0 &&
-                 C::fmSquelchWidthOffsetLevels(24000.0) == 0.0 &&
-                 C::fmSquelchWidthOffsetLevels(6001.0) == 0.0,
-                 "above +-6000 Hz the FM squelch offset is not held at 0") && ok;
+    ok = require(nearly(C::fmSquelchWidthOffsetLevels(8000.0), 6.66, 0.01) &&
+                 nearly(C::fmSquelchWidthOffsetLevels(6000.0), 16.39, 0.01) &&
+                 nearly(C::fmSquelchWidthOffsetLevels(5000.0), 23.13, 0.01) &&
+                 nearly(C::fmSquelchWidthOffsetLevels(2500.0), 52.70, 0.01) &&
+                 nearly(C::fmSquelchWidthOffsetLevels(1500.0), 78.53, 0.01),
+                 "the FM squelch width offsets are not 6.7 / 16.4 / 23.1 / 52.7 / 78.5 at "
+                 "+-8000 / 6000 / 5000 / 2500 / 1500 Hz") && ok;
+    // Held at the ends, never extrapolated.
+    ok = require(C::fmSquelchWidthOffsetLevels(24000.0) == C::fmSquelchWidthOffsetLevels(8000.0) &&
+                 C::fmSquelchWidthOffsetLevels(8001.0) == C::fmSquelchWidthOffsetLevels(8000.0),
+                 "above +-8000 Hz the FM squelch offset is not held at the +-8000 value") && ok;
     ok = require(C::fmSquelchWidthOffsetLevels(1000.0) == C::fmSquelchWidthOffsetLevels(1500.0) &&
                  C::fmSquelchWidthOffsetLevels(1.0) == C::fmSquelchWidthOffsetLevels(1500.0) &&
                  C::fmSquelchWidthOffsetLevels(0.0) == C::fmSquelchWidthOffsetLevels(1500.0),
                  "below +-1500 Hz the FM squelch offset is not held at the +-1500 value") && ok;
-    ok = require(C::fmSquelchWidthOffsetLevels(std::nan("")) == 0.0 &&
-                 C::fmSquelchWidthOffsetLevels(std::numeric_limits<double>::infinity()) == 0.0,
-                 "a non-finite half-width does not fall back to the plain map") && ok;
+    ok = require(C::fmSquelchWidthOffsetLevels(std::nan("")) == C::fmSquelchWidthOffsetLevels(8000.0) &&
+                 C::fmSquelchWidthOffsetLevels(std::numeric_limits<double>::infinity())
+                     == C::fmSquelchWidthOffsetLevels(8000.0),
+                 "a non-finite half-width is not held at the widest point") && ok;
     bool monotone = true;
     for (double w = 500.0; w < 9000.0; w += 25.0) {
         const double here = C::fmSquelchWidthOffsetLevels(w);
@@ -3857,15 +3875,8 @@ bool runFmSquelchWidthCurveTest()
     }
     ok = require(monotone, "the FM squelch offset is negative or rises with width") && ok;
 
-    // The threshold: the plain map at and above the fit's top; level clamped to
-    // 0..100 BEFORE the offset, and the sum not clamped.
-    bool plainAtTop = true;
-    for (int level = 0; level <= 100; ++level) {
-        plainAtTop = plainAtTop
-            && nearly(C::fmSquelchThresholdFor(level, 8000.0), C::fmSquelchThresholdForLevel(level))
-            && nearly(C::fmSquelchThresholdFor(level, 6000.0), C::fmSquelchThresholdForLevel(level));
-    }
-    ok = require(plainAtTop, "the FM threshold at +-6000/+-8000 Hz is not the plain map") && ok;
+    // The threshold: level clamped to 0..100 BEFORE the offset, and the sum
+    // not clamped.
     const double off2500 = C::fmSquelchWidthOffsetLevels(2500.0);
     ok = require(nearly(C::fmSquelchThresholdFor(50, 2500.0), std::pow(10.0, -2.0 * (50 + off2500) / 100.0)) &&
                  nearly(C::fmSquelchThresholdFor(250, 2500.0), std::pow(10.0, -2.0 * (100 + off2500) / 100.0)) &&
@@ -3927,9 +3938,9 @@ bool runFmSquelchWidthChannelTest()
             }
             ok = require(shape, what) && ok;
         };
-        expectFm(8000.0, "a fresh FM channel at +-8000 Hz is not on the plain map");
-        ok = require(nearly(ch->appliedSquelch().threshold, std::pow(10.0, -0.8)),
-                     "FM/40 at +-8000 Hz is not 10^-0.8") && ok;
+        expectFm(8000.0, "a fresh FM channel at +-8000 Hz is not compensated");
+        ok = require(nearly(ch->appliedSquelch().threshold, std::pow(10.0, -0.9332), 1e-4),
+                     "FM/40 at +-8000 Hz is not 10^-0.933") && ok;
         ok = require(ch->setFilter(-2500.0, 2500.0), "setFilter(+-2500) refused") && ok;
         expectFm(2500.0, "setFilter(+-2500) in FM did not compensate the threshold");
         ok = require(ch->setFilter(-1000.0, 4000.0), "setFilter(-1000..4000) refused") && ok;
@@ -4017,7 +4028,7 @@ bool runFmSquelchWidthChannelTest()
     // Low in the travel, where the docs' "same slider position" is tested:
     // noise alone, the gate open at most half the blocks at level 15 at every
     // width from +-1500 to +-6000 Hz, so each width's 50 % point is at or below
-    // 15 (+-6000 Hz: below 1). On the plain map +-1500 Hz opens up to ~60.
+    // 15. On the plain map (WDSP 2.2.0) +-1500 Hz opens up to ~80.
     // Fraction of 256-sample blocks whose gate reads open, from 0.5 s to 4 s.
     const auto openFraction = [&](double halfWidth, int level, std::uint64_t seed) {
         WdspChannel::Config config;
@@ -4190,10 +4201,11 @@ int main()
     // `||` meant the FIRST failure silently skipped every case after it.
     //
     // That is not hypothetical. `runVector` diverged under CPU load (#5734,
-    // since fixed by AetherSDR WDSP patch 13 and pinned by the worker-handoff
+    // fixed upstream since WDSP 2.2.0 and pinned by the worker-handoff
     // cases) and it runs THIRD, so while it was firing none of the five
     // start/stop cases below ran at all. Those
-    // five are the regression pins for AetherSDR WDSP patches 7, 8 and 9; a
+    // five are the regression pins for the channel start/stop/close fixes
+    // (AetherSDR WDSP patch 7, and what 2.2.0 took upstream); a
     // regression in any of them would have been invisible behind an unrelated
     // red, which is the exact failure a pin exists to prevent. Run everything,
     // report everything, fail once at the end.

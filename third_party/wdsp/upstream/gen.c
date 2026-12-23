@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013, 2025 Warren Pratt, NR0V
+Copyright (C) 2013, 2025, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,13 +20,137 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
+#include <float.h>
 
-void calc_tone (GEN a)
+typedef struct _gen
+{
+	int run;					// run
+	int size;					// number of samples per buffer
+	double* in;					// input buffer (retained so I could mix in a generated signal)
+	double* out;				// output buffer
+	double rate;				// sample rate
+	int mode;					
+	struct _tone
+	{
+		double mag;
+		double freq;
+		double phs;
+		double delta;
+		double cosdelta;
+		double sindelta;
+	} tone;
+	struct _tt
+	{
+		double mag1;
+		double mag2;
+		double f1;
+		double f2;
+		double phs1;
+		double phs2;
+		double delta1;
+		double delta2;
+		double cosdelta1;
+		double cosdelta2;
+		double sindelta1;
+		double sindelta2;
+	} tt;
+	struct _noise
+	{
+		double mag;
+		unsigned long long rng;
+	} noise;
+	struct _sweep
+	{
+		double mag;
+		double f1;
+		double f2;
+		double sweeprate;
+		double phs;
+		double dphs;
+		double d2phs;
+		double dphsmax;
+	} sweep;
+	struct _saw
+	{
+		double mag;
+		double f;
+		double period;
+		double delta;
+		double t;
+	} saw;
+	struct _tri
+	{
+		double mag;
+		double f;
+		double period;
+		double delta;
+		double t;
+	} tri;
+	struct _pulse
+	{
+		double mag;
+		double pf;
+		double pdutycycle;
+		double ptranstime;
+		double* ctrans;
+		int pcount;
+		int pnon;
+		int pntrans;
+		int pnoff;
+		double pperiod;
+		double tf;
+		double tphs;
+		double tdelta;
+		double tcosdelta;
+		double tsindelta;
+		int state;
+		int IQout;
+	} pulse;
+	struct _ttpulse
+	{
+		double mag1;
+		double mag2;
+		double pf;
+		double pdutycycle;
+		double ptranstime;
+		double* ctrans;
+		int pcount;
+		int pnon;
+		int pntrans;
+		int pnoff;
+		double pperiod;
+		double tf1;
+		double tf2;
+		double tphs1;
+		double tphs2;
+		double tdelta1;
+		double tdelta2;
+		double tcosdelta1;
+		double tcosdelta2;
+		double tsindelta1;
+		double tsindelta2;
+		int state;
+		int IQout;
+	} ttpulse;
+} gen, *GEN;
+
+#define GEN_PULSE_FMIN		0.01
+#define GEN_PULSE_TMAX		1.0
+#define GEN_WAVE_FMIN		0.01
+#define GEN_MAG_MAX			10.0
+
+
+static double gen_limit (double x, double lo, double hi)
+{
+	return (x < lo) ? lo : ((x > hi) ? hi : x);
+}
+
+static void calc_tone (GEN a)
 {
 	a->tone.phs = 0.0;
 	a->tone.delta = TWOPI * a->tone.freq / a->rate;
@@ -34,7 +158,7 @@ void calc_tone (GEN a)
 	a->tone.sindelta = sin (a->tone.delta);
 }
 
-void calc_tt (GEN a)
+static void calc_tt (GEN a)
 {
 	a->tt.phs1 = 0.0;
 	a->tt.phs2 = 0.0;
@@ -46,7 +170,7 @@ void calc_tt (GEN a)
 	a->tt.sindelta2 = sin (a->tt.delta2);
 }
 
-void calc_sweep (GEN a)
+static void calc_sweep (GEN a)
 {
 	a->sweep.phs = 0.0;
 	a->sweep.dphs = TWOPI * a->sweep.f1 / a->rate;
@@ -54,26 +178,22 @@ void calc_sweep (GEN a)
 	a->sweep.dphsmax = TWOPI * a->sweep.f2 / a->rate;
 }
 
-void calc_sawtooth (GEN a)
+static void calc_sawtooth (GEN a)
 {
 	a->saw.period = 1.0 / a->saw.f;
 	a->saw.delta = 1.0 / a->rate;
 	a->saw.t = 0.0;
 }
 
-void calc_triangle (GEN a)
+static void calc_triangle (GEN a)
 {
 	a->tri.period = 1.0 / a->tri.f;
-	a->tri.half = 0.5 * a->tri.period;
 	a->tri.delta = 1.0 / a->rate;
 	a->tri.t = 0.0;
-	a->tri.t1 = 0.0;
 }
 
-void calc_pulse (GEN a)
+static void calc_pulse (GEN a)
 {
-	int i;
-	double delta, theta;
 	a->pulse.pperiod = 1.0 / a->pulse.pf;
 	a->pulse.tphs = 0.0;
 	a->pulse.tdelta = TWOPI * a->pulse.tf / a->rate;
@@ -81,24 +201,19 @@ void calc_pulse (GEN a)
 	a->pulse.tsindelta = sin (a->pulse.tdelta);
 	a->pulse.pntrans = (int)(a->pulse.ptranstime * a->rate);
 	a->pulse.pnon = (int)(a->pulse.pdutycycle * a->pulse.pperiod * a->rate);
+	if (a->pulse.pntrans < 1) a->pulse.pntrans = 1;
+	if (a->pulse.pnon    < 1) a->pulse.pnon    = 1;
 	a->pulse.pnoff = (int)(a->pulse.pperiod * a->rate) - a->pulse.pnon - 2 * a->pulse.pntrans;
-	if (a->pulse.pnoff < 0) a->pulse.pnoff = 0;
+	if (a->pulse.pnoff < 1) a->pulse.pnoff = 1;
 	a->pulse.pcount = a->pulse.pnoff;
 	a->pulse.state = 0;
+	_aligned_free (a->pulse.ctrans);
 	a->pulse.ctrans = (double *) malloc0 ((a->pulse.pntrans + 1) * sizeof (double));
-	delta = PI / (double)a->pulse.pntrans;
-	theta = 0.0;
-	for (i = 0; i <= a->pulse.pntrans; i++)
-	{
-		a->pulse.ctrans[i] = 0.5 * (1.0 - cos (theta));
-		theta += delta;
-	}
+	cosine_ramp (a->pulse.ctrans, a->pulse.pntrans, 0.0, 0);
 }
 
-void calc_ttpulse(GEN a)
+static void calc_ttpulse(GEN a)
 {
-	int i;
-	double delta, theta;
 	a->ttpulse.pperiod = 1.0 / a->ttpulse.pf;
 	a->ttpulse.tphs1 = 0.0;
 	a->ttpulse.tphs2 = 0.0;
@@ -110,21 +225,18 @@ void calc_ttpulse(GEN a)
 	a->ttpulse.tsindelta2 = sin(a->ttpulse.tdelta2);
 	a->ttpulse.pntrans = (int)(a->ttpulse.ptranstime * a->rate);
 	a->ttpulse.pnon = (int)(a->ttpulse.pdutycycle * a->ttpulse.pperiod * a->rate);
+	if (a->ttpulse.pntrans < 1) a->ttpulse.pntrans = 1;
+	if (a->ttpulse.pnon    < 1) a->ttpulse.pnon    = 1;
 	a->ttpulse.pnoff = (int)(a->ttpulse.pperiod * a->rate) - a->ttpulse.pnon - 2 * a->ttpulse.pntrans;
-	if (a->ttpulse.pnoff < 0) a->ttpulse.pnoff = 0;
+	if (a->ttpulse.pnoff < 1) a->ttpulse.pnoff = 1;
 	a->ttpulse.pcount = a->ttpulse.pnoff;
 	a->ttpulse.state = 0;
+	_aligned_free (a->ttpulse.ctrans);
 	a->ttpulse.ctrans = (double*)malloc0((a->ttpulse.pntrans + 1) * sizeof(double));
-	delta = PI / (double)a->ttpulse.pntrans;
-	theta = 0.0;
-	for (i = 0; i <= a->ttpulse.pntrans; i++)
-	{
-		a->ttpulse.ctrans[i] = 0.5 * (1.0 - cos(theta));
-		theta += delta;
-	}
+	cosine_ramp (a->ttpulse.ctrans, a->ttpulse.pntrans, 0.0, 0);
 }
 
-void calc_gen (GEN a)
+static void calc_gen (GEN a)
 {
 	calc_tone (a);
 	calc_tt (a);
@@ -135,10 +247,12 @@ void calc_gen (GEN a)
 	calc_ttpulse (a);
 }
 
-void decalc_gen (GEN a)
+static void decalc_gen (GEN a)
 {
 	_aligned_free (a->ttpulse.ctrans);
 	_aligned_free (a->pulse.ctrans);
+	a->ttpulse.ctrans = 0;
+	a->pulse.ctrans = 0;
 }
 
 GEN create_gen (int run, int size, double* in, double* out, int rate, int mode)
@@ -150,36 +264,28 @@ GEN create_gen (int run, int size, double* in, double* out, int rate, int mode)
 	a->out = out;
 	a->rate = (double)rate;
 	a->mode = mode;
-	// tone
 	a->tone.mag = 1.0;
 	a->tone.freq = 1000.0;
-	// two-tone
 	a->tt.mag1 = 0.5;
 	a->tt.mag2 = 0.5;
 	a->tt.f1 = +  900.0;
 	a->tt.f2 = + 1700.0;
-	// noise
-	srand ((unsigned int)time (0));
+	prng_seed (&a->noise.rng, (unsigned long long)time (0) ^ (unsigned long long)(uintptr_t)a);
 	a->noise.mag = 1.0;
-	// sweep
 	a->sweep.mag = 1.0;
 	a->sweep.f1 = -20000.0;
 	a->sweep.f2 = +20000.0;
 	a->sweep.sweeprate = +4000.0;
-	// sawtooth
 	a->saw.mag = 1.0;
 	a->saw.f = 500.0;
-	// triangle
 	a->tri.mag = 1.0;
 	a->tri.f = 500.0;
-	// pulse
 	a->pulse.mag = 1.0;
 	a->pulse.pf = 2.0;
 	a->pulse.pdutycycle = 0.25;
 	a->pulse.ptranstime = 0.005;
 	a->pulse.tf = 600.0;
 	a->pulse.IQout = 0;
-	// two-tone pulse
 	a->ttpulse.mag1 = 0.5;
 	a->ttpulse.mag2 = 0.5;
 	a->ttpulse.pf = 2.0;
@@ -218,7 +324,7 @@ void xgen (GEN a)
 	{
 		switch (a->mode)
 		{
-		case 0:	// tone
+		case 0:
 			{
 				int i;
 				double t1, t2;
@@ -238,7 +344,7 @@ void xgen (GEN a)
 				}
 				break;
 			}
-		case 1:	// two-tone
+		case 1:
 			{
 				int i;
 				double tcos, tsin;
@@ -267,7 +373,7 @@ void xgen (GEN a)
 				}
 				break;
 			}
-		case 2: // noise
+		case 2:
 			{
 				int i;
 				double r1, r2, c, rad;
@@ -275,17 +381,17 @@ void xgen (GEN a)
 				{
 					do
 					{
-						r1 = 2.0 * (double)rand() / (double)RAND_MAX - 1.0;
-						r2 = 2.0 * (double)rand() / (double)RAND_MAX - 1.0;
+						r1 = 2.0 * prng_uniform (&a->noise.rng) - 1.0;
+						r2 = 2.0 * prng_uniform (&a->noise.rng) - 1.0;
 						c = r1 * r1 + r2 * r2;
-					} while (c >= 1.0);
+					} while (c >= 1.0 || c == 0.0);
 					rad = sqrt (-2.0 * log (c) / c);
 					a->out[2 * i + 0] = a->noise.mag * rad * r1;
 					a->out[2 * i + 1] = a->noise.mag * rad * r2;
 				}
 				break;
 			}
-		case 3:  // sweep
+		case 3:
 			{
 				int i;
 				for (i = 0; i < a->size; i++)
@@ -301,33 +407,33 @@ void xgen (GEN a)
 				}
 				break;
 			}
-		case 4:  // sawtooth (audio only)
+		case 4:
 			{
 				int i;
 				for (i = 0; i < a->size; i++)
 				{
 					if (a->saw.t > a->saw.period) a->saw.t -= a->saw.period;
-					a->out[2 * i + 0] = a->saw.mag * (a->saw.t * a->saw.f - 1.0);
+					a->out[2 * i + 0] = a->saw.mag * (2.0 * a->saw.t * a->saw.f - 1.0);
 					a->out[2 * i + 1] = 0.0;
 					a->saw.t += a->saw.delta;
 				}
 			}
 			break;
-		case 5:  // triangle (audio only)
+		case 5:
 			{
 				int i;
+				double x;
 				for (i = 0; i < a->size; i++)
 				{
-					if (a->tri.t > a->tri.period) a->tri.t1 = a->tri.t -= a->tri.period;
-					if (a->tri.t > a->tri.half)	a->tri.t1 -= a->tri.delta;
-					else						a->tri.t1 += a->tri.delta;
-					a->out[2 * i + 0] = a->tri.mag * (4.0 * a->tri.t1 * a->tri.f - 1.0);
+					if (a->tri.t >= a->tri.period) a->tri.t -= a->tri.period;
+					x = a->tri.t * a->tri.f;
+					a->out[2 * i + 0] = a->tri.mag * ((x < 0.5) ? (4.0 * x - 1.0) : (3.0 - 4.0 * x));
 					a->out[2 * i + 1] = 0.0;
 					a->tri.t += a->tri.delta;
 				}
 			}
 			break;
-		case 6:  // pulse (audio or IQ output)
+		case 6:
 			{
 				int i;
 				double t1, t2;
@@ -418,7 +524,7 @@ void xgen (GEN a)
 				}
 			}
 			break;
-		case 7:		// two-tone pulse (audio or IQ)
+		case 7:
 			{
 				int i;
 				double t1a, t1b, t2a, t2b;
@@ -516,7 +622,7 @@ void xgen (GEN a)
 				}
 			}
 			break;
-		default:	// silence
+		default:
 			{
 				memset (a->out, 0, a->size * sizeof (complex));
 				break;
@@ -546,18 +652,16 @@ void setSize_gen (GEN a, int size)
 	flush_gen (a);
 }
 
+int getRun_gen (GEN a)
+{
+	return a->run;
+}
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
-
-// 'PreGen', gen0
 
 PORT
 void SetRXAPreGenRun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].gen0.p->run = run;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -566,6 +670,7 @@ void SetRXAPreGenRun (int channel, int run)
 PORT
 void SetRXAPreGenMode (int channel, int mode)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].gen0.p->mode = mode;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -574,6 +679,9 @@ void SetRXAPreGenMode (int channel, int mode)
 PORT
 void SetRXAPreGenToneMag (int channel, double mag)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (mag)) return;
+	mag = gen_limit (mag, -GEN_MAG_MAX, GEN_MAG_MAX);
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].gen0.p->tone.mag = mag;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -582,6 +690,8 @@ void SetRXAPreGenToneMag (int channel, double mag)
 PORT
 void SetRXAPreGenToneFreq (int channel, double freq)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (freq)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].gen0.p->tone.freq = freq;
 	calc_tone (rxa[channel].gen0.p);
@@ -591,6 +701,9 @@ void SetRXAPreGenToneFreq (int channel, double freq)
 PORT
 void SetRXAPreGenNoiseMag (int channel, double mag)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (mag)) return;
+	mag = gen_limit (mag, -GEN_MAG_MAX, GEN_MAG_MAX);
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].gen0.p->noise.mag = mag;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -599,6 +712,9 @@ void SetRXAPreGenNoiseMag (int channel, double mag)
 PORT
 void SetRXAPreGenSweepMag (int channel, double mag)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (mag)) return;
+	mag = gen_limit (mag, -GEN_MAG_MAX, GEN_MAG_MAX);
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].gen0.p->sweep.mag = mag;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -607,6 +723,8 @@ void SetRXAPreGenSweepMag (int channel, double mag)
 PORT
 void SetRXAPreGenSweepFreq (int channel, double freq1, double freq2)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (freq1) || !is_finite (freq2)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].gen0.p->sweep.f1 = freq1;
 	rxa[channel].gen0.p->sweep.f2 = freq2;
@@ -617,6 +735,8 @@ void SetRXAPreGenSweepFreq (int channel, double freq1, double freq2)
 PORT
 void SetRXAPreGenSweepRate (int channel, double rate)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (rate)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].gen0.p->sweep.sweeprate = rate;
 	calc_sweep (rxa[channel].gen0.p);
@@ -624,17 +744,10 @@ void SetRXAPreGenSweepRate (int channel, double rate)
 }
 
 
-/********************************************************************************************************
-*																										*
-*											TXA Properties												*
-*																										*
-********************************************************************************************************/
-
-// 'PreGen', gen0
-
 PORT
 void SetTXAPreGenRun (int channel, int run)
 {
+	if (!unit_open (channel, 1)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen0.p->run = run;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -643,6 +756,7 @@ void SetTXAPreGenRun (int channel, int run)
 PORT
 void SetTXAPreGenMode (int channel, int mode)
 {
+	if (!unit_open (channel, 1)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen0.p->mode = mode;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -651,6 +765,9 @@ void SetTXAPreGenMode (int channel, int mode)
 PORT
 void SetTXAPreGenToneMag (int channel, double mag)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (mag)) return;
+	mag = gen_limit (mag, -GEN_MAG_MAX, GEN_MAG_MAX);
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen0.p->tone.mag = mag;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -659,6 +776,8 @@ void SetTXAPreGenToneMag (int channel, double mag)
 PORT
 void SetTXAPreGenToneFreq (int channel, double freq)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (freq)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen0.p->tone.freq = freq;
 	calc_tone (txa[channel].gen0.p);
@@ -668,6 +787,9 @@ void SetTXAPreGenToneFreq (int channel, double freq)
 PORT
 void SetTXAPreGenNoiseMag (int channel, double mag)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (mag)) return;
+	mag = gen_limit (mag, -GEN_MAG_MAX, GEN_MAG_MAX);
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen0.p->noise.mag = mag;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -676,6 +798,9 @@ void SetTXAPreGenNoiseMag (int channel, double mag)
 PORT
 void SetTXAPreGenSweepMag (int channel, double mag)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (mag)) return;
+	mag = gen_limit (mag, -GEN_MAG_MAX, GEN_MAG_MAX);
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen0.p->sweep.mag = mag;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -684,6 +809,8 @@ void SetTXAPreGenSweepMag (int channel, double mag)
 PORT
 void SetTXAPreGenSweepFreq (int channel, double freq1, double freq2)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (freq1) || !is_finite (freq2)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen0.p->sweep.f1 = freq1;
 	txa[channel].gen0.p->sweep.f2 = freq2;
@@ -694,6 +821,8 @@ void SetTXAPreGenSweepFreq (int channel, double freq1, double freq2)
 PORT
 void SetTXAPreGenSweepRate (int channel, double rate)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (rate)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen0.p->sweep.sweeprate = rate;
 	calc_sweep (txa[channel].gen0.p);
@@ -703,6 +832,9 @@ void SetTXAPreGenSweepRate (int channel, double rate)
 PORT
 void SetTXAPreGenSawtoothMag (int channel, double mag)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (mag)) return;
+	mag = gen_limit (mag, -GEN_MAG_MAX, GEN_MAG_MAX);
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen0.p->saw.mag = mag;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -711,7 +843,10 @@ void SetTXAPreGenSawtoothMag (int channel, double mag)
 PORT
 void SetTXAPreGenSawtoothFreq (int channel, double freq)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (freq)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
+	freq = gen_limit (freq, GEN_WAVE_FMIN, 0.5 * txa[channel].gen0.p->rate);
 	txa[channel].gen0.p->saw.f = freq;
 	calc_sawtooth (txa[channel].gen0.p);
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -720,6 +855,9 @@ void SetTXAPreGenSawtoothFreq (int channel, double freq)
 PORT
 void SetTXAPreGenTriangleMag (int channel, double mag)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (mag)) return;
+	mag = gen_limit (mag, -GEN_MAG_MAX, GEN_MAG_MAX);
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen0.p->tri.mag = mag;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -728,7 +866,10 @@ void SetTXAPreGenTriangleMag (int channel, double mag)
 PORT
 void SetTXAPreGenTriangleFreq (int channel, double freq)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (freq)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
+	freq = gen_limit (freq, GEN_WAVE_FMIN, 0.5 * txa[channel].gen0.p->rate);
 	txa[channel].gen0.p->tri.f = freq;
 	calc_triangle (txa[channel].gen0.p);
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -737,6 +878,9 @@ void SetTXAPreGenTriangleFreq (int channel, double freq)
 PORT
 void SetTXAPreGenPulseMag (int channel, double mag)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (mag)) return;
+	mag = gen_limit (mag, -GEN_MAG_MAX, GEN_MAG_MAX);
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen0.p->pulse.mag = mag;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -745,7 +889,10 @@ void SetTXAPreGenPulseMag (int channel, double mag)
 PORT
 void SetTXAPreGenPulseFreq (int channel, double freq)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (freq)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
+	freq = gen_limit (freq, GEN_PULSE_FMIN, DBL_MAX);
 	txa[channel].gen0.p->pulse.pf = freq;
 	calc_pulse (txa[channel].gen0.p);
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -754,7 +901,10 @@ void SetTXAPreGenPulseFreq (int channel, double freq)
 PORT
 void SetTXAPreGenPulseDutyCycle (int channel, double dc)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (dc)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
+	dc = gen_limit (dc, 0.0, 1.0);
 	txa[channel].gen0.p->pulse.pdutycycle = dc;
 	calc_pulse (txa[channel].gen0.p);
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -763,6 +913,8 @@ void SetTXAPreGenPulseDutyCycle (int channel, double dc)
 PORT
 void SetTXAPreGenPulseToneFreq (int channel, double freq)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (freq)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen0.p->pulse.tf = freq;
 	calc_pulse (txa[channel].gen0.p);
@@ -772,17 +924,19 @@ void SetTXAPreGenPulseToneFreq (int channel, double freq)
 PORT
 void SetTXAPreGenPulseTransition (int channel, double transtime)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (transtime)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
+	transtime = gen_limit (transtime, 0.0, GEN_PULSE_TMAX);
 	txa[channel].gen0.p->pulse.ptranstime = transtime;
 	calc_pulse (txa[channel].gen0.p);
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
-// 'PostGen', gen1
-
 PORT
 void SetTXAPostGenRun (int channel, int run)
 {
+	if (!unit_open (channel, 1)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen1.p->run = run;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -791,6 +945,7 @@ void SetTXAPostGenRun (int channel, int run)
 PORT
 void SetTXAPostGenMode (int channel, int mode)
 {
+	if (!unit_open (channel, 1)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen1.p->mode = mode;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -799,6 +954,9 @@ void SetTXAPostGenMode (int channel, int mode)
 PORT
 void SetTXAPostGenToneMag (int channel, double mag)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (mag)) return;
+	mag = gen_limit (mag, -GEN_MAG_MAX, GEN_MAG_MAX);
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen1.p->tone.mag = mag;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -807,6 +965,8 @@ void SetTXAPostGenToneMag (int channel, double mag)
 PORT
 void SetTXAPostGenToneFreq (int channel, double freq)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (freq)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen1.p->tone.freq = freq;
 	calc_tone (txa[channel].gen1.p);
@@ -816,6 +976,10 @@ void SetTXAPostGenToneFreq (int channel, double freq)
 PORT
 void SetTXAPostGenTTMag (int channel, double mag1, double mag2)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (mag1) || !is_finite (mag2)) return;
+	mag1 = gen_limit (mag1, -GEN_MAG_MAX, GEN_MAG_MAX);
+	mag2 = gen_limit (mag2, -GEN_MAG_MAX, GEN_MAG_MAX);
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen1.p->tt.mag1 = mag1;
 	txa[channel].gen1.p->tt.mag2 = mag2;
@@ -825,6 +989,8 @@ void SetTXAPostGenTTMag (int channel, double mag1, double mag2)
 PORT
 void SetTXAPostGenTTFreq (int channel, double freq1, double freq2)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (freq1) || !is_finite (freq2)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen1.p->tt.f1 = freq1;
 	txa[channel].gen1.p->tt.f2 = freq2;
@@ -835,6 +1001,9 @@ void SetTXAPostGenTTFreq (int channel, double freq1, double freq2)
 PORT
 void SetTXAPostGenSweepMag (int channel, double mag)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (mag)) return;
+	mag = gen_limit (mag, -GEN_MAG_MAX, GEN_MAG_MAX);
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen1.p->sweep.mag = mag;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -843,6 +1012,8 @@ void SetTXAPostGenSweepMag (int channel, double mag)
 PORT
 void SetTXAPostGenSweepFreq (int channel, double freq1, double freq2)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (freq1) || !is_finite (freq2)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen1.p->sweep.f1 = freq1;
 	txa[channel].gen1.p->sweep.f2 = freq2;
@@ -853,6 +1024,8 @@ void SetTXAPostGenSweepFreq (int channel, double freq1, double freq2)
 PORT
 void SetTXAPostGenSweepRate (int channel, double rate)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (rate)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].gen1.p->sweep.sweeprate = rate;
 	calc_sweep (txa[channel].gen1.p);
@@ -862,6 +1035,9 @@ void SetTXAPostGenSweepRate (int channel, double rate)
 PORT
 void SetTXAPostGenPulseMag(int channel, double mag)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (mag)) return;
+	mag = gen_limit (mag, -GEN_MAG_MAX, GEN_MAG_MAX);
 	EnterCriticalSection(&ch[channel].csDSP);
 	txa[channel].gen1.p->pulse.mag = mag;
 	LeaveCriticalSection(&ch[channel].csDSP);
@@ -870,7 +1046,10 @@ void SetTXAPostGenPulseMag(int channel, double mag)
 PORT
 void SetTXAPostGenPulseFreq(int channel, double freq)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (freq)) return;
 	EnterCriticalSection(&ch[channel].csDSP);
+	freq = gen_limit (freq, GEN_PULSE_FMIN, DBL_MAX);
 	txa[channel].gen1.p->pulse.pf = freq;
 	calc_pulse(txa[channel].gen1.p);
 	LeaveCriticalSection(&ch[channel].csDSP);
@@ -879,7 +1058,10 @@ void SetTXAPostGenPulseFreq(int channel, double freq)
 PORT
 void SetTXAPostGenPulseDutyCycle(int channel, double dc)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (dc)) return;
 	EnterCriticalSection(&ch[channel].csDSP);
+	dc = gen_limit (dc, 0.0, 1.0);
 	txa[channel].gen1.p->pulse.pdutycycle = dc;
 	calc_pulse(txa[channel].gen1.p);
 	LeaveCriticalSection(&ch[channel].csDSP);
@@ -888,6 +1070,8 @@ void SetTXAPostGenPulseDutyCycle(int channel, double dc)
 PORT
 void SetTXAPostGenPulseToneFreq(int channel, double freq)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (freq)) return;
 	EnterCriticalSection(&ch[channel].csDSP);
 	txa[channel].gen1.p->pulse.tf = freq;
 	calc_pulse(txa[channel].gen1.p);
@@ -897,7 +1081,10 @@ void SetTXAPostGenPulseToneFreq(int channel, double freq)
 PORT
 void SetTXAPostGenPulseTransition(int channel, double transtime)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (transtime)) return;
 	EnterCriticalSection(&ch[channel].csDSP);
+	transtime = gen_limit (transtime, 0.0, GEN_PULSE_TMAX);
 	txa[channel].gen1.p->pulse.ptranstime = transtime;
 	calc_pulse(txa[channel].gen1.p);
 	LeaveCriticalSection(&ch[channel].csDSP);
@@ -906,6 +1093,7 @@ void SetTXAPostGenPulseTransition(int channel, double transtime)
 PORT
 void SetTXAPostGenPulseIQout(int channel, int IQout)
 {
+	if (!unit_open (channel, 1)) return;
 	EnterCriticalSection(&ch[channel].csDSP);
 	txa[channel].gen1.p->pulse.IQout = IQout;
 	LeaveCriticalSection(&ch[channel].csDSP);
@@ -914,8 +1102,10 @@ void SetTXAPostGenPulseIQout(int channel, int IQout)
 PORT
 void SetTXAPostGenTTPulseMag(int channel, double mag1, double mag2)
 {
-	// defaults are 0.5/0.5
-	// total must not exceed 1.0
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (mag1) || !is_finite (mag2)) return;
+	mag1 = gen_limit (mag1, -GEN_MAG_MAX, GEN_MAG_MAX);
+	mag2 = gen_limit (mag2, -GEN_MAG_MAX, GEN_MAG_MAX);
 	EnterCriticalSection(&ch[channel].csDSP);
 	txa[channel].gen1.p->ttpulse.mag1 = mag1;
 	txa[channel].gen1.p->ttpulse.mag2 = mag2;
@@ -925,7 +1115,10 @@ void SetTXAPostGenTTPulseMag(int channel, double mag1, double mag2)
 PORT
 void SetTXAPostGenTTPulseFreq(int channel, double freq)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (freq)) return;
 	EnterCriticalSection(&ch[channel].csDSP);
+	freq = gen_limit (freq, GEN_PULSE_FMIN, DBL_MAX);
 	txa[channel].gen1.p->ttpulse.pf = freq;
 	calc_ttpulse(txa[channel].gen1.p);
 	LeaveCriticalSection(&ch[channel].csDSP);
@@ -934,7 +1127,10 @@ void SetTXAPostGenTTPulseFreq(int channel, double freq)
 PORT
 void SetTXAPostGenTTPulseDutyCycle(int channel, double dc)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (dc)) return;
 	EnterCriticalSection(&ch[channel].csDSP);
+	dc = gen_limit (dc, 0.0, 1.0);
 	txa[channel].gen1.p->ttpulse.pdutycycle = dc;
 	calc_ttpulse(txa[channel].gen1.p);
 	LeaveCriticalSection(&ch[channel].csDSP);
@@ -943,6 +1139,8 @@ void SetTXAPostGenTTPulseDutyCycle(int channel, double dc)
 PORT
 void SetTXAPostGenTTPulseToneFreq(int channel, double freq1, double freq2)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (freq1) || !is_finite (freq2)) return;
 	GEN a = txa[channel].gen1.p;
 	EnterCriticalSection(&ch[channel].csDSP);
 	a->ttpulse.tf1 = freq1;
@@ -954,7 +1152,10 @@ void SetTXAPostGenTTPulseToneFreq(int channel, double freq1, double freq2)
 PORT
 void SetTXAPostGenTTPulseTransition(int channel, double transtime)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (transtime)) return;
 	EnterCriticalSection(&ch[channel].csDSP);
+	transtime = gen_limit (transtime, 0.0, GEN_PULSE_TMAX);
 	txa[channel].gen1.p->ttpulse.ptranstime = transtime;
 	calc_ttpulse(txa[channel].gen1.p);
 	LeaveCriticalSection(&ch[channel].csDSP);
@@ -963,6 +1164,7 @@ void SetTXAPostGenTTPulseTransition(int channel, double transtime)
 PORT
 void SetTXAPostGenTTPulseIQout(int channel, int IQout)
 {
+	if (!unit_open (channel, 1)) return;
 	EnterCriticalSection(&ch[channel].csDSP);
 	txa[channel].gen1.p->ttpulse.IQout = IQout;
 	LeaveCriticalSection(&ch[channel].csDSP);
@@ -971,6 +1173,9 @@ void SetTXAPostGenTTPulseIQout(int channel, int IQout)
 PORT
 void SetTXAPostGenNoiseMag(int channel, double mag)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (mag)) return;
+	mag = gen_limit (mag, -GEN_MAG_MAX, GEN_MAG_MAX);
 	EnterCriticalSection(&ch[channel].csDSP);
 	txa[channel].gen1.p->noise.mag = mag;
 	LeaveCriticalSection(&ch[channel].csDSP);

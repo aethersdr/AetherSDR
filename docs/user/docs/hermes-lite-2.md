@@ -213,7 +213,7 @@ The rows are in the order the radio runs them:
 - **ROT** (phase rotator), with **Corner** (50 to 2000 Hz) and **Stages** (1 to 16). It runs first.
 - **EQ** switches the radio's EQ on. It uses the **TX** bands of the [EQ applet](./tx-controls.md#using-the-eq-applet); there is one set of bands. **Open EQ** opens that applet.
 - **LVLR** (leveler), with **Max gain** (0 to 20 dB) and **Decay** (1 to 5000 ms). **Hang** is dimmed: the radio's leveler has none.
-- **CFC** (continuous frequency compressor), with its curve shown read-only and in words, and **Pre-comp** (0 to 16 dB). The CFC adds about 330 ms of delay (calculated): it works on a 16384-sample window at 48 kHz.
+- **CFC** (continuous frequency compressor), with its curve shown read-only and in words, and **Pre-comp** (0 to 16 dB). The CFC adds about 75 ms of delay (calculated): it works on a 4096-sample window at 48 kHz.
 - **COMP** (compressor), with **Level** (0 to 20 dB).
 - **CESSB** is dimmed. It is not offered: with the HL2's minimum-phase SSB filter it changes nothing measurable.
 

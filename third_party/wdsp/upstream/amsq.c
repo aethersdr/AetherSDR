@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013 Warren Pratt, NR0V
+Copyright (C) 2013, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,50 +20,61 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
 
-void compute_slews(AMSQ a)
+typedef struct _amsq
 {
-	int i;
-	double delta, theta;
-	delta = PI / (double)a->ntup;
-	theta = 0.0;
-	for (i = 0; i <= a->ntup; i++)
-	{
-		a->cup[i] = a->muted_gain + (1.0 - a->muted_gain) * 0.5 * (1.0 - cos (theta));
-		theta += delta;
-	}
-	delta = PI / (double)a->ntdown;
-	theta = 0.0;
-	for (i = 0; i <= a->ntdown; i++)
-	{
-		a->cdown[i] = a->muted_gain + (1.0 - a->muted_gain) * 0.5 * (1.0 + cos (theta));
-		theta += delta;
-	}
+	int run;							// 0 if squelch system is OFF; 1 if it's ON
+	int size;							// size of input/output buffers
+	double* in;							// squelch input signal buffer
+	double* out;						// squelch output signal buffer
+	double* trigger;					// pointer to trigger data source
+	double* trigsig;					// buffer containing trigger signal
+	double rate;						// sample rate
+	double avtau;						// time constant for averaging noise
+	double avm;						
+	double onem_avm;
+	double avsig;
+	int state;							// state machine control
+	int count;
+	double tup;
+	double tdown;
+	int ntup;
+	int ntdown;
+	double* cup;
+	double* cdown;
+	double tail_thresh;
+	double unmute_thresh;
+	double min_tail;
+	double max_tail;
+	double muted_gain;
+} amsq, *AMSQ;
+
+static void compute_slews(AMSQ a)
+{
+	cosine_ramp (a->cup,   a->ntup,   a->muted_gain, 0);
+	cosine_ramp (a->cdown, a->ntdown, a->muted_gain, 1);
 }
 
-void calc_amsq(AMSQ a)
+static void calc_amsq(AMSQ a)
 {
-	// signal averaging
 	a->trigsig = (double *)malloc0(a->size * sizeof(complex));
 	a->avm = exp(-1.0 / (a->rate * a->avtau));
 	a->onem_avm = 1.0 - a->avm;
 	a->avsig = 0.0;
-	// level change
 	a->ntup = (int)(a->tup * a->rate);
 	a->ntdown = (int)(a->tdown * a->rate);
 	a->cup = (double *)malloc0((a->ntup + 1) * sizeof(double));
 	a->cdown = (double *)malloc0((a->ntdown + 1) * sizeof(double));
 	compute_slews(a);
-	// control
 	a->state = 0;
 }
 
-void decalc_amsq (AMSQ a)
+static void decalc_amsq (AMSQ a)
 {
 	_aligned_free (a->cdown);
 	_aligned_free (a->cup);
@@ -201,15 +212,10 @@ void setSize_amsq (AMSQ a, int size)
 	calc_amsq (a);
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
-
 PORT
 void SetRXAAMSQRun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].amsq.p->run = run;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -218,6 +224,8 @@ void SetRXAAMSQRun (int channel, int run)
 PORT
 void SetRXAAMSQThreshold (int channel, double threshold)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (threshold)) return;
 	double thresh = pow (10.0, threshold / 20.0);
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].amsq.p->tail_thresh = 0.9 * thresh;
@@ -228,6 +236,8 @@ void SetRXAAMSQThreshold (int channel, double threshold)
 PORT
 void SetRXAAMSQMaxTail (int channel, double tail)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (tail)) return;
 	AMSQ a;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a = rxa[channel].amsq.p;
@@ -236,15 +246,10 @@ void SetRXAAMSQMaxTail (int channel, double tail)
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
-/********************************************************************************************************
-*																										*
-*											TXA Properties												*
-*																										*
-********************************************************************************************************/
-
 PORT
 void SetTXAAMSQRun (int channel, int run)
 {
+	if (!unit_open (channel, 1)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].amsq.p->run = run;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -252,7 +257,9 @@ void SetTXAAMSQRun (int channel, int run)
 
 PORT
 void SetTXAAMSQMutedGain (int channel, double dBlevel)
-{	// dBlevel is negative
+{
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (dBlevel)) return;
 	AMSQ a;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a = txa[channel].amsq.p;
@@ -264,6 +271,8 @@ void SetTXAAMSQMutedGain (int channel, double dBlevel)
 PORT
 void SetTXAAMSQThreshold (int channel, double threshold)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (threshold)) return;
 	double thresh = pow (10.0, threshold / 20.0);
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].amsq.p->tail_thresh = 0.9 * thresh;

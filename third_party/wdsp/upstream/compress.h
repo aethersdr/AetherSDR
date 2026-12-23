@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2011, 2013 Warren Pratt, NR0V
+Copyright (C) 2011, 2013, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,25 +20,14 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #ifndef _compressor_h
 #define _compressor_h
 
-typedef struct _compressor
-{
-	int run;
-	int buffsize;
-	double *inbuff;
-	double *outbuff;
-	double gain;
-	// AetherSDR patch 25: act as at unity gain without the clip (no gain, no
-	// clip) while run stays 1, so bp1 stays in the chain. create_compressor's
-	// malloc0 starts it at 0.
-	int bypass;
-} compressor, *COMPRESSOR;
+typedef struct _compressor* COMPRESSOR;
 
 extern void xcompressor (COMPRESSOR a);
 
@@ -59,11 +48,9 @@ extern void setSamplerate_compressor (COMPRESSOR a, int rate);
 
 extern void setSize_compressor (COMPRESSOR a, int size);
 
-// TXA Properties
+extern int getRun_compressor (COMPRESSOR a);
 
-extern __declspec (dllexport) void SetTXACompressorRun (int channel, int run);
-
-extern __declspec (dllexport) void SetTXACompressorGain (int channel, double gain);
+extern int* getRunPtr_compressor (COMPRESSOR a);
 
 // AetherSDR patch 25
 extern __declspec (dllexport) void SetTXACompressorBypass (int channel, int bypass);
