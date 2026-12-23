@@ -7,7 +7,9 @@
 #include "SharedTxMeterSelection.h"
 
 #include <QElapsedTimer>
+#include <QFont>
 #include <QPixmap>
+#include <QRect>
 #include <QString>
 #include <QTimer>
 #include <QWidget>
@@ -62,6 +64,14 @@ class CrossNeedleMeterWidget : public QWidget {
     const CrossNeedleMeterGeometry &geometry() const { return m_geometry; }
     QString accessibleValueText() const;
     TxPowerQualifier txPowerQualifier() const { return m_txQualifier; }
+    // The forward unit's text box in widget coordinates, its font (in design
+    // pixels) and the design-to-widget scale, for tests.
+    struct PaintedTextForTest {
+        QRect box;
+        QFont font;
+        qreal scale{1.0};
+    };
+    PaintedTextForTest forwardUnitTextForTest() const;
 
   public slots:
     void setTxPowers(float forwardWatts, float reflectedWatts);
@@ -97,6 +107,8 @@ class CrossNeedleMeterWidget : public QWidget {
 
   private:
     QRectF fittedDesignRect() const;
+    QFont unitFont() const;          // the "(W)" units, in design pixels
+    QRectF forwardUnitBox() const;  // design coordinates
     void applyDesignTransform(QPainter &painter) const;
     void rebuildStaticLayer();
     void drawFaceBackground(QPainter &painter, const QRectF &face) const;
