@@ -297,6 +297,16 @@ struct IcomCivBackendTestAccess {
         frame.data = std::move(data);
         b.onCivFrame(frame, generation);
     }
+    static void duplexReply(IcomCivBackend& b, std::vector<std::uint8_t> data)
+    {
+        b.m_sessionGeneration = 1;
+        CivFrame frame;
+        frame.from = b.m_model->civAddress;
+        frame.to = kControllerAddress;
+        frame.cmd = cmd::kDuplex;
+        frame.data = std::move(data);
+        b.onCivFrame(frame, 1);
+    }
     static bool antennaReads(IcomCivBackend& b, bool startup)
     {
         b.m_controlPollPhase = 2; // next tick is the three-second controls group
@@ -929,6 +939,42 @@ int main(int argc, char** argv)
         check(!caps.canTransmit && !caps.speechProcessorControl && !caps.voxControl
                   && !caps.txMonitorControl,
               "an unidentified (receive-only) Icom declares no PROC, VOX or monitor");
+    }
+    // #8151: with DUP off, an IC-9700 answers the 0F read with 0F 00.
+    for (const char* name : {"IC-705", "IC-9700"}) {
+        const auto* model = modelForName(name);
+        check(model != nullptr, "duplex read test model resolves");
+        if (!model) { continue; }
+        IcomCivBackend b;
+        IcomCivBackendTestAccess::prepareSession(b, *model);
+        QString direction;
+        int publications = 0;
+        QObject::connect(&b, &IRadioBackend::sliceChanged, [&](int, const SliceDelta& delta) {
+            if (delta.repeaterOffsetDir) { direction = *delta.repeaterOffsetDir; ++publications; }
+        });
+        IcomCivBackendTestAccess::duplexReply(b, {0x00});
+        check(publications == 0,
+              "0F 00 says nothing about duplex before the radio has reported a shift");
+        IcomCivBackendTestAccess::duplexReply(b, {0x12});
+        check(direction == "up", "0F 12 is DUP+");
+        IcomCivBackendTestAccess::duplexReply(b, {0x00});
+        check(direction == "simplex", "0F 00 after a reported shift is DUP off");
+        IcomCivBackendTestAccess::duplexReply(b, {0x11});
+        check(direction == "down", "0F 11 is DUP-");
+        IcomCivBackendTestAccess::duplexReply(b, {0x10});
+        check(direction == "simplex", "0F 10 is still simplex");
+        IcomCivBackendTestAccess::duplexReply(b, {0x12});
+        const int before = publications;
+        IcomCivBackendTestAccess::duplexReply(b, {0x01});
+        IcomCivBackendTestAccess::duplexReply(b, {0x00, 0x00});
+        IcomCivBackendTestAccess::duplexReply(b, {});
+        check(publications == before && direction == "up",
+              "split-on and malformed 0F replies leave the shift alone");
+        b.disconnectRadio();
+        IcomCivBackendTestAccess::prepareSession(b, *model);
+        IcomCivBackendTestAccess::duplexReply(b, {0x00});
+        check(publications == before,
+              "a new session must see a shift again before 0F 00 counts");
     }
     for (const char* name : {"IC-7300MK2", "IC-705", "IC-9700"}) {
         const auto* model = modelForName(name);
