@@ -1147,6 +1147,9 @@ void SMeterWidget::paintEvent(QPaintEvent*)
         const int valueX = qRound(faceRight) - vfm.horizontalAdvance(valText)
             - m_geometry.readout.sideMarginPixels;
         p.drawText(valueX, valueBaseline, valText);
+        m_txValueText = {QRect(valueX, valueBaseline - vfm.ascent(), vfm.horizontalAdvance(valText),
+                               vfm.height()),
+                         valFont};
         if (m_txMode == TxMode::Power && m_txQualifier == TxPowerQualifier::Estimated) {
             // An estimate carries a small, low-contrast approximately-equal
             // sign before the watts, in the source label's font and colour.
@@ -1157,6 +1160,7 @@ void SMeterWidget::paintEvent(QPaintEvent*)
             p.drawText(valueX - sfm.horizontalAdvance(mark) - gap, valueBaseline, mark);
         }
     } else {
+        m_txValueText = {};
         // RX mode: show source label (center), S-units (left), dBm (right)
         if (unavailableRxScale) {
             const QString sourceLabel = unavailableRxMeterLabel();

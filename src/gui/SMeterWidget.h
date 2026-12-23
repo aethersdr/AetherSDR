@@ -4,7 +4,9 @@
 #include <limits>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QFont>
 #include <QPixmap>
+#include <QRect>
 #include <QString>
 
 #include "AnalogMeterFaceTheme.h"
@@ -44,6 +46,13 @@ public:
     AnalogMeterFaceTheme faceTheme() const { return m_faceTheme; }
     QString faceThemeId() const;
     QString accessibleValueText() const;
+    // Where the last paint put the TX value text (the box of its font, in
+    // widget coordinates; empty when no TX value was painted) and its font.
+    struct PaintedTextForTest {
+        QRect box;
+        QFont font;
+    };
+    PaintedTextForTest txValueTextForTest() const { return m_txValueText; }
 
     // Let a detached meter consume its resizable window while preserving the
     // compact fixed-height sidebar layout when docked.
@@ -193,6 +202,7 @@ private:
     TxPowerQualifier m_txQualifier{TxPowerQualifier::None};
     bool txSwrShown() const { return m_txQualifier == TxPowerQualifier::None; }
     QString m_unqualifiedDescription;  // restored when the qualifier is cleared
+    PaintedTextForTest m_txValueText;  // last painted TX value text, for tests
     int  m_lastMaxWatts{-1};
     bool m_lastHasAmplifier{false};
     bool m_havePowerScale{false};
