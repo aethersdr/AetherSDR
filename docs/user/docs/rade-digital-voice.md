@@ -53,7 +53,7 @@ To transmit in RAD2, make its slice the **TX slice**. If TX is on another slice,
 
 RAD2 always transmits from the microphone selected in AetherSDR, even when the radio's mic source is set to another input. While the RAD2 slice is the TX slice, the mic level slider and level gauge in the P/CW applet are for that microphone, whatever the mic source. When TX is on another slice, they go back to the selected source. [AetherTX](./aetherial-audio.md) processing doesn't apply to RAD2.
 
-When you unkey, the transmitter stays on for a fraction of a second while the end of your over goes out.
+When you unkey, the transmitter stays on for a fraction of a second while the end of your over goes out. That doesn't happen if you release a PTT connected to the radio itself, or if an interlock or time-out stops the transmission: transmit then ends at once, without the end-of-over signal.
 
 ### Read sync and SNR
 
