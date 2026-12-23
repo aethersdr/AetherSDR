@@ -5097,10 +5097,14 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         auto* s = &m_radioModel.spotModel();
         const bool showMemories =
             AppSettings::instance().value("IsMemorySpotsEnabled", "False").toString() == "True";
+        const QHash<int, int> duplicates = s->duplicateSpots();
         QVector<SpectrumWidget::SpotMarker> markers;
         for (const auto& spot : s->spots()) {
             if (spot.source == "Memory" && !showMemories)
                 continue;
+            if (duplicates.contains(spot.index)) {
+                continue;
+            }
             qint64 tsMs = 0;
             if (spot.source != "Memory") {
                 tsMs = (spot.timestamp.isValid() && spot.timestamp.toMSecsSinceEpoch() > 0)
@@ -6155,7 +6159,11 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             }
         }
     });
-    connect(sw, &SpectrumWidget::spotRemoveRequested, this, [this](int spotIndex) {
+    connect(sw, &SpectrumWidget::spotRemoveRequested, this, [this, sw](int spotIndex) {
+        const QList<int> duplicates = m_radioModel.spotModel().duplicateSpots().keys(spotIndex);
+        for (int duplicate : duplicates) {
+            emit sw->spotRemoveRequested(duplicate);
+        }
         // Only a radio-owned spot reaches the wire. Passive-local and
         // TCI-injected spots are client-side and are dropped from the model
         // here; TCI IDs are positive (TciProtocol::cmdSpot, from 10000 up),
