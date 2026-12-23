@@ -1270,6 +1270,7 @@ set(CORE_SOURCES
     src/core/QrzClient.cpp
     src/core/CallsignLookupService.cpp
     src/core/RttyDecoder.cpp
+    src/core/FldigiRttyDemod.cpp
     src/core/VoiceSignalDetector.cpp
     src/core/SpectrogramBuffer.cpp
     src/core/SignalClassifier.cpp
@@ -3526,7 +3527,8 @@ if(FFTW3_FOUND)
 endif()
 
 target_sources(aethercore PRIVATE src/models/CwRxModel.cpp src/models/CwRxModel.h)
-target_sources(aethercore PRIVATE src/models/RttyRxModel.cpp src/models/RttyRxModel.h)
+target_sources(aethercore PRIVATE src/models/RttyRxModel.cpp src/models/RttyRxModel.h
+    src/models/FldigiRttyRxBackend.cpp src/models/FldigiRttyRxBackend.h)
 
 # Neural CW receive decoders (RFC #4817): built wherever ONNX Runtime is found
 # (Apple Silicon, Linux, Windows; the pinned runtime has no Intel-macOS build).

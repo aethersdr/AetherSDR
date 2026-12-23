@@ -1,4 +1,5 @@
 #include "RttyRxModel.h"
+#include "FldigiRttyRxBackend.h"
 #include "core/RttyDecoder.h"
 namespace AetherSDR {
 namespace {
@@ -25,6 +26,7 @@ private:
 std::unique_ptr<RttyRxBackend> makeBackend(const QString& key)
 {
     if (key == QLatin1String("aethersdr")) { return std::make_unique<AetherSdrRttyRxBackend>(); }
+    if (key == QLatin1String("fldigi")) { return std::make_unique<FldigiRttyRxBackend>(); }
     return {};
 }
 }
@@ -39,7 +41,7 @@ RttyRxModel::~RttyRxModel()
 }
 QStringList RttyRxModel::availableBackends()
 {
-    return {QStringLiteral("aethersdr")};
+    return {QStringLiteral("aethersdr"), QStringLiteral("fldigi")};
 }
 bool RttyRxModel::selectBackend(const QString& key)
 {
@@ -54,8 +56,14 @@ bool RttyRxModel::selectBackend(const QString& key)
     m_backend->setShiftHz(m_shiftHz);
     m_backend->setBaudRate(m_baud);
     m_backend->setReversePolarity(m_reverse);
+    m_backend->setOptions(m_options.value(key));
     bind();
     return true;
+}
+void RttyRxModel::setBackendOptions(const QString& key, const QVariantMap& options)
+{
+    m_options.insert(key, options);
+    if (key == m_key) { m_backend->setOptions(options); }
 }
 void RttyRxModel::bind()
 {

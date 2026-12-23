@@ -431,6 +431,8 @@ add_executable(rtty_decoder_pcm_test tests/rtty_decoder_pcm_test.cpp)
 target_link_libraries(rtty_decoder_pcm_test PRIVATE aethercore Qt6::Core)
 add_test(NAME rtty_decoder_pcm_test COMMAND rtty_decoder_pcm_test)
 set_tests_properties(rtty_decoder_pcm_test PROPERTIES TIMEOUT 30)
+add_test(NAME rtty_decoder_pcm_fldigi_test COMMAND rtty_decoder_pcm_test fldigi)
+set_tests_properties(rtty_decoder_pcm_fldigi_test PROPERTIES TIMEOUT 120)
 
 # RTTY copy benchmark: replays a recording through a pane decoder (RttyRxModel).
 # not registered: opt-in benchmark that needs a user-supplied recording, given as a path at run time.
@@ -8893,6 +8895,12 @@ add_executable(rtty_decode_settings_test tests/rtty_decode_settings_test.cpp)
 target_include_directories(rtty_decode_settings_test PRIVATE src tests)
 target_link_libraries(rtty_decode_settings_test PRIVATE aethercore Qt6::Core)
 add_test(NAME rtty_decode_settings_test COMMAND rtty_decode_settings_test)
+
+# RTTY receive-decoder selection (#7680): injected PCM, binds no sockets.
+add_executable(rtty_rx_model_test tests/rtty_rx_model_test.cpp)
+target_link_libraries(rtty_rx_model_test PRIVATE aethercore Qt6::Core)
+add_test(NAME rtty_rx_model_test COMMAND rtty_rx_model_test)
+set_tests_properties(rtty_rx_model_test PROPERTIES TIMEOUT 15)
 
 add_executable(cwx_local_keyer_drift_test
     tests/cwx_local_keyer_drift_test.cpp

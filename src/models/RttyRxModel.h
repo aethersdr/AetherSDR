@@ -1,7 +1,9 @@
 #pragma once
 #include "core/DecoderPcmAdapter.h"
 #include <QObject>
+#include <QHash>
 #include <QStringList>
+#include <QVariantMap>
 #include <memory>
 namespace AetherSDR {
 // Owner-thread interface for RTTY receive decoders. Implementations own their workers and
@@ -20,6 +22,8 @@ public:
     virtual void setShiftHz(int hz) = 0;
     virtual void setBaudRate(float baud) = 0;
     virtual void setReversePolarity(bool reverse) = 0;
+    // The backend's own settings; keys are the backend's.
+    virtual void setOptions(const QVariantMap&) {}
 signals:
     // RttyDecoder's contracts: confidence 0.5 (the two tones equal) to 1.0 (clean); statistics
     // about twice a second, and statsReset() just before a neutral statsUpdated(0, 0, false).
@@ -49,6 +53,8 @@ public slots:
     void setShiftHz(int hz) { m_shiftHz = hz; m_backend->setShiftHz(hz); }
     void setBaudRate(float baud) { m_baud = baud; m_backend->setBaudRate(baud); }
     void setReversePolarity(bool reverse) { m_reverse = reverse; m_backend->setReversePolarity(reverse); }
+    // Held per backend and handed to it whenever it is selected.
+    void setBackendOptions(const QString& key, const QVariantMap& options);
 signals:
     void textDecoded(const QString& text, float confidence);
     void statsUpdated(float level, float snrDb, bool locked);
@@ -62,5 +68,6 @@ private:
     int m_shiftHz = 170;
     float m_baud = 45.45f;
     bool m_reverse = false;
+    QHash<QString, QVariantMap> m_options;
 };
 }

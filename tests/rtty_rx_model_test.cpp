@@ -1,0 +1,163 @@
+// RttyRxModel (#7680): the RTTY pane's receive-decoder selection. Socket-free: PCM is
+// injected through PcmProducer -> DecoderPcmAdapter, as in rtty_decoder_pcm_test.
+
+#include "core/DecoderPcmAdapter.h"
+#include "models/RttyRxModel.h"
+
+#include <QCoreApplication>
+#include <QVariantMap>
+#include <QElapsedTimer>
+#include <QThread>
+
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <numbers>
+
+using namespace AetherSDR;
+
+namespace {
+
+int failures = 0;
+
+void check(bool ok, const char* what)
+{
+    std::printf("[%s] %s\n", ok ? " OK " : "FAIL", what);
+    if (!ok) { ++failures; }
+}
+
+bool pumpUntil(const std::function<bool()>& done)
+{
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (!done() && elapsed.elapsed() < 3000) {
+        QCoreApplication::processEvents();
+        QThread::msleep(1);
+    }
+    return done();
+}
+
+// CONSTRUCTED tones: 45.45-baud ITA2 in RTTY-mode audio (space above mark), 24 kHz mono.
+// `swapped` keys the same text with the two tones exchanged.
+QVector<float> rtty(const QVector<int>& codes, bool swapped, double tailSeconds = 0.35,
+                    int markHz = 2125, int spaceHz = 2295)
+{
+    QVector<float> samples;
+    double phase = 0;
+    auto append = [&](bool mark, double seconds) {
+        const int count = static_cast<int>(std::lround(24000 * seconds));
+        const double step = 2.0 * std::numbers::pi * ((mark != swapped) ? markHz : spaceHz) / 24000;
+        for (int i = 0; i < count; ++i) {
+            samples.append(static_cast<float>(0.5 * std::sin(phase)));
+            phase = std::fmod(phase + step, 2.0 * std::numbers::pi);
+        }
+    };
+    append(true, 0.25);
+    constexpr double bitSeconds = 1.0 / 45.45;
+    for (int code : codes) {
+        append(false, bitSeconds);
+        for (int bit = 0; bit < 5; ++bit) { append((code & (1 << bit)) != 0, bitSeconds); }
+        append(true, 1.5 * bitSeconds);
+    }
+    append(true, tailSeconds);
+    return samples;
+}
+
+}
+
+int main(int argc, char** argv)
+{
+    QCoreApplication app(argc, argv);
+
+    check(RttyRxModel::availableBackends()
+              == QStringList({QStringLiteral("aethersdr"), QStringLiteral("fldigi")}),
+          "the catalog lists the in-tree decoder first, then fldigi");
+
+    RttyRxModel model;
+    check(model.backendKey() == QStringLiteral("aethersdr"), "the in-tree decoder is the default");
+    check(!model.selectBackend(QStringLiteral("nope")) && model.backendKey() == QStringLiteral("aethersdr"),
+          "an unknown key changes nothing");
+
+    model.start();
+    check(model.isRunning(), "the selected decoder runs");
+    check(model.selectBackend(QStringLiteral("fldigi")) && model.backendKey() == QStringLiteral("fldigi")
+              && !model.isRunning(),
+          "selecting another decoder stops the running one; the caller starts the next");
+    model.start();
+    check(model.isRunning(), "the newly selected decoder starts");
+
+    // REV set while fldigi is selected must reach the in-tree decoder selected after it:
+    // a station sending the tones the other way round then copies.
+    model.setReversePolarity(true);
+    check(model.selectBackend(QStringLiteral("aethersdr")) && !model.isRunning(),
+          "selecting back stops fldigi");
+    QString decoded;
+    QObject::connect(&model, &RttyRxModel::textDecoded, &app,
+                     [&](const QString& text, float) { decoded += text; });
+    DecoderPcmAdapter adapter;
+    adapter.selectRoute(DecoderPcmAdapter::RouteLane::NativeSlice, 3);
+    PcmProducer producer;
+    producer.start(PcmPurpose::Slice, 3, {24000, PcmLayout::Mono});
+    model.start();
+    const QVector<float> samples = rtty({31, 10, 21, 10, 21}, true);
+    for (qsizetype off = 0; off < samples.size(); off += 1000) {
+        const std::optional<PcmFrame> frame = producer.produce(samples.mid(off, 1000));
+        const std::optional<DecoderPcmBlock> block = frame ? adapter.accept(*frame) : std::nullopt;
+        if (block) { model.feedPcmBlock(*block); }
+    }
+    pumpUntil([&] { return decoded.size() >= 4; });
+    model.stop();
+    check(decoded == QStringLiteral("RYRY"),
+          "REV set before a selection reaches the selected decoder: the reversed station copies");
+
+    int stream = 10;
+    const auto copy = [&](const QVariantMap& options, int markHz, int shiftHz,
+                          const QVector<int>& codes = {31, 10, 21, 10, 21}, const QString& expected = QStringLiteral("RYRY"),
+                          bool repeatTones = false) {
+        RttyRxModel fldigi;
+        if (!options.isEmpty()) { fldigi.setBackendOptions(QStringLiteral("fldigi"), options); }
+        fldigi.setMarkFreqHz(markHz);
+        fldigi.setShiftHz(shiftHz);
+        fldigi.selectBackend(QStringLiteral("fldigi"));
+        QString text;
+        QObject::connect(&fldigi, &RttyRxModel::textDecoded, &app,
+                         [&](const QString& t, float) { text += t; });
+        DecoderPcmAdapter fldigiAdapter;
+        fldigiAdapter.selectRoute(DecoderPcmAdapter::RouteLane::NativeSlice, ++stream);
+        PcmProducer fldigiProducer;
+        fldigiProducer.start(PcmPurpose::Slice, stream, {24000, PcmLayout::Mono});
+        fldigi.start();
+        // 1 s of tail: fldigi's path (resampler, 512-sample blocks, filter passes) holds back more.
+        const QVector<float> input = rtty(codes, false, 1.0, markHz, markHz + shiftHz);
+        for (qsizetype off = 0; off < input.size(); off += 1000) {
+            const std::optional<PcmFrame> frame = fldigiProducer.produce(input.mid(off, 1000));
+            const std::optional<DecoderPcmBlock> block = frame ? fldigiAdapter.accept(*frame) : std::nullopt;
+            if (block) { fldigi.feedPcmBlock(*block); }
+            if (repeatTones && off == input.size() / 2000 * 1000) {
+                // Wait until the worker is mid-signal, then hand it the values it already has.
+                pumpUntil([&] { return text.size() >= 2; });
+                fldigi.setMarkFreqHz(markHz);
+                fldigi.setShiftHz(shiftHz);
+                fldigi.setBaudRate(45.45f);
+                fldigi.setReversePolarity(false);
+            }
+        }
+        pumpUntil([&] { return text.contains(expected, Qt::CaseInsensitive); });
+        fldigi.stop();
+        return text;
+    };
+    check(copy({{QStringLiteral("lowercase"), true}}, 2125, 170) == QStringLiteral("ryry"),
+          "fldigi: its settings, set before the selection, reach it");
+    check(copy({}, 2125, 170, {27, 17}, QStringLiteral("\"")) == QStringLiteral("\"")
+              && copy({{QStringLiteral("ita2Figures"), true}}, 2125, 170, {27, 17}, QStringLiteral("+"))
+                  == QStringLiteral("+"),
+          "fldigi: US-TTY figures by default, ITA2 when set");
+    check(copy({}, 2125, 170, QVector<int>(12, 10), QString(12, QLatin1Char('R')), true)
+              == QString(12, QLatin1Char('R')),
+          "fldigi: setting unchanged tones does not restart it mid-signal");
+    check(copy({}, 2210, 850).endsWith(QStringLiteral("RYRY")),
+          "fldigi: a tone above 3000 Hz is decoded where the slice puts it");
+
+    std::printf("%s (%d failures)\n", failures ? "FAIL" : "OK", failures);
+    return failures ? 1 : 0;
+}

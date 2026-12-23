@@ -6,6 +6,7 @@
 //     --shift <hz>     space = Mark + Shift in RTTY-mode audio (default 170)
 //     --baud <baud>    default 45.45
 //     --rev            REV: read the space tone as mark
+//     --option k=v     a setting of the selected backend (repeatable), e.g. afc=false
 //     --out <file>     the decoded text, exactly as emitted
 //     --scores <file>  one line per text delivery: confidence, then the text (C-escaped)
 //     --list           print the available backends and exit
@@ -25,6 +26,7 @@
 #include <QFile>
 #include <QStringList>
 #include <QThread>
+#include <QVariantMap>
 
 #include <algorithm>
 #include <cstdint>
@@ -135,7 +137,7 @@ QByteArray escaped(const QString& text)
 
 int usage()
 {
-    std::fprintf(stderr, "usage: rtty_replay [--backend k] [--mark hz] [--shift hz] [--baud b] [--rev]\n"
+    std::fprintf(stderr, "usage: rtty_replay [--backend k] [--mark hz] [--shift hz] [--baud b] [--rev] [--option k=v]\n"
                          "                   [--out file] [--scores file] [--list] <in.wav|in.f32>\n");
     return 2;
 }
@@ -147,6 +149,7 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     const QStringList args = app.arguments().mid(1);
     QString backend, input, outPath, scoresPath;
+    QVariantMap options;
     int mark = 2125, shift = 170;
     float baud = 45.45f;
     bool rev = false;
@@ -162,6 +165,12 @@ int main(int argc, char** argv)
         else if (a == "--shift") { shift = next().toInt(); }
         else if (a == "--baud") { baud = next().toFloat(); }
         else if (a == "--rev") { rev = true; }
+        else if (a == "--option") {
+            const QString kv = next();
+            const qsizetype eq = kv.indexOf('=');
+            if (eq <= 0) { return usage(); }
+            options.insert(kv.left(eq), kv.mid(eq + 1));
+        }
         else if (a == "--out") { outPath = next(); }
         else if (a == "--scores") { scoresPath = next(); }
         else if (a.startsWith("--") || !input.isEmpty()) { return usage(); }
@@ -186,6 +195,7 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "backend '%s' not available (--list)\n", qPrintable(backend));
         return 2;
     }
+    if (!options.isEmpty()) { model.setBackendOptions(model.backendKey(), options); }
     QString decoded;
     QByteArray scores;
     std::vector<float> snrs;
@@ -235,8 +245,10 @@ int main(int argc, char** argv)
         }
         model.feedPcmBlock(*block);
     }
+    // A decoder's own delay (fldigi: resampler, filter passes, a part block) may hold back up to
+    // 1 s of readings; the drain below lets it finish.
     const long allHalves = long(frames / halfSecond);
-    if (!pumpUntil([&] { return decodedHalves() >= allHalves; }, 10000)) {
+    if (!pumpUntil([&] { return decodedHalves() >= allHalves - 2; }, 10000)) {
         std::fprintf(stderr, "decoder did not finish (%ld of %ld readings)\n", decodedHalves(), allHalves);
         return 3;
     }
