@@ -1699,8 +1699,8 @@ changes, and it is not evidence for or against a build change.
    radio's own FreeDV waveform (`FDVU`/`FDVL`) in a V2 build, including `RAD2` on another slice at the
    same time, when `RAD2` has the applet; double-clicking a station in FreeDV Reporter and clicking a
    FreeDV spot, which select `RAD2` where the radio offers it while SpotHub's **Auto** is on; and the
-   `global.rade` MIDI action, which selects `RAD2` on the active slice and, turned off, returns the
-   slice to its earlier mode.
+   `global.rade` MIDI action, which selects `RAD2` on the TX slice, or on the active slice while a
+   SPLIT badge shows, and, turned off, returns the slice to its earlier mode.
    Also the P/CW mic slider and level gauge in `RAD2`, and the VFO quick-mode buttons.
 7. **FreeDV Reporter on air** as `RADEV2` (§9.3): our station's transmit state shown, and a received
    station reported before its callsign decodes. Reports with a callsign are done, both ways
