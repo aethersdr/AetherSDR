@@ -42,6 +42,7 @@
 #include "ReceiveCaptureAction.h"
 #include "PanadapterMessageOverlay.h"
 #include "PanadapterStack.h"
+#include "RadioMessagePresenter.h"
 #include "RadioSetupDialog.h"
 #include "GpsLocationDialog.h"
 #include "RxApplet.h"
@@ -125,6 +126,7 @@ namespace AetherSDR {
 
 void MainWindow::wireStatusBarMessages()
 {
+    m_radioMessagePresenter = new RadioMessagePresenter(this);
     auto* messageOverlay = new StatusBarMessageOverlay(statusBar(), m_panStack);
     connect(this, &MainWindow::agentActivityChanged,
             messageOverlay, &StatusBarMessageOverlay::setAgentActivity);
