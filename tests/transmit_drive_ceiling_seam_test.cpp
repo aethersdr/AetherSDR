@@ -15,7 +15,9 @@
 #include "core/backends/hl2/MetisClient.h"
 #include "core/backends/hl2/MetisProtocol.h"
 #include "core/backends/icom/IcomCivBackend.h"
+#ifdef AETHER_BACKEND_RTL
 #include "core/backends/rtl/RtlSdrBackend.h"
+#endif
 #include "core/backends/sim/SimBackend.h"
 #include "models/RadioModel.h"
 #include "models/TransmitModel.h"
@@ -245,11 +247,14 @@ void backendWithoutMapping()
     icom::IcomCivBackend icom;
     anan::AnanBackend anan;
     SimBackend sim;
-    rtl::RtlSdrBackend rtl;
     check(!flex.capabilities().transmitDriveCeiling && !icom.capabilities().transmitDriveCeiling
-              && !anan.capabilities().transmitDriveCeiling && !sim.capabilities().transmitDriveCeiling
-              && !rtl.capabilities().transmitDriveCeiling,
-          "Flex, Icom, ANAN, simulator and RTL declare no watts-to-drive mapping");
+              && !anan.capabilities().transmitDriveCeiling && !sim.capabilities().transmitDriveCeiling,
+          "Flex, Icom, ANAN and simulator declare no watts-to-drive mapping");
+#ifdef AETHER_BACKEND_RTL
+    // Optional backend: built only where librtlsdr is found.
+    rtl::RtlSdrBackend rtl;
+    check(!rtl.capabilities().transmitDriveCeiling, "nor does RTL");
+#endif
 }
 
 }  // namespace
