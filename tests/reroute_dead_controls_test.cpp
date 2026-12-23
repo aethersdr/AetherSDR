@@ -873,6 +873,31 @@ void testReceiveDspRecordDecidesNrAndAnfInTheSliceMode()
     RerouteDeadControlsTestAccess::useCommandPlane(narrowed.radio, nullptr);
 }
 
+void testTciRefusalReportsTheSliceState()
+{
+    Fixture f(declareHostNrAndAnf);
+    TciProtocol tci(&f.radio);
+    const auto told = [&tci](const char* command) {
+        (void)tci.handleCommand(QString::fromLatin1(command));
+        QCoreApplication::processEvents();
+        return tci.pendingNotification();
+    };
+    f.slice->setNr(true);
+    f.slice->setAnf(true);
+    setMode(f, "AM");
+    check(told("rx_nr_enable:0,true") == QStringLiteral("rx_nr_enable:0,true;") && f.slice->nrOn(),
+          "TCI: a refused NR ON tells peers NR is still set on the slice");
+    check(told("rx_anf_enable:0,true") == QStringLiteral("rx_anf_enable:0,true;")
+              && f.slice->anfOn(),
+          "TCI: a refused ANF ON tells peers ANF is still set on the slice");
+    check(told("rx_nr_enable:0,false") == QStringLiteral("rx_nr_enable:0,false;")
+              && !f.slice->nrOn(),
+          "TCI: NR OFF is accepted in a mode without NR");
+    check(told("rx_anf_enable:0,false") == QStringLiteral("rx_anf_enable:0,false;")
+              && !f.slice->anfOn(),
+          "TCI: ANF OFF is accepted in a mode without ANF");
+}
+
 void testBandStackRecallRestoresNrInTheRecalledMode()
 {
     const auto recalled = [](const char* from, const char* to, ReceiveControlPolicy policy) {
@@ -968,6 +993,7 @@ int main(int argc, char** argv)
     testBandStackRecallWritesTheSameFlexWireText();
     testBandStackRecallLeavesTheKiwiAgcAlone();
     testReceiveDspRecordDecidesNrAndAnfInTheSliceMode();
+    testTciRefusalReportsTheSliceState();
     testBandStackRecallRestoresNrInTheRecalledMode();
     testNetFilterReachesTheSeam();
     testNetFilterIsNormalisedForLowerSideband();

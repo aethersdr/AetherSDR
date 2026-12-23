@@ -1622,9 +1622,10 @@ QString TciProtocol::cmdRxNrEnable(const QStringList& args, bool isSet)
     bool on = false;
     if (!argToBool(args, 1, on)) return {};
     // A radio with no NR in this mode cannot turn it on. TCI has no error
-    // reply, so the refusal is the truth broadcast back: NR is off.
+    // reply, so peers are told the slice's real state, as rx_apf_enable does.
     if (on && m_model && !m_model->radioSideNoiseReductionAvailable(s->mode())) {
-        m_pendingNotification = QStringLiteral("rx_nr_enable:%1,false;").arg(trx);
+        m_pendingNotification = QStringLiteral("rx_nr_enable:%1,%2;")
+                                    .arg(trx).arg(s->nrOn() ? "true" : "false");
         return {};
     }
     QMetaObject::invokeMethod(s, [s, on]() { s->setNr(on); },
@@ -1653,7 +1654,8 @@ QString TciProtocol::cmdRxAnfEnable(const QStringList& args, bool isSet)
     if (!argToBool(args, 1, on)) return {};
     // Same refusal as rx_nr_enable, where the radio has no auto notch.
     if (on && m_model && !m_model->radioSideAutoNotchAvailable(s->mode())) {
-        m_pendingNotification = QStringLiteral("rx_anf_enable:%1,false;").arg(trx);
+        m_pendingNotification = QStringLiteral("rx_anf_enable:%1,%2;")
+                                    .arg(trx).arg(s->anfOn() ? "true" : "false");
         return {};
     }
     QMetaObject::invokeMethod(s, [s, on]() { s->setAnf(on); },
