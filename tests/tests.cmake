@@ -12678,6 +12678,15 @@ if(APPLE)
     # A hidden Cocoa window checks native ownership; offscreen cannot reach AppKit.
     set_tests_properties(mac_native_window_title_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
 
+    add_executable(mac_pan_accessibility_test
+        tests/mac_pan_accessibility_test.mm
+        $<TARGET_OBJECTS:aether_test_drag_value_popup>)
+    target_include_directories(mac_pan_accessibility_test PRIVATE src)
+    target_link_libraries(mac_pan_accessibility_test PRIVATE
+        aethercore Qt6::Widgets "-framework AppKit")
+    add_test(NAME mac_pan_accessibility_test COMMAND mac_pan_accessibility_test)
+    set_tests_properties(mac_pan_accessibility_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+
     foreach(titlebar_target IN ITEMS unified_title_bar_test titlebar_headphone_mute_test hl2_pc_audio_lock_test
             mixer_control_availability_test)
         target_sources(${titlebar_target} PRIVATE src/gui/mac/NativeWindowTitle.mm)
