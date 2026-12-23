@@ -869,6 +869,7 @@ void RadioModel::setupBackend(const QString& family)
         if (auto* offline = ensureOfflineHealth(m_family))
             m_backend->setOfflineHealthSource(offline);
         m_backend->setHostMicrophoneHeld(m_hostMicHeld);
+        m_backend->setTransmitDriveCeiling(m_transmitDriveCeiling);
 
         if (auto* flex = dynamic_cast<FlexBackend*>(m_backend.get())) {
             flex->setModelProvider([this]{ return m_model; });
@@ -11670,6 +11671,9 @@ void RadioModel::setBackendForTest(std::unique_ptr<IRadioBackend> backend,
     teardownBackend();
     resetGpsState();
     m_backend = std::move(backend);
+    if (m_backend) {
+        m_backend->setTransmitDriveCeiling(m_transmitDriveCeiling);
+    }
     m_panStream = panStream;
     m_family = family;
     wireBackendPcm();

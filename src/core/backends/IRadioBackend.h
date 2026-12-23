@@ -35,6 +35,7 @@
 #include "core/backends/AmpDelta.h"
 #include "core/backends/AudioControlRequest.h"
 #include "core/backends/DaxTxStream.h"
+#include "core/backends/TransmitDriveCeiling.h"
 #include "core/backends/GpsDelta.h"
 #include "core/backends/MemoryDelta.h"
 #include "core/backends/MeterDef.h"
@@ -919,6 +920,12 @@ public:
     // Owner thread, like setTxPower(). Declaring
     // TransmitDriveControl::tunePowerAppliesLive promises it is implemented.
     virtual void setTunePower(int percent) { Q_UNUSED(percent); }
+
+    // A ceiling on every drive this backend writes, in watts at the radio's
+    // output (TransmitDriveCeiling.h). Owner thread. Declaring
+    // RadioCapabilities::transmitDriveCeiling promises it is honoured on every
+    // drive path; the held percent comes back as TransmitDelta::driveCeiling*.
+    virtual void setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling) { Q_UNUSED(ceiling); }
 
     // The operator's CW pitch, in Hz (TransmitModel's range: 100..6000). A
     // host-demodulating backend needs it to place its passband: the marker sits on

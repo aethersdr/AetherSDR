@@ -1117,6 +1117,11 @@ public:
     // Mirrors AudioEngine's DAX TX mode to the backend, so a radio-side
     // microphone input is off whenever the computer microphone is.
     void setHostMicrophoneHeld(bool held);
+    // A ceiling on transmit drive, in watts at the radio's output, handed to
+    // every backend from construction (IRadioBackend::setTransmitDriveCeiling).
+    // A backend without RadioCapabilities::transmitDriveCeiling holds nothing.
+    void setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling);
+    const TransmitDriveCeiling& transmitDriveCeiling() const { return m_transmitDriveCeiling; }
     TxCoordinator::Context captureTxMedia(const TxCoordinator::Request& request) const;
     TxCoordinator::Context captureDaxTxMedia(const TxCoordinator::Producer& producer) const;
     TxCoordinator::Context captureDaxTxMedia(const TxCoordinator::Request& request) const;
@@ -2860,6 +2865,7 @@ private:
     TxCoordinator::Producer m_radioPttProducer;
     TxCoordinator::Producer m_radioMicProducer;
     bool                    m_hostMicHeld{false};
+    TransmitDriveCeiling    m_transmitDriveCeiling;
     TxCoordinator::Request  m_radioPttInput;
     bool                    m_radioPttKeyed{false};
     bool        m_operatorTransmitting{false}; // owned MOX/PTT/VOX (not tune/ATU/TCI/DAX)

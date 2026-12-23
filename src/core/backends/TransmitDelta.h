@@ -28,6 +28,10 @@ struct TransmitDelta {
     std::optional<bool>    radioPtt;
     std::optional<double>  transmitFreq;     // MHz
     std::optional<int>     maxPowerLevel;    // unclamped
+    // The drive ceiling the backend holds (IRadioBackend::setTransmitDriveCeiling)
+    // as its own percent and in watts; -1 percent: none held.
+    std::optional<int>     driveCeilingPercent;
+    std::optional<double>  driveCeilingWatts;
     std::optional<QString> tuneMode;
     std::optional<QString> txSliceMode;
     std::optional<bool>    showTxInWaterfall;

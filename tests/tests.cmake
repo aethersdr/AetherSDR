@@ -7782,6 +7782,20 @@ target_include_directories(passive_amp_model_test PRIVATE src tests)
 target_link_libraries(passive_amp_model_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME passive_amp_model_test COMMAND passive_amp_model_test)
 
+# The HL2 holds every drive path under the passive amplifier's drive ceiling,
+# read on the EP2 drive bytes. Socket-free, nothing keyed on air.
+add_executable(hl2_drive_ceiling_test tests/hl2_drive_ceiling_test.cpp)
+target_include_directories(hl2_drive_ceiling_test PRIVATE src tests)
+target_link_libraries(hl2_drive_ceiling_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME hl2_drive_ceiling_test COMMAND hl2_drive_ceiling_test)
+
+# CAT, rigctl, TCI and TransmitModel drive edits reach the one backend verb the
+# ceiling holds; backends without a watts-to-drive mapping hold nothing.
+add_executable(transmit_drive_ceiling_seam_test tests/transmit_drive_ceiling_seam_test.cpp)
+target_include_directories(transmit_drive_ceiling_seam_test PRIVATE src tests)
+target_link_libraries(transmit_drive_ceiling_seam_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME transmit_drive_ceiling_seam_test COMMAND transmit_drive_ceiling_seam_test)
+
 # Passive amplifier form, applet and the estimated/measured mark on the shared
 # TX meters, offscreen. No sockets, no radio.
 add_executable(passive_amp_gui_test
