@@ -611,7 +611,9 @@ void MainWindow::registerControlActions()
 
     // ── Antennas: pick by position in the menu's list, or step ─────
     // Position N is the Nth choice the RX/TX antenna menu offers, so the
-    // binding means the same thing on any radio that lists antennas.
+    // binding means the same thing on any radio that lists antennas. Where a
+    // station switch is the menu's whole list, the radio's current antenna
+    // stays here as a choice, so a key can still release a KiwiSDR receiver.
     const auto rxApplet = [this]() -> RxApplet* {
         return m_appletPanel ? m_appletPanel->rxApplet() : nullptr;
     };
