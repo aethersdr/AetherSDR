@@ -7242,8 +7242,8 @@ void MainWindow::wireMeters()
             return;
         }
         if (sharedTxMeterSelection().source == SharedTxMeterSource::PassiveAmplifier) {
-            // The radio's forward power drives the amplifier; its SWR is the
-            // amplifier input's and is shown as it is.
+            // The radio's forward power drives the amplifier. Its SWR is the
+            // amplifier input's; the S-Meter shows none under the qualifier.
             const PassiveAmpSMeterTx tx = passiveAmpSMeterTx(
                 m_passiveAmpModel, m_radioModel.meterModel().fwdPowerInstant());
             m_appletPanel->setStandardRadioMeterTxValues(
@@ -7281,11 +7281,10 @@ void MainWindow::wireMeters()
             return;
         }
         if (sharedTxMeterSelection().source == SharedTxMeterSource::PassiveAmplifier) {
-            // Reflected power is measured at the amplifier input, so the needle
-            // is derived from the input SWR rather than scaled.
+            // The radio's SWR is the amplifier input's and says nothing about
+            // the antenna, so no reflected needle is derived from it.
             m_appletPanel->setCrossNeedleDirectionalValues(
-                passiveAmpCrossNeedleWatts(m_passiveAmpModel, fwd), 0.0f,
-                swrValid ? swr : 1.0f, false);
+                passiveAmpCrossNeedleWatts(m_passiveAmpModel, fwd), 0.0f, 1.0f, false);
             return;
         }
         // The cross-needle already clamps sub-1.0 values to 1.0 (its rest

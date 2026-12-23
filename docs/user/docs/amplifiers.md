@@ -607,9 +607,11 @@ there. The meter's tooltip and its spoken description say it is estimated.
 A TMate 2 shows the same figure, with the nominal output as the full scale
 of its power bar.
 
-The SWR is the radio's own, measured at the amplifier's input. It says
-nothing about the antenna behind the amplifier; the meter's tooltip says so.
-On the PWR cross-needle meter the reflected needle follows from that SWR.
+The radio's SWR is measured at the amplifier's input and says nothing about
+the antenna behind the amplifier, so the TX meters show no SWR and no
+reflected power while they show the amplifier: in **SWR** mode the S-Meter
+reads **---**, and the reflected needle of the PWR cross-needle meter rests
+at zero. The applet shows the radio's SWR as **Radio input SWR**.
 An amplifier that reports its own power (PGXL, KPA500, KXPA100) always takes
 the meters instead.
 
@@ -625,8 +627,8 @@ The **Passive Amplifier** applet in the **Amplifiers** category shows:
 - The gain used on the current band. Its tooltip says where it comes from:
   **datasheet, not measured**, **entered** with its date, or **measured**
   with its date.
-- The radio's drive against the maximum input, and the SWR at the
-  amplifier input.
+- The radio's drive against the maximum input, and the **Radio input SWR**:
+  the radio's own SWR, at the amplifier input.
 - Warnings: drive above the maximum input, output capped at the maximum
   (saturated), or output above the nominal. The first two use the highest
   forward-power sample of the last second, so a short peak shows them for

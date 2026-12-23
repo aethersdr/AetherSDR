@@ -163,8 +163,8 @@ void PassiveAmpApplet::refresh()
             .arg(m_model->radioForwardWatts(), 0, 'f', 1)
             .arg(config.maxInputWatts, 0, 'g', 4));
         setLabelText(m_swrLabel, m_model->radioSwrValid()
-            ? tr("SWR %1").arg(m_model->radioSwr(), 0, 'f', 2)
-            : tr("SWR not available"));
+            ? tr("Radio input SWR %1").arg(m_model->radioSwr(), 0, 'f', 2)
+            : tr("Radio input SWR not available"));
         setLabelDetail(m_swrLabel, tr("The radio's own SWR, at the amplifier input; "
                                       "it says nothing about the antenna."));
     } else {

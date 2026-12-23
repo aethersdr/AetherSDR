@@ -24,6 +24,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QTest>
 
 #include <cmath>
 #include <cstdio>
@@ -243,8 +244,8 @@ void applet()
            && gain->accessibleDescription() == gain->toolTip(),
            gain->text().toStdString());
     QLabel* swr = label(&applet, "passiveAmpSwr");
-    report("applet: SWR is plain, the amplifier input in the tooltip",
-           swr->text() == QStringLiteral("SWR 1.30")
+    report("applet: SWR is labelled as the radio's input SWR",
+           swr->text() == QStringLiteral("Radio input SWR 1.30")
            && swr->toolTip().contains(QStringLiteral("amplifier input"))
            && swr->accessibleDescription() == swr->toolTip(), swr->text().toStdString());
 
@@ -295,15 +296,24 @@ void meters()
     report("S-meter: the painted reading is unchanged by the mark",
            sMeter.grab().toImage() == plain);
     sMeter.setTxMode(QStringLiteral("SWR"));
-    const QImage swrMarked = sMeter.grab().toImage();
+    report("S-meter: no SWR is announced under the qualifier",
+           sMeter.accessibleValueText().contains(QStringLiteral("SWR not shown"))
+           && !sMeter.accessibleValueText().contains(QStringLiteral("1.3")),
+           sMeter.accessibleValueText().toStdString());
+    // Input SWR 1.0 against 2.5: with the qualifier the face must not tell
+    // them apart; without it (the control) the needle and number must.
+    const auto swrFace = [&sMeter](float swr) {
+        sMeter.setTxMeters(100.0f, swr);
+        QTest::qWait(1000);
+        return sMeter.grab().toImage();
+    };
+    const bool swrHiddenWhenQualified = swrFace(1.0f) == swrFace(2.5f);
     sMeter.setTxPowerQualifier(TxPowerQualifier::None);
-    const bool swrPlain = sMeter.grab().toImage() == swrMarked;
+    const bool swrShownWhenPlain = swrFace(1.0f) != swrFace(2.5f);
     sMeter.setTxPowerQualifier(TxPowerQualifier::Estimated);
-    sMeter.setTxMode(QStringLiteral("Power"));
-    report("S-meter: the painted SWR reading is unchanged by the mark", swrPlain);
-    sMeter.setTxMode(QStringLiteral("SWR"));
-    report("S-meter: SWR marked as amplifier input",
-           sMeter.accessibleValueText().contains(QStringLiteral("SWR at amplifier input")));
+    report("S-meter: the face shows no SWR under the qualifier", swrHiddenWhenQualified);
+    report("S-meter: the face shows the SWR without it (control)", swrShownWhenPlain);
+    sMeter.setTxMeters(100.0f, 1.3f);
     sMeter.setTxMode(QStringLiteral("Power"));
     sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
     report("S-meter: power marked as measured",
@@ -316,11 +326,32 @@ void meters()
     CrossNeedleMeterWidget cross;
     cross.setTransmitting(true);
     cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
-    report("cross-needle: forward marked as estimated output, SWR at input",
+    report("cross-needle: forward marked as estimated output, no reflected or SWR",
            cross.accessibleValueText().contains(QStringLiteral("estimated amplifier output"))
-           && cross.accessibleValueText().contains(QStringLiteral("SWR at amplifier input"))
+           && cross.accessibleValueText().contains(QStringLiteral("reflected power and SWR not shown"))
            && cross.toolTip().contains(QStringLiteral("not measured"))
            && cross.accessibleDescription() == cross.toolTip());
+    // An input SWR of 3 must not raise the reflected needle on the
+    // amplifier's scale; without the qualifier (the control) it must.
+    cross.resize(400, 240);
+    cross.ensurePolished();
+    cross.setDownRangeHoldMs(1);  // the range settles inside each wait
+    const auto crossFace = [&cross](float swr) {
+        cross.setTxMeters(80.0f, swr);
+        QTest::qWait(1000);
+        return cross.grab().toImage();
+    };
+    const QImage qualifiedFace = crossFace(1.0f);
+    const bool reflectedHiddenWhenQualified = qualifiedFace == crossFace(3.0f);
+    cross.setTxPowerQualifier(TxPowerQualifier::None);
+    const bool reflectedShownWhenPlain = crossFace(1.0f) != crossFace(3.0f);
+    report("cross-needle: no reflected needle from the input SWR", reflectedHiddenWhenQualified);
+    report("cross-needle: reflected needle follows SWR without it (control)",
+           reflectedShownWhenPlain);
+    cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
+    QTest::qWait(1000);
+    report("cross-needle: the qualifier parks a reflected needle already up",
+           cross.grab().toImage() == qualifiedFace);
     const QString crossDescription = QStringLiteral(
         "Transmit meter with separate forward and reflected power needles; "
         "their crossing indicates standing wave ratio");

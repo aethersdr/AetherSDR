@@ -82,7 +82,7 @@ public slots:
     void setPowerScale(int maxWatts, bool hasAmplifier);
 
     // Marks TX power as estimated or measured for an amplifier with no data
-    // link, and SWR as taken at its input.
+    // link. The radio's SWR is then the amplifier input's and is not shown.
     void setTxPowerQualifier(AetherSDR::TxPowerQualifier qualifier);
     TxPowerQualifier txPowerQualifier() const { return m_txQualifier; }
 
@@ -191,6 +191,7 @@ private:
     // on every RadioModel::infoChanged, most of which carry no scale-relevant
     // change, and this forces a needle-target recompute plus repaint.
     TxPowerQualifier m_txQualifier{TxPowerQualifier::None};
+    bool txSwrShown() const { return m_txQualifier == TxPowerQualifier::None; }
     QString m_unqualifiedDescription;  // restored when the qualifier is cleared
     int  m_lastMaxWatts{-1};
     bool m_lastHasAmplifier{false};

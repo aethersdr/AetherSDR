@@ -74,7 +74,8 @@ class CrossNeedleMeterWidget : public QWidget {
     void setFaceTheme(FaceTheme theme);
     void setRangeLegendVisible(bool visible);
     // Marks forward power as an estimated or measured output of an amplifier
-    // with no data link; SWR and reflected then come from its input.
+    // with no data link. Reflected power is then unknown: its needle rests at
+    // zero and no SWR is reported.
     void setTxPowerQualifier(AetherSDR::TxPowerQualifier qualifier);
 
     // Test fixture used only by the in-process automation bridge. AppletPanel

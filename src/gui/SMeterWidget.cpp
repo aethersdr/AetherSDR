@@ -154,8 +154,8 @@ QString SMeterWidget::accessibleValueText() const
             }
             return tr("Transmit power, %1 watts").arg(m_txPower, 0, 'f', 0);
         case TxMode::SWR:
-            if (m_txQualifier != TxPowerQualifier::None) {
-                return tr("Transmit SWR at amplifier input, %1").arg(m_txSwr, 0, 'f', 1);
+            if (!txSwrShown()) {
+                return tr("Transmit SWR not shown: the radio measures it at the amplifier input");
             }
             return tr("Transmit SWR, %1").arg(m_txSwr, 0, 'f', 1);
         case TxMode::Level:
@@ -600,7 +600,8 @@ float SMeterWidget::currentTxValue() const
 {
     switch (m_txMode) {
     case TxMode::Power:       return m_txPower;
-    case TxMode::SWR:         return m_txSwr;
+    case TxMode::SWR:
+        return txSwrShown() ? m_txSwr : static_cast<float>(m_geometry.swrScale.minimum);
     case TxMode::Level:       return m_micLevel;
     case TxMode::Compression: return m_compLevel;
     }
@@ -1132,7 +1133,9 @@ void SMeterWidget::paintEvent(QPaintEvent*)
         QString valText;
         switch (m_txMode) {
         case TxMode::Power:       valText = QString("%1 W").arg(m_txPower, 0, 'f', 0); break;
-        case TxMode::SWR:         valText = QString("%1").arg(m_txSwr, 0, 'f', 1); break;
+        case TxMode::SWR:
+            valText = txSwrShown() ? QString("%1").arg(m_txSwr, 0, 'f', 1) : QStringLiteral("---");
+            break;
         case TxMode::Level:       valText = QString("%1 dB").arg(m_micLevel, 0, 'f', 0); break;
         case TxMode::Compression: valText = QString("%1 dB").arg(-m_compLevel, 0, 'f', 0); break;
         }
@@ -1232,11 +1235,14 @@ void SMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier)
     const QString detail = qualifier == TxPowerQualifier::None ? QString()
         : qualifier == TxPowerQualifier::Estimated
             ? tr("Transmit power is calculated from the amplifier's gain, not measured. "
-                 "SWR is the radio's own, at the amplifier input.")
+                 "No SWR is shown: the radio measures it at the amplifier input, "
+                 "not at the antenna.")
             : tr("Transmit power is measured at the amplifier output. "
-                 "SWR is the radio's own, at the amplifier input.");
+                 "No SWR is shown: the radio measures it at the amplifier input, "
+                 "not at the antenna.");
     setToolTip(detail);
     setAccessibleDescription(detail.isEmpty() ? m_unqualifiedDescription : detail);
+    updateNeedleTarget();
     update();
     scheduleAccessibleValue();
 }

@@ -192,14 +192,22 @@ void CrossNeedleMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier) {
                 qualifier == TxPowerQualifier::Estimated ? QStringLiteral("estimated")
                 : qualifier == TxPowerQualifier::Measured ? QStringLiteral("measured") : QString());
     const QString detail = qualifier == TxPowerQualifier::None ? QString()
-        : tr("Forward power is %1. SWR is the radio's own, at the amplifier input; "
-             "the reflected needle follows from it.")
+        : tr("Forward power is %1. Reflected power and SWR are not shown: the radio "
+             "measures SWR at the amplifier input, not at the antenna.")
               .arg(qualifier == TxPowerQualifier::Estimated
                        ? tr("calculated from the amplifier's gain, not measured")
                        : tr("measured at the amplifier output"));
     setToolTip(detail);
     setAccessibleDescription(detail.isEmpty() ? m_unqualifiedDescription : detail);
-    scheduleAccessibleValue();
+    if (qualifier != TxPowerQualifier::None) {
+        m_reflectedWatts = 0.0;
+        m_swr = 1.0;
+    }
+    if (observeRange()) {
+        applyRangeChange();
+    } else {
+        updateTargets(false);
+    }
 }
 
 void CrossNeedleMeterWidget::setRangeLegendVisible(bool visible) {
@@ -217,11 +225,10 @@ QString CrossNeedleMeterWidget::accessibleValueText() const {
         return tr("Receive, forward and reflected needles parked at zero");
     }
     if (m_txQualifier != TxPowerQualifier::None) {
-        return tr("Transmit, %1 amplifier output %2 watts, SWR at amplifier input %3, "
-                  "range %4 watts forward full scale")
+        return tr("Transmit, %1 amplifier output %2 watts, reflected power and SWR not "
+                  "shown, range %3 watts forward full scale")
             .arg(m_txQualifier == TxPowerQualifier::Estimated ? tr("estimated") : tr("measured"))
             .arg(m_forwardWatts, 0, 'f', 1)
-            .arg(m_swr, 0, 'f', 2)
             .arg(CrossNeedleMeterGeometry::formatWatts(
                 m_geometry.forwardFullScaleWatts(m_rangeMultiplier)));
     }
@@ -242,7 +249,9 @@ void CrossNeedleMeterWidget::setTxMeters(float forwardWatts, float swr) {
     }
 
     m_forwardWatts = std::max(0.0, static_cast<double>(forwardWatts));
-    m_swr = std::max(1.0, static_cast<double>(swr));
+    // Under an amplifier qualifier the SWR is the amplifier input's: nothing
+    // about the load can be derived from it.
+    m_swr = m_txQualifier == TxPowerQualifier::None ? std::max(1.0, static_cast<double>(swr)) : 1.0;
     m_reflectedWatts = CrossNeedleMeterGeometry::reflectedPowerWatts(m_forwardWatts, m_swr);
     m_reflectedPowerMeasured = false;
     if (observeRange()) {
