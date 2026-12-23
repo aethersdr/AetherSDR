@@ -134,8 +134,18 @@ attempt cannot connect, publish status, or close its replacement.
 
 The backend publishes a copied `ConnectionSession` at the accepted handshake.
 Endpoint classification and receive startup use that snapshot rather than
-borrowing mutable TCP-worker fields. `startReceiveTransport` returns the bound
-port after startup or rebind. Disconnect retires ordinary command admission,
+borrowing mutable TCP-worker fields. A selected command plane can exist before
+the handshake. Only a matching live session authorizes startup commands. A GUI
+refusal queued just before TCP close can still end that attempt.
+
+After GUI registration, `registerReceiveTransport` owns registration and one
+LAN port-collision retry. Radio info and slice enumeration follow the final
+result. A rebind revokes pending receive deliveries and diagnostic resets
+without losing the registered displays or meter definitions. WAN keeps its
+prebound port and uses its own registration path. Synthetic transports need
+no UDP port. TCP ping measurements and UDP telemetry stay independent.
+
+Disconnect retires ordinary command admission,
 waits up to two seconds for a sequenced keepalive-disable acknowledgment, then
 removes only the supplied session-owned receive stream and closes TCP. Cleanup
 uses the existing shared sequence allocator; backend destruction also retires

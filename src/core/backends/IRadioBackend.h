@@ -420,24 +420,22 @@ public:
     virtual bool connectionClosing() const { return false; }
     virtual void decideConnectionCertificate(quint64, bool) {}
     virtual std::optional<ConnectionSession> connectionSession() const { return std::nullopt; }
+    // A command transport can be selected before it has a session snapshot.
+    virtual bool hasCommandPlane() const { return false; }
+    virtual bool acceptsClosedRegistration(quint64) const { return false; }
+    virtual void setRadioReportedCapacity(int, int) {}
+    virtual void registerReceiveTransport(const SessionCommandGuard&, const RadioControlCompletion& done)
+    {
+        done({RadioControlReply::Kind::Cancelled, -1, {}});
+    }
+    virtual QVector<AudioStreamDiagnostics> audioStreamDiagnostics() const { return {}; }
+    virtual void resetAudioStreamDiagnostics() {}
     // Start after client registration; a port collision may request one rebind.
     virtual ReceiveTransportResult startReceiveTransport(bool rebind = false)
     { Q_UNUSED(rebind); return {}; }
     virtual bool isConnected() const = 0;
 
-    // A session with the radio is up, WHATEVER TRANSPORT CARRIED IT.
-    //
-    // Exists because "connected" is not observable inside a backend on every
-    // path: a Flex LAN session runs through the RadioConnection the backend
-    // owns, but a SmartLink session is driven by RadioModel against a
-    // WanConnection the backend never sees, and connectRadio() is skipped for
-    // that family entirely. A backend with per-session work to do therefore had
-    // no edge to hang it on that covered both.
-    //
-    // Default is a no-op, so a backend that needs nothing is unaffected. It
-    // carries no argument on purpose: a backend that wants to know WHICH radio
-    // already has its own channels for that, and widening this verb would make
-    // every backend care about the transport it was told to ignore.
+    // Runs for every transport after the model accepts the handshake.
     virtual void onRadioSessionEstablished() {}
 
     // ---- intents DOWN: canonical core-profile verbs (grow per burndown) ----
@@ -1338,6 +1336,7 @@ signals:
     void connectionCertificateRequired(quint64 attempt, const QString& host,
                                        const QString& expected, const QString& presented);
     void connectionPingMeasured(int milliseconds);
+    void receiveDataMissing();
     void connected();
     void disconnected();
     void disconnectStatus(const QString& message);

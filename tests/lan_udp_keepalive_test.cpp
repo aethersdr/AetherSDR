@@ -29,6 +29,10 @@ public:
             return qint64(payload.size());
         };
     }
+    static bool measuringFirstPacket(const PanadapterStream& stream)
+    {
+        return stream.m_routedPrimeElapsed.isValid();
+    }
     static void setRadioAddress(RadioConnection& conn, const QHostAddress& radio)
     {
         conn.m_radioAddr = radio;
@@ -150,6 +154,7 @@ int main(int argc, char** argv)
         recorded.clear();
         stream.stop();
         check(!LanUdpKeepaliveTestAccess::timer(stream).isActive(), "stop() stops the keepalive");
+        check(!LanUdpKeepaliveTestAccess::measuringFirstPacket(stream), "stop retires first-packet timing");
         LanUdpKeepaliveTestAccess::timeout(stream);
         check(recorded.empty(), "a late timeout after stop() sends nothing");
     }
@@ -157,6 +162,7 @@ int main(int argc, char** argv)
     check(stream.start(&conn), "start() before switching to WAN");
     check(stream.startWan(QHostAddress::LocalHost, 4993), "injected WAN bind succeeds");
     check(!LanUdpKeepaliveTestAccess::timer(stream).isActive(), "switching to WAN stops the LAN keepalive");
+    check(LanUdpKeepaliveTestAccess::measuringFirstPacket(stream), "WAN bind starts its own first-packet timing");
     recorded.clear();
     LanUdpKeepaliveTestAccess::timeout(stream);
     check(recorded.empty(), "WAN mode never sends the LAN keepalive");

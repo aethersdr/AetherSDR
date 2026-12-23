@@ -1,3 +1,4 @@
+#include "FlexCommandTestSupport.h"
 #include "FlexWanSessionTestSupport.h"
 #include "FlexRadioStatusTestSupport.h"
 #include "core/backends/sim/SimBackend.h"
@@ -24,7 +25,11 @@ namespace {
 struct Fixture {
     RadioModel model;
     FlexBackend* backend{dynamic_cast<FlexBackend*>(model.backend())};
-    Fixture() { RadioConnectionSessionTestAccess::handle(*backend->connection(), 0x42); }
+    Fixture()
+    {
+        RadioConnectionSessionTestAccess::handle(*backend->connection(), 0x42);
+        FlexCommandTestAccess::establish(model);
+    }
     void report(const QString& object, const QMap<QString, QString>& fields = {})
     { observeRadioStatus(*backend, object, fields); }
     // A decoded report stamped with the given status epoch, as the ingress emits it.

@@ -217,7 +217,7 @@ private slots:
         selected.family = QStringLiteral("flex");
         model.connectToRadio(selected);
         QTRY_VERIFY(model.backend()->connectionSession().has_value());
-        RadioConnection* wire = model.connection();
+        RadioConnection* wire = static_cast<FlexBackend*>(model.backend())->connection();
         QSignalSpy ended(model.backend(), &IRadioBackend::disconnected);
         QMetaObject::invokeMethod(wire, [&] {
             RadioConnectionSessionTestAccess::installCleanupSink(*wire, commands, sequences, {}, gate);
@@ -484,6 +484,7 @@ private slots:
     void abandonedEventsCannotEndReplacement()
     {
         FlexBackend backend;
+        QSignalSpy pings(&backend, &IRadioBackend::connectionPingMeasured);
         QSignalSpy starting(&backend, &IRadioBackend::connectionSessionStarting);
         QSignalSpy connected(&backend, &IRadioBackend::connected);
         QSignalSpy errors(&backend, &IRadioBackend::connectionError);
@@ -495,6 +496,7 @@ private slots:
         // do not drain the owner until the replacement attempt is admitted.
         QMetaObject::invokeMethod(wire, [wire] {
             emit wire->connected();
+            emit wire->pingRttMeasured(35);
             emit wire->errorOccurred(QStringLiteral("retired failure"));
             emit wire->disconnected();
             emit wire->versionReceived(QStringLiteral("retired version"));
@@ -508,6 +510,10 @@ private slots:
         QCOMPARE(backend.connectionSession()->epoch, starting.last().first().toULongLong());
         QCOMPARE(errors.size(), 0);
         QCOMPARE(ended.size(), 1);
+        QVERIFY(pings.isEmpty());
+        QMetaObject::invokeMethod(wire, [wire] { emit wire->pingRttMeasured(19); }, Qt::BlockingQueuedConnection);
+        QTRY_COMPARE(pings.size(), 1);
+        QCOMPARE(pings.first().first().toInt(), 19);
     }
 
     void cancelBeforeHandshake()
@@ -569,11 +575,13 @@ private slots:
         QTRY_VERIFY(model.backend()->connectionSession().has_value());
         QVERIFY(!model.isConnectAttemptInFlight());
         const quint64 firstEpoch = model.backend()->connectionSession()->epoch;
-        RadioConnection* wire = model.connection();
+        RadioConnection* wire = static_cast<FlexBackend*>(model.backend())->connection();
         // End the worker transport without delivering its queued owner notification.
         QMetaObject::invokeMethod(wire, [wire] { wire->disconnectFromRadio(); }, Qt::BlockingQueuedConnection);
         QVERIFY(!model.isConnected());
         QVERIFY(model.backend()->connectionSession());
+        QVERIFY(model.backend()->acceptsClosedRegistration(firstEpoch));
+        QVERIFY(!model.backend()->acceptsClosedRegistration(firstEpoch + 1));
         if (replaceEndpoint) { selected.address = QHostAddress(QStringLiteral("127.0.0.2")); }
 
         model.connectToRadio(selected);
@@ -582,6 +590,7 @@ private slots:
         QTRY_VERIFY(model.isConnected() && !model.isConnectAttemptInFlight());
         QVERIFY(model.backend()->connectionSession());
         QVERIFY(model.backend()->connectionSession()->epoch != firstEpoch);
+        QVERIFY(!model.backend()->acceptsClosedRegistration(firstEpoch));
         drain(wire);
         QVERIFY(model.isConnected());
         QCOMPARE(ended.size(), 1);
@@ -603,7 +612,7 @@ private slots:
         selected.family = QStringLiteral("flex"); // exercise the LAN owner with its synthetic wire
         model.connectToRadio(selected);
         QTRY_VERIFY(model.backend()->connectionSession().has_value());
-        RadioConnection* wire = model.connection();
+        RadioConnection* wire = static_cast<FlexBackend*>(model.backend())->connection();
         QMetaObject::invokeMethod(wire, [wire, transportEnded] {
             if (transportEnded) { wire->disconnectFromRadio(); }
             else { emit wire->disconnected(); }
@@ -724,7 +733,7 @@ private slots:
         QTRY_VERIFY(model.slice(0) != nullptr);
         QCOMPARE(changes.size(), 1);
         model.connectToRadio(info);
-        drain(model.connection());
+        drain(static_cast<SimBackend*>(model.backend())->connection());
         QCOMPARE(changes.size(), 1);
         model.disconnectFromRadio();
         QVERIFY(!model.isConnected());

@@ -185,7 +185,7 @@ int main(int argc, char** argv)
     reports.clear();
     const ParsedMessage rawGps = CommandParser::parseLine(QStringLiteral(
         "S0|gps status=Fine Lock#fix=3D#lat=48.27#lon=-116.56"));
-    RadioConnection* lan = model.connection();
+    RadioConnection* lan = static_cast<FlexBackend*>(model.backend())->connection();
     const quint64 lanEpoch = lan->lineEpoch();
     auto* lanBackend = dynamic_cast<FlexBackend*>(model.backend());
     check(lanBackend && lanBackend->statusIngress()->epoch() == lanEpoch,

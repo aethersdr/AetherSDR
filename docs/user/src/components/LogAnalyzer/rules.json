@@ -94,7 +94,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8350,
+          "line": 8474,
           "text": "\"RadioModel: terminal GUI client registration failure\""
         }
       ]
@@ -111,12 +111,12 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8285,
+          "line": 8409,
           "text": "RadioModel: this GUI client was force-disconnected by another client"
         },
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8322,
+          "line": 8446,
           "text": "RadioModel: radio disconnected this session because another GUI client used the same ID"
         }
       ]
@@ -133,7 +133,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8194,
+          "line": 8318,
           "text": "RadioModel: multiFLEX disabled, other clients present"
         }
       ]
@@ -167,7 +167,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 9522,
+          "line": 9527,
           "text": "consecutive pings unanswered — forcing disconnect"
         }
       ]
@@ -210,7 +210,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 8565,
+          "line": 1376,
           "text": "RadioModel: no VITA-49 UDP data received after 10s"
         }
       ]
@@ -221,14 +221,14 @@
       "title": "The local UDP stream port could not be opened",
       "explanation": "AetherSDR could not bind or re-bind the UDP port the radio streams to, often because another program or a second copy of AetherSDR uses it. Spectrum, waterfall and audio may not arrive.",
       "match": {
-        "regex": "RadioModel: UDP stream setup failed|PanadapterStream: (WAN — )?failed to (re)?bind UDP socket|RadioModel: client udpport collision"
+        "regex": "(?:RadioModel|Flex): UDP stream setup failed|PanadapterStream: (WAN — )?failed to (re)?bind UDP socket|(?:RadioModel|Flex): client udpport collision"
       },
       "docs": "/manual-connection#audio-works-over-a-vpn-but-the-spectrum-and-waterfall-stay-empty",
       "source": [
         {
-          "file": "src/models/RadioModel.cpp",
-          "line": 8543,
-          "text": "RadioModel: UDP stream setup failed"
+          "file": "src/core/backends/flex/FlexBackend_ReceiveData.cpp",
+          "line": 80,
+          "text": "Flex: UDP stream setup failed"
         },
         {
           "file": "src/core/backends/flex/PanadapterStream.cpp",
@@ -236,9 +236,9 @@
           "text": "PanadapterStream: failed to bind UDP socket:"
         },
         {
-          "file": "src/models/RadioModel.cpp",
-          "line": 8609,
-          "text": "RadioModel: client udpport collision"
+          "file": "src/core/backends/flex/FlexBackend_ReceiveData.cpp",
+          "line": 95,
+          "text": "Flex: client udpport collision"
         }
       ]
     },
@@ -271,7 +271,7 @@
       "source": [
         {
           "file": "src/core/backends/flex/VitaSequenceLossReport.h",
-          "line": 124,
+          "line": 131,
           "text": "PanadapterStream: VITA-49 sequence errors on %1 stream 0x%2: "
         }
       ]
@@ -354,12 +354,12 @@
       "source": [
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 4364,
+          "line": 4295,
           "text": "AudioEngine: failed to open RX audio sink on any negotiated format"
         },
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 4400,
+          "line": 4331,
           "text": "AudioEngine: QAudioSink stopped with error, not auto-restarting RX"
         }
       ]
@@ -376,17 +376,17 @@
       "source": [
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 9152,
+          "line": 9167,
           "text": "AudioEngine: no audio input device available"
         },
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 9383,
+          "line": 9399,
           "text": "AudioEngine: failed to open audio source at"
         },
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 9435,
+          "line": 9451,
           "text": "AudioEngine: all TX source formats failed"
         }
       ]
@@ -452,12 +452,12 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 1317,
+          "line": 1310,
           "text": "RadioModel: dax_rx stream create for channel"
         },
         {
           "file": "src/core/backends/flex/PanadapterStream.cpp",
-          "line": 2233,
+          "line": 2269,
           "text": "stream create failed/dropped"
         }
       ]
@@ -474,7 +474,7 @@
       "source": [
         {
           "file": "src/models/RadioModel.cpp",
-          "line": 13277,
+          "line": 13210,
           "text": "RadioModel: DAX TX create failed"
         }
       ]
@@ -530,7 +530,7 @@
       "source": [
         {
           "file": "src/core/TciIoWorker.cpp",
-          "line": 147,
+          "line": 164,
           "text": "TciServer: listen failed"
         }
       ]
@@ -547,17 +547,17 @@
       "source": [
         {
           "file": "src/gui/SpectrumWidget.cpp",
-          "line": 13713,
+          "line": 14222,
           "text": "\"SpectrumWidget: QRhi failure:\""
         },
         {
           "file": "src/gui/WaveformWidget.cpp",
-          "line": 124,
+          "line": 163,
           "text": "WaveformWidget: QRhi failure:"
         },
         {
           "file": "src/gui/WaveformWidget.cpp",
-          "line": 1329,
+          "line": 1424,
           "text": "WaveformWidget: QRhi initialization failed"
         }
       ]
@@ -574,7 +574,7 @@
       "source": [
         {
           "file": "src/gui/SpectrumWidget.cpp",
-          "line": 2100,
+          "line": 2298,
           "text": "SpectrumWidget: AETHER_NO_GPU/QT_OPENGL=software"
         }
       ]
@@ -608,7 +608,7 @@
       "source": [
         {
           "file": "src/main.cpp",
-          "line": 90,
+          "line": 89,
           "text": "Non-fatal X11 error suppressed (error_code="
         }
       ]
@@ -713,7 +713,7 @@
       "source": [
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 7976,
+          "line": 7903,
           "text": "AudioEngine: NR2 FFTW wisdom unavailable on enable;"
         }
       ]
@@ -730,7 +730,7 @@
       "source": [
         {
           "file": "src/core/NvidiaAfxFilter.cpp",
-          "line": 303,
+          "line": 309,
           "text": "NvAFX_Load() failed (GPU unsupported or model incompatible)"
         },
         {
@@ -752,12 +752,12 @@
       "source": [
         {
           "file": "src/core/NvidiaAfxFilter.cpp",
-          "line": 170,
+          "line": 176,
           "text": "AFX pack directory not found: "
         },
         {
           "file": "src/core/NvidiaAfxFilter.cpp",
-          "line": 280,
+          "line": 286,
           "text": "denoiser_48k.trtpkg) not found"
         }
       ]
@@ -973,7 +973,7 @@
       "source": [
         {
           "file": "src/core/backends/hl2/Hl2Backend.cpp",
-          "line": 2614,
+          "line": 2633,
           "text": "HL2: could not open the UDP socket"
         }
       ]
@@ -1010,12 +1010,12 @@
       "source": [
         {
           "file": "src/core/backends/icom/IcomSession.cpp",
-          "line": 381,
+          "line": 387,
           "text": "session failed:"
         },
         {
           "file": "src/core/backends/icom/IcomSession.cpp",
-          "line": 458,
+          "line": 464,
           "text": "the radio rejected the username or password"
         }
       ]
@@ -1032,7 +1032,7 @@
       "source": [
         {
           "file": "src/core/backends/icom/IcomSession.cpp",
-          "line": 650,
+          "line": 656,
           "text": "the radio released the serial and audio streams; "
         }
       ]
@@ -1066,12 +1066,12 @@
       "source": [
         {
           "file": "src/core/AsyncLogWriter.cpp",
-          "line": 723,
+          "line": 729,
           "text": "Logging dropped debug/info lines count="
         },
         {
           "file": "src/core/AsyncLogWriter.cpp",
-          "line": 729,
+          "line": 735,
           "text": "Logging dropped warning/critical/fatal lines count="
         }
       ]

@@ -124,6 +124,7 @@ FlexBackend::FlexBackend(QObject* parent)
     connect(m_wanSession.get(), &FlexWanSession::connected, this, &IRadioBackend::connected);
     connect(m_wanSession.get(), &FlexWanSession::disconnected, this, [this] {
         retireReceiveData();
+        clearExtensionHandles();
         emit disconnected();
     });
     connect(m_wanSession.get(), &FlexWanSession::errorOccurred, this, &IRadioBackend::connectionError);
@@ -131,10 +132,12 @@ FlexBackend::FlexBackend(QObject* parent)
     connect(m_wanSession.get(), &FlexWanSession::versionReceived, this, &IRadioBackend::connectionVersionReceived);
     connect(m_wanSession.get(), &FlexWanSession::certificateRequired, this, &IRadioBackend::connectionCertificateRequired);
     connect(m_wanSession.get(), &FlexWanSession::pingMeasured, this, &IRadioBackend::connectionPingMeasured);
+    connect(m_lanSession.get(), &FlexLanSession::pingMeasured, this, &IRadioBackend::connectionPingMeasured);
     connect(m_lanSession.get(), &FlexLanSession::starting, this, &IRadioBackend::connectionSessionStarting);
     connect(m_lanSession.get(), &FlexLanSession::connected, this, &IRadioBackend::connected);
     connect(m_lanSession.get(), &FlexLanSession::disconnected, this, [this] {
         retireReceiveData();
+        clearExtensionHandles();
         emit disconnected();
     });
     connect(m_lanSession.get(), &FlexLanSession::errorOccurred, this, &IRadioBackend::connectionError);
@@ -1121,6 +1124,15 @@ std::optional<ConnectionSession> FlexBackend::connectionSession() const
 ReceiveTransportResult FlexBackend::startReceiveTransport(bool rebind)
 {
     return m_wanMode ? m_wanSession->startReceiveTransport() : m_lanSession->startReceiveTransport(rebind);
+}
+
+bool FlexBackend::acceptsClosedRegistration(quint64 epoch) const
+{
+    if (m_wanMode || !m_lanSession->active() || !epoch || m_connection->lineEpoch() != epoch) {
+        return false;
+    }
+    const ConnectionState state = m_connection->state();
+    return state == ConnectionState::Disconnected || state == ConnectionState::Error;
 }
 
 bool FlexBackend::isConnected() const

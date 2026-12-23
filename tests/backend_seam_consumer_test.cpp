@@ -48,10 +48,7 @@ void check(bool ok, const QString& what)
 // connected, not WHO. IRadioBackend's own constructor connects `connected`,
 // `disconnected` and `sliceRemoved` to itself for PCM session bookkeeping
 // (IRadioBackend.h), so those three pass here even on a family where nothing
-// above the seam listens -- on flex and sim, RadioModel wires `connected` and
-// `disconnected` in the same `if (!m_connection)` block as the two exemptions
-// below. The pin this test exists for still holds: a NEWLY declared outlet is
-// not self-connected, so a waterfallRowReady-shaped orphan is still caught.
+// above the seam listens. Newly declared outlets without a consumer are caught.
 struct ConnectedPeek : QObject {
     static bool connected(const QObject* obj, const QMetaMethod& sig)
     {
@@ -71,13 +68,6 @@ const Exempt kExempt[] = {
     // AutomationServer, RadioSetupDialog, BandscopeDialog, DroopCalibration).
     {"extensionResult", {}, "per-request connect around invokeExtension()"},
     {"extensionError",  {}, "per-request connect around invokeExtension()"},
-    // Flex and sim report the link through their RadioConnection, so
-    // setupBackend() wires the seam's connection signals only when
-    // m_connection is null (RadioModel.cpp, `if (!m_connection)`).
-    {"connectionError", {QStringLiteral("flex"), QStringLiteral("sim")},
-     "RadioConnection::errorOccurred"},
-    {"configurationWarning", {QStringLiteral("flex"), QStringLiteral("sim")},
-     "RadioConnection path; seam wired only when m_connection is null"},
 };
 
 bool exempt(const QString& family, const QByteArray& signal)

@@ -4,34 +4,46 @@
 #include "core/AppSettings.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/FlexSessionControls.h"
+#include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/flex/RadioConnection.h"
 #include "core/backends/flex/WanConnection.h"
 #include "core/backends/sim/SimBackend.h"
 #include "models/RadioModel.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QSemaphore>
 #include <QThread>
 #include <QSignalSpy>
 #include <QTimer>
 #include <QtTest>
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <vector>
 
 using namespace AetherSDR;
 namespace AetherSDR {
+class FlexReceiveDataTestAccess {
+public:
+    static void udp(FlexBackend& backend)
+    {
+        backend.m_receiveTelemetry.firstPacketSeen = true;
+        backend.m_receiveTelemetry.packets += 100;
+    }
+    static void firstPacket(FlexBackend& backend, bool seen) { backend.panStream()->m_hasReceivedPacket = seen; }
+    static void wan(FlexBackend& backend) { backend.m_wanMode = true; }
+};
 class SessionControlTestAccess {
 public:
     static void begin(RadioModel& model, FlexBackend& backend)
     {
-        model.m_connection = backend.connection();
+        FlexCommandTestAccess::inject(model, backend.connection());
         model.m_panStream = backend.panStream();
-        model.m_connection->m_state.store(ConnectionState::Connected);
-        model.m_connection->m_handle.store(7);
+        FlexCommandTestAccess::wire(model)->m_state.store(ConnectionState::Connected);
+        FlexCommandTestAccess::wire(model)->m_handle.store(7);
         model.m_sessionCommands = SessionCommandGuard::create();
-        model.m_sessionWire = model.m_connection;
-        model.m_sessionWireGeneration = model.m_connection->commandSessionGeneration();
+        FlexCommandTestAccess::establish(model);
     }
     static ReceiveDispatch request(RadioModel& model, const SessionControlRequest& request,
                                    const SessionControlCompletion& completion = {})
@@ -55,7 +67,15 @@ public:
     }
     static bool pingActive(const RadioModel& model) { return model.m_pingTimer.isActive(); }
     static void startMonitor(RadioModel& model) { model.startNetworkMonitor(); }
-    static void changeTransport(RadioModel& model) { ++model.m_connection->m_sessionGeneration; }
+    static bool pingTick(RadioModel& model, bool poor)
+    {
+        if (poor) { model.m_netState = RadioModel::NetState::Poor; }
+        return QMetaObject::invokeMethod(&model.m_pingTimer, "timeout", Qt::DirectConnection);
+    }
+    static void observeClient(RadioModel& model)
+    { model.m_lastMultiFlexClientConnectMs = QDateTime::currentMSecsSinceEpoch(); }
+    static qint64 graceUntil(const RadioModel& model) { return model.m_multiFlexPingGraceUntilMs; }
+    static void changeTransport(RadioModel& model) { ++FlexCommandTestAccess::wire(model)->m_sessionGeneration; }
     static SessionCommandGuard sessionRequest(RadioModel& model) { return model.m_sessionCommands.request(); }
     static quint32 send(RadioModel& model, const QString& command, const SessionCommandGuard& guard)
     {
@@ -72,8 +92,8 @@ public:
     }
     static void closeTransport(RadioModel& model, ConnectionState state)
     {
-        model.m_connection->m_state.store(state);
-        ++model.m_connection->m_sessionGeneration;
+        FlexCommandTestAccess::wire(model)->m_state.store(state);
+        ++FlexCommandTestAccess::wire(model)->m_sessionGeneration;
     }
     static bool reconnectActive(const RadioModel& model) { return model.m_reconnectTimer.isActive(); }
     static bool registered(const RadioModel& model)
@@ -89,14 +109,42 @@ public:
 };
 }
 
-class RecordingSessionBackend final : public FlexBackend {
+class RecordingSessionBackend final : public InertSessionBackend<FlexBackend> {
 public:
     struct Command { QString text; SessionCommandGuard guard; RadioControlCompletion reply; };
     std::vector<Command> commands;
     QStringList setupCommands;
     std::function<void(const QString&)> onCommand;
     bool accept{true};
-    bool isConnected() const override { return true; }
+    bool isConnected() const override { return wire && wire->isConnected(); }
+    bool acceptsClosedRegistration(quint64 epoch) const override
+    {
+        return wire && epoch == wire->commandSessionGeneration()
+            && (wire->state() == ConnectionState::Disconnected || wire->state() == ConnectionState::Error);
+    }
+    QList<bool> binds;
+    bool bindSucceeds{true};
+    bool rebindSucceeds{true};
+    bool wan{false};
+    ReceiveTransportResult startReceiveTransport(bool retry) override
+    {
+        binds.append(retry);
+        if (!bindSucceeds || (retry && !rebindSucceeds)) { return {}; }
+        if (wan) { return {true, 49152, ReceiveTransportResult::Transport::Wan}; }
+        return {true, quint16(retry ? 49153 : 49152), ReceiveTransportResult::Transport::Lan};
+    }
+    RadioControlCompletion lastReply(const QString& text) const
+    {
+        for (auto it = commands.crbegin(); it != commands.crend(); ++it) {
+            if (it->text == text) { return it->reply; }
+        }
+        return {};
+    }
+    int count(const QString& text) const
+    {
+        return int(std::count_if(commands.begin(), commands.end(),
+            [&text](const Command& command) { return command.text == text; }));
+    }
     RecordingSessionBackend()
     {
         setSessionCommandSinkForTest([this](const QString& text, const SessionCommandGuard& guard,
@@ -366,6 +414,40 @@ private slots:
         QCOMPARE(errors.size(), 1);
         QCOMPARE(continued, 0);
     }
+    void flowingUdpCannotAcknowledgeControlPings()
+    {
+        for (bool poor : {false, true}) {
+            RadioModel model;
+            RecordingSessionBackend* backend = install(model);
+            SessionControlTestAccess::startMonitor(model);
+            const int threshold = poor ? 15 : 5;
+            for (int tick = 1; tick <= threshold; ++tick) {
+                FlexReceiveDataTestAccess::udp(*backend);
+                QVERIFY(model.firstUdpPacketSeen());
+                QVERIFY(SessionControlTestAccess::pingTick(model, poor));
+                QCOMPARE(SessionControlTestAccess::pingActive(model), tick < threshold);
+            }
+            QCOMPARE(backend->count("ping"), threshold - 1);
+        }
+    }
+    void multiFlexGraceProtectsControlMonitor()
+    {
+        RadioModel model;
+        RecordingSessionBackend* backend = install(model);
+        SessionControlTestAccess::startMonitor(model);
+        for (int tick = 0; tick < 4; ++tick) {
+            QVERIFY(SessionControlTestAccess::pingTick(model, false));
+        }
+        SessionControlTestAccess::observeClient(model);
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QVERIFY(SessionControlTestAccess::pingTick(model, false));
+        const qint64 grace = SessionControlTestAccess::graceUntil(model);
+        QVERIFY(grace >= now + 5000 && grace <= QDateTime::currentMSecsSinceEpoch() + 5000);
+        QVERIFY(SessionControlTestAccess::pingTick(model, false));
+        QCOMPARE(SessionControlTestAccess::graceUntil(model), grace);
+        QVERIFY(SessionControlTestAccess::pingActive(model));
+        QCOMPARE(backend->count("ping"), 6);
+    }
     void reentrantMonitorCannotStartOldTimer()
     {
         RadioModel model;
@@ -406,6 +488,130 @@ private slots:
             "sub client all", "sub xvtr all"}));
         AppSettings::instance().setValue("LowBandwidthConnect", "False");
     }
+    void receiveRegistrationWaitsForRetry_data()
+    {
+        QTest::addColumn<QString>("outcome");
+        for (const char* outcome : {"accepted", "refused", "expired", "retired", "bind-failed", "legacy"}) {
+            QTest::newRow(outcome) << QString::fromLatin1(outcome);
+        }
+    }
+    void receiveRegistrationWaitsForRetry()
+    {
+        using Kind = RadioControlReply::Kind;
+        QFETCH(QString, outcome);
+        RadioModel model;
+        RecordingSessionBackend* backend = install(model);
+        QSignalSpy errors(&model, &RadioModel::connectionError);
+        backend->rebindSucceeds = outcome != "bind-failed";
+        SessionControlTestAccess::registerClient(model, "test-client");
+        const auto gui = backend->lastReply("client gui test-client");
+        QVERIFY(gui);
+        gui({Kind::Accepted, 0, {}});
+        const auto first = backend->lastReply("client udpport 49152");
+        QVERIFY(first);
+        QCOMPARE(backend->count("sub radio all"), 1);
+        if (outcome == "legacy") {
+            first({Kind::Refused, 42, "Port/IP pair already in use"});
+        } else {
+            first({Kind::Refused, 0x500000A9, {}});
+        }
+        first({Kind::Accepted, 0, {}});
+        QCOMPARE(backend->binds, QList<bool>({false, true}));
+        QCOMPARE(backend->count("info"), 0);
+        QCOMPARE(backend->count("slice list"), 0);
+        if (outcome == "bind-failed") {
+            QCOMPARE(errors.size(), 1);
+            QCOMPARE(backend->count("client udpport 49153"), 0);
+            return;
+        }
+        const auto retry = backend->lastReply("client udpport 49153");
+        QVERIFY(retry);
+        if (outcome == "retired") { SessionControlTestAccess::retire(model); }
+        if (outcome == "refused") { retry({Kind::Refused, 0x500000A9, {}}); }
+        else if (outcome == "expired") { retry({Kind::Failed, -1, "Timeout"}); }
+        else { retry({Kind::Accepted, 0, {}}); }
+        retry({Kind::Accepted, 0, {}});
+        const int expected = outcome == "accepted" || outcome == "legacy" ? 1 : 0;
+        QCOMPARE(backend->count("info"), expected);
+        QCOMPARE(backend->count("slice list"), expected);
+        QCOMPARE(backend->binds.size(), 2);
+        QCOMPARE(errors.size(), outcome == "refused" || outcome == "expired" ? 1 : 0);
+    }
+
+    void synchronousReceiveRegistration()
+    {
+        using Kind = RadioControlReply::Kind;
+        for (const QString& mode : {QStringLiteral("bind-failed"), QStringLiteral("retry"),
+                                    QStringLiteral("compatibility"), QStringLiteral("wan")}) {
+            RadioModel model;
+            RecordingSessionBackend* backend = install(model);
+            QSignalSpy errors(&model, &RadioModel::connectionError);
+            backend->bindSucceeds = mode != "bind-failed";
+            if (mode == "wan") {
+                backend->wan = true;
+                FlexReceiveDataTestAccess::wan(*backend);
+            }
+            backend->onCommand = [backend, mode](const QString& command) {
+                if (command == "client udpport 49152") {
+                    const auto reply = backend->lastReply(command);
+                    reply({Kind::Refused, mode == "compatibility" ? 0x50001000 : 0x500000A9, {}});
+                } else if (command == "client udpport 49153") {
+                    const auto reply = backend->lastReply(command);
+                    reply({Kind::Accepted, 0, {}});
+                }
+            };
+            SessionControlTestAccess::registerClient(model, "test-client");
+            const auto gui = backend->lastReply("client gui test-client");
+            QVERIFY(gui);
+            gui({Kind::Accepted, 0, {}});
+            const int expected = mode == "bind-failed" ? 0 : 1;
+            QCOMPARE(backend->binds.size(), mode == "retry" ? 2 : 1);
+            QCOMPARE(backend->count("info"), expected);
+            QCOMPARE(backend->count("slice list"), expected);
+            QCOMPARE(backend->count("sub radio all"), expected);
+            QCOMPARE(errors.size(), 1 - expected);
+        }
+    }
+
+    void receiveWatchdogUsesCurrentBinding()
+    {
+        RadioModel model;
+        RecordingSessionBackend* backend = install(model);
+        QSignalSpy missing(backend, &IRadioBackend::receiveDataMissing);
+        const SessionCommandGuard guard = SessionCommandGuard::create();
+        const auto bind = [&]() -> QTimer* {
+            backend->registerReceiveTransport(guard, [](const RadioControlReply&) {});
+            const auto reply = backend->lastReply("client udpport 49152");
+            if (!reply) { return nullptr; }
+            reply({RadioControlReply::Kind::Accepted, 0, {}});
+            QTimer* newest = nullptr;
+            for (QTimer* timer : backend->findChildren<QTimer*>(QString(), Qt::FindDirectChildrenOnly)) {
+                if (timer->interval() == 10000 && timer->isSingleShot()) { newest = timer; }
+            }
+            return newest;
+        };
+        const auto fire = [](QTimer* timer) {
+            timer->stop();
+            return QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection);
+        };
+        QTimer* old = bind();
+        QTimer* live = bind();
+        QVERIFY(old && live && old != live);
+        QVERIFY(fire(old));
+        QCOMPARE(missing.size(), 0);
+        FlexReceiveDataTestAccess::firstPacket(*backend, true);
+        QVERIFY(fire(live));
+        QCOMPARE(missing.size(), 0);
+        FlexReceiveDataTestAccess::firstPacket(*backend, false);
+        QTimer* silent = bind();
+        QVERIFY(silent && fire(silent));
+        QCOMPARE(missing.size(), 1);
+        QTimer* retired = bind();
+        guard.retireSession();
+        QVERIFY(retired && fire(retired));
+        QCOMPARE(missing.size(), 1);
+    }
+
     void registrationRejectionSurvivesQueuedClose()
     {
         for (ConnectionState state : {ConnectionState::Error, ConnectionState::Disconnected}) {
