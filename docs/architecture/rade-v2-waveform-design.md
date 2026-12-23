@@ -640,7 +640,8 @@ away from every RADE operator, and nothing now blocks it:
   text is reported only if all of it is a callsign in amateur format, the rule freedv-gui 3.0.0
   applies (`Callsign::IsValid`, PR #1670) and the server enforces (freedv-backend#91). Matching a
   callsign-shaped part of the text once reported "109HA2376" as "109HA". Text that fails is shown
-  in the applet and not reported.
+  in the applet and not reported. The rule is not proof: one false callsign passed it on air
+  (§10.23).
 - **Drop V1's EOO trigger.** V1 reports immediately when the EOO callsign decodes, because sync
   drops soon after. V2's EOO carries no data and its callsign repeats through the over. V2 reports
   immediately on a new callsign, or on the first decode after a frequency change or after sync is
@@ -1467,8 +1468,29 @@ The fixes are E5 and E6. Zero stays zero at any gain, so E5 does not depend on w
 | Speech level | −34 dBFS | −32 dBFS |
 
 The operator judged the result much better by ear. **Limits:** "after" is a development build with
-the same fix plus test tools; the commit on the feature branch has not been on a radio yet. One
-weak resync dropped about 0.4 s of audio, cause unknown.
+the same fix plus test tools. The feature branch's own build has since received stations on air
+(§10.23), but that audio was not measured. One weak resync dropped about 0.4 s of audio, cause
+unknown.
+
+### 10.23 First net on air (2026-12-22)
+
+A FreeDV net on 7.1785 MHz: FLEX-8400, a Windows build of the feature branch with the forced-unkey
+and Reporter changes (§9), one 51.5 s over. Taken from the app's logs and FreeDV Reporter except
+where noted.
+
+| Question | Result |
+|---|---|
+| Is our callsign decoded? | Yes. 16 stations sent 346 reports carrying it, the first 8.8 s after key-down. The best station's SNR was 10 dB median, 16 dB peak |
+| Does the callsign interoperate with freedv-gui 3.0.0? | Yes, both ways, with one station that Reporter listed as `FreeDV 3.0.0` on a connection open since before the net. We decoded its callsign and it decoded ours |
+| Does the end of the over work here? | Yes. The tail completed before unkey, and the radio was ready 37 ms after the transmit-off command. No failed sends |
+| Is the receive stream sound? | 14 of 10,726 packets (0.1 %) had a gap |
+| Is the voice understood? | By the operator's account: net control answered points made in the over. Not logged, no signal report, and that station's software was not recorded |
+
+**Not shown:** whether the far end detected our end-of-over, and a voice contact both ways with a
+station known to run freedv-gui 3.0.0.
+
+**One false callsign** passed both the text channel's CRC and the callsign rule during another
+station's over, and we reported it four times. freedv-gui uses the same text code and the same rule.
 
 ## 11. Fidelity and licensing
 
@@ -1578,19 +1600,21 @@ changes, and it is not evidence for or against a build change.
   mode, receive stream. Coexists with an installed `freedv-flex` container.
 - Done during development on 4.2.20.41343: the return path's bandwidth and latency; TX linearity at
   1 W and at 63 W; sideband sense; `tx_filter` ignored; transmission validated off air (§10).
+- Done on air, 2026-12-22: a FreeDV net, with the callsign decoded both ways (§10.23).
 
 **Owed before the PR leaves draft:**
 
-1. **On-air interop with freedv-gui 3.0.0**, both directions, including the callsign. This also
-   closes §16 Q11.
+1. **On-air interop with freedv-gui 3.0.0**, the part still open. The callsign is done both ways
+   (§10.23). Owed: a voice contact both ways with a station known to run 3.0.0, which also closes
+   §16 Q11, and the far end detecting our end-of-over.
 2. **Two clients on one radio**, and an abrupt reconnect of one client (§16 Q6).
 3. **Recall of a `RAD2` memory before registration** (S2). The mode-identity test covers claiming
    `RAD2` before the mode runs, but not the memory-bank route.
 4. **macOS and Clang builds** with V2 on and Opus 1.6.1 (§17). macOS has never built V2, and Linux
    has been built only with GCC.
-5. **The transmit changes on a radio:** the tail and unkey under T3 and T11, and transmitting on
-   another slice while `RAD2` receives (T12), and a forced unkey (T13). So far they are tested only
-   without a radio.
+5. **The transmit changes on a radio:** the two deadlines (T11), transmitting on another slice while
+   `RAD2` receives (T12), and a forced unkey (T13). So far they are tested only without a radio. An
+   ordinary end of over is done (§10.23).
 6. **The GUI paths, which have no automated test and have not run on a radio:** the display for the
    radio's own FreeDV waveform (`FDVU`/`FDVL`) in a V2 build, including `RAD2` on another slice at the
    same time, when `RAD2` has the applet; double-clicking a station in FreeDV Reporter and clicking a
@@ -1598,10 +1622,10 @@ changes, and it is not evidence for or against a build change.
    `global.rade` MIDI action, which selects `RAD2` on the active slice and, turned off, returns the
    slice to its earlier mode.
    Also the P/CW mic slider and level gauge in `RAD2`, and the VFO quick-mode buttons.
-7. **FreeDV Reporter on air** as `RADEV2` (§9.3): our station listed, transmit shown, and a received
-   station reported while in sync, then with its callsign once that decodes.
-8. **Receive audio on the feature branch's own build** (E5, E6, §10.22), and the cause of the 0.4 s
-   dropped on one weak resync.
+7. **FreeDV Reporter on air** as `RADEV2` (§9.3): our station's transmit state shown, and a received
+   station reported before its callsign decodes. Reports with a callsign are done, both ways
+   (§10.23).
+8. **The 0.4 s of receive audio dropped** on one weak resync (§10.22): find the cause.
 9. **A `RAD2` screenshot** for the user guide. The page had one of V1's badge, now removed.
 
 ## 14. Rollout
@@ -1690,8 +1714,8 @@ Numbered as cited from the code; closed questions keep their numbers.
     second registration on `DIGL` is possible but would add a second mode to the list. Proposed:
     wait for an operator who needs it.
 11. **Opus interop.** **Open, narrowed.** AetherSDR and FreeDV now build the same Opus release, so
-    no version difference is left (§11). On-air interop with freedv-gui 3.0.0 is still untested; the
-    test in §13 closes this.
+    no version difference is left (§11). The callsign works both ways on air with freedv-gui 3.0.0
+    (§10.23), but it does not pass through Opus; the voice contact owed in §13 closes this.
 12. **SmartLink.** Closed: not supported, by choice (§6 decision 11). The evidence for that
     choice, measured 2026-12-22 on the FLEX-8400 (fw 4.3.19.42208) with a test build that lifted the
     gate and connected over SmartLink through a full-tunnel VPN, receive only:
