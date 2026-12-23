@@ -568,6 +568,18 @@ can report their output. Add one with **Peripherals → Add → Passive amplifie
 (no data link)** and describe it; AetherSDR then estimates the output from
 the radio's own forward power and shows it on the TX meters.
 
+:::warning[The estimate cannot detect a fault]
+
+The estimate is the radio's forward power times the gain you entered; nothing
+measures the amplifier's output. It keeps showing a normal reading when the
+amplifier is faulty, bypassed, in standby or tripped while **In line** is
+still set, when the wrong band filter is selected, and when the coax or the
+antenna has failed. Put an inline wattmeter or SWR meter after the amplifier
+to see its real output and the antenna's SWR, and use that meter, not the
+estimate, for an RF-exposure evaluation.
+
+:::
+
 The page has these fields:
 
 - **Preset**: fills the fields with a known amplifier's figures.
