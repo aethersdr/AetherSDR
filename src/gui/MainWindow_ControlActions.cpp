@@ -609,9 +609,11 @@ void MainWindow::registerControlActions()
                     .transmitSetup());
     }
 
-    // ── Antennas: pick by position in the radio's own list, or step ────
+    // ── Antennas: pick by position in the menu's list, or step ─────
     // Position N is the Nth choice the RX/TX antenna menu offers, so the
-    // binding means the same thing on any radio that lists antennas.
+    // binding means the same thing on any radio that lists antennas. Where a
+    // station switch is the menu's whole list, the radio's current antenna
+    // stays here as a choice, so a key can still release a KiwiSDR receiver.
     const auto rxApplet = [this]() -> RxApplet* {
         return m_appletPanel ? m_appletPanel->rxApplet() : nullptr;
     };
@@ -642,7 +644,7 @@ void MainWindow::registerControlActions()
         const bool tx = ap.tx;
         const int n = ap.n;
         reg.add(A::trigger(ap.key, ap.midiId, ap.name, ap.category,
-                           [this, antennaChoices, pickAntenna, tx, n](float) {
+                           [this, rxApplet, antennaChoices, pickAntenna, tx, n](float) {
                                const QStringList choices = antennaChoices(tx);
                                auto* s = activeSlice();
                                if (!s || choices.isEmpty()) return;
@@ -650,15 +652,20 @@ void MainWindow::registerControlActions()
                                    if (n <= choices.size()) pickAntenna(tx, choices.at(n - 1));
                                    return;
                                }
-                               const int at = choices.indexOf(tx ? s->txAntenna() : s->rxAntenna());
-                               pickAntenna(tx, choices.at((at + 1) % choices.size()));
+                               if (!tx) {
+                                   pickAntenna(false, rxApplet()->nextRxAntennaChoice());
+                                   return;
+                               }
+                               const int at = choices.indexOf(s->txAntenna());
+                               pickAntenna(true, choices.at((at + 1) % choices.size()));
                            })
                     .inMidiCategory(ap.midiCategory)
                     .transmitSetup(ap.tx)
-                    .when([this, antennaChoices, canTransmit, notKeyed, tx, n] {
+                    .when([this, rxApplet, antennaChoices, canTransmit, notKeyed, tx, n] {
                         return m_radioModel.isConnected() && activeSlice()
                             && (!tx || (canTransmit() && notKeyed()))
-                            && antennaChoices(tx).size() >= (n == 0 ? 2 : n);
+                            && antennaChoices(tx).size() >= (n == 0 ? 2 : n)
+                            && (tx || n > 0 || !rxApplet()->nextRxAntennaChoice().isEmpty());
                     }));
     }
 
