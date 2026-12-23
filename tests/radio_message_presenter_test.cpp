@@ -5,6 +5,7 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QEvent>
 #include <QMainWindow>
 #include <QStatusBar>
 #include <QTest>
@@ -29,6 +30,19 @@ void check(bool ok, const char* what)
         ++g_failures;
     }
 }
+
+class ShowCounter : public QObject {
+public:
+    int shows{0};
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::Show) {
+            ++shows;
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
 
 QString expectedTitle(const char* title)
 {
@@ -195,6 +209,29 @@ void testRepeatAfterDismissal()
     }
 }
 
+void testOngoingFaultReopensTheDialog()
+{
+    for (const MessageSeverity severity :
+         {MessageSeverity::Warning, MessageSeverity::Error, MessageSeverity::Fatal}) {
+        const QString text = QStringLiteral("synthetic ongoing message");
+        const bool warning = severity == MessageSeverity::Warning;
+        QMainWindow window;
+        window.show();
+        RadioMessagePresenter presenter(&window, 1000ms);
+        presenter.present(text, severity);
+        dismissAll();
+        QTest::qWait(600);
+        presenter.present(text, severity);
+        check(visibleBoxes().isEmpty(), "a repeat inside the window opens no dialog");
+        QTest::qWait(600);
+        presenter.present(text, severity);
+        check(visibleBoxes().isEmpty() == warning,
+              warning ? "a warning that keeps repeating stays on the status bar"
+                      : "an error or fatal that keeps repeating opens the dialog again");
+        dismissAll();
+    }
+}
+
 void testLongListStaysBounded()
 {
     QMainWindow window;
@@ -231,6 +268,16 @@ void testWarningNeverReplacesAnError()
     check(boxes.size() == 1
               && boxes.constFirst()->text().split(QStringLiteral("\n\n")) == expected,
           "a full list of errors keeps every error when a warning arrives");
+    if (!boxes.isEmpty()) {
+        ShowCounter counter;
+        boxes.constFirst()->installEventFilter(&counter);
+        presenter.present(QStringLiteral("late warning"), MessageSeverity::Warning);
+        check(counter.shows == 0, "a message the full list drops does not show the dialog again");
+        presenter.present(QStringLiteral("late error"), MessageSeverity::Error);
+        check(counter.shows == 1
+                  && boxes.constFirst()->text().endsWith(QStringLiteral("late error")),
+              "a message that changes the full list updates the dialog");
+    }
     dismissAll();
 }
 
@@ -254,6 +301,7 @@ int main(int argc, char** argv)
     testInfoAndInterlockOpenNoDialog();
     testBurstSharesOneDialog();
     testRepeatAfterDismissal();
+    testOngoingFaultReopensTheDialog();
     testLongListStaysBounded();
     testWarningNeverReplacesAnError();
     check(!g_nestedLoop, "no radio message starts a nested event loop");

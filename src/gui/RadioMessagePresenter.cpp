@@ -71,10 +71,12 @@ void RadioMessagePresenter::showInDialog(const Notice& notice)
         if (m_notices.contains(notice)) {
             return;
         }
-        m_box->hide();
     } else {
         if (m_notices.contains(notice) && m_sinceAcknowledged.durationElapsed() < m_repeatWindow) {
-            m_sinceAcknowledged.start();
+            // An ongoing error or fatal opens the dialog again; a repeating warning does not.
+            if (notice.severity == MessageSeverity::Warning) {
+                m_sinceAcknowledged.start();
+            }
             showOnStatusBar(notice.text);
             return;
         }
@@ -92,10 +94,19 @@ void RadioMessagePresenter::showInDialog(const Notice& notice)
         });
     }
 
+    const QList<Notice> listed = m_notices;
+    const bool alreadyDropped = m_noticesDropped;
     m_notices.append(notice);
     if (m_notices.size() > kMaximumDialogNotices) {
         m_notices.erase(std::ranges::min_element(m_notices, {}, &Notice::severity));
         m_noticesDropped = true;
+    }
+    if (alreadyDropped && m_notices == listed) {
+        return;
+    }
+    // FramelessMessageBox refreshes its title and margins only when shown.
+    if (m_box->isVisible()) {
+        m_box->hide();
     }
 
     const MessageSeverity severity =
