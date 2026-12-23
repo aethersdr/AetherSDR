@@ -10,6 +10,7 @@
 #include "TxKeyActivationGuard.h"
 #include "SliderLeaseTxGate.h"
 #include "PttHoldKeyStep.h"
+#include "ShortcutContext.h"
 #include "ShortcutRefusalNotice.h"
 #include "ShortcutTooltips.h"
 #include "TwoToneTuneGate.h"
@@ -967,6 +968,11 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* event)
             if (*sided)
                 return true;
         } else if (dispatchMomentaryKey(ke, event->type())) {
+            m_shortcutManager.maskStartMenu(ke);
+            return true;
+        } else if (m_shortcutManager.dispatchSuperKey(ke, [this](bool applicationWide) {
+                       return shortcutContextActive(this, applicationWide);
+                   })) {
             return true;
         }
 

@@ -31,6 +31,8 @@
 #include <QLineEdit>
 #include <QSignalSpy>
 #include <QSignalBlocker>
+#include <QTest>
+#include <QTimer>
 
 #include <cstdio>
 #include <functional>
@@ -441,6 +443,56 @@ void checkSignedInClientReplacesHint()
     panel.setSmartLinkAccountModel(nullptr);
 }
 
+void checkSmartLinkStartup()
+{
+    auto& settings = AppSettings::instance();
+    settings.setValue("LastConnectedRadioSerial", "fixture-remote");
+    settings.setValue("RadioSwitcher", R"({"version":1,"lastSmartLinkSerial":"fixture-remote"})");
+    WanRadioInfo saved;
+    saved.serial = QStringLiteral("fixture-remote");
+    WanRadioInfo other;
+    other.serial = QStringLiteral("fixture-other");
+    const auto run = [](const std::function<void(ConnectionPanel&, SmartLinkClient&)>& arrange) {
+        ConnectionPanel panel;
+        SmartLinkAccountModel account;
+        SmartLinkClient& client = SmartLinkAccountModelTestAccess::client(account);
+        QSignalSpy found(&panel, SIGNAL(startupSmartLinkRadioFound(WanRadioInfo)));
+        QSignalSpy failures(&panel, &ConnectionPanel::startupConnectUnavailable);
+        panel.setSmartLinkAccountModel(&account);
+        arrange(panel, client);
+        const bool waited = found.isEmpty() && failures.isEmpty();
+        if (auto* window = panel.findChild<QTimer*>("startupLanWindow")) { window->start(0); }
+        QTest::qWait(20);
+        arrange(panel, client);
+        QTest::qWait(20);
+        const std::pair<int, int> counts(int(found.count()), int(failures.count()));
+        panel.setSmartLinkAccountModel(nullptr);
+        return waited ? counts : std::pair<int, int>(-1, -1);
+    };
+    const auto list = [](SmartLinkClient& client, const QList<WanRadioInfo>& radios) {
+        SmartLinkClientTestAccess::signIn(client, QStringLiteral("TEST"));
+        emit client.radioListReceived(radios);
+    };
+    report("the last SmartLink radio is offered once at startup",
+           run([&](ConnectionPanel&, SmartLinkClient& client) { list(client, {other, saved}); }) == std::pair(1, 0));
+    report("a list without the last SmartLink radio reports upward",
+           run([&](ConnectionPanel&, SmartLinkClient& client) { list(client, {other}); }) == std::pair(0, 1));
+    report("a missing SmartLink sign-in reports upward",
+           run([](ConnectionPanel&, SmartLinkClient&) {}) == std::pair(0, 1));
+    report("a radio on the LAN is left to LAN startup",
+           run([&](ConnectionPanel& panel, SmartLinkClient& client) {
+               RadioInfo local;
+               local.serial = saved.serial;
+               panel.onRadioDiscovered(local);
+               list(client, {saved});
+           }) == std::pair(0, 0));
+    settings.setValue("RadioSwitcher", R"({"version":1})");
+    report("a last radio used on the LAN is not offered through SmartLink",
+           run([&](ConnectionPanel&, SmartLinkClient& client) { list(client, {saved}); }) == std::pair(0, 0));
+    settings.remove("RadioSwitcher");
+    settings.remove("LastConnectedRadioSerial");
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -468,6 +520,7 @@ int main(int argc, char** argv)
     checkLatchDoesNotLeakIntoInteractiveProbe();
     checkIcomDispatchDoesNotLeakIntoLaterFailure();
     checkSignedInClientReplacesHint();
+    checkSmartLinkStartup();
     checkStartupFailureRestoresSavedLocation();
     checkIcomHostnameStartup();
 
