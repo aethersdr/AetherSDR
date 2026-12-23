@@ -458,6 +458,7 @@ int main(int argc, char** argv)
         EXPECT_EQ(s.filterLow(),  95);
         EXPECT_EQ(s.filterHigh(), 2000);
     }
+#ifdef AETHER_ENABLE_RADE_V2
     {
         // RAD2 is upper sideband: a passband left over from LSB is mirrored.
         // A slice only takes RAD2 while the mode is running.
@@ -473,6 +474,7 @@ int main(int argc, char** argv)
         EXPECT_EQ(s.filterHigh(), 2200);
         registry.deactivateMode(DigitalVoiceModeId::RadeV2);
     }
+#endif
     {
         // LSB: symmetric positive echo → historical (-2700,0) result unchanged.
         SliceModel s(0);

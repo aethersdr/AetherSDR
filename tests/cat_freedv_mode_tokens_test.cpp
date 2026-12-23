@@ -189,6 +189,7 @@ void testRigctlReportsAndKeepsFreeDv()
     check(d.backend->modes == QStringList{"DIGL"}, "rigctld M PKTLSB on DIGU: still sets DIGL");
 }
 
+#ifdef AETHER_ENABLE_RADE_V2
 // RAD2 is not a radio mode, but CAT clients see it as they see FDVU, and their
 // echo of that code must not switch the slice out of it.
 void testRad2ReportsAsFreeDvAndIsKept()
@@ -237,6 +238,7 @@ void testRad2ReportsAsFreeDvAndIsKept()
     registry.deactivateMode(DigitalVoiceModeId::RadeV2);
     check(holds, "rigctld passband: RAD2 edges never cut the modem");
 }
+#endif
 
 } // namespace
 
@@ -247,7 +249,9 @@ int main(int argc, char** argv)
     testSmartCatReportsModernTokens();
     testSmartCatZz20PicksTheRadiosToken();
     testRigctlReportsAndKeepsFreeDv();
+#ifdef AETHER_ENABLE_RADE_V2
     testRad2ReportsAsFreeDvAndIsKept();
+#endif
     std::printf("%s\n", g_failed == 0 ? "ALL PASSED" : "FAILURES");
     return g_failed == 0 ? 0 : 1;
 }
