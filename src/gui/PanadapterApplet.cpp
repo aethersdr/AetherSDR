@@ -525,7 +525,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_rttyRevBtn->setObjectName(QStringLiteral("rttyReverseButton"));
     m_rttyRevBtn->setCheckable(true);
     m_rttyRevBtn->setFixedSize(32, 16);
-    m_rttyRevBtn->setToolTip("Reverse polarity: space above mark (LSB / inverted signal)");
+    m_rttyRevBtn->setToolTip("Reverse: swap mark and space, for a station sending them the other way round");
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyRevBtn,
         "QPushButton { background: {{color.background.1}}; color: {{color.text.label}};"
         " border: 1px solid {{color.background.1}}; border-radius: 2px; font-size: 8px; padding: 0; }"
@@ -533,8 +533,8 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
         "QPushButton:hover   { color: {{color.text.primary}}; }");
     restoreRttyBaudAndReverse();
     connect(m_rttyRevBtn, &QPushButton::toggled, this, [this](bool rev) {
-        AppSettings::instance().setValue("RttyDecoderReverse", rev ? "true" : "false");
-        AppSettings::instance().save();
+        RttyDecodeSettings::setReverse(rev);
+        syncRttyToneCueSwap();
         emit rttyReverseChanged(rev);
     });
     rttyBar->addWidget(m_rttyRevBtn);
@@ -1282,6 +1282,16 @@ void PanadapterApplet::setRttyPanelVisible(bool visible)
         flushRttySens();
     }
     m_rttyPanel->setVisible(visible);
+    syncRttyToneCueSwap();
+}
+
+void PanadapterApplet::syncRttyToneCueSwap()
+{
+    // Only the pan whose RTTY pane is up has a decoder that REV applies to (#7408).
+    if (m_spectrum && m_rttyPanel && m_rttyRevBtn) {
+        m_spectrum->setRttyToneCuesSwapped(m_rttyRevBtn->isChecked()
+                                           && m_rttyPanel->isVisibleTo(this));
+    }
 }
 
 void PanadapterApplet::restoreRttyBaudAndReverse()
@@ -1298,7 +1308,7 @@ void PanadapterApplet::restoreRttyBaudAndReverse()
     const QSignalBlocker baudBlocker(m_rttyBaudCombo);
     const QSignalBlocker reverseBlocker(m_rttyRevBtn);
     m_rttyBaudCombo->setCurrentIndex(nearest);
-    m_rttyRevBtn->setChecked(settings.value("RttyDecoderReverse", "false").toString() == "true");
+    m_rttyRevBtn->setChecked(RttyDecodeSettings::reverse());
 }
 
 void PanadapterApplet::flushRttySens()

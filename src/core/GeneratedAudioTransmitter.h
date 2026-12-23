@@ -126,7 +126,7 @@ public:
     int sentMs() const;
 
 public slots:
-    // RadioModel::txAudioStreamReady.
+    // The route's stream can take audio: streamReady() is now true.
     void onStreamReady();
     // TransmitModel::pttBlocked — only a refusal of OUR key request counts.
     void onPttBlocked(const QString& message);

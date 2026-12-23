@@ -188,6 +188,7 @@ class WhatsNewDialog;
 class Nr2WisdomDialog;
 class ProfileManagerDialog;
 class RadioHealthDialog;
+class RadioMessagePresenter;
 class HelpDialog;
 class SupportDialog;
 class SettingsBrowserDialog;
@@ -1058,6 +1059,7 @@ private:
     // re-run the refresh, which stops the decoder (#5353).
     void onRttyPanelCloseRequested();
     SpectrumWidget* spectrumForSlice(SliceModel* s) const;
+    SpectrumWidget* spectrumForPanIdOrTxSlice(const QString& panId) const;
     void wireVfoWidget(VfoWidget* w, SliceModel* s);
     void wireVfoTelemetry(VfoWidget* vfo, SliceModel* s);
     // Push the active RX slice's filter passband (converted from
@@ -1489,6 +1491,7 @@ private:
     // Only one radio session can own a live notice. Per-family suppression is
     // separate and lives under the Icom/HL2 keys in ExperimentalRadioSupport.
     QPointer<QMessageBox> m_experimentalRadioNotice;
+    RadioMessagePresenter* m_radioMessagePresenter{nullptr};
     QString m_experimentalRadioSupportIdentityKey;
     quint64 m_experimentalRadioSupportGeneration{0};
     // Show a non-blocking recorder notice, deduped on `key`. Non-blocking is

@@ -960,6 +960,14 @@ public:
     void setSliceOverlayMarkerStyle(int sliceId, int markerWidth, bool filterEdgesHidden);
     // Toggle the adaptive-filter floor-level edge markers for a slice (RFC #3878)
     void setSliceOverlayAdaptive(int sliceId, bool enabled);
+    // RTTY decoder REV (#7408): the active slice's M and S letters and colors
+    // swap; the two lines stay on their frequencies.
+    void setRttyToneCuesSwapped(bool swapped)
+    {
+        if (m_rttyToneCuesSwapped == swapped) { return; }
+        m_rttyToneCuesSwapped = swapped;
+        markOverlayDirty();
+    }
     // Status of the adaptive fit (green/red ball after the high-cut label)
     void setSliceOverlayAdaptiveActive(int sliceId, bool active);
     QString accessibleAdaptiveFilterSummary() const;
@@ -1907,6 +1915,7 @@ private:
 
     // Multi-slice overlays (replaces single m_vfoFreqMhz / m_filterLowHz / etc.)
     QVector<SliceOverlay> m_sliceOverlays;
+    bool m_rttyToneCuesSwapped{false};  // #7408, active slice only
     int m_centerLockSliceId{-1};
     // Extent of the last waterfall row applied (see the Q_PROPERTY note).
     double m_lastWfRowLowMhz{std::numeric_limits<double>::quiet_NaN()};
