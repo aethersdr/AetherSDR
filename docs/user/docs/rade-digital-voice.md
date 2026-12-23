@@ -81,7 +81,7 @@ RADE V2 sends your callsign along with your voice and repeats it for the whole o
 FreeDV Reporter is the FreeDV community's live public map of who is on the air.
 
 - Turn on reporting in **SpotHub → FreeDV** with **Enable FreeDV Reporter reporting when RADE is active**, and set **Callsign** (or **Use radio**), **Grid Square** (or **Use GPS**) and **Station Msg**. Reporting doesn't start without a callsign and a grid square.
-- While RAD2 is on, your station is listed with its frequency and whether you are transmitting. Stations you receive are reported once their callsign has been decoded. Received text that isn't a callsign is shown in the applet but not reported.
+- While RAD2 is on, your station is listed with its frequency and whether you are transmitting. A signal you receive is reported about once a second while AetherSDR is in sync with it, without a callsign until one has been decoded. Received text that isn't a callsign is shown in the applet but not reported as one.
 - **Tools → FreeDV Reporter...** opens the station list. Its **Message** field is the same setting as SpotHub's **Station Msg**, and it is disabled while reporting is off.
 
 See [SpotHub](./spothub.md) for the FreeDV spot feed.

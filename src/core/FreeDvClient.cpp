@@ -607,11 +607,13 @@ void FreeDvClient::updateMessage(const QString& message)
 void FreeDvClient::reportFreqChange(double freqMhz)
 {
     m_myFreqMhz = freqMhz;
-    // The server files an rx_report under our last freq_change, so a callsign
-    // decoded on the old frequency would be spotted on the new one. V2 decodes
-    // it again within one text cycle.
-    if (reportingMode() == QLatin1String(ModeRadeV2))
+    // The server files an rx_report under our last freq_change, so what was
+    // received on the old frequency would be spotted on the new one. Wait for a
+    // new SNR estimate; V2 decodes the callsign again within one text cycle.
+    if (reportingMode() == QLatin1String(ModeRadeV2)) {
         m_rxCallsign.clear();
+        m_lastSnr = -99.0f;
+    }
     if (!m_reportingEnabled || !m_connected.load()) return;
     sendFreqChange(freqMhz);
 }
@@ -643,10 +645,12 @@ void FreeDvClient::reportTxState(bool transmitting)
 {
     if (!m_reportingEnabled || transmitting == m_transmitting) return;
     m_transmitting = transmitting;
-    // The receiver gets no audio while we transmit, so its sync can stay up
-    // through the over, and the 1 s timer would keep reporting the other station.
-    if (transmitting && reportingMode() == QLatin1String(ModeRadeV2))
+    // Whoever answers may be a different station. onSnrTimer() is silent for the
+    // rest of the over.
+    if (transmitting && reportingMode() == QLatin1String(ModeRadeV2)) {
         m_rxCallsign.clear();
+        m_lastSnr = -99.0f;
+    }
     if (!m_connected.load()) return;
     sendTxReport();
 }
@@ -707,11 +711,12 @@ void FreeDvClient::updateRxText(const QString& text)
 void FreeDvClient::onSnrTimer()
 {
     if (!m_radeSynced) return;
-    // V2 sync proves nothing on its own: a mistuned or sideband-inverted signal
-    // holds it, and no SNR floor separates those from a weak signal decoded
-    // correctly. A callsign that passed the text CRC does. V1 has no callsign
-    // until the over ends, so it reports without one.
-    if (m_rxCallsign.isEmpty() && reportingMode() == QLatin1String(ModeRadeV2)) return;
+    // The receiver gets no audio while we transmit, so its sync can stay up
+    // through the over.
+    if (m_transmitting && reportingMode() == QLatin1String(ModeRadeV2)) return;
+    // Sync is enough, with an empty callsign until one decodes, as freedv-gui
+    // reports it. A mistuned signal can hold V2 sync and be reported too, but
+    // waiting for a callsign hid weak stations that were being received.
     sendRxReport();
 }
 

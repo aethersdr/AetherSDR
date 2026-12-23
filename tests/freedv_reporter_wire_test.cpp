@@ -170,7 +170,25 @@ void testRadeV2()
     client.updateRxText("109HA2376");
     client.updateRxText("K1ABC testing");
     QTest::qWait(kOverOneTickMs);
-    report("sync, a good SNR and other text report nothing", server.rxReports().isEmpty(),
+    report("sync is reported, and other text is not taken for a callsign",
+           !server.rxReports().isEmpty() && isRxReport(server.rxReports().at(0), "", v2, 12)
+               && !dump(server.rxReports()).contains("109HA")
+               && !dump(server.rxReports()).contains("K1ABC"),
+           dump(server.rxReports()));
+
+    // A decoded callsign belongs to one station, so it ends with its sync
+    client.updateRxText("K1ABC");
+    client.updateRxSynced(false);
+    QTest::qWait(kWellUnderOneTickMs);  // for the report sent at once to arrive
+    server.clear();
+    QTest::qWait(kOverOneTickMs);
+    report("nothing is reported without sync", server.rxReports().isEmpty(),
+           dump(server.rxReports()));
+    client.updateRxSynced(true);
+    client.updateRxSnr(3.0f);
+    QTest::qWait(kOverOneTickMs);
+    report("the next signal is reported without the last one's callsign",
+           !server.rxReports().isEmpty() && isRxReport(server.rxReports().at(0), "", v2, 3),
            dump(server.rxReports()));
 
     // Cadence. The report timer runs freely, so one of these short windows can
@@ -202,8 +220,14 @@ void testRadeV2()
     client.reportFreqChange(7.1775);
     server.clear();
     QTest::qWait(kOverOneTickMs);
-    report("a callsign is not carried to a new frequency", server.rxReports().isEmpty(),
+    report("nothing heard before a retune is reported after it", server.rxReports().isEmpty(),
            dump(server.rxReports()));
+    client.updateRxSnr(12.0f);
+    QTest::qWait(kOverOneTickMs);
+    report("a signal on the new frequency is, without the old callsign",
+           !server.rxReports().isEmpty() && isRxReport(server.rxReports().at(0), "", v2, 12),
+           dump(server.rxReports()));
+    server.clear();
     client.updateRxText("K1ABC");
     QTest::qWait(kWellUnderOneTickMs);
     report("and is reported there once decoded again", !server.rxReports().isEmpty());
@@ -212,6 +236,7 @@ void testRadeV2()
     server.clear();
     client.reportTxState(true);
     client.reportTxState(true);
+    client.updateRxSnr(12.0f);  // an estimate still on its way from the engine
     QTest::qWait(kOverOneTickMs);
     const QJsonObject keyed{{"mode", v2}, {"transmitting", true}};
     report("keying is reported once", server.events("tx_report") == QList<QJsonObject>{keyed},
@@ -257,7 +282,7 @@ void testRadeV2()
     client.stopConnection();
 }
 
-// V1 has no callsign until the over ends, so it still reports on sync alone.
+// V1 gets its callsign only when the over ends.
 void testRadeV1()
 {
     FakeReporter server;
