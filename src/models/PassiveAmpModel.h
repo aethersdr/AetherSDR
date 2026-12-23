@@ -11,6 +11,8 @@
 #include <QTimer>
 #include <QVector>
 
+#include "core/backends/TransmitDriveCeiling.h"
+
 #include <functional>
 #include <optional>
 
@@ -58,7 +60,8 @@ struct PassiveAmpRadio {
 
 // An external power amplifier with no data link: nothing reports its output,
 // so the client estimates it from the radio's forward power, a gain in dB and
-// the amplifier's limits. Display only: nothing here changes what is sent.
+// the amplifier's limits. With limitDrive, the radio's drive is held so the
+// amplifier input stays within driveLimitWatts() (docs/user/docs/amplifiers.md).
 struct PassiveAmpConfig {
     QString name;
     QString presetId;              // empty: manual configuration
@@ -70,6 +73,7 @@ struct PassiveAmpConfig {
     QMap<QString, double> bandNominalWatts;  // per-band override, band key -> W
     QStringList uncoveredBands;    // bands the amplifier does not cover
     bool inLine{true};             // false: bypassed
+    bool limitDrive{true};         // hold the radio's drive to driveLimitWatts()
     PassiveAmpRadio radio;         // the radio it is set up for
 
     // Empty when the limits make sense; otherwise why no estimate is made.
@@ -79,6 +83,11 @@ struct PassiveAmpConfig {
     // Nominal output on `band`: the band's own figure, else nominalWatts.
     // Meter scale and "over nominal" use it.
     double nominalForBand(const QString& band) const;
+    // The most drive the amplifier takes on `band`: the lower of the maximum
+    // input and the drive that gives the band's nominal output at its gain,
+    // min(P_in,max, P_nom(band) / 10^(G(band)/10)). nullopt when the limits are
+    // invalid or the band is not covered.
+    std::optional<double> driveLimitWatts(const QString& band) const;
 
     QJsonObject toJson() const;
     static PassiveAmpConfig fromJson(const QJsonObject& obj);
@@ -100,6 +109,20 @@ struct PassiveAmpEstimate {
 // The bands a passive amplifier entry can cover, low to high, using the app's
 // band keys ("160m" .. "6m").
 const QStringList& passiveAmpBandKeys();
+
+struct PassiveAmpBandWindow {
+    QString key;
+    double lowMhz;
+    double highMhz;
+};
+// The frequency window of each band key, low to high.
+const QVector<PassiveAmpBandWindow>& passiveAmpBandWindows();
+
+// The radio's drive ceiling for `config`, whatever its in-line and limitDrive
+// state: each covered band's window holds driveLimitWatts(), an uncovered one
+// holds nothing, and outside every window the lowest covered limit holds.
+// Empty when the limits are invalid.
+TransmitDriveCeiling passiveAmpDriveCeiling(const PassiveAmpConfig& config);
 
 // The band key for a transmit frequency, or empty outside every band in
 // passiveAmpBandKeys(). The windows are wide enough to hold every IARU
@@ -139,7 +162,7 @@ struct PassiveAmpPreset {
 QVector<PassiveAmpPreset> parsePassiveAmpPresets(const QByteArray& json, QString* error);
 
 // The preset's numbers on top of `base`; the name is kept unless empty, and
-// the in-line state and the radio are kept.
+// the in-line state, the drive limit choice and the radio are kept.
 PassiveAmpConfig applyPassiveAmpPreset(const PassiveAmpConfig& base,
                                        const PassiveAmpPreset& preset);
 
@@ -199,6 +222,21 @@ public:
     // Sets the amplifier up for the connected radio. False when none is.
     bool bindToConnectedRadio();
 
+    // The drive ceiling to hand the radio: passiveAmpDriveCeiling() while the
+    // amplifier is listed, in line, limiting drive and no other radio is
+    // connected; otherwise empty. With invalid limits the last valid ceiling
+    // stays held (driveCeilingHeld()), since lifting it would raise drive.
+    const TransmitDriveCeiling& driveCeiling() const { return m_driveCeiling; }
+    bool driveLimitApplies() const;
+    bool driveCeilingHeld() const { return m_driveCeilingHeld; }
+    // The ceiling at the current transmit frequency, in watts; nullopt: none.
+    std::optional<double> driveLimitWattsNow() const;
+    // What the connected radio does with the ceiling, for display: whether it
+    // can hold one at all, and the drive percent it holds now.
+    void setRadioDriveCeiling(bool supported, std::optional<int> heldPercent);
+    bool radioLimitsDrive() const { return m_radioLimitsDrive; }
+    std::optional<int> radioHeldDrivePercent() const { return m_radioHeldDrivePercent; }
+
     // Milliseconds of a monotonic clock; tests replace it.
     void setClock(std::function<qint64()> nowMs);
 
@@ -213,16 +251,24 @@ signals:
     // present, in-line, band or estimating() changed
     void stateChanged();
     void estimateChanged();
+    void driveCeilingChanged();
 
 private:
     std::optional<double> freshMeasurement() const;
     void emitStateIfChanged(bool wasEstimating);
     void bindIfUnbound();
+    void updateDriveCeiling();
     qint64 nowMs() const;
 
     PassiveAmpConfig m_config;
     bool m_present{false};
     QString m_band;
+    double m_txMhz{0.0};
+    TransmitDriveCeiling m_driveCeiling;
+    std::optional<TransmitDriveCeiling> m_lastValidCeiling;
+    bool m_driveCeilingHeld{false};
+    bool m_radioLimitsDrive{false};
+    std::optional<int> m_radioHeldDrivePercent;
     double m_radioWatts{0.0};
     double m_radioSwr{1.0};
     bool m_radioSwrValid{false};

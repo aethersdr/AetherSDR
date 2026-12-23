@@ -94,7 +94,8 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
         "An amplifier with no data link. AetherSDR estimates its output from the radio's "
         "forward power and the gain below, and shows it on the TX meters. The reading "
         "looks like any other; its tooltip and spoken description say it is estimated. "
-        "Nothing here changes what the radio transmits."), this);
+        "With Limit drive ticked, the radio's drive is held so the amplifier's input "
+        "stays within its limits."), this);
     intro->setWordWrap(true);
     vbox->addWidget(intro);
 
@@ -160,8 +161,18 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
     addRow(tr("Maximum output:"), m_maxOutputSpin);
     m_maxInputSpin = makeSpin(this, 0.1, 500, 0.5, 1, tr(" W"), QStringLiteral("passiveAmpMaxInput"),
         tr("Maximum input"), tr("The most drive the amplifier accepts. Drive above it is "
-                                "flagged in the amplifier applet; it is not limited."));
+                                "flagged in the amplifier applet."));
     addRow(tr("Maximum input:"), m_maxInputSpin);
+    m_limitDriveCheck = new QCheckBox(tr("Limit drive to protect the amplifier input"), this);
+    m_limitDriveCheck->setObjectName(QStringLiteral("passiveAmpLimitDrive"));
+    m_limitDriveCheck->setChecked(true);
+    m_limitDriveCheck->setAccessibleName(tr("Limit drive to protect the amplifier input"));
+    m_limitDriveCheck->setAccessibleDescription(tr(
+        "While the amplifier is in line, the radio's RF and tune power are held to the lower "
+        "of the maximum input and the drive that gives the band's nominal output at its "
+        "gain. Your power settings are kept and come back when the limit lifts."));
+    m_limitDriveCheck->setToolTip(m_limitDriveCheck->accessibleDescription());
+    form->addWidget(m_limitDriveCheck, row++, 1);
     m_gainSpin = makeSpin(this, 0.1, 40, 0.1, 1, tr(" dB"), QStringLiteral("passiveAmpGainDefault"),
         tr("Gain"), tr("Gain on every covered band without a value of its own."));
     addRow(tr("Gain:"), m_gainSpin);
@@ -255,6 +266,9 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
     connect(m_maxInputSpin, &QDoubleSpinBox::valueChanged, this, [this](double v) {
         editConfig([v](PassiveAmpConfig& c) { c.maxInputWatts = v; }, true);
     });
+    connect(m_limitDriveCheck, &QCheckBox::toggled, this, [this](bool on) {
+        editConfig([on](PassiveAmpConfig& c) { c.limitDrive = on; }, false);
+    });
     connect(m_gainSpin, &QDoubleSpinBox::valueChanged, this, [this](double v) {
         editConfig([v](PassiveAmpConfig& c) {
             c.defaultGain = {v, PassiveAmpGainSource::User, QDate::currentDate()};
@@ -292,6 +306,7 @@ void PassiveAmpSettingsWidget::reload()
     m_nominalSpin->setValue(c.nominalWatts);
     m_maxOutputSpin->setValue(c.maxOutputWatts);
     m_maxInputSpin->setValue(c.maxInputWatts);
+    m_limitDriveCheck->setChecked(c.limitDrive);
     m_gainSpin->setValue(c.defaultGain.db);
     for (const QString& band : passiveAmpBandKeys()) {
         const bool covered = !c.uncoveredBands.contains(band);

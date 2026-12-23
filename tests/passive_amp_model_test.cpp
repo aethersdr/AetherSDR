@@ -508,6 +508,164 @@ void meterSource()
 
 }  // namespace
 
+// P_drive,max(band) = min(P_in,max, P_nom(band) / 10^(G(band)/10)), per band.
+void driveLimitFormula()
+{
+    PassiveAmpConfig c = referenceConfig();
+    c.maxInputWatts = 50.0;  // high enough that the nominal branch decides every band
+    int index = 0;
+    bool allMatch = true;
+    std::string detail;
+    for (const QString& band : passiveAmpBandKeys()) {
+        const double gain = 8.0 + index;           // 8..18 dB
+        const double nominal = 60.0 + 10.0 * index;  // 60..160 W
+        c.bandGain.insert(band, {gain, PassiveAmpGainSource::User, QDate()});
+        c.bandNominalWatts.insert(band, nominal);
+        ++index;
+    }
+    c.maxOutputWatts = 200.0;
+    index = 0;
+    for (const QString& band : passiveAmpBandKeys()) {
+        const double expected = (60.0 + 10.0 * index) / std::pow(10.0, (8.0 + index) / 10.0);
+        const std::optional<double> got = c.driveLimitWatts(band);
+        if (!got || !near(*got, expected, 1e-9)) {
+            allMatch = false;
+            detail += band.toStdString() + " ";
+        }
+        ++index;
+    }
+    report("limit: every band uses its own nominal and gain", allMatch, detail);
+
+    PassiveAmpConfig d = referenceConfig();  // 100 W, 14 dB -> 3.98 W; 5 W input
+    report("limit: nominal branch when it is below the maximum input",
+           near(*d.driveLimitWatts(QStringLiteral("40m")), 100.0 / std::pow(10.0, 1.4), 1e-9),
+           num(*d.driveLimitWatts(QStringLiteral("40m"))));
+    d.maxInputWatts = 2.0;
+    report("limit: maximum-input branch when it is below the nominal drive",
+           near(*d.driveLimitWatts(QStringLiteral("40m")), 2.0, 1e-12));
+    d.uncoveredBands = {QStringLiteral("40m")};
+    report("limit: none on an uncovered band", !d.driveLimitWatts(QStringLiteral("40m")));
+    report("limit: none outside every band", !d.driveLimitWatts(QString()));
+    d.uncoveredBands.clear();
+    d.defaultGain.db = 0.0;
+    report("limit: none with invalid limits", !d.driveLimitWatts(QStringLiteral("40m")));
+}
+
+void driveCeilingTable()
+{
+    PassiveAmpConfig c = referenceConfig();
+    c.bandGain.insert(QStringLiteral("20m"), {17.0, PassiveAmpGainSource::User, QDate()});
+    c.uncoveredBands = {QStringLiteral("6m")};
+    const TransmitDriveCeiling t = passiveAmpDriveCeiling(c);
+    const double forty = 100.0 / std::pow(10.0, 1.4);
+    const double twenty = 100.0 / std::pow(10.0, 1.7);
+    report("ceiling: one range per band window", t.ranges.size() == passiveAmpBandKeys().size());
+    report("ceiling: 7.1 MHz holds the 40 m limit", near(t.wattsAt(7.1e6).value_or(-1), forty, 1e-9));
+    report("ceiling: 14.2 MHz holds the 20 m limit", near(t.wattsAt(14.2e6).value_or(-1), twenty, 1e-9));
+    report("ceiling: an uncovered band holds nothing", !t.wattsAt(50.1e6));
+    report("ceiling: outside every band the lowest limit holds",
+           near(t.wattsAt(8.5e6).value_or(-1), twenty, 1e-9)
+           && near(t.otherwiseWatts.value_or(-1), twenty, 1e-9));
+    PassiveAmpConfig bad = c;
+    bad.maxInputWatts = 0.0;
+    report("ceiling: empty with invalid limits", passiveAmpDriveCeiling(bad).isEmpty());
+    PassiveAmpConfig none = c;
+    none.uncoveredBands = passiveAmpBandKeys();
+    report("ceiling: empty with no band covered", passiveAmpDriveCeiling(none).isEmpty());
+    report("ceiling: percent of a 5 W rating rounds down",
+           driveCeilingPercent(forty, 5.0) == 79 && driveCeilingPercent(5.0, 5.0) == 100
+           && driveCeilingPercent(9.0, 5.0) == 100 && driveCeilingPercent(0.0, 5.0) == 0
+           && !driveCeilingPercent(std::nan(""), 5.0) && !driveCeilingPercent(1.0, 0.0));
+}
+
+void driveCeilingApplies()
+{
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+    PassiveAmpModel model;
+    QSignalSpy spy(&model, &PassiveAmpModel::driveCeilingChanged);
+    model.setConfig(referenceConfig());
+    report("applies: not while not listed", model.driveCeiling().isEmpty());
+    model.setConnectedRadio(hl2Radio());
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    const TransmitDriveCeiling full = passiveAmpDriveCeiling(model.config());
+    report("applies: listed, in line, bound radio connected", model.driveCeiling() == full
+           && !full.isEmpty() && spy.count() == 1);
+    report("applies: the limit on the current frequency",
+           near(model.driveLimitWattsNow().value_or(-1), 100.0 / std::pow(10.0, 1.4), 1e-9));
+    model.setTxFrequencyMhz(50.1);
+    model.setTxFrequencyMhz(7.1);
+    report("applies: a band change moves no ceiling (it is by frequency)", spy.count() == 1);
+
+    model.setInLine(false);
+    report("lift: Bypass", model.driveCeiling().isEmpty() && spy.count() == 2);
+    model.setInLine(true);
+    report("restore: In line again", model.driveCeiling() == full);
+
+    PassiveAmpConfig off = model.config();
+    off.limitDrive = false;
+    model.setConfig(off);
+    report("lift: Limit drive unticked", model.driveCeiling().isEmpty());
+    off.limitDrive = true;
+    model.setConfig(off);
+
+    model.setConnectedRadio(flexRadio());
+    report("lift: another radio connected", model.driveCeiling().isEmpty());
+    model.setConnectedRadio({});
+    report("held: bound, no radio connected yet (cap until it is known)", model.driveCeiling() == full);
+    model.setConnectedRadio(hl2Radio());
+
+    model.setPresent(false);
+    report("lift: amplifier removed from Peripherals", model.driveCeiling().isEmpty());
+    model.setPresent(true);
+
+    PassiveAmpConfig bad = model.config();
+    bad.maxInputWatts = 0.0;
+    model.setConfig(bad);
+    report("fail safe: invalid limits hold the last valid ceiling",
+           model.driveCeiling() == full && model.driveCeilingHeld());
+    PassiveAmpConfig good = bad;
+    good.maxInputWatts = 1.0;
+    model.setConfig(good);
+    report("fail safe: valid limits take over again",
+           model.driveCeiling() == passiveAmpDriveCeiling(good) && !model.driveCeilingHeld()
+           && near(model.driveLimitWattsNow().value_or(-1), 1.0, 1e-12));
+
+    PassiveAmpModel fresh;
+    PassiveAmpConfig neverValid = referenceConfig();
+    neverValid.defaultGain.db = 0.0;
+    fresh.setConfig(neverValid);
+    fresh.setPresent(true);
+    report("fail safe: no valid figures ever, nothing to hold", fresh.driveCeiling().isEmpty());
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+}
+
+void limitDriveSetting()
+{
+    report("setting: Limit drive is on by default", PassiveAmpConfig{}.limitDrive);
+    report("setting: absent from old settings reads as on",
+           PassiveAmpConfig::fromJson(QJsonObject{{QStringLiteral("InLine"), true}}).limitDrive);
+    PassiveAmpConfig c = referenceConfig();
+    c.limitDrive = false;
+    report("setting: off survives the JSON round trip",
+           !PassiveAmpConfig::fromJson(c.toJson()).limitDrive
+           && PassiveAmpConfig::fromJson(c.toJson()) == c);
+    report("setting: on and off compare unequal", c != referenceConfig());
+    PassiveAmpPreset preset;
+    preset.id = QStringLiteral("p");
+    preset.displayName = QStringLiteral("P");
+    preset.config = referenceConfig();
+    report("setting: a preset keeps the choice", !applyPassiveAmpPreset(c, preset).limitDrive);
+    {
+        PassiveAmpModel writer;
+        writer.setConfig(c);
+    }
+    PassiveAmpModel reader;
+    reader.loadFromSettings();
+    report("setting: persisted", !reader.config().limitDrive);
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("passive-amp-model"));
@@ -531,6 +689,10 @@ int main(int argc, char** argv)
     radioBinding();
     radioBindingMigration();
     tmate2Scale();
+    driveLimitFormula();
+    driveCeilingTable();
+    driveCeilingApplies();
+    limitDriveSetting();
 
     std::printf("\n%s (%d failed)\n", g_failed == 0 ? "ALL PASSED" : "FAILED", g_failed);
     return g_failed == 0 ? 0 : 1;

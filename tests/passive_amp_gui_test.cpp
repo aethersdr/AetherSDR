@@ -413,6 +413,69 @@ void meters()
 
 }  // namespace
 
+void driveLimitUi()
+{
+    PassiveAmpModel model;
+    PassiveAmpConfig c;
+    c.name = QStringLiteral("Test PA");
+    c.defaultGain = {14.0, PassiveAmpGainSource::Datasheet, QDate()};
+    model.setConfig(c);
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+
+    PassiveAmpSettingsWidget form(&model, {});
+    QCheckBox* limit = form.limitDriveCheck();
+    report("form: Limit drive is ticked by default",
+           limit && limit->isChecked()
+           && limit->text() == QStringLiteral("Limit drive to protect the amplifier input")
+           && !limit->accessibleDescription().isEmpty());
+    limit->setChecked(false);
+    report("form: unticking it reaches the model", !model.config().limitDrive);
+
+    PassiveAmpApplet applet;
+    applet.setModel(&model);
+    QLabel* line = label(&applet, "passiveAmpDriveLimit");
+    report("applet: limit off says so", line && line->text() == QStringLiteral("Drive not limited"),
+           line ? line->text().toStdString() : std::string());
+    limit->setChecked(true);
+    report("applet: limit on, no radio yet: the limit in watts",
+           line->text() == QStringLiteral("Drive limited to 3.98 W"), line->text().toStdString());
+    report("applet: the tooltip gives the figures it comes from",
+           line->toolTip().contains(QStringLiteral("maximum input (5 W)"))
+           && line->toolTip().contains(QStringLiteral("14.0 dB"))
+           && line->accessibleDescription() == line->toolTip(), line->toolTip().toStdString());
+
+    model.setConnectedRadio({QStringLiteral("hl2"), QStringLiteral("00:1C:C0:00:00:01"),
+                             QStringLiteral("HL2")});
+    model.setRadioDriveCeiling(true, 79);
+    report("applet: a radio that holds it shows the percent",
+           line->text() == QStringLiteral("Drive limited to 3.98 W (79 %)"), line->text().toStdString());
+    model.setRadioDriveCeiling(false, std::nullopt);
+    report("applet: a radio with no mapping is not limited, and it says so",
+           line->text() == QStringLiteral("Drive not limited: this radio cannot be limited")
+           && line->toolTip().contains(QStringLiteral("3.98 W yourself")), line->text().toStdString());
+    model.setRadioDriveCeiling(true, 79);
+
+    PassiveAmpConfig uncovered = model.config();
+    uncovered.uncoveredBands = {QStringLiteral("40m")};
+    model.setConfig(uncovered);
+    report("applet: an uncovered band has no limit",
+           line->text() == QStringLiteral("Drive not limited on 40m: band not covered"),
+           line->text().toStdString());
+    uncovered.uncoveredBands.clear();
+    model.setConfig(uncovered);
+
+    PassiveAmpConfig bad = model.config();
+    bad.maxInputWatts = 0.0;
+    model.setConfig(bad);
+    report("applet: invalid figures hold the last valid limit, and say so",
+           line->text().startsWith(QStringLiteral("Drive limited to 3.98 W"))
+           && line->toolTip().contains(QStringLiteral("last valid limit")), line->toolTip().toStdString());
+
+    model.setInLine(false);
+    report("applet: bypassed shows no limit line", line->isHidden() || line->text().isEmpty());
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("passive-amp-gui"));
@@ -429,6 +492,7 @@ int main(int argc, char** argv)
     routing();
     applet();
     meters();
+    driveLimitUi();
 
     std::printf("\n%s (%d failed)\n", g_failed == 0 ? "ALL PASSED" : "FAILED", g_failed);
     return g_failed == 0 ? 0 : 1;

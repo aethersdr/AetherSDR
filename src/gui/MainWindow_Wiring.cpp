@@ -8694,6 +8694,24 @@ void MainWindow::wireMeters()
     connect(&m_passiveAmpModel, &PassiveAmpModel::estimateChanged,
             this, &MainWindow::updatePassiveAmpMeterQualifier);
     updatePowerScale();
+    // The amplifier's drive ceiling goes to every backend from construction;
+    // the applet shows what the connected radio holds.
+    const auto pushPassiveAmpCeiling = [this]() {
+        m_radioModel.setTransmitDriveCeiling(m_passiveAmpModel.driveCeiling());
+    };
+    pushPassiveAmpCeiling();
+    connect(&m_passiveAmpModel, &PassiveAmpModel::driveCeilingChanged, this, pushPassiveAmpCeiling);
+    const auto feedPassiveAmpHeldCeiling = [this]() {
+        const bool supported = m_radioModel.isConnected()
+            && m_radioModel.backendCapabilities().transmitDriveCeiling.has_value();
+        m_passiveAmpModel.setRadioDriveCeiling(
+            supported, m_radioModel.transmitModel().driveCeilingPercent());
+    };
+    feedPassiveAmpHeldCeiling();
+    connect(&m_radioModel.transmitModel(), &TransmitModel::driveCeilingChanged,
+            this, feedPassiveAmpHeldCeiling);
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, this, feedPassiveAmpHeldCeiling);
+    connect(&m_radioModel, &RadioModel::capabilitiesChanged, this, feedPassiveAmpHeldCeiling);
     connect(&m_radioModel.amplifier(), &AmpModel::presenceChanged, this, updatePowerScale);
     connect(&m_radioModel.amplifier(), &AmpModel::stateChanged, this, updatePowerScale);
     // Re-evaluate scale when KPA500 operate state changes or disconnects.

@@ -38,6 +38,7 @@ public:
     QDoubleSpinBox* nominalSpin() const { return m_nominalSpin; }
     QDoubleSpinBox* maxOutputSpin() const { return m_maxOutputSpin; }
     QDoubleSpinBox* maxInputSpin() const { return m_maxInputSpin; }
+    QCheckBox* limitDriveCheck() const { return m_limitDriveCheck; }
     QDoubleSpinBox* gainSpin() const { return m_gainSpin; }
     QDoubleSpinBox* bandGainSpin(const QString& band) const { return m_bandGain.value(band); }
     QCheckBox* bandCoveredCheck(const QString& band) const { return m_bandCovered.value(band); }
@@ -68,6 +69,7 @@ private:
     QDoubleSpinBox* m_nominalSpin{nullptr};
     QDoubleSpinBox* m_maxOutputSpin{nullptr};
     QDoubleSpinBox* m_maxInputSpin{nullptr};
+    QCheckBox* m_limitDriveCheck{nullptr};
     QDoubleSpinBox* m_gainSpin{nullptr};
     QLabel* m_gainNote{nullptr};
     QLabel* m_validityLabel{nullptr};

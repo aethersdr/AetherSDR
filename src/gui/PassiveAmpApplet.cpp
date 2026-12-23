@@ -69,11 +69,13 @@ PassiveAmpApplet::PassiveAmpApplet(QWidget* parent)
         "QLabel { color: {{color.text.primary}}; font-size: 12px; font-weight: bold; }");
     m_gainLabel = makeLine(this, QStringLiteral("passiveAmpGain"));
     m_driveLabel = makeLine(this, QStringLiteral("passiveAmpDrive"));
+    m_limitLabel = makeLine(this, QStringLiteral("passiveAmpDriveLimit"));
     m_swrLabel = makeLine(this, QStringLiteral("passiveAmpSwr"));
     m_warningLabel = makeLine(this, QStringLiteral("passiveAmpWarning"));
     ThemeManager::instance().applyStyleSheet(m_warningLabel,
         "QLabel { color: {{color.accent.warning}}; font-size: 11px; font-weight: bold; }");
-    for (QLabel* label : {m_outputLabel, m_gainLabel, m_driveLabel, m_swrLabel, m_warningLabel}) {
+    for (QLabel* label : {m_outputLabel, m_gainLabel, m_driveLabel, m_limitLabel, m_swrLabel,
+                          m_warningLabel}) {
         vbox->addWidget(label);
     }
     refresh();
@@ -116,10 +118,10 @@ void PassiveAmpApplet::refresh()
     if (!m_model) {
         setLabelText(m_nameLabel, tr("Passive amplifier"));
         setLabelText(m_outputLabel, tr("Not configured"));
-        for (QLabel* label : {m_gainLabel, m_driveLabel, m_swrLabel, m_warningLabel}) {
+        for (QLabel* label : {m_gainLabel, m_driveLabel, m_limitLabel, m_swrLabel, m_warningLabel}) {
             setLabelText(label, QString());
         }
-        for (QLabel* label : {m_outputLabel, m_gainLabel, m_swrLabel}) {
+        for (QLabel* label : {m_outputLabel, m_gainLabel, m_limitLabel, m_swrLabel}) {
             setLabelDetail(label, QString());
         }
         m_inLineButton->setEnabled(false);
@@ -171,6 +173,7 @@ void PassiveAmpApplet::refresh()
         setLabelText(m_driveLabel, QString());
         setLabelText(m_swrLabel, QString());
     }
+    refreshDriveLimit();
 
     QStringList warnings;
     if (e.inputAboveMaximum) {
@@ -183,6 +186,61 @@ void PassiveAmpApplet::refresh()
         warnings << tr("Above nominal output (%1 W)").arg(m_model->nominalOnBand(), 0, 'g', 5);
     }
     setLabelText(m_warningLabel, warnings.join(QLatin1Char('\n')));
+}
+
+// What the drive limit does now, in plain text; the formula and the radio's
+// held percent go to the tooltip and the accessible description.
+void PassiveAmpApplet::refreshDriveLimit()
+{
+    const PassiveAmpConfig& config = m_model->config();
+    if (!m_model->present() || !config.inLine || m_model->otherRadioConnected()) {
+        setLabelText(m_limitLabel, QString());
+        setLabelDetail(m_limitLabel, QString());
+        return;
+    }
+    if (!config.limitDrive) {
+        setLabelText(m_limitLabel, tr("Drive not limited"));
+        setLabelDetail(m_limitLabel, tr("Limit drive is off on the Peripherals page."));
+        return;
+    }
+    const std::optional<double> watts = m_model->driveLimitWattsNow();
+    const QString band = m_model->band();
+    if (!watts) {
+        setLabelText(m_limitLabel, m_model->driveCeiling().isEmpty()
+            ? tr("Drive not limited: %1").arg(config.invalidReason().isEmpty()
+                                                  ? tr("no band covered")
+                                                  : config.invalidReason())
+            : tr("Drive not limited on %1: band not covered").arg(band));
+        setLabelDetail(m_limitLabel, QString());
+        return;
+    }
+    const bool radioConnected = !m_model->connectedRadio().isEmpty();
+    if (radioConnected && !m_model->radioLimitsDrive()) {
+        setLabelText(m_limitLabel, tr("Drive not limited: this radio cannot be limited"));
+        setLabelDetail(m_limitLabel, tr(
+            "The connected radio has no mapping from watts to its drive control, so "
+            "AetherSDR does not limit it. Keep RF and tune power at or under %1 W yourself.")
+                .arg(*watts, 0, 'f', 2));
+        return;
+    }
+    const std::optional<int> percent = m_model->radioHeldDrivePercent();
+    setLabelText(m_limitLabel, percent
+        ? tr("Drive limited to %1 W (%2 %)").arg(*watts, 0, 'f', 2).arg(*percent)
+        : tr("Drive limited to %1 W").arg(*watts, 0, 'f', 2));
+    QString detail = band.isEmpty()
+        ? tr("Outside every amplifier band the lowest band limit holds.")
+        : tr("On %1: the lower of the maximum input (%2 W) and the drive that gives the "
+             "nominal %3 W at %4 dB.")
+              .arg(band).arg(config.maxInputWatts, 0, 'g', 4)
+              .arg(config.nominalForBand(band), 0, 'g', 5)
+              .arg(config.gainForBand(band).db, 0, 'f', 1);
+    if (m_model->driveCeilingHeld()) {
+        detail += QLatin1Char(' ') + tr("The figures on the Peripherals page are not valid, "
+                                        "so the last valid limit is held.");
+    }
+    detail += QLatin1Char(' ') + tr("RF and tune power settings are kept; the radio writes "
+                                    "the lower of the setting and the limit.");
+    setLabelDetail(m_limitLabel, detail);
 }
 
 } // namespace AetherSDR

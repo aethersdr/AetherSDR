@@ -594,8 +594,10 @@ The page has these fields:
   above it.
 - **Maximum input**: the most drive the amplifier accepts. Drive above it is
   flagged in the applet, judged on the highest forward-power sample of the
-  last second so that short SSB peaks count. AetherSDR does not limit the
-  drive.
+  last second so that short SSB peaks count.
+- **Limit drive to protect the amplifier input**: on by default. While the
+  amplifier is in line, the radio's drive is held under a limit; see
+  [The drive limit](#the-drive-limit).
 - **Gain**: the gain in dB on every covered band without a value of its own.
 - **Bands**: untick a band the amplifier does not cover; there is no output reading
   on it and the meters show the radio's own power. Each band can have its own
@@ -642,12 +644,54 @@ The **Passive Amplifier** applet in the **Amplifiers** category shows:
   with its date.
 - The radio's drive against the maximum input, and the **Radio input SWR**:
   the radio's own SWR, at the amplifier input.
+- The drive limit: **Drive limited to** the limit in watts and the radio's
+  drive percent that holds it, or why drive is not limited. The tooltip gives
+  the figures it comes from.
 - Warnings: drive above the maximum input, output capped at the maximum
   (saturated), or output above the nominal. The first two use the highest
   forward-power sample of the last second, so a short peak shows them for
   about a second.
 - With another radio connected than the one it is set up for, which radio
   that is, in place of an output.
+
+### The drive limit
+
+With **Limit drive to protect the amplifier input** ticked, AetherSDR holds
+the radio's drive so the amplifier input never goes above
+
+> drive limit on a band = the lower of the **Maximum input** and
+> nominal output ÷ 10^(gain ÷ 10)
+
+using the band's own nominal output and gain where it has them. With the
+defaults (100 W nominal, 14 dB, 5 W maximum input) that is 3.98 W: 100 W ÷
+25.1, which is under 5 W.
+
+- The limit only ever lowers drive. **RF Power** and **Tune Pwr** keep your
+  setting; the radio writes the lower of the setting and the limit. While the
+  limit is under a setting, the TX applet shows **≤** and the held percent
+  next to that slider, and the slider's tooltip says why.
+- It holds on every way drive is set: the TX applet, CAT, TCI, MIDI and other
+  controllers, the per-band drive the radio restores on a band change, and
+  the TUNE carrier.
+- It follows the transmit frequency, so a band change applies the new band's
+  limit before the next transmission. Outside every amplifier band the
+  lowest band limit holds. On a band you unticked there is no limit.
+- It lifts, and your setting comes back exactly, when you choose **Bypass**,
+  untick **Limit drive**, remove the amplifier, or connect a radio other than
+  the one it is set up for.
+- While a figure on the Peripherals page is not valid, the last valid limit
+  stays in force rather than lifting.
+
+The radio turns the limit in watts into its own drive control, and only a
+radio that can do so is limited:
+
+- **Hermes-Lite 2**: drive percent = limit ÷ 5 W × 100, rounded down, from
+  the radio's declared 5 W rating. The HL2's drive steps are not linear in
+  watts, so the output at that percent is close to the limit, not exact:
+  for a limit below about 0.5 W (the bottom two drive steps) or above about
+  4.5 W it can be above it. Measure with a wattmeter if the margin matters.
+- **Other radios**: not limited. The applet says **Drive not limited: this
+  radio cannot be limited**; keep the drive at or under the limit yourself.
 
 ### Calibrate the gain
 
@@ -776,7 +820,7 @@ reading in its place.
 | Elecraft KPA1500 | Network only: TCP or UDP | TCP or UDP 1500 |
 | LP-100A Meter | Serial, network through a ser2net proxy in raw mode, or a FlexRadio's USB port | 115200 8N1; TCP 2000; poll 100 ms |
 | LP-500/700 Meter | USB HID on this computer | poll 100 ms |
-| Passive amplifier (no data link) | None: output estimated from the radio's forward power | 100 W nominal, 125 W maximum, 5 W maximum input, 14 dB |
+| Passive amplifier (no data link) | None: output estimated from the radio's forward power | 100 W nominal, 125 W maximum, 5 W maximum input, 14 dB, drive limited |
 
 ## Known issues
 

@@ -1352,6 +1352,41 @@ static void nativePowerLabels()
     report("radio power readouts include percent units", labelWithText(applet, "50%") && labelWithText(applet, "7%"));
 }
 
+// A drive ceiling the radio holds shows on the power readouts; the sliders keep
+// the operator's setting and say why in tooltip and accessible description.
+static void driveCeilingReadouts()
+{
+    TransmitModel model;
+    TxApplet applet;
+    applet.setTransmitModel(&model);
+    TransmitDelta values;
+    values.rfPower = 60;
+    values.tunePower = 10;
+    model.applyChanges(values);
+    TransmitDelta held;
+    held.driveCeilingPercent = 20;
+    held.driveCeilingWatts = 1.0;
+    model.applyChanges(held);
+    QSlider* rf = powerSlider(applet, QStringLiteral("RF power"));
+    QSlider* tune = powerSlider(applet, QStringLiteral("Tune power"));
+    report("drive ceiling: RF readout shows the held percent", labelWithText(applet, "\u226420%") != nullptr);
+    report("drive ceiling: a tune power under it reads as set", labelWithText(applet, "10%") != nullptr);
+    report("drive ceiling: the RF slider keeps the setting", rf && rf->value() == 60);
+    report("drive ceiling: tooltip and description say why",
+           rf && rf->toolTip().contains(QStringLiteral("passive amplifier"))
+               && rf->toolTip().contains(QStringLiteral("1.00 W"))
+               && rf->accessibleDescription().contains(rf->toolTip())
+               && tune && tune->toolTip() == rf->toolTip(),
+           rf ? rf->toolTip() : QString());
+    TransmitDelta lift;
+    lift.driveCeilingPercent = -1;
+    model.applyChanges(lift);
+    report("drive ceiling: lifted, the setting reads plain again",
+           labelWithText(applet, "60%") != nullptr && rf && rf->toolTip().isEmpty()
+               && rf->accessibleDescription()
+                      == QStringLiteral("Transmit RF power level, 0 to 100 percent of maximum"));
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile settingsProfile(
@@ -1367,6 +1402,7 @@ int main(int argc, char** argv)
 
     QApplication app(argc, argv);
     nativePowerLabels();
+    driveCeilingReadouts();
 
     std::printf("TxApplet power reconciliation test harness\n\n");
 

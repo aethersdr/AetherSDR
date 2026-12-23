@@ -25,6 +25,7 @@ private:
     void refresh();
     void setLabelText(QLabel* label, const QString& text);
     void setLabelDetail(QLabel* label, const QString& detail);
+    void refreshDriveLimit();
 
     QPointer<PassiveAmpModel> m_model;
     QLabel* m_nameLabel{nullptr};
@@ -32,6 +33,7 @@ private:
     QLabel* m_outputLabel{nullptr};
     QLabel* m_gainLabel{nullptr};
     QLabel* m_driveLabel{nullptr};
+    QLabel* m_limitLabel{nullptr};
     QLabel* m_swrLabel{nullptr};
     QLabel* m_warningLabel{nullptr};
 };
