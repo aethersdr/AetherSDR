@@ -20,12 +20,15 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFont>
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPainter>
 #include <QPushButton>
 #include <QRect>
 #include <QTest>
+#include <QtMath>
 
 #include <cmath>
 #include <cstdio>
@@ -295,6 +298,55 @@ QRect differingPixels(const QImage& a, const QImage& b)
     return box;
 }
 
+std::string rectText(const QRect& r)
+{
+    return std::to_string(r.x()) + "," + std::to_string(r.y()) + " " + std::to_string(r.width()) + "x"
+        + std::to_string(r.height());
+}
+
+// Ink box of an approximately-equal sign drawn in `font` at `scale` (design
+// to widget) on a `dpr` image, the way the meters paint text.
+QRect markInkInFont(const QFont& font, qreal scale, qreal dpr)
+{
+    QImage blank(qCeil(200 * dpr), qCeil(200 * dpr), QImage::Format_ARGB32_Premultiplied);
+    blank.setDevicePixelRatio(dpr);
+    blank.fill(Qt::black);
+    QImage drawn = blank;
+    {
+        QPainter painter(&drawn);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setRenderHint(QPainter::TextAntialiasing, true);
+        painter.scale(scale, scale);
+        painter.setFont(font);
+        painter.setPen(Qt::white);
+        painter.drawText(QPointF(20.0 / scale, 150.0 / scale), QStringLiteral("\u2248"));
+    }
+    return differingPixels(blank, drawn);
+}
+
+// The mark (image pixels) against the text it qualifies: it ends where the
+// text starts, begins within one text height before it, lies in the text's
+// line, and is smaller than the same sign in the text's font. The bounds come
+// from where and in what font the widget drew the text, so another font or
+// face size moves them with the layout.
+template <typename PaintedText>
+bool markBeforeText(const QRect& mark, const PaintedText& text, qreal scale, const QImage& face,
+                    std::string* detail)
+{
+    const qreal dpr = face.devicePixelRatio();
+    const QRect box(qFloor(text.box.left() * dpr), qFloor(text.box.top() * dpr),
+                    qCeil(text.box.width() * dpr), qCeil(text.box.height() * dpr));
+    const QRect large = markInkInFont(text.font, scale, dpr);
+    const int slack = qCeil(dpr);  // antialiasing reaches a pixel past the glyph box
+    *detail = "mark " + rectText(mark) + " text " + rectText(box) + " text-font mark "
+        + std::to_string(large.width()) + "x" + std::to_string(large.height()) + " face "
+        + std::to_string(face.width()) + "x" + std::to_string(face.height());
+    return !mark.isEmpty() && !box.isEmpty() && !large.isEmpty() && mark.right() <= box.left() + slack
+        && mark.left() >= box.left() - box.height() && mark.top() >= box.top() - slack
+        && mark.bottom() <= box.bottom() + slack
+        && mark.width() * mark.height() * 5 <= large.width() * large.height() * 4;
+}
+
 void meters()
 {
     SMeterWidget sMeter;
@@ -313,12 +365,9 @@ void meters()
            && sMeter.accessibleDescription() == sMeter.toolTip());
     const QRect sMark = differingPixels(plain, sMeter.grab().toImage());
     report("S-meter: an estimate is marked on the face", !sMark.isEmpty());
-    report("S-meter: the mark is small, in the readout before the watts",
-           !sMark.isEmpty() && sMark.width() <= plain.width() / 30
-           && sMark.height() <= plain.height() / 10 && sMark.left() > plain.width() * 3 / 4
-           && sMark.bottom() < plain.height() / 4,
-           std::to_string(sMark.x()) + "," + std::to_string(sMark.y()) + " "
-               + std::to_string(sMark.width()) + "x" + std::to_string(sMark.height()));
+    std::string sMarkDetail;
+    const bool sMarkPlaced = markBeforeText(sMark, sMeter.txValueTextForTest(), 1.0, plain, &sMarkDetail);
+    report("S-meter: the mark is small, in the readout before the watts", sMarkPlaced, sMarkDetail);
     sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
     report("S-meter: a measured reading paints exactly as a plain one",
            sMeter.grab().toImage() == plain);
@@ -391,11 +440,11 @@ void meters()
     cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
     const QRect crossMark = differingPixels(crossPlain, crossFace(1.0f));
     report("cross-needle: an estimate is marked on the face", !crossMark.isEmpty());
-    report("cross-needle: the mark is small, beside the forward unit",
-           !crossMark.isEmpty() && crossMark.width() <= crossPlain.width() / 40
-           && crossMark.height() <= crossPlain.height() / 40,
-           std::to_string(crossMark.x()) + "," + std::to_string(crossMark.y()) + " "
-               + std::to_string(crossMark.width()) + "x" + std::to_string(crossMark.height()));
+    std::string crossMarkDetail;
+    const CrossNeedleMeterWidget::PaintedTextForTest crossUnit = cross.forwardUnitTextForTest();
+    const bool crossMarkPlaced =
+        markBeforeText(crossMark, crossUnit, crossUnit.scale, crossPlain, &crossMarkDetail);
+    report("cross-needle: the mark is small, beside the forward unit", crossMarkPlaced, crossMarkDetail);
     const QString crossDescription = QStringLiteral(
         "Transmit meter with separate forward and reflected power needles; "
         "their crossing indicates standing wave ratio");

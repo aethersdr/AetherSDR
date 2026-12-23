@@ -17,6 +17,7 @@
 #include <QStringList>
 #include <QStyle>
 #include <QStyleOptionFocusRect>
+#include <QTransform>
 
 #include <algorithm>
 #include <cmath>
@@ -490,6 +491,32 @@ void CrossNeedleMeterWidget::applyDesignTransform(QPainter &painter) const {
                   fitted.height() / m_geometry.canvasHeight);
 }
 
+QFont CrossNeedleMeterWidget::unitFont() const {
+    QFont unit = font();
+    unit.setPixelSize(m_geometry.typography.unitPixels);
+    unit.setBold(true);
+    return unit;
+}
+
+QRectF CrossNeedleMeterWidget::forwardUnitBox() const {
+    // The box drawCenteredText() gives the forward "(W)": its width, and the
+    // font's height from the baseline it uses.
+    const QFontMetricsF metrics(unitFont());
+    const double width = metrics.boundingRect(QStringLiteral("(W)")).width();
+    const double baseline = m_geometry.forwardUnitCenter.y() + metrics.ascent() / 2.0;
+    return QRectF(m_geometry.forwardUnitCenter.x() - width / 2.0, baseline - metrics.ascent(),
+                  width, metrics.ascent() + metrics.descent());
+}
+
+CrossNeedleMeterWidget::PaintedTextForTest CrossNeedleMeterWidget::forwardUnitTextForTest() const {
+    const QRectF fitted = fittedDesignRect();
+    const qreal scale = fitted.width() / m_geometry.canvasWidth;  // the design aspect is kept
+    QTransform design;
+    design.translate(fitted.left(), fitted.top());
+    design.scale(scale, fitted.height() / m_geometry.canvasHeight);
+    return {design.mapRect(forwardUnitBox()).toAlignedRect(), unitFont(), scale};
+}
+
 void CrossNeedleMeterWidget::drawCenteredText(QPainter &painter, const QPointF &center,
                                               const QString &text) const {
     const QFontMetricsF metrics(painter.font());
@@ -727,20 +754,16 @@ void CrossNeedleMeterWidget::drawFace(QPainter &painter) const {
                                   m_geometry.rangeLegendText(m_rangeMultiplier));
     }
 
-    QFont unitFont = font();
-    unitFont.setPixelSize(m_geometry.typography.unitPixels);
-    unitFont.setBold(true);
-    painter.setFont(unitFont);
+    painter.setFont(unitFont());
     painter.setPen(colors.text);
     drawCenteredText(painter, m_geometry.forwardUnitCenter, QStringLiteral("(W)"));
     drawCenteredText(painter, m_geometry.reflectedUnitCenter, QStringLiteral("(W)"));
     if (m_txQualifier == TxPowerQualifier::Estimated) {
         // An estimated forward reading carries a small, low-contrast
         // approximately-equal sign before its unit.
-        const QFontMetricsF unitMetrics(unitFont);
-        const double unitLeft = m_geometry.forwardUnitCenter.x()
-            - unitMetrics.boundingRect(QStringLiteral("(W)")).width() / 2.0;
-        const double baseline = m_geometry.forwardUnitCenter.y() + unitMetrics.ascent() / 2.0;
+        const QRectF unitBox = forwardUnitBox();
+        const double unitLeft = unitBox.left();
+        const double baseline = unitBox.top() + QFontMetricsF(unitFont()).ascent();
         QFont markFont = font();
         markFont.setPixelSize(std::max(1, m_geometry.typography.unitPixels * 3 / 4));
         const QString mark = QStringLiteral("\u2248");
