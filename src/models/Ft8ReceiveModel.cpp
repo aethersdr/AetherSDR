@@ -153,7 +153,6 @@ struct Ft8ReceiveModel::Impl {
         int index = 0;             // the file being (or next to be) decoded
         qint64 nameMs = 0;         // its time stamp: the slot's, and the clock's origin
         qint64 realStartMs = 0;    // wall clock when it was fed
-        Ft8Mode savedMode = Ft8Mode::Ft8;
         QString current;           // its file name
         int decodes = 0;
         int done = 0;
@@ -296,7 +295,7 @@ void Ft8ReceiveModel::setConfig(const Ft8ToolConfig& config)
     d.config = config;
     d.config.normalize();
     const Ft8Mode mode = Ft8ModeInfo::fromName(d.config.decoder.mode);
-    if (mode == d.mode) {
+    if (mode == d.mode || d.replay.active()) {   // a replay ends in the new mode; its files keep their own
         d.decoder->setSettings(decoderSettings());
         return;
     }
@@ -684,7 +683,6 @@ bool Ft8ReceiveModel::startReplay(const QStringList& files, QString* error)
     }
     d.replay = Impl::Replay();
     d.replay.files = files;
-    d.replay.savedMode = d.mode;
     d.replay.phase = Impl::Replay::Phase::Waiting;
     // The slot in progress is dropped (its audio is not saved): live decoding resumes with a clean slot.
     d.markSkip(QStringLiteral("replay"));
@@ -718,7 +716,7 @@ void Ft8ReceiveModel::advanceReplay()
         const QString path = d.replay.files.at(d.replay.index);
         Ft8ReplayFile file;
         QString why;
-        if (!Ft8Replay::load(path, d.replay.savedMode, &file, &why)) {
+        if (!Ft8Replay::load(path, Ft8ModeInfo::fromName(d.config.decoder.mode), &file, &why)) {
             qCWarning(lcFt8).noquote() << "replay:" << why;
             emit statusChanged(tr("Replay: %1").arg(why));
             d.replay.notes += why + QLatin1Char('\n');
@@ -758,7 +756,7 @@ void Ft8ReceiveModel::finishReplay(const QString& why)
     const int files = d.replay.done;
     const int decodes = d.replay.decodes;
     const QString notes = d.replay.notes + (why.isEmpty() ? QString() : why);
-    d.mode = d.replay.savedMode;
+    d.mode = Ft8ModeInfo::fromName(d.config.decoder.mode);   // as it is set now: it may have changed meanwhile
     d.replay = Impl::Replay();
     // Live audio resumes with a clean slot (as setConfig does for a new mode).
     d.resampler.reset();

@@ -9083,6 +9083,39 @@ set_tests_properties(ft8_window_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 120)
 
+# The FT8/FT4 window on given decodes, for tools/ft8-wsjtx-compare (see its README). Not in the default build.
+add_executable(ft8_window_driver EXCLUDE_FROM_ALL
+    tools/ft8-wsjtx-compare/ft8_window_driver.cpp
+    src/gui/Ft8Window.cpp
+    src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8WaterfallWidget.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    src/gui/map/MapProviderNetworkAccessManager.cpp
+    src/gui/map/CityLightsItem.cpp
+    src/gui/map/CityLightsSource.cpp
+    src/gui/map/OperaRadarNetwork.cpp
+    src/gui/map/LibreRadarNetwork.cpp
+    src/gui/map/RegionalRadarComposite.cpp
+    src/gui/map/WeatherRadarController.cpp
+    src/gui/map/WeatherRadarLegend.cpp
+    src/gui/map/MapDisplayWidget.cpp src/gui/map/MapView.cpp src/gui/map/GlobeMapView.cpp
+    src/gui/map/MapMarkerBatchItem.cpp src/gui/map/MapMarkerItem.cpp
+    src/gui/map/MapPathBatchItem.cpp src/gui/map/MapTerminatorItem.cpp
+    src/gui/map/PathForecastPathItem.cpp src/gui/map/PathForecastRoute.cpp
+    src/gui/map/WeatherRadarSource.cpp src/gui/map/WeatherRadarTileLayer.cpp
+    src/gui/map/WeatherRadarPlaybackItem.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_window_driver PRIVATE src tests)
+target_link_libraries(ft8_window_driver PRIVATE aetherdesktop_support qgeoview
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::OpenGL Qt6::OpenGLWidgets)
+set_target_properties(ft8_window_driver PROPERTIES AUTOMOC ON)
+
 # FT8/FT4 receive model and decoder: slots with a stand-in decoder, the accepted jt9 releases, a crashed run's cleanup,
 # and, with an installed WSJT-X of a supported release, two decoders side by side. Exit 77 (skipped) without one.
 add_executable(ft8_receive_model_test tests/ft8_receive_model_test.cpp)

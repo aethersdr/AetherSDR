@@ -1223,9 +1223,39 @@
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8AlertPlayer.h": {
+  "tag": "ui-support",
+  "note": "FT8/FT4 alert sounds: plays short built-in tones on the desktop's audio output; no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Alerts.h": {
+  "tag": "ui-support",
+  "note": "FT8/FT4 alert rules (My Call, CQ, new DXCC ...) deciding which decode sounds an alert; presentation of decodes, no radio state.",
+  "split": "",
+  "confidence": "medium"
+ },
+ "models/Ft8DecodeFilter.h": {
+  "tag": "universal",
+  "note": "WSJT-X decode filters (hide, show-only, CQ only, ignore lists) applied to decoded messages; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8FalseDecodeFilter.h": {
+  "tag": "universal",
+  "note": "WSJT-X false-decode checks (ALLCALL7, callsign sanity) on jt9 output; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8FrequencyList.h": {
   "tag": "universal",
   "note": "FT8/FT4 working frequencies per band and IARU region (WSJT-X's list); canonical frequency data, no vendor ties.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Highlighter.h": {
+  "tag": "ui-support",
+  "note": "Colors decodes by WSJT-X's highlight rules for the tables, waterfall labels and map; presentation, no radio state.",
   "split": "",
   "confidence": "high"
  },
@@ -1235,9 +1265,15 @@
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8LotwUsers.h": {
+  "tag": "ui-support",
+  "note": "The LoTW users list (download and lookup) for highlighting; external reference data, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8MapSelection.h": {
   "tag": "ui-support",
-  "note": "Which stations the FT8/FT4 map shows (time span, CQs only); presentation, no radio state.",
+  "note": "Which stations the FT8/FT4 map shows (time span, highlighted or CQs only); presentation, no radio state.",
   "split": "",
   "confidence": "high"
  },

@@ -1,0 +1,7 @@
+// Qt 5's QAudioOutput, for displaytext.cpp's alerts, which are off.
+#pragma once
+#include <QObject>
+namespace QAudio {enum State {ActiveState, SuspendedState, StoppedState, IdleState};}
+class QAudioFormat {};
+class QAudioDeviceInfo {public: static QAudioDeviceInfo defaultOutputDevice () {return {};}};
+class QAudioOutput : public QObject {public: QAudioOutput (QAudioDeviceInfo const&) {} QAudioOutput (QAudioFormat const&, QObject * p) : QObject {p} {}};

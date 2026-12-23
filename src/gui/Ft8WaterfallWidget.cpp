@@ -4,6 +4,7 @@
 #include "Ft8WaterfallWidget.h"
 
 #include "core/ThemeManager.h"
+#include "models/Ft8Highlighter.h"
 
 #include <QDateTime>
 #include <QFontDatabase>
@@ -259,16 +260,29 @@ void Ft8WaterfallWidget::pushRow(const QVector<float>* db, double binHz)
     }
 }
 
-void Ft8WaterfallWidget::addLabel(qint64 slotStartMs, int hz, int snr, const QString& call, LabelKind kind)
+QColor Ft8WaterfallWidget::labelColor(const QColor& ruleColor)
+{
+    // On the label's box, which is the theme's ground.
+    return ruleColor.isValid() ? Ft8Highlighter::readable(ruleColor, token("color.canon.ground"))
+                               : token("color.canon.ink");
+}
+
+void Ft8WaterfallWidget::addLabel(qint64 slotStartMs, int hz, int snr, const QString& call, LabelKind kind,
+                                  const QColor& color)
 {
     if (call.isEmpty()) return;
     for (Label& l : m_labels) {
         if (l.slotStartMs == slotStartMs && l.call == call) {
-            if (kind != LabelKind::Other) l.kind = kind;
+            if (kind != LabelKind::Other) {
+                l.kind = kind;
+                if (color.isValid()) l.color = color;
+            } else if (!l.color.isValid()) {
+                l.color = color;
+            }
             return;
         }
     }
-    m_labels.push_back({slotStartMs, hz, snr, call, kind});
+    m_labels.push_back({slotStartMs, hz, snr, call, kind, color});
     const qint64 oldest = msForShown(qint64(m_rows) * kRowMs) - kMaxSlotMs;
     while (!m_labels.empty() && m_labels.front().slotStartMs < oldest) m_labels.pop_front();
     update();
@@ -403,7 +417,7 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     const QFontMetrics fm(callFont);
     const int rowH = fm.height() + 1;
     const QColor back = [] { QColor c = token("color.canon.ground"); c.setAlpha(190); return c; }();
-    const QColor labelInk = token("color.canon.ink");
+    const auto colorFor = [](const Label& l) { return labelColor(l.color); };
 
     std::map<qint64, std::vector<const Label*>> bySlot;
     for (const Label& l : m_labels)
@@ -436,13 +450,13 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
             }
             if (row < 0) {
                 // No room: a tick at the top of its trace; the hover still names it.
-                p.fillRect(QRect(x0, int(std::lround(yTop)) + 1, std::max(2, x1 - x0), 3), labelInk);
+                p.fillRect(QRect(x0, int(std::lround(yTop)) + 1, std::max(2, x1 - x0), 3), colorFor(*l));
                 continue;
             }
             taken[size_t(row)].push_back({x, x + w});
             const QRect box(x, int(std::lround(yTop)) + 1 + row * rowH, w, fm.height());
             p.fillRect(box, back);
-            p.setPen(labelInk);
+            p.setPen(colorFor(*l));
             p.drawText(box, Qt::AlignCenter, l->call);
         }
     }

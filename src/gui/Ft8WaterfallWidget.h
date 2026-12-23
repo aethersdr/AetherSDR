@@ -14,6 +14,7 @@
 #include "models/Ft8Mode.h"
 #include "models/Ft8ToolConfig.h"
 
+#include <QColor>
 #include <QImage>
 #include <QString>
 #include <QVector>
@@ -37,8 +38,13 @@ public:
     void addLine(qint64 utcMs, const QVector<float>& db, double binHz);
     // A decoded sender, drawn on its signal: the slot it was sent in and its
     // audio offset (the lowest tone; an FT8 signal is 50 Hz wide). `kind` only
-    // decides which labels the filter keeps and their order.
-    void addLabel(qint64 slotStartMs, int hz, int snr, const QString& call, LabelKind kind);
+    // decides which labels the filter keeps and their order; the label is drawn
+    // in `color` (the highlight classifier's), or in the plain color if invalid.
+    void addLabel(qint64 slotStartMs, int hz, int snr, const QString& call, LabelKind kind,
+                  const QColor& color = QColor());
+    // A label's color: the rule's, made readable on the label's box; with no rule, the decode tables' text color
+    // (color.canon.ink), so a decode no rule matched reads alike in Band activity and here.
+    static QColor labelColor(const QColor& ruleColor);
     void clear();
     void clearLabels();   // the callsign labels only, the image stays
     // Range, time span, palette, levels and label options. A change of range
@@ -118,6 +124,7 @@ private:
         int snr;
         QString call;
         LabelKind kind;
+        QColor color;
     };
     std::deque<Label> m_labels;
     bool m_pausePending = false;       // a line was left out for a transmission

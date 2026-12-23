@@ -69,6 +69,8 @@ public:
     void setDetailedAttributionVisible(bool visible);
     bool cityLightsVisible() const { return m_cityLightsVisible; }
     void setBasemapDarkEnabled(bool enabled);
+    // The flat map's marker labels in their markers' colors, no outline (MapView::setColoredMarkerLabels).
+    void setColoredMarkerLabels(bool colored, const QColor& homeLabel = {});
     void setBasemapBrightness(int percent);
     void setCityLightsBrightness(int percent);
     void setCityLightsFaintLights(int percent);

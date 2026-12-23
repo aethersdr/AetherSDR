@@ -11,10 +11,14 @@
 #include "models/Ft8ToolConfig.h"
 
 #include <QFont>
+#include <QHash>
+
+#include <array>
 
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
+class QListWidget;
 class QTableWidget;
 class QLabel;
 class QPushButton;
@@ -26,13 +30,24 @@ class QTreeWidgetItem;
 
 namespace AetherSDR {
 
+class CtyDatParser;
+class DxccColorProvider;
+class Ft8AlertPlayer;
+class Ft8LotwUsers;
+
 class Ft8ConfigDialog : public CanonWindow {
     Q_OBJECT
 public:
     // An empty call or grid in `current` is prefilled from the radio (radioCall,
     // gpsGrid) and saved only if the operator presses OK.
+    // `dxcc` and `lotw` (both optional) give the Colors page its Rescan ADIF Log
+    // and Fetch Now buttons; without them those two are disabled.
+    // `cty` (optional; else the one of `dxcc`) is the country list behind the
+    // Filters page's "Country names..." and its "matches N entities".
     Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& radioCall,
-                    const QString& gpsGrid, QWidget* parent = nullptr);
+                    const QString& gpsGrid, QWidget* parent = nullptr,
+                    DxccColorProvider* dxcc = nullptr, Ft8LotwUsers* lotw = nullptr,
+                    const CtyDatParser* cty = nullptr);
 
     // The input until OK has been accepted, then the edited, normalized result.
     Ft8ToolConfig config() const { return m_result; }
@@ -50,12 +65,22 @@ private:
     QWidget* buildDecoderPage();
     QWidget* buildDecodeListsPage();
     QWidget* buildWaterfallPage();
+    QWidget* buildColorsPage();
+    QWidget* buildFiltersPage();
+    QWidget* buildAlertsPage();
     QWidget* buildFrequenciesPage();
     QWidget* buildSavingPage();
     void addFrequencyRow(const Ft8FrequencyItem& item);
     void applyFrequencyFilter();
     // The table as a list; false (and the reason) when a cell cannot be read.
     bool readFrequencies(QList<Ft8FrequencyItem>* out, QString* error) const;
+    void updateTerritoryCounts();
+    void showCountryNames();
+    void syncFilterHighlights();
+    void refreshRuleTable(int select);
+    void chooseRuleColor();
+    void defaultRuleColor();
+    void moveRule(int delta);
     QTreeWidgetItem* addPage(QTreeWidgetItem* category, const QString& name,
                              const QString& keywords, QWidget* content);
 
@@ -71,6 +96,9 @@ private:
     QTreeWidgetItem* m_decoderPage{nullptr};
     QTreeWidgetItem* m_decodeListsPage{nullptr};
     QTreeWidgetItem* m_waterfallPage{nullptr};
+    QTreeWidgetItem* m_colorsPage{nullptr};
+    QTreeWidgetItem* m_filtersPage{nullptr};
+    QTreeWidgetItem* m_alertsPage{nullptr};
     QTreeWidgetItem* m_frequenciesPage{nullptr};
     QTreeWidgetItem* m_savingPage{nullptr};
 
@@ -89,6 +117,7 @@ private:
     QSpinBox* m_startHz{nullptr};
     QSpinBox* m_endHz{nullptr};
     QLabel* m_rangeError{nullptr};
+    QCheckBox* m_reduceFalse{nullptr};
     QCheckBox* m_hideAp{nullptr};
     QCheckBox* m_mtEnabled{nullptr};
     QComboBox* m_mtThreads{nullptr};
@@ -112,6 +141,45 @@ private:
     QCheckBox* m_alternateErase{nullptr};
     QPushButton* m_fontButton{nullptr};
     QLabel* m_fontLabel{nullptr};
+    // Colors
+    DxccColorProvider* m_dxcc{nullptr};
+    Ft8LotwUsers* m_lotw{nullptr};
+    QList<Ft8ToolConfig::Highlight::Rule> m_rules;   // the list being edited
+    QTableWidget* m_ruleTable{nullptr};
+    QCheckBox* m_hlByMode{nullptr};
+    QCheckBox* m_hlWae{nullptr};
+    QCheckBox* m_hlOnlyFields{nullptr};
+    QCheckBox* m_hl73{nullptr};
+    QCheckBox* m_hlAllFrom{nullptr};
+    QLineEdit* m_lotwUrl{nullptr};
+    QSpinBox* m_lotwDays{nullptr};
+    // Filters
+    QCheckBox* m_hideListOn{nullptr};
+    QCheckBox* m_showOnlyOn{nullptr};
+    QCheckBox* m_alwaysPassOn{nullptr};
+    QListWidget* m_hideList{nullptr};
+    QListWidget* m_showOnly{nullptr};
+    QListWidget* m_alwaysPass{nullptr};
+    QListWidget* m_ignoreList{nullptr};
+    QCheckBox* m_callingOnly{nullptr};
+    QCheckBox* m_twoDays{nullptr};
+    QCheckBox* m_cqOnly{nullptr};
+    QCheckBox* m_hideWorkedBand{nullptr};
+    QCheckBox* m_hideWorkedToday{nullptr};
+    QCheckBox* m_hideIgnored{nullptr};
+    std::array<QLineEdit*, 4> m_territory{};
+    std::array<QLabel*, 4> m_territoryCount{};
+    const CtyDatParser* m_cty{nullptr};
+    std::array<QCheckBox*, 4> m_hideTerritory{};
+    QHash<QString, QCheckBox*> m_hideContinents;   // by continent code
+    QHash<QString, QCheckBox*> m_filterHl;         // the highlight items, by rule key
+    // Alerts
+    QCheckBox* m_alertsEnabled{nullptr};
+    QHash<QString, QCheckBox*> m_alertCategories;   // by category key
+    QLineEdit* m_alertWanted{nullptr};
+    QPushButton* m_alertsTest{nullptr};
+    QLabel* m_alertsError{nullptr};
+    Ft8AlertPlayer* m_alertPlayer{nullptr};         // made by the first Test
     // Frequencies
     QComboBox* m_freqFilter{nullptr};
     QTableWidget* m_freqTable{nullptr};
@@ -123,6 +191,7 @@ private:
     QLineEdit* m_saveDir{nullptr};
     QLineEdit* m_allTxtDir{nullptr};
     QLabel* m_saveError{nullptr};
+    // Logging
     QFont m_font;
     QString m_fontFamily;
     int m_fontPt = 0;

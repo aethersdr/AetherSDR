@@ -24,6 +24,11 @@ public:
     // ring, negative disables. Driven by MapView's pulse animation.
     void setPulsePhase(double phase);
 
+    // The label in this color with no outline (MapView::setColoredMarkerLabels); invalid (the default): dark text
+    // with a light outline.
+    void setLabelColor(const QColor& color);
+    QColor labelColor() const { return m_labelColor; }
+
 private:
     void onProjection(QGVMap* geoMap) override;
     void onCamera(const QGVCameraState& oldState,
@@ -41,6 +46,7 @@ private:
     QPointF m_baseProjPos;
     QPointF m_projPos;
     double m_pulsePhase{-1.0};
+    QColor m_labelColor;
 };
 
 } // namespace AetherSDR

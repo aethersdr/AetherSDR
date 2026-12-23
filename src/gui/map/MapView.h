@@ -100,6 +100,11 @@ public:
     void setCityLightsVisible(bool visible);
     void setCityLightsImage(const QImage& image, const QRectF& bounds);
     void setBasemapDarkEnabled(bool enabled);
+    // Marker labels in each marker's own color, with no outline, and the station's own label in `homeLabel` (also
+    // with no outline); off (the default): dark text with a light outline. Opt-in, so a map that does not ask keeps
+    // its look (the FT8 window asks: its callsigns match their dots and paths).
+    void setColoredMarkerLabels(bool colored, const QColor& homeLabel = {});
+    bool coloredMarkerLabels() const { return m_coloredMarkerLabels; }
     void setBasemapBrightness(int percent);
     void setCityLightsBrightness(int percent);
     // The path forecast: heat above the city lights and below the weather, and
@@ -222,6 +227,11 @@ private:
     int m_hoverMarkerIndex{-1};
     QLabel* m_hoverCard{nullptr};
     MapMarkerBatchItem* m_markerBatch{nullptr};
+    bool m_coloredMarkerLabels{false};
+    QColor m_homeLabelColor;   // the station's own label when the labels are colored
+    QColor markerLabelHalo() const;   // invalid: no outline
+    QColor markerLabelText() const;   // invalid: each marker's own color
+    QColor homeLabelColor() const;    // invalid: the default look
     QVector<Marker> m_markerData;
     MapPathBatchItem* m_pathBatch{nullptr};
     MapPathBatchItem* m_hoverPathBatch{nullptr};

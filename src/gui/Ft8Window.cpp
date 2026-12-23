@@ -20,7 +20,9 @@
 #include "map/MapDisplayWidget.h"
 #include "GuardedSlider.h"
 #include "models/BandSettings.h"
+#include "models/Ft8AlertPlayer.h"
 #include "models/Ft8Jt9Version.h"
+#include "models/Ft8LotwUsers.h"
 #include "models/Ft8WsjtxCredit.h"
 #include "models/Ft8MapSelection.h"
 #include "models/Ft8ReceiveModel.h"
@@ -59,6 +61,8 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSignalBlocker>
+#include <QStyledItemDelegate>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStandardItemModel>
@@ -128,6 +132,24 @@ QString hhmmss(int nutc)
         .arg(nutc % 100, 2, 10, QChar('0'));
 }
 
+// A selected row keeps its highlight color: the window's chrome sets one selection text color for
+// every view, which turned a double-clicked decode from its rule's color to the default. The selection fill still
+// marks the row; a row with no color of its own keeps the table's text color.
+class KeepRowColorDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+protected:
+    void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override
+    {
+        QStyledItemDelegate::initStyleOption(option, index);
+        if (!(option->state & QStyle::State_Selected)) return;
+        const QVariant fg = index.data(Qt::ForegroundRole);
+        const QColor color = fg.isValid() ? fg.value<QBrush>().color() : option->palette.color(QPalette::Text);
+        option->palette.setColor(QPalette::HighlightedText, color);
+    }
+};
+
 QTableWidget* makeTable(QWidget* parent)
 {
     auto* t = new QTableWidget(0, ColCount, parent);
@@ -150,6 +172,7 @@ QTableWidget* makeTable(QWidget* parent)
     t->horizontalHeader()->setStretchLastSection(false);
     t->horizontalHeader()->setMinimumSectionSize(24);
     t->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    t->setItemDelegate(new KeepRowColorDelegate(t));
     return t;
 }
 
@@ -161,6 +184,7 @@ static QString ft8Acknowledgments()
 {
     return QObject::tr("User interface inspired by the FT8 page of the OpenX6X00 configurator.\n"
                        "Country data: cty.dat by Jim Reisert, AD1C (country-files.com).\n"
+                       "LoTW user list: ARRL Logbook of The World.\n"
                        "Map data %1 OpenStreetMap contributors.").arg(QChar(0x00A9));
 }
 
@@ -335,6 +359,7 @@ private:
 Ft8Window::Ft8Window(Ft8ReceiveModel* model, DxccColorProvider* dxcc, QWidget* parent)
     : CanonWindow(QStringLiteral("FT8/FT4"), parent, Kind::Workspace)
     , m_model(model)
+    , m_dxcc(dxcc)
     , m_cty(dxcc ? dxcc->ctyParser() : nullptr)
 {
     setObjectName(QStringLiteral("Ft8Window"));
@@ -496,7 +521,33 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_clearChip->setContextMenuPolicy(Qt::CustomContextMenu);   // right-click erases the Rx Frequency pane
     connect(m_clearChip, &QToolButton::clicked, this, [this] { onEraseClicked(false); });
     connect(m_clearChip, &QToolButton::customContextMenuRequested, this, [this] { onEraseClicked(true); });
-    QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activity, {m_clearChip});
+    m_cqChip = new QToolButton(bodyWidget());
+    m_cqChip->setObjectName(QStringLiteral("ft8CqOnlyChip"));
+    m_cqChip->setProperty("chip", true);
+    m_cqChip->setCheckable(true);
+    m_cqChip->setChecked(m_model->config().filters.cqOnly);   // its text and tooltip: syncFilterChips
+    connect(m_cqChip, &QToolButton::toggled, this, [this](bool on) {
+        if (m_syncing) return;
+        Ft8ToolConfig cfg = m_model->config();
+        cfg.filters.cqOnly = on;
+        applyWaterfallConfig(cfg);   // from the next decode on, as WSJT-X's cbCQonly (no redraw)
+    });
+    // Bypass (WSJT-X's BP check box, cbBypass, mainwindow.ui:726): the Filters page stops hiding decodes. CQ only still does.
+    m_bpChip = new QToolButton(bodyWidget());
+    m_bpChip->setObjectName(QStringLiteral("ft8BypassChip"));
+    m_bpChip->setText(tr("Bypass"));
+    m_bpChip->setProperty("chip", true);
+    m_bpChip->setCheckable(true);
+    m_bpChip->setToolTip(tr("Show what the Filters page of the settings hides. The CQ button still applies."));
+    m_bpChip->setChecked(m_model->config().filters.bypass);
+    connect(m_bpChip, &QToolButton::toggled, this, [this](bool on) {
+        if (m_syncing) return;
+        Ft8ToolConfig cfg = m_model->config();
+        cfg.filters.bypass = on;
+        applyWaterfallConfig(cfg);   // from the next decode on, as WSJT-X's cbBypass (no redraw)
+    });
+    syncFilterChips();
+    QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activity, {m_cqChip, m_bpChip, m_clearChip});
 
     m_qso = makeTable(bodyWidget());
     // The operator's column widths: a drag marks the table (the Message column stops following the pane) and
@@ -525,6 +576,12 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_waterfall->setRxOffset(m_model->config().decoder.rxOffsetHz);
     m_waterfall->setClicksEnabled(!m_model->config().decoder.disableWaterfallClicks);
     connect(m_waterfall, &Ft8WaterfallWidget::rxOffsetClicked, this, &Ft8Window::onRxOffsetClicked);
+    // Highlighting: the LoTW users list (cached, refreshed weekly) and the log color the decodes that arrive
+    // after they change. As in WSJT-X (its Rescan only rereads the log), rows already shown keep their colors:
+    // redrawing a few thousand rows held the event loop for 9-14 s on an M2 Mac.
+    m_lotw = new Ft8LotwUsers(this);
+    m_lotw->load(m_model->config().highlight.lotwUrl);
+
     auto* top = new QSplitter(Qt::Horizontal, bodyWidget());
     top->setObjectName(QStringLiteral("ft8TopSplit"));
     top->addWidget(waterfallCard);
@@ -586,6 +643,8 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     connect(m_model, &Ft8ReceiveModel::replayFinished, this, [this](int files, int decodes) {
         showWarning(tr("Replay finished: %1 file(s), %2 decode(s)").arg(files).arg(decodes));
     });
+    m_alertPlayer = new Ft8AlertPlayer(this);
+    connect(m_model, &Ft8ReceiveModel::stageFinished, this, [this] { playAlert(m_alertGate.finish()); });
     connect(m_model, &Ft8ReceiveModel::spectrumLine, this, [this](qint64 utcMs, const QVector<float>& db) {
         // Paused while transmitting: what comes back then is our own signal. WSJT-X's waterfall
         // stops because no audio reaches it; here the line is dropped and the waterfall leaves the time out.
@@ -595,6 +654,10 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         }
         m_waterfall->addLine(utcMs, db, Ft8ReceiveModel::kSpecBinHz);
     });
+
+    // Worked before: the log is read again and indexed off this thread; decodes that arrive before it is
+    // ready are judged against an empty log, as WSJT-X judges them while it reads its own.
+    if (m_dxcc) m_dxcc->enableWorkedBefore();
 
     m_timer = new QTimer(this);
     m_timer->setInterval(250);
@@ -628,8 +691,11 @@ bool Ft8Window::eventFilter(QObject* watched, QEvent* event)
     if ((watched == m_mode || watched == m_band) && event->type() == QEvent::KeyPress) {
         auto* combo = static_cast<QComboBox*>(watched);
         const int key = static_cast<QKeyEvent*>(event)->key();
+        const QString typed = static_cast<QKeyEvent*>(event)->text();
+        // A letter or a digit would pick an entry by its text ("4": 40 m), and tune to it.
+        const bool search = key != Qt::Key_Space && !typed.isEmpty() && typed.at(0).isPrint();
         if (ControlsLock::isLocked()) { return true; }
-        if (!combo->view()->isVisible() && (key == Qt::Key_Up || key == Qt::Key_Down
+        if (!combo->view()->isVisible() && (search || key == Qt::Key_Up || key == Qt::Key_Down
             || key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Home || key == Qt::Key_End
             || key == Qt::Key_PageUp || key == Qt::Key_PageDown)) {
             return true;
@@ -923,14 +989,15 @@ void Ft8Window::applyMyGrid()
 
 void Ft8Window::openSettings()
 {
-    Ft8ConfigDialog dlg(m_model->config(), m_model->radioCallsign(), m_model->radioGpsGrid(), this);
+    Ft8ConfigDialog dlg(m_model->config(), m_model->radioCallsign(), m_model->radioGpsGrid(), this, m_dxcc, m_lotw);
     if (dlg.exec() != QDialog::Accepted) return;
     const Ft8ToolConfig cfg = dlg.config();
     cfg.save();
     applyWaterfallConfig(cfg);
     applyDisplayConfig();                    // the Decode Lists and Display settings
+    syncFilterChips();                       // CQ/73 follows Highlight 73
     m_clock->setStages(m_model->stageSeconds());   // the decoder's stages
-    // The Decode Lists apply from the next decode on, as in WSJT-X: no row is drawn again.
+    // Colors, Filters and the Decode Lists apply from the next decode on, as in WSJT-X: no row is drawn again.
     m_saveTimer->stop();                     // the whole config is on disk now
     m_myCall = Ft8Message::baseCall(m_model->myCall());
     applyMyGrid();
@@ -983,7 +1050,7 @@ void Ft8Window::requestRetune(double mhz)
 // band selector's rows. The decodes already shown stay.
 void Ft8Window::applyMode()
 {
-    const Ft8Mode mode = m_model->mode();
+    const Ft8Mode mode = Ft8ModeInfo::fromName(m_model->config().decoder.mode);   // a replayed file has its own
     m_clock->setMode(mode);
     m_clock->setStages(m_model->stageSeconds());
     m_waterfall->setMode(mode);
@@ -1177,6 +1244,20 @@ QFrame* Ft8Window::buildDisplayPanel()
     return panel;
 }
 
+// The CQ chip and the BP chip from the config. WSJT-X labels the first "CQ/73" while Highlight 73 is on
+// (mainwindow.cpp:8500-8506).
+void Ft8Window::syncFilterChips()
+{
+    const Ft8ToolConfig& cfg = m_model->config();
+    const bool also73 = cfg.highlight.also73;
+    m_cqChip->setText(also73 ? tr("CQ/73") : tr("CQ only"));
+    m_cqChip->setToolTip(also73 ? tr("CQ or 73 messages only.") : tr("CQ messages only."));
+    const QSignalBlocker cq(m_cqChip);
+    const QSignalBlocker bp(m_bpChip);
+    m_cqChip->setChecked(cfg.filters.cqOnly);
+    m_bpChip->setChecked(cfg.filters.bypass);
+}
+
 void Ft8Window::showDisplayPanel()
 {
     syncDisplayControls();
@@ -1227,6 +1308,7 @@ void Ft8Window::syncDisplayControls()
     m_labelKinds->setCurrentIndex(std::max(0, m_labelKinds->findData(w.labelKinds)));
     m_labelFont->setValue(w.labelFontPx);
     m_callsChip->setChecked(w.showLabels);
+    syncFilterChips();
     // Only the fields of the mode in force are live.
     const bool autoLevels = w.levelMode == QLatin1String("auto");
     for (QWidget* f : {static_cast<QWidget*>(m_autoOffset), static_cast<QWidget*>(m_autoRange),
@@ -1305,8 +1387,9 @@ QFrame* Ft8Window::buildMapPanel()
     m_mapShow = new QComboBox(panel);
     m_mapShow->setObjectName(QStringLiteral("ft8MapShow"));
     m_mapShow->addItem(tr("All stations"), QStringLiteral("all"));
+    m_mapShow->addItem(tr("Highlighted only"), QStringLiteral("highlighted"));
     m_mapShow->addItem(tr("CQs only"), QStringLiteral("cq"));
-    m_mapShow->setToolTip(tr("CQs only: its last message was a CQ."));
+    m_mapShow->setToolTip(tr("Highlighted: some color rule applies. CQs: its last message was a CQ."));
     m_mapLabels = new QCheckBox(tr("Callsign labels"), panel);
     m_mapLabels->setObjectName(QStringLiteral("ft8MapLabels"));
 
@@ -1409,6 +1492,9 @@ void Ft8Window::applyMapLook()
     m_map->setPathsVisible(mp.paths);
     m_map->setDayNightTerminatorVisible(mp.dayNight);
     m_map->setBasemapDarkEnabled(mp.dark);
+    // Each callsign in its dot and path color, with no outline, on either basemap; the station's own in the plain
+    // color, as an "Other" station's.
+    m_map->setColoredMarkerLabels(true, mapMarkerColor(QColor()));
     m_map->setBasemapBrightness(mp.brightness);
 }
 
@@ -1443,18 +1529,22 @@ void Ft8Window::refreshMap()
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const Ft8ToolConfig::Map& mapCfg = m_model->config().map;
     QVector<MapDisplayWidget::Marker> markers;
+    // The legend lists the rules in use: each marker color with its rule's name.
+    QVector<QPair<QString, QColor>> legend;
+    QStringList seen;
+    bool anyOther = false;
+    const QColor plain = mapMarkerColor(QColor());
     // Live (0): only the last slot decoded to the end; stations are kept 30 min, as the longest setting would.
     const bool live = mapCfg.ageMinutes == 0;
     const QString band = currentMapBand();
     m_mapBand = band;
-    const QColor ink = token("color.canon.ink");
     for (auto it = m_stations.begin(); it != m_stations.end();) {
         if (Ft8MapSelection::expired(it->heardMs, now, live ? 30 : mapCfg.ageMinutes)) {
             it = m_stations.erase(it);
             continue;
         }
         if (it->band != band || (live && it->heardMs != m_liveSlotMs)
-            || !Ft8MapSelection::shown(mapCfg.show, it->cq)) {
+            || !Ft8MapSelection::shown(mapCfg.show, it->priority != Station::kNoRule, it->cq)) {
             ++it;
             continue;
         }
@@ -1463,8 +1553,14 @@ void Ft8Window::refreshMap()
         mk.lon = it->lon;
         mk.label = mapCfg.labels ? it.key() : QString();   // the tooltip still names it
         mk.tooltip = QStringLiteral("%1  %2 dB\n%3").arg(it.key()).arg(it->snr).arg(it->lastMessage);
-        mk.color = ink;
-        mk.pathEnabled = mapCfg.paths && m_haveHome;
+        mk.color = mapMarkerColor(it->color);
+        if (it->priority == Station::kNoRule) {
+            anyOther = true;
+        } else if (!seen.contains(it->rule)) {
+            seen.append(it->rule);
+            legend.append({Ft8ToolConfig::Highlight::ruleName(it->rule), mk.color});
+        }
+        mk.pathEnabled = mapCfg.paths && m_haveHome;   // in the highlight color: the marker's
         if (mk.pathEnabled) {
             mk.hasPathOrigin = true;
             mk.pathFromLat = m_homeLat;
@@ -1474,7 +1570,18 @@ void Ft8Window::refreshMap()
         ++it;
     }
     m_map->setMarkers(markers);
+    if (anyOther || legend.isEmpty()) legend.prepend({tr("Other"), plain});
+    if (legend != m_legend) {
+        m_legend = legend;
+        m_map->setLegend(legend);
+    }
     setMapSubtitle(int(markers.size()), live, mapCfg.ageMinutes);
+}
+
+QColor Ft8Window::mapMarkerColor(const QColor& ruleColor)
+{
+    const QColor mapBackground = token("color.map.darkBackground");   // the map's (dark basemap) surface
+    return Ft8Highlighter::readable(ruleColor.isValid() ? ruleColor : token("color.canon.ink"), mapBackground);
 }
 
 void Ft8Window::onRunningChanged(bool running)
@@ -1552,13 +1659,17 @@ QStringList Ft8Window::decodeCells(const Ft8Decode& d, const Ft8Message& msg) co
     const Ft8ToolConfig& cfg = m_model->config();
     const Ft8ToolConfig::Display& dp = cfg.display;
 
-    // As WSJT-X: the sender's country (or principal prefix) on CQ, CQDX and QRZ messages, and on every message
-    // with "Show DXCC for all messages". A WAE entity such as Sicily shows as its DXCC entity.
+    // As WSJT-X: the sender's country (or principal prefix) on CQ, CQDX and QRZ messages, on 73 / RR73 when
+    // "Highlight also 73" is on, and on every message with "Show DXCC for all messages". A WAE entity such as
+    // Sicily shows as its DXCC entity unless WAE entities are included.
     QString country;
-    if (dp.showDxcc && m_cty && msg.hasSender() && (msg.cq || dp.dxccAllMessages)) {
+    if (dp.showDxcc && m_cty && msg.hasSender() && (msg.cq || dp.dxccAllMessages
+            || Ft8DecodeFilter::isCqMessage(d.message, cfg.highlight.also73))) {
         const DxccEntity* e = m_cty->entityForCallsign(msg.from);
-        if (const DxccEntity* dxcc = e ? m_cty->entityByPrefix(e->dxccPrefix) : nullptr) e = dxcc;
+        if (const DxccEntity* dxcc = e && !cfg.highlight.includeWae ? m_cty->entityByPrefix(e->dxccPrefix) : nullptr) e = dxcc;
         if (e) country = dp.principalPrefix ? e->displayPrefix : e->name;
+        // cty.dat names the ARRL's Turkey for the half that is no WAE entity.
+        if (!cfg.highlight.includeWae && country == QLatin1String("Asiatic Turkey")) country = QStringLiteral("Turkey");
     }
 
     // Distance and azimuth only for a message that carries a grid.
@@ -1585,40 +1696,62 @@ QStringList Ft8Window::decodeCells(const Ft8Decode& d, const Ft8Message& msg) co
 
 void Ft8Window::onDecoded(const Ft8Decode& d)
 {
+    // WSJT-X's false decode steps: a dropped decode goes nowhere. One that passes is kept for the repeat check
+    // of step 1. ALLCALL7.TXT is read on the first decode that needs it (below -20 dB), then kept; its check only
+    // hides a decode (filteredOut).
+    const Ft8FalseDecodeFilter::Context fdr = fdrContext(d);
+    if (fdr.reduceFalseDecodes && d.snr < -20) m_fdr.loadAllCallFor(m_model->jt9Path());
+    if (m_fdr.shouldDrop(d.raw, fdr)) return;
+    m_fdr.noteShown(d.raw, fdr);
+    // ALL.TXT, as WSJT-X writes it: before the display filters.
     m_model->saveDecode(d);
     const Ft8Message msg = Ft8Message::parse(d.message);
     const bool toMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.to) == m_myCall;
     const bool fromMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.from) == m_myCall;
     const QStringList cells = decodeCells(d, msg);
 
+    const Ft8Highlight hl = highlightFor(d);
+    const bool hide = filteredOut(d);
+
     // Band activity: under the decode's own slot (the last pass finishes after the next slot has begun).
-    addRow(m_activity, endOfSlot(d.slotUtc), cells, QColor(), false, !m_model->config().display.decodesFromTop);
-    trimActivity();
-    keepTopSlotInView();
-    auto hit = m_headers.find(d.slotUtc);
-    if (hit != m_headers.end()) ++hit->decodes;
+    if (!hide) {
+        const int row = addRow(m_activity, endOfSlot(d.slotUtc), cells, QColor(), false,
+                               !m_model->config().display.decodesFromTop);
+        applyHighlight(m_activity, row, hl);
+        trimActivity();
+        keepTopSlotInView();
+        auto hit = m_headers.find(d.slotUtc);
+        if (hit != m_headers.end()) ++hit->decodes;
+    }
 
     // The Rx Frequency pane: WSJT-X's rule (for us, or within 10 Hz of the Rx offset), and what I sent.
-    if (fromMe || Ft8RxPaneRule::shows(d.message, m_model->myCall(), d.hz, m_model->config().decoder.rxOffsetHz)) {
+    // Of the filters only the three lists apply to it.
+    if (!listDropped(d)
+        && (fromMe || Ft8RxPaneRule::shows(d.message, m_model->myCall(), d.hz, m_model->config().decoder.rxOffsetHz))) {
         addQsoHeader(d);
-        addRow(m_qso, m_qso->rowCount(), cells, QColor(), false);
+        applyHighlight(m_qso, addRow(m_qso, m_qso->rowCount(), cells, QColor(), false), hl);
         while (m_qso->rowCount() > kMaxQsoRows) m_qso->removeRow(0);
         if (toMe) {
             m_qsoLastFrom = msg.from;
             updateRxSubtitle();
         }
     }
-    noteDecode(d, msg, toMe);
+    if (hide) return;   // not on the waterfall or the map either
+    const Ft8ToolConfig& cfg = m_model->config();
+    playAlert(m_alertGate.offer(d.slotStartMs, d.stage,
+                                Ft8Alerts::category(d.message, cfg.alerts, cfg.highlight, highlightContext(d))));
+    noteDecode(d, msg, hl, toMe);
 }
 
 // A decode that is shown: its waterfall label and its station on the map.
-void Ft8Window::noteDecode(const Ft8Decode& d, const Ft8Message& msg, bool toMe)
+void Ft8Window::noteDecode(const Ft8Decode& d, const Ft8Message& msg, const Ft8Highlight& hl, bool toMe)
 {
     if (!msg.hasSender()) return;
     const Ft8WaterfallWidget::LabelKind kind = toMe ? Ft8WaterfallWidget::LabelKind::ToMe
                                                : msg.cq ? Ft8WaterfallWidget::LabelKind::Cq
                                                         : Ft8WaterfallWidget::LabelKind::Other;
-    m_waterfall->addLabel(d.slotStartMs, d.hz, d.snr, msg.from, kind);
+    m_waterfall->addLabel(d.slotStartMs, d.hz, d.snr, msg.from, kind,
+                          hl.color.isEmpty() ? QColor() : QColor(hl.color));
 
     // The map: a station is placed by the grid it sent, now or earlier (the cache keeps it after the station ages off).
     double lat = 0, lon = 0;
@@ -1633,10 +1766,20 @@ void Ft8Window::noteDecode(const Ft8Decode& d, const Ft8Message& msg, bool toMe)
             st->lat = cached->first;
             st->lon = cached->second;
         }
+    } else if (st->heardMs != d.slotStartMs) {
+        st->priority = Station::kNoRule;   // a new slot: what it is doing now
+        st->rule.clear();
+        st->color = QColor();
     }
     if (hasGrid) {
         st->lat = lat;
         st->lon = lon;
+    }
+    // The highest-priority rule (lowest index) seen from it in this slot.
+    if (hl.matched && hl.priority < st->priority) {
+        st->priority = hl.priority;
+        st->rule = hl.key;
+        st->color = QColor(hl.color);
     }
     st->heardMs = d.slotStartMs;
     st->lastMessage = d.message;
@@ -1842,6 +1985,113 @@ void Ft8Window::saveColumnWidths()
         any = true;
     }
     if (any) saveLayout(layout);
+}
+
+// The one place a decode is classified (Ft8Highlighter), for the tables, the
+// map and the waterfall labels.
+Ft8HighlightContext Ft8Window::highlightContext(const Ft8Decode& d) const
+{
+    const Ft8ToolConfig& cfg = m_model->config();
+    Ft8HighlightContext ctx;
+    ctx.myCall = m_model->myCall();
+    ctx.band = d.band;
+    ctx.worked = m_dxcc ? &m_dxcc->workedBefore() : nullptr;
+    ctx.cty = m_cty;
+    ctx.lotw = m_lotw;
+    ctx.workedBeforeRules = cfg.display.showDxcc;
+    ctx.filters = &cfg.filters;
+    ctx.today = QDateTime::currentDateTimeUtc().date();   // the log's QSO dates are UTC
+    ctx.modeGroup = d.mode.toUpper();   // the decode's own mode, FT8 or FT4 (Highlight by Mode, as WSJT-X)
+    return ctx;
+}
+
+Ft8Highlight Ft8Window::highlightFor(const Ft8Decode& d) const
+{
+    return Ft8Highlighter::classify(d.message, m_model->config().highlight, highlightContext(d));
+}
+
+void Ft8Window::playAlert(const QString& category)
+{
+    if (category.isEmpty()) return;
+    // Never while transmitting: if the default output were routed to the radio
+    // (the hazard WSJT-X's Alerts page warns about), a tone would go on the air.
+    if (m_model->isTransmitting()) return;
+    QString error;
+    if (!m_alertPlayer->play(category, &error)) showWarning(error);
+}
+
+// What the Filters page needs to judge one decode.
+Ft8FilterContext Ft8Window::filterContext(const Ft8Decode& d) const
+{
+    const Ft8ToolConfig& cfg = m_model->config();
+    Ft8FilterContext ctx;
+    ctx.band = d.band;
+    ctx.mode = cfg.highlight.byMode ? d.mode.toUpper() : QString();   // FT8 or FT4, as WSJT-X compares the log's modes
+    ctx.worked = m_dxcc ? &m_dxcc->workedBefore() : nullptr;
+    ctx.cty = m_cty;
+    ctx.also73 = cfg.highlight.also73;
+    ctx.today = QDateTime::currentDateTimeUtc().date();
+    ctx.bypass = cfg.filters.bypass;
+    return ctx;
+}
+
+// The Filters page's verdict on one decode: kept out of Band activity, the map and the waterfall labels. "CQ only"
+// is the chip's display filter, which Bypass doesn't switch off.
+bool Ft8Window::filteredOut(const Ft8Decode& d) const
+{
+    const Ft8ToolConfig& cfg = m_model->config();
+    if (cfg.filters.cqOnly && !Ft8DecodeFilter::isCqMessage(d.message, cfg.highlight.also73)) return true;
+    // The ALLCALL7 check hides whatever Bypass says (mainwindow.cpp:6307, 6315).
+    if (m_fdr.callsignCheckFails(d.raw, fdrContext(d))) return true;
+    if (cfg.filters.bypass) return false;
+    Ft8ToolConfig::Filters f = cfg.filters;
+    f.cqOnly = false;   // judged above
+    return Ft8DecodeFilter::hidden(d.message, f, filterContext(d));
+}
+
+// A hide / show-only list hit without Bypass: WSJT-X drops the decode (mainwindow.cpp:6522, 6551, 6671, 6700
+// `return`), so it is not in the Rx Frequency pane either.
+bool Ft8Window::listDropped(const Ft8Decode& d) const
+{
+    const Ft8ToolConfig::Filters& f = m_model->config().filters;
+    if (f.bypass) return false;
+    return Ft8DecodeFilter::hiddenByLists(d.message, f, filterContext(d));
+}
+
+Ft8FalseDecodeFilter::Context Ft8Window::fdrContext(const Ft8Decode& d) const
+{
+    Ft8FalseDecodeFilter::Context c;
+    c.reduceFalseDecodes = m_model->config().decoder.reduceFalseDecodes;
+    c.mode = Ft8ModeInfo::fromName(d.mode);
+    const Ft8MultithreadSettings mt = m_model->effectiveMultithread();
+    c.multithread = c.mode == Ft8Mode::Ft8 && mt.enabled;
+    c.multithreadEarly = c.multithread && mt.decoderStart < 2;   // 2-Stage, 3-Stage (Ft8StageSchedule)
+    c.dialMhz = d.dialMhz;
+    c.slotStartMs = d.slotStartMs;
+    return c;
+}
+
+// A row's text in the rule's color, made readable on the table's surface; no
+// background fill (the waterfall and the map can show one color only). "My Call
+// in message" is also bold.
+void Ft8Window::applyHighlight(QTableWidget* table, int row, const Ft8Highlight& hl)
+{
+    QVariant fg;
+    if (hl.matched && !hl.color.isEmpty())
+        fg = Ft8Highlighter::readable(QColor(hl.color), token("color.canon.nested"));
+    const bool bold = hl.matched && hl.key == QLatin1String("myCall");
+    const QString rule = hl.matched ? Ft8ToolConfig::Highlight::ruleName(hl.key) : QString();
+    for (int c = 0; c < table->columnCount(); ++c)
+        if (QTableWidgetItem* item = table->item(row, c)) {
+            item->setData(Qt::ForegroundRole, fg);
+            item->setData(Qt::BackgroundRole, QVariant());
+            // The rule in words too: the color alone doesn't say it to everyone.
+            item->setToolTip(rule);
+            if (c == ColMessage) item->setData(Qt::AccessibleDescriptionRole, rule);
+            QFont f = item->font();
+            f.setBold(bold);
+            item->setFont(f);
+        }
 }
 
 // "Start new period decodes at top": the newest period's separator (or its

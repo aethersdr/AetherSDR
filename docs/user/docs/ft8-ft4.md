@@ -50,8 +50,31 @@ The window decodes whenever it is open, and stops when you close it.
 - Choose the band and the mode (**FT8** or **FT4**) at the bottom left. Selecting another slice moves decoding and tuning to that slice. The band selector tunes the active slice to the working frequency and sets DIGU. It reads **Other**, in red, when the dial is not on a frequency in the list. The list is on the **Frequencies** page of the settings.
 - **Band activity** lists every decode. **RX/QSO** lists the messages near your receive offset and those addressed to you.
 - The waterfall shows each decoded callsign on its signal. Click a signal to move the receive offset to it.
-- The map shows the stations that sent a grid. **Display** sets how long they stay, and the globe, paths and a dark map.
+- The map shows the stations that sent a grid. **Display** sets which ones and how long they stay, and the globe, paths and a dark map.
 - **Rx**, at the bottom right, sets the level the decoder hears. About 30 dB on the meter with only noise is right; **LOW** indicates a weak signal and **CLIP** warns that peaks may clip.
+
+### Colors
+
+Decodes are colored by rules: messages to you, new DXCC entities, continents, zones, grids and calls, LoTW users and CQs. The first rule that applies, in the order on the **Colors** page of the settings, gives a decode its color in the lists, on the waterfall and on the map. Hold the pointer over a decode to see which rule applied. You can turn rules on and off, reorder them and change their colors.
+
+"New" is judged by the ADIF log chosen in **SpotHub → Display**, the one the spot colors use. Without a log, everything is new. A change of the rules or the log applies to decodes from then on; lines already shown keep their colors.
+
+DXCC entities follow the ARRL's list, so Sicily counts as Italy. **Include extra WAE entities** counts and names such entities on their own, for the WAE award and CQ contests.
+
+To color LoTW users, the window downloads the ARRL's public list of LoTW users once a week. Nothing is sent with the request.
+
+### Filters
+
+- **CQ/73** above **Band activity** shows only CQs, and sign-offs while **Highlight also messages with 73 or RR73** is on.
+- The **Filters** page of the settings hides decodes by text, callsign, country, continent or what you have worked, and holds lists of what to always show. **Bypass** switches these filters off for a moment.
+- **RX/QSO** ignores the filters, except the three text lists.
+- `ALL.TXT` keeps every decode, whatever the filters hide.
+
+### Alerts
+
+The **Alerts** page of the settings plays a short tone on the computer's default audio output, for example when someone calls you or a new DXCC entity appears. Alerts are off by default and never sound while the radio transmits.
+
+### What isn't decoded
 
 A slot is not decoded if its audio started more than a second late (half a second for FT4), if audio is missing in it, or if the radio transmitted during it.
 

@@ -14,6 +14,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <array>
 
 namespace AetherSDR {
 
@@ -36,6 +37,7 @@ struct Ft8ToolConfig {
         bool enableAp = false;
         QString jt9Path;         // empty: the platform default
         bool hideAp = false;     // strip a1..a9 and '?' from the displayed messages
+        bool reduceFalseDecodes = false;   // WSJT-X's FDR rules (Ft8FalseDecodeFilter)
         // The Rx audio offset (WSJT-X's "RxFreq", default 1500): the Rx Frequency pane's
         // center and jt9's nfqso. Clamped inside the waterfall's Start..End (WSJT-X: 200..5000).
         int rxOffsetHz = 1500;
@@ -76,7 +78,7 @@ struct Ft8ToolConfig {
     // The map's live look controls (its Display panel).
     struct Map {
         int ageMinutes = 2;                 // a station leaves this long after its last decode, 1-30; 0 = Live: the last slot only
-        QString show = QStringLiteral("all");   // "all", "cq" (last message a CQ)
+        QString show = QStringLiteral("all");   // "all", "highlighted" (a color rule matched), "cq" (last message a CQ)
         bool labels = true;                 // callsign labels on the markers
         // As AetherMap's: Globe off, Paths off, Day/night on, Dark map off, Brightness 100.
         bool globe = false;
@@ -107,6 +109,80 @@ struct Ft8ToolConfig {
         bool operator==(const Display&) const = default;
     } display;
 
+    // The Colors page (WSJT-X's Settings > Colors): the 16 highlight rules in
+    // priority order, the options that change what a rule means, and the
+    // Logbook of the World users list. Each rule has ONE color (WSJT-X's
+    // foreground/background pair cannot show on the waterfall or the map): the
+    // WSJT-X background, or its foreground where a scheme has no background.
+    // Stored defaults are WSJT-X v3.0.2's (models/DecodeHighlightingModel.cpp
+    // "Default 1", Configuration.cpp).
+    struct Highlight {
+        struct Rule {
+            QString key;          // stable id, one of ruleKeys()
+            bool enabled = false;
+            QString color;        // "#rrggbb": the one color of the rule, in all three views
+            bool operator==(const Rule&) const = default;
+        };
+        QList<Rule> rules = scheme1();   // first enabled match wins, in this order
+        bool byMode = false;             // "HighlightByMode": worked means worked in this mode
+        bool includeWae = false;         // "IncludeWAEEntities": WAE entities have their own name and are worked apart
+        bool onlyFields = false;         // "OnlyFieldsSought": a new grid is a new grid field
+        bool also73 = true;              // "Highlight73": 73 and RR73 messages are highlighted too
+        // Not in WSJT-X: the worked-before and LoTW rules judge the sender of ANY message, not only
+        // of CQ / QRZ (and 73 / RR73); the grid rules still need a grid, "CQ in message" stays CQ-only.
+        bool allFromStation = false;
+        QString lotwUrl = QStringLiteral("http://lotw.arrl.org/lotw-user-activity.csv");
+        int lotwDays = 365;              // "LotWDaysSinceLastUpload"
+        bool operator==(const Highlight&) const = default;
+
+        // WSJT-X's two schemes, "Default 1" and "Default 2", in their own order.
+        static QList<Rule> scheme1();
+        static QList<Rule> scheme2();
+        // Every stable id: WSJT-X's 16 ("myCall", "continent", "continentBand", "cqZone", ...)
+        // and then the Filters menu's highlight items ("workedBand", "worked" (any band; ours, not WSJT-X's), "workedToday", "ignored",
+        // "territory1".."territory4", "whitelist"), which are rules like the others, FIRST in the
+        // default order (they outrank decode highlighting, as in WSJT-X); each id with WSJT-X's name (the extras with its menu's wording).
+        static constexpr int kWsjtxRules = 16;
+        static const QStringList& ruleKeys();
+        static QString ruleName(const QString& key);
+        // One of the Filters menu's highlight rules (worked before, ignore list,
+        // territories, whitelist), which outrank WSJT-X's decode highlighting.
+        static bool isFilterRule(const QString& key);
+        // A rule's "Default 1" color; empty for an unknown key.
+        static QString defaultColor(const QString& key);
+    } highlight;
+
+    // The Filters page (WSJT-X's Settings > Filters and its Filters menu). Stored
+    // defaults are WSJT-X v3.0.2's (Configuration.cpp, mainwindow.cpp): everything off, the
+    // lists empty. WSJT-X keeps twelve fixed entries per list; these are open lists. The
+    // highlight half of the Filters menu is in `highlight` (extra rules).
+    struct Filters {
+        static constexpr int kMaxEntries = 100;      // per list
+        bool hideListOn = false;                     // "Blacklisted": hide messages containing an entry
+        QStringList hideList;                        // "Blacklist1-12"
+        bool showOnlyOn = false;                     // "Whitelisted": show only messages containing an entry
+        QStringList showOnly;                        // "Whitelist1-12"
+        bool alwaysPassOn = false;                   // "AlwaysPass"
+        QStringList alwaysPass;                      // "Pass1-12"
+        bool callingOnly = false;                    // "FiltersForWord2": match the calling station's call only
+        bool twoDays = false;                        // "TwoDays": "worked today" also means yesterday (UTC)
+        std::array<QString, 4> territory;            // "Territory1-4": text found in the country name
+        bool hideWorkedBand = false;                 // "HideB4": worked before on this band
+        bool hideWorkedToday = false;                // "HideToday"
+        bool hideIgnored = false;                    // "HideIgnored"
+        QStringList hideContinents;                  // "HideEU" ... "HideAN", as "EU", "NA", ...
+        std::array<bool, 4> hideTerritory{};         // "HideTerritory1-4"
+        QStringList ignoreList;                      // WSJT-X's ignore.list file
+        bool cqOnly = false;                         // "CQonly" (the Band Activity chip)
+        // "BypassFilters" (the BP chip): the filters below stop hiding decodes;
+        // CQ only is not bypassed (mainwindow.cpp:2705, 8454).
+        bool bypass = false;
+        bool operator==(const Filters&) const = default;
+
+        // The seven continents WSJT-X can hide, in its menu's order.
+        static const QStringList& continents();
+    } filters;
+
     // The Frequencies page (WSJT-X's Settings > Frequencies). The working list is
     // WSJT-X v3.0.2's built-in one until it is edited: it is stored only when it
     // differs from the defaults (toDocument), and "Reset to WSJT-X defaults" makes
@@ -131,6 +207,25 @@ struct Ft8ToolConfig {
         QString allTxtDir;                 // the ALL.TXT directory; empty: the default
         bool operator==(const Saving&) const = default;
     } saving;
+
+    // The Alerts page (WSJT-X's Settings > Alerts). Stored defaults are WSJT-X v3.0.2's
+    // (Configuration.cpp:2686-2701): audio alerts off and every category off. `categories` holds
+    // the keys of the checked ones, in priority order (categoryKeys()); "DX Call or DX Grid" and
+    // "Message received" have no key until they work. `wanted` is WSJT-X's "Highlight orange" and
+    // "Highlight blue" lists in one: entries are a callsign, a grid, a 2-3 letter prefix ending
+    // in ';' or the directional word of a "CQ DX ..." call.
+    struct Alerts {
+        static constexpr int kMaxWanted = 200;
+        // Every category, highest priority first: the order WSJT-X plays them in (displaytext.cpp
+        // AudioAlerts), with Wanted ahead of the rest as WSJT-X plays it at once
+        // (mainwindow.cpp:7215) rather than on the period timer.
+        static const QStringList& categoryKeys();
+        static QString categoryName(const QString& key);   // WSJT-X's label for it
+        bool enabled = false;              // "alert_Enabled"
+        QStringList categories;            // "alert_CQ", "alert_MyCall", "alert_DXCC" ...
+        QStringList wanted;                // "HighlightOrangeCallsigns" / "HighlightBlueCallsigns"
+        bool operator==(const Alerts&) const = default;
+    } alerts;
 
     // Clamps every field to its documented range and cases call and grid.
     void normalize();
