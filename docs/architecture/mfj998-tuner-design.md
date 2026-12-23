@@ -108,8 +108,8 @@ first part is dropped. A joined power report is as old as its first part.
 0x20 SEMI; 0x08 the amplifier relay setting; 0x04 undocumented, probably that
 the amplifier may key. StickyTune is not in the flags: read it with `11 05`.
 
-**Tune frames received:** `06 01 01 00` started by AUTO; `06 01 00 00` started
-by a command or button; `06 00 b3 b4` finished; `06 01 8x yy` refused.
+**Tune frames received:** `06 01 01 00` started by AUTO; `06 01 02 00` started
+by StickyTune; `06 01 00 00` started by a command or button; `06 00 b3 b4` finished; `06 01 8x yy` refused.
 
 **Error reply:** `00 01 cc 00`, with `cc` 01 unknown function, 02 unknown
 selector, 03 bad data, 05 bad checksum.
@@ -227,6 +227,10 @@ refuse anyway.
 **Display only, from observed and undocumented data:** the last tune's final
 SWR (the `06 00` result bytes, BCD tenths) in the manual's SWR beep bands, and
 AMP HELD (relay setting on, flag bit 0x04 clear). Neither refuses anything.
+
+**PWR scale:** the manual's auto range. 0-300 W, and 0-2000 W once a reading is
+over 300 W; back when every reading of the last 3 s was under 250 W, so an SSB
+over does not flip it between words.
 
 **Tuning indicator:** the applet's state box flashes amber at 2 Hz while the
 tuner tunes and for at least 2 s, so a remote operator sees a short AUTO tune.

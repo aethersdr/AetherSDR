@@ -217,6 +217,9 @@ QString frameName(const QByteArray& f)
     if (body == "06010100") {
         return QStringLiteral("tune started by AUTO");
     }
+    if (body == "06010200") {
+        return QStringLiteral("tune started by StickyTune");
+    }
     if (body == "06010000") {
         return QStringLiteral("tune started by command/button");
     }

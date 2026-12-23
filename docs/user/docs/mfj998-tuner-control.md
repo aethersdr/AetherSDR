@@ -36,7 +36,7 @@ AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune on
 
 ## Using the applet
 
-**PWR** shows the tuner's forward power, moving like AetherSDR's other meters, and a white marker holds the highest reading of the last few seconds. After you unkey it shows **S.PK**, the highest reading of that over, with the average beneath. The tuner reports a smoothed value a few times a second, so **S.PK** is a sampled peak, not a PEP reading. The tuner reports up to 1600 W, the top of its scale; from 1000 W it reports whole watts.
+**PWR** shows the tuner's forward power, moving like AetherSDR's other meters, and a white marker holds the highest reading of the last few seconds. Like the tuner's own meter in auto range, the scale is 0 to 300 W and changes to 0 to 2000 W above 300 W; it goes back after about three seconds under 250 W. After you unkey it shows **S.PK**, the highest reading of that over, with the average beneath. The tuner reports a smoothed value a few times a second, so **S.PK** is a sampled peak, not a PEP reading. The tuner reports up to 1600 W, the top of its scale; from 1000 W it reports whole watts.
 
 **SWR** is the tuner's own SWR reading while RF is on the line: AetherSDR reads it about once a second, right after a power report. When that reading is missing it is calculated from the forward and reflected power and the label reads **SWR\***. The tooltip says which one is shown.
 

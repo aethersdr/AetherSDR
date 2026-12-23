@@ -66,6 +66,7 @@ void testFrames()
     report("checksum FA inside frame", e.size() == 1 && frameName(e[0].bytes) == "error 05");
     report("tune command bytes", tuneCommand() == hex("FE FE 06 01 01 00 F8 FD") && frameChecksumOk(tuneCommand()));
     report("AUTO tune start name", frameName(hex("FE FE 06 01 01 00 F8 FD")) == "tune started by AUTO");
+    report("StickyTune start name", frameName(hex("FE FE 06 01 02 00 F7 FD")) == "tune started by StickyTune");
 }
 
 // Bytes that came late: the rest of the held part, or something new.

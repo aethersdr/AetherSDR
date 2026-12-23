@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QJsonObject>
 #include <QTimer>
 #include <QWidget>
@@ -37,8 +38,11 @@ signals:
 private:
     void refresh();
     void updatePower();
+    void setPower(double watts);  // the PWR bar, with the manual's auto range
 
     HGauge* m_pwrGauge{nullptr};
+    bool m_pwrHighRange{false};
+    QElapsedTimer m_pwrHighAt;  // the last reading of 250 W or more
     HGauge* m_swrGauge{nullptr};
     QLabel* m_pwrName{nullptr};
     QLabel* m_swrName{nullptr};

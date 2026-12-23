@@ -1263,9 +1263,9 @@ void Mfj998Connection::pollTimeout()
             op.sent = false;
             op.windowMisses = 0;
             qCInfo(lcMfj998).noquote() << "MFJ-998:" << opName(op)
-                                       << QStringLiteral("- no reply in %1 ms, read again after a new wake (%2)")
-                                              .arg(Mfj998::kReplyMs)
-                                              .arg(op.retries);
+                                       << (m_pollAwake ? QStringLiteral("- no reply in %1 ms").arg(Mfj998::kReplyMs)
+                                                       : QStringLiteral("- the tuner went to sleep before it replied"))
+                                       << QStringLiteral("- read again after a new wake (%1)").arg(op.retries);
             ++m_sendGen;
             waitForSleep();
             break;

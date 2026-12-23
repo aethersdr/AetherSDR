@@ -26,6 +26,23 @@ namespace {
 constexpr int kPwrMaxWatts = 2000;
 constexpr float kPwrRedWatts = 1500.0f;
 
+// The manual's auto range: over 300 W the high scale, under 250 W the low one.
+// The low one returns once every reading has been under 250 W for this long, so
+// the scale does not change between the words of an SSB over.
+constexpr int kPwrLowMaxWatts = 300;
+constexpr double kPwrToLowWatts = 250.0;
+constexpr int kPwrToLowMs = 3000;
+
+QVector<HGauge::Tick> pwrTicks(bool high)
+{
+    QVector<HGauge::Tick> ticks;
+    const int step = high ? 500 : 100;
+    for (int v = 0; v <= (high ? kPwrMaxWatts : kPwrLowMaxWatts); v += step) {
+        ticks.append({float(v), QString::number(v)});
+    }
+    return ticks;
+}
+
 // SWR on the same non-linear scale as the other tuner and amplifier applets:
 // 1, 1.5, 2, 3, 5 and infinity at equal spacing.
 constexpr float kSwrGaugeMax = 5.0f;
@@ -199,12 +216,8 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
         theme.applyStyleSheet(l, "QLabel { color: {{color.text.primary}}; font-size: 11px; font-weight: bold; }");
         return l;
     };
-    QVector<HGauge::Tick> pwrTicks;
-    for (int v : {0, 500, 1000, 1500, 2000}) {
-        pwrTicks.append({float(v), QString::number(v)});
-    }
     m_pwrName = makeName(QStringLiteral("PWR"));
-    m_pwrGauge = new HGauge(0.0f, float(kPwrMaxWatts), kPwrRedWatts, QString(), QStringLiteral("W"), pwrTicks, this);
+    m_pwrGauge = new HGauge(0.0f, float(kPwrLowMaxWatts), kPwrRedWatts, QString(), QStringLiteral("W"), pwrTicks(false), this);
     m_pwrGauge->setAccessibleName(tr("Tuner forward power"));
     // The bar follows the shared MeterSmoother ballistics; the marker holds
     // the recent peak, as the TX applet's forward-power gauge does.
@@ -540,6 +553,19 @@ void Mfj998Applet::showTuneAlert(bool on)
     }
 }
 
+void Mfj998Applet::setPower(double watts)
+{
+    if (watts >= kPwrToLowWatts) {
+        m_pwrHighAt.start();
+    }
+    const bool high = m_pwrHighRange ? !m_pwrHighAt.hasExpired(kPwrToLowMs) : watts > kPwrLowMaxWatts;
+    if (high != m_pwrHighRange) {
+        m_pwrHighRange = high;
+        m_pwrGauge->setRange(0.0f, float(high ? kPwrMaxWatts : kPwrLowMaxWatts), kPwrRedWatts, pwrTicks(high));
+    }
+    m_pwrGauge->setValue(float(watts));
+}
+
 void Mfj998Applet::updatePower()
 {
     const bool keyed = m_snap.value("awake").toBool() || m_snap.value("rfHeld").toBool();
@@ -547,7 +573,7 @@ void Mfj998Applet::updatePower()
         const QJsonObject live = m_snap.value("live").toObject();
         const double w = live.value("noValue").toBool() ? 0.0 : std::max(0.0, live.value("watts").toDouble(0));
         m_pwrName->setText(QStringLiteral("PWR"));
-        m_pwrGauge->setValue(float(w));
+        setPower(w);
         const QJsonObject over = m_snap.value("over").toObject();
         m_pwrSub->setText(over.isEmpty() ? QString()
             : tr("sampled peak %1 W  avg %2 W").arg(over.value("max").toDouble(), 0, 'f', 0)
@@ -557,7 +583,7 @@ void Mfj998Applet::updatePower()
     // After unkey: the over's highest reading (S.PK), with its average.
     const QJsonObject done = m_snap.value("overDone").toObject();
     m_pwrName->setText(done.isEmpty() ? QStringLiteral("PWR") : QStringLiteral("S.PK"));
-    m_pwrGauge->setValue(float(done.value("max").toDouble(0)));
+    setPower(done.value("max").toDouble(0));
     m_pwrSub->setText(done.isEmpty() ? QString()
         : tr("last over: sampled peak %1 W  avg %2 W").arg(done.value("max").toDouble(), 0, 'f', 0)
                                                        .arg(done.value("avg").toDouble(), 0, 'f', 0));

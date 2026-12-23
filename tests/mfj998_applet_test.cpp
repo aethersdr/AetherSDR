@@ -151,6 +151,7 @@ const char* kOffline = R"js({"type":"tuner","model":"MFJ-998","connected":false,
 
 int main(int argc, char** argv)
 {
+    qputenv("AETHER_AUTOMATION", "1");  // the gauges publish their scale
     QApplication app(argc, argv);
 
     QWidget frame;
@@ -488,6 +489,46 @@ int main(int argc, char** argv)
     report("STICKY ON with the amp relay off: can be turned off", key(applet, "StickyTune")->isEnabled());
     applet->setSnapshot(json(kKeyed));
     report("keyed: STICKY dimmed", !key(applet, "StickyTune")->isEnabled());
+
+    // PWR: the manual's auto range.
+    auto scale = [&]() { return widget(applet, "Tuner forward power")->property("gaugeMax").toInt(); };
+    auto showPower = [&](double w) {
+        QJsonObject k = json(kKeyed);
+        k["live"] = QJsonObject{{"watts", w}, {"noValue", false}, {"swr", 1.2}};
+        k["over"] = QJsonObject{{"n", 5}, {"max", w}, {"avg", w}};
+        applet->setSnapshot(k);
+    };
+    auto pause = [](int ms) {
+        QEventLoop loop;
+        QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+        loop.exec();
+    };
+    pause(3100);
+    showPower(12);
+    pause(4000);  // the bar and the peak marker settle
+    showPower(12);
+    pause(300);
+    report("PWR: 0-300 W at low power", scale() == 300);
+    report("PWR: 12 W is drawn at 4 % of the bar", qAbs(widget(applet, "Tuner forward power")->property("gaugeFraction").toDouble() - 0.04) < 0.005);
+    save(&frame, "mfj998-pwr-low");
+    showPower(300);
+    report("PWR: 300 W is still the low scale", scale() == 300);
+    showPower(301);
+    report("PWR: over 300 W the high scale", scale() == 2000);
+    showPower(20);
+    report("PWR: a pause in speech keeps the high scale", scale() == 2000);
+    pause(2000);
+    showPower(260);
+    pause(2000);
+    showPower(20);
+    report("PWR: 250 W or more keeps the high scale", scale() == 2000);
+    pause(1300);
+    showPower(20);
+    report("PWR: back to the low scale after 3 s under 250 W", scale() == 300);
+    QJsonObject off = json(kIdle);
+    off["overDone"] = QJsonObject{{"n", 5}, {"max", 600.0}, {"avg", 200.0}};
+    applet->setSnapshot(off);
+    report("PWR: S.PK over 300 W shows on the high scale", scale() == 2000);
 
     applet->showRefusal(QStringLiteral("power"));
     report("refusal text", label(applet, "Why the tuner refused")->text().contains("20 W"));
