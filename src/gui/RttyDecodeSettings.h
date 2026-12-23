@@ -11,9 +11,10 @@ namespace AetherSDR {
 
 // RTTY decoder settings (#5353): one nested JSON blob under
 // AppSettings["RttyDecoder"], written whole in one setValue()+save() so no
-// reader sees half an update. Baud is still the flat key RttyDecoderBaud. `enabled` is the operator's "I want this pane",
-// separate from mode availability (otherwise any slice switch, pan change or
-// rtty_mark echo would reopen a dismissed pane). Defaults to True.
+// reader sees half an update. Baud is still the flat key RttyDecoderBaud.
+// `enabled` is the operator's "I want this pane", separate from mode
+// availability (otherwise any slice switch, pan change or rtty_mark echo would
+// reopen a dismissed pane). Defaults to True.
 class RttyDecodeSettings {
 public:
     static bool enabled() { return readObj().value("enabled").toString("True") == "True"; }
