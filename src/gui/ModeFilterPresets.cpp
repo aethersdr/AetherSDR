@@ -155,7 +155,10 @@ const QVector<int>& widthsForMode(const QString& mode)
     static const QVector<int> rtty{250, 300, 350, 400, 500, 1000, 1500, 3000};
     static const QVector<int> dfm{6000, 8000, 10000, 12000, 14000, 16000, 18000, 20000};
     static const QVector<int> fm{};
+    // The narrowest is the mode's own filter; anything less cuts the modem.
+    static const QVector<int> rad2{1400, 1600, 1800, 2000, 2400, 3000, 4000, 6000};
 
+    if (mode == "RAD2") return rad2;
     if (mode == "USB" || mode == "LSB") return usb;
     if (mode == "AM" || mode == "SAM") return am;
     if (isCwMode(mode)) return cw;
@@ -181,6 +184,13 @@ Edges edgesForWidth(const QString& mode, int widthHz, const SliceContext& ctx)
         // upward — preserve that behavior unchanged.
         if (widthHz < 3000) {
             int offset = ctx.diguOffset;
+            if (mode == "RAD2") {
+                // The modem's place in the audio is fixed, so every preset has
+                // to hold 800-2200 Hz, the filter the mode registers. The
+                // offset moves the passband only as far as that allows.
+                widthHz = std::max(widthHz, 1400);
+                offset = std::clamp(offset, 2200 - widthHz / 2, 800 + widthHz / 2);
+            }
             lo = offset - widthHz / 2;
             hi = offset + widthHz / 2;
             if (lo < 95) {

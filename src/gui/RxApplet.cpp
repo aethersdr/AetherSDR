@@ -195,6 +195,11 @@ static const ModeSettings& modeSettingsFor(const QString& mode)
         {100, 300, 600, 1000, 1500, 2000},
         {1, 5, 10, 20, 100, 250, 500, 1000}
     };
+    // RAD2 — first 6 of ModeFilters::widthsForMode(); narrower cuts the modem
+    static const ModeSettings rad2Settings{
+        {1400, 1600, 1800, 2000, 2400, 3000},
+        {1, 5, 10, 20, 100, 250, 500, 1000}
+    };
     // RTTY
     static const ModeSettings rttySettings{
         {250, 300, 350, 400, 500, 1000},
@@ -209,6 +214,7 @@ static const ModeSettings& modeSettingsFor(const QString& mode)
     if (mode == "USB" || mode == "LSB")  return ssbSettings;
     if (mode == "AM"  || mode == "SAM")  return amSettings;
     if (isCwMode(mode))                  return cwSettings;
+    if (mode == "RAD2")                  return rad2Settings;
     if (ModeFamily::isDigital(mode))     return digSettings;
     if (mode == "RTTY")                  return rttySettings;
     if (ModeFilters::isFmMode(mode) || mode == "DFM") {

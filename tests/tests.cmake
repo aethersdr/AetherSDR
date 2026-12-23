@@ -3180,6 +3180,10 @@ add_executable(mode_filter_presets_test
 )
 target_include_directories(mode_filter_presets_test PRIVATE src)
 target_link_libraries(mode_filter_presets_test PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
+if(ENABLE_RADE_V2)
+    # The registry lists RAD2 only with this, and the RAD2 presets need it.
+    target_compile_definitions(mode_filter_presets_test PRIVATE AETHER_ENABLE_RADE_V2)
+endif()
 add_test(NAME mode_filter_presets_test COMMAND mode_filter_presets_test)
 
 add_executable(aether_tx_profiles_test
