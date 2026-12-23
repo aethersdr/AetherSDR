@@ -21,6 +21,7 @@
 #include "SliceColorManager.h"
 #include "models/RadioModel.h"
 #include "models/XvtrPolicy.h"
+#include "TxAudioPathPolicy.h"
 #include "core/AppSettings.h"
 #include "core/AutomationBridgeSettings.h"
 #ifdef HAVE_HIDAPI
@@ -1636,6 +1637,15 @@ bool RadioSetupDialog::isCapabilityPageAvailable(const QTreeWidgetItem* item) co
     return true;
 }
 
+void RadioSetupDialog::applyMicBoostAvailability()
+{
+    if (m_micBoostButton) {
+        applyCapabilitySurfaceAvailability(m_micBoostButton, m_model->isConnected(),
+                                           micBoostSelectable(m_model->backendCapabilities()),
+                                           tr("This radio has no microphone boost"));
+    }
+}
+
 bool RadioSetupDialog::isGpsSetupAvailable() const
 {
     return m_model && (!m_model->isConnected() || m_model->hasGpsSetupHardware());
@@ -1731,6 +1741,7 @@ void RadioSetupDialog::updateRadioCapabilityVisibility()
     if (m_audioCompressionGroup) {
         m_audioCompressionGroup->setVisible(!connected || caps.hasAudioCompression);
     }
+    applyMicBoostAvailability();
     // The host serial knob settings remain available for every radio (#5778).
     // Only the legacy radio/API info field above follows radio capabilities.
     if (m_optionsLabel) {
@@ -3383,6 +3394,15 @@ QWidget* RadioSetupDialog::buildPhoneCwTab()
         connect(boostBtn, &QPushButton::toggled, this, [this](bool on) {
             m_model->transmitModel().setMicBoost(on);
         });
+        // The radio may restore the boost on connect (an HL2 keeps it per radio).
+        connect(&tx, &TransmitModel::phoneStateChanged, boostBtn, [boostBtn, &tx] {
+            if (boostBtn->isChecked() != tx.micBoost()) {
+                const QSignalBlocker block(boostBtn);
+                boostBtn->setChecked(tx.micBoost());
+            }
+        });
+        m_micBoostButton = boostBtn;
+        applyMicBoostAvailability();
         auto* metBtn = mkTogBtn(tx.metInRx() ? "Enabled" : "Disabled", tx.metInRx());
         connect(metBtn, &QPushButton::toggled, this, [this, metBtn](bool on) {
             metBtn->setText(on ? "Enabled" : "Disabled");
@@ -9785,6 +9805,7 @@ QWidget* RadioSetupDialog::buildSerialTab()
             {"VolumeDown",       "Volume Down (-5)"},
             {"SplitActiveSlice", "Toggle Split"},
             {"SplitMonitorTx",   "Monitor TX Frequency"},
+            {"NextFilterPreset", "Next Filter Preset"},
         };
 
         // 8 keys laid out as 2 columns of 4

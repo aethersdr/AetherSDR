@@ -1,0 +1,64 @@
+name: macOS Runner Retry
+
+# Re-runs CI jobs that GitHub cancelled because no hosted runner picked them
+# up. Since 2026-11-02 the hosted macOS pool has been short of capacity
+# (orgs/community discussion #211885; GitHub expects recovery Jan–Feb 2027):
+# a starved job waits 15 minutes and is cancelled with runner_id 0 and no
+# steps. timeout-minutes cannot help, because it never applies to a job that
+# has not started.
+#
+# Only that starvation shape is retried, at most twice per run, and only for
+# the newest CI run on its branch: a run superseded by a newer push also
+# leaves queued jobs cancelled with no runner, and re-running it would spend
+# scarce macOS capacity on a commit nobody is waiting for. A job that ran and
+# failed is never re-run here. ci.yml's macos-gate job lets a PR merge when
+# check-macos starves; this is what gives it another chance at a real run.
+#
+# No checkout and no code from the triggering run is executed. The only
+# input taken from the run is its ids; the branch name, which a fork
+# controls, reaches the script through env, never through ${{ }}.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+concurrency:
+  group: macos-runner-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-run jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          set -euo pipefail
+          starved=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --paginate \
+            --jq '.jobs[] | select(.conclusion == "cancelled" and (.runner_id // 0) == 0 and (.steps | length) == 0) | .name')
+          if [ -z "$starved" ]; then
+            echo "No job in run $RUN_ID attempt $ATTEMPT was starved of a runner."
+            exit 0
+          fi
+          newest=$(gh api -X GET "repos/$REPO/actions/workflows/ci.yml/runs" \
+            -f branch="$HEAD_BRANCH" -f event="$EVENT" -f per_page=1 --jq '.workflow_runs[0].id')
+          if [ "$newest" != "$RUN_ID" ]; then
+            echo "Run $RUN_ID is superseded by run $newest; not re-running."
+            exit 0
+          fi
+          echo "Starved jobs: $(echo "$starved" | paste -sd, -)"
+          echo "::notice::Re-running run $RUN_ID (attempt $ATTEMPT) for jobs that never got a runner: $(echo "$starved" | paste -sd, -)"
+          gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs"

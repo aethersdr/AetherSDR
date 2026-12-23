@@ -842,9 +842,12 @@ could read the slot the worker is still copying. With the copy first, "ready"
 means "in the ring". The reorder moves no value and changes no count; it only
 moves when the count becomes visible.
 
-**Who it reaches.** `Hl2TxDsp` calls `GetChannelOutputReady()`
-through `WdspChannel::outputReady()` before every exchange; nothing else calls
-it. The reorder applies to every channel, blocking and non-blocking; in
+**Who it reaches.** `Hl2TxDsp` and `Hl2RxDsp::processIqBlock` (on a
+non-blocking receive channel) call `GetChannelOutputReady()` through
+`WdspChannel::outputReady()` before every exchange; nothing else calls it.
+`hl2_rx_output_ready_test` pins the receive gate: with the worker held, a
+burst waits instead of exchanging into an underrun, and no output block
+repeats. The reorder applies to every channel, blocking and non-blocking; in
 blocking mode the host is released by `Sem_OutReady`, which is signalled after
 both the copy and the count either way. `hl2_txdsp_capture_burst_test` pins
 the QUERY and the gate built on it: a 24 kHz capture delivered as Qt delivers

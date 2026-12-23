@@ -2,6 +2,7 @@
 // capability data only; this is not a simulator peer or a hardware test.
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
+#include "core/KiwiSdrCredentialStore.h"
 #include "core/KiwiSdrManager.h"
 #include "core/backends/SliceDelta.h"
 #include "core/backends/hl2/Hl2Backend.h"
@@ -53,6 +54,14 @@ public:
     void setKeying(bool, const TxCoordinator::Operation&,
                    const TxCoordinator::Completion&) override {}
     void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
+};
+
+class SilentCredentialStore final : public IKiwiSdrCredentialStore {
+public:
+    bool isPersistent() const override { return false; }
+    void read(const QString&, QObject*, Callback) override {}
+    void write(const QString&, const QString&, QObject*, Callback) override {}
+    void remove(const QString&, QObject*, Callback) override {}
 };
 
 void setMode(SliceModel& slice, const QString& mode)
@@ -135,6 +144,130 @@ private slots:
             QVERIFY(receive->isEnabled() && transmit->isEnabled());
             QCOMPARE(transmit->text(), QStringLiteral("ANT1"));
         }
+    }
+
+    void rxAntennaActionsReachKiwiReceiversAndReturnToTheRadio()
+    {
+        RadioModel model;
+        auto backend = std::make_unique<FilterBackend>();
+        FilterBackend* source = backend.get();
+        source->caps.canTransmit = true;
+        model.setBackendForTest(std::move(backend), QStringLiteral("test"));
+        SliceDelta initial;
+        initial.rxAntenna = "ANT1"; initial.rxAntennaList = QStringList{"ANT1", "ANT2"};
+        initial.txAntenna = "ANT1"; initial.txAntennaList = QStringList{"ANT1", "ANT2"};
+        emit source->sliceChanged(3, initial);
+        SliceModel* slice = model.slice(3);
+        QVERIFY(slice);
+
+        KiwiSdrManager receivers(nullptr, std::make_shared<SilentCredentialStore>());
+        for (const KiwiSdrAntennaProfile& saved : receivers.profiles()) {
+            receivers.removeProfile(saved.id);
+        }
+        const QString profileId = receivers.addProfile("Remote", "kiwi.example.test:8073");
+        const QString kiwi = receivers.virtualAntennaToken(profileId);
+        RxApplet rx;
+        rx.setSlice(slice);
+        rx.setRadioModel(&model);
+        rx.setKiwiSdrManager(&receivers);
+        connect(&rx, &RxApplet::kiwiRxAntennaSelected, &receivers,
+                [&receivers](int sliceId, const QString& id) {
+            receivers.assignSliceToProfile(sliceId, id, 14.1, "USB", 100, 2800, "", "20m", 600);
+        });
+        connect(&rx, &RxApplet::flexRxAntennaSelected, &receivers,
+                &KiwiSdrManager::clearSliceAssignment);
+        QSignalSpy radioAntenna(slice, &SliceModel::rxAntennaChanged);
+
+        QCOMPARE(rx.rxAntennaChoices(), (QStringList{"ANT1", "ANT2", kiwi}));
+        QCOMPARE(rx.txAntennaChoices(), (QStringList{"ANT1", "ANT2"}));
+        QCOMPARE(rx.currentRxAntennaChoice(), QStringLiteral("ANT1"));
+
+        QVERIFY(rx.selectRxAntenna(kiwi));
+        QCOMPARE(receivers.assignedProfileForSlice(3), profileId);
+        QCOMPARE(rx.currentRxAntennaChoice(), kiwi);
+        QCOMPARE(slice->rxAntenna(), QStringLiteral("ANT1"));
+
+        QVERIFY(rx.selectRxAntenna("ANT1"));
+        QVERIFY(receivers.assignedProfileForSlice(3).isEmpty());
+        QCOMPARE(rx.currentRxAntennaChoice(), QStringLiteral("ANT1"));
+        QCOMPARE(radioAntenna.count(), 0);
+
+        QVERIFY(!rx.selectTxAntenna(kiwi));
+        receivers.removeProfile(profileId);
+        QCOMPARE(rx.rxAntennaChoices(), (QStringList{"ANT1", "ANT2"}));
+        QVERIFY(!rx.selectRxAntenna(kiwi));
+    }
+
+    void nextRxAntennaSkipsReceiversOtherSlicesUse()
+    {
+        RadioModel model;
+        auto backend = std::make_unique<FilterBackend>();
+        FilterBackend* source = backend.get();
+        source->caps.canTransmit = true;
+        model.setBackendForTest(std::move(backend), QStringLiteral("test"));
+        SliceDelta initial;
+        initial.rxAntenna = "ANT1"; initial.rxAntennaList = QStringList{"ANT1", "ANT2"};
+        emit source->sliceChanged(3, initial);
+        SliceModel* slice = model.slice(3);
+        QVERIFY(slice);
+
+        KiwiSdrManager receivers(nullptr, std::make_shared<SilentCredentialStore>());
+        for (const KiwiSdrAntennaProfile& saved : receivers.profiles()) {
+            receivers.removeProfile(saved.id);
+        }
+        const QString first = receivers.addProfile("First", "one.example.test:8073");
+        const QString second = receivers.addProfile("Second", "two.example.test:8073");
+        const QString firstToken = receivers.virtualAntennaToken(first);
+        const QString secondToken = receivers.virtualAntennaToken(second);
+        const auto assign = [&receivers](int sliceId, const QString& id) {
+            receivers.assignSliceToProfile(sliceId, id, 14.1, "USB", 100, 2800, "", "20m", 600);
+        };
+        RxApplet rx;
+        QVERIFY(rx.nextRxAntennaChoice().isEmpty());
+        rx.setSlice(slice);
+        rx.setRadioModel(&model);
+        rx.setKiwiSdrManager(&receivers);
+        connect(&rx, &RxApplet::kiwiRxAntennaSelected, &receivers, assign);
+        connect(&rx, &RxApplet::flexRxAntennaSelected, &receivers,
+                &KiwiSdrManager::clearSliceAssignment);
+        const QStringList all = rx.rxAntennaChoices();
+        QCOMPARE(all.size(), 4);
+        const auto cycle = [&rx](int presses) {
+            QStringList heard;
+            for (int i = 0; i < presses; ++i) {
+                rx.selectRxAntenna(rx.nextRxAntennaChoice());
+                heard.append(rx.currentRxAntennaChoice());
+            }
+            return heard;
+        };
+
+        QCOMPARE(cycle(4), (QStringList{all.at(1), all.at(2), all.at(3), all.at(0)}));
+
+        assign(5, first);
+        QCOMPARE(rx.rxAntennaChoices(), all);
+        QCOMPARE(cycle(3), (QStringList{"ANT2", secondToken, "ANT1"}));
+        QCOMPARE(receivers.assignedSliceForProfile(first), 5);
+
+        assign(6, second);
+        QCOMPARE(cycle(2), (QStringList{"ANT2", "ANT1"}));
+        QCOMPARE(receivers.assignedSliceForProfile(first), 5);
+        QCOMPARE(receivers.assignedSliceForProfile(second), 6);
+
+        SliceModel onePort(7);
+        SliceDelta single;
+        single.rxAntenna = "ANT1"; single.rxAntennaList = QStringList{"ANT1"};
+        onePort.applyChanges(single);
+        RxApplet onePortRx;
+        onePortRx.setAntennaList({"ANT1"});
+        onePortRx.setSlice(&onePort);
+        onePortRx.setKiwiSdrManager(&receivers);
+        QCOMPARE(onePortRx.rxAntennaChoices(), (QStringList{"ANT1", firstToken, secondToken}));
+        QVERIFY(onePortRx.nextRxAntennaChoice().isEmpty());
+
+        QVERIFY(rx.selectRxAntenna(firstToken));
+        QCOMPARE(receivers.assignedSliceForProfile(first), 3);
+        receivers.removeProfile(first);
+        receivers.removeProfile(second);
     }
 
     void captureActionUsesLiveCapabilityAndModelIntent()
@@ -630,6 +763,74 @@ private slots:
         auto* attachedFill = attached.findChild<QComboBox*>(QStringLiteral("dspNB2FillCombo"));
         QVERIFY(attachedFill && attachedFill->parentWidget());
         QVERIFY(attachedFill->parentWidget()->isHidden());
+    }
+
+    void rttyFloorFollowsShiftInBothWidgets()
+    {
+        const QString key = QStringLiteral("FilterPresets_RTTY");
+        AppSettings::instance().remove(key);
+        const auto clearPresets = qScopeGuard([key] { AppSettings::instance().remove(key); });
+        const auto labels = [](QWidget& widget) {
+            QStringList found;
+            for (const char* text : {"250", "270", "300", "350", "400", "500", "550", "950",
+                                     "1K", "1.0K", "1.5K", "3K", "3.0K"}) {
+                if (button(widget, QString::fromLatin1(text))) {
+                    found.append(QString::fromLatin1(text));
+                }
+            }
+            return found;
+        };
+        const auto setShift = [](SliceModel& slice, int shift) {
+            SliceDelta delta;
+            delta.rttyShift = shift;
+            slice.applyChanges(delta);
+        };
+        for (const int margin : {50, 0}) {
+            RadioModel model;
+            auto backend = std::make_unique<FilterBackend>();
+            backend->caps.receiveFilterControl = ReceiveFilterControl{
+                SliceFrequencyControl::Authority::Radio, {}, margin};
+            model.setBackendForTest(std::move(backend), QStringLiteral("test"));
+            SliceModel slice(0);
+            setShift(slice, 170);
+            setMode(slice, QStringLiteral("RTTY"));
+            RxApplet rx;
+            VfoWidget vfo;
+            rx.setRadioModel(&model);
+            vfo.setRadioModel(&model);
+            rx.setSlice(&slice);
+            vfo.setSlice(&slice);
+            for (QWidget* surface : {static_cast<QWidget*>(&rx), static_cast<QWidget*>(&vfo)}) {
+                QCOMPARE(labels(*surface).first(), margin ? QStringLiteral("270") : QStringLiteral("250"));
+                QCOMPARE(labels(*surface).contains("250"), margin == 0);
+            }
+            setShift(slice, 450);
+            for (QWidget* surface : {static_cast<QWidget*>(&rx), static_cast<QWidget*>(&vfo)}) {
+                QCOMPARE(labels(*surface).first(), margin ? QStringLiteral("550") : QStringLiteral("250"));
+                QCOMPARE(labels(*surface).contains("500"), margin == 0);
+            }
+            if (margin) {
+                QSignalSpy intents(&slice, &SliceModel::filterCommandIssued);
+                for (QWidget* surface : {static_cast<QWidget*>(&rx), static_cast<QWidget*>(&vfo)}) {
+                    intents.clear();
+                    button(*surface, QStringLiteral("550"))->click();
+                    QCOMPARE(intents.count(), 1);
+                    QCOMPARE(intents.at(0).at(0).toInt(), -500);
+                    QCOMPARE(intents.at(0).at(1).toInt(), 50);
+                }
+            }
+            setShift(slice, 170);
+            QCOMPARE(labels(rx).first(), margin ? QStringLiteral("270") : QStringLiteral("250"));
+            AppSettings::instance().setValue(key, QStringLiteral("250,300"));
+            setMode(slice, QStringLiteral("CW"));
+            setMode(slice, QStringLiteral("RTTY"));
+            setShift(slice, 450);
+            for (QWidget* surface : {static_cast<QWidget*>(&rx), static_cast<QWidget*>(&vfo)}) {
+                QCOMPARE(labels(*surface), (QStringList{"250", "300"}));
+            }
+            QCOMPARE(AppSettings::instance().value(key).toString(), QStringLiteral("250,300"));
+            AppSettings::instance().remove(key);
+        }
     }
 
     void fixedRadioLadderStillWins()

@@ -20,6 +20,7 @@ constexpr const char* kFieldN2adrHpf    = "n2adrHpf";
 constexpr const char* kFieldCl1         = "cl1RefClock";
 constexpr const char* kFieldAtu         = "atuGateware";
 constexpr const char* kFieldSpeaker     = "speakerLevelPercent";
+constexpr const char* kFieldMicBoost    = "codecMicBoost";
 
 bool boolField(const QJsonObject& doc, const char* key, bool defaultValue)
 {
@@ -69,6 +70,7 @@ Hl2HardwareOptions Hl2HardwareOptions::load(const RadioSettingsScope& scope,
     opts.n2adrHpf    = boolField(doc, kFieldN2adrHpf, opts.n2adrHpf);
     opts.cl1RefClock = boolField(doc, kFieldCl1, opts.cl1RefClock);
     opts.atuGateware = boolField(doc, kFieldAtu, opts.atuGateware);
+    opts.codecMicBoost = boolField(doc, kFieldMicBoost, opts.codecMicBoost);
     opts.speakerLevelPercent = clampSpeakerLevel(
         intField(doc, kFieldSpeaker, opts.speakerLevelPercent));
     return opts;
@@ -100,6 +102,7 @@ void Hl2HardwareOptions::save(const RadioSettingsScope& scope,
     doc[QLatin1String(kFieldN2adrHpf)]    = opts.n2adrHpf;
     doc[QLatin1String(kFieldCl1)]         = opts.cl1RefClock;
     doc[QLatin1String(kFieldAtu)]         = opts.atuGateware;
+    doc[QLatin1String(kFieldMicBoost)]    = opts.codecMicBoost;
     doc[QLatin1String(kFieldSpeaker)]     = clampSpeakerLevel(opts.speakerLevelPercent);
     if (!scope.setFeature(QLatin1String(kFeature), kSchemaVersion, doc))
         qWarning("Hl2HardwareOptions: hardware options did not persist");

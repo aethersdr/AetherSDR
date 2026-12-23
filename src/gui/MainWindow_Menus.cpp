@@ -1334,6 +1334,34 @@ void MainWindow::buildMenuBar()
         });
     }
 
+    auto* vfoFontMenu = viewMenu->addMenu("VFO Font Size");
+    auto* vfoFontGroup = new QActionGroup(vfoFontMenu);
+    vfoFontGroup->setExclusive(true);
+    connect(vfoFontMenu, &QMenu::aboutToShow, this, [vfoFontGroup] {
+        const int size = static_cast<int>(VfoDisplayDefaults::frequencySize());
+        for (auto* action : vfoFontGroup->actions()) {
+            action->setChecked(action->data().toInt() == size);
+        }
+    });
+    for (const auto& option : {
+             std::pair<const char*, VfoDisplayDefaults::FrequencySize>{
+                 "Small", VfoDisplayDefaults::FrequencySize::Small},
+             {"Medium", VfoDisplayDefaults::FrequencySize::Medium},
+             {"Large", VfoDisplayDefaults::FrequencySize::Large}}) {
+        auto* action = vfoFontMenu->addAction(option.first);
+        action->setObjectName(QStringLiteral("vfoFontSize") + QLatin1String(option.first));
+        action->setCheckable(true);
+        action->setData(static_cast<int>(option.second));
+        action->setChecked(option.second == VfoDisplayDefaults::frequencySize());
+        vfoFontGroup->addAction(action);
+        connect(action, &QAction::triggered, this, [this, size = option.second] {
+            VfoDisplayDefaults::setFrequencySize(size);
+            for (auto* vfo : findChildren<VfoWidget*>()) {
+                vfo->setFrequencySize(size);
+            }
+        });
+    }
+
     auto* filterEdgesMenu = viewMenu->addMenu("VFO Filter Edge");
     auto* filterEdgesGroup = new QActionGroup(filterEdgesMenu);
     filterEdgesGroup->setExclusive(true);

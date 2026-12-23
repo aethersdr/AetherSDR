@@ -9,8 +9,10 @@
 #include "models/AntennaAnalyzerModel.h"
 
 #include "FlexControlDialog.h"
+#include "FlexControlKnobPress.h"
 #include "FramelessMessageBox.h"
 #include "MainWindowHelpers.h"
+#include "MidiToggleTarget.h"
 #include "MidiTxDispatch.h"
 #include "MixerControlAvailability.h"
 #include "VoiceModeGate.h"   // isCwMode() — one CW-mode list, not thirteen
@@ -27,6 +29,7 @@
 #include "core/UlanziDialMappings.h"
 #include "AppletPanel.h"
 #include "ConnectionPanel.h"
+#include <QScopedValueRollback>
 #include <QStackedWidget>
 #include <QSplitter>
 #include <QVBoxLayout>
@@ -505,17 +508,18 @@ void MainWindow::handleFlexControlButton(int button, int action)
 void MainWindow::handleFlexControlButton(int button, int action,
                                         const std::shared_ptr<TxController>& controller)
 {
-    // Knob press while a wheel function is active returns to frequency mode (#1354).
-    if (button == 4 && action == 0 && m_flexWheelMode != FlexWheelMode::Frequency) {
+    const QString actionName = flexControlButtonAction(button, action);
+    FlexWheelMode requestedWheelMode = FlexWheelMode::Frequency;
+    const bool actionControlsWheel = flexWheelModeForAction(actionName, requestedWheelMode);
+    // An unconfigured knob press while a wheel function is active returns to frequency mode.
+    if (button == 4 && action == 0 && m_flexWheelMode != FlexWheelMode::Frequency
+        && flexKnobTapReturnsToTuning(
+            actionName, actionControlsWheel && requestedWheelMode == m_flexWheelMode)) {
         m_flexWheelMode = FlexWheelMode::Frequency;
         setFlexControlHardwareIndicator(0);
         syncFlexControlDialog();
         return;
     }
-
-    const QString actionName = flexControlButtonAction(button, action);
-    FlexWheelMode requestedWheelMode = FlexWheelMode::Frequency;
-    const bool actionControlsWheel = flexWheelModeForAction(actionName, requestedWheelMode);
     if (button >= 1 && button <= 3 && action == 0 && !actionControlsWheel) {
         m_flexWheelMode = FlexWheelMode::Frequency;
         setFlexControlHardwareIndicator(0);
@@ -1216,6 +1220,8 @@ void MainWindow::dispatchHidAction(const QString& actionName,
         } else {
             disableSplit();
         }
+    } else if (actionName == "NextFilterPreset") {
+        if (auto* rx = m_appletPanel->rxApplet()) { rx->cycleFilterPreset(); }
     // ── RC-28 extended actions (#3323) ─────────────────────────────────────
     } else if (actionName == "TuneFast") {
         m_hidFastTune = !m_hidFastTune;
@@ -1484,6 +1490,7 @@ void MainWindow::refreshStreamDeckLabels()
         {QStringLiteral("VolumeDown"),       QStringLiteral("VOL -")},
         {QStringLiteral("SplitActiveSlice"), QStringLiteral("SPLIT")},
         {QStringLiteral("SplitMonitorTx"),   QStringLiteral("MON\nTX")},
+        {QStringLiteral("NextFilterPreset"), QStringLiteral("NEXT\nFILTER")},
     };
     const QColor kDefaultKeyBg(20, 28, 45);
 
@@ -1740,7 +1747,8 @@ void MainWindow::applyFlexControlWheelAction(const QString& actionId, int steps)
                 const int low = pan ? pan->rfGainLow() : -8;
                 const int high = pan ? pan->rfGainHigh() : 32;
                 const int step = (pan && pan->rfGainStep() > 0) ? pan->rfGainStep() : 8;
-                const int current = pan ? pan->rfGain() : static_cast<int>(s->rfGain());
+                const int current = pan ? m_radioModel.effectivePanRfGain(s->panId())
+                                        : static_cast<int>(s->rfGain());
                 const int next = std::clamp(current + steps * step, low, high);
                 m_radioModel.setPanRfGainFor(s->panId(), next);
                 if (auto* sw = spectrumForSlice(s)) {
@@ -2014,6 +2022,7 @@ void MainWindow::registerMidiParams()
                       std::function<float()> getter = {}) {
         m_midiSetters[id] = setter;
         if (getter) m_midiGetters[id] = getter;
+        if (type == P::Toggle) { m_midiToggleIds.insert(id); }
         m_midiControl->registerParam({id, name, cat, type, lo, hi, std::move(setter), std::move(getter)});
     };
 
@@ -2055,12 +2064,12 @@ void MainWindow::registerMidiParams()
         [this]() -> float { auto* s = activeSlice(); return s ? s->audioPan() : 50; });
 
     reg("rx.nbEnable", "Noise Blanker", "RX", P::Toggle, 0, 1,
-        [this](float v) { if (auto* s = activeSlice()) s->setNb(v > 0.5f); },
-        [this]() -> float { auto* s = activeSlice(); return s && s->nbOn() ? 1 : 0; });
+        [this](float v) { if (auto* s = controlSlice()) s->setNb(v > 0.5f); },
+        [this]() -> float { auto* s = controlSlice(); return s && s->nbOn() ? 1 : 0; });
 
     reg("rx.adaptiveFilter", "Adaptive RX Filter", "RX", P::Toggle, 0, 1,
         [this](float v) {
-            auto* s = activeSlice();
+            auto* s = controlSlice();
             if (!s) return;
             const bool on = v > 0.5f;
             // Only meaningful on SSB — enabling on a non-SSB slice would latch a
@@ -2072,7 +2081,7 @@ void MainWindow::registerMidiParams()
             }
             s->setAdaptiveFilterEnabled(on);
         },
-        [this]() -> float { auto* s = activeSlice(); return s && s->adaptiveFilterEnabled() ? 1 : 0; });
+        [this]() -> float { auto* s = controlSlice(); return s && s->adaptiveFilterEnabled() ? 1 : 0; });
 
     // The RADIO's own NR and ANF, refused where the radio has none (HL2,
     // ANAN, RTL: the VFO hides these buttons). The host modules (NR2, RN2,
@@ -2081,22 +2090,22 @@ void MainWindow::registerMidiParams()
 
     reg("rx.anfEnable", "Auto Notch", "RX", P::Toggle, 0, 1,
         [this](float v) {
-            if (auto* s = activeSlice()) {
+            if (auto* s = controlSlice()) {
                 if (!m_radioModel.requestRadioAutoNotch(s, v > 0.5f)) {
                     showUnsupportedControlNotice();
                 }
             }
         },
-        [this]() -> float { auto* s = activeSlice(); return s && s->anfOn() ? 1 : 0; });
+        [this]() -> float { auto* s = controlSlice(); return s && s->anfOn() ? 1 : 0; });
 
     reg("rx.squelchEnable", "Squelch Enable", "RX", P::Toggle, 0, 1,
         [this](float v) {
-            if (auto* s = activeSlice()) {
+            if (auto* s = controlSlice()) {
                 s->setSquelch(v > 0.5f, s->receiveSquelchLevel());
             }
         },
         [this]() -> float {
-            auto* s = activeSlice();
+            auto* s = controlSlice();
             return s && s->receiveSquelchOn() ? 1 : 0;
         });
 
@@ -2105,27 +2114,27 @@ void MainWindow::registerMidiParams()
         [this]() -> float { return m_audio->isMuted() ? 1 : 0; });
 
     reg("rx.tuneLock", "Tune Lock", "RX", P::Toggle, 0, 1,
-        [this](float v) { if (auto* s = activeSlice()) s->setLocked(v > 0.5f); },
-        [this]() -> float { auto* s = activeSlice(); return s && s->isLocked() ? 1 : 0; });
+        [this](float v) { if (auto* s = controlSlice()) s->setLocked(v > 0.5f); },
+        [this]() -> float { auto* s = controlSlice(); return s && s->isLocked() ? 1 : 0; });
 
     reg("rx.centerLock", "Center Lock", "RX", P::Toggle, 0, 1,
         [this](float v) {
-            if (SliceModel* slice = activeSlice()) {
+            if (SliceModel* slice = controlSlice()) {
                 setCenterLockForSlice(slice, v > 0.5f);
             }
         },
         [this]() -> float {
-            SliceModel* slice = activeSlice();
+            SliceModel* slice = controlSlice();
             return centerLockActiveForSlice(slice) ? 1 : 0;
         });
 
     reg("rx.ritEnable", "RIT Enable", "RX", P::Toggle, 0, 1,
-        [this](float v) { if (auto* s = activeSlice()) s->setRit(v > 0.5f, s->ritFreq()); },
-        [this]() -> float { auto* s = activeSlice(); return s && s->ritOn() ? 1 : 0; });
+        [this](float v) { if (auto* s = controlSlice()) s->setRit(v > 0.5f, s->ritFreq()); },
+        [this]() -> float { auto* s = controlSlice(); return s && s->ritOn() ? 1 : 0; });
 
     reg("rx.xitEnable", "XIT Enable", "RX", P::Toggle, 0, 1,
-        [this](float v) { if (auto* s = activeSlice()) s->setXit(v > 0.5f, s->xitFreq()); },
-        [this]() -> float { auto* s = activeSlice(); return s && s->xitOn() ? 1 : 0; });
+        [this](float v) { if (auto* s = controlSlice()) s->setXit(v > 0.5f, s->xitFreq()); },
+        [this]() -> float { auto* s = controlSlice(); return s && s->xitOn() ? 1 : 0; });
 
     reg("rx.nr2Enable", "NR2 (Spectral)", "RX", P::Toggle, 0, 1,
         [this](float v) {
@@ -2481,12 +2490,12 @@ void MainWindow::registerMidiParams()
     // RADE is a modem switched on a DIGU/DIGL slice, not a radio mode, so it
     // has no place in the mode triggers below (#6024). This calls the same
     // activateRADE()/deactivateRADE() the dropdown's RADE entry reaches, scoped
-    // to the active slice: a press there while RADE runs on another slice moves
+    // to controlSlice(): a press there while RADE runs on another slice moves
     // it (activateRADE() tears the old one down first) instead of stopping RADE
-    // on a slice the operator is not looking at.
+    // on a slice the toggle does not act on.
     reg("global.rade", "RADE Modem", "Global", P::Toggle, 0, 1,
         [this](float v) {
-            auto* s = activeSlice();
+            auto* s = controlSlice();
             if (!s) { return; }
             if (v > 0.5f) {
                 // Same pre-check as the FreeDV Reporter path: without DAX audio
@@ -2503,7 +2512,7 @@ void MainWindow::registerMidiParams()
             }
         },
         [this]() -> float {
-            const auto* s = activeSlice();
+            const auto* s = controlSlice();
             return (s && s->sliceId() == m_radeSliceId) ? 1 : 0;
         });
 #endif
@@ -2629,7 +2638,7 @@ void MainWindow::registerMidiParams()
             if (clientSide) {
                 if (on) m_qsoRecorder->startRecording();
                 else    m_qsoRecorder->stopRecording();
-            } else if (auto* s = activeSlice()) {
+            } else if (auto* s = controlSlice()) {
                 s->setRecordOn(on);
             }
         },
@@ -2637,7 +2646,7 @@ void MainWindow::registerMidiParams()
             const bool clientSide = !m_qsoRecorder || m_qsoRecorder->recordsOnClientNow();
             if (clientSide)
                 return (m_qsoRecorder && m_qsoRecorder->isRecording()) ? 1.0f : 0.0f;
-            auto* s = activeSlice();
+            auto* s = controlSlice();
             return (s && s->recordOn()) ? 1.0f : 0.0f;
         });
 
@@ -2648,7 +2657,7 @@ void MainWindow::registerMidiParams()
             if (clientSide) {
                 if (on) m_qsoRecorder->startPlayback();
                 else    m_qsoRecorder->stopPlayback();
-            } else if (auto* s = activeSlice()) {
+            } else if (auto* s = controlSlice()) {
                 s->setPlayOn(on);
             }
         },
@@ -2656,7 +2665,7 @@ void MainWindow::registerMidiParams()
             const bool clientSide = !m_qsoRecorder || m_qsoRecorder->recordsOnClientNow();
             if (clientSide)
                 return (m_qsoRecorder && m_qsoRecorder->isPlaying()) ? 1.0f : 0.0f;
-            auto* s = activeSlice();
+            auto* s = controlSlice();
             return (s && s->playOn()) ? 1.0f : 0.0f;
         });
 
@@ -2942,6 +2951,11 @@ void MainWindow::wireExternalControllers()
                 << " scaled=" << QString::number(scaledValue, 'f', 3);
         }
         m_currentMidiTrace = {paramId, traceId, midiCallbackMs, midiDispatchMs};
+        const QScopedValueRollback<std::optional<QPointer<SliceModel>>> target(m_midiToggleSlice);
+        if (m_midiToggleIds.contains(paramId)) {
+            m_midiToggleSlice = QPointer<SliceModel>(
+                midiToggleTarget(activeSlice(), m_radioModel.txSlice(), splitBadgeShown()));
+        }
         if (scaledValue == -1.0f) {
             // Toggle sentinel: read getter, flip, call setter
             auto git = m_midiGetters.find(paramId);

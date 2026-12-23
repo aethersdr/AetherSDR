@@ -1009,8 +1009,9 @@ only while an explicit window is active.
 Icom's ALC percentage is not a dBFS measurement. `swAlc` remains a legacy
 normalized value for compatibility; use `alc` for physical readings. The
 Phone/CW gauges use the native units, including percent on Icom, and retain
-dBFS on Flex/HL2. IC-7300MK2 compression uses the guide's 0/15/30 dB calibration
-points and a 30 dB face; other radio compression faces retain their old range.
+dBFS on Flex/HL2. IC-7300MK2, IC-7610, IC-7760 and IC-7850/7851 compression
+uses each guide's 0/15/30 dB calibration points and a 30 dB face; other radio
+compression faces retain their old range.
 
 `get meters.fwdPower` and live `get radio.txPower` follow the model's display
 value in watts, before any gauge animation. The model smooths steady 20 Hz
@@ -4671,7 +4672,10 @@ The companion rows are `dspBlocksN` (blocks WDSP turned into audio) and
 `dspUnderrunsN` (the pipeline had no input ready). **Underruns are not faults**
 and are counted separately on purpose — an underrun is the normal shape of a
 starved pipeline, while a fault is WDSP refusing data it was given. Summing them
-turns a healthy idle radio into a broken one. `N` is the zero-based receiver
+turns a healthy idle radio into a broken one. `dspHeldDropsN` counts input
+blocks discarded because the WDSP worker fell more than 50 ms behind; the
+receiver waits for output instead of underrunning, so this row, not
+`dspUnderrunsN`, is where a lagging worker shows. `N` is the zero-based receiver
 index, so a single-receiver radio publishes `dspBlocks0` and no suffix appears
 in the label.
 

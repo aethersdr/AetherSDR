@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 319 touchpoint headers (254 core, 65 models) — 319/319 tagged, 0/319 converted.
+**Totals:** 320 touchpoint headers (255 core, 65 models) — 320/320 tagged, 0/320 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -205,6 +205,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/VirtualAudioBridge.h` | 3 | mixed(flex) — POSIX-shm virtual audio device bridge feeding digi-mode apps; routing is generic, semantics are Flex DAX | unconverted |
 | `core/VkampConnection.h` | 3 | peripheral(vkamp) — Direct TCP control/status (port 5005) plus UDP telemetry (port 5010) client for the VK3AMP / Helios DX amplifier line (TCI_VKAMP firmware family) — a standalone Ethernet accessory with no FlexRadio awareness at all, same precedent as core/AcomConnection.h and core/SpeConnection.h. Not radio-family wire; a peripheral accessory, NOT behind the IRadioBackend radio seam. See docs/architecture/vkamp-amplifier-design.md. | unconverted |
 | `core/VkampProtocol.h` | 1 | peripheral(vkamp) — Wire codec for the VK3AMP peripheral: ASCII CSV status/telemetry parsing, the calibration curves turning raw ADC counts into watts/amps, and the bare 2-digit command builders. Reverse-engineered from packet capture against real hardware, not a vendor spec — see docs/architecture/vkamp-amplifier-design.md Section 1 for provenance. Peripheral accessory wire, NOT behind the IRadioBackend radio seam. | unconverted |
+| `core/VoiceKeyerSettings.h` | 1 | ui-support — Client-side voice-keyer persistence (RFC #4214) - slot labels and the keyer-source choice in one nested JSON object under a single AppSettings key (Principle V). Deliberately NOT keyed to a radio, so an operator's slots follow them between radios; scoped to the OS user account instead. Config plumbing, not radio state, same precedent as core/AetherClockSettings.h. | unconverted |
 | `core/VoiceSignalDetector.h` | 1 | universal — Engine-side DSP: detects voice signals in FFT bins using band-plan segments; radio-agnostic spectrum analysis | unconverted |
 | `core/WaterfallRate.h` | 2 | mixed(flex) — The single definition of what the 1..100 'WtrFall Rate' control means (low is slow, high is fast). A universal display concept that carries TWO conversion laws, deliberately not the same function, because who turns rate into rows differs per family (#3104, #4606). | unconverted |
 | `core/WaveformInstaller.h` | 2 | vendor(flex) — Waveform package preparation and byte transport; typed file-transfer requests delegate Flex wire negotiation to the backend. | unconverted |

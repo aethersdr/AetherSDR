@@ -10,6 +10,7 @@
 
 class QFrame;
 class QShortcut;
+class QSplitter;
 
 namespace AetherSDR {
 class VoiceKeyer;
@@ -88,6 +89,9 @@ public:
 
     // Where the keyer-source menu opens: under the settings button.
     QPoint settingsMenuAnchor() const;
+
+    void restorePaneWidth(QSplitter* splitter, QWidget* centre);
+    void savePaneWidth();
 
 signals:
     // The settings button was pressed. MainWindow owns the keyer-source
