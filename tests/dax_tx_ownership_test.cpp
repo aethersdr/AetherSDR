@@ -480,6 +480,42 @@ void createOrderingAndGuardRefresh()
           "reentrant backend replacement during intent publication cannot dispatch the old request");
 }
 
+// #8069: creating the missing stream must not retire the transmits waiting for it, the
+// one that asked or another; losing the stream still does.
+void creationKeepsTheNotedRequests()
+{
+    for (const bool wspr : {false, true}) {
+        for (const bool statusFirst : {false, true}) {
+            Fixture f;
+            f.stream(false);
+            f.removed();
+            check(f.model.daxTxAudioPermit().allowsStreamCreation(), "there is no stream, and one may be created");
+            const TxCoordinator::Producer producer = f.model.registerTxProducer(&f.audio);
+            const TxCoordinator::Producer other = f.model.registerTxProducer(&f.bridge);
+            const TxCoordinator::Request input = producer.request();
+            const TxCoordinator::Request waiting = other.request();
+            f.model.noteDaxTxInput(input);
+            f.model.noteDaxTxInput(waiting);
+            check(wspr ? f.model.prepareWsprTransmit(input)
+                       : f.model.ensureDaxTxStream(DaxTxRequestReason::AetherModemAx25Tx),
+                  wspr ? "the beacon asks for a stream" : "a producer asks for a stream");
+            const auto create = DaxTxOwnershipTestAccess::takeCreateReply(f.model);
+            check(bool(create), "one stream is created");
+            if (statusFirst) { f.stream(true, QStringLiteral("0x12345678"), kStream + 1); }
+            if (create) { create(0, QStringLiteral("0x4a000002")); }
+            check(input.valid() && waiting.valid(),
+                  statusFirst ? "status first: both requests outlive the creation"
+                              : "create reply first: both requests outlive the creation");
+            if (!statusFirst) { f.stream(true, QStringLiteral("0x12345678"), kStream + 1); }
+            check(input.valid() && waiting.valid() && f.model.daxTxStreamReady()
+                  && f.model.daxTxStreamId() == kStream + 1, "the stream is confirmed for the original requests");
+            f.model.handleStatusForTest(QStringLiteral("stream 0x4a000002 removed"), {});
+            check(!input.valid() && !waiting.valid(), "losing the stream still ends both");
+            f.model.releaseWsprTransmit(input);
+        }
+    }
+}
+
 void creationAndBusy()
 {
     Fixture f;
@@ -1684,6 +1720,7 @@ int main(int argc, char** argv)
     ordering(false); ordering(true);
     failuresAndClients(); mediaAndSourceFlags(); lifecycle(); creationAndBusy();
     exactInputAndKeyFences(); cancellationAndMalformedStatus(); createOrderingAndGuardRefresh();
+    creationKeepsTheNotedRequests();
     interruptBeforeDispatch(); catKeysWithForeignDaxStream(); moxKeysFlexDigitalMode();
     deselectedStreamRefusalSaysWhy(); pendingSelectionRefusalIsSilent();
     selectionOutlastsTheStatusCycle();
