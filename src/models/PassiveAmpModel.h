@@ -188,11 +188,14 @@ public:
     bool estimating() const;
 
     // The connected radio; an empty id means none. An amplifier present and
-    // not yet bound binds to the first radio connected. While another radio
-    // is connected there is no estimate and the meters keep the radio's path.
+    // not yet bound binds to the first radio connected. Once bound, there is
+    // an estimate only while that radio is connected; otherwise the meters
+    // keep the radio's path.
     void setConnectedRadio(const PassiveAmpRadio& radio);
     const PassiveAmpRadio& connectedRadio() const { return m_connectedRadio; }
     bool otherRadioConnected() const;
+    // Unbound, or bound to the connected radio.
+    bool boundRadioConnected() const;
     // Sets the amplifier up for the connected radio. False when none is.
     bool bindToConnectedRadio();
 

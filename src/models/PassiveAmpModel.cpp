@@ -471,6 +471,11 @@ bool PassiveAmpModel::otherRadioConnected() const
         && !m_config.radio.sameRadio(m_connectedRadio);
 }
 
+bool PassiveAmpModel::boundRadioConnected() const
+{
+    return m_config.radio.isEmpty() || m_config.radio.sameRadio(m_connectedRadio);
+}
+
 bool PassiveAmpModel::bindToConnectedRadio()
 {
     if (m_connectedRadio.isEmpty()) {
@@ -594,10 +599,13 @@ std::optional<double> PassiveAmpModel::freshMeasurement() const
 
 PassiveAmpEstimate PassiveAmpModel::estimate() const
 {
-    if (otherRadioConnected()) {
+    if (!boundRadioConnected()) {
+        const QString name = m_config.radio.name.isEmpty() ? m_config.radio.radioId
+                                                           : m_config.radio.name;
         PassiveAmpEstimate e;
-        e.unavailableReason = QStringLiteral("Set up for %1, not the connected radio")
-            .arg(m_config.radio.name.isEmpty() ? m_config.radio.radioId : m_config.radio.name);
+        e.unavailableReason = otherRadioConnected()
+            ? QStringLiteral("Set up for %1, not the connected radio").arg(name)
+            : QStringLiteral("Set up for %1, which is not connected").arg(name);
         return e;
     }
     return estimatePassiveAmpOutput(m_config, m_band, m_radioWatts, freshMeasurement(),
@@ -606,7 +614,7 @@ PassiveAmpEstimate PassiveAmpModel::estimate() const
 
 double PassiveAmpModel::outputWattsForDrive(double radioForwardWatts) const
 {
-    if (otherRadioConnected()) {
+    if (!boundRadioConnected()) {
         return 0.0;
     }
     const PassiveAmpEstimate e = estimatePassiveAmpOutput(m_config, m_band, radioForwardWatts,

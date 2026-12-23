@@ -429,6 +429,10 @@ void radioBinding()
 
     model.setConnectedRadio({});
     report("bind: no radio connected is not another radio", !model.otherRadioConnected());
+    report("bind: bound, with no radio connected there is no estimate",
+           !model.estimating() && model.outputWattsForDrive(4.0) == 0.0
+           && model.estimate().unavailableReason.contains(QStringLiteral("not connected")),
+           model.estimate().unavailableReason.toStdString());
     model.setConnectedRadio(hl2Radio());
     report("bind: the same radio again estimates", model.estimating());
 
