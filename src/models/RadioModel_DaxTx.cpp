@@ -13,8 +13,8 @@
 
 namespace AetherSDR {
 namespace {
-// A selection counts only once a status shows it (completeDaxTxOwnership), and a
-// FLEX-6500 on 4.2.20 reports an existing dax_tx stream's tx= on a 5 s cycle, up to
+// A selection counts only once a status shows it (completeDaxTxOwnership), and over
+// SmartLink a FLEX-6500 reports an existing dax_tx stream's tx= on a 5 s cycle, up to
 // 4.7 s after the command (#8066). This is that cycle plus a margin.
 constexpr int kOwnershipTimeoutMs = 8000;
 // A TCI key-up waits this long for the stream it creates. Kept short: the over starts
