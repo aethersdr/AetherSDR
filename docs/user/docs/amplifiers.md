@@ -611,11 +611,12 @@ connected there is no estimate and the meters show that radio's own power;
 
 ### What the meters show
 
-The TX meters show the amplifier's output, and the reading looks like any
-other reading: nothing on the meter face marks it. It is calculated from the
-radio's forward power and the gain, capped at the maximum output, not
-measured; near full drive an amplifier compresses, so it is least accurate
-there. The meter's tooltip and its spoken description say it is estimated.
+The TX meters show the amplifier's output, marked as an estimate by a small
+grey **≈** before the watts on the S-Meter and before the forward **(W)** on
+the PWR cross-needle meter. It is calculated from the radio's forward power
+and the gain, capped at the maximum output, not measured; near full drive an
+amplifier compresses, so it is least accurate there. The meter's tooltip and
+its spoken description say it is estimated.
 A TMate 2 shows the same figure, with the nominal output as the full scale
 of its power bar.
 

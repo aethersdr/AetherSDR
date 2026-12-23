@@ -24,6 +24,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QRect>
 #include <QTest>
 
 #include <cmath>
@@ -277,6 +278,23 @@ void applet()
            && output->accessibleDescription() == output->toolTip(), output->text().toStdString());
 }
 
+// Bounding box of the pixels that differ; empty when the images match.
+QRect differingPixels(const QImage& a, const QImage& b)
+{
+    if (a.size() != b.size()) {
+        return QRect(QPoint(0, 0), a.size());
+    }
+    QRect box;
+    for (int y = 0; y < a.height(); ++y) {
+        for (int x = 0; x < a.width(); ++x) {
+            if (a.pixel(x, y) != b.pixel(x, y)) {
+                box |= QRect(x, y, 1, 1);
+            }
+        }
+    }
+    return box;
+}
+
 void meters()
 {
     SMeterWidget sMeter;
@@ -289,12 +307,25 @@ void meters()
     sMeter.ensurePolished();
     const QImage plain = sMeter.grab().toImage();
     sMeter.setTxPowerQualifier(TxPowerQualifier::Estimated);
-    report("S-meter: power marked as estimated, off the face",
+    report("S-meter: power marked as estimated in tooltip and description",
            sMeter.accessibleValueText().contains(QStringLiteral("estimated amplifier output"))
            && sMeter.toolTip().contains(QStringLiteral("not measured"))
            && sMeter.accessibleDescription() == sMeter.toolTip());
-    report("S-meter: the painted reading is unchanged by the mark",
+    const QRect sMark = differingPixels(plain, sMeter.grab().toImage());
+    report("S-meter: an estimate is marked on the face", !sMark.isEmpty());
+    report("S-meter: the mark is small, in the readout before the watts",
+           !sMark.isEmpty() && sMark.width() <= plain.width() / 30
+           && sMark.height() <= plain.height() / 10 && sMark.left() > plain.width() * 3 / 4
+           && sMark.bottom() < plain.height() / 4,
+           std::to_string(sMark.x()) + "," + std::to_string(sMark.y()) + " "
+               + std::to_string(sMark.width()) + "x" + std::to_string(sMark.height()));
+    sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
+    report("S-meter: a measured reading paints exactly as a plain one",
            sMeter.grab().toImage() == plain);
+    sMeter.setTxPowerQualifier(TxPowerQualifier::None);
+    report("S-meter: clearing the qualifier paints exactly as before",
+           sMeter.grab().toImage() == plain);
+    sMeter.setTxPowerQualifier(TxPowerQualifier::Estimated);
     sMeter.setTxMode(QStringLiteral("SWR"));
     report("S-meter: no SWR is announced under the qualifier",
            sMeter.accessibleValueText().contains(QStringLiteral("SWR not shown"))
@@ -352,6 +383,19 @@ void meters()
     QTest::qWait(1000);
     report("cross-needle: the qualifier parks a reflected needle already up",
            cross.grab().toImage() == qualifiedFace);
+    cross.setTxPowerQualifier(TxPowerQualifier::None);
+    const QImage crossPlain = crossFace(1.0f);
+    cross.setTxPowerQualifier(TxPowerQualifier::Measured);
+    report("cross-needle: a measured reading paints exactly as a plain one",
+           crossFace(1.0f) == crossPlain);
+    cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
+    const QRect crossMark = differingPixels(crossPlain, crossFace(1.0f));
+    report("cross-needle: an estimate is marked on the face", !crossMark.isEmpty());
+    report("cross-needle: the mark is small, beside the forward unit",
+           !crossMark.isEmpty() && crossMark.width() <= crossPlain.width() / 40
+           && crossMark.height() <= crossPlain.height() / 40,
+           std::to_string(crossMark.x()) + "," + std::to_string(crossMark.y()) + " "
+               + std::to_string(crossMark.width()) + "x" + std::to_string(crossMark.height()));
     const QString crossDescription = QStringLiteral(
         "Transmit meter with separate forward and reflected power needles; "
         "their crossing indicates standing wave ratio");

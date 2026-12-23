@@ -188,6 +188,7 @@ void CrossNeedleMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier) {
         m_unqualifiedDescription = accessibleDescription();
     }
     m_txQualifier = qualifier;
+    m_cacheValid = false;  // the face carries the estimate mark
     setProperty("txPowerQualifier",
                 qualifier == TxPowerQualifier::Estimated ? QStringLiteral("estimated")
                 : qualifier == TxPowerQualifier::Measured ? QStringLiteral("measured") : QString());
@@ -733,6 +734,23 @@ void CrossNeedleMeterWidget::drawFace(QPainter &painter) const {
     painter.setPen(colors.text);
     drawCenteredText(painter, m_geometry.forwardUnitCenter, QStringLiteral("(W)"));
     drawCenteredText(painter, m_geometry.reflectedUnitCenter, QStringLiteral("(W)"));
+    if (m_txQualifier == TxPowerQualifier::Estimated) {
+        // An estimated forward reading carries a small, low-contrast
+        // approximately-equal sign before its unit.
+        const QFontMetricsF unitMetrics(unitFont);
+        const double unitLeft = m_geometry.forwardUnitCenter.x()
+            - unitMetrics.boundingRect(QStringLiteral("(W)")).width() / 2.0;
+        const double baseline = m_geometry.forwardUnitCenter.y() + unitMetrics.ascent() / 2.0;
+        QFont markFont = font();
+        markFont.setPixelSize(std::max(1, m_geometry.typography.unitPixels * 3 / 4));
+        const QString mark = QStringLiteral("\u2248");
+        const QFontMetricsF markMetrics(markFont);
+        painter.setFont(markFont);
+        painter.setPen(colors.secondaryText);
+        painter.drawText(QPointF(unitLeft - markMetrics.horizontalAdvance(mark)
+                                     - markMetrics.horizontalAdvance(QLatin1Char(' ')) / 2.0,
+                                 baseline), mark);
+    }
 
     // The reference's SWR ink sits above the printed power graphs. Its lower
     // continuation is intentionally present here and concealed by the mask.

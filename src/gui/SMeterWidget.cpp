@@ -1140,9 +1140,18 @@ void SMeterWidget::paintEvent(QPaintEvent*)
         case TxMode::Compression: valText = QString("%1 dB").arg(-m_compLevel, 0, 'f', 0); break;
         }
         p.setPen(valueColor);
-        p.drawText(qRound(faceRight) - vfm.horizontalAdvance(valText)
-                       - m_geometry.readout.sideMarginPixels,
-                   valueBaseline, valText);
+        const int valueX = qRound(faceRight) - vfm.horizontalAdvance(valText)
+            - m_geometry.readout.sideMarginPixels;
+        p.drawText(valueX, valueBaseline, valText);
+        if (m_txMode == TxMode::Power && m_txQualifier == TxPowerQualifier::Estimated) {
+            // An estimate carries a small, low-contrast approximately-equal
+            // sign before the watts, in the source label's font and colour.
+            const QString mark = QStringLiteral("\u2248");
+            p.setFont(srcFont);
+            p.setPen(sourceColor);
+            const int gap = sfm.horizontalAdvance(QLatin1Char(' ')) / 2;
+            p.drawText(valueX - sfm.horizontalAdvance(mark) - gap, valueBaseline, mark);
+        }
     } else {
         // RX mode: show source label (center), S-units (left), dBm (right)
         if (unavailableRxScale) {
@@ -1230,8 +1239,6 @@ void SMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier)
     const char* key = qualifier == TxPowerQualifier::Estimated ? "estimated"
         : qualifier == TxPowerQualifier::Measured ? "measured" : "";
     setProperty("txPowerQualifier", QString::fromLatin1(key));
-    // The reading stays a plain number; how it was obtained is in the
-    // tooltip and the accessible description only.
     const QString detail = qualifier == TxPowerQualifier::None ? QString()
         : qualifier == TxPowerQualifier::Estimated
             ? tr("Transmit power is calculated from the amplifier's gain, not measured. "
