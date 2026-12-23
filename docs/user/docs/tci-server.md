@@ -106,10 +106,13 @@ accepted.
 Use a WSJT-X build with TCI support (WSJT-X Improved, or WSJT-X 3.x).
 
 1. **File → Settings → Radio**
-2. **Rig:** `Expert Electronics (TCI)`
-3. **Network Server:** `localhost:50001`
+2. **Rig:** `TCI Client RX1`
+3. **TCI Server:** `localhost:50001`
 4. **PTT Method:** `CAT`
-5. Click **Test CAT**; it turns green.
+5. **Mode:** `Data/Pkt`, which puts the slice in **DIGU**.
+6. On the **Audio** tab, tick **Use TCI Audio (restart required)**. The box is shown only while a **TCI Client** rig is selected.
+7. Click **OK** and restart WSJT-X.
+8. Back on the **Radio** tab, click **Test CAT**; it turns green.
 
 WSJT-X takes CAT, PTT **and audio** over TCI, so there are no sound-card devices to set up. WSJT-X's **Pwr** slider attenuates the transmitted audio. See [WSJT-X Integration](./wsjt-x-integration.md).
 
@@ -780,7 +783,7 @@ Another program already listens on the TCI port.
 
 Audio only flows after the client sends `audio_start`.
 
-1. Check that the client has audio streaming turned on. WSJT-X sends `audio_start` automatically.
+1. Check that the client has audio streaming turned on. In WSJT-X, tick **Use TCI Audio (restart required)** under **File → Settings → Audio**, then restart it.
 2. Test by hand with [wscat](#testing-with-wscat): send `audio_start:0;` and watch for binary frames.
 
 ### Recordings are too quiet at 100% receive gain
