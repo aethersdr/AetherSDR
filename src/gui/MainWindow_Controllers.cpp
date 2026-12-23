@@ -1741,7 +1741,8 @@ void MainWindow::applyFlexControlWheelAction(const QString& actionId, int steps)
                 const int low = pan ? pan->rfGainLow() : -8;
                 const int high = pan ? pan->rfGainHigh() : 32;
                 const int step = (pan && pan->rfGainStep() > 0) ? pan->rfGainStep() : 8;
-                const int current = pan ? pan->rfGain() : static_cast<int>(s->rfGain());
+                const int current = pan ? m_radioModel.effectivePanRfGain(s->panId())
+                                        : static_cast<int>(s->rfGain());
                 const int next = std::clamp(current + steps * step, low, high);
                 m_radioModel.setPanRfGainFor(s->panId(), next);
                 if (auto* sw = spectrumForSlice(s)) {

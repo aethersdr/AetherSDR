@@ -1471,6 +1471,9 @@ public:
     // hold the model deliberately lags the user's deferred request.
     double effectivePanCenterMhz(const QString& panId) const;
     double effectivePanBandwidthMhz(const QString& panId) const;
+    int effectivePanRfGain(const QString& panId) const;
+    bool effectivePanWnb(const QString& panId) const;
+    int effectivePanWnbLevel(const QString& panId) const;
 
     // Replays deferred pan writes. Hard invariant: this early-returns while
     // the hold is armed, so no deferred write can reach the wire inside the

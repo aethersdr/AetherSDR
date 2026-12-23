@@ -7236,6 +7236,33 @@ double RadioModel::effectivePanCenterMhz(const QString& panId) const
     return std::numeric_limits<double>::quiet_NaN();
 }
 
+int RadioModel::effectivePanRfGain(const QString& panId) const
+{
+    if (const auto pending = m_pendingProfileLoadPanWrites.pendingDisplay(panId, PanDisplayField::RfGain)) {
+        return std::get<int>(*pending);
+    }
+    const PanadapterModel* pan = panadapter(panId);
+    return pan ? pan->rfGain() : 0;
+}
+
+bool RadioModel::effectivePanWnb(const QString& panId) const
+{
+    if (const auto pending = m_pendingProfileLoadPanWrites.pendingDisplay(panId, PanDisplayField::Wnb)) {
+        return std::get<bool>(*pending);
+    }
+    const PanadapterModel* pan = panadapter(panId);
+    return pan && pan->wnbActive();
+}
+
+int RadioModel::effectivePanWnbLevel(const QString& panId) const
+{
+    if (const auto pending = m_pendingProfileLoadPanWrites.pendingDisplay(panId, PanDisplayField::WnbLevel)) {
+        return std::get<int>(*pending);
+    }
+    const PanadapterModel* pan = panadapter(panId);
+    return pan ? pan->wnbLevel() : 0;
+}
+
 double RadioModel::effectivePanBandwidthMhz(const QString& panId) const
 {
     if (const auto pending =

@@ -1,3 +1,4 @@
+#include "core/TciRxGainExtension.h"
 #include "FlexDisplayStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "PanControlTestFixture.h"
@@ -438,6 +439,79 @@ void profileLoadKeepsUserPanWrites()
     TxOperationIntegrationTestAccess::release(radio);
 }
 
+void profileLoadGainCanBeSetBack()
+{
+    RadioConnection identity;
+    RadioModel radio;
+    auto owned = std::make_unique<DispatchingPanBackend>();
+    DispatchingPanBackend* backend = owned.get();
+    radio.setBackendForTest(std::move(owned), QStringLiteral("flex"), backend->panStream());
+    TxOperationIntegrationTestAccess::identity(radio, identity, backend);
+    const QString id = QStringLiteral("0x40000000");
+    TxOperationIntegrationTestAccess::status(radio, QStringLiteral("display pan 0x40000000"),
+        {{QStringLiteral("client_handle"), QStringLiteral("0x71")},
+         {QStringLiteral("center"), QStringLiteral("14.1")}, {QStringLiteral("bandwidth"), QStringLiteral("0.2")}});
+    PanadapterModel* pan = radio.panadapter(id);
+    QStringList sent;
+    FlexCommandTestAccess::record(*backend, [&](const QString& command, FlexCommandTestAccess::Reply) {
+        sent.append(command);
+    });
+    check(radio.effectivePanRfGain(id) == pan->rfGain() && radio.effectivePanWnb(id) == pan->wnbActive()
+              && radio.effectivePanWnbLevel(id) == pan->wnbLevel(),
+          "with nothing queued the effective values are the pan's own");
+    const auto setLikeTci = [&](int gainDb) {
+        if (!TciRxGainExtension::rfGainRepeatIsNoop(radio.backendCapabilities(), *pan, gainDb)) {
+            radio.setPanRfGainFor(id, gainDb);
+        }
+    };
+    const int original = pan->rfGain();
+    radio.requestProfile({ProfileRequest::Kind::Global, ProfileRequest::Action::Load, QStringLiteral("One")});
+    sent.clear();
+    setLikeTci(original);
+    check(sent.isEmpty() && TciRxGainExtension::rfGainRepeatIsNoop(radio.backendCapabilities(), *pan, original),
+          "a repeat of the current gain is still skipped during the hold");
+    setLikeTci(original + 16);
+    setLikeTci(original);
+    backend->setRadioStateWriteHold(0);
+    TxOperationIntegrationTestAccess::flush(radio);
+    check(sent == QStringList{QStringLiteral("display pan set 0x40000000 rfgain=%1").arg(original)},
+          "a gain set and then set back during the hold ends on the value set last");
+
+    const auto hold = [&](const QString& name) {
+        radio.requestProfile({ProfileRequest::Kind::Global, ProfileRequest::Action::Load, name});
+        sent.clear();
+    };
+    const auto release = [&] {
+        backend->setRadioStateWriteHold(0);
+        TxOperationIntegrationTestAccess::flush(radio);
+    };
+    const bool wnb = pan->wnbActive();
+    const int level = pan->wnbLevel();
+    hold(QStringLiteral("Two"));
+    for (int detent = 0; detent < 3; ++detent) {
+        radio.setPanRfGainFor(id, radio.effectivePanRfGain(id) + 8);
+        radio.requestPanDisplay(pan, {PanDisplayField::WnbLevel, radio.effectivePanWnbLevel(id) + 5});
+    }
+    radio.requestPanDisplay(pan, {PanDisplayField::Wnb, !radio.effectivePanWnb(id)});
+    radio.requestPanDisplay(pan, {PanDisplayField::Wnb, !radio.effectivePanWnb(id)});
+    release();
+    check(sent.size() == 3
+              && sent.contains(QStringLiteral("display pan set 0x40000000 rfgain=%1").arg(original + 24))
+              && sent.contains(QStringLiteral("display pan set 0x40000000 wnb_level=%1").arg(level + 15))
+              && sent.contains(QStringLiteral("display pan set 0x40000000 wnb=%1").arg(wnb ? 1 : 0)),
+          "relative steps and toggles during the hold build on the queued value");
+
+    hold(QStringLiteral("Three"));
+    radio.setPanRfGainFor(id, original + 8);
+    radio.requestPanBand(id, QStringLiteral("40"));
+    check(radio.effectivePanRfGain(id) == original + 8, "a queued band change keeps the queued gain as the base");
+    radio.setPanRfGainFor(id, original + 16);
+    check(radio.effectivePanRfGain(id) == original + 16, "a gain set after the queued band is the newer base");
+    release();
+    check(radio.effectivePanRfGain(id) == pan->rfGain(), "after the replay the pan's own value is the base again");
+    TxOperationIntegrationTestAccess::release(radio);
+}
+
 void staleDisplayAndGainInfo()
 {
     PanControlFixture f;
@@ -672,6 +746,7 @@ int main(int argc, char** argv)
     removal();
     deferredGeometry();
     profileLoadKeepsUserPanWrites();
+    profileLoadGainCanBeSetBack();
     staleDisplayAndGainInfo();
     bandTransitionHoldsAdaptiveCap();
     heldDisplayWritesFollowTheBandChange();

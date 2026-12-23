@@ -223,6 +223,9 @@ ReceiveDispatch RadioModel::requestPanDisplay(PanadapterModel* pan, const PanDis
             const int* number = std::get_if<int>(&request.value);
             m_pendingProfileLoadPanWrites.deferDisplay(pan->panId(), request.field,
                 number ? std::variant<int, bool>(*number) : std::get<bool>(request.value));
+            if (request.field == PanDisplayField::RfGain && number) {
+                pan->noteRfGainRequest(*number);
+            }
             qCDebug(lcProtocol).noquote()
                 << "RadioModel: deferring pan display write during profile load"
                 << QStringLiteral("pan=%1").arg(pan->panId())

@@ -184,6 +184,22 @@ public:
         return voided;
     }
 
+    std::optional<std::variant<int, bool>> pendingDisplay(const QString& panId,
+                                                          PanDisplayField field) const
+    {
+        const auto it = m_pending.constFind(panId);
+        if (it == m_pending.constEnd()) {
+            return std::nullopt;
+        }
+        for (const PanFrontEndWrites* writes : {&it->frontEnd, &it->frontEndBeforeBand}) {
+            const auto value = writes->display.constFind(field);
+            if (value != writes->display.constEnd()) {
+                return *value;
+            }
+        }
+        return std::nullopt;
+    }
+
     std::optional<double> pendingCenter(const QString& panId) const
     {
         const auto it = m_pending.constFind(panId);
