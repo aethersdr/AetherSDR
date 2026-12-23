@@ -315,8 +315,9 @@ cannot catch it: nothing about `imag = b` says it should be `-b`. §13 lists whi
 | T11 | 🔇 **The deadline that ends the tail must not restart on the radio's ticks**, and one deadline must cover a codec that never reports its tail queued | the radio keeps ticking while PTT is held, so a restarted timeout never expires and the transmitter stays keyed | §9, `flex_waveform_transport_test`, `rade_v2_controller_test` |
 | T12 | 🔇 **The mic tap, the held unkey and the start of an over follow the TX slice**, not the `RAD2` slice's existence. If transmit moves away while an unkey is held, the unkey is released | keying another slice loses its microphone audio and has its unkey delayed | `rade_v2_controller_test` |
 | T13 | 🔇 **The unkey is held for the tail only when PTT is released through `TransmitModel`'s PTT-off hook.** If transmit ends any other way with an over open, the over is cancelled at once: no tail, nothing held. A TX inhibit lets go of a held unkey, and a release made while inhibited is not held (Principle VI; condition of RFC #8112) | an interlock or a stop waits on a codec, or a late release reaches the next over | §9, `rade_v2_controller_test` |
-| T14 | 🔇 **`TUNE` and ATU keying start no over** | the radio stays in `UNKEY_REQUESTED` after the tune: 7.86 s seen once, 12 ms with the fix | §10.24, `rade_v2_controller_test` |
+| T14 | 🔇 **`TUNE` and ATU keying start no over** | the over answers the radio's packets into the tune, and the radio stays in `UNKEY_REQUESTED` after it (T16): 7.86 s seen once, 12 ms with the fix | §10.24, `rade_v2_controller_test` |
 | T15 | 🔇 **"Not `TRANSMITTING`" is not the end of an over.** As an over starts, the radio can report `TRANSMITTING`, `PTT_REQUESTED`, `TRANSMITTING` (seen once, within 6 ms) | a real over is cancelled as it begins | §10.24, `rade_v2_controller_test` |
+| T16 | 🔇 **Stop answering `tx_stream_in` as soon as the radio reports `UNKEY_REQUESTED`.** Count the report only after `TRANSMITTING` for the same over: an earlier one belongs to the previous over | RF stays up after an unkey from the radio's side, 10.2 s in the worst case measured | §10.24, `rade_v2_controller_test` |
 
 ### Mode identity and GUI
 
@@ -528,9 +529,10 @@ or lost connection cancels the over at once, whether or not an unkey was already
 does not unkey by itself: mid-over it takes transmit off the slice, and an unkey already held, or
 asked for while inhibited, completes at once.
 
-- **PTT released at the radio** (a microphone or footswitch plugged into it) also sends no
-  end-of-over. We learn of it only when the radio reports transmit off, with the carrier already
-  gone.
+- **An unkey from the radio's side** ends the over the same way: PTT released at a microphone or
+  footswitch plugged into the radio, or another client ending transmit. The controller cancels when
+  the radio reports `UNKEY_REQUESTED` (T16), so no end-of-over is sent. It does not wait for transmit
+  to be reported off, because the radio keeps RF up until we stop answering its packets (§10.24).
 - **Two known exceptions, in shared code, to be fixed in this PR.** Both unkey through the ordinary
   release, so the hold applies, for 750 ms at most (T11):
   - the voice keyer, when it has keyed the radio but gets no permission to send audio
@@ -662,7 +664,7 @@ away from every RADE operator, and nothing now blocks it:
   immediately on a new callsign, or on the first decode after a frequency change or after sync is
   gained, and the existing 1 s report carries it after that. The known callsign is dropped on a
   retune, on sync loss and on keying, so it is never attached to another frequency or station.
-- **The 1 s report needs only sync, as in freedv-gui 3.0.0.** It goes out about once a second with
+- **The 1 s report needs only sync, as in V1 and freedv-gui 3.0.0.** It goes out about once a second with
   an empty callsign until one decodes. An earlier version waited for a decoded callsign, and weak
   stations that were being received never showed as heard. **The cost is accepted:** a conjugated or
   mistuned V2 signal acquires and stays acquired (§7.1b, §10.13), so it is reported too, as it is by
@@ -1514,17 +1516,28 @@ station's over, and we reported it four times. freedv-gui uses the same text cod
 
 ### 10.24 Return to receive after an unkey (2026-12-22 and 23)
 
-From the interlock states the FLEX-8400 reports, `UNKEY_REQUESTED` to `READY`:
+**The radio stays in `UNKEY_REQUESTED`, with RF up, for as long as its transmit packets are
+answered.** Measured on the FLEX-8400 (4.3.19.42208) at 5 W on 50.200 MHz, from the first
+`UNKEY_REQUESTED` to `READY`. The radio repeats its status about 400 ms later, so a script that
+restarts on each report reads that much short.
 
 | How transmit ended | Time |
 |---|---|
-| An over with its end-of-over tail | 11–33 ms |
-| ATU tune in `RAD2`, before the fix (an over was started for it, and ended without a tail) | 7.86 s |
-| An over cancelled as it began, by a development build that was not kept | 4.54 s |
-| ATU tune, and `TUNE`, after the fix (no over started) | 12 ms each |
+| Unkey from the radio's side, before the fix, ten overs | 278, 82, 2551, 686, 10 228, 678, 1317, 4057, 548, 127 ms, with RF up throughout |
+| The same, after the fix (T16), ten overs | 13–53 ms; last RF reading 0.07–0.13 s after the unkey |
+| An over with its end-of-over tail | 8–68 ms |
+| Forced stops of our own: the TX-indicator stop, the automation bridge's watchdog | 14–41 ms |
+| The radio's own time-out (`TIMEOUT` to `READY`) | 1–3 ms |
+| ATU tune in `RAD2`, before T14 | 7.86 s |
+| ATU tune, and `TUNE`, after T14 | 12 ms each |
 
-**Cause not known.** The two slow cases are both overs that ended with no tail. That is two cases,
-not a finding; §16 Q17 has what follows from it.
+The 10.2 s over ended only when our own `xmit 0` stopped the packets.
+
+The tune rows, and some of the overs with a tail, were taken on other bands and power levels.
+
+**Limits.** The radio-side unkey was made with `xmit 0` from a second connection. A PTT released at
+the radio itself is covered by a unit test only. One 4.5 s case remains unexplained: an over
+cancelled as it began, on a development build that was not kept.
 
 ## 11. Fidelity and licensing
 
@@ -1616,7 +1629,7 @@ a radio driver that already knows about RADE.
 | `rade_v2_engine_test` | The codec core, mutation-checked: the ≥ 15 dB X2 separation (§7.1b), the callsign end to end (coded BER 0.000), D1, D2, and the text reset on sync loss and after an over (§9.2) |
 | `rade_v2_codec_test` | The vendored codec: opens in V2 mode, buffer sizes, the EOO API, modulate and demodulate |
 | `rade_v2_seam_test` | `RadeV2Controller` wired as `MainWindow` wires it: microphone audio crosses the thread boundary to the wire; the tail is emitted before the transmitter is released; the unkey is not announced while the tail is queued |
-| `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; when `RAD2` takes the microphone and gives it back; a refused registration is reported; `RAD2` registers while D-STAR runs. T13: seven forced-unkey paths (interlock, inhibit, disconnect, time-out, stop, emergency stop, producer abort), each mid-over and with the unkey already held, and keying again straight after an interlock. T14, T15, and the registered filter for a slice created in `RAD2` (R3) |
+| `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; when `RAD2` takes the microphone and gives it back; a refused registration is reported; `RAD2` registers while D-STAR runs. T13: seven forced-unkey paths (interlock, inhibit, disconnect, time-out, stop, emergency stop, producer abort), each mid-over and with the unkey already held, and keying again straight after an interlock. T14, T15, T16, and the registered filter for a slice created in `RAD2` (R3) |
 | `freedv_reporter_wire_test` | §9.3, against a local server: mode and sideband, freedv-gui 3.0.0's callsign cases, when a report goes out, and V1's unchanged behaviour |
 | `rade_v2_mode_identity_test` | G1–G4 (four mutations) and G5: a slice cannot claim `RAD2` until the mode is running; the VFO quick-mode button mapping and list |
 | `rade_v2_tap_test` | The bench WAV taps: ring behaviour and sample alignment. Built in OFF configurations too, by design |
@@ -1647,9 +1660,9 @@ changes, and it is not evidence for or against a build change.
 4. **macOS and Clang builds** with V2 on and Opus 1.6.1 (§17). macOS has never built V2, and Linux
    has been built only with GCC.
 5. **The transmit changes on a radio:** the two deadlines (T11), transmitting on another slice while
-   `RAD2` receives (T12), and a forced unkey (T13), including how long the radio takes to return to
-   receive and whether RF is present meanwhile (§16 Q17). So far they are tested only without a
-   radio. An ordinary end of over is done (§10.23).
+   `RAD2` receives (T12), and PTT released at the radio itself (T16). So far they are tested only
+   without a radio. Done on the radio: an ordinary end of over (§10.23), and forced and radio-side
+   unkeys (§10.24).
 6. **The GUI paths, which have no automated test and have not run on a radio:** the display for the
    radio's own FreeDV waveform (`FDVU`/`FDVL`) in a V2 build, including `RAD2` on another slice at the
    same time, when `RAD2` has the applet; double-clicking a station in FreeDV Reporter and clicking a
@@ -1814,12 +1827,9 @@ Numbered as cited from the code; closed questions keep their numbers.
     microphone. The D-STAR waveform encodes the speech it receives on `tx_stream_in`, so a microphone
     on the radio may be usable the same way. Not measured: our one keyed capture had the source set to
     PC (§10.6). Settle by capturing `tx_stream_in` while keyed with a radio input selected.
-17. **Does an over that ends without its tail hold the radio out of receive?** **Open, untested.** The
-    radio stayed in `UNKEY_REQUESTED` for seconds in both cases on record (§10.24). A forced unkey
-    sends no tail (T13), so it may be affected, and whether RF is present in that state is not known.
-    That bears on Principle VI: AetherSDR lets go at once, but the radio may not. Settle by forcing an
-    unkey mid-over into a dummy load, timing `UNKEY_REQUESTED` and watching forward power, before the
-    PR leaves draft.
+17. **Does an over that ends without its tail hold the radio out of receive?** Closed: no. What holds it
+    is answering its transmit packets after `UNKEY_REQUESTED` (§10.24, T16). Forced stops of our own
+    return to receive in 14–41 ms with no tail.
 
 ## 17. Cross-platform impact
 
