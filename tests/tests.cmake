@@ -8517,6 +8517,15 @@ target_include_directories(adif_parser_test PRIVATE src)
 target_link_libraries(adif_parser_test PRIVATE Qt6::Core)
 add_test(NAME adif_parser_test COMMAND adif_parser_test)
 
+# #8064: callsign -> DXCC entity lookups follow cty.dat's rules, against the
+# bundled resources/cty.dat, and the spot worked-status built on them.
+add_executable(cty_dat_parser_test tests/cty_dat_parser_test.cpp)
+target_include_directories(cty_dat_parser_test PRIVATE src)
+target_compile_definitions(cty_dat_parser_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(cty_dat_parser_test PRIVATE aethercore Qt6::Core)
+add_test(NAME cty_dat_parser_test COMMAND cty_dat_parser_test)
+
 add_executable(shortcut_manager_test
     tests/shortcut_manager_test.cpp
     $<TARGET_OBJECTS:aether_test_shortcut_manager>
