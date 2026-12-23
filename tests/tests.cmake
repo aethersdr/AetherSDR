@@ -432,6 +432,11 @@ target_link_libraries(rtty_decoder_pcm_test PRIVATE aethercore Qt6::Core)
 add_test(NAME rtty_decoder_pcm_test COMMAND rtty_decoder_pcm_test)
 set_tests_properties(rtty_decoder_pcm_test PROPERTIES TIMEOUT 30)
 
+# RTTY copy benchmark: replays a recording through a pane decoder (RttyRxModel).
+# not registered: opt-in benchmark that needs a user-supplied recording, given as a path at run time.
+add_executable(rtty_replay EXCLUDE_FROM_ALL tools/rtty_replay.cpp)
+target_link_libraries(rtty_replay PRIVATE aethercore Qt6::Core)
+
 # Actual backend/model/audio/parser wiring with injected PCM; binds no sockets.
 add_executable(pcm_compatibility_test tests/pcm_compatibility_test.cpp)
 target_link_libraries(pcm_compatibility_test PRIVATE aethercore Qt6::Core)
