@@ -6,6 +6,7 @@
 #include "core/WfmReceptionDiagnostics.h"
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -653,6 +654,13 @@ public:
     // The tuned (NCO) frequency notch centres are measured against.
     bool setNotchTuneFrequency(double tuneHz) noexcept;
     [[nodiscard]] int notchCount() const noexcept;
+    // processIq() calls whose input overwrote input WDSP's worker had not yet
+    // taken (fexchange2 -1 or -3, reported since WDSP 2.2.0). The block still
+    // completes, as Ok or Underrun; this is the only record. Any thread.
+    [[nodiscard]] std::uint64_t inputOverrunCount() const noexcept
+    {
+        return m_inputOverruns.load(std::memory_order_relaxed);
+    }
     // Reads back what WDSP actually stored at `index`. The width is the width
     // as REQUESTED, not as applied — WDSP keeps the request and widens it when
     // it builds the mask, so this cannot be used to discover that a notch was
@@ -899,6 +907,10 @@ private:
     std::atomic<unsigned> m_callbacksInFlight {0};
     std::atomic<bool> m_controlOperation {false};
     bool m_open = false;
+    std::atomic<std::uint64_t> m_inputOverruns {0};
+    // Why the last open() failed; a static string. create() and reconfigure()
+    // report it.
+    const char* m_openFailure = "WDSP refused to open the channel";
     // WDSP's channel state, mirrored. Atomic because processIq() consults it on
     // the real-time path to decide whether it owns the output buffer this
     // block, the same way it consults m_nbActive — the control handshake

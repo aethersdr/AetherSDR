@@ -108,9 +108,10 @@ is what the up-ramp being armed wants. `csEXCH` because `fexchange*` owns
 nothing is taken inside it, so no lock-order edge is added.
 
 Covered by `wdsp_channel_test`'s `runRestartDuringRampTest` (restarts inside and
-past the three-block ramp, then requires audio). On 2.2.0 that test checks
-energy only; without this patch the channel still recovers after the 100 ms
-timeout, so it no longer goes red on revert. No test pins the restart latency.
+past the three-block ramp, then requires audio). It also requires a restart
+with the down-ramp still pending to take less than 50 ms, best of three trials.
+Without this patch 2.2.0 recovers only after `wait_turnoff()`'s 100 ms timeout,
+and that check fails (measured 101 ms).
 
 Drop this if upstream's case 1 cancels a pending ramp itself.
 
@@ -452,8 +453,8 @@ work: `calc()` is bounded, correction-file I/O is not. AetherSDR calls neither
 
 Covered by `wdsp_calcc_teardown_test` (POSIX only): it holds the thread in
 `PSRestoreCorr()` on a FIFO with no writer and requires `CloseChannel()` still
-to be waiting 1 s later. Upstream's bound is now 5 s, so that check passes with
-the patch reverted too; it does not pin this patch.
+to be waiting 5.5 s later, past upstream's 5 s bound. With the patch reverted
+the teardown frees the CALCC under the blocked thread and the test crashes.
 
 Keep this unless upstream's `destroy_calcc()` joins the correction thread
 before freeing.

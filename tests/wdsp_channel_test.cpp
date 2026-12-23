@@ -762,6 +762,101 @@ bool runStartStopTest()
 //
 // All three ways in are covered, because they differ in WHERE the ramp is when
 // the start arrives and a fix could plausibly catch one and miss another.
+// A geometry WDSP refuses (#8149 review): RX at 48 kHz with 384-frame input
+// blocks and 1024-frame DSP blocks, whose exchange ring does not divide
+// (channel.c). create() must say so rather than blame the exchange depth, and
+// reconfigure() into it must leave the owner on its previous, working channel.
+// fexchange2's input-overrun flag (WDSP 2.2.0) is counted, not failed. A
+// non-blocking host that outruns a slowed worker overwrites input the worker
+// has not taken; every such call still completes and the count records it. A
+// paced, blocking host never overruns.
+bool runInputOverrunCountTest()
+{
+    struct PauseReset {
+        ~PauseReset() { WdspChannel::setWorkerHandoffPauseForTest(0); }
+    } pauseReset;
+    bool ok = true;
+    for (const bool blocking : {true, false}) {
+        WdspChannel::Config config;
+        config.inputBlockSize = 256;
+        config.dspBlockSize = 256;
+        config.mode = WdspChannel::Mode::Usb;
+        config.blockForOutput = blocking;
+        std::string error;
+        auto channel = WdspChannel::create(config, &error);
+        if (!require(channel != nullptr, error.c_str())) {
+            return false;
+        }
+        WdspChannel::setWorkerHandoffPauseForTest(blocking ? 0 : 20000);
+        std::vector<float> i(256), q(256), l(channel->outputBlockSize()),
+            r(channel->outputBlockSize());
+        std::size_t completed = 0;
+        for (std::size_t block = 0; block < 64; ++block) {
+            fillComplexTone(i, q, config.inputSampleRate, 1000.0, block * 256);
+            const auto result = channel->processIq(i, q, l, r);
+            if (result == WdspChannel::ProcessResult::Ok ||
+                result == WdspChannel::ProcessResult::Underrun) {
+                ++completed;
+            }
+        }
+        WdspChannel::setWorkerHandoffPauseForTest(0);
+        const std::uint64_t overruns = channel->inputOverrunCount();
+        std::cout << "  " << (blocking ? "blocking" : "non-blocking, slowed worker")
+                  << ": " << overruns << " overrun(s), " << completed << "/64 completed\n";
+        ok = require(completed == 64, "an input overrun failed a processIq() call") && ok;
+        ok = require(blocking ? overruns == 0 : overruns > 0,
+                     blocking ? "a paced blocking host counted an overrun"
+                              : "outrunning a slowed worker counted no overrun") && ok;
+    }
+    return ok;
+}
+
+bool runRefusedGeometryTest()
+{
+    WdspChannel::Config good;
+    good.inputBlockSize = 1024;
+    good.dspBlockSize = 1024;
+    good.mode = WdspChannel::Mode::Usb;
+    good.blockForOutput = true;
+    WdspChannel::Config bad = good;
+    bad.inputBlockSize = 384;
+
+    std::string error;
+    auto refused = WdspChannel::create(bad, &error);
+    bool ok = require(refused == nullptr, "WDSP accepted a geometry it cannot ring") &&
+              require(error.find("block sizes") != std::string::npos,
+                      "a refused geometry is not reported as one");
+    if (!error.empty()) {
+        std::cout << "  refused create: " << error << '\n';
+    }
+
+    error.clear();
+    auto channel = WdspChannel::create(good, &error);
+    if (!require(channel != nullptr, error.c_str())) {
+        return false;
+    }
+    ok = require(!channel->reconfigure(bad, &error),
+                 "reconfigure() accepted a geometry WDSP refused") && ok;
+    std::cout << "  refused reconfigure: " << error << '\n';
+    ok = require(error.find("restored") != std::string::npos,
+                 "a refused reconfigure() did not restore the previous channel") && ok;
+    ok = require(channel->config().inputBlockSize == 1024 && channel->isRunning(),
+                 "the restored channel is not the previous, running one") && ok;
+    std::vector<float> i(1024), q(1024), l(channel->outputBlockSize()),
+        r(channel->outputBlockSize());
+    double energy = 0.0;
+    for (std::size_t block = 0; block < 24; ++block) {
+        fillComplexTone(i, q, good.inputSampleRate, 1000.0, block * 1024);
+        ok = require(channel->processIq(i, q, l, r) == WdspChannel::ProcessResult::Ok,
+                     "the restored channel did not process a block") && ok;
+        if (block >= 12) {
+            energy += rms(l);
+        }
+    }
+    ok = require(energy > 0.01, "the restored channel produced no audio") && ok;
+    return ok;
+}
+
 bool runRestartDuringRampTest()
 {
     WdspChannel::Config config;
@@ -850,6 +945,33 @@ bool runRestartDuringRampTest()
             return fail("baseline");
         }
 
+        // Two extra trials of the same stop/start shape before the measured
+        // one, so the latency check below is the BEST OF THREE: one scheduler
+        // stall cannot fail it, while a revert of patch 7 costs ~100 ms on
+        // every trial.
+        double bestStartMs = std::numeric_limits<double>::infinity();
+        if (scenario.blocksBetween < 3) {
+            for (int trial = 0; trial < 2; ++trial) {
+                const bool stopped = scenario.viaReconfigure
+                    ? channel->setRunning(false) && channel->reconfigure(config, &error)
+                    : channel->setRunning(false);
+                if (!require(stopped, "a latency trial could not stop the channel")) {
+                    return fail("latency trial");
+                }
+                if (!scenario.viaReconfigure) {
+                    clock(scenario.blocksBetween);
+                }
+                const auto trialAt = std::chrono::steady_clock::now();
+                if (!require(channel->setRunning(true), "a latency trial could not start")) {
+                    return fail("latency trial");
+                }
+                bestStartMs = std::min(bestStartMs,
+                    std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - trialAt).count());
+                clock(8);   // through the up-ramp, back to steady running
+            }
+        }
+
         if (scenario.viaReconfigure) {
             // The third way in, and the one no caller has to do anything odd to
             // reach: open() always starts the channel, so reconfigure() of a
@@ -880,10 +1002,12 @@ bool runRestartDuringRampTest()
         // patch 7 cancels it at once. Without it, WDSP 2.2.0 waits out its own
         // 100 ms turn-off timeout before forcing the ramp off, so every T/R
         // restart would cost that much.
+        bestStartMs = std::min(bestStartMs, startMs);
         if (scenario.blocksBetween < 3 &&
-            !require(startMs < 50.0,
-                     "a start with the down-ramp pending took 50 ms or more")) {
-            std::cerr << "       start took " << startMs << " ms\n";
+            !require(bestStartMs < 50.0,
+                     "a start with the down-ramp pending took 50 ms or more "
+                     "(best of three)")) {
+            std::cerr << "       best start took " << bestStartMs << " ms\n";
             return fail("start latency");
         }
         if (!require(started, "the channel refused to start") ||
@@ -4243,6 +4367,8 @@ int main()
     check(runLeakChecked("reconfiguration test", runReconfigurationTest));
     check(runLeakChecked("start/stop test", runStartStopTest));
     check(runLeakChecked("restart-during-ramp test", runRestartDuringRampTest));
+    check(runLeakChecked("refused geometry test", runRefusedGeometryTest));
+    check(runLeakChecked("input overrun count test", runInputOverrunCountTest));
     check(runLeakChecked("close setup-lock test", runCloseSetupLockTest));
     check(runLeakChecked("stopped-close test", runStoppedCloseTest));
     check(runLeakChecked("notch index test", runNotchIndexTest));
