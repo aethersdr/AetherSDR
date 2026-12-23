@@ -1599,7 +1599,7 @@ audio.
   are the same in both, and seven off-air recordings and one receive capture decode to
   byte-identical features and speech. SmartLink's Opus packets are also byte-identical over 20 s of
   audio. That comparison ran on Windows/MSVC only. Linux builds with 1.6.1 and passes the V2
-  tests; macOS has not been built with it (§17).
+  tests. macOS builds with it, but no `RAD2` test has run there (§17).
 - **The Flex provider** is written from the public `waveform-sdk` (LGPL-3.0, read and not linked),
   FlexRadio's published waveform glue, read for the protocol (§4), and observed wire behaviour. No
   code from `smartsdr-dsp` or from any binary is used (Principle IV). `THIRD_PARTY_LICENSES` and each tree's `AETHER_VENDORING.md`
@@ -1689,8 +1689,9 @@ changes, and it is not evidence for or against a build change.
 2. **Two clients on one radio**, and an abrupt reconnect of one client (§16 Q6).
 3. **A test for recalling a `RAD2` memory before registration** (S2), in this PR by ruling. The mode-identity test covers claiming
    `RAD2` before the mode runs, but not the memory-bank route.
-4. **macOS and Clang builds** with V2 on and Opus 1.6.1 (§17). macOS has never built V2, and Linux
-   has been built only with GCC.
+4. **macOS beyond a build** (§17). The app builds with V2 on for Apple Silicon. No `RAD2` test has run
+   there and nobody has started the app on a Mac; Intel and a DMG have not been built. Linux has been
+   built only with GCC.
 5. **The transmit changes on a radio:** the two deadlines (T11), transmitting on another slice while
    `RAD2` receives (T12), and PTT released at the radio itself (T16). So far they are tested only
    without a radio. Done on the radio: an ordinary end of over (§10.23), and forced and radio-side
@@ -1880,7 +1881,7 @@ RADE and has to be built again.
 |---|---|---|
 | Windows, MSVC | built and tested (manually), with Opus 1.6.1 | built and tested (manually) before Opus 1.6.1; since then the V1 and Opus sources compile, not linked or run |
 | Linux, GCC 16 | built and tested (manually), with Opus 1.6.1 | built and tested (manually) before Opus 1.6.1; with it, every target builds and links. The V1 tool `rade_demod_wav` runs on a silent file; V1 decoding has not been retested |
-| macOS, Apple Clang | **never built**: PR #8146's first macOS job was cancelled without getting a runner | built by today's CI; after the flip no macOS job builds it (the only `OFF` job is the Linux system-libraries canary) |
+| macOS, Apple Clang | Apple Silicon: the app builds in CI, with Opus 1.6.1; no `RAD2` test run and the app not started. Intel and a DMG: not built | built by today's CI; after the flip no macOS job builds it (the only `OFF` job is the Linux system-libraries canary) |
 
 - **Last full runs, 2026-12-22, on the branch rebased onto `main`:** Linux (GCC 16.2, Qt 6.12), 23 of
   23 selected tests with V2 on, and a clean build of every target with V2 off; Windows (MSVC,
@@ -1892,10 +1893,11 @@ RADE and has to be built again.
   test programs pass on Windows and 6 on Linux, and the app builds on both.
 - **CI builds V2 by default** (§14). On PR #8146's first run, 2026-12-23, the Linux and Windows jobs
   passed. The macOS job got no runner and never started; `macos-gate` still shows green in that case,
-  so a green gate is not a macOS build.
-- **macOS is the open risk.** Upstream `rade_c`'s own three-platform CI caught an Apple-linker-only
+  so check `check-macos` itself. On the next commit it ran and passed (AppleClang 17, macOS 15). That
+  job builds the app and runs no `RAD2` test.
+- **macOS is still the least tested.** Upstream `rade_c`'s own three-platform CI caught an Apple-linker-only
   failure in its build files (`--whole-archive`, `freedv/rade_c#24`, since fixed). AetherSDR does
-  not use those build files, but that is the kind of failure only a macOS build finds. The shipped
+  not use those build files, and the app links on Apple Silicon. The shipped
   DMGs are built per architecture on native runners, which the CPU-dispatch gating handles; a
   two-architecture V2 build is refused at configure (§11).
 - **ARM** (Apple Silicon, Linux aarch64) compiles the codec on the scalar path. Safe, slower,
