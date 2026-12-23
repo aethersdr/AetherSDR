@@ -32,7 +32,7 @@ On a FlexRadio, RADE V2 is a mode called **RAD2**, in the same list as USB and C
 Select **RAD2** from the mode list in the RX applet or the VFO flag. The slice then:
 
 - receives upper sideband on every band, including 160, 80 and 40 m. This is FreeDV's recommendation for RADE V2;
-- gets a receive filter of **800–2200 Hz**. The signal is narrower than that, so there is nothing to gain from a tighter filter.
+- gets a receive filter of **800–2200 Hz**. The filter buttons offer 1.4 kHz and wider, and always keep the whole signal. If you drag the filter edges by hand, keep them outside 1000–1940 Hz, or RAD2 may stop decoding.
 
 Selecting RAD2 doesn't change which slice transmits. To turn RAD2 off, select another mode.
 
@@ -75,6 +75,23 @@ RADE V2 sends your callsign along with your voice and repeats it for the whole o
 
 - **Your callsign** comes from **SpotHub → FreeDV**: the radio's callsign when **Use radio** is ticked, otherwise the **Callsign** entered there. AetherSDR reads it when you select RAD2, so after changing it, select another mode and then RAD2 again. If neither is set, no callsign is sent.
 - **The other station's text** appears in the RADE Status applet after **Received Text:**. It is usually a callsign, but a station can send other text.
+
+### Use RAD2 with other programs
+
+Logging and control programs have no name for RAD2, so they see it as a digital mode:
+
+| Connection | RAD2 appears as |
+|---|---|
+| **TCI** | `digu` |
+| **Rigctld** | `PKTUSB` |
+| **TS-2000** | `9` |
+| **Flex** | `20` with `ZZ` commands |
+
+- A CAT program that sets the same mode again leaves the slice in RAD2. A TCI program that sets `digu` switches it to DIGU.
+- A program can key RAD2, but what goes out is your microphone, not the program's audio.
+- A filter width set through Rigctld always keeps the whole signal. TCI and the other CAT dialects can set a filter that is too narrow.
+
+[Memory channels](./memory-channels.md) can store RAD2.
 
 ### Report to FreeDV Reporter
 

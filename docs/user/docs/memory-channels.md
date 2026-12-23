@@ -125,7 +125,7 @@ Sortable columns:
 | Owner | Callsign that created the memory |
 | Frequency | Frequency in MHz |
 | Name | User-assigned name (e.g. "K7ID Repeater") |
-| Mode | USB, LSB, CW, FM, etc.; FreeDV uses FDVU or FDVL, with FDV also available for existing memories |
+| Mode | USB, LSB, CW, FM, etc.; FreeDV uses FDVU or FDVL, with FDV also available for existing memories; RAD2 for RADE V2 |
 | Step | Tuning step in Hz |
 | Offset Dir | Up / Down / Simplex |
 | Repeater Offset | MHz |

@@ -325,7 +325,7 @@ cannot catch it: nothing about `imag = b` says it should be `-b`. §13 lists whi
 |---|---|---|---|
 | G1 | 🔇 `RAD2` is in the squelch-disabled family, at **both** sites | squelch arms and gates decode | §10.4 |
 | G2 | `RAD2` is not `isVoice`, so the adaptive notch stays hidden | the notch eats OFDM carriers | §10.4 |
-| G3 | 🔇 `RAD2` is in the DIGU-offset family | a width preset falls through to `lo=95; hi=width` and cuts off the top of the modem | §10.3, §10.4 |
+| G3 | 🔇 `RAD2` is in the DIGU-offset family | a width preset falls through to `lo=95; hi=width` and cuts off the top of the modem. The family is not enough by itself: `RAD2` also has its own widths and limits | §10.3, §10.4 |
 | G4 | `digu_offset` is the **centre a width preset is built around**, not a passband shift, and does not move RF placement | — | §10.3, §10.11 |
 | G5 | 🔇 **`DigitalVoiceModeRegistry::activateMode()` is called when the waveform registers.** The registry separately refuses slice claims for a mode that is not running | `SliceModel::setMode()` returns early: the combo shows `RAD2`, the slice stays in USB, and keying sends nothing. One warning line is the only trace | §10.12 |
 
@@ -533,14 +533,15 @@ asked for while inhibited, completes at once.
   footswitch plugged into the radio, or another client ending transmit. The controller cancels when
   the radio reports `UNKEY_REQUESTED` (T16), so no end-of-over is sent. It does not wait for transmit
   to be reported off, because the radio keeps RF up until we stop answering its packets (§10.24).
-- **Two known exceptions, in shared code, to be fixed in this PR.** Both unkey through the ordinary
-  release, so the hold applies, for 750 ms at most (T11):
+- **Two paths in shared code** used the ordinary release, so the hold applied to them. Both now abort,
+  each with a test:
   - the voice keyer, when it has keyed the radio but gets no permission to send audio
     (`VoiceKeyerTxRoute::keyOn()`);
   - a TCI client that is keyed, sends `trx:true` again, and disconnects before that repeat is
-    handled (`TciServer::retireTrxRequest()`).
+    handled (`TciServer::retireTrxRequest()`). A repeat retired while its client is still connected
+    keeps the ordinary release.
 
-  Both are from reading the code, and both are rare.
+  Neither has been run on a radio.
 
 **`TUNE` and the ATU start no over** (T14). They key the radio's own carrier, so there is nothing for
 `RAD2` to send. PTT still starts one, even while a tune status is late to clear.
@@ -872,6 +873,13 @@ only. Probe: `tools/flex_waveform_dataplane_probe.py`.
    (screenshots not preserved), and the arithmetic in the source, which reproduces 750–2250
    exactly. Items 2–4 registered explicit edge pairs, so this arithmetic never applied to them.
 
+   **`RAD2` adds two limits** (`ModeFilters::edgesForWidth()`), because the modem's place in the audio
+   is fixed. Below 3 kHz, a width under 1400 Hz becomes 1400, and the centre moves with `digu_offset`
+   only as far as the passband still contains 800–2200 Hz. At the default offset, 1400 Hz gives
+   exactly 800–2200. From 3 kHz up, the passband starts at 95 Hz, as in `DIGU`. The widths offered are
+   1.4, 1.6, 1.8, 2.0, 2.4, 3.0, 4.0 and 6.0 kHz; the RX applet shows the first six. Edges dragged by
+   hand, or saved as an explicit low and high pair, are not limited.
+
 **Teardown is clean (N1).** On `waveform remove`, client disconnect **or an abrupt kill**, the
 slice went back to its previous mode every time.
 
@@ -910,11 +918,30 @@ item 7), and that arithmetic is keyed on the mode string:
 
 The slice would stop decoding after the operator touched the filter, with no error.
 
+The family alone was not enough. `RAD2` then offered the `DIGU` widths, most of them narrower than the
+signal, and a changed `digu_offset` could move even a wide enough one off it. `RAD2` now has its own
+widths and limits (§10.3 item 7).
+
 **Status.** Defects 1–3 are fixed: `RAD2` is a `DigitalVoiceModeRegistry` descriptor with
 underlying mode `DIGU`, and the classification sites go through `src/gui/ModeFamily.h`, whose
 digital-voice half reads the descriptor's underlying mode instead of a literal list.
 `rade_v2_mode_identity_test` guards them, checked by four mutations. **Defect 4 is open and
 undiagnosed.** Re-observe it before designing anything.
+
+**Other programs and memories** compare the mode string too, so `RAD2` has its own entries:
+
+| Interface | `RAD2` reads as | When that value is set on a `RAD2` slice |
+|---|---|---|
+| TCI | `digu` | the slice switches to `DIGU`, as it does from `FDVU` |
+| rigctld | `PKTUSB` | stays in `RAD2` |
+| Kenwood CAT | `9` | stays in `RAD2` |
+| Flex CAT (`ZZ`) | `20` | stays in `RAD2` |
+
+- **Filters.** A width set through rigctld is centred on 1500 Hz and is never narrower than
+  800–2200 Hz. TCI and the other CAT dialects set edges directly, and those are not limited.
+- **Memories** can store `RAD2`, and the editor lists it. One created through the automation bridge
+  without filter edges gets 800–2200 Hz.
+- **TCI audio.** `RAD2` sends the PC microphone, not a client's audio, so a client's `trx` only keys it.
 
 ### 10.5 The TX contract, read from the vendored waveform code
 
@@ -1634,6 +1661,9 @@ a radio driver that already knows about RADE.
 | `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; when `RAD2` takes the microphone and gives it back; a refused registration is reported; `RAD2` registers while D-STAR runs. T13: seven forced-unkey paths (interlock, inhibit, disconnect, time-out, stop, emergency stop, producer abort), each mid-over and with the unkey already held, and keying again straight after an interlock. T14, T15, T16, and the registered filter for a slice created in `RAD2` (R3) |
 | `freedv_reporter_wire_test` | §9.3, against a local server: mode and sideband, freedv-gui 3.0.0's callsign cases, when a report goes out, and V1's unchanged behaviour |
 | `rade_v2_mode_identity_test` | G1–G4 (four mutations) and G5: a slice cannot claim `RAD2` until the mode is running; the VFO quick-mode button mapping and list |
+| `mode_filter_presets_test` | `RAD2` widths and their limits (§10.3 item 7) |
+| `cat_freedv_mode_tokens_test`, `memory_field_values_test`, `slice_model_letter_test`, `stored_control_routing_test` | `RAD2` in the CAT, TCI and memory mode tables (§10.4) |
+| `tx_operation_integration_test`, `voice_keyer_tx_route_test` | The TCI and voice keyer unkeys that must not wait (§9) |
 | `rade_v2_tap_test` | The bench WAV taps: ring behaviour and sample alignment. Built in OFF configurations too, by design |
 | `rade_v2_backend_boundary_test` | §7.2: no RADE in `src/core/backends/`. Not gated on `ENABLE_RADE_V2` |
 
@@ -1681,16 +1711,14 @@ changes, and it is not evidence for or against a build change.
     seconds, the status bar says so and why it may be. Not written yet. It covers the in-radio
     Tailscale service (§16 Q15) and any other path that registers but carries no data.
 11. **DAX and TCI on a `RAD2` slice**, measured, with the result in the user guide (§16 Q8).
-12. **`RAD2` in the CAT, TCI and memory mode tables.** It has no entry in `TciProtocol`,
-    `RigctlProtocol`, `SmartCatProtocol`, `MemoryFieldValues::modes()` or
-    `SliceModel::filterPolarityUsbFamily()`. TCI and rigctld report it as plain USB, and a width set
-    through rigctld starts at 95 Hz, so a narrow one cuts into the modem.
+12. **`RAD2` in other programs and in the filter presets, on a radio.** The CAT, TCI and memory mode
+    tables (§10.4) and the `RAD2` filter presets (§10.3 item 7) are done and tested without a radio.
+    The presets have not been tried in the running app either.
 13. **V2 with `AETHER_SHARED_CORE=ON`**, built by hand. The scheduled sanitizer jobs use that
     combination and nobody has built it. They do not run on PRs.
 14. **V1 deleted** (§14), then every platform built again.
 15. **Installer, AppImage, Flatpak and DMG sizes** (§17).
-16. **The two forced-unkey exceptions fixed** (§9): the voice keyer and the TCI disconnect, each with a
-    test.
+16. **Done:** the voice keyer and TCI disconnect unkeys abort instead of waiting (§9), each with a test.
 17. **The `docs/agents/backends.md` checklist**, item by item on the merge base and the head, with any
     ratchet change in the PR body.
 
