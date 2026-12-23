@@ -11,8 +11,7 @@ namespace AetherSDR {
 
 // RTTY decoder settings (#5353): one nested JSON blob under
 // AppSettings["RttyDecoder"], written whole in one setValue()+save() so no
-// reader sees half an update. Older Mark/Shift/Baud/Reverse stay flat keys
-// until migrated together. `enabled` is the operator's "I want this pane",
+// reader sees half an update. Baud is still the flat key RttyDecoderBaud. `enabled` is the operator's "I want this pane",
 // separate from mode availability (otherwise any slice switch, pan change or
 // rtty_mark echo would reopen a dismissed pane). Defaults to True.
 class RttyDecodeSettings {
@@ -39,6 +38,17 @@ public:
     {
         QJsonObject o = readObj();
         o["sensitivity"] = v;
+        write(o);
+    }
+
+    // REV: swap mark and space. The flat key RttyDecoderReverse is deliberately
+    // not read: it moved the space filter, so a stored value has no equivalent here (#7408).
+    static bool reverse() { return readObj().value("reverse").toString("False") == "True"; }
+
+    static void setReverse(bool on)
+    {
+        QJsonObject o = readObj();
+        o["reverse"] = on ? QStringLiteral("True") : QStringLiteral("False");
         write(o);
     }
 

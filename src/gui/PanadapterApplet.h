@@ -175,6 +175,8 @@ private:
     QString cwCallsignAt(const QPoint& viewportPos) const;
     // Persist + clamp the CW panel height after a grip drag (#3628).
     void setCwPanelHeight(int h);
+    // Push REV to the spectrum's M/S labels while the RTTY pane is up (#7408).
+    void syncRttyToneCueSwap();
 
     QString         m_panId;
     SpectrumWidget* m_spectrum{nullptr};
