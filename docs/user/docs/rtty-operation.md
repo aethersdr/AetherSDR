@@ -72,7 +72,7 @@ The M/S lines appear only in **RTTY** mode. A DIGL slice shows the normal carrie
 
 When the selected slice is in **RTTY**, a decoder pane opens below the waterfall and shows the decoded text (Baudot/ITA2, with LTRS/FIGS shift tracking). Its controls are listed under [Decoder controls](#decoder-controls).
 
-The stats bar updates about twice a second. Its level bar and **LOCKED** / **UNLOCK** follow how cleanly recent characters were received: a full bar and LOCKED on a clean copy, an empty bar and UNLOCK when nothing is being decoded, a steady carrier included. The dB figure compares the two tones over the same characters, so it depends on the shift as well as the signal: a clean copy reads about 6 dB at 170 Hz and 45.45 baud, about 3 dB at 85 Hz and about 9 dB at 850 Hz. Each letter is colored by how cleanly it was received: green, yellow, orange, then red. Baud, REV and Sens are remembered. Mark and Shift are not: they are the slice's mark and shift, which the radio holds, and a new slice starts at a 170 Hz shift. When you select an RTTY slice on another panadapter, its decoder uses your latest **Baud**, **REV** and **Sens** settings.
+The stats bar updates about twice a second. Its level bar and **LOCKED** / **UNLOCK** follow how cleanly recent characters were received: a full bar and LOCKED on a clean copy, an empty bar and UNLOCK when nothing is being decoded, a steady carrier included. LOCKED means the decoder is receiving clean characters, not that the text is right. If the text is garbage, press **REV**. The dB figure compares the two tones over the same characters, so it depends on the shift as well as the signal: a clean copy reads about 6 dB at 170 Hz and 45.45 baud, about 3 dB at 85 Hz and about 9 dB at 850 Hz. Each letter is colored by how cleanly it was received: green, yellow, orange, then red. Baud, REV and Sens are remembered. Mark and Shift are not: they are the slice's mark and shift, which the radio holds, and a new slice starts at a 170 Hz shift. When you select an RTTY slice on another panadapter, its decoder uses your latest **Baud**, **REV** and **Sens** settings.
 
 <img src="/img/screens/rtty-decoder-pane.png" width="1226" alt="The bottom of a zoomed panadapter in RTTY mode. Under the waterfall, the decoder pane's control row reads RTTY, (selected slice), Mark: 2125, Shift: 170, Baud: 45.45, a REV button, a Sens slider, a green tuning bar with a lock status, and CPY ALL, CLR and close buttons, above an empty text area." />
 
@@ -185,9 +185,9 @@ The tones are not on the M and S lines, or the decoder settings don't match the 
 
 The built-in decoder stays idle while **Mark** is 0 Hz. It resumes automatically when **Mark** is above 0 Hz.
 
-1. Tune your VFO until both tones sit on their respective dashed lines.
-2. Check that **Shift** and **Baud** match the signal.
-3. Press **REV**. The station may be sending mark and space the other way round.
+1. Tune until both blocks of the [tuning indicator](./vfo-widget.md#tuning-indicator-cw-and-rtty) on the VFO flag are green: the tones are on the lines.
+2. Look for **LOCKED** in the decoder pane: the decoder is reading characters. If it shows **UNLOCK**, check that **Shift** and **Baud** match the signal.
+3. Read the text. If it is garbage, press **REV**: the station may be sending mark and space the other way round.
 4. If you use external software, verify the DAX channel is routing audio correctly.
 
 ## See also
