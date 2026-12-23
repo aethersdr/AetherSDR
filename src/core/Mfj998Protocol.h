@@ -35,6 +35,9 @@ public:
     QVector<Event> feed(const QByteArray& data);
     void reset() { buf_.clear(); }
     bool pending() const { return !buf_.isEmpty(); }  // part of a frame or record held
+    // Whether these bytes can be the rest of the held part. A record's bytes are
+    // never FA, FB, FE or FF; a frame has eight, its checksum and FD at the end.
+    bool continues(const QByteArray& data) const;
 
 private:
     QByteArray buf_;

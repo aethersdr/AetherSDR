@@ -68,6 +68,24 @@ void testFrames()
     report("AUTO tune start name", frameName(hex("FE FE 06 01 01 00 F8 FD")) == "tune started by AUTO");
 }
 
+// Bytes that came late: the rest of the held part, or something new.
+void testContinues()
+{
+    auto held = [](const char* part, const char* next) {
+        Decoder d;
+        d.feed(hex(part));
+        return d.continues(hex(next));
+    };
+    report("continues: nothing held", !Decoder().continues(hex("00 1C")));
+    report("continues: the rest of a record", held("FF 01 13", "00 04 1C") && held("FF", "01 13") && held("FF 01 13", "00 04 1C FB"));
+    report("continues: a wake, sleep, record or frame is not a record's rest",
+           !held("FF 01 13", "FA") && !held("FF 01 13", "FB") && !held("FF 01 13", "FF 01 13 00 04 1C") && !held("FF 01 13", "FE FE"));
+    report("continues: the rest of a frame", held("FE", "FE 10 42 00 76 38 FD") && held("FE FE 10 42", "00 76 38 FD") && held("FE FE 10 42 00 76 38", "FD"));
+    report("continues: a checksum FA is a frame's rest", held("FE FE 00 01 05 00", "FA FD"));
+    report("continues: a wake is not a checksum", !held("FE FE 10 42 00 76", "FA") && !held("FE FE 10 42", "FA"));
+    report("continues: a frame ends with FD", !held("FE FE 10 42 00 76 38", "FB"));
+}
+
 void testGarbage()
 {
     Decoder d;
@@ -485,6 +503,7 @@ int main()
 {
     testSplitStream();
     testFrames();
+    testContinues();
     testGarbage();
     testTracker();
     testCurve();

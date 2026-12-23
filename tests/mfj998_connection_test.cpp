@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <utility>
 
 using namespace AetherSDR;
 using C = Mfj998::Control;
@@ -97,6 +98,7 @@ public:
     int muteRead = -1;      // this read (function << 8 | selector) gets no reply, once
     int deafAfter = -1;     // carried out, then nothing answered for 6 s (once)
     qint64 deafUntil = -1;  // answers nothing until then
+    int splitMs = 0;        // the second half of every frame and record is this late
     QList<QByteArray> frames;
 
     FakeTuner()
@@ -164,6 +166,7 @@ public:
 
     // One power record now (SSB: a 0 W report between words).
     void sendRecord(int tenths) { out(record(tenths), 0); }
+    void sendBytes(const QByteArray& bytes) { out(bytes, 0); }
 
     // AUTO starts a tune by itself and keeps tuning until finishTune().
     void startAutoTune() { out(frame(0x06, 0x01, 0x01, 0x00), 0); }
@@ -189,13 +192,37 @@ protected:
 private:
     void out(const QByteArray& bytes, int delayMs)
     {
-        QTimer::singleShot(delayMs, this, [this, bytes]() {
-            m_out += bytes;
-            emit readyRead();
-            if (awake && !rf) {
-                m_sleep.start();
-            }
-        });
+        QTimer::singleShot(delayMs, this, [this, bytes]() { arrive(bytes); });
+    }
+
+    void arrive(const QByteArray& bytes)
+    {
+        if (m_holding) {
+            m_queue.append(bytes);  // the line keeps its order
+            return;
+        }
+        const int first = splitMs > 0 && bytes.size() > 1 ? bytes.size() / 2 : int(bytes.size());
+        deliver(bytes.left(first));
+        if (first < bytes.size()) {
+            m_holding = true;
+            QTimer::singleShot(splitMs, this, [this, rest = bytes.mid(first)]() {
+                m_holding = false;
+                deliver(rest);
+                const QList<QByteArray> queue = std::exchange(m_queue, {});
+                for (const QByteArray& b : queue) {
+                    arrive(b);
+                }
+            });
+        }
+    }
+
+    void deliver(const QByteArray& bytes)
+    {
+        m_out += bytes;
+        emit readyRead();
+        if (awake && !rf) {
+            m_sleep.start();
+        }
     }
 
     void take(quint8 b)
@@ -327,6 +354,8 @@ private:
     }
 
     QByteArray m_out;
+    QList<QByteArray> m_queue;
+    bool m_holding = false;
     QByteArray m_buf;
     QTimer m_sleep;
     QTimer m_records;
@@ -1108,6 +1137,48 @@ void testCloseMidCommand()
            a + QLatin1Char(' ') + c.value("result").toString());
 }
 
+// A USB adapter that holds back the second half of what the tuner sent.
+void testLateBytes()
+{
+    {
+        Rig r;
+        r.tuner->splitMs = 150;
+        const bool read = r.idleRead() && waitFor([&r]() { return r.tuner->count(0x11, 0x05) > 0; }, 5000);
+        waitMs(1200);  // past a reply's 850 ms
+        report("late bytes: every reply is taken", read);
+        report("late bytes: no read is sent twice",
+               r.tuner->count(0x10, 0x41) == 1 && r.tuner->count(0x10, 0x42) == 1 && r.tuner->count(0x11, 0x05) == 1,
+               QStringLiteral("%1 %2 %3").arg(r.tuner->count(0x10, 0x41)).arg(r.tuner->count(0x10, 0x42)).arg(r.tuner->count(0x11, 0x05)));
+    }
+    Rig r;
+    r.idleRead();
+    waitMs(1600);
+    r.key(95, true);
+    r.tuner->records = false;
+    waitMs(1200);
+    report("late bytes: an old power report is not used", r.control(C::LUp) == QLatin1String("powerunknown"));
+
+    // The rest of a frame never comes: the next report is still read.
+    r.tuner->sendBytes(QByteArray::fromHex("fefe1040"));
+    waitMs(100);
+    r.tuner->sendRecord(95);
+    waitMs(50);
+    report("lost bytes: the next power report is read", r.control(C::LUp) == QLatin1String("accepted"));
+    r.done(QStringLiteral("L up"));
+    waitMs(1200);
+
+    // A report in two parts is as old as its first part.
+    r.tuner->splitMs = 600;
+    r.tuner->sendRecord(95);
+    waitMs(1250);
+    report("late bytes: a late power report is not taken for a new one", r.control(C::LUp) == QLatin1String("powerunknown"));
+    r.tuner->splitMs = 300;
+    r.tuner->sendRecord(95);
+    waitMs(400);
+    report("late bytes: a power report in two parts counts", r.control(C::LUp) == QLatin1String("accepted"));
+    r.unkey();
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -1136,6 +1207,7 @@ int main(int argc, char** argv)
     testNoPower();
     testNoPowerEndsWithPower();
     testCloseMidCommand();
+    testLateBytes();
     report("no message shows protocol bytes", g_messageWithBytes.isEmpty(), g_messageWithBytes);
     std::printf("%s\n", g_failed ? "FAILED" : "ALL PASSED");
     return g_failed ? 1 : 0;

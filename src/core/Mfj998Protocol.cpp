@@ -7,6 +7,8 @@ namespace AetherSDR {
 namespace Mfj998 {
 
 namespace {
+constexpr int kRecordSize = 6;  // FF, forward, reflected, flags
+constexpr int kFrameSize = 8;   // FE FE, four bytes, checksum, FD
 constexpr int kMaxFrame = 40;  // FE FE ... FD longer than this is garbage
 
 double swrFromRatio(double refOverFwd)
@@ -18,6 +20,41 @@ double swrFromRatio(double refOverFwd)
     return g < 1.0 ? (1.0 + g) / (1.0 - g) : 0.0;
 }
 }  // namespace
+
+bool Decoder::continues(const QByteArray& data) const
+{
+    if (buf_.isEmpty() || data.isEmpty()) {
+        return false;
+    }
+    const bool frame = quint8(buf_[0]) == 0xFE;
+    const int size = frame ? kFrameSize : kRecordSize;
+    if (buf_.size() >= size) {
+        return false;
+    }
+    const QByteArray m = (buf_ + data).left(size);
+    int sum = 0;
+    for (int k = 1; k < m.size(); ++k) {
+        const quint8 x = quint8(m[k]);
+        if (frame && k == 1) {
+            if (x != 0xFE) {
+                return false;
+            }
+        } else if (frame && k == size - 2) {
+            if (((sum + x) & 0xFF) != 0) {
+                return false;
+            }
+        } else if (frame && k == size - 1) {
+            if (x != 0xFD) {
+                return false;
+            }
+        } else if (x == 0xFA || x == 0xFB || x == 0xFE || x == 0xFF) {
+            return false;
+        } else {
+            sum += x;
+        }
+    }
+    return true;
+}
 
 QVector<Event> Decoder::feed(const QByteArray& data)
 {

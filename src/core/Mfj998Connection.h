@@ -244,8 +244,10 @@ private:
     // The next wake waits this long after an FB; 300 ms between background reads.
     static constexpr int kAfterSleepMs = 50;
     static constexpr int kLateMs = 25;  // a frame this late is logged
-    static constexpr int kQuietMs = 10;
-    static constexpr int kStalePartMs = 30;  // a partial record or frame older than this is dropped  // no frame within this of the last byte received
+    static constexpr int kQuietMs = 10;  // no frame within this of the last byte received
+    // The rest of a record or frame is taken up to this long after its last
+    // byte (a USB adapter can hold it back); under the 850 ms reply wait.
+    static constexpr int kPartMs = 700;
     static constexpr int kLcAfterTuneMs = 300;  // from the tune's end to reading C and L on the air
     static constexpr int kReadRetries = 2;  // a read is sent at most three times
     static constexpr int kWindowMisses = 3;  // wakes whose window passes before the op is dropped
@@ -308,6 +310,7 @@ private:
     qint64 m_zeroAtMs = -1;  // the last 0 W report (m_clock); -1 none / not readable
     qint64 m_lastRfMs = -1;  // the last report with power (m_clock)
     qint64 m_lastRxMs = -100000;
+    qint64 m_partAtMs = 0;  // when the held part of a record or frame came
     int m_pollFailures = 0;
     qint64 m_lastTuneRequestMs = 0;
     bool m_tuneAnswered = false;  // a 06 frame since the last tune request

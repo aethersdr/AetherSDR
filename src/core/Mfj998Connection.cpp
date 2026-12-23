@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 Q_LOGGING_CATEGORY(lcMfj998, "aether.mfj998", QtInfoMsg)
 
@@ -262,16 +263,22 @@ void Mfj998Connection::onReadyRead()
     }
     const QByteArray data = m_port->readAll();
     const qint64 now = m_clock.elapsed();
-    if (m_decoder.pending() && now - m_lastRxMs > kStalePartMs) {
+    if (m_decoder.pending() && (now - m_lastRxMs > kPartMs || !m_decoder.continues(data))) {
         // Part of a record or frame that never finished (a byte lost): it
-        // would swallow the next FA or FB as its own bytes. A live tail
-        // comes within a few ms (the tuner sends a record in ~12 ms).
+        // would swallow the next FA or FB as its own bytes.
         qCDebug(lcMfj998).noquote() << "MFJ-998: unfinished bytes dropped after" << (now - m_lastRxMs) << "ms";
         m_decoder.reset();
     }
     m_lastRxMs = now;
+    // A power report that came in two parts is as old as its first part.
+    qint64 reportAt = m_decoder.pending() ? m_partAtMs : now;
+    const QVector<Mfj998::Event> events = m_decoder.feed(data);
+    if (m_decoder.pending() && (!events.isEmpty() || reportAt == now)) {
+        m_partAtMs = now;
+    }
     bool changed = false;
-    for (const Mfj998::Event& e : m_decoder.feed(data)) {
+    for (const Mfj998::Event& e : events) {
+        const qint64 at = std::exchange(reportAt, now);
         const Mfj998::Status before = m_tracker.status();
         m_tracker.apply(e, now);
         if (e.kind == Mfj998::EventKind::Sleep) {
@@ -301,7 +308,7 @@ void Mfj998Connection::onReadyRead()
             } else if (w > 0.2) {
                 m_lastRfMs = now;
             } else {
-                m_zeroAtMs = now;
+                m_zeroAtMs = at;
             }
         }
         // The key-down record (first after FA) carries the previous over's
@@ -314,7 +321,7 @@ void Mfj998Connection::onReadyRead()
                 m_tunerPowerAtMs = -1;
             } else {
                 m_tunerPowerW = fw;
-                m_tunerPowerAtMs = now;
+                m_tunerPowerAtMs = at;
                 if (fw >= kHotMaxWatts) {
                     m_highPowerAtMs = now;
                 }

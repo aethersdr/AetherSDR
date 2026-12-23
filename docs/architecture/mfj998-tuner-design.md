@@ -100,6 +100,10 @@ the on-air L / C steps or the tuner's TUNE.
 | `FF f1 f0 r1 r0 fl` | status record: forward and reflected power in packed BCD tenths of a watt, and flags. From 1000 W, whole watts with the leading 1 sent as `A` (`A4 39` = 1439 W) |
 | `FE FE b1 b2 b3 b4 ck FD` | frame; `b1+b2+b3+b4+ck` = 0 mod 256. The checksum can itself be `FD` |
 
+A USB adapter can deliver a record or frame in two parts. The rest is joined to
+the first part if it comes within 700 ms and can belong to it; otherwise the
+first part is dropped. A joined power report is as old as its first part.
+
 **Flags:** 0x01 ANT 2; 0x10 network engaged (clear = bypassed or C 0 / L 0);
 0x20 SEMI; 0x08 the amplifier relay setting; 0x04 undocumented, probably that
 the amplifier may key. StickyTune is not in the flags: read it with `11 05`.
