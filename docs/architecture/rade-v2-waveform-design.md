@@ -531,9 +531,12 @@ asked for while inhibited, completes at once.
 - **PTT released at the radio** (a microphone or footswitch plugged into it) also sends no
   end-of-over. We learn of it only when the radio reports transmit off, with the carrier already
   gone.
-- **One known exception, in shared code.** When the voice keyer has keyed the radio but gets no
-  permission to send audio, `VoiceKeyerTxRoute::keyOn()` unkeys through the ordinary release, so
-  the hold applies, for 750 ms at most (T11).
+- **Two known exceptions, in shared code, to be fixed in this PR.** Both unkey through the ordinary
+  release, so the hold applies, for 750 ms at most (T11):
+  - the voice keyer, when it has keyed the radio but gets no permission to send audio
+    (`VoiceKeyerTxRoute::keyOn()`);
+  - a TCI client that disconnects with its own unkey still waiting to be handled
+    (`TciServer::retireTrxRequest()`). This one is from reading the code, not a test.
 
 **`TUNE` and the ATU start no over** (T14). They key the radio's own carrier, so there is nothing for
 `RAD2` to send. PTT still starts one, even while a tune status is late to clear.
@@ -1671,7 +1674,9 @@ changes, and it is not evidence for or against a build change.
     combination and nobody has built it. They do not run on PRs.
 14. **V1 deleted** (§14), then every platform built again.
 15. **Installer, AppImage, Flatpak and DMG sizes** (§17).
-16. **The `docs/agents/backends.md` checklist**, item by item on the merge base and the head, with any
+16. **The two forced-unkey exceptions fixed** (§9): the voice keyer and the TCI disconnect, each with a
+    test.
+17. **The `docs/agents/backends.md` checklist**, item by item on the merge base and the head, with any
     ratchet change in the PR body.
 
 ## 14. Rollout
