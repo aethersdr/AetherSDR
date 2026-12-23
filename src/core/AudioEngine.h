@@ -76,6 +76,7 @@ class ClientTxTestTone;
 class RxClientEffects;
 class ClientQuindarTone;
 class WsprBeacon;
+class GeneratedTxSource;
 class QuindarLocalSink;
 class CwSidetoneGenerator;
 #ifdef __APPLE__
@@ -514,6 +515,12 @@ public:
     // on its own paced DAX/VITA-49 path, so speech processing and microphone
     // callback rates cannot distort or shorten the four-tone frame.
     WsprBeacon* wsprBeacon() { return m_wsprBeacon.get(); }
+    // One paced pump serves every generated source (GeneratedTxSource). A source
+    // other than the one already being pumped is refused, never interleaved.
+    // The WSPR names below are thin wrappers over these.
+    void startGeneratedPump(GeneratedTxSource* source, const TxCoordinator::Context& context);
+    Q_INVOKABLE void stopGeneratedPump();
+    void stopGeneratedPumpIfCurrent(const TxCoordinator::Context& context);
     void startWsprPump(const TxCoordinator::Context& context);
     Q_INVOKABLE void stopWsprPump();
     void stopWsprPumpIfCurrent(const TxCoordinator::Context& context);
@@ -1143,11 +1150,11 @@ private:
     qint64 txCaptureBufferCapacityBytes() const;
     qint64 txCaptureNowMs() const;
     bool tciAudioFresh() const;
-    void pumpWsprBeacon();
+    void pumpGeneratedSource();
     // `markExternalSource` arms the TCI active-audio timer (it means "a TCI/DAX
     // client is feeding"); `source` is the origin tag forwarded to the backend.
     // They are SEPARATE because they stopped agreeing: the AX.25 modem and the
-    // WSPR pump both feed with markExternalSource false, and only one of them is
+    // generated pump both feed with markExternalSource false, and only one of them is
     // EngineGenerated. Deriving the tag from the flag is what put AX.25 in the
     // beacon's bucket, and a beacon's bucket has no mic slider in it.
     void feedExternalTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
@@ -1161,7 +1168,7 @@ private:
     TxCoordinator::Context m_hostMicrophoneContext;
     TxCoordinator::Context m_rawMicrophoneContext;
     TxCoordinator::Context m_accumulatorContext;
-    TxCoordinator::Context m_wsprContext;
+    TxCoordinator::Context m_generatedContext;
     void observeTxCaptureState(QAudio::State state);
     // Overload for callers that must sample the unread depth before draining it.
     void observeTxCaptureState(QAudio::State state, qint64 bufferedBytes);
@@ -1634,16 +1641,18 @@ private:
     // clumps up to ~55 ms apart, so 200 ms does not reopen the stream to the
     // bridge between clumps of one over. (#7827)
     QElapsedTimer m_tciTxSourceTimer;
-    QTimer* m_wsprPumpTimer{nullptr};
-    QElapsedTimer m_wsprPumpClock;
-    qint64 m_wsprPumpedFrames{0};
-    QByteArray m_wsprFloatScratch;
-    // DAX TX mode borrowed for the duration of a WSPR frame so the mic path
+    QTimer* m_generatedPumpTimer{nullptr};
+    QElapsedTimer m_generatedPumpClock;
+    qint64 m_generatedPumpedFrames{0};
+    QByteArray m_generatedFloatScratch;
+    // The source the pump is feeding; null when idle.
+    GeneratedTxSource* m_generatedSource{nullptr};
+    // DAX TX mode borrowed for the duration of a generated frame so the mic path
     // cannot produce a second packet stream against the same m_txPacketCount.
-    // m_wsprSavedDaxTxMode makes start/stop idempotent — stopWsprPump() has
-    // several early-return callers.
-    bool m_wsprPreviousDaxTxMode{false};
-    bool m_wsprSavedDaxTxMode{false};
+    // m_generatedSavedDaxTxMode makes start/stop idempotent — stopGeneratedPump()
+    // has several early-return callers.
+    bool m_generatedPreviousDaxTxMode{false};
+    bool m_generatedSavedDaxTxMode{false};
 
     // Stale session watchdog: detects when audio data is being written but
     // processedUSecs() hasn't advanced, indicating the WASAPI session is

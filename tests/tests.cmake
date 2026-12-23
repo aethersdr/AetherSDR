@@ -5385,6 +5385,21 @@ set_tests_properties(atu_fault_announcement_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     SKIP_RETURN_CODE 77)
 
+add_executable(radio_message_presenter_test
+    tests/radio_message_presenter_test.cpp
+    src/gui/RadioMessagePresenter.cpp
+    src/gui/FramelessMessageBox.cpp
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+)
+target_include_directories(radio_message_presenter_test PRIVATE src tests)
+target_link_libraries(radio_message_presenter_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+set_target_properties(radio_message_presenter_test PROPERTIES AUTOMOC ON)
+add_test(NAME radio_message_presenter_test COMMAND radio_message_presenter_test)
+set_tests_properties(radio_message_presenter_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 30)
+
 # #7078: socket-free voice-key notice and MIC readiness policy.
 add_executable(tx_voice_key_notice_test tests/tx_voice_key_notice_test.cpp)
 target_include_directories(tx_voice_key_notice_test PRIVATE src)
@@ -9246,6 +9261,39 @@ set_tests_properties(ax25_conok_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 60)
 
+# #8069: the first transmit on a Flex with no dax_tx stream yet, through the real
+# AX.25 window, RX playback and voice keyer. A fake Flex, no radio socket; real
+# waits, about 9 s.
+add_executable(dax_tx_first_stream_test
+    tests/dax_tx_first_stream_test.cpp
+    src/gui/Ax25HfPacketDecodeDialog.cpp
+    src/gui/RxPlaybackTransmitter.cpp
+    src/gui/TncTerminalWidget.cpp
+    src/gui/AprsRateGraph.cpp
+    src/gui/DStarAccessibility.cpp
+    src/gui/DStarModemPage.cpp
+    src/gui/Data2gMonitorPage.cpp
+    src/gui/HfGatewayPage.cpp
+    src/gui/AprsMessagesDialog.cpp
+    src/gui/AprsSymbolIcons.cpp
+    src/gui/CanonPrompt.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(dax_tx_first_stream_test PRIVATE src tests)
+target_link_libraries(dax_tx_first_stream_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Multimedia)
+set_target_properties(dax_tx_first_stream_test PROPERTIES AUTOMOC ON)
+add_test(NAME dax_tx_first_stream_test COMMAND dax_tx_first_stream_test)
+set_tests_properties(dax_tx_first_stream_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
 add_executable(cwx_speed_modifier_test
     tests/cwx_speed_modifier_test.cpp
     src/models/CwxModel.cpp
@@ -10516,6 +10564,13 @@ add_executable(radiomodel_amp_meter_routing_test tests/radiomodel_amp_meter_rout
 target_include_directories(radiomodel_amp_meter_routing_test PRIVATE src)
 target_link_libraries(radiomodel_amp_meter_routing_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME radiomodel_amp_meter_routing_test COMMAND radiomodel_amp_meter_routing_test)
+
+add_executable(radiomodel_tx_filter_loss_test tests/radiomodel_tx_filter_loss_test.cpp)
+target_include_directories(radiomodel_tx_filter_loss_test PRIVATE src tests)
+target_compile_definitions(radiomodel_tx_filter_loss_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(radiomodel_tx_filter_loss_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME radiomodel_tx_filter_loss_test COMMAND radiomodel_tx_filter_loss_test)
 
 add_executable(radiomodel_tnf_removal_status_test tests/radiomodel_tnf_removal_status_test.cpp)
 target_include_directories(radiomodel_tnf_removal_status_test PRIVATE src)
@@ -14219,6 +14274,8 @@ set(AETHER_SETTINGS_CONSUMERS
     profile_import_export_dialog_test
     midi_mapping_dialog_test
     support_dialog_test
+    radio_message_presenter_test
+    radiomodel_tx_filter_loss_test
     theme_editor_dialog_test
     canon_message_box_test
     shortcut_dialog_test

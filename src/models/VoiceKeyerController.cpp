@@ -234,8 +234,16 @@ void VoiceKeyerController::wireTransmitter()
     m_transmitter = new GeneratedAudioTransmitter(m_route, m_route);
     auto* tx = m_transmitter;
     auto& txModel = m_radio.transmitModel();
-    connect(&m_radio, &RadioModel::txAudioStreamReady,
-            tx, [tx](quint32) { tx->onStreamReady(); });
+    // The create reply (txAudioStreamReady) comes before the radio confirms the
+    // stream, and a key asked for in between is refused.
+    connect(&m_radio, &RadioModel::daxTxOwnershipChanged, tx, [this, tx] {
+        if (tx->phase() != GeneratedAudioTransmitter::Phase::WaitingForStream) { return; }
+        if (m_route->streamReady()) {
+            tx->onStreamReady();
+        } else if (m_radio.noticeDaxTxKeyRefused(QStringLiteral("Voice keyer"), true)) {
+            tx->abort(QStringLiteral("The radio's DAX TX stream is not selected."));
+        }
+    });
     connect(&m_radio, &RadioModel::txAudioFinished,
             tx, &GeneratedAudioTransmitter::onAudioFinished);
     connect(&m_radio, &RadioModel::radioTransmittingChanged,
