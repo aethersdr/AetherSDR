@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 320 touchpoint headers (255 core, 65 models) — 320/320 tagged, 0/320 converted.
+**Totals:** 321 touchpoint headers (256 core, 65 models) — 321/321 tagged, 0/321 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -145,7 +145,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/QtAudioBackendGuard.h` | 1 | ui-support — Pre-QApplication probe that keeps Qt 6.12's QtMultimedia off a PipeWire backend that would crash; client startup plumbing, not radio state. | unconverted |
 | `core/QuietMicDetector.h` | 1 | universal — Judges a captured microphone quiet per transmission from its peak; pure, no radio family. | unconverted |
 | `core/RADEEngine.h` | 4 | universal — Engine-side RADE/FreeDV digital-voice codec (PCM in/out, EOO, sync/SNR); DAX mentions are just audio plumbing | unconverted |
-| `core/RadeV2Controller.h` | 4 | universal — RADE V2 (RAD2) lifecycle and transmit sequence over the generic hosted-waveform seam (WaveformSessionRequest, waveformSessionEvent). No wire text, no vendor include; capabilities().waveformHost gates it. | unconverted |
+| `core/RadeV2Controller.h` | 5 | universal — RADE V2 (RAD2) lifecycle and transmit sequence over the generic hosted-waveform seam (WaveformSessionRequest, waveformSessionEvent). No wire text, no vendor include; capabilities().waveformHost gates it. | unconverted |
 | `core/RadioDiscovery.h` | 3 | mixed(flex) — Device-discovery list/events are core-profile; SmartSDR UDP:4992 parsing + Multi-Flex/license fields are flex | unconverted |
 | `core/RadioHealthClient.h` | 1 | peripheral(radio-health) — Reads one JSON line from the radio health agent on the radio's LAN address (TCP 48994) and summarizes free storage, memory and CPU for the Waveforms window's health bar. Not SmartSDR wire: AetherSDR's own TCP service (the radio health agent, tools/radio-health) that happens to run on the radio as a legacy waveform, so a direct-transport peripheral, NOT behind the IRadioBackend radio seam (same shape as core/TailnetShimClient.h). | unconverted |
 | `core/RadioHealthPackage.h` | 1 | peripheral(radio-health) — Pinned version, Qt resource path, size and SHA-256 of the radio health agent package that ships inside AetherSDR, plus its waveform name and port. Not SmartSDR wire: AetherSDR's own TCP service (the radio health agent, tools/radio-health) that happens to run on the radio as a legacy waveform, so a direct-transport peripheral, NOT behind the IRadioBackend radio seam (same shape as core/TailnetShimClient.h). | unconverted |
