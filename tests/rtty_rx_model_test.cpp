@@ -38,9 +38,10 @@ bool pumpUntil(const std::function<bool()>& done)
 }
 
 // CONSTRUCTED tones: 45.45-baud ITA2 in RTTY-mode audio (space above mark), 24 kHz mono.
-// `swapped` keys the same text with the two tones exchanged.
+// `swapped` keys the same text with the two tones exchanged; a level of 0 leaves that tone out.
 QVector<float> rtty(const QVector<int>& codes, bool swapped, double tailSeconds = 0.35,
-                    int markHz = 2125, int spaceHz = 2295)
+                    int markHz = 2125, int spaceHz = 2295, double markLevel = 0.5,
+                    double spaceLevel = 0.5)
 {
     QVector<float> samples;
     double phase = 0;
@@ -48,7 +49,7 @@ QVector<float> rtty(const QVector<int>& codes, bool swapped, double tailSeconds 
         const int count = static_cast<int>(std::lround(24000 * seconds));
         const double step = 2.0 * std::numbers::pi * ((mark != swapped) ? markHz : spaceHz) / 24000;
         for (int i = 0; i < count; ++i) {
-            samples.append(static_cast<float>(0.5 * std::sin(phase)));
+            samples.append(static_cast<float>((mark ? markLevel : spaceLevel) * std::sin(phase)));
             phase = std::fmod(phase + step, 2.0 * std::numbers::pi);
         }
     };
@@ -113,11 +114,13 @@ int main(int argc, char** argv)
     int stream = 10;
     const auto copy = [&](const QVariantMap& options, int markHz, int shiftHz,
                           const QVector<int>& codes = {31, 10, 21, 10, 21}, const QString& expected = QStringLiteral("RYRY"),
-                          bool repeatTones = false) {
+                          bool repeatTones = false, bool reversed = false,
+                          double markLevel = 0.5, double spaceLevel = 0.5) {
         RttyRxModel fldigi;
         if (!options.isEmpty()) { fldigi.setBackendOptions(QStringLiteral("fldigi"), options); }
         fldigi.setMarkFreqHz(markHz);
         fldigi.setShiftHz(shiftHz);
+        fldigi.setReversePolarity(reversed);
         fldigi.selectBackend(QStringLiteral("fldigi"));
         QString text;
         QObject::connect(&fldigi, &RttyRxModel::textDecoded, &app,
@@ -128,7 +131,8 @@ int main(int argc, char** argv)
         fldigiProducer.start(PcmPurpose::Slice, stream, {24000, PcmLayout::Mono});
         fldigi.start();
         // 1 s of tail: fldigi's path (resampler, 512-sample blocks, filter passes) holds back more.
-        const QVector<float> input = rtty(codes, false, 1.0, markHz, markHz + shiftHz);
+        const QVector<float> input = rtty(codes, reversed, 1.0, markHz, markHz + shiftHz,
+                                          markLevel, spaceLevel);
         for (qsizetype off = 0; off < input.size(); off += 1000) {
             const std::optional<PcmFrame> frame = fldigiProducer.produce(input.mid(off, 1000));
             const std::optional<DecoderPcmBlock> block = frame ? fldigiAdapter.accept(*frame) : std::nullopt;
@@ -157,6 +161,21 @@ int main(int argc, char** argv)
           "fldigi: setting unchanged tones does not restart it mid-signal");
     check(copy({}, 2210, 850).endsWith(QStringLiteral("RYRY")),
           "fldigi: a tone above 3000 Hz is decoded where the slice puts it");
+    // One tone gone: the setting named after the other one copies, on whichever audio tone REV
+    // puts it. Squelch is off, because its metric needs both tones; the first letters may be lost while
+    // the filters fill.
+    for (const bool reversed : {false, true}) {
+        const auto copies = [&](int selective, double markLevel, double spaceLevel) {
+            return copy({{QStringLiteral("selective"), selective}, {QStringLiteral("squelch"), false}}, 2125, 170,
+                        {31, 10, 21, 10, 21, 10, 21, 10, 21}, QStringLiteral("RYRYRY"), false, reversed,
+                        markLevel, spaceLevel)
+                .contains(QStringLiteral("RYRYRY"));
+        };
+        check(copies(1, 0.5, 0.0), reversed ? "fldigi: Mark only copies a station with only its mark tone, REV on"
+                                            : "fldigi: Mark only copies a station with only its mark tone, REV off");
+        check(copies(2, 0.0, 0.5), reversed ? "fldigi: Space only copies a station with only its space tone, REV on"
+                                            : "fldigi: Space only copies a station with only its space tone, REV off");
+    }
 
     // AFC follows a station 12 Hz off tune, and switching it off returns the filters to Mark.
     {

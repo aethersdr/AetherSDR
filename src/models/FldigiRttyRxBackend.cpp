@@ -9,6 +9,13 @@ constexpr double kInputRate = 24000.0;
 constexpr int kChunkSamples = 240;   // 10 ms at 24 kHz
 constexpr int kChunkBytes = kChunkSamples * static_cast<int>(sizeof(float));
 constexpr int kRingCapacity = static_cast<int>(kInputRate) * static_cast<int>(sizeof(float)) * 4;   // 4 s
+// fldigi's one-tone settings name its filters: 1 "mark" is the upper one, 2 "space" the lower.
+// The slice's mark is the lower audio tone unless REV is on, so the two change places.
+FldigiRttyDemod::Settings forFilters(FldigiRttyDemod::Settings settings, bool reverse)
+{
+    if (!reverse && settings.selective != 0) { settings.selective = 3 - settings.selective; }
+    return settings;
+}
 }
 FldigiRttyRxBackend::FldigiRttyRxBackend() = default;
 FldigiRttyRxBackend::~FldigiRttyRxBackend() { stop(); }
@@ -124,7 +131,7 @@ void FldigiRttyRxBackend::decodeLoop()
         }
         if (m_settingsChanged.exchange(false)) {
             QMutexLocker lock(&m_settingsMutex);
-            demod.setSettings(m_settings);
+            demod.setSettings(forFilters(m_settings, m_reverse));
         }
         const bool toneChanged = m_toneChanged.exchange(false);
         if (workerGeneration != generation || toneChanged) {
@@ -135,15 +142,16 @@ void FldigiRttyRxBackend::decodeLoop()
             // RTTY-mode audio: mark at the slice's Mark, space Shift above it; REV swaps them.
             const double m = m_markHz.load();
             const double s = m + m_shiftHz.load();
+            const bool reverse = m_reverse;
             FldigiRttyDemod::Settings settings;
             {
                 QMutexLocker lock(&m_settingsMutex);
-                settings = m_settings;
+                settings = forFilters(m_settings, reverse);
             }
             const bool wereValid = tonesValid;
             tonesValid = m > 0.0 && s > 0.0 && m <= FldigiRttyDemod::kHighestToneHz
                 && s <= FldigiRttyDemod::kHighestToneHz;
-            if (tonesValid) { demod.configure(m_reverse ? s : m, m_reverse ? m : s, m_baud.load(), settings); }
+            if (tonesValid) { demod.configure(reverse ? s : m, reverse ? m : s, m_baud.load(), settings); }
             else if (wereValid) {
                 lastOffset = 0.0f;
                 queueResetStats(generation);
