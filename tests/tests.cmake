@@ -9256,6 +9256,7 @@ add_test(NAME voice_keyer_dvk_model_test COMMAND voice_keyer_dvk_model_test)
 # status / refusal / transfer text, and the F-key shortcuts.
 add_executable(dvk_panel_test
     tests/dvk_panel_test.cpp
+    src/core/VoiceKeyerSettings.cpp
     src/gui/DvkPanel.cpp
     src/gui/DvkPanel.h
     # The slot context menu goes through roundMenuTree().

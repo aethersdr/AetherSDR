@@ -5902,6 +5902,7 @@ void MainWindow::buildUI()
     });
     applyVoiceKeyerSource();  // Local may already be the saved choice
     m_dvkPanel->hide();
+    connect(splitter, &QSplitter::splitterMoved, m_dvkPanel, &DvkPanel::savePaneWidth);
 
     // Centre — panadapter stack (one or more FFT + waterfall panes)
     m_panStack = new PanadapterStack(splitter);
