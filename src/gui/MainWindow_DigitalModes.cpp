@@ -319,6 +319,8 @@ void MainWindow::routeRttyDecoderOutput()
                    &m_rttyDecoder, &RttyRxModel::setBaudRate);
         disconnect(m_rttyDecoderApplet, &PanadapterApplet::rttyReverseChanged,
                    &m_rttyDecoder, &RttyRxModel::setReversePolarity);
+        disconnect(&m_rttyDecoder, &RttyRxModel::offsetChanged,
+                   m_rttyDecoderApplet, &PanadapterApplet::setRttyOffset);
     }
 
     m_rttyDecoderApplet = target;
@@ -332,6 +334,8 @@ void MainWindow::routeRttyDecoderOutput()
                 &m_rttyDecoder, &RttyRxModel::setBaudRate);
         connect(m_rttyDecoderApplet, &PanadapterApplet::rttyReverseChanged,
                 &m_rttyDecoder, &RttyRxModel::setReversePolarity);
+        connect(&m_rttyDecoder, &RttyRxModel::offsetChanged,
+                m_rttyDecoderApplet, &PanadapterApplet::setRttyOffset);
     }
     refreshRttyInputStatus();
 }
@@ -374,6 +378,13 @@ void MainWindow::selectRttyRxBackend(const QString& backend)
     refreshRttyDecodeState();
 }
 
+void MainWindow::onRttyOptionsChanged(const QString& backend, const QVariantMap& options)
+{
+    if (sender() != m_rttyDecoderApplet) { return; }
+    RttyDecodeSettings::setOptions(backend, options);
+    m_rttyDecoder.setBackendOptions(backend, options);
+}
+
 void MainWindow::onRttyPanelCloseRequested()
 {
     // The ✕ on the RTTY pane is the operator saying "I don't want this
@@ -412,7 +423,12 @@ void MainWindow::refreshRttyDecodeState()
     // its combos. Mark and Shift come from the slice.
     if (!m_rttyDecoderApplet) return;
 
-    // The saved decoder when this build has it, else the in-tree one.
+    // Each decoder's saved settings, then the saved decoder when this build has it, else the
+    // in-tree one.
+    for (const QString& key : RttyRxModel::availableBackends()) {
+        const QVariantMap options = RttyDecodeSettings::options(key);
+        if (!options.isEmpty()) { m_rttyDecoder.setBackendOptions(key, options); }
+    }
     const QString savedBackend = RttyDecodeSettings::backend();
     m_rttyDecoder.selectBackend(RttyRxModel::availableBackends().contains(savedBackend)
                                     ? savedBackend : QStringLiteral("aethersdr"));

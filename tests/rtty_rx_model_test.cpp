@@ -158,6 +158,61 @@ int main(int argc, char** argv)
     check(copy({}, 2210, 850).endsWith(QStringLiteral("RYRY")),
           "fldigi: a tone above 3000 Hz is decoded where the slice puts it");
 
+    // AFC follows a station 12 Hz off tune, and switching it off returns the filters to Mark.
+    {
+        RttyRxModel tracking;
+        tracking.selectBackend(QStringLiteral("fldigi"));
+        float offset = 0.0f;
+        int readings = 0;
+        QObject::connect(&tracking, &RttyRxModel::statsUpdated, &app, [&](float, float, bool) { ++readings; });
+        QObject::connect(&tracking, &RttyRxModel::offsetChanged, &app, [&](float hz) { offset = hz; });
+        DecoderPcmAdapter trackingAdapter;
+        trackingAdapter.selectRoute(DecoderPcmAdapter::RouteLane::NativeSlice, 30);
+        PcmProducer trackingProducer;
+        trackingProducer.start(PcmPurpose::Slice, 30, {24000, PcmLayout::Mono});
+        const auto feed = [&](const QVector<float>& input) {   // under the decoder's 4 s buffer
+            for (qsizetype off = 0; off < input.size(); off += 1000) {
+                const std::optional<PcmFrame> frame = trackingProducer.produce(input.mid(off, 1000));
+                const std::optional<DecoderPcmBlock> block = frame ? trackingAdapter.accept(*frame) : std::nullopt;
+                if (block) { tracking.feedPcmBlock(*block); }
+            }
+        };
+        const QVector<float> station = rtty(QVector<int>(16, 10), false, 0.3, 2137, 2307);
+        // Let the worker empty its input: it sends a reading every half second it decodes.
+        const auto drain = [&] {
+            for (int before = -1; before != readings;) {
+                before = readings;
+                QElapsedTimer quiet;
+                quiet.start();
+                while (quiet.elapsed() < 200) {
+                    QCoreApplication::processEvents();
+                    QThread::msleep(1);
+                }
+            }
+        };
+        const QVector<float> silence(48000, 0.0f);   // no signal: AFC cannot move
+        tracking.start();
+        feed(station);
+        pumpUntil([&] { return offset > 6.0f; });
+        check(offset > 6.0f, "fldigi: AFC moves toward a station 12 Hz off tune");
+        drain();
+        tracking.setMarkFreqHz(2210);
+        feed(silence);
+        pumpUntil([&] { return offset == 0.0f; });
+        check(offset == 0.0f, "fldigi: a new Mark clears the reported AFC offset");
+        drain();
+        tracking.setMarkFreqHz(2125);
+        feed(station);
+        pumpUntil([&] { return offset > 6.0f; });
+        check(offset > 6.0f, "fldigi: AFC moves again after the Mark is set back");
+        drain();
+        tracking.setBackendOptions(QStringLiteral("fldigi"), {{QStringLiteral("afc"), false}});
+        feed(silence);
+        pumpUntil([&] { return offset == 0.0f; });
+        check(offset == 0.0f, "fldigi: switching AFC off returns the filters to Mark");
+        tracking.stop();
+    }
+
     std::printf("%s (%d failures)\n", failures ? "FAIL" : "OK", failures);
     return failures ? 1 : 0;
 }

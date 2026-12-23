@@ -131,6 +131,20 @@ int main(int argc, char** argv)
                       AppSettings::instance().value("RttyDecoder").toString().toUtf8())
                       .object().value("sensitivityByBackend").toObject().contains("aethersdr"),
           "saving the in-tree decoder's Sens by key writes the sensitivity field");
+    RttyDecodeSettings::setOptions(QStringLiteral("fldigi"),
+                                   {{QStringLiteral("afc"), false}, {QStringLiteral("squelchLevel"), 7.5}});
+    {
+        const QVariantMap options = RttyDecodeSettings::options(QStringLiteral("fldigi"));
+        const QJsonObject o = QJsonDocument::fromJson(
+            AppSettings::instance().value("RttyDecoder").toString().toUtf8()).object();
+        check(options.value(QStringLiteral("afc")).toBool() == false
+                  && options.value(QStringLiteral("squelchLevel")).toDouble() == 7.5
+                  && o.value("optionsByBackend").toObject().value("fldigi").toObject().size() == 2
+                  && o.value("sensitivity").toInt() == 33,
+              "a decoder's own settings round-trip in optionsByBackend, beside the other fields");
+        check(RttyDecodeSettings::options(QStringLiteral("deeprtty")).isEmpty(),
+              "a decoder with no saved settings reads none");
+    }
     RttyDecodeSettings::setSensitivity(QStringLiteral("fldigi"), 250);
     check(RttyDecodeSettings::sensitivity(QStringLiteral("fldigi")) == 100,
           "another decoder's Sens is clamped too");

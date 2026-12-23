@@ -43,6 +43,19 @@ QStringList RttyRxModel::availableBackends()
 {
     return {QStringLiteral("aethersdr"), QStringLiteral("fldigi")};
 }
+QVariantMap RttyRxModel::defaultOptions(const QString& key)
+{
+    if (key != QLatin1String("fldigi")) { return {}; }
+    const FldigiRttyDemod::Settings d;
+    return {{QStringLiteral("afc"), d.afc},
+            {QStringLiteral("afcSpeed"), d.afcSpeed},
+            {QStringLiteral("squelch"), d.squelch},
+            {QStringLiteral("squelchLevel"), d.squelchLevel},
+            {QStringLiteral("selective"), d.selective},
+            {QStringLiteral("unshiftOnSpace"), d.unshiftOnSpace},
+            {QStringLiteral("ita2Figures"), d.ita2Figures},
+            {QStringLiteral("lowercase"), d.lowercase}};
+}
 bool RttyRxModel::selectBackend(const QString& key)
 {
     if (key == m_key) { return true; }
@@ -70,5 +83,6 @@ void RttyRxModel::bind()
     connect(m_backend.get(), &RttyRxBackend::textDecoded, this, &RttyRxModel::textDecoded);
     connect(m_backend.get(), &RttyRxBackend::statsUpdated, this, &RttyRxModel::statsUpdated);
     connect(m_backend.get(), &RttyRxBackend::statsReset, this, &RttyRxModel::statsReset);
+    connect(m_backend.get(), &RttyRxBackend::offsetChanged, this, &RttyRxModel::offsetChanged);
 }
 }

@@ -4518,7 +4518,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     // and its unchanged-target fast path cannot restore a connection removed
     // by the bulk disconnect above. Every close must persist dismissal (#5353),
     // every Mark and Shift choice must reach the slice (#7094, #6968), and every
-    // decoder choice must reach the decoder.
+    // decoder choice and decoder setting must reach the decoder.
     connect(applet, &PanadapterApplet::rttyPanelCloseRequested,
             this, &MainWindow::onRttyPanelCloseRequested);
     connect(applet, &PanadapterApplet::rttyMarkHzChanged,
@@ -4527,6 +4527,8 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             this, &MainWindow::onRttyDecoderShiftChosen);
     connect(applet, &PanadapterApplet::rttyEngineChanged,
             this, &MainWindow::selectRttyRxBackend);
+    connect(applet, &PanadapterApplet::rttyOptionsChanged,
+            this, &MainWindow::onRttyOptionsChanged);
     // A callsign picked in the CW text becomes the DX call for CWX macros.
     connect(applet, &PanadapterApplet::cwCallsignPicked, this,
             [this](const QString& call) { m_radioModel.cwxModel().setDxCall(call); });

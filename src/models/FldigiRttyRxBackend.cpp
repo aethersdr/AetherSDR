@@ -92,6 +92,7 @@ void FldigiRttyRxBackend::queueResetStats(quint64 generation)
         if (m_inputGeneration.load() == generation) {
             emit statsReset();
             emit statsUpdated(0.0f, 0.0f, false);
+            emit offsetChanged(0.0f);
         }
     }, Qt::QueuedConnection);
 }
@@ -101,6 +102,7 @@ void FldigiRttyRxBackend::decodeLoop()
     Resampler resampler(kInputRate, FldigiRttyDemod::kSampleRate, kChunkSamples);
     QByteArray resampled;
     quint64 workerGeneration = ~quint64{0};
+    float lastOffset = 0.0f;
     bool tonesValid = true;
     while (m_running) {
         QByteArray chunk;
@@ -126,6 +128,9 @@ void FldigiRttyRxBackend::decodeLoop()
         }
         const bool toneChanged = m_toneChanged.exchange(false);
         if (workerGeneration != generation || toneChanged) {
+            // queueResetStats() has already sent a zero offset for a new generation. After a tone
+            // change the next reading sends it, so the pane never keeps the old tones' offset.
+            if (workerGeneration != generation) { lastOffset = 0.0f; }
             workerGeneration = generation;
             // RTTY-mode audio: mark at the slice's Mark, space Shift above it; REV swaps them.
             const double m = m_markHz.load();
@@ -139,7 +144,10 @@ void FldigiRttyRxBackend::decodeLoop()
             tonesValid = m > 0.0 && s > 0.0 && m <= FldigiRttyDemod::kHighestToneHz
                 && s <= FldigiRttyDemod::kHighestToneHz;
             if (tonesValid) { demod.configure(m_reverse ? s : m, m_reverse ? m : s, m_baud.load(), settings); }
-            else if (wereValid) { queueResetStats(generation); }
+            else if (wereValid) {
+                lastOffset = 0.0f;
+                queueResetStats(generation);
+            }
             resampler.reset();
         }
         // Tones the 8 kHz audio cannot carry hold the decoder idle until both are in range.
@@ -155,9 +163,14 @@ void FldigiRttyRxBackend::decodeLoop()
                 if (current()) { emit textDecoded(text, score); }
             }, Qt::QueuedConnection);
         };
-        demod.statistics = [this, current](float level, float snrDb, bool locked) {
-            QMetaObject::invokeMethod(this, [this, current, level, snrDb, locked] {
-                if (current()) { emit statsUpdated(level, snrDb, locked); }
+        demod.statistics = [this, current, &demod, &lastOffset](float level, float snrDb, bool locked) {
+            const float offset = static_cast<float>(std::round(demod.afcOffsetHz() * 10.0) / 10.0);
+            const bool offsetMoved = offset != lastOffset;
+            lastOffset = offset;
+            QMetaObject::invokeMethod(this, [this, current, level, snrDb, locked, offset, offsetMoved] {
+                if (!current()) { return; }
+                emit statsUpdated(level, snrDb, locked);
+                if (offsetMoved) { emit offsetChanged(offset); }
             }, Qt::QueuedConnection);
         };
         resampled.clear();

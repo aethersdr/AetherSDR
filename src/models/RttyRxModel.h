@@ -22,7 +22,7 @@ public:
     virtual void setShiftHz(int hz) = 0;
     virtual void setBaudRate(float baud) = 0;
     virtual void setReversePolarity(bool reverse) = 0;
-    // The backend's own settings; keys are the backend's.
+    // The backend's own settings (the pane's gear menu); keys are the backend's.
     virtual void setOptions(const QVariantMap&) {}
 signals:
     // RttyDecoder's contracts: confidence 0.5 (the two tones equal) to 1.0 (clean); statistics
@@ -30,6 +30,8 @@ signals:
     void textDecoded(const QString& text, float confidence);
     void statsUpdated(float level, float snrDb, bool locked);
     void statsReset();
+    // A decoder that tracks the signal (fldigi's AFC): how far it has moved from Mark, in Hz.
+    void offsetChanged(float hz);
 };
 // The RTTY pane's receive decoder. Signals pass through unfiltered: each backend owns the
 // revocation of its own stale deliveries.
@@ -39,6 +41,8 @@ public:
     explicit RttyRxModel(QObject* parent = nullptr);
     ~RttyRxModel() override;
     static QStringList availableBackends();
+    // A backend's own settings at their defaults; empty when it has none.
+    static QVariantMap defaultOptions(const QString& key);
     QString backendKey() const { return m_key; }
     // Stops the current backend; the caller starts the selected one. Mark, Shift, Baud and
     // REV carry over. An unknown key changes nothing and returns false.
@@ -59,6 +63,7 @@ signals:
     void textDecoded(const QString& text, float confidence);
     void statsUpdated(float level, float snrDb, bool locked);
     void statsReset();
+    void offsetChanged(float hz);
 private:
     void bind();
     std::unique_ptr<RttyRxBackend> m_backend;

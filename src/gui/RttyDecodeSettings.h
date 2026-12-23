@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
+#include <QVariantMap>
 
 namespace AetherSDR {
 
@@ -87,6 +88,21 @@ public:
         QJsonObject perBackend = o.value("sensitivityByBackend").toObject();
         perBackend[backend] = v;
         o["sensitivityByBackend"] = perBackend;
+        write(o);
+    }
+
+    // A decoder's own settings (the pane's gear menu), as saved; keys are the decoder's.
+    static QVariantMap options(const QString& backend)
+    {
+        return readObj().value("optionsByBackend").toObject().value(backend).toObject().toVariantMap();
+    }
+
+    static void setOptions(const QString& backend, const QVariantMap& options)
+    {
+        QJsonObject o = readObj();
+        QJsonObject perBackend = o.value("optionsByBackend").toObject();
+        perBackend[backend] = QJsonObject::fromVariantMap(options);
+        o["optionsByBackend"] = perBackend;
         write(o);
     }
 
