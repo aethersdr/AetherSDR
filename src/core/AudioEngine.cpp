@@ -1529,6 +1529,10 @@ bool AudioEngine::ensureExternalKiwiSourceDspState(
         }
 #endif
         if (needNnr && m_nnrEnabled && m_nnr && !source->nnr) {
+            // The slice's mode may have changed while the filter was built.
+            if (nnr) {
+                nnr->setModel(Nnr::modelSlotFor(NnrSettings::model(), source->cwMode));
+            }
             source->nnr = std::move(nnr);
         }
 #ifdef HAVE_NVIDIA_AFX
@@ -5496,6 +5500,19 @@ void AudioEngine::setKiwiSdrAudioSourcePan(const QString& sourceId, int pan)
     source->pan = qBound(0, pan, 100);
 }
 
+void AudioEngine::setKiwiSdrAudioSourceCwMode(const QString& sourceId, bool cw)
+{
+    std::lock_guard<std::recursive_mutex> dspLock(m_dspMutex);
+    ExternalRxAudioSourceState* source = externalKiwiSource(sourceId, true);
+    if (!source || source->cwMode == cw) {
+        return;
+    }
+    source->cwMode = cw;
+    if (source->nnr) {
+        source->nnr->setModel(Nnr::modelSlotFor(NnrSettings::model(), cw));
+    }
+}
+
 bool AudioEngine::hasKiwiSdrAudioSource(const QString& sourceId) const
 {
     const QString id = sourceId.trimmed();
@@ -8516,14 +8533,14 @@ void AudioEngine::setNnrModel(int choice)
     const int requested = std::clamp(choice, 0, 1);
     NnrSettings::setModel(requested);
     std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
-    // Kiwi and external sources stay on the voice slots: each follows its own
-    // assigned slice, whose mode this engine does not see.
+    // The legacy Kiwi path has no assigned slice, so it stays on the voice
+    // slot; managed sources follow their own slice's CW flag.
     if (m_kiwiSdrNnr) {
         m_kiwiSdrNnr->setModel(requested);
     }
     for (const auto& source : m_externalKiwiSources) {
         if (source && source->nnr) {
-            source->nnr->setModel(requested);
+            source->nnr->setModel(Nnr::modelSlotFor(requested, source->cwMode));
         }
     }
     applyNnrMainRxSlot();

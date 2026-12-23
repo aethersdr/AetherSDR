@@ -459,8 +459,8 @@ public:
     // Mirror of "the active RX slice is a CW mode" (VoiceModeGate isCwMode),
     // pushed by MainWindow::refreshCwDecodeState() on every active-slice mode
     // change and switch. Callable from any thread; a change re-targets the
-    // main RX's NNR on this object's thread without rebuilding it. Kiwi and
-    // external sources stay on the voice slots: each tracks its own slice.
+    // main RX's NNR on this object's thread without rebuilding it. Managed
+    // Kiwi sources follow their own slice (setKiwiSdrAudioSourceCwMode).
     void setRxModeCw(bool cw);
     bool rxModeCw() const { return m_rxModeIsCw.load(std::memory_order_acquire); }
 
@@ -849,6 +849,9 @@ public slots:
     void setKiwiSdrAudioSourceKeepDuringTx(const QString& sourceId, bool keep);
     void setKiwiSdrAudioSourceResumeHold(const QString& sourceId, int holdMs);
     void setKiwiSdrAudioSourcePan(const QString& sourceId, int pan);
+    // Mirror of "this source's assigned slice is a CW mode" (isCwMode). A
+    // change re-targets the source's NNR without rebuilding it.
+    void setKiwiSdrAudioSourceCwMode(const QString& sourceId, bool cw);
     void setKiwiSdrAudioTransmitMuted(bool muted);
     void removeKiwiSdrAudioSource(const QString& sourceId);
 
@@ -1025,6 +1028,9 @@ private:
         int presentationDelayMs{0};
         bool enabled{false};
         bool muted{false};
+        // Whether this source's own assigned slice is a CW mode, so its NNR
+        // runs the CW-trained slot (Nnr::modelSlotFor).
+        bool cwMode{false};
         // Transmit gating is presentation-only for managed Kiwi sources:
         // the feed, jitter buffer, and DSP keep running through TX, and
         // only the final mix contribution is ramped to zero. With
@@ -1132,7 +1138,8 @@ private:
         ExternalRxAudioSourceState* externalSource) const;
 #endif
     // modelSlot is a WDSP slot: nnrMainRxSlot() for the main RX, the bare
-    // NnrSettings choice for Kiwi and external sources.
+    // NnrSettings choice for the legacy Kiwi path. A managed source's slot is
+    // set from its cwMode when the filter is installed.
     std::unique_ptr<NnrFilter> createNnrFilter(const QString& label, int modelSlot,
         int producerRate = DEFAULT_SAMPLE_RATE) const;
     int nnrMainRxSlot() const;

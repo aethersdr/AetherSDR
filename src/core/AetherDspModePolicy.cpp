@@ -29,10 +29,31 @@ bool aetherDspMixRequiresDisable(const QList<AetherDspSliceAudioState>& slices)
     return false;
 }
 
+bool aetherDspMixRestrictedOnlyByCw(const QList<AetherDspSliceAudioState>& slices)
+{
+    bool restricted = false;
+    for (const AetherDspSliceAudioState& slice : slices) {
+        if (slice.receiving && !slice.muted && slice.gain > 0.0f
+            && aetherDspModeRequiresDisable(slice.mode)) {
+            if (!isCwMode(slice.mode)) {
+                return false;
+            }
+            restricted = true;
+        }
+    }
+    return restricted;
+}
+
+bool aetherDspMethodRunsInCw(QStringView method)
+{
+    return method == QLatin1String("NNR");
+}
+
 AetherDspModePolicy::Action AetherDspModePolicy::update(
-    bool restricted, QStringView enabledMethod)
+    bool restricted, QStringView enabledMethod, bool cwOnly)
 {
     const QString enabled = enabledMethod.toString();
+    const bool exemptHere = restricted && cwOnly && aetherDspMethodRunsInCw(enabled);
     if (restricted != m_restricted) {
         m_restricted = restricted;
         if (!restricted) {
@@ -53,6 +74,16 @@ AetherDspModePolicy::Action AetherDspModePolicy::update(
         m_autoDisabledMethod.clear();
     }
 
+    // A CW-capable method a digital slice switched off comes back once only
+    // CW restricts the mix, and is forgotten once it is seen running there.
+    if (restricted && cwOnly && aetherDspMethodRunsInCw(m_autoDisabledMethod)) {
+        if (exemptHere && enabled == m_autoDisabledMethod) {
+            m_autoDisabledMethod.clear();
+        } else if (enabled.isEmpty() && !m_userOverride) {
+            return {ActionKind::Enable, m_autoDisabledMethod};
+        }
+    }
+
     // Disable any audible method under restriction unless the user chose it
     // there. That covers a restriction that recurs after a restore but before
     // the queued enable is observed (rapid mode churn), and a different method
@@ -60,7 +91,7 @@ AetherDspModePolicy::Action AetherDspModePolicy::update(
     // otherwise keep processing a CW/digital stream. The method disabled last
     // is the one remembered. `!enabled.isEmpty()` already means a method is
     // on, so there is nothing to re-emit once it is off.
-    if (restricted && !m_userOverride && !enabled.isEmpty()) {
+    if (restricted && !m_userOverride && !enabled.isEmpty() && !exemptHere) {
         m_autoDisabledMethod = enabled;
         return {ActionKind::Disable, enabled};
     }

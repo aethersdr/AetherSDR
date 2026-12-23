@@ -6680,6 +6680,8 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
     });
     connect(s, &SliceModel::modeChanged, this, [this, s](const QString&) {
         updateKiwiSdrVirtualTrackingForSlice(s);
+        // Carries the slice's CW state to its Kiwi source's NNR.
+        updateKiwiSdrVirtualAudioControlsForSlice(s);
     });
     connect(s, &SliceModel::filterChanged, this, [this, s](int, int) {
         updateKiwiSdrVirtualTrackingForSlice(s);

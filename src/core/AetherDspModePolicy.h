@@ -16,6 +16,10 @@ struct AetherDspSliceAudioState {
 };
 
 bool aetherDspMixRequiresDisable(const QList<AetherDspSliceAudioState>& slices);
+// True when the mix is restricted and every slice restricting it is CW.
+bool aetherDspMixRestrictedOnlyByCw(const QList<AetherDspSliceAudioState>& slices);
+// NNR has CW-trained models, so it keeps running when only CW restricts.
+bool aetherDspMethodRunsInCw(QStringView method);
 
 class AetherDspModePolicy {
 public:
@@ -30,7 +34,9 @@ public:
         QString method;
     };
 
-    Action update(bool restricted, QStringView enabledMethod);
+    // cwOnly: every slice restricting the mix is CW, which a method that
+    // runs in CW (aetherDspMethodRunsInCw) is exempt from.
+    Action update(bool restricted, QStringView enabledMethod, bool cwOnly = false);
     void noteUserOverride();
 
     bool restricted() const { return m_restricted; }

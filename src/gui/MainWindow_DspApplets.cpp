@@ -447,8 +447,8 @@ void MainWindow::updateAetherDspModePolicy()
     }
 
     const bool restricted = aetherDspMixRequiresDisable(sliceStates);
-    const AetherDspModePolicy::Action action =
-        m_aetherDspModePolicy.update(restricted, activeAetherDspMethod());
+    const AetherDspModePolicy::Action action = m_aetherDspModePolicy.update(
+        restricted, activeAetherDspMethod(), aetherDspMixRestrictedOnlyByCw(sliceStates));
     if (action.kind == AetherDspModePolicy::ActionKind::Disable) {
         qCInfo(lcAudio).noquote()
             << "AetherDSP: disabling" << action.method
@@ -457,7 +457,8 @@ void MainWindow::updateAetherDspModePolicy()
     } else if (action.kind == AetherDspModePolicy::ActionKind::Enable) {
         qCInfo(lcAudio).noquote()
             << "AetherDSP: restoring" << action.method
-            << "after all audible slices returned to compatible modes";
+            << (restricted ? "because only CW restricts the mix and it runs in CW"
+                           : "after all audible slices returned to compatible modes");
         setAetherDspMethodEnabled(action.method, true);
     }
 }

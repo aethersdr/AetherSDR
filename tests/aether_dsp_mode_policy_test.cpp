@@ -144,28 +144,98 @@ int main()
            }));
 
     // An Icom and an HL2 spell upper-side CW "CWU". The suite must come off
-    // there exactly as it does for "CW" — NNR most of all, since it attenuates
-    // a steady carrier by ~28 dB.
+    // there exactly as it does for "CW".
     expect("audible CWU slice restricts mixed stream",
            aetherDspMixRequiresDisable({
                {QStringLiteral("USB"), false, 50.0f},
                {QStringLiteral("CWU"), false, 50.0f},
            }));
 
-    // The policy is method-agnostic, so NNR rides the same path as the six
-    // older methods: auto-disabled when an audible slice turns to CW or a
-    // digital mode, and restored when every slice is back on voice.
+    // A digital slice restricts NNR like the six older methods: auto-disabled,
+    // and restored when every slice is back on voice.
     {
         AetherDspModePolicy nnrPolicy;
         AetherDspModePolicy::Action a =
             nnrPolicy.update(true, QStringLiteral("NNR"));
-        expect("CW disables NNR",
+        expect("a digital slice disables NNR",
                a.kind == AetherDspModePolicy::ActionKind::Disable
                    && a.method == QStringLiteral("NNR"));
         a = nnrPolicy.update(false, QString());
         expect("returning to voice restores NNR",
                a.kind == AetherDspModePolicy::ActionKind::Enable
                    && a.method == QStringLiteral("NNR"));
+    }
+
+    // NNR has CW-trained models, so a mix restricted only by CW leaves it
+    // running; every other method still comes off there.
+    for (const QString& cwMode :
+         {QStringLiteral("CW"), QStringLiteral("CWU"), QStringLiteral("CWL")}) {
+        const QList<AetherDspSliceAudioState> cwMix{
+            {QStringLiteral("USB"), false, 50.0f},
+            {cwMode, false, 50.0f},
+        };
+        expect(qPrintable(cwMode + QStringLiteral(" alone restricts only by CW")),
+               aetherDspMixRequiresDisable(cwMix) && aetherDspMixRestrictedOnlyByCw(cwMix));
+        for (const QString& method :
+             {QStringLiteral("NR2"), QStringLiteral("NR4"), QStringLiteral("MNR"),
+              QStringLiteral("DFNR"), QStringLiteral("RN2"), QStringLiteral("BNR"),
+              QStringLiteral("NNR")}) {
+            AetherDspModePolicy cwPolicy;
+            cwPolicy.update(false, method, false);
+            const AetherDspModePolicy::Action a = cwPolicy.update(
+                aetherDspMixRequiresDisable(cwMix), method,
+                aetherDspMixRestrictedOnlyByCw(cwMix));
+            if (method == QStringLiteral("NNR")) {
+                expect(qPrintable(cwMode + QStringLiteral(" leaves NNR running")),
+                       a.kind == AetherDspModePolicy::ActionKind::None);
+                expect(qPrintable(cwMode + QStringLiteral(" NNR returns to voice untouched")),
+                       cwPolicy.update(false, method, false).kind
+                           == AetherDspModePolicy::ActionKind::None);
+            } else {
+                expect(qPrintable(cwMode + u' ' + method + QStringLiteral(" still auto-disables")),
+                       a.kind == AetherDspModePolicy::ActionKind::Disable
+                           && a.method == method);
+            }
+        }
+    }
+    expect("CW beside an audible digital slice is not CW-only",
+           !aetherDspMixRestrictedOnlyByCw({
+               {QStringLiteral("CW"), false, 50.0f},
+               {QStringLiteral("DIGU"), false, 50.0f},
+           }));
+    expect("CW beside a muted digital slice is CW-only",
+           aetherDspMixRestrictedOnlyByCw({
+               {QStringLiteral("CW"), false, 50.0f},
+               {QStringLiteral("DIGU"), true, 50.0f},
+           }));
+    expect("an unrestricted voice mix is not CW-only",
+           !aetherDspMixRestrictedOnlyByCw({{QStringLiteral("USB"), false, 50.0f}}));
+
+    // A digital slice disables NNR; once only CW restricts the mix, NNR comes
+    // back, and is forgotten after it is seen running there.
+    {
+        AetherDspModePolicy p;
+        p.update(false, QStringLiteral("NNR"), false);
+        AetherDspModePolicy::Action a = p.update(true, QStringLiteral("NNR"), false);
+        expect("CW + digital disables NNR",
+               a.kind == AetherDspModePolicy::ActionKind::Disable);
+        a = p.update(true, {}, true);
+        expect("digital muted, CW remaining restores NNR",
+               a.kind == AetherDspModePolicy::ActionKind::Enable
+                   && a.method == QStringLiteral("NNR"));
+        p.update(true, QStringLiteral("NNR"), true);
+        expect("NNR seen running in CW clears the restore memory",
+               p.methodForPersistence(QStringLiteral("NNR")) == QStringLiteral("NNR")
+                   && p.update(false, QStringLiteral("NNR"), false).kind
+                          == AetherDspModePolicy::ActionKind::None);
+    }
+    // Switched off by hand in CW, NNR stays off.
+    {
+        AetherDspModePolicy p;
+        p.update(true, QStringLiteral("NNR"), true);
+        p.noteUserOverride();
+        expect("manual NNR off in CW is not undone",
+               p.update(true, {}, true).kind == AetherDspModePolicy::ActionKind::None);
     }
 
     AetherDspModePolicy policy;

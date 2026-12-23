@@ -2,7 +2,7 @@
 // is in a CW mode and the voice slots (0/1) otherwise, as PowerSDR's NR5/NR6
 // do. The operator's Standard/Premium choice is what nnrModel() reports and
 // what NnrSettings persists; the CW offset never leaks into either. A managed
-// Kiwi source follows its own slice, so it stays on the voice slots.
+// Kiwi source follows its own slice's CW flag, independent of the main RX.
 //
 // Socket-free: drives the real processMixedRxAudioData() against a QBuffer
 // sink. No audio device, socket, radio transport, hardware or transmitter.
@@ -190,9 +190,33 @@ int main(int argc, char** argv)
           "an NNR enabled in CW is built on the CW Premium slot");
     check(engine.nnrModel() == 1, "and reports Premium");
 
-    // A managed Kiwi source keeps the voice slot of the same choice.
-    check(Access::externalSourceSlot(engine, QStringLiteral("cw-kiwi"), block) == 1,
-          "a managed Kiwi source stays on voice Premium while the main RX is in CW");
+    // A managed Kiwi source follows its own slice, not the main RX.
+    const QString kiwi = QStringLiteral("cw-kiwi");
+    check(Access::externalSourceSlot(engine, kiwi, block) == 1,
+          "a Kiwi source on a voice slice stays on voice Premium while the main RX is in CW");
+    engine.setKiwiSdrAudioSourceCwMode(kiwi, true);
+    check(Access::externalSourceSlot(engine, kiwi, block) == 3,
+          "its slice entering CW moves the Kiwi source to CW Premium");
+    engine.setRxModeCw(false);
+    pump();
+    check(Access::mainNnrAppliedSlot(engine) == 1, "the main RX back in voice runs voice Premium");
+    check(Access::externalSourceSlot(engine, kiwi, block) == 3,
+          "while the Kiwi source on its CW slice stays on CW Premium");
+    engine.setNnrModel(0);
+    pump();
+    check(Access::mainNnrAppliedSlot(engine) == 0, "Standard puts the voice main RX on slot 0");
+    check(Access::externalSourceSlot(engine, kiwi, block) == 2,
+          "and the CW Kiwi source on CW Standard");
+    engine.setKiwiSdrAudioSourceCwMode(kiwi, false);
+    check(Access::externalSourceSlot(engine, kiwi, block) == 0,
+          "its slice leaving CW returns the Kiwi source to voice Standard");
+
+    // A source whose slice is already CW gets the CW slot when its filter is
+    // first installed.
+    const QString kiwiCw = QStringLiteral("cw-kiwi-preset");
+    engine.setKiwiSdrAudioSourceCwMode(kiwiCw, true);
+    check(Access::externalSourceSlot(engine, kiwiCw, block) == 2,
+          "a Kiwi source flagged CW before its NNR exists starts on CW Standard");
 
     Access::detachMemoryOutput(engine);
     engine.setNnrEnabled(false);
