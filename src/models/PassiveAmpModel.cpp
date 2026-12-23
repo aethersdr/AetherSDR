@@ -178,6 +178,13 @@ QJsonObject PassiveAmpConfig::toJson() const
     obj[QStringLiteral("BandNominalWatts")] = nominals;
     obj[QStringLiteral("UncoveredBands")] = QJsonArray::fromStringList(uncoveredBands);
     obj[QStringLiteral("InLine")] = inLine;
+    if (!radio.isEmpty()) {
+        QJsonObject r;
+        r[QStringLiteral("Family")] = radio.family;
+        r[QStringLiteral("RadioId")] = radio.radioId;
+        r[QStringLiteral("Name")] = radio.name;
+        obj[QStringLiteral("Radio")] = r;
+    }
     return obj;
 }
 
@@ -214,6 +221,13 @@ PassiveAmpConfig PassiveAmpConfig::fromJson(const QJsonObject& obj)
         }
     }
     c.inLine = obj.value(QStringLiteral("InLine")).toBool(true);
+    // Settings without a radio bind to the first radio connected.
+    const QJsonObject r = obj.value(QStringLiteral("Radio")).toObject();
+    const QString radioId = r.value(QStringLiteral("RadioId")).toString();
+    if (!radioId.isEmpty()) {
+        c.radio = {r.value(QStringLiteral("Family")).toString(), radioId,
+                   r.value(QStringLiteral("Name")).toString()};
+    }
     return c;
 }
 
@@ -227,22 +241,25 @@ bool PassiveAmpConfig::operator==(const PassiveAmpConfig& o) const
         && maxOutputWatts == o.maxOutputWatts && maxInputWatts == o.maxInputWatts
         && defaultGain == o.defaultGain && bandGain == o.bandGain
         && bandNominalWatts == o.bandNominalWatts && a == b
-        && inLine == o.inLine;
+        && inLine == o.inLine && radio == o.radio;
 }
 
 PassiveAmpEstimate estimatePassiveAmpOutput(const PassiveAmpConfig& config,
                                             const QString& band,
                                             double radioForwardWatts,
-                                            std::optional<double> measuredWatts)
+                                            std::optional<double> measuredWatts,
+                                            std::optional<double> peakDriveWatts)
 {
     PassiveAmpEstimate e;
     const double drive = std::isfinite(radioForwardWatts) ? std::max(0.0, radioForwardWatts) : 0.0;
+    const double flagDrive = peakDriveWatts && std::isfinite(*peakDriveWatts)
+        ? std::max(drive, *peakDriveWatts) : drive;
     if (!config.inLine) {
         e.unavailableReason = QStringLiteral("Bypassed");
         return e;
     }
     // The amplifier's input sees the drive on every band while it is in line.
-    e.inputAboveMaximum = positiveFinite(config.maxInputWatts) && drive > config.maxInputWatts;
+    e.inputAboveMaximum = positiveFinite(config.maxInputWatts) && flagDrive > config.maxInputWatts;
     if (const QString why = config.invalidReason(); !why.isEmpty()) {
         e.unavailableReason = why;
         return e;
@@ -263,9 +280,10 @@ PassiveAmpEstimate estimatePassiveAmpOutput(const PassiveAmpConfig& config,
         e.overNominal = e.watts > config.nominalForBand(band);
         return e;
     }
-    const double uncapped = drive * std::pow(10.0, e.gain.db / 10.0);
-    e.saturated = uncapped > config.maxOutputWatts;
-    e.watts = e.saturated ? config.maxOutputWatts : uncapped;
+    const double linearGain = std::pow(10.0, e.gain.db / 10.0);
+    const double uncapped = drive * linearGain;
+    e.saturated = flagDrive * linearGain > config.maxOutputWatts;
+    e.watts = std::min(uncapped, config.maxOutputWatts);
     e.overNominal = e.watts > config.nominalForBand(band);
     return e;
 }
@@ -401,6 +419,7 @@ PassiveAmpConfig applyPassiveAmpPreset(const PassiveAmpConfig& base, const Passi
     PassiveAmpConfig c = preset.config;
     c.name = base.name.isEmpty() ? preset.displayName : base.name;
     c.inLine = base.inLine;
+    c.radio = base.radio;
     c.presetId = preset.id;
     return c;
 }
@@ -408,6 +427,20 @@ PassiveAmpConfig applyPassiveAmpPreset(const PassiveAmpConfig& base, const Passi
 PassiveAmpModel::PassiveAmpModel(QObject* parent)
     : QObject(parent)
 {
+    m_clock.start();
+    m_peakExpiry.setSingleShot(true);
+    m_peakExpiry.setInterval(static_cast<int>(kDrivePeakHoldMs) + 1);
+    connect(&m_peakExpiry, &QTimer::timeout, this, &PassiveAmpModel::estimateChanged);
+}
+
+qint64 PassiveAmpModel::nowMs() const
+{
+    return m_nowMs ? m_nowMs() : m_clock.elapsed();
+}
+
+void PassiveAmpModel::setClock(std::function<qint64()> nowMs)
+{
+    m_nowMs = std::move(nowMs);
 }
 
 void PassiveAmpModel::setPresent(bool present)
@@ -416,8 +449,44 @@ void PassiveAmpModel::setPresent(bool present)
         return;
     }
     m_present = present;
+    bindIfUnbound();
     emit stateChanged();
     emit estimateChanged();
+}
+
+void PassiveAmpModel::setConnectedRadio(const PassiveAmpRadio& radio)
+{
+    if (radio == m_connectedRadio) {
+        return;
+    }
+    m_connectedRadio = radio;
+    bindIfUnbound();
+    emit stateChanged();
+    emit estimateChanged();
+}
+
+bool PassiveAmpModel::otherRadioConnected() const
+{
+    return !m_connectedRadio.isEmpty() && !m_config.radio.isEmpty()
+        && !m_config.radio.sameRadio(m_connectedRadio);
+}
+
+bool PassiveAmpModel::bindToConnectedRadio()
+{
+    if (m_connectedRadio.isEmpty()) {
+        return false;
+    }
+    PassiveAmpConfig c = m_config;
+    c.radio = m_connectedRadio;
+    setConfig(c);
+    return true;
+}
+
+void PassiveAmpModel::bindIfUnbound()
+{
+    if (m_present && m_config.radio.isEmpty() && !m_connectedRadio.isEmpty()) {
+        bindToConnectedRadio();
+    }
 }
 
 void PassiveAmpModel::setConfig(const PassiveAmpConfig& config)
@@ -468,6 +537,32 @@ void PassiveAmpModel::setRadioForward(double watts, double swr, bool swrValid)
     emit estimateChanged();
 }
 
+double PassiveAmpModel::heldDrivePeakWatts() const
+{
+    if (m_peakAtMs < 0 || nowMs() - m_peakAtMs > kDrivePeakHoldMs) {
+        return 0.0;
+    }
+    return m_peakWatts;
+}
+
+void PassiveAmpModel::setRadioForwardInstant(double watts)
+{
+    const double w = std::isfinite(watts) ? std::max(0.0, watts) : 0.0;
+    const double held = heldDrivePeakWatts();
+    if (w < held) {
+        return;
+    }
+    const PassiveAmpEstimate before = estimate();
+    m_peakWatts = w;
+    m_peakAtMs = nowMs();
+    m_peakExpiry.start();
+    const PassiveAmpEstimate after = estimate();
+    if (after.inputAboveMaximum != before.inputAboveMaximum
+        || after.saturated != before.saturated) {
+        emit estimateChanged();
+    }
+}
+
 void PassiveAmpModel::setMeasuredOutput(double watts)
 {
     if (!std::isfinite(watts) || watts < 0.0) {
@@ -499,7 +594,24 @@ std::optional<double> PassiveAmpModel::freshMeasurement() const
 
 PassiveAmpEstimate PassiveAmpModel::estimate() const
 {
-    return estimatePassiveAmpOutput(m_config, m_band, m_radioWatts, freshMeasurement());
+    if (otherRadioConnected()) {
+        PassiveAmpEstimate e;
+        e.unavailableReason = QStringLiteral("Set up for %1, not the connected radio")
+            .arg(m_config.radio.name.isEmpty() ? m_config.radio.radioId : m_config.radio.name);
+        return e;
+    }
+    return estimatePassiveAmpOutput(m_config, m_band, m_radioWatts, freshMeasurement(),
+                                    heldDrivePeakWatts());
+}
+
+double PassiveAmpModel::outputWattsForDrive(double radioForwardWatts) const
+{
+    if (otherRadioConnected()) {
+        return 0.0;
+    }
+    const PassiveAmpEstimate e = estimatePassiveAmpOutput(m_config, m_band, radioForwardWatts,
+                                                          freshMeasurement());
+    return e.available ? e.watts : 0.0;
 }
 
 bool PassiveAmpModel::estimating() const
@@ -528,6 +640,7 @@ void PassiveAmpModel::loadFromSettings()
     if (changed) {
         emit configChanged();
     }
+    bindIfUnbound();
     if (presentChanged) {
         emit stateChanged();
     } else {

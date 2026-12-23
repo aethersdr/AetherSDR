@@ -581,7 +581,9 @@ The page has these fields:
 - **Maximum output**: where the amplifier saturates. The reading never goes
   above it.
 - **Maximum input**: the most drive the amplifier accepts. Drive above it is
-  flagged in the applet. AetherSDR does not limit the drive.
+  flagged in the applet, judged on the highest forward-power sample of the
+  last second so that short SSB peaks count. AetherSDR does not limit the
+  drive.
 - **Gain**: the gain in dB on every covered band without a value of its own.
 - **Bands**: untick a band the amplifier does not cover; there is no output reading
   on it and the meters show the radio's own power. Each band can have its own
@@ -590,13 +592,20 @@ The page has these fields:
 
 Every change is saved as you make it. **Remove** clears the entry.
 
+The amplifier is set up for one radio: the radio connected when you add it,
+or the first one connected after. The page names it. With another radio
+connected there is no estimate and the meters show that radio's own power;
+**Use with the connected radio** moves the amplifier to it.
+
 ### What the meters show
 
-The TX meters show the amplifier's output as a plain number. That reading
-is calculated from the radio's forward power and the gain, capped at the
-maximum output, not measured; near full drive an amplifier compresses, so
-it is least accurate there. Hover over a meter, or ask a screen reader, to
-hear how the figure was obtained.
+The TX meters show the amplifier's output, and the reading looks like any
+other reading: nothing on the meter face marks it. It is calculated from the
+radio's forward power and the gain, capped at the maximum output, not
+measured; near full drive an amplifier compresses, so it is least accurate
+there. The meter's tooltip and its spoken description say it is estimated.
+A TMate 2 shows the same figure, with the nominal output as the full scale
+of its power bar.
 
 The SWR is the radio's own, measured at the amplifier's input. It says
 nothing about the antenna behind the amplifier; the meter's tooltip says so.
@@ -619,7 +628,11 @@ The **Passive Amplifier** applet in the **Amplifiers** category shows:
 - The radio's drive against the maximum input, and the SWR at the
   amplifier input.
 - Warnings: drive above the maximum input, output capped at the maximum
-  (saturated), or output above the nominal.
+  (saturated), or output above the nominal. The first two use the highest
+  forward-power sample of the last second, so a short peak shows them for
+  about a second.
+- With another radio connected than the one it is set up for, which radio
+  that is, in place of an output.
 
 ### Calibrate the gain
 
@@ -763,7 +776,9 @@ reading in its place.
 Check, in the **Passive Amplifier** applet, that it says **In line** and
 shows an output. With **No output reading**, the reason follows: the band is
 unticked on the Peripherals page, the transmit frequency is outside every
-amplifier band, or the maximum output is below the nominal output. An
+amplifier band, the maximum output is below the nominal output, or the
+amplifier is set up for another radio (**Use with the connected radio** on
+the Peripherals page moves it). An
 amplifier that reports its own power, if one is connected, takes the meters
 first.
 

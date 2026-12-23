@@ -5,6 +5,7 @@
 #include <QTimer>
 #include <QElapsedTimer>
 #include <QPixmap>
+#include <QString>
 
 #include "AnalogMeterFaceTheme.h"
 #include "SharedTxMeterSelection.h"
@@ -190,6 +191,7 @@ private:
     // on every RadioModel::infoChanged, most of which carry no scale-relevant
     // change, and this forces a needle-target recompute plus repaint.
     TxPowerQualifier m_txQualifier{TxPowerQualifier::None};
+    QString m_unqualifiedDescription;  // restored when the qualifier is cleared
     int  m_lastMaxWatts{-1};
     bool m_lastHasAmplifier{false};
     bool m_havePowerScale{false};

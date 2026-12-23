@@ -8,8 +8,10 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QVector>
 
+#include <functional>
 #include <optional>
 
 namespace AetherSDR {
@@ -35,6 +37,25 @@ struct PassiveAmpGain {
     bool operator!=(const PassiveAmpGain& o) const { return !(*this == o); }
 };
 
+// The radio a passive amplifier is set up for: the radio's settings scope
+// (family and canonical id) and a name to show. Empty: not yet bound.
+struct PassiveAmpRadio {
+    QString family;
+    QString radioId;
+    QString name;
+
+    bool isEmpty() const { return radioId.isEmpty(); }
+    bool sameRadio(const PassiveAmpRadio& o) const
+    {
+        return !radioId.isEmpty() && family == o.family && radioId == o.radioId;
+    }
+    bool operator==(const PassiveAmpRadio& o) const
+    {
+        return family == o.family && radioId == o.radioId && name == o.name;
+    }
+    bool operator!=(const PassiveAmpRadio& o) const { return !(*this == o); }
+};
+
 // An external power amplifier with no data link: nothing reports its output,
 // so the client estimates it from the radio's forward power, a gain in dB and
 // the amplifier's limits. Display only: nothing here changes what is sent.
@@ -49,6 +70,7 @@ struct PassiveAmpConfig {
     QMap<QString, double> bandNominalWatts;  // per-band override, band key -> W
     QStringList uncoveredBands;    // bands the amplifier does not cover
     bool inLine{true};             // false: bypassed
+    PassiveAmpRadio radio;         // the radio it is set up for
 
     // Empty when the limits make sense; otherwise why no estimate is made.
     QString invalidReason() const;
@@ -85,11 +107,14 @@ const QStringList& passiveAmpBandKeys();
 QString passiveAmpBandForMhz(double mhz);
 
 // `measuredWatts`, when given, is a fresh measurement of the output and wins
-// over the estimate.
+// over the estimate. `peakDriveWatts`, when given, is the highest recent raw
+// forward sample: the input-above-maximum and saturated flags use it, the
+// output figure does not.
 PassiveAmpEstimate estimatePassiveAmpOutput(const PassiveAmpConfig& config,
                                             const QString& band,
                                             double radioForwardWatts,
-                                            std::optional<double> measuredWatts = std::nullopt);
+                                            std::optional<double> measuredWatts = std::nullopt,
+                                            std::optional<double> peakDriveWatts = std::nullopt);
 
 // A preset is data (resources/passiveamp/presets.json), not code: one entry
 // per amplifier model with where its numbers come from.
@@ -114,7 +139,7 @@ struct PassiveAmpPreset {
 QVector<PassiveAmpPreset> parsePassiveAmpPresets(const QByteArray& json, QString* error);
 
 // The preset's numbers on top of `base`; the name is kept unless empty, and
-// the in-line state is kept.
+// the in-line state and the radio are kept.
 PassiveAmpConfig applyPassiveAmpPreset(const PassiveAmpConfig& base,
                                        const PassiveAmpPreset& preset);
 
@@ -139,6 +164,11 @@ public:
     // Nominal output on the current band (the default nominal off-band).
     double nominalOnBand() const { return m_config.nominalForBand(m_band); }
     void setRadioForward(double watts, double swr, bool swrValid);
+    // Every raw forward-power sample. The overdrive and saturation flags use
+    // the highest one of the last kDrivePeakHoldMs, so SSB peaks count.
+    void setRadioForwardInstant(double watts);
+    static constexpr qint64 kDrivePeakHoldMs = 1000;
+    double heldDrivePeakWatts() const;
     double radioForwardWatts() const { return m_radioWatts; }
     double radioSwr() const { return m_radioSwr; }
     bool radioSwrValid() const { return m_radioSwrValid; }
@@ -151,8 +181,23 @@ public:
     static constexpr qint64 kMeasuredFreshMs = 1500;
 
     PassiveAmpEstimate estimate() const;
+    // The output for one raw forward sample, for a consumer that does its own
+    // ballistics; a fresh measurement still wins. 0 when there is no estimate.
+    double outputWattsForDrive(double radioForwardWatts) const;
     // True when the shared TX meters should show this amplifier's output.
     bool estimating() const;
+
+    // The connected radio; an empty id means none. An amplifier present and
+    // not yet bound binds to the first radio connected. While another radio
+    // is connected there is no estimate and the meters keep the radio's path.
+    void setConnectedRadio(const PassiveAmpRadio& radio);
+    const PassiveAmpRadio& connectedRadio() const { return m_connectedRadio; }
+    bool otherRadioConnected() const;
+    // Sets the amplifier up for the connected radio. False when none is.
+    bool bindToConnectedRadio();
+
+    // Milliseconds of a monotonic clock; tests replace it.
+    void setClock(std::function<qint64()> nowMs);
 
     void loadFromSettings();
     void clearSettings();
@@ -169,6 +214,8 @@ signals:
 private:
     std::optional<double> freshMeasurement() const;
     void emitStateIfChanged(bool wasEstimating);
+    void bindIfUnbound();
+    qint64 nowMs() const;
 
     PassiveAmpConfig m_config;
     bool m_present{false};
@@ -178,6 +225,12 @@ private:
     bool m_radioSwrValid{false};
     std::optional<double> m_measuredWatts;
     QElapsedTimer m_measuredStamp;
+    PassiveAmpRadio m_connectedRadio;
+    double m_peakWatts{0.0};
+    qint64 m_peakAtMs{-1};
+    QTimer m_peakExpiry;
+    QElapsedTimer m_clock;
+    std::function<qint64()> m_nowMs;
 };
 
 } // namespace AetherSDR

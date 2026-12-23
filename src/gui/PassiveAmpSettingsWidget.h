@@ -7,11 +7,14 @@
 #include <QVector>
 #include <QWidget>
 
+#include <functional>
+
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
+class QPushButton;
 
 namespace AetherSDR {
 
@@ -40,6 +43,8 @@ public:
     QCheckBox* bandCoveredCheck(const QString& band) const { return m_bandCovered.value(band); }
     QDoubleSpinBox* bandNominalSpin(const QString& band) const { return m_bandNominal.value(band); }
     QLineEdit* nameEdit() const { return m_nameEdit; }
+    QLabel* radioLabel() const { return m_radioLabel; }
+    QPushButton* bindRadioButton() const { return m_bindRadioButton; }
 
     // Re-reads the model into the fields.
     void reload();
@@ -57,6 +62,8 @@ private:
 
     QComboBox* m_presetCombo{nullptr};
     QLabel* m_provenanceLabel{nullptr};
+    QLabel* m_radioLabel{nullptr};
+    QPushButton* m_bindRadioButton{nullptr};
     QLineEdit* m_nameEdit{nullptr};
     QDoubleSpinBox* m_nominalSpin{nullptr};
     QDoubleSpinBox* m_maxOutputSpin{nullptr};

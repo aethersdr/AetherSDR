@@ -45,4 +45,19 @@ inline SharedTxMeterSelection selectSharedTxMeters(int radioMaxWatts, bool ampli
     return {SharedTxMeterSource::Radio, radioMaxWatts, false};
 }
 
+// TMate 2 power bargraph full scale: 2000 W with the radio-integrated
+// amplifier operating, the passive amplifier's nominal output while it is
+// the source, else 100 W.
+inline float tmate2TxFullScaleWatts(const SharedTxMeterSelection& selection,
+                                    bool radioAmplifierOperating)
+{
+    if (radioAmplifierOperating) {
+        return 2000.0f;
+    }
+    if (selection.source == SharedTxMeterSource::PassiveAmplifier && selection.maxWatts > 0) {
+        return static_cast<float>(selection.maxWatts);
+    }
+    return 100.0f;
+}
+
 } // namespace AetherSDR

@@ -9,8 +9,10 @@
 #include <QFile>
 #include <QGridLayout>
 #include <QGroupBox>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 
@@ -90,8 +92,9 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
 
     auto* intro = new QLabel(tr(
         "An amplifier with no data link. AetherSDR estimates its output from the radio's "
-        "forward power and the gain below, and shows it on the TX meters marked as "
-        "estimated. Nothing here changes what the radio transmits."), this);
+        "forward power and the gain below, and shows it on the TX meters. The reading "
+        "looks like any other; its tooltip and spoken description say it is estimated. "
+        "Nothing here changes what the radio transmits."), this);
     intro->setWordWrap(true);
     vbox->addWidget(intro);
 
@@ -123,6 +126,25 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
     m_provenanceLabel->setObjectName(QStringLiteral("passiveAmpProvenance"));
     m_provenanceLabel->setWordWrap(true);
     form->addWidget(m_provenanceLabel, row++, 1);
+
+    m_radioLabel = new QLabel(this);
+    m_radioLabel->setObjectName(QStringLiteral("passiveAmpRadio"));
+    m_radioLabel->setWordWrap(true);
+    m_bindRadioButton = new QPushButton(tr("Use with the connected radio"), this);
+    m_bindRadioButton->setObjectName(QStringLiteral("passiveAmpBindRadio"));
+    m_bindRadioButton->setAccessibleName(tr("Use the passive amplifier with the connected radio"));
+    m_bindRadioButton->setAccessibleDescription(tr(
+        "The estimate is made only while the radio it is set up for is connected."));
+    m_bindRadioButton->setToolTip(m_bindRadioButton->accessibleDescription());
+    auto* radioRow = new QHBoxLayout;
+    radioRow->addWidget(m_radioLabel, 1);
+    radioRow->addWidget(m_bindRadioButton);
+    form->addLayout(radioRow, row++, 1);
+    connect(m_bindRadioButton, &QPushButton::clicked, this, [this]() {
+        if (m_model) {
+            m_model->bindToConnectedRadio();
+        }
+    });
 
     m_nameEdit = new QLineEdit(this);
     m_nameEdit->setObjectName(QStringLiteral("passiveAmpNameEdit"));
@@ -240,6 +262,7 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
     });
     if (m_model) {
         connect(m_model, &PassiveAmpModel::configChanged, this, &PassiveAmpSettingsWidget::reload);
+        connect(m_model, &PassiveAmpModel::stateChanged, this, &PassiveAmpSettingsWidget::updateNotes);
     }
     reload();
 }
@@ -291,6 +314,11 @@ void PassiveAmpSettingsWidget::choosePreset(int index)
     }
     const QString id = m_presetCombo->itemData(index).toString();
     PassiveAmpConfig c = m_model->config();
+    // A name the outgoing preset filled in is not the user's.
+    if (const PassiveAmpPreset* outgoing = presetById(c.presetId);
+        outgoing && c.name == outgoing->displayName) {
+        c.name.clear();
+    }
     if (const PassiveAmpPreset* preset = presetById(id)) {
         c = applyPassiveAmpPreset(c, *preset);
     } else {
@@ -349,6 +377,22 @@ void PassiveAmpSettingsWidget::updateNotes()
              "wattmeter, then enter it here.").arg(passiveAmpGainSourceText(c.defaultGain))
         : tr("Gain: %1.").arg(passiveAmpGainSourceText(c.defaultGain)));
     setNote(m_validityLabel, c.invalidReason());
+
+    const PassiveAmpRadio& connected = m_model->connectedRadio();
+    const auto radioName = [](const PassiveAmpRadio& r) {
+        return r.name.isEmpty() ? r.radioId : r.name;
+    };
+    QString radioText;
+    if (c.radio.isEmpty()) {
+        radioText = tr("Set up for the first radio connected.");
+    } else if (m_model->otherRadioConnected()) {
+        radioText = tr("Set up for %1. The connected radio, %2, shows its own power.")
+            .arg(radioName(c.radio), radioName(connected));
+    } else {
+        radioText = tr("Set up for %1.").arg(radioName(c.radio));
+    }
+    setNote(m_radioLabel, radioText);
+    m_bindRadioButton->setEnabled(!connected.isEmpty() && !c.radio.sameRadio(connected));
 }
 
 } // namespace AetherSDR

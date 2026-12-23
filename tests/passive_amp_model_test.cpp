@@ -198,6 +198,7 @@ void settingsRoundTrip()
     c.bandNominalWatts.insert(QStringLiteral("10m"), 90.0);
     c.uncoveredBands = {QStringLiteral("60m"), QStringLiteral("6m")};
     c.inLine = false;
+    c.radio = {QStringLiteral("hl2"), QStringLiteral("00:1C:C0:A2:13:DD"), QStringLiteral("HL2")};
     report("json: config round trip", PassiveAmpConfig::fromJson(c.toJson()) == c);
 
     {
@@ -334,6 +335,150 @@ void presets()
     report("presets: unknown band is rejected", parsePassiveAmpPresets(badBand, &error).isEmpty());
 }
 
+PassiveAmpRadio hl2Radio()
+{
+    return {QStringLiteral("hl2"), QStringLiteral("00:1C:C0:A2:13:DD"), QStringLiteral("HL2 bench")};
+}
+
+PassiveAmpRadio flexRadio()
+{
+    return {QStringLiteral("flex"), QStringLiteral("1234-5678-9012-3456"), QStringLiteral("FLEX-6600")};
+}
+
+void drivePeakHold()
+{
+    qint64 now = 0;
+    PassiveAmpModel model;
+    model.setClock([&now]() { return now; });
+    model.setConfig(referenceConfig());
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(3.0, 1.2, true);
+    report("peak: averaged drive alone raises no flag",
+           !model.estimate().inputAboveMaximum && !model.estimate().saturated);
+    QSignalSpy changed(&model, &PassiveAmpModel::estimateChanged);
+    model.setRadioForwardInstant(6.0);
+    const PassiveAmpEstimate peak = model.estimate();
+    report("peak: a raw sample above the maximum input is flagged", peak.inputAboveMaximum,
+           num(model.heldDrivePeakWatts()));
+    report("peak: the same sample flags saturation", peak.saturated);
+    report("peak: the output figure stays on the averaged drive",
+           near(peak.watts, 3.0 * std::pow(10.0, 1.4), 1e-6), num(peak.watts));
+    report("peak: a flag change is signalled", changed.count() >= 1);
+    now = 900;
+    model.setRadioForwardInstant(2.0);
+    report("peak: held within the hold time", model.estimate().inputAboveMaximum
+           && near(model.heldDrivePeakWatts(), 6.0));
+    now = 900 + PassiveAmpModel::kDrivePeakHoldMs;
+    report("peak: released after the hold time", !model.estimate().inputAboveMaximum
+           && !model.estimate().saturated, num(model.heldDrivePeakWatts()));
+    model.setRadioForwardInstant(2.0);
+    report("peak: a later low sample is the new hold", near(model.heldDrivePeakWatts(), 2.0)
+           && !model.estimate().inputAboveMaximum);
+}
+
+void rawDriveOutput()
+{
+    PassiveAmpModel model;
+    model.setConfig(referenceConfig());
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(1.0, 1.2, true);
+    report("raw: output for a raw sample, not the averaged drive",
+           near(model.outputWattsForDrive(4.0), 4.0 * std::pow(10.0, 1.4), 1e-6)
+           && near(model.estimate().watts, std::pow(10.0, 1.4), 1e-6),
+           num(model.outputWattsForDrive(4.0)));
+    report("raw: capped at the maximum output", near(model.outputWattsForDrive(10.0), 125.0));
+    model.setMeasuredOutput(88.0);
+    report("raw: a fresh measurement still wins", near(model.outputWattsForDrive(4.0), 88.0));
+    model.clearMeasuredOutput();
+    model.setInLine(false);
+    report("raw: bypassed gives 0", model.outputWattsForDrive(4.0) == 0.0);
+}
+
+void radioBinding()
+{
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+    PassiveAmpModel model;
+    model.setConfig(referenceConfig());
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.2, true);
+    model.setConnectedRadio(hl2Radio());
+    report("bind: not bound while not present", model.config().radio.isEmpty());
+    model.setPresent(true);
+    report("bind: adding it binds to the connected radio", model.config().radio == hl2Radio());
+    const QJsonObject stored = PeripheralSettings::deviceObject(QLatin1String(PassiveAmpModel::kSettingsGroup));
+    report("bind: the radio is persisted",
+           stored.value(QStringLiteral("Radio")).toObject().value(QStringLiteral("RadioId")).toString()
+               == hl2Radio().radioId);
+    report("bind: same radio estimates", model.estimating() && model.estimate().available);
+
+    model.setConnectedRadio(flexRadio());
+    report("bind: another radio gives no passive source",
+           !model.estimating() && model.otherRadioConnected()
+           && selectSharedTxMeters(100, false, false, false, false, model.estimating(), 100).source
+                  == SharedTxMeterSource::Radio);
+    report("bind: the reason names the radio it is set up for",
+           model.estimate().unavailableReason.contains(QStringLiteral("HL2 bench")),
+           model.estimate().unavailableReason.toStdString());
+    model.setRadioForward(9.0, 1.2, true);
+    report("bind: another radio raises no flag", !model.estimate().inputAboveMaximum);
+    model.setRadioForward(4.0, 1.2, true);
+    report("bind: no estimate for a raw sample on another radio", model.outputWattsForDrive(4.0) == 0.0);
+    report("bind: still set up for the first radio", model.config().radio == hl2Radio());
+
+    model.setConnectedRadio({});
+    report("bind: no radio connected is not another radio", !model.otherRadioConnected());
+    model.setConnectedRadio(hl2Radio());
+    report("bind: the same radio again estimates", model.estimating());
+
+    model.setConnectedRadio(flexRadio());
+    report("bind: Use with the connected radio moves it",
+           model.bindToConnectedRadio() && model.config().radio == flexRadio() && model.estimating());
+
+    PassiveAmpPreset preset;
+    preset.id = QStringLiteral("p");
+    preset.displayName = QStringLiteral("P");
+    preset.config = referenceConfig();
+    report("bind: a preset keeps the radio",
+           applyPassiveAmpPreset(model.config(), preset).radio == flexRadio());
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+}
+
+void radioBindingMigration()
+{
+    PassiveAmpConfig old = referenceConfig();
+    QJsonObject legacy = old.toJson();
+    legacy.remove(QStringLiteral("Radio"));
+    PeripheralSettings::setDeviceObject(QLatin1String(PassiveAmpModel::kSettingsGroup), legacy);
+    PeripheralSettings::setVisibleDeviceIds({QLatin1String(PassiveAmpModel::kPeripheralId)});
+    PassiveAmpModel model;
+    model.loadFromSettings();
+    report("migrate: settings without a radio load unbound",
+           model.present() && model.config().radio.isEmpty());
+    model.setConnectedRadio(flexRadio());
+    report("migrate: they bind to the first radio connected", model.config().radio == flexRadio());
+    PassiveAmpModel reader;
+    reader.loadFromSettings();
+    report("migrate: the binding is persisted", reader.config().radio == flexRadio());
+    reader.setConnectedRadio(hl2Radio());
+    report("migrate: a later radio is another radio",
+           reader.config().radio == flexRadio() && reader.otherRadioConnected());
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+    PeripheralSettings::setVisibleDeviceIds({});
+}
+
+void tmate2Scale()
+{
+    const auto passive = selectSharedTxMeters(5, false, false, false, false, true, 600);
+    report("TMate 2: passive amplifier source uses its nominal as full scale",
+           tmate2TxFullScaleWatts(passive, false) == 600.0f);
+    report("TMate 2: radio source keeps 100 W",
+           tmate2TxFullScaleWatts(selectSharedTxMeters(100, false, false, false), false) == 100.0f);
+    report("TMate 2: radio-integrated amplifier keeps 2000 W",
+           tmate2TxFullScaleWatts(selectSharedTxMeters(100, true, false, false), true) == 2000.0f);
+}
+
 void meterSource()
 {
     using S = SharedTxMeterSource;
@@ -377,6 +522,11 @@ int main(int argc, char** argv)
     modelSignals();
     presets();
     meterSource();
+    drivePeakHold();
+    rawDriveOutput();
+    radioBinding();
+    radioBindingMigration();
+    tmate2Scale();
 
     std::printf("\n%s (%d failed)\n", g_failed == 0 ? "ALL PASSED" : "FAILED", g_failed);
     return g_failed == 0 ? 0 : 1;

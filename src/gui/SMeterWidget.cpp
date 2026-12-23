@@ -1220,6 +1220,9 @@ void SMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier)
     if (qualifier == m_txQualifier) {
         return;
     }
+    if (m_txQualifier == TxPowerQualifier::None) {
+        m_unqualifiedDescription = accessibleDescription();
+    }
     m_txQualifier = qualifier;
     const char* key = qualifier == TxPowerQualifier::Estimated ? "estimated"
         : qualifier == TxPowerQualifier::Measured ? "measured" : "";
@@ -1233,7 +1236,7 @@ void SMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier)
             : tr("Transmit power is measured at the amplifier output. "
                  "SWR is the radio's own, at the amplifier input.");
     setToolTip(detail);
-    setAccessibleDescription(detail);
+    setAccessibleDescription(detail.isEmpty() ? m_unqualifiedDescription : detail);
     update();
     scheduleAccessibleValue();
 }

@@ -8,6 +8,7 @@
 
 #include <QElapsedTimer>
 #include <QPixmap>
+#include <QString>
 #include <QTimer>
 #include <QWidget>
 
@@ -146,6 +147,7 @@ class CrossNeedleMeterWidget : public QWidget {
     bool m_transmitting{false};
     bool m_reflectedPowerMeasured{false};
     TxPowerQualifier m_txQualifier{TxPowerQualifier::None};
+    QString m_unqualifiedDescription;  // restored when the qualifier is cleared
     bool m_rangeLegendVisible{true};
     bool m_automationFixture{false};
     FaceTheme m_faceTheme{FaceTheme::DarkRoomUplight};

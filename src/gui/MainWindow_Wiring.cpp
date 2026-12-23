@@ -56,6 +56,7 @@
 #include "SpeApplet.h"
 #include "VkampApplet.h"
 #include "PassiveAmpApplet.h"
+#include "PassiveAmpMeterRouting.h"
 #include "Kpa1500Applet.h"
 #include "RfkitApplet.h"
 #include "LpMeterApplet.h"
@@ -7213,15 +7214,12 @@ void MainWindow::wireMeters()
         if (sharedTxMeterSelection().source == SharedTxMeterSource::PassiveAmplifier) {
             // The radio's forward power drives the amplifier; its SWR is the
             // amplifier input's and is shown as it is.
-            const PassiveAmpEstimate output = m_passiveAmpModel.estimate();
-            const float instant = output.measured ? static_cast<float>(output.watts)
-                : static_cast<float>(estimatePassiveAmpOutput(
-                      m_passiveAmpModel.config(), m_passiveAmpModel.band(),
-                      m_radioModel.meterModel().fwdPowerInstant()).watts);
+            const PassiveAmpSMeterTx tx = passiveAmpSMeterTx(
+                m_passiveAmpModel, m_radioModel.meterModel().fwdPowerInstant());
             m_appletPanel->setStandardRadioMeterTxValues(
-                static_cast<float>(output.watts), instant, swrValid ? swr : 1.0f);
+                tx.displayWatts, tx.swrQualifyingWatts, swrValid ? swr : 1.0f);
 #ifdef HAVE_HIDAPI
-            m_tmate2TxWatts = static_cast<float>(output.watts);
+            m_tmate2TxWatts = tx.displayWatts;
             if (m_radioModel.transmitModel().isTransmitting()) {
                 updateTMate2Display();
                 updateTMate2Indicators();
@@ -7256,7 +7254,7 @@ void MainWindow::wireMeters()
             // Reflected power is measured at the amplifier input, so the needle
             // is derived from the input SWR rather than scaled.
             m_appletPanel->setCrossNeedleDirectionalValues(
-                static_cast<float>(m_passiveAmpModel.estimate().watts), 0.0f,
+                passiveAmpCrossNeedleWatts(m_passiveAmpModel, fwd), 0.0f,
                 swrValid ? swr : 1.0f, false);
             return;
         }
@@ -8641,6 +8639,22 @@ void MainWindow::wireMeters()
     // Passive amplifier (no data link): listed under Peripherals, estimated
     // output on the shared meters while in line on a band it covers.
     m_passiveAmpModel.loadFromSettings();
+    const auto feedPassiveAmpRadio = [this]() {
+        PassiveAmpRadio radio;
+        if (m_radioModel.isConnected()) {
+            const RadioSettingsScope scope = m_radioModel.settingsScope();
+            radio.family = scope.family();
+            radio.radioId = scope.radioId();
+            radio.name = !m_radioModel.nickname().isEmpty() ? m_radioModel.nickname()
+                : !m_radioModel.model().isEmpty() ? m_radioModel.model() : scope.radioId();
+        }
+        m_passiveAmpModel.setConnectedRadio(radio);
+    };
+    feedPassiveAmpRadio();
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, this, feedPassiveAmpRadio);
+    connect(&m_radioModel, &RadioModel::infoChanged, this, feedPassiveAmpRadio);
+    connect(&m_radioModel.meterModel(), &MeterModel::txPeakChanged, &m_passiveAmpModel,
+            [this](float watts) { m_passiveAmpModel.setRadioForwardInstant(watts); });
     m_appletPanel->passiveAmpApplet()->setModel(&m_passiveAmpModel);
     m_appletPanel->setPassiveAmpVisible(m_passiveAmpModel.present());
     connect(&m_passiveAmpModel, &PassiveAmpModel::stateChanged, this, [this, updatePowerScale]() {

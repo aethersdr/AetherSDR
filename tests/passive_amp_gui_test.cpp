@@ -10,6 +10,7 @@
 #include "core/AppSettings.h"
 #include "gui/CrossNeedleMeterWidget.h"
 #include "gui/PassiveAmpApplet.h"
+#include "gui/PassiveAmpMeterRouting.h"
 #include "gui/PassiveAmpSettingsWidget.h"
 #include "gui/SMeterWidget.h"
 #include "models/PassiveAmpModel.h"
@@ -21,6 +22,7 @@
 #include <QDoubleSpinBox>
 #include <QImage>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 
 #include <cmath>
@@ -125,6 +127,90 @@ void settingsForm()
     QLabel* validity = label(&form, "passiveAmpValidity");
     report("form: maximum below nominal is explained",
            validity && !validity->text().isEmpty() && !validity->isHidden());
+}
+
+void presetName()
+{
+    PassiveAmpModel model;
+    model.setPresent(true);
+    PassiveAmpSettingsWidget form(&model, PassiveAmpSettingsWidget::bundledPresets());
+    QComboBox* combo = form.presetCombo();
+    combo->setCurrentIndex(combo->findData(QStringLiteral("xiegu-xpa125b")));
+    report("preset name: the first preset fills the name",
+           model.config().name == QStringLiteral("Xiegu XPA125B"));
+    combo->setCurrentIndex(combo->findData(QStringLiteral("rmitaly-hla305v")));
+    report("preset name: switching presets replaces a preset-filled name",
+           model.config().name == QStringLiteral("RM Italy HLA305V")
+           && form.nameEdit()->text() == QStringLiteral("RM Italy HLA305V"),
+           model.config().name.toStdString());
+    form.nameEdit()->setText(QStringLiteral("Shack PA"));
+    emit form.nameEdit()->editingFinished();
+    combo->setCurrentIndex(combo->findData(QStringLiteral("xiegu-xpa125b")));
+    report("preset name: a user-typed name is kept across presets",
+           model.config().name == QStringLiteral("Shack PA")
+           && model.config().presetId == QStringLiteral("xiegu-xpa125b"),
+           model.config().name.toStdString());
+}
+
+void radioBindingForm()
+{
+    PassiveAmpModel model;
+    model.setConfig(PassiveAmpConfig{});
+    const PassiveAmpRadio hl2{QStringLiteral("hl2"), QStringLiteral("00:1C:C0:A2:13:DD"),
+                              QStringLiteral("HL2 bench")};
+    const PassiveAmpRadio flex{QStringLiteral("flex"), QStringLiteral("1234"), QStringLiteral("FLEX-6600")};
+    model.setConnectedRadio(hl2);
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.3, true);
+    PassiveAmpSettingsWidget form(&model, {});
+    report("radio: the form names the radio it is set up for",
+           form.radioLabel()->text() == QStringLiteral("Set up for HL2 bench.")
+           && !form.bindRadioButton()->isEnabled(), form.radioLabel()->text().toStdString());
+
+    PassiveAmpApplet applet;
+    applet.setModel(&model);
+    model.setConnectedRadio(flex);
+    QLabel* output = label(&applet, "passiveAmpOutput");
+    report("radio: the applet says which radio it is set up for",
+           output->text().contains(QStringLiteral("Set up for HL2 bench"))
+           && label(&applet, "passiveAmpDrive")->isHidden(), output->text().toStdString());
+    report("radio: the form offers to move it to the connected radio",
+           form.radioLabel()->text().contains(QStringLiteral("FLEX-6600"))
+           && form.bindRadioButton()->isEnabled());
+    form.bindRadioButton()->click();
+    report("radio: moving it binds the connected radio",
+           model.config().radio == flex && model.estimating()
+           && !form.bindRadioButton()->isEnabled());
+}
+
+void routing()
+{
+    PassiveAmpModel model;
+    PassiveAmpConfig c;
+    c.defaultGain = {14.0, PassiveAmpGainSource::Datasheet, QDate()};
+    model.setConfig(c);
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(0.002, 1.5, true);
+
+    const PassiveAmpSMeterTx tx = passiveAmpSMeterTx(model, 0.002f);
+    report("routing: S-Meter shows the amplifier output",
+           std::fabs(tx.displayWatts - 0.002f * std::pow(10.0f, 1.4f)) < 1e-6f);
+    report("routing: S-Meter SWR is qualified on the radio's own power",
+           tx.swrQualifyingWatts == 0.002f, std::to_string(tx.swrQualifyingWatts));
+    SMeterWidget sMeter;
+    sMeter.setTransmitting(true);
+    sMeter.setRadioTxMeters(tx.displayWatts, tx.swrQualifyingWatts, 3.0f);
+    report("routing: 2 mW from the radio does not qualify the SWR",
+           sMeter.property("txSwrForwardWatts").toFloat() == 0.002f
+           && sMeter.property("txSwr").toFloat() == 1.0f,
+           std::to_string(sMeter.property("txSwr").toFloat()));
+
+    model.setRadioForward(1.0, 1.5, true);
+    report("routing: cross-needle takes the raw sample through the estimate",
+           std::fabs(passiveAmpCrossNeedleWatts(model, 4.0f) - 4.0f * std::pow(10.0f, 1.4f)) < 1e-3f,
+           std::to_string(passiveAmpCrossNeedleWatts(model, 4.0f)));
 }
 
 void applet()
@@ -235,9 +321,19 @@ void meters()
            && cross.accessibleValueText().contains(QStringLiteral("SWR at amplifier input"))
            && cross.toolTip().contains(QStringLiteral("not measured"))
            && cross.accessibleDescription() == cross.toolTip());
+    const QString crossDescription = QStringLiteral(
+        "Transmit meter with separate forward and reflected power needles; "
+        "their crossing indicates standing wave ratio");
     cross.setTxPowerQualifier(TxPowerQualifier::None);
     report("cross-needle: mark cleared",
            !cross.accessibleValueText().contains(QStringLiteral("amplifier")) && cross.toolTip().isEmpty());
+    report("cross-needle: clearing restores the meter's own description",
+           cross.accessibleDescription() == crossDescription,
+           cross.accessibleDescription().toStdString());
+    cross.setTxPowerQualifier(TxPowerQualifier::Measured);
+    cross.setTxPowerQualifier(TxPowerQualifier::None);
+    report("cross-needle: restored again after a second mark",
+           cross.accessibleDescription() == crossDescription);
 }
 
 }  // namespace
@@ -253,6 +349,9 @@ int main(int argc, char** argv)
     QAccessible::installUpdateHandler(recordAccessibility);
 
     settingsForm();
+    presetName();
+    radioBindingForm();
+    routing();
     applet();
     meters();
 

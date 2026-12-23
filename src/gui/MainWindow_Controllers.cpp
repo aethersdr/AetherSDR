@@ -1038,8 +1038,9 @@ void MainWindow::updateTMate2Indicators()
     const bool xit    = s && s->xitOn();
     const float dbm   = m_tmate2SmeterDbm;
     const float txPowerWatts = m_tmate2TxWatts;
-    const float txPowerFullScaleWatts =
-        (m_radioModel.amplifier().present() && m_radioModel.amplifier().operate()) ? 2000.0f : 100.0f;
+    const float txPowerFullScaleWatts = tmate2TxFullScaleWatts(
+        sharedTxMeterSelection(),
+        m_radioModel.amplifier().present() && m_radioModel.amplifier().operate());
     auto& settings = AppSettings::instance();
     // TMate 2 settings list the main tuning encoder first, then the two
     // auxiliary encoders. The LCD labels those auxiliaries in the opposite

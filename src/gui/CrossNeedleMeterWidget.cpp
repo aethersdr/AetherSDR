@@ -184,6 +184,9 @@ void CrossNeedleMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier) {
     if (qualifier == m_txQualifier) {
         return;
     }
+    if (m_txQualifier == TxPowerQualifier::None) {
+        m_unqualifiedDescription = accessibleDescription();
+    }
     m_txQualifier = qualifier;
     setProperty("txPowerQualifier",
                 qualifier == TxPowerQualifier::Estimated ? QStringLiteral("estimated")
@@ -195,7 +198,7 @@ void CrossNeedleMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier) {
                        ? tr("calculated from the amplifier's gain, not measured")
                        : tr("measured at the amplifier output"));
     setToolTip(detail);
-    setAccessibleDescription(detail);
+    setAccessibleDescription(detail.isEmpty() ? m_unqualifiedDescription : detail);
     scheduleAccessibleValue();
 }
 
