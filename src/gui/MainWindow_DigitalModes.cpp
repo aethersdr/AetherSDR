@@ -311,27 +311,27 @@ void MainWindow::routeRttyDecoderOutput()
         // Keep the old pan from retaining a visible RTTY dock when startup
         // status ordering or a slice switch moves decoder ownership (#4409).
         m_rttyDecoderApplet->setRttyPanelVisible(false);
-        disconnect(&m_rttyDecoder, &RttyDecoder::textDecoded,
+        disconnect(&m_rttyDecoder, &RttyRxModel::textDecoded,
                    m_rttyDecoderApplet, &PanadapterApplet::appendRttyText);
-        disconnect(&m_rttyDecoder, &RttyDecoder::statsUpdated,
+        disconnect(&m_rttyDecoder, &RttyRxModel::statsUpdated,
                    m_rttyDecoderApplet, &PanadapterApplet::setRttyStats);
         disconnect(m_rttyDecoderApplet, &PanadapterApplet::rttyBaudChanged,
-                   &m_rttyDecoder, &RttyDecoder::setBaudRate);
+                   &m_rttyDecoder, &RttyRxModel::setBaudRate);
         disconnect(m_rttyDecoderApplet, &PanadapterApplet::rttyReverseChanged,
-                   &m_rttyDecoder, &RttyDecoder::setReversePolarity);
+                   &m_rttyDecoder, &RttyRxModel::setReversePolarity);
     }
 
     m_rttyDecoderApplet = target;
 
     if (m_rttyDecoderApplet) {
-        connect(&m_rttyDecoder, &RttyDecoder::textDecoded,
+        connect(&m_rttyDecoder, &RttyRxModel::textDecoded,
                 m_rttyDecoderApplet, &PanadapterApplet::appendRttyText);
-        connect(&m_rttyDecoder, &RttyDecoder::statsUpdated,
+        connect(&m_rttyDecoder, &RttyRxModel::statsUpdated,
                 m_rttyDecoderApplet, &PanadapterApplet::setRttyStats);
         connect(m_rttyDecoderApplet, &PanadapterApplet::rttyBaudChanged,
-                &m_rttyDecoder, &RttyDecoder::setBaudRate);
+                &m_rttyDecoder, &RttyRxModel::setBaudRate);
         connect(m_rttyDecoderApplet, &PanadapterApplet::rttyReverseChanged,
-                &m_rttyDecoder, &RttyDecoder::setReversePolarity);
+                &m_rttyDecoder, &RttyRxModel::setReversePolarity);
     }
     refreshRttyInputStatus();
 }

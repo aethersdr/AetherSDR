@@ -1,0 +1,45 @@
+#include "RttyRxModel.h"
+#include "core/RttyDecoder.h"
+namespace AetherSDR {
+namespace {
+// The in-tree mark/space filter decoder.
+class AetherSdrRttyRxBackend final : public RttyRxBackend {
+public:
+    AetherSdrRttyRxBackend() {
+        connect(&m_decoder, &RttyDecoder::textDecoded, this, &RttyRxBackend::textDecoded);
+        connect(&m_decoder, &RttyDecoder::statsUpdated, this, &RttyRxBackend::statsUpdated);
+        connect(&m_decoder, &RttyDecoder::statsReset, this, &RttyRxBackend::statsReset);
+    }
+    void start() override { m_decoder.start(); }
+    void stop() override { m_decoder.stop(); }
+    bool isRunning() const override { return m_decoder.isRunning(); }
+    void feedPcmBlock(const DecoderPcmBlock& block) override { m_decoder.feedPcmBlock(block); }
+    void resetInput() override { m_decoder.resetInput(); }
+    void setMarkFreqHz(int hz) override { m_decoder.setMarkFreqHz(hz); }
+    void setShiftHz(int hz) override { m_decoder.setShiftHz(hz); }
+    void setBaudRate(float baud) override { m_decoder.setBaudRate(baud); }
+    void setReversePolarity(bool reverse) override { m_decoder.setReversePolarity(reverse); }
+private:
+    RttyDecoder m_decoder;
+};
+}
+RttyRxModel::RttyRxModel(QObject* parent)
+    : QObject(parent), m_backend(std::make_unique<AetherSdrRttyRxBackend>())
+{
+    bind();
+}
+RttyRxModel::~RttyRxModel()
+{
+    m_backend->disconnect(this);
+}
+QStringList RttyRxModel::availableBackends()
+{
+    return {QStringLiteral("aethersdr")};
+}
+void RttyRxModel::bind()
+{
+    connect(m_backend.get(), &RttyRxBackend::textDecoded, this, &RttyRxModel::textDecoded);
+    connect(m_backend.get(), &RttyRxBackend::statsUpdated, this, &RttyRxModel::statsUpdated);
+    connect(m_backend.get(), &RttyRxBackend::statsReset, this, &RttyRxModel::statsReset);
+}
+}

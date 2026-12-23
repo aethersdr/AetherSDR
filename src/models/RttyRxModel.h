@@ -1,0 +1,58 @@
+#pragma once
+#include "core/DecoderPcmAdapter.h"
+#include <QObject>
+#include <QStringList>
+#include <memory>
+namespace AetherSDR {
+// Owner-thread interface for RTTY receive decoders. Implementations own their workers and
+// deliver their signals on the owner thread. Tones: mark at the slice's Mark, space Shift
+// above it in RTTY-mode audio; REV reads the space tone as mark (#7408).
+class RttyRxBackend : public QObject {
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    virtual void start() = 0;
+    virtual void stop() = 0;
+    virtual bool isRunning() const = 0;
+    virtual void feedPcmBlock(const DecoderPcmBlock& block) = 0;
+    virtual void resetInput() = 0;
+    virtual void setMarkFreqHz(int hz) = 0;
+    virtual void setShiftHz(int hz) = 0;
+    virtual void setBaudRate(float baud) = 0;
+    virtual void setReversePolarity(bool reverse) = 0;
+signals:
+    // RttyDecoder's contracts: confidence 0.5 (the two tones equal) to 1.0 (clean); statistics
+    // about twice a second, and statsReset() just before a neutral statsUpdated(0, 0, false).
+    void textDecoded(const QString& text, float confidence);
+    void statsUpdated(float level, float snrDb, bool locked);
+    void statsReset();
+};
+// The RTTY pane's receive decoder. Signals pass through unfiltered: each backend owns the
+// revocation of its own stale deliveries.
+class RttyRxModel final : public QObject {
+    Q_OBJECT
+public:
+    explicit RttyRxModel(QObject* parent = nullptr);
+    ~RttyRxModel() override;
+    static QStringList availableBackends();
+    QString backendKey() const { return m_key; }
+    void start() { m_backend->start(); }
+    void stop() { m_backend->stop(); }
+    bool isRunning() const { return m_backend->isRunning(); }
+public slots:
+    void feedPcmBlock(const AetherSDR::DecoderPcmBlock& block) { m_backend->feedPcmBlock(block); }
+    void resetInput() { m_backend->resetInput(); }
+    void setMarkFreqHz(int hz) { m_backend->setMarkFreqHz(hz); }
+    void setShiftHz(int hz) { m_backend->setShiftHz(hz); }
+    void setBaudRate(float baud) { m_backend->setBaudRate(baud); }
+    void setReversePolarity(bool reverse) { m_backend->setReversePolarity(reverse); }
+signals:
+    void textDecoded(const QString& text, float confidence);
+    void statsUpdated(float level, float snrDb, bool locked);
+    void statsReset();
+private:
+    void bind();
+    std::unique_ptr<RttyRxBackend> m_backend;
+    QString m_key = QStringLiteral("aethersdr");
+};
+}

@@ -3526,6 +3526,7 @@ if(FFTW3_FOUND)
 endif()
 
 target_sources(aethercore PRIVATE src/models/CwRxModel.cpp src/models/CwRxModel.h)
+target_sources(aethercore PRIVATE src/models/RttyRxModel.cpp src/models/RttyRxModel.h)
 
 # Neural CW receive decoders (RFC #4817): built wherever ONNX Runtime is found
 # (Apple Silicon, Linux, Windows; the pinned runtime has no Intel-macOS build).

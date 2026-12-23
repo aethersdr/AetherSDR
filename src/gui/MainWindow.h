@@ -50,7 +50,7 @@
 #include "core/CwDecoder.h"
 #include "models/CwRxModel.h"
 #include "core/CwCallsignSpotter.h"
-#include "core/RttyDecoder.h"
+#include "models/RttyRxModel.h"
 #include "models/DecoderAudioModel.h"
 #include "models/TuningIndicatorModel.h"
 #include "core/QsoRecorder.h"
@@ -1557,7 +1557,7 @@ private:
     float             m_cwLastSpeedWpm{0.0f};
     CwDecoder         m_cwDecoderTx;
     CwCallsignSpotter m_cwCallsignSpotter;
-    RttyDecoder       m_rttyDecoder;
+    RttyRxModel       m_rttyDecoder;
     std::unique_ptr<DecoderAudioModel> m_rttyAudio;
     DxClusterClient*   m_dxCluster{nullptr};
     DxClusterClient*   m_rbnClient{nullptr};
