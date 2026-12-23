@@ -797,5 +797,41 @@ int main(int argc, char** argv)
                      "a local CW pitch change is not announced as a report");
     }
 
+    // TUNE as the radio reports it, apart from the local state startTune() sets.
+    {
+        TransmitModel radio;
+        QList<bool> edges;
+        QObject::connect(&radio, &TransmitModel::tuneConfirmedChanged,
+                         [&edges](bool on) { edges.append(on); });
+        const auto report = [&radio](bool on) {
+            radio.applyChanges(td([on](TransmitDelta& d){ d.tune = on; }));
+        };
+        radio.startTune();
+        radio.applyChanges(td([](TransmitDelta& d){ d.rfPower = 50; }));
+        ok &= expect(radio.isTuning() && !radio.isTuneConfirmed() && edges.isEmpty(),
+                     "a local TUNE start is not confirmed until the radio reports it");
+        report(true);
+        report(true);
+        ok &= expect(radio.isTuneConfirmed() && edges == QList<bool>({true}),
+                     "radio tune=1 confirms a TUNE already on locally, once");
+        radio.stopTune();
+        ok &= expect(!radio.isTuneConfirmed() && edges == QList<bool>({true, false}),
+                     "a local TUNE stop ends the confirmation at once");
+        report(true);
+        report(false);
+        ok &= expect(!radio.isTuneConfirmed() && edges == QList<bool>({true, false, true, false}),
+                     "a TUNE started and ended at the radio is followed");
+        const auto stopper = QObject::connect(&radio, &TransmitModel::tuneChanged,
+                         [&radio](bool on) { if (on) radio.stopTune(); });
+        report(true);
+        ok &= expect(!radio.isTuning() && !radio.isTuneConfirmed(),
+                     "a TUNE stopped while it is being reported is not confirmed");
+        QObject::disconnect(stopper);
+        report(true);
+        radio.resetState();
+        ok &= expect(!radio.isTuneConfirmed() && edges == QList<bool>({true, false, true, false, true, false}),
+                     "a disconnect clears the confirmation");
+    }
+
     return ok ? 0 : 1;
 }

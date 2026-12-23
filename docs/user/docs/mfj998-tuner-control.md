@@ -15,7 +15,7 @@ platforms: ["Linux", "macOS", "Windows"]
 
 The **MFJ** applet shows an MFJ-998 IntelliTuner connected to the computer by its rear serial port: forward power, SWR, the antenna, whether the matching network is in or bypassed, the last tune, and the L and C in use. It can also ask the tuner to tune and, once you allow it, step L and C, bypass the tuner and restore the match it had before, and change the antenna and other settings. The tuner is independent of any amplifier: PWR and SWR are the tuner's own readings, and all AetherSDR takes from the radio is whether it is transmitting and whether its TUNE carrier is on.
 
-AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune only while the radio's own TUNE carrier is already on.
+AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune only while the radio's own TUNE carrier is already on. The radio itself must report that its TUNE is on. FlexRadio does; Hermes-Lite 2 and Icom radios do not, so with those the applet's **TUNE** key and L and C steps on the air stay dimmed.
 
 ## Requirements
 

@@ -51,7 +51,10 @@ MainWindow_Mfj998.cpp                        -- the wiring
 ```
 
 From the radio the wiring passes only `TransmitModel::transmittingChanged`
-and `TransmitModel::tuneChanged`.
+and `TransmitModel::tuneConfirmedChanged`. The second is TUNE as the radio
+itself reports it, not the local state, which is on as soon as the key is
+pressed. A radio that does not report TUNE (Hermes-Lite 2, Icom) never opens
+the on-air L / C steps or the tuner's TUNE.
 
 ## 3. Link and timing
 
