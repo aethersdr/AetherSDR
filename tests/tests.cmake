@@ -8280,6 +8280,13 @@ if(PYTHON3_EXECUTABLE)
     add_test(NAME wdsp_test_links_checker
              COMMAND ${PYTHON3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_wdsp_test_links.py)
+    # tools/check_shared_core_flags.py, the gate that keeps static and
+    # AETHER_SHARED_CORE compile flags equal, on synthetic build directories.
+    if(NOT WIN32)
+        add_test(NAME shared_core_flags_checker
+                 COMMAND ${PYTHON3_EXECUTABLE}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_shared_core_flags.py)
+    endif()
     # tools/hl2/spectrum.py draws a signal on the side of the tuned frequency
     # it is on (#4265). Runs the probe's real capture() with the socket replaced
     # by an object that returns EP6 packets built in the test: nothing is bound,
