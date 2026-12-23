@@ -1603,6 +1603,9 @@ void MainWindow::wireRadioModel()
         else
             m_radeV2->teardown();
     });
+    // A reconnect reclaims our slices without sliceAdded or a mode change.
+    connect(&m_radioModel, &RadioModel::slotOccupancyChanged, this,
+            [this](int sliceId) { followRadeV2Mode(m_radioModel.slice(sliceId)); });
 #endif
 
     connect(&m_radioModel, &RadioModel::connectionError,

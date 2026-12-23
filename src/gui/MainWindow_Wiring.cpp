@@ -2015,6 +2015,9 @@ bool MainWindow::reattachSliceVisualsToPanadapter(SliceModel* s)
                 activateFdvDisplay(sliceId);
             }
 #endif
+#ifdef AETHER_ENABLE_RADE_V2
+            if (m_radeV2 && m_radeV2->sliceId() == sliceId) { showRadeV2OnVfo(targetVfo); }
+#endif
         }
     }
 
@@ -2657,18 +2660,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
         }
 #endif
 #ifdef AETHER_ENABLE_RADE_V2
-        // RAD2 activates from the MODE, not from a button — which is the
-        // whole difference from V1. V1 needs a `radeActivated` toggle on the
-        // VFO and the RX applet because the slice's real mode is DIGU and
-        // something has to say "and also run the modem". Here the mode IS the
-        // statement, so selecting RAD2 from any surface — our combos, a remote
-        // SmartSDR client, a profile load, TCI — starts the waveform, and
-        // there is no second control to keep in sync with it.
-        if (m_radeV2 && mode.compare(QLatin1String("RAD2"), Qt::CaseInsensitive) == 0) {
-            m_radeV2->activate(s->sliceId());
-        } else if (m_radeV2 && m_radeV2->sliceId() == s->sliceId()) {
-            m_radeV2->deactivate();
-        }
+        followRadeV2Mode(s);
 #endif
 #if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
         if (mode.startsWith("FDV")) {
@@ -2772,6 +2764,10 @@ void MainWindow::onSliceAdded(SliceModel* s)
     // connects. Pan-independent — runs even when the VFO is deferred.
     if (s->mode().startsWith("FDV"))
         activateFdvDisplay(s->sliceId());
+#endif
+#ifdef AETHER_ENABLE_RADE_V2
+    // The last session's mode is restored with the slice, so RAD2 arrives as it is.
+    followRadeV2Mode(s);
 #endif
 
     // Refresh the split-pair visualization whenever this slice's TX role changes,

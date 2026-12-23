@@ -527,6 +527,8 @@ private:
     void audioStartTx(const QHostAddress& addr, quint16 port);
     void audioStopTx();
     bool radeV2NeedsMicCapture() const;
+    void followRadeV2Mode(const SliceModel* slice);
+    void showRadeV2OnVfo(VfoWidget* vfo);
     void updatePcAudioTooltip();
     void setupAudioDeviceChangeMonitor();
     void scheduleAudioDeviceChangeCheck();

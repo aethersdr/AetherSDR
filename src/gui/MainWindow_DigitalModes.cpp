@@ -456,6 +456,35 @@ void MainWindow::refreshRttyDecodeState()
 
 
 #ifdef AETHER_ENABLE_RADE_V2
+// RAD2 activates from the MODE, not from a button, which is the whole difference
+// from V1. V1 needs a `radeActivated` toggle because the slice's real mode is DIGU
+// and something has to say "and also run the modem". Here the mode IS the
+// statement, so selecting RAD2 from any surface (our combos, another client, a
+// profile load, TCI) starts the codec, and so does a slice that arrives in RAD2,
+// which reports no change of mode.
+void MainWindow::followRadeV2Mode(const SliceModel* slice)
+{
+    if (!m_radeV2 || !slice) { return; }
+    if (slice->mode().compare(QLatin1String("RAD2"), Qt::CaseInsensitive) == 0) {
+        m_radeV2->activate(slice->sliceId());
+    } else if (m_radeV2->sliceId() == slice->sliceId()) {
+        m_radeV2->deactivate();
+    }
+}
+
+void MainWindow::showRadeV2OnVfo(VfoWidget* vfo)
+{
+    vfo->setRadeActive(true, QStringLiteral("RAD2"));
+    vfo->setRadeSynced(false);
+    connect(m_radeV2.get(), &RadeV2Controller::syncChanged, vfo, &VfoWidget::setRadeSynced);
+    connect(m_radeV2.get(), &RadeV2Controller::snrChanged, vfo, &VfoWidget::setRadeSnr);
+    connect(m_radeV2.get(), &RadeV2Controller::freqOffsetChanged,
+            vfo, &VfoWidget::setRadeFreqOffset);
+    // Received text goes to the applet only. The VFO flag is a glanceable
+    // status beside the slice marker, and up to 32 characters of decoded
+    // text there would compete with the frequency readout.
+}
+
 // RAD2's GUI half; RadeV2Controller owns the rest. V1 rewrites the slice to
 // DIGU/DIGL, mutes it and takes a DAX channel, because the radio does not know
 // RADE exists. RAD2 is a mode the radio offers and routes itself, so all the GUI
@@ -466,17 +495,7 @@ void MainWindow::onRadeV2Engaged(int sliceId)
     // widgets, and V1 and V2 cannot decode each other, so the operator must be
     // able to tell which one is talking.
     if (auto* sw = spectrumForSlice(m_radioModel.slice(sliceId))) {
-        if (auto* vfo = sw->vfoWidget(sliceId)) {
-            vfo->setRadeActive(true, QStringLiteral("RAD2"));
-            vfo->setRadeSynced(false);
-            connect(m_radeV2.get(), &RadeV2Controller::syncChanged, vfo, &VfoWidget::setRadeSynced);
-            connect(m_radeV2.get(), &RadeV2Controller::snrChanged, vfo, &VfoWidget::setRadeSnr);
-            connect(m_radeV2.get(), &RadeV2Controller::freqOffsetChanged,
-                    vfo, &VfoWidget::setRadeFreqOffset);
-            // Received text goes to the applet only. The VFO flag is a glanceable
-            // status beside the slice marker, and up to 32 characters of decoded
-            // text there would compete with the frequency readout.
-        }
+        if (auto* vfo = sw->vfoWidget(sliceId)) { showRadeV2OnVfo(vfo); }
     }
     if (auto* applet = m_appletPanel->radeApplet()) {
         applet->setRadeActive(true, QStringLiteral("RAD2"));
@@ -547,7 +566,7 @@ bool MainWindow::selectRad2(SliceModel* slice)
     const QString rad2 =
         DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::RadeV2).radioMode;
     if (!slice || !digitalVoiceModeSelectable(rad2)) { return false; }
-    // The mode change itself starts the codec; see the modeChanged wiring.
+    // The mode change itself starts the codec; see followRadeV2Mode().
     if (slice->mode().compare(rad2, Qt::CaseInsensitive) != 0) { slice->setMode(rad2); }
     return true;
 }
