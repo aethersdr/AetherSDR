@@ -3357,6 +3357,81 @@ void RxApplet::stepFilterWidth(int steps)
     applyFilterPreset(stepWidths[next]);
 }
 
+ModeFilters::Edges RxApplet::filterPresetEdges(int index) const
+{
+    if (m_radioFilterWidths.isEmpty() && m_filterCustomLo[index] != INT_MIN) {
+        return {m_filterCustomLo[index], m_filterCustomHi[index]};
+    }
+    return ModeFilters::edgesForWidth(
+        m_slice->mode(), effectiveFilterWidths()[index],
+        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+}
+
+void RxApplet::activateFilterPreset(int index)
+{
+    const QVector<int>& widths = effectiveFilterWidths();
+    if (!m_slice || index < 0 || index >= widths.size()) {
+        return;
+    }
+    if (hasCompleteRxFilterPresets(m_radioFilterControl, widths.size())) {
+        if (m_radioModel) {
+            m_radioModel->selectRadioFilterPreset(
+                m_slice->sliceId(), m_radioFilterControl.presets.at(index).id);
+        }
+        return;
+    }
+    const ModeFilters::Edges edges = filterPresetEdges(index);
+    if (acceptsFilterEdges(edges.lo, edges.hi)) {
+        m_slice->setFilterWidth(edges.lo, edges.hi);
+    }
+}
+
+void RxApplet::cycleFilterPreset()
+{
+    const QVector<int>& widths = effectiveFilterWidths();
+    if (!m_slice || widths.isEmpty()) {
+        return;
+    }
+    const int count = static_cast<int>(widths.size());
+    const int low = m_slice->filterLow();
+    const int high = m_slice->filterHigh();
+    const auto inForce = [&](int index) {
+        if (hasCompleteRxFilterPresets(m_radioFilterControl, count)) {
+            return m_radioFilterControl.presets.at(index).id
+                == m_radioFilterControl.selectedPresetId;
+        }
+        const ModeFilters::Edges edges = filterPresetEdges(index);
+        return edges.lo == low && edges.hi == high;
+    };
+    int current = nearestFilterWidthIndex(widths, high - low);
+    for (int i = 0; i < count; ++i) {
+        if (inForce(i)) {
+            current = i;
+            break;
+        }
+    }
+    const auto repeatsEarlier = [&](int index) {
+        if (hasCompleteRxFilterPresets(m_radioFilterControl, count)) {
+            return false;
+        }
+        const ModeFilters::Edges edges = filterPresetEdges(index);
+        for (int i = 0; i < index; ++i) {
+            const ModeFilters::Edges earlier = filterPresetEdges(i);
+            if (earlier.lo == edges.lo && earlier.hi == edges.hi) {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (int step = 1; step <= count; ++step) {
+        const int next = (current + step) % count;
+        if (!inForce(next) && !repeatsEarlier(next)) {
+            activateFilterPreset(next);
+            return;
+        }
+    }
+}
+
 void RxApplet::updateFilterButtons()
 {
     if (!m_slice) return;
@@ -3712,28 +3787,7 @@ void RxApplet::rebuildFilterButtons()
         btn->setStyleSheet(kButtonBase() + kBlueActive()
             + QStringLiteral("QPushButton { padding: 1px; }"));
         connect(btn, &QPushButton::clicked, this,
-                [this, i, customisable, stablePresets, preset](bool) {
-            if (!m_slice) {
-                return;
-            }
-            if (stablePresets) {
-                if (m_radioModel) {
-                    m_radioModel->selectRadioFilterPreset(m_slice->sliceId(), preset.id);
-                }
-                return;
-            }
-            const QVector<int>& live = effectiveFilterWidths();
-            if (i >= live.size()) {
-                return;
-            }
-            if (customisable && m_filterCustomLo[i] != INT_MIN) {
-                if (acceptsFilterEdges(m_filterCustomLo[i], m_filterCustomHi[i])) {
-                    m_slice->setFilterWidth(m_filterCustomLo[i], m_filterCustomHi[i]);
-                }
-            } else {
-                applyFilterPreset(live[i]);
-            }
-        });
+                [this, i](bool) { activateFilterPreset(i); });
 
         // Customise menu only for the operator's presets: with a
         // radio-declared set, `i` indexes the radio list while
