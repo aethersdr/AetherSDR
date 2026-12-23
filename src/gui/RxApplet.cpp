@@ -3407,9 +3407,22 @@ void RxApplet::cycleFilterPreset()
             break;
         }
     }
+    const auto repeatsEarlier = [&](int index) {
+        if (hasCompleteRxFilterPresets(m_radioFilterControl, count)) {
+            return false;
+        }
+        const ModeFilters::Edges edges = filterPresetEdges(index);
+        for (int i = 0; i < index; ++i) {
+            const ModeFilters::Edges earlier = filterPresetEdges(i);
+            if (earlier.lo == edges.lo && earlier.hi == edges.hi) {
+                return true;
+            }
+        }
+        return false;
+    };
     for (int step = 1; step <= count; ++step) {
         const int next = (current + step) % count;
-        if (!inForce(next)) {
+        if (!inForce(next) && !repeatsEarlier(next)) {
             activateFilterPreset(next);
             return;
         }

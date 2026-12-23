@@ -112,6 +112,10 @@ private slots:
         QTest::newRow("repeated preset")
             << QStringLiteral("USB") << QStringLiteral("100:2500,100:2500,200:3200")
             << QList<Edges>{{100, 2500}, {200, 3200}};
+        QTest::newRow("repeated preset, not adjacent")
+            << QStringLiteral("USB")
+            << QStringLiteral("100:2500,200:3200,100:2500,300:2700")
+            << QList<Edges>{{100, 2500}, {200, 3200}, {300, 2700}};
     }
 
     void savedCustomEdgesAreKept()
