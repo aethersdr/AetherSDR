@@ -78,6 +78,28 @@ The stats bar updates about twice a second. Its level bar and **LOCKED** / **UNL
 
 *The RTTY decoder pane under the waterfall, with Sens raised to about 38.*
 
+#### Choosing the decoder
+
+The list after **Sens** picks the receive decoder. One runs at a time, and the choice is remembered.
+
+- **AetherSDR** (default): AetherSDR's own decoder.
+- **fldigi**: the RTTY receiver of fldigi 4.2.13, built into AetherSDR. fldigi itself does not need to be installed or running.
+
+**Mark**, **Shift**, **Baud** and **REV** apply to both. Each decoder keeps its own **Sens**. Switching the decoder clears the text.
+
+With **fldigi** selected, a **⚙** button holds that decoder's own settings, and a label beside it shows how far its AFC (automatic frequency control) has moved from Mark. AFC follows a signal that is slightly off tune; it moves only the decoder, never the radio or the M and S lines. See [fldigi decoder settings](#fldigi-decoder-settings).
+
+#### Starting settings
+
+These suit most amateur RTTY and are the defaults. Tune so that both blocks of the [tuning indicator](./vfo-widget.md#tuning-indicator-cw-and-rtty) are green, then change one setting at a time.
+
+| Setting | Start with | Change it when |
+|---|---|---|
+| **Mark** / **Shift** / **Baud** | 2125 / 170 / 45.45 | The station uses another shift or speed. |
+| **REV** | Off | LOCKED shows but the text is garbage. |
+| **Sens** | 0 | Noise fills the pane. Raise it in small steps: every step hides some correct letters too. |
+| **AFC** and **Squelch** (fldigi) | Both on, squelch level 5.0 | A weak station prints nothing: lower the squelch level first. At 100 baud and faster, squelch can also cut parts of a strong station: turn both off. |
+
 #### Which audio is decoded
 
 Like the [CW Decoder](./cw-decoder.md), the RTTY decoder follows the **selected slice**. On a FlexRadio, assign a **DAX RX channel** to that slice and the decoder reads it alone, regardless of speaker gain, mute or other slices. Without one it uses the shared receive audio and shows **RX: shared audio**.
@@ -117,9 +139,28 @@ These are the tones in the slice's audio. RTTY mode receives lower sideband, so 
 | **Baud** | **45.45**, 50, 75, 100, 110, 150, 300 | Symbol rate |
 | **REV** | On / **off** | Swap mark and space, for a station that sends mark on the lower tone. No retuning is needed. |
 | **Sens** | 0–100 (default 0) | Display squelch: hides characters the decoder is not confident about, so noise between transmissions doesn't fill the pane. 0 shows everything; 23 hides the red letters, 45 the orange ones too, and 78 keeps only the green ones. Display only — nothing is retuned. |
+| **Decoder** | **AetherSDR**, fldigi | The receive decoder. See [Choosing the decoder](#choosing-the-decoder). |
+| **⚙** | — | The fldigi decoder's own settings. Shown only while **fldigi** is selected. |
 | **CPY ALL** | — | Copy all decoded text to the clipboard |
 | **CLR** | — | Clear the text |
 | **✕** | — | Close the decoder pane |
+
+### fldigi decoder settings
+
+These are fldigi's receive settings. Your choices are saved with the decoder.
+
+| Setting | Options | What it does |
+|---|---|---|
+| **AFC** | **On** / off | Follow a signal that is slightly off tune. Turning it off puts the decoder back on Mark. |
+| **AFC speed** | Slow, **Normal**, Fast | How quickly AFC follows. |
+| **Squelch** | **On** / off | Print nothing while the signal is below the squelch level. |
+| **Squelch level** | 0–100 (default 5.0) | How far the two tones must stand out from what lies between them, on fldigi's own scale. |
+| **Decode** | **Both tones**, Mark only, Space only | Use one tone when the other is faded or covered by interference. |
+| **Unshift on space** | **On** / off | Return to letters after every space. |
+| **Figures** | **US-TTY**, ITA2 | Which punctuation set to print. |
+| **Lowercase** | On / **off** | Print the text in lowercase. |
+
+With **Squelch** off, AFC also follows noise and can drift away from Mark between transmissions. If you leave squelch off, turn **AFC** off too.
 
 ### Mark frequencies
 
@@ -178,6 +219,7 @@ The pane opens only for a selected slice in RTTY mode, and closing it with **✕
 The decoder is printing noise while it has no lock.
 
 1. Raise **Sens** on the decoder bar. Noise decodes as mostly red and orange letters, which 45 hides.
+2. With the **fldigi** decoder, check that **Squelch** is on in its **⚙** menu.
 
 ### Audio sounds like two alternating tones but no decode
 
