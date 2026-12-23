@@ -88,6 +88,7 @@ private:
     void onReadyToUnkey();
     void cancelOver(const QString& reason);
     bool transmitInhibited() const;
+    bool tuning() const;
     void setRawMicrophoneContext(const TxCoordinator::Context& context);
     void applyTxCallsign();
 

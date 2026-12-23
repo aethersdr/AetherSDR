@@ -272,7 +272,9 @@ void RadeV2Controller::activate(int sliceId)
                         [this](bool tx) {
         if (!m_engine) { return; }
         if (tx) {
-            beginOver();
+            // TUNE and the ATU key the radio's own carrier: there is no over to send.
+            // PTT still starts one, through localTransmitEngaged.
+            if (!tuning()) { beginOver(); }
         } else if (m_txActive) {
             cancelOver(QStringLiteral("transmit was ended"));
         }
@@ -341,6 +343,12 @@ bool RadeV2Controller::transmitInhibited() const
 {
     const SliceModel* slice = m_radio.slice(m_sliceId);
     return slice && m_radio.panTransmitInhibited(slice->panId());
+}
+
+bool RadeV2Controller::tuning() const
+{
+    const TransmitModel& tx = m_radio.transmitModel();
+    return tx.isTuning() || tx.atuStatus() == ATUStatus::InProgress;
 }
 
 void RadeV2Controller::beginOver()

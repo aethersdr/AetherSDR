@@ -9,6 +9,7 @@
 #include "core/RADEV2Engine.h"
 #include "core/RadeV2Controller.h"
 #include "core/backends/IRadioBackend.h"
+#include "core/backends/InterlockStatusDelta.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 
@@ -25,6 +26,15 @@ public:
     static void expire(RadioModel& radio) { radio.expireTransmitTimeout(); }
     // What the backend's disconnected() reaches; a test backend is not wired to it.
     static void loseConnection(RadioModel& radio) { radio.onDisconnected(); }
+    static void reportInterlock(RadioModel& radio, const char* state, const char* source)
+    {
+        InterlockStatusDelta d;
+        d.txClientHandle = radio.clientHandle();
+        d.state = QString::fromLatin1(state);
+        d.source = QString::fromLatin1(source);
+        d.txAllowed = QStringLiteral("1");
+        radio.applyInterlockStatus(d);
+    }
 };
 } // namespace AetherSDR
 
@@ -155,6 +165,10 @@ struct Bench {
         radio.slice(id)->applyChanges(on);
     }
     void key() { radio.transmitModel().setMox(true); }
+    void interlock(const char* state, const char* source = "")
+    {
+        TxTimeoutTestAccess::reportInterlock(radio, state, source);
+    }
     void unkey() { radio.transmitModel().requestPttOff(TransmitModel::PttSource::Mox); }
     bool keyed() { return radio.transmitModel().isTransmitting(); }
     int count(Action action) const { return int(backend->actions.count(action)); }
@@ -368,6 +382,76 @@ private slots:
         QVERIFY2(b.keyed(), "the stopped over's release ended the new one");
         QCOMPARE(b.count(Action::EndTx), 0);
         QCOMPARE(b.count(Action::CancelTx), 1);
+    }
+
+    // The order a FLEX-8400 reports it in. RAD2 used to send an over into the tune
+    // carrier, which then kept the radio in UNKEY_REQUESTED for 8 s.
+    void tuningSendsNoOver_data()
+    {
+        QTest::addColumn<bool>("tune");
+        QTest::addColumn<bool>("atu");
+        QTest::newRow("ATU") << true << true;  // the radio reports both
+        QTest::newRow("ATU status only") << false << true;
+        QTest::newRow("TUNE") << true << false;
+    }
+    void tuningSendsNoOver()
+    {
+        QFETCH(bool, tune);
+        QFETCH(bool, atu);
+        // Without tune=1 the model needs another reason to keep transmit on.
+        const char* source = tune ? "SW" : "MIC";
+        Bench b;
+        const auto report = [&](bool on) {
+            TransmitDelta d;
+            if (tune) { d.tune = on; }
+            if (atu) {
+                d.atuStatusRaw = on ? QStringLiteral("TUNE_IN_PROGRESS")
+                                    : QStringLiteral("TUNE_SUCCESSFUL");
+            }
+            b.radio.transmitModel().applyChanges(d);
+        };
+        report(true);
+        b.interlock("PTT_REQUESTED", source);
+        b.interlock("TRANSMITTING", source);
+        QVERIFY(b.keyed());
+        QCOMPARE(b.count(Action::BeginTx), 0);
+
+        b.interlock("UNKEY_REQUESTED");
+        b.interlock("READY");
+        report(false);
+        QVERIFY(!b.keyed());
+        QCOMPARE(b.count(Action::CancelTx), 0);
+
+        b.key();
+        QCOMPARE(b.count(Action::BeginTx), 1);
+    }
+
+    // The radio's tune status can outlast the carrier. PTT must not be lost to it.
+    void pttDuringALateTuneStatusStartsAnOver()
+    {
+        Bench b;
+        TransmitDelta d;
+        d.tune = true;
+        b.radio.transmitModel().applyChanges(d);
+        b.key();
+        QCOMPARE(b.count(Action::BeginTx), 1);
+    }
+
+    // A FLEX-8400 can report TRANSMITTING before PTT_REQUESTED as an over starts.
+    // Only READY ends transmit; the over goes on through both.
+    void theRadiosKeyingReportsDoNotEndTheOver()
+    {
+        Bench b;
+        b.key();
+        b.interlock("TRANSMITTING", "SW");
+        b.interlock("PTT_REQUESTED", "SW");
+        b.interlock("TRANSMITTING", "SW");
+        QVERIFY(b.keyed());
+        QCOMPARE(b.count(Action::BeginTx), 1);
+        QCOMPARE(b.count(Action::CancelTx), 0);
+        b.unkey();
+        QVERIFY2(b.keyed(), "the operator's release was not held for the tail");
+        QTRY_COMPARE(b.count(Action::EndTx), 1);
     }
 
     void transmitMovingAwayReleasesAHeldUnkey()
