@@ -1919,6 +1919,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/PassiveAmpModel.h": {
+  "tag": "universal",
+  "note": "Passive amplifier with no data link: its configuration, the bundled preset parser and an output estimate from the radio's forward power and a per-band gain. No protocol, transport or vendor ties; presets are data.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Kxpa100Types.h": {
   "tag": "peripheral(elecraft)",
   "note": "Typed KXPA100 accessory state, configuration, backup and fault records; no radio-family protocol.",

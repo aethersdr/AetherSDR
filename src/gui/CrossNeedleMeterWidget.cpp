@@ -180,6 +180,25 @@ void CrossNeedleMeterWidget::setFaceTheme(FaceTheme theme) {
     update();
 }
 
+void CrossNeedleMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier) {
+    if (qualifier == m_txQualifier) {
+        return;
+    }
+    m_txQualifier = qualifier;
+    setProperty("txPowerQualifier",
+                qualifier == TxPowerQualifier::Estimated ? QStringLiteral("estimated")
+                : qualifier == TxPowerQualifier::Measured ? QStringLiteral("measured") : QString());
+    const QString detail = qualifier == TxPowerQualifier::None ? QString()
+        : tr("Forward power is %1. SWR is the radio's own, at the amplifier input; "
+             "the reflected needle follows from it.")
+              .arg(qualifier == TxPowerQualifier::Estimated
+                       ? tr("calculated from the amplifier's gain, not measured")
+                       : tr("measured at the amplifier output"));
+    setToolTip(detail);
+    setAccessibleDescription(detail);
+    scheduleAccessibleValue();
+}
+
 void CrossNeedleMeterWidget::setRangeLegendVisible(bool visible) {
     if (m_rangeLegendVisible == visible) {
         return;
@@ -193,6 +212,15 @@ void CrossNeedleMeterWidget::setRangeLegendVisible(bool visible) {
 QString CrossNeedleMeterWidget::accessibleValueText() const {
     if (!m_transmitting && !m_automationFixture) {
         return tr("Receive, forward and reflected needles parked at zero");
+    }
+    if (m_txQualifier != TxPowerQualifier::None) {
+        return tr("Transmit, %1 amplifier output %2 watts, SWR at amplifier input %3, "
+                  "range %4 watts forward full scale")
+            .arg(m_txQualifier == TxPowerQualifier::Estimated ? tr("estimated") : tr("measured"))
+            .arg(m_forwardWatts, 0, 'f', 1)
+            .arg(m_swr, 0, 'f', 2)
+            .arg(CrossNeedleMeterGeometry::formatWatts(
+                m_geometry.forwardFullScaleWatts(m_rangeMultiplier)));
     }
     return tr("Transmit, forward %1 watts, reflected %2 watts, SWR %3, range %4 "
               "watts forward, %5 watts reflected full scale")

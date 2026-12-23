@@ -1,0 +1,383 @@
+// Passive amplifier (no data link): the output estimate, the band it is made
+// on, the settings round trip, the bundled presets, and where the shared TX
+// meters take their power from once one is in line. No GUI, no radio, no RF;
+// the settings store is a private temporary profile.
+//
+// Run:  ./build/passive_amp_model_test
+
+#include "TestSettingsProfile.h"
+#include "core/AppSettings.h"
+#include "core/PeripheralSettings.h"
+#include "gui/SharedTxMeterSelection.h"
+#include "models/PassiveAmpModel.h"
+
+#include <QCoreApplication>
+#include <QFile>
+#include <QJsonDocument>
+#include <QSignalSpy>
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+
+using namespace AetherSDR;
+
+namespace {
+
+int g_failed = 0;
+
+void report(const char* name, bool ok, const std::string& detail = {})
+{
+    std::printf("%s %-72s %s\n", ok ? "[ OK ]" : "[FAIL]", name, detail.c_str());
+    if (!ok) {
+        ++g_failed;
+    }
+}
+
+bool near(double a, double b, double tol = 1e-6)
+{
+    return std::fabs(a - b) <= tol;
+}
+
+std::string num(double v)
+{
+    return std::to_string(v);
+}
+
+PassiveAmpConfig referenceConfig()
+{
+    PassiveAmpConfig c;
+    c.name = QStringLiteral("Test PA");
+    c.nominalWatts = 100.0;
+    c.maxOutputWatts = 125.0;
+    c.maxInputWatts = 5.0;
+    c.defaultGain = {14.0, PassiveAmpGainSource::Datasheet, QDate()};
+    return c;
+}
+
+void estimateMath()
+{
+    const PassiveAmpConfig c = referenceConfig();
+    const PassiveAmpEstimate e = estimatePassiveAmpOutput(c, QStringLiteral("40m"), 4.0);
+    // 4 W + 14 dB = 4 * 10^1.4 = 100.475 W
+    report("gain math: 4 W + 14 dB", e.available && near(e.watts, 4.0 * std::pow(10.0, 1.4), 1e-9),
+           num(e.watts));
+    report("gain math: not saturated, over nominal at 100.5 W",
+           !e.saturated && e.overNominal && !e.inputAboveMaximum);
+    const PassiveAmpEstimate low = estimatePassiveAmpOutput(c, QStringLiteral("40m"), 1.0);
+    report("gain math: 1 W + 14 dB = 25.1 W, under nominal",
+           near(low.watts, 25.118864315, 1e-6) && !low.overNominal, num(low.watts));
+    const PassiveAmpEstimate zero = estimatePassiveAmpOutput(c, QStringLiteral("40m"), 0.0);
+    report("gain math: no drive, no output", zero.available && zero.watts == 0.0);
+    const PassiveAmpEstimate negative = estimatePassiveAmpOutput(c, QStringLiteral("40m"), -3.0);
+    report("gain math: negative drive reads as none", negative.watts == 0.0);
+}
+
+void saturation()
+{
+    const PassiveAmpConfig c = referenceConfig();
+    const PassiveAmpEstimate e = estimatePassiveAmpOutput(c, QStringLiteral("20m"), 5.0);
+    // 5 W + 14 dB = 125.6 W, above the 125 W ceiling
+    report("saturation: capped at maximum output", e.saturated && near(e.watts, 125.0), num(e.watts));
+    report("saturation: 5 W is not above the 5 W maximum input", !e.inputAboveMaximum);
+    const PassiveAmpEstimate over = estimatePassiveAmpOutput(c, QStringLiteral("20m"), 6.0);
+    report("input above maximum: 6 W into a 5 W input", over.inputAboveMaximum && over.saturated);
+}
+
+void bypassAndCoverage()
+{
+    PassiveAmpConfig c = referenceConfig();
+    c.inLine = false;
+    const PassiveAmpEstimate bypassed = estimatePassiveAmpOutput(c, QStringLiteral("40m"), 6.0);
+    report("bypass: no estimate", !bypassed.available && bypassed.watts == 0.0
+           && bypassed.unavailableReason == QStringLiteral("Bypassed"));
+    report("bypass: no input warning (the amplifier is out of the path)",
+           !bypassed.inputAboveMaximum);
+
+    c = referenceConfig();
+    c.uncoveredBands = {QStringLiteral("6m")};
+    const PassiveAmpEstimate uncovered = estimatePassiveAmpOutput(c, QStringLiteral("6m"), 4.0);
+    report("uncovered band: no estimate", !uncovered.available && uncovered.watts == 0.0);
+    report("uncovered band: still warns about drive above maximum",
+           estimatePassiveAmpOutput(c, QStringLiteral("6m"), 7.0).inputAboveMaximum);
+    report("uncovered band: other bands still estimated",
+           estimatePassiveAmpOutput(c, QStringLiteral("10m"), 4.0).available);
+    report("no band (outside every window): no estimate",
+           !estimatePassiveAmpOutput(c, QString(), 4.0).available);
+}
+
+void perBandOverride()
+{
+    PassiveAmpConfig c = referenceConfig();
+    c.bandGain.insert(QStringLiteral("6m"), {10.0, PassiveAmpGainSource::Measured, QDate(2026, 12, 22)});
+    const PassiveAmpEstimate six = estimatePassiveAmpOutput(c, QStringLiteral("6m"), 5.0);
+    report("per-band override: 6 m uses 10 dB", near(six.gain.db, 10.0) && near(six.watts, 50.0),
+           num(six.watts));
+    report("per-band override: carries its provenance",
+           six.gain.source == PassiveAmpGainSource::Measured && six.gain.date == QDate(2026, 12, 22));
+    const PassiveAmpEstimate forty = estimatePassiveAmpOutput(c, QStringLiteral("40m"), 4.0);
+    report("per-band override: other bands keep the default", near(forty.gain.db, 14.0)
+           && forty.gain.source == PassiveAmpGainSource::Datasheet);
+}
+
+void perBandNominal()
+{
+    PassiveAmpConfig c = referenceConfig();
+    c.bandNominalWatts.insert(QStringLiteral("6m"), 80.0);
+    report("per-band nominal: 6 m is 80 W", near(c.nominalForBand(QStringLiteral("6m")), 80.0));
+    report("per-band nominal: other bands and no band use the default",
+           near(c.nominalForBand(QStringLiteral("40m")), 100.0) && near(c.nominalForBand(QString()), 100.0));
+    // 3.5 W + 14 dB = 87.9 W: above 80 W on 6 m, below 100 W on 40 m.
+    const PassiveAmpEstimate six = estimatePassiveAmpOutput(c, QStringLiteral("6m"), 3.5);
+    report("per-band nominal: over nominal on 6 m at 88 W", six.overNominal, num(six.watts));
+    const PassiveAmpEstimate forty = estimatePassiveAmpOutput(c, QStringLiteral("40m"), 3.5);
+    report("per-band nominal: not over nominal on 40 m at 88 W", !forty.overNominal);
+    report("per-band nominal: over nominal with a measurement on 6 m",
+           estimatePassiveAmpOutput(c, QStringLiteral("6m"), 0.0, 85.0).overNominal);
+    PassiveAmpConfig high = c;
+    high.bandNominalWatts.insert(QStringLiteral("10m"), 130.0);
+    report("per-band nominal: above the maximum output is invalid", !high.invalidReason().isEmpty());
+
+    PassiveAmpModel model;
+    model.setConfig(c);
+    model.setTxFrequencyMhz(50.1);
+    report("model: nominal on the current band", near(model.nominalOnBand(), 80.0));
+    model.setTxFrequencyMhz(7.1);
+    report("model: nominal follows the band", near(model.nominalOnBand(), 100.0));
+}
+
+void measuredWins()
+{
+    const PassiveAmpConfig c = referenceConfig();
+    const PassiveAmpEstimate e = estimatePassiveAmpOutput(c, QStringLiteral("40m"), 4.0, 87.0);
+    report("measured output wins over the estimate", e.measured && near(e.watts, 87.0));
+    PassiveAmpConfig bypassed = c;
+    bypassed.inLine = false;
+    report("measured output does not revive a bypassed amplifier",
+           !estimatePassiveAmpOutput(bypassed, QStringLiteral("40m"), 4.0, 87.0).available);
+
+    PassiveAmpModel model;
+    model.setConfig(c);
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.2, true);
+    report("model: estimate before a measurement", !model.estimate().measured);
+    model.setMeasuredOutput(90.0);
+    report("model: fresh measurement wins", model.estimate().measured && near(model.estimate().watts, 90.0));
+    model.clearMeasuredOutput();
+    report("model: cleared measurement falls back to the estimate", !model.estimate().measured);
+}
+
+void validity()
+{
+    PassiveAmpConfig c = referenceConfig();
+    c.maxOutputWatts = 80.0;
+    report("invalid: maximum below nominal gives no estimate",
+           !c.invalidReason().isEmpty() && !estimatePassiveAmpOutput(c, QStringLiteral("40m"), 4.0).available);
+    c = referenceConfig();
+    c.defaultGain.db = 0.0;
+    report("invalid: zero gain gives no estimate", !c.invalidReason().isEmpty());
+}
+
+void bandWindows()
+{
+    report("band: 7.1 MHz is 40m", passiveAmpBandForMhz(7.1) == QStringLiteral("40m"));
+    report("band: 5.36 MHz is 60m", passiveAmpBandForMhz(5.3585) == QStringLiteral("60m"));
+    report("band: 1.85 MHz is 160m", passiveAmpBandForMhz(1.85) == QStringLiteral("160m"));
+    report("band: 50.3 MHz is 6m", passiveAmpBandForMhz(50.3) == QStringLiteral("6m"));
+    report("band: 9.0 MHz is none", passiveAmpBandForMhz(9.0).isEmpty());
+    report("band: 144 MHz is none", passiveAmpBandForMhz(144.2).isEmpty());
+    report("band: 0 (not connected) is none", passiveAmpBandForMhz(0.0).isEmpty());
+}
+
+void settingsRoundTrip()
+{
+    PassiveAmpConfig c = referenceConfig();
+    c.presetId = QStringLiteral("x");
+    c.bandGain.insert(QStringLiteral("10m"), {12.5, PassiveAmpGainSource::User, QDate(2026, 1, 2)});
+    c.bandNominalWatts.insert(QStringLiteral("10m"), 90.0);
+    c.uncoveredBands = {QStringLiteral("60m"), QStringLiteral("6m")};
+    c.inLine = false;
+    report("json: config round trip", PassiveAmpConfig::fromJson(c.toJson()) == c);
+
+    {
+        PassiveAmpModel writer;
+        writer.setConfig(c);
+    }
+    PeripheralSettings::setVisibleDeviceIds({QLatin1String(PassiveAmpModel::kPeripheralId)});
+    PassiveAmpModel reader;
+    reader.loadFromSettings();
+    report("settings: config survives the store", reader.config() == c);
+    report("settings: present follows the Peripherals list", reader.present());
+
+    const QJsonObject stored = PeripheralSettings::deviceObject(QLatin1String(PassiveAmpModel::kSettingsGroup));
+    report("settings: nested under Peripherals.PassiveAmp", stored.value(QStringLiteral("InLine")).isBool());
+
+    reader.clearSettings();
+    report("settings: Remove clears the stored entry",
+           PeripheralSettings::deviceObject(QLatin1String(PassiveAmpModel::kSettingsGroup)).isEmpty()
+           && reader.config() == PassiveAmpConfig{});
+    PeripheralSettings::setVisibleDeviceIds({});
+}
+
+void modelSignals()
+{
+    PassiveAmpModel model;
+    model.setConfig(referenceConfig());
+    QSignalSpy state(&model, &PassiveAmpModel::stateChanged);
+    model.setPresent(true);
+    model.setTxFrequencyMhz(14.2);
+    report("model: estimating when present, in line and on a covered band", model.estimating());
+    model.setInLine(false);
+    report("model: bypass stops estimating", !model.estimating() && state.count() >= 3);
+    model.setInLine(true);
+    model.setTxFrequencyMhz(9.0);
+    report("model: no band stops estimating", !model.estimating());
+}
+
+void presets()
+{
+    QFile file(QStringLiteral(":/passiveamp/presets.json"));
+    report("presets: resource is bundled", file.open(QIODevice::ReadOnly));
+    QString error;
+    const QVector<PassiveAmpPreset> presets = parsePassiveAmpPresets(file.readAll(), &error);
+    report("presets: file parses", !presets.isEmpty() && error.isEmpty(), error.toStdString());
+    report("presets: ten presets ship", presets.size() == 10, std::to_string(presets.size()));
+    for (const PassiveAmpPreset& p : presets) {
+        const PassiveAmpConfig& c = p.config;
+        bool bandsValid = true;
+        for (const QString& band : c.uncoveredBands) {
+            bandsValid &= passiveAmpBandKeys().contains(band);
+        }
+        for (auto it = c.bandGain.cbegin(); it != c.bandGain.cend(); ++it) {
+            bandsValid &= c.coversBand(it.key());
+        }
+        const bool gainKindOk = p.gainKind == QStringLiteral("stated")
+            || (p.gainKind == QStringLiteral("derived")
+                && std::fabs(std::round(100.0 * std::log10(p.derivedOutputWatts / p.derivedDriveWatts)) / 10.0
+                             - c.defaultGain.db) < 1e-9);
+        const std::string label = "presets: consistent: " + p.id.toStdString();
+        report(label.c_str(), p.consistencyError().isEmpty() && c.maxOutputWatts >= c.nominalWatts
+               && c.defaultGain.db > 0.0 && c.maxInputWatts > 0.0 && bandsValid
+               && c.uncoveredBands.size() < passiveAmpBandKeys().size()
+               && p.sourceUrl.startsWith(QStringLiteral("https://")) && gainKindOk
+               && p.provenanceKind == QStringLiteral("datasheet")
+               && c.defaultGain.source == PassiveAmpGainSource::Datasheet,
+               p.consistencyError().toStdString());
+    }
+
+    const PassiveAmpPreset* ref = nullptr;
+    for (const PassiveAmpPreset& p : presets) {
+        if (p.id == QStringLiteral("60dbm-100w-hf6m")) {
+            ref = &p;
+        }
+    }
+    report("presets: the 100 W HF/6m preset is shipped", ref != nullptr);
+    if (ref) {
+        const PassiveAmpConfig& c = ref->config;
+        report("presets: 100 W nominal, 125 W maximum, 5 W input, 14 dB",
+               near(c.nominalWatts, 100) && near(c.maxOutputWatts, 125)
+               && near(c.maxInputWatts, 5) && near(c.defaultGain.db, 14));
+        report("presets: covers 160 m to 6 m, no per-band gain",
+               c.uncoveredBands.isEmpty() && c.bandGain.isEmpty());
+        report("presets: gain is derived from the datasheet, not measured",
+               ref->provenanceKind == QStringLiteral("datasheet") && ref->gainKind == QStringLiteral("derived")
+               && c.defaultGain.source == PassiveAmpGainSource::Datasheet
+               && ref->provenanceSource.contains(QStringLiteral("Not measured")));
+        PassiveAmpConfig base;
+        base.name = QStringLiteral("Mine");
+        base.inLine = false;
+        const PassiveAmpConfig applied = applyPassiveAmpPreset(base, *ref);
+        for (const PassiveAmpPreset& x : presets) {
+            if (x.id == QStringLiteral("xiegu-xpa125b")) {
+                report("presets: XPA125B is 80 W nominal on 6 m, 100 W elsewhere",
+                       near(x.config.nominalForBand(QStringLiteral("6m")), 80.0)
+                       && near(x.config.nominalForBand(QStringLiteral("20m")), 100.0));
+            }
+        }
+        report("presets: applying keeps name and in-line state",
+               applied.name == QStringLiteral("Mine") && !applied.inLine
+               && applied.presetId == ref->id);
+    }
+
+    const QByteArray good = R"({"schema":1,"presets":[{"id":"x","displayName":"X",
+        "nominalWatts":100,"maxOutputWatts":125,"maxInputWatts":5,"defaultGainDb":14,
+        "gainKind":"derived","derivedFrom":{"driveWatts":4,"outputWatts":100},
+        "coveredBands":["40m"],"provenance":{"kind":"datasheet","source":"s"},
+        "sourceUrl":"https://example.org/x.pdf"}]})";
+    report("presets: a complete entry parses", parsePassiveAmpPresets(good, &error).size() == 1,
+           error.toStdString());
+    QByteArray noUrl = good;
+    noUrl.replace("\"sourceUrl\":\"https://example.org/x.pdf\"", "\"sourceUrl\":\"\"");
+    report("presets: missing sourceUrl is rejected", parsePassiveAmpPresets(noUrl, &error).isEmpty());
+    QByteArray wrongDerived = good;
+    wrongDerived.replace("\"defaultGainDb\":14", "\"defaultGainDb\":15");
+    report("presets: a derived gain that does not follow from its figures is rejected",
+           parsePassiveAmpPresets(wrongDerived, &error).isEmpty());
+    QByteArray noKind = good;
+    noKind.replace("\"gainKind\":\"derived\"", "\"gainKind\":\"guessed\"");
+    report("presets: unknown gainKind is rejected", parsePassiveAmpPresets(noKind, &error).isEmpty());
+
+    const QByteArray bad = R"({"schema":1,"presets":[{"id":"x","displayName":"X",
+        "nominalWatts":100,"maxOutputWatts":90,"maxInputWatts":5,"defaultGainDb":14,
+        "coveredBands":["40m"],"provenance":{"kind":"datasheet","source":"s"}}]})";
+    report("presets: maximum below nominal is rejected", parsePassiveAmpPresets(bad, &error).isEmpty()
+           && !error.isEmpty());
+    const QByteArray noProvenance = R"({"schema":1,"presets":[{"id":"x","displayName":"X",
+        "nominalWatts":100,"maxOutputWatts":125,"maxInputWatts":5,"defaultGainDb":14,
+        "coveredBands":["40m"]}]})";
+    report("presets: missing provenance is rejected",
+           parsePassiveAmpPresets(noProvenance, &error).isEmpty());
+    const QByteArray badBand = R"({"schema":1,"presets":[{"id":"x","displayName":"X",
+        "nominalWatts":100,"maxOutputWatts":125,"maxInputWatts":5,"defaultGainDb":14,
+        "coveredBands":["2m"],"provenance":{"kind":"datasheet","source":"s"}}]})";
+    report("presets: unknown band is rejected", parsePassiveAmpPresets(badBand, &error).isEmpty());
+}
+
+void meterSource()
+{
+    using S = SharedTxMeterSource;
+    const auto passive = selectSharedTxMeters(5, false, false, false, false, true, 100);
+    report("meters: passive amplifier source, nominal scale",
+           passive.source == S::PassiveAmplifier && passive.maxWatts == 100
+           && !passive.highPowerAmplifier);
+    const auto big = selectSharedTxMeters(100, false, false, false, false, true, 1000);
+    report("meters: above 500 W uses the amplifier arc", big.highPowerAmplifier);
+    report("meters: radio-integrated amplifier wins",
+           selectSharedTxMeters(100, true, false, false, false, true, 100).source == S::Amplifier);
+    report("meters: KPA500 wins",
+           selectSharedTxMeters(100, false, true, false, false, true, 100).source == S::Amplifier);
+    report("meters: KPA500 key block wins",
+           selectSharedTxMeters(100, false, true, true, false, true, 100).source == S::RadioKeyBlocked);
+    report("meters: KXPA100 wins",
+           selectSharedTxMeters(5, false, false, false, true, true, 100).source == S::Kxpa100);
+    report("meters: not estimating keeps the radio",
+           selectSharedTxMeters(5, false, false, false, false, false, 100).source == S::Radio);
+    report("meters: zero nominal keeps the radio",
+           selectSharedTxMeters(5, false, false, false, false, true, 0).source == S::Radio);
+}
+
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    TestSettingsProfile profile(QStringLiteral("passive-amp-model"));
+    QCoreApplication app(argc, argv);
+    AppSettings::instance().load();
+
+    estimateMath();
+    saturation();
+    bypassAndCoverage();
+    perBandOverride();
+    perBandNominal();
+    measuredWins();
+    validity();
+    bandWindows();
+    settingsRoundTrip();
+    modelSignals();
+    presets();
+    meterSource();
+
+    std::printf("\n%s (%d failed)\n", g_failed == 0 ? "ALL PASSED" : "FAILED", g_failed);
+    return g_failed == 0 ? 0 : 1;
+}

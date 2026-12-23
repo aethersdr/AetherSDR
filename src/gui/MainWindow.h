@@ -103,6 +103,7 @@
 #include "core/Kpa500Connection.h"
 #include "models/Kat500Model.h"
 #include "models/Kxpa100Model.h"
+#include "models/PassiveAmpModel.h"
 #include "core/Kpa1500Connection.h"
 #include "core/RfkitConnection.h"
 #include "core/DxccColorProvider.h"
@@ -1517,6 +1518,7 @@ private:
     VkampConnection   m_vkampConn;       // VK3AMP amplifier, TCP control/status + UDP telemetry
     Kat500Model      m_kat500Model;
     Kxpa100Model      m_kxpa100Model;
+    PassiveAmpModel   m_passiveAmpModel;   // external amplifier with no data link
     class Kxpa100RadioAssociation* m_kxpa100Association = nullptr;
     QPointer<class AtuPreTuneDialog> m_kat500PreTuneDialog;
     Kpa500Connection  m_kpa500Conn;      // Elecraft KPA500 amplifier, serial or raw TCP
@@ -1799,6 +1801,9 @@ private:
     QElapsedTimer m_ampRelayTxStamp;
     void applyAmpTxMeters(float watts, float swr, bool fromRelay);
     SharedTxMeterSelection sharedTxMeterSelection();
+    // Marks the shared TX meters as an estimated or measured passive-amplifier
+    // output, or clears the mark.
+    void updatePassiveAmpMeterQualifier();
     SharedTxMeterSource m_sharedTxMeterSource{SharedTxMeterSource::Radio};
 #ifdef Q_OS_LINUX
     EvdevEncoderManager*       m_dialBackend{nullptr};

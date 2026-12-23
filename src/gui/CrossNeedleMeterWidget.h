@@ -4,6 +4,7 @@
 #include "CrossNeedleMeterGeometry.h"
 #include "CrossNeedleRangeSelector.h"
 #include "MeterSmoother.h"
+#include "SharedTxMeterSelection.h"
 
 #include <QElapsedTimer>
 #include <QPixmap>
@@ -59,6 +60,7 @@ class CrossNeedleMeterWidget : public QWidget {
     QString faceThemeId() const;
     const CrossNeedleMeterGeometry &geometry() const { return m_geometry; }
     QString accessibleValueText() const;
+    TxPowerQualifier txPowerQualifier() const { return m_txQualifier; }
 
   public slots:
     void setTxPowers(float forwardWatts, float reflectedWatts);
@@ -70,6 +72,9 @@ class CrossNeedleMeterWidget : public QWidget {
     void meterSourceChanged();
     void setFaceTheme(FaceTheme theme);
     void setRangeLegendVisible(bool visible);
+    // Marks forward power as an estimated or measured output of an amplifier
+    // with no data link; SWR and reflected then come from its input.
+    void setTxPowerQualifier(AetherSDR::TxPowerQualifier qualifier);
 
     // Test fixture used only by the in-process automation bridge. AppletPanel
     // exposes it only when AETHER_AUTOMATION is set; production UI cannot call
@@ -140,6 +145,7 @@ class CrossNeedleMeterWidget : public QWidget {
     double m_rangeMultiplier{10.0};
     bool m_transmitting{false};
     bool m_reflectedPowerMeasured{false};
+    TxPowerQualifier m_txQualifier{TxPowerQualifier::None};
     bool m_rangeLegendVisible{true};
     bool m_automationFixture{false};
     FaceTheme m_faceTheme{FaceTheme::DarkRoomUplight};

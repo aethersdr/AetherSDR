@@ -7,6 +7,7 @@
 #include <QPixmap>
 
 #include "AnalogMeterFaceTheme.h"
+#include "SharedTxMeterSelection.h"
 #include "core/KiwiSdrProtocol.h"
 #include "models/RadioSwrValidityFilter.h"
 #include "SMeterGeometry.h"
@@ -78,6 +79,11 @@ public slots:
 
     // Set TX power gauge scale: barefoot (120W), Aurora (600W), amplifier (2000W).
     void setPowerScale(int maxWatts, bool hasAmplifier);
+
+    // Marks TX power as estimated or measured for an amplifier with no data
+    // link, and SWR as taken at its input.
+    void setTxPowerQualifier(AetherSDR::TxPowerQualifier qualifier);
+    TxPowerQualifier txPowerQualifier() const { return m_txQualifier; }
 
     // Peak hold configuration.
     void setPeakHoldEnabled(bool enabled);
@@ -183,6 +189,7 @@ private:
     // setPowerScale() no-ops when neither input moved (#4845) — it's called
     // on every RadioModel::infoChanged, most of which carry no scale-relevant
     // change, and this forces a needle-target recompute plus repaint.
+    TxPowerQualifier m_txQualifier{TxPowerQualifier::None};
     int  m_lastMaxWatts{-1};
     bool m_lastHasAmplifier{false};
     bool m_havePowerScale{false};

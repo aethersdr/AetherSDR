@@ -1,0 +1,354 @@
+#include "PassiveAmpSettingsWidget.h"
+
+#include "core/ThemeManager.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDate>
+#include <QDoubleSpinBox>
+#include <QFile>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QSignalBlocker>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <functional>
+
+namespace AetherSDR {
+
+namespace {
+
+QDoubleSpinBox* makeSpin(QWidget* parent, double min, double max, double step, int decimals,
+                         const QString& suffix, const QString& objectName,
+                         const QString& accessibleName, const QString& description)
+{
+    auto* spin = new QDoubleSpinBox(parent);
+    spin->setObjectName(objectName);
+    spin->setRange(min, max);
+    spin->setSingleStep(step);
+    spin->setDecimals(decimals);
+    spin->setSuffix(suffix);
+    spin->setAccessibleName(accessibleName);
+    spin->setAccessibleDescription(description);
+    spin->setToolTip(description);
+    spin->setKeyboardTracking(false);
+    return spin;
+}
+
+void setNote(QLabel* label, const QString& text)
+{
+    label->setVisible(!text.isEmpty());
+    if (label->text() == text) {
+        return;
+    }
+    label->setText(text);
+    label->setAccessibleName(text);  // announces NameChanged
+}
+
+}  // namespace
+
+QString passiveAmpGainSourceText(const PassiveAmpGain& gain)
+{
+    const QString date = gain.date.isValid() ? gain.date.toString(Qt::ISODate) : QString();
+    switch (gain.source) {
+    case PassiveAmpGainSource::Datasheet:
+        return PassiveAmpSettingsWidget::tr("datasheet, not measured");
+    case PassiveAmpGainSource::Measured:
+        return date.isEmpty() ? PassiveAmpSettingsWidget::tr("measured")
+                              : PassiveAmpSettingsWidget::tr("measured %1").arg(date);
+    case PassiveAmpGainSource::User:
+        break;
+    }
+    return date.isEmpty() ? PassiveAmpSettingsWidget::tr("entered")
+                          : PassiveAmpSettingsWidget::tr("entered %1").arg(date);
+}
+
+QVector<PassiveAmpPreset> PassiveAmpSettingsWidget::bundledPresets(QString* error)
+{
+    QFile file(QStringLiteral(":/passiveamp/presets.json"));
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error) {
+            *error = QStringLiteral("passive amplifier presets resource is missing");
+        }
+        return {};
+    }
+    return parsePassiveAmpPresets(file.readAll(), error);
+}
+
+PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
+                                                   QVector<PassiveAmpPreset> presets,
+                                                   QWidget* parent)
+    : QWidget(parent), m_model(model), m_presets(std::move(presets))
+{
+    setObjectName(QStringLiteral("passiveAmpSettings"));
+    auto* vbox = new QVBoxLayout(this);
+    vbox->setContentsMargins(0, 0, 0, 0);
+    vbox->setSpacing(8);
+
+    auto* intro = new QLabel(tr(
+        "An amplifier with no data link. AetherSDR estimates its output from the radio's "
+        "forward power and the gain below, and shows it on the TX meters marked as "
+        "estimated. Nothing here changes what the radio transmits."), this);
+    intro->setWordWrap(true);
+    vbox->addWidget(intro);
+
+    auto* form = new QGridLayout;
+    form->setHorizontalSpacing(12);
+    form->setVerticalSpacing(8);
+    int row = 0;
+    const auto addRow = [this, form, &row](const QString& caption, QWidget* field) {
+        auto* label = new QLabel(caption, this);
+        label->setBuddy(field);
+        form->addWidget(label, row, 0);
+        form->addWidget(field, row, 1);
+        ++row;
+    };
+
+    m_presetCombo = new QComboBox(this);
+    m_presetCombo->setObjectName(QStringLiteral("passiveAmpPreset"));
+    m_presetCombo->setAccessibleName(tr("Passive amplifier preset"));
+    m_presetCombo->setAccessibleDescription(tr(
+        "Fills the fields with a known amplifier's figures. Editing any figure afterwards "
+        "switches to Manual configuration."));
+    m_presetCombo->addItem(tr("Manual configuration"), QString());
+    for (const PassiveAmpPreset& preset : m_presets) {
+        m_presetCombo->addItem(preset.displayName, preset.id);
+    }
+    addRow(tr("Preset:"), m_presetCombo);
+
+    m_provenanceLabel = new QLabel(this);
+    m_provenanceLabel->setObjectName(QStringLiteral("passiveAmpProvenance"));
+    m_provenanceLabel->setWordWrap(true);
+    form->addWidget(m_provenanceLabel, row++, 1);
+
+    m_nameEdit = new QLineEdit(this);
+    m_nameEdit->setObjectName(QStringLiteral("passiveAmpNameEdit"));
+    m_nameEdit->setAccessibleName(tr("Passive amplifier name"));
+    m_nameEdit->setPlaceholderText(tr("Shown in the amplifier applet"));
+    addRow(tr("Name:"), m_nameEdit);
+
+    m_nominalSpin = makeSpin(this, 1, 10000, 5, 0, tr(" W"), QStringLiteral("passiveAmpNominal"),
+        tr("Nominal output"), tr("The amplifier's rated output. Sets the TX meter scale."));
+    addRow(tr("Nominal output:"), m_nominalSpin);
+    m_maxOutputSpin = makeSpin(this, 1, 10000, 5, 0, tr(" W"), QStringLiteral("passiveAmpMaxOutput"),
+        tr("Maximum output"), tr("Where the amplifier saturates. The estimate never exceeds it."));
+    addRow(tr("Maximum output:"), m_maxOutputSpin);
+    m_maxInputSpin = makeSpin(this, 0.1, 500, 0.5, 1, tr(" W"), QStringLiteral("passiveAmpMaxInput"),
+        tr("Maximum input"), tr("The most drive the amplifier accepts. Drive above it is "
+                                "flagged in the amplifier applet; it is not limited."));
+    addRow(tr("Maximum input:"), m_maxInputSpin);
+    m_gainSpin = makeSpin(this, 0.1, 40, 0.1, 1, tr(" dB"), QStringLiteral("passiveAmpGainDefault"),
+        tr("Gain"), tr("Gain on every covered band without a value of its own."));
+    addRow(tr("Gain:"), m_gainSpin);
+    m_gainNote = new QLabel(this);
+    m_gainNote->setObjectName(QStringLiteral("passiveAmpGainNote"));
+    m_gainNote->setWordWrap(true);
+    ThemeManager::instance().applyStyleSheet(m_gainNote,
+        "QLabel { color: {{color.accent.warning}}; }");
+    form->addWidget(m_gainNote, row++, 1);
+    vbox->addLayout(form);
+
+    auto* bands = new QGroupBox(tr("Bands"), this);
+    auto* grid = new QGridLayout(bands);
+    grid->setHorizontalSpacing(12);
+    grid->setVerticalSpacing(4);
+    int bandRow = 0;
+    for (const QString& band : passiveAmpBandKeys()) {
+        auto* covered = new QCheckBox(band, bands);
+        covered->setObjectName(QStringLiteral("passiveAmpCovered_%1").arg(band));
+        covered->setAccessibleName(tr("%1 covered").arg(band));
+        covered->setAccessibleDescription(tr("Off: no estimate on %1; the meters show the radio's "
+                                             "own power there.").arg(band));
+        auto* gain = makeSpin(bands, 0, 40, 0.1, 1, tr(" dB"),
+            QStringLiteral("passiveAmpGain_%1").arg(band), tr("%1 gain").arg(band),
+            tr("Gain on %1. Default uses the gain above.").arg(band));
+        gain->setSpecialValueText(tr("Default"));
+        auto* nominal = makeSpin(bands, 0, 5000, 1, 0, tr(" W"),
+            QStringLiteral("passiveAmpNominal_%1").arg(band), tr("%1 nominal output").arg(band),
+            tr("Nominal output on %1. Default uses the nominal output above.").arg(band));
+        nominal->setSpecialValueText(tr("Default"));
+        grid->addWidget(covered, bandRow, 0);
+        grid->addWidget(gain, bandRow, 1);
+        grid->addWidget(nominal, bandRow, 2);
+        ++bandRow;
+        m_bandCovered.insert(band, covered);
+        m_bandGain.insert(band, gain);
+        m_bandNominal.insert(band, nominal);
+        connect(covered, &QCheckBox::toggled, this, [this, band, gain, nominal](bool on) {
+            gain->setEnabled(on);
+            nominal->setEnabled(on);
+            gain->setAccessibleDescription(on
+                ? tr("Gain on %1. Default uses the gain above.").arg(band)
+                : tr("%1 is not covered.").arg(band));
+            editConfig([band, on](PassiveAmpConfig& c) {
+                c.uncoveredBands.removeAll(band);
+                if (!on) {
+                    c.uncoveredBands.append(band);
+                }
+            }, true);
+        });
+        connect(gain, &QDoubleSpinBox::valueChanged, this, [this, band](double v) {
+            editConfig([band, v](PassiveAmpConfig& c) {
+                if (v <= 0.0) {
+                    c.bandGain.remove(band);
+                } else {
+                    c.bandGain.insert(band, {v, PassiveAmpGainSource::User, QDate::currentDate()});
+                }
+            }, true);
+        });
+        connect(nominal, &QDoubleSpinBox::valueChanged, this, [this, band](double v) {
+            editConfig([band, v](PassiveAmpConfig& c) {
+                if (v <= 0.0) {
+                    c.bandNominalWatts.remove(band);
+                } else {
+                    c.bandNominalWatts.insert(band, v);
+                }
+            }, true);
+        });
+    }
+    vbox->addWidget(bands);
+
+    m_validityLabel = new QLabel(this);
+    m_validityLabel->setObjectName(QStringLiteral("passiveAmpValidity"));
+    m_validityLabel->setWordWrap(true);
+    ThemeManager::instance().applyStyleSheet(m_validityLabel,
+        "QLabel { color: {{color.accent.warning}}; }");
+    vbox->addWidget(m_validityLabel);
+
+    connect(m_presetCombo, &QComboBox::currentIndexChanged, this,
+            &PassiveAmpSettingsWidget::choosePreset);
+    connect(m_nameEdit, &QLineEdit::editingFinished, this, [this]() {
+        const QString name = m_nameEdit->text().trimmed();
+        editConfig([name](PassiveAmpConfig& c) { c.name = name; }, false);
+    });
+    connect(m_nominalSpin, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        editConfig([v](PassiveAmpConfig& c) { c.nominalWatts = v; }, true);
+    });
+    connect(m_maxOutputSpin, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        editConfig([v](PassiveAmpConfig& c) { c.maxOutputWatts = v; }, true);
+    });
+    connect(m_maxInputSpin, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        editConfig([v](PassiveAmpConfig& c) { c.maxInputWatts = v; }, true);
+    });
+    connect(m_gainSpin, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        editConfig([v](PassiveAmpConfig& c) {
+            c.defaultGain = {v, PassiveAmpGainSource::User, QDate::currentDate()};
+        }, true);
+    });
+    if (m_model) {
+        connect(m_model, &PassiveAmpModel::configChanged, this, &PassiveAmpSettingsWidget::reload);
+    }
+    reload();
+}
+
+const PassiveAmpPreset* PassiveAmpSettingsWidget::presetById(const QString& id) const
+{
+    for (const PassiveAmpPreset& preset : m_presets) {
+        if (preset.id == id) {
+            return &preset;
+        }
+    }
+    return nullptr;
+}
+
+void PassiveAmpSettingsWidget::reload()
+{
+    if (!m_model || m_loading) {
+        return;
+    }
+    m_loading = true;
+    const PassiveAmpConfig& c = m_model->config();
+    const int presetIndex = std::max(0, m_presetCombo->findData(c.presetId));
+    m_presetCombo->setCurrentIndex(presetIndex);
+    if (m_nameEdit->text() != c.name) {
+        m_nameEdit->setText(c.name);
+    }
+    m_nominalSpin->setValue(c.nominalWatts);
+    m_maxOutputSpin->setValue(c.maxOutputWatts);
+    m_maxInputSpin->setValue(c.maxInputWatts);
+    m_gainSpin->setValue(c.defaultGain.db);
+    for (const QString& band : passiveAmpBandKeys()) {
+        const bool covered = !c.uncoveredBands.contains(band);
+        m_bandCovered.value(band)->setChecked(covered);
+        QDoubleSpinBox* gain = m_bandGain.value(band);
+        gain->setValue(c.bandGain.contains(band) ? c.bandGain.value(band).db : 0.0);
+        gain->setEnabled(covered);
+        QDoubleSpinBox* nominal = m_bandNominal.value(band);
+        nominal->setValue(c.bandNominalWatts.value(band, 0.0));
+        nominal->setEnabled(covered);
+    }
+    m_loading = false;
+    updateNotes();
+}
+
+void PassiveAmpSettingsWidget::choosePreset(int index)
+{
+    if (m_loading || !m_model) {
+        return;
+    }
+    const QString id = m_presetCombo->itemData(index).toString();
+    PassiveAmpConfig c = m_model->config();
+    if (const PassiveAmpPreset* preset = presetById(id)) {
+        c = applyPassiveAmpPreset(c, *preset);
+    } else {
+        c.presetId.clear();
+    }
+    m_model->setConfig(c);
+    reload();
+}
+
+void PassiveAmpSettingsWidget::editConfig(const std::function<void(PassiveAmpConfig&)>& edit,
+                                          bool presetFigure)
+{
+    if (m_loading || !m_model) {
+        return;
+    }
+    PassiveAmpConfig c = m_model->config();
+    const PassiveAmpConfig before = c;
+    edit(c);
+    if (c == before) {
+        return;
+    }
+    if (presetFigure) {
+        c.presetId.clear();
+    }
+    m_model->setConfig(c);
+    reload();
+}
+
+void PassiveAmpSettingsWidget::updateNotes()
+{
+    if (!m_model) {
+        return;
+    }
+    const PassiveAmpConfig& c = m_model->config();
+    const PassiveAmpPreset* preset = presetById(c.presetId);
+    if (preset) {
+        QString text = tr("From the %1, gain %2: %3")
+            .arg(preset->provenanceKind,
+                 preset->gainKind == QLatin1String("derived") ? tr("derived") : tr("stated"),
+                 preset->provenanceSource);
+        if (!preset->notes.isEmpty()) {
+            text += QLatin1Char(' ') + preset->notes;
+        }
+        text += QLatin1Char('\n') + preset->sourceUrl;
+        setNote(m_provenanceLabel, text);
+    } else {
+        setNote(m_provenanceLabel, tr("Manual configuration: every figure is yours."));
+    }
+
+    bool anyDatasheet = c.defaultGain.source == PassiveAmpGainSource::Datasheet;
+    for (auto it = c.bandGain.cbegin(); it != c.bandGain.cend(); ++it) {
+        anyDatasheet |= it.value().source == PassiveAmpGainSource::Datasheet;
+    }
+    setNote(m_gainNote, anyDatasheet
+        ? tr("Gain is uncalibrated (%1). Measure it per band with a dummy load and a "
+             "wattmeter, then enter it here.").arg(passiveAmpGainSourceText(c.defaultGain))
+        : tr("Gain: %1.").arg(passiveAmpGainSourceText(c.defaultGain)));
+    setNote(m_validityLabel, c.invalidReason());
+}
+
+} // namespace AetherSDR

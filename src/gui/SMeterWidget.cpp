@@ -146,8 +146,17 @@ QString SMeterWidget::accessibleValueText() const
     if (m_transmitting) {
         switch (m_txMode) {
         case TxMode::Power:
+            if (m_txQualifier == TxPowerQualifier::Estimated) {
+                return tr("Transmit power, estimated amplifier output, %1 watts").arg(m_txPower, 0, 'f', 0);
+            }
+            if (m_txQualifier == TxPowerQualifier::Measured) {
+                return tr("Transmit power, measured amplifier output, %1 watts").arg(m_txPower, 0, 'f', 0);
+            }
             return tr("Transmit power, %1 watts").arg(m_txPower, 0, 'f', 0);
         case TxMode::SWR:
+            if (m_txQualifier != TxPowerQualifier::None) {
+                return tr("Transmit SWR at amplifier input, %1").arg(m_txSwr, 0, 'f', 1);
+            }
             return tr("Transmit SWR, %1").arg(m_txSwr, 0, 'f', 1);
         case TxMode::Level:
             return tr("Transmit level, %1 dB").arg(m_micLevel, 0, 'f', 0);
@@ -1204,6 +1213,29 @@ void SMeterWidget::setPowerScale(int maxWatts, bool hasAmplifier)
     }
     updateNeedleTarget();
     update();
+}
+
+void SMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier)
+{
+    if (qualifier == m_txQualifier) {
+        return;
+    }
+    m_txQualifier = qualifier;
+    const char* key = qualifier == TxPowerQualifier::Estimated ? "estimated"
+        : qualifier == TxPowerQualifier::Measured ? "measured" : "";
+    setProperty("txPowerQualifier", QString::fromLatin1(key));
+    // The reading stays a plain number; how it was obtained is in the
+    // tooltip and the accessible description only.
+    const QString detail = qualifier == TxPowerQualifier::None ? QString()
+        : qualifier == TxPowerQualifier::Estimated
+            ? tr("Transmit power is calculated from the amplifier's gain, not measured. "
+                 "SWR is the radio's own, at the amplifier input.")
+            : tr("Transmit power is measured at the amplifier output. "
+                 "SWR is the radio's own, at the amplifier input.");
+    setToolTip(detail);
+    setAccessibleDescription(detail);
+    update();
+    scheduleAccessibleValue();
 }
 
 // --- Peak hold configuration -------------------------------------------------
