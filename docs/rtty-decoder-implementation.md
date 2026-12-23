@@ -70,11 +70,15 @@ meant a filter position, not a swap, and is not read (#7408).
 ## fldigi decoder
 
 The character score, level, SNR and LOCKED use the AetherSDR decoder's method (#7422)
-on fldigi's own mark and space filters. It differs from fldigi in two places: tones up to
-3900 Hz are decoded where the slice puts them (fldigi stops its cursor at 3000 Hz), and
-switching AFC off returns the filters to Mark. As in fldigi, AFC runs on noise while
-squelch is off, so it can drift. The squelch metric is
-fldigi's too: at 100 baud and faster it can fall below the level on a strong station.
+on fldigi's own mark and space filters. A letter's score uses the 0.4 bit centered on the
+point where fldigi reads each bit; LOCKED, level and SNR use the 0.4 bit ending there, a
+stricter reading: with the wrong REV, gibberish rarely locks.
+
+The decoder differs from fldigi in two places: tones up to 3900 Hz are decoded where the
+slice puts them (fldigi stops its cursor at 3000 Hz), and switching AFC off returns the
+filters to Mark. As in fldigi, AFC runs on noise while squelch is off, so it can drift.
+The squelch metric is fldigi's too: at 100 baud and faster it can fall below the level on a
+strong station.
 
 `rtty_replay` (`tools/rtty_replay.cpp`, not built by default) runs a recording through
 either decoder: `cmake --build build --target rtty_replay`, then
