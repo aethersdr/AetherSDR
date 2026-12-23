@@ -21,6 +21,10 @@ constexpr auto kRad2 = "RAD2";
 // The ~120 ms end-of-over tail plus the audio queued ahead of it. Longer than the
 // host's own 500 ms, which starts later and says more about what went wrong.
 constexpr int kUnkeyDeadlineMs = 750;
+// The filter a FLEX-8400 gives a slice it creates in RAD2. It applies the registered
+// rx_filter only when a slice changes to the mode.
+constexpr int kCreatedFilterLowHz = 0;
+constexpr int kCreatedFilterHighHz = 3000;
 }
 
 RadeV2Controller::RadeV2Controller(RadioModel& radio, QObject* parent)
@@ -192,6 +196,12 @@ void RadeV2Controller::activate(int sliceId)
     m_pendingSliceId = -1;
 
     m_sliceId = sliceId;
+
+    // Any other filter is the operator's, or the registered one already.
+    if (slice->filterLow() == kCreatedFilterLowHz && slice->filterHigh() == kCreatedFilterHighHz) {
+        const WaveformSpec spec = waveformSpec();
+        slice->setFilterWidth(spec.rxFilterLowHz, spec.rxFilterHighHz);
+    }
 
     m_engine = new RADEV2Engine;  // no parent: moved to the worker
     m_thread = new QThread(this);

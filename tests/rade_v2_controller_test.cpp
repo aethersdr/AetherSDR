@@ -258,6 +258,38 @@ private slots:
         QVERIFY(!b.audio.isRadeMode());
     }
 
+    // The radio gives a slice created in RAD2 0-3000 Hz, not the registered filter.
+    void aSliceCreatedInRad2GetsTheRegisteredFilter_data()
+    {
+        QTest::addColumn<int>("low");
+        QTest::addColumn<int>("high");
+        QTest::addColumn<int>("wantLow");
+        QTest::addColumn<int>("wantHigh");
+        QTest::newRow("the radio's default") << 0 << 3000 << 800 << 2200;
+        QTest::newRow("the operator's low cut") << 500 << 3000 << 500 << 3000;
+        QTest::newRow("the operator's high cut") << 0 << 2500 << 0 << 2500;
+    }
+    void aSliceCreatedInRad2GetsTheRegisteredFilter()
+    {
+        QFETCH(int, low);
+        QFETCH(int, high);
+        QFETCH(int, wantLow);
+        QFETCH(int, wantHigh);
+        Bench b;
+        b.controller->deactivate();
+        SliceDelta filter;
+        filter.filterLow = low;
+        filter.filterHigh = high;
+        b.radio.slice(0)->applyChanges(filter);
+        QSignalSpy sent(b.radio.slice(0), &SliceModel::filterCommandIssued);
+
+        b.controller->activate(0);
+        QCOMPARE(b.controller->sliceId(), 0);
+        QCOMPARE(b.radio.slice(0)->filterLow(), wantLow);
+        QCOMPARE(b.radio.slice(0)->filterHigh(), wantHigh);
+        QCOMPARE(sent.count(), low == wantLow && high == wantHigh ? 0 : 1);
+    }
+
     void theMicrophoneFollowsTheTxSlice()
     {
         Bench b;
