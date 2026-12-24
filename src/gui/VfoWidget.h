@@ -639,6 +639,7 @@ private:
     QPushButton* m_cquamBtn{nullptr};
     QLabel*      m_cquamStatusLabel{nullptr};
     void updateCquamBadge();
+    void refreshCquamAvailability();
     QPointer<RxApplet> m_rxApplet;       // mirrored only while this VFO's slice is active
     QLabel*      m_sqlValueLbl{nullptr}; // captured during buildUI() for syncSqlVisuals
     // Apply the current SqlMode from m_rxApplet to the VfoWidget's SQL

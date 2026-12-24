@@ -437,6 +437,12 @@ int main()
         || soundObservation.payloadBytes != 2) {
         return fail("compressed SND frame classification is wrong");
     }
+    // Truncated stereo/IQ headers (the header is 20 bytes: 10 more than mono).
+    for (const int extra : {4, 8}) {
+        if (classifySoundFrame(extendedSoundFrame(0x08, 0x4b, QByteArray(extra, 0x11))).supported) {
+            return fail("a stereo SND frame with a truncated header was accepted");
+        }
+    }
     SoundAdpcmState soundAdpcm;
     SoundFrameDecodeResult compressedSoundDecode =
         decodeSoundFrame(compressedSoundFrame, &soundAdpcm);

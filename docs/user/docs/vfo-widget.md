@@ -83,14 +83,14 @@ To transmit a radio-side recording as a voice keyer, press MOX first, then ▶.
 AetherSDR can decode C-QUAM AM stereo broadcasts on the computer.
 
 1. Tune a slice to the station in **AM** or **SAM**.
-2. Open the 🔊 audio tab and press **Stereo** (shown only in AM and SAM).
+2. Open the 🔊 audio tab and press **Stereo** (shown only in AM and SAM). It is dimmed, with the reason in its tooltip, when the radio has no DAX IQ and no KiwiSDR is the slice's RX antenna.
 3. The **ST** badge appears. It lights within a few seconds once the station's 25 Hz stereo pilot is found; until then, and for stations that broadcast in mono, you hear mono.
 
 The slice's filter width sets the audio bandwidth. One slice at a time can use **Stereo**; turning it on for another slice moves it there. Changing the slice to any other mode turns it off. On a FlexRadio, changing bands turns it off too.
 
 Where the stereo comes from depends on the slice's receiver:
 
-- **FlexRadio:** AetherSDR decodes the panadapter's DAX IQ on channel 1 and mutes the radio's own AM audio for that slice while stereo is playing. If the IQ stops, the radio's mono audio comes back by itself. Turning **Stereo** on or retuning may recentre the panadapter on the slice; if you drag the panadapter too far from the station, you hear mono until it is back in range. While stereo plays, the slice's mute button and Mute All silence the stereo audio. It needs a radio with DAX IQ and DAX IQ channel 1 free (not used by WFM, the DAX IQ applet or TCI), and it can't run while RADE is active.
+- **FlexRadio:** AetherSDR decodes the panadapter's DAX IQ on channel 1 and mutes the radio's own AM audio for that slice while stereo is playing. If the IQ stops, the radio's mono audio comes back by itself. The stereo audio plays through AetherSDR, so it needs **PC Audio** on; with PC Audio off you keep hearing the radio's mono. The stereo audio is silent while you transmit. Turning **Stereo** on or retuning may recenter the panadapter on the slice; if you drag the panadapter too far from the station, you hear mono until it is back in range. While stereo plays, the slice's mute button and Mute All silence the stereo audio. It needs a radio with DAX IQ and DAX IQ channel 1 free (not used by WFM, the DAX IQ applet or TCI), and it can't run while RADE is active.
 - **KiwiSDR or Web-888:** when the slice uses one as its RX antenna, AetherSDR asks the receiver for IQ and decodes it. See [KiwiSDR and Web-888](./kiwisdr-and-web-888.md).
 
 ### Filter widen and narrow shortcuts

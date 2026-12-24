@@ -5286,6 +5286,10 @@ void VfoWidget::setSlice(SliceModel* slice)
             this, [this](bool) {
         syncSqlVisuals();
     });
+    // A KiwiSDR coming or going changes whether Stereo can run.
+    connect(m_slice, &SliceModel::externalReceiveReplacementChanged, this, [this](bool) {
+        refreshCquamAvailability();
+    });
     connect(m_slice, &SliceModel::cquamEnabledChanged, this, [this](bool on) {
         QSignalBlocker sb(m_cquamBtn);
         m_cquamBtn->setChecked(on);
@@ -5301,6 +5305,7 @@ void VfoWidget::setSlice(SliceModel* slice)
                                || m_slice->mode() == QStringLiteral("SAM"));
     }
     updateCquamBadge();
+    refreshCquamAvailability();
     // Mode
     connect(m_slice, &SliceModel::modeChanged, this, [this](const QString& mode) {
         updateAgcSliderFromSlice();
@@ -7457,6 +7462,13 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 return rxAntennaFieldAvailable(connected, caps, m_slice, virtualAntennas,
                     m_radioModel && m_radioModel->hasStationAntennas());
             });
+        // C-QUAM decodes DAX IQ, or the IQ of a KiwiSDR serving the slice.
+        m_filterAvailability->registerRestriction(m_cquamBtn,
+            tr("AM stereo needs DAX IQ, which this radio does not provide, or a KiwiSDR receive antenna"),
+            [this](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.hasDaxStreams
+                    || (m_slice && m_slice->externalReceiveReplacementActive());
+            });
         using Feature = ReceiveDspControl::Feature;
         const auto signalAvailable = [this](bool connected, const RadioCapabilities& caps, Feature feature) {
             return !connected || !caps.receiveDspControl
@@ -8096,6 +8108,13 @@ void VfoWidget::reparentFlagSatellites(QWidget* newParent)
         sat->raise();
     }
     syncShadowGeometry();
+}
+
+void VfoWidget::refreshCquamAvailability()
+{
+    if (m_filterAvailability && m_radioModel && m_radioModel->isConnected()) {
+        m_filterAvailability->refreshWithCapabilities(m_radioModel->backendCapabilities());
+    }
 }
 
 void VfoWidget::updateCquamBadge()

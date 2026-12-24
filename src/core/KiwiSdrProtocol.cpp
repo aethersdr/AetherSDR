@@ -986,6 +986,15 @@ FrameObservation classifySoundFrame(const QByteArray& frame)
         observation.supported = true;
         return observation;
     }
+    // A stereo/IQ frame needs its whole 20-byte header: a shorter one must not
+    // be read with the mono layout, which would pass header bytes as samples.
+    if (soundFrameStereo(header.flags)
+        && (frame.size() < kStereoSoundHeaderBytes || (observation.payloadBytes % 4) != 0)) {
+        observation.layout = FrameLayout::Unsupported;
+        observation.unsupportedReason =
+            QStringLiteral("SND stereo/IQ header is truncated or payload is not I/Q-pair aligned");
+        return observation;
+    }
     if (observation.payloadBytes <= 0 || (observation.payloadBytes % 2) != 0) {
         observation.layout = FrameLayout::Unsupported;
         observation.unsupportedReason = QStringLiteral("SND PCM payload is empty or not 16-bit aligned");
