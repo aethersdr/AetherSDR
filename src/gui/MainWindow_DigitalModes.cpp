@@ -381,7 +381,7 @@ void MainWindow::selectRttyRxBackend(const QString& backend)
 void MainWindow::onRttyOptionsChanged(const QString& backend, const QVariantMap& options)
 {
     if (sender() != m_rttyDecoderApplet) { return; }
-    RttyDecodeSettings::setOptions(backend, options);
+    RttyDecodeSettings::setOptions(backend, options, RttyRxModel::defaultOptions(backend));
     m_rttyDecoder.setBackendOptions(backend, options);
 }
 

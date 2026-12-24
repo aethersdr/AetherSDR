@@ -97,12 +97,28 @@ public:
         return readObj().value("optionsByBackend").toObject().value(backend).toObject().toVariantMap();
     }
 
-    static void setOptions(const QString& backend, const QVariantMap& options)
+    // Saves only the settings that differ from `defaults`, so a later change to a default still
+    // reaches an operator who changed some other setting.
+    static void setOptions(const QString& backend, const QVariantMap& options,
+                           const QVariantMap& defaults = {})
     {
+        QVariantMap changed;
+        for (auto it = options.cbegin(); it != options.cend(); ++it) {
+            const auto d = defaults.constFind(it.key());
+            if (d == defaults.cend() || !(d.value() == it.value())) { changed.insert(it.key(), it.value()); }
+        }
         QJsonObject o = readObj();
         QJsonObject perBackend = o.value("optionsByBackend").toObject();
-        perBackend[backend] = QJsonObject::fromVariantMap(options);
-        o["optionsByBackend"] = perBackend;
+        if (changed.isEmpty()) {
+            perBackend.remove(backend);
+        } else {
+            perBackend[backend] = QJsonObject::fromVariantMap(changed);
+        }
+        if (perBackend.isEmpty()) {
+            o.remove("optionsByBackend");
+        } else {
+            o["optionsByBackend"] = perBackend;
+        }
         write(o);
     }
 

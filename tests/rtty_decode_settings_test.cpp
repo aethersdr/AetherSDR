@@ -19,6 +19,7 @@
 
 #include "core/AppSettings.h"
 #include "gui/RttyDecodeSettings.h"
+#include "models/RttyRxModel.h"
 
 #include <QCoreApplication>
 #include <QJsonDocument>
@@ -144,6 +145,27 @@ int main(int argc, char** argv)
               "a decoder's own settings round-trip in optionsByBackend, beside the other fields");
         check(RttyDecodeSettings::options(QStringLiteral("deeprtty")).isEmpty(),
               "a decoder with no saved settings reads none");
+    }
+    {
+        // The gear menu hands over every setting; only the ones off their default are saved.
+        const QVariantMap defaults = RttyRxModel::defaultOptions(QStringLiteral("fldigi"));
+        QVariantMap menu = defaults;
+        menu[QStringLiteral("afc")] = false;
+        menu[QStringLiteral("afcSpeed")] = 1.0;   // a number read back from the saved JSON
+        RttyDecodeSettings::setOptions(QStringLiteral("fldigi"), menu, defaults);
+        const QJsonObject saved = QJsonDocument::fromJson(
+            AppSettings::instance().value("RttyDecoder").toString().toUtf8())
+            .object().value("optionsByBackend").toObject().value("fldigi").toObject();
+        check(saved.size() == 1 && saved.value("afc") == QJsonValue(false),
+              "one changed gear-menu setting saves that setting alone, not every default");
+        menu[QStringLiteral("afc")] = true;
+        RttyDecodeSettings::setOptions(QStringLiteral("fldigi"), menu, defaults);
+        check(RttyDecodeSettings::options(QStringLiteral("fldigi")).isEmpty()
+                  && !QJsonDocument::fromJson(
+                          AppSettings::instance().value("RttyDecoder").toString().toUtf8())
+                          .object().contains("optionsByBackend")
+                  && RttyDecodeSettings::sensitivity() == 33,
+              "setting it back to its default leaves nothing saved for the decoder");
     }
     RttyDecodeSettings::setSensitivity(QStringLiteral("fldigi"), 250);
     check(RttyDecodeSettings::sensitivity(QStringLiteral("fldigi")) == 100,

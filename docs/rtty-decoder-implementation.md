@@ -62,7 +62,8 @@ Baud persists to AppSettings as a flat key name (grandfathered —
 see bug #4 below); Mark and Shift are the slice's `rtty_mark` and `rtty_shift`
 and the client does not store them; Sens and REV persist in one nested JSON object under the root key
 `RttyDecoder` per Constitution Principle V, with the selected decoder (`backend`),
-the other decoders' Sens (`sensitivityByBackend`) and their own settings (`optionsByBackend`). The old flat key `RttyDecoderReverse`
+the other decoders' Sens (`sensitivityByBackend`) and their own settings (`optionsByBackend`, only the ones
+changed from the decoder's defaults, so a later default still reaches the operator). The old flat key `RttyDecoderReverse`
 meant a filter position, not a swap, and is not read (#7408).
 
 ---
