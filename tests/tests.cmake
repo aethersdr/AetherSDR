@@ -6812,6 +6812,20 @@ target_include_directories(waterfall_history_buffer_test PRIVATE src)
 target_link_libraries(waterfall_history_buffer_test PRIVATE Qt6::Core)
 add_test(NAME waterfall_history_buffer_test COMMAND waterfall_history_buffer_test)
 
+# 16-bit waterfall rows (#8077): encoding, and level parity with the 8-bit law.
+add_executable(waterfall_value_test tests/waterfall_value_test.cpp)
+target_include_directories(waterfall_value_test PRIVATE src)
+target_compile_definitions(waterfall_value_test PRIVATE
+    WATERFALL_VALUE_SHADER_PATH="${CMAKE_SOURCE_DIR}/resources/shaders/texturedquad_rowvalues.frag")
+target_link_libraries(waterfall_value_test PRIVATE Qt6::Core Qt6::Gui)
+add_test(NAME waterfall_value_test COMMAND waterfall_value_test)
+
+# Scrollback length to kept rows, ring chunk occupancy, settings document.
+add_executable(waterfall_scrollback_test tests/waterfall_scrollback_test.cpp)
+target_include_directories(waterfall_scrollback_test PRIVATE src)
+target_link_libraries(waterfall_scrollback_test PRIVATE Qt6::Core)
+add_test(NAME waterfall_scrollback_test COMMAND waterfall_scrollback_test)
+
 add_executable(kiwi_sdr_redirect_policy_test
     tests/kiwi_sdr_redirect_policy_test.cpp
     src/core/KiwiSdrRedirectPolicy.cpp
@@ -12992,6 +13006,42 @@ add_test(NAME spectrum_overlay_fft_fps_bounds_test
 set_tests_properties(spectrum_overlay_fft_fps_bounds_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# The Display panel's Scrollback row: layout, apply on release, dimmed state.
+# Same link set as spectrum_overlay_fft_fps_bounds_test.
+add_executable(spectrum_overlay_scrollback_test
+    tests/spectrum_overlay_scrollback_test.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_menu>
+    src/gui/FrontEndOverloadIndicator.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_wheel_guard>
+    $<TARGET_OBJECTS:aether_test_memory_browse_panel>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_dsp_param_popup>
+)
+target_include_directories(spectrum_overlay_scrollback_test PRIVATE src tests)
+if(DEBIAN_GPU_FIX_REQUIRED)
+    target_include_directories(spectrum_overlay_scrollback_test PRIVATE
+        "${DEBIAN_PRIVATE_INC}"
+        "${DEBIAN_PRIVATE_INC}/QtGui"
+    )
+endif()
+if(QT_FRAMEWORK_PRIVATE_INC)
+    target_include_directories(spectrum_overlay_scrollback_test PRIVATE
+        "${QT_FRAMEWORK_PRIVATE_INC}"
+        "${QT_FRAMEWORK_PRIVATE_INC}/QtGui"
+    )
+endif()
+target_link_libraries(spectrum_overlay_scrollback_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test
+)
+if(TARGET Qt6::GuiPrivate)
+    target_link_libraries(spectrum_overlay_scrollback_test PRIVATE Qt6::GuiPrivate)
+endif()
+set_target_properties(spectrum_overlay_scrollback_test PROPERTIES AUTOMOC ON)
+add_test(NAME spectrum_overlay_scrollback_test
+         COMMAND spectrum_overlay_scrollback_test)
+set_tests_properties(spectrum_overlay_scrollback_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Memory drawer containment and scrolling through the actual overlay menu.
 # Widget-only regression coverage, no backend or sockets.
 add_executable(spectrum_overlay_memory_layout_test
@@ -14170,6 +14220,7 @@ set(AETHER_SETTINGS_CONSUMERS
     client_display_settings_test
     client_display_pan_settings_test
     spectrum_overlay_fft_fps_bounds_test
+    spectrum_overlay_scrollback_test
     spectrum_overlay_memory_layout_test
     gui_nested_lifetime_test
     net_scheduler_modes_test

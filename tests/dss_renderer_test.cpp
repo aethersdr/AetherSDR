@@ -1026,8 +1026,116 @@ int testSurfaceProjection()
 
 } // namespace
 
+// History that starts while the surface is already drawn (scrollback turned back
+// on) must rebuild that surface, and stay in step with the rows that follow.
+int testSeedHistoryFromLive()
+{
+    const auto peakAt = [](const DssRenderer& renderer, int age) {
+        const float* row = renderer.rowDataRing(
+            (renderer.headRing() + age) % renderer.rows());
+        return static_cast<int>(std::max_element(row, row + renderer.cols()) - row);
+    };
+    DssRenderer renderer;
+    renderer.seedHistoryFromLive();
+    for (int i = 0; i < 200; ++i) {
+        const bool overhang = i % 2 == 0;
+        renderer.pushRowWithSupplemental(
+            rowWithPeak(i), 14.0, 1.0,
+            overhang ? rowWithPeak(500) : QVector<float>{},
+            overhang ? 14.0 : 0.0, overhang ? 2.0 : 0.0, true);
+    }
+    renderer.seedHistoryFromLive();
+    if (renderer.historyRowCount() != 0) {
+        return fail("seeding without retained history stored rows");
+    }
+    renderer.setHistoryCapacityRows(1024);
+    renderer.seedHistoryFromLive();
+    renderer.seedHistoryFromLive();
+    if (renderer.historyRowCount() != DssRenderer::kRows) {
+        return fail("seeding did not store each live row once");
+    }
+    for (int i = 200; i < 230; ++i) {
+        renderer.appendHistoryRow(rowWithPeak(i), 14.0, 1.0, -200.0f, {}, 0, 0, true);
+    }
+    renderer.rebuildVisibleFromHistory(30, 14.0, 1.0, -200.0f);
+    if (renderer.visibleRowCount() != DssRenderer::kVisibleRows
+        || peakAt(renderer, 0) != 199 || peakAt(renderer, 95) != 104
+        || renderer.rowSupplementalCenterMhzAtAge(0) != 0.0
+        || renderer.rowSupplementalBandwidthMhzAtAge(1) != 2.0) {
+        return fail("a rewind over seeded history shows the wrong rows");
+    }
+    renderer.rebuildVisibleFromHistory(0, 14.0, 1.0, -200.0f);
+    if (renderer.visibleRowCount() != DssRenderer::kVisibleRows
+        || peakAt(renderer, 0) != 229 || peakAt(renderer, 95) != 134) {
+        return fail("returning to live lost the seeded surface");
+    }
+
+    // A pan leaves bins nothing captured. They stay gaps, and the next row is
+    // not smoothed against them.
+    DssRenderer panned;
+    panned.pushRow(rowWithPeak(600), 14.0, 1.0);
+    panned.reprojectFrequencyFrame(14.0, 1.0, 14.25, 1.0, -150.0f);
+    // A retained row since the pan, then history dropped and started again.
+    panned.setHistoryCapacityRows(256);
+    panned.appendHistoryRow(rowWithPeak(10), 14.25, 1.0, -150.0f);
+    panned.setHistoryCapacityRows(0);
+    panned.setHistoryCapacityRows(256);
+    panned.seedHistoryFromLive();
+    panned.appendHistoryRow(rowWithPeak(10), 14.25, 1.0, -150.0f);
+    panned.rebuildVisibleFromHistory(0, 14.25, 1.0, -150.0f);
+    const float* newest = panned.rowDataRing(panned.headRing());
+    const int seeded = (panned.headRing() + 1) % panned.rows();
+    const quint8* newestCaptured = panned.rowCoverageRing(panned.headRing());
+    if (!std::all_of(newest, newest + panned.cols(),
+                     [](float v) { return std::isfinite(v); })
+        || !std::all_of(newestCaptured, newestCaptured + panned.cols(),
+                        [](quint8 captured) { return captured == 1; })
+        || panned.rowCoverageRing(seeded)[0] != 1
+        || panned.rowCoverageRing(seeded)[DssRenderer::kCols - 1] != 0
+        || panned.rowDataRing(seeded)[DssRenderer::kCols - 1] != -150.0f) {
+        return fail("seeding turned an uncovered gap into captured data");
+    }
+    panned.reprojectFrequencyFrame(14.25, 1.0, 14.25, 1.0, -150.0f, true);
+    if (panned.rowCoverageRing(seeded)[DssRenderer::kCols - 1] != 0
+        || panned.rowDataRing(seeded)[DssRenderer::kCols - 1] != -150.0f) {
+        return fail("a refresh from history drew an uncovered gap as data");
+    }
+    return 0;
+}
+
+int testTrimHistory()
+{
+    DssRenderer renderer;
+    renderer.setHistoryCapacityRows(1024);
+    for (int i = 0; i < 700; ++i) {
+        renderer.appendHistoryRow(rowWithPeak(i), 14.0, 1.0, -200.0f, {}, 0, 0, true);
+    }
+    const quint64 fullBytes = renderer.historyStorageBytes();
+    renderer.trimHistory(800);
+    if (renderer.historyRowCount() != 700
+        || renderer.historyStorageBytes() != fullBytes) {
+        return fail("trimming above the row count changed history");
+    }
+    renderer.trimHistory(200);
+    if (renderer.historyRowCount() != 200
+        || renderer.historyStorageBytes() >= fullBytes) {
+        return fail("trimming did not free expired history chunks");
+    }
+    renderer.rebuildVisibleFromHistory(150, 14.0, 1.0, -200.0f);
+    if (renderer.rowDataRing(renderer.headRing())[699 - 150] != -30.0f) {
+        return fail("trimming moved the rows it kept");
+    }
+    renderer.appendHistoryRow(rowWithPeak(900), 14.0, 1.0, -200.0f, {}, 0, 0, true);
+    if (renderer.historyRowCount() != 201) {
+        return fail("history did not grow again after a trim");
+    }
+    return 0;
+}
+
 int main()
 {
+    if (int rc = testTrimHistory(); rc != 0) { return rc; }
+    if (int rc = testSeedHistoryFromLive(); rc != 0) { return rc; }
     if (int rc = testLazyStorageAndChunkWrap(); rc != 0) { return rc; }
     if (int rc = testCoherentCaptureHistory(); rc != 0) { return rc; }
     if (int rc = testFrequencyReprojection(); rc != 0) {
