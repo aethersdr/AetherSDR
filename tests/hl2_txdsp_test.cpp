@@ -1656,7 +1656,10 @@ int main(int argc, char** argv)
                          mx, hotCrest, cleanCrest);
             check(cleanCrest < 1.05,
                   "crest-factor instrument reads ~1.0 on an undistorted tone");
-            check(mx < 0.95,
+            // At most the ALC's target peak: WDSP 2.2.0's ALC settles exactly
+            // on it (0.950000), where 2.11 stopped 4e-5 short. The clamp is
+            // full scale, so the target is already well below it.
+            check(mx <= Hl2TxDsp::kDefaultAlcTargetPeak + 1e-6,
                   "a full-scale client at +20 dB of mic gain is limited below "
                   "the clamp, not flat-topped by it");
             check(mx > 0.5,

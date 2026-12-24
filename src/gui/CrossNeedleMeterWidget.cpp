@@ -508,13 +508,17 @@ QRectF CrossNeedleMeterWidget::forwardUnitBox() const {
                   width, metrics.ascent() + metrics.descent());
 }
 
-CrossNeedleMeterWidget::PaintedTextForTest CrossNeedleMeterWidget::forwardUnitTextForTest() const {
+QTransform CrossNeedleMeterWidget::designToWidgetForTest() const {
     const QRectF fitted = fittedDesignRect();
-    const qreal scale = fitted.width() / m_geometry.canvasWidth;  // the design aspect is kept
     QTransform design;
     design.translate(fitted.left(), fitted.top());
-    design.scale(scale, fitted.height() / m_geometry.canvasHeight);
-    return {design.mapRect(forwardUnitBox()).toAlignedRect(), unitFont(), scale};
+    design.scale(fitted.width() / m_geometry.canvasWidth, fitted.height() / m_geometry.canvasHeight);
+    return design;
+}
+
+CrossNeedleMeterWidget::PaintedTextForTest CrossNeedleMeterWidget::forwardUnitTextForTest() const {
+    const qreal scale = fittedDesignRect().width() / m_geometry.canvasWidth;  // the design aspect is kept
+    return {designToWidgetForTest().mapRect(forwardUnitBox()).toAlignedRect(), unitFont(), scale};
 }
 
 void CrossNeedleMeterWidget::drawCenteredText(QPainter &painter, const QPointF &center,
@@ -805,7 +809,8 @@ void CrossNeedleMeterWidget::drawLowerMask(QPainter &painter) const {
     labelFont.setBold(true);
     painter.setFont(labelFont);
     painter.setPen(colors.maskText);
-    drawCenteredText(painter, m_geometry.mask.labelCenter, m_geometry.mask.label);
+    drawCenteredText(painter, m_geometry.mask.labelCenter,
+                     m_txQualifier == TxPowerQualifier::None ? m_geometry.mask.label : tr("No SWR"));
 }
 
 void CrossNeedleMeterWidget::rebuildStaticLayer() {
@@ -882,7 +887,10 @@ void CrossNeedleMeterWidget::drawNeedles(QPainter &painter) const {
         }
     };
     drawMovement(m_geometry.forwardScale.center, forwardTip);
-    drawMovement(m_geometry.reflectedScale.center, reflectedTip);
+    // Under a qualifier reflected power is unknown; a needle at rest would read 1:1.
+    if (m_txQualifier == TxPowerQualifier::None) {
+        drawMovement(m_geometry.reflectedScale.center, reflectedTip);
+    }
     painter.restore();
 }
 

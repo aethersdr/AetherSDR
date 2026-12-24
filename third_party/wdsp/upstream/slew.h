@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013 Warren Pratt, NR0V
+Copyright (C) 2013, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,30 +20,14 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #ifndef _slew_h
 #define _slew_h
 
-typedef struct _uslew
-{
-	int channel;
-	volatile long *ch_upslew;
-	int size;
-	double* in;
-	double* out;
-	double rate;
-	double tdelay;
-	double tupslew;
-	int runmode;
-	int state;
-	int count;
-	int ndelup;
-	int ntup;
-	double* cup;
-} uslew, *USLEW;
+typedef struct _uslew* USLEW;
 
 extern USLEW create_uslew (int channel, volatile long *ch_upslew, int size, double* in, double* out, double rate, double tdelay, double tupslew);
 

@@ -6,6 +6,7 @@
 #include "core/WfmReceptionDiagnostics.h"
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -169,8 +170,8 @@ public:
         double postEqDb = 0.0;     // -24..+24, used only with postEqEnabled
         bool operator==(const TxCfcPoint&) const = default;
     };
-    // Per-bin limiter on a 16384-point FFT: delays by 16384 - dspBlockSize
-    // samples (15872 = 330.7 ms at 48 kHz, block 512).
+    // Per-bin limiter on a 4096-point FFT (WDSP 2.2.0's create_txa): delays by
+    // 4096 - dspBlockSize samples (3584 = 74.7 ms at 48 kHz, block 512).
     struct TxCfc
     {
         bool enabled = false;
@@ -446,12 +447,12 @@ public:
     // Non-blocking (dmode 0): the drain happens on the feeding thread, so a
     // blocking stop would time out at 100 ms and abandon the ramp. While stopped,
     // processIq() plays out the ramp, then returns zeros.
-    // With vendored patches 4, 7, 8 and 9 (third_party/wdsp/AETHERSDR-PATCHES.md):
-    //   * stop/start at any spacing is safe (7 cancels a pending down-ramp; 8
-    //     waits out a finished ramp's flush); start may block up to 100 ms
-    //     (in practice < 3 ms).
-    //   * clocking a stopped channel then destroying it needs no ordering (9; 4
-    //     keeps the worker from parking on a drained token).
+    // With WDSP 2.2.0 and vendored patch 7 (third_party/wdsp/AETHERSDR-PATCHES.md):
+    //   * stop/start at any spacing is safe (patch 7 cancels a pending
+    //     down-ramp at once; upstream's wait_turnoff() waits out a finished
+    //     ramp's flush); start may block up to 100 ms (in practice < 3 ms).
+    //   * clocking a stopped channel then destroying it needs no ordering
+    //     (2.2.0's pre_main_destroy waits for the worker and the flush thread).
     // Pinned by runRestartDuringRampTest and runCloseAfterStoppedClockingTest.
     // Guarded like setMode(): returns false if a control op is in flight; never
     // call from processIq(). Setting the current state is a no-op success.
@@ -558,11 +559,14 @@ public:
     // position at every width. The fit, its range and what happens outside it:
     // docs/architecture/fm-squelch-width-compensation.md.
     static constexpr double kFmSquelchFitMinHalfWidthHz = 1500.0;
-    static constexpr double kFmSquelchFitMaxHalfWidthHz = 6000.0;
+    static constexpr double kFmSquelchFitMaxHalfWidthHz = 8000.0;
+    // Where the offset puts noise-alone's 50 % point at every width: WDSP
+    // 2.11's point at +-6000 Hz, where noise held the gate closed from level 1.
+    static constexpr double kFmSquelchNoiseTargetLevel = -0.3;
     // Noise-alone 50 % level of the uncompensated map at a half-width, the
     // half-width held to the fitted range.
     [[nodiscard]] static double fmSquelchNoiseLevelForHalfWidth(double halfWidthHz) noexcept;
-    // Levels added at a half-width: >= 0, and 0 at and above the fit's top.
+    // Levels added at a half-width: > 0, falling as the filter widens.
     [[nodiscard]] static double fmSquelchWidthOffsetLevels(double halfWidthHz) noexcept;
     // The threshold fmsq gets: level clamped to 0..100, plus the width offset.
     [[nodiscard]] static double fmSquelchThresholdFor(int level, double halfWidthHz) noexcept;
@@ -588,9 +592,10 @@ public:
     // Real-time-safe suspend for backends that clock the channel with silence
     // during TX. The blanker fires on magnitude > threshold * running average, so
     // zeros would decay the average and gate off the start of every RX period.
-    // Held, the stage is skipped and its average frozen; release must NOT flush
-    // (that leaves it blind ~200 ms; see processIq()). Safe from the processIq()
-    // thread: it only stores an atomic.
+    // Held, the stage is skipped and its average frozen at the pre-TX receive
+    // level; release must NOT flush (WDSP 2.2.0 would re-seed from the first RX
+    // block, which a T/R transient can inflate; see processIq()). Safe from the
+    // processIq() thread: it only stores an atomic.
     void setNoiseBlankerHold(bool hold) noexcept;
     // Kept as a bool question because that is what most callers ask — a meter,
     // a readback or a test that wants to know whether anything is blanking.
@@ -650,6 +655,13 @@ public:
     // The tuned (NCO) frequency notch centres are measured against.
     bool setNotchTuneFrequency(double tuneHz) noexcept;
     [[nodiscard]] int notchCount() const noexcept;
+    // processIq() calls whose input overwrote input WDSP's worker had not yet
+    // taken (fexchange2 -1 or -3, reported since WDSP 2.2.0). The block still
+    // completes, as Ok or Underrun; this is the only record. Any thread.
+    [[nodiscard]] std::uint64_t inputOverrunCount() const noexcept
+    {
+        return m_inputOverruns.load(std::memory_order_relaxed);
+    }
     // Reads back what WDSP actually stored at `index`. The width is the width
     // as REQUESTED, not as applied — WDSP keeps the request and widens it when
     // it builds the mask, so this cannot be used to discover that a notch was
@@ -699,7 +711,7 @@ public:
     // unchanged. Control path. Unkeyed only, except the changes listed next: a
     // compressor or CESSB run-flag toggle redesigns bp1/bp2 under csDSP (the
     // worker waits) and steps the sound, the CFC's toggle moves the delay
-    // 331 ms, an EQ profile change redesigns its filter on the calling thread
+    // 75 ms, an EQ profile change redesigns its filter on the calling thread
     // (7..16 ms measured), and a phase-rotator corner reallocates its state.
     // Allowed keyed (each a csDSP assignment or a per-bin recompute, no FFTW,
     // no allocation): EQ, leveler and phase-rotator run flags; compressor
@@ -756,12 +768,16 @@ public:
     // Test only: SetRXAPanelBinaural on an open receive channel (1 = copy 0, L = I, R = Q).
     // An id outside 0..kWdspChannelCount-1 is ignored.
     static void setRxPanelBinauralForTest(int channelId, int binaural) noexcept;
-    // Process-global, test only (#5734, AetherSDR WDSP patch 13): the DSP
-    // worker sleeps this long right after it has released a blocked
-    // processIq(). That is the window in which, before patch 13, the host
+    // Process-global, test only (#5734, hook kept by AetherSDR WDSP patch 20):
+    // the DSP worker sleeps this long right after it has released a blocked
+    // processIq(). That is the window in which, on WDSP 2.11, the host
     // overwrote the input block the worker had not yet copied out. 0 restores
     // the shipping path.
     static void setWorkerHandoffPauseForTest(unsigned microseconds) noexcept;
+    // Process-global, test only: the next open() treats its RXASetNC/TXASetNC
+    // as refused, once. validateConfig() admits only lengths WDSP accepts, so
+    // nothing else reaches that failure path.
+    static void refuseNextFilterLengthForTest() noexcept;
     // Test-only deterministic counterpart: arm the next worker handoff, then
     // acknowledge that one worker is held until explicitly released. Fixtures
     // serialize use, keep other channels idle, and release BEFORE destruction
@@ -852,6 +868,7 @@ private:
     static std::size_t computeOutputBlockSize(const Config& config) noexcept;
 
     [[nodiscard]] bool open() noexcept;
+    void abandonOpenLocked(const char* reason) noexcept;
     void close() noexcept;
     // Create/destroy BOTH blanker stages alongside the channel. Each blanker's
     // id IS the channel id: nob.c and nobII.c each keep their own table of 32,
@@ -896,6 +913,10 @@ private:
     std::atomic<unsigned> m_callbacksInFlight {0};
     std::atomic<bool> m_controlOperation {false};
     bool m_open = false;
+    std::atomic<std::uint64_t> m_inputOverruns {0};
+    // Why the last open() failed; a static string. create() and reconfigure()
+    // report it.
+    const char* m_openFailure = "WDSP refused to open the channel";
     // WDSP's channel state, mirrored. Atomic because processIq() consults it on
     // the real-time path to decide whether it owns the output buffer this
     // block, the same way it consults m_nbActive — the control handshake
@@ -927,8 +948,8 @@ private:
     std::atomic<NoiseBlanker> m_nbKind {NoiseBlanker::Off};
     // Set on a transmit edge; processIq() skips the stage while it is true so
     // the running average is FROZEN rather than dragged into the mute path's
-    // silence. No companion "flush on release" flag: re-arming the stage on
-    // every T->R edge is the defect this hold exists to avoid, not part of it.
+    // silence. No companion "flush on release" flag: re-seeding the stage on
+    // every T->R edge is what this hold exists to avoid, not part of it.
     std::atomic<bool> m_nbHold {false};
     // Both blankers work on WDSP's interleaved-double buffer, in place; processIq()
     // takes separate float planes. These three are the staging buffers for

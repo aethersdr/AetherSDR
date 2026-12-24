@@ -8,11 +8,14 @@
 
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
+#include "gui/CrossNeedleMeterGeometry.h"
 #include "gui/CrossNeedleMeterWidget.h"
 #include "gui/PassiveAmpApplet.h"
 #include "gui/PassiveAmpMeterRouting.h"
 #include "gui/PassiveAmpSettingsWidget.h"
+#include "gui/SMeterGeometry.h"
 #include "gui/SMeterWidget.h"
+#include "gui/SharedTxMeterSelection.h"
 #include "models/PassiveAmpModel.h"
 
 #include <QAccessible>
@@ -28,6 +31,8 @@
 #include <QPushButton>
 #include <QRect>
 #include <QTest>
+#include <QTransform>
+#include <QVector>
 #include <QtMath>
 
 #include <cmath>
@@ -189,6 +194,48 @@ void radioBindingForm()
            && !form.bindRadioButton()->isEnabled());
 }
 
+void formText()
+{
+    PassiveAmpModel model;
+    model.setPresent(true);
+    PassiveAmpSettingsWidget form(&model, {});
+    QLabel* intro = label(&form, "passiveAmpIntro");
+    const QString text = intro ? intro->text() : QString();
+    report("form: the intro warns that the estimate cannot detect a fault",
+           text.contains(QStringLiteral("cannot detect a faulty, bypassed, standby or tripped amplifier"))
+           && text.contains(QStringLiteral("wrong band filter"))
+           && text.contains(QStringLiteral("failed antenna"))
+           && text.contains(QStringLiteral("inline meter after the amplifier")),
+           text.toStdString());
+    report("form: the intro no longer says the reading looks like any other",
+           !text.contains(QStringLiteral("looks like any other")));
+    QLabel* band = label(&form, "passiveAmpBandHeader_0");
+    QLabel* gain = label(&form, "passiveAmpBandHeader_1");
+    QLabel* nominal = label(&form, "passiveAmpBandHeader_2");
+    report("form: the band grid has visible column headers",
+           band && gain && nominal && band->text() == QStringLiteral("Band covered")
+           && gain->text() == QStringLiteral("Gain") && nominal->text() == QStringLiteral("Nominal output"));
+}
+
+void meterScale()
+{
+    PassiveAmpModel model;
+    PassiveAmpConfig c;
+    c.nominalWatts = 100.0;
+    c.maxOutputWatts = 125.0;
+    model.setConfig(c);
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    const SharedTxMeterSelection selection = selectSharedTxMeters(
+        5, false, false, false, false, true, static_cast<int>(std::ceil(model.meterScaleOnBand())));
+    SMeterWidget arc;
+    arc.setPowerScale(selection.maxWatts, selection.highPowerAmplifier);
+    const float arcEnd = arc.property("txPowerScaleMaxWatts").toFloat();
+    report("S-meter: the arc holds the amplifier's maximum output, not only its nominal",
+           arcEnd >= 125.0f, std::to_string(arcEnd));
+    model.clearSettings();
+}
+
 void routing()
 {
     PassiveAmpModel model;
@@ -199,11 +246,17 @@ void routing()
     model.setTxFrequencyMhz(7.1);
     model.setRadioForward(0.002, 1.5, true);
 
-    const PassiveAmpSMeterTx tx = passiveAmpSMeterTx(model, 0.002f);
+    const PassiveAmpTxReadings tx = passiveAmpTxReadings(model, 0.002f, 0.002f);
     report("routing: S-Meter shows the amplifier output",
            std::fabs(tx.displayWatts - 0.002f * std::pow(10.0f, 1.4f)) < 1e-6f);
     report("routing: S-Meter SWR is qualified on the radio's own power",
            tx.swrQualifyingWatts == 0.002f, std::to_string(tx.swrQualifyingWatts));
+    model.setRadioForward(4.0, 1.5, true);
+    const PassiveAmpTxReadings driven = passiveAmpTxReadings(model, 4.0f, 4.5f);
+    report("routing: TMate 2 shows the radio's measured forward power, not the estimate",
+           driven.tmate2Watts == 4.0f && driven.displayWatts > 50.0f,
+           std::to_string(driven.tmate2Watts) + " vs estimate " + std::to_string(driven.displayWatts));
+    model.setRadioForward(0.002, 1.5, true);
     SMeterWidget sMeter;
     sMeter.setTransmitting(true);
     sMeter.setRadioTxMeters(tx.displayWatts, tx.swrQualifyingWatts, 3.0f);
@@ -296,6 +349,50 @@ QRect differingPixels(const QImage& a, const QImage& b)
         }
     }
     return box;
+}
+
+// Points (widget coordinates) where `a` and `b` differ, each checked with its
+// one-pixel neighbourhood on the images' pixel grid.
+int differingNear(const QImage& a, const QImage& b, const QVector<QPointF>& points)
+{
+    const qreal dpr = a.devicePixelRatio();
+    int count = 0;
+    for (const QPointF& point : points) {
+        const int cx = qRound(point.x() * dpr);
+        const int cy = qRound(point.y() * dpr);
+        bool differs = false;
+        for (int y = cy - 1; y <= cy + 1 && !differs; ++y) {
+            for (int x = cx - 1; x <= cx + 1 && !differs; ++x) {
+                differs = a.valid(x, y) && b.valid(x, y) && a.pixel(x, y) != b.pixel(x, y);
+            }
+        }
+        count += differs ? 1 : 0;
+    }
+    return count;
+}
+
+// Points on the segment from `from` to `to`, between fractions 0.5 and 0.95.
+QVector<QPointF> pointsAlong(const QPointF& from, const QPointF& to)
+{
+    QVector<QPointF> points;
+    for (double t = 0.5; t <= 0.951; t += 0.05) {
+        points.append(from + t * (to - from));
+    }
+    return points;
+}
+
+// Differing pixels of `a` and `b` outside `excluded` (image pixels).
+int differingOutside(const QImage& a, const QImage& b, const QRect& excluded)
+{
+    int count = 0;
+    for (int y = 0; y < a.height(); ++y) {
+        for (int x = 0; x < a.width(); ++x) {
+            if (!excluded.contains(x, y) && a.pixel(x, y) != b.pixel(x, y)) {
+                ++count;
+            }
+        }
+    }
+    return count;
 }
 
 std::string rectText(const QRect& r)
@@ -393,6 +490,25 @@ void meters()
     sMeter.setTxPowerQualifier(TxPowerQualifier::Estimated);
     report("S-meter: the face shows no SWR under the qualifier", swrHiddenWhenQualified);
     report("S-meter: the face shows the SWR without it (control)", swrShownWhenPlain);
+    // An SWR that is not shown must not read 1:1: no needle on the printed "1".
+    sMeter.setTxPowerQualifier(TxPowerQualifier::None);
+    const QImage swrOneToOne = swrFace(1.0f);
+    const QImage swrHigh = swrFace(2.5f);
+    sMeter.setTxPowerQualifier(TxPowerQualifier::Estimated);
+    const QImage swrUnknown = swrFace(1.0f);
+    const SMeterGeometry& sGeometry = sMeter.geometry();
+    const QSizeF sSize(sMeter.size());
+    const SMeterGeometry::Layout sLayout = sGeometry.layoutFor(sSize);
+    const QVector<QPointF> restNeedle = pointsAlong(
+        QPointF(sLayout.centerX, sLayout.needlePivotY),
+        sGeometry.needleTip(sSize, sGeometry.scaleFraction(sGeometry.swrScale,
+                                                          sGeometry.swrScale.minimum)));
+    const int restNeedleControl = differingNear(swrOneToOne, swrHigh, restNeedle);
+    report("S-meter: the 1:1 needle lies on the sampled points (control)", restNeedleControl >= 3,
+           std::to_string(restNeedleControl));
+    const int restNeedleGone = differingNear(swrOneToOne, swrUnknown, restNeedle);
+    report("S-meter: under the qualifier no needle rests on the SWR scale's 1",
+           restNeedleGone >= restNeedleControl - 1, std::to_string(restNeedleGone));
     sMeter.setTxMeters(100.0f, 1.3f);
     sMeter.setTxMode(QStringLiteral("Power"));
     sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
@@ -434,12 +550,36 @@ void meters()
            cross.grab().toImage() == qualifiedFace);
     cross.setTxPowerQualifier(TxPowerQualifier::None);
     const QImage crossPlain = crossFace(1.0f);
+    const QImage crossPlainHigh = crossFace(3.0f);
     cross.setTxPowerQualifier(TxPowerQualifier::Measured);
-    report("cross-needle: a measured reading paints exactly as a plain one",
-           crossFace(1.0f) == crossPlain);
+    const QImage crossMeasured = crossFace(1.0f);
     cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
-    const QRect crossMark = differingPixels(crossPlain, crossFace(1.0f));
+    const QImage crossEstimated = crossFace(1.0f);
+    // Measured and estimated both show no reflected power; only the mark differs.
+    const QRect crossMark = differingPixels(crossMeasured, crossEstimated);
     report("cross-needle: an estimate is marked on the face", !crossMark.isEmpty());
+    report("cross-needle: the estimate differs from a 1:1 plain face outside the mark",
+           differingOutside(crossPlain, crossEstimated, crossMark) > 0);
+    const QTransform design = cross.designToWidgetForTest();
+    const CrossNeedleMeterGeometry& crossGeometry = cross.geometry();
+    const QVector<QPointF> reflectedRest = pointsAlong(
+        design.map(crossGeometry.reflectedScale.center),
+        design.map(crossGeometry.reflectedTip(0.0, 1.0)));
+    const int reflectedControl = differingNear(crossPlain, crossPlainHigh, reflectedRest);
+    report("cross-needle: the reflected needle at rest lies on the sampled points (control)",
+           reflectedControl >= 3, std::to_string(reflectedControl));
+    const int reflectedGone = differingNear(crossPlain, crossEstimated, reflectedRest);
+    report("cross-needle: under the qualifier no reflected needle is drawn at rest",
+           reflectedGone >= reflectedControl - 1, std::to_string(reflectedGone));
+    const QPointF labelCenter = crossGeometry.mask.labelCenter;
+    const QRect labelBox = design.mapRect(QRectF(labelCenter.x() - 250.0, labelCenter.y() - 40.0,
+                                                 500.0, 80.0)).toAlignedRect();
+    const qreal crossDpr = crossPlain.devicePixelRatio();
+    const QRect labelPixels(qFloor(labelBox.left() * crossDpr), qFloor(labelBox.top() * crossDpr),
+                            qCeil(labelBox.width() * crossDpr), qCeil(labelBox.height() * crossDpr));
+    report("cross-needle: the SWR label reads otherwise under the qualifier",
+           !differingPixels(crossPlain.copy(labelPixels), crossEstimated.copy(labelPixels)).isEmpty(),
+           rectText(labelPixels));
     std::string crossMarkDetail;
     const CrossNeedleMeterWidget::PaintedTextForTest crossUnit = cross.forwardUnitTextForTest();
     const bool crossMarkPlaced =
@@ -538,6 +678,8 @@ int main(int argc, char** argv)
     settingsForm();
     presetName();
     radioBindingForm();
+    formText();
+    meterScale();
     routing();
     applet();
     meters();

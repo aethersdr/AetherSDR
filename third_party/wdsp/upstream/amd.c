@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2012, 2013 Warren Pratt, NR0V
+Copyright (C) 2012, 2013, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,11 +20,103 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
+
+typedef struct _amd
+{
+	int run;
+	int buff_size;						// buffer size
+	double *in_buff;					// pointer to input buffer
+	double *out_buff;					// pointer to output buffer
+	int mode;							// demodulation mode
+	double sample_rate;					// sample rate
+	double dc;							// dc component in demodulated output
+	double fmin;						// pll - minimum carrier freq to lock
+	double fmax;						// pll - maximum carrier freq to lock
+	double omega_min;					// pll - minimum lock check parameter
+	double omega_max;					// pll - maximum lock check parameter
+	double zeta;						// pll - damping factor; as coded, must be <=1.0
+	double omegaA;						// pll - natural frequency while acquiring (rad/s)
+	double omegaT;						// pll - natural frequency once locked (tracking)
+	double omegaM;						// pll - natural freq while the locked loop lags a drift
+	double phs;							// pll - phase accumulator
+	double omega;						// pll - locked pll frequency
+	double fil_out;						// pll - filter output
+	double g1, g2;						// pll - filter gain parameters in use
+	double g1a, g2a, g1t, g2t, g1m, g2m;	// pll - the gains for the three speeds
+	double lpm;							// carrier filter - its poles' multiplier
+	double lp[4];						// carrier filter - first pole I, Q;  second pole I, Q
+	double ldm;							// lock detector - its multiplier
+	double ld;							// lock detector - the mean of cos (phase error)
+	int locked;							// 1:  locked (tracking)
+	double cavm;						// fade hold - the carrier's long average:  its multiplier
+	double cav;							// fade hold - the carrier's long average
+	int holding;						// 1:  holding through a fade
+	int hcount;							// fade hold - samples held so far
+	int hmax;							// fade hold - the most samples held
+	int medium;							// 1:  in the drift gear (omegaM)
+	double dmm;							// drift gear - the mean phase error's multiplier
+	double dm;							// drift gear - the mean phase error (the loop's lag)
+	int gcount;							// drift gear - samples settled so far
+	int gmin;							// drift gear - samples settled before it is left
+	double tauR;						// carrier removal time constant
+	double tauI;						// carrier insertion time constant
+	double mtauR;						// carrier removal multiplier
+	double onem_mtauR;					// 1.0 - carrier_removal_multiplier
+	double mtauI;						// carrier insertion multiplier
+	double onem_mtauI;					// 1.0 - carrier_insertion_multiplier
+	double a[3 * STAGES + 3];			// Filter a variables
+	double b[3 * STAGES + 3];			// Filter b variables
+	double c[3 * STAGES + 3];			// Filter c variables
+	double d[3 * STAGES + 3];			// Filter d variables
+	double c0[STAGES];					// Filter coefficients - path 0
+	double c1[STAGES];					// Filter coefficients - path 1
+	double dsI;							// delayed sample, I path
+	double dsQ;							// delayed sample, Q path
+	double dc_insert;					// dc component to insert in output
+	int sbmode;							// sideband mode
+	int levelfade;						// Fade Leveler switch
+
+}amd, *AMD;
+
+static void init_amd (AMD a);
+
+#define SAM_LP_HZ			100.0
+#define SAM_LD_TAU			0.020
+#define SAM_LD_ON			0.4
+#define SAM_LD_OFF			0.2
+#define SAM_HOLD_K			0.1
+#define SAM_HOLD_TAU		1.0
+#define SAM_HOLD_MAX		1.0
+#define SAM_DRIFT_TAU		0.2
+#define SAM_DRIFT_ON		0.1
+#define SAM_DRIFT_OFF		0.03
+#define SAM_DRIFT_MIN		0.5
+
+static void loop_gains (double wn, double zeta, double rate, double* g1, double* g2)
+{
+	*g1 = 1.0 - exp(-2.0 * wn * zeta / rate);
+	*g2 = -(*g1) + 2.0 * (1 - exp(-wn * zeta / rate) * cos(wn / rate * sqrt(1.0 - zeta * zeta)));
+}
+
+static void reset_lock (AMD a)
+{
+	a->lp[0] = a->lp[1] = a->lp[2] = a->lp[3] = 0.0;
+	a->ld = 0.0;
+	a->locked = 0;
+	a->cav = 0.0;
+	a->holding = 0;
+	a->hcount = 0;
+	a->medium = 0;
+	a->dm = 0.0;
+	a->gcount = 0;
+	a->g1 = a->g1a;
+	a->g2 = a->g2a;
+}
 
 AMD create_amd
 	(
@@ -39,7 +131,9 @@ AMD create_amd
 	double fmin,
 	double fmax,
 	double zeta,
-	double omegaN,
+	double omegaA,
+	double omegaT,
+	double omegaM,
 	double tauR,
 	double tauI
 	)
@@ -56,7 +150,9 @@ AMD create_amd
 	a->fmin = fmin;
 	a->fmax = fmax;
 	a->zeta = zeta;
-	a->omegaN = omegaN;
+	a->omegaA = omegaA;
+	a->omegaT = omegaT;
+	a->omegaM = omegaM;
 	a->tauR = tauR;
 	a->tauI = tauI;
 
@@ -69,18 +165,24 @@ void destroy_amd(AMD a)
 	_aligned_free (a);
 }
 
-void init_amd(AMD a)
+static void init_amd(AMD a)
 {
-	//pll
 	a->omega_min = TWOPI * a->fmin / a->sample_rate;
 	a->omega_max = TWOPI * a->fmax / a->sample_rate;
-	a->g1 = 1.0 - exp(-2.0 * a->omegaN * a->zeta / a->sample_rate);
-	a->g2 = -a->g1 + 2.0 * (1 - exp(-a->omegaN * a->zeta / a->sample_rate) * cos(a->omegaN / a->sample_rate * sqrt(1.0 - a->zeta * a->zeta)));
+	loop_gains (a->omegaA, a->zeta, a->sample_rate, &a->g1a, &a->g2a);
+	loop_gains (a->omegaT, a->zeta, a->sample_rate, &a->g1t, &a->g2t);
+	loop_gains (a->omegaM, a->zeta, a->sample_rate, &a->g1m, &a->g2m);
+	a->lpm = exp(-TWOPI * SAM_LP_HZ / a->sample_rate);
+	a->ldm = exp(-1.0 / (a->sample_rate * SAM_LD_TAU));
+	a->cavm = exp(-1.0 / (a->sample_rate * SAM_HOLD_TAU));
+	a->hmax = (int)(SAM_HOLD_MAX * a->sample_rate);
+	a->dmm = exp(-1.0 / (a->sample_rate * SAM_DRIFT_TAU));
+	a->gmin = (int)(SAM_DRIFT_MIN * a->sample_rate);
 	a->phs = 0.0;
 	a->fil_out = 0.0;
 	a->omega = 0.0;
+	reset_lock (a);
 
-	//fade leveler
 	a->dc = 0.0;
 	a->dc_insert = 0.0;
 	a->mtauR = exp(-1.0 / (a->sample_rate * a->tauR));
@@ -88,7 +190,6 @@ void init_amd(AMD a)
 	a->mtauI = exp(-1.0 / (a->sample_rate * a->tauI));
 	a->onem_mtauI = 1.0 - a->mtauI;
 
-	//sideband separation
 	a->c0[0] = -0.328201924180698;
 	a->c0[1] = -0.744171491539427;
     a->c0[2] = -0.923022915444215;
@@ -119,7 +220,7 @@ void xamd (AMD a)
 	double vco[2];
 	double corr[2];
 	double det;
-	double del_out;
+	double m;
 	double ai, bi, aq, bq;
 	double ai_ps, bi_ps, aq_ps, bq_ps;
 	int j, k;
@@ -128,7 +229,8 @@ void xamd (AMD a)
 		switch (a->mode)
 		{
 
-			case 0:		//AM Demodulator
+			case 0:
+			default:
 				{
 					for (i = 0; i < a->buff_size; i++)
 					{
@@ -145,7 +247,7 @@ void xamd (AMD a)
 					break;
 				}
 
-			case 1:		//Synchronous AM Demodulator with Sideband Separation
+			case 1:
 				{
 					for (i = 0; i < a->buff_size; i++)
 					{
@@ -193,17 +295,18 @@ void xamd (AMD a)
 
 						switch(a->sbmode)
 						{
-						case 0:	//both sidebands
+						case 0:
+						default:
 							{
 								audio = corr[0];
 								break;
 							}
-						case 1:	//LSB
+						case 1:
 							{
 								audio = (ai_ps - bi_ps) + (aq_ps + bq_ps);
 								break;
 							}
-						case 2:	//USB
+						case 2:
 							{
 								audio = (ai_ps + bi_ps) - (aq_ps - bq_ps);
 								break;
@@ -221,12 +324,92 @@ void xamd (AMD a)
 
 						if ((corr[0] == 0.0) && (corr[1] == 0.0)) corr[0] = 1.0;
 						det = atan2(corr[1], corr[0]);
-						del_out = a->fil_out;
+						a->lp[0] = a->lpm * a->lp[0] + (1.0 - a->lpm) * corr[0];
+						a->lp[1] = a->lpm * a->lp[1] + (1.0 - a->lpm) * corr[1];
+						a->lp[2] = a->lpm * a->lp[2] + (1.0 - a->lpm) * a->lp[0];
+						a->lp[3] = a->lpm * a->lp[3] + (1.0 - a->lpm) * a->lp[1];
+						m = sqrt (a->lp[2] * a->lp[2] + a->lp[3] * a->lp[3]);
+						if (a->locked)
+						{
+							if (m < SAM_HOLD_K * a->cav)
+							{
+								a->holding = 1;
+								det = 0.0;
+								if (++a->hcount > a->hmax)
+								{
+									a->locked = 0;
+									a->holding = 0;
+									a->hcount = 0;
+									a->medium = 0;
+									a->dm = 0.0;
+									a->ld = 0.0;
+									a->g1 = a->g1a;
+									a->g2 = a->g2a;
+								}
+							}
+							else
+							{
+								if (m > 0.0) det = atan2 (a->lp[3], a->lp[2]);
+								if (a->holding)
+								{
+									a->phs += det;
+									det = 0.0;
+									a->lp[0] = a->lp[2] = m;
+									a->lp[1] = a->lp[3] = 0.0;
+								}
+								a->holding = 0;
+								a->hcount = 0;
+								a->cav = a->cavm * a->cav + (1.0 - a->cavm) * m;
+								a->ld = a->ldm * a->ld + (1.0 - a->ldm) * cos (det);
+								a->dm = a->dmm * a->dm + (1.0 - a->dmm) * det;
+								if (a->medium)
+								{
+									if (fabs (a->dm) < SAM_DRIFT_OFF)
+									{
+										if (++a->gcount > a->gmin)
+										{
+											a->medium = 0;
+											a->g1 = a->g1t;
+											a->g2 = a->g2t;
+										}
+									}
+									else
+										a->gcount = 0;
+								}
+								else if (fabs (a->dm) > SAM_DRIFT_ON)
+								{
+									a->medium = 1;
+									a->gcount = 0;
+									a->g1 = a->g1m;
+									a->g2 = a->g2m;
+								}
+								if (a->ld < SAM_LD_OFF)
+								{
+									a->locked = 0;
+									a->medium = 0;
+									a->dm = 0.0;
+									a->g1 = a->g1a;
+									a->g2 = a->g2a;
+								}
+							}
+						}
+						else
+						{
+							a->ld = a->ldm * a->ld + (1.0 - a->ldm) * cos (det);
+							if (a->ld > SAM_LD_ON)
+							{
+								a->locked = 1;
+								a->g1 = a->g1t;
+								a->g2 = a->g2t;
+								a->cav = m;
+								a->hcount = 0;
+							}
+						}
 						a->omega += a->g2 * det;
 						if (a->omega < a->omega_min) a->omega = a->omega_min;
 						if (a->omega > a->omega_max) a->omega = a->omega_max;
 						a->fil_out = a->g1 * det + a->omega;
-						a->phs += del_out;
+						a->phs += a->fil_out;
 						while (a->phs >= TWOPI) a->phs -= TWOPI;
 						while (a->phs < 0.0) a->phs += TWOPI;
 					}
@@ -255,21 +438,31 @@ void setSize_amd (AMD a, int size)
 	a->buff_size = size;
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
+int getRun_amd (AMD a)
+{
+	return a->run;
+}
+
+void setRun_amd (AMD a, int run)
+{
+	a->run = run;
+}
+
+void setMode_amd (AMD a, int mode)
+{
+	a->mode = mode;
+}
 
 PORT void
 SetRXAAMDRun(int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	AMD a = rxa[channel].amd.p;
 	if (a->run != run)
 	{
-		RXAbp1Check (channel, run, rxa[channel].snba.p->run, rxa[channel].emnr.p->run, 
+		RXAbp1Check (channel, run, getRun_snba (rxa[channel].snba.p), getRun_emnr (rxa[channel].emnr.p), 
 			getRun_nnrbypass (rxa[channel].nnrbypass.p), 
-			rxa[channel].anf.p->run, rxa[channel].anr.p->run);
+			getRun_anf (rxa[channel].anf.p), getRun_anr (rxa[channel].anr.p));
 		EnterCriticalSection (&ch[channel].csDSP);
 		a->run = run;
 		RXAbp1Set (channel);
@@ -280,6 +473,7 @@ SetRXAAMDRun(int channel, int run)
 PORT void
 SetRXAAMDSBMode(int channel, int sbmode)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].amd.p->sbmode = sbmode;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -288,6 +482,7 @@ SetRXAAMDSBMode(int channel, int sbmode)
 PORT void
 SetRXAAMDFadeLevel(int channel, int levelfade)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].amd.p->levelfade = levelfade;
 	LeaveCriticalSection (&ch[channel].csDSP);

@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2014 Warren Pratt, NR0V
+Copyright (C) 2014, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,11 +20,19 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
+
+#define EER_LEGACY	(2048)
+
+static void eer_flush_delays (EER a)
+{
+	flush_delay (a->mdel);
+	flush_delay (a->pdel);
+}
 
 PORT
 EER create_eer (int run, int size, double* in, double* out, double* outM, int rate, double mgain, double pgain, int rundelays, double mdelay, double pdelay, int amiq)
@@ -42,6 +50,9 @@ EER create_eer (int run, int size, double* in, double* out, double* outM, int ra
 	a->mdelay = mdelay;
 	a->pdelay = pdelay;
 	a->amiq = amiq;
+	a->phI = 1.0;
+	a->phQ = 0.0;
+	a->fed = 0;
 	a->mdel = create_delay (
 		a->rundelays,								// run
 		a->size,									// size
@@ -60,8 +71,8 @@ EER create_eer (int run, int size, double* in, double* out, double* outM, int ra
 		a->pdelay);									// delay
 	InitializeCriticalSectionAndSpinCount(&a->cs_update, 2500);
 
-	a->legacy  = (double *) malloc0 (2048 * sizeof (complex));														/////////////// legacy interface - remove
-	a->legacyM = (double *) malloc0 (2048 * sizeof (complex));														/////////////// legacy interface - remove
+	a->legacy  = (double *) malloc0 (EER_LEGACY * sizeof (complex));
+	a->legacyM = (double *) malloc0 (EER_LEGACY * sizeof (complex));
 
 	return a;
 }
@@ -72,14 +83,20 @@ void destroy_eer (EER a)
 	DeleteCriticalSection (&a->cs_update);
 	destroy_delay (a->pdel);
 	destroy_delay (a->mdel);
+	_aligned_free (a->legacyM);
+	_aligned_free (a->legacy);
 	_aligned_free (a);
 }
 
 PORT
 void flush_eer (EER a)
 {
+	EnterCriticalSection (&a->cs_update);
 	flush_delay (a->mdel);
 	flush_delay (a->pdel);
+	a->phI = 1.0;
+	a->phQ = 0.0;
+	LeaveCriticalSection (&a->cs_update);
 }
 
 PORT
@@ -98,62 +115,80 @@ void xeer (EER a)
 			a->outM[2 * i + 1] = Q * a->mgain;
 			switch (a->amiq)
 			{
-			case 0:		// send phase info only, magnitude is constant
+			case 0:
 				mag = sqrt (I * I + Q * Q);
-				a->out [2 * i + 0] = a->pgain * I / mag;
-				a->out [2 * i + 1] = a->pgain * Q / mag;
+				if (mag > 0.0)
+				{
+					a->out [2 * i + 0] = a->pgain * I / mag;
+					a->out [2 * i + 1] = a->pgain * Q / mag;
+					a->phI = I / mag;
+					a->phQ = Q / mag;
+				}
+				else
+				{
+					a->out [2 * i + 0] = a->pgain * a->phI;
+					a->out [2 * i + 1] = a->pgain * a->phQ;
+				}
 				break;
-			case 1:		// send magnitude and phase information, I and Q
+			case 1:
+			default:
 				a->out [2 * i + 0] = a->pgain * I;
 				a->out [2 * i + 1] = a->pgain * Q;
 				break;
-			case 2:		// send envelope
+			case 2:
 				mag = sqrt (I * I + Q * Q);
 				a->out [2 * i + 0] = a->out[2 * i + 1] = a->pgain * mag;
 				break;
 			}
 		}
-		xdelay (a->mdel);		// delay for outM
-		xdelay (a->pdel);		// delay for out
+		xdelay (a->mdel);
+		xdelay (a->pdel);
 	}
 	else if (a->out != a->in)
 		memcpy (a->out, a->in, a->size * sizeof (complex));
 	LeaveCriticalSection (&a->cs_update);
 }
 
-/********************************************************************************************************
-*																										*
-*									    CALLS FOR EXTERNAL USE											*
-*																										*
-********************************************************************************************************/
+#define MAX_EXT_EERS	(2)
+static __declspec (align (16)) EER peer[MAX_EXT_EERS];
 
-#define MAX_EXT_EERS	(2)							// maximum number of EERs called from outside wdsp
-__declspec (align (16)) EER peer[MAX_EXT_EERS];		// array of pointers for EERs used EXTERNAL to wdsp
-
+static EER eer_ext (int id)
+{
+	if (id < 0 || id >= MAX_EXT_EERS) return 0;
+	return peer[id];
+}
 
 PORT
 void create_eerEXT (int id, int run, int size, int rate, double mgain, double pgain, int rundelays, double mdelay, double pdelay, int amiq)
 {
+	if (id < 0 || id >= MAX_EXT_EERS) return;
+	if (peer[id]) destroy_eer (peer[id]);
 	peer[id] = create_eer (run, size, 0, 0, 0, rate, mgain, pgain, rundelays, mdelay, pdelay, amiq);
 }
 
 PORT
 void destroy_eerEXT (int id)
 {
-	destroy_eer (peer[id]);
+	EER a = eer_ext (id);
+	if (!a) return;
+	destroy_eer (a);
+	peer[id] = 0;
 }
 
 PORT
 void flush_eerEXT (int id)
 {
-	flush_eer (peer[id]);
+	EER a = eer_ext (id);
+	if (a) flush_eer (a);
 }
 
 PORT
 void SetEERRun (int id, int run)
 {
-	EER a = peer[id];
+	EER a = eer_ext (id);
+	if (!a) return;
 	EnterCriticalSection (&a->cs_update);
+	if (run && !a->run) eer_flush_delays (a);
 	a->run = run;
 	LeaveCriticalSection (&a->cs_update);
 }
@@ -161,7 +196,8 @@ void SetEERRun (int id, int run)
 PORT
 void SetEERAMIQ (int id, int amiq)
 {
-	EER a = peer[id];
+	EER a = eer_ext (id);
+	if (!a) return;
 	EnterCriticalSection (&a->cs_update);
 	a->amiq = amiq;
 	LeaveCriticalSection (&a->cs_update);
@@ -170,7 +206,8 @@ void SetEERAMIQ (int id, int amiq)
 PORT
 void SetEERMgain (int id, double gain)
 {
-	EER a = peer[id];
+	EER a = eer_ext (id);
+	if (!a) return;
 	EnterCriticalSection (&a->cs_update);
 	a->mgain = gain;
 	LeaveCriticalSection (&a->cs_update);
@@ -179,7 +216,8 @@ void SetEERMgain (int id, double gain)
 PORT
 void SetEERPgain (int id, double gain)
 {
-	EER a = peer[id];
+	EER a = eer_ext (id);
+	if (!a) return;
 	EnterCriticalSection (&a->cs_update);
 	a->pgain = gain;
 	LeaveCriticalSection (&a->cs_update);
@@ -188,8 +226,10 @@ void SetEERPgain (int id, double gain)
 PORT
 void SetEERRunDelays (int id, int run)
 {
-	EER a = peer[id];
+	EER a = eer_ext (id);
+	if (!a) return;
 	EnterCriticalSection (&a->cs_update);
+	if (run && !a->rundelays) eer_flush_delays (a);
 	a->rundelays = run;
 	SetDelayRun (a->mdel, a->rundelays);
 	SetDelayRun (a->pdel, a->rundelays);
@@ -199,7 +239,8 @@ void SetEERRunDelays (int id, int run)
 PORT
 void SetEERMdelay (int id, double delay)
 {
-	EER a = peer[id];
+	EER a = eer_ext (id);
+	if (!a) return;
 	EnterCriticalSection (&a->cs_update);
 	a->mdelay = delay;
 	SetDelayValue (a->mdel, a->mdelay);
@@ -209,7 +250,8 @@ void SetEERMdelay (int id, double delay)
 PORT
 void SetEERPdelay (int id, double delay)
 {
-	EER a = peer[id];
+	EER a = eer_ext (id);
+	if (!a) return;
 	EnterCriticalSection (&a->cs_update);
 	a->pdelay = delay;
 	SetDelayValue (a->pdel, a->pdelay);
@@ -219,7 +261,8 @@ void SetEERPdelay (int id, double delay)
 PORT
 void SetEERSize (int id, int size)
 {
-	EER a = peer[id];
+	EER a = eer_ext (id);
+	if (!a) return;
 	EnterCriticalSection (&a->cs_update);
 	a->size = size;
 	SetDelayBuffs (a->mdel, a->size, a->outM, a->outM);
@@ -230,7 +273,8 @@ void SetEERSize (int id, int size)
 PORT
 void SetEERSamplerate (int id, int rate)
 {
-	EER a = peer[id];
+	EER a = eer_ext (id);
+	if (!a) return;
 	EnterCriticalSection (&a->cs_update);
 	a->rate = rate;
 	destroy_delay (a->mdel);
@@ -254,16 +298,11 @@ void SetEERSamplerate (int id, int rate)
 	LeaveCriticalSection (&a->cs_update);
 }
 
-/********************************************************************************************************
-*																										*
-*								            POINTER-BASED PROPERTIES	    							*
-*																										*
-********************************************************************************************************/
-
 PORT
 void pSetEERRun (EER a, int run)
 {
 	EnterCriticalSection (&a->cs_update);
+	if (run && !a->run) eer_flush_delays (a);
 	a->run = run;
 	LeaveCriticalSection (&a->cs_update);
 }
@@ -296,6 +335,7 @@ PORT
 void pSetEERRunDelays (EER a, int run)
 {
 	EnterCriticalSection (&a->cs_update);
+	if (run && !a->rundelays) eer_flush_delays (a);
 	a->rundelays = run;
 	SetDelayRun (a->mdel, a->rundelays);
 	SetDelayRun (a->pdel, a->rundelays);
@@ -357,37 +397,43 @@ void pSetEERSamplerate (EER a, int rate)
 }
 
 
-/********************************************************************************************************
-*																										*
-*										   Legacy Interface												*
-*																										*
-********************************************************************************************************/
-
 PORT
 void xeerEXTF (int id, float* inI, float* inQ, float* outI, float* outQ, float* outMI, float* outMQ, int mox, int size)
 {
-	EER a = peer[id];
+	EER a = eer_ext (id);
+	if (!a || size < 1) return;
+	EnterCriticalSection (&a->cs_update);
 	if (mox && a->run)
 	{
-		int i;
+		int i, done, n;
+		if (!a->fed) eer_flush_delays (a);
+		a->fed = 1;
 		a->in   = a->legacy;
 		a->out  = a->legacy;
 		a->outM = a->legacyM;
-		a->size = size;
-		SetDelayBuffs (a->mdel, a->size, a->outM, a->outM);
-		SetDelayBuffs (a->pdel, a->size, a->out, a->out);
-		for (i = 0; i < a->size; i++)
+		for (done = 0; done < size; done += n)
 		{
-			a->legacy[2 * i + 0] = (double)inI[i];
-			a->legacy[2 * i + 1] = (double)inQ[i];
-		}
-		xeer (a);
-		for (i = 0; i < a->size; i++)
-		{
-			outI[i]  = (float)a->legacy [2 * i + 0];
-			outQ[i]  = (float)a->legacy [2 * i + 1];
-			outMI[i] = (float)a->legacyM[2 * i + 0];
-			outMQ[i] = (float)a->legacyM[2 * i + 1];
+			n = size - done;
+			if (n > EER_LEGACY) n = EER_LEGACY;
+			a->size = n;
+			SetDelayBuffs (a->mdel, a->size, a->outM, a->outM);
+			SetDelayBuffs (a->pdel, a->size, a->out, a->out);
+			for (i = 0; i < n; i++)
+			{
+				a->legacy[2 * i + 0] = (double)inI[done + i];
+				a->legacy[2 * i + 1] = (double)inQ[done + i];
+			}
+			xeer (a);
+			for (i = 0; i < n; i++)
+			{
+				outI[done + i]  = (float)a->legacy [2 * i + 0];
+				outQ[done + i]  = (float)a->legacy [2 * i + 1];
+				outMI[done + i] = (float)a->legacyM[2 * i + 0];
+				outMQ[done + i] = (float)a->legacyM[2 * i + 1];
+			}
 		}
 	}
+	else
+		a->fed = 0;
+	LeaveCriticalSection (&a->cs_update);
 }

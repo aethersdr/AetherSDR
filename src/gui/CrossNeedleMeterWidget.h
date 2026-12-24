@@ -12,6 +12,7 @@
 #include <QRect>
 #include <QString>
 #include <QTimer>
+#include <QTransform>
 #include <QWidget>
 
 class QPainter;
@@ -72,6 +73,8 @@ class CrossNeedleMeterWidget : public QWidget {
         qreal scale{1.0};
     };
     PaintedTextForTest forwardUnitTextForTest() const;
+    // Design coordinates to widget coordinates, for tests.
+    QTransform designToWidgetForTest() const;
 
   public slots:
     void setTxPowers(float forwardWatts, float reflectedWatts);
@@ -84,8 +87,8 @@ class CrossNeedleMeterWidget : public QWidget {
     void setFaceTheme(FaceTheme theme);
     void setRangeLegendVisible(bool visible);
     // Marks forward power as an estimated or measured output of an amplifier
-    // with no data link. Reflected power is then unknown: its needle rests at
-    // zero and no SWR is reported.
+    // with no data link. Reflected power is then unknown: no reflected needle
+    // is drawn and the SWR label reads "No SWR".
     void setTxPowerQualifier(AetherSDR::TxPowerQualifier qualifier);
 
     // Test fixture used only by the in-process automation bridge. AppletPanel

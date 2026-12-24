@@ -116,7 +116,7 @@ The panadapter and the squelch scale move by the same correction, but the panada
 - After you unkey, receive stays muted through the transmit/receive turnaround, so you don't hear the PA's own carrier.
 - **S-meter** reads WDSP's average level. It holds steady across key-down and unkey.
 - **AM and SAM** audio is DC-blocked and clean.
-- **FM** audio passes through WDSP's FM limiter, so it stays below full scale, open-squelch noise included. A 1 kHz tone at the full 5 kHz deviation plays at 0.43 of full scale.
+- **FM** audio passes through WDSP's FM limiter, so it stays below full scale, open-squelch noise included. A 1 kHz tone at the full 5 kHz deviation plays at about 0.46 of full scale, with about 5% distortion (THD+N) from the minimum-phase receive filter.
 - **CW:** the passband is centered on the signal marker (a real BFO at your CW pitch).
 
 > **Upgrading from an older version:** receive audio is about 12 dB quieter at every AF gain setting: on the speaker, the radio's own codec, TCI and the decoders. If you turned a slice's AF gain down (to about 25) to stop strong stations distorting, you can turn it back up. FM plays about 8 dB quieter again (a full-deviation 1 kHz tone, 1.08 → 0.43 of full scale); raise the slice's AF gain or your listening level if it is too quiet.
@@ -213,7 +213,7 @@ The rows are in the order the radio runs them:
 - **ROT** (phase rotator), with **Corner** (50 to 2000 Hz) and **Stages** (1 to 16). It runs first.
 - **EQ** switches the radio's EQ on. It uses the **TX** bands of the [EQ applet](./tx-controls.md#using-the-eq-applet); there is one set of bands. **Open EQ** opens that applet.
 - **LVLR** (leveler), with **Max gain** (0 to 20 dB) and **Decay** (1 to 5000 ms). **Hang** is dimmed: the radio's leveler has none.
-- **CFC** (continuous frequency compressor), with its curve shown read-only and in words, and **Pre-comp** (0 to 16 dB). The CFC adds about 330 ms of delay (calculated): it works on a 16384-sample window at 48 kHz.
+- **CFC** (continuous frequency compressor), with its curve shown read-only and in words, and **Pre-comp** (0 to 16 dB). The CFC adds about 75 ms of delay (calculated): it works on a 4096-sample window at 48 kHz.
 - **COMP** (compressor), with **Level** (0 to 20 dB).
 - **CESSB** is dimmed. It is not offered: with the HL2's minimum-phase SSB filter it changes nothing measurable.
 
