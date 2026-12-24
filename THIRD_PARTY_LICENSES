@@ -1019,3 +1019,16 @@ interface are AetherSDR's.
              in gmfsk by Tomi Manninen, OH2BNS
   License:   GPL-3.0-or-later
   Source:    https://sourceforge.net/projects/fldigi/ (v4.2.13)
+
+
+45. OpenSSL — TLS and cryptography libraries (macOS)
+-------------------------------------------------------------------------------
+scripts/setup/setup-macos-deps.sh builds OpenSSL 3.5.10 from upstream source.
+Both DMGs carry libssl.3.dylib and libcrypto.3.dylib in Contents/Frameworks
+for Qt's TLS plugin. The local installer also stages the pair when needed.
+The license ships as Contents/Resources/OpenSSL-LICENSE.txt.
+
+  Copyright: Copyright (c) 1998-2026 The OpenSSL Project Authors
+             Copyright (c) 1995-1998 Eric A. Young, Tim J. Hudson
+  License:   Apache-2.0
+  Source:    https://github.com/openssl/openssl/releases/tag/openssl-3.5.10

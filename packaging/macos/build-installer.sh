@@ -31,12 +31,27 @@ rm -rf "${PKG_DIR}"
 mkdir -p "${PKG_DIR}/app" "${PKG_DIR}/hal" "${PKG_DIR}/scripts"
 
 # Copy app bundle
+APP="${PKG_DIR}/app/AetherSDR.app"
 cp -R "${BUILD_DIR}/AetherSDR.app" "${PKG_DIR}/app/"
 QT_DEPLOY="$(sed -n 's|^Qt6_DIR:PATH=\(.*\)/lib/cmake/Qt6$|\1/bin/macdeployqt|p' "${BUILD_DIR}/CMakeCache.txt")"
 [ -x "$QT_DEPLOY" ] || { echo "Cannot locate matching macdeployqt" >&2; exit 1; }
-"$QT_DEPLOY" "${PKG_DIR}/app/AetherSDR.app" -always-overwrite
-cp -R third_party/macos-deps/share/aethersdr-rtl-sources "${PKG_DIR}/app/AetherSDR.app/Contents/Resources/"
-python3 tools/check_rtl_package.py "${PKG_DIR}/app/AetherSDR.app" --platform macos
+"$QT_DEPLOY" "$APP" -always-overwrite
+cp -R third_party/macos-deps/share/aethersdr-rtl-sources "$APP/Contents/Resources/"
+python3 tools/check_rtl_package.py "$APP" --platform macos
+bash scripts/build/bundle-macos-openssl.sh "$APP" --local
+# Homebrew Qt can look under share/qt/plugins even after deployment.
+# Point it at the staged TLS plugin when macdeployqt left no configuration.
+if [ ! -e "$APP/Contents/Resources/qt.conf" ]; then
+    printf '[Paths]\nPlugins = ../PlugIns\n' > "$APP/Contents/Resources/qt.conf"
+fi
+
+# macdeployqt can leave stale signatures on rewritten Qt frameworks.
+# Seal them before the app, then check the complete local payload.
+for framework in "$APP"/Contents/Frameworks/*.framework; do
+    codesign --force --sign - "$framework"
+done
+codesign --force --sign - "$APP"
+codesign --verify --deep --strict "$APP"
 
 # Copy HAL plugin (check both possible build locations)
 if [ -d "${HAL_BUILD}/AetherSDRDAX.driver" ]; then
