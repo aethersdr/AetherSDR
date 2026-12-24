@@ -888,6 +888,7 @@ RadioCapabilities FlexBackend::capabilities() const
     // Tune power reaches a Flex as command-plane text, not setTunePower().
     caps.transmitDriveControl = RadioCapabilities::TransmitDriveControl{
         SliceFrequencyControl::Authority::Radio, /*tunePowerAppliesLive=*/false};
+    caps.transmitDriveCeiling = std::nullopt;  // no watts-to-drive mapping
     // A Flex transmits in every mode it demodulates, so there is nothing for the
     // receive-only mode guard to refuse. Stated rather than defaulted, per the
     // "adding a field" rule in RadioCapabilities.h.

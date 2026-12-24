@@ -75,6 +75,11 @@ private:
     void requestMox(bool on, const TxController::Input& input);
     void requestAtu(const TxController::Input& input);
     void syncFromModel();
+    // The RF and tune power readouts while the radio holds a drive ceiling:
+    // "≤N%" when it is under the setting, and the reason in tooltip and
+    // accessible description (TransmitModel::driveCeilingPercent()).
+    void refreshDriveCeiling();
+    QString powerReadout(int setting) const;
     // Re-derive txOutputMetered() from the TX slice's output and apply it to
     // the power and SWR gauges. Takes what capabilitiesChanged carried.
     void refreshTxOutputMetering(bool connected, const RadioCapabilities& caps);

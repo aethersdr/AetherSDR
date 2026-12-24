@@ -100,6 +100,17 @@ void RadioModel::setHostMicrophoneHeld(bool held)
     }
 }
 
+void RadioModel::setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling)
+{
+    if (ceiling == m_transmitDriveCeiling) {
+        return;
+    }
+    m_transmitDriveCeiling = ceiling;
+    if (m_backend) {
+        m_backend->setTransmitDriveCeiling(m_transmitDriveCeiling);
+    }
+}
+
 void RadioModel::engageRadioMicrophone(TransmitModel::PttSource source)
 {
     if (!m_backend) {

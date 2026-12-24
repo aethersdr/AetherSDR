@@ -105,6 +105,11 @@ public:
         m_havePttMicOverride = false;
     }
     int     tunePower()     const { return m_tunePower; }
+    // The ceiling the radio holds RF and tune drive under, in its own percent
+    // (TransmitDelta::driveCeilingPercent); nullopt when none is held. The
+    // settings above stay the operator's; the radio writes the lower of the two.
+    std::optional<int> driveCeilingPercent() const { return m_driveCeilingPercent; }
+    double  driveCeilingWatts() const { return m_driveCeilingWatts; }
     bool    isTuning()      const { return m_tune; }
     // CW admission while TUNE is active (#5422; FLEX-8400 fw 4.2.20): `cw key 1`
     // during a tune carrier keys at TUNE power and on key-up the radio stays in TX
@@ -647,6 +652,7 @@ signals:
     // makes assign() return false — so a mirror that publishes what the radio
     // has confirmed needs this edge or it never learns.
     void powerProvenanceChanged();
+    void driveCeilingChanged();
     // Emitted when the radio reports the TX slice mode (e.g. "FDVU", "FDVL", "USB").
     // Value is empty string until the first transmit status is received.
     void txSliceModeChanged(const QString& mode);
@@ -747,6 +753,8 @@ private:
     bool   m_hasTuner{true};
     bool   m_hasTunerMemories{true};
     int    m_tunePower{10};
+    std::optional<int> m_driveCeilingPercent;
+    double m_driveCeilingWatts{0.0};
     bool   m_tune{false};
     bool   m_mox{false};
     double m_transmitFreq{0.0};   // MHz — last reported "transmit freq=..."

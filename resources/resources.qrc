@@ -51,6 +51,11 @@
         <file alias="default-dark.json">themes/default-dark.json</file>
         <file alias="default-light.json">themes/default-light.json</file>
     </qresource>
+    <!-- Passive amplifier presets: one entry per amplifier model, with the
+         provenance of its numbers (docs/user/docs/amplifiers.md). -->
+    <qresource prefix="/passiveamp">
+        <file alias="presets.json">passiveamp/presets.json</file>
+    </qresource>
     <qresource prefix="/meterfaces">
         <file alias="analog-meter-themes-v1.json">meterfaces/analog-meter-themes-v1.json</file>
         <file alias="cross-needle-v12.json">meterfaces/cross-needle-v12.json</file>

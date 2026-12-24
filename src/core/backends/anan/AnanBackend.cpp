@@ -521,6 +521,7 @@ RadioCapabilities AnanBackend::capabilities() const
     c.takesTxAudioOverSeam = true;
     c.transmitDriveControl = RadioCapabilities::TransmitDriveControl{
         SliceFrequencyControl::Authority::Engine, false};
+    c.transmitDriveCeiling = std::nullopt;  // no watts-to-drive mapping
     c.hasRadioPttReadback = false;
     c.radioPttObservation = std::nullopt;
     c.txSliceControl = std::nullopt;

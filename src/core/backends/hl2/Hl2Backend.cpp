@@ -182,6 +182,13 @@ std::pair<int, int> defaultPassbandForMode(const QString& mode) noexcept
 constexpr double kTuningMinHz = 100'000.0;
 constexpr double kTuningMaxHz = 38'400'000.0;
 
+// The transmit power table capabilities() declares; the drive ceiling reads the
+// same one to turn watts into drive percent (percent of this figure).
+QVector<TxPowerBand> hl2TxPowerBands()
+{
+    return {TxPowerBand{kTuningMinHz, kTuningMaxHz, static_cast<double>(kHl2RatedOutputWatts)}};
+}
+
 [[nodiscard]] bool restorableRfHz(double hz) noexcept
 {
     return hz >= kTuningMinHz && hz <= kTuningMaxHz;
@@ -1243,6 +1250,7 @@ void Hl2Backend::onRadioPttChanged(bool keyed, bool keyRequest)
     }
     if (!keyed) {
         releaseRxAudioMuteAfterHold();
+        applyOwedDriveCeiling();
         return;
     }
     if (m_txMonitor) {
@@ -2004,8 +2012,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.receivePanCenterControl = ReceivePanRangeControl{SliceFrequencyControl::Authority::Engine,
         static_cast<qint64>(kTuningMinHz), static_cast<qint64>(kTuningMaxHz)};
     c.receivePanBandwidthControl = std::nullopt;
-    c.txPowerBands = {TxPowerBand{c.tuningMinHz, c.tuningMaxHz,
-                                  static_cast<double>(kHl2RatedOutputWatts)}};
+    c.txPowerBands = hl2TxPowerBands();
     c.independentTxAntenna = IndependentTxAntenna{{txRouteRf1Token()}};
     c.canTransmit = m_txAllowed;
     c.receiveOnlyModes = txReceiveOnlyModeStrings();
@@ -2020,6 +2027,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.forwardPowerRequiresSmoothing = true;
     c.transmitDriveControl = RadioCapabilities::TransmitDriveControl{
         SliceFrequencyControl::Authority::Engine, true};
+    c.transmitDriveCeiling = RadioCapabilities::TransmitDriveCeilingControl{};
     c.hasRadioDialLock = false;
     c.hasTuner = false;
     c.hasTunerMemories = false;
@@ -4182,7 +4190,7 @@ void Hl2Backend::keyCwEdge(bool down, bool breakIn, int breakInDelayMs,
 
 void Hl2Backend::setTxFrequency(double hz)
 {
-    if (!m_metis || hz <= 0.0)
+    if (hz <= 0.0)
         return;
     const Receiver* txRx = rx(m_txDdc);
     const int xitHz = (txRx && txRx->xitOn) ? txRx->xitHz : 0;
@@ -4193,8 +4201,93 @@ void Hl2Backend::setTxFrequency(double hz)
                          << "Hz; TX register holds the dial, XIT not applied";
         txHz = hz;
     }
+    m_txRfHz = txHz;
+    refreshDriveCeiling();
+    if (!m_metis)
+        return;
     QMetaObject::invokeMethod(m_metis, "setTxFrequencyHz", Qt::QueuedConnection,
         Q_ARG(std::uint32_t, ncoCommandHz(txHz)));
+}
+
+void Hl2Backend::setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling)
+{
+    m_driveCeiling = ceiling;
+    refreshDriveCeiling();
+}
+
+std::optional<double> Hl2Backend::driveCeilingWattsNow() const
+{
+    return m_driveCeiling.wattsAt(m_txRfHz);
+}
+
+void Hl2Backend::reportDriveCeiling()
+{
+    TransmitDelta delta;
+    delta.driveCeilingPercent = m_heldCeilingPercent.value_or(-1);
+    delta.driveCeilingWatts = m_heldCeilingWatts;
+    emit transmitChanged(delta);
+}
+
+void Hl2Backend::refreshDriveCeiling()
+{
+    std::optional<int> percent;
+    const std::optional<double> watts = driveCeilingWattsNow();
+    if (watts) {
+        double fullWatts = 0.0;
+        for (const TxPowerBand& band : hl2TxPowerBands()) {
+            if (m_txRfHz >= band.lowHz && m_txRfHz <= band.highHz) {
+                fullWatts = band.maxWatts;
+            }
+        }
+        // Before the first TX frequency: the lowest rating in the table.
+        if (fullWatts <= 0.0) {
+            for (const TxPowerBand& band : hl2TxPowerBands()) {
+                fullWatts = fullWatts <= 0.0 ? band.maxWatts : std::min(fullWatts, band.maxWatts);
+            }
+        }
+        percent = driveCeilingPercent(*watts, fullWatts);
+        // A ceiling that cannot be converted holds drive at 0 rather than lift.
+        if (!percent) {
+            percent = 0;
+        }
+    }
+    if (percent == m_heldCeilingPercent
+        && (!percent || watts.value_or(0.0) == m_heldCeilingWatts)) {
+        m_driveCeilingRaiseOwed = false;
+        return;
+    }
+    // A lower ceiling applies at once; a raise or a lift waits for the end of
+    // the over, so a carrier on air never steps up into the amplifier.
+    const bool raises = m_heldCeilingPercent && (!percent || *percent > *m_heldCeilingPercent);
+    if (raises && transmittingForDriveCeiling()) {
+        if (!m_driveCeilingRaiseOwed) {
+            qCInfo(lcHl2) << "HL2: drive ceiling raise deferred to the end of the over";
+        }
+        m_driveCeilingRaiseOwed = true;
+        return;
+    }
+    m_driveCeilingRaiseOwed = false;
+    m_heldCeilingPercent = percent;
+    m_heldCeilingWatts = percent ? watts.value_or(0.0) : 0.0;
+    if (m_driveRequestPercent >= 0) {
+        setTxDriveLevel(driveLevelFor(m_driveRequestPercent));
+    }
+    reportDriveCeiling();
+    qCInfo(lcHl2) << "HL2: drive ceiling"
+                  << (percent ? QString::number(*percent) + QStringLiteral(" %") : QStringLiteral("none"))
+                  << "at" << m_txRfHz << "Hz";
+}
+
+bool Hl2Backend::transmittingForDriveCeiling() const noexcept
+{
+    return m_keyed || m_radioPtt || m_tuning || m_txTailPending;
+}
+
+void Hl2Backend::applyOwedDriveCeiling()
+{
+    if (m_driveCeilingRaiseOwed && !transmittingForDriveCeiling()) {
+        refreshDriveCeiling();
+    }
 }
 
 std::uint32_t Hl2Backend::ncoCommandHz(double trueHz) const noexcept
@@ -4983,10 +5076,12 @@ void Hl2Backend::finishTxTail()
         m_rfDriveOwed = false;
         applyDrive(operatorDrivePercent());
     }
+    applyOwedDriveCeiling();
 }
 
 void Hl2Backend::applyDrive(int percent)
 {
+    m_driveRequestPercent = percent;
     setTxDriveLevel(driveLevelFor(percent));
 }
 
@@ -4995,7 +5090,11 @@ int Hl2Backend::driveLevelFor(int percent) const noexcept
     if (!m_txAllowed) {
         return 0;
     }
-    const int clamped = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
+    int clamped = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
+    // Every drive path ends here, so the ceiling holds on all of them.
+    if (m_heldCeilingPercent) {
+        clamped = std::min(clamped, *m_heldCeilingPercent);
+    }
     return clamped * kTxDriveMax / 100;
 }
 
@@ -5048,6 +5147,7 @@ void Hl2Backend::applyTxRoute(hl2::TxRoute next)
         m_rf1DrivePercent = kRf1StartDrivePercent;
     }
     const int percent = operatorDrivePercent();
+    m_driveRequestPercent = percent;
     const int level = driveLevelFor(percent);
     if (m_metis) {
         m_txDriveRegister = level;
@@ -5879,6 +5979,8 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) con
     put("txDriveRegister", QStringLiteral("Drive written (raw 0-255)"),
         m_txDriveRegister >= 0 ? QVariant(m_txDriveRegister) : QVariant());
     put("txDriveGated", QStringLiteral("Drive held at 0 by the TX gate"), !m_txAllowed);
+    put("driveCeilingPercent", QStringLiteral("Drive ceiling (0-100, amplifier input)"),
+        m_heldCeilingPercent ? QVariant(*m_heldCeilingPercent) : QVariant());
     put("txRoute", QStringLiteral("TX output (RF1: PA off, forward power not measured)"),
         txRouteToken(m_txRoute));
     put("rf1DrivePercent", QStringLiteral("Drive requested on RF1 (0-100)"),
@@ -7015,6 +7117,8 @@ void Hl2Backend::notifyOperatingStateChanged()
 
 void Hl2Backend::pushInitialState()
 {
+    // The ceiling may have been held since construction, before RadioModel listened.
+    reportDriveCeiling();
     if (const Receiver* txRx = rx(m_txDdc))
         setTxFrequency(txRx->sliceFreqHz);
 
@@ -7156,6 +7260,7 @@ void Hl2Backend::pushInitialState()
     m_tuneOperation = {};
     cancelTxTail();
     m_rfDriveOwed = false;
+    applyOwedDriveCeiling();
     applyAtuTuneRequest(false);
     if (m_lastTxOperation.permitsCleanup()) {
         setKeying(false, m_lastTxOperation);

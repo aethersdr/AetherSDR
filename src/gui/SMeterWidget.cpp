@@ -146,8 +146,17 @@ QString SMeterWidget::accessibleValueText() const
     if (m_transmitting) {
         switch (m_txMode) {
         case TxMode::Power:
+            if (m_txQualifier == TxPowerQualifier::Estimated) {
+                return tr("Transmit power, estimated amplifier output, %1 watts").arg(m_txPower, 0, 'f', 0);
+            }
+            if (m_txQualifier == TxPowerQualifier::Measured) {
+                return tr("Transmit power, measured amplifier output, %1 watts").arg(m_txPower, 0, 'f', 0);
+            }
             return tr("Transmit power, %1 watts").arg(m_txPower, 0, 'f', 0);
         case TxMode::SWR:
+            if (!txSwrShown()) {
+                return tr("Transmit SWR not shown: the radio measures it at the amplifier input");
+            }
             return tr("Transmit SWR, %1").arg(m_txSwr, 0, 'f', 1);
         case TxMode::Level:
             return tr("Transmit level, %1 dB").arg(m_micLevel, 0, 'f', 0);
@@ -591,7 +600,8 @@ float SMeterWidget::currentTxValue() const
 {
     switch (m_txMode) {
     case TxMode::Power:       return m_txPower;
-    case TxMode::SWR:         return m_txSwr;
+    case TxMode::SWR:
+        return txSwrShown() ? m_txSwr : static_cast<float>(m_geometry.swrScale.minimum);
     case TxMode::Level:       return m_micLevel;
     case TxMode::Compression: return m_compLevel;
     }
@@ -990,7 +1000,8 @@ void SMeterWidget::paintEvent(QPaintEvent*)
     // Needle originates from needleCy (just below widget) rather than the
     // arc center, so the pivot is barely out of frame.
     // When transmitting, needle tracks the selected TX meter instead of RX.
-    {
+    // An SWR it cannot show has no needle: at rest it would read 1:1.
+    if (!(m_transmitting && m_txMode == TxMode::SWR && !txSwrShown())) {
         const QPointF tip = m_geometry.needleTip(QSizeF(w, h), m_needleFraction);
         const QPointF pivot(cx, needleCy);
         if (physicalTheme) {
@@ -1123,15 +1134,40 @@ void SMeterWidget::paintEvent(QPaintEvent*)
         QString valText;
         switch (m_txMode) {
         case TxMode::Power:       valText = QString("%1 W").arg(m_txPower, 0, 'f', 0); break;
-        case TxMode::SWR:         valText = QString("%1").arg(m_txSwr, 0, 'f', 1); break;
+        case TxMode::SWR:
+            valText = txSwrShown() ? QString("%1").arg(m_txSwr, 0, 'f', 1) : QStringLiteral("---");
+            break;
         case TxMode::Level:       valText = QString("%1 dB").arg(m_micLevel, 0, 'f', 0); break;
         case TxMode::Compression: valText = QString("%1 dB").arg(-m_compLevel, 0, 'f', 0); break;
         }
         p.setPen(valueColor);
-        p.drawText(qRound(faceRight) - vfm.horizontalAdvance(valText)
-                       - m_geometry.readout.sideMarginPixels,
-                   valueBaseline, valText);
+        const int valueX = qRound(faceRight) - vfm.horizontalAdvance(valText)
+            - m_geometry.readout.sideMarginPixels;
+        p.drawText(valueX, valueBaseline, valText);
+        m_txValueText = {QRect(valueX, valueBaseline - vfm.ascent(), vfm.horizontalAdvance(valText),
+                               vfm.height()),
+                         valFont};
+        if (m_txMode == TxMode::Power && m_txQualifier == TxPowerQualifier::Estimated) {
+            // An estimate reads "EST" before the watts, in the value's font and
+            // colour; a physical face backs it so it reads on every face.
+            const QString mark = tr("EST");
+            const int markX =
+                valueX - vfm.horizontalAdvance(mark) - vfm.horizontalAdvance(QLatin1Char(' '));
+            if (physicalTheme) {
+                const QRectF ink =
+                    QRectF(vfm.tightBoundingRect(mark)).translated(markX, valueBaseline);
+                const qreal pad = vfm.capHeight() * 0.2;
+                p.save();
+                p.setRenderHint(QPainter::Antialiasing, true);
+                p.setPen(Qt::NoPen);
+                p.setBrush(physicalPalette->labelBacking());
+                p.drawRoundedRect(ink.adjusted(-pad, -pad, pad, pad), pad, pad);
+                p.restore();
+            }
+            p.drawText(markX, valueBaseline, mark);
+        }
     } else {
+        m_txValueText = {};
         // RX mode: show source label (center), S-units (left), dBm (right)
         if (unavailableRxScale) {
             const QString sourceLabel = unavailableRxMeterLabel();
@@ -1202,8 +1238,36 @@ void SMeterWidget::setPowerScale(int maxWatts, bool hasAmplifier)
         m_powerScaleMax = 120.0f;
         m_powerRedStart = 100.0f;
     }
+    setProperty("txPowerScaleMaxWatts", m_powerScaleMax);
     updateNeedleTarget();
     update();
+}
+
+void SMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier)
+{
+    if (qualifier == m_txQualifier) {
+        return;
+    }
+    if (m_txQualifier == TxPowerQualifier::None) {
+        m_unqualifiedDescription = accessibleDescription();
+    }
+    m_txQualifier = qualifier;
+    const char* key = qualifier == TxPowerQualifier::Estimated ? "estimated"
+        : qualifier == TxPowerQualifier::Measured ? "measured" : "";
+    setProperty("txPowerQualifier", QString::fromLatin1(key));
+    const QString detail = qualifier == TxPowerQualifier::None ? QString()
+        : qualifier == TxPowerQualifier::Estimated
+            ? tr("Transmit power is calculated from the amplifier's gain, not measured. "
+                 "No SWR is shown: the radio measures it at the amplifier input, "
+                 "not at the antenna.")
+            : tr("Transmit power is measured at the amplifier output. "
+                 "No SWR is shown: the radio measures it at the amplifier input, "
+                 "not at the antenna.");
+    setToolTip(detail);
+    setAccessibleDescription(detail.isEmpty() ? m_unqualifiedDescription : detail);
+    updateNeedleTarget();
+    update();
+    scheduleAccessibleValue();
 }
 
 // --- Peak hold configuration -------------------------------------------------
