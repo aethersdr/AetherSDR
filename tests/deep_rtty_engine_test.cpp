@@ -142,6 +142,19 @@ int main()
         check(close, "spectrogram: 801 frames of 25 bins; frame 400 matches the reference within 1e-4");
     }
 
+    // Finite samples whose magnitudes overflow a float give no spectrogram, not NaN or infinity:
+    // 1e18 overflows in the magnitude, 3e38 already in the FFT.
+    for (const float level : {1e18f, 3e38f}) {
+        std::vector<float> x(DeepRttyEngine::kWindowSamples);
+        for (size_t n = 0; n < x.size(); ++n) {
+            x[n] = level * static_cast<float>(std::sin(2.0 * std::numbers::pi * 800.0 * n / 3200.0));
+        }
+        int frames = -1;
+        const auto s = DeepRttyEngine::spectrogram(x.data(), static_cast<int>(x.size()), &frames);
+        check(frames == 0 && s.empty(), level < 1e30f ? "spectrogram: samples of 1e18 give no frames"
+                                                      : "spectrogram: samples of 3e38 give no frames");
+    }
+
     std::printf("%s (%d failures)\n", failures ? "FAIL" : "OK", failures);
     return failures ? 1 : 0;
 }

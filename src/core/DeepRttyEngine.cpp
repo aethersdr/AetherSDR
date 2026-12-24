@@ -310,6 +310,8 @@ std::vector<float> DeepRttyEngine::spectrogram(const float* audio, int count, in
         for (int k = 0; k < kFreqBins; ++k) {
             const int bin = startBin + k;
             row[k] = std::sqrt(re[bin] * re[bin] + im[bin] * im[bin]);
+            // Finite samples can still overflow here; the quantiles below need ordered values.
+            if (!std::isfinite(row[k])) return {};
             peak = std::max(peak, row[k]);
         }
     }
