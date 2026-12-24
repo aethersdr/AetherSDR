@@ -103,7 +103,7 @@ Click a label along the bottom of the flag to open its tab. Controls the slice's
 
 #### DSP
 
-The radio's own noise-reduction and filter toggles for the current mode, with level sliders where they apply: **NR**, **NB**, **ANF**, **NRL**, **NRS**, **RNN**, **NRF**, **ANFL**, **ANFT**, plus **APF** in CW and **MN** (manual notch) on radios that have it. Right-click a button for a quick parameter popup.
+The radio's own noise-reduction and filter toggles for the current mode, with level sliders where they apply: **NR**, **NB**, **ANF**, the SmartSDR+ filters **NRL**, **NRS**, **RNN**, **NRF**, **ANFL** and **ANFT**, plus **APF** in CW and **MN** (manual notch) on radios that have it. Right-click a button for a quick parameter popup.
 
 On radios whose noise blanker runs in AetherSDR (Hermes-Lite 2 and ANAN-G2),
 **NB** cycles Off → **NB** → **NB2** → Off. NB2 rebuilds the blanked stretch

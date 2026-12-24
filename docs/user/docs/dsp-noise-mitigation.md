@@ -318,16 +318,16 @@ On non-macOS builds MNR is disabled with an explanatory tooltip.
 | **BNR** | NVIDIA Maxine background noise removal | All noise types (large-scale AI) | Client (NVIDIA GPU, Linux/Windows) |
 | **MNR** | Apple MMSE-Wiener | Steady background noise | Client (CPU, macOS only) |
 | **ANF** | Auto Notch Filter | Single persistent tone | All radios |
-| **NRL** | Noise Reduction Leaky | Random band noise, background hiss | All radios |
-| **NRS** | Noise Reduction Speech | Background noise during voice | BigBend + Aurora |
-| **RNN** | Recurrent Neural Network | Complex/varying noise (AI-based) | BigBend + Aurora |
-| **NRF** | Noise Reduction Filter | Steady broadband noise | BigBend + Aurora |
-| **ANFL** | Adaptive Notch Filter (Leaky) | Steady tones, power-line hum | All radios |
-| **ANFT** | Adaptive Notch Filter (FFT) | Multiple narrowband tones (up to 5) | All radios |
+| **NRL** | Noise Reduction Leaky | Random band noise, background hiss | All radios, SmartSDR+ |
+| **NRS** | Noise Reduction Speech | Background noise during voice | BigBend + Aurora, SmartSDR+ |
+| **RNN** | Recurrent Neural Network | Complex/varying noise (AI-based) | BigBend + Aurora, SmartSDR+ |
+| **NRF** | Noise Reduction Filter | Steady broadband noise | BigBend + Aurora, SmartSDR+ |
+| **ANFL** | Adaptive Notch Filter (Leaky) | Steady tones, power-line hum | All radios, SmartSDR+ |
+| **ANFT** | Adaptive Notch Filter (FFT) | Multiple narrowband tones (up to 5) | All radios, SmartSDR+ |
 | **APF** | Audio Peaking Filter | CW signal enhancement | All radios (CW mode only) |
 | **WNB** | Wideband Noise Blanker | Wideband impulse noise | All radios |
 
-"All radios", "BigBend" and "Aurora" in this table refer to FlexRadio models.
+"All radios", "BigBend" and "Aurora" in this table refer to FlexRadio models. "SmartSDR+" filters are dimmed, with the reason, when the radio reports it is not licensed for them.
 
 ### Mode-dependent availability
 
