@@ -2,10 +2,9 @@ message(STATUS "Will build vendored opus with FARGAN")
 
 # OPUS_EXTRA_PATCH_COMMAND — optional post-extract patch hook.
 #
-# Empty by default, so the RADE V1 build is unchanged: an empty PATCH_COMMAND is
-# a no-op in ExternalProject. RADE V2 sets it (see the ENABLE_RADE_V2 block in
-# the top-level CMakeLists.txt) to raise MAX_CONV_INPUTS_ALL, which V2's wider
-# decoder needs and V1 does not.
+# Empty by default: an empty PATCH_COMMAND is a no-op in ExternalProject. RADE V2
+# sets it (see the ENABLE_RADE_V2 block in the top-level CMakeLists.txt) to raise
+# MAX_CONV_INPUTS_ALL, which its wide decoder needs.
 #
 # A hook rather than a patched archive, so the vendored archive stays the
 # unmodified upstream release.
@@ -124,54 +123,6 @@ if(WIN32)
     endif()
 
     include_directories(${SOURCE_DIR}/dnn ${SOURCE_DIR}/celt ${SOURCE_DIR}/include ${SOURCE_DIR})
-
-# ── macOS universal: build twice and lipo ────────────────────────────────
-elseif(APPLE AND BUILD_OSX_UNIVERSAL)
-    ExternalProject_Add(build_opus_x86
-        DOWNLOAD_EXTRACT_TIMESTAMP NO
-        URL "${OPUS_ARCHIVE}"
-        URL_HASH ${OPUS_ARCHIVE_HASH}
-        PATCH_COMMAND ${OPUS_EXTRA_PATCH_COMMAND}
-        CMAKE_ARGS
-            ${OPUS_CMAKE_ARGS}
-            -DCMAKE_OSX_ARCHITECTURES=x86_64
-        INSTALL_COMMAND ""
-        BUILD_BYPRODUCTS <BINARY_DIR>/libopus${CMAKE_STATIC_LIBRARY_SUFFIX}
-    )
-    ExternalProject_Add(build_opus_arm
-        DOWNLOAD_EXTRACT_TIMESTAMP NO
-        URL "${OPUS_ARCHIVE}"
-        URL_HASH ${OPUS_ARCHIVE_HASH}
-        PATCH_COMMAND ${OPUS_EXTRA_PATCH_COMMAND}
-        CMAKE_ARGS
-            ${OPUS_CMAKE_ARGS}
-            -DCMAKE_OSX_ARCHITECTURES=arm64
-        INSTALL_COMMAND ""
-        BUILD_BYPRODUCTS <BINARY_DIR>/libopus${CMAKE_STATIC_LIBRARY_SUFFIX}
-    )
-
-    ExternalProject_Get_Property(build_opus_arm BINARY_DIR)
-    ExternalProject_Get_Property(build_opus_arm SOURCE_DIR)
-    set(OPUS_ARM_BINARY_DIR ${BINARY_DIR})
-    ExternalProject_Get_Property(build_opus_x86 BINARY_DIR)
-    set(OPUS_X86_BINARY_DIR ${BINARY_DIR})
-
-    add_custom_command(
-        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/libopus${CMAKE_STATIC_LIBRARY_SUFFIX}
-        COMMAND lipo ${OPUS_ARM_BINARY_DIR}/libopus${CMAKE_STATIC_LIBRARY_SUFFIX} ${OPUS_X86_BINARY_DIR}/libopus${CMAKE_STATIC_LIBRARY_SUFFIX} -output ${CMAKE_CURRENT_BINARY_DIR}/libopus${CMAKE_STATIC_LIBRARY_SUFFIX} -create
-        DEPENDS build_opus_arm build_opus_x86)
-
-    add_custom_target(
-        build_opus
-        DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/libopus${CMAKE_STATIC_LIBRARY_SUFFIX})
-
-    include_directories(${SOURCE_DIR}/dnn ${SOURCE_DIR}/celt ${SOURCE_DIR}/include ${SOURCE_DIR})
-
-    add_library(opus STATIC IMPORTED)
-    add_dependencies(opus build_opus)
-    set_target_properties(opus PROPERTIES
-        IMPORTED_LOCATION "${CMAKE_CURRENT_BINARY_DIR}/libopus${CMAKE_STATIC_LIBRARY_SUFFIX}"
-    )
 
 # ── Unix/Linux/macOS single-arch: CMake build ────────────────────────────
 else()

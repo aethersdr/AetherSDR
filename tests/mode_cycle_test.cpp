@@ -53,6 +53,8 @@ int main(int argc, char** argv)
     ok &= expect(digitalVoiceModeSelectable(QStringLiteral("DFM"))
                  && digitalVoiceModeSelectable(QStringLiteral("USB")),
                  "non-digital-voice modes are always selectable");
+    ok &= expect(!digitalVoiceModeSelectable(QStringLiteral("RADE")),
+                 "a saved RADE V1 button is not sent to the radio as a mode");
     ok &= expect(nextCycledMode(modes, QStringLiteral("DIGU"), -1) == QStringLiteral("DFM"),
                  "Mode Down from DIGU skips DSTR to DFM");
     ok &= expect(nextCycledMode(modes, QStringLiteral("DFM"), +1) == QStringLiteral("DIGU"),

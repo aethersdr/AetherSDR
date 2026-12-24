@@ -80,7 +80,7 @@ FlexWaveformProvider::FlexWaveformProvider(QObject* parent)
 FlexWaveformProvider::~FlexWaveformProvider() {
     // §7.1 N1 — the radio reverts the slice cleanly on `waveform remove`, on
     // disconnect, and even on an abrupt kill, so teardown is belt-and-braces
-    // rather than load-bearing. Unlike RADE V1, nothing can be stranded here.
+    // rather than load-bearing. Nothing can be stranded here.
     removeWaveform();
     delete d;
 }

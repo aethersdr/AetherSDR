@@ -241,7 +241,7 @@ class CwxPanel;
 class DvkPanel;
 class MicInputLevelController;
 class VoiceKeyerController;
-#if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
+#ifdef HAVE_RADE_V2
 class RadeApplet;
 #endif
 #ifdef AETHER_ENABLE_RADE_V2
@@ -2547,7 +2547,7 @@ private:
     bool selectRad2(SliceModel* slice);
 #endif
 
-#if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
+#ifdef HAVE_RADE_V2
     // Sync/SNR display for the FreeDV waveform running on the radio (FDVU/FDVL).
     // Shares the VFO and applet widgets with RAD2.
     int  m_fdvDisplaySliceId{-1};

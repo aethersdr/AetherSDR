@@ -36,7 +36,7 @@
 #include "SpectrumWidget.h"
 #include "WfmDeviceDialog.h"
 // RadeApplet is display-only: it shows RAD2 and the radio's own FreeDV waveform.
-#if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
+#ifdef HAVE_RADE_V2
 #include "RadeApplet.h"
 #endif
 #ifdef AETHER_ENABLE_RADE_V2
@@ -586,7 +586,7 @@ bool MainWindow::selectRad2(SliceModel* slice)
 bool MainWindow::radeV2NeedsMicCapture() const { return false; }
 #endif  // AETHER_ENABLE_RADE_V2
 
-#if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
+#ifdef HAVE_RADE_V2
 RadeApplet* MainWindow::fdvApplet() const
 {
 #ifdef AETHER_ENABLE_RADE_V2
@@ -692,7 +692,7 @@ void MainWindow::onFdvMetersChanged()
                              .findMeter("EXT_WVF", "FreeDV_SNR");
 }
 
-#endif  // HAVE_RADE || HAVE_RADE_V2
+#endif  // HAVE_RADE_V2
 
 #ifdef AETHER_ENABLE_RADE_V2
 void MainWindow::startFreeDvReporting(int sliceId)

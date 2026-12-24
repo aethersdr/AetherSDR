@@ -1,4 +1,4 @@
-#if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
+#ifdef HAVE_RADE_V2
 
 #include "RadeApplet.h"
 #include "core/ThemeManager.h"
@@ -168,4 +168,4 @@ void RadeApplet::setRadeTextCaption(const QString& caption)
 
 } // namespace AetherSDR
 
-#endif // HAVE_RADE
+#endif // HAVE_RADE_V2

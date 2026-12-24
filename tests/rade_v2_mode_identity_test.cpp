@@ -47,7 +47,7 @@ private slots:
 };
 
 void RadeV2ModeIdentityTest::quickModeButtonsOfferRad2InPlaceOfRade() {
-    // Saved by a V1 build; the radio has no mode called RADE.
+    // Saved by a build that had RADE V1; the radio has no mode called RADE.
     QCOMPARE(AetherSDR::quickModeAssignment(QStringLiteral("RADE")), QStringLiteral("RAD2"));
     QCOMPARE(AetherSDR::quickModeAssignment(QStringLiteral("SSB")), QStringLiteral("SSB"));
 

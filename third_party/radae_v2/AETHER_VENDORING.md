@@ -44,8 +44,8 @@ ahead, 0 behind -- so this was a fast-forward, not a divergent re-base.
   `rade_tx_v2.h` / `rade_rx_v2.h`. Checked before relying on it: nothing in
   `src/`, `tests/` or `tools/` dereferences the context or takes its size, so
   this cost us nothing. A test that reaches into receiver state
-  (`tests/rade_phase_renorm_test.cpp`) includes `rade_rx.h` directly and builds
-  against the **V1** tree, so it is unaffected.
+  (`tests/rade_phase_renorm_test.cpp`) includes `rade_rx_v2.h` directly, so
+  check it when that struct changes.
 - **`rade_speech.h`, a public speech API (new in API 2.5).** Speech to features
   and back, plus 16 -> 48 kHz widening, without the caller touching Opus.
   `RADEV2Engine` moved onto it; see below.

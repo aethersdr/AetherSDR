@@ -60,7 +60,9 @@ inline bool digitalVoiceModeSelectable(const QString& radioMode)
     const std::optional<DigitalVoiceModeId> id =
         DigitalVoiceModeRegistry::modeForRadioMode(radioMode);
     if (!id.has_value()) {
-        return true;
+        // An old quick-mode button (see quickModeAssignment()), not a mode the
+        // radio knows.
+        return radioMode != QLatin1String("RADE");
     }
     if (!kLocalDigitalVoiceWaveformAvailable
         && DigitalVoiceModeRegistry::descriptor(id.value()).requiresLocalHelper) {
@@ -69,9 +71,8 @@ inline bool digitalVoiceModeSelectable(const QString& radioMode)
     return DigitalVoiceModeRegistry::instance().isModeActive(id.value());
 }
 
-// A VFO quick-mode button's saved assignment. "RADE" was V1's button, which V2
-// replaces; sent as a mode, the radio would not know it. The saved value is left
-// as it is, so going back to a V1 build keeps the button.
+// A VFO quick-mode button's saved assignment. "RADE" was V1's button, which RAD2
+// replaces. A build without RAD2 keeps it, and the button then does nothing.
 inline QString quickModeAssignment(const QString& saved)
 {
 #ifdef AETHER_ENABLE_RADE_V2

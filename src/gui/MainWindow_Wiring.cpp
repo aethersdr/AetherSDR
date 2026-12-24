@@ -2005,7 +2005,7 @@ bool MainWindow::reattachSliceVisualsToPanadapter(SliceModel* s)
             wireVfoWidget(targetVfo, s);
             targetVfo->setDiversityAllowed(m_radioModel.isDiversityAllowed());
             wireVfoTelemetry(targetVfo, s);
-#if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
+#ifdef HAVE_RADE_V2
             // Parity with onSliceAdded: a deferred-attach slice can already
             // be in FDVU/FDVL when its pan finally lands (#4037 review).
             if (s->mode().startsWith("FDV")) {
@@ -2637,7 +2637,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
             updateKeyerAvailability();
         // The FreeDV display and RAD2 share the VFO's status row, so whichever
         // the slice leaves clears it before the one it enters writes to it.
-#if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
+#ifdef HAVE_RADE_V2
         if (!mode.startsWith("FDV") && m_fdvDisplaySliceId == s->sliceId()) {
             deactivateFdvDisplay();
         }
@@ -2645,7 +2645,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
 #ifdef AETHER_ENABLE_RADE_V2
         followRadeV2Mode(s);
 #endif
-#if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
+#ifdef HAVE_RADE_V2
         if (mode.startsWith("FDV")) {
             activateFdvDisplay(s->sliceId());
         }
@@ -2742,7 +2742,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
         wireVfoTelemetry(vfo, s);
     }
 
-#if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
+#ifdef HAVE_RADE_V2
     // Reconnect scenario: slice may already be in FDVU/FDVL when AetherSDR
     // connects. Pan-independent — runs even when the VFO is deferred.
     if (s->mode().startsWith("FDV"))
@@ -2970,7 +2970,7 @@ void MainWindow::onSliceRemoved(int id)
     if (m_radeV2 && id == m_radeV2->sliceId())
         m_radeV2->deactivate();
 #endif
-#if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
+#ifdef HAVE_RADE_V2
     // If the FreeDV display slice was closed, deactivate the FDV display
     if (id == m_fdvDisplaySliceId)
         deactivateFdvDisplay();

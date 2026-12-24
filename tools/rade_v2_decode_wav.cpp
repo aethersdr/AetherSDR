@@ -1,7 +1,5 @@
 // Decode a RADE V2 recording from a WAV file.
 //
-// The V2 analogue of third_party/radae/src/rade_demod_wav.c, which does the
-// same job for V1 and is what the V1 OTA validation campaign was built on.
 // Offline decode is the only way to check a transmission that was received
 // somewhere else — a websdr, a second station, a recording made months ago —
 // and it is the difference between "it looked right on a waterfall" and "it

@@ -59,7 +59,7 @@
 
 // Opaque here on purpose — the codec headers are C, and pulling rade_speech.h
 // into every translation unit that merely wants to connect a signal is how a
-// vendored dependency leaks into the whole tree. Mirrors RADEEngine.h.
+// vendored dependency leaks into the whole tree.
 // rade_speech.h typedefs these as struct tags, so the forward declarations
 // below are the same types the header declares, not look-alikes.
 struct rade;

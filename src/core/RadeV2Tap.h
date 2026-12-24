@@ -2,17 +2,15 @@
 
 // RadeV2Tap — per-stage WAV taps along the RAD2 audio chain, for bench work.
 //
-// The V2 counterpart of RADEEngine's `RADE_WAV_TAP` (which produced the
-// rade_tap_A…F files the V1 EOO investigation was built on). Not carried over
-// when RADEV2Engine was written, and its absence cost real time: the first OTA
+// Written after its absence cost real time: the first OTA
 // transmission carrying speech decoded as voice-shaped babble, and there was no
 // way to ask "was there ever speech in what we sent, and at what level?"
 // without inventing an answer.
 //
 // ─── Two independent flags ─────────────────────────────────────────────────
-//   -DRADE_V2_WAV_TAP            TX taps (tx1…tx5). The V1-equivalent set.
-//   -DRADE_V2_WAV_TAP_RX         RX taps (rx1…rx4). Separate ON PURPOSE — V1
-//                                has no RX tap at all, and RX is the direction
+//   -DRADE_V2_WAV_TAP            TX taps (tx1…tx5).
+//   -DRADE_V2_WAV_TAP_RX         RX taps (rx1…rx4). Separate ON PURPOSE:
+//                                RX is the direction
 //                                that runs unbounded, so it should not come
 //                                along for free with a TX bench session.
 //   -DRADE_V2_TAP_DIR=\"C:/tmp\" where files land (default ".")

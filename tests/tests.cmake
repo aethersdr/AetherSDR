@@ -14087,8 +14087,7 @@ if(RADE_V2_FOUND)
     set_tests_properties(rade_v2_controller_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-    # Offline decoder for RADE V2 recordings — the V2 analogue of V1's
-    # rade_demod_wav, and the only way to check a transmission that was
+    # Offline decoder for RADE V2 recordings, the only way to check a transmission that was
     # received somewhere else (a websdr, a second station, an old recording).
     # Not a test: it takes a file and reports, so it is built but never run by
     # ctest.
@@ -14743,16 +14742,15 @@ if (NOT _aether_ggml_baseline_str STREQUAL "")
 endif()
 add_test(NAME system_inventory_test COMMAND system_inventory_test)
 
-# RADE V1 receive phase accumulators (#6398): the BPF mixer phase and the
+# RADE V2 receive phase accumulators (#6398): the BPF mixer phase and the
 # frequency-offset phase must be renormalized or float32 rounding shrinks them
 # without bound. Socket-free DSP assertions on the vendored C directly, seeding
 # the drift rather than waiting hours for it. Needs the vendored RADE tree, so
-# it is declared only where aethercore carries it (RADE_FOUND, which either the
-# V1 or the V2 block sets, so this builds under both);
+# it is declared only where aethercore carries it (RADE_V2_FOUND);
 # it links aethercore for the RADE objects and Opus include paths.
-if(RADE_FOUND)
+if(RADE_V2_FOUND)
     add_executable(rade_phase_renorm_test tests/rade_phase_renorm_test.cpp)
-    target_include_directories(rade_phase_renorm_test PRIVATE ${RADE_DIR}/src)
+    target_include_directories(rade_phase_renorm_test PRIVATE ${RADE_V2_DIR}/src)
     target_link_libraries(rade_phase_renorm_test PRIVATE aethercore Qt6::Core)
     if(NOT MSVC)
         # Opus nnet.h #warns about the baseline SSE level for any includer.

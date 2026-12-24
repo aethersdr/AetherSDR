@@ -328,7 +328,7 @@ void RADEV2Engine::onRxPassband(const std::vector<std::complex<float>>& block) {
         m_rxAccumQ.erase(m_rxAccumQ.begin(), m_rxAccumQ.begin() + nin);
 
         int hasEoo = 0;
-        // eoo_out is V1's LDPC text payload; V2 carries its callsign inline
+        // eoo_out is only used by the codec's V1 mode; V2 carries its callsign inline
         // instead (§9.2), so there is nothing to collect from the EOO frame.
         const int nOut = rade_rx(m_rade, featOut.data(), &hasEoo, nullptr, rxIn.data());
         if (nOut > 0) {
@@ -557,10 +557,9 @@ void RADEV2Engine::queueModem(const float* modem8k, int count) {
     const auto* p = reinterpret_cast<const float*>(up.constData());
     int n = int(up.size() / qsizetype(sizeof(float)));
 
-    // Operator TX level. V1 never needed one in code because its modem audio
-    // goes out through DAX, where the operator sets the level exactly as they
-    // do for WSJT-X. V2 bypasses DAX entirely and hands audio straight to the
-    // waveform stream, so without this there is NO level control anywhere in
+    // Operator TX level. A program that sends through DAX leaves the level to
+    // the operator, as with WSJT-X. V2 bypasses DAX entirely and hands audio
+    // straight to the waveform stream, so without this there is NO level control anywhere in
     // the path and we transmit whatever rade_tx() produces — measured at
     // -0.1 dBFS peak, about 10 dB hotter than the digital-mode convention.
     //
