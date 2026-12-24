@@ -84,7 +84,7 @@ private:
     ExternalSource m_external;
     std::function<QString()> m_blocker;
     std::unique_ptr<CquamDemodulator> m_demod;
-    std::unique_ptr<DaxIqChannelLease> m_lease;   // Flex DAX IQ feeding m_demod
+    std::unique_ptr<DaxIqChannelLease> m_lease;   // Flex DAX IQ channel, reused across starts
     int m_sliceId{-1};
     bool m_outputAvailable{true};
     QList<QMetaObject::Connection> m_conns;

@@ -32,10 +32,10 @@ struct LeaseFixture : PanControlFixture {
         });
     }
     // Radio confirms the IQ stream for channel 1 (reply to the create, then status).
-    void confirm(size_t writeIndex, quint32 id)
+    void confirm(size_t writeIndex, quint32 id, const char* pan = "0x40000001")
     {
         backend->answer(writeIndex, {RadioControlReply::Kind::Accepted, 0, QStringLiteral("0x%1").arg(id, 0, 16)});
-        radio.daxIqModel().applyStreamDelta(iqStatus(id, {{"daxiq_channel", "1"}, {"daxiq_rate", "48000"}}));
+        radio.daxIqModel().applyStreamDelta(iqStatus(id, {{"daxiq_channel", "1"}, {"daxiq_rate", "48000"}, {"pan", pan}}));
     }
 };
 }

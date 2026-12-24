@@ -29,6 +29,18 @@ CquamModel::CquamModel(RadioModel& radio, QObject* parent)
     connect(&tx, &TransmitModel::tuneChanged, this, &CquamModel::syncTransmitting);
     connect(&tx, &TransmitModel::moxChanged, this, &CquamModel::syncTransmitting);
     connect(&m_radio, &RadioModel::radioTransmittingChanged, this, &CquamModel::syncTransmitting);
+
+    m_lease = std::make_unique<DaxIqChannelLease>(m_radio, CquamDemodulator::DAX_CHANNEL);
+    // The radio refused the channel or another owner took it: stop decoding and
+    // restore mono, leaving that owner's stream and pan binding alone.
+    connect(m_lease.get(), &DaxIqChannelLease::lost, this, [this] {
+        if (!m_demod || m_lease->isHeld()) {
+            return;   // already stopped, or a newer session holds the lease
+        }
+        m_iqPan = nullptr;   // not ours to unbind
+        deactivate();        // Stereo and ST show that it stopped
+        emit statusMessage(tr("C-QUAM stereo stopped: DAX IQ channel 1 was refused or taken by another use."));
+    }, Qt::QueuedConnection);
 }
 
 CquamModel::~CquamModel()
@@ -115,16 +127,8 @@ bool CquamModel::startFlex(SliceModel* s)
     demod->setPan(s->audioPan());
     demod->setAudioBandwidthHz(static_cast<float>(std::max(std::abs(s->filterLow()), std::abs(s->filterHigh()))));
 
-    auto lease = std::make_unique<DaxIqChannelLease>(m_radio, CquamDemodulator::DAX_CHANNEL);
-    connect(lease.get(), &DaxIqChannelLease::iqSamples, demod.get(), &CquamDemodulator::feedIq);
-    // Another owner took the channel (removed or recreated it): stop decoding
-    // and restore mono, leaving the successor's stream and pan binding alone.
-    connect(lease.get(), &DaxIqChannelLease::lost, lease.get(), [this] {
-        m_iqPan = nullptr;   // not ours to unbind
-        deactivate();        // Stereo and ST show that it stopped
-        emit statusMessage(tr("C-QUAM stereo stopped: DAX IQ channel 1 was taken by another use."));
-    }, Qt::QueuedConnection);
-    if (!lease->acquire(panId, makeBinder(m_iqPan))) {
+    connect(m_lease.get(), &DaxIqChannelLease::iqSamples, demod.get(), &CquamDemodulator::feedIq);
+    if (!m_lease->acquire(panId, makeBinder(m_iqPan))) {
         emit statusMessage(tr("C-QUAM stereo needs DAX IQ channel 1 to be free."));
         m_iqPan = nullptr;
         return false;
@@ -132,7 +136,6 @@ bool CquamModel::startFlex(SliceModel* s)
     demod->start();
     demod->setOutputAvailable(m_outputAvailable);
     demod->setTransmitting(transmitting());
-    m_lease = std::move(lease);
     m_demod = std::move(demod);
     CquamDemodulator* d = m_demod.get();
 
@@ -238,7 +241,7 @@ void CquamModel::stopFlex()
         m_radio.requestPanIqBinding(m_iqPan, 0);
         m_iqPan = nullptr;
     }
-    m_lease.reset();   // before the demodulator: stops the IQ first
+    m_lease->release();   // before the demodulator: stops the IQ first
     m_demod.reset();
     setSliceReplaced(false);
     if (SliceModel* s = m_radio.slice(m_sliceId)) {

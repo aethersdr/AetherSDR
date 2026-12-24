@@ -165,6 +165,47 @@ void testStall()
     spin(1200);
     check(!f.slice()->flexAudioMute() && !f.slice()->cquamPilotLocked(), "a stalled stream restores mono and clears ST");
 }
+void testMoveBetweenSlices()
+{
+    Fixture f;
+    f.addSlice(1);
+    f.cquam.setForSlice(0, true);
+    f.confirmStream();
+    f.feed(1.0);
+    const quint32 first = f.streamId;
+    f.cquam.setForSlice(1, true);
+    check(f.cquam.sliceId() == 1 && f.slice(1)->cquamEnabled(), "Stereo moves to another slice at the first request");
+    f.radio.daxIqModel().handleStreamRemoved(first);
+    check(f.confirmStream() && f.streamId != first, "the new stream is requested once the old one is gone");
+    f.feed(1.0);
+    check(f.slice(1)->flexAudioMute() && !f.slice(0)->flexAudioMute(), "and plays on the new slice");
+}
+
+void testRefused()
+{
+    Fixture f;
+    f.cquam.setForSlice(0, true);
+    for (size_t i = f.backend->writes.size(); i-- > 0;) {
+        if (f.backend->writes[i].command.startsWith(QStringLiteral("stream create type=dax_iq"))) {
+            f.backend->answer(i, {RadioControlReply::Kind::Refused, 0x50000000, {}});
+            break;
+        }
+    }
+    spin(50);
+    check(f.cquam.sliceId() == -1 && !f.slice()->cquamEnabled(), "a refused stream turns Stereo off");
+}
+
+void testMovedToAnotherPan()
+{
+    Fixture f;
+    f.cquam.setForSlice(0, true);
+    f.confirmStream();
+    f.feed(1.0);
+    f.report(QStringLiteral("0x40000009"));
+    check(!f.radio.daxIqModel().stream(1).panId.isEmpty(), "another pan takes the channel");
+    spin(50);
+    check(f.cquam.sliceId() == -1 && !f.slice()->flexAudioMute(), "Stereo stops and mono returns");
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -175,6 +216,9 @@ int main(int argc, char** argv)
     testStartWithoutOutput();
     testTransmit();
     testStall();
+    testMoveBetweenSlices();
+    testRefused();
+    testMovedToAnotherPan();
     std::printf("%s\n", failures ? "FAILED" : "ALL PASSED");
     return failures ? 1 : 0;
 }

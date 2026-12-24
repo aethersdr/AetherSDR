@@ -270,6 +270,9 @@ bool DaxIqModel::createStream(int channel)
                         alive->createStream(channel);
                     }
                 });
+            } else {
+                // Tell whoever is waiting for this stream that it is not coming.
+                emit alive->streamChanged(channel);
             }
         }
     }) == ReceiveDispatch::Dispatched;
