@@ -44,7 +44,7 @@ void DecoderPcmAdapter::reset()
     m_segmentFirstInputSample = 0;
     m_inputEndSample = 0;
     m_outputSamples = 0;
-    m_anchored = false;
+    m_anchorOffsets.clear();
     m_stagedFrames = 0;
     m_resampler.reset();
     m_converted.clear();
@@ -105,15 +105,19 @@ std::optional<DecoderPcmBlock> DecoderPcmAdapter::accept(const PcmFrame& frame)
         }
     }
     m_inputEndSample = frame.firstSample() + static_cast<quint64>(frame.frameCount());
-    // The frame was handed over at producedMs, when its last sample was in; anything later (a
-    // burst, a delayed packet) only makes that offset larger, so keep the smallest.
+    // The frame was handed over when its last sample was in; anything later (a burst, a delayed
+    // packet) only makes that offset larger, so take the smallest of the last few seconds. This is on
+    // the steady clock: a wall clock set forward would look like a delay.
     const int inputRate = stream.format.sampleRateHz;
     const double relMs = double(m_inputEndSample - m_segmentFirstInputSample) * 1000.0 / inputRate;
-    const double candidate = double(frame.producedMs()) - relMs;
-    m_anchorMs = m_anchored ? std::min(m_anchorMs + (relMs - m_anchorRelMs) * kAnchorCreep, candidate)
-                            : candidate;
-    m_anchorRelMs = relMs;
-    m_anchored = true;
+    const double candidate = double(frame.producedSteadyMs()) - relMs;
+    while (!m_anchorOffsets.empty() && m_anchorOffsets.back().offsetMs >= candidate) {
+        m_anchorOffsets.pop_back();
+    }
+    m_anchorOffsets.push_back({relMs, candidate});
+    while (m_anchorOffsets.front().relMs < relMs - kAnchorWindowMs) {
+        m_anchorOffsets.pop_front();
+    }
     DecoderPcmBlock block;
     block.source = frame.epochLease();
     block.segmentFirstInputSample = m_segmentFirstInputSample;
@@ -123,7 +127,8 @@ std::optional<DecoderPcmBlock> DecoderPcmAdapter::accept(const PcmFrame& frame)
     block.groupDelayInputFrames = m_resampler ? m_resampler->groupDelayInputFrames() : 0;
     block.discontinuity = discontinuity;
     // Output sample k carries what was at the input k * rate / 24000 - group delay frames in.
-    block.captureMs = qint64(std::llround(m_anchorMs
+    const double steadyToWall = double(frame.producedMs() - frame.producedSteadyMs());
+    block.captureMs = qint64(std::llround(m_anchorOffsets.front().offsetMs + steadyToWall
         + (double(block.firstOutputSample) * inputRate / DecoderPcmBlock::kSampleRateHz
            - block.groupDelayInputFrames) * 1000.0 / inputRate));
     block.samples.reserve(frame.frameCount());

@@ -129,7 +129,10 @@ void baseCalls()
 {
     check(Callsigns::baseCall("K1ABC") == "K1ABC" && Callsigns::baseCall("W1/K1ABC/P") == "K1ABC"
               && Callsigns::baseCall("K1ABC/QRP") == "K1ABC" && Callsigns::baseCall("PJ4/W1AW") == "W1AW"
-              && Callsigns::baseCall("KH6/4") == "KH6", "base call: the longest part that is a call");
+              && Callsigns::baseCall("KH6/4") == "KH6" && Callsigns::baseCall("K1ABC/VE3") == "K1ABC",
+          "base call: the longest part that is a call");
+    check(Callsigns::baseCall("VP2E/W1AW") == "W1AW" && Callsigns::baseCall("VP2E/W1AW/P") == "W1AW",
+          "base call: the call, not a prefix as long as it");
     check(Callsigns::baseCall("CQ") == "CQ" && Callsigns::baseCall("").isEmpty(), "base call: anything else as it is");
 }
 
@@ -144,7 +147,10 @@ int main(int argc, char** argv)
     check(cty.entityForCallsign("GM0AVR") && cty.entityForCallsign("GM0AVR")->displayPrefix == "GM/s"
               && cty.entityForCallsign("IT9ABC")->displayPrefix == "IT9" && cty.entityForCallsign("K1ABC")->displayPrefix == "K",
           "display prefix: cty.dat's case, without the '*'");
-    check(cty.entities().size() == cty.entityCount(), "every entity is listed");
+    QStringList listed;
+    for (const auto& entity : cty.entities()) { listed.append(entity.primaryPrefix + ' ' + entity.displayPrefix); }
+    check(listed.size() == cty.entityCount() && listed.removeDuplicates() == 0
+              && listed.contains("*IT9 IT9") && listed.contains("K K"), "every entity is listed, once");
     adifFields(dir);
     questions(dir, cty);
     baseCalls();

@@ -15,7 +15,7 @@ struct QsoRecord;
 // zones, each on any band or one, in any mode or one. The questions are those of
 // WSJT-X's logbook/WorkedBefore.cpp (GPL-3.0).
 //
-// It is separate from DxccWorkedStatus, which spot colouring uses and every import
+// It is separate from DxccWorkedStatus, which spot coloring uses and every import
 // fills. This one costs more, so only a feature that asks these questions builds it.
 // load() may run on a worker thread; queries are const.
 class WorkedBefore {

@@ -35,7 +35,8 @@ inline QString normalized(const QString& call)
 }
 
 // The call a station is known by, without a prefix or suffix: the longest part of a
-// compound call that has a letter and a digit. "W1/K1ABC/P" -> "K1ABC".
+// compound call that has a letter and a digit, the later one of two as long (a prefix comes
+// first, and VP2E is as long as W1AW). "W1/K1ABC/P" -> "K1ABC".
 inline QString baseCall(const QString& call)
 {
     QString best;
@@ -46,7 +47,7 @@ inline QString baseCall(const QString& call)
             letter = letter || ch.isLetter();
             digit = digit || ch.isDigit();
         }
-        if (letter && digit && part.size() >= 3 && part.size() > best.size()) { best = part; }
+        if (letter && digit && part.size() >= 3 && part.size() >= best.size()) { best = part; }
     }
     return best.isEmpty() ? call : best;
 }

@@ -7,6 +7,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -95,11 +96,13 @@ public:
     qsizetype frameCount() const { return m_samples.size() / stream().format.channels(); }
     quint64 firstSample() const { return m_firstSample; }
     bool discontinuity() const { return m_discontinuity; }
-    // Wall clock (ms since the epoch, UTC) when the producer handed the frame over: the earliest
-    // point that knows the clock, after the radio and the network and before any queued delivery.
-    // It is the arrival time of the frame's LAST sample, not a capture time; DecoderPcmAdapter
-    // turns it into one.
+    // Wall clock (ms since the epoch, UTC) when the producer handed the frame over, after the
+    // radio and the network. It is the arrival time of the frame's LAST sample, not a capture
+    // time; DecoderPcmAdapter turns it into one.
     qint64 producedMs() const { return m_producedMs; }
+    // The same moment on the steady clock, whose zero is arbitrary. The wall clock may be set at
+    // any time, so intervals between frames are measured on this one.
+    qint64 producedSteadyMs() const { return m_producedSteadyMs; }
     bool current() const
     {
         return m_epoch && m_epoch->active.load(std::memory_order_acquire);
@@ -125,6 +128,7 @@ private:
     QVector<float> m_samples;
     quint64 m_firstSample = 0;
     qint64 m_producedMs = 0;
+    qint64 m_producedSteadyMs = 0;
     bool m_discontinuity = false;
 };
 
@@ -193,7 +197,8 @@ public:
     std::optional<PcmFrame> produce(QVector<float> samples,
                                     std::optional<quint64> firstSample = std::nullopt,
                                     bool discontinuity = false,
-                                    std::optional<qint64> producedMs = std::nullopt)
+                                    std::optional<qint64> producedMs = std::nullopt,
+                                    std::optional<qint64> producedSteadyMs = std::nullopt)
     {
         if (!m_epoch || !m_epoch->active.load(std::memory_order_acquire)) {
             return std::nullopt;
@@ -222,6 +227,10 @@ public:
         frame.m_samples = std::move(samples);
         frame.m_firstSample = position;
         frame.m_producedMs = producedMs.value_or(QDateTime::currentMSecsSinceEpoch());
+        // A caller that gives only the wall time says that the two clocks run together.
+        frame.m_producedSteadyMs = producedSteadyMs.value_or(producedMs.value_or(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count()));
         frame.m_discontinuity = m_first || discontinuity;
         m_nextSample = position + count;
         m_first = false;
