@@ -31,8 +31,8 @@ all run through the same DSP chain:
 - **Opus `remote_audio_tx` path**: the normal PC mic voice path sends 24 kHz
   stereo Int16 frames as 10 ms Opus packets over VITA-49 PCC `0x8005`.
 - **RADE TX/RX path**: RADE branches early from PC mic capture and bypasses the
-  Opus voice TX path. It uses float32 PCM, converts to the modem rates needed by
-  LPCNet/RADE/FARGAN, and packetizes the modem waveform as VITA audio.
+  Opus voice TX path. The codec's modem audio and decoded speech both go to the
+  radio as waveform data.
 - **DAX TX low-latency path**: DAX/TCI float32 stereo audio bypasses client voice
   DSP and is packetized as float32 stereo VITA PCC `0x03E3`.
 - **DAX TX radio-native/reduced-bandwidth path**: DAX/TCI float32 stereo audio
@@ -50,8 +50,8 @@ interleaved L/R samples. Important cases:
   to L/R for continuous float32 processing.
 - Opus `remote_audio_tx` encoder input is always 24 kHz stereo Int16 in 10 ms
   frames.
-- RADE modem/speech processing is logically mono, but AudioEngine handoff and
-  VITA packetization use 24 kHz stereo float32 frames.
+- RADE modem/speech processing is mono. AudioEngine hands it 24 kHz stereo
+  float32 microphone frames.
 - DAX radio-native TX packets are mono Int16, but the DAX bridge and TCI hand
   float32 stereo frames to `AudioEngine`.
 - Reduced-bandwidth RX audio from the radio is Int16 mono and is duplicated to
@@ -188,10 +188,6 @@ instances: one for L and one for R. It does **not** call
 and duplicates the mono result back to stereo. Using separate L/R resamplers
 preserves radio pan and any true stereo content.
 
-RADE decoded speech mixed into the speaker buffer is also resampled when the
-speaker sink runs at 48 kHz. That path uses `Resampler::processStereoToStereo()`;
-RADE decoded speech is logically mono duplicated to stereo before that point.
-
 ### Volume, mute, boost, trim, buffer cap, and timing
 
 - `AudioEngine::setRxVolume()` maps the UI volume to `QAudioSink::setVolume()`
@@ -217,8 +213,7 @@ RADE decoded speech is logically mono duplicated to stereo before that point.
   presentation delay, settings below 100 ms therefore produce different
   drain-side and enqueue-side bounds.
 - Trimming occurs on both drain and producer paths. `drainRxAudio()` trims
-  normal, legacy KiwiSDR, and external Kiwi receive queues, plus RADE speech
-  separately. The main, legacy KiwiSDR and external Kiwi sources advance
+  normal, legacy KiwiSDR, and external Kiwi receive queues. The main, legacy KiwiSDR and external Kiwi sources advance
   excess input through their respective NR, client strip and output resamplers
   before dropping the oldest speaker-ready output. Trimming processes
   blocks of at most 20 ms and advances only the overage plus a 10 ms tail for
@@ -233,8 +228,6 @@ RADE decoded speech is logically mono duplicated to stereo before that point.
   requested queue cap.
 - The speaker drain timer runs every 10 ms, writes only full float32 samples, and
   respects `QAudioSink::bytesFree()`.
-- If decoded RADE speech is pending, the speaker timer mixes `m_radeRxBuffer`
-  with `m_rxBuffer` sample-by-sample and clamps the mixed output to `[-1, 1]`.
 
 The speaker path also has watchdogs for stale or stuck sinks. It restarts the RX
 sink when `bytesFree()` appears stuck, when processed time stops advancing, or
@@ -383,9 +376,9 @@ radio audio streams.
 flowchart TD
     A["QAudioSource mic capture<br/>Int16, preferred stereo"] --> B["AudioEngine::onTxAudioReady()"]
     B --> C["Canonicalize mic channels at device rate<br/>Auto Left/Right/Average/Mono<br/>duplicate mono to L/R Int16"]
-    C --> D{"RADE mode?"}
-    D -->|yes| E["Legacy RADE device-rate -> 24 kHz SRC if needed<br/>PC mic gain, meter, Int16 -> float32"]
-    E --> F["RADEEngine<br/>separate fixed-rate modem path"]
+    C --> D{"RAD2 owns the mic?"}
+    D -->|yes| E["RADE device-rate -> 24 kHz SRC if needed<br/>PC mic gain, meter, Int16 -> float32"]
+    E --> F["RADEV2Engine<br/>separate fixed-rate modem path"]
     D -->|no| G{"DAX TX mode?"}
     G -->|yes| H["return<br/>DAX/TCI feed feedDaxTxAudio()"]
     G -->|no| I["TxVoiceProcessor<br/>Int16 -> mono float32 once"]
@@ -446,7 +439,7 @@ flowchart TD
 The negotiated rate is not the voice DSP rate. For the normal voice path,
 `TxVoiceProcessor` normalizes it to a fixed 48 kHz float domain. The older
 `m_txResampler` remains only for the separate RADE branch, which still expects
-24 kHz stereo at its `RADEEngine` handoff.
+24 kHz stereo at its `RADEV2Engine` handoff.
 
 ### Capture normalization and resampling behavior
 
@@ -698,132 +691,63 @@ For RX Opus audio, `PanadapterStream::decodeOpusAudio()` decodes PCC `0x8005`
 payloads to 24 kHz stereo Int16 and converts them to float32 stereo before
 emitting `audioDataReady()`.
 
-## RADE TX/RX
+## RADE V2 (RAD2) TX/RX
+
+RAD2 is a client-hosted waveform on the radio. The slice's audio reaches the codec
+as waveform data, and both directions go back to the radio as waveform data; none of
+it uses DAX or the speaker mix. The full design, with the measurements behind it, is
+[rade-v2-waveform-design.md](rade-v2-waveform-design.md).
 
 ```mermaid
 flowchart TD
-    A["PC mic capture normalized<br/>24 kHz stereo Int16"] --> B["AudioEngine RADE branch<br/>PC mic gain, canonical meter"]
+    A["PC mic capture normalized<br/>24 kHz stereo Int16"] --> B["AudioEngine RADE branch<br/>PC mic gain, canonical meter, PTT gate"]
     B --> C["Int16 stereo -> float32 stereo"]
     C --> D["txRawPcmReady()"]
-    D --> E["RADEEngine::feedTxAudio()<br/>24 kHz stereo float32"]
-    E --> F["processStereoToMono()<br/>average L/R, 24 kHz -> 16 kHz mono"]
-    F --> G["LPCNet/RADE encode<br/>modem waveform"]
-    G --> H["processMonoToStereo()<br/>8 kHz mono -> 24 kHz stereo"]
-    H --> I["txModemReady()"]
-    I --> AE["AudioEngine::sendModemTxAudio()"]
-    AE --> J["VITA packetization<br/>float32 stereo PCC 0x03E3"]
+    D --> E["RADEV2Engine::feedTxAudio()<br/>24 kHz stereo -> 16 kHz mono"]
+    E --> F["RADE V2 encode<br/>8 kHz modem waveform"]
+    F --> G["8 kHz -> 24 kHz mono, TX level"]
+    G --> H["modulatedAudioReady()<br/>in step with the radio's TX clock"]
+    H --> I["RadeV2Controller -> RadioModel::submitWaveformAudio(Transmit)"]
+    I --> J["Radio transmitter"]
 
-    PTT["PTT release<br/>PttOffHook intercept"] --> EO1["setEooRequested(true)<br/>drain voice pipeline"]
-    EO1 --> EO2["rade_tx_eoo()<br/>EOO modem frame + LDPC callsign bits"]
-    EO2 --> EO3["processMonoToStereo()<br/>8 kHz mono -> 24 kHz stereo"]
-    EO3 --> EO4["+ 60 ms silence tail<br/>(flush FIR memory through radio DAX)"]
-    EO4 --> I
-    EO4 --> EF["eooFinished()"]
-    EF --> AG["AudioEngine::setTransmitting(false)<br/>(closes audio gate after EOO packets)"]
-    EF --> TM["254 ms timer<br/>(144 ms EOO + 60 ms tail + 50 ms margin)"]
-    TM --> RX["RadioModel::setTransmit(false)<br/>set_mox=0"]
-
-    K["Radio DAX RX audio for RADE slice<br/>24 kHz stereo float32"] --> L["RADEEngine::feedRxAudio()"]
-    L --> M["processStereoToMono()<br/>average L/R, 24 kHz -> 8 kHz mono"]
-    M --> N["RADE/FARGAN decode<br/>16 kHz mono speech"]
-    N --> O["processMonoToStereo()<br/>16 kHz mono -> 24 kHz stereo"]
-    O --> P["rxSpeechReady()"]
-    P --> Q["AudioEngine::feedDecodedSpeech()"]
-    Q --> R["m_radeRxBuffer"]
-    R --> S["Mixed with normal RX buffer<br/>speaker timer"]
+    K["Slice passband from the radio<br/>24 kHz complex float32"] --> L["RADEV2Engine<br/>24 kHz -> 8 kHz complex"]
+    L --> M["RADE V2 decode and speech synthesis<br/>16 kHz mono"]
+    M --> N["16 kHz -> 24 kHz mono"]
+    N --> O["decodedAudioReady()"]
+    O --> P["RadeV2Controller -> RadioModel::submitWaveformAudio(Receive)"]
+    P --> Q["Radio slice audio<br/>speaker, DAX, other clients"]
 ```
 
 ### TX branch
 
-`MainWindow::activateRADE()` connects `AudioEngine::txRawPcmReady()` to
-`RADEEngine::feedTxAudio()` and connects `RADEEngine::txModemReady()` back to
-`AudioEngine::sendModemTxAudio()`. It also pre-encodes the operator callsign into
-EOO bits by calling `RADEEngine::setTxCallsign()`, which uses
-`rade_text_generate_tx_string()` to produce LDPC-encoded symbol bits and installs
-them via `rade_tx_set_eoo_bits()`. The bits remain resident in the RADE context for
-the life of the session.
+While the RAD2 slice is the transmit slice, `RadeV2Controller` calls
+`AudioEngine::setRadeMode(true)`. `AudioEngine::onTxAudioReady()` then branches before
+the normal voice path: it applies the PC mic gain, updates the mic meter and, once
+transmit is on, emits `txRawPcmReady()`. The voice strip and the Opus
+`remote_audio_tx` encoder are not involved.
 
-When `m_radeMode` is active, `AudioEngine::onTxAudioReady()` branches before the
-normal Opus voice TX path. RADE receives float32 PCM and bypasses the Opus
-`remote_audio_tx` encoder entirely.
+On that transition, `setRadeMode(true)` resets the RADE-only device-to-24 kHz
+resampler on the audio thread before publishing the new mode. The reset therefore
+discards history from a previous session without running resampler reset/prewarm work
+inside the realtime capture callback.
 
-On the transition into RADE, `AudioEngine::setRadeMode(true)` resets the
-RADE-only device-to-24 kHz resampler on the audio thread before publishing the
-new mode. The reset therefore discards history from a previous RADE session
-without running resampler reset/prewarm work inside the realtime capture
-callback. This changes neither RADE's rate domain nor its steady-state signal
-latency.
+`RADEV2Engine` runs on its own thread. It sends modem audio only as fast as the radio
+asks for it. The callsign goes out through the codec's inline data channel for the
+whole over.
 
-`RADEEngine::feedTxAudio()` expects 24 kHz stereo float32 PCM. It averages L/R
-and downsamples to 16 kHz mono for LPCNet feature extraction, encodes the RADE
-modem data, converts the 8 kHz modem waveform back to 24 kHz stereo float32, and
-emits `txModemReady()`.
+### End of over
 
-`AudioEngine::sendModemTxAudio()` packetizes the 24 kHz stereo float32 modem
-waveform in 128-frame chunks using the normal VITA TX packet builder with PCC
-`0x03E3`. RADE TX relies on the radio DAX transmit route being active.
-
-### EOO transmission and PTT release sequencing
-
-RADE transmits an End-of-Over (EOO) frame on PTT release to signal the far end that
-the over is complete and carry the operator callsign in-band via LDPC-encoded
-rade_text.
-
-**Callsign pre-encoding.** `RADEEngine::setTxCallsign()` converts the callsign to
-uppercase ASCII, generates LDPC-encoded EOO symbol bits via
-`rade_text_generate_tx_string()`, and installs them with `rade_tx_set_eoo_bits()`.
-This happens at `activateRADE()` time, before any transmission.
-
-**Three-layer PTT intercept.** Dropping the carrier before the EOO pilot clears the
-far-end demodulator is the primary failure mode. Three layers guarantee playout order:
-
-- **Layer 1 — PttOffHook**: `TransmitModel::setPttOffHook()` installs a lambda that
-  intercepts `requestPttOff()` (MOX button, TciServer PTT) before `moxChanged(false)`
-  is emitted. The hook posts `setEooRequested(true)` to the RADEEngine worker thread
-  via `QueuedConnection`. The radio stays in TX because `setMox(false)` is never
-  reached through this path.
-
-- **Layer 2 — eooFinished timer**: Once `feedTxAudio()` drains the voice pipeline
-  and emits the EOO frame, it fires `eooFinished()`. The handler posts
-  `AudioEngine::setTransmitting(false)` via `QueuedConnection` — closing the audio
-  gate *after* any already-queued `txModemReady` EOO and silence signals have been
-  handed to the UDP send path — then starts a `QTimer::singleShot(254 ms)` before
-  calling `RadioModel::setTransmit(false)` to send `set_mox=0`. The 254 ms is
-  144 ms (EOO frame duration) + `RADEEngine::kEooSilenceTailMs` (60 ms) +
-  50 ms transport margin.
-
-- **Layer 3 — moxChanged fallback**: A `moxChanged` connection handles
-  radio-initiated unkeys and hardware PTT paths that bypass both layers above. On
-  `moxChanged(true)` it resets `m_radeEooPending` and calls `RADEEngine::resetTx()`
-  to clear EOO state for the new over. On `moxChanged(false)` when no hook intercept
-  fired, it posts `setEooRequested(true)` as a best-effort EOO.
-
-**EOO frame generation.** When `m_eooRequested` is set, `feedTxAudio()` waits until
-both the voice accumulator and the LPCNet feature accumulator are empty, then calls
-`rade_tx_eoo()` to produce the EOO modem frame (which embeds the pre-encoded
-callsign bits). The 8 kHz real output is upsampled to 24 kHz stereo float32 via
-`processMonoToStereo()`. A `kEooSilenceTailMs` (60 ms) zero-sample block is
-appended to push the EOO pilot through the upsampler's FIR memory and the radio DAX
-pipeline so the far-end demodulator sees the complete pilot sequence. The EOO frame
-and silence block are emitted as two consecutive `txModemReady()` signals before
-`eooFinished()` fires.
+When the operator unkeys, the controller holds the unkey, the codec sends what is
+queued and then its end-of-over frame, and PTT is released when that tail has been
+clocked out. A deadline releases PTT without it if the codec never finishes. See
+sections 7.1 and 9 of the design.
 
 ### RX decoded speech
 
-`MainWindow` routes DAX RX audio for the RADE slice to
-`RADEEngine::feedRxAudio()`. `RADEEngine` currently processes channel `1` in
-that function. The RADE RX decoder averages stereo to mono, downsamples for the
-modem decoder, synthesizes decoded speech, upsamples the speech back to 24 kHz
-stereo float32, and emits `rxSpeechReady()`.
-
-`AudioEngine::feedDecodedSpeech()` appends decoded speech to `m_radeRxBuffer`.
-If the speaker sink is 48 kHz, this path resamples the RADE decoded stereo with
-`Resampler::processStereoToStereo()` before buffering. Because decoded RADE
-speech is logically mono duplicated to stereo, the helper's mono collapse does
-not lose intended stereo information in this path.
-
-The speaker drain timer mixes pending RADE decoded speech with the normal RX
-speaker buffer and clamps the result.
+The radio hands the RAD2 slice's passband to the waveform, so the modem signal is never
+in the slice's audio. The decoded speech replaces it there. It arrives with the radio's
+normal receive audio, and client receive DSP, slice volume and mute apply as for any
+mode.
 
 ## DAX TX
 
@@ -900,7 +824,6 @@ The interlock code distinguishes **PTT source** from **audio route**:
 | rigctl CAT PTT and TCI `trx` PTT | Bypasses all local PTT preflight | These callers are ACKed before the queued model path runs, so the radio must be authoritative for any resulting interlock. |
 | DAX/TCI audio in `feedDaxTxAudio()` | Bypasses client voice DSP | The audio path alone does not change a local MOX request into a CAT/DAX PTT source. |
 | TCI hardware PTT | Bypasses the `DIGU`/`DIGL` voice warning, but still uses local TX-filter-overlap preflight | This path goes through the local PTT coordinator instead of the ACK-first CAT/TCI command path. |
-| RADE on the TX slice | Bypasses the `DIGU`/`DIGL` voice warning | RADE is digital voice and bypasses the Opus voice path, but local keying is still distinct from CAT/DAX PTT source handling. |
 
 This distinction is intentional. `transmit dax=1` may be auto-enabled for
 digital modes so audio can route through DAX, but a GUI MOX/PTT press is still a
@@ -930,7 +853,7 @@ Local/client taps:
   converted to mono by averaging L/R.
 - `txPostChainScopeReady` on the PC mic voice path is taken from the final
   post-limiter, post-egress-SRC 24 kHz Int16 representation and converts stereo
-  to mono by averaging L/R. DAX/TCI and RADE also emit this high-rate TX scope
+  to mono by averaging L/R. DAX/TCI and the host-side modems also emit this high-rate TX scope
   from their pre-packetization bypass audio so the WAVE display continues to
   show digital-mode transmit waveforms.
 - `rxPostChainScopeReady` is taken after the RX client strip, optional RX
@@ -962,7 +885,7 @@ Radio-provided taps:
 | RX client strip | `AudioEngine::writeAudio()` | float32 stereo | float32 stereo | 24 kHz | 2 | EQ, Gate, Comp, Tube, PUDU |
 | RX output upsample | `AudioEngine::resampleStereo()` | float32 stereo | float32 stereo | 24 kHz -> 48 kHz | 2 | Uses separate L/R resamplers to preserve pan |
 | RX output gain stages | `AudioEngine::processMixedRxAudioData()` | float32 stereo | float32 stereo | 24 or 48 kHz | 2 | Optional RX boost, then output trim, whichever NR method ran; post-chain scope |
-| Speaker write | RX drain timer in `AudioEngine::startRxStream()` | float32 stereo buffers | `QAudioSink` writes | 24 or 48 kHz | 2 | Caps buffers and mixes RADE decoded speech |
+| Speaker write | RX drain timer in `AudioEngine::startRxStream()` | float32 stereo buffers | `QAudioSink` writes | 24 or 48 kHz | 2 | Caps buffers and mixes the receive sources |
 | CW sidetone | `CwSidetoneGenerator` | key state | float32 stereo | normally 48 kHz | 2 | Local-only sidetone sink |
 | Quindar local monitor | `QuindarLocalSink` | tone state | float32 stereo | 48 kHz | 2 | Local-only Quindar monitor sink |
 | PC mic capture | `AudioEngine::startTxStream()` | device Int16 | Int16 from `QAudioSource` | negotiated device rate | 1 or 2 | macOS push-buffer polling; Linux/Windows pull mode |
@@ -979,10 +902,8 @@ Radio-provided taps:
 | Opus TX packetization | `AudioEngine::onTxAudioReady()` | Int16 stereo | VITA PCC `0x8005` Opus | 24 kHz | 2 | 10 ms packets, paced queue |
 | Uncompressed voice fallback | `AudioEngine::onTxAudioReady()` | Int16 stereo | VITA PCC `0x03E3` float32 stereo | 24 kHz | 2 | 128 stereo frames per packet |
 | RADE TX branch | `AudioEngine::onTxAudioReady()` | Int16 stereo | float32 stereo | 24 kHz | 2 | Applies PC mic gain, canonical meter, emits `txRawPcmReady()` |
-| RADE TX modem | `RADEEngine::feedTxAudio()` | float32 stereo | float32 stereo modem waveform | 24 kHz -> 16 kHz -> 8 kHz -> 24 kHz | 2 -> 1 -> 2 | Averages L/R for LPCNet/RADE |
-| RADE TX packetization | `AudioEngine::sendModemTxAudio()` | float32 stereo | VITA PCC `0x03E3` float32 stereo | 24 kHz | 2 | 128 stereo frames per packet |
-| RADE EOO frame | `RADEEngine::feedTxAudio()` on pipeline drain | 8 kHz mono modem + 60 ms silence | float32 stereo 24 kHz via `txModemReady()` | 8 kHz -> 24 kHz | 1 -> 2 | LDPC-encoded callsign in EOO bits; silence tail flushes FIR; emits `eooFinished()` |
-| RADE RX decode | `RADEEngine::feedRxAudio()` | float32 stereo | float32 stereo speech | 24 kHz -> 8 kHz -> 16 kHz -> 24 kHz | 2 -> 1 -> 2 | Averages L/R, emits decoded speech |
+| RADE V2 TX modem | `RADEV2Engine::feedTxAudio()` | float32 stereo | float32 mono modem waveform | 24 kHz -> 16 kHz -> 8 kHz -> 24 kHz | 2 -> 1 | Sent to the radio as waveform data, ending with the end-of-over frame |
+| RADE V2 RX decode | `RADEV2Engine` | complex float32 | float32 mono speech | 24 kHz -> 8 kHz -> 16 kHz -> 24 kHz | 1 | Sent back to the radio, which plays it as the slice's audio |
 | DAX/TCI TX entry | `AudioEngine::feedDaxTxAudio()` | float32 PCM, normally stereo | route-dependent VITA | 24 kHz | normally 2 | Bypasses client voice DSP |
 | DAX low-latency TX | `AudioEngine::feedDaxTxAudio()` | float32 stereo | VITA PCC `0x03E3` float32 stereo | 24 kHz | 2 | 128 stereo frames per packet |
 | DAX radio-native TX | `AudioEngine::feedDaxTxAudio()` | float32 stereo | VITA PCC `0x0123` Int16 mono | 24 kHz | 2 -> 1 | Safe stronger-channel/average mono collapse; radio `dax=1` route |
@@ -1017,11 +938,10 @@ warning before it is discarded and regenerated.
 | `AudioEngine::onTxAudioReady()`, VITA fallback | Format conversion | Int16 stereo | float32 stereo VITA | 128 stereo frames per packet |
 | `AudioEngine::feedDaxTxAudio()`, radio-native route | Safe mono collapse and format conversion | float32 stereo | Int16 mono VITA | Auto stronger-channel/average policy; no voice DSP or limiter |
 | `AudioEngine::feedDaxTxAudio()`, low-latency route | Packetization only | float32 stereo | float32 stereo VITA | No downmix in this route |
-| `RADEEngine::feedTxAudio()` | Downmix and downsample | float32 stereo 24 kHz | mono 16 kHz | Uses `processStereoToMono()` |
-| `RADEEngine::feedTxAudio()` | Upsample and duplicate | mono 8 kHz modem | float32 stereo 24 kHz | Uses `processMonoToStereo()` |
-| `RADEEngine::feedRxAudio()` | Downmix and downsample | float32 stereo 24 kHz | mono 8 kHz | Uses `processStereoToMono()` |
-| `RADEEngine::feedRxAudio()` | Upsample and duplicate | mono 16 kHz speech | float32 stereo 24 kHz | Uses `processMonoToStereo()` |
-| `AudioEngine::feedDecodedSpeech()` | Resample RADE speech when needed | float32 stereo 24 kHz | float32 stereo 48 kHz | Uses `processStereoToStereo()` on logically mono RADE speech |
+| `RADEV2Engine::feedTxAudio()` | Downmix and downsample | float32 stereo 24 kHz | mono 16 kHz | Speech into the codec |
+| `RADEV2Engine`, transmit | Upsample | mono 8 kHz modem | mono 24 kHz | Short transition band, so the end-of-over frame is not held in the filter |
+| `RADEV2Engine`, receive | Downsample | complex 24 kHz | complex 8 kHz | One `Resampler` each for I and Q |
+| `RADEV2Engine`, receive | Upsample | mono 16 kHz speech | mono 24 kHz | Decoded speech to the radio |
 | `PipeWireAudioBridge::feedDaxAudio()` | Downmix and upsample | float32 stereo 24 kHz | float32 mono 48 kHz | Averages L/R for PipeWire source output |
 | `PipeWireAudioBridge::pollTxPipe()` | Format conversion and duplicate | s16le mono 24 kHz | float32 stereo 24 kHz | Duplicates mono DAX TX to L/R |
 | `TciServer::onBinaryMessage()` TX | Resample and possible downmix | 48 kHz float32/Int16 | 24 kHz float32 stereo | Uses mono-to-stereo or stereo-to-stereo helper depending on detected layout |
@@ -1041,7 +961,7 @@ warning before it is discarded and regenerated.
 | `AudioEngine::scopeSamplesReady`, TX DAX | `AudioEngine::emitScopeFromFloat32Stereo()` | In `feedDaxTxAudio()` before route packetization | Average L/R | float PCM scope samples, sample rate |
 | `AudioEngine::scopeSamplesReady`, RX | `AudioEngine::emitScopeFromFloat32Stereo()` | In `writeAudio()` or BNR output path near RX buffering | Average L/R | float PCM scope samples, sample rate |
 | `AudioEngine::txPostChainScopeReady`, TX voice | `AudioEngine::emitTxPostChainScopeFromInt16Stereo()` | Final 24 kHz Int16 representation, post limiter/SRC/quantization and final monitor tap | Average L/R | float PCM scope samples, sample rate |
-| `AudioEngine::txPostChainScopeReady`, TX DAX/TCI/RADE | `AudioEngine::emitTxPostChainScopeFromFloat32Stereo()` | Pre-packetization digital bypass audio | Average L/R | float PCM scope samples, sample rate |
+| `AudioEngine::txPostChainScopeReady`, TX DAX/TCI/modem | `AudioEngine::emitTxPostChainScopeFromFloat32Stereo()` | Pre-packetization digital bypass audio | Average L/R | float PCM scope samples, sample rate |
 | `AudioEngine::rxPostChainScopeReady` | `AudioEngine::emitRxPostChainScopeFromFloat32Stereo()` | Non-BNR: after RX strip, upsample, boost, and trim; BNR: after BNR resample/trim; before buffer append | Average L/R | float PCM scope samples, sample rate |
 | RX EQ analyzer | `AudioEngine::tapClientEqRxStereo()` | After RX EQ, before RX Gate/Comp/Tube/PUDU | Average L/R | float mono analyzer samples |
 | TX EQ analyzer | `AudioEngine::tapClientEqTxFloat32()` | After TX EQ or EQ bypass inside the 48 kHz TX strip | Average L/R for stereo | float mono analyzer samples |

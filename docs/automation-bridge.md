@@ -3711,7 +3711,7 @@ keyed has not been measured.
 
 ### `get dax`
 Read the centralized DAX RX channel-ownership table (#3305): which consumers
-(`bridge` / `tci` / `rade`) hold each channel, the radio-side stream id, and
+(`bridge` / `tci` / the decoders) hold each channel, the radio-side stream id, and
 whether a `stream create` is in flight — plus each slice's `dax=` assignment.
 This is the assertion surface for DAX/TCI lifecycle tests: storm regressions
 (#4009), co-hold survival across a bridge or TCI teardown (#3363), and
@@ -3791,16 +3791,16 @@ in `packets_dropped` and `dropped.packet_not_permitted`. Only whole input-block
 refusals enter `blocks_dropped`. The snapshot includes
 `blocks_dropped`, `last_drop`, `last_outcome` (`none`, `sent` or `dropped`),
 `last_outcome_seq` and `keyed_seq` (stamped on the radio's rising transmit edge). `blocks_in` also counts audio AetherSDR sends on that path itself: the WSPR
-beacon, the AX.25 modem, RADE, the voice keyer and TX Playback. `packets_sent`
+beacon, the AX.25 modem, the voice keyer and TX Playback. `packets_sent`
 means the packet left the audio engine: one refused at the very end of an over
 is still counted. On Linux and macOS, AetherSDR checks the DAX bridge when
-a block arrives and again when the audio engine handles it. If RADE owns audio
+a block arrives and again when the audio engine handles it. If RAD2 owns audio
 at either check, the block counts as `rade_active`. Otherwise, DAX TX mode off
 at either check counts as `dax_tx_mode_off`. These drops are ordered by arrival.
 A queued drop from before key-up still increments the totals but cannot set
 the current verdict or replace a newer outcome. The engine's DAX TX mode is reported as
 `audio_devices.dax_tx_mode` in the Slice Troubleshooting report. A `rade_active` drop does not set
-`last_drop` or `last_outcome`: RADE's own modem audio decides the over, so a
+`last_drop` or `last_outcome`: RAD2's own modem audio decides the over, so a
 program left playing into the bridge does not fail it. A `tci_active` drop
 (DAX audio while a TCI client has fed this over within the last 200 ms) is the
 same: the TCI client's audio decides the over. `feed.tci` is the TCI layer's count

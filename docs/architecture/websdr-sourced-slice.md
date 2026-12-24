@@ -56,8 +56,8 @@ most of the weight:
    per-channel audio and emits `daxAudioReady(int channel, QByteArray)`
    separately from the global `audioDataReady` — a "this audio belongs to
    receiver N" concept already ships.
-2. **Client-side mixing of a second source (RADE).** `AudioEngine` already mixes
-   a second buffer (`m_radeRxBuffer`) into the main `m_rxBuffer` sample-by-sample
+2. **Client-side mixing of a second source.** `AudioEngine` already mixes the
+   KiwiSDR sources into the main RX output sample-by-sample
    with clamping in the RX drain
    ([`AudioEngine.cpp:737-765`](../../src/core/AudioEngine.cpp#L737-L765)), each
    with its own resampler. This is the template for an aux source.
@@ -167,7 +167,7 @@ three things — the parts that make this honest rather than a leaky overload:
 
 ## 5. Audio mixing — the aux source
 
-Generalize the RADE second-buffer pattern into a small **N-source mixer** in
+Generalize the second-buffer pattern into a small **N-source mixer** in
 `AudioEngine`:
 
 ```cpp
@@ -185,9 +185,8 @@ QMap<int, AuxSource> m_auxSources;     // guarded for the audio thread
 ```
 
 The RX drain loop ([`AudioEngine.cpp:737-765`](../../src/core/AudioEngine.cpp#L737-L765))
-already mixes `m_rxBuffer + m_radeRxBuffer` with clamping; extend it to also sum
-every active `AuxSource` (the same per-sample add + clamp, looped). RADE becomes
-just one more aux source over time.
+already mixes the main and KiwiSDR audio with clamping; extend it to also sum
+every active `AuxSource` (the same per-sample add + clamp, looped).
 
 **Why a dedicated method and not the existing `feedWebSdrAudio()` gate:** PR
 #3612's `feedWebSdrAudio()` → `feedAudioDataImpl()` → `m_rxSourceWebSdr` is a
@@ -230,10 +229,9 @@ three cases and forces a decision on the third:
 | **Coexist, shared DSP** | small change | sum sources into `feedAudioDataImpl` → one shared EQ/NR setting |
 | **Coexist, per-slice DSP** | needs refactor | one chain instance can't hold two settings |
 
-> **Trap:** copying the RADE pattern naively **bypasses** the client chain —
-> RADE is mixed at the drain *after* the chain
-> ([`AudioEngine.cpp:1388-1394`](../../src/core/AudioEngine.cpp#L1388-L1394)), so
-> a RADE-style WebSDR source would get **no** AetherDSP. The injection point is a
+> **Trap:** adding a source at the drain **bypasses** the client chain, because
+> the drain mixes *after* the chain. RADE V1's decoded speech (since removed)
+> worked that way. A WebSDR source added there would get **no** AetherDSP. The injection point is a
 > real choice: *through `feedAudioDataImpl`* (gets DSP; shared/switch) vs
 > *separate aux buffer* (coexists; bypasses the chain unless per-source chain
 > instances are added).
@@ -246,7 +244,7 @@ For true **per-slice DSP**, split the chain like a mixing console:
   applied once to the final monitor mix (output character belongs on the whole
   bus).
 
-This split benefits RADE and any future source, not just WebSDR.
+This split benefits any future source, not just WebSDR.
 
 ---
 
@@ -273,7 +271,7 @@ This split benefits RADE and any future source, not just WebSDR.
 | Phase | Deliverable | Notes |
 |---|---|---|
 | **P0** | Resolve decoder licensing (permission or clean-room) | Blocks audio; do in parallel. |
-| **P1** | `feedAuxAudio` N-source mixer in `AudioEngine` | License-clean; generalize the RADE mix; the load-bearing, concurrency-subtle piece. |
+| **P1** | `feedAuxAudio` N-source mixer in `AudioEngine` | License-clean; generalize the second-buffer mix; the load-bearing, concurrency-subtle piece. |
 | **P2** | v1 per-slice source override + grouped antenna menu + relocate/grey radio controls | The "receive from WebSDR instead" flow, switch-mode. Full AetherDSP/AetherVoice for free via `feedAudioDataImpl`. |
 | **P3** | Per-source / master-bus DSP split | Enables coexist-with-per-slice-DSP. |
 | **P4** | v2 virtual WebSDR receiver | Standalone receiver + own waterfall, on the same aux-source layer. |
@@ -284,10 +282,9 @@ This split benefits RADE and any future source, not just WebSDR.
 
 - Slice creation (radio-coupled): [`RadioModel.cpp` `handleSliceStatus`](../../src/models/RadioModel.cpp), [`SliceModel.cpp:41`](../../src/models/SliceModel.cpp#L41)
 - RX antenna control: [`VfoWidget.cpp:435-455`](../../src/gui/VfoWidget.cpp#L435-L455), [`SliceModel.cpp:91-96,701-706`](../../src/models/SliceModel.cpp#L91-L96)
-- Aux-source mix point (RADE template): [`AudioEngine.cpp:737-765`](../../src/core/AudioEngine.cpp#L737-L765)
+- Aux-source mix point: [`AudioEngine.cpp:737-765`](../../src/core/AudioEngine.cpp#L737-L765)
 - Client DSP chain (AetherDSP): [`AudioEngine.h:307-326`](../../src/core/AudioEngine.h#L307-L326)
 - AetherVoice launcher: [`VfoWidget.cpp:1247`](../../src/gui/VfoWidget.cpp#L1247)
-- RADE bypasses the chain (the trap): [`AudioEngine.cpp:1388-1394`](../../src/core/AudioEngine.cpp#L1388-L1394)
 - Format-agnostic injection: `AudioEngine::feedAudioDataImpl()`
 - WebSDR client (the upstream half): to be provided by the clean-room initiative. The closed PR #3612's `WebSdrSource` / `WebSdrAudioDecoder` / `WebSdrWaterfallDecoder` are a derivative port and **off-limits** — do not read them; the clean-room client must satisfy the integration points in [§5](#5-audio-mixing--the-aux-source)–[§6](#6-dsp-routing) instead.
 - See also [`audio-pipeline.md`](audio-pipeline.md) for the end-to-end client audio graph.

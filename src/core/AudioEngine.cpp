@@ -10397,14 +10397,14 @@ void AudioEngine::sendModemTxAudio(const QByteArray& float32pcm, const TxCoordin
         // Host-modulated modem and playback audio bypass the strip and the
         // MIC slider. These blocks carry passesStrip false, so they bypass
         // the modulator's voice stages. AX.25 uses its fixed AFSK amplitude
-        // (kTxAfskAmplitude = 0.35, -9.12 dBFS). RADE is Flex-only.
+        // (kTxAfskAmplitude = 0.35, -9.12 dBFS).
         feedDaxTxAudioInternal(float32pcm, /*markExternalSource=*/false,
                                /*forceRadioDaxRoute=*/true,
                                TxAudioSource::Microphone, context);
         return;
     }
 
-    // The modem producers (AX.25, RADE, voice keyer, TX playback) are counted
+    // The modem producers (AX.25, voice keyer, TX playback) are counted
     // with the rest of the DAX path (#4640).
     if (!float32pcm.isEmpty()) { m_daxTxFeed.noteBlock(); }
     if (!m_daxTxAudioPermit.permitsStream(m_txStreamId.load())) {
