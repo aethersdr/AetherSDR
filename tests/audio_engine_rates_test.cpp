@@ -10,6 +10,7 @@
 #include "core/ClientPudu.h"
 #include "core/ClientTube.h"
 #include "core/CwSidetoneGenerator.h"
+#include "core/SpectralNR.h"
 #include "core/Resampler.h"
 
 #include <QBuffer>
@@ -102,6 +103,12 @@ public:
             result += packet.size();
         }
         return result;
+    }
+    static void processingRunning(AudioEngine& engine) { engine.m_rxProcessingRunning = true; }
+    static void withholdNr2(AudioEngine& engine)
+    {
+        engine.m_nr2.reset();
+        engine.m_nr2Enabled = true;
     }
     static int producerRate(const AudioEngine& engine) { return engine.m_rxProducerRate.load(); }
     static int outputRate(const AudioEngine& engine) { return engine.m_rxOutputRate.load(); }
@@ -1964,6 +1971,99 @@ struct AudioCase {
     std::optional<Effect> effect;
 };
 
+void recordingFeed()
+{
+    for (int producerRate : {24000, 48000}) {
+        for (bool nrWithheld : {false, true}) {
+            Fixture fixture(producerRate == 24000 ? 48000 : 24000);
+            QByteArray recorded;
+            bool declaredRate = true;
+            QObject::connect(&fixture.engine, &AudioEngine::rxRecordingPcmReady, &fixture.engine,
+                [&](const PcmFrame& frame) {
+                    declaredRate = declaredRate && frame.current()
+                        && frame.stream().purpose == PcmPurpose::Speaker
+                        && frame.stream().format == PcmFormat{producerRate, PcmLayout::Stereo};
+                    recorded += bytes(frame.samples());
+                });
+            PcmProducer producer;
+            producer.start(PcmPurpose::Speaker, -1, {producerRate, PcmLayout::Stereo});
+            const int block = producerRate / 100;
+            feed(fixture.engine, producer, tone(producerRate, block));
+            enableEffect(fixture.engine, Effect::Eq);
+            fixture.engine.setRxBoost(true);
+            fixture.engine.setRxOutputTrimDb(6.0f);
+            if (nrWithheld) {
+                fixture.finish();
+                AudioEngineRatesTestAccess::withholdNr2(fixture.engine);
+            }
+            for (int tick = 1; tick < 100; ++tick) {
+                feed(fixture.engine, producer, tone(producerRate, block, tick * block));
+                fixture.tick();
+            }
+            fixture.finish();
+            const double left = amplitude(recorded, producerRate, 0, 1000.0);
+            const double right = amplitude(recorded, producerRate, 1, 2300.0);
+            check(declaredRate, "recording feed declares the producer rate");
+            check(recorded.size() == 100 * block * kFrameBytes,
+                  "recording feed carries every received frame once");
+            if (nrWithheld) {
+                check(std::abs(left - 0.3) < 0.01 && std::abs(right - 0.17) < 0.01,
+                      "recording feed is unprocessed while noise reduction is not ready");
+            } else {
+                check(left > 0.1 && left < 0.2 && right < 0.08,
+                      "recording feed follows the RX chain and ignores boost and trim");
+            }
+        }
+    }
+}
+
+void recordingFeedDuringReceiveSync()
+{
+    constexpr int kRate = 24000;
+    constexpr int kBlock = kRate / 100;
+    for (bool nr2 : {false, true}) {
+        Fixture fixture(48000);
+        fixture.engine.setNr2Enabled(nr2);
+        check(fixture.engine.nr2Enabled() == nr2, "recording processing mode applies");
+        AudioEngineRatesTestAccess::processingRunning(fixture.engine);
+        qsizetype recordedFrames = 0;
+        QObject::connect(&fixture.engine, &AudioEngine::rxRecordingPcmReady, &fixture.engine,
+            [&](const PcmFrame& frame) { recordedFrames += frame.frameCount(); });
+        PcmProducer producer;
+        producer.start(PcmPurpose::Speaker, -1, {kRate, PcmLayout::Stereo});
+        int block = 0;
+        const auto run = [&](int blocks) {
+            for (int tick = 0; tick < blocks; ++tick, ++block) {
+                feed(fixture.engine, producer, tone(kRate, kBlock, block * kBlock));
+                fixture.tick();
+            }
+        };
+        run(20);
+        fixture.finish();
+        check(fixture.engine.rxRecordingFeedAvailable() && recordedFrames == 20 * kBlock,
+              "recording feed is available without a receive delay");
+
+        fixture.engine.setReceivePresentationDelays(500, 0);
+        check(!fixture.engine.rxRecordingFeedAvailable(),
+              "a receive delay hands recording back to the undelayed feed");
+        run(100);
+        check(!fixture.output.data().isEmpty()
+                  && AudioEngineRatesTestAccess::rawBytes(fixture.engine) > 0,
+              "the receive delay holds audio while playback continues");
+        check(recordedFrames == 20 * kBlock, "delayed audio is not published for recording");
+
+        fixture.engine.setReceivePresentationDelays(0, 0);
+        check(fixture.engine.rxRecordingFeedAvailable(),
+              "recording feed returns when the receive delay ends");
+        check(recordedFrames == 20 * kBlock,
+              "ending the receive delay does not publish held audio for recording");
+        run(20);
+        fixture.finish();
+        check(recordedFrames == 40 * kBlock,
+              "recording feed resumes with newly received audio only");
+    }
+}
+
 void printUsage(const char* program)
 {
     std::fprintf(stderr,
@@ -1973,7 +2073,7 @@ void printUsage(const char* program)
         "concurrentSourcesAndEffects|"
         "effects-bypass|effects-EQ|effects-NR2|effects-RN2|effects-NR4|"
         "effects-DFNR|effects-MNR|kiwiDeviceRateMatrix|processingStateReset|"
-        "legacyReplacementAndKiwiReset|fixedProcessingDomains|overflowPreservesDspHistory|kiwiOverflowPreservesDspHistory|revokedDelayReduction|steadyOutputOverflowFade|rawOverflowFade|boundedNrTrim]\n", program);
+        "legacyReplacementAndKiwiReset|fixedProcessingDomains|overflowPreservesDspHistory|kiwiOverflowPreservesDspHistory|revokedDelayReduction|steadyOutputOverflowFade|rawOverflowFade|boundedNrTrim|recordingFeed|recordingFeedDuringReceiveSync]\n", program);
 }
 
 std::optional<AudioCase> parseCase(int argc, char** argv, bool& valid)
@@ -2017,6 +2117,8 @@ std::optional<AudioCase> parseCase(int argc, char** argv, bool& valid)
              AudioCase{"rawOverflowFade", std::nullopt},
              AudioCase{"boundedNrTrim", std::nullopt},
              AudioCase{"delayedOverflowBounded", std::nullopt},
+             AudioCase{"recordingFeed", std::nullopt},
+             AudioCase{"recordingFeedDuringReceiveSync", std::nullopt},
          }) {
         if (std::strcmp(name, candidate.name) == 0) {
             return candidate;
@@ -2107,6 +2209,12 @@ int main(int argc, char** argv)
     }
     if (selected("delayedOverflowBounded")) {
         runStage("delayedOverflowBounded", delayedOverflowBounded);
+    }
+    if (selected("recordingFeed")) {
+        runStage("recordingFeed", recordingFeed);
+    }
+    if (selected("recordingFeedDuringReceiveSync")) {
+        runStage("recordingFeedDuringReceiveSync", recordingFeedDuringReceiveSync);
     }
     if (selected("kiwiOverflowPreservesDspHistory")) {
         runStage("kiwiOverflowPreservesDspHistory", kiwiOverflowPreservesDspHistory);

@@ -23,6 +23,7 @@
 #include "models/XvtrPolicy.h"
 #include "TxAudioPathPolicy.h"
 #include "core/AppSettings.h"
+#include "core/QsoRecordingSettings.h"
 #include "core/AutomationBridgeSettings.h"
 #ifdef HAVE_HIDAPI
 #include "core/HidEncoderManager.h"
@@ -6690,6 +6691,16 @@ QWidget* RadioSetupDialog::buildAudioTab()
         autoRow->addWidget(timeoutLabel);
         autoRow->addWidget(timeoutSpin);
         recLayout->addLayout(autoRow);
+
+        auto* processedCheck = new QCheckBox(tr("Record audio after noise reduction and AetherRX"));
+        processedCheck->setObjectName(QStringLiteral("recordProcessedRx"));
+        processedCheck->setChecked(QsoRecordingSettings::processedRx());
+        processedCheck->setToolTip(tr("Client-side recordings use the received audio after this "
+                                      "app's noise reduction and AetherRX processing. Turn off to "
+                                      "record it unprocessed. Applies to the next recording."));
+        connect(processedCheck, &QCheckBox::toggled, this,
+                [](bool on) { QsoRecordingSettings::setProcessedRx(on); });
+        recLayout->addWidget(processedCheck);
 
         vbox->addWidget(recGroup);
     }

@@ -70,6 +70,7 @@
 #include <QFileInfo>
 #include <QMediaDevices>
 #include <QMetaObject>
+#include <QScopeGuard>
 #include <QAudioDevice>
 #include <QDir>
 #include <QDateTime>
@@ -871,6 +872,10 @@ void AudioEngine::setReceivePresentationDelays(
                                                   std::memory_order_relaxed);
 
     std::lock_guard<std::recursive_mutex> dspLock(m_dspMutex);
+    m_recordingFeedHeld.store(previousFlex > 0 || flexDelay > 0, std::memory_order_release);
+    const auto releaseRecordingFeed = qScopeGuard([this, flexDelay] {
+        m_recordingFeedHeld.store(flexDelay > 0, std::memory_order_release);
+    });
     m_externalKiwiReceivePresentationDelaySourceId = externalKiwiDelayId;
     m_externalKiwiReceivePresentationDelayMs = kiwiDelay;
 
@@ -2012,8 +2017,11 @@ AudioEngine::AudioEngine(QObject* parent)
     connect(m_rxTimer, &QTimer::timeout, this, [this]() {
         const qint64 elapsedDrainMs = m_lineOutDrainClock.restart();
         retireInvalidPcmSources();
-        if (!m_audioSink || !m_audioDevice || !m_audioDevice->isOpen()
-            || m_audioSink->state() == QAudio::StoppedState) {
+        const bool deviceRunning = m_audioSink && m_audioDevice && m_audioDevice->isOpen()
+            && m_audioSink->state() != QAudio::StoppedState;
+        m_rxProcessingRunning.store(deviceRunning || m_lineOutCaptureEnabled,
+                                    std::memory_order_release);
+        if (!deviceRunning) {
             if (m_lineOutCaptureEnabled) {
                 const int drainMs = static_cast<int>(std::clamp(
                     elapsedDrainMs, kLineOutDrainIntervalMs,
@@ -4993,6 +5001,7 @@ void AudioEngine::resetMainPcmState(int producerRate, bool rebuildDsp)
     m_rxResampler.reset();
     m_rxResamplerR.reset();
     m_rxProducerRate.store(producerRate);
+    m_recordingProducer.start(PcmPurpose::Speaker, -1, {producerRate, PcmLayout::Stereo});
     m_clientEqRx->prepare(producerRate);
     m_clientGateRx->prepare(producerRate);
     m_clientCompRx->prepare(producerRate);
@@ -5825,6 +5834,23 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
             2);
     }
 
+    bool recordingFed = source != RxDspSource::Main || externalSource
+        || !mainPcmSourceOwnsDisplay()
+        || m_recordingFeedHeld.load(std::memory_order_acquire);
+    const auto feedRecording = [this, &recordingFed](const QByteArray& data) {
+        if (recordingFed) {
+            return;
+        }
+        recordingFed = true;
+        QVector<float> samples(data.size() / static_cast<qsizetype>(sizeof(float)));
+        std::memcpy(samples.data(), data.constData(),
+                    static_cast<std::size_t>(samples.size()) * sizeof(float));
+        if (const auto frame = m_recordingProducer.produce(std::move(samples))) {
+            emit rxRecordingPcmReady(*frame);
+        }
+    };
+    const auto recordUnprocessed = qScopeGuard([&] { feedRecording(pcm); });
+
     // feedAudioData() handles all remote_audio_rx paths: SSB/CW/digital on any
     // pan, and the zero-filled frames the radio sends for muted slices
     // (audio_mute=1 zeroes the payload; it does NOT suppress packets).
@@ -5840,7 +5866,7 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
             *m_clientCompRx, *m_clientTubeRx, *m_clientPuduRx);
     }
     auto writeAudio = [this, source, externalSource, sourcePan, auxiliaryEffects,
-                       txPresentationGated, bypassRxChainForTx](
+                       txPresentationGated, bypassRxChainForTx, &feedRecording](
                           const QByteArray& data,
                           bool applyOutputPan = false) {
         if ((!m_audioDevice || !m_audioDevice->isOpen()) && !m_lineOutCaptureEnabled) return;
@@ -5871,6 +5897,7 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
         const QByteArray* stageSource = runRxChain(
             m_rxChainPacked.load(std::memory_order_acquire), data, chainModules,
             m_rxChainScratch, bypassRxChainForTx, &postEqSource);
+        feedRecording(*stageSource);
 
         // Tap post-EQ audio into the ring buffer for the editor's FFT
         // analyzer. Runs whether EQ is active or bypassed — the tap shows the

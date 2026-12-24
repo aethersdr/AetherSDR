@@ -132,6 +132,7 @@ On Linux, GNOME and KDE block only automatic sleep, so choosing **Sleep** from t
 | **Save to** | Folder for client-side recordings |
 | **Auto-record on TX** | Start recording automatically when you transmit |
 | **Idle timeout** | Stop recording after this many seconds of inactivity (10–3600 s, default 120 s) |
+| **Record audio after noise reduction and AetherRX** | On (default): client-side recordings include AetherSDR's noise reduction and AetherRX processing. Off, or while Receive Sync is delaying the radio's audio: they are unprocessed. Applies to the next recording |
 
 ### Mic sources
 
@@ -146,7 +147,6 @@ On Linux, GNOME and KDE block only automatic sleep, so choosing **Sleep** from t
 ## Known issues
 
 - On remote links that deliver packets out of order, received audio has short dropouts because late packets are treated as lost ([#6051](https://github.com/aethersdr/AetherSDR/issues/6051)).
-- Client-side recordings can sound noisier than the audio you hear when client-side noise reduction is on ([#6246](https://github.com/aethersdr/AetherSDR/issues/6246)).
 
 ## Troubleshooting
 
