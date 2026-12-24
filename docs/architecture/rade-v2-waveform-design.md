@@ -1671,10 +1671,11 @@ quality-of-service class.
     | 42.67 ms | 0 ms | 10 ms | 25 ms |
 
     64 ms was not chosen because it delays every over further.
-  - **Limits.** With 42.67 ms blocks, 10 ms of lateness still leaves a hole. Bluetooth microphones,
+  - **Limits.** The wait covers normal use, not a heavily overloaded machine (see the Linux overs
+    below). With 42.67 ms blocks, 10 ms of lateness still leaves a hole. Bluetooth microphones,
     built-in laptop microphones and a real PulseAudio daemon have not been measured. Slow clock drift
     over an over of several minutes is not covered.
-  - **On the radio** (same radio and firmware, Windows, sole client, 50.200 MHz, 5 W set):
+  - **On the radio, from Windows** (same radio and firmware, sole client, 50.200 MHz, 5 W set):
 
     | wait | over | ticks sent | holes | lead-in ticks | send failures | peak forward power |
     |---|---|---|---|---|---|---|
@@ -1687,8 +1688,24 @@ quality-of-service class.
 
     From the codec ending the over to `xmit 0` took about 180 ms with no wait, 205 to 225 ms with
     32 ms, and 234 to 248 ms with 48 ms. With 48 ms the radio was ready 15 to 42 ms after `xmit 0`.
-    The hole count is the engine's own; no second receiver decoded these overs. The microphone was a
-    Windows one, so the Linux block sizes have not been tried on a radio.
+  - **On the radio, from Linux**, with the 48 ms wait (Debian 13, PipeWire 1.4.2, a USB microphone; same
+    radio, firmware and settings):
+
+    | over | microphone blocks | machine | ticks sent | holes | lead-in ticks | end of over to `xmit 0` | ready after `xmit 0` | peak forward power |
+    |---|---|---|---|---|---|---|---|---|
+    | 3 s | 21.33 ms | not noted | 611 | 0 | 16 | 236 ms | 12 ms | 3.57 W |
+    | 10 s | 21.33 ms | not noted | 1923 | 0 | 16 | 246 ms | 12 ms | 3.81 W |
+    | 3 s | 21.33 ms | not noted | 609 | 0 | 14 | 226 ms | 13 ms | 3.76 W |
+    | 10 s | 42.67 ms | idle, second program recording | 1916 | 0 | 9 | 215 ms | 12 ms | 3.73 W |
+    | 10 s | 21.33 ms | full parallel build running | 1924 | **3** | 15 | 303 ms | 35 ms | 3.91 W |
+
+    No sends failed. For the first three overs the block size was read just after them, not during. In
+    the 42.67 ms over the latest read was 1.4 ms late. During the build, 128 of 656 reads were over
+    15 ms late, 22 over 25 ms, and the latest 41.4 ms. Those timings come from a separate program
+    reading the same microphone. Late audio fits the three holes but is not proved to be the only
+    cause, since the app's own threads were short of CPU too. The last two rows are one over each.
+  - **What these overs do not show.** The hole count is the engine's own, and no second receiver decoded
+    any of them.
 
 ## 11. Fidelity and licensing
 
@@ -2006,7 +2023,7 @@ Opus patch, compiled by each platform's compiler and linker.
 | Platform | `ENABLE_RADE_V2=ON` | `ENABLE_RADE_V2=OFF` |
 |---|---|---|
 | Windows, MSVC | since the deletion: the app builds and 57 of 57 selected tests pass | since the deletion: the app builds and 48 of 48 selected tests pass, with a prebuilt Opus supplied |
-| Linux, GCC 16 | since the deletion: everything builds; full suite, 1,252 of 1,265 pass, 10 skipped, 3 fail | since the deletion, with the system Opus 1.5.2: the app, `aetherd` and the tests build; full suite, 1,246 of 1,259 pass, 10 skipped, the same 3 fail |
+| Linux, GCC 16 | since the deletion: everything builds; full suite, 1,252 of 1,265 pass, 10 skipped, 3 fail; the same again at `d70616ae7` | since the deletion, with the system Opus 1.5.2: the app, `aetherd` and the tests build; full suite, 1,246 of 1,259 pass, 10 skipped, the same 3 fail |
 | macOS, Apple Clang | since the deletion: the app builds in CI for Apple Silicon; no `RAD2` test run and the app not started. Intel and a DMG: never built | never built without RADE. No macOS job covers it (the only `OFF` job is the Linux system-libraries canary) |
 
 - **After the V1 deletion, Windows, 2026-12-24.** "Selected" means the RADE, waveform, audio, DAX,
