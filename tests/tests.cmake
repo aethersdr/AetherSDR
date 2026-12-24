@@ -3477,6 +3477,7 @@ add_executable(issue_report_dialog_test
     tests/issue_report_dialog_test.cpp
     src/gui/IssueReportDialog.cpp
     $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>

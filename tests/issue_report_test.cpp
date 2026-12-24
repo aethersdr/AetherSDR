@@ -263,6 +263,40 @@ void testUserDescription()
            && body.contains("### OS & version") && body.contains("```text"));
     report("secrets in the description are redacted",
            !body.contains("SECRET123abcdefghijklmnop") && !body.contains("192.168.50.121"));
+
+    // Through prepareIssueSubmission(), so both redaction passes run.
+    const IssueSubmission s = prepareIssueSubmission(
+        sampleSys(), {}, "line",
+        "### Title: Audio stops on firmware 3.10.15.0\n"
+        "Firmware 3.10.15.0, SmartSDR version: v4.1.5.0, firmware=1.4.0.0.\n"
+        "Radio at 192.168.50.121, firmware at 10.0.0.7, version 1.2.3.4.5\n"
+        "fw 192.168.50.1, build=52.1.2.3, version 10.0.0.8, firmware: 192.168.1.20, "
+        "version 100.64.0.1, firmware=172.16.0.9\n"
+        "See https://github.com/aethersdr/AetherSDR/issues/6101\n"
+        "Mail me at op@example.com\n"
+        "Forged \xEE\x80\x80" "0\xEE\x80\x81 marker");
+    const QString linked = queryValue(s.url, "body");
+    const QString linkedTitle = queryValue(s.url, "title");
+    report("a four-part version after a version word survives",
+           linked.contains("Firmware 3.10.15.0,") && linked.contains("version: v4.1.5.0")
+               && linked.contains("firmware=1.4.0.0.") && !linked.contains("*.*.*. 0,"));
+    report("an address after a version word is still redacted",
+           !linked.contains("192.168.50.1,") && !linked.contains("52.1.2.3")
+               && !linked.contains("10.0.0.8") && !linked.contains("192.168.1.20")
+               && !linked.contains("100.64.0.1") && !linked.contains("172.16.0.9"));
+    report("a version in the title survives",
+           linkedTitle == "[bug] Audio stops on firmware 3.10.15.0");
+    report("an address is still redacted, even after a version word with a gap",
+           !linked.contains("192.168.50.121") && !linked.contains("10.0.0.7")
+               && linked.contains("*.*.*. 121") && linked.contains("*.*.*. 7"));
+    report("a five-part number is not held back as a version",
+           !linked.contains("1.2.3.4.5"));
+    report("every URL host in the description is still redacted",
+           linked.contains("https://***REDACTED***/aethersdr/AetherSDR/issues/6101")
+               && !linked.contains("https://github.com/aethersdr/AetherSDR/issues/6101"));
+    report("an email in the description is still redacted", !linked.contains("op@example.com"));
+    report("a pasted marker cannot stand in for a version",
+           linked.contains("Forged 0 marker") && !linked.contains(QChar(0xE000)));
 }
 
 void testSubmissionTitle()

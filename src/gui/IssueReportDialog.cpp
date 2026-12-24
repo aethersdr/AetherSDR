@@ -1,9 +1,11 @@
 #include "IssueReportDialog.h"
 
 #include "CanonIndicators.h"
+#include "CanonMessageBox.h"
 #include "CanonScrollBarStyle.h"
 #include "FramelessResizer.h"
 #include "ModemChrome.h"
+#include "ScopedChildWidget.h"
 #include "core/ExternalFilePath.h"
 #include "core/IssueReport.h"
 #include "core/ThemeManager.h"
@@ -16,6 +18,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QVBoxLayout>
 
@@ -261,6 +264,8 @@ void IssueReportDialog::submit()
     if (!m_hooks.openUrl(issue.url)) {
         status << QStringLiteral("Your browser could not be opened. File the report at "
                                  "https://github.com/aethersdr/AetherSDR/issues/new instead.");
+        if (!issue.clipboardText.isEmpty())
+            status << QStringLiteral("The report is on your clipboard: paste it there.");
     } else if (!issue.clipboardText.isEmpty()) {
         status << QStringLiteral("GitHub is open in your browser. The report was too long for the "
                                  "link, so it is on your clipboard: paste it there.");
@@ -280,6 +285,29 @@ void IssueReportDialog::submit()
                                  "below it.").arg(bundle.fileName());
     }
     showStatus(status.join(QLatin1Char('\n')));
+}
+
+void IssueReportDialog::reject()
+{
+    if (!m_report->toPlainText().trimmed().isEmpty() && !confirmDiscard())
+        return;
+    CanonWindow::reject();
+}
+
+bool IssueReportDialog::confirmDiscard()
+{
+    const QPointer<IssueReportDialog> self(this);
+    ScopedChildWidget<CanonMessageBox> boxOwner(
+        QStringLiteral("Close the bug report?"),
+        QStringLiteral("The text in the report field will be lost."), this);
+    CanonMessageBox& box = *boxOwner.get();
+    box.setObjectName(QStringLiteral("issueReportDiscard"));
+    // Return keeps the text; discarding it takes a click.
+    box.setDefaultButton(box.addButton(QStringLiteral("Cancel"), CanonMessageBox::Role::Reject));
+    QPushButton* discard =
+        box.addButton(QStringLiteral("Discard"), CanonMessageBox::Role::Destructive);
+    box.exec();
+    return self && boxOwner && box.clickedButton() == discard;
 }
 
 void IssueReportDialog::showStatus(const QString& text)

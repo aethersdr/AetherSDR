@@ -284,7 +284,7 @@ null when the box is closed any other way; the default button is outlined in
 cyan and a destructive one uses `color.canon.danger`. `setDetailedText()` adds a
 read-only list to scroll and copy below the texts, in place of `QMessageBox`'s
 detailed text. The CTR2 window's questions, the Keyboard Shortcuts editor's
-questions, the Net Scheduler's, Profile Manager's and MIDI Controller Mapping's questions and notices, and Reset Settings' failure notice use it. Reset Settings'
+questions, the Net Scheduler's, Profile Manager's and MIDI Controller Mapping's questions and notices, AI-Assisted Bug Report's question before it closes over pasted text, and Reset Settings' failure notice use it. Reset Settings'
 confirmation lists the files it will remove in a nested list, which the box has
 no place for, so it is its own `CanonWindow` dialog (`ResetSettingsPrompts`)
 with the same buttons. A canon dialog that builds its own buttons marks the

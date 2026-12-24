@@ -5,6 +5,7 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/ThemeManager.h"
+#include "gui/CanonMessageBox.h"
 #include "gui/IssueReportDialog.h"
 
 #include <QApplication>
@@ -14,13 +15,17 @@
 #include <QLabel>
 #include <QList>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
+#include <QToolButton>
 #include <QUrl>
 #include <QUrlQuery>
 
 #include <cstdio>
+#include <utility>
 
 using namespace AetherSDR;
 
@@ -146,6 +151,117 @@ void failures()
               && status->text().contains("bundle could not be created"),
           "both failures are reported");
     check(fake.opened.size() == 1, "no folder is opened without a bundle");
+
+    // The browser fails on a report too long for the link: the clipboard was
+    // replaced, so the status has to say the report is on it.
+    QClipboard* clipboard = QApplication::clipboard();
+    clipboard->setText(QStringLiteral("the user's own text"));
+    d.findChild<QPlainTextEdit*>()->setPlainText(QString(9000, QLatin1Char('y')));
+    press(d, "issueReportSubmit");
+    check(clipboard->text().contains(QString(9000, QLatin1Char('y'))),
+          "the long report is on the clipboard");
+    check(status && status->text().contains("browser could not be opened")
+              && status->text().contains("The report is on your clipboard"),
+          "a failed browser on a long report says the report is on the clipboard");
+    d.findChild<QPlainTextEdit*>()->clear();
+}
+
+// Answers the discard question when it appears; records whether it did.
+struct DiscardAnswer {
+    QString button;
+    bool asked{false};
+    bool cancelDefault{false};
+    QTimer driver;
+
+    explicit DiscardAnswer(QString b) : button(std::move(b))
+    {
+        QObject::connect(&driver, &QTimer::timeout, [this] {
+            for (QWidget* w : QApplication::topLevelWidgets()) {
+                auto* box = qobject_cast<CanonMessageBox*>(w);
+                if (!box || !box->isVisible()
+                    || box->objectName() != QLatin1String("issueReportDiscard"))
+                    continue;
+                asked = true;
+                for (QPushButton* b : box->findChildren<QPushButton*>()) {
+                    if (b->isDefault())
+                        cancelDefault = b->text() == QLatin1String("Cancel");
+                }
+                for (QPushButton* b : box->findChildren<QPushButton*>()) {
+                    if (b->text() == button) {
+                        b->click();
+                        return;
+                    }
+                }
+                box->close();
+                return;
+            }
+        });
+        driver.start(20);
+    }
+};
+
+void closeVia(IssueReportDialog* d, int path)
+{
+    if (path == 0) {
+        QTest::keyClick(d, Qt::Key_Escape);
+    } else if (path == 1) {
+        d->activateWindow();
+        check(QTest::qWaitForWindowActive(d), "the window takes the focus");
+        QTest::keySequence(d, QKeySequence::Close);
+    } else {
+        for (QToolButton* b : d->findChildren<QToolButton*>()) {
+            if (b->accessibleName() == QLatin1String("Close"))
+                QTest::mouseClick(b, Qt::LeftButton);
+        }
+    }
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+// Closing over text asks first, on every close path; an empty field does not.
+void closeAsks()
+{
+    QTimer::singleShot(20000, [] {
+        while (QWidget* m = QApplication::activeModalWidget())
+            m->close();
+    });
+    static const char* const kPaths[] = {"Esc", "Ctrl+W / Cmd+W", "the corner button"};
+    for (int path = 0; path < 3; ++path) {
+        Fake fake;
+        QPointer<IssueReportDialog> d = new IssueReportDialog(fake.hooks());
+        d->setAttribute(Qt::WA_DeleteOnClose);
+        d->show();
+        check(QTest::qWaitForWindowExposed(d), "the window opens");
+        d->findChild<QPlainTextEdit*>()->setPlainText(QStringLiteral("### Title: pasted"));
+
+        {
+            DiscardAnswer cancel(QStringLiteral("Cancel"));
+            closeVia(d, path);
+            check(cancel.asked, qPrintable(QStringLiteral("%1 over text asks first").arg(kPaths[path])));
+            check(cancel.cancelDefault, "Cancel is the default answer");
+            check(!d.isNull() && d->isVisible()
+                      && d->findChild<QPlainTextEdit*>()->toPlainText() == "### Title: pasted",
+                  "Cancel keeps the window and its text");
+        }
+        if (d.isNull())
+            continue;
+        {
+            DiscardAnswer discard(QStringLiteral("Discard"));
+            closeVia(d, path);
+            check(discard.asked && d.isNull(), "Discard closes the window");
+        }
+        delete d.data();
+    }
+
+    Fake fake;
+    QPointer<IssueReportDialog> d = new IssueReportDialog(fake.hooks());
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->show();
+    check(QTest::qWaitForWindowExposed(d), "the window opens");
+    d->findChild<QPlainTextEdit*>()->setPlainText(QStringLiteral("  \n "));
+    DiscardAnswer none(QStringLiteral("Cancel"));
+    closeVia(d, 0);
+    check(!none.asked && d.isNull(), "a blank field closes without asking");
+    delete d.data();
 }
 
 // With the longest status showing, wrapped text is never clipped.
@@ -156,6 +272,7 @@ void legible()
     for (const char* theme : {"Default Dark", "Default Light"}) {
         tm.setActiveTheme(QLatin1String(theme));
         Fake fake;
+        fake.browserFails = true;   // the longest status: no browser, report on the clipboard
         IssueReportDialog d(fake.hooks());
         d.show();
         check(QTest::qWaitForWindowExposed(&d), theme);
@@ -191,6 +308,7 @@ int main(int argc, char** argv)
 
     roundTrip();
     failures();
+    closeAsks();
     legible();
 
     return g_failures ? 1 : 0;

@@ -65,7 +65,11 @@ Each log line starts with the time, severity, and category. Line breaks inside a
 4. Click **Submit Bug Report**. It saves a support bundle, `support-bundle-<date>-<time>.zip`, in the `logs/support/` folder and opens that folder. It also opens a GitHub issue pre-filled with your report, your system and radio details and a redacted tail of the recent log. A `### Title:` line at the top of the report becomes the issue title. Clicking it again in the same window reuses the bundle. Its contents are listed under [Support bundle contents](#support-bundle-contents).
 5. Drag the support bundle onto the large text box on the GitHub page, or click **Paste, drop, or click to add files** below it.
 
-If the report is too long for the link, the log tail is left out first; the support bundle has the full log. If it is still too long, AetherSDR copies the report to your clipboard and tells you to paste it into the GitHub form.
+If the report is too long for the link, the log tail is left out first; the support bundle has the full log. If it is still too long, AetherSDR copies the report to your clipboard and tells you to paste it into the GitHub form, including when your browser could not be opened.
+
+The report you paste is redacted the same way as the log (see [What is redacted](#what-is-redacted)) before it goes into the link. That includes the address part of every link in it: `https://github.com/...` arrives as `https://***REDACTED***/...`, so fix any links you need on the GitHub page. A four-part version number written right after *firmware* or *version* (`firmware 3.10.15.0`) is kept.
+
+Closing the window while the report field holds text asks first, because the text would be lost. **Cancel** is the default.
 
 When connected to a Hermes-Lite 2, the pre-filled form also includes a **Hermes-Lite 2** section: gateware, the configured board variant, IQ sample rate, receiver count, TX modulator, open-slice modes, packet-loss and DSP counters, and the TX pacing fault state. Values the backend has not reported are omitted. The board variant is your configured hardware choice; it is not detected from the radio. These extra details appear in the issue form; the support-email bundle uses its existing fields.
 

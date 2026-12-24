@@ -18,7 +18,8 @@ namespace AetherSDR {
 // modal and stays open until the operator closes it. The clipboard is written
 // only by a button: an AI button copies the prompt, and Submit copies the report
 // only when it is too long for the link. The support bundle is made by the first
-// Submit and reused by later ones in the same window.
+// Submit and reused by later ones in the same window. Closing it while the
+// report field holds text asks first, since the text would be lost.
 class IssueReportDialog : public CanonWindow {
     Q_OBJECT
 
@@ -34,6 +35,10 @@ public:
 
     explicit IssueReportDialog(Hooks hooks, QWidget* parent = nullptr);
 
+public slots:
+    // Escape, ⌘W / Ctrl+W and the corner button all close through here.
+    void reject() override;
+
 protected:
     void resizeEvent(QResizeEvent* event) override;
 
@@ -43,6 +48,7 @@ private:
     void openAi(const QString& name, const QUrl& url);
     void submit();
     void showStatus(const QString& text);
+    bool confirmDiscard();
 
     Hooks           m_hooks;
     QString         m_bundlePath;

@@ -25,6 +25,47 @@ QString takeTitle(QString& description)
     return title.left(kMaxTitleChars);
 }
 
+// The operator's text goes through the log redactor, whose IPv4 rule also
+// matches a four-part version number: "firmware 3.10.15.0" would read
+// "firmware *.*.*. 0". A dotted quad written after "firmware" or "version" is
+// held back from that rule and put back afterwards, provided its first part
+// is below 100 and is not 10: private, loopback, link-local and CGNAT
+// addresses all fail that test. Every other dotted quad is still redacted as
+// an address, and so is every URL host.
+QString redactDescription(const QString& text)
+{
+    static const QRegularExpression versionRe(
+        QStringLiteral(R"(\b((?:firmware|version)(?:[ \t]+|[ \t]*[:=][ \t]*)v?))"
+                       R"(((\d{1,3})(?:\.\d{1,3}){3})(?![\d.]*\d))"),
+        QRegularExpression::CaseInsensitiveOption);
+    // Private-use characters mark the held-back numbers. Any already in the
+    // text are dropped first, so pasted text cannot forge a marker.
+    static const QRegularExpression privateUseRe(QStringLiteral("[\\x{E000}\\x{E001}]"));
+    QString masked = text;
+    masked.remove(privateUseRe);
+
+    QStringList versions;
+    QString out;
+    qsizetype last = 0;
+    for (auto it = versionRe.globalMatch(masked); it.hasNext();) {
+        const QRegularExpressionMatch m = it.next();
+        const int major = m.captured(3).toInt();
+        if (major >= 100 || major == 10)
+            continue;
+        out += masked.mid(last, m.capturedStart(2) - last);
+        out += QChar(0xE000) + QString::number(versions.size()) + QChar(0xE001);
+        versions << m.captured(2);
+        last = m.capturedEnd(2);
+    }
+    out += masked.mid(last);
+
+    out = redactPii(out);
+    for (qsizetype i = 0; i < versions.size(); ++i) {
+        out.replace(QChar(0xE000) + QString::number(i) + QChar(0xE001), versions.at(i));
+    }
+    return out;
+}
+
 QUrl issueUrl(const QString& title, const QString& body)
 {
     // Encoded by hand: QUrlQuery::addQueryItem() reads a "%41" in the text as an
@@ -42,7 +83,7 @@ QString buildIssueReport(const SupportBundle::SystemInfo& sys,
                          const QString& userDescription)
 {
     QString body;
-    const QString description = redactPii(userDescription).trimmed();
+    const QString description = redactDescription(userDescription).trimmed();
 
     // State the concrete privacy guarantees without implying that arbitrary
     // user-authored log text can be proven free of every kind of PII.
@@ -185,7 +226,7 @@ IssueSubmission prepareIssueSubmission(const SupportBundle::SystemInfo& sys,
                                        const QString& userDescription)
 {
     // Redacted before the title is taken from it: the title goes in the link too.
-    QString description = redactPii(userDescription);
+    QString description = redactDescription(userDescription);
     description.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     QString title = takeTitle(description);
     if (title.isEmpty()) {
