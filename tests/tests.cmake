@@ -530,6 +530,14 @@ target_link_libraries(nnr_model_publication_test PRIVATE aethercore Qt6::Core)
 add_test(NAME nnr_model_publication_test COMMAND nnr_model_publication_test)
 set_tests_properties(nnr_model_publication_test PROPERTIES TIMEOUT 120)
 
+# The main RX's NNR moves to WDSP's CW-trained slots in CW modes while
+# nnrModel() and the persisted choice stay Standard/Premium.
+add_executable(nnr_cw_model_test tests/nnr_cw_model_test.cpp)
+target_include_directories(nnr_cw_model_test PRIVATE src tests)
+target_link_libraries(nnr_cw_model_test PRIVATE aethercore Qt6::Core)
+add_test(NAME nnr_cw_model_test COMMAND nnr_cw_model_test)
+set_tests_properties(nnr_cw_model_test PROPERTIES TIMEOUT 120)
+
 add_executable(rx_client_effects_test tests/rx_client_effects_test.cpp
     src/core/RxClientEffects.cpp src/core/ClientEq.cpp src/core/ClientGate.cpp
     src/core/ClientComp.cpp src/core/ClientTube.cpp

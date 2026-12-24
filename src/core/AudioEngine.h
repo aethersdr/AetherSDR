@@ -444,13 +444,26 @@ public:
     // suppression; see src/core/NnrControls.h.
     void setNnrStrength(int strength);
     int nnrStrength() const { return m_nnrStrength.load(); }
-    // 0 = Standard, 1 = Premium. Reports the slot WDSP actually selected.
-    void setNnrModel(int slot);
+    // 0 = Standard, 1 = Premium: the operator's choice. The main RX maps it
+    // onto WDSP's CW-trained pair while rxModeCw() is set (Nnr::modelSlotFor).
+    void setNnrModel(int choice);
     // Push the six undocumented tuning controls from NnrSettings to every live
     // instance. One entry point rather than six setters: NnrSettings is the
     // source of truth, so the UI writes there and calls this to make it live.
     Q_INVOKABLE void applyNnrTuning();
-    int nnrModel() const { return m_nnrModel.load(); }
+    // The choice (0/1) the main RX's live WDSP slot belongs to.
+    int nnrModel() const { return Nnr::modelChoiceForSlot(m_nnrAppliedSlot.load()); }
+    // The WDSP slot (0..3) the main RX has live, or would seed with while NNR
+    // is off. Converges after the next processed RX block, like nnrModel().
+    int nnrAppliedSlot() const { return m_nnrAppliedSlot.load(); }
+    // Mirror of "the audible slices in the radio's mixed RX stream are all CW"
+    // (AetherDspMixState::mainRxCw), pushed by
+    // MainWindow::updateAetherDspModePolicy() on every change to that set.
+    // Callable from any thread; a change re-targets the main RX's NNR on this
+    // object's thread without rebuilding it. Managed Kiwi sources follow their
+    // own slice (setKiwiSdrAudioSourceCwMode).
+    void setRxModeCw(bool cw);
+    bool rxModeCw() const { return m_rxModeIsCw.load(std::memory_order_acquire); }
 
     // Optional NVIDIA Maxine AFX GPU denoiser (runtime-loaded; NVIDIA RTX/GeForce).
     static bool isBnrAvailable();
@@ -837,6 +850,9 @@ public slots:
     void setKiwiSdrAudioSourceKeepDuringTx(const QString& sourceId, bool keep);
     void setKiwiSdrAudioSourceResumeHold(const QString& sourceId, int holdMs);
     void setKiwiSdrAudioSourcePan(const QString& sourceId, int pan);
+    // Mirror of "this source's assigned slice is a CW mode" (isCwMode). A
+    // change re-targets the source's NNR without rebuilding it.
+    void setKiwiSdrAudioSourceCwMode(const QString& sourceId, bool cw);
     void setKiwiSdrAudioTransmitMuted(bool muted);
     void removeKiwiSdrAudioSource(const QString& sourceId);
 
@@ -1013,6 +1029,9 @@ private:
         int presentationDelayMs{0};
         bool enabled{false};
         bool muted{false};
+        // Whether this source's own assigned slice is a CW mode, so its NNR
+        // runs the CW-trained slot (Nnr::modelSlotFor).
+        bool cwMode{false};
         // Transmit gating is presentation-only for managed Kiwi sources:
         // the feed, jitter buffer, and DSP keep running through TX, and
         // only the final mix contribution is ramped to zero. With
@@ -1119,8 +1138,13 @@ private:
         RxDspSource source,
         ExternalRxAudioSourceState* externalSource) const;
 #endif
-    std::unique_ptr<NnrFilter> createNnrFilter(const QString& label,
+    // modelSlot is a WDSP slot: nnrMainRxSlot() for the main RX, the bare
+    // NnrSettings choice for the legacy Kiwi path. A managed source's slot is
+    // set from its cwMode when the filter is installed.
+    std::unique_ptr<NnrFilter> createNnrFilter(const QString& label, int modelSlot,
         int producerRate = DEFAULT_SAMPLE_RATE) const;
+    int nnrMainRxSlot() const;
+    void applyNnrMainRxSlot();
     NnrFilter* nnrForSource(
         RxDspSource source,
         ExternalRxAudioSourceState* externalSource) const;
@@ -1512,7 +1536,8 @@ private:
     std::unique_ptr<NnrFilter> m_kiwiSdrNnr;
     std::atomic<bool> m_nnrEnabled{false};
     std::atomic<int>  m_nnrStrength{Nnr::kMaskFloorDefaultStrength};
-    std::atomic<int>  m_nnrModel{0};
+    std::atomic<int>  m_nnrAppliedSlot{0};
+    std::atomic<bool> m_rxModeIsCw{false};
     // Last published NR gain, so nrGain()/nrGainActive() can answer between
     // blocks. Written on the audio path, read from the GUI thread.
     std::atomic<float> m_nrGain{1.0f};

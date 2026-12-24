@@ -104,7 +104,8 @@ int main()
         return 1;
     }
 
-    // WDSP documents 51.17 ms, and both models share it.
+    // At 48 kHz slots 0-2 delay 2456 frames (51.17 ms). CW Premium (slot 3)
+    // uses a shorter hop and delays 2072 frames (43.17 ms); checked below.
     const double delayMs = 1000.0 * filter.delaySamples() / kRate;
     check(delayMs > 50.0 && delayMs < 53.0, "NNR's algorithmic delay moved");
 
@@ -138,6 +139,20 @@ int main()
     filter.setModel(0);
     runDb(filter, false, 20, 0);
     check(filter.modelSlot() == 0, "Standard did not become the active slot");
+
+    // The CW-trained pair the main RX selects in CW modes.
+    filter.setModel(2);
+    runDb(filter, false, 20, 0);
+    check(filter.modelSlot() == 2, "CW Standard did not become the active slot");
+    filter.setModel(3);
+    runDb(filter, false, 20, 0);
+    check(filter.modelSlot() == 3, "CW Premium did not become the active slot");
+    const double cwPremiumDelayMs = 1000.0 * filter.delaySamples() / kRate;
+    check(cwPremiumDelayMs > 42.0 && cwPremiumDelayMs < 44.5,
+          "CW Premium's shorter-hop delay moved");
+    filter.setModel(0);
+    runDb(filter, false, 20, 0);
+    check(filter.modelSlot() == 0, "Standard did not return from the CW slots");
 
     // A slot that does not exist leaves the active one alone.
     filter.setModel(7);
