@@ -13,12 +13,22 @@ Repeated confirmation preserves the cursor. A new UDP binding also starts
 a new epoch. Identical late packets after numeric ID reuse cannot be
 distinguished on the wire.
 
-The model and device queues each post at most one wake, draining up to eight
-blocks per turn. Each queue keeps at most 32 blocks, 128 KiB of retained
-sample storage and 100 ms of audio. This accommodates a 90 ms concealment
-block or 18 typical 128-frame blocks at 24 kHz. Oldest complete blocks
-leave first on overflow. Both queues enforce the same 100 ms age limit
-from PCM production, independent of network loss and display traffic.
+The model and device queues each post at most one wake and drain up to eight
+blocks per turn. Each drops the oldest complete blocks on overflow and checks
+age from PCM production. Stream retirement revokes both queues immediately.
+
+- The model allows two seconds of audio and age, up to 640 blocks and
+  2.5 MiB of retained samples. This protects recordings and decoders during
+  short display stalls. Longer stalls can still leave gaps. The audio log
+  reports lost model blocks at most once every five seconds during loss.
+- Playback follows the engine's main receive buffer cap, including jitter
+  and presentation buffering. The 100 ms minimum fits a 90 ms concealment
+  block. Each 100 ms of budget or fraction thereof allows 32 blocks and
+  128 KiB of retained samples. Relayed playback uses the same limits.
+
+The automation bridge's `audioAgeMs` measures elapsed time since production
+of the last delivered, still-current mix block. It returns to the unavailable
+state when the stream retires.
 
 The backend publishes the original frames on its owner thread. Recording
 and decoding observe the mix before playback mute. The same blocks reach

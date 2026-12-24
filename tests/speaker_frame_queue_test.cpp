@@ -74,6 +74,59 @@ void limits()
     queue->close();
 }
 
+void modelBudget()
+{
+    QObject owner;
+    PcmProducer source;
+    source.start();
+    now = 0;
+    QVector<quint64> warnings;
+    QVector<quint64> positions;
+    auto queue = std::make_shared<SpeakerFrameQueue>(&owner, [&](const PcmFrame& frame) {
+        positions.append(frame.firstSample());
+    }, clockNs, SpeakerFrameQueue::kModelBudgetMs, [&](quint64 lost) {
+        warnings.append(lost);
+    });
+    auto send = [&] {
+        const auto frame = source.produce(QVector<float>(256)).value();
+        queue->push(frame);
+        return frame.producedNs();
+    };
+    for (int i = 0; i < 96; ++i) {
+        send();
+    }
+    const qint64 start = PcmFrame::clockNs();
+    now = start + 500'000'000;
+    for (int i = 0; i < 12; ++i) {
+        drain(owner);
+    }
+    bool contiguous = positions.size() == 96;
+    for (qsizetype i = 0; i < positions.size(); ++i) {
+        contiguous = contiguous && positions[i] == quint64(i * 128);
+    }
+    check(contiguous && warnings.isEmpty(), "a 500 ms owner stall preserves the entire recording");
+    send();
+    source.start();
+    drain(owner);
+    check(positions.size() == 96 && warnings.isEmpty(), "revocation is silent and immediate");
+    for (int i = 0; i < 376; ++i) {
+        send();
+    }
+    drain(owner);
+    check(positions.size() == 104 && positions[96] == 128 && warnings == QVector<quint64>{1},
+          "two seconds of model audio fits and the first overflow is reported");
+    now = PcmFrame::clockNs() + 2'000'000'001;
+    for (int i = 0; i < 46; ++i) {
+        drain(owner);
+    }
+    check(positions.size() == 104 && warnings.size() == 1, "expiration warnings are rate limited");
+    now += 5'000'000'000;
+    send();
+    drain(owner);
+    check(warnings == QVector<quint64>{1, 368}, "next warning includes suppressed losses");
+    queue->close();
+}
+
 void slowConsumer()
 {
     QObject owner;
@@ -166,6 +219,7 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     limits();
+    modelBudget();
     slowConsumer();
     lifetime();
     return failures ? 1 : 0;

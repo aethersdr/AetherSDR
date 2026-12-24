@@ -7,6 +7,7 @@
 #include <QMutexLocker>
 #include <QObject>
 
+#include <algorithm>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -20,11 +21,14 @@ namespace AetherSDR {
 class SpeakerFrameQueue final : public std::enable_shared_from_this<SpeakerFrameQueue> {
 public:
     using Consume = std::function<void(const PcmFrame&)>;
+    using ReportLoss = std::function<void(quint64)>;
     using Clock = qint64 (*)();
     static constexpr qint64 kMaxAgeNs = 100'000'000;
     static constexpr qsizetype kMaxBlocks = 32;
     static constexpr qsizetype kMaxBytes = 128 * 1024;
     static constexpr int kMaxBatch = 8;
+
+    static constexpr int kModelBudgetMs = 2000;
 
     struct Stats {
         quint64 accepted{};
@@ -33,8 +37,17 @@ public:
         quint64 wakes{};
     };
 
-    SpeakerFrameQueue(QObject* receiver, Consume consume, Clock clock = &PcmFrame::clockNs)
-        : m_receiver(receiver), m_consume(std::move(consume)), m_clock(clock) {}
+    SpeakerFrameQueue(QObject* receiver, Consume consume, Clock clock = &PcmFrame::clockNs,
+                      int budgetMs = 100, ReportLoss reportLoss = {})
+        : m_receiver(receiver), m_consume(std::move(consume)), m_clock(clock),
+          m_reportLoss(std::move(reportLoss)), m_limits(limitsFor(budgetMs)) {}
+
+    void setPlaybackBudgetMs(int budgetMs)
+    {
+        QMutexLocker lock(&m_mutex);
+        m_limits = limitsFor(budgetMs);
+        trim();
+    }
 
     void push(const PcmFrame& frame)
     {
@@ -47,22 +60,20 @@ public:
         if (!m_receiver || m_muted || frame.producedNs() < m_resumeNs) {
             return;
         }
-        if (m_clock() - frame.producedNs() > kMaxAgeNs) {
+        if (m_clock() - frame.producedNs() > m_limits.ns) {
             ++m_stats.expired;
+            noteLoss();
             return;
         }
-        if (bytes > kMaxBytes || duration > kMaxAgeNs) {
+        if (bytes > m_limits.bytes || duration > m_limits.ns) {
             ++m_stats.overflow;
+            noteLoss();
             return;
-        }
-        while (m_pending.size() >= kMaxBlocks || m_bytes + bytes > kMaxBytes
-               || m_duration + duration > kMaxAgeNs) {
-            pop();
-            ++m_stats.overflow;
         }
         m_pending.push_back(frame);
         m_bytes += bytes;
         m_duration += duration;
+        trim();
         ++m_stats.accepted;
         schedule();
     }
@@ -91,6 +102,43 @@ public:
     }
 
 private:
+    struct Limits {
+        qint64 ns;
+        size_t blocks;
+        qsizetype bytes;
+    };
+
+    static Limits limitsFor(int budgetMs)
+    {
+        // Presentation delay tops out at five seconds, plus the playback floor.
+        const int ms = std::clamp(budgetMs, 100, 5100);
+        const int units = (ms + 99) / 100;
+        return {ms * 1'000'000LL, size_t(kMaxBlocks * units), kMaxBytes * units};
+    }
+
+    void noteLoss()
+    {
+        if (m_reportLoss) {
+            ++m_lost;
+            if (m_clock() >= m_nextReportNs) {
+                schedule();
+            }
+        }
+    }
+
+    void trim()
+    {
+        while (m_pending.size() > m_limits.blocks || m_bytes > m_limits.bytes
+               || m_duration > m_limits.ns) {
+            const bool current = m_pending.front().current();
+            pop();
+            ++m_stats.overflow;
+            if (current) {
+                noteLoss();
+            }
+        }
+    }
+
     static qsizetype retained(const PcmFrame& frame)
     {
         return frame.samples().capacity() * qsizetype(sizeof(float));
@@ -117,7 +165,7 @@ private:
 
     void schedule()
     {
-        if (!m_scheduled && m_receiver && !m_pending.empty()) {
+        if (!m_scheduled && m_receiver && (!m_pending.empty() || m_lost)) {
             m_scheduled = QMetaObject::invokeMethod(m_receiver,
                 [queue = shared_from_this()] { queue->drain(); }, Qt::QueuedConnection);
             ++m_stats.wakes;
@@ -131,7 +179,12 @@ private:
         for (int i = 0; i < kMaxBatch && !m_pending.empty(); ++i) {
             const PcmFrame frame = m_pending.front();
             pop();
-            if (!frame.current() || m_clock() - frame.producedNs() > kMaxAgeNs) {
+            if (!frame.current()) {
+                ++m_stats.expired;
+                continue;
+            }
+            if (m_clock() - frame.producedNs() > m_limits.ns) {
+                noteLoss();
                 ++m_stats.expired;
                 continue;
             }
@@ -139,14 +192,27 @@ private:
             m_consume(frame);
             lock.relock();
         }
+        if (m_receiver && m_lost && m_clock() >= m_nextReportNs) {
+            const quint64 lost = std::exchange(m_lost, 0);
+            m_nextReportNs = m_clock() + 5'000'000'000LL;
+            lock.unlock();
+            m_reportLoss(lost);
+            lock.relock();
+        }
         m_scheduled = false;
-        schedule();
+        if (!m_pending.empty()) {
+            schedule();
+        }
     }
 
     mutable QMutex m_mutex;
     QObject* m_receiver;
     const Consume m_consume;
     const Clock m_clock;
+    const ReportLoss m_reportLoss;
+    Limits m_limits;
+    quint64 m_lost{};
+    qint64 m_nextReportNs{};
     std::deque<PcmFrame> m_pending;
     qsizetype m_bytes{};
     qint64 m_duration{};

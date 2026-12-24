@@ -200,7 +200,7 @@ public:
     // still uses this as an output pan after stereo-preserving client DSP.
     void setRxPan(int panValue);
     int  rxPan() const { return m_rxPan.load(); }
-    void  setRxBufferCapMs(int ms) { m_rxBufferCapMs.store(qBound(50, ms, 1000)); }
+    void  setRxBufferCapMs(int ms);
     int   rxBufferCapMs() const { return m_rxBufferCapMs.load(); }
     void setReceiveJitterBuffer(int prefillMs, int bufferCapMs);
     void setReceivePresentationDelays(
@@ -1484,7 +1484,12 @@ private:
     bool mainPcmSourceOwnsDisplay() const;
     // rebuildDsp=false keeps the optional NR chain: it is built for the
     // producer domain, so a device-rate change must not pay to recreate it.
-    void resetMainPcmState(int producerRate, bool rebuildDsp = true);
+    int mainRxBufferCapMs() const;
+    void updateSpeakerBudget();
+    void clearMainPcmQueues();
+    void resetMainPcmState(int producerRate);
+    void resetMainPcmDspHistory();
+    bool m_mainPcmResetPending{};
     void flushRxDevice();
     void setRxDeviceRate(int rate);
     bool prepareMainPcmDsp();

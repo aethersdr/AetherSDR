@@ -240,6 +240,24 @@ void headlessSpeaker()
     report("reassignment to DAX retires both queues even after partial status",
            played.size() == 2 && demod.size() == 9 && radio.dataLiveness().audioMs < 0);
     playback->close();
+    radio.handleStatusForTest(object + QStringLiteral(" removed"), {});
+    status(QStringLiteral("0x12345678"));
+    demod.clear();
+    // Hold the owner event loop while the worker delivers 512 ms of PCM.
+    constexpr int kBlocks = 96;
+    for (int i = 0; i < kBlocks; ++i) {
+        VitaSequenceLossLogTestAccess::feedMix(*radio.panStream(), 0x04000008, i);
+    }
+    bool contiguous = demod.isEmpty();
+    for (int i = 0; i < kBlocks; i += SpeakerFrameQueue::kMaxBatch) {
+        QCoreApplication::sendPostedEvents(radio.backend());
+    }
+    contiguous = contiguous && demod.size() == kBlocks;
+    for (qsizetype i = 0; i < demod.size(); ++i) {
+        contiguous = contiguous && demod[i].firstSample() == quint64(i * 128)
+            && demod[i].current() && demod[i].stream() == demod.first().stream();
+    }
+    report("a stalled owner preserves contiguous recording and decoder audio", contiguous);
     Access::drainCommands(radio);
     report("headless observation creates no speaker demand", commands.isEmpty());
     Access::finish(radio);

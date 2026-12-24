@@ -68,6 +68,9 @@ FlexBackend::FlexBackend(QObject* parent)
         if (isConnected() && !connectionClosing()) {
             emit audioFrameReady(frame);
         }
+    }, &PcmFrame::clockNs, SpeakerFrameQueue::kModelBudgetMs, [](quint64 lost) {
+        qCWarning(lcAudio) << "Flex RX dropped" << lost
+                           << "audio blocks before recording and decoding";
     });
     m_panStream = new PanadapterStream(nullptr, m_receiveData, m_speaker);   // no parent — moved to thread
     m_panStream->moveToThread(m_networkThread);
