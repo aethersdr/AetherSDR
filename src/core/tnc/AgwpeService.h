@@ -44,8 +44,8 @@ struct AgwpeSettings {
 // instance's role when RFC #6690's instances land, without rewriting it.
 //
 // Transmit permission: the host can key the radio only while the operator
-// allows it. Unlike the #7159 / #7296 arm it persists (operator's choice,
-// 2026-12-03): off by default, and once allowed it stays allowed.
+// allows it. Unlike the #7159 / #7296 arm it persists (RFC #7715, decision
+// D2): off by default, and once allowed it stays allowed.
 
 class AgwpeService : public QObject {
     Q_OBJECT
@@ -121,7 +121,8 @@ public:
 
     // Offer a decoded frame. Returns true when the AGWPE session owns it; the
     // caller must then NOT pass it to the terminal or mailbox (an idle link
-    // answers stray I-frames with DM, which tears the session down).
+    // answers stray I-frames with DM, which tears the session down). An
+    // inbound connect is not taken while the client has no transmit authority.
     bool offerFrame(const QByteArray& rawNoFcs, bool fcsOk);
 
     // What the radio should be set to for a connect on this frequency, or
@@ -148,10 +149,17 @@ signals:
     void activity(const QString& message);
 
 private:
+    // The connected client holds a transmit controller that is still valid.
+    bool clientHasAuthority() const;
     void onServerTransmit(const QByteArray& rawNoFcs);
     // Void every request the client's controller has issued (queued frames
-    // then die at dequeue) and give a connected client a fresh one.
+    // then die at dequeue) and give a connected client a fresh one, unless its
+    // authority had already been voided from outside.
     void renewController();
+    // The client dialed: give it a fresh controller even if its authority had
+    // been voided (an operator Stop, a radio session reset).
+    void restoreController();
+    std::shared_ptr<TxController> newController() const;
     // A frame the server handed us was not queued: tell its link, which
     // paces T1 by the queue, so it retries (or gives up) as for a lost frame.
     void dropLinkFrame(const QByteArray& rawNoFcs, const QString& why);

@@ -14,6 +14,12 @@ namespace AetherSDR {
 
 namespace {
 constexpr auto kSettingsKey = "AetherModemAgwpe";
+// Why an inbound connect is not answered after the client's authority was voided.
+QString noAuthorityReason()
+{
+    return QStringLiteral("the client's transmit authority was stopped; it returns when the "
+                          "client dials out or reconnects");
+}
 }
 
 AgwpeSettings AgwpeSettings::load()
@@ -64,8 +70,8 @@ AgwpeService::AgwpeService(QObject* parent)
         // A dial is a deliberate act. If the client's transmit authority was
         // lost since it connected (an operator Stop, a radio session reset),
         // give it a fresh one rather than accept the dial and drop every frame.
-        if (m_armed && m_server->hasClient() && (!m_controller || !m_controller->valid()))
-            renewController();
+        if (m_armed && m_server->hasClient() && !clientHasAuthority())
+            restoreController();
         emit connectRequested(peer);
     });
     connect(m_server, &AgwpeServer::activity, this, &AgwpeService::activity);
@@ -164,8 +170,24 @@ bool AgwpeService::offerFrame(const QByteArray& rawNoFcs, bool fcsOk)
     const auto frame = ax25::Frame::decode(rawNoFcs);
     if (!frame || !m_server->claimsFrame(*frame))
         return false;
+    // Idle, a claimed frame is an inbound connect. A client whose transmit
+    // authority was voided (an operator Stop, a radio session reset) could not
+    // key the UA, yet would be told it is connected, so the call is left to
+    // the Terminal and Mailbox. An over-the-air caller does not restore the
+    // authority; the client's own dial, or a reconnect, does.
+    if (!m_server->sessionActive() && !clientHasAuthority()) {
+        emit activity(QStringLiteral("AGWPE: inbound connect %1 -> %2 not answered: %3.")
+            .arg(frame->src.toString(), frame->dest.toString(), noAuthorityReason()));
+        emit stateChanged();
+        return false;
+    }
     m_server->onAirFrame(rawNoFcs);
     return true;
+}
+
+bool AgwpeService::clientHasAuthority() const
+{
+    return m_controller && m_controller->valid();
 }
 
 std::optional<agwpe::AutoSetup> AgwpeService::setupForConnect(double frequencyMhz,
@@ -178,10 +200,27 @@ std::optional<agwpe::AutoSetup> AgwpeService::setupForConnect(double frequencyMh
 
 void AgwpeService::renewController()
 {
+    // A controller voided from outside (an operator Stop, a radio session
+    // reset) stays void: a retune, a dropped session or a disarm must not hand
+    // the client its authority back. Only its own dial or a reconnect does.
+    const bool hadAuthority = clientHasAuthority();
     if (m_controller)
         m_controller->invalidate();
-    m_controller = m_factory && m_server->hasClient() ? m_factory() : std::shared_ptr<TxController>{};
+    m_controller = hadAuthority ? newController() : std::shared_ptr<TxController>{};
     m_queuedOn.reset();
+}
+
+void AgwpeService::restoreController()
+{
+    if (m_controller)
+        m_controller->invalidate();
+    m_controller = newController();
+    m_queuedOn.reset();
+}
+
+std::shared_ptr<TxController> AgwpeService::newController() const
+{
+    return m_factory && m_server->hasClient() ? m_factory() : std::shared_ptr<TxController>{};
 }
 
 void AgwpeService::channelChanged()
@@ -194,7 +233,7 @@ void AgwpeService::channelChanged()
     const QString changed = agwpe::channelChangeReason(*m_queuedOn, now);
     if (gate.isEmpty() && changed.isEmpty())
         return;
-    emit activity(QStringLiteral("AGWPE: frames queued for the old channel will not be sent (%1).")
+    emit activity(QStringLiteral("AGWPE: any frames still queued for the old channel will not be sent (%1).")
         .arg(gate.isEmpty() ? changed : gate));
     renewController();
 }
@@ -244,8 +283,11 @@ QString AgwpeService::statusSummary() const
     const QString s = m_server->statusSummary();
     if (!m_server->isListening())
         return s;
-    return s + QStringLiteral(" — ")
+    QString status = s + QStringLiteral(" — ")
         + agwpe::txStatus(m_armed, m_txSlice ? m_txSlice() : AgwpeTxSlice{});
+    if (m_armed && m_server->hasClient() && !m_server->sessionActive() && !clientHasAuthority())
+        status += QStringLiteral("; inbound calls not answered: ") + noAuthorityReason();
+    return status;
 }
 
 void AgwpeService::onServerTransmit(const QByteArray& rawNoFcs)

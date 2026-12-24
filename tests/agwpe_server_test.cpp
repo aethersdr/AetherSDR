@@ -490,6 +490,10 @@ static void testChannelChangeRule()
     b.mode = QStringLiteral("usb");
     CHECK(agwpe::channelChangeReason(a, b).isEmpty(), "mode case does not matter");
     b = a;
+    b.xitHz = 250;
+    CHECK(agwpe::channelChangeReason(a, b) == "slice A changed XIT from 0 to 250 Hz",
+          "turning XIT on moves the transmit frequency, so it is a change");
+    b = a;
     b.baud = 1200;
     CHECK(agwpe::channelChangeReason(a, b) == "AetherModem changed from 300 to 1200 baud",
           "a baud change is a change");

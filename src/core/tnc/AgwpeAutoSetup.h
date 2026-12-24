@@ -14,7 +14,11 @@
 //   * Below 29 MHz: 300 baud HF packet in DIGU (USB-D).
 //
 // Falls back to FM / USB only when the radio reports a mode list without the
-// data mode; an empty list (not yet reported) is treated as offering it.
+// data mode; an empty list (not yet reported) is treated as offering it. The
+// Hermes Lite 2 and ANAN publish no DFM, so they get FM at 29 MHz and up. That
+// is safe there: they modulate on the host, and AudioEngine::sendModemTxAudio()
+// marks modem audio as not passing the strip, so the voice stages stay out of
+// it in any mode (txVoiceStagesAllowed()).
 
 namespace AetherSDR::agwpe {
 

@@ -109,7 +109,7 @@ Turns AetherModem into a KISS-over-TCP TNC so other packet and APRS programs can
 Lets [Pat](https://getpat.io), the open-source Winlink client, and other programs that speak the AGWPE host interface use AetherModem for connected-mode AX.25. AetherModem runs the link itself, with timers sized for the modem's baud rate, so no bridge program is needed. The settings are in the **AGWPE SERVER (PAT / WINLINK)** section of the **KISS TNC** tab.
 
 - **Enable AGWPE server** listens on **TCP PORT (LOCALHOST)** (default **8000**), on this computer only. It is saved and comes back at the next launch.
-- **Allow transmit** is off until you tick it, then stays on, across restarts, until you untick it. While it is off, AetherModem refuses the program's connects with a reason the program shows, drops its beacon frames, and does not answer stations calling you. Unticking it during a session drops the link without transmitting.
+- **Allow transmit** is off until you check it, then stays on, across restarts, until you uncheck it. While it is off, AetherModem refuses the program's connects with a reason the program shows, drops its beacon frames, and does not answer stations calling you. Unchecking it during a session drops the link without transmitting.
 - **Set baud, mode and simplex from the band on connect** (on by default) sets the modem and the attached slice when the program dials, before the first frame goes out. It never changes the frequency:
 
   | Slice frequency | Baud | Slice mode | Repeater offset |
@@ -117,9 +117,9 @@ Lets [Pat](https://getpat.io), the open-source Winlink client, and other program
   | 29 MHz and up | 1200 | DFM (FM-D on Icom) | Simplex |
   | Below 29 MHz | 300 | DIGU | Unchanged |
 
-  If the radio has no DFM or DIGU mode, it uses FM or USB.
+  If the radio has no DFM or DIGU mode, it uses FM or USB. The Hermes Lite 2 and ANAN radios have no DFM, so at 29 MHz and up they get FM.
 - AetherModem transmits for the program only when the slice attached to the modem is the radio's **TX slice**. Otherwise a connect is refused with the slice and its frequency in the reason, and if the TX slice moves away during a session, the link is dropped without transmitting.
-- Once a session's first frame has gone out, the channel must stay as it is. Retuning the slice, changing its mode, attaching another slice, making another slice the TX slice or changing the baud rate drops the link without transmitting, and the program shows why. The setup AetherModem does itself before the first frame doesn't count. Frames the program has already queued, beacons included, are discarded rather than sent on the new channel.
+- Once a session's first frame has gone out, the channel must stay as it is. Retuning the slice, changing its mode or its XIT, attaching another slice, making another slice the TX slice or changing the baud rate drops the link without transmitting, and the program shows why. The setup AetherModem does itself before the first frame doesn't count. Frames the program has already queued, beacons included, are discarded rather than sent on the new channel.
 - Switching the modem off (**Enable Modem**) drops the program's session without transmitting and discards its queued frames.
 - The **Terminal** and the **Mailbox** share the modem and the slice. While either has a session, the program's connects are refused with *busy* and the reason, and a station calling the program is left to them.
 - Only one part of AetherModem answers each callsign. If the program registers the Mailbox's callsign or alias, or the Terminal's while **CONOK** is on, stations calling that callsign reach the Mailbox or the Terminal, not the program. The status line says so. The program can still dial out with that callsign.
@@ -127,13 +127,14 @@ Lets [Pat](https://getpat.io), the open-source Winlink client, and other program
 - The status line shows the connected program and session, and the slice and frequency it will transmit on.
 - One program and one AX.25 session at a time. A second program is refused.
 - When a station calls you (Pat's listen mode), AetherModem answers on the attached slice as it is set; it does not change the baud rate or mode.
+- After you stop the transmitter (or the radio session resets), a station calling you is not answered until the program dials out or reconnects to the port, which gives it transmit authority again. The AGWPE status line says so.
 
 #### Using Pat
 
 Start AetherSDR before Pat: Pat connects to its rig only when it starts.
 
 1. In the **CAT** applet, enable a **Rigctld** port, usually **4532**, on the slice you use for packet. See [CAT Control](./cat-control.md).
-2. On the **KISS TNC** tab, tick **Enable AGWPE server** and **Allow transmit**.
+2. On the **KISS TNC** tab, check **Enable AGWPE server** and **Allow transmit**.
 3. In Pat's web interface (`pat http`), open **Configure**:
    - Under **Rig Control → Hamlib rigs**, add a rig named `AetherSDR`, **Connection Type** TCP, **Address/Port** `localhost:4532`.
    - Under **Transports → AX.25**, set **Engine** to **AGWPE**, **Rig** to `AetherSDR`, **AGWPE Address** to `localhost:8000` and **Radio Port** to `0`.
@@ -232,7 +233,7 @@ The modem has no slice attached, or the radio can't transmit.
 
 AetherModem refused the connect. The reason after it says why.
 
-1. *"Allow transmit" is off in AetherSDR*: on the **KISS TNC** tab, tick **Allow transmit**.
+1. *"Allow transmit" is off in AetherSDR*: on the **KISS TNC** tab, check **Allow transmit**.
 2. *slice ... is not the TX slice*: make the slice attached to the modem the TX slice, or attach the modem to the TX slice.
 
 ### Pat shows "busy"
@@ -240,7 +241,7 @@ AetherModem refused the connect. The reason after it says why.
 AetherModem refused the connect because another session is using the modem. The reason after it says which.
 
 1. *busy with ...*: the program already has a session; wait for it to end.
-2. *busy: the Terminal has a session* or *the Terminal is connecting*: disconnect the Terminal (**BYE**) first.
+2. *busy: the Terminal has a session*, *the Terminal is connecting* or *the Terminal is disconnecting*: disconnect the Terminal (**BYE**) first, and wait until its disconnect completes.
 3. *busy: the Mailbox has a session with ...*: wait for the caller to finish, or turn the Mailbox off.
 
 ### Pat's session drops with "retuned" or "changed mode"
@@ -251,7 +252,7 @@ The slice attached to the modem was retuned, or its mode or the baud rate change
 
 AetherSDR isn't running, or the AGWPE server is off.
 
-1. Start AetherSDR, then on the **KISS TNC** tab tick **Enable AGWPE server**.
+1. Start AetherSDR, then on the **KISS TNC** tab check **Enable AGWPE server**.
 2. Check that Pat's **AGWPE Address** uses the same port as **TCP PORT (LOCALHOST)**.
 
 ### Pat shows a QSY failure and doesn't tune the radio

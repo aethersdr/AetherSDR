@@ -13,6 +13,7 @@ struct AgwpeTxSlice {
     QString letter;        // "A", "B", ...
     double frequencyMhz{0.0};
     QString mode;          // "DIGU", "DFM", ...
+    int xitHz{0};          // transmit offset from XIT; 0 while XIT is off
     int baud{0};           // AetherModem's baud rate (300, 1200); 0 = unknown
 };
 
@@ -34,9 +35,9 @@ inline QString txSliceBlockReason(const AgwpeTxSlice& slice)
 }
 
 // How the channel changed since the session's first frame ("" = it did not).
-// A session that keeps going after a retune or a mode change transmits on a
-// frequency, or in a mode, nobody chose for it (the #7159 rule), so the
-// session is dropped without keying when this is non-empty. The comparison
+// A session that keeps going after a retune, an XIT change or a mode change
+// transmits on a frequency, or in a mode, nobody chose for it (the #7159
+// rule), so the session is dropped without keying when this is non-empty. The comparison
 // starts at the first SABM (or the UA to an inbound call), so the port's own
 // setup before it does not count.
 inline QString channelChangeReason(const AgwpeTxSlice& before, const AgwpeTxSlice& now)
@@ -53,6 +54,12 @@ inline QString channelChangeReason(const AgwpeTxSlice& before, const AgwpeTxSlic
     if (now.mode.compare(before.mode, Qt::CaseInsensitive) != 0) {
         return QStringLiteral("slice %1 changed mode from %2 to %3")
             .arg(now.letter, before.mode, now.mode);
+    }
+    if (now.xitHz != before.xitHz) {
+        return QStringLiteral("slice %1 changed XIT from %2 to %3 Hz")
+            .arg(now.letter)
+            .arg(before.xitHz)
+            .arg(now.xitHz);
     }
     if (before.baud > 0 && now.baud != before.baud) {
         return QStringLiteral("AetherModem changed from %1 to %2 baud")

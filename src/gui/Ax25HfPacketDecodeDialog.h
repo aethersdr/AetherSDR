@@ -94,7 +94,6 @@ public:
     static void setStartOnStartup(bool on);
     static void setPort(int p);
 
-
     // One-shot migration from the three legacy flat keys
     // (AetherModemKissTncEnabled / AetherModemKissTncStartOnStartup /
     // AetherModemKissTncPort) into the nested blob. Safe to call repeatedly;
@@ -432,7 +431,7 @@ private:
     QSpinBox* m_tncPort{nullptr};
     QLabel* m_tncStatusDot{nullptr};
     QLabel* m_tncStatusValue{nullptr};
-    // AGWPE host port for Pat (Winlink). All behaviour lives in AgwpeService;
+    // AGWPE host port for Pat (Winlink). All behavior lives in AgwpeService;
     // the dialog only adds widgets and feeds radio events in.
     AgwpeService* m_agwpe{nullptr};
     QCheckBox* m_agwpeEnable{nullptr};

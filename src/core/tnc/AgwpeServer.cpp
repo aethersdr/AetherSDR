@@ -19,7 +19,7 @@ using ax25::FrameType;
 namespace {
 
 constexpr int kDrainTickMs = 500;
-// Upper bound on waiting for queued data to drain before honouring a host
+// Upper bound on waiting for queued data to drain before honoring a host
 // disconnect. Pat's own flush gives up after a minute; 300 baud HF can need
 // longer for a full window, so allow ten minutes before dropping the data.
 constexpr int kMaxDrainTicks = (10 * 60 * 1000) / kDrainTickMs;

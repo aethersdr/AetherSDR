@@ -9184,7 +9184,7 @@ add_executable(agwpe_server_test
 target_include_directories(agwpe_server_test PRIVATE src)
 target_link_libraries(agwpe_server_test PRIVATE Qt6::Core Qt6::Network)
 add_test(NAME agwpe_server_test COMMAND agwpe_server_test)
-# Opens a loopback TCP listener; exits 77 (skipped) where it cannot bind.
+# Opens a TCP listener on 127.0.0.1:18000; exits 77 (skipped) where it cannot bind.
 set_tests_properties(agwpe_server_test PROPERTIES SKIP_RETURN_CODE 77)
 
 # #8069: the first transmit on a Flex with no dax_tx stream yet, through the real

@@ -974,6 +974,7 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
             s.letter = slice->letter();
             s.frequencyMhz = slice->frequency();
             s.mode = slice->mode();
+            s.xitHz = slice->xitOn() ? slice->xitFreq() : 0;
         }
         s.baud = m_shimConfig.baud;
         return s;
@@ -982,10 +983,20 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
     // host (RFC #7715 ruling, condition 2): while either has a session, the
     // host's connects are refused before any setup.
     m_agwpe->setOtherSessionCheck([this]() -> QString {
-        if (m_terminal && m_terminal->isConnected())
-            return QStringLiteral("the Terminal has a session");
         if (m_terminal && m_terminal->isConnecting())
             return QStringLiteral("the Terminal is connecting");
+        // Anything but Disconnected, as for the Mailbox below: a link still
+        // retrying its DISC must not have the baud and mode changed under it.
+        if (m_terminal && m_terminal->link()) {
+            switch (m_terminal->link()->state()) {
+            case Ax25Connection::State::Disconnected:
+                break;
+            case Ax25Connection::State::Disconnecting:
+                return QStringLiteral("the Terminal is disconnecting");
+            default:
+                return QStringLiteral("the Terminal has a session");
+            }
+        }
         if (m_pms && m_pms->link()
             && m_pms->link()->state() != Ax25Connection::State::Disconnected) {
             return QStringLiteral("the Mailbox has a session with %1")
@@ -1787,7 +1798,8 @@ void Ax25HfPacketDecodeDialog::setAttachedSlice(SliceModel* slice)
             logAttachedSliceState(QStringLiteral("slice mode changed to %1").arg(mode));
             refreshStatus();
         });
-        // A retune or mode change drops a live AGWPE session without keying.
+        // A retune, a mode change or an XIT change drops a live AGWPE session
+        // without keying.
         auto agwpeChannel = [this] {
             m_agwpe->channelChanged();
             refreshAgwpeStatus();
@@ -1796,7 +1808,8 @@ void Ax25HfPacketDecodeDialog::setAttachedSlice(SliceModel* slice)
             << connect(slice, &SliceModel::txSliceChanged, this, agwpeChannel)
             << connect(slice, &SliceModel::frequencyChanged, this, agwpeChannel)
             << connect(slice, &SliceModel::modeChanged, this, agwpeChannel)
-            << connect(slice, &SliceModel::letterChanged, this, agwpeChannel);
+            << connect(slice, &SliceModel::letterChanged, this, agwpeChannel)
+            << connect(slice, &SliceModel::xitChanged, this, agwpeChannel);
     }
 
     logAttachedSliceState(slice ? QStringLiteral("attached slice") : QStringLiteral("no slice attached"));
@@ -4018,21 +4031,30 @@ QWidget* Ax25HfPacketDecodeDialog::buildKissTncPage()
     m_agwpeArm->setToolTip(QStringLiteral(
         "While unchecked the host program cannot key the radio: connects are refused with "
         "a reason. Off by default; once checked it stays checked until you uncheck it."));
+    m_agwpeArm->setAccessibleDescription(QStringLiteral(
+        "Lets the host program key the radio. Available once the AGWPE server is "
+        "listening; once checked it stays checked until you uncheck it."));
     m_agwpeArm->setEnabled(false); // until the listener is up
     agwpeLayout->addWidget(m_agwpeArm);
     m_agwpeStatusValue = new QLabel(QStringLiteral("AGWPE: off"), agwpeCell);
     m_agwpeStatusValue->setObjectName(QStringLiteral("StatusValue"));
+    m_agwpeStatusValue->setAccessibleName(QStringLiteral("AGWPE server status"));
     agwpeLayout->addWidget(m_agwpeStatusValue);
     agwpeControls->addWidget(agwpeCell, 2);
     auto* agwpePortCell = panel(QStringLiteral("ControlCell"), agwpeFrame);
     auto* agwpePortLayout = new QVBoxLayout(agwpePortCell);
     agwpePortLayout->setContentsMargins(0, 0, 20, 0);
     agwpePortLayout->setSpacing(12);
-    agwpePortLayout->addWidget(sectionLabel(QStringLiteral("TCP PORT (LOCALHOST)"), agwpePortCell));
+    auto* agwpePortLabel = sectionLabel(QStringLiteral("TCP PORT (LOCALHOST)"), agwpePortCell);
+    agwpePortLayout->addWidget(agwpePortLabel);
     m_agwpePort = new QSpinBox(agwpePortCell);
     m_agwpePort->setRange(AgwpeSettings::kMinPort, AgwpeSettings::kMaxPort);
     m_agwpePort->setValue(AgwpeSettings::kDefaultPort);
     m_agwpePort->setMaximumWidth(140);
+    m_agwpePort->setAccessibleName(QStringLiteral("AGWPE TCP port"));
+    m_agwpePort->setAccessibleDescription(
+        QStringLiteral("Loopback port Pat connects to, 1024 to 65535; AGWPE default 8000"));
+    agwpePortLabel->setBuddy(m_agwpePort);
     agwpePortLayout->addWidget(m_agwpePort);
     agwpeControls->addWidget(agwpePortCell, 1);
     agwpeControls->addStretch(2);
@@ -4186,11 +4208,11 @@ void Ax25HfPacketDecodeDialog::handleAgwpeTransmit(const QByteArray& ax25NoFcs,
     QString why;
     if (!input.valid())
         why = QStringLiteral("transmit authority not valid");
-    else if (!m_audio || !m_radio)
-        why = QStringLiteral("radio or audio not ready");
     else if (!m_receive || !m_receive->isEnabled())
         // Deaf: no carrier sense, and no way to hear the answer.
         why = QStringLiteral("the modem is off");
+    else if (!m_audio || !m_radio)
+        why = QStringLiteral("radio or audio not ready");
     if (!why.isEmpty()) {
         m_agwpe->report(QStringLiteral("AGWPE TX dropped: %1.").arg(why));
         // Queued, because the link arms its timer after it hands us the frame.

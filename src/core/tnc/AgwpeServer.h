@@ -29,7 +29,7 @@ class Ax25Connection;
 // still outstanding; this class runs the link itself on an Ax25Connection, so
 // the T1/T2/T3 timers are sized from AetherModem's real airtime.
 //
-// Proof-of-concept scope:
+// Scope:
 //   * one host client at a time, loopback-only listener;
 //   * one AX.25 session at a time (one radio, half duplex);
 //   * outbound connects ('C', and 'v' via digipeaters), inbound connects to a
