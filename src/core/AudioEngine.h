@@ -83,6 +83,8 @@ class CwSidetoneGenerator;
 class MacNRFilter;
 #endif
 
+class SpeakerFrameQueue;
+
 // AudioEngine handles audio playback (RX) and capture (TX).
 // RX: typed producer PCM reaches feedPcmFrame() at its declared 24/48 kHz rate
 // (legacy byte input and Kiwi routes are 24 kHz); per-source processing precedes
@@ -198,7 +200,7 @@ public:
     // still uses this as an output pan after stereo-preserving client DSP.
     void setRxPan(int panValue);
     int  rxPan() const { return m_rxPan.load(); }
-    void  setRxBufferCapMs(int ms) { m_rxBufferCapMs.store(qBound(50, ms, 1000)); }
+    void  setRxBufferCapMs(int ms);
     int   rxBufferCapMs() const { return m_rxBufferCapMs.load(); }
     void setReceiveJitterBuffer(int prefillMs, int bufferCapMs);
     void setReceivePresentationDelays(
@@ -831,6 +833,12 @@ public:
         return m_tncRxTapEnabled.load(std::memory_order_relaxed);
     }
 
+    // Thread-safe input from the model owner. Device work stays on this
+    // object's thread and the delivery queue outlives a reentrant close.
+    std::weak_ptr<SpeakerFrameQueue> speakerPlayback() const { return m_speakerQueue; }
+    void postSpeakerFrame(const PcmFrame& frame);
+    void setSpeakerPlaybackMuted(bool muted);
+
 public slots:
     void setLineOutCaptureEnabled(bool enabled);
     // Legacy internal/playback ingress: native float32 stereo at 24 kHz.
@@ -911,7 +919,7 @@ signals:
     // from the audio thread; receivers should connect via Qt::AutoConnection
     // (which becomes queued across threads) so feedAudio() lands on the
     // decoder's thread.  Format: 24 kHz stereo float32 — same as the
-    // RX panStream::pcmFrameReady() path so CwDecoder::feedAudio()
+    // RX demodulated mix so CwDecoder::feedAudio()
     // accepts it without a separate adapter.
     void txDecodeAudioReady(const QByteArray& pcm24kStereoFloat);
     // `channels` is carried explicitly (#4489) rather than left for a consumer
@@ -1476,7 +1484,12 @@ private:
     bool mainPcmSourceOwnsDisplay() const;
     // rebuildDsp=false keeps the optional NR chain: it is built for the
     // producer domain, so a device-rate change must not pay to recreate it.
-    void resetMainPcmState(int producerRate, bool rebuildDsp = true);
+    int mainRxBufferCapMs() const;
+    void updateSpeakerBudget();
+    void clearMainPcmQueues();
+    void resetMainPcmState(int producerRate);
+    void resetMainPcmDspHistory();
+    bool m_mainPcmResetPending{};
     void flushRxDevice();
     void setRxDeviceRate(int rate);
     bool prepareMainPcmDsp();
@@ -1767,6 +1780,7 @@ private:
 private:
     // Per-consumer replay cursors for the two typed PCM ingress slots. Data,
     // not slots — kept out of the `private slots:` block above deliberately.
+    std::shared_ptr<SpeakerFrameQueue> m_speakerQueue;
     PcmFrameGate m_pcmIngress;
     PcmFrameGate m_kiwiPcmIngress;
 };

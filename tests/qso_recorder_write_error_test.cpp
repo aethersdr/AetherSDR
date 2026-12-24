@@ -802,7 +802,7 @@ void testFailedWriteKeepsRoutingLatched()
     QsoRecorder recorder;
     configure(recorder, tmp.path());
     connectEvents(recorder, events);
-    recorder.setBackendOwnsRxAudioProvider([]() { return true; });
+    recorder.setCanRecordWithoutPcAudioProvider([]() { return true; });
     recorder.setRadioSideRecordingReachableProvider([&]() { return radioCanRecord; });
     int writes = 0;
     QsoRecorderWriteErrorTestAccess::setWriteHook(

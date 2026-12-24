@@ -5,6 +5,7 @@
 #include "core/LogManager.h"
 #include "core/NetworkSettings.h"
 #include "core/OpusCodec.h"
+#include "core/SpeakerFrameQueue.h"
 #include "core/PerfTelemetry.h"
 #include "RadioConnection.h"
 #include "LanBindAddress.h"
@@ -89,10 +90,11 @@ QHostAddress chooseLanBindAddress(const FlexLanEndpoint& endpoint,
 //   0x03E3 IF_NARROW float32 stereo BE   0x0123 NARROW_REDUCED_BW int16 mono BE
 //   0x8005 Opus   0x8003 panadapter FFT   0x8004 waterfall tile   0x8002 meters
 
-PanadapterStream::PanadapterStream(QObject* parent, std::shared_ptr<FlexReceiveData> receiveData)
-    : QObject(parent), m_receiveData(std::move(receiveData))
+PanadapterStream::PanadapterStream(QObject* parent, std::shared_ptr<FlexReceiveData> receiveData,
+                                   std::shared_ptr<SpeakerFrameQueue> speaker)
+    : QObject(parent), m_speaker(std::move(speaker)), m_receiveData(std::move(receiveData))
 {
-    m_pcmProducer.start();
+    restartSpeakerBinding();
     m_rxReorderClock.start();
     // Socket and timer connections are deferred to init() which runs
     // on the network thread after moveToThread(). (#561)
@@ -241,7 +243,7 @@ bool PanadapterStream::start(RadioConnection* conn)
 bool PanadapterStream::start(const FlexLanEndpoint& endpoint)
 {
     if (isRunning()) stop();  // clean up previous session before rebinding (#561)
-    m_pcmProducer.start();
+    restartSpeakerBinding();
 
     if (endpoint.synthetic) {
         // Demo radio: nothing to bind or generate. SimBackend produces the demo's audio
@@ -342,7 +344,7 @@ bool PanadapterStream::rebindToEphemeralPort(const FlexLanEndpoint& endpoint)
     // Rotate the epoch only once the rebind is actually going ahead. Starting
     // above the guard revoked every queued frame and reset continuity on a
     // stream that then kept running unchanged.
-    m_pcmProducer.start();
+    restartSpeakerBinding();
     if (m_receiveData) { m_receiveData->rebind(); }
     if (m_rxReorderTimer) { m_rxReorderTimer->stop(); }
     restartAllStreamSequences();
@@ -461,7 +463,7 @@ void PanadapterStream::sendLanKeepalive()
 bool PanadapterStream::startWan(const QHostAddress& radioAddr, quint16 radioUdpPort)
 {
     stop();
-    m_pcmProducer.start();
+    restartSpeakerBinding();
 
     resetAudioStreamStats();
 
@@ -573,7 +575,10 @@ void PanadapterStream::stop()
     m_audioPlcGenerations.clear();
     m_opusCodecs.clear();
     restartAllStreamSequences();
-    m_pcmProducer.invalidate();
+    {
+        QMutexLocker lock(&m_statsMutex);
+        m_pcmProducer.invalidate();
+    }
     {
         QMutexLocker lock(&m_streamMutex);
         m_daxPcm.clear();
@@ -681,6 +686,38 @@ void PanadapterStream::unregisterWfStream(quint32 streamId)
         m_wfFrames.remove(streamId);
     }
     restartStreamSequence(streamId);
+}
+
+void PanadapterStream::setSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue> playback)
+{
+    QMutexLocker lock(&m_statsMutex);
+    m_playback = std::move(playback);
+}
+
+void PanadapterStream::selectSpeakerStream(quint32 id)
+{
+    QMutexLocker lock(&m_statsMutex);
+    if (id == m_speakerId) {
+        return;
+    }
+    // Invalidate now, before asynchronous cleanup. Only the worker starts
+    // the next producer, and a repeated status preserves its sample cursor.
+    m_pcmProducer.invalidate();
+    if (auto it = m_streamStats.find(m_speakerId); it != m_streamStats.end() && it->category == CatAudio) {
+        restartStreamLocked(m_speakerId, it.value());
+    }
+    m_speakerId = id;
+    m_speakerRestart = id != 0;
+}
+
+void PanadapterStream::restartSpeakerBinding()
+{
+    QMutexLocker lock(&m_statsMutex);
+    if (auto it = m_streamStats.find(m_speakerId); it != m_streamStats.end() && it->category == CatAudio) {
+        restartStreamLocked(m_speakerId, it.value());
+    }
+    m_pcmProducer.start();
+    m_speakerRestart = false;
 }
 
 void PanadapterStream::restartStreamLocked(quint32 streamId, StreamStats& stats)
@@ -1037,11 +1074,28 @@ void PanadapterStream::processDatagram(const QByteArray& data)
     }
     if (cat != CatCount) {
         QMutexLocker statsLock(&m_statsMutex);
+        if (cat == CatAudio && m_speaker) {
+            if (m_speakerId == 0 || streamId != m_speakerId) {
+                return;
+            }
+            if (m_speakerRestart) {
+                if (!m_pcmProducer.start()) {
+                    return;
+                }
+                m_speakerRestart = false;
+            }
+        }
         m_catStats[cat].bytes += data.size();
         m_catStats[cat].packets++;
         StreamStats& stats = streamStatsForPacketLocked(streamId);
         if (stats.packetClassCode != 0
             && (stats.packetClassCode != pcc || stats.category != cat)) {
+            // Compression can change without replacing the numeric ID.
+            // Retire the previous encoding before publishing the new one.
+            if (m_speaker && cat == CatAudio && stats.category == CatAudio
+                && stats.started && !m_pcmProducer.start()) {
+                return;
+            }
             m_audioStreamStats.remove(streamId);
             restartStreamLocked(streamId, stats);
         }
@@ -1688,7 +1742,21 @@ void PanadapterStream::publishLegacyDaxAudio(quint32 streamId, int channel,
 void PanadapterStream::publishLegacyAudio(const QByteArray& pcm)
 {
     if (const auto frame = m_pcmProducer.legacyStereo24(pcm)) {
-        emit pcmFrameReady(*frame);
+        if (m_speaker) {
+            // Display rendering can stall the owner for several packets.
+            // Both independent queues retain the very same revocable block.
+            std::shared_ptr<SpeakerFrameQueue> playback;
+            {
+                QMutexLocker lock(&m_statsMutex);
+                playback = m_playback.lock();
+            }
+            if (playback) {
+                playback->push(*frame);
+            }
+            m_speaker->push(*frame);
+        } else {
+            emit pcmFrameReady(*frame);
+        }
     }
 }
 

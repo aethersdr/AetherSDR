@@ -4,14 +4,49 @@ This M4 increment implements #6873 under #3849/#5262. It moves Flex spectrum,
 waterfall, meter normalization and transport telemetry through `IRadioBackend`.
 It does not add remote streaming, a new thread, a capability, or a radio command.
 
-## Delivery and lifetime
+## Mixed speaker audio
+
+The session selects the remote receive stream confirmed for this client.
+The Flex UDP worker checks the selection before VITA reordering. Retiring
+a selection resets its reorder history and revokes the PCM producer epoch.
+Repeated confirmation preserves the cursor. A new UDP binding also starts
+a new epoch. Identical late packets after numeric ID reuse cannot be
+distinguished on the wire.
+
+The model and device queues each post at most one wake and drain up to eight
+blocks per turn. Each drops the oldest complete blocks on overflow and checks
+age from PCM production. Stream retirement revokes both queues immediately.
+
+- The model allows two seconds of audio and age, up to 640 blocks and
+  2.5 MiB of retained samples. This protects recordings and decoders during
+  short display stalls. Longer stalls can still leave gaps. The audio log
+  reports lost model blocks at most once every five seconds during loss.
+- Playback follows the engine's main receive buffer cap, including jitter
+  and presentation buffering. The 100 ms minimum fits a 90 ms concealment
+  block. Each 100 ms of budget or fraction thereof allows 32 blocks and
+  128 KiB of retained samples. Relayed playback uses the same limits.
+
+The automation bridge's `audioAgeMs` measures elapsed time since production
+of the last delivered, still-current mix block. It returns to the unavailable
+state when the stream retires.
+
+The backend publishes the original frames on its owner thread. Recording
+and decoding observe the mix before playback mute. The same blocks reach
+an optional device queue independently so a busy display cannot stall
+the speaker. The worker holds only a weak queue reference. It neither
+touches the device nor emits an off-thread backend signal. Muting clears
+pending playback and resuming excludes older blocks. This
+cannot recall samples already accepted by the device. Client recording
+on Flex still requires PC Audio, even with independent Line Out demand.
+
+## Display and telemetry delivery
 
 `PanadapterStream` assembles complete frames on its existing UDP worker.
 `FlexReceiveData` owns bounded pending observations before the first Qt queued
 hop. `FlexBackend` emits typed signals on its owner thread; `RadioModel` retains
 its existing `panFeed*` signals and derived meter behavior. The native-backend
 `spectrumFrameReady`/synthesized-waterfall route stays separate. Demo's legacy
-producer and Flex audio, DAX and IQ transport stay on their existing paths.
+producer and the DAX and IQ transports stay on their existing paths.
 
 A session lease parents stream and meter-definition leases. Removal, definition
 identity/unit changes, session retirement and destruction revoke old payloads,

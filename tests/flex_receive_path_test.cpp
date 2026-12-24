@@ -238,6 +238,11 @@ void reorderTelemetry()
         }, Qt::BlockingQueuedConnection);
         drain();
     };
+    backend->selectReceiveAudioStream(0x04000008);
+    publish(true);
+    check(radio.packetTotalCount() == 0, "a disconnected backend cannot resume speaker delivery");
+    // Exercise the worker's reorder counters independently of a live session.
+    stream->selectSpeakerStream(0x04000008);
     publish(true);
     FlexReceiveDataTestAccess::resetScore(radio);
     publish(false);

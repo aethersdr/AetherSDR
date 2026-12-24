@@ -17,6 +17,7 @@
 
 #include <map>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <variant>
 
@@ -67,6 +68,8 @@
 #include "core/backends/TxAudioSource.h"
 
 namespace AetherSDR {
+
+class SpeakerFrameQueue;
 
 // Borrowed handle returned by autoRfGainControl(); see AutoRfGainControl.h.
 class IAutoRfGainControl;
@@ -379,12 +382,18 @@ public:
     // ---- identity & capability (feeds the protocol `welcome`, §4.1) ----
     virtual RadioCapabilities capabilities() const = 0;
 
-    // True when this backend delivers demodulated RX audio over the seam
-    // (audioFrameReady) rather than through a Flex PanadapterStream. The RX-audio
-    // wiring keys off this, never off a family name; answering wrong feeds the engine
-    // twice (#4490). Not "has no PanadapterStream": the sim has both and answers true
-    // because the seam is its real audio.
+    // The mixed speaker stream travels through audioFrameReady. Whether the
+    // radio requires a remote receive stream is a separate recording policy.
     virtual bool ownsRxAudio() const { return false; }
+
+    // The model has reconciled an allocation or restored status with this
+    // client's identity. Zero retires the selection, including queued samples.
+    virtual void selectReceiveAudioStream(quint32) {}
+
+    // A producer with its own clock can deliver to the bounded device queue
+    // independently of UI scheduling. True replaces model-relayed playback
+    // only. All backend signals still originate on the owner thread.
+    virtual bool bindSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue>) { return false; }
 
     // ---- connection lifecycle ----
     // Model-owned identity handoff for feature-document owners. A backend

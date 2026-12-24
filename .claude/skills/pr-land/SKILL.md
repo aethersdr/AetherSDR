@@ -342,21 +342,15 @@ by reading and by nothing else. If your push touches a backend, read the
 contract text against the diff, and where a test drives a backend, carry
 `tests/SeamThreadAffinityProbe.h` into it — that is the proof artifact for
 this class of fix. The neighbouring trap no checker sees:
-`IRadioBackend::audioFrameReady` has two routes to
-`AudioEngine::feedPcmFrame`, so an in-process backend double-feeds the sink
-unless one of them is gated. **The two gates have opposite senses and are
-deliberately named apart.** The relay's is
-`MainWindow::backendFeedsEngineDirectly()` (`dynamic_cast<SimBackend*>`); the
-direct connect in `wireBackendSeam()` is the site whose gate belongs on
-"does this backend own its RX audio". Do not merge them: an HL2 is
-`ownsRxAudio() == true` **and** needs the relay, so delegating the relay to
-`backend()->ownsRxAudio()` swallows every HL2 frame and silences the speaker —
-`MainWindow_Session.cpp` has a paragraph at the function asking you not to
-make exactly that substitution. `Qt::UniqueConnection` protects neither site:
-at the relay they are two different signals arriving at one slot, and at
-`wireBackendSeam()` it cannot catch a lambda connect. The spectrum side had
-the same shape and was resolved by one producer and one path through `panFeed`
-rather than by a gate.
+Check that each backend has exactly one playback route. In
+`wireBackendSeam()`, a successful `bindSpeakerPlayback()` clears
+`m_relaySpeakerPlayback`. Flex sends the same PCM independently to the
+device and to its owner-thread model queue for recording and decoding.
+Demo connects directly to `AudioEngine::feedPcmFrame` and also disables
+the relay. HL2, ANAN, Icom and RTL need the model relay in
+`MainWindow_Session.cpp`. Using `ownsRxAudio()` to gate it would silence
+HL2. Verify recording before playback mute and one device feed per block.
+Spectrum likewise has a single producer and a single path through `panFeed`.
 
 **The #5554 items are mostly invisible to CI.** The notice at the top of
 `AGENTS.md` § "AI Agent Guidelines" (full text in `docs/agents/backends.md`) gates any change touching

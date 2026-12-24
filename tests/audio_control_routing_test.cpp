@@ -459,6 +459,7 @@ void remoteRxAndNativeAudio()
     auto backend = std::make_unique<SimBackend>();
     SimBackend* source = backend.get();
     native.setBackendForTest(std::move(backend), QStringLiteral("sim"));
+    check(native.canRecordWithoutPcAudio(), "a local demodulator records independently of PC Audio");
     check(!native.backendCapabilities().audioStreamControl && source->ownsRxAudio(),
         "native receive audio does not acquire Flex stream allocation capability");
     check(native.requestGraphicEq({GraphicEqRequest::Path::Receive, GraphicEqRequest::Field::Enabled, 0, 1})

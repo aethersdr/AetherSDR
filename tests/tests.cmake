@@ -445,6 +445,12 @@ target_link_libraries(pcm_compatibility_test PRIVATE aethercore Qt6::Core)
 add_test(NAME pcm_compatibility_test COMMAND pcm_compatibility_test)
 set_tests_properties(pcm_compatibility_test PROPERTIES TIMEOUT 60)
 
+add_executable(speaker_frame_queue_test tests/speaker_frame_queue_test.cpp)
+target_include_directories(speaker_frame_queue_test PRIVATE src)
+target_link_libraries(speaker_frame_queue_test PRIVATE Qt6::Core)
+add_test(NAME speaker_frame_queue_test COMMAND speaker_frame_queue_test)
+set_tests_properties(speaker_frame_queue_test PROPERTIES TIMEOUT 30)
+
 # CwDecoder public lifecycle/configuration race regression. Generated 24 kHz
 # stereo float CW drives the real worker/GGMorse path; no sockets or radio.
 add_executable(cw_decoder_parameters_test

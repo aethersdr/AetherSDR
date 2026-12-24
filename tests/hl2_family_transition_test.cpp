@@ -12,6 +12,7 @@
 #include "models/RadioModel.h"
 #include "models/TransmitModel.h"
 #include "core/RadioDiscovery.h"
+#include "core/backends/IRadioBackend.h"
 
 #include <QCoreApplication>
 
@@ -144,39 +145,32 @@ int main(int argc, char** argv)
     //      the engine consumed at double rate. Here it would hand every decoder
     //      each block twice — which a Morse decoder reads as doubled timing,
     //      i.e. wrong text rather than no text.
-    //
-    // Re-entering the family swap is what makes (2) worth asserting: the seam
-    // relay has `this` on BOTH ends, so unlike a stream-bound connection Qt has
-    // nothing to drop for us when the backend is replaced.
     {
         int busBlocks = 0;
+        QObject observer;
         QObject::connect(&model, &RadioModel::rxDemodAudioReady,
-                         &model, [&busBlocks](const PcmFrame&) { ++busBlocks; });
+                         &observer, [&busBlocks](const PcmFrame&) { ++busBlocks; });
 
         const QByteArray frame(256, '\0');
         AetherSDR::PcmProducer pcmProducer;
         pcmProducer.start();
-        emit model.backendAudioFrameReady(*pcmProducer.legacyStereo24(frame));
+        emit model.backend()->audioFrameReady(*pcmProducer.legacyStereo24(frame));
         check(busBlocks == 1,
               "RX bus: a seam backend's audio reaches rxDemodAudioReady exactly once");
 
-        // On the Flex leg the seam relay must be GONE, not merely outnumbered.
-        // This is the state wireRxDemodAudioBus()'s disconnect exists to
-        // produce, and asserting it directly names the failure better than
-        // catching a doubled count later would. (PR #4537 review.)
+        // Flex uses the same relay. Replacing the backend must neither
+        // drop the persistent tap nor subscribe a second time.
         model.connectToRadio(flexInfo());
         busBlocks = 0;
         pcmProducer.start();
-        emit model.backendAudioFrameReady(*pcmProducer.legacyStereo24(frame));
-        check(busBlocks == 0,
-              "RX bus: the seam relay is dropped when a Flex takes over");
+        emit model.backend()->audioFrameReady(*pcmProducer.legacyStereo24(frame));
+        check(busBlocks == 1,
+              "RX bus: Flex reaches rxDemodAudioReady exactly once");
 
-        // Back to HL2: re-enters wireRxDemodAudioBus() with the same endpoints
-        // on the seam relay, which is the case Qt cannot clean up for us.
         model.connectToRadio(hl2Info());
         busBlocks = 0;
         pcmProducer.start();
-        emit model.backendAudioFrameReady(*pcmProducer.legacyStereo24(frame));
+        emit model.backend()->audioFrameReady(*pcmProducer.legacyStereo24(frame));
         check(busBlocks == 1,
               "RX bus: still exactly one producer after a family round-trip");
     }

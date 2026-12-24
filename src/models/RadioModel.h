@@ -1612,9 +1612,7 @@ signals:
                                   quint32 timecode, qint64 emittedNs,
                                   bool coherentSpectrumCoverage = false);
     void panFeedWaterfallAutoBlackLevel(quint32 streamId, quint32 autoBlack);
-    // Demodulated RX audio from a backend that produces it in-process (HL2).
-    // Owning typed PCM. A1 compatibility producers retain 24 kHz stereo.
-    // Flex never emits this; its audio arrives on the PanadapterStream path.
+    // Mixed speaker PCM, with the producer's native format and lifetime.
     void backendAudioFrameReady(const AetherSDR::PcmFrame& pcm);
     // ONE slice's demodulated audio, relayed from IRadioBackend. The per-slice
     // counterpart of backendAudioFrameReady, which is the mixed speaker feed.
@@ -1624,11 +1622,7 @@ signals:
     // ONE slice's raw IQ, relayed from IRadioBackend::sliceIqFrameReady.
     void backendSliceIqFrameReady(int sliceId, const QByteArray& iqFloat32, int sampleRate);
 
-    // Normalized demodulated-RX-audio bus: the audio the operator hears (24 kHz
-    // stereo), whoever produced it. Exactly one producer is bound, chosen only
-    // in wireRxDemodAudioBus(). RadioModel outlives backend swaps, so consumers
-    // (decoders, recorder tap) subscribe here once and never bind the Flex
-    // stream directly. A pre-AGC modem feed is a separate signal.
+    // The demodulated mix before desktop playback mute. Per-slice taps are separate.
     void rxDemodAudioReady(const AetherSDR::PcmFrame& pcm);
     // The backend was replaced because the operator picked a radio of another
     // family. Consumers holding backend-owned objects (PanadapterStream) must
@@ -1914,6 +1908,7 @@ public:
     void requestLocalPtt();
 
     // Speaker mix shared by PC playback and independent Line Out demand.
+    bool canRecordWithoutPcAudio() const;
     void createRxAudioStream();
     void removeRxAudioStream();
     ReceiveDispatch requestAudioStream(AudioStreamRequest request, const AudioStreamCompletion& completion = {});
@@ -2287,9 +2282,6 @@ private:
     // Apply a backend's band-dependent PA ceiling to TransmitModel. Backends
     // without per-band data leave the existing radio-reported limit alone.
     void refreshTxPowerLimit();
-    // Bind the one producer for rxDemodAudioReady. Idempotent; call after
-    // m_backend and m_panStream are both settled for the new family.
-    void wireRxDemodAudioBus();
     void wireBackendPcm();
 
     // aetherd RFC step 2 (§5.5): the radio-facing seam. Held via std::unique_ptr
@@ -2328,11 +2320,6 @@ private:
     // input is vendor-specific; the outputs are normalized interface signals.
     FlexBackend* m_flexBackend{nullptr};
     PanadapterStream* m_panStream{nullptr};    // non-owning — owned by m_backend
-    // The single live producer feeding rxDemodAudioReady. Held so re-entry can
-    // drop the previous one: connecting both producers is the double-feed that
-    // made the engine consume at double rate in #4490, and here it would make
-    // every decoder see each block twice.
-    QMetaObject::Connection m_rxDemodBusConn;
     // aetherd Gap B (Step 2c): geometry + row counter for backends that deliver
     // spectra through IRadioBackend (HL2). Kept on RadioModel because such a
     // backend has no PanadapterModel yet, and the neutral waterfall rows still
@@ -2592,7 +2579,8 @@ private:
     // Epoch ms of the last arrival of each class; 0 = never. Written on the
     // hot path, so they are plain scalars rather than anything that allocates.
     qint64 m_lastSpectrumMs{0};
-    qint64 m_lastAudioMs{0};
+    qint64 m_lastAudioNs{0};
+    PcmEpochLease m_lastAudioSource;
     TunerModel       m_tunerModel;
     TransmitModel    m_transmitModel;
     // Transitional desktop actor: existing integrations still enter through
@@ -3585,7 +3573,7 @@ public:
 
 private:
     // Per-consumer replay cursors for the three typed PCM relays wired in
-    // wireBackendPcm()/wireRxDemodAudioBus(). Data, not slots.
+    // the backend relay and the demodulated audio bus.
     PcmFrameGate m_backendPcmGate;
     PcmFrameGate m_slicePcmGate;
     PcmFrameGate m_demodPcmGate;
