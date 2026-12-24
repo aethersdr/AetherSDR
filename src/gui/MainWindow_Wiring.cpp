@@ -6680,8 +6680,10 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
     });
     connect(s, &SliceModel::modeChanged, this, [this, s](const QString&) {
         updateKiwiSdrVirtualTrackingForSlice(s);
-        // Carries the slice's CW state to its Kiwi source's NNR.
-        updateKiwiSdrVirtualAudioControlsForSlice(s);
+        // Carries the slice's CW state to its Kiwi source's NNR. Settings
+        // only: a mode change must not re-enable or re-create a source that
+        // KiwiSdrManager disabled or removed (see refreshKiwiSdrVirtualAudioControls).
+        updateKiwiSdrVirtualAudioControlsForSlice(s, /*includeEnable=*/false);
     });
     connect(s, &SliceModel::filterChanged, this, [this, s](int, int) {
         updateKiwiSdrVirtualTrackingForSlice(s);
