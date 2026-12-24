@@ -567,8 +567,9 @@ void productionCapabilityContracts()
         hl2FilterModes.append(filter.mode);
     }
     hl2FilterModes.sort();
-    check(hl2FilterModes == QStringList{"AM", "CW", "CWL", "DIGL", "DIGU", "DSB", "FM", "LSB", "SAM", "USB"},
-        "HL2 declares adjustable filters for exactly its sideband, data, AM, DSB, CW and FM modes");
+    check(hl2FilterModes == QStringList{"AM", "CW", "CWL", "DIGL", "DIGU", "DSB", "FM", "LSB", "RTTY",
+                                        "SAM", "USB"},
+        "HL2 declares adjustable filters for exactly its sideband, data, AM, DSB, CW, FM and RTTY modes");
     bool filterModesRequestable = true;
     for (const QString& mode : hl2FilterModes) {
         filterModesRequestable &= hl2Caps.receiveModeControl->modes.contains(mode);
@@ -598,6 +599,12 @@ void productionCapabilityContracts()
                 && hl2Cwl->minimumLowHz == -6000 && hl2Cwl->maximumHighHz == 6000,
             "HL2 CW and CWL cuts leave room for the maximum CW pitch");
     }
+    // RTTY cuts are measured from the mark; the 850 Hz-shift default is -965..+115.
+    const ReceiveFilterMode* hl2Rtty = hl2Filter(QStringLiteral("RTTY"));
+    check(hl2Rtty && hl2Rtty->maximumLowHz < 0 && hl2Rtty->minimumHighHz > 0
+            && hl2Rtty->minimumLowHz <= -965 && hl2Rtty->maximumHighHz >= 115
+            && hl2Caps.receiveFilterControl->rttyToneMarginHz == 50,
+        "HL2 RTTY filters straddle the mark, fit an 850 Hz shift and keep 50 Hz outside each tone");
     check(!hl2Filter(QStringLiteral("WBFM")) && !hl2Filter(QStringLiteral("WFM"))
             && !hl2Filter(QStringLiteral("DRM")) && !hl2Filter(QStringLiteral("NFM"))
             && !hl2Filter(QStringLiteral("CWU")),

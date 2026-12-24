@@ -251,6 +251,7 @@ private:
     friend struct Hl2PersistTestAccess;
     friend struct Hl2HardwarePttTestAccess;
     friend struct Hl2TxRouteTestAccess;
+    friend struct Hl2RttyReceiveTestAccess;
     friend struct Hl2TxKeyedChangeTestAccess;
     friend struct Hl2RxGainDuringTxTestAccess;
     friend struct Hl2HwSetTailTestAccess;
@@ -430,6 +431,8 @@ private:
         QString agcMode = QStringLiteral("med");
         int agcThresholdDb = 65;
         QString agcModeBeforeDigital;
+        int rttyMarkHz = 2125;
+        int rttyShiftHz = 170;
 
         AetherSDR::NoiseBlankerKind nbKind = AetherSDR::NoiseBlankerKind::Off;
         int  nbLevel = 50;
@@ -467,6 +470,8 @@ private:
     };
 
     [[nodiscard]] double cwBfoHz(const QString& mode) const noexcept;
+    [[nodiscard]] double rxBfoHz(const Receiver& r) const noexcept;
+    ReceiveDispatch setRttyTone(int sliceId, bool mark, int hz);
     [[nodiscard]] std::pair<double, double> dspFilterHz(const Receiver& r) const noexcept;
     static bool followModeAgc(Receiver& r, const QString& previousMode);
     [[nodiscard]] double rxShiftHz(const Receiver& r) const noexcept;
