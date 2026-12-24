@@ -1101,11 +1101,6 @@ void MainWindow::buildMenuBar()
     });
 #endif
 
-    // "Low-Latency DAX (FreeDV)" menu retired in v0.8.19 — the toggle
-    // it used to drive is now applied automatically by RADE mode, since
-    // RADE was the only consumer that ever actually wanted that route.
-    // See AudioEngine::setRadeMode().
-
     // ── Profiles menu ──────────────────────────────────────────────────────
     m_profilesMenu = menuBar()->addMenu("&Profiles");
     auto* profileMgrAct = m_profilesMenu->addAction("Profile Manager...");

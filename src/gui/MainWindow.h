@@ -241,9 +241,6 @@ class CwxPanel;
 class DvkPanel;
 class MicInputLevelController;
 class VoiceKeyerController;
-#ifdef HAVE_RADE
-class RADEEngine;
-#endif
 #if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
 class RadeApplet;
 #endif
@@ -2527,8 +2524,7 @@ private:
     TxCoordinator::Producer m_microphoneTxProducer;
 
 #if defined(HAVE_RADE) || defined(AETHER_ENABLE_RADE_V2)
-    // FreeDV Reporter station reporting, for whichever RADE engine owns the
-    // slice. One slice reports at a time; stop is a no-op for any other.
+    // FreeDV Reporter station reporting for the RAD2 slice. One slice reports at a time; stop is a no-op for any other.
     void startFreeDvReporting(int sliceId);
     void stopFreeDvReporting(int sliceId);
     int m_freedvReportSliceId{-1};
@@ -2552,32 +2548,9 @@ private:
     bool selectRad2(SliceModel* slice);
 #endif
 
-#ifdef HAVE_RADE
-    RADEEngine* m_radeEngine{nullptr};
-    QThread*    m_radeThread{nullptr};
-    int  m_radeSliceId{-1};
-    bool m_radePrevMute{false};
-    int m_radeDaxChannel{0};  // DAX channel RADE holds via PanadapterStream (#3305)
-    QMetaObject::Connection m_radeDaxReconcileConn;  // RADE slice dax= change → move the Rade hold
-    QMetaObject::Connection m_radeMoxFallbackConn;
-    QMetaObject::Connection m_radePttIntentConn;
-    QString m_lastRadeRxCallsign;
-    bool m_radeEooPending{false};
-    TransmitModel::PttRelease m_radePttRelease;
-    quint64 m_radeEooRequestId{0};
-    std::shared_ptr<std::atomic<bool>> m_radeFallbackReleaseFence;
-    bool m_radeTxActive{false};
-    // RADE's hold on the radio's `transmit dax` flag where nothing else
-    // drives it from the slice mode (Windows, Linux without PipeWire).
-    void syncRadeTransmitDax(bool radeOwnsTx);
-    void activateRADE(int sliceId);
-    void deactivateRADE();
-    void onRadeSliceModeChanged(const QString& mode);
-#endif
-
 #if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
     // Sync/SNR display for the FreeDV waveform running on the radio (FDVU/FDVL).
-    // Shares the VFO and applet widgets with whichever RADE engine is built.
+    // Shares the VFO and applet widgets with RAD2.
     int  m_fdvDisplaySliceId{-1};
     int  m_fdvSnrMeterIndex{-1};
     bool m_fdvSynced{false};

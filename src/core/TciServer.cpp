@@ -6006,11 +6006,9 @@ void TciServer::prepareTxAudio()
     m_txAudioPrepared = true;
 
     // TCI always uses the radio-native DAX TX route (dax=1, int16 mono).
-    // The legacy DaxTxLowLatency AppSettings key is retired — its only
-    // real consumer was RADE mode, which now controls the route itself
-    // via AudioEngine::setRadeMode().  Leaving TCI's route here unconditional
-    // guarantees every WSJT-X / digital-mode client keeps the path that
-    // works on firmware v4.1.5.
+    // The legacy DaxTxLowLatency AppSettings key is retired. Leaving TCI's
+    // route here unconditional guarantees every WSJT-X / digital-mode client
+    // keeps the path that works on firmware v4.1.5.
     m_txUseRadioRoute = true;
     // TCI has its own TX gain (decoupled from DaxTxGain) so users who split
     // DAX and TCI routing get independent slider control.  On first read,

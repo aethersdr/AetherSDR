@@ -99,9 +99,6 @@
 #include "core/SpotModeResolver.h"
 #include "core/LogManager.h"
 #include "core/ThemeManager.h"
-#ifdef HAVE_RADE
-#include "core/RADEEngine.h"
-#endif
 #include "models/ProfileLoadPolicy.h"
 #include "models/RadioModel.h"
 #include "models/SliceLinkPolicy.h"
@@ -2252,10 +2249,8 @@ void MainWindow::onSliceAdded(SliceModel* s)
     auto updateDaxTxMode = [this]() {
         if (!m_radioModel.backendCapabilities().canTransmit) { return; }
         bool isDigital = false;
-        int txSliceId = -1;
         for (auto* sl : m_radioModel.slices()) {
             if (sl->isTxSlice()) {
-                txSliceId = sl->sliceId();
                 const QString& m = sl->mode();
                 isDigital = (m == "DIGU" || m == "DIGL" || m == "RTTY"
                           || m == "DFM"  || m == "NFM"  || m == "NT");
@@ -2284,18 +2279,6 @@ void MainWindow::onSliceAdded(SliceModel* s)
         }
 #else
         Q_UNUSED(isDigital);
-#endif
-
-#ifdef HAVE_RADE
-        // RADE mode should only route mic→RADEEngine when the TX slice IS
-        // the RADE slice.  Otherwise a RADE slice running on a non-TX slice
-        // would hijack voice TX on the actual TX slice.
-        if (m_radeSliceId >= 0 && m_radeEngine && m_radeEngine->isActive()) {
-            m_audio->setRadeMode(txSliceId == m_radeSliceId);
-            syncRadeTransmitDax(txSliceId == m_radeSliceId);
-        }
-#else
-        Q_UNUSED(txSliceId);
 #endif
     };
     connect(s, &SliceModel::modeChanged, this, updateDaxTxMode);
@@ -2750,7 +2733,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
 
         wireVfoWidget(vfo, s);
 
-        // NR2/RN2/RADE are now wired permanently in wireVfoWidget — no
+        // NR2/RN2 are now wired permanently in wireVfoWidget — no
         // special handling needed here for active slice timing.
 
         // Show DIV button on dual-SCU radios (ModelCapabilities table, Principle I)
@@ -2986,11 +2969,6 @@ void MainWindow::onSliceRemoved(int id)
     // The RAD2 slice was closed out from under us.
     if (m_radeV2 && id == m_radeV2->sliceId())
         m_radeV2->deactivate();
-#endif
-#ifdef HAVE_RADE
-    // If the RADE slice was closed, deactivate RADE
-    if (id == m_radeSliceId)
-        deactivateRADE();
 #endif
 #if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
     // If the FreeDV display slice was closed, deactivate the FDV display
@@ -7128,7 +7106,7 @@ void MainWindow::applyZeroBeatAvailability()
     target->setZeroBeatUnavailableReason(reason);
 }
 
-// wireActiveVfoSignals removed — NR2/RN2/RADE are now wired permanently
+// wireActiveVfoSignals removed — NR2/RN2 are now wired permanently
 // in wireVfoWidget() so connections survive focus switches (#227).
 
 

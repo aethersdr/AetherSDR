@@ -176,7 +176,7 @@ signals:
     void squelchStateChanged(bool on, int level);
     void directEntryCommitted(double mhz, const QString& source);
     // Emitted when the user presses the Mute All button.
-    // Logic lives in MainWindow::onMuteAllSlicesToggle() which has RADE context.
+    // Logic lives in MainWindow::onMuteAllSlicesToggle().
     void muteAllToggled();
 
     void wfmActivated(bool on, int sliceId);
