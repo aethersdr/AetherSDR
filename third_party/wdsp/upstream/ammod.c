@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013, 2017 Warren Pratt, NR0V
+Copyright (C) 2013, 2017, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,11 +20,23 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
+
+typedef struct _ammod
+{
+	int run;
+	int mode;
+	int size;
+	double* in;
+	double* out;
+	double c_level;
+	double a_level;
+	double mult;
+}ammod, *AMMOD;
 
 AMMOD create_ammod (int run, int mode, int size, double* in, double* out, double c_level)
 {
@@ -57,15 +69,15 @@ void xammod (AMMOD a)
 		int i;
 		switch (a->mode)
 		{
-		case 0:	// AM
+		case 0:
 			for (i = 0; i < a->size; i++)
 				a->out[2 * i + 0] = a->out[2 * i + 1] = a->mult * (a->c_level + a->a_level * a->in[2 * i + 0]);
 			break;
-		case 1:	// DSB
+		case 1:
 			for (i = 0; i < a->size; i++)
 				a->out[2 * i + 0] = a->out[2 * i + 1] = a->mult * a->in[2 * i + 0];
 			break;
-		case 2:	// SSB w/Carrier
+		case 2:
 			for (i = 0; i < a->size; i++)
 			{
 				a->out[2 * i + 0] = a->mult * a->c_level + a->a_level * a->in[2 * i + 0];
@@ -94,15 +106,28 @@ void setSize_ammod (AMMOD a, int size)
 	a->size = size;
 }
 
-/********************************************************************************************************
-*																										*
-*											TXA Properties												*
-*																										*
-********************************************************************************************************/
+int getRun_ammod (AMMOD a)
+{
+	return a->run;
+}
+
+void setRun_ammod (AMMOD a, int run)
+{
+	a->run = run;
+}
+
+void setMode_ammod (AMMOD a, int mode)
+{
+	a->mode = mode;
+}
 
 PORT void
 SetTXAAMCarrierLevel (int channel, double c_level)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (c_level)) return;
+	if (c_level < 0.0) c_level = 0.0;
+	if (c_level > 1.0) c_level = 1.0;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].ammod.p->c_level = c_level;
 	txa[channel].ammod.p->a_level = 1.0 - c_level;

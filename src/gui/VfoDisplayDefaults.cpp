@@ -13,6 +13,7 @@ namespace {
 constexpr auto kRootKey       = "VfoDisplayDefaults";
 constexpr auto kMarkerWidth   = "markerWidth";
 constexpr auto kFilterEdges   = "filterEdgesHidden";
+constexpr auto kFrequencySize = "frequencySize";
 
 // 3 px is the historical default: before this document existed, a slice with no
 // stored width fell out of the MarkerThin migration as "not thin" → 3. Keeping
@@ -59,6 +60,32 @@ bool filterEdgesHidden()
     return load().value(QString::fromLatin1(kFilterEdges)).toBool(false);
 }
 
+FrequencySize frequencySize()
+{
+    const QString stored =
+        load().value(QString::fromLatin1(kFrequencySize)).toString();
+    if (stored == QLatin1String("large")) {
+        return FrequencySize::Large;
+    }
+    if (stored == QLatin1String("medium")) {
+        return FrequencySize::Medium;
+    }
+    return FrequencySize::Small;
+}
+
+double frequencyScale(FrequencySize size)
+{
+    switch (size) {
+    case FrequencySize::Large:
+        return 1.5;
+    case FrequencySize::Medium:
+        return 1.25;
+    case FrequencySize::Small:
+        break;
+    }
+    return 1.0;
+}
+
 void setMarkerWidth(int widthPx)
 {
     QJsonObject object = load();
@@ -70,6 +97,16 @@ void setFilterEdgesHidden(bool hide)
 {
     QJsonObject object = load();
     object.insert(QString::fromLatin1(kFilterEdges), hide);
+    store(object);
+}
+
+void setFrequencySize(FrequencySize size)
+{
+    QJsonObject object = load();
+    object.insert(QString::fromLatin1(kFrequencySize),
+                  size == FrequencySize::Large    ? QStringLiteral("large")
+                  : size == FrequencySize::Medium ? QStringLiteral("medium")
+                                                  : QStringLiteral("small"));
     store(object);
 }
 

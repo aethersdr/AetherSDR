@@ -121,7 +121,6 @@ Frequency, mode, passband, sample rate and RF gain are saved per dongle, keyed b
 ## Known issues
 
 - An RTL-SDR Blog V4 on macOS shows only noise on the panadapter and in the audio, with no signals ([#6016](https://github.com/aethersdr/AetherSDR/issues/6016)).
-- DX cluster, RBN, WSJT-X, POTA and manual spots are never drawn on the panadapter ([#6039](https://github.com/aethersdr/AetherSDR/issues/6039)).
 
 ## Troubleshooting
 

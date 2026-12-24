@@ -248,11 +248,17 @@ if(AETHER_SHARED_CORE)
     # visibility). A test goes through core/dsp/WdspChannel.h: linking
     # aether_wdsp instead would give it a second WDSP the core never touches.
     # tools/check_wdsp_test_links.py enforces that.
-    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
     set(_aether_core_library_type SHARED)
     message(STATUS "AetherSDR: libaethercore built SHARED (AETHER_SHARED_CORE)")
 else()
     set(_aether_core_library_type STATIC)
+endif()
+# A static and a shared build compile every file with the same flags, so ccache
+# can reuse the objects of one in the other; tools/check_shared_core_flags.py
+# enforces that. A static Release build keeps the compiler's default: it is what
+# ships, and GCC inlines less under -fPIC.
+if(AETHER_SHARED_CORE OR NOT CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 endif()
 option(ENABLE_RTL "Enable the experimental receive-only RTL-SDR backend" ON)
 option(REQUIRE_RTL "Fail configuration unless the RTL backend and float FFTW are available" OFF)
@@ -1601,6 +1607,7 @@ set(GUI_SOURCES
     src/gui/FramelessMessageBox.cpp
     src/gui/MicInputLevelController.cpp
     src/gui/ProfileManagerDialog.cpp
+    src/gui/RadioMessagePresenter.cpp
     src/gui/SettingsBrowserDialog.cpp
     src/gui/ProfileImportExportDialog.cpp
     src/gui/TxBandDialog.cpp
@@ -2112,6 +2119,9 @@ add_library(aethercore ${_aether_core_library_type}
     ${RADE_SOURCES}
     ${SPECBLEACH_SOURCES}
 )
+# No -Daethercore_EXPORTS in a shared build: nothing reads it, and it would make
+# the compile flags differ from a static build's.
+set_target_properties(aethercore PROPERTIES DEFINE_SYMBOL "")
 target_link_libraries(aethercore PRIVATE aether::wdsp)
 target_link_libraries(aethercore PRIVATE aether_monocypher)   # core: EspFirmwareCatalog, UpdateStager
 target_link_libraries(aethercore PRIVATE aether_zstd)         # core: UpdateStager

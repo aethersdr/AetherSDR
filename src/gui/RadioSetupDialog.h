@@ -184,6 +184,7 @@ private:
     bool ananFrontEndAvailable() const;
     bool isGpsPage(const QTreeWidgetItem* item) const;
     void updateRadioCapabilityVisibility();
+    void applyMicBoostAvailability();
     QWidget* buildRadioTab();
     QWidget* buildNetworkTab();
     QGroupBox* buildIpConfigGroup();
@@ -318,6 +319,7 @@ private:
     QWidget* m_multiFlexInfoField{nullptr};
     QWidget* m_remoteOnInfoField{nullptr};
     QWidget* m_rebootInfoField{nullptr};
+    QPushButton* m_micBoostButton{nullptr};
     QGroupBox* m_licenseInfoGroup{nullptr};
     QGroupBox* m_networkIdentityGroup{nullptr};
     QWidget* m_vitaReceiveBufferLabel{nullptr};

@@ -23,6 +23,10 @@ public:
     static QString slotName(int id);
     static void setSlotName(int id, const QString& name);
 
+    static constexpr int kDefaultPanelWidth = 250;
+    static int panelWidth();
+    static void setPanelWidth(int width);
+
     // Where local recordings live: ~/Documents/AetherSDR/VoiceKeyer, next to
     // QsoRecorder's ~/Documents/AetherSDR/Recordings, so operators can find,
     // copy and drop in WAVs.

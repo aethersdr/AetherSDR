@@ -212,7 +212,7 @@ DxccStatus DxccColorProvider::statusForSpot(const QString& callsign,
                                             double freqMhz,
                                             const QString& mode) const
 {
-    const QString prefix = m_ctyParser.resolvePrimaryPrefix(callsign);
+    const QString prefix = m_ctyParser.resolveDxccPrefix(callsign);
     if (prefix.isEmpty()) return DxccStatus::Unknown;
 
     const QString band = freqToBand(freqMhz);

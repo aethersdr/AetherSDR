@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013, 2014, 2016, 2017, 2021, 2023 Warren Pratt, NR0V
+Copyright (C) 2013, 2014, 2016, 2017, 2021, 2023, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,7 +20,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
@@ -37,15 +37,12 @@ void create_txa (int channel)
 	txa[channel].outbuff = (double *) malloc0 (1 * ch[channel].dsp_outsize * sizeof (complex));
 	txa[channel].midbuff = (double *) malloc0 (2 * ch[channel].dsp_size    * sizeof (complex));
 
-	txa[channel].rsmpin.p = create_resample (
-		0,											// run - will be turned on below if needed
-		ch[channel].dsp_insize,						// input buffer size
-		txa[channel].inbuff,						// pointer to input buffer
-		txa[channel].midbuff,						// pointer to output buffer
+	txa[channel].rsmpin.p = create_HBResampler (
 		ch[channel].in_rate,						// input sample rate
 		ch[channel].dsp_rate, 						// output sample rate
-		0.0,										// select cutoff automatically
-		0,											// select ncoef automatically
+		ch[channel].dsp_insize,						// input buffer size
+		(complex_t*)(void*)txa[channel].inbuff,		// pointer to input buffer
+		(complex_t*)(void*)txa[channel].midbuff,	// pointer to output buffer
 		1.0);										// gain
 
 	txa[channel].gen0.p = create_gen (
@@ -111,7 +108,6 @@ void create_txa (int channel)
 	{
 	double default_F[11] = {0.0,  32.0,  63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0};
 	double default_G[11] = {0.0, -12.0, -12.0, -12.0,  -1.0,  +1.0,   +4.0,   +9.0,  +12.0,  -10.0,   -10.0};
-	//double default_G[11] =   {0.0,   0.0,   0.0,   0.0,   0.0,   0.0,    0.0,    0.0,    0.0,    0.0,     0.0};
 	txa[channel].eqp.p = create_eqp (
 		0,											// run - OFF by default
 		ch[channel].dsp_size,						// size
@@ -129,7 +125,7 @@ void create_txa (int channel)
 
 	txa[channel].eqmeter.p = create_meter (	
 		1,											// run
-		&(txa[channel].eqp.p->run),					// pointer to eqp 'run'
+		getRunPtr_eqp (txa[channel].eqp.p),			// pointer to eqp 'run'
 		ch[channel].dsp_size,						// size
 		txa[channel].midbuff,						// pointer to buffer
 		ch[channel].dsp_rate,						// samplerate
@@ -146,10 +142,10 @@ void create_txa (int channel)
 		0,											// run
 		1,											// position
 		ch[channel].dsp_size,						// size
-		max(2048, ch[channel].dsp_size),			// number of filter coefficients
+		WDSP_DEFAULT_NC,						// number of filter coefficients
 		0,											// minimum phase flag
 		txa[channel].midbuff,						// input buffer
-		txa[channel].midbuff,						// output buffer,
+		txa[channel].midbuff,						// output buffer
 		ch[channel].dsp_rate,						// sample rate
 		0,											// pre-emphasis type
 		300.0,										// f_low
@@ -182,7 +178,7 @@ void create_txa (int channel)
 
 	txa[channel].lvlrmeter.p = create_meter (
 		1,											// run
-		&(txa[channel].leveler.p->run),				// pointer to leveler 'run'
+		getRunPtr_wcpagc (txa[channel].leveler.p),	// pointer to leveler 'run'
 		ch[channel].dsp_size,						// size
 		txa[channel].midbuff,						// pointer to buffer
 		ch[channel].dsp_rate,						// samplerate
@@ -193,7 +189,7 @@ void create_txa (int channel)
 		TXA_LVLR_AV,								// index for average value
 		TXA_LVLR_PK,								// index for peak value
 		TXA_LVLR_GAIN,								// index for gain value
-		&txa[channel].leveler.p->gain);				// pointer for gain computation
+		getGainPtr_wcpagc (txa[channel].leveler.p));	// pointer for gain computation
 
 	{
 	double default_F[5] = {200.0, 1000.0, 2000.0, 3000.0, 4000.0};
@@ -206,7 +202,7 @@ void create_txa (int channel)
 		ch[channel].dsp_size,						// size
 		txa[channel].midbuff,						// input buffer
 		txa[channel].midbuff,						// output buffer
-		max(16384, ch[channel].dsp_size),			// fft size
+		4096,										// fft size
 		4,											// overlap
 		ch[channel].dsp_rate,						// samplerate
 		1,											// window type
@@ -225,7 +221,7 @@ void create_txa (int channel)
 
 	txa[channel].cfcmeter.p = create_meter (	
 		1,											// run
-		&(txa[channel].cfcomp.p->run),				// pointer to eqp 'run'
+		getRunPtr_cfcomp (txa[channel].cfcomp.p),	// pointer to eqp 'run'
 		ch[channel].dsp_size,						// size
 		txa[channel].midbuff,						// pointer to buffer
 		ch[channel].dsp_rate,						// samplerate
@@ -236,16 +232,16 @@ void create_txa (int channel)
 		TXA_CFC_AV,									// index for average value
 		TXA_CFC_PK,									// index for peak value
 		TXA_CFC_GAIN,								// index for gain value
-		&txa[channel].cfcomp.p->gain);				// pointer for gain computation
+		getGainPtr_cfcomp (txa[channel].cfcomp.p));	// pointer for gain computation
 
 	txa[channel].bp0.p = create_bandpass (
 		1,											// always runs
 		0,											// position
 		ch[channel].dsp_size,						// size
-		max(2048, ch[channel].dsp_size),			// number of coefficients
+		WDSP_DEFAULT_NC,						// number of coefficients
 		0,											// flag for minimum phase
 		txa[channel].midbuff,						// pointer to input buffer
-		txa[channel].midbuff,						// pointer to output buffer 
+		txa[channel].midbuff,						// pointer to output buffer
 		txa[channel].f_low,							// low freq cutoff
 		txa[channel].f_high,						// high freq cutoff
 		ch[channel].dsp_rate,						// samplerate
@@ -263,15 +259,15 @@ void create_txa (int channel)
 		0,											// ONLY RUNS WHEN COMPRESSOR IS USED
 		0,											// position
 		ch[channel].dsp_size,						// size
-		max(2048, ch[channel].dsp_size),			// number of coefficients
+		WDSP_DEFAULT_NC,						// number of coefficients
 		0,											// flag for minimum phase
 		txa[channel].midbuff,						// pointer to input buffer
-		txa[channel].midbuff,						// pointer to output buffer 
+		txa[channel].midbuff,						// pointer to output buffer
 		txa[channel].f_low,							// low freq cutoff
 		txa[channel].f_high,						// high freq cutoff
 		ch[channel].dsp_rate,						// samplerate
 		1,											// wintype
-		2.0);										// gain	
+		2.0);										// gain
 
 	txa[channel].osctrl.p = create_osctrl (
 		0,											// run
@@ -285,10 +281,10 @@ void create_txa (int channel)
 		0,											// ONLY RUNS WHEN COMPRESSOR IS USED
 		0,											// position
 		ch[channel].dsp_size,						// size
-		max(2048, ch[channel].dsp_size),			// number of coefficients
+		WDSP_DEFAULT_NC,						// number of coefficients
 		0,											// flag for minimum phase
 		txa[channel].midbuff,						// pointer to input buffer
-		txa[channel].midbuff,						// pointer to output buffer 
+		txa[channel].midbuff,						// pointer to output buffer
 		txa[channel].f_low,							// low freq cutoff
 		txa[channel].f_high,						// high freq cutoff
 		ch[channel].dsp_rate,						// samplerate
@@ -297,7 +293,7 @@ void create_txa (int channel)
 
 	txa[channel].compmeter.p = create_meter (
 		1,											// run
-		&(txa[channel].compressor.p->run),			// pointer to compressor 'run'
+		getRunPtr_compressor (txa[channel].compressor.p),	// pointer to compressor 'run'
 		ch[channel].dsp_size,						// size
 		txa[channel].midbuff,						// pointer to buffer
 		ch[channel].dsp_rate,						// samplerate
@@ -357,7 +353,7 @@ void create_txa (int channel)
 		0.10,										// ctcss level
 		100.0,										// ctcss frequency
 		1,											// run bandpass filter
-		max(2048, ch[channel].dsp_size),			// number coefficients for bandpass filter
+		WDSP_DEFAULT_NC,						// number coefficients for bandpass filter
 		0);											// minimum phase flag
 	
 	txa[channel].gen1.p = create_gen (
@@ -391,7 +387,7 @@ void create_txa (int channel)
 		TXA_ALC_AV,									// index for average value
 		TXA_ALC_PK,									// index for peak value
 		TXA_ALC_GAIN,								// index for gain value
-		&txa[channel].alc.p->gain);					// pointer for gain computation
+		getGainPtr_wcpagc (txa[channel].alc.p));	// pointer for gain computation
 
 	txa[channel].sip1.p = create_siphon (
 		1,											// run
@@ -414,6 +410,8 @@ void create_txa (int channel)
 		0.0,										// loop delay
 		0);											// mox
 
+	InterlockedExchange (&txa[channel].ps_inpeak, 0);
+	InterlockedExchange (&txa[channel].ps_outpeak, 0);
 	txa[channel].iqc.p = create_iqc(
 		0,											// run
 		ch[channel].dsp_size,						// size
@@ -425,7 +423,7 @@ void create_txa (int channel)
 	txa[channel].cfir.p = create_cfir(
 		0,											// run
 		ch[channel].dsp_size,						// size
-		max(2048, ch[channel].dsp_size),			// number of filter coefficients
+		WDSP_DEFAULT_NC,						// number of filter coefficients
 		0,											// minimum phase flag
 		txa[channel].midbuff,						// input buffer
 		txa[channel].midbuff,						// output buffer
@@ -439,16 +437,13 @@ void create_txa (int channel)
 		0.0,										// raised-cosine transition width
 		0);											// window type
 
-	txa[channel].rsmpout.p = create_resample (
-		0,											// run - will be turned ON below if needed
-		ch[channel].dsp_size,						// input size
-		txa[channel].midbuff,						// pointer to input buffer
-		txa[channel].outbuff,						// pointer to output buffer
+	txa[channel].rsmpout.p = create_HBResampler (
 		ch[channel].dsp_rate,						// input sample rate
 		ch[channel].out_rate,						// output sample rate
-		0.0,										// select cutoff automatically
-		0,											// select ncoef automatically
-		0.980);										// gain
+		ch[channel].dsp_size,						// input size
+		(complex_t*)(void*)txa[channel].midbuff,	// pointer to input buffer
+		(complex_t*)(void*)txa[channel].outbuff,	// pointer to output buffer
+		0.980);										// gain (applies when rates differ)
 
 	txa[channel].outmeter.p = create_meter (
 		1,											// run
@@ -464,16 +459,12 @@ void create_txa (int channel)
 		TXA_OUT_PK,									// index for peak value
 		-1,											// index for gain value
 		0);											// pointer for gain computation
-
-	// turn OFF / ON resamplers as needed
-	TXAResCheck (channel);
 }
 
 void destroy_txa (int channel)
 {
-	// in reverse order, free each item we created
 	destroy_meter (txa[channel].outmeter.p);
-	destroy_resample (txa[channel].rsmpout.p);
+	destroy_HBResampler (txa[channel].rsmpout.p);
 	destroy_cfir(txa[channel].cfir.p);
 	destroy_calcc (txa[channel].calcc.p);
 	destroy_iqc (txa[channel].iqc.p);
@@ -502,7 +493,7 @@ void destroy_txa (int channel)
 	destroy_phrot (txa[channel].phrot.p);
 	destroy_panel (txa[channel].panel.p);
 	destroy_gen (txa[channel].gen0.p);
-	destroy_resample (txa[channel].rsmpin.p);
+	destroy_HBResampler (txa[channel].rsmpin.p);
 	_aligned_free (txa[channel].midbuff);
 	_aligned_free (txa[channel].outbuff);
 	_aligned_free (txa[channel].inbuff);
@@ -513,7 +504,7 @@ void flush_txa (int channel)
 	memset (txa[channel].inbuff,  0, 1 * ch[channel].dsp_insize  * sizeof (complex));
 	memset (txa[channel].outbuff, 0, 1 * ch[channel].dsp_outsize * sizeof (complex));
 	memset (txa[channel].midbuff, 0, 2 * ch[channel].dsp_size    * sizeof (complex));
-	flush_resample (txa[channel].rsmpin.p);
+	flush_HBResampler (txa[channel].rsmpin.p);
 	flush_gen (txa[channel].gen0.p);
 	flush_panel (txa[channel].panel.p);
 	flush_phrot (txa[channel].phrot.p);
@@ -541,73 +532,85 @@ void flush_txa (int channel)
 	flush_siphon (txa[channel].sip1.p);
 	flush_iqc (txa[channel].iqc.p);
 	flush_cfir(txa[channel].cfir.p);
-	flush_resample (txa[channel].rsmpout.p);
+	flush_HBResampler (txa[channel].rsmpout.p);
 	flush_meter (txa[channel].outmeter.p);
 }
 
-//void xsnoop(channel);
+static void xoutlimit (int channel)
+{
+	double* b = txa[channel].outbuff;
+	const int n = ch[channel].dsp_outsize;
+	for (int i = 0; i < n; i++)
+	{
+		const double I  = b[2 * i + 0];
+		const double Q  = b[2 * i + 1];
+		const double m2 = I * I + Q * Q;
+		if (m2 > 1.0)
+		{
+			const double sc = 1.0 / sqrt (m2);
+			b[2 * i + 0] = I * sc;
+			b[2 * i + 1] = Q * sc;
+		}
+	}
+}
+
 void xtxa (int channel)
 {
-	xresample (txa[channel].rsmpin.p);				// input resampler
-	xgen (txa[channel].gen0.p);						// input signal generator
-	xpanel (txa[channel].panel.p);					// includes MIC gain
-	xphrot (txa[channel].phrot.p);					// phase rotator
-	xmeter (txa[channel].micmeter.p);				// MIC meter
-	xamsqcap (txa[channel].amsq.p);					// downward expander capture
-	xamsq (txa[channel].amsq.p);					// downward expander action
-	xeqp (txa[channel].eqp.p);						// pre-EQ
-	xmeter (txa[channel].eqmeter.p);				// EQ meter
-	xemphp (txa[channel].preemph.p, 0);				// FM pre-emphasis (first option)
-	xwcpagc (txa[channel].leveler.p);				// Leveler
-	xmeter (txa[channel].lvlrmeter.p);				// Leveler Meter
-	xcfcomp (txa[channel].cfcomp.p, 0);				// Continuous Frequency Compressor with post-EQ
-	xmeter (txa[channel].cfcmeter.p);				// CFC+PostEQ Meter
-	xbandpass (txa[channel].bp0.p, 0);				// primary bandpass filter
-	xcompressor (txa[channel].compressor.p);		// COMP compressor
-	xbandpass (txa[channel].bp1.p, 0);				// aux bandpass (runs if COMP)
-	xosctrl (txa[channel].osctrl.p);				// CESSB Overshoot Control
-	xbandpass (txa[channel].bp2.p, 0);				// aux bandpass (runs if CESSB)
-	xmeter (txa[channel].compmeter.p);				// COMP meter
-	xwcpagc (txa[channel].alc.p);					// ALC
-	xammod (txa[channel].ammod.p);					// AM Modulator
-	xemphp (txa[channel].preemph.p, 1);				// FM pre-emphasis (second option)
-	xfmmod (txa[channel].fmmod.p);					// FM Modulator
-	xgen (txa[channel].gen1.p);						// output signal generator (TUN and Two-tone)
-	xuslew (txa[channel].uslew.p);					// up-slew for AM, FM, and gens
-	xmeter (txa[channel].alcmeter.p);				// ALC Meter
-	xsiphon (txa[channel].sip1.p, 0);				// siphon data for display
-	xiqc (txa[channel].iqc.p);						// PureSignal correction
-	xcfir(txa[channel].cfir.p);						// compensating FIR filter (used Protocol_2 only)
-	//xsnoop(channel);
-	xresample (txa[channel].rsmpout.p);				// output resampler
-	xmeter (txa[channel].outmeter.p);				// output meter
-	// print_peak_env ("env_exception.txt", ch[channel].dsp_outsize, txa[channel].outbuff, 0.7);
+	xHBResampler (txa[channel].rsmpin.p);
+	xgen (txa[channel].gen0.p);
+	xpanel (txa[channel].panel.p);
+	xphrot (txa[channel].phrot.p);
+	xmeter (txa[channel].micmeter.p);
+	xamsqcap (txa[channel].amsq.p);
+	xamsq (txa[channel].amsq.p);
+	xeqp (txa[channel].eqp.p);
+	xmeter (txa[channel].eqmeter.p);
+	xemphp (txa[channel].preemph.p, 0);
+	xwcpagc (txa[channel].leveler.p);
+	xmeter (txa[channel].lvlrmeter.p);
+	xcfcomp (txa[channel].cfcomp.p, 0);
+	xmeter (txa[channel].cfcmeter.p);
+	xbandpass (txa[channel].bp0.p, 0);
+	xcompressor (txa[channel].compressor.p);
+	xbandpass (txa[channel].bp1.p, 0);
+	if (getRun_compressor (txa[channel].compressor.p))
+		xosctrl (txa[channel].osctrl.p);
+	xbandpass (txa[channel].bp2.p, 0);
+	xmeter (txa[channel].compmeter.p);
+	xwcpagc (txa[channel].alc.p);
+	xammod (txa[channel].ammod.p);
+	xemphp (txa[channel].preemph.p, 1);
+	xfmmod (txa[channel].fmmod.p);
+	xgen (txa[channel].gen1.p);
+	xuslew (txa[channel].uslew.p);
+	xmeter (txa[channel].alcmeter.p);
+	xsiphon (txa[channel].sip1.p, 0);
+	xiqc (txa[channel].iqc.p);
+	publishPeak_iqc (txa[channel].iqc.p, &txa[channel].ps_inpeak, &txa[channel].ps_outpeak);
+	xcfir(txa[channel].cfir.p);
+	xHBResampler (txa[channel].rsmpout.p);
+	xoutlimit (channel);
+	xmeter (txa[channel].outmeter.p);
 }
 
 void setInputSamplerate_txa (int channel)
 {
-	// buffers
 	_aligned_free (txa[channel].inbuff);
 	txa[channel].inbuff = (double *)malloc0(1 * ch[channel].dsp_insize  * sizeof(complex));
-	// input resampler
-	setBuffers_resample (txa[channel].rsmpin.p, txa[channel].inbuff, txa[channel].midbuff);
-	setSize_resample (txa[channel].rsmpin.p, ch[channel].dsp_insize);
-	setInRate_resample (txa[channel].rsmpin.p, ch[channel].in_rate);
-	TXAResCheck (channel);
+	setBuffers_HBResampler (txa[channel].rsmpin.p, (complex_t*)(void*)txa[channel].inbuff, 
+		(complex_t*)(void*)txa[channel].midbuff);
+	setSize_HBResampler (txa[channel].rsmpin.p, ch[channel].dsp_insize);
+	setInRate_HBResampler (txa[channel].rsmpin.p, ch[channel].in_rate);
 }
 
 void setOutputSamplerate_txa (int channel)
 {
-	// buffers
 	_aligned_free (txa[channel].outbuff);
 	txa[channel].outbuff = (double *)malloc0(1 * ch[channel].dsp_outsize * sizeof(complex));
-	// cfir - needs to know input rate of firmware CIC
 	setOutRate_cfir (txa[channel].cfir.p, ch[channel].out_rate);
-	// output resampler
-	setBuffers_resample (txa[channel].rsmpout.p, txa[channel].midbuff, txa[channel].outbuff);
-	setOutRate_resample (txa[channel].rsmpout.p, ch[channel].out_rate);
-	TXAResCheck (channel);
-	// output meter
+	setBuffers_HBResampler (txa[channel].rsmpout.p, (complex_t*)(void*)txa[channel].midbuff, 
+		(complex_t*)(void*)txa[channel].outbuff);
+	setOutRate_HBResampler (txa[channel].rsmpout.p, ch[channel].out_rate);
 	setBuffers_meter (txa[channel].outmeter.p, txa[channel].outbuff);
 	setSize_meter (txa[channel].outmeter.p, ch[channel].dsp_outsize);
 	setSamplerate_meter (txa[channel].outmeter.p, ch[channel].out_rate);
@@ -615,16 +618,14 @@ void setOutputSamplerate_txa (int channel)
 
 void setDSPSamplerate_txa (int channel)
 {
-	// buffers
 	_aligned_free (txa[channel].inbuff);
 	txa[channel].inbuff = (double *)malloc0(1 * ch[channel].dsp_insize  * sizeof(complex));
 	_aligned_free (txa[channel].outbuff);
 	txa[channel].outbuff = (double *)malloc0(1 * ch[channel].dsp_outsize * sizeof(complex));
-	// input resampler
-	setBuffers_resample (txa[channel].rsmpin.p, txa[channel].inbuff, txa[channel].midbuff);
-	setSize_resample (txa[channel].rsmpin.p, ch[channel].dsp_insize);
-	setOutRate_resample (txa[channel].rsmpin.p, ch[channel].dsp_rate);
-	// dsp_rate blocks
+	setBuffers_HBResampler (txa[channel].rsmpin.p, (complex_t*)(void*)txa[channel].inbuff, 
+		(complex_t*)(void*)txa[channel].midbuff);
+	setSize_HBResampler (txa[channel].rsmpin.p, ch[channel].dsp_insize);
+	setOutRate_HBResampler (txa[channel].rsmpin.p, ch[channel].dsp_rate);
 	setSamplerate_gen (txa[channel].gen0.p, ch[channel].dsp_rate);
 	setSamplerate_panel (txa[channel].panel.p, ch[channel].dsp_rate);
 	setSamplerate_phrot (txa[channel].phrot.p, ch[channel].dsp_rate);
@@ -652,28 +653,24 @@ void setDSPSamplerate_txa (int channel)
 	setSamplerate_siphon (txa[channel].sip1.p, ch[channel].dsp_rate);
 	setSamplerate_iqc (txa[channel].iqc.p, ch[channel].dsp_rate);
 	setSamplerate_cfir (txa[channel].cfir.p, ch[channel].dsp_rate);
-	// output resampler
-	setBuffers_resample (txa[channel].rsmpout.p, txa[channel].midbuff, txa[channel].outbuff);
-	setInRate_resample (txa[channel].rsmpout.p, ch[channel].dsp_rate);
-	TXAResCheck (channel);
-	// output meter
+	setBuffers_HBResampler (txa[channel].rsmpout.p, (complex_t*)(void*)txa[channel].midbuff, 
+		(complex_t*)(void*)txa[channel].outbuff);
+	setInRate_HBResampler (txa[channel].rsmpout.p, ch[channel].dsp_rate);
 	setBuffers_meter (txa[channel].outmeter.p, txa[channel].outbuff);
 	setSize_meter (txa[channel].outmeter.p, ch[channel].dsp_outsize);
 }
 
 void setDSPBuffsize_txa (int channel)
 {
-	// buffers
 	_aligned_free (txa[channel].inbuff);
 	txa[channel].inbuff = (double *)malloc0(1 * ch[channel].dsp_insize  * sizeof(complex));
 	_aligned_free (txa[channel].midbuff);
 	txa[channel].midbuff = (double *)malloc0(2 * ch[channel].dsp_size * sizeof(complex));
 	_aligned_free (txa[channel].outbuff);
 	txa[channel].outbuff = (double *)malloc0(1 * ch[channel].dsp_outsize * sizeof(complex));
-	// input resampler
-	setBuffers_resample (txa[channel].rsmpin.p, txa[channel].inbuff, txa[channel].midbuff);
-	setSize_resample (txa[channel].rsmpin.p, ch[channel].dsp_insize);
-	// dsp_size blocks
+	setBuffers_HBResampler (txa[channel].rsmpin.p, (complex_t*)(void*)txa[channel].inbuff, 
+		(complex_t*)(void*)txa[channel].midbuff);
+	setSize_HBResampler (txa[channel].rsmpin.p, ch[channel].dsp_insize);
 	setBuffers_gen (txa[channel].gen0.p, txa[channel].midbuff, txa[channel].midbuff);
 	setSize_gen (txa[channel].gen0.p, ch[channel].dsp_size);
 	setBuffers_panel (txa[channel].panel.p, txa[channel].midbuff, txa[channel].midbuff);
@@ -728,48 +725,42 @@ void setDSPBuffsize_txa (int channel)
 	setSize_iqc (txa[channel].iqc.p, ch[channel].dsp_size);
 	setBuffers_cfir (txa[channel].cfir.p, txa[channel].midbuff, txa[channel].midbuff);
 	setSize_cfir (txa[channel].cfir.p, ch[channel].dsp_size);
-	// output resampler
-	setBuffers_resample (txa[channel].rsmpout.p, txa[channel].midbuff, txa[channel].outbuff);
-	setSize_resample (txa[channel].rsmpout.p, ch[channel].dsp_size);
-	// output meter
+	setBuffers_HBResampler (txa[channel].rsmpout.p, (complex_t*)(void*)txa[channel].midbuff, 
+		(complex_t*)(void*)txa[channel].outbuff);
+	setSize_HBResampler (txa[channel].rsmpout.p, ch[channel].dsp_size);
 	setBuffers_meter (txa[channel].outmeter.p, txa[channel].outbuff);
 	setSize_meter (txa[channel].outmeter.p, ch[channel].dsp_outsize);
 }
 
-/********************************************************************************************************
-*																										*
-*											TXA Properties												*
-*																										*
-********************************************************************************************************/
-
 PORT
 void SetTXAMode (int channel, int mode)
 {
+	if (!unit_open (channel, 1)) return;
 	if (txa[channel].mode != mode)
 	{
 		EnterCriticalSection (&ch[channel].csDSP);
 		txa[channel].mode = mode;
-		txa[channel].ammod.p->run   = 0;
-		txa[channel].fmmod.p->run   = 0;
+		setRun_ammod (txa[channel].ammod.p, 0);
+		setRun_fmmod (txa[channel].fmmod.p, 0);
 		SetTXAFMPreEmphRun (channel, 0);
 		switch (mode)
 		{
 		case TXA_AM:
 		case TXA_SAM:
-			txa[channel].ammod.p->run   = 1;
-			txa[channel].ammod.p->mode  = 0;
+			setRun_ammod (txa[channel].ammod.p, 1);
+			setMode_ammod (txa[channel].ammod.p, 0);
 			break;
 		case TXA_DSB:
-			txa[channel].ammod.p->run   = 1;
-			txa[channel].ammod.p->mode  = 1;
+			setRun_ammod (txa[channel].ammod.p, 1);
+			setMode_ammod (txa[channel].ammod.p, 1);
 			break;
 		case TXA_AM_LSB:
 		case TXA_AM_USB:
-			txa[channel].ammod.p->run   = 1;
-			txa[channel].ammod.p->mode  = 2;
+			setRun_ammod (txa[channel].ammod.p, 1);
+			setMode_ammod (txa[channel].ammod.p, 2);
 			break;
 		case TXA_FM:
-			txa[channel].fmmod.p->run   = 1;
+			setRun_fmmod (txa[channel].fmmod.p, 1);
 			SetTXAFMPreEmphRun (channel, 1);
 			break;
 		default:
@@ -784,13 +775,10 @@ void SetTXAMode (int channel, int mode)
 PORT
 void SetTXABandpassFreqs (int channel, double f_low, double f_high)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (f_low) || !is_finite (f_high)) return;
 	if ((txa[channel].f_low != f_low) || (txa[channel].f_high != f_high))
 	{
-		// AetherSDR patch 16: under csDSP, as SetTXAMode() already does around
-		// the same call. TXASetupBPFilters() clears bp1/bp2 run first and sets
-		// them again only after the FIR redesign; unlocked, the DSP worker
-		// could run TX blocks through xbandpass() with them cleared -- the
-		// post-compressor bandpass bypassed, i.e. splatter -- mid-transmit.
 		EnterCriticalSection (&ch[channel].csDSP);
 		txa[channel].f_low = f_low;
 		txa[channel].f_high = f_high;
@@ -800,35 +788,29 @@ void SetTXABandpassFreqs (int channel, double f_low, double f_high)
 }
 
 
-/********************************************************************************************************
-*																										*
-*										TXA Internal Functions											*
-*																										*
-********************************************************************************************************/
-
-void TXAResCheck (int channel)
-{
-	RESAMPLE a = txa[channel].rsmpin.p;
-	if (ch[channel].in_rate  != ch[channel].dsp_rate)	a->run = 1;
-	else												a->run = 0;
-	a = txa[channel].rsmpout.p;
-	if (ch[channel].dsp_rate != ch[channel].out_rate)	a->run = 1;
-	else												a->run = 0;
-}
-
 int TXAUslewCheck (int channel)
 {
-	return	(txa[channel].ammod.p->run == 1) ||
-			(txa[channel].fmmod.p->run == 1) ||
-			(txa[channel].gen0.p->run  == 1) ||
-			(txa[channel].gen1.p->run  == 1);
+	return	(getRun_ammod (txa[channel].ammod.p) == 1) ||
+			(getRun_fmmod (txa[channel].fmmod.p) == 1) ||
+			(getRun_gen (txa[channel].gen0.p)    == 1) ||
+			(getRun_gen (txa[channel].gen1.p)    == 1);
+}
+
+void TXASetupBPPhase (int channel)
+{
+	const int mp = getMp_bandpass (txa[channel].bp0.p);
+	const int cessb = getRun_compressor (txa[channel].compressor.p) && getRun_osctrl (txa[channel].osctrl.p);
+	const int mp12 = cessb ? 0 : mp;
+	setMp_bandpass (txa[channel].bp1.p, mp12);
+	setMp_bandpass (txa[channel].bp2.p, mp12);
 }
 
 void TXASetupBPFilters (int channel)
 {
-	txa[channel].bp0.p->run = 1;
-	txa[channel].bp1.p->run = 0;
-	txa[channel].bp2.p->run = 0;
+	TXASetupBPPhase (channel);
+	setRun_bandpass (txa[channel].bp0.p, 1);
+	setRun_bandpass (txa[channel].bp1.p, 0);
+	setRun_bandpass (txa[channel].bp2.p, 0);
 	switch (txa[channel].mode)
 	{
 	case TXA_LSB:
@@ -840,14 +822,14 @@ void TXASetupBPFilters (int channel)
 	case TXA_SPEC:
 	case TXA_DRM:
 		CalcBandpassFilter (txa[channel].bp0.p, txa[channel].f_low, txa[channel].f_high, 2.0);
-		if (txa[channel].compressor.p->run)
+		if (getRun_compressor (txa[channel].compressor.p))
 		{
 			CalcBandpassFilter (txa[channel].bp1.p, txa[channel].f_low, txa[channel].f_high, 2.0);
-			txa[channel].bp1.p->run = 1;
-			if (txa[channel].osctrl.p->run)
+			setRun_bandpass (txa[channel].bp1.p, 1);
+			if (getRun_osctrl (txa[channel].osctrl.p))
 			{
 				CalcBandpassFilter (txa[channel].bp2.p, txa[channel].f_low, txa[channel].f_high, 1.0);
-				txa[channel].bp2.p->run = 1;
+				setRun_bandpass (txa[channel].bp2.p, 1);
 			}
 		}
 		break;
@@ -855,15 +837,15 @@ void TXASetupBPFilters (int channel)
 	case TXA_AM:
 	case TXA_SAM:
 	case TXA_FM:
-		if (txa[channel].compressor.p->run)
+		if (getRun_compressor (txa[channel].compressor.p))
 		{
 			CalcBandpassFilter (txa[channel].bp0.p, 0.0, txa[channel].f_high, 2.0);
 			CalcBandpassFilter (txa[channel].bp1.p, 0.0, txa[channel].f_high, 2.0);
-			txa[channel].bp1.p->run = 1;
-			if (txa[channel].osctrl.p->run)
+			setRun_bandpass (txa[channel].bp1.p, 1);
+			if (getRun_osctrl (txa[channel].osctrl.p))
 			{
 				CalcBandpassFilter (txa[channel].bp2.p, 0.0, txa[channel].f_high, 1.0);
-				txa[channel].bp2.p->run = 1;
+				setRun_bandpass (txa[channel].bp2.p, 1);
 			}
 		}
 		else
@@ -873,48 +855,60 @@ void TXASetupBPFilters (int channel)
 		break;
 	case TXA_AM_LSB:
 		CalcBandpassFilter (txa[channel].bp0.p, -txa[channel].f_high, 0.0, 2.0);
-		if (txa[channel].compressor.p->run)
+		if (getRun_compressor (txa[channel].compressor.p))
 		{
 			CalcBandpassFilter (txa[channel].bp1.p, -txa[channel].f_high, 0.0, 2.0);
-			txa[channel].bp1.p->run = 1;
-			if (txa[channel].osctrl.p->run)
+			setRun_bandpass (txa[channel].bp1.p, 1);
+			if (getRun_osctrl (txa[channel].osctrl.p))
 			{
 				CalcBandpassFilter (txa[channel].bp2.p, -txa[channel].f_high, 0.0, 1.0);
-				txa[channel].bp2.p->run = 1;
+				setRun_bandpass (txa[channel].bp2.p, 1);
 			}
 		}
 		break;
 	case TXA_AM_USB:
 		CalcBandpassFilter (txa[channel].bp0.p, 0.0, txa[channel].f_high, 2.0);
-		if (txa[channel].compressor.p->run)
+		if (getRun_compressor (txa[channel].compressor.p))
 		{
 			CalcBandpassFilter (txa[channel].bp1.p, 0.0, txa[channel].f_high, 2.0);
-			txa[channel].bp1.p->run = 1;
-			if (txa[channel].osctrl.p->run)
+			setRun_bandpass (txa[channel].bp1.p, 1);
+			if (getRun_osctrl (txa[channel].osctrl.p))
 			{
 				CalcBandpassFilter (txa[channel].bp2.p, 0.0, txa[channel].f_high, 1.0);
-				txa[channel].bp2.p->run = 1;
+				setRun_bandpass (txa[channel].bp2.p, 1);
 			}
 		}
 		break;
 	}
 }
 
-/********************************************************************************************************
-*																										*
-*												Collectives												*
-*																										*
-********************************************************************************************************/
-
 PORT
-void TXASetNC (int channel, int nc)
+int TXASetNC (int channel, int nc)
 {
-	int oldstate = SetChannelState (channel, 0, 1);
+	int rc, oldstate;
+	if ((rc = check_filter_nc (channel, 1, nc)) != WDSP_OK)
+		return rc;
+	oldstate = SetChannelState (channel, 0, 1);
 	SetTXABandpassNC			(channel, nc);
 	SetTXAFMEmphNC				(channel, nc);
 	SetTXAFMNC					(channel, nc);
 	SetTXACFIRNC				(channel, nc);
 	SetChannelState (channel, oldstate, 0);
+	return WDSP_OK;
+}
+
+int getMinNC_txa (int channel)
+{
+	int nc, m;
+	EnterCriticalSection (&ch[channel].csDSP);
+	nc = getNc_bandpass (txa[channel].bp0.p);
+	if ((m = getNc_bandpass (txa[channel].bp1.p))     < nc) nc = m;
+	if ((m = getNc_bandpass (txa[channel].bp2.p))     < nc) nc = m;
+	if ((m = getNc_emphp    (txa[channel].preemph.p)) < nc) nc = m;
+	if ((m = getNc_fmmod    (txa[channel].fmmod.p))   < nc) nc = m;
+	if ((m = getNc_cfir     (txa[channel].cfir.p))    < nc) nc = m;
+	LeaveCriticalSection (&ch[channel].csDSP);
+	return nc;
 }
 
 PORT

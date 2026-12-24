@@ -1,3 +1,28 @@
+/*  snoop.c
+
+This file is part of a program that implements a Software-Defined Radio.
+
+Copyright (C) 2026 Warren Pratt, NR0V
+
+This program is free software; you can redistribute it and/or
+modify it under the terms of the GNU General Public License
+as published by the Free Software Foundation; either version 2
+of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, write to the Free Software
+Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+
+The author can be reached by email at
+
+warren@pratt.one
+
+*/
 
 #include "comm.h"
 
@@ -22,7 +47,7 @@ typedef struct _snoop
 	double old_Q;
 } snoop, *SNOOP;
 
-SNOOP create_snoop(double* inbuff, int size, int rate, int ringtime)
+static SNOOP create_snoop(double* inbuff, int size, int rate, int ringtime)
 {
 	SNOOP a = (SNOOP)malloc0(sizeof(snoop));
 	a->detect_mode = 1;
@@ -32,13 +57,13 @@ SNOOP create_snoop(double* inbuff, int size, int rate, int ringtime)
 	a->inptr = 0;
 	a->outptr = 0;
 	a->inbuff = inbuff;
-	a->ringsize = a->ringtime * a->rate;	// complex samples
+	a->ringsize = a->ringtime * a->rate;
 	a->ring = (double*)malloc0(a->ringsize * sizeof(complex));
 	a->buff[0] = (double*)malloc0(a->size * sizeof(complex));
 	a->buff[1] = (double*)malloc0(a->size * sizeof(complex));
 	a->buff_select = 0;
 	a->buff_count = 0;
-	a->beat_time = 10 * a->rate / a->size;	// 10 seconds
+	a->beat_time = 10 * a->rate / a->size;
 	a->beat_count = 0;
 	a->IQ_count = 0;
 	a->old_I = 0.0;
@@ -46,7 +71,7 @@ SNOOP create_snoop(double* inbuff, int size, int rate, int ringtime)
 	return a;
 }
 
-void xsnoop(channel)
+void xsnoop(int channel)
 {
 	static int created;
 	static SNOOP a;
@@ -55,7 +80,6 @@ void xsnoop(channel)
 		created = 1;
 		a = create_snoop(txa[channel].midbuff, ch[channel].dsp_size, ch[channel].dsp_rate, 10);
 	}
-	// Heart Beat
 	int heartbeat = 0;
 	if (a->beat_count++ >= a->beat_time)
 	{
@@ -63,26 +87,21 @@ void xsnoop(channel)
 		a->beat_count = 0;
 	}
 
-	// Detect Mode:  Detect Problem Buffers.
 	if (a->detect_mode)
 	{
-		// check for repeated non-zero buffers
-		int buff_repeat = 1;	// assume repeated; disprove
-		int buffs_zero = 1;		// assume both buffs are zero; disprove
+		int buff_repeat = 1;
+		int buffs_zero = 1;
 		memcpy(a->buff[a->buff_select], a->inbuff, a->size * sizeof(complex));
 		a->buff_select = 1 - a->buff_select;
 		if (a->buff_count >= 1)
 		{
 			for (int i = 0; i < 2 * a->size; i++)
 			{
-				// not a repeated buffer if any entry != previous
 				if (a->buff[0][i] != a->buff[1][i]) buff_repeat = 0;
-				// if either entry !=0.0, we're not comparing two zero buffers
 				if ((a->buff[0][i] != 0.0) || (a->buff[1][i] != 0.0)) buffs_zero = 0;
 			}
 		}
 		a->buff_count++;
-		// check for NaN, INF, Subnormals, Over-range values
 		int nan_count = 0;
 		int inf_count = 0;
 		int subnorm_count = 0;
@@ -95,7 +114,6 @@ void xsnoop(channel)
 			if (fpclassify(a->inbuff[i]) == FP_SUBNORMAL) subnorm_count++;
 			if (fabs(a->inbuff[i]) > overrange) overrange_count++;
 		}
-		// check for magnitude discontinuities
 		double discontinuity = 0.50;
 		int IQ_discontinuity = 0;
 		for (int i = 0; i < a->size; i++)
@@ -110,7 +128,6 @@ void xsnoop(channel)
 			a->old_Q = Q;
 			a->IQ_count++;
 		}
-		// deliver results
 		if (heartbeat)
 			dprintf("***** Snoop Heartbeat! *****\n");
 		if (!buffs_zero && buff_repeat)

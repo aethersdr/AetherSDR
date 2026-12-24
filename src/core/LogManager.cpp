@@ -269,6 +269,8 @@ bool LogManager::startLogging(const QString& path, bool mirrorToStderr)
         [this](const QString& newPath) {
             setActiveLogFilePath(newPath);
             updateLatestLogAlias(newPath);
+            // Startup pruning alone lets a long session outgrow the cap. (#8086)
+            pruneOldLogs(QFileInfo(newPath).absolutePath(), newPath);
         });
 
     if (!m_writer.start(path, mirrorToStderr))
@@ -459,7 +461,7 @@ LogManager::RetentionConfig LogManager::retentionConfig() const
     return cfg;
 }
 
-void LogManager::pruneOldLogs(const QString& dir)
+void LogManager::pruneOldLogs(const QString& dir, const QString& activePath)
 {
     const RetentionConfig cfg = retentionConfig();
     QDir d(dir);
@@ -479,7 +481,19 @@ void LogManager::pruneOldLogs(const QString& dir)
     qint64 cumulative = 0;
     int kept = 0;
     constexpr int kAlwaysKeep = 2;
+    // Account for the active log up front rather than trusting mtime order: a
+    // clock step can sort it last, and unlinking an open file on POSIX would
+    // leave the writer filling an invisible inode.
+    const QString active = activePath.isEmpty()
+        ? QString()
+        : QFileInfo(activePath).absoluteFilePath();
+    if (!active.isEmpty()) {
+        cumulative = QFileInfo(active).size();
+        kept = 1;
+    }
     for (const QFileInfo& fi : entries) {
+        if (!active.isEmpty() && fi.absoluteFilePath() == active)
+            continue;
         const qint64 sz = fi.size();
         const bool tooOld = cutoff.isValid()
             && fi.lastModified().isValid()

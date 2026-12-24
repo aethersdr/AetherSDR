@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013 Warren Pratt, NR0V
+Copyright (C) 2013, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,26 +20,14 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #ifndef _patchpanel_h
 #define _patchpanel_h
 
-typedef struct _patchpanel
-{
-	int channel;
-	int run;
-	int size;
-	double* in;
-	double* out;
-	double gain1;
-	double gain2I;
-	double gain2Q;
-	int inselect;
-	int copy;
-} panel, *PANEL;
+typedef struct _patchpanel* PANEL;
 
 extern PANEL create_panel (int channel, int run, int size, double* in, double* out, double gain1, double gain2I, double gain2Q, int inselect, int copy);
 
@@ -55,22 +43,6 @@ extern void setSamplerate_panel (PANEL a, int rate);
 
 extern void setSize_panel (PANEL a, int size);
 
-// RXA Properties
-
-extern __declspec (dllexport) void SetRXAPanelRun (int channel, int run);
-
-extern __declspec (dllexport) void SetRXAPanelGain1 (int channel, double gain);
-
-extern __declspec (dllexport) void SetRXAPanelGain2 (int channel, double gainI, double gainQ);
-
-extern __declspec (dllexport) void SetRXAPanelPan (int channel, double pan);
-
-extern __declspec (dllexport) void SetRXAPanelCopy (int channel, int copy);
-
-extern __declspec (dllexport) void SetRXAPanelBinaural (int channel, int bin);
-
-// TXA Properties
-
-extern __declspec (dllexport) void SetTXAPanelRun (int channel, int run);
+extern void setRun_patchpanel (PANEL a, int run);
 
 #endif

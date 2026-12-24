@@ -45,22 +45,22 @@ extern void setSamplerate_fmd (FMD a, int rate);
 
 extern void setSize_fmd (FMD a, int size);
 
+extern int getNc_fmd (FMD a);
+
 extern double* getFMDpAudio (int channel);
 
 extern double* getFMDpPllpole (int channel);
 
 extern void setFMDRun (int channel, int run);
 
-// RXA Properties
+#include "wdsp_platform.h"
 
-extern __declspec (dllexport) void SetRXAFMDeviation (int channel, double deviation);
+extern PORT int SetRXAFMNCde (int channel, int nc);
 
-extern __declspec (dllexport) void SetRXAFMNCde (int channel, int nc);
+extern PORT void SetRXAFMMPde (int channel, int mp);
 
-extern __declspec (dllexport) void SetRXAFMMPde (int channel, int mp);
+extern PORT int SetRXAFMNCaud (int channel, int nc);
 
-extern __declspec (dllexport) void SetRXAFMNCaud (int channel, int nc);
-
-extern __declspec (dllexport) void SetRXAFMMPaud (int channel, int mp);
+extern PORT void SetRXAFMMPaud (int channel, int mp);
 
 #endif

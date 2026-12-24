@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013, 2025 Warren Pratt, NR0V
+Copyright (C) 2013, 2025, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,19 +20,30 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
 
-/************************************************************************************************
-*																								*
-*							  VERSION FOR COMPLEX DOUBLE-PRECISION								*
-*																								*
-************************************************************************************************/
+typedef struct _resampleF
+{
+	int run;			// run
+	int size;			// number of input samples per buffer
+	float* in;			// input buffer for resampler
+	float* out;			// output buffer for resampler
+	int idx_in;			// index for input into ring
+	int ncoef;			// number of coefficients
+	int L;				// interpolation factor
+	int M;				// decimation factor
+	double* h;			// coefficients
+	int ringsize;		// number of values the ring buffer holds
+	double* ring;		// ring buffer
+	int cpp;			// coefficients of the phase
+	int phnum;			// phase number
+} resampleF, *RESAMPLEF;
 
-void calc_resample (RESAMPLE a)
+static void calc_resample (RESAMPLE a)
 {
 	int x, y, z;
 	int i, j, k;
@@ -42,6 +53,12 @@ void calc_resample (RESAMPLE a)
 	double* impulse;
 	a->fc = a->fcin;
 	a->ncoef = a->ncoefin;
+	a->h = NULL;
+	a->ring = NULL;
+	a->ringsize = 0;
+	a->cpp = 0;
+	a->idx_in = 0;
+	a->phnum = 0;
 	if ((x = a->in_rate)  <= 0) return;
 	if ((y = a->out_rate) <= 0) return;
 	while (y != 0)
@@ -55,7 +72,7 @@ void calc_resample (RESAMPLE a)
 	if (a->in_rate < a->out_rate) min_rate = a->in_rate;
 	else min_rate = a->out_rate;
 	if (a->fc == 0.0) a->fc = 0.45 * (double)min_rate;
-	full_rate = (double)(a->in_rate * a->L);
+	full_rate = (double)a->in_rate * (double)a->L;
 	fc_norm_high = a->fc / full_rate;
 	if (a->fc_low < 0.0)
 		fc_norm_low = - fc_norm_high;
@@ -71,16 +88,18 @@ void calc_resample (RESAMPLE a)
 		for (k = 0; k < a->ncoef; k += a->L)
 			a->h[i++] = impulse[j + k];
 	a->ringsize = a->cpp;
-	a->ring = (double *)malloc0(a->ringsize * sizeof(complex));
+	a->ring = (double *)malloc0(2 * a->ringsize * sizeof(complex));
 	a->idx_in = a->ringsize - 1;
 	a->phnum = 0;
 	_aligned_free(impulse);
 }
 
-void decalc_resample (RESAMPLE a)
+static void decalc_resample (RESAMPLE a)
 {
 	_aligned_free(a->ring);
 	_aligned_free(a->h);
+	a->ring = NULL;
+	a->h = NULL;
 }
 
 PORT
@@ -95,7 +114,7 @@ RESAMPLE create_resample ( int run, int size, double* in, double* out, int in_ra
 	a->in_rate = in_rate;
 	a->out_rate = out_rate;
 	a->fcin = fc;
-	a->fc_low = -1.0;		// could add to create_resample() parameters
+	a->fc_low = -1.0;
 	a->ncoefin = ncoef;
 	a->gain = gain;
 	calc_resample (a);
@@ -112,7 +131,7 @@ void destroy_resample (RESAMPLE a)
 PORT
 void flush_resample (RESAMPLE a)
 {
-	memset (a->ring, 0, a->ringsize * sizeof (complex));
+	if (a->ring) memset (a->ring, 0, 2 * a->ringsize * sizeof (complex));
 	a->idx_in = a->ringsize - 1;
 	a->phnum = 0;
 }
@@ -121,10 +140,9 @@ PORT
 int xresample (RESAMPLE a)
 {
 	int outsamps = 0;
-	if (a->run)
+	if (a->run && a->ring)
 	{
 		int i, j, n;
-		int idx_out;
 		double I, Q;
 
 		int cpp = a->cpp;
@@ -132,11 +150,13 @@ int xresample (RESAMPLE a)
 		int ringsize = a->ringsize;
 		double* h = a->h;
 		double* ring = a->ring;
+		const double* w;
 
 		for (i = 0; i < a->size; i++)
 		{
-			ring[2 * idx_in + 0] = a->in[2 * i + 0];
-			ring[2 * idx_in + 1] = a->in[2 * i + 1];
+			ring[2 * idx_in + 0] = ring[2 * (idx_in + ringsize) + 0] = a->in[2 * i + 0];
+			ring[2 * idx_in + 1] = ring[2 * (idx_in + ringsize) + 1] = a->in[2 * i + 1];
+			w = ring + 2 * idx_in;
 			while (a->phnum < a->L)
 			{
 				I = 0.0;
@@ -144,9 +164,8 @@ int xresample (RESAMPLE a)
 				n = cpp * a->phnum;
 				for (j = 0; j < cpp; j++)
 				{
-					if ((idx_out = idx_in + j) >= ringsize) idx_out -= ringsize;
-					I += h[n + j] * ring[2 * idx_out + 0];
-					Q += h[n + j] * ring[2 * idx_out + 1];
+					I += h[n + j] * w[2 * j + 0];
+					Q += h[n + j] * w[2 * j + 1];
 				}
 				a->out[2 * outsamps + 0] = I;
 				a->out[2 * outsamps + 1] = Q;
@@ -158,6 +177,8 @@ int xresample (RESAMPLE a)
 		}
 		a->idx_in = idx_in;
 	}
+	else if (a->run)
+		;
 	else if (a->in != a->out)
 		memcpy (a->out, a->in, a->size * sizeof (complex));
 	return outsamps;
@@ -177,6 +198,7 @@ void setSize_resample(RESAMPLE a, int size)
 
 void setInRate_resample(RESAMPLE a, int rate)
 {
+	if (rate <= 0) return;
 	decalc_resample (a);
 	a->in_rate = rate;
 	calc_resample (a);
@@ -184,6 +206,7 @@ void setInRate_resample(RESAMPLE a, int rate)
 
 void setOutRate_resample(RESAMPLE a, int rate)
 {
+	if (rate <= 0) return;
 	decalc_resample (a);
 	a->out_rate = rate;
 	calc_resample (a);
@@ -210,8 +233,6 @@ void setBandwidth_resample (RESAMPLE a, double fc_low, double fc_high)
 	}
 }
 
-// exported calls
-
 PORT
 void* create_resampleV (int in_rate, int out_rate)
 {
@@ -234,13 +255,7 @@ void destroy_resampleV (void* ptr)
 	destroy_resample ( (RESAMPLE)ptr );
 }
 
-/************************************************************************************************
-*																								*
-*							  VERSION FOR NON-COMPLEX FLOATS									*
-*																								*
-************************************************************************************************/
-
-RESAMPLEF create_resampleF ( int run, int size, float* in, float* out, int in_rate, int out_rate)
+static RESAMPLEF create_resampleF ( int run, int size, float* in, float* out, int in_rate, int out_rate)
 {
 	RESAMPLEF a = (RESAMPLEF) malloc0 (sizeof (resampleF));
 	int x, y, z;
@@ -254,8 +269,8 @@ RESAMPLEF create_resampleF ( int run, int size, float* in, float* out, int in_ra
 	a->size = size;
 	a->in = in;
 	a->out = out;
-	if ((x = in_rate)  <= 0) return 0;
-	if ((y = out_rate) <= 0) return 0;
+	if ((x = in_rate)  <= 0) return a;
+	if ((y = out_rate) <= 0) return a;
 	while (y != 0)
 	{
 		z = y;
@@ -267,7 +282,7 @@ RESAMPLEF create_resampleF ( int run, int size, float* in, float* out, int in_ra
 	if (in_rate < out_rate) min_rate = in_rate;
 	else min_rate = out_rate;
 	fc = 0.45 * (double)min_rate;
-	full_rate = (double)(in_rate * a->L);
+	full_rate = (double)in_rate * (double)a->L;
 	fc_norm = fc / full_rate;
 	a->ncoef = (int)(60.0 / fc_norm);
 	a->ncoef = (a->ncoef / a->L + 1) * a->L;
@@ -279,14 +294,14 @@ RESAMPLEF create_resampleF ( int run, int size, float* in, float* out, int in_ra
 		for (k = 0; k < a->ncoef; k += a->L)
 			a->h[i++] = impulse[j + k];
 	a->ringsize = a->cpp;
-	a->ring = (double *) malloc0 (a->ringsize * sizeof (double));
+	a->ring = (double *) malloc0 (2 * a->ringsize * sizeof (double));
 	a->idx_in = a->ringsize - 1;
 	a->phnum = 0;
 	_aligned_free (impulse);
 	return a;
 }
 
-void destroy_resampleF (RESAMPLEF a)
+static void destroy_resampleF (RESAMPLEF a)
 {
 	_aligned_free (a->ring);
 	_aligned_free (a->h);
@@ -295,33 +310,31 @@ void destroy_resampleF (RESAMPLEF a)
 
 void flush_resampleF (RESAMPLEF a)
 {
-	memset (a->ring, 0, a->ringsize * sizeof (double));
+	if (a->ring) memset (a->ring, 0, 2 * a->ringsize * sizeof (double));
 	a->idx_in = a->ringsize - 1;
 	a->phnum = 0;
 }
 
-int xresampleF (RESAMPLEF a)
+static int xresampleF (RESAMPLEF a)
 {
 	int outsamps = 0;
-	if (a->run)
+	if (a->run && a->ring)
 	{
 		int i, j, n;
-		int idx_out;
 		double I;
+		const double* w;
 
 		for (i = 0; i < a->size; i++)
 		{
-			a->ring[a->idx_in] = (double)a->in[i];
+			a->ring[a->idx_in] = a->ring[a->idx_in + a->ringsize] = (double)a->in[i];
+			w = a->ring + a->idx_in;
 
 			while (a->phnum < a->L)
 			{
 				I = 0.0;
 				n = a->cpp * a->phnum;
 				for (j = 0; j < a->cpp; j++)
-				{
-					if ((idx_out = a->idx_in + j) >= a->ringsize) idx_out -= a->ringsize;
-					I += a->h[n + j] * a->ring[idx_out];
-				}
+					I += a->h[n + j] * w[j];
 				a->out[outsamps] = (float)I;
 
 				outsamps++;
@@ -331,12 +344,12 @@ int xresampleF (RESAMPLEF a)
 			if (--a->idx_in < 0) a->idx_in = a->ringsize - 1;
 		}
 	}
+	else if (a->run)
+		;
 	else if (a->in != a->out)
 		memcpy (a->out, a->in, a->size * sizeof (float));
 	return outsamps;
 }
-
-// Exported calls
 
 PORT
 void* create_resampleFV (int in_rate, int out_rate)

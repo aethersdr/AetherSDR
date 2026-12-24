@@ -9,7 +9,10 @@
 //   section 6     a live-control setter called while STOPPED queues nothing,
 //                 so the first frames of the next session are its own
 //                 start-up state and not a bank left over from before it
-//                 (the remainder of #4579).
+//                 (the remainder of #4579);
+//   section 7     the AK4951 mic boost (0x09 C2 bit 0) is on the wire only
+//                 with a codec mic declared, and repeats in the rotation,
+//                 because the gateware drops the codec write on a busy bus.
 //
 // SOCKET-FREE ON PURPOSE. It drives MetisClient's own packet builder, which is
 // public for exactly this reason ("Exists so the gate can be tested on the exact
@@ -101,6 +104,30 @@ static std::uint32_t payloadOf(const std::uint8_t* cc)
 // 0x09 C2: bit 3 is the PA enable (DATA[19]), bit 4 the ATU tune request (DATA[20]).
 static bool paEnabledIn(const std::uint8_t* cc) { return (cc[2] & 0x08) != 0; }
 static bool tuneRequestedIn(const std::uint8_t* cc) { return (cc[2] & 0x10) != 0; }
+// Bit 0 is DATA[16], the AK4951 mic boost.
+static bool micBoostIn(const std::uint8_t* cc) { return (cc[2] & 0x01) != 0; }
+
+struct DriveCapture {
+    int banks = 0;       // 0x09 banks in bank B
+    int boosted = 0;     // of those, with the mic boost bit
+    int pa = 0;          // of those, with the PA enable
+    int lastLevel = -1;
+};
+static DriveCapture captureDrive(MetisClient& c, int frames)
+{
+    DriveCapture cap;
+    for (int i = 0; i < frames; ++i) {
+        const Ep2 pkt = c.buildNextControlPacket();
+        const std::uint8_t* cc = bank(pkt, 1);
+        if (addrOf(cc) == kC0TxDrive) {
+            ++cap.banks;
+            cap.boosted += micBoostIn(cc) ? 1 : 0;
+            cap.pa += paEnabledIn(cc) ? 1 : 0;
+            cap.lastLevel = cc[1];
+        }
+    }
+    return cap;
+}
 // Open-collector outputs are C2[7:1] -- the one-bit shift ccConfig() applies.
 static std::uint8_t ocByteOf(const std::uint8_t* cc)
 {
@@ -463,6 +490,62 @@ int main(int argc, char** argv)
         check(!sawI2c, "stopped mid-queue: the unfinished IO-board write is still discarded");
         check(txFreqFirst, "stopped mid-queue: the kept TX NCO bank is the next session's first");
         check(rxFreqSecond, "stopped mid-queue: and the kept RX NCO bank its second");
+    }
+
+    // ---- 7. the AK4951 mic boost rides the 0x09 bank, repeated ----
+    //
+    // 0x09 C2 bit 0 makes the gateware write the codec's input volume, only on
+    // a change and not while its I2C bus is busy. Once is therefore not enough:
+    // the bank must recur while a codec mic is declared, and carry the bit
+    // only when the boost is on.
+    {
+        constexpr int kFrames = 60;
+
+        MetisClient bare;
+        MetisClientTestAccess::setStreaming(bare);
+        bare.setCodecMicBoost(false, true);
+        const DriveCapture none = captureDrive(bare, kFrames);
+        check(none.banks == 0 && none.boosted == 0,
+              "codec None: boost asked for, no 0x09 bank and no boost bit on the wire");
+
+        MetisClient c;
+        MetisClientTestAccess::setStreaming(c);
+        c.setCodecMicBoost(true, false);
+        const DriveCapture off = captureDrive(c, kFrames);
+        check(off.banks >= 3 && off.boosted == 0,
+              "codec mic declared, boost off: 0x09 in rotation, bit clear");
+
+        c.setCodecMicBoost(true, true);
+        const Ep2 next = c.buildNextControlPacket();
+        check(addrOf(bank(next, 1)) == kC0TxDrive && micBoostIn(bank(next, 1)),
+              "boost switched on: the next frame carries it");
+        const DriveCapture on = captureDrive(c, kFrames);
+        check(on.banks >= 3 && on.boosted == on.banks,
+              "boost on: every 0x09 bank in the rotation carries the bit, repeated");
+        check(on.pa == 0 && on.lastLevel == 0,
+              "boost on, no drive: the repeated bank enables no PA and no drive");
+
+        c.enableTransmit(true);
+        c.setTxDriveLevel(150);
+        const DriveCapture driven = captureDrive(c, kFrames);
+        check(driven.banks >= 3 && driven.boosted == driven.banks
+                  && driven.pa == driven.banks && driven.lastLevel == 150,
+              "drive set: PA and drive level kept beside the boost");
+
+        c.enableTransmit(false);
+        c.setTxDriveLevel(150);
+        const DriveCapture shut = captureDrive(c, kFrames);
+        check(shut.banks >= 3 && shut.boosted == shut.banks && shut.pa == 0
+                  && shut.lastLevel == 0,
+              "transmit not allowed: drive 0, PA off, boost still repeated");
+
+        c.setCodecMicBoost(false, true);
+        const DriveCapture gone = captureDrive(c, kFrames);
+        check(gone.banks >= 1 && gone.boosted == 0,
+              "codec mic withdrawn: the boost bit is cleared on the wire");
+        const DriveCapture after = captureDrive(c, kFrames);
+        check(after.banks == 0,
+              "codec mic withdrawn: 0x09 leaves the rotation on the ANT route");
     }
 
     if (g_failures == 0)

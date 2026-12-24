@@ -775,7 +775,10 @@ public:
     QJsonObject daxTxChainState() const;
     QString daxTxOwnershipUnavailableReason(bool take) const;
     bool requestDaxTxOwnership(bool take);
+    // Radio-confirmed, on this thread. AudioEngine::txStreamId() follows it through a
+    // queued call, so a producer waiting for the stream asks this.
     bool daxTxStreamReady() const;
+    quint32 daxTxStreamId() const { return daxTxStreamReady() ? m_daxTxStreamId : 0; }
     // A DAX-audio key-up refused because this client's dax_tx stream is
     // confirmed deselected tells the operator why, as an interlock notice and
     // a log line (#4640). `requester` names who asked ("TCI", "DAX"). Silent,
@@ -1450,6 +1453,7 @@ public:
     // wire name `line_duration` (core/WaterfallRate.h, #4606).
     bool requestPanDisplayRates(const QString& panId, int fps, int wfRate);
     bool requestPanBand(const QString& panId, const QString& bandKey);
+    bool panBandDeferred(const QString& panId) const;
 
     // CAT (rigctld / SmartCAT) retune. In-span keeps autopan=0 (Doppler tools
     // step every few seconds); out-of-span/cross-band uses tuneAndRecenter. Goes
@@ -1470,6 +1474,9 @@ public:
     // hold the model deliberately lags the user's deferred request.
     double effectivePanCenterMhz(const QString& panId) const;
     double effectivePanBandwidthMhz(const QString& panId) const;
+    int effectivePanRfGain(const QString& panId) const;
+    bool effectivePanWnb(const QString& panId) const;
+    int effectivePanWnbLevel(const QString& panId) const;
 
     // Replays deferred pan writes. Hard invariant: this early-returns while
     // the hold is armed, so no deferred write can reach the wire inside the
@@ -1786,6 +1793,8 @@ signals:
     // tear down per-session streams; GUI/session code should re-arm client-owned
     // state from this signal instead of guessing from later status churn.
     void profileLoadCompleted(const QString& profileType, const QString& profileName);
+    void profileLoadUnconfirmed(const QString& profileType, const QString& profileName,
+                                bool sameSession);
 
     // Emitted when the radio reports a change to the global Auto-Save
     // profile setting (radio status field "auto_save").  UI consumers
@@ -2111,6 +2120,7 @@ private:
     bool m_wfAutoBlackOn{true};         // mirrors the client auto-black on/off
     bool m_wfAutoBlackRadioSide{false}; // false = client-side, true = radio-side
     bool profileLoadRadioStateWritesHeld() const;
+    void recoverUnconfirmedProfileLoad();
     // Raw senders (#4142): the single pan touchpoint for wire-string building.
     // dispatchPanCenterBandwidth re-clamps against the pan's current geometry,
     // writes the wire FIRST and, for an optimistic backend, advances the model
@@ -3333,14 +3343,23 @@ private:
     quint32            m_txClientHandle{0};  // handle of the client that owns TX
     qint64             m_profileLoadRadioStateWriteHoldUntilMs{0};
 
-    // #4142 — user pan writes (band/center/bandwidth) deferred while the
-    // profile-load hold is armed. Field-wise coalescing lives in the queue
+    // #4142 — user pan writes deferred while the profile-load hold is
+    // armed. Field-wise coalescing lives in the queue
     // type; see ProfileLoadPanWriteQueue.h for the semantics and
     // profile_load_command_test for the contract.
     ProfileLoadPanWriteQueue m_pendingProfileLoadPanWrites;
     // Single owner of the replay schedule (stop/start re-arm — never a fan of
     // one-shot timers, which would fire a stale flush for every extension).
     QTimer m_profileLoadPanWriteFlushTimer;
+    struct UnconfirmedProfileLoad {
+        quint64 serial;
+        QString type;
+        QString name;
+        RadioControlSession session;
+    };
+    std::optional<UnconfirmedProfileLoad> m_unconfirmedProfileLoad;
+    quint64 m_profileLoadSerial{0};
+    QTimer m_profileLoadRecoveryTimer;
 
     quint64 m_clientLifecycleRevision{0};
     QMap<quint32, quint64> m_clientLifecycles;

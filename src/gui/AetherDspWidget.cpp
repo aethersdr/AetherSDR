@@ -2133,7 +2133,7 @@ QWidget* AetherDspWidget::buildNnrPage()
     });
     ++row;
 
-    // Model — both are compiled in, so this is a CPU budget choice rather than
+    // Model — all are compiled in, so this is a CPU budget choice rather than
     // an availability one. Premium costs roughly twice the processor time for
     // about half a dB; the engine reports back which slot actually took.
     grid->addWidget(new QLabel("Model:"), row, 0);
@@ -2149,10 +2149,11 @@ QWidget* AetherDspWidget::buildNnrPage()
             b->setObjectName(QStringLiteral("nnrModelBtn") + QLatin1String(kModelNames[i]));
             b->setAccessibleName(QString::fromLatin1(kModelNames[i])
                                  + QStringLiteral(" neural noise reduction model"));
-            b->setToolTip(i == 0
+            b->setToolTip((i == 0
                 ? QStringLiteral("Standard — the default. About 13% of one CPU core.")
                 : QStringLiteral("Premium — measurably better at poor signal-to-noise,\n"
-                                 "and about twice the CPU. Not suitable for a Pi."));
+                                 "and about twice the CPU. Not suitable for a Pi."))
+                + QStringLiteral("\nIn CW modes NNR uses the matching CW-trained model."));
             b->setAccessibleDescription(b->toolTip());
             m_nnrModelGroup->addButton(b, i);
             modelRow->addWidget(b);

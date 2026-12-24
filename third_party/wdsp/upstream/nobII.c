@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2014 Warren Pratt, NR0V
+Copyright (C) 2014, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,11 +20,60 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
+
+typedef struct _nob
+{
+	int run;
+	int buffsize;					// size of input/output buffer
+	double* in;						// input buffer
+	double* out;					// output buffer
+	int mode;
+	int dline_size;					// length of delay line which is 'double dline[length][2]'
+	double *dline;					// pointer to delay line
+	int *imp;
+	double samplerate;				// samplerate, used to convert times into sample counts
+	double advslewtime;						// transition time, signal<->zero
+	double advtime;					// deadtime (zero output) in advance of detected noise
+	double hangslewtime;
+	double hangtime;				// time to stay at zero after noise is no longer detected
+	double max_imp_seq_time;
+	int filterlen;
+	double *fcoefs;
+	double *bfbuff;
+	int bfb_in_idx;
+	double *ffbuff;
+	int ffb_in_idx;
+	double backtau;					// time constant to average input signal magnitude
+	double threshold;				// triggers if (noise > threshold * average_signal_magnitude)
+    double *awave;                   // pointer to array holding transition waveform
+	double *hwave;
+    int state;                      // state of the state machine
+    double avg;                     // average value of the signal magnitude
+    int time;                       // count when decreasing the signal magnitude
+	int adv_slew_count;
+    int adv_count;                  // number of samples to equal 'tau' time
+    int hang_count;                 // number of samples to equal 'hangtime' time
+    int hang_slew_count;            // number of samples to equal 'advtime' time
+	int max_imp_seq;
+	int blank_count;
+    int in_idx;                     // ring buffer position into which new samples are inserted
+	int scan_idx;
+    int out_idx;                    // ring buffer position from which delayed samples are pulled
+    double backmult;				// multiplier for waveform averaging
+    double ombackmult;				// multiplier for waveform averaging
+	double I1, Q1;
+	double I2, Q2;
+	double I, Q;
+	double deltaI, deltaQ;
+	int overflow;
+	CRITICAL_SECTION cs_update;
+	int avg_ok;
+} nob, *NOB;
 
 #define MAX_ADV_SLEW_TIME			(0.002)
 #define MAX_ADV_TIME				(0.002)
@@ -32,16 +81,27 @@ warren@wpratt.com
 #define MAX_HANG_TIME				(0.002)
 #define MAX_SEQ_TIME				(0.025)
 #define MAX_SAMPLERATE				(1536000.0)
+#define NOB_FILTERLEN				(10)
 
-void init_nob (NOB a)
+static int nob_count (double t, double rate, int max)
+{
+	double c = t * rate;
+	if (!(c > 0.0)) return 0;
+	if (c >= (double)max) return max;
+	return (int)c;
+}
+
+static void calc_nob (NOB a)
 {
 	int i;
 	double coef;
-	a->adv_slew_count = (int)(a->advslewtime * a->samplerate);
-	a->adv_count = (int)(a->advtime * a->samplerate);
-	a->hang_count = (int)(a->hangtime * a->samplerate);
-    a->hang_slew_count = (int)(a->hangslewtime * a->samplerate);
-    a->max_imp_seq = (int)(a->max_imp_seq_time * a->samplerate);
+	a->adv_slew_count = nob_count (a->advslewtime, a->samplerate, (int)(MAX_ADV_SLEW_TIME * MAX_SAMPLERATE));
+	a->adv_count = nob_count (a->advtime, a->samplerate, (int)(MAX_ADV_TIME * MAX_SAMPLERATE));
+	a->hang_count = nob_count (a->hangtime, a->samplerate, (int)(MAX_HANG_TIME * MAX_SAMPLERATE));
+    a->hang_slew_count = nob_count (a->hangslewtime, a->samplerate, (int)(MAX_HANG_SLEW_TIME * MAX_SAMPLERATE));
+    a->max_imp_seq = nob_count (a->max_imp_seq_time, a->samplerate, (int)(MAX_SEQ_TIME * MAX_SAMPLERATE));
+	if (a->max_imp_seq < a->hang_count + a->hang_slew_count + 1)
+		a->max_imp_seq = a->hang_count + a->hang_slew_count + 1;
     a->backmult = exp (-1.0 / (a->samplerate * a->backtau));
     a->ombackmult = 1.0 - a->backmult;
     if (a->adv_slew_count > 0)
@@ -56,8 +116,29 @@ void init_nob (NOB a)
         for (i = 0; i < a->hang_slew_count; i++)
             a->hwave[i] = 0.5 * cos (i * coef);
     }
-	
-    flush_nob (a);
+}
+
+static void reset_nob (NOB a)
+{
+	a->out_idx = 0;
+    a->scan_idx = a->out_idx + a->adv_slew_count + a->adv_count + 1;
+    a->in_idx = a->scan_idx + a->max_imp_seq + a->hang_count + a->hang_slew_count + a->filterlen;
+    a->state = 0;
+	a->overflow = 0;
+    a->bfb_in_idx = a->filterlen - 1;
+    a->ffb_in_idx = a->filterlen - 1;
+	memset (a->dline, 0, a->dline_size * sizeof (complex));
+	memset (a->imp, 0, a->dline_size * sizeof (int));
+	memset (a->bfbuff, 0, a->filterlen * sizeof (complex));
+	memset (a->ffbuff, 0, a->filterlen * sizeof (complex));
+}
+
+static void init_nob (NOB a)
+{
+	calc_nob (a);
+	reset_nob (a);
+	a->avg = 1.0;
+	a->avg_ok = 0;
 }
 
 PORT
@@ -79,29 +160,30 @@ NOB create_nob (
 {
 	NOB a = (NOB) malloc0 (sizeof (nob));
 	a->run = run;
-	a->buffsize = buffsize;
+	a->buffsize = buffsize > 0 ? buffsize : 0;
 	a->in = in;
 	a->out = out;
-	a->samplerate = samplerate;
-	a->mode = mode;
-	a->advslewtime = advslewtime;
-	a->advtime = advtime;
-	a->hangslewtime = hangslewtime;
-	a->hangtime = hangtime;
-	a->max_imp_seq_time = max_imp_seq_time;
-	a->backtau = backtau;
-	a->threshold = threshold;
-	a->dline_size = (int)(MAX_SAMPLERATE * (MAX_ADV_SLEW_TIME + 
-											MAX_ADV_TIME + 
-											MAX_HANG_SLEW_TIME + 
-											MAX_HANG_TIME + 
-											MAX_SEQ_TIME ) + 2);
+	a->samplerate = (isfinite (samplerate) && samplerate > 0.0) ? samplerate : 48000.0;
+	a->mode = (mode >= 0 && mode <= 4) ? mode : 0;
+	a->advslewtime = isfinite (advslewtime) ? advslewtime : 0.0001;
+	a->advtime = isfinite (advtime) ? advtime : 0.0001;
+	a->hangslewtime = isfinite (hangslewtime) ? hangslewtime : 0.0001;
+	a->hangtime = isfinite (hangtime) ? hangtime : 0.0001;
+	a->max_imp_seq_time = isfinite (max_imp_seq_time) ? max_imp_seq_time : 0.025;
+	a->backtau = (isfinite (backtau) && backtau > 0.0) ? backtau : 0.05;
+	a->threshold = isfinite (threshold) ? threshold : 4.95;
+	a->dline_size = (int)(MAX_ADV_SLEW_TIME * MAX_SAMPLERATE)
+				  + (int)(MAX_ADV_TIME * MAX_SAMPLERATE)
+				  + (int)(MAX_HANG_SLEW_TIME * MAX_SAMPLERATE)
+				  + (int)(MAX_HANG_TIME * MAX_SAMPLERATE)
+				  + (int)(MAX_SEQ_TIME * MAX_SAMPLERATE)
+				  + NOB_FILTERLEN + 2;
 	a->dline = (double *)malloc0 (a->dline_size * sizeof (complex));
 	a->imp = (int *)malloc0 (a->dline_size * sizeof (int));
 	a->awave = (double *)malloc0 ((int)(MAX_ADV_SLEW_TIME  * MAX_SAMPLERATE + 1) * sizeof (double));
 	a->hwave = (double *)malloc0 ((int)(MAX_HANG_SLEW_TIME * MAX_SAMPLERATE + 1) * sizeof (double));
 
-	a->filterlen = 10;
+	a->filterlen = NOB_FILTERLEN;
 	a->bfbuff = (double *)malloc0 (a->filterlen * sizeof (complex));
 	a->ffbuff = (double *)malloc0 (a->filterlen * sizeof (complex));
 	a->fcoefs = (double *)malloc0 (a->filterlen * sizeof (double));
@@ -118,15 +200,13 @@ NOB create_nob (
 
 	InitializeCriticalSectionAndSpinCount (&a->cs_update, 2500);
 	init_nob (a);
-
-	a->legacy = (double *) malloc0 (2048 * sizeof (complex));														/////////////// legacy interface - remove
 	return a;
 }
 
 PORT
 void destroy_nob (NOB a)
 {
-	_aligned_free (a->legacy);																					   ///////////////  remove
+	DeleteCriticalSection (&a->cs_update);
 	_aligned_free (a->fcoefs);
 	_aligned_free (a->ffbuff);
 	_aligned_free (a->bfbuff);
@@ -140,18 +220,11 @@ void destroy_nob (NOB a)
 PORT
 void flush_nob (NOB a)
 {
-	a->out_idx = 0;
-    a->scan_idx = a->out_idx + a->adv_slew_count + a->adv_count + 1;
-    a->in_idx = a->scan_idx + a->max_imp_seq + a->hang_count + a->hang_slew_count + a->filterlen;
-    a->state = 0;
-	a->overflow = 0;
-    a->avg = 1.0;
-    a->bfb_in_idx = a->filterlen - 1;
-    a->ffb_in_idx = a->filterlen - 1;
-	memset (a->dline, 0, a->dline_size * sizeof (complex));
-	memset (a->imp, 0, a->dline_size * sizeof (int));
-	memset (a->bfbuff, 0, a->filterlen * sizeof (complex));
-	memset (a->ffbuff, 0, a->filterlen * sizeof (complex));
+	EnterCriticalSection (&a->cs_update);
+	reset_nob (a);
+	a->avg = 1.0;
+	a->avg_ok = 0;
+	LeaveCriticalSection (&a->cs_update);
 }
 
 PORT
@@ -172,6 +245,17 @@ void xnob (NOB a)
 	EnterCriticalSection (&a->cs_update);
     if (a->run)
 	{
+		if (!a->avg_ok)
+		{
+			int n = 0;
+			double m = 0.0, t = 0.0, mg;
+			for (i = 0; i < a->buffsize; i++)
+				m += sqrt (a->in[2 * i + 0] * a->in[2 * i + 0] + a->in[2 * i + 1] * a->in[2 * i + 1]);
+			if (a->buffsize > 0) m /= a->buffsize;
+			for (i = 0; i < a->buffsize; i++)
+				if ((mg = sqrt (a->in[2 * i + 0] * a->in[2 * i + 0] + a->in[2 * i + 1] * a->in[2 * i + 1])) <= 3.0 * m) { t += mg; n++; }
+			if (n > 0 && t > 0.0) { a->avg = t / n; a->avg_ok = 1; }
+		}
 		for (i = 0; i < a->buffsize; i++)
 		{
 			a->dline[2 * a->in_idx + 0] = a->in[2 * i + 0];
@@ -192,12 +276,10 @@ void xnob (NOB a)
 
 			switch (a->state)
 			{
-				case 0:     // normal output & impulse setup
+				case 0:
 					{
 						a->out[2 * i + 0] = a->dline[2 * a->out_idx + 0];
 						a->out[2 * i + 1] = a->dline[2 * a->out_idx + 1];
-						a->Ilast = a->dline[2 * a->out_idx + 0];
-						a->Qlast = a->dline[2 * a->out_idx + 1];    
 						if (a->imp[a->scan_idx] > 0)
 						{
 							a->time = 0;
@@ -242,8 +324,6 @@ void xnob (NOB a)
 							if (a->overflow == 0)
 							{
 								a->blank_count -= a->hang_slew_count;
-								a->Inext = a->dline[2 * tidx + 0];
-								a->Qnext = a->dline[2 * tidx + 1];
                                 
 								if (a->mode == 1 || a->mode == 2 || a->mode == 4)
 								{
@@ -286,31 +366,31 @@ void xnob (NOB a)
 
 								switch (a->mode)
 								{
-									case 0: // zero
+									case 0:
 										a->deltaI = 0.0;
 										a->deltaQ = 0.0;
 										a->I = 0.0;
 										a->Q = 0.0;
 										break;
-									case 1: // sample-hold
+									case 1:
 										a->deltaI = 0.0;
 										a->deltaQ = 0.0;
 										a->I = a->I1;
 										a->Q = a->Q1;
 										break;
-									case 2: // mean-hold
+									case 2:
 										a->deltaI = 0.0;
 										a->deltaQ = 0.0;
 										a->I = 0.5 * (a->I1 + a->I2);
 										a->Q = 0.5 * (a->Q1 + a->Q2);
 										break;
-									case 3: // hold-sample
+									case 3:
 										a->deltaI = 0.0;
 										a->deltaQ = 0.0;
 										a->I = a->I2;
 										a->Q = a->Q2;
 										break;
-									case 4: // linear interpolation
+									case 4:
 										a->deltaI = (a->I2 - a->I1) / (a->adv_count + a->blank_count);
 										a->deltaQ = (a->Q2 - a->Q1) / (a->adv_count + a->blank_count);
 										a->I = a->I1;
@@ -332,11 +412,11 @@ void xnob (NOB a)
 						}
 						break;
 					}
-				case 1:     // slew output in advance of blanking period
+				case 1:
 					{
 						scale = 0.5 + a->awave[a->time];
-						a->out[2 * i + 0] = a->Ilast * scale + (1.0 - scale) * a->I;
-						a->out[2 * i + 1] = a->Qlast * scale + (1.0 - scale) * a->Q;
+						a->out[2 * i + 0] = a->dline[2 * a->out_idx + 0] * scale + (1.0 - scale) * a->I;
+						a->out[2 * i + 1] = a->dline[2 * a->out_idx + 1] * scale + (1.0 - scale) * a->Q;
 						if (++a->time == a->adv_slew_count)
 						{
 							a->time = 0;
@@ -347,7 +427,7 @@ void xnob (NOB a)
 						}
 						break;
 					}
-				case 2:     // initial advance period
+				case 2:
 					{
 						a->out[2 * i + 0] = a->I;
 						a->out[2 * i + 1] = a->Q;
@@ -361,7 +441,7 @@ void xnob (NOB a)
 						}
 						break;
 					}
-				case 3:     // impulse & hang period
+				case 3:
 					{
 						a->out[2 * i + 0] = a->I;
 						a->out[2 * i + 1] = a->Q;
@@ -380,11 +460,11 @@ void xnob (NOB a)
 						}
 						break;
 					}
-				case 4:     // slew output after blanking period
+				case 4:
 					{
 						scale = 0.5 - a->hwave[a->time];
-						a->out[2 * i + 0] = a->Inext * scale + (1.0 - scale) * a->I;
-						a->out[2 * i + 1] = a->Qnext * scale + (1.0 - scale) * a->Q;
+						a->out[2 * i + 0] = a->dline[2 * a->out_idx + 0] * scale + (1.0 - scale) * a->I;
+						a->out[2 * i + 1] = a->dline[2 * a->out_idx + 1] * scale + (1.0 - scale) * a->Q;
 						if (++a->time == a->hang_slew_count)
 							a->state = 0;
 						break;
@@ -392,8 +472,8 @@ void xnob (NOB a)
 				case 5:
 					{
 						scale = 0.5 + a->awave[a->time];
-						a->out[2 * i + 0] = a->Ilast * scale;
-						a->out[2 * i + 1] = a->Qlast * scale;
+						a->out[2 * i + 0] = a->dline[2 * a->out_idx + 0] * scale;
+						a->out[2 * i + 1] = a->dline[2 * a->out_idx + 1] * scale;
 						if (++a->time == a->adv_slew_count)
                         {
                             a->state = 6;
@@ -417,7 +497,7 @@ void xnob (NOB a)
                         staydown = 0;
                         a->time = 0;
                         if ((tidx = a->scan_idx + a->hang_slew_count + a->hang_count) >= a->dline_size) tidx -= a->dline_size;
-                        while (a->time++ <= a->adv_count + a->adv_slew_count + a->hang_slew_count + a->hang_count)                                                                            //  CHECK EXACT COUNTS!!!!!!!!!!!!!!!!!!!!!!!
+                        while (a->time++ <= a->adv_count + a->adv_slew_count + a->hang_slew_count + a->hang_count)
                         {
                             if (a->imp[tidx] == 1) staydown = 1;
                             if (--tidx < 0) tidx += a->dline_size;
@@ -433,10 +513,6 @@ void xnob (NOB a)
                             {
                                 a->state = 9;
                                 a->time = 0;
-                                if ((tidx = a->scan_idx + a->hang_slew_count + a->hang_count - a->adv_count - a->adv_slew_count) >= a->dline_size) tidx -= a->dline_size;
-                                if (tidx < 0) tidx += a->dline_size;
-                                a->Inext = a->dline[2 * tidx + 0];
-                                a->Qnext = a->dline[2 * tidx + 1];
                             }
                             else
                             {
@@ -456,10 +532,6 @@ void xnob (NOB a)
                             {
                                 a->state = 9;
                                 a->time = 0;
-                                if ((tidx = a->scan_idx + a->hang_slew_count - a->adv_count - a->adv_slew_count) >= a->dline_size) tidx -= a->dline_size;
-                                if (tidx < 0) tidx += a->dline_size;
-                                a->Inext = a->dline[2 * tidx + 0];
-                                a->Qnext = a->dline[2 * tidx + 1];
                             }
                             else
                             {
@@ -472,8 +544,8 @@ void xnob (NOB a)
 				case 9:
 					{
 						scale = 0.5 - a->hwave[a->time];
-                        a->out[2 * i + 0] = a->Inext * scale;
-                        a->out[2 * i + 1] = a->Qnext * scale;
+                        a->out[2 * i + 0] = a->dline[2 * a->out_idx + 0] * scale;
+                        a->out[2 * i + 1] = a->dline[2 * a->out_idx + 1] * scale;
 
                         if (++a->time >= a->hang_slew_count)
                         {
@@ -501,26 +573,25 @@ void setBuffers_nob (NOB a, double* in, double* out)
 
 void setSamplerate_nob (NOB a, int rate)
 {
+	if (rate <= 0) return;
 	a->samplerate = rate;
-	init_nob (a);
+	calc_nob (a);
+	reset_nob (a);
 }
 
 void setSize_nob (NOB a, int size)
 {
+	if (size < 0) return;
 	a->buffsize = size;
-	flush_nob (a);
+	reset_nob (a);
 }
-
-/********************************************************************************************************
-*																										*
-*										POINTER-BASED PROPERTIES										*
-*																										*
-********************************************************************************************************/
 
 PORT
 void pSetRCVRNOBRun (NOB a, int run)
 {
 	EnterCriticalSection (&a->cs_update);
+	if (run && !a->run)
+		init_nob (a);
 	a->run = run;
 	LeaveCriticalSection (&a->cs_update);
 }
@@ -528,6 +599,7 @@ void pSetRCVRNOBRun (NOB a, int run)
 PORT
 void pSetRCVRNOBMode (NOB a, int mode)
 {
+	if (mode < 0 || mode > 4) return;
 	EnterCriticalSection (&a->cs_update);
 	a->mode = mode;
 	LeaveCriticalSection (&a->cs_update);
@@ -536,6 +608,7 @@ void pSetRCVRNOBMode (NOB a, int mode)
 PORT
 void pSetRCVRNOBBuffsize (NOB a, int size)
 {
+	if (size < 0) return;
 	EnterCriticalSection (&a->cs_update);
 	a->buffsize = size;
 	LeaveCriticalSection (&a->cs_update);
@@ -544,65 +617,91 @@ void pSetRCVRNOBBuffsize (NOB a, int size)
 PORT
 void pSetRCVRNOBSamplerate (NOB a, int rate)
 {
+	if (rate <= 0) return;
 	EnterCriticalSection (&a->cs_update);
-	a->samplerate = (double) rate;
-	init_nob (a);
+	if (a->samplerate != (double) rate)
+	{
+		a->samplerate = (double) rate;
+		calc_nob (a);
+		reset_nob (a);
+	}
 	LeaveCriticalSection (&a->cs_update);
 }
 
 PORT
 void pSetRCVRNOBTau (NOB a, double tau)
 {
+	if (!isfinite (tau)) return;
 	EnterCriticalSection (&a->cs_update);
-	a->advslewtime = tau;
-	a->hangslewtime = tau;
-	init_nob (a);
+	if (a->advslewtime != tau || a->hangslewtime != tau)
+	{
+		a->advslewtime = tau;
+		a->hangslewtime = tau;
+		calc_nob (a);
+		reset_nob (a);
+	}
 	LeaveCriticalSection (&a->cs_update);
 }
 
 PORT
 void pSetRCVRNOBHangtime (NOB a, double time)
 {
+	if (!isfinite (time)) return;
 	EnterCriticalSection (&a->cs_update);
-	a->hangtime = time;
-	init_nob (a);
+	if (a->hangtime != time)
+	{
+		a->hangtime = time;
+		calc_nob (a);
+		reset_nob (a);
+	}
 	LeaveCriticalSection (&a->cs_update);
 }
 
 PORT
 void pSetRCVRNOBAdvtime (NOB a, double time)
 {
+	if (!isfinite (time)) return;
 	EnterCriticalSection (&a->cs_update);
-	a->advtime = time;
-	init_nob (a);
+	if (a->advtime != time)
+	{
+		a->advtime = time;
+		calc_nob (a);
+		reset_nob (a);
+	}
 	LeaveCriticalSection (&a->cs_update);
 }
 
 PORT
 void pSetRCVRNOBBacktau (NOB a, double tau)
 {
+	if (!isfinite (tau) || tau <= 0.0) return;
 	EnterCriticalSection (&a->cs_update);
-	a->backtau = tau;
-	init_nob (a);
+	if (a->backtau != tau)
+	{
+		a->backtau = tau;
+		a->backmult = exp (-1.0 / (a->samplerate * a->backtau));
+		a->ombackmult = 1.0 - a->backmult;
+	}
 	LeaveCriticalSection (&a->cs_update);
 }
 
 PORT
 void pSetRCVRNOBThreshold (NOB a, double thresh)
 {
+	if (!isfinite (thresh)) return;
 	EnterCriticalSection (&a->cs_update);
 	a->threshold = thresh;
 	LeaveCriticalSection (&a->cs_update);
 }
 
-/********************************************************************************************************
-*																										*
-*									    CALLS FOR EXTERNAL USE											*
-*																										*
-********************************************************************************************************/
+#define MAX_EXT_NOBS	(32)
+static __declspec (align (16)) NOB pnob[MAX_EXT_NOBS];
 
-#define MAX_EXT_NOBS	(32)						// maximum number of NOBs called from outside wdsp
-__declspec (align (16)) NOB pnob[MAX_EXT_NOBS];		// array of pointers for NOBs used EXTERNAL to wdsp
+static NOB nob_ext (int id)
+{
+	if (id < 0 || id >= MAX_EXT_NOBS) return 0;
+	return pnob[id];
+}
 
 PORT
 void create_nobEXT	(
@@ -621,139 +720,99 @@ void create_nobEXT	(
 	double advslewtime = slewtime;
 	double hangslewtime = slewtime;
 	double max_imp_seq_time = 0.025;
+	if (id < 0 || id >= MAX_EXT_NOBS) return;
+	if (pnob[id]) destroy_nob (pnob[id]);
 	pnob[id] = create_nob (run, buffsize, 0, 0, samplerate, mode, advslewtime, advtime, hangslewtime, hangtime, max_imp_seq_time, backtau, threshold);
 }
 
 PORT
 void destroy_nobEXT (int id)
 {
-	destroy_nob (pnob[id]);
+	NOB a = nob_ext (id);
+	if (!a) return;
+	destroy_nob (a);
+	pnob[id] = 0;
 }
 
 PORT
 void flush_nobEXT (int id)
 {
-	flush_nob (pnob[id]);
+	NOB a = nob_ext (id);
+	if (a) flush_nob (a);
 }
 
 PORT
 void xnobEXT (int id, double* in, double* out)
 {
-	NOB a = pnob[id];
+	NOB a = nob_ext (id);
+	if (!a) return;
+	EnterCriticalSection (&a->cs_update);
 	a->in = in;
 	a->out = out;
 	xnob (a);
+	LeaveCriticalSection (&a->cs_update);
 }
 
 PORT
 void SetEXTNOBRun (int id, int run)
 {
-	NOB a = pnob[id];
-	EnterCriticalSection (&a->cs_update);
-	a->run = run;
-	LeaveCriticalSection (&a->cs_update);
+	NOB a = nob_ext (id);
+	if (a) pSetRCVRNOBRun (a, run);
 }
 
 PORT
 void SetEXTNOBMode (int id, int mode)
 {
-	NOB a = pnob[id];
-	EnterCriticalSection (&a->cs_update);
-	a->mode = mode;
-	LeaveCriticalSection (&a->cs_update);
+	NOB a = nob_ext (id);
+	if (a) pSetRCVRNOBMode (a, mode);
 }
 
 PORT
 void SetEXTNOBBuffsize (int id, int size)
 {
-	NOB a = pnob[id];
-	EnterCriticalSection (&a->cs_update);
-	a->buffsize = size;
-	LeaveCriticalSection (&a->cs_update);
+	NOB a = nob_ext (id);
+	if (a) pSetRCVRNOBBuffsize (a, size);
 }
 
 PORT
 void SetEXTNOBSamplerate (int id, int rate)
 {
-	NOB a = pnob[id];
-	EnterCriticalSection (&a->cs_update);
-	a->samplerate = (double) rate;
-	init_nob (a);
-	LeaveCriticalSection (&a->cs_update);
+	NOB a = nob_ext (id);
+	if (a) pSetRCVRNOBSamplerate (a, rate);
 }
 
 PORT
 void SetEXTNOBTau (int id, double tau)
 {
-	NOB a = pnob[id];
-	EnterCriticalSection (&a->cs_update);
-	a->advslewtime = tau;
-	a->hangslewtime = tau;
-	init_nob (a);
-	LeaveCriticalSection (&a->cs_update);
+	NOB a = nob_ext (id);
+	if (a) pSetRCVRNOBTau (a, tau);
 }
 
 PORT
 void SetEXTNOBHangtime (int id, double time)
 {
-	NOB a = pnob[id];
-	EnterCriticalSection (&a->cs_update);
-	a->hangtime = time;
-	init_nob (a);
-	LeaveCriticalSection (&a->cs_update);
+	NOB a = nob_ext (id);
+	if (a) pSetRCVRNOBHangtime (a, time);
 }
 
 PORT
 void SetEXTNOBAdvtime (int id, double time)
 {
-	NOB a = pnob[id];
-	EnterCriticalSection (&a->cs_update);
-	a->advtime = time;
-	init_nob (a);
-	LeaveCriticalSection (&a->cs_update);
+	NOB a = nob_ext (id);
+	if (a) pSetRCVRNOBAdvtime (a, time);
 }
 
 PORT
 void SetEXTNOBBacktau (int id, double tau)
 {
-	NOB a = pnob[id];
-	EnterCriticalSection (&a->cs_update);
-	a->backtau = tau;
-	init_nob (a);
-	LeaveCriticalSection (&a->cs_update);
+	NOB a = nob_ext (id);
+	if (a) pSetRCVRNOBBacktau (a, tau);
 }
 
 PORT
 void SetEXTNOBThreshold (int id, double thresh)
 {
-	NOB a = pnob[id];
-	EnterCriticalSection (&a->cs_update);
-	a->threshold = thresh;
-	LeaveCriticalSection (&a->cs_update);
+	NOB a = nob_ext (id);
+	if (a) pSetRCVRNOBThreshold (a, thresh);
 }
 
-/********************************************************************************************************
-*																										*
-*											LEGACY INTERFACE											*
-*																										*
-********************************************************************************************************/
-
-PORT
-void xnobEXTF (int id, float *I, float *Q)
-{
-	int i;
-	NOB a = pnob[id];
-	a->in = a->legacy;
-	a->out = a->legacy;
-	for (i = 0; i < a->buffsize; i++)
-	{
-		a->legacy[2 * i + 0] = (double)I[i];
-		a->legacy[2 * i + 1] = (double)Q[i];
-	}
-	xnob (a);
-	for (i = 0; i < a->buffsize; i++)
-	{
-		I[i] = (float)a->legacy[2 * i + 0];
-		Q[i] = (float)a->legacy[2 * i + 1];
-	}
-}

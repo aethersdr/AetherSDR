@@ -23,34 +23,11 @@ The author can be reached by email at
 warren@pratt.one
 */
 
-/********************************************************************************************************
-*																										*
-*									Partitioned Overlap-Save Gaussian									*
-*																										*
-********************************************************************************************************/
-
 
 #ifndef _gaussian_h
 #define _gaussian_h
 #include "firmin.h"
-typedef struct _gaussian
-{
-	int run;					// 0 - filter is OFF; 1 - filter is ON
-	int position;				// position in sequence in which to execute the filter
-	int size;					// input/output buffer size
-	int nc;						// number of filter coefficients; if set to '0', will be automatically calculated
-	int nc_default;				// value to which 'nc' was last set at instantiation or by a call to set 'nc'
-	double* in;					// pointer to input buffer
-	double* out;				// pointer to output buffer
-	double f_center;			// filter center frequency (Hz)
-	double bandwidth;			// filter bandwidth (Hz)
-	double samplerate;			// sample_rate (samples/sec)
-	double gain;				// gain to be applied to filter output
-	double scale;				// internal filter scale factor based upon gain
-	double nsigma;				// number of 'sigma' on each side of center to extend the Gaussian curve
-	int mode;					// Mode to get output:  0 => CWL; 1 => CWU; 2 => CWL + CWU
-	FIRCORE p;					// pointer to partititioned overlap-save filter
-}gaussian, *GAUSSIAN;
+typedef struct _gaussian* GAUSSIAN;
 
 extern GAUSSIAN create_gaussian(int run, int position, int size, int nc, double* in, double* out,
 	double f_center, double bandwidth, int samplerate, double gain, double nsigma, int mode);
@@ -69,14 +46,12 @@ extern void setSize_gaussian(GAUSSIAN a, int size);
 
 extern void setGain_gaussian(GAUSSIAN a, double gain);
 
-extern void CalcGaussianFilter(GAUSSIAN a, double f_center, double bandwidth, double gain);
+#include "wdsp_platform.h"
 
-extern __declspec (dllexport) void SetRXAGaussianRun(int channel, int run);
+extern PORT void SetRXAGaussianRun(int channel, int run);
 
-extern __declspec (dllexport) void SetRXAGaussianFreqs(int channel, double f_center, double bandwidth);
+extern PORT void SetRXAGaussianFreqs(int channel, double f_center, double bandwidth);
 
-extern __declspec (dllexport) void SetRXAGaussianGain(int channel, double gain);
-
-extern __declspec (dllexport) void SetRXAGaussianNC(int channel, int nc);
+extern PORT void SetRXAGaussianGain(int channel, double gain);
 
 #endif

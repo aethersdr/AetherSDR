@@ -6,6 +6,7 @@
 #include <QAccessible>
 #include <QAccessibleWidget>
 
+#include <QMetaType>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -13,6 +14,7 @@
 #include <QString>
 #include <QStyle>
 #include <QStyleOptionSlider>
+#include <QVariant>
 
 #include <cstdlib>
 
@@ -95,20 +97,39 @@ protected:
     }
 };
 
+#ifdef Q_OS_MACOS
+struct SpokenSliderValue {
+    int number = 0;
+    QString text;
+
+    int toInt() const { return number; }
+    double toDouble() const { return number; }
+    QString toString() const { return text; }
+};
+#endif
+
 // Accessible interface for CenterMarkSlider: role Slider, the numeric range
 // through QAccessibleValueInterface (assistive tech that wants a number still
 // gets 0-100), and the Value text from the slider's own readout. On Windows,
 // UI Automation's ValuePattern then reads "L21" where the operator sees L21.
-// macOS does not use it: Qt's Cocoa bridge reads currentValue() for any
-// control with a value interface, so VoiceOver still gets the number. Setting
-// a value honours the sidebar controls lock (#745), as wheel and mouse input
-// do, and does nothing while the slider is disabled.
+// On macOS, Qt's Cocoa bridge reads currentValue().toString() for any control
+// with a value interface and never the Value text, so currentValue() converts
+// to the readout there and VoiceOver gets "L21"; it still converts to the
+// number, which Qt needs to step the slider. Setting a value honours the
+// sidebar controls lock (#745), as wheel and mouse input do, and does nothing
+// while the slider is disabled.
 class CenterMarkSliderAccessible : public QAccessibleWidget, public QAccessibleValueInterface {
 public:
     explicit CenterMarkSliderAccessible(QWidget* widget)
         : QAccessibleWidget(widget, QAccessible::Slider)
     {
         addControllingSignal(QStringLiteral("valueChanged(int)"));
+#ifdef Q_OS_MACOS
+        [[maybe_unused]] static const bool s_convertersRegistered =
+            QMetaType::registerConverter(&SpokenSliderValue::toInt)
+            && QMetaType::registerConverter(&SpokenSliderValue::toDouble)
+            && QMetaType::registerConverter(&SpokenSliderValue::toString);
+#endif
     }
 
     void* interface_cast(QAccessible::InterfaceType type) override
@@ -125,7 +146,15 @@ public:
         return QAccessibleWidget::text(t);
     }
 
-    QVariant currentValue() const override { return slider()->value(); }
+    QVariant currentValue() const override
+    {
+#ifdef Q_OS_MACOS
+        return QVariant::fromValue(
+            SpokenSliderValue{slider()->value(), slider()->accessibleValueText()});
+#else
+        return slider()->value();
+#endif
+    }
     void setCurrentValue(const QVariant& value) override
     {
         if (!ControlsLock::isLocked() && slider()->isEnabled())
