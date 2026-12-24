@@ -1615,7 +1615,13 @@ its version was looked up, and AetherSDR does not log the versions Reporter send
 | Who else decoded us? | 19 stations sent 735 reports |
 | Does the end of the over work here? | Yes, in all four overs. The tail completed before unkey, and the radio was ready 12–24 ms after the transmit-off command. No failed sends |
 
-**Not shown:** whether the far end detected our end-of-over.
+**Not shown:** whether the far end detected our end-of-over. FreeDV Reporter gives an indirect hint. A
+receiver that detects the end-of-over goes idle at once. One that misses it holds sync for about 1.5 s
+more, while its SNR estimate can fall into the noise. After our 25.1 s over, 9 stations stopped
+reporting us with a normal SNR and 4 with a collapsing one, the contact station among those 4. Two could
+not be judged. The 38.2 s over showed a similar but less clear split. That fits most stations detecting
+it, but it is weak evidence: a fade looks the same, stations report only about once a second, there was no
+control, and no station's modem state was visible.
 
 ## 11. Fidelity and licensing
 
