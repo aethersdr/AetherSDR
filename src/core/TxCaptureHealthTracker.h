@@ -49,8 +49,9 @@ public:
 
     static bool openIsSilent(CaptureState state, bool deliveredBytes, qint64 bufferedBytes)
     {
-        const bool running = state == CaptureState::Active || state == CaptureState::Idle;
-        return running && openProducedNothing(deliveredBytes, bufferedBytes);
+        // Stopped counts: Qt stops a source itself when WASAPI signals nothing for 2 s.
+        return state != CaptureState::Suspended
+            && openProducedNothing(deliveredBytes, bufferedBytes);
     }
 
     void reset(CaptureState initialState, qint64 nowMs = 0)
