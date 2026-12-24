@@ -63,7 +63,7 @@ Each cable keeps its own serial settings. Cable configuration is stored in the r
 Sends CAT (Computer Aided Transceiver) frequency and mode data over the serial port. Amplifiers, antenna tuners and logging software plugged into the radio's USB port follow the radio.
 
 - **Serial parameters:** Speed, Data Bits (7/8), Parity, Stop Bits (1/2), Flow (none, RTS/CTS, DTR/DSR, XON/XOFF)
-- **Source:** which frequency to report: None, TX Pan, TX Slice, Active Slice, TX Ant, RX Ant or Ordinal Slice
+- **Source:** which frequency to report: None, TX Pan, TX Slice, Active Slice, TX Ant, RX Ant or Ordinal Slice. **Antenna/Slice** appears when the source needs one
 - **Auto Report:** send updates automatically when frequency or mode changes
 
 ### BCD
@@ -72,7 +72,7 @@ Outputs Binary Coded Decimal band data for external band decoders: antenna switc
 
 - **BCD Type:** HF (bcd), VHF (vbcd) or HF+VHF (bcd_vbcd)
 - **Polarity:** Active High or Active Low
-- **Source:** which frequency determines the band output
+- **Source:** which frequency determines the band output. **Antenna/Slice** appears when the source needs one
 
 ### Bit
 
@@ -99,10 +99,6 @@ Controls an LDPA amplifier on 2m or 4m.
 A raw serial tunnel: bytes sent to one end come out the other. Used to talk directly to a device plugged into the radio's USB port, tunnelled over the network to your client.
 
 - **Serial parameters:** Speed, Data Bits, Parity, Stop Bits, Flow
-
-## Known issues
-
-- A CAT cable with **Source** set to TX Ant or RX Ant has no choice of which antenna port to follow; only Bit cables offer **Antenna/Slice** ([#4816](https://github.com/aethersdr/AetherSDR/issues/4816)).
 
 ## Troubleshooting
 
