@@ -973,6 +973,7 @@ signals:
     void daxTxModeChanged(bool on);
     void mutedChanged(bool muted);                          // local audio output mute state
     void inputDeviceChanged();
+    void micCaptureDeviceChanged();
     void outputDeviceChanged();
     void txBypassChanged(bool on);                          // master TX BYPASS state
     void rxBypassChanged(bool on);                          // master RX BYPASS state

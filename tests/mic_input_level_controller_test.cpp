@@ -269,6 +269,30 @@ private slots:
         QCOMPARE(*mic.decibels, 30.0f);
     }
 
+    void deviceReplacedBeforeConfirmWritesNothingAndDoesNotAskAgain()
+    {
+        FakeMic mic;
+        MicInputLevelController::Device current = kTestMic;
+        MicInputLevelController controller(
+            std::make_unique<OsInputVolume>(std::make_unique<FakeProperties>(&mic)),
+            [&current] { return current; });
+        quietOver(controller, -38.0f);
+        QSignalSpy finished(&controller, &MicInputLevelController::raiseFinished);
+        QWidget parent;
+        QPointer<CanonMessageBox> box = controller.openRaiseDialog(&parent);
+        QVERIFY(box);
+        current = {"uid-b", QStringLiteral("Other Mic"), 2};
+        button(box, "micInputLevelRaiseConfirm")->click();
+        QCOMPARE(mic.writes, 0);
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.first().at(0).toBool(), false);
+        QTRY_VERIFY(!box);
+        QCOMPARE(parent.findChildren<CanonMessageBox*>().size(), 0);
+        QCOMPARE(finished.first().at(1).toString(),
+                 QStringLiteral("Test Mic is no longer the microphone in use, so nothing was "
+                                "set."));
+    }
+
     void unreadableLevelAtConfirmWritesNothing()
     {
         FakeMic mic;
