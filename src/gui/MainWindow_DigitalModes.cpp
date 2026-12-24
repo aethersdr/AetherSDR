@@ -51,7 +51,6 @@
 #include "core/aprs/AprsSettings.h"
 #include "core/tnc/AgwpeService.h"
 #include "core/LogManager.h"
-#include "core/AudioEngine.h"
 #include "models/CquamModel.h"
 #include "core/WfmDemodulator.h"
 #include "core/WfmSettings.h"
