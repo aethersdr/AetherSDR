@@ -248,6 +248,9 @@ void MainWindow::registerControlActions()
             .when([this, filter] {
                 auto* s = controlSlice();
                 return m_radioModel.isConnected() && s
+                    && !noiseMitigationUnlicensed(
+                        m_radioModel.licenseFeatureSeen(kNoiseMitigationLicenseFeature),
+                        m_radioModel.licenseFeatureEnabled(kNoiseMitigationLicenseFeature))
                     && radioNoiseReductionActionAvailable(m_radioModel.backendCapabilities(),
                                                           filter, s->mode());
             }));

@@ -442,6 +442,15 @@ static const QString kMeterOptBtn =
     "QPushButton:checked { background: #0070c0; color: #ffffff; border: 1px solid #0090e0; }"
     "QPushButton:hover { border: 1px solid #0090e0; }";
 
+static QString noiseMitigationAvailability(const QString& filter)
+{
+    const bool extended = filter == QLatin1String("NRS") || filter == QLatin1String("RNN")
+        || filter == QLatin1String("NRF");
+    return extended
+        ? VfoWidget::tr("Available on FLEX-8000 (BigBend) and Aurora series only, with SmartSDR+.")
+        : VfoWidget::tr("Available on all Flex Radios with SmartSDR+.");
+}
+
 static bool likelyTxAntennaFallbackToken(const QString& token)
 {
     const QString upper = token.toUpper();
@@ -2276,6 +2285,9 @@ void VfoWidget::buildTabContent()
         m_nrfBtn->setToolTip("Spectral subtraction filter \u2014 computes speech/noise probability per frequency bin to remove steady noise.");
         m_anflBtn->setToolTip("Leaky LMS notch filter \u2014 removes steady tones such as power-line hum or carriers.");
         m_anftBtn->setToolTip("FFT-based notch filter \u2014 removes up to five persistent tones from transformers or power supplies.");
+        for (QPushButton* button : {m_nrlBtn, m_nrsBtn, m_rnnBtn, m_nrfBtn, m_anflBtn, m_anftBtn}) {
+            button->setToolTip(button->toolTip() + QLatin1Char('\n') + noiseMitigationAvailability(button->text()));
+        }
         m_mnBtn->setToolTip("Manual notch \u2014 the radio's own single notch. The level slider moves it "
                             "across the passband; it is a POSITION, not a depth.");
 
@@ -7430,6 +7442,23 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         registerSignalControl(m_nrBtn, Feature::Nr);
         registerSignalControl(m_anfBtn, Feature::Anf);
         registerSignalControl(m_mnBtn, Feature::ManualNotch);
+        const auto unlicensed = [this] {
+            return m_radioModel && noiseMitigationUnlicensed(
+                m_radioModel->licenseFeatureSeen(kNoiseMitigationLicenseFeature),
+                m_radioModel->licenseFeatureEnabled(kNoiseMitigationLicenseFeature));
+        };
+        const auto unlicensedReason = [](const QString& filter) {
+            return tr("%1 — not licensed on this radio.").arg(filter)
+                + QLatin1Char('\n') + noiseMitigationAvailability(filter);
+        };
+        for (QPushButton* button : {m_nrlBtn, m_nrsBtn, m_rnnBtn, m_nrfBtn, m_anflBtn, m_anftBtn}) {
+            m_filterAvailability->registerRestriction(button, unlicensedReason(button->text()),
+                [unlicensed](bool, const RadioCapabilities&) { return !unlicensed(); });
+        }
+        const auto unlicensedLevel = [this, unlicensed] {
+            return unlicensed() && (m_dspLevelTarget == LvlNrl || m_dspLevelTarget == LvlNrs
+                || m_dspLevelTarget == LvlNrf || m_dspLevelTarget == LvlAnfl);
+        };
         // APF follows the control actions' rule: the radio's peaking filter and
         // a CW slice, then any declared record.
         const auto apfAvailable = [this](bool connected, const RadioCapabilities& caps) {
@@ -7442,8 +7471,9 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         registerSignalControl(m_nbFillCombo, Feature::Nb);
         m_filterAvailability->registerRestriction(m_dspLevelSlider,
             tr("This DSP level is unavailable for the current radio or receive mode"),
-            [this, signalAvailable](bool connected, const RadioCapabilities& caps) {
+            [this, signalAvailable, unlicensedLevel](bool connected, const RadioCapabilities& caps) {
                 if (connected && caps.dspParameters && m_dspLevelTarget == LvlNrf) { return false; }
+                if (unlicensedLevel()) { return false; }
                 if (!connected || !caps.receiveDspControl) { return true; }
                 switch (m_dspLevelTarget) {
                 case LvlNB: return signalAvailable(connected, caps, Feature::Nb);
@@ -7452,9 +7482,9 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 case LvlMn: return signalAvailable(connected, caps, Feature::ManualNotch);
                 default: return true; // Client-chain targets have their own availability rules.
                 }
-            }, [this](const RadioCapabilities& caps) {
+            }, [this, unlicensedLevel, unlicensedReason](const RadioCapabilities& caps) {
                 if (!caps.dspParameters || m_dspLevelTarget != LvlNrf) {
-                    return QString();
+                    return unlicensedLevel() ? unlicensedReason(m_dspLevelLabel->text()) : QString();
                 }
                 // Point to the editor only while its launcher is enabled;
                 // otherwise give the launcher's reason.
