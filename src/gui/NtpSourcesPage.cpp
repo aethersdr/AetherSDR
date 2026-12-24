@@ -369,13 +369,59 @@ NtpSourcesPage::NtpSourcesPage(RadioModel& model, QWidget* parent)
         if (!unavailableReason(m_model.isConnected(), m_model.backendCapabilities()).isEmpty()) {
             closeEditor();
             m_drafts.clear();
+            m_heldByTransmit = false;
             setMessage({}, {});
         }
         rebuild();
     });
+    // Pings run only once the connection is fully up, so a page left open across
+    // a reconnect asks on the first one.
+    connect(&m_model, &RadioModel::pingReceived, this, [this] {
+        if (isVisible() && !m_heldByTransmit
+            && m_model.ntpListState() == RadioModel::NtpListState::NotRequested) {
+            requestList();
+        }
+    });
     connect(&m_model, &RadioModel::gpsStatusChanged, this, &NtpSourcesPage::updateDashboard);
     connect(&m_model, &RadioModel::oscillatorChanged, this, &NtpSourcesPage::updateDashboard);
     rebuild();
+}
+
+void NtpSourcesPage::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    requestList();
+}
+
+void NtpSourcesPage::requestList()
+{
+    m_heldByTransmit = !m_model.requestNtpSourceList()
+        && m_model.ntpListState() == RadioModel::NtpListState::NotRequested
+        && unavailableReason(m_model.isConnected(), m_model.backendCapabilities()).isEmpty()
+        && (m_model.isRadioTransmitting() || m_model.isOperatorTransmitting()
+            || m_model.transmitModel().isTransmitting() || m_model.transmitOwnershipPending());
+    rebuild();
+}
+
+QString NtpSourcesPage::loadingReason() const
+{
+    switch (m_model.ntpListState()) {
+    case RadioModel::NtpListState::Ready: return {};
+    case RadioModel::NtpListState::Waiting:
+        return tr("Waiting for the radio to send its NTP sources. If the radio was restarted and has "
+                  "no internet access, this takes about 40 seconds, and the radio does not respond to "
+                  "other controls until then. Transmit is unavailable meanwhile.");
+    case RadioModel::NtpListState::Failed:
+        return tr("The radio did not send its NTP sources: %1. Open this page again to retry.")
+            .arg(m_model.ntpListError().isEmpty() ? tr("no reason given") : m_model.ntpListError());
+    case RadioModel::NtpListState::NotRequested: break;
+    }
+    // Asked for only while the page is on screen.
+    if (!isVisible()) { return {}; }
+    return m_heldByTransmit
+        ? tr("The NTP sources were not loaded because the radio was transmitting. Open this page "
+             "again when you have finished transmitting.")
+        : tr("The NTP sources load when the connection is complete.");
 }
 
 int NtpSourcesPage::maxSources() const
@@ -474,8 +520,10 @@ void NtpSourcesPage::selectTab()
 void NtpSourcesPage::rebuild()
 {
     const QString reason = unavailableReason(m_model.isConnected(), m_model.backendCapabilities());
-    m_reason->setText(reason);
-    m_reason->setVisible(!reason.isEmpty());
+    const QString shown = reason.isEmpty() ? loadingReason() : reason;
+    m_reason->setText(shown);
+    m_reason->setVisible(!shown.isEmpty());
+    m_tabs->setEnabled(shown.isEmpty());
     if (!m_sessionCurrent || !m_sessionCurrent()) {
         m_creates.clear();
         m_pending.clear();
@@ -549,7 +597,8 @@ void NtpSourcesPage::rebuild()
         m_tabs->setTabToolTip(i, QStringLiteral("<qt>%1</qt>").arg(description.toHtmlEscaped()));
     }
     m_rebuilding = false;
-    m_count->setText(tr("%1 of %2 sources").arg(m_model.ntpSources().size()).arg(maxSources()));
+    m_count->setText(loadingReason().isEmpty()
+        ? tr("%1 of %2 sources").arg(m_model.ntpSources().size()).arg(maxSources()) : tr("Not loaded"));
     const QString id = selectedId();
     const bool staleForm = reason.isEmpty() && (!m_editorSessionCurrent || !m_editorSessionCurrent());
     const NtpSourceState* current = source(id);
@@ -569,6 +618,7 @@ void NtpSourcesPage::rebuild()
 void NtpSourcesPage::updateDashboard()
 {
     const bool usable = unavailableReason(m_model.isConnected(), m_model.backendCapabilities()).isEmpty();
+    const bool loaded = loadingReason().isEmpty();
     int enabled = 0;
     int reachable = 0;
     const NtpSourceState* active = nullptr;
@@ -578,12 +628,16 @@ void NtpSourcesPage::updateDashboard()
         if (state.reach > 0) { ++reachable; }
         if (state.inUse()) { active = &state; }
     }
-    m_serviceState->setText(!usable ? tr("Status unavailable") : active ? tr("Reference selected")
+    m_serviceState->setText(!usable ? tr("Status unavailable") : !loaded
+        ? m_model.ntpListState() == RadioModel::NtpListState::Waiting ? tr("Waiting for the radio…") : tr("Not loaded")
+        : active ? tr("Reference selected")
         : enabled ? tr("Awaiting a reference") : tr("No enabled sources"));
     setTone(m_serviceState, active && usable ? Tone::Ok : Tone::Warn);
     m_activeSource->setText(active && usable ? tr("%1 · %2").arg(active->address, active->id)
+        : usable && !loaded ? tr("The radio has not sent its list yet")
         : tr("No network reference reported by the radio"));
-    m_health->setText(tr("%1 enabled · %2 reachable").arg(enabled).arg(reachable));
+    m_health->setText(usable && !loaded ? tr("Not loaded")
+        : tr("%1 enabled · %2 reachable").arg(enabled).arg(reachable));
     m_health->setAccessibleDescription(tr("Reachable means at least one reply in the last eight polls; "
         "these counts describe configured sources, not individual servers resolved from a pool."));
     const bool gpsdo = m_model.isConnected() && m_model.gpsdoPresent();
@@ -606,7 +660,8 @@ void NtpSourcesPage::updateDashboard()
         ? QStringLiteral("color.canon.sparkGold") : QStringLiteral("color.canon.inkSoft"));
     const NtpSourceState* state = source(selectedId());
     const bool measured = usable && state && state->enabled;
-    m_sourceState->setText(m_creates.contains(selectedId()) ? tr("Adding…") : !state ? tr("Empty slot") : m_model.ntpSourceReplaceActive(state->id)
+    m_sourceState->setText(m_creates.contains(selectedId()) ? tr("Adding…") : usable && !loaded ? tr("Not loaded")
+        : !state ? tr("Empty slot") : m_model.ntpSourceReplaceActive(state->id)
         ? tr("Updating…") : statusText(*state));
     setTone(m_sourceState, measured && state->inUse() ? Tone::Ok : Tone::Value);
     m_stratum->setText(measured && state->stratum >= 0 ? QString::number(state->stratum) : tr("Not reported"));
@@ -631,10 +686,12 @@ void NtpSourcesPage::updateButtons()
 {
     const bool usable = unavailableReason(m_model.isConnected(), m_model.backendCapabilities()).isEmpty();
     const QString id = selectedId();
-    const bool selected = usable && source(id) && !m_model.ntpSourceReplaceActive(id) && !pending(id);
+    const QString loading = loadingReason();
+    const bool selected = usable && loading.isEmpty() && source(id) && !m_model.ntpSourceReplaceActive(id) && !pending(id);
     m_enabled->setEnabled(selected);
     m_remove->setEnabled(selected);
     const QString reason = !usable ? unavailableReason(m_model.isConnected(), m_model.backendCapabilities())
+        : !loading.isEmpty() ? loading
         : id.isEmpty() ? tr("Add a source in this slot first.") : !selected ? tr("Waiting for the radio to answer.") : QString();
     for (QWidget* control : {static_cast<QWidget*>(m_enabled), static_cast<QWidget*>(m_remove)}) {
         control->setToolTip(reason);
@@ -701,8 +758,9 @@ void NtpSourcesPage::validateEditor()
     const NtpSourceDefinition d = editorDefinition();
     const QStringList creates = m_creates.keys();
     const bool creating = m_creates.contains(selectedId());
-    m_editor->setEnabled(!creating);
-    QString issue = creating ? tr("Waiting for the radio to report %1.").arg(selectedId())
+    const QString loading = loadingReason();
+    m_editor->setEnabled(!creating && loading.isEmpty());
+    QString issue = !loading.isEmpty() ? tr("The radio's NTP sources have not loaded.") : creating ? tr("Waiting for the radio to report %1.").arg(selectedId())
         : definitionIssue(d, m_adding, m_model.ntpSources(), maxSources(), creates);
     if (issue.isEmpty() && !m_adding) {
         const NtpSourceState* current = source(d.id);

@@ -42,7 +42,9 @@ ReceiveDispatch RadioModel::dispatchNtpSource(const NtpSourceRequest& request,
         if (completion && owner) { completion({RadioControlReply::Kind::Cancelled, -1, kSessionEnded}); }
         return ReceiveDispatch::Unsupported;
     }
-    const RadioControlCompletion reply = fencedSetupCompletion(replyContext, completion, true);
+    const bool list = request.action == NtpSourceRequest::Action::Subscribe;
+    const RadioControlCompletion reply = fencedSetupCompletion(replyContext, completion, true,
+                                                               list ? m_ntpListTimeoutMs : 30000);
     const auto refuse = [&] {
         if (reply) {
             reply({RadioControlReply::Kind::Refused, -1,
@@ -82,6 +84,12 @@ void RadioModel::applyNtpSourceChanges(const NtpSourceDelta& delta)
         return;
     }
     bool changed = false;
+    // The radio answered after the request had timed out.
+    if (m_ntpListState == NtpListState::Failed) {
+        m_ntpListState = NtpListState::Ready;
+        m_ntpListError.clear();
+        changed = true;
+    }
     // The re-create after the edit's remove: the row is the radio's again.
     if (guard != m_ntpReplacing.end() && guard->removedSeen) {
         guard->removedSeen = false;
@@ -114,28 +122,49 @@ void RadioModel::applyNtpSourceChanges(const NtpSourceDelta& delta)
 
 void RadioModel::syncNtpSources(bool connected, const RadioCapabilities& caps)
 {
-    const auto clear = [this] {
-        // Edits still running end through their own fenced replies.
-        bool changed = !m_ntpSources.isEmpty();
-        m_ntpSources.clear();
-        for (auto it = m_ntpReplacing.begin(); it != m_ntpReplacing.end();) {
-            if (it->operating) { ++it; } else { it = m_ntpReplacing.erase(it); changed = true; }
-        }
-        if (changed) { emit ntpSourcesChanged(); }
-    };
-    if (!connected || !caps.ntpSourceControl.has_value()) {
-        m_ntpSubscribedSession.reset();
-        clear();
-        return;
+    const bool available = connected && caps.ntpSourceControl.has_value();
+    if (available && m_ntpListSession == controlSession()) { return; }
+    m_ntpListSession.reset();
+    if (available) { m_ntpListSession = controlSession(); }
+    bool changed = !m_ntpSources.isEmpty() || m_ntpListState != NtpListState::NotRequested;
+    m_ntpSources.clear();
+    m_ntpListState = NtpListState::NotRequested;
+    m_ntpListError.clear();
+    // Edits still running end through their own fenced replies.
+    for (auto it = m_ntpReplacing.begin(); it != m_ntpReplacing.end();) {
+        if (it->operating) { ++it; } else { it = m_ntpReplacing.erase(it); changed = true; }
     }
-    if (m_ntpSubscribedSession == controlSession()) { return; }
-    // A new session reports every source again after the subscription.
-    clear();
-    // Marked only once sent, so a session that cannot send yet (still closing, or
-    // capabilities not final) tries again on the next publish.
-    if (requestNtpSource({NtpSourceRequest::Action::Subscribe, {}}) == ReceiveDispatch::Dispatched) {
-        m_ntpSubscribedSession = controlSession();
+    if (changed) { emit ntpSourcesChanged(); }
+}
+
+bool RadioModel::requestNtpSourceList()
+{
+    if (QThread::currentThread() != thread()
+        || m_ntpListState == NtpListState::Waiting || m_ntpListState == NtpListState::Ready
+        || !backendCapabilities().ntpSourceControl.has_value()
+        || !controlSessionCurrent(controlSession())
+        || m_radioTransmitting || m_operatorTransmitting || m_transmitModel.isTransmitting()
+        || transmitOwnershipPending()) {
+        return false;
     }
+    const QPointer<RadioModel> alive(this);
+    m_ntpListSession = controlSession();
+    m_ntpListState = NtpListState::Waiting;
+    m_ntpListError.clear();
+    const ReceiveDispatch result = requestNtpSource({NtpSourceRequest::Action::Subscribe, {}}, this,
+        [this, session = controlSession()](const RadioControlReply& reply) {
+            if (m_ntpListSession != session || m_ntpListState != NtpListState::Waiting) { return; }
+            using Kind = RadioControlReply::Kind;
+            m_ntpListState = reply.kind == Kind::Accepted ? NtpListState::Ready
+                : reply.kind == Kind::Cancelled ? NtpListState::NotRequested : NtpListState::Failed;
+            m_ntpListError = m_ntpListState == NtpListState::Failed ? reply.message.trimmed() : QString();
+            // Pings held up behind this reply are answered after it.
+            m_pingMissCount = 0;
+            emit ntpSourcesChanged();
+        });
+    if (!alive) { return false; }
+    if (m_ntpListState == NtpListState::Waiting) { emit ntpSourcesChanged(); }
+    return result == ReceiveDispatch::Dispatched;
 }
 
 void RadioModel::endNtpSourceReplace(const QString& id, NtpSourceReplaceResult::Outcome outcome)

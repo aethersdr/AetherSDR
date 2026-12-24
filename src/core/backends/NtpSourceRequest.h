@@ -64,6 +64,8 @@ struct NtpSourceDefinition {
 // edit is Remove followed by Create (RadioModel::replaceNtpSource).
 struct NtpSourceRequest {
     enum class Action { Subscribe, Create, Remove, Enable, Disable };
+    // How long the list may take: a radio without DNS needs about 40 s (#8174).
+    static constexpr int kListTimeoutMs = 60000;
     Action action{Action::Subscribe};
     NtpSourceDefinition definition;   // Create; only definition.id for the others
 

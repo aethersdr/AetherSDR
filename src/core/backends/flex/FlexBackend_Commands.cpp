@@ -125,6 +125,11 @@ void FlexBackend::initializeCommands()
     m_setupSink = [this](const QString& command, const RadioSetupCompletion& completion) {
         return dispatchControl(command, completion);
     };
+    m_ntpListSink = [this](const QString& command, const RadioSetupCompletion& completion) {
+        FlexCommandSession::Options options;
+        options.timeoutMs = NtpSourceRequest::kListTimeoutMs;
+        return dispatchControl(command, completion, options);
+    };
     m_setupEntitySink = [this](const QString& command, const RadioSetupCompletion& completion,
                               const std::shared_ptr<SetupStatusLifetime>& identity) {
         FlexCommandSession::Options options;

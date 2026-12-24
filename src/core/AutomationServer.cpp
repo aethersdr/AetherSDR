@@ -6643,7 +6643,18 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         }
         data = radio->daxTxOwnershipSnapshot();
     } else if (model == QLatin1String("ntp")) {
-        // The radio's own NTP time sources as it last reported them (#6953).
+        // The radio's own NTP time sources as it last reported them (#6953). The
+        // first read asks the radio for them and answers without waiting (#8174).
+        radio->requestNtpSourceList();
+        const QString listState = [radio] {
+            switch (radio->ntpListState()) {
+            case RadioModel::NtpListState::NotRequested: return QStringLiteral("notRequested");
+            case RadioModel::NtpListState::Waiting: return QStringLiteral("waiting");
+            case RadioModel::NtpListState::Ready: return QStringLiteral("ready");
+            case RadioModel::NtpListState::Failed: return QStringLiteral("failed");
+            }
+            return QString();
+        }();
         const std::optional<RadioCapabilities::NtpSourceControl> control =
             radio->backendCapabilities().ntpSourceControl;
         QJsonArray sources;
@@ -6665,6 +6676,7 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         }
         data = QJsonObject{{QStringLiteral("available"), control.has_value()},
                            {QStringLiteral("maxSources"), control ? control->maxSources : 0},
+                           {QStringLiteral("listState"), listState},
                            {QStringLiteral("sources"), sources}};
     } else if (model == QLatin1String("transmit")) {
         data = transmitSnapshot(&radio->transmitModel(),

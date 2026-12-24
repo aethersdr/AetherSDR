@@ -22,6 +22,12 @@ On older firmware, on a radio model AetherSDR doesn't know, or with no radio con
 
 On a FLEX-6300 running SmartSDR 4.3.16, the radio reports its sources and accepts enabling one, but it refuses adding a source and removing a missing one ([#7154](https://github.com/aethersdr/AetherSDR/issues/7154)). Disabling or removing a real source there has not been tested. When the radio refuses a change, the page shows the radio's error, and the list stays as the radio reports it.
 
+## Loading the list
+
+AetherSDR asks the radio for its NTP sources when you open the **Time** page, not when it connects. While it waits, the page says so and its controls are dimmed.
+
+On a radio with internet access the list appears at once. If the radio has no internet access (for example, cabled directly to a computer), the first request after the radio restarts takes about 40 seconds, and the radio doesn't respond to any other control during that time. Don't open the page for the first time in the middle of a contact. AetherSDR never asks while the radio is transmitting. If you open the page then, it says the list was not loaded; open the page again when you have finished transmitting. While it waits for the list, AetherSDR refuses to start transmitting and says why, because the radio would act on the request late. This does not cover a microphone, footswitch or key connected to the radio, or another program connected to it.
+
 ## Using the dashboard
 
 **Radio Setup → Time** has a compact live status dashboard above ten numbered server tabs. The page scrolls when the window is too short to show all settings.
@@ -55,6 +61,8 @@ An added source keeps its requested tab while AetherSDR waits for the radio to r
 ## Known issues
 
 On a FLEX-6300 running SmartSDR 4.3.16, source creation is refused by the radio ([#7154](https://github.com/aethersdr/AetherSDR/issues/7154)). The dashboard displays the refusal and continues to follow the radio's source list.
+
+On a radio with no internet access, opening the **Time** page for the first time after the radio restarts makes the radio unresponsive for about 40 seconds ([#8174](https://github.com/aethersdr/AetherSDR/issues/8174)). Giving the radio internet access avoids the wait. On a Mac, turn on **Internet Sharing** to the Ethernet adapter the radio is plugged into, then restart the radio.
 
 ## See also
 
