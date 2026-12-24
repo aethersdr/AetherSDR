@@ -57,11 +57,12 @@ constexpr int kOpenFlags = RADE_USE_C_ENCODER | RADE_USE_C_DECODER
 // Opus's NB_TOTAL_FEATURES, so the two cannot drift apart silently.
 constexpr int kFeaturesPerFrame = RADE_SPEECH_NB_FEATURES;
 
-// How long an over's first frame waits before it is sent: 32 ms, which covers microphone
-// audio about 20 ms late in blocks of up to 40 ms. Longer blocks that do not divide into
-// 40 ms use some of it up, and so does a sound card clock slower than the radio's. The
+// How long an over's first frame waits before it is sent: 48 ms. Microphone blocks that do
+// not divide into a 40 ms frame use some of it up. PipeWire's usual 21.3 ms blocks can
+// still be 25 ms late, and the 42.7 ms ones it sends when another program asks for them
+// only 5 ms. A sound card clock slower than the radio's uses it up too, over minutes. The
 // end of the over is late by the same amount.
-constexpr int kTxLeadTicks = 6;
+constexpr int kTxLeadTicks = 9;
 
 int msAt24k(int samples) { return samples * 1000 / RADEV2Engine::kWaveformRateHz; }
 

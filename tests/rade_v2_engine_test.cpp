@@ -222,24 +222,29 @@ void RadeV2EngineTest::txProducesModemAudioPacedByTheClock() {
 }
 
 void RadeV2EngineTest::anOverHasNoHolesOnceItStarts_data() {
-    QTest::addColumn<int>("blockMs");
+    QTest::addColumn<int>("block");
     QTest::addColumn<int>("lateMs");
-    for (const int block : {5, 10, 20, 30, 40}) {
-        for (const int late : {0, 15, 20}) {
-            QTest::addRow("%d ms blocks, %d ms late", block, late) << block << late;
-        }
+    const auto row = [](int block, int late) {
+        QTest::addRow("%.1f ms blocks, %d ms late", block / 24.0, late) << block << late;
+    };
+    // 512 is PipeWire's usual block, and 1024 what it sends when another program on the
+    // same microphone asks for more. Neither divides into the modem's 40 ms frame.
+    for (const int block : {120, 240, 480, 512, 720, 960}) {
+        for (const int late : {0, 15, 25}) { row(block, late); }
     }
+    for (const int late : {0, 5}) { row(1024, late); }
 }
 
 // The microphone and the radio's clock run at the same rate, so whatever lead the queue
 // has when the signal starts is all it ever has. Two overs, because the lead has to be
 // built again for the second.
 void RadeV2EngineTest::anOverHasNoHolesOnceItStarts() {
-    QFETCH(int, blockMs);
+    QFETCH(int, block);
     QFETCH(int, lateMs);
     constexpr int kTick = RADEV2Engine::kEmitBlockSamples;
     constexpr double kTickMs = 1000.0 * kTick / RADEV2Engine::kWaveformRateHz;
-    const QByteArray mic = micAudio(blockMs);
+    constexpr int kSamplesPerMs = RADEV2Engine::kWaveformRateHz / 1000;
+    const QByteArray mic = micAudio(50).left(block * 2 * int(sizeof(float)));
 
     RADEV2Engine e;
     QVERIFY(e.start());
@@ -253,9 +258,11 @@ void RadeV2EngineTest::anOverHasNoHolesOnceItStarts() {
         e.beginTx();
         int fed = 0;
         for (int tick = 1; tick <= 380; ++tick) {   // about 2 s
-            const double now = tick * kTickMs;
+            // The second over starts half a tick out of step with the microphone.
+            const int now = tick * kTick - over * kTick / 2;
             // Every block after the first half second arrives late.
-            while (blockMs * (fed + 1) + (blockMs * fed > 500 ? lateMs : 0) <= now) {
+            while (block * (fed + 1)
+                   + (block * fed > 500 * kSamplesPerMs ? lateMs * kSamplesPerMs : 0) <= now) {
                 e.feedTxAudio(mic);
                 ++fed;
             }
