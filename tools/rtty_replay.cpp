@@ -223,12 +223,15 @@ int main(int argc, char** argv)
                    {audio.rate, audio.channels == 1 ? PcmLayout::Mono : PcmLayout::Stereo});
     model.start();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
-    // DeepRTTY: wait for its model, and ask again while another run holds the model folder.
+    // DeepRTTY: wait for its model. While another run holds the model folder the request is
+    // refused at once: ask again for about a minute. A failed download is tried once more.
     const bool late = !model.delayNote().isEmpty();
     if (late) {
-        for (int tries = 0; tries < 240; ++tries) {
+        int downloads = 0;
+        for (int tries = 0; ; ++tries) {
+            if (model.preparing()) { ++downloads; }
             pumpUntil([&] { return !model.preparing(); }, 60000);
-            if (!model.canRetry()) { break; }
+            if (!model.canRetry() || downloads == 2 || tries == 240) { break; }
             pumpFor(250);
             model.retry();
         }
