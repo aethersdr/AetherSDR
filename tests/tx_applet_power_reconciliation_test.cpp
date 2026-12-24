@@ -1378,6 +1378,19 @@ static void driveCeilingReadouts()
                && rf->accessibleDescription().contains(rf->toolTip())
                && tune && tune->toolTip() == rf->toolTip(),
            rf ? rf->toolTip() : QString());
+    report("drive ceiling: the note says it is a setting, not a measured output",
+           rf && rf->toolTip().contains(QStringLiteral("not a measured output"))
+               && !rf->toolTip().contains(QStringLiteral("Held at or under")),
+           rf ? rf->toolTip() : QString());
+    TransmitDelta full;
+    full.driveCeilingPercent = 100;
+    full.driveCeilingWatts = 5.0;
+    model.applyChanges(full);
+    report("drive ceiling: at 100 % the note says the drive is not limited",
+           rf && rf->toolTip().startsWith(QStringLiteral("Not limited"))
+               && !rf->toolTip().contains(QStringLiteral("held at or under"))
+               && labelWithText(applet, "60%") != nullptr,
+           rf ? rf->toolTip() : QString());
     TransmitDelta lift;
     lift.driveCeilingPercent = -1;
     model.applyChanges(lift);

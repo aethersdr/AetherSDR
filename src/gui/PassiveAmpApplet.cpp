@@ -188,14 +188,24 @@ void PassiveAmpApplet::refresh()
     setLabelText(m_warningLabel, warnings.join(QLatin1Char('\n')));
 }
 
-// What the drive limit does now, in plain text; the formula and the radio's
-// held percent go to the tooltip and the accessible description.
+// What the drive limit does now, in plain text; the formula, the radio's
+// held percent and what the percent cannot promise go to the tooltip and the
+// accessible description.
 void PassiveAmpApplet::refreshDriveLimit()
 {
     const PassiveAmpConfig& config = m_model->config();
-    if (!m_model->present() || !config.inLine || m_model->otherRadioConnected()) {
+    if (!m_model->present() || !config.inLine) {
         setLabelText(m_limitLabel, QString());
         setLabelDetail(m_limitLabel, QString());
+        return;
+    }
+    if (m_model->otherRadioConnected()) {
+        setLabelText(m_limitLabel, tr("Drive not limited: set up for %1, not the connected radio")
+                                       .arg(config.radio.name.isEmpty() ? tr("another radio")
+                                                                        : config.radio.name));
+        setLabelDetail(m_limitLabel, tr(
+            "The limit applies only to the radio the amplifier is set up for. If this radio "
+            "drives the amplifier, use Use with the connected radio on the Peripherals page."));
         return;
     }
     if (!config.limitDrive) {
@@ -206,11 +216,8 @@ void PassiveAmpApplet::refreshDriveLimit()
     const std::optional<double> watts = m_model->driveLimitWattsNow();
     const QString band = m_model->band();
     if (!watts) {
-        setLabelText(m_limitLabel, m_model->driveCeiling().isEmpty()
-            ? tr("Drive not limited: %1").arg(config.invalidReason().isEmpty()
-                                                  ? tr("no band covered")
-                                                  : config.invalidReason())
-            : tr("Drive not limited on %1: band not covered").arg(band));
+        setLabelText(m_limitLabel, tr("Drive not limited: %1").arg(
+            config.invalidReason().isEmpty() ? tr("no valid figures yet") : config.invalidReason()));
         setLabelDetail(m_limitLabel, QString());
         return;
     }
@@ -224,11 +231,12 @@ void PassiveAmpApplet::refreshDriveLimit()
         return;
     }
     const std::optional<int> percent = m_model->radioHeldDrivePercent();
-    setLabelText(m_limitLabel, percent
-        ? tr("Drive limited to %1 W (%2 %)").arg(*watts, 0, 'f', 2).arg(*percent)
-        : tr("Drive limited to %1 W").arg(*watts, 0, 'f', 2));
+    const double rating = m_model->radioFullDriveWatts();
     QString detail = band.isEmpty()
         ? tr("Outside every amplifier band the lowest band limit holds.")
+        : !config.coversBand(band)
+        ? tr("On %1, a band the amplifier does not cover: its maximum input (%2 W).")
+              .arg(band).arg(config.maxInputWatts, 0, 'g', 4)
         : tr("On %1: the lower of the maximum input (%2 W) and the drive that gives the "
              "nominal %3 W at %4 dB.")
               .arg(band).arg(config.maxInputWatts, 0, 'g', 4)
@@ -238,6 +246,32 @@ void PassiveAmpApplet::refreshDriveLimit()
         detail += QLatin1Char(' ') + tr("The figures on the Peripherals page are not valid, "
                                         "so the last valid limit is held.");
     }
+    if (percent && *percent >= 100) {
+        setLabelText(m_limitLabel, tr("Drive not limited by this radio: the limit is at or "
+                                      "above the radio's full drive"));
+        detail += QLatin1Char(' ') + tr("The limit (%1 W) is at or above the radio's %2 W "
+                                        "rating, so every drive setting is written as set. The "
+                                        "radio's real output at full drive can be above its "
+                                        "rating, and so above the limit.")
+                                         .arg(*watts, 0, 'f', 2).arg(rating, 0, 'g', 4);
+        setLabelDetail(m_limitLabel, detail);
+        return;
+    }
+    if (percent && rating > 0.0) {
+        setLabelText(m_limitLabel, tr("Drive held to %1 % (about %2 W at the radio's %3 W rating)")
+                                       .arg(*percent).arg(*watts, 0, 'f', 2).arg(rating, 0, 'g', 4));
+    } else if (percent) {
+        setLabelText(m_limitLabel, tr("Drive held to %1 % (about %2 W)")
+                                       .arg(*percent).arg(*watts, 0, 'f', 2));
+    } else {
+        setLabelText(m_limitLabel, tr("Drive limit about %1 W, held once a radio is connected")
+                                       .arg(*watts, 0, 'f', 2));
+    }
+    detail += QLatin1Char(' ') + tr(
+        "The radio turns the limit into a drive percent against its rating; that is a "
+        "setting, not a measurement of its output. On a Hermes-Lite 2 the percent is linear "
+        "against 5 W while full drive makes about 5.6 W, so the output can be above the "
+        "figure, and a limit under its lowest drive step (about 0.2 W) cannot be met.");
     detail += QLatin1Char(' ') + tr("RF and tune power settings are kept; the radio writes "
                                     "the lower of the setting and the limit.");
     setLabelDetail(m_limitLabel, detail);

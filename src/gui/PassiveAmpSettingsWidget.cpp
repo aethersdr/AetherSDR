@@ -173,7 +173,8 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
     m_limitDriveCheck->setAccessibleDescription(tr(
         "While the amplifier is in line, the radio's RF and tune power are held to the lower "
         "of the maximum input and the drive that gives the band's nominal output at its "
-        "gain. Your power settings are kept and come back when the limit lifts."));
+        "gain. Your power settings are kept and come back when the limit lifts. The limit "
+        "is a drive setting, not a measurement: the radio's real output can be above it."));
     m_limitDriveCheck->setToolTip(m_limitDriveCheck->accessibleDescription());
     form->addWidget(m_limitDriveCheck, row++, 1);
     m_gainSpin = makeSpin(this, 0.1, 40, 0.1, 1, tr(" dB"), QStringLiteral("passiveAmpGainDefault"),

@@ -796,9 +796,14 @@ void TxApplet::refreshDriveCeiling()
 {
     const std::optional<int> ceiling = m_model ? m_model->driveCeilingPercent() : std::nullopt;
     QString note;
-    if (ceiling) {
-        note = QStringLiteral("Held at or under %1% (%2 W) to protect the passive amplifier's "
-                              "input. The setting is kept and comes back when the limit lifts.")
+    if (ceiling && *ceiling >= 100) {
+        note = tr("Not limited by the passive amplifier: its limit (%1 W) is at or above this "
+                  "radio's full drive.").arg(m_model->driveCeilingWatts(), 0, 'f', 2);
+    } else if (ceiling) {
+        note = tr("Drive held at or under %1% (about %2 W at the radio's rating) for the passive "
+                  "amplifier's input. That is a drive setting, not a measured output: the radio's "
+                  "real output can be above it. The setting is kept and comes back when the "
+                  "limit lifts.")
                    .arg(*ceiling).arg(m_model->driveCeilingWatts(), 0, 'f', 2);
     }
     const auto apply = [&note](QWidget* slider, QLabel* label, const QString& base) {

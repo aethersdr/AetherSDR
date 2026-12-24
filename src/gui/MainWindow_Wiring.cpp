@@ -8716,7 +8716,10 @@ void MainWindow::wireMeters()
         const bool supported = m_radioModel.isConnected()
             && m_radioModel.backendCapabilities().transmitDriveCeiling.has_value();
         m_passiveAmpModel.setRadioDriveCeiling(
-            supported, m_radioModel.transmitModel().driveCeilingPercent());
+            supported, m_radioModel.transmitModel().driveCeilingPercent(),
+            supported ? m_radioModel.backendCapabilities().txPowerMaxWattsAt(
+                            m_passiveAmpModel.txFrequencyMhz() * 1.0e6)
+                      : 0.0);
     };
     feedPassiveAmpHeldCeiling();
     connect(&m_radioModel.transmitModel(), &TransmitModel::driveCeilingChanged,

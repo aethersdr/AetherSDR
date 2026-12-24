@@ -601,7 +601,8 @@ The page has these fields:
 - **Gain**: the gain in dB on every covered band without a value of its own.
 - **Bands**: the grid's columns are **Band covered**, **Gain** and
   **Nominal output**. Untick a band the amplifier does not cover; there is no output reading
-  on it and the meters show the radio's own power. Each band can have its own
+  on it and the meters show the radio's own power, while the drive limit
+  still holds the maximum input there. Each band can have its own
   gain and its own nominal output (an amplifier rated 100 W on HF and 80 W on
   6 m, for example); **Default** uses the figure above.
 
@@ -645,9 +646,12 @@ The **Passive Amplifier** applet in the **Amplifiers** category shows:
   with its date.
 - The radio's drive against the maximum input, and the **Radio input SWR**:
   the radio's own SWR, at the amplifier input.
-- The drive limit: **Drive limited to** the limit in watts and the radio's
-  drive percent that holds it, or why drive is not limited. The tooltip gives
-  the figures it comes from.
+- The drive limit: **Drive held to** the radio's drive percent, with the
+  limit in watts at the radio's rating, or why drive is not limited (with
+  another radio connected: which radio it is set up for). At 100 % it says
+  the drive is not limited by this radio, because the limit is at or above
+  the radio's full drive. The tooltip gives the figures the limit comes from
+  and what the percent cannot promise.
 - Warnings: drive above the maximum input, output capped at the maximum
   (saturated), or output above the nominal. The first two use the highest
   forward-power sample of the last second, so a short peak shows them for
@@ -658,7 +662,7 @@ The **Passive Amplifier** applet in the **Amplifiers** category shows:
 ### The drive limit
 
 With **Limit drive to protect the amplifier input** ticked, AetherSDR holds
-the radio's drive so the amplifier input never goes above
+the radio's drive setting so the amplifier input is meant to stay at or under
 
 > drive limit on a band = the lower of the **Maximum input** and
 > nominal output ÷ 10^(gain ÷ 10)
@@ -676,21 +680,31 @@ defaults (100 W nominal, 14 dB, 5 W maximum input) that is 3.98 W: 100 W ÷
   the TUNE carrier.
 - It follows the transmit frequency, so a band change applies the new band's
   limit before the next transmission. Outside every amplifier band the
-  lowest band limit holds. On a band you unticked there is no limit.
+  lowest band limit holds. On a band you unticked the **Maximum input**
+  holds: it belongs to the amplifier's input, not to a band.
+- A lower limit applies at once, also during a transmission. A higher limit,
+  or the limit lifting, waits for the end of the transmission, so a carrier
+  on air never steps up into the amplifier.
 - It lifts, and your setting comes back exactly, when you choose **Bypass**,
   untick **Limit drive**, remove the amplifier, or connect a radio other than
-  the one it is set up for.
+  the one it is set up for. With another radio connected the applet says so
+  and names the radio the amplifier is set up for.
 - While a figure on the Peripherals page is not valid, the last valid limit
-  stays in force rather than lifting.
+  stays in force rather than lifting, also after AetherSDR restarts: the
+  page keeps your edited figures, and the last valid ones are saved beside
+  them until the figures are valid again.
 
 The radio turns the limit in watts into its own drive control, and only a
 radio that can do so is limited:
 
 - **Hermes-Lite 2**: drive percent = limit ÷ 5 W × 100, rounded down, from
-  the radio's declared 5 W rating. The HL2's drive steps are not linear in
-  watts, so the output at that percent is close to the limit, not exact:
-  for a limit below about 0.5 W (the bottom two drive steps) or above about
-  4.5 W it can be above it. Measure with a wattmeter if the margin matters.
+  the radio's declared 5 W rating. That is a drive setting, not a measured
+  output. The HL2 makes about 5.6 W at full drive and its drive steps are
+  not linear in watts, so the output at that percent can be above the
+  limit, most of all for a limit above about 4.5 W; a limit under the
+  lowest drive step (about 0.2 W) cannot be met. A limit of 5 W or more is
+  100 %: nothing is held, and the applet says so. Measure with a wattmeter
+  if the margin matters.
 - **Other radios**: not limited. The applet says **Drive not limited: this
   radio cannot be limited**; keep the drive at or under the limit yourself.
 

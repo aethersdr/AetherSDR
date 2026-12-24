@@ -634,8 +634,9 @@ void driveLimitUi()
     report("applet: limit off says so", line && line->text() == QStringLiteral("Drive not limited"),
            line ? line->text().toStdString() : std::string());
     limit->setChecked(true);
-    report("applet: limit on, no radio yet: the limit in watts",
-           line->text() == QStringLiteral("Drive limited to 3.98 W"), line->text().toStdString());
+    report("applet: limit on, no radio yet: the limit in watts, not yet held",
+           line->text() == QStringLiteral("Drive limit about 3.98 W, held once a radio is connected"),
+           line->text().toStdString());
     report("applet: the tooltip gives the figures it comes from",
            line->toolTip().contains(QStringLiteral("maximum input (5 W)"))
            && line->toolTip().contains(QStringLiteral("14.0 dB"))
@@ -643,30 +644,70 @@ void driveLimitUi()
 
     model.setConnectedRadio({QStringLiteral("hl2"), QStringLiteral("00:1C:C0:00:00:01"),
                              QStringLiteral("HL2")});
-    model.setRadioDriveCeiling(true, 79);
-    report("applet: a radio that holds it shows the percent",
-           line->text() == QStringLiteral("Drive limited to 3.98 W (79 %)"), line->text().toStdString());
+    model.setRadioDriveCeiling(true, 79, 5.0);
+    report("applet: a radio that holds it: the percent, the watts as nominal against its rating",
+           line->text() == QStringLiteral("Drive held to 79 % (about 3.98 W at the radio's 5 W rating)"),
+           line->text().toStdString());
+    report("applet: the step caveat is in the tooltip and the accessible description",
+           line->toolTip().contains(QStringLiteral("not a measurement"))
+           && line->toolTip().contains(QStringLiteral("5.6 W"))
+           && line->toolTip().contains(QStringLiteral("0.2 W"))
+           && line->accessibleDescription() == line->toolTip(), line->toolTip().toStdString());
     model.setRadioDriveCeiling(false, std::nullopt);
     report("applet: a radio with no mapping is not limited, and it says so",
            line->text() == QStringLiteral("Drive not limited: this radio cannot be limited")
            && line->toolTip().contains(QStringLiteral("3.98 W yourself")), line->text().toStdString());
-    model.setRadioDriveCeiling(true, 79);
+    model.setRadioDriveCeiling(true, 79, 5.0);
 
     PassiveAmpConfig uncovered = model.config();
     uncovered.uncoveredBands = {QStringLiteral("40m")};
     model.setConfig(uncovered);
-    report("applet: an uncovered band has no limit",
-           line->text() == QStringLiteral("Drive not limited on 40m: band not covered"),
-           line->text().toStdString());
+    model.setRadioDriveCeiling(true, 100, 5.0);
+    report("applet: an uncovered band holds the maximum input; at the radio's full drive it says "
+           "the drive is not limited",
+           line->text() == QStringLiteral("Drive not limited by this radio: the limit is at or above "
+                                          "the radio's full drive")
+           && line->toolTip().contains(QStringLiteral("does not cover"))
+           && line->toolTip().contains(QStringLiteral("5.00 W")),
+           line->text().toStdString() + " | " + line->toolTip().toStdString());
     uncovered.uncoveredBands.clear();
     model.setConfig(uncovered);
+    model.setRadioDriveCeiling(true, 79, 5.0);
 
     PassiveAmpConfig bad = model.config();
     bad.maxInputWatts = 0.0;
     model.setConfig(bad);
     report("applet: invalid figures hold the last valid limit, and say so",
-           line->text().startsWith(QStringLiteral("Drive limited to 3.98 W"))
+           line->text().startsWith(QStringLiteral("Drive held to 79 %"))
            && line->toolTip().contains(QStringLiteral("last valid limit")), line->toolTip().toStdString());
+    bad.maxInputWatts = 5.0;
+    model.setConfig(bad);
+
+    // Xiegu XPA125B figures: 5 W maximum input, 13 dB, 100 W: 5.00 W, all of the
+    // HL2's 5 W rating, which the radio writes as 100 %.
+    PassiveAmpConfig xpa = model.config();
+    xpa.maxInputWatts = 5.0;
+    xpa.defaultGain = {13.0, PassiveAmpGainSource::Datasheet, QDate()};
+    xpa.nominalWatts = 100.0;
+    model.setConfig(xpa);
+    model.setRadioDriveCeiling(true, 100, 5.0);
+    report("applet: XPA125B figures: 100 % is not called a limit",
+           std::fabs(model.driveLimitWattsNow().value_or(-1) - 5.0) < 1e-9
+           && line->text().startsWith(QStringLiteral("Drive not limited by this radio"))
+           && !line->text().contains(QStringLiteral("limited to"))
+           && !line->text().contains(QStringLiteral("held to")),
+           line->text().toStdString());
+    xpa.defaultGain = c.defaultGain;
+    model.setConfig(xpa);
+    model.setRadioDriveCeiling(true, 79, 5.0);
+
+    model.setConnectedRadio({QStringLiteral("flex"), QStringLiteral("1234-5678"),
+                             QStringLiteral("FLEX-6600")});
+    report("applet: another radio connected: not limited, and why",
+           line->text() == QStringLiteral("Drive not limited: set up for HL2, not the connected radio")
+           && !line->toolTip().isEmpty(), line->text().toStdString());
+    model.setConnectedRadio({QStringLiteral("hl2"), QStringLiteral("00:1C:C0:00:00:01"),
+                             QStringLiteral("HL2")});
 
     model.setInLine(false);
     report("applet: bypassed shows no limit line", line->isHidden() || line->text().isEmpty());
