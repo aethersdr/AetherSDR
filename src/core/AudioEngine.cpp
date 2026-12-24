@@ -1,4 +1,5 @@
 #include "AudioEngine.h"
+#include "core/SpeakerFrameQueue.h"
 #include "TxChainLatency.h"
 #include "RxChainRunner.h"
 #include "RxClientEffects.h"
@@ -1851,6 +1852,8 @@ AudioEngine::AudioEngine(QObject* parent)
     , m_clientQuindarTone(std::make_unique<ClientQuindarTone>())
     , m_txVoiceProcessor(std::make_unique<TxVoiceProcessor>())
 {
+    m_speakerQueue = std::make_shared<SpeakerFrameQueue>(this,
+        [this](const PcmFrame& frame) { feedPcmFrame(frame); });
     // Recorder-sidetone generator: always enabled at a fixed, audible level and
     // centre pan so a Client-Side QSO recording captures the operator's sent
     // CW/CWX regardless of the audible monitor's volume/enable state (#2539).
@@ -1869,7 +1872,7 @@ AudioEngine::AudioEngine(QObject* parent)
                 return;
             if (frames <= 0 || sampleRateHz <= 0) return;
             // CwDecoder::feedAudio expects 24 kHz stereo float32 — the
-            // same shape PanadapterStream::pcmFrameReady() carries on
+            // same shape the demodulated mix carries on
             // the RX side.  Decimate 48→24 by averaging consecutive
             // pairs; the sidetone is a single sine well below 12 kHz
             // so the cheap two-tap LPF is sufficient for ggmorse.  For
@@ -2799,6 +2802,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
 
 AudioEngine::~AudioEngine()
 {
+    m_speakerQueue->close();
     ShutdownTrace destructorTrace("audio.destructor");
     {
         ShutdownTrace trace("audio.dsp_initialization.join");
@@ -5086,6 +5090,16 @@ void AudioEngine::setRxDeviceRate(int rate)
         source->rxResamplerR.reset();
     }
     updateRxBufferStats();
+}
+
+void AudioEngine::postSpeakerFrame(const PcmFrame& frame)
+{
+    m_speakerQueue->push(frame);
+}
+
+void AudioEngine::setSpeakerPlaybackMuted(bool muted)
+{
+    m_speakerQueue->mute(muted);
 }
 
 void AudioEngine::feedPcmFrame(const PcmFrame& frame)

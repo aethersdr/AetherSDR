@@ -29,6 +29,7 @@
 #include "core/backends/flex/WanConnection.h"
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/flex/FlexReceiveData.h"
+#include "core/SpeakerFrameQueue.h"
 #include "core/backends/MemoryWireCodec.h"
 #include "core/backends/flex/FlexKvCarry.h"
 #include "models/ModelCapabilities.h"
@@ -62,7 +63,12 @@ FlexBackend::FlexBackend(QObject* parent)
     initializeReceiveData();
     m_networkThread = new QThread(this);
     m_networkThread->setObjectName("PanadapterStream");
-    m_panStream = new PanadapterStream(nullptr, m_receiveData);   // no parent — moved to thread
+    m_speaker = std::make_shared<SpeakerFrameQueue>(this, [this](const PcmFrame& frame) {
+        if (isConnected() && !connectionClosing()) {
+            emit audioFrameReady(frame);
+        }
+    });
+    m_panStream = new PanadapterStream(nullptr, m_receiveData, m_speaker);   // no parent — moved to thread
     m_panStream->moveToThread(m_networkThread);
     connect(m_networkThread, &QThread::started, m_panStream, &PanadapterStream::init);
     AetherSDR::startStreamThread(m_networkThread);   // High QoS; see AppActivity.h
@@ -155,8 +161,15 @@ FlexBackend::FlexBackend(QObject* parent)
     });
 }
 
+void FlexBackend::selectReceiveAudioStream(quint32 streamId)
+{
+    m_panStream->selectSpeakerStream(streamId);
+}
+
 FlexBackend::~FlexBackend()
 {
+    m_speaker->close();
+    selectReceiveAudioStream(0);
     m_wanSession.reset();
     m_lanSession.reset();
     m_receiveData->close();
@@ -1115,6 +1128,7 @@ void FlexBackend::disconnectRadio()
 
 void FlexBackend::disconnectRadio(const RadioDisconnectRequest& request)
 {
+    selectReceiveAudioStream(0);
     if (m_wanMode) { m_wanSession->disconnectRadio(request); return; }
     const quint32 keepaliveSequence = m_sequenceProvider ? m_sequenceProvider() : 0;
     const quint32 sequence = request.receiveStreamId && m_sequenceProvider ? m_sequenceProvider() : 0;

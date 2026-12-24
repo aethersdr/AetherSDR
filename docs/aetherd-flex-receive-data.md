@@ -4,14 +4,36 @@ This M4 increment implements #6873 under #3849/#5262. It moves Flex spectrum,
 waterfall, meter normalization and transport telemetry through `IRadioBackend`.
 It does not add remote streaming, a new thread, a capability, or a radio command.
 
-## Delivery and lifetime
+## Mixed speaker audio
+
+The session selects the remote receive stream confirmed for this client.
+The Flex UDP worker checks the selection before VITA reordering. Retiring
+a selection resets its reorder history and revokes the PCM producer epoch.
+Repeated confirmation preserves the cursor. A new UDP binding also starts
+a new epoch. Identical late packets after numeric ID reuse cannot be
+distinguished on the wire.
+
+The worker and desktop each post at most one wake, draining up to eight
+blocks per turn. Each queue keeps at most 32 blocks, 128 KiB of retained
+sample storage and 100 ms of audio. This accommodates a 90 ms concealment
+block or 18 typical 128-frame blocks at 24 kHz. Oldest complete blocks
+leave first on overflow. Both queues enforce the same 100 ms age limit
+from PCM production, independent of network loss and display traffic.
+
+The backend publishes the original frames on its owner thread. Recording
+and decoding observe the mix before playback mute. Muting clears pending
+playback and resuming excludes older frames still on the first hop. This
+cannot recall samples already accepted by the device. Client recording
+on Flex still requires PC Audio, even with independent Line Out demand.
+
+## Display and telemetry delivery
 
 `PanadapterStream` assembles complete frames on its existing UDP worker.
 `FlexReceiveData` owns bounded pending observations before the first Qt queued
 hop. `FlexBackend` emits typed signals on its owner thread; `RadioModel` retains
 its existing `panFeed*` signals and derived meter behavior. The native-backend
 `spectrumFrameReady`/synthesized-waterfall route stays separate. Demo's legacy
-producer and Flex audio, DAX and IQ transport stay on their existing paths.
+producer and the DAX and IQ transports stay on their existing paths.
 
 A session lease parents stream and meter-definition leases. Removal, definition
 identity/unit changes, session retirement and destruction revoke old payloads,

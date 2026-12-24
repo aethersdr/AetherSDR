@@ -39,7 +39,7 @@ for each consumer, with at most 32 live stream cursors. Inactive entries are reu
 The gate is deliberately one-sided: it refuses a frame at or behind the cursor and
 admits one ahead of it. A forward gap means the consumer missed frames, which every
 consumer that can be detached from a running producer does legitimately — playback
-mute detaches the Flex speaker feed and short-circuits the seam-backend feed while
+mute clears and gates the queued speaker feed while
 the producer keeps counting. Because a cursor only advances on an accepted frame,
 refusing that gap would strand the consumer behind a live epoch with no way back,
 silencing RX until the next reconnect. Replay protection comes from the backward
@@ -61,7 +61,7 @@ Fixed-rate consumers unwrap at the receiving callback, after queued delivery.
 
 | Producer / route | A1 adapter and retained behavior |
 |---|---|
-| Flex LAN float/reduced-bandwidth/Opus | `PanadapterStream` publishes typed speaker PCM after the existing decode/concealment. Float alignment/finiteness is checked before concealment history. DAX registration owns revocable per-stream tokens. |
+| Flex LAN float/reduced-bandwidth/Opus | `PanadapterStream` publishes the selected speaker mix via `FlexBackend` after decode and concealment. Stream replacement, encoding changes and UDP rebinding revoke old PCM. Float alignment/finiteness is checked before concealment history. DAX registration owns revocable per-stream tokens. |
 | Hermes-Lite | The current DSP instance is checked before accepting queued worker output. Per-slice validation precedes the existing mixer. Its unity fast path, gain/balance, alignment and sum/clamp behavior stay unchanged. |
 | ANAN | `AnanRxDsp` tags its actual configured output rate before worker-to-owner delivery and revokes old tokens on channel installation. The production backend still requests 24 kHz, with the existing single-receiver speaker and slice outputs. |
 | Icom | The current session instance is checked; malformed/nonfinite mono input is refused before the existing 48 kHz mono to 24 kHz stereo converter. |
@@ -75,8 +75,8 @@ refuse further publication from retired streams. `RadioModel` retires them befor
 backend teardown and uses the same guarded PCM bindings for production and test
 injection. No new backend-family decision is introduced.
 
-The existing single-producer choices remain: Flex stream playback, backend-owned
-speaker playback, and the simulator's existing direct speaker route. The normalized
+Flex and the other radio backends use the model relay for speaker playback.
+The simulator alone feeds the engine directly. The normalized
 `rxDemodAudioReady` bus remains a separate subscriber for recording/CW/RTTY. Per-slice
 TCI/AetherClock, Flex DAX/RADE and concurrent Kiwi routes retain their attribution.
 Every production route uses the typed signals. `PanadapterStream`'s byte-valued

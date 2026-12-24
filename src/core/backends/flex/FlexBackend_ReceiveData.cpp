@@ -24,6 +24,7 @@ void FlexBackend::initializeReceiveData()
 
 void FlexBackend::retireReceiveData()
 {
+    selectReceiveAudioStream(0);
     if (!m_receiveData->sessionLease()) { return; }
     ++m_receiveBinding;
     m_receiveData->retire();

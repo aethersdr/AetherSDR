@@ -250,22 +250,17 @@ and Demo's synthetic lifecycle retain their distinct existing routes.
 
 ## In-process audio and spectrum — one route each
 
-`IRadioBackend::audioFrameReady` has two possible routes to
-`AudioEngine::feedPcmFrame` — the `RadioModel::backendAudioFrameReady` relay,
-and a direct connect in `wireBackendSeam()`. `FlexBackend` never emits
-`audioFrameReady` (audio rides `PanadapterStream`/VITA-49), so reasoning that
-holds for Flex does not hold for an in-process backend.
+The mixed speaker feed uses `IRadioBackend::audioFrameReady`. Flex selects
+the owned stream after an allocation or restored status. Its UDP decoder
+publishes to a bounded queue on the backend owner thread. The model relays
+the same frames to playback and to the recorder/decoder bus. DAX and IQ
+remain separate. See [Flex receive data](../aetherd-flex-receive-data.md).
 
-**The two gates have opposite senses and are deliberately named apart — do not
-merge them.** The relay's gate is `MainWindow::backendFeedsEngineDirectly()`
-(`dynamic_cast<SimBackend*>`, `MainWindow_Session.cpp`): sim feeds the engine
-itself, so the relay returns early for sim and for nobody else. The direct
-connect in `wireBackendSeam()` is sim-only for the same reason, and *that* is
-the site whose gate belongs on "does this backend own its RX audio"
-(`MainWindow.cpp`). An HL2 is `ownsRxAudio() == true` **and** needs the relay,
-so delegating the relay to `backend()->ownsRxAudio()` silences HL2.
-`Qt::UniqueConnection` does **not** protect either site (two different
-signals at the relay; a lambda connect at `wireBackendSeam()`).
+Demo alone feeds `AudioEngine::feedPcmFrame` directly in `wireBackendSeam()`.
+The desktop relay skips Demo via `backendFeedsEngineDirectly()`. Flex and HL2
+both own their speaker audio and still need that relay. A second path would
+duplicate playback. Client recording policy depends on whether the feed
+requires PC Audio, independently of which backend supplies the frames.
 
 Spectrum has one producer and one path: `spectrumFrameReady` is consumed by
 `RadioModel::onBackendSpectrumFrame` and re-emitted on the neutral `panFeed`
