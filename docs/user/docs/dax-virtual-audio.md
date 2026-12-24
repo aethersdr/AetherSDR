@@ -93,7 +93,7 @@ When the stream exists but reads **Not selected**, AetherSDR does not select it 
 
 To see which step is missing when audio is sent and no power comes out, read `txChain` in the automation bridge's `get daxtx`, or `tx_chain` in the report from **Help → Slice Troubleshooting…**. It names the first missing stage: no stream, not selected (and which client holds it), the radio's DAX source off while transmitting, the radio in receive, or the most recent audio not being sent, with the reason. If a DAX source change is pending, the report shows the last value received from the radio. WSPR requires the radio's DAX source. In a multi-client session, traffic from another TCI client leaves the transmitting client's last fault visible.
 
-On Linux and macOS, `dax_tx_mode_off` means the bridge received audio while the engine's DAX TX mode was off, or the mode switched off before the engine handled it. Check `audio_devices.dax_tx_mode` in the report. TCI restores the previous mode unless another change has taken precedence. A `rade_active` count means RADE owned transmit audio. RADE's own audio determines the verdict. A `tci_active` count means a TCI client was sending transmit audio for the current transmission, so audio played into the DAX TX device was not sent. It is sent again about 200 ms after the TCI client's audio stops. The TCI client's audio determines the verdict. The counters include earlier transmissions and receive time, while the verdict covers only the current transmission.
+On Linux and macOS, `dax_tx_mode_off` means the bridge received audio while the engine's DAX TX mode was off, or the mode switched off before the engine handled it. Check `audio_devices.dax_tx_mode` in the report. TCI restores the previous mode unless another change has taken precedence. A `rade_active` count means a [RAD2](./rade-digital-voice.md) slice was the TX slice, so audio played into the DAX TX device was not sent. It does not affect the verdict. A `tci_active` count means a TCI client was sending transmit audio for the current transmission, so audio played into the DAX TX device was not sent. It is sent again about 200 ms after the TCI client's audio stops. The TCI client's audio determines the verdict. The counters include earlier transmissions and receive time, while the verdict covers only the current transmission.
 
 ### Wiring WSJT-X (Linux and macOS)
 
@@ -188,7 +188,7 @@ The program sends to the wrong device, the TX slice is in a voice mode, or the w
 3. With the radio idle and your local TX slice selected, click the **TX stream** toggle. Wait for **Selected** without **Audio blocked**, then initiate a new transmission in your program.
 4. If taking is disabled, read its tooltip for the current reason. Resolve an active transmission or profile load before requesting a handoff.
 
-On a FlexRadio, **MOX** or a PTT footswitch can key a DIGU or DIGL slice. With DAX enabled in the radio's TX settings, the radio uses its selected DAX TX stream. With DAX disabled, it uses the configured mic input. On other radios, the DIGU/DIGL voice preflight still applies, with RADE digital voice exempt.
+On a FlexRadio, **MOX** or a PTT footswitch can key a DIGU or DIGL slice. With DAX enabled in the radio's TX settings, the radio uses its selected DAX TX stream. With DAX disabled, it uses the configured mic input. On other radios, the DIGU/DIGL voice preflight still applies.
 
 ### A DAX row is missing
 

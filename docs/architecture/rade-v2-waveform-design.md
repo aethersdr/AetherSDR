@@ -28,7 +28,7 @@ build time. The callsign channel is FreeDV's own implementation from `freedv-bac
 is behind `ENABLE_RADE_V2`. The implementation PR turns it on by default, which turns V1 off in
 every build: the hard cut from V1 to V2 (§6 decision 6).
 
-The scope is Flex only, which is where V1 is today. The work is layered so that the codec and the
+The scope is Flex only, as V1 was. The work is layered so that the codec and the
 `RAD2` controller know nothing about Flex, and the backend seam they use is not RADE-specific. A
 second backend could host `RAD2` by implementing that seam, with no change to the codec.
 
@@ -56,23 +56,23 @@ second backend could host `RAD2` by implementing that seam, with no change to th
 
 ## 3. Background
 
-### 3.1 RADE V1 today, and why V2 does not copy it
+### 3.1 How RADE V1 worked, and why V2 does not copy it
 
-RADE V1 is not a radio mode. Activating it sets the slice to `DIGU` or `DIGL`, **mutes the
-slice**, takes the slice's audio from DAX, decodes it in `RADEEngine`, and plays the result
-through a dedicated buffer mixed into the speaker output. That has three costs, all seen on
-hardware:
+RADE V1, removed when V2 replaced it (§14), was not a radio mode. Activating it set the slice to
+`DIGU` or `DIGL`, **muted the slice**, took the slice's audio from DAX, decoded it in `RADEEngine`, and
+played the result through a dedicated buffer mixed into the speaker output. That had three costs, all
+seen on hardware:
 
-- **Two modes at once.** The radio, other clients and anything that reads the slice see `DIGU`.
-  AetherSDR shows RADE.
-- **A muted slice.** The slice mute is a radio-side, shared, persisted control. V1 saves and
-  restores it across about six exit paths, and a missed restore leaves the slice muted for every
+- **Two modes at once.** The radio, other clients and anything that read the slice saw `DIGU`.
+  AetherSDR showed RADE.
+- **A muted slice.** The slice mute is a radio-side, shared, persisted control. V1 saved and
+  restored it across about six exit paths, and a missed restore left the slice muted for every
   client.
 - **A second audio path.** A private buffer, resampler and mix branch in the audio hot path. The
-  slice's own volume and mute do not govern it, and other clients hear only modem tone.
+  slice's own volume and mute did not govern it, and other clients heard only modem tone.
 
-These are structural to tapping a mode the radio does not know about. V2 is therefore a new
-engine and a new mode, not a change to V1.
+These are structural to tapping a mode the radio does not know about. V2 was therefore built as a
+new engine and a new mode, not as a change to V1.
 
 ### 3.2 What changed in RADE V2
 
@@ -179,9 +179,9 @@ Each decision cites the measurement or source that settles it.
    digital-voice modes can be registered at once, so `RAD2`, registered from connect to disconnect,
    does not block D-STAR. One slice in total can be in a digital-voice mode at a time (§16 Q13).
 6. **V2 replaces V1, as in FreeDV 3.0.0.** V1 and V2 cannot be linked into one binary (§11), so a
-   build has one or the other and no shipped build has both. The implementation PR makes the cut by
-   turning `ENABLE_RADE_V2` on by default, **and deletes V1's code in the same PR, in its own
-   commits** (RFC #8112 ruling), so unbuilt V1 code never lands on `main` (§14). Operators who need
+   build could only have one or the other. The implementation PR makes the cut by turning
+   `ENABLE_RADE_V2` on by default, **and deletes V1's code in the same PR, in its own commits** (RFC
+   #8112 ruling), so unbuilt V1 code never lands on `main` (§14). Operators who need
    V1 stay on the last release that has it, as FreeDV points V1 users to 2.4.x.
 7. **The codec and the transport meet at a typed seam on `IRadioBackend`**: `WaveformSpec`,
    `WaveformSessionRequest`, `WaveformSessionEvent`, `WaveformRxBlock` and three signals. The seam
@@ -200,7 +200,7 @@ Each decision cites the measurement or source that settles it.
 11. **LAN only, by choice.** `RAD2` is offered on a LAN connection, which includes a VPN to the
     radio's network: a Tailscale subnet router, WireGuard and similar VPNs give a remote station a LAN-like
     connection, and §10.8 measured the return path over one. It is not offered over SmartLink.
-    V1 does run over SmartLink, because it rides DAX, so this is a trade-off, made deliberately:
+    V1 did run over SmartLink, because it rode DAX, so this is a trade-off, made deliberately:
     - **The waveform provider is the point of this design.** Hosting `RAD2` through the radio's
       waveform API removes V1's DAX hooks and clutter: the muted slice, the DAX TX stream, the PTT
       intercept layers, and decoded audio outside the radio's own path (§3.1). The interface that
@@ -439,8 +439,7 @@ this radio host a client waveform?"
   `tests/verify_rade_v2_backend_boundary.cmake`). It strips comments before matching, fails if it
   scans no files, and is not gated on `ENABLE_RADE_V2`, so it catches a commit that turns the
   feature off and leaves the coupling behind. Any spelling counts, strings included, so the
-  backend's log categories are `aether.flex.waveform`, `.rx` and `.tx`. The one exception is
-  V1's `DaxConsumer::Rade` in `PanadapterStream`, which goes when V1 does.
+  backend's log categories are `aether.flex.waveform`, `.rx` and `.tx`. There are no exceptions.
 - **Nothing above the seam includes the Flex waveform classes.** They are tagged `vendor(flex)` in
   the touchpoint manifest, and the engine-boundary check enforces it.
 
@@ -643,7 +642,7 @@ addition.
 
 ### 9.3 FreeDV Reporter
 
-RADE V1 reports to the public FreeDV Reporter map (`FreeDvClient`, PR #2173). **V2 reports in the
+RADE V1 reported to the public FreeDV Reporter map (`FreeDvClient`, PR #2173). **V2 reports in the
 implementation PR.** V2 replaces V1 there (§6 decision 6), so leaving it out would take reporting
 away from every RADE operator, and nothing now blocks it:
 
@@ -1652,15 +1651,15 @@ audio.
   tests. macOS builds with it, but no `RAD2` test has run there (§17).
 - **The Flex provider** is written from the public `waveform-sdk` (LGPL-3.0, read and not linked),
   FlexRadio's published waveform glue, read for the protocol (§4), and observed wire behaviour. No
-  code from `smartsdr-dsp` or from any binary is used (Principle IV). `THIRD_PARTY_LICENSES` and each tree's `AETHER_VENDORING.md`
-  record provenance.
+  code from `smartsdr-dsp` or from any binary is used (Principle IV). Each tree's `AETHER_VENDORING.md`
+  records provenance, and `THIRD_PARTY_LICENSES` covers the codec, the KISS FFT inside it and the text
+  channel.
 
 **V1 and V2 cannot be linked together.** Both trees define `rade_open`, `rade_tx`, `rade_rx` and
-the `rade_text_*` callsign functions, so linking both is a duplicate-symbol error. `ENABLE_RADE_V2=ON`
-therefore does not build V1, and the configure output says so. `ENABLE_RADE` itself is left as the
-operator set it (the build reads a derived `AETHER_BUILD_RADE_V1`). Making them coexist is not
-planned: V2 replaces V1 (§6 decision 6), so the collision disappears when V1 is deleted. From then
-on `-DENABLE_RADE_V2=OFF` means a build with no RADE; until then it still brings V1 back.
+the `rade_text_*` callsign functions, so linking both was a duplicate-symbol error. Deleting V1
+(§14) ended that. `ENABLE_RADE_V2` is now the only option that decides whether RADE is built, and
+`-DENABLE_RADE_V2=OFF` means a build with no RADE. `ENABLE_RADE`, `RADE_WAV_TAP` and `RADE_TAP_DIR` no
+longer exist; configure says so once to a build directory that still has them, then drops them.
 
 **CPU dispatch.** Every V2 `rade_c` source does `#include "config.h"` unconditionally. Early
 in development that include found Mosquitto's `config.h`, so the V2 sources compiled without Opus's
@@ -1714,6 +1713,7 @@ a radio driver that already knows about RADE.
 | `mode_filter_presets_test` | `RAD2` widths and their limits (§10.3 item 7) |
 | `cat_freedv_mode_tokens_test`, `memory_field_values_test`, `slice_model_letter_test`, `stored_control_routing_test` | `RAD2` in the CAT, TCI and memory mode tables (§10.4) |
 | `tx_operation_integration_test`, `voice_keyer_tx_route_test` | The TCI and voice keyer unkeys that must not wait (§9) |
+| `rade_phase_renorm_test` | Neither the band-pass filter nor the V2 receiver lets its phase drift in amplitude (§14) |
 | `rade_v2_tap_test` | The bench WAV taps: ring behaviour and sample alignment. Built in OFF configurations too, by design |
 | `rade_v2_backend_boundary_test` | §7.2: no RADE in `src/core/backends/`. Not gated on `ENABLE_RADE_V2` |
 
@@ -1766,7 +1766,8 @@ changes, and it is not evidence for or against a build change.
     The presets have not been tried in the running app either.
 13. **V2 with `AETHER_SHARED_CORE=ON`**, built by hand. The scheduled sanitizer jobs use that
     combination and nobody has built it. They do not run on PRs.
-14. **V1 deleted** (§14), then every platform built again.
+14. **Every platform built again after the V1 deletion**, with V2 on and with `ENABLE_RADE_V2=OFF`. The
+    deletion itself is done (§14).
 15. **Installer, AppImage, Flatpak and DMG sizes** (§17).
 16. **Done:** the voice keyer and TCI disconnect unkeys abort instead of waiting (§9), each with a test.
 17. **The `docs/agents/backends.md` checklist**, item by item on the merge base and the head, with any
@@ -1780,25 +1781,26 @@ changes, and it is not evidence for or against a build change.
    Windows and Linux builds with V2 on, on Opus 1.6.1 (§17).
 2. **Done: RFC #8112**, approved with conditions on 2026-12-22.
 3. **The implementation PR makes the cut, opened as a draft.** `ENABLE_RADE_V2` defaults ON,
-   which turns V1 off, so every existing CI and packaging job then builds V2 and none builds V1.
+   so every existing CI and packaging job builds V2.
    The PR also replaces the RADE V1 user documentation with `RAD2`'s, and reports `RAD2` to FreeDV
    Reporter (§9.3).
-4. **The same PR deletes V1's code, in its own commits**, so it can be reviewed apart from the new
-   code: `RADEEngine`, `third_party/radae`, V1's DAX tap, its slice muting and PTT intercept layers,
-   and the V1-only UI paths. Two things need care:
-   - **Opus outlives V1.** SmartLink's compressed audio uses it too, and V2's build includes its
-     recipe from `third_party/radae/cmake/BuildOpus.cmake`, which has to move first.
-   - **V1's own tools go with it**, `rade_demod_wav` among them. **`rade_phase_renorm_test` stays** and
-     moves to V2's headers. Its filter case covers `rade_bpf.c`, which V2's receiver also uses; its
-     other case covers only the V1 receiver, which `rade_c` still ships. Until then a V2 build
-     compiles it with V1's `rade_rx.h` against V2's code, and it crashes on Windows.
+4. **Done: the same PR deletes V1's code, in its own commits**, so it can be reviewed apart from the
+   new code: `RADEEngine`, `third_party/radae`, V1's DAX tap, its slice muting and PTT intercept layers,
+   and the V1-only UI paths. Two things outlived it:
+   - **The Opus recipe**, now `third_party/opus-rade/cmake/BuildOpus.cmake`. SmartLink's compressed
+     audio uses Opus too.
+   - **`rade_phase_renorm_test`**, ported to V2. It checks that neither the band-pass filter
+     (`rade_bpf.c`) nor the V2 receiver (`rade_rx_v2.c`) lets its phase drift in amplitude.
 5. **Workflow changes.**
    - `system-libs-canary.yml` gets `-DENABLE_RADE_V2=OFF` and nothing else. Approved. Without it the
      job would build vendored V2.
-   - `codeql.yml` builds `rade_demod_wav` by name, a V1 tool the V2 build does not declare. It has to
-     drop that target, and the branch lists the two V2 offline tools instead. **Not yet approved:**
+   - `codeql.yml` on `main` builds `rade_demod_wav` by name, a V1 tool that no longer exists. The branch
+     drops that target and lists the two V2 offline tools instead. **Not yet approved:**
      the ruling asks for a separate OK for any other workflow change. CodeQL does not run on PRs, so
      the PR's own checks would not show the breakage.
+   - **Left alone, for the same reason:** `system-libs-canary.yml` still passes `-DENABLE_RADE=OFF`, which
+     now does nothing, and a comment in `sanitizers.yml` names the Opus recipe's old path. Neither
+     breaks a job.
 6. **Before it leaves draft:** the items owed in §13.
 7. **Follow-ups, each its own PR:** `RAD2` through the in-radio Tailscale service (§16 Q15); LSB if
    operators need it (§16 Q10).
@@ -1810,7 +1812,7 @@ No CHANGELOG entry (release prep writes those). The RADE user page,
 
 ## 15. Alternatives considered
 
-- **Tap DAX, as V1 does.** Rejected: it needs the slice muted, a second audio path, and a mode the
+- **Tap DAX, as V1 did.** Rejected: it needs the slice muted, a second audio path, and a mode the
   radio does not know about (§3.1).
 - **Render decoded speech locally.** Rejected: it is the second audio path, slice controls would not
   govern it, and other clients would hear nothing. Its one advantage, a believed bandwidth cap on
@@ -1923,14 +1925,14 @@ feature (§7.2a). Nothing in the engine, the controller, the seam or the transpo
 APIs beyond Qt networking. The platform risk is in toolchains: the vendored C and C++, and the
 Opus patch, compiled by each platform's compiler and linker.
 
-The `OFF` column was taken while `OFF` still built V1. Once V1 is deleted, `OFF` is a build with no
-RADE and has to be built again.
+**These results are from before V1 was deleted.** `OFF` still built V1 then; it is now a build with no
+RADE. Both columns have to be built again (§13 item 14).
 
 | Platform | `ENABLE_RADE_V2=ON` | `ENABLE_RADE_V2=OFF` |
 |---|---|---|
 | Windows, MSVC | built and tested (manually), with Opus 1.6.1 | built and tested (manually) before Opus 1.6.1; since then the V1 and Opus sources compile, not linked or run |
-| Linux, GCC 16 | built and tested (manually), with Opus 1.6.1 | built and tested (manually) before Opus 1.6.1; with it, every target builds and links. The V1 tool `rade_demod_wav` runs on a silent file; V1 decoding has not been retested |
-| macOS, Apple Clang | Apple Silicon: the app builds in CI, with Opus 1.6.1; no `RAD2` test run and the app not started. Intel and a DMG: not built | built by today's CI; after the flip no macOS job builds it (the only `OFF` job is the Linux system-libraries canary) |
+| Linux, GCC 16 | built and tested (manually), with Opus 1.6.1 | built and tested (manually) before Opus 1.6.1; with it, every target builds and links. The app and six tests were last built and passed with `OFF` on 2026-12-23 |
+| macOS, Apple Clang | Apple Silicon: the app builds in CI, with Opus 1.6.1; no `RAD2` test run and the app not started. Intel and a DMG: not built | no macOS job builds it (the only `OFF` job is the Linux system-libraries canary) |
 
 - **Last full runs, 2026-12-22, on the branch rebased onto `main`:** Linux (GCC 16.2, Qt 6.12), 23 of
   23 selected tests with V2 on, and a clean build of every target with V2 off; Windows (MSVC,
