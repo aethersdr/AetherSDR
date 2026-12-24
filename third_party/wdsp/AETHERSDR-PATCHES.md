@@ -632,22 +632,38 @@ private to `wcpAGC.c` and `loadWcpAGC()` static, and exports only
 `setMaxGain_wcpagc` and `setRun_wcpagc` on the object; attack, decay and hang
 are reachable only as `SetTXALeveler*` properties that index `txa[channel]`.
 
-The patch adds `setAttack_wcpagc`, `setDecay_wcpagc` and `setHang_wcpagc`,
-the bodies of `SetTXALevelerAttack`, `SetTXALevelerDecay` and
-`SetTXALevelerHang` without `unit_open()` and the `csDSP` section, taking
-seconds instead of whole milliseconds, with the same ranges (attack
-1..10 ms, decay 1 ms..100 s, hang 0..100 s). `setHang_wcpagc` also sets
-`hang_enable`, which `SetTXALevelerHang` leaves at create_txa's 0. It adds
-two readouts: `getAttackBuffsize_wcpagc`, the look-ahead delay in samples,
-and `getMult_wcpagc`, the multiplier `xwcpagc()` applies from its current
-envelope. All five are declared in `wcpAGC.h` under an `AetherSDR patch 29`
-marker.
+The patch adds `setAttack_wcpagc`, `setDecay_wcpagc` and `setHang_wcpagc`.
+Each body is its property's body (`SetTXALevelerAttack`,
+`SetTXALevelerDecay`, `SetTXALevelerHang`) without `unit_open()`, the
+`txa[channel].leveler.p` lookup and the `csDSP` section, statement for
+statement: whole milliseconds through the same `txagc_ms()` clamps (attack
+1..10 ms, decay 1..100000 ms, hang 0..100000 ms). They sit after
+`SetTXALevelerHang`, because `txagc_ms()` is defined just above the TXA
+properties. `ClientLeveler` rounds its times to whole milliseconds to match.
+
+Three more functions have no TXA twin. `setHangEnable_wcpagc` sets
+`hang_enable`, which no TXA property reaches and create_txa leaves at 0, so a
+standalone block can hold its gain. `getAttackBuffsize_wcpagc` reads the
+look-ahead delay in samples, and `getMult_wcpagc` the multiplier `xwcpagc()`
+applies from its current envelope. All six are declared in `wcpAGC.h` under
+an `AetherSDR patch 29` marker.
 
 Locking is the caller's; `ClientLeveler` calls them on the thread that
 processes the block. Every TXA and RXA property is unchanged.
 
-Covered by `client_leveler_test` (real audio through `ClientLeveler`: maximum
-gain, attack, decay, hang, the latency it reports and the gain readout).
+The same two checks as patch 28 keep the setters in step:
+`tools/check_wdsp_patch_twins.py` compares each setter's body with its twin's,
+and `wdsp_patch_parity_test` runs a TXA channel's leveler and a
+`ClientLeveler` with the same maximum gain, attack and decay through a loud
+tone and then a quiet one. It requires their gain to agree within 0.5 dB at
+rest and within 1 dB along the recovery, where the decay shows (the TXA
+`LVLR_GAIN` meter against `getMult_wcpagc`). It also requires that applying
+maximum gain, attack, decay and hang on the audio thread allocates nothing in
+WDSP.
+
+`client_leveler_test` covers the rest with real audio through
+`ClientLeveler`: maximum gain, attack, decay, hang, the latency it reports and
+the gain readout.
 
 Drop any function a future release provides itself.
 

@@ -45,6 +45,9 @@ TWINS: list[tuple[int, str, str, str, tuple[str, ...]]] = [
     (28, "cfcomp.c", "setPrecomp_cfcomp", "SetTXACFCOMPPrecomp", ()),
     (28, "cfcomp.c", "setPeqRun_cfcomp", "SetTXACFCOMPPeqRun", ()),
     (28, "cfcomp.c", "setPrePeq_cfcomp", "SetTXACFCOMPPrePeq", ()),
+    (29, "wcpAGC.c", "setAttack_wcpagc", "SetTXALevelerAttack", ()),
+    (29, "wcpAGC.c", "setDecay_wcpagc", "SetTXALevelerDecay", ()),
+    (29, "wcpAGC.c", "setHang_wcpagc", "SetTXALevelerHang", ()),
 ]
 
 C_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)

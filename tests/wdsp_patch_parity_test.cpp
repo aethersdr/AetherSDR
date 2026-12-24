@@ -15,6 +15,7 @@
 // Offline, socket-free, no radio.
 
 #include "core/ClientCfc.h"
+#include "core/ClientLeveler.h"
 #include "core/backends/hl2/Hl2TxDsp.h"
 #include "core/dsp/WdspChannel.h"
 
@@ -25,9 +26,11 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 using AetherSDR::ClientCfc;
+using AetherSDR::ClientLeveler;
 using AetherSDR::hl2::Hl2TxDsp;
 
 namespace {
@@ -219,11 +222,129 @@ void cfcParity()
           static_cast<double>(after - before));
 }
 
+// ------------------------------------------------------------ leveler (patch 29)
+
+// A loud tone, then a quiet one: the leveler holds the loud one down, then
+// recovers at its decay. Patch 29's setters set the timing, so the gain is
+// compared along the recovery, not only at rest. Not create_txa's values.
+constexpr double kLvlrMaxGainDb = 12.0;
+constexpr int kLvlrAttackMs = 5;
+constexpr int kLvlrDecayMs = 150;
+
+// 0.5 for `split` seconds, then 0.03.
+std::vector<float> step(double seconds, double split, double rate)
+{
+    std::vector<float> x(static_cast<std::size_t>(seconds * rate) / 512 * 512);
+    for (std::size_t n = 0; n < x.size(); ++n) {
+        const double t = static_cast<double>(n) / rate;
+        x[n] = static_cast<float>((t < split ? 0.5 : 0.03) * std::sin(2.0 * kPi * 1000.0 * t));
+    }
+    return x;
+}
+
+// The value of a (time, dB) trace at `t`, interpolated.
+double at(const std::vector<std::pair<double, double>>& trace, double t)
+{
+    for (std::size_t i = 1; i < trace.size(); ++i) {
+        if (trace[i].first >= t) {
+            const auto& [t0, v0] = trace[i - 1];
+            const auto& [t1, v1] = trace[i];
+            return v0 + (v1 - v0) * (t - t0) / (t1 - t0);
+        }
+    }
+    return trace.empty() ? 0.0 : trace.back().second;
+}
+
+void levelerParity()
+{
+    WdspChannel::TxVoiceStages stages;
+    stages.leveler.enabled = true;
+    stages.leveler.maxGainDb = kLvlrMaxGainDb;
+    stages.leveler.attackMs = kLvlrAttackMs;
+    stages.leveler.decayMs = kLvlrDecayMs;
+    auto txa = openTxa(stages);
+    if (!txa) {
+        return;
+    }
+    ClientLeveler lev;
+    lev.prepare(kDsp);
+    lev.setMaxGainDb(static_cast<float>(kLvlrMaxGainDb));
+    lev.setAttackMs(static_cast<float>(kLvlrAttackMs));
+    lev.setDecayMs(static_cast<float>(kLvlrDecayMs));
+    lev.setHangMs(0.0f);
+    lev.setEnabled(true);
+
+    constexpr double kSeconds = 3.0;
+    constexpr double kSplit = 1.5;
+    std::vector<std::pair<double, double>> txaTrace, clientTrace;
+    std::size_t txaIn = 0;
+    const std::size_t txaBlock = txa->config().inputBlockSize;
+    feedTxa(*txa, step(kSeconds, kSplit, kTxaIn), [&] {
+        txaIn += txaBlock;
+        // TXA's leveler-gain meter reads the gain negated (-12 dB at a
+        // 12 dB ceiling).
+        txaTrace.emplace_back(static_cast<double>(txaIn) / kTxaIn,
+                              -txa->txMeter(WdspChannel::TxMeter::LevelerGain));
+    });
+    std::size_t clientIn = 0;
+    feedClient(lev, step(kSeconds, kSplit, kDsp), [&] {
+        clientIn += 480;
+        clientTrace.emplace_back(static_cast<double>(clientIn) / kDsp, lev.gainDb());
+    });
+
+    // The TXA trace lags by the channel's buffering, so each trace's recovery
+    // is timed from where it starts: the first point 0.5 dB above its gain
+    // at rest on the loud tone.
+    auto onset = [&](const std::vector<std::pair<double, double>>& trace) {
+        const double rest = at(trace, kSplit - 0.1);
+        for (const auto& [t, v] : trace) {
+            if (t > kSplit - 0.05 && v > rest + 0.5) {
+                return t;
+            }
+        }
+        return kSeconds;
+    };
+    const double txaOnset = onset(txaTrace);
+    const double clientOnset = onset(clientTrace);
+    check(txaOnset - clientOnset >= 0.0 && txaOnset - clientOnset < 0.1,
+          "leveler: the TXA channel's recovery starts within 100 ms of the client's",
+          txaOnset - clientOnset);
+    const double txaRest = at(txaTrace, kSplit - 0.1);
+    check(txaRest > 3.0 && txaRest < kLvlrMaxGainDb - 3.0, "leveler: the loud tone is held down",
+          txaRest);
+    check(std::fabs(at(clientTrace, kSplit - 0.1) - txaRest) <= 0.5,
+          "leveler: client gain on the loud tone within 0.5 dB of the TXA channel's",
+          at(clientTrace, kSplit - 0.1) - txaRest);
+    for (double dt : {0.02, 0.05, 0.1, 0.2}) {
+        const double txaDb = at(txaTrace, txaOnset + dt);
+        const double clientDb = at(clientTrace, clientOnset + dt);
+        check(std::fabs(clientDb - txaDb) <= 1.0,
+              "leveler: client gain within 1 dB of the TXA channel's " + std::to_string(int(dt * 1000))
+                  + " ms into the recovery (TXA " + std::to_string(txaDb) + ", client "
+                  + std::to_string(clientDb) + ")",
+              clientDb - txaDb);
+    }
+    check(std::fabs(at(clientTrace, kSeconds - 0.1) - at(txaTrace, kSeconds - 0.1)) <= 0.5,
+          "leveler: both reach the same ceiling on the quiet tone", at(txaTrace, kSeconds - 0.1));
+
+    // Settings applied on the audio thread allocate nothing inside WDSP.
+    const auto before = WdspChannel::threadAllocationSequenceForTest();
+    lev.setMaxGainDb(6.0f);
+    lev.setAttackMs(8.0f);
+    lev.setDecayMs(900.0f);
+    lev.setHangMs(250.0f);
+    feedClient(lev, step(0.2, 0.1, kDsp), [] {});
+    const auto after = WdspChannel::threadAllocationSequenceForTest();
+    check(after == before, "leveler: applying max gain, attack, decay and hang allocates nothing in WDSP",
+          static_cast<double>(after - before));
+}
+
 }  // namespace
 
 int main()
 {
     cfcParity();
+    levelerParity();
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
