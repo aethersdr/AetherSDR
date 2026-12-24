@@ -14,7 +14,7 @@ class RadioModel;
 
 // Help → Support & Diagnostics: per-module diagnostic logging and the log
 // file, in a short-lived canon window (RFC #6226, #7051). The static
-// fileIssue() / resetSettings() flows live here too but open their own boxes.
+// fileIssue() / resetSettings() flows live here too but open their own windows.
 class SupportDialog : public CanonWindow {
     Q_OBJECT
 

@@ -33,6 +33,7 @@ public:
     explicit FlexReceiveData(Wake wake);
     ~FlexReceiveData();
     void begin();
+    void rebind();
     void retire();
     void close();
     void clearStreams();

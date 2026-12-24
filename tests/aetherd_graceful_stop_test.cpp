@@ -1,12 +1,48 @@
+#include "aetherd/GracefulStop.h"
+
+#include <QCoreApplication>
+#include <QTimer>
+
+#include <chrono>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+
+int main(int argc, char* argv[])
+{
+    // A console break reaches every process sharing the console. Detach this
+    // test from its runner and require a private console before sending one.
+    FreeConsole();
+    if (!AllocConsole()) {
+        return 1;
+    }
+    DWORD pid = 0;
+    if (GetConsoleProcessList(&pid, 1) != 1 || pid != GetCurrentProcessId()) {
+        return 1;
+    }
+
+    QCoreApplication app(argc, argv);
+    const AetherSDR::aetherd::GracefulStop stop(app, std::chrono::seconds(5));
+    QTimer::singleShot(0, [] {
+        if (!GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0)) {
+            QCoreApplication::exit(1);
+        }
+    });
+    QTimer::singleShot(10000, [] { QCoreApplication::exit(1); });
+    // A normal exit requires the destructor to release the waiting handler
+    // before its grace period expires and Windows takes the default action.
+    const int result = app.exec();
+    return result == 0 && stop.stopRequested() ? 0 : 1;
+}
+
+#else
 // aetherd's stop signals (POSIX): the first SIGTERM/SIGINT ends the process
 // through a normal quit, so teardown releases the radio; a second one, or a loop
 // that never gets to quit within the grace period, dies by the signal as before.
 // The real daemon is checked end to end, the escalation paths in child processes
 // of this test (they cannot be timed against a daemon that quits in milliseconds).
 #include "TestSettingsProfile.h"
-#include "aetherd/GracefulStop.h"
 
-#include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
 #include <QElapsedTimer>
@@ -16,9 +52,7 @@
 #include <QProcessEnvironment>
 #include <QStandardPaths>
 #include <QTemporaryDir>
-#include <QTimer>
 
-#include <chrono>
 #include <csignal>
 #include <cstdio>
 
@@ -296,3 +330,5 @@ int main(int argc, char* argv[])
                       "aetherd exits 0 on SIGINT through its normal teardown");
     return ok ? 0 : 1;
 }
+
+#endif

@@ -91,6 +91,7 @@ struct Radio {
         QMetaObject::invokeMethod(connection, [connection] {
             TxOperationIntegrationTestAccess::connected(*connection);
         }, Qt::BlockingQueuedConnection);
+        FlexCommandTestAccess::establish(model);
         FlexCommandTestAccess::bind(model, *backend);
         backend->setTxCommandSinkForTest([this](const QString& command, const TxCoordinator::Command&) {
             keyed += command == QLatin1String("xmit 1");
