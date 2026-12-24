@@ -8757,14 +8757,18 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
             for (int i = 0; i < m_model->maxSlices(); ++i)
                 detail->addItem(QString::number(i));
         } else {
-            QStringList ports;
+            QStringList ports = m_model->knownAntennaTokens();
             if (proto == "tx_ant") {
+                QStringList transmitPorts;
                 for (const SliceModel* slice : m_model->slices()) {
-                    if (slice) { ports += slice->txAntennaList(); }
+                    if (slice) { transmitPorts += slice->txAntennaList(); }
                 }
-                ports.removeDuplicates();
+                ports.removeIf([&transmitPorts](const QString& port) {
+                    return port.startsWith(QLatin1String("RX"), Qt::CaseInsensitive)
+                        && !transmitPorts.contains(port);
+                });
             }
-            detail->addItems(ports.isEmpty() ? m_model->knownAntennaTokens() : ports);
+            detail->addItems(ports);
         }
     };
     auto refreshBitSourceDetail = [bitWidgets, populateSourceDetail]() {

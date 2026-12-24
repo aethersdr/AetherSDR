@@ -471,6 +471,7 @@ private slots:
         QVERIFY(detail->isVisible());
         QCOMPARE(detail->currentText(), QStringLiteral("ANT2"));
         QVERIFY(detail->findText(QStringLiteral("ANT1")) >= 0);
+        QVERIFY(detail->findText(QStringLiteral("RX_A")) < 0);
         SliceDelta transmit;
         transmit.txAntennaList = QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2")};
         slice->applyChanges(transmit);
@@ -484,6 +485,18 @@ private slots:
         QCOMPARE(backend->commands, QStringList{prefix + QStringLiteral("source_tx_ant=ANT1")});
 
         backend->commands.clear();
+        SliceDelta transverter;
+        transverter.rxAntennaList = QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2"),
+                                                QStringLiteral("RX_A"), QStringLiteral("XVTR")};
+        transverter.txAntennaList = QStringList{QStringLiteral("XVTR")};
+        slice->applyChanges(transverter);
+        FlexSetupStatusTestPeer::deliver(radio, object, {{"source_tx_ant", "ANT2"}, {"name", "Amp"}});
+        transmitPorts.clear();
+        for (int i = 0; i < detail->count(); ++i) { transmitPorts += detail->itemText(i); }
+        QCOMPARE(transmitPorts, (QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2"), QStringLiteral("XVTR")}));
+        QCOMPARE(detail->currentText(), QStringLiteral("ANT2"));
+        QVERIFY(backend->commands.isEmpty());
+
         source->setCurrentText(QStringLiteral("RX Ant"));
         QCOMPARE(backend->commands, QStringList{prefix + QStringLiteral("source=rx_ant")});
         QCOMPARE(detail->currentText(), QStringLiteral("RX_A"));
@@ -540,6 +553,15 @@ private slots:
         QVERIFY(backend->commands.isEmpty());
         detail->setCurrentText(QStringLiteral("ANT2"));
         QCOMPARE(backend->commands, QStringList{QStringLiteral("usb_cable setbit CABLE1 0 source_tx_ant=ANT2")});
+
+        SliceDelta transverter;
+        transverter.rxAntennaList = QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2"),
+                                                QStringLiteral("RX_A"), QStringLiteral("XVTR")};
+        transverter.txAntennaList = QStringList{QStringLiteral("XVTR")};
+        slice->applyChanges(transverter);
+        FlexSetupStatusTestPeer::deliver(radio, object + QStringLiteral(" bit 0"), {{"source_tx_ant", "ANT1"}});
+        QCOMPARE(ports(), (QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2"), QStringLiteral("XVTR")}));
+        QCOMPARE(detail->currentText(), QStringLiteral("ANT1"));
 
         FlexSetupStatusTestPeer::deliver(radio, object + QStringLiteral(" bit 0"), {{"source", "rx_ant"}});
         QVERIFY(ports().contains(QStringLiteral("RX_A")));
