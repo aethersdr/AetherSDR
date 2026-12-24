@@ -1623,6 +1623,28 @@ not be judged. The 38.2 s over showed a similar but less clear split. That fits 
 it, but it is weak evidence: a fade looks the same, stations report only about once a second, there was no
 control, and no station's modem state was visible.
 
+### 10.26 Radio check after the V1 deletion (2026-12-24)
+
+A Windows build of the code with V1 deleted, on a FLEX-8400. The deletion changed the shared receive
+mixer and the transmit gates, and this is also the first run of the codec thread at the stream threads'
+quality-of-service class.
+
+**Receive**, from 6 s recordings of the speaker output:
+
+- USB and CW are continuous, at the correct rate, with no gaps and no new buffer underruns.
+- In `RAD2` the codec starts, the filter is 800–2200 Hz, and the output is true silence with no V2
+  signal. **Decoding a V2 signal was not tested on this code.**
+
+**Transmit**, `RAD2` on 50.200 MHz, 5 W set, peak 3.8–4.1 W:
+
+- **As the only client**, five overs of 3 to 10 s. The end-of-over completed before unkey every time,
+  with no failed sends, and the radio was ready 15–42 ms after the transmit-off command.
+- **With a second client joining or leaving**, two more overs took 610 and 255 ms. In the first, the
+  radio took 600 ms to answer the command while it cleaned up after the client that left. The cause of
+  the second is not confirmed. This was not planned, and nothing about `RAD2` was checked on the other
+  client, so it does not replace the two-client test (§13).
+- **Transmit underruns:** 6 to 8 per over, whether it lasted 3 or 10 s. The cause has not been located.
+
 ## 11. Fidelity and licensing
 
 **Fidelity.** The waveform transport is 24 kHz complex float32, the same as V1's internal audio
@@ -1737,12 +1759,15 @@ changes, and it is not evidence for or against a build change.
   1 W and at 63 W; sideband sense; `tx_filter` ignored; transmission validated off air (§10).
 - Done on air, 2026-12-22: a FreeDV net, with the callsign decoded both ways (§10.23).
 - Done on air, 2026-12-24: a voice contact both ways with freedv-gui 3.0.0, from Linux (§10.25).
+- Done after the V1 deletion, 2026-12-24, from Windows: receive in USB, CW and `RAD2`, and seven `RAD2`
+  overs (§10.26). Decoding a V2 signal has not been repeated since.
 
 **Owed before the PR leaves draft:**
 
 1. **On-air interop with freedv-gui 3.0.0**, the part still open: the far end detecting our
    end-of-over. Voice and callsign are done both ways (§10.23, §10.25).
-2. **Two clients on one radio**, and an abrupt reconnect of one client (§16 Q6).
+2. **Two clients on one radio**, and an abrupt reconnect of one client (§16 Q6). Include how long the
+   radio takes to return to receive when a client joins or leaves during an over (§10.26).
 3. **Done:** recalling a `RAD2` memory before registration (S2), tested for AetherSDR's own bank and
    tried on a radio for the radio's own memories (§10.12).
 4. **macOS beyond a build** (§17). The app builds with V2 on for Apple Silicon. No `RAD2` test has run
