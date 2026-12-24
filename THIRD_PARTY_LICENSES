@@ -1005,7 +1005,23 @@ the gcc-16.2.0 source into packaging/linux/gcc-runtime/.
              https://github.com/aethersdr/AetherSDR/releases/tag/gcc-16.2.0
 
 
-44. OpenSSL — TLS and cryptography libraries (macOS)
+44. fldigi — the RTTY receive path (ported code in-binary)
+-------------------------------------------------------------------------------
+The "fldigi" RTTY receive decoder (src/core/FldigiRttyDemod.{h,cpp}) is a C++
+port of fldigi's RTTY receiver: rtty.cxx (restart, rx_process, rx, decode_char,
+baudot_dec, Metric), fftfilt.cxx (the fast-convolution filters and their RTTY
+shape), the waterfall's power spectrum that Metric reads, and misc.h helpers.
+The receive settings are fldigi's. The character score, LOCKED and the user
+interface are AetherSDR's.
+
+  Copyright: Copyright (C) 2006-2012 Dave Freese, W1HKJ, Stefan Fendt,
+             DL1SMF, and Stelios Bounanos, M0GLD (2007-2010); it originated
+             in gmfsk by Tomi Manninen, OH2BNS
+  License:   GPL-3.0-or-later
+  Source:    https://sourceforge.net/projects/fldigi/ (v4.2.13)
+
+
+45. OpenSSL — TLS and cryptography libraries (macOS)
 -------------------------------------------------------------------------------
 scripts/setup/setup-macos-deps.sh builds OpenSSL 3.5.10 from upstream source.
 Both DMGs carry libssl.3.dylib and libcrypto.3.dylib in Contents/Frameworks

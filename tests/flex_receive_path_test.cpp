@@ -8,6 +8,7 @@
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <QJsonObject>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QThread>
 #include <QtEndian>
@@ -19,6 +20,7 @@ namespace AetherSDR {
 class FlexReceiveDataTestAccess {
 public:
     static void begin(FlexBackend& backend) { backend.m_receiveData->begin(); }
+    static void rebind(FlexBackend& backend) { backend.m_receiveData->rebind(); }
     // A disconnect that lands after a new connect has begun.
     static void lateDisconnect(RadioModel& radio)
     {
@@ -248,6 +250,25 @@ void reorderTelemetry()
     FlexReceiveDataTestAccess::resetScore(radio);
     check(FlexReceiveDataTestAccess::scoreGaps(radio) == 0,
           "reset establishes the gap baseline rather than the missing-packet baseline");
+    const auto before = radio.audioStreamDiagnostics();
+    check(before.size() == 1 && before.front().packets > 0,
+          "per-stream audio diagnostics reach the model");
+    QSemaphore resume;
+    QMetaObject::invokeMethod(stream, [&] {
+        resume.acquire();
+        FlexReceiveDataTestAccess::rebind(*backend);
+        stream->resetAudioStreamDiagnostics();
+        FlexReceiveDataTestAccess::ingest(*stream, 6, 40);
+    }, Qt::QueuedConnection);
+    radio.resetAudioStreamDiagnostics();
+    resume.release();
+    QMetaObject::invokeMethod(stream, [] {}, Qt::BlockingQueuedConnection);
+    const auto rebound = radio.audioStreamDiagnostics();
+    check(rebound.size() == 1 && rebound.front().packets == 1,
+          "a queued reset from the previous binding cannot clear the new stream");
+    radio.resetAudioStreamDiagnostics();
+    QMetaObject::invokeMethod(stream, [] {}, Qt::BlockingQueuedConnection);
+    check(radio.audioStreamDiagnostics().isEmpty(), "the current binding can reset diagnostics");
     ReceiveStreamStats::Counters loss;
     loss.packets = 3;
     loss.errors = 2;

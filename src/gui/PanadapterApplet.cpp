@@ -2,8 +2,11 @@
 #include "PanSliceTitle.h"
 #include "PanadapterHeader.h"
 #include "models/CwRxModel.h"
+#include "models/RttyRxModel.h"
+#include "RoundedMenu.h"
 #include "RttyDecodeSettings.h"
 #include "RttyDecoderSensitivity.h"
+#include "ScopedChildWidget.h"
 #ifdef AETHER_ASR_ENABLED
 #include "CopyAssistPanel.h"
 #endif
@@ -23,6 +26,9 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QComboBox>
+#include <QActionGroup>
+#include <QDoubleSpinBox>
+#include <QWidgetAction>
 #include <QSlider>
 #include <QSignalBlocker>
 #include <QEvent>
@@ -31,6 +37,7 @@
 #include <QMenu>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QPushButton>
 #include <QTextEdit>
 #include <QTextCharFormat>
@@ -555,14 +562,53 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
         "orange ones too, and 78 keeps only the green ones. Affects display only —\n"
         "nothing is retuned and no audio changes."));
     m_rttySensSlider->setRange(0, 100);
-    const int savedRttySens = RttyDecodeSettings::sensitivity();
-    m_rttySensSlider->setValue(savedRttySens);
+    // The slider shows and saves the selected decoder's own Sens.
+    const QString savedRttyBackend = RttyDecodeSettings::backend();
+    m_rttySensBackend = RttyRxModel::availableBackends().contains(savedRttyBackend)
+        ? savedRttyBackend : QStringLiteral("aethersdr");
+    m_rttySensSlider->setValue(RttyDecodeSettings::sensitivity(m_rttySensBackend));
     m_rttySensSlider->setFixedWidth(60);
     applyPrimarySliderStyle(m_rttySensSlider);
     connectSliderSetting(m_rttySensSlider,
         [this](int) { m_rttySensUnsaved = true; },
         [this](int) { flushRttySens(); });
     rttyBar->addWidget(m_rttySensSlider);
+
+    // Receive decoder: the RttyRxModel backends this build has.
+    m_rttyEngineCombo = new GuardedComboBox(this);
+    m_rttyEngineCombo->setObjectName(QStringLiteral("rttyRxEngine"));
+    m_rttyEngineCombo->setAccessibleName(tr("RTTY receive decoder"));
+    m_rttyEngineCombo->setToolTip(tr("RTTY receive decoder"));
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyEngineCombo, comboStyle);
+    for (const QString& key : RttyRxModel::availableBackends()) {
+        const QString label = key == QLatin1String("aethersdr") ? tr("AetherSDR") : key;
+        m_rttyEngineCombo->addItem(label, key);
+    }
+    m_rttyEngineCombo->setCurrentIndex(std::max(0, m_rttyEngineCombo->findData(m_rttySensBackend)));
+    connect(m_rttyEngineCombo, &QComboBox::currentIndexChanged, this, [this](int index) {
+        emit rttyEngineChanged(m_rttyEngineCombo->itemData(index).toString());
+    });
+    rttyBar->addWidget(m_rttyEngineCombo);
+
+    // The selected decoder's own settings and, for fldigi, how far its AFC has moved.
+    m_rttyOptionsBtn = new QPushButton(QString::fromUtf8("\u2699"), this);
+    m_rttyOptionsBtn->setObjectName(QStringLiteral("rttyDecoderSettings"));
+    m_rttyOptionsBtn->setAccessibleName(tr("RTTY decoder settings"));
+    m_rttyOptionsBtn->setToolTip(tr("The selected decoder's own settings"));
+    m_rttyOptionsBtn->setFixedSize(22, 16);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyOptionsBtn,
+        "QPushButton { background: {{color.background.1}}; color: {{color.text.secondary}};"
+        " border: 1px solid {{color.background.1}}; border-radius: 2px; font-size: 13px; padding: 0; }"
+        "QPushButton:hover { color: {{color.text.primary}}; }");
+    connect(m_rttyOptionsBtn, &QPushButton::clicked, this, &PanadapterApplet::showRttyOptionsMenu);
+    rttyBar->addWidget(m_rttyOptionsBtn);
+    m_rttyAfcLabel = new QLabel(this);
+    m_rttyAfcLabel->setObjectName(QStringLiteral("rttyAfcLabel"));
+    m_rttyAfcLabel->setAccessibleName(tr("RTTY decoder AFC offset"));
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyAfcLabel,
+        "QLabel { color: {{color.text.label}}; font-size: 9px; background: transparent; }");
+    rttyBar->addWidget(m_rttyAfcLabel);
+    refreshRttyOptionsControls();
 
     // Stats
     m_rttyStatsLabel = new QLabel;
@@ -1277,7 +1323,7 @@ void PanadapterApplet::setRttyPanelVisible(bool visible)
         flushRttySens();
         restoreRttyBaudAndReverse();
         const QSignalBlocker blocker(m_rttySensSlider);
-        m_rttySensSlider->setValue(RttyDecodeSettings::sensitivity());
+        m_rttySensSlider->setValue(RttyDecodeSettings::sensitivity(m_rttySensBackend));
     } else {
         flushRttySens();
     }
@@ -1314,9 +1360,117 @@ void PanadapterApplet::restoreRttyBaudAndReverse()
 void PanadapterApplet::flushRttySens()
 {
     if (m_rttySensUnsaved) {
-        RttyDecodeSettings::setSensitivity(m_rttySensSlider->value());
+        RttyDecodeSettings::setSensitivity(m_rttySensBackend, m_rttySensSlider->value());
         m_rttySensUnsaved = false;
     }
+}
+
+void PanadapterApplet::setRttyBackend(const QString& backend)
+{
+    // An edit still pending is saved for the decoder it was made for.
+    if (backend != m_rttySensBackend) {
+        flushRttySens();
+        m_rttySensBackend = backend;
+        const QSignalBlocker blocker(m_rttySensSlider);
+        m_rttySensSlider->setValue(RttyDecodeSettings::sensitivity(backend));
+    }
+    const int index = m_rttyEngineCombo->findData(backend);
+    if (index >= 0 && index != m_rttyEngineCombo->currentIndex()) {
+        const QSignalBlocker blocker(m_rttyEngineCombo);
+        m_rttyEngineCombo->setCurrentIndex(index);
+    }
+    m_rttyAfcOffset = 0.0f;
+    refreshRttyOptionsControls();
+}
+
+void PanadapterApplet::setRttyOffset(float hz)
+{
+    m_rttyAfcOffset = hz;
+    refreshRttyOptionsControls();
+}
+
+QVariantMap PanadapterApplet::rttyOptions() const
+{
+    QVariantMap options = RttyRxModel::defaultOptions(m_rttySensBackend);
+    const QVariantMap saved = RttyDecodeSettings::options(m_rttySensBackend);
+    for (auto it = saved.cbegin(); it != saved.cend(); ++it) {
+        if (options.contains(it.key())) { options[it.key()] = it.value(); }
+    }
+    return options;
+}
+
+void PanadapterApplet::refreshRttyOptionsControls()
+{
+    const QVariantMap options = rttyOptions();
+    m_rttyOptionsBtn->setVisible(!options.isEmpty());
+    m_rttyAfcLabel->setVisible(options.contains(QStringLiteral("afc")));
+    m_rttyAfcLabel->setText(!options.value(QStringLiteral("afc")).toBool() ? tr("AFC off")
+        : tr("AFC %1%2 Hz").arg(m_rttyAfcOffset < 0 ? QStringLiteral("-") : QStringLiteral("+"))
+              .arg(std::abs(m_rttyAfcOffset), 0, 'f', 1));
+}
+
+void PanadapterApplet::showRttyOptionsMenu()
+{
+    const QString backend = m_rttySensBackend;
+    QVariantMap options = rttyOptions();
+    if (options.isEmpty()) { return; }
+    const QPointer<PanadapterApplet> self(this);
+    ScopedChildWidget<QMenu> menuOwner(this);   // the pan can be removed while exec() runs
+    QMenu& menu = *menuOwner.get();
+    const auto apply = [this, backend, &options](const QString& key, const QVariant& value) {
+        options[key] = value;
+        emit rttyOptionsChanged(backend, options);
+    };
+    const auto addCheck = [&](const QString& label, const QString& key) {
+        QAction* action = menu.addAction(label);
+        action->setCheckable(true);
+        action->setChecked(options.value(key).toBool());
+        connect(action, &QAction::toggled, &menu, [apply, key](bool on) { apply(key, on); });
+    };
+    const auto addChoice = [&](const QString& title, const QString& key,
+                               const QList<std::pair<QString, QVariant>>& items) {
+        QMenu* sub = menu.addMenu(title);
+        auto* group = new QActionGroup(sub);
+        for (const auto& [label, value] : items) {
+            QAction* action = sub->addAction(label);
+            action->setCheckable(true);
+            action->setChecked(options.value(key) == value);
+            group->addAction(action);
+            connect(action, &QAction::triggered, &menu, [apply, key, value] { apply(key, value); });
+        }
+    };
+    addCheck(tr("AFC"), QStringLiteral("afc"));
+    addChoice(tr("AFC speed"), QStringLiteral("afcSpeed"),
+              {{tr("Slow"), 0}, {tr("Normal"), 1}, {tr("Fast"), 2}});
+    addCheck(tr("Squelch"), QStringLiteral("squelch"));
+    auto* level = new QWidget(&menu);
+    auto* levelRow = new QHBoxLayout(level);
+    levelRow->setContentsMargins(26, 2, 12, 2);
+    levelRow->addWidget(new QLabel(tr("Squelch level"), level));
+    auto* levelBox = new QDoubleSpinBox(level);
+    levelBox->setObjectName(QStringLiteral("rttySquelchLevel"));
+    levelBox->setAccessibleName(tr("RTTY decoder squelch level"));
+    levelBox->setRange(0.0, 100.0);
+    levelBox->setDecimals(1);
+    levelBox->setSingleStep(0.5);
+    levelBox->setKeyboardTracking(false);   // a typed level applies once, not per digit
+    levelBox->setValue(options.value(QStringLiteral("squelchLevel")).toDouble());
+    levelRow->addWidget(levelBox);
+    connect(levelBox, &QDoubleSpinBox::valueChanged, &menu,
+            [apply](double v) { apply(QStringLiteral("squelchLevel"), v); });
+    auto* levelAction = new QWidgetAction(&menu);
+    levelAction->setDefaultWidget(level);
+    menu.addAction(levelAction);
+    addChoice(tr("Decode"), QStringLiteral("selective"),
+              {{tr("Both tones"), 0}, {tr("Mark only"), 1}, {tr("Space only"), 2}});
+    addCheck(tr("Unshift on space"), QStringLiteral("unshiftOnSpace"));
+    addChoice(tr("Figures"), QStringLiteral("ita2Figures"), {{tr("US-TTY"), false}, {tr("ITA2"), true}});
+    addCheck(tr("Lowercase"), QStringLiteral("lowercase"));
+    AetherSDR::ThemeManager::instance().applyStyleSheet(&menu, kRoundedMenuRules);
+    roundMenuTree(&menu);
+    menu.exec(m_rttyOptionsBtn->mapToGlobal(QPoint(0, m_rttyOptionsBtn->height())));
+    if (!self) { return; }
+    refreshRttyOptionsControls();
 }
 
 float PanadapterApplet::rttyConfThreshold() const

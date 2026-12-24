@@ -330,6 +330,7 @@ void savedStationIntent()
 
 class NativeLineoutBackend final : public SimBackend {
 public:
+    bool hasCommandPlane() const override { return false; }
     bool isConnected() const override { return true; }
     int gain{-1}; int muteWrites{0};
     RadioCapabilities capabilities() const override

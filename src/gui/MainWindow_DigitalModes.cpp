@@ -311,27 +311,31 @@ void MainWindow::routeRttyDecoderOutput()
         // Keep the old pan from retaining a visible RTTY dock when startup
         // status ordering or a slice switch moves decoder ownership (#4409).
         m_rttyDecoderApplet->setRttyPanelVisible(false);
-        disconnect(&m_rttyDecoder, &RttyDecoder::textDecoded,
+        disconnect(&m_rttyDecoder, &RttyRxModel::textDecoded,
                    m_rttyDecoderApplet, &PanadapterApplet::appendRttyText);
-        disconnect(&m_rttyDecoder, &RttyDecoder::statsUpdated,
+        disconnect(&m_rttyDecoder, &RttyRxModel::statsUpdated,
                    m_rttyDecoderApplet, &PanadapterApplet::setRttyStats);
         disconnect(m_rttyDecoderApplet, &PanadapterApplet::rttyBaudChanged,
-                   &m_rttyDecoder, &RttyDecoder::setBaudRate);
+                   &m_rttyDecoder, &RttyRxModel::setBaudRate);
         disconnect(m_rttyDecoderApplet, &PanadapterApplet::rttyReverseChanged,
-                   &m_rttyDecoder, &RttyDecoder::setReversePolarity);
+                   &m_rttyDecoder, &RttyRxModel::setReversePolarity);
+        disconnect(&m_rttyDecoder, &RttyRxModel::offsetChanged,
+                   m_rttyDecoderApplet, &PanadapterApplet::setRttyOffset);
     }
 
     m_rttyDecoderApplet = target;
 
     if (m_rttyDecoderApplet) {
-        connect(&m_rttyDecoder, &RttyDecoder::textDecoded,
+        connect(&m_rttyDecoder, &RttyRxModel::textDecoded,
                 m_rttyDecoderApplet, &PanadapterApplet::appendRttyText);
-        connect(&m_rttyDecoder, &RttyDecoder::statsUpdated,
+        connect(&m_rttyDecoder, &RttyRxModel::statsUpdated,
                 m_rttyDecoderApplet, &PanadapterApplet::setRttyStats);
         connect(m_rttyDecoderApplet, &PanadapterApplet::rttyBaudChanged,
-                &m_rttyDecoder, &RttyDecoder::setBaudRate);
+                &m_rttyDecoder, &RttyRxModel::setBaudRate);
         connect(m_rttyDecoderApplet, &PanadapterApplet::rttyReverseChanged,
-                &m_rttyDecoder, &RttyDecoder::setReversePolarity);
+                &m_rttyDecoder, &RttyRxModel::setReversePolarity);
+        connect(&m_rttyDecoder, &RttyRxModel::offsetChanged,
+                m_rttyDecoderApplet, &PanadapterApplet::setRttyOffset);
     }
     refreshRttyInputStatus();
 }
@@ -353,6 +357,32 @@ void MainWindow::onRttyDecoderShiftChosen(int hz)
     // slice: another pan's hidden pane still holds its last value.
     if (sender() != m_rttyDecoderApplet) { return; }
     if (auto* s = activeSlice()) { s->setRttyShift(hz); }
+}
+
+void MainWindow::selectRttyRxBackend(const QString& backend)
+{
+    // Only the pane on screen speaks for the decoder.
+    if (sender() != m_rttyDecoderApplet) { return; }
+    if (!m_rttyDecoder.selectBackend(backend)) { return; }
+    RttyDecodeSettings::setBackend(backend);
+    // Every pan's pane shows the selection and that decoder's Sens.
+    if (m_panStack) {
+        for (PanadapterApplet* applet : m_panStack->allApplets()) { applet->setRttyBackend(backend); }
+    } else if (m_rttyDecoderApplet) {
+        m_rttyDecoderApplet->setRttyBackend(backend);
+    }
+    if (m_rttyDecoderApplet) {
+        m_rttyDecoderApplet->clearRttyText();
+        m_rttyDecoderApplet->setRttyStats(0.0f, 0.0f, false);
+    }
+    refreshRttyDecodeState();
+}
+
+void MainWindow::onRttyOptionsChanged(const QString& backend, const QVariantMap& options)
+{
+    if (sender() != m_rttyDecoderApplet) { return; }
+    RttyDecodeSettings::setOptions(backend, options, RttyRxModel::defaultOptions(backend));
+    m_rttyDecoder.setBackendOptions(backend, options);
 }
 
 void MainWindow::onRttyPanelCloseRequested()
@@ -392,6 +422,16 @@ void MainWindow::refreshRttyDecodeState()
     // Can't push params or start without the applet — Baud and REV live in
     // its combos. Mark and Shift come from the slice.
     if (!m_rttyDecoderApplet) return;
+
+    // Each decoder's saved settings, then the saved decoder when this build has it, else the
+    // in-tree one.
+    for (const QString& key : RttyRxModel::availableBackends()) {
+        const QVariantMap options = RttyDecodeSettings::options(key);
+        if (!options.isEmpty()) { m_rttyDecoder.setBackendOptions(key, options); }
+    }
+    const QString savedBackend = RttyDecodeSettings::backend();
+    m_rttyDecoder.selectBackend(RttyRxModel::availableBackends().contains(savedBackend)
+                                    ? savedBackend : QStringLiteral("aethersdr"));
 
     m_rttyDecoder.setMarkFreqHz(s->rttyMark());
     m_rttyDecoderApplet->setRttyMarkHz(s->rttyMark());

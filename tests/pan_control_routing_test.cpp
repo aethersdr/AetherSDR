@@ -332,7 +332,7 @@ void deferredGeometry()
           "replacement ID cannot receive old detached geometry");
 }
 
-class DispatchingPanBackend final : public FlexBackend {
+class DispatchingPanBackend final : public InertSessionBackend<FlexBackend> {
 public:
     DispatchingPanBackend() { setModelProvider([] { return QStringLiteral("FLEX-6700"); }); }
     bool isConnected() const override { return true; }
