@@ -4165,7 +4165,15 @@ bool AudioEngine::openRxSink(int producerRate)
     const bool opened = m_rxSinkOpener
         ? m_rxSinkOpener(producerRate) : openRxSinkDevice(producerRate);
     m_rxSinkProducerRate = opened ? producerRate : 0;
+    setRxOutputOpen(opened);
     return opened;
+}
+
+void AudioEngine::setRxOutputOpen(bool open)
+{
+    if (m_rxOutputOpen.exchange(open) != open) {
+        emit rxOutputOpenChanged(open);
+    }
 }
 
 bool AudioEngine::openRxSinkDevice(int producerRate)
@@ -4335,6 +4343,7 @@ bool AudioEngine::openRxSinkDevice(int producerRate)
             return;
         }
         m_audioDevice = nullptr;
+        setRxOutputOpen(false);
         if (!m_audioSink) {
             return;   // intentional stop (stopRxStream nulls this)
         }
@@ -4568,6 +4577,7 @@ void AudioEngine::closeRxSink()
     m_pendingRxSinkRate.reset();
     m_rxSinkProducerRate = 0;
     m_audioDevice = nullptr;
+    setRxOutputOpen(false);
     m_rxDeviceChannels.store(2);
     m_rxPlaybackQueuedMs.store(0, std::memory_order_relaxed);
     if (m_audioSink) {

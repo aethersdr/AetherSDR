@@ -5,6 +5,7 @@
 #include "models/PanadapterModel.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
+#include "models/TransmitModel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,6 +24,11 @@ CquamModel::CquamModel(RadioModel& radio, QObject* parent)
     : QObject(parent)
     , m_radio(radio)
 {
+    const TransmitModel& tx = m_radio.transmitModel();
+    connect(&tx, &TransmitModel::transmittingChanged, this, &CquamModel::syncTransmitting);
+    connect(&tx, &TransmitModel::tuneChanged, this, &CquamModel::syncTransmitting);
+    connect(&tx, &TransmitModel::moxChanged, this, &CquamModel::syncTransmitting);
+    connect(&m_radio, &RadioModel::radioTransmittingChanged, this, &CquamModel::syncTransmitting);
 }
 
 CquamModel::~CquamModel()
@@ -124,6 +130,8 @@ bool CquamModel::startFlex(SliceModel* s)
         return false;
     }
     demod->start();
+    demod->setOutputAvailable(m_outputAvailable);
+    demod->setTransmitting(transmitting());
     m_lease = std::move(lease);
     m_demod = std::move(demod);
     CquamDemodulator* d = m_demod.get();
@@ -195,6 +203,9 @@ bool CquamModel::startFlex(SliceModel* s)
                                 [d](bool muted) { d->setMuted(muted); });
     followPan();
     applyOffset(true);
+    if (!m_outputAvailable) {
+        reportNoOutput();
+    }
     qCInfo(lcAudio) << "C-QUAM: slice" << s->sliceId() << "decoding Flex DAX IQ on pan" << panId;
     return true;
 }
@@ -254,6 +265,40 @@ void CquamModel::deactivate()
     }
     qCInfo(lcAudio) << "C-QUAM: off for slice" << m_sliceId;
     m_sliceId = -1;
+}
+
+void CquamModel::setOutputAvailable(bool available)
+{
+    if (available == m_outputAvailable) {
+        return;
+    }
+    m_outputAvailable = available;
+    if (m_demod) {
+        m_demod->setOutputAvailable(available);
+        if (!available) {
+            reportNoOutput();
+        }
+    }
+}
+
+void CquamModel::reportNoOutput()
+{
+    emit statusMessage(tr("C-QUAM stereo needs PC Audio. Playing the radio's mono until it is on."));
+}
+
+// Same terms as the KiwiSDR transmit mute: our own keying, plus the interlock,
+// which also covers hardware PTT and other clients.
+bool CquamModel::transmitting() const
+{
+    const TransmitModel& tx = m_radio.transmitModel();
+    return tx.isTransmitting() || tx.isTuning() || tx.isMox() || m_radio.isRadioTransmitting();
+}
+
+void CquamModel::syncTransmitting()
+{
+    if (m_demod) {
+        m_demod->setTransmitting(transmitting());
+    }
 }
 
 void CquamModel::reroute(int sliceId)

@@ -49,10 +49,7 @@ void CquamDemodulator::stop()
     m_stallTimer->stop();
     m_dsp.reset();
     setFlowing(false);
-    if (m_lastPilotLocked) {
-        m_lastPilotLocked = false;
-        emit pilotLockChanged(false);
-    }
+    clearPilot();
 }
 
 void CquamDemodulator::setAudioBandwidthHz(float hz)
@@ -79,17 +76,46 @@ void CquamDemodulator::setFreqOffsetHz(float offsetHz)
 
 void CquamDemodulator::setSuspended(bool suspended)
 {
-    if (suspended == m_suspended) {
+    const bool wasIdle = isIdle();
+    m_suspended = suspended;
+    updateIdle(wasIdle);
+}
+
+void CquamDemodulator::setOutputAvailable(bool available)
+{
+    const bool wasIdle = isIdle();
+    m_outputAvailable = available;
+    updateIdle(wasIdle);
+}
+
+void CquamDemodulator::updateIdle(bool wasIdle)
+{
+    if (isIdle() == wasIdle) {
         return;
     }
-    m_suspended = suspended;
-    if (!suspended) {
+    if (!isIdle()) {
         if (m_dsp) {
             m_dsp->reset();
         }
         return;
     }
     setFlowing(false);
+    clearPilot();
+}
+
+void CquamDemodulator::setTransmitting(bool transmitting)
+{
+    if (transmitting == m_transmitting) {
+        return;
+    }
+    m_transmitting = transmitting;
+    if (!transmitting && m_flowing) {
+        m_lastSamples.start();   // time for the IQ to resume before a stall
+    }
+}
+
+void CquamDemodulator::clearPilot()
+{
     if (m_lastPilotLocked) {
         m_lastPilotLocked = false;
         emit pilotLockChanged(false);
@@ -126,7 +152,7 @@ void CquamDemodulator::feedIq(QVector<float> iq, int sampleRate)
         return;
     }
     ensureDsp(sampleRate > 0 ? sampleRate : 48000);
-    if (m_suspended) {
+    if (isIdle() || m_transmitting) {
         return;
     }
 
@@ -179,9 +205,15 @@ void CquamDemodulator::feedIq(QVector<float> iq, int sampleRate)
 
 void CquamDemodulator::checkStall()
 {
-    if (m_flowing && (!m_lastSamples.isValid() || m_lastSamples.elapsed() > kStallMs)) {
+    if (!m_transmitting && m_flowing
+        && (!m_lastSamples.isValid() || m_lastSamples.elapsed() > kStallMs)) {
         qCWarning(lcAudio) << "CquamDemodulator: DAX IQ stalled, falling back to mono";
         setFlowing(false);
+        // Lock must be earned again once packets return.
+        if (m_dsp) {
+            m_dsp->reset();
+        }
+        clearPilot();
     }
 }
 

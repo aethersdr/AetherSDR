@@ -1203,6 +1203,8 @@ void MainWindow::wireDiscovery()
 
 void MainWindow::disconnectFromRadioByUser()
 {
+    // Restore the operator's slice mute while the radio can still be told.
+    m_cquam->deactivate();
     m_connPanel->cancelConnectionAttempt();
     beginExplicitRadioChoice();
     m_pendingWanRadio = {};

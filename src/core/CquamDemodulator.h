@@ -51,6 +51,13 @@ public:
     // The carrier is outside the IQ window: stop producing audio, so the
     // radio's mono AM takes over, until it is back inside.
     void setSuspended(bool suspended);
+    // Nothing can play the decoded audio: hand back to the radio's mono AM,
+    // which has its own outputs.
+    void setOutputAvailable(bool available);
+    // While the station is keyed the IQ window holds noise, not the station,
+    // and the radio mutes its own receive audio: emit nothing, and keep the
+    // decoder state for unkey.
+    void setTransmitting(bool transmitting);
     float maxFreqOffsetHz() const;
 
 signals:
@@ -70,10 +77,15 @@ private slots:
 private:
     void ensureDsp(int iqRateHz);
     void setFlowing(bool flowing);
+    bool isIdle() const { return m_suspended || !m_outputAvailable; }
+    void updateIdle(bool wasIdle);
+    void clearPilot();
 
     bool    m_active{false};
     bool    m_flowing{false};
     bool    m_suspended{false};
+    bool    m_outputAvailable{true};
+    bool    m_transmitting{false};
     bool    m_muted{false};
     bool    m_lastPilotLocked{false};
     float   m_volume{1.0f};

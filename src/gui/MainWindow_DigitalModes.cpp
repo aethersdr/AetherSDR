@@ -1946,6 +1946,9 @@ void MainWindow::wireCquam()
     });
     connect(m_cquam.get(), &CquamModel::audioReady,
             m_audio, &AudioEngine::feedDecodedSpeech, Qt::QueuedConnection);
+    m_cquam->setOutputAvailable(m_audio->isRxOutputOpen());
+    connect(m_audio, &AudioEngine::rxOutputOpenChanged,
+            m_cquam.get(), &CquamModel::setOutputAvailable, Qt::QueuedConnection);
     connect(m_cquam.get(), &CquamModel::statusMessage, this,
             [this](const QString& text) { statusBar()->showMessage(text, 5000); });
 }

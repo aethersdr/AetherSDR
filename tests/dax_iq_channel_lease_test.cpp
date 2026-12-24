@@ -4,6 +4,7 @@
 #include "IqStatusFixture.h"
 #include "models/DaxIqChannelLease.h"
 #include "models/RadioModel.h"
+#include "models/DaxIqModel.h"
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -42,6 +43,8 @@ struct LeaseFixture : PanControlFixture {
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // No real pactl module or pipe from a test run.
+    DaxIqModel::setPactlRunnerForTest([](const QStringList&) { return quint32{0}; });
     LeaseFixture f;
     DaxIqModel& iq = f.radio.daxIqModel();
 

@@ -43,6 +43,9 @@ public:
     void setExternalSource(ExternalSource source) { m_external = std::move(source); }
     // Returns why DAX IQ cannot be used right now, or an empty string.
     void setBlocker(std::function<QString()> blocker) { m_blocker = std::move(blocker); }
+    // Whether the local RX sink can play decoded audio. Without it the Flex
+    // path leaves the radio's mono AM alone, so it is never muted into silence.
+    void setOutputAvailable(bool available);
 
     void setForSlice(int sliceId, bool on);
     void deactivate();
@@ -73,6 +76,9 @@ private:
     bool startFlex(SliceModel* slice);
     void stopFlex();
     void setSliceReplaced(bool replaced);
+    bool transmitting() const;
+    void syncTransmitting();
+    void reportNoOutput();
 
     RadioModel& m_radio;
     ExternalSource m_external;
@@ -80,6 +86,7 @@ private:
     std::unique_ptr<CquamDemodulator> m_demod;
     std::unique_ptr<DaxIqChannelLease> m_lease;   // Flex DAX IQ feeding m_demod
     int m_sliceId{-1};
+    bool m_outputAvailable{true};
     QList<QMetaObject::Connection> m_conns;
     QList<QMetaObject::Connection> m_flexConns;   // Flex path only
     QMetaObject::Connection m_panConn;

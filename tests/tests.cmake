@@ -12961,6 +12961,13 @@ target_link_libraries(dax_iq_channel_lease_test PRIVATE aethercore Qt6::Core Qt6
 add_test(NAME dax_iq_channel_lease_test COMMAND dax_iq_channel_lease_test)
 set_tests_properties(dax_iq_channel_lease_test PROPERTIES TIMEOUT 30)
 
+# C-QUAM mutes the radio only while its stereo can be heard, and is silent on transmit.
+add_executable(cquam_model_test tests/cquam_model_test.cpp)
+target_include_directories(cquam_model_test PRIVATE src tests)
+target_link_libraries(cquam_model_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME cquam_model_test COMMAND cquam_model_test)
+set_tests_properties(cquam_model_test PROPERTIES TIMEOUT 60)
+
 # Socket-free Flex status parsing through RadioModel's real routing seam.
 add_executable(radiomodel_spot_status_test tests/radiomodel_spot_status_test.cpp)
 target_include_directories(radiomodel_spot_status_test PRIVATE src tests)
