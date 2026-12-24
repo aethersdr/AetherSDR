@@ -397,6 +397,13 @@ bool RadioModel::beginTxActivity(TxActivity activity, const TxCoordinator::Reque
         }
         return false;
     }
+    // A radio that answers nothing until its list is ready would act on the
+    // key up to 40 s late. Releases do not pass here.
+    if (m_ntpListState == NtpListState::Waiting) {
+        emitInterlockNotification(tr("Transmit is unavailable until the radio has sent its NTP sources."),
+                                  QStringLiteral("tx-ntp-list"));
+        return false;
+    }
     if (!m_backend || !refuseKeyOnTransmitIncapableBackend()
         || !refuseKeyInReceiveOnlyMode()) {
         return false;

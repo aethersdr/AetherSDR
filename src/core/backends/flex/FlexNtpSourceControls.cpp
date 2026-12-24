@@ -31,8 +31,8 @@ ReceiveDispatch FlexBackend::requestNtpSource(const NtpSourceRequest& request,
     case Action::Enable: command = QStringLiteral("ntp_sources enable id=%1").arg(d.id); break;
     case Action::Disable: command = QStringLiteral("ntp_sources disable id=%1").arg(d.id); break;
     }
-    const auto sink = m_setupSink;
-    return sink(command, completion) ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
+    const auto sink = request.action == Action::Subscribe ? m_ntpListSink : m_setupSink;
+    return sink && sink(command, completion) ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
 }
 
 

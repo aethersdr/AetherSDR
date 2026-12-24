@@ -9492,6 +9492,12 @@ void RadioModel::startNetworkMonitor()
                                       ? PING_MISS_DISCONNECT_POOR
                                       : PING_MISS_DISCONNECT;
         if (m_pingMissCount >= missThreshold) {
+            // The radio may answer nothing until its NTP list arrives. The
+            // request's own timeout bounds this.
+            if (m_ntpListState == NtpListState::Waiting) {
+                requestSessionControl({SessionControlField::Ping});
+                return;
+            }
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
             if (now < m_multiFlexPingGraceUntilMs) {
                 qCDebug(lcProtocol) << "RadioModel: deferring ping disconnect during Multi-Flex client-connect grace"

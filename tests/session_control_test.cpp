@@ -71,6 +71,7 @@ public:
         return false;
     }
     static bool pingActive(const RadioModel& model) { return model.m_pingTimer.isActive(); }
+    static void ntpListState(RadioModel& model, RadioModel::NtpListState state) { model.m_ntpListState = state; }
     static void startMonitor(RadioModel& model) { model.startNetworkMonitor(); }
     static bool pingTick(RadioModel& model, bool poor)
     {
@@ -452,6 +453,23 @@ private slots:
         QCOMPARE(SessionControlTestAccess::graceUntil(model), grace);
         QVERIFY(SessionControlTestAccess::pingActive(model));
         QCOMPARE(backend->count("ping"), 6);
+    }
+    // A radio on 4.3.16 can answer nothing for 40 s after the NTP list request
+    // (#8174). Only that wait holds the disconnect off.
+    void ntpListWaitHoldsPingDisconnect()
+    {
+        RadioModel model;
+        RecordingSessionBackend* backend = install(model);
+        SessionControlTestAccess::startMonitor(model);
+        SessionControlTestAccess::ntpListState(model, RadioModel::NtpListState::Waiting);
+        for (int tick = 0; tick < 45; ++tick) {
+            QVERIFY(SessionControlTestAccess::pingTick(model, false));
+        }
+        QVERIFY(SessionControlTestAccess::pingActive(model));
+        QCOMPARE(backend->count("ping"), 45);
+        SessionControlTestAccess::ntpListState(model, RadioModel::NtpListState::Failed);
+        QVERIFY(SessionControlTestAccess::pingTick(model, false));
+        QVERIFY(!SessionControlTestAccess::pingActive(model));
     }
     void reentrantMonitorCannotStartOldTimer()
     {

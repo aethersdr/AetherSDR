@@ -17,6 +17,7 @@ class QFrame;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QShowEvent;
 class QTabBar;
 
 namespace AetherSDR {
@@ -48,7 +49,12 @@ public:
     using Confirm = std::function<bool(const QString& title, const QString& text, const QString& accept)>;
     void setConfirm(Confirm confirm) { m_confirm = std::move(confirm); }
 
+protected:
+    void showEvent(QShowEvent* event) override;
+
 private:
+    // Why the radio's list is not here yet, or empty.
+    QString loadingReason() const;
     void rebuild();
     void updateButtons();
     void selectTab();

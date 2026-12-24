@@ -345,6 +345,8 @@ private:
     quint64 m_daxTxSession{0};
     AnsweredCommandSink m_answeredSink;
     std::function<bool(const QString&, const RadioSetupCompletion&)> m_setupSink;
+    // As m_setupSink, waiting NtpSourceRequest::kListTimeoutMs for the reply.
+    std::function<bool(const QString&, const RadioSetupCompletion&)> m_ntpListSink;
     SessionCommandSink m_sessionSink;
     AdministrationCommandSink m_administrationSink;
     quint64 m_nicknameSession{0};

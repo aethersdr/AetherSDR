@@ -498,6 +498,7 @@ void FlexBackend::setSetupCommandSinkForTest(
     std::function<bool(const QString&, const RadioSetupCompletion&)> sink)
 {
     m_setupSink = std::move(sink);
+    m_ntpListSink = m_setupSink;
     m_setupEntitySink = {}; // Encoding fixtures use the setup fallback.
 }
 

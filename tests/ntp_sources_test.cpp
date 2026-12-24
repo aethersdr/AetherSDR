@@ -21,6 +21,7 @@
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTabBar>
+#include <QTest>
 #include <QCheckBox>
 #include <QGroupBox>
 
@@ -45,6 +46,10 @@ public:
         emit radio.oscillatorChanged();
     }
     static void publish(RadioModel& radio) { radio.publishCapabilities(radio.isConnected()); }
+    static bool beginTx(RadioModel& radio, TxCoordinator::Activity activity) { return radio.beginTxActivity(activity, nullptr, true); }
+    static bool ownsTx(const RadioModel& radio) { return radio.transmitOwnershipPending(); }
+    static void listState(RadioModel& radio, RadioModel::NtpListState state) { radio.m_ntpListState = state; }
+    static int& listTimeoutMs(RadioModel& radio) { return radio.m_ntpListTimeoutMs; }
     static void apply(RadioModel& radio, const NtpSourceDelta& d) { radio.applyNtpSourceChanges(d); }
     // Through the production transport signal and status ingress, tagged with
     // the live session's epoch, or (previousSession) with the epoch a new
@@ -190,6 +195,22 @@ void flexDeclarationAndEncoding()
     check(flex.capabilities().ntpSourceControl.has_value(), "the ML-9600, on the same platform, declares them");
 }
 
+void transportTimeout()
+{
+    // The production command layer has a reply deadline of its own.
+    FlexBackend flex;
+    flex.setModelProvider([] { return QStringLiteral("FLEX-6500"); });
+    flex.setFirmwareVersionProvider([] { return QStringLiteral("4.3.16.42034"); });
+    QHash<QString, qint64> timeouts;
+    FlexCommandTestAccess::recordTimeouts(flex, timeouts);
+    const auto ignore = [](const RadioControlReply&) {};
+    flex.requestNtpSource({Action::Subscribe, {}}, ignore);
+    flex.requestNtpSource({Action::Enable, {QStringLiteral("a"), {}, {}, {}, false}}, ignore);
+    check(timeouts.value(QStringLiteral("sub ntp_sources all")) == 60000
+              && timeouts.value(QStringLiteral("ntp_sources enable id=a")) == 30000,
+          "the transport also waits 60 s for the list, and 30 s for other commands");
+}
+
 void statusDecode()
 {
     FlexBackend flex;
@@ -317,33 +338,125 @@ void productionRoute()
           "the backend claims only the raw statuses it decodes");
 }
 
+const QString kSubscribe = QStringLiteral("sub ntp_sources all");
+using ListState = RadioModel::NtpListState;
+
 void subscription()
 {
     Rig rig;
     NtpSourcesTestAccess::publish(rig.radio);
-    check(rig.backend->commands.count(QStringLiteral("sub ntp_sources all")) == 1,
-          "a capable session subscribes once");
+    check(rig.backend->commands.isEmpty() && rig.radio.ntpListState() == ListState::NotRequested,
+          "a capable session connects without asking for the NTP list (#8174)");
+    check(rig.radio.requestNtpSourceList() && rig.radio.ntpListState() == ListState::Waiting
+              && !rig.radio.requestNtpSourceList() && rig.backend->commands == QStringList{kSubscribe},
+          "the list is asked for on demand, once");
     NtpSourcesTestAccess::publish(rig.radio);
-    check(rig.backend->commands.count(QStringLiteral("sub ntp_sources all")) == 1,
-          "a second capability publish in the same session does not subscribe again");
+    check(rig.radio.ntpListState() == ListState::Waiting,
+          "a second capability publish in the same session keeps the request");
     rig.source(QStringLiteral("a"));
+    rig.accept();
+    check(rig.radio.ntpListState() == ListState::Ready && !rig.radio.requestNtpSourceList()
+              && rig.backend->commands.count(kSubscribe) == 1,
+          "a loaded list is not asked for again");
     RadioSetupControlTestAccess::replaceConnectionGeneration(rig.radio);
     NtpSourcesTestAccess::publish(rig.radio);
-    check(rig.backend->commands.count(QStringLiteral("sub ntp_sources all")) == 2 && rig.radio.ntpSources().isEmpty(),
-          "a new session clears the old list and subscribes again");
+    check(rig.radio.ntpSources().isEmpty() && rig.radio.ntpListState() == ListState::NotRequested
+              && rig.backend->commands.count(kSubscribe) == 1,
+          "a new session clears the old list and sends nothing by itself");
+    check(rig.radio.requestNtpSourceList() && rig.backend->commands.count(kSubscribe) == 2,
+          "a new session can ask again");
+
+    {
+        Rig keyed;
+        RadioSetupControlTestAccess::transmitting(keyed.radio, true);
+        check(!keyed.radio.requestNtpSourceList() && keyed.backend->commands.isEmpty()
+                  && keyed.radio.ntpListState() == ListState::NotRequested,
+              "nothing is sent while the radio transmits: a blocked radio could not be unkeyed");
+        RadioSetupControlTestAccess::transmitting(keyed.radio, false);
+        check(keyed.radio.requestNtpSourceList(), "the request works once the transmission ends");
+    }
+    {
+        Rig failed;
+        failed.radio.requestNtpSourceList();
+        failed.refuse(QStringLiteral("no"));
+        check(failed.radio.ntpListState() == ListState::Failed && failed.radio.ntpListError() == QLatin1String("no")
+                  && failed.radio.requestNtpSourceList() && failed.radio.ntpListState() == ListState::Waiting,
+              "a failed request keeps the reason and may be repeated");
+        failed.refuse(QStringLiteral("no"));
+        failed.source(QStringLiteral("late"));
+        check(failed.radio.ntpListState() == ListState::Ready && failed.radio.ntpListError().isEmpty(),
+              "a source reported after a failure means the list arrived");
+    }
+    {
+        Rig slow;
+        int& timeoutMs = NtpSourcesTestAccess::listTimeoutMs(slow.radio);
+        check(timeoutMs == 60000, "the reply may take 60 s, longer than the measured 40 s");
+        timeoutMs = 20;
+        slow.radio.requestNtpSourceList();
+        bool enableAnswered = false;
+        slow.radio.requestNtpSource({Action::Enable, {QStringLiteral("a"), {}, {}, {}, false}}, nullptr,
+                                    [&enableAnswered](const RadioControlReply&) { enableAnswered = true; });
+        QTest::qWait(200);
+        check(slow.radio.ntpListState() == ListState::Failed && !slow.radio.ntpListError().isEmpty(),
+              "an unanswered request ends as failed, which lets the ping watchdog act again");
+        check(!enableAnswered, "other NTP commands do not use the list's timeout");
+    }
 
     Rig old;
     old.firmware = QStringLiteral("4.2.20.41343");
     old.source(QStringLiteral("stale"));
     NtpSourcesTestAccess::publish(old.radio);
-    check(!old.backend->commands.contains(QStringLiteral("sub ntp_sources all")) && old.radio.ntpSources().isEmpty(),
+    check(!old.radio.requestNtpSourceList() && old.backend->commands.isEmpty() && old.radio.ntpSources().isEmpty(),
           "older firmware is never sent the subscription, and no list is kept");
 
     Rig six;
     six.model = QStringLiteral("FLEX-6700");
-    NtpSourcesTestAccess::publish(six.radio);
-    check(six.backend->commands.count(QStringLiteral("sub ntp_sources all")) == 1,
-          "a FLEX-6000 on 4.3.16 is sent the subscription once (#7127)");
+    check(six.radio.requestNtpSourceList() && six.backend->commands == QStringList{kSubscribe},
+          "a FLEX-6000 on 4.3.16 is sent the subscription (#7127)");
+}
+
+// Recorded commands only: nothing is connected and nothing can key.
+void transmitGate()
+{
+    using Activity = TxCoordinator::Activity;
+    for (const Activity activity : {Activity::Mox, Activity::Tune, Activity::Atu, Activity::Cwx}) {
+        Rig rig;
+        NtpSourcesTestAccess::listState(rig.radio, ListState::Waiting);
+        QSignalSpy notices(&rig.radio, &RadioModel::interlockNotificationRequested);
+        check(!NtpSourcesTestAccess::beginTx(rig.radio, activity) && notices.size() == 1
+                  && notices.at(0).at(0).toString().contains(QLatin1String("NTP sources")),
+              "no transmit activity starts while the list is due, and the refusal says why");
+        NtpSourcesTestAccess::listState(rig.radio, ListState::Ready);
+        check(NtpSourcesTestAccess::beginTx(rig.radio, activity), "the same activity is admitted once the list arrived");
+    }
+    Rig rig;
+    QStringList tx;
+    rig.backend->setTxCommandSinkForTest([&tx](const QString& command, const TxCoordinator::Command&) {
+        tx.append(command);
+        return true;
+    });
+    SliceDelta slice;
+    slice.txSlice = true;
+    slice.mode = QStringLiteral("USB");
+    RadioSetupControlTestAccess::addSlice(rig.radio, 0)->applyChanges(slice);
+    rig.radio.requestNtpSourceList();
+    QSignalSpy notices(&rig.radio, &RadioModel::interlockNotificationRequested);
+    rig.radio.setTransmit(true);
+    check(notices.size() == 1 && notices.at(0).at(0).toString().contains(QLatin1String("NTP sources")),
+          "MOX is refused because of the list, not for another reason");
+    check(tx.isEmpty() && !rig.radio.transmitModel().isTransmitting(), "MOX sends no key while the list is due");
+    rig.radio.setTransmit(false);
+    rig.accept();
+    tx.clear();
+    rig.radio.setTransmit(true);
+    check(tx.contains(QStringLiteral("xmit 1")), "MOX keys again once the list arrived");
+    NtpSourcesTestAccess::listState(rig.radio, ListState::Waiting);
+    rig.radio.setTransmit(false);
+    check(tx.contains(QStringLiteral("xmit 0")), "a release is sent even while the list is due");
+    NtpSourcesTestAccess::listState(rig.radio, ListState::NotRequested);
+    check(NtpSourcesTestAccess::ownsTx(rig.radio) && !rig.radio.isRadioTransmitting()
+              && !rig.radio.requestNtpSourceList(),
+          "the list is not asked for until the radio confirms the stop");
 }
 
 void bridgeReadback()
@@ -359,10 +472,16 @@ void bridgeReadback()
     const QJsonObject unavailable = read();
     check(unavailable.value("ok").toBool()
               && unavailable.value("ntp").toObject() == QJsonObject{
-                  {"available", false}, {"maxSources", 0}, {"sources", QJsonArray{}}},
+                  {"available", false}, {"maxSources", 0}, {"listState", "notRequested"}, {"sources", QJsonArray{}}}
+              && rig.backend->commands.isEmpty(),
           "get ntp is available read-only and reports unsupported firmware without sources");
 
     rig.firmware = QStringLiteral("4.3.16.42034");
+    check(read().value("ntp").toObject() == QJsonObject{
+              {"available", true}, {"maxSources", 10}, {"listState", "waiting"}, {"sources", QJsonArray{}}}
+              && rig.backend->commands == QStringList{kSubscribe},
+          "the first get ntp asks for the list and answers at once that it is waiting");
+    rig.accept();
     NtpSourceDelta delta;
     delta.id = QStringLiteral("a");
     delta.address = QStringLiteral("pool.ntp.org");
@@ -381,9 +500,9 @@ void bridgeReadback()
         {"inUse", true}, {"prefer", true}, {"state", "candidate"},
         {"stratum", 2}, {"reach", 15}, {"updating", false}};
     check(read().value("ntp").toObject() == QJsonObject{
-              {"available", true}, {"maxSources", 10}, {"sources", QJsonArray{source}}}
-              && rig.backend->commands.isEmpty(),
-          "get ntp reports every documented source field and sends no command");
+              {"available", true}, {"maxSources", 10}, {"listState", "ready"}, {"sources", QJsonArray{source}}}
+              && rig.backend->commands == QStringList{kSubscribe},
+          "get ntp reports every documented source field and does not ask again");
 
     rig.radio.replaceNtpSource(def(QStringLiteral("a")), nullptr, {});
     delta.enabled = true;
@@ -1004,6 +1123,54 @@ void pageReviewRegressions()
     }
 }
 
+void pageLoading()
+{
+    PageRig rig;
+    auto* reason = rig.find<QLabel>("ntpUnavailableReason");
+    auto* count = rig.find<QLabel>("ntpSourceCount");
+    auto* state = rig.find<QLabel>("ntpServiceState");
+    auto* id = rig.find<QLineEdit>("ntpSourceId");
+    NtpSourcesTestAccess::publish(rig.radio);
+    emit rig.radio.pingReceived();
+    check(rig.backend->commands.isEmpty(), "a page that is built but not shown asks for nothing");
+    RadioSetupControlTestAccess::transmitting(rig.radio, true);
+    rig.page.show();
+    emit rig.radio.pingReceived();
+    check(rig.backend->commands.isEmpty() && !rig.tabs()->isEnabled() && !reason->isHidden()
+              && reason->text().contains(QLatin1String("transmission")),
+          "opened while transmitting, the page sends nothing and says why");
+    RadioSetupControlTestAccess::transmitting(rig.radio, false);
+    emit rig.radio.pingReceived();
+    check(rig.backend->commands == QStringList{kSubscribe} && !rig.tabs()->isEnabled() && !id->isEnabled()
+              && !rig.find<QPushButton>("ntpSourceSave")->isEnabled()
+              && reason->text().contains(QLatin1String("about 40 seconds"))
+              && count->text() == QLatin1String("Not loaded") && state->text() == QStringLiteral("Waiting for the radio…"),
+          "while the radio works on the list the page says so and offers no empty slots to edit");
+    rig.source(QStringLiteral("a"));
+    rig.accept();
+    check(rig.tabs()->isEnabled() && reason->isHidden() && id->isEnabled() && id->text() == QLatin1String("a")
+              && rig.enabled()->isEnabled() && count->text() == QLatin1String("1 of 10 sources"),
+          "the answer opens the page for editing");
+    rig.page.hide();
+    rig.page.show();
+    check(rig.backend->commands.count(kSubscribe) == 1, "showing the page again does not ask again");
+
+    RadioSetupControlTestAccess::replaceConnectionGeneration(rig.radio);
+    NtpSourcesTestAccess::publish(rig.radio);
+    check(rig.backend->commands.count(kSubscribe) == 1 && !rig.tabs()->isEnabled(),
+          "a page left open across a reconnect does not ask while connecting");
+    emit rig.radio.pingReceived();
+    check(rig.backend->commands.count(kSubscribe) == 2, "it asks once the connection is up");
+    rig.refuse(QStringLiteral("no <b>list</b>"));
+    emit rig.radio.pingReceived();
+    check(rig.backend->commands.count(kSubscribe) == 2 && !rig.tabs()->isEnabled()
+              && reason->text().contains(QLatin1String("no <b>list</b>")) && reason->textFormat() == Qt::PlainText,
+          "a failure shows the radio's reason and is not repeated by itself");
+    rig.page.hide();
+    rig.page.show();
+    check(rig.backend->commands.count(kSubscribe) == 3, "opening the page again retries");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -1012,13 +1179,16 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     validation();
     flexDeclarationAndEncoding();
+    transportTimeout();
     statusDecode();
     modelList();
     productionRoute();
     subscription();
+    transmitGate();
     bridgeReadback();
     replaceSequence();
     page();
+    pageLoading();
     pageSafeguards();
     pageReviewRegressions();
     pagePendingPositiveRequests();

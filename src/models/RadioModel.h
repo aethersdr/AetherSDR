@@ -1403,6 +1403,18 @@ public:
     // The radio's NTP time sources as it last reported them, in arrival order
     // (SmartSDR 4.3.16, capabilities().ntpSourceControl). Nothing is kept locally.
     const QList<NtpSourceState>& ntpSources() const { return m_ntpSources; }
+    // The list is asked for on demand, never on connect. With no internet access,
+    // a radio on 4.3.16 answers the first request after a restart only once its
+    // DNS lookup times out, about 40 s, and answers no other command meanwhile (#8174).
+    enum class NtpListState { NotRequested, Waiting, Ready, Failed };
+    NtpListState ntpListState() const { return m_ntpListState; }
+    // The radio's reason, while Failed.
+    QString ntpListError() const { return m_ntpListError; }
+    // Ask once per session; a failed request may be repeated. False when nothing
+    // was sent: already asked, no such list, no live session, or transmitting
+    // (or a stop not yet confirmed), where a radio that stops answering could not
+    // be unkeyed. While Waiting, beginTxActivity() refuses every key-down.
+    bool requestNtpSourceList();
     // Refused while an edit of the same id is in flight. With expectedSession,
     // a different session answers Cancelled and sends nothing.
     ReceiveDispatch requestNtpSource(const NtpSourceRequest& request,
@@ -1556,7 +1568,7 @@ signals:
     void waveformContainersChanged(const QString& name);
     // waveformEnvironmentApplyActive() or waveformEnvironmentStagingUncertain() changed.
     void waveformEnvironmentStagingChanged();
-    // ntpSources() or a replace in flight changed.
+    // ntpSources(), ntpListState() or a replace in flight changed.
     void ntpSourcesChanged();
     void transmitFrequencyCheckChanged(bool on);
     // IRadioBackend::txRadioHeldFunctionsChanged, relayed; 0 on disconnect.
@@ -2560,7 +2572,8 @@ private:
                                bool operatorOrigin = true);
     RadioSetupCompletion fencedSetupCompletion(QObject* context,
                                                const RadioSetupCompletion& completion,
-                                               bool requiresLiveSession = true);
+                                               bool requiresLiveSession = true,
+                                               int timeoutMs = 30000);
     // dispatchAllowed, when given, is checked again at the final write.
     bool fileTransferEligible(FileTransferPurpose purpose, bool holdingReservation) const;
     FileTransferHandle m_fileTransferOperation;
@@ -2747,13 +2760,16 @@ private:
         bool removedSeen{false};
     };
     QHash<QString, NtpReplaceGuard> m_ntpReplacing;
-    std::optional<RadioControlSession> m_ntpSubscribedSession;
+    std::optional<RadioControlSession> m_ntpListSession;
+    NtpListState m_ntpListState{NtpListState::NotRequested};
+    QString m_ntpListError;
+    int m_ntpListTimeoutMs{NtpSourceRequest::kListTimeoutMs};
     void applyNtpSourceChanges(const NtpSourceDelta& delta);
     ReceiveDispatch dispatchNtpSource(const NtpSourceRequest& request, QObject* replyContext,
                                       const RadioControlCompletion& completion,
                                       std::optional<RadioControlSession> expectedSession);
     void endNtpSourceReplace(const QString& id, NtpSourceReplaceResult::Outcome outcome);
-    // Subscribe once per session where the radio has NTP sources; clear otherwise.
+    // A new session, or a radio without NTP sources, starts with no list.
     void syncNtpSources(bool connected, const RadioCapabilities& caps);
     DStarModel          m_dstarModel{nullptr, true};
 
