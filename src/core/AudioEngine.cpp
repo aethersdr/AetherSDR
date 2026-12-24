@@ -21,6 +21,7 @@
 #include "ClientReverb.h"
 #include "ClientCfc.h"
 #include "ClientCfcJson.h"
+#include "TxProcessingOwnerView.h"
 #include "ClientLeveler.h"
 #include "ClientLevelerJson.h"
 #include "ClientCessb.h"
@@ -9948,6 +9949,23 @@ void AudioEngine::onCwRecordPump()
             std::clamp(m_cwRecordSidetoneScratch[static_cast<size_t>(i)] * 32768.0f,
                        -32768.0f, 32767.0f));
     emit cwSidetoneRecordPcmReady(pcm);
+}
+
+quint8 AudioEngine::txStripRunningMask() const
+{
+    AetherTxStrip strip;
+    strip.eqEnabled = m_clientEqTx && m_clientEqTx->isEnabled();
+    if (m_clientCompTx) {
+        strip.rotatorStages = m_clientCompTx->phaseRotatorStages();
+        strip.compEnabled = m_clientCompTx->isEnabled();
+        strip.driveDb = m_clientCompTx->driveDb();
+        strip.limiter = m_clientCompTx->limiterEnabled();
+    }
+    strip.cfcEnabled = m_clientCfcTx && m_clientCfcTx->isEnabled();
+    strip.levelerEnabled = m_clientLevelerTx && m_clientLevelerTx->isEnabled();
+    strip.peakEnabled = m_clientCessbTx && m_clientCessbTx->isEnabled();
+    strip.peakOvershootControl = m_clientCessbTx && m_clientCessbTx->overshootControl();
+    return aetherTxRunningMask(strip);
 }
 
 void AudioEngine::setTxRadioHeldFunctions(quint8 mask)

@@ -333,7 +333,30 @@ void writesThroughTheBackend()
     check(applet.owners().mic(F::Eq) == O::AetherTx && eqChip->text().startsWith(QStringLiteral("AetherTX")),
           "T-UI-5: AetherTX's EQ on: the EQ chip says AetherTX");
     check(lvlChip->text() == QStringLiteral("Radio"),
-          "T-UI-5: the leveler has no AetherTX stage: still the radio's");
+          "T-UI-5: AetherTX's LVLR off: the leveler is still the radio's");
+    {
+        // The strip's CFC, LVLR and Peak control are the radio's CFC, leveler,
+        // and compressor + CESSB; Peak control counts with the strip's own
+        // compressor off.
+        AetherTxStrip strip;
+        strip.cfcEnabled = true;
+        strip.levelerEnabled = true;
+        strip.peakEnabled = true;
+        strip.peakOvershootControl = true;
+        applet.setAetherTxRunning(aetherTxRunningMask(strip));
+        check(applet.owners().mic(F::Cfc) == O::AetherTx && applet.owners().mic(F::Leveler) == O::AetherTx
+                  && lvlChip->text().startsWith(QStringLiteral("AetherTX")),
+              "T-UI-5: AetherTX's CFC and LVLR on: AetherTX owns the CFC and leveler");
+        check(applet.owners().mic(F::Compressor) == O::AetherTx
+                  && applet.owners().mic(F::Cessb) == O::AetherTx,
+              "T-UI-5: Peak control on, AetherTX's compressor off: AetherTX owns compression and CESSB");
+        strip.peakOvershootControl = false;
+        applet.setAetherTxRunning(aetherTxRunningMask(strip));
+        check(applet.owners().mic(F::Compressor) == O::AetherTx
+                  && applet.owners().mic(F::Cessb) == O::Off,
+              "T-UI-5: Peak control without overshoot control: compression is AetherTX's, CESSB nobody's");
+        applet.setAetherTxRunning(aetherTxRunningMask(true, 0, true, 0.0f, false));
+    }
     QSignalSpy ownersMoved(&applet, &TxProcApplet::ownersChanged);
     applet.setAetherTxRunning(0);
     check(ownersMoved.count() == 1 && compChip->text() == QStringLiteral("Radio"),

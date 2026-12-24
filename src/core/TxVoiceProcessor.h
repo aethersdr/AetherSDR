@@ -149,9 +149,11 @@ public:
     const QByteArray& postChannelStripFloat48Stereo() const noexcept;
 
     // What the channel strip really ran on the last block it processed, by
-    // transmit voice function (TxProcessingPolicy.h): EQ, ClientComp's phase
-    // rotator, and its compression (enabled, or drive into the limiter). A
-    // block that did not reach the strip leaves passesStrip false.
+    // transmit voice function (TxProcessingPolicy.h), each the twin of a radio
+    // stage: EQ; ClientComp's phase rotator and its compression (enabled, or
+    // drive into the limiter); CFC; LVLR (the leveler); and Peak control, which
+    // counts as compression, and as CESSB while its overshoot control is on.
+    // A block that did not reach the strip leaves passesStrip false.
     const TxStripFacts& lastStripFacts() const noexcept { return m_lastStripFacts; }
     // Functions the radio holds to the end of the current over (bit
     // txIndex(f)): the strip skips them although the operator has them on,
@@ -226,6 +228,12 @@ private:
     // and what it ran on the latest (TxStripFacts::ranMask).
     bool m_overStarted{false};
     std::uint8_t m_overRan{0};
+    // What processChannelStrip skipped for the radio on this block (held, or a
+    // twin waiting for the next over), so Peak control, after the strip,
+    // decides from the same snapshot as ClientComp; and, for latencyFrames()
+    // on any thread, the same mask.
+    std::uint8_t m_blockHeld{0};
+    std::atomic<std::uint8_t> m_blockSkipped{0};
 
     std::unique_ptr<Resampler> m_inputResampler;
     std::unique_ptr<Resampler> m_egressResampler;

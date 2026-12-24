@@ -33,13 +33,17 @@
 //   T-OWN-14 hand-offs only between overs: an owner change while keyed, either
 //            way, applies at the next over; no compressor or CESSB run flag
 //            (a bp1/bp2 redesign) flips mid-over; the strip starts or resumes
-//            no radio twin mid-over, live as before on a radio without them
+//            no radio twin mid-over (no gap, no latency jump), live as before
+//            on a radio without them
 // Offline and socket-free: Hl2TxDsp, TxVoiceProcessor and AudioEngine on a
 // private settings profile, no radio.
 
 #include "core/AudioEngine.h"
+#include "core/ClientCessb.h"
+#include "core/ClientCfc.h"
 #include "core/ClientComp.h"
 #include "core/ClientEq.h"
+#include "core/ClientLeveler.h"
 #include "core/TxVoiceProcessor.h"
 #include "core/backends/hl2/Hl2TxDsp.h"
 #include "core/backends/hl2/Hl2TxVoiceOwners.h"
@@ -48,9 +52,11 @@
 
 #include <QCoreApplication>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <thread>
 #include <string>
 #include <vector>
@@ -73,8 +79,7 @@ void check(bool ok, const std::string& what)
     }
 }
 
-// Every radio stage wanted, valid parameters; CESSB asked for too (it must
-// never reach the channel).
+// Every radio stage wanted, valid parameters, CESSB too.
 Stages allWanted()
 {
     Stages s;
@@ -1026,6 +1031,228 @@ void ownBetweenOvers(AudioEngine& audio)
 
 }  // namespace
 
+// ---- T-OWN-13: the strip's CFC, LVLR and Peak control are radio twins -------
+//
+// ClientCfc is the radio's CFC, ClientLeveler its leveler, and Peak control
+// (ClientCessb) its compressor, and CESSB while Peak's overshoot control is
+// on. One owner per function: whichever runs, the other side's twin does not,
+// so two clippers never run on one block.
+
+struct TwinStrip {
+    ClientComp comp;
+    ClientCfc cfc;
+    ClientLeveler lev;
+    ClientCessb peak;
+    TxVoiceProcessor proc;
+    TwinStrip(AudioEngine& audio, bool on, bool overshoot = true)
+    {
+        comp.setEnabled(false);          // the strip's compressor off throughout
+        comp.setPhaseRotatorStages(0);
+        comp.setDriveDb(0.0f);
+        cfc.setEnabled(on);
+        lev.setEnabled(on);
+        lev.setMaxGainDb(10.0f);
+        peak.setEnabled(on);
+        peak.setOvershootControl(overshoot);
+        TxVoiceProcessor::Processors p;
+        p.comp = &comp;
+        p.cfc = &cfc;
+        p.leveler = &lev;
+        p.cessb = &peak;
+        proc.setProcessors(p);
+        check(proc.prepare(24000, 4096), "T-OWN-13: strip prepared");
+        proc.setStageOrder(audio.txChainPackedForTest());
+    }
+    // One 20 ms block of a 900 Hz tone; the int16 transport out.
+    QByteArray block(int n)
+    {
+        QByteArray a(480 * 2 * static_cast<int>(sizeof(qint16)), '\0');
+        auto* x = reinterpret_cast<qint16*>(a.data());
+        for (int i = 0; i < 480; ++i) {
+            const double t = (n * 480 + i) / 24000.0;
+            x[2 * i] = x[2 * i + 1] = static_cast<qint16>(12000.0 * std::sin(2.0 * M_PI * 900.0 * t));
+        }
+        proc.processCapturedInt16(a);
+        return a;
+    }
+};
+
+void ownStripTwins(AudioEngine& audio)
+{
+    {
+        // The engine's own answer for TX proc's chips: Peak control counts as
+        // compression (and CESSB) with the strip's compressor off.
+        const bool cfcWas = audio.clientCfcTx()->isEnabled();
+        const bool levWas = audio.clientLevelerTx()->isEnabled();
+        const bool peakWas = audio.clientCessbTx()->isEnabled();
+        const bool compWas = audio.clientCompTx()->isEnabled();
+        audio.clientCompTx()->setEnabled(false);
+        audio.clientCfcTx()->setEnabled(true);
+        audio.clientLevelerTx()->setEnabled(true);
+        audio.clientCessbTx()->setEnabled(true);
+        audio.clientCessbTx()->setOvershootControl(true);
+        const unsigned m = audio.txStripRunningMask();
+        const unsigned want = hl2::txFunctionBit(F::Cfc) | hl2::txFunctionBit(F::Leveler)
+            | hl2::txFunctionBit(F::Compressor) | hl2::txFunctionBit(F::Cessb);
+        check((m & want) == want, "T-OWN-13: the engine reports CFC, LVLR and Peak control as their radio twins");
+        audio.clientCfcTx()->setEnabled(cfcWas);
+        audio.clientLevelerTx()->setEnabled(levWas);
+        audio.clientCessbTx()->setEnabled(peakWas);
+        audio.clientCompTx()->setEnabled(compWas);
+    }
+    {
+        TwinStrip twin(audio, true);
+        for (int n = 0; n < 4; ++n) twin.block(n);
+        const TxStripFacts f = twin.proc.lastStripFacts();
+        check(f.ran(F::Cfc) && f.ran(F::Leveler),
+              "T-OWN-13: the strip's CFC and LVLR on -> it runs the CFC and leveler functions");
+        check(f.ran(F::Compressor) && f.ran(F::Cessb) && !f.ran(F::PhaseRotator),
+              "T-OWN-13: Peak control on, the strip compressor off -> it runs compression and CESSB");
+
+        // Those facts at an over start: none of the four twins runs on the radio.
+        Stages all = allWanted();
+        all.compressor.cessb = true;
+        Rig r(all);
+        r.feed(TxAudioSource::Microphone, f);
+        check(!on(r.applied(), F::Cfc) && !on(r.applied(), F::Leveler)
+                  && !on(r.applied(), F::Compressor) && !r.applied()->compressor.cessb,
+              "T-OWN-13: ... so the radio runs neither CFC, leveler, compressor nor CESSB");
+        check(r.owner(F::Cfc) == TxFunctionOwner::AetherTx && r.owner(F::Leveler) == TxFunctionOwner::AetherTx
+                  && r.owner(F::Compressor) == TxFunctionOwner::AetherTx
+                  && r.owner(F::Cessb) == TxFunctionOwner::AetherTx,
+              "T-OWN-13: ... and AetherTX owns all four");
+        check(on(r.applied(), F::Eq) && on(r.applied(), F::PhaseRotator),
+              "T-OWN-13: ... while the radio keeps the functions the strip does not run");
+        r.tx.reset();
+    }
+    {
+        TwinStrip clipOnly(audio, true, false);
+        for (int n = 0; n < 4; ++n) clipOnly.block(n);
+        const TxStripFacts f = clipOnly.proc.lastStripFacts();
+        check(f.ran(F::Compressor) && !f.wouldRun(F::Cessb),
+              "T-OWN-13: Peak control without its overshoot control is compression alone");
+        Stages comp;
+        comp.compressor = {true, 6.0, true};
+        Rig r(comp);
+        r.feed(TxAudioSource::Microphone, f);
+        check(!on(r.applied(), F::Compressor) && !r.applied()->compressor.cessb
+                  && r.owner(F::Cessb) != TxFunctionOwner::Radio,
+              "T-OWN-13: ... and still keeps the radio's compressor and CESSB off");
+        r.tx.reset();
+    }
+
+    // Held by the radio: the strip skips all three, sounds exactly as with them
+    // off, reports them suppressed, and leaves their delay out of its latency.
+    TwinStrip held(audio, true), off(audio, false);
+    held.proc.setRadioHeldFunctions(hl2::txFunctionBit(F::Cfc) | hl2::txFunctionBit(F::Leveler)
+                                    | hl2::txFunctionBit(F::Compressor) | hl2::txFunctionBit(F::Cessb));
+    bool same = true;
+    for (int n = 0; n < 8; ++n) same = same && held.block(n) == off.block(n);
+    check(same, "T-OWN-13: a strip told to skip CFC, LVLR and Peak control sounds byte for byte as with them off");
+    const TxStripFacts h = held.proc.lastStripFacts();
+    check(h.suppressed(F::Cfc) && h.suppressed(F::Leveler) && h.suppressed(F::Compressor)
+              && h.suppressed(F::Cessb) && !h.ran(F::Cfc) && !h.ran(F::Leveler)
+              && !h.ran(F::Compressor) && !h.ran(F::Cessb),
+          "T-OWN-13: ... and its facts say suppressed, not ran");
+    check(held.proc.latencyFrames() == off.proc.latencyFrames(),
+          "T-OWN-13: ... and their delay is not in the latency it reports");
+
+    // Never Peak control beside the radio's CESSB: over by over through the
+    // modulator, the strip told what the radio holds after every block.
+    Stages wanted;
+    wanted.compressor = {true, 6.0, true};
+    Rig r(wanted);
+    TwinStrip strip(audio, false);
+    strip.peak.setEnabled(true);
+    strip.peak.setOvershootControl(true);
+    int together = 0, blocks = 0;
+    bool radioRan = false;
+    const auto step = [&](int n) {
+        strip.block(n);
+        const TxStripFacts f = strip.proc.lastStripFacts();
+        r.feedPaced(f);
+        const bool radioCessb = r.applied() && r.applied()->compressor.enabled
+            && !r.applied()->compressor.bypassed && r.applied()->compressor.cessb;
+        radioRan = radioRan || radioCessb;
+        if (radioCessb && (f.ran(F::Compressor) || f.ran(F::Cessb)))
+            ++together;
+        ++blocks;
+        strip.proc.setRadioHeldFunctions(r.tx.radioHeldFunctions());
+    };
+    // Over 1: Peak control is off at its start, so the radio takes COMP and
+    // CESSB; switched on mid-over, it waits for the over to end.
+    strip.peak.setEnabled(false);
+    step(0);
+    strip.peak.setEnabled(true);
+    for (int n = 1; n < 6; ++n) step(n);
+    check(radioRan, "T-OWN-13: over 1 starts with the radio's COMP and CESSB");
+    check(strip.proc.lastStripFacts().suppressed(F::Cessb),
+          "T-OWN-13: ... Peak control switched on mid-over steps aside, suppressed");
+    r.tx.reset();
+    strip.proc.setRadioHeldFunctions(r.tx.radioHeldFunctions());
+    strip.proc.reset();
+    // Over 2: Peak control is on from the start: it runs, the radio's do not.
+    radioRan = false;
+    for (int n = 6; n < 12; ++n) step(n);
+    check(!radioRan && strip.proc.lastStripFacts().ran(F::Cessb),
+          "T-OWN-13: over 2: Peak control runs and the radio's CESSB does not");
+    check(together == 0, "T-OWN-13: Peak control and the radio's CESSB never ran on one block ("
+                             + std::to_string(together) + " of " + std::to_string(blocks) + ")");
+    r.tx.reset();
+}
+
+// T-OWN-14 for the twins with a delay: CFC, LVLR and Peak control switched on
+// mid-over, the radio wanting them and the hold not yet delivered, wait for
+// the next over: no gap, no jump in the latency the strip reports.
+void ownStripTwinsBetweenOvers(AudioEngine& audio)
+{
+    const std::uint8_t twins = static_cast<std::uint8_t>(
+        hl2::txFunctionBit(F::Cfc) | hl2::txFunctionBit(F::Leveler)
+        | hl2::txFunctionBit(F::Compressor) | hl2::txFunctionBit(F::Cessb));
+    TwinStrip late(audio, false), off(audio, false);
+    late.proc.setRadioTwinFunctions(twins);
+    const auto longestSilence = [](const QByteArray& a) {
+        const auto* x = reinterpret_cast<const qint16*>(a.constData());
+        const int n = a.size() / static_cast<int>(sizeof(qint16));
+        int run = 0, best = 0;
+        for (int i = 0; i < n; i += 2) {
+            run = std::abs(x[i]) < 16 ? run + 1 : 0;
+            best = std::max(best, run);
+        }
+        return best;
+    };
+    for (int n = 0; n < 4; ++n) {
+        late.block(n);
+        off.block(n);
+    }
+    const int latency = late.proc.latencyFrames();
+    late.cfc.setEnabled(true);    // the operator, mid-over
+    late.lev.setEnabled(true);
+    late.peak.setEnabled(true);
+    bool same = true, steady = true;
+    int silence = 0;
+    for (int n = 4; n < 12; ++n) {
+        const QByteArray a = late.block(n);
+        same = same && a == off.block(n);
+        silence = std::max(silence, longestSilence(a));
+        steady = steady && late.proc.latencyFrames() == latency;
+    }
+    const TxStripFacts f = late.proc.lastStripFacts();
+    check(same && f.suppressed(F::Cfc) && f.suppressed(F::Leveler) && f.suppressed(F::Compressor)
+              && !f.ran(F::Cfc) && !f.ran(F::Leveler) && !f.ran(F::Compressor),
+          "T-OWN-14: CFC, LVLR and Peak control switched on mid-over wait for the next over, byte for byte as off");
+    check(silence < 24,
+          "T-OWN-14: ... no gap in the strip's output mid-over (longest silence "
+              + std::to_string(silence) + " samples at 24 kHz)");
+    check(steady, "T-OWN-14: ... and the latency it reports does not jump mid-over");
+    late.proc.reset();
+    late.block(12);
+    const TxStripFacts g = late.proc.lastStripFacts();
+    check(g.ran(F::Cfc) && g.ran(F::Leveler) && g.ran(F::Compressor) && g.ran(F::Cessb)
+              && late.proc.latencyFrames() > latency,
+          "T-OWN-14: ... and run, with their delay, from the next over");
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("hl2_tx_voice_owners_test"));
@@ -1046,7 +1273,9 @@ int main(int argc, char** argv)
         ownModemTagged(audio, authority);
         ownBypass(audio);
         ownHold(audio);
+        ownStripTwins(audio);
         ownBetweenOvers(audio);
+        ownStripTwinsBetweenOvers(audio);
     }
 
     std::fprintf(stderr, "%d failure(s)\n", g_failures);

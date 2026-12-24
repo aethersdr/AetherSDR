@@ -33,20 +33,48 @@ struct TxProcessingOwnerView {
 };
 
 // What the AetherTX strip would run on microphone audio now, as the policy's
-// `aetherTxRunning` (bit txIndex(f)): its EQ, ClientComp's phase rotator, and
-// its compression (enabled, or drive into the limiter). Leveler, CFC and CESSB
-// have no strip stage.
+// `aetherTxRunning` (bit txIndex(f)). Each strip stage is the twin of a radio
+// stage (TxVoiceProcessor::lastStripFacts): its EQ; ClientComp's phase rotator
+// and its compression (enabled, or drive into the limiter); CFC; LVLR; and
+// Peak control, which is compression, and CESSB while its overshoot control
+// is on. One owner per function, so two clippers never run.
+struct AetherTxStrip {
+    bool eqEnabled = false;
+    int rotatorStages = 0;
+    bool compEnabled = false;
+    float driveDb = 0.0f;
+    bool limiter = false;
+    bool cfcEnabled = false;
+    bool levelerEnabled = false;
+    bool peakEnabled = false;
+    bool peakOvershootControl = false;
+};
+constexpr std::uint8_t aetherTxRunningMask(const AetherTxStrip& s) noexcept
+{
+    std::uint8_t m = 0;
+    const auto add = [&m](TxVoiceFunction f) {
+        m = static_cast<std::uint8_t>(m | (1u << txIndex(f)));
+    };
+    if (s.eqEnabled)
+        add(TxVoiceFunction::Eq);
+    if (aetherTxRotatorRunning(s.rotatorStages))
+        add(TxVoiceFunction::PhaseRotator);
+    if (aetherTxCompressorRunning(s.compEnabled, s.driveDb, s.limiter) || s.peakEnabled)
+        add(TxVoiceFunction::Compressor);
+    if (s.peakEnabled && s.peakOvershootControl)
+        add(TxVoiceFunction::Cessb);
+    if (s.cfcEnabled)
+        add(TxVoiceFunction::Cfc);
+    if (s.levelerEnabled)
+        add(TxVoiceFunction::Leveler);
+    return m;
+}
+// EQ and ClientComp alone, everything else off.
 constexpr std::uint8_t aetherTxRunningMask(bool eqEnabled, int rotatorStages, bool compEnabled,
                                            float driveDb, bool limiter) noexcept
 {
-    std::uint8_t m = 0;
-    if (eqEnabled)
-        m = static_cast<std::uint8_t>(m | (1u << txIndex(TxVoiceFunction::Eq)));
-    if (aetherTxRotatorRunning(rotatorStages))
-        m = static_cast<std::uint8_t>(m | (1u << txIndex(TxVoiceFunction::PhaseRotator)));
-    if (aetherTxCompressorRunning(compEnabled, driveDb, limiter))
-        m = static_cast<std::uint8_t>(m | (1u << txIndex(TxVoiceFunction::Compressor)));
-    return m;
+    return aetherTxRunningMask(
+        AetherTxStrip{eqEnabled, rotatorStages, compEnabled, driveDb, limiter});
 }
 
 inline TxProcessingInputs txProcessingUiInputs(const TxProcessingSettings& s,

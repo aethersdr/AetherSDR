@@ -112,6 +112,7 @@ void TxVoiceProcessor::reset()
     m_ditherState = kDitherSeed;
     m_overStarted = false;
     m_overRan = 0;
+    m_blockSkipped.store(m_radioHeld.load(std::memory_order_relaxed), std::memory_order_relaxed);
     if (m_inputResampler) {
         m_inputResampler->reset();
     }
@@ -349,7 +350,25 @@ bool TxVoiceProcessor::processWorkBuffer(int frames48,
                                         kChannels);
     }
     if (m_processors.cessb && m_processors.cessb->isEnabled()) {
-        m_processors.cessb->process(reinterpret_cast<float*>(m_work48.data()), frames48, kChannels);
+        // Peak control is the twin of the radio's compressor, and of its CESSB
+        // while its own overshoot control is on: one clipper, never two. While
+        // the radio holds its compressor (and CESSB behind it) for the over,
+        // Peak control steps aside, from the same snapshot ClientComp used.
+        const bool cessb = m_processors.cessb->overshootControl();
+        const auto heldNow = [this](TxVoiceFunction f) { return (m_blockHeld >> txIndex(f) & 1u) != 0; };
+        if (heldNow(TxVoiceFunction::Compressor) || heldNow(TxVoiceFunction::Cessb)) {
+            m_lastStripFacts.markSuppressed(TxVoiceFunction::Compressor);
+            if (cessb) {
+                m_lastStripFacts.markSuppressed(TxVoiceFunction::Cessb);
+            }
+        } else {
+            m_processors.cessb->process(reinterpret_cast<float*>(m_work48.data()), frames48,
+                                        kChannels);
+            m_lastStripFacts.markRan(TxVoiceFunction::Compressor);
+            if (cessb) {
+                m_lastStripFacts.markRan(TxVoiceFunction::Cessb);
+            }
+        }
     }
     m_overRan = m_lastStripFacts.ranMask;
     m_overStarted = true;
@@ -457,6 +476,8 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo,
     const std::uint8_t held = static_cast<std::uint8_t>(
         m_radioHeld.load(std::memory_order_relaxed)
         | (m_overStarted ? (twins & ~m_overRan) : 0u));
+    m_blockHeld = held;
+    m_blockSkipped.store(held, std::memory_order_relaxed);
     const auto radioHolds = [held](TxVoiceFunction f) {
         return (held >> txIndex(f) & 1u) != 0;
     };
@@ -528,12 +549,22 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo,
                 break;
             case Stage::Cfc:
                 if (m_processors.cfc && m_processors.cfc->isEnabled()) {
-                    m_processors.cfc->process(samples, frames, kChannels);
+                    if (radioHolds(TxVoiceFunction::Cfc)) {
+                        m_lastStripFacts.markSuppressed(TxVoiceFunction::Cfc);
+                    } else {
+                        m_processors.cfc->process(samples, frames, kChannels);
+                        m_lastStripFacts.markRan(TxVoiceFunction::Cfc);
+                    }
                 }
                 break;
             case Stage::Leveler:
                 if (m_processors.leveler && m_processors.leveler->isEnabled()) {
-                    m_processors.leveler->process(samples, frames, kChannels);
+                    if (radioHolds(TxVoiceFunction::Leveler)) {
+                        m_lastStripFacts.markSuppressed(TxVoiceFunction::Leveler);
+                    } else {
+                        m_processors.leveler->process(samples, frames, kChannels);
+                        m_lastStripFacts.markRan(TxVoiceFunction::Leveler);
+                    }
                 }
                 break;
         }
@@ -578,7 +609,12 @@ int TxVoiceProcessor::latencyFrames() const noexcept
     if (m_processors.mbLimiter && m_processors.mbLimiter->isEnabled()) {
         frames += m_processors.mbLimiter->latencyFrames();
     }
-    if (m_processors.cessb && m_processors.cessb->isEnabled()) {
+    // A stage skipped for the radio (held for the over, or a twin waiting
+    // for the next one) is not in the audio, nor is its delay.
+    const std::uint8_t held = m_blockSkipped.load(std::memory_order_relaxed);
+    const auto radioHolds = [held](TxVoiceFunction f) { return (held >> txIndex(f) & 1u) != 0; };
+    if (m_processors.cessb && m_processors.cessb->isEnabled()
+        && !radioHolds(TxVoiceFunction::Compressor) && !radioHolds(TxVoiceFunction::Cessb)) {
         frames += m_processors.cessb->latencyFrames();
     }
     for (int index = 0; index < kMaxStages; ++index) {
@@ -586,11 +622,12 @@ int TxVoiceProcessor::latencyFrames() const noexcept
         if (stage == Stage::None) {
             break;
         }
-        if (stage == Stage::Cfc && m_processors.cfc && m_processors.cfc->isEnabled()) {
+        if (stage == Stage::Cfc && m_processors.cfc && m_processors.cfc->isEnabled()
+            && !radioHolds(TxVoiceFunction::Cfc)) {
             frames += m_processors.cfc->latencyFrames();
         }
         if (stage == Stage::Leveler && m_processors.leveler
-            && m_processors.leveler->isEnabled()) {
+            && m_processors.leveler->isEnabled() && !radioHolds(TxVoiceFunction::Leveler)) {
             frames += m_processors.leveler->latencyFrames();
         }
     }

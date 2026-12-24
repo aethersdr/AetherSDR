@@ -1415,10 +1415,7 @@ void MainWindow::wireHostModulatedVoiceChain()
         // What the strip runs on microphone audio, for TX proc's owner chips
         // (TxProcessingOwnerView.h). ClientComp has no change signal either.
         if (TxProcApplet* txp = m_appletPanel ? m_appletPanel->txProcApplet() : nullptr) {
-            const ClientEq* eqTx = m_audio->clientEqTx();
-            txp->setAetherTxRunning(aetherTxRunningMask(
-                eqTx && eqTx->isEnabled(), comp->phaseRotatorStages(), comp->isEnabled(),
-                comp->driveDb(), comp->limiterEnabled()));
+            txp->setAetherTxRunning(m_audio->txStripRunningMask());
         }
 
         // TX:COMPPEAK wants a POSITIVE amount of compression in dB;
@@ -1491,6 +1488,24 @@ void MainWindow::syncTxProcOwners()
             ? tr("The Hermes-Lite 2 compresses the transmit audio itself (COMP on in TX proc), "
                  "so this stage is off. Switch it on here to hand the function to AetherTX "
                  "from the next over.")
+            : QString());
+        const bool cfcRadio = hl2 && owners.mic(TxVoiceFunction::Cfc) == TxFunctionOwner::Radio;
+        const bool levRadio =
+            hl2 && owners.mic(TxVoiceFunction::Leveler) == TxFunctionOwner::Radio;
+        m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::Cfc, cfcRadio
+            ? tr("The Hermes-Lite 2 runs its own CFC (CFC on in TX proc), so this stage is "
+                 "off. Switch it on here to hand the function to AetherTX from the next over.")
+            : QString());
+        m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::Leveler, levRadio
+            ? tr("The Hermes-Lite 2 runs its own leveler (LVLR on in TX proc), so this stage is "
+                 "off. Switch it on here to hand the function to AetherTX from the next over.")
+            : QString());
+        // Peak control is a clipper, the twin of the radio's compressor (and
+        // of CESSB behind it): one of the two, never both.
+        m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::Peak, compRadio
+            ? tr("The Hermes-Lite 2 compresses the transmit audio itself (COMP on in TX proc), "
+                 "and Peak control would clip it a second time, so this stage is off. Switch "
+                 "it on here to hand compression to AetherTX from the next over.")
             : QString());
     }
 }

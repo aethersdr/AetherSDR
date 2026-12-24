@@ -486,6 +486,10 @@ public:
     // brickwall limiter, #1661).  Runs on the TX audio path only.
     // Execution order is controlled by the TX chain order below.
     ClientComp* clientCompTx() { return m_clientCompTx.get(); }
+    // What the TX strip would run on microphone audio now, by transmit voice
+    // function (aetherTxRunningMask, TxProcessingOwnerView.h): its EQ,
+    // Compressor, CFC, LVLR and Peak control, each a radio stage's twin.
+    quint8 txStripRunningMask() const;
     ClientComp* clientCompRx() { return m_clientCompRx.get(); }
 
     // Client-side RX downward expander / noise gate (#1661 Phase 2); the TX
