@@ -667,6 +667,36 @@ the gain readout.
 
 Drop any function a future release provides itself.
 
+## Patch 30 — standalone peak-control setters (RFC #4836)
+
+Files: `upstream/compress.c`, `upstream/compress.h`, `upstream/osctrl.c`,
+`upstream/osctrl.h`.
+
+AetherSDR's final peak control (`port/aether_cessb.c`, `ClientCessb`) runs
+`compress.c` and `osctrl.c` between three `bandpass.c` filters, with
+create_txa's ALC behind them, as `xtxa()` does, outside any TXA channel. 2.2.0
+made the `compressor` and `osctrl` structs private, and their settings are
+reachable only as `SetTXACompressorGain` and `SetTXAosctrlRun`, which index
+`txa[channel]`.
+
+The patch adds `setGain_compressor`, the body of `SetTXACompressorGain`
+without `unit_open()` and the `csDSP` section (the same finite check and
+±60 dB clamp), and `setRun_osctrl`, which sets the run flag.
+`SetTXAosctrlRun` also calls `TXASetupBPFilters()`; a standalone block has no
+TXA bandpasses to redesign, and keeps its own three running either way. Both
+are declared under an `AetherSDR patch 30` marker. The ALC's look-ahead is
+read with patch 29's `getAttackBuffsize_wcpagc`.
+
+Locking is the caller's; `ClientCessb` calls them on the thread that
+processes the block. Every TXA property is unchanged.
+
+Covered by `client_cessb_test` (clip drive, overshoot control on and off,
+envelope ceiling, latency and a clean restart after a flush, which 2.2.0's
+`flush_osctrl()` now gives without help: it clears the whole delay line and
+`max_env`).
+
+Drop either function if a future release provides it.
+
 ## Host portability and allocation accounting
 
 2.2.0 ships its own platform layer (`upstream/wdsp_platform.h`,
@@ -703,13 +733,13 @@ line endings to LF, and compare it with `upstream/` file by file, recursing into
 diff -rq "$PRISTINE_2_2_0_SOURCE" third_party/wdsp/upstream
 ```
 
-Exactly these 22 files should differ, and no file should be present on only one
+Exactly these 24 files should differ, and no file should be present on only one
 side:
 
 `anf.c`, `anr.c`, `calcc.c`, `cfcomp.c`, `cfcomp.h`, `channel.c`, `channel.h`,
 `compress.c`, `compress.h`, `eq.c`, `fir.c`, `firmin.c`, `fmsq.c`, `fmsq.h`,
-`iobuffs.c`, `iobuffs.h`, `nnr.c`, `nnr.h`, `wbfm.c`, `wcpAGC.c`, `wcpAGC.h`,
-`wdsp.h`.
+`iobuffs.c`, `iobuffs.h`, `nnr.c`, `nnr.h`, `osctrl.c`, `osctrl.h`, `wbfm.c`,
+`wcpAGC.c`, `wcpAGC.h`, `wdsp.h`.
 
 The object-scoped setters of patches 28-30 must also still match the
 `SetTXA*` properties they copy, as each patch's entry describes:

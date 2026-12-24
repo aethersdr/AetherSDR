@@ -50,5 +50,7 @@ extern void setSamplerate_osctrl (OSCTRL a, int rate);
 extern void setSize_osctrl (OSCTRL a, int size);
 
 extern int getRun_osctrl (OSCTRL a);
+// AetherSDR patch 30
+extern void setRun_osctrl (OSCTRL a, int run);
 
 #endif

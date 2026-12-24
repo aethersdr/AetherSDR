@@ -122,6 +122,18 @@ int* getRunPtr_compressor (COMPRESSOR a)
 	return &a->run;
 }
 
+// AetherSDR patch 30: the clip drive on the object, for a standalone
+// compressor (RFC #4836). The body of SetTXACompressorGain below without
+// unit_open(), the txa[channel] lookup and the csDSP section, which
+// tools/check_wdsp_patch_twins.py checks; locking is the caller's.
+void setGain_compressor (COMPRESSOR a, double gain)
+{
+	if (!is_finite (gain)) return;
+	if (gain < -60.0) gain = -60.0;
+	if (gain >  60.0) gain =  60.0;
+	a->gain = pow (10.0, gain / 20.0);
+}
+
 PORT void
 SetTXACompressorRun (int channel, int run)
 {

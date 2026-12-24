@@ -1,7 +1,9 @@
 /* aether_cessb.c -- WDSP's SSB speech processor (compress.c + osctrl.c
 between bandpass.c filters, as xtxa() runs them) as a standalone block.
 
-upstream/ is unchanged. This file is part of AetherSDR. GPL-2.0-or-later, as
+The clip drive and the overshoot control's run flag are set on the objects
+through AetherSDR patch 30, the ALC's look-ahead read through patch 29 (see
+AETHERSDR-PATCHES.md). This file is part of AetherSDR. GPL-2.0-or-later, as
 WDSP. */
 
 #include "aether_wdsp_cessb.h"
@@ -107,11 +109,6 @@ void aether_cessb_flush(AetherCessb* a)
     flush_bandpass(a->bp0);
     flush_bandpass(a->bp1);
     flush_osctrl(a->osctrl);
-    /* flush_osctrl() clears dl_len (pn / 2) complex samples of a pn-sample
-       delay line and keeps max_env, so the rest of the last run would play
-       out through bp2 after a flush. Clear all of it. */
-    memset(a->osctrl->dl, 0, (size_t)a->osctrl->pn * sizeof(complex));
-    a->osctrl->max_env = 0.0;
     flush_bandpass(a->bp2);
     flush_wcpagc(a->alc);
     memset(a->buffer, 0, 2 * (size_t)a->blockSize * sizeof(complex));
@@ -120,14 +117,14 @@ void aether_cessb_flush(AetherCessb* a)
 void aether_cessb_set_clip_gain_db(AetherCessb* a, double db)
 {
     if (a) {
-        a->comp->gain = pow(10.0, db / 20.0);
+        setGain_compressor(a->comp, db);
     }
 }
 
 void aether_cessb_set_overshoot_control(AetherCessb* a, int enabled)
 {
     if (a) {
-        a->osctrl->run = enabled ? 1 : 0;
+        setRun_osctrl(a->osctrl, enabled ? 1 : 0);
     }
 }
 
@@ -135,5 +132,5 @@ int aether_cessb_delay(const AetherCessb* a)
 {
     /* Three linear-phase bandpasses of nc taps, nc / 2 each, and the ALC's
        look-ahead. */
-    return a ? 3 * (a->nc / 2) + a->alc->attack_buffsize : 0;
+    return a ? 3 * (a->nc / 2) + getAttackBuffsize_wcpagc(a->alc) : 0;
 }

@@ -153,6 +153,19 @@ int getRun_osctrl (OSCTRL a)
 	return a->run;
 }
 
+// AetherSDR patch 30: the run flag on the object, for a standalone overshoot
+// control (RFC #4836). The body of SetTXAosctrlRun below without unit_open(),
+// the txa[channel] lookup and the csDSP section, and without
+// TXASetupBPFilters(): a standalone block has no TXA bandpasses to redesign.
+// tools/check_wdsp_patch_twins.py checks it; locking is the caller's.
+void setRun_osctrl (OSCTRL a, int run)
+{
+	if (a->run != run)
+	{
+		a->run = run;
+	}
+}
+
 PORT
 void SetTXAosctrlRun (int channel, int run)
 {

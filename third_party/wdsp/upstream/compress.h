@@ -51,6 +51,8 @@ extern void setSize_compressor (COMPRESSOR a, int size);
 extern int getRun_compressor (COMPRESSOR a);
 
 extern int* getRunPtr_compressor (COMPRESSOR a);
+// AetherSDR patch 30
+extern void setGain_compressor (COMPRESSOR a, double gain);
 
 // AetherSDR patch 25
 extern __declspec (dllexport) void SetTXACompressorBypass (int channel, int bypass);
