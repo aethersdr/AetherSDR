@@ -39,6 +39,11 @@ public:
     static void begin(RadioModel& model, FlexBackend& backend)
     {
         FlexCommandTestAccess::inject(model, backend.connection());
+        beginProduction(model, backend);
+    }
+    // A live session on the model's own, fully wired backend. Nothing is sent.
+    static void beginProduction(RadioModel& model, FlexBackend& backend)
+    {
         model.m_panStream = backend.panStream();
         FlexCommandTestAccess::wire(model)->m_state.store(ConnectionState::Connected);
         FlexCommandTestAccess::wire(model)->m_handle.store(7);
@@ -456,6 +461,26 @@ private slots:
                 [&] { SessionControlTestAccess::retire(model); });
         SessionControlTestAccess::startMonitor(model);
         QVERIFY(!SessionControlTestAccess::pingActive(model));
+    }
+    // A ping sample on a live session counts only while the monitor runs. A
+    // late one after the monitor stopped cannot mark the connection alive.
+    void pingSampleNeedsRunningMonitor()
+    {
+        // The production backend: setBackendForTest() does not wire the
+        // backend's session signals. The monitor sends nothing until it ticks.
+        RadioModel model;
+        auto* backend = static_cast<FlexBackend*>(model.backend());
+        SessionControlTestAccess::beginProduction(model, *backend);
+        QSignalSpy beats(&model, &RadioModel::pingReceived);
+        QVERIFY(!SessionControlTestAccess::pingActive(model));
+        emit backend->connectionPingMeasured(42);
+        QCOMPARE(beats.size(), 0);
+        QCOMPARE(model.lastPingRtt(), 0);
+        SessionControlTestAccess::startMonitor(model);
+        QVERIFY(SessionControlTestAccess::pingActive(model));
+        emit backend->connectionPingMeasured(42);
+        QCOMPARE(beats.size(), 1);
+        QCOMPARE(model.lastPingRtt(), 42);
     }
     void registrationOrderAndSubscriptionBatch()
     {

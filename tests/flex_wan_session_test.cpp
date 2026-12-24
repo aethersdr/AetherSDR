@@ -10,6 +10,7 @@
 #include "models/RadioModel.h"
 
 #include <QCoreApplication>
+#include <QEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopeGuard>
@@ -544,11 +545,24 @@ private slots:
         session.connectRadio(request(account));
         emit wire.connected();
         QTRY_VERIFY(session.isConnected());
+        const quint64 retired = wire.lineEpoch();
+        // Dropped by the closed snapshot: FIFO delivery runs it before the
+        // replacement connects.
         emit wire.pingRttMeasured(91);
         session.disconnectRadio();
         session.connectRadio(request(account));
         emit wire.connected();
         QTRY_VERIFY(session.isConnected());
+        QVERIFY(pings.isEmpty());
+        // The epoch fence itself: a sample stamped with the retired line's
+        // epoch, delivered while the replacement is connected.
+        const quint64 live = wire.lineEpoch();
+        QVERIFY(retired != 0 && retired != live);
+        wire.setLineEpoch(retired);
+        emit wire.pingRttMeasured(77);
+        wire.setLineEpoch(live);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        QVERIFY(pings.isEmpty());
         emit wire.pingRttMeasured(14);
         QTRY_COMPARE(pings.size(), 1);
         QCOMPARE(pings.first().first().toInt(), 14);

@@ -1,6 +1,8 @@
 // Socket-free: inject the terminal LAN bind and write, then drive the production
-// start(), rebindToEphemeralPort(), receive path and keepalive timer. No firmware
-// peer or radio. 4993 is the radio's measured LAN VITA source port (fw 4.3.16).
+// start(), rebindToEphemeralPort(), receive path, keepalive timer and receive
+// buffer revocation. No firmware peer or radio. 4993 is the radio's measured LAN
+// VITA source port (fw 4.3.16).
+#include "core/backends/flex/FlexReceiveData.h"
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/flex/RadioConnection.h"
 #include "TestSettingsProfile.h"
@@ -13,6 +15,7 @@
 #include <QTimer>
 #include <cstdio>
 #include <functional>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -49,6 +52,23 @@ public:
         stream.handleReceivedDatagram(dg);
     }
     static QTimer& timer(PanadapterStream& stream) { return *stream.m_lanKeepaliveTimer; }
+    // A half-assembled FFT row and waterfall tile from the current binding.
+    static void partialRows(PanadapterStream& stream, quint32 pan, quint32 waterfall)
+    {
+        QMutexLocker lock(&stream.m_streamMutex);
+        stream.m_frames[pan];
+        stream.m_wfFrames[waterfall];
+    }
+    static bool hasPartialRows(PanadapterStream& stream)
+    {
+        QMutexLocker lock(&stream.m_streamMutex);
+        return !stream.m_frames.isEmpty() || !stream.m_wfFrames.isEmpty();
+    }
+    static bool knowsPan(PanadapterStream& stream, quint32 pan)
+    {
+        QMutexLocker lock(&stream.m_streamMutex);
+        return stream.m_knownPanStreams.contains(pan);
+    }
     static void timeout(PanadapterStream& stream)
     {
         QMetaObject::invokeMethod(stream.m_lanKeepaliveTimer, "timeout", Qt::DirectConnection);
@@ -167,6 +187,47 @@ int main(int argc, char** argv)
     LanUdpKeepaliveTestAccess::timeout(stream);
     check(recorded.empty(), "WAN mode never sends the LAN keepalive");
     stream.stop();
+
+    // rebindToEphemeralPort() is the production LAN rebind (the port-collision
+    // retry). It must revoke what the old binding queued, while the command
+    // session keeps its registered displays.
+    {
+        std::vector<quint64> wakes;
+        auto data = std::make_shared<FlexReceiveData>([&wakes](quint64 generation) {
+            wakes.push_back(generation);
+        });
+        data->begin();
+        PanadapterStream bound(nullptr, data);
+        LanUdpKeepaliveTestAccess::inject(bound,
+            [](const QByteArray& payload, const QHostAddress&, quint16) { return qint64(payload.size()); });
+        bound.init();
+        check(bound.start(&conn), "start() with a receive buffer binds through the injected seam");
+        constexpr quint32 pan = 0x40000000;
+        constexpr quint32 waterfall = 0x42000000;
+        bound.registerPanStream(pan);
+        bound.registerWfStream(waterfall);
+        const ReceiveDataLease oldSession = data->sessionLease();
+        const ReceiveDataLease oldPan = data->streamLease(pan, false);
+        data->spectrum({pan, {-90, -91}, {-140, -20, 1}, 1, ReceiveReceipt::now(), oldPan});
+        const quint64 oldWake = wakes.empty() ? 0 : wakes.back();
+        LanUdpKeepaliveTestAccess::partialRows(bound, pan, waterfall);
+        check(oldSession && oldSession->current() && oldPan && oldPan->current() && oldWake != 0
+              && LanUdpKeepaliveTestAccess::hasPartialRows(bound),
+              "the old binding holds a live lease, a queued frame and partial rows");
+
+        check(LanUdpKeepaliveTestAccess::rebind(bound, &conn), "rebind with a receive buffer succeeds");
+        check(!oldSession->current() && !oldPan->current(),
+              "rebindToEphemeralPort() revokes the old binding's leases");
+        check(data->take(oldWake).empty(), "a frame queued before the rebind is not delivered");
+        check(!LanUdpKeepaliveTestAccess::hasPartialRows(bound),
+              "rebindToEphemeralPort() drops rows assembled on the old binding");
+        const ReceiveDataLease renewed = data->streamLease(pan, false);
+        check(LanUdpKeepaliveTestAccess::knowsPan(bound, pan) && renewed && renewed->current()
+              && renewed != oldPan && data->streamLease(waterfall, true)
+              && data->streamLease(waterfall, true)->current(),
+              "the pan and waterfall registrations survive the rebind under fresh leases");
+        bound.stop();
+    }
 
     std::printf("%s lan_udp_keepalive_test\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

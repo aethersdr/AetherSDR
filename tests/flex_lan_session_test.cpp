@@ -511,6 +511,20 @@ private slots:
         QCOMPARE(backend.connectionSession()->epoch, starting.last().first().toULongLong());
         QCOMPARE(errors.size(), 0);
         QCOMPARE(ended.size(), 1);
+        // The retired ping above was dropped by the closed session, not by its
+        // epoch: FIFO delivery runs it before the replacement connects.
+        QVERIFY(pings.isEmpty());
+        // Pin the epoch fence itself: a sample stamped with the retired line's
+        // epoch, delivered while the replacement is connected.
+        const quint64 retired = starting.first().first().toULongLong();
+        QVERIFY(retired != 0 && retired != backend.connectionSession()->epoch);
+        QMetaObject::invokeMethod(wire, [wire, retired] {
+            const quint64 live = wire->lineEpoch();
+            wire->setLineEpoch(retired);
+            emit wire->pingRttMeasured(77);
+            wire->setLineEpoch(live);
+        }, Qt::BlockingQueuedConnection);
+        drain(wire);
         QVERIFY(pings.isEmpty());
         QMetaObject::invokeMethod(wire, [wire] { emit wire->pingRttMeasured(19); }, Qt::BlockingQueuedConnection);
         QTRY_COMPARE(pings.size(), 1);
