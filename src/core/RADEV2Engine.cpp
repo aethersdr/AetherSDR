@@ -57,6 +57,11 @@ constexpr int kOpenFlags = RADE_USE_C_ENCODER | RADE_USE_C_DECODER
 // Opus's NB_TOTAL_FEATURES, so the two cannot drift apart silently.
 constexpr int kFeaturesPerFrame = RADE_SPEECH_NB_FEATURES;
 
+// How long an over's first frame waits before it is sent: 32 ms, which covers the
+// upsampler's 8.6 ms and microphone audio up to about 20 ms late. The end of the over
+// is late by the same amount.
+constexpr int kTxLeadTicks = 6;
+
 int msAt24k(int samples) { return samples * 1000 / RADEV2Engine::kWaveformRateHz; }
 
 }  // namespace
@@ -424,6 +429,9 @@ void RADEV2Engine::beginTx() {
     m_textStaleAfterTx = true;
     m_tailQueued = false;
     m_tailDone   = false;
+    m_txStarted  = false;
+    m_txLeadTicks = 0;
+    m_overStart  = m_stats;
     m_txSpeech16k.clear();
     m_txFeatAccum.clear();
     m_txOut24k.clear();
@@ -600,6 +608,22 @@ void RADEV2Engine::onTxClockTick(int samples, bool synthesized) {
 }
 
 void RADEV2Engine::serveTick(int samples) {
+    // The microphone fills this queue at the rate the radio empties it, so the lead it
+    // has when the signal starts is all it ever has. Sent the moment it was queued, the
+    // first frame ran out before the second: the upsampler keeps back its first 8.6 ms.
+    // An over that has already ended has nothing left to wait for.
+    if (!m_txStarted && !m_tailQueued) {
+        if (m_txOut24k.empty() || m_txLeadTicks++ < kTxLeadTicks) {
+            m_stats.txLeadInTicks++;
+            const std::vector<float> silence(size_t(samples), 0.0f);
+            RADE_V2_TAP_TX("tx6_emitted_24k_mono", kWaveformRateHz, 1,
+                           silence.data(), int(silence.size()));
+            emit modulatedAudioReady(silence);
+            return;
+        }
+        m_txStarted = true;
+    }
+
     const int have = int(m_txOut24k.size());
     const int take = std::min(samples, have);
 
@@ -613,13 +637,9 @@ void RADEV2Engine::serveTick(int samples) {
             // sample clock honest costs one glitch instead of a permanent
             // offset between our stream and the radio's.
             //
-            // ⚠ The reasoning is right about the sample clock and wrong about
-            // the cost. Zeros written into the middle of an OFDM symbol smear
-            // the carriers across the gaps between them, and the modulation is
-            // gone long before the levels move — see §10.19. If the underrun
-            // count logged at end-of-over is non-zero, THIS is the line to fix,
-            // and the fix is a pre-buffer so the queue never runs dry between
-            // the modem's 40 ms frames, not a different padding value.
+            // Zeros in the middle of an OFDM symbol damage it all the same, so a
+            // non-zero count at the end of an over means kTxLeadTicks is too short
+            // for how late the microphone audio arrives.
             out.resize(size_t(samples), 0.0f);
             m_stats.txUnderruns++;
         }
@@ -648,27 +668,18 @@ void RADEV2Engine::serveTick(int samples) {
         qCDebug(lcRadeV2Codec) << "tx tail complete —" << m_stats.txTailSamples
                           << "tail samples ≈" << msAt24k(int(m_stats.txTailSamples)) << "ms";
 
-        // Underruns were counted from the first over and read by nobody, which
-        // is how they stayed invisible while being the leading suspect for
-        // §10.19: serveTick() pads a starved tick with ZEROS, and zeros punched
-        // into an OFDM symbol smear the carriers into the gaps. Every level
-        // measurement still looks perfect, and so does the tx5 tap — the tap is
-        // written upstream of the padding, so it records a waveform we did not
-        // actually transmit.
-        //
-        // Reported per over, and as a WARNING when non-zero, because "0.0%" is
-        // the result that clears the hypothesis and it has to be visible to do
-        // that.
-        if (m_stats.txTicks > 0) {
-            const double pct = 100.0 * double(m_stats.txUnderruns) / double(m_stats.txTicks);
-            if (m_stats.txUnderruns > 0) {
-                qCWarning(lcRadeV2Codec).nospace()
-                    << "tx underruns " << m_stats.txUnderruns << " of " << m_stats.txTicks
-                    << " ticks (" << QString::number(pct, 'f', 1)
-                    << "%) — each one emitted a zero-filled packet mid-symbol";
-            } else {
-                qCInfo(lcRadeV2Codec) << "tx underruns 0 of" << m_stats.txTicks << "ticks";
-            }
+        // Per over, and a warning when there is a hole. Nothing else shows one: the
+        // levels still look right, and the tx5 tap is written ahead of the padding.
+        const quint64 ticks     = m_stats.txTicks - m_overStart.txTicks;
+        const quint64 leadIn    = m_stats.txLeadInTicks - m_overStart.txLeadInTicks;
+        const quint64 underruns = m_stats.txUnderruns - m_overStart.txUnderruns;
+        if (underruns > 0) {
+            qCWarning(lcRadeV2Codec) << "tx ran dry on" << underruns << "of" << ticks
+                                     << "ticks after a lead-in of" << leadIn
+                                     << "— each is a hole in the signal";
+        } else {
+            qCInfo(lcRadeV2Codec) << "tx sent" << ticks << "ticks without a gap, lead-in"
+                                  << leadIn;
         }
         // One tap set per over, written once the tail is actually out so the
         // files include the EOO rather than stopping at the last voice frame.

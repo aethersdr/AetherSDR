@@ -113,7 +113,8 @@ public:
         quint64 rxSpeechSamples  = 0;   // 24 kHz samples handed back
         quint64 txSteps          = 0;   // rade_tx() calls
         quint64 txTicks          = 0;   // clock ticks served
-        quint64 txUnderruns      = 0;   // ticks served from an empty queue
+        quint64 txLeadInTicks    = 0;   // silent ticks before an over's first frame goes out
+        quint64 txUnderruns      = 0;   // ticks cut short after that: holes in the signal
         quint64 txTailSamples    = 0;   // 24 kHz samples queued by the EOO+flush
     };
     Stats stats() const;
@@ -267,6 +268,9 @@ private:
     std::vector<float>  m_txOut24k;
 
     bool m_txActive   = false;
+    bool m_txStarted  = false;      // the lead is built and the signal is going out
+    int  m_txLeadTicks = 0;         // ticks held since the first frame was queued
+    Stats m_overStart;              // m_stats at beginTx(), for the per-over log line
     bool m_tailQueued = false;   // EOO + flush appended; queue is now finite
     bool m_tailDone   = false;   // txTailComplete() already emitted
 

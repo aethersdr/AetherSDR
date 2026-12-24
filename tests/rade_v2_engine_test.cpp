@@ -81,6 +81,9 @@ class RadeV2EngineTest : public QObject {
 private slots:
     void startsAndReportsItsGeometry();
     void txProducesModemAudioPacedByTheClock();
+    void anOverHasNoHolesOnceItStarts_data();
+    void anOverHasNoHolesOnceItStarts();
+    void aShortOverSendsItsTailAtOnce();
     void tailCarriesTheEooAndTheFlushedFilterMemory();   // §7.1 T9 (1) + (2)
     void tailCompletesOnlyWhenTheQueueHasGoneOut();      // §7.1 T9 (3)
     void aSecondOverStillTransmits();                    // flush() is terminal
@@ -198,6 +201,85 @@ void RadeV2EngineTest::txProducesModemAudioPacedByTheClock() {
     const int emitted = int(blocks.size()) * RADEV2Engine::kEmitBlockSamples;
     QVERIFY(emitted >= queued);
     QVERIFY(e.stats().txSteps >= 10);
+}
+
+void RadeV2EngineTest::anOverHasNoHolesOnceItStarts_data() {
+    QTest::addColumn<int>("blockMs");
+    QTest::addColumn<int>("lateMs");
+    for (const int block : {5, 10, 20, 40}) {
+        for (const int late : {0, 15, 20}) {
+            QTest::addRow("%d ms blocks, %d ms late", block, late) << block << late;
+        }
+    }
+}
+
+// The microphone and the radio's clock run at the same rate, so whatever lead the queue
+// has when the signal starts is all it ever has. Two overs, because the lead has to be
+// built again for the second.
+void RadeV2EngineTest::anOverHasNoHolesOnceItStarts() {
+    QFETCH(int, blockMs);
+    QFETCH(int, lateMs);
+    constexpr int kTick = RADEV2Engine::kEmitBlockSamples;
+    constexpr double kTickMs = 1000.0 * kTick / RADEV2Engine::kWaveformRateHz;
+    const QByteArray mic = micAudio(blockMs);
+
+    RADEV2Engine e;
+    QVERIFY(e.start());
+    for (int over = 0; over < 2; ++over) {
+        const RADEV2Engine::Stats before = e.stats();
+        std::vector<float> sent;
+        const auto conn = connect(&e, &RADEV2Engine::modulatedAudioReady, &e,
+                                  [&sent](const std::vector<float>& b) {
+                                      sent.insert(sent.end(), b.begin(), b.end());
+                                  });
+        e.beginTx();
+        int fed = 0;
+        for (int tick = 1; tick <= 380; ++tick) {   // about 2 s
+            const double now = tick * kTickMs;
+            // Every block after the first half second arrives late.
+            while (blockMs * (fed + 1) + (blockMs * fed > 500 ? lateMs : 0) <= now) {
+                e.feedTxAudio(mic);
+                ++fed;
+            }
+            e.onTxClockTick(kTick, /*synthesized=*/false);
+        }
+        disconnect(conn);
+
+        const RADEV2Engine::Stats after = e.stats();
+        QCOMPARE(after.txUnderruns, before.txUnderruns);
+        // The wait for the first frame is silence, counted as such, and short.
+        const quint64 leadIn = after.txLeadInTicks - before.txLeadInTicks;
+        QVERIFY2(leadIn > 0 && leadIn * kTickMs < 120.0, qPrintable(QString::number(leadIn)));
+        QCOMPARE(int(sent.size()), 380 * kTick);
+        for (quint64 k = 0; k < leadIn * kTick; ++k) { QCOMPARE(sent[k], 0.0f); }
+        QVERIFY(energy(sent) > 0.0);
+
+        e.endTx();
+        while (e.queuedTxSamples() > 0) { e.onTxClockTick(kTick, false); }
+    }
+}
+
+// Released before the lead is built, there is nothing left to wait for.
+void RadeV2EngineTest::aShortOverSendsItsTailAtOnce() {
+    RADEV2Engine e;
+    QVERIFY(e.start());
+    e.beginTx();
+    e.feedTxAudio(micAudio(45));
+    e.onTxClockTick(RADEV2Engine::kEmitBlockSamples, false);
+    const quint64 leadIn = e.stats().txLeadInTicks;
+    QCOMPARE(leadIn, quint64(1));
+    e.endTx();
+
+    const int queued = e.queuedTxSamples();
+    QVERIFY(queued > 0);
+    QSignalSpy done(&e, &RADEV2Engine::txTailComplete);
+    int ticks = 0;
+    while (done.isEmpty() && ticks < 1000) {
+        e.onTxClockTick(RADEV2Engine::kEmitBlockSamples, false);
+        ++ticks;
+    }
+    QCOMPARE(ticks, (queued + RADEV2Engine::kEmitBlockSamples - 1) / RADEV2Engine::kEmitBlockSamples);
+    QCOMPARE(e.stats().txLeadInTicks, leadIn);
 }
 
 void RadeV2EngineTest::tailCarriesTheEooAndTheFlushedFilterMemory() {
