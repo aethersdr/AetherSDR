@@ -216,7 +216,7 @@ void spin(int ms)
     QTimer::singleShot(ms, &loop, &QEventLoop::quit);
     loop.exec();
 }
-class RateBackend final : public FlexBackend {
+class RateBackend final : public InertSessionBackend<FlexBackend> {
 public:
     RateBackend()
     {

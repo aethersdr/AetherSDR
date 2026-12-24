@@ -1,3 +1,4 @@
+#include "FlexCommandTestSupport.h"
 // Controls that were silently dead on a radio with no Flex command plane
 // (HL2, ANAN, Icom, RTL), although the radio could do what they ask through a
 // path another control already uses. Each case below pins one reroute or one
@@ -55,7 +56,7 @@ public:
     // is exactly what hasCommandPlane() asks about.
     static void useCommandPlane(RadioModel& radio, RadioConnection* connection)
     {
-        radio.m_connection = connection;
+        FlexCommandTestAccess::inject(radio, connection);
     }
 };
 
@@ -86,7 +87,7 @@ void check(bool ok, const char* what)
 
 // The HL2's shape where it matters: no command plane, host noise blanker, no
 // radio-side DSP, no AM carrier control. Individual cases flip one field.
-class LoggingBackend final : public IRadioBackend
+class LoggingBackend final : public InertSessionBackend<IRadioBackend>
 {
 public:
     RadioCapabilities caps;

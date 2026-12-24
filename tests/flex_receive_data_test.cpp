@@ -67,9 +67,25 @@ int main(int argc, char** argv)
           "Flex normalization happens before the model");
     data.defineMeter(definition);
     check(batch.samples[0].definition->current(), "identical definition retains queued samples");
+    const auto oldFrame = frame(data, pan, -55);
+    const auto oldBinding = data.sessionLease();
+    data.spectrum(oldFrame);
+    const quint64 oldBindingWake = wakes.back();
+    data.rebind();
+    check(!oldBinding->current() && !oldFrame.current() && !history.current() && !batch.current(),
+          "UDP rebind invalidates detached traffic without retiring control");
+    data.spectrum(frame(data, pan, -54));
+    data.waterfall(row(data, waterfall, 24));
+    data.meters({5}, {-12800}, ReceiveReceipt::now());
+    check(wakes.back() != oldBindingWake && data.take(oldBindingWake).empty(), "stale wake cannot drain new binding");
+    const auto replacements = data.take(wakes.back());
+    check(replacements.size() == 3, "rebind preserves both displays and meter definitions");
+    const auto renewedRow = row(data, waterfall, 25);
+    data.meters({5}, {-12800}, ReceiveReceipt::now());
+    const auto renewed = std::get<ReceiveMeterBatch>(data.take(wakes.back()).first());
     definition.unit = "Volts";
     data.defineMeter(definition);
-    check(!batch.samples[0].definition->current(), "unit change revokes old sample interpretation");
+    check(!renewed.samples[0].definition->current(), "unit change revokes old sample interpretation");
     check(FlexReceiveData::convertMeter("Volts", 256) == 1
           && FlexReceiveData::convertMeter("degC", 640) == 10
           && FlexReceiveData::convertMeter("Watts", 4) == 4, "wire scale parity");
@@ -91,7 +107,7 @@ int main(int argc, char** argv)
           "buffer bytes remain capped");
     const quint64 oldWake = wakes.back();
     data.retire();
-    check(!batch.current() && !history.current(), "retirement revokes all detached payloads");
+    check(!renewed.current() && !renewedRow.current(), "retirement revokes all detached payloads");
     data.begin();
     data.registerStream(pan, false);
     data.spectrum(frame(data, pan, -80));

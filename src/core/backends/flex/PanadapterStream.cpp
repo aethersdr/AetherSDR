@@ -280,6 +280,7 @@ bool PanadapterStream::start(const FlexLanEndpoint& endpoint)
         return false;
     }
 
+    m_routedPrimeElapsed.start();
     if (!m_lanBindForTest) {
         applyReceiveBufferSize();   // #3810 — absorb VITA-49 bursts so they don't drop
         applyDscpEf(endpoint.remoteAddress, {4991, 4992});
@@ -301,7 +302,6 @@ bool PanadapterStream::start(const FlexLanEndpoint& endpoint)
             m_totalTxBytes.fetch_add(sent);
             qCDebug(lcVita49) << "PanadapterStream: sent UDP registration to"
                               << radioAddr.toString() << ":4992";
-            m_routedPrimeElapsed.restart();
             m_routedPrimeTimer->start(250);
         } else {
             qCWarning(lcVita49) << "PanadapterStream: UDP registration send failed:"
@@ -343,6 +343,15 @@ bool PanadapterStream::rebindToEphemeralPort(const FlexLanEndpoint& endpoint)
     // above the guard revoked every queued frame and reset continuity on a
     // stream that then kept running unchanged.
     m_pcmProducer.start();
+    if (m_receiveData) { m_receiveData->rebind(); }
+    if (m_rxReorderTimer) { m_rxReorderTimer->stop(); }
+    restartAllStreamSequences();
+    {
+        // A partial row cannot be assembled from two different bindings.
+        QMutexLocker lock(&m_streamMutex);
+        m_frames.clear();
+        m_wfFrames.clear();
+    }
 
     if (m_routedPrimeTimer)
         m_routedPrimeTimer->stop();
@@ -375,6 +384,7 @@ bool PanadapterStream::rebindToEphemeralPort(const FlexLanEndpoint& endpoint)
         return false;
     }
 
+    m_routedPrimeElapsed.start();
     if (!m_lanBindForTest) {
         applyReceiveBufferSize();   // #3810 — absorb VITA-49 bursts so they don't drop
         applyDscpEf(endpoint.remoteAddress, {4991, 4992});
@@ -398,7 +408,6 @@ bool PanadapterStream::rebindToEphemeralPort(const FlexLanEndpoint& endpoint)
             m_totalTxBytes.fetch_add(sent);
             qCDebug(lcVita49) << "PanadapterStream: sent UDP registration to"
                               << m_radioAddress.toString() << ":4992";
-            m_routedPrimeElapsed.restart();
             m_routedPrimeTimer->start(250);
         } else {
             qCWarning(lcVita49) << "PanadapterStream: UDP registration send failed after rebind:"
@@ -467,6 +476,7 @@ bool PanadapterStream::startWan(const QHostAddress& radioAddr, quint16 radioUdpP
         return false;
     }
 
+    m_routedPrimeElapsed.start();
     if (!m_wanBindForTest) {
         applyReceiveBufferSize();   // #3810 — absorb VITA-49 bursts so they don't drop
         applyDscpEf(radioAddr, {radioUdpPort});
@@ -583,6 +593,7 @@ void PanadapterStream::stop()
     m_wanRegistered = false;
     m_wanClientHandle = 0;
     m_hasReceivedPacket = false;
+    m_routedPrimeElapsed.invalidate();
     m_dscpMarker.reset();
     if (m_socket) {
         m_socket->close();

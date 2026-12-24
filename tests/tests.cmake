@@ -1246,15 +1246,17 @@ add_dependencies(aetherd_discovery_startup_test aetherd)
 add_test(NAME aetherd_discovery_startup_test
     COMMAND aetherd_discovery_startup_test $<TARGET_FILE:aetherd>)
 
-# A stop signal ends aetherd through its normal teardown, which releases the
-# radio; a second one or a stuck loop dies by the signal (POSIX signals only).
-# Socket: runs the real aetherd, which listens on the QLocalServer endpoint
-# graceful-stop-test-<pid>; a refused listen fails the case in about 1.5 s.
-if(NOT WIN32)
-    add_executable(aetherd_graceful_stop_test tests/aetherd_graceful_stop_test.cpp
-        src/aetherd/GracefulStop.cpp)
-    target_include_directories(aetherd_graceful_stop_test PRIVATE src tests)
-    target_link_libraries(aetherd_graceful_stop_test PRIVATE aethercore Qt6::Core)
+# A stop must finish normal teardown and release the radio before escalation.
+add_executable(aetherd_graceful_stop_test tests/aetherd_graceful_stop_test.cpp
+    src/aetherd/GracefulStop.cpp)
+target_include_directories(aetherd_graceful_stop_test PRIVATE src tests)
+target_link_libraries(aetherd_graceful_stop_test PRIVATE aethercore Qt6::Core)
+if(WIN32)
+    # Socket-free. Only the test process receives a break in its private console.
+    add_test(NAME aetherd_graceful_stop_test COMMAND aetherd_graceful_stop_test)
+else()
+    # Socket: runs the real aetherd, which listens on the QLocalServer endpoint
+    # graceful-stop-test-<pid>; a refused listen fails the case in about 1.5 s.
     add_dependencies(aetherd_graceful_stop_test aetherd)
     add_test(NAME aetherd_graceful_stop_test
         COMMAND aetherd_graceful_stop_test $<TARGET_FILE:aetherd>)
