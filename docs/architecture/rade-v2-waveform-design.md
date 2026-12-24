@@ -1772,8 +1772,8 @@ changes, and it is not evidence for or against a build change.
     The presets have not been tried in the running app either.
 13. **V2 with `AETHER_SHARED_CORE=ON`**, built by hand. The scheduled sanitizer jobs use that
     combination and nobody has built it. They do not run on PRs.
-14. **Every platform built again after the V1 deletion**, with V2 on and with `ENABLE_RADE_V2=OFF`. The
-    deletion itself is done (§14).
+14. **Linux and macOS built again after the V1 deletion**, and Linux with `ENABLE_RADE_V2=OFF` too. The
+    deletion is done (§14), and Windows has been built both ways since (§17).
 15. **Installer, AppImage, Flatpak and DMG sizes** (§17).
 16. **Done:** the voice keyer and TCI disconnect unkeys abort instead of waiting (§9), each with a test.
 17. **The `docs/agents/backends.md` checklist**, item by item on the merge base and the head, with any
@@ -1931,16 +1931,19 @@ feature (§7.2a). Nothing in the engine, the controller, the seam or the transpo
 APIs beyond Qt networking. The platform risk is in toolchains: the vendored C and C++, and the
 Opus patch, compiled by each platform's compiler and linker.
 
-**These results are from before V1 was deleted.** `OFF` still built V1 then; it is now a build with no
-RADE. Both columns have to be built again (§13 item 14).
+`OFF` used to build V1. Since V1 was deleted (§14), it is a build with no RADE.
 
 | Platform | `ENABLE_RADE_V2=ON` | `ENABLE_RADE_V2=OFF` |
 |---|---|---|
-| Windows, MSVC | built and tested (manually), with Opus 1.6.1 | built and tested (manually) before Opus 1.6.1; since then the V1 and Opus sources compile, not linked or run |
-| Linux, GCC 16 | built and tested (manually), with Opus 1.6.1 | built and tested (manually) before Opus 1.6.1; with it, every target builds and links. The app and six tests were last built and passed with `OFF` on 2026-12-23 |
-| macOS, Apple Clang | Apple Silicon: the app builds in CI, with Opus 1.6.1; no `RAD2` test run and the app not started. Intel and a DMG: not built | no macOS job builds it (the only `OFF` job is the Linux system-libraries canary) |
+| Windows, MSVC | since the deletion: the app builds and 57 of 57 selected tests pass | since the deletion: the app builds and 48 of 48 selected tests pass, with a prebuilt Opus supplied |
+| Linux, GCC 16 | before the deletion: built and tested (manually), with Opus 1.6.1. **Not yet run since** | before the deletion: the app built and six tests passed. **Not yet run since** |
+| macOS, Apple Clang | before the deletion: the app built in CI for Apple Silicon; no `RAD2` test run and the app not started. **Not yet run since.** Intel and a DMG: never built | never built without RADE. No macOS job covers it (the only `OFF` job is the Linux system-libraries canary) |
 
-- **Last full runs, 2026-12-22, on the branch rebased onto `main`:** Linux (GCC 16.2, Qt 6.12), 23 of
+- **After the V1 deletion, Windows, 2026-12-24.** "Selected" means the RADE, waveform, audio, DAX,
+  transmit and Reporter tests, not the full suite. Each of the deletion's commits builds the app and
+  `aetherd`, with V2 on and off. With V2 off and no Opus supplied, the app builds with a warning and has
+  no compressed audio over SmartLink, because the V2 build is what builds Opus there.
+- **Before the deletion, 2026-12-22, on the branch rebased onto `main`:** Linux (GCC 16.2, Qt 6.12), 23 of
   23 selected tests with V2 on, and a clean build of every target with V2 off; Windows (MSVC,
   Qt 6.12), 17 of 18, plus the backend boundary check. The Windows failure is
   `freedv_reporter_message_test`, which finds a window button too narrow on Qt's offscreen platform
