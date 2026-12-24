@@ -1268,6 +1268,7 @@ void IcomCivBackend::disconnectRadio()
     m_xfcReleaseRequired = false;
     m_tunerStatusPending = false;
     m_tunerStartRefused = false;
+    m_tunerCycleRunning = false;
     m_tunerPollsToSkip = 0;
     m_radioDialLocked.reset();
     m_nrEnableSent = m_nbEnableSent = m_anfEnableSent = m_mnEnableSent = -1;
@@ -3218,9 +3219,13 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
 
     if (refusedAtuStart) {
         qCWarning(lcIcomTx) << "radio refused the antenna tuner start (CI-V FA)";
-        m_tunerStartRefused = true;
         TransmitDelta refused;
-        refused.atuStatusRaw = QStringLiteral("TUNE_FAIL");
+        // Refusing a repeated start does not end the cycle already running:
+        // its status, and the ATU activity that depends on it, stay.
+        if (!m_tunerCycleRunning) {
+            m_tunerStartRefused = true;
+            refused.atuStatusRaw = QStringLiteral("TUNE_FAIL");
+        }
         refused.atuStartRefused = true;
         emit transmitChanged(refused);
     }
@@ -4498,8 +4503,10 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
                 return;
             }
             m_tunerPollsToSkip = 0;
-            m_tunerStatusPending = frame.data.front() == 0x02;
-            m_tunerStartRefused = m_tunerStartRefused && !m_tunerStatusPending;
+            m_tunerCycleRunning = frame.data.front() == 0x02;
+            m_tunerStatusPending = m_tunerCycleRunning;
+            // Only 01 is ambiguous after a refusal: switched in, not matched.
+            m_tunerStartRefused = m_tunerStartRefused && frame.data.front() == 0x01;
             const int v = frame.data[0];
             TransmitDelta t;
             if (m_frequencyHz > 0)

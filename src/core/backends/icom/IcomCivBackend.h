@@ -568,6 +568,7 @@ private:
     bool m_xfcReleaseRequired = false;
     bool m_tunerStatusPending = false;
     bool m_tunerStartRefused = false;
+    bool m_tunerCycleRunning = false; // the last status read was 02
     int m_tunerPollsToSkip = 0;
     std::optional<bool> m_pendingPttIntent;
     qint64 m_pendingPttAnchorMs = 0;

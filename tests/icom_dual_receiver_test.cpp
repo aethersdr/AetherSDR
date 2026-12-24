@@ -1110,6 +1110,11 @@ void testRefusedAtuStartIsNotAMatch(std::uint8_t model)
     };
     start(panel.request(), 0xfa);
     check(tx.atuStatus() == ATUStatus::Fail && failures == 3, "a refusal after a match is a failed tune");
+    Access::inject(backend, {0x1c, 1, 0});
+    check(tx.atuStatus() == ATUStatus::Bypass && !tx.atuEnabled(),
+          "a tuner switched off after a refusal is shown as bypassed");
+    start(panel.request(), 0xfa);
+    check(tx.atuStatus() == ATUStatus::Fail && failures == 4, "a refusal after bypass is a failed tune");
     start(panel.request(), 0xfb);
     Access::inject(backend, {0x1c, 1, 1});
     check(tx.atuStatus() == ATUStatus::Successful, "an accepted retry whose first status is 01 is a match");
@@ -1119,7 +1124,15 @@ void testRefusedAtuStartIsNotAMatch(std::uint8_t model)
     Access::inject(backend, {0x1c, 1, 2});
     check(tx.atuStatus() == ATUStatus::InProgress, "the next cycle is in progress");
     start(running, 0xfa);
-    check(failures == 4, "a start refused during a running cycle is announced once");
+    check(failures == 5, "a start refused during a running cycle is announced once");
+    check(tx.atuStatus() == ATUStatus::InProgress, "refusing a repeated start leaves the running cycle in progress");
+    const TxCoordinator::Producer other = radio.registerTxProducer();
+    check(!radio.requestProducerPttOn(other.request(), TransmitModel::PttSource::Mox),
+          "the running cycle still keeps another producer from keying");
+    Access::inject(backend, {0x1c, 1, 1});
+    check(tx.atuStatus() == ATUStatus::Successful, "the running cycle still completes");
+    check(radio.requestProducerPttOn(other.request(), TransmitModel::PttSource::Mox),
+          "another producer can key once the cycle has ended");
 }
 
 int main(int argc, char** argv)
