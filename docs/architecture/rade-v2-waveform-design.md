@@ -1770,10 +1770,11 @@ changes, and it is not evidence for or against a build change.
 12. **`RAD2` in other programs and in the filter presets, on a radio.** The CAT, TCI and memory mode
     tables (§10.4) and the `RAD2` filter presets (§10.3 item 7) are done and tested without a radio.
     The presets have not been tried in the running app either.
-13. **V2 with `AETHER_SHARED_CORE=ON`**, built by hand. The scheduled sanitizer jobs use that
-    combination and nobody has built it. They do not run on PRs.
-14. **Linux and macOS built again after the V1 deletion**, and Linux with `ENABLE_RADE_V2=OFF` too. The
-    deletion is done (§14), and Windows has been built both ways since (§17).
+13. **Done:** V2 with `AETHER_SHARED_CORE=ON`, built and tested by hand on Linux (§17). The scheduled
+    sanitizer jobs use that combination, with sanitizers on, which has not been tried. They do not run on
+    PRs.
+14. **macOS built again after the V1 deletion.** The deletion is done (§14), and Windows and Linux have
+    been built with V2 on and off since (§17).
 15. **Installer, AppImage, Flatpak and DMG sizes** (§17).
 16. **Done:** the voice keyer and TCI disconnect unkeys abort instead of waiting (§9), each with a test.
 17. **The `docs/agents/backends.md` checklist**, item by item on the merge base and the head, with any
@@ -1936,13 +1937,18 @@ Opus patch, compiled by each platform's compiler and linker.
 | Platform | `ENABLE_RADE_V2=ON` | `ENABLE_RADE_V2=OFF` |
 |---|---|---|
 | Windows, MSVC | since the deletion: the app builds and 57 of 57 selected tests pass | since the deletion: the app builds and 48 of 48 selected tests pass, with a prebuilt Opus supplied |
-| Linux, GCC 16 | before the deletion: built and tested (manually), with Opus 1.6.1. **Not yet run since** | before the deletion: the app built and six tests passed. **Not yet run since** |
+| Linux, GCC 16 | since the deletion: everything builds; full suite, 1,252 of 1,265 pass, 10 skipped, 3 fail | since the deletion, with the system Opus 1.5.2: the app, `aetherd` and the tests build; full suite, 1,246 of 1,259 pass, 10 skipped, the same 3 fail |
 | macOS, Apple Clang | before the deletion: the app built in CI for Apple Silicon; no `RAD2` test run and the app not started. **Not yet run since.** Intel and a DMG: never built | never built without RADE. No macOS job covers it (the only `OFF` job is the Linux system-libraries canary) |
 
 - **After the V1 deletion, Windows, 2026-12-24.** "Selected" means the RADE, waveform, audio, DAX,
   transmit and Reporter tests, not the full suite. Each of the deletion's commits builds the app and
   `aetherd`, with V2 on and off. With V2 off and no Opus supplied, the app builds with a warning and has
   no compressed audio over SmartLink, because the V2 build is what builds Opus there.
+- **After the V1 deletion, Linux, 2026-12-24** (Debian 13, GCC 16.2, Qt 6.12). The three failures are
+  `theme_editor_dialog_test`, `pgxl_panel_test` and `vfo_frequency_size_test`. They fail the same way on
+  plain `main` on that machine, and pass on Windows. CI's Linux and Windows jobs also pass.
+- **`AETHER_SHARED_CORE=ON` with V2 on**, Linux, by hand: it builds, and 56 of 56 RADE, waveform, D-STAR,
+  FreeDV, DAX transmit and voice keyer tests pass. The app was not built, and no sanitizer was used.
 - **Before the deletion, 2026-12-22, on the branch rebased onto `main`:** Linux (GCC 16.2, Qt 6.12), 23 of
   23 selected tests with V2 on, and a clean build of every target with V2 off; Windows (MSVC,
   Qt 6.12), 17 of 18, plus the backend boundary check. The Windows failure is
