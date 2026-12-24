@@ -98,6 +98,36 @@ class Kat500ModelTest
         emit model.availabilityChanged();
     }
 
+    static int followTxPreferences()
+    {
+        AppSettings& settings = AppSettings::instance();
+        CHECK(!settings.contains("Kat500Applet"));
+        {
+            Kat500Model model;
+            Kat500Applet widget;
+            widget.setModel(&model);
+            auto* follow = widget.findChild<QCheckBox*>("katFollowTx");
+            CHECK(follow && follow->isChecked() && model.followTxFrequency());
+        }
+
+        settings.setValue("Kat500Applet", QStringLiteral(R"({"MiniMode":false})"));
+        // Start with a missing field, then reopen after saving off and on.
+        for (const bool expected : {true, false, true}) {
+            Kat500Model model;
+            model.setFollowTxFrequency(!expected);
+            Kat500Applet widget;
+            widget.setModel(&model);
+            auto* follow = widget.findChild<QCheckBox*>("katFollowTx");
+            CHECK(follow && follow->isChecked() == expected);
+            CHECK(model.followTxFrequency() == expected);
+            follow->click();
+            CHECK(model.followTxFrequency() == !expected);
+            settings.load();
+        }
+        settings.remove("Kat500Applet");
+        return 0;
+    }
+
     static int smallIdleOffsetIsReady()
     {
         Kat500Model model;
@@ -321,6 +351,7 @@ class Kat500ModelTest
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile("kat500-applet-test");
+    CHECK(profile.isValid());
     QApplication app(argc, argv);
     // Standalone widget tests bypass main.cpp's bundled-font registration.
     // Windows offscreen can otherwise measure missing-glyph boxes as text.
@@ -329,6 +360,7 @@ int main(int argc, char** argv)
     }
     CHECK(QFontMetrics(QApplication::font()).inFontUcs4(U'A'));
     AetherSDR::AppSettings::instance().load();
+    CHECK(AetherSDR::Kat500ModelTest::followTxPreferences() == 0);
     const int debugResult = AetherSDR::Kat500ModelTest::debugScrolling();
     const int historyResult = AetherSDR::Kat500ModelTest::historyResizing();
     CHECK(debugResult == 0 && historyResult == 0);
@@ -345,7 +377,7 @@ int main(int argc, char** argv)
     CHECK(tune && tune->property("aetherTxKeying").toBool());
     CHECK(!tune->isEnabled() && !tune->accessibleDescription().isEmpty());
     auto* follow = widget.findChild<QCheckBox*>("katFollowTx");
-    CHECK(follow && !follow->isChecked());
+    CHECK(follow && follow->isChecked());
     auto* scroll = widget.findChild<QScrollArea*>("katScroll");
     CHECK(scroll);
     for (const int width : {238, 248, 254, 300, 360}) {
@@ -595,7 +627,7 @@ int main(int argc, char** argv)
     CHECK(!tune->isEnabled() && widget.findChild<QPushButton*>("katPower")->text() == "ON");
     AetherSDR::Kat500ModelTest::off(model);
     CHECK(widget.findChild<QPushButton*>("katPower")->text() == "OFF" && !tune->isEnabled());
-    CHECK(!model.followTxFrequency());
+    CHECK(model.followTxFrequency());
     CHECK(widget.findChild<QPushButton*>("katAuto")->isChecked() &&
           widget.findChild<QPushButton*>("katAntenna1")->isChecked());
     auto* transient = new AetherSDR::Kat500Applet;
