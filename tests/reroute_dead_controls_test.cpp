@@ -770,6 +770,8 @@ void testBandStackRecallLeavesTheKiwiAgcAlone()
     check(wire.lines == expected, "band stack/kiwi: radio AGC precedes NB and NR on the wire");
 }
 
+// ── Rows 3, 4, 8, 12/13: NR / ANF from a receive-DSP record, by mode ────────
+
 void declareHostNrAndAnf(RadioCapabilities& caps)
 {
     caps.receiveDspControl = ReceiveDspControl{
