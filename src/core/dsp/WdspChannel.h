@@ -442,8 +442,11 @@ public:
 
     // Start/stop — the T/R call, not teardown. Stop runs the mute envelope down and
     // flushes, keeping FFTW plans, masks, notches, AGC/shift and the blanker; no
-    // allocation (allocationSequenceForTest() is unchanged). CloseChannel happens
-    // only in close().
+    // allocation (allocationSequenceForTest() is unchanged). One exception: the
+    // first start after a setFilterTaps() restart rebuilds WDSP's ramp tables
+    // to restore the configured turn-on ramp (see m_filterChangeSlewArmed),
+    // which allocates on this control call, never in processIq(). CloseChannel
+    // happens only in close().
     // Non-blocking (dmode 0): the drain happens on the feeding thread, so a
     // blocking stop would time out at 100 ms and abandon the ramp. While stopped,
     // processIq() plays out the ramp, then returns zeros.
@@ -527,6 +530,19 @@ public:
     // setFilterTaps() is RX-only. setMinimumPhase() also works on TX (TXASetMP,
     // which likewise does not stop the channel). Both control-path (not from
     // processIq()), idempotent in WDSP.
+    // setFilterTaps()'s restart ramps up over kFilterChangeSlewUpSec, not
+    // Config::muteSlewUpSec. The start flushes the bandpass, so a strong carrier
+    // just outside the passband enters an empty filter as an abrupt onset; the
+    // filter's start-up transient then lands in band for about one filter
+    // length. WDSP's turn-on ramp runs on the input, ahead of the bandpass, so
+    // the ramp's length is what softens that onset: at 25 ms a -30 dBFS carrier
+    // 100 Hz below the edge leaks at about -58 dBc, at 100 ms about -87 dBc.
+    // Cost: audio returns later after a filter-length change, about 43 ms in
+    // voice (minimum phase; two 1024-sample blocks at 48 kHz) and about 37 ms
+    // in CW (linear phase). The next start restores the configured
+    // ramp (see m_filterChangeSlewArmed). Pinned by
+    // hl2_rxdsp_filter_change_leak_test.
+    static constexpr double kFilterChangeSlewUpSec = 0.100;
     bool setFilterTaps(int taps) noexcept;
     bool setMinimumPhase(bool on) noexcept;
 
@@ -935,6 +951,18 @@ private:
     // m_appliedSquelch.fmRun, readable without the mutex; see fmSquelchGateOpen().
     std::atomic<bool> m_fmSquelchRunning {false};
     std::atomic<unsigned> m_refuseControlForTest {0};
+    // setFilterTaps() left WDSP's turn-on ramp at kFilterChangeSlewUpSec; the
+    // next setRunning(true) puts Config::muteSlewUpSec back before it starts the
+    // channel. Read and written only inside the control fence. The restore is
+    // deliberately at the next start, not at the moment the long ramp ends: WDSP reads tslewup only when it arms a
+    // ramp, and SetChannelTSlewUp (update_slews) both allocates and rescales
+    // a ramp in progress. From processIq() it would allocate on the audio
+    // path; from another control call it could land mid-ramp and cut it short.
+    // At the next start the channel is stopped, so the long ramp has either
+    // finished or been ended by that stop, and the start's flush (patch 7, or
+    // the completed turn-off's) resets the slew state before the new ramp.
+    // open() builds the channel from Config, so it clears this.
+    bool m_filterChangeSlewArmed = false;
 
     // ── Noise blanker state ───────────────────────────────────────────────
     //

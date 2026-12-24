@@ -2542,6 +2542,14 @@ target_include_directories(hl2_rxdsp_channel_nr_anf_test PRIVATE src)
 target_link_libraries(hl2_rxdsp_channel_nr_anf_test PRIVATE aethercore Qt6::Core)
 add_test(NAME hl2_rxdsp_channel_nr_anf_test COMMAND hl2_rxdsp_channel_nr_anf_test)
 
+# After an HL2 receive filter-length change (CW to USB), a strong carrier 100 Hz
+# below the passband stays at or below -80 dBc, the in-band onset is clean, and
+# the next plain restart uses the configured turn-on ramp again.
+add_executable(hl2_rxdsp_filter_change_leak_test tests/hl2_rxdsp_filter_change_leak_test.cpp)
+target_include_directories(hl2_rxdsp_filter_change_leak_test PRIVATE src)
+target_link_libraries(hl2_rxdsp_filter_change_leak_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_rxdsp_filter_change_leak_test COMMAND hl2_rxdsp_filter_change_leak_test)
+
 # The HL2 receive panel is mono (L == R) in every mode, including AM/SAM under
 # ANR or ANF, and stays so across a mode change and a rebuild.
 add_executable(hl2_rxdsp_panel_mono_test tests/hl2_rxdsp_panel_mono_test.cpp)

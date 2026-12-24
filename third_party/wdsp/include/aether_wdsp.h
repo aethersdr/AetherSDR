@@ -50,6 +50,10 @@ int CloseChannel(int channel);
 // which is what makes it safe to tear down or reconfigure behind it; dmode 0
 // returns immediately. Returns the prior state, so callers can restore it.
 int SetChannelState(int channel, int state, int dmode);
+// Turn-on ramp length in seconds (channel.c). Takes csEXCH and rebuilds the
+// ramp tables (allocates); a ramp in progress is rescaled to the new length,
+// so set it while the channel is stopped. Refuses a time outside 0..10 s.
+int SetChannelTSlewUp(int channel, double time);
 // Local patch: synchronously discard TX rings/filter history and leave stopped.
 // Caller excludes exchange/control calls. Returns 0 for RX or a pending fade/flush.
 // Retains FFTW plans; flush_iobuffs refreshes its output semaphore.

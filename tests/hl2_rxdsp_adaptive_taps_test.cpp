@@ -654,8 +654,21 @@ int main(int argc, char** argv)
               "overshoot of the steady tone");
         check(std::fabs(db(levelAfter / levelBefore)) < 0.5,
               "switch: the settled level is the same after it");
-        check(gapMs < 1000.0 * kLong / kFs,
-              "switch: the refill is shorter than one long-filter support (170.7 ms)");
+        // The refill is one long-filter support plus what setFilterTaps()'s
+        // longer turn-on ramp adds over the configured one. The restart ramps
+        // up over WdspChannel::kFilterChangeSlewUpSec (100 ms) instead of
+        // Config::muteSlewUpSec (25 ms), so a strong carrier just outside the
+        // passband does not leak in while the flushed filter refills
+        // (hl2_rxdsp_filter_change_leak_test). That costs about 37 ms here
+        // (159 -> 196 ms measured); the limit is 170.7 + 75 = 245.7 ms.
+        const double refillLimitMs =
+            1000.0 * kLong / kFs
+            + 1000.0 * (WdspChannel::kFilterChangeSlewUpSec
+                        - WdspChannel::Config{}.muteSlewUpSec);
+        std::printf("    refill limit %.1f ms\n", refillLimitMs);
+        check(gapMs < refillLimitMs,
+              "switch: the refill is shorter than one long-filter support plus the "
+              "filter change's added turn-on ramp (245.7 ms)");
     }
     {
         // Notch depth: a 50 Hz notch placed ON the tone. Once on a chain that

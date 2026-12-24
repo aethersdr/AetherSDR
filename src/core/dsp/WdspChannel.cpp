@@ -677,6 +677,14 @@ bool WdspChannel::setRunning(bool running) noexcept
         m_wbfmStereo.store(0, std::memory_order_relaxed);
         m_wbfmReception.reset();
     }
+    if (running && m_filterChangeSlewArmed) {
+        // Put the configured turn-on ramp back before this start arms its ramp
+        // (see m_filterChangeSlewArmed in the header for why here). The channel
+        // is stopped and processIq() is fenced out, so no ramp is in progress
+        // to rescale.
+        SetChannelTSlewUp(m_channelId, m_config.muteSlewUpSec);
+        m_filterChangeSlewArmed = false;
+    }
     SetChannelState(m_channelId, running ? 1 : 0, 0);
     m_running.store(running, std::memory_order_relaxed);
     endControlOperation();
@@ -1112,6 +1120,15 @@ bool WdspChannel::setFilterTaps(int taps) noexcept
         result = RXASetNC(m_channelId, taps);
     }
     if (wasRunning) {
+        // The restart flushed the bandpass, so a carrier just outside the
+        // passband enters an empty filter as an onset and its start-up
+        // transient lands in band for about one filter length. The turn-on
+        // ramp runs ahead of the filter, on the input, so a longer ramp
+        // softens that onset (see kFilterChangeSlewUpSec in the header). Set
+        // while stopped, before the start arms the ramp; the next
+        // setRunning(true) restores the configured one.
+        SetChannelTSlewUp(m_channelId, kFilterChangeSlewUpSec);
+        m_filterChangeSlewArmed = true;
         SetChannelState(m_channelId, 1, 0);
     }
     // A refusal changed nothing, so the configured length stays what it was.
@@ -2195,6 +2212,7 @@ void WdspChannel::abandonOpenLocked(const char* reason) noexcept
 bool WdspChannel::open() noexcept
 {
     const std::scoped_lock setupLock(g_setupMutex);
+    m_filterChangeSlewArmed = false;   // OpenChannel takes the ramp from m_config
     loadWisdomOnce();   // import cached FFTW wisdom so PATIENT plans don't re-measure
     const bool preparedWbfm = m_config.wbfmReceive && !m_config.blockForOutput;
     if (openWdspChannel(m_channelId, m_config,

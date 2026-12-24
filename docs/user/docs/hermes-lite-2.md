@@ -112,7 +112,7 @@ The panadapter and the squelch scale move by the same correction, but the panada
 ## Receive
 
 - **Panadapter centre:** panning stops at the supported centre range, 100 kHz to 38.4 MHz. At wide spans, the lower edge of the display stays at or above 0 Hz. Panning moves the receive window independently of the slice frequency.
-- **Latency:** outside CW the receive filter runs at minimum phase, so audio returns 44 ms after an unmute. In CW, onset is 85 ms; a notch or a passband under 100 Hz lengthens the filter.
+- **Latency:** outside CW the receive filter runs at minimum phase, so audio returns 44 ms after an unmute. In CW, onset is 85 ms; a notch or a passband under 100 Hz lengthens the filter. A change that alters the filter's length (CW to voice, a CW passband crossing 100 Hz, or adding the first notch or removing the last) restarts the filter and fades audio back in more slowly: about 43 ms later than usual in voice modes and about 37 ms later in CW. This keeps a strong signal just outside the passband from bursting through while the new filter fills.
 - After you unkey, receive stays muted through the transmit/receive turnaround, so you don't hear the PA's own carrier.
 - **S-meter** reads WDSP's average level. It holds steady across key-down and unkey.
 - **AM and SAM** audio is DC-blocked and clean.
