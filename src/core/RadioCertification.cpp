@@ -631,10 +631,9 @@ void RadioCertification::stageControlEffect(const Options& o, const QString& mic
     // CONTROLS ARE CERTIFIED BY THEIR EFFECT, NEVER BY READBACK.
     //
     // A slider that reports the value it was handed proves only that the model
-    // has a variable. The mode map passed for twelve modes while the backend
-    // mapped nine of them, and RTTY still reads back perfectly while being
-    // demodulated as USB. So each control here is moved by a known amount and
-    // the CONSEQUENCE is measured.
+    // has a variable: a mode can read back perfectly while being demodulated as
+    // something else. So each control here is moved by a known amount and the
+    // CONSEQUENCE is measured.
     if (!m_audio || !m_radio)
         return;
 
@@ -2215,7 +2214,7 @@ void RadioCertification::stageModeMap()
 
     // ASK AGAIN FROM A KNOWN MODE, for each one that came back different. A
     // backend that REFUSES a mode leaves the slice on whatever it was on, so
-    // its readback is simply the previous mode — on the HL2, RTTY after DIGL
+    // its readback is simply the previous mode — a refused mode probed after DIGL
     // reads "DIGL" — and that looks exactly like an alias collapse when the
     // previous mode is the alias's twin (CW before CWU). From a baseline that
     // differs from the first readback the two separate: a refusal stays on
@@ -2281,7 +2280,7 @@ void RadioCertification::stageModeMap()
         parts << QStringLiteral(
             "refused: %1. The slice stayed on the mode it was on, which is what a "
             "backend does when it declines a mode it cannot demodulate (the HL2 "
-            "refuses RTTY: it is not in hl2::knownModeStrings). Honest, but a "
+            "refuses any mode outside hl2::knownModeStrings). Honest, but a "
             "client that offers the mode gets no change")
             .arg(refused.join(QStringLiteral(", ")));
     if (!unstable.isEmpty())

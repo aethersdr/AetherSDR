@@ -85,7 +85,7 @@ The panadapter and the squelch scale move by the same correction, but the panada
 
 - **Up to four receivers** (A–D), each with its own slice, panadapter, audio and S-meter. Add one with **Tools → Add Panadapter...**; close its pane to remove it.
 - The receivers share one converter, so the **span (sample rate), LNA gain, band and antenna are radio-wide**. Mode, passband, AGC and frequency are per receiver. The RX antenna menu offers **ANT**, the one receive input; KiwiSDR receivers, when configured, are listed beside it.
-- **After a restart** the receivers you had open come back, each with its own frequency, mode, passband, noise blanker, NR, ANF, APF, squelch, RIT/XIT, audio gain and pan, and transmit returns to the receiver that had it. If the span allows fewer receivers than you had, the others are kept and come back on a later connect with room for them, unless you add or close a receiver first.
+- **After a restart** the receivers you had open come back, each with its own frequency, mode, passband, RTTY Mark and Shift, noise blanker, NR, ANF, APF, squelch, RIT/XIT, audio gain and pan, and transmit returns to the receiver that had it. If the span allows fewer receivers than you had, the others are kept and come back on a later connect with room for them, unless you add or close a receiver first.
 - **Several receivers playing at once** are summed for your speakers and the radio's own codec. When the sum would pass full scale, the mix is turned down just enough and then eased back up, instead of clipping. One receiver alone is never changed, and each receiver's own audio for TCI and the decoders is taken before the mix.
 - After disconnecting and reconnecting to the same HL2, transmit returns to the receiver that held it and uses that receiver’s mode and transmit passband. Each panadapter keeps its centre, as after a restart, unless its slice no longer fits in the middle 80 % of the span; then it is centred on the slice. Reconnecting does not key the radio.
 - **Span** snaps to 48, 96, 192 or 384 kHz. Four receivers run up to 192 kHz, three at 384 kHz. **Use low bandwidth mode** caps the span at 96 kHz. Only the pane holding the TX slice (otherwise the first docked pane) has live span buttons; the others are dimmed with the reason.
@@ -118,6 +118,7 @@ The panadapter and the squelch scale move by the same correction, but the panada
 - **AM and SAM** audio is DC-blocked and clean.
 - **FM** audio passes through WDSP's FM limiter, so it stays below full scale, open-squelch noise included. A 1 kHz tone at the full 5 kHz deviation plays at about 0.46 of full scale, with about 5% distortion (THD+N) from the minimum-phase receive filter.
 - **CW:** the passband is centered on the signal marker (a real BFO at your CW pitch).
+- **RTTY** is receive-only. The dial is the Mark, Space is **Shift** below it, and the audio is lower sideband: a signal on the panadapter's M line plays at your **Mark** (2125 Hz by default) and the S line at Mark + Shift, which is where the [RTTY decoder](./rtty-operation.md) listens. The passband is measured from the Mark (−285 to +115 Hz at 170 Hz shift) and widens when a new **Shift** no longer fits it. Mark and Shift are kept per receiver and across restarts.
 
 > **Upgrading from an older version:** receive audio is about 12 dB quieter at every AF gain setting: on the speaker, the radio's own codec, TCI and the decoders. If you turned a slice's AF gain down (to about 25) to stop strong stations distorting, you can turn it back up. FM plays about 8 dB quieter again (a full-deviation 1 kHz tone, 1.08 → 0.43 of full scale); raise the slice's AF gain or your listening level if it is too quiet.
 
@@ -145,7 +146,7 @@ The **SQL** button works per mode family:
 
 - **FM:** a noise squelch, not a level gate. It opens when a signal quiets the receiver's noise, so the level at which a station opens it depends on how strong it is and on how hard it modulates. The threshold follows the receive filter width, so with no signal the closing point moves far less with width than it would otherwise: from level 15 noise alone keeps it closed at least half the time at every width from ±1500 to ±6000 Hz, and a narrower filter still needs a few more levels than a wide one to close it fully. Above ±6000 Hz (the FM default is ±8000) noise alone already keeps it closed from level 1. Below ±1500 Hz noise needs a higher setting to close it. A strongly modulated station closes the squelch at a lower setting than an unmodulated carrier of the same strength, and the width compensation does not change that. The **SQL** slider shows whether the gate is open: its fill dims while the squelch is closed, and its tooltip says **Gate open** or **Gate closed**.
 - **AM, SAM, DSB, LSB, USB:** a level squelch with a threshold map measured on the HL2. It tracks RF gain dB for dB.
-- **CW and data modes:** no squelch.
+- **CW, RTTY and data modes:** no squelch.
 
 The panadapter SQL line and **Auto** squelch use the HL2's own scale.
 
@@ -154,7 +155,7 @@ The panadapter SQL line and **Auto** squelch use the HL2's own scale.
 - AGC mode and threshold are remembered across restarts.
 - **AGC on:** the **AGC-T** slider sets the most gain the AGC may apply: 0.6 dB per step up to 65 (39 dB, the default), then faster, to 90 dB at 100. The higher it is, the louder weak signals come up, and with them the band noise between signals.
 - **AGC off:** the **AGC-T** slider sets a fixed gain, 4–64 dB (10 dB by default). The AGC-off level is remembered per receiver.
-- Selecting **DIGU** or **DIGL** turns AGC off on that receiver. Raise the AGC-off level if data audio is too quiet. A band-stack bookmark recalled into DIGU or DIGL also keeps AGC off, whatever AGC mode it stored.
+- Selecting **DIGU** or **DIGL** turns AGC off on that receiver. Raise the AGC-off level if data audio is too quiet. **RTTY** keeps your AGC setting. A band-stack bookmark recalled into DIGU or DIGL also keeps AGC off, whatever AGC mode it stored.
 - **APF**, the CW audio peaking filter, is centered on your CW pitch. Its toggle and level are in the P/CW pane.
 
 > **Upgrading from an older version:** **AGC-T** above 65 gives more gain than before (at 100, 90 dB instead of 60 dB). A threshold or band-stack bookmark saved above 65 comes back louder; lower **AGC-T** if the noise between signals is too loud.
@@ -193,7 +194,7 @@ RIT and XIT work per receiver, ±9999 Hz. When transmit passes to another receiv
 - **AM, DSB and FM** transmit through the same TXA modulator as SSB. FM is simplex and carries no CTCSS tone.
 - **DSB carrier:** DSB suppresses the carrier. On one HL2 into a dummy load, on a build of main from 2026-10-31 (`adc4e4a9f`), the remaining carrier measured 47 dB below the sidebands.
 - **FM deviation** is set to 5 kHz, and no control changes it. Pre-emphasis raises the deviation with audio frequency and the ALC limits the input, so a steady tone stays under 5 kHz: a full-scale 1 kHz tone deviates about 1.4 kHz, and a 2 kHz tone at −6 dBFS about 1.7 kHz. Audio above the TX high cut is filtered out. Speech deviation has not been measured.
-- **Modes that refuse to transmit:** SAM, WBFM and DRM refuse MOX and TUNE. SAM is a receive detector choice; wide FM has no transmit modulator, and DRM has no encoder. A mode the HL2 cannot demodulate is refused everywhere.
+- **Modes that refuse to transmit:** SAM, WBFM, DRM and RTTY refuse MOX and TUNE. SAM is a receive detector choice; wide FM has no transmit modulator, DRM has no encoder, and the transmitter does not yet apply RTTY's Mark offset. To send RTTY, use DIGU or DIGL with AFSK software. A mode the HL2 cannot demodulate is refused everywhere.
 - **TX drive and LNA gain** are remembered per band.
 - **TX output, ANT or RF1:** the slice's TX antenna button chooses where transmit leaves the board. **ANT**, the default, uses the onboard PA. **RF1** is the low-power output with the PA off. The choice is remembered per radio and comes back on the next connect; RF1's drive starts at 0 % each time. The choice cannot change while the radio transmits.
 - **RF power on RF1** is a separate setting. It starts at 0 % each time you select RF1 and is not remembered per band; your ANT drive for each band is kept and returns when you select ANT. TUNE on RF1 runs at the RF1 setting, and Tune Power has no effect there.
@@ -353,9 +354,10 @@ The receivers share one sample rate, and only one pane controls it.
 
 ### MOX or TUNE is refused
 
-SAM is receive-only. WBFM has no transmit modulator, and DRM has no encoder, so those modes also refuse to transmit.
+SAM and RTTY are receive-only. WBFM has no transmit modulator, and DRM has no encoder, so those modes also refuse to transmit.
 
-1. Switch the slice to USB, LSB, AM, DSB, FM, CW or a data mode before keying.
+1. Switch the slice to USB, LSB, AM, DSB, FM, CW, DIGU or DIGL before keying. For RTTY, send AFSK from your RTTY software in DIGU or DIGL.
+2. For AFSK RTTY, set your logger or CAT program to send DIGL (PKTLSB in Hamlib), not RTTY. A commanded RTTY puts the slice in receive-only RTTY.
 
 ### The Calibration controls are disabled
 

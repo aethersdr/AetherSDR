@@ -2711,6 +2711,14 @@ target_include_directories(hl2_cw_bfo_test PRIVATE src)
 target_link_libraries(hl2_cw_bfo_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME hl2_cw_bfo_test COMMAND hl2_cw_bfo_test)
 
+# RTTY receive geometry (#8169): the backend's own mode, filter and shift pushes
+# drive a real Hl2RxDsp; mark, space, a Mark change and 850 Hz shift are counted
+# in its audio. Restore of RTTY and of a receiver's Mark and Shift as well.
+add_executable(hl2_rtty_receive_test tests/hl2_rtty_receive_test.cpp)
+target_include_directories(hl2_rtty_receive_test PRIVATE src tests)
+target_link_libraries(hl2_rtty_receive_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME hl2_rtty_receive_test COMMAND hl2_rtty_receive_test)
+
 add_executable(hl2_notch_seed_test tests/hl2_notch_seed_test.cpp)
 target_include_directories(hl2_notch_seed_test PRIVATE src)
 target_link_libraries(hl2_notch_seed_test PRIVATE aethercore Qt6::Core Qt6::Test)
@@ -14207,6 +14215,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_tx_mode_reconnect_test
     hl2_persist_two_radios_test
     hl2_rit_xit_test
+    hl2_rtty_receive_test
     hl2_tx_route_test
     hl2_rx_gain_during_tx_test
     independent_tx_antenna_test

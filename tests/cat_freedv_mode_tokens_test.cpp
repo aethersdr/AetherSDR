@@ -179,6 +179,29 @@ void testRigctlReportsAndKeepsFreeDv()
           "rigctld passband: FDVU edges are upper-sideband");
     check(RigctlProtocol::passbandEdges("DIGL", 2400) == Edges(-2400, -95),
           "rigctld passband: DIGL unchanged");
+    check(RigctlProtocol::passbandEdges("RTTY", 500, 170) == Edges(-335, 165),
+          "rigctld passband: RTTY 500 centred between mark (0) and space (-170)");
+    check(RigctlProtocol::passbandEdges("RTTY", 1500, 850) == Edges(-1175, 325),
+          "rigctld passband: RTTY 1500 at 850 shift covers mark and space");
+    check(RigctlProtocol::passbandEdges("USB", 2400) == Edges(95, 2400),
+          "rigctld passband: USB unchanged");
+
+    // M RTTY <width> uses the slice's own shift, so an 850 Hz receiver keeps
+    // space inside the passband (#8172 review).
+    Fixture r(QStringLiteral("RTTY"), QStringList{"LSB", "USB", "DIGL", "RTTY"});
+    {
+        SliceDelta shift;
+        shift.rttyShift = 850;
+        emit r.backend->sliceChanged(0, shift);
+    }
+    RigctlProtocol rigR(&r.radio);
+    rigR.setSliceIndex(0);
+    rigR.handleLine(QStringLiteral("M RTTY 1500"));
+    QCoreApplication::processEvents();
+    check(r.slice->rttyShift() == 850 && !r.backend->filters.empty()
+              && r.backend->filters.back().lo == -1175
+              && r.backend->filters.back().hi == 325,
+          "rigctld M RTTY 1500 at 850 shift: passband -1175..325 covers mark and space");
 
     Fixture d(QStringLiteral("DIGU"), kModes43);
     RigctlProtocol rigD(&d.radio);

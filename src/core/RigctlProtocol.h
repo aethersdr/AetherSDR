@@ -41,8 +41,10 @@ public:
     void setExtendedMode(bool on) { m_extended = on; }
     bool extendedMode() const     { return m_extended; }
 
-    // Filter edges for a rigctld passband width in the slice's mode.
-    static std::pair<int, int> passbandEdges(const QString& mode, int passband);
+    // Filter edges for a rigctld passband width in the slice's mode. RTTY
+    // edges are relative to mark and centred between mark and space.
+    static std::pair<int, int> passbandEdges(const QString& mode, int passband,
+                                             int rttyShift = 170);
 
 private:
     QString handleLineImpl(const QString& line);

@@ -470,7 +470,7 @@ int main()
         using M = ModeReadback;
         check(classifyModeReadback(true, false, false) == M::Retained, "retained");
         check(classifyModeReadback(false, true, false) == M::Refused,
-              "a re-probe that stays on the baseline is a refusal (RTTY on the HL2)");
+              "a re-probe that stays on the baseline is a refusal (a mode the backend declines)");
         check(classifyModeReadback(false, false, true) == M::Alias,
               "a re-probe that lands on the same other spelling is an alias (CWU->CW)");
         check(classifyModeReadback(false, false, false) == M::Unstable,
