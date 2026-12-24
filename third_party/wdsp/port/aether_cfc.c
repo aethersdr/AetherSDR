@@ -1,9 +1,9 @@
 /* aether_cfc.c -- WDSP's CFC (upstream/cfcomp.c) as a standalone block.
 
-The object-scoped setters below re-express cfcomp.c's TXA properties
-(SetTXACFCOMPprofile, SetTXACFCOMPPrecomp, SetTXACFCOMPPeqRun,
-SetTXACFCOMPPrePeq, GetTXACFCOMPDisplayCompression) on the object itself.
-upstream/ is unchanged.
+cfcomp.c's TXA properties (SetTXACFCOMPprofile, SetTXACFCOMPPrecomp,
+SetTXACFCOMPPeqRun, SetTXACFCOMPPrePeq, GetTXACFCOMPDisplayCompression)
+reach the object through txa[channel]; AetherSDR patch 28 adds the same
+controls on the object itself (see AETHERSDR-PATCHES.md).
 
 This file is part of AetherSDR. GPL-2.0-or-later, as WDSP. */
 
@@ -11,13 +11,13 @@ This file is part of AetherSDR. GPL-2.0-or-later, as WDSP. */
 
 #include "comm.h"
 
-/* Not in cfcomp.h, but external in cfcomp.c. */
-extern void calc_compG(CFCOMP a);
-extern void calc_compE(CFCOMP a);
+#include <math.h>
 
 struct AetherCfc {
     CFCOMP cfc;
     double* buffer;
+    double* binDb; /* getCompression_cfcomp's per-bin dB */
+    int bins;
     int blockSize;
     int fftSize;
 };
@@ -55,6 +55,14 @@ AetherCfc* aether_cfc_create(int fftSize, int blockSize, int sampleRate)
         _aligned_free(a);
         return NULL;
     }
+    a->bins = getMsize_cfcomp(a->cfc);
+    a->binDb = (double*)malloc0((size_t)a->bins * sizeof(double));
+    if (!a->binDb) {
+        destroy_cfcomp(a->cfc);
+        _aligned_free(a->buffer);
+        _aligned_free(a);
+        return NULL;
+    }
     return a;
 }
 
@@ -64,6 +72,7 @@ void aether_cfc_destroy(AetherCfc* a)
         return;
     }
     destroy_cfcomp(a->cfc);
+    _aligned_free(a->binDb);
     _aligned_free(a->buffer);
     _aligned_free(a);
 }
@@ -101,72 +110,51 @@ void aether_cfc_flush(AetherCfc* a)
 int aether_cfc_set_profile(AetherCfc* a, int count, const double* hz,
                            const double* compDb, const double* eqDb)
 {
-    if (!a || count < 1 || count > a->cfc->max_freqs || !hz || !compDb || !eqDb) {
+    /* setProfile_cfcomp ignores what it cannot use; say so here. cfcomp
+       holds up to 256 frequencies (create_cfcomp's max_freqs). */
+    if (!a || !hz || !compDb || !eqDb || count < 1 || count > 256) {
         return 0;
     }
-    CFCOMP c = a->cfc;
-    c->nfreqsG = count;
-    c->nfreqsE = count;
-    memcpy(c->Fg, hz, (size_t)count * sizeof(double));
-    memcpy(c->Fe, hz, (size_t)count * sizeof(double));
-    memcpy(c->G, compDb, (size_t)count * sizeof(double));
-    memcpy(c->E, eqDb, (size_t)count * sizeof(double));
-    calc_compG(c);
-    calc_compE(c);
+    for (int i = 0; i < count; i++) {
+        if (!isfinite(hz[i]) || !isfinite(compDb[i]) || !isfinite(eqDb[i])) {
+            return 0;
+        }
+    }
+    /* It copies the arrays and never writes through them. */
+    setProfile_cfcomp(a->cfc, count, (double*)hz, (double*)compDb, (double*)eqDb);
     return 1;
 }
 
 void aether_cfc_set_precomp_db(AetherCfc* a, double db)
 {
-    if (!a || a->cfc->precomp == db) {
-        return;
-    }
-    CFCOMP c = a->cfc;
-    c->precomp = db;
-    c->precomplin = pow(10.0, 0.05 * db);
-    for (int i = 0; i < c->msize; i++) {
-        c->cfc_gain[i] = c->precomplin * c->comp[i];
+    if (a) {
+        setPrecomp_cfcomp(a->cfc, db);
     }
 }
 
 void aether_cfc_set_post_eq(AetherCfc* a, int enabled)
 {
     if (a) {
-        a->cfc->peq_run = enabled ? 1 : 0;
+        setPeqRun_cfcomp(a->cfc, enabled ? 1 : 0);
     }
 }
 
 void aether_cfc_set_post_gain_db(AetherCfc* a, double db)
 {
     if (a) {
-        a->cfc->prepeq = db;
-        a->cfc->prepeqlin = pow(10.0, 0.05 * db);
+        setPrePeq_cfcomp(a->cfc, db);
     }
 }
 
-/* GetTXACFCOMPDisplayCompression's formula. Its bin step, (msize - 1) / 1024,
-   is 0 below a 2048-point FFT, and sampling one bin per point misses a tone
-   between points, so each point shows the most compression across the bins
-   it covers. */
-static double bin_compression_db(CFCOMP c, int j)
-{
-    const double gain = c->cfc_gain[j];
-    const double delta = c->delta[j];
-    if (delta <= 0.0 || gain <= 0.0) {
-        return 0.0;
-    }
-    const double denom = gain - delta;
-    return denom <= 1e-20 ? 40.0 : 20.0 * mlog10(gain / denom);
-}
-
+/* Sampling one bin per point misses a tone between points, so each point
+   shows the most compression across the bins nearest it, as 2.2.0's
+   GetTXACFCOMPDisplayCompression does for its 1025 points. */
 int aether_cfc_compression_db(AetherCfc* a, float* out, int points)
 {
-    if (!a || !out || points < 2 || !a->cfc->mask_ready) {
+    if (!a || !out || points < 2 || !getCompression_cfcomp(a->cfc, a->binDb, a->bins)) {
         return 0;
     }
-    CFCOMP c = a->cfc;
-    c->mask_ready = 0;
-    const long long lastBin = c->msize - 1;
+    const long long lastBin = a->bins - 1;
     for (int i = 0; i < points; i++) {
         /* Bins nearer this point than its neighbours. */
         int from = (int)(((2LL * i - 1) * lastBin) / (2LL * (points - 1)));
@@ -179,9 +167,8 @@ int aether_cfc_compression_db(AetherCfc* a, float* out, int points)
         }
         double most = 0.0;
         for (int j = from; j <= to; j++) {
-            const double db = bin_compression_db(c, j);
-            if (db > most) {
-                most = db;
+            if (a->binDb[j] > most) {
+                most = a->binDb[j];
             }
         }
         out[i] = (float)most;

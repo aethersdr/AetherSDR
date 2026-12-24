@@ -575,6 +575,36 @@ Covered by `hl2_rxdsp_channel_nr_anf_test`.
 Drop this if upstream restores a floor that keeps the step bounded during
 start-up.
 
+## Patch 28 — standalone CFC control surface (RFC #4836)
+
+Files: `upstream/cfcomp.c`, `upstream/cfcomp.h`.
+
+AetherSDR runs the Continuous Frequency Compressor outside any TXA channel
+(`port/aether_cfc.c`, `ClientCfc`), with its own FFT size. `create_cfcomp()`,
+`xcfcomp()` and `flush_cfcomp()` touch neither `ch[]` nor `txa[]`, but 2.2.0
+made the `cfcomp` struct private to `cfcomp.c` and `calc_compG()`/
+`calc_compE()` static, and every CFC setting is reachable only as a
+`SetTXACFCOMP*` property that indexes `txa[channel]`.
+
+The patch adds `setProfile_cfcomp`, `setPrecomp_cfcomp`, `setPeqRun_cfcomp`
+and `setPrePeq_cfcomp`. Each is the body of its TXA property without
+`unit_open()` and the `csDSP` section: the same finite-value checks and the
+same ±60 dB clamps. `setProfile_cfcomp` returns 0 where the property would
+return without a change. It also adds `getMsize_cfcomp` and
+`getCompression_cfcomp`, which writes the compression
+`GetTXACFCOMPDisplayCompression` computes, in dB, for every bin rather than
+1025 display points, so a standalone block of any FFT size can draw it. All
+six are declared in `cfcomp.h` under an `AetherSDR patch 28` marker.
+
+Locking is the caller's, because a standalone block has no channel whose
+critical section to take; `ClientCfc` calls them on the thread that processes
+the block. Every TXA property is unchanged.
+
+Covered by `client_cfc_test` (real audio through `ClientCfc`: profile,
+pre-compression, post-EQ and the gain-reduction readout).
+
+Drop any function a future release provides itself.
+
 ## Host portability and allocation accounting
 
 2.2.0 ships its own platform layer (`upstream/wdsp_platform.h`,
@@ -611,12 +641,12 @@ line endings to LF, and compare it with `upstream/` file by file, recursing into
 diff -rq "$PRISTINE_2_2_0_SOURCE" third_party/wdsp/upstream
 ```
 
-Exactly these 18 files should differ, and no file should be present on only one
+Exactly these 20 files should differ, and no file should be present on only one
 side:
 
-`anf.c`, `anr.c`, `calcc.c`, `channel.c`, `channel.h`, `compress.c`,
-`compress.h`, `eq.c`, `fir.c`, `firmin.c`, `fmsq.c`, `fmsq.h`, `iobuffs.c`,
-`iobuffs.h`, `nnr.c`, `nnr.h`, `wbfm.c`, `wdsp.h`.
+`anf.c`, `anr.c`, `calcc.c`, `cfcomp.c`, `cfcomp.h`, `channel.c`, `channel.h`,
+`compress.c`, `compress.h`, `eq.c`, `fir.c`, `firmin.c`, `fmsq.c`, `fmsq.h`,
+`iobuffs.c`, `iobuffs.h`, `nnr.c`, `nnr.h`, `wbfm.c`, `wdsp.h`.
 
 `win/fftw3.h` is identical. The release's PDF guide, Visual Studio projects,
 prebuilt FFTW binaries and `calculus` table are not imported (see `README.md`);

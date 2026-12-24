@@ -620,6 +620,89 @@ double* getGainPtr_cfcomp (CFCOMP a)
 	return &a->gain;
 }
 
+// AetherSDR patch 28: object-scoped CFC controls for a standalone block
+// (RFC #4836). Each setter's body is its TXA property's body below without
+// unit_open(), the txa[channel] lookup and the csDSP section, which
+// tools/check_wdsp_patch_twins.py checks; locking is the caller's.
+
+void setProfile_cfcomp (CFCOMP a, int nfreqs, double* F, double* G, double *E)
+{
+	if (nfreqs < 1 || nfreqs > a->max_freqs || F == 0 || G == 0 || E == 0
+		|| !all_finite (nfreqs, F) || !all_finite (nfreqs, G) || !all_finite (nfreqs, E))
+	{
+		return;
+	}
+	a->nfreqsG = nfreqs;
+	a->nfreqsE = nfreqs;
+	memcpy (a->Fg, F, a->nfreqsG * sizeof (double));
+	memcpy (a->Fe, F, a->nfreqsE * sizeof (double));
+	memcpy (a->G,  G, a->nfreqsG * sizeof (double));
+	memcpy (a->E,  E, a->nfreqsE * sizeof (double));
+	calc_compG(a);
+	calc_compE(a);
+}
+
+void setPrecomp_cfcomp (CFCOMP a, double precomp)
+{
+	if (!all_finite (1, &precomp)) return;
+	if (precomp < -60.0) precomp = -60.0;
+	if (precomp >  60.0) precomp =  60.0;
+	if (a->precomp != precomp)
+	{
+		a->precomp = precomp;
+		a->precomplin = pow (10.0, 0.05 * a->precomp);
+		for (int i = 0; i < a->msize; i++)
+		{
+			a->cfc_gain[i] = a->precomplin * a->comp[i];
+		}
+	}
+}
+
+void setPeqRun_cfcomp (CFCOMP a, int run)
+{
+	if (a->peq_run != run)
+	{
+		a->peq_run = run;
+	}
+}
+
+void setPrePeq_cfcomp (CFCOMP a, double prepeq)
+{
+	if (!all_finite (1, &prepeq)) return;
+	if (prepeq < -60.0) prepeq = -60.0;
+	if (prepeq >  60.0) prepeq =  60.0;
+	a->prepeq = prepeq;
+	a->prepeqlin = pow (10.0, 0.05 * a->prepeq);
+}
+
+// Host readouts, with no TXA twin.
+int getMsize_cfcomp (CFCOMP a)
+{
+	return a->msize;
+}
+
+// The compression GetTXACFCOMPDisplayCompression shows, in dB, for every one
+// of the msize bins. Returns 0 and writes nothing until a new mask is ready,
+// or if n < msize.
+int getCompression_cfcomp (CFCOMP a, double* comp_db, int n)
+{
+	if (!a->mask_ready || n < a->msize) return 0;
+	for (int i = 0; i < a->msize; i++)
+	{
+		double gain = a->cfc_gain[i];
+		double delta = a->delta[i];
+		if (delta <= 0.0 || gain <= 0.0)
+			comp_db[i] = 0.0;
+		else
+		{
+			double denom = gain - delta;
+			comp_db[i] = (denom <= 1e-20) ? 40.0 : 20.0 * mlog10 (gain / denom);
+		}
+	}
+	a->mask_ready = 0;
+	return 1;
+}
+
 PORT
 void SetTXACFCOMPRun (int channel, int run)
 {

@@ -549,7 +549,7 @@ void testMicPathReachesEgressAsDuplicatedMono()
             reverb.setMix(0.42f);
             limiter.setEnabled(true);
             quindar.setEnabled(true);
-            processor.setProcessors({&eq, &comp, &tube, &pudu, &reverb, &limiter, &tone, &quindar});
+            processor.setProcessors({&eq, &comp, &tube, &pudu, &reverb, nullptr, &limiter, &tone, &quindar});
             processor.setRnnoise(&rnnoise);
             processor.setRnnoiseEnabled(true);
             processor.setMicGain(0.7f);

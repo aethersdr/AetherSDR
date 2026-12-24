@@ -51,4 +51,12 @@ extern int* getRunPtr_cfcomp (CFCOMP a);
 
 extern double* getGainPtr_cfcomp (CFCOMP a);
 
+// AetherSDR patch 28
+extern void setProfile_cfcomp (CFCOMP a, int nfreqs, double* F, double* G, double *E);
+extern void setPrecomp_cfcomp (CFCOMP a, double precomp);
+extern void setPeqRun_cfcomp (CFCOMP a, int run);
+extern void setPrePeq_cfcomp (CFCOMP a, double prepeq);
+extern int getMsize_cfcomp (CFCOMP a);
+extern int getCompression_cfcomp (CFCOMP a, double* comp_db, int n);
+
 #endif
