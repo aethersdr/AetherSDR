@@ -166,7 +166,7 @@ MIDI control exists only in builds with `HAVE_MIDI`.
 | Headphone Volume | `global.hpVolume` | Slider | 0 to 100 |   |
 | Master Mute | `global.masterMute` | Toggle |   |   |
 | TX Button | `global.txButton` | Toggle |   |   |
-| RADE Modem | `global.rade` | Toggle |   | Only in builds with `HAVE_RADE` or `AETHER_ENABLE_RADE_V2` |
+| RADE Modem | `global.rade` | Toggle |   | Only in builds with `AETHER_ENABLE_RADE_V2` |
 | TNF Global | `global.tnfEnable` | Toggle |   |   |
 | Next Slice | `global.nextSlice` | Trigger |   |   |
 | Previous Slice | `global.prevSlice` | Trigger |   |   |

@@ -179,10 +179,6 @@ signals:
     // Logic lives in MainWindow::onMuteAllSlicesToggle() which has RADE context.
     void muteAllToggled();
 
-#ifdef HAVE_RADE
-    // Emitted when user selects/deselects RADE digital voice mode
-    void radeActivated(bool on, int sliceId);
-#endif
     void wfmActivated(bool on, int sliceId);
 
 public:

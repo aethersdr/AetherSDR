@@ -799,23 +799,16 @@ void MainWindow::buildMenuBar()
                 this, [this](const QString& msg) {
             QMetaObject::invokeMethod(m_freedvClient, [this, msg] { m_freedvClient->updateMessage(msg); });
         });
-#if defined(HAVE_RADE) || defined(AETHER_ENABLE_RADE_V2)
+#ifdef AETHER_ENABLE_RADE_V2
         connect(dlg, &DxClusterDialog::freedvReportingToggled,
                 this, [this](bool on) {
                     if (!on) {
                         stopFreeDvReporting(m_freedvReportSliceId);
                         return;
                     }
-#ifdef AETHER_ENABLE_RADE_V2
                     if (m_radeV2 && m_radeV2->sliceId() >= 0) {
                         startFreeDvReporting(m_radeV2->sliceId());
-                        return;
                     }
-#endif
-#ifdef HAVE_RADE
-                    if (m_radeEngine)
-                        startFreeDvReporting(m_radeSliceId);
-#endif
                 });
 #endif
 #endif

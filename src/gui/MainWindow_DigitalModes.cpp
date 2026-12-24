@@ -1416,20 +1416,13 @@ void MainWindow::showFreeDvReporter()
                 this, [this](double freqMhz) {
             auto* sl = activeSlice();
             if (!sl) return;
-            // Don't force RADE on a frequency the slice never actually moved
+            // Don't select RAD2 on a frequency the slice never actually moved
             // to — pointless if the tune itself was refused (#4125 review).
             if (tuneBlockedByGuards(sl))
                 return;
             applyTuneRequest(sl, freqMhz, TuneIntent::AbsoluteJump, "freedv-reporter");
-#ifdef HAVE_RADE
-            // activateRADE() needs HAVE_RADE and a PanadapterStream (Flex);
-            // elsewhere it would pop a blocking warning on every double-click, so
-            // skip it. Uses the DX Cluster SpotAutoSwitchMode gate (#2298, #4125).
-            if (m_radioModel.panStream()
-                    && AppSettings::instance().value("SpotAutoSwitchMode", "True").toString() == "True")
-                activateRADE(sl->sliceId());
-#elif defined(AETHER_ENABLE_RADE_V2)
-            // Where RAD2 is not offered this only tunes, as V1 does without DAX.
+#ifdef AETHER_ENABLE_RADE_V2
+            // Where RAD2 is not offered this only tunes (#2298, #4125).
             if (AppSettings::instance().value("SpotAutoSwitchMode", "True").toString() == "True") {
                 selectRad2(sl);
             }

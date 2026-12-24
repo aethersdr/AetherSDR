@@ -6124,16 +6124,10 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             return;
         if (!s) return;
 
-        // FreeDV spots imply RADE — activate the RADE engine on this slice
-        // (sets DIGU/DIGL by band convention + starts the OFDM modem) rather
-        // than landing on a plain digital mode. Without HAVE_RADE the build
-        // can't run the modem, so fall through to the regular mode-set. (#1846)
-#ifdef HAVE_RADE
-        if (it->source == "FreeDV") {
-            activateRADE(s->sliceId());
-            return;
-        }
-#elif defined(AETHER_ENABLE_RADE_V2)
+        // FreeDV spots imply RADE: select RAD2 rather than landing on a plain
+        // digital mode. Where RAD2 is not offered, fall through to the regular
+        // mode-set. (#1846)
+#ifdef AETHER_ENABLE_RADE_V2
         if (it->source == "FreeDV" && selectRad2(s)) {
             return;
         }
@@ -6974,13 +6968,6 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
     // to live on the VFO DSP grid; they were removed from there in
     // favour of the spectrum overlay menu and the AetherDSP applet, so
     // the per-VFO connect block that handled them is gone.
-
-#ifdef HAVE_RADE
-    connect(w, &VfoWidget::radeActivated, this, [this](bool on, int sliceId) {
-        if (on) activateRADE(sliceId);
-        else if (sliceId == m_radeSliceId) deactivateRADE();
-    });
-#endif
 
     // WFM is toggled from the spectrum overlay DAX menu (wired in the per-pan
     // setup beside daxIqChannelChanged), not the flag — no connect here. (#3853)

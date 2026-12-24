@@ -2947,27 +2947,12 @@ void VfoWidget::buildTabContent()
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(
             {"USB", "LSB", "CW", "AM", "SAM", "FM",
              "NFM", "DFM", "DSTR", "DIGU", "DIGL", "RTTY"}));
-#ifdef HAVE_RADE   // V1 only — RAD2 comes from the slice's mode list
-        m_modeCombo->addItem("RADE");
-#endif
         AetherSDR::applyComboStyle(m_modeCombo);
         m_modeCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         connect(m_modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
                 this, [this](int) {
             if (m_modeCombo->signalsBlocked()) return;
             QString mode = m_modeCombo->currentText();
-#ifdef HAVE_RADE   // V1 mode activation; V2 never routes through this
-            if (mode == "RADE") {
-                emit radeActivated(true, m_slice ? m_slice->sliceId() : -1);
-                return;
-            }
-            // Only deactivate RADE if it was active on THIS slice's widget —
-            // same guard used by the quick-mode buttons below (line ~1514).
-            // Without this, any slice switching away from a non-RADE mode
-            // would fire radeActivated(false) and kill RADE on a different pan.
-            if (m_radeActive)
-                emit radeActivated(false, m_slice ? m_slice->sliceId() : -1);
-#endif
             if (!m_updatingFromModel && m_slice)
                 m_slice->setMode(mode);
         });
@@ -2999,15 +2984,6 @@ void VfoWidget::buildTabContent()
                 }
                 if (!m_slice) return;
                 const QString& assign = m_quickModeAssign[i];
-#ifdef HAVE_RADE   // V1 quick-mode button assignment
-                if (assign == "RADE") {
-                    emit radeActivated(true, m_slice->sliceId());
-                    return;
-                }
-                // Deactivate RADE if switching away from it
-                if (m_radeActive)
-                    emit radeActivated(false, m_slice->sliceId());
-#endif
                 if (assign == "SSB") {
                     m_slice->setMode(m_slice->mode() == "USB" ? "LSB" : "USB");
                 } else if (assign == "DIG") {
@@ -3034,15 +3010,6 @@ void VfoWidget::buildTabContent()
                         updateQuickModeButtons();
                     });
                 }
-#ifdef HAVE_RADE   // V1 quick-mode context menu entry
-                menu.addAction("RADE", [this, i] {
-                    m_quickModeAssign[i] = "RADE";
-                    AppSettings::instance().setValue(
-                        QString("ModeButton%1").arg(i), "RADE");
-                    AppSettings::instance().save();
-                    updateQuickModeButtons();
-                });
-#endif
                 menu.exec(btn->mapToGlobal(pos));
             });
 
@@ -5235,13 +5202,6 @@ void VfoWidget::setSlice(SliceModel* slice)
         QString cur = m_modeCombo->currentText();
         m_modeCombo->clear();
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(modes));
-// V1 ONLY. RAD2 is a radio-side mode that arrives through the slice's own mode
-// list; adding "RADE" here in a V2 build offers V1 in the dropdown when V1 is
-// not compiled in, and the two are mutually exclusive by CMake.
-#ifdef HAVE_RADE
-        if (m_modeCombo->findText("RADE") < 0)
-            m_modeCombo->addItem("RADE");
-#endif
         int idx = m_modeCombo->findText(cur);
         if (idx >= 0) m_modeCombo->setCurrentIndex(idx);
     });
@@ -5251,10 +5211,6 @@ void VfoWidget::setSlice(SliceModel* slice)
         QString cur = m_modeCombo->currentText();
         m_modeCombo->clear();
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(m_slice->modeList()));
-#ifdef HAVE_RADE   // V1 only — see the note on the other refill site
-        if (m_modeCombo->findText("RADE") < 0)
-            m_modeCombo->addItem("RADE");
-#endif
         int idx = m_modeCombo->findText(cur);
         if (idx >= 0) m_modeCombo->setCurrentIndex(idx);
     }

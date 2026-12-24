@@ -530,9 +530,6 @@ void RxApplet::buildUI()
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(
             {"USB", "LSB", "CW", "AM", "SAM", "FM",
              "NFM", "DFM", "DSTR", "DIGU", "DIGL", "RTTY"}));
-#ifdef HAVE_RADE
-        m_modeCombo->addItem("RADE");
-#endif
         AetherSDR::applyComboStyle(m_modeCombo);
         m_modeCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         connect(m_modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -544,18 +541,6 @@ void RxApplet::buildUI()
             // entry in m_modeCombo — it is toggled from the VFO-flag WFM
             // button — so there is no "turn WFM on" branch here.)
             emit wfmActivated(false, m_slice ? m_slice->sliceId() : -1);
-#ifdef HAVE_RADE
-            if (mode == "RADE") {
-                emit radeActivated(true, m_slice ? m_slice->sliceId() : -1);
-                return;
-            }
-            // "RADE" is client-side only — the radio echoes back the real mode
-            // (DIGL/DIGU) immediately, so mode() == "RADE" is never true in
-            // steady state. Emit unconditionally; MainWindow's
-            // sliceId == m_radeSliceId check is the authoritative filter that
-            // prevents spurious deactivations from non-RADE slices (#2026).
-            emit radeActivated(false, m_slice ? m_slice->sliceId() : -1);
-#endif
             if (m_slice) m_slice->setMode(mode);
         });
         m_freqRow->addWidget(m_modeCombo);
@@ -2898,10 +2883,6 @@ void RxApplet::connectSlice(SliceModel* s)
         QString cur = m_modeCombo->currentText();
         m_modeCombo->clear();
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(modes));
-#ifdef HAVE_RADE
-        if (m_modeCombo->findText("RADE") < 0)
-            m_modeCombo->addItem("RADE");
-#endif
         int idx = m_modeCombo->findText(cur);
         if (idx >= 0) m_modeCombo->setCurrentIndex(idx);
     });
@@ -2910,10 +2891,6 @@ void RxApplet::connectSlice(SliceModel* s)
         QString cur = m_modeCombo->currentText();
         m_modeCombo->clear();
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(s->modeList()));
-#ifdef HAVE_RADE
-        if (m_modeCombo->findText("RADE") < 0)
-            m_modeCombo->addItem("RADE");
-#endif
         int idx = m_modeCombo->findText(cur);
         if (idx >= 0) m_modeCombo->setCurrentIndex(idx);
     }
