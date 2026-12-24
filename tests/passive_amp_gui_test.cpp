@@ -479,9 +479,10 @@ void meters()
            sMeter.accessibleValueText().toStdString());
     // Input SWR 1.0 against 2.5: with the qualifier the face must not tell
     // them apart; without it (the control) the needle and number must.
+    // 2 s is eleven release time constants: the needle has snapped to its target.
     const auto swrFace = [&sMeter](float swr) {
         sMeter.setTxMeters(100.0f, swr);
-        QTest::qWait(1000);
+        QTest::qWait(2000);
         return sMeter.grab().toImage();
     };
     const bool swrHiddenWhenQualified = swrFace(1.0f) == swrFace(2.5f);
@@ -491,11 +492,14 @@ void meters()
     report("S-meter: the face shows no SWR under the qualifier", swrHiddenWhenQualified);
     report("S-meter: the face shows the SWR without it (control)", swrShownWhenPlain);
     // An SWR that is not shown must not read 1:1: no needle on the printed "1".
+    // The needle is at rest before each grab, so a settling needle cannot pass.
     sMeter.setTxPowerQualifier(TxPowerQualifier::None);
     const QImage swrOneToOne = swrFace(1.0f);
-    const QImage swrHigh = swrFace(2.5f);
     sMeter.setTxPowerQualifier(TxPowerQualifier::Estimated);
     const QImage swrUnknown = swrFace(1.0f);
+    sMeter.setTxPowerQualifier(TxPowerQualifier::None);
+    const QImage swrHigh = swrFace(2.5f);
+    sMeter.setTxPowerQualifier(TxPowerQualifier::Estimated);
     const SMeterGeometry& sGeometry = sMeter.geometry();
     const QSizeF sSize(sMeter.size());
     const SMeterGeometry::Layout sLayout = sGeometry.layoutFor(sSize);
@@ -548,13 +552,16 @@ void meters()
     QTest::qWait(1000);
     report("cross-needle: the qualifier parks a reflected needle already up",
            cross.grab().toImage() == qualifiedFace);
+    // The reflected needle is at rest before each 1:1 grab, so a settling needle cannot pass.
     cross.setTxPowerQualifier(TxPowerQualifier::None);
     const QImage crossPlain = crossFace(1.0f);
-    const QImage crossPlainHigh = crossFace(3.0f);
     cross.setTxPowerQualifier(TxPowerQualifier::Measured);
     const QImage crossMeasured = crossFace(1.0f);
     cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
     const QImage crossEstimated = crossFace(1.0f);
+    cross.setTxPowerQualifier(TxPowerQualifier::None);
+    const QImage crossPlainHigh = crossFace(3.0f);
+    cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
     // Measured and estimated both show no reflected power; only the mark differs.
     const QRect crossMark = differingPixels(crossMeasured, crossEstimated);
     report("cross-needle: an estimate is marked on the face", !crossMark.isEmpty());
