@@ -9566,7 +9566,10 @@ bool AudioEngine::startTxStream(const QHostAddress& radioAddress, quint16 radioP
         QTimer::singleShot(1500, this, [this, exhaustedGen]() {
             if (!m_audioSource) return;
             if (exhaustedGen != m_txLifecycleGeneration) return;
-            if (m_txReceivedAnyBytes) return;
+            if (!TxCaptureHealthTracker::openProducedNothing(m_txReceivedAnyBytes,
+                                                             txCaptureBufferedBytes())) {
+                return;
+            }
             qCWarning(lcAudio)
                 << "AudioEngine: TX source produced no bytes in 1.5 s and the open "
                    "ladder is exhausted — capture is silent, no retry left (#2929)"

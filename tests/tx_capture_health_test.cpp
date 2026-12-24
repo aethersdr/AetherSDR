@@ -128,6 +128,11 @@ int main()
     expect(!TxCaptureHealthTracker::openIsSilent(CaptureState::Suspended, false, 0)
                && !TxCaptureHealthTracker::openIsSilent(CaptureState::Stopped, false, 0),
            "a suspended or stopped source is not a silent open");
+    expect(TxCaptureHealthTracker::openProducedNothing(false, 0),
+           "an open with no read and no waiting bytes produced nothing");
+    expect(!TxCaptureHealthTracker::openProducedNothing(false, 4096)
+               && !TxCaptureHealthTracker::openProducedNothing(true, 0),
+           "unread or delivered capture is not reported as silent");
 
     std::printf("\n%d of %d TX capture health tests failed.\n", g_failed, g_total);
     return g_failed == 0 ? 0 : 1;
