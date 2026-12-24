@@ -474,7 +474,6 @@ bool MapView::eventFilter(QObject* watched, QEvent* event)
             }
         } else if (event->type() == QEvent::MouseButtonDblClick) {
             const auto* me = static_cast<QMouseEvent*>(event);
-            m_clickStart.reset();   // its release is not another click
             if (me->button() == Qt::LeftButton) {
                 // Zoom in, centered on the clicked point.
                 m_map->cameraTo(QGVCameraActions(m_map)

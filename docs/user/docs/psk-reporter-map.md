@@ -45,6 +45,7 @@ When a band-conditions forecast is available, a **Band conditions** group appear
 - **Drag** to pan. The flat map wraps continuously across the date line, so you can keep panning east or west; markers and paths repeat in every copy of the world.
 - **Mouse wheel or trackpad scroll** zooms; equal steps in and out return to the same scale.
 - **Pinch** to zoom on a trackpad.
+- **Double-click** to zoom in on that point.
 
 The **Map** group has **Dark map** (a dark-tinted basemap) and **Map brightness**.
 

@@ -754,6 +754,11 @@ private slots:
         drag(again, {again + QPoint(40, 0), again});
         QCoreApplication::processEvents();
         QVERIFY2(clicked.isEmpty(), "A drag is not a click");
+        const QPoint nudged = dot();
+        drag(nudged, {nudged + QPoint(2, 1)});
+        QTRY_COMPARE(clicked, QStringList(QStringLiteral("W1AW")));   // a hand that isn't quite still
+        QToolTip::hideText();
+        clicked.clear();
 
         // As a mouse sends it; QTest::mouseDClick is the double-click event alone.
         const auto doubleClick = [viewport](Qt::MouseButton button, QPoint at) {
@@ -769,10 +774,12 @@ private slots:
         doubleClick(Qt::LeftButton, empty);
         QTRY_VERIFY(scale() > before * 1.9);
         QVERIFY(clicked.isEmpty());
-        // Let the zoom end, then: one click, not two.
+        // Let the zoom end, then: one click, not two. The marker is in the center, so the zoom
+        // leaves it under the pointer for the second release.
         QTest::qWait(600);
-        map.resetToHome();
+        flat->cameraTo(QGVCameraActions(flat).scaleBy(2).moveTo(flat->getProjection()->geoToProj(QGV::GeoPos(45, -80))));
         QTest::qWait(600);
+        QVERIFY((dot() - viewport->rect().center()).manhattanLength() <= 4);
         doubleClick(Qt::LeftButton, dot());
         QTest::qWait(50);
         QCOMPARE(clicked.size(), 1);
