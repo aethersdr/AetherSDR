@@ -531,17 +531,27 @@ static int wait_flushflag (int channel, double seconds)
 	return 1;
 }
 
-// AetherSDR patch 7: see SetChannelState() case 1.
-static void cancel_pending_turnoff (int channel)
+// AetherSDR patch 7: see SetChannelState() case 1. Ends a turn-off whose ramp
+// the host has not clocked out by doing here what flushChannel() would do once
+// the ramp completed, with the same locks in the same order. The caller must
+// guarantee no fexchange* call is in progress or starts during this:
+// flush_iobuffs() recreates Sem_OutReady, which a blocking fexchange* may be
+// waiting on.
+static void end_pending_turnoff (int channel)
 {
 	IOB a = ch[channel].iob.p;
+	EnterCriticalSection (&ch[channel].csDSP);
 	EnterCriticalSection (&ch[channel].csEXCH);
 	if (_InterlockedAnd (&a->slew.downflag, 1))
 	{
-		flush_slews (a);
+		InterlockedBitTestAndReset (&ch[channel].exchange, 0);
+		flush_iobuffs (channel);
+		InterlockedBitTestAndSet (&a->exec_bypass, 0);
+		flush_main (channel);
 		InterlockedBitTestAndReset (&ch[channel].flushflag, 0);
 	}
 	LeaveCriticalSection (&ch[channel].csEXCH);
+	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
 static void wait_turnoff (int channel)
@@ -589,14 +599,17 @@ int SetChannelState (int channel, int state, int dmode)
 		case 1:
 			// AetherSDR patches 7 and 8: a start first settles any turn-off.
 			// A ramp the host has not clocked out (downflag still set) is
-			// cancelled under csEXCH, where fexchange* completes ramps, rather
-			// than waited for: a host that stopped with dmode 0 and is not
-			// clocking would otherwise pay wait_turnoff()'s 100 ms timeout on
-			// every restart. No flush was requested for that ramp (only its
-			// completion releases Sem_Flush), so its flushflag is cleared too.
-			// A ramp that already completed has released the flush thread, and
-			// wait_turnoff() waits for that flush on Evt_Flushed.
-			cancel_pending_turnoff (channel);
+			// ended and flushed here rather than waited for: a host that
+			// stopped with dmode 0 and is not clocking would otherwise pay
+			// wait_turnoff()'s 100 ms timeout on every restart. The flush is
+			// the one the timeout would do, so no pre-stop audio plays after
+			// the start. Nothing released Sem_Flush for that ramp (only its
+			// completion does), so the flush thread is idle and flushflag is
+			// cleared too. A ramp that already completed has released the
+			// flush thread, and wait_turnoff() waits for that flush on
+			// Evt_Flushed. The host must not be clocking this channel during
+			// the call (see end_pending_turnoff()).
+			end_pending_turnoff (channel);
 			wait_turnoff (channel);
 			InterlockedBitTestAndSet (&a->slew.upflag, 0);
 			InterlockedBitTestAndSet (&ch[channel].iob.ch_upslew, 0);
@@ -612,7 +625,7 @@ int SetChannelState (int channel, int state, int dmode)
 		// the flush thread. A ramp still pending advances only when the host
 		// clocks fexchange*, which a host inside RXASetNC/TXASetNC/
 		// SetDSPBuffsize/SetDSPSamplerate or CloseChannel cannot do, so it is
-		// left pending; the next start cancels it (patch 7).
+		// left pending; the next start ends and flushes it (patch 7).
 		if (!_InterlockedAnd (&ch[channel].exchange, 1))
 			wait_turnoff (channel);
 	}

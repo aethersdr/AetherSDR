@@ -719,8 +719,8 @@ bool WdspChannel::reconfigure(const Config& config, std::string* error) noexcept
     if (!wasRunning) {
         // Restore the state found, like WDSP's own rebuilds (channel.c
         // SetDSPBuffsize); open() always starts, so a stopped channel must be stopped
-        // again. Leaving a down-ramp unclocked is safe: patch 7 makes case 1 cancel
-        // it. Outside g_setupMutex, like setRunning() and close().
+        // again. Leaving a down-ramp unclocked is safe: patch 7 makes case 1 end
+        // and flush it. Outside g_setupMutex, like setRunning() and close().
         SetChannelState(m_channelId, 0, 0);
         m_running.store(false, std::memory_order_relaxed);
     }
@@ -1098,7 +1098,8 @@ bool WdspChannel::setFilterTaps(int taps) noexcept
     // both of RXASetNC's SetChannelState calls no-ops, so the lock covers only
     // the six FIR re-plans. Same convention as setRunning(), reconfigure() and
     // close(): dmode 0, outside the lock. An unclocked down-ramp is safe (patch 7
-    // cancels it and clears its flushflag, so wait_turnoff() returns at once).
+    // ends and flushes it and clears its flushflag, so wait_turnoff() returns
+    // at once).
     const bool wasRunning = m_running.load(std::memory_order_relaxed);
     if (wasRunning) {
         SetChannelState(m_channelId, 0, 0);

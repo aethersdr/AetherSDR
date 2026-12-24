@@ -1828,6 +1828,13 @@ add_executable(wdsp_tx_meter_test tests/wdsp_tx_meter_test.cpp)
 target_link_libraries(wdsp_tx_meter_test PRIVATE aethercore)
 add_test(NAME wdsp_tx_meter_test COMMAND wdsp_tx_meter_test)
 
+# WdspChannel: nothing from before a stop plays after the restart (transmit
+# discard then key, a receive filter-length change, a stop then start on both
+# directions). AetherSDR WDSP patch 7's flush. Offline.
+add_executable(wdsp_channel_restart_remnant_test tests/wdsp_channel_restart_remnant_test.cpp)
+target_link_libraries(wdsp_channel_restart_remnant_test PRIVATE aethercore)
+add_test(NAME wdsp_channel_restart_remnant_test COMMAND wdsp_channel_restart_remnant_test)
+
 add_executable(wdsp_channel_test tests/wdsp_channel_test.cpp)
 target_link_libraries(wdsp_channel_test PRIVATE aethercore)
 add_test(NAME wdsp_channel_test COMMAND wdsp_channel_test)

@@ -448,9 +448,15 @@ public:
     // blocking stop would time out at 100 ms and abandon the ramp. While stopped,
     // processIq() plays out the ramp, then returns zeros.
     // With WDSP 2.2.0 and vendored patch 7 (third_party/wdsp/AETHERSDR-PATCHES.md):
-    //   * stop/start at any spacing is safe (patch 7 cancels a pending
+    //   * stop/start at any spacing is safe (patch 7 ends a pending
     //     down-ramp at once; upstream's wait_turnoff() waits out a finished
     //     ramp's flush); start may block up to 100 ms (in practice < 3 ms).
+    //   * a start before the ramp is clocked out flushes what the channel
+    //     held, as WDSP's own timeout would, so no pre-stop audio plays after
+    //     it. Pinned by wdsp_channel_restart_remnant_test. That flush recreates
+    //     the output semaphore, which a blocking fexchange* in progress would
+    //     hang on (TAPR/OpenHPSDR-wdsp #14); the control fence makes that
+    //     impossible here, because no processIq() runs during a control call.
     //   * clocking a stopped channel then destroying it needs no ordering
     //     (2.2.0's pre_main_destroy waits for the worker and the flush thread).
     // Pinned by runRestartDuringRampTest and runCloseAfterStoppedClockingTest.

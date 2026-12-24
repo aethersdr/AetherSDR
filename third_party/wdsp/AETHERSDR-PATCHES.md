@@ -80,40 +80,67 @@ upstream exports an equivalent model selector.
 `setAlpha_nnet()` and `setKnee_nnet()` check `n->df` themselves
 (TAPR/OpenHPSDR-wdsp#4).
 
-## Patch 7 — a start cancels a turn-off ramp the host has not clocked out
+## Patch 7 — a start ends and flushes a turn-off the host has not clocked out
 
 Files: `upstream/channel.c`.
 
-`SetChannelState()` case 1 calls a new `cancel_pending_turnoff()` before
-upstream's `wait_turnoff()`. Under `csEXCH`, and only while
-`iob.pc->slew.downflag` is still set, it calls `flush_slews()` and clears
-`ch[].flushflag`.
+`SetChannelState()` case 1 calls a new `end_pending_turnoff()` before
+upstream's `wait_turnoff()`. Only while `iob.pc->slew.downflag` is still set,
+and under `csDSP` then `csEXCH` (the locks `flushChannel()` takes, in its
+order), it clears `exchange`, flushes the rings (`flush_iobuffs()`, which also
+resets the slews), sets `exec_bypass`, flushes the DSP chain (`flush_main()`)
+and clears `ch[].flushflag`. That is the flush 2.2.0's timeout does, done at
+once on the calling thread.
 
 A stop (case 0) sets `downflag` and `flushflag`. The down-ramp advances only
 when the host clocks `fexchange*`, and only its completion releases `Sem_Flush`
 to the `flushChannel` thread, which is what clears `flushflag`. `WdspChannel`
-stops with `dmode 0` and then holds its control fence, so at the T/R mute edge
-a start routinely arrives while the ramp is still pending. Upstream's
-`wait_turnoff()` then waits 100 ms for a `flushflag` nothing can clear, and
-force-completes the ramp at the timeout. Every restart pays that 100 ms.
-Cancelling instead is safe: no flush was ever requested for a ramp that did not
-complete, so clearing `flushflag` strands no thread.
+stops with `dmode 0` and refuses `processIq()` for the length of each control
+operation, so a start inside the same operation always finds the ramp pending.
+Upstream's `wait_turnoff()` then waits 100 ms for a `flushflag` nothing can
+clear, and force-completes the ramp and flushes at the timeout. Ending it here
+instead is safe: nothing released `Sem_Flush` for a ramp that did not complete,
+so the flush thread is idle and clearing `flushflag` strands no thread.
+Flushing, rather than only resetting the ramp, keeps what 2.2.0 fixed over
+2.1.1 (Appendix G §16.1.4): no audio from before the stop plays after the start.
 
-`flush_slews()` rather than a bare clear of `downflag`, because
-`slew.dstate`/`dcount` are the ramp's state machine and clearing the flag alone
-would leave the next stop to resume mid-ramp. It resets both directions, which
-is what the up-ramp being armed wants. `csEXCH` because `fexchange*` owns
-`dstate`/`dcount` under it, as `SetChannelTDelayUp`/`Down` and
-`SetChannelTSlewUp`/`Down` already assume. `csEXCH` is the inner channel lock,
-nothing is taken inside it, so no lock-order edge is added.
+The contract: no `fexchange*` call may be in progress or start during the call.
+`flush_iobuffs()` recreates `Sem_OutReady`, and in blocking mode a concurrent
+`fexchange*` waiting on it hangs. TAPR/OpenHPSDR-wdsp #14 measured that hang
+for the same flush with a second thread clocking. `WdspChannel` meets the
+contract with its control fence: `beginControlOperation()` refuses while a
+`processIq()` is in flight, `processIq()` returns Busy while a control
+operation holds the fence, and `WdspChannel` is the only caller of
+`SetChannelState()`.
+
+Where AetherSDR reaches it: `WdspChannel::setFilterTaps()` on a running receive
+channel stops, calls `RXASetNC()` and starts again. `Hl2RxDsp::applyFilterTaps()`
+does that on a mode change between CW and a voice mode and, in CW, when the
+filter width crosses 100 Hz or the first notch is added or the last removed.
+`reconfigure()` of a stopped channel reaches it too, but has no caller in the
+backends. Receive channels are otherwise stopped only ahead of a destroy or a
+swap, and the HL2 receive mute feeds zeros rather than stopping. The HL2
+transmit channel is never stopped with `SetChannelState()`: unkey calls
+`DiscardTXAChannelData()` (patch 11), which flushes without setting `downflag`.
+
+`wdsp_channel_restart_remnant_test` feeds a tone, makes the transition, then
+feeds silence (blocking output, 256-sample blocks). With no transition the
+channel's own tail is audible for 11 blocks. After a `setFilterTaps()` edit and
+after `setRunning(false)` then `setRunning(true)` on either direction, nothing
+plays. With the ramp only reset (no flush), the edit played 3 blocks of the
+audio received before it and the stop/start an 11-block remnant, each first
+block at full level, and those rows fail.
 
 Covered by `wdsp_channel_test`'s `runRestartDuringRampTest` (restarts inside and
 past the three-block ramp, then requires audio). It also requires a restart
-with the down-ramp still pending to take less than 50 ms, best of three trials.
-Without this patch 2.2.0 recovers only after `wait_turnoff()`'s 100 ms timeout,
-and that check fails (measured 101 ms).
+with the down-ramp still pending to take less than 50 ms, best of three trials,
+and to allocate nothing. Without this patch 2.2.0 recovers only after
+`wait_turnoff()`'s 100 ms timeout, and that check fails (measured 101 ms).
 
-Drop this if upstream's case 1 cancels a pending ramp itself.
+Reported upstream as TAPR/OpenHPSDR-wdsp #14, which asks for the same flush as
+an opt-in `dmode = 2`, so that the manual's §3.2 Example 3 keeps its meaning.
+Drop this if upstream's case 1 ends a pending ramp without the timeout, or if
+`dmode = 2` lands: `WdspChannel` would then pass it on its starts.
 
 ## Patch 8 — a start waits out a flush a completed ramp requested
 
@@ -181,9 +208,9 @@ Files: `upstream/channel.c`.
 
 `DiscardTXAChannelData(channel)`, declared only in the host-facing
 `include/aether_wdsp.h`, serves a host that stops clocking audio on unkey.
-`SetChannelState(ch, 0, 0)` cannot flush such a channel: its down-ramp needs
-further `fexchange*` calls, and the next start cancels it (patch 7). Without the
-discard, about 85 ms of old TX audio led the next transmission.
+`SetChannelState(ch, 0, 0)` cannot flush such a channel at the unkey: its
+down-ramp needs further `fexchange*` calls, and only the next start flushes it
+(patch 7). The discard empties the channel at the unkey itself.
 
 It takes `csDSP` then `csEXCH`, as `flushChannel()` does, clears `exchange`,
 sets `exec_bypass`, sets `state` to 0, flushes the rings (`flush_iobuffs()`)
