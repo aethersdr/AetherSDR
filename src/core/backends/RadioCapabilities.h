@@ -595,10 +595,8 @@ struct RadioCapabilities {
     // IRadioBackend::setTransmitDriveCeiling() is honoured: the backend turns
     // watts into its own drive control and holds every drive it writes at or
     // under the ceiling. Absent: no watts-to-drive mapping, nothing is held.
-    struct TransmitDriveCeilingControl {
-        // The TUNE carrier is held under the same ceiling as RF power.
-        bool holdsTuneCarrier = true;
-    };
+    // The TUNE carrier is held under the same ceiling as RF power.
+    struct TransmitDriveCeilingControl {};
     std::optional<TransmitDriveCeilingControl> transmitDriveCeiling;
     std::optional<TuneOutputSuppressionControl> tuneOutputSuppression;
 

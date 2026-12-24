@@ -451,6 +451,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
         c.transmitDriveControl = RadioCapabilities::TransmitDriveControl{
             SliceFrequencyControl::Authority::Radio, true};
     }
+    c.transmitDriveCeiling = std::nullopt;  // no watts-to-drive mapping
 
     for (const std::string_view mode : modeListFor(m))
         if (icom::modeIsReceiveOnly(m, mode))

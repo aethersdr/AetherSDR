@@ -27,6 +27,7 @@
 
 #include <QCoreApplication>
 #include <QEvent>
+#include <QVariant>
 
 #include <cstddef>
 #include <cstdio>
@@ -161,6 +162,17 @@ void ceilingReachesTheBackend()
     check(f.backend->ceilingCalls == calls, "an unchanged ceiling is not handed again");
 }
 
+// setupBackend() hands the ceiling to the backend a real connection builds.
+void productionHandoff()
+{
+    RadioModel radio;
+    radio.setTransmitDriveCeiling(flat(1.0));  // 20 % of the HL2's 5 W
+    check(radio.rebuildBackendForTest(QStringLiteral("hl2")), "hl2 backend built through setupBackend()");
+    const QVariant held = radio.backendHealthSnapshot().values.value(QStringLiteral("driveCeilingPercent"));
+    check(held.isValid() && held.toInt() == 20,
+          "a backend built by setupBackend() holds the ceiling set before it existed");
+}
+
 void everyProducer()
 {
     Fixture f;
@@ -271,6 +283,7 @@ int main(int argc, char** argv)
     qRegisterMetaType<TransmitDelta>();
 
     ceilingReachesTheBackend();
+    productionHandoff();
     everyProducer();
     heldCeilingReachesTheModel();
     backendWithoutMapping();

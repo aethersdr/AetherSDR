@@ -702,6 +702,11 @@ private:
     [[nodiscard]] std::optional<double> driveCeilingWattsNow() const;
     void refreshDriveCeiling();
     void reportDriveCeiling();
+    // Keyed, TUNE, the radio's own PTT, or the transmit tail still running.
+    [[nodiscard]] bool transmittingForDriveCeiling() const noexcept;
+    // Applies a raise or lift refreshDriveCeiling() deferred while transmitting.
+    void applyOwedDriveCeiling();
+    bool m_driveCeilingRaiseOwed = false;
     hl2::TxRoute m_txRoute = hl2::TxRoute::Ant;
     static constexpr int kRf1StartDrivePercent = 0;
     int m_rf1DrivePercent = kRf1StartDrivePercent;

@@ -108,8 +108,7 @@ static void conversionAgainstTheTable()
     Access::startSession(b);
     b.setTxFrequency(7.1e6);
     const RadioCapabilities caps = b.capabilities();
-    check(caps.transmitDriveCeiling.has_value() && caps.transmitDriveCeiling->holdsTuneCarrier,
-          "the HL2 declares the drive ceiling, TUNE included");
+    check(caps.transmitDriveCeiling.has_value(), "the HL2 declares the drive ceiling");
     const double rated = caps.txPowerMaxWattsAt(7.1e6);
     check(caps.txPowerBands.size() == 1 && rated == 5.0,
           "the table the conversion reads is the declared one: 5 W across the range");
@@ -217,6 +216,59 @@ static void tuneAndTail()
     check(Access::wireDrive(b) == driveFor(70), "and the operator's 70 % once it lifts");
 }
 
+// A lowering applies at once; a raise or a lift waits for the end of the over.
+static void raiseWaitsForTheEndOfTheOver()
+{
+    TxTestAuthority authority;
+    Hl2Backend b;
+    Access::startSession(b);
+    Access::parkTxTail(b);
+    b.setTxFrequency(7.1e6);
+    b.setTransmitDriveCeiling(flat(1.0));  // 20 %
+    b.setTxPower(70);
+    b.setTune(true, 90, authority.operation);
+    check(Access::wireDrive(b) == driveFor(20), "keyed: TUNE at 90 % under a 20 % ceiling");
+    // wireDrive() is -1 when no drive write is queued: nothing new went out.
+    const auto unmoved = [&b](int percent) {
+        const int wire = Access::wireDrive(b);
+        return (wire == -1 || wire == driveFor(percent)) && Access::reg(b) == driveFor(percent);
+    };
+    b.setTransmitDriveCeiling({});
+    check(unmoved(20), "keyed: lifting the ceiling does not move the wire drive mid-carrier");
+    b.setTransmitDriveCeiling(flat(4.0));  // 80 %
+    check(unmoved(20), "keyed: raising it to 80 % does not either");
+    b.setTransmitDriveCeiling(flat(0.5));  // 10 %
+    check(Access::wireDrive(b) == driveFor(10), "keyed: a lower ceiling still applies at once");
+    b.setTransmitDriveCeiling(flat(4.0));
+    b.setTune(false, 90, authority.operation);
+    check(unmoved(10), "unkeyed, tail still running: the raise still waits");
+    Access::expireTxTail(b);
+    check(Access::wireDrive(b) == driveFor(70),
+          "end of the tail: the raised ceiling (80 %) applies and RF power's 70 % is written");
+    b.setTransmitDriveCeiling(flat(1.0));
+    b.setTransmitDriveCeiling({});
+    check(Access::wireDrive(b) == driveFor(70), "unkeyed: a lift applies at once");
+}
+
+static void fullDriveCeiling()
+{
+    // Xiegu XPA125B figures: 5 W maximum input, 13 dB, 100 W: 5.00 W, the
+    // HL2's whole 5 W rating, so nothing is held.
+    Hl2Backend b;
+    Access::startSession(b);
+    b.setTxFrequency(7.1e6);
+    QSignalSpy deltas(&b, &IRadioBackend::transmitChanged);
+    b.setTransmitDriveCeiling(flat(5.0));
+    b.setTxPower(100);
+    bool reported = false;
+    for (const QList<QVariant>& args : deltas) {
+        if (args.at(0).value<TransmitDelta>().driveCeilingPercent == 100)
+            reported = true;
+    }
+    check(Access::wireDrive(b) == hl2::kTxDriveMax && reported,
+          "a 5.00 W ceiling is 100 %: full drive, reported as 100 % for the UI to say so");
+}
+
 static void rf1Output()
 {
     Hl2Backend b;
@@ -274,6 +326,8 @@ int main(int argc, char** argv)
     bandChangeAndBandMemory();
     beforeTheFirstFrequency();
     tuneAndTail();
+    raiseWaitsForTheEndOfTheOver();
+    fullDriveCeiling();
     rf1Output();
     connectSeed();
     reportedAtLinkUp();

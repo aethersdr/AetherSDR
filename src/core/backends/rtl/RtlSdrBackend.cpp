@@ -214,6 +214,7 @@ RadioCapabilities RtlSdrBackend::capabilities() const
     RadioCapabilities c;
     c.cwTextControl = std::nullopt;
     c.hostCwKeyingControl = std::nullopt;
+    c.transmitDriveCeiling = std::nullopt;  // receive only
     PanAmplitudeModel amplitude;
     amplitude.calibratedDbm = false;
     amplitude.binsAbsolute = true;

@@ -1250,6 +1250,7 @@ void Hl2Backend::onRadioPttChanged(bool keyed, bool keyRequest)
     }
     if (!keyed) {
         releaseRxAudioMuteAfterHold();
+        applyOwedDriveCeiling();
         return;
     }
     if (m_txMonitor) {
@@ -2026,7 +2027,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.forwardPowerRequiresSmoothing = true;
     c.transmitDriveControl = RadioCapabilities::TransmitDriveControl{
         SliceFrequencyControl::Authority::Engine, true};
-    c.transmitDriveCeiling = RadioCapabilities::TransmitDriveCeilingControl{true};
+    c.transmitDriveCeiling = RadioCapabilities::TransmitDriveCeilingControl{};
     c.hasRadioDialLock = false;
     c.hasTuner = false;
     c.hasTunerMemories = false;
@@ -4252,8 +4253,20 @@ void Hl2Backend::refreshDriveCeiling()
     }
     if (percent == m_heldCeilingPercent
         && (!percent || watts.value_or(0.0) == m_heldCeilingWatts)) {
+        m_driveCeilingRaiseOwed = false;
         return;
     }
+    // A lower ceiling applies at once; a raise or a lift waits for the end of
+    // the over, so a carrier on air never steps up into the amplifier.
+    const bool raises = m_heldCeilingPercent && (!percent || *percent > *m_heldCeilingPercent);
+    if (raises && transmittingForDriveCeiling()) {
+        if (!m_driveCeilingRaiseOwed) {
+            qCInfo(lcHl2) << "HL2: drive ceiling raise deferred to the end of the over";
+        }
+        m_driveCeilingRaiseOwed = true;
+        return;
+    }
+    m_driveCeilingRaiseOwed = false;
     m_heldCeilingPercent = percent;
     m_heldCeilingWatts = percent ? watts.value_or(0.0) : 0.0;
     if (m_driveRequestPercent >= 0) {
@@ -4263,6 +4276,18 @@ void Hl2Backend::refreshDriveCeiling()
     qCInfo(lcHl2) << "HL2: drive ceiling"
                   << (percent ? QString::number(*percent) + QStringLiteral(" %") : QStringLiteral("none"))
                   << "at" << m_txRfHz << "Hz";
+}
+
+bool Hl2Backend::transmittingForDriveCeiling() const noexcept
+{
+    return m_keyed || m_radioPtt || m_tuning || m_txTailPending;
+}
+
+void Hl2Backend::applyOwedDriveCeiling()
+{
+    if (m_driveCeilingRaiseOwed && !transmittingForDriveCeiling()) {
+        refreshDriveCeiling();
+    }
 }
 
 std::uint32_t Hl2Backend::ncoCommandHz(double trueHz) const noexcept
@@ -5051,6 +5076,7 @@ void Hl2Backend::finishTxTail()
         m_rfDriveOwed = false;
         applyDrive(operatorDrivePercent());
     }
+    applyOwedDriveCeiling();
 }
 
 void Hl2Backend::applyDrive(int percent)
@@ -7234,6 +7260,7 @@ void Hl2Backend::pushInitialState()
     m_tuneOperation = {};
     cancelTxTail();
     m_rfDriveOwed = false;
+    applyOwedDriveCeiling();
     applyAtuTuneRequest(false);
     if (m_lastTxOperation.permitsCleanup()) {
         setKeying(false, m_lastTxOperation);

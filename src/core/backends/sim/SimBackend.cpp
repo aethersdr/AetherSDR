@@ -298,6 +298,7 @@ RadioCapabilities SimBackend::capabilities() const
     caps.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
     caps.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
     caps.dspParameterReset = std::nullopt;
+    caps.transmitDriveCeiling = std::nullopt;  // no watts-to-drive mapping
     caps.dspParameters = std::nullopt;
     caps.receivePanCenterControl = std::nullopt; // no DDC: a center request only moves the display
     caps.receivePanBandwidthControl = std::nullopt; // fixed synthetic span
