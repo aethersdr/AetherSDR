@@ -48,9 +48,6 @@
 // every platform. This header does the per-platform selection itself, which
 // is what it exists for.
 #include "core/UlanziDialBackend.h"
-#ifdef HAVE_RADE
-#include "core/RADEEngine.h"
-#endif
 #include "MainWindowHelpers.h"
 #include "PanadapterApplet.h"
 #include "PanFrameGuard.h"
@@ -2204,21 +2201,7 @@ void MainWindow::wireRadioModel()
     // TX/RX transition → audio source switching
     connect(&m_radioModel.transmitModel(), &TransmitModel::pttReleaseCancelled,
             this, [this] {
-#ifdef HAVE_RADE
-        ++m_radeEooRequestId;
-        if (m_radeFallbackReleaseFence) {
-            m_radeFallbackReleaseFence->store(false, std::memory_order_release);
-        }
-        m_radePttRelease = {};
-        m_radeEooPending = false;
-        m_radeTxActive = false;
-        if (m_radeEngine) {
-            QMetaObject::invokeMethod(m_radeEngine, [engine = m_radeEngine] {
-                engine->resetTx();
-            }, Qt::QueuedConnection);
-        }
-#endif
-        // Cancellation must not wait for EOO, even when optimistic MOX was
+        // Cancellation must not wait for a held tail, even when optimistic MOX was
         // already false and neither of the state-edge handlers below fires.
         if (m_audio) {
             m_audio->setTransmitting(false);
@@ -2229,19 +2212,7 @@ void MainWindow::wireRadioModel()
         // Keep TX audio source strictly aligned with the local MOX edge for all
         // modes (SSB + DAX). Waiting for interlock introduces audible lag.
         if (m_audio) {
-#ifdef HAVE_RADE
-            // In RADE mode, defer setTransmitting(false) to the interlock
-            // txAudioGateChanged fallback so the PTT gate stays open until
-            // the EOO frame clears the AudioEngine queue.
-            bool radeDefer = !tx && m_radeSliceId >= 0 && m_radeEngine && m_radeEngine->isActive();
-            qCDebug(lcRade) << "MainWindow: moxChanged(" << tx << ")"
-                            << "radeActive=" << (m_radeSliceId >= 0 && m_radeEngine && m_radeEngine->isActive())
-                            << "deferringSetTransmitting=" << radeDefer;
-            if (!radeDefer)
-                m_audio->setTransmitting(tx);
-#else
             m_audio->setTransmitting(tx);
-#endif
         }
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
         if (m_daxBridge)
@@ -2266,20 +2237,7 @@ void MainWindow::wireRadioModel()
             this, [this](bool tx) {
         if (!tx) {
             if (m_audio) {
-#ifdef HAVE_RADE
-                // In RADE mode the EOO frame is still in the AudioEngine queue
-                // when this fires (RadioModel emits it synchronously with moxChanged).
-                // Suppress now; eooFinished posts setTransmitting(false) to the
-                // AudioEngine queue after the EOO packets.
-                if (m_radeSliceId >= 0 && m_radeEngine && m_radeEngine->isActive()
-                    && m_radeEooPending && m_radePttRelease.current()) {
-                    qCDebug(lcRade) << "MainWindow: txAudioGateChanged(false) suppressed — RADE EOO pending";
-                } else {
-                    m_audio->setTransmitting(false);
-                }
-#else
                 m_audio->setTransmitting(false);
-#endif
             }
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
             if (m_daxBridge)
