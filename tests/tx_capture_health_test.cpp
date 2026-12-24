@@ -117,6 +117,18 @@ int main()
                && backlogSnapshot.captureBacklogDiscardedBytes == 1572864,
            "every discard is still counted for the support summary");
 
+    expect(TxCaptureHealthTracker::openIsSilent(CaptureState::Idle, false, 0),
+           "an open still Idle with no bytes is silent and must be reopened");
+    expect(TxCaptureHealthTracker::openIsSilent(CaptureState::Active, false, 0),
+           "an Active open with no bytes is silent and must be reopened");
+    expect(!TxCaptureHealthTracker::openIsSilent(CaptureState::Idle, true, 0),
+           "an Idle source that has delivered is not reopened");
+    expect(!TxCaptureHealthTracker::openIsSilent(CaptureState::Idle, false, 4096),
+           "unread capture proves delivery, so the source is not reopened");
+    expect(!TxCaptureHealthTracker::openIsSilent(CaptureState::Suspended, false, 0)
+               && !TxCaptureHealthTracker::openIsSilent(CaptureState::Stopped, false, 0),
+           "a suspended or stopped source is not a silent open");
+
     std::printf("\n%d of %d TX capture health tests failed.\n", g_failed, g_total);
     return g_failed == 0 ? 0 : 1;
 }

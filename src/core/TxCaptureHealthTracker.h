@@ -42,6 +42,12 @@ public:
         bool saturationObserved{false};
     };
 
+    static bool openIsSilent(CaptureState state, bool deliveredBytes, qint64 bufferedBytes)
+    {
+        const bool running = state == CaptureState::Active || state == CaptureState::Idle;
+        return running && !deliveredBytes && bufferedBytes <= 0;
+    }
+
     void reset(CaptureState initialState, qint64 nowMs = 0)
     {
         m_startedAtMs = nowMs;

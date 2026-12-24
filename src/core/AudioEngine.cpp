@@ -9536,8 +9536,11 @@ bool AudioEngine::startTxStream(const QHostAddress& radioAddress, quint16 radioP
                             nextStage, nextAttempt]() {
             if (!m_audioSource) return;
             if (watchdogGen != m_txLifecycleGeneration) return;
-            if (m_audioSource->state() != QAudio::ActiveState) return;
-            if (m_txReceivedAnyBytes) return;
+            if (!TxCaptureHealthTracker::openIsSilent(txCaptureState(m_audioSource->state()),
+                                                      m_txReceivedAnyBytes,
+                                                      txCaptureBufferedBytes())) {
+                return;
+            }
             qCWarning(lcAudio) << "AudioEngine: TX source opened but produced no bytes in 1.5 s — "
                                   "retrying (WASAPI silent open, #2929)"
                                << "rate:" << m_txInputRate
