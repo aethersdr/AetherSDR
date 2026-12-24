@@ -4,6 +4,7 @@
 
 #include <QHostAddress>
 #include <QObject>
+#include <QSsl>
 #include <QSslConfiguration>
 #include <QString>
 
@@ -59,6 +60,9 @@ public:
     // The name of the WireGuard interface (tailscale* or wg*) that holds this
     // address and is up, or empty.
     [[nodiscard]] static QString wireGuardInterfaceFor(const QHostAddress& address);
+    // Empty if the backend supports the parsed EC or RSA server key.
+    [[nodiscard]] static QString serverKeyError(QSsl::KeyAlgorithm algorithm, const QString& backend,
+                                                const QString& keyPath);
     // Loads a PEM certificate and private key into a server TLS configuration
     // (TLS 1.2 or newer). Nullopt with *error set when either is unusable.
     [[nodiscard]] static std::optional<QSslConfiguration> loadTlsIdentity(

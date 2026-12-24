@@ -8,6 +8,7 @@
 #include <QScopeGuard>
 #include <QSslCertificate>
 #include <QSslKey>
+#include <QSslSocket>
 #include <QThread>
 #include <QTimer>
 #include <QWebSocket>
@@ -98,6 +99,21 @@ QString RemoteControlServer::wireGuardInterfaceFor(const QHostAddress& address)
     return {};
 }
 
+QString RemoteControlServer::serverKeyError(QSsl::KeyAlgorithm algorithm, const QString& backend,
+                                             const QString& keyPath)
+{
+    // Qt 6.12 imports server keys through the same PKCS#12 encoder on both
+    // backends. It cannot encode the EC algorithm identifier (#8131).
+    if (algorithm != QSsl::Ec
+        || (backend != QLatin1String("securetransport") && backend != QLatin1String("schannel"))) {
+        return {};
+    }
+    const QString name = backend == QLatin1String("schannel") ? QStringLiteral("Schannel")
+                                                             : QStringLiteral("SecureTransport");
+    return QStringLiteral("Qt %1 cannot serve the EC key '%2'. "
+                          "Use an RSA private key and matching certificate.").arg(name, keyPath);
+}
+
 std::optional<QSslConfiguration> RemoteControlServer::loadTlsIdentity(
     const QString& certificatePath, const QString& keyPath, QString* error)
 {
@@ -118,10 +134,18 @@ std::optional<QSslConfiguration> RemoteControlServer::loadTlsIdentity(
         return fail(QStringLiteral("cannot read the TLS key '%1'").arg(keyPath));
     }
     const QByteArray keyBytes = keyFile.readAll();
-    QSslKey key(keyBytes, QSsl::Ec, QSsl::Pem, QSsl::PrivateKey);
-    if (key.isNull()) { key = QSslKey(keyBytes, QSsl::Rsa, QSsl::Pem, QSsl::PrivateKey); }
+    // Trying EC first makes Qt warn that loading failed even for a valid RSA pair.
+    const bool rsaFirst = chain.first().publicKey().algorithm() == QSsl::Rsa;
+    QSslKey key(keyBytes, rsaFirst ? QSsl::Rsa : QSsl::Ec, QSsl::Pem, QSsl::PrivateKey);
+    if (key.isNull()) {
+        key = QSslKey(keyBytes, rsaFirst ? QSsl::Ec : QSsl::Rsa, QSsl::Pem, QSsl::PrivateKey);
+    }
     if (key.isNull()) {
         return fail(QStringLiteral("'%1' holds no PEM EC or RSA private key").arg(keyPath));
+    }
+    const QString keyError = serverKeyError(key.algorithm(), QSslSocket::activeBackend(), keyPath);
+    if (!keyError.isEmpty()) {
+        return fail(keyError);
     }
     QSslConfiguration configuration = QSslConfiguration::defaultConfiguration();
     configuration.setLocalCertificateChain(chain);
