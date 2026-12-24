@@ -19,12 +19,13 @@ struct SharedTxMeterSelection {
 // The KAT500 key-line override applies to the KPA500 path. A separately
 // selected radio-integrated amplifier retains its existing meter priority.
 // A passive amplifier (no data link) is an estimate, so every measured
-// amplifier source wins over it; its scale is its nominal output.
+// amplifier source wins over it; its scale is the larger of its nominal and
+// maximum output.
 inline SharedTxMeterSelection selectSharedTxMeters(int radioMaxWatts, bool amplifierActive,
                                                    bool kpa500Active, bool keyBlockConfirmed,
                                                    bool kxpa100Active = false,
                                                    bool passiveAmpActive = false,
-                                                   int passiveAmpNominalWatts = 0)
+                                                   int passiveAmpScaleWatts = 0)
 {
     if (amplifierActive) {
         return {SharedTxMeterSource::Amplifier, radioMaxWatts, true};
@@ -38,27 +39,12 @@ inline SharedTxMeterSelection selectSharedTxMeters(int radioMaxWatts, bool ampli
     if (kxpa100Active) {
         return {SharedTxMeterSource::Kxpa100, 100, false};
     }
-    if (passiveAmpActive && passiveAmpNominalWatts > 0) {
+    if (passiveAmpActive && passiveAmpScaleWatts > 0) {
         // Above 500 W only the amplifier arc holds it.
-        return {SharedTxMeterSource::PassiveAmplifier, passiveAmpNominalWatts,
-                passiveAmpNominalWatts > 500};
+        return {SharedTxMeterSource::PassiveAmplifier, passiveAmpScaleWatts,
+                passiveAmpScaleWatts > 500};
     }
     return {SharedTxMeterSource::Radio, radioMaxWatts, false};
-}
-
-// TMate 2 power bargraph full scale: 2000 W with the radio-integrated
-// amplifier operating, the passive amplifier's nominal output while it is
-// the source, else 100 W.
-inline float tmate2TxFullScaleWatts(const SharedTxMeterSelection& selection,
-                                    bool radioAmplifierOperating)
-{
-    if (radioAmplifierOperating) {
-        return 2000.0f;
-    }
-    if (selection.source == SharedTxMeterSource::PassiveAmplifier && selection.maxWatts > 0) {
-        return static_cast<float>(selection.maxWatts);
-    }
-    return 100.0f;
 }
 
 } // namespace AetherSDR

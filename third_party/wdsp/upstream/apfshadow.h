@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2025 Warren Pratt, NR0V
+Copyright (C) 2025, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -26,14 +26,7 @@ warren@pratt.one
 
 #ifndef _apfshadow_h
 #define _apfshadow_h
-typedef struct _apfshadow
-{
-	int selection;
-	int run;
-	double f_center;
-	double bandwidth;
-	double gain;
-} apfshadow, *APFSHADOW;
+typedef struct _apfshadow* APFSHADOW;
 
 extern APFSHADOW create_apfshadow (int selection, int run,
 	double f_center, double bandwidth, double gain);

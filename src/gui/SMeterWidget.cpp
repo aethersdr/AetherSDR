@@ -1004,7 +1004,8 @@ void SMeterWidget::paintEvent(QPaintEvent*)
     // Needle originates from needleCy (just below widget) rather than the
     // arc center, so the pivot is barely out of frame.
     // When transmitting, needle tracks the selected TX meter instead of RX.
-    {
+    // An SWR it cannot show has no needle: at rest it would read 1:1.
+    if (!(m_transmitting && m_txMode == TxMode::SWR && !txSwrShown())) {
         const QPointF tip = m_geometry.needleTip(QSizeF(w, h), m_needleFraction);
         const QPointF pivot(cx, needleCy);
         if (physicalTheme) {
@@ -1231,6 +1232,7 @@ void SMeterWidget::setPowerScale(int maxWatts, bool hasAmplifier)
         m_powerScaleMax = 120.0f;
         m_powerRedStart = 100.0f;
     }
+    setProperty("txPowerScaleMaxWatts", m_powerScaleMax);
     updateNeedleTarget();
     update();
 }

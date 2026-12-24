@@ -6684,6 +6684,10 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
     });
     connect(s, &SliceModel::modeChanged, this, [this, s](const QString&) {
         updateKiwiSdrVirtualTrackingForSlice(s);
+        // Carries the slice's CW state to its Kiwi source's NNR. Settings
+        // only: a mode change must not re-enable or re-create a source that
+        // KiwiSdrManager disabled or removed (see refreshKiwiSdrVirtualAudioControls).
+        updateKiwiSdrVirtualAudioControlsForSlice(s, /*includeEnable=*/false);
     });
     connect(s, &SliceModel::filterChanged, this, [this, s](int, int) {
         updateKiwiSdrVirtualTrackingForSlice(s);
@@ -6709,6 +6713,11 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
     connect(s, &SliceModel::audioMuteChanged, this, [this, s](bool) {
         updateKiwiSdrVirtualAudioControlsForSlice(s);
         syncFlexRxPanToAudioEngine();
+        updateAetherDspModePolicy();
+    });
+    // A KiwiSDR source taking over or releasing the slice's audio moves it
+    // into or out of the radio's mixed stream.
+    connect(s, &SliceModel::externalReceiveReplacementChanged, this, [this](bool) {
         updateAetherDspModePolicy();
     });
     connect(s, &SliceModel::audioPanChanged, this, [this, s](int) {
@@ -7133,7 +7142,7 @@ SharedTxMeterSelection MainWindow::sharedTxMeterSelection()
                                 m_kxpa100Association && m_kxpa100Association->associated()
                                     && m_kxpa100Model.amplifierMeterEligible(),
                                 m_passiveAmpModel.estimating(),
-                                static_cast<int>(std::lround(m_passiveAmpModel.nominalOnBand())));
+                                static_cast<int>(std::ceil(m_passiveAmpModel.meterScaleOnBand())));
 }
 
 void MainWindow::updatePassiveAmpMeterQualifier()
@@ -7248,12 +7257,12 @@ void MainWindow::wireMeters()
         if (sharedTxMeterSelection().source == SharedTxMeterSource::PassiveAmplifier) {
             // The radio's forward power drives the amplifier. Its SWR is the
             // amplifier input's; the S-Meter shows none under the qualifier.
-            const PassiveAmpSMeterTx tx = passiveAmpSMeterTx(
-                m_passiveAmpModel, m_radioModel.meterModel().fwdPowerInstant());
+            const PassiveAmpTxReadings tx = passiveAmpTxReadings(
+                m_passiveAmpModel, fwd, m_radioModel.meterModel().fwdPowerInstant());
             m_appletPanel->setStandardRadioMeterTxValues(
                 tx.displayWatts, tx.swrQualifyingWatts, swrValid ? swr : 1.0f);
 #ifdef HAVE_HIDAPI
-            m_tmate2TxWatts = tx.displayWatts;
+            m_tmate2TxWatts = tx.tmate2Watts;
             if (m_radioModel.transmitModel().isTransmitting()) {
                 updateTMate2Display();
                 updateTMate2Indicators();

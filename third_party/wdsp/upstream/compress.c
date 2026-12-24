@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2011, 2013, 2017 Warren Pratt, NR0V
+Copyright (C) 2011, 2013, 2017, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,7 +20,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 This software is based upon the algorithm described by Peter Martinez, G3PLX,
 in the January 2010 issue of RadCom magazine.
@@ -28,6 +28,19 @@ in the January 2010 issue of RadCom magazine.
 */
 
 #include "comm.h"
+
+typedef struct _compressor
+{
+	int run;
+	int buffsize;
+	double *inbuff;
+	double *outbuff;
+	double gain;
+	// AetherSDR patch 25: act as at unity gain without the clip (no gain, no
+	// clip) while run stays 1, so bp1 stays in the chain. create_compressor's
+	// malloc0 starts it at 0.
+	int bypass;
+} compressor, *COMPRESSOR;
 
 COMPRESSOR create_compressor (
 				int run,
@@ -99,15 +112,20 @@ void setSize_compressor (COMPRESSOR a, int size)
 	a->buffsize = size;
 }
 
-/********************************************************************************************************
-*																										*
-*											TXA Properties												*
-*																										*
-********************************************************************************************************/
+int getRun_compressor (COMPRESSOR a)
+{
+	return a->run;
+}
+
+int* getRunPtr_compressor (COMPRESSOR a)
+{
+	return &a->run;
+}
 
 PORT void
 SetTXACompressorRun (int channel, int run)
 {
+	if (!unit_open (channel, 1)) return;
 	if (txa[channel].compressor.p->run != run)
 	{
 		EnterCriticalSection (&ch[channel].csDSP);
@@ -120,6 +138,10 @@ SetTXACompressorRun (int channel, int run)
 PORT void
 SetTXACompressorGain (int channel, double gain)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (gain)) return;
+	if (gain < -60.0) gain = -60.0;
+	if (gain >  60.0) gain =  60.0;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].compressor.p->gain = pow (10.0, gain / 20.0);
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -130,6 +152,7 @@ SetTXACompressorGain (int channel, double gain)
 PORT void
 SetTXACompressorBypass (int channel, int bypass)
 {
+	if (!unit_open (channel, 1)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].compressor.p->bypass = bypass ? 1 : 0;
 	LeaveCriticalSection (&ch[channel].csDSP);

@@ -239,7 +239,7 @@ method is running. Right-clicking a DSP button gives a quick parameter popup.
 
 - Each method processes the left and right channels separately, so pan and
   diversity are preserved.
-- Client NR is for voice and turns itself off in CW, RTTY and digital modes.
+- Client NR is for voice and turns itself off in CW, RTTY and digital modes. NNR stays on when every audible slice is CW, where it uses its CW-trained models; a mix of voice and CW slices still turns it off.
 - **BYPASS** at the foot of the AetherRX window turns off whichever method is
   running and restores it on the second click, for a quick A/B comparison.
 
