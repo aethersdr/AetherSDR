@@ -125,6 +125,11 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.log.warning", QString("#f0a35e"));
     m_tokens.insert("color.map.darkBackground", QString("#18212b"));
     m_tokens.insert("color.map.darkDetail", QString("#c8d8e8"));
+    m_tokens.insert("color.map.snr.faint", QString("#e5484d"));
+    m_tokens.insert("color.map.snr.fair", QString("#e8c81a"));
+    m_tokens.insert("color.map.snr.good", QString("#8fcf2a"));
+    m_tokens.insert("color.map.snr.strong", QString("#2fb344"));
+    m_tokens.insert("color.map.snr.weak", QString("#f08a24"));
     m_tokens.insert("color.meter.bar.fill", QString("#405060"));
     {
         ThemeGradient g;
