@@ -6242,7 +6242,9 @@ void tciCwTextRefusedWhileAnotherClientHoldsTciPtt()
         settleCwAdmission();
         check(sent(f.commands).isEmpty(), qPrintable(name + " received before another client took TCI PTT is refused when sent"));
     }
-    // A refused cw_msg does not clear the same client's earlier text.
+    // A refused cw_msg sends nothing but still replaces: it clears the same
+    // client's earlier text, so that text stops keying through the owner's over.
+    // A refused cw_macros clears nothing.
     {
         QStringList tcp;
         RadioConnection connection;
@@ -6259,10 +6261,109 @@ void tciCwTextRefusedWhileAnotherClientHoldsTciPtt()
         Access::tciRequest(server, owner, true);
         check(Access::tciPttOwner(server) == &owner, "fixture: then a client takes TCI PTT");
         tcp.clear();
+        Access::tciText(other, QStringLiteral("cw_macros:0,VU2MORE;"));
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).isEmpty() && tcp.filter(QStringLiteral("cwx clear")).isEmpty(),
+              "a refused cw_macros sends nothing and clears nothing");
+        Access::tciText(other, QStringLiteral("cw_msg:0,_,VU2NEW,5NN;"));
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).isEmpty(), "a refused cw_msg sends nothing");
+        check(tcp.filter(QStringLiteral("cwx clear")).size() == 1,
+              "a refused cw_msg clears that client's earlier text");
+    }
+    // A refused cw_msg clears nothing when the text keying is not its sender's.
+    {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        Access::injectTcp(f.radio, connection, tcp);
+        TciClient owner;
+        TciClient other;
+        TciServer server(&f.radio);
+        Access::addTciTextClient(server, owner, f.radio);
+        Access::addTciTextClient(server, other, f.radio);
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: a client holds TCI PTT");
+        Access::tciText(owner, QStringLiteral("cw_macros:0,TEST OWNER TEST;"));
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).size() == 1, "fixture: the owner's macro reaches the radio");
+        tcp.clear();
         Access::tciText(other, QStringLiteral("cw_msg:0,_,VU2NEW,5NN;"));
         settleCwAdmission();
         check(tcp.filter(QStringLiteral("cwx send")).isEmpty() && tcp.filter(QStringLiteral("cwx clear")).isEmpty(),
-              "a refused cw_msg sends nothing and clears none of that client's earlier text");
+              "a refused cw_msg never clears the TCI PTT owner's text");
+    }
+    // A cw_msg still waiting to retry is checked again: refused once another
+    // client takes TCI PTT before its retry.
+    {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        Access::injectTcp(f.radio, connection, tcp);
+        TciClient owner;
+        TciClient other;
+        TciServer server(&f.radio);
+        Access::addTciTextClient(server, owner, f.radio);
+        Access::addTciTextClient(server, other, f.radio);
+        Access::tciText(other, QStringLiteral("cw_macros:0,CQ TEST;"));
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).size() == 1, "fixture: the waiting client's macro reaches the radio");
+        tcp.clear();
+        {
+            TxCoordinator::Dispatch writing = f.radio.transmitOperation().beginDispatch(TxCoordinator::monotonicMs());
+            check(bool(writing) && f.radio.transmitWritesInFlight(), "fixture: a transmit write is in flight");
+            Access::tciText(other, QStringLiteral("cw_msg:0,_,VU2RTY,5NN;"));
+            check(tcp.filter(QStringLiteral("VU2RTY")).isEmpty(), "fixture: the cw_msg waits to retry");
+        }
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: another client takes TCI PTT before the retry");
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("VU2RTY")).isEmpty() && tcp.filter(QStringLiteral("cwx send")).isEmpty(),
+              "a cw_msg waiting to retry is refused once another client takes TCI PTT");
+        check(tcp.filter(QStringLiteral("cwx clear")).size() == 1,
+              "the refused retry leaves the sender's earlier text cleared, by one clear");
+    }
+    // The operator notice: once per run of refusals, naming both clients.
+    {
+        Fixture f;
+        TciClient owner;
+        TciClient other;
+        owner.address = QHostAddress(QStringLiteral("192.0.2.10"));
+        owner.endpointPort = 50001;
+        other.address = QHostAddress(QStringLiteral("192.0.2.20"));
+        other.endpointPort = 50002;
+        TciServer server(&f.radio);
+        Access::addTciTextClient(server, owner, f.radio);
+        Access::addTciTextClient(server, other, f.radio);
+        QList<QStringList> notices;
+        QObject::connect(&server, &TciServer::cwTextRefusedForTciPtt,
+                         [&notices](const QString& refused, const QString& holder) {
+            notices.append({refused, holder});
+        });
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: a client holds TCI PTT for the notice");
+        Access::tciText(other, QStringLiteral("cw_macros:0,CQ TEST;"));
+        settleCwAdmission();
+        check(notices.size() == 1, "a refusal raises one operator notice");
+        check(!notices.isEmpty() && notices.constFirst() == QStringList({QStringLiteral("192.0.2.20:50002"),
+                                                                        QStringLiteral("192.0.2.10:50001")}),
+              "the notice names the refused client and the client holding TCI PTT");
+        Access::tciText(other, QStringLiteral("cw_macros:0,CQ AGAIN;"));
+        Access::tciText(other, QStringLiteral("cw_msg:0,_,VU2NEW,5NN;"));
+        settleCwAdmission();
+        check(notices.size() == 1, "further refusals in the same run raise no further notice");
+        Access::tciText(owner, QStringLiteral("cw_macros:0,OWNER;"));
+        settleCwAdmission();
+        check(notices.size() == 1, "the TCI PTT owner's own text raises no notice");
+        Access::tciRequest(server, owner, false);
+        Access::tciText(other, QStringLiteral("cw_macros:0,CQ FREE;"));
+        settleCwAdmission();
+        check(notices.size() == 1, "text sent with no TCI PTT owner raises no notice and ends the run");
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: the client takes TCI PTT again");
+        Access::tciText(other, QStringLiteral("cw_macros:0,CQ LATER;"));
+        settleCwAdmission();
+        check(notices.size() == 2, "a new run of refusals raises a new notice");
     }
 }
 
