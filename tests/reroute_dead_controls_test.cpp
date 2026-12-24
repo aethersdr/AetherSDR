@@ -770,8 +770,6 @@ void testBandStackRecallLeavesTheKiwiAgcAlone()
     check(wire.lines == expected, "band stack/kiwi: radio AGC precedes NB and NR on the wire");
 }
 
-// ── Row 14 (filter half): a net's filter on Tune Now ────────────────────────
-
 void declareHostNrAndAnf(RadioCapabilities& caps)
 {
     caps.receiveDspControl = ReceiveDspControl{
@@ -922,6 +920,8 @@ void testBandStackRecallRestoresNrInTheRecalledMode()
     check(!recalled("USB", "AM", ReceiveControlPolicy::Confirmed),
           "band stack/record: a pending undeclared mode keeps NR out");
 }
+
+// ── Row 14 (filter half): a net's filter on Tune Now ────────────────────────
 
 void testNetFilterReachesTheSeam()
 {
