@@ -1614,6 +1614,71 @@ void queuedPrimaryKeying()
     }
 }
 
+void flexMoxReleaseDuringAtuCycle()
+{
+    for (const bool scoped : {false, true}) {
+        QStringList wire;
+        RadioConnection connection;
+        FlexBackend encoder;
+        Fixture f;
+        TxOperationIntegrationTestAccess::injectTcp(f.radio, connection, wire);
+        TxOperationIntegrationTestAccess::bindTxEncoder(f.radio, encoder);
+        f.backend->keyingWriter = [&encoder](bool on, const auto& operation, const auto& completion) {
+            encoder.setKeying(on, operation, completion);
+        };
+        f.backend->atuWriter = [&encoder](bool on, const auto& operation, const auto& completion) {
+            encoder.setAtu(on, operation, completion);
+        };
+        const auto flush = [] {
+            QEventLoop loop;
+            QTimer::singleShot(0, &loop, &QEventLoop::quit);
+            loop.exec();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        };
+        const auto atuPending = [&f] {
+            return (TxOperationIntegrationTestAccess::activeTxActivities(f.radio)
+                    & static_cast<unsigned>(TxCoordinator::Activity::Atu)) != 0;
+        };
+        const TxCoordinator::Producer producer = f.radio.registerTxProducer();
+        const TxCoordinator::Request request = producer.request();
+        const auto setMox = [&](bool on) {
+            if (scoped) {
+                f.radio.setProducerTransmit(request, on);
+            } else {
+                f.radio.setTransmit(on);
+            }
+            flush();
+        };
+        if (scoped) {
+            check(f.radio.requestProducerAtu(producer.request(), true), "a producer starts the Flex ATU cycle");
+        } else {
+            f.radio.transmitModel().atuStart();
+        }
+        flush();
+        TransmitDelta running;
+        running.atuStatusRaw = QStringLiteral("TUNE_IN_PROGRESS");
+        TxOperationIntegrationTestAccess::transmitDelta(f.radio, running);
+        setMox(true);
+        check(wire == QStringList({"atu start", "xmit 1"}) && atuPending(),
+              "Flex MOX keys while its ATU cycle is still running");
+        setMox(false);
+        check(wire == QStringList({"atu start", "xmit 1", "xmit 0"}),
+              "Flex MOX off during an ATU cycle reaches the wire once");
+        check(atuPending(), "Flex MOX off leaves the ATU cycle for the radio to finish");
+        if (scoped) {
+            f.radio.transmitModel().setTransmitting(true);
+            check(!f.radio.producerRequestHasWork(request),
+                  "a released MOX request does not claim the ATU cycle's carrier");
+            f.radio.transmitModel().setTransmitting(false);
+        }
+        TransmitDelta finished;
+        finished.atuStatusRaw = QStringLiteral("TUNE_SUCCESSFUL");
+        TxOperationIntegrationTestAccess::transmitDelta(f.radio, finished);
+        flush();
+        check(!atuPending() && wire.size() == 3, "Flex ATU completion ends the cycle without another command");
+    }
+}
+
 // The client-side voice keyer on air when the radio disconnects (#6292
 // review). The keyer's own unkey runs from connectionStateChanged(false), after
 // resetTxOperations() has unbound its request, so that unkey finds nothing to
@@ -6818,6 +6883,7 @@ int main(int argc, char** argv)
     flexEncoding();
     flexSharedProtocolEligibility();
     queuedPrimaryKeying();
+    flexMoxReleaseDuringAtuCycle();
     voiceKeyerDisconnectStopsLikeMox();
     teardownAdmission();
     teardownReleasesHeldMoxOnce();
