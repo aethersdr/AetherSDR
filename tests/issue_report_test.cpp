@@ -155,6 +155,7 @@ SupportBundle::RadioInfo sampleHl2Radio()
     radio.hl2.ep4Drops     = 0;
     radio.hl2.txFifoFault  = 1;
     radio.hl2.dspUnderruns = 3;
+    radio.hl2.dspHeldDrops = 4;
     radio.hl2.dspFaults    = 0;
     radio.hl2.txModulatorFaultBlocks = 5;
     return radio;
@@ -176,7 +177,9 @@ void testHl2BlockPresent()
     report("dropped EP4 packets line",          body.contains("- Dropped EP4 packets: 0\n"));
     report("TX pacing fault line",              body.contains("- TX pacing fault: yes\n"));
     report("DSP underruns line",                body.contains("- DSP pipeline underruns: 3\n"));
-    report("DSP faults line",                   body.contains("- DSP processing faults: 0\n"));
+    report("DSP held-input drops line",
+           body.contains("- DSP input blocks dropped (worker behind): 4\n"));
+    report("DSP faults line",                  body.contains("- DSP processing faults: 0\n"));
     report("TX modulator fault blocks line",
            body.contains("- TX modulator fault blocks: 5\n"));
     report("HL2 section sits before OS & version",

@@ -14,9 +14,9 @@ copy is vacuous. So the fix is a WdspChannel *ForTest hook, never a link.
 
 Rules, over tests/tests.cmake and tests/:
   1. No source under tests/, and no source a target in tests/tests.cmake lists
-     literally, includes a WDSP header (aether_wdsp.h, wdsp_port.h, or anything
-     under wdsp/upstream/ or wdsp/port/), directly or through quoted repo
-     headers followed transitively.
+     literally, includes a WDSP header (aether_wdsp.h, wdsp_alloc_guard.h,
+     wdsp_platform.h, or anything under wdsp/upstream/ or wdsp/port/),
+     directly or through quoted repo headers followed transitively.
   2. No target in tests/tests.cmake links aether_wdsp / aether::wdsp.
 Both exempt the targets in ALLOWLIST, each of which must exist, must not link
 aethercore (that is the double copy again), and must still reach WDSP, or the
@@ -66,7 +66,7 @@ DECL = re.compile(r"\b(add_executable|add_library|target_link_libraries)\s*\(")
 SOURCE_EXT = (".c", ".cc", ".cpp", ".cxx", ".mm", ".h", ".hpp", ".inc")
 WDSP_LINK = {"aether_wdsp", "aether::wdsp"}
 CORE_LINK = {"aethercore"}
-WDSP_HEADERS = {"aether_wdsp.h", "wdsp_port.h"}
+WDSP_HEADERS = {"aether_wdsp.h", "wdsp_alloc_guard.h", "wdsp_platform.h", "wdsp_port.h"}
 ADVICE = ("Go through core/dsp/WdspChannel.h (add a *ForTest hook beside "
           "allocationSequenceForTest() if one is missing). Do not link aether_wdsp: "
           "under AETHER_SHARED_CORE that gives the test its own WDSP copy, which "

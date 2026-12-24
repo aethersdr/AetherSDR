@@ -3,9 +3,9 @@
 //
 // The thread is held in PSRestoreCorr()'s fopen() on a FIFO that has no writer
 // yet, which no fixed timeout can outlast. The channel is destroyed on another
-// thread; the writer opens 1 s later. CloseChannel() must still be waiting
-// then, and return once the thread is released. Upstream gave up after 500 ms
-// and freed the CALCC under the blocked thread.
+// thread; the writer opens 5.5 s later. CloseChannel() must still be waiting
+// then, and return once the thread is released. Upstream (2.2.0) gives up after 5 s
+// and frees the CALCC under the blocked thread.
 
 #include "core/dsp/WdspChannel.h"
 
@@ -73,9 +73,11 @@ int main()
         closed.store(true);
     });
 
-    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    // Past WDSP 2.2.0's own 5 s bound in destroy_calcc(): without patch 22 the
+    // teardown gives up there and frees what the thread still uses.
+    std::this_thread::sleep_for(std::chrono::milliseconds(5500));
     check(!closed.load(),
-          "teardown is still waiting 1 s later, past upstream's 500 ms limit");
+          "teardown is still waiting 5.5 s later, past upstream's 5 s limit");
 
     // Release the thread: a line that is no correction file, so the restore
     // fails and it moves on. Held open briefly so the reader sees a writer.

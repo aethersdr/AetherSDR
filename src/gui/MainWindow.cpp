@@ -136,6 +136,7 @@
 #include "MemoryCommands.h"
 #include "MemoryDialog.h"
 #include "RadioHealthDialog.h"
+#include "RadioMessagePresenter.h"
 #include "SwrSweepLicenseDialog.h"
 #include "DxClusterDialog.h"
 #ifdef HAVE_WEBSOCKETS
@@ -1404,11 +1405,9 @@ MainWindow::MainWindow(QWidget* parent)
     connect(&m_radioModel, &RadioModel::txFilterBlockingAudio,
             this, [this](const QString& title, const QString& detail,
                          const QString& panId) {
-                if (!panId.trimmed().isEmpty() && m_panStack) {
-                    if (SpectrumWidget* sw = m_panStack->spectrum(panId.trimmed())) {
-                        sw->showTxFilterNotification(title, detail, 8000);
-                        return;
-                    }
+                if (SpectrumWidget* sw = spectrumForPanIdOrTxSlice(panId)) {
+                    sw->showTxFilterNotification(title, detail, 8000);
+                    return;
                 }
                 statusBar()->showMessage(title + QStringLiteral(" - ") + detail, 8000);
             });
@@ -2551,6 +2550,17 @@ MainWindow::MainWindow(QWidget* parent)
             m_connPanel->setStatusText("Auto-connecting…");
             setPanadapterConnectionAnimation(true, "Connecting to radio…");
             m_radioModel.connectToRadio(info);
+        }
+    });
+
+    connect(m_connPanel, &ConnectionPanel::startupSmartLinkRadioFound,
+            this, [this](const WanRadioInfo& info) {
+        if (m_userDisconnected || m_startupConnectSuperseded || !m_pendingRadioTarget.isEmpty()
+            || m_radioModel.isConnected() || m_radioModel.isConnectAttemptInFlight()) { return; }
+        startWanRadioConnect(info);
+        if (!m_radioModel.isConnectAttemptInFlight() && !m_radioModel.isConnected()) {
+            m_userDisconnected = true;
+            showConnectionDialog();
         }
     });
 
@@ -5891,6 +5901,7 @@ void MainWindow::buildUI()
     });
     applyVoiceKeyerSource();  // Local may already be the saved choice
     m_dvkPanel->hide();
+    connect(splitter, &QSplitter::splitterMoved, m_dvkPanel, &DvkPanel::savePaneWidth);
 
     // Centre — panadapter stack (one or more FFT + waterfall panes)
     m_panStack = new PanadapterStack(splitter);
@@ -7683,36 +7694,11 @@ void MainWindow::onRadioMessage(const QString& text, MessageSeverity severity)
     // toast instead of a modal popup so the operator notices without an
     // interruptive dialog.  Interlock M-messages are log-only here because
     // the interlock status path already surfaces actionable TX blocks over
-    // the panadapter/waterfall.  Other warnings, errors, and fatals are
+    // the panadapter/waterfall.  Tuner power-limit warnings are state changes
+    // and use the status bar.  Other warnings, errors, and fatals are
     // user-actionable and continue to surface as modal QMessageBox to preserve
     // PR #2771's intent for FreeDV/ATU conflicts.  See #2785 for context.
-    const bool interlockMessage = text.contains(QStringLiteral("interlock"),
-                                                Qt::CaseInsensitive);
-    switch (severity) {
-    case MessageSeverity::Info:
-        qCInfo(lcGui) << "Radio M-message [Info]:" << text;
-        if (statusBar())
-            statusBar()->showMessage(text, 5000);
-        break;
-    case MessageSeverity::Warning:
-        qCWarning(lcGui) << "Radio M-message [Warning]:" << text;
-        if (interlockMessage)
-            break;
-        FramelessMessageBox::warning(this, tr("Radio"), text);
-        break;
-    case MessageSeverity::Error:
-        qCCritical(lcGui) << "Radio M-message [Error]:" << text;
-        if (interlockMessage)
-            break;
-        FramelessMessageBox::critical(this, tr("Radio — Error"), text);
-        break;
-    case MessageSeverity::Fatal:
-        qCCritical(lcGui) << "Radio M-message [Fatal]:" << text;
-        if (interlockMessage)
-            break;
-        FramelessMessageBox::critical(this, tr("Radio — Fatal"), text);
-        break;
-    }
+    m_radioMessagePresenter->present(text, severity);
 }
 
 void MainWindow::setPanadapterConnectionAnimation(bool visible, const QString& label)
@@ -8073,7 +8059,7 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
             // stack recall would move the view to that band's saved center.
             clearSwrSweepForBandChange(-1, slicePanId, memoryBand);
             m_bandSettings.setCurrentBand(memoryBand);
-        } else if (memoryBand != currentBand) {
+        } else if (memoryBand != currentBand || m_radioModel.panBandDeferred(slicePanId)) {
             const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
             const auto stackKeyResult =
                 XvtrPolicy::resolveBandStackKey(memoryBand, xvtrs, m_radioModel.capabilities());
@@ -8099,6 +8085,14 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
                 QTimer::singleShot(300, this, [this, slicePanId]() {
                     reassertUnmutedSliceAudioForPan(slicePanId);
                 });
+                if (m_radioModel.panBandDeferred(slicePanId)) {
+                    const quint64 generation = m_bandRecallTypedTune.request(
+                        slicePanId, sliceId, memoryFreqMhz, slice->frequency(),
+                        QStringLiteral("memory-recall"), typedTuneNowMs(), memoryIndex);
+                    armTypedTuneExpiry(slicePanId, generation,
+                                       m_bandRecallTypedTune.rebuildMaxMs());
+                    return true;
+                }
             } else {
                 qCWarning(lcProtocol).noquote().nospace()
                     << "MainWindow: memory recall cannot preselect band stack memory="
@@ -8110,10 +8104,15 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
         }
     }
 
-    m_pendingMemoryRevealSliceId = sliceId;
-    m_pendingMemoryRevealTargetMhz = hasMemoryFrequency ? memoryFreqMhz : 0.0;
     // The recall retunes this slice whether or not it preselected a band.
     m_bandRecallTypedTune.cancelSlice(sliceId, slicePanId);
+    return sendMemoryRecall(memoryIndex, sliceId, memoryFreqMhz);
+}
+
+bool MainWindow::sendMemoryRecall(int memoryIndex, int sliceId, double memoryFreqMhz)
+{
+    m_pendingMemoryRevealSliceId = sliceId;
+    m_pendingMemoryRevealTargetMhz = memoryFreqMhz > 0.0 ? memoryFreqMhz : 0.0;
     if (m_radioModel.recallMemory(memoryIndex, sliceId) == ReceiveDispatch::Unsupported) {
         m_pendingMemoryRevealSliceId = -1;
         m_pendingMemoryRevealTargetMhz = 0.0;
@@ -8823,6 +8822,29 @@ SliceModel* MainWindow::activeSlice() const
     return nullptr;
 }
 
+SliceModel* MainWindow::controlSlice() const
+{
+    return m_midiToggleSlice ? m_midiToggleSlice->data() : activeSlice();
+}
+
+PanadapterModel* MainWindow::controlPanadapter() const
+{
+    if (!m_midiToggleSlice) {
+        return m_radioModel.activePanadapter();
+    }
+    const SliceModel* slice = m_midiToggleSlice->data();
+    return slice ? m_radioModel.panadapter(slice->panId()) : nullptr;
+}
+
+bool MainWindow::splitBadgeShown() const
+{
+    QHash<QString, SliceModel*> txByPan;
+    QHash<QString, SliceModel*> rxByPan;
+    resolveSplitPairs(txByPan, rxByPan);
+    return std::any_of(rxByPan.cbegin(), rxByPan.cend(),
+                       [](const SliceModel* rx) { return rx != nullptr; });
+}
+
 void MainWindow::pushRxFilterCutoffsToEq()
 {
     int audioLow = 0;
@@ -9152,6 +9174,12 @@ void MainWindow::applyTypedTuneAfterBandRecall(const BandRecallTypedTune::Tune& 
         reportTypedTuneLost(tune, "an SWR sweep is running");
         return;
     }
+    if (tune.memoryIndex >= 0) {
+        if (!sendMemoryRecall(tune.memoryIndex, tune.sliceId, tune.mhz)) {
+            reportTypedTuneLost(tune, "the memory recall was not sent");
+        }
+        return;
+    }
     holdCenterLockTuneTarget(slice, tune.mhz);
     pushSliceFrequencyToOverlays(slice, tune.mhz);
     slice->tuneAndRecenter(tune.mhz);
@@ -9168,7 +9196,8 @@ void MainWindow::expireTypedTuneAfterBandRecall(const QString& panId, quint64 ge
 {
     const BandRecallTypedTune::Expiry expiry = m_bandRecallTypedTune.expire(
         panId, generation, typedTuneNowMs(),
-        m_radioModel.slice(m_bandRecallTypedTune.pendingSliceId(panId)) != nullptr);
+        m_radioModel.slice(m_bandRecallTypedTune.pendingSliceId(panId)) != nullptr,
+        m_radioModel.panBandDeferred(panId));
     switch (expiry.verdict) {
     case BandRecallTypedTune::Verdict::None:
         if (expiry.retryInMs > 0) {
@@ -9214,7 +9243,9 @@ void MainWindow::reportTypedTuneLost(const BandRecallTypedTune::Tune& tune, cons
         << " freq_mhz=" << QString::number(tune.mhz, 'f', 6)
         << " reason=" << why;
     statusBar()->showMessage(
-        tr("The band changed, but %1 MHz could not be tuned. Enter the frequency again.")
+        (tune.memoryIndex >= 0
+             ? tr("The memory on %1 MHz could not be recalled. Recall it again.")
+             : tr("The band changed, but %1 MHz could not be tuned. Enter the frequency again."))
             .arg(QString::number(tune.mhz, 'f', 6)),
         8000);
 }
@@ -10992,14 +11023,11 @@ SpectrumWidget* MainWindow::spectrumForSlice(SliceModel* s) const
     return spectrum();  // fallback to active pan
 }
 
-void MainWindow::showPanadapterInterlockNotification(const QString& message,
-                                                     const QString& key,
-                                                     const QString& panId)
+SpectrumWidget* MainWindow::spectrumForPanIdOrTxSlice(const QString& panId) const
 {
     if (!panId.trimmed().isEmpty() && m_panStack) {
         if (SpectrumWidget* sw = m_panStack->spectrum(panId.trimmed())) {
-            sw->showInterlockNotification(message, key, 5000);
-            return;
+            return sw;
         }
     }
 
@@ -11013,7 +11041,14 @@ void MainWindow::showPanadapterInterlockNotification(const QString& message,
     if (!target)
         target = activeSlice();
 
-    if (auto* sw = spectrumForSlice(target))
+    return spectrumForSlice(target);
+}
+
+void MainWindow::showPanadapterInterlockNotification(const QString& message,
+                                                     const QString& key,
+                                                     const QString& panId)
+{
+    if (auto* sw = spectrumForPanIdOrTxSlice(panId))
         sw->showInterlockNotification(message, key, 5000);
 }
 

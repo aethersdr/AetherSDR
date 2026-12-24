@@ -1092,7 +1092,8 @@ AudioEngine::createMnrFilter(const QString& label, int producerRate) const
 #endif
 
 std::unique_ptr<NnrFilter>
-AudioEngine::createNnrFilter(const QString& label, int producerRate) const
+AudioEngine::createNnrFilter(const QString& label, int modelSlot,
+                             int producerRate) const
 {
     auto filter = std::make_unique<NnrFilter>(producerRate);
     if (!filter->isValid()) {
@@ -1101,16 +1102,21 @@ AudioEngine::createNnrFilter(const QString& label, int producerRate) const
         return {};
     }
     filter->setStrength(m_nnrStrength.load());
-    // The persisted request, not m_nnrModel: that publishes the slot WDSP has
-    // live, which lags a pending switch by one audio block. Seeding from it
-    // made a sample-rate change rebuild on the superseded model (#5687).
-    filter->setModel(NnrSettings::model());
+    // Callers derive the slot from the persisted request, not
+    // m_nnrAppliedSlot: that lags a pending switch by one audio block, and
+    // seeding from it rebuilt a sample-rate change on the old model (#5687).
+    filter->setModel(modelSlot);
     filter->setAlpha(NnrSettings::alpha());
     filter->setAlphaKnee(NnrSettings::alphaKnee());
     filter->setTau(NnrSettings::tau());
     filter->setMaxGain(NnrSettings::maxGain());
     filter->setSmoothing(NnrSettings::smoothAttackMs(), NnrSettings::smoothReleaseMs());
     return filter;
+}
+
+int AudioEngine::nnrMainRxSlot() const
+{
+    return Nnr::modelSlotFor(NnrSettings::model(), rxModeCw());
 }
 
 NnrFilter* AudioEngine::nnrForSource(
@@ -1264,7 +1270,7 @@ bool AudioEngine::ensureLegacyKiwiDspState()
     }
 #endif
     if (needNnr) {
-        nnr = createNnrFilter(QStringLiteral("legacy Kiwi"));
+        nnr = createNnrFilter(QStringLiteral("legacy Kiwi"), NnrSettings::model());
         ok = ok && static_cast<bool>(nnr);
     }
 #ifdef HAVE_NVIDIA_AFX
@@ -1467,7 +1473,8 @@ bool AudioEngine::ensureExternalKiwiSourceDspState(
     }
 #endif
     if (needNnr) {
-        nnr = createNnrFilter(QStringLiteral("external Kiwi %1").arg(id));
+        nnr = createNnrFilter(QStringLiteral("external Kiwi %1").arg(id),
+                              NnrSettings::model());
         ok = ok && static_cast<bool>(nnr);
     }
 #ifdef HAVE_NVIDIA_AFX
@@ -1522,6 +1529,10 @@ bool AudioEngine::ensureExternalKiwiSourceDspState(
         }
 #endif
         if (needNnr && m_nnrEnabled && m_nnr && !source->nnr) {
+            // The slice's mode may have changed while the filter was built.
+            if (nnr) {
+                nnr->setModel(Nnr::modelSlotFor(NnrSettings::model(), source->cwMode));
+            }
             source->nnr = std::move(nnr);
         }
 #ifdef HAVE_NVIDIA_AFX
@@ -1928,11 +1939,11 @@ AudioEngine::AudioEngine(QObject* parent)
     };
     m_txVoiceProcessor->setProcessors(txProcessors);
     m_txVoiceProcessor->prepare(DEFAULT_SAMPLE_RATE, 16384);
-    m_wsprPumpTimer = new QTimer(this);
-    m_wsprPumpTimer->setTimerType(Qt::PreciseTimer);
-    m_wsprPumpTimer->setInterval(5);
-    connect(m_wsprPumpTimer, &QTimer::timeout,
-            this, &AudioEngine::pumpWsprBeacon);
+    m_generatedPumpTimer = new QTimer(this);
+    m_generatedPumpTimer->setTimerType(Qt::PreciseTimer);
+    m_generatedPumpTimer->setInterval(5);
+    connect(m_generatedPumpTimer, &QTimer::timeout,
+            this, &AudioEngine::pumpGeneratedSource);
     loadClientEqSettings();      // restore persisted bands before first audio
     loadClientCompSettings();    // restore persisted comp params + chain order
     loadClientGateRxSettings();  // restore persisted RX gate params
@@ -4919,7 +4930,7 @@ bool AudioEngine::prepareMainPcmDsp()
     m_nnr.reset();
     m_kiwiSdrNnr.reset();
     if (m_nnrEnabled) {
-        m_nnr = createNnrFilter(QStringLiteral("main RX"), rate);
+        m_nnr = createNnrFilter(QStringLiteral("main RX"), nnrMainRxSlot(), rate);
     }
 #ifdef HAVE_DFNR
     m_dfnr.reset();
@@ -5489,6 +5500,19 @@ void AudioEngine::setKiwiSdrAudioSourcePan(const QString& sourceId, int pan)
     source->pan = qBound(0, pan, 100);
 }
 
+void AudioEngine::setKiwiSdrAudioSourceCwMode(const QString& sourceId, bool cw)
+{
+    std::lock_guard<std::recursive_mutex> dspLock(m_dspMutex);
+    ExternalRxAudioSourceState* source = externalKiwiSource(sourceId, true);
+    if (!source || source->cwMode == cw) {
+        return;
+    }
+    source->cwMode = cw;
+    if (source->nnr) {
+        source->nnr->setModel(Nnr::modelSlotFor(NnrSettings::model(), cw));
+    }
+}
+
 bool AudioEngine::hasKiwiSdrAudioSource(const QString& sourceId) const
 {
     const QString id = sourceId.trimmed();
@@ -6042,10 +6066,10 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
             }
             QByteArray processed = nnr->process(pcm);
             // process() applies a pending model switch on this thread, so republish the slot
-            // here for nnrModel() to converge. Main RX only. Convergence needs RX audio
-            // flowing; nothing is emitted, so a UI must re-read nnrModel().
+            // here for nnrModel() and nnrAppliedSlot() to converge. Main RX only. Convergence
+            // needs RX audio flowing; nothing is emitted, so a UI must re-read them.
             if (!externalSource && source != RxDspSource::KiwiSdr) {
-                m_nnrModel.store(nnr->modelSlot(), std::memory_order_relaxed);
+                m_nnrAppliedSlot.store(nnr->modelSlot(), std::memory_order_relaxed);
             }
             writeNrAudioAndLevel(processed);
 #ifdef HAVE_NVIDIA_AFX
@@ -8406,11 +8430,12 @@ void AudioEngine::setRn2Enabled(bool on)
     emit rn2EnabledChanged(on);
 }
 
-// ─── NNR (WDSP 2.11 neural noise reduction) ──────────────────────────────────
-// Unconditional, unlike DFNR/MNR/BNR: both trained models are compiled into
-// the vendored WDSP, so there is no library to locate and no GPU to require.
-// It is a SPEECH model — a steady carrier is attenuated ~28 dB — so callers
-// must keep it away from CW, the digital modes and the data path.
+// ─── NNR (WDSP 2.2.0 neural noise reduction) ──────────────────────────────────
+// Unconditional, unlike DFNR/MNR/BNR: all four trained models are compiled
+// into the vendored WDSP, so there is no library to locate and no GPU to
+// require. The voice slots attenuate a steady carrier ~28 dB, so the main RX
+// moves to the CW-trained slots while rxModeCw() is set; keep NNR off the
+// digital modes and the data path.
 
 void AudioEngine::setNnrEnabled(bool on)
 {
@@ -8430,8 +8455,9 @@ void AudioEngine::setNnrEnabled(bool on)
         if (m_nvAfxEnabled) setNvAfxEnabled(false);
         if (m_mnrEnabled)  setMnrEnabled(false);
         m_nnrStrength.store(NnrSettings::strength());
-        m_nnrModel.store(NnrSettings::model());
-        m_nnr = createNnrFilter(QStringLiteral("main RX"), m_rxProducerRate.load());
+        const int slot = nnrMainRxSlot();
+        m_nnrAppliedSlot.store(slot);
+        m_nnr = createNnrFilter(QStringLiteral("main RX"), slot, m_rxProducerRate.load());
         if (!m_nnr) {
             m_nnr.reset();
             emit nnrEnabledChanged(false);
@@ -8439,11 +8465,13 @@ void AudioEngine::setNnrEnabled(bool on)
         }
         // WDSP reports the slot it actually selected, which differs from the
         // request when a build has no model there.
-        m_nnrModel.store(m_nnr->modelSlot());
+        m_nnrAppliedSlot.store(m_nnr->modelSlot());
         m_nnrEnabled = true;
     } else {
         m_nnrEnabled = false;
         m_nnr.reset();
+        // Off, the field reports the slot the next enable will seed with.
+        m_nnrAppliedSlot.store(nnrMainRxSlot());
         m_kiwiSdrNnr.reset();
         for (const auto& source : m_externalKiwiSources) {
             if (source) {
@@ -8500,29 +8528,49 @@ void AudioEngine::applyNnrTuning()
     }
 }
 
-void AudioEngine::setNnrModel(int slot)
+void AudioEngine::setNnrModel(int choice)
 {
-    const int requested = std::clamp(slot, 0, 1);
+    const int requested = std::clamp(choice, 0, 1);
     NnrSettings::setModel(requested);
     std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    // The legacy Kiwi path has no assigned slice, so it stays on the voice
+    // slot; managed sources follow their own slice's CW flag.
     if (m_kiwiSdrNnr) {
         m_kiwiSdrNnr->setModel(requested);
     }
     for (const auto& source : m_externalKiwiSources) {
         if (source && source->nnr) {
-            source->nnr->setModel(requested);
+            source->nnr->setModel(Nnr::modelSlotFor(requested, source->cwMode));
         }
     }
+    applyNnrMainRxSlot();
+}
+
+void AudioEngine::setRxModeCw(bool cw)
+{
+    if (m_rxModeIsCw.exchange(cw, std::memory_order_acq_rel) == cw) {
+        return;
+    }
+    // m_nnr is guarded by m_dspMutex, which the GUI thread must not wait on.
+    QMetaObject::invokeMethod(this, [this]() {
+        std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+        applyNnrMainRxSlot();
+    });
+}
+
+// Caller holds m_dspMutex.
+void AudioEngine::applyNnrMainRxSlot()
+{
+    const int slot = nnrMainRxSlot();
     if (m_nnr) {
-        m_nnr->setModel(requested);
-        // nnrModel() reports the slot in use, not the one wanted: WDSP can
-        // refuse a slot this build has no model for. The switch lands on the
-        // audio thread, so this still reads the previous slot here — the RX
-        // path republishes it after the next processed block, which is what
-        // makes the value converge rather than stay stale.
-        m_nnrModel.store(m_nnr->modelSlot());
+        m_nnr->setModel(slot);
+        // Reports the slot in use, not the one wanted: WDSP can refuse a slot
+        // this build has no model for. The switch lands on the audio thread,
+        // so this reads the previous slot until the RX path republishes it
+        // after the next processed block.
+        m_nnrAppliedSlot.store(m_nnr->modelSlot());
     } else {
-        m_nnrModel.store(requested);
+        m_nnrAppliedSlot.store(slot);
     }
 }
 
@@ -10921,68 +10969,95 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
 
 void AudioEngine::startWsprPump(const TxCoordinator::Context& context)
 {
-    if (!context.permitsDispatch(TxCoordinator::monotonicMs())) {
-        return;
-    }
-    m_wsprContext = context;
-    // Suppress the local mic capture path for the whole frame. onTxAudioReady()
-    // only bails out on m_daxTxMode; the WSPR feed passes
-    // markExternalSource=false (it is not TCI, and claiming so would corrupt
-    // the TCI-active diagnostics), so without this the mic path keeps building
-    // TX packets that share and advance m_txPacketCount with the WSPR dax_tx
-    // packets — two producers interleaving on one UDP path to the radio, with a
-    // scrambled packet-count sequence. The PipeWire DAX route happens to hold
-    // the mic silent, which is why this only bites on Windows and on Linux
-    // without PipeWire. Save/restore mirrors the AX.25 TX path.
-    if (!m_wsprSavedDaxTxMode) {
-        m_wsprPreviousDaxTxMode = isDaxTxMode();
-        m_wsprSavedDaxTxMode = true;
-    }
-    setDaxTxMode(true);
-    m_wsprPumpedFrames = 0;
-    m_wsprPumpClock.start();
-    m_wsprPumpTimer->start();
+    startGeneratedPump(m_wsprBeacon.get(), context);
 }
 
 void AudioEngine::stopWsprPumpIfCurrent(const TxCoordinator::Context& context)
 {
-    if (m_wsprContext.sameContext(context)) {
-        stopWsprPump();
-    }
+    stopGeneratedPumpIfCurrent(context);
 }
 
 void AudioEngine::stopWsprPump()
 {
-    m_wsprPumpTimer->stop();
-    m_wsprPumpClock.invalidate();
-    m_wsprPumpedFrames = 0;
-    m_wsprContext = {};
-    m_txFloatAccumulator.clear();
-    // The forced WSPR feed buffers in the radio-native int16 route, so drop that
-    // residue too — a stop mid-symbol otherwise leaves a partial packet to be
-    // prepended to whatever fills the DAX TX stream next.
-    m_daxPreTxBuffer.clear();
-    // Guarded so the early-return callers in pumpWsprBeacon() (and a queued
-    // stop that lands after another one already ran) cannot clobber a genuine
-    // DAX TX mode with a stale saved value.
-    if (m_wsprSavedDaxTxMode) {
-        setDaxTxMode(m_wsprPreviousDaxTxMode);
-        m_wsprSavedDaxTxMode = false;
+    // Only the beacon's own pump, never another source's.
+    if (m_generatedSource == nullptr || m_generatedSource == m_wsprBeacon.get()) {
+        stopGeneratedPump();
     }
 }
 
-void AudioEngine::pumpWsprBeacon()
+void AudioEngine::startGeneratedPump(GeneratedTxSource* source, const TxCoordinator::Context& context)
 {
-    if (!m_wsprBeacon || !m_wsprBeacon->isActive()
-        || !m_wsprPumpClock.isValid()
-        || !m_wsprContext.permitsDispatch(TxCoordinator::monotonicMs())) {
-        stopWsprPump();
+    if (source == nullptr || !context.permitsDispatch(TxCoordinator::monotonicMs())) {
+        return;
+    }
+    // One pump, one source: a different source asking while another is being
+    // pumped is refused, so two generators can never interleave on one stream.
+    if (m_generatedSource != nullptr && m_generatedSource != source
+        && m_generatedPumpTimer->isActive()) {
+        return;
+    }
+    m_generatedSource = source;
+    m_generatedContext = context;
+    // Suppress the local mic capture path for the whole frame. onTxAudioReady()
+    // only bails out on m_daxTxMode; the generated feed passes
+    // markExternalSource=false (it is not TCI, and claiming so would corrupt
+    // the TCI-active diagnostics), so without this the mic path keeps building
+    // TX packets that share and advance m_txPacketCount with the generated dax_tx
+    // packets — two producers interleaving on one UDP path to the radio, with a
+    // scrambled packet-count sequence. The PipeWire DAX route happens to hold
+    // the mic silent, which is why this only bites on Windows and on Linux
+    // without PipeWire. Save/restore mirrors the AX.25 TX path.
+    if (!m_generatedSavedDaxTxMode) {
+        m_generatedPreviousDaxTxMode = isDaxTxMode();
+        m_generatedSavedDaxTxMode = true;
+    }
+    setDaxTxMode(true);
+    m_generatedPumpedFrames = 0;
+    m_generatedPumpClock.start();
+    m_generatedPumpTimer->start();
+}
+
+void AudioEngine::stopGeneratedPumpIfCurrent(const TxCoordinator::Context& context)
+{
+    if (m_generatedContext.sameContext(context)) {
+        stopGeneratedPump();
+    }
+}
+
+void AudioEngine::stopGeneratedPump()
+{
+    m_generatedPumpTimer->stop();
+    m_generatedPumpClock.invalidate();
+    m_generatedPumpedFrames = 0;
+    m_generatedContext = {};
+    m_generatedSource = nullptr;
+    m_txFloatAccumulator.clear();
+    // The forced generated feed buffers in the radio-native int16 route, so drop that
+    // residue too — a stop mid-symbol otherwise leaves a partial packet to be
+    // prepended to whatever fills the DAX TX stream next.
+    m_daxPreTxBuffer.clear();
+    // Guarded so the early-return callers in pumpGeneratedSource() (and a queued
+    // stop that lands after another one already ran) cannot clobber a genuine
+    // DAX TX mode with a stale saved value.
+    if (m_generatedSavedDaxTxMode) {
+        setDaxTxMode(m_generatedPreviousDaxTxMode);
+        m_generatedSavedDaxTxMode = false;
+    }
+}
+
+void AudioEngine::pumpGeneratedSource()
+{
+    GeneratedTxSource* const source = m_generatedSource;
+    if (source == nullptr || !source->isActive()
+        || !m_generatedPumpClock.isValid()
+        || !m_generatedContext.permitsDispatch(TxCoordinator::monotonicMs())) {
+        stopGeneratedPump();
         return;
     }
 
-    const qint64 targetFrames = WsprBeacon::framesForElapsedNanoseconds(
-        m_wsprPumpClock.nsecsElapsed());
-    const qint64 dueFrames = targetFrames - m_wsprPumpedFrames;
+    const qint64 targetFrames = GeneratedTxSource::framesForElapsedNanoseconds(
+        m_generatedPumpClock.nsecsElapsed(), source->sampleRate());
+    const qint64 dueFrames = targetFrames - m_generatedPumpedFrames;
     if (dueFrames <= 0) {
         return;
     }
@@ -10992,42 +11067,41 @@ void AudioEngine::pumpWsprBeacon()
     // wall clock — it does not shift symbol timing within the frame. This
     // thread also carries the RX DSP chain, where a >100 ms hiccup (model
     // load under m_dspMutex, device change, load spike) is ordinary, and
-    // aborting would cost the operator the whole 111.6 s frame plus a
-    // two-minute wait for the next slot. Only give up once the lag exceeds
-    // what a WSPR decoder tolerates against the slot boundary (~1 s).
-    constexpr qint64 kMaximumRecoverableFrames = WsprBeacon::kSampleRate;
-    if (dueFrames > kMaximumRecoverableFrames) {
+    // aborting would cost the operator the whole frame plus the wait for the
+    // next slot. Only give up once the lag exceeds what the source's decoder
+    // tolerates against the slot boundary (WSPR ~1 s).
+    if (dueFrames > source->maxRecoverableLagFrames()) {
         qCWarning(lcAudio)
-            << "AudioEngine: WSPR pacing deadline missed by"
-            << dueFrames << "frames; aborting beacon";
-        m_wsprBeacon->stop();
-        stopWsprPump();
+            << "AudioEngine: generated TX pacing deadline missed by"
+            << dueFrames << "frames; aborting";
+        source->stop();
+        stopGeneratedPump();
         return;
     }
 
     // Drain a backlog over several ticks so one catch-up never bursts more
-    // than ~340 ms (half a symbol) of packets at the radio in a single go.
-    constexpr qint64 kMaximumCatchUpFrames = WsprBeacon::kFramesPerSymbol / 2;
+    // than the source's catch-up limit (WSPR: ~340 ms, half a symbol) of
+    // packets at the radio in a single go.
     const int frames = static_cast<int>(
-        std::min(dueFrames, kMaximumCatchUpFrames));
+        std::min<qint64>(dueFrames, source->maxCatchUpFrames()));
     // Straight to float. This used to generate int16 and divide by 32768 right
     // back into float, which bought nothing and cost an undithered
     // quantization of a pure tone — the one signal for which quantization
     // error is harmonically correlated rather than noise-like.
-    m_wsprFloatScratch.resize(
+    m_generatedFloatScratch.resize(
         frames * 2 * static_cast<int>(sizeof(float)));
-    // process() leaves the buffer untouched if the beacon was stopped from the
+    // process() leaves the buffer untouched if the source was stopped from the
     // GUI thread since the isActive() check above, and QByteArray::resize does
     // not initialize the bytes it adds. Clear first so a stop landing inside
     // that window can never put uninitialized memory on the air.
-    m_wsprFloatScratch.fill('\0');
-    m_wsprBeacon->process(
-        reinterpret_cast<float*>(m_wsprFloatScratch.data()), frames, 2);
+    m_generatedFloatScratch.fill('\0');
+    source->process(
+        reinterpret_cast<float*>(m_generatedFloatScratch.data()), frames, 2);
     // The one EngineGenerated source in the tree: a WSPR frame keys for 111.6 s
     // with nobody at the microphone, so the mic slider must not move it.
-    feedDaxTxAudioInternal(m_wsprFloatScratch, false, true,
-                           TxAudioSource::EngineGenerated, m_wsprContext);
-    m_wsprPumpedFrames += frames;
+    feedDaxTxAudioInternal(m_generatedFloatScratch, false, true,
+                           TxAudioSource::EngineGenerated, m_generatedContext);
+    m_generatedPumpedFrames += frames;
 }
 
 void AudioEngine::feedDecodedSpeech(const QByteArray& pcm)

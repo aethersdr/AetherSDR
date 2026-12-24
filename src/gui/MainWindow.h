@@ -187,6 +187,7 @@ class WhatsNewDialog;
 class Nr2WisdomDialog;
 class ProfileManagerDialog;
 class RadioHealthDialog;
+class RadioMessagePresenter;
 class HelpDialog;
 class SupportDialog;
 class SettingsBrowserDialog;
@@ -535,6 +536,9 @@ private:
                                       const QAudioDevice& outputDevice,
                                       bool reinitializePcInput);
     SliceModel* activeSlice() const;
+    SliceModel* controlSlice() const;
+    PanadapterModel* controlPanadapter() const;
+    bool splitBadgeShown() const;
 
     // Push the connected backend's reported tuning range into one overlay
     // menu's band panel, so bands the radio cannot reach are disabled rather
@@ -586,6 +590,7 @@ private:
     // Monotonic milliseconds for m_bandRecallTypedTune; not a wall clock.
     qint64 typedTuneNowMs();
     void reportTypedTuneLost(const BandRecallTypedTune::Tune& tune, const char* why);
+    bool sendMemoryRecall(int memoryIndex, int sliceId, double memoryFreqMhz);
     // Shared band selection for overlay band buttons and band_* shortcut/MIDI
     // actions (#4543). Flex: sends a band-stack recall (display pan set <panId>
     // band=<key>) and the radio restores freq/mode/filters/antenna; freqMhz/mode
@@ -1053,6 +1058,7 @@ private:
     // re-run the refresh, which stops the decoder (#5353).
     void onRttyPanelCloseRequested();
     SpectrumWidget* spectrumForSlice(SliceModel* s) const;
+    SpectrumWidget* spectrumForPanIdOrTxSlice(const QString& panId) const;
     void wireVfoWidget(VfoWidget* w, SliceModel* s);
     void wireVfoTelemetry(VfoWidget* vfo, SliceModel* s);
     // Push the active RX slice's filter passband (converted from
@@ -1484,6 +1490,7 @@ private:
     // Only one radio session can own a live notice. Per-family suppression is
     // separate and lives under the Icom/HL2 keys in ExperimentalRadioSupport.
     QPointer<QMessageBox> m_experimentalRadioNotice;
+    RadioMessagePresenter* m_radioMessagePresenter{nullptr};
     QString m_experimentalRadioSupportIdentityKey;
     quint64 m_experimentalRadioSupportGeneration{0};
     // Show a non-blocking recorder notice, deduped on `key`. Non-blocking is
@@ -1840,7 +1847,9 @@ private:
     // paramActionTrace signal (worker thread cannot call them directly). (#502)
     QHash<QString, std::function<void(float)>> m_midiSetters;
     QHash<QString, std::function<float()>>     m_midiGetters;
+    QSet<QString>                              m_midiToggleIds;
 #endif
+    std::optional<QPointer<SliceModel>>        m_midiToggleSlice;
 
     // GUI — left sidebar
     AntennaAnalyzerModel* m_antennaAnalyzer{nullptr};
@@ -2287,6 +2296,9 @@ private:
                                                SpectrumWidget* sw) const;
     void retryProfileLoadPanDimensions(const QString& panId, SpectrumWidget* sw);
     void scheduleProfileLoadRecovery(const QString& profileType, const QString& profileName);
+    void recoverUnconfirmedProfileLoad(const QString& profileType, const QString& profileName,
+                                       bool sameSession);
+    void finishProfileLoadRecovery();
     void runProfileLoadRecoveryPass(const QString& profileType, const QString& profileName,
                                     bool rearmDaxIq, bool resetDaxRxStreams);
     void requestPanDimensionsForRadio(const QString& panId,

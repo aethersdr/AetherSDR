@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2023 Warren Pratt, NR0V
+Copyright (C) 2023, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -26,13 +26,66 @@ warren@pratt.one
 
 #include "comm.h"
 
-/********************************************************************************************************
-*																										*
-*									   Frequency to Voltage Converter		     						*
-*																										*
-********************************************************************************************************/
+typedef struct _ftov					// Frequency to Voltage Converter
+{
+	int run;							// 0 => don't run; 1 => run
+	int size;							// buffer size
+	int rate;							// sample-rate
+	int rsize;							// rate * time_to_fill_ring, e.g., 48K/s * 50ms = 2400
+	double fmax;						// frequency (Hz) for full output, e.g., 2000 (Hz)
+	double* in;							// pointer to the intput buffer for ftov
+	double* out;						// pointer to the output buffer for ftov
+	int* ring;							// pointer to the base of the ring
+	int rptr;							// index into the ring
+	double inlast;						// holds last sample from previous buffer
+	int rcount;							// count of zero-crossings currently in the ring
+	double div;							// divisor for 'rcount' to produce output of 1.0 at 'fmax'
+	double eps;							// minimum input change to count as a signal edge transition
+} ftov, *FTOV;
 
-FTOV create_ftov (int run, int size, int rate, int rsize, double fmax, double* in, double* out)
+typedef struct _ssql					// Syllabic Squelch
+{
+	int run;							// 0 if squelch system is OFF; 1 if it's ON
+	int size;							// size of input/output buffers
+	double* in;							// squelch input signal buffer
+	double* out;						// squelch output signal buffer
+	int rate;							// sample rate
+	int state;							// state machine control
+	int count;							// count variable for raised cosine transitions
+	double tup;							// time for turn-on transition
+	double tdown;						// time for turn-off transition
+	int ntup;							// number of samples for turn-on transition
+	int ntdown;							// number of samples for turn-off transition
+	double* cup;						// coefficients for up-slew
+	double* cdown;						// coefficients for down-slew
+	double muted_gain;					// audio gain while muted; 0.0 for complete silence
+
+	double* b1;							// buffer to hold output of dc-block function
+	double* ibuff;						// buffer containing only 'I' component
+	double* ftovbuff;					// buffer containing output of f to v converter
+	double* lpbuff;						// buffer containing output of low-pass filter
+	int* wdbuff;						// buffer containing output of window detector
+	CBL dcbl;							// pointer to DC Blocker data structure
+	FTOV cvtr;							// pointer to F to V Converter data structure
+	BQLP filt;							// pointer to Bi-Quad Low-Pass Filter data structure
+	int ftov_rsize;						// ring size for f_to_v converter
+	double ftov_fmax;					// fmax for f_to_v converter
+	double wdtau;						// window detector time constant
+	double wdmult;						// window detector time constant multiplier
+	double wdaverage;					// average signal value
+	double wthresh;						// window threshold above/below average
+	double tr_thresh;					// trigger threshold:  100K/(100K+22K)=0.8197
+	double tr_tau_unmute;				// trigger unmute time-constant:  (100K||220K)*10uF = 0.6875
+	double tr_ss_unmute;				// trigger steady-state level for unmute
+	double tr_tau_mute;					// trigger mute time-constant:  220K*10uF = 2.2
+	double tr_ss_mute;					// trigger steady-state level for mute:  1.0
+	double tr_voltage;					// trigger voltage
+	double mute_mult;					// multiplier for successive voltage calcs when muted
+	double unmute_mult;					// multiplier for successive voltage calcs when unmuted
+	int* tr_signal;						// trigger signal, 0 or 1
+} ssql, * SSQL;
+
+static FTOV create_ftov (int run, int size, int rate, int rsize, double fmax, double* in, double* out)
 {
 	FTOV a = (FTOV) malloc0 (sizeof (ftov));
 	a->run = run;
@@ -47,19 +100,17 @@ FTOV create_ftov (int run, int size, int rate, int rsize, double fmax, double* i
 	a->rptr = 0;
 	a->inlast = 0.0;
 	a->rcount = 0;
-	a->div = a->fmax * 2.0 * a->rsize / a->rate;				// fmax * 2 = zero-crossings/sec
-																// rsize / rate = sec of data in ring
-																// product is # zero-crossings in ring at fmax
+	a->div = a->fmax * 2.0 * a->rsize / a->rate;
 	return a;
 }
 
-void destroy_ftov (FTOV a)
+static void destroy_ftov (FTOV a)
 {
 	_aligned_free (a->ring);
 	_aligned_free (a);
 }
 
-void flush_ftov (FTOV a)
+static void flush_ftov (FTOV a)
 {
 	memset (a->ring, 0, a->rsize * sizeof (int));
 	a->rptr = 0;
@@ -67,70 +118,52 @@ void flush_ftov (FTOV a)
 	a->inlast = 0.0;
 }
 
-void xftov (FTOV a)
+static void xftov (FTOV a)
 {
-	// 'ftov' does frequency to voltage conversion looking only at zero crossings of an 
-	//     AC (DC blocked) signal, i.e., ignoring signal amplitude.
 	if (a->run)
 	{
-		if (a->ring[a->rptr] == 1)								// if current ring location is a '1' ...
+		if (a->ring[a->rptr] == 1)
 		{
-			a->rcount--;										// decrement the count
-			a->ring[a->rptr] = 0;								// set the location to '0'
+			a->rcount--;
+			a->ring[a->rptr] = 0;
 		}
-		if ((a->inlast * a->in[0] < 0.0) &&						// different signs mean zero-crossing
+		if ((a->inlast * a->in[0] < 0.0) &&
 			(fabs (a->inlast - a->in[0]) > a->eps))
 		{
-			a->ring[a->rptr] = 1;								// set the ring location to '1'
-			a->rcount++;										// increment the count
+			a->ring[a->rptr] = 1;
+			a->rcount++;
 		}
-		if (++a->rptr == a->rsize) a->rptr = 0;					// increment and wrap the pointer as needed
-		a->out[0] = min (1.0, (double)a->rcount / a->div);		// calculate the output sample
-		a->inlast = a->in[a->size - 1];							// save the last input sample for next buffer
+		if (++a->rptr == a->rsize) a->rptr = 0;
+		a->out[0] = min (1.0, (double)a->rcount / a->div);
+		a->inlast = a->in[a->size - 1];
 		for (int i = 1; i < a->size; i++)
 		{
-			if (a->ring[a->rptr] == 1)							// if current ring location is '1' ...
+			if (a->ring[a->rptr] == 1)
 			{
-				a->rcount--;									// decrement the count
-				a->ring[a->rptr] = 0;							// set the location to '0'
+				a->rcount--;
+				a->ring[a->rptr] = 0;
 			}
-			if ((a->in[i - 1] * a->in[i] < 0.0)	&&				// different signs mean zero-crossing
+			if ((a->in[i - 1] * a->in[i] < 0.0)	&&
 				(fabs (a->in[i - 1] - a->in[i]) > a->eps))
 			{
-				a->ring[a->rptr] = 1;							// set the ring location to '1'
-				a->rcount++;									// increment the count
+				a->ring[a->rptr] = 1;
+				a->rcount++;
 			}
-			if (++a->rptr == a->rsize) a->rptr = 0;				// increment and wrap the pointer as needed
-			a->out[i] = min(1.0, (double)a->rcount / a->div);	// calculate the output sample
+			if (++a->rptr == a->rsize) a->rptr = 0;
+			a->out[i] = min(1.0, (double)a->rcount / a->div);
 		}
 	}
 }
-/*******************************************************************************************************/
-/********************************** END Frequency to Voltage Converter *********************************/
 
 
 
-void compute_ssql_slews(SSQL a)
+static void compute_ssql_slews(SSQL a)
 {
-	int i;
-	double delta, theta;
-	delta = PI / (double)a->ntup;
-	theta = 0.0;
-	for (i = 0; i <= a->ntup; i++)
-	{
-		a->cup[i] = a->muted_gain + (1.0 - a->muted_gain) * 0.5 * (1.0 - cos(theta));
-		theta += delta;
-	}
-	delta = PI / (double)a->ntdown;
-	theta = 0.0;
-	for (i = 0; i <= a->ntdown; i++)
-	{
-		a->cdown[i] = a->muted_gain + (1.0 - a->muted_gain) * 0.5 * (1.0 + cos(theta));
-		theta += delta;
-	}
+	cosine_ramp (a->cup,   a->ntup,   a->muted_gain, 0);
+	cosine_ramp (a->cdown, a->ntdown, a->muted_gain, 1);
 }
 
-void calc_ssql (SSQL a)
+static void calc_ssql (SSQL a)
 {
 	a->b1 = (double*) malloc0 (a->size * sizeof (complex));
 	a->dcbl = create_cbl (1, a->size, a->in, a->b1, 0, a->rate, 0.02);
@@ -141,25 +174,21 @@ void calc_ssql (SSQL a)
 	a->filt = create_dbqlp (1, a->size, a->ftovbuff, a->lpbuff, a->rate, 11.3, 1.0, 1.0, 1);
 	a->wdbuff = (int*) malloc0 (a->size * sizeof (int));
 	a->tr_signal = (int*) malloc0 (a->size * sizeof (int));
-	// window detector
 	a->wdmult = exp (-1.0 / (a->rate * a->wdtau));
 	a->wdaverage = 0.0;
-	// trigger
 	a->tr_voltage = a->tr_thresh;
 	a->mute_mult = 1.0 - exp (-1.0 / (a->rate * a->tr_tau_mute));
 	a->unmute_mult = 1.0 - exp (-1.0 / (a->rate * a->tr_tau_unmute));
-	// level change
 	a->ntup = (int)(a->tup * a->rate);
 	a->ntdown = (int)(a->tdown * a->rate);
 	a->cup = (double*) malloc0 ((a->ntup + 1) * sizeof (double));
 	a->cdown = (double*) malloc0 ((a->ntdown + 1) * sizeof (double));
 	compute_ssql_slews (a);
-	// control
 	a->state = 0;
 	a->count = 0;
 }
 
-void decalc_ssql (SSQL a)
+static void decalc_ssql (SSQL a)
 {
 	_aligned_free (a->tr_signal);
 	_aligned_free (a->wdbuff);
@@ -188,8 +217,8 @@ SSQL create_ssql (int run, int size, double* in, double* out, int rate, double t
 	a->muted_gain = muted_gain;
 	a->tr_tau_mute = tau_mute;
 	a->tr_tau_unmute = tau_unmute;
-	a->wthresh = wthresh;			// PRIMARY SQUELCH THRESHOLD CONTROL
-	a->tr_thresh = tr_thresh;		// value between tr_ss_unmute and tr_ss_mute, default = 0.8197
+	a->wthresh = wthresh;
+	a->tr_thresh = tr_thresh;
 	a->tr_ss_mute = 1.0;
 	a->tr_ss_unmute = 0.3125;
 	a->wdtau = 0.5;
@@ -217,6 +246,10 @@ void flush_ssql (SSQL a)
 	flush_dbqlp (a->filt);
 	memset (a->wdbuff, 0, a->size * sizeof (int));
 	memset (a->tr_signal, 0, a->size * sizeof (int));
+	a->wdaverage = 0.0;
+	a->tr_voltage = a->tr_thresh;
+	a->state = 0;
+	a->count = 0;
 }
 
 enum _ssqlstate
@@ -231,33 +264,28 @@ void xssql (SSQL a)
 {
 	if (a->run)
 	{
-		xcbl (a->dcbl);											// dc block the input signal
-		for (int i = 0; i < a->size; i++)						// extract 'I' component
+		xcbl (a->dcbl);
+		for (int i = 0; i < a->size; i++)
 			a->ibuff[i] = a->b1[2 * i];
-		xftov (a->cvtr);										// convert frequency to voltage, ignoring amplitude
-		// WriteAudioWDSP(20.0, a->rate, a->size, a->ftovbuff, 4, 0.99);
-		xdbqlp (a->filt);										// low-pass filter
-		// WriteAudioWDSP(20.0, a->rate, a->size, a->lpbuff, 4, 0.99);
-		// calculate the output of the window detector for each sample
+		xftov (a->cvtr);
+		xdbqlp (a->filt);
 		for (int i = 0; i < a->size; i++)
 		{
 			a->wdaverage = a->wdmult * a->wdaverage + (1.0 - a->wdmult) * a->lpbuff[i];
 			if ((a->lpbuff[i] - a->wdaverage) > a->wthresh || (a->wdaverage - a->lpbuff[i]) > a->wthresh)
-				a->wdbuff[i] = 0;		// signal unmute
+				a->wdbuff[i] = 0;
 			else
-				a->wdbuff[i] = 1;		// signal mute
+				a->wdbuff[i] = 1;
 		}
-		// calculate the trigger signal for each sample
 		for (int i = 0; i < a->size; i++)
 		{
 			if (a->wdbuff[i] == 0)
 				a->tr_voltage += (a->tr_ss_unmute - a->tr_voltage) * a->unmute_mult;
 			if (a->wdbuff[i] == 1)
 				a->tr_voltage += (a->tr_ss_mute - a->tr_voltage) * a->mute_mult;
-			if (a->tr_voltage > a->tr_thresh) a->tr_signal[i] = 0;	// muted
-			else                              a->tr_signal[i] = 1;	// unmuted
+			if (a->tr_voltage > a->tr_thresh) a->tr_signal[i] = 0;
+			else                              a->tr_signal[i] = 1;
 		}
-		// execute state machine; calculate audio output
 		for (int i = 0; i < a->size; i++)
 		{
 			switch (a->state)
@@ -321,15 +349,10 @@ void setSize_ssql (SSQL a, int size)
 	calc_ssql (a);
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
-
 PORT
 void SetRXASSQLRun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].ssql.p->run = run;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -338,8 +361,8 @@ void SetRXASSQLRun (int channel, int run)
 PORT
 void SetRXASSQLThreshold (int channel, double threshold)
 {
-	// 'threshold' should be between 0.0 and 1.0
-	// WU2O testing:  0.16 is a good default for 'threshold'; => 0.08 for 'wthresh'
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (threshold)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].ssql.p->wthresh = threshold / 2.0;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -348,8 +371,8 @@ void SetRXASSQLThreshold (int channel, double threshold)
 PORT
 void SetRXASSQLTauMute (int channel, double tau_mute)
 {
-	// reasonable (wide) range is 0.1 to 2.0
-	// WU2O testing:  0.1 is good default value
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (tau_mute)) return;
 	SSQL a = rxa[channel].ssql.p;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a->tr_tau_mute = tau_mute;
@@ -360,8 +383,8 @@ void SetRXASSQLTauMute (int channel, double tau_mute)
 PORT
 void SetRXASSQLTauUnMute (int channel, double tau_unmute)
 {
-	// reasonable (wide) range is 0.1 to 1.0
-	// WU2O testing:  0.1 is good default value
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (tau_unmute)) return;
 	SSQL a = rxa[channel].ssql.p;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a->tr_tau_unmute = tau_unmute;

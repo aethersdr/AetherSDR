@@ -19,12 +19,15 @@ On Windows AetherSDR does not ship a DAX audio driver, so use TCI there (or Flex
 
 1. In AetherSDR, enable the TCI server: **Settings → Autostart TCI with AetherSDR**, or the **Enabled** button in the **TCI** applet. The default port is **50001**.
 2. In WSJT-X, open **File → Settings → Radio**:
-   - **Rig:** `Expert Electronics (TCI)` (needs a WSJT-X build with TCI support, such as WSJT-X Improved or WSJT-X 3.x)
-   - **Network Server:** `localhost:50001`
+   - **Rig:** `TCI Client RX1` (needs a WSJT-X build with TCI support, such as WSJT-X Improved or WSJT-X 3.x)
+   - **TCI Server:** `localhost:50001`
    - **PTT Method:** `CAT`
-3. Click **Test CAT**; it turns green.
+   - **Mode:** `Data/Pkt`, which puts the slice in **DIGU**
+3. On the **Audio** tab, tick **Use TCI Audio (restart required)**. The box is shown only while a **TCI Client** rig is selected.
+4. Click **OK** and restart WSJT-X.
+5. Back on the **Radio** tab, click **Test CAT**; it turns green.
 
-Audio flows over the TCI connection, so no sound-card devices need setting up. PC Audio does not have to be on in AetherSDR for WSJT-X to receive audio. WSJT-X's **Pwr** slider acts as a digital attenuator on the transmitted audio.
+Audio flows over the TCI connection, so no sound-card devices need setting up, and none named AetherSDR appear in WSJT-X's sound-card lists on Windows. PC Audio does not have to be on in AetherSDR for WSJT-X to receive audio. WSJT-X's **Pwr** slider acts as a digital attenuator on the transmitted audio.
 
 Several WSJT-X instances can share one TCI server. Each one keys the slice it asked for, and a refused PTT is reported back so WSJT-X turns its PTT off instead of keying the wrong slice. See [TCI Server](./tci-server.md).
 
@@ -105,7 +108,7 @@ The slice is not delivering audio to WSJT-X.
 
 1. Check the slice is in **DIGU**.
 2. With CAT and DAX: check the slice has a DAX channel, and that WSJT-X's input is that DAX device (not your microphone).
-3. With TCI: check WSJT-X is connected to the right port.
+3. With TCI: check WSJT-X is connected to the right port, and that **Use TCI Audio (restart required)** is ticked on its **Audio** tab. Restart WSJT-X after ticking it.
 
 ### PTT does nothing
 

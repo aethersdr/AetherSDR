@@ -135,6 +135,10 @@ QString buildIssueReport(const SupportBundle::SystemInfo& sys,
         if (hl2.dspUnderruns >= 0) {
             block += QString("- DSP pipeline underruns: %1\n").arg(hl2.dspUnderruns);
         }
+        if (hl2.dspHeldDrops >= 0) {
+            block += QString("- DSP input blocks dropped (worker behind): %1\n")
+                         .arg(hl2.dspHeldDrops);
+        }
         if (hl2.dspFaults >= 0) {
             block += QString("- DSP processing faults: %1\n").arg(hl2.dspFaults);
         }

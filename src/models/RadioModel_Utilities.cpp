@@ -1,6 +1,7 @@
 #include "RadioModel.h"
 #include "core/AppSettings.h"
 #include "core/BandStackSettings.h"
+#include "core/LogManager.h"
 #include "core/MemoryFieldValues.h"
 
 #include <algorithm>
@@ -226,6 +227,17 @@ ReceiveDispatch RadioModel::requestPanControl(PanadapterModel* pan, const PanCon
     const bool available = m_backend && controlSessionCurrent(session) && request.valid()
         && !m_displayInventoryUncertain && pan && panadapter(pan->panId()) == pan
         && pan->ownedByClient(clientHandle()) && declared;
+    if (available && request.field == PanControlField::ReceiveAntenna) {
+        if (caps.hasProfiles && profileLoadRadioStateWritesHeld()) {
+            m_pendingProfileLoadPanWrites.deferRxAntenna(pan->panId(), std::get<QString>(request.value));
+            qCDebug(lcProtocol).noquote()
+                << "RadioModel: deferring pan antenna during profile load"
+                << QStringLiteral("pan=%1").arg(pan->panId());
+            armProfileLoadPanWriteFlush();
+            return ReceiveDispatch::LocalOnly;
+        }
+        m_pendingProfileLoadPanWrites.supersedeRxAntenna(pan->panId());
+    }
     const QPointer<RadioModel> alive(this);
     const ReceiveDispatch result = available
         ? m_backend->requestPanControl(pan->panId(), request) : ReceiveDispatch::Unsupported;

@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013 Warren Pratt, NR0V
+Copyright (C) 2013, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,7 +20,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
@@ -546,8 +546,8 @@ __declspec (align (16)) static const double mtable[2048] = {
 
 inline double mlog10 (double val)
 {
-	uint64_t* pin = (uint64_t*)(&val);
-	uint64_t    N = *pin;
+	uint64_t N;
+	memcpy (&N, &val, sizeof (N));
 	int e = (int)(((N >> 52) & 2047) - 1023);
 	int m = (int)((N >> (52 - mbits)) & mmask);
 	return mconv * (e + mtable[m]);

@@ -1291,15 +1291,7 @@ void MainWindow::toggleVoiceKeyerPanel()
     m_dvkPanel->setVisible(show);
     updateKeyerAvailability();
     if (show && m_splitter) {
-        auto sizes = m_splitter->sizes();
-        if (sizes.size() >= 4) {
-            constexpr int kKeyerWidth = 250;
-            const int total = sizes[0] + sizes[1] + sizes[2];
-            sizes[0] = 0;
-            sizes[1] = kKeyerWidth;
-            sizes[2] = qMax(0, total - kKeyerWidth);
-            m_splitter->setSizes(sizes);
-        }
+        m_dvkPanel->restorePaneWidth(m_splitter, centralPanWidget());
     }
 }
 
