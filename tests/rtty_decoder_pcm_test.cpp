@@ -3,6 +3,7 @@
 #include "core/DecoderPcmAdapter.h"
 #include "core/RttyDecoder.h"
 #include "core/backends/sim/NoiseMixer.h"
+#include "models/RttyRxModel.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -107,7 +108,8 @@ QVector<float> blendedSignal(const QVector<std::pair<int, double>>& codes)
     return samples;
 }
 
-void feed(RttyDecoder& decoder, DecoderPcmAdapter& adapter, PcmProducer& producer,
+template <typename Decoder>
+void feed(Decoder& decoder, DecoderPcmAdapter& adapter, PcmProducer& producer,
           const QVector<float>& samples, int channels)
 {
     int offset = 0;
@@ -141,8 +143,15 @@ bool pumpUntil(const std::function<bool()>& done)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // `rtty_decoder_pcm_test <backend>` runs the demo cases alone, through that receive decoder.
+    const QString backend = argc > 1 ? QString::fromLatin1(argv[1]) : QStringLiteral("aethersdr");
+    const bool demoOnly = argc > 1;
+    if (!RttyRxModel::availableBackends().contains(backend)) {
+        std::fprintf(stderr, "no receive decoder named %s\n", qPrintable(backend));
+        return 1;
+    }
 
-    for (int rate : {24000, 48000}) {
+    for (int rate : demoOnly ? std::vector<int>{} : std::vector<int>{24000, 48000}) {
         for (PcmLayout layout : {PcmLayout::Mono, PcmLayout::Stereo}) {
             RttyDecoder decoder;
             QString decoded;
@@ -165,11 +174,26 @@ int main(int argc, char** argv)
     // The demo radio's RTTY stations (#7420) through the real decoder. NoiseMixer
     // keys them; the tone pitches are what SimSignalSource sets in RTTY mode with
     // the dial on the upper tone (2125 Hz; the tone 170 Hz below it at 2295 Hz),
-    // or on the lower tone (2125 Hz; the upper one then at 1955 Hz).
+    // or on the lower tone (2125 Hz; the upper one then at 1955 Hz). Every receive
+    // decoder the pane offers (#7680) passes the same cases, each as its own CTest entry.
     {
+        const auto check = [&](bool value, const char* message) {
+            ::check(value, qPrintable(QStringLiteral("[%1] %2").arg(backend, QLatin1String(message))));
+        };
+        // fldigi's path holds back part of its last half second (resampler, 512-sample blocks,
+        // the filters' first pass), so its runs are fed one more.
+        const bool inTree = backend == QLatin1String("aethersdr");
+        const int tailBlocks = inTree ? 0 : 1;
+        // White noise the decoder still copies through, and white noise it does not: fldigi
+        // still copies this station at the in-tree decoder's -3 dB.
+        const double noisyDb = inTree ? -10.0 : -6.0;
+        const double buriedDb = inTree ? -3.0 : 1.0;
+        // A carrier already on at the start: fldigi's filters filling up can print one character.
+        const int startChars = inTree ? 0 : 1;
         struct DemoRun {
             bool copied = false;
             int chars = 0;
+            int green = 0;          // characters scored above 0.85
             float minConf = 1.0f;
             double sumConf = 0.0;
             int readings = 0;       // every statsUpdated, the two neutral ones at the start included
@@ -203,16 +227,24 @@ int main(int argc, char** argv)
         };
         auto silence = [](double seconds) { return QVector<float>(static_cast<qsizetype>(seconds * 24000), 0.0f); };
         auto decode = [&](const QVector<float>& pcm, bool rev) {
-            RttyDecoder demo;
+            RttyRxModel demo;
+            demo.selectBackend(backend);
             QString text;
             DemoRun result;
-            QObject::connect(&demo, &RttyDecoder::textDecoded, &app, [&](const QString& t, float conf) {
+            const int blocks = static_cast<int>(pcm.size() / 12000);
+            // Nothing after the run's last reading counts: the block fed to flush the decoder
+            // cuts the signal off inside a character.
+            const auto over = [&] { return result.readings >= 2 + blocks; };
+            QObject::connect(&demo, &RttyRxModel::textDecoded, &app, [&](const QString& t, float conf) {
+                if (over()) { return; }
                 text += t;
                 ++result.chars;
+                result.green += conf > 0.85f ? 1 : 0;
                 result.minConf = std::min(result.minConf, conf);
                 result.sumConf += conf;
             });
-            QObject::connect(&demo, &RttyDecoder::statsUpdated, &app, [&](float level, float, bool locked) {
+            QObject::connect(&demo, &RttyRxModel::statsUpdated, &app, [&](float level, float, bool locked) {
+                if (over()) { return; }
                 ++result.readings;
                 result.series.emplace_back(locked, level);
                 if (result.chars > 0) {
@@ -237,12 +269,12 @@ int main(int argc, char** argv)
             // samples processed, and every run is a whole number of those. Half a second at a
             // time, at most 2.5 s ahead: the typed input ring holds 4 s and a source that outruns
             // it is treated as a discontinuity (reset). The run ends when every sample is processed.
-            const int blocks = static_cast<int>(pcm.size() / 12000);
             bool paced = true;
             for (int block = 0; block < blocks && paced; ++block) {
                 paced = pumpUntil([&] { return block - (result.readings - 2) <= 4; });
                 feed(demo, demoAdapter, demoProducer, pcm.mid(block * 12000, 12000), 1);
             }
+            if (tailBlocks > 0) { feed(demo, demoAdapter, demoProducer, silence(0.5 * tailBlocks), 1); }
             paced = paced && pumpUntil([&] { return result.readings >= 2 + blocks; });
             demo.stop();
             allProcessed = allProcessed && paced && result.readings == 2 + blocks;
@@ -287,16 +319,28 @@ int main(int argc, char** argv)
               "clean demo station: LOCKED at every reading after the first character");
         check(clean.maxLevel > 0.9f, "clean demo station: the level bar is nearly full");
         // The demo's own seeded white noise against the station at its default -16 dB.
-        const DemoRun noisy = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, false, -10.0);
+        const DemoRun noisy = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, false, noisyDb);
         check(noisy.copied && noisy.sumConf / noisy.chars < clean.sumConf / clean.chars - 0.05,
-              "demo station in white noise at -10 dB: still copies, the average confidence falls");
-        const DemoRun buried = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, false, -3.0);
+              "demo station in white noise the decoder can take: still copies, the average confidence falls");
+        if (!inTree) {
+            // fldigi's letters are scored in the middle of each bit. Measured here: 61 of 62 green
+            // (the other is a stray one at the start); over the 0.4 bit before the reading point, 53.
+            const DemoRun light = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, false, -8.0);
+            check(light.copied && light.chars - light.green <= 3,
+                  "demo station in light white noise: still copies, and all but a few characters are green");
+            // Wrong REV keys gibberish cleanly. Measured here: LOCKED at 0 of 25 readings; 13 with
+            // LOCKED taken from the letters' centered window.
+            const DemoRun wrongRev = run({NoiseMixer::Channel::RttyReversed, NoiseMixer::Channel::White}, 2125, 2295, false, -6.0);
+            check(!wrongRev.copied && wrongRev.ticks > 0 && wrongRev.lockedTicks <= 3,
+                  "demo RTTY reversed in white noise, REV off: gibberish, and LOCKED almost never");
+        }
+        const DemoRun buried = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, false, buriedDb);
         check(!buried.copied && !buried.everLocked && buried.maxLevel < 0.5f,
-              "demo station in white noise at -3 dB: no copy, LOCKED never, the level bar under half");
+              "demo station under white noise: no copy, LOCKED never, the level bar under half");
         // The carrier sits on the dial's tone: mark with REV off, space with REV on.
         for (bool rev : {false, true}) {
             const DemoRun carrier = run({NoiseMixer::Channel::Birdie}, 2125, 2295, rev);
-            check(carrier.chars == 0 && !carrier.everLocked && carrier.maxLevel == 0.0f,
+            check(carrier.chars <= startChars && !carrier.everLocked && carrier.maxLevel == 0.0f,
                   rev ? "steady carrier on the dial, REV on: no text, LOCKED never, level 0"
                       : "steady carrier on the dial, REV off: no text, LOCKED never, level 0");
             const DemoRun onset = run({NoiseMixer::Channel::Birdie}, 2125, 2295, rev, 0.0, 0.0, 1.0);
@@ -321,6 +365,10 @@ int main(int argc, char** argv)
         const DemoRun quiet = run({}, 2125, 2295, false);
         check(quiet.chars == 0 && !quiet.everLocked && quiet.maxLevel == 0.0f, "no signal: level 0, LOCKED never");
         check(allProcessed, "every demo run was decoded to its last sample, with no input reset on the way");
+    }
+    if (demoOnly) {
+        std::fprintf(stderr, "%d checks, %d failures\n", checks, failures);
+        return failures ? 1 : 0;
     }
 
     // #7422: the color scale follows the filters. At a 75 Hz shift each filter passes more of

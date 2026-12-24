@@ -1775,6 +1775,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/RttyRxModel.h": {
+  "tag": "universal",
+  "note": "Receive RTTY backend facade over generic 24 kHz decoder PCM: tone, baud and REV setters in, text and statistics out; decoder workers remain private.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/DecoderAudioModel.h": {
   "tag": "mixed(flex)",
   "note": "Selected-receiver fixed24 decoder PCM and bounded delivery, independent of speaker controls. Native ingress uses normalized typed slice frames; the compatibility DAX lane uses RadioModel's existing stream and holder registry.",
