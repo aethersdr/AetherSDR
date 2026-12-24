@@ -46,6 +46,18 @@ struct Hl2RttyReceiveTestAccess {
             b.receiverFromMemory(Hl2Backend::receiverMemoryJson(r));
         return back ? std::pair{back->rttyMarkHz, back->rttyShiftHz} : std::pair{-1, -1};
     }
+    static std::pair<int, int> markShiftOfPanadapterSeed(int mark, int shift)
+    {
+        Hl2Backend::Receiver first;
+        first.mode = QStringLiteral("RTTY");
+        first.filterLowHz = -965;
+        first.filterHighHz = 115;
+        first.rttyMarkHz = mark;
+        first.rttyShiftHz = shift;
+        const Hl2Backend::Receiver seed = Hl2Backend::panadapterSeed(first);
+        return seed.mode == first.mode && seed.filterLowHz == -965
+            ? std::pair{seed.rttyMarkHz, seed.rttyShiftHz} : std::pair{-1, -1};
+    }
 };
 } // namespace AetherSDR::hl2
 
@@ -258,6 +270,8 @@ int main(int argc, char** argv)
         check(A::markShiftAfterMemory(restore, 9999, 170) == std::pair{2125, 170},
               "an out-of-range stored Mark falls back to 2125");
     }
+    check(A::markShiftOfPanadapterSeed(1955, 850) == std::pair{1955, 850},
+          "a new panadapter's receiver starts on the first one's Mark and Shift");
 
     if (g_failures == 0) {
         std::printf("\nhl2_rtty_receive_test: all checks passed\n");

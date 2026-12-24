@@ -514,6 +514,9 @@ private:
     void seedOpenReceiversFromMemory();
     void seedReceiverExtras(Receiver& r, const Receiver& memory) const;
     [[nodiscard]] double panCentreKeptOrRecentred(const Receiver& r, double ncoHz) const;
+    // What a new panadapter's receiver starts from: the first receiver's
+    // tuning, mode, passband and RTTY tones.
+    [[nodiscard]] static Receiver panadapterSeed(const Receiver& first);
     [[nodiscard]] static QJsonObject receiverMemoryJson(const Receiver& r);
     [[nodiscard]] std::optional<Receiver> receiverFromMemory(const QJsonObject& o) const;
     bool addReceiver(const Receiver& seed);

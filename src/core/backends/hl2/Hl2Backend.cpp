@@ -810,19 +810,24 @@ void Hl2Backend::announceReceiverCeilingRevision()
         emit capabilitiesChanged();
 }
 
+Hl2Backend::Receiver Hl2Backend::panadapterSeed(const Receiver& first)
+{
+    Receiver seed;
+    seed.sliceFreqHz = first.sliceFreqHz;
+    seed.ncoHz = first.ncoHz;
+    seed.mode = first.mode;
+    seed.filterLowHz = first.filterLowHz;
+    seed.filterHighHz = first.filterHighHz;
+    // The RTTY passband is measured from these, so they travel with it.
+    seed.rttyMarkHz = first.rttyMarkHz;
+    seed.rttyShiftHz = first.rttyShiftHz;
+    return seed;
+}
+
 bool Hl2Backend::createPanadapter()
 {
     m_replayUnreopened.clear();
-    Receiver seed;
-    if (!m_rx.empty()) {
-        const Receiver& first = m_rx.front();
-        seed.sliceFreqHz = first.sliceFreqHz;
-        seed.ncoHz = first.ncoHz;
-        seed.mode = first.mode;
-        seed.filterLowHz = first.filterLowHz;
-        seed.filterHighHz = first.filterHighHz;
-    }
-    return addReceiver(seed);
+    return addReceiver(m_rx.empty() ? Receiver{} : panadapterSeed(m_rx.front()));
 }
 
 bool Hl2Backend::addReceiver(const Receiver& requested)
