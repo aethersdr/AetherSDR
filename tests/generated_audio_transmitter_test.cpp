@@ -571,6 +571,33 @@ int main(int argc, char** argv)
                KeyboardSource::text(h.route.sent) + " drainHold=" + std::to_string(hold));
     }
 
+    // Stop before the key goes down, with nothing typed: there is nothing to key
+    // for. From the settle time, and from the wait for a transmit stream.
+    for (const bool waitForStream : {false, true}) {
+        GeneratedAudioTiming slow = fastTiming();
+        slow.settleMs = 40;
+        Harness h(slow);
+        h.route.needs = waitForStream;
+        KeyboardSource src;
+        QString err;
+        const bool started = h.tx.start(src, err);
+        const bool notKeyedYet =
+            h.tx.phase() == (waitForStream ? Phase::WaitingForStream : Phase::Settling);
+        src.endOver();
+        if (waitForStream) {
+            h.spin(20);
+            h.tx.onStreamReady();
+        }
+        const bool done = h.waitDone();
+        report(waitForStream ? "stop_with_nothing_typed_while_waiting_for_a_stream_never_keys"
+                             : "stop_with_nothing_typed_before_the_key_never_keys",
+               started && notKeyedYet && done && h.result.outcome == Outcome::Stopped
+                   && h.result.reason.isEmpty() && !h.route.calls.contains("keyOn")
+                   && src.reads == 0 && h.route.sendCalls == 0
+                   && ordered(h.route.calls, {"admit", "claim", "keyOff", "release", "clear"}),
+               h.trace());
+    }
+
     // Abort in the middle of a character: unkeyed at once, and neither the rest
     // of the character nor the waiting text is sent.
     {

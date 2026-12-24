@@ -91,8 +91,10 @@ public:
     // Fewer than asked before the end means the source has run dry, and the
     // transmission fails, so that it does not leave the radio keyed and silent.
     virtual int readFrames(float* out, int frames) = 0;
-    // Everything the source will ever send has been read; asked after each
-    // read, and once true the source is not read again.
+    // Everything the source will ever send has been read. Asked before the key,
+    // so that a source stopped with nothing to send never keys the radio, and
+    // after each read. If it turns true between two reads, the source is read
+    // once more and must return 0.
     virtual bool atEnd() const = 0;
 };
 

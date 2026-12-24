@@ -163,6 +163,11 @@ void GeneratedAudioTransmitter::keyAfterSettle()
 {
     if (m_phase != Phase::Settling)
         return;
+    // Stopped before anything was sent: there is nothing to key for.
+    if (m_source && m_source->atEnd()) {
+        finish(Outcome::Stopped, QString());
+        return;
+    }
     setPhase(Phase::WaitingForPtt);
     m_keyRequested = true;
     if (!m_route->keyOn()) {
