@@ -119,13 +119,13 @@ TransmitDriveCeiling passiveAmpDriveCeiling(const PassiveAmpConfig& config)
     if (!config.invalidReason().isEmpty()) {
         return ceiling;
     }
+    // The maximum input is the amplifier input's, not a band's: an uncovered
+    // band still holds it.
     for (const PassiveAmpBandWindow& w : passiveAmpBandWindows()) {
-        const std::optional<double> watts = config.driveLimitWatts(w.key);
+        const double watts = config.driveLimitWatts(w.key).value_or(config.maxInputWatts);
         ceiling.ranges.append({w.lowMhz * 1.0e6, w.highMhz * 1.0e6, watts});
-        if (watts) {
-            ceiling.otherwiseWatts = ceiling.otherwiseWatts
-                ? std::min(*ceiling.otherwiseWatts, *watts) : *watts;
-        }
+        ceiling.otherwiseWatts = ceiling.otherwiseWatts
+            ? std::min(*ceiling.otherwiseWatts, watts) : watts;
     }
     return ceiling;
 }
@@ -542,17 +542,13 @@ void PassiveAmpModel::updateDriveCeiling()
 {
     const bool valid = m_config.invalidReason().isEmpty();
     if (valid) {
-        m_lastValidCeiling = passiveAmpDriveCeiling(m_config);
+        m_lastValidConfig = m_config;
     }
     TransmitDriveCeiling next;
     bool held = false;
-    if (driveLimitApplies()) {
-        if (valid) {
-            next = *m_lastValidCeiling;
-        } else if (m_lastValidCeiling) {
-            next = *m_lastValidCeiling;
-            held = true;
-        }
+    if (driveLimitApplies() && m_lastValidConfig) {
+        next = passiveAmpDriveCeiling(*m_lastValidConfig);
+        held = !valid;
     }
     m_driveCeilingHeld = held;
     if (next == m_driveCeiling) {
@@ -562,13 +558,16 @@ void PassiveAmpModel::updateDriveCeiling()
     emit driveCeilingChanged();
 }
 
-void PassiveAmpModel::setRadioDriveCeiling(bool supported, std::optional<int> heldPercent)
+void PassiveAmpModel::setRadioDriveCeiling(bool supported, std::optional<int> heldPercent,
+                                           double fullDriveWatts)
 {
-    if (supported == m_radioLimitsDrive && heldPercent == m_radioHeldDrivePercent) {
+    if (supported == m_radioLimitsDrive && heldPercent == m_radioHeldDrivePercent
+        && fullDriveWatts == m_radioFullDriveWatts) {
         return;
     }
     m_radioLimitsDrive = supported;
     m_radioHeldDrivePercent = heldPercent;
+    m_radioFullDriveWatts = fullDriveWatts;
     emit stateChanged();
 }
 
@@ -580,7 +579,10 @@ void PassiveAmpModel::setConfig(const PassiveAmpConfig& config)
     const bool wasEstimating = estimating();
     const bool inLineChanged = config.inLine != m_config.inLine;
     m_config = config;
-    PeripheralSettings::setDeviceObject(QLatin1String(kSettingsGroup), m_config.toJson());
+    if (m_config.invalidReason().isEmpty()) {
+        m_lastValidConfig = m_config;
+    }
+    writeSettings();
     updateDriveCeiling();
     emit configChanged();
     if (inLineChanged) {
@@ -589,6 +591,17 @@ void PassiveAmpModel::setConfig(const PassiveAmpConfig& config)
         emitStateIfChanged(wasEstimating);
     }
     emit estimateChanged();
+}
+
+// Invalid figures are saved as edited, with the last valid ones beside them,
+// so the drive limit they held survives a restart.
+void PassiveAmpModel::writeSettings()
+{
+    QJsonObject obj = m_config.toJson();
+    if (!m_config.invalidReason().isEmpty() && m_lastValidConfig) {
+        obj[QLatin1String(kLastValidLimitsKey)] = m_lastValidConfig->toJson();
+    }
+    PeripheralSettings::setDeviceObject(QLatin1String(kSettingsGroup), obj);
 }
 
 void PassiveAmpModel::setInLine(bool inLine)
@@ -723,6 +736,13 @@ void PassiveAmpModel::loadFromSettings()
 {
     const QJsonObject obj = PeripheralSettings::deviceObject(QLatin1String(kSettingsGroup));
     const PassiveAmpConfig c = obj.isEmpty() ? PassiveAmpConfig{} : PassiveAmpConfig::fromJson(obj);
+    const QJsonObject lastValid = obj.value(QLatin1String(kLastValidLimitsKey)).toObject();
+    if (!c.invalidReason().isEmpty() && !lastValid.isEmpty()) {
+        const PassiveAmpConfig held = PassiveAmpConfig::fromJson(lastValid);
+        if (held.invalidReason().isEmpty()) {
+            m_lastValidConfig = held;
+        }
+    }
     const bool wasEstimating = estimating();
     const bool changed = c != m_config;
     m_config = c;

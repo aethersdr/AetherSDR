@@ -566,7 +566,8 @@ void driveCeilingTable()
     report("ceiling: one range per band window", t.ranges.size() == passiveAmpBandKeys().size());
     report("ceiling: 7.1 MHz holds the 40 m limit", near(t.wattsAt(7.1e6).value_or(-1), forty, 1e-9));
     report("ceiling: 14.2 MHz holds the 20 m limit", near(t.wattsAt(14.2e6).value_or(-1), twenty, 1e-9));
-    report("ceiling: an uncovered band holds nothing", !t.wattsAt(50.1e6));
+    report("ceiling: an uncovered band holds the maximum input",
+           near(t.wattsAt(50.1e6).value_or(-1), c.maxInputWatts, 1e-12));
     report("ceiling: outside every band the lowest limit holds",
            near(t.wattsAt(8.5e6).value_or(-1), twenty, 1e-9)
            && near(t.otherwiseWatts.value_or(-1), twenty, 1e-9));
@@ -575,7 +576,9 @@ void driveCeilingTable()
     report("ceiling: empty with invalid limits", passiveAmpDriveCeiling(bad).isEmpty());
     PassiveAmpConfig none = c;
     none.uncoveredBands = passiveAmpBandKeys();
-    report("ceiling: empty with no band covered", passiveAmpDriveCeiling(none).isEmpty());
+    report("ceiling: no band covered still holds the maximum input everywhere",
+           near(passiveAmpDriveCeiling(none).wattsAt(7.1e6).value_or(-1), c.maxInputWatts, 1e-12)
+           && near(passiveAmpDriveCeiling(none).otherwiseWatts.value_or(-1), c.maxInputWatts, 1e-12));
     report("ceiling: percent of a 5 W rating rounds down",
            driveCeilingPercent(forty, 5.0) == 79 && driveCeilingPercent(5.0, 5.0) == 100
            && driveCeilingPercent(9.0, 5.0) == 100 && driveCeilingPercent(0.0, 5.0) == 0
@@ -600,9 +603,20 @@ void driveCeilingApplies()
     model.setTxFrequencyMhz(50.1);
     model.setTxFrequencyMhz(7.1);
     report("applies: a band change moves no ceiling (it is by frequency)", spy.count() == 1);
+    {
+        // The maximum input is the amplifier input's: only Bypass lifts it.
+        PassiveAmpConfig unticked = model.config();
+        unticked.uncoveredBands = {QStringLiteral("40m")};
+        model.setConfig(unticked);
+        report("applies: an unticked band in line holds the maximum input",
+               near(model.driveLimitWattsNow().value_or(-1), unticked.maxInputWatts, 1e-12));
+        unticked.uncoveredBands.clear();
+        model.setConfig(unticked);
+    }
+    const int beforeBypass = spy.count();
 
     model.setInLine(false);
-    report("lift: Bypass", model.driveCeiling().isEmpty() && spy.count() == 2);
+    report("lift: Bypass", model.driveCeiling().isEmpty() && spy.count() == beforeBypass + 1);
     model.setInLine(true);
     report("restore: In line again", model.driveCeiling() == full);
 
@@ -642,6 +656,44 @@ void driveCeilingApplies()
     fresh.setPresent(true);
     report("fail safe: no valid figures ever, nothing to hold", fresh.driveCeiling().isEmpty());
     PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+}
+
+// Invalid figures are saved as edited; the last valid limit survives a restart.
+void heldCeilingSurvivesRestart()
+{
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+    PeripheralSettings::setVisibleDeviceIds({QLatin1String(PassiveAmpModel::kPeripheralId)});
+    PassiveAmpConfig good = referenceConfig();
+    good.radio = hl2Radio();
+    const TransmitDriveCeiling valid = passiveAmpDriveCeiling(good);
+    {
+        PassiveAmpModel session;
+        session.loadFromSettings();
+        session.setConnectedRadio(hl2Radio());
+        session.setConfig(good);
+        PassiveAmpConfig bad = good;
+        bad.nominalWatts = 200.0;  // above the 125 W maximum output
+        session.setConfig(bad);
+        report("restart: in session, invalid figures hold the last valid ceiling",
+               session.driveCeiling() == valid && session.driveCeilingHeld());
+    }
+    PassiveAmpModel restarted;
+    restarted.loadFromSettings();
+    restarted.setConnectedRadio(hl2Radio());
+    report("restart: the edited (invalid) figures are what the page shows",
+           restarted.config().nominalWatts == 200.0 && !restarted.config().invalidReason().isEmpty());
+    report("restart: the last valid ceiling is held after a reload",
+           !restarted.driveCeiling().isEmpty() && restarted.driveCeiling() == valid
+           && restarted.driveCeilingHeld());
+    PassiveAmpConfig fixed = restarted.config();
+    fixed.nominalWatts = 100.0;
+    restarted.setConfig(fixed);
+    report("restart: valid figures again take over and drop the saved copy",
+           !restarted.driveCeilingHeld()
+           && !PeripheralSettings::deviceObject(QLatin1String(PassiveAmpModel::kSettingsGroup))
+                   .contains(QLatin1String(PassiveAmpModel::kLastValidLimitsKey)));
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+    PeripheralSettings::setVisibleDeviceIds({});
 }
 
 void limitDriveSetting()
@@ -695,6 +747,7 @@ int main(int argc, char** argv)
     driveLimitFormula();
     driveCeilingTable();
     driveCeilingApplies();
+    heldCeilingSurvivesRestart();
     limitDriveSetting();
 
     std::printf("\n%s (%d failed)\n", g_failed == 0 ? "ALL PASSED" : "FAILED", g_failed);
