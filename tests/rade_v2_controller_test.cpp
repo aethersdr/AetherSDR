@@ -171,6 +171,18 @@ struct Bench {
     }
     void unkey() { radio.transmitModel().requestPttOff(TransmitModel::PttSource::Mox); }
     bool keyed() { return radio.transmitModel().isTransmitting(); }
+    void sendRx()
+    {
+        emit backend->waveformRxBlock(
+            {RadeV2Controller::waveformSpec().name,
+             std::vector<std::complex<float>>(128, {0.0f, 0.0f})});
+    }
+    // The five-second window, ended by hand.
+    QTimer* receiveWindow() const
+    {
+        return controller->findChild<QTimer*>(QStringLiteral("rad2ReceiveWindow"));
+    }
+    static void endWindow(QTimer* window) { QMetaObject::invokeMethod(window, "timeout"); }
     int count(Action action) const { return int(backend->actions.count(action)); }
 };
 
@@ -288,6 +300,80 @@ private slots:
         QCOMPARE(b.radio.slice(0)->filterLow(), wantLow);
         QCOMPARE(b.radio.slice(0)->filterHigh(), wantHigh);
         QCOMPARE(sent.count(), low == wantLow && high == wantHigh ? 0 : 1);
+    }
+
+    // A path can register RAD2 and carry none of its data. Nothing reports that.
+    void aSliceThatGetsNoDataSaysSo()
+    {
+        Bench b;
+        QTimer* window = b.receiveWindow();
+        QSignalSpy receiving(b.controller.get(), &RadeV2Controller::receivingData);
+
+        // Data in the window, however weak the signal: silence is the band's.
+        b.sendRx();
+        b.endWindow(window);
+        QCOMPARE(receiving.count(), 0);
+
+        b.endWindow(window);
+        QCOMPARE(receiving.count(), 1);
+        QCOMPARE(receiving.takeFirst().at(0).toBool(), false);
+        b.endWindow(window);  // still nothing: said again
+        QCOMPARE(receiving.count(), 1);
+        QCOMPARE(receiving.takeFirst().at(0).toBool(), false);
+
+        b.sendRx();  // at once, not at the end of the window
+        QCOMPARE(receiving.count(), 1);
+        QCOMPARE(receiving.takeFirst().at(0).toBool(), true);
+        b.sendRx();
+        b.endWindow(window);
+        QCOMPARE(receiving.count(), 0);
+
+        // Another waveform's data is not ours.
+        emit b.backend->waveformRxBlock({QStringLiteral("other"), {{0.0f, 0.0f}}});
+        b.endWindow(window);
+        QCOMPARE(receiving.count(), 1);
+    }
+
+    // The radio sends no receive data while it transmits.
+    void aWindowWithTransmitInItIsNotJudged()
+    {
+        Bench b;
+        QTimer* window = b.receiveWindow();
+        QSignalSpy receiving(b.controller.get(), &RadeV2Controller::receivingData);
+
+        b.interlock("TRANSMITTING", "SW");
+        b.endWindow(window);  // the over began in it
+        b.endWindow(window);  // and filled it
+        b.interlock("READY");
+        b.endWindow(window);  // and ended in it
+        QCOMPARE(receiving.count(), 0);
+
+        b.interlock("TRANSMITTING", "SW");
+        b.interlock("READY");
+        b.endWindow(window);  // began and ended in it
+        QCOMPARE(receiving.count(), 0);
+
+        b.endWindow(window);  // the first window that was all receive
+        QCOMPARE(receiving.count(), 1);
+    }
+
+    void onlyARad2SliceIsWatched()
+    {
+        Bench b;
+        QTimer* window = b.receiveWindow();
+        QVERIFY(window->isActive());
+        QVERIFY2(window->interval() > 1000 && window->interval() <= 5000,
+                 "longer than the dropped start of a stream, and a few seconds at most");
+        b.endWindow(window);  // no data: reported
+        b.controller->deactivate();
+        QVERIFY(!window->isActive());
+
+        // A new start is not judged by the last one's report.
+        b.controller->activate(0);
+        QVERIFY(window->isActive());
+        QSignalSpy receiving(b.controller.get(), &RadeV2Controller::receivingData);
+        b.sendRx();
+        QCOMPARE(receiving.count(), 0);
     }
 
     void theMicrophoneFollowsTheTxSlice()

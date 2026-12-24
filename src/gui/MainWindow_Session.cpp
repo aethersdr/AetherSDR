@@ -1576,6 +1576,8 @@ void MainWindow::wireRadioModel()
         m_radeV2 = std::make_unique<RadeV2Controller>(m_radioModel);
         connect(m_radeV2.get(), &RadeV2Controller::engaged, this, &MainWindow::onRadeV2Engaged);
         connect(m_radeV2.get(), &RadeV2Controller::disengaged, this, &MainWindow::onRadeV2Disengaged);
+        connect(m_radeV2.get(), &RadeV2Controller::receivingData, this,
+                &MainWindow::onRadeV2ReceivingData);
         connect(m_radeV2.get(), &RadeV2Controller::microphoneTaken, this, [this](bool taken) {
             if (m_audio) {
                 m_audio->setPcMicGain(pcMicGainPercent(m_radioModel.transmitModel(), taken));

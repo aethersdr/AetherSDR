@@ -74,6 +74,11 @@ signals:
     // its slice is the TX slice.
     void microphoneTaken(bool taken);
 
+    // False when the radio has sent this RAD2 slice no waveform data for a whole
+    // receive window, and again after each further one; true when data arrives
+    // after that. Without it RAD2 is only silent, as on a quiet band.
+    void receivingData(bool receiving);
+
     void syncChanged(bool synced);
     void snrChanged(float snrDb);
     void freqOffsetChanged(float hz);
@@ -83,6 +88,7 @@ private:
     void onSessionEvent(const WaveformSessionEvent& event);
     void request(WaveformSessionRequest::Action action, const QString& reason = {});
     void updateTxRouting();
+    void checkReceiving();
     void beginOver();
     void holdUnkey();
     void onReadyToUnkey();
@@ -117,10 +123,17 @@ private:
     QTimer m_unkeyDeadline;
     std::optional<TxCoordinator::Producer> m_producer;
 
+    // Runs while the codec does. Each period is one receive window.
+    QTimer m_receiveWindow{this};
+    bool m_dataInWindow{false};
+    bool m_txInWindow{false};  // any client's: the radio blanks receive meanwhile
+    bool m_noData{false};      // reported by receivingData(false)
+
     QMetaObject::Connection m_pttIntentConn;
     QMetaObject::Connection m_moxConn;
     QMetaObject::Connection m_interlockConn;
     QMetaObject::Connection m_txInhibitConn;
+    QMetaObject::Connection m_radioTxConn;
     QMetaObject::Connection m_sliceModeConn;
     QMetaObject::Connection m_sliceTxConn;
 };

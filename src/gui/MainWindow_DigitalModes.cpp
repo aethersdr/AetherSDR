@@ -529,8 +529,29 @@ bool MainWindow::radeV2NeedsMicCapture() const
     return m_radeV2 && m_radeV2->sliceId() >= 0;
 }
 
+void MainWindow::onRadeV2ReceivingData(bool receiving)
+{
+    const QString shown = statusBar()->currentMessage();
+    if (receiving) {
+        if (!m_radeV2NoDataMessage.isEmpty() && shown == m_radeV2NoDataMessage) {
+            statusBar()->clearMessage();
+        }
+        m_radeV2NoDataMessage.clear();
+        return;
+    }
+    // Reported again for as long as it lasts, so another message only covers it.
+    if (!shown.isEmpty() && shown != m_radeV2NoDataMessage) { return; }
+    m_radeV2NoDataMessage = m_radioModel.sessionOverTailscale()
+        ? tr("RAD2 isn't receiving: no data is arriving from the radio. AetherSDR's Tailscale "
+             "service inside the radio doesn't carry RAD2.")
+        : tr("RAD2 isn't receiving: no data is arriving from the radio. A firewall or VPN may be "
+             "blocking it.");
+    statusBar()->showMessage(m_radeV2NoDataMessage);
+}
+
 void MainWindow::onRadeV2Disengaged(int sliceId)
 {
+    onRadeV2ReceivingData(true);  // no longer ours to say
     stopFreeDvReporting(sliceId);
 
     // Left alone, the widgets keep showing the last SNR and callsign, which reads

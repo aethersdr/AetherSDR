@@ -21,6 +21,8 @@ constexpr auto kRad2 = "RAD2";
 // The ~120 ms end-of-over tail plus the audio queued ahead of it. Longer than the
 // host's own 500 ms, which starts later and says more about what went wrong.
 constexpr int kUnkeyDeadlineMs = 750;
+// Packets come 187 times a second, but the first second of a stream is dropped.
+constexpr int kReceiveWindowMs = 5000;
 // The filter a FLEX-8400 gives a slice it creates in RAD2. It applies the registered
 // rx_filter only when a slice changes to the mode.
 constexpr int kCreatedFilterLowHz = 0;
@@ -37,9 +39,17 @@ RadeV2Controller::RadeV2Controller(RadioModel& radio, QObject* parent)
                           << "ms; unkeying without it";
         cancelOver(QStringLiteral("end-of-over deadline"));
     });
+    m_receiveWindow.setObjectName(QStringLiteral("rad2ReceiveWindow"));
+    m_receiveWindow.setInterval(kReceiveWindowMs);
+    connect(&m_receiveWindow, &QTimer::timeout, this, &RadeV2Controller::checkReceiving);
     connect(&m_radio, &RadioModel::waveformSessionEvent, this, &RadeV2Controller::onSessionEvent);
     connect(&m_radio, &RadioModel::waveformRxBlock, this, [this](const WaveformRxBlock& block) {
         if (!m_engine || block.name != m_waveformName) { return; }
+        m_dataInWindow = true;
+        if (std::exchange(m_noData, false)) {
+            qCInfo(lcRade) << "RAD2 is receiving waveform data";
+            emit receivingData(true);
+        }
         RADEV2Engine* engine = m_engine;
         QMetaObject::invokeMethod(engine, [engine, iq = block.iq] { engine->onRxPassband(iq); },
                                   Qt::QueuedConnection);
@@ -318,7 +328,32 @@ void RadeV2Controller::activate(int sliceId)
         if (mode.compare(QLatin1String(kRad2), Qt::CaseInsensitive) != 0) { deactivate(); }
     });
 
+    m_dataInWindow = false;
+    m_noData = false;
+    m_txInWindow = m_radio.isRadioTransmitting();
+    m_radioTxConn = connect(&m_radio, &RadioModel::radioTransmittingChanged, this,
+                            [this](bool tx) { m_txInWindow = m_txInWindow || tx; });
+    m_receiveWindow.start();
+
     qCInfo(lcRade) << "RADE V2 codec running on slice" << sliceId;
+}
+
+// A radio can register the waveform and then send its data where we cannot hear
+// it: a relay or a firewall that does not pass the waveform's own UDP port. It
+// reports nothing, so the missing packets are the only sign.
+void RadeV2Controller::checkReceiving()
+{
+    const bool data = std::exchange(m_dataInWindow, false);
+    const bool transmitting = m_radio.isRadioTransmitting();
+    // Carried into the next window, which began while the radio was transmitting.
+    const bool transmitted = std::exchange(m_txInWindow, transmitting) || transmitting;
+    if (data || transmitted) { return; }
+    if (!std::exchange(m_noData, true)) {
+        qCWarning(lcRade) << "RAD2 is selected on slice" << m_sliceId
+                          << "but no waveform data has arrived from the radio in"
+                          << m_receiveWindow.interval() << "ms";
+    }
+    emit receivingData(false);
 }
 
 // Follows the TX slice. The operator can transmit on another slice while RAD2
@@ -472,6 +507,9 @@ void RadeV2Controller::deactivate()
     m_pendingSliceId = -1;
     if (m_sliceId < 0 && !m_engine) { return; }
 
+    m_receiveWindow.stop();
+    m_noData = false;
+    disconnect(m_radioTxConn);
     disconnect(m_sliceModeConn);
     disconnect(m_sliceTxConn);
     if (m_sliceId >= 0) { emit disengaged(m_sliceId); }

@@ -2544,6 +2544,9 @@ private:
     std::unique_ptr<RadeV2Controller> m_radeV2;
     void onRadeV2Engaged(int sliceId);
     void onRadeV2Disengaged(int sliceId);
+    // Keeps "RAD2 isn't receiving" in the status bar while that is so.
+    void onRadeV2ReceivingData(bool receiving);
+    QString m_radeV2NoDataMessage;  // the one shown, to clear no other
     // Puts the slice in RAD2, for controls that mean "RADE" rather than name a
     // mode. False, changing nothing, when this radio does not offer RAD2.
     bool selectRad2(SliceModel* slice);
