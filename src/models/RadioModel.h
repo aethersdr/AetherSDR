@@ -715,14 +715,15 @@ public:
     // the radio's status echo sets the step.
     bool applyClientOwnedSliceStep(int sliceId, int hz);
 
-    // The RADIO's own NR and ANF (`slice set nr=/anf=` on a Flex, seam verbs
-    // on an Icom); none where the radio declares no radio-side DSP (HL2,
-    // ANAN). Fails open with no backend. ANF is also there wherever a command
-    // plane exists: the Demo's synthetic connection answers `anf=`.
-    bool radioSideNoiseReductionAvailable() const;
-    bool radioSideAutoNotchAvailable() const;
+    // The receiver's own NR and ANF in a slice mode. A ReceiveDspControl record
+    // decides when the backend declares one (HL2, ANAN, RTL); hasRadioSideDsp
+    // decides only without one. Fails open with no backend. Without a record,
+    // ANF is also there wherever a command plane exists: the Demo's synthetic
+    // connection answers `anf=`.
+    bool radioSideNoiseReductionAvailable(const QString& mode) const;
+    bool radioSideAutoNotchAvailable(const QString& mode) const;
     // These return false, leaving the model untouched, where the radio lacks
-    // the control (hasRadioSideDsp, hasAmCarrierLevel); the caller says so.
+    // the control (the predicates above, hasAmCarrierLevel); the caller says so.
     // NR/ANF OFF is accepted there: it is already true.
     bool requestRadioNoiseReduction(SliceModel* slice, bool on);
     bool requestRadioAutoNotch(SliceModel* slice, bool on);
