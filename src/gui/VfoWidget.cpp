@@ -7430,6 +7430,20 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         registerSignalControl(m_nrBtn, Feature::Nr);
         registerSignalControl(m_anfBtn, Feature::Anf);
         registerSignalControl(m_mnBtn, Feature::ManualNotch);
+        const auto unlicensed = [this] {
+            return m_radioModel && noiseMitigationUnlicensed(
+                m_radioModel->licenseFeatureSeen(kNoiseMitigationLicenseFeature),
+                m_radioModel->licenseFeatureEnabled(kNoiseMitigationLicenseFeature));
+        };
+        const QString unlicensedReason = tr("%1 — not licensed on this radio (SmartSDR+)");
+        for (QPushButton* button : {m_nrlBtn, m_nrsBtn, m_rnnBtn, m_nrfBtn, m_anflBtn, m_anftBtn}) {
+            m_filterAvailability->registerRestriction(button, unlicensedReason.arg(button->text()),
+                [unlicensed](bool, const RadioCapabilities&) { return !unlicensed(); });
+        }
+        const auto unlicensedLevel = [this, unlicensed] {
+            return unlicensed() && (m_dspLevelTarget == LvlNrl || m_dspLevelTarget == LvlNrs
+                || m_dspLevelTarget == LvlNrf || m_dspLevelTarget == LvlAnfl);
+        };
         // APF follows the control actions' rule: the radio's peaking filter and
         // a CW slice, then any declared record.
         const auto apfAvailable = [this](bool connected, const RadioCapabilities& caps) {
@@ -7442,8 +7456,9 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         registerSignalControl(m_nbFillCombo, Feature::Nb);
         m_filterAvailability->registerRestriction(m_dspLevelSlider,
             tr("This DSP level is unavailable for the current radio or receive mode"),
-            [this, signalAvailable](bool connected, const RadioCapabilities& caps) {
+            [this, signalAvailable, unlicensedLevel](bool connected, const RadioCapabilities& caps) {
                 if (connected && caps.dspParameters && m_dspLevelTarget == LvlNrf) { return false; }
+                if (unlicensedLevel()) { return false; }
                 if (!connected || !caps.receiveDspControl) { return true; }
                 switch (m_dspLevelTarget) {
                 case LvlNB: return signalAvailable(connected, caps, Feature::Nb);
@@ -7452,9 +7467,9 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 case LvlMn: return signalAvailable(connected, caps, Feature::ManualNotch);
                 default: return true; // Client-chain targets have their own availability rules.
                 }
-            }, [this](const RadioCapabilities& caps) {
+            }, [this, unlicensedLevel, unlicensedReason](const RadioCapabilities& caps) {
                 if (!caps.dspParameters || m_dspLevelTarget != LvlNrf) {
-                    return QString();
+                    return unlicensedLevel() ? unlicensedReason.arg(m_dspLevelLabel->text()) : QString();
                 }
                 // Point to the editor only while its launcher is enabled;
                 // otherwise give the launcher's reason.

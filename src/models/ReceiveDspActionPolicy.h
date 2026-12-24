@@ -3,6 +3,8 @@
 #include "core/backends/RadioCapabilities.h"
 #include "models/ModeVocabulary.h"
 
+#include <QLatin1String>
+
 namespace AetherSDR {
 
 // APF needs the radio's audio peaking filter and a CW slice; a declared
@@ -53,6 +55,13 @@ inline bool radioNoiseReductionActionAvailable(const RadioCapabilities& caps,
         return caps.hasExtendedDsp && !isCwMode(mode);
     }
     return false;
+}
+
+inline constexpr QLatin1String kNoiseMitigationLicenseFeature{"noise_reduction"};
+
+inline bool noiseMitigationUnlicensed(bool licenseSeen, bool licenseEnabled)
+{
+    return licenseSeen && !licenseEnabled;
 }
 
 }  // namespace AetherSDR
