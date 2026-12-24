@@ -612,13 +612,14 @@ connected there is no estimate and the meters show that radio's own power;
 
 ### What the meters show
 
-The TX meters show the amplifier's output, marked as an estimate by a small
-grey **≈** before the watts on the S-Meter and before the forward **(W)** on
-the PWR cross-needle meter. It is calculated from the radio's forward power
+The TX meters show the amplifier's output, labelled **EST** (estimated) in
+the meter's text colour, on a contrasting backing on the physical meter faces:
+before the watts on the S-Meter (**EST 100 W**) and before the forward **(W)**
+on the PWR cross-needle meter. It is calculated from the radio's forward power
 and the gain, capped at the maximum output, not measured; near full drive an
 amplifier compresses, so it is least accurate there. The meter's tooltip and
 its spoken description say it is estimated.
-A TMate 2 has no room for the mark, so it keeps showing the radio's own
+A TMate 2 has no room for the label, so it keeps showing the radio's own
 measured forward power, on its usual full scale.
 
 The radio's SWR is measured at the amplifier's input and says nothing about
@@ -636,8 +637,9 @@ The **Passive Amplifier** applet in the **Amplifiers** category shows:
 - **In line** / **Bypass**: tell AetherSDR whether the amplifier is in the
   signal path. It switches nothing on the amplifier. Bypassed, the meters show
   the radio's own power.
-- The output, or why there is none (bypassed, band not covered, transmit
-  frequency outside the amplifier's bands).
+- The output, as **Estimated output 100 W**, or why there is none
+  (bypassed, band not covered, transmit frequency outside the amplifier's
+  bands).
 - The gain used on the current band. Its tooltip says where it comes from:
   **datasheet, not measured**, **entered** with its date, or **measured**
   with its date.

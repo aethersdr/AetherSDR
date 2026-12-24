@@ -103,8 +103,7 @@ void PassiveAmpApplet::setLabelText(QLabel* label, const QString& text)
     label->setAccessibleName(text);  // announces NameChanged
 }
 
-// How a figure was obtained: tooltip and accessible description only, so the
-// visible reading stays a plain number.
+// How a figure was obtained, in full: tooltip and accessible description.
 void PassiveAmpApplet::setLabelDetail(QLabel* label, const QString& detail)
 {
     label->setToolTip(detail);
@@ -137,7 +136,8 @@ void PassiveAmpApplet::refresh()
 
     const QString gainSource = passiveAmpGainSourceText(e.gain);
     if (e.available) {
-        setLabelText(m_outputLabel, tr("Output %1 W").arg(e.watts, 0, 'f', 0));
+        setLabelText(m_outputLabel, e.measured ? tr("Output %1 W").arg(e.watts, 0, 'f', 0)
+                                               : tr("Estimated output %1 W").arg(e.watts, 0, 'f', 0));
         setLabelDetail(m_outputLabel, e.measured
             ? tr("Measured at the amplifier output.")
             : tr("Calculated from the radio's forward power and the gain on %1 "
