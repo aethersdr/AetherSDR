@@ -21,11 +21,13 @@
 // There is no loopback between them without a Hilbert transform, so the test
 // synthesizes what the radio actually sends.
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <tuple>
 #include <vector>
 
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QtTest>
 
@@ -73,6 +75,20 @@ double energy(const std::vector<float>& v) {
     return e;
 }
 
+// The modem never sends two silent samples in a row, so a longer run was put in its place.
+// The silence at the very start is the upsampler's filter filling, and is not counted.
+int longestSilence(const std::vector<float>& v, size_t from) {
+    const auto silent = [](float s) { return std::abs(s) < 1e-9f; };
+    while (from < v.size() && silent(v[from])) { ++from; }
+    int longest = 0;
+    int run = 0;
+    for (size_t k = from; k < v.size(); ++k) {
+        run = silent(v[k]) ? run + 1 : 0;
+        longest = std::max(longest, run);
+    }
+    return longest;
+}
+
 }  // namespace
 
 class RadeV2EngineTest : public QObject {
@@ -84,6 +100,8 @@ private slots:
     void anOverHasNoHolesOnceItStarts_data();
     void anOverHasNoHolesOnceItStarts();
     void aShortOverSendsItsTailAtOnce();
+    void anOverWithNoMicrophoneAudioSaysSo();
+    void anOverAfterACancelledOneWaitsAgain();
     void tailCarriesTheEooAndTheFlushedFilterMemory();   // §7.1 T9 (1) + (2)
     void tailCompletesOnlyWhenTheQueueHasGoneOut();      // §7.1 T9 (3)
     void aSecondOverStillTransmits();                    // flush() is terminal
@@ -206,7 +224,7 @@ void RadeV2EngineTest::txProducesModemAudioPacedByTheClock() {
 void RadeV2EngineTest::anOverHasNoHolesOnceItStarts_data() {
     QTest::addColumn<int>("blockMs");
     QTest::addColumn<int>("lateMs");
-    for (const int block : {5, 10, 20, 40}) {
+    for (const int block : {5, 10, 20, 30, 40}) {
         for (const int late : {0, 15, 20}) {
             QTest::addRow("%d ms blocks, %d ms late", block, late) << block << late;
         }
@@ -243,19 +261,26 @@ void RadeV2EngineTest::anOverHasNoHolesOnceItStarts() {
             }
             e.onTxClockTick(kTick, /*synthesized=*/false);
         }
+        QCOMPARE(int(sent.size()), 380 * kTick);
+        QSignalSpy done(&e, &RADEV2Engine::txTailComplete);
+        e.endTx();
+        const size_t atEnd = sent.size();
+        const size_t queued = size_t(e.queuedTxSamples());
+        for (int tick = 0; tick < 1000 && done.isEmpty(); ++tick) { e.onTxClockTick(kTick, false); }
         disconnect(conn);
+        QCOMPARE(done.count(), 1);
+        QCOMPARE(sent.size(), atEnd + queued);
 
         const RADEV2Engine::Stats after = e.stats();
         QCOMPARE(after.txUnderruns, before.txUnderruns);
         // The wait for the first frame is silence, counted as such, and short.
         const quint64 leadIn = after.txLeadInTicks - before.txLeadInTicks;
         QVERIFY2(leadIn > 0 && leadIn * kTickMs < 120.0, qPrintable(QString::number(leadIn)));
-        QCOMPARE(int(sent.size()), 380 * kTick);
         for (quint64 k = 0; k < leadIn * kTick; ++k) { QCOMPARE(sent[k], 0.0f); }
         QVERIFY(energy(sent) > 0.0);
-
-        e.endTx();
-        while (e.queuedTxSamples() > 0) { e.onTxClockTick(kTick, false); }
+        // The audio itself, not the engine's count of it.
+        const int silence = longestSilence(sent, size_t(leadIn) * kTick);
+        QVERIFY2(silence < 2, qPrintable(QString::number(silence)));
     }
 }
 
@@ -280,6 +305,51 @@ void RadeV2EngineTest::aShortOverSendsItsTailAtOnce() {
     }
     QCOMPARE(ticks, (queued + RADEV2Engine::kEmitBlockSamples - 1) / RADEV2Engine::kEmitBlockSamples);
     QCOMPARE(e.stats().txLeadInTicks, leadIn);
+}
+
+// Without the warning this over reads in the log as one that went well.
+void RadeV2EngineTest::anOverWithNoMicrophoneAudioSaysSo() {
+    constexpr int kTick = RADEV2Engine::kEmitBlockSamples;
+    RADEV2Engine e;
+    QVERIFY(e.start());
+    e.beginTx();
+    for (int tick = 0; tick < 100; ++tick) { e.onTxClockTick(kTick, false); }
+    QCOMPARE(e.stats().txLeadInTicks, quint64(100));
+
+    std::vector<float> sent;
+    connect(&e, &RADEV2Engine::modulatedAudioReady, &e, [&sent](const std::vector<float>& b) {
+        sent.insert(sent.end(), b.begin(), b.end());
+    });
+    QSignalSpy done(&e, &RADEV2Engine::txTailComplete);
+    QTest::ignoreMessage(QtWarningMsg, QRegularExpression("tx got no microphone audio"));
+    e.endTx();
+    for (int tick = 0; tick < 1000 && done.isEmpty(); ++tick) { e.onTxClockTick(kTick, false); }
+
+    // The far end still gets its end-of-over, with no wait in front of it.
+    QCOMPARE(done.count(), 1);
+    QCOMPARE(e.stats().txLeadInTicks, quint64(100));
+    QCOMPARE(sent.size(), size_t(e.stats().txTailSamples));
+    QVERIFY(longestSilence(sent, 0) < 2);
+}
+
+void RadeV2EngineTest::anOverAfterACancelledOneWaitsAgain() {
+    constexpr int kTick = RADEV2Engine::kEmitBlockSamples;
+    RADEV2Engine e;
+    QVERIFY(e.start());
+    const auto waited = [&e](int ticks) {
+        const quint64 before = e.stats().txLeadInTicks;
+        e.beginTx();
+        e.feedTxAudio(micAudio(200));
+        for (int tick = 0; tick < ticks; ++tick) { e.onTxClockTick(kTick, false); }
+        const quint64 leadIn = e.stats().txLeadInTicks - before;
+        e.cancelTx();
+        return leadIn;
+    };
+    const quint64 whole = waited(20);
+    QVERIFY(whole > 0 && whole < 20);
+    QCOMPARE(waited(20), whole);     // after an over cancelled while it was sending
+    QCOMPARE(waited(2), quint64(2));
+    QCOMPARE(waited(20), whole);     // after one cancelled while it was still waiting
 }
 
 void RadeV2EngineTest::tailCarriesTheEooAndTheFlushedFilterMemory() {

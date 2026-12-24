@@ -57,9 +57,10 @@ constexpr int kOpenFlags = RADE_USE_C_ENCODER | RADE_USE_C_DECODER
 // Opus's NB_TOTAL_FEATURES, so the two cannot drift apart silently.
 constexpr int kFeaturesPerFrame = RADE_SPEECH_NB_FEATURES;
 
-// How long an over's first frame waits before it is sent: 32 ms, which covers the
-// upsampler's 8.6 ms and microphone audio up to about 20 ms late. The end of the over
-// is late by the same amount.
+// How long an over's first frame waits before it is sent: 32 ms, which covers microphone
+// audio about 20 ms late in blocks of up to 40 ms. Longer blocks that do not divide into
+// 40 ms use some of it up, and so does a sound card clock slower than the radio's. The
+// end of the over is late by the same amount.
 constexpr int kTxLeadTicks = 6;
 
 int msAt24k(int samples) { return samples * 1000 / RADEV2Engine::kWaveformRateHz; }
@@ -610,8 +611,8 @@ void RADEV2Engine::onTxClockTick(int samples, bool synthesized) {
 void RADEV2Engine::serveTick(int samples) {
     // The microphone fills this queue at the rate the radio empties it, so the lead it
     // has when the signal starts is all it ever has. Sent the moment it was queued, the
-    // first frame ran out before the second: the upsampler keeps back its first 8.6 ms.
-    // An over that has already ended has nothing left to wait for.
+    // first frame left none: a frame lasts 7.5 ticks, so the queue ran out just as the
+    // third was due. An over that has already ended has nothing left to wait for.
     if (!m_txStarted && !m_tailQueued) {
         if (m_txOut24k.empty() || m_txLeadTicks++ < kTxLeadTicks) {
             m_stats.txLeadInTicks++;
@@ -673,7 +674,10 @@ void RADEV2Engine::serveTick(int samples) {
         const quint64 ticks     = m_stats.txTicks - m_overStart.txTicks;
         const quint64 leadIn    = m_stats.txLeadInTicks - m_overStart.txLeadInTicks;
         const quint64 underruns = m_stats.txUnderruns - m_overStart.txUnderruns;
-        if (underruns > 0) {
+        if (m_stats.txSteps == m_overStart.txSteps) {
+            qCWarning(lcRadeV2Codec) << "tx got no microphone audio in" << ticks
+                                     << "ticks — only the end-of-over was sent";
+        } else if (underruns > 0) {
             qCWarning(lcRadeV2Codec) << "tx ran dry on" << underruns << "of" << ticks
                                      << "ticks after a lead-in of" << leadIn
                                      << "— each is a hole in the signal";
