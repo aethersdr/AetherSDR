@@ -224,6 +224,8 @@ void reorderTelemetry()
     if (!backend) { return; }
     PanadapterStream* stream = backend->panStream();
     FlexReceiveDataTestAccess::begin(*backend);
+    // Only the selected speaker contributes to audio loss and reorder stats.
+    backend->selectReceiveAudioStream(0x04000008);
     const auto publish = [&](bool initial) {
         QMetaObject::invokeMethod(stream, [&] {
             if (initial) {
