@@ -11324,6 +11324,13 @@ target_include_directories(transmit_services_test PRIVATE src tests)
 target_link_libraries(transmit_services_test PRIVATE aethercore Qt6::Core)
 add_test(NAME transmit_services_test COMMAND transmit_services_test)
 
+# RTTY transmit (#7814): the coordinator's RTTY activity through the real
+# RadioModel with an injected recording backend. Socket-free, no radio.
+add_executable(rtty_transmit_test tests/rtty_transmit_test.cpp)
+target_include_directories(rtty_transmit_test PRIVATE src tests)
+target_link_libraries(rtty_transmit_test PRIVATE aethercore Qt6::Core)
+add_test(NAME rtty_transmit_test COMMAND rtty_transmit_test)
+
 # A key objection (RFC #6237) at every key-on gate, never on an un-key, CW once
 # per message, VOX on, DVK, NAVTEX and the tuner's own autotune. An injected
 # backend records what is dispatched; no socket, no radio, no device.
@@ -14171,6 +14178,7 @@ set(AETHER_SETTINGS_CONSUMERS
     flex_cw_controls_test
     tune_inhibit_restore_test
     transmit_services_test
+    rtty_transmit_test
     key_objection_gate_test
     tx_audio_context_test
     backend_slice_lifecycle_test

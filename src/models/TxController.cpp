@@ -120,10 +120,11 @@ std::size_t TxController::index(Activity activity)
     case Activity::CwKey: return 3;
     case Activity::CwPtt: return 4;
     case Activity::Cwx: return 5;
+    case Activity::Rtty: return 6;
     case Activity::VoiceKeyer:
     case Activity::Navtex: break;
     }
-    return 6; // Service activities use their typed model requests.
+    return 7; // Service activities use their typed model requests.
 }
 
 TxController::Input TxController::capture(Activity activity)
@@ -186,7 +187,7 @@ void TxController::invalidate()
         root.m_request = m_scopeInput;
         const auto inputs = m_scopeOwner->m_inputs;
         for (Activity activity : {Activity::Cwx, Activity::CwKey, Activity::CwPtt,
-                                  Activity::Atu, Activity::Tune, Activity::Mox}) {
+                                  Activity::Atu, Activity::Tune, Activity::Mox, Activity::Rtty}) {
             root.m_activity = activity;
             root.abort();
         }
@@ -251,6 +252,7 @@ bool TxController::Input::start(bool twoTone) const
         accepted = m_radio->requestProducerCw(request, true, m_activity == Activity::CwPtt);
         break;
     case Activity::Cwx:
+    case Activity::Rtty: // the RTTY pane's transmitter keys, on this input's request
     case Activity::VoiceKeyer:
     case Activity::Navtex:
         return false;
@@ -289,7 +291,15 @@ void TxController::Input::stop() const
     }
     const TxCoordinator::Request request = m_request;
     switch (m_activity) {
-    case Activity::Mox: m_radio->requestProducerPttOff(request, m_source); break;
+    case Activity::Mox:
+        // The off half of a toggle, on a key this input never held: the operator
+        // is ending what the radio is sending.
+        if (m_request.valid() && !m_radio->producerRequestHasWork(request)) {
+            (void)m_radio->stopRttyTransmit();
+        }
+        m_radio->requestProducerPttOff(request, m_source);
+        break;
+    case Activity::Rtty: m_radio->requestProducerPttOff(request, m_source); break;
     case Activity::Tune: (void)m_radio->requestProducerTune(request, false); break;
     case Activity::Atu: (void)m_radio->requestProducerAtu(request, false); break;
     case Activity::Cwx: m_radio->abortProducerCwx(request); break;
@@ -307,7 +317,7 @@ void TxController::Input::abort() const
     if (!m_radio || QThread::currentThread() != m_radio->thread()) {
         return;
     }
-    if (m_activity == Activity::Mox) {
+    if (m_activity == Activity::Mox || m_activity == Activity::Rtty) {
         const TxCoordinator::Request request = m_request;
         m_radio->abortProducerPtt(request, m_source);
     } else {

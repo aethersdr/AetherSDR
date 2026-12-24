@@ -2697,6 +2697,11 @@ RadioModel::RadioModel(QObject* parent)
 
     m_transmitModel.setPttPreflight([this](TransmitModel::PttSource source) {
         m_keyObjectionPreflightGate.clear();
+        // Ahead of every refusal: a control that may not transmit itself still
+        // ends an RTTY over.
+        if (endRttyFor(m_keyDownRequest)) {
+            return rttyInterruptedMessage();
+        }
         if (QString message = localPttInterlockMessage(source); !message.isEmpty()) {
             return message;
         }
@@ -3041,10 +3046,10 @@ RadioModel::~RadioModel()
         if (activeTxActivities() & static_cast<unsigned>(TxActivity::Cwx)) {
             m_backend->abortCwText(m_txCoordinator.cleanupFence());
         }
-        // Still active: a MOX held through a controller copy that outlives the
+        // Still active: an RTTY over, a MOX held through a controller copy that outlives the
         // model (TxApplet keeps one), or one the reset above released whose
         // queued unkey has not completed. A second unkey is redundant, never a key.
-        if (activeTxActivities() & static_cast<unsigned>(TxActivity::Mox)) {
+        if (activeTxActivities() & kPttActivities) {
             m_backend->setKeying(false, m_txCoordinator.cleanupFence());
         }
     }
@@ -5835,7 +5840,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
     TxCoordinator::Intent intent;
     if (request && !tx) {
         const TxCoordinator::Intent bound = m_txCoordinator.requestIntent(*request);
-        if (!bound.isActivity(TxActivity::Mox)) {
+        if (!holdsPtt(bound)) {
             // No late-stop fallback here, unlike abortProducerPtt: a request
             // only goes stale through reset()/onDisconnected(), and both
             // acknowledge the stop and clear the keyed state, so a stale
@@ -5857,7 +5862,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
             // Compatible desktop contributors still share one actor. A
             // client's release ends only its contribution, never another's.
             endLocalTxActivity(intent);
-            m_txRequested = activeTxActivities() & static_cast<unsigned>(TxActivity::Mox);
+            m_txRequested = activeTxActivities() & kPttActivities;
             return true;
         }
     }
@@ -5865,7 +5870,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
         intent = m_localTxIntents.value(TxActivity::Mox);
         if (hasOtherPttHolds(m_txOperation, intent)) {
             endLocalTxActivity(intent);
-            m_txRequested = activeTxActivities() & static_cast<unsigned>(TxActivity::Mox);
+            m_txRequested = activeTxActivities() & kPttActivities;
             return true;
         }
     }
@@ -5907,7 +5912,9 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
             m_transmitModel.setTransmitting(false);
             return false;
         }
-        if (!beginTxActivity(TxActivity::Mox, request)) {
+        // An RTTY request was admitted as one by requestProducerPttOn().
+        const bool rtty = request && m_txCoordinator.requestIntent(*request).isActivity(TxActivity::Rtty);
+        if (!beginTxActivity(rtty ? TxActivity::Rtty : TxActivity::Mox, request)) {
             return false;
         }
         m_transmitModel.invalidatePttRelease();
