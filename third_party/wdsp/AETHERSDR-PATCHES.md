@@ -494,22 +494,45 @@ Upstream's `else if (state == 0 && dmode)` branch calls `wait_turnoff()`
 whenever the channel is already off. The patch calls it only when `exchange`
 is clear, that is, when the turn-off ramp has completed and its flush needs only
 the flush thread. A ramp still pending leaves `exchange` set; the branch then
-returns at once and leaves the ramp for the next start to cancel (patch 7).
+returns at once, without waiting or flushing, and leaves the ramp for the next
+start to end and flush (patch 7).
 
 Why: `WdspChannel` stops with `dmode 0` and then refuses `processIq()` for the
 length of the control operation, so a ramp it has just started is still pending
-when WDSP's own `RXASetNC`, `TXASetNC`, `SetDSPBuffsize` and
-`SetDSPSamplerate`, or `WdspChannel::close()` (which calls
-`SetChannelState(ch, 0, 1)` before `CloseChannel()`, as upstream recommends),
-reach this branch. Upstream's wait would run to its 100 ms timeout on every one
-of them, and for `RXASetNC` that happens under `g_setupMutex` (#5424).
+when WDSP's own `RXASetNC` (from `setFilterTaps()`) or `WdspChannel::close()`
+(which calls `SetChannelState(ch, 0, 1)` before `CloseChannel()`, as upstream
+recommends) reach this branch. Nothing can clock the channel during either, so
+upstream's wait could only run to its 100 ms timeout and then flush, every time.
+For `RXASetNC` that happened under `g_setupMutex` (#5424). `close()` reaches it
+after every receive stop, because the `Hl2RxDsp` and `AnanRxDsp` destructors
+and channel swaps stop the outgoing channel before destroying it.
+
+What it changes: the manual's §3.2 Example 3 stops several receivers with
+`dmode 0`, then waits for each with `dmode 1` while the host keeps clocking
+them. Under this patch that second call returns at once while a ramp is still
+being clocked, so a host relying on it would close or rebuild before the ramp
+finished. No AetherSDR code relies on it. `WdspChannel` is the only caller of
+`SetChannelState()`, and every call it makes runs inside its control fence
+(`beginControlOperation()` refuses while a `processIq()` is in flight, and
+`processIq()` returns Busy while a control operation holds it). The destructor
+takes the fence and drains in-flight callbacks before `close()`. No caller
+stops several channels and then waits for their ramps, and AetherSDR calls none
+of `channel.c`'s rebuild setters (`SetDSPBuffsize`, `SetAllRates` and the rest).
+The rest of the `(0, 1)` calls it sees are `RXASetNC` and `TXASetNC` inside
+`open()`, before the channel is first started. There `exchange` is clear and
+`flushflag` was cleared by `pre_main_build`, so the wait returns at once, as
+upstream's does.
 
 Covered by `wdsp_channel_test`'s close-latency check, which fails with "closing
 a STOPPED channel still paid WDSP's stop-and-flush wait" when upstream's branch
 is restored.
 
-Drop this if upstream narrows the condition itself, or if `WdspChannel` ever
-clocks a stopping channel's ramp out before handing control to WDSP.
+Reported upstream as TAPR/OpenHPSDR-wdsp #14, which keeps Example 3 and asks
+for an opt-in `dmode = 2` instead. Drop this if that lands (`WdspChannel` would
+pass `dmode = 2` before `RXASetNC` and in `close()`), if upstream narrows the
+condition itself, or if `WdspChannel` ever clocks a stopping channel's ramp out
+before handing control to WDSP. Restore upstream's branch before any AetherSDR
+code stops channels and waits for their ramps while another thread clocks them.
 
 ## Patch 24 — the FM squelch publishes whether its gate is open (#6552)
 
