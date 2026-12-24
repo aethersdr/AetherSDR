@@ -6,6 +6,7 @@
 // at its original constructor position.
 
 #include "MainWindow.h"
+#include "models/CquamModel.h"
 #include "models/AntennaAnalyzerModel.h"
 
 #include "MeterApplet.h"
@@ -1703,7 +1704,7 @@ void MainWindow::wireRadioModel()
     connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
             this, &MainWindow::prepareKiwiSdrBandRecallForPan);
     connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
-            this, &MainWindow::endCquamForBandRecall);
+            m_cquam.get(), &CquamModel::endForBandRecall);
     // A typed tune waiting for this band write starts its wait here (#7664).
     // If no slice is removed within the grace, the radio did not rebuild it.
     connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,

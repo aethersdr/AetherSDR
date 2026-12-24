@@ -52,11 +52,10 @@
 #include "core/tnc/AgwpeService.h"
 #include "core/LogManager.h"
 #include "core/AudioEngine.h"
-#include "core/CquamDemodulator.h"
+#include "models/CquamModel.h"
 #include "core/WfmDemodulator.h"
 #include "core/WfmSettings.h"
 #include "models/BandPlanManager.h"
-#include "models/DaxIqChannelLease.h"
 #include "models/RadioModel.h"
 #include "models/DaxReceiveModel.h"
 #include "models/SliceModel.h"
@@ -521,9 +520,9 @@ void MainWindow::activateRADE(int sliceId)
     // blocks would interleave. On the same slice the operator is switching to
     // RADE, so stop C-QUAM first (restoring the mute state saved below). On
     // another slice, refuse before any station state changes, mirroring
-    // startCquamFlex().
-    if (m_cquamDemod) {
-        if (m_cquamSliceId != sliceId) {
+    // CquamModel::startFlex().
+    if (m_cquam->flexActive()) {
+        if (m_cquam->sliceId() != sliceId) {
             if (auto* sw = spectrumForSlice(s)) {
                 if (auto* vfo = sw->vfoWidget(sliceId))
                     vfo->setRadeActive(false);
@@ -536,7 +535,7 @@ void MainWindow::activateRADE(int sliceId)
             statusBar()->showMessage(tr("RADE cannot run while C-QUAM stereo is active."), 5000);
             return;
         }
-        deactivateCquam();
+        m_cquam->deactivate();
     }
 
     // Capture TX slice owner before potentially moving the badge, so the
@@ -1753,263 +1752,6 @@ void MainWindow::activateWFM(int sliceId)
     });
 }
 
-// ─── C-QUAM AM stereo (#176) ─────────────────────────────────────────────────
-// One slice at a time. routeCquam() picks the IQ source: the KiwiSDR serving
-// the slice decodes its own "mod=iq" stream; otherwise DAX IQ channel 1 on the
-// slice's pan. The Flex slice is muted only while decoded stereo is flowing,
-// so a dead IQ stream falls back to the radio's mono AM, never to silence.
-
-namespace {
-bool isCquamMode(const QString& mode)
-{
-    return mode == QStringLiteral("AM") || mode == QStringLiteral("SAM");
-}
-} // namespace
-
-void MainWindow::setCquamForSlice(int sliceId, bool on)
-{
-    SliceModel* s = m_radioModel.slice(sliceId);
-    if (!on) {
-        if (sliceId == m_cquamSliceId) {
-            deactivateCquam();
-        } else if (s) {
-            s->setCquamEnabled(false);
-        }
-        return;
-    }
-    if (!s || !isCquamMode(s->mode())) {
-        if (s) {
-            s->setCquamEnabled(false);
-        }
-        return;
-    }
-    if (m_cquamSliceId == sliceId) {
-        return;
-    }
-    deactivateCquam();
-    m_cquamSliceId = sliceId;
-    s->setCquamEnabled(true);
-    setKiwiCquamEnabled(sliceId, true);
-    m_cquamConns << connect(s, &SliceModel::modeChanged, this, [this](const QString& mode) {
-        if (!isCquamMode(mode)) {
-            deactivateCquam();
-        }
-    });
-    routeCquam();
-}
-
-void MainWindow::routeCquam()
-{
-    SliceModel* s = m_radioModel.slice(m_cquamSliceId);
-    if (!s) {
-        return;
-    }
-    if (kiwiServesSlice(m_cquamSliceId)) {
-        stopCquamFlex();
-        qCInfo(lcAudio) << "C-QUAM: slice" << m_cquamSliceId << "decoding KiwiSDR IQ";
-        return;
-    }
-    if (!m_cquamDemod && !startCquamFlex(s)) {
-        deactivateCquam();
-    }
-}
-
-bool MainWindow::startCquamFlex(SliceModel* s)
-{
-    if (!m_radioModel.hasDaxStreams()) {
-        statusBar()->showMessage(tr("C-QUAM stereo needs DAX IQ, which this radio does not provide."), 5000);
-        return false;
-    }
-    if (m_wfmSliceId >= 0) {
-        statusBar()->showMessage(tr("C-QUAM stereo needs DAX IQ channel 1, which WFM is using."), 5000);
-        return false;
-    }
-#ifdef HAVE_RADE
-    // Decoded RADE speech and C-QUAM share the decoded-audio overlay.
-    if (m_radeSliceId >= 0) {
-        statusBar()->showMessage(tr("C-QUAM stereo cannot run while RADE is active."), 5000);
-        return false;
-    }
-#endif
-
-    const QString panId = s->panId();
-    const RadioControlSession iqSession = m_radioModel.controlSession();
-    auto makeBinder = [this, iqSession](PanadapterModel* pan) {
-        const QPointer<PanadapterModel> iqPan(pan);
-        return [this, iqSession, iqPan](const QString& id, int channel) {
-            return iqPan && iqPan->panId() == id && m_radioModel.controlSessionCurrent(iqSession)
-                && m_radioModel.panadapter(id) == iqPan
-                && m_radioModel.requestPanIqBinding(iqPan, channel) != ReceiveDispatch::Unsupported;
-        };
-    };
-
-    auto demod = std::make_unique<CquamDemodulator>();
-    m_cquamIqPan = m_radioModel.panadapter(panId);
-    demod->setVolume(s->audioGain());
-    demod->setPan(s->audioPan());
-    demod->setAudioBandwidthHz(static_cast<float>(std::max(std::abs(s->filterLow()), std::abs(s->filterHigh()))));
-
-    auto lease = std::make_unique<DaxIqChannelLease>(m_radioModel, CquamDemodulator::DAX_CHANNEL);
-    connect(lease.get(), &DaxIqChannelLease::iqSamples, demod.get(), &CquamDemodulator::feedIq);
-    // Another owner took the channel (removed or recreated it): stop decoding
-    // and restore mono, leaving the successor's stream and pan binding alone.
-    connect(lease.get(), &DaxIqChannelLease::lost, lease.get(), [this] {
-        m_cquamIqPan = nullptr;   // not ours to unbind
-        deactivateCquam();        // Stereo and ST show that it stopped
-        statusBar()->showMessage(tr("C-QUAM stereo stopped: DAX IQ channel 1 was taken by another use."), 5000);
-    }, Qt::QueuedConnection);
-    if (!lease->acquire(panId, makeBinder(m_cquamIqPan))) {
-        statusBar()->showMessage(tr("C-QUAM stereo needs DAX IQ channel 1 to be free."), 5000);
-        m_cquamIqPan = nullptr;
-        return false;
-    }
-    demod->start();
-    m_cquamLease = std::move(lease);
-    m_cquamDemod = std::move(demod);
-    CquamDemodulator* d = m_cquamDemod.get();
-
-    // Offset of the slice inside the pan-centred IQ window. A retune may
-    // recentre the pan (same policy as WFM). A pan or filter change must not,
-    // or it would fight the operator's drag: mono takes over instead.
-    auto applyOffset = [this, s](bool mayRecenter) {
-        if (!m_cquamDemod) {
-            return;
-        }
-        auto* pan = m_radioModel.panadapter(s->panId());
-        if (!pan) {
-            return;
-        }
-        const double freq = s->frequency();
-        float offsetHz = static_cast<float>((freq - pan->centerMhz()) * 1e6);
-        bool inWindow = std::abs(offsetHz) <= m_cquamDemod->maxFreqOffsetHz();
-        if (!inWindow && mayRecenter
-            && !qFuzzyCompare(m_radioModel.effectivePanCenterMhz(s->panId()), freq)
-            && m_radioModel.requestPanCenter(s->panId(), freq)) {
-            offsetHz = 0.0f;
-            inWindow = true;
-        }
-        if (inWindow) {
-            m_cquamDemod->setFreqOffsetHz(offsetHz);
-        }
-        m_cquamDemod->setSuspended(!inWindow);
-    };
-    auto followPan = [this, s, applyOffset]() {
-        disconnect(m_cquamPanConn);
-        if (auto* pan = m_radioModel.panadapter(s->panId())) {
-            m_cquamPanConn = connect(pan, &PanadapterModel::infoChanged, this,
-                                     [applyOffset]() { applyOffset(false); });
-        }
-    };
-
-    connect(d, &CquamDemodulator::audioReady,
-            m_audio, &AudioEngine::feedDecodedSpeech, Qt::QueuedConnection);
-    connect(d, &CquamDemodulator::flowingChanged, this, [this](bool flowing) {
-        setCquamSliceMuted(flowing);
-    });
-    connect(d, &CquamDemodulator::pilotLockChanged, this, [this](bool locked) {
-        if (SliceModel* slice = m_radioModel.slice(m_cquamSliceId)) {
-            slice->setCquamPilotLocked(locked);
-        }
-    });
-    connect(d, &CquamDemodulator::iqRateChanged, this, [applyOffset]() { applyOffset(true); });
-    // Dropped in stopCquamFlex(), so reroutes don't stack handlers.
-    m_cquamFlexConns << connect(s, &SliceModel::audioGainChanged, d, [d](float g) { d->setVolume(g); });
-    m_cquamFlexConns << connect(s, &SliceModel::audioPanChanged, d, [d](int pan) { d->setPan(pan); });
-    m_cquamFlexConns << connect(s, &SliceModel::filterChanged, this, [d, applyOffset](int lo, int hi) {
-        d->setAudioBandwidthHz(static_cast<float>(std::max(std::abs(lo), std::abs(hi))));
-        applyOffset(false);
-    });
-    m_cquamFlexConns << connect(s, &SliceModel::frequencyChanged, this,
-                                [applyOffset]() { applyOffset(true); });
-    m_cquamFlexConns << connect(s, &SliceModel::panIdChanged, this,
-        [this, makeBinder, followPan, applyOffset](const QString& id) {
-            if (m_cquamIqPan) {
-                m_radioModel.requestPanIqBinding(m_cquamIqPan, 0);
-            }
-            m_cquamIqPan = m_radioModel.panadapter(id);
-            m_cquamLease->rebindPan(id, makeBinder(m_cquamIqPan));
-            followPan();
-            applyOffset(true);
-        });
-    // The slice's mute button and Mute All act on the decoded audio.
-    m_cquamFlexConns << connect(s, &SliceModel::audioMuteChanged, d,
-                                [d](bool muted) { d->setMuted(muted); });
-    followPan();
-    applyOffset(true);
-    qCInfo(lcAudio) << "C-QUAM: slice" << s->sliceId() << "decoding Flex DAX IQ on pan" << panId;
-    return true;
-}
-
-void MainWindow::setCquamSliceMuted(bool replaced)
-{
-    SliceModel* s = m_radioModel.slice(m_cquamSliceId);
-    if (!s) {
-        return;
-    }
-    s->setDecodedAudioReplacement(replaced);
-    if (replaced && m_cquamDemod) {
-        m_cquamDemod->setMuted(s->audioMute());
-    }
-}
-
-void MainWindow::stopCquamFlex()
-{
-    if (!m_cquamDemod) {
-        return;
-    }
-    for (const QMetaObject::Connection& c : std::as_const(m_cquamFlexConns)) {
-        disconnect(c);
-    }
-    m_cquamFlexConns.clear();
-    disconnect(m_cquamPanConn);
-    disconnect(m_cquamDemod.get(), nullptr, this, nullptr);
-    // Don't leave the pan's IQ Ch set to a channel the operator never chose.
-    if (m_cquamIqPan) {
-        m_radioModel.requestPanIqBinding(m_cquamIqPan, 0);
-        m_cquamIqPan = nullptr;
-    }
-    m_cquamLease.reset();   // before the demodulator: stops the IQ first
-    m_cquamDemod.reset();
-    setCquamSliceMuted(false);
-    if (SliceModel* s = m_radioModel.slice(m_cquamSliceId)) {
-        s->setCquamPilotLocked(false);
-    }
-}
-
-void MainWindow::deactivateCquam()
-{
-    if (m_cquamSliceId < 0) {
-        return;
-    }
-    for (const QMetaObject::Connection& c : std::as_const(m_cquamConns)) {
-        disconnect(c);
-    }
-    m_cquamConns.clear();
-    stopCquamFlex();
-    setKiwiCquamEnabled(m_cquamSliceId, false);
-    if (SliceModel* s = m_radioModel.slice(m_cquamSliceId)) {
-        s->setCquamPilotLocked(false);
-        s->setCquamEnabled(false);
-    }
-    qCInfo(lcAudio) << "C-QUAM: off for slice" << m_cquamSliceId;
-    m_cquamSliceId = -1;
-}
-
-// While decoded audio plays the radio is held at audio_mute=1, and a FLEX saves
-// that into the band slot being left (#4209). Stop first, so the operator's own
-// mute goes out ahead of the band command. A KiwiSDR slice's mute is handled by
-// prepareKiwiSdrBandRecallForPan().
-void MainWindow::endCquamForBandRecall(const QString& panId)
-{
-    if (!m_cquamDemod) {
-        return;
-    }
-    const SliceModel* s = m_radioModel.slice(m_cquamSliceId);
-    if (s && s->panId() == panId) {
-        deactivateCquam();
-    }
-}
-
 // Always cleans up — the cooldown debounce lives in the wfmActivated
 // handlers, NOT here, so activateWFM's switch-slice path can never leak a
 // running demodulator (two demods writing to the same VAC device).
@@ -2181,6 +1923,31 @@ void MainWindow::showVoiceKeyerSourceMenu(const QPoint& globalPos)
     }
     m_voiceKeyer->setSourceSetting(static_cast<VoiceKeyerSourceSetting>(chosen->data().toInt()));
     updateKeyerAvailability();
+}
+
+void MainWindow::wireCquam()
+{
+    m_cquam = std::make_unique<CquamModel>(m_radioModel);
+    m_cquam->setExternalSource({
+        [this](int sliceId) { return kiwiServesSlice(sliceId); },
+        [this](int sliceId, bool on) { setKiwiCquamEnabled(sliceId, on); },
+    });
+    m_cquam->setBlocker([this]() -> QString {
+        if (m_wfmSliceId >= 0) {
+            return tr("C-QUAM stereo needs DAX IQ channel 1, which WFM is using.");
+        }
+#ifdef HAVE_RADE
+        // Decoded RADE speech and C-QUAM share the decoded-audio overlay.
+        if (m_radeSliceId >= 0) {
+            return tr("C-QUAM stereo cannot run while RADE is active.");
+        }
+#endif
+        return {};
+    });
+    connect(m_cquam.get(), &CquamModel::audioReady,
+            m_audio, &AudioEngine::feedDecodedSpeech, Qt::QueuedConnection);
+    connect(m_cquam.get(), &CquamModel::statusMessage, this,
+            [this](const QString& text) { statusBar()->showMessage(text, 5000); });
 }
 
 } // namespace AetherSDR

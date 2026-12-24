@@ -4,6 +4,7 @@
 // panFollowVfo()/revealFrequencyIfNeeded().
 
 #include "MainWindow.h"
+#include "models/CquamModel.h"
 #include "core/ThemeManager.h"
 #include "ControlAvailabilityRegistry.h"
 #include "HGauge.h"
@@ -2963,8 +2964,8 @@ void MainWindow::onSliceRemoved(int id)
     if (m_adaptiveFilterEngine)
         m_adaptiveFilterEngine->resetSlice(id);
 
-    if (id == m_cquamSliceId) {
-        deactivateCquam();
+    if (id == m_cquam->sliceId()) {
+        m_cquam->deactivate();
     }
 
 #ifdef HAVE_RADE
@@ -6959,7 +6960,7 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
 #endif
 
     connect(w, &VfoWidget::cquamToggled, this, [this](bool on, int sliceId) {
-        setCquamForSlice(sliceId, on);
+        m_cquam->setForSlice(sliceId, on);
     });
 
     // WFM is toggled from the spectrum overlay DAX menu (wired in the per-pan

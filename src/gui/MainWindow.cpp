@@ -9,7 +9,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "MainWindow.h"
-#include "core/CquamDemodulator.h"
+#include "models/CquamModel.h"
 #include "models/DaxIqChannelLease.h"
 #include <utility>
 #include "core/AppActivity.h"
@@ -1229,6 +1229,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     m_audioThread->setObjectName("AudioEngine");
     m_audio = new AudioEngine;  // no parent — will be moved to thread
+    wireCquam();   // before anything that can reach m_cquam
     m_audio->setRxBoost(
         AppSettings::instance().value("AudioBoost", "False").toString() == "True");
     m_audio->setRxOutputTrimDb(
@@ -2757,7 +2758,7 @@ MainWindow::~MainWindow()
         m_cwxLocalKeyer.reset();
     }
 
-    deactivateCquam();
+    m_cquam->deactivate();
 #ifdef HAVE_RADE
     if (m_radeSliceId >= 0)
         deactivateRADE();
@@ -4660,7 +4661,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
     m_discovery.stopListening();
 
     // Before the socket closes, so C-QUAM's audio_mute restore reaches the radio.
-    deactivateCquam();
+    m_cquam->deactivate();
 
 #ifdef HAVE_RADE
     // Deactivate RADE before disconnecting so the mute-restore command

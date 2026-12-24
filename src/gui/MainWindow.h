@@ -254,8 +254,7 @@ using DaxBridge = PipeWireAudioBridge;
 class VfoWidget;
 class TuningIndicatorBar;
 class WfmDemodulator;
-class CquamDemodulator;
-class DaxIqChannelLease;
+class CquamModel;
 
 // Wheel mode for FlexControl: determines what the encoder knob adjusts.
 //
@@ -2698,24 +2697,10 @@ private:
     // mode change) toggled it.
     void reflectWfmButtons(bool on, int sliceId);
 
-    // C-QUAM AM stereo (#176), one slice at a time. Decoded from the Kiwi's IQ
-    // when a KiwiSDR serves the slice, else from Flex DAX IQ channel 1.
-    std::unique_ptr<CquamDemodulator> m_cquamDemod;
-    std::unique_ptr<DaxIqChannelLease> m_cquamLease;   // Flex DAX IQ feeding m_cquamDemod
-    int  m_cquamSliceId{-1};
-    QList<QMetaObject::Connection> m_cquamConns;
-    QList<QMetaObject::Connection> m_cquamFlexConns;   // Flex path only
-    QMetaObject::Connection m_cquamPanConn;
-    QPointer<PanadapterModel> m_cquamIqPan;   // pan bound to the IQ channel
-    void setCquamForSlice(int sliceId, bool on);
-    void routeCquam();
+    std::unique_ptr<CquamModel> m_cquam;   // C-QUAM AM stereo (#176)
+    void wireCquam();
     void setKiwiCquamEnabled(int sliceId, bool on);
     bool kiwiServesSlice(int sliceId) const;
-    bool startCquamFlex(SliceModel* s);
-    void stopCquamFlex();
-    void deactivateCquam();
-    void endCquamForBandRecall(const QString& panId);
-    void setCquamSliceMuted(bool muted);
 
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
     DaxBridge* m_daxBridge{nullptr};
