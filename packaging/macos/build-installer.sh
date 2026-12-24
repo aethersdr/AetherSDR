@@ -37,6 +37,9 @@ QT_DEPLOY="$(sed -n 's|^Qt6_DIR:PATH=\(.*\)/lib/cmake/Qt6$|\1/bin/macdeployqt|p'
 "$QT_DEPLOY" "${PKG_DIR}/app/AetherSDR.app" -always-overwrite
 cp -R third_party/macos-deps/share/aethersdr-rtl-sources "${PKG_DIR}/app/AetherSDR.app/Contents/Resources/"
 python3 tools/check_rtl_package.py "${PKG_DIR}/app/AetherSDR.app" --platform macos
+bash scripts/build/bundle-macos-openssl.sh "${PKG_DIR}/app/AetherSDR.app" --local
+# Seal the local bundle again after adding libraries and license resources.
+codesign --force --sign - "${PKG_DIR}/app/AetherSDR.app"
 
 # Copy HAL plugin (check both possible build locations)
 if [ -d "${HAL_BUILD}/AetherSDRDAX.driver" ]; then

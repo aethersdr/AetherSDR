@@ -203,9 +203,8 @@ jobs:
           # bug this change exists to remove.
           key: macos-deps-${{ matrix.label }}-deploy${{ matrix.deploy_target }}-${{ hashFiles('scripts/setup/setup-macos-deps.sh', 'scripts/setup/setup-rtl-deps.sh', 'scripts/setup/rtl-dependencies.json', 'scripts/setup/apply-rtl-patches.py') }}
 
-      # ~8 min cold, then cached until the script or the target changes — the
-      # same deal third_party/qtkeychain already has. That cost buys the DMG a
-      # deployment target that describes the DMG instead of the runner image.
+      # Reruns on the same ref can reuse this cache. Each new release tag
+      # builds cold because it cannot read another tag's cache.
       - name: Build macOS deps at the deployment target
         if: steps.cache-macos-deps.outputs.cache-hit != 'true'
         env:
@@ -505,14 +504,7 @@ jobs:
       # The aqt OpenSSL plugin loads both libraries at runtime, so macdeployqt
       # cannot follow a link to them. The signing job signs every staged dylib.
       - name: Bundle OpenSSL for Qt
-        run: |
-          contents=build/AetherSDR.app/Contents
-          for lib in libcrypto.3.dylib libssl.3.dylib; do
-            cp "third_party/macos-deps/lib/$lib" "$contents/Frameworks/"
-            # Restore the ad hoc signature after install_name_tool for the probe.
-            codesign --force --sign - "$contents/Frameworks/$lib"
-          done
-          cp third_party/macos-deps/share/OpenSSL-LICENSE.txt "$contents/Resources/"
+        run: bash scripts/build/bundle-macos-openssl.sh build/AetherSDR.app
 
       # Use the staged frameworks and plugins without adding a test executable
       # to the bundle that goes to the signing job.

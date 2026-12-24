@@ -33,10 +33,8 @@
 #
 # ── Cost ────────────────────────────────────────────────────────────────
 #
-# ~8 min cold, dominated by the two FFTW builds (it is compiled twice: once
-# double for WDSP, once single for libspecbleach). The output tree is cached on
-# (runner, deployment target, this script), so it is a one-off per Qt/dep bump
-# rather than per release — the same deal third_party/qtkeychain already has.
+# A release tag cannot reuse another tag's Actions cache. Budget for a cold
+# build on each architecture, including both FFTW precisions and OpenSSL.
 #
 # Requires: curl, cmake, ninja, make, a C compiler, and the autotools
 # installed for the DMG build (autoconf/automake/libtool), and system Perl.
@@ -86,11 +84,20 @@ WORK_DIR="$(pwd)/.macos-deps-build"
 STAMP="$OUT_DIR/.build-stamp"
 STAMP_CONTENT="target=$TARGET fftw=$FFTW_VERSION portaudio=$PORTAUDIO_VERSION hidapi=$HIDAPI_VERSION openssl=$OPENSSL_VERSION arch=$(uname -m) rtl=$(shasum -a 256 "$SCRIPT_DIR/rtl-dependencies.json" "$SCRIPT_DIR/setup-rtl-deps.sh" | shasum -a 256 | cut -d' ' -f1)"
 
+# install_name_tool -change succeeds even if the old name did not match.
+verify_openssl_link() {
+    if ! otool -L "$PREFIX/lib/libssl.3.dylib" | awk '$1 == "@loader_path/libcrypto.3.dylib" { found=1 } END { exit !found }'; then
+        echo "ERROR: libssl does not resolve libcrypto beside itself" >&2
+        exit 1
+    fi
+}
+
 # ── Already set up? (lets CI cache third_party/macos-deps) ───────────────
 # The stamp carries the deployment target, so a local rebuild at a different
 # floor rebuilds rather than silently reusing a tree built for another one —
 # which is the exact failure mode this script exists to remove.
 if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$STAMP_CONTENT" ]; then
+    verify_openssl_link
     echo "macOS deps already built for $STAMP_CONTENT"
     exit 0
 fi
@@ -186,8 +193,8 @@ cmake --build "$WORK_DIR/hidapi-build" -j"$JOBS" >/dev/null
 cmake --install "$WORK_DIR/hidapi-build" >/dev/null
 
 # Qt loads the versioned pair at runtime. Only libssl links libcrypto.
-# Keep configuration paths independent of the builder and resolve that link
-# beside libssl, even when the bundle moves.
+# OPENSSLDIR must be absolute. Deliberately use macOS's root-owned /etc/ssl
+# for openssl.cnf and cert.pem so the bundle never uses a builder's path.
 tar xzf "$WORK_DIR/openssl.tar.gz" -C "$WORK_DIR"
 (
     cd "$WORK_DIR/openssl-$OPENSSL_VERSION"
@@ -200,6 +207,7 @@ tar xzf "$WORK_DIR/openssl.tar.gz" -C "$WORK_DIR"
     done
     install_name_tool -change /usr/lib/libcrypto.3.dylib @loader_path/libcrypto.3.dylib \
         "$PREFIX/lib/libssl.3.dylib"
+    verify_openssl_link
     cp LICENSE.txt "$PREFIX/share/OpenSSL-LICENSE.txt"
 )
 
