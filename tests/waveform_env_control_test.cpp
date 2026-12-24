@@ -235,16 +235,7 @@ struct ApplyRig {
     }
 };
 
-// A capable session also subscribes to the radio's NTP sources (#6953); these
-// checks count the environment commands only.
-QStringList envCommands(const ApplyRig& rig)
-{
-    QStringList commands;
-    for (const QString& command : rig.backend->commands) {
-        if (!command.startsWith(QLatin1String("sub ntp_sources"))) { commands.append(command); }
-    }
-    return commands;
-}
+QStringList envCommands(const ApplyRig& rig) { return rig.backend->commands; }
 
 using Result = std::optional<WaveformEnvApplyResult>;
 auto into(Result& result) { return [&result](const WaveformEnvApplyResult& r) { result = r; }; }
