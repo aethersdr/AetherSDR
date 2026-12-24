@@ -146,6 +146,29 @@ public:
         setDeviceField(device, field, QJsonValue(value));
     }
 
+    // A device whose settings are one object (the passive amplifier).
+    static QJsonObject deviceObject(const QString& device)
+    {
+        return deviceObj(device);
+    }
+
+    static void setDeviceObject(const QString& device, const QJsonObject& value)
+    {
+        QJsonObject root = readObj();
+        root[device] = value;
+        write(root);
+    }
+
+    static void removeDevice(const QString& device)
+    {
+        QJsonObject root = readObj();
+        if (!root.contains(device)) {
+            return;
+        }
+        root.remove(device);
+        write(root);
+    }
+
     static void clearDeviceField(const QString& device, const QString& field)
     {
         QJsonObject root = readObj();

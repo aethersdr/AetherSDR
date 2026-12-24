@@ -4,10 +4,15 @@
 #include "CrossNeedleMeterGeometry.h"
 #include "CrossNeedleRangeSelector.h"
 #include "MeterSmoother.h"
+#include "SharedTxMeterSelection.h"
 
 #include <QElapsedTimer>
+#include <QFont>
 #include <QPixmap>
+#include <QRect>
+#include <QString>
 #include <QTimer>
+#include <QTransform>
 #include <QWidget>
 
 class QPainter;
@@ -59,6 +64,17 @@ class CrossNeedleMeterWidget : public QWidget {
     QString faceThemeId() const;
     const CrossNeedleMeterGeometry &geometry() const { return m_geometry; }
     QString accessibleValueText() const;
+    TxPowerQualifier txPowerQualifier() const { return m_txQualifier; }
+    // The forward unit's text box in widget coordinates, its font (in design
+    // pixels) and the design-to-widget scale, for tests.
+    struct PaintedTextForTest {
+        QRect box;
+        QFont font;
+        qreal scale{1.0};
+    };
+    PaintedTextForTest forwardUnitTextForTest() const;
+    // Design coordinates to widget coordinates, for tests.
+    QTransform designToWidgetForTest() const;
 
   public slots:
     void setTxPowers(float forwardWatts, float reflectedWatts);
@@ -70,6 +86,10 @@ class CrossNeedleMeterWidget : public QWidget {
     void meterSourceChanged();
     void setFaceTheme(FaceTheme theme);
     void setRangeLegendVisible(bool visible);
+    // Marks forward power as an estimated or measured output of an amplifier
+    // with no data link. Reflected power is then unknown: no reflected needle
+    // is drawn and the SWR label reads "No SWR".
+    void setTxPowerQualifier(AetherSDR::TxPowerQualifier qualifier);
 
     // Test fixture used only by the in-process automation bridge. AppletPanel
     // exposes it only when AETHER_AUTOMATION is set; production UI cannot call
@@ -90,6 +110,8 @@ class CrossNeedleMeterWidget : public QWidget {
 
   private:
     QRectF fittedDesignRect() const;
+    QFont unitFont() const;          // the "(W)" units, in design pixels
+    QRectF forwardUnitBox() const;  // design coordinates
     void applyDesignTransform(QPainter &painter) const;
     void rebuildStaticLayer();
     void drawFaceBackground(QPainter &painter, const QRectF &face) const;
@@ -140,6 +162,8 @@ class CrossNeedleMeterWidget : public QWidget {
     double m_rangeMultiplier{10.0};
     bool m_transmitting{false};
     bool m_reflectedPowerMeasured{false};
+    TxPowerQualifier m_txQualifier{TxPowerQualifier::None};
+    QString m_unqualifiedDescription;  // restored when the qualifier is cleared
     bool m_rangeLegendVisible{true};
     bool m_automationFixture{false};
     FaceTheme m_faceTheme{FaceTheme::DarkRoomUplight};

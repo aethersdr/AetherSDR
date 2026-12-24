@@ -16,6 +16,7 @@
 #include <QProcess>
 #include <QSettings>
 
+#include <cmath>
 #include <cstdio>
 #include <memory>
 
@@ -53,6 +54,22 @@ struct Hl2PureSignalBackendTestAccess {
         QObject::disconnect(b.m_pureSignal, nullptr, b.m_pureSignal, nullptr);
         return keyed;
     }
+    static bool wire(Hl2Backend& b)
+    {
+        bool on = false;
+        QMetaObject::invokeMethod(b.m_metis, [&] { on = b.m_metis->pureSignal(); },
+                                  Qt::BlockingQueuedConnection);
+        return on;
+    }
+    static bool controllerMeasureOnly(Hl2Backend& b)
+    {
+        bool on = false;
+        QMetaObject::invokeMethod(b.m_pureSignal, [&] { on = b.m_pureSignal->isMeasureOnly(); },
+                                  Qt::BlockingQueuedConnection);
+        return on;
+    }
+    static void setKeyed(Hl2Backend& b, bool keyed) { b.m_keyed = keyed; }
+    static void window(Hl2Backend& b, const Hl2PsPowerWindow& w) { b.onPureSignalFeedbackWindow(w); }
     static void staleKey(Hl2Backend& b)
     {
         b.m_keyed = true;
@@ -145,6 +162,68 @@ void isolatedRadioAndSchemas()
     check(version == 2 && doc.value("future").toBool() && !doc.contains("enabled"),
           "operator changes do not overwrite a newer schema");
 }
+void measureOnlyState()
+{
+    Hl2Backend b;
+    Access::prepare(b, QStringLiteral("PS-TEST-C"));
+    int defined = 0;
+    int removed = 0;
+    QVector<double> extfwd;
+    QStringList errors;
+    QObject observer;
+    QObject::connect(&b, &IRadioBackend::meterDefined, &observer, [&](const MeterDef& d) {
+        if (d.name == QLatin1String("EXTFWD")) { ++defined; }
+    });
+    QObject::connect(&b, &IRadioBackend::meterRemoved, &observer, [&](int index) {
+        if (index == 16) { ++removed; }
+    });
+    QObject::connect(&b, &IRadioBackend::meterUpdate, &observer, [&](const QString& id, double v) {
+        if (id == QLatin1String("TX:EXTFWD")) { extfwd.append(v); }
+    });
+    QObject::connect(&b, &IRadioBackend::extensionError, &observer,
+                     [&](quint64, const QString& reason) { errors.append(reason); });
+    Access::edge(b, "linkUp");
+    check(defined == 0, "measure: no EXTFWD meter until measuring is asked for");
+    const QVariantMap on{{"on", true}, {"att", 20}, {"portLossDb", 20.7}, {"couplingDb", 54.0}};
+    command(b, QStringLiteral("measure"), on);
+    Access::drain(b);
+    QVariantMap f = Access::fields(b);
+    check(Access::wire(b) && !enabled(b) && f.value("measureOnly").toBool()
+              && f.value("measuring").toBool(),
+          "measure: the PS wire is on, the operator's PureSignal stays off");
+    check(Access::controllerMeasureOnly(b), "measure: the controller is measure-only");
+    check(defined == 1, "measure: the EXTFWD meter is defined");
+    command(b, QStringLiteral("single"), QVariant());
+    check(!errors.isEmpty() && errors.last() == QStringLiteral("PureSignal is off"),
+          "measure: Single is refused, nothing can calibrate");
+    hl2::Hl2PsPowerWindow w;
+    w.peakDbfs = -20.0;
+    w.attDb = 20;
+    Access::window(b, w);
+    check(extfwd.isEmpty(), "measure: nothing is published while unkeyed");
+    Access::setKeyed(b, true);
+    Access::window(b, w);
+    check(extfwd.size() == 1 && std::fabs(extfwd[0] - (-20.0 + 3.0 + 1.0 + 20.7 + 54.0)) < 1e-9,
+          "measure: a keyed window is published in dBm at the amplifier output");
+    w.refusal = hl2::Hl2PsPowerRefusal::AdcOverload;
+    Access::window(b, w);
+    check(extfwd.size() == 1, "measure: a refused window publishes nothing");
+    Access::setKeyed(b, false);
+    command(b, QStringLiteral("enable"), true);
+    Access::drain(b);
+    f = Access::fields(b);
+    check(enabled(b) && !f.value("measureOnly").toBool() && f.value("measuring").toBool()
+              && !Access::controllerMeasureOnly(b),
+          "measure: the operator's PureSignal takes over and keeps measuring");
+    command(b, QStringLiteral("enable"), false);
+    Access::drain(b);
+    check(Access::wire(b) && !enabled(b) && Access::controllerMeasureOnly(b),
+          "measure: PureSignal off falls back to measure-only, the wire stays on");
+    command(b, QStringLiteral("measure"), QVariantMap{{"on", false}});
+    Access::drain(b);
+    check(!Access::wire(b) && !Access::fields(b).value("measuring").toBool() && removed == 1,
+          "measure off: the wire goes off and the EXTFWD meter is withdrawn");
+}
 void fileErrorView()
 {
     Hl2Backend b;
@@ -189,6 +268,7 @@ int main(int argc, char** argv)
                   "persistence child passes");
         }
         isolatedRadioAndSchemas();
+        measureOnlyState();
         fileErrorView();
     }
     if (!failures) { std::puts("hl2_puresignal_state_test: all checks passed"); }

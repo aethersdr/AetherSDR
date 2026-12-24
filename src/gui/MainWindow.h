@@ -103,6 +103,7 @@
 #include "core/Kpa500Connection.h"
 #include "models/Kat500Model.h"
 #include "models/Kxpa100Model.h"
+#include "models/PassiveAmpModel.h"
 #include "core/Kpa1500Connection.h"
 #include "core/RfkitConnection.h"
 #include "core/DxccColorProvider.h"
@@ -982,6 +983,13 @@ private:
     // the new one is built, so no duplicates. Guarded anyway - see the body.
     void wireBackendSeam(AetherSDR::IRadioBackend* backend);
     void wirePureSignalApplet(AetherSDR::IRadioBackend* backend);
+    // The passive amplifier's output measured through the radio's feedback
+    // input, when the backend offers it (hl2.psmeasure).
+    void wirePassiveAmpFeedback(AetherSDR::IRadioBackend* backend);
+    void sendPassiveAmpFeedbackRequest(bool force);
+    QPointer<AetherSDR::IRadioBackend> m_passiveAmpFeedbackBackend;
+    QVector<QMetaObject::Connection> m_passiveAmpFeedbackConnections;
+    QVariantMap m_passiveAmpFeedbackSent;
     void noteBandRecallForPan(const QString& panId);
     void wirePanadapter(PanadapterApplet* applet);
     // Display panel → "Clone to all Pans": every Display setting from `source`
@@ -1534,6 +1542,7 @@ private:
     VkampConnection   m_vkampConn;       // VK3AMP amplifier, TCP control/status + UDP telemetry
     Kat500Model      m_kat500Model;
     Kxpa100Model      m_kxpa100Model;
+    PassiveAmpModel   m_passiveAmpModel;   // external amplifier with no data link
     class Kxpa100RadioAssociation* m_kxpa100Association = nullptr;
     QPointer<class AtuPreTuneDialog> m_kat500PreTuneDialog;
     Kpa500Connection  m_kpa500Conn;      // Elecraft KPA500 amplifier, serial or raw TCP
@@ -1816,6 +1825,9 @@ private:
     QElapsedTimer m_ampRelayTxStamp;
     void applyAmpTxMeters(float watts, float swr, bool fromRelay);
     SharedTxMeterSelection sharedTxMeterSelection();
+    // Marks the shared TX meters as an estimated or measured passive-amplifier
+    // output, or clears the mark.
+    void updatePassiveAmpMeterQualifier();
     SharedTxMeterSource m_sharedTxMeterSource{SharedTxMeterSource::Radio};
 #ifdef Q_OS_LINUX
     EvdevEncoderManager*       m_dialBackend{nullptr};

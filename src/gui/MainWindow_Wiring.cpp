@@ -56,6 +56,8 @@
 #include "AcomApplet.h"
 #include "SpeApplet.h"
 #include "VkampApplet.h"
+#include "PassiveAmpApplet.h"
+#include "PassiveAmpMeterRouting.h"
 #include "Kpa1500Applet.h"
 #include "RfkitApplet.h"
 #include "LpMeterApplet.h"
@@ -2045,6 +2047,8 @@ bool MainWindow::reattachSliceVisualsToPanadapter(SliceModel* s)
 
 void MainWindow::refreshTunerPortFrequency()
 {
+    m_passiveAmpModel.setTxFrequencyMhz(
+        Kxpa100RadioAssociation::effectiveTxFrequencyKhz(&m_radioModel) / 1000.0);
     if (m_appletPanel && m_appletPanel->kxpa100Applet()) {
         m_appletPanel->kxpa100Applet()->setRadioContext(
             m_radioModel.isConnected() ? m_radioModel.nickname() : QString(),
@@ -7141,7 +7145,24 @@ SharedTxMeterSelection MainWindow::sharedTxMeterSelection()
     return selectSharedTxMeters(maxWatts, amplifierActive, kpa500Active,
                                 m_kat500Model.ampKeyBlockConfirmed(),
                                 m_kxpa100Association && m_kxpa100Association->associated()
-                                    && m_kxpa100Model.amplifierMeterEligible());
+                                    && m_kxpa100Model.amplifierMeterEligible(),
+                                m_passiveAmpModel.estimating(),
+                                static_cast<int>(std::ceil(m_passiveAmpModel.meterScaleOnBand())));
+}
+
+void MainWindow::updatePassiveAmpMeterQualifier()
+{
+    if (!m_appletPanel) {
+        return;
+    }
+    TxPowerQualifier qualifier = TxPowerQualifier::None;
+    if (sharedTxMeterSelection().source == SharedTxMeterSource::PassiveAmplifier) {
+        const PassiveAmpEstimate e = m_passiveAmpModel.estimate();
+        qualifier = !e.measured ? TxPowerQualifier::Estimated
+            : e.measuredCalibrated ? TxPowerQualifier::Measured
+                                   : TxPowerQualifier::MeasuredUncalibrated;
+    }
+    m_appletPanel->setMeterTxPowerQualifier(qualifier);
 }
 
 // One owner for amplifier TX meters on the shared readouts (S-Meter,
@@ -7233,8 +7254,25 @@ void MainWindow::wireMeters()
     // (~100 W) and amp (~1500 W) values race into the same widget. (#2927)
     connect(&m_radioModel.meterModel(), &MeterModel::txMetersChanged,
             this, [this](float fwd, float swr, bool swrValid) {
+        m_passiveAmpModel.setRadioForward(fwd, swr, swrValid);
         if (sharedTxMeterSelection().source == SharedTxMeterSource::Amplifier
             || sharedTxMeterSelection().source == SharedTxMeterSource::Kxpa100) {
+            return;
+        }
+        if (sharedTxMeterSelection().source == SharedTxMeterSource::PassiveAmplifier) {
+            // The radio's forward power drives the amplifier. Its SWR is the
+            // amplifier input's; the S-Meter shows none under the qualifier.
+            const PassiveAmpTxReadings tx = passiveAmpTxReadings(
+                m_passiveAmpModel, fwd, m_radioModel.meterModel().fwdPowerInstant());
+            m_appletPanel->setStandardRadioMeterTxValues(
+                tx.displayWatts, tx.swrQualifyingWatts, swrValid ? swr : 1.0f);
+#ifdef HAVE_HIDAPI
+            m_tmate2TxWatts = tx.tmate2Watts;
+            if (m_radioModel.transmitModel().isTransmitting()) {
+                updateTMate2Display();
+                updateTMate2Indicators();
+            }
+#endif
             return;
         }
         // Absent SWR is forwarded as 1.0: RadioSwrValidityFilter downstream
@@ -7258,6 +7296,13 @@ void MainWindow::wireMeters()
                          bool swrValid, bool reflectedPowerMeasured) {
         if (sharedTxMeterSelection().source == SharedTxMeterSource::Amplifier
             || sharedTxMeterSelection().source == SharedTxMeterSource::Kxpa100) {
+            return;
+        }
+        if (sharedTxMeterSelection().source == SharedTxMeterSource::PassiveAmplifier) {
+            // The radio's SWR is the amplifier input's and says nothing about
+            // the antenna, so no reflected needle is derived from it.
+            m_appletPanel->setCrossNeedleDirectionalValues(
+                passiveAmpCrossNeedleWatts(m_passiveAmpModel, fwd), 0.0f, 1.0f, false);
             return;
         }
         // The cross-needle already clamps sub-1.0 values to 1.0 (its rest
@@ -8618,6 +8663,7 @@ void MainWindow::wireMeters()
         m_appletPanel->txApplet()->setPowerScale(radioMaxWatts, integratedAmp);
         m_appletPanel->healthApplet()->setPowerScale(radioMaxWatts, integratedAmp);
         m_appletPanel->setMeterPowerScale(selection.maxWatts, selection.highPowerAmplifier);
+        updatePassiveAmpMeterQualifier();
     };
     connect(&m_kxpa100Model, &Kxpa100Model::statusUpdated, this, updatePowerScale);
     connect(&m_kxpa100Model, &Kxpa100Model::availabilityChanged, this, updatePowerScale);
@@ -8636,6 +8682,46 @@ void MainWindow::wireMeters()
     });
     connect(&m_kat500Model, &Kat500Model::statusUpdated, this, updatePowerScale);
     connect(&m_kat500Model, &Kat500Model::availabilityChanged, this, updatePowerScale);
+
+    // Passive amplifier (no data link): listed under Peripherals, estimated
+    // output on the shared meters while in line on a band it covers.
+    m_passiveAmpModel.loadFromSettings();
+    const auto feedPassiveAmpRadio = [this]() {
+        PassiveAmpRadio radio;
+        if (m_radioModel.isConnected()) {
+            const RadioSettingsScope scope = m_radioModel.settingsScope();
+            radio.family = scope.family();
+            radio.radioId = scope.radioId();
+            radio.name = !m_radioModel.nickname().isEmpty() ? m_radioModel.nickname()
+                : !m_radioModel.model().isEmpty() ? m_radioModel.model() : scope.radioId();
+        }
+        m_passiveAmpModel.setConnectedRadio(radio);
+    };
+    feedPassiveAmpRadio();
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, this, feedPassiveAmpRadio);
+    connect(&m_radioModel, &RadioModel::infoChanged, this, feedPassiveAmpRadio);
+    connect(&m_radioModel.meterModel(), &MeterModel::txPeakChanged, &m_passiveAmpModel,
+            [this](float watts) { m_passiveAmpModel.setRadioForwardInstant(watts); });
+    m_appletPanel->passiveAmpApplet()->setModel(&m_passiveAmpModel);
+    m_appletPanel->setPassiveAmpVisible(m_passiveAmpModel.present());
+    connect(&m_passiveAmpModel, &PassiveAmpModel::stateChanged, this, [this, updatePowerScale]() {
+        m_appletPanel->setPassiveAmpVisible(m_passiveAmpModel.present());
+        updatePowerScale();
+    });
+    connect(&m_passiveAmpModel, &PassiveAmpModel::configChanged, this, updatePowerScale);
+    // TX:EXTFWD is published only from a feedback input today, so its path
+    // figures decide whether the reading is calibrated.
+    connect(&m_radioModel.meterModel(), &MeterModel::externalOutputMeasured, this,
+            [this](float watts) {
+        m_passiveAmpModel.setMeasuredOutput(watts,
+                                            m_passiveAmpModel.config().feedbackCalibrated());
+    });
+    connect(&m_passiveAmpModel, &PassiveAmpModel::configChanged, this,
+            [this]() { sendPassiveAmpFeedbackRequest(false); });
+    connect(&m_passiveAmpModel, &PassiveAmpModel::stateChanged, this,
+            [this]() { sendPassiveAmpFeedbackRequest(false); });
+    connect(&m_passiveAmpModel, &PassiveAmpModel::estimateChanged,
+            this, &MainWindow::updatePassiveAmpMeterQualifier);
     updatePowerScale();
     connect(&m_radioModel.amplifier(), &AmpModel::presenceChanged, this, updatePowerScale);
     connect(&m_radioModel.amplifier(), &AmpModel::stateChanged, this, updatePowerScale);
@@ -9349,6 +9435,109 @@ void MainWindow::announceAntennaChoiceRefused(bool tx)
     showUnsupportedControlNotice();
 }
 
+
+namespace {
+
+bool passiveAmpFeedbackSupported(const RadioCapabilities& caps)
+{
+    return caps.extensionNamespaces.contains(QStringLiteral("hl2"))
+        && caps.extensions.value(QStringLiteral("hl2")).toMap()
+               .value(QStringLiteral("psmeasure")).toInt() == 1;
+}
+
+quint64 nextPassiveAmpFeedbackRequest()
+{
+    // GUI thread only. A range of its own, apart from other extension clients.
+    static quint64 sequence = 0x5041000000000000ULL;   // "PA"
+    return ++sequence;
+}
+
+}  // namespace
+
+void MainWindow::wirePassiveAmpFeedback(IRadioBackend* backend)
+{
+    if (backend && !passiveAmpFeedbackSupported(backend->capabilities())) {
+        backend = nullptr;
+    }
+    if (backend == m_passiveAmpFeedbackBackend.data()) {
+        return;
+    }
+    for (const QMetaObject::Connection& c : std::as_const(m_passiveAmpFeedbackConnections)) {
+        disconnect(c);
+    }
+    m_passiveAmpFeedbackConnections.clear();
+    m_passiveAmpFeedbackSent.clear();
+    m_passiveAmpFeedbackBackend = backend;
+    PassiveAmpModel::FeedbackMeasure state;
+    if (backend) {
+        state.available = true;
+        const QPointer<IRadioBackend> source = backend;
+        const auto onFields = [this](const QVariantMap& f) {
+                PassiveAmpModel::FeedbackMeasure s = m_passiveAmpModel.feedbackMeasure();
+                s.available = true;
+                s.measuring = f.value(QStringLiteral("measuring"), s.measuring).toBool();
+                s.attMin = f.value(QStringLiteral("attMin"), s.attMin).toInt();
+                s.attMax = f.value(QStringLiteral("attMax"), s.attMax).toInt();
+                if (s.measuring) {
+                    s.reason.clear();
+                } else if (f.contains(QStringLiteral("unavailableReason"))) {
+                    s.reason = f.value(QStringLiteral("unavailableReason")).toString();
+                }
+                m_passiveAmpModel.setFeedbackMeasure(s);
+        };
+        m_passiveAmpFeedbackConnections.append(connect(backend, &IRadioBackend::extensionStatus,
+            this, [this, source, onFields](const QString& ns, const QString& kind,
+                                           const QVariantMap& f) {
+                if (source && source == m_passiveAmpFeedbackBackend
+                    && ns == QLatin1String("hl2") && kind == QLatin1String("puresignal")) {
+                    onFields(f);
+                }
+            }));
+        m_passiveAmpFeedbackConnections.append(connect(backend, &IRadioBackend::extensionResult,
+            this, [this, source, onFields](quint64 id, const QVariant& value) {
+                if (source && source == m_passiveAmpFeedbackBackend
+                    && (id >> 48) == (0x5041000000000000ULL >> 48)) {
+                    onFields(value.toMap());
+                }
+            }));
+        m_passiveAmpFeedbackConnections.append(connect(backend, &IRadioBackend::extensionError,
+            this, [this, source](quint64 id, const QString& reason) {
+                if (!source || source != m_passiveAmpFeedbackBackend
+                    || (id >> 48) != (0x5041000000000000ULL >> 48)) {
+                    return;
+                }
+                PassiveAmpModel::FeedbackMeasure s = m_passiveAmpModel.feedbackMeasure();
+                s.measuring = false;
+                s.reason = reason;
+                m_passiveAmpModel.setFeedbackMeasure(s);
+            }));
+        m_passiveAmpFeedbackConnections.append(connect(backend, &QObject::destroyed, this, [this] {
+            wirePassiveAmpFeedback(nullptr);
+        }));
+        m_passiveAmpFeedbackConnections.append(connect(backend, &IRadioBackend::connected, this,
+            [this] { sendPassiveAmpFeedbackRequest(true); }));
+    }
+    m_passiveAmpModel.setFeedbackMeasure(state);
+    if (m_passiveAmpModel.estimate().measured) {
+        m_passiveAmpModel.clearMeasuredOutput();
+    }
+    sendPassiveAmpFeedbackRequest(true);
+}
+
+void MainWindow::sendPassiveAmpFeedbackRequest(bool force)
+{
+    IRadioBackend* backend = m_passiveAmpFeedbackBackend.data();
+    if (!backend) {
+        return;
+    }
+    const QVariantMap request = m_passiveAmpModel.feedbackMeasureRequest();
+    if (!force && request == m_passiveAmpFeedbackSent) {
+        return;
+    }
+    m_passiveAmpFeedbackSent = request;
+    backend->invokeExtension(QStringLiteral("hl2"), QStringLiteral("puresignal.measure"),
+                             nextPassiveAmpFeedbackRequest(), request);
+}
 
 void MainWindow::wirePureSignalApplet(IRadioBackend* backend)
 {

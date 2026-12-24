@@ -1,0 +1,776 @@
+// Passive amplifier (no data link) on screen: the Peripherals form (a preset
+// fills it, an edited figure makes it Manual configuration, an edited gain is the user's),
+// the Amplifiers applet (estimate, gain provenance, warnings, in-line toggle,
+// accessible names that follow the text), and the shared TX meters marking
+// power as estimated and SWR as the amplifier input's. Offscreen, no radio.
+//
+// Run:  QT_QPA_PLATFORM=offscreen ./build/passive_amp_gui_test
+
+#include "TestSettingsProfile.h"
+#include "core/AppSettings.h"
+#include "gui/CrossNeedleMeterGeometry.h"
+#include "gui/CrossNeedleMeterWidget.h"
+#include "gui/PassiveAmpApplet.h"
+#include "gui/PassiveAmpMeterRouting.h"
+#include "gui/PassiveAmpSettingsWidget.h"
+#include "gui/SMeterGeometry.h"
+#include "gui/SMeterWidget.h"
+#include "gui/SharedTxMeterSelection.h"
+#include "models/PassiveAmpModel.h"
+
+#include <QAccessible>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFont>
+#include <QImage>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPainter>
+#include <QPushButton>
+#include <QRect>
+#include <QSpinBox>
+#include <QTest>
+#include <QTransform>
+#include <QVector>
+#include <QtMath>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <utility>
+
+using namespace AetherSDR;
+
+namespace {
+
+int g_failed = 0;
+
+void report(const char* name, bool ok, const std::string& detail = {})
+{
+    std::printf("%s %-72s %s\n", ok ? "[ OK ]" : "[FAIL]", name, detail.c_str());
+    if (!ok) {
+        ++g_failed;
+    }
+}
+
+QList<QObject*> g_nameChanged;
+
+void recordAccessibility(QAccessibleEvent* event)
+{
+    if (event->type() == QAccessible::NameChanged) {
+        g_nameChanged.append(event->object());
+    }
+}
+
+QLabel* label(QWidget* root, const char* name)
+{
+    return root->findChild<QLabel*>(QLatin1String(name));
+}
+
+void settingsForm()
+{
+    PassiveAmpModel model;
+    model.setPresent(true);
+    QString error;
+    const QVector<PassiveAmpPreset> presets = PassiveAmpSettingsWidget::bundledPresets(&error);
+    report("form: bundled presets load", !presets.isEmpty() && error.isEmpty(), error.toStdString());
+    PassiveAmpSettingsWidget form(&model, presets);
+
+    report("form: Manual configuration is the first preset entry",
+           form.presetCombo()->itemText(0) == QStringLiteral("Manual configuration")
+           && form.presetCombo()->count() == presets.size() + 1);
+
+    form.presetCombo()->setCurrentIndex(form.presetCombo()->findData(QStringLiteral("60dbm-100w-hf6m")));
+    const PassiveAmpConfig& c = model.config();
+    report("form: selecting the preset fills the fields",
+           form.nominalSpin()->value() == 100.0 && form.maxOutputSpin()->value() == 125.0
+           && form.maxInputSpin()->value() == 5.0 && form.gainSpin()->value() == 14.0);
+    report("form: selecting the preset writes the model",
+           c.presetId == QStringLiteral("60dbm-100w-hf6m") && c.nominalWatts == 100.0
+           && c.defaultGain.source == PassiveAmpGainSource::Datasheet);
+    QLabel* gainNote = label(&form, "passiveAmpGainNote");
+    report("form: preset gain is shown as uncalibrated",
+           gainNote && gainNote->text().contains(QStringLiteral("uncalibrated")),
+           gainNote ? gainNote->text().toStdString() : std::string());
+    QLabel* provenance = label(&form, "passiveAmpProvenance");
+    report("form: provenance of the preset is shown",
+           provenance && provenance->text().contains(QStringLiteral("datasheet")));
+
+    form.nominalSpin()->setValue(90.0);
+    report("form: editing a figure switches to Manual configuration",
+           form.presetCombo()->currentIndex() == 0 && model.config().presetId.isEmpty()
+           && model.config().nominalWatts == 90.0);
+    report("form: editing a non-gain figure leaves the gain uncalibrated",
+           model.config().defaultGain.source == PassiveAmpGainSource::Datasheet);
+
+    form.gainSpin()->setValue(13.2);
+    report("form: an edited gain is the user's, dated today",
+           model.config().defaultGain.source == PassiveAmpGainSource::User
+           && model.config().defaultGain.date == QDate::currentDate()
+           && std::fabs(model.config().defaultGain.db - 13.2) < 1e-9);
+    report("form: no longer uncalibrated after the edit",
+           !gainNote->text().contains(QStringLiteral("uncalibrated")));
+
+    form.bandGainSpin(QStringLiteral("6m"))->setValue(10.0);
+    report("form: per-band gain is stored with its provenance",
+           model.config().bandGain.value(QStringLiteral("6m")).db == 10.0
+           && model.config().bandGain.value(QStringLiteral("6m")).source == PassiveAmpGainSource::User);
+    form.bandGainSpin(QStringLiteral("6m"))->setValue(0.0);
+    report("form: Default removes the per-band gain",
+           !model.config().bandGain.contains(QStringLiteral("6m")));
+
+    form.bandNominalSpin(QStringLiteral("6m"))->setValue(80.0);
+    report("form: per-band nominal is stored",
+           model.config().bandNominalWatts.value(QStringLiteral("6m")) == 80.0
+           && model.config().presetId.isEmpty());
+    form.bandNominalSpin(QStringLiteral("6m"))->setValue(0.0);
+    report("form: Default removes the per-band nominal",
+           !model.config().bandNominalWatts.contains(QStringLiteral("6m")));
+
+    form.bandCoveredCheck(QStringLiteral("40m"))->setChecked(false);
+    report("form: unchecking a band marks it not covered",
+           model.config().uncoveredBands.contains(QStringLiteral("40m"))
+           && !form.bandGainSpin(QStringLiteral("40m"))->isEnabled());
+
+    form.presetCombo()->setCurrentIndex(1);
+    form.maxOutputSpin()->setValue(50.0);
+    QLabel* validity = label(&form, "passiveAmpValidity");
+    report("form: maximum below nominal is explained",
+           validity && !validity->text().isEmpty() && !validity->isHidden());
+}
+
+void presetName()
+{
+    PassiveAmpModel model;
+    model.setPresent(true);
+    PassiveAmpSettingsWidget form(&model, PassiveAmpSettingsWidget::bundledPresets());
+    QComboBox* combo = form.presetCombo();
+    combo->setCurrentIndex(combo->findData(QStringLiteral("xiegu-xpa125b")));
+    report("preset name: the first preset fills the name",
+           model.config().name == QStringLiteral("Xiegu XPA125B"));
+    combo->setCurrentIndex(combo->findData(QStringLiteral("rmitaly-hla305v")));
+    report("preset name: switching presets replaces a preset-filled name",
+           model.config().name == QStringLiteral("RM Italy HLA305V")
+           && form.nameEdit()->text() == QStringLiteral("RM Italy HLA305V"),
+           model.config().name.toStdString());
+    form.nameEdit()->setText(QStringLiteral("Shack PA"));
+    emit form.nameEdit()->editingFinished();
+    combo->setCurrentIndex(combo->findData(QStringLiteral("xiegu-xpa125b")));
+    report("preset name: a user-typed name is kept across presets",
+           model.config().name == QStringLiteral("Shack PA")
+           && model.config().presetId == QStringLiteral("xiegu-xpa125b"),
+           model.config().name.toStdString());
+}
+
+void radioBindingForm()
+{
+    PassiveAmpModel model;
+    model.setConfig(PassiveAmpConfig{});
+    const PassiveAmpRadio hl2{QStringLiteral("hl2"), QStringLiteral("00:1C:C0:A2:13:DD"),
+                              QStringLiteral("HL2 bench")};
+    const PassiveAmpRadio flex{QStringLiteral("flex"), QStringLiteral("1234"), QStringLiteral("FLEX-6600")};
+    model.setConnectedRadio(hl2);
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.3, true);
+    PassiveAmpSettingsWidget form(&model, {});
+    report("radio: the form names the radio it is set up for",
+           form.radioLabel()->text() == QStringLiteral("Set up for HL2 bench.")
+           && !form.bindRadioButton()->isEnabled(), form.radioLabel()->text().toStdString());
+
+    PassiveAmpApplet applet;
+    applet.setModel(&model);
+    model.setConnectedRadio(flex);
+    QLabel* output = label(&applet, "passiveAmpOutput");
+    report("radio: the applet says which radio it is set up for",
+           output->text().contains(QStringLiteral("Set up for HL2 bench"))
+           && label(&applet, "passiveAmpDrive")->isHidden(), output->text().toStdString());
+    report("radio: the form offers to move it to the connected radio",
+           form.radioLabel()->text().contains(QStringLiteral("FLEX-6600"))
+           && form.bindRadioButton()->isEnabled());
+    form.bindRadioButton()->click();
+    report("radio: moving it binds the connected radio",
+           model.config().radio == flex && model.estimating()
+           && !form.bindRadioButton()->isEnabled());
+}
+
+void formText()
+{
+    PassiveAmpModel model;
+    model.setPresent(true);
+    PassiveAmpSettingsWidget form(&model, {});
+    QLabel* intro = label(&form, "passiveAmpIntro");
+    const QString text = intro ? intro->text() : QString();
+    report("form: the intro names the EST label and warns it cannot detect a fault",
+           text.contains(QStringLiteral("cannot detect a faulty, bypassed, standby or tripped amplifier"))
+           && text.contains(QStringLiteral("wrong band filter"))
+           && text.contains(QStringLiteral("failed antenna"))
+           && text.contains(QStringLiteral("inline meter after the amplifier"))
+           && text.contains(QStringLiteral("TX meters labelled EST")),
+           text.toStdString());
+    report("form: the intro no longer says the reading looks like any other",
+           !text.contains(QStringLiteral("looks like any other")));
+    QLabel* band = label(&form, "passiveAmpBandHeader_0");
+    QLabel* gain = label(&form, "passiveAmpBandHeader_1");
+    QLabel* nominal = label(&form, "passiveAmpBandHeader_2");
+    report("form: the band grid has visible column headers",
+           band && gain && nominal && band->text() == QStringLiteral("Band covered")
+           && gain->text() == QStringLiteral("Gain") && nominal->text() == QStringLiteral("Nominal output"));
+}
+
+void meterScale()
+{
+    PassiveAmpModel model;
+    PassiveAmpConfig c;
+    c.nominalWatts = 100.0;
+    c.maxOutputWatts = 125.0;
+    model.setConfig(c);
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    const SharedTxMeterSelection selection = selectSharedTxMeters(
+        5, false, false, false, false, true, static_cast<int>(std::ceil(model.meterScaleOnBand())));
+    SMeterWidget arc;
+    arc.setPowerScale(selection.maxWatts, selection.highPowerAmplifier);
+    const float arcEnd = arc.property("txPowerScaleMaxWatts").toFloat();
+    report("S-meter: the arc holds the amplifier's maximum output, not only its nominal",
+           arcEnd >= 125.0f, std::to_string(arcEnd));
+    model.clearSettings();
+}
+
+void routing()
+{
+    PassiveAmpModel model;
+    PassiveAmpConfig c;
+    c.defaultGain = {14.0, PassiveAmpGainSource::Datasheet, QDate()};
+    model.setConfig(c);
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(0.002, 1.5, true);
+
+    const PassiveAmpTxReadings tx = passiveAmpTxReadings(model, 0.002f, 0.002f);
+    report("routing: S-Meter shows the amplifier output",
+           std::fabs(tx.displayWatts - 0.002f * std::pow(10.0f, 1.4f)) < 1e-6f);
+    report("routing: S-Meter SWR is qualified on the radio's own power",
+           tx.swrQualifyingWatts == 0.002f, std::to_string(tx.swrQualifyingWatts));
+    model.setRadioForward(4.0, 1.5, true);
+    const PassiveAmpTxReadings driven = passiveAmpTxReadings(model, 4.0f, 4.5f);
+    report("routing: TMate 2 shows the radio's measured forward power, not the estimate",
+           driven.tmate2Watts == 4.0f && driven.displayWatts > 50.0f,
+           std::to_string(driven.tmate2Watts) + " vs estimate " + std::to_string(driven.displayWatts));
+    model.setRadioForward(0.002, 1.5, true);
+    SMeterWidget sMeter;
+    sMeter.setTransmitting(true);
+    sMeter.setRadioTxMeters(tx.displayWatts, tx.swrQualifyingWatts, 3.0f);
+    report("routing: 2 mW from the radio does not qualify the SWR",
+           sMeter.property("txSwrForwardWatts").toFloat() == 0.002f
+           && sMeter.property("txSwr").toFloat() == 1.0f,
+           std::to_string(sMeter.property("txSwr").toFloat()));
+
+    model.setRadioForward(1.0, 1.5, true);
+    report("routing: cross-needle takes the raw sample through the estimate",
+           std::fabs(passiveAmpCrossNeedleWatts(model, 4.0f) - 4.0f * std::pow(10.0f, 1.4f)) < 1e-3f,
+           std::to_string(passiveAmpCrossNeedleWatts(model, 4.0f)));
+}
+
+void applet()
+{
+    PassiveAmpModel model;
+    PassiveAmpConfig c;
+    c.name = QStringLiteral("Test PA");
+    c.defaultGain = {14.0, PassiveAmpGainSource::Datasheet, QDate()};
+    model.setConfig(c);
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.3, true);
+
+    PassiveAmpApplet applet;
+    applet.setModel(&model);
+    QLabel* output = label(&applet, "passiveAmpOutput");
+    report("applet: the visible text says the output is estimated",
+           output->text() == QStringLiteral("Estimated output 100 W"), output->text().toStdString());
+    report("applet: tooltip and description say it is calculated, with the gain's source",
+           output->toolTip() == output->accessibleDescription()
+           && output->toolTip().contains(QStringLiteral("not measured"))
+           && output->toolTip().contains(QStringLiteral("datasheet")),
+           output->toolTip().toStdString());
+    report("applet: output's accessible name follows its text",
+           output->accessibleName() == output->text());
+    QLabel* gain = label(&applet, "passiveAmpGain");
+    report("applet: gain on the band, provenance in the tooltip",
+           gain->text() == QStringLiteral("Gain on 40m: 14.0 dB")
+           && gain->toolTip().contains(QStringLiteral("datasheet, not measured"))
+           && gain->accessibleDescription() == gain->toolTip(),
+           gain->text().toStdString());
+    QLabel* swr = label(&applet, "passiveAmpSwr");
+    report("applet: SWR is labelled as the radio's input SWR",
+           swr->text() == QStringLiteral("Radio input SWR 1.30")
+           && swr->toolTip().contains(QStringLiteral("amplifier input"))
+           && swr->accessibleDescription() == swr->toolTip(), swr->text().toStdString());
+
+    g_nameChanged.clear();
+    model.setRadioForward(6.0, 1.3, true);
+    QLabel* warning = label(&applet, "passiveAmpWarning");
+    report("applet: drive above the maximum input is warned",
+           warning->text().contains(QStringLiteral("maximum input")));
+    report("applet: saturation is warned",
+           warning->text().contains(QStringLiteral("Saturated")));
+    report("applet: a changed value is announced", g_nameChanged.contains(output)
+           && g_nameChanged.contains(warning));
+
+    auto* inLine = applet.findChild<QPushButton*>(QStringLiteral("passiveAmpInLine"));
+    report("applet: in-line toggle has an accessible name",
+           inLine && !inLine->accessibleName().isEmpty() && inLine->isChecked());
+    inLine->setChecked(false);
+    report("applet: Bypass reaches the model", !model.config().inLine && !model.estimating());
+    report("applet: bypassed shows no estimate",
+           output->text() == QStringLiteral("No output reading: Bypassed")
+           && output->toolTip().isEmpty() && inLine->text() == QStringLiteral("Bypass"));
+    model.setInLine(true);
+    report("applet: model state drives the toggle", inLine->isChecked());
+
+    model.setMeasuredOutput(88.0);
+    report("applet: a fresh measurement reads plain, measured in the tooltip",
+           output->text() == QStringLiteral("Output 88 W")
+           && output->toolTip().startsWith(QStringLiteral("Measured"))
+           && output->accessibleDescription() == output->toolTip(), output->text().toStdString());
+    report("applet: a calibrated measurement does not say uncalibrated",
+           !output->toolTip().contains(QStringLiteral("uncalibrated")));
+    model.setMeasuredOutput(87.0, false);
+    report("applet: an uncalibrated measurement says so",
+           output->text() == QStringLiteral("Output 87 W")
+           && output->toolTip().contains(QStringLiteral("uncalibrated"))
+           && output->accessibleDescription() == output->toolTip());
+}
+
+// Bounding box of the pixels that differ; empty when the images match.
+QRect differingPixels(const QImage& a, const QImage& b)
+{
+    if (a.size() != b.size()) {
+        return QRect(QPoint(0, 0), a.size());
+    }
+    QRect box;
+    for (int y = 0; y < a.height(); ++y) {
+        for (int x = 0; x < a.width(); ++x) {
+            if (a.pixel(x, y) != b.pixel(x, y)) {
+                box |= QRect(x, y, 1, 1);
+            }
+        }
+    }
+    return box;
+}
+
+// Points (widget coordinates) where `a` and `b` differ, each checked with its
+// one-pixel neighbourhood on the images' pixel grid.
+int differingNear(const QImage& a, const QImage& b, const QVector<QPointF>& points)
+{
+    const qreal dpr = a.devicePixelRatio();
+    int count = 0;
+    for (const QPointF& point : points) {
+        const int cx = qRound(point.x() * dpr);
+        const int cy = qRound(point.y() * dpr);
+        bool differs = false;
+        for (int y = cy - 1; y <= cy + 1 && !differs; ++y) {
+            for (int x = cx - 1; x <= cx + 1 && !differs; ++x) {
+                differs = a.valid(x, y) && b.valid(x, y) && a.pixel(x, y) != b.pixel(x, y);
+            }
+        }
+        count += differs ? 1 : 0;
+    }
+    return count;
+}
+
+// Points on the segment from `from` to `to`, between fractions 0.5 and 0.95.
+QVector<QPointF> pointsAlong(const QPointF& from, const QPointF& to)
+{
+    QVector<QPointF> points;
+    for (double t = 0.5; t <= 0.951; t += 0.05) {
+        points.append(from + t * (to - from));
+    }
+    return points;
+}
+
+// Differing pixels of `a` and `b` outside `excluded` (image pixels).
+int differingOutside(const QImage& a, const QImage& b, const QRect& excluded)
+{
+    int count = 0;
+    for (int y = 0; y < a.height(); ++y) {
+        for (int x = 0; x < a.width(); ++x) {
+            if (!excluded.contains(x, y) && a.pixel(x, y) != b.pixel(x, y)) {
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
+std::string rectText(const QRect& r)
+{
+    return std::to_string(r.x()) + "," + std::to_string(r.y()) + " " + std::to_string(r.width()) + "x"
+        + std::to_string(r.height());
+}
+
+// Ink box of `text` drawn in `font` at `scale` (design to widget) on a `dpr`
+// image, the way the meters paint text.
+QRect inkInFont(const QFont& font, qreal scale, qreal dpr, const QString& text)
+{
+    QImage blank(qCeil(200 * dpr), qCeil(200 * dpr), QImage::Format_ARGB32_Premultiplied);
+    blank.setDevicePixelRatio(dpr);
+    blank.fill(Qt::black);
+    QImage drawn = blank;
+    {
+        QPainter painter(&drawn);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setRenderHint(QPainter::TextAntialiasing, true);
+        painter.scale(scale, scale);
+        painter.setFont(font);
+        painter.setPen(Qt::white);
+        painter.drawText(QPointF(20.0 / scale, 150.0 / scale), text);
+    }
+    return differingPixels(blank, drawn);
+}
+
+// Distance between the mean colours of `a` and `b` over `box`, in 0-255 levels.
+double meanColourDistance(const QImage& a, const QImage& b, const QRect& box)
+{
+    double dr = 0.0, dg = 0.0, db = 0.0;
+    for (int y = box.top(); y <= box.bottom(); ++y) {
+        for (int x = box.left(); x <= box.right(); ++x) {
+            const QRgb pa = a.pixel(x, y);
+            const QRgb pb = b.pixel(x, y);
+            dr += qRed(pa) - qRed(pb);
+            dg += qGreen(pa) - qGreen(pb);
+            db += qBlue(pa) - qBlue(pb);
+        }
+    }
+    const double n = std::max(1, box.width() * box.height());
+    return std::sqrt(dr * dr + dg * dg + db * db) / n;
+}
+
+// The label must read at a glance: the old grey mark measured about 10 levels,
+// the EST label 72 to 152 on every face theme at docked size. 40 rejects a faint one.
+constexpr double kLabelContrast = 40.0;
+
+// The label (image pixels where the estimated face differs from the plain one)
+// against the text it qualifies: it ends where the text starts, lies in the
+// text's line (it may rise half a line above it), its ink is at least as tall
+// as a capital W in the text's font, and its box differs from the plain face by
+// kLabelContrast in mean colour.
+template <typename PaintedText>
+bool labelBeforeText(const QRect& label, const PaintedText& text, qreal scale, const QImage& plain,
+                     const QImage& marked, std::string* detail)
+{
+    const qreal dpr = plain.devicePixelRatio();
+    const QRect box(qFloor(text.box.left() * dpr), qFloor(text.box.top() * dpr),
+                    qCeil(text.box.width() * dpr), qCeil(text.box.height() * dpr));
+    const QRect capital = inkInFont(text.font, scale, dpr, QStringLiteral("W"));
+    const int slack = qCeil(dpr);  // antialiasing reaches a pixel past the glyph box
+    const double contrast = label.isEmpty() ? 0.0 : meanColourDistance(plain, marked, label);
+    *detail = "label " + rectText(label) + " text " + rectText(box) + " capital W height "
+        + std::to_string(capital.height()) + " contrast " + std::to_string(qRound(contrast))
+        + " face " + std::to_string(plain.width()) + "x" + std::to_string(plain.height());
+    return !label.isEmpty() && !box.isEmpty() && !capital.isEmpty()
+        && label.right() <= box.left() + slack && label.left() >= box.left() - 4 * box.height()
+        && label.top() >= box.top() - box.height() / 2 && label.bottom() <= box.bottom() + slack
+        && label.height() + slack >= capital.height() && contrast >= kLabelContrast;
+}
+
+void meters()
+{
+    SMeterWidget sMeter;
+    sMeter.setTransmitting(true);
+    sMeter.setTxMode(QStringLiteral("Power"));
+    sMeter.setTxMeters(100.0f, 1.3f);
+    report("S-meter: plain power without a passive amplifier",
+           sMeter.accessibleValueText() == QStringLiteral("Transmit power, 100 watts"));
+    sMeter.resize(300, 120);
+    sMeter.ensurePolished();
+    const QImage plain = sMeter.grab().toImage();
+    sMeter.setTxPowerQualifier(TxPowerQualifier::Estimated);
+    report("S-meter: power marked as estimated in tooltip and description",
+           sMeter.accessibleValueText().contains(QStringLiteral("estimated amplifier output"))
+           && sMeter.toolTip().contains(QStringLiteral("not measured"))
+           && sMeter.accessibleDescription() == sMeter.toolTip());
+    const QImage estimated = sMeter.grab().toImage();
+    const QRect sMark = differingPixels(plain, estimated);
+    report("S-meter: an estimate is marked on the face", !sMark.isEmpty());
+    std::string sMarkDetail;
+    const bool sMarkPlaced =
+        labelBeforeText(sMark, sMeter.txValueTextForTest(), 1.0, plain, estimated, &sMarkDetail);
+    report("S-meter: an EST label as tall as the readout, before the watts", sMarkPlaced, sMarkDetail);
+    // Docked width, every face theme: the label reads on each.
+    {
+        SMeterWidget docked;
+        docked.setTransmitting(true);
+        docked.setTxMode(QStringLiteral("Power"));
+        docked.setTxMeters(100.0f, 1.3f);
+        docked.resize(252, docked.sizeHint().height());
+        docked.ensurePolished();
+        for (const auto& [theme, name] :
+             {std::pair{AnalogMeterFaceTheme::AetherDefault, "AetherDefault"},
+              std::pair{AnalogMeterFaceTheme::ClassicWarm, "ClassicWarm"},
+              std::pair{AnalogMeterFaceTheme::DarkRoomUplight, "DarkRoomUplight"},
+              std::pair{AnalogMeterFaceTheme::GraphiteDark, "GraphiteDark"}}) {
+            docked.setFaceTheme(theme);
+            docked.setTxPowerQualifier(TxPowerQualifier::None);
+            const QImage themePlain = docked.grab().toImage();
+            docked.setTxPowerQualifier(TxPowerQualifier::Estimated);
+            const QImage themeEstimated = docked.grab().toImage();
+            std::string detail;
+            const bool placed = labelBeforeText(differingPixels(themePlain, themeEstimated),
+                                                docked.txValueTextForTest(), 1.0, themePlain,
+                                                themeEstimated, &detail);
+            report((std::string("S-meter, docked, ") + name + ": the EST label reads").c_str(), placed,
+                   detail);
+        }
+    }
+    sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
+    report("S-meter: a measured reading paints exactly as a plain one",
+           sMeter.grab().toImage() == plain);
+    sMeter.setTxPowerQualifier(TxPowerQualifier::None);
+    report("S-meter: clearing the qualifier paints exactly as before",
+           sMeter.grab().toImage() == plain);
+    sMeter.setTxPowerQualifier(TxPowerQualifier::Estimated);
+    sMeter.setTxMode(QStringLiteral("SWR"));
+    report("S-meter: no SWR is announced under the qualifier",
+           sMeter.accessibleValueText().contains(QStringLiteral("SWR not shown"))
+           && !sMeter.accessibleValueText().contains(QStringLiteral("1.3")),
+           sMeter.accessibleValueText().toStdString());
+    // Input SWR 1.0 against 2.5: with the qualifier the face must not tell
+    // them apart; without it (the control) the needle and number must.
+    // 2 s is eleven release time constants: the needle has snapped to its target.
+    const auto swrFace = [&sMeter](float swr) {
+        sMeter.setTxMeters(100.0f, swr);
+        QTest::qWait(2000);
+        return sMeter.grab().toImage();
+    };
+    const bool swrHiddenWhenQualified = swrFace(1.0f) == swrFace(2.5f);
+    sMeter.setTxPowerQualifier(TxPowerQualifier::None);
+    const bool swrShownWhenPlain = swrFace(1.0f) != swrFace(2.5f);
+    sMeter.setTxPowerQualifier(TxPowerQualifier::Estimated);
+    report("S-meter: the face shows no SWR under the qualifier", swrHiddenWhenQualified);
+    report("S-meter: the face shows the SWR without it (control)", swrShownWhenPlain);
+    // An SWR that is not shown must not read 1:1: no needle on the printed "1".
+    // The needle is at rest before each grab, so a settling needle cannot pass.
+    sMeter.setTxPowerQualifier(TxPowerQualifier::None);
+    const QImage swrOneToOne = swrFace(1.0f);
+    sMeter.setTxPowerQualifier(TxPowerQualifier::Estimated);
+    const QImage swrUnknown = swrFace(1.0f);
+    sMeter.setTxPowerQualifier(TxPowerQualifier::None);
+    const QImage swrHigh = swrFace(2.5f);
+    sMeter.setTxPowerQualifier(TxPowerQualifier::Estimated);
+    const SMeterGeometry& sGeometry = sMeter.geometry();
+    const QSizeF sSize(sMeter.size());
+    const SMeterGeometry::Layout sLayout = sGeometry.layoutFor(sSize);
+    const QVector<QPointF> restNeedle = pointsAlong(
+        QPointF(sLayout.centerX, sLayout.needlePivotY),
+        sGeometry.needleTip(sSize, sGeometry.scaleFraction(sGeometry.swrScale,
+                                                          sGeometry.swrScale.minimum)));
+    const int restNeedleControl = differingNear(swrOneToOne, swrHigh, restNeedle);
+    report("S-meter: the 1:1 needle lies on the sampled points (control)", restNeedleControl >= 3,
+           std::to_string(restNeedleControl));
+    const int restNeedleGone = differingNear(swrOneToOne, swrUnknown, restNeedle);
+    report("S-meter: under the qualifier no needle rests on the SWR scale's 1",
+           restNeedleGone >= restNeedleControl - 1, std::to_string(restNeedleGone));
+    sMeter.setTxMeters(100.0f, 1.3f);
+    sMeter.setTxMode(QStringLiteral("Power"));
+    sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
+    report("S-meter: power marked as measured",
+           sMeter.accessibleValueText().contains(QStringLiteral("measured amplifier output")));
+    report("S-meter: a calibrated measurement does not say uncalibrated",
+           !sMeter.toolTip().contains(QStringLiteral("uncalibrated")));
+    sMeter.setTxPowerQualifier(TxPowerQualifier::MeasuredUncalibrated);
+    report("S-meter: an uncalibrated measurement says so in value, tooltip and description",
+           sMeter.accessibleValueText().contains(QStringLiteral("uncalibrated"))
+           && sMeter.toolTip().contains(QStringLiteral("uncalibrated"))
+           && sMeter.toolTip().contains(QStringLiteral("sampler coupling"))
+           && sMeter.accessibleDescription() == sMeter.toolTip());
+    {
+        const QImage measuredUncal = sMeter.grab().toImage();
+        sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
+        report("S-meter: no estimate mark on an uncalibrated measurement",
+               sMeter.grab().toImage() == measuredUncal);
+    }
+    sMeter.setTxPowerQualifier(TxPowerQualifier::None);
+    report("S-meter: mark cleared with the source",
+           sMeter.accessibleValueText() == QStringLiteral("Transmit power, 100 watts")
+           && sMeter.toolTip().isEmpty() && sMeter.accessibleDescription().isEmpty());
+
+    CrossNeedleMeterWidget cross;
+    cross.setTransmitting(true);
+    cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
+    report("cross-needle: forward marked as estimated output, no reflected or SWR",
+           cross.accessibleValueText().contains(QStringLiteral("estimated amplifier output"))
+           && cross.accessibleValueText().contains(QStringLiteral("reflected power and SWR not shown"))
+           && cross.toolTip().contains(QStringLiteral("not measured"))
+           && cross.accessibleDescription() == cross.toolTip());
+    // An input SWR of 3 must not raise the reflected needle on the
+    // amplifier's scale; without the qualifier (the control) it must.
+    cross.resize(400, 240);
+    cross.ensurePolished();
+    cross.setDownRangeHoldMs(1);  // the range settles inside each wait
+    const auto crossFace = [&cross](float swr) {
+        cross.setTxMeters(80.0f, swr);
+        QTest::qWait(1000);
+        return cross.grab().toImage();
+    };
+    const QImage qualifiedFace = crossFace(1.0f);
+    const bool reflectedHiddenWhenQualified = qualifiedFace == crossFace(3.0f);
+    cross.setTxPowerQualifier(TxPowerQualifier::None);
+    const bool reflectedShownWhenPlain = crossFace(1.0f) != crossFace(3.0f);
+    report("cross-needle: no reflected needle from the input SWR", reflectedHiddenWhenQualified);
+    report("cross-needle: reflected needle follows SWR without it (control)",
+           reflectedShownWhenPlain);
+    cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
+    QTest::qWait(1000);
+    report("cross-needle: the qualifier parks a reflected needle already up",
+           cross.grab().toImage() == qualifiedFace);
+    // The reflected needle is at rest before each 1:1 grab, so a settling needle cannot pass.
+    cross.setTxPowerQualifier(TxPowerQualifier::None);
+    const QImage crossPlain = crossFace(1.0f);
+    cross.setTxPowerQualifier(TxPowerQualifier::Measured);
+    const QImage crossMeasured = crossFace(1.0f);
+    cross.setTxPowerQualifier(TxPowerQualifier::MeasuredUncalibrated);
+    report("cross-needle: an uncalibrated measurement paints as a measured one, says so",
+           crossFace(1.0f) == crossMeasured
+           && cross.accessibleValueText().contains(QStringLiteral("uncalibrated"))
+           && cross.toolTip().contains(QStringLiteral("uncalibrated"))
+           && cross.accessibleDescription() == cross.toolTip());
+    cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
+    const QImage crossEstimated = crossFace(1.0f);
+    cross.setTxPowerQualifier(TxPowerQualifier::None);
+    const QImage crossPlainHigh = crossFace(3.0f);
+    cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
+    // Measured and estimated both show no reflected power; only the mark differs.
+    const QRect crossMark = differingPixels(crossMeasured, crossEstimated);
+    report("cross-needle: an estimate is marked on the face", !crossMark.isEmpty());
+    report("cross-needle: the estimate differs from a 1:1 plain face outside the mark",
+           differingOutside(crossPlain, crossEstimated, crossMark) > 0);
+    const QTransform design = cross.designToWidgetForTest();
+    const CrossNeedleMeterGeometry& crossGeometry = cross.geometry();
+    const QVector<QPointF> reflectedRest = pointsAlong(
+        design.map(crossGeometry.reflectedScale.center),
+        design.map(crossGeometry.reflectedTip(0.0, 1.0)));
+    const int reflectedControl = differingNear(crossPlain, crossPlainHigh, reflectedRest);
+    report("cross-needle: the reflected needle at rest lies on the sampled points (control)",
+           reflectedControl >= 3, std::to_string(reflectedControl));
+    const int reflectedGone = differingNear(crossPlain, crossEstimated, reflectedRest);
+    report("cross-needle: under the qualifier no reflected needle is drawn at rest",
+           reflectedGone >= reflectedControl - 1, std::to_string(reflectedGone));
+    const QPointF labelCenter = crossGeometry.mask.labelCenter;
+    const QRect labelBox = design.mapRect(QRectF(labelCenter.x() - 250.0, labelCenter.y() - 40.0,
+                                                 500.0, 80.0)).toAlignedRect();
+    const qreal crossDpr = crossPlain.devicePixelRatio();
+    const QRect labelPixels(qFloor(labelBox.left() * crossDpr), qFloor(labelBox.top() * crossDpr),
+                            qCeil(labelBox.width() * crossDpr), qCeil(labelBox.height() * crossDpr));
+    report("cross-needle: the SWR label reads otherwise under the qualifier",
+           !differingPixels(crossPlain.copy(labelPixels), crossEstimated.copy(labelPixels)).isEmpty(),
+           rectText(labelPixels));
+    std::string crossMarkDetail;
+    const CrossNeedleMeterWidget::PaintedTextForTest crossUnit = cross.forwardUnitTextForTest();
+    const bool crossMarkPlaced = labelBeforeText(crossMark, crossUnit, crossUnit.scale, crossMeasured,
+                                                 crossEstimated, &crossMarkDetail);
+    report("cross-needle: an EST label as tall as the unit, before the forward unit", crossMarkPlaced,
+           crossMarkDetail);
+    {
+        CrossNeedleMeterWidget docked;
+        docked.setTransmitting(true);
+        docked.resize(252, docked.heightForWidth(252));
+        docked.ensurePolished();
+        for (const auto& [theme, name] :
+             {std::pair{CrossNeedleMeterWidget::FaceTheme::ClassicWarm, "ClassicWarm"},
+              std::pair{CrossNeedleMeterWidget::FaceTheme::DarkRoomUplight, "DarkRoomUplight"},
+              std::pair{CrossNeedleMeterWidget::FaceTheme::GraphiteDark, "GraphiteDark"}}) {
+            docked.setFaceTheme(theme);
+            docked.setTxPowerQualifier(TxPowerQualifier::Measured);
+            const QImage themeMeasured = docked.grab().toImage();
+            docked.setTxPowerQualifier(TxPowerQualifier::Estimated);
+            const QImage themeEstimated = docked.grab().toImage();
+            const CrossNeedleMeterWidget::PaintedTextForTest unit = docked.forwardUnitTextForTest();
+            std::string detail;
+            const bool placed = labelBeforeText(differingPixels(themeMeasured, themeEstimated), unit,
+                                                unit.scale, themeMeasured, themeEstimated, &detail);
+            report((std::string("cross-needle, docked, ") + name + ": the EST label reads").c_str(),
+                   placed, detail);
+        }
+    }
+    const QString crossDescription = QStringLiteral(
+        "Transmit meter with separate forward and reflected power needles; "
+        "their crossing indicates standing wave ratio");
+    cross.setTxPowerQualifier(TxPowerQualifier::None);
+    report("cross-needle: mark cleared",
+           !cross.accessibleValueText().contains(QStringLiteral("amplifier")) && cross.toolTip().isEmpty());
+    report("cross-needle: clearing restores the meter's own description",
+           cross.accessibleDescription() == crossDescription,
+           cross.accessibleDescription().toStdString());
+    cross.setTxPowerQualifier(TxPowerQualifier::Measured);
+    cross.setTxPowerQualifier(TxPowerQualifier::None);
+    report("cross-needle: restored again after a second mark",
+           cross.accessibleDescription() == crossDescription);
+}
+
+void measureForm()
+{
+    PassiveAmpModel model;
+    model.setConfig(PassiveAmpConfig{});
+    model.setPresent(true);
+    PassiveAmpSettingsWidget form(&model, {});
+    report("measure: off by default", !form.measureCheck()->isChecked());
+    report("measure: dimmed with a stated reason without a feedback input",
+           !form.measureCheck()->isEnabled() && !form.portLossSpin()->isEnabled()
+           && form.measureCheck()->accessibleDescription().contains(QStringLiteral("Connect a radio"))
+           && form.measureNote()->isVisibleTo(&form));
+    model.setConnectedRadio({QStringLiteral("flex"), QStringLiteral("F1"), QStringLiteral("Flex")});
+    report("measure: another radio says it has no feedback input",
+           form.measureCheck()->accessibleDescription().contains(QStringLiteral("no PureSignal")));
+    model.setFeedbackMeasure({true, false, QString(), -28, 31});
+    report("measure: enabled when the radio offers it",
+           form.measureCheck()->isEnabled() && form.feedbackAttSpin()->isEnabled()
+           && form.feedbackAttSpin()->minimum() == -29 && form.feedbackAttSpin()->maximum() == 31
+           && form.feedbackAttSpin()->value() == -29);
+    form.measureCheck()->setChecked(true);
+    report("measure: the switch reaches the config", model.config().measureFromFeedback);
+    report("measure: uncalibrated until both figures are entered",
+           form.measureNote()->text().contains(QStringLiteral("uncalibrated")));
+    form.feedbackAttSpin()->setValue(18);
+    form.portLossSpin()->setValue(20.7);
+    report("measure: one figure is not enough",
+           model.config().feedbackPortLossDb && !model.config().feedbackCalibrated()
+           && model.config().feedbackAttenuationDb == 18);
+    form.couplingSpin()->setValue(54.0);
+    report("measure: both figures entered, the note clears",
+           model.config().feedbackCalibrated() && !form.measureNote()->isVisibleTo(&form));
+    form.portLossSpin()->setValue(form.portLossSpin()->minimum());
+    report("measure: the special value unsets a figure", !model.config().feedbackPortLossDb);
+    model.setFeedbackMeasure({true, false, QStringLiteral("Close receivers down to two"), -28, 31});
+    report("measure: the radio's refusal is shown",
+           form.measureNote()->text().contains(QStringLiteral("Close receivers down to two")));
+}
+
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    TestSettingsProfile profile(QStringLiteral("passive-amp-gui"));
+    if (!profile.isValid()) {
+        return 1;
+    }
+    QApplication app(argc, argv);
+    AppSettings::instance().load();
+    QAccessible::installUpdateHandler(recordAccessibility);
+
+    settingsForm();
+    presetName();
+    radioBindingForm();
+    formText();
+    meterScale();
+    routing();
+    applet();
+    meters();
+    measureForm();
+
+    std::printf("\n%s (%d failed)\n", g_failed == 0 ? "ALL PASSED" : "FAILED", g_failed);
+    return g_failed == 0 ? 0 : 1;
+}

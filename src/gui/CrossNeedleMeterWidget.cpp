@@ -17,6 +17,7 @@
 #include <QStringList>
 #include <QStyle>
 #include <QStyleOptionFocusRect>
+#include <QTransform>
 
 #include <algorithm>
 #include <cmath>
@@ -180,6 +181,43 @@ void CrossNeedleMeterWidget::setFaceTheme(FaceTheme theme) {
     update();
 }
 
+void CrossNeedleMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier) {
+    if (qualifier == m_txQualifier) {
+        return;
+    }
+    if (m_txQualifier == TxPowerQualifier::None) {
+        m_unqualifiedDescription = accessibleDescription();
+    }
+    m_txQualifier = qualifier;
+    m_cacheValid = false;  // the face carries the estimate mark
+    setProperty("txPowerQualifier",
+                qualifier == TxPowerQualifier::Estimated ? QStringLiteral("estimated")
+                : qualifier == TxPowerQualifier::Measured ? QStringLiteral("measured")
+                : qualifier == TxPowerQualifier::MeasuredUncalibrated
+                    ? QStringLiteral("measured-uncalibrated") : QString());
+    const QString detail = qualifier == TxPowerQualifier::None ? QString()
+        : tr("Forward power is %1. Reflected power and SWR are not shown: the radio "
+             "measures SWR at the amplifier input, not at the antenna.")
+              .arg(qualifier == TxPowerQualifier::Estimated
+                       ? tr("calculated from the amplifier's gain, not measured")
+                       : qualifier == TxPowerQualifier::Measured
+                       ? tr("measured at the amplifier output")
+                       : tr("measured at the amplifier output, uncalibrated: enter the "
+                            "feedback port loss and the sampler coupling in the "
+                            "amplifier's settings"));
+    setToolTip(detail);
+    setAccessibleDescription(detail.isEmpty() ? m_unqualifiedDescription : detail);
+    if (qualifier != TxPowerQualifier::None) {
+        m_reflectedWatts = 0.0;
+        m_swr = 1.0;
+    }
+    if (observeRange()) {
+        applyRangeChange();
+    } else {
+        updateTargets(false);
+    }
+}
+
 void CrossNeedleMeterWidget::setRangeLegendVisible(bool visible) {
     if (m_rangeLegendVisible == visible) {
         return;
@@ -193,6 +231,16 @@ void CrossNeedleMeterWidget::setRangeLegendVisible(bool visible) {
 QString CrossNeedleMeterWidget::accessibleValueText() const {
     if (!m_transmitting && !m_automationFixture) {
         return tr("Receive, forward and reflected needles parked at zero");
+    }
+    if (m_txQualifier != TxPowerQualifier::None) {
+        return tr("Transmit, %1 amplifier output %2 watts, reflected power and SWR not "
+                  "shown, range %3 watts forward full scale")
+            .arg(m_txQualifier == TxPowerQualifier::Estimated ? tr("estimated")
+                 : m_txQualifier == TxPowerQualifier::Measured ? tr("measured")
+                 : tr("measured, uncalibrated,"))
+            .arg(m_forwardWatts, 0, 'f', 1)
+            .arg(CrossNeedleMeterGeometry::formatWatts(
+                m_geometry.forwardFullScaleWatts(m_rangeMultiplier)));
     }
     return tr("Transmit, forward %1 watts, reflected %2 watts, SWR %3, range %4 "
               "watts forward, %5 watts reflected full scale")
@@ -211,7 +259,9 @@ void CrossNeedleMeterWidget::setTxMeters(float forwardWatts, float swr) {
     }
 
     m_forwardWatts = std::max(0.0, static_cast<double>(forwardWatts));
-    m_swr = std::max(1.0, static_cast<double>(swr));
+    // Under an amplifier qualifier the SWR is the amplifier input's: nothing
+    // about the load can be derived from it.
+    m_swr = m_txQualifier == TxPowerQualifier::None ? std::max(1.0, static_cast<double>(swr)) : 1.0;
     m_reflectedWatts = CrossNeedleMeterGeometry::reflectedPowerWatts(m_forwardWatts, m_swr);
     m_reflectedPowerMeasured = false;
     if (observeRange()) {
@@ -447,6 +497,36 @@ void CrossNeedleMeterWidget::applyDesignTransform(QPainter &painter) const {
     painter.translate(fitted.topLeft());
     painter.scale(fitted.width() / m_geometry.canvasWidth,
                   fitted.height() / m_geometry.canvasHeight);
+}
+
+QFont CrossNeedleMeterWidget::unitFont() const {
+    QFont unit = font();
+    unit.setPixelSize(m_geometry.typography.unitPixels);
+    unit.setBold(true);
+    return unit;
+}
+
+QRectF CrossNeedleMeterWidget::forwardUnitBox() const {
+    // The box drawCenteredText() gives the forward "(W)": its width, and the
+    // font's height from the baseline it uses.
+    const QFontMetricsF metrics(unitFont());
+    const double width = metrics.boundingRect(QStringLiteral("(W)")).width();
+    const double baseline = m_geometry.forwardUnitCenter.y() + metrics.ascent() / 2.0;
+    return QRectF(m_geometry.forwardUnitCenter.x() - width / 2.0, baseline - metrics.ascent(),
+                  width, metrics.ascent() + metrics.descent());
+}
+
+QTransform CrossNeedleMeterWidget::designToWidgetForTest() const {
+    const QRectF fitted = fittedDesignRect();
+    QTransform design;
+    design.translate(fitted.left(), fitted.top());
+    design.scale(fitted.width() / m_geometry.canvasWidth, fitted.height() / m_geometry.canvasHeight);
+    return design;
+}
+
+CrossNeedleMeterWidget::PaintedTextForTest CrossNeedleMeterWidget::forwardUnitTextForTest() const {
+    const qreal scale = fittedDesignRect().width() / m_geometry.canvasWidth;  // the design aspect is kept
+    return {designToWidgetForTest().mapRect(forwardUnitBox()).toAlignedRect(), unitFont(), scale};
 }
 
 void CrossNeedleMeterWidget::drawCenteredText(QPainter &painter, const QPointF &center,
@@ -686,13 +766,33 @@ void CrossNeedleMeterWidget::drawFace(QPainter &painter) const {
                                   m_geometry.rangeLegendText(m_rangeMultiplier));
     }
 
-    QFont unitFont = font();
-    unitFont.setPixelSize(m_geometry.typography.unitPixels);
-    unitFont.setBold(true);
-    painter.setFont(unitFont);
+    painter.setFont(unitFont());
     painter.setPen(colors.text);
     drawCenteredText(painter, m_geometry.forwardUnitCenter, QStringLiteral("(W)"));
     drawCenteredText(painter, m_geometry.reflectedUnitCenter, QStringLiteral("(W)"));
+    if (m_txQualifier == TxPowerQualifier::Estimated) {
+        // An estimated forward reading reads "EST" before its unit, in the face's
+        // text colour at the side titles' size, on the unit's baseline.
+        const QRectF unitBox = forwardUnitBox();
+        QFont markFont = unitFont();
+        markFont.setPixelSize(std::max(m_geometry.typography.unitPixels,
+                                       m_geometry.typography.sideTitlePixels));
+        const QFontMetricsF metrics(markFont);
+        const QString mark = tr("EST");
+        const QPointF origin(unitBox.left() - metrics.horizontalAdvance(mark)
+                                 - metrics.horizontalAdvance(QLatin1Char(' ')),
+                             unitBox.top() + QFontMetricsF(unitFont()).ascent());
+        const QRectF ink = metrics.tightBoundingRect(mark).translated(origin);
+        const qreal pad = metrics.capHeight() * 0.2;
+        painter.save();
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(colors.labelBacking());  // so it reads on every face
+        painter.drawRoundedRect(ink.adjusted(-pad, -pad, pad, pad), pad, pad);
+        painter.setFont(markFont);
+        painter.setPen(colors.text);
+        painter.drawText(origin, mark);
+        painter.restore();
+    }
 
     // The reference's SWR ink sits above the printed power graphs. Its lower
     // continuation is intentionally present here and concealed by the mask.
@@ -724,7 +824,8 @@ void CrossNeedleMeterWidget::drawLowerMask(QPainter &painter) const {
     labelFont.setBold(true);
     painter.setFont(labelFont);
     painter.setPen(colors.maskText);
-    drawCenteredText(painter, m_geometry.mask.labelCenter, m_geometry.mask.label);
+    drawCenteredText(painter, m_geometry.mask.labelCenter,
+                     m_txQualifier == TxPowerQualifier::None ? m_geometry.mask.label : tr("No SWR"));
 }
 
 void CrossNeedleMeterWidget::rebuildStaticLayer() {
@@ -801,7 +902,10 @@ void CrossNeedleMeterWidget::drawNeedles(QPainter &painter) const {
         }
     };
     drawMovement(m_geometry.forwardScale.center, forwardTip);
-    drawMovement(m_geometry.reflectedScale.center, reflectedTip);
+    // Under a qualifier reflected power is unknown; a needle at rest would read 1:1.
+    if (m_txQualifier == TxPowerQualifier::None) {
+        drawMovement(m_geometry.reflectedScale.center, reflectedTip);
+    }
     painter.restore();
 }
 

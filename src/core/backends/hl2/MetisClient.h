@@ -132,6 +132,9 @@ public:
     Q_INVOKABLE void setPureSignalTxGainDb(int db);
     [[nodiscard]] bool pureSignal() const noexcept { return m_params.pureSignal; }
     [[nodiscard]] int pureSignalTxGainDb() const noexcept { return m_psTxGainDb; }
+    // ADC overload reports so far; on the I/O thread it already counts the
+    // datagram whose blocks iqBlocksReady is delivering.
+    [[nodiscard]] std::uint64_t adcOverloadReports() const noexcept { return m_adcOverloadReports; }
     [[nodiscard]] Cc currentGainBank() const noexcept;
     [[nodiscard]] Cc currentTxLnaGainBank() const noexcept { return m_ccTxLnaGain; }
     Q_INVOKABLE void setBandFilter(int ocFilterByte);
@@ -615,6 +618,7 @@ private:
     static constexpr qint64 kTelemetryMinIntervalMs = 100;
     int m_adcWindowSamples = 0;
     int m_adcWindowOverload = 0;
+    std::uint64_t m_adcOverloadReports = 0;
     quint64 m_psGeneration = 0;
     quint64 m_psAdcWindowGeneration = 0;
     ForwardPowerWindow m_fwdWindow;

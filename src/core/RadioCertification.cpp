@@ -128,6 +128,10 @@ constexpr MeterSpec kMeterTable[] = {
     {"TX",  "CFCGAIN",  false, true,  false, false, "radio's CFC, loudest bin relative to its "
                                              "limit (WDSP TXA_CFC_GAIN); defined only "
                                              "when the CFC is on"},
+    // Defined only while the passive amplifier measures through the feedback.
+    {"TX",  "EXTFWD",   false, true,  true,  false, "amplifier output, peak, from the PureSignal "
+                                             "feedback through a sampler; defined only while "
+                                             "measuring, refused windows publish nothing"},
     {"RAD", "PATEMP",   true,  false, false, false, "rise under key is the check, not the value"},
     {"RAD", "+13.8A",   false, false, false, false, "no supply telemetry on this radio"},
 };

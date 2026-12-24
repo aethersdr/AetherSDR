@@ -4,9 +4,13 @@
 #include <limits>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QFont>
 #include <QPixmap>
+#include <QRect>
+#include <QString>
 
 #include "AnalogMeterFaceTheme.h"
+#include "SharedTxMeterSelection.h"
 #include "core/KiwiSdrProtocol.h"
 #include "models/RadioSwrValidityFilter.h"
 #include "SMeterGeometry.h"
@@ -42,6 +46,13 @@ public:
     AnalogMeterFaceTheme faceTheme() const { return m_faceTheme; }
     QString faceThemeId() const;
     QString accessibleValueText() const;
+    // Where the last paint put the TX value text (the box of its font, in
+    // widget coordinates; empty when no TX value was painted) and its font.
+    struct PaintedTextForTest {
+        QRect box;
+        QFont font;
+    };
+    PaintedTextForTest txValueTextForTest() const { return m_txValueText; }
 
     // Let a detached meter consume its resizable window while preserving the
     // compact fixed-height sidebar layout when docked.
@@ -78,6 +89,11 @@ public slots:
 
     // Set TX power gauge scale: barefoot (120W), Aurora (600W), amplifier (2000W).
     void setPowerScale(int maxWatts, bool hasAmplifier);
+
+    // Marks TX power as estimated or measured for an amplifier with no data
+    // link. The radio's SWR is then the amplifier input's and is not shown.
+    void setTxPowerQualifier(AetherSDR::TxPowerQualifier qualifier);
+    TxPowerQualifier txPowerQualifier() const { return m_txQualifier; }
 
     // Peak hold configuration.
     void setPeakHoldEnabled(bool enabled);
@@ -183,6 +199,10 @@ private:
     // setPowerScale() no-ops when neither input moved (#4845) — it's called
     // on every RadioModel::infoChanged, most of which carry no scale-relevant
     // change, and this forces a needle-target recompute plus repaint.
+    TxPowerQualifier m_txQualifier{TxPowerQualifier::None};
+    bool txSwrShown() const { return m_txQualifier == TxPowerQualifier::None; }
+    QString m_unqualifiedDescription;  // restored when the qualifier is cleared
+    PaintedTextForTest m_txValueText;  // last painted TX value text, for tests
     int  m_lastMaxWatts{-1};
     bool m_lastHasAmplifier{false};
     bool m_havePowerScale{false};

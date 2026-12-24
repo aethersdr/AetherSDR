@@ -6,6 +6,8 @@
 #include <QString>
 #include <QVector>
 
+#include <cstdlib>
+
 class QIODevice;
 class QPainter;
 class QPainterPath;
@@ -126,6 +128,14 @@ public:
         QColor maskText;
 
         bool operator==(const Palette&) const = default;
+
+        // Backing for a label in `text`: the mask colour farther from it in lightness.
+        QColor labelBacking() const
+        {
+            return std::abs(maskFill.lightness() - text.lightness())
+                    >= std::abs(maskText.lightness() - text.lightness())
+                ? maskFill : maskText;
+        }
     };
 
     static AnalogMeterFaceThemeCatalog loadResource(QString* error = nullptr);
