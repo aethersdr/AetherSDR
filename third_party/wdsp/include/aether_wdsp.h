@@ -413,6 +413,9 @@ void SetTXACFCOMPprofile(int channel, int nfreqs, double* F, double* G, double* 
 void SetTXACFCOMPPrecomp(int channel, double precomp);
 void SetTXACFCOMPPeqRun(int channel, int run);
 void SetTXACFCOMPPrePeq(int channel, double prepeq);
+// The CFC gain reduction at 1025 points from 0 Hz to Nyquist; *ready is 0
+// until a new analysis frame has been computed. Test seam only.
+void GetTXACFCOMPDisplayCompression(int channel, double* comp_values, int* ready);
 void SetTXACompressorRun(int channel, int run);
 void SetTXACompressorGain(int channel, double gain);
 // Patch 25: 1 = the compressor acts as at unity gain below its clip (no gain,

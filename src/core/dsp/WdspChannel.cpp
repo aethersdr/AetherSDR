@@ -1362,6 +1362,19 @@ double WdspChannel::txAlcReductionDbForTest() const noexcept
     return GetTXAMeter(m_channelId, AETHER_WDSP_TXA_ALC_GAIN);
 }
 
+bool WdspChannel::txCfcDisplayCompressionForTest(std::vector<double>& out) const
+{
+    if (m_config.direction != Direction::Transmit)
+        return false;
+    std::vector<double> values(1025, 0.0);
+    int ready = 0;
+    GetTXACFCOMPDisplayCompression(m_channelId, values.data(), &ready);
+    if (!ready)
+        return false;
+    out = std::move(values);
+    return true;
+}
+
 double WdspChannel::txMeter(TxMeter which) const noexcept
 {
     if (m_config.direction != Direction::Transmit)

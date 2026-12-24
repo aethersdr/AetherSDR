@@ -6897,6 +6897,14 @@ target_include_directories(client_cfc_test PRIVATE src)
 target_link_libraries(client_cfc_test PRIVATE aethercore Qt6::Core)
 add_test(NAME client_cfc_test COMMAND client_cfc_test)
 
+# AetherSDR WDSP patches 28-30: the standalone RFC #4836 blocks' gain
+# reduction against a real TXA channel given the same settings and audio,
+# and no WDSP allocation when settings are applied on the audio thread.
+add_executable(wdsp_patch_parity_test tests/wdsp_patch_parity_test.cpp)
+target_include_directories(wdsp_patch_parity_test PRIVATE src)
+target_link_libraries(wdsp_patch_parity_test PRIVATE aethercore Qt6::Core)
+add_test(NAME wdsp_patch_parity_test COMMAND wdsp_patch_parity_test)
+
 add_executable(client_reverb_test
     tests/client_reverb_test.cpp
     src/core/ClientReverb.cpp
@@ -8387,6 +8395,11 @@ if(PYTHON3_EXECUTABLE)
     add_test(NAME wdsp_test_links_checker
              COMMAND ${PYTHON3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_wdsp_test_links.py)
+    # tools/check_wdsp_patch_twins.py: AetherSDR WDSP patches 28-30's
+    # object-scoped setters still match their SetTXA* twins.
+    add_test(NAME wdsp_patch_twins_check
+             COMMAND ${PYTHON3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_wdsp_patch_twins.py)
     # tools/check_shared_core_flags.py, the gate that keeps static and
     # AETHER_SHARED_CORE compile flags equal, on synthetic build directories.
     if(NOT WIN32)

@@ -796,6 +796,10 @@ public:
     // TXA's own ALC reduction in dB at the last block's end (0 = not acting);
     // NaN on a receive channel.
     [[nodiscard]] double txAlcReductionDbForTest() const noexcept;
+    // GetTXACFCOMPDisplayCompression: the TXA CFC's gain reduction in dB at
+    // 1025 points from 0 Hz to Nyquist. False (and `out` untouched) on a
+    // receive channel or until a new analysis frame is ready.
+    [[nodiscard]] bool txCfcDisplayCompressionForTest(std::vector<double>& out) const;
     // ---- PureSignal (TX channels; calcc.c) ---------------------------------
     // Thin wrappers over WDSP's PS API for the Hermes-Lite 2 controller
     // (Hl2PureSignal). None takes the control fence: calcc guards its own state

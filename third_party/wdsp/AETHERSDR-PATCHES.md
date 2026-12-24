@@ -587,10 +587,14 @@ made the `cfcomp` struct private to `cfcomp.c` and `calc_compG()`/
 `SetTXACFCOMP*` property that indexes `txa[channel]`.
 
 The patch adds `setProfile_cfcomp`, `setPrecomp_cfcomp`, `setPeqRun_cfcomp`
-and `setPrePeq_cfcomp`. Each is the body of its TXA property without
-`unit_open()` and the `csDSP` section: the same finite-value checks and the
-same ±60 dB clamps. `setProfile_cfcomp` returns 0 where the property would
-return without a change. It also adds `getMsize_cfcomp` and
+and `setPrePeq_cfcomp`. Each body is its TXA property's body
+(`SetTXACFCOMPprofile`, `SetTXACFCOMPPrecomp`, `SetTXACFCOMPPeqRun`,
+`SetTXACFCOMPPrePeq`) without `unit_open()`, the `txa[channel].cfcomp.p`
+lookup and the `csDSP` section, statement for statement: the same
+finite-value checks, the same ±60 dB clamps, the same recalculation.
+`setProfile_cfcomp` returns nothing, like its twin, so
+`aether_cfc_set_profile()` checks the count (1..256) and the values first and
+reports a refusal itself. The patch also adds `getMsize_cfcomp` and
 `getCompression_cfcomp`, which writes the compression
 `GetTXACFCOMPDisplayCompression` computes, in dB, for every bin rather than
 1025 display points, so a standalone block of any FFT size can draw it. All
@@ -600,8 +604,21 @@ Locking is the caller's, because a standalone block has no channel whose
 critical section to take; `ClientCfc` calls them on the thread that processes
 the block. Every TXA property is unchanged.
 
-Covered by `client_cfc_test` (real audio through `ClientCfc`: profile,
-pre-compression, post-EQ and the gain-reduction readout).
+Two checks keep the setters in step with their twins:
+
+- `tools/check_wdsp_patch_twins.py` (ctest `wdsp_patch_twins_check`) compares
+  each setter's body with its twin's and fails on any difference beyond the
+  three removed above. After a refresh, port whatever changed in a twin into
+  its setter.
+- `wdsp_patch_parity_test` gives a TXA channel's CFC and a `ClientCfc` the
+  same profile, pre-compression and tones, and requires their gain reduction
+  (`GetTXACFCOMPDisplayCompression` against `getCompression_cfcomp`) to agree
+  within 1 dB. It also requires that applying a profile, pre-compression and
+  post-EQ on the audio thread allocates nothing in WDSP.
+
+The getters have no twin. The parity test covers them, as does
+`client_cfc_test` (real audio through `ClientCfc`: profile, pre-compression,
+post-EQ and the gain-reduction readout).
 
 Drop any function a future release provides itself.
 
@@ -647,6 +664,18 @@ side:
 `anf.c`, `anr.c`, `calcc.c`, `cfcomp.c`, `cfcomp.h`, `channel.c`, `channel.h`,
 `compress.c`, `compress.h`, `eq.c`, `fir.c`, `firmin.c`, `fmsq.c`, `fmsq.h`,
 `iobuffs.c`, `iobuffs.h`, `nnr.c`, `nnr.h`, `wbfm.c`, `wdsp.h`.
+
+The object-scoped setters of patches 28-30 must also still match the
+`SetTXA*` properties they copy, as each patch's entry describes:
+
+```sh
+python3 tools/check_wdsp_patch_twins.py
+```
+
+It runs as the ctest `wdsp_patch_twins_check` (with `ENABLE_TESTS` and
+Python 3). A finding names the setter and the first point where it and its
+twin differ: port the twin's change into the setter, then rerun
+`wdsp_patch_parity_test`.
 
 `win/fftw3.h` is identical. The release's PDF guide, Visual Studio projects,
 prebuilt FFTW binaries and `calculus` table are not imported (see `README.md`);
