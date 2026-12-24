@@ -102,5 +102,13 @@ int main(int argc, char** argv)
 
     registry.deactivateMode(DigitalVoiceModeId::DStar);
     first.setMode(QStringLiteral("LSB"));
+
+    // D-STAR needs its helper: with it stopped, a slice in DSTR has no codec
+    // anywhere, unlike RAD2, which another client may provide.
+    correctionCount = 0;
+    second.applyChanges(conflictingStatus);
+    ok &= expect(second.mode() == QStringLiteral("FM")
+                 && correctionCount == 1 && correctionMode == QStringLiteral("FM"),
+                 "DSTR reported while the helper is stopped is still corrected");
     return ok ? 0 : 1;
 }

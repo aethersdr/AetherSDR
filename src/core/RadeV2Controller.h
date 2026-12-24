@@ -105,10 +105,6 @@ private:
     RADEV2Engine* m_engine{nullptr};  // lives on m_thread; deleted when it finishes
     QThread* m_thread{nullptr};
     int m_sliceId{-1};
-    // A slice found in RAD2 while registration was still in flight; started
-    // on Opened.
-    int m_pendingSliceId{-1};
-
     bool m_registering{false};
     bool m_registered{false};
     bool m_ownsTx{false};  // the RAD2 slice is the TX slice

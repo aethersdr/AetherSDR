@@ -4,6 +4,7 @@
 // unkey is held, and that it is always let go.
 
 #include "TestSettingsProfile.h"
+#include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/DigitalVoiceModeRegistry.h"
 #include "core/RADEV2Engine.h"
@@ -51,6 +52,8 @@ public:
     bool connected{false};
     QList<Action> actions;
     bool refuseOpen{false};
+    bool holdOpen{false};  // the radio has not answered the registration yet
+    void answerOpen() { report(RadeV2Controller::waveformSpec().name, WaveformSessionEvent::Kind::Opened); }
 
     RadioCapabilities capabilities() const override
     {
@@ -83,6 +86,7 @@ public:
             }
             return ReceiveDispatch::Dispatched;
         }
+        if (holdOpen && request.action == Action::Open) { return ReceiveDispatch::Dispatched; }
         if (completion) { completion({RadioControlReply::Kind::Accepted, 0, {}}); }
         using Kind = WaveformSessionEvent::Kind;
         switch (request.action) {
@@ -130,8 +134,10 @@ struct Bench {
     AudioEngine audio;
     std::unique_ptr<RadeV2Controller> controller;
 
-    // Slice 0 is in RAD2, slice 1 in USB; slice 0 has transmit.
-    Bench()
+    // Slice 0 is in RAD2, slice 1 in USB; slice 0 has transmit. Unregistered: both
+    // in USB, and the radio does not answer the registration.
+    enum class Start { InRad2, Unregistered };
+    explicit Bench(Start start = Start::InRad2)
     {
         auto owned = std::make_unique<HostBackend>();
         backend = owned.get();
@@ -142,11 +148,28 @@ struct Bench {
         setTxSlice(0);
         controller = std::make_unique<RadeV2Controller>(radio);
         controller->setAudioEngine(&audio);
+        if (start == Start::Unregistered) {
+            for (int id : {0, 1}) { reportMode(id, "USB", 100, 2800); }
+            backend->holdOpen = true;
+            controller->ensureRegistered();
+            return;
+        }
         controller->ensureRegistered();
         SliceDelta mode;
         mode.mode = QStringLiteral("RAD2");
         radio.slice(0)->applyChanges(mode);
         controller->activate(0);
+    }
+    // What the radio reports, and what MainWindow does then.
+    void reportMode(int id, const char* mode, int low, int high)
+    {
+        SliceDelta d;
+        d.mode = QString::fromLatin1(mode);
+        d.filterLow = low;
+        d.filterHigh = high;
+        SliceModel* slice = radio.slice(id);
+        slice->applyChanges(d);
+        if (slice->mode() == QLatin1String("RAD2")) { controller->activate(id); }
     }
     ~Bench()
     {
@@ -374,6 +397,126 @@ private slots:
         QSignalSpy receiving(b.controller.get(), &RadeV2Controller::receivingData);
         b.sendRx();
         QCOMPARE(receiving.count(), 0);
+    }
+
+    // The radio can report a slice in RAD2 before our registration is complete. Its
+    // mode stands, and the codec starts when the answer comes.
+    void rad2FromTheRadioStandsInEitherOrder_data()
+    {
+        QTest::addColumn<bool>("registeredFirst");
+        QTest::newRow("registered first") << true;
+        QTest::newRow("reported first") << false;
+    }
+    void rad2FromTheRadioStandsInEitherOrder()
+    {
+        QFETCH(bool, registeredFirst);
+        Bench b(Bench::Start::Unregistered);
+        SliceModel* slice = b.radio.slice(0);
+        QSignalSpy commanded(slice, &SliceModel::modeChangeRequested);
+
+        if (registeredFirst) { b.backend->answerOpen(); }
+        b.reportMode(0, "RAD2", 900, 2100);
+        QCOMPARE(slice->mode(), QStringLiteral("RAD2"));
+        QVERIFY2(commanded.isEmpty(), "the radio was told to leave the mode it reported");
+        if (!registeredFirst) {
+            QCOMPARE(b.controller->sliceId(), -1);
+            b.backend->answerOpen();
+        }
+
+        QCOMPARE(b.controller->sliceId(), 0);
+        QCOMPARE(slice->mode(), QStringLiteral("RAD2"));
+        QCOMPARE(slice->filterLow(), 900);  // the slice's own filter
+        QCOMPARE(slice->filterHigh(), 2100);
+        QVERIFY(commanded.isEmpty());
+        const auto claim = DigitalVoiceModeRegistry::instance().activeClaim();
+        QVERIFY(claim.has_value());
+        QCOMPARE(claim->sliceId, 0);
+        QCOMPARE(claim->previousMode, QStringLiteral("USB"));  // for RAD2 off
+    }
+
+    // AetherSDR's own memory bank recalls by commanding the mode. Before RAD2 runs
+    // that is refused, and the slice must not show RAD2 when the radio never
+    // changed. A Flex recalls from its own store; unregistered, it answers DIGU.
+    void aStoredRad2MemoryNeedsTheModeRunning_data()
+    {
+        QTest::addColumn<bool>("registered");
+        QTest::newRow("registered") << true;
+        QTest::newRow("not registered") << false;
+    }
+    void aStoredRad2MemoryNeedsTheModeRunning()
+    {
+        QFETCH(bool, registered);
+        Bench b(Bench::Start::Unregistered);
+        SliceModel* slice = b.radio.slice(0);
+        if (registered) { b.backend->answerOpen(); }
+        // A recall lands on the active slice, as `memory apply` does on a Flex.
+        for (SliceModel* s : b.radio.slices()) {
+            SliceDelta active;
+            active.active = s == slice;
+            s->applyChanges(active);
+        }
+        QVERIFY(b.radio.usesLocalMemoryBank());
+        b.radio.publishLocalMemories();  // loads the bank
+        MemoryEntry entry;
+        entry.name = QStringLiteral("net");
+        entry.freq = 14.236;
+        entry.mode = QStringLiteral("RAD2");
+        entry.rxFilterLow = 800;
+        entry.rxFilterHigh = 2200;
+        int index = -1;
+        b.radio.createMemory(entry, &b.radio,
+                             [&index](const RadioControlReply& reply, int created) {
+            if (reply.kind != RadioControlReply::Kind::Accepted) { qWarning() << reply.message; }
+            index = created;
+        });
+        QTRY_VERIFY(index >= 0);
+
+        QSignalSpy commanded(slice, &SliceModel::modeChangeRequested);
+        QCOMPARE(b.radio.recallMemory(index, 0), ReceiveDispatch::LocalOnly);
+        QCOMPARE(slice->frequency(), 14.236);
+        QCOMPARE(slice->mode(), registered ? QStringLiteral("RAD2") : QStringLiteral("USB"));
+        QCOMPARE(commanded.count(), registered ? 1 : 0);
+        QCOMPARE(DigitalVoiceModeRegistry::instance().activeSliceId(), registered ? 0 : -1);
+
+        if (!registered) {  // and it is not left waiting to become RAD2 later
+            b.backend->answerOpen();
+            QCOMPARE(slice->mode(), QStringLiteral("USB"));
+            QCOMPARE(b.controller->sliceId(), -1);
+        }
+    }
+
+    // Another client provides RAD2 here, so ours never registers. The mode is the
+    // radio's to report (Principle II).
+    void rad2FromAnotherClientIsLeftAlone()
+    {
+        Bench b(Bench::Start::Unregistered);
+        SliceModel* slice = b.radio.slice(0);
+        QSignalSpy commanded(slice, &SliceModel::modeChangeRequested);
+        b.reportMode(0, "RAD2", 800, 2200);
+        b.reportMode(0, "RAD2", 800, 2200);
+        QCOMPARE(slice->mode(), QStringLiteral("RAD2"));
+        QCOMPARE(b.controller->sliceId(), -1);
+        b.reportMode(0, "LSB", -2800, -100);
+        QCOMPARE(slice->mode(), QStringLiteral("LSB"));
+        QVERIFY(commanded.isEmpty());
+
+        b.backend->answerOpen();  // nothing left to start
+        QCOMPARE(b.controller->sliceId(), -1);
+    }
+
+    // One digital-voice slice in total, whenever the second one turns up.
+    void onlyOneOfTwoEarlyRad2SlicesKeepsIt()
+    {
+        Bench b(Bench::Start::Unregistered);
+        QSignalSpy commanded(b.radio.slice(1), &SliceModel::modeChangeRequested);
+        b.reportMode(0, "RAD2", 800, 2200);
+        b.reportMode(1, "RAD2", 800, 2200);
+        b.backend->answerOpen();
+        QCOMPARE(b.controller->sliceId(), 0);
+        QCOMPARE(b.radio.slice(0)->mode(), QStringLiteral("RAD2"));
+        QCOMPARE(b.radio.slice(1)->mode(), QStringLiteral("USB"));
+        QCOMPARE(commanded.count(), 1);
+        QCOMPARE(commanded.at(0).at(0).toString(), QStringLiteral("USB"));
     }
 
     void theMicrophoneFollowsTheTxSlice()
@@ -695,6 +838,7 @@ int main(int argc, char** argv)
     TestSettingsProfile profile(QStringLiteral("rade-v2-controller"));
     if (!profile.isValid()) { return 1; }
     QApplication app(argc, argv);
+    AppSettings::instance().load();  // the memory bank is stored in it
     RadeV2ControllerTest test;
     return QTest::qExec(&test, argc, argv);
 }

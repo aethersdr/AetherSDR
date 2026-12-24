@@ -155,15 +155,22 @@ void RadeV2Controller::onSessionEvent(const WaveformSessionEvent& event)
         // running; refused, it returns early, so the mode combo shows RAD2
         // while the slice stays in USB and keying sends nothing. D-STAR
         // satisfies the same gate when its helper starts.
-        DigitalVoiceModeRegistry::instance().activateMode(DigitalVoiceModeId::RadeV2);
+        DigitalVoiceModeRegistry& registry = DigitalVoiceModeRegistry::instance();
+        registry.activateMode(DigitalVoiceModeId::RadeV2);
         qCInfo(lcRade) << "RAD2 waveform registered; the radio offers it in each slice's mode list";
-        // The radio can restore a slice to RAD2 as soon as `waveform create`
-        // answers, before the rest of registration is done.
-        if (const int pending = std::exchange(m_pendingSliceId, -1); pending >= 0) {
-            const SliceModel* slice = m_radio.slice(pending);
-            if (slice && slice->mode().compare(QLatin1String(kRad2), Qt::CaseInsensitive) == 0) {
-                activate(pending);
-            }
+        // A slice can be in RAD2 already: the radio restores one as soon as
+        // `waveform create` answers, and another client may have provided it. Its
+        // report could not claim the slice then, so it is applied again. The first
+        // slice keeps the mode; a second goes back to the mode it had.
+        const QList<SliceModel*> slices = m_radio.slices();
+        for (SliceModel* slice : slices) {
+            if (slice->mode().compare(QLatin1String(kRad2), Qt::CaseInsensitive) != 0) { continue; }
+            SliceDelta report;
+            report.mode = slice->mode();
+            slice->applyChanges(report);
+        }
+        if (const int id = registry.activeSliceId(DigitalVoiceModeId::RadeV2); id >= 0) {
+            activate(id);
         }
         break;
     }
@@ -196,14 +203,10 @@ void RadeV2Controller::activate(int sliceId)
     // Kept for the radio restoring the mode across a reconnect.
     ensureRegistered();
     if (!m_registered) {
-        if (m_registering) {
-            m_pendingSliceId = sliceId;
-            return;
-        }
+        if (m_registering) { return; }  // started on Opened
         qCWarning(lcRade) << "slice" << sliceId << "is in RAD2 but no waveform is registered";
         return;
     }
-    m_pendingSliceId = -1;
 
     m_sliceId = sliceId;
 
@@ -504,7 +507,6 @@ void RadeV2Controller::applyTxCallsign()
 
 void RadeV2Controller::deactivate()
 {
-    m_pendingSliceId = -1;
     if (m_sliceId < 0 && !m_engine) { return; }
 
     m_receiveWindow.stop();
