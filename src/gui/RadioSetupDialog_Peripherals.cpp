@@ -23,6 +23,7 @@
 #include "PeripheralAuthConnectFlow.h"
 #include "PeripheralAuthStore.h"
 #include "PeripheralConnectionSource.h"
+#include "PassiveAmpSettingsWidget.h"
 #include "ScopedChildWidget.h"
 #include "core/AcomConnection.h"
 #include "core/AppSettings.h"
@@ -34,6 +35,7 @@
 #include "core/PeripheralRemovalGuard.h"
 #include "core/PeripheralSettings.h"
 #include "core/PgxlConnection.h"
+#include "core/LogManager.h"
 #include "core/MicrohamTrioSettings.h"
 #include "core/RfkitConnection.h"
 #include "core/SpeConnection.h"
@@ -43,6 +45,7 @@
 #include "models/AmpModel.h"
 #include "models/AntennaGeniusModel.h"
 #include "models/MicrohamTrioModel.h"
+#include "models/PassiveAmpModel.h"
 #include "models/RadioModel.h"
 #include "models/TunerModel.h"
 
@@ -106,6 +109,7 @@ struct PeripheralDeviceUi {
         Kpa500,           // Serial with selectable baud, or raw TCP
         Trio,             // microHAM Trio: host + port, its state and port names
         UsbHid,           // LP-500 / LP-700: a meter picked from the USB devices present
+        PassiveAmp,       // an amplifier with no data link: a form, no connection
     };
 
     // Identity
@@ -144,6 +148,7 @@ struct PeripheralDeviceUi {
     std::function<QString()> discoveredHost;  // radio-reported address, if any
     int discoveredPort{0};
     std::function<void()> afterRemoval;       // device-specific teardown after Remove
+    std::function<void()> afterAdd;           // optional: runs when Add lists the device
     std::function<void()> openWebUi;          // ShackSwitch and the Trio
     std::function<void(const QString&, quint16)> connectNetwork;  // serial-or-network devices
     std::function<void(const QString&)> connectSerial;
@@ -354,6 +359,9 @@ QString statusText(const PeripheralDeviceUi& ui)
         return state.message;
     }
     QString text;
+    if (ui.kind == PeripheralDeviceUi::Kind::PassiveAmp) {
+        return peripheralTr("No data link: output is estimated from the radio's forward power");
+    }
     if (effectivelyConnecting(ui)) {
         text = peripheralTr("Connecting…");
     } else if (state.source == Source::Direct || state.source == Source::Network) {
@@ -383,6 +391,9 @@ QString statusAccessibleName(const PeripheralDeviceUi& ui)
     }
     if (effectivelyConnecting(ui)) {
         return RadioSetupDialog::tr("%1 connecting").arg(ui.label);
+    }
+    if (ui.kind == PeripheralDeviceUi::Kind::PassiveAmp) {
+        return RadioSetupDialog::tr("%1, no data link").arg(ui.label);
     }
     return PeripheralConnectionSource::describe(
         ui.state.source, ui.shortName, !ui.radioRelay).accessibleName;
@@ -1737,6 +1748,24 @@ void RadioSetupDialog::revealKxpa100AdvancedSettings()
     });
 }
 
+// No connection to make: the page is the amplifier's own form.
+void RadioSetupDialog::buildPassiveAmpDevice(PeripheralDeviceUi& ui, QWidget* stackParent)
+{
+    DetailPage detail = beginDetailPage(ui, stackParent);
+    detail.group->setTitle(tr("Amplifier"));
+    QString presetError;
+    QVector<PassiveAmpPreset> presets = PassiveAmpSettingsWidget::bundledPresets(&presetError);
+    if (!presetError.isEmpty()) {
+        qCWarning(lcDevices) << "Passive amplifier presets not loaded:" << presetError;
+    }
+    auto* form = new PassiveAmpSettingsWidget(m_passiveAmp, std::move(presets), detail.group);
+    detail.form->addWidget(form, 0, 0, 1, 3);
+    detail.group->setMaximumWidth(760);
+    detail.layout->addWidget(detail.group, 0, Qt::AlignTop);
+    detail.layout->addStretch();
+    ui.page = detail.page;
+}
+
 void RadioSetupDialog::buildRfkitDevice(PeripheralDeviceUi& ui, QWidget* stackParent,
                                         const std::function<void()>& refresh)
 {
@@ -2902,6 +2931,24 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
         ui->afterRemoval = [this]() { m_rfkit->disconnect(); };
         buildRfkitDevice(*ui, detailStack, refresh);
     }
+    if (m_passiveAmp) {
+        auto ui = addDevice(QLatin1String(PassiveAmpModel::kPeripheralId),
+                            tr("Passive amplifier (no data link)"),
+                            QStringLiteral("passive amplifier"),
+                            PeripheralDeviceUi::Kind::PassiveAmp, 0);
+        ui->settingsGroup = QLatin1String(PassiveAmpModel::kSettingsGroup);
+        ui->isConnected = []() { return false; };
+        ui->addressSummary = [this]() {
+            return m_passiveAmp->config().inLine ? tr("In line") : tr("Bypassed");
+        };
+        ui->afterAdd = [this]() { m_passiveAmp->setPresent(true); };
+        ui->afterRemoval = [this]() {
+            m_passiveAmp->setPresent(false);
+            m_passiveAmp->clearSettings();
+        };
+        buildPassiveAmpDevice(*ui, detailStack);
+        connect(m_passiveAmp, &PassiveAmpModel::stateChanged, this, refresh);
+    }
     if (m_trio) {
         // microHAM Trio antenna switch: read-only, changes nothing on it
         // (docs/peripherals-settings-ui.md).
@@ -3262,6 +3309,9 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
             if (ui.kind == PeripheralDeviceUi::Kind::UsbHid) {
                 return PeripheralSettings::deviceInt(ui.settingsGroup, "Enabled", 0) != 0;
             }
+            if (ui.kind == PeripheralDeviceUi::Kind::PassiveAmp) {
+                return !PeripheralSettings::deviceObject(ui.settingsGroup).isEmpty();
+            }
             return !PeripheralSettings::deviceString(ui.settingsGroup, "ManualIp").isEmpty()
                 || !PeripheralSettings::deviceString(ui.settingsGroup, "SerialPort").isEmpty();
         };
@@ -3330,10 +3380,13 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
     for (QAction* action : addMenu->actions()) {
         const QString id = action->data().toString();
         connect(action, &QAction::triggered, this,
-                [id, activeIds, configuredIds, refreshList, findItem, updateAddMenu]() {
+                [this, id, activeIds, configuredIds, refreshList, findItem, updateAddMenu]() {
             if (!configuredIds->contains(id)) {
                 configuredIds->append(id);
                 PeripheralSettings::setVisibleDeviceIds(*configuredIds);
+            }
+            if (PeripheralDeviceUi* ui = peripheralDevice(id); ui && ui->afterAdd) {
+                ui->afterAdd();
             }
             if (!activeIds->contains(id)) {
                 activeIds->append(id);
@@ -3700,6 +3753,25 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
 
         for (const auto& uiPtr : m_peripheralDevices) {
             PeripheralDeviceUi& ui = *uiPtr;
+            if (ui.kind == PeripheralDeviceUi::Kind::PassiveAmp) {
+                // No connection: the list line says how it is wired instead.
+                applyStatusLabel(ui);
+                for (int index = 0; index < deviceList->count(); ++index) {
+                    QListWidgetItem* item = deviceList->item(index);
+                    if (item->data(Qt::UserRole).toString() != ui.id) {
+                        continue;
+                    }
+                    const QString wiring = ui.addressText();
+                    item->setText(ui.label + QLatin1Char('\n') + wiring + QLatin1Char('\n')
+                                  + tr("No data link"));
+                    item->setData(kSourceRole, -1);
+                    item->setToolTip(wiring + QLatin1Char('\n') + statusText(ui));
+                    item->setData(Qt::AccessibleTextRole,
+                                  ui.label + QStringLiteral(": ") + wiring);
+                    item->setData(Qt::AccessibleDescriptionRole, statusText(ui));
+                }
+                continue;
+            }
             const bool connected = ui.isConnected();
             ui.state.source = sourceOf(ui);
             const bool connecting = effectivelyConnecting(ui);

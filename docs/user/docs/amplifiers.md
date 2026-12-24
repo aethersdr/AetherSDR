@@ -10,6 +10,10 @@ original 1K-FA, the VK3AMP 600 / 1000 / 2000 W, the Elecraft KPA500 / KPA1500, a
 [Peripherals](./peripherals.md) and gets its own applet in the **Amplifiers** category. Any
 combination can be connected at once, alongside a PGXL.
 
+An amplifier with no data link at all (RF-sensed, no serial or network
+port) can be entered as a [passive amplifier](#using-a-passive-amplifier-no-data-link):
+AetherSDR then estimates its output.
+
 The 4O3A Power Genius XL is relayed by the FlexRadio and has its own applet,
 described on [Peripherals](./peripherals.md) (PGXL applet). The TelePost LP-100A wattmeter and
 the LP-500 / LP-700 station monitors are covered at the end of this page.
@@ -557,6 +561,138 @@ The operational interface is shown but cannot be changed from AetherSDR:
 switching it could cut the amplifier off from the radio driving it. There is no
 network PTT.
 
+## Using a passive amplifier (no data link)
+
+Many amplifiers switch on RF and have no serial or network port, so nothing
+can report their output. Add one with **Peripherals → Add → Passive amplifier
+(no data link)** and describe it; AetherSDR then estimates the output from
+the radio's own forward power and shows it on the TX meters.
+
+:::warning[The estimate cannot detect a fault]
+
+The estimate is the radio's forward power times the gain you entered; nothing
+measures the amplifier's output. It keeps showing a normal reading when the
+amplifier is faulty, bypassed, in standby or tripped while **In line** is
+still set, when the wrong band filter is selected, and when the coax or the
+antenna has failed. Put an inline wattmeter or SWR meter after the amplifier
+to see its real output and the antenna's SWR, and use that meter, not the
+estimate, for an RF-exposure evaluation.
+
+:::
+
+The page has these fields:
+
+- **Preset**: fills the fields with a known amplifier's figures.
+  **Manual configuration** is the first entry: every figure is yours, for
+  any passive amplifier. Changing any figure of a preset switches to it.
+  The line under the preset says where its figures come from.
+- **Name**: shown in the applet.
+- **Nominal output**: the rated output on every covered band without a value
+  of its own. On each band it sets the "above nominal" warning, and the
+  scale of the TX meters when it is above the maximum output.
+- **Maximum output**: where the amplifier saturates. The reading never goes
+  above it, and the TX meters' scale reaches it.
+- **Maximum input**: the most drive the amplifier accepts. Drive above it is
+  flagged in the applet, judged on the highest forward-power sample of the
+  last second so that short SSB peaks count. AetherSDR does not limit the
+  drive.
+- **Gain**: the gain in dB on every covered band without a value of its own.
+- **Bands**: the grid's columns are **Band covered**, **Gain** and
+  **Nominal output**. Untick a band the amplifier does not cover; there is no output reading
+  on it and the meters show the radio's own power. Each band can have its own
+  gain and its own nominal output (an amplifier rated 100 W on HF and 80 W on
+  6 m, for example); **Default** uses the figure above.
+
+Every change is saved as you make it. **Remove** clears the entry.
+
+The amplifier is set up for one radio: the radio connected when you add it,
+or the first one connected after. The page names it. With another radio
+connected there is no estimate and the meters show that radio's own power;
+**Use with the connected radio** moves the amplifier to it.
+
+### What the meters show
+
+The TX meters show the amplifier's output, labelled **EST** (estimated) in
+the meter's text colour, on a contrasting backing on the physical meter faces:
+before the watts on the S-Meter (**EST 100 W**) and before the forward **(W)**
+on the PWR cross-needle meter. It is calculated from the radio's forward power
+and the gain, capped at the maximum output, not measured; near full drive an
+amplifier compresses, so it is least accurate there. The meter's tooltip and
+its spoken description say it is estimated.
+A TMate 2 has no room for the label, so it keeps showing the radio's own
+measured forward power, on its usual full scale.
+
+The radio's SWR is measured at the amplifier's input and says nothing about
+the antenna behind the amplifier, so the TX meters show no SWR and no
+reflected power while they show the amplifier: in **SWR** mode the S-Meter
+reads **---** and has no needle, and the PWR cross-needle meter draws no
+reflected needle and reads **No SWR** where it usually reads **SWR**. The applet shows the radio's SWR as **Radio input SWR**.
+An amplifier that reports its own power (PGXL, KPA500, KXPA100) always takes
+the meters instead.
+
+### The Passive Amplifier applet
+
+The **Passive Amplifier** applet in the **Amplifiers** category shows:
+
+- **In line** / **Bypass**: tell AetherSDR whether the amplifier is in the
+  signal path. It switches nothing on the amplifier. Bypassed, the meters show
+  the radio's own power.
+- The output, as **Estimated output 100 W**, or why there is none
+  (bypassed, band not covered, transmit frequency outside the amplifier's
+  bands).
+- The gain used on the current band. Its tooltip says where it comes from:
+  **datasheet, not measured**, **entered** with its date, or **measured**
+  with its date.
+- The radio's drive against the maximum input, and the **Radio input SWR**:
+  the radio's own SWR, at the amplifier input.
+- Warnings: drive above the maximum input, output capped at the maximum
+  (saturated), or output above the nominal. The first two use the highest
+  forward-power sample of the last second, so a short peak shows them for
+  about a second.
+- With another radio connected than the one it is set up for, which radio
+  that is, in place of an output.
+
+### Calibrate the gain
+
+A datasheet gain is a starting point. Measure it once per band:
+
+1. Put the amplifier into a dummy load, with a wattmeter between them.
+2. Transmit a steady carrier at a drive well below saturation, for example
+   half the maximum input.
+3. Read the radio's forward power and the wattmeter. The gain is
+   10 × log10(output ÷ drive) dB; 4 W in and 100 W out is 14.0 dB.
+4. Enter it for that band. An entered gain is recorded with the date.
+
+### Presets
+
+Every preset comes from the maker's datasheet or manual; none is measured.
+A **stated** gain is the document's own figure. A **derived** gain is
+10 × log10(output ÷ drive) from the document's drive and output, so it is
+only as good as those two figures.
+
+| Preset | Nominal | Gain | Gain is |
+|---|---|---|---|
+| 60dBm 100 W HF/6m (2x RD100HHF1) | 100 W | 14.0 dB | derived |
+| 60dBm 50 W HF/6m | 50 W | 13.5 dB | derived |
+| Xiegu XPA125B | 100 W, 80 W on 6 m | 13.0 dB | stated |
+| RM Italy HLA305V | 200 W | 16.5 dB | stated |
+| RM Italy BLA350 | 300 W | 14.0 dB | stated |
+| Ameritron AL-811H | 600 W | 9.7 dB | derived |
+| Ameritron AL-80B | 800 W | 10.7 dB | derived |
+| Ameritron ALS-600 | 500 W | 7.8 dB | derived |
+| Ameritron ALS-1306 | 1200 W | 11.0 dB | stated |
+| ACOM 1000 | 1000 W | 12.2 dB | derived |
+
+The line under the preset gives the figures it rests on and a link to the
+document. Because no preset gain is measured, the page says it is
+**uncalibrated** until you enter your own.
+
+To add a preset, add an entry to `resources/passiveamp/presets.json` with
+the figures, the band list, whether the gain is stated or derived (with the
+drive and output it is derived from), and a link to the document they come
+from, then send it as a pull request. The tests check every entry for
+consistency.
+
 ## Using the LP-100A wattmeter
 
 The TelePost LP-100A is a wattmeter, not an amplifier, but it is set up the
@@ -646,6 +782,7 @@ reading in its place.
 | Elecraft KPA1500 | Network only: TCP or UDP | TCP or UDP 1500 |
 | LP-100A Meter | Serial, network through a ser2net proxy in raw mode, or a FlexRadio's USB port | 115200 8N1; TCP 2000; poll 100 ms |
 | LP-500/700 Meter | USB HID on this computer | poll 100 ms |
+| Passive amplifier (no data link) | None: output estimated from the radio's forward power | 100 W nominal, 125 W maximum, 5 W maximum input, 14 dB |
 
 ## Known issues
 
@@ -654,6 +791,17 @@ reading in its place.
 - An SPE amplifier set to connect at startup shows connected but no data until you disconnect and reconnect it ([#4893](https://github.com/aethersdr/AetherSDR/issues/4893)).
 
 ## Troubleshooting
+
+### The TX meters show the radio's power with a passive amplifier in line
+
+Check, in the **Passive Amplifier** applet, that it says **In line** and
+shows an output. With **No output reading**, the reason follows: the band is
+unticked on the Peripherals page, the transmit frequency is outside every
+amplifier band, the maximum output is below the nominal output, or the
+amplifier is set up for another radio (**Use with the connected radio** on
+the Peripherals page moves it). An
+amplifier that reports its own power, if one is connected, takes the meters
+first.
 
 ### The KPA1500 says "No reply from the amplifier on UDP port 1500"
 
