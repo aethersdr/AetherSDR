@@ -282,31 +282,6 @@ void testRadeV2()
     client.stopConnection();
 }
 
-// V1 gets its callsign only when the over ends.
-void testRadeV1()
-{
-    FakeReporter server;
-    FreeDvClient client;
-    connectReporting(client, server, FreeDvClient::ModeRadeV1, QString());
-    const QString v1 = QStringLiteral("RADEV1");
-
-    server.clear();
-    client.updateRxSynced(true);
-    client.updateRxSnr(5.2f);
-    QTest::qWait(kOverOneTickMs);
-    report("V1 reports a signal without a callsign",
-           !server.rxReports().isEmpty() && isRxReport(server.rxReports().at(0), "", v1, 5),
-           dump(server.rxReports()));
-    server.clear();
-    client.updateRxCallsign("K1ABC");
-    QTest::qWait(kWellUnderOneTickMs);
-    report("V1 reports the end-of-over callsign at once",
-           !server.rxReports().isEmpty() && isRxReport(server.rxReports().at(0), "K1ABC", v1, 5),
-           dump(server.rxReports()));
-
-    client.stopConnection();
-}
-
 } // namespace
 
 int main(int argc, char** argv)
@@ -320,7 +295,6 @@ int main(int argc, char** argv)
 
     testCallsignRule();
     testRadeV2();
-    testRadeV1();
 
     std::printf("%s: %d failure(s)\n", g_failed ? "FAILED" : "passed", g_failed);
     return g_failed ? 1 : 0;

@@ -60,12 +60,11 @@ public:
     //
     // FreeDV Reporter has no enumeration — it takes whatever string the client
     // sends and groups the map by it, so this has to match what the rest of the
-    // ecosystem sends. Both strings are in freedv-backend v2.0.0's
+    // ecosystem sends. The string is in freedv-backend v2.0.0's
     // docs/reporting-protocol.md.
     //
     // `sideband` goes out with every freq_change: "USB", "LSB", or "" when not
     // known. Set both before enableReporting().
-    static constexpr const char* ModeRadeV1 = "RADEV1";
     static constexpr const char* ModeRadeV2 = "RADEV2";
     void setReportingMode(const QString& mode, const QString& sideband = QString());
     QString reportingMode() const;
@@ -104,7 +103,7 @@ public slots:
     // see DxClusterClient::initialize().
     void initialize();
 
-    // Station reporting — call from RADE activate/deactivate paths.
+    // Station reporting — called when a RAD2 slice starts and stops reporting.
     // All methods are safe to call from any thread via queued connection.
     void enableReporting(const QString& callsign, const QString& grid,
                          const QString& message, const QString& softwareVersion,
@@ -117,13 +116,9 @@ public slots:
     void reportTxState(bool transmitting);
     void updateMessage(const QString& message);
 
-    // Feed live SNR from RADEEngine::snrChanged — throttled to 1 s by internal timer.
+    // Feed live SNR from RadeV2Controller::snrChanged — throttled to 1 s by internal timer.
     void updateRxSnr(float snrDb);
     void updateRxSynced(bool synced);
-
-    // Feed decoded far-end callsign from RADEEngine::eooCallsignReceived.
-    // Included in the next rx_report sent to qso.freedv.org.
-    void updateRxCallsign(const QString& callsign);
 
     // Feed received text from RadeV2Controller::textDecoded. V2 text is free
     // text that repeats through the over, so only a whole callsign is reported:
@@ -168,7 +163,7 @@ private:
     std::atomic<bool> m_reportingEnabled{false};
     // Guarded because reporting runs off a timer thread as well as the GUI.
     mutable QMutex m_reportingModeMutex;
-    QString m_reportingMode{QString::fromLatin1(ModeRadeV1)};
+    QString m_reportingMode{QString::fromLatin1(ModeRadeV2)};
     QString m_reportingSideband;
     bool    m_authNeedsRefresh{false};  // reconnect in progress for auth change
     QString m_myCallsign;

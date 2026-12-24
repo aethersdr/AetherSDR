@@ -2523,16 +2523,14 @@ private:
 
     TxCoordinator::Producer m_microphoneTxProducer;
 
-#if defined(HAVE_RADE) || defined(AETHER_ENABLE_RADE_V2)
+#ifdef AETHER_ENABLE_RADE_V2
     // FreeDV Reporter station reporting for the RAD2 slice. One slice reports
     // at a time; stop is a no-op for any other.
     void startFreeDvReporting(int sliceId);
     void stopFreeDvReporting(int sliceId);
     int m_freedvReportSliceId{-1};
     QVector<QMetaObject::Connection> m_freedvReportConns;
-#endif
 
-#ifdef AETHER_ENABLE_RADE_V2
     // RADE V2 (docs/architecture/rade-v2-waveform-design.md). The controller
     // owns registration, the codec and the transmit sequence; MainWindow
     // connects it to the telemetry widgets and starts and stops mic capture.

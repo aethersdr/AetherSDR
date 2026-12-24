@@ -609,11 +609,9 @@ void FreeDvClient::reportFreqChange(double freqMhz)
     m_myFreqMhz = freqMhz;
     // The server files an rx_report under our last freq_change, so what was
     // received on the old frequency would be spotted on the new one. Wait for a
-    // new SNR estimate; V2 decodes the callsign again within one text cycle.
-    if (reportingMode() == QLatin1String(ModeRadeV2)) {
-        m_rxCallsign.clear();
-        m_lastSnr = -99.0f;
-    }
+    // new SNR estimate; RAD2 decodes the callsign again within one text cycle.
+    m_rxCallsign.clear();
+    m_lastSnr = -99.0f;
     if (!m_reportingEnabled || !m_connected.load()) return;
     sendFreqChange(freqMhz);
 }
@@ -647,7 +645,7 @@ void FreeDvClient::reportTxState(bool transmitting)
     m_transmitting = transmitting;
     // Whoever answers may be a different station. onSnrTimer() is silent for the
     // rest of the over.
-    if (transmitting && reportingMode() == QLatin1String(ModeRadeV2)) {
+    if (transmitting) {
         m_rxCallsign.clear();
         m_lastSnr = -99.0f;
     }
@@ -670,23 +668,6 @@ void FreeDvClient::updateRxSynced(bool synced)
         }
         m_rxCallsign.clear();
     }
-}
-
-void FreeDvClient::updateRxCallsign(const QString& callsign)
-{
-    qCDebug(lcDxCluster) << "FreeDvClient: EOO callsign received:" << callsign
-                        << "reporting=" << m_reportingEnabled.load()
-                        << "connected=" << m_connected.load()
-                        << "synced=" << m_radeSynced
-                        << "snr=" << m_lastSnr;
-    m_rxCallsign = callsign;
-
-    // Send an immediate rx_report on EOO receipt — do not wait for the 1-second
-    // timer. The EOO frame is the last frame of the transmission; sync drops
-    // within ~100–500ms afterward, which clears m_rxCallsign before the timer
-    // can fire. Reporting is not gated on m_radeSynced here because we just
-    // decoded a valid callsign from the signal, so clearly reception was good.
-    sendRxReport();
 }
 
 void FreeDvClient::updateRxText(const QString& text)
@@ -713,7 +694,7 @@ void FreeDvClient::onSnrTimer()
     if (!m_radeSynced) return;
     // The receiver gets no audio while we transmit, so its sync can stay up
     // through the over.
-    if (m_transmitting && reportingMode() == QLatin1String(ModeRadeV2)) return;
+    if (m_transmitting) return;
     // Sync is enough, with an empty callsign until one decodes, as freedv-gui
     // reports it. A mistuned signal can hold V2 sync and be reported too, but
     // waiting for a callsign hid weak stations that were being received.

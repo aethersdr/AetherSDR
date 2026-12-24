@@ -694,7 +694,7 @@ void MainWindow::onFdvMetersChanged()
 
 #endif  // HAVE_RADE || HAVE_RADE_V2
 
-#if defined(HAVE_RADE) || defined(AETHER_ENABLE_RADE_V2)
+#ifdef AETHER_ENABLE_RADE_V2
 void MainWindow::startFreeDvReporting(int sliceId)
 {
 #ifndef HAVE_WEBSOCKETS
@@ -702,6 +702,7 @@ void MainWindow::startFreeDvReporting(int sliceId)
     Q_UNUSED(sliceId);
 #else
     if (!m_freedvClient) return;
+    if (!m_radeV2 || m_radeV2->sliceId() != sliceId) return;
 
     auto& cs = AppSettings::instance();
 
@@ -739,15 +740,9 @@ void MainWindow::startFreeDvReporting(int sliceId)
     stopFreeDvReporting(m_freedvReportSliceId);
     m_freedvReportSliceId = sliceId;
 
-    bool isV2 = false;
-#ifdef AETHER_ENABLE_RADE_V2
-    isV2 = m_radeV2 && m_radeV2->sliceId() == sliceId;
-#endif
-    // RAD2 is upper sideband on every band. V1 runs on DIGU or DIGL and does not
-    // report which.
-    const QString mode     = QString::fromLatin1(isV2 ? FreeDvClient::ModeRadeV2
-                                                      : FreeDvClient::ModeRadeV1);
-    const QString sideband = isV2 ? QStringLiteral("USB") : QString();
+    // RAD2 is upper sideband on every band.
+    const QString mode     = QString::fromLatin1(FreeDvClient::ModeRadeV2);
+    const QString sideband = QStringLiteral("USB");
 
     const QString message = cs.value("FreeDvMyMessage", "").toString();
     const QString swVer   = QString("AetherSDR %1").arg(QCoreApplication::applicationVersion());
@@ -781,17 +776,13 @@ void MainWindow::startFreeDvReporting(int sliceId)
                 });
             });
 
-#ifdef AETHER_ENABLE_RADE_V2
-    if (isV2) {
-        m_freedvReportConns
-            << connect(m_radeV2.get(), &RadeV2Controller::snrChanged,
-                       m_freedvClient, &FreeDvClient::updateRxSnr, Qt::QueuedConnection)
-            << connect(m_radeV2.get(), &RadeV2Controller::syncChanged,
-                       m_freedvClient, &FreeDvClient::updateRxSynced, Qt::QueuedConnection)
-            << connect(m_radeV2.get(), &RadeV2Controller::textDecoded,
-                       m_freedvClient, &FreeDvClient::updateRxText, Qt::QueuedConnection);
-    }
-#endif
+    m_freedvReportConns
+        << connect(m_radeV2.get(), &RadeV2Controller::snrChanged,
+                   m_freedvClient, &FreeDvClient::updateRxSnr, Qt::QueuedConnection)
+        << connect(m_radeV2.get(), &RadeV2Controller::syncChanged,
+                   m_freedvClient, &FreeDvClient::updateRxSynced, Qt::QueuedConnection)
+        << connect(m_radeV2.get(), &RadeV2Controller::textDecoded,
+                   m_freedvClient, &FreeDvClient::updateRxText, Qt::QueuedConnection);
     if (SliceModel* radeSlice = m_radioModel.slice(sliceId)) {
         m_freedvReportConns << connect(radeSlice, &SliceModel::frequencyChanged,
                 m_freedvClient, &FreeDvClient::reportFreqChange, Qt::QueuedConnection);
@@ -816,7 +807,7 @@ void MainWindow::stopFreeDvReporting(int sliceId)
     QMetaObject::invokeMethod(m_freedvClient, [this] { m_freedvClient->disableReporting(); });
 #endif
 }
-#endif  // HAVE_RADE || AETHER_ENABLE_RADE_V2
+#endif  // AETHER_ENABLE_RADE_V2
 
 #ifdef HAVE_WEBSOCKETS
 void MainWindow::showFreeDvReporter()
