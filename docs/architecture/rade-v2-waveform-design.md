@@ -1674,17 +1674,21 @@ quality-of-service class.
   - **Limits.** With 42.67 ms blocks, 10 ms of lateness still leaves a hole. Bluetooth microphones,
     built-in laptop microphones and a real PulseAudio daemon have not been measured. Slow clock drift
     over an over of several minutes is not covered.
-  - **On the radio, with the 32 ms wait** (same radio and firmware, Windows, sole client, 50.200 MHz,
-    5 W set). The 48 ms wait has not been on the radio:
+  - **On the radio** (same radio and firmware, Windows, sole client, 50.200 MHz, 5 W set):
 
-    | over | ticks sent | holes | lead-in ticks | send failures | forward power |
-    |---|---|---|---|---|---|
-    | 3 s | 606 | 0 | 11 | 0 | 3.89 W |
-    | 10 s | 1919 | 0 | 12 | 0 | 3.85 W |
-    | 3 s | 607 | 0 | 12 | 0 | 4.02 W |
+    | wait | over | ticks sent | holes | lead-in ticks | send failures | peak forward power |
+    |---|---|---|---|---|---|---|
+    | 32 ms | 3 s | 606 | 0 | 11 | 0 | 3.89 W |
+    | 32 ms | 10 s | 1919 | 0 | 12 | 0 | 3.85 W |
+    | 32 ms | 3 s | 607 | 0 | 12 | 0 | 4.02 W |
+    | 48 ms | 3 s | 617 | 0 | 15 | 0 | 3.66 W |
+    | 48 ms | 10 s | 1929 | 0 | 14 | 0 | 3.89 W |
+    | 48 ms | 3 s | 610 | 0 | 15 | 0 | 3.71 W |
 
-    Release to `xmit 0` took about 205 to 225 ms, against about 180 ms before. The hole count is the
-    engine's own; no second receiver decoded these overs.
+    From the codec ending the over to `xmit 0` took about 180 ms with no wait, 205 to 225 ms with
+    32 ms, and 234 to 248 ms with 48 ms. With 48 ms the radio was ready 15 to 42 ms after `xmit 0`.
+    The hole count is the engine's own; no second receiver decoded these overs. The microphone was a
+    Windows one, so the Linux block sizes have not been tried on a radio.
 
 ## 11. Fidelity and licensing
 
