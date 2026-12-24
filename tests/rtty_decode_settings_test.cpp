@@ -76,6 +76,14 @@ int main(int argc, char** argv)
           "setSensitivity() preserves the sibling enabled field");
     check(RttyDecodeSettings::sensitivity() == 72, "sensitivity round-trips");
 
+    // ---- REV: the flat key's old meaning is not carried over (#7408) ---------
+    AppSettings::instance().setValue("RttyDecoderReverse", "true");
+    check(!RttyDecodeSettings::reverse(), "a saved RttyDecoderReverse is ignored: REV defaults to off");
+    RttyDecodeSettings::setReverse(true);
+    check(RttyDecodeSettings::reverse() && !RttyDecodeSettings::enabled()
+              && RttyDecodeSettings::sensitivity() == 72,
+          "setReverse() round-trips and preserves the sibling fields");
+
     // ---- stored shape: one nested object, not loose flat keys (Principle V) --
     {
         const QJsonObject o = QJsonDocument::fromJson(

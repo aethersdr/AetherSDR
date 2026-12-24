@@ -3792,8 +3792,9 @@ bool VfoWidget::acceptsFilterEdges(int low, int high) const
 
 QVector<int> VfoWidget::defaultFilterWidths(const QString& mode) const
 {
-    return ModeFilters::widthsForMode(mode,
-        m_receiveFilterControl ? &*m_receiveFilterControl : nullptr);
+    const ReceiveFilterControl* control = m_receiveFilterControl ? &*m_receiveFilterControl : nullptr;
+    return ModeFilters::raiseRttyFloor(mode, ModeFilters::widthsForMode(mode, control),
+        control, m_slice ? m_slice->rttyShift() : 0);
 }
 
 void VfoWidget::setRadioFilterWidths(const QList<int>& widthsHz)
@@ -5705,6 +5706,12 @@ void VfoWidget::setSlice(SliceModel* slice)
     });
     connect(m_slice, &SliceModel::rttyShiftChanged, this, [this](int hz) {
         m_shiftLabel->setText(QString::number(hz));
+        if (m_slice && m_slice->mode() == "RTTY" && m_radioFilterWidths.isEmpty()
+            && AppSettings::instance().value("FilterPresets_RTTY", "").toString().isEmpty()
+            && defaultFilterWidths(m_slice->mode()) != m_filterWidths) {
+            updateModeTab();
+            updateFilterHighlight();
+        }
     });
     // DAX
     connect(m_slice, &SliceModel::daxChannelChanged, this, [this](int ch) {
@@ -6646,8 +6653,11 @@ void VfoWidget::rebuildFilterButtons()
             menu.addAction("Reset to Default", btn, [this, i] {
                 if (!m_slice) return;
                 const QVector<int> factory = defaultFilterWidths(m_slice->mode());
-                if (i >= factory.size()) return;
-                m_filterWidths[i] = factory[i];
+                const int folded = m_slice->mode() == "RTTY"
+                    ? std::max<int>(0, m_filterWidths.size() - factory.size()) : 0;
+                const int factoryIndex = std::max(0, i - folded);
+                if (factoryIndex >= factory.size()) return;
+                m_filterWidths[i] = factory[factoryIndex];
                 m_filterCustomLo[i] = INT_MIN;
                 m_filterCustomHi[i] = INT_MIN;
                 saveFilterPresets();

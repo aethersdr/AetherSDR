@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013, 2016, 2023 Warren Pratt, NR0V
+Copyright (C) 2013, 2016, 2023, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,23 +20,58 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
 
-void calc_fmmod (FMMOD a)
+typedef struct _fmmod
 {
-	// ctcss gen
+	int run;
+	int size;
+	double* in;
+	double* out;
+	double samplerate;
+	double deviation;
+	double dev_req;
+	double f_low;
+	double f_high;
+	int ctcss_run;
+	double ctcss_level;
+	double ctcss_freq;
+	double tscale;
+	double tphase;
+	double tdelta;
+	double sphase;
+	double sdelta;
+	int bp_run;
+	double bp_fc;
+	int nc;
+	int nc_req;
+	int mp;
+	FIRCORE p;
+}fmmod, *FMMOD;
+
+static void fm_limit (FMMOD a)
+{
+	double nyq = 0.5 * a->samplerate;
+	double fh = (a->f_high < nyq) ? a->f_high : nyq;
+	double dev = a->dev_req;
+	if (dev > nyq - fh) dev = nyq - fh;
+	if (dev < 0.0) dev = 0.0;
+	a->deviation = dev;
+	a->bp_fc = fh + dev;
+}
+
+static void calc_fmmod (FMMOD a)
+{
 	a->tscale = 1.0 / (1.0 + a->ctcss_level);
 	a->tphase = 0.0;
 	a->tdelta = TWOPI * a->ctcss_freq / a->samplerate;
-	// mod
 	a->sphase = 0.0;
+	fm_limit (a);
 	a->sdelta = TWOPI * a->deviation / a->samplerate;
-	// bandpass
-	a->bp_fc = a->deviation + a->f_high;
 }
 
 FMMOD create_fmmod (int run, int size, double* in, double* out, int rate, double dev, double f_low, double f_high, 
@@ -49,14 +84,15 @@ FMMOD create_fmmod (int run, int size, double* in, double* out, int rate, double
 	a->in = in;
 	a->out = out;
 	a->samplerate = (double)rate;
-	a->deviation = dev;
+	a->dev_req = dev;
 	a->f_low = f_low;
 	a->f_high = f_high;
 	a->ctcss_run = ctcss_run;
 	a->ctcss_level = ctcss_level;
 	a->ctcss_freq = ctcss_freq;
 	a->bp_run = bp_run;
-	a->nc = nc;
+	a->nc_req = nc;
+	a->nc = fir_nc_for_size (a->nc_req, a->size);
 	a->mp = mp;
 	calc_fmmod (a);
 	impulse = fir_bandpass(a->nc, -a->bp_fc, +a->bp_fc, a->samplerate, 0, 1, 1.0 / (2 * a->size));
@@ -75,6 +111,7 @@ void flush_fmmod (FMMOD a)
 {
 	a->tphase = 0.0;
 	a->sphase = 0.0;
+	flush_fircore (a->p);
 }
 
 void xfmmod (FMMOD a)
@@ -101,7 +138,6 @@ void xfmmod (FMMOD a)
 			if ((magdp = dp) < 0.0) magdp = - magdp;
 			if (magdp > peak) peak = magdp;
 		}
-		//print_deviation ("peakdev.txt", peak, a->samplerate);
 		if (a->bp_run)
 			xfircore (a->p);
 	}
@@ -120,45 +156,65 @@ void setBuffers_fmmod (FMMOD a, double* in, double* out)
 void setSamplerate_fmmod (FMMOD a, int rate)
 {
 	double* impulse;
+	lock_fircore (a->p);
 	a->samplerate = rate;
 	calc_fmmod (a);
 	impulse = fir_bandpass(a->nc, -a->bp_fc, +a->bp_fc, a->samplerate, 0, 1, 1.0 / (2 * a->size));
 	setImpulse_fircore (a->p, impulse, 1);
 	_aligned_free (impulse);
+	unlock_fircore (a->p);
 }
 
 void setSize_fmmod (FMMOD a, int size)
 {
 	double* impulse;
+	int nc;
+	lock_fircore (a->p);
+	nc = fir_nc_for_size (a->nc_req, size);
 	a->size = size;
 	calc_fmmod (a);
-	setSize_fircore (a->p, a->size);
-	impulse = fir_bandpass(a->nc, -a->bp_fc, +a->bp_fc, a->samplerate, 0, 1, 1.0 / (2 * a->size));
-	setImpulse_fircore (a->p, impulse, 1);
+	if (nc != a->nc)
+	{
+		a->nc = nc;
+		impulse = fir_bandpass(a->nc, -a->bp_fc, +a->bp_fc, a->samplerate, 0, 1, 1.0 / (2 * a->size));
+		setSizeNc_fircore (a->p, a->size, a->nc, impulse);
+	}
+	else
+	{
+		setSize_fircore (a->p, a->size);
+		impulse = fir_bandpass(a->nc, -a->bp_fc, +a->bp_fc, a->samplerate, 0, 1, 1.0 / (2 * a->size));
+		setImpulse_fircore (a->p, impulse, 1);
+	}
 	_aligned_free (impulse);
+	unlock_fircore (a->p);
 }
 
-/********************************************************************************************************
-*																										*
-*											TXA Properties												*
-*																										*
-********************************************************************************************************/
+int getRun_fmmod (FMMOD a)
+{
+	return a->run;
+}
+
+void setRun_fmmod (FMMOD a, int run)
+{
+	a->run = run;
+}
 
 PORT
 void SetTXAFMDeviation (int channel, double deviation)
 {
+	if (!unit_open (channel, 1)) return;
 	FMMOD a = txa[channel].fmmod.p;
-	double bp_fc = a->f_high + deviation;
-	double* impulse = fir_bandpass (a->nc, -bp_fc, +bp_fc, a->samplerate, 0, 1, 1.0 / (2 * a->size));
+	double* impulse;
+	if (!is_finite (deviation)) return;
+	lock_fircore (a->p);
+	a->dev_req = deviation;
+	fm_limit (a);
+	impulse = fir_bandpass (a->nc, -a->bp_fc, +a->bp_fc, a->samplerate, 0, 1, 1.0 / (2 * a->size));
 	setImpulse_fircore (a->p, impulse, 0);
 	_aligned_free (impulse);
+	unlock_fircore (a->p);
 	EnterCriticalSection (&ch[channel].csDSP);
-	a->deviation = deviation;
-	// mod
-	a->sphase = 0.0;
 	a->sdelta = TWOPI * a->deviation / a->samplerate;
-	// bandpass
-	a->bp_fc = bp_fc;
 	setUpdate_fircore (a->p);
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
@@ -166,11 +222,12 @@ void SetTXAFMDeviation (int channel, double deviation)
 PORT
 void SetTXACTCSSFreq (int channel, double freq)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (freq)) return;
 	FMMOD a;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a = txa[channel].fmmod.p;
 	a->ctcss_freq = freq;
-	a->tphase = 0.0;
 	a->tdelta = TWOPI * a->ctcss_freq / a->samplerate;
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
@@ -178,18 +235,25 @@ void SetTXACTCSSFreq (int channel, double freq)
 PORT
 void SetTXACTCSSRun (int channel, int run)
 {
+	if (!unit_open (channel, 1)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].fmmod.p->ctcss_run = run;
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
 PORT
-void SetTXAFMNC (int channel, int nc)
+int SetTXAFMNC (int channel, int nc)
 {
+	int rc;
 	FMMOD a;
 	double* impulse;
+	if ((rc = check_filter_nc (channel, 1, nc)) != WDSP_OK)
+		return rc;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a = txa[channel].fmmod.p;
+	lock_fircore (a->p);
+	a->nc_req = nc;
+	nc = fir_nc_for_size (a->nc_req, a->size);
 	if (a->nc != nc)
 	{
 		a->nc = nc;
@@ -197,12 +261,20 @@ void SetTXAFMNC (int channel, int nc)
 		setNc_fircore (a->p, a->nc, impulse);
 		_aligned_free (impulse);
 	}
+	unlock_fircore (a->p);
 	LeaveCriticalSection (&ch[channel].csDSP);
+	return WDSP_OK;
+}
+
+int getNc_fmmod (FMMOD a)
+{
+	return a->nc;
 }
 
 PORT 
 void SetTXAFMMP (int channel, int mp)
 {
+	if (!unit_open (channel, 1)) return;
 	FMMOD a;
 	a = txa[channel].fmmod.p;
 	if (a->mp != mp)
@@ -215,18 +287,26 @@ void SetTXAFMMP (int channel, int mp)
 PORT
 void SetTXAFMAFFreqs (int channel, double low, double high)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (low) || !is_finite (high)) return;
+	if (!(low > 0.0 && low < high)) return;
 	FMMOD a;
 	double* impulse;
 	EnterCriticalSection(&ch[channel].csDSP);
 	a = txa[channel].fmmod.p;
+	lock_fircore (a->p);
+	if (high > 0.5 * a->samplerate) high = 0.5 * a->samplerate;
+	if (low >= high) { unlock_fircore (a->p);  LeaveCriticalSection (&ch[channel].csDSP);  return; }
 	if (a->f_low != low || a->f_high != high)
 	{
 		a->f_low = low;
 		a->f_high = high;
-		a->bp_fc = a->deviation + a->f_high;
+		fm_limit (a);
+		a->sdelta = TWOPI * a->deviation / a->samplerate;
 		impulse = fir_bandpass (a->nc, -a->bp_fc, +a->bp_fc, a->samplerate, 0, 1, 1.0 / (2 * a->size));
 		setImpulse_fircore (a->p, impulse, 1);
 		_aligned_free (impulse);
 	}
+	unlock_fircore (a->p);
 	LeaveCriticalSection(&ch[channel].csDSP);
 }

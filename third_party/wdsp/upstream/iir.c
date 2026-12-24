@@ -20,19 +20,116 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
 
-/********************************************************************************************************
-*																										*
-*											Bi-Quad Notch												*
-*																										*
-********************************************************************************************************/
+typedef struct _snotch
+{
+	int run;
+	int size;
+	double* in;
+	double* out;
+	double rate;
+	double f;
+	double bw;
+	double a0, a1, a2, b1, b2;
+	double x0, x1, x2, y1, y2;
+	double qx0, qx1, qx2, qy1, qy2;
+	CRITICAL_SECTION cs_update;
+} snotch, *SNOTCH;
 
-void calc_snotch (SNOTCH a)
+typedef struct _speak
+{
+	int run;
+	int size;
+	double* in;
+	double* out;
+	double rate;
+	double f;
+	double bw;
+	double cbw;
+	double gain;
+	double fgain;
+	int nstages;
+	int design;
+	double a0, a1, a2, b1, b2;
+	double *x0, *x1, *x2, *y0, *y1, *y2;
+	CRITICAL_SECTION cs_update;
+} speak, *SPEAK;
+
+typedef struct _mpeak
+{
+	int run;
+	int size;
+	double* in;
+	double* out;
+	int rate;
+	int npeaks;
+	int* enable;
+	double* f;
+	double* bw;
+	double* gain;
+	int nstages;
+	SPEAK* pfil;
+	double* tmp;
+	double* mix;
+	CRITICAL_SECTION cs_update;
+} mpeak, *MPEAK;
+
+typedef struct _bqlp
+{
+	int run;
+	int size;
+	double* in;
+	double* out;
+	double rate;
+	double fc;
+	double Q;
+	double gain;
+	int nstages;
+	double a0, a1, a2, b1, b2;
+	double* x0, * x1, * x2, * y0, * y1, * y2;
+	CRITICAL_SECTION cs_update;
+} bqlp, *BQLP;
+
+typedef struct _bqbp
+{
+	int run;
+	int size;
+	double* in;
+	double* out;
+	double rate;
+	double f_low;
+	double f_high;
+	double gain;
+	int nstages;
+	double a0, a1, a2, b1, b2;
+	double* x0, * x1, * x2, * y0, * y1, * y2;
+	CRITICAL_SECTION cs_update;
+} bqbp, * BQBP;
+
+typedef struct _sphp
+{
+	int run;
+	int size;
+	double* in;
+	double* out;
+	double rate;
+	double fc;
+	int nstages;
+	double a1, b0, b1;
+	double* x0, * x1, * y0, * y1;
+	CRITICAL_SECTION cs_update;
+} sphp, * SPHP;
+
+static void flush_bqbp(BQBP a);
+static void flush_bqlp(BQLP a);
+static void flush_dbqbp(BQBP a);
+
+static void calc_snotch (SNOTCH a)
 {
 	double fn, qk, qr, csn;
 	fn = a->f / (double)a->rate;
@@ -71,6 +168,7 @@ void destroy_snotch (SNOTCH a)
 void flush_snotch (SNOTCH a)
 {
 	a->x1 = a->x2 = a->y1 = a->y2 = 0.0;
+	a->qx1 = a->qx2 = a->qy1 = a->qy2 = 0.0;
 }
 
 void xsnotch (SNOTCH a)
@@ -87,6 +185,12 @@ void xsnotch (SNOTCH a)
 			a->y1 = a->out[2 * i + 0];
 			a->x2 = a->x1;
 			a->x1 = a->x0;
+			a->qx0 = a->in[2 * i + 1];
+			a->out[2 * i + 1] = a->a0 * a->qx0 + a->a1 * a->qx1 + a->a2 * a->qx2 + a->b1 * a->qy1 + a->b2 * a->qy2;
+			a->qy2 = a->qy1;
+			a->qy1 = a->out[2 * i + 1];
+			a->qx2 = a->qx1;
+			a->qx1 = a->qx0;
 		}
 	}
 	else if (a->out != a->in)
@@ -112,12 +216,6 @@ void setSize_snotch (SNOTCH a, int size)
 	flush_snotch (a);
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
-
 void SetSNCTCSSFreq (SNOTCH a, double freq)
 {
 	EnterCriticalSection (&a->cs_update);
@@ -134,13 +232,7 @@ void SetSNCTCSSRun (SNOTCH a, int run)
 }
 
 
-/********************************************************************************************************
-*																										*
-*											Complex Bi-Quad Peaking										*
-*																										*
-********************************************************************************************************/
-
-void calc_speak (SPEAK a)
+static void calc_speak (SPEAK a)
 {
 	double ratio;	
 	double f_corr, g_corr, bw_corr, bw_parm, A, f_min;
@@ -179,7 +271,9 @@ void calc_speak (SPEAK a)
 
 	case 1:
 		if (a->f < 200.0) a->f = 200.0;
+		if (a->f > 0.45 * (double)a->rate) a->f = 0.45 * (double)a->rate;
 		ratio = a->bw / a->f;
+		if (ratio > 1.0) ratio = 1.0;
 		switch (a->nstages)
 		{
 		case 4:
@@ -212,7 +306,6 @@ void calc_speak (SPEAK a)
 		}
 		break;
 	}
-	flush_speak (a);
 }
 
 SPEAK create_speak (int run, int size, double* in, double* out, int rate, double f, double bw, double gain, int nstages, int design)
@@ -304,6 +397,7 @@ void setSamplerate_speak (SPEAK a, int rate)
 {
 	a->rate = rate;
 	calc_speak (a);
+	flush_speak (a);
 }
 
 void setSize_speak (SPEAK a, int size)
@@ -312,17 +406,13 @@ void setSize_speak (SPEAK a, int size)
 	flush_speak (a);
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
-
 PORT
 void SetRXABiQuadRun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	SPEAK a = rxa[channel].speak.p;
 	EnterCriticalSection (&a->cs_update);
+	if (run && !a->run) flush_speak (a);
 	a->run = run;
 	LeaveCriticalSection (&a->cs_update);
 }
@@ -330,6 +420,8 @@ void SetRXABiQuadRun (int channel, int run)
 PORT
 void SetRXABiQuadFreq (int channel, double freq)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (freq)) return;
 	SPEAK a = rxa[channel].speak.p;
 	EnterCriticalSection (&a->cs_update);
 	a->f = freq;
@@ -340,6 +432,9 @@ void SetRXABiQuadFreq (int channel, double freq)
 PORT
 void SetRXABiQuadBandwidth (int channel, double bw)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (bw)) return;
+	if (!(bw > 0.0)) return;
 	SPEAK a = rxa[channel].speak.p;
 	EnterCriticalSection (&a->cs_update);
 	a->bw = bw;
@@ -350,6 +445,8 @@ void SetRXABiQuadBandwidth (int channel, double bw)
 PORT
 void SetRXABiQuadGain (int channel, double gain)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (gain)) return;
 	SPEAK a = rxa[channel].speak.p;
 	EnterCriticalSection (&a->cs_update);
 	a->gain = gain;
@@ -357,13 +454,7 @@ void SetRXABiQuadGain (int channel, double gain)
 	LeaveCriticalSection (&a->cs_update);
 }
 
-/********************************************************************************************************
-*																										*
-*										Complex Multiple Peaking										*
-*																										*
-********************************************************************************************************/
-
-void calc_mpeak (MPEAK a)
+static void calc_mpeak (MPEAK a)
 {
 	int i;
 	a->tmp = (double *) malloc0 (a->size * sizeof (complex));
@@ -383,7 +474,7 @@ void calc_mpeak (MPEAK a)
 	}
 }
 
-void decalc_mpeak (MPEAK a)
+static void decalc_mpeak (MPEAK a)
 {
 	int i;
 	for (i = 0; i < a->npeaks; i++)
@@ -480,17 +571,13 @@ void setSize_mpeak (MPEAK a, int size)
 	calc_mpeak (a);
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
-
 PORT
 void SetRXAmpeakRun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	MPEAK a = rxa[channel].mpeak.p;
 	EnterCriticalSection (&a->cs_update);
+	if (run && !a->run) flush_mpeak (a);
 	a->run = run;
 	LeaveCriticalSection (&a->cs_update);
 }
@@ -498,17 +585,50 @@ void SetRXAmpeakRun (int channel, int run)
 PORT
 void SetRXAmpeakNpeaks (int channel, int npeaks)
 {
+	if (!unit_open (channel, 0)) return;
+	if (npeaks < 1 || npeaks > 16) return;
 	MPEAK a = rxa[channel].mpeak.p;
 	EnterCriticalSection (&a->cs_update);
-	a->npeaks = npeaks;
+	if (npeaks != a->npeaks)
+	{
+		int i, old = a->npeaks;
+		int*    enable = (int *)    malloc0 (npeaks * sizeof (int));
+		double* f      = (double *) malloc0 (npeaks * sizeof (double));
+		double* bw     = (double *) malloc0 (npeaks * sizeof (double));
+		double* gain   = (double *) malloc0 (npeaks * sizeof (double));
+		decalc_mpeak (a);
+		for (i = 0; i < npeaks; i++)
+		{
+			int k = i < old ? i : old - 1;
+			enable[i] = i < old ? a->enable[i] : 0;
+			f[i]      = a->f[k];
+			bw[i]     = a->bw[k];
+			gain[i]   = a->gain[k];
+		}
+		_aligned_free (a->pfil);
+		_aligned_free (a->gain);
+		_aligned_free (a->bw);
+		_aligned_free (a->f);
+		_aligned_free (a->enable);
+		a->enable = enable;
+		a->f      = f;
+		a->bw     = bw;
+		a->gain   = gain;
+		a->pfil   = (SPEAK *) malloc0 (npeaks * sizeof (SPEAK));
+		a->npeaks = npeaks;
+		calc_mpeak (a);
+	}
 	LeaveCriticalSection (&a->cs_update);
 }
 
 PORT
 void SetRXAmpeakFilEnable (int channel, int fil, int enable)
 {
+	if (!unit_open (channel, 0)) return;
 	MPEAK a = rxa[channel].mpeak.p;
 	EnterCriticalSection (&a->cs_update);
+	if (fil < 0 || fil >= a->npeaks) { LeaveCriticalSection (&a->cs_update); return; }
+	if (enable && !a->enable[fil]) flush_speak (a->pfil[fil]);
 	a->enable[fil] = enable;
 	LeaveCriticalSection (&a->cs_update);
 }
@@ -516,8 +636,11 @@ void SetRXAmpeakFilEnable (int channel, int fil, int enable)
 PORT
 void SetRXAmpeakFilFreq (int channel, int fil, double freq)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (freq)) return;
 	MPEAK a = rxa[channel].mpeak.p;
 	EnterCriticalSection (&a->cs_update);
+	if (fil < 0 || fil >= a->npeaks) { LeaveCriticalSection (&a->cs_update); return; }
 	a->f[fil] = freq;
 	a->pfil[fil]->f = freq;
 	calc_speak(a->pfil[fil]);
@@ -527,8 +650,12 @@ void SetRXAmpeakFilFreq (int channel, int fil, double freq)
 PORT
 void SetRXAmpeakFilBw (int channel, int fil, double bw)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (bw)) return;
+	if (!(bw > 0.0)) return;
 	MPEAK a = rxa[channel].mpeak.p;
 	EnterCriticalSection (&a->cs_update);
+	if (fil < 0 || fil >= a->npeaks) { LeaveCriticalSection (&a->cs_update); return; }
 	a->bw[fil] = bw;
 	a->pfil[fil]->bw = bw;
 	calc_speak(a->pfil[fil]);
@@ -538,8 +665,11 @@ void SetRXAmpeakFilBw (int channel, int fil, double bw)
 PORT
 void SetRXAmpeakFilGain (int channel, int fil, double gain)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (gain)) return;
 	MPEAK a = rxa[channel].mpeak.p;
 	EnterCriticalSection (&a->cs_update);
+	if (fil < 0 || fil >= a->npeaks) { LeaveCriticalSection (&a->cs_update); return; }
 	a->gain[fil] = gain;
 	a->pfil[fil]->gain = gain;
 	calc_speak(a->pfil[fil]);
@@ -547,13 +677,7 @@ void SetRXAmpeakFilGain (int channel, int fil, double gain)
 }
 
 
-/********************************************************************************************************
-*																										*
-*									Complex Bi-Quad Low-Pass				     						*
-*																										*
-********************************************************************************************************/
-
-void calc_bqlp(BQLP a)
+static void calc_bqlp(BQLP a)
 {
 	double w0, cs, c, den;
 	w0 = TWOPI * a->fc / (double)a->rate;
@@ -603,7 +727,7 @@ void destroy_bqlp(BQLP a)
 	_aligned_free(a);
 }
 
-void flush_bqlp(BQLP a)
+static void flush_bqlp(BQLP a)
 {
 	int i;
 	for (i = 0; i < a->nstages; i++)
@@ -664,13 +788,7 @@ void setSize_bqlp(BQLP a, int size)
 	flush_bqlp(a);
 }
 
-/********************************************************************************************************
-*																										*
-*									   Double Bi-Quad Low-Pass				     						*
-*																										*
-********************************************************************************************************/
-
-void calc_dbqlp(BQLP a)
+static void calc_dbqlp(BQLP a)
 {
 	double w0, cs, c, den;
 	w0 = TWOPI * a->fc / (double)a->rate;
@@ -778,13 +896,7 @@ void setSize_dbqlp(BQLP a, int size)
 }
 
 
-/********************************************************************************************************
-*																										*
-*									Complex Bi-Quad Band-Pass				     						*
-*																										*
-********************************************************************************************************/
-
-void calc_bqbp(BQBP a)
+static void calc_bqbp(BQBP a)
 {
 	double f0, w0, bw, q, sn, cs, c, den;
 	bw = a->f_high - a->f_low;
@@ -838,7 +950,7 @@ void destroy_bqbp(BQBP a)
 	_aligned_free(a);
 }
 
-void flush_bqbp(BQBP a)
+static void flush_bqbp(BQBP a)
 {
 	int i;
 	for (i = 0; i < a->nstages; i++)
@@ -899,13 +1011,7 @@ void setSize_bqbp(BQBP a, int size)
 	flush_bqbp(a);
 }
 
-/********************************************************************************************************
-*																										*
-*									  Double Bi-Quad Band-Pass				     						*
-*																										*
-********************************************************************************************************/
-
-void calc_dbqbp(BQBP a)
+static void calc_dbqbp(BQBP a)
 {
 	double f0, w0, bw, q, sn, cs, c, den;
 	bw = a->f_high - a->f_low;
@@ -959,7 +1065,7 @@ void destroy_dbqbp(BQBP a)
 	_aligned_free(a);
 }
 
-void flush_dbqbp(BQBP a)
+static void flush_dbqbp(BQBP a)
 {
 	int i;
 	for (i = 0; i < a->nstages; i++)
@@ -1016,13 +1122,7 @@ void setSize_dbqbp(BQBP a, int size)
 	flush_dbqbp(a);
 }
 
-/********************************************************************************************************
-*																										*
-*								     Complex Single-Pole High-Pass				     					*
-*																										*
-********************************************************************************************************/
-
-void calc_sphp(SPHP a)
+static void calc_sphp(SPHP a)
 {
 	double g;
 	a->x0 = (double*)malloc0(a->nstages * sizeof(complex));
@@ -1050,7 +1150,7 @@ SPHP create_sphp(int run, int size, double* in, double* out, double rate, double
 	return a;
 }
 
-void decalc_sphp(SPHP a)
+static void decalc_sphp(SPHP a)
 {
 	_aligned_free(a->y1);
 	_aligned_free(a->y0);
@@ -1065,7 +1165,7 @@ void destroy_sphp(SPHP a)
 	_aligned_free(a);
 }
 
-void flush_sphp(SPHP a)
+static void flush_sphp(SPHP a)
 {
 	memset(a->x0, 0, a->nstages * sizeof(complex));
 	memset(a->x1, 0, a->nstages * sizeof(complex));
@@ -1121,13 +1221,7 @@ void setSize_sphp(SPHP a, int size)
 	flush_sphp(a);
 }
 
-/********************************************************************************************************
-*																										*
-*								     Double Single-Pole High-Pass				     					*
-*																										*
-********************************************************************************************************/
-
-void calc_dsphp(SPHP a)
+static void calc_dsphp(SPHP a)
 {
 	double g;
 	a->x0 = (double*)malloc0(a->nstages * sizeof(double));
@@ -1155,7 +1249,7 @@ SPHP create_dsphp(int run, int size, double* in, double* out, double rate, doubl
 	return a;
 }
 
-void decalc_dsphp(SPHP a)
+static void decalc_dsphp(SPHP a)
 {
 	_aligned_free(a->y1);
 	_aligned_free(a->y0);
@@ -1170,7 +1264,7 @@ void destroy_dsphp(SPHP a)
 	_aligned_free(a);
 }
 
-void flush_dsphp(SPHP a)
+static void flush_dsphp(SPHP a)
 {
 	memset(a->x0, 0, a->nstages * sizeof(double));
 	memset(a->x1, 0, a->nstages * sizeof(double));

@@ -2,7 +2,9 @@
 // Run: ./build/dvk_panel_test
 
 #include "TestSettingsProfile.h"
+#include "core/AppSettings.h"
 #include "core/TxKeyingMarker.h"
+#include "core/VoiceKeyerSettings.h"
 #include "gui/DvkPanel.h"
 #include "models/VoiceKeyer.h"
 
@@ -14,6 +16,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QShortcut>
+#include <QSplitter>
 #include <QStringList>
 #include <QPointer>
 #include <QContextMenuEvent>
@@ -115,6 +118,67 @@ std::string joined(const QStringList& calls)
 {
     return calls.join(QStringLiteral(" | ")).toStdString();
 }
+
+struct KeyerSplitter {
+    explicit KeyerSplitter(VoiceKeyer* keyer, bool appletLeft)
+        : cwx(new QWidget), dvk(new DvkPanel(keyer)), centre(new QWidget), applet(new QWidget)
+    {
+        splitter.setHandleWidth(0);
+        applet->setFixedWidth(260);
+        splitter.addWidget(cwx);
+        splitter.addWidget(dvk);
+        splitter.addWidget(appletLeft ? applet : centre);
+        splitter.addWidget(appletLeft ? centre : applet);
+        for (int i = 0; i < splitter.count(); ++i) {
+            splitter.setStretchFactor(i, splitter.widget(i) == centre ? 1 : 0);
+            splitter.setCollapsible(i, false);
+        }
+        cwx->hide();
+        dvk->hide();
+        QObject::connect(&splitter, &QSplitter::splitterMoved, dvk, &DvkPanel::savePaneWidth);
+        splitter.resize(1600, 700);
+        splitter.show();
+        QCoreApplication::processEvents();
+    }
+
+    int open()
+    {
+        dvk->show();
+        dvk->restorePaneWidth(&splitter, centre);
+        QCoreApplication::processEvents();
+        return dvk->width();
+    }
+
+    void close()
+    {
+        dvk->hide();
+        QCoreApplication::processEvents();
+    }
+
+    void drag(int dx)
+    {
+        QSplitterHandle* handle = splitter.handle(splitter.indexOf(dvk) + 1);
+        const QPoint local = handle->rect().center();
+        const QPoint from = handle->mapToGlobal(local);
+        const QPoint to = from + QPoint(dx, 0);
+        const auto send = [handle, local](QEvent::Type type, const QPoint& global,
+                                          Qt::MouseButton button, Qt::MouseButtons buttons) {
+            QMouseEvent event(type, QPointF(local), QPointF(global), button, buttons,
+                              Qt::NoModifier);
+            QCoreApplication::sendEvent(handle, &event);
+        };
+        send(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+        send(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+        QCoreApplication::processEvents();
+    }
+
+    QSplitter splitter;
+    QWidget* cwx;
+    DvkPanel* dvk;
+    QWidget* centre;
+    QWidget* applet;
+};
 
 } // namespace
 
@@ -763,6 +827,56 @@ int main(int argc, char** argv)
         // previews nothing.
         offlinePanel.setUnavailableReason(reason, false);
         report("offline_radio_dvk_previews_nothing", found && !oprev->isEnabled());
+    }
+
+    AppSettings::instance().load();
+    for (const bool appletLeft : {false, true}) {
+        const std::string side = appletLeft ? "applet left" : "applet right";
+        FakeKeyer k;
+        VoiceKeyerSettings::setPanelWidth(0);
+        int dragged = 0;
+        {
+            KeyerSplitter window(&k, appletLeft);
+            const int first = window.open();
+            report("pane_opens_at_the_default_width",
+                   first == std::max(VoiceKeyerSettings::kDefaultPanelWidth,
+                                     window.dvk->minimumSizeHint().width()),
+                   side + " width=" + std::to_string(first));
+
+            window.drag(110);
+            dragged = window.dvk->width();
+            window.close();
+            const int reopened = window.open();
+            report("dragged_width_survives_close_and_reopen",
+                   dragged > first + 90 && reopened == dragged,
+                   side + " dragged=" + std::to_string(dragged)
+                       + " reopened=" + std::to_string(reopened));
+
+            window.close();
+            window.cwx->show();
+            window.splitter.setSizes(appletLeft ? QList<int>{250, 0, 260, 1090}
+                                                : QList<int>{250, 0, 1090, 260});
+            QCoreApplication::processEvents();
+            window.cwx->hide();
+            const int afterCwx = window.open();
+            report("dragged_width_survives_the_cwx_panel",
+                   afterCwx == dragged && window.applet->width() == 260
+                       && window.centre->width() == 1600 - 260 - dragged,
+                   side + " keyer=" + std::to_string(afterCwx)
+                       + " centre=" + std::to_string(window.centre->width()));
+        }
+        AppSettings::instance().load();
+        KeyerSplitter restarted(&k, appletLeft);
+        const int afterRestart = restarted.open();
+        report("dragged_width_survives_a_restart", afterRestart == dragged,
+               side + " width=" + std::to_string(afterRestart));
+
+        restarted.close();
+        VoiceKeyerSettings::setPanelWidth(5000);
+        const int oversized = restarted.open();
+        report("oversized_saved_width_stays_in_the_window",
+               oversized <= 1600 - 260 && restarted.applet->width() == 260,
+               side + " width=" + std::to_string(oversized));
     }
 
     std::printf("\n%s (%d failed)\n", g_failed ? "FAILED" : "PASSED", g_failed);

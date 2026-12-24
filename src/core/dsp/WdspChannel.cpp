@@ -237,6 +237,8 @@ void setError(std::string* error, const char* message)
 // gone). A power of two in [256, 16384] makes nc / size an exact power of two.
 // The 256 floor is WDSP's: min_notch_width() (nbp.c) divides by int(nc / 256),
 // and it keeps minimumNotchWidthHz() identical to WDSP's.
+// GetWDSPVersion() of the vendored snapshot (third_party/wdsp/COMMIT): 2.2.0.
+constexpr int kWdspVersion = 220;
 constexpr int kMinFilterTaps = 256;
 constexpr int kMaxFilterTaps = 16384;
 
@@ -253,8 +255,9 @@ namespace {
 
 // The one place a Config becomes an OpenChannel call, shared by open() and
 // openWithExchangeDepthForTest(). No exchangeDepth is the legacy OpenChannel
-// (explicit depth 2, including reused slots). Returns WDSP's verdict: 0 is a
-// refusal that left the channel untouched. Caller holds g_setupMutex.
+// (explicit depth 2, including reused slots). Returns 1 when WDSP opened the
+// channel and 0 when it refused, which leaves the channel untouched. Caller
+// holds g_setupMutex.
 int openWdspChannel(int channelId, const WdspChannel::Config& config,
                     std::optional<int> exchangeDepth) noexcept
 {
@@ -269,18 +272,17 @@ int openWdspChannel(int channelId, const WdspChannel::Config& config,
     // SetChannelState once it is set up.
     constexpr int state = 0;
     const int blockForOutput = config.blockForOutput ? 1 : 0;
-    if (exchangeDepth) {
-        return OpenChannelWithExchangeDepth(channelId, inputBlock, dspBlock,
-            config.inputSampleRate, config.dspSampleRate, config.outputSampleRate,
-            type, state, config.muteDelayUpSec, config.muteSlewUpSec,
-            config.muteDelayDownSec, config.muteSlewDownSec, blockForOutput,
-            *exchangeDepth);
-    }
-    OpenChannel(channelId, inputBlock, dspBlock,
-        config.inputSampleRate, config.dspSampleRate, config.outputSampleRate,
-        type, state, config.muteDelayUpSec, config.muteSlewUpSec,
-        config.muteDelayDownSec, config.muteSlewDownSec, blockForOutput);
-    return 1;
+    const int result = exchangeDepth
+        ? OpenChannelWithExchangeDepth(channelId, inputBlock, dspBlock,
+              config.inputSampleRate, config.dspSampleRate, config.outputSampleRate,
+              type, state, config.muteDelayUpSec, config.muteSlewUpSec,
+              config.muteDelayDownSec, config.muteSlewDownSec, blockForOutput,
+              *exchangeDepth)
+        : OpenChannel(channelId, inputBlock, dspBlock,
+              config.inputSampleRate, config.dspSampleRate, config.outputSampleRate,
+              type, state, config.muteDelayUpSec, config.muteSlewUpSec,
+              config.muteDelayDownSec, config.muteSlewDownSec, blockForOutput);
+    return result == AETHER_WDSP_OK ? 1 : 0;
 }
 
 // Apply the full AGC surface, mirroring pihpsdr's set_agc(). SetRXAAGCMode on
@@ -339,8 +341,8 @@ std::unique_ptr<WdspChannel> WdspChannel::create(const Config& config,
     if (!validateConfig(config, error)) {
         return nullptr;
     }
-    if (GetWDSPVersion() != 211) {
-        setError(error, "The linked WDSP library is not version 2.11");
+    if (GetWDSPVersion() != kWdspVersion) {
+        setError(error, "The linked WDSP library is not version 2.2.0");
         return nullptr;
     }
     std::optional<Reservation> reservation = reserveChannels(1);
@@ -357,8 +359,8 @@ std::unique_ptr<WdspChannel> WdspChannel::create(const Config& config,
     if (!validateConfig(config, error)) {
         return nullptr;
     }
-    if (GetWDSPVersion() != 211) {
-        setError(error, "The linked WDSP library is not version 2.11");
+    if (GetWDSPVersion() != kWdspVersion) {
+        setError(error, "The linked WDSP library is not version 2.2.0");
         return nullptr;
     }
     if (reservation.m_count == 0) {
@@ -374,7 +376,7 @@ std::unique_ptr<WdspChannel> WdspChannel::create(const Config& config,
     }
     --reservation.m_count;
     if (!channel->open()) {
-        setError(error, "WDSP refused the prepared exchange depth");
+        setError(error, channel->m_openFailure);
         return nullptr;
     }
     return channel;
@@ -524,10 +526,12 @@ WdspChannel::ProcessResult WdspChannel::processIq(std::span<const float> inputI,
             // Transmitting. Skip the stage entirely — see setNoiseBlankerHold.
         } else {
             // Not flushed on leaving a hold: the stage was skipped, not fed, so its
-            // running average still holds the pre-TX level and it's armed for the first
-            // RX sample. A flush resets it to full scale and leaves the blanker blind for
-            // ~200 ms at backtau 0.05 s (aether_wdsp.h ARMING DELAY). The delay line
-            // carries only trans_count + adv_count = 8 samples (0.17 ms) across.
+            // running average still holds the pre-TX receive level and it's armed
+            // for the first RX sample. A flush would re-seed the average from the
+            // first RX block (aether_wdsp.h ARMING), which a T/R transient can
+            // inflate, leaving the blanker blind until it decays (~200 ms at
+            // backtau 0.05 s). The delay line carries only trans_count + adv_count
+            // = 8 samples (0.17 ms) across.
             const std::size_t n = inputI.size();
             for (std::size_t k = 0; k < n; ++k) {
                 m_nbInterleaved[2 * k] = static_cast<double>(inputI[k]);
@@ -578,7 +582,18 @@ WdspChannel::ProcessResult WdspChannel::processIq(std::span<const float> inputI,
                const_cast<float*>(channelI),
                const_cast<float*>(channelQ),
                outputLeft.data(), outputRight.data(), &wdspError);
-    if (m_config.amReceive && wdspError == 0) {
+    // fexchange2's result is a sum of flags: -1 this input overwrote input the
+    // worker had not taken yet, -2 no output was ready and zeros came back, -3
+    // both. 2.2.0 started reporting the overrun; 2.11 overwrote silently. An
+    // overrun alone still returns a real output block, so it counts as output.
+    const bool outputDelivered = wdspError == 0 || wdspError == -1;
+    const bool outputUnderrun = wdspError == -2 || wdspError == -3;
+    if (wdspError == -1 || wdspError == -3) {
+        // Counted, not failed: the block still went out. A count that keeps
+        // rising means the exchange ring is too shallow for the feed.
+        m_inputOverruns.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (m_config.amReceive && outputDelivered) {
         // AMD duplicates real audio into I/Q. The positive analytic audio
         // filter leaves opposite Hilbert terms; their mean restores the real
         // waveform and level, with equal mono channels for every receiver tap.
@@ -589,7 +604,7 @@ WdspChannel::ProcessResult WdspChannel::processIq(std::span<const float> inputI,
         }
     }
     if (m_wbfm) {
-        if (wdspError == 0) {
+        if (outputDelivered) {
             for (std::size_t sample = 0; sample < outputLeft.size(); ++sample) {
                 outputLeft[sample] *= static_cast<float>(m_wbfm->gain);
                 outputRight[sample] *= static_cast<float>(m_wbfm->gain);
@@ -597,7 +612,7 @@ WdspChannel::ProcessResult WdspChannel::processIq(std::span<const float> inputI,
         }
         m_wbfmReception.reset();
         AetherWdspWbfmObservation observation{};
-        if (wdspError == 0 && m_running.load(std::memory_order_relaxed)
+        if (outputDelivered && m_running.load(std::memory_order_relaxed)
             && GetRXAWBFMReception(m_channelId, &observation) && observation.valid) {
             m_wbfmReception = AetherSDR::WfmReceptionDiagnostics{
                 true, observation.pilotMagnitude, observation.pilotLocked != 0,
@@ -617,10 +632,10 @@ WdspChannel::ProcessResult WdspChannel::processIq(std::span<const float> inputI,
     if (allocationsAfter != allocationsBefore) {
         return ProcessResult::AllocationViolation;
     }
-    if (wdspError == -2) {
+    if (outputUnderrun) {
         return ProcessResult::Underrun;
     }
-    if (wdspError != 0) {
+    if (!outputDelivered) {
         return ProcessResult::EngineError;
     }
     return ProcessResult::Ok;
@@ -654,7 +669,7 @@ bool WdspChannel::setRunning(bool running) noexcept
     // dmode 0 (see the header): the drain is processIq()'s job. Outside
     // g_setupMutex, which only serialises the FFTW planner. The one
     // SetChannelState inside the lock is open()'s start, part of a planner-bound
-    // build; patch 8's Sleep(1) wait can't fire there because pre_main_build
+    // build; wait_turnoff()'s flush wait can't fire there because pre_main_build
     // clears flushflag before OpenChannel starts the channel (channel.c), an
     // invariant of vendored code.
     if (m_wbfm) {
@@ -678,11 +693,26 @@ bool WdspChannel::reconfigure(const Config& config, std::string* error) noexcept
     }
 
     const bool wasRunning = m_running.load(std::memory_order_relaxed);
+    const Config previous = m_config;
     close();
     m_config = config;
     m_outputBlockSize = computeOutputBlockSize(m_config);
     if (!open()) {
-        setError(error, "WDSP refused the prepared exchange depth");
+        // Roll back: the old configuration opened before, so reopen it rather
+        // than leave the owner holding a closed channel.
+        std::string reason = m_openFailure;
+        m_config = previous;
+        m_outputBlockSize = computeOutputBlockSize(m_config);
+        if (open()) {
+            reason += "; the previous configuration was restored";
+            if (!wasRunning) {
+                SetChannelState(m_channelId, 0, 0);
+                m_running.store(false, std::memory_order_relaxed);
+            }
+        } else {
+            reason += "; the previous configuration could not be reopened";
+        }
+        setError(error, reason.c_str());
         endControlOperation();
         return false;
     }
@@ -867,21 +897,21 @@ double WdspChannel::fmSquelchThresholdForLevel(int level) noexcept
 double WdspChannel::fmSquelchNoiseLevelForHalfWidth(double halfWidthHz) noexcept
 {
     // Quadratic in u = log10(W / 3000 Hz), fitted to the noise-alone 50 % duty
-    // level over 1500..6000 Hz (max residual 1.1 levels). Outside that range
-    // the half-width is held at the nearer end, not extrapolated.
+    // level on WDSP 2.2.0 over 1500..8000 Hz (max residual 1.9 levels). Outside
+    // that range the half-width is held at the nearer end, not extrapolated.
     const double held = std::isfinite(halfWidthHz)
         ? std::clamp(halfWidthHz, kFmSquelchFitMinHalfWidthHz, kFmSquelchFitMaxHalfWidthHz)
         : kFmSquelchFitMaxHalfWidthHz;
     const double u = std::log10(held / 3000.0);
-    return 22.59 - 98.64 * u + 75.02 * u * u;
+    return 44.01 - 103.21 * u + 34.80 * u * u;
 }
 
 double WdspChannel::fmSquelchWidthOffsetLevels(double halfWidthHz) noexcept
 {
-    // Referenced to the fit's widest point, so the offset is never negative and
-    // a filter at or above it (the HL2's FM default, ±8000) keeps the old map.
-    return fmSquelchNoiseLevelForHalfWidth(halfWidthHz)
-           - fmSquelchNoiseLevelForHalfWidth(kFmSquelchFitMaxHalfWidthHz);
+    // Moves noise-alone's 50 % point to the same target at every width,
+    // including the HL2's FM default of ±8000, which on WDSP 2.2.0 needs an
+    // offset of its own.
+    return fmSquelchNoiseLevelForHalfWidth(halfWidthHz) - kFmSquelchNoiseTargetLevel;
 }
 
 double WdspChannel::fmSquelchThresholdFor(int level, double halfWidthHz) noexcept
@@ -1068,24 +1098,27 @@ bool WdspChannel::setFilterTaps(int taps) noexcept
     // both of RXASetNC's SetChannelState calls no-ops, so the lock covers only
     // the six FIR re-plans. Same convention as setRunning(), reconfigure() and
     // close(): dmode 0, outside the lock. An unclocked down-ramp is safe (patch 7
-    // cancels it), and the restore doesn't wait (patch 8 waits only on exchange
-    // CLEAR; an unclocked ramp leaves it SET).
+    // cancels it and clears its flushflag, so wait_turnoff() returns at once).
     const bool wasRunning = m_running.load(std::memory_order_relaxed);
     if (wasRunning) {
         SetChannelState(m_channelId, 0, 0);
     }
+    int result = AETHER_WDSP_OK;
     {
         // setNc_fircore re-plans six FIR cores and FFTW's planner is process
         // global. This, and only this, is what the lock is for.
         const std::scoped_lock setupLock(g_setupMutex);
-        RXASetNC(m_channelId, taps);
+        result = RXASetNC(m_channelId, taps);
     }
     if (wasRunning) {
         SetChannelState(m_channelId, 1, 0);
     }
-    m_config.filterTaps = taps;
+    // A refusal changed nothing, so the configured length stays what it was.
+    if (result == AETHER_WDSP_OK) {
+        m_config.filterTaps = taps;
+    }
     endControlOperation();
-    return true;
+    return result == AETHER_WDSP_OK;
 }
 
 bool WdspChannel::setMinimumPhase(bool on) noexcept
@@ -1425,9 +1458,11 @@ bool WdspChannel::txVoiceStagesValid(const TxVoiceStages& stages, int dspRate,
 bool WdspChannel::txVoiceStagesFitBlock(const TxVoiceStages& stages,
                                         std::size_t dspBlockSize) noexcept
 {
-    // create_txa's CFC: fsize max(16384, size), overlap 4 (TXA.c). A block of
-    // at most a quarter of the FFT keeps calc_cfcomp's overlap-add in range.
-    constexpr std::size_t kCfcMaxBlock = 4096;
+    // create_txa's CFC: fsize 4096, overlap 4 (WDSP 2.2.0 TXA.c). A block of
+    // at most a quarter of the FFT (incr, 1024) keeps calc_cfcomp on its
+    // fsize - bsize delay path. Measured on 2.2.0: 2048 still passes a flat
+    // tone, but at fsize - incr delay, and 4096 outputs silence.
+    constexpr std::size_t kCfcMaxBlock = 1024;
     return !stages.cfc.enabled
         || (dspBlockSize != 0 && (dspBlockSize & (dspBlockSize - 1)) == 0
             && dspBlockSize <= kCfcMaxBlock);
@@ -1694,6 +1729,20 @@ int WdspChannel::openWithExchangeDepthForTest(int channelId, int exchangeDepth) 
     return openWdspChannel(channelId, config, exchangeDepth);
 }
 
+namespace {
+std::atomic<bool> g_refuseNextFilterLength {false};
+// Consumes the one-shot refusal; false on every shipping open().
+bool filterLengthRefusedForTest() noexcept
+{
+    return g_refuseNextFilterLength.exchange(false, std::memory_order_relaxed);
+}
+} // namespace
+
+void WdspChannel::refuseNextFilterLengthForTest() noexcept
+{
+    g_refuseNextFilterLength.store(true, std::memory_order_relaxed);
+}
+
 void WdspChannel::setWorkerHandoffPauseForTest(unsigned microseconds) noexcept
 {
     wdspPortSetHandoffPauseForTest(microseconds);
@@ -1892,7 +1941,7 @@ bool WdspChannel::validateConfig(const Config& config, std::string* error) noexc
         && (!txVoiceStagesValid(config.txStages, config.dspSampleRate, error)
             || !txVoiceStagesFitBlock(config.txStages, config.dspBlockSize))) {
         if (error != nullptr && error->empty()) {
-            *error = "WDSP CFC needs a power-of-two DSP block of at most 4096";
+            *error = "WDSP CFC needs a power-of-two DSP block of at most 1024";
         }
         return false;
     }
@@ -2126,6 +2175,22 @@ void WdspChannel::setNoiseBlankerHold(bool hold) noexcept
     m_nbHold.store(hold, std::memory_order_relaxed);
 }
 
+namespace { bool filterLengthRefusedForTest() noexcept; }
+
+// Undo a partial open() after OpenChannel succeeded. m_open is still false,
+// so close() would skip this. Also drops the receive state open() built, so a
+// rollback to a non-WBFM configuration cannot inherit a WBFM stage. The
+// channel was opened stopped and the blanker is not open yet. Caller holds
+// g_setupMutex.
+void WdspChannel::abandonOpenLocked(const char* reason) noexcept
+{
+    CloseChannel(m_channelId);
+    m_wbfm.reset();
+    m_wbfmStereo.store(-1, std::memory_order_relaxed);
+    m_wbfmReception.reset();
+    m_openFailure = reason;
+}
+
 bool WdspChannel::open() noexcept
 {
     const std::scoped_lock setupLock(g_setupMutex);
@@ -2134,6 +2199,11 @@ bool WdspChannel::open() noexcept
     if (openWdspChannel(m_channelId, m_config,
                         preparedWbfm ? std::optional<int>(kPreparedWbfmExchangeDepth)
                                      : std::nullopt) == 0) {
+        // OpenChannel refuses block sizes and rates whose derived sizes or
+        // exchange ring do not divide (channel.c), and an exchange depth
+        // outside 2..8. validateConfig() does not repeat that arithmetic.
+        m_openFailure = "WDSP refused to open the channel: its block sizes, rates or "
+                        "exchange depth do not fit";
         return false;
     }
     if (m_config.direction == Direction::Receive) {
@@ -2187,7 +2257,13 @@ bool WdspChannel::open() noexcept
         // Filter length / phase mode. RXASetNC internally stops and restarts
         // the channel (SetChannelState 0 then restore), so it is control-path
         // work — safe here inside open(), never from processIq().
-        RXASetNC(m_channelId, m_config.filterTaps);
+        if (RXASetNC(m_channelId, m_config.filterTaps) != AETHER_WDSP_OK
+            || filterLengthRefusedForTest()) {
+            // validateConfig() admits only lengths WDSP accepts, so this is a
+            // vendored-code mismatch.
+            abandonOpenLocked("WDSP refused the channel's filter length");
+            return false;
+        }
         RXASetMP(m_channelId, m_config.minimumPhase ? 1 : 0);
         // The fmd stage is built by create_rxa with a hard 5000.0 and freed
         // again by close(), so this has to be re-pushed on every open or a
@@ -2261,7 +2337,11 @@ bool WdspChannel::open() noexcept
         SetTXACTCSSRun(m_channelId, 0);
         // The transmit mirror of RXASetNC / RXASetMP above. With the defaults
         // (2048, linear) this changes nothing: create_txa already builds 2048.
-        TXASetNC(m_channelId, m_config.filterTaps);
+        if (TXASetNC(m_channelId, m_config.filterTaps) != AETHER_WDSP_OK
+            || filterLengthRefusedForTest()) {
+            abandonOpenLocked("WDSP refused the channel's filter length");
+            return false;
+        }
         TXASetMP(m_channelId, m_config.minimumPhase ? 1 : 0);
         // Disabled stages get no call here: the default is create_txa()'s.
         applyTxVoiceStagesLocked(TxVoiceStages{}, m_config.txStages);
@@ -2296,13 +2376,14 @@ void WdspChannel::close() noexcept
     // wait hits WDSP's 100 ms timeout, whose branch force-clears exchange,
     // flushflag and slew.downflag as CloseChannel wants (dmode 0 skips that).
     // Already-stopped is benign: pre_main_destroy/build and destroy_iobuffs reset
-    // them. Patch 9 runs the flushChannel handshake in pre_main_destroy
+    // them. WDSP 2.2.0 runs the flushChannel handshake in pre_main_destroy
     // (runCloseAfterStoppedClockingTest). Outside g_setupMutex (per-channel state
     // only), so N closes don't serialise N timeouts.
     SetChannelState(m_channelId, 0, 1);
     m_running.store(false, std::memory_order_relaxed);
     {
         const std::scoped_lock setupLock(g_setupMutex);
+        // Refuses only a channel id that is not open, which m_open rules out.
         CloseChannel(m_channelId);
         // After the channel has stopped and drained: while it is still running
         // a callback can be inside processIq(), and destroying the stage under

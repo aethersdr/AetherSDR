@@ -9,6 +9,7 @@
 #include "SpectrumWidget.h"
 #include "SMeterWidget.h"
 #include "VfoWidget.h"
+#include "VoiceModeGate.h"   // isCwMode() — one CW-mode list, not thirteen
 #include "core/AudioEngine.h"
 #include "core/AppSettings.h"
 #include "core/KiwiSdrClient.h"
@@ -1648,12 +1649,14 @@ void MainWindow::updateKiwiSdrVirtualAudioControlsForSlice(SliceModel* slice,
     const float gainPercent = slice->audioGain();
     const bool muted = slice->audioMute();
     const int pan = slice->audioPan();
+    // The source's NNR follows its own slice onto the CW-trained models.
+    const bool cw = isCwMode(slice->mode());
     const KiwiSdrAntennaProfile profile = m_kiwiSdrManager->profile(profileId);
     const bool keepDuringTx = profile.keepAudioDuringTx;
     const int resumeHoldMs = kiwiSdrResumeHoldMsForProfile(profile);
     QMetaObject::invokeMethod(m_audio,
                               [audio = m_audio, profileId, gainPercent, muted,
-                               pan, keepDuringTx, resumeHoldMs,
+                               pan, cw, keepDuringTx, resumeHoldMs,
                                includeEnable]() {
         // Settings-only refreshes must not resurrect a source that
         // removeKiwiSdrAudioSource() freed — every setter below re-creates
@@ -1673,6 +1676,7 @@ void MainWindow::updateKiwiSdrVirtualAudioControlsForSlice(SliceModel* slice,
         audio->setKiwiSdrAudioSourceGain(profileId, gainPercent);
         audio->setKiwiSdrAudioSourceMuted(profileId, muted);
         audio->setKiwiSdrAudioSourcePan(profileId, pan);
+        audio->setKiwiSdrAudioSourceCwMode(profileId, cw);
     }, Qt::QueuedConnection);
 }
 

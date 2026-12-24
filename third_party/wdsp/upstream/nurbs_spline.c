@@ -24,22 +24,6 @@ warren@pratt.one
 
 */
 
-/* This file was developed with the assistance of Claude (Anthropic),
- * an AI assistant, including both earlier implementations and the
- * subsequent clean-room rewrite.  The earlier AI-generated
- * implementations were replaced in their entirety by the clean-room
- * rewrite described below, which was derived from published algorithm
- * descriptions without reference to any prior implementation.
- */
-
- /* Clean-room implementation of not-a-knot cubic spline construction
-  * derived from standard published numerical methods (Thomas algorithm
-  * for tridiagonal systems; not-a-knot end conditions as described in
-  * de Boor, C., "A Practical Guide to Splines", Springer, 1978).
-  * No GPL-encumbered or proprietary source code was consulted
-  * in the writing of this file.
-  */
-
 #include "nurbs_spline.h"
 #include "nurbs_fit.h"
 
@@ -545,7 +529,7 @@ static int find_seg(const double *xs, int n, double x)
     return lo;
 }
 
-double ns_eval(const NS_Spline *s, double x)
+static double ns_eval(const NS_Spline *s, double x)
 {
     if (!s || s->n_branches == 0) return NAN;
     if (s->n_branches == 1) {
@@ -585,7 +569,7 @@ double ns_eval(const NS_Spline *s, double x)
     return best_y;
 }
 
-double ns_eval_near(const NS_Spline *s, double x, double prev_y)
+static double ns_eval_near(const NS_Spline *s, double x, double prev_y)
 {
     if (!s || s->n_branches == 0) return NAN;
     if (s->n_branches == 1) {
@@ -644,7 +628,6 @@ double ns_eval_left_edge(const NS_Spline *s)
 
     if (b_best < 0) return 0.0;
     const NS_Branch *br = &s->branches[b_best];
-    double dx = 0.0;
     return br->segs[0].a;
 }
 
@@ -685,7 +668,7 @@ int ns_eval_all(const NS_Spline *s, double x,
     return found;
 }
 
-void ns_x_range(const NS_Spline *s, double *x_min, double *x_max)
+static void ns_x_range(const NS_Spline *s, double *x_min, double *x_max)
 {
     double lo=DBL_MAX, hi=-DBL_MAX;
     if (s) {                                            

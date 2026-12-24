@@ -18,30 +18,78 @@ bool aetherDspModeRequiresDisable(QStringView mode)
     return !isAnalogVoiceMode(mode);
 }
 
-bool aetherDspMixRequiresDisable(const QList<AetherDspSliceAudioState>& slices)
+namespace {
+
+bool audible(const AetherDspSliceAudioState& slice)
 {
+    return slice.receiving && !slice.muted && slice.gain > 0.0f;
+}
+
+} // namespace
+
+AetherDspMixState aetherDspMixState(const QList<AetherDspSliceAudioState>& slices)
+{
+    AetherDspMixState state;
+    bool otherRestriction = false;
+    bool mainCw = false;
+    bool mainVoice = false;
     for (const AetherDspSliceAudioState& slice : slices) {
-        if (slice.receiving && !slice.muted && slice.gain > 0.0f
-            && aetherDspModeRequiresDisable(slice.mode)) {
-            return true;
+        // An unknown mode decides nothing until it arrives.
+        if (!audible(slice) || slice.mode.isEmpty()) {
+            continue;
+        }
+        const bool cw = isCwMode(slice.mode);
+        if (aetherDspModeRequiresDisable(slice.mode)) {
+            state.restricted = true;
+            otherRestriction = otherRestriction || !cw;
+        }
+        if (!slice.ownSource) {
+            mainCw = mainCw || cw;
+            mainVoice = mainVoice || !cw;
         }
     }
-    return false;
+    state.cwOnly = state.restricted && !otherRestriction && !(mainCw && mainVoice);
+    state.mainRxCw = mainCw && !mainVoice;
+    return state;
+}
+
+bool aetherDspMixRequiresDisable(const QList<AetherDspSliceAudioState>& slices)
+{
+    return aetherDspMixState(slices).restricted;
+}
+
+bool aetherDspMethodRunsInCw(QStringView method)
+{
+    return method == QLatin1String("NNR");
 }
 
 AetherDspModePolicy::Action AetherDspModePolicy::update(
-    bool restricted, QStringView enabledMethod)
+    bool restricted, QStringView enabledMethod, bool cwOnly)
 {
     const QString enabled = enabledMethod.toString();
+    const bool nowCwOnly = restricted && cwOnly;
+    const bool enteredCwOnly = nowCwOnly && !m_cwOnly;
+    const bool leftCwOnly = !nowCwOnly && m_cwOnly;
+    m_cwOnly = nowCwOnly;
+    const bool exemptHere = nowCwOnly && aetherDspMethodRunsInCw(enabled);
     if (restricted != m_restricted) {
         m_restricted = restricted;
         if (!restricted) {
             m_userOverride = false;
+            m_overrideWhileCwOnly = false;
             if (!m_autoDisabledMethod.isEmpty()) {
                 return {ActionKind::Enable, m_autoDisabledMethod};
             }
             return {};
         }
+    }
+
+    // A CW-capable method chosen while the mix was cwOnly was chosen for CW;
+    // a digital mode taking over restricts it like any other method.
+    if (restricted && leftCwOnly && m_overrideWhileCwOnly
+        && aetherDspMethodRunsInCw(enabled)) {
+        m_userOverride = false;
+        m_overrideWhileCwOnly = false;
     }
 
     // Keep the remembered method until a method is observed running in a
@@ -53,6 +101,19 @@ AetherDspModePolicy::Action AetherDspModePolicy::update(
         m_autoDisabledMethod.clear();
     }
 
+    // A CW-capable method a digital slice switched off comes back once the
+    // mix is cwOnly. On the transition itself the disable may still be queued
+    // and the method still read as enabled, so restore it regardless; after
+    // that, forget it once it is seen running.
+    if (nowCwOnly && aetherDspMethodRunsInCw(m_autoDisabledMethod) && !m_userOverride) {
+        if (enteredCwOnly || enabled.isEmpty()) {
+            return {ActionKind::Enable, m_autoDisabledMethod};
+        }
+        if (exemptHere && enabled == m_autoDisabledMethod) {
+            m_autoDisabledMethod.clear();
+        }
+    }
+
     // Disable any audible method under restriction unless the user chose it
     // there. That covers a restriction that recurs after a restore but before
     // the queued enable is observed (rapid mode churn), and a different method
@@ -60,7 +121,7 @@ AetherDspModePolicy::Action AetherDspModePolicy::update(
     // otherwise keep processing a CW/digital stream. The method disabled last
     // is the one remembered. `!enabled.isEmpty()` already means a method is
     // on, so there is nothing to re-emit once it is off.
-    if (restricted && !m_userOverride && !enabled.isEmpty()) {
+    if (restricted && !m_userOverride && !enabled.isEmpty() && !exemptHere) {
         m_autoDisabledMethod = enabled;
         return {ActionKind::Disable, enabled};
     }
@@ -77,6 +138,7 @@ void AetherDspModePolicy::noteUserOverride()
         return;
     }
     m_userOverride = true;
+    m_overrideWhileCwOnly = m_cwOnly;
 }
 
 QString AetherDspModePolicy::methodForPersistence(QStringView enabledMethod) const

@@ -21,9 +21,9 @@ The decoder follows the same pattern as `CwDecoder`:
 **Signal chain (per sample at 24 kHz):**
 
 1. Stereo float32 → mono (downmix in `feedAudio`)
-2. Two 2nd-order biquad bandpass filters — mark and space frequencies, bandwidth = 3× baud
+2. Two 2nd-order biquad bandpass filters — at Mark and at Mark + Shift, bandwidth = 3× baud. RTTY-mode audio is lower sideband, so the panadapter's lower line arrives Shift above Mark
 3. Per-filter envelope: `env += alpha * (|out| - env)` where `alpha = 1 - exp(-baud / (sampleRate * 0.3))`
-4. Schmitt trigger: 10% hysteresis band around the mark/space decision boundary
+4. Schmitt trigger: 10% hysteresis band around the mark/space decision boundary. REV swaps which tone is read as mark; it moves no filter
 5. Falling-edge start-bit detection (mark → space transition)
 6. Bit clock set to fire 1.5 bit periods after start edge; 25% correction on each subsequent transition
 7. Stop-bit validation — characters with a space-tone stop bit are discarded
@@ -48,15 +48,16 @@ SSTV and other modes.
 | Mark freq | 500, 850, 915, 1000, 1275, 1700, **2125**, 2210 Hz |
 | Shift | 45, 50, 75, 100, **170**, 182, 200, 240, 425, 450, 500, 850 Hz |
 | Baud | **45.45**, 50, 75, 100, 110, 150, 300 |
-| REV | Space above mark (LSB / inverted polarity) |
+| REV | Swap mark and space, for a station sending mark on the lower RF tone (default off) |
 | Sens | 0–100 display squelch (#5028): drops decoded characters below a confidence threshold (0 = show everything, the default; 23 hides the red letters, 45 the orange ones too, 78 keeps only the green ones). Mapping in `src/gui/RttyDecoderSensitivity.h` |
 
 Stats bar updates ~2×/second: a 15-segment level bar, then `NdB LOCKED` or `NdB UNLOCK`, all from the average character score (#7422)
 
-Baud/REV persist to AppSettings as flat key names (grandfathered —
+Baud persists to AppSettings as a flat key name (grandfathered —
 see bug #4 below); Mark and Shift are the slice's `rtty_mark` and `rtty_shift`
-and the client does not store them; Sens persists as one nested JSON object under the root key
-`RttyDecoder` per Constitution Principle V.
+and the client does not store them; Sens and REV persist in one nested JSON object under the root key
+`RttyDecoder` per Constitution Principle V. The old flat key `RttyDecoderReverse`
+meant a filter position, not a swap, and is not read (#7408).
 
 ---
 
@@ -106,7 +107,6 @@ Changing baud/mark reset `figsMode` to LTRS mid-stream.
 
 ## Tested Against
 
-- 2125/1955 Hz, 45.45 baud, Rev=false (standard HF USB RTTY)
-- 2125/2295 Hz, 45.45 baud, Rev=true (high-space / LSB)
-- 915/745 Hz, 45.45 baud, Rev=false
+- 2125/2295 Hz audio, 45.45 baud, REV off (mark on the higher RF tone)
+- 2125/2295 Hz audio, 45.45 baud, REV on (mark on the lower RF tone)
 - 50 baud synthetic signal

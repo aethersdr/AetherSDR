@@ -37,6 +37,13 @@ enum class TxAudioPathBlock { None, PcAudio, MicInput, NoInputDevice };
     return TxAudioPathBlock::None;
 }
 
+// The +20 dB mic boost belongs to a hardware mic input: offered on the Flex
+// connectors (no declared set) and on a declared set that says it has one.
+[[nodiscard]] inline bool micBoostSelectable(const RadioCapabilities& caps)
+{
+    return caps.hasSelectableMicInputs && (!caps.micInputSet || caps.micInputSet->hasMicBoost);
+}
+
 // Which NoInputDevice text fits: a host-modulated radio sends no voice RF at
 // all; any other seam radio may still be fed by its own microphone.
 enum class NoInputDeviceWording { NoVoiceRf, NoComputerVoice };

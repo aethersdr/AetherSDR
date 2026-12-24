@@ -20,27 +20,189 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 #define _CRT_SECURE_NO_WARNINGS
 #include "comm.h"
 #include "calculus.h"
 #include "zetaHat.h"
+#include <float.h>
 
-/********************************************************************************************************
-*																										*
-*											Special Functions											*
-*																										*
-********************************************************************************************************/
+typedef struct _emnr
+{
+	int run;
+	int position;
+	int bsize;
+	double* in;
+	double* out;
+	int fsize;
+	int ovrlp;
+	int incr;
+	double* window;
+	int iasize;
+	double* inaccum;
+	double* forfftin;
+	double* forfftout;
+	int msize;
+	double* mask;
+	double* revfftin;
+	double* revfftout;
+	double** save;
+	int oasize;
+	double* outaccum;
+	double rate;
+	int wintype;
+	double ogain;
+	double gain;
+	int nsamps;
+	int iainidx;
+	int iaoutidx;
+	int init_oainidx;
+	int oainidx;
+	int oaoutidx;
+	int saveidx;
+	fftw_plan Rfor;
+	fftw_plan Rrev;
+	struct _g
+	{
+		int gain_method;
+		int npe_method;
+		int ae_run;
+		int msize;
+		double* mask;
+		double* y;
+		double* lambda_y;
+		double* lambda_d;
+		double* prev_mask;
+		double* prev_gamma;
+		double gf1p5;
+		double alpha;
+		double eps_floor;
+		double gamma_max;
+		double xi_min;
+		double q;
+		double gmax;
+		double* GG;
+		double* GGS;
+		int dim_zeta;
+		double* zeta_hat;
+		int* zeta_true;
+		double z_gamma_min;
+		double z_gamma_max;
+		double z_xihat_min;
+		double z_xihat_max;
+		double zeta_thresh;
+	} g;
+	struct _npest
+	{
+		int incr;
+		double rate;
+		int msize;
+		double* lambda_y;
+		double* lambda_d;
+		double* p;
+		double* alphaOptHat;
+		double alphaC;
+		double alphaCsmooth;
+		double alphaCmin;
+		double* alphaHat;
+		double alphaMax;
+		double* sigma2N;
+		double alphaMin_max_value;
+		double snrq;
+		double betamax;
+		double* pbar;
+		double* p2bar;
+		double invQeqMax;
+		double av;
+		double* Qeq;
+		int U;
+		double Dtime;
+		int V;
+		int D;
+		double MofD;
+		double MofV;
+		double* bmin;
+		double* bmin_sub;
+		int* k_mod;
+		double* actmin;
+		double* actmin_sub;
+		int subwc;
+		int* lmin_flag;
+		double* pmin_u;
+		double invQbar_points[4];
+		double nsmax[4];
+		double** actminbuff;
+		int amb_idx;
+	} np;
+	struct _npests
+	{
+		int incr;
+		double rate;
+		int msize;
+		double* lambda_y;
+		double* lambda_d;
+		
+		double alpha_pow;
+		double alpha_Pbar;
+		double epsH1;
+		double epsH1r;
 
-// MODIFIED BESSEL FUNCTIONS OF THE 0TH AND 1ST ORDERS, Polynomial Approximations
-// M. Abramowitz and I. Stegun, Eds., "Handbook of Mathematical Functions."  Washington, DC:  National
-//      Bureau of Standards, 1964.
-// Shanjie Zhang and Jianming Jin, "Computation of Special Functions."  New York, NY, John Wiley and Sons,
-//      Inc., 1996.  [Sample code given in FORTRAN]
+		double* sigma2N;
+		double* PH1y;
+		double* Pbar;
+		double* EN2y;
+	} nps;
+	struct _npestl
+	{
+		double rate;
+		int msize;
+		int incr;
+		double* Ysq;
+		double* P;
+		double* Pmin;
+		double* p;
+		double* D;
+		double* lambda_d;
 
-double bessI0 (double x)
+		double eta;
+		double gamma;
+		double beta;
+		double delta_LF;
+		double delta_MF;
+		double delta_0;
+		double delta_1;
+		double delta_2;
+		double alpha_d;
+		double alpha_p;
+	} npl;
+	struct _ae
+	{
+		int msize;
+		double* lambda_y;
+		double zetaThresh;
+		double psi;
+		double* nmask;
+		double t2;
+	} ae;
+	struct _post2
+	{
+		int run;
+		double nlevel;
+		double factor;
+		double taper;
+		double tc_decay;
+		double rate_decay;
+		double* w;
+		double* cs;
+		double* sn;
+		unsigned int rngstate;
+		double olddmag;
+	} post2;
+}emnr, *EMNR;
+
+static double bessI0 (double x)
 {
 	double res, p;
 	if (x == 0.0)
@@ -78,7 +240,7 @@ double bessI0 (double x)
 	return res;
 }
 
-double bessI1 (double x)
+static double bessI1 (double x)
 {
 	
 	double res, p;
@@ -118,53 +280,71 @@ double bessI1 (double x)
 	return res;
 }
 
-// EXPONENTIAL INTEGRAL, E1(x)
-// M. Abramowitz and I. Stegun, Eds., "Handbook of Mathematical Functions."  Washington, DC:  National
-//      Bureau of Standards, 1964.
-// Shanjie Zhang and Jianming Jin, "Computation of Special Functions."  New York, NY, John Wiley and Sons,
-//      Inc., 1996.  [Sample code given in FORTRAN]
-
-double e1xb (double x)
+static double e1xb (double x)
 {
-	double e1, ga, r, t, t0;
-	int k, m;
-	if (x == 0.0) 
-		e1 = 1.0e300;
-	else if (x <= 1.0)
+	static const double c[18] =
 	{
-        e1 = 1.0;
-        r = 1.0;
-
-        for (k = 1; k <= 25; k++)
+		 1.0 / ( 1.0 * 1.0),
+		-1.0 / ( 2.0 * 2.0),
+		 1.0 / ( 3.0 * 6.0),
+		-1.0 / ( 4.0 * 24.0),
+		 1.0 / ( 5.0 * 120.0),
+		-1.0 / ( 6.0 * 720.0),
+		 1.0 / ( 7.0 * 5040.0),
+		-1.0 / ( 8.0 * 40320.0),
+		 1.0 / ( 9.0 * 362880.0),
+		-1.0 / (10.0 * 3628800.0),
+		 1.0 / (11.0 * 39916800.0),
+		-1.0 / (12.0 * 479001600.0),
+		 1.0 / (13.0 * 6227020800.0),
+		-1.0 / (14.0 * 87178291200.0),
+		 1.0 / (15.0 * 1307674368000.0),
+		-1.0 / (16.0 * 20922789888000.0),
+		 1.0 / (17.0 * 355687428096000.0),
+		-1.0 / (18.0 * 6402373705728000.0)
+	};
+	double e1, p, u, un, dh, tail, cmp, y, t, a;
+	int n;
+	if (x > 1.0)
+	{
+		u = 1.0;
+		dh = 1.0;
+		tail = 1.0;
+		cmp = 0.0;
+		for (a = 1.0; a < 1000.0; a += 1.0)
 		{
-			r = -r * k * x / ((k + 1.0)*(k + 1.0));
-			e1 = e1 + r;
-			if ( fabs (r) <= fabs (e1) * 1.0e-15 )
+			un = x + a / u;
+			dh *= - a / (un * u);
+			u = un;
+			y = dh - cmp;
+			t = tail + y;
+			cmp = (t - tail) - y;
+			tail = t;
+			un = 1.0 + (a + 1.0) / u;
+			dh *= - (a + 1.0) / (un * u);
+			u = un;
+			y = dh - cmp;
+			t = tail + y;
+			cmp = (t - tail) - y;
+			tail = t;
+			if (fabs (dh) <= 0.25 * DBL_EPSILON * (x + tail))
 				break;
-        }
-
-        ga = 0.5772156649015328;
-        e1 = - ga - log (x) + x * e1;
+		}
+		e1 = exp (- x) / (x + tail);
 	}
-      else
+	else if (x == 0.0)
+		e1 = 1.0e300;
+	else
 	{
-        m = 20 + (int)(80.0 / x);
-        t0 = 0.0;
-        for (k = m; k >= 1; k--)
-			t0 = (double)k / (1.0 + k / (x + t0));
-        t = 1.0 / (x + t0);
-        e1 = exp (- x) * t;
+		p = c[17];
+		for (n = 16; n >= 0; n--)
+			p = p * x + c[n];
+		e1 = - 0.57721566490153286061 - log (x) + x * p;
 	}
-    return e1;
+	return e1;
 }
 
-/********************************************************************************************************
-*																										*
-*											Main Body of Code											*
-*																										*
-********************************************************************************************************/
-
-void calc_window (EMNR a)
+static void calc_window (EMNR a)
 {
 	int i;
 	double arg, sum, inv_coherent_gain;
@@ -175,7 +355,7 @@ void calc_window (EMNR a)
 		sum = 0.0;
 		for (i = 0; i < a->fsize; i++)
 		{
-			a->window[i] = sqrt (0.54 - 0.46 * cos((double)i * arg));
+			a->window[i] = sqrt (hamming (cos((double)i * arg)));
 			sum += a->window[i];
 		}
 		inv_coherent_gain = (double)a->fsize / sum;
@@ -185,7 +365,7 @@ void calc_window (EMNR a)
 	}
 }
 
-void interpM (double* res, double x, int nvals, double* xvals, double* yvals)
+static void interpM (double* res, double x, int nvals, double* xvals, double* yvals)
 {
 	if (x <= xvals[0])
 		*res = yvals[0];
@@ -203,7 +383,7 @@ void interpM (double* res, double x, int nvals, double* xvals, double* yvals)
 	}
 }
 
-int readZetaHat(const char* zeta_file, int* rows, int* cols,
+static int readZetaHat(const char* zeta_file, int* rows, int* cols,
 	double* gmin, double* gmax, double* ximin, double* ximax, double* zetaHat, int* zetaValid)
 {
 	char zetaBinary[256];
@@ -214,7 +394,6 @@ int readZetaHat(const char* zeta_file, int* rows, int* cols,
 	if (pathlen > 0 && pathlen < (int)sizeof (zetaBinary) && (pzetaBinary = fopen(zetaBinary, "rb")))
 	{
 		int nvals = 0;
-		// 'fread's executed only through first error
 		if (e == 0 && fread(rows,      sizeof(int),    1,     pzetaBinary) != 1) e = 1;
 		if (e == 0 && fread(cols,      sizeof(int),    1,     pzetaBinary) != 1) e = 1;
 		if (e == 0 && fread(gmin,      sizeof(double), 1,     pzetaBinary) != 1) e = 1;
@@ -223,8 +402,8 @@ int readZetaHat(const char* zeta_file, int* rows, int* cols,
 		if (e == 0 && fread(ximax,     sizeof(double), 1,     pzetaBinary) != 1) e = 1;
 		if (e == 0 && (*rows != 60 || *cols != 60)) e = 1;
 		if (e == 0)   nvals = (*rows) * (*cols);
-		if (e == 0 && fread(zetaHat,   sizeof(double), nvals, pzetaBinary) != nvals) e = 1;
-		if (e == 0 && fread(zetaValid, sizeof(int),    nvals, pzetaBinary) != nvals) e = 1;
+		if (e == 0 && fread(zetaHat,   sizeof(double), nvals, pzetaBinary) != (size_t)nvals) e = 1;
+		if (e == 0 && fread(zetaValid, sizeof(int),    nvals, pzetaBinary) != (size_t)nvals) e = 1;
 		fclose(pzetaBinary);
 	}
 	else 
@@ -244,71 +423,50 @@ int readZetaHat(const char* zeta_file, int* rows, int* cols,
 	return 0;
 }
 
-void CwriteZetaHat(const char* cfile, int zetaHat_rows, int zetaHat_cols,
-	double zetaHat_gmin, double zetaHat_gmax, double zetaHat_ximin, double zetaHat_ximax, double* zetaHat, int* zetaValid)
+static void read_calculus (double* gg, double* ggs, double gmax)
 {
-	int n, i, j;
-	char cfilename[256];
-	char dot_c[50] = ".c";
-	sprintf(cfilename, "%s%s", cfile, dot_c);
-	FILE* pcfile;
-	if (pcfile = fopen(cfilename, "w"))
+	const int n = 241 * 241;
+	int ok = 0;
+	FILE* f = fopen ("calculus", "rb");
+	if (f)
 	{
-		fprintf(pcfile, "int CzetaRows = %d;\n",        zetaHat_rows);
-		fprintf(pcfile, "int CzetaCols = %d;\n",        zetaHat_cols);
-		fprintf(pcfile, "double CzetaGmin = %lf;\n",    zetaHat_gmin);
-		fprintf(pcfile, "double CzetaGmax = %lf;\n",    zetaHat_gmax);
-		fprintf(pcfile, "double CzetaXimin = %lf;\n",   zetaHat_ximin);
-		fprintf(pcfile, "double CzetaXimax = %lf;\n\n", zetaHat_ximax);
-		n = zetaHat_rows * zetaHat_cols;
-		fprintf(pcfile, "double CzetaHat [%d] =\n", n);
-		fprintf(pcfile, "{\n");
-		i = 0;
-		j = 0;
-		while (i < n)
+		double* t = (double*)malloc0 (2 * n * sizeof (double));
+		if (fread (t, sizeof (double), 2 * n, f) == (size_t)(2 * n) && fgetc (f) == EOF)
 		{
-			fprintf(pcfile, "%.17e,  ", zetaHat[i++]);
-			if (++j == 4)
+			int i;
+			ok = 1;
+			for (i = 0; i < 2 * n; i++)
+				if (!is_finite (t[i]) || t[i] < 0.0 || t[i] > gmax) { ok = 0; break; }
+			if (ok)
 			{
-				fprintf(pcfile, "\n");
-				j = 0;
+				memcpy (gg,  t,     n * sizeof (double));
+				memcpy (ggs, t + n, n * sizeof (double));
 			}
 		}
-		if (j != 0) fprintf(pcfile, "\n");
-		fprintf(pcfile, "};\n\n");
-		fprintf(pcfile, "int CzetaValid [%d] =\n", n);
-		fprintf(pcfile, "{\n");
-		i = 0;
-		j = 0;
-		while (i < n)
-		{
-			fprintf(pcfile, "%d,  ", zetaValid[i++]);
-			if (++j == 4)
-			{
-				fprintf(pcfile, "\n");
-				j = 0;
-			}
-		}
-		if (j != 0) fprintf(pcfile, "\n");
-		fprintf(pcfile, "};\n");
-		fflush(pcfile);
-		fclose(pcfile);
+		_aligned_free (t);
+		fclose (f);
+	}
+	if (!ok)
+	{
+		memcpy (gg,  GG,  n * sizeof (double));
+		memcpy (ggs, GGS, n * sizeof (double));
 	}
 }
-void post2_calc_w(EMNR a);
-void post2_init_table(void);
 
-void calc_emnr(EMNR a)
+#define POST2_NTAB			1024
+#define POST2_NOISE_MAG		113.98
+
+static void post2_calc_w(EMNR a);
+static void post2_init_table(EMNR a);
+
+static void calc_emnr(EMNR a)
 {
 	int i;
 	double Dvals[18] = { 1.0, 2.0, 5.0, 8.0, 10.0, 15.0, 20.0, 30.0, 40.0,
 		60.0, 80.0, 120.0, 140.0, 160.0, 180.0, 220.0, 260.0, 300.0 };
 	double Mvals[18] = { 0.000, 0.260, 0.480, 0.580, 0.610, 0.668, 0.705, 0.762, 0.800,
 		0.841, 0.865, 0.890, 0.900, 0.910, 0.920, 0.930, 0.935, 0.940 };
-	double Hvals[18] = { 0.000, 0.150, 0.480, 0.780, 0.980, 1.550, 2.000, 2.300, 2.520,
-		3.100, 3.380, 4.150, 4.350, 4.250, 3.900, 4.100, 4.700, 5.000 };
 	a->incr = a->fsize / a->ovrlp;
-	a->gain = a->ogain / a->fsize / (double)a->ovrlp;
 	if (a->fsize > a->bsize)
 		a->iasize = a->fsize;
 	else
@@ -342,11 +500,16 @@ void calc_emnr(EMNR a)
 	a->outaccum = (double *)malloc0(a->oasize * sizeof(double));
 	a->nsamps = 0;
 	a->saveidx = 0;
-	a->Rfor = fftw_plan_dft_r2c_1d(a->fsize, a->forfftin, (fftw_complex *)a->forfftout, FFTW_ESTIMATE);
-	a->Rrev = fftw_plan_dft_c2r_1d(a->fsize, (fftw_complex *)a->revfftin, a->revfftout, FFTW_ESTIMATE);
+	a->Rfor = wdsp_plan_dft_r2c_1d (a->fsize, a->forfftin, (fftw_complex *)a->forfftout, FFTW_ESTIMATE);
+	a->Rrev = wdsp_plan_dft_c2r_1d (a->fsize, (fftw_complex *)a->revfftin, a->revfftout, FFTW_ESTIMATE);
 	calc_window(a);
-	//
-	// g
+	{
+		int i2;
+		double s2 = 0.0;
+		for (i2 = 0; i2 < a->fsize; i2++)
+			s2 += a->window[i2] * a->window[i2];
+		a->gain = a->ogain * (double)a->incr / ((double)a->fsize * s2);
+	}
 	a->g.msize = a->msize;
 	a->g.mask = a->mask;
 	a->g.y = a->forfftout;
@@ -370,29 +533,14 @@ void calc_emnr(EMNR a)
 		a->g.prev_gamma[i] = 1.0;
 	}
 	a->g.gmax = 10000.0;
-	//
 	a->g.GG = (double *)malloc0(241 * 241 * sizeof(double));
 	a->g.GGS = (double *)malloc0(241 * 241 * sizeof(double));
-	if (a->g.fileb = fopen("calculus", "rb"))
-	{
-		fread(a->g.GG, sizeof(double), 241 * 241, a->g.fileb);
-		fread(a->g.GGS, sizeof(double), 241 * 241, a->g.fileb);
-		fclose(a->g.fileb);
-	}
-	else
-	{
-		memcpy (a->g.GG,  GG,  241 * 241 * sizeof(double));
-		memcpy (a->g.GGS, GGS, 241 * 241 * sizeof(double));
-	}
-	//
+	read_calculus (a->g.GG, a->g.GGS, a->g.gmax);
 	a->g.dim_zeta = 60;
 	a->g.zeta_hat = (double*)malloc0(a->g.dim_zeta * a->g.dim_zeta * sizeof(double));
 	a->g.zeta_true = (int*)  malloc0(a->g.dim_zeta * a->g.dim_zeta * sizeof(int));
-	a->g.zeta_thresh = -2.0;
 	int rows, cols;
 	readZetaHat("zetaHat", &rows, &cols, &a->g.z_gamma_min, &a->g.z_gamma_max, &a->g.z_xihat_min, &a->g.z_xihat_max, a->g.zeta_hat, a->g.zeta_true);
-	// CwriteZetaHat("zetaHat", rows, cols, a->g.z_gamma_min, a->g.z_gamma_max, a->g.z_xihat_min, a->g.z_xihat_max, a->g.zeta_hat, a->g.zeta_true);
-	// np
 	a->np.incr = a->incr;
 	a->np.rate = a->rate;
 	a->np.msize = a->msize;
@@ -484,8 +632,6 @@ void calc_emnr(EMNR a)
 		}
 		memset(a->np.lmin_flag, 0, a->np.msize * sizeof(int));
 	}
-	//
-	// nps
 	a->nps.incr = a->incr;
 	a->nps.rate = a->rate;
 	a->nps.msize = a->msize;
@@ -513,8 +659,6 @@ void calc_emnr(EMNR a)
 		a->nps.sigma2N[i] = 0.5;
 		a->nps.Pbar[i] = 0.5;
 	}
-	//
-	// npl
 	a->npl.rate = a->rate;
 	a->npl.msize = a->msize;
 	a->npl.incr = a->incr;
@@ -549,49 +693,35 @@ void calc_emnr(EMNR a)
 	a->npl.delta_0 = 2.0;
 	a->npl.delta_1 = 2.0;
 	a->npl.delta_2 = 5.0;
-	//
-	// ae
 	a->ae.msize = a->msize;
 	a->ae.lambda_y = a->g.lambda_y;
-
-	a->ae.zetaThresh = 0.75;
-	a->ae.psi        = 20.0;
-	a->ae.t2 = 0.20;
 	a->ae.nmask = (double *)malloc0(a->ae.msize * sizeof(double));
-	//
-	// post2
-	a->post2.run = 0;
-	a->post2.factor = 0.15;
-	a->post2.nlevel = 0.15;
-	a->post2.tc_decay = 5.0;
 	a->post2.rate_decay = exp(-a->fsize / (a->post2.tc_decay * a->rate * a->ovrlp));
-	a->post2.taper = 0.12;
 	a->post2.w = (double*)malloc0(a->msize * sizeof(double));
-	post2_init_table ();
+	a->post2.cs = (double*)malloc0(POST2_NTAB * sizeof(double));
+	a->post2.sn = (double*)malloc0(POST2_NTAB * sizeof(double));
+	post2_init_table (a);
 	a->post2.rngstate = 2463534242u + 2654435761u * (unsigned int)(size_t)a;
 	if (a->post2.rngstate == 0) a->post2.rngstate = 2463534242u;
 	a->post2.olddmag = 0.0;
 	post2_calc_w(a);
 }
 
-void decalc_emnr(EMNR a)
+static void decalc_emnr(EMNR a)
 {
 	int i;
-	// post2
+	_aligned_free(a->post2.sn);
+	_aligned_free(a->post2.cs);
 	_aligned_free(a->post2.w);
-	// ae
 	_aligned_free(a->ae.nmask);
-	// npl
 	_aligned_free(a->npl.D);
 	_aligned_free(a->npl.p);
 	_aligned_free(a->npl.Pmin);
 	_aligned_free(a->npl.P);
-	// nps
 	_aligned_free(a->nps.EN2y);
 	_aligned_free(a->nps.Pbar);
 	_aligned_free(a->nps.PH1y);
 	_aligned_free(a->nps.sigma2N);
-	// np
 	for (i = 0; i < a->np.U; i++)
 		_aligned_free(a->np.actminbuff[i]);
 	_aligned_free(a->np.actminbuff);
@@ -609,7 +739,6 @@ void decalc_emnr(EMNR a)
 	_aligned_free(a->np.alphaHat);
 	_aligned_free(a->np.alphaOptHat);
 	_aligned_free(a->np.p);
-	// g
 	_aligned_free(a->g.zeta_true);
 	_aligned_free(a->g.zeta_hat);
 	_aligned_free(a->g.GGS);
@@ -618,9 +747,8 @@ void decalc_emnr(EMNR a)
 	_aligned_free(a->g.prev_gamma);
 	_aligned_free(a->g.lambda_d);
 	_aligned_free(a->g.lambda_y);
-	//
-	fftw_destroy_plan(a->Rrev);
-	fftw_destroy_plan(a->Rfor);
+	wdsp_destroy_plan (a->Rrev);
+	wdsp_destroy_plan (a->Rfor);
 	_aligned_free(a->outaccum);
 	for (i = 0; i < a->ovrlp; i++)
 		_aligned_free(a->save[i]);
@@ -652,6 +780,15 @@ EMNR create_emnr (int run, int position, int size, double* in, double* out, int 
 	a->g.gain_method = gain_method;
 	a->g.npe_method = npe_method;
 	a->g.ae_run = ae_run;
+	a->g.zeta_thresh  = -0.5;
+	a->ae.zetaThresh  = 0.60;
+	a->ae.psi         = 20.0;
+	a->ae.t2          = 0.20;
+	a->post2.run      = 0;
+	a->post2.factor   = 0.15;
+	a->post2.nlevel   = 0.15;
+	a->post2.tc_decay = 5.0;
+	a->post2.taper    = 0.12;
 	calc_emnr (a);
 	return a;
 }
@@ -677,7 +814,7 @@ void destroy_emnr (EMNR a)
 	_aligned_free (a);
 }
 
-void LambdaD(EMNR a)
+static void LambdaD(EMNR a)
 {
 	int k;
 	double f0, f1, f2, f3;
@@ -802,7 +939,7 @@ void LambdaD(EMNR a)
 	memcpy (a->np.lambda_d, a->np.sigma2N, a->np.msize * sizeof (double));
 }
 
-void LambdaDs (EMNR a)
+static void LambdaDs (EMNR a)
 {
 	int k;
 	for (k = 0; k < a->nps.msize; k++)
@@ -817,7 +954,7 @@ void LambdaDs (EMNR a)
 	memcpy (a->nps.lambda_d, a->nps.sigma2N, a->nps.msize * sizeof (double));
 }
 
-void LambdaDl (EMNR a)
+static void LambdaDl (EMNR a)
 {
 	double P_old, c, Sr, delta, I, alpha_s;
 	c = (1.0 - a->npl.gamma) / (1.0 - a->npl.beta);
@@ -842,11 +979,7 @@ void LambdaDl (EMNR a)
 	memcpy (a->npl.lambda_d, a->npl.D, a->npl.msize * sizeof(double));
 }
 
-/********************************************************************************************************
-*										Begin Post-Processing Functions									*
-********************************************************************************************************/
-
-void aepf(EMNR a)
+static void aepf(EMNR a)
 {
 	int k, m;
 	int N, n;
@@ -858,7 +991,7 @@ void aepf(EMNR a)
 		sumPre += a->ae.lambda_y[k];
 		sumPost += a->mask[k] * a->mask[k] * a->ae.lambda_y[k];
 	}
-	zeta = sumPost / sumPre;
+	zeta = (sumPre > 0.0) ? sumPost / sumPre : 1.0;
 	if (zeta >= a->ae.zetaThresh)
 		zetaT = 1.0;
 	else
@@ -895,24 +1028,15 @@ void aepf(EMNR a)
 			a->mask[k] *= 0.05;
 }
 
-#define POST2_NTAB			1024
-#define POST2_NOISE_MAG		113.98
-
-static double post2_cs[POST2_NTAB];
-static double post2_sn[POST2_NTAB];
-static int post2_tab_ready = 0;
-
-void post2_init_table (void)
+static void post2_init_table (EMNR a)
 {
 	int i;
-	if (post2_tab_ready) return;
 	for (i = 0; i < POST2_NTAB; i++)
 	{
 		double th = 2.0 * PI * (double)i / (double)POST2_NTAB;
-		post2_cs[i] = POST2_NOISE_MAG * cos (th);
-		post2_sn[i] = POST2_NOISE_MAG * sin (th);
+		a->post2.cs[i] = POST2_NOISE_MAG * cos (th);
+		a->post2.sn[i] = POST2_NOISE_MAG * sin (th);
 	}
-	post2_tab_ready = 1;
 }
 
 static unsigned int post2_rand (EMNR a)
@@ -925,7 +1049,7 @@ static unsigned int post2_rand (EMNR a)
 	return x;
 }
 
-void post2_calc_w(EMNR a)
+static void post2_calc_w(EMNR a)
 {
 	int i;
 	int ilim = (int)(a->post2.taper * a->msize);
@@ -936,7 +1060,7 @@ void post2_calc_w(EMNR a)
 	}
 }
 
-void post2(EMNR a)
+static void post2(EMNR a)
 {
 	if (a->post2.run)
 	{
@@ -963,8 +1087,8 @@ void post2(EMNR a)
 			unsigned int ph = post2_rand (a) & (POST2_NTAB - 1);
 			Irem = a->gain * a->forfftout[2 * i + 0] - a->revfftin[2 * i + 0];
 			Qrem = a->gain * a->forfftout[2 * i + 1] - a->revfftin[2 * i + 1];
-			Iwhite = dmult * post2_cs[ph];
-			Qwhite = dmult * post2_sn[ph];
+			Iwhite = dmult * a->post2.cs[ph];
+			Qwhite = dmult * a->post2.sn[ph];
 			Inoise = (1.0 - factor) * Irem + factor * Iwhite;
 			Qnoise = (1.0 - factor) * Qrem + factor * Qwhite;
 			a->revfftin[2 * i + 0] = w[i] * (a->revfftin[2 * i + 0] + nlevel * Inoise);
@@ -979,6 +1103,7 @@ void post2(EMNR a)
 PORT
 void SetRXAEMNRpost2Run(int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection(&ch[channel].csDSP);
 	rxa[channel].emnr.p->post2.run = run;
 	LeaveCriticalSection(&ch[channel].csDSP);
@@ -987,6 +1112,10 @@ void SetRXAEMNRpost2Run(int channel, int run)
 PORT
 void SetRXAEMNRpost2Factor(int channel, double factor)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (factor)) return;
+	if (factor < 0.0) factor = 0.0;
+	if (factor > 100.0) factor = 100.0;
 	EnterCriticalSection(&ch[channel].csDSP);
 	rxa[channel].emnr.p->post2.factor = factor / 100.0;
 	LeaveCriticalSection(&ch[channel].csDSP);
@@ -995,6 +1124,10 @@ void SetRXAEMNRpost2Factor(int channel, double factor)
 PORT
 void SetRXAEMNRpost2Nlevel(int channel, double nlevel)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (nlevel)) return;
+	if (nlevel < 0.0) nlevel = 0.0;
+	if (nlevel > 100.0) nlevel = 100.0;
 	EnterCriticalSection(&ch[channel].csDSP);
 	rxa[channel].emnr.p->post2.nlevel = nlevel / 100.0;
 	LeaveCriticalSection(&ch[channel].csDSP);
@@ -1003,6 +1136,9 @@ void SetRXAEMNRpost2Nlevel(int channel, double nlevel)
 PORT
 void SetRXAEMNRpost2Taper(int channel, int taper)
 {
+	if (!unit_open (channel, 0)) return;
+	if (taper < 0) taper = 0;
+	if (taper > 100) taper = 100;
 	EMNR a = rxa[channel].emnr.p;
 	EnterCriticalSection(&ch[channel].csDSP);
 	a->post2.taper = (double)taper / 100.0;
@@ -1013,6 +1149,8 @@ void SetRXAEMNRpost2Taper(int channel, int taper)
 PORT
 void SetRXAEMNRpost2Rate(int channel, double tc)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (tc)) return;
 	EMNR a = rxa[channel].emnr.p;
 	EnterCriticalSection(&ch[channel].csDSP);
 	if (tc < 0.2) tc = 0.2;
@@ -1022,11 +1160,7 @@ void SetRXAEMNRpost2Rate(int channel, double tc)
 	LeaveCriticalSection(&ch[channel].csDSP);
 }
 
-/********************************************************************************************************
-*										End Post-Processing Functions									*
-********************************************************************************************************/
-
-double getKey(double* type, double gamma, double xi)
+static double getKey(double* type, double gamma, double xi)
 {
 	int ngamma1, ngamma2, nxi1, nxi2;
 	double tg, tx, dg, dx;
@@ -1072,7 +1206,7 @@ double getKey(double* type, double gamma, double xi)
 		+         dg   *        dx  * type[241 * nxi2 + ngamma2];
 }
 
-int getZeta( EMNR a, double gamma, double eps, double* zeta)
+static int getZeta( EMNR a, double gamma, double eps, double* zeta)
 {
 	int index, i_gamma, i_xi;
 	double gamma_dB, xi_dB, gamma_per_cell, xi_per_cell;
@@ -1094,7 +1228,7 @@ int getZeta( EMNR a, double gamma, double eps, double* zeta)
 	return 0;
 }
 
-void calc_gain (EMNR a)
+static void calc_gain (EMNR a)
 {
 	int k;
 	for (k = 0; k < a->g.msize; k++)
@@ -1301,23 +1435,30 @@ void setSize_emnr (EMNR a, int size)
 	calc_emnr (a);
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
+int getRun_emnr (EMNR a)
+{
+	return a->run;
+}
+
+int getPosition_emnr (EMNR a)
+{
+	return a->position;
+}
 
 PORT
 void SetRXAEMNRRun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	EMNR a = rxa[channel].emnr.p;
 	if (a->run != run)
 	{
-		RXAbp1Check (channel, rxa[channel].amd.p->run, rxa[channel].snba.p->run,
+		RXAbp1Check (channel, getRun_amd (rxa[channel].amd.p), getRun_snba (rxa[channel].snba.p),
 			run, getRun_nnrbypass (rxa[channel].nnrbypass.p), 
-			rxa[channel].anf.p->run, rxa[channel].anr.p->run);
+			getRun_anf (rxa[channel].anf.p), getRun_anr (rxa[channel].anr.p));
 		EnterCriticalSection (&ch[channel].csDSP);
 		a->run = run;
+		if (run)
+			flush_emnr (a);
 		RXAbp1Set (channel);
 		LeaveCriticalSection (&ch[channel].csDSP);
 	}
@@ -1326,6 +1467,8 @@ void SetRXAEMNRRun (int channel, int run)
 PORT
 void SetRXAEMNRgainMethod (int channel, int method)
 {
+	if (!unit_open (channel, 0)) return;
+	if (method < 0 || method > 3) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].emnr.p->g.gain_method = method;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -1334,6 +1477,8 @@ void SetRXAEMNRgainMethod (int channel, int method)
 PORT
 void SetRXAEMNRnpeMethod (int channel, int method)
 {
+	if (!unit_open (channel, 0)) return;
+	if (method < 0 || method > 2) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].emnr.p->g.npe_method = method;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -1342,6 +1487,7 @@ void SetRXAEMNRnpeMethod (int channel, int method)
 PORT
 void SetRXAEMNRaeRun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].emnr.p->g.ae_run = run;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -1350,7 +1496,10 @@ void SetRXAEMNRaeRun (int channel, int run)
 PORT
 void SetRXAEMNRPosition (int channel, int position)
 {
+	if (!unit_open (channel, 0)) return;
+	if (position < 0 || position > 1) return;
 	EMNR a = rxa[channel].emnr.p;
+	if (a->position == position) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a->position = position;
 	RXAbp1Set (channel);
@@ -1362,6 +1511,8 @@ void SetRXAEMNRPosition (int channel, int position)
 PORT
 void SetRXAEMNRaeZetaThresh (int channel, double zetathresh)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (zetathresh)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].emnr.p->ae.zetaThresh = zetathresh;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -1370,6 +1521,10 @@ void SetRXAEMNRaeZetaThresh (int channel, double zetathresh)
 PORT
 void SetRXAEMNRaePsi (int channel, double psi)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (psi)) return;
+	if (psi < 0.0) psi = 0.0;
+	if (psi > 100.0) psi = 100.0;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].emnr.p->ae.psi = psi;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -1378,6 +1533,8 @@ void SetRXAEMNRaePsi (int channel, double psi)
 PORT
 void SetRXAEMNRtrainZetaThresh(int channel, double thresh)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (thresh)) return;
 	EnterCriticalSection(&ch[channel].csDSP);
 	rxa[channel].emnr.p->g.zeta_thresh = thresh;
 	LeaveCriticalSection(&ch[channel].csDSP);
@@ -1386,6 +1543,8 @@ void SetRXAEMNRtrainZetaThresh(int channel, double thresh)
 PORT
 void SetRXAEMNRtrainT2(int channel, double t2)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (t2)) return;
 	EnterCriticalSection(&ch[channel].csDSP);
 	rxa[channel].emnr.p->ae.t2 = t2;
 	LeaveCriticalSection(&ch[channel].csDSP);

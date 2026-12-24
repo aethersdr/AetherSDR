@@ -2231,6 +2231,8 @@ QJsonObject dspEngineSnapshot(const AudioEngine* a)
     tuning[QStringLiteral("nnr")] =
         QJsonObject{{QStringLiteral("strength"), a->nnrStrength()},
                     {QStringLiteral("model"), a->nnrModel()},
+                    {QStringLiteral("appliedSlot"), a->nnrAppliedSlot()},
+                    {QStringLiteral("rxModeCw"), a->rxModeCw()},
                     {QStringLiteral("alpha"), NnrSettings::alpha()},
                     {QStringLiteral("alphaKneeDb"), NnrSettings::alphaKnee()},
                     {QStringLiteral("tauSeconds"), NnrSettings::tau()},

@@ -354,8 +354,11 @@ that both add one conflict with each other. Reviewers: do not ask for a
 
 ## CI and branch protection
 
-Required checks on `main`: `build`, `check-windows`, `check-macos`, and
-`Static checks` (each job runs ~10 min; a PR run is ~15 min wall-clock). Signed
+Required checks on `main`: `build`, `check-windows`, `macos-gate`, and
+`Static checks` (each job runs ~10 min; a PR run is ~15 min wall-clock).
+`macos-gate` passes when `check-macos` succeeds, or when GitHub's macOS pool
+never gave it a runner (cancelled with no steps); any other result fails it.
+`macos-runner-retry.yml` re-runs starved jobs, at most twice per run. Signed
 commits required, CODEOWNERS review required, conversations must be resolved,
 stale approvals are dismissed on push, branches auto-delete after merge. CI
 runs in Docker image `ghcr.io/aethersdr/aethersdr-ci:latest`; a new
