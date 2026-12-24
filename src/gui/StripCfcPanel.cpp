@@ -43,7 +43,8 @@ constexpr const char* kWindowStyle =
     "QWidget { background: {{color.background.0}}; color: {{color.text.primary}}; }"
     "QLabel  { background: transparent; color: {{color.text.secondary}}; font-size: 11px; }";
 
-constexpr std::array<int, 5> kFftSizes{1024, 2048, 4096, 8192, 16384};
+constexpr std::array<int, 4> kFftSizes{2048, 4096, 8192, 16384};
+static_assert(kFftSizes.front() == ClientCfc::kMinFftSize && kFftSizes.back() == ClientCfc::kMaxFftSize);
 
 int fftIndex(int size)
 {

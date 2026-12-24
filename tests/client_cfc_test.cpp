@@ -83,12 +83,12 @@ void testDefaults()
     report("first-enable profile is create_txa's", cfc.bands() == ClientCfc::defaultBands());
     report("post-EQ off, pre-comp and post gain 0",
            !cfc.postEqEnabled() && cfc.precompDb() == 0.0f && cfc.postGainDb() == 0.0f);
-    report("FFT size defaults to 1024", cfc.fftSize() == 1024);
+    report("FFT size defaults to 2048 (43 ms)", cfc.fftSize() == 2048);
 }
 
 void testUnityAndDelay()
 {
-    for (int fft : {1024, 2048, 4096, 8192, 16384}) {
+    for (int fft : {2048, 4096, 8192, 16384}) {
         auto cfc = makeCfc(fft, flat());
         // Mono, so the delay is easy to read: one impulse, then silence.
         const int total = fft + 4096;
@@ -109,7 +109,7 @@ void testUnityAndDelay()
         report(name.c_str(), peakAt - 100 == cfc->latencyFrames() && cfc->latencyFrames() == fft,
                fmt("delay %.0f, reported %.0f", peakAt - 100, cfc->latencyFrames()));
     }
-    auto cfc = makeCfc(1024, flat());
+    auto cfc = makeCfc(2048, flat());
     const double g = steadyGainDb(*cfc, 1000.0, 0.1);
     report("flat profile passes a tone at unity", std::fabs(g) < 0.1, fmt("%+.3f dB", g));
 }
@@ -149,12 +149,12 @@ void testPostEq()
 {
     const std::vector<ClientCfc::Band> plus6{{200.0f, 0.0f, 6.0f}, {1000.0f, 0.0f, 6.0f},
                                              {4000.0f, 0.0f, 6.0f}};
-    auto off = makeCfc(1024, plus6);
+    auto off = makeCfc(2048, plus6);
     const double gOff = steadyGainDb(*off, 1000.0, 0.01);
-    auto on = makeCfc(1024, plus6);
+    auto on = makeCfc(2048, plus6);
     on->setPostEqEnabled(true);
     const double gOn = steadyGainDb(*on, 1000.0, 0.01);
-    auto gained = makeCfc(1024, plus6);
+    auto gained = makeCfc(2048, plus6);
     gained->setPostEqEnabled(true);
     gained->setPostGainDb(3.0f);
     const double gGain = steadyGainDb(*gained, 1000.0, 0.01);
@@ -170,12 +170,14 @@ void testRangeLimits()
     const int low = cfc.fftSize();
     cfc.setFftSize(99999);
     const int high = cfc.fftSize();
-    cfc.setFftSize(1400);
-    const int near1024 = cfc.fftSize();
-    cfc.setFftSize(3000);
+    cfc.setFftSize(1024);  // the old minimum, as an older profile saved it
+    const int old1024 = cfc.fftSize();
+    cfc.setFftSize(2800);
+    const int near2048 = cfc.fftSize();
+    cfc.setFftSize(3300);
     const int near4096 = cfc.fftSize();
-    report("FFT size snaps to a power of two in 1024..16384",
-           low == 1024 && high == 16384 && near1024 == 1024 && near4096 == 4096);
+    report("FFT size snaps to a power of two in 2048..16384; a saved 1024 loads as 2048",
+           low == 2048 && high == 16384 && old1024 == 2048 && near2048 == 2048 && near4096 == 4096);
 
     cfc.setPrecompDb(50.0f);
     const float preHigh = cfc.precompDb();
@@ -212,7 +214,7 @@ void testFftSizeChangeWhileRunning()
 {
     const int before = ClientCfc::liveBlockCount();
     {
-        auto cfc = makeCfc(1024, flat());
+        auto cfc = makeCfc(2048, flat());
         std::vector<float> block(480 * 2);
         bool finite = true;
         double quietestAfterFill = 1.0;
@@ -249,7 +251,7 @@ void testFftSizeChangeWhileRunning()
 
 void testReenableStartsClean()
 {
-    auto cfc = makeCfc(1024, flat());
+    auto cfc = makeCfc(2048, flat());
     steadyGainDb(*cfc, 1000.0, 0.5, 0.5);
     cfc->setEnabled(false);
     cfc->setEnabled(true);

@@ -516,6 +516,11 @@ void TxChainSettingsTest::cfcSettingsRejectMalformedAndClampRanges()
     const std::vector<ClientCfc::Band> expected{{ClientCfc::kMinHz, ClientCfc::kMaxCompDb, -ClientCfc::kMaxEqDb},
                                                 {ClientCfc::kMaxHz, 0.0f, ClientCfc::kMaxEqDb}};
     QVERIFY(cfc->bands() == expected);
+
+    // Saved when 1024 was the minimum and the default: loads as 2048.
+    AppSettings::instance().setValue("ClientCfcTx", QStringLiteral(R"({"fftSize":1024})"));
+    AudioEngine older;
+    QCOMPARE(older.clientCfcTx()->fftSize(), 2048);
 }
 
 int main(int argc, char** argv)

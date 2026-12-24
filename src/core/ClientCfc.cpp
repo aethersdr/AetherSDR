@@ -37,7 +37,7 @@ int ClientCfc::snapFftSize(int size) noexcept
 {
     int best = kMinFftSize;
     for (int candidate = kMinFftSize; candidate <= kMaxFftSize; candidate *= 2) {
-        // Nearest in the log domain, so 1536 sits halfway between 1024 and 2048.
+        // Nearest in the log domain, so 3072 sits halfway between 2048 and 4096.
         if (std::abs(std::log2(static_cast<double>(std::max(size, 1)))
                      - std::log2(static_cast<double>(candidate)))
             < std::abs(std::log2(static_cast<double>(std::max(size, 1)))

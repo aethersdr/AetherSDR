@@ -27,7 +27,7 @@
 //              --tube-drywet 0.4 --tube-output 0
 // Exciter:     --exciter-air 6 --exciter-mix 0.2 --exciter-low-mix 0
 //              --exciter-mode 0|1      0 = Even (Aphex), 1 = Odd (Behringer)
-// CFC:         --cfc-fft 1024 --cfc-precomp 0 --cfc-posteq 0|1 --cfc-postgain 0
+// CFC:         --cfc-fft 2048 --cfc-precomp 0 --cfc-posteq 0|1 --cfc-postgain 0
 //              --cfc-band<N>-hz / -comp / -eq (N = 1..10) override the
 //              first-enable profile's band N; --cfc-flat 1 zeroes every band
 // Final:       --lim-ceiling -0.5 (Final Output LIM) --lim-lookahead 1.5 (ms)

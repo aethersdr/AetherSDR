@@ -956,7 +956,7 @@ void testCfcStageRunsAndBypasses()
     }
     report("an enabled CFC changes the post-strip audio", changed);
     report("its FFT length joins the reported latency",
-           processor.latencyFrames() == baseLatency + 1024);
+           processor.latencyFrames() == baseLatency + ClientCfc::kDefaultFftSize);
 
     cfc.setEnabled(false);
     QByteArray tone = makeCanonicalTone(480, 48000, 1000.0f);

@@ -367,21 +367,20 @@ the curves are straight lines in frequency.
 | **Pre-comp** | 0 to 20 dB | Compression added at every frequency alike |
 | **Post-EQ** | On / Off | Applies the post-EQ curve and **Post** gain. Default off |
 | **Post** | −20 to +20 dB | Gain after the post-EQ. You can set it any time; it takes effect when Post-EQ is on |
-| **FFT size** | 1024 to 16384 | Frequency resolution, and the delay CFC adds (below) |
+| **FFT size** | 2048 to 16384 | Frequency resolution, and the delay CFC adds (below) |
 
 **FFT size and delay.** CFC analyses your voice in blocks, and every block costs
 delay. The slider shows the delay it adds:
 
 | FFT size | Adds | Resolves |
 |---|---|---|
-| 1024 (default) | 21 ms | 47 Hz |
-| 2048 | 43 ms | 23 Hz |
+| 2048 (default) | 43 ms | 23 Hz |
 | 4096 | 85 ms | 12 Hz |
 | 8192 | 171 ms | 6 Hz |
 | 16384 | 341 ms | 3 Hz |
 
 That delay sits between your voice and your RF, so at large sizes you hear it
-on monitor playback and feel it on quick turnarounds. 1024 resolves voice bands well;
+on monitor playback and feel it on quick turnarounds. 2048 resolves voice bands well;
 go larger only for very narrow, low-frequency shaping. Changing the size while
 you talk crossfades to the new size with no gap.
 

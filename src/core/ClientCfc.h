@@ -23,9 +23,10 @@ class ClientCfc {
 public:
     static constexpr int kMinBands = 2;
     static constexpr int kMaxBands = 10;
-    static constexpr int kMinFftSize = 1024;
+    // 2048 (43 ms) and up: 1024 bins of 47 Hz smear voice bands together.
+    static constexpr int kMinFftSize = 2048;
     static constexpr int kMaxFftSize = 16384;
-    static constexpr int kDefaultFftSize = 1024;
+    static constexpr int kDefaultFftSize = 2048;
     static constexpr int kBlockSize = 64;  // the FIFO between the chain and the block
     static constexpr int kDisplayPoints = 256;
     static constexpr float kMinHz = 10.0f;
@@ -45,7 +46,8 @@ public:
     // create_txa()'s profile: 200/1k/2k/3k/4k Hz, compression 0/5/10/10/5 dB,
     // post-EQ +7 dB (with post-EQ itself off).
     [[nodiscard]] static std::vector<Band> defaultBands();
-    // The nearest power of two in [kMinFftSize, kMaxFftSize].
+    // The nearest power of two in [kMinFftSize, kMaxFftSize], so a size saved
+    // before the minimum rose (1024) loads as 2048.
     [[nodiscard]] static int snapFftSize(int size) noexcept;
 
     ClientCfc();
