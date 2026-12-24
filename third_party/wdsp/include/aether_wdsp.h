@@ -154,11 +154,11 @@ void SetRXAShiftRun(int channel, int run);
 // ARMING: flush (and creation) marks the running average unseeded, and the
 // next block seeds it from that block's own magnitudes, ignoring samples above
 // three times their mean (WDSP 2.2.0, nob.c seedAvg). The blanker is armed from
-// that first block. 2.11 instead set the average to full scale, so nothing
-// exceeded threshold * avg until it had decayed to the signal level, a few
-// hundred milliseconds at backtau = 0.05 s. AetherSDR flushes the stage when a
-// receive period resumes (WdspChannel::rearmNoiseBlanker), because the silence
-// clocked through it during TX drags the average toward zero.
+// that first block. A first block holding a broad transient seeds it high, and
+// the blanker then passes impulses until the average decays, a few hundred
+// milliseconds at backtau = 0.05 s. So AetherSDR does not flush on a
+// transmit-to-receive edge: WdspChannel::setNoiseBlankerHold skips the stage
+// during TX, keeping the pre-TX receive average.
 //
 // Every Set* below is control-path work: they take the stage's lock. NONE of
 // them allocate — create_anb sizes the delay line once at

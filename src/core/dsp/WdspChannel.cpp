@@ -522,20 +522,16 @@ WdspChannel::ProcessResult WdspChannel::processIq(std::span<const float> inputI,
     const float* channelI = inputI.data();
     const float* channelQ = inputQ.data();
     if (m_nbActive.load(std::memory_order_relaxed)) {
-        {
-            // A receive period just resumed (rearmNoiseBlanker): whatever the
-            // stage saw during TX, silence or leakage, is not the receive
-            // level. A flush marks the average unseeded and WDSP 2.2.0 seeds it
-            // from this very block (aether_wdsp.h ARMING), so the blanker is
-            // armed from the first receive sample. Only the running stage: a
-            // stage enabled later is flushed by setNoiseBlanker(). The flush
-            // takes the stage's lock and never allocates.
-            if (m_nbRearm.exchange(false, std::memory_order_relaxed)) {
-                if (m_nbKind.load(std::memory_order_relaxed) == NoiseBlanker::Advanced)
-                    flush_nobEXT(m_channelId);
-                else
-                    flush_anbEXT(m_channelId);
-            }
+        if (m_nbHold.load(std::memory_order_relaxed)) {
+            // Transmitting. Skip the stage entirely — see setNoiseBlankerHold.
+        } else {
+            // Not flushed on leaving a hold: the stage was skipped, not fed, so its
+            // running average still holds the pre-TX receive level and it's armed
+            // for the first RX sample. A flush would re-seed the average from the
+            // first RX block (aether_wdsp.h ARMING), which a T/R transient can
+            // inflate, leaving the blanker blind until it decays (~200 ms at
+            // backtau 0.05 s). The delay line carries only trans_count + adv_count
+            // = 8 samples (0.17 ms) across.
             const std::size_t n = inputI.size();
             for (std::size_t k = 0; k < n; ++k) {
                 m_nbInterleaved[2 * k] = static_cast<double>(inputI[k]);
@@ -1733,6 +1729,20 @@ int WdspChannel::openWithExchangeDepthForTest(int channelId, int exchangeDepth) 
     return openWdspChannel(channelId, config, exchangeDepth);
 }
 
+namespace {
+std::atomic<bool> g_refuseNextFilterLength {false};
+// Consumes the one-shot refusal; false on every shipping open().
+bool filterLengthRefusedForTest() noexcept
+{
+    return g_refuseNextFilterLength.exchange(false, std::memory_order_relaxed);
+}
+} // namespace
+
+void WdspChannel::refuseNextFilterLengthForTest() noexcept
+{
+    g_refuseNextFilterLength.store(true, std::memory_order_relaxed);
+}
+
 void WdspChannel::setWorkerHandoffPauseForTest(unsigned microseconds) noexcept
 {
     wdspPortSetHandoffPauseForTest(microseconds);
@@ -2155,12 +2165,30 @@ bool WdspChannel::setNoiseBlanker(NoiseBlanker kind, int level,
     return true;
 }
 
-void WdspChannel::rearmNoiseBlanker() noexcept
+void WdspChannel::setNoiseBlankerHold(bool hold) noexcept
 {
     // No beginControlOperation(): called from the processIq() thread on a TX
-    // edge, where the handshake would deadlock. processIq() performs the flush
-    // on its next block, on its own thread.
-    m_nbRearm.store(true, std::memory_order_relaxed);
+    // edge, where the handshake would deadlock. The atomic is read on the next
+    // block. No flush is scheduled; the hold makes processIq skip the blanker so
+    // its average survives TX. The only flush_anbEXT is in setNoiseBlanker, on
+    // enable (#5499).
+    m_nbHold.store(hold, std::memory_order_relaxed);
+}
+
+namespace { bool filterLengthRefusedForTest() noexcept; }
+
+// Undo a partial open() after OpenChannel succeeded. m_open is still false,
+// so close() would skip this. Also drops the receive state open() built, so a
+// rollback to a non-WBFM configuration cannot inherit a WBFM stage. The
+// channel was opened stopped and the blanker is not open yet. Caller holds
+// g_setupMutex.
+void WdspChannel::abandonOpenLocked(const char* reason) noexcept
+{
+    CloseChannel(m_channelId);
+    m_wbfm.reset();
+    m_wbfmStereo.store(-1, std::memory_order_relaxed);
+    m_wbfmReception.reset();
+    m_openFailure = reason;
 }
 
 bool WdspChannel::open() noexcept
@@ -2229,12 +2257,11 @@ bool WdspChannel::open() noexcept
         // Filter length / phase mode. RXASetNC internally stops and restarts
         // the channel (SetChannelState 0 then restore), so it is control-path
         // work — safe here inside open(), never from processIq().
-        if (RXASetNC(m_channelId, m_config.filterTaps) != AETHER_WDSP_OK) {
+        if (RXASetNC(m_channelId, m_config.filterTaps) != AETHER_WDSP_OK
+            || filterLengthRefusedForTest()) {
             // validateConfig() admits only lengths WDSP accepts, so this is a
-            // vendored-code mismatch. m_open is still false: close() would
-            // skip the CloseChannel this needs.
-            CloseChannel(m_channelId);
-            m_openFailure = "WDSP refused the channel's filter length";
+            // vendored-code mismatch.
+            abandonOpenLocked("WDSP refused the channel's filter length");
             return false;
         }
         RXASetMP(m_channelId, m_config.minimumPhase ? 1 : 0);
@@ -2310,9 +2337,9 @@ bool WdspChannel::open() noexcept
         SetTXACTCSSRun(m_channelId, 0);
         // The transmit mirror of RXASetNC / RXASetMP above. With the defaults
         // (2048, linear) this changes nothing: create_txa already builds 2048.
-        if (TXASetNC(m_channelId, m_config.filterTaps) != AETHER_WDSP_OK) {
-            CloseChannel(m_channelId);   // as for RXASetNC above
-            m_openFailure = "WDSP refused the channel's filter length";
+        if (TXASetNC(m_channelId, m_config.filterTaps) != AETHER_WDSP_OK
+            || filterLengthRefusedForTest()) {
+            abandonOpenLocked("WDSP refused the channel's filter length");
             return false;
         }
         TXASetMP(m_channelId, m_config.minimumPhase ? 1 : 0);

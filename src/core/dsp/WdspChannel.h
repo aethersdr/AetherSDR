@@ -589,13 +589,14 @@ public:
     // pushed whatever the kind. Guarded like setMode(); never from processIq().
     // Enabling flushes the stage being started.
     bool setNoiseBlanker(NoiseBlanker kind, int level, NoiseBlankerFill fill) noexcept;
-    // Call when a receive period resumes after TX. The blanker fires on
-    // magnitude > threshold * running average, and what it saw during TX
-    // (the mute path's silence, or TX leakage) would gate off or blind the
-    // start of the receive period. The next processIq() flushes the stage, and
-    // WDSP 2.2.0 seeds the average from that first block. Safe from the
+    // Real-time-safe suspend for backends that clock the channel with silence
+    // during TX. The blanker fires on magnitude > threshold * running average, so
+    // zeros would decay the average and gate off the start of every RX period.
+    // Held, the stage is skipped and its average frozen at the pre-TX receive
+    // level; release must NOT flush (WDSP 2.2.0 would re-seed from the first RX
+    // block, which a T/R transient can inflate; see processIq()). Safe from the
     // processIq() thread: it only stores an atomic.
-    void rearmNoiseBlanker() noexcept;
+    void setNoiseBlankerHold(bool hold) noexcept;
     // Kept as a bool question because that is what most callers ask — a meter,
     // a readback or a test that wants to know whether anything is blanking.
     [[nodiscard]] bool noiseBlankerEnabled() const noexcept
@@ -773,6 +774,10 @@ public:
     // overwrote the input block the worker had not yet copied out. 0 restores
     // the shipping path.
     static void setWorkerHandoffPauseForTest(unsigned microseconds) noexcept;
+    // Process-global, test only: the next open() treats its RXASetNC/TXASetNC
+    // as refused, once. validateConfig() admits only lengths WDSP accepts, so
+    // nothing else reaches that failure path.
+    static void refuseNextFilterLengthForTest() noexcept;
     // Test-only deterministic counterpart: arm the next worker handoff, then
     // acknowledge that one worker is held until explicitly released. Fixtures
     // serialize use, keep other channels idle, and release BEFORE destruction
@@ -863,6 +868,7 @@ private:
     static std::size_t computeOutputBlockSize(const Config& config) noexcept;
 
     [[nodiscard]] bool open() noexcept;
+    void abandonOpenLocked(const char* reason) noexcept;
     void close() noexcept;
     // Create/destroy BOTH blanker stages alongside the channel. Each blanker's
     // id IS the channel id: nob.c and nobII.c each keep their own table of 32,
@@ -940,9 +946,11 @@ private:
     bool m_nbOpen = false;
     std::atomic<bool> m_nbActive {false};
     std::atomic<NoiseBlanker> m_nbKind {NoiseBlanker::Off};
-    // Set when a receive period resumes; processIq() flushes the blanker on
-    // its next block and clears it. See rearmNoiseBlanker().
-    std::atomic<bool> m_nbRearm {false};
+    // Set on a transmit edge; processIq() skips the stage while it is true so
+    // the running average is FROZEN rather than dragged into the mute path's
+    // silence. No companion "flush on release" flag: re-seeding the stage on
+    // every T->R edge is what this hold exists to avoid, not part of it.
+    std::atomic<bool> m_nbHold {false};
     // Both blankers work on WDSP's interleaved-double buffer, in place; processIq()
     // takes separate float planes. These three are the staging buffers for
     // that conversion, sized once in open() so the real-time path never
