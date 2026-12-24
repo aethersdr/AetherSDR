@@ -12,6 +12,9 @@ namespace {
 
 constexpr int kObservedExtendedSoundFrameBytes = 1034;
 constexpr int kServerSoundHeaderBytes = 10;
+// Stereo/IQ SND frames (iq, sas, qam, drm modes) add last_gps_solution, a
+// pad byte and two u32 GPS timestamps before the interleaved I/Q samples.
+constexpr int kStereoSoundHeaderBytes = kServerSoundHeaderBytes + 10;
 constexpr int kSpecSoundHeaderBytes = 6;
 constexpr quint8 kSoundStereoFlag = 0x08;
 constexpr quint8 kSoundCompressedFlag = 0x10;
@@ -168,6 +171,10 @@ quint32 readLittleEndianU32(const char* data)
 
 int soundPayloadOffset(const QByteArray& frame)
 {
+    if (frame.size() >= kStereoSoundHeaderBytes
+        && (static_cast<quint8>(frame[3]) & kSoundStereoFlag) != 0) {
+        return kStereoSoundHeaderBytes;
+    }
     return frame.size() >= kServerSoundHeaderBytes
         ? kServerSoundHeaderBytes
         : kSpecSoundHeaderBytes;
@@ -979,6 +986,15 @@ FrameObservation classifySoundFrame(const QByteArray& frame)
         observation.supported = true;
         return observation;
     }
+    // A stereo/IQ frame needs its whole 20-byte header: a shorter one must not
+    // be read with the mono layout, which would pass header bytes as samples.
+    if (soundFrameStereo(header.flags)
+        && (frame.size() < kStereoSoundHeaderBytes || (observation.payloadBytes % 4) != 0)) {
+        observation.layout = FrameLayout::Unsupported;
+        observation.unsupportedReason =
+            QStringLiteral("SND stereo/IQ header is truncated or payload is not I/Q-pair aligned");
+        return observation;
+    }
     if (observation.payloadBytes <= 0 || (observation.payloadBytes % 2) != 0) {
         observation.layout = FrameLayout::Unsupported;
         observation.unsupportedReason = QStringLiteral("SND PCM payload is empty or not 16-bit aligned");
@@ -1064,7 +1080,16 @@ SoundFrameDecodeResult decodeSoundFrame(const QByteArray& frame,
     }
 
     const int sampleCount = payloadBytes / 2;
-    result.monoSamples.reserve(sampleCount);
+    const bool stereo = soundFrameStereo(header.flags);
+    if (stereo && (sampleCount % 2) != 0) {
+        result.observation.supported = false;
+        result.observation.layout = FrameLayout::Unsupported;
+        result.observation.unsupportedReason =
+            QStringLiteral("SND stereo/IQ payload is not I/Q-pair aligned");
+        return result;
+    }
+    QVector<float>& samples = stereo ? result.iqSamples : result.monoSamples;
+    samples.reserve(sampleCount);
     const bool littleEndian = soundFrameLittleEndian(header.flags);
     for (int i = 0; i < sampleCount; ++i) {
         int sample = 0;
@@ -1078,7 +1103,7 @@ SoundFrameDecodeResult decodeSoundFrame(const QByteArray& frame,
         if ((sample & 0x8000) != 0) {
             sample -= 0x10000;
         }
-        result.monoSamples.append(pcm16ToFloat(static_cast<qint16>(sample)));
+        samples.append(pcm16ToFloat(static_cast<qint16>(sample)));
     }
     return result;
 }
@@ -1724,7 +1749,9 @@ MeterReading extractMeterFromSndVerifiedLayout(const QByteArray& frame,
                                                const MeterContext& context)
 {
     Q_UNUSED(context);
-    if (frame.size() == kObservedExtendedSoundFrameBytes
+    const bool stereoFrame = frame.size() > kStereoSoundHeaderBytes
+        && (static_cast<quint8>(frame[3]) & kSoundStereoFlag) != 0;
+    if ((frame.size() == kObservedExtendedSoundFrameBytes || stereoFrame)
         && frame.startsWith("SND")) {
         const qint16 rawMeter =
             readSignedBigEndian16(frame, kObservedMeterOffset);

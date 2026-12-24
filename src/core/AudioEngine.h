@@ -212,6 +212,8 @@ public:
     bool isMuted() const       { return m_muted.load(); }
     void setMuted(bool m);
     bool isRxStreaming() const { return m_audioSink != nullptr; }
+    // True while the local RX sink can play. Safe to read from any thread.
+    bool isRxOutputOpen() const { return m_rxOutputOpen.load(); }
     bool voiceProcessorRunning() const;
     bool isTxStreaming() const { return m_audioSource != nullptr; }
     // The last TX capture start found no audio input device at all (#7078).
@@ -860,6 +862,8 @@ signals:
     void lineOutPcmReady(const AetherSDR::PcmFrame& frame, bool transmitting);
     void rxStarted();
     void rxStopped();
+    // The local RX sink opened or closed (PC Audio, device loss, shutdown).
+    void rxOutputOpenChanged(bool open);
     void levelChanged(float rms);  // audio level for VU meter, 0.0–1.0
     // Linear post-NR / pre-NR block RMS on the main RX path (1.0 = passthrough,
     // 0.0 = fully suppressed), the same for every NR method. `active` is false when
@@ -1225,6 +1229,8 @@ private:
     // write and the device byte budget use this (#7616). Atomic: the bridge's
     // endpoint snapshot reads it.
     std::atomic<int> m_rxDeviceChannels{2};
+    std::atomic<bool> m_rxOutputOpen{false};
+    void setRxOutputOpen(bool open);
     // RX was asked for and not deliberately stopped, so a device change
     // retries an open that failed (#7616).
     bool m_rxStreamWanted{false};
@@ -1361,7 +1367,8 @@ private:
     std::atomic<int> m_rxOutputRate{DEFAULT_SAMPLE_RATE};
     std::unique_ptr<Resampler> m_rxResampler;       // 24k→device rate, L channel (lazy init)
     std::unique_ptr<Resampler> m_rxResamplerR;      // 24k→device rate, R channel — kept in sync with m_rxResampler
-    std::unique_ptr<Resampler> m_radeRxResampler;   // separate 24k→device rate for RADE decoded speech
+    std::unique_ptr<Resampler> m_radeRxResampler;   // decoded-overlay 24k→device rate, left
+    std::unique_ptr<Resampler> m_radeRxResamplerR;  // ... right (C-QUAM stereo)
     std::unique_ptr<CwSidetoneGenerator> m_cwSidetone;  // local CW sidetone, mixed into RX drain
     // Second, recorder-only CW sidetone generator at the 24 kHz recorder rate.
     // Keyed in lockstep with m_cwSidetone via setCwKeyDown(); the CW record pump

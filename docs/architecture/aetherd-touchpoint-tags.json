@@ -1115,6 +1115,18 @@
   "split": "",
   "confidence": "high"
  },
+ "models/CquamModel.h": {
+  "tag": "mixed(flex)",
+  "note": "Runs C-QUAM AM stereo for one slice: picks the IQ source, owns the decoder and DAX IQ lease, and holds the radio muted only while decoded stereo replaces it. The GUI's only C-QUAM touchpoint",
+  "split": "Slice routing, decoder ownership and mute policy = core-profile; DAX IQ and pan binding = flex, via DaxIqChannelLease. Command encoding is behind IRadioBackend.",
+  "confidence": "high"
+},
+"models/DaxIqChannelLease.h": {
+  "tag": "mixed(flex)",
+  "note": "Holds one Flex DAX IQ channel for a client-side decoder: stream create/remove with revision guard, typed pan binding, IQ forwarding; reaches DaxIqModel through RadioModel",
+  "split": "Lease lifecycle and IQ forwarding shape = core-profile; DAX IQ stream and pan binding = flex. Command encoding is behind IRadioBackend.",
+  "confidence": "high"
+ },
  "models/DaxIqModel.h": {
   "tag": "vendor(flex)",
   "note": "Flex DAX IQ streams: typed create/remove/rate requests, four-channel model and pipes to SDR apps; Flex status parsing remains in the model",

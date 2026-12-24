@@ -1149,7 +1149,7 @@ void VfoWidget::buildUI()
         m_freqStack->setCurrentIndex(0);
     });
 
-    // ── Frequency row: [RADE badge] [DUP badge] [stretch] [tuning bar] [frequency] ──
+    // ── Frequency row: [RADE badge] [DUP badge] [ST badge] [stretch] [tuning bar] [frequency] ──
     {
         auto* freqRow = new QHBoxLayout;
         freqRow->setContentsMargins(0, 0, 0, 0);
@@ -1166,6 +1166,13 @@ void VfoWidget::buildUI()
         // Left of the readout it describes, in space the row leaves empty;
         // in the header it squeezed the antenna and filter labels (#7702).
         freqRow->addWidget(m_duplexBadge, 0, Qt::AlignVCenter);
+        // C-QUAM stereo badge: shown while Stereo is on, lit on pilot lock.
+        m_cquamStatusLabel = new QLabel(QStringLiteral("ST"));
+        m_cquamStatusLabel->setFixedHeight(16);
+        m_cquamStatusLabel->setAccessibleName(QStringLiteral("AM stereo pilot"));
+        m_cquamStatusLabel->hide();
+        freqRow->addWidget(m_cquamStatusLabel);
+        updateCquamBadge();
         freqRow->addStretch(1);
         // Tuning indicator (#1494), left of the readout; blank until fed.
         m_tuningBar = new TuningIndicatorBar(this);
@@ -1691,6 +1698,26 @@ void VfoWidget::buildTabContent()
         m_sqlValueLbl->setFixedWidth(20);
         m_sqlValueLbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         sqlRow->addWidget(m_sqlValueLbl);
+        m_cquamBtn = new QPushButton(QStringLiteral("Stereo"));
+        m_cquamBtn->setAccessibleName(QStringLiteral("C-QUAM AM stereo"));
+        m_cquamBtn->setToolTip(tr("Decode C-QUAM AM stereo (AM and SAM modes)"));
+        m_cquamBtn->setCheckable(true);
+        m_cquamBtn->setFixedHeight(20);
+        AetherSDR::ThemeManager::instance().applyStyleSheet(m_cquamBtn, kDspToggle + kDisabledBtn);
+        m_cquamBtn->hide();
+        connect(m_cquamBtn, &QPushButton::toggled, this, [this](bool on) {
+            if (!m_slice) {
+                return;
+            }
+            emit cquamToggled(on, m_slice->sliceId());
+            // A refused start leaves the slice state unchanged (no signal), so
+            // reflect the real state rather than leaving the button lit.
+            if (m_slice && m_cquamBtn->isChecked() != m_slice->cquamEnabled()) {
+                QSignalBlocker sb(m_cquamBtn);
+                m_cquamBtn->setChecked(m_slice->cquamEnabled());
+            }
+        });
+        sqlRow->addWidget(m_cquamBtn);
         vb->addLayout(sqlRow);
 
         // AGC-T row: mode combo + threshold slider
@@ -5259,6 +5286,26 @@ void VfoWidget::setSlice(SliceModel* slice)
             this, [this](bool) {
         syncSqlVisuals();
     });
+    // A KiwiSDR coming or going changes whether Stereo can run.
+    connect(m_slice, &SliceModel::externalReceiveReplacementChanged, this, [this](bool) {
+        refreshCquamAvailability();
+    });
+    connect(m_slice, &SliceModel::cquamEnabledChanged, this, [this](bool on) {
+        QSignalBlocker sb(m_cquamBtn);
+        m_cquamBtn->setChecked(on);
+        updateCquamBadge();
+    });
+    connect(m_slice, &SliceModel::cquamPilotLockedChanged, this, [this](bool) {
+        updateCquamBadge();
+    });
+    {
+        QSignalBlocker sb(m_cquamBtn);
+        m_cquamBtn->setChecked(m_slice->cquamEnabled());
+        m_cquamBtn->setVisible(m_slice->mode() == QStringLiteral("AM")
+                               || m_slice->mode() == QStringLiteral("SAM"));
+    }
+    updateCquamBadge();
+    refreshCquamAvailability();
     // Mode
     connect(m_slice, &SliceModel::modeChanged, this, [this](const QString& mode) {
         updateAgcSliderFromSlice();
@@ -5303,6 +5350,7 @@ void VfoWidget::setSlice(SliceModel* slice)
             m_slice && m_slice->externalReceiveReplacementActive());
         m_sqlBtn->setEnabled(!sqlDisabled);
         m_sqlSlider->setEnabled(!sqlDisabled);
+        m_cquamBtn->setVisible(mode == QStringLiteral("AM") || mode == QStringLiteral("SAM"));
         if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
         if (sqlDisabled && m_slice) {
             m_slice->setSquelchEchoIsManual(false);
@@ -7414,6 +7462,13 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 return rxAntennaFieldAvailable(connected, caps, m_slice, virtualAntennas,
                     m_radioModel && m_radioModel->hasStationAntennas());
             });
+        // C-QUAM decodes DAX IQ, or the IQ of a KiwiSDR serving the slice.
+        m_filterAvailability->registerRestriction(m_cquamBtn,
+            tr("AM stereo needs DAX IQ, which this radio does not provide, or a KiwiSDR receive antenna"),
+            [this](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.hasDaxStreams
+                    || (m_slice && m_slice->externalReceiveReplacementActive());
+            });
         using Feature = ReceiveDspControl::Feature;
         const auto signalAvailable = [this](bool connected, const RadioCapabilities& caps, Feature feature) {
             return !connected || !caps.receiveDspControl
@@ -8053,6 +8108,32 @@ void VfoWidget::reparentFlagSatellites(QWidget* newParent)
         sat->raise();
     }
     syncShadowGeometry();
+}
+
+void VfoWidget::refreshCquamAvailability()
+{
+    if (m_filterAvailability && m_radioModel && m_radioModel->isConnected()) {
+        m_filterAvailability->refreshWithCapabilities(m_radioModel->backendCapabilities());
+    }
+}
+
+void VfoWidget::updateCquamBadge()
+{
+    if (!m_cquamStatusLabel) {
+        return;
+    }
+    const bool on = m_slice && m_slice->cquamEnabled();
+    const bool locked = on && m_slice->cquamPilotLocked();
+    m_cquamStatusLabel->setVisible(on);
+    const QString status = locked ? tr("AM stereo: pilot locked")
+                                  : tr("AM stereo: no pilot, playing mono");
+    m_cquamStatusLabel->setToolTip(status);
+    m_cquamStatusLabel->setAccessibleDescription(status);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_cquamStatusLabel,
+        locked ? "QLabel { color: {{color.accent}}; font-size: 10px; font-weight: bold;"
+                 " background: transparent; border: none; padding: 0; margin: 0; }"
+               : "QLabel { color: {{color.text.disabled}}; font-size: 10px; font-weight: bold;"
+                 " background: transparent; border: none; padding: 0; margin: 0; }");
 }
 
 } // namespace AetherSDR

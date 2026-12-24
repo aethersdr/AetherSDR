@@ -4165,7 +4165,15 @@ bool AudioEngine::openRxSink(int producerRate)
     const bool opened = m_rxSinkOpener
         ? m_rxSinkOpener(producerRate) : openRxSinkDevice(producerRate);
     m_rxSinkProducerRate = opened ? producerRate : 0;
+    setRxOutputOpen(opened);
     return opened;
+}
+
+void AudioEngine::setRxOutputOpen(bool open)
+{
+    if (m_rxOutputOpen.exchange(open) != open) {
+        emit rxOutputOpenChanged(open);
+    }
 }
 
 bool AudioEngine::openRxSinkDevice(int producerRate)
@@ -4323,6 +4331,7 @@ bool AudioEngine::openRxSinkDevice(int producerRate)
     }
     if (m_radeRxResampler && static_cast<int>(m_radeRxResampler->dstRate()) != m_rxOutputRate.load()) {
         m_radeRxResampler.reset();
+        m_radeRxResamplerR.reset();
     }
 
     // Guard against the audio backend silently stopping the sink after idle/sleep
@@ -4334,6 +4343,7 @@ bool AudioEngine::openRxSinkDevice(int producerRate)
             return;
         }
         m_audioDevice = nullptr;
+        setRxOutputOpen(false);
         if (!m_audioSink) {
             return;   // intentional stop (stopRxStream nulls this)
         }
@@ -4567,6 +4577,7 @@ void AudioEngine::closeRxSink()
     m_pendingRxSinkRate.reset();
     m_rxSinkProducerRate = 0;
     m_audioDevice = nullptr;
+    setRxOutputOpen(false);
     m_rxDeviceChannels.store(2);
     m_rxPlaybackQueuedMs.store(0, std::memory_order_relaxed);
     if (m_audioSink) {
@@ -5074,6 +5085,7 @@ void AudioEngine::setRxDeviceRate(int rate)
     m_rxResamplerR.reset();
     m_radeRxBuffer.clear();
     m_radeRxResampler.reset();
+    m_radeRxResamplerR.reset();
     m_kiwiSdrOutputBuffer.clear();
     m_kiwiSdrRxResampler.reset();
     m_kiwiSdrRxResamplerR.reset();
@@ -11115,18 +11127,39 @@ void AudioEngine::feedDecodedSpeech(const QByteArray& pcm)
 {
     if (!m_audioDevice || !m_audioDevice->isOpen()) return;
 
-    // Decoded RADE speech goes into its own output-rate buffer. The drain
-    // timer mixes it with m_rxOutputBuffer sample-wise so both are heard
-    // simultaneously without doubling the fill rate. A dedicated resampler
-    // preserves the filter state independently from the main RX output
-    // resampler used by processMixedRxAudioData().
-    if (m_rxOutputRate.load() != DEFAULT_SAMPLE_RATE) {
-        if (!m_radeRxResampler)
-            m_radeRxResampler = std::make_unique<Resampler>(24000, m_rxOutputRate.load());
+    // Decoded overlay audio (RADE speech, C-QUAM stereo) has its own
+    // output-rate buffer, mixed with m_rxOutputBuffer by the drain timer.
+    // L and R are resampled separately: processStereoToStereo() downmixes,
+    // which would collapse C-QUAM stereo to mono.
+    const int outRate = m_rxOutputRate.load();
+    if (outRate != DEFAULT_SAMPLE_RATE) {
+        if (!m_radeRxResampler || !m_radeRxResamplerR) {
+            m_radeRxResampler = std::make_unique<Resampler>(DEFAULT_SAMPLE_RATE, outRate);
+            m_radeRxResamplerR = std::make_unique<Resampler>(DEFAULT_SAMPLE_RATE, outRate);
+        }
+        const int frames = static_cast<int>(pcm.size() / (2 * static_cast<int>(sizeof(float))));
+        if (frames <= 0) {
+            return;
+        }
         const auto* src = reinterpret_cast<const float*>(pcm.constData());
-        m_radeRxBuffer.append(
-            m_radeRxResampler->processStereoToStereo(
-                src, pcm.size() / (2 * static_cast<int>(sizeof(float)))));
+        std::vector<float> left(static_cast<size_t>(frames));
+        std::vector<float> right(static_cast<size_t>(frames));
+        for (int i = 0; i < frames; ++i) {
+            left[static_cast<size_t>(i)] = src[2 * i];
+            right[static_cast<size_t>(i)] = src[2 * i + 1];
+        }
+        const QByteArray outL = m_radeRxResampler->process(left.data(), frames);
+        const QByteArray outR = m_radeRxResamplerR->process(right.data(), frames);
+        const qsizetype n = std::min(outL.size(), outR.size()) / static_cast<qsizetype>(sizeof(float));
+        QByteArray stereo(n * 2 * static_cast<qsizetype>(sizeof(float)), Qt::Uninitialized);
+        const auto* l = reinterpret_cast<const float*>(outL.constData());
+        const auto* r = reinterpret_cast<const float*>(outR.constData());
+        auto* dst = reinterpret_cast<float*>(stereo.data());
+        for (qsizetype i = 0; i < n; ++i) {
+            dst[2 * i] = l[i];
+            dst[2 * i + 1] = r[i];
+        }
+        m_radeRxBuffer.append(stereo);
     } else {
         m_radeRxBuffer.append(pcm);
     }

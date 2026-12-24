@@ -66,6 +66,44 @@ struct Fixture {
 class FlexSliceObservationTest final : public QObject {
     Q_OBJECT
 private slots:
+    void decodedAudioReplacementSeparatesOperatorMuteFromRadioMute()
+    {
+        Fixture f;
+        f.report(0, kPresent);
+        SliceModel* s = f.radio.slice(0);
+        QVERIFY(s);
+        QSignalSpy visible(s, &SliceModel::audioMuteChanged);
+
+        s->setDecodedAudioReplacement(true);
+        QVERIFY(s->flexAudioMute());
+        QVERIFY(!s->audioMute());
+        s->setAudioMute(true);
+        QVERIFY(s->audioMute());
+        s->setAudioMute(false);
+        QVERIFY(!s->audioMute());
+        QVERIFY(s->flexAudioMute());
+        QCOMPARE(visible.count(), 2);
+
+        // A radio-side unmute is put back and never shows.
+        f.report(0, {{"audio_mute", "0"}});
+        QVERIFY(s->flexAudioMute());
+        QVERIFY(!s->audioMute());
+        QCOMPARE(visible.count(), 2);
+
+        s->setAudioMute(true);
+        s->setDecodedAudioReplacement(false);
+        QVERIFY(s->audioMute());
+        QVERIFY(s->flexAudioMute());
+
+        // Ending with the operator unmuted gives the radio its audio back.
+        s->setAudioMute(false);
+        s->setDecodedAudioReplacement(true);
+        QVERIFY(s->flexAudioMute());
+        s->setDecodedAudioReplacement(false);
+        QVERIFY(!s->audioMute());
+        QVERIFY(!s->flexAudioMute());
+    }
+
     void parserRejectsMalformedIdentityAndPreservesAbsence()
     {
         for (const QString& object : {QStringLiteral("slice -1"), QStringLiteral("slice 2147483648"),

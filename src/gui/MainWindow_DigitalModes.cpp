@@ -51,6 +51,7 @@
 #include "core/aprs/AprsSettings.h"
 #include "core/tnc/AgwpeService.h"
 #include "core/LogManager.h"
+#include "models/CquamModel.h"
 #include "core/WfmDemodulator.h"
 #include "core/WfmSettings.h"
 #include "models/BandPlanManager.h"
@@ -512,6 +513,28 @@ void MainWindow::activateRADE(int sliceId)
                "RADE's modem receives on a DAX channel, and only a FlexRadio "
                "offers one."));
         return;
+    }
+
+    // Flex C-QUAM and RADE both play through feedDecodedSpeech(), so their
+    // blocks would interleave. On the same slice the operator is switching to
+    // RADE, so stop C-QUAM first (restoring the mute state saved below). On
+    // another slice, refuse before any station state changes, mirroring
+    // CquamModel::startFlex().
+    if (m_cquam->flexActive()) {
+        if (m_cquam->sliceId() != sliceId) {
+            if (auto* sw = spectrumForSlice(s)) {
+                if (auto* vfo = sw->vfoWidget(sliceId))
+                    vfo->setRadeActive(false);
+            }
+            if (m_appletPanel) {
+                m_appletPanel->phoneCwApplet()->setRadeActive(false);
+                if (auto* applet = m_appletPanel->radeApplet())
+                    applet->setRadeActive(false);
+            }
+            statusBar()->showMessage(tr("RADE cannot run while C-QUAM stereo is active."), 5000);
+            return;
+        }
+        m_cquam->deactivate();
     }
 
     // Capture TX slice owner before potentially moving the badge, so the
@@ -1899,6 +1922,34 @@ void MainWindow::showVoiceKeyerSourceMenu(const QPoint& globalPos)
     }
     m_voiceKeyer->setSourceSetting(static_cast<VoiceKeyerSourceSetting>(chosen->data().toInt()));
     updateKeyerAvailability();
+}
+
+void MainWindow::wireCquam()
+{
+    m_cquam = std::make_unique<CquamModel>(m_radioModel);
+    m_cquam->setExternalSource({
+        [this](int sliceId) { return kiwiServesSlice(sliceId); },
+        [this](int sliceId, bool on) { setKiwiCquamEnabled(sliceId, on); },
+    });
+    m_cquam->setBlocker([this]() -> QString {
+        if (m_wfmSliceId >= 0) {
+            return tr("C-QUAM stereo needs DAX IQ channel 1, which WFM is using.");
+        }
+#ifdef HAVE_RADE
+        // Decoded RADE speech and C-QUAM share the decoded-audio overlay.
+        if (m_radeSliceId >= 0) {
+            return tr("C-QUAM stereo cannot run while RADE is active.");
+        }
+#endif
+        return {};
+    });
+    connect(m_cquam.get(), &CquamModel::audioReady,
+            m_audio, &AudioEngine::feedDecodedSpeech, Qt::QueuedConnection);
+    m_cquam->setOutputAvailable(m_audio->isRxOutputOpen());
+    connect(m_audio, &AudioEngine::rxOutputOpenChanged,
+            m_cquam.get(), &CquamModel::setOutputAvailable, Qt::QueuedConnection);
+    connect(m_cquam.get(), &CquamModel::statusMessage, this,
+            [this](const QString& text) { statusBar()->showMessage(text, 5000); });
 }
 
 } // namespace AetherSDR

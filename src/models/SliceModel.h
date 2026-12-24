@@ -200,7 +200,8 @@ public:
                                              : m_agcOffLevel; }
     bool    audioMute()   const { return m_externalReceiveAudioReplacement
                                       ? m_externalReceiveAudioMute
-                                      : m_audioMute; }
+                                      : m_decodedAudioReplacement ? m_decodedAudioMute
+                                                                  : m_audioMute; }
     bool    flexAudioMute() const { return m_audioMute; }
     // Display-owned Auto intent is local to this receiver's lifetime. It is
     // separate from engine-owned Auto and never replays radio state on reconnect.
@@ -290,6 +291,13 @@ public:
     bool    playOn()      const { return m_playOn; }
     bool    playEnabled() const { return m_playEnabled; }
 
+    // C-QUAM AM stereo decode (#176): client-side state, never sent to the
+    // radio. Pilot lock is the decoder's "ST" indication.
+    bool    cquamEnabled()     const { return m_cquamEnabled; }
+    bool    cquamPilotLocked() const { return m_cquamPilotLocked; }
+    void    setCquamEnabled(bool enabled);
+    void    setCquamPilotLocked(bool locked);
+
     // Getters — FM duplex/repeater
     QString fmToneMode()          const { return m_fmToneMode; }
     QString fmToneValue()         const { return m_fmToneValue; }
@@ -325,6 +333,11 @@ public:
     void setRfGain(float gain);
     void setAudioPan(int pan);
     void setAudioMute(bool mute);
+    // Audio decoded on this computer (C-QUAM) stands in for the radio's. While
+    // active the radio stays muted, and audioMute()/setAudioMute() are the
+    // operator's mute of the decoded audio. Unlike the external receiver
+    // replacement below, nothing but mute changes hands.
+    void setDecodedAudioReplacement(bool active);
     void setExternalReceiveAudioReplacementMute(bool active,
                                                 bool restoreMute = false);
     // A FLEX band-stack recall persists the slice's current audio_mute value.
@@ -475,6 +488,8 @@ public:
 
 signals:
     void letterChanged(const QString& newLetter);
+    void cquamEnabledChanged(bool enabled);
+    void cquamPilotLockedChanged(bool locked);
     void frequencyChanged(double mhz);
     // Emitted for every valid radio-reported frequency, including same-value
     // reports. Unlike frequencyChanged(), this never represents an optimistic
@@ -738,6 +753,8 @@ private:
     DspParameterValues m_dspParameters;
     QMap<DspParameter, quint64> m_dspParameterRevisions;
     quint64 m_dspParametersRevision{0};
+    bool    m_cquamEnabled{false};
+    bool    m_cquamPilotLocked{false};
     QString m_mode{"USB"};
     QString m_chainMode;
     QString m_modeBeforeDigitalVoice;
@@ -772,6 +789,8 @@ private:
     bool    m_locked{false};
     bool    m_qsk{false};
     bool    m_audioMute{false};
+    bool    m_decodedAudioReplacement{false};
+    bool    m_decodedAudioMute{false};
     bool    m_externalReceiveAudioReplacement{false};
     bool    m_externalReceiveFlexAudioSuppressed{false};
     bool    m_externalReceiveAudioMute{false};
