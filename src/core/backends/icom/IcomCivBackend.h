@@ -642,6 +642,7 @@ private:
     QString m_basicTsqlRequestedMode;
     std::optional<double> m_repeaterToneHz;
     std::optional<icom::RepeaterOffsetDirection> m_repeaterOffsetDirection;
+    bool m_duplexReadReportsShift{false};
     std::optional<int> m_repeaterOffsetHz;
     std::optional<std::uint8_t> m_repeaterAccess;
     std::optional<double> m_repeaterRxToneHz;
