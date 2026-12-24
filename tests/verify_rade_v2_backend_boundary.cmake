@@ -63,12 +63,6 @@ foreach(file IN LISTS backend_files)
     # the stem (upgrade, degrade, trade) are taken out first.
     string(TOLOWER "${code}" lowered)
     string(REGEX REPLACE "[gt]rade" "" lowered "${lowered}")
-    # PanadapterStream names RADE V1 as one of the clients that can hold a DAX
-    # channel (DaxConsumer::Rade). That predates this rule and goes with V1;
-    # until then exactly those mentions are allowed there, and nothing else.
-    if(rel MATCHES "flex/PanadapterStream\\.(h|cpp)$")
-        string(REGEX REPLACE "daxconsumer::rade|rade[ \t]*=[ \t]*2|\"rade\"" "" lowered "${lowered}")
-    endif()
     if(lowered MATCHES "rade|radae|rad2")
         list(APPEND violations
              "${rel}: references RADE in code; the backend tree must not know the codec exists")

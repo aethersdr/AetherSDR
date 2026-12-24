@@ -1291,7 +1291,7 @@ void RadioModel::setupBackend(const QString& family)
 
     // Centralized DAX RX channel ownership (#3305): PanadapterStream decides
     // WHEN a dax_rx stream must exist (refcounted acquire/release from the
-    // bridge/TCI/RADE); RadioModel is the command plane that makes it so.
+    // bridge/TCI); RadioModel is the command plane that makes it so.
     if (m_panStream)
     connect(m_panStream, &PanadapterStream::daxStreamCreateNeeded,
             this, [this, generation](int ch) {
@@ -3938,8 +3938,7 @@ QString RadioModel::localPttInterlockMessage(TransmitModel::PttSource source) co
                               || source == TransmitModel::PttSource::Dax
                               || source == TransmitModel::PttSource::Cat
                               || source == TransmitModel::PttSource::Wspr
-                              || (source == TransmitModel::PttSource::Mox && moxKeysRadioDax())
-                              || s->sliceId() == m_digitalVoiceTxSliceId);
+                              || (source == TransmitModel::PttSource::Mox && moxKeysRadioDax()));
     if (!nonVoiceSource
         && (mode == QStringLiteral("DIGU") || mode == QStringLiteral("DIGL"))) {
         return QStringLiteral("You cannot transmit voice in DIGU/DIGL mode.");
@@ -4145,8 +4144,7 @@ QString RadioModel::radioInterlockNotificationMessage(const QString& reason, con
                  || m_interlockNotificationSource == TransmitModel::PttSource::Cat
                  || m_interlockNotificationSource == TransmitModel::PttSource::Wspr
                  || (m_interlockNotificationSource == TransmitModel::PttSource::Mox
-                     && moxKeysRadioDax())
-                 || s->sliceId() == m_digitalVoiceTxSliceId);
+                     && moxKeysRadioDax()));
             if (!nonVoiceSource
                 && (mode == QStringLiteral("DIGU") || mode == QStringLiteral("DIGL"))) {
                 return withDebugName(
@@ -6095,11 +6093,6 @@ void RadioModel::updateOperatorTransmit()
         return;
     m_operatorTransmitting = op;
     emit operatorTransmitChanged(op);
-}
-
-void RadioModel::setDigitalVoiceTxSlice(int sliceId)
-{
-    m_digitalVoiceTxSliceId = sliceId;
 }
 
 void RadioModel::scheduleDStarRuntimeConfiguration()
@@ -9149,7 +9142,6 @@ void RadioModel::onDisconnected()
     m_lastInterlockNotificationMs = 0;
     m_interlockNotificationArmedUntilMs = 0;
     m_interlockNotificationSource = TransmitModel::PttSource::Mox;
-    m_digitalVoiceTxSliceId = -1;
     m_lastDigitalVoiceTxSelectionKey.clear();
     if (m_txAudioGate) {
         m_txAudioGate = false;

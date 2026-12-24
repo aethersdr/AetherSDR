@@ -802,7 +802,6 @@ public:
     // `transmit dax` at all" guard; the table does not second-guess it.
     enum class DaxTxFlagHolder : quint8 {
         Tci,
-        Rade,
         VoiceKeyer,
         Ax25,
         Wspr,
@@ -1189,7 +1188,6 @@ public:
     // inhibited or contended trx true): the teardown that follows is not that
     // input letting go of the time-out latch.
     void noteTxKeyDownRefused(const TxCoordinator::Request& request);
-    void setDigitalVoiceTxSlice(int sliceId);
     QString audioCompressionParam() const;        // "none" or "opus" based on settings
     // The network_mtu to send for this session: the NetworkMtu setting (or
     // `requested`), out-of-range values replaced by the default, capped at
@@ -2894,7 +2892,6 @@ private:
     quint64     m_txFailedNotices{0};   // makes each "tx-failed:" key distinct
     qint64      m_interlockNotificationArmedUntilMs{0};
     TransmitModel::PttSource m_interlockNotificationSource{TransmitModel::PttSource::Mox};
-    int         m_digitalVoiceTxSliceId{-1};
     QString     m_lastDigitalVoiceTxSelectionKey;
     bool        m_dstarRuntimeConfigurationPending{false};
     QString     m_lastInterlockSource;   // last seen interlock source= (#2373)

@@ -7632,7 +7632,7 @@ void TciServer::releaseDaxForTci()
 
     // Release TCI's hold on every channel. The centralized manager removes a
     // radio-side stream only when the LAST holder releases (after a grace
-    // window), so a channel the DAX bridge or RADE still uses survives — the
+    // window), so a channel the DAX bridge still uses survives — the
     // old "skip borrowed" bookkeeping, enforced structurally (#3305).
     if (m_model->panStream()) {
         m_model->panStream()->releaseAllDaxChannels(
