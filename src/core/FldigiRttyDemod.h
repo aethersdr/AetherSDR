@@ -6,8 +6,9 @@
 // decode_char, baudot_dec, Metric), src/filters/fftfilt.cxx (blob 0cb46bb3: create_filter,
 // rtty_filter, run), src/waterfall/waterfall.cxx (blob 44607860: processFFT, powerDensity, which
 // Metric reads) and src/include/misc.h (blob 8faaf292: decayavg, sinc, blackman).
-// Copyright (C) 2006-2012 Dave Freese W1HKJ and Stefan Fendt DL1SMF; it originated in gmfsk by
-// Tomi Manninen OH2BNS. Licensed under the GNU General Public License, version 3 or later.
+// Copyright (C) 2006-2012 Dave Freese W1HKJ, Stefan Fendt DL1SMF and Stelios Bounanos M0GLD
+// (2007-2010); it originated in gmfsk by Tomi Manninen OH2BNS. Licensed under the GNU General
+// Public License, version 3 or later.
 
 #include <complex>
 #include <functional>

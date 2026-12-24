@@ -1014,7 +1014,8 @@ shape), the waterfall's power spectrum that Metric reads, and misc.h helpers.
 The receive settings are fldigi's. The character score, LOCKED and the user
 interface are AetherSDR's.
 
-  Copyright: Copyright (C) 2006-2012 Dave Freese, W1HKJ, and Stefan Fendt,
-             DL1SMF; it originated in gmfsk by Tomi Manninen, OH2BNS
+  Copyright: Copyright (C) 2006-2012 Dave Freese, W1HKJ, Stefan Fendt,
+             DL1SMF, and Stelios Bounanos, M0GLD (2007-2010); it originated
+             in gmfsk by Tomi Manninen, OH2BNS
   License:   GPL-3.0-or-later
   Source:    https://sourceforge.net/projects/fldigi/ (v4.2.13)
