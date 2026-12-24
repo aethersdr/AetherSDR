@@ -122,6 +122,7 @@ private:
     QWebSocket*  m_ws{nullptr};
     QTimer*      m_pingTimer{nullptr};
     QTimer*      m_reconnectTimer{nullptr};
+    QTimer*      m_silenceTimer{nullptr};
     QTimer*      m_snrTimer{nullptr};
     QFile        m_logFile;
 

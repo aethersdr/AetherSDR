@@ -880,6 +880,9 @@ DxClusterDialog::DxClusterDialog(DxClusterClient* clusterClient, DxClusterClient
         if (line.startsWith("Connected to")) {
             m_freedvStatusLabel->setText("Connected");
             AetherSDR::ThemeManager::instance().applyStyleSheet(m_freedvStatusLabel, "QLabel { color: {{color.accent.success}}; font-size: 11px; }");
+        } else if (line.startsWith("--- Disconnected")) {
+            m_freedvStatusLabel->setText("Disconnected");
+            AetherSDR::ThemeManager::instance().applyStyleSheet(m_freedvStatusLabel, "QLabel { color: {{color.text.label}}; font-size: 11px; }");
         }
     });
 

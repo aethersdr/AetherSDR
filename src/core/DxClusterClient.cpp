@@ -40,12 +40,18 @@ void DxClusterClient::initialize()
 
     m_reconnectTimer->setSingleShot(true);
     connect(m_reconnectTimer, &QTimer::timeout, this, &DxClusterClient::onReconnectTimer);
+
+    m_silenceTimer = new QTimer(this);
+    m_silenceTimer->setObjectName(QStringLiteral("silenceTimer"));
+    m_silenceTimer->setSingleShot(true);
+    connect(m_silenceTimer, &QTimer::timeout, this, &DxClusterClient::onSilenceTimer);
 }
 
 DxClusterClient::~DxClusterClient()
 {
     m_intentionalDisconnect = true;
     if (m_reconnectTimer) m_reconnectTimer->stop();
+    if (m_silenceTimer) m_silenceTimer->stop();
     m_logFile.close();
     if (m_socket && m_socket->state() != QAbstractSocket::UnconnectedState)
         m_socket->abort();
@@ -93,6 +99,7 @@ void DxClusterClient::disconnect()
 {
     m_intentionalDisconnect = true;
     m_reconnectTimer->stop();
+    m_silenceTimer->stop();
     if (m_connected) {
         m_socket->write("bye\r\n");
         m_socket->flush();
@@ -115,6 +122,8 @@ void DxClusterClient::onConnected()
     qCDebug(lcDxCluster) << "DxClusterClient: TCP connected to" << m_host;
     m_connected = true;
     m_reconnectAttempts = 0;
+    m_silenceProbeSent = false;
+    m_silenceTimer->start(SilenceProbeMs);
 
     // Open log file (truncate on each new connection)
     m_logFile.close();
@@ -135,6 +144,7 @@ void DxClusterClient::onDisconnected()
     bool wasConnected = m_connected;
     m_connected = false;
     m_loggedIn = false;
+    m_silenceTimer->stop();
 
     if (wasConnected)
         emit disconnected();
@@ -174,6 +184,22 @@ void DxClusterClient::onReconnectTimer()
     connectToCluster(m_host, m_port, m_callsign);
 }
 
+void DxClusterClient::onSilenceTimer()
+{
+    if (!m_connected || !m_loggedIn) return;
+
+    if (!m_silenceProbeSent) {
+        m_silenceProbeSent = true;
+        m_silenceTimer->start(SilenceReplyMs);
+        sendCommand(QStringLiteral("sh/time"));
+        return;
+    }
+
+    qCWarning(lcDxCluster) << "DxClusterClient: no data from" << m_host << "- reconnecting";
+    emit connectionError(QStringLiteral("No data from server, reconnecting"));
+    m_socket->abort();
+}
+
 // ── Line-buffered read ──────────────────────────────────────────────────────
 
 void DxClusterClient::stripTelnetIAC()
@@ -191,6 +217,8 @@ void DxClusterClient::stripTelnetIAC()
 
 void DxClusterClient::onReadyRead()
 {
+    m_silenceProbeSent = false;
+    m_silenceTimer->start(SilenceProbeMs);
     m_readBuffer.append(m_socket->readAll());
     // Cap check goes *after* stripTelnetIAC() so a flood of IAC noise that
     // compresses away doesn't spuriously trip the limit.

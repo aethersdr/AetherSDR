@@ -6967,6 +6967,16 @@ target_include_directories(eibi_client_test PRIVATE src)
 target_link_libraries(eibi_client_test PRIVATE Qt6::Core Qt6::Network Qt6::Test aethercore)
 add_test(NAME eibi_client_test COMMAND eibi_client_test)
 
+add_executable(spot_feed_silence_test
+    tests/spot_feed_silence_test.cpp
+)
+target_include_directories(spot_feed_silence_test PRIVATE src)
+target_link_libraries(spot_feed_silence_test PRIVATE
+    Qt6::Core Qt6::Network Qt6::Test aethercore)
+set_target_properties(spot_feed_silence_test PROPERTIES AUTOMOC ON)
+add_test(NAME spot_feed_silence_test COMMAND spot_feed_silence_test)
+set_tests_properties(spot_feed_silence_test PROPERTIES TIMEOUT 60)
+
 add_executable(navtex_model_test
     tests/navtex_model_test.cpp
     src/models/NavtexModel.cpp
@@ -13942,6 +13952,7 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    spot_feed_silence_test
     hl2_codec_mic_test
     adaptive_throttle_echo_order_test
     dsp_advanced_parameters_test
