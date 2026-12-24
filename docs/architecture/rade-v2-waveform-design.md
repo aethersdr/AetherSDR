@@ -1667,7 +1667,7 @@ quality-of-service class.
     | block | 32 ms wait | 48 ms wait (used) | 64 ms wait |
     |---|---|---|---|
     | 10 and 20 ms | none | none | none |
-    | 21.33 ms | 15 ms | none | not reported |
+    | 21.33 ms | 15 ms | none | none |
     | 42.67 ms | 0 ms | 10 ms | 25 ms |
 
     64 ms was not chosen because it delays every over further.
