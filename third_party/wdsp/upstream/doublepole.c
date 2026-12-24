@@ -27,125 +27,48 @@ warren@pratt.one
 
 #include "comm.h"
 
+typedef struct _doublepole
+{
+	int run;					// 0 - filter is OFF; 1 - filter is ON
+	int position;				// position in sequence in which to execute the filter
+	int size;					// input/output buffer size
+	int nc;						// number of impulse response coefficients
+	double* in;					// pointer to input buffer
+	double* out;				// pointer to output buffer
+	double f_center;			// filter center frequency (Hz)
+	double bandwidth;			// filter bandwidth (Hz)
+	double samplerate;			// sample_rate (samples/sec)
+	double gain;				// gain to be applied to filter output
+	double scale;				// internal filter scale factor based upon gain
+	int mode;					// Mode to get output:  0 => CWL; 1 => CWU; 2 => CWL + CWU
+	FIRCORE p;
+} doublepole, *DOUBLEPOLE;
+
 static int calc_dpole_nc (double rate, double bandwidth)
 {
 	int nc = 0;
-	int rate_mult = (int)ceil((int)rate / 12000);
+	int rate_mult = (int)ceil (rate / 12000.0);
 	int bw_mult = 1;
 	bandwidth /= 1.7;
 	if (bandwidth < 80.0) bw_mult = 2;
 	if (bandwidth < 40.0) bw_mult = 4;
 	if (bandwidth < 20.0) bw_mult = 8;
 	if (bandwidth < 10.0) bw_mult = 16;
-	nc = 256 * rate_mult * bw_mult;;
+	nc = 256 * rate_mult * bw_mult;
 	if (nc < 2048) nc = 2048;
+	nc--;
+	nc |= nc >> 1;
+	nc |= nc >> 2;
+	nc |= nc >> 4;
+	nc |= nc >> 8;
+	nc |= nc >> 16;
+	nc++;
+	if (nc > MAX_WISDOM_SIZE / 4) nc = MAX_WISDOM_SIZE / 4;
 	return nc;
 }
 
-static void H (double scale, double fcenter, double bandwidth, double f, double Hres[])
+static double* build_doublepole_1eff (int nc, double rate, double fcenter, double bandwidth, double scale)
 {
-	double a[2];
-	double b[2];
-	a[0] = (bandwidth / fcenter);
-	a[1] = 0.0;
-	b[0] = 1.0 - (f / fcenter) * (f / fcenter);
-	b[1] = f * bandwidth / (fcenter * fcenter);
-	cdiv (a, b, Hres);
-	return;
-}
-
-double* build_doublepole_1sided (int nc, double rate, double fcenter, double bandwidth, double scale)
-{
-	// nc - number of impulse response values, POWER OF TWO
-	// rate - sample_rate (samples/second)
-	// f - center frequency (Hz)
-	// bandwidth - bandwidth (Hz)
-	// scale - scale factor to apply to impulse response
-	double Hres[2] = { 0.0 };
-	int i;
-	double jd;
-	double nfreqs = 3000.0;
-	double* h_i = (double*)malloc0 (nc * sizeof(complex));
-	for (i = 0; i < nc; i++)
-	{
-		double sum[2] = { 0.0 };
-		double eto[2] = { 0.0 };
-		double inner[2] = { 0.0 };
-		for (jd = -nfreqs / 2.0; jd <= nfreqs / 2.0; jd += 1.0)
-		{
-			double theta = 2.0 * PI * (double)i * jd / rate;
-			eto[0] = cos(theta);
-			eto[1] = sin(theta);
-			H(scale, fcenter, bandwidth, jd, Hres);
-			cmult(Hres, eto, inner);
-			sum[0] += inner[0];
-			sum[1] += inner[1];
-		}
-		h_i[2 * i + 0] = sum[0] / (double)nc;
-		h_i[2 * i + 1] = 0.0;
-	}
-	// print_impulse("pre_analytic.txt", nc, h_i, 1, 0);
-	int npad = 8;
-	int size = npad * nc;
-	double* pad = (double*)malloc0 (size * sizeof(complex));
-	memcpy (pad, h_i, nc * sizeof(complex));
-	analytic (size, pad, pad);
-	memcpy (h_i, pad, nc * sizeof(complex));
-	_aligned_free (pad);
-	double sum = 0.0;
-	for (i = 0; i < nc; i++)
-		sum += sqrt(h_i[2 * i + 0] * h_i[2 * i + 0] + h_i[2 * i + 1] * h_i[2 * i + 1]);
-	for (i = 0; i < 2 * nc; i++)
-		h_i[i] *= scale / sum;
-	// print_impulse("dpole.txt", nc, h_i, 1, 0);
-	return h_i;
-}
-
-double* build_doublepole_2sided (int nc, double rate, double fcenter, double bandwidth, double scale)
-{
-	// nc - number of impulse response values, POWER OF TWO
-	// rate - sample_rate (samples/second)
-	// f - center frequency (Hz)
-	// bandwidth - bandwidth (Hz)
-	// scale - scale factor to apply to impulse response
-	double bw = bandwidth / 1.70;
-	double Hres[2] = { 0.0 };
-	int i;
-	double jd;
-	double delta = rate / (double)nc;
-	int nfreqs = 3000;
-	double mult = 2.0 * scale / (double)nc;
-	double* h_i = (double*)malloc0 (nc * sizeof(complex));
-	double* H_i = (double*)malloc0 (nc * sizeof(complex));
-	for (i = 0, jd = 0.0; i < nfreqs / 2; i++, jd += delta)
-	{
-		H (scale, fcenter, bw, jd, Hres);
-		H_i[2 * i + 0] = Hres[0] * mult;
-		H_i[2 * i + 1] = Hres[1] * mult;
-	}
-	for (i = nc - nfreqs / 2, jd = -(double)nfreqs * delta; i < nc; i++, jd += delta)
-	{
-		H (scale, fcenter, bw, jd, Hres);
-		H_i[2 * i + 0] = Hres[0] * mult;
-		H_i[2 * i + 1] = Hres[1] * mult;
-	}
-	fftw_plan prev = fftw_plan_dft_1d (nc, (fftw_complex*)H_i,
-		(fftw_complex*)h_i, FFTW_BACKWARD, FFTW_PATIENT);
-	fftw_execute      (prev);
-	fftw_destroy_plan (prev);
-	_aligned_free     (H_i);
-	for (i = 0; i < nc; i++)
-		h_i[2 * i + 1] = 0.0;
-	return h_i;
-}
-
-double* build_doublepole_1eff (int nc, double rate, double fcenter, double bandwidth, double scale)
-{
-	// nc - number of impulse response values, POWER OF TWO
-	// rate - sample_rate (samples/second)
-	// f - center frequency (Hz)
-	// bandwidth - bandwidth (Hz)
-	// scale - scale factor to apply to impulse response
 	double bw = bandwidth / 1.7;
 	double alpha = PI * bw / rate;
 	double omega = - TWOPI * fcenter / rate;
@@ -199,13 +122,12 @@ void xdoublepole (DOUBLEPOLE a, int pos)
 {
 	if (a->run && a->position == pos)
 	{
-		// 'mode == 0' => CWL
-		if (a->mode == 1)	// CWU
+		if (a->mode == 1)
 		{
 			for (int i = 0; i < a->size; i++)
 				a->in[2 * i + 1] *= -1.0;
 		}
-		if (a->mode == 2)	// CWL + CWU
+		if (a->mode == 2)
 		{
 			for (int i = 0; i < a->size; i++)
 				a->in[2 * i + 1] = a->in[2 * i + 0];
@@ -258,7 +180,7 @@ void setGain_doublepole (DOUBLEPOLE a, double gain)
 	_aligned_free (impulse);
 }
 
-void CalcDoublepoleFilter (DOUBLEPOLE a, double f_center, double bandwidth, double gain)
+static void CalcDoublepoleFilter (DOUBLEPOLE a, double f_center, double bandwidth, double gain)
 {
 	if ((a->f_center != f_center) || (a->bandwidth != bandwidth) || (a->gain != gain))
 	{
@@ -276,17 +198,13 @@ void CalcDoublepoleFilter (DOUBLEPOLE a, double f_center, double bandwidth, doub
 	}
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
-
 PORT
 void SetRXADoublepoleRun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	DOUBLEPOLE a = rxa[channel].doublepole.p;
 	EnterCriticalSection (&ch[channel].csDSP);
+	if (run && !a->run) flush_doublepole (a);
 	a->run = run;
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
@@ -294,6 +212,9 @@ void SetRXADoublepoleRun (int channel, int run)
 PORT
 void SetRXADoublepoleFreqs (int channel, double f_center, double bandwidth)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (f_center) || !is_finite (bandwidth)) return;
+	if (!(bandwidth > 0.0)) return;
 	DOUBLEPOLE a = rxa[channel].doublepole.p;
 	EnterCriticalSection (&ch[channel].csDSP);
 	CalcDoublepoleFilter (a, f_center, bandwidth, a->gain);
@@ -303,6 +224,8 @@ void SetRXADoublepoleFreqs (int channel, double f_center, double bandwidth)
 PORT
 void SetRXADoublepoleGain (int channel, double gain)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (gain)) return;
 	DOUBLEPOLE a = rxa[channel].doublepole.p;
 	EnterCriticalSection (&ch[channel].csDSP);
 	CalcDoublepoleFilter (a, a->f_center, a->bandwidth, gain);

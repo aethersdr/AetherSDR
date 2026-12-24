@@ -443,12 +443,17 @@ void MainWindow::updateAetherDspModePolicy()
             slice->audioMute(),
             slice->audioGain(),
             slice->inCapture(),
+            slice->externalReceiveReplacementActive(),
         });
     }
 
-    const bool restricted = aetherDspMixRequiresDisable(sliceStates);
-    const AetherDspModePolicy::Action action =
-        m_aetherDspModePolicy.update(restricted, activeAetherDspMethod());
+    // The exemption and the main RX's NNR slot come from the same reading of
+    // the audible mix, never from the active slice alone.
+    const AetherDspMixState mix = aetherDspMixState(sliceStates);
+    const bool restricted = mix.restricted;
+    m_audio->setRxModeCw(mix.mainRxCw);
+    const AetherDspModePolicy::Action action = m_aetherDspModePolicy.update(
+        restricted, activeAetherDspMethod(), mix.cwOnly);
     if (action.kind == AetherDspModePolicy::ActionKind::Disable) {
         qCInfo(lcAudio).noquote()
             << "AetherDSP: disabling" << action.method
@@ -457,7 +462,8 @@ void MainWindow::updateAetherDspModePolicy()
     } else if (action.kind == AetherDspModePolicy::ActionKind::Enable) {
         qCInfo(lcAudio).noquote()
             << "AetherDSP: restoring" << action.method
-            << "after all audible slices returned to compatible modes";
+            << (restricted ? "because every audible slice is CW and it runs in CW"
+                           : "after all audible slices returned to compatible modes");
         setAetherDspMethodEnabled(action.method, true);
     }
 }

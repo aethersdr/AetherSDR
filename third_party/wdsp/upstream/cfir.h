@@ -44,13 +44,12 @@ extern void setSamplerate_cfir (CFIR a, int rate);
 
 extern void setSize_cfir (CFIR a, int size);
 
+extern int getNc_cfir (CFIR a);
+
 extern void setOutRate_cfir (CFIR a, int rate);
 
-extern __declspec (dllexport) void SetTXACFIRRun(int channel, int run);
+#include "wdsp_platform.h"
 
-extern __declspec (dllexport) void SetTXACFIRNC(int channel, int nc);
-
-extern __declspec (dllexport) void SetTXACFIRCurve(int channel, int DD, int R, int Pairs,
-	int runrate, int cicrate, double cutoff, int xtype, double xbw);
+extern PORT int SetTXACFIRNC(int channel, int nc);
 
 #endif

@@ -42,7 +42,6 @@ typedef struct
 	double                  y_cubic;       
 } ExtrapolationResult;
 
-// forward declarations
 typedef struct _extrap1* EXTRAP1;
 typedef struct _extrap0* EXTRAP0;
 

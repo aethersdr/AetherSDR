@@ -12,7 +12,7 @@ namespace AetherSDR {
 
 class Resampler;
 
-// Client-side neural NR using WDSP 2.11's NNR (RFC #5684), shaped like
+// Client-side neural NR using WDSP 2.2.0's NNR (RFC #5684), shaped like
 // DeepFilterFilter: 24 or 48 kHz stereo float32, one instance per channel,
 // recreate for a new rate. WDSP differences:
 //   - NNR runs at a multiple of 16 kHz, so 24 kHz resamples to 48 and back (as
@@ -20,8 +20,8 @@ class Resampler;
 //   - buffers are interleaved doubles with the signal in I (float->double stage).
 //   - block size is fixed (setSize_nnr() rebuilds everything), so input is
 //     accumulated to it.
-// A SPEECH model (a steady carrier drops ~28 dB): keep it off CW, digital and
-// data paths. Main thread writes atomics; process() applies them, because WDSP's
+// Slots 0/1 are SPEECH models (a steady carrier drops ~28 dB): keep them off
+// CW, digital and data paths; slots 2/3 are the CW-trained pair. Main thread writes atomics; process() applies them, because WDSP's
 // setters take no lock (AETHERSDR-PATCHES.md patch 5).
 class NnrFilter {
 public:
@@ -55,7 +55,8 @@ public:
     void setStrength(int strength);
     int strength() const { return m_strength.load(); }
 
-    // 0 = Standard, 1 = Premium. Applied on the audio thread; modelSlot()
+    // 0 = Standard, 1 = Premium, 2/3 = their CW-trained counterparts (see
+    // Nnr::modelSlotFor). Applied on the audio thread; modelSlot()
     // reports what WDSP actually switched to, which differs from the request
     // when a build has no model in that slot.
     void setModel(int slot);
