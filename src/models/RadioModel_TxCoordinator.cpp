@@ -138,6 +138,8 @@ bool RadioModel::producerRequestHasWork(const TxCoordinator::Request& request) c
                                                static_cast<unsigned>(TxActivity::Atu), false))) {
         // This contributor has handed back its hold. Any remaining carrier
         // belongs to a compatible contributor, not to its finished watchdog.
+        // ATU counts here although it is no hold in hasOtherPttHolds(): it
+        // never blocks an unkey, but its carrier is not this contributor's.
         return false;
     }
     return m_transmitModel.isTransmitting()

@@ -1100,6 +1100,26 @@ void testRefusedAtuStartIsNotAMatch(std::uint8_t model)
     Access::inject(backend, {0x1c, 1, 1});
     check(tx.atuStatus() == ATUStatus::Successful, "that cycle's completion is a match");
     check(failures == 2, "a completed cycle is not announced as a failure");
+
+    const auto start = [&](const TxCoordinator::Request& request, std::uint8_t reply) {
+        Access::clearCommands(backend);
+        check(radio.requestProducerAtu(request, true), "a further ATU start is accepted for dispatch");
+        Access::pump(backend);
+        Access::inject(backend, {reply});
+        Access::pump(backend);
+    };
+    start(panel.request(), 0xfa);
+    check(tx.atuStatus() == ATUStatus::Fail && failures == 3, "a refusal after a match is a failed tune");
+    start(panel.request(), 0xfb);
+    Access::inject(backend, {0x1c, 1, 1});
+    check(tx.atuStatus() == ATUStatus::Successful, "an accepted retry whose first status is 01 is a match");
+
+    const TxCoordinator::Request running = panel.request();
+    start(running, 0xfb);
+    Access::inject(backend, {0x1c, 1, 2});
+    check(tx.atuStatus() == ATUStatus::InProgress, "the next cycle is in progress");
+    start(running, 0xfa);
+    check(failures == 4, "a start refused during a running cycle is announced once");
 }
 
 int main(int argc, char** argv)
