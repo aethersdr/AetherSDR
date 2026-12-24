@@ -3236,6 +3236,14 @@ void MainWindow::wireCatPorts()
     connect(tciServer(), &TciServer::rxAntennaSetByTci,
             this, &MainWindow::clearKiwiSdrVirtualAntennaIfHeld, Qt::DirectConnection);
 
+    // TCI CW text refused for another client's TCI PTT (#8081). TCI has no
+    // reply for it, so the operator sees it here, once per run of refusals.
+    connect(tciServer(), &TciServer::cwTextRefusedForTciPtt,
+            this, [this](const QString& refused, const QString& holder) {
+        statusBar()->showMessage(
+            tr("TCI CW text from %1 was not sent: %2 holds TCI PTT.").arg(refused, holder), 6000);
+    });
+
     // Wire slice state changes -> TCI broadcasts. TCI receivers are contiguous
     // indexes within our owned slice list; Flex slice ids can be non-zero when
     // another client owns lower-numbered slices.
