@@ -357,6 +357,7 @@ The receivers share one sample rate, and only one pane controls it.
 SAM and RTTY are receive-only. WBFM has no transmit modulator, and DRM has no encoder, so those modes also refuse to transmit.
 
 1. Switch the slice to USB, LSB, AM, DSB, FM, CW, DIGU or DIGL before keying. For RTTY, send AFSK from your RTTY software in DIGU or DIGL.
+2. For AFSK RTTY, set your logger or CAT program to send DIGL (PKTLSB in Hamlib), not RTTY. A commanded RTTY puts the slice in receive-only RTTY.
 
 ### The Calibration controls are disabled
 
