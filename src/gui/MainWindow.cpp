@@ -1282,6 +1282,9 @@ MainWindow::MainWindow(QWidget* parent)
         auto* backend = m_radioModel.backend();
         return backend && backend->ownsRxAudio();
     });
+    m_qsoRecorder->setProcessedRxAvailableProvider([this]() {
+        return !m_rxMutedForPlayback && m_audio->rxProcessingRunning();
+    });
     // Radio-Side recording needs a radio-side recorder to reach; where there is
     // none, this recorder records instead (recordsOnClient(),
     // QsoRecordStartPolicy.h). Read live, like the provider above. Radio Setup

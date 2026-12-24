@@ -3332,6 +3332,8 @@ void MainWindow::wireRxDemodAudioSinks()
     if (m_qsoRecorder) {
         connect(&m_radioModel, &RadioModel::rxDemodAudioReady,
                 m_qsoRecorder, &QsoRecorder::feedRxFrame);
+        connect(m_audio, &AudioEngine::rxRecordingPcmReady,
+                m_qsoRecorder, &QsoRecorder::feedProcessedRxFrame);
     }
 
     // A5: both RX backends consume the selected pre-monitor source. The facade

@@ -146,7 +146,6 @@ On Linux, GNOME and KDE block only automatic sleep, so choosing **Sleep** from t
 ## Known issues
 
 - On remote links that deliver packets out of order, received audio has short dropouts because late packets are treated as lost ([#6051](https://github.com/aethersdr/AetherSDR/issues/6051)).
-- Client-side recordings can sound noisier than the audio you hear when client-side noise reduction is on ([#6246](https://github.com/aethersdr/AetherSDR/issues/6246)).
 
 ## Troubleshooting
 
