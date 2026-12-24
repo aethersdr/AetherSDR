@@ -34,28 +34,26 @@ public:
 
     [[nodiscard]] static QSsl::KeyAlgorithm serverAlgorithm()
     {
-        return QSslSocket::activeBackend() == QLatin1String("securetransport") ? QSsl::Rsa : QSsl::Ec;
+        return QSslSocket::activeBackend() == QLatin1String("openssl") ? QSsl::Ec : QSsl::Rsa;
     }
 
-    [[nodiscard]] QString keyPath() const { return m_root.filePath(QStringLiteral("key.pem")); }
-
-    [[nodiscard]] std::optional<QSslConfiguration> makeIdentity(
-        const QString& openssl, QString& error, QSsl::KeyAlgorithm algorithm = serverAlgorithm()) const
+    [[nodiscard]] std::optional<QSslConfiguration> makeIdentity(const QString& openssl, QString& error) const
     {
+        const QString key = m_root.filePath(QStringLiteral("key.pem"));
         const QString cert = m_root.filePath(QStringLiteral("cert.pem"));
         QStringList args{"req", "-x509", "-newkey"};
-        if (algorithm == QSsl::Rsa) {
+        if (serverAlgorithm() == QSsl::Rsa) {
             args << "rsa:2048";
         } else {
             args << "ec" << "-pkeyopt" << "ec_paramgen_curve:prime256v1";
         }
         args << "-nodes" << "-days" << "1" << "-subj" << "/CN=aetherd-test"
-             << "-keyout" << keyPath() << "-out" << cert;
+             << "-keyout" << key << "-out" << cert;
         if (QProcess::execute(openssl, args) != 0) {
             error = QStringLiteral("openssl could not generate the test identity");
             return std::nullopt;
         }
-        return AetherSDR::control::RemoteControlServer::loadTlsIdentity(cert, keyPath(), &error);
+        return AetherSDR::control::RemoteControlServer::loadTlsIdentity(cert, key, &error);
     }
 
 private:

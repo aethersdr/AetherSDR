@@ -99,6 +99,21 @@ QString RemoteControlServer::wireGuardInterfaceFor(const QHostAddress& address)
     return {};
 }
 
+QString RemoteControlServer::serverKeyError(QSsl::KeyAlgorithm algorithm, const QString& backend,
+                                             const QString& keyPath)
+{
+    // Qt 6.12 imports server keys through the same PKCS#12 encoder on both
+    // backends. It cannot encode the EC algorithm identifier (#8131).
+    if (algorithm != QSsl::Ec
+        || (backend != QLatin1String("securetransport") && backend != QLatin1String("schannel"))) {
+        return {};
+    }
+    const QString name = backend == QLatin1String("schannel") ? QStringLiteral("Schannel")
+                                                             : QStringLiteral("SecureTransport");
+    return QStringLiteral("Qt %1 cannot serve the EC key '%2'. "
+                          "Use an RSA private key and matching certificate.").arg(name, keyPath);
+}
+
 std::optional<QSslConfiguration> RemoteControlServer::loadTlsIdentity(
     const QString& certificatePath, const QString& keyPath, QString* error)
 {
@@ -128,11 +143,9 @@ std::optional<QSslConfiguration> RemoteControlServer::loadTlsIdentity(
     if (key.isNull()) {
         return fail(QStringLiteral("'%1' holds no PEM EC or RSA private key").arg(keyPath));
     }
-    // Qt 6.12's SecureTransport backend imports the server identity at handshake
-    // time. Its PKCS#12 encoder omits the key algorithm for EC keys (#8131).
-    if (key.algorithm() == QSsl::Ec && QSslSocket::activeBackend() == QLatin1String("securetransport")) {
-        return fail(QStringLiteral("Qt SecureTransport cannot serve the EC key '%1'. "
-                                   "Use an RSA private key and matching certificate.").arg(keyPath));
+    const QString keyError = serverKeyError(key.algorithm(), QSslSocket::activeBackend(), keyPath);
+    if (!keyError.isEmpty()) {
+        return fail(keyError);
     }
     QSslConfiguration configuration = QSslConfiguration::defaultConfiguration();
     configuration.setLocalCertificateChain(chain);

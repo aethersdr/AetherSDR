@@ -102,6 +102,14 @@ The Windows builds are Authenticode-signed (publisher: Jeremy Fielder), but Smar
 1. Check the publisher: right-click the setup `.exe` or `AetherSDR.exe`, choose **Properties → Digital Signatures**, and confirm the signer is Jeremy Fielder. You can also verify the download's GPG signature, following [docs/VERIFYING-RELEASES.md](https://github.com/aethersdr/AetherSDR/blob/main/docs/VERIFYING-RELEASES.md).
 2. If the signature is good, run AetherSDR anyway from the SmartScreen prompt.
 
+### `aetherd` refuses an EC key at startup
+
+If you build `aetherd` from source on Windows and Qt uses Schannel, the remote listener requires an RSA private key. This affects the engine host only. Qt's OpenSSL backend also accepts EC keys.
+
+1. Set `--tls-key` to an RSA private key and `--tls-cert` to its matching certificate, both in PEM format.
+2. Restart `aetherd` with `--remote-listen`.
+3. Pair each desktop again under **Remote engine** in **Nearby radios**. The new certificate has a different fingerprint.
+
 ### Discovery, QRZ, maps or the update check stop working after an update
 
 A firewall rule is blocking AetherSDR. A dismissed firewall prompt can leave a block rule, and another security product that manages the firewall can block AetherSDR as well.

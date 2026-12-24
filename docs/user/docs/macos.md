@@ -90,7 +90,7 @@ Automatic discovery needs incoming network broadcasts and Local Network permissi
 
 ### `aetherd` refuses an EC key at startup
 
-When you run the remote engine on a Mac with Qt's SecureTransport backend, its TLS listener requires an RSA key. This restriction applies only to the Mac hosting the engine.
+If you build `aetherd` from source on a Mac and Qt uses SecureTransport, the remote listener requires an RSA private key. This affects the engine host only. Qt's OpenSSL backend also accepts EC keys.
 
 1. Set `--tls-key` to an RSA private key and `--tls-cert` to its matching certificate, both in PEM format.
 2. Restart `aetherd` with `--remote-listen`.

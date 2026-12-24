@@ -7,10 +7,13 @@
 #include "core/backends/aetherd/RemoteEngineStore.h"
 #include "core/control/ControlCredentials.h"
 #include "core/control/ControlPairing.h"
+#include "core/control/RemoteControlServer.h"
 
 #include <QCoreApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSsl>
+#include <QString>
 
 #include <cstdio>
 
@@ -31,6 +34,24 @@ void check(bool condition, const char* message)
 const QString kFingerprint = QStringLiteral("ab").repeated(32);
 
 QByteArray reply(const QJsonObject& object) { return QJsonDocument(object).toJson(QJsonDocument::Compact); }
+
+void serverKeyPolicy()
+{
+    const QString path = QStringLiteral("server.key");
+    for (const QString& name : {QStringLiteral("SecureTransport"), QStringLiteral("Schannel")}) {
+        const QString backend = name.toLower();
+        const QString error = RemoteControlServer::serverKeyError(QSsl::Ec, backend, path);
+        check(error.contains(name) && error.contains(path) && error.contains("EC")
+                  && error.contains("RSA") && error.contains("matching certificate"),
+              "a native TLS backend refuses EC and identifies the replacement key and certificate");
+        check(RemoteControlServer::serverKeyError(QSsl::Rsa, backend, path).isEmpty(),
+              "a native TLS backend accepts an RSA server key");
+    }
+    check(RemoteControlServer::serverKeyError(QSsl::Ec, QStringLiteral("openssl"), path).isEmpty(),
+          "OpenSSL accepts an EC server key");
+    check(RemoteControlServer::serverKeyError(QSsl::Rsa, QStringLiteral("openssl"), path).isEmpty(),
+          "OpenSSL accepts an RSA server key");
+}
 
 void advertisements()
 {
@@ -132,6 +153,7 @@ int main(int argc, char* argv[])
     QCoreApplication app(argc, argv);
     AppSettings::instance().load();
     check(!RemoteEngineStore::persistentStoreAvailable(), "test profiles leave the OS keychain untouched");
+    serverKeyPolicy();
     advertisements();
     storeRules();
     pairingName();

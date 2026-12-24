@@ -19,10 +19,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLocalSocket>
-#include <QSsl>
 #include <QSslCertificate>
 #include <QSslKey>
-#include <QSslSocket>
+#include <QSslError>
 #include <QStandardPaths>
 #include <QThread>
 #include <QUuid>
@@ -211,22 +210,14 @@ int main(int argc, char* argv[])
         return 77;
     }
     QString why;
-    const bool secureTransport = QSslSocket::activeBackend() == QLatin1String("securetransport");
-    if (secureTransport) {
-        const auto ec = files.makeIdentity(openssl, why, QSsl::Ec);
-        check(!ec && why.contains(files.keyPath()) && why.contains("SecureTransport")
-                  && why.contains("EC") && why.contains("RSA") && why.contains("matching certificate"),
-              "refuse an EC key on SecureTransport and explain how to replace it");
-        if (failures) { return 1; }
-        why.clear();
-    }
     const auto identity = files.makeIdentity(openssl, why);
     if (!identity) {
         std::printf("FAIL: no throwaway certificate (%s)\n", qPrintable(why));
         return 1;
     }
-    check(identity->privateKey().algorithm() == (secureTransport ? QSsl::Rsa : QSsl::Ec),
-          "serve RSA on SecureTransport and EC on other backends");
+    check(identity->privateKey().algorithm() == RemoteControlTestFiles::serverAlgorithm(),
+          "the loaded identity uses the algorithm selected for the TLS backend");
+    if (failures) { return 1; }
     const QString fingerprint = RemoteControlServer::certificateSha256(*identity);
 
     ControlEngine engine;
@@ -242,6 +233,7 @@ int main(int argc, char* argv[])
               && engine.service.bindPairing({&issuer, fingerprint, [] { return qint64(0); }})
               && engine.service.bindRemoteClientAdmin(&admin),
           "compose one engine for both listeners");
+    if (failures) { return 1; }
     const bool localUp = local.listen("remote-loopback-" + QUuid::createUuid().toString(QUuid::Id128),
                                       LocalControlServer::ListenMode::ReserveEndpoint);
     const bool tlsSet = remote.setTlsConfiguration(*identity);
@@ -323,9 +315,13 @@ int main(int argc, char* argv[])
         RemoteControlServer other(engine, RemoteControlServer::Mode::Secure, nullptr,
                                   {2, RemoteControlServer::kHandshakeTimeoutMs, RemoteControlServer::kMaxQueuedOutputBytes,
                                    RemoteControlServer::kPairingWriteTimeoutMs});
-        if (!other.setTlsConfiguration(*identity) || !other.listen({QHostAddress::LocalHost, 0}, &why)) {
+        if (!other.setTlsConfiguration(*identity)) {
+            std::printf("FAIL: the budget-sharing TLS configuration was refused\n");
+            return 1;
+        }
+        if (!other.listen({QHostAddress::LocalHost, 0}, &why)) {
             std::printf("SKIP: cannot bind the budget-sharing listener (%s)\n", qPrintable(why));
-            return 77;
+            return failures ? 1 : 77;
         }
         if (!other.startServing()) { std::printf("FAIL: the budget-sharing listener would not serve\n"); return 1; }
         WsClient elsewhere(fingerprint);
@@ -380,7 +376,7 @@ int main(int argc, char* argv[])
         if (!slow.setTlsConfiguration(*identity)) { std::printf("FAIL: second TLS configuration refused\n"); return 1; }
         if (!slow.listen({QHostAddress::LocalHost, 0}, &why)) {
             std::printf("SKIP: cannot bind the second test listener (%s)\n", qPrintable(why));
-            return 77;
+            return failures ? 1 : 77;
         }
         if (!slow.startServing()) { std::printf("FAIL: the second listener would not serve\n"); return 1; }
         check(true, "a second TLS listener with a 200 ms handshake deadline");
