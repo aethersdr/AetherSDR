@@ -717,11 +717,32 @@ restores nothing for a `RAD2` session. S1 and S2 (§7.1) apply to whoever change
   restored `"RAD2"` lands in the G5 state. Restore the underlying mode and let mode selection
   re-derive `RAD2`, or defer the mode until registration completes.
 - **S2:** the memory bank is one shared document at `radio_settings (local, '', MemoryBank)`.
-  Recalling a memory saved with `RAD2` before the waveform registers reproduces G5. Its storage is
-  inspectable (Settings Browser, `AetherSDR --config`), which makes it testable (§13).
+  Recalling a memory saved with `RAD2` before the waveform registers applies its frequency and leaves
+  the mode alone, so the slice is not stranded (§10.12). Its storage is inspectable (Settings Browser,
+  `AetherSDR --config`).
 
 No V2 file includes `sqlite3.h`; `third_party/sqlite/README.md` owns that rule, and it is not
 duplicated in the boundary check.
+
+### 9.6 When no data arrives
+
+A radio can register the waveform and send its data where we cannot hear it: the in-radio Tailscale
+service (§16 Q15), or a firewall or VPN that does not pass the waveform's own UDP port. The radio
+reports nothing, and the slice is only silent, as on a quiet band.
+
+While the codec runs, `RadeV2Controller` checks each 5 s window for waveform packets. After a window
+with none, the status bar says `RAD2` isn't receiving and why it may be:
+
+- normally, that a firewall or VPN may be blocking the data;
+- over the in-radio Tailscale service, that the service doesn't carry `RAD2`.
+
+The message clears when data arrives or the slice leaves `RAD2`. It never replaces another status
+message, and it is offered again after each further empty window. A window in which the radio
+transmitted, for any client, is not judged, because the radio sends no receive data then.
+
+**On a FLEX-8400, receive only:** it appeared 8–9 s after data stopped and cleared about 1.4 s after
+data returned. It did not appear in normal reception, on a muted slice or in USB. The Tailscale
+wording and the transmit rule are tested only without a radio.
 
 ## 10. The waveform provider protocol: measurements
 
@@ -1223,9 +1244,20 @@ the wrong subsystem. The fix calls `activateMode()` when the session opens (it c
 another registered digital-voice mode does not block it), as D-STAR does when its
 helper starts. Guarded by `rade_v2_mode_identity_test::aSliceCannotClaimRad2UntilTheModeIsRunning`.
 
-> **Memory recall is a second route into G5.** The host-side memory bank (#4590) recalls a slice's
-> mode. Recalling a `RAD2` memory before registration hits the same early return. Not yet covered by
-> a test (§13).
+**`RAD2` on a slice before we register.** Two routes put it there, and neither may strand the slice:
+
+- **The radio reports it.** The radio can restore a slice in `RAD2` at connect, and another client can
+  provide the mode. `SliceModel` used to refuse the claim and command the slice back to its old mode.
+  The report now stands (Principle II), without a claim. When our registration completes, slices
+  already in `RAD2` are claimed: the first starts the codec, and a second returns to the mode it had.
+  `RAD2` provided by another client is left alone: we neither decode it nor send our microphone
+  through it. D-STAR still corrects the mode when its helper is stopped. Unit-tested only.
+- **A memory is recalled** (S2). What happens depends on whose memory it is:
+
+  | Memory | `RAD2` registered | Not registered | Evidence |
+  |---|---|---|---|
+  | The radio's own | `RAD2`, the memory's frequency, 800–2200 Hz | the radio puts the slice in `DIGU`, where it stays after registration | FLEX-8400 |
+  | AetherSDR's own bank (#4590) | `RAD2` at the memory's frequency | the frequency is applied and the mode is unchanged; not claimed later | unit test |
 
 ### 10.13 TX validated off-air (2026-07-29, websdr, 14.192 MHz)
 
@@ -1658,7 +1690,7 @@ a radio driver that already knows about RADE.
 | `rade_v2_engine_test` | The codec core, mutation-checked: the ≥ 15 dB X2 separation (§7.1b), the callsign end to end (coded BER 0.000), D1, D2, and the text reset on sync loss and after an over (§9.2) |
 | `rade_v2_codec_test` | The vendored codec: opens in V2 mode, buffer sizes, the EOO API, modulate and demodulate |
 | `rade_v2_seam_test` | `RadeV2Controller` wired as `MainWindow` wires it: microphone audio crosses the thread boundary to the wire; the tail is emitted before the transmitter is released; the unkey is not announced while the tail is queued |
-| `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; when `RAD2` takes the microphone and gives it back; a refused registration is reported; `RAD2` registers while D-STAR runs. T13: seven forced-unkey paths (interlock, inhibit, disconnect, time-out, stop, emergency stop, producer abort), each mid-over and with the unkey already held, and keying again straight after an interlock. T14, T15, T16, and the registered filter for a slice created in `RAD2` (R3) |
+| `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; when `RAD2` takes the microphone and gives it back; a refused registration is reported; `RAD2` registers while D-STAR runs. T13: seven forced-unkey paths (interlock, inhibit, disconnect, time-out, stop, emergency stop, producer abort), each mid-over and with the unkey already held, and keying again straight after an interlock. T14, T15, T16, and the registered filter for a slice created in `RAD2` (R3). S2, slices already in `RAD2` when registration completes, and the no-data report (§9.6) |
 | `freedv_reporter_wire_test` | §9.3, against a local server: mode and sideband, freedv-gui 3.0.0's callsign cases, when a report goes out, and V1's unchanged behaviour |
 | `rade_v2_mode_identity_test` | G1–G4 (four mutations) and G5: a slice cannot claim `RAD2` until the mode is running; the VFO quick-mode button mapping and list |
 | `mode_filter_presets_test` | `RAD2` widths and their limits (§10.3 item 7) |
@@ -1667,7 +1699,7 @@ a radio driver that already knows about RADE.
 | `rade_v2_tap_test` | The bench WAV taps: ring behaviour and sample alignment. Built in OFF configurations too, by design |
 | `rade_v2_backend_boundary_test` | §7.2: no RADE in `src/core/backends/`. Not gated on `ENABLE_RADE_V2` |
 
-Not yet covered by a test: T10 as the controller uses it (a newer over keyed while an older tail drains; `PttRelease` itself is covered by the transmit tests), S1 and S2.
+Not yet covered by a test: T10 as the controller uses it (a newer over keyed while an older tail drains; `PttRelease` itself is covered by the transmit tests), and S1.
 
 `rade_v2_loopback` (225 frames synced, 113 decoded, 24.3 dB) and `rade_v2_decode_wav` are bench
 tools. The loopback figure is a pass/fail check: it is too coarse to show low-order numeric
@@ -1687,8 +1719,8 @@ changes, and it is not evidence for or against a build change.
    (§10.23). Owed: a voice contact both ways with a station known to run 3.0.0, which also closes
    §16 Q11, and the far end detecting our end-of-over.
 2. **Two clients on one radio**, and an abrupt reconnect of one client (§16 Q6).
-3. **A test for recalling a `RAD2` memory before registration** (S2), in this PR by ruling. The mode-identity test covers claiming
-   `RAD2` before the mode runs, but not the memory-bank route.
+3. **Done:** recalling a `RAD2` memory before registration (S2), tested for AetherSDR's own bank and
+   tried on a radio for the radio's own memories (§10.12).
 4. **macOS beyond a build** (§17). The app builds with V2 on for Apple Silicon. No `RAD2` test has run
    there and nobody has started the app on a Mac; Intel and a DMG have not been built. Linux has been
    built only with GCC.
@@ -1708,9 +1740,8 @@ changes, and it is not evidence for or against a build change.
    (§10.23).
 8. **The 0.4 s of receive audio dropped** on one weak resync (§10.22): find the cause.
 9. **A `RAD2` screenshot** for the user guide. The page had one of V1's badge, now removed.
-10. **`RAD2` says when it receives nothing.** If a `RAD2` slice gets no waveform stream within a few
-    seconds, the status bar says so and why it may be. Not written yet. It covers the in-radio
-    Tailscale service (§16 Q15) and any other path that registers but carries no data.
+10. **The no-data message (§9.6), the part still open:** its Tailscale wording, and its behaviour around
+    transmit, on a radio. The message itself is done, and tried on a radio in receive.
 11. **DAX and TCI on a `RAD2` slice**, measured, with the result in the user guide (§16 Q8).
 12. **`RAD2` in other programs and in the filter presets, on a radio.** The CAT, TCI and memory mode
     tables (§10.4) and the `RAD2` filter presets (§10.3 item 7) are done and tested without a radio.
@@ -1809,11 +1840,9 @@ Numbered as cited from the code; closed questions keep their numbers.
      the name of a dropped connection, so whether 15 s is enough; and whether a second client can
      receive through the first one's `RAD2`. The RFC ruling accepts that the first client keeps `RAD2`;
      a control to take it over waits for those answers.
-   - **To check in the same test, and in the memory-recall test (§13):** from reading the code, when the
-     radio reports `RAD2` on a slice while our waveform is not registered, or while another slice holds
-     digital voice, `SliceModel` refuses the claim and asks the radio for the slice's previous mode.
-     That could take a slice out of `RAD2` while another client provides it, or on a reconnect before
-     registration finishes.
+   - **Changed:** a slice that the radio reports in `RAD2` before we register, or while another client
+     provides it, now keeps the mode. `SliceModel` used to ask the radio to change it back (§10.12).
+     Unit-tested; the two-client test has to confirm it on a radio.
 7. **FreeDV Reporter.** Closed: the implementation PR reports `RAD2`, since V2 replaces V1 (§9.3).
 8. **DAX and TCI on a `RAD2` slice.** **Open; must be measured before the PR leaves draft, with the
    result in the user guide** (RFC ruling). Not measured. The expected result is that DAX
@@ -1858,7 +1887,8 @@ Numbered as cited from the code; closed questions keep their numbers.
     A VPN that routes to the radio's own network, such as a Tailscale subnet router or WireGuard at
     the station, has no such relay (§10.8 was measured over WireGuard). The limitation is solvable:
     the relay can be taught to carry a waveform's port as it does the client's. That is a change to the
-    service, not to RADE. Until then the user guide states the limitation.
+    service, not to RADE. Until then the user guide states the limitation, and the status bar says so
+    when no data arrives (§9.6).
 16. **The radio's own microphone inputs.** **Open, a possible follow-up.** `RAD2` transmits only the PC
     microphone. The D-STAR waveform encodes the speech it receives on `tx_stream_in`, so a microphone
     on the radio may be usable the same way. Not measured: our one keyed capture had the source set to

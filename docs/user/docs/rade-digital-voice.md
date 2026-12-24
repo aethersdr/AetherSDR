@@ -91,7 +91,7 @@ Logging and control programs have no name for RAD2, so they see it as a digital 
 - A program can key RAD2, but what goes out is your microphone, not the program's audio.
 - A filter width set through Rigctld always keeps the whole signal. TCI and the other CAT dialects can set a filter that is too narrow.
 
-[Memory channels](./memory-channels.md) can store RAD2.
+[Memory channels](./memory-channels.md) can store RAD2. If RAD2 isn't available when you recall one, the slice still tunes to its frequency but doesn't go into RAD2. Select RAD2 once it is back in the mode list.
 
 ### Report to FreeDV Reporter
 
@@ -127,14 +127,19 @@ The radio didn't accept RAD2 from this copy of AetherSDR. Another copy of Aether
 3. Disconnect and connect again.
 4. If it is still missing, turn on **RADE** and **Flex waveform** in [Support and Logging](./support-and-logging.md) and reconnect. The log gives the radio's answer.
 
+### The status bar says "RAD2 isn't receiving"
+
+No RAD2 data has reached your computer from the radio for at least five seconds. The message goes away when data arrives or you leave RAD2.
+
+- **"A firewall or VPN may be blocking it."** Allow AetherSDR through your computer's firewall, and through any firewall or VPN between you and the radio. The radio sends RAD2 data to a separate UDP port.
+- **"AetherSDR's Tailscale service inside the radio doesn't carry RAD2."** Use a VPN to the radio's own network instead. See [Tailscale Remote Access](./tailscale-remote-access.md).
+
 ### RAD2 is selected, but there is no sync or audio
 
-The other station may not be using RADE V2, or the radio's data isn't reaching your computer.
+If the status bar says **RAD2 isn't receiving**, see the section above. Otherwise the other station may not be using RADE V2, or you may be tuned to the wrong frequency.
 
 1. Check that the other station uses RADE V2. RADE V1 (FreeDV GUI 2.x and older AetherSDR versions) can't be decoded.
 2. Check the frequency. RAD2 uses upper sideband, also on the low bands.
-3. If you connect through AetherSDR's Tailscale service inside the radio, use a VPN to the radio's network instead.
-4. Allow AetherSDR through your computer's firewall. The radio sends RAD2 data to a separate UDP port.
 
 ### The other station receives no callsign
 

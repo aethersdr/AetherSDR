@@ -2364,6 +2364,7 @@ below the high edge after applying the default or retaining the existing edge.
 | USB, FDVU, FDV, DV, DSTR, DSTAR | 100 / 2900 |
 | LSB, FDVL | −2900 / −100 |
 | DIGU, NT | 150 / 3000 |
+| RAD2 | 800 / 2200 |
 | DIGL | −3000 / −150 |
 | RTTY | −285 / 115 |
 | CW, CWU, CWL, CWR | −250 / 250 |

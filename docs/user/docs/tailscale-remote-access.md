@@ -169,7 +169,8 @@ Things that differ on a FLEX-6000:
 The container can run alongside other waveform containers, such as FreeDV.
 AetherSDR's own [RADE Digital Voice](./rade-digital-voice.md) (RAD2) doesn't
 work through this service, which carries only one UDP port per client. RAD2
-may still appear in the mode list. To use it remotely, connect through a VPN
+may still appear in the mode list; if you select it, the status bar says that
+RAD2 isn't receiving. To use it remotely, connect through a VPN
 to the radio's own network.
 
 Waveform installation stays with the radio connection that started it. If the
