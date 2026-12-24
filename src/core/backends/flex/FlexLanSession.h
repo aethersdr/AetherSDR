@@ -21,6 +21,7 @@ class FlexStatusIngress;
 // (retry, GUI registration, settings) stays with the session's consumer.
 class FlexLanSession final : public QObject {
     Q_OBJECT
+    friend class FlexCommandTestAccess;
     friend class FlexLanSessionTestAccess;
 public:
     FlexLanSession(RadioConnection* connection, PanadapterStream* stream,
@@ -41,6 +42,7 @@ signals:
     void connected();
     void disconnected();
     void errorOccurred(const QString& message);
+    void pingMeasured(int milliseconds);
     void versionReceived(const QString& version);
 
 private:

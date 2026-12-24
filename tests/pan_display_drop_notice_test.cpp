@@ -35,15 +35,14 @@ public:
         connection.m_commandSinkForTest =
             [&written](quint32, const QString& command) { written << command; };
         connection.m_state.store(ConnectionState::Connected);
-        radio.m_connection = &connection;
+        FlexCommandTestAccess::inject(radio, &connection);
         radio.resetSessionControls();
         radio.m_sessionCommands = SessionCommandGuard::create();
-        radio.m_sessionWire = &connection;
-        radio.m_sessionWireGeneration = connection.commandSessionGeneration();
+        FlexCommandTestAccess::establish(radio);
     }
     static void encoder(FlexBackend& backend, RadioModel& radio)
     { FlexCommandTestAccess::bind(radio, backend); }
-    static void releaseCommandPlane(RadioModel& radio) { radio.m_connection = nullptr; }
+    static void releaseCommandPlane(RadioModel& radio) { FlexCommandTestAccess::inject(radio, nullptr); }
 };
 } // namespace AetherSDR
 
@@ -57,7 +56,7 @@ void check(bool ok, const QString& message)
     failures += !ok;
 }
 
-class StubBackend final : public IRadioBackend {
+class StubBackend final : public InertSessionBackend<IRadioBackend> {
 public:
     RadioCapabilities caps;
     std::function<ReceiveDispatch(const QString&, const QString&, const PanDisplayRequest&,

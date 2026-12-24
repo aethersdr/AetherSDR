@@ -1276,6 +1276,7 @@ void IcomCivBackend::disconnectRadio()
     m_basicTsqlRequestedMode.clear();
     m_repeaterToneHz.reset();
     m_repeaterOffsetDirection.reset();
+    m_duplexReadReportsShift = false;
     m_repeaterOffsetHz.reset();
     m_repeaterAccess.reset();
     m_repeaterRxToneHz.reset();
@@ -3408,7 +3409,19 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         if (!fm || !fm->hasDuplex) {
             return;
         }
-        const auto direction = decodeRepeaterOffsetDirection(frame.data);
+        auto direction = decodeRepeaterOffsetDirection(frame.data);
+        if (direction && *direction != RepeaterOffsetDirection::Simplex) {
+            m_duplexReadReportsShift = true;
+        }
+        // With DUP off, an IC-9700 (Main CPU 1.50) answers this read with the
+        // split state, 0F 00, not 0F 10 (#8151). A profile that records this
+        // takes 0F 00 as simplex from the first reply. Any other radio takes it
+        // only after reporting a shift here, since one that answers with the
+        // split state alone says nothing about its duplex.
+        if (!direction && (fm->duplexOffReadsSplitOff || m_duplexReadReportsShift)
+            && frame.data.size() == 1 && frame.data.front() == 0x00) {
+            direction = RepeaterOffsetDirection::Simplex;
+        }
         if (!direction) {
             return;
         }
