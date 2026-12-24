@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013, 2017 Warren Pratt, NR0V
+Copyright (C) 2013, 2017, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,7 +20,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
@@ -84,7 +84,7 @@ struct _txa
 	} micmeter, eqmeter, lvlrmeter, cfcmeter, compmeter, alcmeter, outmeter;
 	struct
 	{
-		RESAMPLE p;
+		HBResampler p;
 	} rsmpin, rsmpout;
 	struct
 	{
@@ -155,6 +155,8 @@ struct _txa
 	{
 		IQC p;
 	} iqc;
+	volatile long ps_inpeak;			// largest |iqc input| since pscc () last read it, times IQC_PEAK_SCALE (iqc.h)
+	volatile long ps_outpeak;			// largest |iqc output|, the same;  interlocked only
 	struct
 	{
 		CFIR p;
@@ -181,12 +183,10 @@ extern void setDSPSamplerate_txa (int channel);
 
 extern void setDSPBuffsize_txa (int channel);
 
-// TXA Properties
-
-extern __declspec (dllexport) void SetTXAMode (int channel, int mode);
-
-extern void TXAResCheck (int channel);
+extern int getMinNC_txa (int channel);
 
 extern void TXASetupBPFilters (int channel);
+
+extern void TXASetupBPPhase (int channel);
 
 #endif

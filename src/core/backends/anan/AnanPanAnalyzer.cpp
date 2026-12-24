@@ -112,9 +112,10 @@ void AnanPanAnalyzer::applySettings()
     const Derived d = derive(m_settings);
     m_fftSize = d.fftSize;
     int highSideLo = 0;
+    int result = 0;
     {
         auto lock = WdspChannel::fftwSetupLock();
-        SetAnalyzer(m_disp,
+        result = SetAnalyzer(m_disp,
                     1,
                     1,
                     1,
@@ -131,6 +132,13 @@ void AnanPanAnalyzer::applySettings()
                     0,
                     0.0, 0.0,
                     d.maxWriteahead);
+    }
+    if (result != 0) {
+        // derive() keeps every value inside SetAnalyzer's ranges, so this is a
+        // vendored-code mismatch; the analyzer keeps its previous geometry.
+        qCWarning(lcAnanPan) << "analyzer slot" << m_disp << "refused its settings: WDSP code"
+                             << result << "(FFT" << d.fftSize << ", overlap" << d.overlap
+                             << ", points" << m_settings.numPoints << ")";
     }
     SetDisplayDetectorMode(m_disp, 0, kDetectorAverage);
     applyAveraging();

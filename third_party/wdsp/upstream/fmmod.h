@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013, 2016, 2023 Warren Pratt, NR0V
+Copyright (C) 2013, 2016, 2023, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,40 +20,14 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #ifndef _fmmod_h
 #define _fmmod_h
 #include "firmin.h"
-typedef struct _fmmod
-{
-	int run;
-	int size;
-	double* in;
-	double* out;
-	double samplerate;
-	double deviation;
-	double f_low;
-	double f_high;
-	int ctcss_run;
-	double ctcss_level;
-	double ctcss_freq;
-	// for ctcss gen
-	double tscale;
-	double tphase;
-	double tdelta;
-	// mod
-	double sphase;
-	double sdelta;
-	// bandpass
-	int bp_run;
-	double bp_fc;
-	int nc;
-	int mp;
-	FIRCORE p;
-}fmmod, *FMMOD;
+typedef struct _fmmod* FMMOD;
 
 extern FMMOD create_fmmod (int run, int size, double* in, double* out, int rate, double dev, double f_low, double f_high, 
 	int ctcss_run, double ctcss_level, double ctcss_freq, int bp_run, int nc, int mp);
@@ -70,18 +44,18 @@ extern void setSamplerate_fmmod (FMMOD a, int rate);
 
 extern void setSize_fmmod (FMMOD a, int size);
 
-// TXA Properties
+extern int getNc_fmmod (FMMOD a);
 
-extern __declspec (dllexport) void SetTXAFMDeviation (int channel, double deviation);
+extern int getRun_fmmod (FMMOD a);
 
-extern __declspec (dllexport) void SetTXACTCSSFreq (int channel, double freq);
+extern void setRun_fmmod (FMMOD a, int run);
 
-extern __declspec (dllexport) void SetTXACTCSSRun (int channel, int run);
+#include "wdsp_platform.h"
 
-extern __declspec (dllexport) void SetTXAFMMP (int channel, int mp);
+extern PORT void SetTXAFMMP (int channel, int mp);
 
-extern __declspec (dllexport) void SetTXAFMNC (int channel, int nc);
+extern PORT int SetTXAFMNC (int channel, int nc);
 
-extern __declspec (dllexport) void SetTXAFMAFFreqs (int channel, double low, double high);
+extern PORT void SetTXAFMAFFreqs (int channel, double low, double high);
 
 #endif

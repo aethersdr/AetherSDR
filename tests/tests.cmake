@@ -1828,8 +1828,8 @@ if(WIN32)
     set_tests_properties(wdsp_channel_test PROPERTIES TIMEOUT 600)
 endif()
 
-# Releasing the noise-blanker hold must not flush the stage: the blanker still
-# blanks impulses in the first 200 ms after the edge, unlike a re-enabled one.
+# After TX the re-armed noise blanker blanks impulses and passes the signal from
+# the first receive block; without the re-arm, TX silence gates the signal.
 add_executable(wdsp_nb_hold_test tests/wdsp_nb_hold_test.cpp)
 target_link_libraries(wdsp_nb_hold_test PRIVATE aethercore)
 add_test(NAME wdsp_nb_hold_test COMMAND wdsp_nb_hold_test)
