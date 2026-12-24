@@ -1693,9 +1693,9 @@ quality-of-service class.
 
     | over | microphone blocks | machine | ticks sent | holes | lead-in ticks | end of over to `xmit 0` | ready after `xmit 0` | peak forward power |
     |---|---|---|---|---|---|---|---|---|
-    | 3 s | 21.33 ms | not noted | 611 | 0 | 16 | 236 ms | 12 ms | 3.57 W |
-    | 10 s | 21.33 ms | not noted | 1923 | 0 | 16 | 246 ms | 12 ms | 3.81 W |
-    | 3 s | 21.33 ms | not noted | 609 | 0 | 14 | 226 ms | 13 ms | 3.76 W |
+    | 3 s | 21.33 ms | idle | 611 | 0 | 16 | 236 ms | 12 ms | 3.57 W |
+    | 10 s | 21.33 ms | idle | 1923 | 0 | 16 | 246 ms | 12 ms | 3.81 W |
+    | 3 s | 21.33 ms | idle | 609 | 0 | 14 | 226 ms | 13 ms | 3.76 W |
     | 10 s | 42.67 ms | idle, second program recording | 1916 | 0 | 9 | 215 ms | 12 ms | 3.73 W |
     | 10 s | 21.33 ms | full parallel build running | 1924 | **3** | 15 | 303 ms | 35 ms | 3.91 W |
 
