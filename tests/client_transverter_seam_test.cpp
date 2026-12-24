@@ -19,6 +19,7 @@
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QStringList>
+#include <QThread>
 
 #include <cmath>
 #include <cstdio>
@@ -92,6 +93,20 @@ public:
         ++cwAborts;
         completion.finish();
     }
+    QVector<int> rfPowers;
+    QVector<int> tunePowers;
+    int tuneStarts{0};
+    int lastTunePower{-1};
+    ReceiveDispatch requestTransmitControl(const TransmitControlRequest& request,
+                                           TunePowerContext) override
+    {
+        if (request.field == TransmitControlRequest::Field::RfPower) {
+            rfPowers << std::get<int>(request.value);
+        } else if (request.field == TransmitControlRequest::Field::TunePower) {
+            tunePowers << std::get<int>(request.value);
+        }
+        return ReceiveDispatch::Dispatched;
+    }
     bool isConnected() const override { return connected; }
     void connectRadio(const RadioConnectRequest&) override { connected = true; }
     void disconnectRadio() override { connected = false; }
@@ -110,11 +125,15 @@ public:
         ++keys;
         unkeys += !key;
     }
-    void setTune(bool on, int, const AetherSDR::TxCoordinator::Operation&,
+    void setTune(bool on, int tunePowerPercent, const AetherSDR::TxCoordinator::Operation&,
                  const AetherSDR::TxCoordinator::Completion&) override
     {
         tuneOns += on;
         tuneOffs += !on;
+        if (on) {
+            ++tuneStarts;
+            lastTunePower = tunePowerPercent;
+        }
     }
     void setAtu(bool start, const AetherSDR::TxCoordinator::Operation&,
                 const AetherSDR::TxCoordinator::Completion&) override { atuStarts += start; }
@@ -168,6 +187,7 @@ struct Fixture {
     RecordingBackend* backend{nullptr};
     SliceModel* slice{nullptr};
     QStringList interlocks;
+    QStringList interlockTexts;
 
     explicit Fixture(bool qualified = true, const QString& serial = QStringLiteral("xvtr-a"),
                      int receivers = 1)
@@ -203,8 +223,9 @@ struct Fixture {
         slice->applyChanges(delta);
         check(radio.txSlice() == slice, "fixture slice is the TX slice");
         QObject::connect(&radio, &RadioModel::interlockNotificationRequested, &radio,
-                         [this](const QString&, const QString& key, const QString&) {
+                         [this](const QString& text, const QString& key, const QString&) {
             interlocks << key;
+            interlockTexts << text;
         });
         radio.setClientTransverters({qo100(), twoMetres()});
     }
@@ -220,6 +241,39 @@ struct Fixture {
         delta.panId = panId;
         slice->applyChanges(delta);
         return pan;
+    }
+
+    // The radio's own RF power report, through the model's transmit touchpoint.
+    void reportRfPower(int percent)
+    {
+        TransmitDelta delta;
+        delta.rfPower = percent;
+        radio.applyBackendTransmitDeltaForTest(delta);
+    }
+
+    // The level an Icom reports while this client's TUNE carrier runs.
+    void reportTuneCarrier(int percent)
+    {
+        TransmitDelta delta;
+        delta.tuneCarrierPower = percent;
+        radio.applyBackendTransmitDeltaForTest(delta);
+    }
+
+    // The radio keyed or unkeyed by itself (its own PTT), as the poll sees it.
+    void reportRadioMox(bool on)
+    {
+        TransmitDelta delta;
+        delta.mox = on;
+        radio.applyBackendTransmitDeltaForTest(delta);
+    }
+
+    // Lets the hold's unkey timer run.
+    void settle()
+    {
+        for (int i = 0; i < 8; ++i) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            QThread::msleep(50);
+        }
     }
 
     bool active(const char* name) const
@@ -347,6 +401,414 @@ static void tuneIsRefusedOnATransverter()
           "TUNE on a transverter does not latch or key");
     check(f.interlocks.contains(QStringLiteral("xvtr-rx-only:2m")),
           "the TUNE refusal names the transverter");
+}
+
+// QO-100 with a 5% Max Power, alone in the list.
+static QVector<ClientTransverter> cappedList(int percent = 5)
+{
+    ClientTransverter t = qo100();
+    t.maxPowerPercent = percent;
+    return {t};
+}
+
+static void enteringACappedTransverterLowersTheRadioAndLeavingRestores()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(50);
+    check(f.backend->rfPowers.isEmpty(), "no power is written off the transverter");
+    f.slice->setFrequency(10489.540);
+    check(f.backend->rfPowers == QVector<int>{5}, "entering writes the Max Power to the radio");
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 0 && f.interlocks.contains(QStringLiteral("xvtr-power:QO-100")),
+          "MOX is refused until the radio confirms the lowered power");
+    f.reportRfPower(5);
+    f.interlocks.clear();
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 1 && f.interlocks.isEmpty(),
+          "MOX keys once the radio reports power at the cap");
+    f.radio.transmitModel().setMox(false);
+    f.slice->setFrequency(14.074);
+    // Since #7373 the transverter is left when the radio reports the new dial.
+    f.backend->reportFrequency(14.074);
+    check(f.backend->rfPowers == (QVector<int>{5, 50}),
+          "leaving the transverter writes the earlier power back");
+}
+
+static void powerRequestsAreHeldToTheCap()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(5);
+    f.slice->setFrequency(10489.540);
+    check(f.backend->rfPowers.isEmpty(), "a radio already under the cap is not written");
+    f.radio.transmitModel().setRfPower(80);
+    check(f.backend->rfPowers == QVector<int>{5}, "a request above the cap reaches the radio as the cap");
+    f.reportRfPower(5);
+    f.radio.transmitModel().setRfPower(3);
+    check(f.backend->rfPowers == (QVector<int>{5, 3}), "a request under the cap passes unchanged");
+    f.reportRfPower(3);
+    f.slice->setFrequency(14.074);
+    f.backend->reportFrequency(14.074);
+    check(f.active(nullptr), "fixture: the radio's dial report leaves the transverter");
+    check(f.backend->rfPowers == (QVector<int>{5, 3}),
+          "the operator's own power on the transverter is kept on leaving");
+}
+
+static void operatorPowerAfterTheCapWriteCancelsTheRestore()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(50);
+    f.slice->setFrequency(10489.540);
+    f.reportRfPower(5);
+    f.radio.transmitModel().setRfPower(4);
+    f.reportRfPower(4);
+    f.slice->setFrequency(14.074);
+    f.backend->reportFrequency(14.074);
+    check(f.active(nullptr), "fixture: the radio's dial report leaves the transverter");
+    check(f.backend->rfPowers == (QVector<int>{5, 4}),
+          "no earlier power is written back over the operator's choice");
+}
+
+static void powerRaisedAtTheRadioRefusesTheKey()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(5);
+    f.slice->setFrequency(10489.540);
+    f.reportRfPower(40);
+    check(f.backend->rfPowers.isEmpty(), "the radio's own power change is not fought");
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 0 && f.interlocks.contains(QStringLiteral("xvtr-power:QO-100")),
+          "MOX is refused while the radio reports power above the cap");
+}
+
+static void theCapWaitsForTheFirstPowerReport()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.slice->setFrequency(10489.540);
+    check(f.backend->rfPowers.isEmpty(), "an unreported power is not compared or written");
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 0 && f.interlocks.contains(QStringLiteral("xvtr-power:QO-100")),
+          "MOX is refused before the radio has reported its power");
+    f.reportRfPower(60);
+    check(f.backend->rfPowers == QVector<int>{5}, "the first report above the cap is lowered");
+}
+
+static void tunePowerIsHeldToTheCap()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(5);
+    f.slice->setFrequency(10489.540);
+    f.radio.transmitModel().setTunePower(30);
+    f.radio.transmitModel().startTune();
+    check(f.backend->tuneStarts == 1 && f.backend->lastTunePower == 5,
+          "TUNE starts at the cap, not at the tune power setting");
+    f.radio.transmitModel().stopTune();
+}
+
+static void editingTheCapAppliesToTheActiveTransverter()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(5);
+    f.slice->setFrequency(10489.540);
+    f.radio.setClientTransverters(cappedList(2));
+    check(f.backend->rfPowers == QVector<int>{2}, "a lowered Max Power is written at once");
+    f.reportRfPower(2);
+    f.radio.setClientTransverters({qo100()});
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 0 && f.interlocks.contains(QStringLiteral("xvtr-rx-only:QO-100")),
+          "removing the Max Power makes the transverter receive-only again");
+}
+
+// #6472 ruling 4: nothing raises power into a keyed radio. The cap stopping
+// during an over (a Radio Setup edit) holds the restore until unkey.
+static void editingTheCapAwayDuringAnOverWaitsForUnkey()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(50);
+    f.slice->setFrequency(10489.540);
+    f.reportRfPower(5);
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 1, "fixture: MOX keys at the cap");
+    f.radio.setClientTransverters({qo100()});
+    check(f.backend->rfPowers == QVector<int>{5},
+          "clearing Max Power during an over writes no earlier power");
+    f.radio.transmitModel().setRfPower(80);
+    check(f.backend->rfPowers == (QVector<int>{5, 5}),
+          "a request during the over stays held to the old Max Power");
+    f.radio.transmitModel().setMox(false);
+    QCoreApplication::processEvents();
+    check(f.backend->rfPowers == (QVector<int>{5, 5}),
+          "the operator's request during the over cancels the restore");
+}
+
+static void leavingByTheDialDuringAnOverRestoresOnUnkey()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(50);
+    f.slice->setFrequency(10489.540);
+    f.reportRfPower(5);
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 1, "fixture: MOX keys at the cap");
+    f.backend->reportFrequency(14.074);
+    check(f.active(nullptr), "fixture: the radio's dial report leaves the transverter");
+    check(f.backend->rfPowers == QVector<int>{5},
+          "leaving by the dial during an over writes no earlier power");
+    f.radio.transmitModel().setMox(false);
+    for (int i = 0; i < 20 && f.backend->rfPowers.size() < 2; ++i) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QThread::msleep(50);
+    }
+    check(f.backend->rfPowers == (QVector<int>{5, 50}),
+          "the earlier power is written back once the radio unkeys");
+}
+
+static void aPowerRaiseDuringAnOverUnkeys()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(5);
+    f.slice->setFrequency(10489.540);
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 1 && f.backend->unkeys == 0, "fixture: MOX keys at the cap");
+    f.reportRfPower(4);
+    check(f.backend->unkeys == 0, "a report at or below the cap leaves the over alone");
+    f.reportRfPower(40);
+    check(f.backend->unkeys == 1 && f.interlocks.contains(QStringLiteral("xvtr-power:QO-100")),
+          "a report above the cap during this client's over unkeys it");
+    check(f.backend->rfPowers.isEmpty(), "and the radio's own power is still not rewritten");
+}
+
+// Review of #7872, blocker 1: after Max Power is cleared during an over,
+// every request stays held to the old Max Power until unkey, not just the
+// first, and with no restore value as well.
+static void clearingMaxPowerDuringAnOverHoldsEveryRequest()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(50);
+    f.slice->setFrequency(10489.540);
+    f.reportRfPower(5);
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 1, "fixture: MOX keys at the cap");
+    f.radio.setClientTransverters({qo100()});
+    f.radio.transmitModel().setRfPower(79);
+    f.radio.transmitModel().setRfPower(80);
+    check(f.backend->rfPowers == (QVector<int>{5, 5, 5}),
+          "a second request after the restore is cancelled is still held to 5");
+}
+
+static void clearingMaxPowerEnteredAtTheCapHoldsTheRequest()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(5);
+    f.slice->setFrequency(10489.540);
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 1, "fixture: MOX keys at the cap");
+    f.radio.setClientTransverters({qo100()});
+    f.radio.transmitModel().setRfPower(80);
+    check(f.backend->rfPowers == QVector<int>{5},
+          "with no restore value a request during the over is still held to 5");
+    f.reportRfPower(80);
+    check(f.backend->unkeys == 1 && f.interlocks.contains(QStringLiteral("xvtr-power:QO-100")),
+          "the radio then reporting 80% during the over unkeys it");
+}
+
+static void clearingMaxPowerDuringTuneHoldsTheTunePower()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(5);
+    f.slice->setFrequency(10489.540);
+    f.radio.transmitModel().startTune();
+    check(f.backend->tuneStarts == 1, "fixture: TUNE starts at the cap");
+    f.radio.setClientTransverters({qo100()});
+    f.radio.transmitModel().setTunePower(90);
+    check(!f.backend->tunePowers.contains(90) && !f.backend->rfPowers.contains(90),
+          "a tune power request of 90 during TUNE does not reach the radio");
+    check(f.backend->tunePowers.isEmpty() || f.backend->tunePowers.last() <= 5,
+          "any tune power sent is held to 5");
+    f.radio.transmitModel().stopTune();
+}
+
+// Review of #7872, blocker 2 and the maintainer's restore ruling: a Radio
+// Setup edit leaves the radio on the IF, so the earlier power is written back
+// only once the radio reports a frequency off it.
+static void editingTheActiveRowRestoresOnlyOffTheIf(int edit)
+{
+    static const char* names[] = {"renaming", "disabling", "removing", "clearing Max Power of"};
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(50);
+    f.slice->setFrequency(10489.540);
+    f.backend->reportFrequency(28.540);
+    f.reportRfPower(5);
+    check(f.backend->rfPowers == QVector<int>{5}, "fixture: entry lowers 50 to 5");
+    QVector<ClientTransverter> list = cappedList();
+    if (edit == 0) {
+        list[0].name = QStringLiteral("QO-100 NB");
+    } else if (edit == 1) {
+        list[0].enabled = false;
+    } else if (edit == 2) {
+        list.clear();
+    } else {
+        list[0].maxPowerPercent = 0;
+    }
+    f.radio.setClientTransverters(list);
+    const QString what = QString::fromLatin1(names[edit]);
+    check(f.backend->rfPowers == QVector<int>{5},
+          qPrintable(what + QStringLiteral(" the row on the IF writes no earlier power")));
+    f.radio.transmitModel().setRfPower(50);
+    check(!f.backend->rfPowers.contains(50),
+          qPrintable(what + QStringLiteral(" the row: a request on the IF is still held to 5")));
+    f.radio.transmitModel().setMox(true);
+    check(!f.backend->rfPowers.contains(50),
+          qPrintable(what + QStringLiteral(" the row: MOX on the IF raises nothing")));
+    f.radio.transmitModel().setMox(false);
+    f.settle();
+    f.backend->reportFrequency(14.074);
+    check(!f.backend->rfPowers.contains(50),
+          qPrintable(what + QStringLiteral(" the row: the operator's request on the IF "
+                                           "cancelled the restore")));
+}
+
+static void editingTheActiveRowThenLeavingTheIfRestores()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(50);
+    f.slice->setFrequency(10489.540);
+    f.backend->reportFrequency(28.540);
+    f.reportRfPower(5);
+    f.radio.setClientTransverters({});
+    f.settle();
+    check(f.backend->rfPowers == QVector<int>{5}, "removing the row while on the IF restores nothing");
+    f.backend->reportFrequency(28.600);
+    check(f.backend->rfPowers == QVector<int>{5}, "a report still on the IF restores nothing");
+    f.backend->reportFrequency(14.074);
+    check(f.backend->rfPowers == (QVector<int>{5, 50}),
+          "the radio reporting a frequency off the IF writes the earlier power back");
+}
+
+// The maintainer's restore ruling: a power change made at the radio while on
+// the transverter is the operator's, and the earlier power is not restored.
+static void aChangeAtTheRadioCancelsTheRestore()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(50);
+    f.slice->setFrequency(10489.540);
+    f.reportRfPower(5);
+    f.reportRfPower(3);
+    f.slice->setFrequency(14.074);
+    f.backend->reportFrequency(14.074);
+    check(f.active(nullptr), "fixture: the radio's dial report leaves the transverter");
+    check(f.backend->rfPowers == QVector<int>{5},
+          "a power set at the radio on the transverter is kept on leaving");
+}
+
+static void aStaleReportBeforeTheCapIsConfirmedKeepsTheRestore()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(50);
+    f.slice->setFrequency(10489.540);
+    f.reportRfPower(50);   // a poll answered before the cap write
+    f.reportRfPower(5);
+    f.slice->setFrequency(14.074);
+    f.backend->reportFrequency(14.074);
+    check(f.backend->rfPowers.contains(50),
+          "a stale report before the radio confirms the cap is not taken as the operator's");
+}
+
+// Review of #7872, blocker 3: the TUNE carrier.
+static void aTuneCarrierAboveTheCapEndsTheTune()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(5);
+    f.slice->setFrequency(10489.540);
+    f.radio.transmitModel().startTune();
+    check(f.backend->tuneStarts == 1, "fixture: TUNE starts at the cap");
+    f.reportTuneCarrier(5);
+    check(f.backend->tuneOffs == 0, "a carrier at the cap is left alone");
+    f.reportTuneCarrier(60);
+    check(f.backend->tuneOffs + f.backend->unkeys >= 1
+              && f.interlocks.contains(QStringLiteral("xvtr-power:QO-100")),
+          "a 60% carrier reported during TUNE ends the TUNE");
+}
+
+static void loweringMaxPowerDuringTuneEndsTheTune()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(5);
+    f.slice->setFrequency(10489.540);
+    f.radio.transmitModel().startTune();
+    check(f.backend->tuneStarts == 1, "fixture: TUNE starts at the cap");
+    f.radio.setClientTransverters(cappedList(2));
+    check(f.backend->tuneOffs + f.backend->unkeys >= 1
+              && f.interlocks.contains(QStringLiteral("xvtr-power:QO-100")),
+          "lowering Max Power from 5 to 2 during TUNE ends the TUNE");
+}
+
+static void aTuneCarrierReportOffATransverterIsIgnored()
+{
+    Fixture f;
+    f.reportRfPower(50);
+    f.radio.transmitModel().startTune();
+    f.reportTuneCarrier(90);
+    check(f.backend->tuneOffs == 0 && f.interlocks.isEmpty(),
+          "with no Max Power a TUNE carrier level ends nothing");
+    f.radio.transmitModel().stopTune();
+}
+
+// Review of #7872, item 7: after this client's over has ended, a key made with
+// the radio's own PTT is left alone even when the power rises.
+static void aRaiseDuringTheRadiosOwnKeyIsLeftAlone()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(5);
+    f.slice->setFrequency(10489.540);
+    f.radio.transmitModel().setMox(true);
+    f.radio.transmitModel().setMox(false);
+    f.settle();
+    const int unkeys = f.backend->unkeys;
+    f.reportRadioMox(true);
+    f.reportRfPower(40);
+    check(f.backend->unkeys == unkeys,
+          "a raise while the radio keys itself after this client's over sends no unkey");
+    f.reportRadioMox(false);
+}
+
+static void aRestoreIsNotCarriedToTheNextRadio()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(50);
+    f.slice->setFrequency(10489.540);
+    // Edited before the radio echoes the cap write: the cap waits for a report.
+    f.radio.setClientTransverters(cappedList());
+    auto owned = std::make_unique<RecordingBackend>();
+    RecordingBackend* flex = owned.get();
+    flex->caps.family = QStringLiteral("flex");
+    flex->caps.canTransmit = true;
+    flex->caps.maxSlices = 8;
+    flex->caps.tuningMinHz = 30.0e3;
+    flex->caps.tuningMaxHz = 54.0e6;
+    f.radio.setBackendForTest(std::move(owned), QStringLiteral("flex"));
+    flex->connected = true;
+    f.reportRfPower(60);
+    check(flex->rfPowers.isEmpty(), "the Icom's earlier power is never written to the next radio");
 }
 
 static void nativeBandStillKeys()
@@ -507,6 +969,37 @@ static void tuningOntoATransverterWithVoxOnIsRefused()
     f.slice->setFrequency(10489.540);
     check(near(f.backend->lastTuneHz, 28.540e6) && f.active("QO-100"),
           "with VOX off the same tune activates the transverter");
+}
+
+// A capped transverter can transmit, so its keyed-tune and VOX-on refusals
+// name the Max Power and VOX, not "receive-only".
+static void aCappedTransverterIsNotCalledReceiveOnly()
+{
+    {
+        Fixture f;
+        f.radio.setClientTransverters(cappedList());
+        f.backend->reportFrequency(14.200);
+        f.radio.transmitModel().setMox(true);
+        f.slice->setFrequency(10489.540);
+        check(f.active(nullptr) && f.interlocks.contains(QStringLiteral("xvtr-power:QO-100")),
+              "keyed, a tune onto a capped transverter is refused under xvtr-power");
+        check(!f.interlockTexts.isEmpty() && f.interlockTexts.last().contains(QStringLiteral("Max Power"))
+                  && !f.interlockTexts.last().contains(QStringLiteral("receive-only")),
+              "the keyed-tune refusal names the Max Power, not receive-only");
+        f.radio.transmitModel().setMox(false);
+    }
+    {
+        Fixture f;
+        f.radio.setClientTransverters(cappedList());
+        f.backend->reportFrequency(14.200);
+        f.radio.transmitModel().setVoxEnable(true);
+        f.slice->setFrequency(10489.540);
+        check(f.active(nullptr) && f.interlocks.contains(QStringLiteral("xvtr-power:QO-100")),
+              "with VOX on, a tune onto a capped transverter is refused under xvtr-power");
+        check(!f.interlockTexts.isEmpty() && f.interlockTexts.last().contains(QStringLiteral("VOX stays off"))
+                  && !f.interlockTexts.last().contains(QStringLiteral("receive-only")),
+              "the VOX refusal says VOX stays off, not receive-only");
+    }
 }
 
 // 11-29 review blocker 3: the radio reports its transmit frequency on the IF,
@@ -756,6 +1249,12 @@ static void tciTxEnableFollowsTheActiveTransverter()
     f.backend->reportFrequency(7.100);
     check(TciProtocol::transmitPermitted(&f.radio, f.slice) && published > before,
           "the radio's dial leaving the IF makes it true again and re-broadcasts it");
+    // Local Max Power cap: a transverter with a Max Power may transmit, so
+    // tx_enable stays true on it; the power check is made at key time.
+    f.radio.setClientTransverters(cappedList());
+    f.slice->setFrequency(10489.540);
+    check(f.active("QO-100") && TciProtocol::transmitPermitted(&f.radio, f.slice),
+          "on a transverter with a Max Power TCI tx_enable is true");
 }
 
 // jensenpat's review of #7373, item 2: a client that honours vfo_limits must
@@ -988,6 +1487,7 @@ int main(int argc, char** argv)
     theCwxPlayBoundUsesTheSlowerOfCwxAndRadioSpeed();
     clearingACwxMessageEndsItsPlayWindow();
     tuningOntoATransverterWithVoxOnIsRefused();
+    aCappedTransverterIsNotCalledReceiveOnly();
     aReportedTransmitFrequencyIsTranslatedThroughTheTxLo();
     thePanCentreShiftFollowsQualification();
     theNextBackendInheritsNothing();
@@ -999,6 +1499,30 @@ int main(int argc, char** argv)
     theNativeRangeFollowsTheBackend();
     tciTxEnableFollowsTheActiveTransverter();
     tciVfoLimitsReachTheRfWindowOnlyWithClientTransverters();
+    enteringACappedTransverterLowersTheRadioAndLeavingRestores();
+    powerRequestsAreHeldToTheCap();
+    operatorPowerAfterTheCapWriteCancelsTheRestore();
+    powerRaisedAtTheRadioRefusesTheKey();
+    theCapWaitsForTheFirstPowerReport();
+    tunePowerIsHeldToTheCap();
+    editingTheCapAppliesToTheActiveTransverter();
+    editingTheCapAwayDuringAnOverWaitsForUnkey();
+    leavingByTheDialDuringAnOverRestoresOnUnkey();
+    aPowerRaiseDuringAnOverUnkeys();
+    clearingMaxPowerDuringAnOverHoldsEveryRequest();
+    clearingMaxPowerEnteredAtTheCapHoldsTheRequest();
+    clearingMaxPowerDuringTuneHoldsTheTunePower();
+    for (int edit = 0; edit < 4; ++edit) {
+        editingTheActiveRowRestoresOnlyOffTheIf(edit);
+    }
+    editingTheActiveRowThenLeavingTheIfRestores();
+    aChangeAtTheRadioCancelsTheRestore();
+    aStaleReportBeforeTheCapIsConfirmedKeepsTheRestore();
+    aTuneCarrierAboveTheCapEndsTheTune();
+    loweringMaxPowerDuringTuneEndsTheTune();
+    aTuneCarrierReportOffATransverterIsIgnored();
+    aRaiseDuringTheRadiosOwnKeyIsLeftAlone();
+    aRestoreIsNotCarriedToTheNextRadio();
     internalTunerIsLockedOut();
     headlessTargetsUseTheSameSeam();
     editingTheListKeepsTheRadioOnItsIf();

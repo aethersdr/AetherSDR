@@ -2841,6 +2841,11 @@ bool IcomCivBackend::isTxPermittedRead(const CivFrame& parsed) noexcept
             || parsed.sub == control::kTuner
             || parsed.sub == control::kReadTxFreq;
     }
+    if (parsed.cmd == cmd::kLevel) {
+        // The RF power setting, read while keyed so a raise at the radio can
+        // end an over above a client transverter's Max Power (#6472).
+        return parsed.sub == level::kRfPower;
+    }
     if (parsed.cmd == cmd::kMeter) {
         return parsed.sub == meter::kPower
             || parsed.sub == meter::kSwr
@@ -3553,10 +3558,17 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         case level::kRfPower: {
             confirmState(QStringLiteral("civ.20.10"), pct);
             m_txPowerPercent = pct;
+            TransmitDelta t;
             if (m_tuning) {
+                // The level is the TUNE carrier's, not the RF power setting
+                // the radio returns to after TUNE: reported apart, so a raise
+                // at the radio during TUNE is seen and the pre-tune value
+                // stays as it was.
+                t.tuneCarrierPower = pct;
+                emit transmitChanged(t);
                 return;
             }
-            TransmitDelta t; t.rfPower = pct;
+            t.rfPower = pct;
             emit transmitChanged(t);
             return;
         }
@@ -9007,9 +9019,8 @@ void IcomCivBackend::onLinkTick()
                                            level::kNrLevel, level::kNbLevel}) {
                     queueControl(cmdReadLevel(addr, which));
                 }
-                if (!m_tuning) {
-                    queueControl(cmdReadLevel(addr, level::kRfPower));
-                }
+                // Read during TUNE too: the reply is the carrier's level.
+                queueControl(cmdReadLevel(addr, level::kRfPower));
             } else {
                 for (std::uint8_t fn : {func::kPreamp, func::kAgc}) {
                     queueControl(cmdReadFunction(addr, fn));
@@ -9053,6 +9064,16 @@ void IcomCivBackend::onLinkTick()
                 }
             }
         }
+    } else if ((m_keyed || m_tuning) && !m_civScheduler.isInteractiveQuiet(now)
+               && ++m_txPowerPollPhase % 3 == 0) {
+        // The control polls pause while keyed, but RF power is still read
+        // every third tick, as often as outside TX: during TUNE the reply is
+        // the carrier's level, during an over the setting. A client
+        // transverter's Max Power ends an over the radio raises above it
+        // (#6472).
+        const std::uint8_t addr = m_session->civAddress();
+        const auto frame = cmdReadLevel(addr, level::kRfPower);
+        queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Control);
     }
     pumpCiv(now);
     if (m_lastInboundCivAtMs <= 0) {

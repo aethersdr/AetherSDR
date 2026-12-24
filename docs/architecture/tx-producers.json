@@ -555,6 +555,7 @@
         "beginLocalTxActivity",
         "releaseWsprTransmit",
         "requestProducerCw",
+        "requestTransmitStop",
         "setProducerTransmit"
       ],
       "activities": [

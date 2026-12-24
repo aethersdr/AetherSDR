@@ -165,6 +165,28 @@ void testJsonRoundTrip()
                && near(t.rxLoMhz, 10461.0) && near(t.txLoMhz, 2371.5) && t.enabled);
 }
 
+void testMaxPowerIsStoredAndBounded()
+{
+    ClientTransverter capped = qo100();
+    capped.maxPowerPercent = 5;
+    const ClientTransverter back = ClientTransverter::fromJson(capped.toJson());
+    report("Max Power survives the JSON round trip", back.maxPowerPercent == 5 && back.canTransmit());
+    QJsonObject legacy = qo100().toJson();
+    legacy.remove(QStringLiteral("maxPowerPercent"));
+    legacy.insert(QStringLiteral("rxOnly"), false);
+    report("an entry with no Max Power is receive-only, whatever an old rxOnly key says",
+           !ClientTransverter::fromJson(legacy).canTransmit());
+    QJsonObject wild = qo100().toJson();
+    wild.insert(QStringLiteral("maxPowerPercent"), 250);
+    report("a Max Power above 100 is receive-only, not full power",
+           !ClientTransverter::fromJson(wild).canTransmit());
+    wild.insert(QStringLiteral("maxPowerPercent"), 100);
+    report("a Max Power of 100 is kept", ClientTransverter::fromJson(wild).maxPowerPercent == 100);
+    report("typed 500 in Radio Setup is receive-only", ClientTransverter::maxPowerFromInt(500) == 0);
+    wild.insert(QStringLiteral("maxPowerPercent"), -4);
+    report("a negative Max Power is no cap", !ClientTransverter::fromJson(wild).canTransmit());
+}
+
 } // namespace
 
 int main()
@@ -176,5 +198,6 @@ int main()
     testUnusableEntriesAreIgnored();
     testAbsurdFrequenciesAreUnusable();
     testJsonRoundTrip();
+    testMaxPowerIsStoredAndBounded();
     return g_failed == 0 ? 0 : 1;
 }
