@@ -3145,8 +3145,7 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
     const IcomCivScheduler::Observation observation =
         m_civScheduler.observe(frame, frameAtMs);
     if (tunerReadNg && observation == IcomCivScheduler::Observation::Accepted) {
-        if (m_tunerStartRefused) {
-            m_tunerStartRefused = false;
+        if (m_tunerStartRefused && m_tunerStatusPending) {
             m_tunerStatusPending = false;
         } else if (!m_tunerStatusPending) {
             m_tunerPollsToSkip = kTunerRetrySlots - 1;
@@ -3222,6 +3221,7 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         m_tunerStartRefused = true;
         TransmitDelta refused;
         refused.atuStatusRaw = QStringLiteral("TUNE_FAIL");
+        refused.atuStartRefused = true;
         emit transmitChanged(refused);
     }
 
@@ -4499,15 +4499,17 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             }
             m_tunerPollsToSkip = 0;
             m_tunerStatusPending = frame.data.front() == 0x02;
-            m_tunerStartRefused = false;
+            m_tunerStartRefused = m_tunerStartRefused && !m_tunerStatusPending;
             const int v = frame.data[0];
             TransmitDelta t;
             if (m_frequencyHz > 0)
                 t.transmitFreq = static_cast<double>(m_frequencyHz) / 1e6;
             t.atuEnabled = (v != 0);
-            t.atuStatusRaw = v == 0x02 ? QStringLiteral("TUNE_IN_PROGRESS")
-                           : v == 0x01 ? QStringLiteral("TUNE_SUCCESSFUL")
-                                       : QStringLiteral("TUNE_BYPASS");
+            if (!m_tunerStartRefused) {
+                t.atuStatusRaw = v == 0x02 ? QStringLiteral("TUNE_IN_PROGRESS")
+                               : v == 0x01 ? QStringLiteral("TUNE_SUCCESSFUL")
+                                           : QStringLiteral("TUNE_BYPASS");
+            }
             emit transmitChanged(t);
         }
         if (frame.hasSub && frame.sub == control::kXfc && !frame.data.empty()) {
