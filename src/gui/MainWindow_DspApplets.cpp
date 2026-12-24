@@ -276,7 +276,7 @@ void MainWindow::wireMicInputLevel()
         m_micInputLevel->addCaptureBlock(peakDbfs, durationMs, source, computerMicVoiceKeyed(),
                                          {deviceId, deviceName, session});
     });
-    connect(m_audio, &AudioEngine::inputDeviceChanged, m_micInputLevel,
+    connect(m_audio, &AudioEngine::micCaptureDeviceChanged, m_micInputLevel,
             &MicInputLevelController::captureDeviceChanged);
     connect(m_micInputLevel, &MicInputLevelController::noticeWithdrawn, this, [this] {
         if (m_panStack) {

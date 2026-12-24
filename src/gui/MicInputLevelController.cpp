@@ -170,7 +170,8 @@ CanonMessageBox* MicInputLevelController::openRaiseDialog(QWidget* parent,
     connect(box, &QDialog::accepted, this,
             [this, device, raise = *raise, owner = QPointer<QWidget>(parent)] {
         m_dialog = nullptr;
-        const InputLevelApplyResult result = m_device().id == device.id
+        const bool sameDevice = m_device().id == device.id;
+        const InputLevelApplyResult result = sameDevice
             ? m_volume->apply(device.id, raise)
             : InputLevelApplyResult::Changed;
         const QString name = device.name.isEmpty() ? tr("the microphone") : device.name;
@@ -185,10 +186,15 @@ CanonMessageBox* MicInputLevelController::openRaiseDialog(QWidget* parent,
             return;
         }
         case InputLevelApplyResult::Changed:
+            if (!sameDevice) {
+                emit raiseFinished(false, tr("%1 is no longer the microphone in use, so "
+                                             "nothing was set.").arg(name));
+                return;
+            }
             emit raiseFinished(false,
                                tr("The input level of %1 changed before the raise was "
                                   "confirmed, so nothing was set.").arg(name));
-            openRaiseDialog(owner);
+            openRaiseDialog(owner, device.id);
             return;
         case InputLevelApplyResult::Unreadable:
             emit raiseFinished(false, tr("The input level of %1 could not be read, so nothing "

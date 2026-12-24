@@ -6,6 +6,7 @@
 #include "core/AudioEngine.h"
 #include "core/TxMicChannelNormalizer.h"
 
+#include <QAudioDevice>
 #include <QCoreApplication>
 
 #include <cmath>
@@ -36,6 +37,16 @@ public:
         const QByteArray canonical = TxMicChannelNormalizer::canonicalizeFloat32ToMonoStereo(
             raw, 2, kRate, mode, &state, &d);
         engine.accumulateMicCapturePeak(canonical, true, d);
+    }
+
+    static void captureFrom(AudioEngine& engine, const QByteArray& id)
+    {
+        engine.m_micCaptureDevice.id = id;
+    }
+
+    static void publish(AudioEngine& engine, const QAudioDevice& device)
+    {
+        engine.publishMicCaptureDevice(device);
     }
 };
 
@@ -135,6 +146,21 @@ int main(int argc, char** argv)
           "the new window holds only audio after the rekey");
 
     audio.setTransmitting(false);
+
+    QList<QByteArray> published;
+    QObject::connect(&audio, &AudioEngine::micCaptureDeviceChanged,
+                     [&audio, &published] { published << audio.micCaptureDevice().id; });
+    Access::captureFrom(audio, "removed-mic");
+    Access::publish(audio, QAudioDevice{});
+    check(published == QList<QByteArray>{QByteArray()},
+          "a capture stream on another device announces the new device");
+    Access::publish(audio, QAudioDevice{});
+    check(published.size() == 1, "a new stream on the same device announces nothing");
+    Access::captureFrom(audio, "removed-mic");
+    audio.setInputDevice(QAudioDevice{}, AudioDeviceSelection::Fallback);
+    check(published.size() == 2 && published.last() != "removed-mic",
+          "selecting another input device announces it once");
+
     std::printf("AudioEngine mic capture peak: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }
