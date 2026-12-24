@@ -111,6 +111,9 @@ void FldigiRttyRxBackend::decodeLoop()
     quint64 workerGeneration = ~quint64{0};
     float lastOffset = 0.0f;
     bool tonesValid = true;
+    quint64 callbackGeneration = ~quint64{0};
+    bool callbackTyped = false;
+    PcmStreamDescriptor callbackStream;
     while (m_running) {
         QByteArray chunk;
         quint64 generation = 0;
@@ -164,23 +167,30 @@ void FldigiRttyRxBackend::decodeLoop()
             return m_running && m_inputGeneration.load() == generation && (!typed || source.current());
         };
         if (!current()) { continue; }
-        demod.character = [this, current](char c, float score) {
-            if (c == '\0' || c == '\a') { return; }
-            const QString text(QChar::fromLatin1(c));
-            QMetaObject::invokeMethod(this, [this, current, text, score] {
-                if (current()) { emit textDecoded(text, score); }
-            }, Qt::QueuedConnection);
-        };
-        demod.statistics = [this, current, &demod, &lastOffset](float level, float snrDb, bool locked) {
-            const float offset = static_cast<float>(std::round(demod.afcOffsetHz() * 10.0) / 10.0);
-            const bool offsetMoved = offset != lastOffset;
-            lastOffset = offset;
-            QMetaObject::invokeMethod(this, [this, current, level, snrDb, locked, offset, offsetMoved] {
-                if (!current()) { return; }
-                emit statsUpdated(level, snrDb, locked);
-                if (offsetMoved) { emit offsetChanged(offset); }
-            }, Qt::QueuedConnection);
-        };
+        // The callbacks carry this generation's revocation check; rebuild them only when it changes.
+        if (callbackGeneration != generation || callbackTyped != typed
+            || !(callbackStream == source.stream())) {
+            callbackGeneration = generation;
+            callbackTyped = typed;
+            callbackStream = source.stream();
+            demod.character = [this, current](char c, float score) {
+                if (c == '\0' || c == '\a') { return; }
+                const QString text(QChar::fromLatin1(c));
+                QMetaObject::invokeMethod(this, [this, current, text, score] {
+                    if (current()) { emit textDecoded(text, score); }
+                }, Qt::QueuedConnection);
+            };
+            demod.statistics = [this, current, &demod, &lastOffset](float level, float snrDb, bool locked) {
+                const float offset = static_cast<float>(std::round(demod.afcOffsetHz() * 10.0) / 10.0);
+                const bool offsetMoved = offset != lastOffset;
+                lastOffset = offset;
+                QMetaObject::invokeMethod(this, [this, current, level, snrDb, locked, offset, offsetMoved] {
+                    if (!current()) { return; }
+                    emit statsUpdated(level, snrDb, locked);
+                    if (offsetMoved) { emit offsetChanged(offset); }
+                }, Qt::QueuedConnection);
+            };
+        }
         resampled.clear();
         const int n = resampler.process(reinterpret_cast<const float*>(chunk.constData()), kChunkSamples, resampled);
         if (n > 0) { demod.process(reinterpret_cast<const float*>(resampled.constData()), n); }
