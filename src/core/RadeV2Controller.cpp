@@ -2,6 +2,7 @@
 
 #ifdef AETHER_ENABLE_RADE_V2
 
+#include "core/AppActivity.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/DigitalVoiceModeRegistry.h"
@@ -221,7 +222,7 @@ void RadeV2Controller::activate(int sliceId)
     m_thread->setObjectName(QStringLiteral("RADEV2Engine"));
     m_engine->moveToThread(m_thread);
     connect(m_thread, &QThread::finished, m_engine, &QObject::deleteLater);
-    m_thread->start();
+    AetherSDR::startStreamThread(m_thread);   // High QoS; see AppActivity.h
 
     bool started = false;
     RADEV2Engine* engine = m_engine;
