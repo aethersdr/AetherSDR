@@ -57,8 +57,7 @@
 // link step, where it reads as a mysterious missing symbol. This is NOT a MinGW
 // quirk — MSVC, the only toolchain here since MinGW was retired 2026-10-17, has
 // exactly the same problem, so the delta stays. Gated on RADE_BUILD_DLL so a DLL
-// build still gets upstream behaviour. Same shape as the fix already carried in
-// third_party/radae (V1).
+// build still gets upstream behaviour.
 //
 // v2.0.0 note: rade.map does NOT retire this. That is a GNU ld version script,
 // applied only on the `elseif(NOT WIN32)` branch of upstream's src/CMakeLists.txt

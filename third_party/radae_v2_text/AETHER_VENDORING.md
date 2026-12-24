@@ -67,7 +67,7 @@ that explicitly. Five things made this the moment:
    over-the-air change, so it works with existing transmitters."*
 4. **The LDPC code is bit-for-bit one we already shipped.** Verified, not
    assumed: upstream's `HRA_56_56.h` stores a dense `[56][112]` matrix,
-   `third_party/radae/src/HRA_56_56.c` stores the sparse `H_rows`/`H_cols` index
+   RADE V1's `HRA_56_56.c` (`third_party/radae`, since removed) stored the sparse `H_rows`/`H_cols` index
    form. Reconstructing ours to dense and comparing gives an **identical data
    half (cols 0–55, 168 ones each)**; upstream's extra 111 ones are cols 56–111,
    confirmed to be exactly the dual-diagonal accumulator (`I` + shifted `I`) our

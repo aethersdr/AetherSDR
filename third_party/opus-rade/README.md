@@ -14,7 +14,7 @@
 Two parts of AetherSDR use it: RADE, for its speech features and vocoder, and
 SmartLink compressed audio (`src/core/OpusCodec.cpp`), through the public API.
 
-One line is changed, after extraction and only for RADE V2:
+One line is changed, after extraction, for RADE V2:
 `third_party/radae_v2/cmake/PatchOpusForV2.cmake` raises `MAX_CONV_INPUTS_ALL`
 in `dnn/nnet.c` to 2048. The archive itself stays as upstream shipped it.
 

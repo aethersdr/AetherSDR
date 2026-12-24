@@ -113,8 +113,6 @@ Two things about that migration are worth keeping:
 - **`limit_pitch` clamp** added to the V2 decoder feature path (`00d03329`, #16).
 - **BPF and V1 rx phase renormalisation** (`5cb24369`, `a2d77e85`, #14) — the
   long-run magnitude drift that made SNR read −18…−20 dB while still in sync.
-  This tree gets the fix for free; `third_party/radae` (V1) needs it applied
-  separately.
 - **`rade_get_stats()`** — per-step sync/timing/frequency-offset/**AGC gain**/SNR.
 - **`RADE_INT16_SCALE`**, and EOO comments corrected: `rade_tx_eoo()` and
   `rade_n_tx_eoo_out()` are documented "V1 and V2" (they always worked for V2 —
@@ -126,26 +124,12 @@ no source files added or removed (64 at both commits). Our `RADE_V2_SOURCES` lis
 in the top-level `CMakeLists.txt` therefore needed no edit — **the risk in this
 refresh is entirely behavioural, which is the kind that does not fail to compile.**
 
-## Why this is a SEPARATE tree from `third_party/radae`
+## The callsign text channel is a separate tree
 
-`third_party/radae` holds RADE **V1** and is a shipped, working codec. It was
-**not** replaced, for a reason that was checked rather than assumed:
-`dr-radev2` does not contain the files V1's callsign feature depends on.
-
-    rade_text.c / rade_text.h      absent upstream
-    ldpc_codes.*, gp_interleaver.*, mpdecode_core.*, HRA_56_56.*   absent upstream
-
-`RADEEngine` decodes the far-end callsign through
-`rade_text_set_rx_callback()` (`src/core/RADEEngine.cpp:129`), which is part of
-that subsystem. A straight re-vendor would have deleted it and broken
-OTA-confirmed V1 behaviour with no compile error at the call site until link
-time — and the RFC's own principle is that **V1 is never touched**; it is
-removed later as a clean subtraction, not as a side effect of adding V2.
-
-Upstream also dropped two public functions this project had been using the
-shape of (`rade_tx_set_eoo_callsign` / `rade_rx_get_eoo_callsign`, upstream
-commit `e57958f`) — in V2 the aux text channel is inline BPSK via
-`rade_tx_set_data_symbol()` / `rade_rx_get_data_symbol()` instead.
+RADE V1 lived in `third_party/radae` until RADE V2 replaced it (2026-12-24). Its
+callsign code (`rade_text.c`, the LDPC and interleaver files) is not in this
+upstream. In V2 the text channel is inline BPSK, through
+`rade_tx_set_data_symbol()` / `rade_rx_get_data_symbol()`.
 
 ### Re-checked at v2.0.0: `rade_c` still has NO `rade_text` implementation
 
@@ -165,29 +149,6 @@ header at all, so the opaque-struct change cannot reach it, and bundling an
 unrelated 20-commit third-party bump into a codec re-vendor would make both
 harder to audit. A refresh is worth doing separately: `baaf792c` is a real fix
 ("fix raw BER reference; correct confirm latency").
-
-#### The V1/V2 symbol clash, measured
-
-Six `rade_text_*` symbols are defined by **both** `third_party/radae/src/rade_text.c`
-(V1, C) and `third_party/radae_v2_text/pipeline/rade_text.cpp` (V2, C++ but
-`extern "C"`, so unmangled and genuinely colliding):
-
-    rade_text_create            rade_text_destroy
-    rade_text_enable_stats_output   rade_text_generate_tx_string
-    rade_text_ldpc_decode       rade_text_set_rx_callback
-
-Beyond those the two APIs diverge rather than overlap: V1 has `rade_text_rx`,
-V2 has `rade_text_rx_symbol` / `rade_text_rx_reset` / `rade_text_tx_next_symbol`.
-So this is not one library in two versions that could be de-duplicated by
-picking the newer -- it is two different framers with six names in common. Any
-build that wants V1 and V2 at once has to rename or namespace one side.
-
-## The two trees cannot be linked together
-
-Both define `rade_open`, `rade_tx`, `rade_rx`, … so linking both into one
-binary is a duplicate-symbol error. They are therefore **mutually exclusive at
-link time**: `ENABLE_RADE_V2=ON` builds this tree instead of V1's. That is
-acceptable on the development branch and disappears when V1 is deleted.
 
 ## Local deltas from upstream
 
@@ -309,25 +270,22 @@ re-vendor.
    `rade_ber_test.c`, `rade_bpf_test.c`, `rade_dec_v2_test.c`,
    `rade_enc_v2_test.c`, `rade_v1_text_test.c`, `rade_v2_text_test.c`,
    `rade_tx_wav.c`, `rade_rx_wav.c`, `real2iq.c`, `lpcnet_demo.c`.
-   (V1's vendoring does not build `lpcnet_demo.c` either.)
    At `79e3374f` this list gains `rade_rx_iq.c` and `rade_tx_iq.c` — PR #37's
    renames of `radae_rx.c`/`radae_tx.c`, which we currently vendor and never
    compile — for 12 in total.
 2. **Upstream `CMakeLists.txt` kept as `CMakeLists.upstream.txt`** — reference
-   only; AetherSDR drives the build from its own top-level `CMakeLists.txt`,
-   as it does for V1.
+   only; AetherSDR drives the build from its own top-level `CMakeLists.txt`.
 3. **`RADE_EXPORT` on Win32** — see below. This one is load-bearing.
 4. **Upstream `cmake/BuildOpus.cmake` is NOT used.** It fetches Opus over the
    network at configure time. AetherSDR builds the same release from a vendored
    copy of its tarball
    (`third_party/opus-rade`, via `third_party/opus-rade/cmake/BuildOpus.cmake`) so
-   builds stay offline and reproducible. The V2 build reuses that same script —
-   Opus is one shared dependency, not one per codec version. Upstream's copy is
+   builds stay offline and reproducible. Upstream's copy is
    retained here for reference only.
    > The prediction here was that a mismatch would "fail loudly at link time."
    > **That was wrong, and the real failure is worse — see below.**
 
-## RESOLVED: V2 needs a SECOND Opus patch that V1 never did
+## RESOLVED: V2 needs a second Opus patch
 
 **Status: FIXED via a post-extract PATCH_COMMAND. `rade_v2_codec_test` now
 passes end to end — 226 frames synced, 113 decoded, SNR 24.5 dB on loopback.**
@@ -344,9 +302,8 @@ commit `940d4e5a`, byte-identical to the commit upstream's `BuildOpus.cmake`
 pins — that hypothesis was checked and disproved.
 
 The cause was that upstream applied **two** patches to Opus and AetherSDR
-applied only one. `third_party/radae/src/` carries `opus-nnet.h.diff`;
-`third_party/radae_v2/src/` carries that **and** `opus-nnet.c.diff`, which says
-exactly what it is for:
+applied only one, `opus-nnet.h.diff`. The other, `opus-nnet.c.diff`, said exactly
+what it was for:
 
 ```diff
 -#define MAX_CONV_INPUTS_ALL DRED_MAX_CONV_INPUTS
@@ -355,9 +312,7 @@ exactly what it is for:
 +#define MAX_CONV_INPUTS_ALL 2048
 ```
 
-V2's decoder has conv layers wider than V1's, so V1's Opus build was correct
-for V1 and is simply too small for V2. This is a genuine new requirement, not
-drift.
+V2's decoder has wider conv layers than V1's, which that Opus build was sized for.
 
 **Why it presents at runtime rather than at link.** `MAX_CONV_INPUTS_ALL` sizes
 a stack buffer and guards it with an assertion; nothing about it is visible to
@@ -367,8 +322,8 @@ past the buffer instead** — so this must be fixed, not configured around.
 **Fix as applied.** The vendored archive is left as upstream ships it, and the
 change is applied **post-extract** through a new `OPUS_EXTRA_PATCH_COMMAND`
 hook on `ExternalProject_Add`. The hook is empty by default — an empty
-`PATCH_COMMAND` is a no-op — so **the V1 build is unchanged**; only the
-`ENABLE_RADE_V2` path sets it, to `cmake/PatchOpusForV2.cmake`.
+`PATCH_COMMAND` is a no-op — and the
+`ENABLE_RADE_V2` path sets it to `cmake/PatchOpusForV2.cmake`.
 
 That script does a guarded string replacement rather than shelling out to
 `patch`: upstream's `sh -c "patch ..."` needs a POSIX shell and a `patch`
@@ -377,11 +332,8 @@ looks nothing like its cause. It is idempotent, and it **hard-errors if the
 anchor text moves** rather than silently doing nothing — a no-op replace would
 leave the build looking healthy right up to the runtime abort.
 
-**TEMPORARY BRIDGE, by design.** The permanent fix is to re-bake the tarball
-with both of upstream's nnet patches, which is best done when V1 is removed and
-the snapshot has exactly one consumer. Raising the bound is V1-safe — a larger
-ceiling changes no V1 behaviour — so one snapshot can then serve everything and
-this hook plus `PatchOpusForV2.cmake` can be deleted outright.
+**Why it stays a patch step.** The archive is the unmodified Opus 1.6.1 release,
+with the hash upstream publishes. Changing the archive instead would lose that.
 
 ### The Win32 export macro
 
@@ -396,9 +348,8 @@ Upstream declares, unconditionally on Win32:
 
 AetherSDR links RADE **statically**, where both `dllimport` and `__stdcall`
 are wrong: the first makes the linker look for a DLL that does not exist, the
-second changes the calling convention out from under a static call. V1's
-vendored copy already carries the fix, gated on `RADE_BUILD_DLL`, and the same
-shape is applied here.
+second changes the calling convention out from under a static call. The
+fix is gated on `RADE_BUILD_DLL`.
 
 This is the kind of difference that does not show up until the MinGW link step
 and reads as a mysterious missing symbol, so it is recorded rather than
@@ -408,9 +359,7 @@ rediscovered.
 
 All 16 V2 `rade_c` sources open with a bare `#include "config.h"` — `rade_api.c`,
 `rade_tx.c`, `rade_rx.c`, `rade_enc*.c`, `rade_dec*.c`, `rade_sync*.c`,
-`rade_speech.c` and the `_v2` variants. **V1's equivalents wrap it in
-`#ifdef HAVE_CONFIG_H`**, which nothing in this project defines, so V1 never
-asks for the file at all and is immune to everything below.
+`rade_speech.c` and the `_v2` variants.
 
 `BuildOpus.cmake` puts only Opus's **source** directories on the include path,
 never its **binary** directory, and the generated `config.h` lives in the binary
