@@ -506,6 +506,46 @@ private slots:
         QVERIFY(backend->commands.isEmpty());
     }
 
+    void bitCableTxAntennaListsTransmitPorts()
+    {
+        const QString serial = QStringLiteral("CABLE1");
+        const QString object = QStringLiteral("usb_cable ") + serial;
+        RadioModel radio;
+        RadioSetupTestBackend* backend = installRadioSetupBackend(radio);
+        SliceModel* slice = RadioSetupControlTestAccess::addSlice(radio, 0);
+        SliceDelta antennas;
+        antennas.rxAntennaList = QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2"), QStringLiteral("RX_A")};
+        antennas.txAntennaList = QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2")};
+        slice->applyChanges(antennas);
+        FlexSetupStatusTestPeer::deliver(radio, object, {{"type", "bit"}, {"plugged_in", "1"}});
+        FlexSetupStatusTestPeer::deliver(radio, object + QStringLiteral(" bit 0"),
+            {{"source", "tx_ant"}, {"source_tx_ant", "XVTA"}, {"source_rx_ant", "RX_A"}});
+        RadioSetupDialog dialog(&radio);
+        dialog.selectTab(QStringLiteral("USB Cables"));
+        dialog.show();
+        for (QListWidget* list : dialog.findChildren<QListWidget*>()) {
+            if (list->count() == 1 && list->item(0)->data(Qt::UserRole).toString() == serial) {
+                list->setCurrentRow(0);
+            }
+        }
+        QComboBox* detail = dialog.findChild<QComboBox*>(QStringLiteral("bitSourceDetail"));
+        QVERIFY(detail);
+        const auto ports = [detail] {
+            QStringList items;
+            for (int i = 0; i < detail->count(); ++i) { items += detail->itemText(i); }
+            return items;
+        };
+        QCOMPARE(ports(), (QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2")}));
+        QCOMPARE(detail->currentText(), QStringLiteral("XVTA"));
+        QVERIFY(backend->commands.isEmpty());
+        detail->setCurrentText(QStringLiteral("ANT2"));
+        QCOMPARE(backend->commands, QStringList{QStringLiteral("usb_cable setbit CABLE1 0 source_tx_ant=ANT2")});
+
+        FlexSetupStatusTestPeer::deliver(radio, object + QStringLiteral(" bit 0"), {{"source", "rx_ant"}});
+        QVERIFY(ports().contains(QStringLiteral("RX_A")));
+        QCOMPARE(detail->currentText(), QStringLiteral("RX_A"));
+    }
+
     void malformedTimingsRestoreObservedValues()
     {
         RadioModel radio;
