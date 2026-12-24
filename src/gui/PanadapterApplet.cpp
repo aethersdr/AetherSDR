@@ -6,6 +6,7 @@
 #include "RoundedMenu.h"
 #include "RttyDecodeSettings.h"
 #include "RttyDecoderSensitivity.h"
+#include "ScopedChildWidget.h"
 #ifdef AETHER_ASR_ENABLED
 #include "CopyAssistPanel.h"
 #endif
@@ -36,6 +37,7 @@
 #include <QMenu>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QPushButton>
 #include <QTextEdit>
 #include <QTextCharFormat>
@@ -1412,7 +1414,9 @@ void PanadapterApplet::showRttyOptionsMenu()
     const QString backend = m_rttySensBackend;
     QVariantMap options = rttyOptions();
     if (options.isEmpty()) { return; }
-    QMenu menu(this);
+    const QPointer<PanadapterApplet> self(this);
+    ScopedChildWidget<QMenu> menuOwner(this);   // the pan can be removed while exec() runs
+    QMenu& menu = *menuOwner.get();
     const auto apply = [this, backend, &options](const QString& key, const QVariant& value) {
         options[key] = value;
         emit rttyOptionsChanged(backend, options);
@@ -1465,6 +1469,7 @@ void PanadapterApplet::showRttyOptionsMenu()
     AetherSDR::ThemeManager::instance().applyStyleSheet(&menu, kRoundedMenuRules);
     roundMenuTree(&menu);
     menu.exec(m_rttyOptionsBtn->mapToGlobal(QPoint(0, m_rttyOptionsBtn->height())));
+    if (!self) { return; }
     refreshRttyOptionsControls();
 }
 

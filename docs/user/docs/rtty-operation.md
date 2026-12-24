@@ -227,6 +227,8 @@ The tones are not on the M and S lines, or the decoder settings don't match the 
 
 The built-in decoder stays idle while **Mark** is 0 Hz. It resumes automatically when **Mark** is above 0 Hz.
 
+The **fldigi** decoder also stays idle while **Mark**, or **Mark** plus **Shift**, is above 3900 Hz. Use the **AetherSDR** decoder there.
+
 1. Tune until both blocks of the [tuning indicator](./vfo-widget.md#tuning-indicator-cw-and-rtty) on the VFO flag are green: the tones are on the lines.
 2. Look for **LOCKED** in the decoder pane: the decoder is reading characters. If it shows **UNLOCK**, check that **Shift** and **Baud** match the signal.
 3. Read the text. If it is garbage, press **REV**: the station may be sending mark and space the other way round.

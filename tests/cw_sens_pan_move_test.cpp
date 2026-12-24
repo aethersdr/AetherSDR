@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QEventLoop>
+#include <QMenu>
 #include <QPushButton>
 #include <QSlider>
 #include <QTextEdit>
@@ -181,6 +182,18 @@ int main(int argc, char** argv)
         check(pitchRange->high() - pitchRange->low() == CwDecodeSettings::kPitchMinGap,
               "Moving the pitch range's high handle onto low leaves 50 Hz between them");
     }
+
+    // The radio can remove a pan while its decoder menu is open.
+    auto* removedPan = new PanadapterApplet;
+    removedPan->setRttyBackend(QStringLiteral("fldigi"));
+    auto* menuButton = removedPan->findChild<QPushButton*>(QStringLiteral("rttyDecoderSettings"));
+    bool menuWasOpen = false;
+    QTimer::singleShot(0, &app, [&] {
+        menuWasOpen = qobject_cast<QMenu*>(QApplication::activePopupWidget()) != nullptr;
+        delete removedPan;
+    });
+    if (menuButton) { menuButton->click(); }
+    check(menuButton && menuWasOpen, "Removing a pan with its RTTY decoder menu open is safe");
 
     return failures == 0 ? 0 : 1;
 }
