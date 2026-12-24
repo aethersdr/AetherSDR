@@ -872,6 +872,10 @@ void AudioEngine::setReceivePresentationDelays(
                                                   std::memory_order_relaxed);
 
     std::lock_guard<std::recursive_mutex> dspLock(m_dspMutex);
+    m_recordingFeedHeld.store(previousFlex > 0 || flexDelay > 0, std::memory_order_release);
+    const auto releaseRecordingFeed = qScopeGuard([this, flexDelay] {
+        m_recordingFeedHeld.store(flexDelay > 0, std::memory_order_release);
+    });
     m_externalKiwiReceivePresentationDelaySourceId = externalKiwiDelayId;
     m_externalKiwiReceivePresentationDelayMs = kiwiDelay;
 
@@ -5831,7 +5835,8 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
     }
 
     bool recordingFed = source != RxDspSource::Main || externalSource
-        || !mainPcmSourceOwnsDisplay();
+        || !mainPcmSourceOwnsDisplay()
+        || m_recordingFeedHeld.load(std::memory_order_acquire);
     const auto feedRecording = [this, &recordingFed](const QByteArray& data) {
         if (recordingFed) {
             return;

@@ -299,7 +299,11 @@ public:
     int  txInputBytesPerSample() const { return txInputIsFloat32() ? 4 : 2; }
     bool txInputNormalizationTo48k() const;
     bool txRadeResamplingTo24k() const { return m_radeTxNeedsResample; }
-    bool rxProcessingRunning() const { return m_rxProcessingRunning.load(std::memory_order_acquire); }
+    bool rxRecordingFeedAvailable() const
+    {
+        return m_rxProcessingRunning.load(std::memory_order_acquire)
+            && !m_recordingFeedHeld.load(std::memory_order_acquire);
+    }
     bool rxOutputResamplingActive() const { return m_rxOutputRate.load() != m_rxProducerRate.load(); }
     QJsonArray audioEndpointDiagnostics() const;
     QJsonObject startAutomationAudioCapture(int durationMs,
@@ -1466,6 +1470,7 @@ private:
     PcmProducer m_lineOutProducer;
     PcmProducer m_recordingProducer;
     std::atomic<bool> m_rxProcessingRunning{false};
+    std::atomic<bool> m_recordingFeedHeld{false};
     bool m_lineOutCaptureEnabled{false};
     bool m_lineOutProducerStarted{false};
     int m_lineOutDeviceRate{0};

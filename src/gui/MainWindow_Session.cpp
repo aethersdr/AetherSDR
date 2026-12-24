@@ -3330,6 +3330,9 @@ void MainWindow::wirePanStreamRxAudioSinks()
 void MainWindow::wireRxDemodAudioSinks()
 {
     if (m_qsoRecorder) {
+        m_qsoRecorder->setProcessedRxAvailableProvider([this]() {
+            return !m_rxMutedForPlayback && m_audio->rxRecordingFeedAvailable();
+        });
         connect(&m_radioModel, &RadioModel::rxDemodAudioReady,
                 m_qsoRecorder, &QsoRecorder::feedRxFrame);
         connect(m_audio, &AudioEngine::rxRecordingPcmReady,

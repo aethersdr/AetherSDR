@@ -127,7 +127,8 @@ The recorder receives typed RX from the existing normalized `rxDemodAudioReady`
 subscriber, while CW/RTTY stay on their existing compatibility routes until A5.
 Metadata observation and capture admission are separate: a stopped recorder can
 remember a current RX format without recording or replaying that observed block.
-When processed recording is on and the audio engine is running, RX comes instead
+When processed recording is on, the audio engine is running and Receive Sync is
+not delaying the main receiver, RX comes instead
 from `rxRecordingPcmReady`, taken after client noise reduction and the AetherRX
 chain and before resampling, boost, trim and pan.
 Typed RX therefore still observes metadata under the recorder lock while
