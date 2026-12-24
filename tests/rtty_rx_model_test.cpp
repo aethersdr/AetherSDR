@@ -2,6 +2,7 @@
 // injected through PcmProducer -> DecoderPcmAdapter, as in rtty_decoder_pcm_test.
 
 #include "core/DecoderPcmAdapter.h"
+#include "core/FldigiRttyDemod.h"
 #include "models/RttyRxModel.h"
 
 #include <QCoreApplication>
@@ -13,6 +14,7 @@
 #include <cstdio>
 #include <functional>
 #include <numbers>
+#include <random>
 
 using namespace AetherSDR;
 
@@ -75,7 +77,30 @@ int main(int argc, char** argv)
           "the catalog lists the in-tree decoder first, then fldigi");
 
     RttyRxModel model;
-    check(model.backendKey() == QStringLiteral("aethersdr"), "the in-tree decoder is the default");
+    check(model.backendKey() == QStringLiteral("aethersdr"), "the in-tree decoder is named the default");
+    {
+        // The decoder itself, not only its name: space at 3925 Hz is above what fldigi's 8 kHz
+        // audio carries, so only the in-tree decoder copies it.
+        RttyRxModel fresh;
+        fresh.setShiftHz(1800);
+        QString text;
+        QObject::connect(&fresh, &RttyRxModel::textDecoded, &app,
+                         [&](const QString& t, float) { text += t; });
+        DecoderPcmAdapter freshAdapter;
+        freshAdapter.selectRoute(DecoderPcmAdapter::RouteLane::NativeSlice, 2);
+        PcmProducer freshProducer;
+        freshProducer.start(PcmPurpose::Slice, 2, {24000, PcmLayout::Mono});
+        fresh.start();
+        const QVector<float> wide = rtty({31, 10, 21, 10, 21}, false, 0.35, 2125, 3925);
+        for (qsizetype off = 0; off < wide.size(); off += 1000) {
+            const std::optional<PcmFrame> frame = freshProducer.produce(wide.mid(off, 1000));
+            const std::optional<DecoderPcmBlock> block = frame ? freshAdapter.accept(*frame) : std::nullopt;
+            if (block) { fresh.feedPcmBlock(*block); }
+        }
+        pumpUntil([&] { return text.size() >= 4; });
+        fresh.stop();
+        check(text == QStringLiteral("RYRY"), "a new model runs the in-tree decoder: it copies a 1800 Hz shift");
+    }
     check(!model.selectBackend(QStringLiteral("nope")) && model.backendKey() == QStringLiteral("aethersdr"),
           "an unknown key changes nothing");
 
@@ -175,6 +200,39 @@ int main(int argc, char** argv)
                                             : "fldigi: Mark only copies a station with only its mark tone, REV off");
         check(copies(2, 0.0, 0.5), reversed ? "fldigi: Space only copies a station with only its space tone, REV on"
                                             : "fldigi: Space only copies a station with only its space tone, REV off");
+    }
+
+    // Squelch, on by default, holds back letters while fldigi's signal metric is under its level.
+    // White noise sits near a metric of 2 and peaks past the default 5 now and then; the noise is
+    // seeded, so the counts are fixed.
+    {
+        const auto lettersFromNoise = [](bool squelch, double level) {
+            FldigiRttyDemod demod;
+            FldigiRttyDemod::Settings settings;
+            settings.squelch = squelch;
+            settings.squelchLevel = level;
+            int letters = 0;
+            demod.character = [&](char, float) { ++letters; };
+            demod.configure(2295, 2125, 45.45, settings);
+            std::mt19937 rng(7680);
+            std::normal_distribution<float> noise(0.0f, 0.2f);
+            std::vector<float> block(800);
+            for (int i = 0; i < 200; ++i) {   // 20 s at 8 kHz
+                for (float& sample : block) { sample = noise(rng); }
+                demod.process(block.data(), static_cast<int>(block.size()));
+            }
+            return letters;
+        };
+        const FldigiRttyDemod::Settings defaults;
+        const int open = lettersFromNoise(false, defaults.squelchLevel);
+        const int squelched = lettersFromNoise(true, defaults.squelchLevel);
+        const int shut = lettersFromNoise(true, 50.0);
+        std::printf("       noise: %d letters with squelch off, %d at level %.1f, %d at 50\n", open,
+                    squelched, defaults.squelchLevel, shut);
+        check(open >= 20, "fldigi: with squelch off, noise prints letters");
+        check(defaults.squelch && squelched * 4 < open,
+              "fldigi: squelch is on by default, and at its default level holds back most of the noise");
+        check(shut == 0, "fldigi: squelch at level 50 prints nothing from noise");
     }
 
     // AFC follows a station 12 Hz off tune, and switching it off returns the filters to Mark.
