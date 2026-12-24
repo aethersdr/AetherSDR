@@ -42,6 +42,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    outputs:
+      verdict: ${{ steps.verdict.outputs.reached }}
     env:
       MACOS_DEPLOYMENT_TARGET: '14.4'
     steps:
@@ -50,23 +52,20 @@ jobs:
           ref: ${{ inputs.build_sha }}
           persist-credentials: false
 
-      # The VM image carries Qt and the Homebrew packages, so only a Qt bump
-      # downloads anything here.
+      # The VM image carries a kit installed by this same script. Its stamp names
+      # the version, package revision, modules and aqt, so a pin bump installs
+      # the new kit here and a republished Qt fails instead of being reused.
+      # Copied into the workspace because check-macos's compiler cache is keyed
+      # to that path.
       - name: Provide Qt
+        env:
+          AETHER_QT_CACHE: /opt/aether-ci/qt
         run: |
           set -eo pipefail
-          pin() { sed -n "s/^$1=//p" cmake/qt-pin.env | tr -d "\"'"; }
-          QT_VERSION=$(pin QT_VERSION)
-          test -n "$QT_VERSION"
-          if [ -x "/opt/aether-ci/Qt/$QT_VERSION/macos/bin/qmake" ]; then
-            cp -cR /opt/aether-ci/Qt Qt
-          else
-            python3 -m venv "$RUNNER_TEMP/aqtvenv"
-            "$RUNNER_TEMP/aqtvenv/bin/pip" install -q "aqtinstall==$(pin AQTINSTALL_VERSION)"
-            "$RUNNER_TEMP/aqtvenv/bin/aqt" install-qt mac desktop "$QT_VERSION" clang_64 \
-              -m qtmultimedia qtwebsockets qtserialport qtshadertools --outputdir "$PWD/Qt"
-          fi
-          QT_ROOT="$PWD/Qt/$QT_VERSION/macos"
+          bash scripts/setup/setup-qt.sh --no-keychain
+          KIT=$(bash scripts/setup/setup-qt.sh --print-prefix)
+          cp -cR "${KIT%/*/*}" Qt
+          QT_ROOT="$PWD/Qt/$(basename "${KIT%/*}")/macos"
           { echo "QT_ROOT=$QT_ROOT"; echo "CMAKE_PREFIX_PATH=$QT_ROOT"; } >> "$GITHUB_ENV"
           echo "$QT_ROOT/bin" >> "$GITHUB_PATH"
           "$QT_ROOT/bin/qmake" -query QT_VERSION
@@ -85,6 +84,7 @@ jobs:
           save: false
 
       - name: Configure
+        id: configure
         run: |
           set -o pipefail
           cmake -B build -G Ninja \
@@ -98,10 +98,10 @@ jobs:
           grep "GPU spectrum rendering enabled" configure.log
 
       - name: Build Opus (RADE dependency)
-        run: cmake --build build --target build_opus -j$(sysctl -n hw.ncpu)
+        run: cmake --build build --target build_opus -j"$(sysctl -n hw.ncpu)"
 
       - name: Build
-        run: cmake --build build -j$(sysctl -n hw.ncpu) --target aether_non_test_targets mac_nr_filter_test asr_gpu_probe_test
+        run: cmake --build build -j"$(sysctl -n hw.ncpu)" --target aether_non_test_targets mac_nr_filter_test asr_gpu_probe_test
 
       - name: Run macOS MNR regression test
         run: ctest --test-dir build -R '^mac_nr_filter_test$' --no-tests=error --output-on-failure
@@ -120,11 +120,19 @@ jobs:
             -DGGML_METAL_EMBED_LIBRARY=1 -DGGML_METAL_HAS_BF16=1 -c "$src" -o - |
             xcrun -sdk macosx metallib - -o "$RUNNER_TEMP/ggml-metal-intel-dmg.metallib"
 
+      # Proof for the report job that the VM was still there at the end and that
+      # setup finished, so a failure is about the code. A lost runner, or a
+      # download that failed during setup, never sets this.
+      - name: Record that the build reached a verdict
+        id: verdict
+        if: always() && steps.configure.outcome != 'skipped'
+        run: echo "reached=true" >> "$GITHUB_OUTPUT"
+
   # Hosted, so the VM never holds a token that can write to the repository.
   report:
     needs: check-macos-backup
-    # No status when the Mac went away mid-job: that says nothing about the code.
-    if: always() && contains(fromJSON('["success", "failure"]'), needs.check-macos-backup.result)
+    # No status without a verdict: a lost Mac says nothing about the code.
+    if: always() && needs.check-macos-backup.outputs.verdict == 'true' && contains(fromJSON('["success", "failure"]'), needs.check-macos-backup.result)
     runs-on: ubuntu-latest
     permissions:
       statuses: write
