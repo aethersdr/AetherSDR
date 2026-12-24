@@ -434,6 +434,13 @@ set_tests_properties(rtty_decoder_pcm_test PROPERTIES TIMEOUT 30)
 add_test(NAME rtty_decoder_pcm_fldigi_test COMMAND rtty_decoder_pcm_test fldigi)
 set_tests_properties(rtty_decoder_pcm_fldigi_test PROPERTIES TIMEOUT 120)
 
+# fldigi's RTTY modulator port: its tones, its framing and its echo, and read back by fldigi's receive
+# port, in memory. No radio, sound device or TX path (#7814).
+add_executable(fldigi_rtty_mod_test tests/fldigi_rtty_mod_test.cpp)
+target_link_libraries(fldigi_rtty_mod_test PRIVATE aethercore Qt6::Core)
+add_test(NAME fldigi_rtty_mod_test COMMAND fldigi_rtty_mod_test)
+set_tests_properties(fldigi_rtty_mod_test PROPERTIES TIMEOUT 60)
+
 # RTTY copy benchmark: replays a recording through a pane decoder (RttyRxModel).
 # not registered: opt-in benchmark that needs a user-supplied recording, given as a path at run time.
 add_executable(rtty_replay EXCLUDE_FROM_ALL tools/rtty_replay.cpp)
