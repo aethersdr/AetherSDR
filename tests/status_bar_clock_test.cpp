@@ -1,12 +1,14 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "gui/StatusBarDateTimeWidget.h"
+#include "gui/StatusBarLayout.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QDateTime>
 #include <QFontMetrics>
+#include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -180,6 +182,43 @@ private slots:
         clock.setGpsTime("2004-02-29", "11:22:33Z");
         clock.setGpsTime("2004-02-29junk", "11:22:33Z");
         QVERIFY(date->text() != gpsDay);
+    }
+
+    void crowdedStatusRow()
+    {
+        QWidget row;
+        auto* layout = new QHBoxLayout(&row);
+        layout->setSizeConstraint(QLayout::SetNoConstraint);
+        QHBoxLayout* controls = initStatusBarRow(layout);
+        for (int i = 0; i < 12; ++i) {
+            auto* telemetry = new QWidget(&row);
+            telemetry->setMinimumWidth(95);
+            controls->addWidget(telemetry);
+        }
+        QLabel tx("TX", &row);
+        tx.setFixedSize(36, 36);
+        controls->addWidget(&tx);
+        Clock clock(&row);
+        layout->addWidget(&clock);
+        row.resize(1024, 46);
+        row.show();
+        layout->activate();
+        QCOMPARE(row.width(), 1024);
+        const QRect reserved = clock.geometry();
+        QVERIFY(reserved.width() >= clock.minimumSizeHint().width());
+        QVERIFY(row.rect().contains(reserved));
+        QVERIFY(!tx.geometry().intersects(reserved));
+
+        QAction* amPm = action(clock, "12-hour (AM/PM)");
+        QVERIFY(amPm);
+        amPm->trigger();
+        clock.setGpsTime("2026-12-31", "12:59:59Z");
+        layout->activate();
+        QCOMPARE(clock.geometry(), reserved);
+        QLabel* time = label(clock, "UTC time");
+        QVERIFY(time);
+        QVERIFY(clock.rect().contains(time->geometry()));
+        QVERIFY(time->width() >= time->fontMetrics().horizontalAdvance(time->text()));
     }
 
     void contextMenu()

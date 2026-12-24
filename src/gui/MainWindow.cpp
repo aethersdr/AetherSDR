@@ -6198,9 +6198,8 @@ void MainWindow::buildUI()
     // Use a container with HBoxLayout for 3-section layout:
     // [left items] → stretch → [STATION centered] → stretch → [right items]
     m_statusBarContainer = new QWidget(this);
-    auto* hbox = new QHBoxLayout(m_statusBarContainer);
-    hbox->setContentsMargins(6, 0, 6, 0);
-    hbox->setSpacing(6);
+    auto* statusRow = new QHBoxLayout(m_statusBarContainer);
+    QHBoxLayout* hbox = initStatusBarRow(statusRow);
 
     auto addSep = [&]() -> QLabel* {
         auto* sep = new QLabel(" · ");
@@ -6793,7 +6792,7 @@ void MainWindow::buildUI()
     addSep();
 
     m_statusClock = new StatusBarDateTimeWidget(m_statusBarContainer);
-    hbox->addWidget(m_statusClock);
+    statusRow->addWidget(m_statusClock);
 
     statusBar()->addPermanentWidget(m_statusBarContainer, 1);
     wireStatusBarMessages();

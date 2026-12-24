@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLayout>
 #include <QMainWindow>
@@ -7,6 +8,18 @@
 #include <QStatusBar>
 
 namespace AetherSDR {
+
+// Qt splits a shortage among all siblings, even below their minimum
+// hints. Group the other controls so the trailing clock keeps its full
+// width without increasing the window floor on a narrow screen.
+inline QHBoxLayout* initStatusBarRow(QHBoxLayout* row)
+{
+    row->setContentsMargins(6, 0, 6, 0);
+    row->setSpacing(6);
+    auto* controls = new QHBoxLayout;
+    row->addLayout(controls, 1);
+    return controls;
+}
 
 inline bool updateStationLabelMinimumWidth(QLabel* label)
 {
