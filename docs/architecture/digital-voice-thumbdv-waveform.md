@@ -194,6 +194,11 @@ monitor are running. The scheduler has no ThumbDV handle while reconnect waits
 for a replacement reader. A failed attempt closes the candidate port before the
 next retry.
 
+A READY packet (`61 00 01 00 39`) answers the reset sent during setup. If one
+arrives during operation, the device has restarted by itself and its D-STAR
+setup cannot be trusted. The helper reports
+`ThumbDV reset during operation` and reconnects, which repeats the setup.
+
 ## Station And Routing Configuration
 
 The Waveforms window stores shared service configuration in the
@@ -510,6 +515,8 @@ on supported Clang/GCC hosts:
   shared-socket VITA stream IDs/packet counters
 - `thumbdv_queue_test`: unconditional queue purge, stale response generations,
   and concurrent response/flush lock ordering
+- `thumbdv_worker_start_test`: worker start failures, reconnect, and recovery
+  from a device reset during operation
 - `vita_packet_count_test`: independent per-stream sequence and modulo-16 wrap
 - `digital_voice_mode_registry_test`: descriptor validation, response-verified
   setup sequencing, returned-stream mapping, and fail-fast command rejection

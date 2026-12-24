@@ -141,6 +141,14 @@ Your user has no permission on the serial device.
 The helper reconnects the vocoder automatically. If the error keeps recurring,
 unplug and reconnect the ThumbDV, then start the D-STAR service again.
 
+### The log says "ThumbDV reset during operation"
+
+The ThumbDV restarted by itself. The helper reconnects and sets it up again,
+but voice is lost until that finishes. If the message keeps recurring:
+
+1. Plug the ThumbDV directly into a USB port on the computer, without a hub or extension cable.
+2. Try another USB port, or another computer.
+
 ## See also
 
 - [AetherModem Packet Radio](./aethermodem-packet-radio.md)

@@ -23,7 +23,8 @@ typedef enum {
     FailSemaphore,
     FailReader,
     FailMonitor,
-    Reconnect
+    Reconnect,
+    RuntimeReset
 } WorkerCase;
 
 static WorkerCase scenario;
@@ -40,6 +41,10 @@ static FT_HANDLE published_handle;
 static char handles[3];
 static void *(*monitor_start)(void *);
 static void *monitor_arg;
+static void *(*reader_start)(void *);
+static void *reader_arg;
+static BOOL output_at_line_start = TRUE;
+static BOOL reset_reported;
 static unsigned char frame[32];
 static DWORD frame_size;
 static DWORD frame_offset;
@@ -139,7 +144,17 @@ FT_STATUS FT_Write(FT_HANDLE handle, void *buffer, DWORD count, DWORD *written)
     check_open_handle(handle);
     assert(count >= 5 && frame_offset == frame_size);
     const unsigned char *request = buffer;
-    assert(request[0] == 0x61 && request[3] == 0);
+    assert(request[0] == 0x61);
+    if (scenario == RuntimeReset && request[3] == 1) {
+        // The device restarts instead of decoding the AMBE frame.
+        const unsigned char ready[] = {0x61, 0, 1, 0, 0x39};
+        memcpy(frame, ready, sizeof(ready));
+        frame_size = sizeof(ready);
+        frame_offset = 0;
+        *written = count;
+        return FT_OK;
+    }
+    assert(request[3] == 0);
     unsigned char ack[] = {request[4], 0};
     const unsigned char reset[] = {0x39};
     const unsigned char product[] = {0x30, 'A', 'M', 'B', 'E', '3', '0', '0', '0', 'R', 0};
@@ -220,10 +235,21 @@ void __wrap_output(const char *format, ...)
     if (strcmp(format, "AETHER_DV_DEVICE state=connected\n") == 0) {
         ++connected_messages;
     }
+    char text[1024];
     va_list args;
     va_start(args, format);
-    vfprintf(stdout, format, args);
+    const int length = vsnprintf(text, sizeof(text), format, args);
     va_end(args);
+    assert(length >= 0 && (size_t)length < sizeof(text));
+    // AetherSDR matches this status at the start of a line.
+    if (strncmp(text, "AETHER_DV_DEVICE state=disconnected", 35) == 0
+            && output_at_line_start && strstr(text, "reset during operation") != NULL) {
+        reset_reported = TRUE;
+    }
+    if (length > 0) {
+        output_at_line_start = text[length - 1] == '\n';
+    }
+    fputs(text, stdout);
 }
 
 int __real_sem_init(sem_t *sem, int shared, unsigned int value);
@@ -245,6 +271,10 @@ int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
             || (scenario == FailMonitor && creates == 2)
             || (scenario == Reconnect && creates == 3)) {
         return EAGAIN;
+    }
+    if (creates == 1) {
+        reader_start = start;
+        reader_arg = arg;
     }
     if (arg == &connection_handle && monitor_start == NULL) {
         monitor_start = start;
@@ -273,6 +303,11 @@ int __wrap_usleep(useconds_t duration)
 {
     if (duration == 1000000) {
         ++one_second_waits;
+        if (scenario == RuntimeReset && one_second_waits == 1) {
+            unsigned char ambe[9] = {0};
+            thumbDV_decode(connection_handle, ambe, sizeof(ambe));
+            reader_start(reader_arg);
+        }
     }
     return 0;
 }
@@ -280,7 +315,7 @@ int __wrap_usleep(useconds_t duration)
 _Noreturn void __real_exit(int status);
 _Noreturn void __wrap_exit(int status)
 {
-    if (scenario == Reconnect) {
+    if (scenario == Reconnect || scenario == RuntimeReset) {
         __real_exit(EXIT_FAILURE);
     }
     fprintf(stdout, "startup case %d: exit=%d, opens=%u, closes=%u, worker starts=%u, joins=%u, publications=%u\n",
@@ -299,12 +334,20 @@ static int run_case(WorkerCase test_case)
     lock_printf_init();
     lock_malloc_init();
     thumbDV_init(&connection_handle);
-    if (scenario != Reconnect || monitor_start == NULL) {
+    if ((scenario != Reconnect && scenario != RuntimeReset) || monitor_start == NULL) {
         fprintf(stderr, "startup case %d returned after failure: opens=%u, closes=%u, worker starts=%u, publications=%u\n",
                 scenario, opens, closes, creates, publications);
         return EXIT_FAILURE;
     }
     monitor_start(monitor_arg);
+    if (scenario == RuntimeReset) {
+        fprintf(stdout, "runtime reset: opens=%u, closes=%u, worker starts=%u, joins=%u, publications=%u, reported=%d\n",
+                opens, closes, creates, joins, publications, reset_reported);
+        return opens == 2 && closes == 1 && creates == 3 && joins == 1
+            && publications == 2 && connected_messages == 2 && reset_reported
+            && connection_handle == &handles[1] && published_handle == &handles[1]
+            ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     fprintf(stdout, "reconnect: opens=%u, closes=%u, worker starts=%u, joins=%u, publications=%u, waits=%u\n",
             opens, closes, creates, joins, publications, one_second_waits);
     return opens == 3 && closes == 2 && creates == 4 && joins == 1
@@ -316,7 +359,7 @@ static int run_case(WorkerCase test_case)
 int main(void)
 {
     int failed = 0;
-    for (WorkerCase scenario_index = FailSemaphore; scenario_index <= Reconnect; ++scenario_index) {
+    for (WorkerCase scenario_index = FailSemaphore; scenario_index <= RuntimeReset; ++scenario_index) {
         const pid_t child = fork();
         if (child == 0) {
             alarm(4);
