@@ -8899,6 +8899,9 @@ void IcomCivBackend::onLinkTick()
         return;
     }
 
+    if (m_tunerStatusPending) {
+        queueTunerReadIfSupported(m_session->civAddress(), IcomCivScheduler::Priority::Control);
+    }
     const bool pauseRxControlPolls = m_keyed || m_tuning || m_pendingPttIntent.has_value()
         || m_civScheduler.isInteractiveQuiet(now) || m_memoryRefreshActive;
     if (!pauseRxControlPolls) {
