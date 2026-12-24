@@ -471,6 +471,15 @@ private slots:
         QVERIFY(detail->isVisible());
         QCOMPARE(detail->currentText(), QStringLiteral("ANT2"));
         QVERIFY(detail->findText(QStringLiteral("ANT1")) >= 0);
+        SliceDelta transmit;
+        transmit.txAntennaList = QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2")};
+        slice->applyChanges(transmit);
+        FlexSetupStatusTestPeer::deliver(radio, object, {{"source_tx_ant", "ANT2"}, {"name", "Tuner"}});
+        QStringList transmitPorts;
+        for (int i = 0; i < detail->count(); ++i) { transmitPorts += detail->itemText(i); }
+        QCOMPARE(transmitPorts, (QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2")}));
+        QCOMPARE(detail->currentText(), QStringLiteral("ANT2"));
+        QVERIFY(backend->commands.isEmpty());
         detail->setCurrentText(QStringLiteral("ANT1"));
         QCOMPARE(backend->commands, QStringList{prefix + QStringLiteral("source_tx_ant=ANT1")});
 

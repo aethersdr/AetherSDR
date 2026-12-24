@@ -8763,7 +8763,7 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
         populateSourceDetail(bitWidgets.source, bitWidgets.sourceDetail,
                              bitWidgets.sourceDetailLabel);
     };
-    auto refreshCableSourceDetail = [cableModel, editors, sourceToProto, populateSourceDetail](
+    auto refreshCableSourceDetail = [this, cableModel, editors, sourceToProto, populateSourceDetail](
                                         int page, QComboBox* source, QComboBox* detail, QLabel* label) {
         populateSourceDetail(source, detail, label);
         const UsbCable cable = cableModel->cables().value((*editors)[page].first);
@@ -8773,6 +8773,17 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
         else if (proto == "rx_ant")        { value = cable.sourceRxAnt; }
         else if (proto == "ordinal_slice") { value = cable.sourceSlice; }
         QSignalBlocker blocker(detail);
+        if (proto == "tx_ant") {
+            QStringList transmitPorts;
+            for (const SliceModel* slice : m_model->slices()) {
+                if (slice) { transmitPorts += slice->txAntennaList(); }
+            }
+            transmitPorts.removeDuplicates();
+            if (!transmitPorts.isEmpty()) {
+                detail->clear();
+                detail->addItems(transmitPorts);
+            }
+        }
         if (!value.isEmpty() && detail->findText(value) < 0) { detail->addItem(value); }
         detail->setCurrentIndex(value.isEmpty() ? -1 : detail->findText(value));
     };
