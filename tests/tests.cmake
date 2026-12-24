@@ -3453,7 +3453,7 @@ set_tests_properties(midi_mapping_dialog_test PROPERTIES
 add_executable(support_dialog_test
     tests/support_dialog_test.cpp
     src/gui/SupportDialog.cpp
-    src/gui/FramelessMessageBox.cpp
+    src/gui/IssueReportDialog.cpp
     src/gui/ResetSettingsPrompts.cpp
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_canon_window>
@@ -3469,6 +3469,28 @@ target_link_libraries(support_dialog_test PRIVATE
 set_target_properties(support_dialog_test PROPERTIES AUTOMOC ON)
 add_test(NAME support_dialog_test COMMAND support_dialog_test)
 set_tests_properties(support_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 90)
+
+# File an Issue (#8076): opening it leaves the clipboard alone and makes no
+# bundle, an AI button keeps it open, and Submit reuses one bundle. The browser,
+# the bundle and the radio are stand-ins.
+add_executable(issue_report_dialog_test
+    tests/issue_report_dialog_test.cpp
+    src/gui/IssueReportDialog.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(issue_report_dialog_test PRIVATE src tests)
+target_link_libraries(issue_report_dialog_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(issue_report_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME issue_report_dialog_test COMMAND issue_report_dialog_test)
+set_tests_properties(issue_report_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 90)
 
@@ -14202,6 +14224,7 @@ set(AETHER_SETTINGS_CONSUMERS
     support_dialog_test
     radio_message_presenter_test
     radiomodel_tx_filter_loss_test
+    issue_report_dialog_test
     theme_editor_dialog_test
     canon_message_box_test
     shortcut_dialog_test
