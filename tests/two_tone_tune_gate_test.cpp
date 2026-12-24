@@ -236,6 +236,21 @@ static void registryKeyingCases()
               && firedIndex == -1,
           "registry: an out-of-range macro id is not consumed");
 
+    int rttyStarts = 0;
+    bool rttySend = false;
+    const auto rtty = [&](bool send, const TxController::Input& input) {
+        rttySend = send;
+        if (input.valid() && input.belongsTo(&f.radio)) { ++rttyStarts; }
+    };
+    check(dispatchMidiTxInput("rtty.transmit", 1.0f, f.radio, captured, cw, {}, macro, rtty)
+              && rttyStarts == 1 && !rttySend
+              && dispatchMidiTxInput("rtty.send", 1.0f, f.radio, captured, cw, {}, macro, rtty)
+              && rttyStarts == 2 && rttySend,
+          "registry: RTTY Transmit and Send start on the device's own input");
+    check(dispatchMidiTxInput("rtty.transmit", 0.0f, f.radio, captured, cw, {}, macro, rtty)
+              && rttyStarts == 2 && f.backend->commands.isEmpty(),
+          "registry: an RTTY Transmit release is consumed with no call");
+
     Fixture other(false, true);
     QObject otherDevice;
     const auto foreign = TxController::forNativeDevice(&other.radio, &otherDevice);

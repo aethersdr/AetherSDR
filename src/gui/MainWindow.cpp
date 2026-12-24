@@ -1362,6 +1362,7 @@ MainWindow::MainWindow(QWidget* parent)
     m_outputRouter->addFollower(m_finalMonitor);
     m_outputRouter->addFollower(m_qsoRecorder);
     wireLocalVoiceKeyer();
+    wireRttyTransmit();
 
     // Wire the Quindar tone coordinator (#2262).  TransmitModel needs
     // the DSP module (to drive intro/outro phases) and a TX-mode

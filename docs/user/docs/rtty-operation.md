@@ -128,6 +128,28 @@ Like the [CW Decoder](./cw-decoder.md), the RTTY decoder follows the **selected 
 
 Closing the pane with **✕** turns the decoder off, and it stays closed on later RTTY slices. To bring it back, open **Settings → Radio Setup... → Phone & CW** and set **RTTY Decode** (in the **Digital** group) to **Enabled**.
 
+### Transmitting from the pane
+
+On a **FlexRadio**, the line under the received text transmits RTTY without other software. On other radios it is greyed out, and its tooltip says why.
+
+1. Set the slice to **RTTY** and make it the transmit slice. Check your frequency, antenna and **RF Power**.
+2. Type in the box. Nothing is sent yet.
+3. Press **Send** to send the text and return to receive, or **TX** to stay on the air while you type more. With nothing left to send, the radio sends the RTTY idle signal.
+4. End with **Stop**, or press **TX** again: the rest of the text and a new line go out, then the radio returns to receive.
+
+**Abort** returns to receive at once, and what was not sent stays in the box. Text appears among the received text, in its own color, as it goes out.
+
+**Mark**, **Shift**, **Baud** and **REV** are the decoder's, so you transmit on the tones you receive on. With **REV** off, mark goes out on the higher tone, as most stations send it. Changes to them take effect at the next transmission.
+
+RTTY runs the transmitter at full power for as long as it is on. Use a power your radio, amplifier and antenna can hold.
+
+The radio also returns to receive at once, keeping the unsent text, when:
+
+- nothing has been typed for the idle limit (30 seconds unless you change it);
+- the radio's transmit time-out is reached;
+- you close the pane or select another slice, the slice leaves RTTY, or another slice becomes the transmit slice;
+- you use any other transmit control, such as **MOX**, **TUNE**, a footswitch or another program. That control does not transmit on the same press: use it again.
+
 ### Using external RTTY software
 
 Many operators use external RTTY software (MMTTY, fldigi and so on) connected through AetherSDR's DAX virtual audio and CAT control:
@@ -164,6 +186,36 @@ These are the tones in the slice's audio. RTTY mode receives lower sideband, so 
 | **CPY ALL** | — | Copy all decoded text to the clipboard |
 | **CLR** | — | Clear the text |
 | **✕** | — | Close the decoder pane |
+
+### Transmit controls
+
+| Control | Keys in the box | What it does |
+|---|---|---|
+| Text box | — | What is still to be sent. **Enter** sends a new line, **Backspace** removes the last character not yet sent. |
+| **TX** | **Ctrl-T** | Transmit: sends the text, then idles while you type. Pressed again, the same as **Stop**. |
+| **Stop** | **Ctrl-R** | Send the rest of the text and a new line, then return to receive |
+| **Send** | — | Transmit the text and return to receive |
+| **Abort** | **Esc** | Return to receive now and keep the text not yet sent |
+| **⚙** | — | The transmit settings below, while not transmitting |
+
+These keys work only while the text box has focus. **RTTY Transmit**, **RTTY Send**, **RTTY Stop** and **RTTY Abort** can also be mapped to a [key](./keyboard-shortcuts.md) or a [MIDI control](./midi-controller-mapping.md); none has a default key.
+
+### Transmit settings
+
+Saved for each radio. All but the last two are fldigi's own transmit settings.
+
+| Setting | Options | What it does |
+|---|---|---|
+| **Stop bits** | 1, **1.5**, 2 | Length of the stop signal after each character |
+| **Figures** | **US-TTY**, ITA2 | Which punctuation set to send |
+| **Unshift on space** | **On** / off | Send a shift to letters before every space, for receivers that return to letters after one |
+| **CR CR LF** | On / **off** | Send two carriage returns before each line feed |
+| **Auto CR LF** | **On** / off | Start a new line after **Auto CR LF after** characters (68–80, default 72) |
+| **LTRS at key-up** | 0–10 (default 2) | Letters-shift characters sent first, so receivers can synchronize |
+| **Shaped keying** | **On** / off | Round the edges between the tones for a narrower signal |
+| **Soft start and end** | On / **off** | Fade the tones in and out over **Soft start length** (0–500 ms, default 100) |
+| **Drive level** | −60 to 0 dBFS | How hard the tones drive the radio's transmitter. It is not output power: set that with **RF Power**. Lower it if the ALC shows compression. |
+| **Unkey when idle for** | 5–180 s (default 30) | Return to receive after this long with nothing to send. It cannot be switched off. |
 
 ### fldigi decoder settings
 

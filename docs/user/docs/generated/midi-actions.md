@@ -94,11 +94,15 @@ MIDI control exists only in builds with `HAVE_MIDI`.
 | TX Antenna 4 | `tx.antenna4` | Trigger |   |   |
 | Next TX Antenna | `tx.antennaNext` | Trigger |   |   |
 | ATU Memories | `tx.atuMemories` | Toggle |   |   |
+| RTTY Stop | `rtty.txStop` | Trigger |   |   |
+| RTTY Abort | `rtty.txAbort` | Trigger |   |   |
 | ACC TX Output | `tx.outputAcc` | Toggle |   |   |
 | TX1 Output | `tx.output1` | Toggle |   |   |
 | TX2 Output | `tx.output2` | Toggle |   |   |
 | TX3 Output | `tx.output3` | Toggle |   |   |
 | ATU Bypass | `tx.atuBypass` | Trigger |   |   |
+| RTTY Transmit | `rtty.transmit` | Trigger |   |   |
+| RTTY Send | `rtty.send` | Trigger |   |   |
 
 ## Phone/CW
 

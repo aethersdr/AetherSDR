@@ -33,8 +33,11 @@
 #include <QSignalBlocker>
 #include <QEvent>
 #include <QLabel>
+#include <QLineEdit>
+#include <QSpinBox>
 #include <QDateTime>
 #include <QMenu>
+#include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPointer>
@@ -48,13 +51,18 @@
 #include <QClipboard>
 #include <QAccessible>
 #include "core/ThemeManager.h"
+#include "core/TxKeyingMarker.h"
 
 #include <algorithm>
 #include <array>
+#include <functional>
 
 namespace AetherSDR {
 
 namespace {
+// How the one-line transmit box shows a new line.
+constexpr QChar kRttyTxNewline(0x21B5);
+
 // The Sens slider's 0-100 as a cost threshold: text whose cost is at or above
 // it is hidden.  0 maps to 1.0 and 100 to 0.1.
 float cwSensCostThreshold(int sens) { return 1.0f - (sens / 100.0f) * 0.9f; }
@@ -427,7 +435,8 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     // ── RTTY decode panel (hidden by default, shown in RTTY/DIGL mode) ───
     m_rttyPanel = new QWidget(bodyWidget());
     m_rttyPanel->setCursor(Qt::ArrowCursor);
-    m_rttyPanel->setFixedHeight(90);
+    // The decoder bar, the receive text and the transmit line.
+    m_rttyPanel->setFixedHeight(112);
     m_rttyPanel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyPanel,
         "QWidget { background: {{color.background.0}}; border-top: 1px solid {{color.background.1}}; }");
@@ -690,6 +699,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
         delete menu;
     });
     rttyLayout->addWidget(m_rttyText);
+    buildRttyTxLine(rttyLayout);
 
     m_rttyPanel->hide();
     layout->addWidget(m_rttyPanel);
@@ -1179,6 +1189,36 @@ void PanadapterApplet::layoutHeader()
 
 bool PanadapterApplet::eventFilter(QObject* obj, QEvent* ev)
 {
+    // The RTTY transmit box shows the transmitter's queue: every key is read
+    // here and none edits the box itself. Accepting the shortcut override keeps
+    // a typed letter (T is MOX) or Ctrl-T from reaching a shortcut.
+    if (m_rttyTxText && obj == m_rttyTxText) {
+        switch (ev->type()) {
+        case QEvent::ShortcutOverride:
+            if (isRttyTxKey(static_cast<QKeyEvent*>(ev))) {
+                ev->accept();
+                return true;
+            }
+            break;
+        case QEvent::KeyPress:
+            return handleRttyTxKey(static_cast<QKeyEvent*>(ev));
+        case QEvent::InputMethod:
+            typeRttyTxText(static_cast<QInputMethodEvent*>(ev)->commitString());
+            return true;
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+            // X11's middle-click paste would write into the box directly.
+            if (static_cast<QMouseEvent*>(ev)->button() == Qt::MiddleButton) {
+                if (ev->type() == QEvent::MouseButtonRelease) {
+                    typeRttyTxText(QGuiApplication::clipboard()->text(QClipboard::Selection));
+                }
+                return true;
+            }
+            break;
+        default:
+            break;
+        }
+    }
     // The header pieces size themselves to their content: a new title, or a
     // button shown or hidden, asks for a layout, and the spectrum's width
     // places the buttons.
@@ -1511,6 +1551,310 @@ void PanadapterApplet::showRttyOptionsMenu()
     menu.exec(m_rttyOptionsBtn->mapToGlobal(QPoint(0, m_rttyOptionsBtn->height())));
     if (!self) { return; }
     refreshRttyOptionsControls();
+}
+
+// ── RTTY transmit line (#7814) ───────────────────────────────────────────────
+
+bool PanadapterApplet::rttyPanelVisible() const
+{
+    return m_rttyPanel && m_rttyPanel->isVisibleTo(this);
+}
+
+void PanadapterApplet::buildRttyTxLine(QVBoxLayout* rttyLayout)
+{
+    const QString buttonStyle =
+        "QPushButton { background: {{color.background.1}}; color: {{color.text.secondary}};"
+        " border: 1px solid {{color.background.1}}; border-radius: 2px; font-size: 9px; padding: 0 6px; }"
+        "QPushButton:checked { color: {{color.accent}}; border-color: {{color.accent}}; }"
+        "QPushButton:hover { color: {{color.text.primary}}; }"
+        "QPushButton:disabled { color: {{color.control.unavailable}}; }";
+    auto* bar = new QHBoxLayout;
+    bar->setSpacing(4);
+
+    auto* title = new QLabel(tr("TX"), m_rttyPanel);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(title,
+        "QLabel { color: {{color.accent}}; font-size: 10px; font-weight: bold; background: transparent; }");
+    bar->addWidget(title);
+
+    m_rttyTxText = new QLineEdit(m_rttyPanel);
+    m_rttyTxText->setObjectName(QStringLiteral("rttyTxText"));
+    m_rttyTxText->setAccessibleName(tr("RTTY transmit text"));
+    m_rttyTxText->setToolTip(tr("Type what to send. Ctrl-T transmits, Ctrl-R stops after the text,\n"
+                                "Esc stops at once and keeps what was not sent."));
+    m_rttyTxText->setPlaceholderText(tr("Type to send"));
+    m_rttyTxText->setContextMenuPolicy(Qt::NoContextMenu);
+    m_rttyTxText->setAcceptDrops(false);
+    m_rttyTxText->setFixedHeight(18);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyTxText,
+        "QLineEdit { background: {{color.background.1}}; color: {{color.accent.bright}};"
+        " border: 1px solid {{color.background.2}}; border-radius: 2px;"
+        " font-family: monospace; font-size: 12px; font-weight: bold; padding: 0 3px; }"
+        "QLineEdit:focus { border-color: {{color.accent}}; }");
+    m_rttyTxText->installEventFilter(this);
+    connect(m_rttyTxText, &QLineEdit::textChanged, this, [this](QString text) {
+        if (m_rttyTxShowingQueue) { return; }
+        text.replace(kRttyTxNewline, QLatin1Char('\n'));
+        emit rttyTxTextReplaced(text);
+    });
+    bar->addWidget(m_rttyTxText, 1);
+
+    const auto addButton = [&](const QString& text, const char* name, const QString& accessible) {
+        auto* button = new QPushButton(text, m_rttyPanel);
+        button->setObjectName(QLatin1String(name));
+        button->setAccessibleName(accessible);
+        button->setFixedHeight(16);
+        button->setFocusPolicy(Qt::NoFocus);   // typing stays in the box
+        AetherSDR::ThemeManager::instance().applyStyleSheet(button, buttonStyle);
+        bar->addWidget(button);
+        return button;
+    };
+    // Both key the radio; a bridge or controller press starts the over on its
+    // own request, never on the pane's.
+    const auto keys = [this](QPushButton* button, bool send) {
+        registerTxKeyingAction(button, [this, send](const std::shared_ptr<TxController>& controller,
+            const QString& action, const QString&) -> TxKeyingAction::Prepared {
+            if (action != QLatin1String("click") && action != QLatin1String("toggle")) { return {}; }
+            const TxController::Input input = controller->capture(TxController::Activity::Rtty);
+            return [this, send, request = input.request()] { emit rttyTxStartRequested(send, &request); };
+        });
+    };
+    m_rttyTxBtn = addButton(tr("TX"), "rttyTxButton", tr("RTTY transmit"));
+    m_rttyTxBtn->setCheckable(true);
+    keys(m_rttyTxBtn, false);
+    connect(m_rttyTxBtn, &QPushButton::clicked, this, [this] {
+        m_rttyTxBtn->setChecked(m_rttyTxTransmitting);   // the transmitter decides
+        emit rttyTxStartRequested(false, nullptr);
+    });
+    m_rttyTxStopBtn = addButton(tr("Stop"), "rttyTxStopButton", tr("RTTY stop after the text"));
+    m_rttyTxStopBtn->setToolTip(tr("Stop: sends the rest of the text, then CR LF, and unkeys (Ctrl-R)"));
+    connect(m_rttyTxStopBtn, &QPushButton::clicked, this, &PanadapterApplet::rttyTxStopRequested);
+    m_rttyTxSendBtn = addButton(tr("Send"), "rttyTxSendButton", tr("RTTY send the text"));
+    keys(m_rttyTxSendBtn, true);
+    connect(m_rttyTxSendBtn, &QPushButton::clicked, this, [this] { emit rttyTxStartRequested(true, nullptr); });
+    m_rttyTxAbortBtn = addButton(tr("Abort"), "rttyTxAbortButton", tr("RTTY abort"));
+    m_rttyTxAbortBtn->setToolTip(tr("Abort: unkeys now; the text not yet sent stays in the box (Esc)"));
+    connect(m_rttyTxAbortBtn, &QPushButton::clicked, this, &PanadapterApplet::rttyTxAbortRequested);
+    m_rttyTxOptionsBtn = addButton(QString::fromUtf8("\u2699"), "rttyTxSettings", tr("RTTY sending options"));
+    m_rttyTxOptionsBtn->setFixedWidth(22);
+    connect(m_rttyTxOptionsBtn, &QPushButton::clicked, this, &PanadapterApplet::showRttyTxOptionsMenu);
+
+    m_rttyTxStatus = new QLabel(m_rttyPanel);
+    m_rttyTxStatus->setObjectName(QStringLiteral("rttyTxStatus"));
+    m_rttyTxStatus->setAccessibleName(tr("RTTY transmit status"));
+    m_rttyTxStatus->setMaximumWidth(360);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyTxStatus,
+        "QLabel { color: {{color.text.label}}; font-size: 9px; background: transparent; }");
+    bar->addWidget(m_rttyTxStatus);
+    rttyLayout->addLayout(bar);
+    setRttyTxState(false, false, tr("Connect to a radio to transmit."));
+}
+
+bool PanadapterApplet::isRttyTxKey(const QKeyEvent* ev)
+{
+    const int key = ev->key();
+    const Qt::KeyboardModifiers mods = ev->modifiers() & ~Qt::KeypadModifier;
+    if (mods == Qt::ControlModifier && (key == Qt::Key_T || key == Qt::Key_R)) { return true; }
+    if (key == Qt::Key_Escape || key == Qt::Key_Backspace
+        || key == Qt::Key_Return || key == Qt::Key_Enter) {
+        return true;
+    }
+    if (ev->matches(QKeySequence::Paste)) { return true; }
+    if (mods & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) { return false; }
+    const QString text = ev->text();
+    return !text.isEmpty() && text.at(0).isPrint();
+}
+
+bool PanadapterApplet::handleRttyTxKey(QKeyEvent* ev)
+{
+    const int key = ev->key();
+    if (key == Qt::Key_Tab || key == Qt::Key_Backtab) { return false; }   // focus moves on
+    if (!isRttyTxKey(ev)) { return true; }
+    const Qt::KeyboardModifiers mods = ev->modifiers() & ~Qt::KeypadModifier;
+    if (mods == Qt::ControlModifier && key == Qt::Key_T) {
+        if (!ev->isAutoRepeat()) { emit rttyTxStartRequested(false, nullptr); }
+    } else if (mods == Qt::ControlModifier && key == Qt::Key_R) {
+        emit rttyTxStopRequested();
+    } else if (key == Qt::Key_Escape) {
+        emit rttyTxAbortRequested();
+    } else if (key == Qt::Key_Backspace) {
+        emit rttyTxBackspace();
+    } else if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+        typeRttyTxText(QStringLiteral("\n"));
+    } else if (ev->matches(QKeySequence::Paste)) {
+        typeRttyTxText(QGuiApplication::clipboard()->text());
+    } else {
+        typeRttyTxText(ev->text());
+    }
+    return true;
+}
+
+void PanadapterApplet::typeRttyTxText(QString text)
+{
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    if (!text.isEmpty()) { emit rttyTxTyped(text); }
+}
+
+void PanadapterApplet::setRttyTxState(bool transmitting, bool stopRequested, const QString& refusal)
+{
+    if (transmitting) { m_rttyTxOutcome.clear(); }
+    m_rttyTxTransmitting = transmitting;
+    m_rttyTxStopping = transmitting && stopRequested;
+    m_rttyTxRefusal = transmitting ? QString() : refusal;
+    refreshRttyTxControls();
+}
+
+void PanadapterApplet::setRttyTxOutcome(const QString& text)
+{
+    m_rttyTxOutcome = text;
+    refreshRttyTxControls();
+}
+
+void PanadapterApplet::setRttyTxPending(const QString& pending)
+{
+    QString shown = pending;
+    shown.replace(QLatin1Char('\n'), kRttyTxNewline);
+    if (m_rttyTxText->text() != shown) {
+        m_rttyTxShowingQueue = true;
+        m_rttyTxText->setText(shown);
+        m_rttyTxShowingQueue = false;
+    }
+    m_rttyTxText->setCursorPosition(int(shown.size()));
+    refreshRttyTxControls();
+}
+
+void PanadapterApplet::refreshRttyTxControls()
+{
+    const bool on = m_rttyTxTransmitting;
+    const bool canStart = !on && m_rttyTxRefusal.isEmpty();
+    const bool hasText = !m_rttyTxText->text().isEmpty();
+    m_rttyTxBtn->setChecked(on);
+    m_rttyTxBtn->setEnabled(canStart || (on && !m_rttyTxStopping));
+    m_rttyTxBtn->setToolTip(!m_rttyTxRefusal.isEmpty() ? m_rttyTxRefusal
+        : on ? tr("Press again to stop after the text (Ctrl-T)")
+             : tr("Transmit: sends the text, then idles until you type more (Ctrl-T)"));
+    m_rttyTxSendBtn->setEnabled(canStart && hasText);
+    m_rttyTxSendBtn->setToolTip(!m_rttyTxRefusal.isEmpty() ? m_rttyTxRefusal
+        : on ? tr("Already transmitting")
+        : !hasText ? tr("There is no text to send")
+                   : tr("Send: transmits the text, ends with CR LF and unkeys"));
+    m_rttyTxStopBtn->setEnabled(on && !m_rttyTxStopping);
+    m_rttyTxAbortBtn->setEnabled(on);
+    m_rttyTxOptionsBtn->setEnabled(!on);
+    m_rttyTxOptionsBtn->setToolTip(on ? tr("Transmit settings (after this transmission)")
+                                      : tr("Transmit settings"));
+    m_rttyTxStatus->setText(m_rttyTxStopping ? tr("Stopping after the text")
+        : on ? tr("Transmitting")
+        : !m_rttyTxOutcome.isEmpty() ? m_rttyTxOutcome : m_rttyTxRefusal);
+    m_rttyTxStatus->setToolTip(m_rttyTxStatus->text());
+}
+
+void PanadapterApplet::appendRttyTxEcho(const QString& text)
+{
+    QTextCharFormat format;
+    format.setForeground(ThemeManager::instance().color(m_rttyText, "color.accent.bright"));
+    QString shown = text;
+    shown.remove(QLatin1Char('\r'));
+    m_rttyText->moveCursor(QTextCursor::End);
+    m_rttyText->textCursor().insertText(shown, format);
+    m_rttyText->moveCursor(QTextCursor::End);
+}
+
+void PanadapterApplet::setRttyTxConfig(const RttyTxConfig& config)
+{
+    m_rttyTxConfig = config;
+}
+
+void PanadapterApplet::showRttyTxOptionsMenu()
+{
+    // fldigi's RTTY transmit settings (Configure > Modems > RTTY), the drive
+    // level and the idle limit. Baud, Mark, Shift and REV are the decoder bar's.
+    ScopedChildWidget<QMenu> menuOwner(this);   // the pan can be removed while exec() runs
+    QMenu& menu = *menuOwner.get();
+    const auto set = [this](const std::function<void(RttyTxConfig&)>& change) {
+        RttyTxConfig config = m_rttyTxConfig;
+        change(config);
+        emit rttyTxConfigChanged(config);
+    };
+    using Modem = FldigiRttyMod::Settings;
+    const Modem& modem = m_rttyTxConfig.modem;
+    const auto addCheck = [&](const QString& label, bool Modem::*field) {
+        QAction* action = menu.addAction(label);
+        action->setCheckable(true);
+        action->setChecked(modem.*field);
+        connect(action, &QAction::toggled, &menu, [set, field](bool on) {
+            set([field, on](RttyTxConfig& c) { c.modem.*field = on; });
+        });
+    };
+    const auto addChoice = [&](const QString& title, const QList<std::pair<QString, int>>& items, int current,
+                               const std::function<void(RttyTxConfig&, int)>& apply) {
+        QMenu* sub = menu.addMenu(title);
+        auto* group = new QActionGroup(sub);
+        for (const auto& [label, value] : items) {
+            QAction* action = sub->addAction(label);
+            action->setCheckable(true);
+            action->setChecked(value == current);
+            group->addAction(action);
+            connect(action, &QAction::triggered, &menu, [set, apply, v = value] {
+                set([apply, v](RttyTxConfig& c) { apply(c, v); });
+            });
+        }
+    };
+    const auto addSpin = [&](const QString& label, const char* name, const QString& accessible, int lo, int hi,
+                             int value, const QString& suffix, const std::function<void(RttyTxConfig&, int)>& apply) {
+        auto* row = new QWidget(&menu);
+        auto* rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(26, 2, 12, 2);
+        rowLayout->addWidget(new QLabel(label, row));
+        auto* box = new QSpinBox(row);
+        box->setObjectName(QLatin1String(name));
+        box->setAccessibleName(accessible);
+        box->setRange(lo, hi);
+        box->setKeyboardTracking(false);   // a typed value applies once, not per digit
+        box->setValue(value);
+        box->setSuffix(suffix);
+        rowLayout->addWidget(box);
+        connect(box, &QSpinBox::valueChanged, &menu, [set, apply](int v) {
+            set([apply, v](RttyTxConfig& c) { apply(c, v); });
+        });
+        auto* action = new QWidgetAction(&menu);
+        action->setDefaultWidget(row);
+        menu.addAction(action);
+        return box;
+    };
+
+    addChoice(tr("Stop bits"), {{tr("1"), 0}, {tr("1.5"), 1}, {tr("2"), 2}}, modem.stopBits,
+              [](RttyTxConfig& c, int v) { c.modem.stopBits = v; });
+    addChoice(tr("Figures"), {{tr("US-TTY"), 0}, {tr("ITA2"), 1}}, modem.ita2Figures ? 1 : 0,
+              [](RttyTxConfig& c, int v) { c.modem.ita2Figures = v == 1; });
+    addCheck(tr("Unshift on space"), &Modem::unshiftOnSpace);
+    addCheck(tr("CR CR LF"), &Modem::crCrLf);
+    addCheck(tr("Auto CR LF"), &Modem::autoCrLf);
+    addSpin(tr("Auto CR LF after"), "rttyTxAutoCrLfCount", tr("RTTY sending: auto CR LF column"),
+            RttyTxConfig::kMinimumAutoCrLfCount, RttyTxConfig::kMaximumAutoCrLfCount, modem.autoCrLfCount,
+            tr(" characters"), [](RttyTxConfig& c, int v) { c.modem.autoCrLfCount = v; });
+    addSpin(tr("LTRS at key-up"), "rttyTxPreambleLtrs", tr("RTTY sending: LTRS at key-up"),
+            0, RttyTxConfig::kMaximumPreambleLtrs, modem.preambleLtrs, {},
+            [](RttyTxConfig& c, int v) { c.modem.preambleLtrs = v; });
+    addCheck(tr("Shaped keying"), &Modem::shaped);
+    addCheck(tr("Soft start and end"), &Modem::softStart);
+    addSpin(tr("Soft start length"), "rttyTxSoftStartMs", tr("RTTY sending: soft start length"),
+            0, RttyTxConfig::kMaximumSoftStartMs, modem.softStartMs, tr(" ms"),
+            [](RttyTxConfig& c, int v) { c.modem.softStartMs = v; });
+    menu.addSeparator();
+    QSpinBox* drive = addSpin(tr("Drive level"), "rttyTxDriveLevel", tr("RTTY sending: drive level"),
+            RttyTxConfig::kMinimumDriveDbFs, RttyTxConfig::kMaximumDriveDbFs, m_rttyTxConfig.driveDbFs,
+            tr(" dBFS"), [](RttyTxConfig& c, int v) { c.driveDbFs = v; });
+    drive->setToolTip(tr("How hard the tones drive the radio's transmitter, not output power.\n"
+                         "Lower it if the ALC shows compression; set power with RF Power."));
+    markTxSetpoint(drive);
+    addSpin(tr("Unkey when idle for"), "rttyTxIdleLimit", tr("RTTY sending: idle limit"),
+            RttyTxConfig::kMinimumIdleLimitS, RttyTxConfig::kMaximumIdleLimitS, m_rttyTxConfig.idleLimitS,
+            tr(" s"), [](RttyTxConfig& c, int v) { c.idleLimitS = v; });
+
+    AetherSDR::ThemeManager::instance().applyStyleSheet(&menu, kRoundedMenuRules);
+    roundMenuTree(&menu);
+    menu.exec(m_rttyTxOptionsBtn->mapToGlobal(QPoint(0, m_rttyTxOptionsBtn->height())));
 }
 
 float PanadapterApplet::rttyConfThreshold() const

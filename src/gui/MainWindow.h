@@ -150,6 +150,8 @@ namespace AetherSDR {
 enum class RadioSliceSelectionSource;
 
 class AetherClockApplet;
+class RttyTxModel;
+struct RttyTxConfig;
 class Ft8SpotFeed;
 class RadioAgentClient;
 class WsprSpotFeed;
@@ -1061,6 +1063,20 @@ private:
     // The RTTY pane's ✕: persist "operator does not want this window" and
     // re-run the refresh, which stops the decoder (#5353).
     void onRttyPanelCloseRequested();
+    // RTTY transmit (#7814), MainWindow_DigitalModes.cpp. The RTTY pane on
+    // screen shows the one transmitter: queue, settings and state.
+    void wireRttyTransmit();
+    void refreshRttyTxState();
+    void pushRttyTxToPane();
+    // origin = a keying device's request, null for the pane's own controls.
+    void startRttyTx(bool send, const TxCoordinator::Request* origin);
+    void onRttyTxStartRequested(bool send, const AetherSDR::TxCoordinator::Request* origin);
+    void onRttyTxStopRequested();
+    void onRttyTxAbortRequested();
+    void onRttyTxTyped(const QString& text);
+    void onRttyTxBackspace();
+    void onRttyTxTextReplaced(const QString& text);
+    void onRttyTxConfigChanged(const AetherSDR::RttyTxConfig& config);
     SpectrumWidget* spectrumForSlice(SliceModel* s) const;
     SpectrumWidget* spectrumForPanIdOrTxSlice(const QString& panId) const;
     void wireVfoWidget(VfoWidget* w, SliceModel* s);
@@ -1563,6 +1579,7 @@ private:
     CwCallsignSpotter m_cwCallsignSpotter;
     RttyRxModel       m_rttyDecoder;
     std::unique_ptr<DecoderAudioModel> m_rttyAudio;
+    RttyTxModel*      m_rttyTx{nullptr};   // the RTTY pane's transmitter
     DxClusterClient*   m_dxCluster{nullptr};
     DxClusterClient*   m_rbnClient{nullptr};
 #ifdef HAVE_MQTT

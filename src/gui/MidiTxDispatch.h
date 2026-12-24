@@ -12,16 +12,21 @@ namespace AetherSDR {
 // consumed even after its captured input has expired: it must never fall
 // through to a setter that captures the native operator's authority.
 //
-// tx.atuBypass and cwx.macro1..12 are the ControlActionRegistry's keying
-// entries: a press bypasses the ATU or fires CWX macro F1..F12 (index 0..11,
-// through cwxMacro) on the device's own captured input; a release is consumed.
+// tx.atuBypass, cwx.macro1..12, rtty.transmit and rtty.send are the
+// ControlActionRegistry's keying entries: a press bypasses the ATU, fires CWX
+// macro F1..F12 (index 0..11, through cwxMacro) or starts the RTTY pane's TX or
+// Send (through rttyTx, true for Send) on the device's own captured input; a
+// release is consumed.
 inline bool dispatchMidiTxInput(const QString& id, float value, RadioModel& radio,
     const std::shared_ptr<TxController>& controller,
     const std::function<void(const QString&, bool, const std::shared_ptr<TxController>&)>& cwHandler,
     const std::function<void(const QString&)>& refused = {},
-    const std::function<void(int, const TxController::Input&)>& cwxMacro = {})
+    const std::function<void(int, const TxController::Input&)>& cwxMacro = {},
+    const std::function<void(bool, const TxController::Input&)>& rttyTx = {})
 {
     const bool atuBypass = id == QLatin1String("tx.atuBypass");
+    const bool rttySend = id == QLatin1String("rtty.send");
+    const bool rtty = rttySend || id == QLatin1String("rtty.transmit");
     int macro = -1;
     if (id.startsWith(QLatin1String("cwx.macro"))) {
         bool ok = false;
@@ -29,13 +34,15 @@ inline bool dispatchMidiTxInput(const QString& id, float value, RadioModel& radi
         if (!ok || n < 1 || n > 12) { return false; }
         macro = n - 1;
     }
-    if (atuBypass || macro >= 0) {
+    if (atuBypass || macro >= 0 || rtty) {
         if (value <= 0.5f || !controller || !controller->valid()
             || !controller->belongsTo(&radio)) {
             return true;
         }
         if (atuBypass) {
             (void)controller->capture(TxController::Activity::Atu).bypassAtu();
+        } else if (rtty) {
+            if (rttyTx) { rttyTx(rttySend, controller->capture(TxController::Activity::Rtty)); }
         } else if (cwxMacro) {
             cwxMacro(macro, controller->capture(TxController::Activity::Cwx));
         }

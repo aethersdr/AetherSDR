@@ -56,6 +56,7 @@
 #include "models/BandPlanManager.h"
 #include "models/RadioModel.h"
 #include "models/DaxReceiveModel.h"
+#include "models/RttyTxModel.h"
 #include "models/SliceModel.h"
 
 #include <QCoreApplication>
@@ -326,6 +327,7 @@ void MainWindow::routeRttyDecoderOutput()
         disconnect(&m_rttyDecoder, &RttyRxModel::offsetChanged,
                    m_rttyDecoderApplet, &PanadapterApplet::setRttyOffset);
         m_rttyDecoderApplet->setRttyBackendState({}, {}, {}, false, false);
+        m_rttyDecoderApplet->setRttyTxPending({});   // the queue moves with the pane
     }
 
     m_rttyDecoderApplet = target;
@@ -344,6 +346,7 @@ void MainWindow::routeRttyDecoderOutput()
         connect(&m_rttyDecoder, &RttyRxModel::statusChanged,
                 this, &MainWindow::refreshRttyRxStatus, Qt::UniqueConnection);
         refreshRttyRxStatus();
+        pushRttyTxToPane();
     }
     refreshRttyInputStatus();
 }
@@ -437,6 +440,8 @@ void MainWindow::refreshRttyDecodeState()
 
     setDecoderPanelVisibleOnly(m_rttyDecoderApplet, wanted,
                                &PanadapterApplet::setRttyPanelVisible);
+    // Closing the pane, or moving it to another slice, ends an over on its slice.
+    if (m_rttyTx) { m_rttyTx->setPaneSlice(wanted && m_rttyDecoderApplet ? s : nullptr); }
 
     if (!wanted) {
         if (m_rttyDecoder.isRunning()) m_rttyDecoder.stop();
@@ -465,6 +470,102 @@ void MainWindow::refreshRttyDecodeState()
     m_rttyDecoder.setReversePolarity(m_rttyDecoderApplet->rttyReverse());
 
     if (!m_rttyDecoder.isRunning()) m_rttyDecoder.start();
+}
+
+// ── RTTY transmit (#7814) ───────────────────────────────────────────────────
+
+void MainWindow::wireRttyTransmit()
+{
+    m_rttyTx = new RttyTxModel(m_radioModel, m_audio, this);
+    connect(m_rttyTx, &RttyTxModel::textSent, this, [this](const QString& text) {
+        if (m_rttyDecoderApplet) { m_rttyDecoderApplet->appendRttyTxEcho(text); }
+    });
+    connect(m_rttyTx, &RttyTxModel::pendingChanged, this, [this](const QString& pending) {
+        if (m_rttyDecoderApplet) { m_rttyDecoderApplet->setRttyTxPending(pending); }
+    });
+    connect(m_rttyTx, &RttyTxModel::transmittingChanged, this, &MainWindow::refreshRttyTxState);
+    connect(m_rttyTx, &RttyTxModel::stopRequestedChanged, this, &MainWindow::refreshRttyTxState);
+    connect(m_rttyTx, &RttyTxModel::availabilityChanged, this, &MainWindow::refreshRttyTxState);
+    connect(m_rttyTx, &RttyTxModel::configChanged, this, &MainWindow::pushRttyTxToPane);
+    connect(m_rttyTx, &RttyTxModel::overEnded, this, [this](const QString& reason) {
+        if (m_rttyDecoderApplet) { m_rttyDecoderApplet->setRttyTxOutcome(reason); }
+        if (!reason.isEmpty()) { statusBar()->showMessage(tr("RTTY: %1").arg(reason), 6000); }
+    });
+    refreshRttyDecodeState();
+    pushRttyTxToPane();
+}
+
+void MainWindow::refreshRttyTxState()
+{
+    if (!m_rttyTx || !m_rttyDecoderApplet) { return; }
+    const bool transmitting = m_rttyTx->isTransmitting();
+    m_rttyDecoderApplet->setRttyTxState(transmitting, m_rttyTx->stopRequested(),
+                                        transmitting ? QString() : m_rttyTx->startRefusal());
+}
+
+void MainWindow::pushRttyTxToPane()
+{
+    if (!m_rttyTx || !m_rttyDecoderApplet) { return; }
+    m_rttyDecoderApplet->setRttyTxConfig(m_rttyTx->config());
+    m_rttyDecoderApplet->setRttyTxPending(m_rttyTx->pending());
+    refreshRttyTxState();
+}
+
+void MainWindow::startRttyTx(bool send, const TxCoordinator::Request* origin)
+{
+    if (!m_rttyTx) { return; }
+    PanadapterApplet* pane = m_rttyDecoderApplet;
+    QString error;
+    if (!pane || !pane->rttyPanelVisible()) {
+        error = tr("Open the RTTY pane to transmit RTTY.");   // it holds Baud and REV
+    } else {
+        const bool accepted = send
+            ? m_rttyTx->send(pane->rttyBaud(), pane->rttyReverse(), error, origin)
+            : m_rttyTx->transmit(pane->rttyBaud(), pane->rttyReverse(), error, origin);
+        if (accepted) { return; }
+        pane->setRttyTxOutcome(error);
+    }
+    qCInfo(lcDax).noquote() << "RTTY TX: refused:" << error;
+    statusBar()->showMessage(tr("RTTY: %1").arg(error), 6000);
+}
+
+void MainWindow::onRttyTxStartRequested(bool send, const TxCoordinator::Request* origin)
+{
+    if (sender() == m_rttyDecoderApplet) { startRttyTx(send, origin); }
+}
+
+void MainWindow::onRttyTxStopRequested()
+{
+    if (m_rttyTx) { m_rttyTx->stopAfterQueue(); }
+}
+
+void MainWindow::onRttyTxAbortRequested()
+{
+    if (m_rttyTx) { m_rttyTx->abort(); }
+}
+
+void MainWindow::onRttyTxTyped(const QString& text)
+{
+    if (m_rttyTx && sender() == m_rttyDecoderApplet) { m_rttyTx->append(text); }
+}
+
+void MainWindow::onRttyTxBackspace()
+{
+    if (m_rttyTx && sender() == m_rttyDecoderApplet) { m_rttyTx->removeLast(); }
+}
+
+void MainWindow::onRttyTxTextReplaced(const QString& text)
+{
+    if (m_rttyTx && sender() == m_rttyDecoderApplet) { m_rttyTx->setPending(text); }
+}
+
+void MainWindow::onRttyTxConfigChanged(const RttyTxConfig& config)
+{
+    if (!m_rttyTx || sender() != m_rttyDecoderApplet) { return; }
+    if (!m_rttyTx->setConfig(config)) {
+        statusBar()->showMessage(tr("RTTY: the transmit settings could not be saved for this radio."), 8000);
+    }
+    m_rttyDecoderApplet->setRttyTxConfig(m_rttyTx->config());
 }
 
 

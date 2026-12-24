@@ -363,7 +363,8 @@
       ],
       "activities": [
         "Atu",
-        "Cwx"
+        "Cwx",
+        "Rtty"
       ]
     },
     {
@@ -443,6 +444,7 @@
         "Atu",
         "Cwx",
         "Mox",
+        "Rtty",
         "Tune"
       ]
     },
@@ -454,6 +456,16 @@
       "calls": [],
       "activities": [
         "Mox"
+      ]
+    },
+    {
+      "path": "src/gui/PanadapterApplet.cpp",
+      "creates": [
+        "capture"
+      ],
+      "calls": [],
+      "activities": [
+        "Rtty"
       ]
     },
     {

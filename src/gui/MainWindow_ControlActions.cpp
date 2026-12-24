@@ -6,6 +6,7 @@
 #include "MainWindowHelpers.h"
 #include "AppletPanel.h"
 #include "CwxPanel.h"
+#include "models/RttyTxModel.h"
 #include "DvkPanel.h"
 #include "PanadapterApplet.h"
 #include "PanadapterStack.h"
@@ -773,6 +774,15 @@ void MainWindow::registerControlActions()
                        [this](float) { toggleCwKeyerPanel(); })
         .inMidiCategory("Phone/CW"));
 
+    // ── RTTY transmit: Stop and Abort (not keying; TX and Send are below) ──
+    const auto rttyTransmitting = [this] { return m_rttyTx && m_rttyTx->isTransmitting(); };
+    reg.add(A::trigger("rtty_tx_stop", "rtty.txStop", "RTTY Stop", "TX",
+                       [this](float) { onRttyTxStopRequested(); })
+        .when(rttyTransmitting));
+    reg.add(A::trigger("rtty_tx_abort", "rtty.txAbort", "RTTY Abort", "TX",
+                       [this](float) { onRttyTxAbortRequested(); })
+        .when(rttyTransmitting));
+
     // ── TX outputs (ACC TX, TX1–TX3) for the current TX band ───────────
     // The radio's own per-band output enables, as TX Band Settings edits
     // them, through the typed TxBandRequest every backend handles or refuses.
@@ -849,6 +859,20 @@ void MainWindow::registerControlActions()
                    [this, index](const TxController::Input& input) { fireCwxMacro(index, input); });
         reg.addKeyingMidi(cm.midiId, cm.name, "Phone/CW");
         reg.addPair(cm.key, cm.midiId);
+    }
+    struct RttyStart { const char* key; const char* midiId; const char* name; bool send; };
+    static constexpr RttyStart kRttyStarts[] = {
+        {"rtty_tx", "rtty.transmit", "RTTY Transmit", false},
+        {"rtty_send", "rtty.send", "RTTY Send", true},
+    };
+    for (const auto& start : kRttyStarts) {
+        txShortcut(start.key, start.name, "TX", TxController::Activity::Rtty,
+                   [this, send = start.send](const TxController::Input& input) {
+                       const TxCoordinator::Request request = input.request();
+                       startRttyTx(send, &request);
+                   });
+        reg.addKeyingMidi(start.midiId, start.name, "TX");
+        reg.addPair(start.key, start.midiId);
     }
 
     // ── Pairs declared before the registry (keyboard id ↔ MIDI id) ─────

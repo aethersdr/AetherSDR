@@ -1,4 +1,5 @@
 // #7314: exercise the outgoing flush and incoming restore on two applets.
+// #7814: the RTTY pane's transmit line, its keys and its settings menu.
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "gui/PanadapterApplet.h"
@@ -9,9 +10,12 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QEventLoop>
+#include <QKeyEvent>
+#include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
 #include <QSlider>
+#include <QStringList>
 #include <QTextEdit>
 #include <QTimer>
 
@@ -195,17 +199,93 @@ int main(int argc, char** argv)
               "Moving the pitch range's high handle onto low leaves 50 Hz between them");
     }
 
-    // The radio can remove a pan while its decoder menu is open.
-    auto* removedPan = new PanadapterApplet;
-    removedPan->setRttyBackend(QStringLiteral("fldigi"));
-    auto* menuButton = removedPan->findChild<QPushButton*>(QStringLiteral("rttyDecoderSettings"));
-    bool menuWasOpen = false;
-    QTimer::singleShot(0, &app, [&] {
-        menuWasOpen = qobject_cast<QMenu*>(QApplication::activePopupWidget()) != nullptr;
-        delete removedPan;
+    // The transmit line. What the pane asks for, in order.
+    QStringList asked;
+    QObject::connect(&incomingPan, &PanadapterApplet::rttyTxStartRequested, &app,
+                     [&](bool send, const TxCoordinator::Request* origin) {
+        asked << (send ? QStringLiteral("send") : QStringLiteral("tx")) + (origin ? "(device)" : "");
     });
-    if (menuButton) { menuButton->click(); }
-    check(menuButton && menuWasOpen, "Removing a pan with its RTTY decoder menu open is safe");
+    QObject::connect(&incomingPan, &PanadapterApplet::rttyTxStopRequested, &app, [&] { asked << "stop"; });
+    QObject::connect(&incomingPan, &PanadapterApplet::rttyTxAbortRequested, &app, [&] { asked << "abort"; });
+    QObject::connect(&incomingPan, &PanadapterApplet::rttyTxBackspace, &app, [&] { asked << "backspace"; });
+    QObject::connect(&incomingPan, &PanadapterApplet::rttyTxTyped, &app,
+                     [&](const QString& text) { asked << "typed:" + text; });
+    QObject::connect(&incomingPan, &PanadapterApplet::rttyTxTextReplaced, &app,
+                     [&](const QString& text) { asked << "replaced:" + text; });
+    auto* box = incomingPan.findChild<QLineEdit*>(QStringLiteral("rttyTxText"));
+    check(box != nullptr, "The RTTY transmit box is present");
+    if (!box) { return 1; }
+    const auto press = [](QWidget* target, int key, Qt::KeyboardModifiers modifiers, const QString& text = {}) {
+        QKeyEvent claim(QEvent::ShortcutOverride, key, modifiers, text);
+        claim.setAccepted(false);
+        QApplication::sendEvent(target, &claim);
+        QKeyEvent down(QEvent::KeyPress, key, modifiers, text);
+        QApplication::sendEvent(target, &down);
+        return claim.isAccepted();   // true: no shortcut anywhere sees the key
+    };
+    const bool keptFromShortcuts = press(box, Qt::Key_T, Qt::ControlModifier)
+        && press(box, Qt::Key_R, Qt::ControlModifier) && press(box, Qt::Key_Escape, Qt::NoModifier)
+        && press(box, Qt::Key_T, Qt::NoModifier, QStringLiteral("t"))
+        && press(box, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"))
+        && press(box, Qt::Key_Backspace, Qt::NoModifier);
+    check(asked == QStringList({"tx", "stop", "abort", "typed:t", "typed:\n", "backspace"}),
+          "In the transmit box, Ctrl-T is TX, Ctrl-R Stop, Esc Abort, and letters are text");
+    check(keptFromShortcuts, "and none of them reaches an application shortcut (T is MOX)");
+    asked.clear();
+    for (QWidget* elsewhere : {static_cast<QWidget*>(decoded), static_cast<QWidget*>(&incomingPan)}) {
+        press(elsewhere, Qt::Key_T, Qt::ControlModifier);
+        press(elsewhere, Qt::Key_R, Qt::ControlModifier);
+        press(elsewhere, Qt::Key_Escape, Qt::NoModifier);
+    }
+    check(asked.isEmpty(), "Outside the box the same keys transmit, stop and abort nothing");
+
+    incomingPan.setRttyTxPending(QStringLiteral("CQ\nDE"));
+    check(box->text() == QStringLiteral("CQ\u21B5DE") && asked.isEmpty(),
+          "The box shows the queue on one line, and showing it is not typing");
+    box->setText(QStringLiteral("QRZ\u21B5"));
+    check(asked == QStringList{"replaced:QRZ\n"}, "Text set by dictation becomes the queue");
+
+    const auto control = [&](const char* name) {
+        return incomingPan.findChild<QPushButton*>(QLatin1String(name));
+    };
+    QPushButton* tx = control("rttyTxButton");
+    QPushButton* send = control("rttyTxSendButton");
+    QPushButton* stop = control("rttyTxStopButton");
+    QPushButton* abort = control("rttyTxAbortButton");
+    if (tx && send && stop && abort) {
+        incomingPan.setRttyTxState(false, false, QStringLiteral("Slice B is the transmit slice."));
+        check(!tx->isEnabled() && !send->isEnabled() && !stop->isEnabled() && !abort->isEnabled()
+                  && tx->toolTip() == QLatin1String("Slice B is the transmit slice.")
+                  && send->toolTip() == tx->toolTip(),
+              "Refused, TX and Send are greyed and say why");
+        incomingPan.setRttyTxState(false, false, {});
+        const bool withText = tx->isEnabled() && send->isEnabled();
+        incomingPan.setRttyTxPending({});
+        check(withText && tx->isEnabled() && !send->isEnabled(), "Send waits for text, TX does not");
+        incomingPan.setRttyTxState(true, false, {});
+        const bool sending = tx->isEnabled() && tx->isChecked() && !send->isEnabled()
+            && stop->isEnabled() && abort->isEnabled();
+        incomingPan.setRttyTxState(true, true, {});
+        check(sending && !tx->isEnabled() && !stop->isEnabled() && abort->isEnabled(),
+              "Transmitting, TX and Stop end the over once; Abort works until it has ended");
+        incomingPan.setRttyTxState(false, false, {});
+    } else {
+        check(false, "The RTTY transmit buttons are present");
+    }
+
+    // The radio can remove a pan while one of its menus is open.
+    for (const char* name : {"rttyDecoderSettings", "rttyTxSettings"}) {
+        auto* removedPan = new PanadapterApplet;
+        removedPan->setRttyBackend(QStringLiteral("fldigi"));
+        auto* menuButton = removedPan->findChild<QPushButton*>(QLatin1String(name));
+        bool menuWasOpen = false;
+        QTimer::singleShot(0, &app, [&] {
+            menuWasOpen = qobject_cast<QMenu*>(QApplication::activePopupWidget()) != nullptr;
+            delete removedPan;
+        });
+        if (menuButton) { menuButton->click(); }
+        check(menuButton && menuWasOpen, "Removing a pan with an RTTY menu open is safe");
+    }
 
     return failures == 0 ? 0 : 1;
 }

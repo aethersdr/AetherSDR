@@ -2,13 +2,16 @@
 
 #include "CanonSurface.h"
 #include "CwDecodeTextRun.h"
+#include "models/RttyTxModel.h"
 
 #include <QPoint>
 #include <QVariantMap>
 #include <QWidget>
 
 class QComboBox;
+class QKeyEvent;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QSlider;
 class QTextEdit;
@@ -133,6 +136,19 @@ public:
 
     QSize sizeHint() const override { return {800, 316}; }
 
+    bool  rttyPanelVisible() const;
+
+    // RTTY transmit line (#7814). The box shows the transmitter's queue; keys
+    // typed in it are handed out as rttyTxTyped / rttyTxBackspace.
+    // refusal: why TX cannot start now, empty when it can.
+    void  setRttyTxState(bool transmitting, bool stopRequested, const QString& refusal);
+    void  setRttyTxPending(const QString& pending);
+    // Sent text, in the receive text in the echo colour, as its audio goes out.
+    void  appendRttyTxEcho(const QString& text);
+    // Why the last over ended, or a start was refused; stays until the next one.
+    void  setRttyTxOutcome(const QString& text);
+    void  setRttyTxConfig(const RttyTxConfig& config);
+
 signals:
 #ifdef HAVE_CW_RX_BACKENDS
     void cwEngineChanged(const QString& backend);
@@ -171,6 +187,17 @@ signals:
     void rttyModelActionRequested();
     void rttyReverseChanged(bool rev);
     void rttyPanelCloseRequested();
+    // TX (send = false) or Send. origin: a keying device's request, valid for
+    // the call only; null for the pane's own buttons and keys.
+    void rttyTxStartRequested(bool send, const AetherSDR::TxCoordinator::Request* origin);
+    void rttyTxStopRequested();
+    void rttyTxAbortRequested();
+    // Typed or pasted text, "\n" for Enter; Backspace takes back the last unsent character.
+    void rttyTxTyped(const QString& text);
+    void rttyTxBackspace();
+    // The whole box set at once, as dictation or an accessibility tool does.
+    void rttyTxTextReplaced(const QString& text);
+    void rttyTxConfigChanged(const AetherSDR::RttyTxConfig& config);
 
 protected:
     bool eventFilter(QObject* obj, QEvent* ev) override;
@@ -284,6 +311,27 @@ private:
     void          refreshRttyOptionsControls();
     void          showRttyOptionsMenu();
     void          flushRttySens();
+
+    // RTTY transmit line (#7814)
+    void          buildRttyTxLine(QVBoxLayout* rttyLayout);
+    void          refreshRttyTxControls();
+    bool          handleRttyTxKey(QKeyEvent* ev);
+    static bool   isRttyTxKey(const QKeyEvent* ev);
+    void          typeRttyTxText(QString text);
+    void          showRttyTxOptionsMenu();
+    QLineEdit*    m_rttyTxText{nullptr};
+    QPushButton*  m_rttyTxBtn{nullptr};
+    QPushButton*  m_rttyTxStopBtn{nullptr};
+    QPushButton*  m_rttyTxSendBtn{nullptr};
+    QPushButton*  m_rttyTxAbortBtn{nullptr};
+    QPushButton*  m_rttyTxOptionsBtn{nullptr};
+    QLabel*       m_rttyTxStatus{nullptr};
+    RttyTxConfig  m_rttyTxConfig;
+    QString       m_rttyTxRefusal;
+    QString       m_rttyTxOutcome;
+    bool          m_rttyTxTransmitting{false};
+    bool          m_rttyTxStopping{false};
+    bool          m_rttyTxShowingQueue{false};
 };
 
 } // namespace AetherSDR

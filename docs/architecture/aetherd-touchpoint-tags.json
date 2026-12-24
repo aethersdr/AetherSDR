@@ -1781,6 +1781,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/RttyTxModel.h": {
+  "tag": "universal",
+  "note": "The RTTY pane's transmitter (#7814): typed text and settings in, sent text and state out. Keys through RadioModel's producer request as the RTTY activity; route, modulator and pacing stay private. No widget or vendor dependency.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/DecoderAudioModel.h": {
   "tag": "mixed(flex)",
   "note": "Selected-receiver fixed24 decoder PCM and bounded delivery, independent of speaker controls. Native ingress uses normalized typed slice frames; the compatibility DAX lane uses RadioModel's existing stream and holder registry.",

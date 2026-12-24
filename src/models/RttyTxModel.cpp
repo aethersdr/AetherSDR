@@ -216,9 +216,9 @@ bool RttyTxModel::removeLast()
     return removed;
 }
 
-void RttyTxModel::clearPending()
+void RttyTxModel::setPending(const QString& text)
 {
-    m_stream.clearPending();
+    m_stream.setPending(text);
     reportPending();
 }
 

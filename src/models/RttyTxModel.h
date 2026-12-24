@@ -65,7 +65,8 @@ public:
 
     void append(const QString& text);
     bool removeLast();
-    void clearPending();
+    // Replaces what is waiting to be sent.
+    void setPending(const QString& text);
     QString pending() const { return m_stream.pending(); }
 
     const RttyTxConfig& config() const { return m_config; }

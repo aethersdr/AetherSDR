@@ -2007,7 +2007,11 @@ bool MainWindow::dispatchScopedMidiTx(const QString& id, float value,
             (void)handleScopedCwMomentaryShortcut(action, press, source, false);
         },
         [this](const QString& why) { statusBar()->showMessage(why, 6000); },
-        [this](int index, const TxController::Input& input) { fireCwxMacro(index, input); });
+        [this](int index, const TxController::Input& input) { fireCwxMacro(index, input); },
+        [this](bool send, const TxController::Input& input) {
+            const TxCoordinator::Request request = input.request();
+            startRttyTx(send, &request);
+        });
 }
 
 void MainWindow::registerMidiParams()

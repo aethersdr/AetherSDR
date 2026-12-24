@@ -33,7 +33,7 @@ public:
     void append(const QString& text);
     // The operator's backspace: removes the last character not yet taken.
     bool removeLast();
-    void clearPending() { m_pending.clear(); }
+    void setPending(const QString& text) { m_pending = text; }
     const QString& pending() const { return m_pending; }
 
     // Stop: send what is queued, then CR LF, then end.
