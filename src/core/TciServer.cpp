@@ -3528,6 +3528,7 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
             return;
         }
         self->m_tciPttClient = socket;
+        self->endTciPttRefusalRuns();
         self->m_tciPttRequest = txRequest;
         self->m_tciPttTrx = request.trx;
         self->m_tciPttWantsAudio = wantsAudio;
@@ -5409,9 +5410,18 @@ void TciServer::rearmKeyedRefusals()
     }
 }
 
+void TciServer::endTciPttRefusalRuns()
+{
+    for (ClientState& state : m_clients) {
+        state.keyerRefusalLogged = false;
+        state.cwTextRefusalNoticed = false;
+    }
+}
+
 void TciServer::clearTciPttClient()
 {
     m_tciPttClient.clear();
+    endTciPttRefusalRuns();
     m_tciPttReleasing = false;
     // A TCI key can end after the last TransmitModel/radio edge has fired.
     rearmKeyedRefusals();
@@ -6220,6 +6230,51 @@ bool TciServer::cwxTextFromClient(TciClient* client)
     });
 }
 
+bool TciServer::refuseCwTextForTciPtt(TciClient* client, const QString& verb)
+{
+    ClientState* state = client ? clientStateFor(client) : nullptr;
+    if (!m_tciPttClient || m_tciPttClient == client) {
+        if (state) {
+            state->cwTextRefusalNoticed = false;
+        }
+        return false;
+    }
+    // A departed sender has no run to track; its refusal is logged each time.
+    if (state && state->cwTextRefusalNoticed) {
+        return true;
+    }
+    if (state) {
+        state->cwTextRefusalNoticed = true;
+    }
+    const QString refused = clientDisplayName(client);
+    const QString holder = clientDisplayName(m_tciPttClient.data());
+    qCWarning(lcCat).noquote() << "TCI:" << verb << "declined - another client holds TCI PTT"
+                               << QStringLiteral("peer=\"%1\" owner=\"%2\"")
+                                      .arg(logFieldValue(refused), logFieldValue(holder));
+    if (state) {
+        emit cwTextRefusedForTciPtt(refused, holder);
+    }
+    return true;
+}
+
+QString TciServer::clientDisplayName(const TciClient* client) const
+{
+    if (!client) {
+        return QString();
+    }
+    QString name = client->localLabel.isEmpty()
+        ? normalisedPeerAddress(client->peerAddress()).toString() + QLatin1Char(':')
+            + QString::number(client->peerPort())
+        : QStringLiteral("USB: ") + client->localLabel;
+    for (const ClientState& state : m_clients) {
+        if (state.socket == client && !state.processName.isEmpty()) {
+            name += QStringLiteral(" (%1)").arg(state.processName);
+            break;
+        }
+    }
+    return name;
+}
+
 void TciServer::noteCwTextAdmitted(TciClient* client, TciCwCounts before)
 {
     ClientState* state = client ? clientStateFor(client) : nullptr;
@@ -6260,6 +6315,7 @@ void TciServer::noteCwMacrosStop(TciClient* client)
 void TciServer::sendCwMsgWhenAdmitted(QPointer<TciClient> client, PendingCwMsg message, bool firstAttempt)
 {
     const QPointer<RadioModel> model = m_model;
+    const QPointer<TciServer> self(this);
     ClientState* state = client && client->live() ? clientStateFor(client.data()) : nullptr;
     if (!model || !state || !message.input.valid() || !state->txProducer.ownsRequest(message.input)) {
         qCInfo(lcCat) << "TCI: cw_msg cancelled — client or input expired";
@@ -6284,6 +6340,29 @@ void TciServer::sendCwMsgWhenAdmitted(QPointer<TciClient> client, PendingCwMsg m
         qCWarning(lcCat) << "TCI: cw_msg dropped — admission deadline expired";
         return;
     }
+    // TCI PTT has one owner, as for keyer: (#7688). Checked on every attempt.
+    // A refused cw_msg sends nothing, and still stops this client's own text,
+    // so that text does not key through the other client's over. Unlike the
+    // replacing clear below, this stop applies on a retry too: it only ever
+    // removes this client's text, so it can only mean less keying. On a retry
+    // the first attempt has already cleared the earlier text; what is left to
+    // clear is text this client sent while the message waited.
+    if (refuseCwTextForTciPtt(client.data(), QStringLiteral("cw_msg"))) {
+        if (cwxTextFromClient(client.data())) {
+            const qint64 started = TxCoordinator::monotonicMs();
+            model->cwxModel().clearBuffer();
+            // The clear may synchronously re-enter us.
+            ClientState* after = self && model && client && client->live()
+                ? clientStateFor(client.data()) : nullptr;
+            const TciCwCounts cleared = after ? cwCountsOf(*model) : TciCwCounts{};
+            if (after && message.generation == after->cwMsgGeneration
+                && cleared.singleClearAfter(message.counts)) {
+                after->cwTextCounts = cleared;
+                after->ownCwClosure = ClientState::CwClosure{cleared, started};
+            }
+        }
+        return;
+    }
     if (!model->hasRadioSideCwKeyer()) {
         qCWarning(lcCat) << "TCI: cw_msg dropped — radio has no radio-side CW keyer";
         return;
@@ -6296,7 +6375,6 @@ void TciServer::sendCwMsgWhenAdmitted(QPointer<TciClient> client, PendingCwMsg m
 
     // Only the first attempt may replace text. A retry cannot clear a batch
     // that started while it waited. The clear may synchronously re-enter us.
-    const QPointer<TciServer> self(this);
     if (firstAttempt && cwxTextFromClient(client.data())) {
         const qint64 started = TxCoordinator::monotonicMs();
         model->cwxModel().clearBuffer();
@@ -6367,7 +6445,10 @@ void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSen
                                                server = QPointer<TciServer>(this),
                                                client = QPointer<TciClient>(client)]() {
         // Capability check runs HERE, on the model's thread, with the model's
-        // state as it is when the text is sent.
+        // state as it is when the text is sent. So does the TCI PTT owner rule.
+        if (server && server->refuseCwTextForTciPtt(client.data(), send.verb)) {
+            return;
+        }
         if (!model->hasRadioSideCwKeyer()) {
             qCWarning(lcCat).noquote() << "TCI:" << send.verb
                                        << "ignored — radio has no radio-side CW keyer";
@@ -6480,6 +6561,8 @@ void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRe
         // TCI PTT has one owner: while another client holds it, this client's
         // key-down is refused, as its trx: is, and holds nothing, so its key-up
         // lifts nothing. keyer: has no reply; the refusal is logged once a run.
+        // A run ends when this client next keys, or when TCI PTT is granted or
+        // released (endTciPttRefusalRuns), as the cw text notice run does.
         if (m_tciPttClient && m_tciPttClient != client) {
             if (!state->keyerRefusalLogged) {
                 state->keyerRefusalLogged = true;

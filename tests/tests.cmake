@@ -9217,13 +9217,33 @@ add_executable(ax25_conok_dialog_test
     $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(ax25_conok_dialog_test PRIVATE src tests)
+# Qt6::Network: the AGWPE cases open loopback listeners on 127.0.0.1:18003 and
+# :18004 (QSKIP where they cannot bind).
 target_link_libraries(ax25_conok_dialog_test PRIVATE
-    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+    aethercore Qt6::Core Qt6::Gui Qt6::Network Qt6::Widgets Qt6::Test)
 set_target_properties(ax25_conok_dialog_test PROPERTIES AUTOMOC ON)
 add_test(NAME ax25_conok_dialog_test COMMAND ax25_conok_dialog_test)
 set_tests_properties(ax25_conok_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 60)
+
+# AGWPE host interface (Pat / Winlink): a TCP client plays Pat, a bare
+# Ax25Connection plays the gateway.
+add_executable(agwpe_server_test
+    tests/agwpe_server_test.cpp
+    src/core/tnc/AgwpeFraming.cpp
+    src/core/tnc/AgwpeServer.cpp
+    src/core/tnc/Ax25.cpp
+    src/core/tnc/Ax25Connection.cpp
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_settings>
+)
+target_include_directories(agwpe_server_test PRIVATE src)
+target_link_libraries(agwpe_server_test PRIVATE Qt6::Core Qt6::Network)
+add_test(NAME agwpe_server_test COMMAND agwpe_server_test)
+# Opens a TCP listener on 127.0.0.1:18000; exits 77 (skipped) where it cannot bind.
+set_tests_properties(agwpe_server_test PROPERTIES SKIP_RETURN_CODE 77)
 
 # #8069: the first transmit on a Flex with no dax_tx stream yet, through the real
 # AX.25 window, RX playback and voice keyer. A fake Flex, no radio socket; real
@@ -14288,6 +14308,7 @@ set(AETHER_SETTINGS_CONSUMERS
     tnc_terminal_test
     tnc_terminal_widget_test
     ax25_conok_dialog_test
+    agwpe_server_test
     cwx_speed_modifier_test
     cwx_drain_watch_test
     cwx_quote_test
