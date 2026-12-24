@@ -113,6 +113,23 @@
       "activities": []
     },
     {
+      "path": "src/core/RttyTxRoute.cpp",
+      "creates": [
+        "TxCoordinator::Producer::request",
+        "registerTxProducer"
+      ],
+      "calls": [
+        "captureDaxTxMedia",
+        "noteDaxTxInput",
+        "noteTxInputReleased",
+        "requestProducerPttOff",
+        "requestProducerPttOn"
+      ],
+      "activities": [
+        "Rtty"
+      ]
+    },
+    {
       "path": "src/core/SerialPortController.cpp",
       "creates": [
         "TxCoordinator::Producer::request",

@@ -1274,6 +1274,7 @@ set(CORE_SOURCES
     src/core/FldigiRttyMod.cpp
     src/core/RttyTxStream.cpp
     src/core/RttyTxSettings.cpp
+    src/core/RttyTxRoute.cpp
     src/core/DeepRttyEngine.cpp
     src/core/VoiceSignalDetector.cpp
     src/core/SpectrogramBuffer.cpp
@@ -3536,7 +3537,8 @@ endif()
 
 target_sources(aethercore PRIVATE src/models/CwRxModel.cpp src/models/CwRxModel.h)
 target_sources(aethercore PRIVATE src/models/RttyRxModel.cpp src/models/RttyRxModel.h
-    src/models/FldigiRttyRxBackend.cpp src/models/FldigiRttyRxBackend.h)
+    src/models/FldigiRttyRxBackend.cpp src/models/FldigiRttyRxBackend.h
+    src/models/RttyTxModel.cpp src/models/RttyTxModel.h)
 
 # Neural CW receive decoders (RFC #4817): built wherever ONNX Runtime is found
 # (Apple Silicon, Linux, Windows; the pinned runtime has no Intel-macOS build).

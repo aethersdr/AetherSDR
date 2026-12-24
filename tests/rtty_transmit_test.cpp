@@ -1,22 +1,33 @@
-// RTTY transmit (#7814): the coordinator's RTTY activity, driven through the
-// real RadioModel with an injected backend that records what would be keyed.
+// RTTY transmit (#7814): the coordinator's RTTY activity, the route's refusals
+// and every reason to unkey, driven through the real RadioModel with an
+// injected backend that records what would be keyed.
 // Socket-free: no connection is opened and nothing is transmitted.
 
+#include "TestSettingsProfile.h"
+#include "core/AppSettings.h"
+#include "core/AudioEngine.h"
+#include "core/RttyTxRoute.h"
 #include "core/TxCoordinator.h"
+#include "core/backends/DaxTxStream.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/RadioCapabilities.h"
 #include "models/RadioModel.h"
+#include "models/RttyTxModel.h"
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
 #include "models/TxController.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QEvent>
+#include <QEventLoop>
 #include <QStringList>
+#include <QTimer>
 
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 
 using namespace AetherSDR;
@@ -45,6 +56,21 @@ public:
         const TxCoordinator::Actor actor = radio.m_txCoordinator.registerActor(policy);
         return {actor, radio.m_txCoordinator.registerProducer(actor)};
     }
+    static void daxStream(RadioModel& radio, quint32 owner, bool selected)
+    {
+        DaxTxStreamDelta delta;
+        delta.streamId = 0x4a000001;
+        delta.clientHandle = owner;
+        delta.tx = selected;
+        AudioStreamDelta audio;
+        audio.streamId = delta.streamId;
+        audio.kind = AudioStreamKind::DaxTransmit;
+        audio.clientHandle = delta.clientHandle;
+        radio.applyAudioStreamDelta(audio);
+        radio.observeDaxTxStream(delta);
+    }
+    static void connectionLost(RadioModel& radio) { emit radio.connectionStateChanged(false); }
+    static void identify(RadioModel& radio, const QString& serial) { radio.m_lastInfo.serial = serial; }
     static QString keyingSource(const RadioModel& radio) { return radio.txTimeoutKeyingSource(); }
 };
 } // namespace AetherSDR
@@ -74,6 +100,14 @@ public:
     RadioCapabilities capabilities() const override { return caps; }
     bool connected{false};
     bool isConnected() const override { return connected; }
+    std::optional<ConnectionSession> connectionSession() const override
+    {
+        ConnectionSession session;
+        session.epoch = 1;
+        session.clientHandle = kClient;
+        return session;
+    }
+    static constexpr quint32 kClient = 0x12345678;
     void connectRadio(const RadioConnectRequest&) override {}
     void disconnectRadio() override {}
     void setSliceFrequency(int, double) override {}
@@ -363,12 +397,294 @@ void teardownUnkeys()
     check("destroying the radio model unkeys an RTTY over", seen.contains("off"), seen.join(','));
 }
 
+// ── The route and the model, on a radio shaped like a Flex ──────────────────
+
+void wait(int ms)
+{
+    QEventLoop loop;
+    QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+bool waitFor(const std::function<bool()>& condition, int limitMs = 3000)
+{
+    QElapsedTimer clock;
+    clock.start();
+    while (!condition() && clock.elapsed() < limitMs) { wait(5); }
+    return condition();
+}
+
+struct FlexFixture : Fixture {
+    AudioEngine audio;
+    explicit FlexFixture(bool streamSelected = true)
+    {
+        backend->caps.hostModulates = false;
+        backend->caps.hasDaxStreams = true;
+        // Slice B, in RTTY and not the transmit slice; the fixture call needs the radio away.
+        backend->connected = false;
+        (void)radio.automationApplySliceFixture(1, QStringLiteral("B"));
+        backend->connected = true;
+        apply(1, [](SliceDelta& d) { d.mode = QStringLiteral("RTTY"); d.txSlice = false; });
+        QObject::connect(&radio, &RadioModel::daxTxAudioRouteChanged,
+                         &audio, &AudioEngine::setDaxTxAudioRoute);
+        Access::daxStream(radio, RecordingBackend::kClient, streamSelected);
+        flush();
+        backend->keyed.clear();
+        notices.clear();
+    }
+    SliceModel* pane() { return radio.slice(0); }
+    void apply(int id, const std::function<void(SliceDelta&)>& edit)
+    {
+        SliceDelta delta;
+        edit(delta);
+        radio.slice(id)->applyChanges(delta);
+    }
+};
+
+void routeRefusals()
+{
+    FlexFixture f;
+    RttyTxRoute route(f.radio, &f.audio);
+    check("refused while the pane is closed", route.startRefusal().contains(QLatin1String("Open the RTTY pane")),
+          route.startRefusal());
+    route.setPaneSlice(f.pane());
+    check("a Flex with the pane on its RTTY transmit slice may transmit", route.startRefusal().isEmpty(),
+          route.startRefusal());
+
+    f.apply(0, [](SliceDelta& d) { d.mode = QStringLiteral("USB"); });
+    check("refused outside RTTY mode, naming the mode", route.startRefusal().contains(QLatin1String("is in USB")),
+          route.startRefusal());
+    f.apply(0, [](SliceDelta& d) { d.mode = QStringLiteral("RTTY"); });
+
+    route.setPaneSlice(f.radio.slice(1));
+    check("refused when another slice transmits, naming it",
+          route.startRefusal() == QLatin1String("Slice A is the transmit slice."), route.startRefusal());
+    route.setPaneSlice(f.pane());
+
+    const auto mox = f.radio.registerTxProducer();
+    const auto press = mox.request();
+    (void)f.radio.requestProducerPttOn(press, Source::Mox);
+    check("refused while the radio is transmitting",
+          route.startRefusal() == QLatin1String("The radio is already transmitting."), route.startRefusal());
+    f.radio.requestProducerPttOff(press, Source::Mox);
+    flush();
+
+    struct Family { const char* name; bool transmit, dax, host, seam; const char* says; };
+    const Family families[] = {
+        {"a radio that modulates here (HL2)", true, false, true, false, "FlexRadio only"},
+        {"a radio taking audio over the seam (Icom)", true, false, false, true, "FlexRadio only"},
+        {"a receive-only radio, the Demo", false, false, false, false, "cannot transmit"},
+    };
+    for (const Family& family : families) {
+        f.backend->caps.canTransmit = family.transmit;
+        f.backend->caps.hasDaxStreams = family.dax;
+        f.backend->caps.hostModulates = family.host;
+        f.backend->caps.takesTxAudioOverSeam = family.seam;
+        check(qPrintable(QStringLiteral("refused on %1, and says why").arg(family.name)),
+              route.startRefusal().contains(QLatin1String(family.says)), route.startRefusal());
+    }
+    f.backend->connected = false;
+    check("refused with no radio", route.startRefusal() == QLatin1String("Connect to a radio to transmit."));
+}
+
+// Between the operator's press and the key lie the settle time and, on a Flex
+// without a stream yet, seconds of waiting.
+void slicesAreCheckedAgainAtTheKey()
+{
+    const std::pair<const char*, std::function<void(FlexFixture&)>> changes[] = {
+        {"the slice left RTTY mode", [](FlexFixture& f) {
+             f.apply(0, [](SliceDelta& d) { d.mode = QStringLiteral("USB"); }); }},
+        {"another slice became the transmit slice", [](FlexFixture& f) {
+             f.apply(0, [](SliceDelta& d) { d.txSlice = false; });
+             f.apply(1, [](SliceDelta& d) { d.txSlice = true; }); }},
+    };
+    for (const auto& [name, change] : changes) {
+        FlexFixture f;
+        RttyTxRoute route(f.radio, &f.audio);
+        route.setPaneSlice(f.pane());
+        const bool admitted = route.startRefusal().isEmpty() && route.admitOperation();
+        change(f);
+        f.backend->keyed.clear();
+        const bool keyed = route.keyOn();
+        route.keyOff();
+        flush();
+        check(qPrintable(QStringLiteral("not keyed when %1 before the key").arg(name)),
+              admitted && !keyed && !f.backend->keyed.contains("on") && !route.keyRefusal().isEmpty(),
+              route.keyRefusal());
+    }
+    FlexFixture f;
+    RttyTxRoute route(f.radio, &f.audio);
+    route.setPaneSlice(f.pane());
+    const bool keyed = route.admitOperation() && route.keyOn();
+    check("keyed when nothing changed", keyed && f.backend->keyed == QStringList{"on"} && f.rttyActive());
+    route.keyOff();
+    flush();
+    check("and unkeyed by the same route", !f.rttyActive() && f.backend->keyed.last() == QLatin1String("off"));
+}
+
+struct Over : FlexFixture {
+    RttyTxModel model{radio, &audio};
+    QString error, sent, ended;
+    int ends{0};
+    Over()
+    {
+        model.setPaneSlice(pane());
+        QObject::connect(&model, &RttyTxModel::textSent, &model, [this](const QString& t) { sent += t; });
+        QObject::connect(&model, &RttyTxModel::overEnded, &model, [this](const QString& why) {
+            ended = why;
+            ++ends;
+        });
+    }
+    bool keyed() const { return rttyActive(); }
+    // TX with `text` waiting, until the radio is keyed and audio is going out.
+    bool start(const QString& text = QStringLiteral("RYRYRYRYRYRYRYRYRYRYRYRYRYRYRY"))
+    {
+        model.append(text);
+        return model.transmit(45.45, false, error)
+            && waitFor([this] { return keyed() && !sent.isEmpty(); });
+    }
+};
+
+// Condition 3 of the ruling, one row each: unkeyed at once, the unsent text kept.
+void everythingThatUnkeys()
+{
+    struct Row {
+        const char* name;
+        std::function<void(Over&)> act;
+        const char* says;   // null: the operator's own doing, no reason shown
+    };
+    const Row rows[] = {
+        {"Abort", [](Over& o) { o.model.abort(); }, nullptr},
+        {"Abort while Stop is draining the text", [](Over& o) {
+             o.model.stopAfterQueue();
+             wait(60);
+             o.model.abort(); }, nullptr},
+        {"the operator's transmit Stop", [](Over& o) { o.radio.cancelLocalTransmit(); }, "released"},
+        {"a disconnect", [](Over& o) { Access::connectionLost(o.radio); }, "disconnected"},
+        {"the slice leaving RTTY mode", [](Over& o) {
+             o.apply(0, [](SliceDelta& d) { d.mode = QStringLiteral("LSB"); }); }, "is in LSB"},
+        {"the transmit slice changing", [](Over& o) {
+             o.apply(0, [](SliceDelta& d) { d.txSlice = false; });
+             o.apply(1, [](SliceDelta& d) { d.txSlice = true; }); }, "transmit slice"},
+        {"the pane being closed", [](Over& o) { o.model.setPaneSlice(nullptr); }, "Open the RTTY pane"},
+        {"the pane moving to another slice", [](Over& o) {
+             o.model.setPaneSlice(o.radio.slice(1)); }, "Slice A is the transmit slice"},
+        {"another transmit source", [](Over& o) {
+             const auto other = o.radio.registerTxProducer();
+             (void)o.radio.requestProducerPttOn(other.request(), Source::Mox); }, "released"},
+        {"the DAX TX stream being taken away", [](Over& o) {
+             Access::daxStream(o.radio, RecordingBackend::kClient, false); }, "released"},
+    };
+    for (const Row& row : rows) {
+        Over o;
+        const bool started = o.start();
+        o.backend->keyed.clear();
+        QElapsedTimer clock;
+        clock.start();
+        row.act(o);
+        const bool unkeyed = !o.model.isTransmitting() && o.backend->keyed.contains("off");
+        flush();
+        check(qPrintable(QStringLiteral("%1 unkeys at once").arg(row.name)),
+              started && unkeyed && !o.keyed() && !o.backend->keyed.contains("on") && o.ends == 1,
+              o.error + o.backend->keyed.join(','));
+        const int total = int(o.sent.size() + o.model.pending().size());
+        check(qPrintable(QStringLiteral("%1 keeps the text not yet sent, once").arg(row.name)),
+              !o.model.pending().isEmpty() && total == 30,
+              QStringLiteral("%1 sent, %2 kept").arg(o.sent.size()).arg(o.model.pending().size()));
+        check(qPrintable(QStringLiteral("%1: the pane says why").arg(row.name)),
+              row.says ? o.ended.contains(QLatin1String(row.says)) : o.ended.isEmpty(), o.ended);
+    }
+}
+
+void idleLimitUnkeys()
+{
+    Over o;
+    Access::identify(o.radio, QStringLiteral("idle-limit-test"));
+    RttyTxConfig config;
+    config.idleLimitS = 0;   // "never" is not a value: the shortest limit applies
+    const bool stored = o.model.setConfig(config);
+    check("the idle limit cannot be set to never",
+          stored && o.model.config().idleLimitS == RttyTxConfig::kMinimumIdleLimitS);
+    const bool keyed = o.model.transmit(45.45, false, o.error) && waitFor([&o] { return o.keyed(); });
+    wait(4000);
+    const bool heldOn = o.keyed();
+    const bool ended = waitFor([&o] { return !o.model.isTransmitting(); }, 2500);
+    check("TX with nothing typed idles, then unkeys at the limit",
+          keyed && heldOn && ended && !o.keyed() && o.backend->keyed.last() == QLatin1String("off"), o.error);
+    check("at once: no CR LF is sent first, and the pane says why",
+          o.sent.isEmpty() && o.ended == QLatin1String("Nothing was typed for 5 s."), o.sent + o.ended);
+}
+
+void hostTimeoutReleases()
+{
+    Over o;
+    qint64 now = 1'000'000;
+    Access::setClock(o.radio, &now);
+    const bool started = o.start();
+    Access::radioKeyed(o.radio, true);
+    now += 3'600'000;
+    o.backend->keyed.clear();
+    Access::timeoutTick(o.radio);
+    const bool unkeyed = !o.model.isTransmitting() && o.backend->keyed.contains("off");
+    check("the host time-out unkeys at once", started && unkeyed && o.radio.txTimeoutLatched());
+    flush();
+    Access::radioKeyed(o.radio, false);
+    check("and RTTY holds no key that would keep transmit locked", !o.radio.txTimeoutLatched());
+    o.sent.clear();
+    check("so TX works again", o.start(QStringLiteral("RYRY")), o.error);
+    o.model.abort();
+}
+
+void stopSendAndTxAgain()
+{
+    {
+        Over o;
+        const bool started = o.start(QStringLiteral("RY"));
+        (void)o.model.transmit(45.45, false, o.error);
+        check("TX pressed again is Stop: the over drains instead of ending",
+              started && o.model.isTransmitting() && o.model.stopRequested() && o.keyed());
+        check("then unkeys by itself, with all of the text and CR LF sent",
+              waitFor([&o] { return !o.model.isTransmitting(); }, 6000) && !o.keyed()
+                  && o.sent == QLatin1String("RY\r\n") && o.model.pending().isEmpty(), o.sent);
+    }
+    {
+        Over o;
+        check("Send refuses an empty box", !o.model.send(45.45, false, o.error)
+              && !o.model.isTransmitting() && o.error.contains(QLatin1String("no text")), o.error);
+        o.model.append(QStringLiteral("R"));
+        check("Send keys, and ends after the text", o.model.send(45.45, false, o.error)
+              && waitFor([&o] { return o.keyed(); }) && o.model.stopRequested());
+        o.model.abort();
+    }
+    {
+        Over o;
+        (void)o.model.transmit(45.45, false, o.error);   // an empty box
+        o.model.stopAfterQueue();                         // before the radio is keyed
+        check("Stop before the key, with nothing typed, never keys",
+              waitFor([&o] { return !o.model.isTransmitting(); }) && !o.backend->keyed.contains("on"),
+              o.backend->keyed.join(','));
+    }
+}
+
+void tonesFollowTheReceiver()
+{
+    FlexFixture f;
+    f.apply(0, [](SliceDelta& d) { d.rttyMark = 2125; d.rttyShift = 170; });
+    const auto normal = RttyTxModel::tonesFor(*f.pane(), false);
+    const auto reversed = RttyTxModel::tonesFor(*f.pane(), true);
+    // Lower sideband: the lower audio tone is the higher RF tone.
+    check("REV off sends mark on the higher RF tone", normal.markHz == 2125 && normal.spaceHz == 2295);
+    check("REV on swaps the two", reversed.markHz == 2295 && reversed.spaceHz == 2125);
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    TestSettingsProfile profile(QStringLiteral("rtty_transmit_test"));
     QCoreApplication app(argc, argv);
+    AppSettings::instance().load();
     activityBasics();
     anotherSourceEndsTheOver();
     aRefusedControlEndsItToo();
@@ -377,6 +693,13 @@ int main(int argc, char** argv)
     remoteClientCannotInterrupt();
     stopsAndTimeout();
     teardownUnkeys();
+    routeRefusals();
+    slicesAreCheckedAgainAtTheKey();
+    everythingThatUnkeys();
+    idleLimitUnkeys();
+    hostTimeoutReleases();
+    stopSendAndTxAgain();
+    tonesFollowTheReceiver();
     std::printf("\n%s (%d failed)\n", g_failed ? "FAILED" : "PASSED", g_failed);
     return g_failed ? 1 : 0;
 }

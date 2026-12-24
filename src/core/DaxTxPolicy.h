@@ -14,6 +14,7 @@ enum class DaxTxRequestReason {
     WsprBeacon,
     RxPlaybackTx,
     ClientVoiceKeyerTx,
+    RttyTx,
     ExternalDaxRouteOnly,
     GenericAudioRecreate
 };
@@ -55,6 +56,7 @@ inline QString daxTxRequestReasonName(DaxTxRequestReason reason)
     case DaxTxRequestReason::WsprBeacon:           return QStringLiteral("wspr_beacon");
     case DaxTxRequestReason::RxPlaybackTx:         return QStringLiteral("rx_playback_tx");
     case DaxTxRequestReason::ClientVoiceKeyerTx:   return QStringLiteral("client_voice_keyer_tx");
+    case DaxTxRequestReason::RttyTx:               return QStringLiteral("rtty_tx");
     case DaxTxRequestReason::ExternalDaxRouteOnly:return QStringLiteral("external_dax_route_only");
     case DaxTxRequestReason::GenericAudioRecreate:return QStringLiteral("generic_audio_recreate");
     }
@@ -184,6 +186,12 @@ inline DaxTxPolicyDecision evaluateDaxTxPolicy(const DaxTxPolicyContext& context
         // modems above. No OS DAX audio device is involved, so it registers
         // its own dax_tx stream on every platform.
         return {true, QStringLiteral("voice_keyer_sends_vita49_directly")};
+    case DaxTxRequestReason::RttyTx:
+        // The RTTY pane makes its AFSK in this client and sends it through
+        // AudioEngine::sendModemTxAudio(), as the voice keyer does. No OS DAX
+        // audio device is involved, so it registers its own dax_tx stream on
+        // every platform.
+        return {true, QStringLiteral("rtty_sends_vita49_directly")};
 
     case DaxTxRequestReason::ExternalDaxRouteOnly:
         if (context.mode == DaxTxMode::ExternalDax2) {

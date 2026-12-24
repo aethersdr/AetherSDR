@@ -807,6 +807,7 @@ public:
         Ax25,
         Wspr,
         RxPlayback,
+        Rtty,
     };
     void acquireTransmitDax(DaxTxFlagHolder who);
     void releaseTransmitDax(DaxTxFlagHolder who);
