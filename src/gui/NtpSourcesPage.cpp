@@ -369,15 +369,17 @@ NtpSourcesPage::NtpSourcesPage(RadioModel& model, QWidget* parent)
         if (!unavailableReason(m_model.isConnected(), m_model.backendCapabilities()).isEmpty()) {
             closeEditor();
             m_drafts.clear();
+            m_heldByTransmit = false;
             setMessage({}, {});
         }
         rebuild();
     });
-    // Pings run only once the connection is fully up. A page left open across a
-    // reconnect, or opened while transmitting, asks on the first one that can.
+    // Pings run only once the connection is fully up, so a page left open across
+    // a reconnect asks on the first one.
     connect(&m_model, &RadioModel::pingReceived, this, [this] {
-        if (isVisible() && m_model.ntpListState() == RadioModel::NtpListState::NotRequested) {
-            m_model.requestNtpSourceList();
+        if (isVisible() && !m_heldByTransmit
+            && m_model.ntpListState() == RadioModel::NtpListState::NotRequested) {
+            requestList();
         }
     });
     connect(&m_model, &RadioModel::gpsStatusChanged, this, &NtpSourcesPage::updateDashboard);
@@ -388,7 +390,16 @@ NtpSourcesPage::NtpSourcesPage(RadioModel& model, QWidget* parent)
 void NtpSourcesPage::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
-    m_model.requestNtpSourceList();
+    requestList();
+}
+
+void NtpSourcesPage::requestList()
+{
+    m_heldByTransmit = !m_model.requestNtpSourceList()
+        && m_model.ntpListState() == RadioModel::NtpListState::NotRequested
+        && unavailableReason(m_model.isConnected(), m_model.backendCapabilities()).isEmpty()
+        && (m_model.isRadioTransmitting() || m_model.isOperatorTransmitting()
+            || m_model.transmitModel().isTransmitting() || m_model.transmitOwnershipPending());
     rebuild();
 }
 
@@ -407,9 +418,9 @@ QString NtpSourcesPage::loadingReason() const
     }
     // Asked for only while the page is on screen.
     if (!isVisible()) { return {}; }
-    return m_model.isRadioTransmitting() || m_model.isOperatorTransmitting()
-            || m_model.transmitModel().isTransmitting() || m_model.transmitOwnershipPending()
-        ? tr("The NTP sources load when the transmission ends.")
+    return m_heldByTransmit
+        ? tr("The NTP sources were not loaded because the radio was transmitting. Open this page "
+             "again when you have finished transmitting.")
         : tr("The NTP sources load when the connection is complete.");
 }
 

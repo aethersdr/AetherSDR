@@ -1137,10 +1137,15 @@ void pageLoading()
     rig.page.show();
     emit rig.radio.pingReceived();
     check(rig.backend->commands.isEmpty() && !rig.tabs()->isEnabled() && !reason->isHidden()
-              && reason->text().contains(QLatin1String("transmission")),
+              && reason->text().contains(QLatin1String("was transmitting")),
           "opened while transmitting, the page sends nothing and says why");
     RadioSetupControlTestAccess::transmitting(rig.radio, false);
     emit rig.radio.pingReceived();
+    check(rig.backend->commands.isEmpty() && !rig.tabs()->isEnabled()
+              && reason->text().contains(QLatin1String("Open this page again")),
+          "the end of a transmission does not ask: that could block the radio between overs");
+    rig.page.hide();
+    rig.page.show();
     check(rig.backend->commands == QStringList{kSubscribe} && !rig.tabs()->isEnabled() && !id->isEnabled()
               && !rig.find<QPushButton>("ntpSourceSave")->isEnabled()
               && reason->text().contains(QLatin1String("about 40 seconds"))
@@ -1169,6 +1174,15 @@ void pageLoading()
     rig.page.hide();
     rig.page.show();
     check(rig.backend->commands.count(kSubscribe) == 3, "opening the page again retries");
+
+    RadioSetupControlTestAccess::replaceConnectionGeneration(rig.radio);
+    NtpSourcesTestAccess::publish(rig.radio);
+    RadioSetupControlTestAccess::transmitting(rig.radio, true);
+    emit rig.radio.pingReceived();
+    RadioSetupControlTestAccess::transmitting(rig.radio, false);
+    emit rig.radio.pingReceived();
+    check(rig.backend->commands.count(kSubscribe) == 3 && reason->text().contains(QLatin1String("was transmitting")),
+          "a reconnected page that found the radio transmitting does not ask afterwards either");
 }
 
 } // namespace

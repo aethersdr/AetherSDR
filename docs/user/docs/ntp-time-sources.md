@@ -26,7 +26,7 @@ On a FLEX-6300 running SmartSDR 4.3.16, the radio reports its sources and accept
 
 AetherSDR asks the radio for its NTP sources when you open the **Time** page, not when it connects. While it waits, the page says so and its controls are dimmed.
 
-On a radio with internet access the list appears at once. If the radio has no internet access (for example, cabled directly to a computer), the first request after the radio restarts takes about 40 seconds, and the radio doesn't respond to any other control during that time. Don't open the page for the first time in the middle of a contact. AetherSDR never asks while the radio is transmitting; the list loads when the transmission ends. While it waits for the list, AetherSDR refuses to start transmitting and says why, because the radio would act on the request late. This does not cover a microphone, footswitch or key connected to the radio, or another program connected to it.
+On a radio with internet access the list appears at once. If the radio has no internet access (for example, cabled directly to a computer), the first request after the radio restarts takes about 40 seconds, and the radio doesn't respond to any other control during that time. Don't open the page for the first time in the middle of a contact. AetherSDR never asks while the radio is transmitting. If you open the page then, it says the list was not loaded; open the page again when you have finished transmitting. While it waits for the list, AetherSDR refuses to start transmitting and says why, because the radio would act on the request late. This does not cover a microphone, footswitch or key connected to the radio, or another program connected to it.
 
 ## Using the dashboard
 
