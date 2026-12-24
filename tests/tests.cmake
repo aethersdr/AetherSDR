@@ -8955,6 +8955,12 @@ target_link_libraries(rtty_rx_model_test PRIVATE aethercore Qt6::Core)
 add_test(NAME rtty_rx_model_test COMMAND rtty_rx_model_test)
 set_tests_properties(rtty_rx_model_test PROPERTIES TIMEOUT 15)
 
+# DeepRTTY port (#7680): CTC, merger, ITA2, config and spectrogram; no model, binds no sockets.
+add_executable(deep_rtty_engine_test tests/deep_rtty_engine_test.cpp)
+target_link_libraries(deep_rtty_engine_test PRIVATE aethercore Qt6::Core)
+add_test(NAME deep_rtty_engine_test COMMAND deep_rtty_engine_test)
+set_tests_properties(deep_rtty_engine_test PROPERTIES TIMEOUT 15)
+
 add_executable(cwx_local_keyer_drift_test
     tests/cwx_local_keyer_drift_test.cpp
     src/core/CwxLocalKeyer.cpp
@@ -15039,6 +15045,14 @@ if(ORT_FOUND)
     target_link_libraries(deepcw_rx_backend_test PRIVATE aethercore Qt6::Core Qt6::Network)
     add_test(NAME deepcw_rx_backend_test COMMAND deepcw_rx_backend_test)
     set_tests_properties(deepcw_rx_backend_test PROPERTIES TIMEOUT 20)
+    add_executable(deep_rtty_rx_backend_test tests/deep_rtty_rx_backend_test.cpp)
+    target_include_directories(deep_rtty_rx_backend_test PRIVATE src tests)
+    target_link_libraries(deep_rtty_rx_backend_test PRIVATE aethercore Qt6::Core Qt6::Network)
+    add_test(NAME deep_rtty_rx_backend_test COMMAND deep_rtty_rx_backend_test)
+    set_tests_properties(deep_rtty_rx_backend_test PROPERTIES TIMEOUT 20)
+    # The demo cases through DeepRTTY, with a model already on this computer (never downloaded here).
+    add_test(NAME rtty_decoder_pcm_deeprtty_test COMMAND rtty_decoder_pcm_test deeprtty)
+    set_tests_properties(rtty_decoder_pcm_deeprtty_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
 endif()
 
 

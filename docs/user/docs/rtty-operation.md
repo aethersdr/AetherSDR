@@ -84,10 +84,30 @@ The list after **Sens** picks the receive decoder. One runs at a time, and the c
 
 - **AetherSDR** (default): AetherSDR's own decoder.
 - **fldigi**: the RTTY receiver of fldigi 4.2.13, built into AetherSDR. fldigi itself does not need to be installed or running.
+- **DeepRTTY**: a neural decoder for weak or fading signals. It decodes 45.45 baud with 170 Hz shift only, and its text comes about 2 seconds late. Not available on Intel Macs. See [DeepRTTY](#deeprtty).
 
-**Mark**, **Shift**, **Baud** and **REV** apply to both. Each decoder keeps its own **Sens**. Switching the decoder clears the text.
+**Mark**, **Shift**, **Baud** and **REV** apply to every decoder. Each decoder keeps its own **Sens**. Switching the decoder clears the text.
 
 With **fldigi** selected, a **⚙** button holds that decoder's own settings, and a label beside it shows how far its AFC (automatic frequency control) has moved from Mark. AFC follows a signal that is slightly off tune; it moves only the decoder, never the radio or the M and S lines. See [fldigi decoder settings](#fldigi-decoder-settings).
+
+#### DeepRTTY
+
+**DeepRTTY decodes only 45.45 baud with 170 Hz shift**, the usual amateur RTTY setting. For any other speed or shift, use the AetherSDR or fldigi decoder. **Mark** can have any value above 0 Hz.
+
+DeepRTTY ([e04/DeepRTTY](https://github.com/e04/DeepRTTY)) reads whole stretches of the signal at once, so it can copy stations that the other two decoders print only in pieces. That takes time:
+
+- Text appears about 2 seconds after it was sent.
+- After you tune, or change **REV** or **Mark**, it listens for about 7 seconds before the first text, and the stats bar says so. Tune first, then wait.
+- When a station finishes, wait for its last text before you tune, or change **REV** or **Mark**: text that has not appeared yet is lost. Allow about 3 seconds, or more with a longer [decode interval](#deeprtty-decoder-settings).
+- It takes some processor time, more than the other two decoders. If the stats bar keeps going back to **Listening** when you have not tuned or changed a setting, the computer may not be keeping up, and some text is lost. Choose a longer [decode interval](#deeprtty-decoder-settings).
+
+Its model is not part of the AetherSDR download. The first time you select DeepRTTY, AetherSDR downloads the model (about 14 MB) from its own published source and checks it; the stats bar shows the progress. **Cancel** stops the download, and **Retry** appears if it fails. After that the model is kept and works offline. If the stats bar shows **Model unavailable**, choose another decoder.
+
+If **Baud** or **Shift** is set to something else, the stats bar says so and no text is printed. Because the model gives no signal-to-noise figure, the bar shows how late the text is in place of the dB figure.
+
+A letter is colored by how sure the model is of it and of the last change between letters and figures before it, since one wrong change spoils everything that follows. DeepRTTY uses the usual rhythm of words and numbers as well as the tones, so on a very weak signal it can print a wrong letter that looks believable. Wait for the repeat before you trust a callsign.
+
+With the wrong **REV** it prints little or nothing.
 
 #### Starting settings
 
@@ -96,7 +116,7 @@ These suit most amateur RTTY and are the defaults. Tune so that both blocks of t
 | Setting | Start with | Change it when |
 |---|---|---|
 | **Mark** / **Shift** / **Baud** | 2125 / 170 / 45.45 | The station uses another shift or speed. |
-| **REV** | Off | The text is garbage. |
+| **REV** | Off | The text is garbage, or with DeepRTTY there is no text at all. |
 | **Sens** | 0 | Noise fills the pane. Raise it in small steps: every step hides some correct letters too. |
 | **AFC** and **Squelch** (fldigi) | Both on, squelch level 5.0 | A weak station prints nothing: lower the squelch level first. Squelch can also cut parts of a strong station, sooner at higher speeds, with quiet audio or a very clean signal: turn both off. |
 
@@ -139,8 +159,8 @@ These are the tones in the slice's audio. RTTY mode receives lower sideband, so 
 | **Baud** | **45.45**, 50, 75, 100, 110, 150, 300 | Symbol rate |
 | **REV** | On / **off** | Swap mark and space, for a station that sends mark on the lower tone. No retuning is needed. |
 | **Sens** | 0–100 (default 0) | Display squelch: hides characters the decoder is not confident about, so noise between transmissions doesn't fill the pane. 0 shows everything; 23 hides the red letters, 45 the orange ones too, and 78 keeps only the green ones. Display only — nothing is retuned. |
-| **Decoder** | **AetherSDR**, fldigi | The receive decoder. See [Choosing the decoder](#choosing-the-decoder). |
-| **⚙** | — | The fldigi decoder's own settings. Shown only while **fldigi** is selected. |
+| **Decoder** | **AetherSDR**, fldigi, DeepRTTY | The receive decoder. See [Choosing the decoder](#choosing-the-decoder). |
+| **⚙** | — | The selected decoder's own settings. Shown for **fldigi** and **DeepRTTY**. |
 | **CPY ALL** | — | Copy all decoded text to the clipboard |
 | **CLR** | — | Clear the text |
 | **✕** | — | Close the decoder pane |
@@ -161,6 +181,13 @@ These are fldigi's receive settings. Your choices are saved with the decoder.
 | **Lowercase** | On / **off** | Print the text in lowercase. |
 
 With **Squelch** off, AFC also follows noise and can drift away from Mark between transmissions. If you leave squelch off, turn **AFC** off too.
+
+### DeepRTTY decoder settings
+
+| Setting | Options | What it does |
+|---|---|---|
+| **Decode interval** | **1 s**, 2 s, 4 s | How often the last 6 seconds are decoded. A longer interval takes less processor time, and the text comes later: about 4 seconds at 2 s and 7 seconds at 4 s. 4 s is the longest, because each decode must overlap the one before it within those 6 seconds. |
+| **Unshift on space** | **On** / off | Return to letters after every space. |
 
 ### Mark frequencies
 
@@ -231,7 +258,7 @@ The **fldigi** decoder also stays idle while **Mark**, or **Mark** plus **Shift*
 
 1. Tune until both blocks of the [tuning indicator](./vfo-widget.md#tuning-indicator-cw-and-rtty) on the VFO flag are green: the tones are on the lines.
 2. Look for **LOCKED** in the decoder pane: the decoder is reading characters. If it shows **UNLOCK**, check that **Shift** and **Baud** match the signal.
-3. Read the text. If it is garbage, press **REV**: the station may be sending mark and space the other way round.
+3. Read the text. If it is garbage, press **REV**: the station may be sending mark and space the other way round. With **DeepRTTY** the wrong REV shows as little or no text and **UNLOCK**, so try **REV** there too.
 4. If you use external software, verify the DAX channel is routing audio correctly.
 
 ## See also

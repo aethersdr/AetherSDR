@@ -4529,6 +4529,8 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             this, &MainWindow::selectRttyRxBackend);
     connect(applet, &PanadapterApplet::rttyOptionsChanged,
             this, &MainWindow::onRttyOptionsChanged);
+    connect(applet, &PanadapterApplet::rttyModelActionRequested,
+            this, &MainWindow::rttyRxModelAction);
     // A callsign picked in the CW text becomes the DX call for CWX macros.
     connect(applet, &PanadapterApplet::cwCallsignPicked, this,
             [this](const QString& call) { m_radioModel.cwxModel().setDxCall(call); });

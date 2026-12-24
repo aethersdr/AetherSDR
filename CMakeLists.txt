@@ -1271,6 +1271,7 @@ set(CORE_SOURCES
     src/core/CallsignLookupService.cpp
     src/core/RttyDecoder.cpp
     src/core/FldigiRttyDemod.cpp
+    src/core/DeepRttyEngine.cpp
     src/core/VoiceSignalDetector.cpp
     src/core/SpectrogramBuffer.cpp
     src/core/SignalClassifier.cpp
@@ -3562,6 +3563,7 @@ if(ORT_FOUND)
         src/core/DeepCwEngine.cpp src/core/DeepCwEngine.h
         src/core/DeepCwCommitter.cpp src/core/DeepCwCommitter.h
         src/models/DeepCwRxBackend.cpp src/models/DeepCwRxBackend.h
+        src/models/DeepRttyRxBackend.cpp src/models/DeepRttyRxBackend.h
         src/core/CwModelAssets.cpp src/core/CwModelAssets.h)
     target_include_directories(aethercore PRIVATE "${CMAKE_SOURCE_DIR}/third_party/deepfist")
     # PUBLIC include dir: core/SignalClassifier.h includes onnxruntime under
