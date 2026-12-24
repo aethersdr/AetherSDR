@@ -8955,6 +8955,12 @@ target_link_libraries(rtty_rx_model_test PRIVATE aethercore Qt6::Core)
 add_test(NAME rtty_rx_model_test COMMAND rtty_rx_model_test)
 set_tests_properties(rtty_rx_model_test PROPERTIES TIMEOUT 15)
 
+# DeepRTTY port (#7680): CTC, merger, ITA2, config and spectrogram; no model, binds no sockets.
+add_executable(deep_rtty_engine_test tests/deep_rtty_engine_test.cpp)
+target_link_libraries(deep_rtty_engine_test PRIVATE aethercore Qt6::Core)
+add_test(NAME deep_rtty_engine_test COMMAND deep_rtty_engine_test)
+set_tests_properties(deep_rtty_engine_test PROPERTIES TIMEOUT 15)
+
 add_executable(cwx_local_keyer_drift_test
     tests/cwx_local_keyer_drift_test.cpp
     src/core/CwxLocalKeyer.cpp
