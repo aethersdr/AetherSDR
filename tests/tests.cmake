@@ -7088,6 +7088,26 @@ target_include_directories(lp500_protocol_test PRIVATE src)
 target_link_libraries(lp500_protocol_test PRIVATE Qt6::Core)
 add_test(NAME lp500_protocol_test COMMAND lp500_protocol_test)
 # Connection state through an injected HID port; no USB device is opened.
+# LP-500 / LP-700 applet's AVG and PK bars fed synthetic readings (RFC #8068).
+# Socket-free: no HID port, no meter, no radio.
+add_executable(lp500_meter_applet_test
+    tests/lp500_meter_applet_test.cpp
+    src/gui/Lp500MeterApplet.cpp
+    src/core/Lp500Protocol.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+)
+target_include_directories(lp500_meter_applet_test PRIVATE src tests)
+target_link_libraries(lp500_meter_applet_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+set_target_properties(lp500_meter_applet_test PROPERTIES AUTOMOC ON)
+add_test(NAME lp500_meter_applet_test COMMAND lp500_meter_applet_test)
+set_tests_properties(lp500_meter_applet_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(lp500_connection_test tests/lp500_connection_test.cpp)
 target_include_directories(lp500_connection_test PRIVATE src tests)
 target_link_libraries(lp500_connection_test PRIVATE aethercore Qt6::Core)
@@ -13995,6 +14015,7 @@ set(AETHER_SETTINGS_CONSUMERS
     mixer_control_availability_test
     unified_title_bar_test
     amp_applet_test
+    lp500_meter_applet_test
     container_manager_test
     container_nesting_test
     workspace_canvas_widget_test

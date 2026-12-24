@@ -109,12 +109,14 @@ QLabel* makeInfoLabel(QWidget* parent)
     return lbl;
 }
 
-// Caption, number, bar: the AVG, PK and SWR rows share one shape.
-QHBoxLayout* makeGaugeRow(const QString& caption, QLabel* value, HGauge* gauge)
+// Caption, number, bar: the AVG, PK and SWR rows share one shape. The caption
+// is returned so refreshLabels() can dim it with the rest of the row.
+QHBoxLayout* makeGaugeRow(const QString& caption, QLabel* value, HGauge* gauge, QLabel** capOut)
 {
     auto* cap = new QLabel(caption, value->parentWidget());
     cap->setFixedWidth(24);
     ThemeManager::instance().applyStyleSheet(cap, kInfoStyle);
+    *capOut = cap;
     auto* row = new QHBoxLayout;
     row->setSpacing(4);
     row->addWidget(cap);
@@ -158,18 +160,18 @@ Lp500MeterApplet::Lp500MeterApplet(QWidget* parent)
     m_pwrGauge = new HGauge(0.0f, kInitialFullScaleW, kInitialFullScaleW, "", "",
                             powerTicks(kInitialFullScaleW), this);
     m_pwrGauge->setAccessibleName(tr("Average power"));
-    vbox->addLayout(makeGaugeRow(tr("AVG"), m_pwrValue, m_pwrGauge));
+    vbox->addLayout(makeGaugeRow(tr("AVG"), m_pwrValue, m_pwrGauge, &m_avgCaption));
 
     m_peakValue = makeValueLabel(QStringLiteral("—"), this);
     m_peakGauge = new HGauge(0.0f, kInitialFullScaleW, kInitialFullScaleW, "", "",
                              powerTicks(kInitialFullScaleW), this);
     m_peakGauge->setAccessibleName(tr("Peak power"));
-    vbox->addLayout(makeGaugeRow(tr("PK"), m_peakValue, m_peakGauge));
+    vbox->addLayout(makeGaugeRow(tr("PK"), m_peakValue, m_peakGauge, &m_peakCaption));
 
     m_swrValue = makeValueLabel(QStringLiteral("—"), this);
     m_swrGauge = new HGauge(kSwrMin, kSwrMax, kSwrRed, "", "", swrTicks(), this, kSwrAmber);
     m_swrGauge->setAccessibleName(tr("Standing wave ratio"));
-    vbox->addLayout(makeGaugeRow(tr("SWR"), m_swrValue, m_swrGauge));
+    vbox->addLayout(makeGaugeRow(tr("SWR"), m_swrValue, m_swrGauge, &m_swrCaption));
 
     auto* grid = new QGridLayout;
     grid->setHorizontalSpacing(10);
@@ -220,6 +222,7 @@ Lp500MeterApplet::Lp500MeterApplet(QWidget* parent)
 void Lp500MeterApplet::setReading(const Lp500::Reading& reading)
 {
     m_reading = reading;
+    m_hasReading = true;
     applyFullScale(reading.fullScaleW);
     m_pwrGauge->setValue(static_cast<float>(reading.avgW));
     m_pwrGauge->setExternalPeak(static_cast<float>(markerWatts(reading)));
@@ -253,6 +256,7 @@ void Lp500MeterApplet::setConnected(bool connected)
     m_connected = connected;
     if (!connected) {
         m_reading = Lp500::Reading{};
+        m_hasReading = false;
         m_dataFlowing = false;
         m_pwrGauge->setValueImmediate(0.0f);
         m_pwrGauge->setExternalPeak(0.0f);
@@ -319,7 +323,8 @@ void Lp500MeterApplet::refreshLabels()
     m_pwrGauge->setAccessibleDescription(tr("%1 average, %2 peak, of %3 full scale")
         .arg(wattsText(r.avgW), wattsText(markerWatts(r)), Lp500::wattsLabel(m_fullScaleW)));
     m_peakValue->setText(wattsText(markerWatts(r)));
-    m_peakGauge->setAccessibleDescription(isPeakHold(r)
+    // A default Reading has mode 0 (Peak Hold), so "held" waits for a real one.
+    m_peakGauge->setAccessibleDescription(m_hasReading && isPeakHold(r)
         ? tr("%1 held peak, of %2 full scale")
               .arg(wattsText(markerWatts(r)), Lp500::wattsLabel(m_fullScaleW))
         : tr("%1 peak, of %2 full scale")
@@ -338,6 +343,9 @@ void Lp500MeterApplet::refreshLabels()
 
     for (QLabel* l : {m_modeLabel, m_peakLabel, m_rangeLabel, m_channelLabel}) {
         l->setAccessibleName(l->text());
+        tm.applyStyleSheet(l, live ? kInfoStyle : kInfoDimStyle);
+    }
+    for (QLabel* l : {m_avgCaption, m_peakCaption, m_swrCaption}) {
         tm.applyStyleSheet(l, live ? kInfoStyle : kInfoDimStyle);
     }
     // Over full scale: the bar is pinned, so the number carries the warning.

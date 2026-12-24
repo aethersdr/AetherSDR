@@ -45,6 +45,9 @@ private:
     QLabel* m_pwrValue{nullptr};
     QLabel* m_peakValue{nullptr};
     QLabel* m_swrValue{nullptr};
+    QLabel* m_avgCaption{nullptr};
+    QLabel* m_peakCaption{nullptr};
+    QLabel* m_swrCaption{nullptr};
     QLabel* m_statusPill{nullptr};
     QLabel* m_sourceLabel{nullptr};
     QLabel* m_modeLabel{nullptr};
@@ -56,6 +59,7 @@ private:
 
     Lp500::Reading m_reading;
     int m_fullScaleW{0};
+    bool m_hasReading{false};  // a report has arrived since the meter connected
     bool m_connected{false};
     bool m_dataFlowing{false};
 

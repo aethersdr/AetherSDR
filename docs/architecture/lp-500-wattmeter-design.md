@@ -170,10 +170,15 @@ mode (5.4 W).
 `[0..1]` is the meter's latched peak. At key-down the tune carrier overshoots:
 the peak word read 30 (6.0 W) while the average word was still 0 and rose to
 27 (5.4 W) over about 1.5 s. `[0..1]` caught the 30 and kept it after the
-carrier dropped, for about 2 s in Tune, about 4.5 s in Average and until the
-next reset in Peak Hold. That is the 6.0 W the meter showed in Peak Hold while
-the applet showed 5.4 W average. In the first capture, `[1]` = `0x28` (8.0 W)
-is the same latch: `[8]` was 0, Peak Hold, throughout that capture.
+carrier dropped. That is the 6.0 W the meter showed in Peak Hold while the
+applet showed 5.4 W average. In the first capture, `[1]` = `0x28` (8.0 W) is
+the same latch: `[8]` was 0, Peak Hold, throughout that capture.
+
+The latch clears on its own a few seconds after the carrier drops, in every
+mode: about 2 s in Tune and about 4.5 s in Average in that session, and about
+5 s in Peak Hold in a later one on an LP-700 (Range Auto on 25 W, a carrier of
+about 20 W), timed both off the applet's PK bar and off the meter through
+LP-700-Server. Peak Hold does not keep the value until the next carrier.
 
 The applet shows the mode, and in Peak Hold its peak marker, PK bar and readout
 use the larger of `[0..1]` and the live peak, so they match the meter's display.
