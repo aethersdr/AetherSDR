@@ -150,6 +150,7 @@ private:
     void startLeadIn();
     void startSending();
     void paceTick();
+    void beginDraining();
     void finish(Outcome outcome, const QString& reason);
     // Runs fn after ms unless this transmission has ended meanwhile.
     void after(int ms, void (GeneratedAudioTransmitter::*fn)());

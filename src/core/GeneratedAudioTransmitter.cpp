@@ -221,18 +221,7 @@ void GeneratedAudioTransmitter::paceTick()
         return;
 
     if (m_offset >= m_pcm.size()) {
-        m_paceTimer.stop();
-        setPhase(Phase::Draining);
-        // Unkey only after the audio has left: the barrier is queued behind
-        // every block, then the backend reports what it still holds.
-        if (!m_route->finishAudio(m_generation)) {
-            abort(QStringLiteral("Could not queue the end-of-audio barrier."));
-            return;
-        }
-        QTimer::singleShot(m_timing.finishWaitMs, this, [this, gen = m_generation] {
-            if (gen == m_generation && m_phase == Phase::Draining)
-                abort(QStringLiteral("The end of the transmitted audio was not confirmed."));
-        });
+        beginDraining();
         return;
     }
 
@@ -248,6 +237,22 @@ void GeneratedAudioTransmitter::paceTick()
     const QByteArray chunk = m_pcm.mid(m_offset, n);
     m_offset += n;
     m_route->sendAudio(chunk);
+}
+
+void GeneratedAudioTransmitter::beginDraining()
+{
+    m_paceTimer.stop();
+    setPhase(Phase::Draining);
+    // Unkey only after the audio has left: the barrier is queued behind
+    // every block, then the backend reports what it still holds.
+    if (!m_route->finishAudio(m_generation)) {
+        abort(QStringLiteral("Could not queue the end-of-audio barrier."));
+        return;
+    }
+    QTimer::singleShot(m_timing.finishWaitMs, this, [this, gen = m_generation] {
+        if (gen == m_generation && m_phase == Phase::Draining)
+            abort(QStringLiteral("The end of the transmitted audio was not confirmed."));
+    });
 }
 
 void GeneratedAudioTransmitter::onAudioFinished(quint64 token, int drainMs)
