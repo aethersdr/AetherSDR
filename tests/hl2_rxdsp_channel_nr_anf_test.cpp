@@ -66,11 +66,13 @@ struct Rig {
     std::vector<float> left;
     bool collecting = false;
     long clock = 0;
+    double scale = 1.0;   // multiplies both the carrier and the noise
     std::mt19937 rng{12345};
     std::normal_distribution<float> gauss{0.0f, static_cast<float>(kNoiseSigma)};
     bool withTone = true;
+    float meterDbfs = -400.0f;   // WDSP's S-meter (after the bandpass), last reading
 
-    Rig()
+    explicit Rig(double levelScale = 1.0) : scale(levelScale)
     {
         std::string err;
         const bool ok = dsp.configure(config(), &err);
@@ -84,31 +86,34 @@ struct Rig {
                 left.push_back(pcm[i]);   // interleaved L,R; the mono panel makes L == R
             }
         });
+        QObject::connect(&dsp, &Hl2RxDsp::meterUpdate, &dsp,
+                         [this](float dbfs) { meterDbfs = dbfs; });
     }
 
-    void feedSeconds(int seconds)
+    void feedSeconds(double seconds)
     {
-        const std::size_t total = static_cast<std::size_t>(seconds) * kFs;
+        const auto total = static_cast<std::size_t>(seconds * kFs);
         for (std::size_t off = 0; off < total; off += kEp6BlockSamples) {
             const std::size_t n = std::min<std::size_t>(kEp6BlockSamples, total - off);
             std::vector<std::complex<float>> blk(n);
             for (std::size_t i = 0; i < n; ++i) {
                 const double ph = 2.0 * kPi * kToneHz * static_cast<double>(clock++) / kFs;
                 const double a = withTone ? kToneAmplitude : 0.0;
-                blk[i] = std::complex<float>(static_cast<float>(a * std::cos(ph)) + gauss(rng),
-                                             static_cast<float>(-a * std::sin(ph)) + gauss(rng));
+                blk[i] = std::complex<float>(
+                    static_cast<float>(scale * (a * std::cos(ph) + gauss(rng))),
+                    static_cast<float>(scale * (-a * std::sin(ph) + gauss(rng))));
             }
             dsp.processIqBlock(blk);
         }
     }
 
-    Reading read()
+    Reading read(double settleSeconds = kSettleSeconds, double measureSeconds = kMeasureSeconds)
     {
         collecting = false;
-        feedSeconds(kSettleSeconds);
+        feedSeconds(settleSeconds);
         left.clear();
         collecting = true;
-        feedSeconds(kMeasureSeconds);
+        feedSeconds(measureSeconds);
         collecting = false;
         Reading r;
         if (left.empty()) {
@@ -165,7 +170,9 @@ int main(int argc, char** argv)
         std::printf("ANF on: tone %+.1f dB, noise %+.1f dB\n", db(on.tone / base.tone),
                     db(on.noise / base.noise));
         check(db(on.tone / base.tone) < -15.0, "ANF takes the carrier down by more than 15 dB");
-        check(db(on.noise / base.noise) > -6.0, "and leaves the noise within 6 dB");
+        // Both directions: a diverged ANF leaves the carrier partly notched but
+        // adds its own error to the noise (+17 dB with a 1e-30 floor alone).
+        check(std::abs(db(on.noise / base.noise)) < 6.0, "and leaves the noise within 6 dB");
 
         rig.dsp.setAutoNotch(false, Hl2RxDsp::kDefaultAnfLevel);
         const Reading off = rig.read();
@@ -174,7 +181,7 @@ int main(int argc, char** argv)
     }
 
     // ANR: the noise goes down, the carrier survives; off restores the noise.
-    // Measured at the default level: noise -6.9 dB, SNR +6.6 dB; the 3 dB bars
+    // Measured at the default level: noise -6.8 dB, SNR +6.6 dB; the 3 dB bars
     // leave room for WDSP's per-open buffer phase (#5629).
     {
         Rig rig;
@@ -191,6 +198,49 @@ int main(int argc, char** argv)
         const Reading off = rig.read();
         std::printf("NR off again: noise %+.1f dB\n", db(off.noise / base.noise));
         check(std::abs(db(off.noise / base.noise)) < 1.0, "NR off restores the noise within 1 dB");
+    }
+
+    // A weak signal adapts as fast as a strong one. ANR and ANF sit ahead of
+    // the AGC (RXA position 0), so they see the raw input level, and their LMS
+    // step is normalized by the delay line's energy. -121 dBFS is what the
+    // ANAN S-meter shows as S1 (-121 dBm) at 0 dB attenuation (its dBFS-to-dBm
+    // offset is an uncalibrated 0), and S1 on an HL2 with the LNA at +3 dB
+    // (full scale is +3 dBm less the LNA gain). There
+    // 64 taps' worth of energy is about 3e-11, below an absolute floor of 1e-10,
+    // which cut the step about fivefold: 2 s in, ANF had taken the carrier down
+    // only 10 dB (44 dB at any higher level) and ANR still held it 5 dB under.
+    // AetherSDR patch 27 normalizes by the current sample's energy instead, so
+    // the readings here match the strong-signal ones.
+    {
+        constexpr double kWeakToneDbfs = -121.0;
+        const double scale = std::pow(10.0, kWeakToneDbfs / 20.0) / kToneAmplitude;
+        Reading weakBase;
+        {
+            Rig rig(scale);
+            weakBase = rig.read(1.0, 1.0);
+            std::printf("weak baseline: S-meter %.1f dBFS, tone %.3g noise %.3g\n",
+                        rig.meterDbfs, weakBase.tone, weakBase.noise);
+            check(std::abs(rig.meterDbfs - kWeakToneDbfs) < 1.0,
+                  "the weak carrier reads -121 dBFS on WDSP's S-meter");
+        }
+        {
+            Rig rig(scale);
+            rig.dsp.setAutoNotch(true, Hl2RxDsp::kDefaultAnfLevel);
+            const Reading on = rig.read(2.0, 0.5);
+            std::printf("weak ANF, 2 s in: tone %+.1f dB\n", db(on.tone / weakBase.tone));
+            check(db(on.tone / weakBase.tone) < -25.0,
+                  "2 s in, ANF takes a -121 dBFS carrier down by more than 25 dB");
+        }
+        {
+            Rig rig(scale);
+            rig.dsp.setNoiseReduction(true, Hl2RxDsp::kDefaultNrLevel);
+            const Reading on = rig.read(1.5, 0.5);
+            std::printf("weak NR, 1.5 s in: tone %+.1f dB, noise %+.1f dB\n",
+                        db(on.tone / weakBase.tone), db(on.noise / weakBase.noise));
+            check(db(on.tone / weakBase.tone) > -2.0,
+                  "1.5 s in, NR keeps a -121 dBFS carrier within 2 dB");
+            check(db(on.noise / weakBase.noise) < -3.0, "and lowers its noise by more than 3 dB");
+        }
     }
 
     // A rebuild opens a new WDSP channel; both requests have to land in it.

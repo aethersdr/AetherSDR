@@ -557,23 +557,61 @@ band.
 
 Drop this if upstream guards the zero-width segment itself.
 
-## Patch 27 — the ANR and ANF step normalization keeps a 1e-10 floor
+## Patch 27 — the ANR and ANF step normalization includes the current sample
 
 Files: `upstream/anr.c`, `upstream/anf.c`.
 
-`xanr()` and `xanf()` compute `inv_sigp = 1.0 / (sigma + 1e-10);`, the value
-2.11 used, instead of 2.2.0's `1e-30`.
+`xanr()` and `xanf()` compute
+`inv_sigp = 1.0 / (sigma + d[in_idx] * d[in_idx] + 1e-30);` instead of 2.2.0's
+`1.0 / (sigma + 1e-30)`: the sample being predicted joins the delay line's
+energy in the normalization.
 
-Why: while the delay line still holds the channel's start-up ramp, `sigma` is
-tiny, so with a 1e-30 floor the normalized LMS step grows by about 1e20 and the
-filter diverges: `w[0]` reached −11.2 after one block and ANR output was 12
-times its input. With 1e-10 the results match 2.11: ANF takes a tone down by
-73.2 dB, and NR lowers noise by 6.8 dB for a +6.6 dB SNR gain.
+Why: behind a minimum-phase bandpass (the HL2's voice-mode receive filter, 8192
+taps), the filter's output starts abruptly. For the first samples the delay line
+holds values at FFT-rounding level while `d[in_idx]` is already at full scale,
+so with the 1e-30 floor alone one update drives the weights far out and the
+leakage takes tens of seconds to bring them back. In
+`hl2_rxdsp_channel_nr_anf_test`, 2.2.0's form leaves NR raising the noise by
+15.1 dB and ANF adding 17.4 dB of its own error. With the current sample
+included, the step is bounded relative to the signal while the weights are
+still near zero, at any level. In steady state the extra term is one sample
+against 64 taps' worth of energy, so the normalization is practically
+unchanged. ANF takes the tone down by 60.8 dB, and NR lowers the noise by 6.8 dB
+for a +6.6 dB SNR gain.
 
-Covered by `hl2_rxdsp_channel_nr_anf_test`.
+The patch used to restore 2.11's absolute floor, `sigma + 1e-10`. That fixed
+the divergence but brought back the slow weak-signal adaptation 2.2.0 removed
+(Appendix G §16.1.5): ANR and ANF sit ahead of the AGC (RXA position 0), and
+AetherSDR feeds WDSP the radio's normalized IQ with no gain ahead of them. With
+64 taps, 1e-10 slows the step once the I-rail RMS falls below about 1.25e-6:
+when the whole passband, noise included, reads below about −115 dBFS on WDSP's
+S-meter. The receivers that run RXA ANR/ANF are the HL2 (NR and ANF), the ANAN
+(NR only) and the RTL (NR and ANF); KiwiSDR audio does not pass through WDSP.
+Where S1 (−121 dBm) lands:
 
-Drop this if upstream restores a floor that keeps the step bounded during
-start-up.
+- HL2: full scale is +3 dBm less the LNA gain (−12 to +48 dB), so S1 reads
+  −104 dBFS at the default +20 dB, where the floor costs nothing measurable
+  (the readings at −100 dBFS match the fix's). It crosses −115 dBFS at an LNA
+  gain of about +9 dB and reads −136 dBFS at −12 dB;
+- ANAN: −121 dBFS at 0 dB attenuation. That uses the backend's dBFS-to-dBm
+  offset of 0, an uncalibrated placeholder, so it is what AetherSDR's S-meter
+  shows as S1, not a measured mapping;
+- RTL: far above the floor. By arithmetic, not measurement, 8-bit quantization
+  noise alone in a 2.4 kHz slice of a 2.4 MHz capture keeps the delay line's
+  energy about 3,000 times above 1e-10.
+
+At −121 dBFS, 1e-10 cut the step about fivefold. Two seconds after ANF was
+turned on, it had taken the carrier down only 9.9 dB (44.4 dB with this form),
+and NR still held the carrier 5.1 dB under for the first 1.5 s. The fix is
+level-independent: from −90 to −130 dBFS its readings are identical.
+
+Covered by `hl2_rxdsp_channel_nr_anf_test`. With 2.2.0's 1e-30 the
+strong-signal NR, ANF-noise and rebuild checks fail. With 1e-10 the -121 dBFS
+checks fail.
+
+Reported upstream as TAPR/OpenHPSDR-wdsp #12, which proposes this change. Drop
+this when upstream bounds the step during a minimum-phase onset without an
+absolute floor; re-run the test's −121 dBFS checks against whatever it chooses.
 
 ## Host portability and allocation accounting
 
