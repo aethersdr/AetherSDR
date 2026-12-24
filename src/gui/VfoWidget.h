@@ -351,7 +351,6 @@ public:
     void setRadeSynced(bool synced);
     void setRadeSnr(float snrDb);
     void setRadeFreqOffset(float hz);
-    void setRadeCallsign(const QString& callsign);
 #endif
 
 Q_SIGNALS:
@@ -914,8 +913,7 @@ private:
 
 #if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
     QLabel*  m_radeStatusLabel{nullptr};   // freq row: "RADE ●" badge only
-    QWidget* m_radeInfoRow{nullptr};        // info row: callsign + SNR + offset
-    QLabel*  m_radeCallsignLabel{nullptr};  // hidden until EOO received
+    QWidget* m_radeInfoRow{nullptr};        // info row: SNR + offset
     QLabel*  m_radeSnrLabel{nullptr};       // "12dB" or "---"
     QLabel*  m_radeOffsetLabel{nullptr};    // "+125Hz" — hidden when no data
     bool     m_radeActive{false};

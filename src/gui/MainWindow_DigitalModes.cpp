@@ -452,12 +452,9 @@ void MainWindow::refreshRttyDecodeState()
 
 
 #ifdef AETHER_ENABLE_RADE_V2
-// RAD2 activates from the MODE, not from a button, which is the whole difference
-// from V1. V1 needs a `radeActivated` toggle because the slice's real mode is DIGU
-// and something has to say "and also run the modem". Here the mode IS the
-// statement, so selecting RAD2 from any surface (our combos, another client, a
-// profile load, TCI) starts the codec, and so does a slice that arrives in RAD2,
-// which reports no change of mode.
+// RAD2 activates from the MODE, not from a button. Selecting RAD2 from any
+// surface (our combos, another client, a profile load, TCI) starts the codec,
+// and so does a slice that arrives in RAD2, which reports no change of mode.
 void MainWindow::followRadeV2Mode(const SliceModel* slice)
 {
     if (!m_radeV2 || !slice) { return; }
@@ -555,7 +552,6 @@ void MainWindow::onRadeV2Disengaged(int sliceId)
         if (auto* vfo = sw->vfoWidget(sliceId)) {
             disconnect(m_radeV2.get(), nullptr, vfo, nullptr);
             vfo->setRadeSynced(false);
-            vfo->setRadeCallsign(QString());
             vfo->setRadeActive(false);
         }
     }

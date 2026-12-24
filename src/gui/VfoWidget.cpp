@@ -1189,7 +1189,7 @@ void VfoWidget::buildUI()
     root->addWidget(m_captureStatusLabel);
 
 #if defined(HAVE_RADE) || defined(HAVE_RADE_V2)
-    // ── RADE info row: [callsign] [SNR] [offset] [stretch] ──────────────
+    // ── RADE info row: [SNR] [offset] [stretch] ──────────────
     // Hidden when RADE inactive; appears below frequency, above S-meter.
     {
         m_radeInfoRow = new QWidget;
@@ -1204,12 +1204,6 @@ void VfoWidget::buildUI()
         const QString infoStyle =
             "QLabel { color: #8090a0; font-size: 10px;"
             " background: transparent; border: none; padding: 0; margin: 0; }";
-
-        m_radeCallsignLabel = new QLabel;
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_radeCallsignLabel, "QLabel { color: {{color.accent}}; font-size: 10px; font-weight: bold;"
-            " background: transparent; border: none; padding: 0; margin: 0; }");
-        m_radeCallsignLabel->hide();
-        infoLayout->addWidget(m_radeCallsignLabel);
 
         m_radeSnrLabel = new QLabel("---");
         m_radeSnrLabel->setStyleSheet(infoStyle);
@@ -7937,7 +7931,6 @@ void VfoWidget::setRadeActive(bool on, const QString& label)
             AetherSDR::ThemeManager::instance().applyStyleSheet(m_radeSnrLabel, "QLabel { color: {{color.text.secondary}}; font-size: 10px;"
                 " background: transparent; border: none; padding: 0; margin: 0; }");
             m_radeOffsetLabel->hide();
-            m_radeCallsignLabel->hide();
         }
     }
     relayoutToCurrentContent();
@@ -7954,10 +7947,6 @@ void VfoWidget::setRadeSynced(bool synced)
             " background: transparent; border: none; padding: 0; margin: 0; }");
         m_radeSnrLabel->setText("---");
         m_radeOffsetLabel->hide();
-    } else {
-        // New sync acquired \u2014 clear callsign from previous transmission
-        m_radeCallsignLabel->setText({});
-        m_radeCallsignLabel->hide();
     }
 }
 
@@ -7978,18 +7967,6 @@ void VfoWidget::setRadeFreqOffset(float hz)
     const QString sign = (hz >= 0) ? "+" : "";
     m_radeOffsetLabel->setText(QString("%1%2Hz").arg(sign).arg(static_cast<int>(hz)));
     m_radeOffsetLabel->show();
-}
-
-void VfoWidget::setRadeCallsign(const QString& callsign)
-{
-    if (!m_radeCallsignLabel) return;
-    if (callsign.isEmpty()) {
-        m_radeCallsignLabel->setText({});
-        m_radeCallsignLabel->hide();
-    } else {
-        m_radeCallsignLabel->setText(callsign);
-        m_radeCallsignLabel->show();
-    }
 }
 #endif
 

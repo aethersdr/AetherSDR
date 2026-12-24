@@ -1432,7 +1432,7 @@ MainWindow::MainWindow(QWidget* parent)
             m_audio->setCwKeyDown(down);   // keys audible + recorder sidetone
     });
     // Monitor owns a dedicated QAudioSink in pull mode — no
-    // feedDecodedSpeech routing, no timer pacing.  Keeps playback
+    // RX-buffer routing, no timer pacing.  Keeps playback
     // glitch-free on macOS/Windows where QTimer jitter was starving
     // the shared RX sink.
     // Live RX leaves the sink while the monitor is recording or playing, so the
