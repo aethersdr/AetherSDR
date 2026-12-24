@@ -58,8 +58,8 @@ int main(int argc, char** argv)
     model.releaseDaxChannel(3, PanadapterStream::DaxConsumer::Bridge);
     model.releaseAllDaxChannels(PanadapterStream::DaxConsumer::Bridge);
 
-    // Range is the caller's business (the RADE path gates on 1..4); the seam's
-    // one job is that a missing stream is not a crash.
+    // Range is the caller's business; the seam's one job is that a missing
+    // stream is not a crash.
     check(!model.acquireDaxChannel(0, PanadapterStream::DaxConsumer::Tci),
           "channel 0 declines with no stream");
 
