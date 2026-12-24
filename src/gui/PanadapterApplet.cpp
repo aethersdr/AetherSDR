@@ -1404,6 +1404,8 @@ void PanadapterApplet::setRttyBackendState(const QString& status, const QString&
     m_rttyModelAction->setVisible(preparing || canRetry);
     m_rttyModelAction->setText(preparing ? tr("Cancel") : tr("Retry"));
     m_rttyModelAction->setToolTip(preparing ? tr("Cancel model preparation") : tr("Retry model preparation"));
+    // The accessible name is fixed, so the description says which of the two it does (docs/a11y.md).
+    m_rttyModelAction->setAccessibleDescription(m_rttyModelAction->toolTip());
     m_rttyStatsLabel->setToolTip(!detail.isEmpty() ? detail : delayNote.isEmpty() ? QString()
         : tr("DeepRTTY prints text some seconds after it was sent. It gives no signal-to-noise figure."));
     if (!status.isEmpty()) { showRttyBackendStatus(); }
