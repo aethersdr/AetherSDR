@@ -320,7 +320,7 @@ re-vendor.
 4. **Upstream `cmake/BuildOpus.cmake` is NOT used.** It fetches Opus over the
    network at configure time. AetherSDR builds the same release from a vendored
    copy of its tarball
-   (`third_party/opus-rade`, via `third_party/radae/cmake/BuildOpus.cmake`) so
+   (`third_party/opus-rade`, via `third_party/opus-rade/cmake/BuildOpus.cmake`) so
    builds stay offline and reproducible. The V2 build reuses that same script —
    Opus is one shared dependency, not one per codec version. Upstream's copy is
    retained here for reference only.
@@ -567,17 +567,16 @@ cache, so it will start reporting as soon as an ARM list exists.
 
 ### macOS universal is refused, not unimplemented
 
-`ENABLE_RADE_V2` with `BUILD_OSX_UNIVERSAL` now stops at configure with an
+`ENABLE_RADE_V2` with a universal macOS build stops at configure with an
 explanatory `FATAL_ERROR`. A universal build compiles each source **once** with
 two `-arch` flags and **one** include path, while the two per-architecture Opus
 builds generate two different `config.h` files with different arch macros. No
 single directory serves both, so this needs per-architecture compilation of the
 RADE sources rather than a wider include path.
 
-It is unreachable in any supported configuration — `ENABLE_RADE_V2` forces
-`ENABLE_RADE=OFF`, `BUILD_OSX_UNIVERSAL` is set only inside the V1 block, and
-`macos-dmg.yml` builds each architecture on its own native runner — so only a
-hand-passed `-DBUILD_OSX_UNIVERSAL=ON` reaches it. Before the guard existed that
+No supported configuration reaches it: `macos-dmg.yml` builds each architecture
+on its own native runner. Two entries in `CMAKE_OSX_ARCHITECTURES` do, and so
+does a hand-passed `-DBUILD_OSX_UNIVERSAL=ON`. Before the guard existed that
 combination configured and built quietly against mosquitto's `config.h` with
 `arch = 0`.
 

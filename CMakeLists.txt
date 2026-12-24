@@ -609,7 +609,7 @@ if(AETHER_BUILD_RADE_V1 AND EXISTS "${RADE_DIR}/src/rade_api.h")
     if(APPLE AND CMAKE_OSX_ARCHITECTURES MATCHES "x86_64.*arm64|arm64.*x86_64")
         set(BUILD_OSX_UNIVERSAL ON)
     endif()
-    include(${RADE_DIR}/cmake/BuildOpus.cmake)
+    include(${CMAKE_SOURCE_DIR}/third_party/opus-rade/cmake/BuildOpus.cmake)
     set(RADE_SOURCES
         ${RADE_DIR}/src/rade_api_nopy.c
         ${RADE_DIR}/src/rade_dsp.c
@@ -701,7 +701,7 @@ if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
         ${CMAKE_COMMAND}
         -DOPUS_SRC=<SOURCE_DIR>
         -P ${RADE_V2_DIR}/cmake/PatchOpusForV2.cmake)
-    include(${RADE_DIR}/cmake/BuildOpus.cmake)
+    include(${CMAKE_SOURCE_DIR}/third_party/opus-rade/cmake/BuildOpus.cmake)
 
     # -- Opus CPU dispatch for the vendored RADE V2 sources -----------------
     # Every V2 rade_c source opens with an UNCONDITIONAL #include "config.h"
@@ -746,11 +746,9 @@ if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
     # and ExternalProject_Get_Property below would fail with CMake's own
     # "is not an external project" error, naming neither the cause nor the fix.
     #
-    # Unreachable by any supported configuration: with ENABLE_RADE_V2 on,
-    # AETHER_BUILD_RADE_V1 is OFF above (ENABLE_RADE itself is left as set), so
-    # the V1 block does not run and BUILD_OSX_UNIVERSAL is set only inside it,
-    # and macos-dmg.yml builds each architecture on its own native runner. It is
-    # reachable only by passing -DBUILD_OSX_UNIVERSAL=ON by hand.
+    # No supported configuration gets here: macos-dmg.yml builds each
+    # architecture on its own native runner. Two entries in
+    # CMAKE_OSX_ARCHITECTURES do, and so does BUILD_OSX_UNIVERSAL by hand.
     #
     # And it cannot simply be implemented. A universal compile is ONE clang
     # invocation carrying two -arch flags and ONE include path, while the two
@@ -759,9 +757,9 @@ if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
     # compilation of the RADE sources, not a wider include path. Failing here
     # with a reason is the honest outcome; before this block existed the same
     # configuration built quietly against mosquitto's config.h with arch = 0.
-    if(APPLE AND BUILD_OSX_UNIVERSAL)
+    if(APPLE AND (BUILD_OSX_UNIVERSAL OR CMAKE_OSX_ARCHITECTURES MATCHES ";"))
         message(FATAL_ERROR
-            "ENABLE_RADE_V2 with BUILD_OSX_UNIVERSAL is not supported. A "
+            "ENABLE_RADE_V2 with a universal macOS build is not supported. A "
             "universal build compiles each source once for both architectures "
             "with a single include path, but Opus generates a separate config.h "
             "per architecture and the vendored RADE V2 sources include it "
