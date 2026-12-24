@@ -116,12 +116,20 @@ private slots:
         peer.send("login: ");
         QTRY_COMPARE(peer.received, QByteArray("N0CALL\r\n"));
 
+        auto* silence = client.findChild<QTimer*>(QStringLiteral("silenceTimer"));
+        QVERIFY(silence);
+        QVERIFY(silence->isActive());
+        QCOMPARE(silence->interval(), 5 * 60 * 1000);
         for (int round = 1; round <= 3; ++round) {
             peer.received.clear();
             expireSilence(client);
             QTRY_COMPARE(peer.received, QByteArray("sh/time\r\n"));
+            QVERIFY2(silence->isActive(), "no deadline for the answer");
+            QCOMPARE(silence->interval(), 60 * 1000);
             peer.send("Unknown command\r\n");
             QTRY_COMPARE(lines.count(), round);
+            QVERIFY2(silence->isActive(), "data does not restart the silence check");
+            QCOMPARE(silence->interval(), 5 * 60 * 1000);
         }
         QVERIFY(client.isConnected());
         QCOMPARE(drops.count(), 0);
