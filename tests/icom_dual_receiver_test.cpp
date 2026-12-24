@@ -996,6 +996,65 @@ void testMoxReleaseAfterAtu(std::uint8_t model, bool keyBeforeTunerStatus)
           "MOX off after an ATU cycle unkeys the radio");
 }
 
+void testMoxReleaseWhileAtuPending(std::uint8_t model, bool startRefused)
+{
+    using Access = IcomCivBackendTestAccess;
+    RadioModel radio;
+    if (!radio.rebuildBackendForTest(QStringLiteral("icom"))) {
+        check(false, "Icom pending ATU test backend builds");
+        return;
+    }
+    auto& backend = static_cast<IcomCivBackend&>(*radio.backend());
+    Access::prepare(backend, model);
+    Access::inject(backend, {0x25, 0, 0, 0, 0x10, 0x14, 0});
+    Access::inject(backend, {0x26, 0, 0x01, 0, 1});
+    Access::inject(backend, {0x0f, 0});
+    Access::inject(backend, {0x1c, 0, 0});
+    Access::clearCommands(backend);
+
+    const auto tunerStart = cmdSetTuner(0x50, 0x02);
+    const auto tunerRead = cmdReadTuner(0x50);
+    const TxCoordinator::Producer panel = radio.registerTxProducer();
+    check(radio.requestProducerAtu(panel.request(), true), "pending ATU start is accepted");
+    Access::pump(backend);
+    check(Access::inFlight(backend, tunerStart) && Access::sent(backend, tunerStart),
+          "pending ATU start is on the wire");
+    if (startRefused) {
+        Access::inject(backend, {0xfa});
+        check(radio.transmitModel().atuStatus() == ATUStatus::Fail,
+              "a refused ATU start reports failure");
+        Access::clearCommands(backend);
+        Access::linkTick(backend);
+        Access::pump(backend);
+        check(Access::inFlightAny(backend, tunerRead),
+              "a refused ATU start still asks for the tuner state");
+        Access::inject(backend, {0xfa});
+        Access::clearCommands(backend);
+        Access::linkTick(backend);
+        check(!Access::sentOrQueued(backend, tunerRead),
+              "a refused tuner read after a refused start ends the every-tick read");
+    } else {
+        Access::inject(backend, {0x1c, 1, 2});
+        check(radio.transmitModel().atuStatus() == ATUStatus::InProgress,
+              "the ATU cycle is in progress");
+    }
+
+    Access::clearCommands(backend);
+    const TxCoordinator::Request press = panel.request();
+    check(radio.requestProducerPttOn(press, TransmitModel::PttSource::Mox), "MOX is accepted");
+    Access::pump(backend);
+    check(Access::sentOrQueued(backend, cmdSetPtt(0x50, true)), "MOX keys the radio");
+    Access::inject(backend, {0x1c, 0, 1});
+    Access::clearCommands(backend);
+    radio.requestProducerPttOff(press, TransmitModel::PttSource::Mox);
+    Access::pump(backend);
+    check(Access::sentOrQueued(backend, cmdSetPtt(0x50, false)),
+          startRefused ? "MOX off after a refused ATU start unkeys the radio"
+                       : "MOX off during a pending ATU cycle unkeys the radio");
+    Access::inject(backend, {0x1c, 0, 0});
+    check(!radio.transmitModel().isTransmitting(), "the model leaves transmit on MOX off");
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
@@ -1007,6 +1066,8 @@ int main(int argc, char** argv)
         testCwTransmitReceiver(model);
         testMoxReleaseAfterAtu(model, false);
         testMoxReleaseAfterAtu(model, true);
+        testMoxReleaseWhileAtuPending(model, false);
+        testMoxReleaseWhileAtuPending(model, true);
     }
     checkLanOutputStartup();
     checkLanOutputReconnect();

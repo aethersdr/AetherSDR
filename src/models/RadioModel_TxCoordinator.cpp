@@ -133,7 +133,9 @@ bool RadioModel::producerRequestHasWork(const TxCoordinator::Request& request) c
     }
     if (intent.pending()) { return true; }
     if ((intent.isActivity(TxActivity::Mox) || intent.isActivity(TxActivity::CwPtt))
-        && hasOtherPttHolds(operation, intent)) {
+        && (hasOtherPttHolds(operation, intent)
+            || m_txCoordinator.hasOtherIntents(operation, intent,
+                                               static_cast<unsigned>(TxActivity::Atu), false))) {
         // This contributor has handed back its hold. Any remaining carrier
         // belongs to a compatible contributor, not to its finished watchdog.
         return false;
@@ -803,8 +805,7 @@ bool RadioModel::hasOtherPttHolds(const TxCoordinator::Operation& operation,
     // only rides an already-held carrier; swallowing MOX-off for it strands
     // the latch because its eventual key-up/text drain never releases MOX.
     constexpr unsigned kHoldingActivities = static_cast<unsigned>(TxActivity::Mox)
-        | static_cast<unsigned>(TxActivity::CwPtt) | static_cast<unsigned>(TxActivity::Tune)
-        | static_cast<unsigned>(TxActivity::Atu);
+        | static_cast<unsigned>(TxActivity::CwPtt) | static_cast<unsigned>(TxActivity::Tune);
     return m_txCoordinator.hasOtherIntents(operation, excluded, kHoldingActivities, false);
 }
 

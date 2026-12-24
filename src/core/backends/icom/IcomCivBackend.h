@@ -567,6 +567,7 @@ private:
     bool m_transmitFrequencyCheck = false;
     bool m_xfcReleaseRequired = false;
     bool m_tunerStatusPending = false;
+    bool m_tunerStartRefused = false;
     int m_tunerPollsToSkip = 0;
     std::optional<bool> m_pendingPttIntent;
     qint64 m_pendingPttAnchorMs = 0;

@@ -1267,6 +1267,7 @@ void IcomCivBackend::disconnectRadio()
     m_transmitFrequencyCheck = false;
     m_xfcReleaseRequired = false;
     m_tunerStatusPending = false;
+    m_tunerStartRefused = false;
     m_tunerPollsToSkip = 0;
     m_radioDialLocked.reset();
     m_nrEnableSent = m_nbEnableSent = m_anfEnableSent = m_mnEnableSent = -1;
@@ -3143,10 +3144,17 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
     const bool tunerReadNg = frame.isNg() && m_civScheduler.awaitingRead("tuner");
     const IcomCivScheduler::Observation observation =
         m_civScheduler.observe(frame, frameAtMs);
-    if (tunerReadNg && observation == IcomCivScheduler::Observation::Accepted
-        && !m_tunerStatusPending) {
-        m_tunerPollsToSkip = kTunerRetrySlots - 1;
+    if (tunerReadNg && observation == IcomCivScheduler::Observation::Accepted) {
+        if (m_tunerStartRefused) {
+            m_tunerStartRefused = false;
+            m_tunerStatusPending = false;
+        } else if (!m_tunerStatusPending) {
+            m_tunerPollsToSkip = kTunerRetrySlots - 1;
+        }
     }
+    const bool refusedAtuStart = frame.isNg() && !tunerReadNg && m_tunerStatusPending
+        && observation == IcomCivScheduler::Observation::Accepted
+        && m_civScheduler.stats().lastCompletedKey == "tuner";
     if (recoveryFrequencyCandidate
         && observation != IcomCivScheduler::Observation::Stale) {
         qCInfo(lcIcomLink)
@@ -3207,6 +3215,14 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
                       "other receiver already holds.");
         }
         emit configurationWarning(why);
+    }
+
+    if (refusedAtuStart) {
+        qCWarning(lcIcomTx) << "radio refused the antenna tuner start (CI-V FA)";
+        m_tunerStartRefused = true;
+        TransmitDelta refused;
+        refused.atuStatusRaw = QStringLiteral("TUNE_FAIL");
+        emit transmitChanged(refused);
     }
 
     if (frame.isNg() && observation == IcomCivScheduler::Observation::Accepted) {
@@ -4483,6 +4499,7 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             }
             m_tunerPollsToSkip = 0;
             m_tunerStatusPending = frame.data.front() == 0x02;
+            m_tunerStartRefused = false;
             const int v = frame.data[0];
             TransmitDelta t;
             if (m_frequencyHz > 0)
@@ -6490,6 +6507,7 @@ bool IcomCivBackend::sendTunerCommandIfSupported(bool start, const TxCoordinator
     }
     m_tunerPollsToSkip = 0;
     m_tunerStatusPending = start;
+    m_tunerStartRefused = false;
     sendUserCommand(cmdSetTuner(m_session->civAddress(),
                                 start ? 0x02 : 0x00), TxCoordinator::Command{operation, start, completion,
                                     TxCoordinator::Command::ReplayGroup::Atu});
