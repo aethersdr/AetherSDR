@@ -1600,6 +1600,24 @@ The tune rows, and some of the overs with a tail, were taken on other bands and 
 the radio itself is covered by a unit test only. One 4.5 s case remains unexplained: an over
 cancelled as it began, on a development build that was not kept.
 
+### 10.25 First two-way contact with freedv-gui 3.0.0, and first Linux run on air (2026-12-24)
+
+One station running FreeDV GUI 3.0.0, on 14.236 MHz, 17:16 to 17:21 UTC: FLEX-8400, a Linux build of the feature branch
+(Debian 13, GCC 16.2) from before V1 was removed. Four overs from us, of 6.4, 38.2, 25.1 and 8.8 s,
+alternated with three from the other station. Taken from the app's logs and FreeDV Reporter except
+where noted. The other station's software is from our operator: it had left FreeDV Reporter before
+its version was looked up, and AetherSDR does not log the versions Reporter sends.
+
+| Question | Result |
+|---|---|
+| Is voice good both ways? | Yes, by both operators' accounts; not logged. The other operator reported no issues with our over. Ours heard their audio as perfect, with no AGC pops: a listening result for §10.22, not a measurement |
+| How strong were we there? | By the other operator's own reading, +15 dB at first, fading to 0, then 10. Both operators put that down to fading. The Reporter figures below do not show the +15 or the 10 |
+| Are callsigns decoded both ways? | Yes. The other station decoded ours in two of our four overs: 34 reports, SNR 0 dB median, 4 dB best. We decoded theirs in all three of its overs |
+| Who else decoded us? | 19 stations sent 735 reports |
+| Does the end of the over work here? | Yes, in all four overs. The tail completed before unkey, and the radio was ready 12–24 ms after the transmit-off command. No failed sends |
+
+**Not shown:** whether the far end detected our end-of-over.
+
 ## 11. Fidelity and licensing
 
 **Fidelity.** The waveform transport is 24 kHz complex float32, the same as V1's internal audio
@@ -1712,12 +1730,12 @@ changes, and it is not evidence for or against a build change.
 - Done during development on 4.2.20.41343: the return path's bandwidth and latency; TX linearity at
   1 W and at 63 W; sideband sense; `tx_filter` ignored; transmission validated off air (§10).
 - Done on air, 2026-12-22: a FreeDV net, with the callsign decoded both ways (§10.23).
+- Done on air, 2026-12-24: a voice contact both ways with freedv-gui 3.0.0, from Linux (§10.25).
 
 **Owed before the PR leaves draft:**
 
-1. **On-air interop with freedv-gui 3.0.0**, the part still open. The callsign is done both ways
-   (§10.23). Owed: a voice contact both ways with a station known to run 3.0.0, which also closes
-   §16 Q11, and the far end detecting our end-of-over.
+1. **On-air interop with freedv-gui 3.0.0**, the part still open: the far end detecting our
+   end-of-over. Voice and callsign are done both ways (§10.23, §10.25).
 2. **Two clients on one radio**, and an abrupt reconnect of one client (§16 Q6).
 3. **Done:** recalling a `RAD2` memory before registration (S2), tested for AetherSDR's own bank and
    tried on a radio for the radio's own memories (§10.12).
@@ -1854,9 +1872,8 @@ Numbered as cited from the code; closed questions keep their numbers.
 10. **LSB.** FreeDV allows LSB where regulations require it. This work registers on `DIGU` only. A
     second registration on `DIGL` is possible but would add a second mode to the list. Closed: wait
     for an operator who needs it (RFC ruling).
-11. **Opus interop.** **Open, narrowed.** AetherSDR and FreeDV now build the same Opus release, so
-    no version difference is left (§11). The callsign works both ways on air with freedv-gui 3.0.0
-    (§10.23), but it does not pass through Opus; the voice contact owed in §13 closes this.
+11. **Opus interop.** Closed. AetherSDR and FreeDV build the same Opus release (§11), and voice works
+    both ways on air with freedv-gui 3.0.0 (§10.25).
 12. **SmartLink.** Closed: not supported, by choice (§6 decision 11). The evidence for that
     choice, measured 2026-12-22 on the FLEX-8400 (fw 4.3.19.42208) with a test build that lifted the
     gate and connected over SmartLink through a full-tunnel VPN, receive only:
