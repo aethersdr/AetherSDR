@@ -72,11 +72,33 @@ The M/S lines appear only in **RTTY** mode. A DIGL slice shows the normal carrie
 
 When the selected slice is in **RTTY**, a decoder pane opens below the waterfall and shows the decoded text (Baudot/ITA2, with LTRS/FIGS shift tracking). Its controls are listed under [Decoder controls](#decoder-controls).
 
-The stats bar updates about twice a second. Its level bar and **LOCKED** / **UNLOCK** follow how cleanly recent characters were received: a full bar and LOCKED on a clean copy, an empty bar and UNLOCK when nothing is being decoded, a steady carrier included. LOCKED means the decoder is receiving clean characters, not that the text is right. If the text is garbage, press **REV**. The dB figure compares the two tones over the same characters, so it depends on the shift as well as the signal: a clean copy reads about 6 dB at 170 Hz and 45.45 baud, about 3 dB at 85 Hz and about 9 dB at 850 Hz. Each letter is colored by how cleanly it was received: green, yellow, orange, then red. Baud, REV and Sens are remembered. Mark and Shift are not: they are the slice's mark and shift, which the radio holds, and a new slice starts at a 170 Hz shift. When you select an RTTY slice on another panadapter, its decoder uses your latest **Baud**, **REV** and **Sens** settings.
+The stats bar updates about twice a second. Its level bar and **LOCKED** / **UNLOCK** follow how cleanly recent characters were received: a full bar and LOCKED on a clean copy, an empty bar and UNLOCK when nothing is being decoded, a steady carrier included. LOCKED means the decoder is receiving clean characters, not that the text is right. If the text is garbage, press **REV**. The dB figure compares the two tones over the same characters, so it depends on the shift as well as the signal: with the AetherSDR decoder a clean copy reads about 6 dB at 170 Hz and 45.45 baud, about 3 dB at 85 Hz and about 9 dB at 850 Hz, and with the fldigi decoder about 14 dB at each of them. Each letter is colored by how cleanly it was received: green, yellow, orange, then red. Green means clean and red means doubtful, not wrong: on a strong signal many red letters are still right. A clean letter can also be wrong, for example after a missed shift between letters and figures. On a signal too weak to read, the colors tell you nothing. Baud, REV and Sens are remembered. Mark and Shift are not: they are the slice's mark and shift, which the radio holds, and a new slice starts at a 170 Hz shift. When you select an RTTY slice on another panadapter, its decoder uses your latest **Baud**, **REV** and **Sens** settings.
 
 <img src="/img/screens/rtty-decoder-pane.png" width="1226" alt="The bottom of a zoomed panadapter in RTTY mode. Under the waterfall, the decoder pane's control row reads RTTY, (selected slice), Mark: 2125, Shift: 170, Baud: 45.45, a REV button, a Sens slider, a green tuning bar with a lock status, and CPY ALL, CLR and close buttons, above an empty text area." />
 
 *The RTTY decoder pane under the waterfall, with Sens raised to about 38.*
+
+#### Choosing the decoder
+
+The list after **Sens** picks the receive decoder. One runs at a time, and the choice is remembered.
+
+- **AetherSDR** (default): AetherSDR's own decoder.
+- **fldigi**: the RTTY receiver of fldigi 4.2.13, built into AetherSDR. fldigi itself does not need to be installed or running.
+
+**Mark**, **Shift**, **Baud** and **REV** apply to both. Each decoder keeps its own **Sens**. Switching the decoder clears the text.
+
+With **fldigi** selected, a **⚙** button holds that decoder's own settings, and a label beside it shows how far its AFC (automatic frequency control) has moved from Mark. AFC follows a signal that is slightly off tune; it moves only the decoder, never the radio or the M and S lines. See [fldigi decoder settings](#fldigi-decoder-settings).
+
+#### Starting settings
+
+These suit most amateur RTTY and are the defaults. Tune so that both blocks of the [tuning indicator](./vfo-widget.md#tuning-indicator-cw-and-rtty) are green, then change one setting at a time.
+
+| Setting | Start with | Change it when |
+|---|---|---|
+| **Mark** / **Shift** / **Baud** | 2125 / 170 / 45.45 | The station uses another shift or speed. |
+| **REV** | Off | The text is garbage. |
+| **Sens** | 0 | Noise fills the pane. Raise it in small steps: every step hides some correct letters too. |
+| **AFC** and **Squelch** (fldigi) | Both on, squelch level 5.0 | A weak station prints nothing: lower the squelch level first. Squelch can also cut parts of a strong station, sooner at higher speeds, with quiet audio or a very clean signal: turn both off. |
 
 #### Which audio is decoded
 
@@ -117,9 +139,28 @@ These are the tones in the slice's audio. RTTY mode receives lower sideband, so 
 | **Baud** | **45.45**, 50, 75, 100, 110, 150, 300 | Symbol rate |
 | **REV** | On / **off** | Swap mark and space, for a station that sends mark on the lower tone. No retuning is needed. |
 | **Sens** | 0–100 (default 0) | Display squelch: hides characters the decoder is not confident about, so noise between transmissions doesn't fill the pane. 0 shows everything; 23 hides the red letters, 45 the orange ones too, and 78 keeps only the green ones. Display only — nothing is retuned. |
+| **Decoder** | **AetherSDR**, fldigi | The receive decoder. See [Choosing the decoder](#choosing-the-decoder). |
+| **⚙** | — | The fldigi decoder's own settings. Shown only while **fldigi** is selected. |
 | **CPY ALL** | — | Copy all decoded text to the clipboard |
 | **CLR** | — | Clear the text |
 | **✕** | — | Close the decoder pane |
+
+### fldigi decoder settings
+
+These are fldigi's receive settings. Your choices are saved with the decoder.
+
+| Setting | Options | What it does |
+|---|---|---|
+| **AFC** | **On** / off | Follow a signal that is slightly off tune. Turning it off puts the decoder back on Mark. |
+| **AFC speed** | Slow, **Normal**, Fast | How quickly AFC follows. |
+| **Squelch** | **On** / off | Print nothing while the signal is below the squelch level. |
+| **Squelch level** | 0–100 (default 5.0) | How far the two tones must stand out from what lies between them, on fldigi's own scale. |
+| **Decode** | **Both tones**, Mark only, Space only | Use one tone when the other is faded or covered by interference. With one tone gone, correct letters can still show red with UNLOCK, so keep **Sens** at 0. |
+| **Unshift on space** | **On** / off | Return to letters after every space. |
+| **Figures** | **US-TTY**, ITA2 | Which punctuation set to print. |
+| **Lowercase** | On / **off** | Print the text in lowercase. |
+
+With **Squelch** off, AFC also follows noise and can drift away from Mark between transmissions. If you leave squelch off, turn **AFC** off too.
 
 ### Mark frequencies
 
@@ -178,12 +219,15 @@ The pane opens only for a selected slice in RTTY mode, and closing it with **✕
 The decoder is printing noise while it has no lock.
 
 1. Raise **Sens** on the decoder bar. Noise decodes as mostly red and orange letters, which 45 hides.
+2. With the **fldigi** decoder, check that **Squelch** is on in its **⚙** menu.
 
 ### Audio sounds like two alternating tones but no decode
 
 The tones are not on the M and S lines, or the decoder settings don't match the signal.
 
 The built-in decoder stays idle while **Mark** is 0 Hz. It resumes automatically when **Mark** is above 0 Hz.
+
+The **fldigi** decoder also stays idle while **Mark**, or **Mark** plus **Shift**, is above 3900 Hz. Use the **AetherSDR** decoder there.
 
 1. Tune until both blocks of the [tuning indicator](./vfo-widget.md#tuning-indicator-cw-and-rtty) on the VFO flag are green: the tones are on the lines.
 2. Look for **LOCKED** in the decoder pane: the decoder is reading characters. If it shows **UNLOCK**, check that **Shift** and **Baud** match the signal.

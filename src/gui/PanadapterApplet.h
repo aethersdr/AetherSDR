@@ -4,6 +4,7 @@
 #include "CwDecodeTextRun.h"
 
 #include <QPoint>
+#include <QVariantMap>
 #include <QWidget>
 
 class QComboBox;
@@ -121,6 +122,10 @@ public:
     // character (#5028).  Confidence is max(mark,space)/(mark+space), so it
     // lives in [0.5, 1.0]; the slider maps 0..100 onto 0.50..0.95.
     float rttyConfThreshold() const;
+    // Show the selected receive decoder and its Sens, without emitting rttyEngineChanged.
+    void  setRttyBackend(const QString& backend);
+    // How far the selected decoder's AFC has moved from Mark (fldigi).
+    void  setRttyOffset(float hz);
 
     QSize sizeHint() const override { return {800, 316}; }
 
@@ -157,6 +162,8 @@ signals:
     void rttyMarkHzChanged(int hz);
     void rttyShiftHzChanged(int hz);
     void rttyBaudChanged(float baud);
+    void rttyEngineChanged(const QString& backend);
+    void rttyOptionsChanged(const QString& backend, const QVariantMap& options);
     void rttyReverseChanged(bool rev);
     void rttyPanelCloseRequested();
 
@@ -259,6 +266,14 @@ private:
     QSlider*      m_rttySensSlider{nullptr};
     bool          m_rttySensUnsaved{false};
     void          restoreRttyBaudAndReverse();
+    QString       m_rttySensBackend;   // whose Sens the slider shows
+    QComboBox*    m_rttyEngineCombo{nullptr};
+    QPushButton*  m_rttyOptionsBtn{nullptr};
+    QLabel*       m_rttyAfcLabel{nullptr};
+    float         m_rttyAfcOffset{0.0f};
+    QVariantMap   rttyOptions() const;   // the selected decoder's: saved over its defaults
+    void          refreshRttyOptionsControls();
+    void          showRttyOptionsMenu();
     void          flushRttySens();
 };
 

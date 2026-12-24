@@ -3364,9 +3364,9 @@ void MainWindow::wireRxDemodAudioSinks()
     connect(m_rttyAudio.get(), &DecoderAudioModel::routeStatusChanged,
             this, &MainWindow::refreshRttyInputStatus);
     connect(m_rttyAudio.get(), &DecoderAudioModel::pcmReady,
-            &m_rttyDecoder, &RttyDecoder::feedPcmBlock);
+            &m_rttyDecoder, &RttyRxModel::feedPcmBlock);
     connect(m_rttyAudio.get(), &DecoderAudioModel::sourceReset,
-            &m_rttyDecoder, &RttyDecoder::resetInput);
+            &m_rttyDecoder, &RttyRxModel::resetInput);
 }
 
 // TX VITA-49 packets → the registered PanadapterStream socket. Flex-only (the
