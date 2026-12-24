@@ -599,7 +599,15 @@ void noiseMitigationFollowsLicense()
     const auto every = [&buttons](const QStringList& names, const std::function<bool(QPushButton*)>& test) {
         return std::ranges::all_of(names, [&](const QString& name) { return test(buttons.value(name)); });
     };
-    const auto live = [](QPushButton* b) { return b->isEnabled() && !b->toolTip().contains("SmartSDR+"); };
+    const auto live = [](QPushButton* b) { return b->isEnabled() && !b->toolTip().contains("not licensed"); };
+    const auto requirement = [](QPushButton* b) {
+        return QStringList{"NRS", "RNN", "NRF"}.contains(b->text())
+            ? QStringLiteral("\nAvailable on FLEX-8000 (BigBend) and Aurora series only, with SmartSDR+.")
+            : QStringLiteral("\nAvailable on all Flex Radios with SmartSDR+.");
+    };
+    check(every(licensed, [&](QPushButton* b) { return b->toolTip().endsWith(requirement(b)); })
+        && every(basic, [](QPushButton* b) { return !b->toolTip().contains("SmartSDR+"); }),
+        "each licensed filter's help names the radios and license it needs");
     const QString nrlTip = buttons.value("NRL")->toolTip();
 
     RadioModelSliceLifecycleTestAccess::forgetLicense(f.radio);
@@ -611,9 +619,10 @@ void noiseMitigationFollowsLicense()
     check(slider->isEnabled(), "the NRL level is available before the radio reports the entitlement");
     f.commands.clear();
     RadioModelSliceLifecycleTestAccess::license(f.radio, "0");
-    check(every(licensed, [](QPushButton* b) {
+    check(every(licensed, [&](QPushButton* b) {
         return !b->isEnabled() && !b->isHidden() && b->toolTip() == b->accessibleDescription()
-            && b->toolTip().startsWith(b->text() + " ") && b->toolTip().contains("SmartSDR+");
+            && b->toolTip().startsWith(b->text() + " ") && b->toolTip().contains("not licensed")
+            && b->toolTip().endsWith(requirement(b));
     }), "without entitlement the six filters stay visible, dimmed, with an accessible SmartSDR+ reason");
     check(every(basic, live), "NR, NB and ANF ignore the entitlement");
     check(!slider->isEnabled() && slider->accessibleDescription() == buttons.value("NRL")->toolTip()
