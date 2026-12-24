@@ -75,8 +75,9 @@ refuse further publication from retired streams. `RadioModel` retires them befor
 backend teardown and uses the same guarded PCM bindings for production and test
 injection. No new backend-family decision is introduced.
 
-Flex and the other radio backends use the model relay for speaker playback.
-The simulator alone feeds the engine directly. The normalized
+Flex queues the same block independently for model and device delivery.
+The simulator connects directly to the engine. Other backends use the
+model relay for speaker playback. The normalized
 `rxDemodAudioReady` bus remains a separate subscriber for recording/CW/RTTY. Per-slice
 TCI/AetherClock, Flex DAX/RADE and concurrent Kiwi routes retain their attribution.
 Every production route uses the typed signals. `PanadapterStream`'s byte-valued

@@ -752,7 +752,7 @@ private:
     // Every stream-bound sink lives in one of these; a new one added here is
     // automatically re-bound after a Flex->HL2->Flex swap.
     void wireRxDemodAudioSinks();             // MainWindow_Session.cpp
-    bool backendFeedsEngineDirectly();        // MainWindow_Session.cpp
+    bool m_relaySpeakerPlayback{true};
     // Who is asking; see RxPlaybackMuteOwners.h. A plain bool would let
     // whichever producer finished first unmute under the others.
     RxPlaybackMuteOwners m_rxPlaybackMuters;

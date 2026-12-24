@@ -718,7 +718,7 @@ void MainWindow::wireDiscovery()
     // MainWindow or a backend that may have been replaced in the meantime.
     connect(&m_radioModel, &RadioModel::backendAudioFrameReady,
             this, [this](const PcmFrame& frame) {
-        if (m_audio && !backendFeedsEngineDirectly()) {
+        if (m_audio && m_relaySpeakerPlayback) {
             m_audio->postSpeakerFrame(frame);
         }
     });
@@ -3263,13 +3263,6 @@ void MainWindow::wireCatPorts()
     // PcAudioEnabled, which gates only remote_audio_rx. (#1071, #1331)
 #endif
 
-}
-
-bool MainWindow::backendFeedsEngineDirectly()
-{
-    // Demo is already bound in wireBackendSeam(). Other backend-owned
-    // mixes, including HL2 and Flex, still need the model relay.
-    return dynamic_cast<SimBackend*>(m_radioModel.backend()) != nullptr;
 }
 
 // The RX-audio taps that listen ALONGSIDE the speaker: the QSO recorder and the

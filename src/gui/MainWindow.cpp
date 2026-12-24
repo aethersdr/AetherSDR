@@ -7829,22 +7829,16 @@ void MainWindow::wireBackendSeam(IRadioBackend* backend)
 {
     if (!backend)
         return;
-    // Connections to a PRIOR backend are already gone — Qt drops a connection when
-    // either endpoint is destroyed, and RadioModel destroys the old backend before
-    // building the new one (teardownBackend/setupBackend on a family switch).
-    //
-    // We still disconnect explicitly before each connect below, so this helper is
-    // idempotent even if called twice for the SAME live backend. That matters
-    // because doubling audioFrameReady → feedAudioData makes the engine consume at
-    // double rate — the audible scratchy buzz this branch already had to fix once —
-    // and Qt::UniqueConnection cannot protect the lambda connects at all.
+    // One device feed. Demo uses its direct connection. A backend with a
+    // dedicated playback queue replaces the model relay, preserving the
+    // model's separate pre-mute recorder and decoder taps.
     disconnect(backend, &IRadioBackend::audioFrameReady, m_audio, nullptr);
-
-    // Only Demo uses this direct path. All other mixes reach the engine
-    // through the model relay in MainWindow_Session.cpp.
     if (dynamic_cast<SimBackend*>(backend) != nullptr) {
+        m_relaySpeakerPlayback = false;
         connect(backend, &IRadioBackend::audioFrameReady,
                 m_audio, &AudioEngine::feedPcmFrame);
+    } else {
+        m_relaySpeakerPlayback = !backend->bindSpeakerPlayback(m_audio->speakerPlayback());
     }
 
     wirePureSignalApplet(backend);

@@ -688,6 +688,12 @@ void PanadapterStream::unregisterWfStream(quint32 streamId)
     restartStreamSequence(streamId);
 }
 
+void PanadapterStream::setSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue> playback)
+{
+    QMutexLocker lock(&m_statsMutex);
+    m_playback = std::move(playback);
+}
+
 void PanadapterStream::selectSpeakerStream(quint32 id)
 {
     QMutexLocker lock(&m_statsMutex);
@@ -1737,6 +1743,16 @@ void PanadapterStream::publishLegacyAudio(const QByteArray& pcm)
 {
     if (const auto frame = m_pcmProducer.legacyStereo24(pcm)) {
         if (m_speaker) {
+            // Display rendering can stall the owner for several packets.
+            // Both independent queues retain the very same revocable block.
+            std::shared_ptr<SpeakerFrameQueue> playback;
+            {
+                QMutexLocker lock(&m_statsMutex);
+                playback = m_playback.lock();
+            }
+            if (playback) {
+                playback->push(*frame);
+            }
             m_speaker->push(*frame);
         } else {
             emit pcmFrameReady(*frame);

@@ -17,6 +17,7 @@
 
 #include <map>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <variant>
 
@@ -67,6 +68,8 @@
 #include "core/backends/TxAudioSource.h"
 
 namespace AetherSDR {
+
+class SpeakerFrameQueue;
 
 // Borrowed handle returned by autoRfGainControl(); see AutoRfGainControl.h.
 class IAutoRfGainControl;
@@ -386,6 +389,11 @@ public:
     // The model has reconciled an allocation or restored status with this
     // client's identity. Zero retires the selection, including queued samples.
     virtual void selectReceiveAudioStream(quint32) {}
+
+    // A producer with its own clock can deliver to the bounded device queue
+    // independently of UI scheduling. True replaces model-relayed playback
+    // only. All backend signals still originate on the owner thread.
+    virtual bool bindSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue>) { return false; }
 
     // ---- connection lifecycle ----
     // Model-owned identity handoff for feature-document owners. A backend

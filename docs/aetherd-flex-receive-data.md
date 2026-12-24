@@ -13,7 +13,7 @@ Repeated confirmation preserves the cursor. A new UDP binding also starts
 a new epoch. Identical late packets after numeric ID reuse cannot be
 distinguished on the wire.
 
-The worker and desktop each post at most one wake, draining up to eight
+The model and device queues each post at most one wake, draining up to eight
 blocks per turn. Each queue keeps at most 32 blocks, 128 KiB of retained
 sample storage and 100 ms of audio. This accommodates a 90 ms concealment
 block or 18 typical 128-frame blocks at 24 kHz. Oldest complete blocks
@@ -21,8 +21,11 @@ leave first on overflow. Both queues enforce the same 100 ms age limit
 from PCM production, independent of network loss and display traffic.
 
 The backend publishes the original frames on its owner thread. Recording
-and decoding observe the mix before playback mute. Muting clears pending
-playback and resuming excludes older frames still on the first hop. This
+and decoding observe the mix before playback mute. The same blocks reach
+an optional device queue independently so a busy display cannot stall
+the speaker. The worker holds only a weak queue reference. It neither
+touches the device nor emits an off-thread backend signal. Muting clears
+pending playback and resuming excludes older blocks. This
 cannot recall samples already accepted by the device. Client recording
 on Flex still requires PC Audio, even with independent Line Out demand.
 

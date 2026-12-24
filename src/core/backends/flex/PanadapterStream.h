@@ -74,6 +74,7 @@ public:
                               std::shared_ptr<FlexReceiveData> receiveData = {},
                               std::shared_ptr<SpeakerFrameQueue> speaker = {});
     void selectSpeakerStream(quint32 streamId);
+    void setSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue> playback);
     ~PanadapterStream() override;
 
     // Initialize socket and timer connections on the network thread.
@@ -272,6 +273,7 @@ private:
     // Selection and producer rotation share the reorder lock. Generation
     // checks also cover packets detached by a reorder timeout.
     std::shared_ptr<SpeakerFrameQueue> m_speaker;
+    std::weak_ptr<SpeakerFrameQueue> m_playback;
     quint32 m_speakerId{};
     bool m_speakerRestart{};
     void restartSpeakerBinding();

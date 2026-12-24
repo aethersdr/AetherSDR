@@ -74,6 +74,37 @@ void limits()
     queue->close();
 }
 
+void slowConsumer()
+{
+    QObject owner;
+    PcmProducer source;
+    source.start();
+    now = 0;
+    QVector<quint64> delivered;
+    std::shared_ptr<SpeakerFrameQueue> queue;
+    queue = std::make_shared<SpeakerFrameQueue>(&owner, [&](const PcmFrame& frame) {
+        delivered.append(frame.firstSample());
+        if (delivered.size() == 1) {
+            // While the sink is busy the producer fills the queue. Re-enter
+            // push during consumption to also check that it holds no lock.
+            for (int i = 0; i < 40; ++i) {
+                queue->push(source.produce(QVector<float>(2)).value());
+            }
+            check(queue->stats().wakes == 1, "producer shares the current wake");
+        }
+    }, clockNs);
+    queue->push(source.produce(QVector<float>(2)).value());
+    drain(owner);
+    check(queue->stats().wakes == 2 && queue->stats().overflow == 8 && delivered.size() == 8,
+          "the slow sink keeps a single bounded continuation");
+    for (int i = 0; i < 4; ++i) {
+        drain(owner);
+    }
+    check(delivered.size() == 33 && delivered[0] == 0 && delivered[1] == 9 && delivered.last() == 40,
+          "arrivals during a callback cannot strand the newest block");
+    queue->close();
+}
+
 void lifetime()
 {
     QObject owner;
@@ -135,6 +166,7 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     limits();
+    slowConsumer();
     lifetime();
     return failures ? 1 : 0;
 }

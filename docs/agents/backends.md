@@ -250,16 +250,18 @@ and Demo's synthetic lifecycle retain their distinct existing routes.
 
 ## In-process audio and spectrum — one route each
 
-The mixed speaker feed uses `IRadioBackend::audioFrameReady`. Flex selects
-the owned stream after an allocation or restored status. Its UDP decoder
-publishes to a bounded queue on the backend owner thread. The model relays
-the same frames to playback and to the recorder/decoder bus. DAX and IQ
-remain separate. See [Flex receive data](../aetherd-flex-receive-data.md).
+The mixed speaker feed uses `IRadioBackend::audioFrameReady` on the owner
+thread. Flex selects the owned stream after allocation or restored status.
+Its UDP decoder posts one revocable frame to independent model and device
+queues. Only the model queue publishes the signal. Recording and decoding
+observe the model before playback mute. DAX and IQ remain separate.
+See [Flex receive data](../aetherd-flex-receive-data.md).
 
-Demo alone feeds `AudioEngine::feedPcmFrame` directly in `wireBackendSeam()`.
-The desktop relay skips Demo via `backendFeedsEngineDirectly()`. Flex and HL2
-both own their speaker audio and still need that relay. A second path would
-duplicate playback. Client recording policy depends on whether the feed
+Use exactly one device route. In `wireBackendSeam()` a successful
+`bindSpeakerPlayback()` replaces model-relayed playback. Flex uses this
+to avoid waiting for display rendering. Demo alone connects directly to
+`AudioEngine::feedPcmFrame`. Other backends, including HL2, need the
+model relay. Client recording policy depends on whether the feed
 requires PC Audio, independently of which backend supplies the frames.
 
 Spectrum has one producer and one path: `spectrumFrameReady` is consumed by
@@ -440,8 +442,9 @@ uses monotonic receipt time, while public observation timestamps remain UTC.
 
 RadioModel reads Flex transport telemetry from the backend cache. UDP delivery
 counters are separate from VITA sequence loss and do not confirm a TCP ping.
-Native spectrum/synthesized-waterfall routing and Flex audio/DAX/IQ remain on
-their existing paths. Details and limits: [Flex receive data](../aetherd-flex-receive-data.md).
+Flex speaker audio uses independent queues for playback and model delivery.
+DAX, IQ and native spectrum/synthesized-waterfall routing remain separate.
+See [Flex receive data](../aetherd-flex-receive-data.md) for the delivery limits.
 
 ### Engine boundary ratchet — EB3 (vendor includes)
 

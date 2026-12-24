@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <utility>
 
 #include <QDateTime>
 #include <QHash>
@@ -163,7 +164,18 @@ FlexBackend::FlexBackend(QObject* parent)
 
 void FlexBackend::selectReceiveAudioStream(quint32 streamId)
 {
+    // A late allocation or status cannot reopen the independent device
+    // path during teardown. Zero must always revoke, even in the destructor.
+    if (streamId && (!isConnected() || connectionClosing())) {
+        streamId = 0;
+    }
     m_panStream->selectSpeakerStream(streamId);
+}
+
+bool FlexBackend::bindSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue> playback)
+{
+    m_panStream->setSpeakerPlayback(std::move(playback));
+    return true;
 }
 
 FlexBackend::~FlexBackend()

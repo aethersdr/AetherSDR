@@ -15,8 +15,8 @@
 namespace AetherSDR {
 
 // Bound work before posting to Qt. Only the wake crosses the event queue.
-// Both hops use the original production time, so the second cannot renew a
-// delayed block's lifetime. The receiver closes the queue before teardown.
+// Every consumer uses the original PCM timestamp, even after a model relay.
+// The receiver closes the queue before teardown.
 class SpeakerFrameQueue final : public std::enable_shared_from_this<SpeakerFrameQueue> {
 public:
     using Consume = std::function<void(const PcmFrame&)>;

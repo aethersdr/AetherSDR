@@ -835,6 +835,7 @@ public:
 
     // Thread-safe input from the model owner. Device work stays on this
     // object's thread and the delivery queue outlives a reentrant close.
+    std::weak_ptr<SpeakerFrameQueue> speakerPlayback() const { return m_speakerQueue; }
     void postSpeakerFrame(const PcmFrame& frame);
     void setSpeakerPlaybackMuted(bool muted);
 

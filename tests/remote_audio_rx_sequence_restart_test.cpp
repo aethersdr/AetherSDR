@@ -14,6 +14,7 @@
 #include "FlexCommandTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
+#include "core/SpeakerFrameQueue.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/flex/RadioConnection.h"
@@ -195,6 +196,50 @@ void headlessSpeaker()
     report("readoption starts fresh and removal stops both taps",
            mix.size() == 4 && demod.size() == 4 && mix[3].firstSample() == 0
            && mix[3].stream() != mix[0].stream() && !mix[3].current());
+    // A device consumer may drain while the backend owner is stalled.
+    // Both bindings survive setup re-entry without duplicating delivery.
+    QObject device;
+    QList<PcmFrame> played;
+    auto playback = std::make_shared<SpeakerFrameQueue>(&device, [&](const PcmFrame& frame) {
+        played.append(frame);
+    });
+    report("the device queue replaces relayed playback",
+           radio.backend()->bindSpeakerPlayback(playback) && radio.backend()->bindSpeakerPlayback(playback));
+    status(QStringLiteral("0x12345678"));
+    VitaSequenceLossLogTestAccess::feedMix(*radio.panStream(), 0x04000008, 0);
+    QCoreApplication::sendPostedEvents(&device);
+    report("playback does not wait for the model", played.size() == 1 && mix.size() == 4);
+    QCoreApplication::sendPostedEvents(radio.backend());
+    report("the backend reports the same block independently",
+           mix.size() == 5 && played.size() == 1 && mix.last().stream() == played.last().stream()
+           && mix.last().samples().constData() == played.last().samples().constData()
+           && mix.last().producedNs() == played.last().producedNs());
+    feed(1);
+    playback->mute(true);
+    feed(2);
+    playback->mute(false);
+    QCoreApplication::sendPostedEvents(&device);
+    report("playback mute drops queued and incoming blocks without muting decoders",
+           played.size() == 1 && demod.size() == 7);
+    feed(3);
+    QCoreApplication::sendPostedEvents(&device);
+    report("resumed playback preserves the original cursor",
+           played.size() == 2 && played.last().firstSample() == 3 * 128);
+    feed(4);
+    radio.handleStatusForTest(object + QStringLiteral(" removed"), {});
+    QCoreApplication::sendPostedEvents(&device);
+    report("stream retirement revokes both device and model PCM",
+           played.size() == 2 && !played.last().current() && !mix.last().current());
+    status(QStringLiteral("0x12345678"));
+    VitaSequenceLossLogTestAccess::feedMix(*radio.panStream(), 0x04000008, 0);
+    radio.handleStatusForTest(object, {{QStringLiteral("type"), QStringLiteral("dax_rx")},
+                                       {QStringLiteral("client_handle"), QStringLiteral("0x12345678")}});
+    radio.handleStatusForTest(object, {{QStringLiteral("compression"), QStringLiteral("NONE")}});
+    feed(1);
+    QCoreApplication::sendPostedEvents(&device);
+    report("reassignment to DAX retires both queues even after partial status",
+           played.size() == 2 && demod.size() == 9 && radio.dataLiveness().audioMs < 0);
+    playback->close();
     Access::drainCommands(radio);
     report("headless observation creates no speaker demand", commands.isEmpty());
     Access::finish(radio);
