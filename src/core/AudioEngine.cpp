@@ -9549,9 +9549,11 @@ bool AudioEngine::startTxStream(const QHostAddress& radioAddress, quint16 radioP
                                << nextAttempt.rate << "Hz"
                                << AudioFormatNegotiator::toString(nextAttempt.fmt)
                                << nextAttempt.channels << "ch";
-            m_txOpenStage = nextStage;
-            m_txSilentOpenRetryArmed = true;
-            QMetaObject::invokeMethod(this, [this, watchdogAddr, watchdogPort]() {
+            QMetaObject::invokeMethod(this, [this, watchdogGen, watchdogAddr, watchdogPort,
+                                             nextStage]() {
+                if (!m_audioSource || watchdogGen != m_txLifecycleGeneration) return;
+                m_txOpenStage = nextStage;
+                m_txSilentOpenRetryArmed = true;
                 stopTxStream();
                 startTxStream(watchdogAddr, watchdogPort);
             }, Qt::QueuedConnection);
