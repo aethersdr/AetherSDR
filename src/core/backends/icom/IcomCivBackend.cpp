@@ -1267,6 +1267,8 @@ void IcomCivBackend::disconnectRadio()
     m_transmitFrequencyCheck = false;
     m_xfcReleaseRequired = false;
     m_tunerStatusPending = false;
+    m_tunerStartRefused = false;
+    m_tunerCycleRunning = false;
     m_tunerPollsToSkip = 0;
     m_radioDialLocked.reset();
     m_nrEnableSent = m_nbEnableSent = m_anfEnableSent = m_mnEnableSent = -1;
@@ -3144,10 +3146,16 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
     const bool tunerReadNg = frame.isNg() && m_civScheduler.awaitingRead("tuner");
     const IcomCivScheduler::Observation observation =
         m_civScheduler.observe(frame, frameAtMs);
-    if (tunerReadNg && observation == IcomCivScheduler::Observation::Accepted
-        && !m_tunerStatusPending) {
-        m_tunerPollsToSkip = kTunerRetrySlots - 1;
+    if (tunerReadNg && observation == IcomCivScheduler::Observation::Accepted) {
+        if (m_tunerStartRefused && m_tunerStatusPending) {
+            m_tunerStatusPending = false;
+        } else if (!m_tunerStatusPending) {
+            m_tunerPollsToSkip = kTunerRetrySlots - 1;
+        }
     }
+    const bool refusedAtuStart = frame.isNg() && !tunerReadNg && m_tunerStatusPending
+        && observation == IcomCivScheduler::Observation::Accepted
+        && m_civScheduler.stats().lastCompletedKey == "tuner";
     if (recoveryFrequencyCandidate
         && observation != IcomCivScheduler::Observation::Stale) {
         qCInfo(lcIcomLink)
@@ -3208,6 +3216,19 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
                       "other receiver already holds.");
         }
         emit configurationWarning(why);
+    }
+
+    if (refusedAtuStart) {
+        qCWarning(lcIcomTx) << "radio refused the antenna tuner start (CI-V FA)";
+        TransmitDelta refused;
+        // Refusing a repeated start does not end the cycle already running:
+        // its status, and the ATU activity that depends on it, stay.
+        if (!m_tunerCycleRunning) {
+            m_tunerStartRefused = true;
+            refused.atuStatusRaw = QStringLiteral("TUNE_FAIL");
+        }
+        refused.atuStartRefused = true;
+        emit transmitChanged(refused);
     }
 
     if (frame.isNg() && observation == IcomCivScheduler::Observation::Accepted) {
@@ -4495,15 +4516,20 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
                 return;
             }
             m_tunerPollsToSkip = 0;
-            m_tunerStatusPending = frame.data.front() == 0x02;
+            m_tunerCycleRunning = frame.data.front() == 0x02;
+            m_tunerStatusPending = m_tunerCycleRunning;
+            // Only 01 is ambiguous after a refusal: switched in, not matched.
+            m_tunerStartRefused = m_tunerStartRefused && frame.data.front() == 0x01;
             const int v = frame.data[0];
             TransmitDelta t;
             if (m_frequencyHz > 0)
                 t.transmitFreq = static_cast<double>(m_frequencyHz) / 1e6;
             t.atuEnabled = (v != 0);
-            t.atuStatusRaw = v == 0x02 ? QStringLiteral("TUNE_IN_PROGRESS")
-                           : v == 0x01 ? QStringLiteral("TUNE_SUCCESSFUL")
-                                       : QStringLiteral("TUNE_BYPASS");
+            if (!m_tunerStartRefused) {
+                t.atuStatusRaw = v == 0x02 ? QStringLiteral("TUNE_IN_PROGRESS")
+                               : v == 0x01 ? QStringLiteral("TUNE_SUCCESSFUL")
+                                           : QStringLiteral("TUNE_BYPASS");
+            }
             emit transmitChanged(t);
         }
         if (frame.hasSub && frame.sub == control::kXfc && !frame.data.empty()) {
@@ -6503,6 +6529,7 @@ bool IcomCivBackend::sendTunerCommandIfSupported(bool start, const TxCoordinator
     }
     m_tunerPollsToSkip = 0;
     m_tunerStatusPending = start;
+    m_tunerStartRefused = false;
     sendUserCommand(cmdSetTuner(m_session->civAddress(),
                                 start ? 0x02 : 0x00), TxCoordinator::Command{operation, start, completion,
                                     TxCoordinator::Command::ReplayGroup::Atu});
@@ -8912,6 +8939,9 @@ void IcomCivBackend::onLinkTick()
         return;
     }
 
+    if (m_tunerStatusPending) {
+        queueTunerReadIfSupported(m_session->civAddress(), IcomCivScheduler::Priority::Control);
+    }
     const bool pauseRxControlPolls = m_keyed || m_tuning || m_pendingPttIntent.has_value()
         || m_civScheduler.isInteractiveQuiet(now) || m_memoryRefreshActive;
     if (!pauseRxControlPolls) {
