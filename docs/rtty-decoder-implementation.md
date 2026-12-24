@@ -11,12 +11,15 @@
 The decoder follows the same pattern as `CwDecoder`:
 
 - `src/core/RttyDecoder.h` / `.cpp` — DSP and Baudot decode, worker thread
+- `src/models/RttyRxModel.h` / `.cpp` — the facade the GUI holds: selects one `RttyRxBackend` and hands it Mark, Shift, Baud and REV (#7680)
+- `src/core/FldigiRttyDemod.h` / `.cpp` — fldigi 4.2.13's RTTY receive path, ported (sources in the header, credit in `THIRD_PARTY_LICENSES`)
+- `src/models/FldigiRttyRxBackend.h` / `.cpp` — runs it on its own worker thread, resampling 24 kHz to fldigi's 8 kHz
 - `src/gui/PanadapterApplet` — RTTY panel UI, shown/hidden automatically on mode change
 - `src/gui/MainWindow` — audio feed, routing, start/stop lifecycle
 
 ---
 
-## DSP Algorithm
+## DSP Algorithm (AetherSDR decoder)
 
 **Signal chain (per sample at 24 kHz):**
 
@@ -49,6 +52,8 @@ SSTV and other modes.
 | Shift | 45, 50, 75, 100, **170**, 182, 200, 240, 425, 450, 500, 850 Hz |
 | Baud | **45.45**, 50, 75, 100, 110, 150, 300 |
 | REV | Swap mark and space, for a station sending mark on the lower RF tone (default off) |
+| Decoder | **AetherSDR** (`aethersdr`), fldigi (`fldigi`) |
+| ⚙ | fldigi's eight receive settings; squelch starts on at 5.0; shown only for a decoder with settings of its own |
 | Sens | 0–100 display squelch (#5028): drops decoded characters below a confidence threshold (0 = show everything, the default; 23 hides the red letters, 45 the orange ones too, 78 keeps only the green ones). Mapping in `src/gui/RttyDecoderSensitivity.h` |
 
 Stats bar updates ~2×/second: a 15-segment level bar, then `NdB LOCKED` or `NdB UNLOCK`, all from the average character score (#7422)
@@ -56,8 +61,31 @@ Stats bar updates ~2×/second: a 15-segment level bar, then `NdB LOCKED` or `NdB
 Baud persists to AppSettings as a flat key name (grandfathered —
 see bug #4 below); Mark and Shift are the slice's `rtty_mark` and `rtty_shift`
 and the client does not store them; Sens and REV persist in one nested JSON object under the root key
-`RttyDecoder` per Constitution Principle V. The old flat key `RttyDecoderReverse`
+`RttyDecoder` per Constitution Principle V, with the selected decoder (`backend`),
+the other decoders' Sens (`sensitivityByBackend`) and their own settings (`optionsByBackend`, only the ones
+changed from the decoder's defaults, so a later default still reaches the operator). The old flat key `RttyDecoderReverse`
 meant a filter position, not a swap, and is not read (#7408).
+
+---
+
+## fldigi decoder
+
+The character score, level, SNR and LOCKED use the AetherSDR decoder's method (#7422)
+on fldigi's own mark and space filters. A letter's score uses the 0.4 bit centered on the
+point where fldigi reads each bit; LOCKED, level and SNR use the 0.4 bit ending there, a
+stricter reading: with the wrong REV, gibberish rarely locks.
+
+The decoder differs from fldigi in two places: tones up to 3900 Hz are decoded where the
+slice puts them (fldigi stops its cursor at 3000 Hz), and switching AFC off returns the
+filters to Mark. As in fldigi, AFC runs on noise while squelch is off, so it can drift.
+The squelch metric is fldigi's too: it can fall below the level on a strong station, sooner at
+higher speeds, with quiet audio or a very clean signal. fldigi calls its upper filter mark; the
+slice's mark is the lower audio tone unless REV is on, so the backend exchanges fldigi's
+mark-only and space-only settings to match.
+
+`rtty_replay` (`tools/rtty_replay.cpp`, not built by default) runs a recording through
+either decoder: `cmake --build build --target rtty_replay`, then
+`build/rtty_replay --backend fldigi --mark 2125 <recording.wav>`.
 
 ---
 

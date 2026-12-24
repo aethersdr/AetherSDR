@@ -432,6 +432,13 @@ add_executable(rtty_decoder_pcm_test tests/rtty_decoder_pcm_test.cpp)
 target_link_libraries(rtty_decoder_pcm_test PRIVATE aethercore Qt6::Core)
 add_test(NAME rtty_decoder_pcm_test COMMAND rtty_decoder_pcm_test)
 set_tests_properties(rtty_decoder_pcm_test PROPERTIES TIMEOUT 30)
+add_test(NAME rtty_decoder_pcm_fldigi_test COMMAND rtty_decoder_pcm_test fldigi)
+set_tests_properties(rtty_decoder_pcm_fldigi_test PROPERTIES TIMEOUT 120)
+
+# RTTY copy benchmark: replays a recording through a pane decoder (RttyRxModel).
+# not registered: opt-in benchmark that needs a user-supplied recording, given as a path at run time.
+add_executable(rtty_replay EXCLUDE_FROM_ALL tools/rtty_replay.cpp)
+target_link_libraries(rtty_replay PRIVATE aethercore Qt6::Core)
 
 # Actual backend/model/audio/parser wiring with injected PCM; binds no sockets.
 add_executable(pcm_compatibility_test tests/pcm_compatibility_test.cpp)
@@ -1247,15 +1254,17 @@ add_dependencies(aetherd_discovery_startup_test aetherd)
 add_test(NAME aetherd_discovery_startup_test
     COMMAND aetherd_discovery_startup_test $<TARGET_FILE:aetherd>)
 
-# A stop signal ends aetherd through its normal teardown, which releases the
-# radio; a second one or a stuck loop dies by the signal (POSIX signals only).
-# Socket: runs the real aetherd, which listens on the QLocalServer endpoint
-# graceful-stop-test-<pid>; a refused listen fails the case in about 1.5 s.
-if(NOT WIN32)
-    add_executable(aetherd_graceful_stop_test tests/aetherd_graceful_stop_test.cpp
-        src/aetherd/GracefulStop.cpp)
-    target_include_directories(aetherd_graceful_stop_test PRIVATE src tests)
-    target_link_libraries(aetherd_graceful_stop_test PRIVATE aethercore Qt6::Core)
+# A stop must finish normal teardown and release the radio before escalation.
+add_executable(aetherd_graceful_stop_test tests/aetherd_graceful_stop_test.cpp
+    src/aetherd/GracefulStop.cpp)
+target_include_directories(aetherd_graceful_stop_test PRIVATE src tests)
+target_link_libraries(aetherd_graceful_stop_test PRIVATE aethercore Qt6::Core)
+if(WIN32)
+    # Socket-free. Only the test process receives a break in its private console.
+    add_test(NAME aetherd_graceful_stop_test COMMAND aetherd_graceful_stop_test)
+else()
+    # Socket: runs the real aetherd, which listens on the QLocalServer endpoint
+    # graceful-stop-test-<pid>; a refused listen fails the case in about 1.5 s.
     add_dependencies(aetherd_graceful_stop_test aetherd)
     add_test(NAME aetherd_graceful_stop_test
         COMMAND aetherd_graceful_stop_test $<TARGET_FILE:aetherd>)
@@ -3452,7 +3461,7 @@ set_tests_properties(midi_mapping_dialog_test PROPERTIES
 add_executable(support_dialog_test
     tests/support_dialog_test.cpp
     src/gui/SupportDialog.cpp
-    src/gui/FramelessMessageBox.cpp
+    src/gui/IssueReportDialog.cpp
     src/gui/ResetSettingsPrompts.cpp
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_canon_window>
@@ -3468,6 +3477,28 @@ target_link_libraries(support_dialog_test PRIVATE
 set_target_properties(support_dialog_test PROPERTIES AUTOMOC ON)
 add_test(NAME support_dialog_test COMMAND support_dialog_test)
 set_tests_properties(support_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 90)
+
+# File an Issue (#8076): opening it leaves the clipboard alone and makes no
+# bundle, an AI button keeps it open, and Submit reuses one bundle. The browser,
+# the bundle and the radio are stand-ins.
+add_executable(issue_report_dialog_test
+    tests/issue_report_dialog_test.cpp
+    src/gui/IssueReportDialog.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(issue_report_dialog_test PRIVATE src tests)
+target_link_libraries(issue_report_dialog_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(issue_report_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME issue_report_dialog_test COMMAND issue_report_dialog_test)
+set_tests_properties(issue_report_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 90)
 
@@ -7189,6 +7220,27 @@ add_executable(lp500_protocol_test
 target_include_directories(lp500_protocol_test PRIVATE src)
 target_link_libraries(lp500_protocol_test PRIVATE Qt6::Core)
 add_test(NAME lp500_protocol_test COMMAND lp500_protocol_test)
+
+# LP-500 / LP-700 applet's AVG and PK bars fed synthetic readings (RFC #8068).
+# Socket-free: no HID port, no meter, no radio.
+add_executable(lp500_meter_applet_test
+    tests/lp500_meter_applet_test.cpp
+    src/gui/Lp500MeterApplet.cpp
+    src/core/Lp500Protocol.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+)
+target_include_directories(lp500_meter_applet_test PRIVATE src tests)
+target_link_libraries(lp500_meter_applet_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+set_target_properties(lp500_meter_applet_test PROPERTIES AUTOMOC ON)
+add_test(NAME lp500_meter_applet_test COMMAND lp500_meter_applet_test)
+set_tests_properties(lp500_meter_applet_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Connection state through an injected HID port; no USB device is opened.
 add_executable(lp500_connection_test tests/lp500_connection_test.cpp)
 target_include_directories(lp500_connection_test PRIVATE src tests)
@@ -8999,6 +9051,12 @@ target_include_directories(rtty_decode_settings_test PRIVATE src tests)
 target_link_libraries(rtty_decode_settings_test PRIVATE aethercore Qt6::Core)
 add_test(NAME rtty_decode_settings_test COMMAND rtty_decode_settings_test)
 
+# RTTY receive-decoder selection (#7680): injected PCM, binds no sockets.
+add_executable(rtty_rx_model_test tests/rtty_rx_model_test.cpp)
+target_link_libraries(rtty_rx_model_test PRIVATE aethercore Qt6::Core)
+add_test(NAME rtty_rx_model_test COMMAND rtty_rx_model_test)
+set_tests_properties(rtty_rx_model_test PROPERTIES TIMEOUT 15)
+
 add_executable(cwx_local_keyer_drift_test
     tests/cwx_local_keyer_drift_test.cpp
     src/core/CwxLocalKeyer.cpp
@@ -9261,13 +9319,33 @@ add_executable(ax25_conok_dialog_test
     $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(ax25_conok_dialog_test PRIVATE src tests)
+# Qt6::Network: the AGWPE cases open loopback listeners on 127.0.0.1:18003 and
+# :18004 (QSKIP where they cannot bind).
 target_link_libraries(ax25_conok_dialog_test PRIVATE
-    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+    aethercore Qt6::Core Qt6::Gui Qt6::Network Qt6::Widgets Qt6::Test)
 set_target_properties(ax25_conok_dialog_test PROPERTIES AUTOMOC ON)
 add_test(NAME ax25_conok_dialog_test COMMAND ax25_conok_dialog_test)
 set_tests_properties(ax25_conok_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 60)
+
+# AGWPE host interface (Pat / Winlink): a TCP client plays Pat, a bare
+# Ax25Connection plays the gateway.
+add_executable(agwpe_server_test
+    tests/agwpe_server_test.cpp
+    src/core/tnc/AgwpeFraming.cpp
+    src/core/tnc/AgwpeServer.cpp
+    src/core/tnc/Ax25.cpp
+    src/core/tnc/Ax25Connection.cpp
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_settings>
+)
+target_include_directories(agwpe_server_test PRIVATE src)
+target_link_libraries(agwpe_server_test PRIVATE Qt6::Core Qt6::Network)
+add_test(NAME agwpe_server_test COMMAND agwpe_server_test)
+# Opens a TCP listener on 127.0.0.1:18000; exits 77 (skipped) where it cannot bind.
+set_tests_properties(agwpe_server_test PROPERTIES SKIP_RETURN_CODE 77)
 
 # #8069: the first transmit on a Flex with no dax_tx stream yet, through the real
 # AX.25 window, RX playback and voice keyer. A fake Flex, no radio socket; real
@@ -14284,6 +14362,7 @@ set(AETHER_SETTINGS_CONSUMERS
     support_dialog_test
     radio_message_presenter_test
     radiomodel_tx_filter_loss_test
+    issue_report_dialog_test
     theme_editor_dialog_test
     canon_message_box_test
     shortcut_dialog_test
@@ -14334,6 +14413,7 @@ set(AETHER_SETTINGS_CONSUMERS
     tnc_terminal_test
     tnc_terminal_widget_test
     ax25_conok_dialog_test
+    agwpe_server_test
     cwx_speed_modifier_test
     cwx_drain_watch_test
     cwx_quote_test
@@ -14365,6 +14445,7 @@ set(AETHER_SETTINGS_CONSUMERS
     mixer_control_availability_test
     unified_title_bar_test
     amp_applet_test
+    lp500_meter_applet_test
     container_manager_test
     container_nesting_test
     workspace_canvas_widget_test

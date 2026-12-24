@@ -1148,13 +1148,23 @@ void SMeterWidget::paintEvent(QPaintEvent*)
                                vfm.height()),
                          valFont};
         if (m_txMode == TxMode::Power && m_txQualifier == TxPowerQualifier::Estimated) {
-            // An estimate carries a small, low-contrast approximately-equal
-            // sign before the watts, in the source label's font and colour.
-            const QString mark = QStringLiteral("\u2248");
-            p.setFont(srcFont);
-            p.setPen(sourceColor);
-            const int gap = sfm.horizontalAdvance(QLatin1Char(' ')) / 2;
-            p.drawText(valueX - sfm.horizontalAdvance(mark) - gap, valueBaseline, mark);
+            // An estimate reads "EST" before the watts, in the value's font and
+            // colour; a physical face backs it so it reads on every face.
+            const QString mark = tr("EST");
+            const int markX =
+                valueX - vfm.horizontalAdvance(mark) - vfm.horizontalAdvance(QLatin1Char(' '));
+            if (physicalTheme) {
+                const QRectF ink =
+                    QRectF(vfm.tightBoundingRect(mark)).translated(markX, valueBaseline);
+                const qreal pad = vfm.capHeight() * 0.2;
+                p.save();
+                p.setRenderHint(QPainter::Antialiasing, true);
+                p.setPen(Qt::NoPen);
+                p.setBrush(physicalPalette->labelBacking());
+                p.drawRoundedRect(ink.adjusted(-pad, -pad, pad, pad), pad, pad);
+                p.restore();
+            }
+            p.drawText(markX, valueBaseline, mark);
         }
     } else {
         m_txValueText = {};

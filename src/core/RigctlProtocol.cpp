@@ -2064,17 +2064,17 @@ QString RigctlProtocol::cmdSetFunc(const QString& args)
         QMetaObject::invokeMethod(slice, [slice, on]() { slice->setNb(on); }, Qt::QueuedConnection);
         return rprt(0);
     }
-    // A radio with no radio-side NR / ANF (HL2, ANAN) cannot turn them ON;
+    // A radio with no NR / ANF in this mode cannot turn them ON;
     // the model flag alone would read back as a phantom "on" through get_func.
     // OFF is already true there and is accepted.
     if (func == "NR") {
-        if (on && m_model && !m_model->radioSideNoiseReductionAvailable())
+        if (on && m_model && !m_model->radioSideNoiseReductionAvailable(slice->mode()))
             return rprt(-11);   // RIG_ENAVAIL
         QMetaObject::invokeMethod(slice, [slice, on]() { slice->setNr(on); }, Qt::QueuedConnection);
         return rprt(0);
     }
     if (func == "ANF") {
-        if (on && m_model && !m_model->radioSideAutoNotchAvailable())
+        if (on && m_model && !m_model->radioSideAutoNotchAvailable(slice->mode()))
             return rprt(-11);   // RIG_ENAVAIL
         QMetaObject::invokeMethod(slice, [slice, on]() { slice->setAnf(on); }, Qt::QueuedConnection);
         return rprt(0);

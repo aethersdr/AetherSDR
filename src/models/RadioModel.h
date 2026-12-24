@@ -11,6 +11,7 @@
 #include "core/backends/flex/CommandParser.h"   // MessageSeverity for radioMessageReceived
 #include "core/GuiClientRegistrationState.h"
 #include "models/LicenseEntitlement.h"
+#include "core/RadioDiscovery.h"
 #include "core/RadioSettingsScope.h"  // RFC #4603 radio-scoped feature documents
 #include "core/backends/GpsDelta.h"     // applyGpsChanges payload (aetherd 2.3)
 #include "core/backends/MemoryDelta.h"  // applyMemoryChanges payload (aetherd 2.3)
@@ -24,7 +25,6 @@
 #include "core/backends/OfflineHealthSource.h" // health that survives disconnection
 
 #include <QHostAddress>
-#include "core/backends/flex/RadioConnection.h"
 #include "SmartLinkAccountModel.h"
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/AppActivity.h"
@@ -122,7 +122,7 @@ struct TuneOutputControlState {
 };
 
 // RadioModel is the central data model for a connected radio.
-// It owns the RadioConnection, processes incoming status messages,
+// It owns the backend, processes incoming status messages,
 // and exposes the radio's current state to the GUI via Qt properties/signals.
 class RadioModel : public QObject {
     Q_OBJECT
@@ -146,8 +146,7 @@ public:
     AprsDigipeaterModel* aprsDigipeater();
     ~RadioModel() override;
 
-    // Access the underlying connection and panadapter stream
-    RadioConnection*  connection()  { return m_connection; }
+    // Compatibility stream for consumers still using the in-process audio path.
     PanadapterStream* panStream()   { return m_panStream; }
     // The radio-facing backend seam (aetherd RFC §5.5). Non-owning; used to wire
     // seam-native signals (e.g. a SimBackend's audioFrameReady) that don't flow
@@ -708,21 +707,22 @@ public:
 
     // Whether this session has a Flex transport. All controls still enter
     // through typed backend intents; this does not expose a wire writer.
-    bool hasCommandPlane() const { return m_wanSession || m_connection != nullptr; }
+    bool hasCommandPlane() const { return m_backend && m_backend->hasCommandPlane(); }
     // The slice's tuning step, applied on the client when the radio has no
     // command plane to carry `slice set <n> step=`. Returns false, doing
     // nothing, when a command plane exists: the typed backend request sets it and
     // the radio's status echo sets the step.
     bool applyClientOwnedSliceStep(int sliceId, int hz);
 
-    // The RADIO's own NR and ANF (`slice set nr=/anf=` on a Flex, seam verbs
-    // on an Icom); none where the radio declares no radio-side DSP (HL2,
-    // ANAN). Fails open with no backend. ANF is also there wherever a command
-    // plane exists: the Demo's synthetic connection answers `anf=`.
-    bool radioSideNoiseReductionAvailable() const;
-    bool radioSideAutoNotchAvailable() const;
+    // The receiver's own NR and ANF in a slice mode. A ReceiveDspControl record
+    // decides when the backend declares one (HL2, ANAN, RTL); hasRadioSideDsp
+    // decides only without one. Fails open with no backend. Without a record,
+    // ANF is also there wherever a command plane exists: the Demo's synthetic
+    // connection answers `anf=`.
+    bool radioSideNoiseReductionAvailable(const QString& mode) const;
+    bool radioSideAutoNotchAvailable(const QString& mode) const;
     // These return false, leaving the model untouched, where the radio lacks
-    // the control (hasRadioSideDsp, hasAmCarrierLevel); the caller says so.
+    // the control (the predicates above, hasAmCarrierLevel); the caller says so.
     // NR/ANF OFF is accepted there: it is already true.
     bool requestRadioNoiseReduction(SliceModel* slice, bool on);
     bool requestRadioAutoNotch(SliceModel* slice, bool on);
@@ -2200,8 +2200,8 @@ private:
     SessionCommandGuard m_sessionCommands;
     std::optional<SessionControl> m_sessionControl;
     quint64 m_sessionControlGeneration{~quint64{0}};
-    QPointer<QObject> m_sessionWire;
-    quint64 m_sessionWireGeneration{0};
+    QPointer<IRadioBackend> m_sessionBackend;
+    quint64 m_commandEpoch{0};
     quint64 m_sessionRequestId{0};
     QMap<quint64, std::function<void()>> m_sessionCancellations;
     quint32 clientHandle() const;
@@ -2242,7 +2242,7 @@ private:
     // "icom" for Icom networked radios, "sim" for demo mode).
     // Replaces the hard-wired make_unique<FlexBackend>; a fuller step-3 registry
     // supersedes it later. Flex-specific construction wiring (command sinks,
-    // RadioConnection/PanadapterStream grabs) stays behind a dynamic_cast adapter
+    // PanadapterStream access) stays behind a dynamic_cast adapter
     // in the ctor, so a non-Flex backend simply skips it.
     static std::unique_ptr<IRadioBackend> makeBackend(const QString& family,
                                                      QString* unavailableReason);
@@ -2332,9 +2332,6 @@ private:
     // owns status ingress (the protocol step). Concrete type because the decode
     // input is vendor-specific; the outputs are normalized interface signals.
     FlexBackend* m_flexBackend{nullptr};
-    RadioConnection*  m_connection{nullptr};   // non-owning — owned by m_backend
-    // Sequence counter and callback map — owned by RadioModel on main thread.
-    // RadioConnection no longer manages callbacks. (#502)
     PanadapterStream* m_panStream{nullptr};    // non-owning — owned by m_backend
     // The single live producer feeding rxDemodAudioReady. Held so re-entry can
     // drop the previous one: connecting both producers is the double-feed that
@@ -3447,7 +3444,6 @@ private:
     static constexpr int NETWORK_MIN_LOSS_WINDOW_PACKETS = 100;
 
     QTimer        m_pingTimer;           // 1-second interval
-    QMetaObject::Connection m_networkPingConnection;
     // RTT now measured by RadioConnection::pingRttMeasured at socket-read time
     int           m_lastPingRtt{0};      // ms
     int           m_maxPingRtt{0};       // max RTT seen this session
@@ -3481,8 +3477,7 @@ private:
     bool   m_pendingThrottleLift{false}; // lift deferred by min-dwell; fired in evaluateNetworkQuality()
     PanBandTransitions m_panBandTransitions;
 
-    // Backend-reported transport stats for non-Flex families, which have no
-    // m_connection/m_panStream. Populated only from
+    // Backend-reported statistics for stream-only transports. Populated from
     // IRadioBackend::linkStatsUpdated; every fallback is gated on `reported`
     // and consults the Flex sources first, so the Flex path is unaffected.
     IRadioBackend::LinkStats m_linkStats;
@@ -3500,7 +3495,7 @@ private:
 
     // True when the network figures come from the backend seam rather than from
     // a Flex PanadapterStream. The single predicate every fallback branches on.
-    bool usesBackendLinkStats() const { return !m_panStream && m_linkStats.reported; }
+    bool usesBackendLinkStats() const { return !hasCommandPlane() && m_linkStats.reported; }
 
     // Network diagnostics — byte counters for rate calculation
 
@@ -3515,7 +3510,7 @@ public:
     // Answers for the wire, not the moment: between sessions m_linkStats is
     // cleared, so the last branch consults the latched shape.
     bool    hasLinkRtt() const {
-        if (m_panStream)
+        if (hasCommandPlane())
             return true;                        // Flex VITA-49 stack: TCP ping RTT
         if (m_linkStats.reported)
             return m_linkStats.rttMs >= 0;      // live snapshot from the seam
@@ -3529,7 +3524,7 @@ public:
     // about a second the pane would advertise sub-millisecond delivery it has
     // not measured.
     bool    hasLinkTiming() const {
-        if (m_panStream)
+        if (hasCommandPlane())
             return true;
         if (m_linkStats.reported)
             return m_linkStats.gapMs >= 0;
@@ -3591,7 +3586,7 @@ public:
 
     // Per-category stream stats (Audio, FFT, Waterfall, Meter, DAX)
     ReceiveStreamStats::Counters categoryStats(ReceiveStreamStats::Category cat) const;
-    QVector<PanadapterStream::AudioStreamDiagnostics> audioStreamDiagnostics() const;
+    QVector<AudioStreamDiagnostics> audioStreamDiagnostics() const;
     void resetAudioStreamDiagnostics();
 
 private:
