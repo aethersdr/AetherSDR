@@ -9561,9 +9561,8 @@ bool AudioEngine::startTxStream(const QHostAddress& radioAddress, quint16 radioP
     } else {
         // Terminal rung. The mic is open and may simply never speak, and until
         // now that end state was completely silent in the logs too: no
-        // watchdog, no warning, a QAudioSource sitting in ActiveState
-        // delivering nothing. Say so once, so the failure is diagnosable
-        // instead of merely inaudible.
+        // watchdog, no warning, a QAudioSource delivering nothing. Say so
+        // once, so the failure is diagnosable instead of merely inaudible.
         const quint64 exhaustedGen = m_txLifecycleGeneration;
         QTimer::singleShot(1500, this, [this, exhaustedGen]() {
             if (!m_audioSource) return;
