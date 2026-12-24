@@ -7,10 +7,12 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPushButton>
 #include <QPointer>
 #include <QSignalSpy>
@@ -421,6 +423,78 @@ private slots:
         apply->click();
         QCOMPARE(backend->commands, QStringList{"radio static_net_params ip=192.0.2.2 gateway=192.0.2.1 netmask=255.255.255.0"});
         QVERIFY(dropped.isEmpty());
+    }
+
+    void cableSourceDetailSelectsThePortOrSlice_data()
+    {
+        QTest::addColumn<QString>("type");
+        QTest::addColumn<QString>("detailName");
+        QTest::newRow("cat") << QStringLiteral("cat") << QStringLiteral("catSourceDetail");
+        QTest::newRow("bcd") << QStringLiteral("bcd") << QStringLiteral("bcdSourceDetail");
+        QTest::newRow("vbcd") << QStringLiteral("vbcd") << QStringLiteral("bcdSourceDetail");
+    }
+
+    void cableSourceDetailSelectsThePortOrSlice()
+    {
+        QFETCH(QString, type);
+        QFETCH(QString, detailName);
+        const QString serial = QStringLiteral("CABLE1");
+        const QString object = QStringLiteral("usb_cable ") + serial;
+        const QString prefix = QStringLiteral("usb_cable set %1 ").arg(serial);
+
+        RadioModel radio;
+        RadioSetupTestBackend* backend = installRadioSetupBackend(radio);
+        SliceModel* slice = RadioSetupControlTestAccess::addSlice(radio, 0);
+        SliceDelta antennas;
+        antennas.rxAntennaList = QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2"), QStringLiteral("RX_A")};
+        slice->applyChanges(antennas);
+        FlexSetupStatusTestPeer::deliver(radio, object, {{"type", type}, {"plugged_in", "1"},
+            {"source", "tx_ant"}, {"source_tx_ant", "ANT2"}, {"source_rx_ant", "RX_A"}});
+        RadioSetupDialog dialog(&radio);
+        dialog.selectTab(QStringLiteral("USB Cables"));
+        dialog.show();
+        for (QListWidget* list : dialog.findChildren<QListWidget*>()) {
+            if (list->count() == 1 && list->item(0)->data(Qt::UserRole).toString() == serial) {
+                list->setCurrentRow(0);
+            }
+        }
+        backend->commands.clear();
+
+        QComboBox* detail = dialog.findChild<QComboBox*>(detailName);
+        QVERIFY2(detail, qPrintable(QStringLiteral("no antenna/slice selector on the %1 page").arg(type)));
+        QComboBox* source = nullptr;
+        for (QComboBox* combo : detail->parentWidget()->findChildren<QComboBox*>()) {
+            if (combo->accessibleName() == QLatin1String("Cable source")) { source = combo; }
+        }
+        QVERIFY(source);
+
+        QVERIFY(detail->isVisible());
+        QCOMPARE(detail->currentText(), QStringLiteral("ANT2"));
+        QVERIFY(detail->findText(QStringLiteral("ANT1")) >= 0);
+        detail->setCurrentText(QStringLiteral("ANT1"));
+        QCOMPARE(backend->commands, QStringList{prefix + QStringLiteral("source_tx_ant=ANT1")});
+
+        backend->commands.clear();
+        source->setCurrentText(QStringLiteral("RX Ant"));
+        QCOMPARE(backend->commands, QStringList{prefix + QStringLiteral("source=rx_ant")});
+        QCOMPARE(detail->currentText(), QStringLiteral("RX_A"));
+        detail->setCurrentText(QStringLiteral("ANT2"));
+        QCOMPARE(backend->commands.last(), prefix + QStringLiteral("source_rx_ant=ANT2"));
+
+        backend->commands.clear();
+        source->setCurrentText(QStringLiteral("Ordinal Slice"));
+        QCOMPARE(backend->commands, QStringList{prefix + QStringLiteral("source=ordinal_slice")});
+        QCOMPARE(detail->count(), radio.maxSlices());
+        QCOMPARE(detail->currentIndex(), -1);
+        detail->setCurrentText(QStringLiteral("1"));
+        QCOMPARE(backend->commands.last(), prefix + QStringLiteral("source_slice=1"));
+
+        backend->commands.clear();
+        FlexSetupStatusTestPeer::deliver(radio, object, {{"source", "tx_ant"}, {"source_tx_ant", "XVTA"}});
+        QCOMPARE(detail->currentText(), QStringLiteral("XVTA"));
+        FlexSetupStatusTestPeer::deliver(radio, object, {{"source", "tx_slice"}});
+        QVERIFY(!detail->isVisible());
+        QVERIFY(backend->commands.isEmpty());
     }
 
     void malformedTimingsRestoreObservedValues()
