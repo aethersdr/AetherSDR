@@ -1770,8 +1770,10 @@ changes, and it is not evidence for or against a build change.
    and the V1-only UI paths. Two things need care:
    - **Opus outlives V1.** SmartLink's compressed audio uses it too, and V2's build includes its
      recipe from `third_party/radae/cmake/BuildOpus.cmake`, which has to move first.
-   - **V1's own tests and tools go with it**, `rade_phase_renorm_test` and `rade_demod_wav` among
-     them.
+   - **V1's own tools go with it**, `rade_demod_wav` among them. **`rade_phase_renorm_test` stays** and
+     moves to V2's headers. Its filter case covers `rade_bpf.c`, which V2's receiver also uses; its
+     other case covers only the V1 receiver, which `rade_c` still ships. Until then a V2 build
+     compiles it with V1's `rade_rx.h` against V2's code, and it crashes on Windows.
 5. **Workflow changes.**
    - `system-libs-canary.yml` gets `-DENABLE_RADE_V2=OFF` and nothing else. Approved. Without it the
      job would build vendored V2.
@@ -1917,8 +1919,8 @@ RADE and has to be built again.
   23 selected tests with V2 on, and a clean build of every target with V2 off; Windows (MSVC,
   Qt 6.12), 17 of 18, plus the backend boundary check. The Windows failure is
   `freedv_reporter_message_test`, which finds a window button too narrow on Qt's offscreen platform
-  and passes that check on the normal one. This work does not change the test, the dialog or the
-  window frame; it has not been run on plain `main` to confirm.
+  and passes that check on the normal one. It fails the same way on plain `main`, unless
+  `QT_QPA_FONTDIR` is set.
 - **After the receive-audio fix (§10.22)**, later the same day, only the related tests were run: 7
   test programs pass on Windows and 6 on Linux, and the app builds on both.
 - **CI builds V2 by default** (§14). On PR #8146's first run, 2026-12-23, the Linux and Windows jobs
