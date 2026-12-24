@@ -132,6 +132,7 @@ On Linux, GNOME and KDE block only automatic sleep, so choosing **Sleep** from t
 | **Save to** | Folder for client-side recordings |
 | **Auto-record on TX** | Start recording automatically when you transmit |
 | **Idle timeout** | Stop recording after this many seconds of inactivity (10–3600 s, default 120 s) |
+| **Record audio after noise reduction and AetherRX** | On (default): client-side recordings include AetherSDR's noise reduction and AetherRX processing. Off: they are unprocessed. Applies to the next recording |
 
 ### Mic sources
 
