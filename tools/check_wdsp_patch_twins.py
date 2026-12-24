@@ -48,6 +48,9 @@ TWINS: list[tuple[int, str, str, str, tuple[str, ...]]] = [
     (29, "wcpAGC.c", "setAttack_wcpagc", "SetTXALevelerAttack", ()),
     (29, "wcpAGC.c", "setDecay_wcpagc", "SetTXALevelerDecay", ()),
     (29, "wcpAGC.c", "setHang_wcpagc", "SetTXALevelerHang", ()),
+    (30, "compress.c", "setGain_compressor", "SetTXACompressorGain", ()),
+    # A standalone overshoot control has no TXA bandpasses to redesign.
+    (30, "osctrl.c", "setRun_osctrl", "SetTXAosctrlRun", ("TXASetupBPFilters (channel);",)),
 ]
 
 C_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)

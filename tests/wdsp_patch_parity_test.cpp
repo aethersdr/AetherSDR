@@ -14,6 +14,7 @@
 //
 // Offline, socket-free, no radio.
 
+#include "core/ClientCessb.h"
 #include "core/ClientCfc.h"
 #include "core/ClientLeveler.h"
 #include "core/backends/hl2/Hl2TxDsp.h"
@@ -29,6 +30,7 @@
 #include <utility>
 #include <vector>
 
+using AetherSDR::ClientCessb;
 using AetherSDR::ClientCfc;
 using AetherSDR::ClientLeveler;
 using AetherSDR::hl2::Hl2TxDsp;
@@ -339,12 +341,38 @@ void levelerParity()
           static_cast<double>(after - before));
 }
 
+// ------------------------------------------------- peak control (patch 30)
+
+// Patch 30's setters (clip drive, overshoot control) are applied on the
+// audio thread; they must not allocate in WDSP. The passband is not among
+// them: setPassband() builds a new block on the owner thread.
+void peakNoAllocation()
+{
+    ClientCessb peak;
+    peak.prepare(kDsp);
+    peak.setEnabled(true);
+    feedClient(peak, tones(0.2, kDsp, {700.0, 1900.0}, 0.3), [] {});
+    const auto before = WdspChannel::threadAllocationSequenceForTest();
+    peak.setClipDb(14.0f);
+    peak.setOvershootControl(false);
+    peak.setOutputDb(-3.0f);
+    feedClient(peak, tones(0.1, kDsp, {700.0, 1900.0}, 0.3), [] {});
+    peak.setOvershootControl(true);
+    peak.setClipDb(2.0f);
+    feedClient(peak, tones(0.1, kDsp, {700.0, 1900.0}, 0.3), [] {});
+    const auto after = WdspChannel::threadAllocationSequenceForTest();
+    check(after == before,
+          "peak control: applying clip drive, CESSB and ceiling allocates nothing in WDSP",
+          static_cast<double>(after - before));
+}
+
 }  // namespace
 
 int main()
 {
     cfcParity();
     levelerParity();
+    peakNoAllocation();
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

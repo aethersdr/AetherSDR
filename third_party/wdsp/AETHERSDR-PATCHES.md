@@ -679,16 +679,24 @@ made the `compressor` and `osctrl` structs private, and their settings are
 reachable only as `SetTXACompressorGain` and `SetTXAosctrlRun`, which index
 `txa[channel]`.
 
-The patch adds `setGain_compressor`, the body of `SetTXACompressorGain`
-without `unit_open()` and the `csDSP` section (the same finite check and
-±60 dB clamp), and `setRun_osctrl`, which sets the run flag.
-`SetTXAosctrlRun` also calls `TXASetupBPFilters()`; a standalone block has no
-TXA bandpasses to redesign, and keeps its own three running either way. Both
-are declared under an `AetherSDR patch 30` marker. The ALC's look-ahead is
-read with patch 29's `getAttackBuffsize_wcpagc`.
+The patch adds `setGain_compressor` and `setRun_osctrl`. Each body is its
+property's body (`SetTXACompressorGain`, `SetTXAosctrlRun`) without
+`unit_open()`, the `txa[channel]` lookup and the `csDSP` section: the same
+finite check and ±60 dB clamp, the same changed-only run flag.
+`setRun_osctrl` also leaves out `SetTXAosctrlRun`'s `TXASetupBPFilters()`,
+because a standalone block has no TXA bandpasses to redesign and keeps its
+own three running either way. That one statement is the only twin-only
+statement any patch allows, and `tools/check_wdsp_patch_twins.py` lists it
+by name. Both functions are declared under an `AetherSDR patch 30` marker.
+The ALC's look-ahead is read with patch 29's `getAttackBuffsize_wcpagc`.
 
 Locking is the caller's; `ClientCessb` calls them on the thread that
 processes the block. Every TXA property is unchanged.
+
+`tools/check_wdsp_patch_twins.py` keeps both setters in step with their
+twins, as for patches 28 and 29. `wdsp_patch_parity_test` requires that
+applying the clip drive, overshoot control and ceiling on the audio thread
+allocates nothing in WDSP.
 
 Covered by `client_cessb_test` (clip drive, overshoot control on and off,
 envelope ceiling, latency and a clean restart after a flush, which 2.2.0's
