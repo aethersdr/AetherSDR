@@ -1,8 +1,8 @@
 // Band-plan segment labels are load-bearing, not display text.
 //
 // MainWindow builds the S-History / QRM voice-scan mask by running every
-// segment label of the active plan through isVoiceSegmentLabel(), a substring
-// match on PHONE / SSB / USB / AM / FM/RPT (VoiceSignalDetector.cpp), and
+// segment label of the active plan through isVoiceSegmentLabel(), which
+// recognises voice and all-mode allocations.
 // VoiceSignalDetector::detect() then masks voice-width regions to those
 // ranges whenever the resulting vector is non-empty. A segment whose label
 // carries none of those tokens is silently excluded from voice detection — no
@@ -29,7 +29,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPair>
 #include <QString>
+#include <QVector>
+
+#include <algorithm>
 
 #include <cstdio>
 
@@ -46,6 +50,32 @@ void report(const QString& label, bool ok)
     std::printf("%s %s\n", ok ? "[ OK ]" : "[FAIL]", qPrintable(label));
     if (!ok)
         ++g_failed;
+}
+
+void checkHfVoice(const QString& plan)
+{
+    QFile file(QStringLiteral(":/bandplans/") + plan + QStringLiteral(".json"));
+    if (!file.open(QIODevice::ReadOnly)) {
+        report(plan + QStringLiteral(" resource opens"), false);
+        return;
+    }
+    const QJsonArray segments = QJsonDocument::fromJson(file.readAll())
+                                    .object().value(QStringLiteral("segments")).toArray();
+    QVector<QPair<double, double>> ranges;
+    for (const QJsonValue& row : segments) {
+        const QJsonObject segment = row.toObject();
+        if (isVoiceSegmentLabel(segment.value(QStringLiteral("label")).toString())) {
+            ranges.append({segment.value(QStringLiteral("low")).toDouble(),
+                           segment.value(QStringLiteral("high")).toDouble()});
+        }
+    }
+    // An empty mask scans everything. Require a real range as well as a hit.
+    QVector<float> bins(1000, -120.0f);
+    std::fill_n(bins.begin() + 500, 24, -90.0f);
+    const auto hits = VoiceSignalDetector().detect(
+        bins, 7.188, 0.100, ranges, -120.0f, QStringLiteral("LSB"));
+    report(plan + QStringLiteral(" detects a 2.4 kHz signal at 7.188 MHz"),
+           !ranges.isEmpty() && hits.size() == 1 && hits.first().widthHz >= 1800.0);
 }
 
 } // namespace
@@ -97,6 +127,20 @@ int main(int argc, char** argv)
            isVoiceSegmentLabel(QStringLiteral("CW/USB/DATA 9.15W")));
     report(QStringLiteral("\"WRC-15 9.15W\" is NOT recognised (the #4723 defect)"),
            !isVoiceSegmentLabel(QStringLiteral("WRC-15 9.15W")));
+
+    for (const QString& plan : {QStringLiteral("iaru-region1"), QStringLiteral("iaru-region2"),
+                                QStringLiteral("iaru-region3"), QStringLiteral("ssa-sweden"),
+                                QStringLiteral("arrl-us"), QStringLiteral("rac-canada")}) {
+        checkHfVoice(plan);
+    }
+    report(QStringLiteral("qualified all-mode labels are included"),
+           isVoiceSegmentLabel(QStringLiteral("ALL/FM"))
+           && isVoiceSegmentLabel(QStringLiteral("ALLA/FM"))
+           && isVoiceSegmentLabel(QStringLiteral("ALLA 15W")));
+    report(QStringLiteral("unrelated labels stay excluded"),
+           !isVoiceSegmentLabel(QStringLiteral("FM CALL"))
+           && !isVoiceSegmentLabel(QStringLiteral("CW"))
+           && !isVoiceSegmentLabel(QStringLiteral("DIGI")));
 
     if (g_failed == 0) {
         std::printf("\nAll %d band-plan voice-label tests passed.\n", g_total);

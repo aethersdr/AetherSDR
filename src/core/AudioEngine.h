@@ -76,6 +76,7 @@ class ClientTxTestTone;
 class RxClientEffects;
 class ClientQuindarTone;
 class WsprBeacon;
+class GeneratedTxSource;
 class QuindarLocalSink;
 class CwSidetoneGenerator;
 #ifdef __APPLE__
@@ -421,6 +422,7 @@ public:
     void setNr4SuppressionStrength(float v);
 
     // Client-side MNR (macOS MMSE-Wiener spectral noise reduction)
+    static bool isMnrSupported();
     Q_INVOKABLE void setMnrEnabled(bool on);
     bool mnrEnabled() const { return m_mnrEnabled.load(); }
     void setMnrStrength(float normalized);
@@ -433,7 +435,7 @@ public:
     float dfnrAttenLimit() const;
     void setDfnrPostFilterBeta(float beta);
 
-    // Client-side NNR (WDSP 2.11 neural noise reduction).
+    // Client-side NNR (WDSP 2.2.0 neural noise reduction).
     // Unconditional, unlike DFNR/MNR/BNR: the models are compiled into the
     // vendored WDSP, so there is no library to find and no GPU to require.
     Q_INVOKABLE void setNnrEnabled(bool on);
@@ -442,15 +444,29 @@ public:
     // suppression; see src/core/NnrControls.h.
     void setNnrStrength(int strength);
     int nnrStrength() const { return m_nnrStrength.load(); }
-    // 0 = Standard, 1 = Premium. Reports the slot WDSP actually selected.
-    void setNnrModel(int slot);
+    // 0 = Standard, 1 = Premium: the operator's choice. The main RX maps it
+    // onto WDSP's CW-trained pair while rxModeCw() is set (Nnr::modelSlotFor).
+    void setNnrModel(int choice);
     // Push the six undocumented tuning controls from NnrSettings to every live
     // instance. One entry point rather than six setters: NnrSettings is the
     // source of truth, so the UI writes there and calls this to make it live.
     Q_INVOKABLE void applyNnrTuning();
-    int nnrModel() const { return m_nnrModel.load(); }
+    // The choice (0/1) the main RX's live WDSP slot belongs to.
+    int nnrModel() const { return Nnr::modelChoiceForSlot(m_nnrAppliedSlot.load()); }
+    // The WDSP slot (0..3) the main RX has live, or would seed with while NNR
+    // is off. Converges after the next processed RX block, like nnrModel().
+    int nnrAppliedSlot() const { return m_nnrAppliedSlot.load(); }
+    // Mirror of "the audible slices in the radio's mixed RX stream are all CW"
+    // (AetherDspMixState::mainRxCw), pushed by
+    // MainWindow::updateAetherDspModePolicy() on every change to that set.
+    // Callable from any thread; a change re-targets the main RX's NNR on this
+    // object's thread without rebuilding it. Managed Kiwi sources follow their
+    // own slice (setKiwiSdrAudioSourceCwMode).
+    void setRxModeCw(bool cw);
+    bool rxModeCw() const { return m_rxModeIsCw.load(std::memory_order_acquire); }
 
     // Optional NVIDIA Maxine AFX GPU denoiser (runtime-loaded; NVIDIA RTX/GeForce).
+    static bool isBnrAvailable();
     Q_INVOKABLE void setNvAfxEnabled(bool on);
     bool nvAfxEnabled() const { return m_nvAfxEnabled.load(); }
     void setNvAfxIntensity(float ratio);
@@ -512,6 +528,12 @@ public:
     // on its own paced DAX/VITA-49 path, so speech processing and microphone
     // callback rates cannot distort or shorten the four-tone frame.
     WsprBeacon* wsprBeacon() { return m_wsprBeacon.get(); }
+    // One paced pump serves every generated source (GeneratedTxSource). A source
+    // other than the one already being pumped is refused, never interleaved.
+    // The WSPR names below are thin wrappers over these.
+    void startGeneratedPump(GeneratedTxSource* source, const TxCoordinator::Context& context);
+    Q_INVOKABLE void stopGeneratedPump();
+    void stopGeneratedPumpIfCurrent(const TxCoordinator::Context& context);
     void startWsprPump(const TxCoordinator::Context& context);
     Q_INVOKABLE void stopWsprPump();
     void stopWsprPumpIfCurrent(const TxCoordinator::Context& context);
@@ -828,6 +850,9 @@ public slots:
     void setKiwiSdrAudioSourceKeepDuringTx(const QString& sourceId, bool keep);
     void setKiwiSdrAudioSourceResumeHold(const QString& sourceId, int holdMs);
     void setKiwiSdrAudioSourcePan(const QString& sourceId, int pan);
+    // Mirror of "this source's assigned slice is a CW mode" (isCwMode). A
+    // change re-targets the source's NNR without rebuilding it.
+    void setKiwiSdrAudioSourceCwMode(const QString& sourceId, bool cw);
     void setKiwiSdrAudioTransmitMuted(bool muted);
     void removeKiwiSdrAudioSource(const QString& sourceId);
 
@@ -944,6 +969,8 @@ signals:
     void rxPostChainScopeReady(const QByteArray& monoFloat32Pcm, int sampleRate);
     void tncRxAudioReady(const QByteArray& monoFloat32Pcm, int sampleRate);
     void radioTransmittingChanged(bool tx);
+    // Emitted from the thread that changed the mode; read isDaxTxMode() on arrival.
+    void daxTxModeChanged(bool on);
     void mutedChanged(bool muted);                          // local audio output mute state
     void inputDeviceChanged();
     void outputDeviceChanged();
@@ -1002,6 +1029,9 @@ private:
         int presentationDelayMs{0};
         bool enabled{false};
         bool muted{false};
+        // Whether this source's own assigned slice is a CW mode, so its NNR
+        // runs the CW-trained slot (Nnr::modelSlotFor).
+        bool cwMode{false};
         // Transmit gating is presentation-only for managed Kiwi sources:
         // the feed, jitter buffer, and DSP keep running through TX, and
         // only the final mix contribution is ramped to zero. With
@@ -1108,8 +1138,13 @@ private:
         RxDspSource source,
         ExternalRxAudioSourceState* externalSource) const;
 #endif
-    std::unique_ptr<NnrFilter> createNnrFilter(const QString& label,
+    // modelSlot is a WDSP slot: nnrMainRxSlot() for the main RX, the bare
+    // NnrSettings choice for the legacy Kiwi path. A managed source's slot is
+    // set from its cwMode when the filter is installed.
+    std::unique_ptr<NnrFilter> createNnrFilter(const QString& label, int modelSlot,
         int producerRate = DEFAULT_SAMPLE_RATE) const;
+    int nnrMainRxSlot() const;
+    void applyNnrMainRxSlot();
     NnrFilter* nnrForSource(
         RxDspSource source,
         ExternalRxAudioSourceState* externalSource) const;
@@ -1139,11 +1174,11 @@ private:
     qint64 txCaptureBufferCapacityBytes() const;
     qint64 txCaptureNowMs() const;
     bool tciAudioFresh() const;
-    void pumpWsprBeacon();
+    void pumpGeneratedSource();
     // `markExternalSource` arms the TCI active-audio timer (it means "a TCI/DAX
     // client is feeding"); `source` is the origin tag forwarded to the backend.
     // They are SEPARATE because they stopped agreeing: the AX.25 modem and the
-    // WSPR pump both feed with markExternalSource false, and only one of them is
+    // generated pump both feed with markExternalSource false, and only one of them is
     // EngineGenerated. Deriving the tag from the flag is what put AX.25 in the
     // beacon's bucket, and a beacon's bucket has no mic slider in it.
     void feedExternalTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
@@ -1157,7 +1192,7 @@ private:
     TxCoordinator::Context m_hostMicrophoneContext;
     TxCoordinator::Context m_rawMicrophoneContext;
     TxCoordinator::Context m_accumulatorContext;
-    TxCoordinator::Context m_wsprContext;
+    TxCoordinator::Context m_generatedContext;
     void observeTxCaptureState(QAudio::State state);
     // Overload for callers that must sample the unread depth before draining it.
     void observeTxCaptureState(QAudio::State state, qint64 bufferedBytes);
@@ -1496,12 +1531,13 @@ private:
 #endif
     std::atomic<bool> m_dfnrEnabled{false};
 
-    // Client-side NNR (WDSP 2.11). No build guard: the models ship in-tree.
+    // Client-side NNR (WDSP 2.2.0). No build guard: the models ship in-tree.
     std::unique_ptr<NnrFilter> m_nnr;
     std::unique_ptr<NnrFilter> m_kiwiSdrNnr;
     std::atomic<bool> m_nnrEnabled{false};
     std::atomic<int>  m_nnrStrength{Nnr::kMaskFloorDefaultStrength};
-    std::atomic<int>  m_nnrModel{0};
+    std::atomic<int>  m_nnrAppliedSlot{0};
+    std::atomic<bool> m_rxModeIsCw{false};
     // Last published NR gain, so nrGain()/nrGainActive() can answer between
     // blocks. Written on the audio path, read from the GUI thread.
     std::atomic<float> m_nrGain{1.0f};
@@ -1630,16 +1666,18 @@ private:
     // clumps up to ~55 ms apart, so 200 ms does not reopen the stream to the
     // bridge between clumps of one over. (#7827)
     QElapsedTimer m_tciTxSourceTimer;
-    QTimer* m_wsprPumpTimer{nullptr};
-    QElapsedTimer m_wsprPumpClock;
-    qint64 m_wsprPumpedFrames{0};
-    QByteArray m_wsprFloatScratch;
-    // DAX TX mode borrowed for the duration of a WSPR frame so the mic path
+    QTimer* m_generatedPumpTimer{nullptr};
+    QElapsedTimer m_generatedPumpClock;
+    qint64 m_generatedPumpedFrames{0};
+    QByteArray m_generatedFloatScratch;
+    // The source the pump is feeding; null when idle.
+    GeneratedTxSource* m_generatedSource{nullptr};
+    // DAX TX mode borrowed for the duration of a generated frame so the mic path
     // cannot produce a second packet stream against the same m_txPacketCount.
-    // m_wsprSavedDaxTxMode makes start/stop idempotent — stopWsprPump() has
-    // several early-return callers.
-    bool m_wsprPreviousDaxTxMode{false};
-    bool m_wsprSavedDaxTxMode{false};
+    // m_generatedSavedDaxTxMode makes start/stop idempotent — stopGeneratedPump()
+    // has several early-return callers.
+    bool m_generatedPreviousDaxTxMode{false};
+    bool m_generatedSavedDaxTxMode{false};
 
     // Stale session watchdog: detects when audio data is being written but
     // processedUSecs() hasn't advanced, indicating the WASAPI session is

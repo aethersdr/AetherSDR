@@ -27,12 +27,13 @@ namespace AetherSDR {
 //     replaced by the band's saved frequency;
 //   * removed and not back within rebuildMaxMs: the tune is lost, and the
 //     caller says so;
-//   * the band write not sent within rebuildMaxMs of the request (held back
-//     by a profile load and then voided): lost too, and said.
+//   * the band write not sent within rebuildMaxMs of the request, unless it
+//     is still queued behind a profile load: lost too, and said.
 //
 // Known by its pan: after the held slice is removed, the first slice added on
-// that pan gets the tune under its new number (#7760). With several slices
-// back, that is the first of them (#7777). The caller may refuse a slice that
+// that pan is the match, under its new number. The tune goes out once the
+// band write has settled too, to the slice the radio left active on the
+// pan, or to the match when there is none. The caller may refuse a slice that
 // is plainly on another band than the one typed.
 //
 // Another band write on the pan (a band button, a memory recall) is a newer
@@ -53,6 +54,7 @@ public:
         double  oldFreqMhz{0.0};
         QString source;
         quint64 generation{0};
+        int     memoryIndex{-1};
     };
 
     enum class Verdict {
@@ -80,13 +82,13 @@ public:
     // write is requested: the write's dispatch signal can fire inside that
     // request. One pending tune per pan; a newer one replaces the older.
     quint64 request(const QString& panId, int sliceId, double mhz, double oldFreqMhz,
-                    const QString& source, qint64 nowMs)
+                    const QString& source, qint64 nowMs, int memoryIndex = -1)
     {
         if (panId.isEmpty() || sliceId < 0) {
             return 0;
         }
         Entry entry;
-        entry.tune = Tune{panId, sliceId, mhz, oldFreqMhz, source, ++m_generation};
+        entry.tune = Tune{panId, sliceId, mhz, oldFreqMhz, source, ++m_generation, memoryIndex};
         entry.sinceMs = nowMs;
         m_pending.insert(panId, entry);
         return entry.tune.generation;
@@ -163,17 +165,19 @@ public:
         return std::nullopt;
     }
 
-    // A slice joined the model on panId. Returns the tune to apply when this
-    // is the slice the pan's pending tune was waiting for, with sliceId set to
-    // this slice's number: after the held slice was removed, the first slice
-    // added on the pan, under any number (#7760); otherwise only the held
-    // number. onTargetBand(tune) lets the caller refuse a slice on another band
-    // than tune.mhz; a refused slice leaves the tune held.
+    // A slice joined the model on panId. Matches when this is the slice the
+    // pan's pending tune was waiting for, and sets the tune's sliceId to this
+    // slice's number: after the held slice was removed, the first slice added
+    // on the pan, under any number; otherwise only the held number.
+    // Returns the tune to apply when the band write has settled already;
+    // otherwise bandSettled() returns it. onTargetBand(tune) lets the caller
+    // refuse a slice on another band than tune.mhz; a refused slice leaves the
+    // tune held.
     template <typename OnTargetBand>
     std::optional<Tune> sliceAdded(int sliceId, const QString& panId, OnTargetBand&& onTargetBand)
     {
         const auto it = m_pending.find(panId);
-        if (it == m_pending.end() || !it->dispatched) {
+        if (it == m_pending.end() || !it->dispatched || it->matched) {
             return std::nullopt;
         }
         if (!it->removed && it->tune.sliceId != sliceId) {
@@ -182,16 +186,33 @@ public:
         if (!onTargetBand(static_cast<const Tune&>(it->tune))) {
             return std::nullopt;
         }
-        Tune tune = it->tune;
-        tune.sliceId = sliceId;
-        m_pending.erase(it);
-        return tune;
+        it->tune.sliceId = sliceId;
+        it->matched = true;
+        return takeWhenDue(it);
+    }
+
+    template <typename ActiveSliceFor>
+    std::optional<Tune> bandSettled(const QString& panId, ActiveSliceFor&& activeSliceFor)
+    {
+        const auto it = m_pending.find(panId);
+        if (it == m_pending.end() || !it->dispatched) {
+            return std::nullopt;
+        }
+        it->settled = true;
+        if (it->matched) {
+            const int activeSliceId = activeSliceFor(static_cast<const Tune&>(it->tune));
+            if (activeSliceId >= 0) {
+                it->tune.sliceId = activeSliceId;
+            }
+        }
+        return takeWhenDue(it);
     }
 
     // A time-out the caller armed at request(), dispatched() or sliceRemoved()
     // fired. sliceExists: the slice is in the model now. A timer that fires
     // before its wait is over gets None and the time left.
-    Expiry expire(const QString& panId, quint64 generation, qint64 nowMs, bool sliceExists)
+    Expiry expire(const QString& panId, quint64 generation, qint64 nowMs, bool sliceExists,
+                  bool bandWriteQueued = false)
     {
         const auto it = m_pending.find(panId);
         if (it == m_pending.end() || it->tune.generation != generation) {
@@ -206,6 +227,12 @@ public:
             early.retryInMs = leftMs;
             return early;
         }
+        if (!it->dispatched && bandWriteQueued) {
+            it->sinceMs = nowMs;
+            Expiry queued;
+            queued.retryInMs = m_rebuildMaxMs;
+            return queued;
+        }
         Expiry expiry;
         expiry.tune = it->tune;
         if (!it->dispatched) {
@@ -213,7 +240,8 @@ public:
         } else {
             // Removed and never added back means there is no slice, whatever
             // the caller sees under that id now.
-            expiry.verdict = (!it->removed && sliceExists) ? Verdict::Tune : Verdict::Lost;
+            expiry.verdict = (it->matched || (!it->removed && sliceExists)) ? Verdict::Tune
+                                                                             : Verdict::Lost;
         }
         m_pending.erase(it);
         return expiry;
@@ -237,8 +265,20 @@ private:
         Tune   tune;
         bool   dispatched{false};
         bool   removed{false};
+        bool   matched{false};
+        bool   settled{false};
         qint64 sinceMs{0};   // the request, then the band write, then the slice removal
     };
+
+    std::optional<Tune> takeWhenDue(QHash<QString, Entry>::iterator it)
+    {
+        if (!it->matched || !it->settled) {
+            return std::nullopt;
+        }
+        const Tune tune = it->tune;
+        m_pending.erase(it);
+        return tune;
+    }
 
     QHash<QString, Entry> m_pending;
     quint64               m_generation{0};

@@ -654,6 +654,33 @@ void testSpeedStepPersistence()
     report("destroying the panel saves a pending speed step immediately", savedStep() == 11);
 }
 
+void testPracticeButtonTogglesModelAndTint()
+{
+    Fixture f;
+    f.panel.resize(420, 640);
+    f.panel.show();
+    QPushButton* practice = f.panel.findChild<QPushButton*>(QStringLiteral("cwxPracticeBtn"));
+    QTextEdit* input = inputEdit(f.panel);
+    report("practice button exists and starts unchecked",
+           practice && practice->isCheckable() && !practice->isChecked() && !f.model.practiceMode());
+    if (!practice || !input) { return; }
+    const QString offPlaceholder = input->placeholderText();
+    const QString shotDir = qEnvironmentVariable("AETHER_CWX_SHOT_DIR");
+    if (!shotDir.isEmpty()) { f.panel.grab().save(QDir(shotDir).filePath("cwx_practice_off.png")); }
+
+    practice->click();
+    report("clicking Practice turns the model's practice mode on", f.model.practiceMode());
+    report("practice changes the input's placeholder and tint",
+           input->placeholderText() != offPlaceholder
+           && input->styleSheet().contains(QStringLiteral("2px solid")));
+    if (!shotDir.isEmpty()) { f.panel.grab().save(QDir(shotDir).filePath("cwx_practice_on.png")); }
+
+    f.model.setPracticeMode(false);
+    report("a model-side change unchecks the button and clears the tint",
+           !practice->isChecked() && input->placeholderText() == offPlaceholder
+           && !input->styleSheet().contains(QStringLiteral("2px solid")));
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile settingsProfile(QStringLiteral("aether-cwx-panel-test"));
@@ -665,6 +692,7 @@ int main(int argc, char** argv)
     std::printf("CWX panel behavior test harness\n\n");
 
     testLiveButtonTogglesOff();
+    testPracticeButtonTogglesModelAndTint();
     testDisplayNameCanFollowTheRadioFamily();
     testSimpleKeyerDoesNotExpandSpeedModifiers();
     testSendButtonSendsWhenLiveOff();

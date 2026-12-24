@@ -24,25 +24,13 @@ warren@pratt.one
 
 */
 
-// forward declarations
 typedef struct _minphase* MINPHASE;
 typedef struct _fsamp* FSAMP;
 
 extern double* fftcv_mults (int NM, double* c_impulse);
 
-extern double* fir_fsamp_odd (int N, double* A, int rtype, double scale, int wintype);
-
-extern double* fir_fsamp (int N, double* A, int rtype, double scale, int wintype);
-
 extern double* fir_bandpass (int N, double f_low, double f_high, double samplerate, int wintype, int rtype, double scale);
 
-extern double *fir_read (int N, const char *filename, int rtype, double scale);
-
-extern void analytic (int N, double* in, double* out);
-
-extern void mp_imp (int N, double* fir, double* mpfir, int pfactor, int polarity);
-
-extern double* zff_impulse (int nc, double scale);
 
 extern MINPHASE create_minphase (int N, int pfactor);
 

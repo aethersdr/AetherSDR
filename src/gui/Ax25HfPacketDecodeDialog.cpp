@@ -1405,13 +1405,19 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
             if (m_txActive && !m_txRequest.valid()) {
                 finishTransmit(true, QStringLiteral("original TX request is no longer valid"));
             }
+            // Not at the create reply (txAudioStreamReady): that comes before the
+            // radio confirms the stream, and a key asked for in between is refused.
+            if (!m_txPendingStream) { return; }
+            if (m_radio->daxTxStreamReady() || !m_txRequest.valid()) {
+                beginTransmitWhenReady();
+            } else if (m_radio->noticeDaxTxKeyRefused(QStringLiteral("AetherModem"), true)) {
+                finishTransmit(true, QStringLiteral("the DAX TX stream is not selected"));
+            }
         });
         connect(m_radio, &RadioModel::txAudioStreamReady,
                 this, [this](quint32 streamId) {
-            appendSystemLine(QStringLiteral("DAX TX stream ready: 0x%1.")
+            appendSystemLine(QStringLiteral("DAX TX stream created: 0x%1.")
                 .arg(streamId, 0, 16));
-            if (m_txPendingStream)
-                beginTransmitWhenReady();
         });
         connect(m_radio, &RadioModel::txAudioFinished,
                 this, &Ax25HfPacketDecodeDialog::handleTxAudioFinished);
@@ -3001,7 +3007,7 @@ void Ax25HfPacketDecodeDialog::beginTransmission(const Ax25TransmitResult& tx, b
     // PTT never keyed, 181 audio chunks never sent, and the 11 frames queued
     // behind it were dropped when the window closed. Same lesson the WSPR
     // beacon learned in RadioModel::prepareWsprTransmit().
-    if (!txAudioBypassesDax() && m_audio->txStreamId() == 0) {
+    if (!txAudioBypassesDax() && !m_radio->daxTxStreamReady()) {
         m_txPendingStream = true;
         refreshTransmitControls();
         appendSystemLine(QStringLiteral("Requesting DAX TX stream for AetherModem TX."));
@@ -3111,7 +3117,7 @@ void Ax25HfPacketDecodeDialog::beginTransmitWhenReady()
         return;
     }
     const bool bypassesDax = txAudioBypassesDax();
-    if (!bypassesDax && m_audio->txStreamId() == 0) {
+    if (!bypassesDax && !m_radio->daxTxStreamReady()) {
         m_txPendingStream = true;
         refreshTransmitControls();
         return;
@@ -3149,13 +3155,13 @@ void Ax25HfPacketDecodeDialog::beginTransmitWhenReady()
 
     const QString route = bypassesDax
         ? QStringLiteral("host-modulated (no DAX stream)")
-        : QStringLiteral("DAX TX stream 0x%1").arg(m_audio->txStreamId(), 0, 16);
+        : QStringLiteral("DAX TX stream 0x%1").arg(m_radio->daxTxStreamId(), 0, 16);
     appendSystemLine(QStringLiteral("Keying transmitter for AX.25 TX on %1; %2.")
         .arg(transmitSliceSummary(), route));
     qCInfo(lcAx25).noquote()
         << QStringLiteral("AX.25 TX start route=%1 %2 chunks=%3 daxSettleMs=%4 leadMs=%5 tailMs=%6")
             .arg(bypassesDax ? QStringLiteral("seam/host")
-                               : QStringLiteral("dax:0x%1").arg(m_audio->txStreamId(), 0, 16))
+                               : QStringLiteral("dax:0x%1").arg(m_radio->daxTxStreamId(), 0, 16))
             .arg(transmitSliceSummary())
             .arg(m_txChunkCount)
             .arg(kTxDaxSettleMs)
@@ -4316,7 +4322,7 @@ void Ax25HfPacketDecodeDialog::dropAllQueuedTx()
 
 bool Ax25HfPacketDecodeDialog::queuedTxStreamReady()
 {
-    if (txAudioBypassesDax() || m_audio->txStreamId() != 0) {
+    if (txAudioBypassesDax() || m_radio->daxTxStreamReady()) {
         m_txStreamWaitSinceMs = -1;
         return true;
     }

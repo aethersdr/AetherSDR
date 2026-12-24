@@ -1,12 +1,30 @@
 #pragma once
 
+#include "core/backends/PanDisplayRequest.h"
+
 #include <QHash>
+#include <QMap>
 #include <QString>
 
 #include <optional>
 #include <utility>
+#include <variant>
 
 namespace AetherSDR {
+
+struct PanFrontEndWrites {
+    QMap<PanDisplayField, std::variant<int, bool>> display;
+    std::optional<QString> rxAntenna;
+
+    bool isEmpty() const { return display.isEmpty() && !rxAntenna.has_value(); }
+};
+
+inline bool profileLoadDefersPanDisplayField(PanDisplayField field)
+{
+    return field == PanDisplayField::RfGain || field == PanDisplayField::Wnb
+        || field == PanDisplayField::WnbLevel || field == PanDisplayField::LoopA
+        || field == PanDisplayField::LoopB;
+}
 
 // One panadapter's writes deferred during the profile-load hold (#4142).
 // Absent optional = the user never asked for that field while the hold was
@@ -15,11 +33,14 @@ struct PanWrites {
     std::optional<QString> bandKey;
     std::optional<double> centerMhz;
     std::optional<double> bandwidthMhz;
+    PanFrontEndWrites frontEndBeforeBand;
+    PanFrontEndWrites frontEnd;
 
     bool isEmpty() const
     {
         return !bandKey.has_value() && !centerMhz.has_value()
-            && !bandwidthMhz.has_value();
+            && !bandwidthMhz.has_value() && frontEndBeforeBand.isEmpty()
+            && frontEnd.isEmpty();
     }
 };
 
@@ -37,7 +58,49 @@ class ProfileLoadPanWriteQueue {
 public:
     void deferBand(const QString& panId, const QString& bandKey)
     {
-        m_pending[panId].bandKey = bandKey;
+        PanWrites& entry = m_pending[panId];
+        if (!entry.bandKey) {
+            entry.frontEndBeforeBand = entry.frontEnd;
+        }
+        entry.frontEnd = {};
+        entry.bandKey = bandKey;
+    }
+
+    void deferDisplay(const QString& panId, PanDisplayField field,
+                      const std::variant<int, bool>& value)
+    {
+        m_pending[panId].frontEnd.display.insert(field, value);
+    }
+
+    void deferRxAntenna(const QString& panId, const QString& antenna)
+    {
+        m_pending[panId].frontEnd.rxAntenna = antenna;
+    }
+
+    void supersedeDisplay(const QString& panId, PanDisplayField field)
+    {
+        const auto it = m_pending.find(panId);
+        if (it == m_pending.end()) {
+            return;
+        }
+        it->frontEndBeforeBand.display.remove(field);
+        it->frontEnd.display.remove(field);
+        if (it->isEmpty()) {
+            m_pending.erase(it);
+        }
+    }
+
+    void supersedeRxAntenna(const QString& panId)
+    {
+        const auto it = m_pending.find(panId);
+        if (it == m_pending.end()) {
+            return;
+        }
+        it->frontEndBeforeBand.rxAntenna.reset();
+        it->frontEnd.rxAntenna.reset();
+        if (it->isEmpty()) {
+            m_pending.erase(it);
+        }
     }
 
     void deferCenter(const QString& panId, double centerMhz)
@@ -119,6 +182,22 @@ public:
         PanWrites voided = std::move(*it);
         m_pending.erase(it);
         return voided;
+    }
+
+    std::optional<std::variant<int, bool>> pendingDisplay(const QString& panId,
+                                                          PanDisplayField field) const
+    {
+        const auto it = m_pending.constFind(panId);
+        if (it == m_pending.constEnd()) {
+            return std::nullopt;
+        }
+        for (const PanFrontEndWrites* writes : {&it->frontEnd, &it->frontEndBeforeBand}) {
+            const auto value = writes->display.constFind(field);
+            if (value != writes->display.constEnd()) {
+                return *value;
+            }
+        }
+        return std::nullopt;
     }
 
     std::optional<double> pendingCenter(const QString& panId) const

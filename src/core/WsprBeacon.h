@@ -5,12 +5,14 @@
 #include <cstdint>
 #include <QString>
 
+#include "GeneratedTxSource.h"
+
 namespace AetherSDR {
 
 // Standard WSPR type-1 message encoder and sample-accurate continuous-phase
 // 4-FSK generator. The UI prepares the 162 channel symbols; the audio thread
 // consumes them without locks or allocation.
-class WsprBeacon {
+class WsprBeacon : public GeneratedTxSource {
 public:
     static constexpr int kSymbolCount = 162;
     static constexpr int kSampleRate = 24000;
@@ -109,7 +111,7 @@ public:
     // m_frameRate / 1000) rather than sliding the whole frame later.
     void start(const Symbols& symbols, double toneZeroHz, float levelDb,
                int preRollFrames = kPreRollFrames, int messageSkipFrames = 0);
-    void stop() noexcept;
+    void stop() noexcept override;
     // Called by the same control thread as start(); the audio reader remains
     // lock-free. An old dialog's cleanup cannot stop a replacement frame.
     uint64_t generation() const noexcept { return m_version.load(std::memory_order_acquire); }
@@ -118,7 +120,7 @@ public:
         if (generation != 0 && generation == m_version.load(std::memory_order_acquire)) { stop(); }
     }
 
-    bool isActive() const noexcept;
+    bool isActive() const noexcept override;
     bool isComplete() const noexcept;
     int currentSymbol() const noexcept;
 
@@ -130,7 +132,14 @@ public:
     // one and had no caller left once the DAX pump stopped quantizing; keeping
     // it would have meant the beacon's tests covering pre-roll, completion and
     // tail silence all ran against a path that never ships.
-    void process(float* interleaved, int frames, int channels) noexcept;
+    void process(float* interleaved, int frames, int channels) noexcept override;
+
+    // GeneratedTxSource: the pump counts frames at the fixed beacon rate and
+    // gives up on a frame once it is a second behind, emitting at most half a
+    // symbol per catch-up tick.
+    int sampleRate() const noexcept override { return kSampleRate; }
+    int64_t maxRecoverableLagFrames() const noexcept override { return kSampleRate; }
+    int maxCatchUpFrames() const noexcept override { return kFramesPerSymbol / 2; }
 
 private:
     void beginPendingTransmission() noexcept;

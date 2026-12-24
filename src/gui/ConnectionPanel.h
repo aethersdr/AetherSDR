@@ -183,6 +183,7 @@ signals:
     void disconnectRequested();
     void routedRadioFound(const RadioInfo& radio);
     void remoteEngineRestored(const RadioInfo& radio);
+    void startupSmartLinkRadioFound(const WanRadioInfo& radio);
     void retryDiscoveryRequested();
     void radioNicknameChanged();
     void radioRenameRequested(const RadioInfo& radio, const QString& currentNickname);
@@ -342,6 +343,9 @@ private:
     void refreshWorkspaceAccounts();
     bool activateWorkspaceAccount(const QString& id);
     void resumeWorkspaceSmartLink();
+    void armStartupSmartLink();
+    void failStartupSmartLink(const QString& reason);
+    void resolveStartupSmartLink();
     void restoreWorkspaceManual(const QJsonObject& path);
     void beginExplicitConnection();
     void captureAttemptOperator();
@@ -373,6 +377,9 @@ private:
     QString m_pendingWorkspaceConnection;
     QString m_pendingWorkspaceStation;
     QJsonObject m_pendingSmartLinkConnection;
+    QString m_startupSmartLinkSerial;
+    QString m_startupSmartLinkFailure;
+    QTimer* m_startupLanWindow{nullptr};
     QJsonObject m_attemptTarget;
     QJsonObject m_connectedTarget;
     QJsonObject m_attemptOperator;

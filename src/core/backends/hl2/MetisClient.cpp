@@ -847,7 +847,32 @@ void MetisClient::setLocalCodec(bool present)
     m_params.hasCodec = present;
     if (!present) {
         m_speakerAudio.clear();
+        m_codecMicPending.clear();
+        m_codecMicDecimator.reset();
     }
+}
+
+void MetisClient::setCodecMicCapture(bool on)
+{
+    if (on == m_codecMicCapture) {
+        return;
+    }
+    m_codecMicCapture = on;
+    m_codecMicPending.clear();
+    m_codecMicRounds.clear();
+    m_codecMicDecimator.reset();
+}
+
+void MetisClient::setCodecMicBoost(bool codecMicInput, bool on)
+{
+    on = codecMicInput && on;
+    if (codecMicInput == m_params.codecMicInput && on == m_params.codecMicBoost) {
+        return;
+    }
+    m_params.codecMicInput = codecMicInput;
+    m_params.codecMicBoost = on;
+    m_ccTxDrive = txDriveBank();
+    queueOneShotIfRunning(m_ccTxDrive);
 }
 
 void MetisClient::setGatewareSidetone(bool present, int volume, int pitchHz, int cwHangTimeMs)
@@ -1191,7 +1216,8 @@ void MetisClient::resetTxDriveForSession()
 
 Cc MetisClient::txDriveBank() const noexcept
 {
-    return ccTxDriveForRoute(m_txRoute, m_txDriveLevel, m_txAllowed, m_atuTune);
+    return ccTxDriveForRoute(m_txRoute, m_txDriveLevel, m_txAllowed, m_atuTune,
+                             m_params.codecMicBoost);
 }
 
 bool MetisClient::txRouteChangeBlocked() const noexcept
@@ -1740,7 +1766,7 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
         m_requestOnBuiltPacket = true;
     } else {
         const std::size_t nFreq = m_ccRxFreq.size();
-        const std::size_t routeSlots = m_txRouteInRotation ? 1 : 0;
+        const std::size_t routeSlots = (m_txRouteInRotation || m_params.codecMicInput) ? 1 : 0;
         const std::size_t sidetoneSlots = m_params.gatewareSidetone ? 2 : 0;
         const std::size_t keyerSlots = m_params.gatewareKeyer ? 1 : 0;
         const std::size_t sidetoneAt = nFreq + 2 + routeSlots;
@@ -2074,9 +2100,24 @@ void MetisClient::handleDatagram(std::span<const std::uint8_t> bytes)
     for (auto& b : m_blocks)
         b.clear();
 
-    if (ep6SamplesMulti(bytes, m_blocks) > 0) {
+    if (!m_codecMicCapture || !m_params.hasCodec) {
+        if (ep6SamplesMulti(bytes, m_blocks) > 0) {
+            emit iqBlockReady(m_blocks[0]);
+            emit iqBlocksReady(m_blocks);
+        }
+        return;
+    }
+    m_codecMicRounds.clear();
+    if (ep6SamplesMulti(bytes, m_blocks, m_codecMicRounds) > 0) {
         emit iqBlockReady(m_blocks[0]);
         emit iqBlocksReady(m_blocks);
+    }
+    m_codecMicDecimator.setRxRate(sampleRateHz(m_params.sampleRate));
+    m_codecMicDecimator.push(m_codecMicRounds, m_codecMicPending);
+    if (m_codecMicPending.size() >= kCodecMicEmitSamples) {
+        std::vector<float> block;
+        block.swap(m_codecMicPending);
+        emit codecMicReady(block);
     }
 }
 

@@ -26,6 +26,7 @@ warren@pratt.one
 
 
 #include "comm.h"
+#include <float.h>
 
 static int nurbs_find_span(int n, int p, const double* U, double u)
 {
@@ -74,25 +75,7 @@ static void nurbs_basis_funs(int s, int p, const double* U,
 	for (r = 0; r <= p; r++) N[r] = prev[r];
 }
 
-/*
- * NURBSpoint()
- *
- * Evaluates a B-spline or NURBS curve at parameter u and returns the
- * Cartesian coordinates (x, y) of the corresponding curve point.
- *
- * INPUTS
- *   n    — highest control-point index; there are n+1 control points
- *   p    — polynomial degree of each span
- *   r    — 0 = non-rational B-spline;  non-zero = rational NURBS
- *   U    — knot vector, length n+p+2, clamped: U[0..p]=0, U[n+1..n+p+1]=1
- *   CP   — control points, interleaved x,y pairs: [x0,y0, x1,y1, ..., xn,yn]
- *   W    — weights, length n+1 (relevant only when r != 0)
- *   u    — curve parameter in [0, 1]
- *
- * OUTPUTS
- *   *x, *y — Cartesian coordinates of the curve point
- */
-void NURBSpoint(int n, int p, int r,
+static void NURBSpoint(int n, int p, int r,
 	double* U, double* CP, double* W, double u,
 	double* x, double* y)
 {
@@ -127,7 +110,7 @@ void NURBSpoint(int n, int p, int r,
 }
 
 
-void Space (int inpoints, int outpoints, double* Xin, double* Yin, double* Xout, double* Yout)
+static void Space (int inpoints, int outpoints, double* Xin, double* Yin, double* Xout, double* Yout)
 {
 	double Xrange = Xin[inpoints - 1] - Xin[0];
 	if (Xrange < 1e-300) 
@@ -164,7 +147,7 @@ void Space (int inpoints, int outpoints, double* Xin, double* Yin, double* Xout,
 	}
 }
 
-void Ucalc (int n, int p, int umethod, double* U, double* CP)
+static void Ucalc (int n, int p, int umethod, double* U, double* CP)
 {
 	int m = n + p + 1;
 	int total_knots = m + 1;
@@ -173,9 +156,11 @@ void Ucalc (int n, int p, int umethod, double* U, double* CP)
 	double u = 0.0, udelta = 0.0;
 	double x_range = 0.0, frac_urange = 0.0, pos_ptsrange = 0.0, pos_frac = 0.0;
 	int pos_floor = 0;
+	if (umethod == 0 && !(CP[2 * n + 0] - CP[0] > 0.0))
+		umethod = 1;
 	switch (umethod)
 	{
-	case 0:		// Based upon control points.
+	case 0:
 		i = 0;
 		x_range = CP[2 * n + 0] - CP[0];
 		while (i <= p)
@@ -192,7 +177,7 @@ void Ucalc (int n, int p, int umethod, double* U, double* CP)
 		while (i < total_knots)
 			U[i++] = 1.0;
 		break;
-	case 1:		// Uniformly distributed.
+	case 1:
 		i = 0;
 		udelta = 1.0 / (double)(unique_knots - 1);
 		u = udelta;
@@ -208,7 +193,6 @@ void Ucalc (int n, int p, int umethod, double* U, double* CP)
 		break;
 	case 2:
 	default:
-		// Knots have been externally supplied in 'U'.  Do nothing to them.
 		break;
 	}
 }
@@ -216,27 +200,15 @@ void Ucalc (int n, int p, int umethod, double* U, double* CP)
 void BuildSpline (int n, int p, int r, int umethod, double* U, double* CP, double* W, 
 	int upts, double* Xs, double* Ys, double* Uout, int fpts, double* Xf, double* Yf)
 {
-	// n - (n + 1) = number of control points
-	// p - degree of each segment
-	// r - '1' for (rational) NURBS, '0' for just B-Spline
-	// umethod - method to be used to calculate the 'U' knot vector
-	// U - knot vector: complete, including (p + 1) replications at beginning and end
-	// CP - control point vector in x, y, x, ... order
-	// W - weight vector, one weight per control point
-	// upts - number of spline points to generate/return, i.e., number of 'u' values to evaluate
-	// Xs - 'x' coordinates of returned spline points at the 'u' values
-	// Ys - 'y' coordinates of returned spline points at the 'u' values
-	// Uout - 'u' values corresponding to 'Xs' and 'Ys' values
-	// fpts - number of points with equal 'x' spacing to calculate/return
-	// Xf - 'x' coordinates of returned equally-spaced points
-	// Yf - 'y' coordinates of returned equally-spaced points
-	int m = n + p + 1;
+	int m;
 	double u = 0.0;
-	if (n < p) 
+	if (n < 0)
 	{
 		for (int i = 0; i < fpts; i++) { Xf[i] = 0.0; Yf[i] = 0.0; }
 		return;
 	}
+	if (p > n) p = n;
+	m = n + p + 1;
 	Ucalc(n, p, umethod, U, CP);
 	for (int i = 0; i < upts; i++)
 	{
@@ -247,27 +219,184 @@ void BuildSpline (int n, int p, int r, int umethod, double* U, double* CP, doubl
 	Space (upts, fpts, Xs, Ys, Xf, Yf);
 }
 
+static void nurbs_point_d (int n, int p, int r, const double* U, const double* CP, const double* W,
+	double u, double* x, double* y, double* xd, double* yd)
+{
+	double Np[32], Nq[32], tmp[32];
+	double ax = 0.0, ay = 0.0, aw = 0.0, dax = 0.0, day = 0.0, daw = 0.0, wi, wj, den, c;
+	int s, lo, hi, d, k, i;
+	if (u >= U[n + 1]) s = n;
+	else
+	{
+		lo = p; hi = n;
+		while (lo < hi)
+		{
+			int m = (lo + hi + 1) / 2;
+			if (u >= U[m]) lo = m; else hi = m - 1;
+		}
+		s = lo;
+	}
+	Np[0] = 1.0; Nq[0] = 1.0;
+	for (d = 1; d <= p; d++)
+	{
+		if (d == p) for (k = 0; k < p; k++) Nq[k] = Np[k];
+		for (k = 0; k <= d; k++)
+		{
+			tmp[k] = 0.0;
+			if (k > 0)
+			{
+				den = U[s + k] - U[s - d + k];
+				if (den > 1e-300) tmp[k] += (u - U[s - d + k]) / den * Np[k - 1];
+			}
+			if (k < d)
+			{
+				den = U[s + k + 1] - U[s - d + k + 1];
+				if (den > 1e-300) tmp[k] += (U[s + k + 1] - u) / den * Np[k];
+				else              tmp[k] += Np[k];
+			}
+		}
+		for (k = 0; k <= d; k++) Np[k] = tmp[k];
+	}
+	for (k = 0; k <= p; k++)
+	{
+		i = s - p + k;
+		wi = r ? W[i] : 1.0;
+		ax += Np[k] * wi * CP[2 * i + 0];
+		ay += Np[k] * wi * CP[2 * i + 1];
+		aw += Np[k] * wi;
+	}
+	for (k = 0; k < p; k++)
+	{
+		i = s - p + k;
+		den = U[i + p + 1] - U[i + 1];
+		if (!(den > 1e-300)) continue;
+		c = (double)p * Nq[k] / den;
+		wi = r ? W[i] : 1.0;  wj = r ? W[i + 1] : 1.0;
+		dax += c * (wj * CP[2 * (i + 1) + 0] - wi * CP[2 * i + 0]);
+		day += c * (wj * CP[2 * (i + 1) + 1] - wi * CP[2 * i + 1]);
+		daw += c * (wj - wi);
+	}
+	if (aw < 1e-300) aw = 1e-300;
+	*x = ax / aw;
+	*y = ay / aw;
+	*xd = (dax - daw * (*x)) / aw;
+	*yd = (day - daw * (*y)) / aw;
+}
+
+static void Spline_grid (int n, int p, int r, double* U, double* CP, double* W,
+	int upts, double* Xs, double* Ys, double* Uout, int fpts, double x0, double dx, double* Xf, double* Yf)
+{
+	int i = 1, j, it, have_last = 0;
+	double x, ua, ub, u, du, xu, yu, xdu, ydu, f, g, tol;
+	double u_last = 0.0, x_last = 0.0, xd_last = 1.0;
+	tol = (upts > 0) ? 1.0e-12 * max (fabs (Xs[0]), fabs (Xs[upts - 1])) : 0.0;
+	for (j = 0; j < fpts; j++)
+	{
+		x = x0 + (double)j * dx;
+		Xf[j] = x;
+		if (upts < 1)                { Yf[j] = 0.0;          continue; }
+		if (x <= Xs[0])              { Yf[j] = Ys[0];        continue; }
+		if (x >= Xs[upts - 1])       { Yf[j] = Ys[upts - 1]; continue; }
+		while (i > 1 && Xs[i - 1] >= x) i--;
+		while (i < upts - 1 && Xs[i] < x) i++;
+		if (x == Xs[i])              { Yf[j] = Ys[i];        continue; }
+		ua = Uout[i - 1];
+		ub = Uout[i];
+		u = ua + (x - Xs[i - 1]) / (Xs[i] - Xs[i - 1]) * (ub - ua);
+		if (have_last)
+		{
+			g = u_last + (x - x_last) / xd_last;
+			if (g > ua && g < ub) u = g;
+		}
+		for (it = 0; it < 40; it++)
+		{
+			nurbs_point_d (n, p, r, U, CP, W, u, &xu, &yu, &xdu, &ydu);
+			f = xu - x;
+			du = (xdu > 0.0) ? -f / xdu : 0.0;
+			if (fabs (f) <= tol || fabs (du) <= 1.0e-4 * (Uout[i] - Uout[i - 1])) break;
+			if (f < 0.0) ua = u; else ub = u;
+			if (xdu > 0.0 && u + du > ua && u + du < ub) u += du;
+			else { u = 0.5 * (ua + ub); du = 0.0; }
+		}
+		Yf[j] = yu + ydu * du;
+		if (xdu > 0.0) { have_last = 1; u_last = u + du; x_last = x; xd_last = xdu; }
+		else             have_last = 0;
+	}
+}
+
+void BuildSplineGrid (int n, int p, int r, int umethod, double* U, double* CP, double* W,
+	int upts, double* Xs, double* Ys, double* Uout, int fpts, double x0, double dx, double* Xf, double* Yf)
+{
+	int i, k, m, c, nspan;
+	double t, u;
+	if (n < 0)
+	{
+		for (i = 0; i < fpts; i++) { Xf[i] = x0 + (double)i * dx; Yf[i] = 0.0; }
+		return;
+	}
+	if (p > n) p = n;
+	Ucalc (n, p, umethod, U, CP);
+	if (upts < 1) upts = 0;
+	else
+	{
+		nspan = n - p + 1;
+		if (upts - 1 >= nspan)
+		{
+			for (k = 0, i = 0; k < nspan; k++)
+			{
+				c = (int)(((long long)(k + 1) * (upts - 1)) / nspan) - (int)(((long long)k * (upts - 1)) / nspan);
+				for (m = 0; m < c; m++, i++)
+				{
+					u = U[p + k] + ((double)m / (double)c) * (U[p + k + 1] - U[p + k]);
+					Uout[i] = u;
+					NURBSpoint (n, p, r, U, CP, W, u, &Xs[i], &Ys[i]);
+				}
+			}
+		}
+		else
+		{
+			for (i = 0; i < upts - 1; i++)
+			{
+				t = (double)i / (double)(upts - 1) * (double)nspan;
+				k = (int)t;
+				if (k > nspan - 1) k = nspan - 1;
+				u = U[p + k] + (t - (double)k) * (U[p + k + 1] - U[p + k]);
+				Uout[i] = u;
+				NURBSpoint (n, p, r, U, CP, W, u, &Xs[i], &Ys[i]);
+			}
+		}
+		Uout[upts - 1] = U[n + 1];
+		NURBSpoint (n, p, r, U, CP, W, U[n + 1], &Xs[upts - 1], &Ys[upts - 1]);
+	}
+	Spline_grid (n, p, r, U, CP, W, upts, Xs, Ys, Uout, fpts, x0, dx, Xf, Yf);
+}
+
 int checkSplineInputs(int ncp, int p, int r, int umethod, double* W)
 {
 	int warning = 0b0000;
-	// IF using splines
 	if (p > 0)
 	{
-		// must have control_points > degree
 		if (p >= ncp)
 			warning |= 0b0001;
-		// if weights active, all must be > 0.0
 		if (r != 0)
 			for (int i = 0; i < ncp; i++)
 				if (W[i] <= 0.0)
 					warning |= 0b0010;
-		// only '0' or '1' accepted for 'umethod' currently
 		if (umethod < 0 || umethod > 1)
 			warning |= 0b0100;
 	}
 	return warning;
 }
 
+
+int checkSplineWeights (int n, double* W)
+{
+	int i;
+	for (i = 0; i < n; i++)
+		if (!(W[i] > 0.0 && W[i] <= DBL_MAX))
+			return 1;
+	return 0;
+}
 
 NURBS create_nurbs (int n, int p, int r, int umethod, int upts,
 	int max_cp, int max_deg, int max_upts, int max_fpts)
@@ -279,7 +408,7 @@ NURBS create_nurbs (int n, int p, int r, int umethod, int upts,
 	a->r = r;
 	a->umethod = umethod;
 	a->upts = upts;
-	a->fpts = 0;			// 'fpts' is not known at create time.
+	a->fpts = 0;
 	a->max_cp = max_cp;
 	a->max_p = max_deg;
 	a->max_upts = max_upts;
@@ -312,3 +441,4 @@ void destroy_nurbs (NURBS a)
 	_aligned_free (a->U);
 	_aligned_free (a);
 }
+

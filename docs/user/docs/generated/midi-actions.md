@@ -49,6 +49,13 @@ MIDI control exists only in builds with `HAVE_MIDI`.
 | NR Cycle | `global.nrCycle` | Trigger |   |   |
 | AGC Cycle | `global.agcCycle` | Trigger |   |   |
 | Noise Reduction | `rx.nrEnable` | Toggle |   |   |
+| NNR (Neural NR) | `rx.nnrEnable` | Toggle |   |   |
+| MNR (Apple) | `rx.mnrEnable` | Toggle |   |   |
+| BNR (NVIDIA GPU) | `rx.bnrEnable` | Toggle |   |   |
+| NRL (Leaky LMS) | `rx.nrlEnable` | Toggle |   |   |
+| NRS (Speech) | `rx.nrsEnable` | Toggle |   |   |
+| RNN (Radio Neural) | `rx.rnnEnable` | Toggle |   |   |
+| NRF (Spectral) | `rx.nrfEnable` | Toggle |   |   |
 | Filter Width 100 Hz | `rx.filterWidth100` | Trigger |   |   |
 | Filter Width 250 Hz | `rx.filterWidth250` | Trigger |   |   |
 | Filter Width 400 Hz | `rx.filterWidth400` | Trigger |   |   |

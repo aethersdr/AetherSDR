@@ -31,8 +31,11 @@ void check(bool value, const char* message)
         std::fprintf(stderr, "FAIL: %s\n", message);
     }
 }
+// CONSTRUCTED signal in the RTTY-mode audio layout MEASURED on a FLEX-8400: 2125 Hz at
+// the dial and 2295 Hz for the lower RF tone (#7408, 40 m recordings of 2026-11-20).
 QVector<float> signal(int rate, PcmLayout layout, const QVector<int>& codes,
-                      bool startDuringSpace = false, int markHz = 2125, int spaceHz = 1955)
+                      bool startDuringSpace = false, int markHz = 2125, int spaceHz = 2295,
+                      double tailSeconds = 0.35)
 {
     QVector<float> samples;
     double phase = 0;
@@ -64,7 +67,7 @@ QVector<float> signal(int rate, PcmLayout layout, const QVector<int>& codes,
         }
         append(true, 1.5 * bitSeconds);
     }
-    append(true, 0.35);
+    append(true, tailSeconds);
     return samples;
 }
 
@@ -79,7 +82,7 @@ QVector<float> blendedSignal(const QVector<std::pair<int, double>>& codes)
     auto append = [&](bool mark, double other, double seconds) {
         const int count = static_cast<int>(std::lround(rate * seconds));
         const double markStep = 2.0 * std::numbers::pi * 2125 / rate;
-        const double spaceStep = 2.0 * std::numbers::pi * 1955 / rate;
+        const double spaceStep = 2.0 * std::numbers::pi * 2295 / rate;
         for (int i = 0; i < count; ++i) {
             const double m = std::sin(markPhase);
             const double sp = std::sin(spacePhase);
@@ -266,56 +269,56 @@ int main(int argc, char** argv)
         auto copies = [&](NoiseMixer::Channel channel, double upperHz, double lowerHz, bool rev) {
             return run({channel}, upperHz, lowerHz, rev).copied;
         };
-        // Today's decoder: REV on listens for space 170 Hz above the mark in audio.
-        check(copies(NoiseMixer::Channel::Rtty, 2125, 2295, true),
-              "demo RTTY normal, dial on its upper tone: copies with REV on");
-        check(!copies(NoiseMixer::Channel::Rtty, 2125, 2295, false),
-              "demo RTTY normal, dial on its upper tone: no copy with REV off");
-        check(!copies(NoiseMixer::Channel::RttyReversed, 2125, 2295, true)
-                  && !copies(NoiseMixer::Channel::RttyReversed, 2125, 2295, false),
-              "demo RTTY reversed, dial on its upper tone: no copy in either REV state (#7408)");
-        check(copies(NoiseMixer::Channel::RttyReversed, 1955, 2125, false),
-              "demo RTTY reversed, dial retuned onto its mark (the lower tone): copies with REV off");
+        // The dial stays on the upper tone throughout: REV alone selects the station's polarity (#7408).
+        check(copies(NoiseMixer::Channel::Rtty, 2125, 2295, false),
+              "demo RTTY normal, dial on its upper tone: copies with REV off");
+        check(!copies(NoiseMixer::Channel::Rtty, 2125, 2295, true),
+              "demo RTTY normal, dial on its upper tone: no copy with REV on");
+        check(copies(NoiseMixer::Channel::RttyReversed, 2125, 2295, true),
+              "demo RTTY reversed, dial on its upper tone: copies with REV on");
+        check(!copies(NoiseMixer::Channel::RttyReversed, 2125, 2295, false),
+              "demo RTTY reversed, dial on its upper tone: no copy with REV off");
 
         // #7422: the pane's indicators on the same stations.
-        const DemoRun clean = run({NoiseMixer::Channel::Rtty}, 2125, 2295, true);
+        const DemoRun clean = run({NoiseMixer::Channel::Rtty}, 2125, 2295, false);
         check(clean.copied && clean.minConf > 0.85f,
               "clean demo station: every character is green (confidence above 0.85)");
         check(clean.ticks > 0 && clean.lockedTicks == clean.ticks,
               "clean demo station: LOCKED at every reading after the first character");
         check(clean.maxLevel > 0.9f, "clean demo station: the level bar is nearly full");
         // The demo's own seeded white noise against the station at its default -16 dB.
-        const DemoRun noisy = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, true, -10.0);
+        const DemoRun noisy = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, false, -10.0);
         check(noisy.copied && noisy.sumConf / noisy.chars < clean.sumConf / clean.chars - 0.05,
               "demo station in white noise at -10 dB: still copies, the average confidence falls");
-        const DemoRun buried = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, true, -3.0);
+        const DemoRun buried = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, false, -3.0);
         check(!buried.copied && !buried.everLocked && buried.maxLevel < 0.5f,
               "demo station in white noise at -3 dB: no copy, LOCKED never, the level bar under half");
-        const DemoRun carrier = run({NoiseMixer::Channel::Birdie}, 2125, 2295, true);
-        check(carrier.chars == 0 && !carrier.everLocked && carrier.maxLevel == 0.0f,
-              "steady carrier on the mark tone: no text, LOCKED never, level 0");
-        // REV off, the app's default and #7422's setting: a carrier switching on there can
-        // frame one character; LOCKED and the level need two.
-        const DemoRun carrierRevOff = run({NoiseMixer::Channel::Birdie}, 2125, 2295, false);
-        check(carrierRevOff.chars == 0 && !carrierRevOff.everLocked && carrierRevOff.maxLevel == 0.0f,
-              "steady carrier on the mark tone, REV off: no text, LOCKED never, level 0");
-        const DemoRun carrierOnset = run({NoiseMixer::Channel::Birdie}, 2125, 2295, false, 0.0, 0.0, 1.0);
-        check(carrierOnset.chars == 0 && !carrierOnset.everLocked && carrierOnset.maxLevel == 0.0f,
-              "carrier switching on after 1 s on the mark tone, REV off: no text, LOCKED never, level 0");
-        // After 1.5 s without a character the average starts again, so each switch-on is judged
-        // on its own and an earlier copy is not carried over.
-        const DemoRun twoOnsets = decode(silence(1.0) + mix({NoiseMixer::Channel::Birdie}, 2125, 2295, 3.0)
-                                             + silence(3.0) + mix({NoiseMixer::Channel::Birdie}, 2125, 2295, 3.0), false);
-        check(twoOnsets.chars == 0 && !twoOnsets.everLocked && twoOnsets.maxLevel == 0.0f,
-              "carrier switched on twice with 3 s between, REV off: no text, LOCKED never, level 0");
-        const DemoRun copyThenNoise = decode(mix({NoiseMixer::Channel::RttyReversed}, 1955, 2125, 14.0) + silence(3.0)
-                                                 + mix({NoiseMixer::Channel::White}, 2125, 2295, 3.0), false);
+        // The carrier sits on the dial's tone: mark with REV off, space with REV on.
+        for (bool rev : {false, true}) {
+            const DemoRun carrier = run({NoiseMixer::Channel::Birdie}, 2125, 2295, rev);
+            check(carrier.chars == 0 && !carrier.everLocked && carrier.maxLevel == 0.0f,
+                  rev ? "steady carrier on the dial, REV on: no text, LOCKED never, level 0"
+                      : "steady carrier on the dial, REV off: no text, LOCKED never, level 0");
+            const DemoRun onset = run({NoiseMixer::Channel::Birdie}, 2125, 2295, rev, 0.0, 0.0, 1.0);
+            check(onset.chars == 0 && !onset.everLocked && onset.maxLevel == 0.0f,
+                  rev ? "carrier switching on after 1 s, REV on: no text, LOCKED never, level 0"
+                      : "carrier switching on after 1 s, REV off: no text, LOCKED never, level 0");
+            // After 1.5 s without a character the average starts again, so each switch-on is
+            // judged on its own and an earlier copy is not carried over.
+            const DemoRun twoOnsets = decode(silence(1.0) + mix({NoiseMixer::Channel::Birdie}, 2125, 2295, 3.0)
+                                                 + silence(3.0) + mix({NoiseMixer::Channel::Birdie}, 2125, 2295, 3.0), rev);
+            check(twoOnsets.chars == 0 && !twoOnsets.everLocked && twoOnsets.maxLevel == 0.0f,
+                  rev ? "carrier switched on twice with 3 s between, REV on: no text, LOCKED never, level 0"
+                      : "carrier switched on twice with 3 s between, REV off: no text, LOCKED never, level 0");
+        }
+        const DemoRun copyThenNoise = decode(mix({NoiseMixer::Channel::RttyReversed}, 2125, 2295, 14.0) + silence(3.0)
+                                                 + mix({NoiseMixer::Channel::White}, 2125, 2295, 3.0), true);
         check(copyThenNoise.copied && copyThenNoise.everLocked && !lockedAfter(copyThenNoise, 17.0),
-              "a copy with REV off, 3 s of silence, then noise only: LOCKED while it copies, never on the noise");
-        const DemoRun stopped = run({NoiseMixer::Channel::Rtty}, 2125, 2295, true, 0.0, 3.0);
+              "the reversed station copied with REV on, 3 s of silence, then noise only: LOCKED while it copies, never on the noise");
+        const DemoRun stopped = run({NoiseMixer::Channel::Rtty}, 2125, 2295, false, 0.0, 3.0);
         check(stopped.copied && stopped.everLocked && !stopped.lastLocked && stopped.lastLevel == 0.0f,
               "demo station, then 3 s of silence: LOCKED while it copies, then UNLOCK with the level at 0");
-        const DemoRun quiet = run({}, 2125, 2295, true);
+        const DemoRun quiet = run({}, 2125, 2295, false);
         check(quiet.chars == 0 && !quiet.everLocked && quiet.maxLevel == 0.0f, "no signal: level 0, LOCKED never");
         check(allProcessed, "every demo run was decoded to its last sample, with no input reset on the way");
     }
@@ -337,7 +340,7 @@ int main(int argc, char** argv)
         PcmProducer producer;
         producer.start(PcmPurpose::Slice, 9, {24000, PcmLayout::Mono});
         narrow.start();
-        feed(narrow, adapter, producer, signal(24000, PcmLayout::Mono, {31, 3, 3, 3, 3, 3, 3}, false, 2125, 2050), 1);
+        feed(narrow, adapter, producer, signal(24000, PcmLayout::Mono, {31, 3, 3, 3, 3, 3, 3}, false, 2125, 2200), 1);
         pumpUntil([&] { return text.size() >= 6; });
         check(text == QStringLiteral("AAAAAA") && minConf > 0.85f,
               "75 Hz shift: a clean signal's letters without a lone bit are green");
@@ -404,7 +407,9 @@ int main(int argc, char** argv)
     PcmProducer producer;
     producer.start(PcmPurpose::Slice, 3, {24000, PcmLayout::Mono});
     decoder.start();
-    feed(decoder, adapter, producer, signal(24000, PcmLayout::Mono, {27, 1}), 1);
+    // 1 s of trailing mark, so a statistics reading (one per 12000 samples) falls after
+    // the second character.
+    feed(decoder, adapter, producer, signal(24000, PcmLayout::Mono, {27, 1}, false, 2125, 2295, 1.0), 1);
     pumpUntil([&] { return !decoded.isEmpty(); });
     check(decoded == QStringLiteral("3"), "FIGS character establishes real detector history");
     pumpUntil([&] { return haveStats && locked; });
@@ -518,9 +523,8 @@ int main(int argc, char** argv)
         }
     }
     // Tones at or below 0 Hz hold the decoder idle; valid tones resume it with
-    // no restart. CONSTRUCTED signals: Mark 1000 / Shift 1170 puts space at
-    // -170 Hz, and the 1000/170 Hz RY below is what a filter built at the
-    // mirror image (+170 Hz) would decode.
+    // no restart. The space tone is Mark + Shift, so within the radio's ranges
+    // (Mark 0-4000, Shift 0-2000) only Mark 0 makes a tone invalid.
     {
         RttyDecoder tones;
         QString text;
@@ -547,13 +551,6 @@ int main(int argc, char** argv)
         check(text.isEmpty(), "Mark 0 holds the decoder idle");
         check(finiteStats && !anyLock, "Mark 0 reports finite, unlocked statistics");
 
-        tones.setMarkFreqHz(1000);
-        tones.setShiftHz(1170);
-        feed(tones, toneAdapter, toneProducer,
-             signal(24000, PcmLayout::Mono, {31, 10, 21}, false, 1000, 170), 1);
-        pumpUntil([&] { return !text.isEmpty(); });
-        check(text.isEmpty(), "a space tone below 0 Hz holds the decoder idle, not at its mirror");
-
         tones.setMarkFreqHz(2125);
         tones.setShiftHz(170);
         feed(tones, toneAdapter, toneProducer, signal(24000, PcmLayout::Mono, {31, 10, 21}), 1);
@@ -561,12 +558,12 @@ int main(int argc, char** argv)
         check(text == QStringLiteral("RY"), "valid tones resume decoding without a restart");
 
         // Stepped down from valid tones, the running decoder must not keep
-        // decoding on the 2125/1955 Hz filters it built before.
+        // decoding on the 2125/2295 Hz filters it built before.
         text.clear();
-        tones.setMarkFreqHz(150);
+        tones.setMarkFreqHz(0);
         feed(tones, toneAdapter, toneProducer, signal(24000, PcmLayout::Mono, {31, 10, 21}), 1);
         pumpUntil([&] { return !text.isEmpty(); });
-        check(text.isEmpty(), "Mark 150 / Shift 170 holds a running decoder idle, not on its old filters");
+        check(text.isEmpty(), "Mark 0 holds a running decoder idle, not on its old filters");
         tones.stop();
     }
 

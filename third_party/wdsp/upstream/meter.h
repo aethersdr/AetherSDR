@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013 Warren Pratt, NR0V
+Copyright (C) 2013, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,33 +20,14 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #ifndef _meter_h
 #define _meter_h
 
-typedef struct _meter
-{
-	int run;
-	int* prun;
-	int size;
-	double* buff;
-	double rate;
-	double tau_average;
-	double tau_peak_decay;
-	double mult_average;
-	double mult_peak;
-	double* result;
-	int enum_av;
-	int enum_pk;
-	int enum_gain;
-	double* pgain;
-	double avg;
-	double peak;
-	CRITICAL_SECTION mtupdate;
-} meter, *METER;
+typedef struct _meter* METER;
 
 extern METER create_meter (int run, int* prun, int size, double* buff, int rate, double tau_av, double tau_decay, double* result, CRITICAL_SECTION** pmtupdate, int enum_av, int enum_pk, int enum_gain, double* pgain);
 
@@ -61,13 +42,5 @@ extern void setBuffers_meter (METER a, double* in);
 extern void setSamplerate_meter (METER a, int rate);
 
 extern void setSize_meter (METER a, int size);
-
-// RXA Properties
-
-extern __declspec (dllexport) double GetRXAMeter (int channel, int mt);
-
-// TXA Properties
-
-extern __declspec (dllexport) double GetTXAMeter (int channel, int mt);
 
 #endif

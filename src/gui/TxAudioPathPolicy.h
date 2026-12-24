@@ -20,6 +20,9 @@ enum class TxAudioPathBlock { None, PcAudio, MicInput, NoInputDevice };
     const bool noSeamInput =
         caps.takesTxAudioOverSeam && pcAudioEnabled && txInputDeviceMissing;
     if (caps.hostModulates) {
+        if (caps.hasSelectableMicInputs && micSelection != u"PC") {
+            return TxAudioPathBlock::MicInput;
+        }
         return noSeamInput ? TxAudioPathBlock::NoInputDevice : TxAudioPathBlock::None;
     }
     if (caps.takesTxAudioOverSeam && !pcAudioEnabled) {
@@ -32,6 +35,13 @@ enum class TxAudioPathBlock { None, PcAudio, MicInput, NoInputDevice };
         return TxAudioPathBlock::NoInputDevice;
     }
     return TxAudioPathBlock::None;
+}
+
+// The +20 dB mic boost belongs to a hardware mic input: offered on the Flex
+// connectors (no declared set) and on a declared set that says it has one.
+[[nodiscard]] inline bool micBoostSelectable(const RadioCapabilities& caps)
+{
+    return caps.hasSelectableMicInputs && (!caps.micInputSet || caps.micInputSet->hasMicBoost);
 }
 
 // Which NoInputDevice text fits: a host-modulated radio sends no voice RF at
@@ -59,6 +69,20 @@ enum class NoInputDeviceWording { NoVoiceRf, NoComputerVoice };
     }
     return caps.takesTxAudioOverSeam && caps.canTransmit
         && (pcAudioEnabled || caps.hostModulates);
+}
+
+// Whether a mic selection now on PC should start TX capture. A Flex needs an
+// assigned TX stream. A host-modulated radio has none, and its capture starts
+// only from a capability publish, so the change back to PC starts it.
+[[nodiscard]] inline bool txCaptureStartOnMicSelection(
+    bool connected, const RadioCapabilities& caps, bool selectionChanged,
+    bool hasAnyTxStream)
+{
+    if (hasAnyTxStream) {
+        return true;
+    }
+    return connected && selectionChanged && caps.hostModulates
+        && caps.takesTxAudioOverSeam && caps.canTransmit;
 }
 
 // A radio this computer modulates and may key: the HL2 today. The two #7078
@@ -115,7 +139,8 @@ enum class NoInputDeviceWording { NoVoiceRf, NoComputerVoice };
         return false;
     }
     if (caps.hostModulates) {
-        return true;
+        // An HL2+ with its codec MIC selected transmits that input instead.
+        return !caps.hasSelectableMicInputs || micSelection == u"PC";
     }
     if (caps.takesTxAudioOverSeam) {
         return pcAudioEnabled;

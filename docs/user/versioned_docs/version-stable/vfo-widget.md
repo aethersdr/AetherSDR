@@ -145,6 +145,7 @@ In NT (NAVTEX) mode, the factory presets keep the low cut at 95 Hz. The **100** 
 ##### Adaptive RX filter (USB and LSB)
 
 Under the filter presets in USB and LSB, **Adaptive RX filter** automatically fits the receive passband to the width of the signal you are hearing.
+The checkbox is unavailable on Icom receivers with saved FIL slots to protect their stored widths.
 
 | Control | Choices |
 |---------|---------|
@@ -156,6 +157,8 @@ Under the filter presets in USB and LSB, **Adaptive RX filter** automatically fi
 | **Het** | Off (default) / On — narrows away from a strong heterodyne at the passband edge |
 
 While a fit is applied, the filter readout shows **AUTO**. Adaptive fitting pauses while you transmit.
+
+On the panadapter spectrum display, screen readers can read each adaptive filter's slice name, whether **AUTO** is engaged or idle, and its current audio low and high cuts. The active slice is read first when it has an adaptive filter.
 
 #### X/RIT
 

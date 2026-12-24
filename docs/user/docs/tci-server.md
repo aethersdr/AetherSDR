@@ -106,10 +106,13 @@ accepted.
 Use a WSJT-X build with TCI support (WSJT-X Improved, or WSJT-X 3.x).
 
 1. **File → Settings → Radio**
-2. **Rig:** `Expert Electronics (TCI)`
-3. **Network Server:** `localhost:50001`
+2. **Rig:** `TCI Client RX1`
+3. **TCI Server:** `localhost:50001`
 4. **PTT Method:** `CAT`
-5. Click **Test CAT**; it turns green.
+5. **Mode:** `Data/Pkt`, which puts the slice in **DIGU**.
+6. On the **Audio** tab, tick **Use TCI Audio (restart required)**. The box is shown only while a **TCI Client** rig is selected.
+7. Click **OK** and restart WSJT-X.
+8. Back on the **Radio** tab, click **Test CAT**; it turns green.
 
 WSJT-X takes CAT, PTT **and audio** over TCI, so there are no sound-card devices to set up. WSJT-X's **Pwr** slider attenuates the transmitted audio. See [WSJT-X Integration](./wsjt-x-integration.md).
 
@@ -274,7 +277,7 @@ The init burst announces `device:AetherSDR;` and `protocol:ExpertSDR3,2.1;`, fol
 
 ### Protocol coverage
 
-AetherSDR implements the TCI 2.0 command set, including:
+AetherSDR implements the TCI 2.1 command set, including:
 
 | Category | Commands |
 |----------|----------|
@@ -373,9 +376,15 @@ cw_macros_stop;                   # stop
 cw_keyer_speed:25;                # speed
 keyer:0,true;                     # key down
 keyer:0,false;                    # key up
+keyer:0,true,60;                  # key down, see below for the 60
+keyer:0,false,60;                 # key up after a 60 ms hold (TCI 2.1)
 ```
 
-A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does nothing; when something else lifted the key, the client sends its key-up before its next key-down keys again.
+The third argument is read per client. In TCI 2.1 it is the length of the state the event ends: on a key-down the pause before it, on a key-up how long the key was held. A client that has sent a key-up with a duration above 0 is read as TCI 2.1 from then on: its key-down stays down until its key-up, whatever pause it carries. Until then, as CwKeyer sends them, a key-down with a duration is one Morse element: the key comes up by itself after that time, and the same client's next `keyer:` command replaces it. A duration of 0, or none, is an ordinary key-down under both readings. A negative duration, or one that is not a whole number (`60.0` included), is taken as a key-up; so is a duration above 5000 ms on a key-down that is read as an element. A TCI 2.1 client should therefore send `keyer:0,true,0;` first after it connects: until its first timed key-up, the pause on a key-down is read as an element length, so that element comes up early or, above 5000 ms, does not key at all.
+
+A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does not key again; it only replaces the pending timed release, if any. When something else lifted the key, the client sends its key-up before its next key-down keys again.
+
+While one client holds TCI PTT (`trx:<n>,true;`), a `keyer:` key-down from any other client is refused: it does not key, it holds nothing, and its key-up releases nothing. `keyer:` has no reply, so the refusal shows only in the log. A client that holds TCI PTT keys its own CW as before, and with no client holding TCI PTT every client may key.
 
 TCI 2.1 defines two forms of `cw_msg`.
 
@@ -774,7 +783,7 @@ Another program already listens on the TCI port.
 
 Audio only flows after the client sends `audio_start`.
 
-1. Check that the client has audio streaming turned on. WSJT-X sends `audio_start` automatically.
+1. Check that the client has audio streaming turned on. In WSJT-X, tick **Use TCI Audio (restart required)** under **File → Settings → Audio**, then restart it.
 2. Test by hand with [wscat](#testing-with-wscat): send `audio_start:0;` and watch for binary frames.
 
 ### Recordings are too quiet at 100% receive gain

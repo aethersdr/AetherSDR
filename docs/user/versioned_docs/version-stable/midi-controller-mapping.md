@@ -120,6 +120,8 @@ The tables below cover the long-standing parameters. The full list, including ev
 | Step Size Up, Step Size Down | Trigger | momentary |
 | NR Cycle, AGC Cycle | Trigger | momentary |
 
+**APF** and **APF Level** work in CW modes on radios that provide an audio peaking filter for the active slice. This also applies to their keyboard shortcuts.
+
 #### TX
 | Parameter | Type | Range |
 |-----------|------|-------|

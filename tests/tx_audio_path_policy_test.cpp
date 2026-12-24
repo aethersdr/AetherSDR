@@ -79,6 +79,17 @@ int main()
           classifyTxAudioPath(true, hostSeam, false, u"PC", true), TxAudioPathBlock::None);
     check("host-modulated missing input is silent while disconnected",
           classifyTxAudioPath(false, hostSeam, true, u"PC", true), TxAudioPathBlock::None);
+    RadioCapabilities hostMicSet = hostSeam;
+    hostMicSet.hasSelectableMicInputs = true;
+    check("host-modulated radio mic selection bypasses AetherTX",
+          classifyTxAudioPath(true, hostMicSet, true, u"MIC", false), TxAudioPathBlock::MicInput);
+    check("host-modulated radio mic selection needs no computer input device",
+          classifyTxAudioPath(true, hostMicSet, true, u"MIC", true), TxAudioPathBlock::MicInput);
+    check("host-modulated PC selection with inputs declared is not blocked",
+          classifyTxAudioPath(true, hostMicSet, true, u"PC", false), TxAudioPathBlock::None);
+    check("host-modulated PC selection with inputs declared reports a missing input",
+          classifyTxAudioPath(true, hostMicSet, true, u"PC", true),
+          TxAudioPathBlock::NoInputDevice);
     hostSeam.canTransmit = false;
     check("receive-only host-modulated backend is not blocked without an input",
           classifyTxAudioPath(true, hostSeam, true, u"PC", true), TxAudioPathBlock::None);
@@ -165,5 +176,34 @@ int main()
         checkBool("Flex radio mic opens no capture",
                   txCaptureRetryWanted(true, flex, pcOn, u"MIC"), false);
     }
+
+    // Back to PC after a radio mic: the HL2 has no Flex stream to wait for.
+    checkBool("host-modulated radio restarts capture on the change back to PC",
+              txCaptureStartOnMicSelection(true, hl2, true, false), true);
+    checkBool("host-modulated radio does not retry on an unchanged selection",
+              txCaptureStartOnMicSelection(true, hl2, false, false), false);
+    checkBool("host-modulated radio opens no capture while disconnected",
+              txCaptureStartOnMicSelection(false, hl2, true, false), false);
+    RadioCapabilities hl2Rx = hl2;
+    hl2Rx.canTransmit = false;
+    checkBool("receive-only host-modulated radio opens no capture",
+              txCaptureStartOnMicSelection(true, hl2Rx, true, false), false);
+    checkBool("Flex with a TX stream starts capture on PC",
+              txCaptureStartOnMicSelection(true, flex, false, true), true);
+    checkBool("Flex without a TX stream does not start capture",
+              txCaptureStartOnMicSelection(true, flex, true, false), false);
+    checkBool("networked Icom without a TX stream is left to its capabilities",
+              txCaptureStartOnMicSelection(true, icom, true, false), false);
+    checkBool("Flex connectors offer the mic boost", micBoostSelectable(flex), true);
+    checkBool("networked Icom offers no mic boost", micBoostSelectable(icom), false);
+    RadioCapabilities hl2Codec;
+    hl2Codec.hasSelectableMicInputs = true;
+    hl2Codec.micInputSet = RadioCapabilities::MicInputSet{{QStringLiteral("PC"), QStringLiteral("MIC")}};
+    checkBool("a declared input set without a boost offers none", micBoostSelectable(hl2Codec), false);
+    hl2Codec.micInputSet->hasMicBoost = true;
+    checkBool("a declared input set with a boost offers it", micBoostSelectable(hl2Codec), true);
+    hl2Codec.hasSelectableMicInputs = false;
+    checkBool("no selectable inputs: no boost, whatever the set says",
+              micBoostSelectable(hl2Codec), false);
     return failures == 0 ? 0 : 1;
 }

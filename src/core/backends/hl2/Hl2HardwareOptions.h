@@ -39,6 +39,10 @@ struct Hl2HardwareOptions {
 
     bool atuGateware = false;
 
+    // The AK4951's +20 dB mic boost, as the operator set it; on the wire only
+    // while that codec's mic input is declared.
+    bool codecMicBoost = false;
+
     [[nodiscard]] constexpr bool ditherBitOnWire() const noexcept
     {
         return ditherBit;
@@ -71,6 +75,16 @@ struct Hl2HardwareOptions {
     [[nodiscard]] constexpr bool hasGatewareKeyer() const noexcept
     {
         return codec == Codec::Ak4951;
+    }
+
+    [[nodiscard]] constexpr bool hasCodecMicInput() const noexcept
+    {
+        return codec == Codec::Ak4951;
+    }
+
+    [[nodiscard]] constexpr bool codecMicBoostOnWire() const noexcept
+    {
+        return hasCodecMicInput() && codecMicBoost;
     }
 
     [[nodiscard]] constexpr float speakerGain() const noexcept

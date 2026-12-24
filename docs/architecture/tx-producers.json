@@ -600,6 +600,7 @@
       "calls": [
         "abortProducerCwx",
         "abortProducerPtt",
+        "captureTxMedia",
         "noteTxInputReleased",
         "producerCwPaddleHeld",
         "producerRequestHasWork",

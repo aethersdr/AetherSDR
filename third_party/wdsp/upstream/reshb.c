@@ -28,6 +28,38 @@ warren@pratt.one
 #define _CRT_SECURE_NO_WARNINGS
 #include "comm.h"
 
+typedef struct _hbres
+{
+    int N;
+    double* h;
+    complex_t* ring;
+    int ring_ptr;
+    complex_t* in;
+    complex_t* out;
+    int size;
+    int L;
+    int interp;
+} hbres, * HBRES;
+
+struct HBRESdata 
+{
+    uint32_t run;
+    complex_t* in;
+    complex_t* out;
+    uint32_t insize;
+    uint32_t inrate;
+    uint32_t outrate;
+    uint32_t nStages;
+    uint32_t taps[10];
+    uint32_t nBuffs;
+    uint32_t bsize[10];
+    complex_t* buff[10];
+    hbres rsmps[10];
+    double gain;
+    uint32_t outsize;
+    RESAMPLE pfb;
+};
+
 static double* dcheb_compute(int N, double atten_db)
 {
     double* s_dcheb_buf = (double*)malloc0(N * sizeof(double));
@@ -92,7 +124,6 @@ static void impulse_halfband_dcheb(double* h, int N, double atten_db)
 
 static double bh7 (int n, int N) 
 {
-    // For ODD 'N'
     const double a0 = 0.27105140069342;
     const double a1 = 0.43329793923448;
     const double a2 = 0.21812299954311;
@@ -131,36 +162,55 @@ static void impulse_halfband (double* h, int N)
     }
 }
 
-static int xhbres(HBRES r)
+static __inline void hb_fold (complex_t* acc, const complex_t* pl, const complex_t* pr,
+    const double* ph, int nt, int step)
+{
+    for (int t = 0; t < nt; t++)
+    {
+        double hval = ph[-2 * t];
+        acc->i += (pl[step * t].i + pr[-step * t].i) * hval;
+        acc->q += (pl[step * t].q + pr[-step * t].q) * hval;
+    }
+}
+
+static void xhbres_dec (HBRES r)
 {
     int n_out = 0;
+    int L = r->L;
     int center = (r->N - 1) / 2;
-    int h_center_idx = 0, idx_left = 0, idx_right = 0;
-    double hval = 0.0;
-    complex_t accum = { 0.0, 0.0 };
-    
+    int nt = (center + 1) / 2;
     for (int i = 0; i < r->size; i++)
     {
-        r->ring[r->ring_ptr] = r->in[i];
+        r->ring[r->ring_ptr] = r->ring[r->ring_ptr + L] = r->in[i];
         if (i % 2 == 1)
         {
-            accum.i = 0.0; accum.q = 0.0;
-            h_center_idx = (r->ring_ptr - center + r->N) % r->N;
-            accum.i = r->ring[h_center_idx].i * r->h[center];
-            accum.q = r->ring[h_center_idx].q * r->h[center];
-            for (int j = 1; j <= center; j += 2)
-            {
-                idx_left  = ((r->ring_ptr - (center - j)) % r->N + r->N) % r->N;
-                idx_right = ((r->ring_ptr - (center + j)) % r->N + r->N) % r->N;
-                hval = r->h[center - j];
-                accum.i += (r->ring[idx_left].i + r->ring[idx_right].i) * hval;
-                accum.q += (r->ring[idx_left].q + r->ring[idx_right].q) * hval;
-            }
+            const complex_t* w = r->ring + r->ring_ptr + L;
+            complex_t accum;
+            accum.i = w[-center].i * r->h[center];
+            accum.q = w[-center].q * r->h[center];
+            hb_fold (&accum, w - (center - 1), w - (center + 1), r->h + center - 1, nt, 2);
             r->out[n_out++] = accum;
         }
-        if (++r->ring_ptr >= r->N) r->ring_ptr = 0;
+        if (++r->ring_ptr >= L) r->ring_ptr = 0;
     }
-    return n_out;
+}
+
+static void xhbres_int (HBRES r)
+{
+    int n_out = 0;
+    int L = r->L;
+    int M = (r->N - 1) / 2;
+    int nt = (M + 1) / 2;
+    for (int i = 0; i < r->size; i++)
+    {
+        r->ring[r->ring_ptr] = r->ring[r->ring_ptr + L] = r->in[i];
+        const complex_t* w = r->ring + r->ring_ptr + L;
+        complex_t accum = { 0.0, 0.0 };
+        hb_fold (&accum, w - (M - 1) / 2, w - (M + 1) / 2, r->h + M - 1, nt, 1);
+        r->out[n_out++] = accum;
+        r->out[n_out++] = w[-(M - 1) / 2];
+        if (++r->ring_ptr >= L) r->ring_ptr = 0;
+    }
 }
 
 void xHBResampler(HBResampler tData)
@@ -169,185 +219,118 @@ void xHBResampler(HBResampler tData)
     {
         for (uint32_t i = 0; i < tData->nStages; i++)
         {
-            xhbres(&(tData->rsmps[i]));
+            if (tData->rsmps[i].interp)
+                xhbres_int(&(tData->rsmps[i]));
+            else
+                xhbres_dec(&(tData->rsmps[i]));
+        }
+        if (tData->gain != 1.0)
+        {
+            for (uint32_t k = 0; k < tData->outsize; k++)
+            {
+                tData->out[k].i *= tData->gain;
+                tData->out[k].q *= tData->gain;
+            }
         }
     }
-    else
+    else if (tData->pfb)
+        xresample(tData->pfb);
+    else if (tData->in != tData->out)
         memcpy(tData->out, tData->in, tData->insize * sizeof(complex_t));
 }
 
+typedef struct _hbpair
+{
+    uint32_t inrate;
+    uint32_t outrate;
+    uint32_t nStages;
+    uint32_t taps[7];
+} hbpair;
+
+static const hbpair hbpairs[] =
+{
+    { 6144000,  192000, 5, {  19,  23,  23,  35, 319 } },
+    { 6144000,   96000, 6, {  19,  23,  23,  35,  35, 319 } },
+    { 6144000,   48000, 7, {  19,  23,  23,  35,  35,  35, 319 } },
+    { 3072000,  192000, 4, {  23,  23,  35, 319 } },
+    { 3072000,   96000, 5, {  23,  23,  35,  35, 319 } },
+    { 3072000,   48000, 6, {  23,  23,  35,  35,  35, 319 } },
+    { 1536000,  192000, 3, {  27,  35, 319 } },
+    { 1536000,   96000, 4, {  23,  35,  35, 319 } },
+    { 1536000,   48000, 5, {  23,  35,  35,  35, 319 } },
+    {  768000,  192000, 2, {  35, 319 } },
+    {  768000,   96000, 3, {  35,  35, 319 } },
+    {  768000,   48000, 4, {  35,  35,  35, 319 } },
+    {  384000,  192000, 1, { 319 } },
+    {  384000,   96000, 2, {  35, 319 } },
+    {  384000,   48000, 3, {  35,  35, 319 } },
+    {  192000,   96000, 1, { 319 } },
+    {  192000,   48000, 2, {  35, 319 } },
+    {   96000,   48000, 1, { 319 } },
+    { 6144000,  384000, 4, {  23,  23,  35, 319 } },
+    { 3072000,  384000, 3, {  27,  35, 319 } },
+    { 1536000,  384000, 2, {  35, 319 } },
+    {  768000,  384000, 1, { 319 } },
+    {   48000,   96000, 1, { 319 } },
+    {   48000,  192000, 2, { 319,  35 } },
+    {   48000,  384000, 3, { 319,  35,  35 } },
+    {   48000,  768000, 4, { 319,  35,  35,  35 } },
+    {   48000, 1536000, 5, { 319,  35,  35,  35,  23 } },
+    {   48000, 3072000, 6, { 319,  35,  35,  35,  23,  23 } },
+    {   48000, 6144000, 7, { 319,  35,  35,  35,  23,  23,  19 } },
+    {   96000,  192000, 1, { 319 } },
+    {   96000,  384000, 2, { 319,  35 } },
+    {   96000,  768000, 3, { 319,  35,  35 } },
+    {   96000, 1536000, 4, { 319,  35,  35,  23 } },
+    {   96000, 3072000, 5, { 319,  35,  35,  23,  23 } },
+    {   96000, 6144000, 6, { 319,  35,  35,  23,  23,  19 } },
+    {  192000,  384000, 1, { 319 } },
+    {  192000,  768000, 2, { 319,  35 } },
+    {  192000, 1536000, 3, { 319,  35,  27 } },
+    {  192000, 3072000, 4, { 319,  35,  23,  23 } },
+    {  192000, 6144000, 5, { 319,  35,  23,  23,  19 } },
+    {  384000,  768000, 1, { 319 } },
+    {  384000, 1536000, 2, { 319,  35 } },
+    {  384000, 3072000, 3, { 319,  35,  27 } },
+    {  384000, 6144000, 4, { 319,  35,  23,  23 } },
+};
+
 static void calc_HBResampler(HBResampler tData)
 {
-    uint64_t rates = ((uint64_t)tData->inrate << 32 | (uint64_t)tData->outrate);
-    switch (rates)
+    const hbpair* pair = NULL;
+    for (size_t k = 0; k < sizeof(hbpairs) / sizeof(hbpairs[0]); k++)
+        if (hbpairs[k].inrate == tData->inrate && hbpairs[k].outrate == tData->outrate)
+        {
+            pair = &hbpairs[k];
+            break;
+        }
+    if (pair)
     {
-    case ((uint64_t)6144000 << 32 | (uint64_t)192000):
         tData->run = 1;
-        tData->nStages = 5;
-        tData->taps[0] = 19;
-        tData->taps[1] = 23;
-        tData->taps[2] = 23;
-        tData->taps[3] = 35;
-        tData->taps[4] = 319;
-        tData->nBuffs  = 4;
-        break;
-    case ((uint64_t)6144000 << 32 | (uint64_t)96000):
-        tData->run = 1;
-        tData->nStages = 6;
-        tData->taps[0] = 19;
-        tData->taps[1] = 23;
-        tData->taps[2] = 23;
-        tData->taps[3] = 35;
-        tData->taps[4] = 35;
-        tData->taps[5] = 319;
-        tData->nBuffs  = 5;
-        break;
-    case ((uint64_t)6144000 << 32 | (uint64_t)48000):
-        tData->run = 1;
-        tData->nStages = 7;
-        tData->taps[0] = 19;
-        tData->taps[1] = 23;
-        tData->taps[2] = 23;
-        tData->taps[3] = 35;
-        tData->taps[4] = 35;
-        tData->taps[5] = 35;
-        tData->taps[6] = 319;
-        tData->nBuffs  = 6;
-        break;
-    case ((uint64_t)3072000 << 32 | (uint64_t)192000):
-        tData->run = 1;
-        tData->nStages = 4;
-        tData->taps[0] = 23;
-        tData->taps[1] = 23;
-        tData->taps[2] = 35;
-        tData->taps[3] = 319;
-        tData->nBuffs  = 3;
-        break;
-    case ((uint64_t)3072000 << 32 | (uint64_t)96000):
-        tData->run = 1;
-        tData->nStages = 5;
-        tData->taps[0] = 23;
-        tData->taps[1] = 23;
-        tData->taps[2] = 35;
-        tData->taps[3] = 35;
-        tData->taps[4] = 319;
-        tData->nBuffs  = 4;
-        break;
-    case ((uint64_t)3072000 << 32 | (uint64_t)48000):
-        tData->run = 1;
-        tData->nStages = 6;
-        tData->taps[0] = 23;
-        tData->taps[1] = 23;
-        tData->taps[2] = 35;
-        tData->taps[3] = 35;
-        tData->taps[4] = 35;
-        tData->taps[5] = 319;
-        tData->nBuffs  = 5;
-        break;
-    case ((uint64_t)1536000 << 32 | (uint64_t)192000):
-        tData->run = 1;
-        tData->nStages = 3;
-        tData->taps[0] = 27;
-        tData->taps[1] = 35;
-        tData->taps[2] = 319;
-        tData->nBuffs = 2;
-        break;
-    case ((uint64_t)1536000 << 32 | (uint64_t)96000):
-        tData->run = 1;
-        tData->nStages = 4;
-        tData->taps[0] = 23;
-        tData->taps[1] = 35;
-        tData->taps[2] = 35;
-        tData->taps[3] = 319;
-        tData->nBuffs = 3;
-        break;
-    case ((uint64_t)1536000 << 32 | (uint64_t)48000):
-        tData->run = 1;
-        tData->nStages = 5;
-        tData->taps[0] = 23;
-        tData->taps[1] = 35;
-        tData->taps[2] = 35;
-        tData->taps[3] = 35;
-        tData->taps[4] = 319;
-        tData->nBuffs = 4;
-        break;
-    case ((uint64_t)768000 << 32 | (uint64_t)192000):
-        tData->run = 1;
-        tData->nStages = 2;
-        tData->taps[0] = 35;
-        tData->taps[1] = 319;
-        tData->nBuffs = 1;
-        break;
-    case ((uint64_t)768000 << 32 | (uint64_t)96000):
-        tData->run = 1;
-        tData->nStages = 3;
-        tData->taps[0] = 35;
-        tData->taps[1] = 35;
-        tData->taps[2] = 319;
-        tData->nBuffs = 2;
-        break;
-    case ((uint64_t)768000 << 32 | (uint64_t)48000):
-        tData->run = 1;
-        tData->nStages = 4;
-        tData->taps[0] = 35;
-        tData->taps[1] = 35;
-        tData->taps[2] = 35;
-        tData->taps[3] = 319;
-        tData->nBuffs = 3;
-        break;
-    case ((uint64_t)384000 << 32 | (uint64_t)192000):
-        tData->run = 1;
-        tData->nStages = 1;
-        tData->taps[0] = 319;
-        tData->nBuffs = 0;
-        break;
-    case ((uint64_t)384000 << 32 | (uint64_t)96000):
-        tData->run = 1;
-        tData->nStages = 2;
-        tData->taps[0] = 35;
-        tData->taps[1] = 319;
-        tData->nBuffs = 1;
-        break;
-    case ((uint64_t)384000 << 32 | (uint64_t)48000):
-        tData->run = 1;
-        tData->nStages = 3;
-        tData->taps[0] = 35;
-        tData->taps[1] = 35;
-        tData->taps[2] = 319;
-        tData->nBuffs = 2;
-        break;
-    case ((uint64_t)192000 << 32 | (uint64_t)96000):
-        tData->run = 1;
-        tData->nStages = 1;
-        tData->taps[0] = 319;
-        tData->nBuffs = 0;
-        break;
-    case ((uint64_t)192000 << 32 | (uint64_t)48000):
-        tData->run = 1;
-        tData->nStages = 2;
-        tData->taps[0] = 35;
-        tData->taps[1] = 319;
-        tData->nBuffs = 1;
-        break;
-    case ((uint64_t)96000 << 32 | (uint64_t)48000):
-        tData->run = 1;
-        tData->nStages = 1;
-        tData->taps[0] = 319;
-        tData->nBuffs = 0;
-        break;
-    default:
+        tData->nStages = pair->nStages;
+        for (uint32_t i = 0; i < pair->nStages; i++)
+            tData->taps[i] = pair->taps[i];
+        tData->nBuffs = pair->nStages - 1;
+    }
+    else
+    {
         tData->run = 0;
         tData->nStages = 0;
         tData->taps[0] = 3;
         tData->nBuffs = 0;
-        break;
+        if (tData->inrate != tData->outrate)
+            tData->pfb = create_resample(1, (int)tData->insize, (double*)(void*)tData->in,
+                (double*)(void*)tData->out, (int)tData->inrate, (int)tData->outrate, 0.0, 0, tData->gain);
     }
+    int interp = tData->outrate > tData->inrate;
     const int WINTYPE = 2;
-    uint32_t bdiv = 2;
+    tData->outsize = interp ? tData->insize << tData->nStages : tData->insize >> tData->nStages;
     for (uint32_t i = 0; i < tData->nBuffs; i++)
     {
-        tData->bsize[i] = tData->insize / bdiv;
-        bdiv *= 2;
+        if (interp)
+            tData->bsize[i] = tData->insize << (i + 1);
+        else
+            tData->bsize[i] = tData->insize >> (i + 1);
     }
     for (uint32_t i = 0; i < tData->nBuffs; i++)
     {
@@ -370,8 +353,10 @@ static void calc_HBResampler(HBResampler tData)
         else 
             tData->rsmps[i].out = tData->buff[i];
         tData->rsmps[i].N = tData->taps[i];
+        tData->rsmps[i].interp = interp;
+        tData->rsmps[i].L = interp ? (tData->rsmps[i].N + 1) / 2 : tData->rsmps[i].N;
         tData->rsmps[i].ring_ptr = 0;
-        tData->rsmps[i].ring = (complex_t *)malloc0(tData->rsmps[i].N * sizeof(complex_t));
+        tData->rsmps[i].ring = (complex_t *)malloc0(2 * tData->rsmps[i].L * sizeof(complex_t));
         tData->rsmps[i].h = (double*)malloc0(tData->rsmps[i].N * sizeof(double));
         if (WINTYPE == 1)
             impulse_halfband(tData->rsmps[i].h, tData->rsmps[i].N);
@@ -380,11 +365,14 @@ static void calc_HBResampler(HBResampler tData)
             double cheb_atten = 140.0;
             impulse_halfband_dcheb(tData->rsmps[i].h, tData->rsmps[i].N, cheb_atten);
         }
+        if (interp)
+            for (int k = 0; k < tData->rsmps[i].N; k++)
+                tData->rsmps[i].h[k] *= 2.0;
     }
 }
 
 HBResampler create_HBResampler(uint32_t inrate, uint32_t outrate,
-    uint32_t insize, complex_t* in, complex_t* out)
+    uint32_t insize, complex_t* in, complex_t* out, double gain)
 {
     HBResampler tData = (HBResampler)malloc0(sizeof(struct HBRESdata));
     if (!tData) return NULL;
@@ -394,6 +382,7 @@ HBResampler create_HBResampler(uint32_t inrate, uint32_t outrate,
     tData->insize = insize;
     tData->in = in;
     tData->out = out;
+    tData->gain = gain;
     calc_HBResampler(tData);
     return tData;
 }
@@ -409,6 +398,11 @@ static void decalc_HBResampler(HBResampler tData)
     {
         _aligned_free(tData->buff[i]);
     }
+    if (tData->pfb)
+    {
+        destroy_resample(tData->pfb);
+        tData->pfb = NULL;
+    }
 }
 
 void destroy_HBResampler(HBResampler tData)
@@ -421,13 +415,15 @@ void flush_HBResampler(HBResampler tData)
 {
     for (uint32_t i = 0; i < tData->nStages; i++)
     {
-        memset(tData->rsmps[i].ring, 0, tData->rsmps[i].N * sizeof(complex_t));
+        memset(tData->rsmps[i].ring, 0, 2 * tData->rsmps[i].L * sizeof(complex_t));
         tData->rsmps[i].ring_ptr = 0;
     }
     for (uint32_t i = 0; i < tData->nBuffs; i++)
     {
         memset(tData->buff[i], 0, tData->bsize[i] * sizeof(complex_t));
     }
+    if (tData->pfb)
+        flush_resample(tData->pfb);
 }
 
 void setBuffers_HBResampler(HBResampler tData, complex_t* in, complex_t* out)

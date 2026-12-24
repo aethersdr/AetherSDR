@@ -7,7 +7,7 @@ as direction changes.
 
 For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
 
-## Current cycle: post-v26.12.3
+## Current cycle: post-v26.12.4
 
 ### In flight
 
@@ -69,7 +69,11 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   connection lifecycle and command/reply handling. v26.12.3 carries the radio's
   advanced Flex DSP parameters as a typed backend request
   (`requestDspParameter`) and declares the HL2's split on a new receiver in the
-  pan-lifecycle record rather than a family check. These are
+  pan-lifecycle record rather than a family check. v26.12.4 moved SmartLink
+  accounts and Flex WAN sessions into the engine, so `aetherd` can connect to a
+  saved SmartLink radio chosen at startup; froze radio-family checks above the
+  seam in Static checks; and added a spectrum buffer and a proposed binary frame
+  for the data plane (RFC #7276), which nothing uses yet. These are
   scoped M4 increments, not completion of the daemon or the thin UI. Remaining:
   per-client propagation, transmit for SmartLink and the other families,
   transmit audio transport, and a replacement thin UI client — UI code still
@@ -117,7 +121,10 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   single-receiver models. v26.12.3 offers CW text (CWK) on the IC-7610,
   IC-7760, IC-7850/7851, IC-9700, IC-7300 and IC-905 profiles (not yet keyed on
   the air), asks for the controls an operator sees first at connect, and keeps
-  the IC-9700's SUB scope on its own band. Remaining: transmit confirmation on additional Icom
+  the IC-9700's SUB scope on its own band. v26.12.4 runs the network session on its
+  own thread with paced CI-V reads, keeps a radio's host name across address
+  changes, shows a repeater duplex left on outside FM, adds Enter standby on
+  Disconnect on the IC-9700 and reads the IC-7851's memories. Remaining: transmit confirmation on additional Icom
   models, the per-model SET-menu item numbers the MOD Input check needs, audio
   gain/mute/pan, an automation verb making the modulation
   sources assertable without parsing Radio Health text, and the once-a-second
@@ -172,9 +179,8 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   meters, APRS on the selected receiver and receive DAX/TCI feeds — and every
   official package now bundles the backend. v26.10.3 adds SSB/CW and AM/SAM
   reception with accepted filter/DSP state and selected-receiver CW/Copy Assist
-  audio. The normal launch still opens one
-  receiver. Remaining: production multi-receiver capacity qualification and
-  optional digital FM reception (RFC #6079).
+  audio. v26.12.4 restores a saved capture at no more than 2.4 MS/s.
+  The normal launch still opens one receiver. Remaining: production multi-receiver capacity qualification.
 - **Workspace canvas — experimental** — [RFC #4887](https://github.com/aethersdr/AetherSDR/issues/4887) landed complete in v26.8.3,
   all seven phases: pans and applets as freely placed, resizable, layered items
   on a canvas that can span several top-level windows, with named workspaces,
@@ -250,7 +256,9 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   MIC slider the PC mic gain, 0–100 %, as on a Flex; programs the AK4951
   gateware's sidetone and keyer; arms automatic RF gain on a profile with
   nothing stored; opens a second receiver for SPLIT; and makes TXA the only
-  modulator.
+  modulator. v26.12.4 offers the AK4951 board's microphone as a transmit source,
+  sends the CW delay to its keyer as the hang time (neither keyed on hardware
+  yet), and adds a per-radio receive level calibration.
   **The Hermes-Lite 2 is now Supported** ([#7257](https://github.com/aethersdr/AetherSDR/issues/7257), approved):
   board id 6 over Ethernet / openHPSDR Protocol 1, gateware 74, in the desktop
   application. aetherd, other gateware, other boards and the wider Hermes-Lite
@@ -300,9 +308,6 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   Repeat/CQ automation, permanent CQ/Call chrome and external-control
   extensions remain; the umbrella is not declared complete.
 - **Extended region band plans** — DXCC entities outside IARU R1/R2/R3.
-- **macOS VirtualAudioBridge audit** ([#2940](https://github.com/aethersdr/AetherSDR/issues/2940))
-  — focused security review of the macOS shared-memory audio bridge.
-  (The RigctlPty side is resolved — RigctlPty was removed in #3380.)
 
 ### Approved RFCs (open)
 
@@ -329,6 +334,7 @@ selection, not the whole set; some are partly delivered, such as #7159,
 - [#5047](https://github.com/aethersdr/AetherSDR/issues/5047) — Add a slice-aware SELCAL32 decoder for aviation monitoring
 - [#6346](https://github.com/aethersdr/AetherSDR/issues/6346) — AetherN³R (Aetherial Neural Net Noise Reduction): weak-SSB neural NR trained on HF receiver noise
 - [#7524](https://github.com/aethersdr/AetherSDR/issues/7524) — The Hermes-Lite 2 voice chain: a complete transmitter on its own, or an HL2 mini completed by AetherTX?
+- [#8044](https://github.com/aethersdr/AetherSDR/issues/8044) — FT8 and FT4 operating inside AetherSDR: WSJT-X's decoder, an AetherSDR window
 
 **Radios, protocol and devices**
 
@@ -344,6 +350,7 @@ selection, not the whole set; some are partly delivered, such as #7159,
 - [#7312](https://github.com/aethersdr/AetherSDR/issues/7312) — TCI extension policy: no one-off verbs; the #7181 set is the only channel
 - [#7377](https://github.com/aethersdr/AetherSDR/issues/7377) — Experimental TS-890S receive support as an out-of-process backend
 - [#7658](https://github.com/aethersdr/AetherSDR/issues/7658) — Constitution exception for networked Icom defaults: LAN/WLAN modulation and Scroll-F
+- [#7715](https://github.com/aethersdr/AetherSDR/issues/7715) — AGWPE host port in AetherModem: Pat (Winlink) and other AGWPE clients over AetherModem's AX.25
 - [#7720](https://github.com/aethersdr/AetherSDR/issues/7720) — CTR2 USB link: TCI sessions to AetherSDR's TCI server (TCI_READY, capability bit 6)
 
 **Interface and workflow**
@@ -356,7 +363,6 @@ selection, not the whole set; some are partly delivered, such as #7159,
 
 **Project infrastructure**
 
-- [#6435](https://github.com/aethersdr/AetherSDR/issues/6435) — Review routing, TX-path acknowledgement and red-main attribution
 - [#6232](https://github.com/aethersdr/AetherSDR/issues/6232) — Official Windows ARM64 build and release support
 - [#7276](https://github.com/aethersdr/AetherSDR/issues/7276) — Web client served by aetherd as the strategic UI; Qt desktop UI to maintenance and an aetherd client
 - [#7277](https://github.com/aethersdr/AetherSDR/issues/7277) — Zero-backend aetherd: radio backends as signed, on-demand, out-of-process packages
@@ -369,8 +375,6 @@ Substantial features requested on the
 
 **Extensibility**
 
-- **Plugin subsystem** — loadable decoder/DSP extensions, e.g. FT8/FT4/WSPR
-  ([#3474](https://github.com/aethersdr/AetherSDR/issues/3474)).
 - **TX-audio VST plugin host**
   ([#662](https://github.com/aethersdr/AetherSDR/issues/662)).
 
@@ -387,8 +391,6 @@ Substantial features requested on the
 
 - **AM co-channel canceller** for MW/SW DX
   ([#578](https://github.com/aethersdr/AetherSDR/issues/578)).
-- **Beat-cancel** — heterodyne/carrier interference canceller
-  ([#529](https://github.com/aethersdr/AetherSDR/issues/529)).
 - **CQUAM AM-stereo decoder**
   ([#176](https://github.com/aethersdr/AetherSDR/issues/176)).
 
@@ -400,18 +402,12 @@ Substantial features requested on the
   status ([#2809](https://github.com/aethersdr/AetherSDR/issues/2809)).
 - **Contest-optimized high-contrast GUI**
   ([#2893](https://github.com/aethersdr/AetherSDR/issues/2893)).
-- **Client-side digital voice keyer (DVK)** with local audio playback
-  ([#957](https://github.com/aethersdr/AetherSDR/issues/957)).
 
 **Packet / APRS / mapping** (building on the new map engine + AFSK demod)
 
 - **Digipeater Phase 2**: wide-area WIDEn-N/SSn-N, N trapping, viscous/direct-only
   operation, and tiered beacons ([#3571](https://github.com/aethersdr/AetherSDR/issues/3571)).
   The current MVP covers 1200-baud WIDE1-1 fill-in only. APRS-IS is separate scope.
-- **Live NEXRAD / weather-radar tile overlay** on the map
-  ([#3574](https://github.com/aethersdr/AetherSDR/issues/3574)).
-- **IQ-stream transmission over TCI** for CW/RTTY skimmers
-  ([#999](https://github.com/aethersdr/AetherSDR/issues/999)).
 
 **Amplifier & tuner integrations**
 
@@ -439,7 +435,7 @@ implementation**. An approved RFC moves up into the cycle above. Full list:
 - [#4840](https://github.com/aethersdr/AetherSDR/issues/4840) — IC-9700 support for dual VFOs / slices for satellite use
 - [#7432](https://github.com/aethersdr/AetherSDR/issues/7432) — Show the Antenna Genius's selected antenna name on the radio's ANT1/ANT2 buttons
 - [#7527](https://github.com/aethersdr/AetherSDR/issues/7527) — Satellite state for the IC-9700: name the roles, keep the uplink out of the pane, and tell trackers the truth
-- [#7715](https://github.com/aethersdr/AetherSDR/issues/7715) — AGWPE host port in AetherModem: Pat (Winlink) and other AGWPE clients over AetherModem's AX.25
+- [#8019](https://github.com/aethersdr/AetherSDR/issues/8019) — Microham TRIO support
 
 **Audio, DSP and transmit**
 
@@ -448,14 +444,16 @@ implementation**. An approved RFC moves up into the cycle above. Full list:
 - [#7680](https://github.com/aethersdr/AetherSDR/issues/7680) — RTTY decoders: an fldigi port and DeepRTTY as options in the RTTY pane
 - [#7800](https://github.com/aethersdr/AetherSDR/issues/7800) — CW: a decoder-independent Zero Beat button (Zero Beat v2, from the tuning bar's reading)
 - [#7814](https://github.com/aethersdr/AetherSDR/issues/7814) — RTTY transmit from the RTTY pane (#5318)
+- [#8031](https://github.com/aethersdr/AetherSDR/issues/8031) — Beacon mode — run an unattended CW beacon on its own slice and panadapter
 
 **Interface and workflow**
 
 - [#5616](https://github.com/aethersdr/AetherSDR/issues/5616) — Use Case Profile/Settings Manager — combine radio profiles and client presets under one switchable label
-- [#3689](https://github.com/aethersdr/AetherSDR/issues/3689) — Net Reminder Scheduler — post-merge follow-ups (#3684)
 - [#7434](https://github.com/aethersdr/AetherSDR/issues/7434) — Export and import workspace canvases as .aetherws files
 - [#7430](https://github.com/aethersdr/AetherSDR/issues/7430) — Publish the clicked spot (call, frequency, bearing, distance) over MQTT for rotator and station controllers
 - [#7744](https://github.com/aethersdr/AetherSDR/issues/7744) — Recall the radio's band stack when typed entry or an external program changes band (#3543)
+- [#8051](https://github.com/aethersdr/AetherSDR/issues/8051) — Workspace Canvas: let users hide and restore the panadapter for applet-only layouts
+- [#8052](https://github.com/aethersdr/AetherSDR/issues/8052) — Workspace Canvas: let users choose whether additional canvases minimize with the main window
 
 **Project infrastructure**
 
@@ -468,6 +466,19 @@ implementation**. An approved RFC moves up into the cycle above. Full list:
 Highlights from the current cycle (v26.12.x). Earlier releases and the
 complete list are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **AetherModem packet** — stronger 1200 and 300 baud decoding with frame
+  repair, steadier connected links and a direct-typing ANSI-BBS Terminal
+  (v26.12.4).
+- **Screen-reader and keyboard access** — live gauge and scope values, spoken
+  tuner, amplifier and antenna switch status, and 22 4O3A shortcuts (v26.12.4).
+- **LP-500 and LP-700 wattmeters** — power, SWR, range and channel over USB
+  (v26.12.4).
+- **SmartLink in the engine** — the desktop and aetherd share one path for
+  accounts, certificates and remote sessions. RFC #3849 (v26.12.4).
+- **Hermes-Lite 2 microphone and meter** — the AK4951 board's microphone as a
+  transmit source, and a receive level calibration (v26.12.4).
+- **GCC 16 builds** — CI, both AppImages and source builds with GNU compilers
+  use GCC 16; the x86_64 AppImage still runs on Ubuntu 22.04 (v26.12.4).
 - **Advanced DSP for FlexRadio** — the radio's own NR, NRL, NRF, ANF, ANFL and
   ANFT parameters in one window, on SmartSDR 4.3.16 or later (v26.12.3).
 - **RTTY tuning indicator** — the VFO flag shows each tone against its line.

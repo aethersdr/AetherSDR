@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013 Warren Pratt, NR0V
+Copyright (C) 2013, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,18 +20,32 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
 
-void calc_sender (SENDER a)
+typedef struct _sender
+{
+	int run;			// 0 = send OFF, 1 = send ON
+	int flag;			// secondary 'run'; AND'd with 'run'
+	int mode;			// selects the specific processing and function call
+	int size;			// size of the data buffer (complex samples)
+	double* in;			// buffer from which to take the data
+	int arg0;			// parameters that can be passed to the function called
+	int arg1;
+	int arg2;
+	int arg3;
+	double* out;		// internally created buffer into which processed data is placed
+} sender, *SENDER;
+
+static void calc_sender (SENDER a)
 {
 	a->out = (double *) malloc0 (a->size * sizeof (complex));
 }
 
-void decalc_sender (SENDER a)
+static void decalc_sender (SENDER a)
 {
 	_aligned_free (a->out);
 }
@@ -102,15 +116,10 @@ void setSize_sender (SENDER a, int size)
 	calc_sender (a);
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
-
 PORT
 void SetRXASpectrum (int channel, int flag, int disp, int ss, int LO)
 {
+	if (!unit_open (channel, 0)) return;
 	SENDER a;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a = rxa[channel].sender.p;

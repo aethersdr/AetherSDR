@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013 Warren Pratt, NR0V
+Copyright (C) 2013, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,26 +20,14 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #ifndef _shift_h
 #define _shift_h
 
-typedef struct _shift
-{
-	int run;
-	int size;
-	double* in;
-	double* out;
-	double rate;
-	double shift;
-	double phase;
-	double delta;
-	double cos_delta;
-	double sin_delta;
-} shift, *SHIFT;
+typedef struct _shift* SHIFT;
 
 extern SHIFT create_shift (int run, int size, double* in, double* out, int rate, double fshift);
 
@@ -54,11 +42,5 @@ extern void setBuffers_shift (SHIFT a, double* in, double* out);
 extern void setSamplerate_shift (SHIFT a, int rate);
 
 extern void setSize_shift (SHIFT a, int size);
-
-// RXA Properties
-
-extern __declspec (dllexport) void SetRXAShiftRun (int channel, int run);
-
-extern __declspec (dllexport) void SetRXAShiftFreq (int channel, double fshift);
 
 #endif

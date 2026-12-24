@@ -31,7 +31,7 @@ In CW, CWL and RTTY, a row of small segments to the left of the frequency shows 
 - In a 50 Hz filter, noise alone can, rarely, light the block for a moment. At 100 Hz and wider this was not seen in testing.
 - It searches the receive filter plus half its width on either side, up to 150 Hz from the pitch. As you turn the dial, the block follows the last trusted signal while it is still in the search range and new audio arrives. A jump away clears the block until there is a steady reading at the new frequency. Between characters and words, the last reading can stay for about 2.5 seconds.
 
-In RTTY the same bar shows the two tones side by side: the lower tone on the left and the upper tone on the right, as on the panadapter. The left pointer stands for the panadapter's lower (red) tone line, the right pointer for the upper (green) one. Each tone has three segments and its own block: **green** in the middle one when that tone is within 20 Hz, **amber** to the side when it is off. The tones are named lower and upper, never mark and space, because the bar cannot tell a normal station from a reversed one; REV does not change the bar.
+In RTTY the same bar shows the two tones side by side: the lower tone on the left and the upper tone on the right, as on the panadapter. The left pointer stands for the panadapter's lower tone line, the right pointer for the upper one, at the dial. Each tone has three segments and its own block: **green** in the middle one when that tone is within 20 Hz, **amber** to the side when it is off. The tones are named lower and upper, never mark and space, because the bar cannot tell a normal station from a reversed one; REV does not change the bar.
 
 - **Both blocks green:** both tones are within 20 Hz. Only then does the bar read **centered**.
 - **Both blocks on the right:** you are tuned above the station. Tune down. **Both on the left:** tune up. Hover reads, for example, **tuned 30 Hz high**.
@@ -95,7 +95,7 @@ Click a label along the bottom of the flag to open its tab. Controls the slice's
 
 - **AF** slider with mute
 - **Pan** (left/right) with a center marker
-- **SQL** — squelch on/off and level
+- **SQL** — squelch on/off and level. When the receiver reports the gate, the slider dims while the gate is closed. Its tooltip shows the gate state for this slice.
 - **AGC-T** — AGC mode (Off / Slow / Med / Fast) and threshold
 - **Auto** — radio-controlled AGC threshold, independent of AGC speed. The
   slider remains enabled; moving it returns threshold control to manual.

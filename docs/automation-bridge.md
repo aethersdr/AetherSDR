@@ -1009,8 +1009,9 @@ only while an explicit window is active.
 Icom's ALC percentage is not a dBFS measurement. `swAlc` remains a legacy
 normalized value for compatibility; use `alc` for physical readings. The
 Phone/CW gauges use the native units, including percent on Icom, and retain
-dBFS on Flex/HL2. IC-7300MK2 compression uses the guide's 0/15/30 dB calibration
-points and a 30 dB face; other radio compression faces retain their old range.
+dBFS on Flex/HL2. IC-7300MK2, IC-7610, IC-7760 and IC-7850/7851 compression
+uses each guide's 0/15/30 dB calibration points and a 30 dB face; other radio
+compression faces retain their old range.
 
 `get meters.fwdPower` and live `get radio.txPower` follow the model's display
 value in watts, before any gauge animation. The model smooths steady 20 Hz
@@ -1888,7 +1889,7 @@ offender's connection drops.
 ### `get dsp`
 Client-side **AetherDSP** noise-reduction state — the counterpart to the
 radio-side `nr`/`nb`/`anf` in `get slice`. There is no widget that exposes which
-of the six AudioEngine NR modules is active and how it's tuned, so this is the
+of the seven AudioEngine NR modules is active and how it's tuned, so this is the
 only non-screenshot way to assert it.
 
 The response also carries **`backend`** — the backend-owned DSP configuration,
@@ -1905,13 +1906,17 @@ inside AetherSDR on the host, not in radio firmware (#5401).
      "MNR":{"enabled":false,"available":true},
      "DFNR":{"enabled":false,"available":false},
      "RN2":{"enabled":false,"available":true},
-     "BNR":{"enabled":false,"available":false}},
+     "BNR":{"enabled":false,"available":false},
+     "NNR":{"enabled":false,"available":true}},
    "tuning":{
      "nr2":{"gainMax":0.6,"gainSmooth":0.85,"qspp":0.2,"gainMethod":2,"npeMethod":0,"aeFilter":true},
      "nr4":{"reductionDb":10,"smoothing":0,"whitening":0,"maskingDepth":50,"suppression":50,"noiseMethod":0,"adaptiveNoise":true},
      "mnr":{"strength":1},
      "dfnr":{"attenLimitDb":100,"postFilterBeta":0},
-     "bnr":{"intensity":1}},
+     "bnr":{"intensity":1},
+     "nnr":{"strength":38,"model":0,"appliedSlot":0,"rxModeCw":false,
+            "alpha":1,"alphaKneeDb":10,"tauSeconds":2,"maxGainDb":12,
+            "smoothAttackMs":0,"smoothReleaseMs":0}},
    "backend":{
      "family":"hl2",
      "chains":[
@@ -1940,6 +1945,12 @@ inside AetherSDR on the host, not in radio firmware (#5401).
   persisted `bnr` intensity, merged with the AppSettings-persisted
   NR2/NR4/DFNR-beta values. (BNR is the in-process NVIDIA AFX denoiser since
   #3902 — no container, so it exposes only `intensity`.)
+- `tuning.nnr` — `model` reports Standard (0) or Premium (1). `rxModeCw` is
+  true when the audible slices in the radio's mixed RX stream are all CW
+  (slices on their own KiwiSDR source are left out), which puts the main RX
+  on the CW-trained models. `appliedSlot` reports the voice (0/1) or CW (2/3)
+  slot after audio processing catches up; while NNR is off, it reports the
+  slot for the next enable.
 - `backend` — **the backend-owned DSP read-back**. Everything above describes
   AetherDSP's chain in `AudioEngine`; this object describes the backend's
   separate DSP chains. For HL2, both `rx-wdsp` and `hl2-tx` run on AetherSDR's
@@ -4671,7 +4682,10 @@ The companion rows are `dspBlocksN` (blocks WDSP turned into audio) and
 `dspUnderrunsN` (the pipeline had no input ready). **Underruns are not faults**
 and are counted separately on purpose — an underrun is the normal shape of a
 starved pipeline, while a fault is WDSP refusing data it was given. Summing them
-turns a healthy idle radio into a broken one. `N` is the zero-based receiver
+turns a healthy idle radio into a broken one. `dspHeldDropsN` counts input
+blocks discarded because the WDSP worker fell more than 50 ms behind; the
+receiver waits for output instead of underrunning, so this row, not
+`dspUnderrunsN`, is where a lagging worker shows. `N` is the zero-based receiver
 index, so a single-receiver radio publishes `dspBlocks0` and no suffix appears
 in the label.
 

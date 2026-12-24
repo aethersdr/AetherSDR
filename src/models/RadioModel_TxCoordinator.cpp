@@ -92,6 +92,33 @@ TxCoordinator::Context RadioModel::captureTxMedia(const TxCoordinator::Producer&
     return m_txCoordinator.mediaContext(producer, m_txOperation);
 }
 
+void RadioModel::setHostMicrophoneHeld(bool held)
+{
+    m_hostMicHeld = held;
+    if (m_backend) {
+        m_backend->setHostMicrophoneHeld(held);
+    }
+}
+
+void RadioModel::engageRadioMicrophone(TransmitModel::PttSource source)
+{
+    if (!m_backend) {
+        return;
+    }
+    m_backend->setHostMicrophoneHeld(m_hostMicHeld);
+    const QString txMode = txSlice() ? txSlice()->mode() : m_transmitModel.txSliceMode();
+    if (!TransmitModel::radioMicrophoneMayFeed(source, txMode)) {
+        m_backend->setRadioMicrophoneContext({});
+        return;
+    }
+    if (!m_radioMicProducer.valid()) {
+        m_radioMicProducer = registerTxProducer(m_backend.get());
+    }
+    if (m_radioMicProducer.valid()) {
+        m_backend->setRadioMicrophoneContext(captureTxMedia(m_radioMicProducer));
+    }
+}
+
 bool RadioModel::beginLocalTxActivity(TxActivity activity)
 {
     return beginTxActivity(activity, nullptr);
@@ -909,6 +936,17 @@ bool RadioModel::requestProducerCwx(const TxCoordinator::Request& request, const
             abortProducerCwx(request);
         }
         return false;
+    }
+    if (m_cwxModel.practiceMode()) {
+        // Practice (#324): local sidetone only. Taken before any TX activity,
+        // host-keyer admission or backend dispatch, so every producer (panel,
+        // macros, live typing, automation, TCI, rigctl) stays off the air.
+        const bool played = macroIndex != 0 ? m_cwxModel.practiceSendMacro(macroIndex)
+                                            : (m_cwxModel.practiceSend(text), !text.isEmpty());
+        if (played && onAdmitted) {
+            onAdmitted();
+        }
+        return played;
     }
     const bool host = hostCwTextRoute();
     if (host) {

@@ -8,6 +8,129 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v26.12.4] — 2026-12-20
+
+### Stronger packet decoding and an ANSI-BBS terminal in AetherModem · a steadier networked Icom · live values and spoken status for screen readers · LP-500 and LP-700 wattmeters · SmartLink sessions owned by the engine
+
+176 merged changes from 11 human contributors, AetherClaude and three Dependabot updates within that total. AetherModem decodes weaker packets, holds connected links together on fading paths and gets a direct-typing terminal. Networked Icom sessions run on their own thread and keep a radio's host name, and the main panels, meters and tuner and amplifier controls tell a screen reader what changed. The Hermes-Lite 2 gains the AK4951 board's microphone and a receive level calibration. Underneath, the engine owns SmartLink accounts and sessions, the ThumbDV helper checks every reply it acts on, and source builds with GNU compilers need GCC 16.
+
+**Before you update:**
+
+- **Source builds with GNU compilers need GCC 16 or newer.** Clang on Linux has to be 23 or newer, and libstdc++ has to be GCC 16's or newer. Apple's Clang and MSVC are not affected, and the prebuilt AppImages carry their own runtime (#7875).
+- **MQTT with Use TLS on no longer connects in the official packages**, which are built without MQTT TLS. They used to send plaintext instead (#7971).
+- **SmartLink now enforces saved certificate pins.** If the certificate at an address you have used before has changed, the desktop asks you to review it, and a headless connection fails until you do. A new address gets its own pin on first use (#7396).
+- **An Icom you connected by host name starts once with fresh per-radio settings.** The old ones stay under its IP address (#7781).
+- **A shortcut bound to a WIN key has to be bound again** (#7852).
+
+### AetherModem packet radio
+
+- **Better decoding at 1200 and 300 baud (#7786, #7787).** The receiver runs 27 decoding lanes on VHF and 70 on HF, combines what they heard, and repairs one or two damaged symbols in a frame. In the author's runs, Track 1 of the WA8LMF test recordings went from 970 packets to 1,046, about 20 of them real repeats that the old duplicate window hid. Weak HF packets improved most, from 5 to 34 of 40 in a synthetic 0 dB test. Repair is always on, and a repaired packet is not marked. Its checksum matches, which cannot prove that every byte is original.
+- **A direct-typing Terminal (#7791).** The Terminal tab is now an 80-column ANSI-BBS screen with CP437, Latin-1 and UTF-8, command history and completion, and TNC commands for the link settings. Pasted text is never sent until you press Enter, and a long paste shows its estimated time on the air first. Inbound connects are refused unless you type `CONOK ON`, which always starts off.
+- **Connected links on fading and digipeated paths (#7788).** Retry timing follows the route and the measured round trip, packets get shorter after repeated retries, and Terminal, Mailbox, APRS and KISS share one channel-access rule: nothing keys while the channel is busy, and a frame that has waited 60 seconds is dropped. New Terminal profiles start with a 150 ms tail and 10 tries. Existing settings are kept.
+- The offline AX.25 tools report an unsupported sample rate or baud instead of finding no frames (#7885).
+
+### Accessibility
+
+- Horizontal gauges take keyboard focus and read their live value with units (#7944). The WAVE scope reads its source, RMS, peak and clipped samples (#7904), and the panadapter reads each slice's adaptive filter cuts and AUTO state (#7905).
+- AetherTX's EQ values, limiter ceiling and stage order work from the keyboard (#7915).
+- Screen readers hear status as it changes: internal ATU failures at once (#7947), Tuner Genius XL mode changes and measured SWR (#7951), an unexpected TGXL or PGXL disconnect and its recovery (#7952), PGXL operating states and protection faults (#7950), Antenna Genius bands, antennas and errors (#7942), and WSPR beacon refusals and results (#7937).
+- 22 new shortcuts, unassigned until you bind them, cover the Antenna Genius, Power Genius XL and Tuner Genius XL (#7969). WIN keys now show by name and survive a save and reload. On Windows, pressing one may still go to the system instead (#7852).
+- Checked Success and Warning toggles and the LP meter's LIVE and NO DATA labels meet 4.5:1 contrast in both default themes (#7879, #7943). Destructive buttons and selected text use the canon colors (#7883, #7886). The applet panel and the EQ reset button have names, and the disconnected firmware label leaves the Tab order (#7948).
+- A read-only audit lists unnamed controls in the running app (#7945), the source check covers UI builder methods (#7940), and the Windows Store package is checked for Qt's UI Automation support (#7946).
+
+### Panadapter, tuning and meters
+
+- **Less memory in 2D (#7862, #7863).** 3D Stacked Trace storage is allocated only in 3D, and an unchanged overlay is no longer uploaded again every second. On a Mac with a FLEX-8400M, the first change alone cut startup memory from 565 to 462 MB. Every switch to 3D now starts with an empty surface that fills a row at a time.
+- The squelch button, the VFO flag and the line on the panadapter agree after a trip through CW or a data mode (#7877).
+- Forward power no longer lags on radios that report it slowly. An IC-9700's RF Pwr gauge now steps at its raw 5 Hz (#7779).
+- When a receiver running on the radio, such as AetherFT8, shares your panadapter, reconnecting restores your own frequency (#7710), and a typed frequency on another band goes to your slice, not the receiver's (#7761).
+- A zoom gesture on a fixed-span panadapter does nothing, instead of moving the center (#7884). Link Rates and **Clone to all Pans** wait for a band change to settle before writing (#7917).
+- The CW Pitch slider covers 200–1200 Hz for finer dragging and widens to include the current pitch (#7860). Zero Beat is dimmed with the reason when the decoder has no tone to use (#7866). The ggmorse input filters follow the current pitch range (#7903), and the last CWX speed step is saved without leaving the field (#7896).
+- APF follows one rule from every key, knob, MIDI control and CAT or TCI command: CW only, on a radio that has it (#7891).
+- A bad spectrum value can no longer hang the S-History voice detector, which also runs in linear time (#7923). The 3D fallback texture keeps an even size (#7987).
+- The main window drags by its title bar on Sway under XWayland (#7975). The Workspace Canvas menu follows the theme (#7938), and two running copies no longer share a floating-panadapter recovery marker (#7926).
+
+### Networked Icom
+
+- **Sessions on their own thread (#7780, #7782, #7783).** Control, CI-V and audio no longer wait for the application window, an emergency unkey goes ahead of background reads, and audio stays in order on links with delay or jitter. The transmit buffer stays at 300 ms. These revisions were checked offline; recovery after sleep, transmit audio and IC-7851 transmit still need a radio.
+- On the dual-receiver models, MAIN alone controls RIT and XIT, and the two volume sliders set the radio's own AF gains. The IC-7851 imports memory channels 1–99 read-only, and its supply gauge uses the right scale (#7782, #7783).
+- **Repeater duplex is visible outside FM (#8037).** On an Icom, DUP+ or DUP− set for a repeater also shifts transmit in SSB, CW and data. A badge beside the frequency now says so, and clicking it selects simplex. The Elecraft amplifiers and KAT500 tuner follow the real transmit frequency. Checked receive-only on an IC-9700.
+- An Icom entered by name stays the same radio when its address changes. Recalling an imported FM memory leaves your squelch alone unless the memory carries one (#7781).
+- **Enter standby on Disconnect** works on the IC-9700 (#8021). It was tested with simulated replies.
+- The adaptive RX filter no longer overwrites a saved FIL width (#7908). Two quick moves of a Fixed scope keep the second (#7892). The IC-7110 reports its full 30 kHz–450 MHz range (#7909) and accepts a CW pitch, still receive-only (#7999). A queued command is no longer held back by a millisecond of clock difference (#7931).
+
+### Hermes-Lite 2 and RTL-SDR
+
+- **The AK4951 board's microphone as a transmit source (#7960).** With the AK4951 selected under HL2 Hardware, the microphone input offers MIC, the board's own jack, beside PC. It feeds only a voice transmission you key yourself and does not pass through AetherTX. Each connection starts on PC. It has not been keyed on hardware yet, and the board's 20 dB boost is not offered, so a dynamic microphone may be quiet.
+- **Receive Level Calibration (#7844).** Feed in a signal of known level under Radio Setup → Calibration and the S-meter reads true for that radio. The panadapter scale moves with it but is still not a calibrated measurement.
+- On an AK4951 board, the radio keyer now holds transmit for the CW **Delay:**, 500 ms by default, where it used to drop after every character. The radio's limit is 1,023 ms. Not yet tried with a paddle (#7871).
+- A slow link's temporary frame-rate limit is no longer saved as your own display rate (#7795).
+- An RTL-SDR capture saved at 3.0 MS/s is restored at 2.4 MS/s, which fixes raspy audio on computers that drop samples above that rate (#7878).
+
+### Transmit, DAX and audio
+
+- **A quiet-microphone notice (#7759).** If your voice peaks below −24 dBFS in the first three seconds of a transmission from the computer's microphone, AetherSDR says so. On macOS it can raise the system input level one step after you confirm; on Windows and Linux it opens the sound settings. It works with every radio that transmits from that microphone.
+- While a TCI program is transmitting, the DAX bridge no longer mixes its own audio into the stream. On Linux that chopped the transmission about ten times a second (#7829). A slice changed to a digital mode during a TCI transmission keeps DAX on afterward (#7825), and DAX audio refused by RADE or by DAX TX mode is counted and named (#7731).
+- AetherSweep waits for the tuner and radio to confirm each step and rechecks the transmit slice before it keys. If receive stays unconfirmed, it warns you and restores nothing, which is how every sweep ends on a Hermes-Lite 2 (#7833).
+- Losing a serial PTT or CW adapter releases its keying and closes the port (#7889). A missing adapter at startup no longer opens a dialog (#7897).
+- A WSPR beacon reports the transmit time-out latch before it borrows the band (#7895).
+- CW sidetone, Quindar, the monitor, the WAV player and WFM play on one-channel outputs such as hands-free headsets, except on macOS (#7916). On Linux, reopening a stalled output no longer leaves a stream behind (#7921).
+- KiwiSDR audio keeps its noise-reduction history when its queue overflows (#7890), and removing a DAX channel no longer races the speaker's loss concealment (#7887). The transmit voice chain uses one output resampler with identical audio (#7930), and its controls take effect when they change (#7925).
+
+### TCI and CAT
+
+- A key-up refused because something else has the radio keyed is answered with the receiver's real state instead of silence (#8056). A key-up held from the last unkey can no longer cut off or repeat a new over (#7819).
+- `agc_mode` uses TCI 2.1's `normal`, `fast` and `off`. Med and Slow both read `normal`, and `slow` and `med` are ignored when set (#7811).
+- Receive audio and transmit chrono packets carry TCI 2.1's packet counter (#7924). Another client can stop a tune once 200 ms have passed since its owner started it (#7708).
+- **The active slice is announced only to clients that enable AetherSDR's extensions (#7957).** A control surface that relied on the automatic `active_slice` line needs an update; asking for it still works (RFC #7312).
+- rigctld's `get_freq` answers the nearest hertz, not 1 Hz low (#8042).
+
+### Accessories, digital voice and receivers on the radio
+
+- **TelePost LP-500 and LP-700 wattmeters over USB (#7858).** A new applet shows average and peak power, SWR, mode, range and channel, and steps the range and channel. Turn it on under Peripherals in Radio Setup. Tested with an LP-700 on Windows; the LP-500, macOS and Linux are untested.
+- **The ThumbDV and D-STAR helper reports connected only when it is.** It verifies the AMBE-3000 chip, every setup reply and its own workers (#7998, #8005, fc7271e83), checks each voice reply and keeps requests in order (#8006, #8007), and recovers cleanly from failed writes, late replies and macOS baud resets (#7994, #8003, #8002). Generic FTDI adapters are no longer probed on their own; pick one by hand if your ThumbDV reports a generic name (#8011).
+- The helper drops its Linux privileges at startup (#7996), stops cleanly on request (#8004), waits the full five seconds for a command (#7997), refuses to send one it cannot track (#8001), and publishes its streams only after the radio accepts every setup step (#8000).
+- Installing a waveform reports success only after the radio confirms it, or stops after 30 seconds (#7900).
+- AetherWSPR 0.1.15 and AetherFT8 0.1.10 reuse work in their decoders to spend less of the radio's CPU (#7986, #7933). The FT8 and WSPR windows offer only the DAX channels the radio has (#7913).
+- Remote Access 0.5.6 carries the radio's streams to IPv6 clients, and its container no longer uploads Tailscale logs (#7918, #8043).
+
+### Settings, privacy and diagnostics
+
+- Passwords left in settings files from before the move to the current store are removed from the old file and its backup copies. If the keychain cannot be written during that move, credentials such as the automation token may need entering again (#7967). The Settings Browser and `--config` mask and protect credentials the same way, damaged documents included (#7981, #7882).
+- A failed or late keychain read no longer overwrites or blanks an MQTT password (#7859). MQTT Settings warns before a password goes to another computer without TLS (#7971).
+- Imported theme values are checked before use, so a theme file cannot restyle controls it was not meant to reach (#7936).
+- Support bundles include the transmit audio route and DAX verdict, and their settings dump is scrubbed like the logs (#7894). A logged message stays on one line (#7902), long packet loss writes fewer warnings (#7980), and the Log Analyzer tells an unavailable BNR package from a failed install (#7901).
+- Radio Setup shows the granted receive buffer in the units you chose (#7899). Receive state is kept for at most 256 streams (#7954).
+- HamQSL is asked for band conditions at most once an hour (#7911), and the solar image credits NASA's SDO teams (#7912).
+- The Net Scheduler shows readable text without symbol fonts, and its time-zone list puts your own zone first (#7953, #7922).
+
+### Headless engine (aetherd) and backend seam
+
+- **The engine owns SmartLink accounts and Flex remote sessions (#7396).** The desktop and `aetherd` share one path for sign-in, certificates, heartbeat and disconnect, and `aetherd` can connect to a saved SmartLink radio chosen at startup. It has no SmartLink transmit permission. A failed first connection is retried, and signing out ends the retry. A SmartLink command refused before it is sent now reports that once (#8010).
+- A latest-frame-wins spectrum buffer and a proposed binary frame are in the tree for the data plane. Nothing uses them yet (#7764, RFC #7276).
+- New radio-family checks above the backend seam fail Static checks (#7965).
+
+### Automation and bridge
+
+- `tci monitor` records real TCI client traffic (#7968). `get flags` reports the slice overlay each flag presents (#7935), and transmit snapshots report the Quindar phase (#7934). `get panstats` refuses a bad selector or property, and the bridge lists every `get` model at startup (#7873).
+- `radiocert` skips keyed work without transmit permission (#7888) and leaves alone any setting you changed during its run (#7910).
+
+### Project and packaging
+
+- **GCC 16 for the official Linux builds (#7875).** CI and both AppImages use one pinned GCC 16.2 toolchain, which this repository also publishes for older distributions. The x86_64 AppImage still runs on Ubuntu 22.04, and the aarch64 one needs glibc 2.38.
+- Two build fixes already in the v26.12.3 downloads are credited here: the x86_64 AppImage builds again (#7865), and the Intel DMG build gets past its cache setup (#7868).
+- CI: raw keying commands outside the transmit owners fail a check, and the files that can request transmit are listed (#7949, RFC #6435). Full Suite runs one push at a time (#7984), Windows caches follow the compiler build (#8016), the system-libraries canary fits its runner (#8036), and a test program that never runs is flagged (#7898).
+- The D-STAR helper loses its unused code (#7972, #7974, #7976, #7978, #7979, #7982, #7985, #7988) and builds with compiler warnings on (#7989, #7990, #7991, #7992, #7993).
+- Tests: coverage retired with the old socket tests returns without sockets (#7927, #7928, #7932, #7958, #7959, #7961, #7962, #7963, #7964, #7966, #7983), log rotation and net recurrence are covered (#7893, #7919), and timing and build faults are fixed (#7906, #7907, #7973, #8009, #8014, #8018, #8047, #8058).
+- Docs: new multiFLEX Dashboard, FFTW Wisdom and README screenshots (#7956, #7914, #7995), and the CW pitch entry exception (#7881).
+- `softprops/action-gh-release` moves to 3.0.6, `peter-evans/create-pull-request` to 8.1.4 and `hendrikmuhs/ccache-action` to 1.2.28 (#8039, #8040, #8041).
+
+### Contributors
+
+Thanks to **@ten9876** (129 commits — maintainer; screen-reader and keyboard access, the ThumbDV helper, GCC 16 builds, credential handling, receive audio, Icom fixes, CI and restored tests), **@jensenpat** (13 commits — AetherModem decoding, links and Terminal, the networked Icom session and scheduler, panadapter memory, squelch and power meters), **@on8st** (7 commits — the AK4951 microphone and keyer delay, receive level calibration, the quiet-microphone notice, TCI tune arbitration and the aetherd spectrum tap), **@nigelfenton** (7 commits — DAX and TCI transmit audio, slice restore, typed tuning, Icom duplex and the v26.12.3 AppImage build), **@k9mq** (5 commits — LP-500 and LP-700 wattmeters, toggle and meter contrast, WIN key names and the RTL-SDR capture rate), **@rfoust** (3 commits — SmartLink in the engine, AetherSweep's confirmations and a build repair), **@skerker** (3 commits — the CW Pitch slider, Zero Beat and TCI AGC words), **@sq9fk** (2 commits — TCI key-up answers), **@Ozy311** (1 commit — IC-9700 standby), **@SA7LAV** (1 commit — rigctld's frequency reply), **@xie-eix** (1 commit — `panstats` validation) and **@aethersdr-agent** (1 commit — AetherClaude orchestrator; the CW pitch guide). Dependabot contributed three dependency updates. Counts cover primary commit authors; co-author credit remains in the commit history.
+
+73, Jeremy KK7GWY & Claude (AI dev partner)
+
 ## [v26.12.3] — 2026-12-13
 
 ### Advanced DSP for FlexRadio · an RTTY tuning indicator · the Hermes-Lite 2's own voice stages · TCI over the CTR2's USB cable · memory channels and net reminders through Orbit
