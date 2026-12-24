@@ -542,6 +542,24 @@ double* getGainPtr_wcpagc (WCPAGC a)
 	return &a->gain;
 }
 
+// AetherSDR patch 29: object-scoped leveler readouts for a standalone block
+// (RFC #4836). Its setters follow SetTXALevelerHang, after txagc_ms().
+
+// The look-ahead xwcpagc delays the signal by, in samples.
+int getAttackBuffsize_wcpagc (WCPAGC a)
+{
+	return a->attack_buffsize;
+}
+
+// The multiplier xwcpagc applies from its current envelope; 0 before it has
+// seen a signal.
+double getMult_wcpagc (WCPAGC a)
+{
+	if (a->volts <= 0.0) return 0.0;
+	if (a->mode == 0) return a->fixed_gain;
+	return (a->out_target - a->slope_constant * min (0.0, log10 (a->inv_max_input * a->volts))) / a->volts;
+}
+
 static int rxagc_lim (int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 PORT void
@@ -875,4 +893,35 @@ SetTXALevelerTop (int channel, double maxgain)
 	txa[channel].leveler.p->max_gain = pow (10.0, txagc_db (maxgain) / 20.0);
 	loadWcpAGC(txa[channel].leveler.p);
 	LeaveCriticalSection (&ch[channel].csDSP);
+}
+
+// AetherSDR patch 29: object-scoped leveler controls for a standalone block
+// (RFC #4836). Each body is its SetTXALeveler* property's body above without
+// unit_open(), the txa[channel] lookup and the csDSP section, which
+// tools/check_wdsp_patch_twins.py checks; locking is the caller's.
+
+void setAttack_wcpagc (WCPAGC a, int attack)
+{
+	a->tau_attack = (double)txagc_ms (attack, 1, 10) / 1000.0;
+	loadWcpAGC(a);
+}
+
+void setDecay_wcpagc (WCPAGC a, int decay)
+{
+	a->tau_decay = (double)txagc_ms (decay, 1, 100000) / 1000.0;
+	loadWcpAGC(a);
+}
+
+void setHang_wcpagc (WCPAGC a, int hang)
+{
+	a->hangtime = (double)txagc_ms (hang, 0, 100000) / 1000.0;
+	loadWcpAGC(a);
+}
+
+// No TXA twin: SetTXALevelerHang sets the hang time alone, and create_txa's
+// leveler keeps hang_enable 0, so a standalone block turns it on here.
+void setHangEnable_wcpagc (WCPAGC a, int enable)
+{
+	a->hang_enable = enable ? 1 : 0;
+	loadWcpAGC(a);
 }

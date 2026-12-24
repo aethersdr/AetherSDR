@@ -622,6 +622,35 @@ post-EQ and the gain-reduction readout).
 
 Drop any function a future release provides itself.
 
+## Patch 29 — standalone TX leveler control surface (RFC #4836)
+
+Files: `upstream/wcpAGC.c`, `upstream/wcpAGC.h`.
+
+AetherSDR runs WDSP's TX leveler outside any TXA channel
+(`port/aether_leveler.c`, `ClientLeveler`). 2.2.0 made the `wcpagc` struct
+private to `wcpAGC.c` and `loadWcpAGC()` static, and exports only
+`setMaxGain_wcpagc` and `setRun_wcpagc` on the object; attack, decay and hang
+are reachable only as `SetTXALeveler*` properties that index `txa[channel]`.
+
+The patch adds `setAttack_wcpagc`, `setDecay_wcpagc` and `setHang_wcpagc`,
+the bodies of `SetTXALevelerAttack`, `SetTXALevelerDecay` and
+`SetTXALevelerHang` without `unit_open()` and the `csDSP` section, taking
+seconds instead of whole milliseconds, with the same ranges (attack
+1..10 ms, decay 1 ms..100 s, hang 0..100 s). `setHang_wcpagc` also sets
+`hang_enable`, which `SetTXALevelerHang` leaves at create_txa's 0. It adds
+two readouts: `getAttackBuffsize_wcpagc`, the look-ahead delay in samples,
+and `getMult_wcpagc`, the multiplier `xwcpagc()` applies from its current
+envelope. All five are declared in `wcpAGC.h` under an `AetherSDR patch 29`
+marker.
+
+Locking is the caller's; `ClientLeveler` calls them on the thread that
+processes the block. Every TXA and RXA property is unchanged.
+
+Covered by `client_leveler_test` (real audio through `ClientLeveler`: maximum
+gain, attack, decay, hang, the latency it reports and the gain readout).
+
+Drop any function a future release provides itself.
+
 ## Host portability and allocation accounting
 
 2.2.0 ships its own platform layer (`upstream/wdsp_platform.h`,
@@ -658,12 +687,13 @@ line endings to LF, and compare it with `upstream/` file by file, recursing into
 diff -rq "$PRISTINE_2_2_0_SOURCE" third_party/wdsp/upstream
 ```
 
-Exactly these 20 files should differ, and no file should be present on only one
+Exactly these 22 files should differ, and no file should be present on only one
 side:
 
 `anf.c`, `anr.c`, `calcc.c`, `cfcomp.c`, `cfcomp.h`, `channel.c`, `channel.h`,
 `compress.c`, `compress.h`, `eq.c`, `fir.c`, `firmin.c`, `fmsq.c`, `fmsq.h`,
-`iobuffs.c`, `iobuffs.h`, `nnr.c`, `nnr.h`, `wbfm.c`, `wdsp.h`.
+`iobuffs.c`, `iobuffs.h`, `nnr.c`, `nnr.h`, `wbfm.c`, `wcpAGC.c`, `wcpAGC.h`,
+`wdsp.h`.
 
 The object-scoped setters of patches 28-30 must also still match the
 `SetTXA*` properties they copy, as each patch's entry describes:

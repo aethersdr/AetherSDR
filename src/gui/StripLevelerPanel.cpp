@@ -63,9 +63,10 @@ ClientCompKnob* makeAttack(int size)
     k->setDefault(ClientLeveler::kDefaultAttackMs);
     constexpr float lo = ClientLeveler::kMinAttackMs;
     constexpr float hi = ClientLeveler::kMaxAttackMs;
-    k->setValueFromNorm([](float n) { return lo + n * (hi - lo); });
+    // Whole milliseconds, as WDSP's leveler takes them.
+    k->setValueFromNorm([](float n) { return std::round(lo + n * (hi - lo)); });
     k->setNormFromValue([](float v) { return (v - lo) / (hi - lo); });
-    k->setLabelFormat([](float v) { return QString::number(v, 'f', 1) + " ms"; });
+    k->setLabelFormat([](float v) { return QString::number(v, 'f', 0) + " ms"; });
     return k;
 }
 

@@ -1,8 +1,9 @@
 /* aether_leveler.c -- WDSP's TX leveler (upstream/wcpAGC.c) as a standalone
 block.
 
-The setters re-express wcpAGC.c's SetTXALeveler* properties on the object.
-upstream/ is unchanged.
+wcpAGC.c's SetTXALeveler* properties reach the object through
+txa[channel]; AetherSDR patch 29 adds the same controls on the object itself
+(see AETHERSDR-PATCHES.md).
 
 This file is part of AetherSDR. GPL-2.0-or-later, as WDSP. */
 
@@ -10,8 +11,7 @@ This file is part of AetherSDR. GPL-2.0-or-later, as WDSP. */
 
 #include "comm.h"
 
-/* External in wcpAGC.c, not declared in wcpAGC.h. */
-extern void loadWcpAGC(WCPAGC a);
+#include <math.h>
 
 struct AetherLeveler {
     WCPAGC agc;
@@ -81,60 +81,56 @@ void aether_leveler_flush(AetherLeveler* a)
     }
 }
 
+/* Patch 29's setters take whole milliseconds, as the TXA properties they
+   copy do; the setters below skip a non-finite value. */
+static int whole_ms(double ms)
+{
+    if (!isfinite(ms) || ms < 0.0) {
+        return 0;
+    }
+    return ms > 100000.0 ? 100000 : (int)lround(ms);
+}
+
 void aether_leveler_set_max_gain_db(AetherLeveler* a, double db)
 {
     if (a) {
-        a->agc->max_gain = pow(10.0, db / 20.0);
-        loadWcpAGC(a->agc);
+        setMaxGain_wcpagc(a->agc, pow(10.0, db / 20.0));
     }
 }
 
 void aether_leveler_set_attack_ms(AetherLeveler* a, double ms)
 {
-    if (!a) {
-        return;
+    if (a && isfinite(ms)) {
+        setAttack_wcpagc(a->agc, whole_ms(ms));
     }
-    double tau = ms / 1000.0;
-    if (tau > MAX_TAU_ATTACK) {
-        tau = MAX_TAU_ATTACK;
-    }
-    a->agc->tau_attack = tau;
-    loadWcpAGC(a->agc);
 }
 
 void aether_leveler_set_decay_ms(AetherLeveler* a, double ms)
 {
-    if (a) {
-        a->agc->tau_decay = ms / 1000.0;
-        loadWcpAGC(a->agc);
+    if (a && isfinite(ms)) {
+        setDecay_wcpagc(a->agc, whole_ms(ms));
     }
 }
 
 void aether_leveler_set_hang_ms(AetherLeveler* a, double ms)
 {
-    if (!a) {
-        return;
+    if (a && isfinite(ms)) {
+        setHang_wcpagc(a->agc, ms > 0.0 ? whole_ms(ms) : 0);
+        setHangEnable_wcpagc(a->agc, ms > 0.0);
     }
-    a->agc->hang_enable = ms > 0.0 ? 1 : 0;
-    if (ms > 0.0) {
-        a->agc->hangtime = ms / 1000.0;
-    }
-    loadWcpAGC(a->agc);
 }
 
 int aether_leveler_lookahead(const AetherLeveler* a)
 {
-    return a ? a->agc->attack_buffsize : 0;
+    return a ? getAttackBuffsize_wcpagc(a->agc) : 0;
 }
 
 /* xwcpagc's per-sample multiplier, from its current envelope. */
 double aether_leveler_gain_db(const AetherLeveler* a)
 {
-    if (!a || a->agc->volts <= 0.0) {
+    const double mult = a ? getMult_wcpagc(a->agc) : 0.0;
+    if (!a || mult == 0.0) {
         return 0.0;
     }
-    const WCPAGC c = a->agc;
-    const double l = log10(c->inv_max_input * c->volts);
-    const double mult = (c->out_target - c->slope_constant * (l < 0.0 ? l : 0.0)) / c->volts;
     return mult > 0.0 ? 20.0 * log10(mult) : -120.0;
 }

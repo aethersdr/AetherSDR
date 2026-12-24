@@ -63,7 +63,7 @@ float ClientLeveler::maxGainDb() const noexcept
 
 void ClientLeveler::setAttackMs(float ms) noexcept
 {
-    m_attackMs.store(std::clamp(finiteOr(ms, kDefaultAttackMs), kMinAttackMs, kMaxAttackMs),
+    m_attackMs.store(std::round(std::clamp(finiteOr(ms, kDefaultAttackMs), kMinAttackMs, kMaxAttackMs)),
                      std::memory_order_relaxed);
     m_version.fetch_add(1, std::memory_order_release);
 }
@@ -75,7 +75,7 @@ float ClientLeveler::attackMs() const noexcept
 
 void ClientLeveler::setDecayMs(float ms) noexcept
 {
-    m_decayMs.store(std::clamp(finiteOr(ms, kDefaultDecayMs), kMinDecayMs, kMaxDecayMs),
+    m_decayMs.store(std::round(std::clamp(finiteOr(ms, kDefaultDecayMs), kMinDecayMs, kMaxDecayMs)),
                     std::memory_order_relaxed);
     m_version.fetch_add(1, std::memory_order_release);
 }
@@ -89,7 +89,7 @@ void ClientLeveler::setHangMs(float ms) noexcept
 {
     const float v = finiteOr(ms, 0.0f);
     // Below the shortest hang the knob reads Off.
-    m_hangMs.store(v < kMinHangMs ? 0.0f : std::min(v, kMaxHangMs), std::memory_order_relaxed);
+    m_hangMs.store(v < kMinHangMs ? 0.0f : std::round(std::min(v, kMaxHangMs)), std::memory_order_relaxed);
     m_version.fetch_add(1, std::memory_order_release);
 }
 

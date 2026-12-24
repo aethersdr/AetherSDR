@@ -166,6 +166,12 @@ void testRangeLimits()
     const float aLow = lev.attackMs();
     lev.setAttackMs(50.0f);
     report("attack clamps to 1..10 ms", aLow == 1.0f && lev.attackMs() == 10.0f);
+    lev.setAttackMs(2.4f);
+    const float aWhole = lev.attackMs();
+    lev.setDecayMs(250.6f);
+    lev.setHangMs(99.5f);
+    report("times are whole milliseconds, as WDSP's leveler takes them",
+           aWhole == 2.0f && lev.decayMs() == 251.0f && lev.hangMs() == 100.0f);
     lev.setDecayMs(0.0f);
     const float dLow = lev.decayMs();
     lev.setDecayMs(9999.0f);

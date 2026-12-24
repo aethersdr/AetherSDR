@@ -44,6 +44,8 @@ public:
     bool isEnabled() const noexcept;
 
     void setMaxGainDb(float db) noexcept;   // 0..20
+    // Times are whole milliseconds, rounded here, as WDSP's TX leveler takes
+    // them (AetherSDR patch 29 copies its SetTXALeveler* properties).
     float maxGainDb() const noexcept;
     void setAttackMs(float ms) noexcept;    // 1..10
     float attackMs() const noexcept;

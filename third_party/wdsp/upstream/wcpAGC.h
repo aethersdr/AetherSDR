@@ -80,5 +80,13 @@ extern int* getRunPtr_wcpagc (WCPAGC a);
 
 extern double* getGainPtr_wcpagc (WCPAGC a);
 
+// AetherSDR patch 29
+extern void setAttack_wcpagc (WCPAGC a, int attack);       // ms, 1..10
+extern void setDecay_wcpagc (WCPAGC a, int decay);         // ms, 1..100000
+extern void setHang_wcpagc (WCPAGC a, int hang);           // ms, 0..100000
+extern void setHangEnable_wcpagc (WCPAGC a, int enable);
+extern int getAttackBuffsize_wcpagc (WCPAGC a);
+extern double getMult_wcpagc (WCPAGC a);
+
 #endif
 

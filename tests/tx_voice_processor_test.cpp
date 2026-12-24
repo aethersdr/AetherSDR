@@ -551,7 +551,16 @@ void testMicPathReachesEgressAsDuplicatedMono()
             reverb.setMix(0.42f);
             limiter.setEnabled(true);
             quindar.setEnabled(true);
-            processor.setProcessors({&eq, &comp, &tube, &pudu, &reverb, nullptr, &limiter, &tone, &quindar});
+            TxVoiceProcessor::Processors processors;
+            processors.eq = &eq;
+            processors.comp = &comp;
+            processors.tube = &tube;
+            processors.pudu = &pudu;
+            processors.reverb = &reverb;
+            processors.finalLimiter = &limiter;
+            processors.testTone = &tone;
+            processors.quindar = &quindar;
+            processor.setProcessors(processors);
             processor.setRnnoise(&rnnoise);
             processor.setRnnoiseEnabled(true);
             processor.setMicGain(0.7f);
