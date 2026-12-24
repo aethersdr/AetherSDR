@@ -185,7 +185,7 @@ With **Squelch** off, AFC also follows noise and can drift away from Mark betwee
 
 | Setting | Options | What it does |
 |---|---|---|
-| **Decode interval** | **1 s**, 2 s, 4 s | How often the last 6 seconds are decoded. A longer interval takes less processor time, and the text comes later: about 4 seconds at 2 s and 7 seconds at 4 s. |
+| **Decode interval** | **1 s**, 2 s, 4 s | How often the last 6 seconds are decoded. A longer interval takes less processor time, and the text comes later: about 4 seconds at 2 s and 7 seconds at 4 s. 4 s is the longest, because each decode must overlap the one before it within those 6 seconds. |
 | **Unshift on space** | **On** / off | Return to letters after every space. |
 
 ### Mark frequencies
