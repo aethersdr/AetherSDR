@@ -37,7 +37,6 @@ typedef struct _fmd
 	double rate;
 	double f_low;						// audio low cutoff
 	double f_high;						// audio high cutoff
-	// pll
 	double fmin;						// pll - minimum carrier freq to lock
 	double fmax;						// pll - maximum carrier freq to lock
 	double omega_min;					// pll - minimum lock check parameter
@@ -49,43 +48,45 @@ typedef struct _fmd
 	double fil_out;						// pll - filter output
 	double g1, g2;						// pll - filter gain parameters
 	double pllpole;						// pll - pole frequency
-	// for dc removal
 	double tau;
 	double mtau;
 	double onem_mtau;
 	double fmdc;
-	// pll audio gain
 	double deviation;
 	double again;
-	// for de-emphasis filter
 	double* audio;
 	FIRCORE pde;
 	int nc_de;
+	int nc_de_req;
 	int mp_de;
 	FCIMP pfcimp;
 	double g0_de;
 	double g1_de;
 	double scale_de;
 	int wintype_de;
-	// for audio filter
 	FIRCORE paud;
 	int nc_aud;
+	int nc_aud_req;
 	int mp_aud;
 	double afgain;
-	// CTCSS removal
 	SNOTCH sntch;
 	int sntch_run;
 	double ctcss_freq;
-	// detector limiter
 	WCPAGC plim;
 	int lim_run;
 	double lim_gain;
 	double lim_pre_gain;
 } fmd, * FMD;
 
-void calc_fmd (FMD a)
+static double* aud_impulse (FMD a)
 {
-	// pll
+	double fh = 1.1 * a->f_high;
+	if (fh > 0.5 * a->rate) fh = 0.5 * a->rate;
+	return fir_bandpass (a->nc_aud, 0.8 * a->f_low, fh, a->rate, 0, 1, a->afgain / (2.0 * a->size));
+}
+
+static void calc_fmd (FMD a)
+{
 	a->omega_min = TWOPI * a->fmin / a->rate;
 	a->omega_max = TWOPI * a->fmax / a->rate;
 	a->g1 = 1.0 - exp(-2.0 * a->omegaN * a->zeta / a->rate);
@@ -94,15 +95,12 @@ void calc_fmd (FMD a)
 	a->fil_out = 0.0;
 	a->omega = 0.0;
 	a->pllpole = a->omegaN * sqrt(2.0 * a->zeta * a->zeta + 1.0 + sqrt((2.0 * a->zeta * a->zeta + 1.0) * (2.0 * a->zeta * a->zeta + 1.0) + 1)) / TWOPI;
-	// dc removal
 	a->mtau = exp(-1.0 / (a->rate * a->tau));
 	a->onem_mtau = 1.0 - a->mtau;
 	a->fmdc = 0.0;
-	// pll audio gain
 	a->again = a->rate / (a->deviation * TWOPI);
-	// CTCSS Removal
-	a->sntch = create_snotch(1, a->size, a->out, a->out, (int)a->rate, a->ctcss_freq, 0.0002);
-	// detector limiter
+	a->sntch = create_snotch(a->sntch_run, a->size, a->out, a->out, (int)a->rate, a->ctcss_freq,
+		18.0 * PI / (3.0 * a->rate));
 	a->plim = create_wcpagc (
 		1,											// run - always ON
 		5,											// mode
@@ -129,7 +127,7 @@ void calc_fmd (FMD a)
 		0.100);										// tau_hang_decay
 }
 
-void decalc_fmd (FMD a)
+static void decalc_fmd (FMD a)
 {
 	destroy_wcpagc(a->plim);
 	destroy_snotch(a->sntch);
@@ -156,15 +154,16 @@ FMD create_fmd( int run, int size, double* in, double* out, int rate, double dev
 	a->afgain = afgain;
 	a->sntch_run = sntch_run;
 	a->ctcss_freq = ctcss_freq;
-	a->nc_de = nc_de;
+	a->nc_de_req = nc_de;
+	a->nc_de = fir_nc_for_size (a->nc_de_req, a->size);
 	a->mp_de = mp_de;
-	a->nc_aud = nc_aud;
+	a->nc_aud_req = nc_aud;
+	a->nc_aud = fir_nc_for_size (a->nc_aud_req, a->size);
 	a->mp_aud = mp_aud;
 	a->lim_run = 0;
 	a->lim_pre_gain = 0.4;
 	a->lim_gain = 2.5;
 	calc_fmd (a);
-	// de-emphasis filter
 	a->g0_de = +20.0 * log10 (a->f_high / a->f_low);
 	a->g1_de = 0.0;
 	a->scale_de = 1.0 / (2.0 * a->size);
@@ -173,8 +172,7 @@ FMD create_fmd( int run, int size, double* in, double* out, int rate, double dev
 	a->audio = (double *) malloc0 (a->size * sizeof (complex));
 	exec_fcimp (a->pfcimp, a->f_low, a->f_high, a->g0_de, a->g1_de, 1, a->rate, a->scale_de, 0);
 	a->pde = create_fircore (a->size, a->audio, a->out, a->nc_de, a->mp_de, 4, get_pfcpulse(a->pfcimp));
-	// audio filter
-	double* impulse = fir_bandpass(a->nc_aud, 0.8 * a->f_low, 1.1 * a->f_high, a->rate, 0, 1, a->afgain / (2.0 * a->size));
+	double* impulse = aud_impulse (a);
 	a->paud = create_fircore (a->size, a->out, a->out, a->nc_aud, a->mp_aud, 4, impulse);
 	_aligned_free (impulse);
 	return a;
@@ -208,35 +206,29 @@ void xfmd (FMD a)
 	if (a->run)
 	{
 		int i;
-		double det, del_out;
+		double det;
 		double vco[2], corr[2];
 		for (i = 0; i < a->size; i++)
 		{
-			// pll
 			vco[0]  = cos (a->phs);
 			vco[1]  = sin (a->phs);
 			corr[0] = + a->in[2 * i + 0] * vco[0] + a->in[2 * i + 1] * vco[1];
 			corr[1] = - a->in[2 * i + 0] * vco[1] + a->in[2 * i + 1] * vco[0];
 			if ((corr[0] == 0.0) && (corr[1] == 0.0)) corr[0] = 1.0;
 			det = atan2 (corr[1], corr[0]);
-			del_out = a->fil_out;
 			a->omega += a->g2 * det;
 			if (a->omega < a->omega_min) a->omega = a->omega_min;
 			if (a->omega > a->omega_max) a->omega = a->omega_max;
 			a->fil_out = a->g1 * det + a->omega;
-			a->phs += del_out;
+			a->phs += a->fil_out;
 			while (a->phs >= TWOPI) a->phs -= TWOPI;
 			while (a->phs < 0.0) a->phs += TWOPI;
-			// dc removal, gain, & demod output
 			a->fmdc = a->mtau * a->fmdc + a->onem_mtau * a->fil_out;
 			a->audio[2 * i + 0] = a->again * (a->fil_out - a->fmdc);
 			a->audio[2 * i + 1] = a->audio[2 * i + 0];
 		}
-		// de-emphasis
 		xfircore (a->pde);
-		// audio filter
 		xfircore (a->paud);
-		// CTCSS Removal
 		xsnotch (a->sntch);
 		if (a->lim_run)
 		{
@@ -265,11 +257,9 @@ void setSamplerate_fmd (FMD a, int rate)
 	decalc_fmd (a);
 	a->rate = rate;
 	calc_fmd (a);
-	// de-emphasis filter
 	exec_fcimp (a->pfcimp, a->f_low, a->f_high, a->g0_de, a->g1_de, 1, a->rate, a->scale_de, 0);
 	setImpulse_fircore (a->pde, get_pfcpulse(a->pfcimp), 1);
-	// audio filter
-	double* impulse = fir_bandpass(a->nc_aud, 0.8 * a->f_low, 1.1 * a->f_high, a->rate, 0, 1, a->afgain / (2.0 * a->size));
+	double* impulse = aud_impulse (a);
 	setImpulse_fircore (a->paud, impulse, 1);
 	_aligned_free (impulse);
 	setSamplerate_wcpagc (a->plim, (int)a->rate);
@@ -277,19 +267,26 @@ void setSamplerate_fmd (FMD a, int rate)
 
 void setSize_fmd (FMD a, int size)
 {
+	int nc_de;
 	decalc_fmd (a);
 	_aligned_free (a->audio);
 	a->size = size;
+	nc_de = fir_nc_for_size (a->nc_de_req, a->size);
+	if (nc_de != a->nc_de)
+	{
+		a->nc_de = nc_de;
+		teardown_fcimp (a->pfcimp);
+		a->pfcimp = build_fcimp (a->nc_de, a->wintype_de);
+	}
+	a->nc_aud = fir_nc_for_size (a->nc_aud_req, a->size);
 	calc_fmd (a);
 	a->audio = (double *) malloc0 (a->size * sizeof (complex));
-	// de-emphasis filter
 	a->scale_de = 1.0 / (2.0 * a->size);
 	destroy_fircore (a->pde);
 	exec_fcimp(a->pfcimp, a->f_low, a->f_high, a->g0_de, a->g1_de, 1, a->rate, a->scale_de, 0);
 	a->pde = create_fircore (a->size, a->audio, a->out, a->nc_de, a->mp_de, 4, get_pfcpulse(a->pfcimp));
-	// audio filter
 	destroy_fircore (a->paud);
-	double* impulse = fir_bandpass(a->nc_aud, 0.8 * a->f_low, 1.1 * a->f_high, a->rate, 0, 1, a->afgain / (2.0 * a->size));
+	double* impulse = aud_impulse (a);
 	a->paud = create_fircore (a->size, a->out, a->out, a->nc_aud, a->mp_aud, 4, impulse);
 	_aligned_free (impulse);
 	setSize_wcpagc (a->plim, a->size);
@@ -313,15 +310,12 @@ void setFMDRun(int channel, int run)
 	a->run = run;
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
-
 PORT
 void SetRXAFMDeviation (int channel, double deviation)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (deviation)) return;
+	if (!(deviation > 0.0)) return;
 	FMD a;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a = rxa[channel].fmd.p;
@@ -333,6 +327,10 @@ void SetRXAFMDeviation (int channel, double deviation)
 PORT
 void SetRXACTCSSFreq (int channel, double freq)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (freq)) return;
+	if (freq <  50.0) freq =  50.0;
+	if (freq > 300.0) freq = 300.0;
 	FMD a;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a = rxa[channel].fmd.p;
@@ -344,6 +342,7 @@ void SetRXACTCSSFreq (int channel, double freq)
 PORT
 void SetRXACTCSSRun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	FMD a;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a = rxa[channel].fmd.p;
@@ -353,11 +352,16 @@ void SetRXACTCSSRun (int channel, int run)
 }
 
 PORT
-void SetRXAFMNCde (int channel, int nc)
+int SetRXAFMNCde (int channel, int nc)
 {
+	int rc;
 	FMD a;
+	if ((rc = check_filter_nc (channel, 0, nc)) != WDSP_OK)
+		return rc;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a = rxa[channel].fmd.p;
+	a->nc_de_req = nc;
+	nc = fir_nc_for_size (a->nc_de_req, a->size);
 	if (a->nc_de != nc)
 	{
 		a->nc_de = nc;
@@ -367,11 +371,13 @@ void SetRXAFMNCde (int channel, int nc)
 		setNc_fircore (a->pde, a->nc_de, get_pfcpulse(a->pfcimp));
 	}
 	LeaveCriticalSection (&ch[channel].csDSP);
+	return WDSP_OK;
 }
 
 PORT
 void SetRXAFMMPde (int channel, int mp)
 {
+	if (!unit_open (channel, 0)) return;
 	FMD a;
 	a = rxa[channel].fmd.p;
 	if (a->mp_de != mp)
@@ -382,25 +388,37 @@ void SetRXAFMMPde (int channel, int mp)
 }
 
 PORT
-void SetRXAFMNCaud (int channel, int nc)
+int SetRXAFMNCaud (int channel, int nc)
 {
+	int rc;
 	FMD a;
 	double* impulse;
+	if ((rc = check_filter_nc (channel, 0, nc)) != WDSP_OK)
+		return rc;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a = rxa[channel].fmd.p;
+	a->nc_aud_req = nc;
+	nc = fir_nc_for_size (a->nc_aud_req, a->size);
 	if (a->nc_aud != nc)
 	{
 		a->nc_aud = nc;
-		impulse = fir_bandpass(a->nc_aud, 0.8 * a->f_low, 1.1 * a->f_high, a->rate, 0, 1, a->afgain / (2.0 * a->size));
+		impulse = aud_impulse (a);
 		setNc_fircore (a->paud, a->nc_aud, impulse);
 		_aligned_free (impulse);
 	}
 	LeaveCriticalSection (&ch[channel].csDSP);
+	return WDSP_OK;
+}
+
+int getNc_fmd (FMD a)
+{
+	return (a->nc_de < a->nc_aud) ? a->nc_de : a->nc_aud;
 }
 
 PORT
 void SetRXAFMMPaud (int channel, int mp)
 {
+	if (!unit_open (channel, 0)) return;
 	FMD a;
 	a = rxa[channel].fmd.p;
 	if (a->mp_aud != mp)
@@ -413,11 +431,14 @@ void SetRXAFMMPaud (int channel, int mp)
 PORT
 void SetRXAFMLimRun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	FMD a;
 	a = rxa[channel].fmd.p;
 	EnterCriticalSection(&ch[channel].csDSP);
 	if (a->lim_run != run)
 	{
+		if (run && !a->lim_run)
+			flush_wcpagc (a->plim);
 		a->lim_run = run;
 	}
 	LeaveCriticalSection(&ch[channel].csDSP);
@@ -426,14 +447,17 @@ void SetRXAFMLimRun (int channel, int run)
 PORT
 void SetRXAFMLimGain (int channel, double gaindB)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (gaindB)) return;
+	if (gaindB < -30.0) gaindB = -30.0;
+	if (gaindB >  60.0) gaindB =  60.0;
 	double gain = pow(10.0, gaindB / 20.0);
 	FMD a = rxa[channel].fmd.p;
 	EnterCriticalSection(&ch[channel].csDSP);
 	if (a->lim_gain != gain)
 	{
-		decalc_fmd(a);
 		a->lim_gain = gain;
-		calc_fmd(a);
+		setMaxGain_wcpagc (a->plim, a->lim_gain);
 	}
 	LeaveCriticalSection(&ch[channel].csDSP);
 }
@@ -441,19 +465,22 @@ void SetRXAFMLimGain (int channel, double gaindB)
 PORT
 void SetRXAFMAFFilter(int channel, double low, double high)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (low) || !is_finite (high)) return;
+	if (!(low > 0.0 && low < high)) return;
 	FMD a = rxa[channel].fmd.p;
 	EnterCriticalSection(&ch[channel].csDSP);
+	if (high > 0.5 * a->rate) high = 0.5 * a->rate;
+	if (low >= high) { LeaveCriticalSection(&ch[channel].csDSP);  return; }
 	if (a->f_low != low || a->f_high != high)
 	{
 		a->f_low = low;
 		a->f_high = high;
-		// de-emphasis filter
 		a->g0_de = +20.0 * log10(a->f_high / a->f_low);
 		a->g1_de = 0.0;
 		exec_fcimp (a->pfcimp, a->f_low, a->f_high, a->g0_de, a->g1_de, 1, a->rate, a->scale_de, 0);
 		setImpulse_fircore (a->pde, get_pfcpulse (a->pfcimp), 1);
-		// audio filter
-		double* impulse = fir_bandpass (a->nc_aud, 0.8 * a->f_low, 1.1 * a->f_high, a->rate, 0, 1, a->afgain / (2.0 * a->size));
+		double* impulse = aud_impulse (a);
 		setImpulse_fircore (a->paud, impulse, 1);
 		_aligned_free (impulse);
 	}

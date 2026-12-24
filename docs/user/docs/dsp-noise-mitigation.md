@@ -187,14 +187,14 @@ All client-side methods live in **AetherRX**, on its **AetherNR** tab. Open it w
 - The **method row** picks one of NR2, NR4, MNR, DFNR, RN2, BNR or NNR; the page below it holds that method's settings. Methods that are not available on your computer or in your build are disabled with a tooltip explaining why.
 - A status strip shows the active method and its key setting.
 - **BYPASS**, at the foot of the AetherRX window beside the settings gear, suppresses every receive stage at once, AetherNR included. Click it again to restore what was on. Use it to A/B processed and unprocessed audio.
-- The **NR Cycle** action (Off → NR → NR2 → NR4 → DFNR) can be bound to a key under **Settings → Configure Shortcuts...** or to a MIDI control. On radios other than FlexRadio it skips the radio-side NR and goes straight to NR2.
+- The **NR Cycle** action (Off → NR → NR2 → NR4 → DFNR) can be bound to a key under **Settings → Configure Shortcuts...** or to a MIDI control. Where the radio offers no NR of its own in the slice's mode, it skips that step and goes straight to NR2.
 - Every individual radio-side (**NR**, **NRL**, **NRS**, **RNN**, **NRF**) and client-side (**NR2**, **RN2**, **NR4**, **DFNR**, **NNR**, **MNR**, **BNR**) noise reduction method also has an unbound toggle action in **Settings → Configure Shortcuts...** (under **DSP**) and in **MIDI Mapping** (under **RX**). Actions that are unavailable for your current platform, build, radio or mode announce a refusal in the status bar instead of silently doing nothing.
 - AetherRX profiles save the active NR method together with the rest of the receive chain. See [Aetherial Audio](./aetherial-audio.md).
 
 ### Rules that apply to all seven
 
 - **One at a time.** Selecting any client method turns off the one that was running. Any client method can be stacked with any radio-side filter.
-- **Automatic mode protection.** The client methods run automatically in USB, LSB, DSB, AM, AME, SAM, FM, NFM, FMN, WFM and WBFM (where supported by your radio). An audible slice in any other mode switches the selected method off, including CW, RTTY, DIGU/DIGL, Flex D-STAR (DSTR), FM data (DFM), FreeDV and DRM. The selected method returns when every audible slice is compatible. The method button and status strip show whether it is running. Muted, zero-volume and parked slices do not trigger this rule. Explicitly selecting a method while restricted overrides the automatic rule until the mix becomes compatible again. For noise help in CW, use the radio's NR and ANF.
+- **Automatic mode protection.** The client methods run automatically in USB, LSB, DSB, AM, AME, SAM, FM, NFM, FMN, WFM and WBFM (where supported by your radio). An audible slice in any other mode switches the selected method off, including CW, RTTY, DIGU/DIGL, Flex D-STAR (DSTR), FM data (DFM), FreeDV and DRM. The selected method returns when every audible slice is compatible. The method button and status strip show whether it is running. Muted, zero-volume and parked slices do not trigger this rule. Explicitly selecting a method while restricted overrides the automatic rule until the mix becomes compatible again. NNR is the exception when every audible slice is CW: it keeps running on its CW-trained models. If voice and CW slices are audible together it switches off like the others, because the radio sends one mixed stream and one model cannot serve both. For noise help in CW, use NNR or the radio's NR and ANF.
 - **Stereo.** Each method runs one instance per audio channel, so a hard pan lands instantly and diversity keeps each antenna in its own ear.
 
 ### NR2 — Spectral Noise Reduction
@@ -241,11 +241,11 @@ NR4 is powered by Luciano Dato's open-source `libspecbleach` library. It spends 
 ### NNR — WDSP Neural Noise Reduction
 **Purpose:** Neural noise reduction trained specifically on off-air HF — over a hundred noise recordings from real receivers, with speech passed through an SSB transmit chain before mixing.
 
-NNR comes from the WDSP library. It is meant for voice: it treats a steady carrier as noise and removes it.
+NNR comes from the WDSP library. Its voice models treat a steady carrier as noise and remove it, so when every audible slice is CW it switches to the CW-trained models.
 
 **Settings:**
 - **Strength** — how far NNR may attenuate each frequency bin. The marker on the slider shows the default; lower settings leave more real band noise in place, which often sounds more natural.
-- **Model** — **Standard** (the default, about 13 % of one CPU core) or **Premium** (measurably better at poor signal-to-noise, about twice the CPU; not suitable for a Raspberry Pi).
+- **Model** — **Standard** (the default, about 13 % of one CPU core) or **Premium** (measurably better at poor signal-to-noise, about twice the CPU; not suitable for a Raspberry Pi). When every audible slice is CW, NNR uses the matching CW-trained model instead, with no setting to change, and unlike the other client-side methods it stays on. A muted or zero-volume slice does not count. With voice and CW slices audible together, NNR switches off until one of them is muted or changes mode. KiwiSDR receive audio has its own NNR, which follows the mode of the slice each receiver is assigned to.
 - **Advanced** — Alpha, Knee, Tau, Max gain, Attack and Release. WDSP leaves these undocumented; the defaults are a good place to stay.
 
 **Tips:**
@@ -358,10 +358,10 @@ You are listening through the radio's own outputs (line out, headphone jack or f
 
 ### A client-side method turns itself off, or its button is unavailable
 
-The client-side methods automatically switch off for audible CW, digital and unrecognized modes. Muting that slice or returning it to a compatible mode restores the selected method. A method can also be disabled because your computer or build doesn't support it; its tooltip says why.
+The client-side methods automatically switch off for audible CW, digital and unrecognized modes. NNR is the exception when every audible slice is CW: it stays on and uses its CW-trained models. A voice and CW mix still switches it off. Muting that slice or returning it to a compatible mode restores the selected method. A method can also be disabled because your computer or build doesn't support it; its tooltip says why.
 
 1. Switch back to a compatible mode (listed above) to make the methods available again.
-2. In CW, use the radio's NR and ANF instead.
+2. In CW, use NNR, or the radio's NR and ANF.
 3. If the method is disabled in a voice mode, hover over it in the AetherNR method row and read the tooltip. For BNR see [BNR GPU Noise Removal](./bnr-gpu-noise-removal.md); NR4 needs a build with `libspecbleach`; MNR is macOS only.
 
 ### NNR sounds worse than no noise reduction

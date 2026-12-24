@@ -537,6 +537,14 @@ target_link_libraries(nnr_model_publication_test PRIVATE aethercore Qt6::Core)
 add_test(NAME nnr_model_publication_test COMMAND nnr_model_publication_test)
 set_tests_properties(nnr_model_publication_test PROPERTIES TIMEOUT 120)
 
+# The main RX's NNR moves to WDSP's CW-trained slots in CW modes while
+# nnrModel() and the persisted choice stay Standard/Premium.
+add_executable(nnr_cw_model_test tests/nnr_cw_model_test.cpp)
+target_include_directories(nnr_cw_model_test PRIVATE src tests)
+target_link_libraries(nnr_cw_model_test PRIVATE aethercore Qt6::Core)
+add_test(NAME nnr_cw_model_test COMMAND nnr_cw_model_test)
+set_tests_properties(nnr_cw_model_test PROPERTIES TIMEOUT 120)
+
 add_executable(rx_client_effects_test tests/rx_client_effects_test.cpp
     src/core/RxClientEffects.cpp src/core/ClientEq.cpp src/core/ClientGate.cpp
     src/core/ClientComp.cpp src/core/ClientTube.cpp
@@ -1245,15 +1253,17 @@ add_dependencies(aetherd_discovery_startup_test aetherd)
 add_test(NAME aetherd_discovery_startup_test
     COMMAND aetherd_discovery_startup_test $<TARGET_FILE:aetherd>)
 
-# A stop signal ends aetherd through its normal teardown, which releases the
-# radio; a second one or a stuck loop dies by the signal (POSIX signals only).
-# Socket: runs the real aetherd, which listens on the QLocalServer endpoint
-# graceful-stop-test-<pid>; a refused listen fails the case in about 1.5 s.
-if(NOT WIN32)
-    add_executable(aetherd_graceful_stop_test tests/aetherd_graceful_stop_test.cpp
-        src/aetherd/GracefulStop.cpp)
-    target_include_directories(aetherd_graceful_stop_test PRIVATE src tests)
-    target_link_libraries(aetherd_graceful_stop_test PRIVATE aethercore Qt6::Core)
+# A stop must finish normal teardown and release the radio before escalation.
+add_executable(aetherd_graceful_stop_test tests/aetherd_graceful_stop_test.cpp
+    src/aetherd/GracefulStop.cpp)
+target_include_directories(aetherd_graceful_stop_test PRIVATE src tests)
+target_link_libraries(aetherd_graceful_stop_test PRIVATE aethercore Qt6::Core)
+if(WIN32)
+    # Socket-free. Only the test process receives a break in its private console.
+    add_test(NAME aetherd_graceful_stop_test COMMAND aetherd_graceful_stop_test)
+else()
+    # Socket: runs the real aetherd, which listens on the QLocalServer endpoint
+    # graceful-stop-test-<pid>; a refused listen fails the case in about 1.5 s.
     add_dependencies(aetherd_graceful_stop_test aetherd)
     add_test(NAME aetherd_graceful_stop_test
         COMMAND aetherd_graceful_stop_test $<TARGET_FILE:aetherd>)
@@ -1835,8 +1845,8 @@ if(WIN32)
     set_tests_properties(wdsp_channel_test PROPERTIES TIMEOUT 600)
 endif()
 
-# Releasing the noise-blanker hold must not flush the stage: the blanker still
-# blanks impulses in the first 200 ms after the edge, unlike a re-enabled one.
+# After TX the re-armed noise blanker blanks impulses and passes the signal from
+# the first receive block; without the re-arm, TX silence gates the signal.
 add_executable(wdsp_nb_hold_test tests/wdsp_nb_hold_test.cpp)
 target_link_libraries(wdsp_nb_hold_test PRIVATE aethercore)
 add_test(NAME wdsp_nb_hold_test COMMAND wdsp_nb_hold_test)
@@ -3450,7 +3460,7 @@ set_tests_properties(midi_mapping_dialog_test PROPERTIES
 add_executable(support_dialog_test
     tests/support_dialog_test.cpp
     src/gui/SupportDialog.cpp
-    src/gui/FramelessMessageBox.cpp
+    src/gui/IssueReportDialog.cpp
     src/gui/ResetSettingsPrompts.cpp
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_canon_window>
@@ -3466,6 +3476,28 @@ target_link_libraries(support_dialog_test PRIVATE
 set_target_properties(support_dialog_test PROPERTIES AUTOMOC ON)
 add_test(NAME support_dialog_test COMMAND support_dialog_test)
 set_tests_properties(support_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 90)
+
+# File an Issue (#8076): opening it leaves the clipboard alone and makes no
+# bundle, an AI button keeps it open, and Submit reuses one bundle. The browser,
+# the bundle and the radio are stand-ins.
+add_executable(issue_report_dialog_test
+    tests/issue_report_dialog_test.cpp
+    src/gui/IssueReportDialog.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(issue_report_dialog_test PRIVATE src tests)
+target_link_libraries(issue_report_dialog_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(issue_report_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME issue_report_dialog_test COMMAND issue_report_dialog_test)
+set_tests_properties(issue_report_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 90)
 
@@ -7172,6 +7204,27 @@ add_executable(lp500_protocol_test
 target_include_directories(lp500_protocol_test PRIVATE src)
 target_link_libraries(lp500_protocol_test PRIVATE Qt6::Core)
 add_test(NAME lp500_protocol_test COMMAND lp500_protocol_test)
+
+# LP-500 / LP-700 applet's AVG and PK bars fed synthetic readings (RFC #8068).
+# Socket-free: no HID port, no meter, no radio.
+add_executable(lp500_meter_applet_test
+    tests/lp500_meter_applet_test.cpp
+    src/gui/Lp500MeterApplet.cpp
+    src/core/Lp500Protocol.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+)
+target_include_directories(lp500_meter_applet_test PRIVATE src tests)
+target_link_libraries(lp500_meter_applet_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+set_target_properties(lp500_meter_applet_test PROPERTIES AUTOMOC ON)
+add_test(NAME lp500_meter_applet_test COMMAND lp500_meter_applet_test)
+set_tests_properties(lp500_meter_applet_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Connection state through an injected HID port; no USB device is opened.
 add_executable(lp500_connection_test tests/lp500_connection_test.cpp)
 target_include_directories(lp500_connection_test PRIVATE src tests)
@@ -14184,6 +14237,7 @@ set(AETHER_SETTINGS_CONSUMERS
     support_dialog_test
     radio_message_presenter_test
     radiomodel_tx_filter_loss_test
+    issue_report_dialog_test
     theme_editor_dialog_test
     canon_message_box_test
     shortcut_dialog_test
@@ -14265,6 +14319,7 @@ set(AETHER_SETTINGS_CONSUMERS
     mixer_control_availability_test
     unified_title_bar_test
     amp_applet_test
+    lp500_meter_applet_test
     container_manager_test
     container_nesting_test
     workspace_canvas_widget_test

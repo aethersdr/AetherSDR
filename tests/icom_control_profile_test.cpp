@@ -297,6 +297,17 @@ struct IcomCivBackendTestAccess {
         frame.data = std::move(data);
         b.onCivFrame(frame, generation);
     }
+    static void duplexReply(IcomCivBackend& b, std::vector<std::uint8_t> data,
+                            std::uint8_t command = cmd::kDuplex)
+    {
+        b.m_sessionGeneration = 1;
+        CivFrame frame;
+        frame.from = b.m_model->civAddress;
+        frame.to = kControllerAddress;
+        frame.cmd = command;
+        frame.data = std::move(data);
+        b.onCivFrame(frame, 1);
+    }
     static bool antennaReads(IcomCivBackend& b, bool startup)
     {
         b.m_controlPollPhase = 2; // next tick is the three-second controls group
@@ -929,6 +940,90 @@ int main(int argc, char** argv)
         check(!caps.canTransmit && !caps.speechProcessorControl && !caps.voxControl
                   && !caps.txMonitorControl,
               "an unidentified (receive-only) Icom declares no PROC, VOX or monitor");
+    }
+    // #8151: with DUP off, an IC-9700 answers the 0F read with 0F 00. Its
+    // profile says so, and 0F 00 is simplex from the first reply. The IC-705's
+    // answer has not been captured, so it takes 0F 00 as simplex only after
+    // reporting a shift in the same session.
+    for (const char* name : {"IC-705", "IC-9700"}) {
+        const auto* model = modelForName(name);
+        check(model != nullptr, "duplex read test model resolves");
+        if (!model) { continue; }
+        const bool offReadsSplitOff = std::string_view(name) == "IC-9700";
+        check(profileFor(*model).fmRepeater->duplexOffReadsSplitOff == offReadsSplitOff,
+              "only the IC-9700 profile reads 0F 00 as DUP off from the first reply");
+        IcomCivBackend b;
+        IcomCivBackendTestAccess::prepareSession(b, *model);
+        QString direction;
+        std::optional<double> txOffset;
+        int publications = 0;
+        QObject::connect(&b, &IRadioBackend::sliceChanged, [&](int, const SliceDelta& delta) {
+            if (delta.repeaterOffsetDir) { direction = *delta.repeaterOffsetDir; ++publications; }
+            if (delta.txOffsetFreq) { txOffset = *delta.txOffsetFreq; }
+        });
+        IcomCivBackendTestAccess::duplexReply(b, {0x00});
+        if (offReadsSplitOff) {
+            check(publications == 1 && direction == "simplex",
+                  "IC-9700: 0F 00 is DUP off before any shift is reported");
+        } else {
+            check(publications == 0,
+                  "IC-705: 0F 00 says nothing about duplex before a shift is reported");
+        }
+        IcomCivBackendTestAccess::duplexReply(b, {0x12});
+        check(direction == "up", "0F 12 is DUP+");
+        IcomCivBackendTestAccess::duplexReply(b, {0x00, 0x00, 0x05}, cmd::kReadRepeaterOffset);
+        check(txOffset && *txOffset == 5.0, "a 5 MHz offset reply under DUP+ is +5 MHz");
+        IcomCivBackendTestAccess::duplexReply(b, {0x00});
+        check(direction == "simplex" && txOffset && *txOffset == 0.0,
+              "0F 00 after a reported shift is DUP off and clears the TX offset");
+        txOffset.reset();
+        IcomCivBackendTestAccess::duplexReply(b, {0x00, 0x00, 0x05}, cmd::kReadRepeaterOffset);
+        check(txOffset && *txOffset == 0.0,
+              "an offset reply after 0F 00 keeps the TX offset at 0");
+        IcomCivBackendTestAccess::duplexReply(b, {0x11});
+        check(direction == "down", "0F 11 is DUP-");
+        IcomCivBackendTestAccess::duplexReply(b, {0x10});
+        check(direction == "simplex", "0F 10 is still simplex");
+        IcomCivBackendTestAccess::duplexReply(b, {0x12});
+        int before = publications;
+        IcomCivBackendTestAccess::duplexReply(b, {0x01});
+        IcomCivBackendTestAccess::duplexReply(b, {0x00, 0x00});
+        IcomCivBackendTestAccess::duplexReply(b, {});
+        check(publications == before && direction == "up",
+              "split-on and malformed 0F replies leave the shift alone");
+        // DUP turned off on the panel while the link was down: the slice still
+        // shows the old shift when the new session starts.
+        // The startup reads ask 0F, then 0C.
+        b.disconnectRadio();
+        IcomCivBackendTestAccess::prepareSession(b, *model);
+        IcomCivBackendTestAccess::duplexReply(b, {0x00});
+        txOffset.reset();
+        IcomCivBackendTestAccess::duplexReply(b, {0x00, 0x00, 0x05}, cmd::kReadRepeaterOffset);
+        if (offReadsSplitOff) {
+            check(publications == before + 1 && direction == "simplex"
+                      && txOffset && *txOffset == 0.0,
+                  "IC-9700: 0F 00 after a reconnect is DUP off and the TX offset 0");
+        } else {
+            check(publications == before && !txOffset,
+                  "IC-705: a new session must see a shift again before 0F 00 counts");
+        }
+        // A DUP+ write the radio refuses: the backend caches it before the
+        // radio confirms, and the radio keeps answering 0F 00.
+        b.disconnectRadio();
+        IcomCivBackendTestAccess::prepareSession(b, *model);
+        b.setSliceRepeaterOffsetDir(0, QStringLiteral("up"));
+        before = publications;
+        IcomCivBackendTestAccess::duplexReply(b, {0x00});
+        txOffset.reset();
+        IcomCivBackendTestAccess::duplexReply(b, {0x00, 0x00, 0x05}, cmd::kReadRepeaterOffset);
+        if (offReadsSplitOff) {
+            check(publications == before + 1 && direction == "simplex"
+                      && txOffset && *txOffset == 0.0,
+                  "IC-9700: 0F 00 overrides a refused DUP+ write");
+        } else {
+            check(publications == before && txOffset && *txOffset == 5.0,
+                  "IC-705: 0F 00 before a reported shift leaves the cached write");
+        }
     }
     for (const char* name : {"IC-7300MK2", "IC-705", "IC-9700"}) {
         const auto* model = modelForName(name);

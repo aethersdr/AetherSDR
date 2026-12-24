@@ -78,6 +78,7 @@ SimBackend::SimBackend(QObject* parent) : IRadioBackend(parent)
 
     m_statusIngress.bind(m_connection);
     m_lanSession = std::make_unique<FlexLanSession>(m_connection, m_panStream, &m_statusIngress);
+    connect(m_lanSession.get(), &FlexLanSession::pingMeasured, this, &IRadioBackend::connectionPingMeasured);
     connect(m_lanSession.get(), &FlexLanSession::starting, this, &IRadioBackend::connectionSessionStarting);
     connect(m_lanSession.get(), &FlexLanSession::errorOccurred, this, &IRadioBackend::connectionError);
     connect(m_lanSession.get(), &FlexLanSession::versionReceived, this, &IRadioBackend::connectionVersionReceived);
@@ -124,6 +125,8 @@ SimBackend::SimBackend(QObject* parent) : IRadioBackend(parent)
     // (#6084), so no queued worker row can be delivered in between.
     connect(m_lanSession.get(), &FlexLanSession::disconnected, this, [this]() {
         m_connected = false;
+        m_statusIngress.clearExtensionHandles();
+        m_panStream->resetDaxChannelsForDisconnect();   // as FlexBackend (#3305)
         m_wirePanIds.clear();
         m_pansAwaitingGeometry.clear();
         QMetaObject::invokeMethod(m_signalSource, &SimSignalSource::stop,
@@ -484,6 +487,7 @@ void SimBackend::disconnectRadio(const RadioDisconnectRequest& request)
     if (!m_connected) { return; }
     QMetaObject::invokeMethod(m_signalSource, &SimSignalSource::stop, Qt::QueuedConnection);
     m_connected = false;
+    m_panStream->resetDaxChannelsForDisconnect();
     emit sliceRemoved(kSliceId);
     emit disconnected();
 }

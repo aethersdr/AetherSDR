@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2016 Warren Pratt, NR0V
+Copyright (C) 2016, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,38 +20,14 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
-
-/********************************************************************************************************
-*																										*
-*											Time-Domain FIR												*
-*																										*
-********************************************************************************************************/
 
 #ifndef _firmin_h
 #define _firmin_h
 
-typedef struct _firmin
-{
-	int run;				// run control
-	int position;			// position at which to execute
-	int size;				// input/output buffer size, power of two
-	double* in;				// input buffer
-	double* out;			// output buffer, can be same as input
-	int nc;					// number of filter coefficients, power of two
-	double f_low;			// low cutoff frequency
-	double f_high;			// high cutoff frequency
-	double* ring;			// internal complex ring buffer
-	double* h;				// complex filter coefficients
-	int rsize;				// ring size, number of complex samples, power of two
-	int mask;				// mask to update indexes
-	int idx;				// ring input/output index
-	double samplerate;		// sample rate
-	int wintype;			// filter window type
-	double gain;			// filter gain
-}firmin, *FIRMIN;
+typedef struct _firmin* FIRMIN;
 
 extern FIRMIN create_firmin (int run, int position, int size, double* in, double* out, 
 	int nc, double f_low, double f_high, int samplerate, int wintype, double gain);
@@ -72,40 +48,10 @@ extern void setFreqs_firmin (FIRMIN a, double f_low, double f_high);
 
 #endif
 
-/********************************************************************************************************
-*																										*
-*								Standalone Partitioned Overlap-Save Bandpass							*
-*																										*
-********************************************************************************************************/
-
 #ifndef _firopt_h
 #define _firopt_h
 
-typedef struct _firopt
-{
-	int run;				// run control
-	int position;			// position at which to execute
-	int size;				// input/output buffer size, power of two
-	double* in;				// input buffer
-	double* out;			// output buffer, can be same as input
-	int nc;					// number of filter coefficients, power of two, >= size
-	double f_low;			// low cutoff frequency
-	double f_high;			// high cutoff frequency
-	double samplerate;		// sample rate
-	int wintype;			// filter window type
-	double gain;			// filter gain
-	int nfor;				// number of buffers in delay line
-	double* fftin;			// fft input buffer
-	double** fmask;			// frequency domain masks
-	double** fftout;		// fftout delay line
-	double* accum;			// frequency domain accumulator
-	int buffidx;			// fft out buffer index
-	int idxmask;			// mask for index computations
-	double* maskgen;		// input for mask generation FFT
-	fftw_plan* pcfor;		// array of forward FFT plans
-	fftw_plan crev;			// reverse fft plan
-	fftw_plan* maskplan;	// plans for frequency domain masks
-} firopt, *FIROPT;
+typedef struct _firopt* FIROPT;
 
 extern FIROPT create_firopt (int run, int position, int size, double* in, double* out, 
 	int nc, double f_low, double f_high, int samplerate, int wintype, double gain);
@@ -126,43 +72,12 @@ extern void setFreqs_firopt (FIROPT a, double f_low, double f_high);
 
 #endif
 
-/********************************************************************************************************
-*																										*
-*									Partitioned Overlap-Save Filter Kernel								*
-*																										*
-********************************************************************************************************/
-
 #ifndef _fircore_h
 #define _fircore_h
 
 #include "fir.h"
 
-typedef struct _fircore
-{
-	int size;				// input/output buffer size, power of two
-	double* in;				// input buffer
-	double* out;			// output buffer, can be same as input
-	int nc;					// number of filter coefficients, power of two, >= size
-	double* impulse;		// impulse response of filter
-	double* imp;
-	int nfor;				// number of buffers in delay line
-	double* fftin;			// fft input buffer
-	double*** fmask;		// frequency domain masks
-	double** fftout;		// fftout delay line
-	double* accum;			// frequency domain accumulator
-	int buffidx;			// fft out buffer index
-	int idxmask;			// mask for index computations
-	double* maskgen;		// input for mask generation FFT
-	fftw_plan* pcfor;		// array of forward FFT plans
-	fftw_plan crev;			// reverse fft plan
-	fftw_plan** maskplan;	// plans for frequency domain masks
-	CRITICAL_SECTION update;
-	int cset;
-	int mp;
-	int masks_ready;
-	int pfactor;
-	MINPHASE pminphase;
-} fircore, *FIRCORE;
+typedef struct _fircore* FIRCORE;
 
 extern FIRCORE create_fircore (int size, double* in, double* out, 
 	int nc, int mp, int pfactor, double* impulse);
@@ -180,6 +95,14 @@ extern void setSize_fircore (FIRCORE a, int size);
 extern void setImpulse_fircore (FIRCORE a, double* impulse, int update);
 
 extern void setNc_fircore (FIRCORE a, int nc, double* impulse);
+
+extern void lock_fircore (FIRCORE a);
+
+extern void unlock_fircore (FIRCORE a);
+
+extern int fir_nc_for_size (int nc_req, int size);
+
+extern void setSizeNc_fircore (FIRCORE a, int size, int nc, double* impulse);
 
 extern void setMp_fircore (FIRCORE a, int mp);
 

@@ -239,7 +239,7 @@ method is running. Right-clicking a DSP button gives a quick parameter popup.
 
 - Each method processes the left and right channels separately, so pan and
   diversity are preserved.
-- Client NR is for voice and turns itself off in CW, RTTY and digital modes.
+- Client NR is for voice and turns itself off in CW, RTTY and digital modes. NNR stays on when every audible slice is CW, where it uses its CW-trained models; a mix of voice and CW slices still turns it off.
 - **BYPASS** at the foot of the AetherRX window turns off whichever method is
   running and restores it on the second click, for a quick A/B comparison.
 
@@ -268,8 +268,8 @@ control either works through the radio's own route, is **dimmed with its
 reason** in the tooltip and screen-reader description, or **refuses with a
 notice** (once per session) before anything is sent. Examples that refuse when
 the radio cannot do them: antenna choices the radio has no port for, WFM,
-CWL, and NR/ANF from MIDI or keyboard shortcuts. On these radios the **NR cycle** keyboard/controller action goes straight to
-the client NR2 method, because the radio has no NR of its own. See [Supported Radios](./supported-radios.md).
+CWL, and NR/ANF in a mode where the radio does not offer them. There the **NR cycle** keyboard/controller action goes straight to
+the client NR2 method. See [Supported Radios](./supported-radios.md).
 
 ## Known issues
 

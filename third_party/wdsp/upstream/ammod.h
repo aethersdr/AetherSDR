@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013 Warren Pratt, NR0V
+Copyright (C) 2013, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,24 +20,14 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #ifndef _ammod_h
 #define _ammod_h
 
-typedef struct _ammod
-{
-	int run;
-	int mode;
-	int size;
-	double* in;
-	double* out;
-	double c_level;
-	double a_level;
-	double mult;
-}ammod, *AMMOD;
+typedef struct _ammod* AMMOD;
 
 extern AMMOD create_ammod (int run, int mode, int size, double* in, double* out, double c_level);
 
@@ -53,8 +43,10 @@ extern void setSamplerate_ammod (AMMOD a, int rate);
 
 extern void setSize_ammod (AMMOD a, int size);
 
-// TXA Properties
+extern int getRun_ammod (AMMOD a);
 
-extern __declspec (dllexport) void SetTXAAMCarrierLevel (int channel, double c_level);
+extern void setRun_ammod (AMMOD a, int run);
+
+extern void setMode_ammod (AMMOD a, int mode);
 
 #endif

@@ -39,8 +39,9 @@ called_from_lib:libpulsecommon
 # writer-vs-dexchange slot-reuse report — while leaving the reader side free to
 # report on its own. That matters because dexchange() is also what memcpys the
 # r1/r2 base pointers that destroy_iobuffs() frees, so `race:^dexchange$` would
-# have blinded the teardown use-after-free that patch 4 fixes: a regression of
-# our own fix would have been swallowed by our own suppression (#5411 review).
+# have blinded the teardown use-after-free class (fixed upstream since WDSP 2.2.0,
+# formerly AetherSDR patch 4): a regression would have been swallowed by our own
+# suppression (#5411 review).
 # CAVEAT: a ring too shallow for the configured rates would be a real overrun
 # and would hide behind this line; the audible symptom is the tell.
 race:^upslew2$
@@ -114,7 +115,7 @@ race:QGestureManager::instance
 # positive. The glib cluster is handled by QT_NO_GLIB=1 in the workflow env
 # instead of a suppression, with zero debt. The Qt entries below were REMOVED
 # by #5411: they predate S6's instrumented Qt and now negate it.
-#   race:^dexchange$              <- reader side; hides patch 4's own UAF class
+#   race:^dexchange$              <- reader side; hides the teardown UAF class
 #   called_from_lib:libQt6Gui.so.6
 #   race:QMetaCallEvent
 #   race:QCoreApplicationPrivate::sendPostedEvents
