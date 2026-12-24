@@ -608,14 +608,17 @@ reconnects when it comes back.
 
 The **LP-500/700 Meter** applet is in the **Metering** category:
 
-- The **power** bar shows average power, and its marker shows the meter's
-  peak. Its full scale follows the range the meter is using, including the
-  range it picked on Auto.
+- The **AVG** bar shows average power, and its marker shows the meter's
+  peak. The **PK** bar below it fills to that peak. Both bars' full scale
+  follows the range the meter is using, including the range it picked on Auto.
 - The **SWR** bar, and the meter's display mode (Average, Tune or Peak
   Hold), peak power, range and coupler channel. In **Peak Hold** the peak
   reads **Hold** and shows the peak the meter is holding, the same number as
-  its display; the bar still shows average power. A tune carrier often
-  overshoots at key-down, so the held peak can sit above the average.
+  its display, and the **PK** bar fills to that held peak; the **AVG** bar
+  still shows average power. A tune carrier often
+  overshoots at key-down, so the held peak can sit above the average. The
+  meter keeps the held peak for a few seconds after the carrier drops (about
+  5 s on an LP-700), then it falls to zero.
 - **CH ▸** steps the meter to its next coupler channel and **RANGE ▸** to its
   next power range, the same as the buttons on the meter. Each press is one
   step; the applet shows the result when the meter next reports. Both are

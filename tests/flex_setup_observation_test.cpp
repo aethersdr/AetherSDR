@@ -1,3 +1,4 @@
+#include "FlexCommandTestSupport.h"
 #include "FlexWanSessionTestSupport.h"
 #include "FlexSetupStatusTestSupport.h"
 #include "RadioSetupControlFixture.h"
@@ -21,13 +22,12 @@ class SessionControlTestAccess {
 public:
     static void begin(RadioModel& model, FlexBackend& backend)
     {
-        model.m_connection = backend.connection();
-        model.m_connection->m_state.store(ConnectionState::Connected);
+        FlexCommandTestAccess::inject(model, backend.connection());
+        FlexCommandTestAccess::wire(model)->m_state.store(ConnectionState::Connected);
         model.m_sessionCommands = SessionCommandGuard::create();
-        model.m_sessionWire = model.m_connection;
-        model.m_sessionWireGeneration = model.m_connection->commandSessionGeneration();
+        FlexCommandTestAccess::establish(model);
         model.m_connectedStatusEpoch = model.beginStatusSession();
-        model.m_connection->setLineEpoch(model.m_statusEpoch);
+        FlexCommandTestAccess::wire(model)->setLineEpoch(model.m_statusEpoch);
     }
     static quint64 statusEpoch(const RadioModel& model) { return model.m_statusEpoch; }
     static void beginConnect(RadioModel& model) { model.beginStatusSession(); }

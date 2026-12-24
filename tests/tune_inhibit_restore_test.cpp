@@ -16,7 +16,7 @@ public:
     static void inject(RadioModel& radio, RadioConnection& connection, QStringList& wire)
     {
         connection.m_commandSinkForTest = [&wire](quint32, const QString& command) { wire << command; };
-        radio.m_connection = &connection;
+        FlexCommandTestAccess::inject(radio, &connection);
     }
     static void setup(RadioModel& radio, FlexBackend& backend)
     {
@@ -25,10 +25,9 @@ public:
     static bool apply(RadioModel& radio) { return radio.applyTuneInhibit(); }
     static void openSession(RadioModel& radio)
     {
-        radio.m_connection->m_state.store(ConnectionState::Connected);
+        FlexCommandTestAccess::wire(radio)->m_state.store(ConnectionState::Connected);
         radio.m_sessionCommands = SessionCommandGuard::create();
-        radio.m_sessionWire = radio.m_connection;
-        radio.m_sessionWireGeneration = radio.m_connection->commandSessionGeneration();
+        FlexCommandTestAccess::establish(radio);
         if (auto* flex = dynamic_cast<FlexBackend*>(radio.m_backend.get())) {
             FlexCommandTestAccess::bind(radio, *flex);
         }
@@ -88,7 +87,7 @@ void preferences(bool acc, bool tx1, bool tx2, bool tx3)
         settings.setValue(QLatin1String(keys[i]), selected[i] ? "True" : "False");
     }
 }
-class ConnectedFlex final : public FlexBackend {
+class ConnectedFlex final : public InertSessionBackend<FlexBackend> {
 public:
     bool connected = false;
     bool firmwareSuppression = false;

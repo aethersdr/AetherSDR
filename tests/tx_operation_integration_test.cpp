@@ -100,7 +100,7 @@ public:
                                          quint32 handle = 0x12345678)
     {
         // Unopened connection, used only as the parser's local identity source.
-        radio.m_connection = connection;
+        FlexCommandTestAccess::inject(radio, connection);
         if (connection) {
             connection->m_handle.store(handle);
         }
@@ -125,7 +125,7 @@ public:
     }
     static std::function<void(int, const QString&)> takeDaxCreateReply(RadioModel& radio)
     {
-        QCoreApplication::sendPostedEvents(radio.m_connection, QEvent::MetaCall);
+        QCoreApplication::sendPostedEvents(FlexCommandTestAccess::wire(radio), QEvent::MetaCall);
         QCoreApplication::sendPostedEvents(&FlexCommandTestAccess::session(radio), QEvent::MetaCall);
         return FlexCommandTestAccess::takeFirstReply(radio);
     }
@@ -416,7 +416,7 @@ public:
     }
     static RadioConnection* connection(RadioModel& radio)
     {
-        return radio.m_connection;
+        return FlexCommandTestAccess::wire(radio);
     }
     static quint32 firstPendingReplySequence(const RadioModel& radio)
     {
@@ -424,16 +424,15 @@ public:
     }
     static void primeInertSession(RadioModel& radio)
     {
-        QMetaObject::invokeMethod(radio.m_connection, [connection = radio.m_connection] {
+        QMetaObject::invokeMethod(FlexCommandTestAccess::wire(radio), [connection = FlexCommandTestAccess::wire(radio)] {
             if (!connection->m_commandSinkForTest) {
                 connection->m_commandSinkForTest = [](quint32, const QString&) {};
             }
         }, Qt::BlockingQueuedConnection);
-        radio.m_connection->m_state.store(ConnectionState::Connected);
+        FlexCommandTestAccess::wire(radio)->m_state.store(ConnectionState::Connected);
         radio.m_txSessionClosing = false;
         radio.m_sessionCommands = SessionCommandGuard::create();
-        radio.m_sessionWire = radio.m_connection;
-        radio.m_sessionWireGeneration = radio.m_connection->commandSessionGeneration();
+        FlexCommandTestAccess::establish(radio);
         FlexCommandTestAccess::session(radio);
     }
     static void beginMultiFlexProbe(RadioModel& radio)
@@ -457,7 +456,7 @@ public:
         primeInertSession(radio);
         radio.m_family = QStringLiteral("flex");
         radio.m_panStream = &stream;
-        radio.m_connection->m_commandSinkForTest =
+        FlexCommandTestAccess::wire(radio)->m_commandSinkForTest =
             [&commands](quint32, const QString& c) { commands << c; };
         radio.m_lastInfo.address = QHostAddress(QStringLiteral("192.168.1.100"));
         radio.m_intentionalDisconnect = false;
@@ -470,11 +469,12 @@ public:
     static void primeChainedStreamCommand(RadioModel& radio, QStringList& commands)
     {
         radio.m_family = QStringLiteral("flex");
-        radio.m_connection->m_commandSinkForTest =
+        FlexCommandTestAccess::wire(radio)->m_commandSinkForTest =
             [&commands](quint32, const QString& c) { commands << c; };
-        radio.m_connection->m_state.store(ConnectionState::Connected);
+        FlexCommandTestAccess::wire(radio)->m_state.store(ConnectionState::Connected);
         FlexCommandTestAccess::session(radio);
-        radio.m_connection->m_handle.store(0x71);
+        FlexCommandTestAccess::wire(radio)->m_handle.store(0x71);
+        FlexCommandTestAccess::establish(radio);
         AudioStreamDelta audio;
         audio.streamId = 0x12345678;
         audio.kind = AudioStreamKind::RemoteReceive;
@@ -503,7 +503,7 @@ void check(bool condition, const char* message)
     failures += !condition;
 }
 
-class RecordingBackend final : public IRadioBackend {
+class RecordingBackend final : public InertSessionBackend<IRadioBackend> {
 public:
     RadioModel* radio{nullptr};
     std::unique_ptr<FlexBackend> cwxEncoder;
@@ -644,7 +644,7 @@ void TxOperationIntegrationTestAccess::injectTcp(RadioModel& radio, RadioConnect
     connection.m_state.store(ConnectionState::Connected);
     connection.m_commandSinkForTest = [&commands](quint32, const QString& command) { commands << command; };
     radio.m_family = QStringLiteral("flex");
-    radio.m_connection = &connection;
+    FlexCommandTestAccess::inject(radio, &connection);
     auto* backend = static_cast<RecordingBackend*>(radio.m_backend.get());
     if (!backend->cwControls) { backend->cwControls = std::make_unique<FlexCwControls>(nullptr); }
     backend->cwControls->setTxSink([&radio](const QString& command, const TxCoordinator::Command& fence) {

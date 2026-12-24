@@ -29,6 +29,7 @@
 // disconnect/reconnect transitions still run through the production model.
 
 #include "TestSettingsProfile.h"
+#include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/RadioConnection.h"
 #include <QThread>
 
@@ -66,7 +67,11 @@ public:
 }
 class CapacityModel final : public RadioModel {
 public:
-    CapacityModel() { RadioConnectionSessionTestAccess::install(*connection()); }
+    CapacityModel()
+    {
+        auto* flex = static_cast<FlexBackend*>(backend());
+        RadioConnectionSessionTestAccess::install(*flex->connection());
+    }
 };
 
 static int g_failures = 0;
