@@ -538,6 +538,55 @@ private slots:
         QCOMPARE(errors.size(), outcome == "refused" || outcome == "expired" ? 1 : 0);
     }
 
+    // A first `client udpport` that expires (Failed) or is never sent
+    // (Cancelled) ends a LAN connection. SmartLink registers through
+    // udp_register and FlexLib sends no client udpport there, so WAN tolerates
+    // either and continues to radio info and the slice list.
+    void firstReceiveRegistrationWithoutAnswer_data()
+    {
+        QTest::addColumn<bool>("wan");
+        QTest::addColumn<bool>("dispatched");
+        QTest::newRow("LAN failed") << false << true;
+        QTest::newRow("LAN cancelled") << false << false;
+        QTest::newRow("WAN failed") << true << true;
+        QTest::newRow("WAN cancelled") << true << false;
+    }
+    void firstReceiveRegistrationWithoutAnswer()
+    {
+        using Kind = RadioControlReply::Kind;
+        QFETCH(bool, wan);
+        QFETCH(bool, dispatched);
+        RadioModel model;
+        RecordingSessionBackend* backend = install(model);
+        QSignalSpy errors(&model, &RadioModel::connectionError);
+        if (wan) {
+            backend->wan = true;
+            FlexReceiveDataTestAccess::wan(*backend);
+        }
+        // Cancelled: the sink refuses only the registration write, so the
+        // backend answers it with "Registration was not dispatched."
+        backend->onCommand = [backend, dispatched](const QString& command) {
+            backend->accept = dispatched || command != "client udpport 49152";
+        };
+        SessionControlTestAccess::registerClient(model, "test-client");
+        const auto gui = backend->lastReply("client gui test-client");
+        QVERIFY(gui);
+        gui({Kind::Accepted, 0, {}});
+        QCOMPARE(backend->count("client udpport 49152"), 1);
+        if (dispatched) {
+            const auto first = backend->lastReply("client udpport 49152");
+            QVERIFY(first);
+            first({Kind::Failed, -1, "Timeout"});
+        }
+        QCOMPARE(backend->binds, QList<bool>({false}));
+        QCOMPARE(backend->count("info"), wan ? 1 : 0);
+        QCOMPARE(backend->count("slice list"), wan ? 1 : 0);
+        QCOMPARE(errors.size(), wan ? 0 : 1);
+        if (!wan) {
+            QVERIFY(errors.first().first().toString().contains("UDP port registration failed on port 49152"));
+        }
+    }
+
     void synchronousReceiveRegistration()
     {
         using Kind = RadioControlReply::Kind;

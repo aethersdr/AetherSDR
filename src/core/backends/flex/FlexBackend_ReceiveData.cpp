@@ -87,6 +87,8 @@ void FlexBackend::registerReceivePort(const SessionCommandGuard& guard, const Ra
     qCInfo(lcProtocol) << "Flex: client udpport requested" << port;
     const auto answered = std::make_shared<bool>(false);
     const auto reply = [owner, binding, guard, done, retry, port, wan, answered](const SessionControlReply& reply) {
+        // A stale reply completes nothing. Its binding or session was replaced,
+        // and RadioModel's continuation is fenced on that same session.
         if (std::exchange(*answered, true) || !owner || binding != owner->m_receiveBinding
             || !guard.current() || !owner->isConnected()) { return; }
         const RadioControlReply& result = reply.result;
@@ -96,9 +98,13 @@ void FlexBackend::registerReceivePort(const SessionCommandGuard& guard, const Ra
             owner->registerReceivePort(guard, done, true);
             return;
         }
-        // WAN uses udp_register. Some LAN firmware also refuses the compatibility
-        // command after accepting the UDP probe. Neither masks a failed retry.
-        if (!reply.accepted() && (retry || result.kind != Kind::Refused)) {
+        // Some LAN firmware refuses the compatibility command after accepting
+        // the UDP probe. That refusal is tolerated, but a LAN reply that never
+        // arrived or was never sent (Failed, Cancelled) ends the connection.
+        // WAN registers through udp_register, and FlexLib sends no client
+        // udpport there (Radio.cs:2384, v4.3.16), so any first WAN reply is
+        // tolerated. Nothing masks a failed retry, which is LAN-only.
+        if (!reply.accepted() && (retry || (!wan && result.kind != Kind::Refused))) {
             qCWarning(lcProtocol) << "Flex: UDP stream setup failed" << port << result.code;
             done({Kind::Failed, result.code,
                   tr("UDP port registration failed on port %1: %2").arg(port).arg(result.message)});

@@ -140,10 +140,13 @@ refusal queued just before TCP close can still end that attempt.
 
 After GUI registration, `registerReceiveTransport` owns registration and one
 LAN port-collision retry. Radio info and slice enumeration follow the final
-result. A rebind revokes pending receive deliveries and diagnostic resets
-without losing the registered displays or meter definitions. WAN keeps its
-prebound port and uses its own registration path. Synthetic transports need
-no UDP port. TCP ping measurements and UDP telemetry stay independent.
+result. On LAN, a first registration that expires or is never sent ends the
+connection. WAN tolerates any first reply, because FlexLib sends no
+`client udpport` over SmartLink. A rebind revokes pending receive deliveries
+and diagnostic resets without losing the registered displays or meter
+definitions. WAN keeps its prebound port and uses its own registration path.
+Synthetic transports need no UDP port. TCP ping measurements and UDP telemetry
+stay independent.
 
 Disconnect retires ordinary command admission,
 waits up to two seconds for a sequenced keepalive-disable acknowledgment, then
