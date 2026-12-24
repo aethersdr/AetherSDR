@@ -82,6 +82,12 @@ struct FmRepeaterProfile {
     bool hasDtcs = false;
     bool hasXfc = false;
     bool hasTxFrequencyReadback = false;
+    // With split off, the 0F read answers 0F 11 or 0F 12 while DUP is on and
+    // 0F 00 once DUP is off, so 0F 00 is simplex from the first reply.
+    // Captured on an IC-9700, Main CPU 1.50 (#8151). Set it only for a model
+    // whose reply has been captured on a radio; any other takes 0F 00 as
+    // simplex only after reporting a shift in the same session.
+    bool duplexOffReadsSplitOff = false;
 };
 
 [[nodiscard]] std::optional<ModulationProfile>

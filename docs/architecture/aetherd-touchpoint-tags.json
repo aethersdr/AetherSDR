@@ -1061,6 +1061,18 @@
   "split": "",
   "confidence": "medium"
  },
+ "core/tnc/AgwpeServer.h": {
+  "tag": "ui-support",
+  "note": "AGWPE-over-TCP server: one client, one AX.25 session on an Ax25Connection. The AetherModem window reads its link only to drop transmit-queue frames the session already has acknowledged; owned by core/tnc/AgwpeService.h. Radio-agnostic (RFC #7715).",
+  "split": "",
+  "confidence": "medium"
+ },
+ "core/tnc/AgwpeService.h": {
+  "tag": "ui-support",
+  "note": "AGWPE-over-TCP host port (loopback) letting Pat/Winlink and other AGWPE clients run connected-mode AX.25 over the TNC; non-GUI owner of the server, its settings, per-client TxController and frame routing. External integration like core/tnc/KissTncServer.h; radio-agnostic (RFC #7715).",
+  "split": "",
+  "confidence": "medium"
+ },
  "core/tnc/TncTerminal.h": {
   "tag": "universal",
   "note": "Packet terminal session model (command/monitor); radio-agnostic operating feature.",
@@ -1760,6 +1772,12 @@
  "models/CwRxModel.h": {
   "tag": "universal",
   "note": "Receive CW backend catalog and lifecycle over typed PCM; decoder workers remain private and TX is separate.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/RttyRxModel.h": {
+  "tag": "universal",
+  "note": "Receive RTTY backend facade over generic 24 kHz decoder PCM: tone, baud and REV setters in, text and statistics out; decoder workers remain private.",
   "split": "",
   "confidence": "high"
  },

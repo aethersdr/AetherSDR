@@ -36,9 +36,11 @@
 #include <QVector>
 #include <QtMath>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 using namespace AetherSDR;
 
@@ -202,11 +204,12 @@ void formText()
     PassiveAmpSettingsWidget form(&model, {});
     QLabel* intro = label(&form, "passiveAmpIntro");
     const QString text = intro ? intro->text() : QString();
-    report("form: the intro warns that the estimate cannot detect a fault",
+    report("form: the intro names the EST label and warns it cannot detect a fault",
            text.contains(QStringLiteral("cannot detect a faulty, bypassed, standby or tripped amplifier"))
            && text.contains(QStringLiteral("wrong band filter"))
            && text.contains(QStringLiteral("failed antenna"))
-           && text.contains(QStringLiteral("inline meter after the amplifier")),
+           && text.contains(QStringLiteral("inline meter after the amplifier"))
+           && text.contains(QStringLiteral("TX meters labelled EST")),
            text.toStdString());
     report("form: the intro no longer says the reading looks like any other",
            !text.contains(QStringLiteral("looks like any other")));
@@ -286,8 +289,8 @@ void applet()
     PassiveAmpApplet applet;
     applet.setModel(&model);
     QLabel* output = label(&applet, "passiveAmpOutput");
-    report("applet: output is a plain number",
-           output->text() == QStringLiteral("Output 100 W"), output->text().toStdString());
+    report("applet: the visible text says the output is estimated",
+           output->text() == QStringLiteral("Estimated output 100 W"), output->text().toStdString());
     report("applet: tooltip and description say it is calculated, with the gain's source",
            output->toolTip() == output->accessibleDescription()
            && output->toolTip().contains(QStringLiteral("not measured"))
@@ -409,9 +412,9 @@ std::string rectText(const QRect& r)
         + std::to_string(r.height());
 }
 
-// Ink box of an approximately-equal sign drawn in `font` at `scale` (design
-// to widget) on a `dpr` image, the way the meters paint text.
-QRect markInkInFont(const QFont& font, qreal scale, qreal dpr)
+// Ink box of `text` drawn in `font` at `scale` (design to widget) on a `dpr`
+// image, the way the meters paint text.
+QRect inkInFont(const QFont& font, qreal scale, qreal dpr, const QString& text)
 {
     QImage blank(qCeil(200 * dpr), qCeil(200 * dpr), QImage::Format_ARGB32_Premultiplied);
     blank.setDevicePixelRatio(dpr);
@@ -424,32 +427,54 @@ QRect markInkInFont(const QFont& font, qreal scale, qreal dpr)
         painter.scale(scale, scale);
         painter.setFont(font);
         painter.setPen(Qt::white);
-        painter.drawText(QPointF(20.0 / scale, 150.0 / scale), QStringLiteral("\u2248"));
+        painter.drawText(QPointF(20.0 / scale, 150.0 / scale), text);
     }
     return differingPixels(blank, drawn);
 }
 
-// The mark (image pixels) against the text it qualifies: it ends where the
-// text starts, begins within one text height before it, lies in the text's
-// line, and is smaller than the same sign in the text's font. The bounds come
-// from where and in what font the widget drew the text, so another font or
-// face size moves them with the layout.
-template <typename PaintedText>
-bool markBeforeText(const QRect& mark, const PaintedText& text, qreal scale, const QImage& face,
-                    std::string* detail)
+// Distance between the mean colours of `a` and `b` over `box`, in 0-255 levels.
+double meanColourDistance(const QImage& a, const QImage& b, const QRect& box)
 {
-    const qreal dpr = face.devicePixelRatio();
+    double dr = 0.0, dg = 0.0, db = 0.0;
+    for (int y = box.top(); y <= box.bottom(); ++y) {
+        for (int x = box.left(); x <= box.right(); ++x) {
+            const QRgb pa = a.pixel(x, y);
+            const QRgb pb = b.pixel(x, y);
+            dr += qRed(pa) - qRed(pb);
+            dg += qGreen(pa) - qGreen(pb);
+            db += qBlue(pa) - qBlue(pb);
+        }
+    }
+    const double n = std::max(1, box.width() * box.height());
+    return std::sqrt(dr * dr + dg * dg + db * db) / n;
+}
+
+// The label must read at a glance: the old grey mark measured about 10 levels,
+// the EST label 72 to 152 on every face theme at docked size. 40 rejects a faint one.
+constexpr double kLabelContrast = 40.0;
+
+// The label (image pixels where the estimated face differs from the plain one)
+// against the text it qualifies: it ends where the text starts, lies in the
+// text's line (it may rise half a line above it), its ink is at least as tall
+// as a capital W in the text's font, and its box differs from the plain face by
+// kLabelContrast in mean colour.
+template <typename PaintedText>
+bool labelBeforeText(const QRect& label, const PaintedText& text, qreal scale, const QImage& plain,
+                     const QImage& marked, std::string* detail)
+{
+    const qreal dpr = plain.devicePixelRatio();
     const QRect box(qFloor(text.box.left() * dpr), qFloor(text.box.top() * dpr),
                     qCeil(text.box.width() * dpr), qCeil(text.box.height() * dpr));
-    const QRect large = markInkInFont(text.font, scale, dpr);
+    const QRect capital = inkInFont(text.font, scale, dpr, QStringLiteral("W"));
     const int slack = qCeil(dpr);  // antialiasing reaches a pixel past the glyph box
-    *detail = "mark " + rectText(mark) + " text " + rectText(box) + " text-font mark "
-        + std::to_string(large.width()) + "x" + std::to_string(large.height()) + " face "
-        + std::to_string(face.width()) + "x" + std::to_string(face.height());
-    return !mark.isEmpty() && !box.isEmpty() && !large.isEmpty() && mark.right() <= box.left() + slack
-        && mark.left() >= box.left() - box.height() && mark.top() >= box.top() - slack
-        && mark.bottom() <= box.bottom() + slack
-        && mark.width() * mark.height() * 5 <= large.width() * large.height() * 4;
+    const double contrast = label.isEmpty() ? 0.0 : meanColourDistance(plain, marked, label);
+    *detail = "label " + rectText(label) + " text " + rectText(box) + " capital W height "
+        + std::to_string(capital.height()) + " contrast " + std::to_string(qRound(contrast))
+        + " face " + std::to_string(plain.width()) + "x" + std::to_string(plain.height());
+    return !label.isEmpty() && !box.isEmpty() && !capital.isEmpty()
+        && label.right() <= box.left() + slack && label.left() >= box.left() - 4 * box.height()
+        && label.top() >= box.top() - box.height() / 2 && label.bottom() <= box.bottom() + slack
+        && label.height() + slack >= capital.height() && contrast >= kLabelContrast;
 }
 
 void meters()
@@ -468,11 +493,39 @@ void meters()
            sMeter.accessibleValueText().contains(QStringLiteral("estimated amplifier output"))
            && sMeter.toolTip().contains(QStringLiteral("not measured"))
            && sMeter.accessibleDescription() == sMeter.toolTip());
-    const QRect sMark = differingPixels(plain, sMeter.grab().toImage());
+    const QImage estimated = sMeter.grab().toImage();
+    const QRect sMark = differingPixels(plain, estimated);
     report("S-meter: an estimate is marked on the face", !sMark.isEmpty());
     std::string sMarkDetail;
-    const bool sMarkPlaced = markBeforeText(sMark, sMeter.txValueTextForTest(), 1.0, plain, &sMarkDetail);
-    report("S-meter: the mark is small, in the readout before the watts", sMarkPlaced, sMarkDetail);
+    const bool sMarkPlaced =
+        labelBeforeText(sMark, sMeter.txValueTextForTest(), 1.0, plain, estimated, &sMarkDetail);
+    report("S-meter: an EST label as tall as the readout, before the watts", sMarkPlaced, sMarkDetail);
+    // Docked width, every face theme: the label reads on each.
+    {
+        SMeterWidget docked;
+        docked.setTransmitting(true);
+        docked.setTxMode(QStringLiteral("Power"));
+        docked.setTxMeters(100.0f, 1.3f);
+        docked.resize(252, docked.sizeHint().height());
+        docked.ensurePolished();
+        for (const auto& [theme, name] :
+             {std::pair{AnalogMeterFaceTheme::AetherDefault, "AetherDefault"},
+              std::pair{AnalogMeterFaceTheme::ClassicWarm, "ClassicWarm"},
+              std::pair{AnalogMeterFaceTheme::DarkRoomUplight, "DarkRoomUplight"},
+              std::pair{AnalogMeterFaceTheme::GraphiteDark, "GraphiteDark"}}) {
+            docked.setFaceTheme(theme);
+            docked.setTxPowerQualifier(TxPowerQualifier::None);
+            const QImage themePlain = docked.grab().toImage();
+            docked.setTxPowerQualifier(TxPowerQualifier::Estimated);
+            const QImage themeEstimated = docked.grab().toImage();
+            std::string detail;
+            const bool placed = labelBeforeText(differingPixels(themePlain, themeEstimated),
+                                                docked.txValueTextForTest(), 1.0, themePlain,
+                                                themeEstimated, &detail);
+            report((std::string("S-meter, docked, ") + name + ": the EST label reads").c_str(), placed,
+                   detail);
+        }
+    }
     sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
     report("S-meter: a measured reading paints exactly as a plain one",
            sMeter.grab().toImage() == plain);
@@ -617,9 +670,32 @@ void meters()
            rectText(labelPixels));
     std::string crossMarkDetail;
     const CrossNeedleMeterWidget::PaintedTextForTest crossUnit = cross.forwardUnitTextForTest();
-    const bool crossMarkPlaced =
-        markBeforeText(crossMark, crossUnit, crossUnit.scale, crossPlain, &crossMarkDetail);
-    report("cross-needle: the mark is small, beside the forward unit", crossMarkPlaced, crossMarkDetail);
+    const bool crossMarkPlaced = labelBeforeText(crossMark, crossUnit, crossUnit.scale, crossMeasured,
+                                                 crossEstimated, &crossMarkDetail);
+    report("cross-needle: an EST label as tall as the unit, before the forward unit", crossMarkPlaced,
+           crossMarkDetail);
+    {
+        CrossNeedleMeterWidget docked;
+        docked.setTransmitting(true);
+        docked.resize(252, docked.heightForWidth(252));
+        docked.ensurePolished();
+        for (const auto& [theme, name] :
+             {std::pair{CrossNeedleMeterWidget::FaceTheme::ClassicWarm, "ClassicWarm"},
+              std::pair{CrossNeedleMeterWidget::FaceTheme::DarkRoomUplight, "DarkRoomUplight"},
+              std::pair{CrossNeedleMeterWidget::FaceTheme::GraphiteDark, "GraphiteDark"}}) {
+            docked.setFaceTheme(theme);
+            docked.setTxPowerQualifier(TxPowerQualifier::Measured);
+            const QImage themeMeasured = docked.grab().toImage();
+            docked.setTxPowerQualifier(TxPowerQualifier::Estimated);
+            const QImage themeEstimated = docked.grab().toImage();
+            const CrossNeedleMeterWidget::PaintedTextForTest unit = docked.forwardUnitTextForTest();
+            std::string detail;
+            const bool placed = labelBeforeText(differingPixels(themeMeasured, themeEstimated), unit,
+                                                unit.scale, themeMeasured, themeEstimated, &detail);
+            report((std::string("cross-needle, docked, ") + name + ": the EST label reads").c_str(),
+                   placed, detail);
+        }
+    }
     const QString crossDescription = QStringLiteral(
         "Transmit meter with separate forward and reflected power needles; "
         "their crossing indicates standing wave ratio");

@@ -771,20 +771,27 @@ void CrossNeedleMeterWidget::drawFace(QPainter &painter) const {
     drawCenteredText(painter, m_geometry.forwardUnitCenter, QStringLiteral("(W)"));
     drawCenteredText(painter, m_geometry.reflectedUnitCenter, QStringLiteral("(W)"));
     if (m_txQualifier == TxPowerQualifier::Estimated) {
-        // An estimated forward reading carries a small, low-contrast
-        // approximately-equal sign before its unit.
+        // An estimated forward reading reads "EST" before its unit, in the face's
+        // text colour at the side titles' size, on the unit's baseline.
         const QRectF unitBox = forwardUnitBox();
-        const double unitLeft = unitBox.left();
-        const double baseline = unitBox.top() + QFontMetricsF(unitFont()).ascent();
-        QFont markFont = font();
-        markFont.setPixelSize(std::max(1, m_geometry.typography.unitPixels * 3 / 4));
-        const QString mark = QStringLiteral("\u2248");
-        const QFontMetricsF markMetrics(markFont);
+        QFont markFont = unitFont();
+        markFont.setPixelSize(std::max(m_geometry.typography.unitPixels,
+                                       m_geometry.typography.sideTitlePixels));
+        const QFontMetricsF metrics(markFont);
+        const QString mark = tr("EST");
+        const QPointF origin(unitBox.left() - metrics.horizontalAdvance(mark)
+                                 - metrics.horizontalAdvance(QLatin1Char(' ')),
+                             unitBox.top() + QFontMetricsF(unitFont()).ascent());
+        const QRectF ink = metrics.tightBoundingRect(mark).translated(origin);
+        const qreal pad = metrics.capHeight() * 0.2;
+        painter.save();
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(colors.labelBacking());  // so it reads on every face
+        painter.drawRoundedRect(ink.adjusted(-pad, -pad, pad, pad), pad, pad);
         painter.setFont(markFont);
-        painter.setPen(colors.secondaryText);
-        painter.drawText(QPointF(unitLeft - markMetrics.horizontalAdvance(mark)
-                                     - markMetrics.horizontalAdvance(QLatin1Char(' ')) / 2.0,
-                                 baseline), mark);
+        painter.setPen(colors.text);
+        painter.drawText(origin, mark);
+        painter.restore();
     }
 
     // The reference's SWR ink sits above the printed power graphs. Its lower
