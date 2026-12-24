@@ -29,18 +29,25 @@ void report(const char* name, bool ok, const QString& detail = QString())
     }
 }
 
-bool near(double a, double b, double tol = 1e-3)
+bool closeTo(double a, double b, double tol = 1e-3)
 {
     return std::fabs(a - b) <= tol;
 }
 
-// The labels refresh on a 100 ms timer; wait past one tick.
-void settleLabels()
+// The labels refresh on a 100 ms timer: wait until the PK description reads
+// what the reading should produce, with a generous ceiling for slow sanitizer
+// runs. A timeout leaves the description stale and the checks report it.
+void settleLabels(const HGauge* pk, const QString& expected)
 {
     QElapsedTimer t;
     t.start();
-    while (t.elapsed() < 150) {
+    while (t.elapsed() < 5000) {
         QApplication::processEvents(QEventLoop::AllEvents, 5);
+        if (pk->accessibleDescription() == expected) {
+            // One more tick so every label in the same refresh is in.
+            QApplication::processEvents();
+            return;
+        }
         QThread::msleep(2);
     }
 }
@@ -125,12 +132,12 @@ void run()
 
     // 1. Peak Hold, held > peak > average: PK shows the held peak.
     applet.setReading(reading(23.2, 61.0, 93.6, 100, kPeakHold));
-    settleLabels();
-    report("Peak Hold: AVG value is the average", near(avg->value(), 23.2f),
+    settleLabels(pk, QStringLiteral("93.6 W held peak, of 100 W full scale"));
+    report("Peak Hold: AVG value is the average", closeTo(avg->value(), 23.2f),
            QString::number(avg->value()));
-    report("Peak Hold: PK value is the held peak", near(pk->value(), 93.6f),
+    report("Peak Hold: PK value is the held peak", closeTo(pk->value(), 93.6f),
            QString::number(pk->value()));
-    report("Peak Hold: PK range is the 100 W full scale", near(gaugeMax(pk), 100.0),
+    report("Peak Hold: PK range is the 100 W full scale", closeTo(gaugeMax(pk), 100.0),
            QString::number(gaugeMax(pk)));
     report("Peak Hold: PK description names the held peak",
            pk->accessibleDescription() == QStringLiteral("93.6 W held peak, of 100 W full scale"),
@@ -147,10 +154,10 @@ void run()
 
     // 2. The same reading in Average mode: PK shows the live peak.
     applet.setReading(reading(23.2, 61.0, 93.6, 100, kAverage));
-    settleLabels();
-    report("Average: PK value is the live peak", near(pk->value(), 61.0f),
+    settleLabels(pk, QStringLiteral("61.0 W peak, of 100 W full scale"));
+    report("Average: PK value is the live peak", closeTo(pk->value(), 61.0f),
            QString::number(pk->value()));
-    report("Average: PK range unchanged", near(gaugeMax(pk), 100.0),
+    report("Average: PK range unchanged", closeTo(gaugeMax(pk), 100.0),
            QString::number(gaugeMax(pk)));
     report("Average: PK description drops 'held'",
            pk->accessibleDescription() == QStringLiteral("61.0 W peak, of 100 W full scale"),
@@ -158,22 +165,22 @@ void run()
 
     // 3. A range change: both bars follow the meter's full scale together.
     applet.setReading(reading(23.2, 61.0, 93.6, 1000, kAverage));
-    report("1 kW: PK range follows", near(gaugeMax(pk), 1000.0),
+    report("1 kW: PK range follows", closeTo(gaugeMax(pk), 1000.0),
            QString::number(gaugeMax(pk)));
-    report("1 kW: AVG range follows", near(gaugeMax(avg), 1000.0),
+    report("1 kW: AVG range follows", closeTo(gaugeMax(avg), 1000.0),
            QString::number(gaugeMax(avg)));
-    report("1 kW: PK fill re-maps to 6.1 %", near(pk->filledFraction(), 0.061, 0.002),
+    report("1 kW: PK fill re-maps to 6.1 %", closeTo(pk->filledFraction(), 0.061, 0.002),
            QString::number(pk->filledFraction()));
-    report("1 kW: PK value unchanged", near(pk->value(), 61.0f),
+    report("1 kW: PK value unchanged", closeTo(pk->value(), 61.0f),
            QString::number(pk->value()));
 
     // 4. Over full scale: PK's number warns, AVG's does not.
     applet.setReading(reading(80.0, 130.0, 0.0, 100, kAverage));
-    settleLabels();
+    settleLabels(pk, QStringLiteral("130 W peak, of 100 W full scale"));
     QLabel* pkValue = labelWithText(applet, QStringLiteral("130 W"));
     QLabel* avgValue = labelWithText(applet, QStringLiteral("80.0 W"));
     swrValue = labelWithText(applet, QStringLiteral("1.20"));
-    report("over range: PK range back to 100 W", near(gaugeMax(pk), 100.0),
+    report("over range: PK range back to 100 W", closeTo(gaugeMax(pk), 100.0),
            QString::number(gaugeMax(pk)));
     report("over range: PK and AVG numbers found", pkValue && avgValue && swrValue);
     if (pkValue && avgValue && swrValue) {
@@ -194,11 +201,11 @@ void run()
     // 6. Disconnect: PK clears and keeps its range; the captions dim.
     applet.setReading(reading(23.2, 61.0, 93.6, 1000, kPeakHold));
     applet.setConnected(false);
-    report("disconnect: PK value 0", near(pk->value(), 0.0f), QString::number(pk->value()));
-    report("disconnect: PK fill 0", near(pk->filledFraction(), 0.0),
+    report("disconnect: PK value 0", closeTo(pk->value(), 0.0f), QString::number(pk->value()));
+    report("disconnect: PK fill 0", closeTo(pk->filledFraction(), 0.0),
            QString::number(pk->filledFraction()));
-    report("disconnect: AVG value 0", near(avg->value(), 0.0f), QString::number(avg->value()));
-    report("disconnect: PK range stays on the last full scale", near(gaugeMax(pk), 1000.0),
+    report("disconnect: AVG value 0", closeTo(avg->value(), 0.0f), QString::number(avg->value()));
+    report("disconnect: PK range stays on the last full scale", closeTo(gaugeMax(pk), 1000.0),
            QString::number(gaugeMax(pk)));
     report("disconnect: captions dim", avgCap->styleSheet() == dimCaption
            && pkCap->styleSheet() == dimCaption && swrCap->styleSheet() == dimCaption);

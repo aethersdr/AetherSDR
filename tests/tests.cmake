@@ -7087,7 +7087,7 @@ add_executable(lp500_protocol_test
 target_include_directories(lp500_protocol_test PRIVATE src)
 target_link_libraries(lp500_protocol_test PRIVATE Qt6::Core)
 add_test(NAME lp500_protocol_test COMMAND lp500_protocol_test)
-# Connection state through an injected HID port; no USB device is opened.
+
 # LP-500 / LP-700 applet's AVG and PK bars fed synthetic readings (RFC #8068).
 # Socket-free: no HID port, no meter, no radio.
 add_executable(lp500_meter_applet_test
@@ -7108,6 +7108,7 @@ add_test(NAME lp500_meter_applet_test COMMAND lp500_meter_applet_test)
 set_tests_properties(lp500_meter_applet_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# Connection state through an injected HID port; no USB device is opened.
 add_executable(lp500_connection_test tests/lp500_connection_test.cpp)
 target_include_directories(lp500_connection_test PRIVATE src tests)
 target_link_libraries(lp500_connection_test PRIVATE aethercore Qt6::Core)
