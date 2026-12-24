@@ -94,6 +94,7 @@ void TransmitModel::resetState()
     emit transmittingChanged(false);
     emit moxChanged(false);
     emit tuneChanged(false);
+    setTuneConfirmed(false);
     emit micStateChanged();
 }
 
@@ -257,6 +258,7 @@ void TransmitModel::applyChanges(const TransmitDelta& d)
     // Core/mic/phone emits (same order the old applyTransmitStatus used).
     if (changed) emit stateChanged();
     if (tuneChanged_) emit tuneChanged(m_tune);
+    if (d.tune) setTuneConfirmed(*d.tune && m_tune);  // a tuneChanged slot may have stopped it
     if (micChanged) emit micStateChanged();
     if (phoneChanged) emit phoneStateChanged();
     if (filterCutoffChanged) emit txFilterCutoffChanged(m_txFilterLow, m_txFilterHigh);
@@ -632,6 +634,7 @@ void TransmitModel::stopTune(const KeyingRoute& route)
         return;
     }
     const quint64 intentEpoch = ++m_tuneIntentEpoch;
+    setTuneConfirmed(false);   // a local stop closes it without waiting
     if (m_tune) {
         m_tune = false;
         emit tuneChanged(false);
@@ -643,6 +646,15 @@ void TransmitModel::stopTune(const KeyingRoute& route)
             emit tuneCommandIssued(false);
         }
     }
+}
+
+void TransmitModel::setTuneConfirmed(bool on)
+{
+    if (m_tuneConfirmed == on) {
+        return;
+    }
+    m_tuneConfirmed = on;
+    emit tuneConfirmedChanged(on);
 }
 
 void TransmitModel::setMox(bool on)

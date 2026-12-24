@@ -106,6 +106,9 @@ public:
     }
     int     tunePower()     const { return m_tunePower; }
     bool    isTuning()      const { return m_tune; }
+    // TUNE as the radio itself reports it, never the optimistic local state.
+    // Stays false on a radio that does not report TUNE (Hermes-Lite 2, Icom).
+    bool    isTuneConfirmed() const { return m_tuneConfirmed; }
     // CW admission while TUNE is active (#5422; FLEX-8400 fw 4.2.20): `cw key 1`
     // during a tune carrier keys at TUNE power and on key-up the radio stays in TX
     // with tune=1; CWX does the same. So key-down and CWX are refused while
@@ -562,6 +565,7 @@ signals:
     void hasTunerChanged(bool present);
     void hasTunerMemoriesChanged(bool present);
     void tuneChanged(bool tuning);
+    void tuneConfirmedChanged(bool tuning);   // see isTuneConfirmed()
     void tuneAvailabilityChanged(bool available);
     void atuAvailabilityChanged(bool available);
     void moxChanged(bool mox);
@@ -748,6 +752,8 @@ private:
     bool   m_hasTunerMemories{true};
     int    m_tunePower{10};
     bool   m_tune{false};
+    void   setTuneConfirmed(bool on);
+    bool   m_tuneConfirmed{false};
     bool   m_mox{false};
     double m_transmitFreq{0.0};   // MHz — last reported "transmit freq=..."
     bool m_transmitting{false};

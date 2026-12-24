@@ -28,7 +28,7 @@ Multi-thread architecture — up to 15 threads depending on features enabled:
 - **Network thread**: PanadapterStream (VITA-49 UDP parsing, FFT/waterfall/meter demux)
 - **Icom session thread** (`IcomSessionThread`) runs RS-BA1 control, CI-V and audio socket I/O and timers for a networked Icom. The backend owns the worker and forwards replies on its own thread. Disconnect queues stop after the safety writes and fences late deliveries by session generation.
 - **TCI thread** (`TciIo`): TciIoWorker owns WebSocket I/O, RX/TX audio conversion and TX_CHRONO. Flex DAX ingress bypasses the GUI event loop; host-backend slice PCM still crosses the model owner.
-- **ExtControllers thread**: FlexControl, MIDI, SerialPort (USB/serial I/O, RtMidi callbacks)
+- **ExtControllers thread**: FlexControl, MIDI, SerialPort (USB/serial I/O, RtMidi callbacks), the MFJ-998 tuner engine (Mfj998Connection, reached through Mfj998Link: its 30-80 ms wake-to-frame window must not wait for painting)
 - **Spot thread**: DxCluster, RBN, WSJT-X, POTA, FreeDV spot clients
 - **CwDecoder thread**: ggmorse decode loop (QThread::create, on-demand)
 - **DAX IQ thread**: DaxIqModel worker (byte-swap + pipe I/O)
@@ -235,7 +235,7 @@ SPOT PIPELINES:                             ◄── SPOT WORKER THREAD
 | **Audio** | AudioEngine, NR2/RN2 DSP, QAudioSink/Source, TX encoding | ~1.5% | moveToThread | std::atomic flags, recursive_mutex for DSP lifecycle |
 | **Network** | PanadapterStream, QUdpSocket, VITA-49 parsing, per-stream stats | ~0.3% | moveToThread | QMutex guards stream ID sets |
 | **TCI** | TciIoWorker, WebSockets, RX/TX conversion, TX_CHRONO | workload-dependent | moveToThread on start | Model-free worker; main-thread TciServer controller owns lifecycle |
-| **ExtControllers** | FlexControlManager, MidiControlManager, SerialPortController | ~0% | moveToThread | USB serial I/O, RtMidi, poll timers |
+| **ExtControllers** | FlexControlManager, MidiControlManager, SerialPortController, Mfj998Connection | ~0% | moveToThread | USB serial I/O, RtMidi, poll timers, MFJ-998 wake/command/reply timing |
 | **Spot** | DxCluster, RBN, WSJT-X, POTA, FreeDV clients | ~0% | moveToThread | Batched 1/sec forwarding |
 | **CwDecoder** | ggmorse decode loop | ~0% | QThread::create | On-demand start/stop per CW mode |
 | **DAX IQ** | DaxIqModel worker | ~0% | moveToThread | Byte-swap + pipe I/O |
@@ -286,7 +286,7 @@ it does not claim that every radio/control path survives a stalled GUI.
 - Main → Audio: startRxStream/stopRxStream (via helper methods)
 - Main → Network: registerPanStream, setDbmRange (QMutex-protected setters)
 - ExtControllers → Main: tuneSteps, buttonPressed, externalPttChanged, cwKeyChanged, paramAction
-- Main → ExtControllers: setTransmitting, loadSettings, open/close (via QMetaObject::invokeMethod)
+- Main → ExtControllers: setTransmitting, loadSettings, open/close (via QMetaObject::invokeMethod); MFJ-998 settings and requests (Mfj998Link, queued; refusals and snapshots come back as signals)
 - CwDecoder → Main: textDecoded, statsUpdated (auto-queued)
 
 **Design principle:** Everything except GUI rendering and model dispatch runs

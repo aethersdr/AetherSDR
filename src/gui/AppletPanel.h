@@ -43,6 +43,7 @@ class Kat500Applet;
 class Kxpa100Applet;
 class Kpa1500Applet;
 class RfkitApplet;
+class Mfj998Applet;
 class LpMeterApplet;
 class Lp500MeterApplet;
 class TxApplet;
@@ -129,6 +130,7 @@ public:
     Kpa500Applet* kpa500Applet()  { return m_kpa500Applet; }
     Kpa1500Applet* kpa1500Applet() { return m_kpa1500Applet; }
     RfkitApplet*  rfkitApplet()   { return m_rfkitApplet; }
+    Mfj998Applet* mfj998Applet()  { return m_mfj998Applet; }
     LpMeterApplet* lpMeterApplet() { return m_lpMeterApplet; }
     Lp500MeterApplet* lp500MeterApplet() { return m_lp500MeterApplet; }
     TxApplet*       txApplet()       { return m_txApplet; }
@@ -227,6 +229,8 @@ public:
     // amplifier connection. Independent of every other amplifier applet for
     // the same reason setKpa1500Visible is.
     void setRfkitVisible(bool visible);
+    // Show/hide the MFJ998 button and applet: shown while its serial port is open.
+    void setMfj998Visible(bool visible);
 
     // Show/hide the LP100 button and applet from the direct LP-100A connection,
     // independent of any amplifier applet. Gated on the connection like
@@ -456,6 +460,7 @@ private:
     Kpa1500Applet* m_kpa1500Applet{nullptr};
     QPushButton* m_kpa1500Btn{nullptr};
     RfkitApplet* m_rfkitApplet{nullptr};
+    Mfj998Applet* m_mfj998Applet{nullptr};
     QPushButton* m_rfkitBtn{nullptr};
     LpMeterApplet* m_lpMeterApplet{nullptr};
     Lp500MeterApplet* m_lp500MeterApplet{nullptr};

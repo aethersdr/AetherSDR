@@ -1207,6 +1207,9 @@ set(CORE_SOURCES
     src/core/Kpa1500Discovery.cpp
     src/core/RfkitProtocol.cpp
     src/core/RfkitConnection.cpp
+    src/core/Mfj998Protocol.cpp
+    src/core/Mfj998Connection.cpp
+    src/core/Mfj998Link.cpp
     src/core/LpMeterProtocol.cpp
     src/core/LpMeterConnection.cpp
     src/core/Lp500Protocol.cpp
@@ -1455,6 +1458,7 @@ set(GUI_SOURCES
     src/gui/MainWindow_DigitalModes.cpp
     src/gui/MainWindow_Spots.cpp
     src/gui/MainWindow_SwrSweep.cpp
+    src/gui/MainWindow_Mfj998.cpp
     src/gui/MainWindow_AetherClock.cpp
     src/gui/MainWindow_Wiring.cpp
     src/gui/MainWindow_Workspace.cpp
@@ -1585,6 +1589,7 @@ set(GUI_SOURCES
     src/gui/VkampApplet.cpp
     src/gui/Kpa1500Applet.cpp
     src/gui/RfkitApplet.cpp
+    src/gui/Mfj998Applet.cpp
     src/gui/LpMeterApplet.cpp
     src/gui/Lp500MeterApplet.cpp
     src/gui/Ctr2ProxyPanel.cpp

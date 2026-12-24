@@ -34,6 +34,7 @@ These are the logging categories listed in **Help → Support & Diagnostics...**
 | App Updates | `aether.updater` | AetherSDR update checks: trigger, result, skipped and store-managed installs |
 | Tuner/AGM | `aether.tuner` | TGXL tuner, Antenna Genius state |
 | KAT500 Tuner | `aether.kat500` | Independent tuner connection, confirmed readbacks, configuration and maintenance diagnostics |
+| MFJ-998 Tuner | `aether.mfj998` | MFJ-998 serial link: reads, write read-backs, refusals, wake and reply timing, one line per over |
 | Peripheral Authorization | `aether.peripheral.auth` | Credential store availability and save failures; code values are never logged |
 | GUI | `aether.gui` | Window, applets, dialogs |
 | DX Cluster | `aether.dxcluster` | DX cluster telnet connection and spot parsing |
