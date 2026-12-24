@@ -5723,7 +5723,7 @@ void VfoWidget::updateDuplexBadge()
     const QString dir = m_slice ? m_slice->repeaterOffsetDir() : QString();
     const bool show = m_slice && connected
         && m_radioModel->backendCapabilities().vfoWideRepeaterDuplex.has_value()
-        && !isFmRfMode(m_slice->mode())
+        && !isFmRfMode(m_slice->mode()) && !isCwMode(m_slice->mode()) && m_slice->mode() != QLatin1String("RTTY")
         && (dir == QLatin1String("up") || dir == QLatin1String("down"));
     if (!show) {
         m_duplexBadge->hide();
