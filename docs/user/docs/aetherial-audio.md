@@ -251,6 +251,102 @@ profile also records the active noise-reduction method.
 
 Loading a TX profile leaves the receive side alone, and the other way round.
 
+### Stock presets (AetherTX)
+
+AetherTX Settings lists three stock presets above your own profiles, marked
+**(stock)**. They are read-only: load one, then **Save…** it under a new name
+if you want to change it. A stock preset's name can't be used for a profile
+of your own.
+
+Loading a stock preset also sets the radio's **TX filter** to the one it was
+tuned for, so Peak control's passband matches. If you aren't connected, or the
+radio's TX filter can't be set from AetherSDR, the status line tells you the
+filter to set yourself. On a radio with fixed TX filter edges, the nearest
+edges are used.
+
+| Preset | TX filter | For |
+|---|---|---|
+| **SSB 3 kHz** | 100–3100 Hz | Everyday SSB: clean, full-sounding voice with dense average power |
+| **DX Punch 2.7 kHz** | 200–2900 Hz | Weak-signal DX and pileups: narrower, with the lows trimmed for presence |
+| **ESSB 6 kHz** | 50–6050 Hz | Wide, natural ESSB with extended lows and air, for rag-chews on open bands |
+
+All three use the same core, and each stage in it has a job you can learn
+from:
+
+- **EQ** shapes the voice before anything reacts to it: a high-pass for the
+  band's low edge, then a little presence around 2.2 kHz.
+- **LVLR** (SSB and ESSB) rides a quiet or distant mic up toward a steady
+  level, so the stages after it see a consistent input.
+- The **Compressor** sets a hot, even level. Its limiter holds −1 dB and its
+  phase rotator (**Phase**) evens out the waveform's peaks without
+  distortion, which feeds Peak control a denser signal.
+- The **MB limiter** guards sibilance only: its top band (above 3 kHz) at
+  −12 dB, the other three bands at 0 dB. This is the job the old De-esser did.
+- **Peak control** turns that level into SSB envelope density: a few dB of
+  clipping with CESSB, so average power rises at the same peak.
+- **LIM** holds the final ceiling.
+
+Tube, CFC, Exciter and Reverb are off, and **RN2 stays as you set it**.
+
+| Stage | SSB 3 kHz | DX Punch 2.7 kHz | ESSB 6 kHz |
+|---|---|---|---|
+| EQ | HPF 100, −2 dB @ 250, +3 dB @ 2.2k | HPF 200, +3 dB @ 2.2k | HPF 50, low shelf +2 dB @ 120, high shelf +3 dB @ 4k |
+| LVLR | Max gain 6 dB, attack 1, decay 500 | Off | as SSB |
+| Compressor | 4:1 at −24 dB, attack 20, release 150, makeup +14, Phase 6, limiter −1 | 4:1 at −24 dB, attack 20, release 150, makeup +16, Phase 6, limiter −1 | 3:1 at −22 dB, attack 25, release 200, makeup +12, Phase 6, limiter −1 |
+| MB limiter | Top band −12 dB, others 0 dB | same | same |
+| Peak control | Clip 5 dB, CESSB on, Ceiling −1 | Clip 4 dB, CESSB on, Ceiling −1 | Clip 5 dB, CESSB on, Ceiling −1 |
+| Final Output LIM | On, −0.5 dB, 1.5 ms | same | same |
+
+The presets add about 53 ms of delay (SSB, ESSB) or 46 ms (DX): Peak control
+about 39 ms, LVLR about 7 ms, the MB limiter 5 ms and LIM 1.5 ms. On a
+Hermes-Lite 2, Peak control takes the place of the radio's own COMP and
+CESSB, and LVLR that of its leveler, so nothing runs twice.
+
+**How they were tuned.** On a FLEX-8600 at 25 W into a dummy load, with a
+synthesized voice, each preset is the setting with the highest average
+forward power whose received audio stayed clearly copyable, at a normal and
+at a quiet mic level. Copyability was scored as intelligibility (STOI) of the
+transmitted signal received back through a sampler, with 0.75 as the floor.
+
+| Preset | Average forward power | Envelope PAPR | Copyability (STOI) | Quiet mic (6 dB lower) |
+|---|---|---|---|---|
+| Bypassed (each filter) | 2.2–3.7 W | 11.0–11.7 dB | 0.85–0.89 | – |
+| **SSB 3 kHz** | 14.7 W | 5.2 dB | 0.77 | 14.9 W, STOI 0.81 |
+| **DX Punch 2.7 kHz** | 13.4 W | 6.2 dB | 0.76 | 12.6 W, STOI 0.80 (measured without the sibilance guard) |
+| **ESSB 6 kHz** | 15.3 W | 5.1 dB | 0.79 | 14.9 W, STOI 0.83 |
+
+At the same 25 W setting, average forward power rose 6–8 dB. At an equal
+peak, the gain is the drop in envelope PAPR: 4.8–6.6 dB. Your mic and voice
+differ from the test voice, so check with **REC / PLAY**, and use **Trim**
+or the radio's mic level so that peaks reach Peak control's ceiling.
+
+**Where to go from here.**
+
+- **More level for a quiet mic:** raise LVLR's max gain.
+- **A thinner or fuller voice:** move the EQ's presence band.
+- **More punch:** raise Peak control's clip a dB at a time. Stop when REC /
+  PLAY starts to sound gritty.
+- **CFC:** off in all three. On air it added no power over these settings
+  and costs 43 ms. To try it on ESSB, start with compression 0 dB at 150 Hz,
+  3 dB at 800 Hz, 8 dB at 2 kHz and 3.5 kHz, and 5 dB at 5.5 kHz, with
+  Post-EQ off.
+
+### How the AetherTX stages fit together
+
+| Stage | Where it runs | What it is for | Delay |
+|---|---|---|---|
+| RN2 | Ahead of everything | Room noise | About 10 ms when on |
+| Tube | Chain | Color and density | – |
+| EQ | Chain | Tone, high- and low-pass | – |
+| LVLR | Chain | A slow level rider for quiet or distant voices | About 7 ms at 1 ms attack |
+| CFC | Chain | Compression and EQ as curves over frequency | 43 ms at FFT 2048 |
+| Compressor | Chain | Level and density; Drive and Phase | – |
+| Exciter | Chain | Presence harmonics | – |
+| Reverb | Chain | Room sound | – |
+| MB limiter | Fixed, after the chain | Per-band peak control, for tone | 5 ms |
+| Peak control | Fixed, after the MB limiter | SSB envelope density: clipper, CESSB, ALC | About 39 ms |
+| Final Output LIM | Fixed, last | 48 kHz sample ceiling | The look-ahead, 1.5 ms by default |
+
 Individual settings live in AetherSDR's settings database; you can inspect
 them with **Settings → Settings Browser...** (see [Settings and Backups](./settings-and-backups.md)).
 
@@ -714,14 +810,8 @@ after every change.
 
 #### Contest / DX punch
 
-| Stage | Setting |
-|---|---|
-| RN2 | On |
-| EQ | HPF 200, +2 @ 500, −3 @ 1k, +5 @ 2.5k |
-| Compressor | Ratio 8:1, Attack 10, Release 100, makeup +8, Limiter on; try Drive +6 and Phase 4 |
-| Tube | Model B, Drive 12, Dry/Wet 60 % |
-| Exciter | Odd, high Air 12, high Mix 40 % |
-| Reverb | Off |
+Load the **DX Punch 2.7 kHz** stock preset (see
+[Stock presets](#stock-presets-aethertx)) and save your own copy to adjust.
 
 ## Known issues
 
