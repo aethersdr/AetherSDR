@@ -677,6 +677,14 @@ bool WdspChannel::setRunning(bool running) noexcept
         m_wbfmStereo.store(0, std::memory_order_relaxed);
         m_wbfmReception.reset();
     }
+    if (running && m_filterChangeSlewArmed) {
+        // Put the configured turn-on ramp back before this start arms its ramp
+        // (see m_filterChangeSlewArmed in the header for why here). The channel
+        // is stopped and processIq() is fenced out, so no ramp is in progress
+        // to rescale.
+        SetChannelTSlewUp(m_channelId, m_config.muteSlewUpSec);
+        m_filterChangeSlewArmed = false;
+    }
     SetChannelState(m_channelId, running ? 1 : 0, 0);
     m_running.store(running, std::memory_order_relaxed);
     endControlOperation();
@@ -719,8 +727,8 @@ bool WdspChannel::reconfigure(const Config& config, std::string* error) noexcept
     if (!wasRunning) {
         // Restore the state found, like WDSP's own rebuilds (channel.c
         // SetDSPBuffsize); open() always starts, so a stopped channel must be stopped
-        // again. Leaving a down-ramp unclocked is safe: patch 7 makes case 1 cancel
-        // it. Outside g_setupMutex, like setRunning() and close().
+        // again. Leaving a down-ramp unclocked is safe: patch 7 makes case 1 end
+        // and flush it. Outside g_setupMutex, like setRunning() and close().
         SetChannelState(m_channelId, 0, 0);
         m_running.store(false, std::memory_order_relaxed);
     }
@@ -1098,7 +1106,8 @@ bool WdspChannel::setFilterTaps(int taps) noexcept
     // both of RXASetNC's SetChannelState calls no-ops, so the lock covers only
     // the six FIR re-plans. Same convention as setRunning(), reconfigure() and
     // close(): dmode 0, outside the lock. An unclocked down-ramp is safe (patch 7
-    // cancels it and clears its flushflag, so wait_turnoff() returns at once).
+    // ends and flushes it and clears its flushflag, so wait_turnoff() returns
+    // at once).
     const bool wasRunning = m_running.load(std::memory_order_relaxed);
     if (wasRunning) {
         SetChannelState(m_channelId, 0, 0);
@@ -1111,6 +1120,15 @@ bool WdspChannel::setFilterTaps(int taps) noexcept
         result = RXASetNC(m_channelId, taps);
     }
     if (wasRunning) {
+        // The restart flushed the bandpass, so a carrier just outside the
+        // passband enters an empty filter as an onset and its start-up
+        // transient lands in band for about one filter length. The turn-on
+        // ramp runs ahead of the filter, on the input, so a longer ramp
+        // softens that onset (see kFilterChangeSlewUpSec in the header). Set
+        // while stopped, before the start arms the ramp; the next
+        // setRunning(true) restores the configured one.
+        SetChannelTSlewUp(m_channelId, kFilterChangeSlewUpSec);
+        m_filterChangeSlewArmed = true;
         SetChannelState(m_channelId, 1, 0);
     }
     // A refusal changed nothing, so the configured length stays what it was.
@@ -2194,6 +2212,7 @@ void WdspChannel::abandonOpenLocked(const char* reason) noexcept
 bool WdspChannel::open() noexcept
 {
     const std::scoped_lock setupLock(g_setupMutex);
+    m_filterChangeSlewArmed = false;   // OpenChannel takes the ramp from m_config
     loadWisdomOnce();   // import cached FFTW wisdom so PATIENT plans don't re-measure
     const bool preparedWbfm = m_config.wbfmReceive && !m_config.blockForOutput;
     if (openWdspChannel(m_channelId, m_config,

@@ -442,15 +442,24 @@ public:
 
     // Start/stop — the T/R call, not teardown. Stop runs the mute envelope down and
     // flushes, keeping FFTW plans, masks, notches, AGC/shift and the blanker; no
-    // allocation (allocationSequenceForTest() is unchanged). CloseChannel happens
-    // only in close().
+    // allocation (allocationSequenceForTest() is unchanged). One exception: the
+    // first start after a setFilterTaps() restart rebuilds WDSP's ramp tables
+    // to restore the configured turn-on ramp (see m_filterChangeSlewArmed),
+    // which allocates on this control call, never in processIq(). CloseChannel
+    // happens only in close().
     // Non-blocking (dmode 0): the drain happens on the feeding thread, so a
     // blocking stop would time out at 100 ms and abandon the ramp. While stopped,
     // processIq() plays out the ramp, then returns zeros.
     // With WDSP 2.2.0 and vendored patch 7 (third_party/wdsp/AETHERSDR-PATCHES.md):
-    //   * stop/start at any spacing is safe (patch 7 cancels a pending
+    //   * stop/start at any spacing is safe (patch 7 ends a pending
     //     down-ramp at once; upstream's wait_turnoff() waits out a finished
     //     ramp's flush); start may block up to 100 ms (in practice < 3 ms).
+    //   * a start before the ramp is clocked out flushes what the channel
+    //     held, as WDSP's own timeout would, so no pre-stop audio plays after
+    //     it. Pinned by wdsp_channel_restart_remnant_test. That flush recreates
+    //     the output semaphore, which a blocking fexchange* in progress would
+    //     hang on (TAPR/OpenHPSDR-wdsp #14); the control fence makes that
+    //     impossible here, because no processIq() runs during a control call.
     //   * clocking a stopped channel then destroying it needs no ordering
     //     (2.2.0's pre_main_destroy waits for the worker and the flush thread).
     // Pinned by runRestartDuringRampTest and runCloseAfterStoppedClockingTest.
@@ -521,6 +530,19 @@ public:
     // setFilterTaps() is RX-only. setMinimumPhase() also works on TX (TXASetMP,
     // which likewise does not stop the channel). Both control-path (not from
     // processIq()), idempotent in WDSP.
+    // setFilterTaps()'s restart ramps up over kFilterChangeSlewUpSec, not
+    // Config::muteSlewUpSec. The start flushes the bandpass, so a strong carrier
+    // just outside the passband enters an empty filter as an abrupt onset; the
+    // filter's start-up transient then lands in band for about one filter
+    // length. WDSP's turn-on ramp runs on the input, ahead of the bandpass, so
+    // the ramp's length is what softens that onset: at 25 ms a -30 dBFS carrier
+    // 100 Hz below the edge leaks at about -58 dBc, at 100 ms about -87 dBc.
+    // Cost: audio returns later after a filter-length change, about 43 ms in
+    // voice (minimum phase; two 1024-sample blocks at 48 kHz) and about 37 ms
+    // in CW (linear phase). The next start restores the configured
+    // ramp (see m_filterChangeSlewArmed). Pinned by
+    // hl2_rxdsp_filter_change_leak_test.
+    static constexpr double kFilterChangeSlewUpSec = 0.100;
     bool setFilterTaps(int taps) noexcept;
     bool setMinimumPhase(bool on) noexcept;
 
@@ -929,6 +951,18 @@ private:
     // m_appliedSquelch.fmRun, readable without the mutex; see fmSquelchGateOpen().
     std::atomic<bool> m_fmSquelchRunning {false};
     std::atomic<unsigned> m_refuseControlForTest {0};
+    // setFilterTaps() left WDSP's turn-on ramp at kFilterChangeSlewUpSec; the
+    // next setRunning(true) puts Config::muteSlewUpSec back before it starts the
+    // channel. Read and written only inside the control fence. The restore is
+    // deliberately at the next start, not at the moment the long ramp ends: WDSP reads tslewup only when it arms a
+    // ramp, and SetChannelTSlewUp (update_slews) both allocates and rescales
+    // a ramp in progress. From processIq() it would allocate on the audio
+    // path; from another control call it could land mid-ramp and cut it short.
+    // At the next start the channel is stopped, so the long ramp has either
+    // finished or been ended by that stop, and the start's flush (patch 7, or
+    // the completed turn-off's) resets the slew state before the new ramp.
+    // open() builds the channel from Config, so it clears this.
+    bool m_filterChangeSlewArmed = false;
 
     // ── Noise blanker state ───────────────────────────────────────────────
     //

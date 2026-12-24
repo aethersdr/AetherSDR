@@ -1837,6 +1837,13 @@ add_executable(wdsp_tx_meter_test tests/wdsp_tx_meter_test.cpp)
 target_link_libraries(wdsp_tx_meter_test PRIVATE aethercore)
 add_test(NAME wdsp_tx_meter_test COMMAND wdsp_tx_meter_test)
 
+# WdspChannel: nothing from before a stop plays after the restart (transmit
+# discard then key, a receive filter-length change, a stop then start on both
+# directions). AetherSDR WDSP patch 7's flush. Offline.
+add_executable(wdsp_channel_restart_remnant_test tests/wdsp_channel_restart_remnant_test.cpp)
+target_link_libraries(wdsp_channel_restart_remnant_test PRIVATE aethercore)
+add_test(NAME wdsp_channel_restart_remnant_test COMMAND wdsp_channel_restart_remnant_test)
+
 add_executable(wdsp_channel_test tests/wdsp_channel_test.cpp)
 target_link_libraries(wdsp_channel_test PRIVATE aethercore)
 add_test(NAME wdsp_channel_test COMMAND wdsp_channel_test)
@@ -2543,6 +2550,14 @@ add_executable(hl2_rxdsp_channel_nr_anf_test tests/hl2_rxdsp_channel_nr_anf_test
 target_include_directories(hl2_rxdsp_channel_nr_anf_test PRIVATE src)
 target_link_libraries(hl2_rxdsp_channel_nr_anf_test PRIVATE aethercore Qt6::Core)
 add_test(NAME hl2_rxdsp_channel_nr_anf_test COMMAND hl2_rxdsp_channel_nr_anf_test)
+
+# After an HL2 receive filter-length change (CW to USB), a strong carrier 100 Hz
+# below the passband stays at or below -80 dBc, the in-band onset is clean, and
+# the next plain restart uses the configured turn-on ramp again.
+add_executable(hl2_rxdsp_filter_change_leak_test tests/hl2_rxdsp_filter_change_leak_test.cpp)
+target_include_directories(hl2_rxdsp_filter_change_leak_test PRIVATE src)
+target_link_libraries(hl2_rxdsp_filter_change_leak_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_rxdsp_filter_change_leak_test COMMAND hl2_rxdsp_filter_change_leak_test)
 
 # The HL2 receive panel is mono (L == R) in every mode, including AM/SAM under
 # ANR or ANF, and stays so across a mode change and a rebuild.

@@ -80,40 +80,67 @@ upstream exports an equivalent model selector.
 `setAlpha_nnet()` and `setKnee_nnet()` check `n->df` themselves
 (TAPR/OpenHPSDR-wdsp#4).
 
-## Patch 7 — a start cancels a turn-off ramp the host has not clocked out
+## Patch 7 — a start ends and flushes a turn-off the host has not clocked out
 
 Files: `upstream/channel.c`.
 
-`SetChannelState()` case 1 calls a new `cancel_pending_turnoff()` before
-upstream's `wait_turnoff()`. Under `csEXCH`, and only while
-`iob.pc->slew.downflag` is still set, it calls `flush_slews()` and clears
-`ch[].flushflag`.
+`SetChannelState()` case 1 calls a new `end_pending_turnoff()` before
+upstream's `wait_turnoff()`. Only while `iob.pc->slew.downflag` is still set,
+and under `csDSP` then `csEXCH` (the locks `flushChannel()` takes, in its
+order), it clears `exchange`, flushes the rings (`flush_iobuffs()`, which also
+resets the slews), sets `exec_bypass`, flushes the DSP chain (`flush_main()`)
+and clears `ch[].flushflag`. That is the flush 2.2.0's timeout does, done at
+once on the calling thread.
 
 A stop (case 0) sets `downflag` and `flushflag`. The down-ramp advances only
 when the host clocks `fexchange*`, and only its completion releases `Sem_Flush`
 to the `flushChannel` thread, which is what clears `flushflag`. `WdspChannel`
-stops with `dmode 0` and then holds its control fence, so at the T/R mute edge
-a start routinely arrives while the ramp is still pending. Upstream's
-`wait_turnoff()` then waits 100 ms for a `flushflag` nothing can clear, and
-force-completes the ramp at the timeout. Every restart pays that 100 ms.
-Cancelling instead is safe: no flush was ever requested for a ramp that did not
-complete, so clearing `flushflag` strands no thread.
+stops with `dmode 0` and refuses `processIq()` for the length of each control
+operation, so a start inside the same operation always finds the ramp pending.
+Upstream's `wait_turnoff()` then waits 100 ms for a `flushflag` nothing can
+clear, and force-completes the ramp and flushes at the timeout. Ending it here
+instead is safe: nothing released `Sem_Flush` for a ramp that did not complete,
+so the flush thread is idle and clearing `flushflag` strands no thread.
+Flushing, rather than only resetting the ramp, keeps what 2.2.0 fixed over
+2.1.1 (Appendix G §16.1.4): no audio from before the stop plays after the start.
 
-`flush_slews()` rather than a bare clear of `downflag`, because
-`slew.dstate`/`dcount` are the ramp's state machine and clearing the flag alone
-would leave the next stop to resume mid-ramp. It resets both directions, which
-is what the up-ramp being armed wants. `csEXCH` because `fexchange*` owns
-`dstate`/`dcount` under it, as `SetChannelTDelayUp`/`Down` and
-`SetChannelTSlewUp`/`Down` already assume. `csEXCH` is the inner channel lock,
-nothing is taken inside it, so no lock-order edge is added.
+The contract: no `fexchange*` call may be in progress or start during the call.
+`flush_iobuffs()` recreates `Sem_OutReady`, and in blocking mode a concurrent
+`fexchange*` waiting on it hangs. TAPR/OpenHPSDR-wdsp #14 measured that hang
+for the same flush with a second thread clocking. `WdspChannel` meets the
+contract with its control fence: `beginControlOperation()` refuses while a
+`processIq()` is in flight, `processIq()` returns Busy while a control
+operation holds the fence, and `WdspChannel` is the only caller of
+`SetChannelState()`.
+
+Where AetherSDR reaches it: `WdspChannel::setFilterTaps()` on a running receive
+channel stops, calls `RXASetNC()` and starts again. `Hl2RxDsp::applyFilterTaps()`
+does that on a mode change between CW and a voice mode and, in CW, when the
+filter width crosses 100 Hz or the first notch is added or the last removed.
+`reconfigure()` of a stopped channel reaches it too, but has no caller in the
+backends. Receive channels are otherwise stopped only ahead of a destroy or a
+swap, and the HL2 receive mute feeds zeros rather than stopping. The HL2
+transmit channel is never stopped with `SetChannelState()`: unkey calls
+`DiscardTXAChannelData()` (patch 11), which flushes without setting `downflag`.
+
+`wdsp_channel_restart_remnant_test` feeds a tone, makes the transition, then
+feeds silence (blocking output, 256-sample blocks). With no transition the
+channel's own tail is audible for 11 blocks. After a `setFilterTaps()` edit and
+after `setRunning(false)` then `setRunning(true)` on either direction, nothing
+plays. With the ramp only reset (no flush), the edit played 3 blocks of the
+audio received before it and the stop/start an 11-block remnant, each first
+block at full level, and those rows fail.
 
 Covered by `wdsp_channel_test`'s `runRestartDuringRampTest` (restarts inside and
 past the three-block ramp, then requires audio). It also requires a restart
-with the down-ramp still pending to take less than 50 ms, best of three trials.
-Without this patch 2.2.0 recovers only after `wait_turnoff()`'s 100 ms timeout,
-and that check fails (measured 101 ms).
+with the down-ramp still pending to take less than 50 ms, best of three trials,
+and to allocate nothing. Without this patch 2.2.0 recovers only after
+`wait_turnoff()`'s 100 ms timeout, and that check fails (measured 101 ms).
 
-Drop this if upstream's case 1 cancels a pending ramp itself.
+Reported upstream as TAPR/OpenHPSDR-wdsp #14, which asks for the same flush as
+an opt-in `dmode = 2`, so that the manual's §3.2 Example 3 keeps its meaning.
+Drop this if upstream's case 1 ends a pending ramp without the timeout, or if
+`dmode = 2` lands: `WdspChannel` would then pass it on its starts.
 
 ## Patch 8 — a start waits out a flush a completed ramp requested
 
@@ -181,9 +208,9 @@ Files: `upstream/channel.c`.
 
 `DiscardTXAChannelData(channel)`, declared only in the host-facing
 `include/aether_wdsp.h`, serves a host that stops clocking audio on unkey.
-`SetChannelState(ch, 0, 0)` cannot flush such a channel: its down-ramp needs
-further `fexchange*` calls, and the next start cancels it (patch 7). Without the
-discard, about 85 ms of old TX audio led the next transmission.
+`SetChannelState(ch, 0, 0)` cannot flush such a channel at the unkey: its
+down-ramp needs further `fexchange*` calls, and only the next start flushes it
+(patch 7). The discard empties the channel at the unkey itself.
 
 It takes `csDSP` then `csEXCH`, as `flushChannel()` does, clears `exchange`,
 sets `exec_bypass`, sets `state` to 0, flushes the rings (`flush_iobuffs()`)
@@ -467,22 +494,45 @@ Upstream's `else if (state == 0 && dmode)` branch calls `wait_turnoff()`
 whenever the channel is already off. The patch calls it only when `exchange`
 is clear, that is, when the turn-off ramp has completed and its flush needs only
 the flush thread. A ramp still pending leaves `exchange` set; the branch then
-returns at once and leaves the ramp for the next start to cancel (patch 7).
+returns at once, without waiting or flushing, and leaves the ramp for the next
+start to end and flush (patch 7).
 
 Why: `WdspChannel` stops with `dmode 0` and then refuses `processIq()` for the
 length of the control operation, so a ramp it has just started is still pending
-when WDSP's own `RXASetNC`, `TXASetNC`, `SetDSPBuffsize` and
-`SetDSPSamplerate`, or `WdspChannel::close()` (which calls
-`SetChannelState(ch, 0, 1)` before `CloseChannel()`, as upstream recommends),
-reach this branch. Upstream's wait would run to its 100 ms timeout on every one
-of them, and for `RXASetNC` that happens under `g_setupMutex` (#5424).
+when WDSP's own `RXASetNC` (from `setFilterTaps()`) or `WdspChannel::close()`
+(which calls `SetChannelState(ch, 0, 1)` before `CloseChannel()`, as upstream
+recommends) reach this branch. Nothing can clock the channel during either, so
+upstream's wait could only run to its 100 ms timeout and then flush, every time.
+For `RXASetNC` that happened under `g_setupMutex` (#5424). `close()` reaches it
+after every receive stop, because the `Hl2RxDsp` and `AnanRxDsp` destructors
+and channel swaps stop the outgoing channel before destroying it.
+
+What it changes: the manual's §3.2 Example 3 stops several receivers with
+`dmode 0`, then waits for each with `dmode 1` while the host keeps clocking
+them. Under this patch that second call returns at once while a ramp is still
+being clocked, so a host relying on it would close or rebuild before the ramp
+finished. No AetherSDR code relies on it. `WdspChannel` is the only caller of
+`SetChannelState()`, and every call it makes runs inside its control fence
+(`beginControlOperation()` refuses while a `processIq()` is in flight, and
+`processIq()` returns Busy while a control operation holds it). The destructor
+takes the fence and drains in-flight callbacks before `close()`. No caller
+stops several channels and then waits for their ramps, and AetherSDR calls none
+of `channel.c`'s rebuild setters (`SetDSPBuffsize`, `SetAllRates` and the rest).
+The rest of the `(0, 1)` calls it sees are `RXASetNC` and `TXASetNC` inside
+`open()`, before the channel is first started. There `exchange` is clear and
+`flushflag` was cleared by `pre_main_build`, so the wait returns at once, as
+upstream's does.
 
 Covered by `wdsp_channel_test`'s close-latency check, which fails with "closing
 a STOPPED channel still paid WDSP's stop-and-flush wait" when upstream's branch
 is restored.
 
-Drop this if upstream narrows the condition itself, or if `WdspChannel` ever
-clocks a stopping channel's ramp out before handing control to WDSP.
+Reported upstream as TAPR/OpenHPSDR-wdsp #14, which keeps Example 3 and asks
+for an opt-in `dmode = 2` instead. Drop this if that lands (`WdspChannel` would
+pass `dmode = 2` before `RXASetNC` and in `close()`), if upstream narrows the
+condition itself, or if `WdspChannel` ever clocks a stopping channel's ramp out
+before handing control to WDSP. Restore upstream's branch before any AetherSDR
+code stops channels and waits for their ramps while another thread clocks them.
 
 ## Patch 24 — the FM squelch publishes whether its gate is open (#6552)
 
@@ -557,23 +607,61 @@ band.
 
 Drop this if upstream guards the zero-width segment itself.
 
-## Patch 27 — the ANR and ANF step normalization keeps a 1e-10 floor
+## Patch 27 — the ANR and ANF step normalization includes the current sample
 
 Files: `upstream/anr.c`, `upstream/anf.c`.
 
-`xanr()` and `xanf()` compute `inv_sigp = 1.0 / (sigma + 1e-10);`, the value
-2.11 used, instead of 2.2.0's `1e-30`.
+`xanr()` and `xanf()` compute
+`inv_sigp = 1.0 / (sigma + d[in_idx] * d[in_idx] + 1e-30);` instead of 2.2.0's
+`1.0 / (sigma + 1e-30)`: the sample being predicted joins the delay line's
+energy in the normalization.
 
-Why: while the delay line still holds the channel's start-up ramp, `sigma` is
-tiny, so with a 1e-30 floor the normalized LMS step grows by about 1e20 and the
-filter diverges: `w[0]` reached −11.2 after one block and ANR output was 12
-times its input. With 1e-10 the results match 2.11: ANF takes a tone down by
-73.2 dB, and NR lowers noise by 6.8 dB for a +6.6 dB SNR gain.
+Why: behind a minimum-phase bandpass (the HL2's voice-mode receive filter, 8192
+taps), the filter's output starts abruptly. For the first samples the delay line
+holds values at FFT-rounding level while `d[in_idx]` is already at full scale,
+so with the 1e-30 floor alone one update drives the weights far out and the
+leakage takes tens of seconds to bring them back. In
+`hl2_rxdsp_channel_nr_anf_test`, 2.2.0's form leaves NR raising the noise by
+15.1 dB and ANF adding 17.4 dB of its own error. With the current sample
+included, the step is bounded relative to the signal while the weights are
+still near zero, at any level. In steady state the extra term is one sample
+against 64 taps' worth of energy, so the normalization is practically
+unchanged. ANF takes the tone down by 60.8 dB, and NR lowers the noise by 6.8 dB
+for a +6.6 dB SNR gain.
 
-Covered by `hl2_rxdsp_channel_nr_anf_test`.
+The patch used to restore 2.11's absolute floor, `sigma + 1e-10`. That fixed
+the divergence but brought back the slow weak-signal adaptation 2.2.0 removed
+(Appendix G §16.1.5): ANR and ANF sit ahead of the AGC (RXA position 0), and
+AetherSDR feeds WDSP the radio's normalized IQ with no gain ahead of them. With
+64 taps, 1e-10 slows the step once the I-rail RMS falls below about 1.25e-6:
+when the whole passband, noise included, reads below about −115 dBFS on WDSP's
+S-meter. The receivers that run RXA ANR/ANF are the HL2 (NR and ANF), the ANAN
+(NR only) and the RTL (NR and ANF); KiwiSDR audio does not pass through WDSP.
+Where S1 (−121 dBm) lands:
 
-Drop this if upstream restores a floor that keeps the step bounded during
-start-up.
+- HL2: full scale is +3 dBm less the LNA gain (−12 to +48 dB), so S1 reads
+  −104 dBFS at the default +20 dB, where the floor costs nothing measurable
+  (the readings at −100 dBFS match the fix's). It crosses −115 dBFS at an LNA
+  gain of about +9 dB and reads −136 dBFS at −12 dB;
+- ANAN: −121 dBFS at 0 dB attenuation. That uses the backend's dBFS-to-dBm
+  offset of 0, an uncalibrated placeholder, so it is what AetherSDR's S-meter
+  shows as S1, not a measured mapping;
+- RTL: far above the floor. By arithmetic, not measurement, 8-bit quantization
+  noise alone in a 2.4 kHz slice of a 2.4 MHz capture keeps the delay line's
+  energy about 3,000 times above 1e-10.
+
+At −121 dBFS, 1e-10 cut the step about fivefold. Two seconds after ANF was
+turned on, it had taken the carrier down only 9.9 dB (44.4 dB with this form),
+and NR still held the carrier 5.1 dB under for the first 1.5 s. The fix is
+level-independent: from −90 to −130 dBFS its readings are identical.
+
+Covered by `hl2_rxdsp_channel_nr_anf_test`. With 2.2.0's 1e-30 the
+strong-signal NR, ANF-noise and rebuild checks fail. With 1e-10 the -121 dBFS
+checks fail.
+
+Reported upstream as TAPR/OpenHPSDR-wdsp #12, which proposes this change. Drop
+this when upstream bounds the step during a minimum-phase onset without an
+absolute floor; re-run the test's −121 dBFS checks against whatever it chooses.
 
 ## Host portability and allocation accounting
 
