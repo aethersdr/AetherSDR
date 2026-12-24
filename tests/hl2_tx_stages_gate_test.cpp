@@ -2,7 +2,8 @@
 // the receive-only SAM) and voice audio only (strip-processed microphone, TCI
 // voice; TxProcessingPolicy.h), a start or parameter change while keyed held
 // until reset(), a closed gate stopping them at once, and no rebuild for a
-// change. CESSB is never applied (not offered on the HL2, pending ON8ST).
+// change. CESSB follows the request behind the radio's compressor, and stops
+// with it when the gate closes mid-over: a clipper never stays on data.
 // Read back through the channel's own config (appliedTxVoiceStages()). One
 // block starts an over; nothing is paced because nothing here reads the IQ.
 
@@ -44,12 +45,6 @@ bool appliedNone(const Hl2TxDsp& tx)
     return now != nullptr && !now->anyEnabled() && !now->compressor.cessb;
 }
 
-Stages withoutCessb(Stages s)
-{
-    s.compressor.cessb = false;
-    return s;
-}
-
 }  // namespace
 
 int main(int argc, char** argv)
@@ -70,14 +65,14 @@ int main(int argc, char** argv)
     }
     for (const Mode m : {Mode::Usb, Mode::Lsb, Mode::Am, Mode::Dsb, Mode::Fm}) {
         check(Hl2TxDsp::effectiveTxVoiceStages(voice, m, TxAudioSource::Microphone)
-                  == withoutCessb(voice),
+                  == voice,
               "T-GATE-1: voice mode " + std::to_string(static_cast<int>(m))
-                  + " keeps the request, CESSB off");
+                  + " keeps the request, CESSB too");
     }
     check(none(Hl2TxDsp::effectiveTxVoiceStages(voice, Mode::Usb, TxAudioSource::EngineGenerated)),
           "T-GATE-1: engine audio gets every stage off");
     check(Hl2TxDsp::effectiveTxVoiceStages(voice, Mode::Usb, TxAudioSource::ClientLeveled)
-              == withoutCessb(voice),
+              == voice,
           "T-GATE-1: TCI voice in USB gets the request (it bypasses the strip)");
     check(none(Hl2TxDsp::effectiveTxVoiceStages(voice, Mode::Usb, TxAudioSource::Microphone,
                                                 AetherSDR::TxStripFacts{})),
@@ -88,23 +83,23 @@ int main(int argc, char** argv)
     cfg.txStages = voice;
     std::string err;
     check(tx.configure(cfg, &err), "configure with stages: " + err);
-    check(applied(tx, withoutCessb(voice)), "T-GATE-1: opened in USB with the request");
+    check(applied(tx, voice), "T-GATE-1: opened in USB with the request");
     const unsigned long long generation = tx.modulatorGeneration();
 
     tx.setMode(Mode::Digu);
     check(appliedNone(tx), "T-GATE-1: unkeyed DIGU turns the stages off at once");
     tx.setMode(Mode::Usb);
-    check(applied(tx, withoutCessb(voice)), "T-GATE-1: back to USB restores them");
+    check(applied(tx, voice), "T-GATE-1: back to USB restores them");
 
     const std::vector<float> block(static_cast<std::size_t>(cfg.dspBlockSize), 0.01f);
 
     // Keyed: a request is held until reset().
     tx.processAudioBlock(block, TxAudioSource::Microphone, authority.context);
-    check(applied(tx, withoutCessb(voice)), "T-GATE-1: a microphone over keeps the stages");
+    check(applied(tx, voice), "T-GATE-1: a microphone over keeps the stages");
     Stages other = voice;
     other.compressor.gainDb = 12.0;
     check(tx.setTxVoiceStages(other), "T-GATE-1: request while keyed accepted");
-    check(applied(tx, withoutCessb(voice)), "T-GATE-1: while keyed the channel keeps the old stages");
+    check(applied(tx, voice), "T-GATE-1: while keyed the channel keeps the old stages");
     // TxProcessingPolicy.h: a closed voice gate releases the radio at once. The
     // channel keeps the released stages running while they ramp to neutral
     // (no run flag flips mid-over) and drops them at reset().
@@ -114,25 +109,27 @@ int main(int argc, char** argv)
         check(owned != nullptr && !owned->anyEnabled(),
               "T-GATE-1: a mode change to DIGU while keyed releases them at once");
         const Stages* ch = tx.appliedTxVoiceStages();
-        check(ch != nullptr && ch->leveler.enabled && ch->compressor.enabled && !ch->compressor.cessb,
-              "T-GATE-1: ... and the channel keeps them running mid-over (ramp to neutral)");
+        check(ch != nullptr && ch->leveler.enabled && ch->compressor.enabled
+                  && ch->compressor.bypassed && !ch->compressor.cessb,
+              "T-GATE-1: ... and the channel keeps them running mid-over (ramp to neutral, the "
+              "compressor bypassed), all but CESSB, which no data may pass through");
         check(tx.txVoiceReleasingFunctions() != 0, "T-GATE-1: ... marked releasing");
     }
     tx.reset();
     check(appliedNone(tx), "T-GATE-1: reset() in DIGU drops them");
     check(tx.txVoiceReleasingFunctions() == 0, "T-GATE-1: nothing releasing after reset()");
     tx.setMode(Mode::Usb);
-    check(applied(tx, withoutCessb(other)), "T-GATE-1: unkeyed USB applies the held request");
+    check(applied(tx, other), "T-GATE-1: unkeyed USB applies the held request");
 
     // Source gate at the start of an over.
     tx.processAudioBlock(block, TxAudioSource::EngineGenerated, authority.context);
     check(appliedNone(tx), "T-GATE-1: an engine over runs without stages");
     tx.reset();
     tx.processAudioBlock(block, TxAudioSource::ClientLeveled, authority.context);
-    check(applied(tx, withoutCessb(other)), "T-GATE-1: a TCI voice over runs with them");
+    check(applied(tx, other), "T-GATE-1: a TCI voice over runs with them");
     tx.reset();
     tx.processAudioBlock(block, TxAudioSource::Microphone, authority.context);
-    check(applied(tx, withoutCessb(other)), "T-GATE-1: the next microphone over has them again");
+    check(applied(tx, other), "T-GATE-1: the next microphone over has them again");
     tx.reset();
 
     check(tx.modulatorGeneration() == generation, "T-GATE-1: no change rebuilt the channel");
@@ -141,7 +138,7 @@ int main(int argc, char** argv)
     Stages invalid;
     invalid.leveler = {true, 99.0, 1, 500};
     check(!tx.setTxVoiceStages(invalid), "T-GATE-1: an invalid request is refused");
-    check(applied(tx, withoutCessb(other)), "T-GATE-1: a refused request changes nothing");
+    check(applied(tx, other), "T-GATE-1: a refused request changes nothing");
 
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;

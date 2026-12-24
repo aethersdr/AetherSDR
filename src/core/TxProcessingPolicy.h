@@ -99,7 +99,9 @@ using TxProcessingDecision = std::array<TxFunctionDecision, kTxVoiceFunctionCoun
 // Latch `target` against the owners in effect. `overRunning` is false unkeyed
 // and at an over start (Hl2TxDsp::reset): everything applies. During an over a
 // radio stage neither starts nor stops; Off <-> AetherTx is the strip's own live
-// toggle and applies at once; and a closed voice gate takes the function from
+// toggle and applies at once (a strip stage that is a radio twin waits for the
+// next over all the same: TxVoiceProcessor::setRadioTwinFunctions); and a
+// closed voice gate takes the function from
 // the radio at once, because data or a beacon must not be compressed. The
 // owner changes at once; how the stage leaves the audio is the backend's
 // (Hl2TxVoiceOwners.h: the HL2 stops EQ and rotator by their flags and bypasses

@@ -110,6 +110,8 @@ void TxVoiceProcessor::prepareProcessors()
 void TxVoiceProcessor::reset()
 {
     m_ditherState = kDitherSeed;
+    m_overStarted = false;
+    m_overRan = 0;
     if (m_inputResampler) {
         m_inputResampler->reset();
     }
@@ -349,6 +351,8 @@ bool TxVoiceProcessor::processWorkBuffer(int frames48,
     if (m_processors.cessb && m_processors.cessb->isEnabled()) {
         m_processors.cessb->process(reinterpret_cast<float*>(m_work48.data()), frames48, kChannels);
     }
+    m_overRan = m_lastStripFacts.ranMask;
+    m_overStarted = true;
     if (m_captureMeasurements) {
         m_postStrip48 = m_work48;
     }
@@ -446,7 +450,13 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo,
     const int frames = float48Stereo.size()
         / (kChannels * static_cast<int>(sizeof(float)));
     m_lastStripFacts = TxStripFacts{true, 0, 0};
-    const std::uint8_t held = m_radioHeld.load(std::memory_order_relaxed);
+    // What the strip skips on this block: what the radio holds for the over,
+    // and, past the over's first block, a radio twin it did not run on the
+    // previous one (setRadioTwinFunctions): hand-offs wait for the next over.
+    const std::uint8_t twins = m_radioTwins.load(std::memory_order_relaxed);
+    const std::uint8_t held = static_cast<std::uint8_t>(
+        m_radioHeld.load(std::memory_order_relaxed)
+        | (m_overStarted ? (twins & ~m_overRan) : 0u));
     const auto radioHolds = [held](TxVoiceFunction f) {
         return (held >> txIndex(f) & 1u) != 0;
     };

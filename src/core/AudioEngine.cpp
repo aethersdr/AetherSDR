@@ -9955,6 +9955,11 @@ void AudioEngine::setTxRadioHeldFunctions(quint8 mask)
     m_txVoiceProcessor->setRadioHeldFunctions(mask);
 }
 
+void AudioEngine::setTxRadioTwinFunctions(quint8 mask)
+{
+    m_txVoiceProcessor->setRadioTwinFunctions(mask);
+}
+
 bool AudioEngine::txRadioHoldsCompression() const
 {
     return (m_txVoiceProcessor->radioHeldFunctions() >> txIndex(TxVoiceFunction::Compressor)) & 1u;

@@ -61,7 +61,7 @@ Stages allWanted()
     s.leveler = {true, 5.0, 1, 500};
     s.cfc.enabled = true;
     s.cfc.points = {{200.0, 2.0, 0.0}, {1000.0, 2.0, 0.0}, {3000.0, 2.0, 0.0}};
-    s.compressor = {true, 6.0, false};
+    s.compressor = {true, 6.0, true};
     return s;
 }
 
@@ -147,7 +147,7 @@ void routing()
             const std::string what = std::string("T-ROUTE-1: ") + modeName(mode) + ", " + c.name;
             if (c.voice) {
                 check(allOn(applied), what + " gets every wanted stage");
-                check(!applied->compressor.cessb, what + ": CESSB not requested");
+                check(applied->compressor.cessb, what + ": CESSB behind the radio's compressor");
             } else {
                 check(noneOn(applied), what + " gets none");
             }

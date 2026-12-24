@@ -165,6 +165,17 @@ public:
     {
         return m_radioHeld.load(std::memory_order_relaxed);
     }
+    // Functions the radio would run if the strip did not (bit txIndex(f)):
+    // the HL2's TX proc stages the operator has on, 0 on a radio without
+    // them. A hand-off between the strip and the radio happens only between
+    // overs: within one, the strip keeps running a twin of these that it ran
+    // on the over's previous block, and starts or resumes none (it marks it
+    // suppressed), so the radio never yields a stage mid-over and no strip
+    // stage restarts with an empty buffer. Any thread, read once per block.
+    void setRadioTwinFunctions(std::uint8_t mask) noexcept
+    {
+        m_radioTwins.store(mask, std::memory_order_relaxed);
+    }
 
     int inputRate() const noexcept { return m_inputRate; }
     bool isPrepared() const noexcept { return m_prepared; }
@@ -210,6 +221,11 @@ private:
     Processors m_processors;
     TxStripFacts m_lastStripFacts;
     std::atomic<std::uint8_t> m_radioHeld{0};
+    std::atomic<std::uint8_t> m_radioTwins{0};
+    // The over so far (reset() starts one): whether a block reached the strip,
+    // and what it ran on the latest (TxStripFacts::ranMask).
+    bool m_overStarted{false};
+    std::uint8_t m_overRan{0};
 
     std::unique_ptr<Resampler> m_inputResampler;
     std::unique_ptr<Resampler> m_egressResampler;

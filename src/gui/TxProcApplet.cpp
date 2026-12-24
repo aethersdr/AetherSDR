@@ -336,20 +336,19 @@ TxProcApplet::TxProcApplet(QWidget* parent) : QWidget(parent)
                                 tr("Radio compressor level"), tr("0 to 20 dB"),
                                 0, static_cast<int>(S::kMaxCompressorGainDb), &m_compLevelValue);
 
-    // 6. CESSB: dimmed, with the reason.
+    // 6. CESSB: runs only behind the radio's own compressor.
     m_cessb = makeToggle(tr("CESSB"), QStringLiteral("txProcCessbEnable"), tr("CESSB"),
-                         tr("Unavailable: not offered yet. With the HL2's minimum-phase SSB "
-                            "filter it changes nothing measurable."));
-    m_cessb->setEnabled(false);
+                         tr("Controlled-envelope SSB: holds down the peaks the compressor's "
+                            "clipping leaves, for more average power at the same peak. Runs "
+                            "only with COMP."));
     headRow(m_cessb, makeChip(TxVoiceFunction::Cessb, QStringLiteral("txProcCessbOwner"),
                               tr("CESSB")));
-    m_cessbReason = new QLabel(tr("CESSB: not offered yet. With the HL2's minimum-phase SSB "
-                                  "filter it changes nothing measurable."), this);
-    m_cessbReason->setObjectName(QStringLiteral("txProcCessbReason"));
-    m_cessbReason->setAccessibleName(m_cessbReason->text());
-    m_cessbReason->setWordWrap(true);
-    secondary(m_cessbReason);
-    root->addWidget(m_cessbReason);
+    m_cessbNote = new QLabel(tr("CESSB runs only with COMP."), this);
+    m_cessbNote->setObjectName(QStringLiteral("txProcCessbNote"));
+    m_cessbNote->setAccessibleName(m_cessbNote->text());
+    m_cessbNote->setWordWrap(true);
+    secondary(m_cessbNote);
+    root->addWidget(m_cessbNote);
 
     // 7. Why nothing can be changed now, or that a change waits for the next over.
     m_state = new QLabel(this);
@@ -409,6 +408,7 @@ TxProcApplet::TxProcApplet(QWidget* parent) : QWidget(parent)
     onToggle(m_leveler, [](S& n, bool on) { n.leveler.wanted = on; });
     onToggle(m_cfc, [](S& n, bool on) { n.cfc.wanted = on; });
     onToggle(m_comp, [](S& n, bool on) { n.compressor.wanted = on; });
+    onToggle(m_cessb, [](S& n, bool on) { n.cessb.wanted = on; });
 
     const auto onSlider = [this](QSlider* s, QLabel* value, auto text, auto apply) {
         connect(s, &QSlider::sliderMoved, this, [this, s, value, text](int v) {
@@ -755,6 +755,7 @@ void TxProcApplet::refresh()
     toggle(m_leveler, m_settings.leveler.wanted);
     toggle(m_cfc, m_settings.cfc.wanted);
     toggle(m_comp, m_settings.compressor.wanted);
+    toggle(m_cessb, m_settings.cessb.wanted);
 
     const auto slider = [&](QSlider* s, QLabel* value, int v, const QString& text) {
         if (!s->isSliderDown() && s->value() != v) {

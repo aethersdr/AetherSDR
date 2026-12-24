@@ -64,7 +64,7 @@ inline TxProcessingInputs hl2TxPolicyInputs(const WdspChannel::TxVoiceStages& wa
     for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
         const auto f = static_cast<TxVoiceFunction>(i);
         in[i].aetherTxRunning = strip.wouldRun(f);
-        in[i].radioWanted = f != TxVoiceFunction::Cessb && txStageEnabled(wanted, f);
+        in[i].radioWanted = txStageEnabled(wanted, f);
     }
     return in;
 }
@@ -72,13 +72,11 @@ inline TxProcessingInputs hl2TxPolicyInputs(const WdspChannel::TxVoiceStages& wa
 inline WdspChannel::TxVoiceStages hl2RadioOwnedStages(const WdspChannel::TxVoiceStages& params,
                                                       const TxProcessingDecision& d) noexcept
 {
+    // CESSB's owner follows the compressor's (txProcessingLatch), so it is on
+    // only behind the radio's own compressor.
     WdspChannel::TxVoiceStages out = params;
-    for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
-        const auto f = static_cast<TxVoiceFunction>(i);
-        if (f != TxVoiceFunction::Cessb)
-            setTxStageEnabled(out, f, d[i].owner == TxFunctionOwner::Radio);
-    }
-    out.compressor.cessb = false;
+    for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i)
+        setTxStageEnabled(out, static_cast<TxVoiceFunction>(i), d[i].owner == TxFunctionOwner::Radio);
     return out;
 }
 
@@ -97,7 +95,7 @@ inline WdspChannel::TxVoiceStages hl2TxVoiceStagesFrom(const TxProcessingSetting
     out.cfc.postEqPreDb = s.cfc.postEqPreDb;
     for (const auto& p : s.cfc.points)
         out.cfc.points.push_back({p.hz, p.compressDb, p.postEqDb});
-    out.compressor = {s.compressor.wanted, s.compressor.gainDb, false};
+    out.compressor = {s.compressor.wanted, s.compressor.gainDb, s.cessb.wanted};
     return out;
 }
 
@@ -157,19 +155,11 @@ inline Hl2TxVoiceOwnerStep hl2TxVoiceOwnerStep(TxProcessingState& state,
     const TxProcessingInputs in = hl2TxPolicyInputs(wanted, strip);
     out.decision = txProcessingStep(state, in, out.transmission);
 
-    constexpr auto kComp = txIndex(TxVoiceFunction::Compressor);
-    constexpr auto kCessb = txIndex(TxVoiceFunction::Cessb);
-    for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
-        if (aetherTxSuppressed(in[i], out.transmission, out.decision[i])
-            && out.decision[i].owner == TxFunctionOwner::Radio
-            && strip.ran(static_cast<TxVoiceFunction>(i))) {
-            out.decision[i].owner = TxFunctionOwner::Off;
-        }
-    }
-    if (out.decision[kCessb].owner != out.decision[kComp].owner)
-        out.decision[kCessb].owner = TxFunctionOwner::Off;
-    for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i)
-        state.owners[i] = out.decision[i].owner;
+    // A stage the radio holds stays the radio's to the end of the over, even
+    // on a block the strip ran it: hand-offs happen only between overs
+    // (TxVoiceProcessor::setRadioTwinFunctions keeps the strip from running
+    // it), so nothing redesigns bp1/bp2 on air for one. Only a closed voice
+    // gate takes it mid-over (txProcessingLatch).
 
     const WdspChannel::TxVoiceStages target = hl2RadioOwnedStages(wanted, out.decision);
     if (!overRunning) {
@@ -178,20 +168,21 @@ inline Hl2TxVoiceOwnerStep hl2TxVoiceOwnerStep(TxProcessingState& state,
         out.stages = applied;
         for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
             const auto f = static_cast<TxVoiceFunction>(i);
-            if (f != TxVoiceFunction::Cessb && out.decision[i].owner != TxFunctionOwner::Radio)
+            if (out.decision[i].owner != TxFunctionOwner::Radio)
                 setTxStageEnabled(out.stages, f, false);
         }
-        out.stages.compressor.cessb = false;
+        // Released mid-over only by a closed voice gate: the compressor is
+        // then bypassed and CESSB switched off with it
+        // (Hl2TxDsp::channelTxVoiceStages), so no data is clipped.
         for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
             const auto f = static_cast<TxVoiceFunction>(i);
-            if (f != TxVoiceFunction::Cessb && txStageEnabled(applied, f)
-                && !txStageEnabled(out.stages, f))
+            if (txStageEnabled(applied, f) && !txStageEnabled(out.stages, f))
                 out.releasedMidOver = static_cast<std::uint8_t>(out.releasedMidOver | txFunctionBit(f));
         }
     }
     for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
         const auto f = static_cast<TxVoiceFunction>(i);
-        if (f != TxVoiceFunction::Cessb && txStageEnabled(out.stages, f))
+        if (txStageEnabled(out.stages, f))
             out.radioOwned = static_cast<std::uint8_t>(out.radioOwned | txFunctionBit(f));
     }
     return out;

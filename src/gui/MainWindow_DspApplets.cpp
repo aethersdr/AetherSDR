@@ -1454,6 +1454,8 @@ void MainWindow::syncTxProcOwners()
     TxProcApplet* txp = m_appletPanel->txProcApplet();
     const bool hl2 = txp && txp->isAvailable();
     const TxProcessingOwnerView owners = txp ? txp->owners() : TxProcessingOwnerView{};
+    // The strip hands a function to or from the radio only between overs.
+    m_audio->setTxRadioTwinFunctions(hl2 ? owners.radioWanted : 0);
 
     // P/CW: which compressor the microphone gets, as a Source line under PROC;
     // PROC itself stays live.

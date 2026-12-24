@@ -17,6 +17,10 @@ namespace AetherSDR {
 struct TxProcessingOwnerView {
     TxProcessingOwners microphone{};
     TxProcessingOwners tci{};
+    // What the radio would run if the strip did not (bit txIndex(f)): the TX
+    // proc stages the operator has on. The strip latches its twins of these
+    // per over (TxVoiceProcessor::setRadioTwinFunctions).
+    std::uint8_t radioWanted = 0;
     [[nodiscard]] constexpr TxFunctionOwner mic(TxVoiceFunction f) const noexcept
     {
         return microphone[txIndex(f)];
@@ -45,14 +49,13 @@ constexpr std::uint8_t aetherTxRunningMask(bool eqEnabled, int rotatorStages, bo
     return m;
 }
 
-// The radio offers every stage but CESSB (Hl2TxVoiceOwners.h: never requested).
 inline TxProcessingInputs txProcessingUiInputs(const TxProcessingSettings& s,
                                                std::uint8_t aetherTxRunning)
 {
     TxProcessingInputs in{};
     const bool wanted[kTxVoiceFunctionCount] = {
         s.phaseRotator.wanted, s.eq.wanted, s.leveler.wanted,
-        s.cfc.wanted, s.compressor.wanted, false,
+        s.cfc.wanted, s.compressor.wanted, s.compressor.wanted && s.cessb.wanted,
     };
     for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
         in[i].radioWanted = wanted[i];
@@ -73,7 +76,12 @@ inline TxProcessingOwnerView txProcessingOwnerView(const TxProcessingSettings& s
     tci.source = TxAudioSource::ClientLeveled;
     tci.sourcePassesStrip = false;
     tci.voiceAllowed = true;
-    return {txProcessingTargets(in, mic), txProcessingTargets(in, tci)};
+    std::uint8_t wanted = 0;
+    for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
+        if (in[i].radioWanted)
+            wanted = static_cast<std::uint8_t>(wanted | (1u << i));
+    }
+    return {txProcessingTargets(in, mic), txProcessingTargets(in, tci), wanted};
 }
 
 }  // namespace AetherSDR

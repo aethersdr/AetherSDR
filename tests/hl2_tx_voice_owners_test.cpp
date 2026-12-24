@@ -11,8 +11,8 @@
 //            the radio's rotator stays off while its EQ and compressor run
 //   T-OWN-5  a source change inside one transmission re-asserts nothing (a
 //            request waits for a new TX context); changes mid-over only stop
-//            stages; the strip told of the hold keeps the radio's stage to the
-//            end of the over, a strip that ran it anyway releases it
+//            stages; the radio keeps a stage it holds to the end of the over,
+//            whether the strip skipped it or ran it anyway
 //   T-OWN-6  never two owners: hl2TxVoiceOwnerStep over every combination of
 //            prior radio set x prior source x request x strip facts (none / ran
 //            / suppressed per function) x source x mode x over running
@@ -22,14 +22,18 @@
 //   T-OWN-8  a mid-over release: EQ and rotator stop by their flags and the
 //            compressor is bypassed at once; the leveler and CFC ramp to neutral
 //            in txStageReleaseRampBlocks blocks; flags and bypass go at reset()
-//   T-OWN-9  the hand-off: on the block the strip compressed, the channel's
-//            compressor is bypassed before that block is exchanged, and
-//            TX:COMPPEAK has one writer (the radio while it holds compression)
+//   T-OWN-9  no hand-off mid-over: on a block the strip compressed while the
+//            radio holds compression, the channel's compressor is neither
+//            bypassed nor stopped, and TX:COMPPEAK keeps one writer (the radio)
 //   T-OWN-10 ClientComp's switches are read once per block and processed with
 //            that snapshot, so a toggle between the reads cannot split them;
 //            TxVoiceProcessor passes its one snapshot, never a second read
 //   T-OWN-11 no TX filter-loss pair for a window in which a radio stage ran on any
 //            block, nor for the window after it (a release mid-window)
+//   T-OWN-14 hand-offs only between overs: an owner change while keyed, either
+//            way, applies at the next over; no compressor or CESSB run flag
+//            (a bp1/bp2 redesign) flips mid-over; the strip starts or resumes
+//            no radio twin mid-over, live as before on a radio without them
 // Offline and socket-free: Hl2TxDsp, TxVoiceProcessor and AudioEngine on a
 // private settings profile, no radio.
 
@@ -109,18 +113,21 @@ void exhaustive()
     const TxAudioSource sources[] = {TxAudioSource::Microphone, TxAudioSource::ClientLeveled,
                                      TxAudioSource::EngineGenerated};
     unsigned long long cases = 0, twoOwners = 0, midOverStarts = 0, gateLeaks = 0,
-                       unwanted = 0, cessb = 0, missed = 0, idle = 0, heldDropped = 0,
-                       badRelease = 0, badOwnedMask = 0;
-    for (unsigned prior = 0; prior < 32; ++prior) {           // radio ran f before
+                       unwanted = 0, cessbAlone = 0, missed = 0, idle = 0, heldDropped = 0,
+                       badRelease = 0, badOwnedMask = 0, midOverYield = 0;
+    const auto bit = [](unsigned mask, F f) { return (mask >> txIndex(f) & 1u) != 0; };
+    for (unsigned prior = 0; prior < 64; ++prior) {           // radio ran f before
+        // The radio never ran CESSB without its compressor.
+        if (bit(prior, F::Cessb) && !bit(prior, F::Compressor))
+            continue;
         Stages applied = params;
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 6; ++i) {
             hl2::setTxStageEnabled(applied, kFunctions[i], prior >> i & 1u);
         }
-        applied.compressor.cessb = false;
         for (TxAudioSource priorSource : sources) {
-            for (unsigned want = 0; want < 32; ++want) {
+            for (unsigned want = 0; want < 64; ++want) {
                 Stages wanted = params;
-                for (int i = 0; i < 5; ++i) {
+                for (int i = 0; i < 6; ++i) {
                     hl2::setTxStageEnabled(wanted, kFunctions[i], want >> i & 1u);
                 }
                 for (unsigned strip = 0; strip < 2 * 729; ++strip) {   // passes x 3^6
@@ -136,7 +143,7 @@ void exhaustive()
                             for (bool running : {false, true}) {
                                 TxProcessingState state;
                                 state.source = priorSource;
-                                for (int i = 0; i < 5; ++i) {
+                                for (int i = 0; i < 6; ++i) {
                                     state.owners[txIndex(kFunctions[i])] =
                                         (prior >> i & 1u) ? TxFunctionOwner::Radio
                                                           : TxFunctionOwner::Off;
@@ -150,42 +157,57 @@ void exhaustive()
                                 const bool newOver = !running;
                                 for (F f : kFunctions) {
                                     const bool radio = hl2::txStageEnabled(step.stages, f);
-                                    if (radio && facts.ran(f))
+                                    // The strip runs no function the radio
+                                    // ran on the over's previous block
+                                    // (TxVoiceProcessor::setRadioTwinFunctions):
+                                    // such facts mid-over are not reachable.
+                                    const bool reachable = newOver
+                                        || !hl2::txStageEnabled(applied, f) || !facts.ran(f);
+                                    if (radio && facts.ran(f) && reachable)
                                         ++twoOwners;
+                                    // Hand-offs only between overs: mid-over,
+                                    // with the gate open, the radio yields
+                                    // nothing it ran, whatever the strip did.
+                                    if (!newOver && voice && hl2::txStageEnabled(applied, f) && !radio)
+                                        ++midOverYield;
                                     if (radio && !voice)
                                         ++gateLeaks;
                                     if (radio && !newOver && !hl2::txStageEnabled(applied, f))
                                         ++midOverStarts;
                                     if (radio && newOver && !hl2::txStageEnabled(wanted, f))
                                         ++unwanted;
-                                    if (f == F::Cessb && radio)
-                                        ++cessb;
+                                    if (f == F::Cessb && radio
+                                        && !hl2::txStageEnabled(step.stages, F::Compressor))
+                                        ++cessbAlone;
+                                    // CESSB is valid only behind the radio's own
+                                    // compressor: where that is not the radio's,
+                                    // CESSB is not either.
+                                    const bool compElsewhere = f == F::Cessb
+                                        && !hl2::txStageEnabled(step.stages, F::Compressor);
                                     // Liveness: wanted, voice, the strip did not run
                                     // it, an over starts -> the radio runs it.
-                                    if (f != F::Cessb && newOver && voice
+                                    if (newOver && voice && !compElsewhere
                                         && hl2::txStageEnabled(wanted, f) && !facts.wouldRun(f)
                                         && !radio)
                                         ++missed;
                                     // The policy's own rule: the strip skipped it
                                     // (suppressed), so the radio keeps it to the
                                     // end of the over.
-                                    if (f != F::Cessb && !newOver && voice
+                                    if (!newOver && voice && !compElsewhere
                                         && hl2::txStageEnabled(applied, f)
                                         && facts.suppressed(f) && !radio)
                                         ++heldDropped;
                                     // Released mid-over = owned before, not now,
                                     // the over going on; never at an over start.
                                     const bool rel = (step.releasedMidOver & hl2::txFunctionBit(f)) != 0;
-                                    const bool shouldRel = f != F::Cessb && !newOver
+                                    const bool shouldRel = !newOver
                                         && hl2::txStageEnabled(applied, f) && !radio;
                                     if (rel != shouldRel)
                                         ++badRelease;
-                                    if (f != F::Cessb
-                                        && ((step.radioOwned & hl2::txFunctionBit(f)) != 0) != radio)
+                                    if (((step.radioOwned & hl2::txFunctionBit(f)) != 0) != radio)
                                         ++badOwnedMask;
                                     if (radio != (step.decision[txIndex(f)].owner
-                                                  == TxFunctionOwner::Radio)
-                                        && f != F::Cessb)
+                                                  == TxFunctionOwner::Radio))
                                         ++missed;
                                 }
                                 if (want == 0 && prior == 0
@@ -204,12 +226,13 @@ void exhaustive()
     check(gateLeaks == 0, "T-OWN-6: no radio stage with the voice gate closed (" + std::to_string(gateLeaks) + ")");
     check(midOverStarts == 0, "T-OWN-6: no radio stage starts mid-over without a reset (" + std::to_string(midOverStarts) + ")");
     check(unwanted == 0, "T-OWN-6: an over starts only with wanted stages (" + std::to_string(unwanted) + ")");
-    check(cessb == 0, "T-OWN-6: CESSB never reaches the channel (" + std::to_string(cessb) + ")");
+    check(cessbAlone == 0, "T-OWN-6: CESSB reaches the channel only behind the radio's compressor (" + std::to_string(cessbAlone) + ")");
     check(missed == 0, "T-OWN-6: a wanted voice stage the strip did not run starts with the over (" + std::to_string(missed) + ")");
     check(idle == 0, "T-OWN-6: nothing wanted and nothing running stays all off, no reset (" + std::to_string(idle) + ")");
     check(heldDropped == 0, "T-OWN-6: a function the strip skipped for the radio stays the radio's to the end of the over (" + std::to_string(heldDropped) + ")");
     check(badRelease == 0, "T-OWN-6: releasedMidOver is exactly what the radio lost mid-over (" + std::to_string(badRelease) + ")");
     check(badOwnedMask == 0, "T-OWN-6: radioOwned is exactly the radio's set (" + std::to_string(badOwnedMask) + ")");
+    check(midOverYield == 0, "T-OWN-6: mid-over, with the gate open, the radio yields no stage to the strip (" + std::to_string(midOverYield) + ")");
 }
 
 // ---- Hl2TxDsp -----------------------------------------------------------------
@@ -274,7 +297,52 @@ void ownEq()
     r.feed(TxAudioSource::Microphone, stripRan({}));
     check(!on(r.applied(), F::Eq) && r.owner(F::Eq) == TxFunctionOwner::Off,
           "T-OWN-1: strip EQ off and radio EQ not wanted -> nobody");
-    check(!on(r.applied(), F::Cessb), "T-OWN-1: CESSB requested but not offered: off");
+    check(on(r.applied(), F::Compressor) && on(r.applied(), F::Cessb)
+              && r.owner(F::Cessb) == TxFunctionOwner::Radio,
+          "T-OWN-1: CESSB wanted with the radio's compressor -> the radio runs both");
+    r.tx.reset();
+}
+
+// CESSB follows the compressor's owner: on behind the radio's compressor, off
+// when the strip compresses; mid-over the radio keeps both to the end of the over.
+void ownCessb()
+{
+    Stages wanted;
+    wanted.compressor = {true, 6.0, true};
+    Rig r(wanted);
+    r.feed(TxAudioSource::Microphone, stripRan({}));
+    check(on(r.applied(), F::Compressor) && r.applied() && r.applied()->compressor.cessb,
+          "T-OWN-12: CESSB wanted, strip compresses nothing -> radio COMP + CESSB");
+    check(r.owner(F::Cessb) == TxFunctionOwner::Radio, "T-OWN-12: CESSB's owner is the radio");
+    r.tx.reset();
+    r.feed(TxAudioSource::Microphone, stripRan({F::Compressor}));
+    check(!on(r.applied(), F::Compressor) && r.applied() && !r.applied()->compressor.cessb,
+          "T-OWN-12: the strip compresses -> neither radio COMP nor CESSB");
+    check(r.owner(F::Cessb) == TxFunctionOwner::Off, "T-OWN-12: CESSB's owner is Off, not AetherTX");
+    r.tx.reset();
+    Stages comp = wanted;
+    comp.compressor.cessb = false;
+    check(r.tx.setTxVoiceStages(comp), "T-OWN-12: CESSB no longer wanted accepted");
+    r.feed(TxAudioSource::Microphone, stripRan({}));
+    check(on(r.applied(), F::Compressor) && !r.applied()->compressor.cessb,
+          "T-OWN-12: CESSB not wanted -> radio COMP alone");
+    r.tx.reset();
+    check(r.tx.setTxVoiceStages(wanted), "T-OWN-12: CESSB wanted again accepted");
+
+    // Mid-over: the radio holds both; a block the strip compressed anyway
+    // changes nothing until the over ends.
+    for (int i = 0; i < 4; ++i) r.feedPaced(stripRan({}));
+    check(r.applied() && r.applied()->compressor.cessb, "T-OWN-12: over starts with radio CESSB");
+    r.feedPaced(stripRan({F::Compressor}));
+    const Stages* mid = r.applied();
+    check(mid && mid->compressor.enabled && !mid->compressor.bypassed && mid->compressor.cessb,
+          "T-OWN-12: strip compressed mid-over -> radio COMP and CESSB run on, not bypassed");
+    check(r.owned() && r.owned()->compressor.enabled && r.owned()->compressor.cessb,
+          "T-OWN-12: ...and the radio owns both to the end of the over");
+    r.tx.reset();
+    r.feed(TxAudioSource::Microphone, stripRan({F::Compressor}));
+    check(r.applied() && !r.applied()->compressor.enabled && !r.applied()->compressor.cessb,
+          "T-OWN-12: the next over starts with neither");
     r.tx.reset();
 }
 
@@ -428,17 +496,17 @@ void ownSourceChange()
     r.tx.processAudioBlock(r.block, TxAudioSource::Microphone, next.context, skipped);
     check(on(r.owned(), F::Eq) && on(r.owned(), F::Compressor) && r.tx.txVoiceReleasingFunctions() == 0,
           "T-OWN-5: strip EQ on mid-over, skipped for the radio -> radio EQ kept");
-    // The race: the strip ran it before it heard the hold. The radio lets go
-    // (one owner) and its EQ stops by its run flag before this block runs.
+    // A block the strip ran it on anyway: the radio still keeps its EQ to the
+    // end of the over (hand-offs only between overs), and the strip is told
+    // to skip it.
     r.tx.processAudioBlock(r.block, TxAudioSource::Microphone, next.context, stripRan({F::Eq}));
-    check(!on(r.owned(), F::Eq) && on(r.owned(), F::Compressor),
-          "T-OWN-5: strip ran EQ mid-over -> radio EQ released at once, the rest held");
-    check(!on(r.applied(), F::Eq) && r.tx.txVoiceReleasingFunctions() == 0,
-          "T-OWN-5: ... the channel's EQ is off for that block (run flag, no ramp, no redesign)");
-    check((r.tx.radioHeldFunctions() & hl2::txFunctionBit(F::Eq)) == 0,
-          "T-OWN-5: ... and the strip, which runs it now, is no longer told to skip it");
+    check(on(r.owned(), F::Eq) && on(r.owned(), F::Compressor) && on(r.applied(), F::Eq)
+              && r.tx.txVoiceReleasingFunctions() == 0,
+          "T-OWN-5: strip ran EQ mid-over -> radio EQ kept, nothing released");
+    check((r.tx.radioHeldFunctions() & hl2::txFunctionBit(F::Eq)) != 0,
+          "T-OWN-5: ... and the strip is still told to skip it");
     r.tx.processAudioBlock(r.block, TxAudioSource::Microphone, next.context, stripRan({}));
-    check(!on(r.owned(), F::Eq), "T-OWN-5: strip EQ off again mid-over: the radio's waits for the next over");
+    check(on(r.owned(), F::Eq), "T-OWN-5: strip EQ off again mid-over: the radio keeps its EQ");
     // Mode change while keyed: a closed gate releases the stages at once.
     r.tx.setMode(Mode::Digu);
     check(!r.owned()->anyEnabled(), "T-OWN-5: USB -> DIGU while keyed releases every radio stage at once");
@@ -470,7 +538,7 @@ void ownHold(AudioEngine& audio)
         check(r.tx.radioHeldFunctions() == 0, "T-OWN-7: nothing held before an over");
         r.feed(TxAudioSource::Microphone, stripRan({}));
         const unsigned want = hl2::txFunctionBit(F::PhaseRotator) | hl2::txFunctionBit(F::Eq)
-            | hl2::txFunctionBit(F::Compressor);
+            | hl2::txFunctionBit(F::Compressor) | hl2::txFunctionBit(F::Cessb);
         check(r.tx.radioHeldFunctions() == want && !seen.empty() && seen.back() == want,
               "T-OWN-7: the over's first block publishes what the radio owns");
         r.tx.reset();
@@ -648,25 +716,25 @@ void ownHandOff()
     for (int i = 0; i < 6; ++i) r.feedPaced();
     check(!comp.empty() && r.tx.radioHeldFunctions() & hl2::txFunctionBit(F::Compressor),
           "T-OWN-9: the radio's compressor runs, holds compression and writes TX:COMPPEAK");
-    // The race block: the strip compressed it before it heard the hold. The
-    // WDSP compressor must not touch this block: bypassed before its exchange.
-    bool gated = false, bypassedAtExchange = true;
+    // A block the strip compressed anyway (it never should while the radio
+    // holds compression): no hand-off mid-over. The WDSP compressor runs on,
+    // not bypassed, at every exchange, and the radio stays the one writer.
+    bool gated = false, runningAtExchange = true;
     r.tx.setOutputReadyProbeForTest([&](bool ready) {
         const Stages* a = r.tx.appliedTxVoiceStages();
         gated = true;
-        bypassedAtExchange = bypassedAtExchange && a && a->compressor.enabled && a->compressor.bypassed
-            && r.tx.pureSignalChannel()->config().txStages.compressor.bypassed;
+        runningAtExchange = runningAtExchange && a && a->compressor.enabled && !a->compressor.bypassed
+            && !r.tx.pureSignalChannel()->config().txStages.compressor.bypassed;
         return ready;
     });
     comp.clear();
-    r.feedPaced(stripRan({F::Compressor}));
-    for (int i = 0; i < 4; ++i) r.feedPaced(stripRan({F::Compressor}));
+    for (int i = 0; i < 5; ++i) r.feedPaced(stripRan({F::Compressor}));
     r.tx.setOutputReadyProbeForTest({});
-    check(gated && bypassedAtExchange,
-          "T-OWN-9: on the block the strip compressed, the channel's compressor is already bypassed when it is exchanged");
-    check(!on(r.owned(), F::Compressor) && (r.tx.radioHeldFunctions() & hl2::txFunctionBit(F::Compressor)) == 0,
-          "T-OWN-9: ... the radio owns and holds no compression (the strip's ClientComp poll writes TX:COMPPEAK)");
-    check(comp.empty(), "T-OWN-9: ... and the radio writes TX:COMPPEAK no more: one writer (" + std::to_string(comp.size()) + ")");
+    check(gated && runningAtExchange,
+          "T-OWN-9: on blocks the strip compressed mid-over, the channel's compressor still runs, not bypassed, at every exchange");
+    check(on(r.owned(), F::Compressor) && (r.tx.radioHeldFunctions() & hl2::txFunctionBit(F::Compressor)) != 0,
+          "T-OWN-9: ... the radio owns and holds compression to the end of the over");
+    check(!comp.empty(), "T-OWN-9: ... and the radio still writes TX:COMPPEAK: one writer");
     r.tx.reset();
 
     // The gate closes mid-over instead: the radio keeps holding compression,
@@ -689,13 +757,16 @@ void ownHandOff()
               && g.tx.modulatorFaultBlocks() == 0,
           "T-OWN-9: no push refused, no fault block");
 
-    // A racing control operation refuses the release's push: it is retried
-    // at that block's exchange, before the block is processed.
+    // A racing control operation refuses the release's push (the gate closes
+    // mid-over: engine audio): it is retried at that block's exchange, before
+    // the block is processed.
     Rig f(w);
     f.block = tone;
     for (int i = 0; i < 4; ++i) f.feedPaced();
     f.tx.pureSignalChannel()->refuseControlOperationsForTest(1);
-    f.feedPaced(stripRan({F::Compressor}));
+    f.feed(TxAudioSource::EngineGenerated, TxStripFacts::assumedFor(TxAudioSource::EngineGenerated));
+    std::this_thread::sleep_for(std::chrono::milliseconds(12));
+    QCoreApplication::processEvents();
     check(f.tx.txVoiceStageFailures() == 1 && f.applied()->compressor.bypassed
               && f.tx.pureSignalChannel()->config().txStages.compressor.bypassed,
           "T-OWN-9: a refused release push is retried before the block is exchanged");
@@ -792,7 +863,8 @@ void ownFilterWindow()
 {
     // 256-sample calls; a 100 ms window is 2400 samples, so windows end at
     // calls 10, 20, 30, 40 of the over. The radio's EQ runs from call 1 and is
-    // released (its flag drops) at call 15, inside the window 11..20.
+    // released (its flag drops: the gate closes) at call 15, inside the window
+    // 11..20.
     Stages w;
     w.eq.enabled = true;
     w.eq.bands = {{0.0, 0.0}, {1000.0, 6.0}, {8000.0, 0.0}, {24000.0, 0.0}};
@@ -802,8 +874,11 @@ void ownFilterWindow()
     std::vector<int> emitted;
     int call = 0;
     QObject::connect(&r.tx, &Hl2TxDsp::filterLevels, &r.tx, [&](float, float) { emitted.push_back(call); });
-    for (call = 1; call <= 45; ++call)
-        r.feedPaced(call >= 15 ? stripRan({F::Eq}) : TxStripFacts{true, 0, 0});
+    for (call = 1; call <= 45; ++call) {
+        if (call == 15)
+            r.tx.setMode(Mode::Digu);
+        r.feedPaced();
+    }
     check(!on(r.applied(), F::Eq), "T-OWN-11: the EQ was released mid-over (flag off)");
     int first = 0;
     for (int c : emitted) {
@@ -816,6 +891,139 @@ void ownFilterWindow()
     r.tx.reset();
 }
 
+// ---- T-OWN-14: hand-offs only between overs --------------------------------------
+
+void ownBetweenOvers(AudioEngine& audio)
+{
+    // The radio side: COMP + CESSB wanted, an over the radio starts with both.
+    Stages w;
+    w.compressor = {true, 6.0, true};
+    {
+        Rig r(w);
+        for (int i = 0; i < 4; ++i) r.feedPaced(stripRan({}));
+        WdspChannel* ch = r.tx.pureSignalChannel();
+        check(ch && on(r.applied(), F::Compressor) && on(r.applied(), F::Cessb),
+              "T-OWN-14: the over starts with radio COMP + CESSB");
+        const std::uint64_t redesigns = ch->txBandpassRedesignsForTest();
+        bool intact = true;
+        int exchanges = 0;
+        r.tx.setOutputReadyProbeForTest([&](bool ready) {
+            const auto& c = ch->config().txStages.compressor;
+            intact = intact && c.enabled && c.cessb && !c.bypassed;
+            ++exchanges;
+            return ready;
+        });
+        // Strip -> radio's twin, while keyed: the operator switches Peak
+        // control (compression + CESSB) on and the strip's blocks say so
+        // late; and the radio's own COMP is switched off in TX proc.
+        for (int i = 0; i < 3; ++i) r.feedPaced(stripRan({F::Compressor, F::Cessb}));
+        Stages off = w;
+        off.compressor.enabled = false;
+        check(r.tx.setTxVoiceStages(off), "T-OWN-14: TX proc COMP off while keyed accepted");
+        for (int i = 0; i < 3; ++i) r.feedPaced(stripRan({F::Compressor, F::Cessb}));
+        r.tx.setOutputReadyProbeForTest({});
+        check(exchanges >= 6 && intact,
+              "T-OWN-14: changes while keyed: COMP and CESSB run on, not bypassed, at every exchange ("
+                  + std::to_string(exchanges) + ")");
+        check(ch->txBandpassRedesignsForTest() == redesigns,
+              "T-OWN-14: ... no compressor or CESSB run flag flips mid-over (no bp1/bp2 redesign)");
+        check(r.owner(F::Compressor) == TxFunctionOwner::Radio && r.owner(F::Cessb) == TxFunctionOwner::Radio,
+              "T-OWN-14: ... and the radio owns both to the end of the over");
+        r.tx.reset();
+        check(r.tx.setTxVoiceStages(w), "T-OWN-14: TX proc COMP on again (unkeyed)");
+        r.feed(TxAudioSource::Microphone, stripRan({F::Compressor, F::Cessb}));
+        check(!on(r.applied(), F::Compressor) && !on(r.applied(), F::Cessb)
+                  && r.owner(F::Compressor) == TxFunctionOwner::AetherTx,
+              "T-OWN-14: the next over applies the hand-off: Peak control's, the radio's off");
+        // Radio's twin -> strip, while keyed: the strip stops compressing; the
+        // radio does not start until the next over.
+        for (int i = 0; i < 3; ++i) r.feedPaced(stripRan({F::Compressor, F::Cessb}));
+        const std::uint64_t before = ch->txBandpassRedesignsForTest();
+        for (int i = 0; i < 3; ++i) r.feedPaced(stripRan({}));
+        check(!on(r.applied(), F::Compressor) && !on(r.applied(), F::Cessb)
+                  && ch->txBandpassRedesignsForTest() == before,
+              "T-OWN-14: strip compression off while keyed: the radio's COMP and CESSB wait (no run flag flips)");
+        r.tx.reset();
+        r.feed(TxAudioSource::Microphone, stripRan({}));
+        check(on(r.applied(), F::Compressor) && on(r.applied(), F::Cessb),
+              "T-OWN-14: ... and start with the next over");
+        r.tx.reset();
+    }
+
+    // The strip side: switched on mid-over, a radio twin waits for the next
+    // over, the hold not yet delivered; and a released hold resumes nothing.
+    const auto makeEq = [](ClientEq& eq, bool enabled) {
+        eq.prepare(48000.0);
+        ClientEq::BandParams b;
+        b.freqHz = 1500.0f; b.gainDb = 6.0f; b.q = 1.0f; b.type = ClientEq::FilterType::Peak;
+        eq.setBand(0, b);
+        eq.setActiveBandCount(1);
+        eq.setEnabled(enabled);
+    };
+    const auto tone = [](int blk) {
+        QByteArray a(480 * 2 * static_cast<int>(sizeof(qint16)), '\0');
+        auto* x = reinterpret_cast<qint16*>(a.data());
+        for (int i = 0; i < 480; ++i) {
+            const double t = (blk * 480 + i) / 24000.0;
+            x[2 * i] = x[2 * i + 1] = static_cast<qint16>(12000.0 * std::sin(2.0 * M_PI * 900.0 * t));
+        }
+        return a;
+    };
+    const unsigned eqBit = hl2::txFunctionBit(F::Eq);
+    for (const bool twin : {true, false}) {
+        ClientEq eqLate, eqOff;
+        makeEq(eqLate, false);
+        makeEq(eqOff, false);
+        TxVoiceProcessor late, plain;
+        TxVoiceProcessor::Processors pl, pp;
+        pl.eq = &eqLate;
+        pp.eq = &eqOff;
+        late.setProcessors(pl);
+        plain.setProcessors(pp);
+        check(late.prepare(24000, 4096) && plain.prepare(24000, 4096), "T-OWN-14: strips prepared");
+        late.setStageOrder(audio.txChainPackedForTest());
+        plain.setStageOrder(audio.txChainPackedForTest());
+        late.setRadioTwinFunctions(twin ? static_cast<std::uint8_t>(eqBit) : 0);
+        bool same = true, suppressed = true, ranLive = true;
+        for (int blk = 0; blk < 8; ++blk) {
+            if (blk == 4)
+                eqLate.setEnabled(true);   // the operator, mid-over
+            QByteArray a = tone(blk), b = a;
+            late.processCapturedInt16(a);
+            plain.processCapturedInt16(b);
+            if (blk >= 4) {
+                same = same && a == b;
+                suppressed = suppressed && late.lastStripFacts().suppressed(F::Eq);
+                ranLive = ranLive && late.lastStripFacts().ran(F::Eq);
+            }
+        }
+        if (twin) {
+            check(same && suppressed,
+                  "T-OWN-14: strip EQ switched on mid-over, a radio twin: skipped to the end of the over, byte for byte as off, marked suppressed");
+            late.reset();
+            QByteArray a = tone(8);
+            late.processCapturedInt16(a);
+            check(late.lastStripFacts().ran(F::Eq), "T-OWN-14: ... and it runs from the next over");
+            // The radio held it from the over's start, then the hold is
+            // released mid-over: the strip does not resume it.
+            late.reset();
+            late.setRadioHeldFunctions(static_cast<std::uint8_t>(eqBit));
+            for (int blk = 0; blk < 3; ++blk) {
+                QByteArray c = tone(blk);
+                late.processCapturedInt16(c);
+            }
+            late.setRadioHeldFunctions(0);
+            QByteArray c = tone(3);
+            late.processCapturedInt16(c);
+            check(late.lastStripFacts().suppressed(F::Eq) && !late.lastStripFacts().ran(F::Eq),
+                  "T-OWN-14: a hold released mid-over resumes nothing in the strip until the next over");
+        } else {
+            check(ranLive && !same,
+                  "T-OWN-14: on a radio without twins, strip EQ switched on mid-over runs at once (live, as before)");
+        }
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -826,6 +1034,7 @@ int main(int argc, char** argv)
 
     exhaustive();
     ownEq();
+    ownCessb();
     ownTci();
     ownSourceChange();
     ownRamp();
@@ -837,6 +1046,7 @@ int main(int argc, char** argv)
         ownModemTagged(audio, authority);
         ownBypass(audio);
         ownHold(audio);
+        ownBetweenOvers(audio);
     }
 
     std::fprintf(stderr, "%d failure(s)\n", g_failures);

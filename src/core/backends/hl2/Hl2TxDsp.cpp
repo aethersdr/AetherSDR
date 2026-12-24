@@ -644,8 +644,7 @@ void Hl2TxDsp::processAudioBlock(const std::vector<float>& mono,
                 owned = static_cast<std::uint8_t>(owned | (1u << i));
             }
         }
-        const std::uint8_t stripRan = strip.passesStrip ? strip.ranMask : 0;
-        publishRadioHeld(static_cast<std::uint8_t>((m_radioHeld | owned) & ~stripRan));
+        publishRadioHeld(static_cast<std::uint8_t>(m_radioHeld | owned));
     }
 
     m_inBuffer.insert(m_inBuffer.end(), mono.begin(), mono.end());

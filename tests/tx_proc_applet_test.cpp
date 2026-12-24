@@ -103,7 +103,7 @@ T* child(QWidget& w, const char* name)
 }
 
 const char* const kToggles[] = {"txProcRotatorEnable", "txProcEqEnable", "txProcLevelerEnable",
-                                "txProcCfcEnable", "txProcCompEnable"};
+                                "txProcCfcEnable", "txProcCompEnable", "txProcCessbEnable"};
 const char* const kSliders[] = {"txProcRotatorCorner", "txProcRotatorStages",
                                 "txProcLevelerMaxGain", "txProcLevelerDecay",
                                 "txProcCfcPrecomp", "txProcCompLevel"};
@@ -145,11 +145,11 @@ void visibilityAndDimming()
               && hangWhy && hangWhy->text().contains(QStringLiteral("not available in the radio leveler")),
           "T-UI-6: Hang is dimmed, never hidden, with its reason visible and announced");
     auto* cessb = child<QPushButton>(applet, "txProcCessbEnable");
-    auto* cessbWhy = child<QLabel>(applet, "txProcCessbReason");
-    check(cessb && !cessb->isHidden() && !cessb->isEnabled()
-              && cessb->accessibleDescription().contains(QStringLiteral("not offered"))
-              && cessbWhy && !cessbWhy->isHidden(),
-          "T-UI-6: CESSB is dimmed, never hidden, and says why it is not offered");
+    auto* cessbNote = child<QLabel>(applet, "txProcCessbNote");
+    check(cessb && !cessb->isHidden()
+              && cessb->property("baseDescription").toString().contains(QStringLiteral("Runs only with COMP"))
+              && cessbNote && !cessbNote->isHidden(),
+          "T-UI-6: CESSB is a toggle like the others, and says it runs only with COMP");
     auto* delay = child<QLabel>(applet, "txProcCfcDelay");
     check(delay && delay->text().contains(QStringLiteral("75 ms"))
               && delay->text().contains(QStringLiteral("4096")),
@@ -209,6 +209,16 @@ void writesThroughTheBackend()
     child<QSlider>(applet, "txProcCompLevel")->setValue(7);
     check(stored().compressor.gainDb == 7.0 && applet.settings().compressor.gainDb == 7.0,
           "T-UI-2: the compressor level writes gainDb");
+    auto* cessbToggle = child<QPushButton>(applet, "txProcCessbEnable");
+    cessbToggle->click();
+    check(stored().cessb.wanted && applet.settings().cessb.wanted && cessbToggle->isChecked(),
+          "T-UI-2: CESSB writes cessb.wanted and shows what was stored");
+    check(applet.owners().mic(F::Cessb) == O::Radio,
+          "T-UI-2: CESSB with the radio's compressor: the radio runs it");
+    applet.setAetherTxRunning(aetherTxRunningMask(false, 0, true, 0.0f, false));
+    check(applet.owners().mic(F::Cessb) == O::Off && applet.owners().tciVoice(F::Cessb) == O::Radio,
+          "T-UI-2: AetherTX compresses the microphone: no radio CESSB for it, still for TCI voice");
+    applet.setAetherTxRunning(0);
     child<QPushButton>(applet, "txProcRotatorEnable")->click();
     child<QSlider>(applet, "txProcRotatorCorner")->setValue(400);
     child<QSlider>(applet, "txProcRotatorStages")->setValue(6);
@@ -312,7 +322,8 @@ void writesThroughTheBackend()
               && applet.owners().mic(F::Compressor) == O::Radio
               && applet.owners().tciVoice(F::Compressor) == O::Radio,
           "T-UI-5: nothing on in AetherTX: the radio runs what is wanted, for both sources");
-    check(cessbChip->text() == QStringLiteral("Off"), "T-UI-5: CESSB is always Off on this branch");
+    check(cessbChip->text() == QStringLiteral("Radio"),
+          "T-UI-5: CESSB wanted (T-UI-2) behind the radio's compressor: Radio");
     applet.setAetherTxRunning(aetherTxRunningMask(true, 0, true, 0.0f, false));
     check(applet.owners().mic(F::Compressor) == O::AetherTx
               && applet.owners().tciVoice(F::Compressor) == O::Radio

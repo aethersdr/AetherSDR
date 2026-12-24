@@ -800,6 +800,12 @@ public:
     // 1025 points from 0 Hz to Nyquist. False (and `out` untouched) on a
     // receive channel or until a new analysis frame is ready.
     [[nodiscard]] bool txCfcDisplayCompressionForTest(std::vector<double>& out) const;
+    // How many times setTxVoiceStages flipped the TXA compressor's or CESSB's
+    // run flag: each one redesigns bp1/bp2 (TXASetupBPFilters).
+    [[nodiscard]] std::uint64_t txBandpassRedesignsForTest() const noexcept
+    {
+        return m_txBandpassRedesigns.load(std::memory_order_relaxed);
+    }
     // ---- PureSignal (TX channels; calcc.c) ---------------------------------
     // Thin wrappers over WDSP's PS API for the Hermes-Lite 2 controller
     // (Hl2PureSignal). None takes the control fence: calcc guards its own state
@@ -933,6 +939,7 @@ private:
     // m_appliedSquelch.fmRun, readable without the mutex; see fmSquelchGateOpen().
     std::atomic<bool> m_fmSquelchRunning {false};
     std::atomic<unsigned> m_refuseControlForTest {0};
+    std::atomic<std::uint64_t> m_txBandpassRedesigns {0};
 
     // ── Noise blanker state ───────────────────────────────────────────────
     //

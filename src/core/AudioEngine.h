@@ -647,6 +647,10 @@ public:
     // (bit txIndex(TxVoiceFunction)); the strip skips them meanwhile
     // (TxVoiceProcessor::setRadioHeldFunctions). Any thread.
     void setTxRadioHeldFunctions(quint8 mask);
+    // What the radio would run if the strip did not; the strip hands its twins
+    // of these to or from the radio only between overs
+    // (TxVoiceProcessor::setRadioTwinFunctions). Any thread.
+    void setTxRadioTwinFunctions(quint8 mask);
     // Whether the radio's modulator holds the compressor now: its own
     // compressor runs and publishes TX:COMPPEAK itself.
     bool txRadioHoldsCompression() const;

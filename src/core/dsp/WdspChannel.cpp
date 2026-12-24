@@ -1491,9 +1491,11 @@ void WdspChannel::applyTxVoiceStagesLocked(const TxVoiceStages& from,
     // Off first, CESSB before the compressor so bp2 never runs without bp1.
     if (fromCessb && !toCessb) {
         SetTXAosctrlRun(ch, 0);
+        m_txBandpassRedesigns.fetch_add(1, std::memory_order_relaxed);
     }
     if (from.compressor.enabled && !to.compressor.enabled) {
         SetTXACompressorRun(ch, 0);
+        m_txBandpassRedesigns.fetch_add(1, std::memory_order_relaxed);
         // A stopped compressor leaves no bypass behind for its next start.
         if (from.compressor.bypassed) {
             SetTXACompressorBypass(ch, 0);
@@ -1603,9 +1605,11 @@ void WdspChannel::applyTxVoiceStagesLocked(const TxVoiceStages& from,
     }
     if (comp.enabled && !from.compressor.enabled) {
         SetTXACompressorRun(ch, 1);
+        m_txBandpassRedesigns.fetch_add(1, std::memory_order_relaxed);
     }
     if (toCessb && !fromCessb) {
         SetTXAosctrlRun(ch, 1);
+        m_txBandpassRedesigns.fetch_add(1, std::memory_order_relaxed);
     }
 }
 

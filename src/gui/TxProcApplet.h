@@ -180,7 +180,7 @@ private:
     QSlider* m_compLevel{nullptr};
     QLabel* m_compLevelValue{nullptr};
     QPushButton* m_cessb{nullptr};
-    QLabel* m_cessbReason{nullptr};
+    QLabel* m_cessbNote{nullptr};
     QVector<OwnerChip> m_chips;
     HGauge* m_gauges[kTxStageGaugeCount]{};
     bool m_hasGauge[kTxStageGaugeCount]{};
