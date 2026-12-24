@@ -1647,15 +1647,21 @@ quality-of-service class.
 - **Transmit underruns:** 6 to 8 per over, whether it lasted 3 or 10 s. Located and fixed the same
   day in `00ecd3223`, with a unit test clocked the way the radio clocks us:
   - **Cause.** Most were not holes: they were the silent ticks before the first modem frame was ready.
-    One was real, about 120 ms into the over. The first frame went out as soon as it was queued, but
-    the upsampler keeps back its first 8.6 ms, so the queue ran dry before the second frame. With
-    perfect timing that hole was only 2 samples, under 0.1 ms. The larger problem was that almost no
-    slack was left after it: in the test, microphone audio 15 ms late cut three or four more ticks
-    short.
-  - **Fix.** The first frame waits six ticks (32 ms) after it is queued, which covers audio up to about
-    20 ms late. The logged lead-in is longer, because it also counts the time to produce that frame.
+    One was real, about 120 ms into the over. The codec delivers 960 samples every 40 ms and the
+    radio takes 128 every 5.33 ms, which is 7.5 ticks per frame. Sent as soon as it was queued, the
+    first frame left no margin: at 117.33 ms the queue would hold exactly one tick's worth. The first
+    frame out of the upsampler is 958 samples, not 960, so that tick was 2 samples short. That hole is
+    under 0.1 ms. The larger problem was the missing margin: in the test, microphone audio 15 ms late
+    cut three or four more ticks short.
+  - **Fix.** The first frame waits six ticks (32 ms) after it is queued. In the test that covers audio
+    up to 20 ms late, in microphone blocks of 5, 10, 20 or 40 ms. The logged lead-in is longer, because it also counts the time to produce that frame.
     The signal and its tail are 32 ms later. An over released before the wait ends sends its tail at once.
     Lead-in and holes are counted separately, and the log has one line per over.
+  - **Limits.** Larger blocks that do not divide into 40 ms use up part of the wait. In a 4 s unit-test
+    probe (not a committed test), 75 ms blocks gave one hole with no lateness, 50 ms blocks one at
+    5 ms late, and 60 ms blocks one at 15 ms late. The block sizes that real Linux and Bluetooth
+    microphones deliver have not been measured. Slow clock drift over an over of several minutes is
+    not covered either.
   - **On the radio** (same radio and firmware, Windows, sole client, 50.200 MHz, 5 W set):
 
     | over | ticks sent | holes | lead-in ticks | send failures | forward power |
@@ -1754,7 +1760,7 @@ a radio driver that already knows about RADE.
 | `flex_waveform_provider_test` | R7: all six stream ids parsed from the `create` reply; partial and garbage replies refused |
 | `flex_waveform_session_test` | The wire sequence through `FlexBackend`'s seam; a refused create retried, retries running out, and a close during them; a half-finished registration taken back; a close with the create unanswered; the refusals that keep a malformed spec off the wire, a reply that lands after the session closed, and a backend destroyed with a session open |
 | `resampler_flush_test` | T9: `flush()` recovers the tail `process()` never emits, is idempotent and terminal, and `reset()` restores use |
-| `rade_v2_engine_test` | The codec core, mutation-checked: the ≥ 15 dB X2 separation (§7.1b), the callsign end to end (coded BER 0.000), D1, D2, the text reset on sync loss and after an over (§9.2), and overs with no holes when microphone audio is up to 20 ms late (§10.26) |
+| `rade_v2_engine_test` | The codec core, mutation-checked: the ≥ 15 dB X2 separation (§7.1b), the callsign end to end (coded BER 0.000), D1, D2, the text reset on sync loss and after an over (§9.2), and overs with no holes when microphone audio in 5 to 40 ms blocks is up to 20 ms late (§10.26) |
 | `rade_v2_codec_test` | The vendored codec: opens in V2 mode, buffer sizes, the EOO API, modulate and demodulate |
 | `rade_v2_seam_test` | `RadeV2Controller` wired as `MainWindow` wires it: microphone audio crosses the thread boundary to the wire; the tail is emitted before the transmitter is released; the unkey is not announced while the tail is queued |
 | `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; when `RAD2` takes the microphone and gives it back; a refused registration is reported; `RAD2` registers while D-STAR runs. T13: seven forced-unkey paths (interlock, inhibit, disconnect, time-out, stop, emergency stop, producer abort), each mid-over and with the unkey already held, and keying again straight after an interlock. T14, T15, T16, and the registered filter for a slice created in `RAD2` (R3). S2, slices already in `RAD2` when registration completes, and the no-data report (§9.6) |
