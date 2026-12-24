@@ -31,6 +31,7 @@ struct FakeTxAudioRoute : TxAudioRoute {
     int drainMs = 0;
     GeneratedAudioTransmitter* tx = nullptr;
     std::function<void()> onKeyOn;   // e.g. refuse synchronously
+    std::function<void()> onSend;    // after each block is recorded
 
     // Record.
     QStringList calls;
@@ -76,6 +77,7 @@ struct FakeTxAudioRoute : TxAudioRoute {
         if (firstSendMs < 0) firstSendMs = clock.elapsed();
         if (sendCalls++ == 0) note("send");
         sent += pcm;
+        if (onSend) onSend();
     }
     bool finishAudio(quint64 token) override
     {
