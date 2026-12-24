@@ -31,6 +31,7 @@ void DxClusterClient::initialize()
 
     m_socket = new QTcpSocket(this);
     m_reconnectTimer = new QTimer(this);
+    m_reconnectTimer->setObjectName(QStringLiteral("reconnectTimer"));
 
     connect(m_socket, &QTcpSocket::connected,    this, &DxClusterClient::onConnected);
     connect(m_socket, &QTcpSocket::disconnected, this, &DxClusterClient::onDisconnected);
@@ -169,7 +170,7 @@ void DxClusterClient::scheduleReconnect()
 {
     if (m_intentionalDisconnect) return;
     if (m_reconnectTimer->isActive()) return;  // already scheduled — don't compound backoff
-    int delay = std::min(InitialReconnectDelayMs * (1 << m_reconnectAttempts),
+    int delay = std::min(InitialReconnectDelayMs * (1 << std::min(m_reconnectAttempts, 4)),
                          MaxReconnectDelayMs);
     qCDebug(lcDxCluster) << "DxClusterClient: reconnecting in" << delay
                          << "ms (attempt" << m_reconnectAttempts + 1 << ")";

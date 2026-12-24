@@ -28,11 +28,13 @@ void FreeDvClient::initialize()
     m_ws = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
     m_pingTimer = new QTimer(this);
     m_reconnectTimer = new QTimer(this);
+    m_reconnectTimer->setObjectName(QStringLiteral("reconnectTimer"));
     m_snrTimer = new QTimer(this);
 
     m_pingTimer->setSingleShot(false);
     m_reconnectTimer->setSingleShot(true);
     m_silenceTimer = new QTimer(this);
+    m_silenceTimer->setObjectName(QStringLiteral("silenceTimer"));
     m_silenceTimer->setSingleShot(true);
     m_snrTimer->setSingleShot(false);
     m_snrTimer->setInterval(1000);
@@ -114,6 +116,7 @@ void FreeDvClient::onWsConnected()
 {
     qCDebug(lcDxCluster) << "FreeDvClient: WebSocket connected";
     // Engine.IO open packet will arrive as the first text message
+    m_silenceTimer->start(DefaultPingIntervalMs + DefaultPingTimeoutMs);
 }
 
 void FreeDvClient::onWsDisconnected()
@@ -139,7 +142,7 @@ void FreeDvClient::onWsDisconnected()
     }
 
     // Auto-reconnect with exponential backoff
-    int delay = std::min(InitialReconnectDelayMs * (1 << m_reconnectAttempts),
+    int delay = std::min(InitialReconnectDelayMs * (1 << std::min(m_reconnectAttempts, 4)),
                          MaxReconnectDelayMs);
     qCDebug(lcDxCluster) << "FreeDvClient: disconnected, reconnecting in" << delay << "ms";
     emit rawLineReceived(QString("--- Disconnected, reconnecting in %1s ---").arg(delay / 1000));
@@ -179,10 +182,10 @@ void FreeDvClient::handleEngineIO(const QString& raw)
         // Engine.IO Open — server sends JSON with sid, pingInterval, pingTimeout
         QJsonDocument doc = QJsonDocument::fromJson(raw.mid(1).toUtf8());
         QJsonObject obj = doc.object();
-        m_pingIntervalMs = obj.value("pingInterval").toInt(25000);
+        m_pingIntervalMs = obj.value("pingInterval").toInt(DefaultPingIntervalMs);
         m_pingTimer->start(m_pingIntervalMs);
         m_silenceTimer->setInterval(std::chrono::milliseconds(
-            qint64(m_pingIntervalMs) + obj.value("pingTimeout").toInt(20000)));
+            qint64(m_pingIntervalMs) + obj.value("pingTimeout").toInt(DefaultPingTimeoutMs)));
         m_silenceTimer->start();
 
         // Send Socket.IO Connect packet ("40" = Engine.IO Message + Socket.IO Connect).

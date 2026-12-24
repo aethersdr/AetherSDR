@@ -54,6 +54,18 @@ void expireSilence(DxClusterClient& client)
     }
 }
 
+void verifyBackoffStaysCapped(QObject& client)
+{
+    auto* timer = client.findChild<QTimer*>(QStringLiteral("reconnectTimer"));
+    QVERIFY(timer);
+    for (int attempt = 0; attempt < 40; ++attempt) {
+        QTRY_VERIFY(timer->isActive());
+        QCOMPARE(timer->interval(), attempt < 4 ? 5000 << attempt : 60000);
+        timer->start(0);
+        QTRY_VERIFY(!timer->isActive() || timer->interval() > 0);
+    }
+}
+
 } // namespace
 
 class SpotFeedSilenceTest final : public QObject {
@@ -116,6 +128,19 @@ private slots:
         client.disconnect();
     }
 
+    void clusterBackoffStaysCapped()
+    {
+        QTcpServer closed;
+        QVERIFY(closed.listen(QHostAddress::LocalHost));
+        const quint16 port = closed.serverPort();
+        closed.close();
+        DxClusterClient client;
+        client.initialize();
+        client.connectToCluster(QStringLiteral("127.0.0.1"), port, QStringLiteral("N0CALL"));
+        verifyBackoffStaysCapped(client);
+        client.disconnect();
+    }
+
     void probeIsNeverSentAsTheCallsign()
     {
         ClusterPeer peer;
@@ -171,6 +196,45 @@ private slots:
         client.stopConnection();
         QVERIFY2(dropped, "silent feed still reports connected");
         QCOMPARE(errorCount, 1);
+    }
+
+    void freeDvWithoutAnOpenPacketIsDropped()
+    {
+        QWebSocketServer server(QStringLiteral("feed"), QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+
+        FreeDvClient client;
+        client.initialize();
+        auto* ws = client.findChild<QWebSocket*>();
+        QVERIFY(ws);
+        QSignalSpy errors(&client, &FreeDvClient::connectionError);
+        ws->open(QUrl(QStringLiteral("ws://127.0.0.1:%1").arg(server.serverPort())));
+        QTRY_COMPARE(ws->state(), QAbstractSocket::ConnectedState);
+        ws->setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), 1));
+
+        auto* silence = client.findChild<QTimer*>(QStringLiteral("silenceTimer"));
+        QVERIFY(silence);
+        QVERIFY2(silence->isActive(), "no deadline before the open packet");
+        QCOMPARE(silence->interval(), 45000);
+        silence->start(0);
+        QTRY_COMPARE(ws->state(), QAbstractSocket::UnconnectedState);
+        QCOMPARE(errors.count(), 1);
+        auto* reconnect = client.findChild<QTimer*>(QStringLiteral("reconnectTimer"));
+        QVERIFY(reconnect);
+        QVERIFY(reconnect->isActive());
+        client.stopConnection();
+    }
+
+    void freeDvBackoffStaysCapped()
+    {
+        FreeDvClient client;
+        client.initialize();
+        auto* ws = client.findChild<QWebSocket*>();
+        QVERIFY(ws);
+        ws->setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), 1));
+        ws->open(QUrl(QStringLiteral("ws://127.0.0.1:1")));
+        verifyBackoffStaysCapped(client);
+        client.stopConnection();
     }
 #endif
 };
