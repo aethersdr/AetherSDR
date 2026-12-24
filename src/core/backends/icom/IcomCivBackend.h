@@ -567,6 +567,8 @@ private:
     bool m_transmitFrequencyCheck = false;
     bool m_xfcReleaseRequired = false;
     bool m_tunerStatusPending = false;
+    bool m_tunerStartRefused = false;
+    bool m_tunerCycleRunning = false; // the last status read was 02
     int m_tunerPollsToSkip = 0;
     std::optional<bool> m_pendingPttIntent;
     qint64 m_pendingPttAnchorMs = 0;
@@ -642,6 +644,7 @@ private:
     QString m_basicTsqlRequestedMode;
     std::optional<double> m_repeaterToneHz;
     std::optional<icom::RepeaterOffsetDirection> m_repeaterOffsetDirection;
+    bool m_duplexReadReportsShift{false};
     std::optional<int> m_repeaterOffsetHz;
     std::optional<std::uint8_t> m_repeaterAccess;
     std::optional<double> m_repeaterRxToneHz;

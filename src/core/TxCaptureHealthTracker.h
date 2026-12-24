@@ -42,6 +42,18 @@ public:
         bool saturationObserved{false};
     };
 
+    static bool openProducedNothing(bool deliveredBytes, qint64 bufferedBytes)
+    {
+        return !deliveredBytes && bufferedBytes <= 0;
+    }
+
+    static bool openIsSilent(CaptureState state, bool deliveredBytes, qint64 bufferedBytes)
+    {
+        // Stopped counts: Qt stops a source itself when WASAPI signals nothing for 2 s.
+        return state != CaptureState::Suspended
+            && openProducedNothing(deliveredBytes, bufferedBytes);
+    }
+
     void reset(CaptureState initialState, qint64 nowMs = 0)
     {
         m_startedAtMs = nowMs;

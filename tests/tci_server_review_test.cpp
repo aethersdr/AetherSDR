@@ -3879,10 +3879,7 @@ public:
     static bool txAudioRestoresTransmitDaxAsFound()
     {
         for (const bool before : {false, true}) {
-            RadioConnection plane;
             RadioModel model;
-            model.m_connection = &plane;
-            const auto detach = qScopeGuard([&] { model.m_connection = nullptr; });
             TransmitModel& tx = model.transmitModel();
             tx.setDax(before);
             TciServer server(&model);
@@ -3911,10 +3908,7 @@ public:
         // must not be switched in mid-over; the flag goes back at RX. A
         // key-up before that RX keeps the value found by the FIRST session,
         // not the dax=1 this server put there itself.
-        RadioConnection plane;
         RadioModel model;
-        model.m_connection = &plane;
-        const auto detach = qScopeGuard([&] { model.m_connection = nullptr; });
         TransmitModel& tx = model.transmitModel();
         tx.setDax(false);
         TciServer server(&model);
@@ -3943,10 +3937,7 @@ public:
     static bool txAudioRestoresEngineDaxTxModeAsFound()
     {
         for (const bool before : {false, true}) {
-            RadioConnection plane;
             RadioModel model;
-            model.m_connection = &plane;
-            const auto detach = qScopeGuard([&] { model.m_connection = nullptr; });
             AudioEngine audio;
             TciServer server(&model);
             server.setAudioEngine(&audio);
@@ -3993,10 +3984,7 @@ public:
     // DAX transmit audio.
     static bool txSliceModeChangeDuringOverIsKept()
     {
-        RadioConnection plane;
         RadioModel model;
-        model.m_connection = &plane;
-        const auto detach = qScopeGuard([&] { model.m_connection = nullptr; });
         AudioEngine audio;
         TciServer server(&model);
         server.setAudioEngine(&audio);

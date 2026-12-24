@@ -1,3 +1,4 @@
+#include "FlexCommandTestSupport.h"
 #include "FlexWanSessionTestSupport.h"
 // Production parsing, ingress dispatch and owner-thread lifecycle, with
 // in-memory lines. No socket is connected, bound or used as a fake radio.
@@ -55,6 +56,7 @@ struct Fixture {
         QMetaObject::invokeMethod(backend->connection(), [this] {
             RadioConnectionSessionTestAccess::owner(*backend->connection());
         }, Qt::BlockingQueuedConnection);
+        FlexCommandTestAccess::establish(radio);
     }
     void report(int id, const QMap<QString, QString>& fields)
     { publishFlexSliceStatus(*backend, id, fields); }

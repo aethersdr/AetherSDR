@@ -1003,3 +1003,62 @@ the gcc-16.2.0 source into packaging/linux/gcc-runtime/.
   Source:    https://gcc.gnu.org/
              https://ftp.gnu.org/gnu/gcc/gcc-16.2.0/
              https://github.com/aethersdr/AetherSDR/releases/tag/gcc-16.2.0
+
+
+44. fldigi — the RTTY receive path (ported code in-binary)
+-------------------------------------------------------------------------------
+The "fldigi" RTTY receive decoder (src/core/FldigiRttyDemod.{h,cpp}) is a C++
+port of fldigi's RTTY receiver: rtty.cxx (restart, rx_process, rx, decode_char,
+baudot_dec, Metric), fftfilt.cxx (the fast-convolution filters and their RTTY
+shape), the waterfall's power spectrum that Metric reads, and misc.h helpers.
+The receive settings are fldigi's. The character score, LOCKED and the user
+interface are AetherSDR's.
+
+  Copyright: Copyright (C) 2006-2012 Dave Freese, W1HKJ, Stefan Fendt,
+             DL1SMF, and Stelios Bounanos, M0GLD (2007-2010); it originated
+             in gmfsk by Tomi Manninen, OH2BNS
+  License:   GPL-3.0-or-later
+  Source:    https://sourceforge.net/projects/fldigi/ (v4.2.13)
+
+
+45. DeepRTTY — neural RTTY receive decoder (ported code in-binary)
+-------------------------------------------------------------------------------
+The "DeepRTTY" RTTY receive engine (src/core/DeepRttyEngine.{h,cpp}) is a C++
+port of examples/python/rtty_stream.py from e04/DeepRTTY: the model's
+spectrogram (256-point FFT, 96-sample periodic Hann, hop 24, 650-950 Hz -> 25
+bins) and its noise_q25_active_log1p normalisation, the timestamped greedy-CTC
+decode, the overlap merger of 6 s windows, and the ITA2 decoder with unshift
+on space. Run by ONNX Runtime (entry 11).
+
+The trained weights are NOT bundled: model.onnx (14,035,612 bytes) is downloaded
+on first use of the DeepRTTY decoder from the e04/DeepRTTY repository at commit
+9cc243b7, SHA-256-verified and cached under the user's data directory
+(src/models/DeepRttyRxBackend.cpp). The repository's MIT license covers it.
+
+  Copyright: Copyright (c) 2026 e04
+  License:   MIT
+  Source:    https://github.com/e04/DeepRTTY (commit 9cc243b7)
+
+  The ported code is reproduced under DeepRTTY's MIT license:
+
+  MIT License
+
+  Copyright (c) 2026 e04
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.

@@ -1,3 +1,4 @@
+#include "core/backends/flex/FlexBackend.h"
 // SmartSDR 4.3 NTP time sources (#6953): validation, the Flex capability and
 // wire text, `ntp_sources` status decode, RadioModel's subscription, list and
 // remove-and-create edit, and the Radio Setup Time page. Recording command sinks
@@ -51,7 +52,7 @@ public:
     static void message(RadioModel& radio, const QString& line, bool previousSession = false)
     {
         if (previousSession) { radio.beginStatusSession(); }
-        emit radio.connection()->lineReceived(CommandParser::parseLine(line),
+        emit static_cast<FlexBackend*>(radio.backend())->connection()->lineReceived(CommandParser::parseLine(line),
                                               radio.m_statusEpoch - (previousSession ? 1 : 0));
         QCoreApplication::sendPostedEvents();
     }

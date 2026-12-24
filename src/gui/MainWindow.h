@@ -50,7 +50,7 @@
 #include "core/CwDecoder.h"
 #include "models/CwRxModel.h"
 #include "core/CwCallsignSpotter.h"
-#include "core/RttyDecoder.h"
+#include "models/RttyRxModel.h"
 #include "models/DecoderAudioModel.h"
 #include "models/TuningIndicatorModel.h"
 #include "core/QsoRecorder.h"
@@ -1056,6 +1056,10 @@ private:
     void refreshRttyInputStatus();
     void onRttyDecoderMarkChosen(int hz);
     void onRttyDecoderShiftChosen(int hz);
+    void selectRttyRxBackend(const QString& backend);
+    void onRttyOptionsChanged(const QString& backend, const QVariantMap& options);
+    void refreshRttyRxStatus();
+    void rttyRxModelAction();
     // The RTTY pane's ✕: persist "operator does not want this window" and
     // re-run the refresh, which stops the decoder (#5353).
     void onRttyPanelCloseRequested();
@@ -1559,7 +1563,7 @@ private:
     float             m_cwLastSpeedWpm{0.0f};
     CwDecoder         m_cwDecoderTx;
     CwCallsignSpotter m_cwCallsignSpotter;
-    RttyDecoder       m_rttyDecoder;
+    RttyRxModel       m_rttyDecoder;
     std::unique_ptr<DecoderAudioModel> m_rttyAudio;
     DxClusterClient*   m_dxCluster{nullptr};
     DxClusterClient*   m_rbnClient{nullptr};

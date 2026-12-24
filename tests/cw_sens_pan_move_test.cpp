@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QEventLoop>
+#include <QMenu>
 #include <QPushButton>
 #include <QSlider>
 #include <QTextEdit>
@@ -165,6 +166,18 @@ int main(int argc, char** argv)
     debounceWindow.exec();
     check(RttyDecodeSettings::sensitivity() == 65, "The hidden edit's debounce writes the same value");
 
+    // The model button keeps one accessible name, so its description carries the action.
+    auto* modelAction = incomingPan.findChild<QPushButton*>(QStringLiteral("rttyModelAction"));
+    check(modelAction != nullptr, "The RTTY model button is present");
+    if (modelAction) {
+        incomingPan.setRttyBackendState({}, {}, {}, true, false);
+        const QString cancel = modelAction->accessibleDescription();
+        incomingPan.setRttyBackendState({}, {}, {}, false, true);
+        const QString retry = modelAction->accessibleDescription();
+        check(cancel.startsWith(QLatin1String("Cancel")) && retry.startsWith(QLatin1String("Retry")),
+              "A screen reader is told whether the RTTY model button cancels or retries");
+    }
+
     // #5745: the CW pitch range keeps CwDecodeSettings::kPitchMinGap between its
     // handles, so it can never be zero wide; the WPM range has no gap.
     RangeSlider* pitchRange = nullptr;
@@ -181,6 +194,18 @@ int main(int argc, char** argv)
         check(pitchRange->high() - pitchRange->low() == CwDecodeSettings::kPitchMinGap,
               "Moving the pitch range's high handle onto low leaves 50 Hz between them");
     }
+
+    // The radio can remove a pan while its decoder menu is open.
+    auto* removedPan = new PanadapterApplet;
+    removedPan->setRttyBackend(QStringLiteral("fldigi"));
+    auto* menuButton = removedPan->findChild<QPushButton*>(QStringLiteral("rttyDecoderSettings"));
+    bool menuWasOpen = false;
+    QTimer::singleShot(0, &app, [&] {
+        menuWasOpen = qobject_cast<QMenu*>(QApplication::activePopupWidget()) != nullptr;
+        delete removedPan;
+    });
+    if (menuButton) { menuButton->click(); }
+    check(menuButton && menuWasOpen, "Removing a pan with its RTTY decoder menu open is safe");
 
     return failures == 0 ? 0 : 1;
 }

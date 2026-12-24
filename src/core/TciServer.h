@@ -249,6 +249,11 @@ signals:
     // the one in use: emitted before the set, as the RX antenna menus emit
     // flexRxAntennaSelected, so MainWindow releases a KiwiSDR virtual antenna.
     void rxAntennaSetByTci(int sliceId);
+    // A client's cw_macros or cw_msg was refused because another client holds
+    // TCI PTT (#8081). Once per run of refusals from that client, as keyer:
+    // logs its refusal. Each client is named by its endpoint, plus its local
+    // process when the OS named it, as the Network Diagnostics table shows it.
+    void cwTextRefusedForTciPtt(const QString& refusedClient, const QString& pttClient);
 
 private:
     // Shared by network and in-process clients: per-client state, the init
@@ -496,6 +501,18 @@ private:
     void noteCwTextAdmitted(TciClient* client, TciCwCounts before);
     // True while the CW text keying was sent by this client.
     bool cwxTextFromClient(TciClient* client);
+    // TCI PTT has one owner (#8081): true when another client holds it, so
+    // this client's cw_macros or cw_msg must not be sent. A refusal is logged,
+    // and noticed to the operator, once per run of refusals from the client;
+    // the next text from it that passes this check ends the run, and so does
+    // TCI PTT being granted or released.
+    bool refuseCwTextForTciPtt(TciClient* client, const QString& verb);
+    // TCI PTT was granted or released: every client's refusal run ends, for
+    // keyer: logging and the cw text notice alike, so a new over that refuses
+    // a client logs and notices it afresh.
+    void endTciPttRefusalRuns();
+    // How the operator sees a client named: its endpoint, plus its process.
+    QString clientDisplayName(const TciClient* client) const;
     // Stops the CW text this client sent and no one else's (#6187).
     void abortTciCwText(ClientState& client);
     // Reuse the active batch or bind the input captured before queueing.
@@ -565,6 +582,9 @@ private:
         quint64 keyerReleaseGeneration{0};
         // A key-down refused for another client's TCI PTT has been logged.
         bool keyerRefusalLogged{false};
+        // CW text refused for another client's TCI PTT has been logged and
+        // noticed to the operator.
+        bool cwTextRefusalNoticed{false};
         DaxTxAudioPermit pttDaxPermit{DaxTxAudioPermit::blocked()};
         bool pttWantsAudio{false};
         std::optional<DaxTxAudioPermit> ingressDaxPermit;

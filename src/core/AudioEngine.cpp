@@ -9538,8 +9538,11 @@ bool AudioEngine::startTxStream(const QHostAddress& radioAddress, quint16 radioP
                             nextStage, nextAttempt]() {
             if (!m_audioSource) return;
             if (watchdogGen != m_txLifecycleGeneration) return;
-            if (m_audioSource->state() != QAudio::ActiveState) return;
-            if (m_txReceivedAnyBytes) return;
+            if (!TxCaptureHealthTracker::openIsSilent(txCaptureState(m_audioSource->state()),
+                                                      m_txReceivedAnyBytes,
+                                                      txCaptureBufferedBytes())) {
+                return;
+            }
             qCWarning(lcAudio) << "AudioEngine: TX source opened but produced no bytes in 1.5 s — "
                                   "retrying (WASAPI silent open, #2929)"
                                << "rate:" << m_txInputRate
@@ -9548,9 +9551,11 @@ bool AudioEngine::startTxStream(const QHostAddress& radioAddress, quint16 radioP
                                << nextAttempt.rate << "Hz"
                                << AudioFormatNegotiator::toString(nextAttempt.fmt)
                                << nextAttempt.channels << "ch";
-            m_txOpenStage = nextStage;
-            m_txSilentOpenRetryArmed = true;
-            QMetaObject::invokeMethod(this, [this, watchdogAddr, watchdogPort]() {
+            QMetaObject::invokeMethod(this, [this, watchdogGen, watchdogAddr, watchdogPort,
+                                             nextStage]() {
+                if (!m_audioSource || watchdogGen != m_txLifecycleGeneration) return;
+                m_txOpenStage = nextStage;
+                m_txSilentOpenRetryArmed = true;
                 stopTxStream();
                 startTxStream(watchdogAddr, watchdogPort);
             }, Qt::QueuedConnection);
@@ -9558,14 +9563,16 @@ bool AudioEngine::startTxStream(const QHostAddress& radioAddress, quint16 radioP
     } else {
         // Terminal rung. The mic is open and may simply never speak, and until
         // now that end state was completely silent in the logs too: no
-        // watchdog, no warning, a QAudioSource sitting in ActiveState
-        // delivering nothing. Say so once, so the failure is diagnosable
-        // instead of merely inaudible.
+        // watchdog, no warning, a QAudioSource delivering nothing. Say so
+        // once, so the failure is diagnosable instead of merely inaudible.
         const quint64 exhaustedGen = m_txLifecycleGeneration;
         QTimer::singleShot(1500, this, [this, exhaustedGen]() {
             if (!m_audioSource) return;
             if (exhaustedGen != m_txLifecycleGeneration) return;
-            if (m_txReceivedAnyBytes) return;
+            if (!TxCaptureHealthTracker::openProducedNothing(m_txReceivedAnyBytes,
+                                                             txCaptureBufferedBytes())) {
+                return;
+            }
             qCWarning(lcAudio)
                 << "AudioEngine: TX source produced no bytes in 1.5 s and the open "
                    "ladder is exhausted — capture is silent, no retry left (#2929)"
