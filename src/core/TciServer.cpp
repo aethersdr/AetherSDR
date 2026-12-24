@@ -3528,6 +3528,7 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
             return;
         }
         self->m_tciPttClient = socket;
+        self->endTciPttRefusalRuns();
         self->m_tciPttRequest = txRequest;
         self->m_tciPttTrx = request.trx;
         self->m_tciPttWantsAudio = wantsAudio;
@@ -5409,9 +5410,18 @@ void TciServer::rearmKeyedRefusals()
     }
 }
 
+void TciServer::endTciPttRefusalRuns()
+{
+    for (ClientState& state : m_clients) {
+        state.keyerRefusalLogged = false;
+        state.cwTextRefusalNoticed = false;
+    }
+}
+
 void TciServer::clearTciPttClient()
 {
     m_tciPttClient.clear();
+    endTciPttRefusalRuns();
     m_tciPttReleasing = false;
     // A TCI key can end after the last TransmitModel/radio edge has fired.
     rearmKeyedRefusals();
@@ -6551,6 +6561,8 @@ void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRe
         // TCI PTT has one owner: while another client holds it, this client's
         // key-down is refused, as its trx: is, and holds nothing, so its key-up
         // lifts nothing. keyer: has no reply; the refusal is logged once a run.
+        // A run ends when this client next keys, or when TCI PTT is granted or
+        // released (endTciPttRefusalRuns), as the cw text notice run does.
         if (m_tciPttClient && m_tciPttClient != client) {
             if (!state->keyerRefusalLogged) {
                 state->keyerRefusalLogged = true;

@@ -504,8 +504,13 @@ private:
     // TCI PTT has one owner (#8081): true when another client holds it, so
     // this client's cw_macros or cw_msg must not be sent. A refusal is logged,
     // and noticed to the operator, once per run of refusals from the client;
-    // the next text from it that passes this check ends the run.
+    // the next text from it that passes this check ends the run, and so does
+    // TCI PTT being granted or released.
     bool refuseCwTextForTciPtt(TciClient* client, const QString& verb);
+    // TCI PTT was granted or released: every client's refusal run ends, for
+    // keyer: logging and the cw text notice alike, so a new over that refuses
+    // a client logs and notices it afresh.
+    void endTciPttRefusalRuns();
     // How the operator sees a client named: its endpoint, plus its process.
     QString clientDisplayName(const TciClient* client) const;
     // Stops the CW text this client sent and no one else's (#6187).
