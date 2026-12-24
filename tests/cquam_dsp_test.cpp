@@ -302,6 +302,118 @@ void testAcquisitionRangeAndWeakPilot()
            fmt("t=%.2fs offset=%.1f Hz", run.firstPilotLockSec, dsp.carrierOffsetHz()));
 }
 
+// Skywave: the signal plus a delayed copy of itself whose phase drifts.
+std::vector<float> twoPath(const std::vector<float>& iq, double rate, double gain,
+                           double delaySec, double driftHz)
+{
+    const size_t d = static_cast<size_t>(std::lround(delaySec * rate));
+    std::vector<float> out = iq;
+    for (size_t n = d; n < iq.size() / 2; ++n) {
+        const double ph = kTwoPi * driftHz * static_cast<double>(n) / rate;
+        const double c = gain * std::cos(ph);
+        const double s = gain * std::sin(ph);
+        const double I = iq[2 * (n - d)];
+        const double Q = iq[2 * (n - d) + 1];
+        out[2 * n] += static_cast<float>(I * c - Q * s);
+        out[2 * n + 1] += static_cast<float>(I * s + Q * c);
+    }
+    return out;
+}
+
+struct Path {
+    double gain;
+    double delaySec;
+    double driftHz;
+};
+constexpr Path kFadingPaths[] = {
+    {0.7, 0.0005, 0.2}, {0.9, 0.001, 0.5}, {0.9, 0.002, 1.0}, {1.0, 0.001, 0.3}};
+
+// Speech-like programme: a dense, non-harmonic set of tones from 60 Hz to
+// 3 kHz (so the fading products fill the region around 25 Hz, as real audio
+// does) under a syllabic envelope. Tabulated once: it is slow to synthesise.
+double syllabic(double t)
+{
+    static const std::vector<double> table = [] {
+        std::mt19937 rng(5);
+        std::uniform_real_distribution<double> phase(0.0, kTwoPi);
+        std::uniform_real_distribution<double> jitter(0.97, 1.03);
+        std::vector<double> x(48000 * 20, 0.0);
+        for (double hz = 60.0; hz < 3000.0; hz *= 1.09) {
+            const double f = hz * jitter(rng);
+            const double ph = phase(rng);
+            const double a = 1.0 / std::sqrt(1.0 + hz / 300.0);
+            for (size_t n = 0; n < x.size(); ++n) {
+                x[n] += a * std::sin(kTwoPi * f * n / 48000.0 + ph);
+            }
+        }
+        double sq = 0.0;
+        for (const double v : x) {
+            sq += v * v;
+        }
+        const double scale = 0.2 / std::sqrt(sq / x.size());
+        for (size_t n = 0; n < x.size(); ++n) {
+            const double s = n / 48000.0;
+            const double env = 0.6 + 0.4 * std::sin(kTwoPi * 3.7 * s)
+                                         * std::sin(kTwoPi * 0.9 * s + 1.0);
+            x[n] = std::clamp(x[n] * scale * env, -0.48, 0.48);
+        }
+        return x;
+    }();
+    return table[static_cast<size_t>(t * 48000.0) % table.size()];
+}
+
+double lockedSeconds(const std::vector<float>& iq, double rate)
+{
+    CquamDsp dsp(rate);
+    std::vector<float> out;
+    const int frames = static_cast<int>(iq.size() / 2);
+    int locked = 0;
+    for (int pos = 0; pos < frames; pos += 480) {
+        const int n = std::min(480, frames - pos);
+        dsp.process(iq.data() + 2 * static_cast<size_t>(pos), n, out);
+        if (dsp.pilotLocked()) {
+            locked += n;
+        }
+    }
+    return locked / rate;
+}
+
+void testFadingMonoStaysMono()
+{
+    // Selective fading turns a mono carrier's phase into L-R noise, part of it
+    // near 25 Hz. That must not read as a pilot: the false stereo is anti-phase.
+    Program p;
+    p.left = syllabic;
+    p.right = syllabic;
+    p.pilot = 0.0;
+    p.noiseRms = 0.01;
+    for (const Path& path : kFadingPaths) {
+        double locked = 0.0;
+        for (const unsigned seed : {1u, 2u}) {
+            const auto iq = twoPath(modulate(p, 48000.0, 120.0, seed), 48000.0,
+                                    path.gain, path.delaySec, path.driftHz);
+            locked += lockedSeconds(iq, 48000.0);
+        }
+        report("fading mono: no pilot lock", locked == 0.0,
+               fmt("g=%.1f locked %.1f s of 240", path.gain, locked));
+    }
+}
+
+void testFadingStereoStillLocks()
+{
+    // The same paths with a real pilot: a stereo station must still be found.
+    Program p;
+    p.left = syllabic;
+    p.noiseRms = 0.01;
+    for (const Path& path : kFadingPaths) {
+        const auto iq = twoPath(modulate(p, 48000.0, 60.0), 48000.0,
+                                path.gain, path.delaySec, path.driftHz);
+        const double locked = lockedSeconds(iq, 48000.0);
+        report("fading stereo: pilot still found", locked > 0.0,
+               fmt("g=%.1f locked %.1f s of 60", path.gain, locked));
+    }
+}
+
 } // namespace
 
 void testZeroIqAfterLockStaysFinite()
@@ -375,6 +487,8 @@ int main()
     testPinchOffNoSpikes();
     testZeroIqAfterLockStaysFinite();
     testNonFiniteInputRecovers();
+    testFadingMonoStaysMono();
+    testFadingStereoStillLocks();
     std::printf("\n%s (%d failure%s)\n", g_failed ? "FAILED" : "PASSED", g_failed,
                 g_failed == 1 ? "" : "s");
     return g_failed ? 1 : 0;

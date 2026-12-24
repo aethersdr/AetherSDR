@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <numbers>
 
 namespace AetherSDR {
@@ -34,6 +35,9 @@ constexpr double kCarrierTauSec = 0.08;
 
 // Pilot: NRSC/Motorola inject 25 Hz at 4 % of full L-R modulation. Detector
 // bandwidth ≈ 0.4 Hz; lock needs ≥1.5 % for 0.5 s, unlock below 0.8 % for 1 s.
+// The level alone is not enough: selective fading turns a mono carrier's phase
+// into broadband L-R noise that can exceed 1.5 % at 25 Hz. A pilot is a single
+// line, so 25 Hz must also stand clear of the mean of the bins around it.
 constexpr double kPilotHz        = 25.0;
 constexpr double kPilotTauSec    = 0.4;
 constexpr float  kPilotLockOn    = 0.015f;
@@ -41,6 +45,11 @@ constexpr float  kPilotLockOff   = 0.008f;
 constexpr int    kPilotLockTicks   = 50;   // at 100 Hz
 constexpr int    kPilotUnlockTicks = 100;
 constexpr int    kPilotSettleTicks = 50;    // 0.5 s after carrier lock
+constexpr double kPilotClearOn   = 3.0;   // 25 Hz over the neighbour mean
+constexpr double kPilotClearOff  = 1.5;
+constexpr double kPilotBinHz[]   = {kPilotHz, 17.0, 21.0, 29.0, 33.0};
+constexpr double kPilotRate      = 100.0;
+constexpr double kAaCutoffHz     = 30.0;
 
 constexpr double kBlendTauSec  = 0.05;
 constexpr double kMinCos   = 0.4;   // |phase| <= 66°
@@ -118,12 +127,12 @@ void CquamDsp::reset()
     m_lockHoldSamples = 0;
 
     // 4th-order anti-alias ahead of the 240:1 pilot decimation (100 Hz out).
-    m_pilotAa[0] = lowPass(kAudioRate, 30.0, 0.5412);
-    m_pilotAa[1] = lowPass(kAudioRate, 30.0, 1.3066);
-    m_pilotPhaseIdx = 0;
+    m_pilotAa[0] = lowPass(kAudioRate, kAaCutoffHz, 0.5412);
+    m_pilotAa[1] = lowPass(kAudioRate, kAaCutoffHz, 1.3066);
+    m_pilotSample = 0;
     m_pilotDecimCount = 0;
-    m_pilotLp1 = {0.0, 0.0};
-    m_pilotLp2 = {0.0, 0.0};
+    std::fill(std::begin(m_pilotLp1), std::end(m_pilotLp1), std::complex<double>{});
+    std::fill(std::begin(m_pilotLp2), std::end(m_pilotLp2), std::complex<double>{});
     m_pilotHoldTicks = 0;
     m_pilotSettleTicks = 0;
     m_pilotLevel = 0.0f;
@@ -350,31 +359,46 @@ void CquamDsp::updatePilot(double diff)
     }
     m_pilotDecimCount = 0;
 
-    // At 100 Hz the 25 Hz local oscillator is exactly 1, -j, -1, +j.
-    static_assert(kAudioRate / kPilotDecim == 4 * static_cast<int>(kPilotHz),
-                  "pilot LO assumes a 4x decimated rate");
-    static constexpr std::complex<double> kLo[4] = {{1, 0}, {0, -1}, {-1, 0}, {0, 1}};
-    const std::complex<double> mixed = aa * kLo[m_pilotPhaseIdx];
-    m_pilotPhaseIdx = (m_pilotPhaseIdx + 1) & 3;
+    static_assert(kAudioRate / kPilotDecim == static_cast<int>(kPilotRate));
+    static_assert(std::size(kPilotBinHz) == kPilotBins);
+    // Every bin is a whole number of hertz, so one second is a whole number of
+    // cycles and the sample counter can wrap there.
+    const double t = m_pilotSample / kPilotRate;
+    m_pilotSample = (m_pilotSample + 1) % static_cast<int>(kPilotRate);
 
     // Integrate only once the carrier loop has settled in tracking mode:
     // the acquisition transient is a large phase ramp that would otherwise
     // read as a pilot on a mono station.
     if (!m_carrierLocked) {
         m_pilotSettleTicks = 0;
-        m_pilotLp1 = {0.0, 0.0};
-        m_pilotLp2 = {0.0, 0.0};
+        std::fill(std::begin(m_pilotLp1), std::end(m_pilotLp1), std::complex<double>{});
+        std::fill(std::begin(m_pilotLp2), std::end(m_pilotLp2), std::complex<double>{});
     } else if (m_pilotSettleTicks < kPilotSettleTicks) {
         ++m_pilotSettleTicks;
     } else {
-        static const double kA = onePoleCoeff(kPilotTauSec, kAudioRate / static_cast<double>(kPilotDecim));
-        m_pilotLp1 += kA * (mixed - m_pilotLp1);
-        m_pilotLp2 += kA * (m_pilotLp1 - m_pilotLp2);
+        static const double kA = onePoleCoeff(kPilotTauSec, kPilotRate);
+        for (int k = 0; k < kPilotBins; ++k) {
+            const std::complex<double> mixed = aa * std::polar(1.0, -kTwoPi * kPilotBinHz[k] * t);
+            m_pilotLp1[k] += kA * (mixed - m_pilotLp1[k]);
+            m_pilotLp2[k] += kA * (m_pilotLp1[k] - m_pilotLp2[k]);
+        }
     }
-    m_pilotLevel = static_cast<float>(2.0 * std::abs(m_pilotLp2));
 
-    const bool want = m_pilotLocked ? (m_pilotLevel > kPilotLockOff)
-                                    : (m_pilotLevel > kPilotLockOn);
+    // Tone amplitude in a bin, with the anti-alias filter's droop taken out.
+    auto level = [this](int k) {
+        const double droop = std::sqrt(1.0 + std::pow(kPilotBinHz[k] / kAaCutoffHz, 8.0));
+        return 2.0 * std::abs(m_pilotLp2[k]) * droop;
+    };
+    double noise = 0.0;
+    for (int k = 1; k < kPilotBins; ++k) {
+        noise += level(k);
+    }
+    noise /= kPilotBins - 1;
+    m_pilotLevel = static_cast<float>(level(0));
+
+    const bool want = m_pilotLocked
+        ? (m_pilotLevel > kPilotLockOff && m_pilotLevel > kPilotClearOff * noise)
+        : (m_pilotLevel > kPilotLockOn && m_pilotLevel > kPilotClearOn * noise);
     if (want != m_pilotLocked) {
         if (++m_pilotHoldTicks >= (m_pilotLocked ? kPilotUnlockTicks : kPilotLockTicks)) {
             m_pilotLocked = want;

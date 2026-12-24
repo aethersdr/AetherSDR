@@ -2710,6 +2710,7 @@ private:
     bool startCquamFlex(SliceModel* s);
     void stopCquamFlex();
     void deactivateCquam();
+    void endCquamForBandRecall(const QString& panId);
     void setCquamSliceMuted(bool muted);
 
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)

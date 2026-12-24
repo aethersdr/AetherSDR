@@ -86,7 +86,7 @@ AetherSDR can decode C-QUAM AM stereo broadcasts on the computer.
 2. Open the 🔊 audio tab and press **Stereo** (shown only in AM and SAM).
 3. The **ST** badge appears. It lights within a few seconds once the station's 25 Hz stereo pilot is found; until then, and for stations that broadcast in mono, you hear mono.
 
-The slice's filter width sets the audio bandwidth. One slice at a time can use **Stereo**; turning it on for another slice moves it there. Changing the slice to any other mode turns it off.
+The slice's filter width sets the audio bandwidth. One slice at a time can use **Stereo**; turning it on for another slice moves it there. Changing the slice to any other mode turns it off. On a FlexRadio, changing bands turns it off too.
 
 Where the stereo comes from depends on the slice's receiver:
 

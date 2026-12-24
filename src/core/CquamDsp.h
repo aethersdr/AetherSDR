@@ -103,11 +103,13 @@ private:
 
     // Pilot detector (runs at kAudioRate / kPilotDecim = 100 Hz)
     static constexpr int kPilotDecim = 240;
+    // Bin 0 is the pilot; the others measure the L-R noise either side of it.
+    static constexpr int kPilotBins = 5;
     Biquad m_pilotAa[2];
-    int    m_pilotPhaseIdx{0};
+    int    m_pilotSample{0};     // decimated sample count, wraps each second
     int    m_pilotDecimCount{0};
-    std::complex<double> m_pilotLp1{0.0, 0.0};
-    std::complex<double> m_pilotLp2{0.0, 0.0};
+    std::complex<double> m_pilotLp1[kPilotBins]{};
+    std::complex<double> m_pilotLp2[kPilotBins]{};
     int    m_pilotHoldTicks{0};
     int    m_pilotSettleTicks{0};
     float  m_pilotLevel{0.0f};

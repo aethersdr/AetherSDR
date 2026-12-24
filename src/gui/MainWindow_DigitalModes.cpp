@@ -1791,7 +1791,7 @@ bool MainWindow::startCquamFlex(SliceModel* s)
     // and restore mono, leaving the successor's stream and pan binding alone.
     connect(lease.get(), &DaxIqChannelLease::lost, lease.get(), [this] {
         m_cquamIqPan = nullptr;   // not ours to unbind
-        stopCquamFlex();
+        deactivateCquam();        // Stereo and ST show that it stopped
         statusBar()->showMessage(tr("C-QUAM stereo stopped: DAX IQ channel 1 was taken by another use."), 5000);
     }, Qt::QueuedConnection);
     if (!lease->acquire(panId, makeBinder(m_cquamIqPan))) {
@@ -1929,6 +1929,21 @@ void MainWindow::deactivateCquam()
     }
     qCInfo(lcAudio) << "C-QUAM: off for slice" << m_cquamSliceId;
     m_cquamSliceId = -1;
+}
+
+// While decoded audio plays the radio is held at audio_mute=1, and a FLEX saves
+// that into the band slot being left (#4209). Stop first, so the operator's own
+// mute goes out ahead of the band command. A KiwiSDR slice's mute is handled by
+// prepareKiwiSdrBandRecallForPan().
+void MainWindow::endCquamForBandRecall(const QString& panId)
+{
+    if (!m_cquamDemod) {
+        return;
+    }
+    const SliceModel* s = m_radioModel.slice(m_cquamSliceId);
+    if (s && s->panId() == panId) {
+        deactivateCquam();
+    }
 }
 
 // Always cleans up — the cooldown debounce lives in the wfmActivated
