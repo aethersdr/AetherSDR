@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QSignalSpy>
+#include <QTest>
 
 #include <cstdio>
 #include <thread>
@@ -22,6 +23,7 @@ int destroyed = 0;
 int credentials = 0;
 int attempts = 0;
 int failures = 0;
+int connectResult = MOSQ_ERR_SUCCESS;
 
 void expect(bool condition, const char* label)
 {
@@ -64,7 +66,7 @@ int mosquitto_username_pw_set(mosquitto*, const char*, const char* password)
 int mosquitto_connect_async(mosquitto*, const char*, int, int)
 {
     ++attempts;
-    return MOSQ_ERR_SUCCESS;
+    return connectResult;
 }
 
 void mosquitto_disconnect_callback_set(mosquitto*, LIBMOSQ_CB_disconnect) {}
@@ -137,6 +139,19 @@ int main(int argc, char** argv)
     QCoreApplication::sendPostedEvents(&client, QEvent::MetaCall);
     expect(!client.isConnected() && connected.count() == 1 && messages.isEmpty(),
            "Off retires queued connection and message callbacks");
+
+    connectResult = MOSQ_ERR_EAI;
+    for (int failed = 1; failed <= 40; ++failed) {
+        client.connectToBroker(host, 1883, user, password);
+        const int before = attempts;
+        QTest::qWait(20);
+        if (attempts != before) {
+            std::fprintf(stderr, "retried at once after %d failed connects\n", failed);
+            expect(false, "repeated connect failures keep the reconnect delay");
+            break;
+        }
+    }
+    client.disconnect();
 
     return failures == 0 ? 0 : 1;
 }

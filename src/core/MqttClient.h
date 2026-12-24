@@ -50,6 +50,8 @@ private:
     static void onMessage(struct mosquitto* mosq, void* obj,
                           const struct mosquitto_message* msg);
 
+    int nextReconnectDelayMs();
+
     mosquitto* m_mosq{nullptr};
     // Only callbacks from the current broker transport may publish state or retry.
     std::atomic<quint64> m_transportGeneration{0};

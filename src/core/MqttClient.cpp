@@ -144,9 +144,7 @@ void MqttClient::connectToBroker(const QString& host, quint16 port,
     if (rc != MOSQ_ERR_SUCCESS && rc != MOSQ_ERR_CONN_PENDING) {
         qCWarning(lcMqtt) << "MqttClient: connect failed:" << mosquitto_strerror(rc);
         emit connectionError(QString("Connect failed: %1").arg(mosquitto_strerror(rc)));
-        int delay = qMin(kInitialReconnectMs * (1 << m_reconnectAttempts), kMaxReconnectMs);
-        m_reconnectAttempts++;
-        m_reconnectTimer.start(delay);
+        m_reconnectTimer.start(nextReconnectDelayMs());
         return;
     }
 
@@ -286,6 +284,12 @@ void MqttClient::publish(const QString& topic, const QByteArray& payload)
 // ── Static callbacks (called from mosquitto's network thread) ────────────
 
 #ifdef HAVE_MQTT
+int MqttClient::nextReconnectDelayMs()
+{
+    const int doublings = qMin(m_reconnectAttempts++, 4);
+    return qMin(kInitialReconnectMs * (1 << doublings), kMaxReconnectMs);
+}
+
 void MqttClient::onConnect(struct mosquitto*, void* obj, int rc)
 {
     auto* self = static_cast<MqttClient*>(obj);
@@ -327,9 +331,7 @@ void MqttClient::onDisconnect(struct mosquitto*, void* obj, int rc)
             emit self->disconnected();
             if (rc != 0) {
                 // Unexpected disconnect — schedule reconnect
-                int delay = qMin(self->kInitialReconnectMs * (1 << self->m_reconnectAttempts),
-                                 self->kMaxReconnectMs);
-                self->m_reconnectAttempts++;
+                const int delay = self->nextReconnectDelayMs();
                 self->m_reconnectTimer.start(delay);
                 qCDebug(lcMqtt) << "MqttClient: reconnecting in" << delay << "ms";
             }
