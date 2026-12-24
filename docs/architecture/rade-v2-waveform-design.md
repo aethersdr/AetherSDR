@@ -1653,16 +1653,29 @@ quality-of-service class.
     frame out of the upsampler is 958 samples, not 960, so that tick was 2 samples short. That hole is
     under 0.1 ms. The larger problem was the missing margin: in the test, microphone audio 15 ms late
     cut three or four more ticks short.
-  - **Fix.** The first frame waits six ticks (32 ms) after it is queued. In the test that covers audio
-    up to 20 ms late, in microphone blocks of 5, 10, 20 or 40 ms. The logged lead-in is longer, because it also counts the time to produce that frame.
-    The signal and its tail are 32 ms later. An over released before the wait ends sends its tail at once.
-    Lead-in and holes are counted separately, and the log has one line per over.
-  - **Limits.** Larger blocks that do not divide into 40 ms use up part of the wait. In a 4 s unit-test
-    probe (not a committed test), 75 ms blocks gave one hole with no lateness, 50 ms blocks one at
-    5 ms late, and 60 ms blocks one at 15 ms late. The block sizes that real Linux and Bluetooth
-    microphones deliver have not been measured. Slow clock drift over an over of several minutes is
-    not covered either.
-  - **On the radio** (same radio and firmware, Windows, sole client, 50.200 MHz, 5 W set):
+  - **Fix.** The first frame waits after it is queued: first six ticks (32 ms), now nine (48 ms), for
+    the Linux microphone blocks below. The logged lead-in is longer, because it also counts the time
+    to produce that frame. The signal and its tail are 48 ms later. An over released before the wait
+    ends sends its tail at once. Lead-in and holes are counted separately, and the log has one line
+    per over, with a warning if the over had no microphone audio.
+  - **Microphone blocks on Linux** (PipeWire 1.4.2, six USB inputs, Qt 6.12): 21.33 ms on every input.
+    One read came about 24 ms late while the machine was compiling. When another program records from
+    the same microphone and asks for more, blocks become 42.67 ms. Neither size divides into 40 ms, so
+    both use up part of the wait.
+  - **First lateness that leaves a hole**, in 5 s simulated overs, tried in 5 ms steps up to 25 ms:
+
+    | block | 32 ms wait | 48 ms wait (used) | 64 ms wait |
+    |---|---|---|---|
+    | 10 and 20 ms | none | none | none |
+    | 21.33 ms | 15 ms | none | not reported |
+    | 42.67 ms | 0 ms | 10 ms | 25 ms |
+
+    64 ms was not chosen because it delays every over further.
+  - **Limits.** With 42.67 ms blocks, 10 ms of lateness still leaves a hole. Bluetooth microphones,
+    built-in laptop microphones and a real PulseAudio daemon have not been measured. Slow clock drift
+    over an over of several minutes is not covered.
+  - **On the radio, with the 32 ms wait** (same radio and firmware, Windows, sole client, 50.200 MHz,
+    5 W set). The 48 ms wait has not been on the radio:
 
     | over | ticks sent | holes | lead-in ticks | send failures | forward power |
     |---|---|---|---|---|---|
@@ -1760,7 +1773,7 @@ a radio driver that already knows about RADE.
 | `flex_waveform_provider_test` | R7: all six stream ids parsed from the `create` reply; partial and garbage replies refused |
 | `flex_waveform_session_test` | The wire sequence through `FlexBackend`'s seam; a refused create retried, retries running out, and a close during them; a half-finished registration taken back; a close with the create unanswered; the refusals that keep a malformed spec off the wire, a reply that lands after the session closed, and a backend destroyed with a session open |
 | `resampler_flush_test` | T9: `flush()` recovers the tail `process()` never emits, is idempotent and terminal, and `reset()` restores use |
-| `rade_v2_engine_test` | The codec core, mutation-checked: the ≥ 15 dB X2 separation (§7.1b), the callsign end to end (coded BER 0.000), D1, D2, the text reset on sync loss and after an over (§9.2), and overs with no holes when microphone audio in 5 to 40 ms blocks is up to 20 ms late (§10.26) |
+| `rade_v2_engine_test` | The codec core, mutation-checked: the ≥ 15 dB X2 separation (§7.1b), the callsign end to end (coded BER 0.000), D1, D2, the text reset on sync loss and after an over (§9.2), and overs with no holes when microphone audio is up to 25 ms late in blocks of 5 to 40 ms, and up to 5 ms late in 42.7 ms blocks (§10.26) |
 | `rade_v2_codec_test` | The vendored codec: opens in V2 mode, buffer sizes, the EOO API, modulate and demodulate |
 | `rade_v2_seam_test` | `RadeV2Controller` wired as `MainWindow` wires it: microphone audio crosses the thread boundary to the wire; the tail is emitted before the transmitter is released; the unkey is not announced while the tail is queued |
 | `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; when `RAD2` takes the microphone and gives it back; a refused registration is reported; `RAD2` registers while D-STAR runs. T13: seven forced-unkey paths (interlock, inhibit, disconnect, time-out, stop, emergency stop, producer abort), each mid-over and with the unkey already held, and keying again straight after an interlock. T14, T15, T16, and the registered filter for a slice created in `RAD2` (R3). S2, slices already in `RAD2` when registration completes, and the no-data report (§9.6) |
@@ -1826,8 +1839,7 @@ changes, and it is not evidence for or against a build change.
 13. **Done:** V2 with `AETHER_SHARED_CORE=ON`, built and tested by hand on Linux (§17). The scheduled
     sanitizer jobs use that combination, with sanitizers on, which has not been tried. They do not run on
     PRs.
-14. **macOS built again after the V1 deletion.** The deletion is done (§14), and Windows and Linux have
-    been built with V2 on and off since (§17).
+14. **Done:** macOS built again after the V1 deletion, in CI with V2 on (§17).
 15. **Installer, AppImage, Flatpak and DMG sizes** (§17).
 16. **Done:** the voice keyer and TCI disconnect unkeys abort instead of waiting (§9), each with a test.
 17. **The `docs/agents/backends.md` checklist**, item by item on the merge base and the head, with any
@@ -1991,7 +2003,7 @@ Opus patch, compiled by each platform's compiler and linker.
 |---|---|---|
 | Windows, MSVC | since the deletion: the app builds and 57 of 57 selected tests pass | since the deletion: the app builds and 48 of 48 selected tests pass, with a prebuilt Opus supplied |
 | Linux, GCC 16 | since the deletion: everything builds; full suite, 1,252 of 1,265 pass, 10 skipped, 3 fail | since the deletion, with the system Opus 1.5.2: the app, `aetherd` and the tests build; full suite, 1,246 of 1,259 pass, 10 skipped, the same 3 fail |
-| macOS, Apple Clang | before the deletion: the app built in CI for Apple Silicon; no `RAD2` test run and the app not started. **Not yet run since.** Intel and a DMG: never built | never built without RADE. No macOS job covers it (the only `OFF` job is the Linux system-libraries canary) |
+| macOS, Apple Clang | since the deletion: the app builds in CI for Apple Silicon; no `RAD2` test run and the app not started. Intel and a DMG: never built | never built without RADE. No macOS job covers it (the only `OFF` job is the Linux system-libraries canary) |
 
 - **After the V1 deletion, Windows, 2026-12-24.** "Selected" means the RADE, waveform, audio, DAX,
   transmit and Reporter tests, not the full suite. Each of the deletion's commits builds the app and
@@ -2012,7 +2024,8 @@ Opus patch, compiled by each platform's compiler and linker.
   test programs pass on Windows and 6 on Linux, and the app builds on both.
 - **CI builds V2 by default** (§14). On PR #8146's first run, 2026-12-23, the Linux and Windows jobs
   passed. The macOS job got no runner and never started; `macos-gate` still shows green in that case,
-  so check `check-macos` itself. On the next commit it ran and passed (AppleClang 17, macOS 15). That
+  so check `check-macos` itself. On the next commit it ran and passed (AppleClang 17, macOS 15), and
+  it passed again after the V1 deletion, on `00ecd3223` (2026-12-24, same compiler and system). That
   job builds the app and runs no `RAD2` test.
 - **macOS is still the least tested.** Upstream `rade_c`'s own three-platform CI caught an Apple-linker-only
   failure in its build files (`--whole-archive`, `freedv/rade_c#24`, since fixed). AetherSDR does
