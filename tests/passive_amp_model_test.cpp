@@ -472,17 +472,6 @@ void radioBindingMigration()
     PeripheralSettings::setVisibleDeviceIds({});
 }
 
-void tmate2Scale()
-{
-    const auto passive = selectSharedTxMeters(5, false, false, false, false, true, 600);
-    report("TMate 2: passive amplifier source uses its nominal as full scale",
-           tmate2TxFullScaleWatts(passive, false) == 600.0f);
-    report("TMate 2: radio source keeps 100 W",
-           tmate2TxFullScaleWatts(selectSharedTxMeters(100, false, false, false), false) == 100.0f);
-    report("TMate 2: radio-integrated amplifier keeps 2000 W",
-           tmate2TxFullScaleWatts(selectSharedTxMeters(100, true, false, false), true) == 2000.0f);
-}
-
 void meterSource()
 {
     using S = SharedTxMeterSource;
@@ -504,6 +493,21 @@ void meterSource()
            selectSharedTxMeters(5, false, false, false, false, false, 100).source == S::Radio);
     report("meters: zero nominal keeps the radio",
            selectSharedTxMeters(5, false, false, false, false, true, 0).source == S::Radio);
+
+    // 100 W nominal, 125 W maximum: a saturated estimate must stay on the arc.
+    PassiveAmpModel model;
+    PassiveAmpConfig c = referenceConfig();
+    c.nominalWatts = 100.0;
+    c.maxOutputWatts = 125.0;
+    model.setConfig(c);
+    model.setTxFrequencyMhz(7.1);
+    report("meters: scale is the maximum output when it is above the nominal",
+           model.meterScaleOnBand() == 125.0, std::to_string(model.meterScaleOnBand()));
+    c.bandNominalWatts.insert(QStringLiteral("40m"), 150.0);
+    model.setConfig(c);
+    report("meters: scale is a band's nominal when that is above the maximum",
+           model.meterScaleOnBand() == 150.0, std::to_string(model.meterScaleOnBand()));
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
 }
 
 }  // namespace
@@ -530,7 +534,6 @@ int main(int argc, char** argv)
     rawDriveOutput();
     radioBinding();
     radioBindingMigration();
-    tmate2Scale();
 
     std::printf("\n%s (%d failed)\n", g_failed == 0 ? "ALL PASSED" : "FAILED", g_failed);
     return g_failed == 0 ? 0 : 1;

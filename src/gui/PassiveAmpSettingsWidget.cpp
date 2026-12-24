@@ -14,6 +14,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QStringList>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -92,9 +93,12 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
 
     auto* intro = new QLabel(tr(
         "An amplifier with no data link. AetherSDR estimates its output from the radio's "
-        "forward power and the gain below, and shows it on the TX meters. The reading "
-        "looks like any other; its tooltip and spoken description say it is estimated. "
-        "Nothing here changes what the radio transmits."), this);
+        "forward power and the gain below, and shows it on the TX meters. Nothing here "
+        "changes what the radio transmits.\n\n"
+        "The estimate cannot detect a faulty, bypassed, standby or tripped amplifier, a wrong "
+        "band filter or a failed antenna: it keeps showing a normal reading. An inline meter "
+        "after the amplifier shows them."), this);
+    intro->setObjectName(QStringLiteral("passiveAmpIntro"));
     intro->setWordWrap(true);
     vbox->addWidget(intro);
 
@@ -178,6 +182,13 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
     grid->setHorizontalSpacing(12);
     grid->setVerticalSpacing(4);
     int bandRow = 0;
+    const QStringList headers{tr("Band covered"), tr("Gain"), tr("Nominal output")};
+    for (int column = 0; column < headers.size(); ++column) {
+        auto* header = new QLabel(headers.at(column), bands);
+        header->setObjectName(QStringLiteral("passiveAmpBandHeader_%1").arg(column));
+        grid->addWidget(header, bandRow, column);
+    }
+    ++bandRow;
     for (const QString& band : passiveAmpBandKeys()) {
         auto* covered = new QCheckBox(band, bands);
         covered->setObjectName(QStringLiteral("passiveAmpCovered_%1").arg(band));
