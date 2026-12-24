@@ -547,7 +547,7 @@ int main()
     // the same call the suppressed branch makes -- and the cursor is the shipped
     // one. What the test supplies is the watchdog's expiry condition: advance
     // iff the endpoint has not been proven to deliver. (The engine's own
-    // `if (m_txReceivedAnyBytes) return;` sits in a Qt timer lambda inside
+    // `openIsSilent()` check sits in a Qt timer lambda inside
     // Q_OS_WIN and is not reachable from a headless binary; this pins the two
     // rules it composes, not the lambda itself.)
     {
