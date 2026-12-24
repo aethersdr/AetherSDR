@@ -4,10 +4,15 @@
 #include "core/RttyDecoder.h"
 #include "core/backends/sim/NoiseMixer.h"
 #include "models/RttyRxModel.h"
+#ifdef HAVE_ONNX
+#include "models/DeepRttyRxBackend.h"
+#endif
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QEvent>
+#include <QCryptographicHash>
+#include <QFile>
 #include <QThread>
 
 #include <algorithm>
@@ -150,6 +155,20 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "no receive decoder named %s\n", qPrintable(backend));
         return 1;
     }
+    const bool deep = backend == QLatin1String("deeprtty");
+#ifdef HAVE_ONNX
+    // The backend downloads a missing or different model, so the test runs only with the pinned
+    // one in place: AETHER_DEEPRTTY_MODEL_DIR names the folder that holds it.
+    if (deep) {
+        QFile model(DeepRttyRxBackend::modelPath());
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        if (!model.open(QIODevice::ReadOnly) || !hash.addData(&model)
+            || hash.result().toHex() != DeepRttyRxBackend::modelSha256()) {
+            std::fprintf(stderr, "SKIP: %s is not the pinned DeepRTTY model\n", qPrintable(model.fileName()));
+            return 77;
+        }
+    }
+#endif
 
     for (int rate : demoOnly ? std::vector<int>{} : std::vector<int>{24000, 48000}) {
         for (PcmLayout layout : {PcmLayout::Mono, PcmLayout::Stereo}) {
@@ -185,11 +204,15 @@ int main(int argc, char** argv)
         const bool inTree = backend == QLatin1String("aethersdr");
         const int tailBlocks = inTree ? 0 : 1;
         // White noise the decoder still copies through, and white noise it does not: fldigi
-        // still copies this station at the in-tree decoder's -3 dB.
-        const double noisyDb = inTree ? -10.0 : -6.0;
-        const double buriedDb = inTree ? -3.0 : 1.0;
+        // still copies this station at the in-tree decoder's -3 dB, and DeepRTTY at fldigi's 1 dB
+        // (measured here: every letter to 1 dB, 18 stray ones at 9 dB).
+        const double noisyDb = inTree ? -10.0 : deep ? 0.0 : -6.0;
+        const double confidenceDrop = deep ? 0.02 : 0.05;   // DeepRTTY stays surer of noisy letters
+        const double buriedDb = inTree ? -3.0 : deep ? 9.0 : 1.0;
         // A carrier already on at the start: fldigi's filters filling up can print one character.
         const int startChars = inTree ? 0 : 1;
+        // DeepRTTY's text and LOCKED come up to 2.5 s late, so its runs end with 3 s of silence.
+        const double lateSeconds = deep ? 3.0 : 0.0;
         struct DemoRun {
             bool copied = false;
             int chars = 0;
@@ -226,7 +249,8 @@ int main(int argc, char** argv)
             return pcm;
         };
         auto silence = [](double seconds) { return QVector<float>(static_cast<qsizetype>(seconds * 24000), 0.0f); };
-        auto decode = [&](const QVector<float>& pcm, bool rev) {
+        auto decode = [&](const QVector<float>& input, bool rev) {
+            const QVector<float> pcm = input + silence(lateSeconds);
             RttyRxModel demo;
             demo.selectBackend(backend);
             QString text;
@@ -264,6 +288,15 @@ int main(int argc, char** argv)
             demo.setReversePolarity(rev);
             demo.start();
             QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+            // The model check and load run on timers; "Listening" is the first state after them.
+            if (deep) {
+                QElapsedTimer loading;
+                loading.start();
+                while (!demo.status().startsWith(QStringLiteral("Listening")) && loading.elapsed() < 20000) {
+                    QCoreApplication::processEvents();
+                    QThread::msleep(2);
+                }
+            }
             // Paced by the decoder's own readings: a neutral one from start() (delivered just
             // above), another when the first block arrives (a new source), then one per 12000
             // samples processed, and every run is a whole number of those. Half a second at a
@@ -320,9 +353,9 @@ int main(int argc, char** argv)
         check(clean.maxLevel > 0.9f, "clean demo station: the level bar is nearly full");
         // The demo's own seeded white noise against the station at its default -16 dB.
         const DemoRun noisy = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, false, noisyDb);
-        check(noisy.copied && noisy.sumConf / noisy.chars < clean.sumConf / clean.chars - 0.05,
+        check(noisy.copied && noisy.sumConf / noisy.chars < clean.sumConf / clean.chars - confidenceDrop,
               "demo station in white noise the decoder can take: still copies, the average confidence falls");
-        if (!inTree) {
+        if (backend == QLatin1String("fldigi")) {
             // fldigi's letters are scored in the middle of each bit. Measured here: 61 of 62 green
             // (the other is a stray one at the start); over the 0.4 bit before the reading point, 53.
             const DemoRun light = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, false, -8.0);
@@ -333,6 +366,101 @@ int main(int argc, char** argv)
             const DemoRun wrongRev = run({NoiseMixer::Channel::RttyReversed, NoiseMixer::Channel::White}, 2125, 2295, false, -6.0);
             check(!wrongRev.copied && wrongRev.ticks > 0 && wrongRev.lockedTicks <= 3,
                   "demo RTTY reversed in white noise, REV off: gibberish, and LOCKED almost never");
+        }
+        if (deep) {
+            // A restart costs a whole window of text: the values the pane repeats on every refresh
+            // and the unshift setting must not cause one, a new Mark must.
+            RttyRxModel running;
+            running.selectBackend(backend);
+            const auto listening = [&] { return running.status().startsWith(QStringLiteral("Listening")); };
+            bool decoding = false;
+            int restarts = 0;
+            QObject::connect(&running, &RttyRxModel::statusChanged, &app, [&] {
+                if (listening() && decoding) { ++restarts; }
+                decoding = running.isRunning() && running.status().isEmpty();
+            });
+            DecoderPcmAdapter runningAdapter;
+            runningAdapter.selectRoute(DecoderPcmAdapter::RouteLane::NativeSlice, 11);
+            PcmProducer runningProducer;
+            runningProducer.start(PcmPurpose::Slice, 11, {24000, PcmLayout::Mono});
+            running.start();
+            const auto settle = [&](const std::function<bool()>& done) {
+                QElapsedTimer waiting;
+                waiting.start();
+                while (!done() && waiting.elapsed() < 20000) {
+                    QCoreApplication::processEvents();
+                    QThread::msleep(2);
+                }
+                return done();
+            };
+            settle(listening);
+            const QVector<float> station = mix({NoiseMixer::Channel::Rtty}, 2125, 2295, 25.0);
+            int letters = 0;
+            QObject::connect(&running, &RttyRxModel::textDecoded, &app, [&] { ++letters; });
+            int readings = 0;
+            QObject::connect(&running, &RttyRxModel::statsUpdated, &app, [&] { ++readings; });
+            const auto feedSeconds = [&](double from, double to) {
+                for (int block = static_cast<int>(from * 2); block < static_cast<int>(to * 2); ++block) {
+                    const int before = readings;
+                    feed(running, runningAdapter, runningProducer, station.mid(block * 12000, 12000), 1);
+                    settle([&] { return readings > before; });
+                }
+            };
+            feedSeconds(0.0, 7.5);
+            const bool started = settle([&] { return decoding; });
+            running.setMarkFreqHz(2125);
+            running.setShiftHz(170);
+            running.setBaudRate(45.45f);
+            running.setReversePolarity(false);
+            running.setBackendOptions(backend, {{QStringLiteral("interval"), 1}, {QStringLiteral("unshiftOnSpace"), false}});
+            feedSeconds(7.5, 8.5);
+            check(started && restarts == 0, "unchanged tones and a new unshift setting do not restart it");
+            running.setMarkFreqHz(2150);
+            feedSeconds(8.5, 9.0);
+            check(settle([&] { return restarts == 1; }), "a new Mark restarts it");
+            running.setMarkFreqHz(2125);
+            feedSeconds(9.0, 17.0);
+            settle([&] { return decoding; });
+            running.setReversePolarity(true);
+            feedSeconds(17.0, 17.5);
+            check(settle([&] { return restarts == 2; }), "a new REV restarts it");
+            // The station still sends 45.45 Bd, 170 Hz: only the settings are ones it cannot decode.
+            running.setReversePolarity(false);
+            for (const auto& [baud, shift] : {std::pair{75.0f, 170}, std::pair{45.45f, 200}}) {
+                running.setBaudRate(baud);
+                running.setShiftHz(shift);
+                feedSeconds(17.0, 17.5);
+                letters = 0;
+                feedSeconds(17.5, 25.0);
+                check(running.status().contains(QStringLiteral("45.45 Bd, 170 Hz only")) && letters == 0,
+                      baud > 50.0f ? "75 Bd: says it cannot decode that, and prints nothing"
+                                   : "200 Hz shift: says it cannot decode that, and prints nothing");
+            }
+            running.stop();
+
+            // A station that pauses sends LTRS (CONSTRUCTED, 16.5 s): nothing to print, a clean signal.
+            const QVector<float> pause = signal(24000, PcmLayout::Mono, QVector<int>(100, 31), false, 2125, 2295);
+            const DemoRun idle = decode(pause, false);
+            int idleReadings = 0;
+            int idleLocked = 0;
+            for (size_t k = 2; k < idle.series.size(); ++k) {
+                const double seconds = (static_cast<double>(k) - 1.0) * 0.5;
+                if (seconds >= 9.0 && seconds <= 16.0) {
+                    ++idleReadings;
+                    idleLocked += idle.series[k].first && idle.series[k].second > 0.9f ? 1 : 0;
+                }
+            }
+            check(idle.chars == 0 && idleReadings == 15 && idleLocked == idleReadings,
+                  "a station that only sends idle characters: no text, LOCKED and the level nearly full");
+            const DemoRun idleWrongRev = decode(pause, true);
+            check(idleWrongRev.chars <= 3 && !idleWrongRev.everLocked, "idle characters with the wrong REV: LOCKED never");
+
+            const DemoRun wrongRev = run({NoiseMixer::Channel::RttyReversed, NoiseMixer::Channel::White}, 2125, 2295, false, -6.0);
+            check(!wrongRev.copied && wrongRev.chars <= 3 && !wrongRev.everLocked,
+                  "demo RTTY reversed in white noise, REV off: next to no text, LOCKED never");
+            // Measured here at 5 dB: 64 characters, 30 of them green, a mean score of 0.79.
+            const DemoRun poor = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, false, 5.0);
+            check(!poor.copied && poor.chars > 40 && !poor.everLocked, "demo station in heavy noise: a poor copy prints text, LOCKED never");
         }
         const DemoRun buried = run({NoiseMixer::Channel::Rtty, NoiseMixer::Channel::White}, 2125, 2295, false, buriedDb);
         check(!buried.copied && !buried.everLocked && buried.maxLevel < 0.5f,
@@ -357,7 +485,7 @@ int main(int argc, char** argv)
         }
         const DemoRun copyThenNoise = decode(mix({NoiseMixer::Channel::RttyReversed}, 2125, 2295, 14.0) + silence(3.0)
                                                  + mix({NoiseMixer::Channel::White}, 2125, 2295, 3.0), true);
-        check(copyThenNoise.copied && copyThenNoise.everLocked && !lockedAfter(copyThenNoise, 17.0),
+        check(copyThenNoise.copied && copyThenNoise.everLocked && !lockedAfter(copyThenNoise, 17.0 + lateSeconds),
               "the reversed station copied with REV on, 3 s of silence, then noise only: LOCKED while it copies, never on the noise");
         const DemoRun stopped = run({NoiseMixer::Channel::Rtty}, 2125, 2295, false, 0.0, 3.0);
         check(stopped.copied && stopped.everLocked && !stopped.lastLocked && stopped.lastLevel == 0.0f,

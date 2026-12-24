@@ -72,9 +72,15 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
 
-    check(RttyRxModel::availableBackends()
-              == QStringList({QStringLiteral("aethersdr"), QStringLiteral("fldigi")}),
-          "the catalog lists the in-tree decoder first, then fldigi");
+    QStringList catalog{QStringLiteral("aethersdr"), QStringLiteral("fldigi")};
+#ifdef HAVE_ONNX
+    catalog.append(QStringLiteral("deeprtty"));
+#endif
+    check(RttyRxModel::availableBackends() == catalog,
+          "the catalog lists the in-tree decoder first, then fldigi, then DeepRTTY where ONNX Runtime is built in");
+    check(RttyRxModel::hasSnr(QStringLiteral("aethersdr")) && RttyRxModel::hasSnr(QStringLiteral("fldigi"))
+              && !RttyRxModel::hasSnr(QStringLiteral("deeprtty")),
+          "only DeepRTTY has no SNR figure");
 
     RttyRxModel model;
     check(model.backendKey() == QStringLiteral("aethersdr"), "the in-tree decoder is named the default");

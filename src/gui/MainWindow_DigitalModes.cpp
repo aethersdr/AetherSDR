@@ -321,6 +321,7 @@ void MainWindow::routeRttyDecoderOutput()
                    &m_rttyDecoder, &RttyRxModel::setReversePolarity);
         disconnect(&m_rttyDecoder, &RttyRxModel::offsetChanged,
                    m_rttyDecoderApplet, &PanadapterApplet::setRttyOffset);
+        m_rttyDecoderApplet->setRttyBackendState({}, {}, {}, false, false);
     }
 
     m_rttyDecoderApplet = target;
@@ -336,8 +337,27 @@ void MainWindow::routeRttyDecoderOutput()
                 &m_rttyDecoder, &RttyRxModel::setReversePolarity);
         connect(&m_rttyDecoder, &RttyRxModel::offsetChanged,
                 m_rttyDecoderApplet, &PanadapterApplet::setRttyOffset);
+        connect(&m_rttyDecoder, &RttyRxModel::statusChanged,
+                this, &MainWindow::refreshRttyRxStatus, Qt::UniqueConnection);
+        refreshRttyRxStatus();
     }
     refreshRttyInputStatus();
+}
+
+void MainWindow::refreshRttyRxStatus()
+{
+    if (m_rttyDecoderApplet) {
+        m_rttyDecoderApplet->setRttyBackendState(m_rttyDecoder.status(), m_rttyDecoder.detail(),
+                                                 m_rttyDecoder.delayNote(), m_rttyDecoder.preparing(),
+                                                 m_rttyDecoder.canRetry());
+    }
+}
+
+void MainWindow::rttyRxModelAction()
+{
+    if (sender() != m_rttyDecoderApplet) { return; }
+    if (m_rttyDecoder.preparing()) { m_rttyDecoder.cancelPreparation(); }
+    else { m_rttyDecoder.retry(); }
 }
 
 void MainWindow::onRttyDecoderMarkChosen(int hz)

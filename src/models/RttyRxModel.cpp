@@ -1,5 +1,8 @@
 #include "RttyRxModel.h"
 #include "FldigiRttyRxBackend.h"
+#ifdef HAVE_ONNX
+#include "DeepRttyRxBackend.h"
+#endif
 #include "core/RttyDecoder.h"
 namespace AetherSDR {
 namespace {
@@ -27,6 +30,9 @@ std::unique_ptr<RttyRxBackend> makeBackend(const QString& key)
 {
     if (key == QLatin1String("aethersdr")) { return std::make_unique<AetherSdrRttyRxBackend>(); }
     if (key == QLatin1String("fldigi")) { return std::make_unique<FldigiRttyRxBackend>(); }
+#ifdef HAVE_ONNX
+    if (key == QLatin1String("deeprtty")) { return std::make_unique<DeepRttyRxBackend>(); }
+#endif
     return {};
 }
 }
@@ -41,10 +47,22 @@ RttyRxModel::~RttyRxModel()
 }
 QStringList RttyRxModel::availableBackends()
 {
-    return {QStringLiteral("aethersdr"), QStringLiteral("fldigi")};
+    QStringList keys{QStringLiteral("aethersdr"), QStringLiteral("fldigi")};
+#ifdef HAVE_ONNX
+    keys.append(QStringLiteral("deeprtty"));
+#endif
+    return keys;
+}
+bool RttyRxModel::hasSnr(const QString& key)
+{
+    return key != QLatin1String("deeprtty");
 }
 QVariantMap RttyRxModel::defaultOptions(const QString& key)
 {
+    if (key == QLatin1String("deeprtty")) {
+        // Seconds between decodes (1, 2 or 4) of the last 6 s.
+        return {{QStringLiteral("interval"), 1}, {QStringLiteral("unshiftOnSpace"), true}};
+    }
     if (key != QLatin1String("fldigi")) { return {}; }
     const FldigiRttyDemod::Settings d;
     return {{QStringLiteral("afc"), d.afc},
@@ -71,6 +89,7 @@ bool RttyRxModel::selectBackend(const QString& key)
     m_backend->setReversePolarity(m_reverse);
     m_backend->setOptions(m_options.value(key));
     bind();
+    emit statusChanged();
     return true;
 }
 void RttyRxModel::setBackendOptions(const QString& key, const QVariantMap& options)
@@ -84,5 +103,6 @@ void RttyRxModel::bind()
     connect(m_backend.get(), &RttyRxBackend::statsUpdated, this, &RttyRxModel::statsUpdated);
     connect(m_backend.get(), &RttyRxBackend::statsReset, this, &RttyRxModel::statsReset);
     connect(m_backend.get(), &RttyRxBackend::offsetChanged, this, &RttyRxModel::offsetChanged);
+    connect(m_backend.get(), &RttyRxBackend::statusChanged, this, &RttyRxModel::statusChanged);
 }
 }
