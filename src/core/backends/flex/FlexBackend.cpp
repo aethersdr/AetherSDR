@@ -122,9 +122,13 @@ FlexBackend::FlexBackend(QObject* parent)
     initializeCommands();
     connect(m_wanSession.get(), &FlexWanSession::starting, this, &IRadioBackend::connectionSessionStarting);
     connect(m_wanSession.get(), &FlexWanSession::connected, this, &IRadioBackend::connected);
+    // The radio reaps a disconnected client's streams itself, so session end
+    // forgets the DAX channel ownership table without emitting removals
+    // (#3305). Consumers re-acquire on their reconnect paths.
     connect(m_wanSession.get(), &FlexWanSession::disconnected, this, [this] {
         retireReceiveData();
         clearExtensionHandles();
+        m_panStream->resetDaxChannelsForDisconnect();
         emit disconnected();
     });
     connect(m_wanSession.get(), &FlexWanSession::errorOccurred, this, &IRadioBackend::connectionError);
@@ -138,6 +142,7 @@ FlexBackend::FlexBackend(QObject* parent)
     connect(m_lanSession.get(), &FlexLanSession::disconnected, this, [this] {
         retireReceiveData();
         clearExtensionHandles();
+        m_panStream->resetDaxChannelsForDisconnect();
         emit disconnected();
     });
     connect(m_lanSession.get(), &FlexLanSession::errorOccurred, this, &IRadioBackend::connectionError);

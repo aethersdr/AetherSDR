@@ -9312,11 +9312,6 @@ void RadioModel::onDisconnected()
     m_announcedClientConnections.clear();
     m_startupClientConnections.clear();
     m_clientConnectionNoticeTimer.invalidate();
-    // The radio reaps all our streams on TCP disconnect; drop the DAX channel
-    // ownership table without emitting removals (#3305). Consumers re-acquire
-    // on their reconnect re-arm paths.
-    if (m_panStream)
-        m_panStream->resetDaxChannelsForDisconnect();
     emit otherClientsChanged(0, {});
     // Staged objects can be reclaimed on reconnect; their observations belong
     // to the retired session even when the slice id is reused.

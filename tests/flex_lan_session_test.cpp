@@ -4,6 +4,7 @@
 #include "TestSettingsProfile.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/FlexLanSession.h"
+#include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/flex/RadioConnection.h"
 #include "core/backends/flex/WanConnection.h"
 #include "core/backends/sim/SimBackend.h"
@@ -514,6 +515,36 @@ private slots:
         QMetaObject::invokeMethod(wire, [wire] { emit wire->pingRttMeasured(19); }, Qt::BlockingQueuedConnection);
         QTRY_COMPARE(pings.size(), 1);
         QCOMPARE(pings.first().first().toInt(), 19);
+    }
+
+    // #8144: per-session cleanup is the backend's. Session end forgets the DAX
+    // channel ownership table before disconnected() reaches any consumer.
+    void sessionEndForgetsDaxChannels()
+    {
+        const auto check = [](IRadioBackend& backend, PanadapterStream* stream) {
+            QSignalSpy connected(&backend, &IRadioBackend::connected);
+            bool emptyAtDisconnect = false;
+            QObject::connect(&backend, &IRadioBackend::disconnected, &backend,
+                             [stream, &emptyAtDisconnect] {
+                emptyAtDisconnect = stream->daxChannelSnapshot().isEmpty();
+            });
+            backend.connectRadio(demoRequest());
+            QTRY_COMPARE(connected.size(), 1);
+            stream->acquireDaxChannel(1, PanadapterStream::DaxConsumer::Tci);
+            QCOMPARE(stream->daxChannelSnapshot().size(), 1);
+            QSignalSpy ended(&backend, &IRadioBackend::disconnected);
+            backend.disconnectRadio();
+            QTRY_COMPARE(ended.size(), 1);
+            QVERIFY(emptyAtDisconnect);
+        };
+        {
+            FlexBackend backend;
+            check(backend, backend.panStream());
+        }
+        {
+            SimBackend backend;
+            check(backend, backend.panStream());
+        }
     }
 
     void cancelBeforeHandshake()

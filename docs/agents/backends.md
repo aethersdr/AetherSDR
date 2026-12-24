@@ -148,6 +148,9 @@ definitions. WAN keeps its prebound port and uses its own registration path.
 Synthetic transports need no UDP port. TCP ping measurements and UDP telemetry
 stay independent.
 
+Session end also forgets the DAX channel ownership table without emitting
+removals, because the radio reaps the client's streams itself.
+
 Disconnect retires ordinary command admission,
 waits up to two seconds for a sequenced keepalive-disable acknowledgment, then
 removes only the supplied session-owned receive stream and closes TCP. Cleanup

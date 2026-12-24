@@ -126,6 +126,7 @@ SimBackend::SimBackend(QObject* parent) : IRadioBackend(parent)
     connect(m_lanSession.get(), &FlexLanSession::disconnected, this, [this]() {
         m_connected = false;
         m_statusIngress.clearExtensionHandles();
+        m_panStream->resetDaxChannelsForDisconnect();   // as FlexBackend (#3305)
         m_wirePanIds.clear();
         m_pansAwaitingGeometry.clear();
         QMetaObject::invokeMethod(m_signalSource, &SimSignalSource::stop,
@@ -486,6 +487,7 @@ void SimBackend::disconnectRadio(const RadioDisconnectRequest& request)
     if (!m_connected) { return; }
     QMetaObject::invokeMethod(m_signalSource, &SimSignalSource::stop, Qt::QueuedConnection);
     m_connected = false;
+    m_panStream->resetDaxChannelsForDisconnect();
     emit sliceRemoved(kSliceId);
     emit disconnected();
 }
