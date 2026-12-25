@@ -324,7 +324,7 @@ QString RadioModel::rttyInterruptedMessage()
     return tr("The RTTY transmission was ended by another transmit control. Key again to transmit.");
 }
 
-bool RadioModel::stopRttyTransmit()
+bool RadioModel::stopRttyTransmit(const QString& why)
 {
     if (QThread::currentThread() != thread()
         || !m_txCoordinator.hasOtherIntents(m_txOperation, {},
@@ -332,8 +332,44 @@ bool RadioModel::stopRttyTransmit()
         return false;
     }
     // Exclusive (beginTxActivity()), so the operation is the RTTY over's alone.
+    m_rttyEndReason = why;
     requestTransmitStop(m_txOperation);
     return true;
+}
+
+bool RadioModel::afterRttyEnds(std::function<void()> apply, const QString& why)
+{
+    if (m_afterRtty.empty() && !stopRttyTransmit(why)) {
+        return false;
+    }
+    m_afterRtty.push_back(std::move(apply));
+    if (m_interlockState.isEmpty()) {
+        runAfterRtty();   // no interlock reports to wait for
+        return true;
+    }
+    if (m_afterRtty.size() == 1) {
+        // The settled report normally comes within a second of the unkey. If
+        // something else holds transmit, the change goes out as it would have.
+        constexpr int kLimitMs = 1500;
+        QTimer::singleShot(kLimitMs, this, [this, ticket = ++m_afterRttyTicket] {
+            if (ticket == m_afterRttyTicket) {
+                runAfterRtty();
+            }
+        });
+    }
+    return true;
+}
+
+void RadioModel::runAfterRtty()
+{
+    ++m_afterRttyTicket;
+    const QPointer<RadioModel> alive(this);
+    const auto waiting = std::exchange(m_afterRtty, {});
+    for (const std::function<void()>& apply : waiting) {
+        if (alive) {
+            apply();
+        }
+    }
 }
 
 bool RadioModel::endRttyFor(const TxCoordinator::Request* request)
@@ -375,6 +411,7 @@ bool RadioModel::beginTxActivity(TxActivity activity, const TxCoordinator::Reque
                                       QStringLiteral("rtty-waits"));
             return false;
         }
+        m_rttyEndReason.clear();
     } else if (endRttyFor(request)) {
         // The other source is refused as well: the radio returns to receive
         // before it transmits, on a key-down made after the RTTY over ended.
@@ -1633,6 +1670,8 @@ void RadioModel::resetTxOperations()
     m_cwInputSession.fetch_add(1, std::memory_order_release);
     m_cwInputNotBefore = std::chrono::steady_clock::now();
     m_transmitModel.cancelPttRelease();
+    m_afterRtty.clear();
+    ++m_afterRttyTicket;
     m_txCoordinator.reset();
     m_cwxModel.resetDrainWatch();
     m_localTxIntents.clear();

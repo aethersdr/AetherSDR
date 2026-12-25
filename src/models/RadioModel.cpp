@@ -4090,6 +4090,9 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
             emitInterlockNotification(tr("The RTTY transmission was ended by the radio's PTT input."),
                                       QStringLiteral("rtty-interrupted"));
         }
+        if (d.state && !m_afterRtty.empty() && radioReceivingForTransmitDax()) {
+            runAfterRtty();
+        }
         // Emit TX ownership state for title bar indicator
         // txOwnerChanged(otherIsTx, stationName) — true when ANOTHER client has TX
         if (!m_txOwnedByUs) {
@@ -10986,7 +10989,17 @@ void RadioModel::dispatchSliceTune(const SliceTuneRequest& request)
 void RadioModel::dispatchSliceMode(const QString& mode)
 {
     if (SliceModel* source = receiveCommandSource()) {
-        m_backend->setSliceMode(source->sliceId(), mode);
+        const auto apply = [this, target = QPointer<SliceModel>(source), mode] {
+            if (target && m_backend && slice(target->sliceId()) == target) {
+                m_backend->setSliceMode(target->sliceId(), mode);
+            }
+        };
+        const bool leavesRtty = source->isTxSlice() && mode != QLatin1String("RTTY");
+        if ((leavesRtty || transmitSliceChanging())
+            && afterRttyEnds(apply, tr("The transmit slice changed to %1.").arg(mode))) {
+            return;
+        }
+        apply();
     }
 }
 

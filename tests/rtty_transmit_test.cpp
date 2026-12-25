@@ -128,7 +128,20 @@ public:
     void connectRadio(const RadioConnectRequest&) override {}
     void disconnectRadio() override {}
     void setSliceFrequency(int, double) override {}
-    void setSliceMode(int, const QString&) override {}
+    void setSliceMode(int, const QString& mode) override { keyed << "mode:" + mode; }
+    ReceiveDispatch requestTxSlice(int id, bool on, const RadioControlCompletion& = {},
+                                   const RadioControlFence& current = {}) override
+    {
+        if (current && !current()) { return ReceiveDispatch::Unsupported; }
+        keyed << QStringLiteral("tx:%1:%2").arg(id).arg(int(on));
+        return ReceiveDispatch::Dispatched;
+    }
+    ReceiveDispatch requestSliceRemove(int id, const RadioControlCompletion& = {},
+                                       const RadioControlFence& = {}) override
+    {
+        keyed << QStringLiteral("remove:%1").arg(id);
+        return ReceiveDispatch::Dispatched;
+    }
     void setSliceFilter(int, int, int) override {}
     void setSliceAgc(int, const QString&, int) override {}
     void setPanCenter(const QString&, double, PanCenterIntent) override {}
@@ -740,6 +753,90 @@ void radioPttInput()
     }
 }
 
+// A new transmit slice or mode sent while the radio is still keyed takes the end
+// of the transmission with it. The change waits until the radio is in receive.
+void theTransmitSliceChangesOnlyInReceive()
+{
+    struct Row { const char* name; std::function<void(Over&)> act; const char* command; const char* says; };
+    const Row rows[] = {
+        {"transmit moved to another slice", [](Over& o) { o.radio.slice(1)->setTxSlice(true); }, "tx:1:1",
+         "The transmit slice changed."},
+        {"another mode", [](Over& o) { o.pane()->setMode(QStringLiteral("USB")); }, "mode:USB",
+         "The transmit slice changed to USB."},
+        {"the transmit slice closed", [](Over& o) { (void)o.radio.removeSlice(0); }, "remove:0",
+         "The transmit slice was closed."},
+    };
+    const auto report = [](Over& o, const char* state) {
+        Access::interlock(o.radio, state, "SW", RecordingBackend::kClient);
+    };
+    for (const Row& row : rows) {
+        Over o;
+        const bool started = o.start();
+        report(o, "TRANSMITTING");
+        o.backend->keyed.clear();
+        row.act(o);
+        check(qPrintable(QStringLiteral("%1: RTTY ends first, at once").arg(row.name)),
+              started && !o.keyed() && !o.model.isTransmitting() && o.backend->keyed == QStringList{"off"},
+              o.backend->keyed.join(','));
+        check(qPrintable(QStringLiteral("%1: the pane says why").arg(row.name)),
+              o.ended == QLatin1String(row.says), o.ended);
+        report(o, "UNKEY_REQUESTED");
+        const bool waited = !o.backend->keyed.contains(row.command) && !o.model.startRefusal().isEmpty();
+        report(o, "READY");
+        check(qPrintable(QStringLiteral("%1: sent once the radio is in receive").arg(row.name)),
+              waited && o.backend->keyed == QStringList({"off", row.command}), o.backend->keyed.join(','));
+    }
+    {
+        Over o;
+        const bool started = o.start();
+        report(o, "TRANSMITTING");
+        o.backend->keyed.clear();
+        o.pane()->setMode(QStringLiteral("USB"));
+        o.pane()->setMode(QStringLiteral("RTTY"));
+        report(o, "READY");
+        check("changes made while waiting keep their order",
+              started && o.backend->keyed == QStringList({"off", "mode:USB", "mode:RTTY"}),
+              o.backend->keyed.join(','));
+        const bool again = o.start();
+        o.model.abort();
+        check("and the next transmission does not repeat the reason", again && o.ended.isEmpty(), o.ended);
+    }
+    {
+        Over o;
+        const bool started = o.start();
+        report(o, "TRANSMITTING");
+        o.backend->keyed.clear();
+        o.radio.slice(1)->setTxSlice(true);
+        const bool held = !o.backend->keyed.contains("tx:1:1");
+        check("a radio that never reports receive gets the change all the same",
+              started && held && waitFor([&o] { return o.backend->keyed.contains("tx:1:1"); }, 2500),
+              o.backend->keyed.join(','));
+    }
+    {
+        Over o;
+        const bool started = o.start();
+        report(o, "TRANSMITTING");
+        o.pane()->setMode(QStringLiteral("LSB"));
+        o.backend->keyed.clear();
+        o.radio.disconnectFromRadio();
+        wait(1700);
+        check("a change still waiting when the session ends is dropped",
+              started && !o.backend->keyed.contains("mode:LSB"), o.backend->keyed.join(','));
+    }
+    {
+        FlexFixture f;
+        const auto mox = f.radio.registerTxProducer();
+        (void)f.radio.requestProducerPttOn(mox.request(), Source::Mox);
+        Access::interlock(f.radio, "TRANSMITTING", "SW", RecordingBackend::kClient);
+        f.backend->keyed.clear();
+        f.radio.slice(1)->setTxSlice(true);
+        f.pane()->setMode(QStringLiteral("USB"));
+        check("without RTTY nothing waits and nothing is stopped",
+              f.backend->keyed == QStringList({"tx:1:1", "mode:USB"})
+                  && f.radio.transmitModel().isTransmitting(), f.backend->keyed.join(','));
+    }
+}
+
 // What reaches the radio: its level is the drive, and the tone it rests on is mark.
 void theSignalFollowsTheSettings()
 {
@@ -840,6 +937,7 @@ int main(int argc, char** argv)
     stopSendAndTxAgain();
     tonesFollowTheReceiver();
     radioPttInput();
+    theTransmitSliceChangesOnlyInReceive();
     theSignalFollowsTheSettings();
     waitsForTheStream();
     theOverBelongsToItsControl();

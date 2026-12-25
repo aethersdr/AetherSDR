@@ -60,6 +60,9 @@ QString RttyTxRoute::startRefusal() const
     if (m_radio.isRadioTransmitting() || m_radio.transmitModel().isTransmitting()) {
         return tr("The radio is already transmitting.");
     }
+    if (m_radio.transmitSliceChanging()) {
+        return tr("The transmit slice is changing.");
+    }
     return {};
 }
 

@@ -290,7 +290,8 @@ void RttyTxModel::onFinished(GeneratedAudioTransmitter::Outcome outcome, const Q
     }
     reportPending();
 
-    const QString why = m_route->keyRefusal().isEmpty() ? reason : m_route->keyRefusal();
+    const QString why = !m_route->keyRefusal().isEmpty() ? m_route->keyRefusal()
+        : !m_radio.rttyEndReason().isEmpty() ? m_radio.rttyEndReason() : reason;
     qCInfo(lcDax).noquote() << "RTTY TX: end"
                             << (outcome == Outcome::Completed ? "completed" : "stopped") << why;
     emit transmittingChanged(false);

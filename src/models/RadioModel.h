@@ -1136,8 +1136,13 @@ public:
     void connectSerialPttInput(SerialPortController* source);
     void abortProducerPtt(const TxCoordinator::Request& request, TransmitModel::PttSource source);
     // An RTTY over shares the transmitter with nothing: any other transmit control
-    // ends it. True when one was on and has been told to unkey (#7814).
-    bool stopRttyTransmit();
+    // ends it. True when one was on and has been told to unkey (#7814). `why` is
+    // for the pane; empty when the control that ended it says so itself.
+    bool stopRttyTransmit(const QString& why = {});
+    QString rttyEndReason() const { return m_rttyEndReason; }
+    // RTTY has been told to unkey, and a change to its transmit slice waits for
+    // the radio to be in receive.
+    bool transmitSliceChanging() const { return !m_afterRtty.empty(); }
     bool requestProducerTune(const TxCoordinator::Request& request, bool on, bool twoTone = false);
     bool requestProducerAtu(const TxCoordinator::Request& request, bool start);
     bool requestProducerAtuBypass(const TxCoordinator::Request& request);
@@ -2687,6 +2692,15 @@ private:
         return intent.isActivity(TxActivity::Mox) || intent.isActivity(TxActivity::Rtty);
     }
     static QString rttyInterruptedMessage();
+    // For a change to the transmit slice: ends an RTTY over and keeps `apply`
+    // until the radio reports receive. Sent before that, the end of the over
+    // would go out on the new slice or in the new mode. False, and `apply` not
+    // kept, when no RTTY is on.
+    bool afterRttyEnds(std::function<void()> apply, const QString& why);
+    void runAfterRtty();
+    std::vector<std::function<void()>> m_afterRtty;
+    quint64 m_afterRttyTicket{0};
+    QString m_rttyEndReason;
     // stopRttyTransmit() for a key-down by `request`, null = the local operator.
     // False for an independent client, which may not interrupt the desktop.
     bool endRttyFor(const TxCoordinator::Request* request);
