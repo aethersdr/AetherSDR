@@ -6285,6 +6285,48 @@ QWidget* RadioSetupDialog::buildAudioTab()
         connectionBox->addWidget(sleepCheck);
     }
 
+    // ── Automatic Network Modulation Input Routing (#7658) ──────────────
+    // Per-radio opt-out stored under the connected radio's RadioSettingsScope.
+    // Dimmed with a stated reason when the connected radio does not declare
+    // networkModulationRouting (never hidden; theme-style-guide §Three-state).
+    {
+        auto* autoModCheck = new QCheckBox(
+            "Automatically select network modulation input (LAN/WLAN)");
+        autoModCheck->setObjectName(QStringLiteral("audioAutoNetworkModInput"));
+        autoModCheck->setAccessibleName(autoModCheck->text());
+        auto applyAutoModState = [this, autoModCheck] {
+            const auto routing = m_model->backendCapabilities().networkModulationRouting;
+            const bool available = m_model->isConnected() && routing.has_value();
+            const QString help = available
+                ? QStringLiteral(
+                    "When connected to this radio while idle, automatically select %1 for "
+                    "DATA OFF MOD (when PC Audio is on) and DATA MOD / active DATA1-3 MOD, "
+                    "and restore original inputs on orderly disconnect. Uncheck to keep "
+                    "physical inputs (MIC/USB/ACC) unchanged for this radio.")
+                      .arg(routing->networkSourceLabel)
+                : QStringLiteral(
+                    "Unavailable: automatic LAN/WLAN modulation input routing applies only "
+                    "when connected to a supported networked Icom radio.");
+            QSignalBlocker blocker(autoModCheck);
+            autoModCheck->setEnabled(available);
+            autoModCheck->setChecked(available ? m_model->autoSelectNetworkModulation() : true);
+            autoModCheck->setToolTip(help);
+            autoModCheck->setAccessibleDescription(help);
+        };
+        applyAutoModState();
+        connect(autoModCheck, &QCheckBox::toggled, this, [this, autoModCheck](bool on) {
+            if (!m_model->setAutoSelectNetworkModulation(on)) {
+                QSignalBlocker blocker(autoModCheck);
+                autoModCheck->setChecked(m_model->autoSelectNetworkModulation());
+            }
+        });
+        connect(m_model, &RadioModel::connectionStateChanged, autoModCheck, applyAutoModState);
+        connect(m_model, &RadioModel::capabilitiesChanged, autoModCheck, applyAutoModState);
+        connect(m_model, &RadioModel::networkModulationRoutingChanged, autoModCheck,
+                applyAutoModState);
+        connectionBox->addWidget(autoModCheck);
+    }
+
     // ── PC Audio Devices ────────────────────────────────────────────────
     auto* pcGroup = new QGroupBox("PC Audio Devices");
     auto* pcLayout = new QVBoxLayout(pcGroup);

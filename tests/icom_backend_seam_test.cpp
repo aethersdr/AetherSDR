@@ -1277,7 +1277,8 @@ void testWfmRefusesTransmit()
           "the receive-only gate never swallows an unkey");
 }
 
-// PC Audio writes DATA OFF MOD only on a click, and OFF restores USB.
+// Before transmitter idle is confirmed, audio.pc.state writes nothing; an
+// operator PC Audio click selects WLAN and OFF restores USB.
 void testPcAudioRestoresUsb()
 {
     const auto writesTo = [](const std::vector<CivFrame>& frames, int item) {
@@ -1301,7 +1302,7 @@ void testPcAudioRestoresUsb()
     Access::sendConnectReadBurst(backend);
     backend.invokeExtension(QStringLiteral("icom"), QStringLiteral("audio.pc.state"), 0, true);
     check(writesTo(Access::issued(backend), 118).empty(),
-          "connect and the PC Audio state publication write nothing to DATA OFF MOD");
+          "without idle-TX confirmation, connect and PC Audio state publication write nothing");
 
     Access::forget(backend);
     backend.invokeExtension(QStringLiteral("icom"), QStringLiteral("audio.pc"), 0, true);

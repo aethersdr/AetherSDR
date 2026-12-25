@@ -128,6 +128,10 @@ Over SmartLink the radio's audio can be Opus-compressed to save bandwidth.
 
 On Linux, GNOME and KDE block only automatic sleep, so choosing **Sleep** from the menu still works. Other desktops, such as Hyprland or Sway, use systemd-logind instead: there, choosing **Sleep** while connected asks for an administrator password, or untick this setting first.
 
+### Automatic network modulation input (LAN/WLAN)
+
+**Automatically select network modulation input (LAN/WLAN)** (on by default, stored per radio) applies when connected to a supported [Networked Icom](./networked-icom.md#pc-audio-and-data-modes) radio and is dimmed on radios that do not use it. While the radio is idle, AetherSDR reads the current modulation sources, selects **WLAN** or **LAN** for **DATA OFF MOD** (when **PC Audio** is on) and **DATA MOD** (or the active **DATA1–3 MOD** variant on dual-receiver models), and restores the original values on orderly disconnect. Uncheck it for a radio that uses a physical **MIC**, **USB** or **ACC** input during network sessions.
+
 ### Recording settings
 
 | Setting | Meaning |

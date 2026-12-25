@@ -3914,7 +3914,7 @@ void MainWindow::applyTxAudioCapabilities(bool connected, const RadioCapabilitie
         audio->applyBackendAudioCapabilities(connected, caps, pcAudioEnabled, address);
     });
     if (connected) {
-        // Observation only: never restore a client setting into DATA OFF MOD.
+        // Publishes client PC Audio state for voice-input routing and advisories.
         m_radioModel.notePcAudioEnabled(pcAudioEnabled);
     }
     // A radio with no command plane has no headphone output: dim the title

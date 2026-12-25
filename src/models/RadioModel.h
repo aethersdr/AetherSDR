@@ -752,15 +752,14 @@ public:
     // operator-issue setters so the change routes through the backend seam.
     bool recallCachedMemory(int index);
     void createAudioStream();
-    // An operator CLICK on the PC Audio button. On an Icom this asks the radio
-    // to switch its voice-mode modulation input, which Principle II permits
-    // because a user action is a request. Nothing else may call it — see
-    // notePcAudioEnabled() for the connect edge.
+    // An operator CLICK on the PC Audio button. On a radio with network
+    // modulation routing this asks the radio to switch its voice-mode input.
     void setPcAudioEnabled(bool on);
-    // The client's PC Audio state, published so the backend can ADVISE on a
-    // mismatch. Writes nothing: Principle III owns DATA OFF MOD to the radio,
-    // so a connect must never replay this client-persisted flag onto it.
+    // Publishes the client's PC Audio state so the backend can decide whether
+    // to select the network voice input and advise on mismatches.
     void notePcAudioEnabled(bool on);
+    bool autoSelectNetworkModulation() const;
+    bool setAutoSelectNetworkModulation(bool enabled);
     bool ensureDaxTxStream(DaxTxRequestReason reason);
     // Await only allocation and radio selection of this input's absent stream.
     // Existing deselected streams require an explicit stream-selection action.
@@ -1769,6 +1768,7 @@ signals:
     void txTimeoutWarning(int secondsLeft);
     void txTimeoutExpired(int afterSeconds, const QString& keyingSource);
     void txTimeoutSettingsChanged();
+    void networkModulationRoutingChanged();
     void txTimeoutLatchChanged(bool latched);
     // Emitted at most once per transmission when the TX filter is measurably
     // removing the operator's transmit audio (#4649). Carries a ready-to-show

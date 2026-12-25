@@ -3,6 +3,7 @@
 #include <QPointer>
 
 #include <QDateTime>
+#include <QEventLoop>
 #include <QHash>
 #include <QHostAddress>
 #include <QHostInfo>
@@ -27,6 +28,7 @@
 #include <span>
 
 #include "core/AppActivity.h"
+#include "core/NetworkModulationSettings.h"
 #include "core/backends/icom/IcomControls.h"
 #include "core/backends/icom/IcomSettings.h"
 #include "core/CtcssTones.h"
@@ -569,6 +571,12 @@ RadioCapabilities IcomCivBackend::capabilities() const
         ? std::optional(RadioCapabilities::TxMonitorControl{})
         : std::nullopt;
     c.lineoutControl = std::nullopt;
+    if (const auto mod = modulationProfileFor(m)) {
+        c.networkModulationRouting = RadioCapabilities::NetworkModulationRoutingControl{
+            modInputChoiceName(*mod, mod->networkOnlyValue)};
+    } else {
+        c.networkModulationRouting = std::nullopt;
+    }
     c.txWaterfallClientFlag = std::nullopt;
 
     if (m_model->hasScope || m_model->isKnown()) {
@@ -894,13 +902,24 @@ void IcomCivBackend::stopAndDestroySession()
     }
 }
 
+void IcomCivBackend::configureSettingsScope(const RadioSettingsScope& scope,
+                                            const RadioSerialIdentity& /*identity*/)
+{
+    m_settingsScope = scope;
+    m_autoModInputEnabled = NetworkModulationSettings::autoSelectEnabled(m_settingsScope);
+}
+
 void IcomCivBackend::connectRadio(const RadioConnectRequest& request)
 {
-    if (m_dualRestoring) {
-        emit connectionError(QStringLiteral("Scope restoration is still completing; connect again after disconnect."));
+    if (m_dualRestoring || m_modRestoring) {
+        emit connectionError(QStringLiteral("Disconnect restoration is still completing; connect again after disconnect."));
         return;
     }
     disconnectRadio();
+
+    if (m_settingsScope.isValid()) {
+        m_autoModInputEnabled = NetworkModulationSettings::autoSelectEnabled(m_settingsScope);
+    }
 
     m_memoryImportSource.clear();
 
@@ -1027,6 +1046,14 @@ void IcomCivBackend::disconnectRadio(const RadioDisconnectRequest& request)
         emit disconnectStatus(tr("Icom standby skipped because the radio's control session could not be verified."));
         disconnectRadio();
         return;
+    }
+
+    const QPointer<IcomCivBackend> alive(this);
+    if (hasOwnedModInputsToRestore()) {
+        (void)restoreModInputsConfirmed();
+        if (!alive || !m_connected) {
+            return;
+        }
     }
 
     m_standbyPhase = StandbyPhase::ReadSetting;
@@ -1157,7 +1184,7 @@ void IcomCivBackend::sendDisconnectSafetyWrites(bool abortCw)
 
 void IcomCivBackend::disconnectRadio()
 {
-    if (m_dualRestoring) { return; }
+    if (m_dualRestoring || m_modRestoring) { return; }
     cancelPendingHostLookup();
     const bool standbyPending = std::exchange(m_standbyPhase, StandbyPhase::Idle) != StandbyPhase::Idle;
     const bool standbyPowerSent = std::exchange(m_standbyPowerSent, false);
@@ -1168,6 +1195,10 @@ void IcomCivBackend::disconnectRadio()
             : tr("Icom standby cancelled before sending the power request.");
     }
     const QPointer<IcomCivBackend> alive(this);
+    if (m_connected && !standbyPowerSent && hasOwnedModInputsToRestore()) {
+        (void)restoreModInputsConfirmed();
+        if (!alive) { return; }
+    }
     if (hasDualReceivers() && m_session && m_session->isConnected() && m_session->isLinkHealthy()
         && m_connected && !m_keyed
         && (!m_dualWrittenPresets.empty() || m_dualWatchOwned)) {
@@ -1222,8 +1253,9 @@ void IcomCivBackend::disconnectRadio()
     m_dualSplit.reset();
     m_dualRequestedTxReceiver.reset();
     m_dualTxFrequencyHz.reset();
-    m_dualModInputs.fill(-1);
     m_dualWatch.reset();
+    resetModInputSessionState();
+    m_pcAudioEnabled.reset();
     m_selectedBand.reset();
     m_confirmedScopeSource.reset();
     m_ic7110RegionMismatchWarned = false;
@@ -1356,6 +1388,7 @@ void IcomCivBackend::sendConnectReadBurst()
     if (profileFor(*m_model).supports(IcomFeature::VfoMode)) {
         queueCoreRead(cmdReadVfoMode(m_session->civAddress()));
     }
+    queueCoreRead(buildFrameSub(m_session->civAddress(), cmd::kControl, control::kPtt));
     queueCoreRead(cmdReadLevel(m_session->civAddress(), level::kRfPower));
     queueCoreRead(cmdReadFunction(m_session->civAddress(), func::kAgc));
 
@@ -1817,6 +1850,7 @@ void IcomCivBackend::onSessionConnected(const QString& deviceName)
     m_lastOutboundCiv.clear();
     m_lastOutboundCivKey.clear();
     m_lastOutboundCivAtMs = 0;
+    resetModInputSessionState();
 
     m_model = &unknownModel();
     publishIdentity(m_session->peerAddress());
@@ -1963,8 +1997,10 @@ void IcomCivBackend::onSessionDisconnected(const QString& reason)
     terminateScheduler(IcomCivScheduler::TerminalOutcome::Cancelled,
                        SchedulerWaiterOutcome::Cancelled);
 
-    m_dataOffModInput = -1;
-    m_dataModInput = -1;
+    if (!m_modRestoring && hasOwnedModInputsToRestore()) {
+        warnUnrestoredModInputs(QStringLiteral("link dropped before restoring"));
+    }
+    resetModInputSessionState();
     m_usbModLevelPercent = -1;
     m_accessoryModLevelPercent = -1;
     m_networkModLevelPercent = -1;
@@ -1972,8 +2008,6 @@ void IcomCivBackend::onSessionDisconnected(const QString& reason)
     m_squelchOnAtZero = false;
     m_squelchOn = false;
     m_pcAudioEnabled.reset();
-    m_dataOffModRestore.reset();
-    m_lastModInputWarning.clear();
     m_gpsSource = -1;
     m_gpsPositionValid = false;
     m_ntpAccess.finish();
@@ -1992,50 +2026,535 @@ void IcomCivBackend::onSessionDisconnected(const QString& reason)
         emit connectionError(reason);
 }
 
+bool IcomCivBackend::transmitterConfirmedIdle() const noexcept
+{
+    return m_pttIdleConfirmed && !m_keyed && !m_tuning && !m_pendingPttIntent.has_value();
+}
+
+int IcomCivBackend::modInputItemForSlot(const ModulationProfile& mod, int slotIndex) const noexcept
+{
+    if (slotIndex == 0) {
+        return mod.dataOffInputItem;
+    }
+    if (hasDualReceivers()) {
+        if (slotIndex >= 1 && slotIndex <= 3 && m_model && profileFor(*m_model).dualReceiver) {
+            return profileFor(*m_model).dualReceiver->dataInputItems[slotIndex - 1];
+        }
+        return -1;
+    }
+    return slotIndex == 1 ? mod.dataInputItem : -1;
+}
+
+QString IcomCivBackend::modInputSlotName(int slotIndex) const
+{
+    if (slotIndex == 0) {
+        return QStringLiteral("DATA OFF MOD");
+    }
+    if (hasDualReceivers() && slotIndex >= 1 && slotIndex <= 3) {
+        return QStringLiteral("DATA%1 MOD").arg(slotIndex);
+    }
+    return QStringLiteral("DATA MOD");
+}
+
+QString IcomCivBackend::modInputChoiceName(const ModulationProfile& mod, int value)
+{
+    for (const ModulationInputChoice& choice : mod.choices) {
+        if (choice.value == value) {
+            return QString::fromUtf8(choice.label.data(),
+                                     static_cast<int>(choice.label.size()));
+        }
+    }
+    return QStringLiteral("unknown(%1)").arg(value);
+}
+
+QString IcomCivBackend::modInputRecoveryHint() const
+{
+    if (hasDualReceivers()) {
+        return QStringLiteral(
+            "Recover on the radio's front panel under MENU > SET > Connectors > MOD Input "
+            "(DATA OFF MOD and DATA1-3 MOD).");
+    }
+    return QStringLiteral(
+        "Recover on the radio's front panel under MENU > SET > Connectors > MOD Input "
+        "(DATA OFF MOD and DATA MOD).");
+}
+
+bool IcomCivBackend::hasOwnedModInputsToRestore() const noexcept
+{
+    const auto mod = currentModulationProfile();
+    if (!mod) {
+        return false;
+    }
+    for (int i = 0; i < static_cast<int>(m_modSlots.size()); ++i) {
+        const ModInputSlot& slot = m_modSlots[static_cast<std::size_t>(i)];
+        if (slot.owned && slot.latchOriginalValue.has_value()
+            && modInputItemForSlot(*mod, i) >= 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void IcomCivBackend::resetModInputSessionState()
+{
+    m_pttIdleConfirmed = false;
+    m_modRestoring = false;
+    m_modRestoreIdleVerified = false;
+    m_modRestoreWritesQueued = false;
+    m_modSlots = {};
+    m_modRestoreExpected = {};
+    m_modRestoreRefusedSlots.clear();
+    m_modRestoreMismatchSlots.clear();
+    m_dataOffModInput = -1;
+    m_dataModInput = -1;
+    m_dualModInputs.fill(-1);
+    m_dataOffModRestore.reset();
+    m_lastModInputWarning.clear();
+}
+
+void IcomCivBackend::maybeRunAutoModInputSetup()
+{
+    if (!m_connected || !m_session || m_modRestoring || m_dualRestoring
+        || m_standbyPhase != StandbyPhase::Idle) {
+        return;
+    }
+    if (!m_autoModInputEnabled || !m_model || !m_model->isKnown()) {
+        return;
+    }
+    const auto mod = currentModulationProfile();
+    if (!mod || !transmitterConfirmedIdle()) {
+        return;
+    }
+    bool queuedAny = false;
+    const auto attemptSlot = [this, &mod, &queuedAny](int slotIndex) {
+        if (slotIndex < 0 || slotIndex >= static_cast<int>(m_modSlots.size())) {
+            return;
+        }
+        const int item = modInputItemForSlot(*mod, slotIndex);
+        if (item < 0) {
+            return;
+        }
+        ModInputSlot& slot = m_modSlots[static_cast<std::size_t>(slotIndex)];
+        if (slot.autoAttempted || slot.currentValue < 0 || slot.pendingWriteValue.has_value()) {
+            return;
+        }
+        slot.autoAttempted = true;
+        if (slot.currentValue == mod->networkOnlyValue) {
+            return;
+        }
+        if (!slot.latchOriginalValue) {
+            slot.latchOriginalValue = slot.currentValue;
+            if (slotIndex == 0) {
+                m_dataOffModRestore = slot.latchOriginalValue;
+            }
+        }
+        slot.owned = true;
+        slot.pendingWriteValue = mod->networkOnlyValue;
+        slot.pendingWriteIsAuto = true;
+        slot.pendingWriteAwaitingAck = true;
+        slot.autoWriteRefused = false;
+        const std::uint8_t addr = m_session->civAddress();
+        const auto write = cmdWriteSetting(addr, item, mod->networkOnlyValue);
+        const std::string key = semanticKey(write);
+        queueWrite(write, key, IcomCivScheduler::Priority::Control, true);
+        queueRead(cmdReadSetting(addr, item), key, IcomCivScheduler::Priority::Control);
+        queuedAny = true;
+    };
+
+    if (m_pcAudioEnabled && *m_pcAudioEnabled) {
+        attemptSlot(0);
+    }
+    if (hasDualReceivers()) {
+        if (m_dualSplit.has_value() && m_receivers[m_dualTxReceiver].modeKnown) {
+            const int activeData = m_receivers[m_dualTxReceiver].data;
+            if (activeData >= 1 && activeData <= 3) {
+                attemptSlot(activeData);
+            }
+        }
+    } else {
+        attemptSlot(1);
+    }
+    if (queuedAny) {
+        pumpCiv(nowMs());
+    }
+}
+
+void IcomCivBackend::handleModInputReply(int slotIndex, std::uint8_t reported,
+                                         IcomCivScheduler::Observation observation)
+{
+    const auto mod = currentModulationProfile();
+    if (!mod || slotIndex < 0 || slotIndex >= static_cast<int>(m_modSlots.size())) {
+        return;
+    }
+    ModInputSlot& slot = m_modSlots[static_cast<std::size_t>(slotIndex)];
+    slot.currentValue = reported;
+    if (hasDualReceivers()) {
+        m_dualModInputs[static_cast<std::size_t>(slotIndex)] = reported;
+        m_dataOffModInput = m_dualModInputs[0];
+        const int active = m_receivers[m_dualTxReceiver].data;
+        m_dataModInput = active > 0 ? m_dualModInputs[static_cast<std::size_t>(active)] : -1;
+    } else if (slotIndex == 0) {
+        m_dataOffModInput = reported;
+    } else if (slotIndex == 1) {
+        m_dataModInput = reported;
+    }
+
+    if (m_modRestoring) {
+        if (m_modRestoreExpected[static_cast<std::size_t>(slotIndex)].has_value()
+            && observation == IcomCivScheduler::Observation::Accepted) {
+            const int expected = *m_modRestoreExpected[static_cast<std::size_t>(slotIndex)];
+            slot.pendingWriteValue.reset();
+            slot.pendingWriteIsAuto = false;
+            slot.pendingWriteAwaitingAck = false;
+            if (reported == expected) {
+                slot.owned = false;
+            } else {
+                m_modRestoreMismatchSlots.insert(slotIndex);
+            }
+            m_modRestoreExpected[static_cast<std::size_t>(slotIndex)].reset();
+        }
+        return;
+    }
+
+    if (slot.pendingWriteValue.has_value()) {
+        const int expected = *slot.pendingWriteValue;
+        const bool completesPending = observation == IcomCivScheduler::Observation::Accepted
+            || !slot.pendingWriteAwaitingAck || reported == expected;
+        if (completesPending) {
+            const bool wasAuto = slot.pendingWriteIsAuto;
+            slot.pendingWriteValue.reset();
+            slot.pendingWriteIsAuto = false;
+            slot.pendingWriteAwaitingAck = false;
+            if (reported == expected) {
+                if (expected != mod->networkOnlyValue) {
+                    slot.owned = false;
+                }
+            } else {
+                slot.owned = false;
+                if (wasAuto) {
+                    slot.latchOriginalValue.reset();
+                    if (slotIndex == 0) {
+                        m_dataOffModRestore.reset();
+                    }
+                    slot.autoWriteRefused = true;
+                }
+                emit configurationWarning(QStringLiteral(
+                    "Icom modulation input: %1 read back as %2 instead of %3. %4")
+                    .arg(modInputSlotName(slotIndex),
+                         modInputChoiceName(*mod, reported),
+                         modInputChoiceName(*mod, expected),
+                         modInputRecoveryHint()));
+            }
+        }
+    } else if (slot.owned && reported != mod->networkOnlyValue) {
+        slot.owned = false;
+        qCInfo(lcIcomLink).noquote()
+            << "modulation input" << modInputSlotName(slotIndex)
+            << "changed externally to" << modInputChoiceName(*mod, reported)
+            << "- relinquishing session ownership";
+    }
+
+    maybeRunAutoModInputSetup();
+    publishPhoneModulationLevel();
+    checkModInput();
+}
+
+void IcomCivBackend::handleModInputAckOrRefusal(const std::string& completedKey, bool accepted)
+{
+    const auto mod = currentModulationProfile();
+    if (!mod || !m_session) {
+        return;
+    }
+    const std::uint8_t addr = m_session->civAddress();
+    for (int i = 0; i < static_cast<int>(m_modSlots.size()); ++i) {
+        const int item = modInputItemForSlot(*mod, i);
+        if (item < 0) {
+            continue;
+        }
+        ModInputSlot& slot = m_modSlots[static_cast<std::size_t>(i)];
+        if (!slot.pendingWriteAwaitingAck) {
+            continue;
+        }
+        const std::string slotKey = semanticKey(cmdReadSetting(addr, item));
+        if (slotKey != completedKey) {
+            continue;
+        }
+        slot.pendingWriteAwaitingAck = false;
+        if (accepted) {
+            return;
+        }
+        const int expected = slot.pendingWriteValue.value_or(mod->networkOnlyValue);
+        const bool wasAuto = slot.pendingWriteIsAuto;
+        slot.pendingWriteValue.reset();
+        slot.pendingWriteIsAuto = false;
+        if (m_modRestoring) {
+            m_modRestoreRefusedSlots.insert(i);
+            m_modRestoreExpected[static_cast<std::size_t>(i)].reset();
+            m_civScheduler.cancelQueued(slotKey);
+            return;
+        }
+        slot.owned = false;
+        if (wasAuto) {
+            slot.latchOriginalValue.reset();
+            if (i == 0) {
+                m_dataOffModRestore.reset();
+            }
+            slot.autoWriteRefused = true;
+        }
+        emit configurationWarning(QStringLiteral(
+            "Icom modulation input: the radio refused setting %1 to %2. %3")
+            .arg(modInputSlotName(i),
+                 modInputChoiceName(*mod, expected),
+                 modInputRecoveryHint()));
+        return;
+    }
+}
+
+void IcomCivBackend::queuePendingModRestoreWrites()
+{
+    if (m_modRestoreWritesQueued || !m_session) {
+        return;
+    }
+    const auto mod = currentModulationProfile();
+    if (!mod) {
+        return;
+    }
+    m_modRestoreWritesQueued = true;
+    const std::uint8_t addr = m_session->civAddress();
+    for (int i = 0; i < static_cast<int>(m_modSlots.size()); ++i) {
+        if (!m_modRestoreExpected[static_cast<std::size_t>(i)].has_value()) {
+            continue;
+        }
+        const int item = modInputItemForSlot(*mod, i);
+        if (item < 0) {
+            m_modRestoreExpected[static_cast<std::size_t>(i)].reset();
+            continue;
+        }
+        const int target = *m_modRestoreExpected[static_cast<std::size_t>(i)];
+        ModInputSlot& slot = m_modSlots[static_cast<std::size_t>(i)];
+        slot.pendingWriteValue = target;
+        slot.pendingWriteIsAuto = false;
+        slot.pendingWriteAwaitingAck = true;
+        const auto write = cmdWriteSetting(addr, item, static_cast<std::uint8_t>(target));
+        const std::string key = semanticKey(write);
+        queueWrite(write, key, IcomCivScheduler::Priority::Operator, true);
+        queueRead(cmdReadSetting(addr, item), key, IcomCivScheduler::Priority::Operator);
+    }
+    pumpCiv(nowMs());
+}
+
+void IcomCivBackend::warnUnrestoredModInputs(const QString& reason, const QStringList& slotNames)
+{
+    const auto mod = currentModulationProfile();
+    if (!mod) {
+        return;
+    }
+    QStringList affected = slotNames;
+    if (affected.isEmpty()) {
+        for (int i = 0; i < static_cast<int>(m_modSlots.size()); ++i) {
+            const ModInputSlot& slot = m_modSlots[static_cast<std::size_t>(i)];
+            if (slot.owned && slot.latchOriginalValue.has_value()
+                && modInputItemForSlot(*mod, i) >= 0) {
+                affected << modInputSlotName(i);
+            }
+        }
+    }
+    if (affected.isEmpty()) {
+        return;
+    }
+    const QString netName = modInputChoiceName(*mod, mod->networkOnlyValue);
+    emit configurationWarning(QStringLiteral(
+        "Icom modulation input: %1 %2 (may remain on %3). %4")
+        .arg(reason, affected.join(QStringLiteral(", ")), netName, modInputRecoveryHint()));
+}
+
+bool IcomCivBackend::restoreModInputsConfirmed()
+{
+    const auto mod = currentModulationProfile();
+    if (!mod) {
+        return true;
+    }
+    QStringList targetNames;
+    std::array<std::optional<int>, 4> targets{};
+    for (int i = 0; i < static_cast<int>(m_modSlots.size()); ++i) {
+        const ModInputSlot& slot = m_modSlots[static_cast<std::size_t>(i)];
+        if (slot.owned && slot.latchOriginalValue.has_value()
+            && modInputItemForSlot(*mod, i) >= 0) {
+            targets[static_cast<std::size_t>(i)] = slot.latchOriginalValue;
+            targetNames << modInputSlotName(i);
+        }
+    }
+    if (targetNames.isEmpty()) {
+        return true;
+    }
+    if (!m_session || !m_connected || m_modRestoring
+        || !m_session->isConnected() || !m_session->isLinkHealthy()) {
+        warnUnrestoredModInputs(QStringLiteral("restore unconfirmed for"), targetNames);
+        for (ModInputSlot& slot : m_modSlots) {
+            slot.owned = false;
+        }
+        return false;
+    }
+
+    const QPointer<IcomCivBackend> alive(this);
+    const auto generation = m_sessionGeneration;
+    m_modRestoring = true;
+    m_modRestoreIdleVerified = false;
+    m_modRestoreWritesQueued = false;
+    m_modRestoreExpected = targets;
+    m_modRestoreRefusedSlots.clear();
+    m_modRestoreMismatchSlots.clear();
+
+    retirePcmStreams();
+    m_session->flushTxAudio();
+    terminateScheduler(IcomCivScheduler::TerminalOutcome::Cancelled,
+                       SchedulerWaiterOutcome::Cancelled);
+
+    const std::uint8_t addr = m_session->civAddress();
+    if (m_keyed || m_tuning || m_pendingPttIntent.has_value()) {
+        m_pttIdleConfirmed = false;
+        if (!m_model->isKnown() || m_model->hasTransmit) {
+            queueWrite(cmdSetPtt(addr, false), "ptt",
+                       IcomCivScheduler::Priority::Emergency, true, false);
+            if (capabilities().hasRadioSideCwKeyer) {
+                queueWrite(cmdAbortCwMessage(addr), "cw.message",
+                           IcomCivScheduler::Priority::Ptt, true, false);
+            }
+        }
+    }
+    qint64 lastPttPollMs = nowMs();
+    queueRead(buildFrameSub(addr, cmd::kControl, control::kPtt), "ptt",
+              IcomCivScheduler::Priority::Operator);
+    pumpCiv(lastPttPollMs);
+
+    QEventLoop loop;
+    QTimer timer;
+    const qint64 deadline = nowMs() + kModRestoreTimeoutMs;
+    QObject::connect(&timer, &QTimer::timeout, &loop,
+        [alive, generation, addr, deadline, &lastPttPollMs, &loop] {
+            if (!alive || alive->m_sessionGeneration != generation
+                || !alive->m_session || !alive->m_session->isLinkHealthy()) {
+                loop.quit();
+                return;
+            }
+            const bool done = std::ranges::all_of(
+                alive->m_modRestoreExpected,
+                [](const std::optional<int>& v) { return !v.has_value(); });
+            if (done || alive->nowMs() >= deadline) {
+                loop.quit();
+                return;
+            }
+            const qint64 now = alive->nowMs();
+            if (!alive->m_modRestoreIdleVerified
+                && !alive->m_civScheduler.hasQueuedOrInFlight("ptt")
+                && now - lastPttPollMs >= kModRestorePttRepollMs) {
+                lastPttPollMs = now;
+                alive->queueRead(buildFrameSub(addr, cmd::kControl, control::kPtt), "ptt",
+                                 IcomCivScheduler::Priority::Operator);
+            }
+            alive->pumpCiv(now);
+        });
+    timer.start(10);
+    loop.exec(QEventLoop::ExcludeUserInputEvents);
+    if (!alive) {
+        return false;
+    }
+
+    m_modRestoring = false;
+    m_modRestoreWritesQueued = false;
+
+    QStringList unconfirmed;
+    for (int i = 0; i < static_cast<int>(m_modSlots.size()); ++i) {
+        if (!targets[static_cast<std::size_t>(i)].has_value()) {
+            continue;
+        }
+        const bool pending = m_modRestoreExpected[static_cast<std::size_t>(i)].has_value();
+        const bool refused = m_modRestoreRefusedSlots.contains(i);
+        const bool mismatched = m_modRestoreMismatchSlots.contains(i);
+        if (pending || refused || mismatched) {
+            unconfirmed << modInputSlotName(i);
+        }
+        m_modSlots[static_cast<std::size_t>(i)].owned = false;
+    }
+    m_modRestoreExpected = {};
+    m_modRestoreRefusedSlots.clear();
+    m_modRestoreMismatchSlots.clear();
+
+    if (!unconfirmed.isEmpty() || m_sessionGeneration != generation) {
+        warnUnrestoredModInputs(
+            m_sessionGeneration != generation
+                ? QStringLiteral("link dropped before restoring")
+                : QStringLiteral("restore unconfirmed for"),
+            unconfirmed.isEmpty() ? targetNames : unconfirmed);
+        return false;
+    }
+    qCInfo(lcIcomLink).noquote()
+        << "restored modulation inputs:" << targetNames.join(QStringLiteral(", "));
+    return true;
+}
+
 void IcomCivBackend::checkModInput()
 {
     const auto mod = currentModulationProfile();
     if (!mod)
         return;
-    const auto name = [&mod](int value) {
-        for (const ModulationInputChoice& choice : mod->choices) {
-            if (choice.value == value) {
-                return QString::fromUtf8(choice.label.data(),
-                                         static_cast<int>(choice.label.size()));
-            }
-        }
-        return QStringLiteral("unknown(%1)").arg(value);
-    };
 
+    const int activeDataSlot = hasDualReceivers() ? m_receivers[m_dualTxReceiver].data : 1;
+    const bool dataOffPending = m_modSlots[0].pendingWriteValue.has_value();
+    const bool dataPending = activeDataSlot >= 1
+        && activeDataSlot < static_cast<int>(m_modSlots.size())
+        && m_modSlots[static_cast<std::size_t>(activeDataSlot)].pendingWriteValue.has_value();
+
+    const QString netName = modInputChoiceName(*mod, mod->networkOnlyValue);
+    bool dataOffWrong = false;
+    bool dataModWrong = false;
     QStringList wrong;
-    if (!m_dataMode && m_pcAudioEnabled && *m_pcAudioEnabled && m_dataOffModInput >= 0
-        && m_dataOffModInput != mod->networkOnlyValue) {
+    if (!m_dataMode && !dataOffPending && m_pcAudioEnabled && *m_pcAudioEnabled
+        && m_dataOffModInput >= 0 && m_dataOffModInput != mod->networkOnlyValue) {
+        dataOffWrong = true;
         wrong << QStringLiteral("PC Audio is on but DATA OFF MOD is %1")
-                     .arg(name(m_dataOffModInput));
+                     .arg(modInputChoiceName(*mod, m_dataOffModInput));
     }
-    if (m_dataMode && m_dataModInput >= 0
+    if (m_dataMode && !dataPending && m_dataModInput >= 0
         && m_dataModInput != mod->networkOnlyValue) {
+        dataModWrong = true;
         const QString variant = hasDualReceivers()
             ? QStringLiteral("DATA%1 MOD").arg(m_receivers[m_dualTxReceiver].data)
             : QStringLiteral("DATA MOD");
         wrong << QStringLiteral("%1 is %2, so network digital audio is ignored")
-                     .arg(variant, name(m_dataModInput));
+                     .arg(variant, modInputChoiceName(*mod, m_dataModInput));
     }
     if (wrong.isEmpty()) {
         m_lastModInputWarning.clear();
         return;
     }
 
-    const QString warning = hasDualReceivers()
-        ? QStringLiteral("Icom modulation input: %1. Select a DATA variant configured for LAN, "
-                         "or change that variant's MOD Input on the radio. "
-                         "PC Audio selects DATA OFF input only.").arg(wrong.join(QStringLiteral(", ")))
-        :
-        QStringLiteral("Icom modulation input: %1. Toggle PC Audio off and on to "
-                       "select it, or set it on the radio's front panel "
-                       "(MENU > SET > Connectors > MOD Input). Check Radio Health "
-                       "for the reported source and level.")
-            .arg(wrong.join(QStringLiteral(", ")));
+    QString warning;
+    if (dataModWrong && !dataOffWrong) {
+        if (hasDualReceivers()) {
+            warning = QStringLiteral(
+                "Icom modulation input: %1. Select a DATA variant configured for %2, "
+                "or set DATA1-3 MOD on the radio's front panel "
+                "(MENU > SET > Connectors > MOD Input; DATA OFF MOD is in the same menu). "
+                "PC Audio selects DATA OFF input only.")
+                .arg(wrong.join(QStringLiteral(", ")), netName);
+        } else {
+            warning = QStringLiteral(
+                "Icom modulation input: %1. Set DATA MOD to %2 on the radio's front panel "
+                "(MENU > SET > Connectors > MOD Input; DATA OFF MOD is in the same menu). "
+                "PC Audio selects DATA OFF MOD only. Check Radio Health for the reported "
+                "source and level.")
+                .arg(wrong.join(QStringLiteral(", ")), netName);
+        }
+    } else {
+        warning = QStringLiteral(
+            "Icom modulation input: %1. Toggle PC Audio off and on to select %2, "
+            "or set DATA OFF MOD on the radio's front panel "
+            "(MENU > SET > Connectors > MOD Input; %3 is in the same menu). "
+            "Check Radio Health for the reported source and level.")
+            .arg(wrong.join(QStringLiteral(", ")), netName,
+                 hasDualReceivers() ? QStringLiteral("DATA1-3 MOD") : QStringLiteral("DATA MOD"));
+    }
     if (warning != m_lastModInputWarning) {
         m_lastModInputWarning = warning;
         emit configurationWarning(warning);
@@ -3233,6 +3752,9 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
 
     if (frame.isNg() && observation == IcomCivScheduler::Observation::Accepted) {
         clearConfirmedEnableGuard(m_civScheduler.stats().lastCompletedKey);
+        handleModInputAckOrRefusal(m_civScheduler.stats().lastCompletedKey, false);
+    } else if (frame.isOk() && observation == IcomCivScheduler::Observation::Accepted) {
+        handleModInputAckOrRefusal(m_civScheduler.stats().lastCompletedKey, true);
     }
     if (refusedScopeSource) {
         emit configurationWarning(tr("The radio refused the IC-7110 scope-source request."));
@@ -4265,34 +4787,29 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             if (variant >= 0) {
                 if (frame.data.size() != 3 || !std::ranges::any_of(mod->choices,
                     [&frame](const auto& choice) { return choice.value == frame.data[2]; })) { return; }
-                m_dualModInputs[variant] = frame.data[2];
-                m_dataOffModInput = m_dualModInputs[0];
-                const int active = m_receivers[m_dualTxReceiver].data;
-                m_dataModInput = active > 0 ? m_dualModInputs[active] : -1;
-                publishPhoneModulationLevel();
-                checkModInput();
+                handleModInputReply(variant, frame.data[2], observation);
                 return;
             }
         }
-        if (item == mod->dataOffInputItem) {
-            m_dataOffModInput = frame.data[2];
-        } else if (item == mod->dataInputItem) {
-            m_dataModInput = frame.data[2];
+        if (item == mod->dataOffInputItem || item == mod->dataInputItem) {
+            if (frame.data.size() != 3 || !std::ranges::any_of(mod->choices,
+                [&frame](const auto& choice) { return choice.value == frame.data[2]; })) { return; }
+            handleModInputReply(item == mod->dataOffInputItem ? 0 : 1, frame.data[2], observation);
+            return;
+        }
+        const auto raw = decodeLevel(std::span(frame.data).subspan(2));
+        if (!raw)
+            return;
+        const int pct = levelRawToPercent(*raw);
+        if (item == mod->usbLevelItem) {
+            m_usbModLevelPercent = pct;
+        } else if (item == mod->accessoryLevelItem) {
+            m_accessoryModLevelPercent = pct;
+        } else if (item == mod->networkLevelItem) {
+            m_networkModLevelPercent = pct;
+            m_controlsValueKnown.insert(QStringLiteral("mic.gain"));
         } else {
-            const auto raw = decodeLevel(std::span(frame.data).subspan(2));
-            if (!raw)
-                return;
-            const int pct = levelRawToPercent(*raw);
-            if (item == mod->usbLevelItem) {
-                m_usbModLevelPercent = pct;
-            } else if (item == mod->accessoryLevelItem) {
-                m_accessoryModLevelPercent = pct;
-            } else if (item == mod->networkLevelItem) {
-                m_networkModLevelPercent = pct;
-                m_controlsValueKnown.insert(QStringLiteral("mic.gain"));
-            } else {
-                return;
-            }
+            return;
         }
         publishPhoneModulationLevel();
         checkModInput();
@@ -4441,6 +4958,16 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             if (wellFormed) {
                 confirmState(QStringLiteral("ptt"), keyed,
                              observation != IcomCivScheduler::Observation::Stale);
+                if (observation != IcomCivScheduler::Observation::Stale) {
+                    m_pttIdleConfirmed = !keyed;
+                    if (m_modRestoring) {
+                        if (!keyed) {
+                            m_modRestoreIdleVerified = true;
+                            queuePendingModRestoreWrites();
+                        }
+                        return;
+                    }
+                }
             }
             refreshAntennaReplayPermits(frameAtMs);
             if (!keyed) {
@@ -4451,6 +4978,9 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             }
             updateReadPipelineWidth();
             if (keyed == m_keyed && !republishContradiction) {
+                if (!keyed && wellFormed) {
+                    maybeRunAutoModInputSetup();
+                }
                 if (acceptedReadback) {
                     emit keyingStateConfirmed(keyed);
                 }
@@ -4493,6 +5023,9 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             emit transmitChanged(t);
             if (acceptedReadback) {
                 emit keyingStateConfirmed(keyed);
+            }
+            if (!m_keyed && wellFormed) {
+                maybeRunAutoModInputSetup();
             }
             if (restoreTunePower >= 0) {
                 setTxPower(restoreTunePower);
@@ -4604,7 +5137,7 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
 
 void IcomCivBackend::onAudio(const std::vector<float>& mono)
 {
-    if (m_standbyPhase != StandbyPhase::Idle) { return; }
+    if (m_standbyPhase != StandbyPhase::Idle || m_modRestoring) { return; }
 
     if (!m_connected || m_civReported == 0 || m_civAmbiguous) { return; }
     if (m_session && m_session->rxChannels() == 2) {
@@ -5425,7 +5958,7 @@ void IcomCivBackend::sendUserCommand(const std::vector<std::uint8_t>& frame,
                                     const std::optional<TxCoordinator::Command>& command,
                                     std::optional<int> requiredTxReceiver)
 {
-    if (m_dualRestoring) { return; }
+    if (m_dualRestoring || m_modRestoring) { return; }
     const std::vector<std::uint8_t> wire = receiverCommand(frame);
     if (wire != frame) {
         sendUserCommand(wire, command, requiredTxReceiver);
@@ -7592,6 +8125,35 @@ QVariantMap IcomCivBackend::profileMap() const
         gps.insert(QStringLiteral("ntpAccess"), profile.gps->hasNtpAccess);
         out.insert(QStringLiteral("gps"), gps);
     }
+    if (const auto mod = currentModulationProfile()) {
+        QVariantMap routing;
+        routing.insert(QStringLiteral("autoSelectEnabled"), m_autoModInputEnabled);
+        routing.insert(QStringLiteral("networkSource"),
+                       modInputChoiceName(*mod, mod->networkOnlyValue));
+        routing.insert(QStringLiteral("pttIdleConfirmed"), m_pttIdleConfirmed);
+        QVariantMap slotsMap;
+        const int slotCount = hasDualReceivers() ? 4 : 2;
+        for (int i = 0; i < slotCount; ++i) {
+            if (modInputItemForSlot(*mod, i) < 0) {
+                continue;
+            }
+            const ModInputSlot& slot = m_modSlots[static_cast<std::size_t>(i)];
+            QVariantMap entry;
+            entry.insert(QStringLiteral("current"),
+                         slot.currentValue >= 0
+                             ? modInputChoiceName(*mod, slot.currentValue)
+                             : QString());
+            entry.insert(QStringLiteral("latched"),
+                         slot.latchOriginalValue
+                             ? modInputChoiceName(*mod, *slot.latchOriginalValue)
+                             : QString());
+            entry.insert(QStringLiteral("owned"), slot.owned);
+            entry.insert(QStringLiteral("autoAttempted"), slot.autoAttempted);
+            slotsMap.insert(modInputSlotName(i), entry);
+        }
+        routing.insert(QStringLiteral("slots"), slotsMap);
+        out.insert(QStringLiteral("modulationRouting"), routing);
+    }
     if (hasDualReceivers()) {
         QVariantList receivers;
         for (int receiver = 0; receiver < 2; ++receiver) {
@@ -8471,7 +9033,18 @@ void IcomCivBackend::invokeExtension(const QString& ns, const QString& verb, qui
     }
     if (verb == QLatin1String("audio.pc.state")) {
         m_pcAudioEnabled = arg.toBool();
+        maybeRunAutoModInputSetup();
         checkModInput();
+        if (requestId != 0) {
+            emit extensionResult(requestId, true);
+        }
+        return;
+    }
+    if (verb == QLatin1String("audio.auto_mod_input")) {
+        m_autoModInputEnabled = arg.toBool();
+        if (m_autoModInputEnabled) {
+            maybeRunAutoModInputSetup();
+        }
         if (requestId != 0) {
             emit extensionResult(requestId, true);
         }
@@ -8490,13 +9063,21 @@ void IcomCivBackend::invokeExtension(const QString& ns, const QString& verb, qui
             return;
         }
         const bool on = arg.toBool();
-        if (m_dataOffModInput >= 0 && m_dataOffModInput != mod->networkOnlyValue) {
-            m_dataOffModRestore = m_dataOffModInput;
+        ModInputSlot& slot = m_modSlots[0];
+        if (!slot.latchOriginalValue && slot.currentValue >= 0
+            && slot.currentValue != mod->networkOnlyValue) {
+            slot.latchOriginalValue = slot.currentValue;
+            m_dataOffModRestore = slot.latchOriginalValue;
         }
+        slot.autoAttempted = true;
         m_pcAudioEnabled = on;
         const auto value = static_cast<std::uint8_t>(
             on ? mod->networkOnlyValue
-               : m_dataOffModRestore.value_or(mod->micValue));
+               : slot.latchOriginalValue.value_or(mod->micValue));
+        slot.owned = on && slot.latchOriginalValue.has_value();
+        slot.pendingWriteValue = value;
+        slot.pendingWriteIsAuto = false;
+        slot.pendingWriteAwaitingAck = true;
         sendUserCommand(cmdWriteSetting(
             m_session ? m_session->civAddress() : m_model->civAddress,
             mod->dataOffInputItem, value));
@@ -8782,7 +9363,7 @@ void IcomCivBackend::publishMeterDefs()
 
 void IcomCivBackend::onMeterTick()
 {
-    if (m_dualRestoring) { return; }
+    if (m_dualRestoring || m_modRestoring) { return; }
     if (!m_session || !m_connected)
         return;
     const std::int64_t now = nowMs();
@@ -8841,7 +9422,7 @@ void IcomCivBackend::onMeterTick()
 
 void IcomCivBackend::onLinkTick()
 {
-    if (m_dualRestoring) { return; }
+    if (m_dualRestoring || m_modRestoring) { return; }
     if (!m_session)
         return;
     const auto s = m_session->stats();

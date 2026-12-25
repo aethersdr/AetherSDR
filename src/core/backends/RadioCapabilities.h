@@ -985,6 +985,13 @@ struct RadioCapabilities {
     // radio has no line out, so `mixer lineout` text reaches nothing (#4665).
     struct LineoutControl {};
     std::optional<LineoutControl> lineoutControl;
+    // Automatic session selection and disconnect restore of the radio's
+    // network modulation inputs (LAN/WLAN), with a per-radio opt-out (#7658).
+    struct NetworkModulationRoutingControl {
+        QString networkSourceLabel;
+        bool operator==(const NetworkModulationRoutingControl&) const = default;
+    };
+    std::optional<NetworkModulationRoutingControl> networkModulationRouting;
 
 
     // TX audio reaches this backend through IRadioBackend::submitTxAudio rather than

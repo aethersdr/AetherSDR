@@ -37,6 +37,7 @@
 #include "core/AppSettings.h"
 #include "core/BandStackSettings.h"
 #include "core/CwxMacroTemplateSettings.h"
+#include "core/NetworkModulationSettings.h"
 #include "core/RadioStateMemory.h"  // RFC #4603 typed restore handoff
 #include "core/ShutdownTrace.h"
 #include "core/CwTrace.h"
@@ -585,6 +586,27 @@ void RadioModel::notePcAudioEnabled(bool on)
     }
     m_backend->invokeExtension(QStringLiteral("icom"),
                                QStringLiteral("audio.pc.state"), 0, on);
+}
+
+bool RadioModel::autoSelectNetworkModulation() const
+{
+    return NetworkModulationSettings::autoSelectEnabled(settingsScope());
+}
+
+bool RadioModel::setAutoSelectNetworkModulation(bool enabled)
+{
+    const RadioSettingsScope scope = settingsScope();
+    if (!NetworkModulationSettings::setAutoSelectEnabled(scope, enabled)) {
+        qCWarning(lcProtocol)
+            << "RadioModel: network modulation routing setting did not persist";
+        return false;
+    }
+    if (isConnected() && backendDeclaresExtension(QStringLiteral("icom"))) {
+        m_backend->invokeExtension(QStringLiteral("icom"),
+                                   QStringLiteral("audio.auto_mod_input"), 0, enabled);
+    }
+    emit networkModulationRoutingChanged();
+    return true;
 }
 
 void RadioModel::setGpsNtpEnabled(bool on)
