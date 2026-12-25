@@ -883,7 +883,7 @@ signals:
     //   feedTciTxAudio,
     //   feedDaxTxAudio   -> ClientLeveled (external TCI/DAX owns its level, #4796)
     //   sendModemTxAudio -> Microphone (on a host-modulating radio: AX.25, voice
-    //                       keyer, TX playback; the MIC slider does not scale them)
+    //                       keyer, TX playback; no client-side mic gain)
     //   startWsprPump    -> EngineGenerated (unattended)
     // A slot that asserts on the tag must compare the enum: QVariant::toBool() reads
     // both ClientLeveled and EngineGenerated as true.
