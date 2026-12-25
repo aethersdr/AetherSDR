@@ -10441,10 +10441,13 @@ void AudioEngine::sendModemTxAudio(const QByteArray& float32pcm, const TxCoordin
     // symmetry with the WSPR pump. No PTT gate: Hl2Backend::submitTxAudio drops
     // unkeyed audio, and m_transmitting comes from Flex interlock status.
     if (m_hostModulation) {
-        // Host-modulated modem and playback audio bypass the strip and the
-        // MIC slider. These blocks carry passesStrip false, so they bypass
-        // the modulator's voice stages. AX.25 uses its fixed AFSK amplitude
-        // (kTxAfskAmplitude = 0.35, -9.12 dBFS). RADE is Flex-only.
+        // Three producers reach this arm: AX.25 packet, the client-side voice
+        // keyer (#6292) and TX playback of a receive recording (#5913). All
+        // bypass the strip and the MIC slider. These blocks carry passesStrip
+        // false, so they bypass the modulator's voice stages. AX.25 uses its
+        // fixed AFSK amplitude (kTxAfskAmplitude = 0.35, -9.12 dBFS). RADE
+        // can't get here: activateRADE() refuses a radio without a
+        // PanadapterStream.
         feedDaxTxAudioInternal(float32pcm, /*markExternalSource=*/false,
                                /*forceRadioDaxRoute=*/true,
                                TxAudioSource::Microphone, context);
