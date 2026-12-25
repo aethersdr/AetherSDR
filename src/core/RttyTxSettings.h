@@ -13,8 +13,9 @@ class RadioSettingsScope;
 // (the slice and RttyDecodeSettings), so receive and transmit cannot disagree.
 struct RttyTxConfig {
     static constexpr int kSchemaVersion = 1;
-    // Peak of the audio sent to the radio, not output power.
-    static constexpr int kDefaultDriveDbFs = -6;
+    // Peak of the audio sent to the radio, not output power. The default is
+    // where a FLEX-8400 reaches its power with the ALC still below its knee.
+    static constexpr int kDefaultDriveDbFs = -4;
     static constexpr int kMinimumDriveDbFs = -60;
     static constexpr int kMaximumDriveDbFs = 0;
     // Keyed with nothing to send, the radio unkeys after this long. There is no
