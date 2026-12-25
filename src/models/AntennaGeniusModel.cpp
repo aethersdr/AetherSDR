@@ -98,6 +98,12 @@ AntennaGeniusModel::AntennaGeniusModel(QObject* parent)
     m_authTimer->setInterval(5000);
     connect(m_authTimer, &QTimer::timeout, this, &AntennaGeniusModel::onAuthTimeout);
 
+    m_greetingTimer = new QTimer(this);
+    m_greetingTimer->setObjectName(QStringLiteral("agGreetingTimer"));
+    m_greetingTimer->setSingleShot(true);
+    m_greetingTimer->setInterval(5000);
+    connect(m_greetingTimer, &QTimer::timeout, this, &AntennaGeniusModel::onGreetingTimeout);
+
     // Watchdog for `info get`: falls back to runInitSequence() if the device
     // accepts the TCP connection and sends a prologue but never responds to
     // info get (no body, no terminator). 5 seconds is generous for the real
@@ -415,6 +421,8 @@ void AntennaGeniusModel::beginAttempt()
     }
     ++m_authAttempt;
     m_authTimer->stop();
+    m_greetingTimer->stop();
+    m_sawNonGreetingLine = false;
     m_authPending = false;
     m_waitingForAuthCode = false;
     m_authCloseReported = false;
@@ -441,6 +449,23 @@ void AntennaGeniusModel::beginAttempt()
 void AntennaGeniusModel::onAuthTimeout()
 {
     failAuthentication("Authentication timed out", recordAuthFailure() >= 3);
+}
+
+void AntennaGeniusModel::onGreetingTimeout()
+{
+    // TCP succeeded, so this is neither a socket error nor an initialization
+    // failure: whatever answered never identified itself as an Antenna Genius.
+    // Not an authentication strike, so automatic reconnect stays available.
+    const QString reason = m_sawNonGreetingLine || !m_lineBuffer.isEmpty()
+        ? QStringLiteral("Reply was not an Antenna Genius greeting")
+        : QStringLiteral("No greeting from the Antenna Genius");
+    qCWarning(lcTuner) << "AntennaGenius:" << reason;
+    // Close before reporting: listeners read isConnecting() from the error
+    // signal and would otherwise keep showing "Connecting…".
+    if (m_tcpSocket) {
+        m_tcpSocket->abort();
+    }
+    failAuthentication(reason, false);
 }
 
 void AntennaGeniusModel::connectToAddress(const QHostAddress& ip, quint16 port)
@@ -479,6 +504,7 @@ void AntennaGeniusModel::disconnectFromDevice()
     m_deferredShackSwitch.reset();
     m_deliberateDisconnect = true;
     m_authTimer->stop();
+    m_greetingTimer->stop();
     m_authPending = false;
     m_waitingForAuthCode = false;
     const bool discardedCode = m_userAuthCode;
@@ -527,7 +553,9 @@ void AntennaGeniusModel::disconnectFromDevice()
 
 void AntennaGeniusModel::onTcpConnected()
 {
-    m_device.ip = m_tcpSocket->peerAddress();
+    if (m_tcpSocket) { // Absent under the injected test transport.
+        m_device.ip = m_tcpSocket->peerAddress();
+    }
     qCDebug(lcTuner) << "AntennaGenius: TCP connected to" << m_device.ip.toString();
 
     // Arduino WiFiServer::available() only returns a client once it has sent data.
@@ -541,6 +569,7 @@ void AntennaGeniusModel::onTcpConnected()
     }
 
     // Wait for prologue line ("V<version> AG") before sending commands.
+    m_greetingTimer->start();
 }
 
 void AntennaGeniusModel::onTcpDisconnected()
@@ -548,6 +577,7 @@ void AntennaGeniusModel::onTcpDisconnected()
     qCDebug(lcTuner) << "AntennaGenius: TCP disconnected";
     const bool rejectedDuringAuth = m_authPending;
     m_authTimer->stop();
+    m_greetingTimer->stop();
     m_authPending = false;
     m_waitingForAuthCode = false;
     m_portInitWatchdog->stop();
@@ -631,6 +661,7 @@ void AntennaGeniusModel::processTcpBytes(const QByteArray& bytes)
         if (!m_gotPrologue) {
             if (line.startsWith('V') && line.contains("AG")) {
                 m_gotPrologue = true;
+                m_greetingTimer->stop();
                 // Extract version from "V4.0.22 AG"
                 auto parts = line.split(' ');
                 if (!parts.isEmpty())
@@ -660,6 +691,8 @@ void AntennaGeniusModel::processTcpBytes(const QByteArray& bytes)
                     }
                     completePrologue();
                 }
+            } else {
+                m_sawNonGreetingLine = true;
             }
             continue;
         }
@@ -794,6 +827,7 @@ void AntennaGeniusModel::sendAuthentication()
 void AntennaGeniusModel::failAuthentication(const QString& reason, bool blockReconnect)
 {
     m_authTimer->stop();
+    m_greetingTimer->stop();
     m_authPending = false;
     m_waitingForAuthCode = false;
     if (blockReconnect && !m_attemptEndpoint.isEmpty()

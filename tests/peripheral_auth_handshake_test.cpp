@@ -348,6 +348,72 @@ void prepareAg(AntennaGeniusModel& connection,
     CHECK(QMetaObject::invokeMethod(&connection, "beginAttemptAt", Qt::DirectConnection,
                                     Q_ARG(QString, host), Q_ARG(quint16, port)));
 }
+
+// #5995: a peer that accepts TCP and never sends the AG greeting must produce a
+// bounded, specific failure. onTcpConnected stands in for the socket signal.
+void checkGreetingTimeout()
+{
+    auto invoke = [](AntennaGeniusModel& model, const char* method) {
+        CHECK(QMetaObject::invokeMethod(&model, method, Qt::DirectConnection));
+    };
+    auto bytes = [](AntennaGeniusModel& model, const QByteArray& data) {
+        CHECK(QMetaObject::invokeMethod(&model, "processTcpBytes", Qt::DirectConnection,
+                                        Q_ARG(QByteArray, data)));
+    };
+    const QString silent = QStringLiteral("No greeting from the Antenna Genius");
+    const QString wrong = QStringLiteral("Reply was not an Antenna Genius greeting");
+
+    // Silence, a complete wrong line, and an unterminated wrong line.
+    for (const QByteArray& reply : {QByteArray(), QByteArray("SSH-2.0-x\r\n"),
+                                    QByteArray("garbage")}) {
+        AntennaGeniusModel model;
+        model.setAutoReconnect(true);
+        QTimer* greeting = model.findChild<QTimer*>(QStringLiteral("agGreetingTimer"));
+        CHECK(greeting != nullptr);
+        if (!greeting) {
+            return;
+        }
+        QSignalSpy errors(&model, &AntennaGeniusModel::connectionError);
+        prepareAg(model);
+        CHECK(!greeting->isActive()); // TCP connect itself is not timed here.
+        invoke(model, "onTcpConnected");
+        CHECK(greeting->isActive());
+        bytes(model, reply);
+        CHECK(greeting->isActive());
+        greeting->start(1);
+        QSignalSpy expired(greeting, &QTimer::timeout);
+        CHECK(expired.wait(1000));
+        CHECK(errors.size() == 1);
+        if (errors.size() == 1) {
+            CHECK(errors.first().at(0).toString() == (reply.isEmpty() ? silent : wrong));
+        }
+        CHECK(!model.isConnected());
+        CHECK(!model.isAuthBlocked()); // Not an authentication strike.
+        // The next attempt starts clean.
+        prepareAg(model);
+        invoke(model, "onTcpConnected");
+        invoke(model, "onGreetingTimeout");
+        CHECK(errors.size() == 2 && errors.last().at(0).toString() == silent);
+    }
+
+    // A greeting, plain or challenged, and a deliberate disconnect stop the wait.
+    for (const char* stop : {"V4.0.22 AG\r\n", "V4.0.22 AG AUTH\r\n", ""}) {
+        AntennaGeniusModel model;
+        QTimer* greeting = model.findChild<QTimer*>(QStringLiteral("agGreetingTimer"));
+        CHECK(greeting != nullptr);
+        if (!greeting) {
+            return;
+        }
+        prepareAg(model);
+        invoke(model, "onTcpConnected");
+        if (*stop) {
+            bytes(model, stop);
+        } else {
+            model.disconnectFromDevice();
+        }
+        CHECK(!greeting->isActive());
+    }
+}
 }
 
 int main(int argc, char** argv)
@@ -364,6 +430,7 @@ int main(int argc, char** argv)
           == QByteArray("C1|auth code=sample\n")); // captured PGXL form
     CHECK(peripheralAuthCommand(PeripheralAuthProtocol::AntennaGenius, QStringLiteral("sample"))
           == QByteArray("C1|auth code=sample\r\n")); // documented syntax, capture-compatible framing
+    checkGreetingTimeout();
     {
         auto& settings = AppSettings::instance();
         const QString legacyKey = QStringLiteral("AG_Port1_Band5");
