@@ -2012,6 +2012,15 @@ int main(int argc, char** argv)
             EXPECT_TRUE(warnFill.isValid() && warnFill.alpha() == 255);
             EXPECT_TRUE(warnText.isValid() && warnText.alpha() == 255);
             EXPECT_TRUE(contrast(warnText, warnFill) >= 4.5);
+            const QColor warnBorder = theme.color(QStringLiteral("color.toggle.warning.border.checked"));
+            EXPECT_TRUE(warnBorder.isValid() && warnBorder.alpha() == 255);
+            EXPECT_TRUE(contrast(warnBorder, warnFill) >= 3.0);   // #7941
+            // The LP meter's OFFLINE pill (#7955).
+            const QColor offFill = theme.color(QStringLiteral("color.background.2"));
+            const QColor offText = theme.color(QStringLiteral("color.text.primary"));
+            EXPECT_TRUE(offFill.isValid() && offFill.alpha() == 255);
+            EXPECT_TRUE(offText.isValid() && offText.alpha() == 255);
+            EXPECT_TRUE(contrast(offText, offFill) >= 4.5);
         }
         EXPECT_TRUE(theme.setActiveTheme(originalTheme));
     }
