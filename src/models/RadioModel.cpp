@@ -4084,6 +4084,12 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
                 }
             }
         }
+        // A switch wired to the radio takes over from RTTY as any other transmit
+        // control does. The radio itself transmits until it is released.
+        if (d.source && RadioStatusOwnership::interlockHasHardwarePtt(*d.source) && stopRttyTransmit()) {
+            emitInterlockNotification(tr("The RTTY transmission was ended by the radio's PTT input."),
+                                      QStringLiteral("rtty-interrupted"));
+        }
         // Emit TX ownership state for title bar indicator
         // txOwnerChanged(otherIsTx, stationName) — true when ANOTHER client has TX
         if (!m_txOwnedByUs) {

@@ -251,6 +251,34 @@ static void registryKeyingCases()
               && rttyStarts == 2 && f.backend->commands.isEmpty(),
           "registry: an RTTY Transmit release is consumed with no call");
 
+    // A button mapped to MOX: pressed while something transmits, it switches off.
+    const auto producer = f.radio.registerTxProducer();
+    for (const char* id : {"tx.mox", "global.txButton"}) {
+        const TxCoordinator::Request over = producer.request();
+        const bool keyed = f.radio.requestProducerPttOn(over, TransmitModel::PttSource::Dax,
+                                                        TxCoordinator::Activity::Rtty);
+        f.backend->commands.clear();
+        const bool consumed = dispatchMidiTxInput(id, -1.0f, f.radio, captured, cw);
+        check(keyed && consumed && f.backend->commands == QStringList{"mox:off"}
+                  && !f.radio.transmitModel().isTransmitting(),
+              "MIDI: a MOX toggle ends an RTTY transmission and does not key");
+        f.radio.requestProducerPttOff(over, TransmitModel::PttSource::Dax);
+        f.backend->commands.clear();
+        check(dispatchMidiTxInput(id, -1.0f, f.radio, captured, cw)
+                  && f.backend->commands == QStringList{"mox:on"}
+                  && dispatchMidiTxInput(id, -1.0f, f.radio, captured, cw)
+                  && f.backend->commands == QStringList({"mox:on", "mox:off"}),
+              "MIDI: the next press keys, and the one after unkeys");
+        const TxCoordinator::Request mox = producer.request();
+        (void)f.radio.requestProducerPttOn(mox, TransmitModel::PttSource::Mox);
+        f.backend->commands.clear();
+        check(dispatchMidiTxInput(id, -1.0f, f.radio, captured, cw) && f.backend->commands.isEmpty()
+                  && f.radio.transmitModel().isTransmitting(),
+              "MIDI: another control's MOX is left alone");
+        f.radio.requestProducerPttOff(mox, TransmitModel::PttSource::Mox);
+        f.backend->commands.clear();
+    }
+
     Fixture other(false, true);
     QObject otherDevice;
     const auto foreign = TxController::forNativeDevice(&other.radio, &otherDevice);

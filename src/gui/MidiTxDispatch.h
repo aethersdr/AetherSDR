@@ -72,7 +72,11 @@ inline bool dispatchMidiTxInput(const QString& id, float value, RadioModel& radi
     // A start on a radio with no two-tone generator is refused here, before the
     // input is captured or any keying call is made; the action is consumed.
     if (twoTone && on && !twoToneTuneMayStart(radio, refused)) { return true; }
-    const TxController::Input input = on ? controller->capture(activity) : controller->current(activity);
+    // A MOX toggle pressed to switch transmit off ends an RTTY transmission,
+    // which holds no key of this control: its input has to exist to say so.
+    const bool moxToggleOff = mox && !on && value == -1.0f;
+    const TxController::Input input = on || moxToggleOff ? controller->capture(activity)
+                                                         : controller->current(activity);
     if (on) {
         (void)input.start(twoTone);
     } else {
