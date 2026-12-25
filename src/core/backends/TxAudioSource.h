@@ -8,8 +8,10 @@ namespace AetherSDR {
 // Carried by IRadioBackend::submitTxAudio(); only Hl2TxDsp::processAudioBlock()
 // acts on it.
 //   Microphone       operator-levelled: the capture chain (the MIC slider is
-//                    applied before it, in TxVoiceProcessor) and the AX.25 modem
-//                    (fixed kTxAfskAmplitude).
+//                    applied before it, in TxVoiceProcessor) and, through
+//                    sendModemTxAudio() with no client-side mic gain, the AX.25
+//                    modem (fixed kTxAfskAmplitude), the voice keyer and TX
+//                    playback.
 //   ClientLeveled    TCI/DAX client audio already power-controlled by its sender
 //                    (WSJT-X Pwr); no makeup gain (#4796).
 //   EngineGenerated  shaped and levelled by this engine, unattended (the WSPR
