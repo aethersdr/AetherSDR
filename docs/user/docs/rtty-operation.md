@@ -155,7 +155,7 @@ These are the tones in the slice's audio. RTTY mode receives lower sideband, so 
 | Control | Options | What it does |
 |---|---|---|
 | **Mark** | 500, 850, 915, 1000, 1275, 1700, **2125**, 2210 Hz | The slice's Mark tone, the same value as **Mark** on the VFO's **DSP** tab. A mark set there in 25 Hz steps (for example 2150 Hz) is listed as its own entry. |
-| **Shift** | 45, 50, 75, 100, **170**, 182, 200, 240, 425, 450, 500, 850 Hz | The slice's mark-to-space shift, the same value as **Shift** on the VFO's **DSP** tab; the panadapter's lower tone line follows it. A shift set there in 5 Hz steps (for example 175 Hz) is listed as its own entry. |
+| **Shift** | 45, 50, 75, 85, 100, **170**, 182, 200, 240, 425, 450, 500, 850 Hz | The slice's mark-to-space shift, the same value as **Shift** on the VFO's **DSP** tab; the panadapter's lower tone line follows it. A shift set there in 5 Hz steps (for example 175 Hz) is listed as its own entry. |
 | **Baud** | **45.45**, 50, 75, 100, 110, 150, 300 | Symbol rate |
 | **REV** | On / **off** | Swap mark and space, for a station that sends mark on the lower tone. No retuning is needed. |
 | **Sens** | 0–100 (default 0) | Display squelch: hides characters the decoder is not confident about, so noise between transmissions doesn't fill the pane. 0 shows everything; 23 hides the red letters, 45 the orange ones too, and 78 keeps only the green ones. Display only — nothing is retuned. |

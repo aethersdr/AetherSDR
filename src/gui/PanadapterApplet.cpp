@@ -64,9 +64,9 @@ float cwSensCostThreshold(int sens) { return 1.0f - (sens / 100.0f) * 0.9f; }
 constexpr auto kGgmorseSensKey = "CwDecoderSensitivity";
 constexpr auto kGgmorseSensDefault = "30";
 
-// fldigi's standard RTTY shifts and mark tones, the RTTY decoder's Shift and
-// Mark lists, in ascending order.
-constexpr int kRttyShiftPresetsHz[] = {45, 50, 75, 100, 170, 182, 200, 240, 425, 450, 500, 850};
+// The RTTY decoder's Shift and Mark lists, in ascending order: fldigi's standard
+// shifts and mark tones, plus the 85 Hz shift of DWD's LF broadcasts (#6969).
+constexpr int kRttyShiftPresetsHz[] = {45, 50, 75, 85, 100, 170, 182, 200, 240, 425, 450, 500, 850};
 constexpr int kRttyMarkPresetsHz[] = {500, 850, 915, 1000, 1275, 1700, 2125, 2210};
 
 // Selects hz in a combo listing presets in ascending order, without emitting.
