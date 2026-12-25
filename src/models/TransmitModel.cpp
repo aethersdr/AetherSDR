@@ -52,6 +52,7 @@ void TransmitModel::resetState()
     m_voxUnconfirmed = true;   // the next radio has not said yet
     cancelPttRelease();
     m_apdEnabled = false;
+    m_confirmPredistortion = false;
     m_apdConfigurable = false;
     m_apdEqActive = false;
     // The next radio may not report a lifecycle at all.
@@ -389,6 +390,12 @@ void TransmitModel::setApdEnabled(bool on)
     if (refuseControlOffThread()) { return; }
     const auto field = TransmitControlRequest::Field::ApdEnabled;
     const auto current = captureControlIntent(field);
+    if (m_confirmPredistortion) {
+        emit controlRequested({field, on});
+        // Keep UI aligned to the last radio-confirmed state until readback arrives.
+        emit apdStateChanged();
+        return;
+    }
     if (m_apdEnabled != on) {
         m_apdEnabled = on;
         emit apdStateChanged();

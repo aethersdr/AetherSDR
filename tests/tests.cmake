@@ -1099,6 +1099,21 @@ target_include_directories(icom_dual_receiver_test PRIVATE src tests)
 target_link_libraries(icom_dual_receiver_test PRIVATE aethercore Qt6::Core)
 add_test(NAME icom_dual_receiver_test COMMAND icom_dual_receiver_test)
 
+# #7370: Icom native DPD (CI-V 16 67) codec, backend state machine, and TxApplet UI.
+add_executable(icom_dpd_test
+    tests/icom_dpd_test.cpp
+    $<TARGET_OBJECTS:aether_test_tx_applet>
+    $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+)
+target_include_directories(icom_dpd_test PRIVATE src tests)
+target_link_libraries(icom_dpd_test PRIVATE aethercore Qt6::Core Qt6::Widgets Qt6::Test)
+set_target_properties(icom_dpd_test PROPERTIES AUTOMOC ON)
+add_test(NAME icom_dpd_test COMMAND icom_dpd_test)
+set_tests_properties(icom_dpd_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # #5347: injected Icom model profiles, no session/transport/device.
 add_executable(icom_panadapter_capacity_test tests/icom_panadapter_capacity_test.cpp)
 target_include_directories(icom_panadapter_capacity_test PRIVATE src tests)
@@ -14046,6 +14061,7 @@ set(AETHER_SETTINGS_CONSUMERS
     two_tone_tune_gate_test
     tx_output_metering_test
     icom_dual_receiver_test
+    icom_dpd_test
     update_controller_test
     update_installer_test
     update_stager_test

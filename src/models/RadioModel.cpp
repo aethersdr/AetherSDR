@@ -5471,6 +5471,9 @@ void RadioModel::publishCapabilities(bool connected)
     // Capability-driven, not family()!="flex": only a backend that both
     // host-modulates and may transmit collapses the mic source to PC. (#4449)
     m_transmitModel.setReceiveCwPitchConfirmation(connected && confirmsReceiveCwPitch());
+    m_transmitModel.setConfirmPredistortion(
+        connected && caps.predistortionControl
+        && caps.predistortionControl->confirmedReadback);
     m_transmitModel.setHostModulation(connected
                                       && caps.hostModulates && caps.canTransmit);
     // Whether an antenna tuner exists at all. Same shape and the same

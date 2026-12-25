@@ -356,6 +356,10 @@ void IcomCivBackend::sendDualConnectReadBurst()
     if (profile.supports(IcomFeature::TxFrequencyCheck)) {
         readMaint(cmdReadTransmitFrequencyCheck(address));
     }
+    if (m_model->hasTransmit && profile.supports(IcomFeature::DigitalPredistortion)
+        && m_dpdSupport != DpdSupportState::Unavailable) {
+        readMaint(cmdReadDpd(address));
+    }
     pumpCiv(nowMs());
 }
 
@@ -420,6 +424,12 @@ void IcomCivBackend::pollDualReceivers()
         }
         for (std::uint8_t sub : {tuneOffset::kFrequency, tuneOffset::kRitOnOff, tuneOffset::kXitOnOff}) {
             queueRead(cmdReadTuneOffset(address, sub), {},
+                      IcomCivScheduler::Priority::Maintenance);
+        }
+        if (m_model->hasTransmit
+            && profileFor(*m_model).supports(IcomFeature::DigitalPredistortion)
+            && m_dpdSupport != DpdSupportState::Unavailable) {
+            queueRead(cmdReadDpd(address), "dpd",
                       IcomCivScheduler::Priority::Maintenance);
         }
     }
@@ -710,6 +720,8 @@ void IcomCivBackend::publishDualReceiver(int receiver)
 void IcomCivBackend::syncDualTransmit()
 {
     const ReceiverState& tx = m_receivers[m_dualTxReceiver];
+    const bool txContextChanged = m_frequencyHz != tx.frequencyHz
+        || m_mode != tx.mode || m_dataMode != (tx.data != 0);
     m_frequencyHz = tx.frequencyHz;
     m_mode = tx.mode;
     m_dataMode = tx.data != 0;
@@ -724,6 +736,13 @@ void IcomCivBackend::syncDualTransmit()
         emit sliceChanged(receiver, delta);
     }
     checkModInput();
+    if (txContextChanged && m_session && m_connected && !m_dualRestoring
+        && m_model && m_model->hasTransmit
+        && profileFor(*m_model).supports(IcomFeature::DigitalPredistortion)
+        && m_dpdSupport == DpdSupportState::Confirmed) {
+        queueRead(cmdReadDpd(m_session->civAddress()), "dpd",
+                  IcomCivScheduler::Priority::Maintenance);
+    }
 }
 
 void IcomCivBackend::writeDualMode(int receiver, CivMode mode, std::uint8_t data, int filter,

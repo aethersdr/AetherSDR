@@ -163,6 +163,7 @@ private:
     friend struct IcomCivBackendTestAccess;
 
     void sendDisconnectSafetyWrites(bool abortCw);
+    void resetDpdState();
     void startSession(const IcomSession::Params& params, std::uint64_t sessionGeneration,
                       std::unique_ptr<IcomSession> session = std::make_unique<IcomSession>());
     void stopAndDestroySession();
@@ -655,6 +656,15 @@ private:
     int     m_controlPollPhase = 0;
     bool    m_rxAntennaExternal = false;
     std::optional<bool> m_radioDialLocked;
+    enum class DpdSupportState : std::uint8_t {
+        Unknown,
+        Confirmed,
+        Unavailable,
+    };
+    DpdSupportState m_dpdSupport = DpdSupportState::Unknown;
+    std::optional<bool> m_dpdEnabled;
+    std::optional<bool> m_dpdRequested;
+    qint64 m_dpdConfirmedAtMs = -1;
     int     m_gpsSource = -1;
     bool    m_gpsPositionValid = false;
     IcomNtpAccess m_ntpAccess;

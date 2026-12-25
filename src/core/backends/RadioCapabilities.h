@@ -837,6 +837,18 @@ struct RadioCapabilities {
     };
     std::optional<SpeechProcessorControl> speechProcessorControl;
 
+    // Radio-native transmitter predistortion declared by capability (Icom DPD).
+    // Absent preserves the existing dynamic Flex APD status path (apdConfigurable).
+    struct PredistortionControl {
+        QString label{QStringLiteral("APD")};
+        QString accessibleName{QStringLiteral("APD pre-distortion")};
+        QString description{QStringLiteral("Toggle adaptive pre-distortion")};
+        bool hasDiagnostics = true;
+        bool hasExternalSampler = true;
+        bool confirmedReadback = false;
+    };
+    std::optional<PredistortionControl> predistortionControl;
+
     // The radio can temporarily monitor the transmit frequency while the
     // operator holds a control. This is Icom's XFC (CI-V 1C 02), not a
     // persistent repeater-reverse setting: releasing it returns reception to

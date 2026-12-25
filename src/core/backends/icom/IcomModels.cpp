@@ -196,7 +196,7 @@ constexpr std::array<FeatureEvidence, 6> kIc7110Evidence{{
      "IC-7110 A7894-4J: 16 59 reads or sets Dualwatch"},
 }};
 
-constexpr std::array<FeatureEvidence, 8> kDualReceiverEvidence{{
+constexpr std::array<FeatureEvidence, 9> kDualReceiverEvidence{{
     {IcomFeature::Core, EvidenceKind::OfficialGuide,
      "IC-7610 A7380-7EX-4; IC-7760 A7788-8EX-2, 25/26/29 and 1C 00/03"},
     {IcomFeature::Scope, EvidenceKind::OfficialGuide,
@@ -213,6 +213,8 @@ constexpr std::array<FeatureEvidence, 8> kDualReceiverEvidence{{
      "IC-7610 and IC-7760 model CI-V guides, 1C 01"},
     {IcomFeature::AntennaRouting, EvidenceKind::OfficialGuide,
      "IC-7610 A7380-7EX-4 and IC-7760 A7788-8EX-2, commands 12/29 and antenna TYPE SET"},
+    {IcomFeature::DigitalPredistortion, EvidenceKind::OfficialGuide,
+     "IC-7610 A7380-7EX-4 p.4 (fw 1.41+) and IC-7760 A7788-8EX-2 p.5, command 16 67"},
 }};
 constexpr std::array<std::string_view, 9> kDualReceiverModes{
     "LSB", "USB", "CW", "CWL", "AM", "FM", "DIGL", "DIGU", "DFM"};
@@ -886,6 +888,7 @@ std::string_view featureName(IcomFeature feature) noexcept
     case IcomFeature::MemoryChannels:      return "memory-channels";
     case IcomFeature::AntennaTuner:        return "antenna-tuner";
     case IcomFeature::SelectedBandDualwatch: return "selected-band-dualwatch";
+    case IcomFeature::DigitalPredistortion: return "digital-predistortion";
     }
     return "unknown";
 }

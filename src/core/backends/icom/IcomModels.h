@@ -182,6 +182,7 @@ enum class IcomFeature : std::uint8_t {
     AntennaTuner,
     SelectedBandDualwatch,
     AntennaRouting,
+    DigitalPredistortion,
 };
 
 enum class MemoryDialect : std::uint8_t {
