@@ -19,7 +19,7 @@ TCI was created by Expert Electronics for ExpertSDR3 and is now widely supported
 | Spots | Separate DX cluster connection | Same WebSocket |
 | CW keying | Serial DTR/RTS or rigctld | Same WebSocket |
 
-<img src="/img/screens/tci-applet.png" width="248" alt="TCI Server applet with RX1 and TX level meters, unchecked Include TX (Line Out) and Line Out with PC Audio off controls, a visible mutes radio outputs warning, port 50001, and a Disabled button." />
+<img src="/img/screens/tci-applet.png" width="248" alt="TCI Server applet with RX1 and TX level meters, unchecked Include TX (Line Out) and Line Out (PC Audio off) controls, port 50001, and a Disabled button." />
 
 *The TCI Server applet with separate Line Out TX inclusion and PC Audio-off consent controls.*
 
@@ -37,7 +37,7 @@ TCI was created by Expert Electronics for ExpertSDR3 and is now widely supported
 | **RX1 … RX8** | One row per receive channel: the slice it carries, a logarithmic output level meter and a 0-100% receive gain slider. Rows above the radio's slice capacity are hidden. |
 | **TX** | Level meter and gain for transmit audio arriving from TCI clients. **Right-click** it to open **TX overflow handling** (see [TX overflow handling](#tx-overflow-handling)). |
 | **Include TX (Line Out)** | Includes TX monitor audio present in the radio speaker mix in the separate Line Out recording stream. PC Audio is optional. Off by default. |
-| **Line Out with PC Audio off** | Explicitly allows Line Out to keep the radio audio stream open when PC Audio is off. Off by default; this mutes the radio speaker, headphone and line-out outputs while a TCI client records. |
+| **Line Out (PC Audio off)** | Explicitly allows Line Out to keep the radio audio stream open when PC Audio is off. Off by default; this mutes the radio speaker, headphone and line-out outputs while a TCI client records. |
 | **Allow TCI clients to change HL2 hardware** | Shown while a Hermes-Lite 2 is connected. Lets a client that enabled the [AetherSDR extension set](#aethersdr-extension-set) change the HL2 filter board setting. Off by default; clients can read the setting either way. |
 | **Port:** | TCP port the server listens on. Default **50001**. |
 | **Enabled / Disabled** | Starts or stops the server. |
@@ -227,7 +227,7 @@ The receiver number labels the subscription; its content is the same complete
 playback mix, not that receiver alone. RX and Line Out can run together.
 
 **PC Audio is optional.** When PC Audio is off and the separate default-off
-**Line Out with PC Audio off** consent is disabled, the subscription remains
+**Line Out (PC Audio off)** consent is disabled, the subscription remains
 active but no Line Out type-4 frames are sent; it does not transmit encoded
 silence. Enable the consent setting to allow the radio audio stream to stay
 open; while a TCI client records, this mutes the radio speaker, headphone and

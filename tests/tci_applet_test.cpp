@@ -76,8 +76,9 @@ int main(int argc, char** argv)
     check(lineOut && !lineOut->isEnabled() && !lineOut->accessibleDescription().isEmpty(),
           "Line Out TX control is unavailable with an accessible reason when disconnected");
     check(lineOutConsent
-          && lineOutConsent->text().contains(QStringLiteral("Line Out with PC Audio off"))
-          && lineOutConsent->text().contains(QStringLiteral("mutes radio outputs")),
+          && lineOutConsent->text().contains(QStringLiteral("Line Out (PC Audio off)"))
+          && lineOutConsent->accessibleName().contains(QStringLiteral("mutes radio outputs"))
+          && consentWarning.contains(QStringLiteral("MON")),
           "PC Audio-off Line Out consent is distinct from TX inclusion and names its radio-output effect");
     if (lineOutConsent) { lineOutConsent->ensurePolished(); }
     check(lineOutConsent && lineOutConsent->sizeHint().width() <= 240,

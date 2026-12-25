@@ -232,14 +232,15 @@ void TciApplet::buildUI()
     auto* lineOutConsentRow = new QHBoxLayout;
     lineOutConsentRow->setContentsMargins(4, 1, 4, 2);
     m_lineOutPcAudioOffConsent = new QCheckBox(
-        tr("Line Out with PC Audio off\n(mutes radio outputs)"), this);
+        tr("Line Out (PC Audio off)"), this);
     m_lineOutPcAudioOffConsent->setObjectName(QStringLiteral("tciLineOutPcAudioOffConsent"));
     m_lineOutPcAudioOffConsent->setAccessibleName(
         tr("Allow Line Out with PC Audio off; mutes radio outputs"));
     m_lineOutPcAudioOffConsent->setAccessibleDescription(tr(
         "When PC Audio is off, Line Out is silent by default. When enabled, Line Out keeps "
         "the radio audio stream open and mutes the radio speaker, headphone and line-out "
-        "outputs while a TCI client is recording. Off by default."));
+        "outputs while a TCI client is recording. Does not enable MON or include TX audio. "
+        "Off by default."));
     m_lineOutPcAudioOffConsent->setToolTip(m_lineOutPcAudioOffConsent->accessibleDescription());
     m_lineOutPcAudioOffConsent->setEnabled(false);
     applyCanonSheet(m_lineOutPcAudioOffConsent, [] {
