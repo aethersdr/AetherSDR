@@ -241,6 +241,16 @@ radio status. Enabling full duplex does not start a transmission.
 
 *The status bar on a FlexRadio: feature indicators, radio and firmware, nickname, GPS, CPU, PA telemetry, network quality, TUN and TX indicators and the UTC clock.*
 
+### Changing the status bar clock
+
+Right-click the date or time at the right end of the status bar. From the keyboard, press **Tab** to reach the clock, then press the **Menu** key or **Shift+F10**.
+
+- Under **Time zone**, choose **UTC** (default) or **Local** for your computer’s time zone. The date follows that zone and keeps your regional date order.
+- Under **Format**, choose **24-hour** (default) or **12-hour (AM/PM)**. UTC appears as `19:42:08Z` or `7:42:08 PM UTC`. Local time has no suffix.
+- Clear **Show seconds** to display hours and minutes only. Seconds are on by default.
+
+Changes take effect immediately. AetherSDR remembers these choices on this computer across radios. They affect only the status bar clock.
+
 ## Using the applet panel
 
 The applet panel holds the radio controls (S-Meter, RX, TX, Phone, P/CW, EQ and many more).

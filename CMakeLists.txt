@@ -1498,6 +1498,9 @@ set(GUI_SOURCES
     src/gui/PanadapterMessageOverlay.cpp
     src/gui/PanadapterMessageOverlay.h
     src/gui/AgentControlBadge.h
+    src/gui/StatusBarCompactLabel.h
+    src/gui/StatusBarDateTimeWidget.cpp
+    src/gui/StatusBarDateTimeWidget.h
     src/gui/StatusBarMessageOverlay.h
     src/gui/PanadapterRenderScheduler.cpp
     src/gui/WindowRepaintScheduler.cpp

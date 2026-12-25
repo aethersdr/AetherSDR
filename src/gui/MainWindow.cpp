@@ -14,6 +14,8 @@
 #include "core/backends/AutoRfGainControl.h"
 
 #include "MainWindowHelpers.h"
+#include "StatusBarCompactLabel.h"
+#include "StatusBarDateTimeWidget.h"
 #include "StatusBarLayout.h"
 #include "AgentControlBadge.h"
 #include "MixerControlAvailability.h"
@@ -329,9 +331,6 @@ constexpr int kPanadapterSliceCapacityStatusMs = 4000;
 // shared between the constructor timer setup here and MainWindow_SwrSweep.cpp.
 constexpr const char* kSuppressAudioDeviceNotificationsKey =
     "SuppressAudioDeviceNotifications";
-// statusBarCompactLabelStyle()/applyStatusBarCompactLabelStyle() live in
-// MainWindowHelpers, shared with MainWindow_Session.cpp's firmware verdict.
-
 int statusBarCompactTextWidth(const QStringList& samples, int horizontalPadding)
 {
     QFont font = QApplication::font();
@@ -2428,74 +2427,27 @@ MainWindow::MainWindow(QWidget* parent)
         m_gpsStatusLabel->setToolTip(tooltip);
     };
 
-    // Frequency reference label from oscillator status (#478)
-    // Show radio oscillator state immediately; GPS status only adds details.
-    connect(&m_radioModel, &RadioModel::oscillatorChanged, this,
-            [this, updateFrequencyReferenceLabel] {
+    // GPSDO presence can arrive on either signal. Re-evaluate clock
+    // eligibility on lock loss even when no more GPS reports follow.
+    const auto updateGpsStatus = [this, normalizeOscillatorValue, updateFrequencyReferenceLabel] {
         updateFrequencyReferenceLabel();
-        // Optional GPSDO presence arrives after the connection capability
-        // event, so re-evaluate the unit-level GPS gate on live oscillator
-        // status rather than leaving the initial hidden state latched.
-        applyCapabilitiesToUi(m_radioModel.isConnected(),
-                              m_radioModel.backendCapabilities());
-    });
-    updateFrequencyReferenceLabel();
-
-    connect(&m_radioModel, &RadioModel::gpsStatusChanged,
-            this, [this, normalizeOscillatorValue, updateFrequencyReferenceLabel](
-                         const QString& /*status*/, int /*tracked*/, int /*visible*/,
-                         const QString& /*grid*/, const QString& /*alt*/,
-                         const QString& /*lat*/, const QString& /*lon*/,
-                         const QString& utcTime) {
-        updateFrequencyReferenceLabel();
-        // Some firmware establishes presence through the GPS status object
-        // rather than an oscillator flag.
-        applyCapabilitiesToUi(m_radioModel.isConnected(),
-                              m_radioModel.backendCapabilities());
-
-        // A locked frequency reference can persist without a valid GPS fix.
-        // Use independently usable GPS time or fall back to the computer clock.
         const RadioCapabilities caps = m_radioModel.backendCapabilities();
+        applyCapabilitiesToUi(m_radioModel.isConnected(), caps);
+
         const bool usablePositionTime = caps.hasGpsLocation
             && !caps.hasGpsFrequencyReference
             && m_radioModel.gpsPositionValid();
-        if (!utcTime.isEmpty()
-            && m_radioModel.gpsTimeValid()
-            && (usablePositionTime
-                || (normalizeOscillatorValue(m_radioModel.oscState()) == "gpsdo"
-                    && m_radioModel.oscLocked()))) {
-            m_gpsTimeLabel->setText(utcTime);
-            m_useSystemClock = false;
+        const bool lockedGpsdo = normalizeOscillatorValue(m_radioModel.oscState()) == "gpsdo"
+            && m_radioModel.oscLocked();
+        if (m_radioModel.gpsTimeValid() && (usablePositionTime || lockedGpsdo)) {
+            m_statusClock->setGpsTime(m_radioModel.gpsDate(), m_radioModel.gpsTime());
         } else {
-            m_useSystemClock = true;
+            m_statusClock->setGpsTime({}, {});
         }
-    });
-
-    // System clock fallback when no GPS is installed
-    auto* clockTimer = new QTimer(this);
-    connect(clockTimer, &QTimer::timeout, this, [this] {
-        auto utc = QDateTime::currentDateTimeUtc();
-        // Show the (UTC) date in the operator's regional field order rather than
-        // a fixed ISO yyyy-MM-dd (#3511). Force a 4-digit year: the locale's
-        // short format is often 2-digit (e.g. 6/21/26), which loses precision
-        // and is easy to misread.
-        const QLocale loc = QLocale::system();
-        QString dateFmt = loc.dateFormat(QLocale::ShortFormat);
-        if (!dateFmt.contains(QLatin1String("yyyy")))
-            dateFmt.replace(QLatin1String("yy"), QLatin1String("yyyy"));
-        QDate displayDate = utc.date();
-        if (!m_useSystemClock) {
-            const QDate radioDate = QDate::fromString(m_radioModel.gpsDate(), Qt::ISODate);
-            if (radioDate.isValid()) {
-                displayDate = radioDate;
-            }
-        }
-        m_gpsDateLabel->setText(loc.toString(displayDate, dateFmt));
-        if (m_useSystemClock) {
-            m_gpsTimeLabel->setText(utc.toString("HH:mm:ssZ"));
-        }
-    });
-    clockTimer->start(1000);
+    };
+    connect(&m_radioModel, &RadioModel::oscillatorChanged, this, updateGpsStatus);
+    connect(&m_radioModel, &RadioModel::gpsStatusChanged, this, updateGpsStatus);
+    updateFrequencyReferenceLabel();
 
     // Start discovery — show amber indicator while waiting for connection
     if (m_titleBar) m_titleBar->setDiscovering(true);
@@ -6246,9 +6198,8 @@ void MainWindow::buildUI()
     // Use a container with HBoxLayout for 3-section layout:
     // [left items] → stretch → [STATION centered] → stretch → [right items]
     m_statusBarContainer = new QWidget(this);
-    auto* hbox = new QHBoxLayout(m_statusBarContainer);
-    hbox->setContentsMargins(6, 0, 6, 0);
-    hbox->setSpacing(6);
+    auto* statusRow = new QHBoxLayout(m_statusBarContainer);
+    QHBoxLayout* hbox = initStatusBarRow(statusRow);
 
     auto addSep = [&]() -> QLabel* {
         auto* sep = new QLabel(" · ");
@@ -6840,30 +6791,8 @@ void MainWindow::buildUI()
 
     addSep();
 
-    // UTC date (top) + UTC time (bottom) stacked, right-aligned. Two-row
-    // layout matches all other telemetry stacks in the status bar (#1583).
-    auto* timeStack = new QWidget;
-    reserveTelemetryStack(timeStack, {
-        QStringLiteral("12/31/2026"),
-        QStringLiteral("31/12/2026"),
-        QStringLiteral("HH:mm:ssZ")
-    });
-    auto* timeVbox = new QVBoxLayout(timeStack);
-    timeVbox->setContentsMargins(0, 0, 0, 0);
-    timeVbox->setSpacing(0);
-    timeVbox->setAlignment(Qt::AlignVCenter);
-    m_gpsDateLabel = new QLabel("");
-    applyStatusBarCompactLabelStyle(m_gpsDateLabel, QStringLiteral("{{color.text.secondary}}"));
-    m_gpsDateLabel->setAlignment(Qt::AlignCenter);
-    m_gpsDateLabel->setMinimumWidth(kTelemetryStackMinWidth);
-    m_gpsTimeLabel = new QLabel("");
-    m_gpsTimeLabel->setAccessibleName(tr("UTC time"));
-    applyStatusBarCompactLabelStyle(m_gpsTimeLabel, QStringLiteral("{{color.text.secondary}}"));
-    m_gpsTimeLabel->setAlignment(Qt::AlignCenter);
-    m_gpsTimeLabel->setMinimumWidth(kTelemetryStackMinWidth);
-    timeVbox->addWidget(m_gpsDateLabel);
-    timeVbox->addWidget(m_gpsTimeLabel);
-    hbox->addWidget(timeStack);
+    m_statusClock = new StatusBarDateTimeWidget(m_statusBarContainer);
+    statusRow->addWidget(m_statusClock);
 
     statusBar()->addPermanentWidget(m_statusBarContainer, 1);
     wireStatusBarMessages();

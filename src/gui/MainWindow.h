@@ -182,6 +182,7 @@ class BandPlanManager;
 class NetworkDiagnosticsHistory;
 class MemoryHistoryRing;
 class CpuHistoryRing;
+class StatusBarDateTimeWidget;
 class UiTickLagMeter;
 class WhatsNewDialog;
 class Nr2WisdomDialog;
@@ -2171,8 +2172,7 @@ private:
     QLabel*  m_kpa500Indicator{nullptr};   // top row: "KPA"
     QLabel*  m_kpa500StateLabel{nullptr};  // bottom row: FAULT / TX / OPERATE / STANDBY / OFF / –
     QLabel* m_txIndicator{nullptr};
-    QLabel* m_gpsDateLabel{nullptr};
-    QLabel* m_gpsTimeLabel{nullptr};
+    StatusBarDateTimeWidget* m_statusClock{nullptr};
     QWidget* m_statusBarContainer{nullptr};
 
     // Active slice tracking for multi-slice support
@@ -2236,7 +2236,6 @@ private:
     bool m_panadapterUiPreparedForShutdown{false};
     void preparePanadapterUiForShutdown();
     void toggleConnectionDialog();
-    bool m_useSystemClock{true};     // true when no GPS installed
     bool m_paTempUseFahrenheit{true};
     bool m_hasPaTempTelemetry{false};
     bool m_paCurrentStatusPreferred{false};

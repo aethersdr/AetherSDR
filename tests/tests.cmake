@@ -5400,6 +5400,24 @@ target_include_directories(tx_audio_path_policy_test PRIVATE src)
 target_link_libraries(tx_audio_path_policy_test PRIVATE Qt6::Core)
 add_test(NAME tx_audio_path_policy_test COMMAND tx_audio_path_policy_test)
 
+# Socket-free status clock, menu, and isolated client preferences (#5010).
+add_executable(status_bar_clock_test
+    tests/status_bar_clock_test.cpp
+    src/gui/StatusBarDateTimeWidget.cpp
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(status_bar_clock_test PRIVATE src)
+target_link_libraries(status_bar_clock_test PRIVATE Qt6::Widgets Qt6::Test)
+set_target_properties(status_bar_clock_test PROPERTIES AUTOMOC ON)
+add_test(NAME status_bar_clock_test COMMAND status_bar_clock_test)
+set_tests_properties(status_bar_clock_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # #6331: socket-free status row sizing and notices; no radio peer.
 add_executable(status_bar_message_test
     tests/status_bar_message_test.cpp
@@ -14026,6 +14044,7 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    status_bar_clock_test
     hl2_codec_mic_test
     adaptive_throttle_echo_order_test
     dsp_advanced_parameters_test
