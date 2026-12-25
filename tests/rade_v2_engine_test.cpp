@@ -99,6 +99,8 @@ private slots:
     void txProducesModemAudioPacedByTheClock();
     void anOverHasNoHolesOnceItStarts_data();
     void anOverHasNoHolesOnceItStarts();
+    void aLateMicrophoneCostsWholeFrames_data();
+    void aLateMicrophoneCostsWholeFrames();
     void aShortOverSendsItsTailAtOnce();
     void anOverWithNoMicrophoneAudioSaysSo();
     void anOverAfterACancelledOneWaitsAgain();
@@ -291,6 +293,80 @@ void RadeV2EngineTest::anOverHasNoHolesOnceItStarts() {
     }
 }
 
+void RadeV2EngineTest::aLateMicrophoneCostsWholeFrames_data() {
+    QTest::addColumn<int>("pauseMs");
+    QTest::addColumn<bool>("endInHole");
+    for (const int pause : {80, 100, 130, 400}) {
+        QTest::addRow("%d ms pause", pause) << pause << false;
+        QTest::addRow("%d ms pause, over ended in it", pause) << pause << true;
+    }
+}
+
+// The receiver finds the modem's 40 ms frames by their timing, so a hole of any other length
+// throws it off for seconds. Take the holes out and what is left has to be, sample for
+// sample, the over that had none, end-of-over included.
+void RadeV2EngineTest::aLateMicrophoneCostsWholeFrames() {
+    QFETCH(int, pauseMs);
+    QFETCH(bool, endInHole);
+    constexpr int kTick = RADEV2Engine::kEmitBlockSamples;
+    constexpr int kFrame = RADEV2Engine::kWaveformRateHz / 25;
+    constexpr int kBlock = 512;
+    constexpr int kPauseAt = 40;      // blocks, about 0.85 s
+    const int blocks = endInHole ? kPauseAt : 2 * kPauseAt;
+    const QByteArray mic = micAudio(50).left(kBlock * 2 * int(sizeof(float)));
+
+    quint64 holes = 0;
+    const auto over = [&](int pause) {
+        RADEV2Engine e;
+        std::vector<float> sent;
+        if (!e.start()) { return sent; }
+        connect(&e, &RADEV2Engine::modulatedAudioReady, &e, [&sent](const std::vector<float>& b) {
+            sent.insert(sent.end(), b.begin(), b.end());
+        });
+        QSignalSpy done(&e, &RADEV2Engine::txTailComplete);
+        const int pauseEnd = kPauseAt * kBlock + pause * RADEV2Engine::kWaveformRateHz / 1000;
+        const int endAt = std::max(blocks * kBlock, endInHole ? pauseEnd : 0);
+        e.beginTx();
+        int fed = 0;
+        for (int now = kTick; now <= endAt; now += kTick) {
+            // What was held up in the pause arrives all at once after it.
+            while (fed < blocks && kBlock * (fed + 1) <= now
+                   && (fed < kPauseAt || now >= pauseEnd)) {
+                e.feedTxAudio(mic);
+                ++fed;
+            }
+            e.onTxClockTick(kTick, false);
+        }
+        if (fed != blocks) { return std::vector<float>(); }
+        e.endTx();
+        for (int k = 0; k < 1000 && done.isEmpty(); ++k) { e.onTxClockTick(kTick, false); }
+        holes = e.stats().txUnderruns;
+        return sent;
+    };
+
+    const std::vector<float> whole = over(0);
+    QCOMPARE(holes, quint64(0));
+    QVERIFY(!whole.empty());
+    const std::vector<float> sent = over(pauseMs);
+    QVERIFY(holes > 0);
+    // No more of them than the pause was long.
+    QVERIFY2(int(holes) <= pauseMs / 40 + 1, qPrintable(QString::number(holes)));
+    QCOMPARE(sent.size(), whole.size() + size_t(holes) * kFrame);
+
+    size_t from = 0;
+    quint64 found = 0;
+    for (size_t k = 0; k < whole.size(); ++k) {
+        while (sent[from] != whole[k]) {
+            QVERIFY2(found < holes, qPrintable(QString::number(k)));
+            for (int j = 0; j < kFrame; ++j) { QCOMPARE(sent[from + size_t(j)], 0.0f); }
+            from += kFrame;
+            ++found;
+        }
+        ++from;
+    }
+    QCOMPARE(found, holes);
+}
+
 // Released before the lead is built, there is nothing left to wait for.
 void RadeV2EngineTest::aShortOverSendsItsTailAtOnce() {
     RADEV2Engine e;
@@ -357,6 +433,33 @@ void RadeV2EngineTest::anOverAfterACancelledOneWaitsAgain() {
     QCOMPARE(waited(20), whole);     // after an over cancelled while it was sending
     QCOMPARE(waited(2), quint64(2));
     QCOMPARE(waited(20), whole);     // after one cancelled while it was still waiting
+
+    // Nor does one cancelled in a hole leave the rest of the hole to the next.
+    const auto startsAt = [&e] {
+        std::vector<float> sent;
+        const auto conn = connect(&e, &RADEV2Engine::modulatedAudioReady, &e,
+                                  [&sent](const std::vector<float>& b) {
+                                      sent.insert(sent.end(), b.begin(), b.end());
+                                  });
+        e.beginTx();
+        e.feedTxAudio(micAudio(200));
+        for (int tick = 0; tick < 30; ++tick) { e.onTxClockTick(kTick, false); }
+        disconnect(conn);
+        e.cancelTx();
+        size_t k = 0;
+        while (k < sent.size() && std::abs(sent[k]) < 1e-9f) { ++k; }
+        return k;
+    };
+    const size_t start = startsAt();
+    const quint64 holes = e.stats().txUnderruns;
+    e.beginTx();
+    e.feedTxAudio(micAudio(200));
+    for (int tick = 0; tick < 1000 && e.stats().txUnderruns == holes; ++tick) {
+        e.onTxClockTick(kTick, false);
+    }
+    QCOMPARE(e.stats().txUnderruns, holes + 1);
+    e.cancelTx();
+    QCOMPARE(startsAt(), start);
 }
 
 void RadeV2EngineTest::tailCarriesTheEooAndTheFlushedFilterMemory() {

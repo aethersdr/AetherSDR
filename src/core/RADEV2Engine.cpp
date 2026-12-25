@@ -64,6 +64,9 @@ constexpr int kFeaturesPerFrame = RADE_SPEECH_NB_FEATURES;
 // end of the over is late by the same amount.
 constexpr int kTxLeadTicks = 9;
 
+// One modem frame, 40 ms.
+constexpr int kFrameSamples = RADEV2Engine::kWaveformRateHz / 25;
+
 int msAt24k(int samples) { return samples * 1000 / RADEV2Engine::kWaveformRateHz; }
 
 }  // namespace
@@ -433,6 +436,7 @@ void RADEV2Engine::beginTx() {
     m_tailDone   = false;
     m_txStarted  = false;
     m_txLeadTicks = 0;
+    m_txHoleSamples = 0;
     m_overStart  = m_stats;
     m_txSpeech16k.clear();
     m_txFeatAccum.clear();
@@ -626,38 +630,38 @@ void RADEV2Engine::serveTick(int samples) {
         m_txStarted = true;
     }
 
-    const int have = int(m_txOut24k.size());
-    const int take = std::min(samples, have);
-
-    if (take > 0) {
-        std::vector<float> out(m_txOut24k.begin(), m_txOut24k.begin() + take);
-        m_txOut24k.erase(m_txOut24k.begin(), m_txOut24k.begin() + take);
-
-        if (!m_tailQueued && take < samples) {
-            // Mid-over starvation. Pad rather than short-change the packet: the
-            // radio holds TX through an underrun (§7.1 T4), and keeping the
-            // sample clock honest costs one glitch instead of a permanent
-            // offset between our stream and the radio's.
-            //
-            // Zeros in the middle of an OFDM symbol damage it all the same, so a
-            // non-zero count at the end of an over means kTxLeadTicks is too short
-            // for how late the microphone audio arrives.
-            out.resize(size_t(samples), 0.0f);
+    // Frames first, and silence when they run out because the microphone is late. The far
+    // end finds each 40 ms modem frame by its timing, so the silence has to last a whole
+    // frame: 16 ms of it moves every later frame, and FreeDV's receivers lose about 4 s of
+    // speech finding them again. A whole frame costs only itself. It also leaves the queue
+    // ahead by as much. An over that ends in the silence still waits for the rest of it.
+    std::vector<float> out;
+    out.reserve(size_t(samples));
+    while (int(out.size()) < samples) {
+        const int room = samples - int(out.size());
+        if (m_txHoleSamples > 0) {
+            const int n = std::min(room, m_txHoleSamples);
+            out.insert(out.end(), size_t(n), 0.0f);
+            m_txHoleSamples -= n;
+        } else if (!m_txOut24k.empty()) {
+            const auto end = m_txOut24k.begin() + std::min(room, int(m_txOut24k.size()));
+            out.insert(out.end(), m_txOut24k.begin(), end);
+            m_txOut24k.erase(m_txOut24k.begin(), end);
+        } else if (m_tailQueued) {
+            break;
+        } else {
+            m_txHoleSamples = kFrameSamples;
             m_stats.txUnderruns++;
         }
-        // TX6 — what LEAVES, after any starvation padding. tx5 is written
+    }
+    if (!out.empty()) {
+        // TX6 — what LEAVES, including any silence put in above. tx5 is written
         // upstream of this queue and therefore records the modem's ideal
         // output rather than the transmitted waveform; on a starved over the
         // two differ, and only this one can be compared against a receiver.
         RADE_V2_TAP_TX("tx6_emitted_24k_mono", kWaveformRateHz, 1,
                        out.data(), int(out.size()));
         emit modulatedAudioReady(out);
-    } else if (!m_tailQueued) {
-        m_stats.txUnderruns++;
-        std::vector<float> silence(size_t(samples), 0.0f);
-        RADE_V2_TAP_TX("tx6_emitted_24k_mono", kWaveformRateHz, 1,
-                       silence.data(), int(silence.size()));
-        emit modulatedAudioReady(silence);
     }
 
     // The tail is done when the queue it was appended to has actually gone out
@@ -679,9 +683,9 @@ void RADEV2Engine::serveTick(int samples) {
             qCWarning(lcRadeV2Codec) << "tx got no microphone audio in" << ticks
                                      << "ticks — only the end-of-over was sent";
         } else if (underruns > 0) {
-            qCWarning(lcRadeV2Codec) << "tx ran dry on" << underruns << "of" << ticks
+            qCWarning(lcRadeV2Codec) << "tx ran dry" << underruns << "times in" << ticks
                                      << "ticks after a lead-in of" << leadIn
-                                     << "— each is a hole in the signal";
+                                     << "— each put a 40 ms hole in the signal";
         } else {
             qCInfo(lcRadeV2Codec) << "tx sent" << ticks << "ticks without a gap, lead-in"
                                   << leadIn;
