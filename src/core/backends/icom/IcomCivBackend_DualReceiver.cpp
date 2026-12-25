@@ -723,6 +723,7 @@ void IcomCivBackend::syncDualTransmit()
         delta.txSlice = receiver == m_dualTxReceiver;
         emit sliceChanged(receiver, delta);
     }
+    maybeRunAutoModInputSetup();
     checkModInput();
 }
 
@@ -1143,7 +1144,7 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
 
 void IcomCivBackend::onDualAudio(const std::vector<float>& interleaved)
 {
-    if (!m_connected || m_dualRestoring || interleaved.empty() || interleaved.size() % 2 != 0
+    if (!m_connected || m_dualRestoring || m_modRestoring || interleaved.empty() || interleaved.size() % 2 != 0
         || interleaved.size() > static_cast<std::size_t>(PcmFrame::kMaxFrames) * 2
         || m_lanOutput != 0 || !m_dualInitialized
         || !std::ranges::all_of(interleaved, [](float v) { return std::isfinite(v); })) { return; }

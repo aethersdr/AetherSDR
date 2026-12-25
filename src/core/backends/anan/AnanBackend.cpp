@@ -451,6 +451,7 @@ RadioCapabilities AnanBackend::capabilities() const
     c.speechProcessorControl = std::nullopt;
     c.txMonitorControl = std::nullopt;
     c.lineoutControl = RadioCapabilities::LineoutControl{};
+    c.networkModulationRouting = std::nullopt;
     c.radioSetupControl = RadioSetupControl{{RadioSetupField::LineoutGain, RadioSetupField::LineoutMute}};
     c.txWaterfallClientFlag = std::nullopt;
     PanAmplitudeModel amplitude;

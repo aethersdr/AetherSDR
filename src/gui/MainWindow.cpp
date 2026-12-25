@@ -2011,10 +2011,9 @@ MainWindow::MainWindow(QWidget* parent)
             applyMasterVolume(level);
         }
 
-        // On Icom this CLICK -- and only a click -- asks the radio to switch
-        // DATA OFF MOD: the network source while on, and whatever the operator
-        // had before we first touched it while off. DATA MOD is deliberately
-        // left alone, since digital-mode routing is independent operator state.
+        // On Icom, an explicit PC Audio click asks the radio to switch DATA OFF
+        // MOD: the network source while on, and the session's latched original
+        // value (or MIC) while off. DATA MOD is never written by PC Audio.
         //
         // Guarded on the connection for the same reason the audio calls below
         // are: with no session the write is dropped anyway, and all a

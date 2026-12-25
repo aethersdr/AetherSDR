@@ -428,14 +428,17 @@ constexpr std::array kSpecs = {
                 0, 5, "enum", 0, 5,
                 "invokeExtension icom/audio.pc", "pcAudioBtn", true,
                 "MODEL-SPECIFIC: item 0118 and WLAN=03 on IC-705; item 0084 "
-                "and LAN=05 on IC-7300MK2. PC Audio writes only this voice-mode "
-                "selection and confirms it by readback.", IcomFeature::ModulationInput},
+                "and LAN=05 on IC-7300MK2. Auto-selected at idle connect when "
+                "PC Audio is on (unless opted out) and restored on disconnect; "
+                "PC Audio clicks also write only this voice-mode selection.",
+                IcomFeature::ModulationInput},
     ControlSpec{"mod.input.data", 0x1A, 0x05, true, "DATA MOD input",
                 Plane::Radio, Encoding::Bcd4, Wiring::DecodeOnly,
                 0, 5, "enum", 0, 5,
                 "", "", true,
                 "MODEL-SPECIFIC: item 0119 on IC-705 and 0085 on IC-7300MK2. "
-                "Radio-authoritative and deliberately never written by PC Audio.",
+                "Auto-selected to WLAN/LAN at idle connect (unless opted out) "
+                "and restored on orderly disconnect; never written by PC Audio.",
                 IcomFeature::ModulationInput},
 
     ControlSpec{"scope.onoff", 0x27, 0x10, true, "Scope on/off",
