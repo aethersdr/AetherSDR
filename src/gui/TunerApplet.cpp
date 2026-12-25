@@ -711,11 +711,12 @@ void TunerApplet::applyDensityAtScale(qreal scale)
         "background: {{color.background.1}}; color: {{color.accent.warning}}; "
         "padding: 0 %1px; font-size: %2px; font-weight: bold; }")
         .arg(px(6)).arg(px(12)));
+    // A status, not a control: it must not look like the lit STBY key (#5939).
     theme.applyStyleSheet(m_standbyBanner, QStringLiteral(
-        "QLabel { border: 2px solid {{color.accessory.key.standby.foreground}}; "
-        "border-radius: 3px; background: {{color.accessory.key.standby.background}}; "
-        "color: {{color.accessory.key.standby.foreground}}; "
-        "letter-spacing: 2px; font-size: %1px; font-weight: bold; }")
+        "QLabel { border: 1px dashed {{color.text.secondary}}; "
+        "border-radius: 3px; background: {{color.background.1}}; "
+        "color: {{color.text.secondary}}; "
+        "letter-spacing: 2px; font-size: %1px; }")
         .arg(px(20)));
     // The banner stands in for both strips, so it claims their combined height
     // — otherwise the panel jumps every time the tuner enters standby.
