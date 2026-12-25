@@ -490,6 +490,9 @@ int main(int argc, char** argv)
     QLabel* banner = standbyBanner(applet);
     CHECK(banner != nullptr);
     if (banner) CHECK(banner->isVisible());
+    // It reports a state and takes no clicks, so it is not drawn as the lit
+    // STBY key (#5939).
+    if (banner) CHECK(banner->styleSheet().contains(QStringLiteral("dashed")));
 
     // The banner replaces the strips beside the keys, never the keys: pressing
     // STBY is how the amplifier comes back out of standby, so it has to
