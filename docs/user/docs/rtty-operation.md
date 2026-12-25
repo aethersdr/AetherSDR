@@ -12,7 +12,7 @@ applies_to: ["FlexRadio", "Hermes-Lite 2"]
 
 :::
 
-RTTY (Radio Teletype) is a digital mode that encodes text as two alternating audio tones — a **Mark** tone and a **Space** tone. AetherSDR supports RTTY with the radio's **RTTY** mode, a **built-in RTTY decoder** that shows received text below the waterfall, and the usual DAX and CAT path for external RTTY software. The decoder also works on the [Hermes-Lite 2](./hermes-lite-2.md).
+RTTY (Radio Teletype) is a digital mode that encodes text as two alternating audio tones — a **Mark** tone and a **Space** tone. AetherSDR supports RTTY with the radio's **RTTY** mode, a **built-in RTTY decoder** that shows received text below the waterfall, [transmitting from the keyboard](#transmitting-from-the-pane) on a FlexRadio, and the usual DAX and CAT path for external RTTY software. The decoder also works on the [Hermes-Lite 2](./hermes-lite-2.md).
 
 Squelch switches itself off when a slice enters RTTY, because it would break the decode, and AetherSDR's client-side noise reduction is voice-only and stays off in RTTY.
 
@@ -148,7 +148,10 @@ The radio also returns to receive at once, keeping the unsent text, when:
 - nothing has been typed for the idle limit (30 seconds unless you change it);
 - the radio's transmit time-out is reached;
 - you close the pane or select another slice, the slice leaves RTTY, or another slice becomes the transmit slice;
-- you use any other transmit control, such as **MOX**, **TUNE**, a footswitch or another program. That control does not transmit on the same press: use it again.
+- you press another transmit control: **MOX**, **TUNE**, **ATU**, a CW key, a footswitch connected to the computer, or a program that keys over CAT. It does not transmit on the same press: use it again;
+- you press a footswitch or PTT connected to the radio itself. The radio then stays in transmit until you release it.
+
+A program connected over TCI, the voice keyer on this computer, AetherModem and the WSPR beacon do not interrupt RTTY. They cannot transmit until it has ended.
 
 ### Using external RTTY software
 
@@ -198,7 +201,7 @@ These are the tones in the slice's audio. RTTY mode receives lower sideband, so 
 | **Abort** | **Esc** | Return to receive now and keep the text not yet sent |
 | **⚙** | — | The transmit settings below, while not transmitting |
 
-These keys work only while the text box has focus. **RTTY Transmit**, **RTTY Send**, **RTTY Stop** and **RTTY Abort** can also be mapped to a [key](./keyboard-shortcuts.md) or a [MIDI control](./midi-controller-mapping.md); none has a default key.
+These keys work only while the text box has focus; pressing **TX** or **Send** puts it there. On macOS, use **Command** instead of **Ctrl**. **RTTY Transmit**, **RTTY Send**, **RTTY Stop** and **RTTY Abort** can also be mapped to a [key](./keyboard-shortcuts.md) or a [MIDI control](./midi-controller-mapping.md); none has a default key.
 
 ### Transmit settings
 
