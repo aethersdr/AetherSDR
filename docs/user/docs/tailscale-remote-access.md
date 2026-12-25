@@ -589,13 +589,13 @@ about a fifth of one core and around 34 MB of memory.
   the tailnet; until then, start SmartSDR first, or run the
   [discovery helper](#the-discovery-helper), whose broadcast every program
   receives.
-- **A computer at the station lists the radio twice**, at its LAN address and
-  at its tailnet address: the container takes a device to be at the station
-  when Tailscale's direct connection to it runs over the radio's network. A
-  computer that is idle on the tailnet, or reached through a relay, has no
-  direct connection, so it counts as away and is sent the announcement. It
-  corrects itself once Tailscale connects directly. Meanwhile, untick it
-  under **Only the devices ticked below**, or pick the LAN entry.
+- **A computer at the station shows the radio at its tailnet address**: the
+  radio is listed once, and AetherSDR uses its LAN address for as long as it
+  hears the radio's own broadcast. The tailnet address there means the
+  broadcast isn't arriving; check the computer's firewall and that it is on the
+  radio's network, or use **Connect by IP** with the radio's LAN address. When
+  you leave the station, the entry changes to the tailnet address within a few
+  seconds.
 - **The discovery helper says it was refused**: its window gives the reason.
   - **The radio's announcement is off** or **this device isn't ticked**:
     change the **Radio announcement** setting, and the helper connects within
