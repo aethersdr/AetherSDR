@@ -484,6 +484,7 @@ void MainWindow::wireRttyTransmit()
         if (m_rttyDecoderApplet) { m_rttyDecoderApplet->setRttyTxPending(pending); }
     });
     connect(m_rttyTx, &RttyTxModel::transmittingChanged, this, &MainWindow::refreshRttyTxState);
+    connect(m_rttyTx, &RttyTxModel::keyed, this, &MainWindow::refreshRttyTxState);
     connect(m_rttyTx, &RttyTxModel::stopRequestedChanged, this, &MainWindow::refreshRttyTxState);
     connect(m_rttyTx, &RttyTxModel::availabilityChanged, this, &MainWindow::refreshRttyTxState);
     connect(m_rttyTx, &RttyTxModel::configChanged, this, &MainWindow::pushRttyTxToPane);
@@ -504,8 +505,11 @@ void MainWindow::wireRttyTransmit()
 void MainWindow::refreshRttyTxState()
 {
     if (!m_rttyTx || !m_rttyDecoderApplet) { return; }
+    using Phase = PanadapterApplet::RttyTxPhase;
     const bool transmitting = m_rttyTx->isTransmitting();
-    m_rttyDecoderApplet->setRttyTxState(transmitting, m_rttyTx->stopRequested(),
+    m_rttyDecoderApplet->setRttyTxState(!transmitting ? Phase::Idle
+                                            : m_rttyTx->isStarting() ? Phase::Starting : Phase::Sending,
+                                        m_rttyTx->stopRequested(),
                                         transmitting ? QString() : m_rttyTx->startRefusal());
 }
 

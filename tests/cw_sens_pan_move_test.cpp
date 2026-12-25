@@ -233,6 +233,10 @@ int main(int argc, char** argv)
           "In the transmit box, Ctrl-T is TX, Ctrl-R Stop, Esc Abort, and letters are text");
     check(keptFromShortcuts, "and none of them reaches an application shortcut (T is MOX)");
     asked.clear();
+    press(box, Qt::Key_NumberSign, Qt::ControlModifier | Qt::AltModifier, QStringLiteral("#"));
+    press(box, Qt::Key_F, Qt::ControlModifier, QStringLiteral("\x06"));
+    check(asked == QStringList{"typed:#"}, "A character typed with AltGr (Ctrl+Alt on Windows) is text");
+    asked.clear();
     for (QWidget* elsewhere : {static_cast<QWidget*>(decoded), static_cast<QWidget*>(&incomingPan)}) {
         press(elsewhere, Qt::Key_T, Qt::ControlModifier);
         press(elsewhere, Qt::Key_R, Qt::ControlModifier);
@@ -249,45 +253,62 @@ int main(int argc, char** argv)
     const auto control = [&](const char* name) {
         return incomingPan.findChild<QPushButton*>(QLatin1String(name));
     };
+    using Phase = PanadapterApplet::RttyTxPhase;
     QPushButton* tx = control("rttyTxButton");
     QPushButton* send = control("rttyTxSendButton");
     QPushButton* stop = control("rttyTxStopButton");
     QPushButton* abort = control("rttyTxAbortButton");
     if (tx && send && stop && abort) {
-        incomingPan.setRttyTxState(false, false, QStringLiteral("Slice B is the transmit slice."));
+        incomingPan.setRttyTxState(Phase::Idle, false, QStringLiteral("Slice B is the transmit slice."));
         check(!tx->isEnabled() && !send->isEnabled() && !stop->isEnabled() && !abort->isEnabled()
                   && tx->toolTip() == QLatin1String("Slice B is the transmit slice.")
-                  && send->toolTip() == tx->toolTip(),
+                  && send->toolTip() == tx->toolTip()
+                  && tx->accessibleDescription() == tx->toolTip()
+                  && send->accessibleDescription() == tx->toolTip(),
               "Refused, TX and Send are greyed and say why");
-        incomingPan.setRttyTxState(false, false, {});
+        incomingPan.setRttyTxState(Phase::Idle, false, {});
         const bool withText = tx->isEnabled() && send->isEnabled();
         incomingPan.setRttyTxPending({});
         check(withText && tx->isEnabled() && !send->isEnabled(), "Send waits for text, TX does not");
-        incomingPan.setRttyTxState(true, false, {});
+        incomingPan.setRttyTxState(Phase::Sending, false, {});
         const bool sending = tx->isEnabled() && tx->isChecked() && !send->isEnabled()
             && stop->isEnabled() && abort->isEnabled();
-        incomingPan.setRttyTxState(true, true, {});
+        incomingPan.setRttyTxState(Phase::Sending, true, {});
         check(sending && !tx->isEnabled() && !stop->isEnabled() && abort->isEnabled(),
               "Transmitting, TX and Stop end the over once; Abort works until it has ended");
-        incomingPan.setRttyTxState(false, false, {});
+        incomingPan.setRttyTxState(Phase::Idle, false, {});
         const auto* status = incomingPan.findChild<QLabel*>(QStringLiteral("rttyTxStatus"));
         const auto says = [status](const char* text) {
             return status && status->text() == QLatin1String(text);
         };
         incomingPan.setRttyTxOutcome(QStringLiteral("Nothing was typed for 30 s."));
         const bool shown = says("Nothing was typed for 30 s.");
-        incomingPan.setRttyTxState(false, false, QStringLiteral("Slice B is the transmit slice."));
+        incomingPan.setRttyTxState(Phase::Idle, false, QStringLiteral("Slice B is the transmit slice."));
         const bool refusalFirst = says("Slice B is the transmit slice.");
-        incomingPan.setRttyTxState(false, false, {});
+        incomingPan.setRttyTxState(Phase::Idle, false, {});
         press(box, Qt::Key_C, Qt::NoModifier, QStringLiteral("c"));
         check(shown && refusalFirst && says(""),
               "The line says why the over ended, a refusal comes first, typing clears it");
+        incomingPan.setRttyTxState(Phase::Starting, false, {});
+        const bool starting = says("Starting") && abort->isEnabled();
+        incomingPan.setRttyTxState(Phase::Sending, false, {});
+        check(starting && says("Transmitting"), "Until the radio is keyed the line says Starting, and Abort works");
+        incomingPan.setRttyTxState(Phase::Idle, false, {});
+        for (QPushButton* button : {tx, send}) {
+            incomingPan.setRttyTxPending(QStringLiteral("CQ"));
+            decoded->setFocus();
+            asked.clear();
+            button->click();
+            check(asked.size() == 1 && incomingPan.focusWidget() == box,
+                  "TX and Send put the cursor in the box, so the next letter is text");
+        }
+        incomingPan.setRttyTxPending({});
         // Moving TX to another slice: for a moment no slice has it.
-        incomingPan.setRttyTxState(false, false, QStringLiteral("No transmit slice is assigned."));
+        incomingPan.setRttyTxState(Phase::Idle, false, QStringLiteral("No transmit slice is assigned."));
         incomingPan.setRttyTxOutcome(QStringLiteral("No transmit slice is assigned."));
-        incomingPan.setRttyTxState(false, false, QStringLiteral("Slice B is the transmit slice."));
+        incomingPan.setRttyTxState(Phase::Idle, false, QStringLiteral("Slice B is the transmit slice."));
         const bool current = says("Slice B is the transmit slice.");
-        incomingPan.setRttyTxState(false, false, {});
+        incomingPan.setRttyTxState(Phase::Idle, false, {});
         check(current && says(""), "A refusal that ended the over is gone from the line with its cause");
     } else {
         check(false, "The RTTY transmit buttons are present");

@@ -23,33 +23,43 @@ void RttyTxRoute::setPaneSlice(const SliceModel* slice)
 
 QString RttyTxRoute::sliceRefusal() const
 {
-    if (!m_radio.isConnected() || !m_audio)
+    if (!m_radio.isConnected() || !m_audio) {
         return tr("Connect to a radio to transmit.");
+    }
     const RadioCapabilities caps = m_radio.backendCapabilities();
-    if (!caps.canTransmit)
+    if (!caps.canTransmit) {
         return tr("This radio cannot transmit.");
-    if (!caps.hasDaxStreams)
+    }
+    if (!caps.hasDaxStreams) {
         return tr("RTTY transmit works on FlexRadio only for now.");
+    }
     const SliceModel* tx = m_radio.txSlice();
-    if (!tx)
+    if (!tx) {
         return tr("No transmit slice is assigned.");
-    if (!m_paneSlice)
+    }
+    if (!m_paneSlice) {
         return tr("Open the RTTY pane on the transmit slice to transmit.");
-    if (m_paneSlice != tx)
+    }
+    if (m_paneSlice != tx) {
         return tr("Slice %1 is the transmit slice.").arg(tx->letter());
-    if (tx->mode() != kRttyMode)
+    }
+    if (tx->mode() != kRttyMode) {
         return tr("The transmit slice is in %1; RTTY transmit needs RTTY mode.").arg(tx->mode());
-    if (modeIsReceiveOnly(caps, kRttyMode))
+    }
+    if (modeIsReceiveOnly(caps, kRttyMode)) {
         return tr("This radio receives RTTY but cannot transmit it.");
+    }
     return {};
 }
 
 QString RttyTxRoute::startRefusal() const
 {
-    if (QString refusal = sliceRefusal(); !refusal.isEmpty())
+    if (QString refusal = sliceRefusal(); !refusal.isEmpty()) {
         return refusal;
-    if (m_radio.isRadioTransmitting() || m_radio.transmitModel().isTransmitting())
+    }
+    if (m_radio.isRadioTransmitting() || m_radio.transmitModel().isTransmitting()) {
         return tr("The radio is already transmitting.");
+    }
     return {};
 }
 
@@ -75,14 +85,16 @@ void RttyTxRoute::claimAudioPath()
 void RttyTxRoute::releaseAudioPath()
 {
     m_radio.releaseTransmitDax(RadioModel::DaxTxFlagHolder::Rtty);
-    if (m_audio)
+    if (m_audio) {
         m_audio->setDaxTxMode(m_prevAudioDax);
+    }
 }
 
 bool RttyTxRoute::admitOperation()
 {
-    if (!m_producer.valid())
+    if (!m_producer.valid()) {
         m_producer = m_radio.registerTxProducer(this);
+    }
     return admitOperationFrom(m_producer.request());
 }
 
@@ -91,8 +103,9 @@ bool RttyTxRoute::admitOperationFrom(const TxCoordinator::Request& origin)
     // From a mapped key or controller, the device's own request: closing the
     // device discards it, and keyOn() after the settle hop has nothing to key.
     m_keyRefusal.clear();
-    if (!origin.valid())
+    if (!origin.valid()) {
         return false;
+    }
     m_request = origin;
     m_radio.noteDaxTxInput(m_request);
     return true;
@@ -100,14 +113,17 @@ bool RttyTxRoute::admitOperationFrom(const TxCoordinator::Request& origin)
 
 bool RttyTxRoute::keyOn()
 {
-    // The slice may have changed since the start: the settle time, or seconds
-    // of waiting for the stream, have passed.
-    m_keyRefusal = sliceRefusal();
-    if (!m_keyRefusal.isEmpty() || !m_request.valid())
+    // The slice may have changed, or a switch wired to the radio been pressed,
+    // since the start: the settle time, or seconds of waiting for the stream,
+    // have passed.
+    m_keyRefusal = startRefusal();
+    if (!m_keyRefusal.isEmpty() || !m_request.valid()) {
         return false;
+    }
     if (!m_radio.requestProducerPttOn(m_request, TransmitModel::PttSource::Dax,
-                                      TxCoordinator::Activity::Rtty))
+                                      TxCoordinator::Activity::Rtty)) {
         return false;   // the request stays ours until keyOff() hands it back
+    }
     m_pttRequested = true;
     // Captured while the operation this request admitted is live; a context
     // taken before the key is not yet dispatchable.
@@ -155,23 +171,26 @@ bool RttyTxRoute::isRadioKeyed() const
 void RttyTxRoute::sendAudio(const QByteArray& float32Stereo24k)
 {
     QMetaObject::invokeMethod(m_audio, [audio = m_audio, pcm = float32Stereo24k, context = m_context] {
-        if (audio)
+        if (audio) {
             audio->sendModemTxAudio(pcm, context);
+        }
     }, Qt::QueuedConnection);
 }
 
 bool RttyTxRoute::finishAudio(quint64 token)
 {
     return QMetaObject::invokeMethod(m_audio, [audio = m_audio, token, context = m_context] {
-        if (audio)
+        if (audio) {
             audio->finishModemTxAudio(token, context);
+        }
     }, Qt::QueuedConnection);
 }
 
 void RttyTxRoute::clearAudio()
 {
-    if (m_audio)
+    if (m_audio) {
         m_audio->clearTxAccumulators();   // self-marshals
+    }
 }
 
 } // namespace AetherSDR

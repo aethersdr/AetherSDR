@@ -24,7 +24,9 @@ class SliceModel;
 // Besides those the radio is unkeyed at once, the unsent text kept, when: the
 // idle limit is reached, the host time-out expires, the radio disconnects, the
 // pane is closed or moves to another slice, its slice leaves RTTY mode or is no
-// longer the transmit slice, or any other transmit control is used. GUI thread.
+// longer the transmit slice, or another transmit control keys: MOX, TUNE, ATU,
+// CW, CAT, or a PTT wired to the computer or the radio. Sources that ask first
+// (TCI, the PC voice keyer, AetherModem, WSPR) are refused meanwhile. GUI thread.
 class RttyTxModel : public QObject {
     Q_OBJECT
 public:
@@ -61,6 +63,8 @@ public:
     void abort();
 
     bool isTransmitting() const { return m_tx->isActive(); }
+    // Asked to transmit, and the radio is not keyed yet.
+    bool isStarting() const { return isTransmitting() && !m_playClock.isValid(); }
     bool stopRequested() const { return isTransmitting() && m_stream.endRequested(); }
 
     void append(const QString& text);
@@ -76,6 +80,8 @@ public:
 
 signals:
     void transmittingChanged(bool transmitting);
+    // The radio is keyed and the audio has begun: isStarting() is over.
+    void keyed();
     // Stop was asked for; the text and CR LF are still going out.
     void stopRequestedChanged();
     // startRefusal() may have changed.

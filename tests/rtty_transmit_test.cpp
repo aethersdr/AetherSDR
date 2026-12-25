@@ -10,6 +10,7 @@
 #include "core/TxCoordinator.h"
 #include "core/backends/DaxTxStream.h"
 #include "core/backends/IRadioBackend.h"
+#include "core/backends/InterlockStatusDelta.h"
 #include "core/backends/RadioCapabilities.h"
 #include "models/RadioModel.h"
 #include "models/RttyTxModel.h"
@@ -23,12 +24,18 @@
 #include <QEventLoop>
 #include <QStringList>
 #include <QTimer>
+#include <QtEndian>
 
+#include <algorithm>
+#include <cmath>
+#include <complex>
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <utility>
+#include <vector>
 
 using namespace AetherSDR;
 using Activity = TxCoordinator::Activity;
@@ -71,6 +78,16 @@ public:
     }
     static void connectionLost(RadioModel& radio) { emit radio.connectionStateChanged(false); }
     static void identify(RadioModel& radio, const QString& serial) { radio.m_lastInfo.serial = serial; }
+    // What the radio reports of its transmitter: its state and what holds it.
+    static void interlock(RadioModel& radio, const char* state, const char* source, quint32 owner)
+    {
+        InterlockStatusDelta delta;
+        delta.txClientHandle = owner;
+        delta.state = QLatin1String(state);
+        delta.source = QLatin1String(source);
+        delta.txAllowed = QStringLiteral("1");
+        radio.applyInterlockStatus(delta);
+    }
     static QString keyingSource(const RadioModel& radio) { return radio.txTimeoutKeyingSource(); }
 };
 } // namespace AetherSDR
@@ -123,6 +140,11 @@ public:
     void setAtu(bool on, const TxCoordinator::Operation&, const TxCoordinator::Completion&) override
     {
         keyed << (on ? "atu:on" : "atu:off");
+    }
+    ReceiveDispatch requestCwControl(const CwControlRequest& edge, const TxCoordinator::Command&) override
+    {
+        keyed << (edge.down ? "cw:on" : "cw:off");
+        return ReceiveDispatch::Dispatched;
     }
     void setTune(bool on, int, const TxCoordinator::Operation&, const TxCoordinator::Completion&) override
     {
@@ -202,11 +224,13 @@ void anotherSourceEndsTheOver()
         const char* keyedNext;
     };
     const Row rows[] = {
-        {"footswitch or MOX", [](RadioModel& r, const auto& q) { (void)r.requestProducerPttOn(q, Source::Mox); }, "on"},
-        {"TCI", [](RadioModel& r, const auto& q) { (void)r.requestProducerPttOn(q, Source::TciHardware); }, "on"},
-        {"TCI, direct key", [](RadioModel& r, const auto& q) { (void)r.setProducerTransmit(q, true, Source::TciHardware); }, "on"},
-        {"WSPR", [](RadioModel& r, const auto& q) { (void)r.requestProducerPttOn(q, Source::Wspr); }, "on"},
-        {"the voice keyer's DAX key", [](RadioModel& r, const auto& q) { (void)r.requestProducerPttOn(q, Source::Dax); }, "on"},
+        {"MOX or a footswitch on the computer", [](RadioModel& r, const auto& q) { (void)r.requestProducerPttOn(q, Source::Mox); }, "on"},
+        // These four ask first and are refused during RTTY; here the rule behind their gates.
+        {"TCI past its gate", [](RadioModel& r, const auto& q) { (void)r.requestProducerPttOn(q, Source::TciHardware); }, "on"},
+        {"TCI's direct key past its gate", [](RadioModel& r, const auto& q) { (void)r.setProducerTransmit(q, true, Source::TciHardware); }, "on"},
+        {"WSPR past its gate", [](RadioModel& r, const auto& q) { (void)r.requestProducerPttOn(q, Source::Wspr); }, "on"},
+        {"the PC voice keyer past its gate", [](RadioModel& r, const auto& q) { (void)r.requestProducerPttOn(q, Source::Dax); }, "on"},
+        {"a CW key", [](RadioModel& r, const auto& q) { (void)r.requestProducerCw(q, true); }, "cw:on"},
         {"TUNE", [](RadioModel& r, const auto& q) { (void)r.requestProducerTune(q, true); }, "tune:on"},
         {"ATU", [](RadioModel& r, const auto& q) { (void)r.requestProducerAtu(q, true); }, "atu:on"},
         {"CAT", [](RadioModel& r, const auto&) { r.setTransmit(true, Source::Cat); }, "on"},
@@ -526,7 +550,7 @@ struct Over : FlexFixture {
     RttyTxModel model{radio, &audio};
     QString error, sent, ended;
     int ends{0};
-    Over()
+    explicit Over(bool streamSelected = true) : FlexFixture(streamSelected)
     {
         model.setPaneSlice(pane());
         QObject::connect(&model, &RttyTxModel::textSent, &model, [this](const QString& t) { sent += t; });
@@ -572,6 +596,8 @@ void everythingThatUnkeys()
         {"another transmit source", [](Over& o) {
              const auto other = o.radio.registerTxProducer();
              (void)o.radio.requestProducerPttOn(other.request(), Source::Mox); }, "released"},
+        {"a PTT wired to the radio", [](Over& o) {
+             Access::interlock(o.radio, "TRANSMITTING", "RCA,SW", RecordingBackend::kClient); }, "released"},
         {"the DAX TX stream being taken away", [](Over& o) {
              Access::daxStream(o.radio, RecordingBackend::kClient, false); }, "released"},
     };
@@ -677,6 +703,119 @@ void tonesFollowTheReceiver()
     check("REV on swaps the two", reversed.markHz == 2295 && reversed.spaceHz == 2125);
 }
 
+// The switch latches in the radio, which reports it beside our own key.
+void radioPttInput()
+{
+    {
+        Over o;
+        const bool started = o.start();
+        o.backend->keyed.clear();
+        Access::interlock(o.radio, "TRANSMITTING", "SW", RecordingBackend::kClient);
+        check("our own key in the radio's report leaves the over on",
+              started && o.keyed() && o.backend->keyed.isEmpty(), o.backend->keyed.join(','));
+    }
+    {
+        Over o;
+        const bool started = o.start();
+        o.notices.clear();
+        Access::interlock(o.radio, "TRANSMITTING", "MIC,SW", RecordingBackend::kClient);
+        flush();
+        check("the operator is told it was the radio's PTT input",
+              started && !o.keyed() && !o.notices.isEmpty()
+                  && o.notices.last().contains(QLatin1String("PTT input")), o.notices.join('|'));
+    }
+    {
+        FlexFixture f;
+        RttyTxRoute route(f.radio, &f.audio);
+        route.setPaneSlice(f.pane());
+        const bool admitted = route.startRefusal().isEmpty() && route.admitOperation();
+        Access::interlock(f.radio, "TRANSMITTING", "ACC", RecordingBackend::kClient);
+        f.backend->keyed.clear();
+        const bool keyed = route.keyOn();
+        route.keyOff();
+        flush();
+        check("not keyed when the switch was pressed before the key",
+              admitted && !keyed && !f.backend->keyed.contains("on")
+                  && route.keyRefusal().contains(QLatin1String("already transmitting")), route.keyRefusal());
+    }
+}
+
+// What reaches the radio: its level is the drive, and the tone it rests on is mark.
+void theSignalFollowsTheSettings()
+{
+    struct Row { const char* name; bool reverse; int driveDbFs; double markHz, spaceHz; };
+    const Row rows[] = {
+        {"REV off at the default drive", false, RttyTxConfig::kDefaultDriveDbFs, 2125, 2295},
+        {"REV on at -20 dBFS", true, -20, 2295, 2125},
+    };
+    for (const Row& row : rows) {
+        Over o;
+        Access::identify(o.radio, QStringLiteral("signal-test"));
+        std::vector<float> left;
+        QObject::connect(&o.audio, &AudioEngine::txPacketReady, &o.model, [&left](const QByteArray& packet) {
+            const QByteArray pcm = packet.right(128 * 2 * int(sizeof(float)));
+            for (int i = 0; i + 8 <= pcm.size(); i += 8) { left.push_back(qFromBigEndian<float>(pcm.constData() + i)); }
+        });
+        o.audio.setTransmitting(true);
+        RttyTxConfig config;
+        config.driveDbFs = row.driveDbFs;
+        const bool started = o.model.setConfig(config) && o.model.transmit(45.45, row.reverse, o.error)
+            && waitFor([&left] { return left.size() >= RttyTxStream::kSampleRate; });
+        o.model.abort();
+        flush();
+        double peak = 0;
+        const auto power = [&left](double hz) {
+            std::complex<double> sum;
+            for (size_t n = 0; n < left.size(); ++n) {
+                sum += double(left[n]) * std::polar(1.0, -2 * std::numbers::pi * hz * double(n) / RttyTxStream::kSampleRate);
+            }
+            return std::norm(sum);
+        };
+        for (float v : left) { peak = std::max(peak, std::abs(double(v))); }
+        const double peakDb = 20 * std::log10(std::max(peak, 1e-9));
+        check(qPrintable(QStringLiteral("%1: the level").arg(row.name)),
+              started && std::abs(peakDb - row.driveDbFs) < 0.5, QStringLiteral("%1 dBFS").arg(peakDb));
+        check(qPrintable(QStringLiteral("%1: idles on mark").arg(row.name)),
+              started && power(row.markHz) > 4 * power(row.spaceHz), o.error);
+    }
+}
+
+// The first transmission may have to ask the radio for the DAX TX stream.
+void waitsForTheStream()
+{
+    Over o(false);
+    const bool micBefore = !o.audio.isDaxTxMode();
+    o.model.append(QStringLiteral("RYRYRYRYRYRYRYRYRYRY"));
+    const bool asked = o.model.transmit(45.45, false, o.error);
+    wait(400);
+    check("without a stream TX waits, not keyed", asked && o.model.isTransmitting() && o.model.isStarting()
+          && !o.keyed() && !o.backend->keyed.contains("on"), o.error);
+    Access::daxStream(o.radio, RecordingBackend::kClient, true);
+    check("and keys once the radio has made it",
+          waitFor([&o] { return o.keyed() && !o.model.isStarting(); }) && o.audio.isDaxTxMode(), o.error);
+    o.model.abort();
+    flush();
+    check("the microphone is off the air for as long as RTTY is on it", micBefore && !o.audio.isDaxTxMode());
+}
+
+// A mapped key or MIDI control starts the over on its own request.
+void theOverBelongsToItsControl()
+{
+    Over o;
+    QObject device;
+    const auto controller = TxController::forNativeDevice(&o.radio, &device);
+    const auto scope = TxController::captureInputScope(controller, controller->captureRawInput());
+    const TxController::Input press = scope->capture(Activity::Rtty);
+    const TxCoordinator::Request request = press.request();
+    o.model.append(QStringLiteral("RYRYRYRYRYRYRYRYRYRY"));
+    const bool keyed = o.model.transmit(45.45, false, o.error, &request) && waitFor([&o] { return o.keyed(); });
+    controller->discardDeviceInputs();
+    controller->cleanupDeviceInputs();
+    flush();
+    check("closing the device whose control started the over ends it",
+          keyed && !o.keyed() && !o.model.isTransmitting() && !o.model.pending().isEmpty(), o.error);
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -700,6 +839,10 @@ int main(int argc, char** argv)
     hostTimeoutReleases();
     stopSendAndTxAgain();
     tonesFollowTheReceiver();
+    radioPttInput();
+    theSignalFollowsTheSettings();
+    waitsForTheStream();
+    theOverBelongsToItsControl();
     std::printf("\n%s (%d failed)\n", g_failed ? "FAILED" : "PASSED", g_failed);
     return g_failed ? 1 : 0;
 }

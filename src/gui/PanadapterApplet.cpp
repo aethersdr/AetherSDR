@@ -63,6 +63,12 @@ namespace {
 // How the one-line transmit box shows a new line.
 constexpr QChar kRttyTxNewline(0x21B5);
 
+// Ctrl and a key, as this platform writes it: the Command key on macOS.
+QString nativeKey(Qt::Key key)
+{
+    return QKeySequence(Qt::CTRL | key).toString(QKeySequence::NativeText);
+}
+
 // The Sens slider's 0-100 as a cost threshold: text whose cost is at or above
 // it is hidden.  0 maps to 1.0 and 100 to 0.1.
 float cwSensCostThreshold(int sens) { return 1.0f - (sens / 100.0f) * 0.9f; }
@@ -1579,8 +1585,9 @@ void PanadapterApplet::buildRttyTxLine(QVBoxLayout* rttyLayout)
     m_rttyTxText = new QLineEdit(m_rttyPanel);
     m_rttyTxText->setObjectName(QStringLiteral("rttyTxText"));
     m_rttyTxText->setAccessibleName(tr("RTTY transmit text"));
-    m_rttyTxText->setToolTip(tr("Type what to send. Ctrl-T transmits, Ctrl-R stops after the text,\n"
-                                "Esc stops at once and keeps what was not sent."));
+    m_rttyTxText->setToolTip(tr("Type what to send. %1 transmits, %2 stops after the text,\n"
+                                "Esc stops at once and keeps what was not sent.")
+                                 .arg(nativeKey(Qt::Key_T), nativeKey(Qt::Key_R)));
     m_rttyTxText->setPlaceholderText(tr("Type to send"));
     m_rttyTxText->setContextMenuPolicy(Qt::NoContextMenu);
     m_rttyTxText->setAcceptDrops(false);
@@ -1622,15 +1629,20 @@ void PanadapterApplet::buildRttyTxLine(QVBoxLayout* rttyLayout)
     m_rttyTxBtn->setCheckable(true);
     keys(m_rttyTxBtn, false);
     connect(m_rttyTxBtn, &QPushButton::clicked, this, [this] {
-        m_rttyTxBtn->setChecked(m_rttyTxTransmitting);   // the transmitter decides
+        m_rttyTxBtn->setChecked(m_rttyTxPhase != RttyTxPhase::Idle);   // the transmitter decides
+        m_rttyTxText->setFocus(Qt::OtherFocusReason);   // outside the box a typed T can be MOX
         emit rttyTxStartRequested(false, nullptr);
     });
     m_rttyTxStopBtn = addButton(tr("Stop"), "rttyTxStopButton", tr("RTTY stop after the text"));
-    m_rttyTxStopBtn->setToolTip(tr("Stop: sends the rest of the text, then CR LF, and unkeys (Ctrl-R)"));
+    m_rttyTxStopBtn->setToolTip(tr("Stop: sends the rest of the text, then CR LF, and unkeys (%1)")
+                                    .arg(nativeKey(Qt::Key_R)));
     connect(m_rttyTxStopBtn, &QPushButton::clicked, this, &PanadapterApplet::rttyTxStopRequested);
     m_rttyTxSendBtn = addButton(tr("Send"), "rttyTxSendButton", tr("RTTY send the text"));
     keys(m_rttyTxSendBtn, true);
-    connect(m_rttyTxSendBtn, &QPushButton::clicked, this, [this] { emit rttyTxStartRequested(true, nullptr); });
+    connect(m_rttyTxSendBtn, &QPushButton::clicked, this, [this] {
+        m_rttyTxText->setFocus(Qt::OtherFocusReason);
+        emit rttyTxStartRequested(true, nullptr);
+    });
     m_rttyTxAbortBtn = addButton(tr("Abort"), "rttyTxAbortButton", tr("RTTY abort"));
     m_rttyTxAbortBtn->setToolTip(tr("Abort: unkeys now; the text not yet sent stays in the box (Esc)"));
     connect(m_rttyTxAbortBtn, &QPushButton::clicked, this, &PanadapterApplet::rttyTxAbortRequested);
@@ -1646,7 +1658,7 @@ void PanadapterApplet::buildRttyTxLine(QVBoxLayout* rttyLayout)
         "QLabel { color: {{color.text.label}}; font-size: 9px; background: transparent; }");
     bar->addWidget(m_rttyTxStatus);
     rttyLayout->addLayout(bar);
-    setRttyTxState(false, false, tr("Connect to a radio to transmit."));
+    setRttyTxState(RttyTxPhase::Idle, false, tr("Connect to a radio to transmit."));
 }
 
 bool PanadapterApplet::isRttyTxKey(const QKeyEvent* ev)
@@ -1659,7 +1671,14 @@ bool PanadapterApplet::isRttyTxKey(const QKeyEvent* ev)
         return true;
     }
     if (ev->matches(QKeySequence::Paste)) { return true; }
-    if (mods & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) { return false; }
+    // AltGr reaches Qt as Ctrl+Alt on Windows, and Option types characters on macOS.
+    const bool altGr = mods.testFlag(Qt::ControlModifier) && mods.testFlag(Qt::AltModifier);
+#ifdef Q_OS_MACOS
+    const bool typing = altGr || !(mods & (Qt::ControlModifier | Qt::MetaModifier));
+#else
+    const bool typing = altGr || !(mods & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
+#endif
+    if (!typing) { return false; }
     const QString text = ev->text();
     return !text.isEmpty() && text.at(0).isPrint();
 }
@@ -1697,12 +1716,13 @@ void PanadapterApplet::typeRttyTxText(QString text)
     emit rttyTxTyped(text);
 }
 
-void PanadapterApplet::setRttyTxState(bool transmitting, bool stopRequested, const QString& refusal)
+void PanadapterApplet::setRttyTxState(RttyTxPhase phase, bool stopRequested, const QString& refusal)
 {
-    if (transmitting) { m_rttyTxOutcome.clear(); }
-    m_rttyTxTransmitting = transmitting;
-    m_rttyTxStopping = transmitting && stopRequested;
-    m_rttyTxRefusal = transmitting ? QString() : refusal;
+    const bool on = phase != RttyTxPhase::Idle;
+    if (on) { m_rttyTxOutcome.clear(); }
+    m_rttyTxPhase = phase;
+    m_rttyTxStopping = on && stopRequested;
+    m_rttyTxRefusal = on ? QString() : refusal;
     refreshRttyTxControls();
 }
 
@@ -1728,25 +1748,30 @@ void PanadapterApplet::setRttyTxPending(const QString& pending)
 
 void PanadapterApplet::refreshRttyTxControls()
 {
-    const bool on = m_rttyTxTransmitting;
+    // The reason a button is greyed, for the pointer and for a screen reader.
+    const auto say = [](QWidget* control, const QString& text) {
+        control->setToolTip(text);
+        control->setAccessibleDescription(text);
+    };
+    const bool on = m_rttyTxPhase != RttyTxPhase::Idle;
     const bool canStart = !on && m_rttyTxRefusal.isEmpty();
     const bool hasText = !m_rttyTxText->text().isEmpty();
     m_rttyTxBtn->setChecked(on);
     m_rttyTxBtn->setEnabled(canStart || (on && !m_rttyTxStopping));
-    m_rttyTxBtn->setToolTip(!m_rttyTxRefusal.isEmpty() ? m_rttyTxRefusal
-        : on ? tr("Press again to stop after the text (Ctrl-T)")
-             : tr("Transmit: sends the text, then idles until you type more (Ctrl-T)"));
+    say(m_rttyTxBtn, !m_rttyTxRefusal.isEmpty() ? m_rttyTxRefusal
+        : (on ? tr("Press again to stop after the text (%1)")
+              : tr("Transmit: sends the text, then idles until you type more (%1)")).arg(nativeKey(Qt::Key_T)));
     m_rttyTxSendBtn->setEnabled(canStart && hasText);
-    m_rttyTxSendBtn->setToolTip(!m_rttyTxRefusal.isEmpty() ? m_rttyTxRefusal
+    say(m_rttyTxSendBtn, !m_rttyTxRefusal.isEmpty() ? m_rttyTxRefusal
         : on ? tr("Already transmitting")
         : !hasText ? tr("There is no text to send")
                    : tr("Send: transmits the text, ends with CR LF and unkeys"));
     m_rttyTxStopBtn->setEnabled(on && !m_rttyTxStopping);
     m_rttyTxAbortBtn->setEnabled(on);
     m_rttyTxOptionsBtn->setEnabled(!on);
-    m_rttyTxOptionsBtn->setToolTip(on ? tr("Transmit settings (after this transmission)")
-                                      : tr("Transmit settings"));
-    m_rttyTxStatus->setText(m_rttyTxStopping ? tr("Stopping after the text")
+    say(m_rttyTxOptionsBtn, on ? tr("Transmit settings (after this transmission)") : tr("Transmit settings"));
+    m_rttyTxStatus->setText(m_rttyTxPhase == RttyTxPhase::Starting ? tr("Starting")
+        : m_rttyTxStopping ? tr("Stopping after the text")
         : on ? tr("Transmitting")
         : !m_rttyTxRefusal.isEmpty() ? m_rttyTxRefusal : m_rttyTxOutcome);
     m_rttyTxStatus->setToolTip(m_rttyTxStatus->text());
@@ -1845,12 +1870,12 @@ void PanadapterApplet::showRttyTxOptionsMenu()
             0, RttyTxConfig::kMaximumSoftStartMs, modem.softStartMs, tr(" ms"),
             [](RttyTxConfig& c, int v) { c.modem.softStartMs = v; });
     menu.addSeparator();
+    // Not markTxSetpoint(): the bridge's ceiling is a power in percent, this is dBFS.
     QSpinBox* drive = addSpin(tr("Drive level"), "rttyTxDriveLevel", tr("RTTY sending: drive level"),
             RttyTxConfig::kMinimumDriveDbFs, RttyTxConfig::kMaximumDriveDbFs, m_rttyTxConfig.driveDbFs,
             tr(" dBFS"), [](RttyTxConfig& c, int v) { c.driveDbFs = v; });
     drive->setToolTip(tr("How hard the tones drive the radio's transmitter, not output power.\n"
                          "Lower it if the ALC shows compression; set power with RF Power."));
-    markTxSetpoint(drive);
     addSpin(tr("Unkey when idle for"), "rttyTxIdleLimit", tr("RTTY sending: idle limit"),
             RttyTxConfig::kMinimumIdleLimitS, RttyTxConfig::kMaximumIdleLimitS, m_rttyTxConfig.idleLimitS,
             tr(" s"), [](RttyTxConfig& c, int v) { c.idleLimitS = v; });

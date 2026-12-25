@@ -141,7 +141,8 @@ public:
     // RTTY transmit line (#7814). The box shows the transmitter's queue; keys
     // typed in it are handed out as rttyTxTyped / rttyTxBackspace.
     // refusal: why TX cannot start now, empty when it can.
-    void  setRttyTxState(bool transmitting, bool stopRequested, const QString& refusal);
+    enum class RttyTxPhase { Idle, Starting, Sending };
+    void  setRttyTxState(RttyTxPhase phase, bool stopRequested, const QString& refusal);
     void  setRttyTxPending(const QString& pending);
     // Sent text, in the receive text in the echo colour, as its audio goes out.
     void  appendRttyTxEcho(const QString& text);
@@ -330,7 +331,7 @@ private:
     RttyTxConfig  m_rttyTxConfig;
     QString       m_rttyTxRefusal;
     QString       m_rttyTxOutcome;
-    bool          m_rttyTxTransmitting{false};
+    RttyTxPhase   m_rttyTxPhase{RttyTxPhase::Idle};
     bool          m_rttyTxStopping{false};
     bool          m_rttyTxShowingQueue{false};
 };

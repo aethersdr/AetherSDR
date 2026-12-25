@@ -80,8 +80,9 @@ RttyTxConfig RttyTxConfig::clamped() const
 
 RttyTxConfig RttyTxConfig::load(const RadioSettingsScope& scope)
 {
-    if (!scope.isValid() || !scope.hasRadioIdentity())
+    if (!scope.isValid() || !scope.hasRadioIdentity()) {
         return {};
+    }
     int version = 0;
     const QJsonObject doc = scope.featureExact(kFeature, &version);
     return version == kSchemaVersion ? fromJson(doc) : RttyTxConfig{};
@@ -103,8 +104,9 @@ bool RttyTxConfig::save(const RadioSettingsScope& scope) const
         return false;
     }
     const QJsonObject fields = clamped().toJson();
-    for (auto it = fields.begin(); it != fields.end(); ++it)
+    for (auto it = fields.begin(); it != fields.end(); ++it) {
         doc.insert(it.key(), it.value());
+    }
     if (!scope.setFeature(kFeature, kSchemaVersion, doc)) {
         qCWarning(lcDax) << "RTTY transmit settings write did not persist";
         return false;

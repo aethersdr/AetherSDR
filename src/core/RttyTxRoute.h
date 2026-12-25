@@ -29,7 +29,7 @@ public:
     void setPaneSlice(const SliceModel* slice);
     // Why the pane's slice may not transmit, whatever the radio is doing now.
     QString sliceRefusal() const;
-    // Why the last keyOn() was refused by sliceRefusal(); empty otherwise.
+    // Why the last keyOn() was refused by startRefusal(); empty otherwise.
     QString keyRefusal() const { return m_keyRefusal; }
 
     QString startRefusal() const override;

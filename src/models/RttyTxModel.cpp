@@ -52,12 +52,14 @@ void RttyTxModel::wireTransmitter()
     connect(&m_radio, &RadioModel::radioTransmitConfirmed, tx, &GeneratedAudioTransmitter::onRadioKeyed);
     connect(&txModel, &TransmitModel::pttBlocked, tx, &GeneratedAudioTransmitter::onPttBlocked);
     connect(&txModel, &TransmitModel::moxChanged, tx, [tx](bool on) {
-        if (!on)
+        if (!on) {
             tx->onKeyReleased();
+        }
     });
     connect(&m_radio, &RadioModel::connectionStateChanged, this, [this](bool connected) {
-        if (!connected)
+        if (!connected) {
             m_tx->abort(tr("The radio disconnected."));
+        }
         reloadConfig();
         emit availabilityChanged();
     });
@@ -67,8 +69,10 @@ void RttyTxModel::wireTransmitter()
     connect(&txModel, &TransmitModel::transmittingChanged, this, &RttyTxModel::availabilityChanged);
     connect(tx, &GeneratedAudioTransmitter::phaseChanged, this,
             [this](GeneratedAudioTransmitter::Phase phase) {
-        if (phase == GeneratedAudioTransmitter::Phase::Sending)
+        if (phase == GeneratedAudioTransmitter::Phase::Sending) {
             m_playClock.start();
+            emit keyed();
+        }
     });
     connect(tx, &GeneratedAudioTransmitter::finished, this, &RttyTxModel::onFinished);
 }
@@ -79,8 +83,9 @@ void RttyTxModel::watchSlices()
         connect(slice, &SliceModel::modeChanged, this, &RttyTxModel::onSliceStateChanged);
         connect(slice, &SliceModel::txSliceChanged, this, &RttyTxModel::onSliceStateChanged);
     };
-    for (SliceModel* slice : m_radio.slices())
+    for (SliceModel* slice : m_radio.slices()) {
         watch(slice);
+    }
     connect(&m_radio, &RadioModel::sliceAdded, this, [this, watch](SliceModel* slice) {
         watch(slice);
         onSliceStateChanged();
@@ -93,8 +98,9 @@ void RttyTxModel::watchSlices()
 void RttyTxModel::reloadConfig()
 {
     const RttyTxConfig config = RttyTxConfig::load(m_radio.settingsScope());
-    if (config == m_config)
+    if (config == m_config) {
         return;
+    }
     m_config = config;
     emit configChanged();
 }
@@ -109,8 +115,9 @@ void RttyTxModel::onSliceStateChanged()
 {
     if (isTransmitting()) {
         const QString refusal = m_route->sliceRefusal();
-        if (!refusal.isEmpty())
+        if (!refusal.isEmpty()) {
             m_tx->abort(refusal);
+        }
     }
     emit availabilityChanged();
 }
@@ -120,8 +127,9 @@ void RttyTxModel::onStreamOwnershipChanged()
     // As the voice keyer: the stream's create reply comes before the radio
     // confirms it. Once keyed, RadioModel itself unkeys an input whose stream
     // is lost (noteDaxTxInput()).
-    if (m_tx->phase() != GeneratedAudioTransmitter::Phase::WaitingForStream)
+    if (m_tx->phase() != GeneratedAudioTransmitter::Phase::WaitingForStream) {
         return;
+    }
     if (m_route->streamReady()) {
         m_tx->onStreamReady();
     } else if (m_radio.noticeDaxTxKeyRefused(QStringLiteral("RTTY"), true)) {
@@ -149,8 +157,9 @@ bool RttyTxModel::transmit(double baud, bool reverse, QString& error,
         return true;
     }
     error = startRefusal();
-    if (!error.isEmpty())
+    if (!error.isEmpty()) {
         return false;
+    }
     const Tones tones = tonesFor(*m_radio.txSlice(), reverse);   // the pane's slice, or refused above
     if (!m_stream.begin(tones.markHz, tones.spaceHz, baud, m_config.modem, m_config.driveDbFs,
                         m_config.idleLimitS * 1000)) {
@@ -161,8 +170,9 @@ bool RttyTxModel::transmit(double baud, bool reverse, QString& error,
     m_playedFrames = 0;
     m_playClock.invalidate();
     const bool started = origin ? m_tx->start(m_stream, error, *origin) : m_tx->start(m_stream, error);
-    if (!started)
+    if (!started) {
         return false;
+    }
     m_pollTimer.start();
     qCInfo(lcDax).noquote() << "RTTY TX: start mark" << tones.markHz << "space" << tones.spaceHz
                             << "baud" << baud << "drive" << m_config.driveDbFs << "dBFS";
@@ -177,8 +187,9 @@ bool RttyTxModel::send(double baud, bool reverse, QString& error, const TxCoordi
             error = tr("There is no text to send.");
             return false;
         }
-        if (!transmit(baud, reverse, error, origin))
+        if (!transmit(baud, reverse, error, origin)) {
             return false;
+        }
     }
     stopAfterQueue();
     return true;
@@ -186,8 +197,9 @@ bool RttyTxModel::send(double baud, bool reverse, QString& error, const TxCoordi
 
 void RttyTxModel::stopAfterQueue()
 {
-    if (!isTransmitting() || m_stream.endRequested())
+    if (!isTransmitting() || m_stream.endRequested()) {
         return;
+    }
     qCInfo(lcDax) << "RTTY TX: stop after" << m_stream.pending().size() << "characters";
     m_stream.requestEnd();
     emit stopRequestedChanged();
@@ -195,16 +207,18 @@ void RttyTxModel::stopAfterQueue()
 
 void RttyTxModel::abort()
 {
-    if (!isTransmitting())
+    if (!isTransmitting()) {
         return;
+    }
     qCInfo(lcDax) << "RTTY TX: abort";
     m_tx->stop();
 }
 
 void RttyTxModel::append(const QString& text)
 {
-    if (text.isEmpty())
+    if (text.isEmpty()) {
         return;
+    }
     m_stream.append(text);
     reportPending();
 }
@@ -225,8 +239,9 @@ void RttyTxModel::setPending(const QString& text)
 bool RttyTxModel::setConfig(const RttyTxConfig& config)
 {
     const RttyTxConfig wanted = config.clamped();
-    if (!wanted.save(m_radio.settingsScope()))
+    if (!wanted.save(m_radio.settingsScope())) {
         return false;
+    }
     m_config = wanted;
     return true;
 }
@@ -238,8 +253,9 @@ void RttyTxModel::poll()
         const qint64 sent = qint64(m_tx->sentMs()) * RttyTxStream::kSampleRate / 1000;
         m_playedFrames = std::max(m_playedFrames, std::min(elapsed, sent));
         const QString text = m_stream.markPlayed(m_playedFrames);
-        if (!text.isEmpty())
+        if (!text.isEmpty()) {
             emit textSent(text);
+        }
     }
     reportPending();
     if (isTransmitting() && m_stream.idleExpired() && !m_stream.endRequested()
@@ -250,8 +266,9 @@ void RttyTxModel::poll()
 
 void RttyTxModel::reportPending()
 {
-    if (m_stream.pending() == m_reportedPending)
+    if (m_stream.pending() == m_reportedPending) {
         return;
+    }
     m_reportedPending = m_stream.pending();
     emit pendingChanged(m_reportedPending);
 }
@@ -268,8 +285,9 @@ void RttyTxModel::onFinished(GeneratedAudioTransmitter::Outcome outcome, const Q
         text = m_stream.markPlayed(m_playedFrames);
         m_stream.reclaimUnplayed();
     }
-    if (!text.isEmpty())
+    if (!text.isEmpty()) {
         emit textSent(text);
+    }
     reportPending();
 
     const QString why = m_route->keyRefusal().isEmpty() ? reason : m_route->keyRefusal();
