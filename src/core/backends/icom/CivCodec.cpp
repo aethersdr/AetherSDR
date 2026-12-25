@@ -1042,6 +1042,21 @@ std::optional<bool> decodeBoolFunction(std::span<const std::uint8_t> payload)
     return payload[0] != 0;
 }
 
+std::vector<std::uint8_t> cmdReadDpd(std::uint8_t to)
+{
+    return cmdReadFunction(to, func::kDpd);
+}
+
+std::vector<std::uint8_t> cmdSetDpd(std::uint8_t to, bool on)
+{
+    return cmdSetFunction(to, func::kDpd, on ? 1 : 0);
+}
+
+std::optional<bool> decodeDpd(std::span<const std::uint8_t> payload)
+{
+    return decodeBoolFunction(payload);
+}
+
 std::vector<std::uint8_t> cmdReadCompositeSquelch(std::uint8_t to)
 {
     return cmdReadMeter(to, meter::kCompositeSquelch);

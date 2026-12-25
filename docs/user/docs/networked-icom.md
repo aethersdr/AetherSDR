@@ -326,6 +326,17 @@ change also cancels a pending TX picker selection for the former TX receiver.
 Antenna routing follows Icom's CI-V guides and is not yet hardware-confirmed
 on the IC-7610 or IC-7760.
 
+On the IC-7610 (firmware 1.41 or later) and IC-7760, AetherSDR reads the
+radio's native **Digital Pre-Distortion (DPD)** state and shows a **DPD**
+toggle in the **TX** applet (replacing the **APD** label) once the radio
+confirms support. The button reflects the radio's confirmed enable state,
+tracks front-panel changes, and follows radio-forced off transitions when you
+switch to a mode other than SSB, SSB-D, AM or AM-D, an unadjusted band, or a
+frequency outside the adjusted range, without replaying a saved client
+preference. DPD calibration stays on the radio. The IC-7851 does not have
+native DPD, and older IC-7610 firmware that refuses the query leaves the
+control hidden.
+
 On the IC-7851, the attenuator offers **OFF** and 3 dB steps through 21 dB.
 The meters use the radio's 200 W power scale, 30 dB compression scale and
 15 A drain current scale. The supply gauge shows the 48 V rail with marks

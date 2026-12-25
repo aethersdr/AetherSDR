@@ -449,6 +449,7 @@ RadioCapabilities AnanBackend::capabilities() const
     c.firmwareUpdateSource = std::nullopt;
     c.voxControl = std::nullopt;
     c.speechProcessorControl = std::nullopt;
+    c.predistortionControl = std::nullopt;
     c.txMonitorControl = std::nullopt;
     c.lineoutControl = RadioCapabilities::LineoutControl{};
     c.radioSetupControl = RadioSetupControl{{RadioSetupField::LineoutGain, RadioSetupField::LineoutMute}};

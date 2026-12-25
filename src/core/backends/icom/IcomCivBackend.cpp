@@ -505,6 +505,18 @@ RadioCapabilities IcomCivBackend::capabilities() const
     } else {
         c.speechProcessorControl = std::nullopt;
     }
+    if (m.hasTransmit && profile.supports(IcomFeature::DigitalPredistortion)
+        && m_dpdSupport == DpdSupportState::Confirmed) {
+        c.predistortionControl = RadioCapabilities::PredistortionControl{
+            QStringLiteral("DPD"),
+            QStringLiteral("DPD pre-distortion"),
+            QStringLiteral("Toggle radio digital pre-distortion"),
+            false,
+            false,
+            true};
+    } else {
+        c.predistortionControl = std::nullopt;
+    }
     c.hasTransmitFrequencyCheck = supportsTransmitFrequencyCheck(&m);
 
     c.hasHostNoiseBlanker = false;
@@ -1704,6 +1716,7 @@ bool IcomCivBackend::adoptCivIdentity(std::uint8_t address, std::uint8_t modelId
     }
     const IcomModel* identified = modelForId(modelId, m_ic7110Market);
     m_model = identified ? identified : &unknownModel();
+    resetDpdState();
     terminateScheduler(IcomCivScheduler::TerminalOutcome::Cancelled,
                        SchedulerWaiterOutcome::Cancelled);
     m_session->setCivAddress(address);
@@ -1920,6 +1933,15 @@ void IcomCivBackend::publishPreampControls()
     emit panPreampInfoChanged(panId(), labels);
 }
 
+void IcomCivBackend::resetDpdState()
+{
+    m_dpdSupport = DpdSupportState::Unknown;
+    m_dpdEnabled.reset();
+    m_dpdRequested.reset();
+    m_dpdConfirmedAtMs = -1;
+    m_confirmedState.remove(QStringLiteral("dpd"));
+}
+
 void IcomCivBackend::onSessionDisconnected(const QString& reason)
 {
     if (m_standbyPhase != StandbyPhase::Idle) {
@@ -1977,6 +1999,7 @@ void IcomCivBackend::onSessionDisconnected(const QString& reason)
     m_gpsSource = -1;
     m_gpsPositionValid = false;
     m_ntpAccess.finish();
+    resetDpdState();
 
     if (extendedFmReadbackProfileFor(m_model)) {
         SliceDelta d;
@@ -3144,6 +3167,7 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         return;
 
     const bool tunerReadNg = frame.isNg() && m_civScheduler.awaitingRead("tuner");
+    const bool dpdReadNg = frame.isNg() && m_civScheduler.awaitingRead("dpd");
     const IcomCivScheduler::Observation observation =
         m_civScheduler.observe(frame, frameAtMs);
     if (tunerReadNg && observation == IcomCivScheduler::Observation::Accepted) {
@@ -3153,6 +3177,27 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             m_tunerPollsToSkip = kTunerRetrySlots - 1;
         }
     }
+    if (dpdReadNg && observation == IcomCivScheduler::Observation::Accepted) {
+        if (m_dpdSupport != DpdSupportState::Unavailable) {
+            const bool wasConfirmed = (m_dpdSupport == DpdSupportState::Confirmed);
+            m_dpdSupport = DpdSupportState::Unavailable;
+            m_dpdEnabled.reset();
+            m_dpdRequested.reset();
+            m_dpdConfirmedAtMs = -1;
+            m_confirmedState.remove(QStringLiteral("dpd"));
+            qCInfo(lcIcomTx)
+                << "CI-V 16 67 (DPD) refused by radio (FA); marking DPD unavailable for this session";
+            if (wasConfirmed) {
+                publishCapabilities();
+                TransmitDelta d;
+                d.apdEnabled = false;
+                emit transmitChanged(d);
+            }
+        }
+    }
+    const bool dpdWriteNg = frame.isNg() && !dpdReadNg
+        && observation == IcomCivScheduler::Observation::Accepted
+        && m_civScheduler.stats().lastCompletedKey == "dpd";
     const bool refusedAtuStart = frame.isNg() && !tunerReadNg && m_tunerStatusPending
         && observation == IcomCivScheduler::Observation::Accepted
         && m_civScheduler.stats().lastCompletedKey == "tuner";
@@ -3233,6 +3278,12 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
 
     if (frame.isNg() && observation == IcomCivScheduler::Observation::Accepted) {
         clearConfirmedEnableGuard(m_civScheduler.stats().lastCompletedKey);
+    }
+    if (dpdWriteNg) {
+        qCWarning(lcIcomTx) << "radio refused DPD write (CI-V FA)";
+        TransmitDelta d;
+        d.apdEnabled = m_dpdEnabled.value_or(false);
+        emit transmitChanged(d);
     }
     if (refusedScopeSource) {
         emit configurationWarning(tr("The radio refused the IC-7110 scope-source request."));
@@ -3788,6 +3839,31 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             }
             m_radioDialLocked = locked;
             emit radioDialLockChanged(locked);
+            return;
+        }
+        case func::kDpd: {
+            if (frame.to != kControllerAddress && frame.to != kBroadcastAddress) {
+                return;
+            }
+            if (!m_model || !m_model->hasTransmit
+                || !profileFor(*m_model).supports(IcomFeature::DigitalPredistortion)) {
+                return;
+            }
+            const std::optional<bool> enabled = decodeDpd(frame.data);
+            if (!enabled) {
+                return;
+            }
+            const bool newlyConfirmed = (m_dpdSupport != DpdSupportState::Confirmed);
+            m_dpdSupport = DpdSupportState::Confirmed;
+            m_dpdEnabled = *enabled;
+            m_dpdConfirmedAtMs = frameAtMs;
+            confirmState(QStringLiteral("dpd"), *enabled);
+            if (newlyConfirmed) {
+                publishCapabilities();
+            }
+            TransmitDelta t;
+            t.apdEnabled = *enabled;
+            emit transmitChanged(t);
             return;
         }
         case func::kMonitorFn: {
@@ -4850,6 +4926,9 @@ std::string IcomCivBackend::semanticKey(std::span<const std::uint8_t> frame) con
         if (parsed->sub == control::kXfc) {
             return "xfc";
         }
+    }
+    if (parsed->cmd == cmd::kFunction && parsed->hasSub && parsed->sub == func::kDpd) {
+        return "dpd";
     }
     std::string key = "civ." + std::to_string(parsed->cmd);
     if (parsed->hasSub) {
@@ -6208,13 +6287,20 @@ ReceiveDispatch IcomCivBackend::requestTransmitControl(const TransmitControlRequ
         const MonitorSetting setting = std::get<MonitorSetting>(request.value);
         setTxMonitor(setting.enabled, setting.level); break;
     }
+    case Field::ApdEnabled: {
+        if (!caps.predistortionControl) { return ReceiveDispatch::Unsupported; }
+        const bool on = std::get<bool>(request.value);
+        m_dpdRequested = on;
+        sendUserCommand(cmdSetDpd(m_session->civAddress(), on));
+        break;
+    }
     case Field::TuneMode: case Field::MicInput: case Field::MicAccessory:
     case Field::Dax: case Field::MicBoost: case Field::MicBias:
     case Field::AmCarrier: case Field::ExpanderEnabled: case Field::ExpanderLevel:
     case Field::CwDelay: case Field::CwSidetone: case Field::CwIambic:
     case Field::CwIambicMode: case Field::CwSwap: case Field::CwlEnabled:
     case Field::CwMonitorGain: case Field::CwMonitorPan: case Field::TxProfile:
-    case Field::MicProfile: case Field::ApdEnabled: case Field::ApdSampler:
+    case Field::MicProfile: case Field::ApdSampler:
     case Field::ApdReset: case Field::AtuMemories: case Field::AtuClear:
     case Field::PttMicOverride: case Field::Count:
         return ReceiveDispatch::Unsupported;
@@ -7568,6 +7654,28 @@ QVariantMap IcomCivBackend::profileMap() const
                          profile.rxAntenna->readbackAvailable);
         out.insert(QStringLiteral("rxAntenna"), rxAntenna);
     }
+    {
+        QVariantMap dpd;
+        dpd.insert(QStringLiteral("modelSupported"),
+                   m_model->hasTransmit
+                       && profile.supports(IcomFeature::DigitalPredistortion));
+        dpd.insert(QStringLiteral("support"),
+                   m_dpdSupport == DpdSupportState::Confirmed
+                       ? QStringLiteral("confirmed")
+                   : m_dpdSupport == DpdSupportState::Unavailable
+                       ? QStringLiteral("unavailable")
+                       : QStringLiteral("unknown"));
+        dpd.insert(QStringLiteral("requested"),
+                   m_dpdRequested ? QVariant(*m_dpdRequested) : QVariant());
+        dpd.insert(QStringLiteral("confirmedEnabled"),
+                   m_dpdEnabled ? QVariant(*m_dpdEnabled) : QVariant());
+        dpd.insert(QStringLiteral("readbackAgeMs"),
+                   m_dpdConfirmedAtMs >= 0
+                       ? QVariant(nowMs() - m_dpdConfirmedAtMs)
+                       : QVariant(-1));
+        dpd.insert(QStringLiteral("adjustmentStatus"), QStringLiteral("unknown"));
+        out.insert(QStringLiteral("dpd"), dpd);
+    }
     QVariantMap scope;
     if (hasSelectedBandDualwatch()) {
         out.insert(QStringLiteral("dualWatch"), m_dualWatch ? QVariant(*m_dualWatch) : QVariant());
@@ -8871,6 +8979,11 @@ void IcomCivBackend::onLinkTick()
     if (schedulerStats.timeouts > m_schedulerTimeoutsReported) {
         for (const std::string& key : m_civScheduler.takeTimedOutKeys()) {
             clearConfirmedEnableGuard(key);
+            if (key == "dpd" && m_dpdSupport == DpdSupportState::Confirmed) {
+                TransmitDelta d;
+                d.apdEnabled = m_dpdEnabled.value_or(false);
+                emit transmitChanged(d);
+            }
         }
         qCWarning(lcIcomScheduler)
             << "CI-V read timeout; scheduler recovered"

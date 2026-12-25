@@ -13,6 +13,7 @@
 #include "models/TransmitModel.h"
 #include "models/TunerModel.h"
 
+#include <QAccessible>
 #include <QAction>
 #include <QPushButton>
 #include <QLabel>
@@ -342,13 +343,16 @@ void TxApplet::buildUI()
     // ── APD button + Active / Cal / Avail indicators ────────────────────────
     {
         auto* row = new QHBoxLayout;
+        row->setContentsMargins(0, 0, 0, 0);
         row->setSpacing(4);
 
         m_apdBtn = new QPushButton("APD");
+        m_apdBtn->setObjectName(QStringLiteral("txApdBtn"));
         m_apdBtn->setCheckable(true);
         m_apdBtn->setFixedHeight(22);
         m_apdBtn->setAccessibleName("APD pre-distortion");
         m_apdBtn->setAccessibleDescription("Toggle adaptive pre-distortion");
+        m_apdBtn->setToolTip(tr("Toggle adaptive pre-distortion"));
         m_apdBtn->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_apdBtn, "QPushButton { background: {{color.background.2}}; border: 1px solid {{color.background.2}}; "
             "border-radius: 3px; color: {{color.text.primary}}; font-size: 10px; font-weight: bold; }"
@@ -356,14 +360,14 @@ void TxApplet::buildUI()
             "QPushButton:hover { background: {{color.background.1}}; }");
         row->addWidget(m_apdBtn, 2);  // 40%
 
-        // Inset container for ATU status words (styled like RIT/XIT readout)
-        auto* inset = new QWidget;
-        inset->setFixedHeight(22);
-        inset->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-        inset->setObjectName("atuInset");
-        AetherSDR::ThemeManager::instance().applyStyleSheet(inset, "#atuInset { background: {{color.background.0}}; border: 1px solid {{color.background.1}}; border-radius: 3px; }"
+        // Inset container for APD diagnostic status words
+        m_apdDiagInset = new QWidget;
+        m_apdDiagInset->setFixedHeight(22);
+        m_apdDiagInset->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        m_apdDiagInset->setObjectName("atuInset");
+        AetherSDR::ThemeManager::instance().applyStyleSheet(m_apdDiagInset, "#atuInset { background: {{color.background.0}}; border: 1px solid {{color.background.1}}; border-radius: 3px; }"
             "#atuInset QLabel { border: none; background: transparent; }");
-        auto* insetLayout = new QHBoxLayout(inset);
+        auto* insetLayout = new QHBoxLayout(m_apdDiagInset);
         insetLayout->setContentsMargins(4, 0, 4, 0);
         insetLayout->setSpacing(2);
 
@@ -381,7 +385,7 @@ void TxApplet::buildUI()
         insetLayout->addWidget(m_calInd);
         insetLayout->addWidget(m_availInd);
 
-        row->addWidget(inset, 3);  // 60%
+        row->addWidget(m_apdDiagInset, 3);  // 60%
 
         m_apdRow = new QWidget;
         m_apdRow->setLayout(row);
@@ -825,15 +829,21 @@ void TxApplet::syncAtuIndicators()
         indicatorState(m_radioHasTunerMemories && pathAvailable, m_model->usingMemory()));
 
     // APD indicators — mutually exclusive states, all off when APD disabled
-    // Progression: Cal (calibrating) → Avail (calibration ready) → Active (applied)
-    const bool apdOn  = m_model->apdEnabled();
-    const bool eqActv = m_model->apdEqualizerActive();
-    const bool config = m_model->apdConfigurable();
-    setIndicatorState(m_activeInd, indicatorState(true, apdOn && eqActv));
-    setIndicatorState(m_availInd,
-        indicatorState(true, apdOn && !eqActv && config));
-    setIndicatorState(m_calInd,
-        indicatorState(true, apdOn && !eqActv && !config));
+    // or when the connected radio reports only enable state without diagnostics.
+    if (m_predistortionHasDiagnostics) {
+        const bool apdOn  = m_model->apdEnabled();
+        const bool eqActv = m_model->apdEqualizerActive();
+        const bool config = m_model->apdConfigurable();
+        setIndicatorState(m_activeInd, indicatorState(true, apdOn && eqActv));
+        setIndicatorState(m_availInd,
+            indicatorState(true, apdOn && !eqActv && config));
+        setIndicatorState(m_calInd,
+            indicatorState(true, apdOn && !eqActv && !config));
+    } else {
+        setIndicatorState(m_activeInd, IndicatorState::Unavailable);
+        setIndicatorState(m_availInd,  IndicatorState::Unavailable);
+        setIndicatorState(m_calInd,    IndicatorState::Unavailable);
+    }
 
     // ATU / MEM buttons — active styling follows radio readback only.
     {
@@ -926,6 +936,7 @@ void TxApplet::setRadioModel(RadioModel* radio)
                     }
                 }
                 refreshTxOutputMetering(connected, caps);
+                refreshPredistortionControl(connected, caps);
             });
         m_txOutputConnections << connect(radio, &RadioModel::sliceAdded, this,
             [this](SliceModel* slice) {
@@ -939,6 +950,44 @@ void TxApplet::setRadioModel(RadioModel* radio)
         }
     }
     refreshTxOutputMeteringFromModel();
+    refreshPredistortionControl(
+        radio && radio->isConnected(),
+        radio ? radio->backendCapabilities() : RadioCapabilities{});
+}
+
+void TxApplet::refreshPredistortionControl(bool connected, const RadioCapabilities& caps)
+{
+    const bool declared = connected && caps.predistortionControl.has_value();
+    const QString label = declared && !caps.predistortionControl->label.isEmpty()
+        ? caps.predistortionControl->label
+        : QStringLiteral("APD");
+    const QString accessibleName = declared && !caps.predistortionControl->accessibleName.isEmpty()
+        ? caps.predistortionControl->accessibleName
+        : QStringLiteral("APD pre-distortion");
+    const QString description = declared && !caps.predistortionControl->description.isEmpty()
+        ? caps.predistortionControl->description
+        : tr("Toggle adaptive pre-distortion");
+    const bool hasDiagnostics = !declared || caps.predistortionControl->hasDiagnostics;
+
+    m_predistortionDeclared = declared;
+    m_predistortionHasDiagnostics = hasDiagnostics;
+    if (m_apdBtn) {
+        const bool nameChanged = m_apdBtn->text() != label
+            || m_apdBtn->accessibleName() != accessibleName;
+        m_apdBtn->setText(label);
+        m_apdBtn->setAccessibleName(accessibleName);
+        m_apdBtn->setAccessibleDescription(description);
+        m_apdBtn->setToolTip(description);
+        if (nameChanged) {
+            QAccessibleEvent ev(m_apdBtn, QAccessible::NameChanged);
+            QAccessible::updateAccessibility(&ev);
+        }
+    }
+    if (m_apdDiagInset) {
+        m_apdDiagInset->setVisible(hasDiagnostics);
+    }
+    updateApdVisibility();
+    syncAtuIndicators();
 }
 
 void TxApplet::watchSliceTxOutput(SliceModel* slice)

@@ -254,6 +254,7 @@ RadioCapabilities RtlSdrBackend::capabilities() const
     c.hasAmCarrierLevel = false;
     c.voxControl = std::nullopt;
     c.speechProcessorControl = std::nullopt;
+    c.predistortionControl = std::nullopt;
     c.txMonitorControl = std::nullopt;
     c.lineoutControl = std::nullopt;
     c.txWaterfallClientFlag = std::nullopt;

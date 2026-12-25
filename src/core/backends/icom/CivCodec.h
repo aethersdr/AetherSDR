@@ -206,6 +206,7 @@ inline constexpr std::uint8_t kBreakIn          = 0x47;   // 00 off, 01 semi, 02
 inline constexpr std::uint8_t kDialLock         = 0x50;
 inline constexpr std::uint8_t kIpPlus           = 0x65;
 inline constexpr std::uint8_t kTxInhibit        = 0x66;
+inline constexpr std::uint8_t kDpd              = 0x67;
 }  // namespace func
 
 namespace setting {
@@ -466,6 +467,9 @@ repeaterToneConfirmationForWrite(std::uint8_t to, const CivFrame& write);
 [[nodiscard]] std::vector<std::uint8_t> cmdReadToneSquelch(std::uint8_t to);
 [[nodiscard]] std::vector<std::uint8_t> cmdSetToneSquelch(std::uint8_t to, bool on);
 [[nodiscard]] std::optional<bool> decodeBoolFunction(std::span<const std::uint8_t> payload);
+[[nodiscard]] std::vector<std::uint8_t> cmdReadDpd(std::uint8_t to);
+[[nodiscard]] std::vector<std::uint8_t> cmdSetDpd(std::uint8_t to, bool on);
+[[nodiscard]] std::optional<bool> decodeDpd(std::span<const std::uint8_t> payload);
 
 [[nodiscard]] std::vector<std::uint8_t> cmdReadCompositeSquelch(std::uint8_t to);
 [[nodiscard]] std::optional<bool> decodeSquelchOpen(std::span<const std::uint8_t> payload);

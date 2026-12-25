@@ -435,6 +435,7 @@ RadioCapabilities SimBackend::capabilities() const
     caps.hasPaTemperatureTelemetry = false;   // synthetic scene; no PA temperature
     caps.hasPaCurrentTelemetry = false;       // synthetic scene; no PA current
     caps.speechProcessorControl = std::nullopt;
+    caps.predistortionControl = std::nullopt;
     caps.voxControl = std::nullopt;
     caps.txMonitorControl = std::nullopt;
     caps.lineoutControl = std::nullopt;
