@@ -298,6 +298,14 @@ int main(int argc, char** argv)
     CHECK(keyReading(&applet, QStringLiteral("OPERATE")) == nullptr);
     seed(model, false, false);
     settle();
+    // The STANDBY banner reports a state and takes no clicks, so it is not
+    // drawn as the lit STBY key (#5939).
+    QLabel* banner = nullptr;
+    for (QLabel* label : applet.findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("STANDBY")) { banner = label; }
+    }
+    CHECK(banner != nullptr && banner->isVisible());
+    CHECK(banner != nullptr && banner->styleSheet().contains(QStringLiteral("dashed")));
     CHECK(!model.isOperate() && !model.isBypass());
     CHECK(keyReading(&applet, QStringLiteral("STANDBY")) != nullptr);
 
