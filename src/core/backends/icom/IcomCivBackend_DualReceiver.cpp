@@ -6,11 +6,13 @@
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <limits>
 #include <span>
 #include <QTimer>
 #include <QEventLoop>
 #include <QPointer>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace AetherSDR::icom {
@@ -240,6 +242,7 @@ void IcomCivBackend::initializeDualReceivers()
 {
     if (m_dualInitialized || !m_session) { return; }
     m_dualInitialized = true;
+    resetDualTransceiveState();
     for (int receiver = 0; receiver < 2; ++receiver) {
         ReceiverState& state = m_receivers[receiver];
         ScopeGeometry geometry;
@@ -359,71 +362,307 @@ void IcomCivBackend::sendDualConnectReadBurst()
     pumpCiv(nowMs());
 }
 
+void IcomCivBackend::resetDualTransceiveState()
+{
+    if (m_dualTransceiveTrailingTimer) {
+        m_dualTransceiveTrailingTimer->stop();
+    }
+    m_dualSelectedReceiver.reset();
+    m_dualTransceiveReceiver.reset();
+    m_dualTransceiveLastFreqAtMs.reset();
+    m_dualTransceiveFreqGen = 0;
+    m_dualTransceiveProbeEpoch = 0;
+    m_dualTrackingDetectedUntilMs.reset();
+    m_lastDualTransceiveFreqPollMs.reset();
+    m_lastDualTransceiveModePollMs.reset();
+    m_dualTransceiveTrailingFreq = false;
+    m_dualTransceiveTrailingMode = false;
+    m_dualRecentTransceiveFreqs.clear();
+    for (ReceiverState& state : m_receivers) {
+        state.freqReadDispatchedGen = 0;
+        state.lastTransceiveAppliedGen = 0;
+        state.lastProbeChangedEpoch = 0;
+    }
+}
+
+void IcomCivBackend::applyDualReceiverFrequency(int receiver, std::uint64_t reported,
+                                                bool fromAddressedReadback)
+{
+    if (receiver < 0 || receiver > 1) { return; }
+    if (fromAddressedReadback && receiver == 0) {
+        noteControlSeen(cmd::kReadFreq, 0, false);
+    }
+    ReceiverState& state = m_receivers[receiver];
+    const bool expectedTune = state.commandedFrequencyHz
+        && *state.commandedFrequencyHz == reported;
+    if (state.windowTarget && reported != state.frequencyHz && !expectedTune) {
+        state.windowTarget.reset();
+        state.pendingCenterHz.reset();
+    }
+    if (receiver == m_dualTxReceiver && state.frequencyHz != reported) {
+        m_dualCwRoute.reset();
+    }
+    state.frequencyHz = reported;
+    if (fromAddressedReadback) {
+        state.commandedFrequencyHz.reset();
+    }
+    flushDualScopeWindow(receiver);
+    if (receiver == m_dualTxReceiver) {
+        m_frequencyHz = state.frequencyHz;
+        confirmState(QStringLiteral("frequency"),
+                     QVariant::fromValue<qulonglong>(state.frequencyHz));
+    }
+    publishDualReceiver(receiver);
+}
+
+void IcomCivBackend::queueDualTransceiveReads(bool frequency, bool mode,
+                                              bool bothReceivers, qint64 now)
+{
+    if (!m_session || !m_connected || m_dualRestoring) { return; }
+    const std::uint8_t address = m_session->civAddress();
+    const int primary = m_dualTransceiveReceiver.value_or(m_dualSelectedReceiver.value_or(0));
+    const int secondary = 1 - primary;
+    if (frequency) {
+        const auto fPrimary = buildFrameSub(address, 0x25, static_cast<std::uint8_t>(primary));
+        queueRead(fPrimary, semanticKey(fPrimary), IcomCivScheduler::Priority::Operator);
+        if (bothReceivers) {
+            const auto fSecondary = buildFrameSub(address, 0x25,
+                                                  static_cast<std::uint8_t>(secondary));
+            queueRead(fSecondary, semanticKey(fSecondary), IcomCivScheduler::Priority::Operator);
+        }
+        m_lastDualTransceiveFreqPollMs = now;
+        ++m_dualTransceiveProbeEpoch;
+    }
+    if (mode) {
+        const auto mPrimary = buildFrameSub(address, 0x26, static_cast<std::uint8_t>(primary));
+        queueRead(mPrimary, semanticKey(mPrimary), IcomCivScheduler::Priority::Operator);
+        if (bothReceivers) {
+            const auto mSecondary = buildFrameSub(address, 0x26,
+                                                  static_cast<std::uint8_t>(secondary));
+            queueRead(mSecondary, semanticKey(mSecondary), IcomCivScheduler::Priority::Operator);
+        }
+        m_lastDualTransceiveModePollMs = now;
+    }
+    pumpCiv(now);
+}
+
+void IcomCivBackend::scheduleDualTransceiveTrailingRead(bool frequency, bool mode)
+{
+    if (frequency) { m_dualTransceiveTrailingFreq = true; }
+    if (mode) { m_dualTransceiveTrailingMode = true; }
+    if (m_dualTransceiveTrailingTimer) {
+        m_dualTransceiveTrailingTimer->start(static_cast<int>(kDualTransceiveTrailingMs));
+    }
+}
+
+void IcomCivBackend::flushDualTransceiveTrailingRead()
+{
+    const bool freq = std::exchange(m_dualTransceiveTrailingFreq, false);
+    const bool mode = std::exchange(m_dualTransceiveTrailingMode, false);
+    if (!freq && !mode) { return; }
+    if (!m_connected || !m_session || m_dualRestoring || !hasDualReceivers()) { return; }
+    queueDualTransceiveReads(freq, mode, /*bothReceivers=*/true, nowMs());
+}
+
+void IcomCivBackend::handleDualTransceiveFrame(const CivFrame& frame)
+{
+    if (!m_session || !m_connected || m_dualRestoring) { return; }
+    const qint64 now = nowMs();
+    const bool isFreq = frame.cmd == cmd::kSetFreqTrx || frame.cmd == cmd::kReadFreq;
+    const bool isMode = frame.cmd == cmd::kSetModeTrx || frame.cmd == cmd::kReadMode;
+    if (frame.to == kBroadcastAddress
+        && (frame.cmd == cmd::kSetFreqTrx || frame.cmd == cmd::kSetModeTrx)) {
+        m_lastTransceiveAtMs = now;
+        ++m_framesObserved;
+        m_lastInboundCivAtMs = now;
+        m_civScheduler.setInteractiveQuietUntil(now, kDualTransceiveQuietMs);
+    }
+
+    if (isFreq) {
+        if (frame.cmd == cmd::kSetFreqTrx) {
+            const auto hz = decodeFreq(frame.data);
+            if (!hz || (m_model->tuningMinHz > 0 && *hz < m_model->tuningMinHz)
+                || (m_model->tuningMaxHz > 0 && *hz > m_model->tuningMaxHz)) {
+                return;
+            }
+            if (m_dualTransceiveReceiver && m_dualTransceiveLastFreqAtMs
+                && now - *m_dualTransceiveLastFreqAtMs > kDualTransceiveLockExpiryMs) {
+                m_dualTransceiveReceiver.reset();
+                ++m_dualTransceiveProbeEpoch;
+            }
+            if (m_dualTrackingDetectedUntilMs && now < *m_dualTrackingDetectedUntilMs) {
+                m_dualTransceiveReceiver.reset();
+            }
+            ++m_dualTransceiveFreqGen;
+            m_dualRecentTransceiveFreqs.push_back(DualTransceiveSample{m_dualTransceiveFreqGen, *hz});
+            while (m_dualRecentTransceiveFreqs.size() > kDualRecentTransceiveMax) {
+                m_dualRecentTransceiveFreqs.pop_front();
+            }
+            m_dualTransceiveLastFreqAtMs = now;
+
+            bool appliedDirectly = false;
+            if (m_dualTransceiveReceiver) {
+                const int r = *m_dualTransceiveReceiver;
+                const ReceiverState& locked = m_receivers[r];
+                const ReceiverState& peer = m_receivers[1 - r];
+                const auto absDiff = [](std::uint64_t a, std::uint64_t b) {
+                    return a > b ? a - b : b - a;
+                };
+                const std::uint64_t distLocked = locked.frequencyHz != 0
+                    ? absDiff(*hz, locked.frequencyHz)
+                    : std::numeric_limits<std::uint64_t>::max();
+                const std::uint64_t distOther = peer.frequencyHz != 0
+                    ? absDiff(*hz, peer.frequencyHz)
+                    : std::numeric_limits<std::uint64_t>::max();
+                const bool clientTunePending = locked.commandedFrequencyHz.has_value()
+                    && *locked.commandedFrequencyHz != *hz;
+                if (distLocked > kDualTransceiveMaxStepHz || distOther <= distLocked) {
+                    m_dualTransceiveReceiver.reset();
+                    m_lastDualTransceiveFreqPollMs.reset();
+                    ++m_dualTransceiveProbeEpoch;
+                } else if (!clientTunePending) {
+                    m_receivers[r].lastTransceiveAppliedGen = m_dualTransceiveFreqGen;
+                    applyDualReceiverFrequency(r, *hz, /*fromAddressedReadback=*/false);
+                    appliedDirectly = true;
+                }
+            }
+
+            if (appliedDirectly) {
+                const bool subActive = m_receivers[1].visible || m_dualWatch.value_or(false)
+                    || m_dualSplit.value_or(false);
+                if (!m_lastDualTransceiveFreqPollMs
+                    || now - *m_lastDualTransceiveFreqPollMs >= kDualTransceiveConfirmIntervalMs) {
+                    queueDualTransceiveReads(true, false, subActive, now);
+                }
+                scheduleDualTransceiveTrailingRead(true, false);
+            } else {
+                if (!m_lastDualTransceiveFreqPollMs
+                    || now - *m_lastDualTransceiveFreqPollMs >= kDualTransceiveMinIntervalMs) {
+                    queueDualTransceiveReads(true, false, /*bothReceivers=*/true, now);
+                }
+                scheduleDualTransceiveTrailingRead(true, false);
+            }
+            return;
+        }
+        if (!m_lastDualTransceiveFreqPollMs
+            || now - *m_lastDualTransceiveFreqPollMs >= kDualTransceiveMinIntervalMs) {
+            queueDualTransceiveReads(true, false, /*bothReceivers=*/true, now);
+        } else {
+            scheduleDualTransceiveTrailingRead(true, false);
+        }
+        return;
+    }
+
+    if (isMode) {
+        if (!m_lastDualTransceiveModePollMs
+            || now - *m_lastDualTransceiveModePollMs >= kDualTransceiveMinIntervalMs) {
+            queueDualTransceiveReads(false, true, /*bothReceivers=*/true, now);
+        }
+        scheduleDualTransceiveTrailingRead(false, true);
+    }
+}
+
 void IcomCivBackend::pollDualReceivers()
 {
     if (!m_session || !m_connected || m_dualRestoring) { return; }
     const std::uint8_t address = m_session->civAddress();
+    const qint64 now = nowMs();
+    const int phase = ++m_dualControlPollPhase;
+    const bool initial = (phase == 1);
+    const bool subActive = m_receivers[1].visible || m_dualWatch.value_or(false)
+        || m_dualSplit.value_or(false);
+    const bool transceiveActive = m_lastTransceiveAtMs >= 0
+        && now - m_lastTransceiveAtMs < kTransceiveActiveWindowMs;
+    const int freqModePeriod = transceiveActive ? kTransceiveBackoffSeconds : 2;
     const auto read = [this](const std::vector<std::uint8_t>& frame) {
         queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Control);
+    };
+    const auto readMaint = [this](const std::vector<std::uint8_t>& frame) {
+        queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Maintenance);
     };
     const auto lanOutputRead = cmdReadSetting(address, profileFor(*m_model).dualReceiver->lanOutputItem);
     if (m_lanOutput < 0) { read(lanOutputRead); }
     for (std::uint8_t receiver : {0, 1}) {
-        read(buildFrameSub(address, 0x25, receiver));
-        read(buildFrameSub(address, 0x26, receiver));
-        requestDualPassband(receiver);
-        read(cmdReadScopeEdgeNumber(address, receiver));
-        read(cmdReadScopeMode(address, receiver));
-        const auto reference = buildFrameSub(address, cmd::kScope, scope::kReference,
-                  std::array<std::uint8_t,1>{receiver});
-        queueRead(reference, semanticKey(reference),
-                  IcomCivScheduler::Priority::Maintenance, 0, {receiver});
-    }
-    read(buildFrame(address, cmd::kDuplex));
-    read(buildFrameSub(address, cmd::kVfoControl, 0xc2));
-    read(cmdReadTransmitFrequency(address));
-    read(buildFrameSub(address, cmd::kControl, control::kPtt));
-    if (m_lanOutput >= 0) { read(lanOutputRead); }
-    pollDualAntennas(nowMs());
-    if (const auto mod = currentModulationProfile()) {
-        for (int item : {mod->dataOffInputItem, mod->dataInputItem, mod->networkLevelItem}) {
-            read(cmdReadSetting(address, item));
+        const ReceiverState& state = m_receivers[receiver];
+        const bool pollFreqMode = initial
+            || (phase % freqModePeriod == 0
+                && (receiver == 0 || subActive || phase % 4 == 0));
+        if (pollFreqMode || state.frequencyHz == 0) {
+            read(buildFrameSub(address, 0x25, receiver));
+        }
+        if (pollFreqMode || !state.modeKnown) {
+            read(buildFrameSub(address, 0x26, receiver));
+        }
+        if (initial || receiver == 0 || subActive) {
+            requestDualPassband(receiver);
+        }
+        if (initial || (phase % 3 == 0 && (receiver == 0 || subActive))) {
+            const auto prio = initial ? IcomCivScheduler::Priority::Control
+                                      : IcomCivScheduler::Priority::Maintenance;
+            const auto edge = cmdReadScopeEdgeNumber(address, receiver);
+            const auto mode = cmdReadScopeMode(address, receiver);
+            queueRead(edge, semanticKey(edge), prio);
+            queueRead(mode, semanticKey(mode), prio);
+        }
+        if (initial || (phase % 6 == 0 && (receiver == 0 || subActive))) {
+            const auto reference = buildFrameSub(address, cmd::kScope, scope::kReference,
+                      std::array<std::uint8_t,1>{receiver});
+            queueRead(reference, semanticKey(reference),
+                      IcomCivScheduler::Priority::Maintenance, 0, {receiver});
         }
     }
-    for (int item : profileFor(*m_model).dualReceiver->dataInputItems) {
-        const auto frame = cmdReadSetting(address, item);
-        queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Maintenance);
+    if (initial || phase % 4 == 0) {
+        readMaint(buildFrameSub(address, cmd::kVfoControl, 0xd2));
     }
-    const int phase = ++m_dualControlPollPhase;
-    if (phase % 3 == 0) {
-        for (std::uint8_t receiver : {0, 1}) {
-            queueRead(receiverCommand(cmdReadLevel(address, level::kAf), receiver), {},
-                      IcomCivScheduler::Priority::Maintenance);
-            queueRead(receiverCommand(cmdReadLevel(address, level::kRf), receiver), {},
-                      IcomCivScheduler::Priority::Maintenance);
-            queueRead(receiverCommand(cmdReadLevel(address, level::kSquelch), receiver), {},
-                      IcomCivScheduler::Priority::Maintenance);
+    if (initial || phase % 2 == 0) {
+        read(buildFrame(address, cmd::kDuplex));
+        read(buildFrameSub(address, cmd::kVfoControl, 0xc2));
+        read(cmdReadTransmitFrequency(address));
+    }
+    if (initial) {
+        read(buildFrameSub(address, cmd::kControl, control::kPtt));
+    } else if (m_lanOutput >= 0 && phase % 12 == 0) {
+        readMaint(lanOutputRead);
+    }
+    pollDualAntennas(now);
+    if (initial || phase % 12 == 0) {
+        const auto prio = initial ? IcomCivScheduler::Priority::Control
+                                  : IcomCivScheduler::Priority::Maintenance;
+        if (const auto mod = currentModulationProfile()) {
+            for (int item : {mod->dataOffInputItem, mod->dataInputItem, mod->networkLevelItem}) {
+                const auto frame = cmdReadSetting(address, item);
+                queueRead(frame, semanticKey(frame), prio);
+            }
         }
-    } else if (phase % 3 == 1) {
-        for (std::uint8_t receiver : {0, 1}) {
-            queueRead(receiverCommand(cmdReadFunction(address, func::kAgc), receiver), {},
-                      IcomCivScheduler::Priority::Maintenance);
-            queueRead(receiverCommand(cmdReadFunction(address, func::kPreamp), receiver), {},
-                      IcomCivScheduler::Priority::Maintenance);
-            queueRead(receiverCommand(cmdReadAttenuator(address), receiver), {},
-                      IcomCivScheduler::Priority::Maintenance);
-        }
-    } else {
-        if (!m_tuning) {
-            queueRead(cmdReadLevel(address, level::kRfPower), {},
-                      IcomCivScheduler::Priority::Maintenance);
-        }
-        for (std::uint8_t sub : {tuneOffset::kFrequency, tuneOffset::kRitOnOff, tuneOffset::kXitOnOff}) {
-            queueRead(cmdReadTuneOffset(address, sub), {},
-                      IcomCivScheduler::Priority::Maintenance);
+        for (int item : profileFor(*m_model).dualReceiver->dataInputItems) {
+            readMaint(cmdReadSetting(address, item));
         }
     }
-    const qint64 now = nowMs();
+    if (phase % 2 == 1) {
+        const int slot = (phase / 2) % 3;
+        if (slot == 0) {
+            for (std::uint8_t receiver : {0, 1}) {
+                if (receiver == 1 && !subActive) { continue; }
+                readMaint(receiverCommand(cmdReadLevel(address, level::kAf), receiver));
+                readMaint(receiverCommand(cmdReadLevel(address, level::kRf), receiver));
+                readMaint(receiverCommand(cmdReadLevel(address, level::kSquelch), receiver));
+            }
+        } else if (slot == 1) {
+            for (std::uint8_t receiver : {0, 1}) {
+                if (receiver == 1 && !subActive) { continue; }
+                readMaint(receiverCommand(cmdReadFunction(address, func::kAgc), receiver));
+                readMaint(receiverCommand(cmdReadFunction(address, func::kPreamp), receiver));
+                readMaint(receiverCommand(cmdReadAttenuator(address), receiver));
+            }
+        } else {
+            if (!m_tuning) {
+                readMaint(cmdReadLevel(address, level::kRfPower));
+            }
+            for (std::uint8_t sub : {tuneOffset::kFrequency, tuneOffset::kRitOnOff, tuneOffset::kXitOnOff}) {
+                readMaint(cmdReadTuneOffset(address, sub));
+            }
+        }
+    }
     pumpCiv(now);
     if (m_connected && m_lanOutputReadStartedAt && m_lanOutput < 0 && !m_lanOutputUnknownWarned
         && now - *m_lanOutputReadStartedAt >= kLanOutputReadTimeoutMs) {
@@ -440,11 +679,19 @@ void IcomCivBackend::pollDualAntennas(qint64 now)
     const auto& profile = profileFor(*m_model).antennaRouting;
     if (!profile) { return; }
     const auto address = m_session->civAddress();
-    if (!m_lastDualAntennaPoll || now - *m_lastDualAntennaPoll >= 1000) {
+    const bool initial = !m_lastDualAntennaPoll.has_value();
+    const bool subActive = m_receivers[1].visible || m_dualWatch.value_or(false)
+        || m_dualSplit.value_or(false);
+    if (initial || now - *m_lastDualAntennaPoll >= 2000) {
         m_lastDualAntennaPoll = now;
+        const auto prio = initial ? IcomCivScheduler::Priority::Control
+                                  : IcomCivScheduler::Priority::Maintenance;
         for (std::uint8_t receiver : {0, 1}) {
+            if (receiver == 1 && !initial && !subActive && m_dualControlPollPhase % 6 != 0) {
+                continue;
+            }
             const auto frame = cmdReadReceiverAntenna(address, receiver);
-            queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Control);
+            queueRead(frame, semanticKey(frame), prio);
         }
     }
     if (m_lastAntennaSettingsPoll && now - *m_lastAntennaSettingsPoll < 5000) { return; }
@@ -616,7 +863,7 @@ void IcomCivBackend::requestDualPassband(int receiver)
     }
     const auto priority = state.nextPassbandReadMs == 0 ? IcomCivScheduler::Priority::Operator
                                                        : IcomCivScheduler::Priority::Maintenance;
-    state.nextPassbandReadMs = nowMs() + 1500;
+    state.nextPassbandReadMs = nowMs() + 3000;
     const auto address = m_session->civAddress();
     for (const auto& command : {cmdReadFilterWidth(address), cmdReadLevel(address, level::kPbtInner),
                                 cmdReadLevel(address, level::kPbtOuter)}) {
@@ -827,6 +1074,7 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
     const bool txFrequency = frame.cmd == cmd::kControl && frame.hasSub && frame.sub == control::kReadTxFreq;
     const bool scopeState = frame.cmd == cmd::kScope;
     const bool dualWatch = frame.cmd == cmd::kVfoControl && frame.hasSub && frame.sub == 0xc2;
+    const bool selectedBand = frame.cmd == cmd::kVfoControl && frame.hasSub && frame.sub == 0xd2;
     if (frame.cmd == 0x29) {
         if (!frame.hasSub || frame.sub > 1 || frame.data.size() < 2) { return true; }
         if (handleDualPassband(frame)) { return true; }
@@ -1015,7 +1263,7 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         }
         return false;
     }
-    if (!frequency && !mode && !split && !scopeState && !dualWatch && !txFrequency) { return false; }
+    if (!frequency && !mode && !split && !scopeState && !dualWatch && !selectedBand && !txFrequency) { return false; }
     if (txFrequency && (frame.data.size() != kFreqBytes || !decodeFreq(frame.data))) { return true; }
     if ((frequency || mode) && (!frame.hasSub || frame.sub > 1)) { return true; }
     if (frequency && (frame.data.size() != kFreqBytes || !decodeFreq(frame.data))) { return true; }
@@ -1024,6 +1272,7 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         || modeToNeutral(static_cast<CivMode>(frame.data[0]), frame.data[1] != 0).empty())) { return true; }
     if (split && (frame.data.size() != 1 || frame.data[0] > 1)) { return true; }
     if (dualWatch && (frame.data.size() != 1 || frame.data[0] > 1)) { return true; }
+    if (selectedBand && (frame.data.size() != 1 || frame.data[0] > 1)) { return true; }
     if (scopeState && (!frame.hasSub || frame.sub == 0x10 || frame.sub == 0x11 || frame.sub == 0x13)) { return false; }
     if (scopeState && (frame.data.size() < 2 || frame.data[0] > 1)) { return true; }
     const qint64 now = nowMs();
@@ -1036,24 +1285,73 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
     m_lastInboundCivAtMs = now;
     if (observation == IcomCivScheduler::Observation::Stale) { return true; }
     if (frequency) {
-        if (frame.sub == 0) { noteControlSeen(cmd::kReadFreq, 0, false); }
-        ReceiverState& state = m_receivers[frame.sub];
-        const auto reported = *decodeFreq(frame.data);
-        const bool expectedTune = state.commandedFrequencyHz && *state.commandedFrequencyHz == reported;
-        if (state.windowTarget && reported != state.frequencyHz && !expectedTune) {
-            state.windowTarget.reset();
-            state.pendingCenterHz.reset();
+        const int rx = frame.sub;
+        ReceiverState& state = m_receivers[rx];
+        const std::uint64_t reported = *decodeFreq(frame.data);
+        const std::uint64_t previousHz = state.frequencyHz;
+
+        std::optional<std::uint64_t> matchedTransceiveGen;
+        if (m_dualTransceiveLastFreqAtMs
+            && now - *m_dualTransceiveLastFreqAtMs <= kDualTransceiveLockExpiryMs) {
+            for (auto it = m_dualRecentTransceiveFreqs.rbegin();
+                 it != m_dualRecentTransceiveFreqs.rend(); ++it) {
+                if (it->frequencyHz == reported) {
+                    matchedTransceiveGen = it->gen;
+                    break;
+                }
+            }
         }
-        if (frame.sub == m_dualTxReceiver && state.frequencyHz != reported) {
-            m_dualCwRoute.reset();
+
+        const bool staleDuringLockedBurst = m_dualTransceiveReceiver == rx
+            && state.lastTransceiveAppliedGen > state.freqReadDispatchedGen
+            && matchedTransceiveGen.has_value()
+            && *matchedTransceiveGen <= state.lastTransceiveAppliedGen
+            && reported != state.frequencyHz;
+
+        if (staleDuringLockedBurst) {
+            if (rx == 0) { noteControlSeen(cmd::kReadFreq, 0, false); }
+            state.commandedFrequencyHz.reset();
+        } else {
+            const bool changed = previousHz != 0 && reported != previousHz;
+            applyDualReceiverFrequency(rx, reported, /*fromAddressedReadback=*/true);
+
+            if (m_dualTransceiveReceiver == rx && !matchedTransceiveGen
+                && m_dualTransceiveLastFreqAtMs
+                && now - *m_dualTransceiveLastFreqAtMs <= kDualTransceiveLockExpiryMs
+                && state.lastTransceiveAppliedGen > 0) {
+                m_dualTransceiveReceiver.reset();
+            } else if (changed && m_dualTransceiveProbeEpoch > 0
+                       && m_dualTransceiveLastFreqAtMs
+                       && now - *m_dualTransceiveLastFreqAtMs <= kDualTransceiveLockExpiryMs) {
+                state.lastProbeChangedEpoch = m_dualTransceiveProbeEpoch;
+                const ReceiverState& other = m_receivers[1 - rx];
+                if (other.lastProbeChangedEpoch == m_dualTransceiveProbeEpoch) {
+                    m_dualTrackingDetectedUntilMs = now + kDualTrackingHoldMs;
+                    m_dualTransceiveReceiver.reset();
+                } else if (matchedTransceiveGen
+                           && (!m_dualTrackingDetectedUntilMs
+                               || now >= *m_dualTrackingDetectedUntilMs)) {
+                    m_dualTransceiveReceiver = rx;
+                    if (!m_dualRecentTransceiveFreqs.empty()) {
+                        const auto& latest = m_dualRecentTransceiveFreqs.back();
+                        if (latest.gen > *matchedTransceiveGen && latest.frequencyHz != reported) {
+                            const auto absDiff = [](std::uint64_t a, std::uint64_t b) {
+                                return a > b ? a - b : b - a;
+                            };
+                            const std::uint64_t distRx = absDiff(latest.frequencyHz, reported);
+                            const std::uint64_t distOther = other.frequencyHz != 0
+                                ? absDiff(latest.frequencyHz, other.frequencyHz)
+                                : std::numeric_limits<std::uint64_t>::max();
+                            if (distRx <= kDualTransceiveMaxStepHz && distRx < distOther) {
+                                state.lastTransceiveAppliedGen = latest.gen;
+                                applyDualReceiverFrequency(rx, latest.frequencyHz,
+                                                           /*fromAddressedReadback=*/false);
+                            }
+                        }
+                    }
+                }
+            }
         }
-        state.frequencyHz = reported;
-        state.commandedFrequencyHz.reset();
-        flushDualScopeWindow(frame.sub);
-        if (frame.sub == m_dualTxReceiver) {
-            confirmState(QStringLiteral("frequency"), QVariant::fromValue<qulonglong>(state.frequencyHz));
-        }
-        publishDualReceiver(frame.sub);
     } else if (mode) {
         if (frame.sub == 0) { noteControlSeen(cmd::kVfoMode, vfoMode::kSelected, true); }
         ReceiverState& state = m_receivers[frame.sub];
@@ -1116,6 +1414,16 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
     } else if (dualWatch) {
         if (m_dualWatch == true && frame.data[0] == 0 && !m_dualPanClosing) { m_dualWatchOwned = false; }
         m_dualWatch = frame.data[0] != 0;
+    } else if (selectedBand) {
+        const int selected = frame.data[0];
+        if (m_dualSelectedReceiver != selected) {
+            m_dualSelectedReceiver = selected;
+            if (m_dualTransceiveReceiver && *m_dualTransceiveReceiver != selected) {
+                m_dualTransceiveReceiver.reset();
+            }
+            m_lastDualTransceiveFreqPollMs.reset();
+            ++m_dualTransceiveProbeEpoch;
+        }
     } else if (split) {
         const bool splitChanged = m_dualSplit != (frame.data[0] != 0);
         const int receiver = frame.data[0];
@@ -1293,6 +1601,11 @@ void IcomCivBackend::settleDualPanLifecycle()
             main.audioPan = m_receivers[0].monitorPan;
             emit sliceChanged(0, main);
             publishDualPan(1);
+            const std::uint8_t address = m_session->civAddress();
+            for (const auto& frame : {buildFrameSub(address, 0x25, 1),
+                                      buildFrameSub(address, 0x26, 1)}) {
+                queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Control);
+            }
         }
     }
     if (m_dualPanClosing && m_dualWatch == false) {
@@ -1489,6 +1802,7 @@ bool IcomCivBackend::restoreDualScopePresetsConfirmed()
     const QPointer<IcomCivBackend> alive(this);
     const auto generation = m_sessionGeneration;
     m_dualRestoring = true;
+    resetDualTransceiveState();
     retirePcmStreams();
     m_dualPanOpening = m_dualPanClosing = false;
     ++m_dualPaneEpoch;
