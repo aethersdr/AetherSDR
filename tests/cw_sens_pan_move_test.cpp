@@ -11,6 +11,7 @@
 #include <QComboBox>
 #include <QEventLoop>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
@@ -269,6 +270,25 @@ int main(int argc, char** argv)
         check(sending && !tx->isEnabled() && !stop->isEnabled() && abort->isEnabled(),
               "Transmitting, TX and Stop end the over once; Abort works until it has ended");
         incomingPan.setRttyTxState(false, false, {});
+        const auto* status = incomingPan.findChild<QLabel*>(QStringLiteral("rttyTxStatus"));
+        const auto says = [status](const char* text) {
+            return status && status->text() == QLatin1String(text);
+        };
+        incomingPan.setRttyTxOutcome(QStringLiteral("Nothing was typed for 30 s."));
+        const bool shown = says("Nothing was typed for 30 s.");
+        incomingPan.setRttyTxState(false, false, QStringLiteral("Slice B is the transmit slice."));
+        const bool refusalFirst = says("Slice B is the transmit slice.");
+        incomingPan.setRttyTxState(false, false, {});
+        press(box, Qt::Key_C, Qt::NoModifier, QStringLiteral("c"));
+        check(shown && refusalFirst && says(""),
+              "The line says why the over ended, a refusal comes first, typing clears it");
+        // Moving TX to another slice: for a moment no slice has it.
+        incomingPan.setRttyTxState(false, false, QStringLiteral("No transmit slice is assigned."));
+        incomingPan.setRttyTxOutcome(QStringLiteral("No transmit slice is assigned."));
+        incomingPan.setRttyTxState(false, false, QStringLiteral("Slice B is the transmit slice."));
+        const bool current = says("Slice B is the transmit slice.");
+        incomingPan.setRttyTxState(false, false, {});
+        check(current && says(""), "A refusal that ended the over is gone from the line with its cause");
     } else {
         check(false, "The RTTY transmit buttons are present");
     }

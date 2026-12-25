@@ -1692,7 +1692,9 @@ void PanadapterApplet::typeRttyTxText(QString text)
 {
     text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
-    if (!text.isEmpty()) { emit rttyTxTyped(text); }
+    if (text.isEmpty()) { return; }
+    setRttyTxOutcome({});
+    emit rttyTxTyped(text);
 }
 
 void PanadapterApplet::setRttyTxState(bool transmitting, bool stopRequested, const QString& refusal)
@@ -1706,7 +1708,8 @@ void PanadapterApplet::setRttyTxState(bool transmitting, bool stopRequested, con
 
 void PanadapterApplet::setRttyTxOutcome(const QString& text)
 {
-    m_rttyTxOutcome = text;
+    // The refusal goes away with its cause; kept here as well it would outlive it.
+    m_rttyTxOutcome = text == m_rttyTxRefusal ? QString() : text;
     refreshRttyTxControls();
 }
 
@@ -1745,7 +1748,7 @@ void PanadapterApplet::refreshRttyTxControls()
                                       : tr("Transmit settings"));
     m_rttyTxStatus->setText(m_rttyTxStopping ? tr("Stopping after the text")
         : on ? tr("Transmitting")
-        : !m_rttyTxOutcome.isEmpty() ? m_rttyTxOutcome : m_rttyTxRefusal);
+        : !m_rttyTxRefusal.isEmpty() ? m_rttyTxRefusal : m_rttyTxOutcome);
     m_rttyTxStatus->setToolTip(m_rttyTxStatus->text());
 }
 

@@ -489,7 +489,13 @@ void MainWindow::wireRttyTransmit()
     connect(m_rttyTx, &RttyTxModel::configChanged, this, &MainWindow::pushRttyTxToPane);
     connect(m_rttyTx, &RttyTxModel::overEnded, this, [this](const QString& reason) {
         if (m_rttyDecoderApplet) { m_rttyDecoderApplet->setRttyTxOutcome(reason); }
-        if (!reason.isEmpty()) { statusBar()->showMessage(tr("RTTY: %1").arg(reason), 6000); }
+        if (reason.isEmpty()) { return; }
+        // Queued: leaving RTTY mode ends the over before it hides the pane.
+        QMetaObject::invokeMethod(this, [this, reason] {
+            if (m_rttyDecoderApplet && m_rttyDecoderApplet->rttyPanelVisible()) { return; }
+            showPanadapterInterlockNotification(tr("The RTTY transmission ended. %1").arg(reason),
+                                                QStringLiteral("rtty-ended"));
+        }, Qt::QueuedConnection);
     });
     refreshRttyDecodeState();
     pushRttyTxToPane();
@@ -518,6 +524,7 @@ void MainWindow::startRttyTx(bool send, const TxCoordinator::Request* origin)
     QString error;
     if (!pane || !pane->rttyPanelVisible()) {
         error = tr("Open the RTTY pane to transmit RTTY.");   // it holds Baud and REV
+        showPanadapterInterlockNotification(error, QStringLiteral("rtty-refused"));
     } else {
         const bool accepted = send
             ? m_rttyTx->send(pane->rttyBaud(), pane->rttyReverse(), error, origin)
@@ -526,7 +533,6 @@ void MainWindow::startRttyTx(bool send, const TxCoordinator::Request* origin)
         pane->setRttyTxOutcome(error);
     }
     qCInfo(lcDax).noquote() << "RTTY TX: refused:" << error;
-    statusBar()->showMessage(tr("RTTY: %1").arg(error), 6000);
 }
 
 void MainWindow::onRttyTxStartRequested(bool send, const TxCoordinator::Request* origin)
@@ -563,7 +569,7 @@ void MainWindow::onRttyTxConfigChanged(const RttyTxConfig& config)
 {
     if (!m_rttyTx || sender() != m_rttyDecoderApplet) { return; }
     if (!m_rttyTx->setConfig(config)) {
-        statusBar()->showMessage(tr("RTTY: the transmit settings could not be saved for this radio."), 8000);
+        m_rttyDecoderApplet->setRttyTxOutcome(tr("The transmit settings could not be saved for this radio."));
     }
     m_rttyDecoderApplet->setRttyTxConfig(m_rttyTx->config());
 }

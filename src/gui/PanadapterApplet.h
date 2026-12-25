@@ -145,7 +145,8 @@ public:
     void  setRttyTxPending(const QString& pending);
     // Sent text, in the receive text in the echo colour, as its audio goes out.
     void  appendRttyTxEcho(const QString& text);
-    // Why the last over ended, or a start was refused; stays until the next one.
+    // Why the last over ended, or a start was refused; stays until the next one
+    // or until text is typed. A refusal that still holds is shown instead.
     void  setRttyTxOutcome(const QString& text);
     void  setRttyTxConfig(const RttyTxConfig& config);
 
