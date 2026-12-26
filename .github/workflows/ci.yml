@@ -1019,6 +1019,17 @@ jobs:
           # the lighter macOS configuration that is the smallest of the three.
           save: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Identify the compiler for ccache
+        # The build compiles through /usr/bin/c++, a macOS stub that starts the real
+        # compiler. ccache-action's default (compiler_check=content) hashes the
+        # stub, which changes with macOS and not with the compiler. Use the
+        # compiler's own version, so Macs on different macOS releases share
+        # objects. Keep in step with macos-backup.yml.
+        run: |
+          v="$(xcrun clang --version | sed -n 1p)"
+          case "$v" in *"(clang-"*) ;; *) echo "::error::unexpected compiler version: $v"; exit 1 ;; esac
+          echo "CCACHE_COMPILERCHECK=string:$v" >> "$GITHUB_ENV"
+
       - name: Ensure offline Metal toolchain
         # Build-time ASR kernel compilation (#4535) needs the offline Metal
         # compiler at configure. Xcode 16 bundles it (probe succeeds, no-op);
