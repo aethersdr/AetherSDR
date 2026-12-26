@@ -258,7 +258,8 @@ int FldigiRttyMod::baudotEnc(int data) const
     if (data < 0 || data > 255) return -1;
     const char* figures = m_settings.ita2Figures ? FldigiRtty::kIta2Figures : FldigiRtty::kUsttyFigures;
     auto ch = static_cast<unsigned char>(data);
-    if (std::islower(ch)) ch = static_cast<unsigned char>(std::toupper(ch));
+    // ASCII only: toupper() follows the locale, and a Turkish one leaves 'i' as it is.
+    if (ch >= 'a' && ch <= 'z') ch = static_cast<unsigned char>(ch - 'a' + 'A');
     int mode = 0;
     int c = -1;
     for (int i = 0; i < 32; i++) {
