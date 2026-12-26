@@ -136,12 +136,17 @@ private:
 
     // ---- control-plane stages (no DSP, no meters) ----
     void stageModeMap();
+    void stagePassbandTuning(const Options& o);
+    void stageSquelchModeConsistency();
+    void stageModeContractAudit();
     void stageTuning(const Options& o);
     QString interruption() const;
     void setDiagnosticPower(int percent);
     SliceModel* diagnosticSlice() const;
     bool setDiagnosticFrequency(double mhz);
     bool setDiagnosticMode(const QString& mode);
+    void waitForModeSettle(SliceModel* slice, int maxMs = -1);
+    void waitForFilterSettle(SliceModel* slice, int maxMs = -1);
     void restoreDiagnosticSlice();
 
     // ---- meter stages, LAST ----
@@ -290,6 +295,7 @@ private:
     TxController::Input m_keyInput;
     KeyObserver m_onKey;
     int m_keyRefusals = 0;   // keys the radio refused; reported, never ignored
+    int m_modeSettleMs = 250; // overridden to a short budget in socket-free tests
     QJsonArray m_stages;
 
     struct SliceRunState;

@@ -1,9 +1,13 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace AetherSDR::certmath {
@@ -335,13 +339,199 @@ inline ModeReadback classifyModeReadback(bool firstReadbackIsRequested,
                                          bool reprobeKeptBaseline,
                                          bool reprobeMatchesFirstReadback)
 {
-    if (firstReadbackIsRequested)
+    if (firstReadbackIsRequested) {
         return ModeReadback::Retained;
-    if (reprobeKeptBaseline)
+    }
+    if (reprobeKeptBaseline) {
         return ModeReadback::Refused;
-    if (reprobeMatchesFirstReadback)
+    }
+    if (reprobeMatchesFirstReadback) {
         return ModeReadback::Alias;
+    }
     return ModeReadback::Unstable;
+}
+
+// ---- tune proof: passband geometry, transitions, DATA separation, squelch ----
+
+enum class PassbandGeometry {
+    Valid,
+    NonPositiveWidth,
+    MissingCarrierStraddle,
+    InvertedSideband,
+    UnexpectedWidth,
+};
+
+inline std::string asciiUpper(std::string_view in)
+{
+    std::string out;
+    out.reserve(in.size());
+    for (char c : in) {
+        out.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+    }
+    return out;
+}
+
+inline bool isCarrierStraddlingMode(std::string_view mode)
+{
+    const std::string u = asciiUpper(mode);
+    return u == "AM" || u == "SAM" || u == "AME" || u == "DAM"
+        || u == "DSB" || u == "DRM"
+        || u == "FM" || u == "NFM" || u == "FMN" || u == "DFM"
+        || u == "WFM" || u == "WBFM";
+}
+
+inline PassbandGeometry classifyPassbandGeometry(std::string_view mode,
+                                                 int lowHz, int highHz)
+{
+    const int width = highHz - lowHz;
+    if (width <= 0) {
+        return PassbandGeometry::NonPositiveWidth;
+    }
+    const std::string u = asciiUpper(mode);
+    if (isCarrierStraddlingMode(u)) {
+        if (!(lowHz < 0 && highHz > 0)) {
+            return PassbandGeometry::MissingCarrierStraddle;
+        }
+        if ((u == "WFM" || u == "WBFM") && width < 20000) {
+            return PassbandGeometry::UnexpectedWidth;
+        }
+        if (width < 2500) {
+            return PassbandGeometry::UnexpectedWidth;
+        }
+        return PassbandGeometry::Valid;
+    }
+    if (u == "USB" || u == "DIGU" || u == "FDV" || u == "FDVU" || u == "NT") {
+        // Wide SSB IF filters (e.g. 3.6 kHz centered at +1500 Hz -> -300..3300)
+        // can extend slightly past 0 Hz while still centered strictly above the carrier.
+        return (lowHz + highHz > 0 && highHz > 0)
+            ? PassbandGeometry::Valid
+            : PassbandGeometry::InvertedSideband;
+    }
+    if (u == "LSB" || u == "DIGL" || u == "FDVL") {
+        return (lowHz + highHz < 0 && lowHz < 0)
+            ? PassbandGeometry::Valid
+            : PassbandGeometry::InvertedSideband;
+    }
+    if (u == "CW" || u == "CWU") {
+        // Carrier-centered or upper-sideband BFO convention; strictly negative is inverted.
+        return highHz <= 0 ? PassbandGeometry::InvertedSideband
+                           : PassbandGeometry::Valid;
+    }
+    if (u == "CWL" || u == "CWR") {
+        // Carrier-centered or lower-sideband BFO convention; strictly positive is inverted.
+        return lowHz >= 0 ? PassbandGeometry::InvertedSideband
+                          : PassbandGeometry::Valid;
+    }
+    return PassbandGeometry::Valid;
+}
+
+inline const char* passbandGeometryName(PassbandGeometry g)
+{
+    switch (g) {
+    case PassbandGeometry::Valid:                  return "valid";
+    case PassbandGeometry::NonPositiveWidth:       return "non-positive-width";
+    case PassbandGeometry::MissingCarrierStraddle: return "missing-carrier-straddle";
+    case PassbandGeometry::InvertedSideband:       return "inverted-sideband";
+    case PassbandGeometry::UnexpectedWidth:        return "unexpected-width";
+    }
+    return "unknown";
+}
+
+enum class DataModeSeparation {
+    Unobserved,
+    Separated,
+    VoiceHasData,
+    DataMissingFlag,
+    Identical,
+};
+
+inline DataModeSeparation classifyDataModePair(std::optional<int> voiceHwData,
+                                               std::optional<int> dataHwData)
+{
+    if (!voiceHwData.has_value() || !dataHwData.has_value()) {
+        return DataModeSeparation::Unobserved;
+    }
+    if (*voiceHwData == *dataHwData) {
+        return DataModeSeparation::Identical;
+    }
+    if (*voiceHwData != 0) {
+        return DataModeSeparation::VoiceHasData;
+    }
+    if (*dataHwData <= 0) {
+        return DataModeSeparation::DataMissingFlag;
+    }
+    return DataModeSeparation::Separated;
+}
+
+inline const char* dataModeSeparationName(DataModeSeparation s)
+{
+    switch (s) {
+    case DataModeSeparation::Unobserved:      return "unobserved";
+    case DataModeSeparation::Separated:       return "separated";
+    case DataModeSeparation::VoiceHasData:    return "voice-has-data";
+    case DataModeSeparation::DataMissingFlag: return "data-missing-flag";
+    case DataModeSeparation::Identical:       return "identical";
+    }
+    return "unknown";
+}
+
+enum class PassbandTransitionResult {
+    Valid,
+    DidNotWiden,
+    DidNotFlipPolarity,
+    DidNotStraddleCarrier,
+    TargetInvalid,
+};
+
+inline PassbandTransitionResult classifyPassbandTransition(
+    std::string_view toMode,
+    int fromLowHz, int fromHighHz,
+    int toLowHz, int toHighHz,
+    bool expectWider,
+    bool expectPolarityFlip,
+    bool expectCarrierStraddle)
+{
+    if (classifyPassbandGeometry(toMode, toLowHz, toHighHz) != PassbandGeometry::Valid) {
+        return PassbandTransitionResult::TargetInvalid;
+    }
+    if (expectWider && (toHighHz - toLowHz) <= (fromHighHz - fromLowHz)) {
+        return PassbandTransitionResult::DidNotWiden;
+    }
+    if (expectPolarityFlip) {
+        const bool fromPos = fromLowHz >= 0 && fromHighHz > 0;
+        const bool fromNeg = fromHighHz <= 0 && fromLowHz < 0;
+        const bool toPos = toLowHz >= 0 && toHighHz > 0;
+        const bool toNeg = toHighHz <= 0 && toLowHz < 0;
+        if (!((fromPos && toNeg) || (fromNeg && toPos))) {
+            return PassbandTransitionResult::DidNotFlipPolarity;
+        }
+    }
+    if (expectCarrierStraddle && !(toLowHz < 0 && toHighHz > 0)) {
+        return PassbandTransitionResult::DidNotStraddleCarrier;
+    }
+    return PassbandTransitionResult::Valid;
+}
+
+enum class SquelchConsistency {
+    Consistent,
+    UnexpectedActivation,
+    PolicyDisagreement,
+};
+
+// Evaluates whether leaving a data/CW mode into a voice mode kept squelch off
+// when it started off, and whether the backend's squelch capability agrees with
+// the mode's voice/data policy when mode-independent squelch is absent.
+inline SquelchConsistency classifySquelchTransition(bool startedOff,
+                                                    bool endedOn,
+                                                    bool policyAgrees)
+{
+    if (startedOff && endedOn) {
+        return SquelchConsistency::UnexpectedActivation;
+    }
+    if (!policyAgrees) {
+        return SquelchConsistency::PolicyDisagreement;
+    }
+    return SquelchConsistency::Consistent;
 }
 
 }  // namespace AetherSDR::certmath
