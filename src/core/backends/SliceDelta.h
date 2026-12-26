@@ -35,6 +35,9 @@ struct SliceDelta {
     std::optional<double>      frequency;      // MHz
     std::optional<QString>     mode;
     std::optional<QString>     chainMode;      // empty = unknown; absent = unchanged
+    // Radio-reported hardware DATA state for backends that have one (0 = off,
+    // 1..3 = DATA/D1..D3); absent when the radio does not report a DATA flag.
+    std::optional<int>         hardwareDataMode;
     std::optional<int>         filterLow;      // Hz
     std::optional<int>         filterHigh;     // Hz
     std::optional<QStringList> modeList;

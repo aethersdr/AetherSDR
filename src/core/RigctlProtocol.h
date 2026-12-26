@@ -45,6 +45,7 @@ public:
     // edges are relative to mark and centred between mark and space.
     static std::pair<int, int> passbandEdges(const QString& mode, int passband,
                                              int rttyShift = 170);
+    static QString smartsdrToHamlib(const QString& mode);
 
 private:
     QString handleLineImpl(const QString& line);
@@ -150,7 +151,6 @@ private:
     QString rprt(int code) const;
 
     // Mode conversion tables
-    static QString smartsdrToHamlib(const QString& mode);
     static QString hamlibToSmartSDR(const QString& mode);
     static int     hamlibModeFlag(const QString& mode);
 
