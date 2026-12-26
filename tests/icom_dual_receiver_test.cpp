@@ -11,6 +11,7 @@
 #include "TestSettingsProfile.h"
 #include "TxTestAuthority.h"
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QStringList>
 #include <QThread>
 #include <QTimer>
@@ -216,6 +217,73 @@ struct IcomCivBackendTestAccess {
         b.m_dualWatch = true;
         QTimer::singleShot(delayMs, &b, [&b] { inject(b, {0x07, 0xc2, 0}); });
         return b.restoreDualScopePresetsConfirmed();
+    }
+    static bool restoreRefusedByRadio(IcomCivBackend& b, qint64& elapsedMs)
+    {
+        b.m_session->m_linkHealthy = true;
+        b.m_dualSavedPresets[{6, 4}] = ScopeEdgeWindow{14'000'000, 14'350'000};
+        b.m_dualWrittenPresets[{6, 4}] = ScopeEdgeWindow{14'050'000, 14'250'000};
+        QTimer::singleShot(20, &b, [&b] { inject(b, {0xfb}); }); // 1C 00 00 unkey
+        QTimer::singleShot(60, &b, [&b] { inject(b, {0xfa}); }); // 27 1E write NAK
+        QTimer::singleShot(100, &b, [&b] { inject(b, {0xfa}); }); // 27 1E read NAK
+        QTimer::singleShot(140, &b, [&b] { inject(b, {0xfb}); }); // 17 FF CW abort
+        QElapsedTimer timer;
+        timer.start();
+        const bool confirmed = b.restoreDualScopePresetsConfirmed();
+        elapsedMs = timer.elapsed();
+        return confirmed;
+    }
+    static bool restorePresetAndSlotLate(IcomCivBackend& b)
+    {
+        b.m_session->m_linkHealthy = true;
+        b.m_dualSavedPresets[{6, 4}] = ScopeEdgeWindow{14'000'000, 14'350'000};
+        b.m_dualWrittenPresets[{6, 4}] = ScopeEdgeWindow{14'050'000, 14'250'000};
+        b.m_receivers[0].originalSlot = 1;
+        b.m_receivers[0].borrowedSlot = 4;
+        b.m_receivers[0].edgeSlot = 4;
+        QTimer::singleShot(20, &b, [&b] { inject(b, {0xfb}); }); // 1C 00 00 unkey
+        QTimer::singleShot(60, &b, [&b] { inject(b, {0xfb}); }); // 27 1E write
+        QTimer::singleShot(460, &b, [&b] { inject(b, {0xfb}); }); // 27 16 write (after 27 1E read expires)
+        QTimer::singleShot(950, &b, [&b] {
+            std::vector<std::uint8_t> preset{0x27, 0x1e, encodeBcdByte(6), 4};
+            const auto low = encodeFreq(14'000'000);
+            const auto high = encodeFreq(14'350'000);
+            preset.insert(preset.end(), low.begin(), low.end());
+            preset.insert(preset.end(), high.begin(), high.end());
+            inject(b, preset);
+            inject(b, {0x27, 0x16, 0, 1});
+        });
+        return b.restoreDualScopePresetsConfirmed();
+    }
+    static bool restoreIgnoresUnsolicitedBeforeRead(IcomCivBackend& b)
+    {
+        b.m_session->m_linkHealthy = true;
+        b.m_dualSavedPresets[{6, 4}] = ScopeEdgeWindow{14'000'000, 14'350'000};
+        b.m_dualWrittenPresets[{6, 4}] = ScopeEdgeWindow{14'050'000, 14'250'000};
+        QTimer::singleShot(15, &b, [&b] {
+            std::vector<std::uint8_t> preset{0x27, 0x1e, encodeBcdByte(6), 4};
+            const auto low = encodeFreq(14'000'000);
+            const auto high = encodeFreq(14'350'000);
+            preset.insert(preset.end(), low.begin(), low.end());
+            preset.insert(preset.end(), high.begin(), high.end());
+            inject(b, preset);
+        });
+        QTimer::singleShot(35, &b, [&b] { inject(b, {0xfb}); }); // 1C 00 00 unkey
+        QTimer::singleShot(75, &b, [&b] { inject(b, {0xfa}); }); // 27 1E write NAK
+        QTimer::singleShot(115, &b, [&b] { inject(b, {0xfa}); }); // 27 1E read NAK
+        QTimer::singleShot(155, &b, [&b] { inject(b, {0xfb}); }); // 17 FF CW abort
+        return b.restoreDualScopePresetsConfirmed();
+    }
+    static bool restoreUnanswered(IcomCivBackend& b, qint64& elapsedMs)
+    {
+        b.m_session->m_linkHealthy = true;
+        b.m_dualWatchOwned = true;
+        b.m_dualWatch = true;
+        QElapsedTimer timer;
+        timer.start();
+        const bool confirmed = b.restoreDualScopePresetsConfirmed();
+        elapsedMs = timer.elapsed();
+        return confirmed;
     }
     static bool restoring(const IcomCivBackend& b) { return b.m_dualRestoring; }
     static bool sessionOpen(const IcomCivBackend& b) { return b.m_session != nullptr; }
@@ -1964,6 +2032,31 @@ int main(int argc, char** argv)
         Access::prepare(backend, 0x8e);
         check(Access::restoreWithLateReply(backend, 2300),
               "scope restoration still accepts a reply that arrives after two seconds");
+
+        IcomCivBackend refused;
+        Access::prepare(refused, 0x8e);
+        qint64 refusedMs = 0;
+        check(!Access::restoreRefusedByRadio(refused, refusedMs)
+                  && !Access::restoring(refused) && refusedMs < 1000,
+              "NAK on scope restoration exits promptly instead of waiting for the deadline");
+
+        IcomCivBackend latePreset;
+        Access::prepare(latePreset, 0x8e);
+        check(Access::restorePresetAndSlotLate(latePreset) && !Access::restoring(latePreset),
+              "late 27 1E and 27 16 replies past kReadTimeoutMs still confirm restoration");
+
+        IcomCivBackend unsolicited;
+        Access::prepare(unsolicited, 0x8e);
+        check(!Access::restoreIgnoresUnsolicitedBeforeRead(unsolicited)
+                  && !Access::restoring(unsolicited),
+              "an unsolicited 27 1E frame before the confirmation read does not confirm restoration");
+
+        IcomCivBackend silent;
+        Access::prepare(silent, 0x8e);
+        qint64 silentMs = 0;
+        check(!Access::restoreUnanswered(silent, silentMs)
+                  && !Access::restoring(silent) && silentMs < 4000,
+              "unanswered restoration stops once late-reply grace elapses");
     }
     return failures ? 1 : 0;
 }
