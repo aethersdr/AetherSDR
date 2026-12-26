@@ -2192,7 +2192,7 @@ int main(int argc, char** argv)
         check(!Access::lockedTransceiveReceiver(backend).has_value(),
               "when both MAIN and SUB move on the same 00 probe (Tracking), direct-00 lock clears");
 
-        // 9. Steady-state pollDualReceivers() respects transceive backoff and stays well under 40 cmd/s.
+        // 9. Steady-state pollDualReceivers() retries unconfirmed mod inputs, then backs off.
         IcomCivBackend steady;
         Access::prepare(steady, model);
         Access::inject(steady, freq25(0, 3'573'000));
@@ -2201,12 +2201,37 @@ int main(int argc, char** argv)
         Access::inject(steady, {0x26, 1, 0x01, 0x00, 0x01});
         Access::resetPollPhase(steady, 1); // past initial startup phase
         Access::markTransceiveRecent(steady);
+        const auto& dualProf = *profileFor(*modelForId(model)).dualReceiver;
+        const auto modProf = *modulationProfileFor(*modelForId(model));
+        const auto readSetting = [](int item) { return cmdReadSetting(0x50, item); };
+        const auto injectSetting = [&](int item, std::uint8_t value) {
+            Access::inject(steady, {0x1a, 0x05, encodeBcdByte(item / 100),
+                                    encodeBcdByte(item % 100), value});
+        };
+        // Leave DATA2 unconfirmed while confirming DATA OFF, DATA1, DATA3.
+        injectSetting(modProf.dataOffInputItem, 0x00);
+        injectSetting(dualProf.dataInputItems[0], 0x00);
+        injectSetting(dualProf.dataInputItems[2], 0x00);
+        Access::clearCommands(steady);
+        Access::pollLan(steady); // phase 2 (not a 12 s boundary)
+        const auto retryFrames = Access::queuedAndInFlightFrames(steady);
+        check(std::ranges::find(retryFrames, readSetting(dualProf.dataInputItems[1])) != retryFrames.end()
+                  && std::ranges::find(retryFrames, readSetting(modProf.dataOffInputItem)) == retryFrames.end()
+                  && std::ranges::find(retryFrames, readSetting(dualProf.dataInputItems[0])) == retryFrames.end(),
+              "steady-state pollDualReceivers retries unconfirmed DATA1-3 MOD inputs without waiting 12 s");
+
+        // Confirm DATA2 too; now all four mod inputs drop to the 12 s cadence.
+        injectSetting(dualProf.dataInputItems[1], 0x00);
+        Access::resetPollPhase(steady, 1);
         const auto pttRead = buildFrameSub(0x50, cmd::kControl, control::kPtt);
-        const auto lanRead = cmdReadSetting(0x50, profileFor(*modelForId(model)).dualReceiver->lanOutputItem);
+        const auto lanRead = readSetting(dualProf.lanOutputItem);
+        const auto dataOffRead = readSetting(modProf.dataOffInputItem);
+        const auto data2Read = readSetting(dualProf.dataInputItems[1]);
         std::size_t totalSteadyReads = 0;
         int freqPollTicks = 0;
         int pttPollTicks = 0;
         int lanPollTicks = 0;
+        int modPollTicks = 0;
         for (int tick = 0; tick < 12; ++tick) {
             Access::clearCommands(steady);
             Access::pollLan(steady);
@@ -2215,13 +2240,15 @@ int main(int argc, char** argv)
             if (std::ranges::find(frames, read25(0)) != frames.end()) { ++freqPollTicks; }
             if (std::ranges::find(frames, pttRead) != frames.end()) { ++pttPollTicks; }
             if (std::ranges::find(frames, lanRead) != frames.end()) { ++lanPollTicks; }
+            if (std::ranges::find(frames, dataOffRead) != frames.end()
+                || std::ranges::find(frames, data2Read) != frames.end()) { ++modPollTicks; }
         }
         check(pttPollTicks == 0,
               "steady-state pollDualReceivers does not duplicate onMeterTick's 1C 00 PTT poll");
         check(freqPollTicks == 1,
               "steady-state pollDualReceivers backs off 25 frequency polls to 12 s while transceive is active");
-        check(lanPollTicks == 1,
-              "steady-state pollDualReceivers polls static LAN AF/IF menu once per 12 s instead of every second");
+        check(lanPollTicks == 1 && modPollTicks == 1,
+              "steady-state pollDualReceivers polls confirmed LAN AF/IF and MOD inputs once per 12 s");
         check(totalSteadyReads <= 12 * 10,
               "steady-state pollDualReceivers averages <= 10 reads/sec, leaving ample headroom under 40 cmd/s");
     }

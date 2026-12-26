@@ -625,17 +625,25 @@ void IcomCivBackend::pollDualReceivers()
         readMaint(lanOutputRead);
     }
     pollDualAntennas(now);
-    if (initial || phase % 12 == 0) {
-        const auto prio = initial ? IcomCivScheduler::Priority::Control
-                                  : IcomCivScheduler::Priority::Maintenance;
-        if (const auto mod = currentModulationProfile()) {
-            for (int item : {mod->dataOffInputItem, mod->dataInputItem, mod->networkLevelItem}) {
-                const auto frame = cmdReadSetting(address, item);
-                queueRead(frame, semanticKey(frame), prio);
-            }
+    const bool periodicModMenu = initial || phase % 12 == 0;
+    const auto modMenuPrio = initial ? IcomCivScheduler::Priority::Control
+                                     : IcomCivScheduler::Priority::Maintenance;
+    if (const auto mod = currentModulationProfile()) {
+        if (periodicModMenu || m_dualModInputs[0] < 0) {
+            const auto frame = cmdReadSetting(address, mod->dataOffInputItem);
+            queueRead(frame, semanticKey(frame), modMenuPrio);
         }
-        for (int item : profileFor(*m_model).dualReceiver->dataInputItems) {
-            readMaint(cmdReadSetting(address, item));
+        if (periodicModMenu) {
+            const auto dataFrame = cmdReadSetting(address, mod->dataInputItem);
+            queueRead(dataFrame, semanticKey(dataFrame), modMenuPrio);
+            const auto levelFrame = cmdReadSetting(address, mod->networkLevelItem);
+            queueRead(levelFrame, semanticKey(levelFrame), modMenuPrio);
+        }
+    }
+    const auto& dataInputItems = profileFor(*m_model).dualReceiver->dataInputItems;
+    for (std::size_t i = 0; i < dataInputItems.size(); ++i) {
+        if (periodicModMenu || m_dualModInputs[i + 1] < 0) {
+            readMaint(cmdReadSetting(address, dataInputItems[i]));
         }
     }
     if (phase % 2 == 1) {
