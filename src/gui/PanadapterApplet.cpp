@@ -1865,7 +1865,7 @@ void PanadapterApplet::showRttyTxOptionsMenu()
             0, RttyTxConfig::kMaximumPreambleLtrs, modem.preambleLtrs, {},
             [](RttyTxConfig& c, int v) { c.modem.preambleLtrs = v; });
     addCheck(tr("Shaped keying"), &Modem::shaped);
-    addCheck(tr("Soft start and end"), &Modem::softStart);
+    addCheck(tr("Soft start"), &Modem::softStart);
     addSpin(tr("Soft start length"), "rttyTxSoftStartMs", tr("RTTY sending: soft start length"),
             0, RttyTxConfig::kMaximumSoftStartMs, modem.softStartMs, tr(" ms"),
             [](RttyTxConfig& c, int v) { c.modem.softStartMs = v; });

@@ -216,7 +216,7 @@ Saved for each radio. All but the last two are fldigi's own transmit settings.
 | **Auto CR LF** | **On** / off | Start a new line after **Auto CR LF after** characters (68–80, default 72) |
 | **LTRS at key-up** | 0–10 (default 2) | Letters-shift characters sent first, so receivers can synchronize |
 | **Shaped keying** | **On** / off | Round the edges between the tones for a narrower signal |
-| **Soft start and end** | On / **off** | Fade the tones in and out over **Soft start length** (0–500 ms, default 100) |
+| **Soft start** | On / **off** | Fade the tones in over **Soft start length** (0–500 ms, default 100). With **Shaped keying** on, they also fade out at the end. |
 | **Drive level** | −60 to 0 dBFS (default −4) | How hard the tones drive the radio's transmitter. It is not output power: set that with **RF Power**. Lower it if the ALC shows compression. |
 | **Unkey when idle for** | 5–180 s (default 30) | Return to receive after this long with nothing to send. It cannot be switched off. |
 
