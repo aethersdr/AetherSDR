@@ -412,6 +412,16 @@
       ]
     },
     {
+      "path": "src/gui/MainWindow_Wiring.cpp",
+      "creates": [
+        "captureProgram"
+      ],
+      "calls": [],
+      "activities": [
+        "Tune"
+      ]
+    },
+    {
       "path": "src/gui/MidiTxDispatch.h",
       "creates": [
         "capture"
@@ -623,6 +633,15 @@
         "Tune",
         "VoiceKeyer"
       ]
+    },
+    {
+      "path": "src/models/TgxlTxController.cpp",
+      "creates": [],
+      "calls": [
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": []
     },
     {
       "path": "src/models/TxController.cpp",

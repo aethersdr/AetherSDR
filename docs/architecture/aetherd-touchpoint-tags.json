@@ -1931,6 +1931,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/TgxlTxController.h": {
+  "tag": "peripheral(4o3a)",
+  "note": "Engine-owned direct-only TGXL carrier-first tune coordinator through typed RadioModel and captured TX input; TGXL remains an independent peripheral. No vendor radio wire or GUI dependency.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Kxpa100Model.h": {
   "tag": "peripheral(elecraft)",
   "note": "Confirmed state and bounded operations for the independent Elecraft KXPA100 serial/TCP accessory; no radio wire or GUI dependency.",

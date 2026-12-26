@@ -167,8 +167,49 @@ int main(int argc, char** argv)
     // The dead port: not live, and reporting a radio name it must not be
     // labelled with.
     CHECK(!model.portB().live);
+    CHECK(model.portB().mode == 0);
     CHECK(model.portB().source == QLatin1String("FLEX-8600"));
     CHECK(qFuzzyCompare(model.portB().freqKhz + 1.0, 1.0));
+
+    // Non-Flex band source (e.g. CAT/CI-V from an Icom transceiver): modeA is
+    // not 1, yet freqA carries a valid kHz frequency. The port must still be
+    // treated as live with its exact mode and frequency preserved.
+    receive("S235|status fwd=21.42 peak=21.42 max=62.43 swr=-60.0000 "
+            "pttA=0 bandA=4 modeA=2 flexA=FLEX-8600 freqA=7185.500 "
+            "bypassA=0 bypassRxA=0 antA=0 "
+            "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
+            "bypassB=0 bypassRxB=0 antB=0 "
+            "state=1 active=1 tuning=0 bypass=0 ag=0 "
+            "relayC1=0 relayL=0 relayC2=0\n");
+    CHECK(model.portA().live);
+    CHECK(model.portA().mode == 2);
+    CHECK(qFuzzyCompare(model.portA().freqKhz, 7185.500));
+    CHECK(!model.portB().live);
+
+    // Malformed or non-positive frequencies with modeA=0 must fail closed and
+    // never mark an inactive port live (Principle VII).
+    receive("S236|status fwd=21.42 peak=21.42 max=62.43 swr=-60.0000 "
+            "pttA=0 bandA=0 modeA=0 flexA=FLEX-8600 freqA=-14074.000 "
+            "bypassA=0 bypassRxA=0 antA=0 "
+            "pttB=0 bandB=0 modeB=0 flexB= freqB=nan "
+            "bypassB=0 bypassRxB=0 antB=0 "
+            "state=1 active=1 tuning=0 bypass=0 ag=0 "
+            "relayC1=0 relayL=0 relayC2=0\n");
+    CHECK(!model.portA().live);
+    CHECK(qFuzzyCompare(model.portA().freqKhz + 1.0, 1.0));
+    CHECK(!model.portB().live);
+    CHECK(qFuzzyCompare(model.portB().freqKhz + 1.0, 1.0));
+
+    // Restore the Flex capture frame for the poll-rate and meter checks below.
+    receive("S237|status fwd=21.42 peak=21.42 max=62.43 swr=-60.0000 "
+            "pttA=0 bandA=6 modeA=1 flexA=FLEX-8600 freqA=14161.500 "
+            "bypassA=0 bypassRxA=0 antA=0 "
+            "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
+            "bypassB=0 bypassRxB=0 antB=0 "
+            "state=1 active=1 tuning=0 bypass=0 ag=0 "
+            "relayC1=44 relayL=12 relayC2=8\n");
+    CHECK(model.portA().live);
+    CHECK(model.portA().mode == 1);
 
     // ── Poll rate follows the key ────────────────────────────────────
     //
