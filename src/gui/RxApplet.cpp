@@ -8,6 +8,7 @@
 #include "AgcGainText.h"
 #include "ControlAvailabilityRegistry.h"
 #include "ModeFilterPresets.h"
+#include "models/ModeVocabulary.h"
 #include "ScopedChildWidget.h"
 #include "gui/CtcssToneLabel.h"
 
@@ -206,10 +207,10 @@ static const ModeSettings& modeSettingsFor(const QString& mode)
     };
 
     if (mode == "USB" || mode == "LSB")  return ssbSettings;
-    if (mode == "AM"  || mode == "SAM")  return amSettings;
+    if (isAmFamilyMode(mode))            return amSettings;
     if (isCwMode(mode))                  return cwSettings;
     if (mode == "DIGU" || mode == "DIGL" || mode == "NT") return digSettings;
-    if (mode == "RTTY")                  return rttySettings;
+    if (isRttyMode(mode))                return rttySettings;
     if (ModeFilters::isFmMode(mode) || mode == "DFM") {
         return fmSettings;
     }
@@ -3672,8 +3673,7 @@ void RxApplet::updateModeSettings(const QString& mode)
             m_slice->setRestoreManualSquelchAfterMode(true);
         }
         if ((m_slice->receiveSquelchOn() || m_sqlMode == SqlMode::Auto)
-            && (mode == "DIGU" || mode == "DIGL" || mode == "NT" || mode == "RTTY"
-                || mode == "DFM")) {
+            && isDataMode(mode)) {
             m_slice->suspendSquelchForDataMode();
         }
         setSqlMode(SqlMode::Off, /*propagateToRadio=*/false);

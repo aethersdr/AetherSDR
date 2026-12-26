@@ -8,6 +8,7 @@
 #include "ControlAvailabilityRegistry.h"
 #include "AntennaChoiceGate.h"
 #include "StationAntennaMenu.h"
+#include "models/ModeVocabulary.h"
 #include "SplitAudioProfile.h"
 #include "VfoDisplayDefaults.h"
 #ifdef HAVE_CW_RX_BACKENDS
@@ -5267,7 +5268,7 @@ void VfoWidget::setSlice(SliceModel* slice)
         updateModeTab();
         // Show/hide mode-specific DSP controls
         // Categorize by mode family (supports future/unknown modes)
-        bool isRtty = (mode == "RTTY");
+        bool isRtty = isRttyMode(mode);
         bool isCw   = isCwMode(mode);
         bool isDig  = (mode == "DIGL" || mode == "DIGU" || mode == "NT");
         bool isFm   = isFmRfMode(mode);
@@ -5287,7 +5288,7 @@ void VfoWidget::setSlice(SliceModel* slice)
         }
         // CW: show APF, hide ANF/RNN/ANFL/ANFT
         // RTTY/DIG/FDV: hide ANF/ANFL/ANFT
-        bool isVoice = !isRtty && !isCw && !isDig && !isFm && !isFdv;
+        bool isVoice = isVoiceMode(mode) && !isFm;
         // Disable squelch in digital, RTTY, and CW modes
         // Digital/RTTY: audio feeds external decoders via DAX, SQL not meaningful
         //   and gates weak FSK signals (#2504)
@@ -5312,7 +5313,7 @@ void VfoWidget::setSlice(SliceModel* slice)
                 m_slice->setRestoreManualSquelchAfterMode(true);
             }
             if ((m_slice->receiveSquelchOn() || m_slice->displayAutoSquelch())
-                && (isDig || isRtty || mode == "DFM")) {
+                && isDataMode(mode)) {
                 m_slice->suspendSquelchForDataMode();
                 QSignalBlocker sb(m_sqlBtn);
                 m_sqlBtn->setChecked(false);
@@ -5948,7 +5949,7 @@ void VfoWidget::syncFromSlice()
     m_xitLabel->setText(QString("%1%2 Hz").arg(m_slice->xitFreq() >= 0 ? "+" : "").arg(m_slice->xitFreq()));
 
     // RTTY
-    bool isRtty = (m_slice->mode() == "RTTY");
+    bool isRtty = isRttyMode(m_slice->mode());
     m_markLabel->setText(QString::number(m_slice->rttyMark()));
     m_shiftLabel->setText(QString::number(m_slice->rttyShift()));
     m_rttyContainer->setVisible(isRtty);

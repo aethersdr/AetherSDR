@@ -3237,8 +3237,7 @@ void MainWindow::onEqCutoffsDragRequested(ClientEqApplet::Path path,
         // drag step against the mirrored radio echo.
         lo = -audioHi;
         hi = -audioLo;
-    } else if (mode == "AM" || mode == "SAM" || mode == "FM"
-            || mode == "NFM" || mode == "DFM" || mode == "DSB") {
+    } else if (isCarrierStraddlingMode(mode)) {
         // Symmetric around carrier — only audio_high meaningfully
         // controls bandwidth; audio_low is fixed at 0.
         lo = -audioHi;
@@ -9733,14 +9732,14 @@ void MainWindow::feedMiniPanFromPanFrame(const PanadapterModel* pan,
 void MainWindow::updateFilterLimitsForMode(const QString& mode)
 {
     int minHz, maxHz;
-    if (mode == "LSB" || mode == "DIGL" || mode == "CWL") {
+    if (isWideFmMode(mode)) {
+        minHz = -100000; maxHz = 100000;
+    } else if (mode == "LSB" || mode == "DIGL" || mode == "CWL") {
         minHz = -12000; maxHz = 0;
-    } else if (mode == "AM" || mode == "SAM" || mode == "DSB") {
-        minHz = -12000; maxHz = 12000;
-    } else if (mode == "FM" || mode == "NFM" || mode == "DFM") {
+    } else if (isCarrierStraddlingMode(mode) || isCwMode(mode) || isRttyMode(mode)) {
         minHz = -12000; maxHz = 12000;
     } else {
-        // USB, DIGU, CW, RTTY, etc.
+        // USB, DIGU, etc.
         minHz = 0; maxHz = 12000;
     }
     if (auto* s = spectrum()) {

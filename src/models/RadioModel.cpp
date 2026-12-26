@@ -3979,7 +3979,7 @@ QString RadioModel::txFilterFrequencyLimitMessage(int lowHz, int highHz) const
     } else if (mode == QStringLiteral("USB") || mode == QStringLiteral("DIGU")) {
         txLowMhz = carrierMhz + lowHz / 1.0e6;
         txHighMhz = carrierMhz + highHz / 1.0e6;
-    } else if (mode == QStringLiteral("AM") || mode == QStringLiteral("SAM")) {
+    } else if (isAmFamilyMode(mode)) {
         txLowMhz = carrierMhz - highHz / 1.0e6;
         txHighMhz = carrierMhz + highHz / 1.0e6;
     } else {
@@ -10346,8 +10346,7 @@ void RadioModel::applyMemoryChanges(const MemoryDelta& d, bool fromBackend)
         // A local Mode edit is also an edit to the native DATA bit. Leaving the
         // old bit behind makes grouped native recall undo USB/LSB/FM edits.
         const QString mode = MemoryFields::modeToWire(m.mode);
-        const bool dataMode = mode == QLatin1String("DIGU")
-            || mode == QLatin1String("DIGL") || mode == QLatin1String("DFM");
+        const bool dataMode = isNativeDataFlagMode(mode);
         m.dataMode = dataMode ? std::max(1, m.dataMode) : 0;
     }
     if (d.offsetDir)      m.offsetDir      = sanitize(*d.offsetDir);

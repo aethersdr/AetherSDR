@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/backends/RadioCapabilities.h"
+#include "models/ModeVocabulary.h"
 #include <QStringView>
 
 namespace AetherSDR {
@@ -116,10 +117,8 @@ enum class NoInputDeviceWording { NoVoiceRf, NoComputerVoice };
     if (radeActive) {
         return true;
     }
-    const QStringView mode = txMode.trimmed();
-    return !mode.startsWith(u"CW", Qt::CaseInsensitive)
-        && mode.compare(u"DIGU", Qt::CaseInsensitive) != 0
-        && mode.compare(u"DIGL", Qt::CaseInsensitive) != 0;
+    const QString mode = txMode.trimmed().toString().toUpper();
+    return !isCwMode(mode) && !isDataMode(mode);
 }
 
 // Whether the computer's microphone capture is what a voice key transmits.

@@ -1,4 +1,5 @@
 #include "SliceModel.h"
+#include "models/ModeVocabulary.h"
 #include <QScopeGuard>
 #include "core/DigitalVoiceModeRegistry.h"
 #include "core/DtcsCodes.h"
@@ -65,9 +66,7 @@ bool SliceModel::filterPolarityLsbFamily(const QString& mode)
 // problem.
 bool SliceModel::filterCarrierStraddlingFamily(const QString& mode)
 {
-    return mode == "AM" || mode == "SAM" || mode == "DSB" || mode == "DRM"
-        || mode == "FM" || mode == "NFM" || mode == "FMN"
-        || mode == "WFM" || mode == "WBFM";
+    return isCarrierStraddlingMode(mode);
 }
 
 bool SliceModel::normalizeFilterPolarity()

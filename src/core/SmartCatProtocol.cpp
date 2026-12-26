@@ -31,12 +31,17 @@ QString SmartCatProtocol::modeToKenwood(const QString& ssdrMode)
     if (ssdrMode == "CWL")  return "3";
     if (ssdrMode == "FM")   return "4";
     if (ssdrMode == "NFM")  return "4";
+    if (ssdrMode == "DFM")  return "4";
+    if (ssdrMode == "WFM")  return "4";
+    if (ssdrMode == "WBFM") return "4";
     if (ssdrMode == "AM")   return "5";
     if (ssdrMode == "SAM")  return "5";
+    if (ssdrMode == "DAM")  return "5";
     if (ssdrMode == "DIGL") return "6";
     if (ssdrMode == "FDVL") return "6";
     if (ssdrMode == "RTTY") return "6";
     if (ssdrMode == "DIGU") return "9";
+    if (ssdrMode == "RTTYR") return "9";
     if (ssdrMode == "FDV")  return "9";
     if (ssdrMode == "FDVU") return "9";
     return "2";
@@ -49,7 +54,10 @@ QString SmartCatProtocol::modeToZZ(const QString& ssdrMode)
     if (ssdrMode == "CWL")  return "03";
     if (ssdrMode == "CW")   return "04";
     if (ssdrMode == "FM")   return "05";
+    if (ssdrMode == "WFM")  return "05";
+    if (ssdrMode == "WBFM") return "05";
     if (ssdrMode == "AM")   return "06";
+    if (ssdrMode == "DAM")  return "06";
     if (ssdrMode == "DIGU") return "07";
     if (ssdrMode == "DIGL") return "09";
     if (ssdrMode == "SAM")  return "10";
@@ -59,6 +67,7 @@ QString SmartCatProtocol::modeToZZ(const QString& ssdrMode)
     if (ssdrMode == "FDVU") return "20";
     if (ssdrMode == "FDVL") return "20";
     if (ssdrMode == "RTTY") return "30";
+    if (ssdrMode == "RTTYR") return "30";
     if (ssdrMode == "DSTR") return "40";
     return "01";
 }
@@ -1546,8 +1555,9 @@ QString SmartCatProtocol::cmdFW(const QString& arg)
 
     const QString mode = a->mode();
     const bool isCw   = (mode == "CW" || mode == "CWL");
-    const bool isFm   = (mode == "FM" || mode == "NFM" || mode == "DFM");
-    const bool isAm   = (mode == "AM" || mode == "SAM");
+    const bool isFm   = (mode == "FM" || mode == "NFM" || mode == "DFM"
+                      || mode == "WFM" || mode == "WBFM");
+    const bool isAm   = (mode == "AM" || mode == "SAM" || mode == "DAM");
 
     // SSB and digital modes: FW is not valid
     if (!isCw && !isFm && !isAm) return "?;";
