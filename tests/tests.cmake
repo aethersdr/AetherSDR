@@ -7462,6 +7462,22 @@ target_include_directories(rfkit_protocol_test PRIVATE src)
 target_link_libraries(rfkit_protocol_test PRIVATE Qt6::Core)
 add_test(NAME rfkit_protocol_test COMMAND rfkit_protocol_test)
 
+add_executable(om_power_protocol_test tests/om_power_protocol_test.cpp src/core/OmPowerProtocol.cpp)
+target_include_directories(om_power_protocol_test PRIVATE src)
+target_link_libraries(om_power_protocol_test PRIVATE Qt6::Core)
+add_test(NAME om_power_protocol_test COMMAND om_power_protocol_test)
+
+add_executable(om_power_cat_test tests/om_power_cat_test.cpp)
+target_include_directories(om_power_cat_test PRIVATE src)
+target_compile_features(om_power_cat_test PRIVATE cxx_std_17)
+add_test(NAME om_power_cat_test COMMAND om_power_cat_test)
+
+add_executable(om_power_connection_test tests/om_power_connection_test.cpp src/core/OmPowerConnection.cpp src/core/OmPowerConnection.h src/core/OmPowerProtocol.cpp)
+target_include_directories(om_power_connection_test PRIVATE src tests)
+target_link_libraries(om_power_connection_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME om_power_connection_test COMMAND om_power_connection_test)
+set_tests_properties(om_power_connection_test PROPERTIES TIMEOUT 120)
+
 # VkampConnection against a stub amp on loopback -- the transport behaviour
 # the pure-codec test above can't reach: the bypass/voltage safety interlock,
 # the reset hold's exclusive claim on the wire, the command rate limiter,
@@ -15148,3 +15164,37 @@ target_include_directories(capped_download_retry_policy_test PRIVATE src)
 target_link_libraries(capped_download_retry_policy_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
 set_target_properties(capped_download_retry_policy_test PROPERTIES AUTOMOC ON)
 add_test(NAME capped_download_retry_policy_test COMMAND capped_download_retry_policy_test)
+
+# Test-only loopback simulator dependencies.
+if(TARGET om_power_applet_preview)
+    target_sources(om_power_applet_preview PRIVATE
+        "${CMAKE_SOURCE_DIR}/src/core/OmPowerConnection.cpp"
+        "${CMAKE_SOURCE_DIR}/src/core/OmPowerConnection.h"
+        "${CMAKE_SOURCE_DIR}/src/core/OmPowerProtocol.cpp"
+        "${CMAKE_SOURCE_DIR}/src/core/OmPowerProtocol.h")
+    target_link_libraries(om_power_applet_preview PRIVATE Qt6::Network)
+endif()
+
+
+# OM Power: pure C++ display calibration, CSV and receipt-time statistics.
+add_executable(om_power_calibration_test tests/om_power_calibration_test.cpp)
+target_include_directories(om_power_calibration_test PRIVATE src/gui)
+target_compile_features(om_power_calibration_test PRIVATE cxx_std_17)
+add_test(NAME om_power_calibration_test COMMAND om_power_calibration_test)
+
+add_executable(om_power_statistics_test tests/om_power_statistics_test.cpp)
+target_include_directories(om_power_statistics_test PRIVATE src/gui)
+target_compile_features(om_power_statistics_test PRIVATE cxx_std_17)
+add_test(NAME om_power_statistics_test COMMAND om_power_statistics_test)
+
+add_executable(om_power_csv_test tests/om_power_csv_test.cpp)
+target_include_directories(om_power_csv_test PRIVATE src/gui)
+target_compile_features(om_power_csv_test PRIVATE cxx_std_17)
+add_test(NAME om_power_csv_test COMMAND om_power_csv_test)
+
+# OM Power: versioned meter configuration JSON round-trip and validation.
+add_executable(om_power_meter_configuration_test tests/om_power_meter_configuration_test.cpp)
+target_include_directories(om_power_meter_configuration_test PRIVATE src/gui)
+target_compile_features(om_power_meter_configuration_test PRIVATE cxx_std_17)
+target_link_libraries(om_power_meter_configuration_test PRIVATE Qt6::Core)
+add_test(NAME om_power_meter_configuration_test COMMAND om_power_meter_configuration_test)

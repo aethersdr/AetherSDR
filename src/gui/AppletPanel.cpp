@@ -22,6 +22,7 @@
 #include "Kxpa100Applet.h"
 #include "Kpa1500Applet.h"
 #include "RfkitApplet.h"
+#include "OmPowerApplet.h"
 #include "LpMeterApplet.h"
 #include "Lp500MeterApplet.h"
 #include "TxApplet.h"
@@ -995,6 +996,10 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     // has no discovery path, so the stored Peripherals configuration is the
     // only thing that can ever reveal it. See
     // docs/architecture/rfkit-amplifier-design.md.
+    m_omPowerApplet = new OmPowerApplet;
+    m_appletOrder.append(makeEntry("OMPOWER", "OM Power Amplifier", m_omPowerApplet, false, m_drawer, m_drawerLayout));
+    markHardwareConditional("OMPOWER");
+
     m_rfkitApplet = new RfkitApplet;
     {
         auto entry = makeEntry("RFKIT", "RF-KIT Amplifier", m_rfkitApplet, false,
@@ -1540,6 +1545,7 @@ QList<AppletPanel::AppletCatalogEntry> AppletPanel::appletCatalog() const
         {QStringLiteral("VKAMP"), QStringLiteral("Amplifiers")},
         {QStringLiteral("KPA1500"), QStringLiteral("Amplifiers")},
         {QStringLiteral("RFKIT"), QStringLiteral("Amplifiers")},
+        {QStringLiteral("OMPOWER"), QStringLiteral("Amplifiers")},
         {QStringLiteral("EQ"),    QStringLiteral("Audio & DSP")},
         {QStringLiteral("TXDSP"), QStringLiteral("Audio & DSP")},
         {QStringLiteral("WAVE"),  QStringLiteral("Audio & DSP")},
@@ -2012,6 +2018,22 @@ void AppletPanel::setKpa1500Visible(bool visible)
 {
     updateHardwareAvailability("KPA1500", "Applet_KPA1500", visible);
     applyBarLayout();
+}
+
+void AppletPanel::setOmPowerVisible(bool visible)
+{
+    // OM status updates are frequent. Rebuild the bar only when availability
+    // changes, so configuration changes are visible without a restart.
+    bool availabilityChanged = false;
+    for (const auto& bb : m_barButtons) {
+        if (bb.id == QStringLiteral("OMPOWER")) {
+            availabilityChanged = bb.hardwareAvailable != visible;
+            break;
+        }
+    }
+    updateHardwareAvailability("OMPOWER", "Applet_OMPOWER", visible);
+    if (availabilityChanged)
+        applyBarLayout();
 }
 
 void AppletPanel::setRfkitVisible(bool visible)

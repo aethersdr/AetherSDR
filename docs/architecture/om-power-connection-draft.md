@@ -1,0 +1,23 @@
+# OM Power connection layer (RFC #7650)
+
+## Scope
+
+The connection layer owns TCP transport, passive telemetry, reconnect and explicit single-command dispatch. It does not key the radio; the applet supplies current radio state and operator intent. The command/state machine uses an injectable byte transport. Production uses a QTcpSocket adapter, while the registered tests inject bytes and capture writes without binding an endpoint or simulating amplifier firmware.
+
+## State and command handling
+
+TCP connection status does not establish amplifier power state. Power and mode samples expire; missing data is unknown. A caller must supply current authoritative radio state. TX, Tune, Unknown and expired radio state block commands. Mode-dependent commands additionally require recent zero output. Power-on from unknown state requires explicit operator confirmation; silence is not proof of physical shutdown. Power-off from standby or operate requires recent zero output and RX. An acknowledgement is not proof of physical shutdown. Faults remain latched across reconnect; reset completion requires a matching pending reset, acknowledgement, zero fault and suitable fresh mode. No automatic command replay across TCP sessions or key-up is implemented.
+
+TCP keepalive is requested with Qt 6.12 socket options. Actual timing depends on platform and network. Command timeout is ten seconds for mode/reset and 45 seconds for power on/off; late responses do not release a timed-out command. One pending command blocks new operator requests. Within that same pending request, only Standby and Operate may be retried, at most twice, nominally at three and six seconds after the initial write. The original ten-second deadline is never extended. Retries require fresh RX, the original source mode, zero output and zero fault telemetry (mode, output and fault samples at most one second old), valid journal ownership, and no queued or unread socket bytes. TX, Tune, loss of eligibility, faults, confirmation or a session change prevent further retries. Power-on, power-off and reset are never automatically retried. A session change invalidates telemetry and preserves uncertainty about a pending command.
+
+## Persistent recovery
+
+The caller supplies a journal path. QLockFile prevents concurrent use of the same journal; QSaveFile writes the pending record before any socket write, without direct-write fallback. A pending record restored after restart blocks new commands. Manual acknowledgement requires matching endpoint, fresh RX and zero output and sends no device command. For a timed-out Standby or Operate request, explicit acknowledgement in the same TCP session is also supported after fresh stable standby/operate mode and zero-output samples received after the deadline, fresh RX and valid storage ownership. Acknowledgement does not declare the original request successful and sends no device command. Other timed-out commands can be recovered in the same session if stable fresh mode, zero RF and zero fault are verified after the deadline; otherwise explicit reconnect and recovery are required. Storage errors fail closed. The lock is RAII-owned. This is a local recovery journal, not a hardware interlock or a guarantee against filesystem loss, deletion or a different client/profile. The caller must provide an appropriate application-owned path and authoritative RX state.
+
+## Verification and limitations
+
+The byte definitions originate in the manufacturer manual described in the protocol design note. TCP port 10001 was exercised on ON8AJ's OM3500A. The socket-free connection tests cover reconnect without replay, command completion, timeout, same-session recovery, bounded retries, cancellation on TX/Tune, fault reset, direct shutdown from operate, persistence and filesystem failures. Tests use disposable journal locations and injected input bytes, with no synthetic network peer. Physical reset-fault behavior and OM2500A compatibility are not hardware-validated. Physical PTT is unchanged; RX telemetry and software checks are not an independent RF inhibit.
+
+The observed startup frame is filtered only when it exactly matches the captured startup control sequence while POWER ON is pending, before a mode report. A genuine 0xFF raw power reading is retained. Two fresh warm-up reports with zero RF and no fault can complete POWER ON without synthesizing a protocol acknowledgement.
+
+Auto OPERATE is optional (off by default); only an explicit, successfully dispatched POWER ON may arm it, only in the same TCP session. TX/Tune, unknown RX, fault, timeout, disconnection, a new operator request or a disabled option cancel the transition. It does not key the radio.

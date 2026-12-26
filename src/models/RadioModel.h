@@ -975,6 +975,15 @@ public:
     // a settled receive one (radioReceivingForTransmitDax()), or the backend's
     // own tail (transmitPathBusy()).
     bool stationAntennaSwitchBlocked() const;
+
+    bool amplifierControlRxReady() const
+    {
+        return isConnected()
+            && !stationAntennaSwitchBlocked()
+            && transmitIdleForSelection()
+            && (m_interlockState == QLatin1String("READY")
+                || m_interlockState == QLatin1String("RECEIVE"));
+    }
     void notifyStationAntennasChanged() { emit stationAntennasChanged(); }
 
     // Multi-Flex slot occupancy.  These let UI distinguish three slot

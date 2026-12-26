@@ -43,6 +43,7 @@ class Kat500Applet;
 class Kxpa100Applet;
 class Kpa1500Applet;
 class RfkitApplet;
+class OmPowerApplet;
 class LpMeterApplet;
 class Lp500MeterApplet;
 class TxApplet;
@@ -227,6 +228,8 @@ public:
     // amplifier connection. Independent of every other amplifier applet for
     // the same reason setKpa1500Visible is.
     void setRfkitVisible(bool visible);
+    void setOmPowerVisible(bool visible);
+    OmPowerApplet* omPowerApplet() { return m_omPowerApplet; }
 
     // Show/hide the LP100 button and applet from the direct LP-100A connection,
     // independent of any amplifier applet. Gated on the connection like
@@ -456,6 +459,7 @@ private:
     Kpa1500Applet* m_kpa1500Applet{nullptr};
     QPushButton* m_kpa1500Btn{nullptr};
     RfkitApplet* m_rfkitApplet{nullptr};
+    OmPowerApplet* m_omPowerApplet{nullptr};
     QPushButton* m_rfkitBtn{nullptr};
     LpMeterApplet* m_lpMeterApplet{nullptr};
     Lp500MeterApplet* m_lp500MeterApplet{nullptr};

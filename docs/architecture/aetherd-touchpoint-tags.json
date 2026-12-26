@@ -2068,5 +2068,17 @@
   "note": "The origin tag of a transmit audio block (Microphone, ClientLeveled, EngineGenerated), carried across the radio seam; universal by definition, like IRadioBackend.h.",
   "split": "",
   "confidence": "high"
+ },
+ "core/OmPowerCatProtocol.h": {
+  "note": "Read-only Kenwood FA frequency reply codec for the OM Power amplifier CAT accessory; it cannot change radio frequency or key RF.",
+  "tag": "peripheral(ompower)"
+ },
+ "core/OmPowerConnection.h": {
+  "note": "Direct TCP telemetry and guarded operator commands for the OM3500A remote box, with transport injection for socket-free state tests. No radio-family wire or radio keying.",
+  "tag": "peripheral(ompower)"
+ },
+ "core/OmPowerProtocol.h": {
+  "note": "Stateless byte decoder for the OM3500A remote box documented manufacturer LAN protocol; raw count is not watts. Peripheral accessory wire, not behind the IRadioBackend seam.",
+  "tag": "peripheral(ompower)"
  }
 }
