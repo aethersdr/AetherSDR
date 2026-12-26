@@ -288,8 +288,6 @@ signals:
     void streamStatusObserved(const AetherSDR::StreamStatusDelta& delta);
     // A radio spot's status (Flex-only; SpotModel keeps the spots).
     void spotStatusObserved(const AetherSDR::SpotStatusDelta& delta);
-    // The radio's CWX status (Flex-only; CwxModel applies it).
-    void cwxStatusObserved(const AetherSDR::CwxStatusDelta& delta);
     // The radio's graphic EQ status (Flex-only; EqualizerModel applies it).
     void graphicEqStatusObserved(const AetherSDR::GraphicEqStatus& status);
     // The radio's waveform status (Flex-only; FlexWaveformModel applies it).

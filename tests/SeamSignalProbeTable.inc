@@ -85,6 +85,7 @@ AETHER_SEAM_PROBE(panViewHoldChanged);
 AETHER_SEAM_PROBE(panRxAntennaChanged);
 AETHER_SEAM_PROBE(panAntennaListChanged);
 AETHER_SEAM_PROBE(panWaterfallLineDurationChanged);
+AETHER_SEAM_PROBE(cwxStatusObserved);
 AETHER_SEAM_PROBE(extensionStatus);
 AETHER_SEAM_PROBE(spectrumFrameReady);
 AETHER_SEAM_PROBE(receiveSpectrumReady);

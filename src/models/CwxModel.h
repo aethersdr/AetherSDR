@@ -131,6 +131,15 @@ public:
     void sendMacro(int idx);             // 1-based (1=F1, 12=F12)
     void sendMacro(int idx, const TransmissionRoute& route);
     void saveMacro(int idx, const QString& text); // 0-based
+    void refreshMacros();
+    void clearMacros();
+    int storedMacroCount() const { return m_macroCount; }
+    int maxMacroChars() const { return m_maxMacroChars; }
+    bool lazyMacroLoad() const { return m_lazyMacroLoad; }
+    bool macrosLoaded() const { return m_macrosLoaded; }
+    void setStoredMacroCount(int count);
+    void setMaxMacroChars(int maxChars) { m_maxMacroChars = qMax(0, maxChars); }
+    void setLazyMacroLoad(bool lazy) { m_lazyMacroLoad = lazy; }
     void erase(int numChars);
     void clearBuffer();
     // Abort any in-flight queue-drain watch and bump the epoch so replies for
@@ -239,6 +248,10 @@ private:
     bool    m_live{false};
     bool    m_practice{false};
     bool    m_speedModifiersEnabled{true};
+    int     m_macroCount{12};
+    int     m_maxMacroChars{0};
+    bool    m_lazyMacroLoad{false};
+    bool    m_macrosLoaded{false};
     int     m_sentIndex{-1};
     quint64 m_nextBlock{1};
     int     m_cwxEndIndex{-1};   // radio_index to watch for; -1 = not tracking

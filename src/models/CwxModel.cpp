@@ -481,9 +481,30 @@ void CwxModel::sendMacro(int idx)
     sendMacro(idx, {});
 }
 
+void CwxModel::setStoredMacroCount(int count)
+{
+    m_macroCount = qBound(0, count, 12);
+}
+
+void CwxModel::refreshMacros()
+{
+    dispatchRequest({CwTextRequest::Field::RefreshMacros}, m_drainEpoch, -1);
+}
+
+void CwxModel::clearMacros()
+{
+    m_macrosLoaded = false;
+    for (int i = 0; i < 12; ++i) {
+        if (!m_macros[i].isEmpty()) {
+            m_macros[i].clear();
+            emit macroChanged(i, QString());
+        }
+    }
+}
+
 void CwxModel::sendMacro(int idx, const TransmissionRoute& route)
 {
-    if (idx < 1 || idx > 12) return;
+    if (idx < 1 || idx > m_macroCount) return;
     if (m_practice) { practiceSendMacro(idx); return; }
     // Resolve before admission: a macro whose placeholder cannot be filled
     // must not acquire TX.
@@ -491,11 +512,20 @@ void CwxModel::sendMacro(int idx, const TransmissionRoute& route)
     if (!resolved) {
         return;
     }
+    const QString text = *resolved;
+    if (text.isEmpty() && m_lazyMacroLoad) {
+        if (!m_macrosLoaded) {
+            refreshMacros();
+            const QString reason = tr("Reading CW memories from the radio — press F%1 again once loaded.").arg(idx);
+            qCWarning(lcCw) << reason;
+            emit requestRejected(reason);
+        }
+        return;
+    }
     const TransmissionPermit permit = admitTransmission(route);
     if (!permit) {
         return;
     }
-    const QString text = *resolved;
     if (text.isEmpty()) {
         // Local copy not yet synced (the macroN= status is still pending in the
         // first seconds after connect) — fall back to radio-side expansion so an
@@ -515,12 +545,16 @@ void CwxModel::sendMacro(int idx, const TransmissionRoute& route)
         }
         return;
     }
-    // Expand speed modifiers client-side via cwx send blocks rather than
-    // cwx macro send N.  When no modifiers are present the result is a
-    // single cwx send identical in effect to the radio-side expansion, but
-    // the unified path ensures + / - prefixes are never forwarded to the
-    // radio where they would be misread as prosigns (AR / hyphen).
-    emitExpandedSend(expandSpeedModifiers(text, m_speed, m_speedStep), permit, route);
+    if (!m_speedModifiersEnabled) {
+        notifyTransmission(text, m_speed, permit, route);
+    } else {
+        // Expand speed modifiers client-side via cwx send blocks rather than
+        // cwx macro send N.  When no modifiers are present the result is a
+        // single cwx send identical in effect to the radio-side expansion, but
+        // the unified path ensures + / - prefixes are never forwarded to the
+        // radio where they would be misread as prosigns (AR / hyphen).
+        emitExpandedSend(expandSpeedModifiers(text, m_speed, m_speedStep), permit, route);
+    }
     if (permit()) {
         if (route.dispatched) { route.dispatched(m_drainEpoch, false); }
         else { emit transmissionDispatched(m_drainEpoch, false); }
@@ -529,11 +563,22 @@ void CwxModel::sendMacro(int idx, const TransmissionRoute& route)
 
 void CwxModel::saveMacro(int idx, const QString& text)
 {
-    if (idx < 0 || idx >= 12) return;
-    m_macros[idx] = text;   // keep the raw +/- and {CALL} text for our own client-side expansion
-    const CwTextRequest request{CwTextRequest::Field::SaveMacro, idx, portableMacroText(text)};
+    if (idx < 0 || idx >= m_macroCount) return;
+    QString stored = text;
+    if (m_maxMacroChars > 0 && !hasCallPlaceholder(stored) && stored.size() > m_maxMacroChars) {
+        stored.truncate(m_maxMacroChars);
+    }
+    QString portable = portableMacroText(stored);
+    if (m_maxMacroChars > 0 && portable.size() > m_maxMacroChars) {
+        portable.truncate(m_maxMacroChars);
+        while (!portable.isEmpty() && portable.endsWith(QLatin1Char(' '))) {
+            portable.chop(1);
+        }
+    }
+    m_macros[idx] = stored;   // keep the raw +/- and {CALL} text for our own client-side expansion
+    const CwTextRequest request{CwTextRequest::Field::SaveMacro, idx, portable};
     if (m_macroTemplates.save && request.valid()) {
-        m_macroTemplates.save(idx, hasCallPlaceholder(text) ? text : QString());
+        m_macroTemplates.save(idx, hasCallPlaceholder(stored) ? stored : QString());
     }
     dispatchRequest(request, m_drainEpoch, -1);
 }
@@ -549,6 +594,9 @@ QString CwxModel::portableMacroText(const QString& typed) const
     // reuses expandSpeedModifiers — its segment text has the modifier prefixes
     // already removed; joining the segments reconstructs the plain message.
     // {CALL} goes the same way: another client would key it as characters.
+    if (!m_speedModifiersEnabled) {
+        return withoutCallPlaceholder(typed);
+    }
     QString plain;
     for (const auto& seg : expandSpeedModifiers(typed, m_speed, m_speedStep))
         plain += seg.text;
@@ -563,10 +611,18 @@ QString CwxModel::macroTextFor(int idx, const QString& reported)
     // the typed text is compared the same way.
     QString expected = portableMacroText(typed);
     expected.replace(QLatin1Char('*'), QLatin1Char('='));
+    if (m_maxMacroChars > 0 && expected.size() > m_maxMacroChars) {
+        expected.truncate(m_maxMacroChars);
+        while (!expected.isEmpty() && expected.endsWith(QLatin1Char(' '))) {
+            expected.chop(1);
+        }
+    }
     // A slot that differs was changed elsewhere, or belongs to another client
     // identity (the radio keeps a set of slots per GUI client): the radio's
     // text stands. The saved text is left alone; only saveMacro() replaces it.
-    return expected == reported ? typed : reported;
+    const Qt::CaseSensitivity sensitivity = m_speedModifiersEnabled
+        ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    return expected.compare(reported, sensitivity) == 0 ? typed : reported;
 }
 
 void CwxModel::erase(int numChars)
@@ -755,6 +811,8 @@ void CwxModel::applyStatusDelta(const CwxStatusDelta& d)
         if (!self) { return; }
     }
     for (const auto& [index, text] : d.macros) {
+        if (index < 0 || index >= 12) { continue; }
+        m_macrosLoaded = true;
         m_macros[index] = macroTextFor(index, text);
         emit macroChanged(index, m_macros[index]);
         if (!self) { return; }

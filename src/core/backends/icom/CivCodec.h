@@ -216,12 +216,30 @@ inline constexpr int kGpsTimeCorrect  = 169;
 }
 
 namespace settingSub {
+inline constexpr std::uint8_t kKeyerMemory     = 0x02;   // 1A 02 <01..08> — CW memory keyer slots M1..M8
 inline constexpr std::uint8_t kFilterWidth     = 0x03;   // the IF width, in circuit now
 inline constexpr std::uint8_t kAgcTimeConstant = 0x04;   // AGC time constant (00..13 BCD)
 inline constexpr std::uint8_t kMenu            = 0x05;   // 1A 05 <item> — the SET menu
 inline constexpr std::uint8_t kNtpAccess       = 0x07;   // terminate/initiate NTP access
 inline constexpr std::uint8_t kNtpResult       = 0x08;   // accessing / succeeded / failed
 }  // namespace settingSub
+
+inline constexpr int kKeyerMemoryMinSlot = 1;
+inline constexpr int kKeyerMemoryMaxSlot = 8;
+inline constexpr std::size_t kKeyerMemoryMaxChars = 70;
+inline constexpr std::size_t kCwMessageMaxChars = 30;
+
+struct KeyerMemoryContent {
+    int slot = 0;  // 1-based (1 = M1 .. 8 = M8)
+    std::string text;
+    bool operator==(const KeyerMemoryContent&) const = default;
+};
+
+[[nodiscard]] std::vector<std::uint8_t> cmdReadKeyerMemory(std::uint8_t to, int slot);
+[[nodiscard]] std::optional<std::vector<std::uint8_t>> cmdWriteKeyerMemory(
+    std::uint8_t to, int slot, std::string_view ascii);
+[[nodiscard]] std::optional<KeyerMemoryContent> decodeKeyerMemory(
+    std::span<const std::uint8_t> payload);
 
 [[nodiscard]] std::vector<std::uint8_t> cmdReadSetting(std::uint8_t to, int item);
 [[nodiscard]] std::vector<std::uint8_t> cmdWriteSetting(std::uint8_t to, int item,

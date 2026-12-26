@@ -19,7 +19,7 @@ The CWX (CW Transmit) panel sends Morse code typed on your keyboard or stored in
 - **Mode:** CWX keys the **transmit slice**, so it is available when the TX slice is in **CW** or **CWL**. The indicator is grayed out otherwise, and switching the TX slice out of CW closes the panel.
 - **Radio support:** the indicator is **hidden** on radios without a radio-side CW text keyer (for example the [Hermes-Lite 2](./hermes-lite-2.md)), and the panel closes with it.
 - The IC-705 and IC-7300MK2 support **CWK**. On the original IC-7300, IC-9700, IC-7610, IC-7760, IC-7850/7851 and IC-905, CWK is experimental. It follows Icom's CI-V guides and is **not hardware-confirmed**. The receive-only IC-7110 has no CWK.
-- In CW mode, an Icom transmits the text when **BK-IN** is on or the radio is already transmitting. **CWK** accepts up to 30 characters per message at 6–48 WPM. Only **Send** is available because the CI-V keyer has no live typing or stored macros.
+- In CW mode, an Icom transmits the text when **BK-IN** is on or the radio is already transmitting. **CWK** accepts up to 30 characters per message at 6–48 WPM. **Send** and **Setup** are available: **Setup** reads and edits the radio's eight built-in CW memory keyer slots (**M1–M8**, mapped to **F1–F8**), loaded on demand when CWK opens and capped at 30 characters. Live typing, speed modifiers, and CWX delay/QSK controls are not used on CI-V keyers.
 
 ## Using the CWX panel
 
@@ -71,7 +71,7 @@ Things to know:
 
 | Key | Action |
 |---|---|
-| **F1–F12** | Send the matching macro (sidetone only in [Practice mode](#practice-mode)). Works app-wide while the TX slice is in CW/CWL, even with the panel closed. |
+| **F1–F12** | Send the matching macro (F1–F8 on Icom memory keyers; sidetone only in [Practice mode](#practice-mode)). Works app-wide while the TX slice is in CW/CWL, even with the panel closed. |
 | **Escape** | Abort the CW being sent |
 
 F1–F12 follow the transmit slice's mode: in CW they fire CWX macros, in voice modes they play DVK recordings (see [DVK Panel](./dvk-panel.md)), and only one of the two responds. CWX macros 1–12 can also be assigned to FlexControl, MIDI and other controller buttons.

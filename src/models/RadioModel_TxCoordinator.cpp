@@ -934,7 +934,9 @@ bool RadioModel::requestProducerCwx(const TxCoordinator::Request& request, const
     if (QThread::currentThread() != thread()) {
         return false;
     }
-    if (macroIndex < 0 || macroIndex > 12 || (macroIndex == 0 && !cwTextValidationError(text).isEmpty())) {
+    const auto& storedMacros = backendCapabilities().cwStoredMacrosControl;
+    const int maxMacros = (isConnected() && storedMacros) ? storedMacros->slotCount : 12;
+    if (macroIndex < 0 || macroIndex > maxMacros || (macroIndex == 0 && !cwTextValidationError(text).isEmpty())) {
         if (!m_hostCwText || !m_hostCwText->hasTextFor(request)) {
             abortProducerCwx(request);
         }
@@ -1226,13 +1228,23 @@ ReceiveDispatch RadioModel::dispatchCwxRequest(const CwTextRequest& request,
         // Existing native text adapters dispatch once through TextSender. Their
         // speed setting retains TransmitModel's typed hold-delay policy.
         if (!caps.hasRadioSideCwKeyer) { return ReceiveDispatch::Unsupported; }
+        if (request.field == CwTextRequest::Field::SaveMacro
+            || request.field == CwTextRequest::Field::RefreshMacros) {
+            if (!caps.cwStoredMacrosControl) { return ReceiveDispatch::Unsupported; }
+            const auto session = m_cwxSessionValid;
+            const RadioControlFence permitted = [session, current] {
+                return session->load(std::memory_order_acquire) && (!current || current());
+            };
+            return m_backend->requestCwTextControl(request, {{}, false}, permitted);
+        }
         if (request.field == CwTextRequest::Field::Speed) {
             if (request.origin == CwTextRequest::Origin::Operator) {
                 m_transmitModel.setCwSpeed(request.value);
             }
             return ReceiveDispatch::LocalOnly;
         }
-        if (request.keys() || request.field == CwTextRequest::Field::Clear
+        if (request.field == CwTextRequest::Field::Send
+            || request.field == CwTextRequest::Field::Clear
             || request.field == CwTextRequest::Field::Erase) { return ReceiveDispatch::LocalOnly; }
         return ReceiveDispatch::Unsupported;
     }

@@ -168,6 +168,57 @@ void testDisplayNameCanFollowTheRadioFamily()
                && speed && speed->minimum() == 5 && speed->maximum() == 100);
 }
 
+void testIcomEightSlotStoredMacrosAndCap()
+{
+    CwxModel model;
+    QList<CwTextRequest> requests;
+    model.setRequestSender([&requests](const CwTextRequest& req, int, int, CwxModel::TransmissionPermit) {
+        requests.push_back(req);
+        return ReceiveDispatch::Dispatched;
+    });
+    model.setSpeedModifiersEnabled(false);
+    model.setStoredMacroCount(8);
+    model.setMaxMacroChars(30);
+    model.setLazyMacroLoad(true);
+
+    CwxPanel panel(&model);
+    panel.configureTextKeyer(QStringLiteral("CWK"), 6, 48, false, true, 8, 30, false, false, false);
+
+    QPushButton* live = buttonByText(panel, "Live");
+    QPushButton* setup = buttonByText(panel, "Setup");
+    QPushButton* qsk = buttonByText(panel, "QSK");
+    QSpinBox* step = panel.findChild<QSpinBox*>(QStringLiteral("cwxSpeedStepSpin"));
+    report("Icom CWK with memory keyer keeps Setup visible and hides Live/QSK/Step",
+           live && live->isHidden() && setup && !setup->isHidden()
+               && qsk && qsk->isHidden() && step && step->isHidden());
+
+    QTextEdit* f8 = macroEdit(panel, 8);
+    QTextEdit* f9 = macroEdit(panel, 9);
+    report("Icom CWK Setup shows F1..F8 and hides F9..F12",
+           f8 && !f8->isHidden() && f9 && f9->isHidden());
+
+    requests.clear();
+    setup->click();
+    report("opening Setup on a lazy-load keyer dispatches RefreshMacros",
+           requests.size() == 1 && requests.front().field == CwTextRequest::Field::RefreshMacros);
+
+    requests.clear();
+    QTextEdit* f1 = macroEdit(panel, 1);
+    if (f1) {
+        f1->setPlainText(QStringLiteral("CQ CQ CQ DE K3SF K3SF K3SF PSE K EXTRA"));
+    }
+    report("Icom CWK macro editor drops characters past 30",
+           f1 && f1->toPlainText().size() == 30
+               && model.macro(0).size() == 30
+               && !requests.isEmpty()
+               && requests.last().field == CwTextRequest::Field::SaveMacro
+               && requests.last().text.size() == 30);
+
+    const TxController::Input input;
+    report("Icom CWK fireMacro accepts F8 (index 7) and refuses F9 (index 8)",
+           panel.fireMacro(7, input) && !panel.fireMacro(8, input));
+}
+
 void testSimpleKeyerDoesNotExpandSpeedModifiers()
 {
     CwxModel model;
@@ -694,6 +745,7 @@ int main(int argc, char** argv)
     testLiveButtonTogglesOff();
     testPracticeButtonTogglesModelAndTint();
     testDisplayNameCanFollowTheRadioFamily();
+    testIcomEightSlotStoredMacrosAndCap();
     testSimpleKeyerDoesNotExpandSpeedModifiers();
     testSendButtonSendsWhenLiveOff();
     testLiveQuotePreservesEditorText();
