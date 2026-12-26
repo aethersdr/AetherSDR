@@ -1140,6 +1140,7 @@ public:
     // for the pane; empty when the control that ended it says so itself.
     bool stopRttyTransmit(const QString& why = {});
     QString rttyEndReason() const { return m_rttyEndReason; }
+    void clearRttyEndReason() { m_rttyEndReason.clear(); }   // a new over begins
     // RTTY has been told to unkey, and a change to its transmit slice waits for
     // the radio to be in receive.
     bool transmitSliceChanging() const { return !m_afterRtty.empty(); }
@@ -2698,8 +2699,15 @@ private:
     // kept, when no RTTY is on.
     bool afterRttyEnds(std::function<void()> apply, const QString& why);
     void runAfterRtty();
+    // afterRttyEnds() for a slice's new mode. True when `apply` waits.
+    bool modeWaitsForRtty(const SliceModel* source, const QString& mode, std::function<void()> apply);
+    // A slice's tune or filter: sent now, or behind the changes that wait in
+    // afterRttyEnds(). CAT sets mode, frequency and filter one by one, and the
+    // radio applies its own filter with the mode, so the order must hold.
+    void sendAfterWaitingChanges(SliceModel* source, std::function<void(SliceModel*)> send);
     std::vector<std::function<void()>> m_afterRtty;
     quint64 m_afterRttyTicket{0};
+    bool m_refreshAfterRtty{false};   // a tune or filter waits, see runAfterRtty()
     QString m_rttyEndReason;
     // stopRttyTransmit() for a key-down by `request`, null = the local operator.
     // False for an independent client, which may not interrupt the desktop.

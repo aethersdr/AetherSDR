@@ -63,7 +63,7 @@ private:
     TxCoordinator::Request m_request;
     TxCoordinator::Context m_context;
     bool m_prevAudioDax{false};
-    // PTT was asked for against m_request; keyOff() hands back only what it took.
+    // PTT was asked for against m_request, so keyOff() has a key to release.
     bool m_pttRequested{false};
 };
 

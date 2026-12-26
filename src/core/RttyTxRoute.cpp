@@ -106,6 +106,7 @@ bool RttyTxRoute::admitOperationFrom(const TxCoordinator::Request& origin)
     // From a mapped key or controller, the device's own request: closing the
     // device discards it, and keyOn() after the settle hop has nothing to key.
     m_keyRefusal.clear();
+    m_radio.clearRttyEndReason();
     if (!origin.valid()) {
         return false;
     }
@@ -148,6 +149,10 @@ void RttyTxRoute::keyOff()
         QMetaObject::invokeMethod(&m_radio, [radio = &m_radio, request = m_request] {
             radio->noteTxInputReleased(request);
         }, Qt::QueuedConnection);
+    } else if (m_request.valid()) {
+        // Never keyed, so this only closes the request. A mapped control holds a
+        // copy, and an open one blocks DAX TX stream selection.
+        m_radio.requestProducerPttOff(m_request, TransmitModel::PttSource::Dax);
     }
     m_pttRequested = false;
     // Blocks already queued hold their own copy of the context; clearing it

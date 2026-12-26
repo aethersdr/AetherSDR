@@ -6,6 +6,7 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
+#include "core/BandStackSettings.h"
 #include "core/RttyTxRoute.h"
 #include "core/TxCoordinator.h"
 #include "core/backends/DaxTxStream.h"
@@ -127,7 +128,7 @@ public:
     static constexpr quint32 kClient = 0x12345678;
     void connectRadio(const RadioConnectRequest&) override {}
     void disconnectRadio() override {}
-    void setSliceFrequency(int, double) override {}
+    void setSliceFrequency(int, double hz) override { keyed << QStringLiteral("tune:%1").arg(qint64(hz)); }
     void setSliceMode(int, const QString& mode) override { keyed << "mode:" + mode; }
     ReceiveDispatch requestTxSlice(int id, bool on, const RadioControlCompletion& = {},
                                    const RadioControlFence& current = {}) override
@@ -142,8 +143,20 @@ public:
         keyed << QStringLiteral("remove:%1").arg(id);
         return ReceiveDispatch::Dispatched;
     }
-    void setSliceFilter(int, int, int) override {}
-    void setSliceAgc(int, const QString&, int) override {}
+    void setSliceFilter(int, int low, int high) override
+    {
+        keyed << QStringLiteral("filter:%1:%2").arg(low).arg(high);
+    }
+    void setSliceAgc(int, const QString& mode, int threshold) override
+    {
+        keyed << QStringLiteral("agc:%1:%2").arg(mode).arg(threshold);
+    }
+    ReceiveDispatch requestSliceInventoryRefresh(const RadioControlCompletion& = {},
+                                                 const RadioControlFence& = {}) override
+    {
+        keyed << "refresh";
+        return ReceiveDispatch::Dispatched;
+    }
     void setPanCenter(const QString&, double, PanCenterIntent) override {}
     void setKeying(bool on, const TxCoordinator::Operation&, const TxCoordinator::Completion&) override
     {
@@ -797,9 +810,57 @@ void theTransmitSliceChangesOnlyInReceive()
         check("changes made while waiting keep their order",
               started && o.backend->keyed == QStringList({"off", "mode:USB", "mode:RTTY"}),
               o.backend->keyed.join(','));
+        const bool early = o.model.transmit(45.45, false, o.error);
+        o.model.abort();
+        check("the next transmission does not repeat the reason, even ended before its key",
+              early && o.ends == 2 && o.ended.isEmpty(), o.ended);
         const bool again = o.start();
         o.model.abort();
-        check("and the next transmission does not repeat the reason", again && o.ended.isEmpty(), o.ended);
+        check("nor once it was keyed", again && o.ended.isEmpty(), o.ended);
+    }
+    {
+        // As CAT sets them: the radio applies its own filter with the mode, so the one asked for goes last.
+        Over o;
+        const bool started = o.start();
+        report(o, "TRANSMITTING");
+        o.backend->keyed.clear();
+        o.pane()->setMode(QStringLiteral("USB"));
+        o.pane()->tuneAndRecenter(7.2);
+        o.pane()->setFilterWidth(100, 2800);
+        const bool held = o.backend->keyed == QStringList{"off"};
+        report(o, "READY");
+        // The refresh: a status sent before the tune has put the old frequency on the slice.
+        check("mode, frequency and filter wait together, in order, and the slice is read back once",
+              started && held && o.backend->keyed
+                  == QStringList({"off", "mode:USB", "tune:7200000", "filter:100:2800", "refresh"}),
+              o.backend->keyed.join(','));
+        o.pane()->tuneAndRecenter(7.21);
+        check("and nothing waits afterwards", o.backend->keyed.last() == QLatin1String("tune:7210000"),
+              o.backend->keyed.join(','));
+    }
+    {
+        // A bookmark recall also sets AGC, after the mode's own, and ends by asking for the slice's state.
+        Over o;
+        const bool started = o.start();
+        report(o, "TRANSMITTING");
+        o.backend->keyed.clear();
+        BandStackEntry entry;
+        entry.frequencyMhz = 7.2;
+        entry.mode = QStringLiteral("USB");
+        entry.filterLow = 200;
+        entry.filterHigh = 2600;
+        entry.agcMode = QStringLiteral("slow");
+        entry.agcThreshold = o.pane()->agcThreshold();
+        o.radio.recallBandStack(o.pane(), entry, [](SliceModel* s, double mhz) { s->tuneAndRecenter(mhz); });
+        const bool held = o.backend->keyed == QStringList{"off"};
+        report(o, "READY");
+        const QStringList sent = o.backend->keyed;
+        check("a bookmark recall waits as a whole, then goes out as without RTTY",
+              started && held && sent.mid(0, 4) == QStringList({"off", "mode:USB", "tune:7200000", "filter:200:2600"})
+                  && sent.indexOf(QStringLiteral("agc:slow:%1").arg(entry.agcThreshold)) > 3
+                  && sent.last() == QLatin1String("refresh"),
+              sent.join(','));
+        check("and says why RTTY ended", o.ended == QLatin1String("The transmit slice changed to USB."), o.ended);
     }
     {
         Over o;
@@ -911,6 +972,20 @@ void theOverBelongsToItsControl()
     flush();
     check("closing the device whose control started the over ends it",
           keyed && !o.keyed() && !o.model.isTransmitting() && !o.model.pending().isEmpty(), o.error);
+
+    // Aborted before the key: the control keeps no request that would hold the DAX TX stream selection.
+    Over early;
+    const auto pad = std::make_shared<TxController>(&early.radio, Source::Mox);
+    const TxCoordinator::Request tap = pad->capture(Activity::Rtty).request();
+    early.model.append(QStringLiteral("RY"));
+    const QString before = early.radio.daxTxOwnershipUnavailableReason(false);
+    const bool asked = early.model.transmit(45.45, false, early.error, &tap);
+    const QString during = early.radio.daxTxOwnershipUnavailableReason(false);
+    early.model.abort();
+    flush();
+    const QString after = early.radio.daxTxOwnershipUnavailableReason(false);
+    check("a start from a control, aborted before the key, hands its request back",
+          asked && !early.backend->keyed.contains("on") && during != before && after == before && !tap.valid(), after);
 }
 
 } // namespace

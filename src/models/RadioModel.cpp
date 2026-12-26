@@ -10977,13 +10977,36 @@ SliceModel* RadioModel::receiveCommandSource() const
     return source;
 }
 
+void RadioModel::sendAfterWaitingChanges(SliceModel* source, std::function<void(SliceModel*)> send)
+{
+    if (!transmitSliceChanging()) {
+        send(source);
+        return;
+    }
+    m_refreshAfterRtty = true;
+    (void)afterRttyEnds([this, target = QPointer<SliceModel>(source), send = std::move(send)] {
+        if (target && m_backend && slice(target->sliceId()) == target) {
+            send(target);
+        }
+    }, {});
+}
+
 void RadioModel::dispatchSliceTune(const SliceTuneRequest& request)
 {
     if (SliceModel* source = receiveCommandSource()) {
-        if (!requestBackendSliceTune(source->sliceId(), request).isEmpty()) {
-            showLastReportedSliceFrequency(source);
-        }
+        sendAfterWaitingChanges(source, [this, request](SliceModel* target) {
+            if (!requestBackendSliceTune(target->sliceId(), request).isEmpty()) {
+                showLastReportedSliceFrequency(target);
+            }
+        });
     }
+}
+
+bool RadioModel::modeWaitsForRtty(const SliceModel* source, const QString& mode, std::function<void()> apply)
+{
+    const bool leavesRtty = source->isTxSlice() && mode != QLatin1String("RTTY");
+    return (leavesRtty || transmitSliceChanging())
+        && afterRttyEnds(std::move(apply), tr("The transmit slice changed to %1.").arg(mode));
 }
 
 void RadioModel::dispatchSliceMode(const QString& mode)
@@ -10994,19 +11017,18 @@ void RadioModel::dispatchSliceMode(const QString& mode)
                 m_backend->setSliceMode(target->sliceId(), mode);
             }
         };
-        const bool leavesRtty = source->isTxSlice() && mode != QLatin1String("RTTY");
-        if ((leavesRtty || transmitSliceChanging())
-            && afterRttyEnds(apply, tr("The transmit slice changed to %1.").arg(mode))) {
-            return;
+        if (!modeWaitsForRtty(source, mode, apply)) {
+            apply();
         }
-        apply();
     }
 }
 
 void RadioModel::dispatchSliceFilter(const SliceFilterRequest& request)
 {
     if (SliceModel* source = receiveCommandSource()) {
-        m_backend->requestSliceFilter(source->sliceId(), request);
+        sendAfterWaitingChanges(source, [this, request](SliceModel* target) {
+            m_backend->requestSliceFilter(target->sliceId(), request);
+        });
     }
 }
 

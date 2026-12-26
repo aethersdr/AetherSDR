@@ -365,10 +365,16 @@ void RadioModel::runAfterRtty()
     ++m_afterRttyTicket;
     const QPointer<RadioModel> alive(this);
     const auto waiting = std::exchange(m_afterRtty, {});
+    const bool refresh = std::exchange(m_refreshAfterRtty, false);
     for (const std::function<void()>& apply : waiting) {
         if (alive) {
             apply();
         }
+    }
+    if (alive && refresh) {
+        // A status sent during the wait may have put the old values back, and a
+        // Flex does not echo a tune to the client that sent it.
+        (void)requestSliceInventoryRefresh();
     }
 }
 
@@ -411,7 +417,6 @@ bool RadioModel::beginTxActivity(TxActivity activity, const TxCoordinator::Reque
                                       QStringLiteral("rtty-waits"));
             return false;
         }
-        m_rttyEndReason.clear();
     } else if (endRttyFor(request)) {
         // The other source is refused as well: the radio returns to receive
         // before it transmits, on a key-down made after the RTTY over ended.
@@ -1671,6 +1676,7 @@ void RadioModel::resetTxOperations()
     m_cwInputNotBefore = std::chrono::steady_clock::now();
     m_transmitModel.cancelPttRelease();
     m_afterRtty.clear();
+    m_refreshAfterRtty = false;
     ++m_afterRttyTicket;
     m_txCoordinator.reset();
     m_cwxModel.resetDrainWatch();

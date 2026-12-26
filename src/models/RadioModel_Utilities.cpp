@@ -30,6 +30,11 @@ void RadioModel::recallBandStack(SliceModel* target, BandStackEntry entry,
         });
     if (!modeToken || (!MemoryFields::isStorableMode(entry.mode)
         && !target->modeList().contains(entry.mode))) { return; }
+    // During RTTY all of it waits, not only the mode: AGC follows the mode's own
+    // defaults, and the refresh at the end must not report the slice as it was.
+    if (modeWaitsForRtty(target, entry.mode, [this, slice = QPointer<SliceModel>(target), entry, tune] {
+            recallBandStack(slice, entry, tune);
+        })) { return; }
     const QPointer<RadioModel> owner(this);
     const QPointer<SliceModel> original(target);
     const QString panId = target->panId();
