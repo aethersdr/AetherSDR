@@ -81,6 +81,9 @@ public:
     QString mode()       const { return m_mode; }
     // Radio-reported processing chain; empty means unknown, never inferred from mode.
     QString chainMode() const { return m_chainMode; }
+    // Radio-reported hardware DATA state (0 = off, 1..3 = DATA/D1..D3);
+    // nullopt when the backend does not observe a hardware DATA flag.
+    std::optional<int> hardwareDataMode() const { return m_hardwareDataMode; }
     QStringList modeList() const { return m_modeList; }
     int     filterLow()  const { return m_filterLow; }   // Hz offset
     int     filterHigh() const { return m_filterHigh; }
@@ -740,6 +743,7 @@ private:
     quint64 m_dspParametersRevision{0};
     QString m_mode{"USB"};
     QString m_chainMode;
+    std::optional<int> m_hardwareDataMode;
     QString m_modeBeforeDigitalVoice;
     QStringList m_modeList;
     int     m_filterLow{-1500};

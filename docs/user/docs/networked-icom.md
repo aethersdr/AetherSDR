@@ -121,7 +121,7 @@ Tuning works the same way as on other radios: click, drag the tuned-frequency ma
 
 The **PC Audio** toggle chooses the radio's DATA OFF modulation input: **WLAN** on the IC-705, **LAN** on the IC-7300MK2, and **MIC** when PC Audio is off. The radio's DATA MOD setting is left alone. On a model AetherSDR cannot verify, the toggle refuses.
 
-**DIGU**, **DIGL** and **DFM** set the radio's DATA flag, so transmit audio comes from the computer, not the microphone. If the radio's modulation input is wrong, AetherSDR tells you what to change.
+**DIGU**, **DIGL**, **DFM** and **DAM** set the radio's DATA flag, so transmit audio comes from the computer, not the microphone. If the radio's modulation input is wrong, AetherSDR tells you what to change.
 
 With PC Audio off, the Aetherial Audio TX controls are replaced by a note that names the fix.
 
@@ -222,7 +222,7 @@ For speaker audio, select **AF** in the radio's **Wi-Fi AF/IF Output** menu. Aet
 
 ### IC-9700
 
-- The **Mode** selector offers **USB**, **LSB**, **CW**, **CWL** (reverse CW), **AM**, **FM**, **DFM**, **DIGU** and **DIGL** for the radio.
+- The **Mode** selector offers **USB**, **LSB**, **CW**, **CWL** (reverse CW), **AM**, **DAM**, **FM**, **DFM**, **DIGU**, **DIGL**, **RTTY** and **RTTYR** for the radio.
 - Three bands with their own power ceilings (100 / 75 / 10 W).
 - CTCSS (TX and RX), DTCS, dial-lock sync, supply voltage, PA drain current, continuous compression and LAN MOD level. The **COMP** slider runs 0–100, with a numeric readout.
 - If CI-V stalls, AetherSDR tries a bounded automatic recovery before a full reconnect.

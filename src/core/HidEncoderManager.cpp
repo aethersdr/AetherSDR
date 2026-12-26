@@ -255,10 +255,10 @@ static void applyModeSegs(uint8_t* lcd, const QString& mode)
 
     if      (mode == "USB")               tmate2Seg(lcd, kSeg_USB, true);
     else if (mode == "LSB")               tmate2Seg(lcd, kSeg_LSB, true);
-    else if (mode == "AM")                tmate2Seg(lcd, kSeg_AM,  true);
+    else if (mode == "AM" || mode == "DAM") tmate2Seg(lcd, kSeg_AM, true);
     else if (mode == "SAM")               tmate2Seg(lcd, kSeg_SAM, true);
     else if (mode == "DSB")               tmate2Seg(lcd, kSeg_DSB, true);
-    else if (mode == "FM"  || mode == "DFM")  tmate2Seg(lcd, kSeg_FM,  true);
+    else if (mode == "FM"  || mode == "DFM" || mode == "WFM" || mode == "WBFM") tmate2Seg(lcd, kSeg_FM,  true);
     else if (mode == "CW"  || mode == "CWL" || mode == "CWU") tmate2Seg(lcd, kSeg_CW, true);
     else if (mode == "DIGU") {
         tmate2Seg(lcd, kSeg_DIG, true);
@@ -266,7 +266,7 @@ static void applyModeSegs(uint8_t* lcd, const QString& mode)
     } else if (mode == "DIGL") {
         tmate2Seg(lcd, kSeg_DIG, true);
         tmate2Seg(lcd, kSeg_DIG_MINUS, true);
-    } else if (mode == "RTTY" || mode.startsWith("DIG")) {
+    } else if (mode == "RTTY" || mode == "RTTYR" || mode.startsWith("DIG")) {
         tmate2Seg(lcd, kSeg_DIG, true);
     }
 }

@@ -1,6 +1,7 @@
 #include "ModeFilterPresets.h"
 
 #include "VoiceModeGate.h"   // isCwMode
+#include "models/ModeVocabulary.h"
 #include "core/backends/RadioCapabilities.h"
 
 #include <algorithm>
@@ -101,10 +102,10 @@ bool squelchAvailableInMode(const QString& mode, const SquelchLevelScale* scale,
             return scale->appliesTo(mode);
         }
     }
-    // Digital/RTTY feed decoders and SQL gates weak FSK (#2504); a radio holds
+    // Digital/data/RTTY feed decoders and SQL gates weak FSK (#2504); a radio holds
     // CW squelch itself. Only an all-mode radio squelch lifts that rule.
     return (modeIndependentSquelch && !externalReplacement)
-        || !(mode == "DIGU" || mode == "DIGL" || mode == "NT" || mode == "RTTY" || isCwMode(mode));
+        || !(isDataMode(mode) || isCwMode(mode));
 }
 
 QVector<int> widthsForMode(const QString& mode, const ReceiveFilterControl* control)
@@ -154,10 +155,10 @@ const QVector<int>& widthsForMode(const QString& mode)
     static const QVector<int> fm{};
 
     if (mode == "USB" || mode == "LSB") return usb;
-    if (mode == "AM" || mode == "SAM") return am;
+    if (isAmFamilyMode(mode)) return am;
     if (isCwMode(mode)) return cw;
     if (mode == "DIGU" || mode == "DIGL" || mode == "NT") return dig;
-    if (mode == "RTTY") return rtty;
+    if (isRttyMode(mode)) return rtty;
     if (mode == "DFM") return dfm;
     if (isFmMode(mode)) {
         return fm;
@@ -210,7 +211,7 @@ Edges edgesForWidth(const QString& mode, int widthHz, const SliceContext& ctx)
         // passband equals the labeled width. Mirror of USB below the
         // carrier: edge nearest the carrier is -100 Hz. (#3292)
         hi = -100; lo = -100 - widthHz;
-    } else if (mode == "RTTY") {
+    } else if (isRttyMode(mode)) {
         // RTTY: RF_frequency = mark. Filter is relative to mark.
         // Space is at -rttyShift. Passband should encompass both tones.
         // Expand symmetrically around the midpoint between mark(0) and space(-shift).
@@ -222,8 +223,7 @@ Edges edgesForWidth(const QString& mode, int widthHz, const SliceContext& ctx)
         // Carrier-relative on both sidebands; the receiver's BFO owns pitch.
         lo = -widthHz / 2;
         hi =  widthHz / 2;
-    } else if (mode == "AM" || mode == "SAM" || mode == "DSB"
-               || isFmMode(mode) || mode == "DFM") {
+    } else if (isCarrierStraddlingMode(mode)) {
         lo = -(widthHz / 2); hi = (widthHz / 2);
     } else if (mode == "NT") {
         lo = 95;

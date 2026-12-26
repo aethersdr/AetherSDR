@@ -344,12 +344,12 @@ QString RigctlProtocol::smartsdrToHamlib(const QString& mode)
     static const QMap<QString, QString> map = {
         {"USB",  "USB"},   {"LSB",  "LSB"},
         {"CW",   "CW"},   {"CWL",  "CW"},
-        {"AM",   "AM"},   {"SAM",  "AMS"},
-        {"FM",   "FM"},   {"NFM",  "FM"},
+        {"AM",   "AM"},   {"SAM",  "AMS"},  {"DAM",  "PKTAM"},
+        {"FM",   "FM"},   {"NFM",  "FM"},   {"WFM",  "WFM"},  {"WBFM", "WFM"},
         {"DFM",  "FM"},   {"FDM",  "FM"},
         {"DIGU", "PKTUSB"}, {"DIGL", "PKTLSB"},
         {"FDV",  "PKTUSB"}, {"FDVU", "PKTUSB"}, {"FDVL", "PKTLSB"},
-        {"RTTY", "RTTY"},
+        {"RTTY", "RTTY"}, {"RTTYR", "RTTYR"},
     };
     return map.value(mode.toUpper(), "USB");
 }
@@ -357,8 +357,9 @@ QString RigctlProtocol::smartsdrToHamlib(const QString& mode)
 std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband)
 {
     if (m == "CW" || m == "CWL"
-        || m == "AM" || m == "SAM" || m == "DSB"
-        || m == "FM" || m == "NFM" || m == "DFM") {
+        || m == "AM" || m == "SAM" || m == "DAM" || m == "DSB"
+        || m == "FM" || m == "NFM" || m == "DFM"
+        || m == "WFM" || m == "WBFM") {
         // Symmetric around 0 — CW BFO offset and AM/FM carrier are at audio DC.
         return {-passband / 2, passband / 2};
     }
@@ -400,7 +401,7 @@ int RigctlProtocol::hamlibModeFlag(const QString& mode)
         {"WFM",    0x40},   {"CWR",    0x80},
         {"RTTYR",  0x100},  {"AMS",    0x200},
         {"PKTLSB", 0x400},  {"PKTUSB", 0x800},
-        {"PKTFM",  0x1000},
+        {"PKTFM",  0x1000}, {"PKTAM",  0x400000},
     };
     return map.value(mode, 0x4);
 }

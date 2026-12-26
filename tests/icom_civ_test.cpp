@@ -496,6 +496,18 @@ static void testModes()
     // microphone without the operator touching anything.
     check(modeToNeutral(CivMode::Fm, false) == "FM", "reverse FM");
     check(modeToNeutral(CivMode::Fm, true) == "DFM", "reverse DFM keeps the data flag");
+    check(modeFromNeutral("DAM", data) == CivMode::Am && data, "DAM is AM + data");
+    check(modeFromNeutral("AM", data) == CivMode::Am && !data, "plain AM has no data flag");
+    check(modeToNeutral(CivMode::Am, false) == "AM", "reverse AM");
+    check(modeToNeutral(CivMode::Am, true) == "DAM", "reverse DAM keeps the data flag");
+    check(filterForWidthHz("DAM", 9000) == 1 && filterForWidthHz("DAM", 6000) == 2
+              && filterForWidthHz("DAM", 3000) == 3,
+          "DAM uses the AM filter ladder");
+    check(widthClassFor("DAM") == WidthClass::Am, "DAM uses the AM width class");
+    check(modeFromNeutral("RTTY", data) == CivMode::Rtty && !data, "RTTY is native FSK RTTY");
+    check(modeFromNeutral("RTTYR", data) == CivMode::RttyR && !data, "RTTYR is native FSK RTTY-R");
+    check(modeToNeutral(CivMode::Rtty, false) == "RTTY", "reverse RTTY keeps native RTTY");
+    check(modeToNeutral(CivMode::RttyR, false) == "RTTYR", "reverse RTTY-R keeps native RTTYR");
     check(modeToNeutral(CivMode::Dv, false).empty(), "D-STAR has no neutral mode");
 
     // THE LADDER IS PER MODE. FIL1 is 3.0 kHz in SSB, 1.2 kHz in CW, 9 kHz in
