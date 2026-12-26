@@ -16,15 +16,21 @@
 
 #include <QAbstractButton>
 #include <QAbstractSlider>
+#include <QAccessibilityHints>
 #include <QFileInfo>
 #include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPaintEvent>
 #include <QPixmap>
+#include <QRadialGradient>
+#include <QResizeEvent>
+#include <QStyleHints>
+#include <QtMath>
 #include <QVBoxLayout>
 #include <QDialog>
 #include <QMouseEvent>
@@ -53,6 +59,8 @@
 #include <QNetworkReply>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <algorithm>
+#include <cmath>
 #include <utility>
 #include "core/VersionNumber.h"
 #include "core/ThemeManager.h"
@@ -287,7 +295,21 @@ TitleBar::TitleBar(QWidget* parent)
     m_hbox->addWidget(m_mfBtn);
 
     // ── 4. Spacer ───────────────────────────────────────────────────────────
-    m_hbox->addWidget(makeDragGutter(), 1);
+    m_dragGutter = makeDragGutter();
+    m_hbox->addWidget(m_dragGutter, 1);
+
+    // Subtle slow drift for the 5% RF wave in the open drag gutter.
+    m_waveTimer = new QTimer(this);
+    m_waveTimer->setInterval(50);
+    connect(m_waveTimer, &QTimer::timeout, this, [this] {
+        m_wavePhase += 0.022;
+        if (m_wavePhase > 628.3185) {
+            m_wavePhase -= 628.3185;
+        }
+        if (m_dragGutter && m_dragGutter->isVisible() && m_dragGutter->width() >= 40) {
+            update(m_dragGutter->geometry());
+        }
+    });
 
     // ── 5. Audio cluster ────────────────────────────────────────────────────
     // Grouped into its own container so the bar's 16 px inter-group gap applies
@@ -624,13 +646,8 @@ TitleBar::TitleBar(QWidget* parent)
 
 void TitleBar::applyBarStyle()
 {
-
-    // Painted, not styled.  The old `TitleBar { background: … }` rule never
-    // matched — the class is namespaced and a bare QWidget subclass also needs
-    // WA_StyledBackground — so the bar never drew its fill or border at all.
-    // A painted fill is also the cheapest bar there is: no style-engine pass
-    // on each repaint, and a pre-composited opaque colour lets the bar skip
-    // repainting the window behind it.
+    // Painted, not styled: a pre-composited opaque Canon Light backdrop lets
+    // child repaints stop at the bar instead of repainting MainWindow behind it.
     auto& theme = AetherSDR::ThemeManager::instance();
     const QColor under = theme.color(this, QStringLiteral("color.background.app"));
     auto over = [&under](const QColor& c) {
@@ -642,18 +659,258 @@ void TitleBar::applyBarStyle()
     m_barFill = over(theme.color(this, QStringLiteral("color.titlebar.background")));
     m_barBorder = over(theme.color(this, QStringLiteral("color.titlebar.border")));
     setAttribute(Qt::WA_OpaquePaintEvent, true);
+    invalidateBackdrop();
+}
+
+void TitleBar::setTransmitting(bool active)
+{
+    if (m_transmitting == active) {
+        return;
+    }
+    m_transmitting = active;
+    if (m_brand) {
+        m_brand->setTransmitting(active);
+    }
+    invalidateBackdrop();
+}
+
+void TitleBar::invalidateBackdrop()
+{
+    m_backdropCache = QPixmap();
     update();
+}
+
+qreal TitleBar::activeTabCenterX() const
+{
+    if (m_radioTabs && m_radioTabs->isVisible()) {
+        const auto tabs = m_radioTabs->findChildren<RadioTab*>();
+        for (const RadioTab* tab : tabs) {
+            if (tab && tab->isChecked() && tab->isVisible()) {
+                const QPoint center = tab->mapTo(this, tab->rect().center());
+                return std::clamp<qreal>(center.x(), 40.0, qMax<qreal>(40.0, width() - 40.0));
+            }
+        }
+        const QPoint fallback = m_radioTabs->mapTo(this, QPoint(qMin(60, m_radioTabs->width() / 2), 0));
+        return std::clamp<qreal>(fallback.x(), 40.0, qMax<qreal>(40.0, width() - 40.0));
+    }
+    return qMin<qreal>(260.0, width() * 0.30);
+}
+
+void TitleBar::rebuildBackdrop()
+{
+    const qreal dpr = devicePixelRatioF();
+    const QSize pixelSize = size() * dpr;
+    if (pixelSize.isEmpty()) {
+        return;
+    }
+
+    m_backdropTabCenterX = activeTabCenterX();
+    m_backdropCache = QPixmap(pixelSize);
+    m_backdropCache.setDevicePixelRatio(dpr);
+    m_backdropCache.fill(m_barFill.isValid() ? m_barFill : Qt::black);
+
+    auto& theme = ThemeManager::instance();
+    QPainter p(&m_backdropCache);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    const qreal w = width();
+    const qreal h = height();
+
+    // 1. Calm Canon Light vertical midnight gradient.
+    QLinearGradient bg(0.0, 0.0, 0.0, h);
+    bg.setColorAt(0.0, theme.color(this, QStringLiteral("color.titlebar.gradientTop")));
+    bg.setColorAt(1.0, theme.color(this, QStringLiteral("color.titlebar.gradientBottom")));
+    p.fillRect(QRectF(0.0, 0.0, w, h), bg);
+
+    // 2. Soft cobalt bloom behind BrandMark.
+    if (m_brand && m_brand->isVisible()) {
+        const QPointF brandCenter = m_brand->geometry().center();
+        const QColor bloomColor = theme.color(
+            this, m_transmitting ? QStringLiteral("color.titlebar.bloomTx")
+                                 : QStringLiteral("color.titlebar.bloomBrand"));
+        QColor mid = bloomColor;
+        mid.setAlphaF(bloomColor.alphaF() * 0.28);
+        QColor clear = bloomColor;
+        clear.setAlpha(0);
+        QRadialGradient brandBloom(brandCenter, 145.0);
+        brandBloom.setColorAt(0.0, bloomColor);
+        brandBloom.setColorAt(0.55, mid);
+        brandBloom.setColorAt(1.0, clear);
+        p.fillRect(QRectF(0.0, 0.0, w, h), brandBloom);
+    }
+
+    // 3. Soft cyan bloom pooled beneath the active RadioTab.
+    {
+        const QColor tabBloomColor = theme.color(
+            this, m_transmitting ? QStringLiteral("color.titlebar.bloomTx")
+                                 : QStringLiteral("color.titlebar.bloomTab"));
+        QColor mid = tabBloomColor;
+        mid.setAlphaF(tabBloomColor.alphaF() * 0.34);
+        QColor clear = tabBloomColor;
+        clear.setAlpha(0);
+        QRadialGradient tabBloom(QPointF(m_backdropTabCenterX, h - 8.0), 125.0);
+        tabBloom.setColorAt(0.0, tabBloomColor);
+        tabBloom.setColorAt(0.55, mid);
+        tabBloom.setColorAt(1.0, clear);
+        p.fillRect(QRectF(0.0, 0.0, w, h), tabBloom);
+    }
+
+    // 4. 1 px caustic bottom hairline peaking right under the active tab.
+    if (w > 0.0) {
+        const QColor edgeBase = theme.color(
+            this, m_transmitting ? QStringLiteral("color.titlebar.causticEdgeTx")
+                                 : QStringLiteral("color.titlebar.causticEdge"));
+        const QColor edgePeak = theme.color(
+            this, m_transmitting ? QStringLiteral("color.titlebar.causticEdgeTxPeak")
+                                 : QStringLiteral("color.titlebar.causticEdgePeak"));
+        const qreal ratio = std::clamp(m_backdropTabCenterX / w, 0.08, 0.92);
+
+        auto withAlpha = [](QColor c, qreal a) {
+            c.setAlphaF(a);
+            return c;
+        };
+        QLinearGradient lineGrad(0.0, 0.0, w, 0.0);
+        lineGrad.setColorAt(0.0, withAlpha(edgeBase, 0.10));
+        lineGrad.setColorAt(qMax(0.02, ratio - 0.18), withAlpha(edgeBase, 0.22));
+        lineGrad.setColorAt(ratio, withAlpha(edgePeak, 0.68));
+        lineGrad.setColorAt(qMin(0.98, ratio + 0.18), withAlpha(edgeBase, 0.22));
+        lineGrad.setColorAt(1.0, withAlpha(edgeBase, 0.10));
+        p.fillRect(QRectF(0.0, h - 1.0, w, 1.0), lineGrad);
+    }
+}
+
+void TitleBar::paintGutterWave(QPainter& p) const
+{
+    if (m_minimalMode || !m_dragGutter || !m_dragGutter->isVisible()) {
+        return;
+    }
+    const QRect gutter = m_dragGutter->geometry();
+    if (gutter.width() < 48) {
+        return;
+    }
+
+    auto& theme = ThemeManager::instance();
+    const QColor coreColor = theme.color(
+        this, m_transmitting ? QStringLiteral("color.titlebar.waveTxCore")
+                             : QStringLiteral("color.titlebar.waveCore"));
+    const QColor haloColor = theme.color(
+        this, m_transmitting ? QStringLiteral("color.titlebar.waveTxHalo")
+                             : QStringLiteral("color.titlebar.waveHalo"));
+
+    // 5% wave preset: whisper-light dual RF ribbon fading cleanly at both ends.
+    constexpr qreal kWaveStrength = 0.105;
+    constexpr int kSteps = 64;
+    const qreal x0 = gutter.left() + 8.0;
+    const qreal x1 = gutter.right() - 8.0;
+    const qreal span = x1 - x0;
+    if (span < 32.0) {
+        return;
+    }
+    const qreal cy = height() / 2.0 + 0.5;
+    const qreal amp = 8.0;
+
+    auto makeGrad = [&](qreal alpha) {
+        auto at = [](QColor c, qreal a) {
+            c.setAlphaF(std::clamp(a, 0.0, 1.0));
+            return c;
+        };
+        QLinearGradient g(x0, 0.0, x1, 0.0);
+        g.setColorAt(0.0, at(haloColor, 0.0));
+        g.setColorAt(0.18, at(haloColor, alpha));
+        g.setColorAt(0.50, at(coreColor, qMin(1.0, alpha * 1.25)));
+        g.setColorAt(0.82, at(haloColor, alpha));
+        g.setColorAt(1.0, at(haloColor, 0.0));
+        return g;
+    };
+
+    QPainterPath primary;
+    QPainterPath secondary;
+    for (int i = 0; i <= kSteps; ++i) {
+        const qreal u = qreal(i) / kSteps;
+        const qreal x = x0 + span * u;
+        const qreal env = std::pow(std::sin(u * M_PI), 1.35);
+        const qreal y1 = cy
+            + std::sin(u * 9.0 + m_wavePhase) * amp * 0.72 * env
+            + std::sin(u * 3.8 - m_wavePhase * 0.58) * amp * 0.34 * env;
+        const qreal y2 = cy
+            + std::sin(u * 7.2 - m_wavePhase * 0.76 + 1.3) * amp * 0.58 * env;
+        if (i == 0) {
+            primary.moveTo(x, y1);
+            secondary.moveTo(x, y2);
+        } else {
+            primary.lineTo(x, y1);
+            secondary.lineTo(x, y2);
+        }
+    }
+
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setBrush(Qt::NoBrush);
+
+    // Whisper-soft atmospheric mist
+    p.setPen(QPen(QBrush(makeGrad(0.24 * kWaveStrength)), 4.2, Qt::SolidLine, Qt::RoundCap));
+    p.drawPath(primary);
+
+    // Delicate secondary echo wave
+    p.setPen(QPen(QBrush(makeGrad(0.34 * kWaveStrength)), 1.0, Qt::SolidLine, Qt::RoundCap));
+    p.drawPath(secondary);
+
+    // Crisp luminous primary hairline
+    p.setPen(QPen(QBrush(makeGrad(0.95 * kWaveStrength)), 1.15, Qt::SolidLine, Qt::RoundCap));
+    p.drawPath(primary);
+    p.restore();
+}
+
+void TitleBar::syncWaveTimer()
+{
+    if (!m_waveTimer) {
+        return;
+    }
+    const QAccessibilityHints* hints = QGuiApplication::styleHints()->accessibility();
+    const bool reducedMotion = hints
+        && hints->motionPreference() == Qt::MotionPreference::ReducedMotion;
+    const bool shouldRun = isVisible() && !m_minimalMode && !reducedMotion;
+    if (shouldRun && !m_waveTimer->isActive()) {
+        m_waveTimer->start();
+    } else if (!shouldRun && m_waveTimer->isActive()) {
+        m_waveTimer->stop();
+    }
 }
 
 void TitleBar::paintEvent(QPaintEvent* ev)
 {
+    const qreal dpr = devicePixelRatioF();
+    const qreal tabX = activeTabCenterX();
+    if (m_backdropCache.isNull()
+        || m_backdropCache.size() != size() * dpr
+        || !qFuzzyCompare(m_backdropCache.devicePixelRatio(), dpr)
+        || qAbs(tabX - m_backdropTabCenterX) > 2.0) {
+        rebuildBackdrop();
+    }
+
     QPainter p(this);
     const QRect dirty = ev->rect();
-    p.fillRect(dirty, m_barFill);
-    const QRect border(0, height() - 1, width(), 1);
-    if (dirty.intersects(border)) {
-        p.fillRect(border, m_barBorder);
+    if (!m_backdropCache.isNull()) {
+        p.drawPixmap(0, 0, m_backdropCache);
+    } else {
+        p.fillRect(dirty, m_barFill);
     }
+
+    if (m_dragGutter && dirty.intersects(m_dragGutter->geometry())) {
+        paintGutterWave(p);
+    }
+}
+
+void TitleBar::resizeEvent(QResizeEvent* ev)
+{
+    QWidget::resizeEvent(ev);
+    m_backdropCache = QPixmap();
+}
+
+void TitleBar::hideEvent(QHideEvent* ev)
+{
+    QWidget::hideEvent(ev);
+    syncWaveTimer();
 }
 
 void TitleBar::showEvent(QShowEvent* ev)
@@ -677,6 +934,7 @@ void TitleBar::showEvent(QShowEvent* ev)
         }
         QTimer::singleShot(0, this, &TitleBar::updateChromeLayout);
     }
+    syncWaveTimer();
 }
 
 void TitleBar::updateChromeLayout()
@@ -720,6 +978,7 @@ void TitleBar::setActiveRadio(const QString& id)
     if (m_radioTabs) {
         m_radioTabs->setActiveRadio(id);
     }
+    invalidateBackdrop();
 }
 
 void TitleBar::setDiscoveredRadios(const QList<RadioTabEntry>& radios)
@@ -1420,6 +1679,7 @@ void TitleBar::updateTxTimerText()
 
 void TitleBar::setOperatorTransmitting(bool active)
 {
+    setTransmitting(active);
     if (active) {
         if (m_txTimerRunning)
             return;   // duplicate rising edge — keep the in-progress timer
@@ -1796,6 +2056,8 @@ void TitleBar::setMinimalMode(bool on)
     // Don't touch m_otherTxLabel or m_mfBtn — their visibility is
     // managed by setOtherClientTx() and setMultiFlexStatus() respectively
     updateMaximizeIcon();
+    syncWaveTimer();
+    invalidateBackdrop();
 }
 
 } // namespace AetherSDR

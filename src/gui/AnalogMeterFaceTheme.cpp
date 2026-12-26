@@ -191,6 +191,8 @@ QString analogMeterFaceThemeId(AnalogMeterFaceTheme theme)
         return QStringLiteral("dark-room-uplight");
     case AnalogMeterFaceTheme::GraphiteDark:
         return QStringLiteral("graphite-dark");
+    case AnalogMeterFaceTheme::CanonLight:
+        return QStringLiteral("canon-light");
     }
     return QStringLiteral("aether-default");
 }
@@ -209,6 +211,9 @@ AnalogMeterFaceTheme analogMeterFaceThemeFromId(
     }
     if (id == QStringLiteral("graphite-dark")) {
         return AnalogMeterFaceTheme::GraphiteDark;
+    }
+    if (id == QStringLiteral("canon-light")) {
+        return AnalogMeterFaceTheme::CanonLight;
     }
     return fallback;
 }
@@ -350,27 +355,37 @@ AnalogMeterFaceThemeCatalog AnalogMeterFaceThemeCatalog::load(
     if (readError.isEmpty() && dark.isEmpty()) {
         readError = QStringLiteral("dark_gradient must be an object");
     }
+    auto parseDarkGradient = [&](const QJsonObject& obj, DarkGradient& gradient) {
+        return readColor(obj, QStringLiteral("top_rgba"), gradient.top, readError)
+            && readColor(obj, QStringLiteral("middle_rgba"), gradient.middle, readError)
+            && readColor(obj, QStringLiteral("bottom_rgba"), gradient.bottom, readError)
+            && readFiniteDouble(obj, QStringLiteral("middle_stop"), gradient.middleStop, readError)
+            && readPoint(obj, QStringLiteral("ambient_center"), gradient.ambientCenter, readError)
+            && readFiniteDouble(obj, QStringLiteral("ambient_radius"), gradient.ambientRadius, readError)
+            && readColor(obj, QStringLiteral("ambient_inner_rgba"), gradient.ambientInner, readError)
+            && readColor(obj, QStringLiteral("ambient_outer_rgba"), gradient.ambientOuter, readError)
+            && readPoint(obj, QStringLiteral("glow_center"), gradient.glowCenter, readError)
+            && readFiniteDouble(obj, QStringLiteral("glow_radius"), gradient.glowRadius, readError)
+            && readColor(obj, QStringLiteral("glow_inner_rgba"), gradient.glowInner, readError)
+            && readColor(obj, QStringLiteral("glow_middle_rgba"), gradient.glowMiddle, readError)
+            && readFiniteDouble(obj, QStringLiteral("glow_middle_stop"), gradient.glowMiddleStop, readError)
+            && readColor(obj, QStringLiteral("glow_outer_rgba"), gradient.glowOuter, readError)
+            && readPoint(obj, QStringLiteral("vignette_center"), gradient.vignetteCenter, readError)
+            && readFiniteDouble(obj, QStringLiteral("vignette_radius"), gradient.vignetteRadius, readError)
+            && readFiniteDouble(obj, QStringLiteral("vignette_clear_stop"), gradient.vignetteClearStop, readError)
+            && readColor(obj, QStringLiteral("vignette_edge_rgba"), gradient.vignetteEdge, readError)
+            && readFiniteDouble(obj, QStringLiteral("paper_grain_opacity"), gradient.paperGrainOpacity, readError);
+    };
     if (readError.isEmpty()) {
-        DarkGradient& gradient = catalog.darkGradient;
-        readColor(dark, QStringLiteral("top_rgba"), gradient.top, readError)
-            && readColor(dark, QStringLiteral("middle_rgba"), gradient.middle, readError)
-            && readColor(dark, QStringLiteral("bottom_rgba"), gradient.bottom, readError)
-            && readFiniteDouble(dark, QStringLiteral("middle_stop"), gradient.middleStop, readError)
-            && readPoint(dark, QStringLiteral("ambient_center"), gradient.ambientCenter, readError)
-            && readFiniteDouble(dark, QStringLiteral("ambient_radius"), gradient.ambientRadius, readError)
-            && readColor(dark, QStringLiteral("ambient_inner_rgba"), gradient.ambientInner, readError)
-            && readColor(dark, QStringLiteral("ambient_outer_rgba"), gradient.ambientOuter, readError)
-            && readPoint(dark, QStringLiteral("glow_center"), gradient.glowCenter, readError)
-            && readFiniteDouble(dark, QStringLiteral("glow_radius"), gradient.glowRadius, readError)
-            && readColor(dark, QStringLiteral("glow_inner_rgba"), gradient.glowInner, readError)
-            && readColor(dark, QStringLiteral("glow_middle_rgba"), gradient.glowMiddle, readError)
-            && readFiniteDouble(dark, QStringLiteral("glow_middle_stop"), gradient.glowMiddleStop, readError)
-            && readColor(dark, QStringLiteral("glow_outer_rgba"), gradient.glowOuter, readError)
-            && readPoint(dark, QStringLiteral("vignette_center"), gradient.vignetteCenter, readError)
-            && readFiniteDouble(dark, QStringLiteral("vignette_radius"), gradient.vignetteRadius, readError)
-            && readFiniteDouble(dark, QStringLiteral("vignette_clear_stop"), gradient.vignetteClearStop, readError)
-            && readColor(dark, QStringLiteral("vignette_edge_rgba"), gradient.vignetteEdge, readError)
-            && readFiniteDouble(dark, QStringLiteral("paper_grain_opacity"), gradient.paperGrainOpacity, readError);
+        parseDarkGradient(dark, catalog.darkGradient);
+    }
+
+    const QJsonObject canonLight = root.value(QStringLiteral("canon_light_gradient")).toObject();
+    if (readError.isEmpty() && canonLight.isEmpty()) {
+        readError = QStringLiteral("canon_light_gradient must be an object");
+    }
+    if (readError.isEmpty()) {
+        parseDarkGradient(canonLight, catalog.canonLightGradient);
     }
 
     const QJsonObject palettes = root.value(QStringLiteral("palettes")).toObject();
@@ -381,12 +396,15 @@ AnalogMeterFaceThemeCatalog AnalogMeterFaceThemeCatalog::load(
         const QJsonObject classicPalette = palettes.value(QStringLiteral("classic-warm")).toObject();
         const QJsonObject uplightPalette = palettes.value(QStringLiteral("dark-room-uplight")).toObject();
         const QJsonObject darkPalette = palettes.value(QStringLiteral("graphite-dark")).toObject();
-        if (classicPalette.isEmpty() || uplightPalette.isEmpty() || darkPalette.isEmpty()) {
+        const QJsonObject canonLightPalette = palettes.value(QStringLiteral("canon-light")).toObject();
+        if (classicPalette.isEmpty() || uplightPalette.isEmpty()
+            || darkPalette.isEmpty() || canonLightPalette.isEmpty()) {
             readError = QStringLiteral("all physical meter palettes are required");
         } else {
             readPalette(classicPalette, catalog.classicPalette, readError)
                 && readPalette(uplightPalette, catalog.uplightPalette, readError)
-                && readPalette(darkPalette, catalog.darkPalette, readError);
+                && readPalette(darkPalette, catalog.darkPalette, readError)
+                && readPalette(canonLightPalette, catalog.canonLightPalette, readError);
         }
     }
 
@@ -434,6 +452,12 @@ AnalogMeterFaceThemeCatalog AnalogMeterFaceThemeCatalog::fallback()
         {750.0, 940.0}, 720.0, {190, 92, 35, 100}, {112, 59, 34, 38},
         0.58, {80, 43, 30, 0}, {750.0, 500.0}, 940.0, 0.42,
         {0, 0, 0, 120}, 0.220};
+    catalog.canonLightGradient = {
+        {2, 5, 13}, {5, 12, 27}, {3, 8, 20}, 0.58,
+        {750.0, 400.0}, 920.0, {18, 52, 112, 42}, {10, 26, 56, 0},
+        {750.0, 955.0}, 760.0, {48, 148, 232, 86}, {22, 86, 185, 34},
+        0.54, {12, 44, 110, 0}, {750.0, 500.0}, 940.0, 0.40,
+        {1, 3, 8, 170}, 0.0};
 
     const Palette physicalPalette{
         {224, 212, 187, 225}, {30, 36, 38}, {246, 237, 216},
@@ -452,6 +476,13 @@ AnalogMeterFaceThemeCatalog AnalogMeterFaceThemeCatalog::fallback()
         {139, 77, 58, 225}, {205, 190, 158}, {202, 197, 183},
         {82, 78, 69, 220}, {240, 234, 216}, {0, 0, 0, 105},
         {0, 0, 0, 36}, {20, 23, 26}, {64, 69, 74}, {219, 207, 181}};
+    catalog.canonLightPalette = {
+        {12, 24, 46, 225}, {226, 240, 254}, {52, 112, 184, 215},
+        {255, 86, 86, 245}, {58, 167, 255}, {226, 240, 254},
+        {142, 176, 212, 235}, {226, 240, 254}, {142, 176, 212},
+        {255, 92, 92, 235}, {226, 240, 254}, {234, 246, 255},
+        {28, 72, 130, 220}, {255, 255, 255}, {0, 6, 18, 130},
+        {0, 8, 22, 46}, {6, 13, 26}, {68, 148, 224, 215}, {226, 240, 254}};
     return catalog;
 }
 
@@ -531,6 +562,16 @@ bool AnalogMeterFaceThemeCatalog::isValid(QString* error) const
         || darkGradient.paperGrainOpacity > 0.30) {
         return fail(QStringLiteral("graphite analog meter material is invalid"));
     }
+    if (!validStop(canonLightGradient.middleStop)
+        || !validStop(canonLightGradient.glowMiddleStop)
+        || !validStop(canonLightGradient.vignetteClearStop)
+        || !(canonLightGradient.ambientRadius > 0.0)
+        || !(canonLightGradient.glowRadius > 0.0)
+        || !(canonLightGradient.vignetteRadius > 0.0)
+        || canonLightGradient.paperGrainOpacity < 0.0
+        || canonLightGradient.paperGrainOpacity > 0.30) {
+        return fail(QStringLiteral("canon-light analog meter material is invalid"));
+    }
     return true;
 }
 
@@ -542,6 +583,8 @@ const AnalogMeterFaceThemeCatalog::Palette& AnalogMeterFaceThemeCatalog::palette
         return uplightPalette;
     case AnalogMeterFaceTheme::GraphiteDark:
         return darkPalette;
+    case AnalogMeterFaceTheme::CanonLight:
+        return canonLightPalette;
     case AnalogMeterFaceTheme::AetherDefault:
     case AnalogMeterFaceTheme::ClassicWarm:
         return classicPalette;
@@ -564,8 +607,10 @@ void AnalogMeterFaceThemeCatalog::drawBackground(
     painter.translate(-referenceFace.left(), -referenceFace.top());
     const QRectF materialFace = referenceFace;
 
-    if (theme == AnalogMeterFaceTheme::GraphiteDark) {
-        const DarkGradient& dark = darkGradient;
+    if (theme == AnalogMeterFaceTheme::GraphiteDark
+        || theme == AnalogMeterFaceTheme::CanonLight) {
+        const bool isCanonLight = (theme == AnalogMeterFaceTheme::CanonLight);
+        const DarkGradient& dark = isCanonLight ? canonLightGradient : darkGradient;
         QLinearGradient card(materialFace.topLeft(), materialFace.bottomLeft());
         card.setColorAt(0.0, dark.top);
         card.setColorAt(dark.middleStop, dark.middle);
@@ -585,6 +630,62 @@ void AnalogMeterFaceThemeCatalog::drawBackground(
         glow.setColorAt(1.0, dark.glowOuter);
         painter.fillRect(materialFace, glow);
         painter.restore();
+
+        // Subtle translucent cobalt silk RF wave ribbon matching the Canon Light
+        // panadapter background, tucked gently across the lower-mid horizon.
+        if (isCanonLight) {
+            constexpr int kWaveSteps = 72;
+            const double x0 = materialFace.left() + materialFace.width() * 0.04;
+            const double x1 = materialFace.right() - materialFace.width() * 0.04;
+            const double span = x1 - x0;
+            const double cy = materialFace.top() + materialFace.height() * 0.67;
+            const double amp = materialFace.height() * 0.075;
+
+            auto buildWave = [&](double freq, double phase, double ampScale) {
+                QPainterPath wave;
+                for (int i = 0; i <= kWaveSteps; ++i) {
+                    const double u = static_cast<double>(i) / kWaveSteps;
+                    const double x = x0 + span * u;
+                    const double env = std::pow(std::sin(u * 3.14159265358979323846), 1.35);
+                    const double y = cy + std::sin(u * freq + phase) * amp * ampScale * env
+                                   + std::sin(u * (freq * 0.45) - phase * 0.7) * amp * 0.35 * env;
+                    if (i == 0) {
+                        wave.moveTo(x, y);
+                    } else {
+                        wave.lineTo(x, y);
+                    }
+                }
+                return wave;
+            };
+
+            auto waveBrush = [&](const QColor& base, double alpha) {
+                auto at = [](QColor c, double a) {
+                    c.setAlphaF(std::clamp(a, 0.0, 1.0));
+                    return c;
+                };
+                QLinearGradient g(x0, 0.0, x1, 0.0);
+                g.setColorAt(0.0, at(base, 0.0));
+                g.setColorAt(0.20, at(base, alpha * 0.72));
+                g.setColorAt(0.50, at(base, alpha));
+                g.setColorAt(0.80, at(base, alpha * 0.72));
+                g.setColorAt(1.0, at(base, 0.0));
+                return QBrush(g);
+            };
+
+            const QPainterPath primaryWave = buildWave(8.4, 0.35, 0.85);
+            const QPainterPath echoWave = buildWave(6.8, 1.85, 0.65);
+
+            painter.save();
+            painter.setCompositionMode(QPainter::CompositionMode_Screen);
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(waveBrush(dark.glowMiddle, 0.09), 14.0, Qt::SolidLine, Qt::RoundCap));
+            painter.drawPath(primaryWave);
+            painter.setPen(QPen(waveBrush(dark.glowInner, 0.055), 3.6, Qt::SolidLine, Qt::RoundCap));
+            painter.drawPath(echoWave);
+            painter.setPen(QPen(waveBrush(canonLightPalette.text, 0.075), 2.8, Qt::SolidLine, Qt::RoundCap));
+            painter.drawPath(primaryWave);
+            painter.restore();
+        }
 
         QColor clearEdge = dark.vignetteEdge;
         clearEdge.setAlpha(0);

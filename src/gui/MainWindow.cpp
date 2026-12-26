@@ -36,6 +36,7 @@
 #include "ClientDisconnectDialog.h"
 #include "ConnectedStationsDialog.h"
 #include "TitleBar.h"
+#include "CanonStatusBar.h"
 #include "UpdatesWindow.h"
 #include "core/BundledRuntime.h"
 #include "core/UpdateController.h"
@@ -1119,9 +1120,10 @@ MainWindow::MainWindow(QWidget* parent)
     m_splitQsySettings = AetherSDR::SplitQsySettings::load();
 
     // Status bar is the only top-level shell besides the spectrum / applet
-    // rail / titlebar that the operator can directly retheme.  Declare its
-    // container here — statusBar() lazy-creates the QStatusBar on first
-    // call, so this is also the construction point.
+    // rail / titlebar that the operator can directly retheme.  Install the
+    // Canon Light painted status bar before statusBar() lazy-creates a plain one.
+    m_canonStatusBar = new CanonStatusBar(this);
+    setStatusBar(m_canonStatusBar);
     theme::setContainer(statusBar(), QStringLiteral("statusbar"));
 
     setWindowTitle(QString("AetherSDR v%1").arg(QCoreApplication::applicationVersion()));
@@ -6222,8 +6224,11 @@ void MainWindow::buildUI()
     m_sizeGrip->raise();
     m_sizeGrip->setVisible(
         AppSettings::instance().value("FramelessWindow", "True").toString() == "True");
-    AetherSDR::ThemeManager::instance().applyStyleSheet(statusBar(), "QStatusBar { background: {{color.background.0}}; border-top: 1px solid {{color.background.1}}; }"
+    AetherSDR::ThemeManager::instance().applyStyleSheet(
+        statusBar(),
+        "QStatusBar { background: transparent; border: none; }"
         "QStatusBar::item { border: none; }"
+        "QWidget#statusBarContainer, QWidget#statusBarContainer > QWidget { background: transparent; }"
         "QLabel { background: transparent; }");
 
     const QString valStyle  = "QLabel { color: #8aa8c0; font-size: 21px; }";
@@ -6246,6 +6251,7 @@ void MainWindow::buildUI()
     // Use a container with HBoxLayout for 3-section layout:
     // [left items] → stretch → [STATION centered] → stretch → [right items]
     m_statusBarContainer = new QWidget(this);
+    m_statusBarContainer->setObjectName(QStringLiteral("statusBarContainer"));
     auto* hbox = new QHBoxLayout(m_statusBarContainer);
     hbox->setContentsMargins(6, 0, 6, 0);
     hbox->setSpacing(6);
@@ -6440,6 +6446,9 @@ void MainWindow::buildUI()
     m_stationNickLabel->installEventFilter(this);
     hbox->addWidget(m_stationNickLabel);
     m_stationLabel = m_stationNickLabel;  // alias for existing references
+    if (m_canonStatusBar) {
+        m_canonStatusBar->setSpotlightAnchor(m_stationNickLabel);
+    }
 
     hbox->addStretch(1);
 

@@ -69,6 +69,7 @@
 #include "core/ThemeManager.h"
 #include "SpectrumWidget.h"
 #include "TitleBar.h"
+#include "CanonStatusBar.h"
 #include "UpdatesWindow.h"
 #include "core/AppSettings.h"
 #include "core/AutomationBridgeSettings.h"
@@ -2289,6 +2290,12 @@ void MainWindow::wireRadioModel()
         // The radio's stages change only between overs: TX proc refuses a
         // change while transmitting, and says so.
         m_appletPanel->txProcApplet()->setTransmitting(tx);
+        if (m_titleBar) {
+            m_titleBar->setTransmitting(tx);
+        }
+        if (m_canonStatusBar) {
+            m_canonStatusBar->setTransmitting(tx);
+        }
         if (tx) {
             AetherSDR::ThemeManager::instance().applyStyleSheet(m_txIndicator, "QLabel { color: white; background: {{color.accent.danger}}; font-weight: bold; "
                 "font-size: 21px; border-radius: 4px; padding: 0px 1px; }");

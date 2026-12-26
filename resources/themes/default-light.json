@@ -87,10 +87,30 @@
           "titlebar": {
             "background":             "#ebf5f5f8",
             "border":                 "#4d506e8c",
+            "gradientTop":            "#eef3f9",
+            "gradientBottom":         "#e3ebf5",
+            "bloomBrand":             "#1c1c7aff",
+            "bloomTab":               "#180b6bc4",
+            "bloomTx":                "#24e04028",
+            "waveCore":               "#ff0b5ed7",
+            "waveHalo":               "#ff1f7cff",
+            "waveTxCore":             "#ffd84a28",
+            "waveTxHalo":             "#ffe04028",
+            "causticEdge":            "#ff1c7aff",
+            "causticEdgePeak":        "#ff0b5ed7",
+            "causticEdgeTx":          "#ffd84028",
+            "causticEdgeTxPeak":      "#ffff8c60",
             "tab": {
               "hover":            "#0f000000",
               "active.background": "#1a0088b0",
-              "active.border":     "#730088b0"
+              "active.border":     "#730088b0",
+              "active.top":        "#241c7aff",
+              "active.bottom":     "#140b5ed7",
+              "active.rimStart":   "#661f7cff",
+              "active.rimMid":     "#591c7aff",
+              "active.rimEnd":     "#550e68d4",
+              "active.innerGlow":  "#2e1f7cff",
+              "active.topGlint":   "#66ffffff"
             },
             "status": {
               "connected": "{color.green.500}",
@@ -118,8 +138,55 @@
               }
             }
           },
+          "statusbar": {
+            "gradientTop":       "#e6edf6",
+            "gradientBottom":    "#dde6f2",
+            "horizonCore":       "#201c7aff",
+            "horizonOuter":      "#120b5ed7",
+            "horizonTxCore":     "#28e04828",
+            "horizonTxOuter":    "#16d03820",
+            "causticEdge":       "#ff1c7aff",
+            "causticEdgePeak":   "#ff0b5ed7",
+            "causticEdgeTx":     "#ffd84028",
+            "causticEdgeTxPeak": "#ffff8c60"
+          },
+          "appletHeader": {
+            "gradientTop":    "#e6eef8",
+            "gradientMid":    "#dce6f4",
+            "gradientBottom": "#d2dfef",
+            "hoverTop":       "#dde8f6",
+            "hoverMid":       "#d3e0f1",
+            "hoverBottom":    "#c9d8ec",
+            "bloom":          "#101c7aff",
+            "topLineStart":   "#33ffffff",
+            "topLineMid":     "#80ffffff",
+            "topLineEnd":     "#33ffffff",
+            "bottomLine":     "#4d506e8c",
+            "title":          "#162c42",
+            "titleHover":     "#0a1b2c",
+            "grip":           "#524a627a",
+            "gripHover":      "#b8243b52",
+            "icon":           "#993c546e",
+            "iconHover":      "#0f2436",
+            "iconHoverBg":    "#201c7aff",
+            "pinChecked":     "#a86800"
+          },
           "brand": {
             "wordmark": "#0f2436",
+            "wavePrimary":   "#0b3d7a",
+            "waveSecondary": "#1f7cff",
+            "waveGlow":      "#401f7cff",
+            "peakGlow":      "#331f7cff",
+            "sdrGlow":       "#2e1f7cff",
+            "causticGradient": {
+              "type": "linear-gradient",
+              "angle": 100,
+              "stops": [
+                { "at": 0.00, "color": "#0b5ed7" },
+                { "at": 0.55, "color": "#0e82c4" },
+                { "at": 1.00, "color": "#1098a8" }
+              ]
+            },
             "gradient": {
               "type": "linear-gradient",
               "angle": 100,

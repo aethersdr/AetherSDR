@@ -82,6 +82,27 @@
     "vignette_edge_rgba": [0, 0, 0, 120],
     "paper_grain_opacity": 0.220
   },
+  "canon_light_gradient": {
+    "top_rgba": [2, 5, 13, 255],
+    "middle_rgba": [5, 12, 27, 255],
+    "bottom_rgba": [3, 8, 20, 255],
+    "middle_stop": 0.58,
+    "ambient_center": [750.0, 400.0],
+    "ambient_radius": 920.0,
+    "ambient_inner_rgba": [18, 52, 112, 42],
+    "ambient_outer_rgba": [10, 26, 56, 0],
+    "glow_center": [750.0, 955.0],
+    "glow_radius": 760.0,
+    "glow_inner_rgba": [48, 148, 232, 86],
+    "glow_middle_rgba": [22, 86, 185, 34],
+    "glow_middle_stop": 0.54,
+    "glow_outer_rgba": [12, 44, 110, 0],
+    "vignette_center": [750.0, 500.0],
+    "vignette_radius": 940.0,
+    "vignette_clear_stop": 0.40,
+    "vignette_edge_rgba": [1, 3, 8, 170],
+    "paper_grain_opacity": 0.0
+  },
   "palettes": {
     "classic-warm": {
       "ribbon_rgba": [224, 212, 187, 225],
@@ -145,6 +166,27 @@
       "mask_fill_rgba": [20, 23, 26, 255],
       "mask_edge_rgba": [64, 69, 74, 255],
       "mask_text_rgba": [219, 207, 181, 255]
+    },
+    "canon-light": {
+      "ribbon_rgba": [12, 24, 46, 225],
+      "scale_outer_rgba": [226, 240, 254, 255],
+      "scale_separator_rgba": [52, 112, 184, 215],
+      "scale_calibration_rgba": [255, 86, 86, 245],
+      "scale_inner_rgba": [58, 167, 255, 255],
+      "major_tick_rgba": [226, 240, 254, 255],
+      "minor_tick_rgba": [142, 176, 212, 235],
+      "text_rgba": [226, 240, 254, 255],
+      "secondary_text_rgba": [142, 176, 212, 255],
+      "swr_guide_rgba": [255, 92, 92, 235],
+      "swr_label_rgba": [226, 240, 254, 255],
+      "needle_rgba": [234, 246, 255, 255],
+      "needle_edge_rgba": [28, 72, 130, 220],
+      "needle_highlight_rgba": [255, 255, 255, 255],
+      "needle_shadow_rgba": [0, 6, 18, 130],
+      "needle_soft_shadow_rgba": [0, 8, 22, 46],
+      "mask_fill_rgba": [6, 13, 26, 255],
+      "mask_edge_rgba": [68, 148, 224, 215],
+      "mask_text_rgba": [226, 240, 254, 255]
     }
   }
 }

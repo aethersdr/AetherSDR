@@ -1,7 +1,7 @@
 <RCC>
     <qresource prefix="/">
         <file alias="icon.png">../docs/assets/logo-circle.png</file>
-        <file alias="bg-default.jpg">../docs/assets/logo.jpg</file>
+        <file alias="bg-default.jpg">images/bg-canon-light-wave.jpg</file>
         <file alias="cty.dat">cty.dat</file>
         <!-- Demo-mode voice clip: public-domain Harvard sentences (the standard
              speech-intelligibility test set), TTS-generated, 24 kHz mono 16-bit.

@@ -12,6 +12,7 @@ inline const QString kAetherTheme = QStringLiteral("aether-default");
 inline const QString kClassicTheme = QStringLiteral("classic-warm");
 inline const QString kUplightTheme = QStringLiteral("dark-room-uplight");
 inline const QString kDarkTheme = QStringLiteral("graphite-dark");
+inline const QString kCanonLightTheme = QStringLiteral("canon-light");
 
 struct Snapshot {
     int txSelect{0};

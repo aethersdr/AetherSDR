@@ -11,6 +11,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLinearGradient>
 #include <QMenu>
 #include <QSet>
 #include <QKeyEvent>
@@ -437,13 +438,46 @@ void RadioTab::paintEvent(QPaintEvent* ev)
     shape.addRoundedRect(body, kTabRadius, kTabRadius);
 
     if (isChecked()) {
-        p.fillPath(shape,
-                   theme.color(this, QStringLiteral("color.titlebar.tab.active.background")));
-        p.setPen(QPen(theme.color(this, QStringLiteral("color.titlebar.tab.active.border")), 1));
+        QLinearGradient tabFill(body.topLeft(), body.bottomLeft());
+        tabFill.setColorAt(0.0, theme.color(this, QStringLiteral("color.titlebar.tab.active.top")));
+        tabFill.setColorAt(1.0, theme.color(this, QStringLiteral("color.titlebar.tab.active.bottom")));
+        p.fillPath(shape, tabFill);
+
+        // Soft internal caustic under-glow + top-bevel specular catchlight
+        // (clipped inside the pill, connecting to the bar's caustic hairline).
+        p.save();
+        p.setClipPath(shape);
+        const QColor glowCore = theme.color(this, QStringLiteral("color.titlebar.tab.active.innerGlow"));
+        if (glowCore.isValid() && glowCore.alpha() > 0) {
+            QColor glowMid = glowCore;
+            glowMid.setAlphaF(glowCore.alphaF() * 0.34);
+            QColor glowClear = glowCore;
+            glowClear.setAlpha(0);
+            const qreal radius = qMax<qreal>(width() * 0.52, 24.0);
+            QRadialGradient innerGlow(QPointF(width() * 0.5, height() + 3.0), radius);
+            innerGlow.setColorAt(0.0, glowCore);
+            innerGlow.setColorAt(0.55, glowMid);
+            innerGlow.setColorAt(1.0, glowClear);
+            p.fillRect(body, innerGlow);
+        }
+        const QColor glint = theme.color(this, QStringLiteral("color.titlebar.tab.active.topGlint"));
+        if (glint.isValid() && glint.alpha() > 0 && body.width() > 16.0) {
+            QColor glintClear = glint;
+            glintClear.setAlpha(0);
+            QLinearGradient topGlint(body.left() + 8.0, 0.0, body.right() - 8.0, 0.0);
+            topGlint.setColorAt(0.0, glintClear);
+            topGlint.setColorAt(0.5, glint);
+            topGlint.setColorAt(1.0, glintClear);
+            p.fillRect(QRectF(body.left() + 6.0, body.top() + 0.5, body.width() - 12.0, 1.0), topGlint);
+        }
+        p.restore();
+
+        QLinearGradient rimGrad(body.topLeft(), body.bottomRight());
+        rimGrad.setColorAt(0.0, theme.color(this, QStringLiteral("color.titlebar.tab.active.rimStart")));
+        rimGrad.setColorAt(0.5, theme.color(this, QStringLiteral("color.titlebar.tab.active.rimMid")));
+        rimGrad.setColorAt(1.0, theme.color(this, QStringLiteral("color.titlebar.tab.active.rimEnd")));
+        p.setPen(QPen(QBrush(rimGrad), 1));
         p.drawPath(shape);
-        p.setPen(QPen(theme.color(this, QStringLiteral("color.border.accent")), 2));
-        p.drawLine(QPointF(kTabRadius + 4, height() - 2),
-                   QPointF(width() - kTabRadius - 4, height() - 2));
     } else if (m_hovered || isDown()) {
         p.fillPath(shape, theme.color(this, QStringLiteral("color.titlebar.tab.hover")));
     }

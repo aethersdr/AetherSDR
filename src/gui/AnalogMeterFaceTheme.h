@@ -20,6 +20,7 @@ enum class AnalogMeterFaceTheme {
     ClassicWarm,
     DarkRoomUplight,
     GraphiteDark,
+    CanonLight,
 };
 
 QString analogMeterFaceThemeId(AnalogMeterFaceTheme theme);
@@ -151,9 +152,11 @@ public:
     FaceGradient classicGradient;
     UplightGradient uplightGradient;
     DarkGradient darkGradient;
+    DarkGradient canonLightGradient;
     Palette classicPalette;
     Palette uplightPalette;
     Palette darkPalette;
+    Palette canonLightPalette;
 };
 
 } // namespace AetherSDR

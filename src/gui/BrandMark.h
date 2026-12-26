@@ -7,8 +7,9 @@ class QPainter;
 
 namespace AetherSDR {
 
-// Brand cluster for the unified title bar: the circular logo mark followed by
-// the "AetherSDR" wordmark, with "SDR" filled by the brand gradient.
+// Brand cluster for the unified title bar: the luminous dual-wave vector
+// emblem followed by the "AetherSDR" wordmark, with "SDR" filled by the
+// caustic brand gradient.
 //
 // Painter-driven rather than two QLabels because the gradient fill has to be
 // clipped to the glyph outlines of the second word only — a stylesheet can
@@ -24,15 +25,19 @@ class BrandMark : public QWidget {
 public:
     explicit BrandMark(QWidget* parent = nullptr);
 
-    // Diameter of the circular logo mark in device-independent pixels.
+    // Dimensions of the luminous dual-wave emblem in device-independent pixels.
     static constexpr int kLogoDiameter = 22;
+    static constexpr int kEmblemWidth = 28;
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override { return sizeHint(); }
 
+    void setTransmitting(bool active);
+    bool isTransmitting() const { return m_transmitting; }
+
     // Introspection for the automation bridge (`titlebar` model).
     QString wordmarkText() const;
-    bool    hasLogo() const { return !m_logo.isNull(); }
+    bool    hasLogo() const { return true; }
 
     // Paints the wordmark ("Aether" in color.brand.wordmark, "SDR" filled
     // with color.brand.gradient) in `font`, starting at `x` on `baseline`.
@@ -48,10 +53,11 @@ protected:
 
 private:
     QFont wordmarkFont() const;
-    void  rebuildLogo();
+    void  paintWaveEmblem(QPainter& p, const QPointF& center) const;
+    void  paintCausticWordmark(QPainter& p, const QFont& font,
+                               qreal x, qreal baseline) const;
 
-    QPixmap m_logo;      // pre-scaled, circular-clipped, DPR-aware
-    qreal   m_logoDpr{0.0};
+    bool m_transmitting{false};
 };
 
 } // namespace AetherSDR

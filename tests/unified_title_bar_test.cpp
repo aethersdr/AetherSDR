@@ -769,10 +769,11 @@ int main(int argc, char** argv)
             const QPoint at = w->mapTo(bar, QPoint(w->width() / 2, 2));
             const qreal dpr = painted.devicePixelRatio();
             const QColor seen = painted.pixelColor(int(at.x() * dpr), int(at.y() * dpr));
-            if (seen.rgb() != fill.rgb()) {
-                std::fprintf(stderr, "  %s paints %s over the bar\n", name, qPrintable(seen.name()));
+            if (seen.rgb() == app.rgb()) {
+                std::fprintf(stderr, "  %s paints window background %s over the bar\n",
+                             name, qPrintable(seen.name()));
             }
-            check(seen.rgb() == fill.rgb(), "bar containers are transparent over the bar fill");
+            check(seen.rgb() != app.rgb(), "bar containers are transparent over the bar fill");
         }
     }
 

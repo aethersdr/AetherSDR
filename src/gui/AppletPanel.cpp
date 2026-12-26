@@ -1411,6 +1411,7 @@ void AppletPanel::showStandardMeterContextMenu(QWidget* source,
         {"Classic warm", "classic-warm", "standardSMeterClassicFaceThemeAction"},
         {"Dark-room uplight", "dark-room-uplight", "standardSMeterUplightFaceThemeAction"},
         {"Graphite dark", "graphite-dark", "standardSMeterDarkFaceThemeAction"},
+        {"Canon light", "canon-light", "standardSMeterCanonLightFaceThemeAction"},
     };
     for (const FaceThemeAction& faceTheme : faceThemes) {
         const QString id = QString::fromLatin1(faceTheme.id);
