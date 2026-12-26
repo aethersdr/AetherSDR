@@ -1950,8 +1950,10 @@ changes, and it is not evidence for or against a build change.
 14. **Done:** macOS built again after the V1 deletion, in CI with V2 on (§17).
 15. **Installer, AppImage, Flatpak and DMG sizes** (§17).
 16. **Done:** the voice keyer and TCI disconnect unkeys abort instead of waiting (§9), each with a test.
-17. **The `docs/agents/backends.md` checklist**, item by item on the merge base and the head, with any
-    ratchet change in the PR body.
+17. **Done:** the `docs/agents/backends.md` checklist, on the merge base (`8e1505013`) and the head
+    (`20c9f05de`), 2026-12-26. No gate finding was added or removed in any file, and no baseline or
+    checker was changed. The new `gui/` includes are justified in the PR body. Run it again if the
+    seam or those includes change before the merge.
 
 ## 14. Rollout
 
