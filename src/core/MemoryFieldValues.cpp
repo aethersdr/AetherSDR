@@ -79,6 +79,7 @@ bool isStorableMode(const QString& mode)
         QStringLiteral("WFM"), QStringLiteral("WBFM"), QStringLiteral("CWR"),
         QStringLiteral("CWU"), QStringLiteral("CWL"), QStringLiteral("NT"),
         QStringLiteral("DRM"), QStringLiteral("DV"), QStringLiteral("DSTAR"),
+        QStringLiteral("DAM"), QStringLiteral("RTTYR"),
     };
     return modes().contains(upper) || kAdditionalModes.contains(upper);
 }

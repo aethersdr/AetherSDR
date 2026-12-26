@@ -6,6 +6,7 @@
 #include "MainWindow.h"
 #include "models/CquamModel.h"
 #include "core/ThemeManager.h"
+#include "models/ModeVocabulary.h"
 #include "ControlAvailabilityRegistry.h"
 #include "HGauge.h"
 #include "Kpa500IndicatorState.h"
@@ -2256,8 +2257,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
             if (sl->isTxSlice()) {
                 txSliceId = sl->sliceId();
                 const QString& m = sl->mode();
-                isDigital = (m == "DIGU" || m == "DIGL" || m == "RTTY"
-                          || m == "DFM"  || m == "NFM"  || m == "NT");
+                isDigital = isDataMode(m) || m == "NFM";
                 break;
             }
         }
@@ -3537,8 +3537,7 @@ void MainWindow::runProfileLoadRecoveryPass(const QString& profileType,
 
             if (slice->isTxSlice()) {
                 const QString mode = slice->mode();
-                txSliceIsDigital = (mode == "DIGU" || mode == "DIGL" || mode == "RTTY"
-                                  || mode == "DFM"  || mode == "NFM"  || mode == "NT");
+                txSliceIsDigital = isDataMode(mode) || mode == "NFM";
             }
 
             const int channel = slice->daxChannel();

@@ -117,12 +117,13 @@ QString TciProtocol::smartsdrToTci(const QString& mode)
     static const QMap<QString, QString> map = {
         {"USB",  "usb"},   {"LSB",  "lsb"},
         {"CW",   "cw"},    {"CWL",  "cwr"},
-        {"AM",   "am"},    {"SAM",  "sam"},
+        {"AM",   "am"},    {"SAM",  "sam"},  {"DAM",  "am"},
         {"DSB",  "dsb"},
         {"FM",   "fm"},    {"NFM",  "nfm"},
+        {"WFM",  "fm"},    {"WBFM", "fm"},
         {"DFM",  "fm"},    {"FDM",  "fm"},
         {"DIGU", "digu"},  {"DIGL", "digl"},
-        {"RTTY", "rtty"},  {"FDV",  "digu"},
+        {"RTTY", "rtty"},  {"RTTYR", "rtty"}, {"FDV",  "digu"},
         {"FDVU", "digu"},  {"FDVL", "digl"},
     };
     return map.value(mode.toUpper(), "usb");

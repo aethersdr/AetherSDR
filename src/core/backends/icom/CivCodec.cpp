@@ -356,6 +356,7 @@ std::optional<CivMode> modeFromNeutral(const std::string& neutral, bool& dataMod
     if (u == "LSB")  { return CivMode::Lsb; }
     if (u == "USB")  { return CivMode::Usb; }
     if (u == "AM")   { return CivMode::Am; }
+    if (u == "DAM")  { dataModeOut = true; return CivMode::Am; }
     if (u == "CW" || u == "CWU") { return CivMode::Cw; }
     if (u == "CWL" || u == "CWR") { return CivMode::CwR; }
     if (u == "FM" || u == "NFM") return CivMode::Fm;
@@ -363,7 +364,8 @@ std::optional<CivMode> modeFromNeutral(const std::string& neutral, bool& dataMod
     if (u == "DIGU") { dataModeOut = true; return CivMode::Usb; }
     if (u == "DIGL") { dataModeOut = true; return CivMode::Lsb; }
     if (u == "DFM")  { dataModeOut = true; return CivMode::Fm; }
-    if (u == "RTTY") return CivMode::Rtty;
+    if (u == "RTTY") { return CivMode::Rtty; }
+    if (u == "RTTYR" || u == "RTTY-R") { return CivMode::RttyR; }
 
     return std::nullopt;
 }
@@ -373,13 +375,13 @@ std::string modeToNeutral(CivMode mode, bool dataMode)
     switch (mode) {
     case CivMode::Lsb:  return dataMode ? "DIGL" : "LSB";
     case CivMode::Usb:  return dataMode ? "DIGU" : "USB";
-    case CivMode::Am:   return "AM";
+    case CivMode::Am:   return dataMode ? "DAM" : "AM";
     case CivMode::Cw:   return "CW";
     case CivMode::CwR:  return "CWL";
     case CivMode::Fm:   return dataMode ? "DFM" : "FM";
     case CivMode::Wfm:  return "WFM";
-    case CivMode::Rtty:  return "DIGL";
-    case CivMode::RttyR: return "DIGU";
+    case CivMode::Rtty:  return "RTTY";
+    case CivMode::RttyR: return "RTTYR";
     case CivMode::Dv:   return {};
     }
     return {};
@@ -407,10 +409,12 @@ FilterLadder ladderFor(const std::string& mode)
     if (u == "CW" || u == "CWU" || u == "CWL" || u == "CWR") {
         return {1200, 500, 250};
     }
-    if (u == "RTTY" || u == "RTTYR")
+    if (u == "RTTY" || u == "RTTYR") {
         return {2400, 500, 250};
-    if (u == "AM" || u == "SAM")
+    }
+    if (u == "AM" || u == "SAM" || u == "DAM") {
         return {9000, 6000, 3000};
+    }
     if (u == "FM" || u == "NFM" || u == "DFM")
         return {15000, 10000, 7000};
     if (u == "WFM")
@@ -428,7 +432,7 @@ bool isSingleSideband(const std::string& mode)
 bool isLowerSideband(const std::string& mode)
 {
     const std::string u = upperMode(mode);
-    return u == "LSB" || u == "DIGL" || u == "RTTY" || u == "RTTYR";
+    return u == "LSB" || u == "DIGL" || u == "RTTY";
 }
 
 }
@@ -536,8 +540,9 @@ WidthClass widthClassFor(const std::string& mode) noexcept
     const std::string u = upperMode(mode);
     if (u == "FM" || u == "NFM" || u == "DFM" || u == "WFM" || u == "DV" || u == "DSTAR")
         return WidthClass::Fixed;
-    if (u == "AM" || u == "SAM")
+    if (u == "AM" || u == "SAM" || u == "DAM") {
         return WidthClass::Am;
+    }
     if (u == "RTTY" || u == "RTTYR")
         return WidthClass::Rtty;
     return WidthClass::Ssb;

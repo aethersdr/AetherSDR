@@ -26,6 +26,58 @@ inline bool isAnalogVoiceMode(QStringView mode)
         || mode == u"WFM" || mode == u"WBFM";
 }
 
+// AM-envelope modes (voice and AM-data): share the AM passband ladder and
+// carrier-straddling polarity.
+inline bool isAmFamilyMode(QStringView mode)
+{
+    return mode == u"AM" || mode == u"SAM" || mode == u"AME" || mode == u"DAM";
+}
+
+// Wideband broadcast FM modes.
+inline bool isWideFmMode(QStringView mode)
+{
+    return mode == u"WFM" || mode == u"WBFM";
+}
+
+// Narrow and wideband FM modes, including FM data (DFM).
+inline bool isFmFamilyMode(QStringView mode)
+{
+    return mode == u"FM" || mode == u"NFM" || mode == u"FMN"
+        || mode == u"DFM" || isWideFmMode(mode);
+}
+
+// Modes whose passband straddles the carrier (0 Hz) rather than sitting on one
+// sideband. Shared by SliceModel polarity normalization, filter presets, and
+// protocol passband edge helpers.
+inline bool isCarrierStraddlingMode(QStringView mode)
+{
+    return isAmFamilyMode(mode) || isFmFamilyMode(mode)
+        || mode == u"DSB" || mode == u"DRM";
+}
+
+// Native FSK RTTY (normal and reverse sideband).
+inline bool isRttyMode(QStringView mode)
+{
+    return mode == u"RTTY" || mode == u"RTTYR";
+}
+
+// Data/digital modes that carry machine modulation rather than microphone
+// speech (used by DAX TX routing, mic voice-key gating, and squelch policy).
+inline bool isDataMode(QStringView mode)
+{
+    return mode == u"DIGU" || mode == u"DIGL"
+        || mode == u"DFM"  || mode == u"DAM"
+        || isRttyMode(mode) || mode == u"NT";
+}
+
+// Modes represented by a radio-side DATA flag on top of an analog base mode
+// (SSB-D, FM-D, AM-D). Native FSK RTTY/RTTYR carry DATA=0 on CI-V radios.
+inline bool isNativeDataFlagMode(QStringView mode)
+{
+    return mode == u"DIGU" || mode == u"DIGL"
+        || mode == u"DFM"  || mode == u"DAM";
+}
+
 // Voice modes carry intelligible speech: the shared analog-voice table.
 // Copy Assist follows the active slice; the voice keyer follows the TX slice
 // and additionally excludes the backend's receive-only modes below. CW, data

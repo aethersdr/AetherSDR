@@ -28,10 +28,10 @@ std::pair<int, int> memoryPassband(const QString& mode)
     if (mode == "FM" || mode == "NFM" || mode == "FMN" || mode == "DFM") { return {-8000, 8000}; }
     if (mode == "WFM" || mode == "WBFM") { return {-40000, 40000}; }
     if (mode == "CW" || mode == "CWU" || mode == "CWL" || mode == "CWR") { return {-250, 250}; }
-    if (mode == "AM" || mode == "SAM" || mode == "AME") { return {-4000, 4000}; }
+    if (mode == "AM" || mode == "SAM" || mode == "AME" || mode == "DAM") { return {-4000, 4000}; }
     if (mode == "DSB") { return {-3000, 3000}; }
     if (mode == "DRM") { return {-5000, 5000}; }
-    if (mode == "RTTY") { return {-285, 115}; }
+    if (mode == "RTTY" || mode == "RTTYR") { return {-285, 115}; }
     if (mode == "DIGU" || mode == "NT") { return {150, 3000}; }
     if (mode == "DIGL") { return {-3000, -150}; }
     if (mode == "LSB" || mode == "FDVL") { return {-2900, -100}; }

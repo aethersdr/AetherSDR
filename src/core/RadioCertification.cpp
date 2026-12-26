@@ -2782,9 +2782,7 @@ void RadioCertification::stageSquelchModeConsistency()
         if (modeUnavailableInCapability(mode)) { return true; }
         if (caps.hasModeIndependentSquelch) { return false; }
         const QString u = mode.toUpper();
-        return u == QLatin1String("DIGU") || u == QLatin1String("DIGL")
-            || u == QLatin1String("NT") || u == QLatin1String("RTTY")
-            || isCwMode(u);
+        return isDataMode(u) || isCwMode(u);
     };
 
     QJsonObject policyByMode;
