@@ -10,6 +10,7 @@
 
 #include "core/backends/WaveformSession.h"
 #include "core/backends/flex/FlexBackend.h"
+#include "core/backends/sim/SimBackend.h"
 
 Q_DECLARE_METATYPE(AetherSDR::WaveformSessionRequest)
 
@@ -280,6 +281,36 @@ private slots:
         QCOMPARE(radio.log, QStringList{QStringLiteral("waveform remove AetherRADEv2")});
         QVERIFY(kinds(events).contains(WaveformSessionEvent::Kind::Closed));
         QCOMPARE(kinds(events).last(), WaveformSessionEvent::Kind::Closed);
+    }
+
+    // Rule 6 of the seam: Closed is the last thing a waveform reports, and whoever hosts it
+    // hears that before it hears that the radio is gone.
+    void aRadioDisconnectClosesTheWaveformFirst()
+    {
+        FakeRadio radio;
+        auto backend = makeBackend(radio);
+        QSignalSpy connected(backend.get(), &IRadioBackend::connected);
+        RadioConnectRequest request;
+        request.serial = SimBackend::demoSerial();
+        backend->connectRadio(request);
+        QTRY_COMPARE(connected.count(), 1);
+        QCOMPARE(backend->requestWaveformSession(open()), ReceiveDispatch::Dispatched);
+
+        QStringList order;
+        connect(backend.get(), &IRadioBackend::waveformSessionEvent, this,
+                [&order](const WaveformSessionEvent& event) {
+                    order.append(event.kind == WaveformSessionEvent::Kind::Closed
+                                     ? event.name + QStringLiteral(" closed: ") + event.message
+                                     : QStringLiteral("other event"));
+                });
+        connect(backend.get(), &IRadioBackend::disconnected, this,
+                [&order] { order.append(QStringLiteral("disconnected")); });
+        radio.log.clear();
+        backend->disconnectRadio();
+        QTRY_VERIFY(order.contains(QStringLiteral("disconnected")));
+        QCOMPARE(order, (QStringList{QStringLiteral("AetherRADEv2 closed: radio disconnected"),
+                                     QStringLiteral("disconnected")}));
+        QCOMPARE(radio.log.filter(QStringLiteral("waveform remove AetherRADEv2")).size(), 1);
     }
 
     void txStepsReportStateAndReadyToUnkey()

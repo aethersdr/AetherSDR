@@ -17,7 +17,6 @@
 #include "AgcModeAvailability.h"
 #include "AgcGainText.h"
 #include "FmTonePresentation.h"
-#include "core/CtcssTones.h"
 #include "gui/CtcssToneLabel.h"
 #include "ModeFamily.h"
 #include "PhaseKnob.h"

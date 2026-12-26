@@ -155,10 +155,8 @@ void FlexBackend::closeWaveformSession(const QString& reason, bool report)
     }
     // Possibly inside one of its own signals (failed), so not a plain delete.
     transport->deleteLater();
-    {
-        emit waveformSessionEvent({name, WaveformSessionEvent::Kind::Closed,
-                                   WaveformTxState::Idle, reason});
-    }
+    emit waveformSessionEvent({name, WaveformSessionEvent::Kind::Closed,
+                               WaveformTxState::Idle, reason});
 }
 
 } // namespace AetherSDR
