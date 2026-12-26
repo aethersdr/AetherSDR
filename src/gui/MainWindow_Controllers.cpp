@@ -3238,9 +3238,15 @@ void MainWindow::wireExternalControllers()
                 // Toggle on press only; ignore release.
                 if (action == 0) {
                     if (!controller->valid()) { return; }
-                    m_rc28PttLatched = !m_rc28PttLatched;
                     const auto input = controller->capture(TxController::Activity::Mox);
-                    if (m_rc28PttLatched) { (void)input.start(); } else { input.stop(); }
+                    if (m_rc28PttLatched) {
+                        input.stop();
+                        m_rc28PttLatched = false;
+                    } else {
+                        // A refused press (it ended an RTTY transmission, or the radio
+                        // said no) is not latched: the next press transmits.
+                        m_rc28PttLatched = input.start();
+                    }
                     if (m_rc28MappingDialog && m_hidEncoder->isRC28Compatible())
                         m_rc28MappingDialog->appendButtonEvent(
                             "TX bar press",
