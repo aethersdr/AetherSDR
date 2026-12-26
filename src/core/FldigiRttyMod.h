@@ -33,7 +33,7 @@ public:
         int  autoCrLfCount = 72;     // rtty_autocount, the page width (configuration.h:473)
         int  preambleLtrs = 2;       // TTY_LTRS: LTRS sent at key-up, 0 to 10 (configuration.h:1674)
         bool shaped = true;          // progStatus.shaped_rtty (status.cxx:236)
-        bool softStart = false;      // softRTTY: raised-cosine start and end (configuration.h:234)
+        bool softStart = false;      // softRTTY: raised-cosine start; the end fades only with shaped keying (configuration.h:234)
         int  softStartMs = 100;      // SoftStart (configuration.h:222)
         bool operator==(const Settings&) const = default;
     };
