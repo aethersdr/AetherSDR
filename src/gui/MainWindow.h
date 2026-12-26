@@ -1528,6 +1528,7 @@ private:
     SmartLinkAccountModel& m_smartLink{m_radioModel.smartLinkAccounts()};
     AntennaGeniusModel m_antennaGenius;
     TgxlConnection    m_tgxlConn;        // direct TCP 9010 to TGXL for manual relay control
+    class TgxlTxController* m_tgxlTxController{nullptr};
     PgxlConnection    m_pgxlConn;        // direct TCP 9008 to PGXL for telemetry
     AcomConnection    m_acomConn;        // ACOM S-series amplifier, serial or ser2net
     LpMeterConnection m_lpMeterConn;    // TelePost LP-100A wattmeter, serial or ser2net

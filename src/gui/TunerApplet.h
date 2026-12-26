@@ -4,6 +4,7 @@
 
 #include <QElapsedTimer>
 #include <QHash>
+#include <QList>
 #include <QString>
 #include <QWidget>
 
@@ -40,6 +41,20 @@ public:
     void setTunerModel(TunerModel* model);
     bool cycleOperateFromShortcut();
     void cycleOperateState();
+    bool supplyTuneCarrier() const { return m_supplyTuneCarrier; }
+    bool usesCarrierTune() const;
+    bool isTuneBusy() const { return m_tuning || m_carrierTuneActive; }
+    void setCarrierTuneActive(bool active);
+    void showCarrierTuneNotice(const QString& message);
+    void activateTuneControl();
+    QList<QPushButton*> tuneButtons() const;
+
+signals:
+    void supplyTuneCarrierChanged(bool enabled);
+    void carrierTuneRequested();
+    void carrierTuneCancelRequested();
+
+public:
 
     // Store MeterModel pointer for reading SWR at tune completion.
     void setMeterModel(MeterModel* meter) { m_meter = meter; }
@@ -101,6 +116,9 @@ private:
                       float maxPower = 0.0f);
     void setPowerHighRange(bool high);
     void setFixedPowerRange(bool fixed);
+    void setSupplyTuneCarrier(bool on);
+    void updateSupplyCarrierActionState();
+    void updateTuneButtonState();
     void setSwrHighRange(bool high);
     void updateMeterAccessibility(bool force = false);
 
@@ -171,6 +189,9 @@ private:
     // never disagree about which one the operator is looking at.
     bool     m_composeTuneResult{false};
     bool     m_tuning{false};
+    bool     m_carrierTuneActive{false};
+    bool     m_supplyTuneCarrier{false};
+    QTimer*  m_localNoticeTimer{nullptr};
 
     // Relay bars
     QWidget* m_c1Bar{nullptr};
@@ -278,6 +299,7 @@ private:
     QPushButton* m_settingsButton{nullptr};
     QAction* m_powerAutoAction{nullptr};
     QAction* m_power600Action{nullptr};
+    QAction* m_supplyCarrierAction{nullptr};
     QTimer* m_powerRangeTimer{nullptr};
     QElapsedTimer m_accessibleReadoutClock;
     // Latched by the first forward-power sample at or above 5 W; released by

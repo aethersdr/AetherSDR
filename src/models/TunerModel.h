@@ -15,17 +15,19 @@ namespace AetherSDR {
 class TgxlConnection;
 
 // One RF port as reported by the tuner's direct port-9010 status (the relayed
-// "amplifier" status lacks it; see hasPortInfo()). `live` is the tuner's
-// "modeX" validity flag: 1 always came with a real band/frequency, 0 with
-// zeroes. It does not identify the source; `flexX` is reported on both ports.
+// "amplifier" status lacks it; see hasPortInfo()). `mode` is the tuner's
+// per-port band source (0 = RF sense / none, 1 = Flex LAN, 2 = CAT/CI-V, ...).
+// `live` is true when Flex LAN is active or the tuner reports a positive
+// frequency; `source` (`flexX`) is only meaningful when `mode == 1`.
 struct TunerPortInfo {
     bool    live{false};
-    QString source;        // "flexX" — the networked radio's name
+    int     mode{0};       // "modeX" — band source mode (1 = Flex LAN)
+    QString source;        // "flexX" — the networked FlexRadio's name
     double  freqKhz{0.0};  // "freqX", kHz; 0 when the tuner reports none
     bool    ptt{false};    // "pttX"
 
     bool operator==(const TunerPortInfo& o) const {
-        return live == o.live && source == o.source
+        return live == o.live && mode == o.mode && source == o.source
             && qFuzzyCompare(freqKhz + 1.0, o.freqKhz + 1.0) && ptt == o.ptt;
     }
     bool operator!=(const TunerPortInfo& o) const { return !(*this == o); }

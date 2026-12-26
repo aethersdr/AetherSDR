@@ -8199,7 +8199,7 @@ add_executable(tgxl_applet_ports_test
     $<TARGET_OBJECTS:aether_test_async_log_writer>
     $<TARGET_OBJECTS:aether_test_settings>
 )
-target_include_directories(tgxl_applet_ports_test PRIVATE src)
+target_include_directories(tgxl_applet_ports_test PRIVATE src tests)
 target_link_libraries(tgxl_applet_ports_test PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network
 )
@@ -13580,6 +13580,13 @@ target_include_directories(kat500_tx_controls_test PRIVATE src tests)
 target_link_libraries(kat500_tx_controls_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
 add_test(NAME kat500_tx_controls_test COMMAND kat500_tx_controls_test)
 set_tests_properties(kat500_tx_controls_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Direct-only TGXL carrier-first tune coordinator (socket-free, injected transport).
+add_executable(tgxl_tx_controller_test tests/tgxl_tx_controller_test.cpp)
+target_include_directories(tgxl_tx_controller_test PRIVATE src tests)
+target_link_libraries(tgxl_tx_controller_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+set_target_properties(tgxl_tx_controller_test PROPERTIES AUTOMOC ON)
+add_test(NAME tgxl_tx_controller_test COMMAND tgxl_tx_controller_test)
 
 add_executable(band_applet_test
     tests/band_applet_test.cpp

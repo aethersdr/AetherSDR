@@ -1189,6 +1189,8 @@ set(CORE_SOURCES
     src/models/Kxpa100RadioAssociation.h
     src/models/Kat500TxController.cpp
     src/models/Kat500TxController.h
+    src/models/TgxlTxController.cpp
+    src/models/TgxlTxController.h
     src/models/Kxpa100Model.cpp
     src/models/Kxpa100Model_Maintenance.cpp
     src/models/Kat500Model.cpp
