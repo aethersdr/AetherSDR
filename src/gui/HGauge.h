@@ -14,6 +14,7 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPalette>
 #include <QPoint>
 #include <QStringList>
 #include <QStyle>
@@ -329,6 +330,12 @@ public:
         update();
     }
 
+    // Opt-in gaps in the existing painted bar; default preserves other gauges.
+    void setSegmentCount(int count) {
+        m_segmentCount = qBound(0, count, 127);
+        update();
+    }
+
     void setBallistics(const MeterSmoother::Ballistics& b) {
         m_smooth.setBallistics(b);
     }
@@ -526,6 +533,13 @@ protected:
                     int rw = fillW - redX;
                     p.fillRect(barX + redX + 1, barY + 1, rw, barH - 2, QColor(0xcc, 0x33, 0x33));
                 }
+            }
+        }
+
+        if (m_segmentCount > 1 && barW >= 3 * m_segmentCount) {
+            for (int i = 1; i < m_segmentCount; ++i) {
+                const int x = barX + i * barW / m_segmentCount;
+                p.fillRect(x, barY + 1, 1, barH - 2, palette().color(QPalette::Window));
             }
         }
 
@@ -846,6 +860,7 @@ private:
     bool  m_reversed{false};
     bool  m_fillFromRight{false};
     bool  m_avoidTickLabelCollisions{false};
+    int m_segmentCount{0};
     qreal m_metricScale{1.0};      // 1.0 = the original fixed metrics
     QString m_label, m_unit;
     QVector<Tick> m_ticks;

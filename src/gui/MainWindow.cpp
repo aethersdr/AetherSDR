@@ -3688,7 +3688,7 @@ RadioSetupDialog* MainWindow::openRadioSetupPage(const QString& page)
                                     m_kiwiSdrManager, &m_acomConn, &m_speConn,
                                     &m_vkampConn, &m_lpMeterConn, &m_kpa1500Conn, &m_kpa500Conn,
                                     this, &m_kat500Model, &m_kxpa100Model, &m_rfkitConn,
-                                    &m_trioModel, &m_lp500Conn);
+                                    &m_trioModel, &m_lp500Conn, &m_omPowerConn);
     });
     if (wasFresh && m_radioSetupDialog)
         wireRadioSetupDialogSignals(m_radioSetupDialog, prevComp);
@@ -4494,6 +4494,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // any request still in flight while the event loop is live, rather than
     // leaving that to member destruction.
     m_rfkitConn.disconnect();
+    m_omPowerConn.disconnectNetwork();
     // The Trio serves one session; close it with a close frame while the
     // event loop is live, so its own web page can take it at once.
     m_trioModel.disconnect();

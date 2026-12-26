@@ -36,6 +36,7 @@
 #include "core/PgxlConnection.h"
 #include "core/MicrohamTrioSettings.h"
 #include "core/RfkitConnection.h"
+#include "core/OmPowerConnection.h"
 #include "core/SpeConnection.h"
 #include "core/TgxlConnection.h"
 #include "core/ThemeManager.h"
@@ -100,6 +101,7 @@ struct PeripheralDeviceUi {
         SerialOrNetwork,  // ACOM, SPE Expert, LP-100A: serial port or ser2net host
         Vkamp,            // host + port, plus the amplifier model
         Kpa1500,          // host + port
+        OmPower,
         Rfkit,            // host + port (HTTP)
         Kxpa100,          // KXPA100 amplifier with optional tuner
         Kat500,           // KAT500 serial or TCP tuner
@@ -1737,6 +1739,93 @@ void RadioSetupDialog::revealKxpa100AdvancedSettings()
     });
 }
 
+void RadioSetupDialog::buildOmPowerDevice(PeripheralDeviceUi& ui, QWidget* stackParent,
+                                        const std::function<void()>& refresh)
+{
+    PeripheralDeviceUi* const u = &ui;
+    DetailPage detail = beginDetailPage(ui, stackParent);
+
+    ui.addressEdit = new QLineEdit;
+    ui.addressEdit->setObjectName(QStringLiteral("peripheralAddress_%1").arg(ui.id));
+    ui.addressEdit->setPlaceholderText(QStringLiteral("e.g. 192.168.1.70"));
+    ui.addressEdit->setText(PeripheralSettings::deviceString("OmPower", "ManualIp"));
+    ui.addressEdit->setAccessibleName(tr("OM Power address"));
+    ui.addressEdit->setAccessibleDescription(
+        tr("IP address or host name of the OM Power amplifier"));
+
+    // The TCP interface's port is a device setting, so it is editable rather than fixed.
+    ui.portSpin = makePortSpin(ui);
+    ui.portSpin->setValue(PeripheralSettings::deviceInt("OmPower", "ManualPort", ui.defaultPort));
+    ui.portSpin->setAccessibleName(tr("OM Power control port"));
+    ui.portSpin->setAccessibleDescription(tr("TCP port, 1 to 65535, default 10001"));
+
+    ui.connectButton = makeConnectButton(ui);
+    ui.connectButton->setAccessibleName(tr("Connect or disconnect the OM Power amplifier"));
+    connect(ui.connectButton, &QPushButton::clicked, this, [u, refresh]() {
+        if (u->isConnected() || (u->isConnecting && u->isConnecting())) {
+            u->disconnectNow();
+            return;
+        }
+        u->state.attention = Attention::None;
+        u->state.message.clear();
+        const QString ip = u->addressEdit->text().trimmed();
+        if (ip.isEmpty()) {
+            refresh();
+            return;
+        }
+        const int port = u->portSpin->value();
+        PeripheralSettings::setDeviceString("OmPower", "ManualIp", ip);
+        PeripheralSettings::setDeviceInt("OmPower", "ManualPort", port);
+        u->state.connecting = true;
+        refresh();
+        u->connectNetwork(ip, static_cast<quint16>(port));
+        refresh();
+    });
+
+    addFormRow(detail, tr("IP Address"), ui.addressEdit);
+    addFormRow(detail, tr("Port"), ui.portSpin);
+    auto* autoOperate = new QCheckBox(tr("Enter OPERATE after my POWER ON request"));
+    autoOperate->setObjectName(QStringLiteral("omPowerAutoOperate"));
+    autoOperate->setChecked(PeripheralSettings::deviceInt("OmPower", "AutoOperate", 0) != 0);
+    autoOperate->setToolTip(tr("Optional. Only after confirmed startup and safe RX, in the same connection. Never keys the radio or resumes after a disconnect or fault."));
+    addFormRow(detail, tr("Auto operate"), autoOperate);
+    m_peripheralRowSavers.append([autoOperate]() {
+        PeripheralSettings::setDeviceInt("OmPower", "AutoOperate", autoOperate->isChecked() ? 1 : 0);
+    });
+#ifdef HAVE_SERIALPORT
+    auto* catPort = new QLineEdit;
+    catPort->setObjectName(QStringLiteral("omPowerCatPort"));
+    catPort->setPlaceholderText(tr("Disabled (e.g. COM6 or /dev/ttyUSB0)"));
+    catPort->setText(PeripheralSettings::deviceString("OmPower", "CatPort"));
+    catPort->setAccessibleName(tr("OM Power CAT band-follow serial port"));
+    catPort->setToolTip(tr("Optional dedicated CAT serial port, 9600 baud, 8N1. Read-only FA query; never PTT or radio tuning."));
+    addFormRow(detail, tr("CAT serial port (optional)"), catPort);
+    m_peripheralRowSavers.append([catPort]() {
+        const auto port = catPort->text().trimmed();
+        if (port.isEmpty()) PeripheralSettings::clearDeviceField("OmPower", "CatPort");
+        else PeripheralSettings::setDeviceString("OmPower", "CatPort", port);
+    });
+#endif
+
+    m_peripheralRowSavers.append([u]() {
+        if (!u->addressEdit || !u->addressEdit->text().trimmed().isEmpty()) {
+            return;
+        }
+        const QString savedIp = PeripheralSettings::deviceString("OmPower", "ManualIp");
+        if (savedIp.isEmpty()) {
+            return;
+        }
+        PeripheralSettings::clearDeviceField("OmPower", "ManualIp");
+        PeripheralSettings::clearDeviceField("OmPower", "ManualPort");
+        // Connected or still retrying: a reconnect loop aimed at the cleared
+        // address would otherwise keep dialing it until restart.
+        if (u->description().startsWith(savedIp + ":")) {
+            u->disconnectNow();
+        }
+    });
+    finishDetailPage(detail, ui, {});
+}
+
 void RadioSetupDialog::buildRfkitDevice(PeripheralDeviceUi& ui, QWidget* stackParent,
                                         const std::function<void()>& refresh)
 {
@@ -2888,6 +2977,19 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
         };
         buildKpa1500Device(*ui, detailStack, refresh);
     }
+    if (m_omPower) {
+        auto ui = addDevice(QStringLiteral("ompower"), tr("OM Power Amplifier"),
+                            QStringLiteral("OM Power amplifier"),
+                            PeripheralDeviceUi::Kind::OmPower, OmPower::kDefaultPort);
+        ui->settingsGroup = QStringLiteral("OmPower");
+        ui->isConnected = [this]() { return m_omPower->isConnected(); };
+        ui->isConnecting = [this]() { return m_omPower->connectionRequested() && !m_omPower->isConnected(); };
+        ui->disconnectNow = [this]() { m_omPower->disconnectNetwork(); };
+        ui->connectNetwork = [this](const QString& h, quint16 p) { m_omPower->connectNetwork(h, p); };
+        ui->description = [this]() { return m_omPower->description(); };
+        ui->afterRemoval = [this]() { m_omPower->disconnectNetwork(); };
+        buildOmPowerDevice(*ui, detailStack, refresh);
+    }
     if (m_rfkit) {
         // REST over HTTP (docs/architecture/rfkit-amplifier-design.md): a plain
         // host/port pair, no Serial/Network toggle.
@@ -3134,6 +3236,9 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
         }
         if (m_rfkit) {
             m_rfkit->setAutoReconnect(on);
+        }
+        if (m_omPower) {
+            m_omPower->setAutoReconnect(on);
         }
         if (m_trio) {
             m_trio->setAutoReconnect(on);
@@ -3954,6 +4059,9 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
     }
     if (m_rfkit) {
         wireLinkDevice(QStringLiteral("rfkit"), m_rfkit);
+    }
+    if (m_omPower) {
+        wireLinkDevice(QStringLiteral("ompower"), m_omPower);
     }
     if (m_trio) {
         wireLinkDevice(QLatin1String(MicrohamTrioSettings::kPeripheralId), m_trio);

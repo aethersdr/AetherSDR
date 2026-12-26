@@ -10,7 +10,7 @@ description: "the station accessories it talks to directly, over the network or 
 the station accessories it talks to directly, over the network or a serial
 port, rather than through the radio. It covers the 4O3A Tuner Genius XL
 (TGXL), Power Genius XL (PGXL) and Antenna Genius (AG), the ShackSwitch, ACOM,
-SPE Expert, VK3AMP, Elecraft KPA1500 and RF-KIT amplifiers, the Elecraft KAT500 tuner, and the TelePost LP-100A
+SPE Expert, VK3AMP, Elecraft KPA1500, RF-KIT and OM Power amplifiers, the Elecraft KAT500 tuner, and the TelePost LP-100A
 wattmeter.
 
 Each device has its own applet once it is connected. Those are described on
@@ -81,6 +81,10 @@ under [Reference](#reference).
 
 
 The **Elecraft KXPA100** page combines amplifier and optional tuner controls. Click **Use with current radio** to associate it explicitly; this enables its VU/PWR metering and applet frequency context for that radio. TX Controls remains radio-side. The **Advanced** section provides antenna configuration, native backup/restore, faults and memory tools. See [KXPA100 Amplifier and Tuner](./kxpa100-amplifier-control.md).
+
+The **OM Power Amplifier** uses a manual TCP address and port (default 10001).
+See [Using the OM Power amplifier](./amplifiers.md#using-the-om-power-amplifier)
+for controls, raw output and command recovery.
 
 ### Connecting automatically
 
@@ -258,6 +262,7 @@ device. All of these shortcuts ship without bindings.
 | VK3AMP Amplifier | TCP control, UDP telemetry | 5005 (UDP 5010) |
 | Elecraft KPA1500 | TCP or UDP | 1500 |
 | RF-KIT Amplifier | HTTP (REST/JSON) | 8080 |
+| OM Power Amplifier | Direct TCP, manual Remote Control Box address | 10001 |
 | LP-100A Meter | Serial (115200 8N1), a ser2net host in raw mode, or the radio's USB port (Radio USB) | 2000 |
 | LP-500/700 Meter | USB HID on this computer | — |
 

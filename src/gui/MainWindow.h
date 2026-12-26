@@ -105,6 +105,7 @@
 #include "models/Kxpa100Model.h"
 #include "core/Kpa1500Connection.h"
 #include "core/RfkitConnection.h"
+#include "core/OmPowerConnection.h"
 #include "core/DxccColorProvider.h"
 
 #include <QMainWindow>
@@ -1540,6 +1541,7 @@ private:
     QPointer<class AtuPreTuneDialog> m_kat500PreTuneDialog;
     Kpa500Connection  m_kpa500Conn;      // Elecraft KPA500 amplifier, serial or raw TCP
     RfkitConnection   m_rfkitConn;       // RF-KIT amplifier, REST/JSON over HTTP (default port 8080)
+    OmPowerConnection m_omPowerConn;
     MicrohamTrioModel m_trioModel;       // microHAM Trio antenna switch (web socket, port 80)
     class MicrohamTrioRadioLink* m_trioLink = nullptr;   // its ports in the antenna menus
     Kpa1500Connection m_kpa1500Conn;     // Elecraft KPA1500 amplifier, TCP or UDP on port 1500 (#4097)

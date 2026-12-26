@@ -1207,6 +1207,8 @@ set(CORE_SOURCES
     src/core/Kpa1500Discovery.cpp
     src/core/RfkitProtocol.cpp
     src/core/RfkitConnection.cpp
+    src/core/OmPowerProtocol.cpp
+    src/core/OmPowerConnection.cpp
     src/core/LpMeterProtocol.cpp
     src/core/LpMeterConnection.cpp
     src/core/Lp500Protocol.cpp
@@ -1590,6 +1592,7 @@ set(GUI_SOURCES
     src/gui/VkampApplet.cpp
     src/gui/Kpa1500Applet.cpp
     src/gui/RfkitApplet.cpp
+    src/gui/OmPowerApplet.cpp
     src/gui/LpMeterApplet.cpp
     src/gui/Lp500MeterApplet.cpp
     src/gui/Ctr2ProxyPanel.cpp

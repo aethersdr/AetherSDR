@@ -1,12 +1,12 @@
 ---
 title: "Amplifiers"
 slug: "/amplifiers"
-description: "AetherSDR controls several linear amplifiers directly, independent of the radio: the ACOM S-series, the SPE Expert 1.3K-FA / 1.5K-FA / 2K-FA and the original 1K-FA, the VK3AMP 600 / 1000 / 2000 W, the Elecraft KPA500 / KPA1500, and the RF-KIT."
+description: "AetherSDR controls several linear amplifiers directly, independent of the radio: the ACOM S-series, the SPE Expert 1.3K-FA / 1.5K-FA / 2K-FA and the original 1K-FA, the VK3AMP 600 / 1000 / 2000 W, the Elecraft KPA500 / KPA1500, RF-KIT and OM Power."
 ---
 
 AetherSDR controls several linear amplifiers directly, independent of the
 radio: the ACOM S-series, the SPE Expert 1.3K-FA / 1.5K-FA / 2K-FA and the
-original 1K-FA, the VK3AMP 600 / 1000 / 2000 W, the Elecraft KPA500 / KPA1500, and the RF-KIT. Each is configured in
+original 1K-FA, the VK3AMP 600 / 1000 / 2000 W, the Elecraft KPA500 / KPA1500, RF-KIT and OM Power. Each is configured in
 [Peripherals](./peripherals.md) and gets its own applet in the **Amplifiers** category. Any
 combination can be connected at once, alongside a PGXL.
 
@@ -557,6 +557,47 @@ The operational interface is shown but cannot be changed from AetherSDR:
 switching it could cut the amplifier off from the radio driving it. There is no
 network PTT.
 
+## Using the OM Power amplifier
+
+The OM Power applet connects directly to the OM Power Remote Control Box over
+TCP. The OM3500A has been tested by the contributor; OM2500A compatibility
+has not yet been verified.
+
+1. Open **Settings > Radio Setup... > Peripherals**.
+2. Choose **Add > OM Power Amplifier**.
+3. Enter the remote control box IP address or hostname and TCP port (default
+   **10001**), then click **Connect**.
+4. Open **OM POWER** from the **Amplifiers** applet category.
+
+The applet shows TCP connection status, drive power from the radio in watts,
+raw amplifier output (0-127), mode and fault status. Raw output is not a
+calibrated watt reading. `--` means data is unavailable; a last-known mode
+is not current telemetry. TCP ONLINE does not mean the amplifier is on.
+
+Use **POWER ON**, **POWER OFF**, **STANDBY**, **OPERATE** or **RESET FAULT**
+to request a change. The active colors reflect reported state, not the last
+button pressed. A flashing reset button indicates a latched fault. Commands
+are restricted by radio state and amplifier telemetry; they are unavailable
+while transmitting, tuning or when the radio state is unknown. Software
+checks do not replace an independent RF interlock or the manufacturer's
+operating instructions.
+
+Standby and Operate can make up to two bounded retries within the original
+ten-second response window when the required conditions remain valid. Power
+On, Power Off and Reset Fault are not automatically retried. Reconnection
+never replays an earlier command.
+
+If a command result is uncertain, independently check the actual amplifier
+state and follow **RECOVER / ACKNOWLEDGE COMMAND STATUS** when available.
+Some cases require reconnection and fresh telemetry before acknowledgement.
+Do not delete the recovery journal to bypass this check. Acknowledgement
+clears uncertainty, not the amplifier fault, and sends no device command.
+A power-off acknowledgement is not proof of physical shutdown.
+
+The applet's **Connect / Disconnect** button manages TCP only; disconnecting
+is not a power-off command. The Peripherals **Reconnect automatically** option
+retries the connection, not pending amplifier commands.
+
 ## Using the LP-100A wattmeter
 
 The TelePost LP-100A is a wattmeter, not an amplifier, but it is set up the
@@ -644,6 +685,7 @@ reading in its place.
 | VK3AMP Amplifier | Network only: TCP control, UDP telemetry | TCP 5005; UDP 5010 |
 | Elecraft KPA500 | Serial, or network through a raw TCP ser2net proxy | 4800 8N1; selectable locally, configured on the server for TCP; TCP 2000 |
 | Elecraft KPA1500 | Network only: TCP or UDP | TCP or UDP 1500 |
+| OM Power Amplifier | Direct TCP to Remote Control Box | TCP 10001 |
 | LP-100A Meter | Serial, network through a ser2net proxy in raw mode, or a FlexRadio's USB port | 115200 8N1; TCP 2000; poll 100 ms |
 | LP-500/700 Meter | USB HID on this computer | poll 100 ms |
 
