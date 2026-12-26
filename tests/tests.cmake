@@ -434,6 +434,13 @@ set_tests_properties(rtty_decoder_pcm_test PROPERTIES TIMEOUT 30)
 add_test(NAME rtty_decoder_pcm_fldigi_test COMMAND rtty_decoder_pcm_test fldigi)
 set_tests_properties(rtty_decoder_pcm_fldigi_test PROPERTIES TIMEOUT 120)
 
+# fldigi's RTTY modulator port: its tones, its framing and its echo, and read back by fldigi's receive
+# port, in memory. No radio, sound device or TX path (#7814).
+add_executable(fldigi_rtty_mod_test tests/fldigi_rtty_mod_test.cpp)
+target_link_libraries(fldigi_rtty_mod_test PRIVATE aethercore Qt6::Core)
+add_test(NAME fldigi_rtty_mod_test COMMAND fldigi_rtty_mod_test)
+set_tests_properties(fldigi_rtty_mod_test PROPERTIES TIMEOUT 60)
+
 # RTTY copy benchmark: replays a recording through a pane decoder (RttyRxModel).
 # not registered: opt-in benchmark that needs a user-supplied recording, given as a path at run time.
 add_executable(rtty_replay EXCLUDE_FROM_ALL tools/rtty_replay.cpp)
@@ -11317,6 +11324,20 @@ target_include_directories(transmit_services_test PRIVATE src tests)
 target_link_libraries(transmit_services_test PRIVATE aethercore Qt6::Core)
 add_test(NAME transmit_services_test COMMAND transmit_services_test)
 
+# RTTY transmit (#7814): the coordinator's RTTY activity through the real
+# RadioModel with an injected recording backend. Socket-free, no radio.
+add_executable(rtty_transmit_test tests/rtty_transmit_test.cpp)
+target_include_directories(rtty_transmit_test PRIVATE src tests)
+target_link_libraries(rtty_transmit_test PRIVATE aethercore Qt6::Core)
+add_test(NAME rtty_transmit_test COMMAND rtty_transmit_test)
+
+# The RTTY pane's transmit text and settings (#7814), read as the transmitter
+# reads them: order, echo, Stop, the idle limit, REV. No radio or audio device.
+add_executable(rtty_tx_stream_test tests/rtty_tx_stream_test.cpp)
+target_include_directories(rtty_tx_stream_test PRIVATE src tests)
+target_link_libraries(rtty_tx_stream_test PRIVATE aethercore Qt6::Core)
+add_test(NAME rtty_tx_stream_test COMMAND rtty_tx_stream_test)
+
 # A key objection (RFC #6237) at every key-on gate, never on an un-key, CW once
 # per message, VOX on, DVK, NAVTEX and the tuner's own autotune. An injected
 # backend records what is dispatched; no socket, no radio, no device.
@@ -14164,6 +14185,8 @@ set(AETHER_SETTINGS_CONSUMERS
     flex_cw_controls_test
     tune_inhibit_restore_test
     transmit_services_test
+    rtty_transmit_test
+    rtty_tx_stream_test
     key_objection_gate_test
     tx_audio_context_test
     backend_slice_lifecycle_test

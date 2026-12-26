@@ -93,7 +93,8 @@ TxCoordinator::Operation TxCoordinator::Operation::withKeyingPermit(std::functio
 
 TxCoordinator::Operation TxCoordinator::Operation::heldKeying() const
 {
-    return heldActivities(static_cast<unsigned>(Activity::Mox) | static_cast<unsigned>(Activity::CwPtt));
+    return heldActivities(static_cast<unsigned>(Activity::Mox) | static_cast<unsigned>(Activity::CwPtt)
+                          | static_cast<unsigned>(Activity::Rtty));
 }
 
 bool TxCoordinator::Operation::independent() const
@@ -841,7 +842,7 @@ TxCoordinator::Intent TxCoordinator::beginIntent(const Operation& operation,
     const unsigned activityBit = static_cast<unsigned>(activity);
     if (!onThread() || !m_active.sameOperation(operation)
         || m_active.m_state->cancelled.load(std::memory_order_acquire)
-        || activityBit == 0 || activityBit > static_cast<unsigned>(Activity::Navtex)
+        || activityBit == 0 || activityBit > static_cast<unsigned>(Activity::Rtty)
         || (activityBit & (activityBit - 1)) != 0) {
         return {};
     }

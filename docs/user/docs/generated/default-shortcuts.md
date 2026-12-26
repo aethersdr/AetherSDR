@@ -100,11 +100,15 @@ These are the actions you can bind in **Settings → Configure Shortcuts...**, w
 | TX Antenna 4 | `tx_antenna_4` |   |   |
 | Next TX Antenna | `tx_antenna_next` |   |   |
 | ATU Memories | `atu_memories_toggle` |   |   |
+| RTTY Stop | `rtty_tx_stop` |   |   |
+| RTTY Abort | `rtty_tx_abort` |   |   |
 | ACC TX Output | `tx_output_acc` |   |   |
 | TX1 Output | `tx_output_1` |   |   |
 | TX2 Output | `tx_output_2` |   |   |
 | TX3 Output | `tx_output_3` |   |   |
 | ATU Bypass | `atu_bypass` |   | Keys the transmitter |
+| RTTY Transmit | `rtty_tx` |   | Keys the transmitter |
+| RTTY Send | `rtty_send` |   | Keys the transmitter |
 
 ## CW
 

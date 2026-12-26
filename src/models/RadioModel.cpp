@@ -2697,6 +2697,11 @@ RadioModel::RadioModel(QObject* parent)
 
     m_transmitModel.setPttPreflight([this](TransmitModel::PttSource source) {
         m_keyObjectionPreflightGate.clear();
+        // Ahead of every refusal: a control that may not transmit itself still
+        // ends an RTTY over.
+        if (endRttyFor(m_keyDownRequest)) {
+            return rttyInterruptedMessage();
+        }
         if (QString message = localPttInterlockMessage(source); !message.isEmpty()) {
             return message;
         }
@@ -3041,10 +3046,10 @@ RadioModel::~RadioModel()
         if (activeTxActivities() & static_cast<unsigned>(TxActivity::Cwx)) {
             m_backend->abortCwText(m_txCoordinator.cleanupFence());
         }
-        // Still active: a MOX held through a controller copy that outlives the
+        // Still active: an RTTY over, a MOX held through a controller copy that outlives the
         // model (TxApplet keeps one), or one the reset above released whose
         // queued unkey has not completed. A second unkey is redundant, never a key.
-        if (activeTxActivities() & static_cast<unsigned>(TxActivity::Mox)) {
+        if (activeTxActivities() & kPttActivities) {
             m_backend->setKeying(false, m_txCoordinator.cleanupFence());
         }
     }
@@ -4078,6 +4083,15 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
                     }
                 }
             }
+        }
+        // A switch wired to the radio takes over from RTTY as any other transmit
+        // control does. The radio itself transmits until it is released.
+        if (d.source && RadioStatusOwnership::interlockHasHardwarePtt(*d.source) && stopRttyTransmit()) {
+            emitInterlockNotification(tr("The RTTY transmission was ended by the radio's PTT input."),
+                                      QStringLiteral("rtty-interrupted"));
+        }
+        if (d.state && !m_afterRtty.empty() && radioReceivingForTransmitDax()) {
+            runAfterRtty();
         }
         // Emit TX ownership state for title bar indicator
         // txOwnerChanged(otherIsTx, stationName) — true when ANOTHER client has TX
@@ -5835,7 +5849,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
     TxCoordinator::Intent intent;
     if (request && !tx) {
         const TxCoordinator::Intent bound = m_txCoordinator.requestIntent(*request);
-        if (!bound.isActivity(TxActivity::Mox)) {
+        if (!holdsPtt(bound)) {
             // No late-stop fallback here, unlike abortProducerPtt: a request
             // only goes stale through reset()/onDisconnected(), and both
             // acknowledge the stop and clear the keyed state, so a stale
@@ -5857,7 +5871,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
             // Compatible desktop contributors still share one actor. A
             // client's release ends only its contribution, never another's.
             endLocalTxActivity(intent);
-            m_txRequested = activeTxActivities() & static_cast<unsigned>(TxActivity::Mox);
+            m_txRequested = activeTxActivities() & kPttActivities;
             return true;
         }
     }
@@ -5865,7 +5879,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
         intent = m_localTxIntents.value(TxActivity::Mox);
         if (hasOtherPttHolds(m_txOperation, intent)) {
             endLocalTxActivity(intent);
-            m_txRequested = activeTxActivities() & static_cast<unsigned>(TxActivity::Mox);
+            m_txRequested = activeTxActivities() & kPttActivities;
             return true;
         }
     }
@@ -5907,7 +5921,9 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
             m_transmitModel.setTransmitting(false);
             return false;
         }
-        if (!beginTxActivity(TxActivity::Mox, request)) {
+        // An RTTY request was admitted as one by requestProducerPttOn().
+        const bool rtty = request && m_txCoordinator.requestIntent(*request).isActivity(TxActivity::Rtty);
+        if (!beginTxActivity(rtty ? TxActivity::Rtty : TxActivity::Mox, request)) {
             return false;
         }
         m_transmitModel.invalidatePttRelease();
@@ -10961,26 +10977,58 @@ SliceModel* RadioModel::receiveCommandSource() const
     return source;
 }
 
+void RadioModel::sendAfterWaitingChanges(SliceModel* source, std::function<void(SliceModel*)> send)
+{
+    if (!transmitSliceChanging()) {
+        send(source);
+        return;
+    }
+    m_refreshAfterRtty = true;
+    (void)afterRttyEnds([this, target = QPointer<SliceModel>(source), send = std::move(send)] {
+        if (target && m_backend && slice(target->sliceId()) == target) {
+            send(target);
+        }
+    }, {});
+}
+
 void RadioModel::dispatchSliceTune(const SliceTuneRequest& request)
 {
     if (SliceModel* source = receiveCommandSource()) {
-        if (!requestBackendSliceTune(source->sliceId(), request).isEmpty()) {
-            showLastReportedSliceFrequency(source);
-        }
+        sendAfterWaitingChanges(source, [this, request](SliceModel* target) {
+            if (!requestBackendSliceTune(target->sliceId(), request).isEmpty()) {
+                showLastReportedSliceFrequency(target);
+            }
+        });
     }
+}
+
+bool RadioModel::modeWaitsForRtty(const SliceModel* source, const QString& mode, std::function<void()> apply)
+{
+    const bool leavesRtty = source->isTxSlice() && mode != QLatin1String("RTTY");
+    return (leavesRtty || transmitSliceChanging())
+        && afterRttyEnds(std::move(apply), tr("The transmit slice changed to %1.").arg(mode));
 }
 
 void RadioModel::dispatchSliceMode(const QString& mode)
 {
     if (SliceModel* source = receiveCommandSource()) {
-        m_backend->setSliceMode(source->sliceId(), mode);
+        const auto apply = [this, target = QPointer<SliceModel>(source), mode] {
+            if (target && m_backend && slice(target->sliceId()) == target) {
+                m_backend->setSliceMode(target->sliceId(), mode);
+            }
+        };
+        if (!modeWaitsForRtty(source, mode, apply)) {
+            apply();
+        }
     }
 }
 
 void RadioModel::dispatchSliceFilter(const SliceFilterRequest& request)
 {
     if (SliceModel* source = receiveCommandSource()) {
-        m_backend->requestSliceFilter(source->sliceId(), request);
+        sendAfterWaitingChanges(source, [this, request](SliceModel* target) {
+            m_backend->requestSliceFilter(target->sliceId(), request);
+        });
     }
 }
 

@@ -1781,6 +1781,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/RttyTxModel.h": {
+  "tag": "universal",
+  "note": "The RTTY pane's transmitter (#7814): typed text and settings in, sent text and state out. Keys through RadioModel's producer request as the RTTY activity; route, modulator and pacing stay private. No widget or vendor dependency.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/DecoderAudioModel.h": {
   "tag": "mixed(flex)",
   "note": "Selected-receiver fixed24 decoder PCM and bounded delivery, independent of speaker controls. Native ingress uses normalized typed slice frames; the compatibility DAX lane uses RadioModel's existing stream and holder registry.",
@@ -1885,7 +1891,7 @@
  },
  "core/GeneratedAudioTransmitter.h": {
   "tag": "universal",
-  "note": "Keys the transmitter, paces one finite block of generated audio in real time and unkeys, over an abstract TxAudioRoute rather than any vendor stream class. Shared by the client-side voice keyer (RFC #4214); works over any radio's TX audio path, same precedent as core/ClientQuindarTone.h. Tagged universal on its surface, not its prose: the header names dax_tx three times, but only in comments explaining that a Flex route must create a stream before the keyed edge while HL2 and Icom bypass DAX entirely (txAudioBypassesDax, #4812) - the route abstraction exists precisely to keep that difference out of this class. No Flex type, verb or wire format appears in the interface; the vendor half lives in the route implementations.",
+  "note": "Keys the transmitter, paces generated audio in real time - one finite block, or a live source (GeneratedAudioSource, RFC #7814) until it ends - and unkeys, over an abstract TxAudioRoute rather than any vendor stream class. Shared by the client-side voice keyer (RFC #4214); works over any radio's TX audio path, same precedent as core/ClientQuindarTone.h. Tagged universal on its surface, not its prose: the header names dax_tx three times, but only in comments explaining that a Flex route must create a stream before the keyed edge while HL2 and Icom bypass DAX entirely (txAudioBypassesDax, #4812) - the route abstraction exists precisely to keep that difference out of this class. No Flex type, verb or wire format appears in the interface; the vendor half lives in the route implementations.",
   "split": "",
   "confidence": "high"
  },

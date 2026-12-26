@@ -4517,8 +4517,9 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     // routeRttyDecoderOutput() may already have selected this same applet,
     // and its unchanged-target fast path cannot restore a connection removed
     // by the bulk disconnect above. Every close must persist dismissal (#5353),
-    // every Mark and Shift choice must reach the slice (#7094, #6968), and every
-    // decoder choice and decoder setting must reach the decoder.
+    // every Mark and Shift choice must reach the slice (#7094, #6968), every
+    // decoder choice and decoder setting must reach the decoder, and Stop and
+    // Abort must reach the transmitter.
     connect(applet, &PanadapterApplet::rttyPanelCloseRequested,
             this, &MainWindow::onRttyPanelCloseRequested);
     connect(applet, &PanadapterApplet::rttyMarkHzChanged,
@@ -4531,6 +4532,13 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             this, &MainWindow::onRttyOptionsChanged);
     connect(applet, &PanadapterApplet::rttyModelActionRequested,
             this, &MainWindow::rttyRxModelAction);
+    connect(applet, &PanadapterApplet::rttyTxStartRequested, this, &MainWindow::onRttyTxStartRequested);
+    connect(applet, &PanadapterApplet::rttyTxStopRequested, this, &MainWindow::onRttyTxStopRequested);
+    connect(applet, &PanadapterApplet::rttyTxAbortRequested, this, &MainWindow::onRttyTxAbortRequested);
+    connect(applet, &PanadapterApplet::rttyTxTyped, this, &MainWindow::onRttyTxTyped);
+    connect(applet, &PanadapterApplet::rttyTxBackspace, this, &MainWindow::onRttyTxBackspace);
+    connect(applet, &PanadapterApplet::rttyTxTextReplaced, this, &MainWindow::onRttyTxTextReplaced);
+    connect(applet, &PanadapterApplet::rttyTxConfigChanged, this, &MainWindow::onRttyTxConfigChanged);
     // A callsign picked in the CW text becomes the DX call for CWX macros.
     connect(applet, &PanadapterApplet::cwCallsignPicked, this,
             [this](const QString& call) { m_radioModel.cwxModel().setDxCall(call); });

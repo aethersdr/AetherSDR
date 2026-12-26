@@ -379,6 +379,11 @@ void testDaxTxPolicy()
     check(daxTxRequestReasonName(DaxTxRequestReason::ClientVoiceKeyerTx)
               == QStringLiteral("client_voice_keyer_tx"),
           "client voice keyer reason has its own log name");
+    DaxTxPolicyContext windowsRtty = windowsExternalRoute;
+    windowsRtty.reason = DaxTxRequestReason::RttyTx;
+    check(evaluateDaxTxPolicy(windowsRtty).allowed
+              && daxTxRequestReasonName(DaxTxRequestReason::RttyTx) == QStringLiteral("rtty_tx"),
+          "RTTY transmit creates its own dax_tx stream independently of DAX2 (#7814)");
 }
 
 void testUdpRegistrationPolicy()
