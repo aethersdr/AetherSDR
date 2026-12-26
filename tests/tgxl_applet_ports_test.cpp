@@ -20,6 +20,8 @@
 // path needs a live socket, and its source cell goes through the same
 // setSourceVisible pinned in tgxl_panel_widgets_test.
 
+#include "TestSettingsProfile.h"
+#include "core/AppSettings.h"
 #include "gui/AccessoryPanelWidgets.h"
 #include "gui/TunerApplet.h"
 #include "models/TunerModel.h"
@@ -27,6 +29,7 @@
 #include "core/backends/TunerDelta.h"
 
 #include <QAccessible>
+#include <QAction>
 #include <QApplication>
 #include <QDeadlineTimer>
 #include <QLabel>
@@ -48,6 +51,10 @@ struct PeripheralConnectionTestAccess {
     {
         connection.onConnected();
         connection.processBytes("V1.2.17\n");
+    }
+    static void receive(TgxlConnection& connection, const QByteArray& bytes)
+    {
+        connection.processBytes(bytes);
     }
     static void close(TgxlConnection& connection) { connection.onDisconnected(); }
 };
@@ -208,7 +215,9 @@ void testDirectLossAnnouncement()
 
 int main(int argc, char** argv)
 {
+    TestSettingsProfile settingsProfile(QStringLiteral("tgxl_applet_ports_test"));
     QApplication app(argc, argv);
+    AppSettings::instance().load();
 
     testDirectLossAnnouncement();
 
@@ -365,6 +374,99 @@ int main(int argc, char** argv)
             CHECK(refusals == 1);
         }
         CHECK(sent == 0);   // nothing relayed on any of them
+    }
+
+    // ── Direct non-Flex (CAT/CI-V) port display & opt-in tune carrier ────
+    {
+        TgxlConnection directLink;
+        PeripheralConnectionTestAccess::injectTransport(directLink);
+        TunerModel directModel;
+        directModel.setDirectConnection(&directLink);
+        directLink.connectToTgxl(QStringLiteral("192.0.2.2"), 9010);
+        PeripheralConnectionTestAccess::finishHandshake(directLink);
+
+        TunerApplet directApplet;
+        directApplet.setTunerModel(&directModel);
+        directApplet.setFloating(true);
+        directApplet.resize(420, 360);
+        directApplet.show();
+        settle();
+
+        // Feed a direct status frame with CAT/CI-V tracking (modeA=2, 40m) and
+        // a stale Flex nickname in flexA. Port A must show 7.185.500 and 40m
+        // without leaking the stale Flex name; Port B stays N/A.
+        PeripheralConnectionTestAccess::receive(directLink,
+            "S10|status fwd=21.42 peak=21.42 max=0.00 swr=-60.0000 "
+            "pttA=0 bandA=4 modeA=2 flexA=FLEX-8600 freqA=7185.500 "
+            "bypassA=0 bypassRxA=0 antA=0 "
+            "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
+            "bypassB=0 bypassRxB=0 antB=0 "
+            "state=1 active=1 tuning=0 bypass=0 ag=0 "
+            "relayC1=0 relayL=0 relayC2=0\n");
+        settle();
+
+        const auto directRows = directApplet.findChildren<AccessoryPortRow*>();
+        CHECK(directRows.size() == 2);
+        if (directRows.size() == 2) {
+            CHECK(rowShowsVisible(directRows.at(0), QStringLiteral("7.185.500")));
+            CHECK(rowShowsVisible(directRows.at(0), QStringLiteral("40m")));
+            CHECK(!rowShowsVisible(directRows.at(0), QStringLiteral("FLEX-8600")));
+            CHECK(!rowShowsVisible(directRows.at(1), QStringLiteral("FLEX-8600")));
+            CHECK(rowShowsVisible(directRows.at(1), QStringLiteral("N/A")));
+        }
+
+        // Opt-in tune carrier defaults to off (zero impact on existing users).
+        QAction* carrierAction = directApplet.findChild<QAction*>(QStringLiteral("tunerSupplyTuneCarrier"));
+        CHECK(carrierAction != nullptr);
+        if (carrierAction) {
+            CHECK(!carrierAction->isChecked());
+            CHECK(carrierAction->isEnabled());
+            CHECK(!directApplet.supplyTuneCarrier());
+            CHECK(!directApplet.usesCarrierTune());
+
+            int carrierStarts = 0;
+            int carrierCancels = 0;
+            QObject::connect(&directApplet, &TunerApplet::carrierTuneRequested,
+                             &directApplet, [&carrierStarts]() { ++carrierStarts; });
+            QObject::connect(&directApplet, &TunerApplet::carrierTuneCancelRequested,
+                             &directApplet, [&carrierCancels]() { ++carrierCancels; });
+
+            // With opt-in OFF, clicking TUNE does not request a radio carrier.
+            QPushButton* tuneBtn = keyReading(&directApplet, QStringLiteral("TUNE"));
+            CHECK(tuneBtn != nullptr);
+            if (tuneBtn) {
+                tuneBtn->click();
+                CHECK(carrierStarts == 0);
+            }
+
+            // Enabling opt-in routes direct-only TUNE clicks through carrierTuneRequested.
+            carrierAction->trigger();
+            CHECK(carrierAction->isChecked());
+            CHECK(directApplet.supplyTuneCarrier());
+            CHECK(directApplet.usesCarrierTune());
+            if (tuneBtn) {
+                tuneBtn->click();
+                CHECK(carrierStarts == 1);
+            }
+
+            // While the carrier controller is active, TUNE reads STOP and cancels.
+            directApplet.setCarrierTuneActive(true);
+            CHECK(keyReading(&directApplet, QStringLiteral("STOP")) != nullptr);
+            if (QPushButton* stopBtn = keyReading(&directApplet, QStringLiteral("STOP"))) {
+                stopBtn->click();
+                CHECK(carrierCancels == 1);
+            }
+            directApplet.setCarrierTuneActive(false);
+            CHECK(keyReading(&directApplet, QStringLiteral("TUNE")) != nullptr);
+
+            // When a FlexRadio relay handle is present, the option is disabled
+            // with an explicit reason and never activates carrier tune.
+            directModel.setHandle(QStringLiteral("0x2000"));
+            settle();
+            CHECK(!carrierAction->isEnabled());
+            CHECK(!carrierAction->statusTip().isEmpty());
+            CHECK(!directApplet.usesCarrierTune());
+        }
     }
 
     if (g_failures == 0) {
