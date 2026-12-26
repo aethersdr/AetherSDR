@@ -687,6 +687,7 @@ void IcomCivBackend::publishDualReceiver(int receiver)
     if (state.modeKnown) {
         const std::string mode = modeToNeutral(state.mode, state.data != 0);
         delta.mode = QString::fromStdString(mode);
+        delta.hardwareDataMode = static_cast<int>(state.data);
         const std::string ladder = filterMode(state.mode, state.data != 0);
         if (state.widthHz > 0) {
             const auto edges = passbandFromWidthAndPbt(passbandCentreHz(ladder, state.widthHz),

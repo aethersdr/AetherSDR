@@ -477,6 +477,62 @@ int main()
               "two different answers are neither");
     }
 
+    // ---- tune proof: passband geometry, transitions, DATA separation, squelch ----
+    {
+        using G = PassbandGeometry;
+        check(classifyPassbandGeometry("USB", 100, 2900) == G::Valid, "USB positive passband");
+        check(classifyPassbandGeometry("USB", -300, 3300) == G::Valid,
+              "wide 3.6 kHz USB passband centered at +1500 Hz is valid");
+        check(classifyPassbandGeometry("USB", -2900, -100) == G::InvertedSideband,
+              "USB negative passband is inverted");
+        check(classifyPassbandGeometry("LSB", -2900, -100) == G::Valid, "LSB negative passband");
+        check(classifyPassbandGeometry("LSB", -3300, 300) == G::Valid,
+              "wide 3.6 kHz LSB passband centered at -1500 Hz is valid");
+        check(classifyPassbandGeometry("LSB", 100, 2900) == G::InvertedSideband,
+              "LSB positive passband is inverted");
+        check(classifyPassbandGeometry("DIGU", 150, 3000) == G::Valid, "DIGU positive passband");
+        check(classifyPassbandGeometry("DIGL", -3000, -150) == G::Valid, "DIGL negative passband");
+        check(classifyPassbandGeometry("AM", -3000, 3000) == G::Valid, "AM straddles carrier");
+        check(classifyPassbandGeometry("DAM", -3000, 3000) == G::Valid, "DAM straddles carrier");
+        check(classifyPassbandGeometry("DAM", 100, 2900) == G::MissingCarrierStraddle,
+              "one-sided DAM fails carrier-straddle check");
+        check(classifyPassbandGeometry("DFM", -5000, 5000) == G::Valid, "DFM straddles carrier");
+        check(classifyPassbandGeometry("DFM", 100, 2900) == G::MissingCarrierStraddle,
+              "one-sided DFM fails carrier-straddle check");
+        check(classifyPassbandGeometry("WFM", -100000, 100000) == G::Valid, "WFM wideband");
+        check(classifyPassbandGeometry("WFM", -3000, 3000) == G::UnexpectedWidth,
+              "narrow WFM is flagged");
+        check(classifyPassbandGeometry("CW", -250, 250) == G::Valid, "carrier-centered CW");
+        check(classifyPassbandGeometry("CWL", -250, 250) == G::Valid, "carrier-centered CWL");
+        check(classifyPassbandGeometry("USB", 500, 500) == G::NonPositiveWidth,
+              "zero-width passband rejected");
+
+        using D = DataModeSeparation;
+        check(classifyDataModePair(std::nullopt, 1) == D::Unobserved, "missing hwData is unobserved");
+        check(classifyDataModePair(0, 1) == D::Separated, "voice=0 data=1 is separated");
+        check(classifyDataModePair(0, 2) == D::Separated, "voice=0 data=D2 is separated");
+        check(classifyDataModePair(0, 0) == D::Identical, "both 0 is identical");
+        check(classifyDataModePair(1, 1) == D::Identical, "both 1 is identical");
+        check(classifyDataModePair(1, 0) == D::VoiceHasData, "voice=1 data=0 flagged");
+
+        using T = PassbandTransitionResult;
+        check(classifyPassbandTransition("DIGU", -250, 250, 150, 3000, true, false, false) == T::Valid,
+              "CW->DIGU widened cleanly");
+        check(classifyPassbandTransition("DIGU", -250, 250, 100, 500, true, false, false) == T::DidNotWiden,
+              "CW->DIGU sticky narrow window caught");
+        check(classifyPassbandTransition("LSB", 100, 2900, -2900, -100, false, true, false) == T::Valid,
+              "USB->LSB flipped polarity");
+        check(classifyPassbandTransition("AM", 100, 2900, -3000, 3000, false, false, true) == T::Valid,
+              "USB->AM straddled carrier");
+
+        using S = SquelchConsistency;
+        check(classifySquelchTransition(true, false, true) == S::Consistent, "squelch stayed off");
+        check(classifySquelchTransition(true, true, true) == S::UnexpectedActivation,
+              "squelch turning on from off caught");
+        check(classifySquelchTransition(true, false, false) == S::PolicyDisagreement,
+              "policy disagreement caught");
+    }
+
     if (g_failures == 0)
         std::fprintf(stderr, "radio_certification_math_test: all checks passed\n");
     return g_failures == 0 ? 0 : 1;

@@ -41,8 +41,9 @@ public:
     void setExtendedMode(bool on) { m_extended = on; }
     bool extendedMode() const     { return m_extended; }
 
-    // Filter edges for a rigctld passband width in the slice's mode.
+    // Filter edges and Hamlib mode spelling for a slice mode.
     static std::pair<int, int> passbandEdges(const QString& mode, int passband);
+    static QString smartsdrToHamlib(const QString& mode);
 
 private:
     QString handleLineImpl(const QString& line);
@@ -146,7 +147,6 @@ private:
     QString rprt(int code) const;
 
     // Mode conversion tables
-    static QString smartsdrToHamlib(const QString& mode);
     static QString hamlibToSmartSDR(const QString& mode);
     static int     hamlibModeFlag(const QString& mode);
 
