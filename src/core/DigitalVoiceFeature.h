@@ -27,9 +27,15 @@ inline QStringList filterUnavailableDigitalVoiceModes(QStringList modes)
     modes = filteredModes;
 
     if constexpr (!kLocalDigitalVoiceWaveformAvailable) {
+        // Only the modes that actually NEED the helper. The test used to be
+        // "is it a digital-voice mode", which was the same thing while D-STAR
+        // was the only one — and would silently strip RAD2, whose codec is
+        // in-process, out of every mode list on a build without the helper.
         for (const DigitalVoiceModeDescriptor& mode
              : DigitalVoiceModeRegistry::supportedModes()) {
-            modes.removeAll(mode.radioMode);
+            if (mode.requiresLocalHelper) {
+                modes.removeAll(mode.radioMode);
+            }
         }
     }
     return modes;
@@ -46,23 +52,49 @@ inline QStringList modeActionModes()
 }
 
 // Whether a slice can be put in radioMode right now. A digital-voice mode is
-// accepted only while its local helper runs: SliceModel::setMode() is refused
-// by DigitalVoiceModeRegistry::transferSlice() otherwise and the slice keeps
-// its mode. Every other mode is left to the radio.
+// accepted only while it runs (D-STAR's helper, RAD2's registration):
+// SliceModel::setMode() is refused by DigitalVoiceModeRegistry::transferSlice()
+// otherwise and the slice keeps its mode. Every other mode is left to the radio.
 inline bool digitalVoiceModeSelectable(const QString& radioMode)
 {
     const std::optional<DigitalVoiceModeId> id =
         DigitalVoiceModeRegistry::modeForRadioMode(radioMode);
     if (!id.has_value()) {
-        return true;
+        // An old quick-mode button (see quickModeAssignment()), not a mode the
+        // radio knows.
+        return radioMode != QLatin1String("RADE");
     }
-    if constexpr (!kLocalDigitalVoiceWaveformAvailable) {
+    if (!kLocalDigitalVoiceWaveformAvailable
+        && DigitalVoiceModeRegistry::descriptor(id.value()).requiresLocalHelper) {
         return false;
-    } else {
-        const std::optional<DigitalVoiceModeId> active =
-            DigitalVoiceModeRegistry::instance().activeMode();
-        return active.has_value() && active.value() == id.value();
     }
+    return DigitalVoiceModeRegistry::instance().isModeActive(id.value());
+}
+
+// A VFO quick-mode button's saved assignment. "RADE" was V1's button, which RAD2
+// replaces. A build without RAD2 keeps it, and the button then does nothing.
+inline QString quickModeAssignment(const QString& saved)
+{
+#ifdef AETHER_ENABLE_RADE_V2
+    if (saved == QLatin1String("RADE")) {
+        return DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::RadeV2).radioMode;
+    }
+#endif
+    return saved;
+}
+
+// What a quick-mode button can be assigned: RAD2 only while the radio offers it.
+inline QStringList quickModeChoices()
+{
+    QStringList modes = filterUnavailableDigitalVoiceModes(
+        {"USB", "LSB", "SSB", "CW", "AM", "SAM",
+         "FM", "NFM", "DFM", "DSTR", "RTTY", "DIGU", "DIGL", "DIG"});
+#ifdef AETHER_ENABLE_RADE_V2
+    const QString rad2 =
+        DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::RadeV2).radioMode;
+    if (digitalVoiceModeSelectable(rad2)) { modes.append(rad2); }
+#endif
+    return modes;
 }
 
 // Modes a radio-side waveform provides (the FreeDV waveform on a Flex). A

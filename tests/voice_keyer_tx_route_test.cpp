@@ -44,11 +44,14 @@ class KeyingBackend final : public IRadioBackend {
 public:
     QStringList commands;
     bool connected{true};
+    bool losesDaxOnKey{false};   // audio permission is gone once the key is up
+    bool daxStreams{false};
     RadioCapabilities capabilities() const override
     {
         RadioCapabilities caps;
         caps.canTransmit = true;
         caps.hostModulates = true;   // no DAX stream to wait for
+        caps.hasDaxStreams = daxStreams;
         return caps;
     }
     bool isConnected() const override { return connected; }
@@ -60,7 +63,10 @@ public:
     void setSliceAgc(int, const QString&, int) override {}
     void setPanCenter(const QString&, double, PanCenterIntent) override {}
     void setKeying(bool on, const TxCoordinator::Operation&, const TxCoordinator::Completion&) override
-    { commands << (on ? "mox:on" : "mox:off"); }
+    {
+        commands << (on ? "mox:on" : "mox:off");
+        daxStreams = daxStreams || (on && losesDaxOnKey);
+    }
     void setAtu(bool, const TxCoordinator::Operation&, const TxCoordinator::Completion&) override {}
     void setTune(bool, int, const TxCoordinator::Operation&, const TxCoordinator::Completion&) override {}
     void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
@@ -206,6 +212,25 @@ int main(int argc, char** argv)
                admitted && !keyed && !backend->commands.contains(QStringLiteral("mox:on"))
                    && VoiceKeyerTxRouteTestAccess::activeTxActivities(radio) == 0,
                backend->commands.join(',').toStdString());
+    }
+
+    // Keyed, but audio permission is lost while keying. Nothing was said, so the
+    // unkey must not wait in the PTT-off hook, where RADE holds it for its
+    // end-of-over (RFC #8112).
+    {
+        RadioModel radio;
+        KeyingBackend* backend = installKeyingBackend(radio);
+        backend->losesDaxOnKey = true;
+        int held = 0;
+        radio.transmitModel().setPttOffHook([&held](TransmitModel::PttRelease) { ++held; });
+        VoiceKeyerTxRoute route(radio, nullptr);
+        const bool admitted = route.admitOperation();
+        const bool keyed = route.keyOn();
+        report("key_without_audio_permission_unkeys_at_once",
+               admitted && !keyed && held == 0
+                   && backend->commands == QStringList({"mox:on", "mox:off"})
+                   && VoiceKeyerTxRouteTestAccess::activeTxActivities(radio) == 0,
+               QString("%1 held=%2").arg(backend->commands.join(',')).arg(held).toStdString());
     }
 
     // An origin that is already gone is not admitted at all.

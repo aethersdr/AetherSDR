@@ -341,12 +341,13 @@ public:
     // for non-split slices, both-sides for split pairs (#2761).
     bool onLeft() const { return m_lastOnLeft; }
 
-#ifdef HAVE_RADE
+// Display only. The label says whose status it is: RAD2, or the FreeDV waveform
+// running on the radio.
+#ifdef HAVE_RADE_V2
     void setRadeActive(bool on, const QString& label = QStringLiteral("RADE"));
     void setRadeSynced(bool synced);
     void setRadeSnr(float snrDb);
     void setRadeFreqOffset(float hz);
-    void setRadeCallsign(const QString& callsign);
 #endif
 
 Q_SIGNALS:
@@ -357,9 +358,6 @@ Q_SIGNALS:
     void lockToggled(bool locked);
     // Client-side DSP signals deleted with the buttons — overlay menu
     // and AetherDSP applet handle those toggles directly now.
-#ifdef HAVE_RADE
-    void radeActivated(bool on, int sliceId);
-#endif
     void recordToggled(bool on);
     void playToggled(bool on);
     void aetherDspRequested();     // user clicked the ADSP button on the DSP tab
@@ -910,10 +908,9 @@ private:
     // DAX tab
     QComboBox* m_daxCmb{nullptr};
 
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
     QLabel*  m_radeStatusLabel{nullptr};   // freq row: "RADE ●" badge only
-    QWidget* m_radeInfoRow{nullptr};        // info row: callsign + SNR + offset
-    QLabel*  m_radeCallsignLabel{nullptr};  // hidden until EOO received
+    QWidget* m_radeInfoRow{nullptr};        // info row: SNR + offset
     QLabel*  m_radeSnrLabel{nullptr};       // "12dB" or "---"
     QLabel*  m_radeOffsetLabel{nullptr};    // "+125Hz" — hidden when no data
     bool     m_radeActive{false};

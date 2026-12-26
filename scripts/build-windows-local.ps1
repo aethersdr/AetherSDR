@@ -125,8 +125,11 @@ if ($LASTEXITCODE -ne 0) { throw "configure failed" }
 #    No ggml-vulkan isolation / -j2 needed here -- that was a CI-runner workaround.
 # ---------------------------------------------------------------------------
 Write-Host "== Build (opus, then full -j$Jobs) ==" -ForegroundColor Cyan
-cmake --build build --target build_opus -j $Jobs
-if ($LASTEXITCODE -ne 0) { throw "opus build failed" }
+# Opus is vendored only with RADE V2: an ENABLE_RADE_V2=OFF tree has no build_opus.
+if (Select-String -Quiet -Path "build\CMakeCache.txt" -Pattern '^ENABLE_RADE_V2:BOOL=ON') {
+    cmake --build build --target build_opus -j $Jobs
+    if ($LASTEXITCODE -ne 0) { throw "opus build failed" }
+}
 cmake --build build -j $Jobs
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 

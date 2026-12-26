@@ -925,6 +925,7 @@ void RadioModel::setupBackend(const QString& family)
         m_lastSpectrumMs = QDateTime::currentMSecsSinceEpoch();
     });
     wireBackendPcm();
+    wireBackendWaveformSessions();
 
     // Pick the one producer for the normalized RX-audio bus. Done here, once
     // per backend, so every consumer of rxDemodAudioReady is family-blind and
@@ -1290,7 +1291,7 @@ void RadioModel::setupBackend(const QString& family)
 
     // Centralized DAX RX channel ownership (#3305): PanadapterStream decides
     // WHEN a dax_rx stream must exist (refcounted acquire/release from the
-    // bridge/TCI/RADE); RadioModel is the command plane that makes it so.
+    // bridge/TCI); RadioModel is the command plane that makes it so.
     if (m_panStream)
     connect(m_panStream, &PanadapterStream::daxStreamCreateNeeded,
             this, [this, generation](int ch) {
@@ -2242,6 +2243,10 @@ RadioModel::RadioModel(QObject* parent)
     connect(this, &RadioModel::sliceRemoved, this, &RadioModel::updateAtuAvailability);
     connect(this, &RadioModel::capabilitiesChanged, this, &RadioModel::updateAtuAvailability);
     qRegisterMetaType<PcmFrame>();
+    qRegisterMetaType<WaveformSessionEvent>();
+    qRegisterMetaType<WaveformRxBlock>();
+    qRegisterMetaType<WaveformTxState>();
+    qRegisterMetaType<WaveformAudioPath>();
     qRegisterMetaType<ParsedMessage>();
     qRegisterMetaType<FirmwareUpdateStatus>();
     qRegisterMetaType<TxBandDelta>();
@@ -3933,8 +3938,7 @@ QString RadioModel::localPttInterlockMessage(TransmitModel::PttSource source) co
                               || source == TransmitModel::PttSource::Dax
                               || source == TransmitModel::PttSource::Cat
                               || source == TransmitModel::PttSource::Wspr
-                              || (source == TransmitModel::PttSource::Mox && moxKeysRadioDax())
-                              || s->sliceId() == m_digitalVoiceTxSliceId);
+                              || (source == TransmitModel::PttSource::Mox && moxKeysRadioDax()));
     if (!nonVoiceSource
         && (mode == QStringLiteral("DIGU") || mode == QStringLiteral("DIGL"))) {
         return QStringLiteral("You cannot transmit voice in DIGU/DIGL mode.");
@@ -4046,6 +4050,7 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
                 m_transmitModel.isTuning(), m_lastInterlockSource, m_transmitModel.voxEnable());
             reconcileInterlockTx(m_transmitModel, m_txAudioGate, m_cwxActive, state, keepLocalTx,
                                  [this](bool on) { emit txAudioGateChanged(on); });
+            if (m_txOwnedByUs) { emit ownInterlockStateReported(state); }
 
             // Clear persisted PTT source once interlock confirms we're fully
             // out of TX, so a stale hardware-PTT source can't outlive the
@@ -4139,8 +4144,7 @@ QString RadioModel::radioInterlockNotificationMessage(const QString& reason, con
                  || m_interlockNotificationSource == TransmitModel::PttSource::Cat
                  || m_interlockNotificationSource == TransmitModel::PttSource::Wspr
                  || (m_interlockNotificationSource == TransmitModel::PttSource::Mox
-                     && moxKeysRadioDax())
-                 || s->sliceId() == m_digitalVoiceTxSliceId);
+                     && moxKeysRadioDax()));
             if (!nonVoiceSource
                 && (mode == QStringLiteral("DIGU") || mode == QStringLiteral("DIGL"))) {
                 return withDebugName(
@@ -6091,11 +6095,6 @@ void RadioModel::updateOperatorTransmit()
     emit operatorTransmitChanged(op);
 }
 
-void RadioModel::setDigitalVoiceTxSlice(int sliceId)
-{
-    m_digitalVoiceTxSliceId = sliceId;
-}
-
 void RadioModel::scheduleDStarRuntimeConfiguration()
 {
     m_dstarRuntimeConfigurationPending = true;
@@ -6114,16 +6113,13 @@ void RadioModel::applyPendingDStarRuntimeConfiguration()
 
     const DigitalVoiceWaveformProcess& process =
         DigitalVoiceWaveformProcess::instance();
-    const std::optional<DigitalVoiceModeId> activeMode =
-        DigitalVoiceModeRegistry::instance().activeMode();
     if (process.state() != DigitalVoiceWaveformProcess::State::Running
-        || !process.registrationVerified()
-        || !activeMode.has_value()
-        || activeMode.value() != DigitalVoiceModeId::DStar) {
+        || !process.registrationVerified()) {
         return;
     }
 
-    const int sliceId = DigitalVoiceModeRegistry::instance().activeSliceId();
+    const int sliceId =
+        DigitalVoiceModeRegistry::instance().activeSliceId(DigitalVoiceModeId::DStar);
     if (sliceId < 0) {
         return;
     }
@@ -6151,21 +6147,20 @@ void RadioModel::applyPendingDStarRuntimeConfiguration()
 
 void RadioModel::syncDigitalVoiceTxSelection(bool force)
 {
+    // tx_select is the D-STAR helper's command: only a D-STAR slice sends it,
+    // never one RAD2 holds while the helper happens to be running.
     DigitalVoiceWaveformProcess& process = DigitalVoiceWaveformProcess::instance();
-    const std::optional<DigitalVoiceModeId> activeMode =
-        DigitalVoiceModeRegistry::instance().activeMode();
     if (!isConnected()
         || process.state() != DigitalVoiceWaveformProcess::State::Running
-        || !process.registrationVerified()
-        || !activeMode.has_value()) {
+        || !process.registrationVerified()) {
         m_lastDigitalVoiceTxSelectionKey.clear();
         return;
     }
 
     const DigitalVoiceModeDescriptor& descriptor =
-        DigitalVoiceModeRegistry::descriptor(activeMode.value());
+        DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::DStar);
     const int controlledSliceId =
-        DigitalVoiceModeRegistry::instance().activeSliceId();
+        DigitalVoiceModeRegistry::instance().activeSliceId(DigitalVoiceModeId::DStar);
     SliceModel* commandSlice = controlledSliceId >= 0
         ? slice(controlledSliceId)
         : nullptr;
@@ -9147,7 +9142,6 @@ void RadioModel::onDisconnected()
     m_lastInterlockNotificationMs = 0;
     m_interlockNotificationArmedUntilMs = 0;
     m_interlockNotificationSource = TransmitModel::PttSource::Mox;
-    m_digitalVoiceTxSliceId = -1;
     m_lastDigitalVoiceTxSelectionKey.clear();
     if (m_txAudioGate) {
         m_txAudioGate = false;
@@ -11497,6 +11491,7 @@ void RadioModel::setBackendForTest(std::unique_ptr<IRadioBackend> backend,
     m_panStream = panStream;
     m_family = family;
     wireBackendPcm();
+    wireBackendWaveformSessions();
     wireRxDemodAudioBus();
     wireBackendReceiverState();
     wireBackendMemories();

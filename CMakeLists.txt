@@ -126,9 +126,19 @@ option(REQUIRE_KEYCHAIN "Fail if Qt6Keychain is not found (use for release build
 option(REQUIRE_ASR_ONNX "Fail if ONNX Runtime is not found (Silero VAD + speaker labeling + signal classifier; use for release builds)" OFF)
 option(REQUIRE_ASR_GPU "Fail if no ASR GPU backend (Vulkan/Metal) is enabled (use for release builds)" OFF)
 option(REQUIRE_ASR_SHERPA "Fail if sherpa-onnx is not found (non-whisper ASR backend; use for release builds)" OFF)
-option(ENABLE_RADE "Build with RADE digital voice support (uses vendored Opus snapshot)" ON)
 option(ENABLE_DSTAR "Build the local D-STAR waveform helper (vendored smartsdr-dsp/ThumbDV)" ON)
 option(ENABLE_DATA2G "Build the Data2G HF data modem core (vendored, receive-only monitor; RFC #7159)" ON)
+# RADE V2 as an in-process Flex waveform (docs/architecture/rade-v2-waveform-design.md).
+# OFF builds without RADE, and with the system Opus instead of the vendored one.
+option(ENABLE_RADE_V2 "Build the RADE V2 codec and offer RAD2 on radios that host client waveforms" ON)
+# Bench WAV taps along the RAD2 chain (src/core/RadeV2Tap.h). Options rather
+# than raw -D flags because a hand-passed compile definition is easy to miss and
+# fails SILENTLY: you get a perfectly normal binary that taps nothing, and the
+# only symptom is an empty output directory after a transmission you cannot
+# repeat. That happened once already.
+option(ENABLE_RADE_V2_TAP    "Bench WAV taps on the RAD2 TRANSMIT chain (tx1-tx5)" OFF)
+option(ENABLE_RADE_V2_TAP_RX "Bench WAV taps on the RAD2 RECEIVE chain (rx1-rx4). Separate from the TX set: RX is the direction that accumulates without a natural end" OFF)
+set(RADE_V2_TAP_DIR "" CACHE STRING "Where RAD2 tap WAVs are written (default: the process working directory; also overridable at run time with AETHER_RADE_V2_TAP_DIR)")
 option(AETHER_GPU_SPECTRUM "Enable QRhi GPU spectrum rendering" ON)
 option(ENABLE_SPECBLEACH "Enable NR4 spectral bleach noise reduction" ON)
 option(ENABLE_DFNR "Enable DFNR DeepFilterNet3 noise reduction" ON)
@@ -553,86 +563,352 @@ if(NOT FFTW3_FOUND)
         "macOS: brew install fftw; Windows: run scripts/setup/setup-fftw.ps1.")
 endif()
 
-# Bundled RADE (BSD-2) — FreeDV Radio Autoencoder digital voice codec
-# Opus (with FARGAN/LPCNet) is built from a vendored local snapshot via ExternalProject
-set(RADE_DIR ${CMAKE_SOURCE_DIR}/third_party/radae)
-option(RADE_WAV_TAP "Write diagnostic WAV files at RADE TX tap points (Taps A/B/D/E/F) for offline demod analysis" OFF)
-if(ENABLE_RADE AND EXISTS "${RADE_DIR}/src/rade_api.h")
-    # macOS universal binary: build Opus for both architectures
-    if(APPLE AND CMAKE_OSX_ARCHITECTURES MATCHES "x86_64.*arm64|arm64.*x86_64")
-        set(BUILD_OSX_UNIVERSAL ON)
+# RADE V1 and its options are gone. Say so once to a build tree that still has
+# them, then forget them.
+foreach(_removed_option IN ITEMS ENABLE_RADE RADE_WAV_TAP RADE_TAP_DIR)
+    if(DEFINED CACHE{${_removed_option}})
+        message(STATUS
+            "${_removed_option} no longer exists: RADE V1 was removed. "
+            "RADE V2 is controlled by ENABLE_RADE_V2.")
+        unset(${_removed_option} CACHE)
     endif()
-    include(${RADE_DIR}/cmake/BuildOpus.cmake)
+endforeach()
+
+# ─── RADE V2 (freedv/rade_c@main) ─────────────────────────────────────────
+# Unified V1+V2 library; V2 is selected at runtime with RADE_MODE_V2 (0x10).
+# See third_party/radae_v2/AETHER_VENDORING.md for provenance and local deltas.
+set(RADE_V2_DIR ${CMAKE_SOURCE_DIR}/third_party/radae_v2)
+set(RADE_V2_FOUND FALSE)
+set(RADE_SOURCES "")
+if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
+    # A universal compile is ONE clang invocation carrying two -arch flags and ONE
+    # include path, while Opus generates a different config.h, with different arch
+    # macros, for each architecture. No single directory serves both, so this would
+    # need per-architecture compilation of the RADE sources, not a wider include
+    # path. Failing here with a reason is the honest outcome: before this check the
+    # same configuration built quietly against mosquitto's config.h with arch = 0.
+    #
+    # No supported configuration gets here: macos-dmg.yml builds each
+    # architecture on its own native runner. Two entries in
+    # CMAKE_OSX_ARCHITECTURES do, and so does BUILD_OSX_UNIVERSAL by hand.
+    if(APPLE AND (BUILD_OSX_UNIVERSAL OR CMAKE_OSX_ARCHITECTURES MATCHES ";"))
+        message(FATAL_ERROR
+            "ENABLE_RADE_V2 with a universal macOS build is not supported. A "
+            "universal build compiles each source once for both architectures "
+            "with a single include path, but Opus generates a separate config.h "
+            "per architecture and the vendored RADE V2 sources include it "
+            "unconditionally. Build each architecture separately, as "
+            ".github/workflows/macos-dmg.yml does.")
+    endif()
+
+    # Opus is the release RADE itself is built with, but VENDORED: upstream's
+    # script downloads it. Offline and reproducible. Upstream's copy is for
+    # reference only.
+    #
+    # V2 needs MAX_CONV_INPUTS_ALL raised from 1536 to 2048, for decoder conv
+    # layers up to 1792 inputs. Without it V2 builds and links
+    # cleanly and then aborts on the first rade_tx() — and under NDEBUG would
+    # write past the buffer instead of asserting.
+    #
+    # Upstream makes the same change with cmake/PatchOpus.cmake, vendored
+    # alongside ours for reference; ours can also be re-run on a patched tree.
+    # Applied after the archive is extracted.
+    set(OPUS_EXTRA_PATCH_COMMAND
+        ${CMAKE_COMMAND}
+        -DOPUS_SRC=<SOURCE_DIR>
+        -P ${RADE_V2_DIR}/cmake/PatchOpusForV2.cmake)
+    include(${CMAKE_SOURCE_DIR}/third_party/opus-rade/cmake/BuildOpus.cmake)
+
+    # -- Opus CPU dispatch for the vendored RADE V2 sources -----------------
+    # Every V2 rade_c source opens with an UNCONDITIONAL #include "config.h"
+    # (16 files: rade_api, rade_tx/rx, rade_enc/dec, rade_sync, rade_speech and
+    # the _v2 variants).
+    #
+    # BuildOpus.cmake puts only Opus's SOURCE dirs on the include path and never
+    # its BINARY dir -- and the generated config.h lives in the binary dir. So
+    # that include resolved to the first config.h anywhere on the path, which is
+    # third_party/mosquitto/src/config.h. Measured, not inferred:
+    #   ninja -t deps CMakeFiles/aethercore.dir/.../rade_speech.c.obj
+    # listed mosquitto's config.h and nothing from build_opus-build at all.
+    #
+    # Two consequences, both silent:
+    #
+    #  1. Those TUs compiled without OPUS_HAVE_RTCD, so celt/cpu_support.h took
+    #     its fallback  static inline int opus_select_arch(void) { return 0; }
+    #     That made tx->arch (rade_tx.c), rx->arch (rade_rx.c) and enc->arch
+    #     (rade_speech.c) all 0, so the core NN encoder, the core NN decoder and
+    #     lpcnet feature extraction ran the SCALAR reference path on every
+    #     platform -- while libopus itself was built with full dispatch (183
+    #     objects carry -DOPUS_HAVE_RTCD and the MAY_HAVE set, and nnet_avx2.c /
+    #     nnet_sse4_1.c are compiled). A Linux probe calling opus_select_arch()
+    #     linked against libopus reported AVX2 and looked like confirmation; it
+    #     was measuring the library's copy, not these call sites.
+    #
+    #  2. The V2 build compiled at all only because mosquitto happened to supply
+    #     a config.h. With ENABLE_MQTT=OFF or USE_SYSTEM_LIBMOSQUITTO=ON nothing
+    #     provides one and the build fails outright:
+    #       rade_speech.c(38): fatal error C1083: Cannot open include file:
+    #       'config.h'
+    #     Confirmed by compiling that one file with the mosquitto include removed
+    #     and nothing else changed.
+    #
+    # Fixing 1 without 2 is impossible -- the defines only take effect once the
+    # right config.h resolves -- so both are done here, on RADE_SOURCES only, and
+    # BuildOpus.cmake is left alone so every other consumer is untouched.
+    ExternalProject_Get_Property(build_opus BINARY_DIR)
+    set(RADE_V2_OPUS_BUILD_DIR "${BINARY_DIR}")
+
+    # This mirrors Opus's own architecture defaults rather than reading its
+    # CMakeCache, because that cache does not exist until ExternalProject BUILDS
+    # Opus, which happens after this point on a clean tree. Reading it when
+    # present and guessing when absent would make the compiler command line
+    # differ between the first and second configure of the same tree and rebuild
+    # the world for no reason. The drift guard below covers the risk instead.
+    set(RADE_V2_OPUS_ARCH_MACROS "")
+    string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _rade_v2_proc)
+    if(_rade_v2_proc MATCHES "^(x86_64|amd64|x64|x86|i[3-6]86)$")
+        list(APPEND RADE_V2_OPUS_ARCH_MACROS
+            OPUS_HAVE_RTCD
+            OPUS_X86_MAY_HAVE_SSE
+            OPUS_X86_MAY_HAVE_SSE2
+            OPUS_X86_MAY_HAVE_SSE4_1
+            OPUS_X86_MAY_HAVE_AVX2)
+        if(_rade_v2_proc MATCHES "^(x86_64|amd64|x64)$")
+            # x86-64 guarantees SSE and SSE2, so Opus presumes them and leaves
+            # only SSE4.1 and AVX2 to runtime detection.
+            list(APPEND RADE_V2_OPUS_ARCH_MACROS
+                OPUS_X86_PRESUME_SSE
+                OPUS_X86_PRESUME_SSE2)
+        endif()
+    endif()
+    set(RADE_V2_OPUS_ARCH_FLAGS "")
+    foreach(_rade_v2_macro IN LISTS RADE_V2_OPUS_ARCH_MACROS)
+        string(APPEND RADE_V2_OPUS_ARCH_FLAGS " -D${_rade_v2_macro}")
+    endforeach()
+
+    # Drift guard. On an incremental tree Opus's cache already exists, so the
+    # assumption above can be checked against what Opus actually built. A
+    # mismatch means librade and libopus disagree about which kernels exist,
+    # which is an ODR hazard across the static link, not a performance note.
+    #
+    # Keyed on whether the macro list is EMPTY, deliberately, not on the
+    # processor family. On a target with no macros the honest report is a STATUS
+    # line, because a warning that fires on every configure of every ARM machine
+    # until ARM support lands teaches people to ignore the guard. The moment
+    # someone appends an ARM macro the list stops being empty and the checks arm
+    # themselves for ARM with no further edit here; keying on `if(ARM)` would
+    # instead leave a dead branch that somebody has to notice and enable.
+    #
+    # ARM's names are not symmetric with x86, so a future list needs more than a
+    # pattern swap: cpu_support.h takes the ARM branch on
+    #   defined(OPUS_HAVE_RTCD) && (defined(OPUS_ARM_ASM) ||
+    #                               defined(OPUS_ARM_MAY_HAVE_NEON_INTR))
+    # making NEON_INTR the load-bearing flag, while OPUS_ARM_ASM is a separate
+    # switch with no MAY_HAVE/PRESUME pair at all. The feature set is
+    # {EDSP, MEDIA, NEON, NEON_INTR, DOTPROD}, PRESUME lacking NEON_INTR.
+    if(NOT RADE_V2_OPUS_ARCH_MACROS)
+        message(STATUS
+            "RADE V2: ${CMAKE_SYSTEM_PROCESSOR} has no Opus CPU-dispatch macros "
+            "here, so the vendored RADE sources compile against Opus's scalar "
+            "reference kernels (arch = 0). Correct but unoptimised, unchanged "
+            "from before the config.h fix, and not measured on this target.")
+    else()
+        # The guard reports what it compared, and says when it compared nothing.
+        # file(STRINGS ... REGEX) leaves the result EMPTY when the cache holds no
+        # such entry, and an empty result matches neither "=ON$" nor "=OFF$" --
+        # so without the two cases below, "no warning" would mean either "libopus
+        # and we agree" or "the entry is absent and nothing was ever compared".
+        # A check whose pass and whose no-op look identical is not a check.
+        set(_rade_v2_opus_cache "${RADE_V2_OPUS_BUILD_DIR}/CMakeCache.txt")
+        if(NOT EXISTS "${_rade_v2_opus_cache}")
+            # Normal on a clean tree: build_opus has not configured yet, so there
+            # is nothing to compare against until the next configure.
+            message(STATUS
+                "RADE V2: libopus is not configured yet, so the Opus "
+                "CPU-dispatch drift check did not run. It runs on the next "
+                "configure, once build_opus has written its cache. No warning "
+                "below means it was skipped, not that it agreed.")
+        else()
+            set(_rade_v2_compared 0)
+            set(_rade_v2_drift 0)
+            foreach(_rade_v2_feat
+                    OPUS_X86_MAY_HAVE_SSE OPUS_X86_MAY_HAVE_SSE2
+                    OPUS_X86_MAY_HAVE_SSE4_1 OPUS_X86_MAY_HAVE_AVX2
+                    OPUS_ARM_MAY_HAVE_EDSP OPUS_ARM_MAY_HAVE_MEDIA
+                    OPUS_ARM_MAY_HAVE_NEON OPUS_ARM_MAY_HAVE_NEON_INTR
+                    OPUS_ARM_MAY_HAVE_DOTPROD)
+                file(STRINGS "${_rade_v2_opus_cache}" _rade_v2_hit
+                     REGEX "^${_rade_v2_feat}:BOOL=")
+                list(FIND RADE_V2_OPUS_ARCH_MACROS "${_rade_v2_feat}" _rade_v2_idx)
+                if(_rade_v2_hit STREQUAL "")
+                    # No such entry. Expected for the other architecture family
+                    # and for options this libopus predates, so it is silent --
+                    # UNLESS we are passing the macro anyway, which means the
+                    # option was renamed or removed out from under us and our
+                    # -D now reaches nothing.
+                    if(NOT _rade_v2_idx EQUAL -1)
+                        set(_rade_v2_drift 1)
+                        message(WARNING
+                            "RADE V2: the vendored RADE sources are compiled with "
+                            "-D${_rade_v2_feat}, but libopus's cache has no "
+                            "${_rade_v2_feat} entry at all, so this libopus does not "
+                            "honour that macro. It was most likely renamed or removed "
+                            "upstream, which makes our define inert and can leave "
+                            "these sources running scalar while looking configured. "
+                            "See the Opus CPU dispatch comment in CMakeLists.txt.")
+                    endif()
+                else()
+                    math(EXPR _rade_v2_compared "${_rade_v2_compared} + 1")
+                    if(_rade_v2_hit MATCHES "=ON$" AND _rade_v2_idx EQUAL -1)
+                        set(_rade_v2_drift 1)
+                        message(WARNING
+                            "RADE V2: libopus was built with ${_rade_v2_feat}=ON but the "
+                            "vendored RADE sources are not getting it. "
+                            "See the Opus CPU dispatch comment in CMakeLists.txt.")
+                    elseif(_rade_v2_hit MATCHES "=OFF$" AND NOT _rade_v2_idx EQUAL -1)
+                        set(_rade_v2_drift 1)
+                        message(WARNING
+                            "RADE V2: libopus was built WITHOUT ${_rade_v2_feat} but the "
+                            "vendored RADE sources assume it is available. "
+                            "See the Opus CPU dispatch comment in CMakeLists.txt.")
+                    endif()
+                endif()
+            endforeach()
+            if(NOT _rade_v2_drift)
+                # Positive confirmation, so nobody has to read the cache by hand
+                # to find out whether silence meant agreement. A count of 0 here
+                # is itself the signal that the comparison never happened.
+                message(STATUS
+                    "RADE V2: Opus CPU-dispatch drift check compared "
+                    "${_rade_v2_compared} cache entries against the "
+                    "${CMAKE_SYSTEM_PROCESSOR} macro set; libopus and the vendored "
+                    "RADE sources agree.")
+            endif()
+        endif()
+    endif()
+
+    # radae_tx.c / radae_rx.c are standalone programs upstream (the renamed
+    # *_nopy tools), not library sources — V1's list omits their equivalents for
+    # the same reason.
     set(RADE_SOURCES
-        ${RADE_DIR}/src/rade_api_nopy.c
-        ${RADE_DIR}/src/rade_dsp.c
-        ${RADE_DIR}/src/rade_ofdm.c
-        ${RADE_DIR}/src/rade_bpf.c
-        ${RADE_DIR}/src/rade_acq.c
-        ${RADE_DIR}/src/rade_tx.c
-        ${RADE_DIR}/src/rade_rx.c
-        ${RADE_DIR}/src/rade_enc.c
-        ${RADE_DIR}/src/rade_dec.c
-        ${RADE_DIR}/src/rade_enc_data.c
-        ${RADE_DIR}/src/rade_dec_data.c
-        ${RADE_DIR}/src/kiss_fft.c
-        ${RADE_DIR}/src/kiss_fftr.c
-        # codec2-derived LDPC + GP-interleaver for EOO callsign (rade_text)
-        ${RADE_DIR}/src/mpdecode_core.c
-        ${RADE_DIR}/src/gp_interleaver.c
-        ${RADE_DIR}/src/HRA_56_56.c
-        ${RADE_DIR}/src/ldpc_codes.c
-        ${RADE_DIR}/src/rade_text.c
+        ${RADE_V2_DIR}/src/rade_api.c
+        # Public speech<->features and 16->48 kHz widening (rade_speech.h), new
+        # in API 2.5. RADEV2Engine calls these instead of reaching into the
+        # private copy of Opus that librade builds its vocoders from.
+        ${RADE_V2_DIR}/src/rade_speech.c
+        ${RADE_V2_DIR}/src/rade_dsp.c
+        ${RADE_V2_DIR}/src/rade_ofdm.c
+        ${RADE_V2_DIR}/src/rade_bpf.c
+        ${RADE_V2_DIR}/src/rade_acq.c
+        ${RADE_V2_DIR}/src/rade_tx.c
+        ${RADE_V2_DIR}/src/rade_rx.c
+        ${RADE_V2_DIR}/src/rade_enc.c
+        ${RADE_V2_DIR}/src/rade_dec.c
+        ${RADE_V2_DIR}/src/rade_enc_data.c
+        ${RADE_V2_DIR}/src/rade_dec_data.c
+        ${RADE_V2_DIR}/src/kiss_fft.c
+        ${RADE_V2_DIR}/src/kiss_fftr.c
+        # V2-only: OFDM, sync, and the V2 encoder/decoder with their weights
+        ${RADE_V2_DIR}/src/rade_tx_v2.c
+        ${RADE_V2_DIR}/src/rade_rx_v2.c
+        ${RADE_V2_DIR}/src/rade_enc_v2.c
+        ${RADE_V2_DIR}/src/rade_dec_v2.c
+        ${RADE_V2_DIR}/src/rade_enc_v2_data.c
+        ${RADE_V2_DIR}/src/rade_dec_v2_data.c
+        ${RADE_V2_DIR}/src/rade_v2_ofdm.c
+        ${RADE_V2_DIR}/src/rade_sync.c
+        ${RADE_V2_DIR}/src/rade_sync_data.c
     )
     if(MSVC)
         set(RADE_WARN_FLAG "/w")
     else()
         set(RADE_WARN_FLAG "-w")
     endif()
-    set_source_files_properties(${RADE_SOURCES} PROPERTIES
-        COMPILE_FLAGS "${RADE_WARN_FLAG} -DIS_BUILDING_RADE_API=1 -DRADE_PYTHON_FREE=1"
-        INCLUDE_DIRECTORIES "${RADE_DIR}/src"
-    )
-    set(RADE_FOUND TRUE)
-    message(STATUS "RADE enabled (bundled vendored Opus snapshot)")
-
-    # Standalone offline diagnostic tool: demodulate a WAV file and decode the EOO callsign.
-    # Guarded by source-file existence so builds against vendored RADE snapshots that
-    # predate rade_demod_wav.c don't hard-fail. Independent of RADE_WAV_TAP.
-    # Excluded on WIN32: rade_demod_wav.c uses POSIX getopt.h, unavailable in MSVC's SDK.
-    if(EXISTS "${RADE_DIR}/src/rade_demod_wav.c" AND NOT WIN32)
-        add_executable(rade_demod_wav
-            ${RADE_SOURCES}
-            ${RADE_DIR}/src/rade_demod_wav.c
-        )
-        set_source_files_properties(${RADE_DIR}/src/rade_demod_wav.c PROPERTIES
-            COMPILE_FLAGS "${RADE_WARN_FLAG} -DIS_BUILDING_RADE_API=1 -DRADE_PYTHON_FREE=1"
-            INCLUDE_DIRECTORIES "${RADE_DIR}/src"
-        )
-        target_include_directories(rade_demod_wav PRIVATE ${RADE_DIR}/src)
-        target_link_libraries(rade_demod_wav PRIVATE opus
-            $<$<NOT:$<PLATFORM_ID:Windows>>:m>)
-        add_dependencies(rade_demod_wav build_opus)
-    endif()
-
-else()
-    set(RADE_FOUND FALSE)
-    set(RADE_SOURCES "")
-    if(ENABLE_RADE)
-        message(STATUS "RADE source not found at ${RADE_DIR}. Digital voice disabled.")
+    # Upstream sets CMAKE_C_STANDARD 11 in its own CMakeLists.txt (line 4 of
+    # CMakeLists.upstream.txt), which we deliberately do NOT use: RADE_SOURCES is
+    # compiled into aethercore with our flags instead (AETHER_VENDORING.md local
+    # delta 2). So upstream's C11 requirement never reaches the compiler unless it
+    # is restated here.
+    #
+    # Nothing in the vendored source needed it until 79e3374f. Its non-finite
+    # input guard opens with a bare _Static_assert, which MSVC in its default C
+    # mode parses as a declaration:
+    #   rade_rx_v2.c(51): error C2143: syntax error: missing ')' before 'sizeof'
+    # Upstream's own Windows CI is green because their CMakeLists supplies the
+    # standard; ours has to. GCC and Clang default to gnu11/gnu17 and need no flag.
+    if(MSVC)
+        set(RADE_C_STD_FLAG " /std:c11")
     else()
-        message(STATUS "RADE disabled by ENABLE_RADE=OFF.")
+        set(RADE_C_STD_FLAG "")
     endif()
+    # RADE_V2_OPUS_BUILD_DIR comes FIRST so that Opus's own config.h is found
+    # ahead of any other config.h that a sibling third_party tree puts on the
+    # path. It is a normal include, not SYSTEM, so it also wins against the
+    # SYSTEM entries added later on the aethercore target.
+    set_source_files_properties(${RADE_SOURCES} PROPERTIES
+        COMPILE_FLAGS "${RADE_WARN_FLAG}${RADE_C_STD_FLAG} -DIS_BUILDING_RADE_API=1 -DRADE_PYTHON_FREE=1${RADE_V2_OPUS_ARCH_FLAGS}"
+        INCLUDE_DIRECTORIES "${RADE_V2_OPUS_BUILD_DIR};${RADE_V2_DIR}/src"
+        # Opus's headers are unpacked during the build, after Ninja has already
+        # decided what is out of date. Without this, the first build after an Opus
+        # change links these objects as compiled against the previous headers.
+        OBJECT_DEPENDS "${OPUS_ARCHIVE};${RADE_V2_DIR}/cmake/PatchOpusForV2.cmake"
+    )
+    # rade_c and Opus each have a kiss_fft.h, with the same include guard. Opus's
+    # dnn/freq.h (reached from rade_speech.c through fargan.h) needs Opus's, which
+    # declares kiss_fft_state, but finds rade_c's:
+    #   freq.h(51): error C2061: syntax error: identifier 'kfft'
+    # Include order cannot fix it: MSVC also searches the directory of the .c file
+    # that started the include chain, ahead of every -I. So name Opus's header
+    # outright, after config.h, which it relies on. Only this file needs it; the
+    # other rade_c sources use rade_c's own FFT.
+    ExternalProject_Get_Property(build_opus SOURCE_DIR)
+    if(MSVC)
+        set(_rade_force_include "/FI")
+    else()
+        set(_rade_force_include "-include")
+    endif()
+    set_source_files_properties(${RADE_V2_DIR}/src/rade_speech.c PROPERTIES
+        COMPILE_OPTIONS "${_rade_force_include}${RADE_V2_OPUS_BUILD_DIR}/config.h;${_rade_force_include}${SOURCE_DIR}/celt/kiss_fft.h"
+    )
+    # The V2 callsign/text channel. A SEPARATE vendored tree because it comes
+    # from a different upstream (freedv/freedv-backend, the shared backend
+    # freedv-gui builds on) than the codec, and moves on its own schedule.
+    # BSD-2-Clause. See third_party/radae_v2_text/AETHER_VENDORING.md.
+    #
+    # Warnings suppressed on the same grounds as the codec: third-party source
+    # we re-vendor wholesale, so a warning is noise we cannot act on without
+    # forking it.
+    #
+    # The include path is the tree ROOT as well as pipeline/, because
+    # rade_text.cpp does #include "../util/logging/ulog.h" relative to itself.
+    # Mirroring upstream's directory shape is what keeps the vendored sources
+    # byte-identical and makes the next re-vendor a straight copy.
+    set(RADE_V2_TEXT_DIR ${CMAKE_SOURCE_DIR}/third_party/radae_v2_text)
+    set(RADE_V2_TEXT_SOURCES
+        ${RADE_V2_TEXT_DIR}/pipeline/rade_text.cpp
+        ${RADE_V2_TEXT_DIR}/pipeline/ldpc_encode.cpp
+        ${RADE_V2_TEXT_DIR}/pipeline/ldpc_decode.cpp
+    )
+    set_source_files_properties(${RADE_V2_TEXT_SOURCES} PROPERTIES
+        COMPILE_FLAGS "${RADE_WARN_FLAG}"
+        INCLUDE_DIRECTORIES "${RADE_V2_TEXT_DIR};${RADE_V2_TEXT_DIR}/pipeline"
+    )
+    list(APPEND RADE_SOURCES ${RADE_V2_TEXT_SOURCES})
+
+    set(RADE_V2_FOUND TRUE)
+    message(STATUS "RADE V2 enabled (freedv/rade_c + freedv-backend LDPC text channel)")
+elseif(ENABLE_RADE_V2)
+    message(WARNING "ENABLE_RADE_V2=ON but no source at ${RADE_V2_DIR}. "
+                    "See third_party/radae_v2/AETHER_VENDORING.md.")
 endif()
 
 # Opus codec — required for SmartLink compressed audio, independent of RADE.
-# When RADE is enabled, Opus comes from AetherSDR's vendored RADE snapshot
-# (with FARGAN/OSCE).
+# When RADE is enabled, Opus is the vendored release (with FARGAN/OSCE).
 # When RADE is disabled, find system libopus.
 # Windows: run scripts/setup/setup-opus.ps1 first to download prebuilt DLLs
 # Linux:   apt install libopus-dev
 # macOS:   brew install opus
-if(RADE_FOUND)
+if(RADE_V2_FOUND)
     set(OPUS_FOUND TRUE)
     message(STATUS "Opus: using RADE's bundled build")
 elseif(WIN32)
@@ -974,6 +1250,10 @@ set(CORE_SOURCES
     src/core/backends/flex/SmartLinkAccountModel.cpp
     src/core/backends/flex/SmartLinkClient.cpp  # SmartLink WAN auth + radio list
     src/core/backends/flex/WanConnection.cpp    # SmartLink TLS transport (#5554 §2.6)
+    src/core/backends/flex/FlexWaveformSessionControls.cpp  # client-hosted waveform seam
+    src/core/backends/flex/FlexWaveformProvider.cpp  # waveform create/set/remove
+    src/core/backends/flex/FlexWaveformStream.cpp    # waveform VITA-49 passband UDP
+    src/core/backends/flex/FlexWaveformTransport.cpp # one hosted waveform + TX clock
     src/core/backends/sim/SimBackend.cpp     # demo mode — 2nd IRadioBackend (RFC #4288)
     src/core/backends/sim/SimSignalSource.cpp  # demo RX engine, worker thread (#4878)
     src/core/backends/sim/SpectrumPatternGenerator.cpp  # demo mode — signal engine (RFC #4288 Phase 2)
@@ -1281,7 +1561,8 @@ set(CORE_SOURCES
     src/core/NvidiaAfxPack.cpp
     src/core/DeepFilterFilter.cpp
     src/core/NnrFilter.cpp
-    src/core/RADEEngine.cpp
+    src/core/RADEV2Engine.cpp                # RADE V2 codec core (ENABLE_RADE_V2)
+    src/core/RadeV2Controller.cpp            # RAD2 lifecycle + TX sequence (ENABLE_RADE_V2)
     src/core/AsyncLogWriter.cpp
     src/core/LogManager.cpp
     src/core/SupportBundle.cpp
@@ -1388,6 +1669,7 @@ set(MODEL_SOURCES
     src/models/RadioModel_RadioObservations.cpp
     src/models/RadioModel_TransferControls.cpp
     src/models/RadioModel_WaveformEnv.cpp
+    src/models/RadioModel_WaveformSession.cpp
     src/models/RadioModel_NtpSources.cpp
     src/models/RadioModel_SliceLifecycle.cpp
     src/models/RadioModel_SliceObservations.cpp
@@ -3627,23 +3909,45 @@ else()
         "(run scripts/setup/setup-sherpa-onnx.sh to enable)")
 endif()
 
-if(RADE_FOUND)
-    # PUBLIC defines: gui (RadeApplet etc.) checks HAVE_RADE/HAVE_OPUS.
-    target_compile_definitions(aethercore PUBLIC HAVE_RADE HAVE_OPUS IS_BUILDING_RADE_API=1)
-    if(RADE_WAV_TAP)
-        set(RADE_TAP_DIR "${CMAKE_BINARY_DIR}/rade_taps"
-            CACHE PATH "Output directory for RADE WAV tap files")
-        # PUBLIC: RADEEngine.h guards two QByteArray members with
-        # #ifdef RADE_WAV_TAP mid-class, so the flag changes sizeof(RADEEngine)
-        # and every later member offset. A gui TU allocates it
-        # (MainWindow_DigitalModes.cpp `new RADEEngine`); a PRIVATE define would
-        # give the exe a smaller layout than the constructor compiled here →
-        # ODR violation / heap corruption under -DRADE_WAV_TAP=ON. Matches the
-        # sibling HAVE_RADE/HAVE_OPUS defines.
-        target_compile_definitions(aethercore PUBLIC RADE_WAV_TAP
-            RADE_TAP_DIR="${RADE_TAP_DIR}")
+# RADE V2 (docs/architecture/rade-v2-waveform-design.md). The codec and the
+# RAD2 wiring are wrapped in #ifdef AETHER_ENABLE_RADE_V2; the Flex
+# client-hosted waveform seam under src/core/backends/flex/ is codec-neutral
+# and always built, so its tests run with the option OFF. The option is ON by
+# default.
+if(ENABLE_RADE_V2)
+    target_compile_definitions(aethercore PUBLIC AETHER_ENABLE_RADE_V2)
+
+    # Bench taps. PUBLIC so the definition reaches every target that compiles
+    # RADEV2Engine.cpp or includes RadeV2Tap.h — a tap enabled for the library
+    # but not for a tool would write half a chain and look like a broken stage.
+    if(ENABLE_RADE_V2_TAP)
+        target_compile_definitions(aethercore PUBLIC RADE_V2_WAV_TAP)
     endif()
-    target_include_directories(aethercore PRIVATE ${RADE_DIR}/src)
+    if(ENABLE_RADE_V2_TAP_RX)
+        target_compile_definitions(aethercore PUBLIC RADE_V2_WAV_TAP_RX)
+    endif()
+    if(RADE_V2_TAP_DIR)
+        target_compile_definitions(aethercore PUBLIC RADE_V2_TAP_DIR="${RADE_V2_TAP_DIR}")
+    endif()
+
+    # Say out loud what was actually enabled. The whole point of these options
+    # is that a silent no-op is expensive here: the cost of getting it wrong is
+    # an on-air transmission that cannot be repeated, discovered only by finding
+    # an empty directory afterwards.
+    if(ENABLE_RADE_V2_TAP OR ENABLE_RADE_V2_TAP_RX)
+        message(STATUS "RADE V2 bench taps: TX=${ENABLE_RADE_V2_TAP} RX=${ENABLE_RADE_V2_TAP_RX} dir=${RADE_V2_TAP_DIR}")
+    endif()
+    message(STATUS "RADE V2 in-process waveform provider ENABLED")
+endif()
+
+if(RADE_V2_FOUND)
+    # HAVE_OPUS: SmartLink compressed audio uses the same vendored Opus.
+    target_compile_definitions(aethercore PUBLIC HAVE_RADE_V2 HAVE_OPUS IS_BUILDING_RADE_API=1)
+    target_include_directories(aethercore PRIVATE ${RADE_V2_DIR}/src)
+    # rade_text.h, the V2 callsign channel's public API (vendored from
+    # freedv-backend). PRIVATE: only RADEV2Engine.cpp needs it, and keeping it
+    # off the interface stops it leaking into every consumer of aethercore.
+    target_include_directories(aethercore PRIVATE ${RADE_V2_TEXT_DIR}/pipeline)
     if(WIN32)
         target_link_libraries(aethercore PRIVATE opus)
     else()

@@ -17,7 +17,7 @@ namespace AetherSDR {
 // RX: Opus frame bytes → decode → stereo int16 PCM
 // TX: stereo int16 PCM → encode → Opus frame bytes
 //
-// Requires libopus (bundled via RADE build). No-op stub without HAVE_OPUS.
+// Requires libopus (vendored with RADE V2, else the system one). No-op stub without HAVE_OPUS.
 
 class OpusCodec {
 public:

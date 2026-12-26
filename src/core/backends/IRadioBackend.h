@@ -54,6 +54,7 @@
 #include "core/backends/ProfileRequest.h"
 #include "core/backends/NtpSourceRequest.h"
 #include "core/backends/WaveformEnvRequest.h"
+#include "core/backends/WaveformSession.h"
 #include "core/backends/MemoryRequest.h"
 #include "core/backends/SliceLifecycleRequest.h"
 #include "core/backends/RestoredRadioState.h"
@@ -321,6 +322,23 @@ public:
                                                const RadioControlCompletion& = {},
                                                const RadioControlFence& = {})
     { return ReceiveDispatch::Unsupported; }
+    // One step in the life of a waveform this client hosts. Gated by
+    // capabilities().waveformHost. Open's completion answers the registration;
+    // waveformSessionEvent reports everything after it, including Opened.
+    virtual ReceiveDispatch requestWaveformSession(const WaveformSessionRequest&,
+                                                   const RadioControlCompletion& = {},
+                                                   const RadioControlFence& = {})
+    { return ReceiveDispatch::Unsupported; }
+    // Host audio for an open waveform, mono at WaveformSpec::kSampleRateHz: the
+    // decoded speech for the slice, or the modulated signal to transmit. Dropped
+    // when the waveform is not open, or for Transmit after a cancel.
+    virtual void submitWaveformAudio(const QString& name, WaveformAudioPath path,
+                                     const std::vector<float>& mono)
+    {
+        Q_UNUSED(name);
+        Q_UNUSED(path);
+        Q_UNUSED(mono);
+    }
     // One command toward the radio's NTP time source list. Gated by
     // capabilities().ntpSourceControl; ntpSourceChanged is the only confirmation.
     virtual ReceiveDispatch requestNtpSource(const NtpSourceRequest&,
@@ -1534,6 +1552,14 @@ signals:
     // PRE-mute, PRE-gain and PRE-balance, like Flex DAX: muting a slice must not stop
     // a decoder on it. Flex does not emit this; its DAX channels are per-slice.
     void sliceAudioFrameReady(int sliceId, const AetherSDR::PcmFrame& pcm);
+
+    // A hosted waveform (requestWaveformSession): its lifecycle and TX state,
+    // its received passband, and its transmit clock. A tick asks for `samples`
+    // of modulated audio; `synthesized` means the host is clocking out a tail
+    // after the radio stopped asking.
+    void waveformSessionEvent(const AetherSDR::WaveformSessionEvent& event);
+    void waveformRxBlock(const AetherSDR::WaveformRxBlock& block);
+    void waveformTxClock(const QString& name, int samples, bool synthesized);
     // ONE slice's raw IQ while setSliceIqTap() has it on: native float32 I,Q
     // pairs centred on the slice's pan centre, a signal above the centre at
     // positive frequency. For TCI IQ on a backend that demodulates in this

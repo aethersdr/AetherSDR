@@ -34,6 +34,7 @@ std::pair<int, int> memoryPassband(const QString& mode)
     if (mode == "RTTY") { return {-285, 115}; }
     if (mode == "DIGU" || mode == "NT") { return {150, 3000}; }
     if (mode == "DIGL") { return {-3000, -150}; }
+    if (mode == "RAD2") { return {800, 2200}; }
     if (mode == "LSB" || mode == "FDVL") { return {-2900, -100}; }
     return {100, 2900};
 }

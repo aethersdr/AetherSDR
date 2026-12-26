@@ -2485,34 +2485,31 @@ void MainWindow::registerMidiParams()
         [this](float v) { m_radioModel.setTransmit(v > 0.5f); },
         [this]() -> float { return m_radioModel.transmitModel().isTransmitting() ? 1 : 0; });
 
-#ifdef HAVE_RADE
-    // RADE is a modem switched on a DIGU/DIGL slice, not a radio mode, so it
-    // has no place in the mode triggers below (#6024). This calls the same
-    // activateRADE()/deactivateRADE() the dropdown's RADE entry reaches, scoped
-    // to controlSlice(): a press there while RADE runs on another slice moves
-    // it (activateRADE() tears the old one down first) instead of stopping RADE
-    // on a slice the toggle does not act on.
+#ifdef AETHER_ENABLE_RADE_V2
+    // Selects RAD2 on the control slice. Off returns the slice to the mode it
+    // had before RAD2. The action predates RAD2 (#6024) and keeps its name, so
+    // a mapping made for RADE V1 still works.
     reg("global.rade", "RADE Modem", "Global", P::Toggle, 0, 1,
         [this](float v) {
             auto* s = controlSlice();
             if (!s) { return; }
             if (v > 0.5f) {
-                // Same pre-check as the FreeDV Reporter path: without DAX audio
-                // activateRADE() declines with a modal, which a controller
-                // press must not raise.
-                if (!m_radioModel.panStream()) {
-                    qCWarning(lcRade) << "global.rade ignored: RADE needs DAX audio,"
-                                      << "which this radio does not provide";
-                    return;
+                if (!selectRad2(s)) {
+                    qCWarning(lcRade) << "global.rade ignored: this radio does not offer RAD2";
                 }
-                activateRADE(s->sliceId());
-            } else if (s->sliceId() == m_radeSliceId) {
-                deactivateRADE();
+                return;
+            }
+            const std::optional<DigitalVoiceSliceClaim> claim =
+                DigitalVoiceModeRegistry::instance().activeClaim();
+            if (claim.has_value() && claim->mode == DigitalVoiceModeId::RadeV2
+                && claim->sliceId == s->sliceId()) {
+                s->setMode(claim->previousMode);
             }
         },
         [this]() -> float {
             const auto* s = controlSlice();
-            return (s && s->sliceId() == m_radeSliceId) ? 1 : 0;
+            return (s && DigitalVoiceModeRegistry::instance().activeSliceId(
+                             DigitalVoiceModeId::RadeV2) == s->sliceId()) ? 1 : 0;
         });
 #endif
 

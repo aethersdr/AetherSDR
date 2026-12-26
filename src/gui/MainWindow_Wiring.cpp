@@ -4,6 +4,9 @@
 // panFollowVfo()/revealFrequencyIfNeeded().
 
 #include "MainWindow.h"
+#ifdef AETHER_ENABLE_RADE_V2
+#include "core/RadeV2Controller.h"
+#endif
 #include "core/ThemeManager.h"
 #include "ControlAvailabilityRegistry.h"
 #include "HGauge.h"
@@ -96,9 +99,6 @@
 #include "core/SpotModeResolver.h"
 #include "core/LogManager.h"
 #include "core/ThemeManager.h"
-#ifdef HAVE_RADE
-#include "core/RADEEngine.h"
-#endif
 #include "models/ProfileLoadPolicy.h"
 #include "models/RadioModel.h"
 #include "models/SliceLinkPolicy.h"
@@ -2005,12 +2005,15 @@ bool MainWindow::reattachSliceVisualsToPanadapter(SliceModel* s)
             wireVfoWidget(targetVfo, s);
             targetVfo->setDiversityAllowed(m_radioModel.isDiversityAllowed());
             wireVfoTelemetry(targetVfo, s);
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
             // Parity with onSliceAdded: a deferred-attach slice can already
             // be in FDVU/FDVL when its pan finally lands (#4037 review).
             if (s->mode().startsWith("FDV")) {
                 activateFdvDisplay(sliceId);
             }
+#endif
+#ifdef AETHER_ENABLE_RADE_V2
+            if (m_radeV2 && m_radeV2->sliceId() == sliceId) { showRadeV2OnVfo(targetVfo); }
 #endif
         }
     }
@@ -2246,10 +2249,8 @@ void MainWindow::onSliceAdded(SliceModel* s)
     auto updateDaxTxMode = [this]() {
         if (!m_radioModel.backendCapabilities().canTransmit) { return; }
         bool isDigital = false;
-        int txSliceId = -1;
         for (auto* sl : m_radioModel.slices()) {
             if (sl->isTxSlice()) {
-                txSliceId = sl->sliceId();
                 const QString& m = sl->mode();
                 isDigital = (m == "DIGU" || m == "DIGL" || m == "RTTY"
                           || m == "DFM"  || m == "NFM"  || m == "NT");
@@ -2278,18 +2279,6 @@ void MainWindow::onSliceAdded(SliceModel* s)
         }
 #else
         Q_UNUSED(isDigital);
-#endif
-
-#ifdef HAVE_RADE
-        // RADE mode should only route mic→RADEEngine when the TX slice IS
-        // the RADE slice.  Otherwise a RADE slice running on a non-TX slice
-        // would hijack voice TX on the actual TX slice.
-        if (m_radeSliceId >= 0 && m_radeEngine && m_radeEngine->isActive()) {
-            m_audio->setRadeMode(txSliceId == m_radeSliceId);
-            syncRadeTransmitDax(txSliceId == m_radeSliceId);
-        }
-#else
-        Q_UNUSED(txSliceId);
 #endif
     };
     connect(s, &SliceModel::modeChanged, this, updateDaxTxMode);
@@ -2646,11 +2635,20 @@ void MainWindow::onSliceAdded(SliceModel* s)
         // (it falls back to the first isActive() slice).
         if (s->isTxSlice() || activeSlice() == s)
             updateKeyerAvailability();
-#ifdef HAVE_RADE
-        if (mode.startsWith("FDV"))
-            activateFdvDisplay(s->sliceId());
-        else if (m_fdvDisplaySliceId == s->sliceId())
+        // The FreeDV display and RAD2 share the VFO's status row, so whichever
+        // the slice leaves clears it before the one it enters writes to it.
+#ifdef HAVE_RADE_V2
+        if (!mode.startsWith("FDV") && m_fdvDisplaySliceId == s->sliceId()) {
             deactivateFdvDisplay();
+        }
+#endif
+#ifdef AETHER_ENABLE_RADE_V2
+        followRadeV2Mode(s);
+#endif
+#ifdef HAVE_RADE_V2
+        if (mode.startsWith("FDV")) {
+            activateFdvDisplay(s->sliceId());
+        }
 #endif
     });
 
@@ -2735,7 +2733,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
 
         wireVfoWidget(vfo, s);
 
-        // NR2/RN2/RADE are now wired permanently in wireVfoWidget — no
+        // NR2/RN2 are now wired permanently in wireVfoWidget — no
         // special handling needed here for active slice timing.
 
         // Show DIV button on dual-SCU radios (ModelCapabilities table, Principle I)
@@ -2744,11 +2742,15 @@ void MainWindow::onSliceAdded(SliceModel* s)
         wireVfoTelemetry(vfo, s);
     }
 
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
     // Reconnect scenario: slice may already be in FDVU/FDVL when AetherSDR
     // connects. Pan-independent — runs even when the VFO is deferred.
     if (s->mode().startsWith("FDV"))
         activateFdvDisplay(s->sliceId());
+#endif
+#ifdef AETHER_ENABLE_RADE_V2
+    // The last session's mode is restored with the slice, so RAD2 arrives as it is.
+    followRadeV2Mode(s);
 #endif
 
     // Refresh the split-pair visualization whenever this slice's TX role changes,
@@ -2963,10 +2965,12 @@ void MainWindow::onSliceRemoved(int id)
     if (m_adaptiveFilterEngine)
         m_adaptiveFilterEngine->resetSlice(id);
 
-#ifdef HAVE_RADE
-    // If the RADE slice was closed, deactivate RADE
-    if (id == m_radeSliceId)
-        deactivateRADE();
+#ifdef AETHER_ENABLE_RADE_V2
+    // The RAD2 slice was closed out from under us.
+    if (m_radeV2 && id == m_radeV2->sliceId())
+        m_radeV2->deactivate();
+#endif
+#ifdef HAVE_RADE_V2
     // If the FreeDV display slice was closed, deactivate the FDV display
     if (id == m_fdvDisplaySliceId)
         deactivateFdvDisplay();
@@ -6100,13 +6104,11 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             return;
         if (!s) return;
 
-        // FreeDV spots imply RADE — activate the RADE engine on this slice
-        // (sets DIGU/DIGL by band convention + starts the OFDM modem) rather
-        // than landing on a plain digital mode. Without HAVE_RADE the build
-        // can't run the modem, so fall through to the regular mode-set. (#1846)
-#ifdef HAVE_RADE
-        if (it->source == "FreeDV") {
-            activateRADE(s->sliceId());
+        // FreeDV spots imply RADE: select RAD2 rather than landing on a plain
+        // digital mode. Where RAD2 is not offered, fall through to the regular
+        // mode-set. (#1846)
+#ifdef AETHER_ENABLE_RADE_V2
+        if (it->source == "FreeDV" && selectRad2(s)) {
             return;
         }
 #endif
@@ -6947,13 +6949,6 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
     // favour of the spectrum overlay menu and the AetherDSP applet, so
     // the per-VFO connect block that handled them is gone.
 
-#ifdef HAVE_RADE
-    connect(w, &VfoWidget::radeActivated, this, [this](bool on, int sliceId) {
-        if (on) activateRADE(sliceId);
-        else if (sliceId == m_radeSliceId) deactivateRADE();
-    });
-#endif
-
     // WFM is toggled from the spectrum overlay DAX menu (wired in the per-pan
     // setup beside daxIqChannelChanged), not the flag — no connect here. (#3853)
 
@@ -7113,7 +7108,7 @@ void MainWindow::applyZeroBeatAvailability()
     target->setZeroBeatUnavailableReason(reason);
 }
 
-// wireActiveVfoSignals removed — NR2/RN2/RADE are now wired permanently
+// wireActiveVfoSignals removed — NR2/RN2 are now wired permanently
 // in wireVfoWidget() so connections survive focus switches (#227).
 
 

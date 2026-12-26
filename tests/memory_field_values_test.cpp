@@ -38,7 +38,7 @@ int main()
     ok &= expect(isKnownMode("usb"), "isKnownMode is case-insensitive for USB");
     ok &= expect(isKnownMode("NFM"), "isKnownMode accepts NFM");
     for (const QString& mode : {QStringLiteral("FDVU"), QStringLiteral("FDVL"),
-                                QStringLiteral("FDV")}) {
+                                QStringLiteral("FDV"), QStringLiteral("RAD2")}) {
         ok &= expect(modes().contains(mode), "memory editor offers modern and legacy FreeDV modes");
         ok &= expect(isKnownMode(mode.toLower()), "FreeDV mode validation is case-insensitive");
         ok &= expect(modeToWire(" " + mode.toLower() + " ") == mode,

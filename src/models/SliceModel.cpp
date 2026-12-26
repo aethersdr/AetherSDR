@@ -49,6 +49,7 @@ bool SliceModel::filterPolarityUsbFamily(const QString& mode)
 {
     return mode == "USB" || mode == "DIGU"
         || mode == "FDV" || mode == "FDVU"   // FlexLib USB-family (FDV incl.)
+        || mode == "RAD2"                    // RADE V2: DIGU underneath
         || mode == "NT";                     // NAVTEX: USB-family digital (v4.2.18)
 }
 
@@ -2012,8 +2013,17 @@ void SliceModel::applyChanges(const SliceDelta& d)
             const QString restoreMode = !m_modeBeforeDigitalVoice.isEmpty()
                 ? m_modeBeforeDigitalVoice
                 : (previousMode.has_value() ? descriptor.underlyingMode : m_mode);
+            DigitalVoiceModeRegistry& registry = DigitalVoiceModeRegistry::instance();
             QString error;
-            if (!DigitalVoiceModeRegistry::instance().claimSlice(
+            if (!descriptor.requiresLocalHelper
+                && !registry.isModeActive(incomingMode.value())) {
+                // Not ours yet (a slice restored while our registration is still
+                // unanswered), or another client's. The mode is the radio's to
+                // report, so it stands. Whoever activates the mode applies this
+                // report again to claim the slice.
+                registry.releaseSlice(m_id);
+                if (!previousMode.has_value()) { m_modeBeforeDigitalVoice = restoreMode; }
+            } else if (!registry.claimSlice(
                     incomingMode.value(), m_id, restoreMode, &error)) {
                 qWarning().noquote()
                     << "SliceModel: radio reported conflicting digital-voice slice:"

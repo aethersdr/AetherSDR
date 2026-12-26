@@ -364,9 +364,6 @@ public:
     // the two never interleave on the one TX stream (#7827).
     void feedTciTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
 
-    // Plays RADE decoded speech (int16 stereo 24kHz) bypassing m_radeMode block
-    void feedDecodedSpeech(const QByteArray& pcm);
-
     // Client-side NR2 (spectral noise reduction)
     // Q_INVOKABLE: called from main thread, runs on audio worker thread (#502)
     Q_INVOKABLE void setNr2Enabled(bool on);
@@ -1361,7 +1358,6 @@ private:
     std::atomic<int> m_rxOutputRate{DEFAULT_SAMPLE_RATE};
     std::unique_ptr<Resampler> m_rxResampler;       // 24k→device rate, L channel (lazy init)
     std::unique_ptr<Resampler> m_rxResamplerR;      // 24k→device rate, R channel — kept in sync with m_rxResampler
-    std::unique_ptr<Resampler> m_radeRxResampler;   // separate 24k→device rate for RADE decoded speech
     std::unique_ptr<CwSidetoneGenerator> m_cwSidetone;  // local CW sidetone, mixed into RX drain
     // Second, recorder-only CW sidetone generator at the 24 kHz recorder rate.
     // Keyed in lockstep with m_cwSidetone via setCwKeyDown(); the CW record pump
@@ -1696,7 +1692,6 @@ private:
     std::deque<QByteArray> m_kiwiSdrRxPackets;  // whole Kiwi packets for NR2 packet-mode
     QByteArray    m_rxOutputBuffer;  // post-DSP speaker audio at output device rate
     QByteArray    m_kiwiSdrOutputBuffer;  // post-DSP Kiwi speaker audio at output device rate
-    QByteArray    m_radeRxBuffer;  // decoded RADE speech at output device rate
     std::atomic<bool> m_kiwiSdrAudioEnabled{false};
     bool m_legacyKiwiDspInitializationPending{false};
     QFutureSynchronizer<void> m_dspInitializationTasks;

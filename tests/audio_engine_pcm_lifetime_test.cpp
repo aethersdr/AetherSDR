@@ -153,7 +153,6 @@ public:
         second->rxBuffer = queued(24000, 31);
         second->rxPackets = {queued(24000, 37)};
         second->outputBuffer = queued(deviceRate, 41);
-        engine.m_radeRxBuffer = queued(deviceRate, 43);
         engine.updateRxBufferStats();
     }
 
@@ -422,10 +421,10 @@ bool checkAggregateDurations()
         for (int deviceRate : {24000, 44100, 48000}) {
             // 44100 cannot represent every integer millisecond exactly. Each
             // device queue uses explicit whole frames; account for those below.
-            const double expectedMs = 152.0 + 137.0 * (deviceRate / 1000) * 1000.0 / deviceRate;
+            const double expectedMs = 152.0 + 94.0 * (deviceRate / 1000) * 1000.0 / deviceRate;
             const qsizetype expectedBytes =
                 (producerRate / 1000 * 18 + 24000 / 1000 * 134
-                 + deviceRate / 1000 * 137) * 2 * sizeof(float);
+                 + deviceRate / 1000 * 94) * 2 * sizeof(float);
             AetherSDR::AudioEngineRatesTestAccess::populateDurationQueues(
                 engine, producerRate, deviceRate, 2);
             passed = passed && std::abs(engine.rxBufferMs() - expectedMs * 2) < 0.00001

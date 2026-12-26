@@ -49,7 +49,7 @@ inherits correct behaviour by construction instead of re-introducing the class.
                         │  registers sinks; restarts them on change    │
                         └───────────────▲─────────────────────────────┘
             RX speaker · CW sidetone · Pudu monitor · Quindar · QSO playback ·
-            PC mic (TX) · TCI TX · RADE   (all consume the three layers above)
+            PC mic (TX) · TCI TX   (all consume the three layers above)
 ```
 
 ### Layer 1 — `AudioFormatNegotiator` (pure policy) ✅ landed
@@ -144,7 +144,7 @@ rate ones; the others are enforced in the router/wrapper.
 
 1. **Two stereo resampler strategies stay distinct.** `PreservePan` (dual
    independent L/R r8brain) for RX speaker + QSO playback; `MonoCollapse`
-   (`processStereoToStereo`) for TCI DAX TX + RADE. Conflating them collapsed
+   (`processStereoToStereo`) for TCI DAX TX. Conflating them collapsed
    VITA-49 pan ([#2403] / PR [#2459]).
 2. **Resampler instances are per-stream / per-channel**, never shared — r8brain
    is stateful; a shared instance bled Slice A audio into Slice B ([#1815]).
@@ -152,7 +152,7 @@ rate ones; the others are enforced in the router/wrapper.
    the device must `muteRxRequested(false)` on *every* early-return / failure,
    or RX stays dead until restart ([#3230]).
 4. **DAX shared-ownership refcount.** The `dax_rx` stream is torn down only when
-   neither a TCI client nor the DAX bridge nor RADE still needs it
+   no TCI client, DAX bridge or decoder still needs it
    ([#2633] / [#2886]).
 5. **No global WASAPI buffer cap.** A hard 100 ms ring cap for all device types
    was rejected; latency must derive from the existing `rxBufferCapMs` knob

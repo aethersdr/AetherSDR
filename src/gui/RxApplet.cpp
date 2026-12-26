@@ -20,6 +20,7 @@
 #include "SquelchSlider.h"
 #include "CenterMarkSlider.h"
 #include "ComboStyle.h"
+#include "ModeFamily.h"
 #include "InteractionSettings.h"
 #include "SliceColorManager.h"
 #include "SliceLabel.h"
@@ -194,6 +195,11 @@ static const ModeSettings& modeSettingsFor(const QString& mode)
         {100, 300, 600, 1000, 1500, 2000},
         {1, 5, 10, 20, 100, 250, 500, 1000}
     };
+    // RAD2 — first 6 of ModeFilters::widthsForMode(); narrower cuts the modem
+    static const ModeSettings rad2Settings{
+        {1400, 1600, 1800, 2000, 2400, 3000},
+        {1, 5, 10, 20, 100, 250, 500, 1000}
+    };
     // RTTY
     static const ModeSettings rttySettings{
         {250, 300, 350, 400, 500, 1000},
@@ -208,7 +214,8 @@ static const ModeSettings& modeSettingsFor(const QString& mode)
     if (mode == "USB" || mode == "LSB")  return ssbSettings;
     if (mode == "AM"  || mode == "SAM")  return amSettings;
     if (isCwMode(mode))                  return cwSettings;
-    if (mode == "DIGU" || mode == "DIGL" || mode == "NT") return digSettings;
+    if (mode == "RAD2")                  return rad2Settings;
+    if (ModeFamily::isDigital(mode))     return digSettings;
     if (mode == "RTTY")                  return rttySettings;
     if (ModeFilters::isFmMode(mode) || mode == "DFM") {
         return fmSettings;
@@ -523,9 +530,6 @@ void RxApplet::buildUI()
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(
             {"USB", "LSB", "CW", "AM", "SAM", "FM",
              "NFM", "DFM", "DSTR", "DIGU", "DIGL", "RTTY"}));
-#ifdef HAVE_RADE
-        m_modeCombo->addItem("RADE");
-#endif
         AetherSDR::applyComboStyle(m_modeCombo);
         m_modeCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         connect(m_modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -537,18 +541,6 @@ void RxApplet::buildUI()
             // entry in m_modeCombo — it is toggled from the VFO-flag WFM
             // button — so there is no "turn WFM on" branch here.)
             emit wfmActivated(false, m_slice ? m_slice->sliceId() : -1);
-#ifdef HAVE_RADE
-            if (mode == "RADE") {
-                emit radeActivated(true, m_slice ? m_slice->sliceId() : -1);
-                return;
-            }
-            // "RADE" is client-side only — the radio echoes back the real mode
-            // (DIGL/DIGU) immediately, so mode() == "RADE" is never true in
-            // steady state. Emit unconditionally; MainWindow's
-            // sliceId == m_radeSliceId check is the authoritative filter that
-            // prevents spurious deactivations from non-RADE slices (#2026).
-            emit radeActivated(false, m_slice ? m_slice->sliceId() : -1);
-#endif
             if (m_slice) m_slice->setMode(mode);
         });
         m_freqRow->addWidget(m_modeCombo);
@@ -2891,10 +2883,6 @@ void RxApplet::connectSlice(SliceModel* s)
         QString cur = m_modeCombo->currentText();
         m_modeCombo->clear();
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(modes));
-#ifdef HAVE_RADE
-        if (m_modeCombo->findText("RADE") < 0)
-            m_modeCombo->addItem("RADE");
-#endif
         int idx = m_modeCombo->findText(cur);
         if (idx >= 0) m_modeCombo->setCurrentIndex(idx);
     });
@@ -2903,10 +2891,6 @@ void RxApplet::connectSlice(SliceModel* s)
         QString cur = m_modeCombo->currentText();
         m_modeCombo->clear();
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(s->modeList()));
-#ifdef HAVE_RADE
-        if (m_modeCombo->findText("RADE") < 0)
-            m_modeCombo->addItem("RADE");
-#endif
         int idx = m_modeCombo->findText(cur);
         if (idx >= 0) m_modeCombo->setCurrentIndex(idx);
     }
@@ -3671,8 +3655,10 @@ void RxApplet::updateModeSettings(const QString& mode)
         if (m_slice->displayAutoSquelch() || m_sqlMode == SqlMode::Auto) {
             m_slice->setRestoreManualSquelchAfterMode(true);
         }
+        // RAD2 lands in the digital family via ModeFamily::isDigital(), same
+        // reasoning as the ModeFilterPresets.cpp squelch/filter generalizations.
         if ((m_slice->receiveSquelchOn() || m_sqlMode == SqlMode::Auto)
-            && (mode == "DIGU" || mode == "DIGL" || mode == "NT" || mode == "RTTY"
+            && (ModeFamily::isDigital(mode) || mode == "RTTY"
                 || mode == "DFM")) {
             m_slice->suspendSquelchForDataMode();
         }

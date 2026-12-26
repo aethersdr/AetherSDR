@@ -141,6 +141,9 @@ FlexBackend::FlexBackend(QObject* parent)
     connect(m_lanSession.get(), &FlexLanSession::connected, this, &IRadioBackend::connected);
     connect(m_lanSession.get(), &FlexLanSession::disconnected, this, [this] {
         retireReceiveData();
+        // Rule 6: the waveform's Closed is the last thing it reports, and it
+        // precedes disconnected().
+        closeWaveformSession(QStringLiteral("radio disconnected"));
         clearExtensionHandles();
         m_panStream->resetDaxChannelsForDisconnect();
         emit disconnected();
@@ -157,6 +160,9 @@ FlexBackend::FlexBackend(QObject* parent)
 
 FlexBackend::~FlexBackend()
 {
+    // While the command path still exists: the transport's teardown sends
+    // `waveform remove` through it.
+    closeWaveformSession({}, /*report=*/false);
     m_wanSession.reset();
     m_lanSession.reset();
     m_receiveData->close();
@@ -1031,6 +1037,17 @@ RadioCapabilities FlexBackend::capabilities() const
     if (firmwareAtLeast(QVersionNumber(4, 3, 16)) && mc.platform != RadioPlatform::Unknown
         && !isKnownNonWfpPlatform(mc.platform)) {
         caps.waveformEnvControl = RadioCapabilities::WaveformEnvControl{};
+    }
+    // A client-hosted waveform (`waveform create` on this connection, its
+    // streams as UDP to the radio), on a LAN session only, which includes a VPN
+    // to the radio's network. LAN-only is a deliberate trade-off (design doc §6
+    // decision 11). Over SmartLink the radio accepts the registration and offers
+    // the mode, but sends no waveform data down SmartLink's UDP path (measured on
+    // a FLEX-8400, §16 Q12), so the mode is not offered there. No platform is
+    // excluded: the D-STAR helper uses the same API from a PC against every
+    // SmartSDR platform.
+    if (!m_wanMode) {
+        caps.waveformHost = RadioCapabilities::WaveformHost{1};
     }
     // The radio's own NTP time sources (FlexLib 4.3.16.42034 NtpSource.cs). FlexLib
     // gates them on no platform: Radio.cs:2348 sends `sub ntp_sources all` on

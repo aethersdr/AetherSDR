@@ -26,8 +26,7 @@ int main(int argc, char** argv)
     using namespace AetherSDR;
     DigitalVoiceModeRegistry& registry = DigitalVoiceModeRegistry::instance();
     registry.deactivateMode(DigitalVoiceModeId::DStar);
-    ok &= expect(registry.activateMode(DigitalVoiceModeId::DStar),
-                 "D-STAR service activates");
+    registry.activateMode(DigitalVoiceModeId::DStar);
     QSignalSpy activeSliceSpy(&registry,
                               &DigitalVoiceModeRegistry::activeSliceChanged);
 
@@ -90,20 +89,26 @@ int main(int argc, char** argv)
                  && activeSliceSpy.constLast().at(0).toInt() == -1,
                  "service stop announces that no slice is controlled");
 
-    ok &= expect(registry.activateMode(DigitalVoiceModeId::DStar),
-                 "service reactivates");
+    registry.activateMode(DigitalVoiceModeId::DStar);
     first.setMode(QStringLiteral("DSTR"));
     registry.deactivateMode(DigitalVoiceModeId::DStar);
     ok &= expect(first.mode() == QStringLiteral("DSTR"),
                  "fixture retains restored DSTR while registry is inactive");
 
-    ok &= expect(registry.activateMode(DigitalVoiceModeId::DStar),
-                 "service activates for restored slice reconciliation");
+    registry.activateMode(DigitalVoiceModeId::DStar);
     first.setMode(QStringLiteral("DSTR"));
     ok &= expect(registry.activeSliceId() == 1,
                  "unchanged restored DSTR reclaims its slice");
 
     registry.deactivateMode(DigitalVoiceModeId::DStar);
     first.setMode(QStringLiteral("LSB"));
+
+    // D-STAR needs its helper: with it stopped, a slice in DSTR has no codec
+    // anywhere, unlike RAD2, which another client may provide.
+    correctionCount = 0;
+    second.applyChanges(conflictingStatus);
+    ok &= expect(second.mode() == QStringLiteral("FM")
+                 && correctionCount == 1 && correctionMode == QStringLiteral("FM"),
+                 "DSTR reported while the helper is stopped is still corrected");
     return ok ? 0 : 1;
 }

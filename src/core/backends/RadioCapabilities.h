@@ -1173,6 +1173,16 @@ struct RadioCapabilities {
     // action; meaningless unless hasWaveforms is also true.
     struct WaveformEnvControl {};
     std::optional<WaveformEnvControl> waveformEnvControl;
+    // The radio lets this client host a waveform in-process: it offers the
+    // waveform's mode in each slice's mode list and exchanges the slice's
+    // passband with the client (Flex Waveform API, `waveform create` from this
+    // connection). Engaged gates WaveformSessionRequest; maxSessions is how many
+    // the backend will hold open at once. Flex engages it on a LAN session only
+    // (a VPN to the radio's network counts): over SmartLink the radio sends no
+    // waveform data to the client, so LAN-only is by design (RADE V2 design doc
+    // §6 decision 11, §16 Q12).
+    struct WaveformHost { int maxSessions{1}; };
+    std::optional<WaveformHost> waveformHost;
     // The radio keeps its own list of NTP time sources that a client can list,
     // add, remove, enable and disable (Flex `ntp_sources …`, SmartSDR 4.3.16+ on
     // every platform, FLEX-6000 included). Engaged gates NtpSourceRequest and the

@@ -124,6 +124,7 @@ QString TciProtocol::smartsdrToTci(const QString& mode)
         {"DIGU", "digu"},  {"DIGL", "digl"},
         {"RTTY", "rtty"},  {"FDV",  "digu"},
         {"FDVU", "digu"},  {"FDVL", "digl"},
+        {"RAD2", "digu"},
     };
     return map.value(mode.toUpper(), "usb");
 }

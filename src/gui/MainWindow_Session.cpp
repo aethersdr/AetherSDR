@@ -6,6 +6,9 @@
 // at its original constructor position.
 
 #include "MainWindow.h"
+#ifdef AETHER_ENABLE_RADE_V2
+#include "core/RadeV2Controller.h"
+#endif
 #include "models/AntennaAnalyzerModel.h"
 
 #include "MeterApplet.h"
@@ -45,9 +48,6 @@
 // every platform. This header does the per-platform selection itself, which
 // is what it exists for.
 #include "core/UlanziDialBackend.h"
-#ifdef HAVE_RADE
-#include "core/RADEEngine.h"
-#endif
 #include "MainWindowHelpers.h"
 #include "PanadapterApplet.h"
 #include "PanFrameGuard.h"
@@ -1568,6 +1568,44 @@ void MainWindow::wireRadioModel()
     // A Network Radio Name must not decide whether the TX audio route starts.
     connect(&m_radioModel, &RadioModel::capabilitiesChanged,
             this, &MainWindow::applyTxAudioCapabilities);
+#ifdef AETHER_ENABLE_RADE_V2
+    if (!m_radeV2) {
+        m_radeV2 = std::make_unique<RadeV2Controller>(m_radioModel);
+        connect(m_radeV2.get(), &RadeV2Controller::engaged, this, &MainWindow::onRadeV2Engaged);
+        connect(m_radeV2.get(), &RadeV2Controller::disengaged, this, &MainWindow::onRadeV2Disengaged);
+        connect(m_radeV2.get(), &RadeV2Controller::receivingData, this,
+                &MainWindow::onRadeV2ReceivingData);
+        connect(m_radeV2.get(), &RadeV2Controller::microphoneTaken, this, [this](bool taken) {
+            if (m_audio) {
+                m_audio->setPcMicGain(pcMicGainPercent(m_radioModel.transmitModel(), taken));
+            }
+            // The mic slider sets whichever microphone is transmitted.
+            if (m_appletPanel && m_appletPanel->phoneCwApplet()) {
+                m_appletPanel->phoneCwApplet()->setRadeActive(taken);
+            }
+        });
+        connect(m_radeV2.get(), &RadeV2Controller::unavailable, this, [this](const QString& reason) {
+            // Another client holding the name is the likely cause, but the radio's
+            // reply for that has not been measured, so it is not stated as fact.
+            statusBar()->showMessage(
+                tr("RAD2 is not available: another client may already be providing it "
+                   "on this radio (%1). Reconnect to try again.").arg(reason), 15000);
+        });
+    }
+    m_radeV2->setAudioEngine(m_audio);
+    // Register on connect, not on selecting RAD2: the radio offers RAD2 in the
+    // mode list only once it is registered (§7.1 R8: no slice or pan needed).
+    connect(&m_radioModel, &RadioModel::connectionStateChanged,
+            this, [this](bool connected) {
+        if (connected)
+            m_radeV2->ensureRegistered();
+        else
+            m_radeV2->teardown();
+    });
+    // A reconnect reclaims our slices without sliceAdded or a mode change.
+    connect(&m_radioModel, &RadioModel::slotOccupancyChanged, this,
+            [this](int sliceId) { followRadeV2Mode(m_radioModel.slice(sliceId)); });
+#endif
 
     connect(&m_radioModel, &RadioModel::connectionError,
             this, &MainWindow::onConnectionError);
@@ -1895,7 +1933,7 @@ void MainWindow::wireRadioModel()
             if (!m_audio->isTxStreaming()) {
                 audioStartTx(m_radioModel.radioAddress(), 4991);
             }
-        } else if (m_audio->isTxStreaming()) {
+        } else if (m_audio->isTxStreaming() && !radeV2NeedsMicCapture()) {
             audioStopTx();
         }
         qDebug() << "MainWindow: remote audio TX stream ID set to" << Qt::hex << streamId;
@@ -1903,7 +1941,11 @@ void MainWindow::wireRadioModel()
     // Connected ahead of the capture start/stop below: the gain is in place
     // before capture starts.
     bindPcMicGain(m_radioModel.transmitModel(), this,
-                  [this](int percent) { m_audio->setPcMicGain(percent); });
+                  [this](int percent) {
+        // A mic status update must not put RADE's gain back to unity.
+        m_audio->setPcMicGain(m_audio->isRadeMode()
+            ? pcMicGainPercent(m_radioModel.transmitModel(), true) : percent);
+    });
     // The mode can change on any thread; deliver the current value, not the
     // emitted one, so two writers cannot arrive out of order.
     connect(m_audio, &AudioEngine::daxTxModeChanged, &m_radioModel, [this](bool) {
@@ -1937,7 +1979,7 @@ void MainWindow::wireRadioModel()
                                                 m_audio->hasAnyTxStream())) {
                 audioStartTx(m_radioModel.radioAddress(), 4991);
             }
-        } else {
+        } else if (!radeV2NeedsMicCapture()) {
             audioStopTx();
         }
         // PooDoo Audio readiness indicator — turn the chain widget's
@@ -2159,21 +2201,7 @@ void MainWindow::wireRadioModel()
     // TX/RX transition → audio source switching
     connect(&m_radioModel.transmitModel(), &TransmitModel::pttReleaseCancelled,
             this, [this] {
-#ifdef HAVE_RADE
-        ++m_radeEooRequestId;
-        if (m_radeFallbackReleaseFence) {
-            m_radeFallbackReleaseFence->store(false, std::memory_order_release);
-        }
-        m_radePttRelease = {};
-        m_radeEooPending = false;
-        m_radeTxActive = false;
-        if (m_radeEngine) {
-            QMetaObject::invokeMethod(m_radeEngine, [engine = m_radeEngine] {
-                engine->resetTx();
-            }, Qt::QueuedConnection);
-        }
-#endif
-        // Cancellation must not wait for EOO, even when optimistic MOX was
+        // Cancellation must not wait for a held tail, even when optimistic MOX was
         // already false and neither of the state-edge handlers below fires.
         if (m_audio) {
             m_audio->setTransmitting(false);
@@ -2184,19 +2212,7 @@ void MainWindow::wireRadioModel()
         // Keep TX audio source strictly aligned with the local MOX edge for all
         // modes (SSB + DAX). Waiting for interlock introduces audible lag.
         if (m_audio) {
-#ifdef HAVE_RADE
-            // In RADE mode, defer setTransmitting(false) to the interlock
-            // txAudioGateChanged fallback so the PTT gate stays open until
-            // the EOO frame clears the AudioEngine queue.
-            bool radeDefer = !tx && m_radeSliceId >= 0 && m_radeEngine && m_radeEngine->isActive();
-            qCDebug(lcRade) << "MainWindow: moxChanged(" << tx << ")"
-                            << "radeActive=" << (m_radeSliceId >= 0 && m_radeEngine && m_radeEngine->isActive())
-                            << "deferringSetTransmitting=" << radeDefer;
-            if (!radeDefer)
-                m_audio->setTransmitting(tx);
-#else
             m_audio->setTransmitting(tx);
-#endif
         }
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
         if (m_daxBridge)
@@ -2221,20 +2237,7 @@ void MainWindow::wireRadioModel()
             this, [this](bool tx) {
         if (!tx) {
             if (m_audio) {
-#ifdef HAVE_RADE
-                // In RADE mode the EOO frame is still in the AudioEngine queue
-                // when this fires (RadioModel emits it synchronously with moxChanged).
-                // Suppress now; eooFinished posts setTransmitting(false) to the
-                // AudioEngine queue after the EOO packets.
-                if (m_radeSliceId >= 0 && m_radeEngine && m_radeEngine->isActive()
-                    && m_radeEooPending && m_radePttRelease.current()) {
-                    qCDebug(lcRade) << "MainWindow: txAudioGateChanged(false) suppressed — RADE EOO pending";
-                } else {
-                    m_audio->setTransmitting(false);
-                }
-#else
                 m_audio->setTransmitting(false);
-#endif
             }
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
             if (m_daxBridge)

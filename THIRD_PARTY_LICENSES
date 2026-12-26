@@ -337,17 +337,31 @@ Bundled at third_party/mosquitto/
   Source:  https://github.com/eclipse/mosquitto
 
 
-8. RADAE — Radio Autoencoder
------------------------------
-Bundled at third_party/radae/
+8. RADE V2 — FreeDV Radio Autoencoder codec and text channel
+------------------------------------------------------------
+Bundled at third_party/radae_v2/ (codec) and third_party/radae_v2_text/
+(callsign text channel)
 
+  Codec (rade_c v2.0.0):
   Copyright (c) 2026 Peter B Marks
+  Copyright (C) 2024-2025 David Rowe
+  Copyright (c) 2022 Amazon
+  Copyright (C) 2026 Mooneer Salem
   License: BSD-2-Clause
-  Source:  https://github.com/drowe67/radae
+  Source:  https://github.com/freedv/rade_c
+
+  KISS FFT (inside the codec):
+  Copyright (c) 2003-2010, Mark Borgerding
+  License: BSD-3-Clause
+
+  Text channel (freedv-backend v2.0.0):
+  Copyright (c) 2026 Mooneer Salem
+  License: BSD-2-Clause
+  Source:  https://github.com/freedv/freedv-backend
 
 
-9. opus-rade — Opus Codec (RADE variant)
------------------------------------------
+9. Opus — Opus Codec 1.6.1
+--------------------------
 Bundled at third_party/opus-rade/
 
   Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,
@@ -355,7 +369,7 @@ Bundled at third_party/opus-rade/
                       CSIRO, Gregory Maxwell, Mark Borgerding,
                       Erik de Castro Lopo, Mozilla, Amazon
   License: BSD-3-Clause
-  Source:  https://github.com/nicoboss/opus-rade
+  Source:  https://opus-codec.org/
 
 
 10. DeepFilterNet — Deep Noise Suppression

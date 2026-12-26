@@ -3051,6 +3051,8 @@ bool TciServer::trxWantsAudio(TciClient* client, const TciProtocol::TrxRequest& 
         return false;
     }
     const QString mode = txSlice->mode().trimmed().toUpper();
+    // RAD2 is left out on purpose: it sends the PC microphone, not a client's
+    // audio, so its trx is a plain key.
     return mode == QStringLiteral("DIGU") || mode == QStringLiteral("DIGL")
         || mode == QStringLiteral("RTTY") || mode == QStringLiteral("FDV")
         || mode == QStringLiteral("FDVU") || mode == QStringLiteral("FDVL");
@@ -3078,8 +3080,16 @@ void TciServer::retireTrxRequest(TciClient* client, const TxCoordinator::Request
         // (an off released in handleTrxRequest()), or, in the Icom unkey
         // settle, the holder's own repeat, held only until the next unkey.
         m_model->noteTxKeyDownRefused(request);
-        m_model->requestProducerPttOff(request, wantsAudio ? TransmitModel::PttSource::Dax
-                                                        : TransmitModel::PttSource::TciHardware);
+        const TransmitModel::PttSource source = wantsAudio
+            ? TransmitModel::PttSource::Dax : TransmitModel::PttSource::TciHardware;
+        if (client->live()) {
+            m_model->requestProducerPttOff(request, source);
+        } else {
+            // A keyed client's repeated trx true can reach here after its socket
+            // closed, naming the key it holds. Losing the client is an abort, as
+            // in abortTciPtt(): no outro or end-of-over may delay the unkey.
+            m_model->abortProducerPtt(request, source);
+        }
     }
 }
 
@@ -5996,11 +6006,9 @@ void TciServer::prepareTxAudio()
     m_txAudioPrepared = true;
 
     // TCI always uses the radio-native DAX TX route (dax=1, int16 mono).
-    // The legacy DaxTxLowLatency AppSettings key is retired — its only
-    // real consumer was RADE mode, which now controls the route itself
-    // via AudioEngine::setRadeMode().  Leaving TCI's route here unconditional
-    // guarantees every WSJT-X / digital-mode client keeps the path that
-    // works on firmware v4.1.5.
+    // The legacy DaxTxLowLatency AppSettings key is retired. Leaving TCI's
+    // route here unconditional guarantees every WSJT-X / digital-mode client
+    // keeps the path that works on firmware v4.1.5.
     m_txUseRadioRoute = true;
     // TCI has its own TX gain (decoupled from DaxTxGain) so users who split
     // DAX and TCI routing get independent slider control.  On first read,
@@ -7624,7 +7632,7 @@ void TciServer::releaseDaxForTci()
 
     // Release TCI's hold on every channel. The centralized manager removes a
     // radio-side stream only when the LAST holder releases (after a grace
-    // window), so a channel the DAX bridge or RADE still uses survives — the
+    // window), so a channel the DAX bridge still uses survives — the
     // old "skip borrowed" bookkeeping, enforced structurally (#3305).
     if (m_model->panStream()) {
         m_model->panStream()->releaseAllDaxChannels(

@@ -123,7 +123,11 @@ For a crash, also attach the crash report your operating system kept: `coredumpc
 | **Audio Summary** | `aether.audio.summary` | Audio routing and device summaries for support logs |
 | **VITA-49** | `aether.vita49` | UDP packet routing: FFT, waterfall, meters, DAX. Missing audio, FFT, waterfall and meter packets are logged as `VITA-49 sequence errors` after the short reorder wait; DAX logs arrival-order breaks. Each stream logs at most once every 10 seconds. |
 | **DSP** | `aether.dsp` | Client noise reduction and CW decoder processing |
-| **RADE** | `aether.rade` | FreeDV RADE digital voice |
+| **RADE** | `aether.rade` | FreeDV RADE digital voice: registration, sync and SNR |
+| **RADE V2 codec** | `aether.radev2.codec` | RAD2 codec start-up, the callsign sent and received, and the end of each over |
+| **Flex waveform** | `aether.flex.waveform` | Registering RAD2 with the radio |
+| **Flex waveform RX** | `aether.flex.waveform.rx` | RAD2 receive stream, including missing packets |
+| **Flex waveform TX** | `aether.flex.waveform.tx` | RAD2 transmit: keying, the end of each over and unkeying |
 | **SmartLink** | `aether.smartlink` | SmartLink sign-in, TLS tunnel, WAN streaming |
 | **TCI / CAT / rigctld** | `aether.cat` | TCI server (slice and DAX arming, TX audio summary), rigctld TCP servers, PTY virtual serial ports |
 | **DAX** | `aether.dax` | Virtual audio bridge (PipeWire / CoreAudio) |

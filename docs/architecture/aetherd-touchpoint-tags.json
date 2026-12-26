@@ -29,6 +29,48 @@
   "split": "",
   "confidence": "high"
  },
+ "core/backends/WaveformSession.h": {
+  "tag": "universal",
+  "note": "Seam vocabulary for a client-hosted waveform: the spec with its validation, the open/close/TX-step request, lifecycle events and the passband block. No wire text; FlexBackend encodes it and capabilities().waveformHost gates it.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/RadeV2Controller.h": {
+  "tag": "universal",
+  "note": "RADE V2 (RAD2) lifecycle and transmit sequence over the generic hosted-waveform seam (WaveformSessionRequest, waveformSessionEvent). No wire text, no vendor include; capabilities().waveformHost gates it.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformProvider.h": {
+  "tag": "vendor(flex)",
+  "note": "SmartSDR Waveform API control plane: waveform create/set/remove and the create reply's stream ids.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformRxPacer.h": {
+  "tag": "vendor(flex)",
+  "note": "Paces a hosted waveform's decoded audio to one packet per rx_stream_in packet. Plain C++, used only by FlexWaveformTransport.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformSilenceGate.h": {
+  "tag": "vendor(flex)",
+  "note": "Zeroes the pauses in a hosted waveform's decoded audio, which the radio otherwise amplifies. Plain C++, used only by FlexWaveformTransport.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformStream.h": {
+  "tag": "vendor(flex)",
+  "note": "SmartSDR waveform VITA-49 passband UDP: FlexLib PCCs, stream ids, packet counters.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/FlexWaveformTransport.h": {
+  "tag": "vendor(flex)",
+  "note": "One client-hosted SmartSDR waveform: provider, stream and the synthesized end-of-over TX clock. Owned by FlexBackend.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/RigExpertHidTransport.h": {
   "tag": "peripheral(rigexpert)",
   "note": "Independent Stick Pro HID instrument transport; no radio backend, audio or transceiver commands. USB proof of concept under RFC #6471.",
@@ -734,12 +776,6 @@
  "core/QsoRecorder.h": {
   "tag": "universal",
   "note": "QSO WAV recorder gated by MOX using canonical slice freq/mode + audio streams; no vendor protocol ties.",
-  "split": "",
-  "confidence": "high"
- },
- "core/RADEEngine.h": {
-  "tag": "universal",
-  "note": "Engine-side RADE/FreeDV digital-voice codec (PCM in/out, EOO, sync/SNR); DAX mentions are just audio plumbing",
   "split": "",
   "confidence": "high"
  },

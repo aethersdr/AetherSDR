@@ -78,7 +78,7 @@ injection. No new backend-family decision is introduced.
 The existing single-producer choices remain: Flex stream playback, backend-owned
 speaker playback, and the simulator's existing direct speaker route. The normalized
 `rxDemodAudioReady` bus remains a separate subscriber for recording/CW/RTTY. Per-slice
-TCI/AetherClock, Flex DAX/RADE and concurrent Kiwi routes retain their attribution.
+TCI/AetherClock, Flex DAX and concurrent Kiwi routes retain their attribution.
 Every production route uses the typed signals. `PanadapterStream`'s byte-valued
 `audioDataReady`/`daxAudioReady` are removed rather than retained: after the
 migration nothing in the tree connected to them, their arguments were still being
@@ -96,7 +96,7 @@ explicit-position producers only.
 AudioEngine's original byte APIs remain for legacy internal/playback callers. Its
 new typed entry points reject incompatible formats and duplicate/stale frames,
 then call the existing processing functions. The main RX L/R resamplers, TX CW
-sidetone adapter, decoded RADE speech adapter and device-rate state are unchanged.
+sidetone adapter and device-rate state are unchanged.
 
 ## Validation scope
 

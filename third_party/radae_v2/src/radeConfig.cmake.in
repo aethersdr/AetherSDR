@@ -1,0 +1,6 @@
+@PACKAGE_INIT@
+
+# Provides rade::rade (librade and its headers). It needs no other package:
+# librade's copy of Opus is linked into it and isn't exposed.
+include("${CMAKE_CURRENT_LIST_DIR}/radeTargets.cmake")
+check_required_components(rade)

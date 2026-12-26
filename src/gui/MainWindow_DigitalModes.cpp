@@ -35,9 +35,12 @@
 #include "SpectrumOverlayMenu.h"
 #include "SpectrumWidget.h"
 #include "WfmDeviceDialog.h"
-#ifdef HAVE_RADE
+// RadeApplet is display-only: it shows RAD2 and the radio's own FreeDV waveform.
+#ifdef HAVE_RADE_V2
 #include "RadeApplet.h"
-#include "core/RADEEngine.h"
+#endif
+#ifdef AETHER_ENABLE_RADE_V2
+#include "core/RadeV2Controller.h"
 #endif
 #if defined(Q_OS_MACOS)
 #include "core/VirtualAudioBridge.h"
@@ -468,550 +471,148 @@ void MainWindow::refreshRttyDecodeState()
 }
 
 
-#ifdef HAVE_RADE
-void MainWindow::activateRADE(int sliceId)
+#ifdef AETHER_ENABLE_RADE_V2
+// RAD2 activates from the MODE, not from a button. Selecting RAD2 from any
+// surface (our combos, another client, a profile load, TCI) starts the codec,
+// and so does a slice that arrives in RAD2, which reports no change of mode.
+void MainWindow::followRadeV2Mode(const SliceModel* slice)
 {
-    // Guard against duplicate activation (VfoWidget + RxApplet both selecting RADE)
-    if (m_radeSliceId == sliceId && m_radeEngine && m_radeEngine->isActive())
-        return;
+    if (!m_radeV2 || !slice) { return; }
+    if (slice->mode().compare(QLatin1String("RAD2"), Qt::CaseInsensitive) == 0) {
+        m_radeV2->activate(slice->sliceId());
+    } else if (m_radeV2->sliceId() == slice->sliceId()) {
+        m_radeV2->deactivate();
+    }
+}
 
-    // If RADE is already active on a different slice, deactivate it first
-    if (m_radeSliceId >= 0 && m_radeSliceId != sliceId)
-        deactivateRADE();
+void MainWindow::showRadeV2OnVfo(VfoWidget* vfo)
+{
+    vfo->setRadeActive(true, QStringLiteral("RAD2"));
+    vfo->setRadeSynced(false);
+    connect(m_radeV2.get(), &RadeV2Controller::syncChanged, vfo, &VfoWidget::setRadeSynced);
+    connect(m_radeV2.get(), &RadeV2Controller::snrChanged, vfo, &VfoWidget::setRadeSnr);
+    connect(m_radeV2.get(), &RadeV2Controller::freqOffsetChanged,
+            vfo, &VfoWidget::setRadeFreqOffset);
+    // Received text goes to the applet only. The VFO flag is a glanceable
+    // status beside the slice marker, and up to 32 characters of decoded
+    // text there would compete with the frequency readout.
+}
 
-    auto* s = m_radioModel.slice(sliceId);
-    if (!s) return;
-
-    // RADE receives DAX channel audio (PanadapterStream::daxPcmReady), and only
-    // a Flex backend has a PanadapterStream. Decline before anything below
-    // mutates station state (TX badge, PTT-off hook, setRadeMode(), mic
-    // capture), which would otherwise leave a half-RADE radio. Mirrors
-    // startDax()'s guard.
-    if (!m_radioModel.panStream()) {
-        qCWarning(lcRade) << "MainWindow: RADE needs DAX audio, which this radio"
-                          << "does not provide — refusing to activate on slice"
-                          << sliceId;
-        // Un-stick the control that asked. RADE is selected by a TOGGLE
-        // (RxApplet/VfoWidget::radeActivated), not by the slice mode — it runs
-        // on an ordinary DIGU/DIGL slice — so the slice's mode is the
-        // operator's choice and is deliberately left alone. What must be reset
-        // is the toggle, which has already drawn itself active; the same three
-        // setters deactivateRADE() uses, so a decline and a teardown leave the
-        // UI in the identical state.
-        if (auto* sw = spectrumForSlice(s)) {
-            if (auto* vfo = sw->vfoWidget(sliceId))
-                vfo->setRadeActive(false);
-        }
-        if (m_appletPanel) {
-            m_appletPanel->phoneCwApplet()->setRadeActive(false);
-            if (auto* applet = m_appletPanel->radeApplet())
-                applet->setRadeActive(false);
-        }
-        QMessageBox::warning(this, tr("RADE Unavailable"),
-            tr("RADE needs DAX audio, which this radio does not provide.\n\n"
-               "RADE's modem receives on a DAX channel, and only a FlexRadio "
-               "offers one."));
-        return;
+// RAD2's GUI half; RadeV2Controller owns the rest. RAD2 is a mode the radio
+// offers and routes itself, so all the GUI does is show the codec's telemetry
+// and run the PC mic.
+void MainWindow::onRadeV2Engaged(int sliceId)
+{
+    // Labelled RAD2, not RADE: the radio's own FreeDV waveform drives these same
+    // widgets, and the two cannot decode each other, so the operator must be
+    // able to tell which one is talking.
+    if (auto* sw = spectrumForSlice(m_radioModel.slice(sliceId))) {
+        if (auto* vfo = sw->vfoWidget(sliceId)) { showRadeV2OnVfo(vfo); }
+    }
+    if (auto* applet = m_appletPanel->radeApplet()) {
+        applet->setRadeActive(true, QStringLiteral("RAD2"));
+        applet->setRadeTextCaption(tr("Received Text:"));
+        applet->setRadeSynced(false);
+        connect(m_radeV2.get(), &RadeV2Controller::syncChanged, applet, &RadeApplet::setRadeSynced);
+        connect(m_radeV2.get(), &RadeV2Controller::snrChanged, applet, &RadeApplet::setRadeSnr);
+        connect(m_radeV2.get(), &RadeV2Controller::freqOffsetChanged,
+                applet, &RadeApplet::setRadeFreqOffset);
+        // textDecoded(QString, float) into setRadeCallsign(QString): Qt drops the
+        // confidence. V1 feeds the same slot from its EOO frame.
+        connect(m_radeV2.get(), &RadeV2Controller::textDecoded,
+                applet, &RadeApplet::setRadeCallsign);
+    }
+    // FreeDV Reporter: station reporting when the user has opted in.
+    if (AppSettings::instance().value("FreeDvAutoReport", "False").toString() == "True") {
+        startFreeDvReporting(sliceId);
     }
 
-    // Capture TX slice owner before potentially moving the badge, so the
-    // failure path can restore it.  -1 means no TX slice existed.
-    int prevTxSliceId = sliceId;
-    if (!s->isTxSlice()) {
-        prevTxSliceId = -1;
-        for (auto* sl : m_radioModel.slices()) {
-            if (sl && sl->isTxSlice()) { prevTxSliceId = sl->sliceId(); break; }
-        }
-    }
-
-    // RADE needs to be the TX slice so it can transmit modem audio.
-    // Move TX badge to the RADE slice automatically.
-    if (!s->isTxSlice())
-        s->setTxSlice(true);
-
-    // Set radio mode to DIGU/DIGL (passthrough for OFDM modem).
-    // Use band convention from BandDefs to pick sideband — 60m is USB
-    // despite being below 10 MHz (#875).
-    double freqMhz = s->frequency();
-    QString mode = "DIGU";
-    for (const auto& band : AetherSDR::kBands) {
-        if (freqMhz >= band.lowMhz && freqMhz <= band.highMhz) {
-            mode = (QString(band.defaultMode) == "LSB") ? "DIGL" : "DIGU";
-            break;
-        }
-    }
-    const QString prevMode       = s->mode();
-    const int     prevFilterLow  = s->filterLow();
-    const int     prevFilterHigh = s->filterHigh();
-    s->setMode(mode);
-    if (mode == "DIGL")
-        s->setFilterWidth(-2250, -750);
-    else
-        s->setFilterWidth(750, 2250);
-
-    // Remember which slice and its previous mute state
-    m_radeSliceId = sliceId;
-    m_radePrevMute = s->audioMute();
-    s->setAudioMute(true);
-
-    // Auto-deactivate if the slice mode is changed externally (TCI, profile
-    // load, remote SmartSDR client) — those paths bypass the VfoWidget and
-    // RxApplet combos and would otherwise leave audio_mute=1 stranded.
-    connect(s, &SliceModel::modeChanged,
-            this, &MainWindow::onRadeSliceModeChanged,
-            Qt::UniqueConnection);
-
-    // Create RADE engine on a worker thread for multi-core utilization
-    if (!m_radeEngine) {
-        m_radeEngine = new RADEEngine;  // no parent — will be moved to worker thread
-        m_radeThread = new QThread(this);
-        m_radeThread->setObjectName("RADEEngine");
-        m_radeEngine->moveToThread(m_radeThread);
-        connect(m_radeThread, &QThread::finished, m_radeEngine, &QObject::deleteLater);
-        AetherSDR::startStreamThread(m_radeThread);   // High QoS; see AppActivity.h
-    }
-    // start() must be invoked on the worker thread
-    bool ok = false;
-    QMetaObject::invokeMethod(m_radeEngine, [this, &ok]() {
-        ok = m_radeEngine->start();
-    }, Qt::BlockingQueuedConnection);
-    if (!ok) {
-        qCWarning(lcRade) << "MainWindow: RADE engine failed to start — restoring slice state";
-        deactivateRADE();
-        if (auto* sl = m_radioModel.slice(sliceId)) {
-            sl->setMode(prevMode);
-            sl->setFilterWidth(prevFilterLow, prevFilterHigh);
-            if (prevTxSliceId != sliceId) {
-                if (prevTxSliceId >= 0) {
-                    if (auto* prevTx = m_radioModel.slice(prevTxSliceId)) {
-                        prevTx->setTxSlice(true);
-                    }
-                } else {
-                    sl->setTxSlice(false);
-                }
-            }
-        }
-        return;
-    }
-    m_radioModel.setDigitalVoiceTxSlice(sliceId);
-
-    // Encode the operator callsign into the EOO frame so the far end can decode it.
-    // Resolution order mirrors startFreeDvReporting: radio-stored callsign if
-    // "Use radio" is set and non-empty, otherwise the user's saved FreeDV callsign.
-    {
-        auto& cs = AppSettings::instance();
-        QString callsign;
-        if (cs.value("FreeDvUseRadioCallsign", "True").toString() == "True"
-                && !m_radioModel.callsign().isEmpty()) {
-            callsign = m_radioModel.callsign();
-        } else {
-            callsign = cs.value("FreeDvMyCallsign", "").toString().trimmed().toUpper();
-        }
-        if (!callsign.isEmpty()) {
-            QMetaObject::invokeMethod(m_radeEngine, [this, callsign]() {
-                m_radeEngine->setTxCallsign(callsign);
-            }, Qt::QueuedConnection);
-        } else {
-            qCWarning(lcRade) << "MainWindow: RADE TX EOO callsign not set — configure callsign in SpotHub FreeDV tab";
-        }
-    }
-
-    // RADE sends VITA-49 modem audio directly (like TCI), so it needs its own
-    // dax_tx stream regardless of platform.  On Windows the ExternalDaxRouteOnly
-    // path used by updateDaxTxMode() is intentionally blocked by policy (SmartSDR
-    // DAX2 owns the audio-device layer), but that policy doesn't apply here —
-    // RADE never touches Windows audio devices.  RadeModemTx is always allowed.
-    m_radioModel.ensureDaxTxStream(DaxTxRequestReason::RadeModemTx);
-
-    // Only route mic→RADE when the RADE slice IS the TX slice.
-    // If another slice is TX (e.g. USB voice), leave its audio path alone.
-    m_audio->setRadeMode(s->isTxSlice());
-    syncRadeTransmitDax(s->isTxSlice());
-
-    // TX path: mic -> RADEEngine (worker) -> sendModemTxAudio (main)
-    connect(m_audio, &AudioEngine::txRawPcmReady,
-            m_radeEngine, &RADEEngine::feedTxAudio, Qt::QueuedConnection);
-    connect(m_radeEngine, &RADEEngine::txModemReady,
-            m_audio, &AudioEngine::sendModemTxAudio, Qt::QueuedConnection);
-
-    // Phase 3: PTT Orchestration — three-layer intercept to hold TX open until
-    // the EOO frame has fully played out on the radio before set_mox=0 is sent.
-    //
-    // Layer 1 — PttOffHook: catches MOX button (TxApplet) and TciServer callers
-    // that go through TransmitModel::requestPttOff(). Fires BEFORE setMox(false),
-    // so the radio stays in TX while EOO is generated and sent.
-    m_radioModel.transmitModel().setPttOffHook([this](TransmitModel::PttRelease release) {
-        if (m_radeEooPending && m_radePttRelease.current()) {
-            qCDebug(lcRade) << "MainWindow: PttOffHook — EOO already pending, ignoring duplicate";
-            return;
-        }
-        m_radePttRelease = release;
-        const quint64 requestId = ++m_radeEooRequestId;
-        m_radeEooPending = true;
-        syncKiwiSdrTransmitMute();
-        qCDebug(lcRade) << "MainWindow: PttOffHook — intercepted requestPttOff, deferring for RADE EOO";
-        QMetaObject::invokeMethod(m_radeEngine, [engine = m_radeEngine, release, requestId]() {
-            if (release.current()) {
-                engine->setEooRequested(true, requestId);
-            }
-        }, Qt::QueuedConnection);
-    });
-
-    // Layer 2 — eooFinished: once EOO audio is queued in AudioEngine, close the
-    // audio gate (after EOO packets) then wait for the full EOO playout before
-    // dropping the carrier. EOO=144ms + silence=60ms + margin=50ms = 254ms.
-    connect(m_radeEngine, &RADEEngine::eooFinished, this, [this](quint64 requestId) {
-        if (requestId != m_radeEooRequestId) {
-            return;
-        }
-        const TransmitModel::PttRelease release = m_radePttRelease;
-        if (!m_radeEooPending || !release.current()) {
-            qCDebug(lcRade) << "MainWindow: eooFinished — no pending PTT release (EOO triggered without an intercepted unkey; no carrier to release)";
-            return;
-        }
-        m_radeEooPending = false;
-        m_radeTxActive = false;
-        syncKiwiSdrTransmitMute();
-
-        // Post setTransmitting(false) AFTER the queued txModemReady(eoo/silence)
-        // signals so the audio gate closes only after EOO is in the UDP send buffer.
-        if (m_audio)
-            QMetaObject::invokeMethod(m_audio, [audio = m_audio, release]() {
-                if (release.current()) {
-                    audio->setTransmitting(false);
-                }
-            }, Qt::QueuedConnection);
-
-        constexpr int kEooPlaybackMs = RADEEngine::kEooFrameMs
-                                     + RADEEngine::kEooSilenceTailMs
-                                     + RADEEngine::kEooTransportMarginMs;
-        qCDebug(lcRade) << "MainWindow: RADE eooFinished — deferring xmit 0 by"
-                        << kEooPlaybackMs << "ms for EOO playback";
-        QTimer::singleShot(kEooPlaybackMs, this, [release]() {
-            qCDebug(lcRade) << "MainWindow: RADE EOO playback timer expired — releasing radio PTT";
-            release.release();
-        });
-    });
-
-    // Layer 3 — moxChanged fallback: catches interlock and hardware PTT paths
-    // (radio-initiated unkey) that bypass both layers above.
-    // tx=true: new over starting — clear pending flag and reset engine EOO state.
-    // tx=false + !pending + isTransmitting: unintercepted unkey — request EOO as
-    //   best-effort (radio may already be in RX, but at least the app won't hang).
-    const TxCoordinator::Producer radeProducer = m_radioModel.registerTxProducer(m_radeEngine);
-    const auto beginOver = [this, radeProducer] {
-        if (!m_radeEngine || !m_radeEngine->isActive()
-            || (m_radeTxActive && !m_radeEooPending)) {
-            return;
-        }
-        ++m_radeEooRequestId;
-        if (m_radeFallbackReleaseFence) {
-            m_radeFallbackReleaseFence->store(false, std::memory_order_release);
-        }
-        m_radeEooPending = false;
-        m_radeTxActive = true;
-        syncKiwiSdrTransmitMute();
-        const TxCoordinator::Context context = m_radioModel.captureDaxTxMedia(radeProducer);
-        QMetaObject::invokeMethod(m_radeEngine, [engine = m_radeEngine, context]() {
-            if (context.permitsDispatch(TxCoordinator::monotonicMs())) {
-                engine->resetTx(context);
-            }
-        }, Qt::QueuedConnection);
-        QMetaObject::invokeMethod(m_audio, [audio = m_audio, context] {
-            audio->setRawMicrophoneContext(context);
-        }, Qt::QueuedConnection);
-        qCDebug(lcRade) << "MainWindow: MOX asserted — RADE TX state reset for new over";
-    };
-    // A re-engage during EOO may leave optimistic MOX true and emit no state
-    // edge at all. Its explicit intent still has to restart the encoder.
-    m_radePttIntentConn = connect(&m_radioModel, &RadioModel::localTransmitEngaged, this, beginOver);
-    m_radeMoxFallbackConn = connect(&m_radioModel.transmitModel(), &TransmitModel::moxChanged,
-            this, [this, beginOver](bool tx) {
-        if (!m_radeEngine || !m_radeEngine->isActive()) return;
-        if (tx) {
-            beginOver();
-        } else if (!m_radeEooPending && m_radeTxActive) {
-            qCDebug(lcRade) << "MainWindow: moxChanged(false) fallback — unintercepted PTT release, requesting EOO";
-            m_radeEooPending = true;
-            // The radio already unkeyed. Finish the old audio pipeline only;
-            // there is no carrier-release authority to borrow from a later TX.
-            m_radeFallbackReleaseFence = std::make_shared<std::atomic<bool>>(true);
-            const std::shared_ptr<std::atomic<bool>> fence = m_radeFallbackReleaseFence;
-            m_radePttRelease = {[fence] { return fence->load(std::memory_order_acquire); }, {}, {}};
-            const quint64 requestId = ++m_radeEooRequestId;
-            syncKiwiSdrTransmitMute();
-            QMetaObject::invokeMethod(m_radeEngine, [engine = m_radeEngine, fence, requestId]() {
-                if (fence->load(std::memory_order_acquire)) {
-                    engine->setEooRequested(true, requestId);
-                }
-            }, Qt::QueuedConnection);
-        }
-    });
-
-    // RX path: DAX RX audio -> RADEEngine (worker) -> decoded speech -> speaker (main)
-    // Filter by the RADE slice's DAX channel so other slices' DAX audio is ignored.
-    // Look up the channel live so it tracks if the user changes DAX assignment.
-    int sid = sliceId;
-    connect(m_radioModel.panStream(), &PanadapterStream::daxPcmReady,
-            m_radeEngine, [this, sid](int channel, const PcmFrame& frame) {
-        const QByteArray pcm = frame.legacyStereo24();
-        if (pcm.isEmpty()) {
-            return;
-        }
-        auto* s = m_radioModel.slice(sid);
-        if (s && channel == s->daxChannel())
-            m_radeEngine->feedRxAudio(channel, pcm);
-    }, Qt::QueuedConnection);
-    connect(m_radeEngine, &RADEEngine::rxSpeechReady,
-            m_audio, &AudioEngine::feedDecodedSpeech, Qt::QueuedConnection);
-
-    // Hold the RADE slice's DAX channel via the centralized manager (#3305).
-    // It creates the radio-side stream only if no other consumer (TCI, the
-    // DAX bridge) already holds the channel; registration comes from
-    // RadioModel's central status path — RADE's old private registration hook
-    // had no client_handle filter and could adopt a foreign client's stream.
-    {
-        SliceModel* radeSlice = m_radioModel.slice(sliceId);
-        int daxCh = radeSlice ? radeSlice->daxChannel() : 0;
-        if (daxCh >= 1 && daxCh <= 8) {
-            m_radeDaxChannel = daxCh;
-            m_radioModel.acquireDaxChannel(
-                daxCh, PanadapterStream::DaxConsumer::Rade);
-        } else {
-            qWarning() << "MainWindow: RADE slice" << sliceId
-                       << "has no DAX channel assigned — RX audio will not flow";
-        }
-        // Follow mid-session dax= changes on the RADE slice: RADE stays active
-        // across a channel edit (only a mode change deactivates it), and its
-        // RX filter already retargets live via s->daxChannel() — so the Rade
-        // hold must move with it or the old channel's stream leaks and the
-        // new one is never created. Independent of the DAX bridge's
-        // reconciler, which is Bridge-only and absent on Windows.
-        // (PR #4017 review item 2)
-        if (radeSlice) {
-            m_radeDaxReconcileConn = connect(
-                radeSlice, &SliceModel::daxChannelChanged,
-                this, [this](int newCh) {
-                auto* ps = m_radioModel.panStream();
-                if (!ps) return;
-                const int oldCh = m_radeDaxChannel;
-                m_radeDaxChannel = (newCh >= 1 && newCh <= 8) ? newCh : 0;
-                if (m_radeDaxChannel)
-                    ps->acquireDaxChannel(m_radeDaxChannel,
-                                          PanadapterStream::DaxConsumer::Rade);
-                if (oldCh >= 1 && oldCh <= 8 && oldCh != m_radeDaxChannel)
-                    ps->releaseDaxChannel(oldCh,
-                                          PanadapterStream::DaxConsumer::Rade);
-                qCInfo(lcRade) << "MainWindow: RADE dax hold moved"
-                               << oldCh << "->" << m_radeDaxChannel;
-            });
-        }
-    }
-
-    // Restore client-side mic gain for RADE. The radio's mic input is unused in
-    // RADE mode so PcMicGain applies regardless of the current mic_selection.
-    {
-        int gain = AppSettings::instance().value("PcMicGain", 100).toInt();
-        m_audio->setPcMicGain(gain);
-    }
-    m_appletPanel->phoneCwApplet()->setRadeActive(true);
-
-    // Start mic capture if not already running
-    if (!m_audio->isTxStreaming()) {
+    // The gain follows microphoneTaken().
+    if (m_audio && !m_audio->isTxStreaming()) {
         audioStartTx(m_radioModel.radioAddress(), 4991);
     }
+}
 
-    // RADE status indicator in VFO widget.
-    // Use spectrumForSlice() to find the correct pan — in multi-pan layouts
-    // spectrum() returns the *active* pan, which may not be the RADE slice's pan.
+// RAD2 transmits the PC mic whatever mic the radio has selected, so a radio-side
+// selection must not stop capture while a slice is in RAD2, also while transmit
+// is on another slice: it can come back at any time.
+bool MainWindow::radeV2NeedsMicCapture() const
+{
+    return m_radeV2 && m_radeV2->sliceId() >= 0;
+}
+
+void MainWindow::onRadeV2ReceivingData(bool receiving)
+{
+    const QString shown = statusBar()->currentMessage();
+    if (receiving) {
+        if (!m_radeV2NoDataMessage.isEmpty() && shown == m_radeV2NoDataMessage) {
+            statusBar()->clearMessage();
+        }
+        m_radeV2NoDataMessage.clear();
+        return;
+    }
+    // Reported again for as long as it lasts, so another message only covers it.
+    if (!shown.isEmpty() && shown != m_radeV2NoDataMessage) { return; }
+    m_radeV2NoDataMessage = m_radioModel.sessionOverTailscale()
+        ? tr("RAD2 isn't receiving: no data is arriving from the radio. AetherSDR's Tailscale "
+             "service inside the radio doesn't carry RAD2.")
+        : tr("RAD2 isn't receiving: no data is arriving from the radio. A firewall or VPN may be "
+             "blocking it.");
+    statusBar()->showMessage(m_radeV2NoDataMessage);
+}
+
+void MainWindow::onRadeV2Disengaged(int sliceId)
+{
+    onRadeV2ReceivingData(true);  // no longer ours to say
+    stopFreeDvReporting(sliceId);
+
+    // Left alone, the widgets keep showing the last SNR and callsign, which reads
+    // as a live decode of whatever the slice moved to.
     if (auto* sw = spectrumForSlice(m_radioModel.slice(sliceId))) {
         if (auto* vfo = sw->vfoWidget(sliceId)) {
-            vfo->setRadeActive(true);
-            // Show initial unsynchronised state immediately — syncChanged only fires
-            // from feedRxAudio() which requires DAX audio to be flowing first.
+            disconnect(m_radeV2.get(), nullptr, vfo, nullptr);
             vfo->setRadeSynced(false);
-            connect(m_radeEngine, &RADEEngine::syncChanged,
-                    vfo, &VfoWidget::setRadeSynced);
-            connect(m_radeEngine, &RADEEngine::snrChanged,
-                    vfo, &VfoWidget::setRadeSnr);
-            connect(m_radeEngine, &RADEEngine::freqOffsetChanged,
-                    vfo, &VfoWidget::setRadeFreqOffset);
-            connect(m_radeEngine, &RADEEngine::eooCallsignReceived,
-                    vfo, &VfoWidget::setRadeCallsign, Qt::QueuedConnection);
+            vfo->setRadeActive(false);
         }
     }
-
-    if (auto* applet = m_appletPanel->radeApplet()) {
-        applet->setRadeActive(true);
+    if (auto* applet = m_appletPanel ? m_appletPanel->radeApplet() : nullptr) {
+        disconnect(m_radeV2.get(), nullptr, applet, nullptr);
         applet->setRadeSynced(false);
-        connect(m_radeEngine, &RADEEngine::syncChanged,
-                applet, &RadeApplet::setRadeSynced);
-        connect(m_radeEngine, &RADEEngine::snrChanged,
-                applet, &RadeApplet::setRadeSnr);
-        connect(m_radeEngine, &RADEEngine::freqOffsetChanged,
-                applet, &RadeApplet::setRadeFreqOffset);
-        connect(m_radeEngine, &RADEEngine::eooCallsignReceived,
-                applet, &RadeApplet::setRadeCallsign, Qt::QueuedConnection);
-    }
-
-    // Store far-end callsign received in EOO frame for display / future use.
-    connect(m_radeEngine, &RADEEngine::eooCallsignReceived,
-            this, [this](const QString& callsign) {
-                m_lastRadeRxCallsign = callsign;
-                qCDebug(lcRade) << "RADE EOO callsign received:" << callsign;
-            });
-
-    // FreeDV Reporter: station reporting when the user has opted in.
-    if (AppSettings::instance().value("FreeDvAutoReport", "False").toString() == "True")
-        startFreeDvReporting(sliceId);
-
-    qInfo() << "MainWindow: RADE mode activated on slice" << sliceId;
-}
-
-void MainWindow::deactivateRADE()
-{
-    // Capture slice ID before any field mutations below clear it.
-    const int radeSliceId = m_radeSliceId;
-
-    // Restore audio mute state on the RADE slice
-    if (m_radeSliceId >= 0) {
-        if (auto* s = m_radioModel.slice(m_radeSliceId)) {
-            disconnect(s, &SliceModel::modeChanged,
-                       this, &MainWindow::onRadeSliceModeChanged);
-            s->setAudioMute(m_radePrevMute);
-        }
-        // Clear RADE status label and disconnect VFO signal connections before resetting sliceId.
-        // Do this here (with m_radeSliceId still valid) rather than in the m_radeEngine block
-        // below where the slice ID has already been cleared.
-        if (auto* sw = spectrumForSlice(m_radioModel.slice(m_radeSliceId))) {
-            if (auto* vfo = sw->vfoWidget(m_radeSliceId)) {
-                vfo->setRadeActive(false);
-                if (m_radeEngine) {
-                    disconnect(m_radeEngine, &RADEEngine::syncChanged,         vfo, nullptr);
-                    disconnect(m_radeEngine, &RADEEngine::snrChanged,           vfo, nullptr);
-                    disconnect(m_radeEngine, &RADEEngine::freqOffsetChanged,    vfo, nullptr);
-                    disconnect(m_radeEngine, &RADEEngine::eooCallsignReceived,  vfo, nullptr);
-                }
-            }
-        }
-        m_radeSliceId = -1;
-    }
-
-    m_radioModel.transmitModel().clearPttOffHook();
-    disconnect(m_radeMoxFallbackConn);
-    disconnect(m_radePttIntentConn);
-    const TransmitModel::PttRelease pendingRelease = m_radePttRelease;
-    m_radeEooPending = false;
-    m_radeTxActive = false;
-    // Leaving RADE during a pending tail must release that tail's own carrier,
-    // not abandon it or borrow a newer transmission's authority.
-    pendingRelease.release();
-    ++m_radeEooRequestId;
-    if (m_radeFallbackReleaseFence) {
-        m_radeFallbackReleaseFence->store(false, std::memory_order_release);
-    }
-    m_radioModel.transmitModel().invalidatePttRelease();
-    m_radePttRelease = {};
-    syncKiwiSdrTransmitMute();
-
-    m_audio->setRadeMode(false);
-    syncRadeTransmitDax(false);
-    m_radioModel.setDigitalVoiceTxSlice(-1);
-    m_audio->clearTxAccumulators();  // flush stale RADE modem data (self-marshals)
-    m_appletPanel->phoneCwApplet()->setRadeActive(false);
-
-    if (auto* applet = m_appletPanel->radeApplet()) {
+        applet->setRadeCallsign(QString());
+        applet->setRadeTextCaption(QString());  // or the FreeDV display inherits it
         applet->setRadeActive(false);
-        if (m_radeEngine) {
-            disconnect(m_radeEngine, &RADEEngine::syncChanged,        applet, nullptr);
-            disconnect(m_radeEngine, &RADEEngine::snrChanged,         applet, nullptr);
-            disconnect(m_radeEngine, &RADEEngine::freqOffsetChanged,  applet, nullptr);
-            disconnect(m_radeEngine, &RADEEngine::eooCallsignReceived, applet, nullptr);
+        // The radio's own FreeDV waveform may still be running on another slice.
+        if (m_fdvDisplaySliceId >= 0) {
+            applet->setRadeActive(true, QStringLiteral("FreeDV"));
+            applet->setRadeSynced(m_fdvSynced);
         }
     }
-
-    // For hardware mics, reset to full gain — the radio controls hardware levels.
-    // PC mic keeps its PcMicGain so SSB sessions are unaffected.
-    if (m_radioModel.transmitModel().micSelection() != "PC") {
-        m_audio->setPcMicGain(100);
+    if (m_audio && m_radioModel.transmitModel().micSelection() != "PC"
+        && m_audio->isTxStreaming()) {
+        audioStopTx();
     }
-    m_lastRadeRxCallsign.clear();
-
-    if (m_radeEngine) {
-        disconnect(m_audio, &AudioEngine::txRawPcmReady,
-                   m_radeEngine, nullptr);
-        disconnect(m_radeEngine, &RADEEngine::txModemReady,
-                   m_audio, nullptr);
-        disconnect(m_radioModel.panStream(), &PanadapterStream::daxPcmReady,
-                   m_radeEngine, nullptr);
-        disconnect(m_radeEngine, &RADEEngine::rxSpeechReady,
-                   m_audio, nullptr);
-        disconnect(m_radeEngine, &RADEEngine::eooFinished,
-                   this, nullptr);
-        disconnect(m_radeEngine, &RADEEngine::eooCallsignReceived,
-                   this, nullptr);
-        disconnect(m_radeDaxReconcileConn);
-        if (m_radeDaxChannel >= 1 && m_radeDaxChannel <= 8) {
-            // Release RADE's hold; the centralized manager removes the
-            // radio-side stream only when the LAST holder (TCI / DAX bridge /
-            // RADE) releases — the ref-counting the old TODO here asked for
-            // (#3305).
-            m_radioModel.releaseDaxChannel(
-                m_radeDaxChannel, PanadapterStream::DaxConsumer::Rade);
-            m_radeDaxChannel = 0;
-        }
-        // Stop on the worker thread, then shut down the thread
-        QMetaObject::invokeMethod(m_radeEngine, &RADEEngine::stop,
-                                  Qt::BlockingQueuedConnection);
-        if (m_radeThread) {
-            m_radeThread->quit();
-            m_radeThread->wait(2000);
-            m_radeThread->deleteLater();
-            m_radeThread = nullptr;
-        }
-        m_radeEngine = nullptr;  // deleteLater handles actual deletion
-    }
-
-    stopFreeDvReporting(radeSliceId);
-
-    qInfo() << "MainWindow: RADE mode deactivated";
 }
 
-void MainWindow::syncRadeTransmitDax(bool radeOwnsTx)
+bool MainWindow::selectRad2(SliceModel* slice)
 {
-    // RADE's modem audio goes out on the dax_tx stream, which the radio only
-    // modulates while `transmit dax=1`. On macOS / PipeWire builds the
-    // slice-mode sync in MainWindow_Wiring already sets it for the DIGU/DIGL
-    // slice RADE runs on and clears it on the way back to voice. Elsewhere
-    // nothing sets it, so RADE keyed a silent carrier until the operator
-    // pressed DAX, and then voice was silent until they turned it off again
-    // (#6579). Hold the flag only while RADE's slice is the TX slice. The
-    // RadioModel table hands back what the operator had, so a SmartSDR DAX2
-    // user's setting survives (#2315), and a TCI over that overlaps RADE
-    // cannot clear it out from under RADE (#6538).
-#if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
-    Q_UNUSED(radeOwnsTx);
+    const QString rad2 =
+        DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::RadeV2).radioMode;
+    if (!slice || !digitalVoiceModeSelectable(rad2)) { return false; }
+    // The mode change itself starts the codec; see followRadeV2Mode().
+    if (slice->mode().compare(rad2, Qt::CaseInsensitive) != 0) { slice->setMode(rad2); }
+    return true;
+}
 #else
-    constexpr auto kRade = RadioModel::DaxTxFlagHolder::Rade;
-    // This runs on every slice mode and TX-slice change; acquiring again
-    // would re-assert dax=1 over an operator who turned DAX off mid-RADE.
-    if (radeOwnsTx && m_radioModel.hasCommandPlane()) {
-        if (!m_radioModel.transmitDaxHeldBy(kRade)) {
-            m_radioModel.acquireTransmitDax(kRade);
-        }
-    } else {
-        m_radioModel.releaseTransmitDax(kRade);
-    }
-#endif
-}
+bool MainWindow::radeV2NeedsMicCapture() const { return false; }
+#endif  // AETHER_ENABLE_RADE_V2
 
-void MainWindow::onRadeSliceModeChanged(const QString& mode)
+#ifdef HAVE_RADE_V2
+RadeApplet* MainWindow::fdvApplet() const
 {
-    // Fired when the RADE slice's mode changes via any path — TCI, profile
-    // load, remote SmartSDR client. RADE requires DIGU or DIGL; deactivate
-    // if the mode leaves that family so audio_mute is always restored.
-    if (mode != "DIGU" && mode != "DIGL")
-        deactivateRADE();
+#ifdef AETHER_ENABLE_RADE_V2
+    if (m_radeV2 && m_radeV2->sliceId() >= 0) { return nullptr; }
+#endif
+    return m_appletPanel ? m_appletPanel->radeApplet() : nullptr;
 }
 
 void MainWindow::activateFdvDisplay(int sliceId)
@@ -1034,12 +635,10 @@ void MainWindow::activateFdvDisplay(int sliceId)
         }
     }
 
-#ifdef HAVE_RADE
-    if (auto* applet = m_appletPanel->radeApplet()) {
+    if (auto* applet = fdvApplet()) {
         applet->setRadeActive(true, QStringLiteral("FreeDV"));
         applet->setRadeSynced(false);
     }
-#endif
 
     m_fdvSnrMeterIndex = m_radioModel.meterModel()
                              .findMeter("EXT_WVF", "FreeDV_SNR");
@@ -1067,10 +666,8 @@ void MainWindow::deactivateFdvDisplay()
         }
     }
 
-#ifdef HAVE_RADE
-    if (auto* applet = m_appletPanel->radeApplet())
+    if (auto* applet = fdvApplet())
         applet->setRadeActive(false);
-#endif
 
     disconnect(&m_radioModel.meterModel(), &MeterModel::meterUpdated,
                this, &MainWindow::onFdvMeterUpdated);
@@ -1099,17 +696,13 @@ void MainWindow::onFdvMeterUpdated(int index, float value)
     if (synced != m_fdvSynced) {
         m_fdvSynced = synced;
         vfo->setRadeSynced(synced);
-#ifdef HAVE_RADE
-        if (auto* applet = m_appletPanel->radeApplet())
+        if (auto* applet = fdvApplet())
             applet->setRadeSynced(synced);
-#endif
     }
     if (synced) {
         vfo->setRadeSnr(value);
-#ifdef HAVE_RADE
-        if (auto* applet = m_appletPanel->radeApplet())
+        if (auto* applet = fdvApplet())
             applet->setRadeSnr(value);
-#endif
     }
 }
 
@@ -1119,6 +712,9 @@ void MainWindow::onFdvMetersChanged()
                              .findMeter("EXT_WVF", "FreeDV_SNR");
 }
 
+#endif  // HAVE_RADE_V2
+
+#ifdef AETHER_ENABLE_RADE_V2
 void MainWindow::startFreeDvReporting(int sliceId)
 {
 #ifndef HAVE_WEBSOCKETS
@@ -1126,6 +722,7 @@ void MainWindow::startFreeDvReporting(int sliceId)
     Q_UNUSED(sliceId);
 #else
     if (!m_freedvClient) return;
+    if (!m_radeV2 || m_radeV2->sliceId() != sliceId) return;
 
     auto& cs = AppSettings::instance();
 
@@ -1159,6 +756,14 @@ void MainWindow::startFreeDvReporting(int sliceId)
         return;
     }
 
+    // Turning reporting on twice must not leave two sets of connections.
+    stopFreeDvReporting(m_freedvReportSliceId);
+    m_freedvReportSliceId = sliceId;
+
+    // RAD2 is upper sideband on every band.
+    const QString mode     = QString::fromLatin1(FreeDvClient::ModeRadeV2);
+    const QString sideband = QStringLiteral("USB");
+
     const QString message = cs.value("FreeDvMyMessage", "").toString();
     const QString swVer   = QString("AetherSDR %1").arg(QCoreApplication::applicationVersion());
     const double  freqMhz = m_radioModel.slice(sliceId)
@@ -1170,32 +775,36 @@ void MainWindow::startFreeDvReporting(int sliceId)
         QMetaObject::invokeMethod(m_freedvClient, [this] { m_freedvClient->startConnection(); });
 
     QMetaObject::invokeMethod(m_freedvClient,
-        [this, callsign, grid, message, swVer, freqMhz] {
+        [this, mode, sideband, callsign, grid, message, swVer, freqMhz] {
+            m_freedvClient->setReportingMode(mode, sideband);
             m_freedvClient->enableReporting(callsign, grid, message, swVer, freqMhz);
         });
 
     // TX report: evaluate tune/ATU guard on the main thread so we never report
-    // a tune or ATU cycle as a voice transmission.
-    m_freedvMoxConn = connect(&m_radioModel.transmitModel(), &TransmitModel::moxChanged,
-            this, [this](bool tx) {
+    // a tune or ATU cycle as a voice transmission. Nor a transmission on another
+    // slice, which is not RADE. Unkeying always goes through, or a change of TX
+    // slice during the over would leave us shown as transmitting.
+    m_freedvReportConns << connect(&m_radioModel.transmitModel(), &TransmitModel::moxChanged,
+            this, [this, sliceId](bool tx) {
                 const TransmitModel& txm = m_radioModel.transmitModel();
-                if (txm.isTuning() || txm.atuStatus() == ATUStatus::InProgress)
+                const SliceModel* slice = m_radioModel.slice(sliceId);
+                if (tx && (txm.isTuning() || txm.atuStatus() == ATUStatus::InProgress
+                           || !slice || !slice->isTxSlice()))
                     return;
                 QMetaObject::invokeMethod(m_freedvClient, [this, tx] {
                     m_freedvClient->reportTxState(tx);
                 });
             });
 
-    if (m_radeEngine) {
-        connect(m_radeEngine, &RADEEngine::snrChanged,
-                m_freedvClient, &FreeDvClient::updateRxSnr, Qt::QueuedConnection);
-        connect(m_radeEngine, &RADEEngine::syncChanged,
-                m_freedvClient, &FreeDvClient::updateRxSynced, Qt::QueuedConnection);
-        connect(m_radeEngine, &RADEEngine::eooCallsignReceived,
-                m_freedvClient, &FreeDvClient::updateRxCallsign, Qt::QueuedConnection);
-    }
+    m_freedvReportConns
+        << connect(m_radeV2.get(), &RadeV2Controller::snrChanged,
+                   m_freedvClient, &FreeDvClient::updateRxSnr, Qt::QueuedConnection)
+        << connect(m_radeV2.get(), &RadeV2Controller::syncChanged,
+                   m_freedvClient, &FreeDvClient::updateRxSynced, Qt::QueuedConnection)
+        << connect(m_radeV2.get(), &RadeV2Controller::textDecoded,
+                   m_freedvClient, &FreeDvClient::updateRxText, Qt::QueuedConnection);
     if (SliceModel* radeSlice = m_radioModel.slice(sliceId)) {
-        connect(radeSlice, &SliceModel::frequencyChanged,
+        m_freedvReportConns << connect(radeSlice, &SliceModel::frequencyChanged,
                 m_freedvClient, &FreeDvClient::reportFreqChange, Qt::QueuedConnection);
     }
 #endif  // HAVE_WEBSOCKETS
@@ -1206,22 +815,19 @@ void MainWindow::stopFreeDvReporting(int sliceId)
 #ifndef HAVE_WEBSOCKETS
     Q_UNUSED(sliceId);
 #else
-    if (!m_freedvClient) return;
+    if (!m_freedvClient || m_freedvReportSliceId < 0 || sliceId != m_freedvReportSliceId)
+        return;
+    m_freedvReportSliceId = -1;
 
-    disconnect(m_freedvMoxConn);
-    if (m_radeEngine) {
-        disconnect(m_radeEngine, &RADEEngine::snrChanged,           m_freedvClient, nullptr);
-        disconnect(m_radeEngine, &RADEEngine::syncChanged,          m_freedvClient, nullptr);
-        disconnect(m_radeEngine, &RADEEngine::eooCallsignReceived,  m_freedvClient, nullptr);
+    for (const QMetaObject::Connection& conn : std::as_const(m_freedvReportConns)) {
+        disconnect(conn);
     }
-    if (auto* radeSlice = m_radioModel.slice(sliceId))
-        disconnect(radeSlice, &SliceModel::frequencyChanged, m_freedvClient, nullptr);
+    m_freedvReportConns.clear();
 
     QMetaObject::invokeMethod(m_freedvClient, [this] { m_freedvClient->disableReporting(); });
 #endif
 }
-
-#endif  // HAVE_RADE
+#endif  // AETHER_ENABLE_RADE_V2
 
 #ifdef HAVE_WEBSOCKETS
 void MainWindow::showFreeDvReporter()
@@ -1253,18 +859,16 @@ void MainWindow::showFreeDvReporter()
                 this, [this](double freqMhz) {
             auto* sl = activeSlice();
             if (!sl) return;
-            // Don't force RADE on a frequency the slice never actually moved
+            // Don't select RAD2 on a frequency the slice never actually moved
             // to — pointless if the tune itself was refused (#4125 review).
             if (tuneBlockedByGuards(sl))
                 return;
             applyTuneRequest(sl, freqMhz, TuneIntent::AbsoluteJump, "freedv-reporter");
-#ifdef HAVE_RADE
-            // activateRADE() needs HAVE_RADE and a PanadapterStream (Flex);
-            // elsewhere it would pop a blocking warning on every double-click, so
-            // skip it. Uses the DX Cluster SpotAutoSwitchMode gate (#2298, #4125).
-            if (m_radioModel.panStream()
-                    && AppSettings::instance().value("SpotAutoSwitchMode", "True").toString() == "True")
-                activateRADE(sl->sliceId());
+#ifdef AETHER_ENABLE_RADE_V2
+            // Where RAD2 is not offered this only tunes (#2298, #4125).
+            if (AppSettings::instance().value("SpotAutoSwitchMode", "True").toString() == "True") {
+                selectRad2(sl);
+            }
 #endif
         });
         // Seed: reporting may already be on when the dialog is first opened.
@@ -1469,9 +1073,7 @@ bool MainWindow::startDax()
     m_savedMicSelection = m_radioModel.transmitModel().micSelection();
     m_daxMicOverrideSession = m_radioModel.controlSession();
 
-    // Default to the radio-native DAX route (dax=1, int16 mono).  RADE
-    // mode overrides this to the low-latency route via setRadeMode()
-    // when the user enters RADE — see AudioEngine::setRadeMode().
+    // The radio-native DAX route (dax=1, int16 mono).
     m_audio->setDaxTxUseRadioRoute(true);
     m_radioModel.ensureDaxTxStream(DaxTxRequestReason::HostedDaxBridge);
     m_daxMicOverrideRevision = m_radioModel.transmitModel().micSelectionIntentRevision() + 1;
@@ -1593,8 +1195,7 @@ void MainWindow::onDaxChannelChanged(SliceModel* slice, int newCh)
 // ─── WFM software demodulator ────────────────────────────────────────────────
 // Relocated here from MainWindow.cpp (#3407 follow-up). Per-slice software FM
 // demod activated by the RxApplet/VfoWidget WFM toggles (those connects stay in
-// MainWindow.cpp beside the RADE ones). Same activate/deactivate-overlay shape
-// as activateRADE/deactivateRADE above.
+// MainWindow.cpp).
 
 void MainWindow::activateWFM(int sliceId)
 {

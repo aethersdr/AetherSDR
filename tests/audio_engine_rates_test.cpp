@@ -137,10 +137,6 @@ public:
     {
         return engine.m_cwRecordSidetone->sampleRateHz();
     }
-    static double radeSourceRate(const AudioEngine& engine)
-    {
-        return engine.m_radeRxResampler ? engine.m_radeRxResampler->srcRate() : 24000.0;
-    }
 };
 } // namespace AetherSDR
 
@@ -1941,21 +1937,6 @@ void fixedProcessingDomains()
               "CW decoder tap remains 24 kHz independently of RX producer/device rate");
         check(AudioEngineRatesTestAccess::recordedCwRate(fixture.engine) == 24000,
               "CW recorder generator retains its fixed 24 kHz contract");
-        const qsizetype before = fixture.output.data().size();
-        for (int tick = 0; tick < 100; ++tick) {
-            fixture.engine.feedDecodedSpeech(bytes(tone(24000, 240, tick * 240, 1000, 1000)));
-            fixture.tick();
-        }
-        fixture.finish();
-        const QByteArray rade = fixture.output.data().mid(before);
-        std::printf("RADE device=%d frames=%lld amplitude=%f\n", deviceRate,
-                    static_cast<long long>(rade.size() / kFrameBytes),
-                    amplitude(rade, deviceRate, 0, 1000));
-        check(std::abs(rade.size() / kFrameBytes - deviceRate) <= 512
-              && amplitude(rade, deviceRate, 0, 1000) > 0.20,
-              "RADE speech remains 24 kHz and resamples directly to the device");
-        check(AudioEngineRatesTestAccess::radeSourceRate(fixture.engine) == 24000.0,
-              "RADE resampler never adopts main producer's 48 kHz rate");
     }
 }
 

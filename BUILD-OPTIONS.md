@@ -82,7 +82,7 @@ receive/transmit limits. Compiling a backend does not establish hardware support
 
 | Option | Default | Purpose and prerequisites |
 |---|---|---|
-| `ENABLE_RADE` | ON | RADE digital voice using the vendored RADE/Opus sources. |
+| `ENABLE_RADE_V2` | ON | The RADE **V2** codec (`RAD2` mode), from the vendored `freedv/rade_c` plus the freedv-backend LDPC text channel, offered on radios that can host a client waveform (today, Flex on a LAN connection). OFF still builds the backend's generic waveform-hosting seam and its tests; only the codec and the RAD2 controller are left out, and SmartLink audio then uses a system or prebuilt Opus instead of the vendored one. See [the vendoring notes](third_party/radae_v2/AETHER_VENDORING.md). |
 | `ENABLE_DSTAR` | ON | Local D-STAR waveform helper using vendored smartsdr-dsp/ThumbDV support. |
 | `ENABLE_DATA2G` | ON | Vendored Data2G HF data modem core (`third_party/data2g`, RFC #7159) and AetherModem's receive-only **HF Data** tab. OFF builds without the core and hides the tab. |
 | `ENABLE_SPECBLEACH` | ON | NR4 spectral noise reduction. MSVC builds also need `clang-cl`; otherwise CMake disables it. |
@@ -144,8 +144,8 @@ the ASR library (`aetherasr`) sees.
 
 | Definition | Defined when |
 |---|---|
-| `HAVE_RADE` | RADE is built (`ENABLE_RADE`). |
-| `HAVE_OPUS` | RADE is built, or a system Opus is found. |
+| `HAVE_RADE_V2` | The RADE V2 codec is built (`ENABLE_RADE_V2`). |
+| `HAVE_OPUS` | RADE V2 is built, or a system Opus is found. |
 | `HAVE_SPECBLEACH` | `ENABLE_SPECBLEACH` is still ON after the MSVC `clang-cl` check. |
 | `HAVE_DFNR` | `ENABLE_DFNR` is still ON after the DeepFilterNet library check. |
 | `HAVE_NVIDIA_AFX` | `ENABLE_NVIDIA_AFX` on x86-64 Linux or Windows. |
@@ -166,7 +166,8 @@ These options are for development and qualification.
 
 | Option | Default | Purpose and prerequisites |
 |---|---|---|
-| `RADE_WAV_TAP` | OFF | Write diagnostic WAV files at RADE transmit tap points when RADE is built. Output directory: `RADE_TAP_DIR`. |
+| `ENABLE_RADE_V2_TAP` | OFF | Bench WAV taps on the RAD2 **transmit** chain (`tx1`-`tx5`). Needs `ENABLE_RADE_V2`. Output directory: `RADE_V2_TAP_DIR`. |
+| `ENABLE_RADE_V2_TAP_RX` | OFF | Bench WAV taps on the RAD2 **receive** chain (`rx1`-`rx4`). Deliberately separate from the transmit set: receive is the direction that accumulates without a natural end, so it is enabled on its own. Needs `ENABLE_RADE_V2`. |
 | `AETHER_ENABLE_FLEX_RETRY_SOCKET_TEST` | OFF | Build/register the Flex TCP retry diagnostic. Uses an ephemeral localhost TCP listener to check recovery after source-bound connection refusal; no radio is required. |
 | `AETHER_ENABLE_HL2_RECEIVER_CHURN_TEST` | OFF | Build/register the fake-EP6 receiver-churn test used by sanitizer runs. |
 | `AETHER_ENABLE_HL2_TX_LOOPBACK_TEST` | OFF | Build/register HL2 transmit-loopback and DSP-readback tests against an external `hpsdrsim` peer. The loopback test keys the simulated transmitter; a missing simulator produces a skip. |
@@ -183,7 +184,7 @@ Additional cache values accept a value rather than ON/OFF:
 |---|---|---|
 | `AETHERSDR_SANITIZER` | `none` | `none`, `address`, `undefined`, `address,undefined`, or `thread`. Instruments the main CMake tree with a GNU-driver GCC/Clang build; MSVC and clang-cl are rejected, and so is combining `address` with `thread`. Adds `-g3 -fno-omit-frame-pointer` to every configuration, Release included. ExternalProject children need separate sanitizer flags. |
 | `DEEPFIST_MODEL_BASE_URL` | Empty (N9BC's `exp27_bt-champion` release) | Replaces the HTTPS directory holding the exact DeepFist model assets; empty uses the published release. The LICENSE asset carries its own pinned source. See [the DeepFist guide](docs/deepfist-cw-backend.md). |
-| `RADE_TAP_DIR` | `<build-directory>/rade_taps` | Directory for RADE WAV diagnostics; available when RADE and its taps are enabled. |
+| `RADE_V2_TAP_DIR` | Empty (the process working directory) | Where RAD2 tap WAVs are written, for `ENABLE_RADE_V2_TAP` and `ENABLE_RADE_V2_TAP_RX`. Also overridable at run time with the `AETHER_RADE_V2_TAP_DIR` environment variable, which takes precedence. |
 | `AETHER_TEST_FFTW_TIMELIMIT` | `0.001` | Seconds FFTW may spend measuring each plan under test; an empty value allows unbounded measurement. |
 | `AETHER_SANITIZER_TIMEOUT_SCALE` | `4` | Positive integer. Multiplier applied to every test `TIMEOUT` when the build is sanitizer-instrumented (`AETHERSDR_SANITIZER` set, or `-fsanitize=` in the global C/C++ flags or in any configuration's `CMAKE_<LANG>_FLAGS_<CONFIG>`). An uninstrumented build keeps every limit exactly as written. |
 

@@ -5733,8 +5733,7 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
             : 0;
 
         QJsonArray modes;
-        const std::optional<DigitalVoiceModeId> activeMode =
-            DigitalVoiceModeRegistry::instance().activeMode();
+        const DigitalVoiceModeRegistry& registry = DigitalVoiceModeRegistry::instance();
         for (const DigitalVoiceModeDescriptor& mode
              : DigitalVoiceModeRegistry::supportedModes()) {
             QJsonObject modeSettings;
@@ -5757,8 +5756,7 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
                 {QStringLiteral("underlyingMode"), mode.underlyingMode},
                 {QStringLiteral("waveformName"), mode.waveformName},
                 {QStringLiteral("implemented"), true},
-                {QStringLiteral("active"), activeMode.has_value()
-                     && activeMode.value() == mode.id},
+                {QStringLiteral("active"), registry.isModeActive(mode.id)},
                 {QStringLiteral("settings"), modeSettings}
             });
         }
@@ -5899,11 +5897,11 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
             {QStringLiteral("available"), QFileInfo(executable).isExecutable()},
             {QStringLiteral("state"), DigitalVoiceWaveformProcess::stateName(process.state())},
             {QStringLiteral("active"), process.isActive()},
-            {QStringLiteral("activeMode"), activeMode.has_value()
-                 ? DigitalVoiceModeRegistry::descriptor(activeMode.value()).displayName
+            {QStringLiteral("activeMode"), registry.isModeActive(DigitalVoiceModeId::DStar)
+                 ? DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::DStar).displayName
                  : QString{}},
             {QStringLiteral("activeSliceId"),
-             DigitalVoiceModeRegistry::instance().activeSliceId()},
+             registry.activeSliceId(DigitalVoiceModeId::DStar)},
             {QStringLiteral("status"), process.statusText()},
             {QStringLiteral("lastError"), process.lastError()},
             {QStringLiteral("registrationName"), process.registrationName()},

@@ -84,6 +84,16 @@
       "activities": []
     },
     {
+      "path": "src/core/RadeV2Controller.cpp",
+      "creates": [
+        "registerTxProducer"
+      ],
+      "calls": [
+        "captureTxMedia"
+      ],
+      "activities": []
+    },
+    {
       "path": "src/core/RadioCertification.cpp",
       "creates": [
         "capture"
@@ -198,6 +208,7 @@
         "registerTxProducer"
       ],
       "calls": [
+        "abortProducerPtt",
         "captureDaxTxMedia",
         "noteDaxTxInput",
         "requestProducerPttOff",
