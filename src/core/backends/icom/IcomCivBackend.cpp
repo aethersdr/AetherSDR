@@ -733,6 +733,9 @@ void IcomCivBackend::publishModeState()
         return;
     SliceDelta s;
     s.mode = neutral;
+    if (m_model && profileFor(*m_model).supports(IcomFeature::VfoMode)) {
+        s.hardwareDataMode = m_dataMode ? 1 : 0;
+    }
     const auto [low, high] = currentPassbandHz();
     s.filterLow  = low;
     s.filterHigh = high;

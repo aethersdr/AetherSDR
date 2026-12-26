@@ -10834,6 +10834,16 @@ target_link_libraries(radiocert_gated_meter_test PRIVATE aethercore Qt6::Core Qt
 set_target_properties(radiocert_gated_meter_test PROPERTIES AUTOMOC ON)
 add_test(NAME radiocert_gated_meter_test COMMAND radiocert_gated_meter_test)
 
+# radiocert tune proof pipeline (#7449 and cross-radio mode/passband/squelch/
+# protocol contracts): socket-free behavioral checks for stageModeMap,
+# stagePassbandTuning, stageSquelchModeConsistency, stageModeContractAudit,
+# and all-Icom-model bidirectional CI-V wire round-trips.
+add_executable(radiocert_tune_proof_test tests/radiocert_tune_proof_test.cpp)
+target_include_directories(radiocert_tune_proof_test PRIVATE src tests)
+target_link_libraries(radiocert_tune_proof_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+set_target_properties(radiocert_tune_proof_test PROPERTIES AUTOMOC ON)
+add_test(NAME radiocert_tune_proof_test COMMAND radiocert_tune_proof_test)
+
 # #7083, #7084 — radiocert does not report a reading it never took: a refused or
 # silent audio capture is INCONCLUSIVE, and a stale or refused-key meter value
 # is null, never judged. Socket-free, never keys; the audio stages spin ~15 s.
@@ -14377,6 +14387,7 @@ set(AETHER_SETTINGS_CONSUMERS
     automation_sensitive_grab_command_test
     mqtt_applet_lazy_keychain_test
     mqtt_client_no_tls_test
+    radiocert_tune_proof_test
 )
 foreach(_settings_consumer IN LISTS AETHER_SETTINGS_CONSUMERS)
     if(TARGET ${_settings_consumer})

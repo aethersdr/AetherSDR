@@ -1894,6 +1894,9 @@ void SliceModel::applyChanges(const SliceDelta& d)
     if (chainChanged) {
         m_chainMode = *d.chainMode;
     }
+    if (d.hardwareDataMode && *d.hardwareDataMode >= 0) {
+        m_hardwareDataMode = *d.hardwareDataMode;
+    }
     const ReceiveObservation previousObservation = m_receiveObservation;
     bool dspParametersReported = false;
     for (auto it = d.dspParameters.cbegin(); it != d.dspParameters.cend(); ++it) {

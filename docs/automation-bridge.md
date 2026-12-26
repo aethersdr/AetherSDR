@@ -1393,6 +1393,16 @@ The refusal comes before the TX gate — it is about what the evidence would
 claim, so it applies even when `AETHER_AUTOMATION_ALLOW_TX=1`. Ordinary TUNE
 remains available in supported modes.
 
+### `radiocert tune`: mode map, passband tuning, squelch consistency, and protocol contracts
+
+`radiocert tune [freqMhz]` runs the receive-only control-plane proof stages (never keys the transmitter):
+
+- `mode-map`: probes every mode advertised in `slice->modeList()` first, followed by the canonical cross-radio probe matrix (`USB`, `LSB`, `CW`, `CWU`, `CWL`, `CWR`, `AM`, `SAM`, `DAM`, `FM`, `NFM`, `DFM`, `WFM`, `DIGU`, `DIGL`, `RTTY`, `RTTYR`). For each retained mode it checks passband geometry, performs an idempotent rewrite check (`setMode(readback)` preserves both `mode` and any backend-reported `hardwareDataMode`), verifies voice/data hardware DATA separation (`USB/DIGU`, `LSB/DIGL`, `FM/DFM`, `AM/DAM`), checks initial `(mode, hardwareDataMode)` preservation on restore, and sweeps advertised modes on secondary slices when present.
+- `passband-tuning`: verifies mode-family passband transitions (`CW->DIGU` widening, `USB<->LSB` and `DIGU<->DIGL` polarity flips, carrier-straddling `AM/DAM/FM/DFM/WFM`) and narrow/wide live filter width tuning.
+- `squelch-mode-consistency`: audits squelch-mode capability policy across advertised modes and verifies `voice -> data/CW -> voice` transitions never activate squelch when it starts OFF.
+- `mode-contract-audit`: checks every advertised mode against `SliceModel::filterCarrierStraddlingFamily()`, `MemoryFields::isStorableMode()`, `ModeVocabulary`, `RigctlProtocol`, `SmartCatProtocol`, and `TciProtocol` to flag silent `"USB"` fallbacks or polarity mismatches.
+- `tuning` and `control-plane`: verify VFO frequency tracking across bands and initial dial setup.
+
 ### `radiocert tx`: the rf stimulus and the SWR gate
 
 The bridge refuses `radiocert tx` and `radiocert all` without TX permission.
