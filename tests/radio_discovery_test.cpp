@@ -14,6 +14,13 @@ public:
     {
         return discovery.parseDiscoveryPacket(packet);
     }
+    static void announce(RadioDiscovery& discovery, const char* ip, qint64 now)
+    {
+        discovery.handleAnnouncement(
+            parse(discovery, QByteArray("model=FLEX-6500 serial=1111-2222 port=4992 ip=") + ip),
+            now);
+    }
+    static void sweep(RadioDiscovery& discovery, qint64 now) { discovery.removeStale(now); }
 };
 }
 
@@ -121,6 +128,96 @@ int main(int argc, char** argv)
             QByteArray("model=FLEX-6400 serial=1234 ip=192.168.1.9 port=4992"));
         report("a packet without the capacity keys leaves both at 0",
                silent.maxPanadapters == 0 && silent.maxSlices == 0);
+    }
+
+    // ---- #8192: one radio announced at both its LAN and its tailnet address ----
+    {
+        const char* const lan = "192.168.2.2";
+        const char* const tailnet = "100.64.0.10";
+        using Test = RadioDiscoveryParserTest;
+
+        // What a listener (the picker, auto-connect) is told, in order.
+        struct Heard {
+            RadioDiscovery discovery;
+            QStringList events;
+            Heard()
+            {
+                QObject::connect(&discovery, &RadioDiscovery::radioDiscovered, &discovery,
+                    [this](const RadioInfo& r) { events << "found " + r.address.toString(); });
+                QObject::connect(&discovery, &RadioDiscovery::radioUpdated, &discovery,
+                    [this](const RadioInfo& r) { events << "updated " + r.address.toString(); });
+                QObject::connect(&discovery, &RadioDiscovery::radioLost, &discovery,
+                    [this](const QString&) { events << "lost"; });
+            }
+            QString address() const
+            {
+                const QList<RadioInfo> radios = discovery.discoveredRadios();
+                return radios.size() == 1 ? radios.first().address.toString() : QString();
+            }
+        };
+        const qint64 t0 = 1'000'000;
+
+        {
+            Heard h;
+            bool neverTailnet = true;
+            for (int s = 0; s < 10; ++s) {
+                Test::announce(h.discovery, lan, t0 + s * 1000);
+                Test::announce(h.discovery, tailnet, t0 + s * 1000 + 100);
+                neverTailnet = neverTailnet && h.address() == QLatin1String(lan);
+            }
+            report("LAN first: the entry keeps the LAN address", neverTailnet);
+            report("LAN first: listeners never hear the tailnet address",
+                   h.events.filter(QLatin1String(tailnet)).isEmpty());
+
+            // The LAN broadcast stops; its last one was at t0 + 9000.
+            Test::announce(h.discovery, tailnet, t0 + 13'999);
+            report("LAN silent for under 5 s: still the LAN address",
+                   h.address() == QLatin1String(lan));
+            Test::sweep(h.discovery, t0 + 14'000);
+            Test::announce(h.discovery, tailnet, t0 + 14'000);
+            report("LAN silent for 5 s: the tailnet address takes over",
+                   h.address() == QLatin1String(tailnet));
+            report("the switch never drops the radio from the list",
+                   !h.events.contains(QStringLiteral("lost")));
+            Test::announce(h.discovery, lan, t0 + 14'500);
+            Test::announce(h.discovery, tailnet, t0 + 14'600);
+            report("the next LAN announcement switches straight back",
+                   h.address() == QLatin1String(lan));
+        }
+        {
+            Heard h;
+            Test::announce(h.discovery, tailnet, t0);
+            report("tailnet first: not listed yet", h.events.isEmpty());
+            Test::announce(h.discovery, lan, t0 + 900);
+            report("tailnet first: found at the LAN address, at once",
+                   h.events == QStringList{QStringLiteral("found 192.168.2.2")});
+        }
+        {
+            Heard h;
+            for (int s = 0; s <= 2; ++s) {
+                Test::announce(h.discovery, tailnet, t0 + s * 1000);
+            }
+            report("tailnet only: found on the first announcement after the hold",
+                   h.events == QStringList{QStringLiteral("found 100.64.0.10")});
+            Test::sweep(h.discovery, t0 + 8'000);
+            report("tailnet only: lost once it goes silent",
+                   h.events.last() == QLatin1String("lost") && h.address().isEmpty());
+            Test::announce(h.discovery, tailnet, t0 + 9'000);
+            report("a radio that returns is held again", h.address().isEmpty());
+        }
+        {
+            Heard h;
+            Test::announce(h.discovery, tailnet, t0);
+            Test::sweep(h.discovery, t0 + 6'000);
+            report("a radio that was only held is not reported lost", h.events.isEmpty());
+        }
+        {
+            Heard h;
+            Test::announce(h.discovery, lan, t0);
+            Test::announce(h.discovery, tailnet, t0 - 3'600'000);
+            report("a clock set back does not pin the LAN address",
+                   h.address() == QLatin1String(tailnet));
+        }
     }
 
     if (g_failed == 0) {

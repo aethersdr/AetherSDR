@@ -1,9 +1,12 @@
 #include "RadioDiscovery.h"
 #include "LogManager.h"
+#include "TailnetAddress.h"
 
 #include <QNetworkDatagram>
 #include <QDateTime>
 #include <QStringList>
+
+#include <algorithm>
 
 namespace AetherSDR {
 
@@ -39,6 +42,14 @@ QStringList splitDiscoveryListValue(QString value, bool decodeDelSpaces = false)
         }
     }
     return values;
+}
+
+// Whether `then` is less than `windowMs` ago. A clock set back makes the age
+// negative, which counts as expired so that no address is held until it catches up.
+bool isWithin(qint64 then, qint64 now, qint64 windowMs)
+{
+    const qint64 age = now - then;
+    return age >= 0 && age < windowMs;
 }
 
 } // namespace
@@ -267,9 +278,54 @@ void RadioDiscovery::onReadyRead()
             continue;
         }
 
-        m_lastSeen[info.serial] = QDateTime::currentMSecsSinceEpoch();
+        handleAnnouncement(info, QDateTime::currentMSecsSinceEpoch());
+    }
+}
+
+void RadioDiscovery::handleAnnouncement(const RadioInfo& info, qint64 now)
+{
+    m_lastSeen[info.serial] = now;
+    if (!yieldsToLanAddress(info, now)) {
         upsertRadio(info);
     }
+}
+
+// A radio running the tailnet shim can be heard twice a second: its own LAN
+// broadcast, and the shim's copy naming its tailnet address. The list has one
+// entry per serial, so the LAN address wins for as long as it is announced
+// (#8192). Judged by the announced address, not the sender: the shim's discovery
+// helper rebroadcasts the tailnet copy locally.
+bool RadioDiscovery::yieldsToLanAddress(const RadioInfo& info, qint64 now)
+{
+    if (!isTailnetAddress(info.address)) {
+        m_lastLanSeen[info.serial] = now;
+        m_tailnetHeldSince.remove(info.serial);
+        return false;
+    }
+
+    const auto lan = m_lastLanSeen.constFind(info.serial);
+    if (lan != m_lastLanSeen.cend() && isWithin(*lan, now, STALE_TIMEOUT_MS)) {
+        return true;
+    }
+
+    const bool listed = std::any_of(m_radios.cbegin(), m_radios.cend(),
+        [&](const RadioInfo& r) { return r.serial == info.serial; });
+    if (listed) {
+        return false;
+    }
+
+    // Auto-connect acts on the first radioDiscovered, so don't let a tailnet
+    // copy that merely arrived first decide the address.
+    const auto held = m_tailnetHeldSince.constFind(info.serial);
+    if (held == m_tailnetHeldSince.cend()) {
+        m_tailnetHeldSince.insert(info.serial, now);
+        return true;
+    }
+    if (isWithin(*held, now, TAILNET_HOLD_MS)) {
+        return true;
+    }
+    m_tailnetHeldSince.remove(info.serial);
+    return false;
 }
 
 void RadioDiscovery::upsertRadio(const RadioInfo& info)
@@ -288,7 +344,11 @@ void RadioDiscovery::upsertRadio(const RadioInfo& info)
 
 void RadioDiscovery::onStaleCheck()
 {
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    removeStale(QDateTime::currentMSecsSinceEpoch());
+}
+
+void RadioDiscovery::removeStale(qint64 now)
+{
     QStringList lost;
 
     for (auto it = m_lastSeen.cbegin(); it != m_lastSeen.cend(); ++it) {
@@ -298,7 +358,11 @@ void RadioDiscovery::onStaleCheck()
 
     for (const QString& serial : lost) {
         m_lastSeen.remove(serial);
-        m_radios.removeIf([&](const RadioInfo& r){ return r.serial == serial; });
+        m_lastLanSeen.remove(serial);
+        m_tailnetHeldSince.remove(serial);
+        if (m_radios.removeIf([&](const RadioInfo& r){ return r.serial == serial; }) == 0) {
+            continue;  // held back and never listed
+        }
         qCDebug(lcDiscovery) << "RadioDiscovery: lost radio" << serial;
         emit radioLost(serial);
     }
