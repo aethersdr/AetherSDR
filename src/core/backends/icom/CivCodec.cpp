@@ -1637,4 +1637,90 @@ std::vector<std::uint8_t> cmdScopeReference(std::uint8_t to, double db, std::uin
     return buildFrameSub(to, cmd::kScope, scope::kReference, body);
 }
 
+namespace {
+bool isKeyerMemoryChar(char ch) noexcept
+{
+    if ((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z')) {
+        return true;
+    }
+    switch (ch) {
+    case ' ':
+    case '/':
+    case '?':
+    case ',':
+    case '.':
+    case '@':
+    case '^':
+    case '*':
+        return true;
+    default:
+        return false;
+    }
+}
+} // namespace
+
+std::vector<std::uint8_t> cmdReadKeyerMemory(std::uint8_t to, int slot)
+{
+    if (slot < kKeyerMemoryMinSlot || slot > kKeyerMemoryMaxSlot) {
+        return {};
+    }
+    const std::array<std::uint8_t, 1> body{static_cast<std::uint8_t>(slot)};
+    return buildFrameSub(to, cmd::kSetting, settingSub::kKeyerMemory, body);
+}
+
+std::optional<std::vector<std::uint8_t>> cmdWriteKeyerMemory(
+    std::uint8_t to, int slot, std::string_view ascii)
+{
+    if (slot < kKeyerMemoryMinSlot || slot > kKeyerMemoryMaxSlot) {
+        return std::nullopt;
+    }
+    while (!ascii.empty() && ascii.back() == ' ') {
+        ascii.remove_suffix(1);
+    }
+    if (ascii.size() > kKeyerMemoryMaxChars) {
+        return std::nullopt;
+    }
+    std::vector<std::uint8_t> body;
+    body.reserve(1 + std::max<std::size_t>(1, ascii.size()));
+    body.push_back(static_cast<std::uint8_t>(slot));
+    if (ascii.empty()) {
+        // CI-V 1A 02 clears a keyer memory slot when written with one or more spaces.
+        body.push_back(static_cast<std::uint8_t>(' '));
+    } else {
+        for (char raw : ascii) {
+            const char upper = (raw >= 'a' && raw <= 'z')
+                ? static_cast<char>(raw - ('a' - 'A')) : raw;
+            if (!isKeyerMemoryChar(upper)) {
+                return std::nullopt;
+            }
+            body.push_back(static_cast<std::uint8_t>(upper));
+        }
+    }
+    return buildFrameSub(to, cmd::kSetting, settingSub::kKeyerMemory, body);
+}
+
+std::optional<KeyerMemoryContent> decodeKeyerMemory(std::span<const std::uint8_t> payload)
+{
+    if (payload.empty() || payload.size() > 1 + kKeyerMemoryMaxChars) {
+        return std::nullopt;
+    }
+    const int slot = static_cast<int>(payload[0]);
+    if (slot < kKeyerMemoryMinSlot || slot > kKeyerMemoryMaxSlot) {
+        return std::nullopt;
+    }
+    std::string text;
+    text.reserve(payload.size() - 1);
+    for (std::size_t i = 1; i < payload.size(); ++i) {
+        const std::uint8_t byte = payload[i];
+        if (byte < 0x20 || byte > 0x7e) {
+            return std::nullopt;
+        }
+        text.push_back(static_cast<char>(byte));
+    }
+    while (!text.empty() && text.back() == ' ') {
+        text.pop_back();
+    }
+    return KeyerMemoryContent{slot, std::move(text)};
+}
+
 }

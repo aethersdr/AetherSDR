@@ -98,6 +98,9 @@ public:
     void setTxPower(int percent) override;
     void setTunePower(int percent) override;
     QString sendCwText(const QString& text, const TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion = {}) override;
+    ReceiveDispatch requestCwTextControl(const CwTextRequest& request,
+        const TxCoordinator::Command& command, const RadioControlFence& current,
+        const CwTextCompletion& completion = {}) override;
     void abortCwText(const TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion = {}) override;
     void setCwSpeed(int wpm) override;
     void setCwPitch(int hz) override;
@@ -264,6 +267,7 @@ private:
     void terminateScheduler(IcomCivScheduler::TerminalOutcome requestOutcome,
                             SchedulerWaiterOutcome waiterOutcome);
     void applyScopeStartup();
+    void handleKeyerMemoryFrame(const CivFrame& frame);
     void sendConnectReadBurst();
     int queueMemorySnapshot(const MemoryProfile& profile, int selectedGroup);
     void processMemoryRefreshRetries();

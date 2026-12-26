@@ -427,7 +427,17 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.cwTextAllowedCharacters =
         QStringLiteral("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz/'()?=+.\"-@^, :");
     c.cwTextHasProgress = false;
-    c.cwTextHasStoredMacros = false;
+    c.cwTextHasStoredMacros = c.hasRadioSideCwKeyer
+        && profile.cwTextKeyer->memoryKeyerSlots > 0;
+    if (c.cwTextHasStoredMacros) {
+        c.cwStoredMacrosControl = CwStoredMacrosControl{
+            profile.cwTextKeyer->memoryKeyerSlots,
+            c.cwTextMaxMessageChars,
+            true,
+            false,
+            false,
+            false};
+    }
     c.cwTextSupportsLive = false;
     c.cwTextSupportsSpeedModifiers = false;
 
@@ -4100,6 +4110,10 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             publishMemory(delta);
             return;
         }
+        if (frame.sub == settingSub::kKeyerMemory) {
+            handleKeyerMemoryFrame(frame);
+            return;
+        }
         if (frame.sub == settingSub::kFilterWidth) {
             if (frame.data.empty())
                 return;
@@ -4851,6 +4865,10 @@ std::string IcomCivBackend::semanticKey(std::span<const std::uint8_t> frame) con
             return "xfc";
         }
     }
+    if (parsed->cmd == cmd::kSetting && parsed->hasSub
+        && parsed->sub == settingSub::kKeyerMemory && !parsed->data.empty()) {
+        return "cw.keyerMemory." + std::to_string(parsed->data[0]);
+    }
     std::string key = "civ." + std::to_string(parsed->cmd);
     if (parsed->hasSub) {
         key += "." + std::to_string(parsed->sub);
@@ -4930,6 +4948,9 @@ IcomCivBackend::confirmationFor(std::span<const std::uint8_t> frame) const
         }
         break;
     case cmd::kSetting:
+        if (parsed->hasSub && parsed->sub == settingSub::kKeyerMemory && !parsed->data.empty()) {
+            return cmdReadKeyerMemory(addr, static_cast<int>(parsed->data[0]));
+        }
         if (parsed->hasSub && parsed->sub == settingSub::kNtpAccess) {
             return cmdReadNtpAccessResult(addr);
         }
@@ -7339,6 +7360,88 @@ QString IcomCivBackend::sendCwText(const QString& text, const TxCoordinator::Ope
                    TxCoordinator::Command::ReplayGroup::CwText});
     pumpCiv(nowMs());
     return {};
+}
+
+ReceiveDispatch IcomCivBackend::requestCwTextControl(const CwTextRequest& request,
+    const TxCoordinator::Command& command, const RadioControlFence& current,
+    const CwTextCompletion& completion)
+{
+    Q_UNUSED(completion);
+    if (QThread::currentThread() != thread() || !request.valid() || command.keying
+        || (current && !current())) {
+        return ReceiveDispatch::Unsupported;
+    }
+    if (!m_session || !m_connected || !m_model || !m_model->hasTransmit) {
+        return ReceiveDispatch::Unsupported;
+    }
+    const auto& cwProfile = profileFor(*m_model).cwTextKeyer;
+    if (!cwProfile || cwProfile->memoryKeyerSlots <= 0) {
+        return ReceiveDispatch::Unsupported;
+    }
+    const std::uint8_t addr = m_session->civAddress();
+    if (request.field == CwTextRequest::Field::RefreshMacros) {
+        for (int slot = kKeyerMemoryMinSlot; slot <= cwProfile->memoryKeyerSlots; ++slot) {
+            queueRead(cmdReadKeyerMemory(addr, slot),
+                      "cw.keyerMemory." + std::to_string(slot),
+                      IcomCivScheduler::Priority::Operator,
+                      0,
+                      {static_cast<std::uint8_t>(slot)},
+                      true);
+        }
+        pumpCiv(nowMs());
+        return ReceiveDispatch::Dispatched;
+    }
+    if (request.field == CwTextRequest::Field::SaveMacro) {
+        const int slot = request.value + 1;
+        if (slot < kKeyerMemoryMinSlot || slot > cwProfile->memoryKeyerSlots) {
+            return ReceiveDispatch::Unsupported;
+        }
+        QString bounded = request.text;
+        if (cwProfile->maxMessageChars > 0 && bounded.size() > cwProfile->maxMessageChars) {
+            bounded.truncate(cwProfile->maxMessageChars);
+        }
+        for (qsizetype i = 0; i < bounded.size(); ++i) {
+            if (bounded.at(i).unicode() > 0x7e) {
+                return ReceiveDispatch::Unsupported;
+            }
+        }
+        const QByteArray latin1 = bounded.toLatin1();
+        const auto wire = cmdWriteKeyerMemory(
+            addr, slot, std::string_view(latin1.constData(), static_cast<std::size_t>(latin1.size())));
+        if (!wire) {
+            return ReceiveDispatch::Unsupported;
+        }
+        sendUserCommand(*wire);
+        return ReceiveDispatch::Dispatched;
+    }
+    return ReceiveDispatch::Unsupported;
+}
+
+void IcomCivBackend::handleKeyerMemoryFrame(const CivFrame& frame)
+{
+    if (!m_model) {
+        return;
+    }
+    const auto& cwProfile = profileFor(*m_model).cwTextKeyer;
+    if (!cwProfile || cwProfile->memoryKeyerSlots <= 0) {
+        return;
+    }
+    const std::optional<KeyerMemoryContent> decoded = decodeKeyerMemory(frame.data);
+    if (!decoded || decoded->slot > cwProfile->memoryKeyerSlots) {
+        return;
+    }
+    QString text = QString::fromLatin1(decoded->text.data(),
+                                       static_cast<qsizetype>(decoded->text.size()));
+    if (cwProfile->maxMessageChars > 0 && text.size() > cwProfile->maxMessageChars) {
+        text.truncate(cwProfile->maxMessageChars);
+        while (!text.isEmpty() && text.endsWith(QLatin1Char(' '))) {
+            text.chop(1);
+        }
+    }
+    CwxStatusDelta delta;
+    delta.macros.insert(QStringLiteral("macro%1").arg(decoded->slot),
+                        {decoded->slot - 1, text});
+    emit cwxStatusObserved(delta);
 }
 
 void IcomCivBackend::abortCwText(const TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion)

@@ -12,7 +12,7 @@ namespace AetherSDR {
 // Plain text and logical block identity, never a fragment of vendor grammar.
 // These desktop intents grant neither a daemon method nor transmit authority.
 struct CwTextRequest {
-    enum class Field { Send, SendMacro, SaveMacro, Speed, Delay, Qsk, Erase, Clear };
+    enum class Field { Send, SendMacro, SaveMacro, RefreshMacros, Speed, Delay, Qsk, Erase, Clear };
     enum class Origin { Operator, Transient, Restore };
     Field field{Field::Clear};
     int value{0};
@@ -38,6 +38,7 @@ struct CwTextRequest {
         case Field::Send: return !text.isEmpty() && block > 0 && value == 0;
         case Field::SendMacro: return text.isEmpty() && block == 0 && value >= 1 && value <= 12;
         case Field::SaveMacro: return block == 0 && value >= 0 && value < 12;
+        case Field::RefreshMacros: return text.isEmpty() && block == 0 && value == 0;
         case Field::Speed: return text.isEmpty() && block == 0 && value >= 5 && value <= 100;
         case Field::Delay: return text.isEmpty() && block == 0 && value >= 0 && value <= 2000;
         case Field::Qsk: return text.isEmpty() && block == 0 && (value == 0 || value == 1);
@@ -50,8 +51,19 @@ struct CwTextRequest {
     bool configuration() const
     {
         return origin == Origin::Operator && (field == Field::Speed || field == Field::Delay
-            || field == Field::Qsk || field == Field::SaveMacro);
+            || field == Field::Qsk || field == Field::SaveMacro || field == Field::RefreshMacros);
     }
+};
+
+// Shape of radio-stored CW macros (Flex F1-F12, Icom CI-V 1A 02 M1-M8).
+struct CwStoredMacrosControl {
+    int slotCount{12};
+    int maxMacroChars{0};  // 0 = no fixed whole-macro limit
+    bool lazyLoad{false};  // true when macros are read on demand rather than pushed on connect
+    bool supportsDelay{true};
+    bool supportsQsk{true};
+    bool supportsSpeedStep{true};
+    bool operator==(const CwStoredMacrosControl&) const = default;
 };
 
 // Additional buffered-keyer controls. Native text keyers retain their existing

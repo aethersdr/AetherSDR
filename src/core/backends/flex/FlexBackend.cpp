@@ -1014,6 +1014,7 @@ RadioCapabilities FlexBackend::capabilities() const
     caps.cwTextControl = CwTextControl{{CwField::Send, CwField::SendMacro,
         CwField::SaveMacro, CwField::Speed, CwField::Delay, CwField::Qsk,
         CwField::Erase, CwField::Clear}, CwTextControl::Completion::RadioCharacterIndex};
+    caps.cwStoredMacrosControl = CwStoredMacrosControl{12, 0, false, true, true, true};
     // Carrier edges use FlexCwControls. CW text uses the radio's CWX buffer.
     caps.hostCwKeyingControl = std::nullopt;
     caps.cwTextMinWpm = 5;

@@ -14,6 +14,7 @@ class QLabel;
 class QLineEdit;
 class QStackedWidget;
 class QScrollArea;
+class QGridLayout;
 class QVBoxLayout;
 class QShortcut;
 class QResizeEvent;
@@ -82,7 +83,10 @@ public:
     void setDisplayName(const QString& name);
     QString displayName() const;
     void configureTextKeyer(const QString& name, int minWpm, int maxWpm,
-                            bool supportsLive, bool supportsStoredMacros);
+                            bool supportsLive, bool supportsStoredMacros,
+                            int macroSlotCount = 12, int maxMacroChars = 0,
+                            bool supportsDelay = true, bool supportsQsk = true,
+                            bool supportsSpeedStep = true);
 
     // Optional providers used to guard the global F1-F12 / ESC shortcuts
     // so they don't fire in modes/states where they'd be surprising (#1552).
@@ -167,11 +171,21 @@ private:
 
     // Setup view
     QWidget*        m_setupPage{nullptr};
+    QWidget*        m_setupTopRowWidget{nullptr};
+    QLabel*         m_delayLabel{nullptr};
+    QLabel*         m_stepLabel{nullptr};
+    QGridLayout*    m_macroGrid{nullptr};
+    QPushButton*    m_macroButtons[12]{};
     QTextEdit*      m_macroEdits[12]{};
+    QLabel*         m_setupLegend{nullptr};
     QSpinBox*       m_delaySpin{nullptr};
     QSpinBox*       m_speedStepSpin{nullptr};
     DeferredSettingsWrites m_pendingSpeedStepWrite;
     QPushButton*    m_qskBtn{nullptr};
+    int             m_macroSlotCount{12};
+    int             m_maxMacroChars{0};
+    bool            m_supportsSpeedStep{true};
+    bool            m_shortcutsEnabled{false};
 
     // Bottom bar
     QPushButton*    m_sendBtn{nullptr};

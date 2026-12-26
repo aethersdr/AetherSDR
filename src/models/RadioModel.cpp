@@ -1517,9 +1517,6 @@ void RadioModel::wireStatusIngress(quint64 generation)
         connect(flex, &FlexBackend::graphicEqStatusObserved, this, [this, generation](const GraphicEqStatus& eq) {
             if (generation == m_backendReceiverGeneration) { m_equalizerModel.applyEqStatus(eq); }
         });
-        connect(flex, &FlexBackend::cwxStatusObserved, this, [this, generation](const CwxStatusDelta& cwx) {
-            if (generation == m_backendReceiverGeneration) { m_cwxModel.applyStatusDelta(cwx); }
-        });
         connect(flex, &FlexBackend::spotStatusObserved, this, [this, generation](const SpotStatusDelta& spot) {
             if (generation != m_backendReceiverGeneration) { return; }
             switch (spot.kind) {
@@ -1567,6 +1564,10 @@ void RadioModel::wireBackendReceiverState()
         const quint64 generation = m_backendReceiverGeneration;
         // Client transverter qualification follows the backend's capabilities:
         // an Icom reports one receiver until it has identified itself (#6472).
+        connect(m_backend.get(), &IRadioBackend::cwxStatusObserved, this,
+                [this, generation](const CwxStatusDelta& cwx) {
+            if (generation == m_backendReceiverGeneration) { m_cwxModel.applyStatusDelta(cwx); }
+        });
         connect(m_backend.get(), &IRadioBackend::capabilitiesChanged, this,
                 [this, generation] {
             if (generation == m_backendReceiverGeneration) {
@@ -5358,6 +5359,43 @@ bool RadioModel::hasCwTextStoredMacros() const
     return backendCapabilities().cwTextHasStoredMacros;
 }
 
+int RadioModel::cwTextStoredMacroCount() const
+{
+    if (!m_backend || !isConnected()) {
+        return 12;
+    }
+    const RadioCapabilities caps = backendCapabilities();
+    if (caps.cwStoredMacrosControl) {
+        return caps.cwStoredMacrosControl->slotCount;
+    }
+    return caps.cwTextHasStoredMacros ? 12 : 0;
+}
+
+int RadioModel::cwTextMaxMacroChars() const
+{
+    if (!m_backend || !isConnected()) {
+        return 0;
+    }
+    const RadioCapabilities caps = backendCapabilities();
+    return caps.cwStoredMacrosControl ? caps.cwStoredMacrosControl->maxMacroChars : 0;
+}
+
+void RadioModel::requestCwStoredMacros(bool force)
+{
+    if (!m_backend || !isConnected()) {
+        return;
+    }
+    const RadioCapabilities caps = backendCapabilities();
+    if (!caps.cwStoredMacrosControl || !caps.cwStoredMacrosControl->lazyLoad) {
+        return;
+    }
+    if (!force && m_cwxMacrosRequested) {
+        return;
+    }
+    m_cwxMacrosRequested = true;
+    m_cwxModel.refreshMacros();
+}
+
 int RadioModel::cwTextMinWpm() const
 {
     return (!m_backend || !isConnected()) ? 5 : backendCapabilities().cwTextMinWpm;
@@ -5464,6 +5502,15 @@ void RadioModel::publishCapabilities(bool connected)
     m_meterModel.setCompressionMaximumDb(connected ? caps.compressionMaximumDb : 25.0f);
     m_cwxModel.setSpeedModifiersEnabled(!connected
                                         || caps.cwTextSupportsSpeedModifiers);
+    const CwStoredMacrosControl macroCaps = (connected && caps.cwStoredMacrosControl)
+        ? *caps.cwStoredMacrosControl
+        : CwStoredMacrosControl{};
+    m_cwxModel.setStoredMacroCount(connected && caps.cwStoredMacrosControl ? macroCaps.slotCount : 12);
+    m_cwxModel.setMaxMacroChars(connected && caps.cwStoredMacrosControl ? macroCaps.maxMacroChars : 0);
+    m_cwxModel.setLazyMacroLoad(connected && caps.cwStoredMacrosControl && macroCaps.lazyLoad);
+    if (!connected || !caps.cwStoredMacrosControl || !caps.cwStoredMacrosControl->lazyLoad) {
+        m_cwxMacrosRequested = false;
+    }
     m_txPowerBands = connected ? caps.txPowerBands : QVector<TxPowerBand>{};
     m_activeTxPowerBandLowHz = 0.0;
     m_activeTxPowerBandHighHz = 0.0;
@@ -7852,6 +7899,8 @@ void RadioModel::onConnected()
     wireGpsSessionReceivers();
     m_cwInputSession.fetch_add(1, std::memory_order_release);
     m_cwInputNotBefore = std::chrono::steady_clock::now();
+    m_cwxModel.clearMacros();
+    m_cwxMacrosRequested = false;
     m_txSessionClosing = false;
     createHostCwTextEngine();
     qCDebug(lcProtocol) << "RadioModel: connected (family=" << m_family << ")";
@@ -9137,6 +9186,7 @@ void RadioModel::onDisconnected()
     m_cwxActive = false;
     m_cwxDrainArmed = false;
     m_cwxUntrackedMacroQueued = false;
+    m_cwxMacrosRequested = false;
     m_cwxMayPlayUntilMs = 0;
     // Reset the CWX drain watch and bump its epoch so a watch armed mid-macro
     // at disconnect can't wedge the monotonic guard after reconnect. (#3949)
@@ -11502,7 +11552,10 @@ void RadioModel::setBackendForTest(std::unique_ptr<IRadioBackend> backend,
     wireBackendMemories();
     // Injected backends bypass onConnected(), but replacement must still drain
     // the old session before test callers can exercise the new one.
+    m_cwxModel.clearMacros();
+    m_cwxMacrosRequested = false;
     m_txSessionClosing = false;
+    publishCapabilities(isConnected());
     createHostCwTextEngine();
 }
 
@@ -11529,6 +11582,8 @@ bool RadioModel::rebuildBackendForTest(const QString& family)
     // down, which closes admission for the dying session, and no onConnected()
     // edge follows a test-injected backend to reopen it. Without this a test
     // taking this path sees every TX intent silently refused.
+    m_cwxModel.clearMacros();
+    m_cwxMacrosRequested = false;
     m_txSessionClosing = false;
     return m_backend != nullptr;
 }

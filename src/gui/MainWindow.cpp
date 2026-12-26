@@ -8618,12 +8618,20 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         m_cwxIndicator->setVisible(cwx);
     }
     if (m_cwxPanel) {
+        const CwStoredMacrosControl macroCaps = (connected && caps.cwStoredMacrosControl)
+            ? *caps.cwStoredMacrosControl
+            : CwStoredMacrosControl{};
         m_cwxPanel->configureTextKeyer(
             cwKeyerName,
             connected ? caps.cwTextMinWpm : 5,
             connected ? caps.cwTextMaxWpm : 100,
             !connected || caps.cwTextSupportsLive,
-            !connected || caps.cwTextHasStoredMacros);
+            !connected || caps.cwTextHasStoredMacros,
+            macroCaps.slotCount,
+            connected && caps.cwStoredMacrosControl ? macroCaps.maxMacroChars : 0,
+            macroCaps.supportsDelay,
+            macroCaps.supportsQsk,
+            macroCaps.supportsSpeedStep);
     }
     if (!cwx) {
         // No keyer, so no panel to show or clear the mode: leave practice here,

@@ -46,6 +46,7 @@
 #include "core/backends/ReceiveCommand.h"
 #include "core/backends/ModelControlRequest.h"
 #include "core/backends/CwTextRequest.h"
+#include "core/backends/CwxStatusDelta.h"
 #include "core/backends/RadioSetupRequest.h"
 #include "core/backends/TransmitServiceRequest.h"
 #include "core/backends/SpotRequest.h"
@@ -1618,6 +1619,9 @@ signals:
     // Waterfall line duration in ms (universal display timing). Decoded from the
     // waterfall-status plane; RadioModel drives the pan's waterfall model state.
     void panWaterfallLineDurationChanged(const QString& panId, int ms);
+
+    // Radio-resident CW text keyer status (Flex CWX status, Icom 1A 02 memory keyer readback).
+    void cwxStatusObserved(const AetherSDR::CwxStatusDelta& delta);
 
     // Vendor-specific status data that is NOT part of the core profile — the
     // namespaced *extension* channel (aetherd RFC §5.5). A client that doesn't
