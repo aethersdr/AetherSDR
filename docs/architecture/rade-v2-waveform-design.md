@@ -774,6 +774,14 @@ be a new registration: one made in second place gets no data even after the firs
 programs that start together can both withdraw, so each also tries again up to three times, after a
 random 2 to 14 s. Such an attempt is announced only once it has succeeded.
 
+**Why it retries even when the other program was there first.** The radio reports only a count. A
+program that sees two entries cannot tell "I came second" from "we started together", so it retries in
+both cases. Against a program that already has `RAD2`, the three retries change nothing. Registering and
+removing a waveform during that program's over did not disturb it (§10.28).
+
+**The slice does not return to `RAD2` by itself.** A program that withdrew has moved its slice out, also
+when both started together and it then wins a retry. The operator selects `RAD2` again.
+
 **What the status bar says:**
 
 | When | Message |
@@ -795,10 +803,12 @@ name longer than the radio stores.
 - Another program can still put its own slice in the `RAD2` we provide. Its receive audio is then
   mixed into ours. AetherSDR moves its own slices out, but cannot stop another program.
 - Test builds from before this change share one name and still break each other.
-- From reading the code, not seen: if two programs register together while the radio reports no slice,
-  the clash goes unnoticed, and the one without data gets the "isn't receiving" message (§9.6). If
-  both withdraw on the first attempt and on all three retries, neither has `RAD2` until the radio
-  reports the mode gone.
+- From reading the code, not seen:
+  - **With no slice on the radio, the count cannot be read.** A program that registered then has not
+    secured `RAD2` until a slice has existed for 1.5 s. If another joins before that, both withdraw and
+    retry. A retry that succeeds with no slice present is announced only 1.5 s after a slice appears.
+  - If both withdraw on the first attempt and on all three retries, neither has `RAD2` until the radio
+    reports the mode gone.
 - Not tested: D-STAR's helper running beside `RAD2`. We have no ThumbDV to test it with.
 
 ## 10. The waveform provider protocol: measurements
@@ -1935,7 +1945,8 @@ not tested themselves.
 
 A `tci` or `dax` request during the operator's over, or during the client's own plain over, left that over
 without gaps and with its end-of-over. A normal key afterwards was normal. A client's own audio in
-`DIGU` still transmitted; that run was on the build just before the reply for a receiver already on the
+`DIGU` still transmitted. What a key asks for is fixed when it goes down, so a repeat naming `tci` cannot turn
+a plain over into one with the client's audio. The `DIGU` run was on the build just before the reply for a receiver already on the
 air was added.
 
 ### 10.30 Receiving on air after the V1 deletion (2026-12-27)
@@ -2048,7 +2059,7 @@ a radio driver that already knows about RADE.
 | `rade_v2_codec_test` | The vendored codec: opens in V2 mode, buffer sizes, the EOO API, modulate and demodulate |
 | `rade_v2_seam_test` | `RadeV2Controller` wired as `MainWindow` wires it: microphone audio crosses the thread boundary to the wire; the tail is emitted before the transmitter is released; the unkey is not announced while the tail is queued |
 | `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; when `RAD2` takes the microphone and gives it back; a refused registration is reported; `RAD2` registers while D-STAR runs. T13: seven forced-unkey paths (interlock, inhibit, disconnect, time-out, stop, emergency stop, producer abort), each mid-over and with the unkey already held, and keying again straight after an interlock. T14, T15, T16, and the registered filter for a slice created in `RAD2` (R3). S2, slices already in `RAD2` when registration completes, and the no-data report (§9.6). A new name for every registration (R10), leaving `RAD2` when another program provides it (R11), and an over the radio asks no audio for (T18) |
-| `freedv_reporter_wire_test` | §9.3, against a local server: mode and sideband, freedv-gui 3.0.0's callsign cases, when a report goes out, and V1's unchanged behaviour |
+| `freedv_reporter_wire_test` | §9.3, against a local server: mode and sideband, freedv-gui 3.0.0's callsign cases, and when a report goes out |
 | `rade_v2_mode_identity_test` | G1–G4 (four mutations) and G5: a slice cannot claim `RAD2` until the mode is running; the VFO quick-mode button mapping and list |
 | `mode_filter_presets_test` | `RAD2` widths and their limits (§10.3 item 7) |
 | `cat_freedv_mode_tokens_test`, `memory_field_values_test`, `slice_model_letter_test`, `stored_control_routing_test` | `RAD2` in the CAT, TCI and memory mode tables (§10.4) |
