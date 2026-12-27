@@ -2186,9 +2186,12 @@ changes, and it is not evidence for or against a build change.
     checker was changed. The gates were run again on the two-program fix (`318d58872`), which adds an
     event to the seam, with the same findings. The new `gui/` includes are justified in the PR body. Run it again if the
     seam or those includes change before the merge.
-18. **A TCI regression test with real clients**, as #8213 requires: JTDX, WSJT-X and several receivers, in
-    the modes those programs use, including the forced unkey when a keyed client's connection drops (§9).
-    Using them on a `RAD2` slice is not part of it: `RAD2` sends only the PC microphone (§10.4).
+18. **A TCI regression test with real clients**, for #8213. Planned, not run yet: WSJT-X 3.0.0, MSHV 2.76.2
+    and NF0T-Logger, with several receivers, in the modes those programs use, including the forced unkey
+    when a keyed client's connection drops (§9). MSHV takes the place of JTDX, which #8213 names and we
+    could not get a working download of. We consider that adequate to validate TCI. Anyone who wants to
+    test JTDX as well is welcome to.
+    Using these programs on a `RAD2` slice is not part of it: `RAD2` sends only the PC microphone (§10.4).
 
 **Not planned by us:** D-STAR's helper beside `RAD2` (§9.7), which needs a ThumbDV.
 
