@@ -50,12 +50,14 @@ private:
     static void onMessage(struct mosquitto* mosq, void* obj,
                           const struct mosquitto_message* msg);
 
+    int nextReconnectDelayMs();
+
     mosquitto* m_mosq{nullptr};
     // Only callbacks from the current broker transport may publish state or retry.
     std::atomic<quint64> m_transportGeneration{0};
     QStringList m_pendingTopics;  // topics to subscribe after connect
 #endif
-    QTimer m_reconnectTimer;
+    QTimer m_reconnectTimer{this};  // "reconnectTimer": tests read its interval
     QTimer m_pollTimer;       // Windows fallback: poll mosquitto_loop()
     QString m_host;
     quint16 m_port{1883};
