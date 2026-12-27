@@ -7245,6 +7245,29 @@ add_test(NAME lp500_meter_applet_test COMMAND lp500_meter_applet_test)
 set_tests_properties(lp500_meter_applet_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# LP-100A and LP-500/700 status-pill text and border contrast across both
+# bundled themes (#7955, #7941). Socket-free: no serial, HID or radio.
+add_executable(lp_meter_pill_contrast_test
+    tests/lp_meter_pill_contrast_test.cpp
+    src/gui/LpMeterApplet.cpp
+    src/core/LpMeterProtocol.cpp
+    src/gui/Lp500MeterApplet.cpp
+    src/core/Lp500Protocol.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(lp_meter_pill_contrast_test PRIVATE src tests)
+target_link_libraries(lp_meter_pill_contrast_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+set_target_properties(lp_meter_pill_contrast_test PROPERTIES AUTOMOC ON)
+add_test(NAME lp_meter_pill_contrast_test COMMAND lp_meter_pill_contrast_test)
+set_tests_properties(lp_meter_pill_contrast_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Connection state through an injected HID port; no USB device is opened.
 add_executable(lp500_connection_test tests/lp500_connection_test.cpp)
 target_include_directories(lp500_connection_test PRIVATE src tests)
@@ -14369,6 +14392,7 @@ set(AETHER_SETTINGS_CONSUMERS
     unified_title_bar_test
     amp_applet_test
     lp500_meter_applet_test
+    lp_meter_pill_contrast_test
     container_manager_test
     container_nesting_test
     workspace_canvas_widget_test
