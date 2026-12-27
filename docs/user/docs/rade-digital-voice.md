@@ -38,6 +38,8 @@ Selecting RAD2 doesn't change which slice transmits. To turn RAD2 off, select an
 
 Only one slice at a time can use a digital voice mode, and [D-STAR](./d-star-thumbdv.md) counts as one. If you select RAD2 on a second slice, the first returns to the mode it had before.
 
+Only one program at a time can provide RAD2 on a radio, and the first one connected keeps it. If you connect a second copy of AetherSDR, RAD2 becomes available there about two seconds after the first one disconnects. Don't select RAD2 in any other program connected to the radio: its receive audio would be mixed into yours.
+
 You can also turn RAD2 on:
 
 - from **Tools → FreeDV Reporter...**, by double-clicking a station. AetherSDR tunes to it and selects RAD2;
@@ -120,18 +122,31 @@ See [SpotHub](./spothub.md) for the FreeDV spot feed.
 
 ### RAD2 is missing from the mode list
 
-The radio didn't accept RAD2 from this copy of AetherSDR. Another copy of AetherSDR may already be providing it. AetherSDR keeps trying for about 15 seconds, then shows **RAD2 is not available** in the status bar.
+RAD2 is only offered on a local or VPN connection to a FlexRadio, not over SmartLink.
 
-1. Check the connection. RAD2 is only offered on a local or VPN connection to a FlexRadio, not over SmartLink.
-2. Close any other copy of AetherSDR that is connected to the same radio.
-3. Disconnect and connect again.
-4. If it is still missing, turn on **RADE** and **Flex waveform** in [Support and Logging](./support-and-logging.md) and reconnect. The log gives the radio's answer.
+If the status bar said **RAD2 is not available** when you connected, the radio didn't accept it.
+
+1. Disconnect and connect again.
+2. If it is still missing, turn on **RADE** and **Flex waveform** in [Support and Logging](./support-and-logging.md) and reconnect. The log gives the radio's answer.
+
+### The status bar says "RAD2 is in use by another program on this radio"
+
+Another program, usually a second copy of AetherSDR, already provides RAD2. The mode list still shows RAD2, but your slice goes back to its earlier mode if you select it.
+
+Disconnect the other program. The status bar says **RAD2 is available** when you can use it, and you don't need to reconnect. If two copies connect at the same moment, it can take a few seconds until one of them has it.
+
+### The status bar says "RAD2 stopped transmitting"
+
+The radio was transmitting but didn't ask AetherSDR for any audio, so AetherSDR ended the transmission after about a second. Another program may be providing RAD2.
+
+1. Disconnect any other program that uses RAD2 on this radio.
+2. Disconnect AetherSDR and connect again.
 
 ### The status bar says "RAD2 isn't receiving"
 
 No RAD2 data has reached your computer from the radio for at least five seconds. The message goes away when data arrives or you leave RAD2.
 
-- **"A firewall or VPN may be blocking it."** Allow AetherSDR through your computer's firewall, and through any firewall or VPN between you and the radio. The radio sends RAD2 data to a separate UDP port.
+- **"A firewall, a VPN or another program providing RAD2 may be the cause."** Allow AetherSDR through your computer's firewall, and through any firewall or VPN between you and the radio. The radio sends RAD2 data to a separate UDP port. If another program on this radio uses RAD2, disconnect it, then reconnect AetherSDR.
 - **"AetherSDR's Tailscale service inside the radio doesn't carry RAD2."** Use a VPN to the radio's own network instead. See [Tailscale Remote Access](./tailscale-remote-access.md).
 
 ### RAD2 is selected, but there is no sync or audio

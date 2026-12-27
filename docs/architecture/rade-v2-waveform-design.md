@@ -273,6 +273,8 @@ cannot catch it: nothing about `imag = b` says it should be `-b`. §13 lists whi
 | R7 | `waveform create` returns **six** streams, including the `byte_stream` pair | reading four misses the local data channel | §8 |
 | R8 | Registration needs **no slice and no panadapter** | — | §10.2 |
 | R9 | 🔇 **Register on connect, never on mode selection.** The radio lists `RAD2` in `mode_list` only once registered | registering from the mode-change path deadlocks: the mode never appears, so it is never picked, so registration never runs | §10.12 |
+| R10 | 🔇 **Every registration has its own name, of at most 19 characters.** `waveform set` and `waveform remove` act on the first waveform with the name, whoever made it | with a shared name, our `udpport` moves the other program's data to us. A longer name is cut, cannot be removed by its full name, and outlives its connection | §9.7, §10.28 |
+| R11 | 🔇 **One program provides `RAD2` on a radio.** The radio accepts a second registration but sends all the mode's data to the first, so the second program withdraws | the second never receives, and its own `RAD2` slices are mixed into the first one's data | §9.7, §10.28 |
 
 ### Receive data plane
 
@@ -319,6 +321,7 @@ cannot catch it: nothing about `imag = b` says it should be `-b`. §13 lists whi
 | T15 | 🔇 **"Not `TRANSMITTING`" is not the end of an over.** As an over starts, the radio can report `TRANSMITTING`, `PTT_REQUESTED`, `TRANSMITTING` (seen once, within 6 ms) | a real over is cancelled as it begins | §10.24, `rade_v2_controller_test` |
 | T16 | 🔇 **Stop answering `tx_stream_in` as soon as the radio reports `UNKEY_REQUESTED`.** Count the report only after `TRANSMITTING` for the same over: an earlier one belongs to the previous over | RF stays up after an unkey from the radio's side, 10.2 s in the worst case measured | §10.24, `rade_v2_controller_test` |
 | T17 | 🔇 **Silence put in mid-over must last whole 40 ms modem frames.** The far end finds frames by their timing | every later frame is out of step, and a few milliseconds of late microphone audio can cost the far end seconds of speech; levels look normal | §10.27, `rade_v2_engine_test` |
+| T18 | 🔇 **An over that the radio asks no audio for is ended after 1 s**, with a message | the carrier is up with nothing on it until the operator unkeys | §9.7, §10.28 |
 
 ### Mode identity and GUI
 
@@ -363,7 +366,7 @@ against the un-derotated reference is 0.491, so the FEC is doing real work (`rad
 
 | # | Constraint | Evidence |
 |---|---|---|
-| N1 | Teardown is clean on `waveform remove`, on disconnect, **and on an abrupt kill**: the slice reverts and nothing is left behind | §10.3 |
+| N1 | Teardown is clean on `waveform remove`, on disconnect, **and on an abrupt kill**: the slice reverts and nothing is left behind. The exception is a name longer than 19 characters (R10) | §10.3, §10.28 |
 | N2 | 🔇 Select slices by **`client_handle`**, never by position: another client's slice can sort first | §10.8 |
 | N3 | 🔇 `slice tune` outside the panadapter's span returns code 0 and does nothing; move the pan first | §10.9 |
 
@@ -741,7 +744,7 @@ reports nothing, and the slice is only silent, as on a quiet band.
 While the codec runs, `RadeV2Controller` checks each 5 s window for waveform packets. After a window
 with none, the status bar says `RAD2` isn't receiving and why it may be:
 
-- normally, that a firewall or VPN may be blocking the data;
+- normally, that a firewall, a VPN or another program providing `RAD2` may be the cause;
 - over the in-radio Tailscale service, that the service doesn't carry `RAD2`.
 
 The message clears when data arrives or the slice leaves `RAD2`. It never replaces another status
@@ -751,6 +754,52 @@ transmitted, for any client, is not judged, because the radio sends no receive d
 **On a FLEX-8400, receive only:** it appeared 8–9 s after data stopped and cleared about 1.4 s after
 data returned. It did not appear in normal reception, on a muted slice or in USB. The Tailscale
 wording and the transmit rule are tested only without a radio.
+
+### 9.7 One program provides `RAD2` on a radio
+
+The radio lets several programs register the same mode, but only the first gets its data (R11). It
+refuses nothing and does not say who owns a waveform. The one sign is the slice's `mode_list`, which
+has `RAD2` once per registration. `FlexWaveformProvider` decides from that count:
+
+- **After registering, two entries:** another program was there first. Ours is withdrawn, the
+  controller moves our own slices out of `RAD2`, to their earlier mode or to `DIGU` if it is not known,
+  and the status bar says why. If an over is running, it is ended.
+- **One entry for 1.5 s:** we provide `RAD2` and keep it. A program that comes later withdraws.
+
+The list is not checked before registering, because the radio does not update it after a remove, so
+an old entry can still be in it.
+
+**Waiting.** A program that withdrew registers again within 2 s of the mode leaving the list. It has to
+be a new registration: one made in second place gets no data even after the first has gone. Two
+programs that start together can both withdraw, so each also tries again up to three times, after a
+random 2 to 14 s. Such an attempt is announced only once it has succeeded.
+
+**What the status bar says:**
+
+| When | Message |
+|---|---|
+| On withdrawing, and each time a slice is refused `RAD2` while waiting | RAD2 is in use by another program on this radio. It becomes available here when that program disconnects. |
+| On taking over | RAD2 is available. |
+| An over was ended because the radio asked for no audio (T18) | RAD2 stopped transmitting: the radio isn't asking for audio. Another program on this radio may be providing RAD2. Reconnect to try again. |
+| The radio refused the registration | RAD2 is not available: the radio did not accept it (*reason*). Reconnect to try again. |
+
+A refused registration is not retried: a name in use is not refused, so there is nothing to wait for.
+
+**On the seam** this is one event, `WaveformSessionEvent::Kind::Yielded`. The session stays open and
+waits, and `Opened` follows if the other program leaves. A new name for each registration comes from
+`RadeV2Controller::waveformSpec()`: `AetherRADEv2-` and five random hex digits. The provider refuses a
+name longer than the radio stores.
+
+**Limits:**
+
+- Another program can still put its own slice in the `RAD2` we provide. Its receive audio is then
+  mixed into ours. AetherSDR moves its own slices out, but cannot stop another program.
+- Test builds from before this change share one name and still break each other.
+- From reading the code, not seen: if two programs register together while the radio reports no slice,
+  the clash goes unnoticed, and the one without data gets the "isn't receiving" message (§9.6). If
+  both withdraw on the first attempt and on all three retries, neither has `RAD2` until the radio
+  reports the mode gone.
+- Not tested: D-STAR's helper running beside `RAD2`.
 
 ## 10. The waveform provider protocol: measurements
 
@@ -771,8 +820,8 @@ waveform set <X> rx_filter depth=256
 waveform set <X> udpport=<P>                 last (R1)
 ```
 
-The hardware runs so far also sent `waveform remove <X>` first; the sequence without it is tested
-only without a radio (§16 Q6).
+`<X>` is a new name for each registration (R10). Early runs used one fixed name and sent
+`waveform remove <X>` first.
 
 `tx_filter` is not sent: the radio ignores it (R4, §10.10). One field per command follows
 FlexRadio's own waveform glue (`third_party/smartsdr-dsp/SmartSDR_Interface/digital_voice_mode_registry.c`,
@@ -1258,8 +1307,9 @@ helper starts. Guarded by `rade_v2_mode_identity_test::aSliceCannotClaimRad2Unti
   provide the mode. `SliceModel` used to refuse the claim and command the slice back to its old mode.
   The report now stands (Principle II), without a claim. When our registration completes, slices
   already in `RAD2` are claimed: the first starts the codec, and a second returns to the mode it had.
-  `RAD2` provided by another client is left alone: we neither decode it nor send our microphone
-  through it. D-STAR still corrects the mode when its helper is stopped. Unit-tested only.
+  While another program provides `RAD2`, a slice of ours that is reported in it is moved out instead
+  (§9.7), because its receive audio would go to that program. D-STAR still corrects the mode when its
+  helper is stopped. Unit-tested only.
 - **A memory is recalled** (S2). What happens depends on whose memory it is:
 
   | Memory | `RAD2` registered | Not registered | Evidence |
@@ -1653,7 +1703,7 @@ quality-of-service class.
 - **With a second client joining or leaving**, two more overs took 610 and 255 ms. In the first, the
   radio took 600 ms to answer the command while it cleaned up after the client that left. The cause of
   the second is not confirmed. This was not planned, and nothing about `RAD2` was checked on the other
-  client, so it does not replace the two-client test (§13).
+  client. The two-client test came later (§10.28).
 - **Transmit underruns:** 6 to 8 per over, whether it lasted 3 or 10 s. Located and fixed the same
   day in `00ecd3223`, with a unit test clocked the way the radio clocks us:
   - **Cause.** Most were not holes: they were the silent ticks before the first modem frame was ready.
@@ -1792,6 +1842,35 @@ microphone audio in a scratch build, with the unkey from the app 1.7 to 2.2 s af
   during a full build (§10.26). No second receiver decoded these overs.
 - **Not tested:** the same stall with PTT ended from the radio's side.
 
+### 10.28 Two programs on one radio (2026-12-26 and 27)
+
+FLEX-8400, fw 4.3.19.42208, with a Windows and a Linux computer.
+
+**Before the fix, a second AetherSDR broke `RAD2` for both.** Every copy registered the same name:
+
+- The radio accepted the duplicate `waveform create`. The second copy's `udpport` was applied to the
+  first copy's waveform, so the first copy's data went to the second computer.
+- The first copy's next six 10 s overs carried 0.01 W apart from the end-of-over, and nothing warned the
+  operator. That went on after the second copy had left, until the first reconnected.
+- With different names the first copy kept its data, and the second received nothing.
+- A slice that the second copy put in `RAD2` was mixed into the first copy's data: 375 packets/s
+  instead of 188.
+- The radio updates `mode_list` after a create and when a client leaves, but not after a remove.
+- It stores 19 characters of a name. A longer one was cut, could not be removed by its full name, and
+  stayed registered after its client had left.
+
+**With the fix (§9.7):**
+
+- **Nine 10 s overs at 5 W had no gaps.** During them a second program was connected throughout,
+  joined and withdrew (twice), left, or was killed. In one case it was an older build that sat in `RAD2`
+  and left mid-over.
+- **Taking over:** the waiting program had `RAD2` 2.3 s after the other had left.
+- **Starting together**, two rounds: both withdrew within about 2.5 s, and exactly one then got `RAD2` on
+  a retry. Nobody had it for 3.1 s and 5.6 s.
+- **An over with no audio requests** was ended 1.06 s in.
+
+No second receiver decoded these overs; the gaps are by our own count.
+
 ## 11. Fidelity and licensing
 
 **Fidelity.** The waveform transport is 24 kHz complex float32, the same as V1's internal audio
@@ -1877,12 +1956,12 @@ a radio driver that already knows about RADE.
 | `flex_waveform_stream_test` | X2 and E2, which are opposites: inbound negates Q and the sign is detectable; outbound is stereo audio, not I/Q, and round-trips through the RX decode. E3 (per-stream count), E4 (header), malformed and short datagrams |
 | `flex_waveform_transport_test` | R1 (socket bound before registration, `udpport` last); E1 (only inbound ids wired); T1–T3 (the radio's clock drives ticks; the tail is emitted after inbound stops and is not driven by it); the 500 ms deadline, also while the radio keeps ticking (T11); cancel; a TX clock from another host is ignored; E5 and E6, separately and read together off the wire |
 | `flex_waveform_provider_test` | R7: all six stream ids parsed from the `create` reply; partial and garbage replies refused |
-| `flex_waveform_session_test` | The wire sequence through `FlexBackend`'s seam; a refused create retried, retries running out, and a close during them; a half-finished registration taken back; a close with the create unanswered; the refusals that keep a malformed spec off the wire, a reply that lands after the session closed, and a backend destroyed with a session open |
+| `flex_waveform_session_test` | The wire sequence through `FlexBackend`'s seam; a mode another client provides is left to it, tried again, and taken over when that client leaves (R11); the count of offers read from before the create reply; two clients that both withdrew; the first provider stays; a close ends the wait; a name the radio would cut is not sent (R10); a half-finished registration taken back; a close with the create unanswered; the refusals that keep a malformed spec off the wire, a reply that lands after the session closed, and a backend destroyed with a session open |
 | `resampler_flush_test` | T9: `flush()` recovers the tail `process()` never emits, is idempotent and terminal, and `reset()` restores use |
 | `rade_v2_engine_test` | The codec core, mutation-checked: the ≥ 15 dB X2 separation (§7.1b), the callsign end to end (coded BER 0.000), D1, D2, the text reset on sync loss and after an over (§9.2), and overs with no holes when microphone audio is up to 25 ms late in blocks of 5 to 40 ms, and up to 5 ms late in 42.7 ms blocks (§10.26). When a pause of 80 to 400 ms does leave holes, they are whole 40 ms frames and the rest of the over is unchanged, sample for sample (T17) |
 | `rade_v2_codec_test` | The vendored codec: opens in V2 mode, buffer sizes, the EOO API, modulate and demodulate |
 | `rade_v2_seam_test` | `RadeV2Controller` wired as `MainWindow` wires it: microphone audio crosses the thread boundary to the wire; the tail is emitted before the transmitter is released; the unkey is not announced while the tail is queued |
-| `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; when `RAD2` takes the microphone and gives it back; a refused registration is reported; `RAD2` registers while D-STAR runs. T13: seven forced-unkey paths (interlock, inhibit, disconnect, time-out, stop, emergency stop, producer abort), each mid-over and with the unkey already held, and keying again straight after an interlock. T14, T15, T16, and the registered filter for a slice created in `RAD2` (R3). S2, slices already in `RAD2` when registration completes, and the no-data report (§9.6) |
+| `rade_v2_controller_test` | T11 and T12 on a real `RadioModel`: the unkey waits for the tail; a stalled codec still unkeys; another TX slice is left alone; transmit moving away, or leaving `RAD2`, releases a held unkey; entering `RAD2` does not take transmit; when `RAD2` takes the microphone and gives it back; a refused registration is reported; `RAD2` registers while D-STAR runs. T13: seven forced-unkey paths (interlock, inhibit, disconnect, time-out, stop, emergency stop, producer abort), each mid-over and with the unkey already held, and keying again straight after an interlock. T14, T15, T16, and the registered filter for a slice created in `RAD2` (R3). S2, slices already in `RAD2` when registration completes, and the no-data report (§9.6). A new name for every registration (R10), leaving `RAD2` when another program provides it (R11), and an over the radio asks no audio for (T18) |
 | `freedv_reporter_wire_test` | §9.3, against a local server: mode and sideband, freedv-gui 3.0.0's callsign cases, when a report goes out, and V1's unchanged behaviour |
 | `rade_v2_mode_identity_test` | G1–G4 (four mutations) and G5: a slice cannot claim `RAD2` until the mode is running; the VFO quick-mode button mapping and list |
 | `mode_filter_presets_test` | `RAD2` widths and their limits (§10.3 item 7) |
@@ -1914,8 +1993,8 @@ changes, and it is not evidence for or against a build change.
 
 1. **On-air interop with freedv-gui 3.0.0**, the part still open: the far end detecting our
    end-of-over. Voice and callsign are done both ways (§10.23, §10.25).
-2. **Two clients on one radio**, and an abrupt reconnect of one client (§16 Q6). Include how long the
-   radio takes to return to receive when a client joins or leaves during an over (§10.26).
+2. **Done:** two clients on one radio, including one that joins, leaves or is killed during an over
+   (§10.28). It found a fault that broke `RAD2` for both, now fixed (§9.7).
 3. **Done:** recalling a `RAD2` memory before registration (S2), tested for AetherSDR's own bank and
    tried on a radio for the radio's own memories (§10.12).
 4. **macOS beyond a build** (§17). The app builds with V2 on for Apple Silicon. No `RAD2` test has run
@@ -1952,7 +2031,8 @@ changes, and it is not evidence for or against a build change.
 16. **Done:** the voice keyer and TCI disconnect unkeys abort instead of waiting (§9), each with a test.
 17. **Done:** the `docs/agents/backends.md` checklist, on the merge base (`8e1505013`) and the head
     (`20c9f05de`), 2026-12-26. No gate finding was added or removed in any file, and no baseline or
-    checker was changed. The new `gui/` includes are justified in the PR body. Run it again if the
+    checker was changed. The gates were run again on the two-program fix (`318d58872`), which adds an
+    event to the seam, with the same findings. The new `gui/` includes are justified in the PR body. Run it again if the
     seam or those includes change before the merge.
 
 ## 14. Rollout
@@ -2024,7 +2104,8 @@ registrations, can run RADE V2 at once. The RFC ruling is one digital-voice slic
 
 **In AetherSDR:** `DigitalVoiceModeRegistry` holds one slice claim and `RadeV2Controller` runs one
 codec, so both would have to become per slice. Only one slice transmits at a time, so transmit
-needs less.
+needs less. The rule that a second program withdraws (§9.7) would need another look if several
+registrations turn out to work.
 
 ## 15. Alternatives considered
 
@@ -2067,20 +2148,11 @@ Numbered as cited from the code; closed questions keep their numbers.
    (`flex_waveform_tier2_probe.py`, §10.9–§10.11).
 5. **A per-slice audio port on `IRadioBackend`.** Closed: the waveform seam is that port for
    hosted waveforms (§12).
-6. **Two clients on one radio.** **Partly decided.** Waveform names are radio-wide, but a registration
-   lasts only as long as the connection that made it (N1). `RAD2` registers on every LAN connect.
-   - **Decided:** we remove only a registration we made, so connecting never takes `RAD2` from another
-     client. Registration starts with `waveform create`. A refused create is retried 10 times, 1.5 s
-     apart, in case the name is still held by our own dropped connection. After that the status bar
-     says `RAD2` is not available, that another client may already be providing it, and to reconnect
-     to try again. Every refusal is retried, because the radio's answer for a name in use is unknown.
-   - **Open, for the two-client test:** what the radio answers for a duplicate name; how long it holds
-     the name of a dropped connection, so whether 15 s is enough; and whether a second client can
-     receive through the first one's `RAD2`. The RFC ruling accepts that the first client keeps `RAD2`;
-     a control to take it over waits for those answers.
-   - **Changed:** a slice that the radio reports in `RAD2` before we register, or while another client
-     provides it, now keeps the mode. `SliceModel` used to ask the radio to change it back (§10.12).
-     Unit-tested; the two-client test has to confirm it on a radio.
+6. **Two clients on one radio.** Closed: one program provides `RAD2`, and a later one withdraws, says
+   why, and takes over when the first disconnects (§9.7, measured in §10.28). The RFC said that
+   connecting never takes `RAD2` from another client, and that a refused registration is retried.
+   Measured, both were wrong: the shared name did take it, and the radio does not refuse a name in
+   use. The ruling left a control to take `RAD2` over until this test; none has been built.
 7. **FreeDV Reporter.** Closed: the implementation PR reports `RAD2`, since V2 replaces V1 (§9.3).
 8. **DAX and TCI on a `RAD2` slice.** **Open; must be measured before the PR leaves draft, with the
    result in the user guide** (RFC ruling). Not measured. The expected result is that DAX
@@ -2146,7 +2218,7 @@ Opus patch, compiled by each platform's compiler and linker.
 | Platform | `ENABLE_RADE_V2=ON` | `ENABLE_RADE_V2=OFF` |
 |---|---|---|
 | Windows, MSVC | since the deletion: the app builds and 57 of 57 selected tests pass | since the deletion: the app builds and 48 of 48 selected tests pass, with a prebuilt Opus supplied |
-| Linux, GCC 16 | since the deletion: everything builds; full suite, 1,252 of 1,265 pass, 10 skipped, 3 fail; the same again at `d70616ae7` | since the deletion, with the system Opus 1.5.2: the app, `aetherd` and the tests build; full suite, 1,246 of 1,259 pass, 10 skipped, the same 3 fail |
+| Linux, GCC 16 | since the deletion: everything builds; full suite, 1,252 of 1,265 pass, 10 skipped, 3 fail; the same again at `d70616ae7` and `20c9f05de` | since the deletion, with the system Opus 1.5.2: the app, `aetherd` and the tests build; full suite, 1,246 of 1,259 pass, 10 skipped, the same 3 fail |
 | macOS, Apple Clang | since the deletion: the app builds in CI for Apple Silicon; no `RAD2` test run and the app not started. Intel and a DMG: never built | never built without RADE. No macOS job covers it (the only `OFF` job is the Linux system-libraries canary) |
 
 - **After the V1 deletion, Windows, 2026-12-24.** "Selected" means the RADE, waveform, audio, DAX,
@@ -2169,7 +2241,7 @@ Opus patch, compiled by each platform's compiler and linker.
 - **CI builds V2 by default** (§14). On PR #8146's first run, 2026-12-23, the Linux and Windows jobs
   passed. The macOS job got no runner and never started; `macos-gate` still shows green in that case,
   so check `check-macos` itself. On the next commit it ran and passed (AppleClang 17, macOS 15), and
-  it passed again after the V1 deletion, last on `4b9f28d4d` (2026-12-25). That
+  it passed again after the V1 deletion, last on `20c9f05de` (2026-12-26). That
   job builds the app and runs no `RAD2` test.
 - **macOS is still the least tested.** Upstream `rade_c`'s own three-platform CI caught an Apple-linker-only
   failure in its build files (`--whole-archive`, `freedv/rade_c#24`, since fixed). AetherSDR does
