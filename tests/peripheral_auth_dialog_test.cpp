@@ -106,6 +106,21 @@ struct AntennaGeniusModelTestAccess {
         model.m_antennas = antennas;
         emit model.antennasChanged();
     }
+    static void setPortAReportsNoBand(AntennaGeniusModel& model, int radioBand)
+    {
+        model.m_portA.band = 0;
+        model.m_lastRadioBand = radioBand;
+    }
+    static void discover(AntennaGeniusModel& model, const AgDeviceInfo& info)
+    {
+        model.m_discoveredDevices.append(info);
+        emit model.deviceDiscovered(info);
+    }
+    static void setConnectTransport(AntennaGeniusModel& model,
+                                    std::function<void(const QString&, quint16)> transport)
+    {
+        model.m_connectTransport = std::move(transport);
+    }
     static void processStatus(AntennaGeniusModel& model, const QString& status)
     {
         model.processStatus(status);
@@ -2201,7 +2216,7 @@ bool checkAgAccessibility()
     const QStringList expected{
         "Antenna Genius status", "Antenna Genius Port A", "Antenna Genius Port B",
         "Port A band", "Port B band",
-        "Port A automatic antenna selection", "Port B automatic antenna selection",
+        "Port A automatic band source", "Port B automatic band source",
     };
     for (const QString& name : expected) {
         if (!named.contains(name)) {
@@ -2453,11 +2468,40 @@ bool checkAgAntennaSelectionMode()
     AntennaGeniusModelTestAccess::processStatus(
         model, QStringLiteral("port 2 auto=1 source=MANUAL band=5 rxant=0 txant=0 tx=0"));
     unusedHidden = unusedHidden && !rowShown(4);
-    AntennaGeniusModelTestAccess::setAntennas(model, {{4, QStringLiteral("Unused"), 0, 0, 0}});
+    // Bit 0 is "no band": a new device permits only that, so the hint still shows.
+    AntennaGeniusModelTestAccess::setAntennas(model, {{4, QStringLiteral("Unused"), 0, 1, 0}});
     unusedHidden = unusedHidden && connectionStatus->isVisible()
         && connectionStatus->text().contains(QStringLiteral("No antenna has any bands"));
     if (!unusedHidden) {
         std::fprintf(stderr, "AG applet: antennas without bands are not hidden correctly\n");
+        return false;
+    }
+
+    // The top tile is the port's band source, not its antenna selection.
+    auto* tile = applet.findChild<QWidget*>(QStringLiteral("agPortAHeader"))->findChild<QPushButton*>();
+    AntennaGeniusModelTestAccess::processStatus(
+        model, QStringLiteral("port 1 auto=1 source=FLEX band=5 rxant=0 txant=0 tx=0"));
+    bool tileOk = tile->text() == QStringLiteral("FLEX · AUTO");
+    AntennaGeniusModelTestAccess::processStatus(
+        model, QStringLiteral("port 1 auto=0 source=FLEX band=5 rxant=0 txant=0 tx=0"));
+    tileOk = tileOk && tile->text() == QStringLiteral("FLEX")
+        && tile->toolTip().contains(QStringLiteral("Band source detection is off"));
+    commands.clear();
+    tile->click();
+    tileOk = tileOk && commands.size() == 1
+        && commands[0].endsWith(QStringLiteral("|port set 1 auto=1 source=AUTO\r\n"));
+    // Port A's band can be inferred from the radio; that explains no inhibit.
+    auto* bandB = applet.findChild<QWidget*>(QStringLiteral("agPortBHeader"))->findChild<QLabel*>();
+    AntennaGeniusModelTestAccess::setPortAReportsNoBand(model, 5);
+    AntennaGeniusModelTestAccess::processStatus(
+        model, QStringLiteral("port 2 auto=1 source=MANUAL band=5 rxant=0 txant=0 tx=0 inhibit=1"));
+    tileOk = tileOk && model.effectiveBand(1) == 5
+        && !bandB->toolTip().contains(QStringLiteral("both ports"));
+    AntennaGeniusModelTestAccess::processStatus(
+        model, QStringLiteral("port 1 auto=1 source=MANUAL band=5 rxant=0 txant=0 tx=0"));
+    tileOk = tileOk && bandB->toolTip().contains(QStringLiteral("both ports"));
+    if (!tileOk) {
+        std::fprintf(stderr, "AG applet: band source tile or inhibit reason is wrong\n");
         return false;
     }
 
@@ -2471,6 +2515,63 @@ bool checkAgAntennaSelectionMode()
 
 // A ShackSwitch shows and announces a refused pick on its own status line, and
 // its dummy-load reroute waits for tx=0 instead of being dropped.
+// A second Antenna Genius, or one found after a ShackSwitch, can be chosen
+// without knowing its address.
+bool checkAgDiscoveredDevices()
+{
+    AppSettings::instance().remove(QStringLiteral("Peripherals"));
+    AppSettings::instance().remove(QStringLiteral("AG_ManualIp"));
+    AppSettings::instance().remove(QStringLiteral("AG_ManualPort"));
+    const auto cleanup = qScopeGuard([] {
+        AppSettings::instance().remove(QStringLiteral("AG_ManualIp"));
+        AppSettings::instance().remove(QStringLiteral("AG_ManualPort"));
+    });
+    const auto device = [](const char* name, const char* serial, const char* ip, quint16 port) {
+        AgDeviceInfo info;
+        info.name = QString::fromLatin1(name);
+        info.serial = QString::fromLatin1(serial);
+        info.ip = QHostAddress(QString::fromLatin1(ip));
+        info.port = port;
+        return info;
+    };
+    RadioModel radio;
+    AntennaGeniusModel ag;
+    QStringList connects;
+    AntennaGeniusModelTestAccess::setConnectTransport(ag, [&connects](const QString& host, quint16 port) {
+        connects.append(QStringLiteral("%1:%2").arg(host).arg(port));
+    });
+    AntennaGeniusApplet applet;
+    applet.setModel(&ag, AntennaGeniusApplet::Discovery::Skip);
+    RadioSetupDialog dialog(&radio, nullptr, nullptr, nullptr, &ag);
+    dialog.selectTab(QStringLiteral("Peripherals"));
+    auto* found = dialog.findChild<QComboBox*>(QStringLiteral("peripheralDiscovered_ag"));
+    auto* address = dialog.findChild<QLineEdit*>(QStringLiteral("peripheralAddress_ag"));
+    auto* port = dialog.findChild<QSpinBox*>(QStringLiteral("peripheralPort_ag"));
+    if (!found || !address || !port || found->isEnabled()
+        || !found->accessibleDescription().contains(QStringLiteral("No Antenna Genius found"))) {
+        return false;
+    }
+    AntennaGeniusModelTestAccess::discover(ag, device("ShackSwitch", "SS-1", "192.0.2.9", 9007));
+    if (!connects.isEmpty() || found->isEnabled()) {
+        return false;
+    }
+    AntennaGeniusModelTestAccess::discover(ag, device("First", "00-01", "192.0.2.10", 9007));
+    AntennaGeniusModelTestAccess::discover(ag, device("Second", "00-02", "192.0.2.11", 9107));
+    AntennaGeniusModelTestAccess::discover(ag, device("Typed", "manual-192.0.2.12", "192.0.2.12", 9007));
+    // Only the first Antenna Genius connects by itself; both are offered.
+    if (connects != QStringList{QStringLiteral("192.0.2.10:9007")} || !found->isEnabled()
+        || found->count() != 3 || found->itemText(2) != QStringLiteral("Second (192.0.2.11)")) {
+        return false;
+    }
+    found->setCurrentIndex(2);
+    if (address->text() != QStringLiteral("192.0.2.11") || port->value() != 9107
+        || !address->isModified() || found->currentIndex() != 2) {
+        return false;
+    }
+    address->setText(QStringLiteral("192.0.2.50"));
+    return found->currentIndex() == 0;
+}
+
 bool checkShackSwitchRefusal()
 {
     AppSettings::instance().remove(QStringLiteral("AntennaGenius"));
@@ -3166,7 +3267,7 @@ void printUsage(const char* program)
     std::fprintf(stderr,
         "usage: %s [--case=automatic|removal|auth-read|manual-recovery|external-ag|"
         "discovery|availability|discovered-recovery|interaction|ag-antenna-status|"
-        "ag-antenna-selection-mode|ss-antenna-refusal]\n", program);
+        "ag-discovered-devices|ag-antenna-selection-mode|ss-antenna-refusal]\n", program);
 }
 
 const char* parseCase(int argc, char** argv, bool& valid)
@@ -3184,7 +3285,8 @@ const char* parseCase(int argc, char** argv, bool& valid)
                                  Case{"manual-recovery"}, Case{"external-ag"},
                                  Case{"discovery"}, Case{"availability"},
                                  Case{"discovered-recovery"}, Case{"interaction"},
-                                 Case{"ag-antenna-status"}, Case{"ag-antenna-selection-mode"},
+                                 Case{"ag-antenna-status"}, Case{"ag-discovered-devices"},
+                                 Case{"ag-antenna-selection-mode"},
                                  Case{"ss-antenna-refusal"}}) {
         if (std::strcmp(name, candidate.name) == 0) {
             return candidate.name;
@@ -3331,6 +3433,15 @@ int main(int argc, char** argv)
     if (selected("ss-antenna-refusal") && runStage("ss-antenna-refusal", [] {
             if (!checkShackSwitchRefusal()) {
                 std::fprintf(stderr, "ShackSwitch keyed refusal regressed\n");
+                return 1;
+            }
+            return 0;
+        }) != 0) {
+        return 1;
+    }
+    if (selected("ag-discovered-devices") && runStage("ag-discovered-devices", [] {
+            if (!checkAgDiscoveredDevices()) {
+                std::fprintf(stderr, "Antenna Genius discovered-device list regressed\n");
                 return 1;
             }
             return 0;

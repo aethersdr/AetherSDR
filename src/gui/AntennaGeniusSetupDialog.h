@@ -51,10 +51,20 @@ public:
     static QPair<QString, Fields> parseRecord(const QString& line);
     // The `set` command that turns `current` into `wanted`; empty if equal.
     static QString setCommand(const QString& key, const Fields& current, const Fields& wanted);
-    // A name as the device stores it: printable ASCII, '_' for spaces.
+    // A name as the device stores it: printable characters, '_' for spaces.
     static QString deviceName(const QString& text);
 
+public slots:
+    // Closing during Apply waits until it is done; a problem keeps the window open.
+    void reject() override;
+
 private:
+    struct Change {
+        QString key;
+        Fields wanted;
+        QString command;
+    };
+
     QWidget* buildAntennasTab();
     QWidget* buildBandsTab();
     QWidget* buildPortsTab();
@@ -64,19 +74,31 @@ private:
 
     void reload(const QString& doneMessage = {});
     void readNext(QList<QPair<QString, bool>> remaining, const QString& doneMessage);
+    void finishReading(const QString& doneMessage);
+    // True if the last read of this record failed.
+    bool unread(const QString& key) const;
+    QStringList settingsNotKept() const;
+    void linkLost();
+    // End an operation that restarts the device, without reading it back now.
+    void awaitRestart(const QString& message, bool confirmed);
+    // True if a reply is for a connection that has since ended.
+    bool linkChanged(quint64 link) const;
     void populate();
     void showPermissions();
     void addGroupRow(int id, const Fields& fields);
     void addOutputRow(int id, const Fields& fields);
     void apply();
-    void writeNext(QStringList remaining, bool verify);
+    void writeNext(QList<Change> remaining);
+    void sendNetworkChange(const QString& command);
+    // Read everything back, then report `message`.
+    void finishWriting(const QString& message, bool failed);
     void runMaintenance(const QString& command, const QString& title, const QString& text,
                         const QString& confirmLabel);
     bool confirm(const QString& title, const QString& text, const QString& confirmLabel);
     bool refuseWhileTransmitting();
 
     Records wantedRecords(QString* error) const;
-    QStringList pendingCommands(QString* error) const;
+    QList<Change> pendingChanges(QString* error) const;
     void updateState();
     void setStatus(const QString& text, bool warning = false);
     static QString errorText(int code);
@@ -92,11 +114,17 @@ private:
 
     QPointer<AntennaGeniusModel> m_model;
     Records m_device;             // as last read
-    Records m_lastWanted;         // checked against the read-back after Apply
+    Records m_lastWanted;         // accepted writes, checked against the read-back
     QList<Fields> m_radios;
     QList<Fields> m_stackPeers;
     QHash<int, std::array<quint16, 3>> m_masks;   // antenna -> tx, rx, inband
-    QStringList m_unread;         // reads the device refused
+    QStringList m_unread;         // failed reads, as shown to the operator
+    QStringList m_unreadCommands;
+    QString m_networkCommand;     // sent once the other changes are read back
+    quint64 m_link{0};            // changes whenever the device connects or disconnects
+    bool m_writing{false};        // Apply is running, including its read-back
+    bool m_restarting{false};     // a command that restarts the device was sent
+    bool m_closeWhenDone{false};
     bool m_busy{false};
     bool m_failed{false};         // the message reload() ends with is a failure
     bool m_loaded{false};

@@ -1,6 +1,7 @@
 // The Antenna Genius setup window against an in-memory device that answers
 // through the model's command writer. No socket is involved.
 #include "TestSettingsProfile.h"
+#include "gui/CanonMessageBox.h"
 #include "gui/AntennaGeniusSetupDialog.h"
 #include "models/AntennaGeniusModel.h"
 
@@ -33,6 +34,12 @@ struct AntennaGeniusModelTestAccess {
         model.m_connected = false;
         emit model.disconnected();
     }
+    static void reconnect(AntennaGeniusModel& model)
+    {
+        model.m_connected = true;
+        emit model.connected();
+    }
+    static void guessPorts(AntennaGeniusModel& model, int ports) { model.m_device.radioPorts = ports; }
 };
 }
 
@@ -50,6 +57,10 @@ struct FakeDevice {
     QStringList writes;
     int refuseWith{0};
     bool ignoreWrites{false};
+    QString rawStatus;                              // sent instead of a write's status
+    QString failRead;                               // this read is refused
+    std::function<void(const QString&)> onWrite;    // runs before a write is answered
+    QStringList reads;
 
     explicit FakeDevice(AntennaGeniusModel& m) : model(m)
     {
@@ -95,6 +106,13 @@ struct FakeDevice {
         const QString command = line.section('|', 1);
         const QStringList words = command.split(' ');
         const QString verb = words.value(1);
+        if (verb == "list" || verb == "get") {
+            reads.append(command);
+            if (command == failRead) {
+                reply(seq, 0x10, {});
+                return;
+            }
+        }
         if (verb == "list") {
             if (words[0] == "flex") {
                 reply(seq, 0, "flex model=FLEX-8600 serial=1111-2222 nickname=Shack callsign=N0CALL");
@@ -111,6 +129,13 @@ struct FakeDevice {
             reply(seq, 0, text(key, records.value(key)));
         } else {
             writes.append(command);
+            if (onWrite) {
+                onWrite(command);
+            }
+            if (!rawStatus.isEmpty()) {
+                AntennaGeniusModelTestAccess::line(model, QStringLiteral("R%1|%2|").arg(seq, rawStatus));
+                return;
+            }
             if (refuseWith != 0) {
                 reply(seq, refuseWith, {});
                 return;
@@ -158,6 +183,249 @@ void testPure()
           == "flex set 1 ant=ANT1 ptt=LAN serial=1-2");
     CHECK(Dialog::setCommand("output 1", {{"state", "010000000000"}}, {{"state", "10000000000"}}).isEmpty());
     CHECK(Dialog::deviceName("  My  beam|x=1\r\n") == "My_beamx1");
+    // Accents survive, in one spelling; separators and controls do not.
+    CHECK(Dialog::deviceName(QStringLiteral("D\u00edpolo e\u0301\u2028\u0007x"))
+          == QStringLiteral("D\u00edpolo_\u00e9_x"));
+    // The device refuses auto=1 alone, and a detected source or band matching
+    // the wanted one still has to be stored.
+    CHECK(Dialog::setCommand("port 2", {{"auto", "0"}, {"source", "MANUAL"}, {"band", "5"}},
+                             {{"auto", "1"}}) == "port set 2 auto=1 source=AUTO");
+    CHECK(Dialog::setCommand("port 1", {{"auto", "1"}, {"source", "FLEX"}, {"band", "5"}},
+                             {{"auto", "0"}, {"source", "FLEX"}}) == "port set 1 auto=0 source=FLEX");
+    CHECK(Dialog::setCommand("port 1", {{"auto", "1"}, {"source", "FLEX"}, {"band", "5"}},
+                             {{"auto", "0"}, {"source", "MANUAL"}, {"band", "5"}})
+          == "port set 1 auto=0 band=5 source=MANUAL");
+    CHECK(Dialog::setCommand("port 1", {{"auto", "1"}, {"source", "FLEX"}}, {{"auto", "1"}}).isEmpty());
+    const Dialog::Fields lease{{"dhcp", "1"}, {"address", "192.0.2.3"}, {"netmask", "255.255.255.0"},
+                               {"gateway", "192.0.2.1"}, {"auth", "a=b"}};
+    Dialog::Fields fixed = lease;
+    fixed["dhcp"] = "0";
+    CHECK(Dialog::setCommand("network", lease, fixed)
+          == "network set address=192.0.2.3 dhcp=0 gateway=192.0.2.1 netmask=255.255.255.0");
+    CHECK(Dialog::setCommand("output 1", {{"hotkey", "0A1F"}}, {{"hotkey", "a1f"}}).isEmpty());
+}
+
+// A window on a fresh device, read once.
+struct Fixture {
+    AntennaGeniusModel model;
+    FakeDevice device{model};
+    QPointer<AntennaGeniusSetupDialog> dialog;
+
+    void open()
+    {
+        dialog = new AntennaGeniusSetupDialog(&model);
+        dialog->show();
+        CHECK(settle(*dialog));
+        device.reads.clear();
+    }
+    ~Fixture() { delete dialog; }
+    template <typename W> W* find(const char* name) const { return dialog->findChild<W*>(name); }
+    void rename(int row, const QString& name) const
+    {
+        find<QTableWidget>("agSetupAntennas")->item(row, 0)->setText(name);
+    }
+    void apply() const { find<QPushButton>("agSetupApply")->click(); }
+    // Answer the next question with its confirm button, after `before`.
+    void confirmNext(std::function<void()> before = {}) const
+    {
+        QTimer::singleShot(0, dialog.data(), [this, before]() {
+            if (before) {
+                before();
+            }
+            auto* box = dialog->findChild<CanonMessageBox*>();
+            CHECK(box);
+            if (!box) return;
+            for (auto* button : box->findChildren<QPushButton*>()) {
+                if (!button->text().isEmpty() && button->text() != "Cancel") {
+                    button->click();
+                    return;
+                }
+            }
+            CHECK(false);
+            box->reject();
+        });
+    }
+    int count(const QString& read) const { return static_cast<int>(device.reads.count(read)); }
+};
+
+void testTransmitDuringApply()
+{
+    Fixture f;
+    f.open();
+    f.rename(0, "One");
+    f.rename(1, "Two");
+    f.device.onWrite = [&f](const QString&) { AntennaGeniusModelTestAccess::transmitting(f.model, true); };
+    f.apply();
+    CHECK(settle(*f.dialog));
+    CHECK(f.device.writes == QStringList({"antenna set 1 name=One"}));
+    CHECK(status(*f.dialog).contains("started transmitting"));
+    // What was sent is read back; what was not is the device's own again.
+    CHECK(f.find<QTableWidget>("agSetupAntennas")->item(0, 0)->text() == "One");
+    CHECK(f.find<QTableWidget>("agSetupAntennas")->item(1, 0)->text() == "Antenna 2");
+}
+
+void testReconnectDuringQuestion()
+{
+    Fixture f;
+    f.open();
+    const auto swapDevice = [&f]() {
+        AntennaGeniusModelTestAccess::drop(f.model);
+        AntennaGeniusModelTestAccess::reconnect(f.model);
+        CHECK(settle(*f.dialog));
+    };
+    f.find<QCheckBox>("agSetupDhcp")->setChecked(false);
+    f.confirmNext(swapDevice);
+    f.apply();
+    CHECK(settle(*f.dialog));
+    CHECK(f.device.writes.isEmpty() && status(*f.dialog).contains("Nothing was sent"));
+    f.confirmNext(swapDevice);
+    f.find<QPushButton>("agSetupFactoryReset")->click();
+    CHECK(settle(*f.dialog));
+    CHECK(f.device.writes.isEmpty() && status(*f.dialog).contains("Nothing was sent"));
+}
+
+void testNetworkGoesLast()
+{
+    Fixture f;
+    f.open();
+    // A setting that did not stick is named, and holds the network change back.
+    f.device.ignoreWrites = true;
+    f.find<QLineEdit>("agSetupName")->setText("Shack AG");
+    f.find<QCheckBox>("agSetupDhcp")->setChecked(false);
+    f.confirmNext();
+    f.apply();
+    CHECK(settle(*f.dialog));
+    CHECK(f.device.writes == QStringList({"conf set name=Shack_AG"}));
+    CHECK(status(*f.dialog).contains("did not keep: conf name")
+          && status(*f.dialog).contains("network change was not sent"));
+
+    // Otherwise it follows the read-back, and the restarting device is left
+    // alone. A refused read of something else does not hold it back.
+    f.device.ignoreWrites = false;
+    f.device.failRead = QStringLiteral("output list");
+    f.device.writes.clear();
+    f.device.reads.clear();
+    f.find<QLineEdit>("agSetupName")->setText("Shack AG");
+    f.find<QCheckBox>("agSetupDhcp")->setChecked(false);
+    f.confirmNext();
+    f.apply();
+    CHECK(QTest::qWaitFor([&]() { return status(*f.dialog).contains("Network change sent"); }, 3000));
+    QTest::qWait(20);
+    CHECK(f.device.writes == QStringList({"conf set name=Shack_AG",
+        "network set address=192.0.2.3 dhcp=0 gateway=192.0.2.1 netmask=255.255.255.0"}));
+    CHECK(f.count("conf get") == 1);
+    f.device.failRead.clear();
+    AntennaGeniusModelTestAccess::drop(f.model);
+    CHECK(status(*f.dialog).contains("restart"));
+    AntennaGeniusModelTestAccess::reconnect(f.model);
+    CHECK(settle(*f.dialog));
+    CHECK(!f.find<QCheckBox>("agSetupDhcp")->isChecked());
+
+    // A code on its own restarts nothing, so it is checked.
+    f.device.writes.clear();
+    f.find<QLineEdit>("agSetupAuthCode")->setText("1234");
+    f.confirmNext();
+    f.apply();
+    CHECK(settle(*f.dialog));
+    CHECK(f.device.writes == QStringList({"network set auth=1234"}));
+    CHECK(status(*f.dialog).contains("read back") && status(*f.dialog).contains("Peripherals"));
+
+    // Reboot does not read from a device that is going away either.
+    f.device.reads.clear();
+    f.confirmNext();
+    f.find<QPushButton>("agSetupReboot")->click();
+    CHECK(settle(*f.dialog));
+    QTest::qWait(20);
+    CHECK(f.device.reads.isEmpty() && status(*f.dialog).contains("restarting"));
+}
+
+void testRepliesThatCannotBeTrusted()
+{
+    for (const char* bad : {"zz", "", "1FFFFFFFF", "-0"}) {
+        Fixture f;
+        f.open();
+        f.rename(0, "One");
+        f.rename(1, "Two");
+        f.device.rawStatus = QString::fromLatin1(bad);
+        if (f.device.rawStatus.isEmpty()) {
+            f.device.rawStatus = QStringLiteral(" ");
+        }
+        f.apply();
+        CHECK(settle(*f.dialog));
+        CHECK(f.device.writes.size() == 1 && status(*f.dialog).contains("unreadable reply"));
+    }
+    // A record that could not be read is not reported as "not kept".
+    Fixture f;
+    f.open();
+    f.rename(0, "One");
+    f.device.failRead = QStringLiteral("antenna list");
+    f.apply();
+    CHECK(settle(*f.dialog));
+    CHECK(status(*f.dialog).contains("Could not read: antenna list")
+          && !status(*f.dialog).contains("did not keep"));
+}
+
+void testWhatTheDeviceReports()
+{
+    Fixture f;
+    // Connected by address, the model has only guessed one port.
+    AntennaGeniusModelTestAccess::guessPorts(f.model, 1);
+    f.device.records["conf"].remove("bandcheck");
+    f.device.records["port 1"] = {{"auto", "0"}, {"source", "AUTO"}, {"band", "0"}};
+    f.device.records["network"]["auth"] = "ab=12";
+    f.device.add("group 1 in_use=1 name=G mode=ANT antenna=1 allow_none=1");
+    f.device.add("output 1 in_use=1 group=1 name=O state=01 hotkey=0A1F trx=0");
+    f.open();
+    CHECK(f.find<QComboBox>("agSetupPort2Source")->isVisibleTo(f.dialog->findChild<QTabWidget*>()->widget(2)));
+    // None of this counts as a change or an error.
+    CHECK(!f.find<QPushButton>("agSetupApply")->isEnabled());
+    CHECK(status(*f.dialog) == "Settings read from the device.");
+    // Older firmware: band protection is dimmed and says why.
+    auto* protection = f.find<QCheckBox>("agSetupBandProtection");
+    CHECK(!protection->isHidden() && !protection->isEnabled());
+    CHECK(protection->accessibleDescription().contains("4.1.7") && protection->toolTip().contains("4.1.7"));
+    f.rename(0, QStringLiteral("D\u00edpolo"));
+    f.apply();
+    CHECK(settle(*f.dialog));
+    CHECK(f.device.writes == QStringList({QStringLiteral("antenna set 1 name=D\u00edpolo")}));
+    CHECK(status(*f.dialog) == "Settings applied and read back.");
+    f.device.writes.clear();
+    auto* source = f.find<QComboBox>("agSetupPort1Source");
+    source->setCurrentIndex(source->findData("AUTO"));
+    f.find<QTableWidget>("agSetupOutputs")->item(0, 4)->setText("0C2F");
+    f.apply();
+    CHECK(settle(*f.dialog));
+    CHECK(f.device.writes == QStringList({
+        "output set 1 group=1 hotkey=0C2F in_use=1 name=O state=01 trx=0",
+        "port set 1 auto=1 source=AUTO"}));
+}
+
+void testCloseDuringApply()
+{
+    for (const bool refuse : {false, true}) {
+        Fixture f;
+        f.open();
+        for (int row = 0; row < 3; ++row) {
+            f.rename(row, QStringLiteral("New %1").arg(row));
+        }
+        f.device.onWrite = [&f, refuse](const QString&) {
+            if (f.device.writes.size() == 1) {
+                f.dialog->close();
+                CHECK(f.dialog->isVisible() && status(*f.dialog).contains("closes when it is done"));
+            } else if (refuse) {
+                f.device.refuseWith = 0x20;
+            }
+        };
+        f.apply();
+        if (refuse) {
+            CHECK(settle(*f.dialog));
+            CHECK(f.device.writes.size() == 2 && f.dialog->isVisible());
+            CHECK(status(*f.dialog).contains("refused"));
+            f.dialog->close(); // now nothing is being written
+        }
+        CHECK(QTest::qWaitFor([&]() { return f.dialog.isNull(); }, 3000));
+        CHECK(refuse || (f.device.writes.size() == 3 && f.count("antenna list") >= 1));
+    }
 }
 
 void testWindow()
@@ -278,6 +546,12 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     testPure();
     testWindow();
+    testTransmitDuringApply();
+    testReconnectDuringQuestion();
+    testNetworkGoesLast();
+    testRepliesThatCannotBeTrusted();
+    testWhatTheDeviceReports();
+    testCloseDuringApply();
     testLostLinkAnswersRequests();
     if (failures == 0) {
         std::puts("antenna_genius_setup_test: all checks passed");

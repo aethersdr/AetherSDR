@@ -38,6 +38,7 @@ namespace {
 constexpr int kBandSlots = 16;
 constexpr int kFirstBandColumn = 1;
 constexpr int kDeviceNameLength = 16;
+constexpr const char* kSourceOff = "OFF"; // ours: auto=0 while the source is still AUTO
 
 constexpr const char* kSetupRules = R"(
 QTabWidget::pane {
@@ -159,7 +160,7 @@ bool sameValue(const QString& field, const QString& a, const QString& b)
 {
     static const QStringList kHex{QStringLiteral("tx"), QStringLiteral("rx"),
                                   QStringLiteral("inband"), QStringLiteral("bands"),
-                                  QStringLiteral("state")};
+                                  QStringLiteral("state"), QStringLiteral("hotkey")};
     if (kHex.contains(field)) {
         return a.toULongLong(nullptr, 16) == b.toULongLong(nullptr, 16);
     }
@@ -189,6 +190,7 @@ void AntennaGeniusSetupDialog::open(AntennaGeniusModel* model, QWidget* owner)
     if (!window) {
         window = new AntennaGeniusSetupDialog(model, owner);
     }
+    window->m_closeWhenDone = false; // asked for again while it waited to close
     window->showAndActivate();
 }
 
@@ -267,13 +269,12 @@ AntennaGeniusSetupDialog::AntennaGeniusSetupDialog(AntennaGeniusModel* model, QW
     connect(m_apply, &QPushButton::clicked, this, &AntennaGeniusSetupDialog::apply);
 
     if (m_model) {
-        connect(m_model, &AntennaGeniusModel::connected, this, [this]() { reload(); });
-        connect(m_model, &AntennaGeniusModel::disconnected, this, [this]() {
-            m_loaded = false;
-            m_busy = false;
-            setStatus(tr("Antenna Genius disconnected."), true);
-            updateState();
+        connect(m_model, &AntennaGeniusModel::connected, this, [this]() {
+            ++m_link;
+            reload();
         });
+        connect(m_model, &AntennaGeniusModel::disconnected, this,
+                &AntennaGeniusSetupDialog::linkLost);
     }
     m_populating = false;
     reload();
@@ -319,6 +320,27 @@ QString AntennaGeniusSetupDialog::setCommand(const QString& key, const Fields& c
         return {};
     }
     const QString object = key.section(QLatin1Char(' '), 0, 0);
+    const auto changes = [&](const QString& field) {
+        return wanted.contains(field) && wanted.value(field) != current.value(field);
+    };
+    if (object == QLatin1String("port")
+        && (changes(QStringLiteral("auto")) || changes(QStringLiteral("source")))) {
+        // The reported source and band can be detected ones, not the stored
+        // setting, so what matches them is sent too. The device refuses auto=1
+        // without source=AUTO.
+        partial = whole;
+        if (wanted.value(QStringLiteral("auto")) == QLatin1String("1")) {
+            partial.append(QStringLiteral("source=AUTO"));
+        }
+    } else if (object == QLatin1String("network") && changes(QStringLiteral("dhcp"))) {
+        // Likewise, the reported address can be a lease.
+        partial = whole;
+        if (!changes(QStringLiteral("auth"))) {
+            partial.removeIf([](const QString& field) {
+                return field.startsWith(QLatin1String("auth="));
+            });
+        }
+    }
     // These document every field as required; the others take any subset.
     static const QStringList kWhole{QStringLiteral("flex"), QStringLiteral("group"),
                                     QStringLiteral("output"), QStringLiteral("stack")};
@@ -330,12 +352,11 @@ QString AntennaGeniusSetupDialog::setCommand(const QString& key, const Fields& c
 QString AntennaGeniusSetupDialog::deviceName(const QString& text)
 {
     QString name;
-    const QString simplified = text.simplified();
+    const QString simplified = text.normalized(QString::NormalizationForm_C).simplified();
     for (const QChar c : simplified) {
         if (c == QLatin1Char(' ')) {
             name.append(QLatin1Char('_'));
-        } else if (c.unicode() > 0x20 && c.unicode() < 0x7f
-                   && c != QLatin1Char('|') && c != QLatin1Char('=')) {
+        } else if (c.isPrint() && c != QLatin1Char('|') && c != QLatin1Char('=')) {
             name.append(c);
         }
     }
@@ -346,6 +367,7 @@ QString AntennaGeniusSetupDialog::errorText(int code)
 {
     switch (code) {
     case AntennaGeniusModel::kConfigNoReply: return tr("no reply");
+    case AntennaGeniusModel::kConfigBadReply: return tr("unreadable reply");
     case 0x01: return tr("invalid command format");
     case 0x10: return tr("command not supported");
     case 0x20: return tr("invalid value");
@@ -371,21 +393,19 @@ void AntennaGeniusSetupDialog::reload(const QString& doneMessage)
     m_radios.clear();
     m_stackPeers.clear();
     m_unread.clear();
-    setStatus(tr("Reading settings…"));
+    m_unreadCommands.clear();
+    m_restarting = false;
+    setStatus(m_closeWhenDone ? tr("Applying… This window closes when it is done.")
+                              : tr("Reading settings…"));
     updateState();
-    QList<QPair<QString, bool>> reads{
-        {QStringLiteral("info get"), false},     {QStringLiteral("antenna list"), true},
-        {QStringLiteral("band list"), true},     {QStringLiteral("port get 1"), false},
-        {QStringLiteral("flex get 1"), false}};
-    if (m_model->connectedDevice().radioPorts > 1) {
-        reads.append({QStringLiteral("port get 2"), false});
-        reads.append({QStringLiteral("flex get 2"), false});
-    }
-    reads.append({{QStringLiteral("flex list"), true},   {QStringLiteral("group list"), true},
-                  {QStringLiteral("output list"), true}, {QStringLiteral("conf get"), false},
-                  {QStringLiteral("network get"), false}, {QStringLiteral("stack get"), false},
-                  {QStringLiteral("stack list"), true}});
-    readNext(reads, doneMessage);
+    // `info get` goes first: its reply says whether to read Port B too.
+    readNext({{QStringLiteral("info get"), false},    {QStringLiteral("antenna list"), true},
+              {QStringLiteral("band list"), true},    {QStringLiteral("port get 1"), false},
+              {QStringLiteral("flex get 1"), false},  {QStringLiteral("flex list"), true},
+              {QStringLiteral("group list"), true},   {QStringLiteral("output list"), true},
+              {QStringLiteral("conf get"), false},    {QStringLiteral("network get"), false},
+              {QStringLiteral("stack get"), false},   {QStringLiteral("stack list"), true}},
+             doneMessage);
 }
 
 void AntennaGeniusSetupDialog::readNext(QList<QPair<QString, bool>> remaining,
@@ -395,40 +415,18 @@ void AntennaGeniusSetupDialog::readNext(QList<QPair<QString, bool>> remaining,
         return; // the link dropped
     }
     if (remaining.isEmpty()) {
-        m_busy = false;
-        m_loaded = true;
-        populate();
-        QStringList notKept;
-        for (auto it = m_lastWanted.cbegin(); it != m_lastWanted.cend(); ++it) {
-            const Fields now = m_device.value(it.key());
-            if (now.isEmpty() && it->value(QStringLiteral("in_use")) == QLatin1String("0")) {
-                continue; // a removed group or output is no longer listed
-            }
-            for (auto field = it->cbegin(); field != it->cend(); ++field) {
-                if (!sameValue(field.key(), now.value(field.key()), field.value())) {
-                    notKept.append(it.key() + QLatin1Char(' ') + field.key());
-                }
-            }
-        }
-        m_lastWanted.clear();
-        const bool failed = std::exchange(m_failed, false);
-        if (!doneMessage.isEmpty() && failed) {
-            setStatus(doneMessage, true);
-        } else if (!notKept.isEmpty()) {
-            setStatus(tr("The Antenna Genius did not keep: %1.").arg(notKept.join(QStringLiteral(", "))),
-                      true);
-        } else if (!m_unread.isEmpty()) {
-            setStatus(tr("Could not read: %1.").arg(m_unread.join(QStringLiteral(", "))), true);
-        } else {
-            setStatus(doneMessage.isEmpty() ? tr("Settings read from the device.") : doneMessage);
-        }
-        updateState();
+        finishReading(doneMessage);
         return;
     }
     const auto [command, list] = remaining.takeFirst();
     m_model->requestConfig(command, list, this,
-        [this, command = command, remaining, doneMessage](int code, const QStringList& lines) {
+        [this, command = command, remaining, doneMessage, link = m_link](
+            int code, const QStringList& lines) mutable {
+            if (linkChanged(link)) {
+                return;
+            }
             if (code != 0) {
+                m_unreadCommands.append(command);
                 m_unread.append(QStringLiteral("%1 (%2)").arg(command, errorText(code)));
             }
             for (const QString& line : lines) {
@@ -444,8 +442,143 @@ void AntennaGeniusSetupDialog::readNext(QList<QPair<QString, bool>> remaining,
                     m_device.insert(key, fields);
                 }
             }
+            if (command == QLatin1String("info get")) {
+                const Fields info = m_device.value(QStringLiteral("info"));
+                // An address-only connection has only guessed the port count.
+                const int ports = info.contains(QStringLiteral("ports"))
+                    ? info.value(QStringLiteral("ports")).toInt()
+                    : m_model->connectedDevice().radioPorts;
+                if (ports > 1) {
+                    remaining.prepend({QStringLiteral("flex get 2"), false});
+                    remaining.prepend({QStringLiteral("port get 2"), false});
+                }
+            }
             readNext(remaining, doneMessage);
         });
+}
+
+bool AntennaGeniusSetupDialog::unread(const QString& key) const
+{
+    return !m_device.contains(key)
+        && std::any_of(m_unreadCommands.cbegin(), m_unreadCommands.cend(),
+                       [&key](const QString& command) {
+        const QStringList words = command.split(QLatin1Char(' ')); // "port get 1", "antenna list"
+        const QString id = words.value(2);
+        return key == words.first() + (id.isEmpty() ? QString() : QLatin1Char(' ') + id)
+            || (id.isEmpty() && key.startsWith(words.first() + QLatin1Char(' ')));
+    });
+}
+
+QStringList AntennaGeniusSetupDialog::settingsNotKept() const
+{
+    QStringList notKept;
+    for (auto it = m_lastWanted.cbegin(); it != m_lastWanted.cend(); ++it) {
+        const Fields now = m_device.value(it.key());
+        if (now.isEmpty() && (it->value(QStringLiteral("in_use")) == QLatin1String("0")
+                              || unread(it.key()))) {
+            continue; // no longer listed once removed, or reported as unread instead
+        }
+        for (auto field = it->cbegin(); field != it->cend(); ++field) {
+            if (!sameValue(field.key(), now.value(field.key()), field.value())) {
+                notKept.append(it.key() + QLatin1Char(' ') + field.key());
+            }
+        }
+    }
+    return notKept;
+}
+
+void AntennaGeniusSetupDialog::finishReading(const QString& doneMessage)
+{
+    m_loaded = true;
+    populate();
+    const QStringList notKept = settingsNotKept();
+    const bool unconfirmed = std::any_of(m_lastWanted.keyBegin(), m_lastWanted.keyEnd(),
+                                         [this](const QString& key) { return unread(key); });
+    m_lastWanted.clear();
+    QStringList problems;
+    if (std::exchange(m_failed, false)) {
+        problems.append(doneMessage);
+    }
+    if (!notKept.isEmpty()) {
+        problems.append(tr("The Antenna Genius did not keep: %1.").arg(notKept.join(QStringLiteral(", "))));
+    }
+    const bool applied = problems.isEmpty() && !unconfirmed;
+    if (!m_unread.isEmpty()) {
+        problems.append(tr("Could not read: %1.").arg(m_unread.join(QStringLiteral(", "))));
+    }
+    // The network change goes out last and alone: it can restart the device,
+    // which would leave everything before it unchecked.
+    if (const QString network = std::exchange(m_networkCommand, QString()); !network.isEmpty()) {
+        if (applied && !m_model->isTransmitting()) {
+            sendNetworkChange(network);
+            return;
+        }
+        if (applied) {
+            problems.append(tr("A port started transmitting."));
+        }
+        problems.append(tr("The network change was not sent."));
+    }
+    m_busy = false;
+    m_writing = false;
+    if (!problems.isEmpty()) {
+        setStatus(problems.join(QLatin1Char(' ')), true);
+    } else {
+        setStatus(doneMessage.isEmpty() ? tr("Settings read from the device.") : doneMessage);
+    }
+    updateState();
+    if (std::exchange(m_closeWhenDone, false) && problems.isEmpty()) {
+        reject();
+    }
+}
+
+bool AntennaGeniusSetupDialog::linkChanged(quint64 link) const
+{
+    // A lost link answers what was outstanding first; linkLost() then reports it.
+    return link != m_link || !m_busy || !m_model || !m_model->isConnected();
+}
+
+void AntennaGeniusSetupDialog::linkLost()
+{
+    ++m_link;
+    m_loaded = false;
+    m_busy = false;
+    m_failed = false;
+    m_lastWanted.clear();
+    m_networkCommand.clear();
+    const bool writing = std::exchange(m_writing, false);
+    const bool restarting = std::exchange(m_restarting, false);
+    setStatus(restarting ? tr("The Antenna Genius disconnected to restart. Its settings are read again "
+                              "when it reconnects.")
+              : writing  ? tr("Antenna Genius disconnected. Some changes may not have been applied.")
+                         : tr("Antenna Genius disconnected."), true);
+    updateState();
+    if (std::exchange(m_closeWhenDone, false) && restarting) {
+        reject();
+    }
+}
+
+void AntennaGeniusSetupDialog::awaitRestart(const QString& message, bool confirmed)
+{
+    // Reading now would wait out a timeout for every record.
+    m_busy = false;
+    m_writing = false;
+    m_loaded = false;
+    updateState();
+    setStatus(message + QLatin1Char(' ')
+                  + tr("Its settings are read again when it reconnects, or click Reload."), !confirmed);
+    if (std::exchange(m_closeWhenDone, false) && confirmed) {
+        reject();
+    }
+}
+
+void AntennaGeniusSetupDialog::reject()
+{
+    if (m_writing) {
+        m_closeWhenDone = true;
+        setStatus(tr("Applying… This window closes when it is done."));
+        return;
+    }
+    CanonWindow::reject();
 }
 
 // ── Pages ───────────────────────────────────────────────────────────────────
@@ -566,7 +699,7 @@ QWidget* AntennaGeniusSetupDialog::buildOutputsTab()
                           tr("Bands (hex)"), tr("Allow none")});
     m_outputs = makeTable(QStringLiteral("agSetupOutputs"), tr("Outputs"),
                           {tr("In use"), tr("Output name"), tr("Group"), tr("Relays (hex)"),
-                           tr("Hotkey"), tr("Toggle")});
+                           tr("Hotkey (hex)"), tr("Toggle")});
     for (QTableWidget* table : {m_groups, m_outputs}) {
         table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         layout->addWidget(table, 1);
@@ -829,8 +962,21 @@ void AntennaGeniusSetupDialog::populate()
         const Fields flex = m_device.value(keyFor(QStringLiteral("flex"), index + 1));
         port.source->parentWidget()->setVisible(index == 0 || !status.isEmpty());
         // With auto=1 the reported source is the one detected, not the setting.
-        selectData(port.source, status.value(QStringLiteral("auto")) == QLatin1String("1")
-                                    ? QStringLiteral("AUTO") : status.value(QStringLiteral("source")));
+        const QString source = status.value(QStringLiteral("source"));
+        const bool automatic = status.value(QStringLiteral("auto")) == QLatin1String("1");
+        // Detection switched off with no other source chosen, as the applet can leave it.
+        const int off = port.source->findData(QString::fromLatin1(kSourceOff));
+        if (!automatic && source == QLatin1String("AUTO")) {
+            if (off < 0) {
+                port.source->addItem(tr("AUTO (off)"), QString::fromLatin1(kSourceOff));
+            }
+            selectData(port.source, QString::fromLatin1(kSourceOff));
+        } else {
+            if (off >= 0) {
+                port.source->removeItem(off);
+            }
+            selectData(port.source, automatic ? QStringLiteral("AUTO") : source);
+        }
         port.band->clear();
         for (const int id : bandIds) {
             port.band->addItem(bandLabel(id), QString::number(id));
@@ -881,10 +1027,13 @@ void AntennaGeniusSetupDialog::populate()
     const Fields conf = m_device.value(QStringLiteral("conf"));
     m_name->setText(shownName(conf.value(QStringLiteral("name"))));
     selectData(m_inbandPort, conf.value(QStringLiteral("inband_port")));
-    // Reported by firmware 4.1.7 and later.
-    // Firmware before 4.1.7 has no such setting.
-    m_bandProtection->setVisible(conf.contains(QStringLiteral("bandcheck")));
-    m_bandProtectionHint->setVisible(conf.contains(QStringLiteral("bandcheck")));
+    const QString protectionWhy = conf.contains(QStringLiteral("bandcheck")) ? QString()
+        : conf.isEmpty() ? tr("The Antenna Genius did not report this setting.")
+                         : tr("Needs Antenna Genius firmware 4.1.7 or later.");
+    m_bandProtection->setEnabled(protectionWhy.isEmpty());
+    m_bandProtection->setToolTip(protectionWhy);
+    m_bandProtection->setAccessibleDescription(protectionWhy.isEmpty() ? m_bandProtectionHint->text()
+                                                                       : protectionWhy);
     m_bandProtection->setChecked(conf.value(QStringLiteral("bandcheck")) == QLatin1String("1"));
     const Fields network = m_device.value(QStringLiteral("network"));
     m_dhcp->setChecked(network.value(QStringLiteral("dhcp")) == QLatin1String("1"));
@@ -1031,7 +1180,7 @@ AntennaGeniusSetupDialog::Records AntennaGeniusSetupDialog::wantedRecords(QStrin
             const QString source = port.source->currentData().toString();
             Fields fields{{QStringLiteral("auto"), source == QLatin1String("AUTO")
                                                        ? QStringLiteral("1") : QStringLiteral("0")}};
-            if (source != QLatin1String("AUTO")) {
+            if (source != QLatin1String("AUTO") && source != QLatin1String(kSourceOff)) {
                 fields.insert(QStringLiteral("source"), source);
             }
             if (source == QLatin1String("MANUAL")) {
@@ -1072,7 +1221,7 @@ AntennaGeniusSetupDialog::Records AntennaGeniusSetupDialog::wantedRecords(QStrin
             {QStringLiteral("name"), name(key, cellText(m_outputs, row, 1))},
             {QStringLiteral("group"), number(cellText(m_outputs, row, 2), tr("The group of %1").arg(key))},
             {QStringLiteral("state"), hex(cellText(m_outputs, row, 3), tr("The relays of %1").arg(key))},
-            {QStringLiteral("hotkey"), number(cellText(m_outputs, row, 4), tr("The hotkey of %1").arg(key))},
+            {QStringLiteral("hotkey"), hex(cellText(m_outputs, row, 4), tr("The hotkey of %1").arg(key))},
             {QStringLiteral("trx"), cellFlag(m_outputs, row, 5)}});
     }
     if (m_device.contains(QStringLiteral("conf"))) {
@@ -1098,8 +1247,9 @@ AntennaGeniusSetupDialog::Records AntennaGeniusSetupDialog::wantedRecords(QStrin
     if (m_device.contains(QStringLiteral("network"))) {
         const QString code = m_authCode->text();
         static const QRegularExpression codePattern(QStringLiteral("^[!-~]*$"));
-        if (!codePattern.match(code).hasMatch() || code.contains(QLatin1Char('|'))
-            || code.contains(QLatin1Char('='))) {
+        const QString stored = m_device.value(QStringLiteral("network")).value(QStringLiteral("auth"));
+        if (code != stored && (!codePattern.match(code).hasMatch() || code.contains(QLatin1Char('|'))
+                               || code.contains(QLatin1Char('=')))) {
             fail(tr("The remote access code cannot contain spaces, | or =."));
         }
         Fields fields{{QStringLiteral("dhcp"), m_dhcp->isChecked() ? QStringLiteral("1")
@@ -1121,26 +1271,17 @@ AntennaGeniusSetupDialog::Records AntennaGeniusSetupDialog::wantedRecords(QStrin
     return wanted;
 }
 
-QStringList AntennaGeniusSetupDialog::pendingCommands(QString* error) const
+QList<AntennaGeniusSetupDialog::Change> AntennaGeniusSetupDialog::pendingChanges(QString* error) const
 {
-    QStringList commands;
-    QString network;
+    QList<Change> changes;
     const Records wanted = wantedRecords(error);
     for (auto it = wanted.cbegin(); it != wanted.cend(); ++it) {
         const QString command = setCommand(it.key(), m_device.value(it.key()), it.value());
-        if (command.isEmpty()) {
-            continue;
-        }
-        if (it.key() == QLatin1String("network")) {
-            network = command; // last: it can reboot the device
-        } else {
-            commands.append(command);
+        if (!command.isEmpty()) {
+            changes.append({it.key(), it.value(), command});
         }
     }
-    if (!network.isEmpty()) {
-        commands.append(network);
-    }
-    return commands;
+    return changes;
 }
 
 void AntennaGeniusSetupDialog::updateState()
@@ -1152,7 +1293,7 @@ void AntennaGeniusSetupDialog::updateState()
     m_tabs->setEnabled(ready);
     m_reload->setEnabled(!m_busy && m_model && m_model->isConnected());
     QString error;
-    const qsizetype changes = ready ? pendingCommands(&error).size() : 0;
+    const qsizetype changes = ready ? pendingChanges(&error).size() : 0;
     m_apply->setEnabled(changes > 0 && error.isEmpty());
     m_apply->setAccessibleDescription(m_apply->isEnabled() ? QString()
         : !error.isEmpty() ? error : tr("There are no changes to apply."));
@@ -1208,84 +1349,128 @@ bool AntennaGeniusSetupDialog::confirm(const QString& title, const QString& text
     QPushButton* const cancel = box->addButton(tr("Cancel"), CanonMessageBox::Role::Reject);
     QPushButton* const accept = box->addButton(confirmLabel, CanonMessageBox::Role::Destructive);
     box->setDefaultButton(cancel);
+    const quint64 link = m_link;
     box->exec();
     if (!self || !box) {
         return false;
     }
     const bool accepted = box->clickedButton() == accept;
     box->deleteLater();
-    // The link or the transmit state can change while the question is open.
-    return accepted && !m_busy && m_loaded && m_model && m_model->isConnected()
-        && !refuseWhileTransmitting();
+    if (!accepted) {
+        return false;
+    }
+    // The answer is for the device that was connected when the question opened.
+    if (link != m_link) {
+        if (!m_busy) {
+            setStatus(tr("The connection changed. Nothing was sent."), true);
+        }
+        return false;
+    }
+    return !m_busy && m_loaded && m_model && m_model->isConnected() && !refuseWhileTransmitting();
 }
 
 void AntennaGeniusSetupDialog::apply()
 {
     QString error;
-    const QStringList commands = pendingCommands(&error);
-    if (m_busy || !m_loaded || !m_model || commands.isEmpty() || !error.isEmpty()
+    QList<Change> changes = pendingChanges(&error);
+    if (m_busy || !m_loaded || !m_model || changes.isEmpty() || !error.isEmpty()
         || refuseWhileTransmitting()) {
         return;
     }
-    const bool network = commands.last().startsWith(QLatin1String("network "));
-    if (network && !confirm(tr("Change Network Settings"),
+    QString network;
+    changes.removeIf([&network](const Change& change) {
+        if (change.key != QLatin1String("network")) {
+            return false;
+        }
+        network = change.command;
+        return true;
+    });
+    if (!network.isEmpty() && !confirm(tr("Change Network Settings"),
                             tr("The Antenna Genius may reboot and come back at another address. If that "
                                "address is wrong, you may not be able to reach it."),
                             tr("Apply"))) {
         return;
     }
-    // Only what is being changed is checked against the read-back.
     m_lastWanted.clear();
-    const Records wanted = wantedRecords(nullptr);
-    for (auto it = wanted.cbegin(); it != wanted.cend(); ++it) {
-        if (!setCommand(it.key(), m_device.value(it.key()), it.value()).isEmpty()) {
-            m_lastWanted.insert(it.key(), it.value());
-        }
-    }
     m_busy = true;
+    m_writing = true;
     setStatus(tr("Applying…"));
     updateState();
-    writeNext(commands, !network);
+    if (changes.isEmpty()) {
+        sendNetworkChange(network);
+        return;
+    }
+    m_networkCommand = network;
+    writeNext(changes);
 }
 
-void AntennaGeniusSetupDialog::writeNext(QStringList remaining, bool verify)
+void AntennaGeniusSetupDialog::finishWriting(const QString& message, bool failed)
+{
+    m_failed = failed;
+    m_busy = false;
+    m_model->reloadConfiguration();
+    reload(message);
+}
+
+void AntennaGeniusSetupDialog::writeNext(QList<Change> remaining)
 {
     if (!m_busy || !m_model) {
-        m_lastWanted.clear();
         return;
     }
-    const auto finish = [this](const QString& message) {
-        m_busy = false;
-        if (m_model) {
-            m_model->reloadConfiguration();
-        }
-        reload(message);
-    };
     if (remaining.isEmpty()) {
-        if (!verify) {
-            m_lastWanted.clear();
-        }
-        finish(verify ? tr("Settings applied and read back.") : tr("Settings sent."));
+        finishWriting(tr("Settings applied and read back."), false);
         return;
     }
-    const QString command = remaining.takeFirst();
-    m_model->requestConfig(command, false, this,
-        [this, command, remaining, verify, finish](int code, const QStringList&) {
-            if (!m_busy) {
-                m_lastWanted.clear();
-                return; // the link dropped
-            }
-            if (code == 0) {
-                writeNext(remaining, verify);
+    if (m_model->isTransmitting()) {
+        finishWriting(tr("A port started transmitting. Later changes were not sent."), true);
+        return;
+    }
+    const Change change = remaining.takeFirst();
+    m_model->requestConfig(change.command, false, this,
+        [this, change, remaining, link = m_link](int code, const QStringList&) {
+            if (linkChanged(link)) {
                 return;
             }
-            m_lastWanted.clear();
-            m_failed = true;
-            const QString what = command.section(QStringLiteral(" set "), 0, 0) + QLatin1Char(' ')
-                + command.section(QStringLiteral(" set "), 1).section(QLatin1Char(' '), 0, 0)
-                      .section(QLatin1Char('='), 0, 0);
-            finish(tr("The Antenna Genius refused the change to %1 (%2). Later changes were not sent.")
-                       .arg(what, errorText(code)));
+            if (code == 0) {
+                m_lastWanted.insert(change.key, change.wanted); // checked against the read-back
+                writeNext(remaining);
+                return;
+            }
+            const QString problem = code > 0
+                ? tr("The Antenna Genius refused the change to %1 (%2). Later changes were not sent.")
+                : tr("The change to %1 is not confirmed (%2). Later changes were not sent.");
+            finishWriting(problem.arg(change.key, errorText(code)), true);
+        });
+}
+
+void AntennaGeniusSetupDialog::sendNetworkChange(const QString& command)
+{
+    const Fields sent = parseRecord(command).second;
+    // Per the vendor's `network` page, everything but the code restarts it.
+    m_restarting = sent.size() > (sent.contains(QStringLiteral("auth")) ? 1 : 0);
+    const QString codeNote = sent.contains(QStringLiteral("auth"))
+        ? QLatin1Char(' ') + tr("Enter the new access code on the Peripherals page before the next "
+                                "remote connection.")
+        : QString();
+    m_model->requestConfig(command, false, this,
+        [this, sent, codeNote, link = m_link](int code, const QStringList&) {
+            if (linkChanged(link)) {
+                return;
+            }
+            if (code == 0 && m_restarting) {
+                awaitRestart(tr("Network change sent. The Antenna Genius restarts and may change "
+                                "address.") + codeNote, true);
+            } else if (code == AntennaGeniusModel::kConfigNoReply && m_restarting) {
+                awaitRestart(tr("Network change sent, but not confirmed. The Antenna Genius may be "
+                                "restarting.") + codeNote, false);
+            } else if (code == 0) {
+                m_lastWanted.insert(QStringLiteral("network"), sent);
+                finishWriting(tr("Settings applied and read back.") + codeNote, false);
+            } else {
+                m_restarting = false;
+                finishWriting(tr("The Antenna Genius refused the change to %1 (%2).")
+                                  .arg(QStringLiteral("network"), errorText(code)), true);
+            }
         });
 }
 
@@ -1298,18 +1483,20 @@ void AntennaGeniusSetupDialog::runMaintenance(const QString& command, const QStr
     m_busy = true;
     setStatus(tr("Working…"));
     updateState();
-    m_model->requestConfig(command, false, this, [this, title](int code, const QStringList&) {
-        if (!m_busy) {
-            return; // the link dropped; reconnecting reads the settings again
-        }
-        m_busy = false;
-        m_failed = code != 0;
-        if (m_model) {
-            m_model->reloadConfiguration();
-        }
-        reload(code == 0 ? tr("%1: done.").arg(title)
-                         : tr("%1 failed (%2).").arg(title, errorText(code)));
-    });
+    m_restarting = command == QLatin1String("reboot") || command == QLatin1String("conf init");
+    m_model->requestConfig(command, false, this,
+        [this, title, link = m_link](int code, const QStringList&) {
+            if (linkChanged(link)) {
+                return; // reconnecting reads the settings again
+            }
+            if (m_restarting && (code == 0 || code == AntennaGeniusModel::kConfigNoReply)) {
+                awaitRestart(code == 0 ? tr("%1: done. The Antenna Genius is restarting.").arg(title)
+                                       : tr("%1: sent, but not confirmed.").arg(title), code == 0);
+                return;
+            }
+            finishWriting(code == 0 ? tr("%1: done.").arg(title)
+                                    : tr("%1 failed (%2).").arg(title, errorText(code)), code != 0);
+        });
 }
 
 } // namespace AetherSDR

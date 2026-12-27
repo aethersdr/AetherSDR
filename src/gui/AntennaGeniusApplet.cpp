@@ -76,6 +76,12 @@ bool hasBands(const AgAntennaInfo& antenna)
     return (antenna.txBandMask | antenna.rxBandMask) != 0;
 }
 
+// Bit 0 is the device's "no band", and is all a new device permits.
+bool hasUsableBand(const AgAntennaInfo& antenna)
+{
+    return ((antenna.txBandMask | antenna.rxBandMask) & ~1U) != 0;
+}
+
 // Restyling costs a repolish, and every port status refreshes every row.
 void applyStyleIfChanged(QWidget* widget, const QString& style)
 {
@@ -181,7 +187,7 @@ void AntennaGeniusApplet::buildUI()
         column->setSpacing(2);
 
         ui.autoButton = new QPushButton(tr("AUTO"));
-        ui.autoButton->setAccessibleName(tr("%1 automatic antenna selection").arg(name));
+        ui.autoButton->setAccessibleName(tr("%1 automatic band source").arg(name));
         ui.autoButton->setCheckable(true);
         ui.autoButton->setFixedHeight(22);
         ui.autoButton->setMinimumWidth(0);
@@ -262,7 +268,7 @@ void AntennaGeniusApplet::showConnected(bool announce)
         return;
     }
     const auto antennas = m_model->antennas();
-    if (!antennas.isEmpty() && std::none_of(antennas.cbegin(), antennas.cend(), hasBands)) {
+    if (!antennas.isEmpty() && std::none_of(antennas.cbegin(), antennas.cend(), hasUsableBand)) {
         setConnectionStatus(tr("No antenna has any bands. Set them with the gear above."),
                             "color.accent.warning", announce);
         return;
@@ -328,13 +334,13 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model, Discovery discover
     }
     applyAntennaSelectionMode();
 
-    // Connect to the first device discovered, unless it is a ShackSwitch,
-    // which its own applet handles.
+    // Connect to the first Antenna Genius discovered. A ShackSwitch is not one;
+    // its own applet handles it.
     connect(m_model, &AntennaGeniusModel::deviceDiscovered, this,
             [this](const AgDeviceInfo& info) {
-        if (m_seenSerials.contains(info.serial)) return;
+        if (AntennaGeniusModel::isShackSwitch(info) || m_seenSerials.contains(info.serial)) return;
         m_seenSerials.insert(info.serial);
-        if (m_seenSerials.size() == 1 && !AntennaGeniusModel::isShackSwitch(info)
+        if (m_seenSerials.size() == 1
             && !m_model->isConnected() && !m_model->isConnecting()
             && !m_model->isAuthBlockedFor(info)
             && PeripheralSettings::autoConnect(QStringLiteral("ag"))) {
@@ -677,8 +683,10 @@ void AntennaGeniusApplet::refreshPortHeader(int portId, bool announceChanges)
     } else if (ps.inhibited) {
         token = QStringLiteral("color.accent.warning");
         bandText += QStringLiteral("  ") + tr("INHIBIT");
-        const int otherBand = m_model->effectiveBand(portId == 1 ? 2 : 1);
-        bandTip = band > 0 && band == otherBand
+        // Only bands the device reported: Port A's shown band can be inferred
+        // from the radio, which says nothing about why the device inhibits.
+        const int otherBand = (portId == 1 ? m_model->portB() : m_model->portA()).band;
+        bandTip = ps.band > 0 && ps.band == otherBand
             ? tr("%1 cannot transmit: both ports are on %2").arg(name, bandName)
             : tr("The Antenna Genius is keeping %1 from transmitting").arg(name);
     }
@@ -689,7 +697,7 @@ void AntennaGeniusApplet::refreshPortHeader(int portId, bool announceChanges)
         "border: 1px solid {{color.toggle.border}}; border-radius: 3px; "
         "font-size: 11px; font-weight: bold; color: {{%1}}; }").arg(token));
 
-    // What the port follows, and whether antennas follow the band.
+    // The port's band source, and whether the device detects it.
     {
         QSignalBlocker b(ui.autoButton);
         applyStyleIfChanged(ui.autoButton, QStringLiteral(
@@ -705,11 +713,12 @@ void AntennaGeniusApplet::refreshPortHeader(int portId, bool announceChanges)
         ui.autoButton->setEnabled(connected);
         const bool named = connected && !ps.source.isEmpty()
             && ps.source != QLatin1String("AUTO") && ps.source != QLatin1String("MANUAL");
-        const QString mode = !connected || ps.autoMode ? tr("AUTO") : tr("MANUAL");
-        ui.autoButton->setText(named ? QStringLiteral("%1 · %2").arg(ps.source, mode) : mode);
+        const bool automatic = !connected || ps.autoMode;
+        ui.autoButton->setText(!named ? (automatic ? tr("AUTO") : tr("MANUAL"))
+            : automatic ? QStringLiteral("%1 · %2").arg(ps.source, tr("AUTO")) : ps.source);
         QString tip = !connected ? tr("Connect the Antenna Genius to change this.")
-            : ps.autoMode ? tr("Automatic antenna selection is on. Click to turn it off.")
-                          : tr("Automatic antenna selection is off. Click to turn it on.");
+            : ps.autoMode ? tr("Band source detection is on. Click to turn it off.")
+                          : tr("Band source detection is off. Click to turn it on.");
         if (named) {
             tip = tr("%1 takes its band from %2. %3").arg(name, ps.source, tip);
         }

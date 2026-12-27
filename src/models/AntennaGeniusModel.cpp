@@ -13,6 +13,7 @@
 #include <QRegularExpression>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <limits>
 
 namespace AetherSDR {
 
@@ -928,8 +929,17 @@ void AntennaGeniusModel::processLine(const QString& line)
         int p2 = (p1 >= 0) ? line.indexOf('|', p1 + 1) : -1;
         if (p1 < 0 || p2 < 0) return;
 
-        int seq = line.mid(1, p1 - 1).toInt();
-        int code = line.mid(p1 + 1, p2 - p1 - 1).toInt(nullptr, 16);
+        bool seqOk = false;
+        const int seq = line.mid(1, p1 - 1).toInt(&seqOk);
+        if (!seqOk) {
+            qCWarning(lcTuner) << "AntennaGenius: response without a valid sequence number";
+            return;
+        }
+        // Zero means success, so a status that cannot be read must not become zero.
+        bool codeOk = false;
+        const uint status = line.mid(p1 + 1, p2 - p1 - 1).toUInt(&codeOk, 16);
+        const int code = codeOk && status <= uint(std::numeric_limits<int>::max())
+            ? int(status) : kConfigBadReply;
         QString body = line.mid(p2 + 1);
 
         processResponse(seq, code, body);
@@ -1461,8 +1471,9 @@ AgPortStatus AntennaGeniusModel::selectionState(int portId) const
 void AntennaGeniusModel::setAutoMode(int portId, bool on)
 {
     if (!m_connected) return;
-    QString cmd = QString("port set %1 auto=%2")
-                      .arg(portId).arg(on ? 1 : 0);
+    // The device refuses auto=1 without source=AUTO.
+    const QString cmd = QStringLiteral("port set %1 %2")
+        .arg(portId).arg(on ? QStringLiteral("auto=1 source=AUTO") : QStringLiteral("auto=0"));
     qCDebug(lcTuner) << "AntennaGenius:" << cmd;
     sendCommand(cmd);
 }

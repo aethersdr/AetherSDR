@@ -202,8 +202,10 @@ standby has been announced.
 The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.
 
 - It connects to the first Antenna Genius discovered on the LAN. To choose
-  another, or to reach one that discovery cannot see (remote, VPN), use
-  [Setup](#setup). Remote devices usually need an access code; see
+  another, open the Antenna Genius page of [Setup](#setup) (add the device first
+  if it is not listed), disconnect, pick the unit under **Found on network** and
+  click **Connect**. To reach one that discovery cannot see (remote, VPN), enter
+  its address there. Remote devices usually need an access code; see
   [Access codes](#access-codes-auth).
 - The tiles at the top show, for ports **A** and **B**, what the port follows
   (for example **FLEX**) and its band. The band tile turns red while the port
@@ -240,8 +242,8 @@ The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.
   skips the initial recall. It retries up to three times, five seconds apart;
   after that, the status line asks you to reconnect. Until port status arrives,
   selections that cannot be checked against the other port are blocked.
-- Click a port's top tile to turn the device's own auto mode for that port on
-  (**AUTO**) or off (**MANUAL**).
+- Click a port's top tile to turn the device's detection of that port's band
+  source on or off. The tile shows **AUTO** while it is on.
 - Screen readers can identify the antenna controls by port. While the applet
   is visible, connection changes, connection errors and changes to a port's
   band or selected antenna are announced.
@@ -275,7 +277,13 @@ the main one.
   diversity reception, and back on for SO2R.
 
 **Apply** sends only what changed, then reads the settings back and names any the
-device did not keep. Settings cannot change while a port is transmitting.
+device did not keep. Settings cannot change while a port is transmitting: if one
+starts during Apply, the remaining changes are not sent. A network change goes
+last, once the others are read back. If you close the window during Apply, it
+closes when Apply is done, or stays open to show a problem.
+
+After you change the remote access code, enter the new code on the Peripherals
+page too, or the next remote connection is refused.
 
 Firmware upgrades, settings files and the utility's keyboard shortcuts for
 antennas stay in the 4O3A Windows utility.

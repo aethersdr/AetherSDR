@@ -48,13 +48,13 @@ constexpr const char* kFloatBtnStyle =
     "padding: 0px 4px; } "
     "QPushButton:hover { color: #ffffff; }";
 
-// The bar is dark in every theme, so the gear takes its siblings' fixed
-// colours; dimmed while the device it configures is offline.
+// The bar is dark in every theme, and so are these tokens' grounds. Dimmed
+// while the device the gear configures is offline.
 constexpr const char* kSettingsBtnStyle =
     "QPushButton { background: transparent; border: none; "
-    "color: #c8d8e8; font-size: 13px; padding: 0px; } "
-    "QPushButton:hover { color: #ffffff; } "
-    "QPushButton:disabled { color: rgba(200, 216, 232, 90); }";
+    "color: {{color.titlebar.applet.glyph}}; font-size: 13px; padding: 0px; } "
+    "QPushButton:hover { color: {{color.titlebar.applet.glyph.hover}}; } "
+    "QPushButton:disabled { color: {{color.titlebar.applet.glyph.disabled}}; }";
 
 constexpr int kDragThresholdPx = 6;
 
@@ -133,7 +133,7 @@ QPushButton* ContainerTitleBar::addSettingsButton(const QString& accessibleName)
     if (m_settingsBtn) return m_settingsBtn;
 
     m_settingsBtn = new QPushButton(QString::fromUtf8("\xe2\x9a\x99"), this);  // ⚙
-    m_settingsBtn->setStyleSheet(kSettingsBtnStyle);
+    ThemeManager::instance().applyStyleSheet(m_settingsBtn, QString::fromLatin1(kSettingsBtnStyle));
     m_settingsBtn->setFixedSize(16, 16);
     m_settingsBtn->setObjectName(QStringLiteral("containerSettings"));
     m_settingsBtn->setAccessibleName(accessibleName);
