@@ -21,6 +21,7 @@ MqttClient::MqttClient(QObject* parent)
     }
 #endif
 
+    m_reconnectTimer.setObjectName(QStringLiteral("reconnectTimer"));
     m_reconnectTimer.setSingleShot(true);
     connect(&m_reconnectTimer, &QTimer::timeout, this, [this] {
         if (!m_connected && !m_host.isEmpty()) {
