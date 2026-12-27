@@ -14,6 +14,7 @@
 #include "StreamStatus.h"
 #include "AudioEngine.h"
 #include "AppSettings.h"
+#include "DigitalVoiceModeRegistry.h"
 #include <QScopeGuard>
 #include <QMutexLocker>
 #include "LogManager.h"
@@ -3030,29 +3031,49 @@ void TciServer::drainDeferredRoutingAndPtt()
     }
 }
 
+const SliceModel* TciServer::pttSliceSnapshot(TciClient* client, int trx) const
+{
+    const SliceModel* rxSlice = m_model ? sliceForTrxStrict(effectiveTrx(client, trx)) : nullptr;
+    if (!rxSlice) {
+        return nullptr;
+    }
+    // Resolve a copy so this snapshot does not change the live routing cache.
+    TciRoutingState route = m_routingState;
+    return m_model->slice(route.resolvePttSlice(rxSlice->sliceId(), routingEndpoints(client)));
+}
+
+bool TciServer::sendsOnlyPcMicrophone(const SliceModel* slice)
+{
+#ifdef AETHER_ENABLE_RADE_V2
+    // Only while this program provides the mode: in another program's RAD2 the
+    // radio's own transmit audio, which a client can feed, is what gets sent.
+    if (!slice || !DigitalVoiceModeRegistry::instance().isModeActive(DigitalVoiceModeId::RadeV2)) {
+        return false;
+    }
+    return DigitalVoiceModeRegistry::modeForRadioMode(slice->mode()) == DigitalVoiceModeId::RadeV2;
+#else
+    Q_UNUSED(slice);
+    return false;
+#endif
+}
+
 bool TciServer::trxWantsAudio(TciClient* client, const TciProtocol::TrxRequest& request) const
 {
     if (request.source == QStringLiteral("dax") || request.source == QStringLiteral("tci")) {
         return true;
     }
-    if (!request.source.isEmpty() || !m_model) {
-        return false;
-    }
-    const SliceModel* rxSlice = sliceForTrxStrict(effectiveTrx(client, request.trx));
-    if (!rxSlice) {
+    if (!request.source.isEmpty()) {
         return false;
     }
     // Classification belongs to the original input, before a route can wait.
-    // Resolve a copy so this snapshot does not change the live routing cache.
-    TciRoutingState route = m_routingState;
-    const SliceModel* txSlice = m_model->slice(
-        route.resolvePttSlice(rxSlice->sliceId(), routingEndpoints(client)));
+    const SliceModel* txSlice = pttSliceSnapshot(client, request.trx);
     if (!txSlice) {
         return false;
     }
     const QString mode = txSlice->mode().trimmed().toUpper();
     // RAD2 is left out on purpose: it sends the PC microphone, not a client's
-    // audio, so its trx is a plain key.
+    // audio, so its trx is a plain key. A trx that names its own audio as the
+    // source is refused instead (see handleTrxRequest()).
     return mode == QStringLiteral("DIGU") || mode == QStringLiteral("DIGL")
         || mode == QStringLiteral("RTTY") || mode == QStringLiteral("FDV")
         || mode == QStringLiteral("FDVU") || mode == QStringLiteral("FDVL");
@@ -3222,6 +3243,36 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
         && !m_pendingTrxRequest->txRequest.sameRequest(txRequest)) {
         refuse();
         return;
+    }
+    // The client's audio cannot be sent here, and it would hold the microphone
+    // off: an over with no speech. Keying with the microphone instead would put
+    // the room on the air for a client that asked for its own audio. Before the
+    // DAX stream below, which a refused key must not create. A client that holds
+    // TCI PTT is answered below: refusing its repeat here would end its over.
+    if (request.transmitting && wantsAudio && m_tciPttClient != client) {
+        const SliceModel* txSlice = pttSliceSnapshot(client, request.trx);
+        if (sendsOnlyPcMicrophone(txSlice)) {
+            const QString mode = txSlice->mode();
+            const QString name = clientDisplayName(client);
+            qCWarning(lcCat).noquote() << "TCI PTT: trx" << request.trx << "declined -" << mode
+                                       << "sends the PC microphone, and the client asked to send its own audio"
+                                       << QStringLiteral("peer=\"%1\"").arg(logFieldValue(name));
+            if (m_pendingTrxRequest && m_pendingTrxRequest->client == client) {
+                m_pendingTrxRequest.reset();
+            }
+            // As below for a radio keyed by something else: the reply states
+            // whether this receiver is on the air, not whether the key was taken.
+            const bool onAir = m_model->isRadioTransmitting()
+                && m_trxMap.trxForSlice(m_model, m_model->txSlice()) == effectiveTrx(client, request.trx);
+            retireTrxRequest(client, txRequest);
+            if (receiver && requester) {
+                replyText(requester, QStringLiteral("trx:%1,%2;")
+                                         .arg(request.trx)
+                                         .arg(onAir ? "true" : "false"));
+            }
+            if (receiver) { emit clientAudioRefusedForMode(name, mode); }
+            return;
+        }
     }
     if (request.transmitting && wantsAudio) {
         if (m_model->backendCapabilities().hasDaxStreams && !daxPermit.permits()) {

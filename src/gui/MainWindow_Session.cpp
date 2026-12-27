@@ -3255,6 +3255,12 @@ void MainWindow::wireCatPorts()
         statusBar()->showMessage(
             tr("TCI CW text from %1 was not sent: %2 holds TCI PTT.").arg(refused, holder), 6000);
     });
+    connect(tciServer(), &TciServer::clientAudioRefusedForMode,
+            this, [this](const QString& client, const QString& mode) {
+        statusBar()->showMessage(
+            tr("%1 didn't transmit: %2 sends your PC microphone, not a program's audio."
+               " Use another mode, such as DIGU, for that program.").arg(client, mode), 10000);
+    });
 
     // Wire slice state changes -> TCI broadcasts. TCI receivers are contiguous
     // indexes within our owned slice list; Flex slice ids can be non-zero when

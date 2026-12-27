@@ -254,6 +254,9 @@ signals:
     // logs its refusal. Each client is named by its endpoint, plus its local
     // process when the OS named it, as the Network Diagnostics table shows it.
     void cwTextRefusedForTciPtt(const QString& refusedClient, const QString& pttClient);
+    // A client asked to key with its own audio in a mode that sends only the PC
+    // microphone. TCI has no reply that says why, so the operator is told.
+    void clientAudioRefusedForMode(const QString& client, const QString& mode);
 
 private:
     // Shared by network and in-process clients: per-client state, the init
@@ -456,6 +459,9 @@ private:
                              const TxCoordinator::Request& txRequest, bool wantsAudio,
                              const DaxTxAudioPermit& daxPermit);
     bool trxWantsAudio(TciClient* client, const TciProtocol::TrxRequest& request) const;
+    // The slice a key-up for trx would transmit on now, or null.
+    const SliceModel* pttSliceSnapshot(TciClient* client, int trx) const;
+    static bool sendsOnlyPcMicrophone(const SliceModel* slice);
     void tuneSliceAndConfirm(
         TciClient* client, int trx, int channel, int sliceId, long long frequencyHz);
     void promoteTxSliceAndContinue(int sliceId, std::function<void(bool)> continuation);
