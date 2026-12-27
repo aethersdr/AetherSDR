@@ -1635,8 +1635,36 @@ The fixes are E5 and E6. Zero stays zero at any gain, so E5 does not depend on w
 
 The operator judged the result much better by ear. **Limits:** "after" is a development build with
 the same fix plus test tools. The feature branch's own build has since received stations on air
-(§10.23), but that audio was not measured. One weak resync dropped about 0.4 s of audio, cause
-unknown.
+(§10.23), but that audio was not measured.
+
+**One weak sync discarded 0.38 s of audio, because the decoder had made too much.** V2 sends
+each 40 ms of speech as a pair of 20 ms symbols, one even and one odd. The vendored receiver
+(`update_frame_sync_decode()` in `rade_rx_v2.c`) keeps a running score for each parity and decodes a
+symbol when its own parity leads. On a weak signal the scores are close, the lead swaps, and both
+symbols of a pair can be decoded, each giving a full 40 ms block. More audio then comes out than time
+has passed, the queue passes its 250 ms limit, and E6 discards the oldest.
+
+- **In the recording,** blocks came about every 20 ms instead of every 40. Radio packets kept
+  arriving normally, at most about 19 ms apart in the second before the first cut. The queue was cut
+  twice, by 4,576 and 4,608 samples: 383 ms.
+- **The recorded signal, decoded again:** that sync lasted 1.78 s at a median SNR estimate of −8 dB, and
+  gave 54 blocks where 44.5 fit, 380 ms too much.
+- **Control:** an 83 s sync at +4 dB in the same recording has no doubled block. Several other weak
+  syncs have smaller surpluses, 20 to 140 ms.
+
+So this was neither a pacing fault nor a main-thread stall, and playback stayed in real time. The cut
+takes the oldest audio, not the wrongly decoded blocks, so some good blocks may have gone too; the
+audio in that sync was already poor. We change nothing: the decision is upstream's code. How
+FreeDV's own program handles the surplus was not checked.
+
+**A main-thread stall does lose receive audio.** The transport and its queue run on the main thread.
+Simulated with the real `FlexWaveformRxPacer`, not measured on a radio:
+
+- Up to 250 ms, no decoded audio is discarded, but part of the stall goes back as silence: 117 ms for
+  a 200 ms stall.
+- Longer stalls discard most of their length: 220 ms of 300, 420 of 600, 820 of 950.
+
+Stalls of 607, 694 and 956 ms were logged during the session in §10.30. Their cause is not known.
 
 ### 10.23 First net on air (2026-12-22)
 
@@ -1977,6 +2005,8 @@ from `5a54e9af6`.
 - A few stations had digital noise between syllables. The operator thinks it came from the sending end.
   No audio was recorded, so this was not checked.
 - One station's callsign was reported by ten other listeners and never decoded here.
+- The app logged main-thread stalls of 607, 694 and 956 ms. Receive audio probably had gaps of about
+  that length (§10.22).
 
 Decoded speech over TCI or DAX was not part of this session (§10.29).
 
@@ -2127,7 +2157,8 @@ changes, and it is not evidence for or against a build change.
 7. **FreeDV Reporter on air** as `RADEV2` (§9.3): our station's transmit state shown, and a received
    station reported before its callsign decodes. Reports with a callsign are done, both ways
    (§10.23).
-8. **The 0.4 s of receive audio dropped** on one weak resync (§10.22): find the cause.
+8. **Done:** the 0.4 s of receive audio dropped on one weak sync is explained (§10.22). The decoder
+   made more audio than the time allowed; no code change.
 9. **A `RAD2` screenshot** for the user guide. The page had one of V1's badge, now removed.
 10. **The no-data message (§9.6), the part still open:** its Tailscale wording, and its behaviour around
     transmit, on a radio. The message itself is done, and tried on a radio in receive.
@@ -2140,7 +2171,8 @@ changes, and it is not evidence for or against a build change.
     sanitizer jobs use that combination, with sanitizers on, which has not been tried. They do not run on
     PRs.
 14. **Done:** macOS built again after the V1 deletion, in CI with V2 on (§17).
-15. **Installer, AppImage, Flatpak and DMG sizes** (§17).
+15. **Installer, AppImage and DMG sizes** (§17). Estimated for Windows; Linux and macOS are not measured.
+    The RFC also lists Flatpak, but this repository has no Flatpak build to measure.
 16. **Done:** the voice keyer and TCI disconnect unkeys abort instead of waiting (§9), each with a test.
 17. **Done:** the `docs/agents/backends.md` checklist, on the merge base (`8e1505013`) and the head
     (`20c9f05de`), 2026-12-26. No gate finding was added or removed in any file, and no baseline or
@@ -2339,8 +2371,8 @@ Opus patch, compiled by each platform's compiler and linker.
 
 | Platform | `ENABLE_RADE_V2=ON` | `ENABLE_RADE_V2=OFF` |
 |---|---|---|
-| Windows, MSVC | since the deletion: the app builds and 57 of 57 selected tests pass | since the deletion: the app builds and 48 of 48 selected tests pass, with a prebuilt Opus supplied |
-| Linux, GCC 16 | since the deletion: everything builds; full suite, 1,252 of 1,265 pass, 10 skipped, 3 fail; the same again at `d70616ae7`, `20c9f05de` and `318d58872` | since the deletion, with the system Opus 1.5.2: the app, `aetherd` and the tests build; full suite, 1,246 of 1,259 pass, 10 skipped, the same 3 fail |
+| Windows, MSVC | since the deletion: the app builds and 57 of 57 selected tests pass | since the deletion: the app builds and 48 of 48 selected tests pass, with a prebuilt Opus supplied; at `6833d4b5b`, 111 of 113 (below) |
+| Linux, GCC 16 | since the deletion: everything builds; full suite, 1,252 of 1,265 pass, 10 skipped, 3 fail; the same again at `d70616ae7`, `20c9f05de` and `318d58872`; at `0b72751ed`, 1,256 of 1,270 pass, 11 skipped, the same 3 fail | since the deletion, with the system Opus 1.5.2: the app, `aetherd` and the tests build; full suite, 1,246 of 1,259 pass, 10 skipped, the same 3 fail |
 | macOS, Apple Clang | since the deletion: the app builds in CI for Apple Silicon; no `RAD2` test run and the app not started. Intel and a DMG: never built | never built without RADE. No macOS job covers it (the only `OFF` job is the Linux system-libraries canary) |
 
 - **After the V1 deletion, Windows, 2026-12-24.** "Selected" means the RADE, waveform, audio, DAX,
@@ -2350,6 +2382,9 @@ Opus patch, compiled by each platform's compiler and linker.
 - **After the V1 deletion, Linux, 2026-12-24** (Debian 13, GCC 16.2, Qt 6.12). The three failures are
   `theme_editor_dialog_test`, `pgxl_panel_test` and `vfo_frequency_size_test`. They fail the same way on
   plain `main` on that machine, and pass on Windows. CI's Linux and Windows jobs also pass.
+- **V2 off again, Windows, at `6833d4b5b`:** of the two failures, `freedv_reporter_message_test` also
+  fails on plain `main` (below). `voice_keyer_radio_test` failed on a file another test had left in a
+  voice keyer slot, and passes with the file removed.
 - **`AETHER_SHARED_CORE=ON` with V2 on**, Linux, by hand: it builds, and 56 of 56 RADE, waveform, D-STAR,
   FreeDV, DAX transmit and voice keyer tests pass. The app was not built, and no sanitizer was used.
 - **Before the deletion, 2026-12-22, on the branch rebased onto `main`:** Linux (GCC 16.2, Qt 6.12), 23 of
@@ -2363,8 +2398,8 @@ Opus patch, compiled by each platform's compiler and linker.
 - **CI builds V2 by default** (§14). On PR #8146's first run, 2026-12-23, the Linux and Windows jobs
   passed. The macOS job got no runner and never started; `macos-gate` still shows green in that case,
   so check `check-macos` itself. On the next commit it ran and passed (AppleClang 17, macOS 15), and
-  it passed again after the V1 deletion, last on `20c9f05de` (2026-12-26). That
-  job builds the app and runs no `RAD2` test.
+  it passed again after the V1 deletion, last on `4c5239297` (2026-12-27), where the Linux and Windows
+  jobs passed too. That job builds the app and runs no `RAD2` test.
 - **macOS is still the least tested.** Upstream `rade_c`'s own three-platform CI caught an Apple-linker-only
   failure in its build files (`--whole-archive`, `freedv/rade_c#24`, since fixed). AetherSDR does
   not use those build files, and the app links on Apple Silicon. The shipped
@@ -2379,8 +2414,14 @@ Opus patch, compiled by each platform's compiler and linker.
   no POSIX tools.
 - **Package size.** A V2 build carries both sets of model weights, because `rade_c` implements V1 and
   V2 and picks one at run time: about 9.1 MB for V1 and 11.8 MB for V2 as linked, in AetherSDR and
-  in `aetherd`, which links the same core library. The effect on installer, AppImage, Flatpak and
-  DMG sizes has not been measured.
+  in `aetherd`, which links the same core library. `main` already ships the V1 weights, so the growth
+  is mainly the V2 ones.
+  - **Windows:** `AetherSDR.exe` is 212.4 MB, against 199.1 MB on `main` (built 2026-12-23): 13.3 MB
+    more, or 9.9 MB compressed, with LZMA2 or deflate. Against v26.12.4 that is about 8% on the
+    installer (130.4 MB) and 6% on the portable zip (170.5 MB). This is an estimate from the compressed
+    program file; no installer was built.
+  - **Linux and macOS:** not measured. The aarch64 AppImage also ships `aetherd`, so expect about
+    twice the growth there.
 - **Numeric equivalence.** Upstream's `win_loss_check.sh` compares the loss figure across platforms.
   Copying that pattern would be a stronger cross-platform statement than "it compiled".
 
