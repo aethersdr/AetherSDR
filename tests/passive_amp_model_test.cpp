@@ -705,6 +705,17 @@ void driveLimitFormula()
     d.uncoveredBands.clear();
     d.defaultGain.db = 0.0;
     report("limit: none with invalid limits", !d.driveLimitWatts(QStringLiteral("40m")));
+
+    // A not-entered gain reads 0 dB; it must not make a limit of the maximum
+    // input on an amplifier nobody described.
+    PassiveAmpConfig g = referenceConfig();
+    g.defaultGain = {};
+    report("limit: none without an entered gain (not the maximum input at 0 dB)",
+           g.invalidReason().isEmpty() && !g.driveLimitWatts(QStringLiteral("40m")));
+    g.bandGain.insert(QStringLiteral("20m"), {17.0, PassiveAmpGainSource::User, QDate()});
+    report("limit: a band with its own gain has one, a band without none",
+           near(g.driveLimitWatts(QStringLiteral("20m")).value_or(-1), 100.0 / std::pow(10.0, 1.7), 1e-9)
+           && !g.driveLimitWatts(QStringLiteral("40m")));
 }
 
 void driveCeilingTable()
@@ -731,6 +742,16 @@ void driveCeilingTable()
     report("ceiling: no band covered still holds the maximum input everywhere",
            near(passiveAmpDriveCeiling(none).wattsAt(7.1e6).value_or(-1), c.maxInputWatts, 1e-12)
            && near(passiveAmpDriveCeiling(none).otherwiseWatts.value_or(-1), c.maxInputWatts, 1e-12));
+    PassiveAmpConfig noGain = referenceConfig();
+    noGain.defaultGain = {};
+    report("ceiling: empty while no gain is entered (drive as before the amplifier)",
+           passiveAmpDriveCeiling(noGain).isEmpty());
+    noGain.bandGain.insert(QStringLiteral("20m"), {17.0, PassiveAmpGainSource::User, QDate()});
+    const TransmitDriveCeiling some = passiveAmpDriveCeiling(noGain);
+    report("ceiling: a gain on one band only: that band its limit, a covered band without "
+           "one the maximum input",
+           near(some.wattsAt(14.2e6).value_or(-1), twenty, 1e-9)
+           && near(some.wattsAt(7.1e6).value_or(-1), noGain.maxInputWatts, 1e-12));
     report("ceiling: percent of a 5 W rating rounds down",
            driveCeilingPercent(forty, 5.0) == 79 && driveCeilingPercent(5.0, 5.0) == 100
            && driveCeilingPercent(9.0, 5.0) == 100 && driveCeilingPercent(0.0, 5.0) == 0
@@ -800,6 +821,29 @@ void driveCeilingApplies()
     report("fail safe: valid limits take over again",
            model.driveCeiling() == passiveAmpDriveCeiling(good) && !model.driveCeilingHeld()
            && near(model.driveLimitWattsNow().value_or(-1), 1.0, 1e-12));
+
+    // No gain entered: listed, in line, tied, Limit drive on, and still no
+    // cap; entering a gain brings it, clearing the gain lifts it.
+    {
+        PassiveAmpModel noGain;
+        PassiveAmpConfig nc = referenceConfig();
+        nc.defaultGain = {};
+        noGain.setConfig(nc);
+        noGain.setPresent(true);
+        tieToHl2(noGain);
+        noGain.setTxFrequencyMhz(7.1);
+        report("no gain: no cap, as before the amplifier was listed",
+               noGain.config().limitDrive && noGain.config().inLine && noGain.boundRadioConnected()
+               && noGain.driveCeiling().isEmpty() && !noGain.driveLimitWattsNow());
+        nc = noGain.config();
+        nc.defaultGain = {14.0, PassiveAmpGainSource::User, QDate()};
+        noGain.setConfig(nc);
+        report("no gain: entering a gain brings the cap",
+               near(noGain.driveLimitWattsNow().value_or(-1), 100.0 / std::pow(10.0, 1.4), 1e-9));
+        nc.defaultGain = {};
+        noGain.setConfig(nc);
+        report("no gain: clearing the gain lifts it", noGain.driveCeiling().isEmpty());
+    }
 
     PassiveAmpModel fresh;
     PassiveAmpConfig neverValid = referenceConfig();

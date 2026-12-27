@@ -679,9 +679,14 @@ the radio's drive setting so the amplifier input is meant to stay at or under
 > drive limit on a band = the lower of the **Maximum input** and
 > nominal output ÷ 10^(gain ÷ 10)
 
-using the band's own nominal output and gain where it has them. With the
-defaults (100 W nominal, 14 dB, 5 W maximum input) that is 3.98 W: 100 W ÷
+using the band's own nominal output and gain where it has them. With 100 W
+nominal, 14 dB and the default 5 W maximum input that is 3.98 W: 100 W ÷
 25.1, which is under 5 W.
+
+The limit needs a gain. Until you choose a preset or enter a gain, drive is
+not limited and the applet says **Drive not limited: no gain entered**. With a
+gain on some bands only, a covered band without one holds the **Maximum
+input**.
 
 - The limit only ever lowers drive. **RF Power** and **Tune Pwr** keep your
   setting; the radio writes the lower of the setting and the limit. While the
@@ -850,7 +855,7 @@ reading in its place.
 | Elecraft KPA1500 | Network only: TCP or UDP | TCP or UDP 1500 |
 | LP-100A Meter | Serial, network through a ser2net proxy in raw mode, or a FlexRadio's USB port | 115200 8N1; TCP 2000; poll 100 ms |
 | LP-500/700 Meter | USB HID on this computer | poll 100 ms |
-| Passive amplifier (no data link) | None: output estimated from the radio's forward power | 100 W nominal, 125 W maximum, 5 W maximum input, gain not entered, drive limited |
+| Passive amplifier (no data link) | None: output estimated from the radio's forward power | 100 W nominal, 125 W maximum, 5 W maximum input, gain not entered, drive limited once a gain is entered |
 
 ## Known issues
 

@@ -92,7 +92,7 @@ struct PassiveAmpConfig {
     // The most drive the amplifier takes on `band`: the lower of the maximum
     // input and the drive that gives the band's nominal output at its gain,
     // min(P_in,max, P_nom(band) / 10^(G(band)/10)). nullopt when the limits are
-    // invalid or the band is not covered.
+    // invalid, the band is not covered, or the band has no entered gain.
     std::optional<double> driveLimitWatts(const QString& band) const;
 
     QJsonObject toJson() const;
@@ -126,8 +126,9 @@ const QVector<PassiveAmpBandWindow>& passiveAmpBandWindows();
 
 // The radio's drive ceiling for `config`, whatever its in-line and limitDrive
 // state: each covered band's window holds driveLimitWatts(), an uncovered one
-// the maximum input, and outside every window the lowest of them holds.
-// Empty when the limits are invalid.
+// (or one without an entered gain) the maximum input, and outside every window
+// the lowest of them holds. Empty when the limits are invalid or no gain has
+// been entered on any band.
 TransmitDriveCeiling passiveAmpDriveCeiling(const PassiveAmpConfig& config);
 
 // The band key for a transmit frequency, or empty outside every band in

@@ -942,6 +942,23 @@ void driveLimitUi()
 
     model.setInLine(false);
     report("applet: bypassed shows no limit line", line->isHidden() || line->text().isEmpty());
+
+    PassiveAmpModel noGain;
+    PassiveAmpConfig nc;
+    nc.name = QStringLiteral("Test PA");
+    noGain.setConfig(nc);
+    noGain.setPresent(true);
+    tieToHl2(noGain);
+    noGain.setTxFrequencyMhz(7.1);
+    PassiveAmpApplet noGainApplet;
+    noGainApplet.setModel(&noGain);
+    QLabel* noGainLine = label(&noGainApplet, "passiveAmpDriveLimit");
+    report("applet: no gain entered: drive not limited, and why",
+           noGain.driveCeiling().isEmpty() && noGainLine
+           && noGainLine->text() == QStringLiteral("Drive not limited: no gain entered")
+           && noGainLine->toolTip().contains(QStringLiteral("enter the gain")),
+           noGainLine ? noGainLine->text().toStdString() : std::string());
+    noGain.clearSettings();
 }
 
 int main(int argc, char** argv)

@@ -216,6 +216,13 @@ void PassiveAmpApplet::refreshDriveLimit()
     const std::optional<double> watts = m_model->driveLimitWattsNow();
     const QString band = m_model->band();
     if (!watts) {
+        if (config.invalidReason().isEmpty() && !config.anyGainEntered()) {
+            setLabelText(m_limitLabel, tr("Drive not limited: no gain entered"));
+            setLabelDetail(m_limitLabel, tr(
+                "The limit comes from the gain. Choose a preset or enter the gain on the "
+                "Peripherals page to limit drive."));
+            return;
+        }
         setLabelText(m_limitLabel, tr("Drive not limited: %1").arg(
             config.invalidReason().isEmpty() ? tr("no valid figures yet") : config.invalidReason()));
         setLabelDetail(m_limitLabel, QString());
@@ -236,6 +243,9 @@ void PassiveAmpApplet::refreshDriveLimit()
         ? tr("Outside every amplifier band the lowest band limit holds.")
         : !config.coversBand(band)
         ? tr("On %1, a band the amplifier does not cover: its maximum input (%2 W).")
+              .arg(band).arg(config.maxInputWatts, 0, 'g', 4)
+        : !config.gainForBand(band).entered()
+        ? tr("On %1, a band without an entered gain: its maximum input (%2 W).")
               .arg(band).arg(config.maxInputWatts, 0, 'g', 4)
         : tr("On %1: the lower of the maximum input (%2 W) and the drive that gives the "
              "nominal %3 W at %4 dB.")

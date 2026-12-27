@@ -121,11 +121,14 @@ QString passiveAmpBandForMhz(double mhz)
 TransmitDriveCeiling passiveAmpDriveCeiling(const PassiveAmpConfig& config)
 {
     TransmitDriveCeiling ceiling;
-    if (!config.invalidReason().isEmpty()) {
+    // No gain entered anywhere: the amplifier is not described yet, and the
+    // drive is not limited, as before an amplifier was listed.
+    if (!config.invalidReason().isEmpty() || !config.anyGainEntered()) {
         return ceiling;
     }
     // The maximum input is the amplifier input's, not a band's: an uncovered
-    // band still holds it.
+    // band, or a covered one without a gain of its own while another band has
+    // one, still holds it.
     for (const PassiveAmpBandWindow& w : passiveAmpBandWindows()) {
         const double watts = config.driveLimitWatts(w.key).value_or(config.maxInputWatts);
         ceiling.ranges.append({w.lowMhz * 1.0e6, w.highMhz * 1.0e6, watts});
@@ -208,7 +211,10 @@ double PassiveAmpConfig::nominalForBand(const QString& band) const
 
 std::optional<double> PassiveAmpConfig::driveLimitWatts(const QString& band) const
 {
-    if (!invalidReason().isEmpty() || !coversBand(band)) {
+    // Without an entered gain there is no drive for the nominal output to
+    // derive: a not-entered gain reads 0 dB, which would cap drive at the
+    // maximum input on an amplifier nobody described.
+    if (!invalidReason().isEmpty() || !coversBand(band) || !gainForBand(band).entered()) {
         return std::nullopt;
     }
     const double driveForNominal =
