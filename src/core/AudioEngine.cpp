@@ -8909,8 +8909,15 @@ void AudioEngine::publishMicCaptureDevice(const QAudioDevice& dev)
 {
     m_micCapturePeak = 0.0f;
     m_micCaptureMs = 0.0;
-    const QMutexLocker lock(&m_micCaptureDeviceMutex);
-    m_micCaptureDevice = {dev.id(), dev.description(), m_micCaptureDevice.session + 1};
+    bool changed = false;
+    {
+        const QMutexLocker lock(&m_micCaptureDeviceMutex);
+        changed = m_micCaptureDevice.id != dev.id();
+        m_micCaptureDevice = {dev.id(), dev.description(), m_micCaptureDevice.session + 1};
+    }
+    if (changed) {
+        emit micCaptureDeviceChanged();
+    }
 }
 
 AudioEngine::MicCaptureDevice AudioEngine::micCaptureDevice() const
