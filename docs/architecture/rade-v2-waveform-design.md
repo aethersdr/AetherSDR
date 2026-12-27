@@ -1701,8 +1701,8 @@ quality-of-service class.
 - **As the only client**, five overs of 3 to 10 s. The end-of-over completed before unkey every time,
   with no failed sends, and the radio was ready 15–42 ms after the transmit-off command.
 - **With a second client joining or leaving**, two more overs took 610 and 255 ms. In the first, the
-  radio took 600 ms to answer the command while it cleaned up after the client that left. The cause of
-  the second is not confirmed. This was not planned, and nothing about `RAD2` was checked on the other
+  radio took 600 ms to answer the command while it cleaned up after the client that left. The
+  second may be the delay measured in §10.28. This was not planned, and nothing about `RAD2` was checked on the other
   client. The two-client test came later (§10.28).
 - **Transmit underruns:** 6 to 8 per over, whether it lasted 3 or 10 s. Located and fixed the same
   day in `00ecd3223`, with a unit test clocked the way the radio clocks us:
@@ -1861,15 +1861,38 @@ FLEX-8400, fw 4.3.19.42208, with a Windows and a Linux computer.
 
 **With the fix (§9.7):**
 
-- **Nine 10 s overs at 5 W had no gaps.** During them a second program was connected throughout,
-  joined and withdrew (twice), left, or was killed. In one case it was an older build that sat in `RAD2`
-  and left mid-over.
-- **Taking over:** the waiting program had `RAD2` 2.3 s after the other had left.
+- **In nine 10 s overs at 5 W, our transmit queue never ran dry.** Windows provided `RAD2`. The Linux
+  computer was connected throughout, joined and withdrew (twice), left, or was killed. In one case it ran
+  an older build that sat in `RAD2` and left mid-over.
+- **Taking over:** Linux had `RAD2` 2.3 s after Windows had left. After the provider was killed instead,
+  the waiting copy had it 3.8 s later (one run, receive only, two copies on one Windows computer). A
+  killed program closes its connection at once; a lost network does not and was not tested. In an
+  earlier test the radio dropped a frozen client after about 15 s. The killed copy, started again,
+  waited, and got `RAD2` with receive data once the other had left.
 - **Starting together**, two rounds: both withdrew within about 2.5 s, and exactly one then got `RAD2` on
   a retry. Nobody had it for 3.1 s and 5.6 s.
-- **An over with no audio requests** was ended 1.06 s in.
+- **An over with no audio requests** was ended 1.06 s after the key command (peak 0.03 W). A second
+  connection had moved the requests away by setting our waveform's `udpport`. The next over, with the
+  port put back, was normal.
 
-No second receiver decoded these overs; the gaps are by our own count.
+**Any client that connects or disconnects during an over disturbs it, with or without `RAD2`.** The
+radio is slower to return to receive, and forward power dips. In ten further 4 s overs, two for each
+case:
+
+| During the over | `xmit 0` to ready | Lowest forward power |
+|---|---|---|
+| nothing | 22 and 31 ms | 2.6–3.3 W |
+| `RAD2` registered | 50 and 47 ms | 2.6–3.3 W |
+| `RAD2` removed | 30 and 17 ms | 2.6–3.3 W |
+| a client connects, no waveform | 314 and 257 ms | 1.4–2.1 W |
+| a client disconnects, no waveform | 291 and 240 ms | 1.4–2.1 W |
+
+The nine overs agree: 241 to 272 ms in the five where a client joined, left or was killed, and 35 to
+43 ms in the other four. This may explain the 255 ms in §10.26, but not the 610 ms.
+
+**What this does not show.** A short pause in the signal is likely when a client connects or leaves,
+but the signal was not recorded and no second receiver decoded it. Whether other modes are disturbed in
+the same way was not tested.
 
 ## 11. Fidelity and licensing
 

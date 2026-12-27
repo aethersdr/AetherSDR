@@ -38,7 +38,7 @@ Selecting RAD2 doesn't change which slice transmits. To turn RAD2 off, select an
 
 Only one slice at a time can use a digital voice mode, and [D-STAR](./d-star-thumbdv.md) counts as one. If you select RAD2 on a second slice, the first returns to the mode it had before.
 
-Only one program at a time can provide RAD2 on a radio, and the first one connected keeps it. If you connect a second copy of AetherSDR, RAD2 becomes available there about two seconds after the first one disconnects. Don't select RAD2 in any other program connected to the radio: its receive audio would be mixed into yours.
+Only one program at a time can provide RAD2 on a radio, and the first one connected keeps it. If you connect a second copy of AetherSDR, RAD2 becomes available there a few seconds after the first one disconnects. Don't select RAD2 in any other program connected to the radio: its receive audio would be mixed into yours.
 
 You can also turn RAD2 on:
 
