@@ -1664,7 +1664,9 @@ Simulated with the real `FlexWaveformRxPacer`, not measured on a radio:
   a 200 ms stall.
 - Longer stalls discard most of their length: 220 ms of 300, 420 of 600, 820 of 950.
 
-Stalls of 607, 694 and 956 ms were logged during the session in §10.30. Their cause is not known.
+No loss from this has been seen on the air. The app logs a stall only when two 250 ms heartbeats are
+more than 600 ms apart, so a shorter one can lose audio without being logged. Moving the transport and
+its queue to their own thread would remove the limit; that is later work, not part of this PR.
 
 ### 10.23 First net on air (2026-12-22)
 
@@ -2005,8 +2007,12 @@ from `5a54e9af6`.
 - A few stations had digital noise between syllables. The operator thinks it came from the sending end.
   No audio was recorded, so this was not checked.
 - One station's callsign was reported by ten other listeners and never decoded here.
-- The app logged main-thread stalls of 607, 694 and 956 ms. Receive audio probably had gaps of about
-  that length (§10.22).
+
+**Main-thread stalls** (§10.22). After startup the app logged three: 694 ms at 12:35:57, 956 ms at 12:40:08
+and 607 ms at 12:40:44. No `RAD2` signal was in sync at any of them, so they cost no speech. None was
+logged from the next sync, at 12:41:13, to the end of the session, when nearly all the overs were
+received. From the Windows event logs, the second was most likely the screen switching off, and the third
+probably the PC waking from standby. The first is not explained.
 
 Decoded speech over TCI or DAX was not part of this session (§10.29).
 
