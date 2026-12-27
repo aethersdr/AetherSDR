@@ -7,11 +7,14 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QFile>
+#include <QFileDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QCheckBox>
 #include <QTabWidget>
+#include <QTemporaryDir>
 #include <QTableWidget>
 #include <QTest>
 #include <QTimer>
@@ -521,6 +524,156 @@ void testWindow()
     CHECK(QTest::qWaitFor([&]() { return alive.isNull(); }, 1000));
 }
 
+// Click a button that opens the file chooser, and pick a path in it.
+void chooseFile(QWidget& dialog, const char* button, const QString& path,
+                const std::function<void()>& whileOpen = {})
+{
+    bool chosen = false;
+    QTimer::singleShot(0, &dialog, [&]() {
+        auto* chooser = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        CHECK(chooser);
+        if (!chooser) {
+            return;
+        }
+        if (whileOpen) {
+            whileOpen();
+        }
+        chosen = true;
+        if (path.isEmpty()) {
+            chooser->reject();
+            return;
+        }
+        chooser->findChild<QLineEdit*>()->setText(path);
+        static_cast<QDialog*>(chooser)->accept();
+        if (chooser->isVisible()) {
+            CHECK(!"the chooser refused the path");
+            chooser->reject();
+        }
+    });
+    dialog.findChild<QPushButton*>(button)->click();
+    CHECK(chosen);
+}
+
+void writeFile(const QString& path, const QByteArray& bytes)
+{
+    QFile file(path);
+    CHECK(file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size());
+}
+
+void testSettingsFile()
+{
+    QTemporaryDir directory;
+    AntennaGeniusModel model;
+    FakeDevice device(model);
+    device.add("group 1 in_use=1 name=Old mode=ANT antenna=1 allow_none=1");
+    device.add("group 2 in_use=1 name=Gone mode=BAND bands=0002 allow_none=1");
+    device.add("output 1 in_use=1 group=1 name=Amp mask=00 state=01 hotkey=6007B trx=0");
+    device.add("output 2 in_use=1 group=2 name=Fan mask=00 state=02 hotkey=0 trx=0");
+    device.records["network"]["auth"] = "SECRET99";
+    AntennaGeniusSetupDialog dialog(&model);
+    dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+    dialog.show();
+    CHECK(settle(dialog));
+    auto* apply = dialog.findChild<QPushButton*>("agSetupApply");
+    auto* antennas = dialog.findChild<QTableWidget*>("agSetupAntennas");
+    auto* outputs = dialog.findChild<QTableWidget*>("agSetupOutputs");
+    for (const char* name : {"agSetupImport", "agSetupExport"}) {
+        CHECK(!dialog.findChild<QPushButton*>(name)->accessibleName().isEmpty());
+    }
+    // A hotkey with hex letters is valid.
+    outputs->item(0, 1)->setText("Amp 1");
+    CHECK(apply->isEnabled());
+    outputs->item(0, 1)->setText("Amp");
+
+    // Export writes what the device holds, not the edit, and no secret.
+    antennas->item(0, 0)->setText("Unapplied");
+    const QString exported = directory.filePath("out.json");
+    chooseFile(dialog, "agSetupExport", exported);
+    QFile file(exported);
+    CHECK(file.open(QIODevice::ReadOnly));
+    const QByteArray original = file.readAll();
+    file.close();
+    CHECK(original.contains("Antenna 1") && !original.contains("Unapplied"));
+    CHECK(!original.contains("SECRET99") && !original.contains("192.0.2"));
+    CHECK(status(dialog).contains("Exported") && status(dialog).contains("not applied"));
+    CHECK(antennas->item(0, 0)->text() == "Unapplied" && device.writes.isEmpty());
+
+    // Importing it back replaces the edit and leaves nothing to apply.
+    chooseFile(dialog, "agSetupImport", exported);
+    CHECK(antennas->item(0, 0)->text() == "Antenna 1" && !apply->isEnabled());
+    CHECK(status(dialog).contains("matches the device"));
+
+    // A bad file, or Cancel, changes nothing.
+    const QString path = directory.filePath("in.json");
+    antennas->item(1, 0)->setText("Mine");
+    QByteArray bad = original;
+    writeFile(path, bad.replace("Antenna 1", "a\\r\\nC1|reboot"));
+    chooseFile(dialog, "agSetupImport", path);
+    CHECK(status(dialog).contains("Nothing imported") && antennas->item(0, 0)->text() == "Antenna 1");
+    chooseFile(dialog, "agSetupImport", {});
+    CHECK(antennas->item(1, 0)->text() == "Mine" && device.writes.isEmpty());
+
+    // Import shows edits; only Apply sends, and only what differs.
+    writeFile(path,
+        "{\"Antennas\":[{\"Index\":4,\"Name\":\"Hex beam\",\"TX\":32,\"RX\":33,\"Inband\":0,\"Hotkey\":7}],"
+        "\"Bands\":[{\"Index\":5,\"Name\":\"20m\",\"FreqStart\":14.0,\"FreqStop\":14.55}],"
+        "\"OutputGroups\":[{\"Index\":1,\"Name\":\"New\",\"Mode\":0,\"Antenna\":0,\"AntennaItem\":null,"
+        "\"Bands\":32,\"AllowNone\":false,\"Outputs\":["
+        "{\"Index\":1,\"Name\":\"Amp\",\"Mask\":[0,0,0,0],\"State\":[0,32768,0,0],\"ToggleRX\":true},"
+        "{\"Index\":3,\"Name\":\"Add\",\"Mask\":[0,0,0,0],\"State\":[4,0,0,0],\"ToggleRX\":false}]}]}");
+    antennas->item(1, 0)->setText("Antenna 2");
+    chooseFile(dialog, "agSetupImport", path);
+    CHECK(device.writes.isEmpty() && apply->isEnabled());
+    CHECK(status(dialog).contains("groups: 1, outputs: 1"));
+    apply->click();
+    CHECK(settle(dialog));
+    CHECK(device.writes == QStringList({
+        "antenna set 4 name=Hex_beam rx=0021 tx=0020",
+        "band set 5 freq_start=14.000000",
+        "group set 1 allow_none=0 bands=0020 in_use=1 mode=BAND name=New",
+        "group set 2 allow_none=1 bands=0002 in_use=0 mode=BAND name=Gone",
+        "output set 1 group=1 hotkey=6007B in_use=1 name=Amp state=800000000000 trx=1",
+        "output set 2 group=2 hotkey=0 in_use=0 name=Fan state=02 trx=0",
+        "output set 3 group=1 hotkey=0 in_use=1 name=Add state=04 trx=0"}));
+    CHECK(status(dialog) == "Settings applied and read back.");
+
+    // The link can drop while the chooser is open.
+    device.writes.clear();
+    chooseFile(dialog, "agSetupImport", exported, [&]() { AntennaGeniusModelTestAccess::drop(model); });
+    CHECK(device.writes.isEmpty() && !apply->isEnabled());
+    CHECK(antennas->item(3, 0)->text() == "Hex beam");
+
+    // Or come back, perhaps to another device; the file was meant for the first.
+    const auto reconnect = [&]() {
+        AntennaGeniusModelTestAccess::drop(model);
+        AntennaGeniusModelTestAccess::reconnect(model);
+        CHECK(settle(dialog));
+    };
+    reconnect();
+    chooseFile(dialog, "agSetupImport", exported, reconnect);
+    CHECK(antennas->item(3, 0)->text() == "Hex beam" && !apply->isEnabled());
+    CHECK(status(dialog).contains("connection changed"));
+    const QString refused = directory.filePath("refused.json");
+    chooseFile(dialog, "agSetupExport", refused, reconnect);
+    CHECK(!QFile::exists(refused) && status(dialog).contains("connection changed"));
+
+    // A list that was not read is neither exported nor taken as empty.
+    device.failRead = "group list";
+    dialog.findChild<QPushButton*>("agSetupReload")->click();
+    CHECK(settle(dialog));
+    dialog.findChild<QPushButton*>("agSetupExport")->click();
+    CHECK(status(dialog).contains("Could not read group list"));
+}
+
+void testAutoModeNamesItsSource()
+{
+    AntennaGeniusModel model;
+    QByteArray sent;
+    AntennaGeniusModelTestAccess::attach(model, [&sent](const QByteArray& b) { sent = b; });
+    model.setAutoMode(2, true);
+    CHECK(sent.endsWith("|port set 2 auto=1 source=AUTO\r\n"));
+}
+
 void testLostLinkAnswersRequests()
 {
     AntennaGeniusModel model;
@@ -552,6 +705,8 @@ int main(int argc, char** argv)
     testRepliesThatCannotBeTrusted();
     testWhatTheDeviceReports();
     testCloseDuringApply();
+    testSettingsFile();
+    testAutoModeNamesItsSource();
     testLostLinkAnswersRequests();
     if (failures == 0) {
         std::puts("antenna_genius_setup_test: all checks passed");

@@ -8136,6 +8136,16 @@ add_test(NAME antenna_genius_setup_test COMMAND antenna_genius_setup_test)
 set_tests_properties(antenna_genius_setup_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
+# The 4O3A utility's settings file: parser bounds and exact output; no socket.
+add_executable(antenna_genius_settings_file_test
+    tests/antenna_genius_settings_file_test.cpp
+    src/models/AntennaGeniusSettingsFile.cpp)
+target_include_directories(antenna_genius_settings_file_test PRIVATE src)
+target_compile_definitions(antenna_genius_settings_file_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(antenna_genius_settings_file_test PRIVATE Qt6::Core)
+add_test(NAME antenna_genius_settings_file_test COMMAND antenna_genius_settings_file_test)
+
 # Production Keychain adapter with an in-memory job double; no OS vault or socket.
 add_executable(peripheral_auth_keychain_test
     tests/peripheral_auth_keychain_test.cpp
