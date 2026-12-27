@@ -1875,7 +1875,7 @@ FLEX-8400, fw 4.3.19.42208, with a Windows and a Linux computer.
   connection had moved the requests away by setting our waveform's `udpport`. The next over, with the
   port put back, was normal.
 
-**Any client that connects or disconnects during an over disturbs it, with or without `RAD2`.** The
+**Any client that connects or disconnects during a `RAD2` over disturbs it**, whether or not it uses `RAD2`. The
 radio is slower to return to receive, and forward power dips. In ten further 4 s overs, two for each
 case:
 
