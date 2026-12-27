@@ -124,6 +124,8 @@ bool DigitalVoiceModeRegistry::transferSlice(
     {
         QMutexLocker locker(&m_mutex);
         if (!m_activeModes.contains(id)) {
+            locker.unlock();
+            emit inactiveModeRequested(id);
             if (error) {
                 *error = QStringLiteral("The requested digital-voice mode is not running");
             }

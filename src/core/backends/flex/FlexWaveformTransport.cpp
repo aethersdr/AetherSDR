@@ -56,6 +56,8 @@ FlexWaveformTransport::FlexWaveformTransport(QObject* parent)
             this, &FlexWaveformTransport::onRegistered);
     connect(d->provider, &FlexWaveformProvider::failed,
             this, &FlexWaveformTransport::failed);
+    connect(d->provider, &FlexWaveformProvider::yielded,
+            this, &FlexWaveformTransport::yielded);
 
     // RX is a straight relay: the stream has already handled framing and the
     // X2 conjugation, so there is nothing left for the transport to do to it.

@@ -536,8 +536,8 @@ void MainWindow::onRadeV2ReceivingData(bool receiving)
     m_radeV2NoDataMessage = m_radioModel.sessionOverTailscale()
         ? tr("RAD2 isn't receiving: no data is arriving from the radio. AetherSDR's Tailscale "
              "service inside the radio doesn't carry RAD2.")
-        : tr("RAD2 isn't receiving: no data is arriving from the radio. A firewall or VPN may be "
-             "blocking it.");
+        : tr("RAD2 isn't receiving: no data is arriving from the radio. A firewall, a VPN "
+             "or another program providing RAD2 may be the cause.");
     statusBar()->showMessage(m_radeV2NoDataMessage);
 }
 

@@ -1585,11 +1585,20 @@ void MainWindow::wireRadioModel()
             }
         });
         connect(m_radeV2.get(), &RadeV2Controller::unavailable, this, [this](const QString& reason) {
-            // Another client holding the name is the likely cause, but the radio's
-            // reply for that has not been measured, so it is not stated as fact.
             statusBar()->showMessage(
-                tr("RAD2 is not available: another client may already be providing it "
-                   "on this radio (%1). Reconnect to try again.").arg(reason), 15000);
+                tr("RAD2 is not available: the radio did not accept it (%1). Reconnect to try "
+                   "again.").arg(reason), 15000);
+        });
+        connect(m_radeV2.get(), &RadeV2Controller::providedElsewhere, this, [this](bool elsewhere) {
+            statusBar()->showMessage(elsewhere
+                ? tr("RAD2 is in use by another program on this radio. It becomes available here "
+                     "when that program disconnects.")
+                : tr("RAD2 is available."), 15000);
+        });
+        connect(m_radeV2.get(), &RadeV2Controller::overNotClocked, this, [this] {
+            statusBar()->showMessage(
+                tr("RAD2 stopped transmitting: the radio isn't asking for audio. Another program "
+                   "on this radio may be providing RAD2. Reconnect to try again."), 15000);
         });
     }
     m_radeV2->setAudioEngine(m_audio);

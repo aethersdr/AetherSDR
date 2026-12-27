@@ -41,7 +41,9 @@ public:
 
     void setAudioEngine(AudioEngine* audio);
 
-    // What RAD2 asks the radio to host. Built from the registry's RAD2 entry.
+    // What RAD2 asks the radio to host. Built from the registry's RAD2 entry. The
+    // name is the registry's plus a random tag, new on every call: the radio applies
+    // settings by name, to whichever client registered it first.
     static WaveformSpec waveformSpec();
 
     // On connect: register the waveform, so the radio offers RAD2 in every
@@ -58,11 +60,19 @@ public:
 
     int sliceId() const { return m_sliceId; }
     bool isRegistered() const { return m_registered; }
+    const QString& waveformName() const { return m_waveformName; }
 
 signals:
     // The radio would not register the waveform, so RAD2 is not offered on this
     // connection. Not sent when the connection simply ended.
     void unavailable(const QString& reason);
+
+    // Another client provides RAD2, so it is not available here (true; again each time
+    // a slice is refused it), or that client has gone and it is (false).
+    void providedElsewhere(bool elsewhere);
+
+    // An over was stopped because the radio did not ask for its audio.
+    void overNotClocked();
 
     // The codec is running on sliceId. Fired before the raw-mic tap is enabled,
     // so the GUI can start mic capture first.
@@ -89,6 +99,8 @@ private:
     void request(WaveformSessionRequest::Action action, const QString& reason = {});
     void updateTxRouting();
     void checkReceiving();
+    void checkTxClock();
+    void leaveForeignRad2();
     void beginOver();
     void holdUnkey();
     void onReadyToUnkey();
@@ -99,7 +111,7 @@ private:
     void applyTxCallsign();
 
     RadioModel& m_radio;
-    const QString m_waveformName;
+    QString m_waveformName;  // of the current registration
     QPointer<AudioEngine> m_audio;
 
     RADEV2Engine* m_engine{nullptr};  // lives on m_thread; deleted when it finishes
@@ -107,6 +119,7 @@ private:
     int m_sliceId{-1};
     bool m_registering{false};
     bool m_registered{false};
+    bool m_elsewhere{false};  // another client provides RAD2; the session waits
     bool m_ownsTx{false};  // the RAD2 slice is the TX slice
     bool m_txActive{false};
     bool m_radioKeyed{false};  // the radio has reported TRANSMITTING for this over
@@ -118,6 +131,11 @@ private:
     // that never says so.
     QTimer m_unkeyDeadline;
     std::optional<TxCoordinator::Producer> m_producer;
+
+    // Runs from the keying to the unkey, while the radio's clock drives the over.
+    QTimer m_txClockWatch{this};
+    bool m_txClockSeen{false};
+    int m_txClockMisses{0};
 
     // Runs while the codec does. Each period is one receive window.
     QTimer m_receiveWindow{this};

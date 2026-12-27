@@ -11,6 +11,7 @@
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 
+#include <QRandomGenerator>
 #include <QThread>
 
 #include <utility>
@@ -24,6 +25,11 @@ constexpr auto kRad2 = "RAD2";
 constexpr int kUnkeyDeadlineMs = 750;
 // Packets come 187 times a second, but the first second of a stream is dropped.
 constexpr int kReceiveWindowMs = 5000;
+// The radio asks for audio every 5.3 ms while it is keyed. Counted in checks and not
+// in time: after a stall of this thread, the first check comes before the packets
+// that waited.
+constexpr int kTxClockCheckMs = 250;
+constexpr int kTxClockMisses = 4;
 // The filter a FLEX-8400 gives a slice it creates in RAD2. It applies the registered
 // rx_filter only when a slice changes to the mode.
 constexpr int kCreatedFilterLowHz = 0;
@@ -31,7 +37,7 @@ constexpr int kCreatedFilterHighHz = 3000;
 }
 
 RadeV2Controller::RadeV2Controller(RadioModel& radio, QObject* parent)
-    : QObject(parent), m_radio(radio), m_waveformName(waveformSpec().name)
+    : QObject(parent), m_radio(radio)
 {
     m_unkeyDeadline.setSingleShot(true);
     m_unkeyDeadline.setInterval(kUnkeyDeadlineMs);
@@ -43,6 +49,13 @@ RadeV2Controller::RadeV2Controller(RadioModel& radio, QObject* parent)
     m_receiveWindow.setObjectName(QStringLiteral("rad2ReceiveWindow"));
     m_receiveWindow.setInterval(kReceiveWindowMs);
     connect(&m_receiveWindow, &QTimer::timeout, this, &RadeV2Controller::checkReceiving);
+    m_txClockWatch.setInterval(kTxClockCheckMs);
+    connect(&m_txClockWatch, &QTimer::timeout, this, &RadeV2Controller::checkTxClock);
+    // Said again when the operator asks for it: the first message is long gone.
+    connect(&DigitalVoiceModeRegistry::instance(), &DigitalVoiceModeRegistry::inactiveModeRequested,
+            this, [this](DigitalVoiceModeId id) {
+        if (m_elsewhere && id == DigitalVoiceModeId::RadeV2) { emit providedElsewhere(true); }
+    });
     connect(&m_radio, &RadioModel::waveformSessionEvent, this, &RadeV2Controller::onSessionEvent);
     connect(&m_radio, &RadioModel::waveformRxBlock, this, [this](const WaveformRxBlock& block) {
         if (!m_engine || block.name != m_waveformName) { return; }
@@ -58,6 +71,7 @@ RadeV2Controller::RadeV2Controller(RadioModel& radio, QObject* parent)
     connect(&m_radio, &RadioModel::waveformTxClock, this,
             [this](const QString& name, int samples, bool synthesized) {
         if (!m_engine || name != m_waveformName) { return; }
+        m_txClockSeen = m_txClockSeen || !synthesized;
         RADEV2Engine* engine = m_engine;
         QMetaObject::invokeMethod(engine, [engine, samples, synthesized] {
             engine->onTxClockTick(samples, synthesized);
@@ -92,7 +106,8 @@ WaveformSpec RadeV2Controller::waveformSpec()
     const DigitalVoiceModeDescriptor& mode =
         DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::RadeV2);
     WaveformSpec spec;
-    spec.name = mode.waveformName;
+    spec.name = QStringLiteral("%1-%2").arg(mode.waveformName)
+                    .arg(QRandomGenerator::system()->bounded(0x100000), 5, 16, QLatin1Char('0'));
     spec.radioMode = mode.radioMode;
     spec.underlyingMode = mode.underlyingMode;
     spec.version = QStringLiteral("0.0.1");
@@ -105,11 +120,12 @@ WaveformSpec RadeV2Controller::waveformSpec()
 
 void RadeV2Controller::ensureRegistered()
 {
-    if (m_registered || m_registering || !m_radio.isConnected()
+    if (m_registered || m_registering || m_elsewhere || !m_radio.isConnected()
         || !m_radio.backendCapabilities().waveformHost.has_value()) {
         return;
     }
     const WaveformSpec spec = waveformSpec();
+    m_waveformName = spec.name;
     m_registering = true;
     const ReceiveDispatch dispatched = m_radio.requestWaveformSession(
         {WaveformSessionRequest::Action::Open, spec.name, spec, {}}, this,
@@ -129,11 +145,12 @@ void RadeV2Controller::ensureRegistered()
 void RadeV2Controller::teardown()
 {
     deactivate();
-    if (m_registered || m_registering) {
+    if (m_registered || m_registering || m_elsewhere) {
         request(WaveformSessionRequest::Action::Close);
     }
     m_registered = false;
     m_registering = false;
+    m_elsewhere = false;
     // Release the registry claim taken on registration, or the next session,
     // and any other digital-voice mode, finds RAD2 still holding it.
     DigitalVoiceModeRegistry::instance().deactivateMode(DigitalVoiceModeId::RadeV2);
@@ -151,6 +168,7 @@ void RadeV2Controller::onSessionEvent(const WaveformSessionEvent& event)
     switch (event.kind) {
     case Kind::Opened: {
         m_registered = true;
+        if (std::exchange(m_elsewhere, false)) { emit providedElsewhere(false); }
         // Registering with the radio is only half of it. SliceModel::setMode()
         // resolves RAD2 through the registry and refuses unless the mode is
         // running; refused, it returns early, so the mode combo shows RAD2
@@ -178,8 +196,18 @@ void RadeV2Controller::onSessionEvent(const WaveformSessionEvent& event)
     case Kind::Failed:
         qCWarning(lcRade) << "RAD2 waveform failed —" << event.message;
         break;
+    case Kind::Yielded:
+        qCInfo(lcRade) << "another client already provides RAD2 on this radio; waiting for it";
+        m_registered = false;
+        m_elsewhere = true;
+        if (m_txActive) { m_radio.cancelLocalTransmit(); }
+        deactivate();
+        leaveForeignRad2();
+        emit providedElsewhere(true);
+        break;
     case Kind::Closed:
         m_registered = false;
+        m_elsewhere = false;
         deactivate();
         DigitalVoiceModeRegistry::instance().deactivateMode(DigitalVoiceModeId::RadeV2);
         break;
@@ -192,8 +220,33 @@ void RadeV2Controller::onSessionEvent(const WaveformSessionEvent& event)
     }
 }
 
+// A slice of ours in another client's RAD2 sends it our receive audio, mixed into its
+// own on one stream, and would ask it for our transmit audio.
+void RadeV2Controller::leaveForeignRad2()
+{
+    DigitalVoiceModeRegistry& registry = DigitalVoiceModeRegistry::instance();
+    const std::optional<DigitalVoiceSliceClaim> claim =
+        registry.deactivateMode(DigitalVoiceModeId::RadeV2);
+    const QList<SliceModel*> slices = m_radio.slices();
+    for (SliceModel* slice : slices) {
+        if (slice->mode().compare(QLatin1String(kRad2), Qt::CaseInsensitive) != 0) { continue; }
+        const bool claimed = claim && claim->sliceId == slice->sliceId()
+            && !claim->previousMode.isEmpty();
+        slice->setMode(claimed ? claim->previousMode
+                               : DigitalVoiceModeRegistry::descriptor(
+                                     DigitalVoiceModeId::RadeV2).underlyingMode);
+    }
+}
+
 void RadeV2Controller::activate(int sliceId)
 {
+    if (m_elsewhere) {
+        // From inside the report that put the slice there, so not at once.
+        QMetaObject::invokeMethod(this, [this] {
+            if (m_elsewhere) { leaveForeignRad2(); }
+        }, Qt::QueuedConnection);
+        return;
+    }
     if (m_sliceId == sliceId && m_engine) { return; }
     if (m_sliceId >= 0 && m_sliceId != sliceId) { deactivate(); }
 
@@ -312,6 +365,11 @@ void RadeV2Controller::activate(int sliceId)
         if (!m_txActive) { return; }
         if (state == QLatin1String("TRANSMITTING")) {
             m_radioKeyed = true;
+            if (!m_txClockWatch.isActive()) {
+                m_txClockSeen = false;
+                m_txClockMisses = 0;
+                m_txClockWatch.start();
+            }
         } else if (m_radioKeyed && state == QLatin1String("UNKEY_REQUESTED")) {
             // Before TRANSMITTING, the report belongs to the previous over.
             cancelOver(QStringLiteral("the radio is unkeying"));
@@ -358,6 +416,27 @@ void RadeV2Controller::checkReceiving()
                           << m_receiveWindow.interval() << "ms";
     }
     emit receivingData(false);
+}
+
+// The radio sends transmit audio requests only to the client it takes for RAD2's
+// provider. Without them the carrier is up with nothing on it.
+void RadeV2Controller::checkTxClock()
+{
+    if (!m_txActive || m_unkeyPending || tuning()) {
+        m_txClockWatch.stop();
+        return;
+    }
+    if (std::exchange(m_txClockSeen, false)) {
+        m_txClockMisses = 0;
+        return;
+    }
+    if (++m_txClockMisses < kTxClockMisses) { return; }
+    m_txClockWatch.stop();
+    qCWarning(lcRade) << "RAD2 is keyed but the radio has asked for no audio in"
+                      << kTxClockCheckMs * kTxClockMisses << "ms; unkeying";
+    // cancelOver() follows from the unkey this reports.
+    m_radio.cancelLocalTransmit();
+    emit overNotClocked();
 }
 
 // Follows the TX slice. The operator can transmit on another slice while RAD2

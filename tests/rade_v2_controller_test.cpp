@@ -53,7 +53,9 @@ public:
     QList<Action> actions;
     bool refuseOpen{false};
     bool holdOpen{false};  // the radio has not answered the registration yet
-    void answerOpen() { report(RadeV2Controller::waveformSpec().name, WaveformSessionEvent::Kind::Opened); }
+    QString opened;  // the name it was asked to host
+    void answerOpen() { report(opened, WaveformSessionEvent::Kind::Opened); }
+    void yield() { report(opened, WaveformSessionEvent::Kind::Yielded); }
 
     RadioCapabilities capabilities() const override
     {
@@ -80,6 +82,7 @@ public:
                                            const RadioControlFence&) override
     {
         actions << request.action;
+        if (request.action == Action::Open) { opened = request.name; }
         if (refuseOpen && request.action == Action::Open) {
             if (completion) {
                 completion({RadioControlReply::Kind::Failed, -1, QStringLiteral("refused")});
@@ -197,7 +200,7 @@ struct Bench {
     void sendRx()
     {
         emit backend->waveformRxBlock(
-            {RadeV2Controller::waveformSpec().name,
+            {backend->opened,
              std::vector<std::complex<float>>(128, {0.0f, 0.0f})});
     }
     // The five-second window, ended by hand.
@@ -227,7 +230,7 @@ private slots:
         QVERIFY2(b.keyed(), "PTT dropped before the end-of-over could go out");
         QTRY_COMPARE(b.count(Action::EndTx), 1);
         // The tail leaves on the host's clock.
-        const QString name = RadeV2Controller::waveformSpec().name;
+        const QString name = b.backend->opened;
         for (int i = 0; i < 2000 && b.keyed(); ++i) {
             emit b.backend->waveformTxClock(name, 128, true);
             QCoreApplication::processEvents();
@@ -536,6 +539,79 @@ private slots:
         b.controller->activate(0);
         b.controller->deactivate();
         QCOMPARE(taken.count(), 3);
+    }
+
+    // The radio applies `waveform set` and `remove` to the first waveform with the name.
+    void everyRegistrationHasItsOwnName()
+    {
+        Bench b;
+        const QString first = b.backend->opened;
+        b.controller->teardown();
+        b.controller->ensureRegistered();
+        QVERIFY(first.startsWith(QStringLiteral("AetherRADEv2-")));
+        QVERIFY(first.size() <= 19);
+        QVERIFY(b.backend->opened != first);
+    }
+
+    void rad2InAnotherProgramIsLeft()
+    {
+        Bench b;
+        QSignalSpy elsewhere(b.controller.get(), &RadeV2Controller::providedElsewhere);
+        b.key();
+        QVERIFY(b.keyed());
+        b.backend->yield();
+        QVERIFY(!b.keyed());
+        QCOMPARE(elsewhere.count(), 1);
+        QCOMPARE(elsewhere.at(0).at(0).toBool(), true);
+        QVERIFY(!b.controller->isRegistered());
+        QCOMPARE(b.controller->sliceId(), -1);
+        QVERIFY(b.radio.slice(0)->mode() != QLatin1String("RAD2"));
+        b.radio.slice(1)->setMode(QStringLiteral("RAD2"));
+        QVERIFY(b.radio.slice(1)->mode() != QLatin1String("RAD2"));
+        QCOMPARE(elsewhere.count(), 2);  // the operator asked, so it says so again
+        QCOMPARE(elsewhere.at(1).at(0).toBool(), true);
+
+        // The radio puts a slice there all the same.
+        b.reportMode(1, "RAD2", 0, 3000);
+        QTRY_COMPARE(b.radio.slice(1)->mode(), QStringLiteral("DIGU"));
+
+        b.backend->answerOpen();
+        QCOMPARE(elsewhere.count(), 3);
+        QCOMPARE(elsewhere.at(2).at(0).toBool(), false);
+        QVERIFY(b.controller->isRegistered());
+        b.reportMode(0, "RAD2", 800, 2200);
+        QCOMPARE(b.controller->sliceId(), 0);
+    }
+
+    // The carrier is up and the radio asks somebody else, or nobody, for the audio.
+    void anOverTheRadioDoesNotClockIsStopped()
+    {
+        Bench b;
+        QSignalSpy stopped(b.controller.get(), &RadeV2Controller::overNotClocked);
+        b.key();
+        b.interlock("TRANSMITTING");
+        QTRY_VERIFY_WITH_TIMEOUT(!b.keyed(), 3000);
+        QCOMPARE(stopped.count(), 1);
+        QCOMPARE(b.count(Action::EndTx), 0);
+    }
+    void anOverTheRadioClocksIsNotStopped()
+    {
+        Bench b;
+        QSignalSpy stopped(b.controller.get(), &RadeV2Controller::overNotClocked);
+        bool synthesized = false;
+        QTimer clock;
+        connect(&clock, &QTimer::timeout, &b.radio, [&] {
+            emit b.backend->waveformTxClock(b.backend->opened, 128, synthesized);
+        });
+        clock.start(50);
+        b.key();
+        b.interlock("TRANSMITTING");
+        QTest::qWait(1600);
+        QVERIFY(b.keyed());
+        QCOMPARE(stopped.count(), 0);
+        synthesized = true;  // our own clock does not count
+        QTRY_COMPARE_WITH_TIMEOUT(stopped.count(), 1, 3000);
+        QVERIFY(!b.keyed());
     }
 
     void aRefusedRegistrationIsReported()

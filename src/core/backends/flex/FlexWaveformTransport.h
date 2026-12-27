@@ -126,6 +126,8 @@ signals:
     // Registered, streams bound, ready to carry traffic.
     void ready();
     void failed(const QString& reason);
+    // Another client provides the mode; ready() follows if it leaves.
+    void yielded();
 
     // ─── transport → codec ─────────────────────────────────────────────────
     // Demodulated passband, already deconjugated (§7.1 X2).

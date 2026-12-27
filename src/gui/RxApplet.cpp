@@ -541,7 +541,14 @@ void RxApplet::buildUI()
             // entry in m_modeCombo — it is toggled from the VFO-flag WFM
             // button — so there is no "turn WFM on" branch here.)
             emit wfmActivated(false, m_slice ? m_slice->sliceId() : -1);
-            if (m_slice) m_slice->setMode(mode);
+            if (!m_slice) { return; }
+            m_slice->setMode(mode);
+            // Refused (RAD2 while another program provides it): show what it is in.
+            const int actual = m_modeCombo->findText(m_slice->mode());
+            if (m_slice->mode() != mode && actual >= 0) {
+                QSignalBlocker sb(m_modeCombo);
+                m_modeCombo->setCurrentIndex(actual);
+            }
         });
         m_freqRow->addWidget(m_modeCombo);
 

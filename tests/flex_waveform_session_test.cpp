@@ -54,6 +54,7 @@ struct FakeRadio {
     int createCode = 0;
     bool holdCreate = false;
     FlexBackend::CommandReply heldCreate;
+    std::function<void()> beforeCreateReply;  // what the radio reports first
     QString refuseStep;  // the `waveform set` containing this is rejected
 
     std::function<bool(const QString&, FlexBackend::CommandReply)> sink()
@@ -62,6 +63,7 @@ struct FakeRadio {
             log.append(command);
             if (!reply) { return true; }
             if (command.startsWith(QLatin1String("waveform create"))) {
+                if (beforeCreateReply) { beforeCreateReply(); }
                 if (holdCreate) {
                     heldCreate = reply;
                 } else {
@@ -82,8 +84,17 @@ std::unique_ptr<FlexBackend> makeBackend(FakeRadio& radio)
     auto backend = std::make_unique<FlexBackend>();
     backend->setCommandSinkForTest(radio.sink());
     backend->setWaveformRadioAddressForTest(QHostAddress::LocalHost);
-    backend->setWaveformCreateRetryForTest(0, 0);
+    backend->setWaveformContestTimingForTest(20, 1);
     return backend;
+}
+
+// A slice status as the radio sends it, repeats included.
+void listModes(FlexBackend& backend, const char* modes)
+{
+    SliceObservation slice;
+    slice.sliceId = 0;
+    slice.reportedModeList = QString::fromLatin1(modes);
+    emit backend.sliceObserved(slice);
 }
 
 QList<WaveformSessionEvent::Kind> kinds(const QSignalSpy& spy)
@@ -205,57 +216,127 @@ private slots:
         QCOMPARE(backend->requestWaveformSession(open()), ReceiveDispatch::Dispatched);
     }
 
-    // After a dropped connection the radio may still hold our old registration.
-    void aRefusedNameIsRetriedUntilItIsFree()
+    // One program provides a mode. The radio registers a second one too, but sends it
+    // nothing, and says so only by listing the mode twice.
+    void aModeAnotherClientProvidesIsLeftToIt()
     {
         FakeRadio radio;
-        radio.createCode = 0x50000016;
         auto backend = makeBackend(radio);
-        backend->setWaveformCreateRetryForTest(1000, 1);
         QSignalSpy events(backend.get(), &IRadioBackend::waveformSessionEvent);
+        using Kind = WaveformSessionEvent::Kind;
         QCOMPARE(backend->requestWaveformSession(open()), ReceiveDispatch::Dispatched);
-        QTRY_VERIFY(radio.creates() >= 3);
-        QCOMPARE(events.count(), 0);
+        QCOMPARE(kinds(events), QList<Kind>{Kind::Opened});
+        listModes(*backend, "USB,RAD2,RAD2");
+        QCOMPARE(kinds(events), (QList<Kind>{Kind::Opened, Kind::Yielded}));
+        QCOMPARE(radio.removes(), 1);
 
-        radio.createCode = 0;
-        QTRY_COMPARE(kinds(events),
-                     QList<WaveformSessionEvent::Kind>{WaveformSessionEvent::Kind::Opened});
-        QCOMPARE(radio.removes(), 0);
+        // It tries again, in case both withdrew, and says nothing about it. The count
+        // from before is still reported after our remove, and is not the answer.
+        listModes(*backend, "USB,RAD2,RAD2");
+        listModes(*backend, "USB,RAD2");
+        for (int attempt = 2; attempt <= 4; ++attempt) {
+            QTRY_COMPARE(radio.creates(), attempt);
+            listModes(*backend, "USB,RAD2,RAD2");
+            QCOMPARE(radio.removes(), attempt);
+        }
+        QTest::qWait(300);
+        QCOMPARE(radio.creates(), 4);
+        QCOMPARE(events.count(), 2);
+
+        // The other client leaves: the radio lists the mode no more.
+        listModes(*backend, "USB");
+        QTRY_COMPARE(radio.creates(), 5);
+        QCOMPARE(events.count(), 2);
+        listModes(*backend, "USB,RAD2");
+        QTRY_COMPARE(kinds(events), (QList<Kind>{Kind::Opened, Kind::Yielded, Kind::Opened}));
+        QCOMPARE(radio.removes(), 4);
     }
 
-    void retriesRunOut()
+    // As the radio does it: the lists that count a create come before its reply.
+    void theCountIsReadFromBeforeTheReply()
     {
         FakeRadio radio;
-        radio.createCode = 0x50000016;
         auto backend = makeBackend(radio);
-        backend->setWaveformCreateRetryForTest(2, 1);
+        QSignalSpy events(backend.get(), &IRadioBackend::waveformSessionEvent);
+        using Kind = WaveformSessionEvent::Kind;
+        radio.beforeCreateReply = [&] { listModes(*backend, "USB,RAD2,RAD2"); };
         std::optional<RadioControlReply> answer;
         QCOMPARE(backend->requestWaveformSession(open(), [&](const RadioControlReply& r) { answer = r; }),
                  ReceiveDispatch::Dispatched);
-        QTRY_VERIFY(answer.has_value());
-        QCOMPARE(answer->kind, RadioControlReply::Kind::Failed);
-        QVERIFY(answer->message.contains(QStringLiteral("0x50000016")));
-        QCOMPARE(radio.creates(), 3);
-        QCOMPARE(radio.removes(), 0);
+        QVERIFY2(answer && answer->kind == RadioControlReply::Kind::Accepted,
+                 "left to time out, which reads as a refusal by the radio");
+        QCOMPARE(radio.log.size(), 2);  // no `waveform set` in between
+        QCOMPARE(radio.removes(), 1);
+        QTRY_COMPARE(radio.creates(), 4);
+        QTRY_COMPARE(radio.removes(), 4);
+
+        radio.beforeCreateReply = [&] { listModes(*backend, "USB,RAD2"); };
+        listModes(*backend, "USB");
+        QTRY_COMPARE(kinds(events), (QList<Kind>{Kind::Yielded, Kind::Opened}));
+        QCOMPARE(radio.removes(), 4);
     }
 
-    void closingStopsTheRetries()
+    void twoClientsThatBothWithdrewTryAgain()
     {
         FakeRadio radio;
-        radio.createCode = 0x50000016;
         auto backend = makeBackend(radio);
-        backend->setWaveformCreateRetryForTest(1000, 1);
+        QSignalSpy events(backend.get(), &IRadioBackend::waveformSessionEvent);
+        using Kind = WaveformSessionEvent::Kind;
         QCOMPARE(backend->requestWaveformSession(open()), ReceiveDispatch::Dispatched);
-        QTRY_VERIFY(radio.creates() >= 2);
-        QCOMPARE(backend->requestWaveformSession(step(WaveformSessionRequest::Action::Close)),
-                 ReceiveDispatch::Dispatched);
-        const int sent = radio.creates();
-        QTest::qWait(50);
-        QCOMPARE(radio.creates(), sent);
-        QCOMPARE(radio.removes(), 0);
+        listModes(*backend, "USB,RAD2,RAD2");
+        QTRY_COMPARE(radio.creates(), 2);
+        listModes(*backend, "USB,RAD2");
+        QTRY_COMPARE(kinds(events), (QList<Kind>{Kind::Opened, Kind::Yielded, Kind::Opened}));
     }
 
-    // Left behind, it would refuse our own next attempt.
+    void theFirstProviderStays()
+    {
+        FakeRadio radio;
+        auto backend = makeBackend(radio);
+        QSignalSpy events(backend.get(), &IRadioBackend::waveformSessionEvent);
+        QCOMPARE(backend->requestWaveformSession(open()), ReceiveDispatch::Dispatched);
+        listModes(*backend, "USB,RAD2");
+        QTest::qWait(100);  // past the settle time
+        listModes(*backend, "USB,RAD2,RAD2");
+        listModes(*backend, "USB,RAD2");
+        QCOMPARE(radio.removes(), 0);
+        QCOMPARE(events.count(), 1);
+    }
+
+    void closingEndsTheWait()
+    {
+        FakeRadio radio;
+        auto backend = makeBackend(radio);
+        QCOMPARE(backend->requestWaveformSession(open()), ReceiveDispatch::Dispatched);
+        listModes(*backend, "USB,RAD2,RAD2");
+        QCOMPARE(backend->requestWaveformSession(step(WaveformSessionRequest::Action::Close)),
+                 ReceiveDispatch::Dispatched);
+        listModes(*backend, "USB");
+        QTest::qWait(300);
+        QCOMPARE(radio.creates(), 1);
+        QCOMPARE(radio.removes(), 1);
+    }
+
+    // A FLEX-8400 cuts a longer name to 19 characters, cannot find it again to remove
+    // it, and keeps it after the client has gone.
+    void aNameTheRadioWouldCutIsNotSent()
+    {
+        FakeRadio radio;
+        auto backend = makeBackend(radio);
+        WaveformSpec spec = rad2();
+        spec.name = QString(20, QLatin1Char('a'));
+        std::optional<RadioControlReply> answer;
+        QCOMPARE(backend->requestWaveformSession(open(spec),
+                                                 [&](const RadioControlReply& r) { answer = r; }),
+                 ReceiveDispatch::Dispatched);
+        QVERIFY(answer && answer->kind == RadioControlReply::Kind::Failed);
+        QVERIFY(radio.log.isEmpty());
+        spec.name.chop(1);
+        QCOMPARE(backend->requestWaveformSession(open(spec)), ReceiveDispatch::Dispatched);
+        QCOMPARE(radio.creates(), 1);
+    }
+
+    // Left behind, the radio would go on offering the mode with nobody behind it.
     void aHalfFinishedRegistrationIsTakenBack()
     {
         FakeRadio radio;

@@ -63,10 +63,17 @@ ReceiveDispatch FlexBackend::requestWaveformSession(const WaveformSessionRequest
                 }
             });
         transport->setRadioAddress(radio);
-        if (m_waveformCreateRetryForTest) {
-            transport->provider()->setCreateRetry(m_waveformCreateRetryForTest->first,
-                                                  m_waveformCreateRetryForTest->second);
+        if (m_waveformContestTimingForTest) {
+            transport->provider()->setContestTimingForTest(m_waveformContestTimingForTest->first,
+                                                           m_waveformContestTimingForTest->second);
         }
+        connect(this, &IRadioBackend::sliceObserved, transport,
+                [transport](const SliceObservation& slice) {
+            if (slice.reportedModeList) {
+                transport->provider()->onModeOffers(
+                    slice.reportedModeList->split(QLatin1Char(','), Qt::SkipEmptyParts));
+            }
+        });
 
         connect(transport, &FlexWaveformTransport::ready, this, [this, name] {
             if (const auto done = std::exchange(m_waveformOpenCompletion, {})) {
@@ -82,6 +89,15 @@ ReceiveDispatch FlexBackend::requestWaveformSession(const WaveformSessionRequest
             emit waveformSessionEvent({name, WaveformSessionEvent::Kind::Failed,
                                        WaveformTxState::Idle, reason});
             closeWaveformSession(reason);
+        });
+        connect(transport, &FlexWaveformTransport::yielded, this, [this, name] {
+            // The session is open and waits. Left unanswered, the request times out and
+            // is reported as a refusal.
+            if (const auto done = std::exchange(m_waveformOpenCompletion, {})) {
+                done({RadioControlReply::Kind::Accepted, 0, {}});
+            }
+            emit waveformSessionEvent({name, WaveformSessionEvent::Kind::Yielded,
+                                       WaveformTxState::Idle, {}});
         });
         connect(transport, &FlexWaveformTransport::rxPassband, this,
                 [this, name](const std::vector<std::complex<float>>& block) {

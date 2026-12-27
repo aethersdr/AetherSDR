@@ -16,7 +16,7 @@ namespace AetherSDR {
 // capabilities().waveformHost; IRadioBackend::requestWaveformSession opens and
 // drives one.
 struct WaveformSpec {
-    QString name;            // the radio's handle for the waveform
+    QString name;            // the radio's handle; no other client may be using it
     QString radioMode;       // the mode the radio offers, e.g. "RAD2"
     QString underlyingMode;  // the radio mode it rides on, e.g. "DIGU"
     QString version;
@@ -95,6 +95,7 @@ struct WaveformSessionEvent {
     enum class Kind {
         Opened,          // registered; the radio offers radioMode
         Failed,          // registration or the streams failed; message says why
+        Yielded,         // another client provides radioMode; Opened follows if it leaves
         Closed,          // unregistered, or the session ended
         TxStateChanged,  // txState holds the new state
         ReadyToUnkey,    // the tail is out (or there was none): PTT may drop

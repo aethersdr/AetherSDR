@@ -2946,8 +2946,15 @@ void VfoWidget::buildTabContent()
                 this, [this](int) {
             if (m_modeCombo->signalsBlocked()) return;
             QString mode = m_modeCombo->currentText();
-            if (!m_updatingFromModel && m_slice)
+            if (!m_updatingFromModel && m_slice) {
                 m_slice->setMode(mode);
+                // Refused (RAD2 while another program provides it): show what it is in.
+                const int actual = m_modeCombo->findText(m_slice->mode());
+                if (m_slice->mode() != mode && actual >= 0) {
+                    QSignalBlocker sb(m_modeCombo);
+                    m_modeCombo->setCurrentIndex(actual);
+                }
+            }
         });
 
         // Top row: dropdown + 3 configurable quick-mode buttons
@@ -2982,7 +2989,11 @@ void VfoWidget::buildTabContent()
                 } else if (assign == "DIG") {
                     m_slice->setMode(m_slice->mode() == "DIGU" ? "DIGL" : "DIGU");
                 } else if (!digitalVoiceModeSelectable(assign)) {
-                    // The slice would refuse it; do not leave the button lit.
+                    // The slice refuses it; do not leave the button lit. Asked all the
+                    // same for a mode of our own, because the refusal says why.
+                    if (DigitalVoiceModeRegistry::modeForRadioMode(assign)) {
+                        m_slice->setMode(assign);
+                    }
                     updateQuickModeButtons();
                 } else {
                     m_slice->setMode(assign);

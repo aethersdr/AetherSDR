@@ -31,6 +31,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QtGlobal>
 
 #include "core/backends/WaveformSession.h"
@@ -114,15 +115,31 @@ public:
     // listener. Registering with a port nothing is listening on is legal and is
     // exactly what the control-plane-only tests do.
     //
-    // Waveform names are radio-wide, so the name may belong to another client.
-    // Registration never removes it: only a registration this object made is
-    // ever removed. A refused create is retried for a short while, because after
-    // a dropped connection the name can still be held by our own old session.
+    // Names are radio-wide and `waveform set` and `remove` act on the first
+    // waveform that has the name, so the caller must bring one that no other
+    // client uses: with a shared name, our udpport would redirect the other's data
+    // to us (measured on a FLEX-8400, fw 4.3.19).
+    //
+    // One client provides a mode. The radio accepts further registrations of it,
+    // but sends every slice in the mode to the first. See onModeOffers().
     void registerWaveform(const WaveformSpec& spec, quint16 udpPort);
     void removeWaveform();
 
-    // How often a refused create is tried again, and how far apart.
-    void setCreateRetry(int retries, int intervalMs);
+    // The radio stores no more, keeps what it cut off past the end of the
+    // connection, and does not find the full name again to remove it.
+    static constexpr int kMaxNameChars = 19;
+
+    // A slice's mode list as the radio sent it, repeats included: one entry per
+    // registration of a mode, and nothing about whose. The radio sends it for
+    // every slice after a create and when a client leaves, but not after a remove.
+    //
+    // More than one entry right after our create means that another client was there
+    // first: ours is withdrawn, yielded() is sent, and registration is tried again
+    // when the list no longer has the mode; registered() then follows. It has to be a
+    // new one: made in second place, it gets no data even after the first has gone.
+    // Once ours was the only entry it stays, and a later client withdraws.
+    void onModeOffers(const QStringList& modeList);
+    void setContestTimingForTest(int settleMs, int attemptScalePercent);
 
     bool isRegistered() const;
     const WaveformStreams& streams() const;
@@ -132,10 +149,18 @@ signals:
     // thread; connect queued if the receiver lives elsewhere.
     void registered(const WaveformStreams& streams);
     void unregistered();
+    // Another client provides the mode. Still waiting for it; removeWaveform() ends that.
+    void yielded();
     void failed(const QString& reason);
 
 private:
-    void sendCreate();
+    void beginAttempt();
+    void scheduleAttempt(int minMs, int maxMs);
+    void judgeOffers(int offers);
+    void announce();
+    void onSettled();
+    void yieldMode();
+    void withdraw();
     void onCreateReply(int code, const QString& body);
     void fail(const QString& reason);
 

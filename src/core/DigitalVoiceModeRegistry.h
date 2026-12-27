@@ -87,6 +87,8 @@ public:
 
 signals:
     void activeSliceChanged(int sliceId);
+    // A slice was refused the mode because nothing provides it here right now.
+    void inactiveModeRequested(AetherSDR::DigitalVoiceModeId id);
 
 private:
     DigitalVoiceModeRegistry() = default;
