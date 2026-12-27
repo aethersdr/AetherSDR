@@ -174,8 +174,9 @@ public:
     QString band() const { return m_band; }
     // Nominal output on the current band (the default nominal off-band).
     double nominalOnBand() const { return m_config.nominalForBand(m_band); }
-    // TX meter full scale on the current band: the nominal output, or the
-    // maximum output where the estimate can go above it.
+    // What the TX meter arc must hold on the current band: the nominal
+    // output, or the maximum output where the estimate can go above it. The
+    // arc itself is passiveAmpArcWatts() of it.
     double meterScaleOnBand() const { return std::max(nominalOnBand(), m_config.maxOutputWatts); }
     void setRadioForward(double watts, double swr, bool swrValid);
     // Every raw forward-power sample. The overdrive and saturation flags use

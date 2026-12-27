@@ -1213,16 +1213,21 @@ void SMeterWidget::paintEvent(QPaintEvent*)
     }
 }
 
-void SMeterWidget::setPowerScale(int maxWatts, bool hasAmplifier)
+void SMeterWidget::setPowerScale(int maxWatts, bool hasAmplifier, int fittedRedStartWatts)
 {
-    if (m_havePowerScale && maxWatts == m_lastMaxWatts && hasAmplifier == m_lastHasAmplifier) {
+    if (m_havePowerScale && maxWatts == m_lastMaxWatts && hasAmplifier == m_lastHasAmplifier
+        && fittedRedStartWatts == m_lastFittedRedStartWatts) {
         return;
     }
     m_havePowerScale = true;
     m_lastMaxWatts = maxWatts;
     m_lastHasAmplifier = hasAmplifier;
+    m_lastFittedRedStartWatts = fittedRedStartWatts;
 
-    if (hasAmplifier) {
+    if (fittedRedStartWatts > 0 && maxWatts > 0) {
+        m_powerScaleMax = static_cast<float>(maxWatts);
+        m_powerRedStart = static_cast<float>(std::min(fittedRedStartWatts, maxWatts));
+    } else if (hasAmplifier) {
         m_powerScaleMax = 2000.0f;
         m_powerRedStart = 1500.0f;
     } else if (maxWatts > 100) {
@@ -1239,6 +1244,7 @@ void SMeterWidget::setPowerScale(int maxWatts, bool hasAmplifier)
         m_powerRedStart = 100.0f;
     }
     setProperty("txPowerScaleMaxWatts", m_powerScaleMax);
+    setProperty("txPowerRedStartWatts", m_powerRedStart);
     updateNeedleTarget();
     update();
 }

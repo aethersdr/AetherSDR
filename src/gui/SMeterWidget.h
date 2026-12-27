@@ -88,7 +88,9 @@ public slots:
     void setRxMode(const QString& mode);
 
     // Set TX power gauge scale: barefoot (120W), Aurora (600W), amplifier (2000W).
-    void setPowerScale(int maxWatts, bool hasAmplifier);
+    // fittedRedStartWatts above 0: the arc is exactly maxWatts (a passive
+    // amplifier's, see passiveAmpArcWatts) and red from that power.
+    void setPowerScale(int maxWatts, bool hasAmplifier, int fittedRedStartWatts = 0);
 
     // Marks TX power as estimated or measured for an amplifier with no data
     // link. The radio's SWR is then the amplifier input's and is not shown.
@@ -205,6 +207,7 @@ private:
     PaintedTextForTest m_txValueText;  // last painted TX value text, for tests
     int  m_lastMaxWatts{-1};
     bool m_lastHasAmplifier{false};
+    int  m_lastFittedRedStartWatts{0};
     bool m_havePowerScale{false};
 };
 

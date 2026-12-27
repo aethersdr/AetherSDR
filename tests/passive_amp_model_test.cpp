@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 using namespace AetherSDR;
 
@@ -580,12 +581,29 @@ void radioBindingMigration()
 void meterSource()
 {
     using S = SharedTxMeterSource;
-    const auto passive = selectSharedTxMeters(5, false, false, false, false, true, 100);
-    report("meters: passive amplifier source, nominal scale",
-           passive.source == S::PassiveAmplifier && passive.maxWatts == 100
-           && !passive.highPowerAmplifier);
-    const auto big = selectSharedTxMeters(100, false, false, false, false, true, 1000);
-    report("meters: above 500 W uses the amplifier arc", big.highPowerAmplifier);
+    const auto passive = selectSharedTxMeters(5, false, false, false, false, true, 100, 100);
+    report("meters: passive amplifier source, the 120 W arc holds 100 W, red at nominal",
+           passive.source == S::PassiveAmplifier && passive.maxWatts == 120
+           && !passive.highPowerAmplifier && passive.fittedRedStartWatts == 100);
+    const auto hundredTwentyFive = selectSharedTxMeters(5, false, false, false, false, true, 125, 100);
+    report("meters: 100 W nominal, 125 W maximum lands on the 150 W arc, not 600 W",
+           hundredTwentyFive.maxWatts == 150 && hundredTwentyFive.fittedRedStartWatts == 100,
+           std::to_string(hundredTwentyFive.maxWatts));
+    const auto big = selectSharedTxMeters(100, false, false, false, false, true, 1000, 1000);
+    report("meters: 1000 W uses the 2000 W arc", big.maxWatts == 2000 && big.fittedRedStartWatts == 1000);
+    report("meters: radio sources keep the radio's own arcs (no fitted red)",
+           selectSharedTxMeters(100, false, false, false, false, false, 125, 100).fittedRedStartWatts == 0);
+    // Every preset's maximum against the smallest arc that holds it.
+    const std::pair<int, int> arcs[] = {{65, 120}, {100, 120}, {120, 120}, {121, 150}, {125, 150},
+                                        {200, 200}, {250, 600}, {300, 600}, {600, 600},
+                                        {800, 2000}, {1000, 2000}, {1200, 2000}, {2000, 2000},
+                                        {2001, 2500}};
+    for (const auto& [maxWatts, arc] : arcs) {
+        const std::string label = "meters: " + std::to_string(maxWatts) + " W maximum on the "
+            + std::to_string(arc) + " W arc";
+        report(label.c_str(), passiveAmpArcWatts(maxWatts) == arc,
+               std::to_string(passiveAmpArcWatts(maxWatts)));
+    }
     report("meters: radio-integrated amplifier wins",
            selectSharedTxMeters(100, true, false, false, false, true, 100).source == S::Amplifier);
     report("meters: KPA500 wins",

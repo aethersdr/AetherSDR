@@ -283,12 +283,27 @@ void meterScale()
     model.setPresent(true);
     model.setTxFrequencyMhz(7.1);
     const SharedTxMeterSelection selection = selectSharedTxMeters(
-        5, false, false, false, false, true, static_cast<int>(std::ceil(model.meterScaleOnBand())));
+        5, false, false, false, false, true, static_cast<int>(std::ceil(model.meterScaleOnBand())),
+        static_cast<int>(std::ceil(model.nominalOnBand())));
     SMeterWidget arc;
-    arc.setPowerScale(selection.maxWatts, selection.highPowerAmplifier);
+    arc.setPowerScale(selection.maxWatts, selection.highPowerAmplifier, selection.fittedRedStartWatts);
     const float arcEnd = arc.property("txPowerScaleMaxWatts").toFloat();
     report("S-meter: the arc holds the amplifier's maximum output, not only its nominal",
            arcEnd >= 125.0f, std::to_string(arcEnd));
+    report("S-meter: 100 W nominal, 125 W maximum: the 150 W arc, not the 600 W one",
+           arcEnd == 150.0f, std::to_string(arcEnd));
+    report("S-meter: red from the amplifier's nominal output",
+           arc.property("txPowerRedStartWatts").toFloat() == 100.0f,
+           std::to_string(arc.property("txPowerRedStartWatts").toFloat()));
+    SMeterWidget radioArc;
+    radioArc.setPowerScale(100, false);
+    const float radio100 = radioArc.property("txPowerScaleMaxWatts").toFloat();
+    radioArc.setPowerScale(500, false);
+    const float radio500 = radioArc.property("txPowerScaleMaxWatts").toFloat();
+    radioArc.setPowerScale(100, true);
+    const float amplifier = radioArc.property("txPowerScaleMaxWatts").toFloat();
+    report("S-meter: the radio's own arcs are unchanged (120, 600, 2000 W)",
+           radio100 == 120.0f && radio500 == 600.0f && amplifier == 2000.0f);
     model.clearSettings();
 }
 

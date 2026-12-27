@@ -7147,7 +7147,8 @@ SharedTxMeterSelection MainWindow::sharedTxMeterSelection()
                                 m_kxpa100Association && m_kxpa100Association->associated()
                                     && m_kxpa100Model.amplifierMeterEligible(),
                                 m_passiveAmpModel.estimating(),
-                                static_cast<int>(std::ceil(m_passiveAmpModel.meterScaleOnBand())));
+                                static_cast<int>(std::ceil(m_passiveAmpModel.meterScaleOnBand())),
+                                static_cast<int>(std::ceil(m_passiveAmpModel.nominalOnBand())));
 }
 
 void MainWindow::updatePassiveAmpMeterQualifier()
@@ -8660,7 +8661,8 @@ void MainWindow::wireMeters()
             && m_radioModel.amplifier().operate();
         m_appletPanel->txApplet()->setPowerScale(radioMaxWatts, integratedAmp);
         m_appletPanel->healthApplet()->setPowerScale(radioMaxWatts, integratedAmp);
-        m_appletPanel->setMeterPowerScale(selection.maxWatts, selection.highPowerAmplifier);
+        m_appletPanel->setMeterPowerScale(selection.maxWatts, selection.highPowerAmplifier,
+                                          selection.fittedRedStartWatts);
         updatePassiveAmpMeterQualifier();
     };
     connect(&m_kxpa100Model, &Kxpa100Model::statusUpdated, this, updatePowerScale);

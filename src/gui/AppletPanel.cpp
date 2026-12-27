@@ -1370,9 +1370,9 @@ void AppletPanel::meterSourceChanged()
     }
 }
 
-void AppletPanel::setMeterPowerScale(int maxWatts, bool amplifierActive)
+void AppletPanel::setMeterPowerScale(int maxWatts, bool amplifierActive, int fittedRedStartWatts)
 {
-    m_sMeter->setPowerScale(maxWatts, amplifierActive);
+    m_sMeter->setPowerScale(maxWatts, amplifierActive, fittedRedStartWatts);
     m_crossNeedleApplet->setPowerScale(maxWatts, amplifierActive);
 }
 

@@ -588,10 +588,12 @@ The page has these fields:
   The line under the preset says where its figures come from.
 - **Name**: shown in the applet.
 - **Nominal output**: the rated output on every covered band without a value
-  of its own. On each band it sets the "above nominal" warning, and the
-  scale of the TX meters when it is above the maximum output.
+  of its own. On each band it sets the "above nominal" warning and where the
+  S-Meter's power scale turns red.
 - **Maximum output**: where the amplifier saturates. The reading never goes
-  above it, and the TX meters' scale reaches it.
+  above it. The S-Meter uses the smallest power scale that holds it (120,
+  150, 200, 600 or 2000 W), so a 100 W amplifier that saturates at 125 W is
+  shown on the 150 W scale.
 - **Maximum input**: the most drive the amplifier accepts. Drive above it is
   flagged in the applet, judged on the highest forward-power sample of the
   last second so that short SSB peaks count. AetherSDR does not limit the
