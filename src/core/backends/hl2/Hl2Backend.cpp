@@ -4276,12 +4276,16 @@ ReceiveDispatch Hl2Backend::setRttyTone(int sliceId, bool mark, int hz)
     if (mark) {
         r->rttyMarkHz = std::clamp(hz, MemoryFields::kRttyMarkMinHz, MemoryFields::kRttyMarkMaxHz);
     } else {
+        const std::pair<int, int> oldDefault = rttyPassbandHz(r->rttyShiftHz);
         r->rttyShiftHz = std::clamp(hz, MemoryFields::kRttyShiftMinHz,
                                     MemoryFields::kRttyShiftMaxHz);
-        // A new shift keeps the passband only while it still holds both tones.
+        // The old shift's default follows the shift both ways. Any other
+        // passband is kept only while it still holds both tones.
+        const bool wasDefault = std::pair{r->filterLowHz, r->filterHighHz} == oldDefault;
         if (isRttyMode(r->mode)
-            && !(r->filterLowHz <= -r->rttyShiftHz - kRttyToneMarginHz
-                 && r->filterHighHz >= kRttyToneMarginHz)) {
+            && (wasDefault
+                || !(r->filterLowHz <= -r->rttyShiftHz - kRttyToneMarginHz
+                     && r->filterHighHz >= kRttyToneMarginHz))) {
             std::tie(r->filterLowHz, r->filterHighHz) = rttyPassbandHz(r->rttyShiftHz);
         }
     }

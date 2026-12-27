@@ -241,6 +241,21 @@ int main(int argc, char** argv)
     check(space3.rms > 0.5 * mark3.rms && space3.rms < 2.0 * mark3.rms,
           "both 850 Hz-shift tones pass at comparable level");
 
+    // Back to 170 Hz: the 850 Hz default follows the shift down again.
+    check(backend.requestSliceControl(0, {SliceControlRequest::Field::RttyShift, 170})
+              == ReceiveDispatch::Dispatched,
+          "the HL2 accepts Shift 170 again");
+    check(last.filterLow && last.filterHigh && *last.filterLow == -285 && *last.filterHigh == 115,
+          "the 850 Hz default passband narrows to -285..+115 Hz for 170 Hz shift");
+    // A passband the operator chose is kept while it still holds both tones.
+    backend.setSliceFilter(0, -400, 200);
+    QCoreApplication::processEvents();
+    check(backend.requestSliceControl(0, {SliceControlRequest::Field::RttyShift, 200})
+              == ReceiveDispatch::Dispatched,
+          "the HL2 accepts Shift 200");
+    check(last.filterLow && last.filterHigh && *last.filterLow == -400 && *last.filterHigh == 200,
+          "an operator's -400..+200 Hz passband survives a shift it still holds");
+
     // Leaving RTTY drops the mark offset.
     backend.setSliceMode(0, QStringLiteral("USB"));
     QCoreApplication::processEvents();
