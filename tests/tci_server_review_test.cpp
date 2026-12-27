@@ -484,6 +484,35 @@ public:
             }
         }
 
+        // A client that keyed plainly and repeats the key asking for its own audio keeps
+        // its over: what a key asked for is fixed when it goes down.
+        {
+            registry.activateMode(DigitalVoiceModeId::RadeV2);
+            ReleaseFixture f;
+            QString error;
+            if (!f.model.automationApplySliceFixture(0, QStringLiteral("A"), &error)) { return false; }
+            SliceDelta slice;
+            slice.mode = QStringLiteral("RAD2");
+            slice.txSlice = true;
+            f.model.slice(0)->applyChanges(slice);
+            TciServer::ClientState registration;
+            registration.socket = &f.client;
+            registration.txProducer = f.model.registerTxProducer(&f.client);
+            f.server.m_clients.append(registration);
+            int notices = 0;
+            QObject::connect(&f.server, &TciServer::clientAudioRefusedForMode, [&notices] { ++notices; });
+            f.send(true);
+            f.server.handleTrxRequest(&f.client, TciProtocol::TrxRequest{0, true, QStringLiteral("tci")});
+            const TciServer::ClientState* state = f.server.clientStateFor(&f.client);
+            if (f.replies != QStringList(2, QStringLiteral("trx:0,true;")) || notices != 0
+                || f.server.m_tciPttClient != &f.client || !state || !state->pttRequest.valid()) {
+                std::printf("      a plain key repeated with tci: replies [%s], notices %d, held %d\n",
+                            qPrintable(f.replies.join(QLatin1Char(' '))), notices,
+                            int(f.server.m_tciPttClient == &f.client));
+                ok = false;
+            }
+        }
+
         // Asked during the operator's own over: refused at once with the state of
         // the receiver, not kept until the over ends, and no DAX stream is made.
         {
