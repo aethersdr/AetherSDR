@@ -3977,13 +3977,35 @@ void TciServer::broadcastSliceFrequencies(SliceModel* slice)
 
     if (slice->sliceId() == m_routingState.txSliceId()) {
         SliceModel* rxSlice = m_model->slice(m_routingState.rxSliceId());
-        if (rxSlice) {
+        // A route cached from an earlier vfo:<trx>,1 without a split request
+        // does not survive another client declaring its TX slice as their
+        // receiver: that slice is now an independent receiver, not VFO B.
+        if (rxSlice && (m_routingState.splitRequested() || !sliceClaimedAsReceiver(slice))) {
             const int rxTrx = m_trxMap.trxForSlice(m_model, rxSlice);
             broadcast(QStringLiteral("vfo:%1,1,%2;").arg(rxTrx).arg(vfoHz));
         }
-    } else if (slice == mainVfoB()) {
+    } else if (!mainSplitHeld() && slice == mainVfoB()) {
         broadcast(QStringLiteral("vfo:0,1,%1;").arg(vfoHz));
     }
+}
+
+bool TciServer::sliceClaimedAsReceiver(const SliceModel* slice) const
+{
+    if (!slice) {
+        return false;
+    }
+    for (const ClientState& cs : m_clients) {
+        if (cs.socket && cs.audioReceiver >= 0
+            && sliceForTrxStrict(cs.audioReceiver) == slice) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool TciServer::mainSplitHeld() const
+{
+    return m_routingState.splitRequested() && !splitRequestedForMain();
 }
 
 bool TciServer::splitRequestedForMain() const
@@ -4005,11 +4027,8 @@ SliceModel* TciServer::mainVfoB() const
         return tx;
     }
     // A slice some client declared as its receiver is that client's, not VFO B.
-    for (const ClientState& cs : m_clients) {
-        if (cs.socket && cs.audioReceiver >= 0
-            && sliceForTrxStrict(cs.audioReceiver) == tx) {
-            return nullptr;
-        }
+    if (sliceClaimedAsReceiver(tx)) {
+        return nullptr;
     }
     if (requested) {
         return tx;
@@ -4034,7 +4053,7 @@ void TciServer::publishMainSplit()
     // The routing state holds one split request. While another receiver's is
     // in it, a request trx 0 made earlier may have been displaced, so say
     // nothing about trx 0 rather than announce a false its client did not ask for.
-    if (m_routingState.splitRequested() && !splitRequestedForMain()) {
+    if (mainSplitHeld()) {
         return;
     }
     const bool split = mainSplitActive();

@@ -178,6 +178,7 @@ Several TCI programs can be connected at once, and each keys the slice it asked 
 - After a refusal, a new request uses its own microphone or transmit-audio source. On FlexRadio, a TCI transmit-audio request also requires AetherSDR’s **TX stream** to be **Selected** in **DAX Audio** (see [DAX Virtual Audio](./dax-virtual-audio.md#the-dax-audio-applet)).
 - **Receiver numbers are stable.** If a slice closes mid-session, the other slices keep their receiver numbers, and the freed number goes to the next new slice.
 - A VFO B request from one client does not retune another client's slice.
+- Transmitting on an independent receiver does not turn on split for receiver 0. TCI reports split for receiver 0 when a client requests it for that receiver, or when the GUI pairs it with a transmit slice that no client has claimed as its receiver.
 
 ## Audio streaming
 

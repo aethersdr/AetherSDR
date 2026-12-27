@@ -314,6 +314,11 @@ private:
     // The one definition of "trx 0 is in split", for broadcasts, init burst and GET.
     bool mainSplitActive() const;
     bool splitRequestedForMain() const;
+    // Another receiver's split request is held: say nothing about trx 0's
+    // split or VFO B until it ends (the routing state holds one request).
+    bool mainSplitHeld() const;
+    // Some connected client declared this slice as its audio receiver.
+    bool sliceClaimedAsReceiver(const SliceModel* slice) const;
     void broadcastTxPermission(SliceModel* slice);
     void broadcastTxPermissions();
     void publishActiveTrx();

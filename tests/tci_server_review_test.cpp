@@ -4244,16 +4244,20 @@ public:
             {
                 return sent.contains(QStringLiteral("split_enable:0,true;"));
             }
-            bool reportsSplit()
+            // GET and the init burst both report `expected`; a missing frame fails.
+            bool reportsSplit(bool expected = true)
             {
-                const bool get = protocol.handleCommand(QStringLiteral("split_enable:0"))
-                    == QStringLiteral("split_enable:0,true;");
-                const bool burst = protocol.generateInitBurst()
-                    .contains(QStringLiteral("split_enable:0,true;"));
-                if (get != burst) {
-                    std::printf("      GET and init burst disagree\n");
-                }
-                return get || burst;
+                const QString frame = expected ? QStringLiteral("split_enable:0,true;")
+                                               : QStringLiteral("split_enable:0,false;");
+                return protocol.handleCommand(QStringLiteral("split_enable:0")) == frame
+                    && protocol.generateInitBurst().contains(frame);
+            }
+            void retune(SliceModel* s)
+            {
+                sent.clear();
+                SliceDelta tune;
+                tune.frequency = s->frequency() + 0.001;
+                s->applyChanges(tune);
             }
         };
         const QString panA = QStringLiteral("0x40000000");
@@ -4275,14 +4279,14 @@ public:
                    "TX on another pan's receiver announced as trx 0 split");
             expect(rig.sent.contains(QStringLiteral("vfo:1,0,3574000;")),
                    "the other receiver's own VFO A was not broadcast");
-            expect(!rig.reportsSplit(), "TX on another pan reported as trx 0 split");
+            expect(rig.reportsSplit(false), "TX on another pan reported as trx 0 split");
         }
 
         {   // Two clients on one pan: the TX slice is the other one's receiver.
             Rig rig(panA, panA);
             rig.server.m_clients[1].audioReceiver = 1;
             rig.transmitOn(rig.s1);
-            expect(!rig.sentSplit() && !rig.sentVfoB() && !rig.reportsSplit(),
+            expect(!rig.sentSplit() && !rig.sentVfoB() && rig.reportsSplit(false),
                    "another client's receiver on the same pan taken as VFO B");
         }
 
@@ -4293,7 +4297,7 @@ public:
                    "same-pan split not reported");
             rig.transmitOn(rig.s0);
             expect(rig.sent.contains(QStringLiteral("split_enable:0,false;"))
-                       && !rig.reportsSplit(),
+                       && rig.reportsSplit(false),
                    "end of same-pan split not reported");
         }
 
@@ -4309,7 +4313,7 @@ public:
             Rig rig(panA, panA);
             rig.server.setGuiSplitPairQuery([](int, int) { return false; });
             rig.transmitOn(rig.s1);
-            expect(!rig.sentSplit() && !rig.sentVfoB() && !rig.reportsSplit(),
+            expect(!rig.sentSplit() && !rig.sentVfoB() && rig.reportsSplit(false),
                    "split reported although the GUI shows no pair");
         }
 
@@ -4335,8 +4339,50 @@ public:
             rig.server.m_routingState.bindCreatedRoute(1, 0);
             rig.transmitOn(rig.s1);
             expect(rig.sent.filter(QStringLiteral("split_enable:0,")).isEmpty()
-                       && !rig.sentVfoB() && !rig.reportsSplit(),
+                       && !rig.sentVfoB() && rig.reportsSplit(false),
                    "split requested on trx 1 announced on trx 0");
+        }
+
+        {   // The same 1 -> 0 request with both slices on one pan: TX back on
+            // slice 1 looks like a same-pan pair, but trx 0 stays silent while
+            // trx 1's request is held, on retune too.
+            Rig rig(panA, panA);
+            rig.server.m_routingState.setSplitRequested(true);
+            rig.server.m_routingState.bindCreatedRoute(1, 0);
+            rig.transmitOn(rig.s1);
+            expect(rig.sent.filter(QStringLiteral("split_enable:0,")).isEmpty()
+                       && !rig.sentVfoB(),
+                   "trx 0 VFO B announced while trx 1's split request is held");
+        }
+
+        // A route cached from trx 0's vfo:0,1 while TX sat on an unclaimed
+        // slice, then that slice declared by the other client, in both orders.
+        // Split stays off throughout.
+        for (const bool claimFirst : {false, true}) {
+            Rig rig(panA, panB);
+            rig.transmitOn(rig.s1);
+            if (claimFirst) {
+                rig.server.m_clients[1].audioReceiver = 1;
+            }
+            const TciProtocol::VfoRequest vfoB{0, 1,
+                TciProtocol::mhzToHz(rig.s1->frequency())};
+            rig.server.handleVfoRequest(&rig.sock0, vfoB);
+            if (!claimFirst) {
+                // Unclaimed, the route is a real VFO B (TX parked on a spare
+                // slice, #1807) and keeps reaching trx 0.
+                rig.retune(rig.s1);
+                expect(rig.sentVfoB(), "unclaimed cached VFO B route stopped broadcasting");
+                rig.server.m_clients[1].audioReceiver = 1;
+            }
+            rig.server.publishMainSplit();
+            rig.retune(rig.s1);
+            expect(!rig.sentVfoB(),
+                   claimFirst ? "claimed slice adopted as trx 0 VFO B on retune"
+                              : "cached route kept broadcasting a claimed receiver as trx 0 VFO B");
+            expect(rig.sent.contains(QStringLiteral("vfo:1,0,%1;")
+                                         .arg(TciProtocol::mhzToHz(rig.s1->frequency()))),
+                   "the claimed receiver's own VFO A was not broadcast");
+            expect(rig.reportsSplit(false), "claimed receiver reported as trx 0 split");
         }
         return ok;
     }
