@@ -15,6 +15,7 @@
 #include "models/SliceModel.h"
 
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QSemaphore>
 #include <QThread>
 #include <QtTest>
@@ -244,7 +245,9 @@ private slots:
         QTRY_COMPARE(b.count(Action::EndTx), 1);
         // The tail leaves on the host's clock.
         const QString name = b.backend->opened;
-        for (int i = 0; i < 2000 && b.keyed(); ++i) {
+        QElapsedTimer timer;  // a time, not a count: a busy machine needs more passes
+        timer.start();
+        while (timer.elapsed() < 5000 && b.keyed()) {
             emit b.backend->waveformTxClock(name, 128, true);
             QCoreApplication::processEvents();
             QTest::qWait(0);
