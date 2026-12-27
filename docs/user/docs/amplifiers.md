@@ -711,6 +711,9 @@ input**.
   radio** until you choose **Use with the connected radio**. Tied to a radio
   that is not connected yet, the limit is held until the connected radio is
   known.
+- On a TX output the radio cannot measure (the Hermes-Lite 2's RF1) there is
+  no estimate, but the drive limit still holds: it comes from the figures on
+  the Peripherals page, not from a measurement.
 - While a figure on the Peripherals page is not valid, the last valid limit
   stays in force rather than lifting, also after AetherSDR restarts: the
   page keeps your edited figures, and the last valid ones are saved beside

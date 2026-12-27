@@ -274,8 +274,17 @@ void unmeteredOutput()
     report("unmetered: a metered output estimates", model.txOutputMetered() && model.estimating()
            && near(model.estimate().watts, 4.0 * std::pow(10.0, 1.4), 1e-9));
     QSignalSpy state(&model, &PassiveAmpModel::stateChanged);
+    const TransmitDriveCeiling meteredCeiling = model.driveCeiling();
+    QSignalSpy ceilingSpy(&model, &PassiveAmpModel::driveCeilingChanged);
     model.setTxOutputMetering(false, QStringLiteral("RF1"));
     const PassiveAmpEstimate e = model.estimate();
+    // The estimate is refused on RF1 (it would read a forward power that is
+    // not measured), but the drive limit comes from the configured figures and
+    // only lowers drive, so it keeps holding there.
+    report("unmetered: the drive limit still holds on RF1, unchanged",
+           !meteredCeiling.isEmpty() && model.driveCeiling() == meteredCeiling
+           && ceilingSpy.count() == 0
+           && near(model.driveLimitWattsNow().value_or(-1), 100.0 / std::pow(10.0, 1.4), 1e-9));
     report("unmetered: RF1 gives no estimate, and the reason names it",
            !model.estimating() && !e.available && e.watts == 0.0
            && e.unavailableReason == passiveAmpUnmeteredReason(QStringLiteral("RF1"))

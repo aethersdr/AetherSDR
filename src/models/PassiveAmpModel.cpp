@@ -579,6 +579,12 @@ bool PassiveAmpModel::driveLimitApplies() const
     // and connecting one does not tie it (#8137). Tied and no radio connected
     // yet, the limit is held so the backend has it before the link comes up;
     // it lifts once the connected radio turns out to be another one.
+    // The TX output's metering (setTxOutputMetering) is deliberately not a
+    // condition: on an output the radio cannot meter (the HL2's RF1) the
+    // estimate is refused because it would read a forward power that is not
+    // measured, but the limit comes from the configured figures, not from a
+    // measurement, and only ever lowers drive. The HL2 holds it on every
+    // output alike.
     return m_present && m_config.inLine && m_config.limitDrive && !m_config.radio.isEmpty()
         && !otherRadioConnected();
 }
