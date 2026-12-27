@@ -42,9 +42,10 @@ struct TransmitDriveCeiling {
     bool operator==(const TransmitDriveCeiling&) const = default;
 };
 
-// The drive percent (0..100) that keeps the output at or under `ceilingWatts`
-// for a radio whose drive is declared as a share of `fullDriveWatts`. Rounded
-// down. nullopt when either figure is unusable: the caller then holds nothing.
+// Convert a watt target to a drive percentage (0..100) using the declared
+// full-drive rating `fullDriveWatts`. Rounded down. Actual RF output depends on
+// calibration and hardware, so this is not a guarantee of measured watts.
+// nullopt for unusable inputs: the caller then holds nothing.
 [[nodiscard]] inline std::optional<int> driveCeilingPercent(double ceilingWatts,
                                                             double fullDriveWatts) noexcept
 {
