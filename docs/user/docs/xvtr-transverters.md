@@ -127,11 +127,21 @@ is active:
   notice "TUNE ended: the *name* transverter's Max Power was lowered to …".
   Start TUNE again to tune at the new Max Power.
 
-**Max Power is not hardware protection.** It works only while AetherSDR is
-running and connected to the radio. When AetherSDR is closed or disconnected,
-nothing limits the radio's power, and the radio puts out whatever its own power
-setting says. Protect the transverter input in hardware too, for example with
-an attenuator sized for the radio's full output.
+:::warning[Max Power is not hardware protection]
+
+Max Power works only while AetherSDR is running and connected to the radio.
+When AetherSDR is closed or disconnected, nothing limits the radio's power,
+and the radio puts out whatever its own power setting says. Protect the
+transverter input in hardware too, for example with an attenuator sized for
+the radio's full output.
+
+AetherSDR also sees a power change made at the radio only when it next polls
+it. On an Icom it reads RF power about every three seconds, so if you raise
+power on the radio's front panel just before you key, the radio can transmit
+above Max Power for up to about three seconds before AetherSDR sees the raise
+and unkeys. Do not change power at the radio while on a transverter.
+
+:::
 
 Max Power is a percentage of the radio's power setting, not watts: the same
 percentage is a different power on an IC-705 running from its battery and from
@@ -149,11 +159,6 @@ checks that the radio is not keyed. A key made at the radio counts only once
 the radio has reported it, and an Icom is polled about every half second. A
 key made at the radio within that half second before the write can transmit
 at the earlier power. Do not key at the radio while leaving a transverter.
-
-AetherSDR reads the radio's RF power about every three seconds on an Icom. If
-you raise power on the radio's front panel just before you key, the radio can
-transmit above Max Power for up to about three seconds before AetherSDR sees
-the raise and unkeys. Do not change power at the radio while on a transverter.
 
 AetherSDR unkeys on a power raise only during an over that it keyed. After
 that over ends, a key made with the radio's own PTT is left alone, even if the
