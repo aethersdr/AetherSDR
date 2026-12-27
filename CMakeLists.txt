@@ -1271,6 +1271,7 @@ set(CORE_SOURCES
     src/core/CallsignLookupService.cpp
     src/core/RttyDecoder.cpp
     src/core/FldigiRttyDemod.cpp
+    src/core/FldigiRttyMod.cpp
     src/core/DeepRttyEngine.cpp
     src/core/VoiceSignalDetector.cpp
     src/core/SpectrogramBuffer.cpp
