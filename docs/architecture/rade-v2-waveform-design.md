@@ -1985,12 +1985,46 @@ changes, and it is not evidence for or against a build change.
      breaks a job.
 6. **Before it leaves draft:** the items owed in §13.
 7. **Follow-ups, each its own PR:** `RAD2` through the in-radio Tailscale service (§16 Q15); LSB if
-   operators need it (§16 Q10); `RAD2` on more than one slice (§16 Q18).
+   operators need it (§16 Q10).
 
 After the cut, AetherSDR has no RADE over SmartLink (§6 decision 11).
 
 No CHANGELOG entry (release prep writes those). The RADE user page,
 `docs/user/docs/rade-digital-voice.md`, describes `RAD2`.
+
+### 14.1 Later improvement: `RAD2` on more than one slice
+
+Recorded for later. It is not part of RFC #8112 or of the implementation PR, and neither depends on
+it. The goal is some form of virtual mapping, so that several slices, and possibly several waveform
+registrations, can run RADE V2 at once. The RFC ruling is one digital-voice slice in total
+(§16 Q13), so this would be its own proposal.
+
+**Measured** (FLEX-8400, fw 4.3.19.42208, receive only):
+- The radio accepts several registrations, but a second one gets no receive data. That held when it
+  had its own name and its own mode, in both orders, and when one program registered both.
+- A second registration still gets nothing after the first program has left. A new one made then works.
+- Two slices in `RAD2` both go to the first registration, on one stream id: 375 packets/s instead
+  of 188.
+- `waveform set` acts on the first waveform with the given name. Several registrations would
+  therefore each need their own name, but that alone is not enough: a second one with its own name
+  still got no data.
+
+**Two approaches:**
+- **Several registrations, each mapped to a slice.** Needs the reason why the second gets no data.
+- **One registration, with AetherSDR separating the slices.** Needs something in the packets that
+  identifies the slice, and a way to return each slice's decoded audio to that slice.
+
+**Not known:**
+- Whether the second registration's missing data is a firmware limit or comes from how we
+  register. FreeDV's `freedv-flex` container offers two modes, `FDVU` and `FDVL`, on the same radio,
+  and `RAD2` works beside it, so the radio can hold several. Whether both of its modes get data has
+  not been tested.
+- Whether the packet headers tell the slices apart. Nobody has looked. **Suggested first step:** a
+  short receive-only capture with two slices in `RAD2`.
+
+**In AetherSDR:** `DigitalVoiceModeRegistry` holds one slice claim and `RadeV2Controller` runs one
+codec, so both would have to become per slice. Only one slice transmits at a time, so transmit
+needs less.
 
 ## 15. Alternatives considered
 
@@ -2099,37 +2133,6 @@ Numbered as cited from the code; closed questions keep their numbers.
 17. **Does an over that ends without its tail hold the radio out of receive?** Closed: no. What holds it
     is answering its transmit packets after `UNKEY_REQUESTED` (§10.24, T16). Forced stops of our own
     return to receive in 14–41 ms with no tail.
-18. **`RAD2` on more than one slice.** **Future work, not part of the implementation PR.** The goal is
-    some form of virtual mapping, so that several slices, and possibly several waveform registrations,
-    can run RADE V2 at once. The RFC ruling is one digital-voice slice in total (question 13), so this
-    needs a new ruling before any code.
-
-    **Measured** (FLEX-8400, fw 4.3.19.42208, receive only):
-    - The radio accepts several registrations, but a second one gets no receive data. That held when it
-      had its own name and its own mode, in both orders, and when one program registered both.
-    - A second registration still gets nothing after the first program has left. A new one made then works.
-    - Two slices in `RAD2` both go to the first registration, on one stream id: 375 packets/s instead
-      of 188.
-    - `waveform set` acts on the first waveform with the given name. Several registrations would
-      therefore each need their own name, but that alone is not enough: a second one with its own name
-      still got no data.
-
-    **Two approaches:**
-    - **Several registrations, each mapped to a slice.** Needs the reason why the second gets no data.
-    - **One registration, with AetherSDR separating the slices.** Needs something in the packets that
-      identifies the slice, and a way to return each slice's decoded audio to that slice.
-
-    **Not known:**
-    - Whether the second registration's missing data is a firmware limit or comes from how we
-      register. FreeDV's `freedv-flex` container offers two modes, `FDVU` and `FDVL`, on the same radio,
-      and `RAD2` works beside it, so the radio can hold several. Whether both of its modes get data has
-      not been tested.
-    - Whether the packet headers tell the slices apart. Nobody has looked. **Suggested first step:** a
-      short receive-only capture with two slices in `RAD2`.
-
-    **In AetherSDR:** `DigitalVoiceModeRegistry` holds one slice claim and `RadeV2Controller` runs one
-    codec, so both would have to become per slice. Only one slice transmits at a time, so transmit
-    needs less.
 
 ## 17. Cross-platform impact
 
