@@ -44,11 +44,16 @@ public:
     // from configure()). Shaped keying sounds about 2.7 bits later than that.
     std::function<void(char, int64_t)> echo;
 
+    // The baud rates configure() accepts; the RTTY pane offers 45.45 to 300.
+    static constexpr double kMinBaud = 10.0;
+    static constexpr double kMaxBaud = 300.0;
+
     explicit FldigiRttyMod(double sampleRate);
 
     // Tones as FldigiRttyDemod::configure() takes them, REV already applied: the higher one is fldigi's
     // mark, so mark below space is fldigi's reverse. Starts a new transmission, always in LETTERS and
-    // with the shapers at rest.
+    // with the shapers at rest. A tone outside (0, sampleRate / 2), equal tones or a baud outside
+    // kMinBaud..kMaxBaud ends the transmission with nothing sent.
     void configure(double markHz, double spaceHz, double baud, const Settings& settings);
     // Mono samples, -1..1. Fewer than frames only once the transmission has ended.
     int generate(float* out, int frames);
