@@ -2711,6 +2711,14 @@ target_include_directories(hl2_cw_bfo_test PRIVATE src)
 target_link_libraries(hl2_cw_bfo_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME hl2_cw_bfo_test COMMAND hl2_cw_bfo_test)
 
+# RTTY receive geometry (#8169): the backend's own mode, filter and shift pushes
+# drive a real Hl2RxDsp; mark, space, a Mark change and 850 Hz shift are counted
+# in its audio. Restore of RTTY and of a receiver's Mark and Shift as well.
+add_executable(hl2_rtty_receive_test tests/hl2_rtty_receive_test.cpp)
+target_include_directories(hl2_rtty_receive_test PRIVATE src tests)
+target_link_libraries(hl2_rtty_receive_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME hl2_rtty_receive_test COMMAND hl2_rtty_receive_test)
+
 add_executable(hl2_notch_seed_test tests/hl2_notch_seed_test.cpp)
 target_include_directories(hl2_notch_seed_test PRIVATE src)
 target_link_libraries(hl2_notch_seed_test PRIVATE aethercore Qt6::Core Qt6::Test)
@@ -7003,6 +7011,18 @@ target_include_directories(eibi_client_test PRIVATE src)
 target_link_libraries(eibi_client_test PRIVATE Qt6::Core Qt6::Network Qt6::Test aethercore)
 add_test(NAME eibi_client_test COMMAND eibi_client_test)
 
+# Binds ephemeral loopback TCP and WebSocket listeners for the feed tests.
+# A failed listen returns immediately through QVERIFY.
+add_executable(spot_feed_silence_test
+    tests/spot_feed_silence_test.cpp
+)
+target_include_directories(spot_feed_silence_test PRIVATE src)
+target_link_libraries(spot_feed_silence_test PRIVATE
+    Qt6::Core Qt6::Network Qt6::Test aethercore)
+set_target_properties(spot_feed_silence_test PROPERTIES AUTOMOC ON)
+add_test(NAME spot_feed_silence_test COMMAND spot_feed_silence_test)
+set_tests_properties(spot_feed_silence_test PROPERTIES TIMEOUT 60)
+
 add_executable(navtex_model_test
     tests/navtex_model_test.cpp
     src/models/NavtexModel.cpp
@@ -8959,6 +8979,12 @@ add_executable(rtty_rx_model_test tests/rtty_rx_model_test.cpp)
 target_link_libraries(rtty_rx_model_test PRIVATE aethercore Qt6::Core)
 add_test(NAME rtty_rx_model_test COMMAND rtty_rx_model_test)
 set_tests_properties(rtty_rx_model_test PROPERTIES TIMEOUT 15)
+
+# DeepRTTY port (#7680): CTC, merger, ITA2, config and spectrogram; no model, binds no sockets.
+add_executable(deep_rtty_engine_test tests/deep_rtty_engine_test.cpp)
+target_link_libraries(deep_rtty_engine_test PRIVATE aethercore Qt6::Core)
+add_test(NAME deep_rtty_engine_test COMMAND deep_rtty_engine_test)
+set_tests_properties(deep_rtty_engine_test PROPERTIES TIMEOUT 15)
 
 add_executable(cwx_local_keyer_drift_test
     tests/cwx_local_keyer_drift_test.cpp
@@ -14201,6 +14227,7 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    spot_feed_silence_test
     hl2_codec_mic_test
     adaptive_throttle_echo_order_test
     dsp_advanced_parameters_test
@@ -14388,6 +14415,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_tx_mode_reconnect_test
     hl2_persist_two_radios_test
     hl2_rit_xit_test
+    hl2_rtty_receive_test
     hl2_tx_route_test
     hl2_rx_gain_during_tx_test
     independent_tx_antenna_test
@@ -15220,6 +15248,14 @@ if(ORT_FOUND)
     target_link_libraries(deepcw_rx_backend_test PRIVATE aethercore Qt6::Core Qt6::Network)
     add_test(NAME deepcw_rx_backend_test COMMAND deepcw_rx_backend_test)
     set_tests_properties(deepcw_rx_backend_test PROPERTIES TIMEOUT 20)
+    add_executable(deep_rtty_rx_backend_test tests/deep_rtty_rx_backend_test.cpp)
+    target_include_directories(deep_rtty_rx_backend_test PRIVATE src tests)
+    target_link_libraries(deep_rtty_rx_backend_test PRIVATE aethercore Qt6::Core Qt6::Network)
+    add_test(NAME deep_rtty_rx_backend_test COMMAND deep_rtty_rx_backend_test)
+    set_tests_properties(deep_rtty_rx_backend_test PROPERTIES TIMEOUT 20)
+    # The demo cases through DeepRTTY, with a model already on this computer (never downloaded here).
+    add_test(NAME rtty_decoder_pcm_deeprtty_test COMMAND rtty_decoder_pcm_test deeprtty)
+    set_tests_properties(rtty_decoder_pcm_deeprtty_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
 endif()
 
 

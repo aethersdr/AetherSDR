@@ -879,7 +879,8 @@ signals:
     //   onTxAudioReady   -> Microphone (full voice TX DSP)
     //   feedTciTxAudio,
     //   feedDaxTxAudio   -> ClientLeveled (external TCI/DAX owns its level, #4796)
-    //   sendModemTxAudio -> Microphone (AX.25 AFSK at its fixed amplitude)
+    //   sendModemTxAudio -> Microphone (on a host-modulating radio: AX.25, voice
+    //                       keyer, TX playback; no client-side mic gain)
     //   startWsprPump    -> EngineGenerated (unattended)
     // A slot that asserts on the tag must compare the enum: QVariant::toBool() reads
     // both ClientLeveled and EngineGenerated as true.
@@ -970,6 +971,7 @@ signals:
     void daxTxModeChanged(bool on);
     void mutedChanged(bool muted);                          // local audio output mute state
     void inputDeviceChanged();
+    void micCaptureDeviceChanged();
     void outputDeviceChanged();
     void txBypassChanged(bool on);                          // master TX BYPASS state
     void rxBypassChanged(bool on);                          // master RX BYPASS state

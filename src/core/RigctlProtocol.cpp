@@ -355,7 +355,8 @@ QString RigctlProtocol::smartsdrToHamlib(const QString& mode)
     return map.value(mode.toUpper(), "USB");
 }
 
-std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband)
+std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband,
+                                                  int rttyShift)
 {
     if (m == "CW" || m == "CWL"
         || m == "AM" || m == "SAM" || m == "DSB"
@@ -378,7 +379,13 @@ std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband
         const int low = std::max(0, 1500 - width / 2);
         return {low, low + width};
     }
-    // USB, DIGU, RTTY, FDV, FDVU, etc. — high-side from 95 Hz
+    if (m == "RTTY") {
+        // Mark at 0, space at -shift: centre on the midpoint, as the GUI
+        // presets do (ModeFilterPresets.cpp), so both tones are inside.
+        const int mid = -rttyShift / 2;
+        return {mid - passband / 2, mid + passband / 2};
+    }
+    // USB, DIGU, FDV, FDVU, etc. — high-side from 95 Hz
     return {95, passband};
 }
 
@@ -965,7 +972,8 @@ QString RigctlProtocol::cmdSetMode(const QString& args)
         int passband = parts[1].toInt(&ok);
         if (ok && passband > 0) {
             QMetaObject::invokeMethod(slice, [slice, passband]() {
-                const auto [lo, hi] = passbandEdges(slice->mode(), passband);
+                const auto [lo, hi] = passbandEdges(slice->mode(), passband,
+                                                    slice->rttyShift());
                 slice->setFilterWidth(lo, hi);
             }, Qt::QueuedConnection);
         }

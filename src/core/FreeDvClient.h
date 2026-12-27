@@ -154,6 +154,7 @@ private:
     QWebSocket*  m_ws{nullptr};
     QTimer*      m_pingTimer{nullptr};
     QTimer*      m_reconnectTimer{nullptr};
+    QTimer*      m_silenceTimer{nullptr};
     QTimer*      m_snrTimer{nullptr};
     QFile        m_logFile;
 
@@ -180,12 +181,14 @@ private:
     bool    m_intentionalDisconnect{false};
     bool    m_inBulkUpdate{false};
     int     m_reconnectAttempts{0};
-    int     m_pingIntervalMs{25000};
+    int     m_pingIntervalMs{DefaultPingIntervalMs};
 
     QUrl    m_serverUrl{QStringLiteral(
         "wss://qso.freedv.org/socket.io/?EIO=4&transport=websocket")};
     static constexpr int MaxReconnectDelayMs     = 60000;
     static constexpr int InitialReconnectDelayMs  = 5000;
+    static constexpr int DefaultPingIntervalMs    = 25000;
+    static constexpr int DefaultPingTimeoutMs     = 20000;
 };
 
 } // namespace AetherSDR

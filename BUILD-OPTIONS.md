@@ -60,15 +60,16 @@ alone. MSVC flags and `Release` builds are unaffected.
 |---|---|---|
 | `ENABLE_RTL` | ON | Build the experimental receive-only RTL-SDR USB backend when both `librtlsdr` and single-precision FFTW (`fftw3f`) are found. Missing either disables the backend unless `REQUIRE_RTL=ON`. |
 
-**Neural CW decoders:** DeepFist and DeepCW build whenever ONNX Runtime is
-found at configure time (Apple Silicon macOS, Linux and Windows; the pinned
-runtime has no Intel-macOS build), with no separate option. Neither model is
+**Neural CW and RTTY decoders:** DeepFist, DeepCW and DeepRTTY build whenever
+ONNX Runtime is found at configure time (Apple Silicon macOS, Linux and Windows; the pinned
+runtime has no Intel-macOS build), with no separate option. No model is
 bundled: each downloads on first use from its upstream source at a pinned size
 and SHA-256. For developer qualification, the runtime environment variables
-`AETHER_DEEPFIST_MODEL_DIR` and `AETHER_DEEPCW_MODEL_DIR` point at a local
-copy instead; they are not CMake switches. See
-[the DeepFist guide](docs/deepfist-cw-backend.md). ggmorse remains the default
-CW receive decoder.
+`AETHER_DEEPFIST_MODEL_DIR`, `AETHER_DEEPCW_MODEL_DIR` and
+`AETHER_DEEPRTTY_MODEL_DIR` point at a local copy instead; they are not CMake
+switches. See [the DeepFist guide](docs/deepfist-cw-backend.md) and
+[the RTTY decoder notes](docs/rtty-decoder-implementation.md). ggmorse remains
+the default CW receive decoder, and AetherSDR's own decoder the default for RTTY.
 
 **Other radio families:** Flex, Hermes-Lite 2, Icom, ANAN-G2 and the synthetic
 demo backend are included in normal builds without separate enable switches.

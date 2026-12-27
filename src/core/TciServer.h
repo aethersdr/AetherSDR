@@ -168,6 +168,12 @@ public:
     void setCenterLockHandlers(std::function<void(int sliceId, bool locked)> set,
                                std::function<bool(int sliceId)> query);
 
+    // Whether the GUI shows these two slices as a split pair (the SPLIT
+    // badge). It is MainWindow state: a split can have its TX slice on a pan
+    // of its own (#7669), which looks like an independent receiver from here.
+    // Unset (no GUI) = two slices on the same pan are a pair.
+    void setGuiSplitPairQuery(std::function<bool(int rxSliceId, int txSliceId)> query);
+
     // TCI TX gain (0.0–1.0). Applied to outbound TX audio from WSJT-X/JTDX
     // before the radio.  Decoupled from DaxTxGain (#1627) — the DAX bridge
     // and TCI maintain independent gain settings.  Persists to TciTxGain.
@@ -302,8 +308,22 @@ private:
     void broadcastSpotClicked(const QString& callsign, long long frequencyHz,
                               int trx, int channel);
     void broadcastSliceFrequencies(SliceModel* slice);
-    // Announce split_enable:0 when TX moves on or off the trx 0 slice in the GUI.
+    // Announce split_enable:0 when trx 0 enters or leaves split.
     void publishMainSplit();
+    // The TX slice when it is trx 0's VFO B, else nullptr. A Flex has one TX
+    // slice for the whole radio, so TX on another slice is not by itself a
+    // split: it may be an independent receiver transmitting (#8213).
+    SliceModel* mainVfoB() const;
+    // The one definition of "trx 0 is in split", for broadcasts, init burst and GET.
+    bool mainSplitActive() const;
+    bool splitRequestedForMain() const;
+    // Another receiver's split request is held: say nothing about trx 0's
+    // split or VFO B until it ends (the routing state holds one request).
+    bool mainSplitHeld() const;
+    // Drops the split request `client` made; true when one was held.
+    bool releaseSplitRequestOf(const TciClient* client);
+    // Some connected client declared this slice as its audio receiver.
+    bool sliceClaimedAsReceiver(const SliceModel* slice) const;
     void broadcastTxPermission(SliceModel* slice);
     void broadcastTxPermissions();
     void publishActiveTrx();
@@ -725,6 +745,8 @@ private:
     std::vector<float> m_hostIqOut;                  // reused output buffer
     QHash<QString, long long> m_lastDdsCenterHz; // panId → last broadcast dds center, gates zoom-only re-emits (#3910)
     TciRoutingState m_routingState;
+    // The client whose split_enable:<trx>,true is held; cleared when it leaves.
+    TciClient* m_splitRequestClient{nullptr};
     // #4567: stable sliceId→trx receiver bindings. Acquired on sliceAdded,
     // released 500 ms after a genuine slice close (recreates reclaim their
     // number), cleared on disconnect. Injected into every TciProtocol.
@@ -757,6 +779,7 @@ private:
     std::unique_ptr<TciExtensionNotice> m_rxOverloadNotice;
     std::function<void(int, bool)> m_centerLockSet;
     std::function<bool(int)> m_centerLockQuery;
+    std::function<bool(int, int)> m_guiSplitPairQuery;
     // #6352: the newest removal per slice id. A close timer that finds a newer
     // removal of the same id belongs to an earlier absence and stands down.
     QHash<int, quint64> m_closeGeneration;
