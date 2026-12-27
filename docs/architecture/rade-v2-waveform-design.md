@@ -1707,7 +1707,7 @@ quality-of-service class.
 
 - USB and CW are continuous, at the correct rate, with no gaps and no new buffer underruns.
 - In `RAD2` the codec starts, the filter is 800–2200 Hz, and the output is true silence with no V2
-  signal. **Decoding a V2 signal was not tested on this code.**
+  signal. Decoding a V2 signal was not tested then; it was later (§10.30).
 
 **Transmit**, `RAD2` on 50.200 MHz, 5 W set, peak 3.8–4.1 W:
 
@@ -1938,6 +1938,25 @@ without gaps and with its end-of-over. A normal key afterwards was normal. A cli
 `DIGU` still transmitted; that run was on the build just before the reply for a receiver already on the
 air was added.
 
+### 10.30 Receiving on air after the V1 deletion (2026-12-27)
+
+About 37 minutes on 14.236 MHz, FLEX-8400, receive only, with the operator listening. The app was built
+from `5a54e9af6`.
+
+- **Callsigns decoded from four stations**, 153 decodes in all, from the log.
+- **Sync held through long overs**: the two longest were 86 s and 83 s.
+- **By the operator's ear and eye**, speech, text and the end of each over were normal. The app does not
+  log a received end-of-over. In the log, sync ended 21 of 54 times while the signal was still at 5 dB or
+  more, which fits an end-of-over but does not prove it.
+
+**Not explained:**
+
+- A few stations had digital noise between syllables. The operator thinks it came from the sending end.
+  No audio was recorded, so this was not checked.
+- One station's callsign was reported by ten other listeners and never decoded here.
+
+Decoded speech over TCI or DAX was not part of this session (§10.29).
+
 ## 11. Fidelity and licensing
 
 **Fidelity.** The waveform transport is 24 kHz complex float32, the same as V1's internal audio
@@ -2054,8 +2073,8 @@ changes, and it is not evidence for or against a build change.
 - Done on air, 2026-12-22: a FreeDV net, with the callsign decoded both ways (§10.23).
 - Done on air, 2026-12-24: a voice contact both ways with freedv-gui 3.0.0, from Linux (§10.25).
 - Done after the V1 deletion, 2026-12-24, from Windows: receive in USB, CW and `RAD2`, and seven `RAD2`
-  overs (§10.26). Decoding a V2 signal off the air has not been repeated since; from recordings it has
-  (§10.27).
+  overs (§10.26). Decoding a V2 signal has been repeated since, from recordings (§10.27) and off
+  the air (§10.30).
 
 **Owed before the PR leaves draft:**
 
