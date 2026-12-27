@@ -44,6 +44,12 @@ FlexLanSession::FlexLanSession(RadioConnection* connection, PanadapterStream* st
             if (alive && current(epoch)) { disconnectRadio(); }
         }, Qt::QueuedConnection);
     }, Qt::DirectConnection);
+    connect(connection, &RadioConnection::pingRttMeasured, this, [this, connection](int milliseconds) {
+        const quint64 epoch = connection->lineEpoch();
+        QMetaObject::invokeMethod(this, [this, epoch, milliseconds] {
+            if (current(epoch) && m_connected) { emit pingMeasured(milliseconds); }
+        }, Qt::QueuedConnection);
+    }, Qt::DirectConnection);
     connect(connection, &RadioConnection::versionReceived, this, [this, connection](const QString& version) {
         const quint64 epoch = connection->lineEpoch();
         QMetaObject::invokeMethod(this, [this, epoch, version] {
@@ -197,6 +203,7 @@ ReceiveTransportResult FlexLanSession::startReceiveTransport(bool rebind)
         m_request.localBindAddress, m_request.explicitLocalBindAddress,
         m_request.requireExplicitLocalBind, m_synthetic};
     ReceiveTransportResult result;
+    if (m_synthetic) { result.transport = ReceiveTransportResult::Transport::Synthetic; }
     QMetaObject::invokeMethod(m_stream, [stream = m_stream, token = m_epoch, epoch, endpoint, rebind, &result] {
         if (token->load() != epoch) { return; }
         result.ready = rebind ? stream->rebindToEphemeralPort(endpoint) : stream->start(endpoint);

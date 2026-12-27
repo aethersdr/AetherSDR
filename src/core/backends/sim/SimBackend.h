@@ -49,6 +49,7 @@ public:
     void disconnectRadio() override;
     void disconnectRadio(const RadioDisconnectRequest& request) override;
     std::optional<ConnectionSession> connectionSession() const override;
+    bool hasCommandPlane() const override { return true; }
     ReceiveTransportResult startReceiveTransport(bool rebind = false) override;
     bool isConnected() const override;
     void setSliceFrequency(int sliceId, double hz) override;

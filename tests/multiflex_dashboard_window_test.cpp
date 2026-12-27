@@ -1,3 +1,4 @@
+#include "FlexCommandTestSupport.h"
 #include "FlexRadioStatusTestSupport.h"
 // The multiFLEX Dashboard is a canon dialog.
 //
@@ -98,6 +99,7 @@ void addTwoStations(RadioModel& model)
     auto* backend = dynamic_cast<FlexBackend*>(model.backend());
     Q_ASSERT(backend);
     RadioConnectionSessionTestAccess::handle(*backend->connection(), 0x1234);
+    FlexCommandTestAccess::establish(model);
     observeRadioStatus(model, QStringLiteral("client 0x1234"),
         {{QStringLiteral("connected"), QString()},
          {QStringLiteral("program"), QStringLiteral("AetherSDR")},

@@ -8542,22 +8542,22 @@ QJsonObject AutomationServer::doSlice(const QString& action, const QString& arg)
             return err(QStringLiteral("no slice available"));
 
         const auto receiveDsp = radio->backendCapabilities().receiveDspControl;
-        if (receiveDsp && which != QLatin1String("squelch")) {
-            using Feature = ReceiveDspControl::Feature;
-            const Feature feature = which == QLatin1String("nr") ? Feature::Nr
-                : which == QLatin1String("anf") ? Feature::Anf : Feature::Nb;
-            if (on && !receiveDsp->supports(feature, s->mode())) {
+        bool available = true;
+        if (which == QLatin1String("nr")) {
+            available = radio->radioSideNoiseReductionAvailable(s->mode());
+        } else if (which == QLatin1String("anf")) {
+            available = radio->radioSideAutoNotchAvailable(s->mode());
+        } else if (receiveDsp && which != QLatin1String("squelch")) {
+            available = receiveDsp->supports(ReceiveDspControl::Feature::Nb, s->mode());
+        }
+        if (on && !available) {
+            if (receiveDsp) {
                 return err(QStringLiteral("refused: %1 is unavailable in receive mode %2")
                            .arg(which, s->mode()));
             }
-        } else {
-            if (on && which == QLatin1String("nr")
-                && !radio->radioSideNoiseReductionAvailable()) {
-                return err(QStringLiteral("refused: this radio has no radio-side noise reduction"));
-            }
-            if (on && which == QLatin1String("anf") && !radio->radioSideAutoNotchAvailable()) {
-                return err(QStringLiteral("refused: this radio has no auto notch"));
-            }
+            return err(which == QLatin1String("nr")
+                ? QStringLiteral("refused: this radio has no radio-side noise reduction")
+                : QStringLiteral("refused: this radio has no auto notch"));
         }
         // Set the level before enabling. Confirmed receivers merge these
         // field-specific requests into their pending recipe independently.

@@ -37,7 +37,7 @@ class TxOperationIntegrationTestAccess {
 public:
     static void recordCommands(RadioModel& radio, QList<QPair<quint32, QString>>& commands)
     {
-        RadioConnection* connection = radio.m_connection;
+        RadioConnection* connection = FlexCommandTestAccess::wire(radio);
         QMetaObject::invokeMethod(connection, [connection, &commands]() {
             connection->m_commandSinkForTest = [connection, &commands](quint32 seq, const QString& command) {
                 if (connection->isConnected()) {
@@ -48,8 +48,9 @@ public:
     }
     static void connectTransport(RadioModel& radio)
     {
-        radio.m_connection->m_handle = 0x12345678u;
-        radio.m_connection->m_state.store(ConnectionState::Connected);
+        FlexCommandTestAccess::wire(radio)->m_handle = 0x12345678u;
+        FlexCommandTestAccess::wire(radio)->m_state.store(ConnectionState::Connected);
+        FlexCommandTestAccess::establish(radio);
         FlexCommandTestAccess::session(radio);
         radio.m_guiClientRegistrationState.begin();
     }
@@ -59,11 +60,11 @@ public:
     }
     static void drainCommands(RadioModel& radio)
     {
-        QMetaObject::invokeMethod(radio.m_connection, [] {}, Qt::BlockingQueuedConnection);
+        QMetaObject::invokeMethod(FlexCommandTestAccess::wire(radio), [] {}, Qt::BlockingQueuedConnection);
     }
     static void reply(RadioModel& radio, quint32 seq, const QString& body)
     {
-        RadioConnection* connection = radio.m_connection;
+        RadioConnection* connection = FlexCommandTestAccess::wire(radio);
         QMetaObject::invokeMethod(connection, [connection, seq, body]() {
             emit connection->commandResponse(seq, 0, body);
         }, Qt::BlockingQueuedConnection);
@@ -71,8 +72,8 @@ public:
     }
     static void finish(RadioModel& radio)
     {
-        radio.m_connection->m_state.store(ConnectionState::Disconnected);
-        QMetaObject::invokeMethod(radio.m_connection, [connection = radio.m_connection]() {
+        FlexCommandTestAccess::wire(radio)->m_state.store(ConnectionState::Disconnected);
+        QMetaObject::invokeMethod(FlexCommandTestAccess::wire(radio), [connection = FlexCommandTestAccess::wire(radio)]() {
             connection->m_commandSinkForTest = {};
         }, Qt::BlockingQueuedConnection);
     }

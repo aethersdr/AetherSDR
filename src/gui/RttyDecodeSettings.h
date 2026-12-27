@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
+#include <QVariantMap>
 
 namespace AetherSDR {
 
@@ -50,6 +51,74 @@ public:
     {
         QJsonObject o = readObj();
         o["reverse"] = on ? QStringLiteral("True") : QStringLiteral("False");
+        write(o);
+    }
+
+    // The pane's receive decoder: an RttyRxModel backend key.
+    static QString backend()
+    {
+        return readObj().value("backend").toString(QStringLiteral("aethersdr"));
+    }
+
+    static void setBackend(const QString& key)
+    {
+        QJsonObject o = readObj();
+        o["backend"] = key;
+        write(o);
+    }
+
+    // Sens of one decoder: each decoder's confidence is on its own scale. The in-tree
+    // decoder ("aethersdr") keeps the "sensitivity" field; the others are keyed in
+    // "sensitivityByBackend".
+    static int sensitivity(const QString& backend)
+    {
+        if (backend == QLatin1String("aethersdr")) return sensitivity();
+        const QJsonValue v = readObj().value("sensitivityByBackend").toObject().value(backend);
+        const int s = v.isDouble() ? v.toInt() : kRttySensitivityDefault;
+        return s < 0 ? 0 : (s > 100 ? 100 : s);
+    }
+
+    static void setSensitivity(const QString& backend, int v)
+    {
+        if (backend == QLatin1String("aethersdr")) {
+            setSensitivity(v);
+            return;
+        }
+        QJsonObject o = readObj();
+        QJsonObject perBackend = o.value("sensitivityByBackend").toObject();
+        perBackend[backend] = v;
+        o["sensitivityByBackend"] = perBackend;
+        write(o);
+    }
+
+    // A decoder's own settings (the pane's gear menu), as saved; keys are the decoder's.
+    static QVariantMap options(const QString& backend)
+    {
+        return readObj().value("optionsByBackend").toObject().value(backend).toObject().toVariantMap();
+    }
+
+    // Saves only the settings that differ from `defaults`, so a later change to a default still
+    // reaches an operator who changed some other setting.
+    static void setOptions(const QString& backend, const QVariantMap& options,
+                           const QVariantMap& defaults = {})
+    {
+        QVariantMap changed;
+        for (auto it = options.cbegin(); it != options.cend(); ++it) {
+            const auto d = defaults.constFind(it.key());
+            if (d == defaults.cend() || !(d.value() == it.value())) { changed.insert(it.key(), it.value()); }
+        }
+        QJsonObject o = readObj();
+        QJsonObject perBackend = o.value("optionsByBackend").toObject();
+        if (changed.isEmpty()) {
+            perBackend.remove(backend);
+        } else {
+            perBackend[backend] = QJsonObject::fromVariantMap(changed);
+        }
+        if (perBackend.isEmpty()) {
+            o.remove("optionsByBackend");
+        } else {
+            o["optionsByBackend"] = perBackend;
+        }
         write(o);
     }
 

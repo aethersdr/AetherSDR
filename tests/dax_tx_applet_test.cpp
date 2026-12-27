@@ -194,6 +194,7 @@ struct SelectionFixture {
         QMetaObject::invokeMethod(connection, [connection] {
             TxOperationIntegrationTestAccess::identity(*connection);
         }, Qt::BlockingQueuedConnection);
+        FlexCommandTestAccess::establish(model);
         FlexCommandTestAccess::bind(model, *backend);
         backend->setDaxTxCommandSinkForTest([this](const QString& command, FlexBackend::CommandReply reply,
                                            const DaxTxRequestGuard&) {

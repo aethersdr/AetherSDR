@@ -986,8 +986,8 @@ void MainWindow::wireDiscovery()
     });
     connect(m_connPanel, &ConnectionPanel::connectRequested, this, &MainWindow::connectSelectedRadio);
 
-    // Start the AetherModem KISS TNC headlessly at launch if the user enabled
-    // "Start TNC on Startup" — constructs the (hidden, persistent) AetherModem
+    // Start the AetherModem KISS TNC (or AGWPE server) headlessly at launch if
+    // the user enabled "Start TNC on Startup" (or the AGWPE server) — constructs the (hidden, persistent) AetherModem
     // window so the TCP server runs without the window being opened. Deferred so
     // the audio engine and main window are fully up first.
     QTimer::singleShot(0, this, [this] { startKissTncOnStartupIfConfigured(); });
@@ -3196,6 +3196,24 @@ void MainWindow::wireCatPorts()
     tci->setCenterLockHandlers(
         [this](int sliceId, bool locked) { setSessionCenterLockForSlice(sliceId, locked); },
         [this](int sliceId) { return centerLockActiveForSlice(m_radioModel.slice(sliceId)); });
+    // TCI reports a split on trx 0 when it shares a pan with the TX slice, or
+    // SPLIT opened the TX slice's pan for it (#7669, #8213). Any same-pan RX
+    // counts, not only the badge's partner: that one follows the active slice,
+    // and clicking a slice must not change what TCI reports.
+    tci->setGuiSplitPairQuery([this](int rxSliceId, int txSliceId) {
+        SliceModel* rx = m_radioModel.slice(rxSliceId);
+        SliceModel* tx = m_radioModel.slice(txSliceId);
+        if (!rx || !tx || rx == tx || rx->isTxSlice() || !tx->isTxSlice()
+            || (rx->diversity() && rx->isDiversityChild())) {
+            return false;
+        }
+        if (!rx->panId().isEmpty() && rx->panId() == tx->panId()) {
+            return true;
+        }
+        SliceModel* pairRx = nullptr;
+        SliceModel* pairTx = nullptr;
+        return splitPairForSlice(rxSliceId, pairRx, pairTx) && pairRx == rx && pairTx == tx;
+    });
     // TCI RX row count follows the radio's slice capacity too (#4854 review).
     if (auto* tciApplet = m_appletPanel->tciApplet()) {
         tciApplet->setMaxDaxChannels(m_radioModel.maxSlices());
@@ -3235,6 +3253,14 @@ void MainWindow::wireCatPorts()
     // may send many sets, and the clear logs and resyncs the UI every time.
     connect(tciServer(), &TciServer::rxAntennaSetByTci,
             this, &MainWindow::clearKiwiSdrVirtualAntennaIfHeld, Qt::DirectConnection);
+
+    // TCI CW text refused for another client's TCI PTT (#8081). TCI has no
+    // reply for it, so the operator sees it here, once per run of refusals.
+    connect(tciServer(), &TciServer::cwTextRefusedForTciPtt,
+            this, [this](const QString& refused, const QString& holder) {
+        statusBar()->showMessage(
+            tr("TCI CW text from %1 was not sent: %2 holds TCI PTT.").arg(refused, holder), 6000);
+    });
 
     // Wire slice state changes -> TCI broadcasts. TCI receivers are contiguous
     // indexes within our owned slice list; Flex slice ids can be non-zero when
@@ -3362,9 +3388,9 @@ void MainWindow::wireRxDemodAudioSinks()
     connect(m_rttyAudio.get(), &DecoderAudioModel::routeStatusChanged,
             this, &MainWindow::refreshRttyInputStatus);
     connect(m_rttyAudio.get(), &DecoderAudioModel::pcmReady,
-            &m_rttyDecoder, &RttyDecoder::feedPcmBlock);
+            &m_rttyDecoder, &RttyRxModel::feedPcmBlock);
     connect(m_rttyAudio.get(), &DecoderAudioModel::sourceReset,
-            &m_rttyDecoder, &RttyDecoder::resetInput);
+            &m_rttyDecoder, &RttyRxModel::resetInput);
 }
 
 // TX VITA-49 packets → the registered PanadapterStream socket. Flex-only (the

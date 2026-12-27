@@ -84,8 +84,7 @@ public:
         radio.resetSessionControls();
         radio.m_txSessionClosing = false;
         radio.m_sessionCommands = SessionCommandGuard::create();
-        radio.m_sessionWire = radio.m_connection;
-        radio.m_sessionWireGeneration = radio.m_connection->commandSessionGeneration();
+        FlexCommandTestAccess::establish(radio);
         FlexCommandTestAccess::session(radio);
     }
     static void requestInfo(RadioModel& radio) { radio.requestRadioInfo(); }

@@ -1774,7 +1774,7 @@ void MainWindow::registerShortcutActions()
             // method for the automatic restore.
             const bool stepsClientMethod = m_audio->dfnrEnabled()
                 || m_audio->nr4Enabled() || m_audio->nr2Enabled() || s->nrOn()
-                || !m_radioModel.radioSideNoiseReductionAvailable();
+                || !m_radioModel.radioSideNoiseReductionAvailable(s->mode());
             if (stepsClientMethod) {
                 m_aetherDspModePolicy.noteUserOverride();
             }
@@ -1793,8 +1793,8 @@ void MainWindow::registerShortcutActions()
                 // NR → NR2
                 s->setNr(false);
                 enableNr2WithWisdom();
-            } else if (!m_radioModel.radioSideNoiseReductionAvailable()) {
-                // off → NR2: a radio with no radio-side DSP has no NR step.
+            } else if (!m_radioModel.radioSideNoiseReductionAvailable(s->mode())) {
+                // off → NR2: a radio with no NR in this mode has no NR step.
                 enableNr2WithWisdom();
             } else {
                 // off → NR

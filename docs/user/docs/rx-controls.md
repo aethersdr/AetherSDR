@@ -268,8 +268,8 @@ control either works through the radio's own route, is **dimmed with its
 reason** in the tooltip and screen-reader description, or **refuses with a
 notice** (once per session) before anything is sent. Examples that refuse when
 the radio cannot do them: antenna choices the radio has no port for, WFM,
-CWL, and NR/ANF from MIDI or keyboard shortcuts. On these radios the **NR cycle** keyboard/controller action goes straight to
-the client NR2 method, because the radio has no NR of its own. See [Supported Radios](./supported-radios.md).
+CWL, and NR/ANF in a mode where the radio does not offer them. There the **NR cycle** keyboard/controller action goes straight to
+the client NR2 method. See [Supported Radios](./supported-radios.md).
 
 ## Known issues
 

@@ -344,10 +344,12 @@ int TciProtocol::txSliceTrxOrNone(RadioModel* model)
     return -1;
 }
 
-bool TciProtocol::txOnOtherSlice(const RadioModel* model, const SliceModel* rx)
+bool TciProtocol::splitActive(int trx) const
 {
-    const SliceModel* tx = model ? model->txSlice() : nullptr;
-    return rx && tx && tx != rx;
+    if (trx == 0 && m_mainSplitQuery) {
+        return m_mainSplitQuery();
+    }
+    return m_routingState && m_routingState->splitRequested();
 }
 
 int TciProtocol::txTrx() const
@@ -432,9 +434,11 @@ QString TciProtocol::generateInitBurst()
             const long long hz = mhzToHz(s->frequency());
             burst += QStringLiteral("vfo:%1,0,%2;").arg(trx).arg(hz);
             SliceModel* txVfo = sliceForVfo(trx, 1);
-            // GUI split: the TX slice is trx 0's VFO B (see TciServer::publishMainSplit).
-            if (trx == 0 && (!txVfo || txVfo == s) && txOnOtherSlice(m_model, s)) {
-                txVfo = m_model->txSlice();
+            // GUI split: the TX slice is trx 0's VFO B (see TciServer::mainVfoB).
+            if (trx == 0 && (!txVfo || txVfo == s) && splitActive(0)) {
+                if (SliceModel* tx = m_model->txSlice()) {
+                    txVfo = tx;
+                }
             }
             const long long txHz = mhzToHz(txVfo ? txVfo->frequency() : s->frequency());
             burst += QStringLiteral("vfo:%1,1,%2;").arg(trx).arg(txHz);
@@ -470,10 +474,8 @@ QString TciProtocol::generateInitBurst()
             // tciSupport.py, SplitThreadSafeValue.get() + extract_current_vfo.)
             burst += QStringLiteral("split_enable:%1,%2;")
                          .arg(trx)
-                         .arg((m_routingState && m_routingState->splitRequested())
-                                      || (trx == 0 && txOnOtherSlice(m_model, s))
-                                 ? QStringLiteral("true")
-                                 : QStringLiteral("false"));
+                         .arg(splitActive(trx) ? QStringLiteral("true")
+                                               : QStringLiteral("false"));
 
             // Lock
             burst += QStringLiteral("lock:%1,%2;")
@@ -1132,16 +1134,9 @@ QString TciProtocol::cmdSplitEnable(const QStringList& args, bool isSet)
     int trx = 0;
     if (!argToInt(args, 0, trx) || trx < 0)
         return {};
-    auto* s = sliceForTrx(trx);
     if (!isSet) {
-        bool split = m_routingState && m_routingState->splitRequested();
-
-        // A split made in the GUI is just as real; without a routing state
-        // every receiver reports it, as before.
-        if ((trx == 0 || !m_routingState) && txOnOtherSlice(m_model, s)) {
-            split = true;
-        }
-        return QStringLiteral("split_enable:%1,%2;").arg(trx).arg(split ? "true" : "false");
+        return QStringLiteral("split_enable:%1,%2;")
+                   .arg(trx).arg(splitActive(trx) ? "true" : "false");
     }
 
     if (args.size() < 2)
@@ -1621,10 +1616,11 @@ QString TciProtocol::cmdRxNrEnable(const QStringList& args, bool isSet)
     if (args.size() < 2) return {};
     bool on = false;
     if (!argToBool(args, 1, on)) return {};
-    // A radio with no radio-side NR (HL2, ANAN) cannot turn it on. TCI has no
-    // error reply, so the refusal is the truth broadcast back: NR is off.
-    if (on && m_model && !m_model->radioSideNoiseReductionAvailable()) {
-        m_pendingNotification = QStringLiteral("rx_nr_enable:%1,false;").arg(trx);
+    // A radio with no NR in this mode cannot turn it on. TCI has no error
+    // reply, so peers are told the slice's real state, as rx_apf_enable does.
+    if (on && m_model && !m_model->radioSideNoiseReductionAvailable(s->mode())) {
+        m_pendingNotification = QStringLiteral("rx_nr_enable:%1,%2;")
+                                    .arg(trx).arg(s->nrOn() ? "true" : "false");
         return {};
     }
     QMetaObject::invokeMethod(s, [s, on]() { s->setNr(on); },
@@ -1652,8 +1648,9 @@ QString TciProtocol::cmdRxAnfEnable(const QStringList& args, bool isSet)
     bool on = false;
     if (!argToBool(args, 1, on)) return {};
     // Same refusal as rx_nr_enable, where the radio has no auto notch.
-    if (on && m_model && !m_model->radioSideAutoNotchAvailable()) {
-        m_pendingNotification = QStringLiteral("rx_anf_enable:%1,false;").arg(trx);
+    if (on && m_model && !m_model->radioSideAutoNotchAvailable(s->mode())) {
+        m_pendingNotification = QStringLiteral("rx_anf_enable:%1,%2;")
+                                    .arg(trx).arg(s->anfOn() ? "true" : "false");
         return {};
     }
     QMetaObject::invokeMethod(s, [s, on]() { s->setAnf(on); },

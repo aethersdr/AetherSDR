@@ -44,6 +44,31 @@ void FlexReceiveData::begin()
     m_session = std::make_shared<ReceiveDataEpoch>();
     m_stats = {};
 }
+void FlexReceiveData::rebind()
+{
+    QMutexLocker lock(&m_mutex);
+    if (!m_session) { return; }
+    // The command session still owns its displays and meter definitions.
+    // Revoke even detached batches, then renew the leases under the same ids.
+    m_session->active.store(false, std::memory_order_release);
+    m_session = std::make_shared<ReceiveDataEpoch>();
+    const auto renew = [this](std::shared_ptr<ReceiveDataEpoch>& epoch) {
+        epoch = std::make_shared<ReceiveDataEpoch>();
+        epoch->session = m_session;
+    };
+    for (auto& epoch : m_pans) { renew(epoch); }
+    for (auto& epoch : m_waterfalls) { renew(epoch); }
+    for (auto& meter : m_definitions) { renew(meter.epoch); }
+    m_display.clear();
+    m_meters.clear();
+    m_telemetry.reset();
+    m_displayBytes = 0;
+    m_meterBytes = 0;
+    m_scheduled = false;
+    ++m_generation;
+    accountLocked();
+}
+
 void FlexReceiveData::retire()
 {
     QMutexLocker lock(&m_mutex);
