@@ -24,6 +24,8 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFont>
+#include <QFontDatabase>
+#include <QFontMetrics>
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
@@ -692,6 +694,15 @@ int main(int argc, char** argv)
         return 1;
     }
     QApplication app(argc, argv);
+    // Standalone widget tests bypass main.cpp's bundled-font registration.
+    // Without an installed font every glyph is an empty box, and the EST
+    // label's size and contrast checks measure boxes, not text.
+    for (const char* font : {":/fonts/Inter-Regular.ttf", ":/fonts/Inter-Bold.ttf"}) {
+        report((std::string("setup: bundled font loads: ") + font).c_str(),
+               QFontDatabase::addApplicationFont(QString::fromLatin1(font)) >= 0);
+    }
+    report("setup: the application font has glyphs",
+           QFontMetrics(QApplication::font()).inFontUcs4(U'A'));
     AppSettings::instance().load();
     QAccessible::installUpdateHandler(recordAccessibility);
 
