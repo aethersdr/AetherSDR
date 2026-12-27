@@ -314,7 +314,7 @@ cannot catch it: nothing about `imag = b` says it should be `-b`. §13 lists whi
 | T8 | `TX_FAULT`, `TIMEOUT` and `STUCK_INPUT` all mean cancel, and need an explicit cancel path (`WaveformSessionRequest::CancelTx`) | no recovery | §10.5 |
 | T9 | 🔇 **The 8→24 kHz TX resampler holds the end of the EOO in its filter memory.** Use `ReqTransBand=45` (8.6 ms latency, not the default's 297 ms), `flush()` the resampler at end of over, and keep the T3 drain running for at least `latencySamples()` more | the far end never sees end-of-over; nothing errors | §7.1a, `resampler_flush_test` |
 | T10 | 🔇 **Only the captured `TransmitModel::PttRelease` completes a held unkey.** There is no fallback to a bare `setTransmit(false)` | the release carries that over's cancellation fence. A bare `setTransmit(false)` can drop a **newer** over that began while the tail drained | `TransmitModel.h` |
-| T11 | 🔇 **The deadline that ends the tail must not restart on the radio's ticks**, and one deadline must cover a codec that never reports its tail queued. **Known limit:** the transport's deadline releases PTT but does not stop the engine, so the radio stays keyed until queued audio runs out (§9) | the radio keeps ticking while PTT is held, so a restarted timeout never expires and the transmitter stays keyed | §9, `flex_waveform_transport_test`, `rade_v2_controller_test` |
+| T11 | 🔇 **The deadline that ends the tail must not restart on the radio's ticks**, and one deadline must cover a codec that never reports its tail queued. When it passes, nothing more is answered and the queue is dropped (§9) | the radio keeps ticking while PTT is held, so a restarted timeout never expires and the transmitter stays keyed | §9, `flex_waveform_transport_test`, `rade_v2_controller_test` |
 | T12 | 🔇 **The mic tap, the held unkey and the start of an over follow the TX slice**, not the `RAD2` slice's existence. If transmit moves away while an unkey is held, the unkey is released | keying another slice loses its microphone audio and has its unkey delayed | `rade_v2_controller_test` |
 | T13 | 🔇 **The unkey is held for the tail only when PTT is released through `TransmitModel`'s PTT-off hook.** If transmit ends any other way with an over open, the over is cancelled at once: no tail, nothing held. A TX inhibit lets go of a held unkey, and a release made while inhibited is not held (Principle VI; condition of RFC #8112) | an interlock or a stop waits on a codec, or a late release reaches the next over | §9, `rade_v2_controller_test` |
 | T14 | 🔇 **`TUNE` and ATU keying start no over** | the over answers the radio's packets into the tune, and the radio stays in `UNKEY_REQUESTED` after it (T16): 7.86 s seen once, 12 ms with the fix | §10.24, `rade_v2_controller_test` |
@@ -558,13 +558,13 @@ asked for while inhibited, completes at once.
 
 Both, and the wait for a quiet radio, are covered by tests.
 
-**Known limit: the 500 ms deadline does not bound how long the transmitter stays on.** It sends the
-unkey, but nothing stops the engine. The radio stays keyed while its packets are answered (§10.24), and
-the engine answers them until its queue is empty. T16 does not step in, because the controller already
-counts the over as finished. The 750 ms deadline does stop the engine, but the transport's normally
-comes first. This has only been seen with artificial microphone stalls of 800 ms and more, where power
-stayed up for more than a second after the unkey (§10.27). The 750 ms deadline has not been exercised
-on a radio.
+**When the 500 ms deadline passes, the over is cut.** The transport sends the unkey and answers no more of
+the radio's packets, and the controller has the codec drop what is still queued. The radio can then
+return to receive at once (§10.24). The cost is the end-of-over and any speech queued ahead of it, which
+are not sent. This has only been seen with artificial microphone stalls of 800 ms and more (§10.27).
+
+Until `8404f53aa` the engine went on answering until its queue was empty, so power stayed up for more
+than a second after the unkey. The 750 ms deadline has not been exercised on a radio.
 
 **Transmit on another slice.** The controller takes the microphone and holds the unkey only while
 the `RAD2` slice is the TX slice (T12). Otherwise the slice goes on receiving and the other slice
@@ -1849,7 +1849,7 @@ hole, and no hole from genuinely late audio has been sent since the change.
 
 **A long microphone stall makes the over end late.** Audio held up in a stall stays queued when it
 arrives, ahead of the end-of-over. Tried on the FLEX-8400 (4.3.19, 5 W, 50.200 MHz) by holding back real
-microphone audio in a scratch build, with the unkey from the app 1.7 to 2.2 s after the stall:
+microphone audio in a scratch build, with the unkey from the app 1.7 to 2.2 s after the stall. **Before `8404f53aa`:**
 
 | Stall | Overs | `READY` after `xmit 0` | Forward power |
 |---|---|---|---|
@@ -1859,6 +1859,18 @@ microphone audio in a scratch build, with the unkey from the app 1.7 to 2.2 s af
 - **Why.** The transport's 500 ms deadline passed and `xmit 0` went out, but the radio stayed keyed in
   `UNKEY_REQUESTED` and went on taking our audio until the queue was empty (T11, §9). So the
   end-of-over was sent, late.
+- **Since `8404f53aa`** (2026-12-27, same radio and settings, one client), nothing is answered after the
+  deadline:
+
+  | Stall | Overs | `READY` after `xmit 0` | Forward power gone, after the unkey |
+  |---|---|---|---|
+  | 800 ms | 2 | 35 and 40 ms | about 0.6 to 0.7 s |
+  | 1300 ms | 2 | 25 and 34 ms | about 0.6 s |
+  | none (3 s and 8 s overs, and 2 short overs right after a stalled one) | 4 | 14 to 53 ms | not noted |
+
+  The old code, run again the same day with a 1300 ms stall, took 1019 ms. In all four stalled overs
+  the end-of-over and the speech queued ahead of it were not sent. The overs without a stall had no gaps
+  and a full end-of-over.
 - **40 ms holes on the air.** The engine filled each stall with them: 19 per over for 800 ms and 32
   for 1300 ms. No sends failed, and each over carried on afterwards.
 - **The stalls were artificial.** The latest real microphone read measured was 41 ms late, on Linux
@@ -2051,7 +2063,7 @@ a radio driver that already knows about RADE.
 | Test | Guards |
 |---|---|
 | `flex_waveform_stream_test` | X2 and E2, which are opposites: inbound negates Q and the sign is detectable; outbound is stereo audio, not I/Q, and round-trips through the RX decode. E3 (per-stream count), E4 (header), malformed and short datagrams |
-| `flex_waveform_transport_test` | R1 (socket bound before registration, `udpport` last); E1 (only inbound ids wired); T1–T3 (the radio's clock drives ticks; the tail is emitted after inbound stops and is not driven by it); the 500 ms deadline, also while the radio keeps ticking (T11); cancel; a TX clock from another host is ignored; E5 and E6, separately and read together off the wire |
+| `flex_waveform_transport_test` | R1 (socket bound before registration, `udpport` last); E1 (only inbound ids wired); T1–T3 (the radio's clock drives ticks; the tail is emitted after inbound stops and is not driven by it); the 500 ms deadline, also while the radio keeps ticking, and nothing answered or sent after it (T11); cancel; a TX clock from another host is ignored; E5 and E6, separately and read together off the wire |
 | `flex_waveform_provider_test` | R7: all six stream ids parsed from the `create` reply; partial and garbage replies refused |
 | `flex_waveform_session_test` | The wire sequence through `FlexBackend`'s seam; a mode another client provides is left to it, tried again, and taken over when that client leaves (R11); the count of offers read from before the create reply; two clients that both withdrew; the first provider stays; a close ends the wait; a name the radio would cut is not sent (R10); a half-finished registration taken back; a close with the create unanswered; the refusals that keep a malformed spec off the wire, a reply that lands after the session closed, and a backend destroyed with a session open |
 | `resampler_flush_test` | T9: `flush()` recovers the tail `process()` never emits, is idempotent and terminal, and `reset()` restores use |
@@ -2063,7 +2075,7 @@ a radio driver that already knows about RADE.
 | `rade_v2_mode_identity_test` | G1–G4 (four mutations) and G5: a slice cannot claim `RAD2` until the mode is running; the VFO quick-mode button mapping and list |
 | `mode_filter_presets_test` | `RAD2` widths and their limits (§10.3 item 7) |
 | `cat_freedv_mode_tokens_test`, `memory_field_values_test`, `slice_model_letter_test`, `stored_control_routing_test` | `RAD2` in the CAT, TCI and memory mode tables (§10.4) |
-| `tci_server_review_test` | A TCI key naming the client's own audio is refused on a `RAD2` slice, in eight cases (§10.4). It fails with the refusal switched off |
+| `tci_server_review_test` | A TCI key naming the client's own audio is refused on a `RAD2` slice, in eight cases (§10.4). It fails with the refusal switched off. A repeated key naming `tci` leaves the client's own plain over running |
 | `tx_operation_integration_test`, `voice_keyer_tx_route_test` | The TCI and voice keyer unkeys that must not wait (§9) |
 | `rade_phase_renorm_test` | Neither the band-pass filter nor the V2 receiver lets its phase drift in amplitude (§14) |
 | `rade_v2_tap_test` | The bench WAV taps: ring behaviour and sample alignment. Built in OFF configurations too, by design |
@@ -2098,12 +2110,13 @@ changes, and it is not evidence for or against a build change.
 4. **macOS beyond a build** (§17). The app builds with V2 on for Apple Silicon. No `RAD2` test has run
    there and nobody has started the app on a Mac; Intel and a DMG have not been built. We have no Mac, so
    running it has to come from someone else. Linux has been built only with GCC.
-5. **The transmit changes on a radio:** the two deadlines (T11) and transmitting on another slice while
-   `RAD2` receives (T12). So far they are tested only without a radio. PTT released at a microphone or
+5. **The transmit changes on a radio:** the 750 ms deadline (T11) and transmitting on another slice
+   while `RAD2` receives (T12). So far they are tested only without a radio. PTT released at a microphone or
    footswitch on the radio (T16) will not be tested by us, because we have none connected; the same unkey
    was tested with `xmit 0` from a second connection (§10.24). Also a receiver staying in step across a 40 ms hole (T17), and an unkey from the
    radio's side after a long microphone stall (§10.27). Done on the radio: an ordinary end of over (§10.23), forced and
-   radio-side unkeys (§10.24), and the 500 ms deadline passing, which showed its limit (§9).
+   radio-side unkeys (§10.24), and the 500 ms deadline passing, before and after
+   the fix that ends the over there (§10.27).
 6. **The GUI paths, which have no automated test and have not run on a radio:** the display for the
    radio's own FreeDV waveform (`FDVU`/`FDVL`) in a V2 build, including `RAD2` on another slice at the
    same time, when `RAD2` has the applet; double-clicking a station in FreeDV Reporter and clicking a
