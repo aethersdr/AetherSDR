@@ -166,6 +166,15 @@ The serial port is not open.
 
 AetherSDR talks to the tuner at 4800 baud only. If the speed was changed on the tuner, set it back to 4800 there. The log says "no FA after the wake byte" when the tuner did not answer: check that the tuner is on, the cable is in its rear DB-9 and no other program has the port open.
 
+### Reads are often sent again with an FTDI cable (Windows)
+
+If the log often says "read again after a new wake" and the cable uses an FTDI chip, lower the cable's latency setting. FTDI's Windows driver can hold received data for up to 16 ms, its default, and the tuner goes back to sleep soon after each wake.
+
+1. Click **Disconnect** on the MFJ-998 row.
+2. In Windows, open **Device Manager → Ports (COM & LPT)** and double-click the cable's port.
+3. Open **Port Settings → Advanced**, set **Latency Timer (msec)** to **1** and click **OK**.
+4. Unplug the cable, plug it back in and click **Connect**.
+
 ### L and C show a dash
 
 The tuner has not been read yet. Apart from SWR and the read after a tune, reads run only while the tuner is idle, the radio is receiving and the line has been quiet briefly; the first read comes about half a second after the tuner goes back to sleep. Check that **Read L, C, antenna and relay** is on, then wait a moment after unkeying.
