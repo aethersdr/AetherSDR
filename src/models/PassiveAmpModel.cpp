@@ -31,6 +31,7 @@ double jsonDouble(const QJsonObject& obj, const char* key, double def)
 QString passiveAmpGainSourceKey(PassiveAmpGainSource source)
 {
     switch (source) {
+    case PassiveAmpGainSource::NotEntered: return QStringLiteral("notEntered");
     case PassiveAmpGainSource::Datasheet: return QStringLiteral("datasheet");
     case PassiveAmpGainSource::User:      return QStringLiteral("user");
     case PassiveAmpGainSource::Measured:  return QStringLiteral("measured");
@@ -40,6 +41,7 @@ QString passiveAmpGainSourceKey(PassiveAmpGainSource source)
 
 std::optional<PassiveAmpGainSource> passiveAmpGainSourceFromKey(const QString& key)
 {
+    if (key == QLatin1String("notEntered")) { return PassiveAmpGainSource::NotEntered; }
     if (key == QLatin1String("datasheet")) { return PassiveAmpGainSource::Datasheet; }
     if (key == QLatin1String("user"))      { return PassiveAmpGainSource::User; }
     if (key == QLatin1String("measured"))  { return PassiveAmpGainSource::Measured; }
@@ -68,9 +70,12 @@ std::optional<PassiveAmpGain> PassiveAmpGain::fromJson(const QJsonValue& value)
         return std::nullopt;
     }
     PassiveAmpGain g;
-    g.db = db.toDouble();
     g.source = passiveAmpGainSourceFromKey(obj.value(QStringLiteral("Source")).toString())
                    .value_or(PassiveAmpGainSource::User);
+    if (g.source == PassiveAmpGainSource::NotEntered) {
+        return PassiveAmpGain{};
+    }
+    g.db = db.toDouble();
     g.date = QDate::fromString(obj.value(QStringLiteral("Date")).toString(), Qt::ISODate);
     return g;
 }
@@ -130,6 +135,22 @@ TransmitDriveCeiling passiveAmpDriveCeiling(const PassiveAmpConfig& config)
     return ceiling;
 }
 
+QString passiveAmpNoGainReason()
+{
+    return QStringLiteral("No gain entered: choose a preset or enter the gain");
+}
+
+QString passiveAmpNotTiedReason()
+{
+    return QStringLiteral("Not tied to a radio: choose Use with the connected radio in Peripherals");
+}
+
+QString passiveAmpUnmeteredReason(const QString& output)
+{
+    return QStringLiteral("Not measured on %1: the radio cannot measure its drive there")
+        .arg(output.isEmpty() ? QStringLiteral("this output") : output);
+}
+
 QString PassiveAmpConfig::invalidReason() const
 {
     if (!positiveFinite(nominalWatts)) {
@@ -141,7 +162,7 @@ QString PassiveAmpConfig::invalidReason() const
     if (!positiveFinite(maxInputWatts)) {
         return QStringLiteral("Maximum input must be above 0 W");
     }
-    if (!positiveFinite(defaultGain.db)) {
+    if (defaultGain.entered() && !positiveFinite(defaultGain.db)) {
         return QStringLiteral("Gain must be above 0 dB");
     }
     for (auto it = bandGain.cbegin(); it != bandGain.cend(); ++it) {
@@ -171,6 +192,15 @@ PassiveAmpGain PassiveAmpConfig::gainForBand(const QString& band) const
     return bandGain.value(band, defaultGain);
 }
 
+bool PassiveAmpConfig::anyGainEntered() const
+{
+    if (defaultGain.entered()) {
+        return true;
+    }
+    return std::any_of(bandGain.cbegin(), bandGain.cend(),
+                       [](const PassiveAmpGain& g) { return g.entered(); });
+}
+
 double PassiveAmpConfig::nominalForBand(const QString& band) const
 {
     return bandNominalWatts.value(band, nominalWatts);
@@ -194,7 +224,9 @@ QJsonObject PassiveAmpConfig::toJson() const
     obj[QStringLiteral("NominalWatts")] = nominalWatts;
     obj[QStringLiteral("MaxOutputWatts")] = maxOutputWatts;
     obj[QStringLiteral("MaxInputWatts")] = maxInputWatts;
-    obj[QStringLiteral("DefaultGain")] = defaultGain.toJson();
+    if (defaultGain.entered()) {
+        obj[QStringLiteral("DefaultGain")] = defaultGain.toJson();
+    }
     QJsonObject bands;
     for (auto it = bandGain.cbegin(); it != bandGain.cend(); ++it) {
         bands[it.key()] = it.value().toJson();
@@ -234,7 +266,7 @@ PassiveAmpConfig PassiveAmpConfig::fromJson(const QJsonObject& obj)
         if (!passiveAmpBandKeys().contains(it.key())) {
             continue;
         }
-        if (const auto g = PassiveAmpGain::fromJson(it.value())) {
+        if (const auto g = PassiveAmpGain::fromJson(it.value()); g && g->entered()) {
             c.bandGain.insert(it.key(), *g);
         }
     }
@@ -252,7 +284,7 @@ PassiveAmpConfig PassiveAmpConfig::fromJson(const QJsonObject& obj)
     }
     c.inLine = obj.value(QStringLiteral("InLine")).toBool(true);
     c.limitDrive = obj.value(QStringLiteral("LimitDrive")).toBool(true);
-    // Settings without a radio bind to the first radio connected.
+    // Settings without a radio stay unbound until the user ties them to one.
     const QJsonObject r = obj.value(QStringLiteral("Radio")).toObject();
     const QString radioId = r.value(QStringLiteral("RadioId")).toString();
     if (!radioId.isEmpty()) {
@@ -295,6 +327,10 @@ PassiveAmpEstimate estimatePassiveAmpOutput(const PassiveAmpConfig& config,
         e.unavailableReason = why;
         return e;
     }
+    if (!config.anyGainEntered()) {
+        e.unavailableReason = passiveAmpNoGainReason();
+        return e;
+    }
     if (band.isEmpty()) {
         e.unavailableReason = QStringLiteral("Transmit frequency is outside the amplifier's bands");
         return e;
@@ -303,8 +339,12 @@ PassiveAmpEstimate estimatePassiveAmpOutput(const PassiveAmpConfig& config,
         e.unavailableReason = QStringLiteral("Not covered on %1").arg(band);
         return e;
     }
-    e.available = true;
     e.gain = config.gainForBand(band);
+    if (!e.gain.entered()) {
+        e.unavailableReason = QStringLiteral("No gain entered for %1: enter its gain or a default gain").arg(band);
+        return e;
+    }
+    e.available = true;
     if (measuredWatts && std::isfinite(*measuredWatts) && *measuredWatts >= 0.0) {
         e.measured = true;
         e.watts = *measuredWatts;
@@ -493,7 +533,6 @@ void PassiveAmpModel::setConnectedRadio(const PassiveAmpRadio& radio)
         return;
     }
     m_connectedRadio = radio;
-    bindIfUnbound();
     updateDriveCeiling();
     emit stateChanged();
     emit estimateChanged();
@@ -507,7 +546,7 @@ bool PassiveAmpModel::otherRadioConnected() const
 
 bool PassiveAmpModel::boundRadioConnected() const
 {
-    return m_config.radio.isEmpty() || m_config.radio.sameRadio(m_connectedRadio);
+    return m_config.radio.sameRadio(m_connectedRadio);
 }
 
 bool PassiveAmpModel::bindToConnectedRadio()
@@ -628,6 +667,19 @@ void PassiveAmpModel::setTxFrequencyMhz(double mhz)
     emit estimateChanged();
 }
 
+void PassiveAmpModel::setTxOutputMetering(bool metered, const QString& output)
+{
+    const QString name = metered ? QString() : output;
+    if (metered == m_txOutputMetered && name == m_unmeteredOutput) {
+        return;
+    }
+    const bool wasEstimating = estimating();
+    m_txOutputMetered = metered;
+    m_unmeteredOutput = name;
+    emitStateIfChanged(wasEstimating);
+    emit estimateChanged();
+}
+
 void PassiveAmpModel::setRadioForward(double watts, double swr, bool swrValid)
 {
     const double w = std::isfinite(watts) ? std::max(0.0, watts) : 0.0;
@@ -697,6 +749,11 @@ std::optional<double> PassiveAmpModel::freshMeasurement() const
 
 PassiveAmpEstimate PassiveAmpModel::estimate() const
 {
+    if (m_config.radio.isEmpty()) {
+        PassiveAmpEstimate e;
+        e.unavailableReason = passiveAmpNotTiedReason();
+        return e;
+    }
     if (!boundRadioConnected()) {
         const QString name = m_config.radio.name.isEmpty() ? m_config.radio.radioId
                                                            : m_config.radio.name;
@@ -706,13 +763,20 @@ PassiveAmpEstimate PassiveAmpModel::estimate() const
             : QStringLiteral("Set up for %1, which is not connected").arg(name);
         return e;
     }
-    return estimatePassiveAmpOutput(m_config, m_band, m_radioWatts, freshMeasurement(),
-                                    heldDrivePeakWatts());
+    PassiveAmpEstimate e = estimatePassiveAmpOutput(m_config, m_band, m_radioWatts,
+                                                    freshMeasurement(), heldDrivePeakWatts());
+    if (e.available && !m_txOutputMetered) {
+        // The radio's forward power on this output is not a measurement, so
+        // neither the output nor the drive flags can be derived from it.
+        e = PassiveAmpEstimate{};
+        e.unavailableReason = passiveAmpUnmeteredReason(m_unmeteredOutput);
+    }
+    return e;
 }
 
 double PassiveAmpModel::outputWattsForDrive(double radioForwardWatts) const
 {
-    if (!boundRadioConnected()) {
+    if (!boundRadioConnected() || !m_txOutputMetered) {
         return 0.0;
     }
     const PassiveAmpEstimate e = estimatePassiveAmpOutput(m_config, m_band, radioForwardWatts,
@@ -753,7 +817,8 @@ void PassiveAmpModel::loadFromSettings()
     if (changed) {
         emit configChanged();
     }
-    bindIfUnbound();
+    // Settings that name no radio stay unbound: they are not tied to whichever
+    // radio happens to be connected without the user choosing it.
     updateDriveCeiling();
     if (presentChanged) {
         emit stateChanged();

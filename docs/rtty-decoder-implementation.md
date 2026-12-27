@@ -14,6 +14,8 @@ The decoder follows the same pattern as `CwDecoder`:
 - `src/models/RttyRxModel.h` / `.cpp` — the facade the GUI holds: selects one `RttyRxBackend` and hands it Mark, Shift, Baud and REV (#7680)
 - `src/core/FldigiRttyDemod.h` / `.cpp` — fldigi 4.2.13's RTTY receive path, ported (sources in the header, credit in `THIRD_PARTY_LICENSES`)
 - `src/models/FldigiRttyRxBackend.h` / `.cpp` — runs it on its own worker thread, resampling 24 kHz to fldigi's 8 kHz
+- `src/core/DeepRttyEngine.h` / `.cpp` — e04/DeepRTTY's streaming receiver, ported; the ONNX parts compile out without ONNX Runtime
+- `src/models/DeepRttyRxBackend.h` / `.cpp` — downloads and checks the model, moves the slice's tones to the model's 800 Hz at 3200 Hz, runs the engine on its own worker thread
 - `src/gui/PanadapterApplet` — RTTY panel UI, shown/hidden automatically on mode change
 - `src/gui/MainWindow` — audio feed, routing, start/stop lifecycle
 
@@ -52,8 +54,8 @@ SSTV and other modes.
 | Shift | 45, 50, 75, 100, **170**, 182, 200, 240, 425, 450, 500, 850 Hz |
 | Baud | **45.45**, 50, 75, 100, 110, 150, 300 |
 | REV | Swap mark and space, for a station sending mark on the lower RF tone (default off) |
-| Decoder | **AetherSDR** (`aethersdr`), fldigi (`fldigi`) |
-| ⚙ | fldigi's eight receive settings; squelch starts on at 5.0; shown only for a decoder with settings of its own |
+| Decoder | **AetherSDR** (`aethersdr`), fldigi (`fldigi`), DeepRTTY (`deeprtty`, builds with ONNX Runtime) |
+| ⚙ | fldigi's eight receive settings (squelch starts on at 5.0), or DeepRTTY's decode interval (1 s) and unshift on space; shown only for a decoder with settings of its own |
 | Sens | 0–100 display squelch (#5028): drops decoded characters below a confidence threshold (0 = show everything, the default; 23 hides the red letters, 45 the orange ones too, 78 keeps only the green ones). Mapping in `src/gui/RttyDecoderSensitivity.h` |
 
 Stats bar updates ~2×/second: a 15-segment level bar, then `NdB LOCKED` or `NdB UNLOCK`, all from the average character score (#7422)
@@ -84,8 +86,18 @@ slice's mark is the lower audio tone unless REV is on, so the backend exchanges 
 mark-only and space-only settings to match.
 
 `rtty_replay` (`tools/rtty_replay.cpp`, not built by default) runs a recording through
-either decoder: `cmake --build build --target rtty_replay`, then
+any of the decoders: `cmake --build build --target rtty_replay`, then
 `build/rtty_replay --backend fldigi --mark 2125 <recording.wav>`.
+
+---
+
+## DeepRTTY decoder
+
+- **Model:** `model.onnx` of e04/DeepRTTY at commit `9cc243b7`, 45.45 Bd and 170 Hz shift only. `CwModelAssets` fetches it from that commit and checks size and SHA-256. Its window (6 s), FFT (256) and 25 bins are compiled into `DeepRttyEngine`, so a new model changes the engine and the pin together. `AETHER_DEEPRTTY_MODEL_DIR` points at a folder that already holds the file.
+- **Delay:** a 6 s window is decoded every interval and overlapping windows are merged. The first text comes one window plus one interval after a start; every retune, and every change of Mark, Shift, Baud, REV or interval, is a start. After that the median delay is 2.1, 3.5 and 6.6 s at 1, 2 and 4 s.
+- **Character score:** the lower of the model's probability for the character and for the last LTRS, FIGS or unshifting space before it, on the pane's 0.5 to 1.0 scale.
+- **Level and LOCKED:** the mean score of the last ten characters, the LTRS a pausing station sends included, LOCKED above 0.93, cleared one interval plus 1.5 s after the last character. There is no SNR, so the pane shows the delay instead.
+- **Tests:** `rtty_decoder_pcm_test deeprtty` needs the pinned model in `AETHER_DEEPRTTY_MODEL_DIR` and skips without it; it never downloads.
 
 ---
 

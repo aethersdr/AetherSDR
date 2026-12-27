@@ -583,15 +583,17 @@ estimate, for an RF-exposure evaluation.
 The page has these fields:
 
 - **Preset**: fills the fields with a known amplifier's figures.
-  **Manual configuration** is the first entry: every figure is yours, for
-  any passive amplifier. Changing any figure of a preset switches to it.
+  **Manual configuration** is the first entry, for any passive amplifier:
+  every figure is yours, and there is no estimate until you enter a gain. Changing any figure of a preset switches to it.
   The line under the preset says where its figures come from.
 - **Name**: shown in the applet.
 - **Nominal output**: the rated output on every covered band without a value
-  of its own. On each band it sets the "above nominal" warning, and the
-  scale of the TX meters when it is above the maximum output.
+  of its own. On each band it sets the "above nominal" warning and where the
+  S-Meter's power scale turns red.
 - **Maximum output**: where the amplifier saturates. The reading never goes
-  above it, and the TX meters' scale reaches it.
+  above it. The S-Meter uses the smallest power scale that holds it (120,
+  150, 200, 600 or 2000 W), so a 100 W amplifier that saturates at 125 W is
+  shown on the 150 W scale.
 - **Maximum input**: the most drive the amplifier accepts. Drive above it is
   flagged in the applet, judged on the highest forward-power sample of the
   last second so that short SSB peaks count.
@@ -599,6 +601,8 @@ The page has these fields:
   amplifier is in line, the radio's drive is held under a limit; see
   [The drive limit](#the-drive-limit).
 - **Gain**: the gain in dB on every covered band without a value of its own.
+  A new entry reads **Not entered**: until you choose a preset or enter a
+  gain, there is no estimate and the meters show the radio's own power.
 - **Bands**: the grid's columns are **Band covered**, **Gain** and
   **Nominal output**. Untick a band the amplifier does not cover; there is no output reading
   on it and the meters show the radio's own power, while the drive limit
@@ -608,17 +612,22 @@ The page has these fields:
 
 Every change is saved as you make it. **Remove** clears the entry.
 
-The amplifier is set up for one radio: the radio connected when you add it,
-or the first one connected after. The page names it. With another radio
-connected there is no estimate and the meters show that radio's own power;
-**Use with the connected radio** moves the amplifier to it.
+The amplifier is set up for one radio: the radio connected when you add it.
+The page names it. With another radio connected there is no estimate and the
+meters show that radio's own power; **Use with the connected radio** moves
+the amplifier to it. Added with no radio connected, or loaded from settings
+that name no radio, it is tied to no radio: connecting a radio does not tie
+it, and there is no estimate until you choose **Use with the connected
+radio**.
 
 ### What the meters show
 
 The TX meters show the amplifier's output, labelled **EST** (estimated) in
 the meter's text colour, on a contrasting backing on the physical meter faces:
 before the watts on the S-Meter (**EST 100 W**) and before the forward **(W)**
-on the PWR cross-needle meter. It is calculated from the radio's forward power
+on the PWR cross-needle meter. Where the S-Meter is too narrow for the label
+beside the S scale's numbers, the readout is drawn smaller so the label
+clears them. It is calculated from the radio's forward power
 and the gain, capped at the maximum output, not measured; near full drive an
 amplifier compresses, so it is least accurate there. The meter's tooltip and
 its spoken description say it is estimated.
@@ -641,8 +650,9 @@ The **Passive Amplifier** applet in the **Amplifiers** category shows:
   signal path. It switches nothing on the amplifier. Bypassed, the meters show
   the radio's own power.
 - The output, as **Estimated output 100 W**, or why there is none
-  (bypassed, band not covered, transmit frequency outside the amplifier's
-  bands).
+  (bypassed, no gain entered, band not covered, transmit frequency outside
+  the amplifier's bands, or a TX output the radio cannot measure, such as
+  the Hermes-Lite 2's RF1).
 - The gain used on the current band. Its tooltip says where it comes from:
   **datasheet, not measured**, **entered** with its date, or **measured**
   with its date.
@@ -840,7 +850,7 @@ reading in its place.
 | Elecraft KPA1500 | Network only: TCP or UDP | TCP or UDP 1500 |
 | LP-100A Meter | Serial, network through a ser2net proxy in raw mode, or a FlexRadio's USB port | 115200 8N1; TCP 2000; poll 100 ms |
 | LP-500/700 Meter | USB HID on this computer | poll 100 ms |
-| Passive amplifier (no data link) | None: output estimated from the radio's forward power | 100 W nominal, 125 W maximum, 5 W maximum input, 14 dB, drive limited |
+| Passive amplifier (no data link) | None: output estimated from the radio's forward power | 100 W nominal, 125 W maximum, 5 W maximum input, gain not entered, drive limited |
 
 ## Known issues
 
@@ -853,11 +863,14 @@ reading in its place.
 ### The TX meters show the radio's power with a passive amplifier in line
 
 Check, in the **Passive Amplifier** applet, that it says **In line** and
-shows an output. With **No output reading**, the reason follows: the band is
+shows an output. With **No output reading**, the reason follows: no gain has
+been entered (choose a preset or enter the gain), the radio transmits on an
+output it cannot measure (the Hermes-Lite 2's RF1, where the TX applet reads
+**not measured on RF1**), the band is
 unticked on the Peripherals page, the transmit frequency is outside every
 amplifier band, the maximum output is below the nominal output, or the
-amplifier is set up for another radio (**Use with the connected radio** on
-the Peripherals page moves it). An
+amplifier is set up for another radio or tied to none (**Use with the
+connected radio** on the Peripherals page ties it to the connected radio). An
 amplifier that reports its own power, if one is connected, takes the meters
 first.
 

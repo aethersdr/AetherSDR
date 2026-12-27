@@ -126,6 +126,10 @@ public:
     void  setRttyBackend(const QString& backend);
     // How far the selected decoder's AFC has moved from Mark (fldigi).
     void  setRttyOffset(float hz);
+    // What the selected decoder reports besides text: why none comes yet, a model download,
+    // and how late its text is.
+    void  setRttyBackendState(const QString& status, const QString& detail, const QString& delayNote,
+                              bool preparing, bool canRetry);
 
     QSize sizeHint() const override { return {800, 316}; }
 
@@ -164,6 +168,7 @@ signals:
     void rttyBaudChanged(float baud);
     void rttyEngineChanged(const QString& backend);
     void rttyOptionsChanged(const QString& backend, const QVariantMap& options);
+    void rttyModelActionRequested();
     void rttyReverseChanged(bool rev);
     void rttyPanelCloseRequested();
 
@@ -270,6 +275,10 @@ private:
     QComboBox*    m_rttyEngineCombo{nullptr};
     QPushButton*  m_rttyOptionsBtn{nullptr};
     QLabel*       m_rttyAfcLabel{nullptr};
+    QPushButton*  m_rttyModelAction{nullptr};
+    QString       m_rttyBackendStatus;
+    QString       m_rttyDelayNote;
+    void          showRttyBackendStatus();
     float         m_rttyAfcOffset{0.0f};
     QVariantMap   rttyOptions() const;   // the selected decoder's: saved over its defaults
     void          refreshRttyOptionsControls();

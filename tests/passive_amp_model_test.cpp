@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 using namespace AetherSDR;
 
@@ -53,6 +54,16 @@ PassiveAmpConfig referenceConfig()
     c.maxInputWatts = 5.0;
     c.defaultGain = {14.0, PassiveAmpGainSource::Datasheet, QDate()};
     return c;
+}
+
+PassiveAmpRadio hl2Radio();
+
+// Ties the model to the HL2 the way the user does: connected, then
+// "Use with the connected radio".
+void tieToHl2(PassiveAmpModel& model)
+{
+    model.setConnectedRadio(hl2Radio());
+    model.bindToConnectedRadio();
 }
 
 void estimateMath()
@@ -159,6 +170,7 @@ void measuredWins()
     PassiveAmpModel model;
     model.setConfig(c);
     model.setPresent(true);
+    tieToHl2(model);
     model.setTxFrequencyMhz(7.1);
     model.setRadioForward(4.0, 1.2, true);
     report("model: estimate before a measurement", !model.estimate().measured);
@@ -177,6 +189,110 @@ void validity()
     c = referenceConfig();
     c.defaultGain.db = 0.0;
     report("invalid: zero gain gives no estimate", !c.invalidReason().isEmpty());
+}
+
+void noGainEntered()
+{
+    PassiveAmpConfig c = referenceConfig();
+    c.defaultGain = PassiveAmpGain{};
+    report("no gain: a new configuration has no gain entered",
+           !PassiveAmpConfig{}.defaultGain.entered() && !PassiveAmpConfig{}.anyGainEntered());
+    report("no gain: it is not an invalid configuration", c.invalidReason().isEmpty(),
+           c.invalidReason().toStdString());
+    const PassiveAmpEstimate none = estimatePassiveAmpOutput(c, QStringLiteral("40m"), 4.0);
+    report("no gain: no estimate, and the reason says to choose a preset or enter it",
+           !none.available && none.watts == 0.0
+           && none.unavailableReason == passiveAmpNoGainReason()
+           && none.unavailableReason.contains(QStringLiteral("choose a preset or enter the gain")),
+           none.unavailableReason.toStdString());
+    report("no gain: drive above the maximum input is still flagged",
+           estimatePassiveAmpOutput(c, QStringLiteral("40m"), 7.0).inputAboveMaximum);
+
+    PassiveAmpModel model;
+    model.setConfig(c);
+    model.setPresent(true);
+    tieToHl2(model);
+    c = model.config();
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.2, true);
+    report("no gain: the model is not estimating and gives the reason",
+           !model.estimating() && model.estimate().unavailableReason == passiveAmpNoGainReason()
+           && model.outputWattsForDrive(4.0) == 0.0);
+    report("no gain: the shared meters keep the radio",
+           selectSharedTxMeters(5, false, false, false, false, model.estimating(), 125).source
+               == SharedTxMeterSource::Radio);
+
+    PassiveAmpConfig entered = c;
+    entered.defaultGain = {14.0, PassiveAmpGainSource::User, QDate(2026, 12, 27)};
+    model.setConfig(entered);
+    report("no gain: an entered gain estimates as before",
+           model.estimating() && near(model.estimate().watts, 4.0 * std::pow(10.0, 1.4), 1e-9)
+           && model.estimate().gain.source == PassiveAmpGainSource::User,
+           num(model.estimate().watts));
+
+    PassiveAmpPreset preset;
+    preset.id = QStringLiteral("p");
+    preset.displayName = QStringLiteral("P");
+    preset.config = referenceConfig();
+    model.setConfig(c);
+    model.setConfig(applyPassiveAmpPreset(model.config(), preset));
+    report("no gain: a chosen preset estimates as before",
+           model.estimating() && model.estimate().gain.source == PassiveAmpGainSource::Datasheet
+           && near(model.estimate().watts, 4.0 * std::pow(10.0, 1.4), 1e-9));
+
+    PassiveAmpConfig bandOnly = c;
+    bandOnly.bandGain.insert(QStringLiteral("20m"), {16.0, PassiveAmpGainSource::User, QDate()});
+    report("no gain: a band with its own gain estimates",
+           estimatePassiveAmpOutput(bandOnly, QStringLiteral("20m"), 1.0).available);
+    const PassiveAmpEstimate otherBand = estimatePassiveAmpOutput(bandOnly, QStringLiteral("40m"), 1.0);
+    report("no gain: a band without one does not, and says so",
+           !otherBand.available && otherBand.unavailableReason.contains(QStringLiteral("40m")),
+           otherBand.unavailableReason.toStdString());
+
+    const QJsonObject stored = c.toJson();
+    report("no gain: nothing is stored as a gain",
+           !stored.contains(QStringLiteral("DefaultGain")));
+    report("no gain: it stays not entered across the store",
+           !PassiveAmpConfig::fromJson(stored).defaultGain.entered()
+           && PassiveAmpConfig::fromJson(stored) == c);
+    QJsonObject explicitNotEntered = stored;
+    explicitNotEntered[QStringLiteral("DefaultGain")] = QJsonObject{
+        {QStringLiteral("Db"), 14.0}, {QStringLiteral("Source"), QStringLiteral("notEntered")}};
+    report("no gain: a stored notEntered gain is not a figure",
+           !PassiveAmpConfig::fromJson(explicitNotEntered).defaultGain.entered());
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+}
+
+void unmeteredOutput()
+{
+    PassiveAmpModel model;
+    model.setConfig(referenceConfig());
+    model.setConnectedRadio(hl2Radio());
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.2, true);
+    report("unmetered: a metered output estimates", model.txOutputMetered() && model.estimating()
+           && near(model.estimate().watts, 4.0 * std::pow(10.0, 1.4), 1e-9));
+    QSignalSpy state(&model, &PassiveAmpModel::stateChanged);
+    model.setTxOutputMetering(false, QStringLiteral("RF1"));
+    const PassiveAmpEstimate e = model.estimate();
+    report("unmetered: RF1 gives no estimate, and the reason names it",
+           !model.estimating() && !e.available && e.watts == 0.0
+           && e.unavailableReason == passiveAmpUnmeteredReason(QStringLiteral("RF1"))
+           && e.unavailableReason.contains(QStringLiteral("Not measured on RF1")),
+           e.unavailableReason.toStdString());
+    report("unmetered: estimating() change is signalled", state.count() >= 1);
+    model.setRadioForwardInstant(9.0);
+    report("unmetered: no drive flags from a forward power that is not measured",
+           !model.estimate().inputAboveMaximum && !model.estimate().saturated);
+    report("unmetered: no output for a raw sample", model.outputWattsForDrive(4.0) == 0.0);
+    report("unmetered: the shared meters keep the radio",
+           selectSharedTxMeters(5, false, false, false, false, model.estimating(), 125).source
+               == SharedTxMeterSource::Radio);
+    model.setTxOutputMetering(true, QString());
+    report("unmetered: back on a metered output it estimates again", model.estimating()
+           && model.estimate().available);
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
 }
 
 void bandWindows()
@@ -225,6 +341,7 @@ void modelSignals()
 {
     PassiveAmpModel model;
     model.setConfig(referenceConfig());
+    tieToHl2(model);
     QSignalSpy state(&model, &PassiveAmpModel::stateChanged);
     model.setPresent(true);
     model.setTxFrequencyMhz(14.2);
@@ -351,6 +468,7 @@ void drivePeakHold()
     PassiveAmpModel model;
     model.setClock([&now]() { return now; });
     model.setConfig(referenceConfig());
+    tieToHl2(model);
     model.setPresent(true);
     model.setTxFrequencyMhz(7.1);
     model.setRadioForward(3.0, 1.2, true);
@@ -381,6 +499,7 @@ void rawDriveOutput()
 {
     PassiveAmpModel model;
     model.setConfig(referenceConfig());
+    tieToHl2(model);
     model.setPresent(true);
     model.setTxFrequencyMhz(7.1);
     model.setRadioForward(1.0, 1.2, true);
@@ -460,8 +579,24 @@ void radioBindingMigration()
     model.loadFromSettings();
     report("migrate: settings without a radio load unbound",
            model.present() && model.config().radio.isEmpty());
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.2, true);
+    QSignalSpy configChanged(&model, &PassiveAmpModel::configChanged);
     model.setConnectedRadio(flexRadio());
-    report("migrate: they bind to the first radio connected", model.config().radio == flexRadio());
+    report("migrate: connecting a radio does not tie them to it",
+           model.config().radio.isEmpty() && configChanged.count() == 0
+           && PeripheralSettings::deviceObject(QLatin1String(PassiveAmpModel::kSettingsGroup))
+                  .value(QStringLiteral("Radio")).toObject().isEmpty());
+    report("migrate: unbound and in line, there is no estimate and the reason says so",
+           model.config().inLine && !model.estimating()
+           && model.estimate().unavailableReason == passiveAmpNotTiedReason()
+           && model.outputWattsForDrive(4.0) == 0.0,
+           model.estimate().unavailableReason.toStdString());
+    report("migrate: the shared meters keep the connected radio's power",
+           selectSharedTxMeters(100, false, false, false, false, model.estimating(), 125).source
+               == SharedTxMeterSource::Radio);
+    report("migrate: Use with the connected radio ties them",
+           model.bindToConnectedRadio() && model.config().radio == flexRadio() && model.estimating());
     PassiveAmpModel reader;
     reader.loadFromSettings();
     report("migrate: the binding is persisted", reader.config().radio == flexRadio());
@@ -475,12 +610,29 @@ void radioBindingMigration()
 void meterSource()
 {
     using S = SharedTxMeterSource;
-    const auto passive = selectSharedTxMeters(5, false, false, false, false, true, 100);
-    report("meters: passive amplifier source, nominal scale",
-           passive.source == S::PassiveAmplifier && passive.maxWatts == 100
-           && !passive.highPowerAmplifier);
-    const auto big = selectSharedTxMeters(100, false, false, false, false, true, 1000);
-    report("meters: above 500 W uses the amplifier arc", big.highPowerAmplifier);
+    const auto passive = selectSharedTxMeters(5, false, false, false, false, true, 100, 100);
+    report("meters: passive amplifier source, the 120 W arc holds 100 W, red at nominal",
+           passive.source == S::PassiveAmplifier && passive.maxWatts == 120
+           && !passive.highPowerAmplifier && passive.fittedRedStartWatts == 100);
+    const auto hundredTwentyFive = selectSharedTxMeters(5, false, false, false, false, true, 125, 100);
+    report("meters: 100 W nominal, 125 W maximum lands on the 150 W arc, not 600 W",
+           hundredTwentyFive.maxWatts == 150 && hundredTwentyFive.fittedRedStartWatts == 100,
+           std::to_string(hundredTwentyFive.maxWatts));
+    const auto big = selectSharedTxMeters(100, false, false, false, false, true, 1000, 1000);
+    report("meters: 1000 W uses the 2000 W arc", big.maxWatts == 2000 && big.fittedRedStartWatts == 1000);
+    report("meters: radio sources keep the radio's own arcs (no fitted red)",
+           selectSharedTxMeters(100, false, false, false, false, false, 125, 100).fittedRedStartWatts == 0);
+    // Every preset's maximum against the smallest arc that holds it.
+    const std::pair<int, int> arcs[] = {{65, 120}, {100, 120}, {120, 120}, {121, 150}, {125, 150},
+                                        {200, 200}, {250, 600}, {300, 600}, {600, 600},
+                                        {800, 2000}, {1000, 2000}, {1200, 2000}, {2000, 2000},
+                                        {2001, 2500}};
+    for (const auto& [maxWatts, arc] : arcs) {
+        const std::string label = "meters: " + std::to_string(maxWatts) + " W maximum on the "
+            + std::to_string(arc) + " W arc";
+        report(label.c_str(), passiveAmpArcWatts(maxWatts) == arc,
+               std::to_string(passiveAmpArcWatts(maxWatts)));
+    }
     report("meters: radio-integrated amplifier wins",
            selectSharedTxMeters(100, true, false, false, false, true, 100).source == S::Amplifier);
     report("meters: KPA500 wins",
@@ -735,6 +887,8 @@ int main(int argc, char** argv)
     perBandNominal();
     measuredWins();
     validity();
+    noGainEntered();
+    unmeteredOutput();
     bandWindows();
     settingsRoundTrip();
     modelSignals();

@@ -8,6 +8,7 @@
 #include <QPainterPath>
 #include <QPolygonF>
 #include <QSet>
+#include <QVector>
 #include <QtMath>
 #include <QFontMetrics>
 
@@ -831,6 +832,9 @@ void SMeterWidget::paintEvent(QPaintEvent*)
     p.setFont(tickFont);
     const QFontMetrics tfm(tickFont);
 
+    // Ink of every outside label drawn, so the TX readout's EST label can keep
+    // clear of them.
+    QVector<QRectF> outsideLabelInk;
     // Outside tick (RX): extends outward from the arc, label above
     auto drawOutsideTick = [&](float frac, const QString& label, const QColor& color,
                                bool showLabel) {
@@ -854,8 +858,9 @@ void SMeterWidget::paintEvent(QPaintEvent*)
                                    arcY + m_geometry.tickStyle.labelOffsetPixels * uy);
             const int tw = tfm.horizontalAdvance(label);
             p.setPen(color);
-            p.drawText(QPointF(labelPt.x() - tw / 2.0,
-                               labelPt.y() + tfm.ascent() / 2.0), label);
+            const QPointF origin(labelPt.x() - tw / 2.0, labelPt.y() + tfm.ascent() / 2.0);
+            p.drawText(origin, label);
+            outsideLabelInk.append(QRectF(tfm.tightBoundingRect(label)).translated(origin));
         }
     };
 
@@ -1141,22 +1146,56 @@ void SMeterWidget::paintEvent(QPaintEvent*)
         case TxMode::Compression: valText = QString("%1 dB").arg(-m_compLevel, 0, 'f', 0); break;
         }
         p.setPen(valueColor);
-        const int valueX = qRound(faceRight) - vfm.horizontalAdvance(valText)
-            - m_geometry.readout.sideMarginPixels;
+        const bool estimated = m_txMode == TxMode::Power && m_txQualifier == TxPowerQualifier::Estimated;
+        const QString mark = tr("EST");
+        // An estimate reads "EST" before the watts, in the value's font and
+        // colour. Where the two would run into the S scale's labels (the "9"
+        // at docked width), both step down together until the label clears
+        // them, to at most 60 % of the readout size.
+        QFont readoutFont = valFont;
+        const auto valueXFor = [&](const QFontMetrics& fm) {
+            return qRound(faceRight) - fm.horizontalAdvance(valText)
+                - m_geometry.readout.sideMarginPixels;
+        };
+        const auto markXFor = [&](const QFontMetrics& fm) {
+            return valueXFor(fm) - fm.horizontalAdvance(mark) - fm.horizontalAdvance(QLatin1Char(' '));
+        };
+        const auto markBox = [&](const QFontMetrics& fm) {
+            const qreal pad = fm.capHeight() * 0.2;
+            return QRectF(fm.tightBoundingRect(mark))
+                .translated(markXFor(fm), valueBaseline)
+                .adjusted(-pad, -pad, pad, pad);
+        };
+        if (estimated) {
+            const int minimumPixels = std::max(1, qCeil(layout.valueFontPixels * 0.6));
+            for (int pixels = layout.valueFontPixels; pixels >= minimumPixels; --pixels) {
+                readoutFont.setPixelSize(pixels);
+                const QFontMetrics fm(readoutFont);
+                const qreal clearance = std::max<qreal>(3.0, fm.capHeight() * 0.5);
+                const QRectF box = markBox(fm).adjusted(-clearance, 0.0, 0.0, clearance);
+                const bool collides = std::any_of(outsideLabelInk.cbegin(), outsideLabelInk.cend(),
+                    [&box](const QRectF& ink) { return ink.intersects(box); });
+                if (!collides) {
+                    break;
+                }
+            }
+        }
+        const QFontMetrics rfm(readoutFont);
+        p.setFont(readoutFont);
+        const int valueX = valueXFor(rfm);
         p.drawText(valueX, valueBaseline, valText);
-        m_txValueText = {QRect(valueX, valueBaseline - vfm.ascent(), vfm.horizontalAdvance(valText),
-                               vfm.height()),
-                         valFont};
-        if (m_txMode == TxMode::Power && m_txQualifier == TxPowerQualifier::Estimated) {
-            // An estimate reads "EST" before the watts, in the value's font and
-            // colour; a physical face backs it so it reads on every face.
-            const QString mark = tr("EST");
-            const int markX =
-                valueX - vfm.horizontalAdvance(mark) - vfm.horizontalAdvance(QLatin1Char(' '));
+        m_txValueText = {QRect(valueX, valueBaseline - rfm.ascent(), rfm.horizontalAdvance(valText),
+                               rfm.height()),
+                         readoutFont};
+        m_outsideLabelInk = outsideLabelInk;
+        m_estLabelBox = estimated ? markBox(rfm) : QRectF();
+        if (estimated) {
+            // A physical face backs the label so it reads on every face.
+            const int markX = markXFor(rfm);
             if (physicalTheme) {
                 const QRectF ink =
-                    QRectF(vfm.tightBoundingRect(mark)).translated(markX, valueBaseline);
-                const qreal pad = vfm.capHeight() * 0.2;
+                    QRectF(rfm.tightBoundingRect(mark)).translated(markX, valueBaseline);
+                const qreal pad = rfm.capHeight() * 0.2;
                 p.save();
                 p.setRenderHint(QPainter::Antialiasing, true);
                 p.setPen(Qt::NoPen);
@@ -1168,6 +1207,7 @@ void SMeterWidget::paintEvent(QPaintEvent*)
         }
     } else {
         m_txValueText = {};
+        m_estLabelBox = QRectF();
         // RX mode: show source label (center), S-units (left), dBm (right)
         if (unavailableRxScale) {
             const QString sourceLabel = unavailableRxMeterLabel();
@@ -1213,16 +1253,21 @@ void SMeterWidget::paintEvent(QPaintEvent*)
     }
 }
 
-void SMeterWidget::setPowerScale(int maxWatts, bool hasAmplifier)
+void SMeterWidget::setPowerScale(int maxWatts, bool hasAmplifier, int fittedRedStartWatts)
 {
-    if (m_havePowerScale && maxWatts == m_lastMaxWatts && hasAmplifier == m_lastHasAmplifier) {
+    if (m_havePowerScale && maxWatts == m_lastMaxWatts && hasAmplifier == m_lastHasAmplifier
+        && fittedRedStartWatts == m_lastFittedRedStartWatts) {
         return;
     }
     m_havePowerScale = true;
     m_lastMaxWatts = maxWatts;
     m_lastHasAmplifier = hasAmplifier;
+    m_lastFittedRedStartWatts = fittedRedStartWatts;
 
-    if (hasAmplifier) {
+    if (fittedRedStartWatts > 0 && maxWatts > 0) {
+        m_powerScaleMax = static_cast<float>(maxWatts);
+        m_powerRedStart = static_cast<float>(std::min(fittedRedStartWatts, maxWatts));
+    } else if (hasAmplifier) {
         m_powerScaleMax = 2000.0f;
         m_powerRedStart = 1500.0f;
     } else if (maxWatts > 100) {
@@ -1239,6 +1284,7 @@ void SMeterWidget::setPowerScale(int maxWatts, bool hasAmplifier)
         m_powerRedStart = 100.0f;
     }
     setProperty("txPowerScaleMaxWatts", m_powerScaleMax);
+    setProperty("txPowerRedStartWatts", m_powerRedStart);
     updateNeedleTarget();
     update();
 }

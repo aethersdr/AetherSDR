@@ -40,6 +40,10 @@ On macOS, **Input Level** shows the system's own input level of the chosen micro
 
 When the operating system adds or removes an audio device, an **Audio Device Detected** dialog offers to switch PC audio to the new device or keep the current one, with a **Don't ask me again** option. It does not appear while your selected device is still available. In the dialog, leaving a direction on **System default** while its saved device is not connected uses the default for now and keeps the saved choice. Turn it on or off with **Prompt on Audio Device Changes** (on by default).
 
+### When the PC microphone delivers no audio
+
+On Windows, a microphone can open and then deliver nothing. AetherSDR checks 1.5 seconds after opening it and, if no audio has arrived, reopens it in the next audio format on its list, until audio arrives or every format has been tried. Trying them all takes up to about 25 seconds. If the microphone is still silent after that, or starts late and sounds dull, change **Mic source** away from **PC** and back to start again from the first format.
+
 ### When an output stops playing
 
 If the output device stops taking audio, for example a Bluetooth headset whose link has failed, AetherSDR reopens it every few seconds and discards the audio it had queued for it each time, so memory stays bounded. Receive audio resumes with current audio once the output takes audio again, or at once when you choose another output. Stopping a WAV, QSO or monitor playback also stops it at once rather than playing out what is queued.

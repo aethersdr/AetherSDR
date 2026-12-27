@@ -117,7 +117,9 @@ public:
                                          float swr,
                                          bool reflectedPowerMeasured);
     void setMeterTransmitting(bool transmitting);
-    void setMeterPowerScale(int maxWatts, bool amplifierActive);
+    // fittedRedStartWatts above 0: a passive amplifier's fitted S-Meter arc
+    // (SharedTxMeterSelection::fittedRedStartWatts).
+    void setMeterPowerScale(int maxWatts, bool amplifierActive, int fittedRedStartWatts = 0);
     // The shared TX power is an estimated or measured output of an amplifier
     // with no data link (None: the source reports its own power).
     void setMeterTxPowerQualifier(TxPowerQualifier qualifier);

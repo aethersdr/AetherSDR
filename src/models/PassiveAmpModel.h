@@ -20,16 +20,19 @@
 namespace AetherSDR {
 
 // Where a gain figure comes from. A preset's figure is a datasheet's until
-// someone measures it on their station.
-enum class PassiveAmpGainSource { Datasheet, User, Measured };
+// someone measures it on their station. NotEntered: nobody chose a preset or
+// entered a gain, so there is no figure and no estimate.
+enum class PassiveAmpGainSource { NotEntered, Datasheet, User, Measured };
 
 QString passiveAmpGainSourceKey(PassiveAmpGainSource source);
 std::optional<PassiveAmpGainSource> passiveAmpGainSourceFromKey(const QString& key);
 
 struct PassiveAmpGain {
-    double db{14.0};
-    PassiveAmpGainSource source{PassiveAmpGainSource::User};
+    double db{0.0};
+    PassiveAmpGainSource source{PassiveAmpGainSource::NotEntered};
     QDate date;  // when it was entered or measured; may be null
+
+    bool entered() const { return source != PassiveAmpGainSource::NotEntered; }
 
     QJsonObject toJson() const;
     static std::optional<PassiveAmpGain> fromJson(const QJsonValue& value);
@@ -69,7 +72,7 @@ struct PassiveAmpConfig {
     double nominalWatts{100.0};    // default nominal output; see nominalForBand()
     double maxOutputWatts{125.0};  // saturation ceiling of the estimate
     double maxInputWatts{5.0};     // drive above it is flagged
-    PassiveAmpGain defaultGain;
+    PassiveAmpGain defaultGain;    // NotEntered until a preset or the user sets it
     QMap<QString, PassiveAmpGain> bandGain;  // per-band override, band key -> gain
     QMap<QString, double> bandNominalWatts;  // per-band override, band key -> W
     QStringList uncoveredBands;    // bands the amplifier does not cover
@@ -81,6 +84,8 @@ struct PassiveAmpConfig {
     QString invalidReason() const;
     bool coversBand(const QString& band) const;
     PassiveAmpGain gainForBand(const QString& band) const;
+    // A gain was chosen (a preset or an entry) for the default or any band.
+    bool anyGainEntered() const;
     // Nominal output on `band`: the band's own figure, else nominalWatts.
     // Meter scale and "over nominal" use it.
     double nominalForBand(const QString& band) const;
@@ -130,6 +135,13 @@ TransmitDriveCeiling passiveAmpDriveCeiling(const PassiveAmpConfig& config);
 // region's allocation, since they only pick a gain entry.
 QString passiveAmpBandForMhz(double mhz);
 
+// Why there is no estimate while no gain has been chosen.
+QString passiveAmpNoGainReason();
+// Why there is no estimate while the amplifier is tied to no radio.
+QString passiveAmpNotTiedReason();
+// Why there is no estimate on a TX output the radio does not meter.
+QString passiveAmpUnmeteredReason(const QString& output);
+
 // `measuredWatts`, when given, is a fresh measurement of the output and wins
 // over the estimate. `peakDriveWatts`, when given, is the highest recent raw
 // forward sample: the input-above-maximum and saturated flags use it, the
@@ -174,7 +186,8 @@ public:
     explicit PassiveAmpModel(QObject* parent = nullptr);
 
     // Present: listed under Peripherals. Not persisted here; the Peripherals
-    // list is the record.
+    // list is the record. Becoming present (Add) with a radio connected and no
+    // radio bound binds it to that radio.
     bool present() const { return m_present; }
     void setPresent(bool present);
 
@@ -187,8 +200,9 @@ public:
     QString band() const { return m_band; }
     // Nominal output on the current band (the default nominal off-band).
     double nominalOnBand() const { return m_config.nominalForBand(m_band); }
-    // TX meter full scale on the current band: the nominal output, or the
-    // maximum output where the estimate can go above it.
+    // What the TX meter arc must hold on the current band: the nominal
+    // output, or the maximum output where the estimate can go above it. The
+    // arc itself is passiveAmpArcWatts() of it.
     double meterScaleOnBand() const { return std::max(nominalOnBand(), m_config.maxOutputWatts); }
     void setRadioForward(double watts, double swr, bool swrValid);
     // Every raw forward-power sample. The overdrive and saturation flags use
@@ -196,6 +210,11 @@ public:
     void setRadioForwardInstant(double watts);
     static constexpr qint64 kDrivePeakHoldMs = 1000;
     double heldDrivePeakWatts() const;
+    // Whether the radio meters the active TX output. On an output it cannot
+    // meter (the HL2's RF1) its forward power means nothing, so there is no
+    // estimate. `output` names it for the reason.
+    void setTxOutputMetering(bool metered, const QString& output);
+    bool txOutputMetered() const { return m_txOutputMetered; }
     double radioForwardWatts() const { return m_radioWatts; }
     double radioSwr() const { return m_radioSwr; }
     bool radioSwrValid() const { return m_radioSwrValid; }
@@ -214,14 +233,14 @@ public:
     // True when the shared TX meters should show this amplifier's output.
     bool estimating() const;
 
-    // The connected radio; an empty id means none. An amplifier present and
-    // not yet bound binds to the first radio connected. Once bound, there is
-    // an estimate only while that radio is connected; otherwise the meters
-    // keep the radio's path.
+    // The connected radio; an empty id means none. Connecting a radio never
+    // binds the amplifier to it: only adding it while a radio is connected
+    // (setPresent) or bindToConnectedRadio() does. There is an estimate only
+    // while the radio it is bound to is connected; unbound, there is none.
     void setConnectedRadio(const PassiveAmpRadio& radio);
     const PassiveAmpRadio& connectedRadio() const { return m_connectedRadio; }
     bool otherRadioConnected() const;
-    // Unbound, or bound to the connected radio.
+    // Bound, and that radio is connected.
     bool boundRadioConnected() const;
     // Sets the amplifier up for the connected radio. False when none is.
     bool bindToConnectedRadio();
@@ -288,6 +307,8 @@ private:
     std::optional<double> m_measuredWatts;
     QElapsedTimer m_measuredStamp;
     PassiveAmpRadio m_connectedRadio;
+    bool m_txOutputMetered{true};
+    QString m_unmeteredOutput;
     double m_peakWatts{0.0};
     qint64 m_peakAtMs{-1};
     QTimer m_peakExpiry;
