@@ -66,6 +66,8 @@ void RttyTxModel::wireTransmitter()
     // The radio's identity, which its settings are stored under, comes later.
     connect(&m_radio, &RadioModel::infoChanged, this, &RttyTxModel::reloadConfig);
     connect(&m_radio, &RadioModel::radioTransmittingChanged, this, &RttyTxModel::availabilityChanged);
+    // A radio swap changes whether the pane may transmit at all.
+    connect(&m_radio, &RadioModel::capabilitiesChanged, this, &RttyTxModel::availabilityChanged);
     connect(&txModel, &TransmitModel::transmittingChanged, this, &RttyTxModel::availabilityChanged);
     connect(tx, &GeneratedAudioTransmitter::phaseChanged, this,
             [this](GeneratedAudioTransmitter::Phase phase) {
@@ -147,6 +149,11 @@ RttyTxModel::Tones RttyTxModel::tonesFor(const SliceModel& slice, bool reverse)
 QString RttyTxModel::startRefusal() const
 {
     return m_route->startRefusal();
+}
+
+bool RttyTxModel::transmitSupported() const
+{
+    return m_route->familyRefusal().isEmpty();
 }
 
 bool RttyTxModel::transmit(double baud, bool reverse, QString& error,

@@ -508,6 +508,7 @@ void MainWindow::refreshRttyTxState()
     if (!m_rttyTx || !m_rttyDecoderApplet) { return; }
     using Phase = PanadapterApplet::RttyTxPhase;
     const bool transmitting = m_rttyTx->isTransmitting();
+    m_rttyDecoderApplet->setRttyTxAvailable(transmitting || m_rttyTx->transmitSupported());
     m_rttyDecoderApplet->setRttyTxState(!transmitting ? Phase::Idle
                                             : m_rttyTx->isStarting() ? Phase::Starting : Phase::Sending,
                                         m_rttyTx->stopRequested(),

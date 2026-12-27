@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 321 touchpoint headers (255 core, 66 models) — 321/321 tagged, 0/321 converted.
+**Totals:** 322 touchpoint headers (255 core, 67 models) — 322/322 tagged, 0/322 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|

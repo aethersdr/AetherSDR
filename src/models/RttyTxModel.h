@@ -48,6 +48,9 @@ public:
 
     // Why TX cannot start now; empty when it can.
     QString startRefusal() const;
+    // The connected radio can transmit RTTY: a Flex. The pane shows its
+    // transmit line only then. availabilityChanged() follows a radio swap.
+    bool transmitSupported() const;
 
     // TX. True when the over started; during an over, the same as Stop. origin:
     // a keying device's request (a mapped key or MIDI control), so the over is

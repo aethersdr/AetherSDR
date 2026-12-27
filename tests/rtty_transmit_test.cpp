@@ -532,6 +532,8 @@ void routeRefusals()
         f.backend->caps.takesTxAudioOverSeam = family.seam;
         check(qPrintable(QStringLiteral("refused on %1, and says why").arg(family.name)),
               route.startRefusal().contains(QLatin1String(family.says)), route.startRefusal());
+        check(qPrintable(QStringLiteral("%1 does not transmit RTTY at all").arg(family.name)),
+              route.familyRefusal().contains(QLatin1String(family.says)), route.familyRefusal());
     }
     f.backend->connected = false;
     check("refused with no radio", route.startRefusal() == QLatin1String("Connect to a radio to transmit."));
@@ -990,6 +992,43 @@ void theOverBelongsToItsControl()
 
 } // namespace
 
+// The pane shows its transmit line only where the radio can transmit RTTY, and
+// follows a swap between a Flex and another family.
+void theLineFollowsTheRadio()
+{
+    FlexFixture f;
+    RttyTxModel model{f.radio, &f.audio};
+    int changes = 0;
+    QObject::connect(&model, &RttyTxModel::availabilityChanged, &model, [&changes] { ++changes; });
+    check("a Flex transmits RTTY, with the pane closed too", model.transmitSupported());
+
+    struct Family { const char* name; bool transmit, dax, host, seam; };
+    const Family families[] = {
+        {"an HL2", true, false, true, false},
+        {"an Icom", true, false, false, true},
+        {"a receive-only radio", false, false, false, false},
+    };
+    for (const Family& family : families) {
+        f.backend->caps.canTransmit = family.transmit;
+        f.backend->caps.hasDaxStreams = family.dax;
+        f.backend->caps.hostModulates = family.host;
+        f.backend->caps.takesTxAudioOverSeam = family.seam;
+        changes = 0;
+        emit f.radio.capabilitiesChanged(true, f.backend->caps);
+        check(qPrintable(QStringLiteral("swapped to %1: told, and no RTTY transmit").arg(family.name)),
+              changes > 0 && !model.transmitSupported());
+    }
+    f.backend->caps.canTransmit = true;
+    f.backend->caps.hasDaxStreams = true;
+    f.backend->caps.hostModulates = false;
+    f.backend->caps.takesTxAudioOverSeam = false;
+    changes = 0;
+    emit f.radio.capabilitiesChanged(true, f.backend->caps);
+    check("swapped back to a Flex: told, and RTTY transmit again", changes > 0 && model.transmitSupported());
+    f.backend->connected = false;
+    check("no RTTY transmit with no radio", !model.transmitSupported());
+}
+
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -1005,6 +1044,7 @@ int main(int argc, char** argv)
     stopsAndTimeout();
     teardownUnkeys();
     routeRefusals();
+    theLineFollowsTheRadio();
     slicesAreCheckedAgainAtTheKey();
     everythingThatUnkeys();
     idleLimitUnkeys();

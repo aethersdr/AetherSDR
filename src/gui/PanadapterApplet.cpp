@@ -441,8 +441,9 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     // ── RTTY decode panel (hidden by default, shown in RTTY/DIGL mode) ───
     m_rttyPanel = new QWidget(bodyWidget());
     m_rttyPanel->setCursor(Qt::ArrowCursor);
-    // The decoder bar, the receive text and the transmit line.
-    m_rttyPanel->setFixedHeight(112);
+    // The decoder bar and the receive text; the transmit line adds its own
+    // height where the radio can transmit RTTY (setRttyTxAvailable).
+    m_rttyPanel->setFixedHeight(kRttyPanelHeight);
     m_rttyPanel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyPanel,
         "QWidget { background: {{color.background.0}}; border-top: 1px solid {{color.background.1}}; }");
@@ -1574,7 +1575,13 @@ void PanadapterApplet::buildRttyTxLine(QVBoxLayout* rttyLayout)
         "QPushButton:checked { color: {{color.accent}}; border-color: {{color.accent}}; }"
         "QPushButton:hover { color: {{color.text.primary}}; }"
         "QPushButton:disabled { color: {{color.control.unavailable}}; }";
-    auto* bar = new QHBoxLayout;
+    // One widget, so the whole line hides on radios without RTTY transmit.
+    m_rttyTxLine = new QWidget(m_rttyPanel);
+    m_rttyTxLine->setObjectName(QStringLiteral("rttyTxLine"));
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyTxLine,
+        "QWidget#rttyTxLine { border: none; }");
+    auto* bar = new QHBoxLayout(m_rttyTxLine);
+    bar->setContentsMargins(0, 0, 0, 0);
     bar->setSpacing(4);
 
     auto* title = new QLabel(tr("TX"), m_rttyPanel);
@@ -1584,6 +1591,18 @@ void PanadapterApplet::buildRttyTxLine(QVBoxLayout* rttyLayout)
 
     m_rttyTxText = new QLineEdit(m_rttyPanel);
     m_rttyTxText->setObjectName(QStringLiteral("rttyTxText"));
+    // What is typed here goes on the air during an over: the bridge needs
+    // "Allow TX via MCP" to change it, as for the packet terminal. With it,
+    // setText replaces the queue as typing would.
+    registerTxKeyingAction(m_rttyTxText,
+        [box = QPointer<QLineEdit>(m_rttyTxText)](const std::shared_ptr<TxController>&,
+                                                  const QString& action, const QString& value)
+            -> TxKeyingAction::Prepared {
+            if (action != QLatin1String("setText")) { return {}; }
+            return [box, value] {
+                if (box) { box->setText(value); }
+            };
+        });
     m_rttyTxText->setAccessibleName(tr("RTTY transmit text"));
     m_rttyTxText->setToolTip(tr("Type what to send. %1 transmits, %2 stops after the text,\n"
                                 "Esc stops at once and keeps what was not sent.")
@@ -1657,8 +1676,21 @@ void PanadapterApplet::buildRttyTxLine(QVBoxLayout* rttyLayout)
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyTxStatus,
         "QLabel { color: {{color.text.label}}; font-size: 9px; background: transparent; }");
     bar->addWidget(m_rttyTxStatus);
-    rttyLayout->addLayout(bar);
+    rttyLayout->addWidget(m_rttyTxLine);
     setRttyTxState(RttyTxPhase::Idle, false, tr("Connect to a radio to transmit."));
+    setRttyTxAvailable(false);
+}
+
+void PanadapterApplet::setRttyTxAvailable(bool available)
+{
+    if (!m_rttyTxLine) { return; }
+    m_rttyTxLine->setVisible(available);
+    m_rttyPanel->setFixedHeight(kRttyPanelHeight + (available ? kRttyTxLineHeight : 0));
+}
+
+bool PanadapterApplet::rttyTxAvailable() const
+{
+    return m_rttyTxLine && !m_rttyTxLine->isHidden();
 }
 
 bool PanadapterApplet::isRttyTxKey(const QKeyEvent* ev)

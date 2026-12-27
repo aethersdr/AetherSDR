@@ -150,6 +150,10 @@ public:
     // or until text is typed. A refusal that still holds is shown instead.
     void  setRttyTxOutcome(const QString& text);
     void  setRttyTxConfig(const RttyTxConfig& config);
+    // The transmit line is shown only where the connected radio can transmit
+    // RTTY (a Flex); hidden at construction and on every other family.
+    void  setRttyTxAvailable(bool available);
+    bool  rttyTxAvailable() const;
 
 signals:
 #ifdef HAVE_CW_RX_BACKENDS
@@ -321,6 +325,9 @@ private:
     static bool   isRttyTxKey(const QKeyEvent* ev);
     void          typeRttyTxText(QString text);
     void          showRttyTxOptionsMenu();
+    static constexpr int kRttyPanelHeight = 90;    // decoder bar and receive text
+    static constexpr int kRttyTxLineHeight = 22;   // the transmit line
+    QWidget*      m_rttyTxLine{nullptr};
     QLineEdit*    m_rttyTxText{nullptr};
     QPushButton*  m_rttyTxBtn{nullptr};
     QPushButton*  m_rttyTxStopBtn{nullptr};

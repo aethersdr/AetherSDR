@@ -2,14 +2,18 @@
 // #7814: the RTTY pane's transmit line, its keys and its settings menu.
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
+#include "core/AutomationServer.h"
 #include "gui/PanadapterApplet.h"
 #include "gui/RangeSlider.h"
 #include "gui/RttyDecodeSettings.h"
+#include "models/RadioModel.h"
 #include "models/CwDecodeSettings.h"
 
 #include <QApplication>
 #include <QComboBox>
 #include <QEventLoop>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -24,6 +28,17 @@
 #include <cstdio>
 
 using namespace AetherSDR;
+
+namespace AetherSDR {
+class AutomationServerTestAccess {
+public:
+    // In process: no socket is opened.
+    static QJsonObject request(AutomationServer& server, const QJsonObject& object)
+    {
+        return server.handleLine(QJsonDocument(object).toJson(QJsonDocument::Compact), nullptr);
+    }
+};
+} // namespace AetherSDR
 
 namespace {
 
@@ -216,6 +231,11 @@ int main(int argc, char** argv)
     auto* box = incomingPan.findChild<QLineEdit*>(QStringLiteral("rttyTxText"));
     check(box != nullptr, "The RTTY transmit box is present");
     if (!box) { return 1; }
+    auto* txLine = incomingPan.findChild<QWidget*>(QStringLiteral("rttyTxLine"));
+    check(txLine && txLine->isHidden() && !incomingPan.rttyTxAvailable(),
+          "Until a radio that transmits RTTY is connected, the transmit line is hidden");
+    incomingPan.setRttyTxAvailable(true);
+    check(txLine && !txLine->isHidden() && incomingPan.rttyTxAvailable(), "On a Flex the transmit line is shown");
     const auto press = [](QWidget* target, int key, Qt::KeyboardModifiers modifiers, const QString& text = {}) {
         QKeyEvent claim(QEvent::ShortcutOverride, key, modifiers, text);
         claim.setAccepted(false);
@@ -314,10 +334,70 @@ int main(int argc, char** argv)
         check(false, "The RTTY transmit buttons are present");
     }
 
+    // Another family after a Flex: the line goes, and the pane is shorter by it.
+    {
+        incomingPan.setRttyPanelVisible(true);
+        QWidget* rttyPanel = txLine ? txLine->parentWidget() : nullptr;
+        const int flexHeight = rttyPanel ? rttyPanel->maximumHeight() : 0;
+        incomingPan.setRttyTxAvailable(false);
+        const bool hidden = txLine && txLine->isHidden() && rttyPanel
+            && rttyPanel->maximumHeight() < flexHeight;
+        incomingPan.setRttyTxAvailable(true);
+        check(hidden && txLine && !txLine->isHidden() && rttyPanel
+                  && rttyPanel->maximumHeight() == flexHeight,
+              "Swapping to a radio without RTTY transmit hides the line, and back to a Flex shows it");
+    }
+
+    // The bridge cannot put text on the air without "Allow TX via MCP".
+    {
+        incomingPan.setRttyPanelVisible(true);
+        incomingPan.setRttyTxAvailable(true);
+        incomingPan.resize(600, 400);
+        incomingPan.show();
+        QEventLoop shown;
+        QTimer::singleShot(100, &shown, &QEventLoop::quit);
+        shown.exec();
+        incomingPan.setRttyTxPending({});
+        asked.clear();
+        AutomationServer server;
+        server.setTxAllowed(false);
+        const QJsonObject reply = AutomationServerTestAccess::request(server,
+            QJsonObject{{QStringLiteral("cmd"), QStringLiteral("invoke")},
+                        {QStringLiteral("target"), QStringLiteral("rttyTxText")},
+                        {QStringLiteral("action"), QStringLiteral("setText")},
+                        {QStringLiteral("value"), QStringLiteral("CQ")}});
+        std::printf("bridge reply: %s\n", QJsonDocument(reply).toJson(QJsonDocument::Compact).constData());
+        check(box->isVisible() && !reply.value(QStringLiteral("ok")).toBool()
+                  && reply.value(QStringLiteral("error")).toString().startsWith(QStringLiteral("blocked: 'rttyTxText'"))
+                  && box->text().isEmpty() && asked.isEmpty(),
+              "Without TX permission the bridge cannot set the transmit text");
+        RadioModel radio;
+        server.setRadioModel(&radio);
+        server.setTxAllowed(true);
+        const QJsonObject allowed = AutomationServerTestAccess::request(server,
+            QJsonObject{{QStringLiteral("cmd"), QStringLiteral("invoke")},
+                        {QStringLiteral("target"), QStringLiteral("rttyTxText")},
+                        {QStringLiteral("action"), QStringLiteral("setText")},
+                        {QStringLiteral("value"), QStringLiteral("CQ")}});
+        QEventLoop deferred;
+        QTimer::singleShot(100, &deferred, &QEventLoop::quit);
+        deferred.exec();
+        std::printf("bridge reply with TX allowed: %s\n",
+                    QJsonDocument(allowed).toJson(QJsonDocument::Compact).constData());
+        check(allowed.value(QStringLiteral("ok")).toBool() && asked == QStringList{"replaced:CQ"},
+              "With TX permission the bridge's setText becomes the queue");
+        server.setTxAllowed(false);
+        server.setRadioModel(nullptr);
+        incomingPan.setRttyTxPending({});
+        asked.clear();
+        incomingPan.hide();
+    }
+
     // The radio can remove a pan while one of its menus is open.
     for (const char* name : {"rttyDecoderSettings", "rttyTxSettings"}) {
         auto* removedPan = new PanadapterApplet;
         removedPan->setRttyBackend(QStringLiteral("fldigi"));
+        removedPan->setRttyTxAvailable(true);
         auto* menuButton = removedPan->findChild<QPushButton*>(QLatin1String(name));
         bool menuWasOpen = false;
         QTimer::singleShot(0, &app, [&] {

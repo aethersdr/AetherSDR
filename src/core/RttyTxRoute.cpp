@@ -21,9 +21,9 @@ void RttyTxRoute::setPaneSlice(const SliceModel* slice)
     m_paneSlice = slice;
 }
 
-QString RttyTxRoute::sliceRefusal() const
+QString RttyTxRoute::familyRefusal() const
 {
-    if (!m_radio.isConnected() || !m_audio) {
+    if (!m_radio.isConnected()) {
         return tr("Connect to a radio to transmit.");
     }
     const RadioCapabilities caps = m_radio.backendCapabilities();
@@ -32,6 +32,20 @@ QString RttyTxRoute::sliceRefusal() const
     }
     if (!caps.hasDaxStreams) {
         return tr("RTTY transmit works on FlexRadio only for now.");
+    }
+    if (modeIsReceiveOnly(caps, kRttyMode)) {
+        return tr("This radio receives RTTY but cannot transmit it.");
+    }
+    return {};
+}
+
+QString RttyTxRoute::sliceRefusal() const
+{
+    if (!m_radio.isConnected() || !m_audio) {
+        return tr("Connect to a radio to transmit.");
+    }
+    if (QString refusal = familyRefusal(); !refusal.isEmpty()) {
+        return refusal;
     }
     const SliceModel* tx = m_radio.txSlice();
     if (!tx) {
@@ -45,9 +59,6 @@ QString RttyTxRoute::sliceRefusal() const
     }
     if (tx->mode() != kRttyMode) {
         return tr("The transmit slice is in %1; RTTY transmit needs RTTY mode.").arg(tx->mode());
-    }
-    if (modeIsReceiveOnly(caps, kRttyMode)) {
-        return tr("This radio receives RTTY but cannot transmit it.");
     }
     return {};
 }

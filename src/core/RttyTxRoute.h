@@ -27,6 +27,9 @@ public:
 
     // The slice the RTTY pane shows; null while the pane is closed.
     void setPaneSlice(const SliceModel* slice);
+    // Why the connected radio cannot transmit RTTY at all; empty on a Flex that
+    // can. Also asked with no radio connected: then it is not empty.
+    QString familyRefusal() const;
     // Why the pane's slice may not transmit, whatever the radio is doing now.
     QString sliceRefusal() const;
     // Why the last keyOn() was refused by startRefusal(); empty otherwise.

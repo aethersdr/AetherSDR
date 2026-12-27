@@ -130,7 +130,7 @@ Closing the pane with **✕** turns the decoder off, and it stays closed on late
 
 ### Transmitting from the pane
 
-On a **FlexRadio**, the line under the received text transmits RTTY without other software. On other radios it is greyed out, and its tooltip says why.
+On a **FlexRadio**, the line under the received text transmits RTTY without other software. Other radios do not show the line.
 
 1. Set the slice to **RTTY** and make it the transmit slice. Check your frequency, antenna and **RF Power**.
 2. Type in the box. Nothing is sent yet.
@@ -151,7 +151,7 @@ The radio also returns to receive at once, keeping the unsent text, when:
 - you press another transmit control: **MOX**, **TUNE**, **ATU**, a CW key, a footswitch connected to the computer, or a program that keys over CAT. It does not transmit on the same press: use it again;
 - you press a footswitch or PTT connected to the radio itself. The radio then stays in transmit until you release it.
 
-A program connected over TCI, the voice keyer on this computer, AetherModem and the WSPR beacon do not interrupt RTTY. They cannot transmit until it has ended.
+A program connected over TCI, the voice keyer on this computer, AetherModem and the WSPR beacon do not start while RTTY is transmitting. One that was already waiting to key when RTTY started, for example for its transmit stream, ends the RTTY over when it keys, as another transmit control does, and does not transmit on that attempt either.
 
 ### Using external RTTY software
 
