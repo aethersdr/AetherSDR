@@ -317,6 +317,8 @@ private:
     // Another receiver's split request is held: say nothing about trx 0's
     // split or VFO B until it ends (the routing state holds one request).
     bool mainSplitHeld() const;
+    // Drops the split request `client` made; true when one was held.
+    bool releaseSplitRequestOf(const TciClient* client);
     // Some connected client declared this slice as its audio receiver.
     bool sliceClaimedAsReceiver(const SliceModel* slice) const;
     void broadcastTxPermission(SliceModel* slice);
@@ -737,6 +739,8 @@ private:
     std::vector<float> m_hostIqOut;                  // reused output buffer
     QHash<QString, long long> m_lastDdsCenterHz; // panId → last broadcast dds center, gates zoom-only re-emits (#3910)
     TciRoutingState m_routingState;
+    // The client whose split_enable:<trx>,true is held; cleared when it leaves.
+    TciClient* m_splitRequestClient{nullptr};
     // #4567: stable sliceId→trx receiver bindings. Acquired on sliceAdded,
     // released 500 ms after a genuine slice close (recreates reclaim their
     // number), cleared on disconnect. Injected into every TciProtocol.

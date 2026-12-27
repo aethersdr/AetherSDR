@@ -1432,8 +1432,10 @@ void TciServer::onClientDisconnected()
             m_clients[i].lineOutReceivers.clear();
             delete m_clients[i].protocol;
             resetClientRx(m_clients[i]);
-            if (m_clients[i].audioReceiver >= 0) {
-                // Its receiver may now be trx 0's VFO B; see mainVfoB().
+            const bool releasesSplit = releaseSplitRequestOf(ws);
+            if (m_clients[i].audioReceiver >= 0 || releasesSplit) {
+                // Its receiver may now be trx 0's VFO B (see mainVfoB()), and a
+                // released request no longer holds trx 0 silent.
                 QTimer::singleShot(kSplitSettleMs, this, [this] { publishMainSplit(); });
             }
             m_clients.removeAt(i);
@@ -2712,7 +2714,9 @@ void TciServer::giveUpOwedRoute()
     const bool stillSplit = routeKept && m_model && owed.created
         && m_model->slice(owed.createdSliceId) == owed.created && owed.created->isTxSlice();
     if (stillSplit) {
-        m_routingState.setSplitRequested(true);
+        // No live client asked for this one; the last client's departure ends it.
+        m_routingState.setSplitRequested(true, owed.rxSliceId);
+        m_splitRequestClient = nullptr;
         broadcast(QStringLiteral("split_enable:%1,true;").arg(owed.trx));
     } else {
         broadcast(*owed.confirmation);
@@ -2869,7 +2873,10 @@ void TciServer::handleSplitRequest(TciClient* client, const TciProtocol::SplitRe
         return;
     }
 
-    const bool changed = m_routingState.setSplitRequested(request.enabled);
+    const SliceModel* requester = request.enabled ? sliceForTrx(request.trx) : nullptr;
+    const bool changed = m_routingState.setSplitRequested(
+        request.enabled, requester ? requester->sliceId() : -1);
+    m_splitRequestClient = request.enabled ? client : nullptr;
     const QString confirmation = QStringLiteral("split_enable:%1,%2;")
                                      .arg(request.trx)
                                      .arg(request.enabled ? "true" : "false");
@@ -4003,6 +4010,22 @@ bool TciServer::sliceClaimedAsReceiver(const SliceModel* slice) const
     return false;
 }
 
+bool TciServer::releaseSplitRequestOf(const TciClient* client)
+{
+    if (!client || client != m_splitRequestClient) {
+        return false;
+    }
+    m_splitRequestClient = nullptr;
+    if (!m_routingState.splitRequested()) {
+        return false;
+    }
+    // Only the request goes. TX and a VFO B slice TCI created stay until the
+    // last client leaves (teardownTciRoute()); a client that reconnects
+    // restates its split.
+    m_routingState.setSplitRequested(false);
+    return true;
+}
+
 bool TciServer::mainSplitHeld() const
 {
     return m_routingState.splitRequested() && !splitRequestedForMain();
@@ -4012,7 +4035,7 @@ bool TciServer::splitRequestedForMain() const
 {
     const SliceModel* main = sliceForTrx(0);
     return main && m_routingState.splitRequested()
-        && m_routingState.rxSliceId() == main->sliceId();
+        && m_routingState.splitRequesterRxSliceId() == main->sliceId();
 }
 
 SliceModel* TciServer::mainVfoB() const

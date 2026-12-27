@@ -4259,6 +4259,37 @@ public:
                 tune.frequency = s->frequency() + 0.001;
                 s->applyChanges(tune);
             }
+            // A third slice, e.g. a VFO B TCI created for one receiver.
+            SliceModel* addSlice(const QString& pan, double mhz)
+            {
+                QString err;
+                model.automationApplySliceFixture(2, QStringLiteral("C"), &err);
+                SliceModel* s = model.slice(2);
+                if (s) {
+                    SliceDelta d;
+                    d.panId = pan;
+                    d.frequency = mhz;
+                    s->applyChanges(d);
+                    server.wireSlice(2, s);
+                }
+                return s;
+            }
+            // TX to `to` from whichever slice holds it now.
+            void moveTx(SliceModel* to)
+            {
+                sent.clear();
+                for (SliceModel* s : model.slices()) {
+                    if (s && s != to && s->isTxSlice()) {
+                        SliceDelta off;
+                        off.txSlice = false;
+                        s->applyChanges(off);
+                    }
+                }
+                SliceDelta on;
+                on.txSlice = true;
+                to->applyChanges(on);
+                server.publishMainSplit();
+            }
         };
         const QString panA = QStringLiteral("0x40000000");
         const QString panB = QStringLiteral("0x40000001");
@@ -4319,7 +4350,7 @@ public:
 
         {   // Split requested for trx 0: reported, wherever its TX slice is.
             Rig rig(panA, panB);
-            rig.server.m_routingState.setSplitRequested(true);
+            rig.server.m_routingState.setSplitRequested(true, 0);
             rig.server.m_routingState.bindCreatedRoute(0, 1);
             rig.transmitOn(rig.s1);
             expect(rig.sentSplit() && rig.sentVfoB() && rig.reportsSplit(),
@@ -4327,6 +4358,7 @@ public:
 
             // The second client's request replaces it in the shared state:
             // trx 0 hears neither true nor a false it did not ask for.
+            rig.server.m_routingState.setSplitRequested(true, 1);
             rig.server.m_routingState.bindCreatedRoute(1, 0);
             rig.transmitOn(rig.s0);
             expect(rig.sent.filter(QStringLiteral("split_enable:0,")).isEmpty(),
@@ -4335,7 +4367,7 @@ public:
 
         {   // Split requested for trx 1 only.
             Rig rig(panA, panB);
-            rig.server.m_routingState.setSplitRequested(true);
+            rig.server.m_routingState.setSplitRequested(true, 1);
             rig.server.m_routingState.bindCreatedRoute(1, 0);
             rig.transmitOn(rig.s1);
             expect(rig.sent.filter(QStringLiteral("split_enable:0,")).isEmpty()
@@ -4347,7 +4379,7 @@ public:
             // slice 1 looks like a same-pan pair, but trx 0 stays silent while
             // trx 1's request is held, on retune too.
             Rig rig(panA, panA);
-            rig.server.m_routingState.setSplitRequested(true);
+            rig.server.m_routingState.setSplitRequested(true, 1);
             rig.server.m_routingState.bindCreatedRoute(1, 0);
             rig.transmitOn(rig.s1);
             expect(rig.sent.filter(QStringLiteral("split_enable:0,")).isEmpty()
@@ -4383,6 +4415,61 @@ public:
                                          .arg(TciProtocol::mhzToHz(rig.s1->frequency()))),
                    "the claimed receiver's own VFO A was not broadcast");
             expect(rig.reportsSplit(false), "claimed receiver reported as trx 0 split");
+        }
+
+        {   // Trx 1 asked for split and got VFO B slice 2. Trx 0, in Split None,
+            // then sends its usual vfo:0,1: it uses the route, but did not ask.
+            Rig rig(panA, panB);
+            rig.server.m_clients[1].audioReceiver = 1;
+            SliceModel* vfoB = rig.addSlice(panB, 3.575);
+            if (!vfoB) {
+                std::printf("      third slice fixture failed\n");
+                return false;
+            }
+            rig.moveTx(vfoB);
+            rig.server.handleSplitRequest(&rig.sock1, TciProtocol::SplitRequest{1, true});
+            expect(rig.server.m_routingState.splitRequested()
+                       && rig.server.m_routingState.splitRequesterRxSliceId() == 1
+                       && rig.server.m_splitRequestClient == &rig.sock1,
+                   "split_enable:1,true did not record its requester");
+            const TciProtocol::VfoRequest vfo0{0, 1, TciProtocol::mhzToHz(rig.s0->frequency())};
+            rig.server.handleVfoRequest(&rig.sock0, vfo0);
+            rig.sent.clear();
+            rig.server.publishMainSplit();
+            expect(!rig.sentSplit() && rig.reportsSplit(false),
+                   "trx 1's split request reported on trx 0 after trx 0 used the route");
+        }
+
+        {   // Trx 1's requester leaves while trx 0's client stays. Its request
+            // must not keep trx 0 silent: a later GUI split on trx 0 is announced.
+            Rig rig(panA, panB);
+            rig.server.m_clients[1].audioReceiver = 1;
+            SliceModel* vfoB = rig.addSlice(panB, 3.575);
+            if (!vfoB) {
+                std::printf("      third slice fixture failed\n");
+                return false;
+            }
+            rig.moveTx(vfoB);
+            rig.server.handleSplitRequest(&rig.sock1, TciProtocol::SplitRequest{1, true});
+            expect(rig.server.m_routingState.splitRequested()
+                       && rig.server.m_routingState.splitRequesterRxSliceId() == 1
+                       && rig.server.m_splitRequestClient == &rig.sock1,
+                   "split_enable:1,true did not record its requester");
+            // onClientDisconnected()'s split step, then its re-check.
+            expect(rig.server.releaseSplitRequestOf(&rig.sock1)
+                       && !rig.server.m_routingState.splitRequested(),
+                   "the departing requester's split request was not released");
+            expect(!rig.server.releaseSplitRequestOf(&rig.sock0),
+                   "a client that made no request released one");
+            rig.server.m_clients.removeAt(1);
+            rig.server.publishMainSplit();
+            SliceDelta toPanA;
+            toPanA.panId = panA;
+            vfoB->applyChanges(toPanA);
+            rig.moveTx(rig.s0);
+            rig.moveTx(vfoB);
+            expect(rig.sentSplit() && rig.reportsSplit(),
+                   "a departed client's trx 1 request kept trx 0's GUI split silent");
         }
         return ok;
     }
