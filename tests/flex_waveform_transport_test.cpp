@@ -315,6 +315,22 @@ void FlexWaveformTransportTest::tailTimeoutHoldsWhileTheRadioClocks() {
     t.requestEndTx();
     QTRY_VERIFY_WITH_TIMEOUT(unkeySpy.count() == 1, 1000);
     QVERIFY(clock.isActive());
+
+    // The radio stays keyed for as long as it is answered, so after the time-out it
+    // may neither reach the codec nor get what the codec had already produced.
+    QSignalSpy tickSpy(&t, &FlexWaveformTransport::txClockTick);
+    const quint64 emitted = t.stream()->stats().emitted;
+    const auto datagrams = t.stream()->stats().datagrams;
+    t.submitModulatedAudio(std::vector<float>(256, 0.1f));
+    QTRY_VERIFY(t.stream()->stats().datagrams > datagrams + 5);
+    QCOMPARE(tickSpy.count(), 0);
+    QCOMPARE(quint64(t.stream()->stats().emitted), emitted);
+
+    // The next over is answered again.
+    t.beginTx();
+    QTRY_VERIFY(tickSpy.count() > 0);
+    t.submitModulatedAudio(std::vector<float>(256, 0.1f));
+    QVERIFY(quint64(t.stream()->stats().emitted) > emitted);
 }
 
 // A synthesized tick on top of each real one would clock the tail out faster

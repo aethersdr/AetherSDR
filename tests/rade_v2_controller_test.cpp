@@ -56,6 +56,13 @@ public:
     QString opened;  // the name it was asked to host
     void answerOpen() { report(opened, WaveformSessionEvent::Kind::Opened); }
     void yield() { report(opened, WaveformSessionEvent::Kind::Yielded); }
+    void timeOutTail() { report(opened, WaveformSessionEvent::Kind::ReadyToUnkey); }
+    int transmitBlocks{0};
+    void submitWaveformAudio(const QString&, WaveformAudioPath path,
+                             const std::vector<float>&) override
+    {
+        if (path == WaveformAudioPath::Transmit) { ++transmitBlocks; }
+    }
 
     RadioCapabilities capabilities() const override
     {
@@ -239,6 +246,30 @@ private slots:
         QVERIFY(!b.keyed());
         QCOMPARE(b.count(Action::TailComplete), 1);
         QCOMPARE(b.count(Action::CancelTx), 0);
+    }
+
+    // The radio stays keyed for as long as it is answered. A tail that is timed out is
+    // still queued in the codec, which must not go on sending it.
+    void aTimedOutTailIsNotSentAfterTheUnkey()
+    {
+        Bench b;
+        const auto tick = [&b] { emit b.backend->waveformTxClock(b.backend->opened, 128, false); };
+        b.key();
+        QTRY_VERIFY((tick(), b.backend->transmitBlocks > 0));
+        b.unkey();
+        QTRY_COMPARE(b.count(Action::EndTx), 1);
+        QVERIFY(b.keyed());
+        b.backend->timeOutTail();
+        QVERIFY(!b.keyed());
+        QTest::qWait(50);  // whatever was on its way from the codec
+        const int sent = b.backend->transmitBlocks;
+        for (int i = 0; i < 20; ++i) { tick(); }
+        QTest::qWait(100);
+        QCOMPARE(b.backend->transmitBlocks, sent);
+
+        b.key();
+        QTRY_VERIFY((tick(), b.backend->transmitBlocks > sent));
+        QVERIFY(b.keyed());
     }
 
     // The host times the tail out only once the codec says it is queued, so a

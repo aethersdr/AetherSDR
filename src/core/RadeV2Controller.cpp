@@ -540,6 +540,11 @@ void RadeV2Controller::onReadyToUnkey()
     // does nothing if that over was superseded or already stopped. Never a bare
     // setTransmit(false): it could end a newer over.
     std::exchange(m_pttRelease, {}).release();
+    // After a time-out the codec still holds the rest of the over. After a whole tail
+    // there is nothing left to drop.
+    if (RADEV2Engine* engine = m_engine) {
+        QMetaObject::invokeMethod(engine, [engine] { engine->cancelTx(); }, Qt::QueuedConnection);
+    }
 }
 
 // Ends the over without its tail, and lets go of an unkey already held.

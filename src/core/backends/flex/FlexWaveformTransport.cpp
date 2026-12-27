@@ -159,7 +159,10 @@ void FlexWaveformTransport::beginTx() {
 }
 
 void FlexWaveformTransport::onTxClockPacket(int samples) {
-    if (d->txState == TxState::Cancelled) return;
+    // Between overs nothing is answered. The radio holds UNKEY_REQUESTED, with RF
+    // up, for as long as it gets audio back, so an over that ended without its tail
+    // must not go on being fed.
+    if (d->txState != TxState::Voice && d->txState != TxState::Draining) return;
     d->radioClock.start();
 
     // A real tick during Draining is the normal case, not the exception: PTT is
@@ -302,7 +305,8 @@ void FlexWaveformTransport::onRxClock(int samples) {
 
 void FlexWaveformTransport::submitModulatedAudio(const std::vector<float>& mono) {
     if (mono.empty()) return;
-    if (d->txState == TxState::Cancelled) return;   // §7.1 T8
+    // §7.1 T8, and audio that was on its way here when the over ended.
+    if (d->txState != TxState::Voice && d->txState != TxState::Draining) return;
     d->stream->emitTxReturn(mono);
 }
 
