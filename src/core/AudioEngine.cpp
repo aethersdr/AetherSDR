@@ -8909,8 +8909,15 @@ void AudioEngine::publishMicCaptureDevice(const QAudioDevice& dev)
 {
     m_micCapturePeak = 0.0f;
     m_micCaptureMs = 0.0;
-    const QMutexLocker lock(&m_micCaptureDeviceMutex);
-    m_micCaptureDevice = {dev.id(), dev.description(), m_micCaptureDevice.session + 1};
+    bool changed = false;
+    {
+        const QMutexLocker lock(&m_micCaptureDeviceMutex);
+        changed = m_micCaptureDevice.id != dev.id();
+        m_micCaptureDevice = {dev.id(), dev.description(), m_micCaptureDevice.session + 1};
+    }
+    if (changed) {
+        emit micCaptureDeviceChanged();
+    }
 }
 
 AudioEngine::MicCaptureDevice AudioEngine::micCaptureDevice() const
@@ -10441,10 +10448,13 @@ void AudioEngine::sendModemTxAudio(const QByteArray& float32pcm, const TxCoordin
     // symmetry with the WSPR pump. No PTT gate: Hl2Backend::submitTxAudio drops
     // unkeyed audio, and m_transmitting comes from Flex interlock status.
     if (m_hostModulation) {
-        // Host-modulated modem and playback audio bypass the strip and the
-        // MIC slider. These blocks carry passesStrip false, so they bypass
-        // the modulator's voice stages. AX.25 uses its fixed AFSK amplitude
-        // (kTxAfskAmplitude = 0.35, -9.12 dBFS). RADE is Flex-only.
+        // On a host-modulating radio three producers reach this arm: AX.25
+        // packet, the client-side voice keyer (#6292) and TX playback of a
+        // receive recording (#5913). RADE never does (see activateRADE()).
+        // None gets client-side mic gain (an IC-9700 on LAN MOD input still
+        // sets their level with the MIC slider, in the radio). The blocks
+        // carry passesStrip false, so they bypass the strip and the
+        // modulator's voice stages. AX.25 keeps its fixed kTxAfskAmplitude.
         feedDaxTxAudioInternal(float32pcm, /*markExternalSource=*/false,
                                /*forceRadioDaxRoute=*/true,
                                TxAudioSource::Microphone, context);
