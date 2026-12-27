@@ -195,6 +195,9 @@ void RadeV2Controller::onSessionEvent(const WaveformSessionEvent& event)
     }
     case Kind::Failed:
         qCWarning(lcRade) << "RAD2 waveform failed —" << event.message;
+        // A first registration reports its refusal as the reply to the request. One
+        // that was waiting for another program had its reply when it began to wait.
+        if (std::exchange(m_elsewhere, false)) { emit unavailable(event.message); }
         break;
     case Kind::Yielded:
         qCInfo(lcRade) << "another client already provides RAD2 on this radio; waiting for it";

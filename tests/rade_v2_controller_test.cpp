@@ -57,6 +57,12 @@ public:
     void answerOpen() { report(opened, WaveformSessionEvent::Kind::Opened); }
     void yield() { report(opened, WaveformSessionEvent::Kind::Yielded); }
     void timeOutTail() { report(opened, WaveformSessionEvent::Kind::ReadyToUnkey); }
+    void failTakeover()
+    {
+        emit waveformSessionEvent({opened, WaveformSessionEvent::Kind::Failed,
+                                   WaveformTxState::Idle, QStringLiteral("refused")});
+        report(opened, WaveformSessionEvent::Kind::Closed);
+    }
     int transmitBlocks{0};
     void submitWaveformAudio(const QString&, WaveformAudioPath path,
                              const std::vector<float>&) override
@@ -643,6 +649,18 @@ private slots:
         synthesized = true;  // our own clock does not count
         QTRY_COMPARE_WITH_TIMEOUT(stopped.count(), 1, 3000);
         QVERIFY(!b.keyed());
+    }
+
+    // The request was answered when the wait began, so only the event can say so.
+    void aRefusedTakeoverIsReported()
+    {
+        Bench b;
+        QSignalSpy unavailable(b.controller.get(), &RadeV2Controller::unavailable);
+        b.backend->yield();
+        b.backend->failTakeover();
+        QCOMPARE(unavailable.count(), 1);
+        QCOMPARE(unavailable.at(0).at(0).toString(), QStringLiteral("refused"));
+        QVERIFY(!b.controller->isRegistered());
     }
 
     void aRefusedRegistrationIsReported()
