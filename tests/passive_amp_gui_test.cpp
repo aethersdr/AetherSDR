@@ -169,7 +169,9 @@ void presetName()
 void radioBindingForm()
 {
     PassiveAmpModel model;
-    model.setConfig(PassiveAmpConfig{});
+    PassiveAmpConfig entered;
+    entered.defaultGain = {14.0, PassiveAmpGainSource::User, QDate()};
+    model.setConfig(entered);
     const PassiveAmpRadio hl2{QStringLiteral("hl2"), QStringLiteral("00:1C:C0:A2:13:DD"),
                               QStringLiteral("HL2 bench")};
     const PassiveAmpRadio flex{QStringLiteral("flex"), QStringLiteral("1234"), QStringLiteral("FLEX-6600")};
@@ -196,6 +198,55 @@ void radioBindingForm()
     report("radio: moving it binds the connected radio",
            model.config().radio == flex && model.estimating()
            && !form.bindRadioButton()->isEnabled());
+}
+
+void noGainForm()
+{
+    PassiveAmpModel model;
+    model.clearSettings();
+    model.setConnectedRadio({QStringLiteral("hl2"), QStringLiteral("00:1C:C0:A2:13:DD"),
+                             QStringLiteral("HL2 bench")});
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.3, true);
+    PassiveAmpSettingsWidget form(&model, PassiveAmpSettingsWidget::bundledPresets());
+    PassiveAmpApplet applet;
+    applet.setModel(&model);
+    QLabel* output = label(&applet, "passiveAmpOutput");
+    QLabel* provenance = label(&form, "passiveAmpProvenance");
+    QLabel* gainNote = label(&form, "passiveAmpGainNote");
+    report("no gain: the gain field reads Not entered",
+           form.gainSpin()->value() == 0.0 && form.gainSpin()->text() == QStringLiteral("Not entered"),
+           form.gainSpin()->text().toStdString());
+    report("no gain: the form does not say every figure is yours",
+           !provenance->text().contains(QStringLiteral("every figure is yours"))
+           && provenance->text().contains(QStringLiteral("no gain entered")),
+           provenance->text().toStdString());
+    report("no gain: the gain note says what to do",
+           gainNote->text().contains(QStringLiteral("choose a preset or enter the gain"))
+           && !gainNote->text().contains(QStringLiteral("entered.")) && !gainNote->isHidden(),
+           gainNote->text().toStdString());
+    report("no gain: the applet shows no estimate and says why",
+           !model.estimating()
+           && output->text() == QStringLiteral("No output reading: ") + passiveAmpNoGainReason()
+           && label(&applet, "passiveAmpGain")->isHidden(),
+           output->text().toStdString());
+
+    form.gainSpin()->setValue(14.0);
+    report("no gain: entering a gain estimates, from the user's figure",
+           model.estimating() && output->text() == QStringLiteral("Estimated output 100 W")
+           && output->toolTip().contains(QStringLiteral("gain source: entered")),
+           output->text().toStdString());
+    report("no gain: then every figure is the user's",
+           provenance->text().contains(QStringLiteral("every figure is yours")));
+    form.gainSpin()->setValue(0.0);
+    report("no gain: clearing the gain stops the estimate", !model.estimating()
+           && !model.config().defaultGain.entered());
+    form.presetCombo()->setCurrentIndex(form.presetCombo()->findData(QStringLiteral("60dbm-100w-hf6m")));
+    report("no gain: choosing a preset estimates from its datasheet gain",
+           model.estimating() && output->toolTip().contains(QStringLiteral("datasheet")),
+           output->toolTip().toStdString());
+    model.clearSettings();
 }
 
 void formText()
@@ -709,6 +760,7 @@ int main(int argc, char** argv)
     settingsForm();
     presetName();
     radioBindingForm();
+    noGainForm();
     formText();
     meterScale();
     routing();

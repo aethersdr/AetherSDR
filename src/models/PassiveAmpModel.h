@@ -18,16 +18,19 @@
 namespace AetherSDR {
 
 // Where a gain figure comes from. A preset's figure is a datasheet's until
-// someone measures it on their station.
-enum class PassiveAmpGainSource { Datasheet, User, Measured };
+// someone measures it on their station. NotEntered: nobody chose a preset or
+// entered a gain, so there is no figure and no estimate.
+enum class PassiveAmpGainSource { NotEntered, Datasheet, User, Measured };
 
 QString passiveAmpGainSourceKey(PassiveAmpGainSource source);
 std::optional<PassiveAmpGainSource> passiveAmpGainSourceFromKey(const QString& key);
 
 struct PassiveAmpGain {
-    double db{14.0};
-    PassiveAmpGainSource source{PassiveAmpGainSource::User};
+    double db{0.0};
+    PassiveAmpGainSource source{PassiveAmpGainSource::NotEntered};
     QDate date;  // when it was entered or measured; may be null
+
+    bool entered() const { return source != PassiveAmpGainSource::NotEntered; }
 
     QJsonObject toJson() const;
     static std::optional<PassiveAmpGain> fromJson(const QJsonValue& value);
@@ -66,7 +69,7 @@ struct PassiveAmpConfig {
     double nominalWatts{100.0};    // default nominal output; see nominalForBand()
     double maxOutputWatts{125.0};  // saturation ceiling of the estimate
     double maxInputWatts{5.0};     // drive above it is flagged
-    PassiveAmpGain defaultGain;
+    PassiveAmpGain defaultGain;    // NotEntered until a preset or the user sets it
     QMap<QString, PassiveAmpGain> bandGain;  // per-band override, band key -> gain
     QMap<QString, double> bandNominalWatts;  // per-band override, band key -> W
     QStringList uncoveredBands;    // bands the amplifier does not cover
@@ -77,6 +80,8 @@ struct PassiveAmpConfig {
     QString invalidReason() const;
     bool coversBand(const QString& band) const;
     PassiveAmpGain gainForBand(const QString& band) const;
+    // A gain was chosen (a preset or an entry) for the default or any band.
+    bool anyGainEntered() const;
     // Nominal output on `band`: the band's own figure, else nominalWatts.
     // Meter scale and "over nominal" use it.
     double nominalForBand(const QString& band) const;
@@ -106,6 +111,9 @@ const QStringList& passiveAmpBandKeys();
 // passiveAmpBandKeys(). The windows are wide enough to hold every IARU
 // region's allocation, since they only pick a gain entry.
 QString passiveAmpBandForMhz(double mhz);
+
+// Why there is no estimate while no gain has been chosen.
+QString passiveAmpNoGainReason();
 
 // `measuredWatts`, when given, is a fresh measurement of the output and wins
 // over the estimate. `peakDriveWatts`, when given, is the highest recent raw

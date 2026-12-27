@@ -179,6 +179,79 @@ void validity()
     report("invalid: zero gain gives no estimate", !c.invalidReason().isEmpty());
 }
 
+PassiveAmpRadio hl2Radio();
+
+void noGainEntered()
+{
+    PassiveAmpConfig c = referenceConfig();
+    c.defaultGain = PassiveAmpGain{};
+    report("no gain: a new configuration has no gain entered",
+           !PassiveAmpConfig{}.defaultGain.entered() && !PassiveAmpConfig{}.anyGainEntered());
+    report("no gain: it is not an invalid configuration", c.invalidReason().isEmpty(),
+           c.invalidReason().toStdString());
+    const PassiveAmpEstimate none = estimatePassiveAmpOutput(c, QStringLiteral("40m"), 4.0);
+    report("no gain: no estimate, and the reason says to choose a preset or enter it",
+           !none.available && none.watts == 0.0
+           && none.unavailableReason == passiveAmpNoGainReason()
+           && none.unavailableReason.contains(QStringLiteral("choose a preset or enter the gain")),
+           none.unavailableReason.toStdString());
+    report("no gain: drive above the maximum input is still flagged",
+           estimatePassiveAmpOutput(c, QStringLiteral("40m"), 7.0).inputAboveMaximum);
+
+    PassiveAmpModel model;
+    model.setConnectedRadio(hl2Radio());
+    model.setPresent(true);
+    model.setConfig(c);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.2, true);
+    report("no gain: the model is not estimating and gives the reason",
+           !model.estimating() && model.estimate().unavailableReason == passiveAmpNoGainReason()
+           && model.outputWattsForDrive(4.0) == 0.0);
+    report("no gain: the shared meters keep the radio",
+           selectSharedTxMeters(5, false, false, false, false, model.estimating(), 125).source
+               == SharedTxMeterSource::Radio);
+
+    PassiveAmpConfig entered = c;
+    entered.defaultGain = {14.0, PassiveAmpGainSource::User, QDate(2026, 12, 27)};
+    model.setConfig(entered);
+    report("no gain: an entered gain estimates as before",
+           model.estimating() && near(model.estimate().watts, 4.0 * std::pow(10.0, 1.4), 1e-9)
+           && model.estimate().gain.source == PassiveAmpGainSource::User,
+           num(model.estimate().watts));
+
+    PassiveAmpPreset preset;
+    preset.id = QStringLiteral("p");
+    preset.displayName = QStringLiteral("P");
+    preset.config = referenceConfig();
+    model.setConfig(c);
+    model.setConfig(applyPassiveAmpPreset(model.config(), preset));
+    report("no gain: a chosen preset estimates as before",
+           model.estimating() && model.estimate().gain.source == PassiveAmpGainSource::Datasheet
+           && near(model.estimate().watts, 4.0 * std::pow(10.0, 1.4), 1e-9));
+
+    PassiveAmpConfig bandOnly = c;
+    bandOnly.bandGain.insert(QStringLiteral("20m"), {16.0, PassiveAmpGainSource::User, QDate()});
+    report("no gain: a band with its own gain estimates",
+           estimatePassiveAmpOutput(bandOnly, QStringLiteral("20m"), 1.0).available);
+    const PassiveAmpEstimate otherBand = estimatePassiveAmpOutput(bandOnly, QStringLiteral("40m"), 1.0);
+    report("no gain: a band without one does not, and says so",
+           !otherBand.available && otherBand.unavailableReason.contains(QStringLiteral("40m")),
+           otherBand.unavailableReason.toStdString());
+
+    const QJsonObject stored = c.toJson();
+    report("no gain: nothing is stored as a gain",
+           !stored.contains(QStringLiteral("DefaultGain")));
+    report("no gain: it stays not entered across the store",
+           !PassiveAmpConfig::fromJson(stored).defaultGain.entered()
+           && PassiveAmpConfig::fromJson(stored) == c);
+    QJsonObject explicitNotEntered = stored;
+    explicitNotEntered[QStringLiteral("DefaultGain")] = QJsonObject{
+        {QStringLiteral("Db"), 14.0}, {QStringLiteral("Source"), QStringLiteral("notEntered")}};
+    report("no gain: a stored notEntered gain is not a figure",
+           !PassiveAmpConfig::fromJson(explicitNotEntered).defaultGain.entered());
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+}
+
 void bandWindows()
 {
     report("band: 7.1 MHz is 40m", passiveAmpBandForMhz(7.1) == QStringLiteral("40m"));
@@ -525,6 +598,7 @@ int main(int argc, char** argv)
     perBandNominal();
     measuredWins();
     validity();
+    noGainEntered();
     bandWindows();
     settingsRoundTrip();
     modelSignals();

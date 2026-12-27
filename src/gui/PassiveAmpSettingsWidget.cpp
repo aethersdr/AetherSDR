@@ -57,6 +57,8 @@ QString passiveAmpGainSourceText(const PassiveAmpGain& gain)
 {
     const QString date = gain.date.isValid() ? gain.date.toString(Qt::ISODate) : QString();
     switch (gain.source) {
+    case PassiveAmpGainSource::NotEntered:
+        return PassiveAmpSettingsWidget::tr("not entered");
     case PassiveAmpGainSource::Datasheet:
         return PassiveAmpSettingsWidget::tr("datasheet, not measured");
     case PassiveAmpGainSource::Measured:
@@ -67,6 +69,12 @@ QString passiveAmpGainSourceText(const PassiveAmpGain& gain)
     }
     return date.isEmpty() ? PassiveAmpSettingsWidget::tr("entered")
                           : PassiveAmpSettingsWidget::tr("entered %1").arg(date);
+}
+
+QString passiveAmpNoGainText()
+{
+    return PassiveAmpSettingsWidget::tr("No gain entered: choose a preset or enter the gain. "
+                                        "Until then there is no estimate.");
 }
 
 QVector<PassiveAmpPreset> PassiveAmpSettingsWidget::bundledPresets(QString* error)
@@ -166,8 +174,10 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
         tr("Maximum input"), tr("The most drive the amplifier accepts. Drive above it is "
                                 "flagged in the amplifier applet; it is not limited."));
     addRow(tr("Maximum input:"), m_maxInputSpin);
-    m_gainSpin = makeSpin(this, 0.1, 40, 0.1, 1, tr(" dB"), QStringLiteral("passiveAmpGainDefault"),
-        tr("Gain"), tr("Gain on every covered band without a value of its own."));
+    m_gainSpin = makeSpin(this, 0, 40, 0.1, 1, tr(" dB"), QStringLiteral("passiveAmpGainDefault"),
+        tr("Gain"), tr("Gain on every covered band without a value of its own. "
+                       "Not entered: no estimate until a preset or a gain is chosen."));
+    m_gainSpin->setSpecialValueText(tr("Not entered"));
     addRow(tr("Gain:"), m_gainSpin);
     m_gainNote = new QLabel(this);
     m_gainNote->setObjectName(QStringLiteral("passiveAmpGainNote"));
@@ -268,7 +278,9 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
     });
     connect(m_gainSpin, &QDoubleSpinBox::valueChanged, this, [this](double v) {
         editConfig([v](PassiveAmpConfig& c) {
-            c.defaultGain = {v, PassiveAmpGainSource::User, QDate::currentDate()};
+            c.defaultGain = v <= 0.0
+                ? PassiveAmpGain{}
+                : PassiveAmpGain{v, PassiveAmpGainSource::User, QDate::currentDate()};
         }, true);
     });
     if (m_model) {
@@ -303,7 +315,7 @@ void PassiveAmpSettingsWidget::reload()
     m_nominalSpin->setValue(c.nominalWatts);
     m_maxOutputSpin->setValue(c.maxOutputWatts);
     m_maxInputSpin->setValue(c.maxInputWatts);
-    m_gainSpin->setValue(c.defaultGain.db);
+    m_gainSpin->setValue(c.defaultGain.entered() ? c.defaultGain.db : 0.0);
     for (const QString& band : passiveAmpBandKeys()) {
         const bool covered = !c.uncoveredBands.contains(band);
         m_bandCovered.value(band)->setChecked(covered);
@@ -375,6 +387,9 @@ void PassiveAmpSettingsWidget::updateNotes()
         }
         text += QLatin1Char('\n') + preset->sourceUrl;
         setNote(m_provenanceLabel, text);
+    } else if (!c.anyGainEntered()) {
+        setNote(m_provenanceLabel, tr("Manual configuration: no gain entered yet, so there is "
+                                      "no estimate. Choose a preset or enter the gain."));
     } else {
         setNote(m_provenanceLabel, tr("Manual configuration: every figure is yours."));
     }
@@ -383,10 +398,14 @@ void PassiveAmpSettingsWidget::updateNotes()
     for (auto it = c.bandGain.cbegin(); it != c.bandGain.cend(); ++it) {
         anyDatasheet |= it.value().source == PassiveAmpGainSource::Datasheet;
     }
-    setNote(m_gainNote, anyDatasheet
-        ? tr("Gain is uncalibrated (%1). Measure it per band with a dummy load and a "
-             "wattmeter, then enter it here.").arg(passiveAmpGainSourceText(c.defaultGain))
-        : tr("Gain: %1.").arg(passiveAmpGainSourceText(c.defaultGain)));
+    if (!c.anyGainEntered()) {
+        setNote(m_gainNote, passiveAmpNoGainText());
+    } else {
+        setNote(m_gainNote, anyDatasheet
+            ? tr("Gain is uncalibrated (%1). Measure it per band with a dummy load and a "
+                 "wattmeter, then enter it here.").arg(passiveAmpGainSourceText(c.defaultGain))
+            : tr("Gain: %1.").arg(passiveAmpGainSourceText(c.defaultGain)));
+    }
     setNote(m_validityLabel, c.invalidReason());
 
     const PassiveAmpRadio& connected = m_model->connectedRadio();

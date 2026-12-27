@@ -31,6 +31,7 @@ double jsonDouble(const QJsonObject& obj, const char* key, double def)
 QString passiveAmpGainSourceKey(PassiveAmpGainSource source)
 {
     switch (source) {
+    case PassiveAmpGainSource::NotEntered: return QStringLiteral("notEntered");
     case PassiveAmpGainSource::Datasheet: return QStringLiteral("datasheet");
     case PassiveAmpGainSource::User:      return QStringLiteral("user");
     case PassiveAmpGainSource::Measured:  return QStringLiteral("measured");
@@ -40,6 +41,7 @@ QString passiveAmpGainSourceKey(PassiveAmpGainSource source)
 
 std::optional<PassiveAmpGainSource> passiveAmpGainSourceFromKey(const QString& key)
 {
+    if (key == QLatin1String("notEntered")) { return PassiveAmpGainSource::NotEntered; }
     if (key == QLatin1String("datasheet")) { return PassiveAmpGainSource::Datasheet; }
     if (key == QLatin1String("user"))      { return PassiveAmpGainSource::User; }
     if (key == QLatin1String("measured"))  { return PassiveAmpGainSource::Measured; }
@@ -68,9 +70,12 @@ std::optional<PassiveAmpGain> PassiveAmpGain::fromJson(const QJsonValue& value)
         return std::nullopt;
     }
     PassiveAmpGain g;
-    g.db = db.toDouble();
     g.source = passiveAmpGainSourceFromKey(obj.value(QStringLiteral("Source")).toString())
                    .value_or(PassiveAmpGainSource::User);
+    if (g.source == PassiveAmpGainSource::NotEntered) {
+        return PassiveAmpGain{};
+    }
+    g.db = db.toDouble();
     g.date = QDate::fromString(obj.value(QStringLiteral("Date")).toString(), Qt::ISODate);
     return g;
 }
@@ -111,6 +116,11 @@ QString passiveAmpBandForMhz(double mhz)
     return {};
 }
 
+QString passiveAmpNoGainReason()
+{
+    return QStringLiteral("No gain entered: choose a preset or enter the gain");
+}
+
 QString PassiveAmpConfig::invalidReason() const
 {
     if (!positiveFinite(nominalWatts)) {
@@ -122,7 +132,7 @@ QString PassiveAmpConfig::invalidReason() const
     if (!positiveFinite(maxInputWatts)) {
         return QStringLiteral("Maximum input must be above 0 W");
     }
-    if (!positiveFinite(defaultGain.db)) {
+    if (defaultGain.entered() && !positiveFinite(defaultGain.db)) {
         return QStringLiteral("Gain must be above 0 dB");
     }
     for (auto it = bandGain.cbegin(); it != bandGain.cend(); ++it) {
@@ -152,6 +162,15 @@ PassiveAmpGain PassiveAmpConfig::gainForBand(const QString& band) const
     return bandGain.value(band, defaultGain);
 }
 
+bool PassiveAmpConfig::anyGainEntered() const
+{
+    if (defaultGain.entered()) {
+        return true;
+    }
+    return std::any_of(bandGain.cbegin(), bandGain.cend(),
+                       [](const PassiveAmpGain& g) { return g.entered(); });
+}
+
 double PassiveAmpConfig::nominalForBand(const QString& band) const
 {
     return bandNominalWatts.value(band, nominalWatts);
@@ -165,7 +184,9 @@ QJsonObject PassiveAmpConfig::toJson() const
     obj[QStringLiteral("NominalWatts")] = nominalWatts;
     obj[QStringLiteral("MaxOutputWatts")] = maxOutputWatts;
     obj[QStringLiteral("MaxInputWatts")] = maxInputWatts;
-    obj[QStringLiteral("DefaultGain")] = defaultGain.toJson();
+    if (defaultGain.entered()) {
+        obj[QStringLiteral("DefaultGain")] = defaultGain.toJson();
+    }
     QJsonObject bands;
     for (auto it = bandGain.cbegin(); it != bandGain.cend(); ++it) {
         bands[it.key()] = it.value().toJson();
@@ -204,7 +225,7 @@ PassiveAmpConfig PassiveAmpConfig::fromJson(const QJsonObject& obj)
         if (!passiveAmpBandKeys().contains(it.key())) {
             continue;
         }
-        if (const auto g = PassiveAmpGain::fromJson(it.value())) {
+        if (const auto g = PassiveAmpGain::fromJson(it.value()); g && g->entered()) {
             c.bandGain.insert(it.key(), *g);
         }
     }
@@ -264,6 +285,10 @@ PassiveAmpEstimate estimatePassiveAmpOutput(const PassiveAmpConfig& config,
         e.unavailableReason = why;
         return e;
     }
+    if (!config.anyGainEntered()) {
+        e.unavailableReason = passiveAmpNoGainReason();
+        return e;
+    }
     if (band.isEmpty()) {
         e.unavailableReason = QStringLiteral("Transmit frequency is outside the amplifier's bands");
         return e;
@@ -272,8 +297,12 @@ PassiveAmpEstimate estimatePassiveAmpOutput(const PassiveAmpConfig& config,
         e.unavailableReason = QStringLiteral("Not covered on %1").arg(band);
         return e;
     }
-    e.available = true;
     e.gain = config.gainForBand(band);
+    if (!e.gain.entered()) {
+        e.unavailableReason = QStringLiteral("No gain entered for %1: enter its gain or a default gain").arg(band);
+        return e;
+    }
+    e.available = true;
     if (measuredWatts && std::isfinite(*measuredWatts) && *measuredWatts >= 0.0) {
         e.measured = true;
         e.watts = *measuredWatts;

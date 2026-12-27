@@ -583,8 +583,8 @@ estimate, for an RF-exposure evaluation.
 The page has these fields:
 
 - **Preset**: fills the fields with a known amplifier's figures.
-  **Manual configuration** is the first entry: every figure is yours, for
-  any passive amplifier. Changing any figure of a preset switches to it.
+  **Manual configuration** is the first entry, for any passive amplifier:
+  every figure is yours, and there is no estimate until you enter a gain. Changing any figure of a preset switches to it.
   The line under the preset says where its figures come from.
 - **Name**: shown in the applet.
 - **Nominal output**: the rated output on every covered band without a value
@@ -597,6 +597,8 @@ The page has these fields:
   last second so that short SSB peaks count. AetherSDR does not limit the
   drive.
 - **Gain**: the gain in dB on every covered band without a value of its own.
+  A new entry reads **Not entered**: until you choose a preset or enter a
+  gain, there is no estimate and the meters show the radio's own power.
 - **Bands**: the grid's columns are **Band covered**, **Gain** and
   **Nominal output**. Untick a band the amplifier does not cover; there is no output reading
   on it and the meters show the radio's own power. Each band can have its own
@@ -638,8 +640,8 @@ The **Passive Amplifier** applet in the **Amplifiers** category shows:
   signal path. It switches nothing on the amplifier. Bypassed, the meters show
   the radio's own power.
 - The output, as **Estimated output 100 W**, or why there is none
-  (bypassed, band not covered, transmit frequency outside the amplifier's
-  bands).
+  (bypassed, no gain entered, band not covered, transmit frequency outside
+  the amplifier's bands).
 - The gain used on the current band. Its tooltip says where it comes from:
   **datasheet, not measured**, **entered** with its date, or **measured**
   with its date.
@@ -782,7 +784,7 @@ reading in its place.
 | Elecraft KPA1500 | Network only: TCP or UDP | TCP or UDP 1500 |
 | LP-100A Meter | Serial, network through a ser2net proxy in raw mode, or a FlexRadio's USB port | 115200 8N1; TCP 2000; poll 100 ms |
 | LP-500/700 Meter | USB HID on this computer | poll 100 ms |
-| Passive amplifier (no data link) | None: output estimated from the radio's forward power | 100 W nominal, 125 W maximum, 5 W maximum input, 14 dB |
+| Passive amplifier (no data link) | None: output estimated from the radio's forward power | 100 W nominal, 125 W maximum, 5 W maximum input, gain not entered |
 
 ## Known issues
 
@@ -795,7 +797,8 @@ reading in its place.
 ### The TX meters show the radio's power with a passive amplifier in line
 
 Check, in the **Passive Amplifier** applet, that it says **In line** and
-shows an output. With **No output reading**, the reason follows: the band is
+shows an output. With **No output reading**, the reason follows: no gain has
+been entered (choose a preset or enter the gain), the band is
 unticked on the Peripherals page, the transmit frequency is outside every
 amplifier band, the maximum output is below the nominal output, or the
 amplifier is set up for another radio (**Use with the connected radio** on
