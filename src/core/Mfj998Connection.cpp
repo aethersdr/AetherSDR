@@ -298,8 +298,8 @@ void Mfj998Connection::onReadyRead()
             // command of ours): read the tuner again once the line is quiet.
             // During a read pass or a command the refresh is owed and runs
             // when that work ends (schedulePoll), never lost.
-            // AMP HELD follows bit 0x04 (undocumented, shown only): its changes are logged.
             if (m_lastFlags >= 0 && ((e.flags ^ m_lastFlags) & 0x04)) {
+                // AMP HELD follows bit 0x04 (undocumented, shown only): its changes are logged.
                 qCInfo(lcMfj998).noquote() << QStringLiteral("MFJ-998: flags %1 -> %2 - amplifier bit %3")
                                                   .arg(m_lastFlags, 2, 16, QLatin1Char('0'))
                                                   .arg(e.flags, 2, 16, QLatin1Char('0'))
