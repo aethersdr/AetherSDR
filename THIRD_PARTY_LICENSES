@@ -1019,3 +1019,46 @@ interface are AetherSDR's.
              in gmfsk by Tomi Manninen, OH2BNS
   License:   GPL-3.0-or-later
   Source:    https://sourceforge.net/projects/fldigi/ (v4.2.13)
+
+
+45. DeepRTTY — neural RTTY receive decoder (ported code in-binary)
+-------------------------------------------------------------------------------
+The "DeepRTTY" RTTY receive engine (src/core/DeepRttyEngine.{h,cpp}) is a C++
+port of examples/python/rtty_stream.py from e04/DeepRTTY: the model's
+spectrogram (256-point FFT, 96-sample periodic Hann, hop 24, 650-950 Hz -> 25
+bins) and its noise_q25_active_log1p normalisation, the timestamped greedy-CTC
+decode, the overlap merger of 6 s windows, and the ITA2 decoder with unshift
+on space. Run by ONNX Runtime (entry 11).
+
+The trained weights are NOT bundled: model.onnx (14,035,612 bytes) is downloaded
+on first use of the DeepRTTY decoder from the e04/DeepRTTY repository at commit
+9cc243b7, SHA-256-verified and cached under the user's data directory
+(src/models/DeepRttyRxBackend.cpp). The repository's MIT license covers it.
+
+  Copyright: Copyright (c) 2026 e04
+  License:   MIT
+  Source:    https://github.com/e04/DeepRTTY (commit 9cc243b7)
+
+  The ported code is reproduced under DeepRTTY's MIT license:
+
+  MIT License
+
+  Copyright (c) 2026 e04
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.

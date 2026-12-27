@@ -581,7 +581,8 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_rttyEngineCombo->setToolTip(tr("RTTY receive decoder"));
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyEngineCombo, comboStyle);
     for (const QString& key : RttyRxModel::availableBackends()) {
-        const QString label = key == QLatin1String("aethersdr") ? tr("AetherSDR") : key;
+        const QString label = key == QLatin1String("aethersdr") ? tr("AetherSDR")
+            : key == QLatin1String("deeprtty") ? tr("DeepRTTY") : key;
         m_rttyEngineCombo->addItem(label, key);
     }
     m_rttyEngineCombo->setCurrentIndex(std::max(0, m_rttyEngineCombo->findData(m_rttySensBackend)));
@@ -608,6 +609,18 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyAfcLabel,
         "QLabel { color: {{color.text.label}}; font-size: 9px; background: transparent; }");
     rttyBar->addWidget(m_rttyAfcLabel);
+    // Cancel or Retry for a decoder that downloads its model.
+    m_rttyModelAction = new QPushButton(tr("Cancel"), this);
+    m_rttyModelAction->setObjectName(QStringLiteral("rttyModelAction"));
+    m_rttyModelAction->setAccessibleName(tr("RTTY model download action"));
+    m_rttyModelAction->setFixedHeight(16);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyModelAction,
+        "QPushButton { background: {{color.background.1}}; color: {{color.text.secondary}};"
+        " border: 1px solid {{color.background.1}}; border-radius: 2px; font-size: 9px; padding: 0 6px; }"
+        "QPushButton:hover { color: {{color.text.primary}}; }");
+    m_rttyModelAction->hide();
+    connect(m_rttyModelAction, &QPushButton::clicked, this, &PanadapterApplet::rttyModelActionRequested);
+    rttyBar->addWidget(m_rttyModelAction);
     refreshRttyOptionsControls();
 
     // Stats
@@ -1383,6 +1396,27 @@ void PanadapterApplet::setRttyBackend(const QString& backend)
     refreshRttyOptionsControls();
 }
 
+void PanadapterApplet::setRttyBackendState(const QString& status, const QString& detail,
+                                           const QString& delayNote, bool preparing, bool canRetry)
+{
+    m_rttyBackendStatus = status;
+    m_rttyDelayNote = delayNote;
+    m_rttyModelAction->setVisible(preparing || canRetry);
+    m_rttyModelAction->setText(preparing ? tr("Cancel") : tr("Retry"));
+    m_rttyModelAction->setToolTip(preparing ? tr("Cancel model preparation") : tr("Retry model preparation"));
+    // The accessible name is fixed, so the description says which of the two it does (docs/a11y.md).
+    m_rttyModelAction->setAccessibleDescription(m_rttyModelAction->toolTip());
+    m_rttyStatsLabel->setToolTip(!detail.isEmpty() ? detail : delayNote.isEmpty() ? QString()
+        : tr("DeepRTTY prints text some seconds after it was sent. It gives no signal-to-noise figure."));
+    if (!status.isEmpty()) { showRttyBackendStatus(); }
+}
+
+void PanadapterApplet::showRttyBackendStatus()
+{
+    m_rttyStatsLabel->setText(QStringLiteral("<span style='font-size:10px'>")
+                              + m_rttyBackendStatus.toHtmlEscaped() + QStringLiteral("</span>"));
+}
+
 void PanadapterApplet::setRttyOffset(float hz)
 {
     m_rttyAfcOffset = hz;
@@ -1421,7 +1455,9 @@ void PanadapterApplet::showRttyOptionsMenu()
         options[key] = value;
         emit rttyOptionsChanged(backend, options);
     };
+    // Each entry shows only for a decoder that has the setting.
     const auto addCheck = [&](const QString& label, const QString& key) {
+        if (!options.contains(key)) { return; }
         QAction* action = menu.addAction(label);
         action->setCheckable(true);
         action->setChecked(options.value(key).toBool());
@@ -1429,6 +1465,7 @@ void PanadapterApplet::showRttyOptionsMenu()
     };
     const auto addChoice = [&](const QString& title, const QString& key,
                                const QList<std::pair<QString, QVariant>>& items) {
+        if (!options.contains(key)) { return; }
         QMenu* sub = menu.addMenu(title);
         auto* group = new QActionGroup(sub);
         for (const auto& [label, value] : items) {
@@ -1439,28 +1476,31 @@ void PanadapterApplet::showRttyOptionsMenu()
             connect(action, &QAction::triggered, &menu, [apply, key, value] { apply(key, value); });
         }
     };
+    addChoice(tr("Decode interval"), QStringLiteral("interval"), {{tr("1 s"), 1}, {tr("2 s"), 2}, {tr("4 s"), 4}});
     addCheck(tr("AFC"), QStringLiteral("afc"));
     addChoice(tr("AFC speed"), QStringLiteral("afcSpeed"),
               {{tr("Slow"), 0}, {tr("Normal"), 1}, {tr("Fast"), 2}});
     addCheck(tr("Squelch"), QStringLiteral("squelch"));
-    auto* level = new QWidget(&menu);
-    auto* levelRow = new QHBoxLayout(level);
-    levelRow->setContentsMargins(26, 2, 12, 2);
-    levelRow->addWidget(new QLabel(tr("Squelch level"), level));
-    auto* levelBox = new QDoubleSpinBox(level);
-    levelBox->setObjectName(QStringLiteral("rttySquelchLevel"));
-    levelBox->setAccessibleName(tr("RTTY decoder squelch level"));
-    levelBox->setRange(0.0, 100.0);
-    levelBox->setDecimals(1);
-    levelBox->setSingleStep(0.5);
-    levelBox->setKeyboardTracking(false);   // a typed level applies once, not per digit
-    levelBox->setValue(options.value(QStringLiteral("squelchLevel")).toDouble());
-    levelRow->addWidget(levelBox);
-    connect(levelBox, &QDoubleSpinBox::valueChanged, &menu,
-            [apply](double v) { apply(QStringLiteral("squelchLevel"), v); });
-    auto* levelAction = new QWidgetAction(&menu);
-    levelAction->setDefaultWidget(level);
-    menu.addAction(levelAction);
+    if (options.contains(QStringLiteral("squelchLevel"))) {
+        auto* level = new QWidget(&menu);
+        auto* levelRow = new QHBoxLayout(level);
+        levelRow->setContentsMargins(26, 2, 12, 2);
+        levelRow->addWidget(new QLabel(tr("Squelch level"), level));
+        auto* levelBox = new QDoubleSpinBox(level);
+        levelBox->setObjectName(QStringLiteral("rttySquelchLevel"));
+        levelBox->setAccessibleName(tr("RTTY decoder squelch level"));
+        levelBox->setRange(0.0, 100.0);
+        levelBox->setDecimals(1);
+        levelBox->setSingleStep(0.5);
+        levelBox->setKeyboardTracking(false);   // a typed level applies once, not per digit
+        levelBox->setValue(options.value(QStringLiteral("squelchLevel")).toDouble());
+        levelRow->addWidget(levelBox);
+        connect(levelBox, &QDoubleSpinBox::valueChanged, &menu,
+                [apply](double v) { apply(QStringLiteral("squelchLevel"), v); });
+        auto* levelAction = new QWidgetAction(&menu);
+        levelAction->setDefaultWidget(level);
+        menu.addAction(levelAction);
+    }
     addChoice(tr("Decode"), QStringLiteral("selective"),
               {{tr("Both tones"), 0}, {tr("Mark only"), 1}, {tr("Space only"), 2}});
     addCheck(tr("Unshift on space"), QStringLiteral("unshiftOnSpace"));
@@ -1544,6 +1584,11 @@ void PanadapterApplet::setRttyInputHint(const QString& hint, const QString& reas
 
 void PanadapterApplet::setRttyStats(float level, float snrDb, bool locked)
 {
+    // Downloading, listening or unable to decode: that, instead of an empty bar.
+    if (!m_rttyBackendStatus.isEmpty()) {
+        showRttyBackendStatus();
+        return;
+    }
     // Level bar: the decoder's average character score on the letter colors' scale,
     // empty with no characters, full on a clean copy. 15 segments, left to right.
     // Not driven through MeterSmoother, by maintainer ruling (#7422): the level is a
@@ -1566,9 +1611,11 @@ void PanadapterApplet::setRttyStats(float level, float snrDb, bool locked)
         + QStringLiteral("</span>&nbsp;&nbsp;"
                           "<span style='font-size:10px;font-weight:bold;color:")
         + snrColor + QStringLiteral("'>")
-        + QString::number(static_cast<int>(snrDb))
-        + QStringLiteral("dB&nbsp;")
+        + (RttyRxModel::hasSnr(m_rttySensBackend)
+               ? QString::number(static_cast<int>(snrDb)) + QStringLiteral("dB&nbsp;") : QString())
         + lockedText
+        + (m_rttyDelayNote.isEmpty() ? QString()
+               : QStringLiteral("&nbsp;&nbsp;") + m_rttyDelayNote.toHtmlEscaped())
         + QStringLiteral("</span>"));
 }
 
