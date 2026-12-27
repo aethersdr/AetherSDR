@@ -12,7 +12,7 @@ applies_to: ["FlexRadio", "Hermes-Lite 2"]
 
 :::
 
-RTTY (Radio Teletype) is a digital mode that encodes text as two alternating audio tones — a **Mark** tone and a **Space** tone. AetherSDR supports RTTY with the radio's **RTTY** mode, a **built-in RTTY decoder** that shows received text below the waterfall, and the usual DAX and CAT path for external RTTY software. The decoder also works on the [Hermes-Lite 2](./hermes-lite-2.md).
+RTTY (Radio Teletype) is a digital mode that encodes text as two alternating audio tones — a **Mark** tone and a **Space** tone. AetherSDR supports RTTY with the radio's **RTTY** mode, a **built-in RTTY decoder** that shows received text below the waterfall, and the usual DAX and CAT path for external RTTY software. On the [Hermes-Lite 2](./hermes-lite-2.md), **RTTY** mode receives with the same Mark and Shift geometry and opens the decoder; it does not transmit there.
 
 Squelch switches itself off when a slice enters RTTY, because it would break the decode, and AetherSDR's client-side noise reduction is voice-only and stays off in RTTY.
 

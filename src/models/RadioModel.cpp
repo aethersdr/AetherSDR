@@ -10163,6 +10163,14 @@ bool RadioModel::recallCachedMemory(int index)
     // grouped FM repeater state for the IC-705 quirk documented below.
     if (!memory.mode.isEmpty())
         target->setMode(memory.mode);
+    // RTTY cuts are relative to mark and sized for the shift, so both precede
+    // the filter. Only a backend that declares an RTTY tone margin takes them;
+    // any other would refuse and raise the unsupported-control notice.
+    const auto rttyFilter = backendCapabilities().receiveFilterControl;
+    if (memory.mode == QLatin1String("RTTY") && rttyFilter && rttyFilter->rttyToneMarginHz > 0) {
+        target->setRttyShift(memory.rttyShift);
+        target->setRttyMark(memory.rttyMark);
+    }
     if (memory.rxFilterLow != 0 || memory.rxFilterHigh != 0)
         target->setFilterWidth(memory.rxFilterLow, memory.rxFilterHigh);
 
