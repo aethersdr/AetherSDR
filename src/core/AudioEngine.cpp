@@ -10443,13 +10443,11 @@ void AudioEngine::sendModemTxAudio(const QByteArray& float32pcm, const TxCoordin
     if (m_hostModulation) {
         // On a host-modulating radio three producers reach this arm: AX.25
         // packet, the client-side voice keyer (#6292) and TX playback of a
-        // receive recording (#5913). All bypass the strip and get no
-        // client-side mic gain (an IC-9700 on LAN MOD input still sets their
-        // level with the MIC slider, in the radio). These blocks carry
-        // passesStrip false, so they bypass the modulator's voice stages.
-        // AX.25 uses its fixed AFSK amplitude (kTxAfskAmplitude = 0.35,
-        // -9.12 dBFS). RADE can't get here: activateRADE() refuses a radio
-        // without a PanadapterStream.
+        // receive recording (#5913). RADE never does (see activateRADE()).
+        // None gets client-side mic gain (an IC-9700 on LAN MOD input still
+        // sets their level with the MIC slider, in the radio). The blocks
+        // carry passesStrip false, so they bypass the strip and the
+        // modulator's voice stages. AX.25 keeps its fixed kTxAfskAmplitude.
         feedDaxTxAudioInternal(float32pcm, /*markExternalSource=*/false,
                                /*forceRadioDaxRoute=*/true,
                                TxAudioSource::Microphone, context);
