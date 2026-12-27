@@ -41,6 +41,7 @@ class SpeConnection;
 class VkampConnection;
 class Kpa1500Connection;
 class RfkitConnection;
+class Mfj998Link;
 class Kpa500Connection;
 class Kat500Model;
 class Kxpa100Model;
@@ -71,7 +72,7 @@ public:
                               Kxpa100Model* kxpa100 = nullptr,
                               RfkitConnection* rfkit = nullptr,
                               MicrohamTrioModel* trio = nullptr,
-                              Lp500Connection* lp500 = nullptr);
+                              Lp500Connection* lp500 = nullptr, Mfj998Link* mfj998 = nullptr);
     void selectTab(const QString& tabName);
     void done(int result) override;
     // Like selectTab("Serial & Controllers"), but also scrolls the page so
@@ -248,6 +249,7 @@ private:
                            const std::shared_ptr<QVector<std::function<void()>>>& pageReseeds);
     void buildKpa1500Device(PeripheralDeviceUi& ui, QWidget* stackParent,
                             const std::function<void()>& refresh);
+    void buildMfj998Options(PeripheralDeviceUi& ui);
     void buildRfkitDevice(PeripheralDeviceUi& ui, QWidget* stackParent,
                           const std::function<void()>& refresh);
     void buildTrioDevice(PeripheralDeviceUi& ui, QWidget* stackParent,
@@ -300,6 +302,7 @@ private:
     Kat500Model* m_kat500{nullptr};
     Kxpa100Model* m_kxpa100{nullptr};
     MicrohamTrioModel* m_trio{nullptr};
+    Mfj998Link* m_mfj998{nullptr};
     QTreeWidget* m_navigation{nullptr};
     QStackedWidget* m_pages{nullptr};
     QLabel* m_pageTitle{nullptr};

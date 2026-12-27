@@ -57,6 +57,12 @@ context that would otherwise live in tribal knowledge.
   flow and an LP-700 capture), the structural validation that stands in for a
   checksum, and what the capture has not yet confirmed.
 
+- [`mfj998-tuner-design.md`](mfj998-tuner-design.md) — design note for MFJ-998
+  IntelliTuner support (serial), a peripheral tuner with no amplifier link:
+  `Mfj998Connection` on the ExtControllers thread behind `Mfj998Link`, the
+  tuner's wake / reply timing, the source of every command it sends, the
+  commands it never builds, and where each safety rule is enforced.
+
 - [`update-manifest.md`](update-manifest.md) — the signed in-app update
   manifest (RFC #5304): where it lives, the Ed25519 signature, the payload and
   patch-bundle schema, and the apply contract the app-side updater implements.

@@ -22,6 +22,7 @@
 #include "Kxpa100Applet.h"
 #include "Kpa1500Applet.h"
 #include "RfkitApplet.h"
+#include "Mfj998Applet.h"
 #include "LpMeterApplet.h"
 #include "Lp500MeterApplet.h"
 #include "TxApplet.h"
@@ -957,6 +958,19 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
         m_appletOrder.append(entry);
     }
 
+    // MFJ-998 IntelliTuner on a serial port, independent of every amplifier
+    // and tuner applet. NOT in kDefaultOrder: it has no discovery path, so the
+    // stored Peripherals configuration is the only thing that can reveal it.
+    m_mfj998Applet = new Mfj998Applet;
+    {
+        auto entry = makeEntry("MFJ998", "MFJ-998 IntelliTuner", m_mfj998Applet,
+                               false, m_drawer, m_drawerLayout, "MFJ");
+        entry.btn->setObjectName(QStringLiteral("mfj998BarButton"));
+        entry.btn->setAccessibleName(tr("MFJ-998 tuner"));
+        markHardwareConditional("MFJ998");
+        m_appletOrder.append(entry);
+    }
+
     m_kxpa100Applet = new Kxpa100Applet;
     {
         auto entry = makeEntry("KXPA100", "Elecraft KXPA100 Amplifier / Tuner", m_kxpa100Applet,
@@ -1536,6 +1550,7 @@ QList<AppletPanel::AppletCatalogEntry> AppletPanel::appletCatalog() const
         {QStringLiteral("SPE"),   QStringLiteral("Amplifiers")},
         {QStringLiteral("KPA500"), QStringLiteral("Amplifiers")},
         {QStringLiteral("KAT500"), QStringLiteral("Transmit")},
+        {QStringLiteral("MFJ998"), QStringLiteral("Transmit")},
         {QStringLiteral("KXPA100"), QStringLiteral("Transmit")},
         {QStringLiteral("VKAMP"), QStringLiteral("Amplifiers")},
         {QStringLiteral("KPA1500"), QStringLiteral("Amplifiers")},
@@ -1993,6 +2008,12 @@ void AppletPanel::setVkampVisible(bool visible)
 void AppletPanel::setKat500Visible(bool visible)
 {
     updateHardwareAvailability("KAT500", "Applet_KAT500", visible);
+    applyBarLayout();
+}
+
+void AppletPanel::setMfj998Visible(bool visible)
+{
+    updateHardwareAvailability("MFJ998", "Applet_MFJ998", visible);
     applyBarLayout();
 }
 
