@@ -144,6 +144,7 @@ function(aether_add_test_desktop_object name source)
 endfunction()
 aether_add_test_desktop_object(aether_test_radio_setup_dialog src/gui/RadioSetupDialog.cpp)
 aether_add_test_desktop_object(aether_test_radio_setup_dialog_peripherals src/gui/RadioSetupDialog_Peripherals.cpp)
+aether_add_test_desktop_object(aether_test_antenna_genius_setup_dialog src/gui/AntennaGeniusSetupDialog.cpp)
 aether_add_test_desktop_object(aether_test_control_availability_registry src/gui/ControlAvailabilityRegistry.cpp)
 aether_add_test_desktop_object(aether_test_vfo_widget src/gui/VfoWidget.cpp)
 aether_add_test_desktop_object(aether_test_dsp_advanced_controls src/gui/DspAdvancedControls.cpp)
@@ -5527,6 +5528,7 @@ add_executable(flex_control_visibility_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
@@ -5558,6 +5560,7 @@ add_executable(radio_setup_no_transient_window_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
@@ -5598,6 +5601,7 @@ add_executable(radio_setup_region_field_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
@@ -5628,6 +5632,7 @@ add_executable(radio_setup_operations_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
@@ -5663,6 +5668,7 @@ add_executable(radio_setup_label_theme_token_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
@@ -5692,6 +5698,7 @@ add_executable(radio_setup_window_size_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
@@ -5721,6 +5728,7 @@ add_executable(radio_setup_pair_grid_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
@@ -5756,6 +5764,7 @@ add_executable(radio_setup_max_power_field_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
@@ -5788,6 +5797,7 @@ add_executable(radio_setup_tx_timing_fields_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
@@ -5821,6 +5831,7 @@ add_executable(radio_setup_recording_mode_dim_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
@@ -5855,6 +5866,7 @@ add_executable(radio_setup_headphone_output_gate_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
@@ -5886,6 +5898,7 @@ add_executable(hl2_codec_suggestion_dialog_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
@@ -5917,6 +5930,7 @@ add_executable(hl2_ioboard_status_dialog_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
@@ -5954,6 +5968,7 @@ add_executable(radio_nickname_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
@@ -6024,6 +6039,7 @@ add_executable(radio_setup_show_tx_waterfall_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
     $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
     $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
@@ -8055,6 +8071,7 @@ add_executable(peripheral_auth_dialog_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     src/gui/ControlAvailabilityRegistry.cpp
     src/gui/RadioSetupDialog_Peripherals.cpp
+    src/gui/AntennaGeniusSetupDialog.cpp
     src/gui/Kxpa100AdvancedWidget.cpp
     src/gui/Kat500AdvancedWidget.cpp  # Kat500Model links through aetherdesktop_support -> aethercore
     src/gui/Kpa500AdvancedWidget.cpp
@@ -8078,6 +8095,23 @@ foreach(_case IN ITEMS automatic removal auth-read manual-recovery external-ag
     set_tests_properties(peripheral_auth_dialog_${_case}_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 endforeach()
+
+# Antenna Genius setup window against an in-memory device behind the model's
+# command writer: reads, minimal writes, read-back, refusals. Binds no socket.
+add_executable(antenna_genius_setup_test
+    tests/antenna_genius_setup_test.cpp
+    $<TARGET_OBJECTS:aether_test_antenna_genius_setup_dialog>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>)
+target_include_directories(antenna_genius_setup_test PRIVATE src tests)
+target_link_libraries(antenna_genius_setup_test PRIVATE
+    aetherdesktop_support Qt6::Widgets Qt6::Test)
+add_test(NAME antenna_genius_setup_test COMMAND antenna_genius_setup_test)
+set_tests_properties(antenna_genius_setup_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
 # Production Keychain adapter with an in-memory job double; no OS vault or socket.
 add_executable(peripheral_auth_keychain_test
@@ -8783,6 +8817,7 @@ add_executable(microham_trio_peripherals_test
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     src/gui/ControlAvailabilityRegistry.cpp
     src/gui/RadioSetupDialog_Peripherals.cpp
+    src/gui/AntennaGeniusSetupDialog.cpp
     src/gui/Kxpa100AdvancedWidget.cpp
     src/gui/Kat500AdvancedWidget.cpp
     src/gui/Kpa500AdvancedWidget.cpp

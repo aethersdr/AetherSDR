@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QMap>
 #include <QString>
 #include <QStringList>
@@ -124,6 +125,17 @@ public:
     void selectAntenna(int portId, int antennaId);
     bool splitRxTxMode() const;
     void setSplitRxTxMode(bool split);
+
+    // Raw configuration access for the setup window. `reply` runs exactly once
+    // while `context` lives: code 0 is success, a positive code is the device's
+    // error, kConfigNoReply a timeout or a lost link. `list` commands answer
+    // over several lines closed by an empty one; the others answer with one.
+    static constexpr int kConfigNoReply = -1;
+    using ConfigReply = std::function<void(int code, const QStringList& lines)>;
+    void requestConfig(const QString& command, bool list, QObject* context, ConfigReply reply);
+    // Re-read the antenna and band tables after a configuration change.
+    void reloadConfiguration();
+    bool isTransmitting() const { return m_portA.transmitting || m_portB.transmitting; }
 
     // Set auto-mode for a port.
     void setAutoMode(int portId, bool on);
@@ -263,6 +275,18 @@ private:
         QStringList lines;
     };
     QMap<int, PendingResponse> m_pending;
+
+    struct ConfigRequest {
+        quint64 id{0};
+        bool list{false};
+        QStringList lines;
+        QPointer<QObject> context;
+        ConfigReply reply;
+    };
+    void finishConfigRequest(int seq, int code);
+    void failConfigRequests();
+    QHash<int, ConfigRequest> m_configRequests;
+    quint64 m_nextConfigRequestId{0};
 
     // State
     QList<AgAntennaInfo> m_antennas;

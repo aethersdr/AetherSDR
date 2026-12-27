@@ -41,6 +41,7 @@
 #include "core/ThemeManager.h"
 #include "core/VkampConnection.h"
 #include "models/AmpModel.h"
+#include "AntennaGeniusSetupDialog.h"
 #include "models/AntennaGeniusModel.h"
 #include "models/MicrohamTrioModel.h"
 #include "models/RadioModel.h"
@@ -1057,8 +1058,26 @@ void RadioSetupDialog::buildAuthNetworkDevice(PeripheralDeviceUi& ui, QWidget* s
         extras.append(ui.webUiButton);
     }
 
+    QPushButton* setup = nullptr;
+    if (ui.id == QLatin1String("ag")) {
+        setup = new QPushButton(tr("AG Setup…"));
+        setup->setObjectName(QStringLiteral("peripheralAgSetup"));
+        setup->setAccessibleName(tr("Open Antenna Genius setup"));
+        connect(setup, &QPushButton::clicked, this, [this]() {
+            // Owned by the main window, so it outlives Radio Setup.
+            AntennaGeniusSetupDialog::open(m_ag, parentWidget() ? parentWidget() : this);
+        });
+        ui.refreshExtra = [u, setup]() {
+            AntennaGeniusSetupDialog::updateOpener(setup, u->isConnected());
+        };
+    }
+
     closeSaverForNetworkField(u, m_peripheralRowSavers);
     finishDetailPage(detail, ui, extras);
+    if (setup) {
+        // A row of its own: beside Connect it falls outside the default width.
+        detail.layout->insertWidget(detail.layout->count() - 1, setup, 0, Qt::AlignLeft);
+    }
 }
 
 void RadioSetupDialog::buildSerialNetworkDevice(PeripheralDeviceUi& ui, QWidget* stackParent,

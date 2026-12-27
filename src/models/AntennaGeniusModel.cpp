@@ -57,6 +57,8 @@ static std::optional<int> storedAntenna(const QJsonObject& pair, const QString& 
 AntennaGeniusModel::AntennaGeniusModel(QObject* parent)
     : QObject(parent)
 {
+    connect(this, &AntennaGeniusModel::disconnected,
+            this, &AntennaGeniusModel::failConfigRequests);
     m_portA.portId = 1;
     m_portB.portId = 2;
     loadAntennaSettings();
@@ -842,6 +844,64 @@ int AntennaGeniusModel::sendCommand(const QString& cmd)
     return seq;
 }
 
+void AntennaGeniusModel::requestConfig(const QString& command, bool list,
+                                       QObject* context, ConfigReply reply)
+{
+    // One command per line: a line break in a value would start another.
+    const bool valid = !command.contains(QLatin1Char('\n')) && !command.contains(QLatin1Char('\r'));
+    const int seq = valid ? sendCommand(command) : -1;
+    if (seq < 0) {
+        const QPointer<QObject> guard(context);
+        QTimer::singleShot(0, this, [guard, reply = std::move(reply)]() {
+            if (guard) {
+                reply(kConfigNoReply, {});
+            }
+        });
+        return;
+    }
+    m_pending.remove(seq);
+    if (m_configRequests.contains(seq)) {
+        finishConfigRequest(seq, kConfigNoReply); // the sequence number wrapped
+    }
+    const quint64 id = ++m_nextConfigRequestId;
+    m_configRequests.insert(seq, ConfigRequest{id, list, {}, context, std::move(reply)});
+    constexpr int kConfigReplyTimeoutMs = 4000;
+    QTimer::singleShot(kConfigReplyTimeoutMs, this, [this, seq, id]() {
+        const auto it = m_configRequests.constFind(seq);
+        if (it != m_configRequests.cend() && it->id == id) {
+            qCWarning(lcTuner) << "AntennaGenius: no reply to a configuration request";
+            finishConfigRequest(seq, kConfigNoReply);
+        }
+    });
+}
+
+void AntennaGeniusModel::finishConfigRequest(int seq, int code)
+{
+    const ConfigRequest request = m_configRequests.take(seq);
+    if (request.context && request.reply) {
+        request.reply(code, request.lines);
+    }
+}
+
+void AntennaGeniusModel::failConfigRequests()
+{
+    const QList<int> sequences = m_configRequests.keys();
+    for (const int seq : sequences) {
+        if (m_configRequests.contains(seq)) {
+            finishConfigRequest(seq, kConfigNoReply);
+        }
+    }
+}
+
+void AntennaGeniusModel::reloadConfiguration()
+{
+    if (!m_connected) {
+        return;
+    }
+    m_seqAntennaList = sendCommand("antenna list");
+    m_seqBandList = sendCommand("band list");
+}
+
 void AntennaGeniusModel::applyDeviceInfo(const QString& line)
 {
     auto kvs = parseKeyValues(line);
@@ -885,6 +945,16 @@ void AntennaGeniusModel::processLine(const QString& line)
 
 void AntennaGeniusModel::processResponse(int seq, int code, const QString& body)
 {
+    if (const auto it = m_configRequests.find(seq); it != m_configRequests.end()) {
+        if (!body.isEmpty() && code == 0) {
+            it->lines.append(body);
+        }
+        if (code != 0 || body.isEmpty() || !it->list) {
+            finishConfigRequest(seq, code);
+        }
+        return;
+    }
+
     if (!m_pending.contains(seq)) return;
 
     auto& pr = m_pending[seq];
