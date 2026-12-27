@@ -414,7 +414,11 @@ void PassiveAmpSettingsWidget::updateNotes()
     };
     QString radioText;
     if (c.radio.isEmpty()) {
-        radioText = tr("Set up for the first radio connected.");
+        radioText = connected.isEmpty()
+            ? tr("Not tied to a radio: no estimate. Connect the radio it is used with, "
+                 "then choose Use with the connected radio.")
+            : tr("Not tied to a radio: no estimate. Choose Use with the connected radio "
+                 "to use it with %1.").arg(radioName(connected));
     } else if (m_model->otherRadioConnected()) {
         radioText = tr("Set up for %1. The connected radio, %2, shows its own power.")
             .arg(radioName(c.radio), radioName(connected));

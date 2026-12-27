@@ -56,6 +56,16 @@ PassiveAmpConfig referenceConfig()
     return c;
 }
 
+PassiveAmpRadio hl2Radio();
+
+// Ties the model to the HL2 the way the user does: connected, then
+// "Use with the connected radio".
+void tieToHl2(PassiveAmpModel& model)
+{
+    model.setConnectedRadio(hl2Radio());
+    model.bindToConnectedRadio();
+}
+
 void estimateMath()
 {
     const PassiveAmpConfig c = referenceConfig();
@@ -160,6 +170,7 @@ void measuredWins()
     PassiveAmpModel model;
     model.setConfig(c);
     model.setPresent(true);
+    tieToHl2(model);
     model.setTxFrequencyMhz(7.1);
     model.setRadioForward(4.0, 1.2, true);
     report("model: estimate before a measurement", !model.estimate().measured);
@@ -180,8 +191,6 @@ void validity()
     report("invalid: zero gain gives no estimate", !c.invalidReason().isEmpty());
 }
 
-PassiveAmpRadio hl2Radio();
-
 void noGainEntered()
 {
     PassiveAmpConfig c = referenceConfig();
@@ -200,9 +209,10 @@ void noGainEntered()
            estimatePassiveAmpOutput(c, QStringLiteral("40m"), 7.0).inputAboveMaximum);
 
     PassiveAmpModel model;
-    model.setConnectedRadio(hl2Radio());
-    model.setPresent(true);
     model.setConfig(c);
+    model.setPresent(true);
+    tieToHl2(model);
+    c = model.config();
     model.setTxFrequencyMhz(7.1);
     model.setRadioForward(4.0, 1.2, true);
     report("no gain: the model is not estimating and gives the reason",
@@ -331,6 +341,7 @@ void modelSignals()
 {
     PassiveAmpModel model;
     model.setConfig(referenceConfig());
+    tieToHl2(model);
     QSignalSpy state(&model, &PassiveAmpModel::stateChanged);
     model.setPresent(true);
     model.setTxFrequencyMhz(14.2);
@@ -457,6 +468,7 @@ void drivePeakHold()
     PassiveAmpModel model;
     model.setClock([&now]() { return now; });
     model.setConfig(referenceConfig());
+    tieToHl2(model);
     model.setPresent(true);
     model.setTxFrequencyMhz(7.1);
     model.setRadioForward(3.0, 1.2, true);
@@ -487,6 +499,7 @@ void rawDriveOutput()
 {
     PassiveAmpModel model;
     model.setConfig(referenceConfig());
+    tieToHl2(model);
     model.setPresent(true);
     model.setTxFrequencyMhz(7.1);
     model.setRadioForward(1.0, 1.2, true);
@@ -566,8 +579,24 @@ void radioBindingMigration()
     model.loadFromSettings();
     report("migrate: settings without a radio load unbound",
            model.present() && model.config().radio.isEmpty());
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.2, true);
+    QSignalSpy configChanged(&model, &PassiveAmpModel::configChanged);
     model.setConnectedRadio(flexRadio());
-    report("migrate: they bind to the first radio connected", model.config().radio == flexRadio());
+    report("migrate: connecting a radio does not tie them to it",
+           model.config().radio.isEmpty() && configChanged.count() == 0
+           && PeripheralSettings::deviceObject(QLatin1String(PassiveAmpModel::kSettingsGroup))
+                  .value(QStringLiteral("Radio")).toObject().isEmpty());
+    report("migrate: unbound and in line, there is no estimate and the reason says so",
+           model.config().inLine && !model.estimating()
+           && model.estimate().unavailableReason == passiveAmpNotTiedReason()
+           && model.outputWattsForDrive(4.0) == 0.0,
+           model.estimate().unavailableReason.toStdString());
+    report("migrate: the shared meters keep the connected radio's power",
+           selectSharedTxMeters(100, false, false, false, false, model.estimating(), 125).source
+               == SharedTxMeterSource::Radio);
+    report("migrate: Use with the connected radio ties them",
+           model.bindToConnectedRadio() && model.config().radio == flexRadio() && model.estimating());
     PassiveAmpModel reader;
     reader.loadFromSettings();
     report("migrate: the binding is persisted", reader.config().radio == flexRadio());

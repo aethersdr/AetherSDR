@@ -71,6 +71,14 @@ QLabel* label(QWidget* root, const char* name)
     return root->findChild<QLabel*>(QLatin1String(name));
 }
 
+// Connected and tied, as "Use with the connected radio" does.
+void tieToHl2(PassiveAmpModel& model)
+{
+    model.setConnectedRadio({QStringLiteral("hl2"), QStringLiteral("00:1C:C0:A2:13:DD"),
+                             QStringLiteral("HL2 bench")});
+    model.bindToConnectedRadio();
+}
+
 void settingsForm()
 {
     PassiveAmpModel model;
@@ -198,6 +206,32 @@ void radioBindingForm()
     report("radio: moving it binds the connected radio",
            model.config().radio == flex && model.estimating()
            && !form.bindRadioButton()->isEnabled());
+
+    // Settings that name no radio, and a radio connected afterwards: no
+    // silent attachment, the form and the applet say so.
+    PassiveAmpModel loose;
+    loose.setConfig(entered);
+    loose.setPresent(true);
+    loose.setTxFrequencyMhz(7.1);
+    loose.setRadioForward(4.0, 1.3, true);
+    PassiveAmpSettingsWidget looseForm(&loose, {});
+    PassiveAmpApplet looseApplet;
+    looseApplet.setModel(&loose);
+    loose.setConnectedRadio(flex);
+    report("radio: a radio connected later is not tied without asking",
+           loose.config().radio.isEmpty() && !loose.estimating()
+           && label(&looseApplet, "passiveAmpOutput")->text()
+                  == QStringLiteral("No output reading: ") + passiveAmpNotTiedReason(),
+           label(&looseApplet, "passiveAmpOutput")->text().toStdString());
+    report("radio: the form says it is tied to no radio and offers the connected one",
+           looseForm.radioLabel()->text().startsWith(QStringLiteral("Not tied to a radio"))
+           && looseForm.radioLabel()->text().contains(QStringLiteral("FLEX-6600"))
+           && looseForm.bindRadioButton()->isEnabled(),
+           looseForm.radioLabel()->text().toStdString());
+    looseForm.bindRadioButton()->click();
+    report("radio: choosing it ties it and the estimate starts",
+           loose.config().radio == flex && loose.estimating());
+    loose.clearSettings();
 }
 
 void noGainForm()
@@ -313,6 +347,7 @@ void routing()
     PassiveAmpConfig c;
     c.defaultGain = {14.0, PassiveAmpGainSource::Datasheet, QDate()};
     model.setConfig(c);
+    tieToHl2(model);
     model.setPresent(true);
     model.setTxFrequencyMhz(7.1);
     model.setRadioForward(0.002, 1.5, true);
@@ -349,6 +384,7 @@ void applet()
     c.name = QStringLiteral("Test PA");
     c.defaultGain = {14.0, PassiveAmpGainSource::Datasheet, QDate()};
     model.setConfig(c);
+    tieToHl2(model);
     model.setPresent(true);
     model.setTxFrequencyMhz(7.1);
     model.setRadioForward(4.0, 1.3, true);

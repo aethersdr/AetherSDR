@@ -609,10 +609,13 @@ The page has these fields:
 
 Every change is saved as you make it. **Remove** clears the entry.
 
-The amplifier is set up for one radio: the radio connected when you add it,
-or the first one connected after. The page names it. With another radio
-connected there is no estimate and the meters show that radio's own power;
-**Use with the connected radio** moves the amplifier to it.
+The amplifier is set up for one radio: the radio connected when you add it.
+The page names it. With another radio connected there is no estimate and the
+meters show that radio's own power; **Use with the connected radio** moves
+the amplifier to it. Added with no radio connected, or loaded from settings
+that name no radio, it is tied to no radio: connecting a radio does not tie
+it, and there is no estimate until you choose **Use with the connected
+radio**.
 
 ### What the meters show
 
@@ -808,8 +811,8 @@ output it cannot measure (the Hermes-Lite 2's RF1, where the TX applet reads
 **not measured on RF1**), the band is
 unticked on the Peripherals page, the transmit frequency is outside every
 amplifier band, the maximum output is below the nominal output, or the
-amplifier is set up for another radio (**Use with the connected radio** on
-the Peripherals page moves it). An
+amplifier is set up for another radio or tied to none (**Use with the
+connected radio** on the Peripherals page ties it to the connected radio). An
 amplifier that reports its own power, if one is connected, takes the meters
 first.
 

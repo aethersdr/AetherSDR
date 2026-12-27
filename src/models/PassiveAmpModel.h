@@ -114,6 +114,8 @@ QString passiveAmpBandForMhz(double mhz);
 
 // Why there is no estimate while no gain has been chosen.
 QString passiveAmpNoGainReason();
+// Why there is no estimate while the amplifier is tied to no radio.
+QString passiveAmpNotTiedReason();
 // Why there is no estimate on a TX output the radio does not meter.
 QString passiveAmpUnmeteredReason(const QString& output);
 
@@ -161,7 +163,8 @@ public:
     explicit PassiveAmpModel(QObject* parent = nullptr);
 
     // Present: listed under Peripherals. Not persisted here; the Peripherals
-    // list is the record.
+    // list is the record. Becoming present (Add) with a radio connected and no
+    // radio bound binds it to that radio.
     bool present() const { return m_present; }
     void setPresent(bool present);
 
@@ -207,14 +210,14 @@ public:
     // True when the shared TX meters should show this amplifier's output.
     bool estimating() const;
 
-    // The connected radio; an empty id means none. An amplifier present and
-    // not yet bound binds to the first radio connected. Once bound, there is
-    // an estimate only while that radio is connected; otherwise the meters
-    // keep the radio's path.
+    // The connected radio; an empty id means none. Connecting a radio never
+    // binds the amplifier to it: only adding it while a radio is connected
+    // (setPresent) or bindToConnectedRadio() does. There is an estimate only
+    // while the radio it is bound to is connected; unbound, there is none.
     void setConnectedRadio(const PassiveAmpRadio& radio);
     const PassiveAmpRadio& connectedRadio() const { return m_connectedRadio; }
     bool otherRadioConnected() const;
-    // Unbound, or bound to the connected radio.
+    // Bound, and that radio is connected.
     bool boundRadioConnected() const;
     // Sets the amplifier up for the connected radio. False when none is.
     bool bindToConnectedRadio();

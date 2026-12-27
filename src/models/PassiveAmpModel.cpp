@@ -121,6 +121,11 @@ QString passiveAmpNoGainReason()
     return QStringLiteral("No gain entered: choose a preset or enter the gain");
 }
 
+QString passiveAmpNotTiedReason()
+{
+    return QStringLiteral("Not tied to a radio: choose Use with the connected radio in Peripherals");
+}
+
 QString passiveAmpUnmeteredReason(const QString& output)
 {
     return QStringLiteral("Not measured on %1: the radio cannot measure its drive there")
@@ -248,7 +253,7 @@ PassiveAmpConfig PassiveAmpConfig::fromJson(const QJsonObject& obj)
         }
     }
     c.inLine = obj.value(QStringLiteral("InLine")).toBool(true);
-    // Settings without a radio bind to the first radio connected.
+    // Settings without a radio stay unbound until the user ties them to one.
     const QJsonObject r = obj.value(QStringLiteral("Radio")).toObject();
     const QString radioId = r.value(QStringLiteral("RadioId")).toString();
     if (!radioId.isEmpty()) {
@@ -495,7 +500,6 @@ void PassiveAmpModel::setConnectedRadio(const PassiveAmpRadio& radio)
         return;
     }
     m_connectedRadio = radio;
-    bindIfUnbound();
     emit stateChanged();
     emit estimateChanged();
 }
@@ -508,7 +512,7 @@ bool PassiveAmpModel::otherRadioConnected() const
 
 bool PassiveAmpModel::boundRadioConnected() const
 {
-    return m_config.radio.isEmpty() || m_config.radio.sameRadio(m_connectedRadio);
+    return m_config.radio.sameRadio(m_connectedRadio);
 }
 
 bool PassiveAmpModel::bindToConnectedRadio()
@@ -647,6 +651,11 @@ std::optional<double> PassiveAmpModel::freshMeasurement() const
 
 PassiveAmpEstimate PassiveAmpModel::estimate() const
 {
+    if (m_config.radio.isEmpty()) {
+        PassiveAmpEstimate e;
+        e.unavailableReason = passiveAmpNotTiedReason();
+        return e;
+    }
     if (!boundRadioConnected()) {
         const QString name = m_config.radio.name.isEmpty() ? m_config.radio.radioId
                                                            : m_config.radio.name;
@@ -703,7 +712,8 @@ void PassiveAmpModel::loadFromSettings()
     if (changed) {
         emit configChanged();
     }
-    bindIfUnbound();
+    // Settings that name no radio stay unbound: they are not tied to whichever
+    // radio happens to be connected without the user choosing it.
     if (presentChanged) {
         emit stateChanged();
     } else {
