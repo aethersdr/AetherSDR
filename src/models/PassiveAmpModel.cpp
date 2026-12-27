@@ -121,6 +121,12 @@ QString passiveAmpNoGainReason()
     return QStringLiteral("No gain entered: choose a preset or enter the gain");
 }
 
+QString passiveAmpUnmeteredReason(const QString& output)
+{
+    return QStringLiteral("Not measured on %1: the radio cannot measure its drive there")
+        .arg(output.isEmpty() ? QStringLiteral("this output") : output);
+}
+
 QString PassiveAmpConfig::invalidReason() const
 {
     if (!positiveFinite(nominalWatts)) {
@@ -559,6 +565,19 @@ void PassiveAmpModel::setTxFrequencyMhz(double mhz)
     emit estimateChanged();
 }
 
+void PassiveAmpModel::setTxOutputMetering(bool metered, const QString& output)
+{
+    const QString name = metered ? QString() : output;
+    if (metered == m_txOutputMetered && name == m_unmeteredOutput) {
+        return;
+    }
+    const bool wasEstimating = estimating();
+    m_txOutputMetered = metered;
+    m_unmeteredOutput = name;
+    emitStateIfChanged(wasEstimating);
+    emit estimateChanged();
+}
+
 void PassiveAmpModel::setRadioForward(double watts, double swr, bool swrValid)
 {
     const double w = std::isfinite(watts) ? std::max(0.0, watts) : 0.0;
@@ -637,13 +656,20 @@ PassiveAmpEstimate PassiveAmpModel::estimate() const
             : QStringLiteral("Set up for %1, which is not connected").arg(name);
         return e;
     }
-    return estimatePassiveAmpOutput(m_config, m_band, m_radioWatts, freshMeasurement(),
-                                    heldDrivePeakWatts());
+    PassiveAmpEstimate e = estimatePassiveAmpOutput(m_config, m_band, m_radioWatts,
+                                                    freshMeasurement(), heldDrivePeakWatts());
+    if (e.available && !m_txOutputMetered) {
+        // The radio's forward power on this output is not a measurement, so
+        // neither the output nor the drive flags can be derived from it.
+        e = PassiveAmpEstimate{};
+        e.unavailableReason = passiveAmpUnmeteredReason(m_unmeteredOutput);
+    }
+    return e;
 }
 
 double PassiveAmpModel::outputWattsForDrive(double radioForwardWatts) const
 {
-    if (!boundRadioConnected()) {
+    if (!boundRadioConnected() || !m_txOutputMetered) {
         return 0.0;
     }
     const PassiveAmpEstimate e = estimatePassiveAmpOutput(m_config, m_band, radioForwardWatts,

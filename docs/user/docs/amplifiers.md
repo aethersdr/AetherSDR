@@ -641,7 +641,8 @@ The **Passive Amplifier** applet in the **Amplifiers** category shows:
   the radio's own power.
 - The output, as **Estimated output 100 W**, or why there is none
   (bypassed, no gain entered, band not covered, transmit frequency outside
-  the amplifier's bands).
+  the amplifier's bands, or a TX output the radio cannot measure, such as
+  the Hermes-Lite 2's RF1).
 - The gain used on the current band. Its tooltip says where it comes from:
   **datasheet, not measured**, **entered** with its date, or **measured**
   with its date.
@@ -798,7 +799,9 @@ reading in its place.
 
 Check, in the **Passive Amplifier** applet, that it says **In line** and
 shows an output. With **No output reading**, the reason follows: no gain has
-been entered (choose a preset or enter the gain), the band is
+been entered (choose a preset or enter the gain), the radio transmits on an
+output it cannot measure (the Hermes-Lite 2's RF1, where the TX applet reads
+**not measured on RF1**), the band is
 unticked on the Peripherals page, the transmit frequency is outside every
 amplifier band, the maximum output is below the nominal output, or the
 amplifier is set up for another radio (**Use with the connected radio** on

@@ -252,6 +252,38 @@ void noGainEntered()
     PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
 }
 
+void unmeteredOutput()
+{
+    PassiveAmpModel model;
+    model.setConfig(referenceConfig());
+    model.setConnectedRadio(hl2Radio());
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.2, true);
+    report("unmetered: a metered output estimates", model.txOutputMetered() && model.estimating()
+           && near(model.estimate().watts, 4.0 * std::pow(10.0, 1.4), 1e-9));
+    QSignalSpy state(&model, &PassiveAmpModel::stateChanged);
+    model.setTxOutputMetering(false, QStringLiteral("RF1"));
+    const PassiveAmpEstimate e = model.estimate();
+    report("unmetered: RF1 gives no estimate, and the reason names it",
+           !model.estimating() && !e.available && e.watts == 0.0
+           && e.unavailableReason == passiveAmpUnmeteredReason(QStringLiteral("RF1"))
+           && e.unavailableReason.contains(QStringLiteral("Not measured on RF1")),
+           e.unavailableReason.toStdString());
+    report("unmetered: estimating() change is signalled", state.count() >= 1);
+    model.setRadioForwardInstant(9.0);
+    report("unmetered: no drive flags from a forward power that is not measured",
+           !model.estimate().inputAboveMaximum && !model.estimate().saturated);
+    report("unmetered: no output for a raw sample", model.outputWattsForDrive(4.0) == 0.0);
+    report("unmetered: the shared meters keep the radio",
+           selectSharedTxMeters(5, false, false, false, false, model.estimating(), 125).source
+               == SharedTxMeterSource::Radio);
+    model.setTxOutputMetering(true, QString());
+    report("unmetered: back on a metered output it estimates again", model.estimating()
+           && model.estimate().available);
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+}
+
 void bandWindows()
 {
     report("band: 7.1 MHz is 40m", passiveAmpBandForMhz(7.1) == QStringLiteral("40m"));
@@ -599,6 +631,7 @@ int main(int argc, char** argv)
     measuredWins();
     validity();
     noGainEntered();
+    unmeteredOutput();
     bandWindows();
     settingsRoundTrip();
     modelSignals();

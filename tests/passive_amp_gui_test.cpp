@@ -383,6 +383,15 @@ void applet()
     model.setInLine(true);
     report("applet: model state drives the toggle", inLine->isChecked());
 
+    model.setTxOutputMetering(false, QStringLiteral("RF1"));
+    report("applet: on an output the radio cannot meter, no estimate and why",
+           output->text() == QStringLiteral("No output reading: ")
+                                 + passiveAmpUnmeteredReason(QStringLiteral("RF1"))
+           && label(&applet, "passiveAmpGain")->isHidden(), output->text().toStdString());
+    model.setTxOutputMetering(true, QString());
+    report("applet: back on a metered output the estimate returns",
+           output->text().startsWith(QStringLiteral("Estimated output")), output->text().toStdString());
+
     model.setMeasuredOutput(88.0);
     report("applet: a fresh measurement reads plain, measured in the tooltip",
            output->text() == QStringLiteral("Output 88 W")

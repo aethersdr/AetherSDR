@@ -114,6 +114,8 @@ QString passiveAmpBandForMhz(double mhz);
 
 // Why there is no estimate while no gain has been chosen.
 QString passiveAmpNoGainReason();
+// Why there is no estimate on a TX output the radio does not meter.
+QString passiveAmpUnmeteredReason(const QString& output);
 
 // `measuredWatts`, when given, is a fresh measurement of the output and wins
 // over the estimate. `peakDriveWatts`, when given, is the highest recent raw
@@ -181,6 +183,11 @@ public:
     void setRadioForwardInstant(double watts);
     static constexpr qint64 kDrivePeakHoldMs = 1000;
     double heldDrivePeakWatts() const;
+    // Whether the radio meters the active TX output. On an output it cannot
+    // meter (the HL2's RF1) its forward power means nothing, so there is no
+    // estimate. `output` names it for the reason.
+    void setTxOutputMetering(bool metered, const QString& output);
+    bool txOutputMetered() const { return m_txOutputMetered; }
     double radioForwardWatts() const { return m_radioWatts; }
     double radioSwr() const { return m_radioSwr; }
     bool radioSwrValid() const { return m_radioSwrValid; }
@@ -241,6 +248,8 @@ private:
     std::optional<double> m_measuredWatts;
     QElapsedTimer m_measuredStamp;
     PassiveAmpRadio m_connectedRadio;
+    bool m_txOutputMetered{true};
+    QString m_unmeteredOutput;
     double m_peakWatts{0.0};
     qint64 m_peakAtMs{-1};
     QTimer m_peakExpiry;

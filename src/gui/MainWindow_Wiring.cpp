@@ -8700,6 +8700,12 @@ void MainWindow::wireMeters()
     connect(&m_radioModel, &RadioModel::infoChanged, this, feedPassiveAmpRadio);
     connect(&m_radioModel.meterModel(), &MeterModel::txPeakChanged, &m_passiveAmpModel,
             [this](float watts) { m_passiveAmpModel.setRadioForwardInstant(watts); });
+    // No estimate on a TX output the radio cannot meter (the HL2's RF1): the
+    // TX applet already tracks the output and says "not measured" there.
+    m_passiveAmpModel.setTxOutputMetering(m_appletPanel->txApplet()->txOutputMetered(),
+                                          m_appletPanel->txApplet()->unmeteredTxOutput());
+    connect(m_appletPanel->txApplet(), &TxApplet::txOutputMeteringChanged, &m_passiveAmpModel,
+            &PassiveAmpModel::setTxOutputMetering);
     m_appletPanel->passiveAmpApplet()->setModel(&m_passiveAmpModel);
     m_appletPanel->setPassiveAmpVisible(m_passiveAmpModel.present());
     connect(&m_passiveAmpModel, &PassiveAmpModel::stateChanged, this, [this, updatePowerScale]() {
