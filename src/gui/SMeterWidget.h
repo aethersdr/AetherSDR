@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QRectF>
+#include <QVector>
 #include <QWidget>
 #include <limits>
 #include <QTimer>
@@ -53,6 +55,10 @@ public:
         QFont font;
     };
     PaintedTextForTest txValueTextForTest() const { return m_txValueText; }
+    // Ink of the outside (S scale) labels and the EST label's box, backing
+    // included, from the last paint; the box is empty without an EST label.
+    QVector<QRectF> outsideLabelInkForTest() const { return m_outsideLabelInk; }
+    QRectF estLabelBoxForTest() const { return m_estLabelBox; }
 
     // Let a detached meter consume its resizable window while preserving the
     // compact fixed-height sidebar layout when docked.
@@ -205,6 +211,8 @@ private:
     bool txSwrShown() const { return m_txQualifier == TxPowerQualifier::None; }
     QString m_unqualifiedDescription;  // restored when the qualifier is cleared
     PaintedTextForTest m_txValueText;  // last painted TX value text, for tests
+    QVector<QRectF> m_outsideLabelInk;  // for tests
+    QRectF m_estLabelBox;               // for tests
     int  m_lastMaxWatts{-1};
     bool m_lastHasAmplifier{false};
     int  m_lastFittedRedStartWatts{0};

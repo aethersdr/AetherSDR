@@ -585,15 +585,57 @@ void meters()
             docked.setFaceTheme(theme);
             docked.setTxPowerQualifier(TxPowerQualifier::None);
             const QImage themePlain = docked.grab().toImage();
+            const QRect plainValue = docked.txValueTextForTest().box;
             docked.setTxPowerQualifier(TxPowerQualifier::Estimated);
             const QImage themeEstimated = docked.grab().toImage();
+            // At docked width the readout steps down under EST, so the watts
+            // differ too: the label is what differs left of both value texts.
+            const qreal themeDpr = themePlain.devicePixelRatio();
+            const int valueLeft = qFloor(std::min(plainValue.left(),
+                                                  docked.txValueTextForTest().box.left()) * themeDpr);
+            const QRect left(0, 0, valueLeft, themePlain.height());
+            const QRect labelPixels = differingPixels(themePlain.copy(left), themeEstimated.copy(left));
             std::string detail;
-            const bool placed = labelBeforeText(differingPixels(themePlain, themeEstimated),
-                                                docked.txValueTextForTest(), 1.0, themePlain,
-                                                themeEstimated, &detail);
+            const bool placed = labelBeforeText(labelPixels, docked.txValueTextForTest(), 1.0,
+                                                themePlain, themeEstimated, &detail);
             report((std::string("S-meter, docked, ") + name + ": the EST label reads").c_str(), placed,
                    detail);
+            const QRectF est = docked.estLabelBoxForTest();
+            const QVector<QRectF> scaleLabels = docked.outsideLabelInkForTest();
+            const bool clear = !est.isEmpty() && !scaleLabels.isEmpty()
+                && std::none_of(scaleLabels.cbegin(), scaleLabels.cend(),
+                                [&est](const QRectF& ink) {
+                                    return ink.intersects(est.adjusted(-2.0, 0.0, 0.0, 2.0));
+                                });
+            report((std::string("S-meter, docked, ") + name
+                    + ": EST keeps 2 px clear of every S scale label").c_str(),
+                   clear, "EST " + rectText(est.toAlignedRect()));
         }
+        // The readout steps down at docked width only because EST would reach the "9".
+        docked.setFaceTheme(AnalogMeterFaceTheme::AetherDefault);
+        docked.setTxPowerQualifier(TxPowerQualifier::None);
+        docked.grab();
+        const int plainPixels = docked.txValueTextForTest().font.pixelSize();
+        docked.setTxPowerQualifier(TxPowerQualifier::Estimated);
+        docked.grab();
+        const int dockedPixels = docked.txValueTextForTest().font.pixelSize();
+        report("S-meter, docked: the readout steps down to clear the S scale (control)",
+               dockedPixels < plainPixels && dockedPixels >= qCeil(plainPixels * 0.6),
+               std::to_string(dockedPixels) + " of " + std::to_string(plainPixels));
+        SMeterWidget wide;
+        wide.setTransmitting(true);
+        wide.setTxMode(QStringLiteral("Power"));
+        wide.setTxMeters(100.0f, 1.3f);
+        wide.resize(400, wide.sizeHint().height());
+        wide.ensurePolished();
+        wide.grab();
+        const int widePlain = wide.txValueTextForTest().font.pixelSize();
+        wide.setTxPowerQualifier(TxPowerQualifier::Estimated);
+        wide.grab();
+        report("S-meter, wide: with room, the readout keeps its size under EST",
+               wide.txValueTextForTest().font.pixelSize() == widePlain,
+               std::to_string(wide.txValueTextForTest().font.pixelSize()) + " of "
+                   + std::to_string(widePlain));
     }
     sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
     report("S-meter: a measured reading paints exactly as a plain one",
