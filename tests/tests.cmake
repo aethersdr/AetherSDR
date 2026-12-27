@@ -434,6 +434,13 @@ set_tests_properties(rtty_decoder_pcm_test PROPERTIES TIMEOUT 30)
 add_test(NAME rtty_decoder_pcm_fldigi_test COMMAND rtty_decoder_pcm_test fldigi)
 set_tests_properties(rtty_decoder_pcm_fldigi_test PROPERTIES TIMEOUT 120)
 
+# fldigi's RTTY modulator port: its tones, its framing and its echo, and read back by fldigi's receive
+# port, in memory. No radio, sound device or TX path (#7814).
+add_executable(fldigi_rtty_mod_test tests/fldigi_rtty_mod_test.cpp)
+target_link_libraries(fldigi_rtty_mod_test PRIVATE aethercore Qt6::Core)
+add_test(NAME fldigi_rtty_mod_test COMMAND fldigi_rtty_mod_test)
+set_tests_properties(fldigi_rtty_mod_test PROPERTIES TIMEOUT 60)
+
 # RTTY copy benchmark: replays a recording through a pane decoder (RttyRxModel).
 # not registered: opt-in benchmark that needs a user-supplied recording, given as a path at run time.
 add_executable(rtty_replay EXCLUDE_FROM_ALL tools/rtty_replay.cpp)
@@ -4320,6 +4327,7 @@ set(_weather_radar_loading_cases
         noRegionsReturnsTransparentPixelsWithoutNetwork
         cityLightsGlobeDrawsAboveDetailAndBelowRadar
         cityLightsFlatWrapAndOpacity
+        flatMapClicksAndDoubleClicks
         partialHistoryRetriesMissingOriginal
         completedLiveTilesSurviveSmallPan
         liveTilesRetryWithoutCameraMovement
@@ -4825,6 +4833,21 @@ target_include_directories(wfm_dsp_test PRIVATE
 )
 target_link_libraries(wfm_dsp_test PRIVATE Qt6::Core)
 add_test(NAME wfm_dsp_test COMMAND wfm_dsp_test)
+
+# Pins the C-QUAM AM-stereo decoder against a synthesised composite: stereo
+# separation, 25 Hz pilot gating (no false lock on mono or noise), carrier
+# acquisition, and both IQ source rates (Flex DAX IQ, KiwiSDR "iq").
+add_executable(cquam_dsp_test
+    tests/cquam_dsp_test.cpp
+    src/core/CquamDsp.cpp
+    $<TARGET_OBJECTS:aether_test_resampler>
+)
+target_include_directories(cquam_dsp_test PRIVATE
+    src
+    ${CMAKE_SOURCE_DIR}/third_party/r8brain
+)
+target_link_libraries(cquam_dsp_test PRIVATE Qt6::Core)
+add_test(NAME cquam_dsp_test COMMAND cquam_dsp_test)
 
 # Hardware-gated functional test for the optional NVIDIA AFX GPU denoiser.
 # Built only when the feature is enabled; SKIPs at runtime without a pack/GPU.
@@ -13024,6 +13047,20 @@ target_include_directories(audio_control_routing_test PRIVATE src tests)
 target_link_libraries(audio_control_routing_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME audio_control_routing_test COMMAND audio_control_routing_test)
 set_tests_properties(audio_control_routing_test PROPERTIES TIMEOUT 30)
+
+# A DAX IQ lease that loses its channel to another owner stops forwarding and binding.
+add_executable(dax_iq_channel_lease_test tests/dax_iq_channel_lease_test.cpp)
+target_include_directories(dax_iq_channel_lease_test PRIVATE src tests)
+target_link_libraries(dax_iq_channel_lease_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME dax_iq_channel_lease_test COMMAND dax_iq_channel_lease_test)
+set_tests_properties(dax_iq_channel_lease_test PROPERTIES TIMEOUT 30)
+
+# C-QUAM mutes the radio only while its stereo can be heard, and is silent on transmit.
+add_executable(cquam_model_test tests/cquam_model_test.cpp)
+target_include_directories(cquam_model_test PRIVATE src tests)
+target_link_libraries(cquam_model_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME cquam_model_test COMMAND cquam_model_test)
+set_tests_properties(cquam_model_test PROPERTIES TIMEOUT 60)
 
 # Socket-free Flex status parsing through RadioModel's real routing seam.
 add_executable(radiomodel_spot_status_test tests/radiomodel_spot_status_test.cpp)
