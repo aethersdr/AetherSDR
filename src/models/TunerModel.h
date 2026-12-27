@@ -16,19 +16,22 @@ class TgxlConnection;
 
 // One RF port as reported by the tuner's direct port-9010 status (the relayed
 // "amplifier" status lacks it; see hasPortInfo()). `mode` is the tuner's
-// per-port band source (0 = RF sense / none, 1 = Flex LAN, 2 = CAT/CI-V, ...).
-// `live` is true when Flex LAN is active or the tuner reports a positive
-// frequency; `source` (`flexX`) is only meaningful when `mode == 1`.
+// per-port band source (0 = RF sense / none, 1 = Flex LAN, 2 = CAT/CI-V,
+// 3 = P2B, 4 = BCD). `live` is true when Flex LAN is active or the tuner
+// reports a positive frequency; `source` (`flexX`) is only meaningful when
+// `mode == 1`. `bypassed` is the per-port/band bypass flag (`bypassX`).
 struct TunerPortInfo {
     bool    live{false};
-    int     mode{0};       // "modeX" — band source mode (1 = Flex LAN)
+    int     mode{0};       // "modeX" — band source mode (1 = Flex LAN, 2 = CAT)
     QString source;        // "flexX" — the networked FlexRadio's name
     double  freqKhz{0.0};  // "freqX", kHz; 0 when the tuner reports none
     bool    ptt{false};    // "pttX"
+    bool    bypassed{false}; // "bypassX" — per-port / band-specific bypass
 
     bool operator==(const TunerPortInfo& o) const {
         return live == o.live && mode == o.mode && source == o.source
-            && qFuzzyCompare(freqKhz + 1.0, o.freqKhz + 1.0) && ptt == o.ptt;
+            && qFuzzyCompare(freqKhz + 1.0, o.freqKhz + 1.0) && ptt == o.ptt
+            && bypassed == o.bypassed;
     }
     bool operator!=(const TunerPortInfo& o) const { return !(*this == o); }
 };
@@ -55,6 +58,7 @@ public:
     // direct connection is up; hasPortInfo() says whether to trust them.
     const TunerPortInfo& portA() const { return m_portA; }
     const TunerPortInfo& portB() const { return m_portB; }
+    int     activePort() const { return m_activePort; } // 1 = Port A, 2 = Port B
     bool hasPortInfo()  const { return m_havePortInfo; }
     // Radio antenna each port is wired to ("ANT1"/"ANT2"), from the relayed
     // status. Empty until the radio reports it.
@@ -184,6 +188,7 @@ private:
     QString m_portBAnt;
     TunerPortInfo m_portA;
     TunerPortInfo m_portB;
+    int           m_activePort{1};
     bool          m_havePortInfo{false};
     bool    m_pttA{false};
     bool    m_pttB{false};

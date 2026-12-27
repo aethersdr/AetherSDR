@@ -392,13 +392,14 @@ int main(int argc, char** argv)
         directApplet.show();
         settle();
 
-        // Feed a direct status frame with CAT/CI-V tracking (modeA=2, 40m) and
-        // a stale Flex nickname in flexA. Port A must show 7.185.500 and 40m
+        // Feed a direct status frame with CAT/CI-V tracking (modeA=2, 40m),
+        // band-specific bypass (bypassA=1, global bypass=0), and a stale Flex
+        // nickname in flexA. Port A must show CAT, 7.185.500, 40m, and BYP
         // without leaking the stale Flex name; Port B stays N/A.
         PeripheralConnectionTestAccess::receive(directLink,
             "S10|status fwd=21.42 peak=21.42 max=0.00 swr=-60.0000 "
             "pttA=0 bandA=4 modeA=2 flexA=FLEX-8600 freqA=7185.500 "
-            "bypassA=0 bypassRxA=0 antA=0 "
+            "bypassA=1 bypassRxA=0 antA=0 "
             "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
             "bypassB=0 bypassRxB=0 antB=0 "
             "state=1 active=1 tuning=0 bypass=0 ag=0 "
@@ -408,11 +409,46 @@ int main(int argc, char** argv)
         const auto directRows = directApplet.findChildren<AccessoryPortRow*>();
         CHECK(directRows.size() == 2);
         if (directRows.size() == 2) {
+            CHECK(rowShowsVisible(directRows.at(0), QStringLiteral("CAT")));
             CHECK(rowShowsVisible(directRows.at(0), QStringLiteral("7.185.500")));
             CHECK(rowShowsVisible(directRows.at(0), QStringLiteral("40m")));
+            CHECK(rowShowsVisible(directRows.at(0), QStringLiteral("BYP")));
             CHECK(!rowShowsVisible(directRows.at(0), QStringLiteral("FLEX-8600")));
             CHECK(!rowShowsVisible(directRows.at(1), QStringLiteral("FLEX-8600")));
             CHECK(rowShowsVisible(directRows.at(1), QStringLiteral("N/A")));
+        }
+
+        // Clearing per-band bypass returns Port A to OPR.
+        PeripheralConnectionTestAccess::receive(directLink,
+            "S11|status fwd=21.42 peak=21.42 max=0.00 swr=-60.0000 "
+            "pttA=0 bandA=2 modeA=2 flexA= freqA=3667.700 "
+            "bypassA=0 bypassRxA=0 antA=0 "
+            "pttB=0 bandB=0 modeB=0 flexB= freqB=0.000 "
+            "bypassB=0 bypassRxB=0 antB=0 "
+            "state=1 active=1 tuning=0 bypass=0 ag=0 "
+            "relayC1=0 relayL=0 relayC2=0\n");
+        settle();
+        if (directRows.size() == 2) {
+            CHECK(rowShowsVisible(directRows.at(0), QStringLiteral("OPR")));
+            CHECK(!rowShowsVisible(directRows.at(0), QStringLiteral("BYP")));
+        }
+
+        // Operator STOP shows a neutral "Tune stopped" notice and absorbs the
+        // expected post-unkey LOW RF POWER alert from TGXL.
+        directApplet.notifyCarrierTuneCanceled();
+        PeripheralConnectionTestAccess::receive(directLink, "M|LOW RF POWER\n");
+        settle();
+        QLabel* alertLabel = nullptr;
+        for (QLabel* lbl : directApplet.findChildren<QLabel*>()) {
+            if (lbl->accessibleName() == QLatin1String("Tuner alert")) {
+                alertLabel = lbl;
+                break;
+            }
+        }
+        CHECK(alertLabel != nullptr);
+        if (alertLabel) {
+            CHECK(alertLabel->isVisible());
+            CHECK(alertLabel->text() == QLatin1String("Tune stopped"));
         }
 
         // Opt-in tune carrier defaults to off (zero impact on existing users).

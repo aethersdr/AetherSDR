@@ -95,7 +95,9 @@ Docked in the applet panel, the TUN applet (title "TGXL") shows:
   transceiver), enable **Settings → Supply radio tune carrier** at the bottom
   of the applet so pressing **TUNE** starts the radio's tune carrier at the
   configured **Tune Pwr**, waits for RF to settle, sends `autotune`, and stops
-  the carrier when tuning finishes, alerts, times out, or is stopped. This
+  the carrier when tuning finishes, alerts, times out, or is stopped. If the
+  tuner is configured for band-specific bypass on the active band, **TUNE**
+  refuses before keying and notes that band bypass must be disabled first. This
   option is off by default and is unavailable while a FlexRadio relay is
   present.
 - **OPERATE**: cycles OPERATE → BYPASS → STANDBY.
@@ -142,8 +144,9 @@ strip for each RF port showing what is feeding it and where it is tuned, the
 C1/L/C2 relay positions as dials, and separate **STBY**, **BYP** and **TUNE**
 keys. Each port displays its frequency and amateur band whenever the tuner
 reports a positive frequency (whether via Flex LAN or a non-Flex CAT/CI-V band
-source); the networked FlexRadio name appears only when that port uses Flex LAN
-tracking.
+source), shows **CAT** when tracking over CAT/CI-V and the networked FlexRadio
+name only on Flex LAN tracking, and shows **BYP** on a port whose current band
+is bypassed in the tuner.
 
 The **SWR** meter has the same flat dark track as **PWR**. Color in the bar
 shows the reported SWR.

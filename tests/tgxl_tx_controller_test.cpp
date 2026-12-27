@@ -308,31 +308,46 @@ int main(int argc, char** argv)
         check(f.autotuneCount() == 1, "no second autotune sent on instant M|Tuned");
     }
 
-    // 6. LOW RF POWER alert stops carrier immediately without toggling idle tuner.
+    // 6. LOW RF POWER alert arriving while tuning=1 is still latched stops
+    //    carrier immediately and NEVER re-sends a spurious autotune.
     {
         Fixture f;
         f.backend->autoConfirmTx = true;
         check(f.controller->start(f.captureTune()), "starts before LOW RF POWER");
         check(spinUntil([&f]() { return f.autotuneCount() == 1; }, 200), "autotune sent");
+        f.receiveTgxl("S0|state state=1 tuning=1 bypass=0 relayC1=0 relayL=0 relayC2=0\n");
         f.receiveTgxl("M|LOW RF POWER\n");
         check(!f.controller->busy(), "LOW RF POWER stops controller");
         check(f.backend->wire == QStringList({QStringLiteral("tune:on"), QStringLiteral("tune:off")}),
               "carrier stopped on LOW RF POWER");
-        check(f.autotuneCount() == 1, "LOW RF POWER does not re-send autotune on idle tuner");
+        check(f.autotuneCount() == 1, "LOW RF POWER never re-sends autotune even if tuning=1");
     }
 
-    // 7. Operator cancel while tuning=1 stops carrier AND aborts tuner.
+    // 7. Operator cancel while tuning=1 sends abortTune ONCE, stops carrier
+    //    immediately, enters Cancelling so repeated STOP clicks do not re-send
+    //    autotune, and settles cleanly on post-unkey LOW RF POWER / tuning=0.
     {
         Fixture f;
         f.backend->autoConfirmTx = true;
+        QSignalSpy canceled(f.controller.get(), &TgxlTxController::cancelStarted);
         check(f.controller->start(f.captureTune()), "starts before cancel mid-tune");
         check(spinUntil([&f]() { return f.autotuneCount() == 1; }, 200), "autotune sent");
         f.receiveTgxl("S0|state state=1 tuning=1 bypass=0 relayC1=2 relayL=2 relayC2=2\n");
         f.controller->cancel();
-        check(!f.controller->busy(), "idle after cancel");
         check(f.backend->wire == QStringList({QStringLiteral("tune:on"), QStringLiteral("tune:off")}),
-              "carrier stopped on cancel");
-        check(f.autotuneCount() == 2, "abortTune sent while tuning=1");
+              "carrier stopped immediately on cancel");
+        check(f.autotuneCount() == 2, "abortTune sent once while tuning=1");
+        check(f.controller->isCancelling() && f.controller->busy(),
+              "enters Cancelling while TGXL is still tuning=1");
+        check(canceled.count() == 1, "cancelStarted emitted once");
+        // Second STOP click while TGXL is winding down must be a no-op.
+        f.controller->cancel();
+        check(f.autotuneCount() == 2, "repeated STOP while cancelling does not re-send autotune");
+        // Expected post-unkey LOW RF POWER settles Cancelling cleanly to Idle.
+        f.receiveTgxl("M|LOW RF POWER\n");
+        check(!f.controller->busy() && !f.controller->isCancelling(),
+              "post-cancel LOW RF POWER finishes cancel cleanly");
+        check(f.autotuneCount() == 2, "settling cancel sends no extra autotune");
     }
 
     // 8. Operator cancel BEFORE autotune is sent stops carrier and NEVER touches tuner.
@@ -414,6 +429,22 @@ int main(int argc, char** argv)
         check(f.backend->wire == QStringList({QStringLiteral("tune:on"), QStringLiteral("tune:off")}),
               "carrier stopped on radio disconnect");
         check(f.autotuneCount() == 2, "abortTune sent on radio disconnect");
+    }
+
+    // 14. Band-specific bypass (bypassA=1, global bypass=0) refuses before keying.
+    {
+        Fixture f;
+        f.receiveTgxl("S10|status fwd=21.42 peak=21.42 max=0.00 swr=-60.0000 "
+                      "pttA=0 bandA=4 modeA=2 flexA= freqA=7185.500 "
+                      "bypassA=1 bypassRxA=0 antA=0 "
+                      "pttB=0 bandB=0 modeB=0 flexB= freqB=0.000 "
+                      "bypassB=0 bypassRxB=0 antB=0 "
+                      "state=1 active=1 tuning=0 bypass=0 ag=0 "
+                      "relayC1=0 relayL=0 relayC2=0\n");
+        QSignalSpy notices(f.controller.get(), &TgxlTxController::noticeRaised);
+        check(!f.controller->start(f.captureTune()), "refuses when active port has band bypass");
+        check(f.backend->wire.isEmpty(), "radio never keyed when active port is bypassed");
+        check(notices.count() == 1, "notice raised for band bypass");
     }
 
     if (g_failures == 0) {

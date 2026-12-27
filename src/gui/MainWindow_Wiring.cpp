@@ -7329,6 +7329,8 @@ void MainWindow::wireMeters()
     });
     connect(m_tgxlTxController, &TgxlTxController::busyChanged,
             m_appletPanel->tunerApplet(), &TunerApplet::setCarrierTuneActive);
+    connect(m_tgxlTxController, &TgxlTxController::cancelStarted,
+            m_appletPanel->tunerApplet(), &TunerApplet::notifyCarrierTuneCanceled);
     connect(m_tgxlTxController, &TgxlTxController::noticeRaised,
             m_appletPanel->tunerApplet(), &TunerApplet::showCarrierTuneNotice);
     for (QPushButton* tuneBtn : m_appletPanel->tunerApplet()->tuneButtons()) {

@@ -36,6 +36,9 @@ namespace {
 constexpr const char* kTunerAppletSettingsKey = "TunerApplet";
 constexpr int kModeAnnouncementDelayMs = 100;
 constexpr int kRepeatedFaultIntervalMs = 1000;
+constexpr qint64 kCancelLowRfSuppressMs = 2500;
+constexpr int kCancelNoticeDwellMs = 1500;
+constexpr int kLocalNoticeDwellMs = 3000;
 
 QJsonObject readTunerAppletSettings()
 {
@@ -998,10 +1001,26 @@ void TunerApplet::applyAlertStyle()
 
 void TunerApplet::setAlertText(const QString& text)
 {
+    const QString shown = text.trimmed();
+    if (m_cancelSuppressLowRf.isValid()) {
+        if (m_cancelSuppressLowRf.elapsed() < kCancelLowRfSuppressMs
+            && shown.compare(QLatin1String("LOW RF POWER"), Qt::CaseInsensitive) == 0) {
+            // Expected consequence of dropping the radio carrier on operator
+            // STOP: keep the neutral "Tune stopped" notice instead of flashing
+            // a fault banner.
+            m_cancelSuppressLowRf.invalidate();
+            return;
+        }
+        if (!shown.isEmpty()) {
+            m_cancelSuppressLowRf.invalidate();
+        }
+    }
     if (m_localNoticeTimer) {
+        if (shown.isEmpty() && m_localNoticeTimer->isActive()) {
+            return;
+        }
         m_localNoticeTimer->stop();
     }
-    const QString shown = text.trimmed();
     showAlert(shown, shown.startsWith(QLatin1String("Tuned"), Qt::CaseInsensitive)
         ? Notice::Success : Notice::Warning);
 }
@@ -1056,11 +1075,26 @@ void TunerApplet::setCarrierTuneActive(bool active)
     }
     m_carrierTuneActive = active;
     if (active) {
+        m_cancelSuppressLowRf.invalidate();
         m_relayResultTimer->stop();
         m_relayDwellTimer->stop();
-        setAlertText(QString());
+        if (m_localNoticeTimer) {
+            m_localNoticeTimer->stop();
+        }
+        showAlert(QString(), Notice::Warning);
     }
     updateTuneButtonState();
+}
+
+void TunerApplet::notifyCarrierTuneCanceled()
+{
+    m_cancelSuppressLowRf.restart();
+    m_relayResultTimer->stop();
+    m_relayDwellTimer->stop();
+    showAlert(tr("Tune stopped"), Notice::Reading);
+    if (m_localNoticeTimer) {
+        m_localNoticeTimer->start(kCancelNoticeDwellMs);
+    }
 }
 
 void TunerApplet::showCarrierTuneNotice(const QString& message)
@@ -1069,11 +1103,12 @@ void TunerApplet::showCarrierTuneNotice(const QString& message)
     if (shown.isEmpty()) {
         return;
     }
+    m_cancelSuppressLowRf.invalidate();
     m_relayResultTimer->stop();
     m_relayDwellTimer->stop();
     showAlert(shown, Notice::Warning);
     if (m_localNoticeTimer) {
-        m_localNoticeTimer->start();
+        m_localNoticeTimer->start(kLocalNoticeDwellMs);
     }
 }
 
@@ -1224,11 +1259,15 @@ void TunerApplet::updatePortRows()
 void TunerApplet::applyPortInfo(AccessoryPortRow* row, const TunerPortInfo& info)
 {
     // flexX is only authoritative when the port uses Flex LAN tracking
-    // (mode == 1). Inactive ports and non-Flex sources (e.g. CAT/CI-V) can
-    // still carry a stale radio name in flexX, so hide the source cell there
-    // rather than labelling the port with the wrong radio.
-    const QString source = info.source.trimmed();
-    const bool showSource = info.live && info.mode == 1 && !source.isEmpty();
+    // (mode == 1). Mode 2 is CAT/CI-V; inactive ports (mode == 0) leave the
+    // source cell hidden so a stale Flex nickname never labels an unused port.
+    QString source;
+    if (info.live && info.mode == 1) {
+        source = info.source.trimmed();
+    } else if (info.live && info.mode == 2) {
+        source = QStringLiteral("CAT");
+    }
+    const bool showSource = !source.isEmpty();
     if (showSource) row->setSourceText(source);
     row->setSourceVisible(showSource);
 
@@ -1240,6 +1279,13 @@ void TunerApplet::applyPortInfo(AccessoryPortRow* row, const TunerPortInfo& info
     row->setBandText(mhz > 0.0 ? BandSettings::bandForFrequency(mhz) : QString());
 
     row->setPtt(info.ptt);
+
+    // Reflect per-port / band-specific bypass when the tuner is operating and
+    // not already in global bypass (which shows the spanning BYP indicator).
+    if (m_model && m_model->isOperate() && !m_model->isBypass()) {
+        row->setStateText(info.bypassed ? QStringLiteral("BYP") : QStringLiteral("OPR"));
+        row->setBypassed(info.bypassed);
+    }
 }
 
 void TunerApplet::updateActivePort()
@@ -1286,6 +1332,7 @@ void TunerApplet::setTunerModel(TunerModel* model)
     if (m_localNoticeTimer) {
         m_localNoticeTimer->stop();
     }
+    m_cancelSuppressLowRf.invalidate();
     m_composeTuneResult = false;
     m_carrierTuneActive = false;
     m_modeAnnouncementTimer->stop();

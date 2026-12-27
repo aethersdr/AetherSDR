@@ -462,6 +462,7 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
                 m_havePortInfo = false;
                 m_portA = {};
                 m_portB = {};
+                m_activePort = 1;
                 emit portsChanged();
             }
         });
@@ -496,24 +497,37 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
                     // supplying a live freqX in kHz.
                     p.live = (p.mode == 1) || p.freqKhz > 0.0;
                     p.ptt = kvs.value(QStringLiteral("ptt%1").arg(side)) == QLatin1String("1");
+                    p.bypassed = kvs.value(QStringLiteral("bypass%1").arg(side)) == QLatin1String("1");
                     return p;
                 };
                 const TunerPortInfo a = readPort(QLatin1Char('A'));
                 const TunerPortInfo b = readPort(QLatin1Char('B'));
+                int activePort = m_activePort;
+                if (const auto it = kvs.constFind(QStringLiteral("active")); it != kvs.cend()) {
+                    bool ok = false;
+                    const int parsed = it->toInt(&ok);
+                    if (ok && (parsed == 1 || parsed == 2)) {
+                        activePort = parsed;
+                    }
+                }
                 const bool first = !m_havePortInfo;
-                if (first || a != m_portA || b != m_portB) {
+                if (first || a != m_portA || b != m_portB || activePort != m_activePort) {
                     m_portA = a;
                     m_portB = b;
+                    m_activePort = activePort;
                     m_havePortInfo = true;
                     qCDebug(lcTuner) << "TunerModel: direct ports"
+                                     << "active=" << m_activePort
                                      << "A(mode=" << a.mode
                                      << "band=" << kvs.value(QStringLiteral("bandA"))
                                      << "freqKhz=" << a.freqKhz
+                                     << "byp=" << a.bypassed
                                      << "flex=" << (a.source.trimmed().isEmpty() ? "empty" : "set")
                                      << "ptt=" << a.ptt << ")"
                                      << "B(mode=" << b.mode
                                      << "band=" << kvs.value(QStringLiteral("bandB"))
                                      << "freqKhz=" << b.freqKhz
+                                     << "byp=" << b.bypassed
                                      << "flex=" << (b.source.trimmed().isEmpty() ? "empty" : "set")
                                      << "ptt=" << b.ptt << ")";
                     emit portsChanged();

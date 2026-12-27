@@ -45,6 +45,7 @@ public:
     bool usesCarrierTune() const;
     bool isTuneBusy() const { return m_tuning || m_carrierTuneActive; }
     void setCarrierTuneActive(bool active);
+    void notifyCarrierTuneCanceled();
     void showCarrierTuneNotice(const QString& message);
     void activateTuneControl();
     QList<QPushButton*> tuneButtons() const;
@@ -192,6 +193,7 @@ private:
     bool     m_carrierTuneActive{false};
     bool     m_supplyTuneCarrier{false};
     QTimer*  m_localNoticeTimer{nullptr};
+    QElapsedTimer m_cancelSuppressLowRf;
 
     // Relay bars
     QWidget* m_c1Bar{nullptr};

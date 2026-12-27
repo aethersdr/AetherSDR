@@ -29,6 +29,7 @@ public:
     ~TgxlTxController() override;
 
     bool busy() const { return m_phase != Phase::Idle; }
+    bool isCancelling() const { return m_phase == Phase::Cancelling; }
     QString unavailableReason() const;
 
     bool start(const TxController::Input& carrier);
@@ -38,17 +39,19 @@ public:
     // real-time delays.
     void setTimingsForTest(int fwdReadySettleMs, int txConfirmSettleMs,
                            int carrierWaitTimeoutMs, int tunerStartTimeoutMs,
-                           int tuneTimeoutMs);
+                           int tuneTimeoutMs, int cancelSettleMs = 200);
 
-    static constexpr float kMinCarrierWatts = 3.0f;
-    static constexpr int kDefaultFwdReadySettleMs = 150;
-    static constexpr int kDefaultTxConfirmSettleMs = 400;
+    static constexpr float kMinCarrierWatts = 5.0f;
+    static constexpr int kDefaultFwdReadySettleMs = 200;
+    static constexpr int kDefaultTxConfirmSettleMs = 700;
     static constexpr int kDefaultCarrierWaitTimeoutMs = 3000;
     static constexpr int kDefaultTunerStartTimeoutMs = 3000;
     static constexpr int kDefaultTuneTimeoutMs = 20000;
+    static constexpr int kDefaultCancelSettleMs = 2000;
 
 signals:
     void busyChanged(bool busy);
+    void cancelStarted();
     void noticeRaised(const QString& message);
 
 private:
@@ -57,6 +60,7 @@ private:
         StartingCarrier,
         WaitingForTunerStart,
         Tuning,
+        Cancelling,
     };
 
     bool originalIntentValid() const;
@@ -67,7 +71,8 @@ private:
     void onTunerAlertChanged(const QString& text);
     void onTimeout();
     void refresh();
-    void stop(const QString& notice, bool abortTuner);
+    void finishCancel();
+    void stop(const QString& notice, bool abortTuner, bool enterCancelling = false);
 
     QPointer<RadioModel> m_radio;
     QPointer<TunerModel> m_tuner;
@@ -83,6 +88,7 @@ private:
     int                  m_carrierWaitTimeoutMs{kDefaultCarrierWaitTimeoutMs};
     int                  m_tunerStartTimeoutMs{kDefaultTunerStartTimeoutMs};
     int                  m_tuneTimeoutMs{kDefaultTuneTimeoutMs};
+    int                  m_cancelSettleMs{kDefaultCancelSettleMs};
 };
 
 } // namespace AetherSDR

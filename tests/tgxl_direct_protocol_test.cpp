@@ -172,11 +172,11 @@ int main(int argc, char** argv)
     CHECK(qFuzzyCompare(model.portB().freqKhz + 1.0, 1.0));
 
     // Non-Flex band source (e.g. CAT/CI-V from an Icom transceiver): modeA is
-    // not 1, yet freqA carries a valid kHz frequency. The port must still be
-    // treated as live with its exact mode and frequency preserved.
+    // not 1, yet freqA carries a valid kHz frequency. Per-port bypass (bypassA)
+    // and active channel (active) must also be parsed accurately.
     receive("S235|status fwd=21.42 peak=21.42 max=62.43 swr=-60.0000 "
             "pttA=0 bandA=4 modeA=2 flexA=FLEX-8600 freqA=7185.500 "
-            "bypassA=0 bypassRxA=0 antA=0 "
+            "bypassA=1 bypassRxA=0 antA=0 "
             "pttB=0 bandB=0 modeB=0 flexB=FLEX-8600 freqB=0.000 "
             "bypassB=0 bypassRxB=0 antB=0 "
             "state=1 active=1 tuning=0 bypass=0 ag=0 "
@@ -184,7 +184,10 @@ int main(int argc, char** argv)
     CHECK(model.portA().live);
     CHECK(model.portA().mode == 2);
     CHECK(qFuzzyCompare(model.portA().freqKhz, 7185.500));
+    CHECK(model.portA().bypassed);
+    CHECK(model.activePort() == 1);
     CHECK(!model.portB().live);
+    CHECK(!model.portB().bypassed);
 
     // Malformed or non-positive frequencies with modeA=0 must fail closed and
     // never mark an inactive port live (Principle VII).
