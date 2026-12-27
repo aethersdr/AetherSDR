@@ -462,7 +462,9 @@ bool MapView::eventFilter(QObject* watched, QEvent* event)
             }
         } else if (event->type() == QEvent::MouseButtonRelease) {
             const auto* me = static_cast<QMouseEvent*>(event);
-            const bool click = me->button() == Qt::LeftButton && m_clickStart.has_value();
+            // A release far from its press is a drag even when no move event came between.
+            const bool click = me->button() == Qt::LeftButton && m_clickStart
+                && (me->pos() - *m_clickStart).manhattanLength() < QApplication::startDragDistance();
             m_clickStart.reset();
             const int index = click && m_markerBatch != nullptr
                 ? m_markerBatch->markerAt(m_map->geoView()->mapToScene(me->pos())) : -1;

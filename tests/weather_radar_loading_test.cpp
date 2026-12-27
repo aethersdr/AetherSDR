@@ -759,6 +759,10 @@ private slots:
         QTRY_COMPARE(clicked, QStringList(QStringLiteral("W1AW")));   // a hand that isn't quite still
         QToolTip::hideText();
         clicked.clear();
+        QTest::mousePress(viewport, Qt::LeftButton, Qt::NoModifier, dot() + QPoint(100, 100));
+        QTest::mouseRelease(viewport, Qt::LeftButton, Qt::NoModifier, dot());
+        QCoreApplication::processEvents();
+        QVERIFY2(clicked.isEmpty(), "A release far from its press is not a click, even with no move between");
 
         // As a mouse sends it; QTest::mouseDClick is the double-click event alone.
         const auto doubleClick = [viewport](Qt::MouseButton button, QPoint at) {
