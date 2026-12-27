@@ -5664,8 +5664,13 @@ void VfoWidget::updateDuplexBadge()
     const QString dir = m_slice ? m_slice->repeaterOffsetDir() : QString();
     const bool show = m_slice && connected
         && m_radioModel->backendCapabilities().vfoWideRepeaterDuplex.has_value()
-        && !isFmRfMode(m_slice->mode()) && !isCwMode(m_slice->mode()) && m_slice->mode() != QLatin1String("RTTY")
+        && !isFmRfMode(m_slice->mode())
         && (dir == QLatin1String("up") || dir == QLatin1String("down"));
+    // The frequency row holds the badge or the tuning bar, not both: together
+    // they push the readout off the flag. The badge is the transmit warning.
+    if (m_tuningBar) {
+        m_tuningBar->setSuppressed(show);
+    }
     if (!show) {
         m_duplexBadge->hide();
         return;
