@@ -6967,6 +6967,8 @@ target_include_directories(eibi_client_test PRIVATE src)
 target_link_libraries(eibi_client_test PRIVATE Qt6::Core Qt6::Network Qt6::Test aethercore)
 add_test(NAME eibi_client_test COMMAND eibi_client_test)
 
+# Binds ephemeral loopback TCP and WebSocket listeners for the feed tests.
+# A failed listen returns immediately through QVERIFY.
 add_executable(spot_feed_silence_test
     tests/spot_feed_silence_test.cpp
 )
