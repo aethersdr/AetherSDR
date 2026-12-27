@@ -1019,7 +1019,8 @@ undiagnosed.** Re-observe it before designing anything.
   800–2200 Hz. TCI and the other CAT dialects set edges directly, and those are not limited.
 - **Memories** can store `RAD2`, and the editor lists it. One created through the automation bridge
   without filter edges gets 800–2200 Hz.
-- **TCI audio.** `RAD2` sends the PC microphone, not a client's audio, so a client's `trx` only keys it.
+- **TCI audio.** A client's plain `trx` keys `RAD2`, which sends the PC microphone and not the client's
+  audio. A `trx` that names `tci` as its source is an open problem (§16 Q8).
 
 ### 10.5 The TX contract, read from the vendored waveform code
 
@@ -1894,6 +1895,23 @@ The nine overs agree: 241 to 272 ms in the five where a client joined, left or w
 but the signal was not recorded and no second receiver decoded it. Whether other modes are disturbed in
 the same way was not tested.
 
+### 10.29 DAX and TCI receive audio on a `RAD2` slice (2026-12-27)
+
+FLEX-8400, fw 4.3.19.42208, code of `6833d4b5b`.
+
+**The radio's DAX stream carries what the waveform returns, not the band.** Measured with a test client
+that returned 1000 and 1700 Hz tones, with the speaker stream as the control. When nothing is returned,
+the stream is digital silence at the normal packet rate.
+
+**Slice mute and volume do not change it.** They change only the speaker audio.
+
+**In AetherSDR**, a TCI client gets silence in `RAD2` while nothing is decoded, and band noise in
+`DIGU`. TCI reports `digu`, and a client that sets `digu` moves the slice out of `RAD2` (§10.4).
+
+**What this does not show.** Decoded speech has not been heard over TCI, because no station could be
+decoded during the test. AetherSDR's DAX devices on macOS and Linux use the same radio stream but were
+not tested themselves.
+
 ## 11. Fidelity and licensing
 
 **Fidelity.** The waveform transport is 24 kHz complex float32, the same as V1's internal audio
@@ -2042,7 +2060,8 @@ changes, and it is not evidence for or against a build change.
 9. **A `RAD2` screenshot** for the user guide. The page had one of V1's badge, now removed.
 10. **The no-data message (§9.6), the part still open:** its Tailscale wording, and its behaviour around
     transmit, on a radio. The message itself is done, and tried on a radio in receive.
-11. **DAX and TCI on a `RAD2` slice**, measured, with the result in the user guide (§16 Q8).
+11. **DAX and TCI on a `RAD2` slice** (§16 Q8). Receive is done (§10.29) and in the user guide.
+    Transmit from a TCI client is still open.
 12. **`RAD2` in other programs and in the filter presets, on a radio.** The CAT, TCI and memory mode
     tables (§10.4) and the `RAD2` filter presets (§10.3 item 7) are done and tested without a radio.
     The presets have not been tried in the running app either.
@@ -2177,9 +2196,12 @@ Numbered as cited from the code; closed questions keep their numbers.
    Measured, both were wrong: the shared name did take it, and the radio does not refuse a name in
    use. The ruling left a control to take `RAD2` over until this test; none has been built.
 7. **FreeDV Reporter.** Closed: the implementation PR reports `RAD2`, since V2 replaces V1 (§9.3).
-8. **DAX and TCI on a `RAD2` slice.** **Open; must be measured before the PR leaves draft, with the
-   result in the user guide** (RFC ruling). Not measured. The expected result is that DAX
-   carries the decoded speech returned to the radio.
+8. **DAX and TCI on a `RAD2` slice.** The RFC ruling wants this measured before the PR leaves draft, with
+   the result in the user guide.
+   - **Receive: closed.** Both carry the audio returned to the radio, so decoded speech and not the
+     modem signal (§10.29).
+   - **Transmit: open.** A TCI key that names the client's own audio as its source
+     (`trx:…,true,tci`) does not work correctly on a `RAD2` slice. The fix has not been decided.
 9. **V1 and V2 in one build.** Closed: not planned. V2 replaces V1, following FreeDV 3.0.0. The
    implementation PR makes the cut and deletes V1's code (§6 decision 6, §14).
 10. **LSB.** FreeDV allows LSB where regulations require it. This work registers on `DIGU` only. A

@@ -90,6 +90,7 @@ Logging and control programs have no name for RAD2, so they see it as a digital 
 | **Flex** | `20` with `ZZ` commands |
 
 - A CAT program that sets the same mode again leaves the slice in RAD2. A TCI program that sets `digu` switches it to DIGU.
+- Programs that take receive audio from the RAD2 slice through TCI or DAX get the decoded speech, not the signal on the band, and silence while nothing is decoded. To decode another digital mode, use DIGU. The slice's mute and volume don't change this audio.
 - A program can key RAD2, but what goes out is your microphone, not the program's audio.
 - A filter width set through Rigctld always keeps the whole signal. TCI and the other CAT dialects can set a filter that is too narrow.
 
