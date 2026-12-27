@@ -12,7 +12,7 @@ applies_to: ["FlexRadio", "Hermes-Lite 2"]
 
 :::
 
-RTTY (Radio Teletype) is a digital mode that encodes text as two alternating audio tones — a **Mark** tone and a **Space** tone. AetherSDR supports RTTY with the radio's **RTTY** mode, a **built-in RTTY decoder** that shows received text below the waterfall, [transmitting from the keyboard](#transmitting-from-the-pane) on a FlexRadio, and the usual DAX and CAT path for external RTTY software. The decoder also works on the [Hermes-Lite 2](./hermes-lite-2.md).
+RTTY (Radio Teletype) is a digital mode that encodes text as two alternating audio tones — a **Mark** tone and a **Space** tone. AetherSDR supports RTTY with the radio's **RTTY** mode, a **built-in RTTY decoder** that shows received text below the waterfall, [transmitting from the keyboard](#transmitting-from-the-pane) on a FlexRadio, and the usual DAX and CAT path for external RTTY software. On the [Hermes-Lite 2](./hermes-lite-2.md), **RTTY** mode receives with the same Mark and Shift geometry and opens the decoder; it does not transmit there.
 
 Squelch switches itself off when a slice enters RTTY, because it would break the decode, and AetherSDR's client-side noise reduction is voice-only and stays off in RTTY.
 
@@ -180,7 +180,7 @@ These are the tones in the slice's audio. RTTY mode receives lower sideband, so 
 | Control | Options | What it does |
 |---|---|---|
 | **Mark** | 500, 850, 915, 1000, 1275, 1700, **2125**, 2210 Hz | The slice's Mark tone, the same value as **Mark** on the VFO's **DSP** tab. A mark set there in 25 Hz steps (for example 2150 Hz) is listed as its own entry. |
-| **Shift** | 45, 50, 75, 100, **170**, 182, 200, 240, 425, 450, 500, 850 Hz | The slice's mark-to-space shift, the same value as **Shift** on the VFO's **DSP** tab; the panadapter's lower tone line follows it. A shift set there in 5 Hz steps (for example 175 Hz) is listed as its own entry. |
+| **Shift** | 45, 50, 75, 85, 100, **170**, 182, 200, 240, 425, 450, 500, 850 Hz | The slice's mark-to-space shift, the same value as **Shift** on the VFO's **DSP** tab; the panadapter's lower tone line follows it. A shift set there in 5 Hz steps (for example 175 Hz) is listed as its own entry. |
 | **Baud** | **45.45**, 50, 75, 100, 110, 150, 300 | Symbol rate |
 | **REV** | On / **off** | Swap mark and space, for a station that sends mark on the lower tone. No retuning is needed. |
 | **Sens** | 0–100 (default 0) | Display squelch: hides characters the decoder is not confident about, so noise between transmissions doesn't fill the pane. 0 shows everything; 23 hides the red letters, 45 the orange ones too, and 78 keeps only the green ones. Display only — nothing is retuned. |

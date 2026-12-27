@@ -104,6 +104,7 @@ int main(int argc, char** argv)
         const QStringList declared = {
             QStringLiteral("SAM"),  QStringLiteral("WBFM"),
             QStringLiteral("WFM"),  QStringLiteral("DRM"),
+            QStringLiteral("RTTY"),
         };
         for (const QString& m : declared) {
             check(modeIsReceiveOnly(caps, m),

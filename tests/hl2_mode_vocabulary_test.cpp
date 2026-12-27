@@ -1,10 +1,8 @@
 // The two HL2 mode lists, and the invariants between them.
 //
-// #5580: the mode combo offered Flex's compiled-in fallback set, so RTTY, DFM
-// and DSTR sat on the menu of a radio that demodulates none of them —
-// modeFromString() turns all three into USB while every readback still agrees
-// the mode is RTTY. The operator sees a mode they chose and hears a mode they
-// did not, and nothing in the path disagrees with them.
+// #5580: a mode modeFromString() does not map plays as USB while every readback
+// names it. DFM and DSTR are such modes and stay off both lists; RTTY is mapped
+// (lower sideband with a mark offset, #8169) and is offered, receive-only.
 //
 //
 // WHAT IS AND IS NOT PINNED HERE. The lists and the relations between them are,
@@ -98,10 +96,8 @@ int main(int argc, char** argv)
     check(QSet<QString>(accepted.begin(), accepted.end()).size() == accepted.size(),
           QStringLiteral("the accepted list has no duplicate entries"));
 
-    // #5580's own three: not offered, and not accepted either, because
-    // modeFromString() has no case for them and falls them back to USB.
-    for (const QString& absent : {QStringLiteral("RTTY"), QStringLiteral("DFM"),
-                                  QStringLiteral("DSTR")}) {
+    // Not offered and not accepted: modeFromString() would play them as USB.
+    for (const QString& absent : {QStringLiteral("DFM"), QStringLiteral("DSTR")}) {
         check(!published.contains(absent),
               QStringLiteral("%1 is not offered").arg(absent));
         check(!accepted.contains(absent),
@@ -138,9 +134,11 @@ int main(int argc, char** argv)
     for (const QString& kept : {QStringLiteral("USB"), QStringLiteral("LSB"),
                                 QStringLiteral("CW"),  QStringLiteral("CWL"),
                                 QStringLiteral("DSB"), QStringLiteral("DIGU"),
-                                QStringLiteral("DIGL")}) {
+                                QStringLiteral("DIGL"), QStringLiteral("RTTY")}) {
         check(published.contains(kept), QStringLiteral("%1 is offered").arg(kept));
     }
+    check(accepted.contains(QStringLiteral("RTTY")),
+          QStringLiteral("RTTY is accepted, so CAT, TCI and a restore reach it (#8169)"));
 
     // NOTHING IS OFFERED WITHOUT A DECLARED TRANSMIT DISPOSITION. Every mode on
     // the menu is either one this radio's modulator can key, or one
@@ -165,6 +163,20 @@ int main(int argc, char** argv)
     // And the declaration is not vacuous: at least one offered mode is on it.
     check(!caps.receiveOnlyModes.isEmpty(),
           QStringLiteral("receiveOnlyModes is declared at all (#5680)"));
+    // The transmit chain has no mark offset, so RTTY must not key (#8169).
+    check(caps.receiveOnlyModes.contains(QStringLiteral("RTTY")),
+          QStringLiteral("RTTY is declared receive-only"));
+    check(caps.receiveModeControl && caps.receiveModeControl->modes.contains(QStringLiteral("RTTY")),
+          QStringLiteral("RTTY is a headless receive mode"));
+    bool rttyFilter = false;
+    if (caps.receiveFilterControl) {
+        for (const ReceiveFilterMode& m : caps.receiveFilterControl->modes) {
+            rttyFilter = rttyFilter || (m.mode == QLatin1String("RTTY") && m.minimumLowHz < -1000
+                                        && m.maximumHighHz > 0);
+        }
+    }
+    check(rttyFilter && caps.receiveFilterControl->rttyToneMarginHz > 0,
+          QStringLiteral("an RTTY passband may span the mark and an 850 Hz shift"));
 
     // ── The restore boundary reconciles what it accepts ──────────────────────
     //
@@ -222,6 +234,8 @@ int main(int argc, char** argv)
         restoreBackend.applyRestoredState(doc);
         return restoreBackend.restoredStateForTest().mode;
     };
+    check(restoreAs(QStringLiteral("RTTY")) == QLatin1String("RTTY"),
+          QStringLiteral("a session saved in RTTY restores as RTTY (#8169)"));
     {
         const QString restored = restoreAs(QStringLiteral("NFM"));
         check(restored == QLatin1String("FM"),
@@ -237,8 +251,8 @@ int main(int argc, char** argv)
     // canonicalOfferedMode() runs after isKnownModeString(), never instead of
     // it. This is the negative control for the two checks above — without it
     // they would also pass if the boundary simply accepted everything.
-    for (const QString& rejected : {QStringLiteral("RTTY"), QStringLiteral("DFM"),
-                                    QStringLiteral("DSTR"), QStringLiteral("NONSENSE")}) {
+    for (const QString& rejected : {QStringLiteral("DFM"), QStringLiteral("DSTR"),
+                                    QStringLiteral("NONSENSE")}) {
         check(restoreAs(rejected).isEmpty(),
               QStringLiteral("%1 is still dropped at the restore boundary")
                   .arg(rejected));
@@ -259,8 +273,8 @@ int main(int argc, char** argv)
     // The run-time setter holds the same boundary as the restore (#5580).
     // Every mode route (rigctl, SmartCAT, TCI, memory recall, shortcuts, MIDI)
     // ends at setSliceMode(); a mode modeFromString() does not map is refused
-    // and the slice re-published unchanged, so it never reads RTTY while
-    // demodulating USB.
+    // and the slice re-published unchanged, so it never names a mode it plays
+    // as USB.
     {
         hl2::Hl2Backend backend;
         QString lastMode;
@@ -278,8 +292,8 @@ int main(int argc, char** argv)
         check(baseMode == QLatin1String("LSB"),
               QStringLiteral("setup: the slice is in LSB — got \"%1\"").arg(baseMode));
 
-        for (const QString& rejected : {QStringLiteral("RTTY"), QStringLiteral("DFM"),
-                                        QStringLiteral("DSTR"), QStringLiteral("NONSENSE")}) {
+        for (const QString& rejected : {QStringLiteral("DFM"), QStringLiteral("DSTR"),
+                                        QStringLiteral("NONSENSE")}) {
             lastMode.clear();
             backend.setSliceMode(0, rejected);
             check(lastMode == baseMode,
@@ -326,8 +340,8 @@ int main(int argc, char** argv)
               QStringLiteral("setup: SliceModel in LSB with an LSB passband — got "
                              "%1 %2..%3").arg(slice.mode()).arg(baseLow).arg(baseHigh));
 
-        for (const QString& rejected : {QStringLiteral("RTTY"), QStringLiteral("DFM"),
-                                        QStringLiteral("DSTR"), QStringLiteral("FDV")}) {
+        for (const QString& rejected : {QStringLiteral("DFM"), QStringLiteral("DSTR"),
+                                        QStringLiteral("FDV")}) {
             lastAnnounced.clear();
             slice.setMode(rejected);
             check(slice.mode() == QLatin1String("LSB"),

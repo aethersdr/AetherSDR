@@ -6,6 +6,7 @@
 // at its original constructor position.
 
 #include "MainWindow.h"
+#include "models/CquamModel.h"
 #include "models/AntennaAnalyzerModel.h"
 
 #include "MeterApplet.h"
@@ -1202,6 +1203,8 @@ void MainWindow::wireDiscovery()
 
 void MainWindow::disconnectFromRadioByUser()
 {
+    // Restore the operator's slice mute while the radio can still be told.
+    m_cquam->deactivate();
     m_connPanel->cancelConnectionAttempt();
     beginExplicitRadioChoice();
     m_pendingWanRadio = {};
@@ -1702,6 +1705,8 @@ void MainWindow::wireRadioModel()
             this, &MainWindow::noteBandRecallForPan);
     connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
             this, &MainWindow::prepareKiwiSdrBandRecallForPan);
+    connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
+            m_cquam.get(), &CquamModel::endForBandRecall);
     // A typed tune waiting for this band write starts its wait here (#7664).
     // If no slice is removed within the grace, the radio did not rebuild it.
     connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
@@ -3196,6 +3201,24 @@ void MainWindow::wireCatPorts()
     tci->setCenterLockHandlers(
         [this](int sliceId, bool locked) { setSessionCenterLockForSlice(sliceId, locked); },
         [this](int sliceId) { return centerLockActiveForSlice(m_radioModel.slice(sliceId)); });
+    // TCI reports a split on trx 0 when it shares a pan with the TX slice, or
+    // SPLIT opened the TX slice's pan for it (#7669, #8213). Any same-pan RX
+    // counts, not only the badge's partner: that one follows the active slice,
+    // and clicking a slice must not change what TCI reports.
+    tci->setGuiSplitPairQuery([this](int rxSliceId, int txSliceId) {
+        SliceModel* rx = m_radioModel.slice(rxSliceId);
+        SliceModel* tx = m_radioModel.slice(txSliceId);
+        if (!rx || !tx || rx == tx || rx->isTxSlice() || !tx->isTxSlice()
+            || (rx->diversity() && rx->isDiversityChild())) {
+            return false;
+        }
+        if (!rx->panId().isEmpty() && rx->panId() == tx->panId()) {
+            return true;
+        }
+        SliceModel* pairRx = nullptr;
+        SliceModel* pairTx = nullptr;
+        return splitPairForSlice(rxSliceId, pairRx, pairTx) && pairRx == rx && pairTx == tx;
+    });
     // TCI RX row count follows the radio's slice capacity too (#4854 review).
     if (auto* tciApplet = m_appletPanel->tciApplet()) {
         tciApplet->setMaxDaxChannels(m_radioModel.maxSlices());

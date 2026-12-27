@@ -2718,6 +2718,14 @@ target_include_directories(hl2_cw_bfo_test PRIVATE src)
 target_link_libraries(hl2_cw_bfo_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME hl2_cw_bfo_test COMMAND hl2_cw_bfo_test)
 
+# RTTY receive geometry (#8169): the backend's own mode, filter and shift pushes
+# drive a real Hl2RxDsp; mark, space, a Mark change and 850 Hz shift are counted
+# in its audio. Restore of RTTY and of a receiver's Mark and Shift as well.
+add_executable(hl2_rtty_receive_test tests/hl2_rtty_receive_test.cpp)
+target_include_directories(hl2_rtty_receive_test PRIVATE src tests)
+target_link_libraries(hl2_rtty_receive_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME hl2_rtty_receive_test COMMAND hl2_rtty_receive_test)
+
 add_executable(hl2_notch_seed_test tests/hl2_notch_seed_test.cpp)
 target_include_directories(hl2_notch_seed_test PRIVATE src)
 target_link_libraries(hl2_notch_seed_test PRIVATE aethercore Qt6::Core Qt6::Test)
@@ -4319,6 +4327,7 @@ set(_weather_radar_loading_cases
         noRegionsReturnsTransparentPixelsWithoutNetwork
         cityLightsGlobeDrawsAboveDetailAndBelowRadar
         cityLightsFlatWrapAndOpacity
+        flatMapClicksAndDoubleClicks
         partialHistoryRetriesMissingOriginal
         completedLiveTilesSurviveSmallPan
         liveTilesRetryWithoutCameraMovement
@@ -4824,6 +4833,21 @@ target_include_directories(wfm_dsp_test PRIVATE
 )
 target_link_libraries(wfm_dsp_test PRIVATE Qt6::Core)
 add_test(NAME wfm_dsp_test COMMAND wfm_dsp_test)
+
+# Pins the C-QUAM AM-stereo decoder against a synthesised composite: stereo
+# separation, 25 Hz pilot gating (no false lock on mono or noise), carrier
+# acquisition, and both IQ source rates (Flex DAX IQ, KiwiSDR "iq").
+add_executable(cquam_dsp_test
+    tests/cquam_dsp_test.cpp
+    src/core/CquamDsp.cpp
+    $<TARGET_OBJECTS:aether_test_resampler>
+)
+target_include_directories(cquam_dsp_test PRIVATE
+    src
+    ${CMAKE_SOURCE_DIR}/third_party/r8brain
+)
+target_link_libraries(cquam_dsp_test PRIVATE Qt6::Core)
+add_test(NAME cquam_dsp_test COMMAND cquam_dsp_test)
 
 # Hardware-gated functional test for the optional NVIDIA AFX GPU denoiser.
 # Built only when the feature is enabled; SKIPs at runtime without a pack/GPU.
@@ -7005,6 +7029,18 @@ target_include_directories(eibi_client_test PRIVATE src)
 target_link_libraries(eibi_client_test PRIVATE Qt6::Core Qt6::Network Qt6::Test aethercore)
 add_test(NAME eibi_client_test COMMAND eibi_client_test)
 
+# Binds ephemeral loopback TCP and WebSocket listeners for the feed tests.
+# A failed listen returns immediately through QVERIFY.
+add_executable(spot_feed_silence_test
+    tests/spot_feed_silence_test.cpp
+)
+target_include_directories(spot_feed_silence_test PRIVATE src)
+target_link_libraries(spot_feed_silence_test PRIVATE
+    Qt6::Core Qt6::Network Qt6::Test aethercore)
+set_target_properties(spot_feed_silence_test PROPERTIES AUTOMOC ON)
+add_test(NAME spot_feed_silence_test COMMAND spot_feed_silence_test)
+set_tests_properties(spot_feed_silence_test PROPERTIES TIMEOUT 60)
+
 add_executable(navtex_model_test
     tests/navtex_model_test.cpp
     src/models/NavtexModel.cpp
@@ -7230,6 +7266,29 @@ target_link_libraries(lp500_meter_applet_test PRIVATE Qt6::Core Qt6::Gui Qt6::Wi
 set_target_properties(lp500_meter_applet_test PROPERTIES AUTOMOC ON)
 add_test(NAME lp500_meter_applet_test COMMAND lp500_meter_applet_test)
 set_tests_properties(lp500_meter_applet_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# LP-100A and LP-500/700 status-pill text and border contrast across both
+# bundled themes (#7955, #7941). Socket-free: no serial, HID or radio.
+add_executable(lp_meter_pill_contrast_test
+    tests/lp_meter_pill_contrast_test.cpp
+    src/gui/LpMeterApplet.cpp
+    src/core/LpMeterProtocol.cpp
+    src/gui/Lp500MeterApplet.cpp
+    src/core/Lp500Protocol.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(lp_meter_pill_contrast_test PRIVATE src tests)
+target_link_libraries(lp_meter_pill_contrast_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+set_target_properties(lp_meter_pill_contrast_test PROPERTIES AUTOMOC ON)
+add_test(NAME lp_meter_pill_contrast_test COMMAND lp_meter_pill_contrast_test)
+set_tests_properties(lp_meter_pill_contrast_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Connection state through an injected HID port; no USB device is opened.
@@ -12960,6 +13019,20 @@ target_link_libraries(audio_control_routing_test PRIVATE aethercore Qt6::Core Qt
 add_test(NAME audio_control_routing_test COMMAND audio_control_routing_test)
 set_tests_properties(audio_control_routing_test PROPERTIES TIMEOUT 30)
 
+# A DAX IQ lease that loses its channel to another owner stops forwarding and binding.
+add_executable(dax_iq_channel_lease_test tests/dax_iq_channel_lease_test.cpp)
+target_include_directories(dax_iq_channel_lease_test PRIVATE src tests)
+target_link_libraries(dax_iq_channel_lease_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME dax_iq_channel_lease_test COMMAND dax_iq_channel_lease_test)
+set_tests_properties(dax_iq_channel_lease_test PROPERTIES TIMEOUT 30)
+
+# C-QUAM mutes the radio only while its stereo can be heard, and is silent on transmit.
+add_executable(cquam_model_test tests/cquam_model_test.cpp)
+target_include_directories(cquam_model_test PRIVATE src tests)
+target_link_libraries(cquam_model_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME cquam_model_test COMMAND cquam_model_test)
+set_tests_properties(cquam_model_test PROPERTIES TIMEOUT 60)
+
 # Socket-free Flex status parsing through RadioModel's real routing seam.
 add_executable(radiomodel_spot_status_test tests/radiomodel_spot_status_test.cpp)
 target_include_directories(radiomodel_spot_status_test PRIVATE src tests)
@@ -14047,6 +14120,7 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    spot_feed_silence_test
     hl2_codec_mic_test
     adaptive_throttle_echo_order_test
     dsp_advanced_parameters_test
@@ -14236,6 +14310,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_tx_mode_reconnect_test
     hl2_persist_two_radios_test
     hl2_rit_xit_test
+    hl2_rtty_receive_test
     hl2_tx_route_test
     hl2_rx_gain_during_tx_test
     independent_tx_antenna_test
@@ -14370,6 +14445,7 @@ set(AETHER_SETTINGS_CONSUMERS
     unified_title_bar_test
     amp_applet_test
     lp500_meter_applet_test
+    lp_meter_pill_contrast_test
     container_manager_test
     container_nesting_test
     workspace_canvas_widget_test

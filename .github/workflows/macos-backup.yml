@@ -83,6 +83,17 @@ jobs:
           max-size: 500M
           save: false
 
+      - name: Identify the compiler for ccache
+        # The build compiles through /usr/bin/c++, a macOS stub that starts the real
+        # compiler. ccache-action's default (compiler_check=content) hashes the
+        # stub, which changes with macOS and not with the compiler. Use the
+        # compiler's own version, so Macs on different macOS releases share
+        # objects. Keep in step with check-macos in ci.yml.
+        run: |
+          v="$(xcrun clang --version | sed -n 1p)"
+          case "$v" in *"(clang-"*) ;; *) echo "::error::unexpected compiler version: $v"; exit 1 ;; esac
+          echo "CCACHE_COMPILERCHECK=string:$v" >> "$GITHUB_ENV"
+
       - name: Configure
         id: configure
         run: |

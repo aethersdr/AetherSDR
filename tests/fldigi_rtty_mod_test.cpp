@@ -8,8 +8,10 @@
 #include <QByteArray>
 
 #include <algorithm>
+#include <clocale>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -424,6 +426,57 @@ int main()
         mod.configure(2125, 2125, 45.45, {});
         Script script2{"E"};
         check(transmit(mod, script2).audio.empty(), "one tone sends nothing");
+    }
+
+    // Tones that are not finite or reach the Nyquist frequency, and a baud outside 10 to 300: nothing is
+    // sent, and the shaping table is not sized from them.
+    {
+        const double inf = std::numeric_limits<double>::infinity();
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        struct Bad { double mark, space, baud; const char* name; };
+        const Bad bad[] = {
+            {inf, 2295, 45.45, "an infinite tone"},
+            {nan, 2295, 45.45, "a NaN tone"},
+            {2125, 12000, 45.45, "a tone at the Nyquist frequency"},
+            {2125, 2295, 0.01, "a baud of 0.01"},
+            {2125, 2295, 9.99, "a baud below 10"},
+            {2125, 2295, 300.01, "a baud above 300"},
+            {2125, 2295, inf, "an infinite baud"},
+            {2125, 2295, nan, "a NaN baud"},
+        };
+        for (const Bad& b : bad) {
+            FldigiRttyMod mod(24000.0);
+            mod.configure(b.mark, b.space, b.baud, {});
+            Script script{"E"};
+            const Sent sent = transmit(mod, script);
+            check(sent.audio.empty() && mod.ended(), std::string(b.name) + " sends nothing");
+        }
+        for (const double baud : {FldigiRttyMod::kMinBaud, FldigiRttyMod::kMaxBaud}) {
+            FldigiRttyMod mod(24000.0);
+            mod.configure(2125, 2295, baud, {});
+            Script script{"E"};
+            check(transmit(mod, script).echo == "E\r\n", "baud " + std::to_string(baud) + " sends");
+        }
+    }
+
+    // A typed i is sent under a Turkish locale, where toupper() leaves it as it is. Skipped where the
+    // system has no such locale.
+    {
+        const char* turkish[] = {"tr_TR.UTF-8", "tr_TR.utf8", "tr_TR"};
+        const char* set = nullptr;
+        for (const char* name : turkish) {
+            if ((set = std::setlocale(LC_CTYPE, name))) break;
+        }
+        if (set) {
+            FldigiRttyMod mod(24000.0);
+            mod.configure(2125, 2295, 45.45, {});
+            Script script{"didit i", 0};
+            const std::string echo = transmit(mod, script).echo;
+            check(echo == "DIDIT I\r\n", "Turkish locale: echo is \"" + visible(echo) + "\"");
+            std::setlocale(LC_CTYPE, "C");
+        } else {
+            std::printf("no Turkish locale: the locale check is skipped\n");
+        }
     }
 
     std::printf("%d checks, %d failures\n", checks, failures);

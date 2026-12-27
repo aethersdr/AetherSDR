@@ -29,8 +29,9 @@ constexpr const char* kInfoStyle =
 constexpr const char* kInfoDimStyle =
     "QLabel { color: {{color.text.disabled}}; font-size: 10px; }";
 
-// The LIVE and NO DATA pills carry 9 px text, so they draw the toggle tokens,
-// which hold 4.5:1 text contrast in both bundled themes (#7939).
+// The pills carry 9 px text, so each needs 4.5:1 in both bundled themes. LIVE
+// and NO DATA draw the toggle tokens (#7939). OFFLINE is the link state, not a
+// disabled control, so it draws the primary text colour (#7955).
 constexpr const char* kPillFlowing =
     "QLabel { background: {{color.toggle.success.background.checked}}; "
     "color: {{color.toggle.success.foreground.checked}}; "
@@ -42,7 +43,7 @@ constexpr const char* kPillStalled =
     "border: 1px solid {{color.toggle.warning.border.checked}}; border-radius: 3px; font-size: 9px; "
     "font-weight: bold; padding: 2px 6px; }";
 constexpr const char* kPillOffline =
-    "QLabel { background: {{color.background.2}}; color: {{color.text.disabled}}; "
+    "QLabel { background: {{color.background.2}}; color: {{color.text.primary}}; "
     "border: 1px solid {{color.border.subtle}}; border-radius: 3px; font-size: 9px; "
     "font-weight: bold; padding: 2px 6px; }";
 

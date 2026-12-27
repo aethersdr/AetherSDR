@@ -103,8 +103,14 @@ void FldigiRttyMod::configure(double markHz, double spaceHz, double baud, const 
     m_pending.clear();
     m_readPos = 0;
     m_framesQueued = 0;
-    // Tones at or below 0 Hz, one tone, or no baud: nothing to send.
-    m_ended = !(markHz > 0.0 && spaceHz > 0.0 && markHz != spaceHz && baud > 0.0);
+    // Nothing to send unless both tones lie between 0 Hz and the Nyquist frequency, differ, and the baud
+    // is an RTTY rate (10 to 300). A slower baud would size the shaping table and the level probe in
+    // millions of frames.
+    const double nyquist = 0.5 * m_sampleRate;
+    const bool tonesValid = std::isfinite(markHz) && std::isfinite(spaceHz) && markHz > 0.0
+        && spaceHz > 0.0 && markHz < nyquist && spaceHz < nyquist && markHz != spaceHz;
+    const bool baudValid = baud >= kMinBaud && baud <= kMaxBaud;   // false for NaN
+    m_ended = !(tonesValid && baudValid);
     if (m_ended) return;
 
     m_frequency = 0.5 * (markHz + spaceHz);
