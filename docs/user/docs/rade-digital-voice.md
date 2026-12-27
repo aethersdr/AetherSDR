@@ -91,7 +91,7 @@ Logging and control programs have no name for RAD2, so they see it as a digital 
 
 - A CAT program that sets the same mode again leaves the slice in RAD2. A TCI program that sets `digu` switches it to DIGU.
 - Programs that take receive audio from the RAD2 slice through TCI or DAX get the audio RAD2 plays, not the signal on the band. That is silence while nothing is decoded. To decode another digital mode, use DIGU. The slice's mute and volume don't change this audio.
-- A program can key RAD2, but what goes out is your microphone, not the program's audio.
+- A program can key RAD2, but what goes out is your microphone, not the program's audio. If a TCI program asks to send its own audio, AetherSDR doesn't transmit, and the status bar says that the program **didn't transmit**. Use another mode, such as DIGU, for that program.
 - A filter width set through Rigctld always keeps the whole signal. TCI and the other CAT dialects can set a filter that is too narrow.
 
 [Memory channels](./memory-channels.md) can store RAD2. If RAD2 isn't available when you recall one, the slice still tunes to its frequency but doesn't go into RAD2. Select RAD2 once it is back in the mode list.

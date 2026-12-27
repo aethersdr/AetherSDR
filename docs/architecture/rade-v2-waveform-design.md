@@ -1019,8 +1019,20 @@ undiagnosed.** Re-observe it before designing anything.
   800–2200 Hz. TCI and the other CAT dialects set edges directly, and those are not limited.
 - **Memories** can store `RAD2`, and the editor lists it. One created through the automation bridge
   without filter edges gets 800–2200 Hz.
-- **TCI audio.** A client's plain `trx` keys `RAD2`, which sends the PC microphone and not the client's
-  audio. A `trx` that names `tci` as its source is an open problem (§16 Q8).
+- **Keying from TCI.** `RAD2` sends only the PC microphone, so the source a client names decides:
+  - **A plain `trx`** keys it like the operator's own PTT, with the end-of-over. Audio the client sends
+    unasked is dropped.
+  - **A `trx` naming `tci` or `dax`** asks to send the client's own audio, and is refused before anything
+    is keyed or a DAX transmit stream is created. Keying with the microphone instead would put the room
+    on the air for a client that asked for something else. The status bar says: "*client* didn't
+    transmit: RAD2 sends your PC microphone, not a program's audio. Use another mode, such as DIGU, for
+    that program."
+  - **The reply is the receiver's actual state**, because TCI has none for a refusal: `trx:N,false`, or
+    `trx:N,true` if the operator is already on the air there. That over is not disturbed.
+  - **From a client that already keyed `RAD2` with a plain `trx`**, the same request is a repeat. The over
+    carries on with the microphone, and there is no message.
+  - A key-up that had to wait is judged by the mode it would transmit in. The rule does not apply while
+    another program provides `RAD2`.
 
 ### 10.5 The TX contract, read from the vendored waveform code
 
@@ -1895,9 +1907,9 @@ The nine overs agree: 241 to 272 ms in the five where a client joined, left or w
 but the signal was not recorded and no second receiver decoded it. Whether other modes are disturbed in
 the same way was not tested.
 
-### 10.29 DAX and TCI receive audio on a `RAD2` slice (2026-12-27)
+### 10.29 DAX and TCI on a `RAD2` slice (2026-12-27)
 
-FLEX-8400, fw 4.3.19.42208, code of `6833d4b5b`.
+FLEX-8400, fw 4.3.19.42208. Receive was measured on the code of `6833d4b5b`.
 
 **The radio's DAX stream carries what the waveform returns, not the band.** Measured with a test client
 that returned 1000 and 1700 Hz tones, with the speaker stream as the control. When nothing is returned,
@@ -1911,6 +1923,20 @@ the stream is digital silence at the normal packet rate.
 **What this does not show.** Decoded speech has not been heard over TCI, because no station could be
 decoded during the test. AetherSDR's DAX devices on macOS and Linux use the same radio stream but were
 not tested themselves.
+
+**Transmit from a TCI client** (50.200 MHz, 5 W set, normal peak 3.7 W):
+
+| Request | Before `5a54e9af6` | After |
+|---|---|---|
+| plain `trx` | microphone sent, end-of-over sent | unchanged |
+| `trx` naming `tci`, with audio | keyed with no speech (peak 0.44 W) and no end-of-over | refused, not keyed, 0.00 W |
+| `trx` naming `tci`, no audio sent | microphone sent, no end-of-over | refused, not keyed, 0.00 W |
+| `trx` naming `dax` | not measured | refused, not keyed, 0.00 W |
+
+A `tci` or `dax` request during the operator's over, or during the client's own plain over, left that over
+without gaps and with its end-of-over. A normal key afterwards was normal. A client's own audio in
+`DIGU` still transmitted; that run was on the build just before the reply for a receiver already on the
+air was added.
 
 ## 11. Fidelity and licensing
 
@@ -2007,6 +2033,7 @@ a radio driver that already knows about RADE.
 | `rade_v2_mode_identity_test` | G1–G4 (four mutations) and G5: a slice cannot claim `RAD2` until the mode is running; the VFO quick-mode button mapping and list |
 | `mode_filter_presets_test` | `RAD2` widths and their limits (§10.3 item 7) |
 | `cat_freedv_mode_tokens_test`, `memory_field_values_test`, `slice_model_letter_test`, `stored_control_routing_test` | `RAD2` in the CAT, TCI and memory mode tables (§10.4) |
+| `tci_server_review_test` | A TCI key naming the client's own audio is refused on a `RAD2` slice, in eight cases (§10.4). It fails with the refusal switched off |
 | `tx_operation_integration_test`, `voice_keyer_tx_route_test` | The TCI and voice keyer unkeys that must not wait (§9) |
 | `rade_phase_renorm_test` | Neither the band-pass filter nor the V2 receiver lets its phase drift in amplitude (§14) |
 | `rade_v2_tap_test` | The bench WAV taps: ring behaviour and sample alignment. Built in OFF configurations too, by design |
@@ -2060,9 +2087,8 @@ changes, and it is not evidence for or against a build change.
 9. **A `RAD2` screenshot** for the user guide. The page had one of V1's badge, now removed.
 10. **The no-data message (§9.6), the part still open:** its Tailscale wording, and its behaviour around
     transmit, on a radio. The message itself is done, and tried on a radio in receive.
-11. **DAX and TCI on a `RAD2` slice** (§16 Q8). Receive is measured with test tones
-    (§10.29) and in the user guide; speech from a real station is not checked yet. Transmit from a TCI
-    client is still open.
+11. **DAX and TCI on a `RAD2` slice** (§16 Q8): measured (§10.29) and in the user guide. Not covered:
+    speech from a real station over TCI, and AetherSDR's own DAX devices on macOS and Linux.
 12. **`RAD2` in other programs and in the filter presets, on a radio.** The CAT, TCI and memory mode
     tables (§10.4) and the `RAD2` filter presets (§10.3 item 7) are done and tested without a radio.
     The presets have not been tried in the running app either.
@@ -2202,8 +2228,8 @@ Numbered as cited from the code; closed questions keep their numbers.
    - **Receive: measured with test tones.** The radio's DAX stream carries the audio returned to the
      radio, not the band, and a TCI client gets silence while nothing is decoded (§10.29). Speech from a
      real station has not been checked yet.
-   - **Transmit: open.** A TCI key that names the client's own audio as its source
-     (`trx:…,true,tci`) does not work correctly on a `RAD2` slice. The fix has not been decided.
+   - **Transmit: closed.** A plain `trx` sends the PC microphone. A `trx` naming the client's own audio is
+     refused (§10.4).
 9. **V1 and V2 in one build.** Closed: not planned. V2 replaces V1, following FreeDV 3.0.0. The
    implementation PR makes the cut and deletes V1's code (§6 decision 6, §14).
 10. **LSB.** FreeDV allows LSB where regulations require it. This work registers on `DIGU` only. A
