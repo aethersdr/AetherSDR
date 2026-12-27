@@ -140,10 +140,17 @@ std::optional<QSslConfiguration> RemoteControlServer::loadTlsIdentity(
     if (key.isNull()) {
         key = QSslKey(keyBytes, rsaFirst ? QSsl::Ec : QSsl::Rsa, QSsl::Pem, QSsl::PrivateKey);
     }
+    const QString backend = QSslSocket::activeBackend();
     if (key.isNull()) {
-        return fail(QStringLiteral("'%1' holds no PEM EC or RSA private key").arg(keyPath));
+        QString why = QStringLiteral("'%1' holds no PEM EC or RSA private key").arg(keyPath);
+        // Qt's own key parser, used by both native backends, cannot read an EC key that
+        // spells out its curve parameters, and those backends cannot serve EC anyway.
+        if (!serverKeyError(QSsl::Ec, backend, keyPath).isEmpty()) {
+            why += QStringLiteral(". Use an RSA private key and matching certificate.");
+        }
+        return fail(why);
     }
-    const QString keyError = serverKeyError(key.algorithm(), QSslSocket::activeBackend(), keyPath);
+    const QString keyError = serverKeyError(key.algorithm(), backend, keyPath);
     if (!keyError.isEmpty()) {
         return fail(keyError);
     }

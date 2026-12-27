@@ -92,6 +92,13 @@ Automatic discovery needs incoming network broadcasts and Local Network permissi
 
 If you build `aetherd` from source on a Mac and Qt uses SecureTransport, the remote listener requires an RSA private key. This affects the engine host only. Qt's OpenSSL backend also accepts EC keys.
 
+To make an RSA key and certificate, run this in Terminal. The `chmod` keeps the key readable only by you:
+
+```
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=aetherd" -keyout key.pem -out cert.pem
+chmod 600 key.pem
+```
+
 1. Set `--tls-key` to an RSA private key and `--tls-cert` to its matching certificate, both in PEM format.
 2. Restart `aetherd` with `--remote-listen`.
 3. Pair each desktop again under **Remote engine** in **Nearby radios**. The new certificate has a different fingerprint.

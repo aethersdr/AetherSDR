@@ -106,6 +106,12 @@ The Windows builds are Authenticode-signed (publisher: Jeremy Fielder), but Smar
 
 If you build `aetherd` from source on Windows and Qt uses Schannel, the remote listener requires an RSA private key. This affects the engine host only. Qt's OpenSSL backend also accepts EC keys.
 
+If OpenSSL's command-line tool is installed, this makes an RSA key and certificate:
+
+```
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=aetherd" -keyout key.pem -out cert.pem
+```
+
 1. Set `--tls-key` to an RSA private key and `--tls-cert` to its matching certificate, both in PEM format.
 2. Restart `aetherd` with `--remote-listen`.
 3. Pair each desktop again under **Remote engine** in **Nearby radios**. The new certificate has a different fingerprint.
