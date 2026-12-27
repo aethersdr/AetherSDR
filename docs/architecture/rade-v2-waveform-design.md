@@ -752,8 +752,9 @@ message, and it is offered again after each further empty window. A window in wh
 transmitted, for any client, is not judged, because the radio sends no receive data then.
 
 **On a FLEX-8400, receive only:** it appeared 8–9 s after data stopped and cleared about 1.4 s after
-data returned. It did not appear in normal reception, on a muted slice or in USB. The Tailscale
-wording and the transmit rule are tested only without a radio.
+data returned. It did not appear in normal reception, on a muted slice, in USB, or after two 3 s USB
+overs on another slice (§10.31). The Tailscale wording is tested only without a radio, and so is the
+transmit rule with longer overs.
 
 ### 9.7 One program provides `RAD2` on a radio
 
@@ -2016,6 +2017,53 @@ probably the PC waking from standby. The first is not explained.
 
 Decoded speech over TCI or DAX was not part of this session (§10.29).
 
+### 10.31 TCI clients, and transmitting beside `RAD2` (2026-12-27)
+
+Head `80aa3a4e7`, FLEX-8400 on 4.3.19, 50.200 MHz, 5 W set, highest reading 5.42 W. WSJT-X 3.0.0, MSHV
+2.76.2 and NF0T-Logger. The digital programs ran in `DIGU`, not `RAD2`. JTDX was not tested; MSHV took its
+place (§13 item 18).
+
+| Test | Result |
+|---|---|
+| `RAD2` over rigctld, Kenwood CAT, Flex CAT and TCI, the filter presets and a radio memory; no transmit | 13 of 13 checks pass. All six presets keep 1000–1940 Hz inside the filter, and a radio memory saved in `RAD2` recalls correctly |
+| WSJT-X alone, then MSHV alone | both connect, receive audio, follow the app's frequency and transmit. WSJT-X also sets the app's frequency |
+| WSJT-X on TCI receiver 0 and MSHV on receiver 1, with the logger connected, keyed in turn, 4 rounds | the right receiver transmitted every time, and AetherSDR sent no unrequested split or second-VFO message |
+| The same without the logger, 3 rounds, with the raw TCI log saved | the right receiver transmitted all six times. No `split_enable` and no second-VFO message from the first key to the kill |
+| Program killed while transmitting | `READY` 105 ms after WSJT-X was killed and 42 ms after MSHV; 50 ms after MSHV in the repeat. The remaining clients stayed connected |
+| USB overs on slice B while slice A receives in `RAD2` (T12) | two 3 s overs; `READY` 4 ms after `xmit 0` in both. `RAD2` kept its frequency, mode and filter, and no false no-data message appeared (§9.6) |
+| Voice keyer, local recording, on a USB slice beside `RAD2` | a full play ended by itself, `READY` 16 ms after `xmit 0`. A play stopped partway: about 120 ms |
+
+**A split message after a disconnect, on purpose.** 0.45 s after MSHV, on TCI receiver 1, was killed,
+AetherSDR sent `split_enable:0,true` and `vfo:0,1`. #8213 was about the same pair, sent while another
+receiver transmitted; this branch includes its fix (#8214). By reading the code, this case is intended:
+receiver 0 reports split when it shares a panadapter with the transmit slice and no client claims that
+slice, as `docs/user/docs/tci-server.md` says. Both slices were on one panadapter, MSHV's disconnect ended
+its claim, and `TciServer` checks again 450 ms after a disconnect. This PR does not change that code, and
+the case was not repeated on plain `main`.
+
+**WSJT-X handles it.** In the first run only the logger and a test listener were still connected. In the
+repeat, WSJT-X was on receiver 0 with its split mode at None. AetherSDR sent the pair again, 0.45 s after
+the disconnect. WSJT-X answered `split_enable:0,false` within about 1 ms, stayed connected and showed no
+error. It then followed the app's frequency to 50.205 MHz and back, and transmitted twice more on
+receiver 0.
+
+**The voice keyer is not available in `RAD2`.** It plays only when the transmit slice is in an analog voice
+mode (`isVoiceTransmitMode()`), so it is grayed out. By reading the code, allowing the mode would not be
+enough: the keyer sends its audio over DAX TX, which `RAD2` does not use. Playing recordings over `RAD2`
+would be a later feature.
+
+**Limits:**
+
+- In the first run, MSHV transmitted only about 0.2 W, from its own audio level. Setting the app's frequency from MSHV, and
+  the frequency or mode from the logger, were not tried. The logger cannot transmit.
+- The USB overs were in a quiet room (0.03 W peak), so they test the switching, not speech. No `RAD2`
+  station was on the air, so decoding straight after such an over was not tested.
+- Changing `digu_offset` was not tried.
+- The message after a disconnect was tried on a digital program once: WSJT-X, split mode None. Its Rig and
+  Fake It modes, and MSHV or JTDX as the program left connected, were not tried.
+- The raw TCI log of the first run was overwritten, so its split-message results rest on notes. The
+  3-round repeat has its raw log.
+
 ## 11. Fidelity and licensing
 
 **Fidelity.** The waveform transport is 24 kHz complex float32, the same as V1's internal audio
@@ -2146,8 +2194,8 @@ changes, and it is not evidence for or against a build change.
 4. **macOS beyond a build** (§17). The app builds with V2 on for Apple Silicon. No `RAD2` test has run
    there and nobody has started the app on a Mac; Intel and a DMG have not been built. We have no Mac, so
    running it has to come from someone else. Linux has been built only with GCC.
-5. **The transmit changes on a radio:** the 750 ms deadline (T11) and transmitting on another slice
-   while `RAD2` receives (T12). So far they are tested only without a radio. PTT released at a microphone or
+5. **The transmit changes on a radio:** the 750 ms deadline (T11), so far tested only without a radio.
+   Transmitting on another slice while `RAD2` receives (T12) is done (§10.31). PTT released at a microphone or
    footswitch on the radio (T16) will not be tested by us, because we have none connected; the same unkey
    was tested with `xmit 0` from a second connection (§10.24). Also a receiver staying in step across a 40 ms hole (T17), and an unkey from the
    radio's side after a long microphone stall (§10.27). Done on the radio: an ordinary end of over (§10.23), forced and
@@ -2166,13 +2214,12 @@ changes, and it is not evidence for or against a build change.
 8. **Done:** the 0.4 s of receive audio dropped on one weak sync is explained (§10.22). The decoder
    made more audio than the time allowed; no code change.
 9. **A `RAD2` screenshot** for the user guide. The page had one of V1's badge, now removed.
-10. **The no-data message (§9.6), the part still open:** its Tailscale wording, and its behaviour around
-    transmit, on a radio. The message itself is done, and tried on a radio in receive.
+10. **The no-data message (§9.6), the part still open:** its Tailscale wording, and overs longer
+    than two of 3 s, on a radio. The message itself is done, and tried on a radio in receive.
 11. **DAX and TCI on a `RAD2` slice** (§16 Q8): measured (§10.29) and in the user guide. Not covered:
     speech from a real station over TCI, and AetherSDR's own DAX devices on macOS and Linux.
-12. **`RAD2` in other programs and in the filter presets, on a radio.** The CAT, TCI and memory mode
-    tables (§10.4) and the `RAD2` filter presets (§10.3 item 7) are done and tested without a radio.
-    The presets have not been tried in the running app either.
+12. **Done:** `RAD2` in the CAT and TCI mode tables (§10.4), a radio memory and the filter presets
+    (§10.3 item 7), on a radio (§10.31). Not tried: a changed `digu_offset`.
 13. **Done:** V2 with `AETHER_SHARED_CORE=ON`, built and tested by hand on Linux (§17). The scheduled
     sanitizer jobs use that combination, with sanitizers on, which has not been tried. They do not run on
     PRs.
@@ -2181,13 +2228,14 @@ changes, and it is not evidence for or against a build change.
     program files. Still open: the macOS DMG, not measured. The RFC
     also lists Flatpak, but this repository has no Flatpak build to measure.
 16. **Done:** the voice keyer and TCI disconnect unkeys abort instead of waiting (§9), each with a test.
+    On a radio, the TCI one was tried in `DIGU` only (§10.31), where there is no end-of-over to wait for.
 17. **Done:** the `docs/agents/backends.md` checklist, on the merge base (`8e1505013`) and the head
     (`20c9f05de`), 2026-12-26. No gate finding was added or removed in any file, and no baseline or
     checker was changed. The gates were run again on the two-program fix (`318d58872`), which adds an
     event to the seam, with the same findings. The new `gui/` includes are justified in the PR body. Run it again if the
     seam or those includes change before the merge.
-18. **A TCI regression test with real clients**, for #8213. Planned, not run yet: WSJT-X 3.0.0, MSHV 2.76.2
-    and NF0T-Logger, with several receivers, in the modes those programs use, including the forced unkey
+18. **Done:** a TCI regression test with real clients, for #8213 (§10.31): WSJT-X 3.0.0, MSHV 2.76.2
+    and NF0T-Logger, on two receivers, in the modes those programs use, including the forced unkey
     when a keyed client's connection drops (§9). MSHV takes the place of JTDX, which #8213 names and we
     could not get a working download of. We consider that adequate to validate TCI. Anyone who wants to
     test JTDX as well is welcome to.
