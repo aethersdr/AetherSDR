@@ -101,6 +101,11 @@ device from connecting, keep its row and turn the toggle off.
 **Reconnect automatically** on the same page retries every peripheral after a
 connection drops. (The VK3AMP reads this setting only at startup.)
 
+If you see **No greeting from the Antenna Genius** or
+**Reply was not an Antenna Genius greeting**, check that the address and port
+reach the Antenna Genius. AetherSDR waits five seconds for the greeting. This
+timeout does not count as a rejected access code.
+
 ### Access codes (AUTH)
 
 A TGXL, PGXL or Antenna Genius can require an access code before it accepts a
