@@ -799,7 +799,7 @@ name longer than the radio stores.
   the clash goes unnoticed, and the one without data gets the "isn't receiving" message (§9.6). If
   both withdraw on the first attempt and on all three retries, neither has `RAD2` until the radio
   reports the mode gone.
-- Not tested: D-STAR's helper running beside `RAD2`.
+- Not tested: D-STAR's helper running beside `RAD2`. We have no ThumbDV to test it with.
 
 ## 10. The waveform provider protocol: measurements
 
@@ -2066,11 +2066,12 @@ changes, and it is not evidence for or against a build change.
 3. **Done:** recalling a `RAD2` memory before registration (S2), tested for AetherSDR's own bank and
    tried on a radio for the radio's own memories (§10.12).
 4. **macOS beyond a build** (§17). The app builds with V2 on for Apple Silicon. No `RAD2` test has run
-   there and nobody has started the app on a Mac; Intel and a DMG have not been built. Linux has been
-   built only with GCC.
-5. **The transmit changes on a radio:** the two deadlines (T11), transmitting on another slice while
-   `RAD2` receives (T12), and PTT released at the radio itself (T16). So far they are tested only
-   without a radio. Also a receiver staying in step across a 40 ms hole (T17), and an unkey from the
+   there and nobody has started the app on a Mac; Intel and a DMG have not been built. We have no Mac, so
+   running it has to come from someone else. Linux has been built only with GCC.
+5. **The transmit changes on a radio:** the two deadlines (T11) and transmitting on another slice while
+   `RAD2` receives (T12). So far they are tested only without a radio. PTT released at a microphone or
+   footswitch on the radio (T16) will not be tested by us, because we have none connected; the same unkey
+   was tested with `xmit 0` from a second connection (§10.24). Also a receiver staying in step across a 40 ms hole (T17), and an unkey from the
    radio's side after a long microphone stall (§10.27). Done on the radio: an ordinary end of over (§10.23), forced and
    radio-side unkeys (§10.24), and the 500 ms deadline passing, which showed its limit (§9).
 6. **The GUI paths, which have no automated test and have not run on a radio:** the display for the
@@ -2103,6 +2104,11 @@ changes, and it is not evidence for or against a build change.
     checker was changed. The gates were run again on the two-program fix (`318d58872`), which adds an
     event to the seam, with the same findings. The new `gui/` includes are justified in the PR body. Run it again if the
     seam or those includes change before the merge.
+18. **A TCI regression test with real clients**, as #8213 requires: JTDX, WSJT-X and several receivers, in
+    the modes those programs use, including the forced unkey when a keyed client's connection drops (§9).
+    Using them on a `RAD2` slice is not part of it: `RAD2` sends only the PC microphone (§10.4).
+
+**Not planned by us:** D-STAR's helper beside `RAD2` (§9.7), which needs a ThumbDV.
 
 ## 14. Rollout
 
