@@ -254,6 +254,7 @@ using DaxBridge = PipeWireAudioBridge;
 class VfoWidget;
 class TuningIndicatorBar;
 class WfmDemodulator;
+class CquamModel;
 
 // Wheel mode for FlexControl: determines what the encoder knob adjusts.
 //
@@ -2695,6 +2696,11 @@ private:
     // about whether the demod is running, regardless of which surface (or a
     // mode change) toggled it.
     void reflectWfmButtons(bool on, int sliceId);
+
+    std::unique_ptr<CquamModel> m_cquam;   // C-QUAM AM stereo (#176)
+    void wireCquam();
+    void setKiwiCquamEnabled(int sliceId, bool on);
+    bool kiwiServesSlice(int sliceId) const;
 
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
     DaxBridge* m_daxBridge{nullptr};

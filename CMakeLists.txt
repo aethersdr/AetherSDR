@@ -1310,8 +1310,10 @@ set(CORE_SOURCES
     src/core/NetScheduleStore.cpp
     src/core/NetScheduleService.cpp
     src/core/NetScheduler.cpp
+    src/core/CquamDemodulator.cpp
     src/core/WfmDemodulator.cpp
     src/core/WfmDsp.cpp
+    src/core/CquamDsp.cpp
     src/core/WaveOutWriter.cpp
     src/core/tnc/Ax25AudioCapture.cpp
     src/core/tnc/AetherAx25LibmodemShim.cpp
@@ -1414,6 +1416,8 @@ set(MODEL_SOURCES
     src/models/EqualizerModel.cpp
     src/models/TnfModel.cpp
     src/models/UsbCableModel.cpp
+    src/models/CquamModel.cpp
+    src/models/DaxIqChannelLease.cpp
     src/models/DaxIqModel.cpp
     src/models/SpotModel.cpp
     src/models/CwxModel.cpp
