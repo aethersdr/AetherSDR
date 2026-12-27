@@ -1163,6 +1163,7 @@ void TciServer::addClient(TciClient* ws)
     // has moved it must not be told the 48000 default in its init burst.
     protocol->setIqSampleRate(achievedIqSampleRate());
     protocol->setCenterLockQuery(m_centerLockQuery);
+    protocol->setMainSplitQuery([this] { return mainSplitActive(); });
 
     ClientState cs;
     cs.txProducer = ([model = m_model, ws]() {
@@ -1431,6 +1432,10 @@ void TciServer::onClientDisconnected()
             m_clients[i].lineOutReceivers.clear();
             delete m_clients[i].protocol;
             resetClientRx(m_clients[i]);
+            if (m_clients[i].audioReceiver >= 0) {
+                // Its receiver may now be trx 0's VFO B; see mainVfoB().
+                QTimer::singleShot(kSplitSettleMs, this, [this] { publishMainSplit(); });
+            }
             m_clients.removeAt(i);
             updateLineOutCapture();
 
@@ -1758,6 +1763,10 @@ void TciServer::onTextMessage(const QString& msg)
             }
             resetClientRx(client);
             client.audioEnabled = true;
+            if (client.audioReceiver != requestedReceiver) {
+                // mainVfoB() depends on the declared receivers.
+                QTimer::singleShot(kSplitSettleMs, this, [this] { publishMainSplit(); });
+            }
             client.audioReceiver = requestedReceiver;
             qCDebug(lcCat) << "TCI: audio started"
                            << "receiver=" << client.audioReceiver
@@ -1785,6 +1794,9 @@ void TciServer::onTextMessage(const QString& msg)
         if (trimmed.startsWith("audio_stop")) {
             resetClientRx(client);
             client.audioEnabled = false;
+            if (client.audioReceiver >= 0) {
+                QTimer::singleShot(kSplitSettleMs, this, [this] { publishMainSplit(); });
+            }
             client.audioReceiver = -1;
             // Release DAX if no other clients still want audio
             bool anyAudio = false;
@@ -2147,6 +2159,11 @@ void TciServer::setCenterLockHandlers(std::function<void(int, bool)> set,
     for (auto& cs : m_clients) {
         if (cs.protocol) cs.protocol->setCenterLockQuery(m_centerLockQuery);
     }
+}
+
+void TciServer::setGuiSplitPairQuery(std::function<bool(int, int)> query)
+{
+    m_guiSplitPairQuery = std::move(query);
 }
 
 SliceModel* TciServer::sliceForTrx(int trx) const
@@ -2904,6 +2921,12 @@ void TciServer::handleSplitRequest(TciClient* client, const TciProtocol::SplitRe
         }
         m_routingState.setSplitRequested(false);
         return;
+    }
+
+    if (changed) {
+        // publishMainSplit() is silent while another receiver's request is
+        // held, so catch up on trx 0 once the request ends.
+        QTimer::singleShot(kSplitSettleMs, this, [this] { publishMainSplit(); });
     }
 
     // A steady false is WSJT-X's compatibility sequence. It must not discard
@@ -3958,10 +3981,49 @@ void TciServer::broadcastSliceFrequencies(SliceModel* slice)
             const int rxTrx = m_trxMap.trxForSlice(m_model, rxSlice);
             broadcast(QStringLiteral("vfo:%1,1,%2;").arg(rxTrx).arg(vfoHz));
         }
-    } else if (slice->isTxSlice() && slice != sliceForTrx(0)) {
-        // GUI split: the TX slice is trx 0's VFO B.
+    } else if (slice == mainVfoB()) {
         broadcast(QStringLiteral("vfo:0,1,%1;").arg(vfoHz));
     }
+}
+
+bool TciServer::splitRequestedForMain() const
+{
+    const SliceModel* main = sliceForTrx(0);
+    return main && m_routingState.splitRequested()
+        && m_routingState.rxSliceId() == main->sliceId();
+}
+
+SliceModel* TciServer::mainVfoB() const
+{
+    SliceModel* main = sliceForTrx(0);
+    SliceModel* tx = m_model ? m_model->txSlice() : nullptr;
+    if (!main || !tx || tx == main) {
+        return nullptr;
+    }
+    const bool requested = splitRequestedForMain();
+    if (requested && tx->sliceId() == m_routingState.txSliceId()) {
+        return tx;
+    }
+    // A slice some client declared as its receiver is that client's, not VFO B.
+    for (const ClientState& cs : m_clients) {
+        if (cs.socket && cs.audioReceiver >= 0
+            && sliceForTrxStrict(cs.audioReceiver) == tx) {
+            return nullptr;
+        }
+    }
+    if (requested) {
+        return tx;
+    }
+    if (m_guiSplitPairQuery) {
+        return m_guiSplitPairQuery(main->sliceId(), tx->sliceId()) ? tx : nullptr;
+    }
+    const bool samePan = !main->panId().isEmpty() && main->panId() == tx->panId();
+    return samePan && !(main->diversity() && main->isDiversityChild()) ? tx : nullptr;
+}
+
+bool TciServer::mainSplitActive() const
+{
+    return splitRequestedForMain() || mainVfoB();
 }
 
 void TciServer::publishMainSplit()
@@ -3969,9 +4031,13 @@ void TciServer::publishMainSplit()
     if (!m_model) {
         return;
     }
-    SliceModel* main = sliceForTrx(0);
-    const bool split = m_routingState.splitRequested()
-        || TciProtocol::txOnOtherSlice(m_model, main);
+    // The routing state holds one split request. While another receiver's is
+    // in it, a request trx 0 made earlier may have been displaced, so say
+    // nothing about trx 0 rather than announce a false its client did not ask for.
+    if (m_routingState.splitRequested() && !splitRequestedForMain()) {
+        return;
+    }
+    const bool split = mainSplitActive();
     // Tracked with no clients too, so the init burst and this baseline agree.
     const int v = split ? 1 : 0;
     if (m_announcedSplit == v) {
@@ -3982,7 +4048,7 @@ void TciServer::publishMainSplit()
         return;
     }
     broadcast(QStringLiteral("split_enable:0,%1;").arg(split ? "true" : "false"));
-    if (SliceModel* tx = m_model->txSlice(); split && tx && tx != main) {
+    if (const SliceModel* tx = mainVfoB()) {
         const long long txHz = TciProtocol::mhzToHz(tx->frequency());
         if (txHz > 0) {
             broadcast(QStringLiteral("vfo:0,1,%1;").arg(txHz));
@@ -4026,6 +4092,8 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
     connect(slice, &SliceModel::panIdChanged, this, [this, slice](const QString&) {
         broadcastSliceFrequencies(slice);
         broadcastTxPermission(slice);
+        // Moving a slice between pans can start or end a same-pan split.
+        QTimer::singleShot(kSplitSettleMs, this, [this] { publishMainSplit(); });
     });
 
     connect(slice, &SliceModel::modeChanged, this, [this, slice](const QString& mode) {

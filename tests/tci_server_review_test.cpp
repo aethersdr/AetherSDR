@@ -4155,7 +4155,193 @@ public:
         return ok;
     }
 
-    // Split made in the GUI (another slice holds TX) is reported as
+    // A Flex has one TX slice for the whole radio, so TX on another slice is
+    // trx 0's split only when the GUI pairs them or a client asked for it.
+    // An independent receiver transmitting must reach trx 0 clients as neither
+    // split_enable:0,true nor vfo:0,1 (#8213, crashed JTDX).
+    static bool independentTxIsNotMainSplit()
+    {
+        bool ok = true;
+        const auto expect = [&ok](bool cond, const char* what) {
+            if (!cond) {
+                std::printf("      %s\n", what);
+                ok = false;
+            }
+        };
+
+        // Two slices with TX on slice 0, and one connected client per receiver.
+        struct Rig {
+            RadioModel model;
+            TciClient sock0;
+            TciClient sock1;
+            TciServer server{&model};
+            TciProtocol protocol{&model, &server.m_routingState, &server.m_trxMap};
+            QStringList sent;
+            SliceModel* s0{nullptr};
+            SliceModel* s1{nullptr};
+
+            Rig(const QString& pan0, const QString& pan1)
+            {
+                for (TciClient* sock : {&sock0, &sock1}) {
+                    TciServer::ClientState cs;
+                    cs.socket = sock;
+                    server.m_clients.append(cs);
+                }
+                QString err;
+                model.automationApplySliceFixture(0, QStringLiteral("A"), &err);
+                model.automationApplySliceFixture(1, QStringLiteral("B"), &err);
+                s0 = model.slice(0);
+                s1 = model.slice(1);
+                if (!s0 || !s1) {
+                    return;
+                }
+                protocol.setMainSplitQuery([this] { return server.mainSplitActive(); });
+                SliceDelta d;
+                d.panId = pan0;
+                d.frequency = 7.074;
+                d.txSlice = true;
+                s0->applyChanges(d);
+                d.panId = pan1;
+                d.frequency = 3.573;
+                d.txSlice = false;
+                s1->applyChanges(d);
+                server.wireSlice(0, s0);
+                server.wireSlice(1, s1);
+                server.publishMainSplit();
+                QObject::connect(&server, &TciServer::tciMessage, &server,
+                    [this](const QString& dir, const QString& msg) {
+                        if (dir == QLatin1String("tx")) {
+                            sent << msg.trimmed();
+                        }
+                    });
+            }
+            bool valid() const { return s0 && s1; }
+            // Move TX, settle, then retune the TX slice while it holds TX.
+            void transmitOn(SliceModel* to)
+            {
+                sent.clear();
+                SliceDelta off;
+                off.txSlice = false;
+                (to == s0 ? s1 : s0)->applyChanges(off);
+                SliceDelta on;
+                on.txSlice = true;
+                to->applyChanges(on);
+                server.publishMainSplit();
+                SliceDelta tune;
+                tune.frequency = to->frequency() + 0.001;
+                to->applyChanges(tune);
+            }
+            bool sentVfoB() const
+            {
+                for (const QString& m : sent) {
+                    if (m.startsWith(QLatin1String("vfo:0,1,"))) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            bool sentSplit() const
+            {
+                return sent.contains(QStringLiteral("split_enable:0,true;"));
+            }
+            bool reportsSplit()
+            {
+                const bool get = protocol.handleCommand(QStringLiteral("split_enable:0"))
+                    == QStringLiteral("split_enable:0,true;");
+                const bool burst = protocol.generateInitBurst()
+                    .contains(QStringLiteral("split_enable:0,true;"));
+                if (get != burst) {
+                    std::printf("      GET and init burst disagree\n");
+                }
+                return get || burst;
+            }
+        };
+        const QString panA = QStringLiteral("0x40000000");
+        const QString panB = QStringLiteral("0x40000001");
+
+        // The reported setup, with and without the receivers declared.
+        for (const bool declared : {true, false}) {
+            Rig rig(panA, panB);
+            if (!rig.valid()) {
+                std::printf("      slice fixture failed\n");
+                return false;
+            }
+            if (declared) {
+                rig.server.m_clients[0].audioReceiver = 0;
+                rig.server.m_clients[1].audioReceiver = 1;
+            }
+            rig.transmitOn(rig.s1);
+            expect(!rig.sentSplit() && !rig.sentVfoB(),
+                   "TX on another pan's receiver announced as trx 0 split");
+            expect(rig.sent.contains(QStringLiteral("vfo:1,0,3574000;")),
+                   "the other receiver's own VFO A was not broadcast");
+            expect(!rig.reportsSplit(), "TX on another pan reported as trx 0 split");
+        }
+
+        {   // Two clients on one pan: the TX slice is the other one's receiver.
+            Rig rig(panA, panA);
+            rig.server.m_clients[1].audioReceiver = 1;
+            rig.transmitOn(rig.s1);
+            expect(!rig.sentSplit() && !rig.sentVfoB() && !rig.reportsSplit(),
+                   "another client's receiver on the same pan taken as VFO B");
+        }
+
+        {   // Same pan, nobody operates the TX slice: a real split.
+            Rig rig(panA, panA);
+            rig.transmitOn(rig.s1);
+            expect(rig.sentSplit() && rig.sentVfoB() && rig.reportsSplit(),
+                   "same-pan split not reported");
+            rig.transmitOn(rig.s0);
+            expect(rig.sent.contains(QStringLiteral("split_enable:0,false;"))
+                       && !rig.reportsSplit(),
+                   "end of same-pan split not reported");
+        }
+
+        {   // SPLIT opened the TX slice on its own pan (#7669): the GUI knows.
+            Rig rig(panA, panB);
+            rig.server.setGuiSplitPairQuery([](int rx, int tx) { return rx == 0 && tx == 1; });
+            rig.transmitOn(rig.s1);
+            expect(rig.sentSplit() && rig.sentVfoB() && rig.reportsSplit(),
+                   "split on a pan of its own not reported");
+        }
+
+        {   // The GUI's answer wins over the same-pan guess.
+            Rig rig(panA, panA);
+            rig.server.setGuiSplitPairQuery([](int, int) { return false; });
+            rig.transmitOn(rig.s1);
+            expect(!rig.sentSplit() && !rig.sentVfoB() && !rig.reportsSplit(),
+                   "split reported although the GUI shows no pair");
+        }
+
+        {   // Split requested for trx 0: reported, wherever its TX slice is.
+            Rig rig(panA, panB);
+            rig.server.m_routingState.setSplitRequested(true);
+            rig.server.m_routingState.bindCreatedRoute(0, 1);
+            rig.transmitOn(rig.s1);
+            expect(rig.sentSplit() && rig.sentVfoB() && rig.reportsSplit(),
+                   "split requested on trx 0 not reported");
+
+            // The second client's request replaces it in the shared state:
+            // trx 0 hears neither true nor a false it did not ask for.
+            rig.server.m_routingState.bindCreatedRoute(1, 0);
+            rig.transmitOn(rig.s0);
+            expect(rig.sent.filter(QStringLiteral("split_enable:0,")).isEmpty(),
+                   "a displaced trx 0 split request was announced as ended");
+        }
+
+        {   // Split requested for trx 1 only.
+            Rig rig(panA, panB);
+            rig.server.m_routingState.setSplitRequested(true);
+            rig.server.m_routingState.bindCreatedRoute(1, 0);
+            rig.transmitOn(rig.s1);
+            expect(rig.sent.filter(QStringLiteral("split_enable:0,")).isEmpty()
+                       && !rig.sentVfoB() && !rig.reportsSplit(),
+                   "split requested on trx 1 announced on trx 0");
+        }
+        return ok;
+    }
+
+    // Split made in the GUI (trx 0 paired with the TX slice) is reported as
     // split_enable on trx 0, and GUI RIT/XIT offset changes reach clients.
     static bool guiSplitAndRitOffsetReachClients()
     {
@@ -4177,7 +4363,12 @@ public:
         }
         server.wireSlice(s0->sliceId(), s0);
         server.wireSlice(s1->sliceId(), s1);
+        SliceDelta onPan;
+        onPan.panId = QStringLiteral("0x40000000");
+        s0->applyChanges(onPan);
+        s1->applyChanges(onPan);
         TciProtocol protocol(&model, &server.m_routingState, &server.m_trxMap);
+        protocol.setMainSplitQuery([&server] { return server.mainSplitActive(); });
 
         QStringList sent;
         QObject::connect(&server, &TciServer::tciMessage,
@@ -4491,6 +4682,8 @@ int main(int argc, char** argv)
         = AetherSDR::TciServerReviewTest::rxCtunExDrivesCenterLockInverted();
     const bool guiSplit
         = AetherSDR::TciServerReviewTest::guiSplitAndRitOffsetReachClients();
+    const bool independentTx
+        = AetherSDR::TciServerReviewTest::independentTxIsNotMainSplit();
     const bool valueSeed
         = AetherSDR::TciServerReviewTest::valueRelaySeedsAfterRewire();
     const bool txSensorsNow
@@ -4606,6 +4799,8 @@ int main(int argc, char** argv)
                 rxCtunEx ? "PASS" : "FAIL");
     std::printf("%s  GUI split, RIT/XIT offsets and AGC reach clients\n",
                 guiSplit ? "PASS" : "FAIL");
+    std::printf("%s  an independent receiver's TX is not trx 0's split (#8213)\n",
+                independentTx ? "PASS" : "FAIL");
     std::printf("%s  RIT/XIT offset and AGC relays seed once after a re-wire (#2824)\n",
                 valueSeed ? "PASS" : "FAIL");
     std::printf("%s  tx_sensors follows tune\n",
@@ -4715,6 +4910,6 @@ int main(int argc, char** argv)
         && native24kPayload && fourIqStreams && sharedPanChannel
         && borrowRefused && iqRearms && iqClientScoped && txPermission && modePermission
         && chronoIdle && chronoCatchUp && daxRestored && engineDaxRestored && engineDaxNewerKept && initProtocol
-        && dsbMode && rxCtunEx && guiSplit && valueSeed && txSensorsNow && txSensorsOwn && tciSwrGated
+        && dsbMode && rxCtunEx && guiSplit && independentTx && valueSeed && txSensorsNow && txSensorsOwn && tciSwrGated
         ? 0 : 1;
 }
