@@ -2177,8 +2177,9 @@ changes, and it is not evidence for or against a build change.
     sanitizer jobs use that combination, with sanitizers on, which has not been tried. They do not run on
     PRs.
 14. **Done:** macOS built again after the V1 deletion, in CI with V2 on (§17).
-15. **Installer, AppImage and DMG sizes** (§17). Estimated for Windows; Linux and macOS are not measured.
-    The RFC also lists Flatpak, but this repository has no Flatpak build to measure.
+15. **Installer, AppImage and DMG sizes** (§17). Done for Windows and Linux, as estimates from the packed
+    program files. Still open: the macOS DMG, not measured. The RFC
+    also lists Flatpak, but this repository has no Flatpak build to measure.
 16. **Done:** the voice keyer and TCI disconnect unkeys abort instead of waiting (§9), each with a test.
 17. **Done:** the `docs/agents/backends.md` checklist, on the merge base (`8e1505013`) and the head
     (`20c9f05de`), 2026-12-26. No gate finding was added or removed in any file, and no baseline or
@@ -2426,8 +2427,25 @@ Opus patch, compiled by each platform's compiler and linker.
     more, or 9.9 MB compressed, with LZMA2 or deflate. Against v26.12.4 that is about 8% on the
     installer (130.4 MB) and 6% on the portable zip (170.5 MB). This is an estimate from the compressed
     program file; no installer was built.
-  - **Linux and macOS:** not measured. The aarch64 AppImage also ships `aetherd`, so expect about
-    twice the growth there.
+  - **Linux:** fresh builds with the AppImage workflow's flags (GCC 16.2, stripped), `main` at
+    `7d2e49334` against the PR at `4c5239297`. Only the programs were packed, not a full AppImage, so the
+    differences count, not the totals:
+
+    | MB | `main` | V2 on | V2 off | V2 on, against `main` |
+    |---|---|---|---|---|
+    | AetherSDR | 170.98 | 181.85 | 156.04 | +10.88 |
+    | `aetherd` | 90.63 | 101.52 | 75.75 | +10.90 |
+    | squashfs (AppImage), AetherSDR | 78.34 | 88.16 | 65.45 | +9.82 |
+    | squashfs (AppImage), both | 132.69 | 152.36 | 106.87 | +19.68 |
+    | `.tar.zst`, AetherSDR | 68.87 | 78.74 | 55.97 | +9.87 |
+    | `.tar.zst`, both | 120.22 | 139.91 | 94.40 | +19.69 |
+
+    Against v26.12.4, that is about 6% on the x86_64 AppImage (160.8 MB) and 9% on the aarch64 one
+    (209.5 MB), which also ships `aetherd`. The aarch64 figure is estimated from x86_64 builds. Of
+    AetherSDR's growth, 10.73 MB is constant data, where the weights are.
+  - **V2 off** is about 14.9 MB smaller than `main` per program, uncompressed, because it has no V1
+    weights either.
+  - **macOS:** not measured.
 - **Numeric equivalence.** Upstream's `win_loss_check.sh` compares the loss figure across platforms.
   Copying that pattern would be a stronger cross-platform statement than "it compiled".
 
