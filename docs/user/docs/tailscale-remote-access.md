@@ -595,7 +595,8 @@ about a fifth of one core and around 34 MB of memory.
   broadcast isn't arriving; check the computer's firewall and that it is on the
   radio's network, or use **Connect by IP** with the radio's LAN address. When
   you leave the station, the entry changes to the tailnet address within a few
-  seconds.
+  seconds. To go over the tailnet while the broadcast is heard, use **Connect
+  by IP** with the tailnet address.
 - **The discovery helper says it was refused**: its window gives the reason.
   - **The radio's announcement is off** or **this device isn't ticked**:
     change the **Radio announcement** setting, and the helper connects within

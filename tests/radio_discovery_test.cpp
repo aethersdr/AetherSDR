@@ -173,8 +173,10 @@ int main(int argc, char** argv)
             Test::announce(h.discovery, tailnet, t0 + 13'999);
             report("LAN silent for under 5 s: still the LAN address",
                    h.address() == QLatin1String(lan));
-            Test::sweep(h.discovery, t0 + 14'000);
-            Test::announce(h.discovery, tailnet, t0 + 14'000);
+            // More than 5 s after the last LAN announcement, so only the withheld
+            // tailnet copies can be keeping the radio listed.
+            Test::sweep(h.discovery, t0 + 14'001);
+            Test::announce(h.discovery, tailnet, t0 + 14'001);
             report("LAN silent for 5 s: the tailnet address takes over",
                    h.address() == QLatin1String(tailnet));
             report("the switch never drops the radio from the list",
@@ -210,6 +212,8 @@ int main(int argc, char** argv)
             Test::announce(h.discovery, tailnet, t0);
             Test::sweep(h.discovery, t0 + 6'000);
             report("a radio that was only held is not reported lost", h.events.isEmpty());
+            Test::announce(h.discovery, tailnet, t0 + 7'000);
+            report("a held radio that went silent is held afresh", h.events.isEmpty());
         }
         {
             Heard h;
