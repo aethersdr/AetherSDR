@@ -247,8 +247,9 @@ public:
     bool bindToConnectedRadio();
 
     // The drive ceiling to hand the radio: passiveAmpDriveCeiling() while the
-    // amplifier is listed, in line, limiting drive and no other radio is
-    // connected; otherwise empty. With invalid limits the last valid ceiling
+    // amplifier is listed, in line, limiting drive and tied to a radio that is
+    // connected or not yet known (no radio connected); otherwise empty, so an
+    // untied amplifier, or one tied to another radio, never limits drive. With invalid limits the last valid ceiling
     // stays held (driveCeilingHeld()), also after a restart, since lifting it
     // would raise drive.
     const TransmitDriveCeiling& driveCeiling() const { return m_driveCeiling; }

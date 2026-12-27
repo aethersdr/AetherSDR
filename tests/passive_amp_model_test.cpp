@@ -810,6 +810,25 @@ void driveCeilingApplies()
     report("lift: amplifier removed from Peripherals", model.driveCeiling().isEmpty());
     model.setPresent(true);
 
+    {
+        // Untied (#8137: connecting a radio never ties it): no cap, with no
+        // radio, with a radio connected later, until the user ties it.
+        PassiveAmpModel untied;
+        untied.setConfig(referenceConfig());
+        untied.setPresent(true);
+        untied.setTxFrequencyMhz(7.1);
+        report("untied: listed and in line, no radio: no cap",
+               untied.config().radio.isEmpty() && untied.driveCeiling().isEmpty()
+               && !untied.driveLimitApplies());
+        untied.setConnectedRadio(hl2Radio());
+        report("untied: a radio connected later: still untied, no cap",
+               untied.config().radio.isEmpty() && untied.driveCeiling().isEmpty()
+               && !untied.driveLimitWattsNow());
+        untied.bindToConnectedRadio();
+        report("untied: Use with the connected radio brings the cap",
+               untied.driveCeiling() == full);
+    }
+
     PassiveAmpConfig bad = model.config();
     bad.maxInputWatts = 0.0;
     model.setConfig(bad);
@@ -892,6 +911,32 @@ void heldCeilingSurvivesRestart()
     PeripheralSettings::setVisibleDeviceIds({});
 }
 
+// Settings that name no radio, loaded at start, then a radio connects: the
+// amplifier stays untied and does not cap drive.
+void untiedSettingsDoNotCap()
+{
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+    PeripheralSettings::setVisibleDeviceIds({QLatin1String(PassiveAmpModel::kPeripheralId)});
+    PassiveAmpConfig saved = referenceConfig();
+    PeripheralSettings::setDeviceObject(QLatin1String(PassiveAmpModel::kSettingsGroup),
+                                        saved.toJson());
+    PassiveAmpModel model;
+    QSignalSpy spy(&model, &PassiveAmpModel::driveCeilingChanged);
+    model.loadFromSettings();
+    model.setTxFrequencyMhz(7.1);
+    report("untied load: listed, in line, Limit drive on, no radio named: no cap",
+           model.present() && model.config().inLine && model.config().limitDrive
+           && model.config().radio.isEmpty() && model.driveCeiling().isEmpty());
+    model.setConnectedRadio(hl2Radio());
+    report("untied load: then a radio connects: not tied, no cap, nothing signalled",
+           model.config().radio.isEmpty() && model.driveCeiling().isEmpty()
+           && !model.driveLimitWattsNow() && spy.count() == 0);
+    report("untied load: tying it brings the cap",
+           model.bindToConnectedRadio() && !model.driveCeiling().isEmpty() && spy.count() == 1);
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+    PeripheralSettings::setVisibleDeviceIds({});
+}
+
 void limitDriveSetting()
 {
     report("setting: Limit drive is on by default", PassiveAmpConfig{}.limitDrive);
@@ -946,6 +991,7 @@ int main(int argc, char** argv)
     driveCeilingTable();
     driveCeilingApplies();
     heldCeilingSurvivesRestart();
+    untiedSettingsDoNotCap();
     limitDriveSetting();
 
     std::printf("\n%s (%d failed)\n", g_failed == 0 ? "ALL PASSED" : "FAILED", g_failed);

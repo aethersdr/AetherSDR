@@ -706,6 +706,11 @@ input**.
   untick **Limit drive**, remove the amplifier, or connect a radio other than
   the one it is set up for. With another radio connected the applet says so
   and names the radio the amplifier is set up for.
+- An amplifier tied to no radio does not limit drive, and connecting a radio
+  does not tie it: the applet says **Drive not limited: not tied to a
+  radio** until you choose **Use with the connected radio**. Tied to a radio
+  that is not connected yet, the limit is held until the connected radio is
+  known.
 - While a figure on the Peripherals page is not valid, the last valid limit
   stays in force rather than lifting, also after AetherSDR restarts: the
   page keeps your edited figures, and the last valid ones are saved beside

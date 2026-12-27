@@ -850,6 +850,21 @@ void driveLimitUi()
     model.setPresent(true);
     model.setTxFrequencyMhz(7.1);
 
+    {
+        PassiveAmpApplet untiedApplet;
+        untiedApplet.setModel(&model);
+        QLabel* untiedLine = label(&untiedApplet, "passiveAmpDriveLimit");
+        report("applet: untied: drive not limited, and why",
+               model.driveCeiling().isEmpty() && untiedLine
+               && untiedLine->text() == QStringLiteral("Drive not limited: not tied to a radio"),
+               untiedLine ? untiedLine->text().toStdString() : std::string());
+    }
+    // Tied to the HL2, which then disconnects: "no radio yet" below.
+    model.setConnectedRadio({QStringLiteral("hl2"), QStringLiteral("00:1C:C0:00:00:01"),
+                             QStringLiteral("HL2")});
+    model.bindToConnectedRadio();
+    model.setConnectedRadio({});
+
     PassiveAmpSettingsWidget form(&model, {});
     QCheckBox* limit = form.limitDriveCheck();
     report("form: Limit drive is ticked by default",

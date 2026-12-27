@@ -199,6 +199,13 @@ void PassiveAmpApplet::refreshDriveLimit()
         setLabelDetail(m_limitLabel, QString());
         return;
     }
+    if (config.radio.isEmpty()) {
+        setLabelText(m_limitLabel, tr("Drive not limited: not tied to a radio"));
+        setLabelDetail(m_limitLabel, tr(
+            "The limit applies only to the radio the amplifier is tied to. Choose Use with "
+            "the connected radio on the Peripherals page."));
+        return;
+    }
     if (m_model->otherRadioConnected()) {
         setLabelText(m_limitLabel, tr("Drive not limited: set up for %1, not the connected radio")
                                        .arg(config.radio.name.isEmpty() ? tr("another radio")

@@ -575,7 +575,12 @@ void PassiveAmpModel::bindIfUnbound()
 
 bool PassiveAmpModel::driveLimitApplies() const
 {
-    return m_present && m_config.inLine && m_config.limitDrive && !otherRadioConnected();
+    // Only an amplifier tied to a radio limits drive: untied, it is no radio's
+    // and connecting one does not tie it (#8137). Tied and no radio connected
+    // yet, the limit is held so the backend has it before the link comes up;
+    // it lifts once the connected radio turns out to be another one.
+    return m_present && m_config.inLine && m_config.limitDrive && !m_config.radio.isEmpty()
+        && !otherRadioConnected();
 }
 
 std::optional<double> PassiveAmpModel::driveLimitWattsNow() const
