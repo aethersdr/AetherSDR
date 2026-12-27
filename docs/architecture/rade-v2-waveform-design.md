@@ -2060,8 +2060,9 @@ changes, and it is not evidence for or against a build change.
 9. **A `RAD2` screenshot** for the user guide. The page had one of V1's badge, now removed.
 10. **The no-data message (§9.6), the part still open:** its Tailscale wording, and its behaviour around
     transmit, on a radio. The message itself is done, and tried on a radio in receive.
-11. **DAX and TCI on a `RAD2` slice** (§16 Q8). Receive is done (§10.29) and in the user guide.
-    Transmit from a TCI client is still open.
+11. **DAX and TCI on a `RAD2` slice** (§16 Q8). Receive is measured with test tones
+    (§10.29) and in the user guide; speech from a real station is not checked yet. Transmit from a TCI
+    client is still open.
 12. **`RAD2` in other programs and in the filter presets, on a radio.** The CAT, TCI and memory mode
     tables (§10.4) and the `RAD2` filter presets (§10.3 item 7) are done and tested without a radio.
     The presets have not been tried in the running app either.
@@ -2198,8 +2199,9 @@ Numbered as cited from the code; closed questions keep their numbers.
 7. **FreeDV Reporter.** Closed: the implementation PR reports `RAD2`, since V2 replaces V1 (§9.3).
 8. **DAX and TCI on a `RAD2` slice.** The RFC ruling wants this measured before the PR leaves draft, with
    the result in the user guide.
-   - **Receive: closed.** Both carry the audio returned to the radio, so decoded speech and not the
-     modem signal (§10.29).
+   - **Receive: measured with test tones.** The radio's DAX stream carries the audio returned to the
+     radio, not the band, and a TCI client gets silence while nothing is decoded (§10.29). Speech from a
+     real station has not been checked yet.
    - **Transmit: open.** A TCI key that names the client's own audio as its source
      (`trx:…,true,tci`) does not work correctly on a `RAD2` slice. The fix has not been decided.
 9. **V1 and V2 in one build.** Closed: not planned. V2 replaces V1, following FreeDV 3.0.0. The
