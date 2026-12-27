@@ -2712,6 +2712,14 @@ target_include_directories(hl2_cw_bfo_test PRIVATE src)
 target_link_libraries(hl2_cw_bfo_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME hl2_cw_bfo_test COMMAND hl2_cw_bfo_test)
 
+# RTTY receive geometry (#8169): the backend's own mode, filter and shift pushes
+# drive a real Hl2RxDsp; mark, space, a Mark change and 850 Hz shift are counted
+# in its audio. Restore of RTTY and of a receiver's Mark and Shift as well.
+add_executable(hl2_rtty_receive_test tests/hl2_rtty_receive_test.cpp)
+target_include_directories(hl2_rtty_receive_test PRIVATE src tests)
+target_link_libraries(hl2_rtty_receive_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME hl2_rtty_receive_test COMMAND hl2_rtty_receive_test)
+
 add_executable(hl2_notch_seed_test tests/hl2_notch_seed_test.cpp)
 target_include_directories(hl2_notch_seed_test PRIVATE src)
 target_link_libraries(hl2_notch_seed_test PRIVATE aethercore Qt6::Core Qt6::Test)
@@ -7013,6 +7021,18 @@ add_executable(eibi_client_test
 target_include_directories(eibi_client_test PRIVATE src)
 target_link_libraries(eibi_client_test PRIVATE Qt6::Core Qt6::Network Qt6::Test aethercore)
 add_test(NAME eibi_client_test COMMAND eibi_client_test)
+
+# Binds ephemeral loopback TCP and WebSocket listeners for the feed tests.
+# A failed listen returns immediately through QVERIFY.
+add_executable(spot_feed_silence_test
+    tests/spot_feed_silence_test.cpp
+)
+target_include_directories(spot_feed_silence_test PRIVATE src)
+target_link_libraries(spot_feed_silence_test PRIVATE
+    Qt6::Core Qt6::Network Qt6::Test aethercore)
+set_target_properties(spot_feed_silence_test PROPERTIES AUTOMOC ON)
+add_test(NAME spot_feed_silence_test COMMAND spot_feed_silence_test)
+set_tests_properties(spot_feed_silence_test PROPERTIES TIMEOUT 60)
 
 add_executable(navtex_model_test
     tests/navtex_model_test.cpp
@@ -14131,6 +14151,7 @@ set(AETHER_SETTINGS_CONSUMERS
     passive_amp_model_test
     passive_amp_gui_test
     passive_amp_peripherals_test
+    spot_feed_silence_test
     hl2_codec_mic_test
     adaptive_throttle_echo_order_test
     dsp_advanced_parameters_test
@@ -14318,6 +14339,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_tx_mode_reconnect_test
     hl2_persist_two_radios_test
     hl2_rit_xit_test
+    hl2_rtty_receive_test
     hl2_tx_route_test
     hl2_rx_gain_during_tx_test
     independent_tx_antenna_test
