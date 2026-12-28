@@ -280,7 +280,8 @@ the main one.
 device did not keep. Settings cannot change while a port is transmitting: if one
 starts during Apply, the remaining changes are not sent. A network change goes
 last, once the others are read back. If you close the window during Apply, it
-closes when Apply is done, or stays open to show a problem.
+closes when Apply is done, or stays open to show a problem. Apply asks before it
+removes output groups or outputs, or changes network settings.
 
 After you change the remote access code, enter the new code on the Peripherals
 page too, or the next remote connection is refused.
@@ -298,7 +299,8 @@ permissions, bands, output groups and outputs.
   applied are not included.
 - **Import…** fills in the pages. Nothing is sent until you click **Apply**.
   Output groups and outputs on the device that the file does not list are cleared
-  from **In use**, so **Apply** removes them; the window says how many.
+  from **In use**, so **Apply** removes them. The window says how many, and
+  **Apply** asks first.
 - Import leaves these unchanged: device name, in-band port, band protection,
   radio ports, stacking, network settings, the remote access code and hotkeys.
   The file holds antenna hotkeys but not output hotkeys.

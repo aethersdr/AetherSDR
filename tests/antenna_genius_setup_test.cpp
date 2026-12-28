@@ -208,6 +208,27 @@ void testPure()
     CHECK(Dialog::setCommand("output 1", {{"hotkey", "0A1F"}}, {{"hotkey", "a1f"}}).isEmpty());
 }
 
+// Answer the next question with its confirm button, after `before`.
+void confirmNext(QWidget& dialog, const std::function<void()>& before = {})
+{
+    QTimer::singleShot(0, &dialog, [&dialog, before]() {
+        if (before) {
+            before();
+        }
+        auto* box = dialog.findChild<CanonMessageBox*>();
+        CHECK(box);
+        if (!box) return;
+        for (auto* button : box->findChildren<QPushButton*>()) {
+            if (!button->text().isEmpty() && button->text() != "Cancel") {
+                button->click();
+                return;
+            }
+        }
+        CHECK(false);
+        box->reject();
+    });
+}
+
 // A window on a fresh device, read once.
 struct Fixture {
     AntennaGeniusModel model;
@@ -228,25 +249,9 @@ struct Fixture {
         find<QTableWidget>("agSetupAntennas")->item(row, 0)->setText(name);
     }
     void apply() const { find<QPushButton>("agSetupApply")->click(); }
-    // Answer the next question with its confirm button, after `before`.
-    void confirmNext(std::function<void()> before = {}) const
+    void confirmNext(const std::function<void()>& before = {}) const
     {
-        QTimer::singleShot(0, dialog.data(), [this, before]() {
-            if (before) {
-                before();
-            }
-            auto* box = dialog->findChild<CanonMessageBox*>();
-            CHECK(box);
-            if (!box) return;
-            for (auto* button : box->findChildren<QPushButton*>()) {
-                if (!button->text().isEmpty() && button->text() != "Cancel") {
-                    button->click();
-                    return;
-                }
-            }
-            CHECK(false);
-            box->reject();
-        });
+        ::confirmNext(*dialog, before);
     }
     int count(const QString& read) const { return static_cast<int>(device.reads.count(read)); }
 };
@@ -625,6 +630,7 @@ void testSettingsFile()
     chooseFile(dialog, "agSetupImport", path);
     CHECK(device.writes.isEmpty() && apply->isEnabled());
     CHECK(status(dialog).contains("groups: 1, outputs: 1"));
+    confirmNext(dialog);
     apply->click();
     CHECK(settle(dialog));
     CHECK(device.writes == QStringList({
@@ -663,6 +669,102 @@ void testSettingsFile()
     CHECK(settle(dialog));
     dialog.findChild<QPushButton*>("agSetupExport")->click();
     CHECK(status(dialog).contains("Could not read group list"));
+}
+
+const char* const kOneOutput =
+    "{\"OutputGroups\":[{\"Index\":1,\"Name\":\"Old\",\"Mode\":1,\"Antenna\":1,\"AntennaItem\":null,"
+    "\"Bands\":0,\"AllowNone\":true,\"Outputs\":[{\"Index\":1,\"Name\":\"Renamed\","
+    "\"Mask\":[0,0,0,0],\"State\":[1,0,0,0],\"ToggleRX\":false}]}]}";
+
+void addOutputs(FakeDevice& device)
+{
+    device.add("group 1 in_use=1 name=Old mode=ANT antenna=1 allow_none=1");
+    device.add("group 2 in_use=1 name=Gone mode=BAND bands=0002 allow_none=1");
+    device.add("output 1 in_use=1 group=1 name=Amp mask=00 state=01 hotkey=6007B trx=0");
+    device.add("output 2 in_use=1 group=2 name=Fan mask=00 state=02 hotkey=0 trx=0");
+}
+
+void testRefusedImportKeepsTheDraft()
+{
+    QTemporaryDir directory;
+    const QString path = directory.filePath("in.json");
+    Fixture f;
+    f.open();
+    f.rename(0, "Mine");
+    writeFile(path, "{\"Antennas\":["
+                    "{\"Index\":1,\"Name\":\"   \",\"TX\":0,\"RX\":1,\"Inband\":0,\"Hotkey\":0},"
+                    "{\"Index\":2,\"Name\":\"Other\",\"TX\":0,\"RX\":1,\"Inband\":0,\"Hotkey\":0}]}");
+    chooseFile(*f.dialog, "agSetupImport", path);
+    auto* antennas = f.find<QTableWidget>("agSetupAntennas");
+    CHECK(status(*f.dialog).contains("Nothing imported") && status(*f.dialog).contains("antenna 1"));
+    CHECK(antennas->item(0, 0)->text() == "Mine" && antennas->item(1, 0)->text() == "Antenna 2");
+    CHECK(f.device.writes.isEmpty());
+}
+
+void testImportKeepsAnEditedHotkey()
+{
+    QTemporaryDir directory;
+    const QString path = directory.filePath("in.json");
+    writeFile(path, kOneOutput);
+    Fixture f;
+    addOutputs(f.device);
+    f.open();
+    auto* outputs = f.find<QTableWidget>("agSetupOutputs");
+    outputs->item(0, 4)->setText("6007C");
+    chooseFile(*f.dialog, "agSetupImport", path);
+    CHECK(outputs->item(0, 1)->text() == "Renamed" && outputs->item(0, 4)->text() == "6007C");
+}
+
+void testRemovalIsShownAndConfirmed()
+{
+    QTemporaryDir directory;
+    const QString path = directory.filePath("in.json");
+    writeFile(path, kOneOutput);
+    const QString removal = QStringLiteral("remove output groups: 1, outputs: 1");
+    Fixture f;
+    addOutputs(f.device);
+    f.open();
+
+    // Still shown after another edit, and after an error is corrected.
+    f.find<QCheckBox>("agSetupDhcp")->setChecked(false);
+    f.find<QLineEdit>("agSetupAddress")->setText("bad");
+    chooseFile(*f.dialog, "agSetupImport", path);
+    CHECK(status(*f.dialog).contains("IPv4"));
+    f.find<QCheckBox>("agSetupDhcp")->setChecked(true);
+    CHECK(status(*f.dialog).contains(removal));
+    f.rename(0, "One");
+    CHECK(status(*f.dialog).contains(removal));
+    CHECK(f.find<QLabel>("agSetupStatus")->property("tone").toString() == "warning");
+
+    // Cancel sends nothing and keeps the edits.
+    bool asked = false;
+    QTimer::singleShot(0, f.dialog.data(), [&]() {
+        auto* box = f.dialog->findChild<CanonMessageBox*>();
+        CHECK(box);
+        if (box) {
+            asked = true;
+            box->reject();
+        }
+    });
+    f.apply();
+    QTest::qWait(20);
+    CHECK(asked && f.device.writes.isEmpty());
+    CHECK(f.find<QTableWidget>("agSetupAntennas")->item(0, 0)->text() == "One");
+
+    f.confirmNext();
+    f.apply();
+    CHECK(settle(*f.dialog));
+    CHECK(f.device.writes.size() == 4 && f.device.writes.filter("in_use=0").size() == 2);
+    CHECK(status(*f.dialog) == "Settings applied and read back.");
+
+    // Clearing "In use" by hand asks as well.
+    f.device.writes.clear();
+    f.find<QTableWidget>("agSetupOutputs")->item(0, 0)->setCheckState(Qt::Unchecked);
+    CHECK(status(*f.dialog).contains("remove output groups: 0, outputs: 1"));
+    f.confirmNext();
+    f.apply();
+    CHECK(settle(*f.dialog));
+    CHECK(f.device.writes.size() == 1);
 }
 
 void testAutoModeNamesItsSource()
@@ -706,6 +808,9 @@ int main(int argc, char** argv)
     testWhatTheDeviceReports();
     testCloseDuringApply();
     testSettingsFile();
+    testRefusedImportKeepsTheDraft();
+    testImportKeepsAnEditedHotkey();
+    testRemovalIsShownAndConfirmed();
     testAutoModeNamesItsSource();
     testLostLinkAnswersRequests();
     if (failures == 0) {

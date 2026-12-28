@@ -1312,6 +1312,26 @@ QList<AntennaGeniusSetupDialog::Change> AntennaGeniusSetupDialog::pendingChanges
     return changes;
 }
 
+QString AntennaGeniusSetupDialog::removalText(const QList<Change>& changes) const
+{
+    int groups = 0;
+    int outputs = 0;
+    const QString inUse = QStringLiteral("in_use");
+    for (const Change& change : changes) {
+        if (change.wanted.value(inUse) != QLatin1String("0")
+            || m_device.value(change.key).value(inUse) != QLatin1String("1")) {
+            continue;
+        }
+        if (change.key.startsWith(QLatin1String("group "))) {
+            ++groups;
+        } else if (change.key.startsWith(QLatin1String("output "))) {
+            ++outputs;
+        }
+    }
+    return groups + outputs == 0 ? QString()
+        : tr("Apply will remove output groups: %1, outputs: %2.").arg(groups).arg(outputs);
+}
+
 void AntennaGeniusSetupDialog::updateState()
 {
     if (m_populating) {
@@ -1321,7 +1341,8 @@ void AntennaGeniusSetupDialog::updateState()
     m_tabs->setEnabled(ready);
     m_reload->setEnabled(!m_busy && m_model && m_model->isConnected());
     QString error;
-    const qsizetype changes = ready ? pendingChanges(&error).size() : 0;
+    const QList<Change> pending = ready ? pendingChanges(&error) : QList<Change>();
+    const qsizetype changes = pending.size();
     m_apply->setEnabled(changes > 0 && error.isEmpty());
     m_apply->setAccessibleDescription(m_apply->isEnabled() ? QString()
         : !error.isEmpty() ? error : tr("There are no changes to apply."));
@@ -1344,7 +1365,12 @@ void AntennaGeniusSetupDialog::updateState()
     if (ready && !error.isEmpty()) {
         setStatus(error, true);
     } else if (changes > 0) {
-        setStatus(tr("%n setting(s) changed, not applied.", nullptr, static_cast<int>(changes)));
+        const QString removal = removalText(pending);
+        QString message = tr("%n setting(s) changed, not applied.", nullptr, static_cast<int>(changes));
+        if (!removal.isEmpty()) {
+            message += QLatin1Char(' ') + removal;
+        }
+        setStatus(message, !removal.isEmpty());
     }
 }
 
@@ -1534,33 +1560,34 @@ void AntennaGeniusSetupDialog::showImported(const AntennaGeniusSettingsFile::Con
         }
     }
 
+    // The file has no output hotkeys; those shown, edited or not, stay.
+    QMap<int, QString> hotkeys;
+    for (int row = 0; row < m_outputs->rowCount(); ++row) {
+        hotkeys.insert(m_outputs->item(row, 0)->data(Qt::UserRole).toInt(), cellText(m_outputs, row, 4));
+    }
     // The file lists every group and output, so one it lacks is to be removed.
-    const auto merged = [this, &contents](const QString& object, int* removed) {
+    const auto merged = [this, &contents, &hotkeys](const QString& object) {
         QMap<int, Fields> rows;
         for (const int id : idsOf(m_device, object)) {
             Fields fields = m_device.value(keyFor(object, id));
             if (!contents.records.contains(keyFor(object, id))
                 && fields.value(QStringLiteral("in_use")) == QLatin1String("1")) {
                 fields.insert(QStringLiteral("in_use"), QStringLiteral("0"));
-                ++*removed;
             }
             rows.insert(id, fields);
         }
         for (const int id : idsOf(contents.records, object)) {
             Fields fields = contents.records.value(keyFor(object, id));
             if (object == QLatin1String("output")) {
-                fields.insert(QStringLiteral("hotkey"), rows.value(id).value(QStringLiteral("hotkey"),
-                                                                             QStringLiteral("0")));
+                fields.insert(QStringLiteral("hotkey"), hotkeys.value(id, QStringLiteral("0")));
             }
             rows.insert(id, fields);
         }
         return rows;
     };
-    int removedGroups = 0;
-    int removedOutputs = 0;
     if (contents.hasGroups) {
-        const QMap<int, Fields> groups = merged(QStringLiteral("group"), &removedGroups);
-        const QMap<int, Fields> outputs = merged(QStringLiteral("output"), &removedOutputs);
+        const QMap<int, Fields> groups = merged(QStringLiteral("group"));
+        const QMap<int, Fields> outputs = merged(QStringLiteral("output"));
         m_groups->setRowCount(0);
         for (auto it = groups.cbegin(); it != groups.cend(); ++it) {
             addGroupRow(it.key(), it.value());
@@ -1574,7 +1601,8 @@ void AntennaGeniusSetupDialog::showImported(const AntennaGeniusSettingsFile::Con
     updateState();
 
     QString error;
-    const qsizetype changes = pendingChanges(&error).size();
+    const QList<Change> pending = pendingChanges(&error);
+    const qsizetype changes = pending.size();
     if (!error.isEmpty()) {
         return; // updateState() shows what to correct before Apply
     }
@@ -1582,14 +1610,14 @@ void AntennaGeniusSetupDialog::showImported(const AntennaGeniusSettingsFile::Con
         ? tr("Imported %1: %n setting(s) changed, not applied.", nullptr, static_cast<int>(changes))
               .arg(fileName)
         : tr("Imported %1: it matches the device.").arg(fileName)};
-    if (removedGroups > 0 || removedOutputs > 0) {
-        message.append(tr("Apply will remove output groups: %1, outputs: %2.")
-                           .arg(removedGroups).arg(removedOutputs));
+    const QString removal = removalText(pending);
+    if (!removal.isEmpty()) {
+        message.append(removal);
     }
     if (contents.unknownFields) {
         message.append(tr("The file also has fields AetherSDR does not know; they were ignored."));
     }
-    setStatus(message.join(QLatin1Char(' ')), removedGroups > 0 || removedOutputs > 0);
+    setStatus(message.join(QLatin1Char(' ')), !removal.isEmpty());
 }
 
 void AntennaGeniusSetupDialog::apply()
@@ -1600,6 +1628,11 @@ void AntennaGeniusSetupDialog::apply()
         || refuseWhileTransmitting()) {
         return;
     }
+    QStringList warnings;
+    const QString removal = removalText(changes);
+    if (!removal.isEmpty()) {
+        warnings.append(removal + QLatin1Char(' ') + tr("To get them back, you must enter them again."));
+    }
     QString network;
     changes.removeIf([&network](const Change& change) {
         if (change.key != QLatin1String("network")) {
@@ -1608,10 +1641,13 @@ void AntennaGeniusSetupDialog::apply()
         network = change.command;
         return true;
     });
-    if (!network.isEmpty() && !confirm(tr("Change Network Settings"),
-                            tr("The Antenna Genius may reboot and come back at another address. If that "
-                               "address is wrong, you may not be able to reach it."),
-                            tr("Apply"))) {
+    if (!network.isEmpty()) {
+        warnings.append(tr("The Antenna Genius may reboot and come back at another address. If that "
+                           "address is wrong, you may not be able to reach it."));
+    }
+    if (!warnings.isEmpty()
+        && !confirm(removal.isEmpty() ? tr("Change Network Settings") : tr("Remove Outputs"),
+                    warnings.join(QStringLiteral("\n\n")), tr("Apply"))) {
         return;
     }
     m_lastWanted.clear();

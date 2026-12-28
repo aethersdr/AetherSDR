@@ -107,6 +107,8 @@ private:
 
     Records wantedRecords(QString* error) const;
     QList<Change> pendingChanges(QString* error) const;
+    // What `changes` take out of use on the device; empty if nothing.
+    QString removalText(const QList<Change>& changes) const;
     void updateState();
     void setStatus(const QString& text, bool warning = false);
     static QString errorText(int code);

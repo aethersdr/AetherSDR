@@ -88,6 +88,12 @@ void testRead()
     CHECK(contents.records["output 2"] == File::Fields({{"in_use", "1"}, {"group", "1"}, {"name", "Out B"},
                                                         {"state", "800000010002"}, {"trx", "1"}}));
 
+    // A blank name the device already has is no change, so it can come back.
+    File::Records blank = kDevice;
+    blank["antenna 1"]["name"].clear();
+    const QByteArray exported = File::write(blank, &error);
+    CHECK(File::read(exported, blank, &error).records.size() == 9 && error.isEmpty());
+
     // A list the file does not have is left alone, not emptied.
     const File::Contents bandsOnly = File::read("{\"Bands\":[],\"Extra\":1}", kDevice, &error);
     CHECK(error.isEmpty() && !bandsOnly.hasGroups && bandsOnly.unknownFields);
@@ -174,6 +180,13 @@ void testRejects()
     // No name can end its command, start another or add a field.
     for (const char* name : {"a\\r\\nC1|reboot", "a\\nb", "a\\u0000b", "a\\tb", "a|b", "a tx=FFFF",
                              "a\\u2028b", "a\\u202eb", "a\\u0085b", "\\ud800"}) {
+        CHECK(changed("Hex beam", name));
+        CHECK(changed("160m", name));
+        CHECK(changed("Grp A", name));
+        CHECK(changed("Out A", name));
+    }
+    // Apply would refuse a blank name, so the file is refused first.
+    for (const char* name : {"", "   "}) {
         CHECK(changed("Hex beam", name));
         CHECK(changed("160m", name));
         CHECK(changed("Grp A", name));

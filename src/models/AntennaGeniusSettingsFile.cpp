@@ -142,11 +142,17 @@ AntennaGeniusSettingsFile::read(const QByteArray& json, const Records& device, Q
         }
         return value.toBool() ? QStringLiteral("1") : QStringLiteral("0");
     };
-    const auto name = [&fail](const QJsonObject& object, const QString& what) {
+    const auto name = [&fail, &device](const QJsonObject& object, const QString& what) {
         const QJsonValue value = object.value(QLatin1String("Name"));
         const QString text = value.toString();
         if (!value.isString() || text.size() > kMaxNameLength) {
             fail(tr("The name of %1 is missing or too long.").arg(what));
+            return QString();
+        }
+        // Apply refuses a blank name unless the device already has it.
+        if (text.trimmed().isEmpty()
+            && (!device.contains(what) || text != shownName(device.value(what)))) {
+            fail(tr("The name of %1 is empty.").arg(what));
             return QString();
         }
         if (!std::all_of(text.cbegin(), text.cend(), isNameCharacter)) {
