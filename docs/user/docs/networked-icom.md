@@ -222,6 +222,7 @@ For speaker audio, select **AF** in the radio's **Wi-Fi AF/IF Output** menu. Aet
 
 ### IC-9700
 
+- AetherSDR receives mono audio from the IC-9700. The **L/R** balance slider is dimmed in both the **RX** applet and the slice flag's **Audio** tab.
 - The **Mode** selector offers **USB**, **LSB**, **CW**, **CWL** (reverse CW), **AM**, **FM**, **DFM**, **DIGU** and **DIGL** for the radio.
 - Three bands with their own power ceilings (100 / 75 / 10 W).
 - CTCSS (TX and RX), DTCS, dial-lock sync, supply voltage, PA drain current, continuous compression and LAN MOD level. The **COMP** slider runs 0–100, with a numeric readout.

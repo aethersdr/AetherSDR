@@ -374,6 +374,10 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.receiveModeControl = std::nullopt;
     c.receiveFilterControl = std::nullopt;
     c.receiveAudioControl = std::nullopt;
+    using AudioField = SliceAudioRequest::Field;
+    c.sliceAudioControl = hasDualReceivers()
+        ? SliceAudioControl{{AudioField::Gain, AudioField::Mute, AudioField::Pan}}
+        : SliceAudioControl{{AudioField::Gain}};
     c.receiveAudioExport = std::nullopt;
     c.receiveAudioPlayout = m_session && m_session->rxChannels() > 0
         ? std::optional{ReceiveAudioPlayout{200, 400}} : std::nullopt;

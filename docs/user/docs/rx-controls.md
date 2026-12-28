@@ -83,7 +83,7 @@ protects the stored width while you listen.
 ### AF gain, pan and mute
 
 - **AF slider** (0–100) — slice audio volume
-- **Pan slider** (L/R) — stereo balance with a center marker
+- **Pan slider** (L/R) — stereo balance with a center marker. On an Icom with a single mono receive feed, the slider is dimmed. The tooltip and screen reader description explain why.
 - **Mute** (speaker icon):
   - **single-click** mutes or unmutes this slice;
   - **double-click** mutes or unmutes **all** your slices.
