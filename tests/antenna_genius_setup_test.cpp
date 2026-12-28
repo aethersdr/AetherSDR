@@ -442,6 +442,13 @@ void testBandColumns()
     bands->item(custom, 2)->setText("0");
     CHECK(bandHeaders(*antennas) == QStringList({"None", "80m", "60m", "40m", "20m"}));
 
+    // A standard band stays without a range: BCD selects it by number.
+    CHECK(bands->item(0, 0)->text() == "80m" || bands->item(1, 0)->text() == "80m");
+    const int row80 = bands->item(0, 0)->text() == "80m" ? 0 : 1;
+    bands->item(row80, 1)->setText("0");
+    bands->item(row80, 2)->setText("0");
+    CHECK(bandHeaders(*antennas).contains("80m"));
+
     // Without the band list every slot is shown.
     f.device.failRead = QStringLiteral("band list");
     f.find<QPushButton>("agSetupReload")->click();

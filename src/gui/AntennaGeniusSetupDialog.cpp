@@ -36,6 +36,7 @@ namespace AetherSDR {
 namespace {
 
 constexpr int kBandSlots = 16;
+constexpr int kFirstCustomBand = 12; // to 15; undefined until given a range
 constexpr int kFirstBandColumn = 1;
 constexpr int kDeviceNameLength = 16;
 constexpr const char* kSourceOff = "OFF"; // ours: auto=0 while the source is still AUTO
@@ -1088,7 +1089,8 @@ void AntennaGeniusSetupDialog::addOutputRow(int id, const Fields& fields)
 void AntennaGeniusSetupDialog::layoutBandColumns()
 {
     // "None" first, then the bands by frequency, as the Bands page has them. A
-    // band without a frequency range is not shown; its permissions are kept.
+    // custom band without a frequency range is not shown; its permissions are
+    // kept. The others stay: BCD selects them by number, whatever their range.
     struct Column { double start; int band; QString name; };
     QList<Column> bands;
     for (int row = 0; row < m_bands->rowCount(); ++row) {
@@ -1100,7 +1102,7 @@ void AntennaGeniusSetupDialog::layoutBandColumns()
             const double value = cellText(m_bands, row, column).toDouble(&ok);
             return ok ? value : stored.value(QLatin1String(field)).toDouble();
         };
-        if (frequency(2, "freq_stop") > 0.0) {
+        if (id < kFirstCustomBand || frequency(2, "freq_stop") > 0.0) {
             const QString name = cellText(m_bands, row, 0);
             bands.append({frequency(1, "freq_start"), id, name.isEmpty() ? tr("Band %1").arg(id) : name});
         }
