@@ -13,6 +13,7 @@
 #include <QRegularExpression>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <cmath>
 #include <limits>
 
 namespace AetherSDR {
@@ -20,12 +21,16 @@ namespace AetherSDR {
 // Antenna Genius uses port 9007 for both UDP discovery and TCP control.
 static constexpr quint16 kAgPort = 9007;
 // 4O3A's keep-alive: the client pings once a second, and the device closes the
-// link after 5 s without a ping.
+// link after 5 s without a ping. AetherSDR holds the device to the same limit.
 static constexpr int kKeepAliveMs = 1000;
+static constexpr int kMaxUnansweredPings = 5;
 // A ShackSwitch is not covered by that API, so it is asked less often.
 static constexpr int kShackSwitchKeepAliveMs = 30000;
 static constexpr int kSelectionStatusTimeoutMs = 5000;
 static constexpr int kPortInitRetryMs = 5000;
+static constexpr int kBandListRetryLimit = 3;
+static constexpr int kMaxSequence = 255;
+static constexpr int kBandCount = 16; // one per bit of an antenna's masks
 // A device announces itself every second. Forget one after 30 s of silence,
 // longer than the 20 s or so its documented reboot takes.
 static constexpr int kDiscoveryCheckMs = 5000;
@@ -121,6 +126,15 @@ AntennaGeniusModel::AntennaGeniusModel(QObject* parent)
         runInitSequence();
     });
 
+    m_bandListRetry = new QTimer(this);
+    m_bandListRetry->setObjectName(QStringLiteral("agBandListRetry"));
+    m_bandListRetry->setSingleShot(true);
+    m_bandListRetry->setInterval(kPortInitRetryMs);
+    connect(m_bandListRetry, &QTimer::timeout, this, [this]() {
+        if (m_connected && m_bands.isEmpty()) {
+            m_seqBandList = sendCommand("band list");
+        }
+    });
     m_portInitWatchdog = new QTimer(this);
     m_portInitWatchdog->setInterval(kPortInitRetryMs);
     connect(m_portInitWatchdog, &QTimer::timeout, this, &AntennaGeniusModel::retryInitialStatus);
@@ -657,6 +671,7 @@ void AntennaGeniusModel::processTcpBytes(const QByteArray& bytes)
 {
     // Decode whole lines only: a read can end inside a character.
     m_lineBuffer += bytes;
+    m_unansweredPings = 0; // anything heard counts
 
     // Process complete lines (terminated by \r\n or \n).
     qsizetype pos;
@@ -869,8 +884,19 @@ int AntennaGeniusModel::sendCommand(const QString& cmd)
 {
     if ((!m_tcpSocket && !m_commandWriter) || !m_connected) return -1;
 
-    int seq = m_nextSeq++;
-    if (m_nextSeq > 255) m_nextSeq = 1;
+    // A configuration request keeps its number until it is answered or times
+    // out, so that no other command's reply can be taken for its own.
+    int tries = 0;
+    while (m_configRequests.contains(m_nextSeq) && tries < kMaxSequence) {
+        m_nextSeq = m_nextSeq % kMaxSequence + 1;
+        ++tries;
+    }
+    if (tries == kMaxSequence) {
+        qCWarning(lcTuner) << "AntennaGenius: every sequence number is waiting for a reply, command not sent";
+        return -1;
+    }
+    const int seq = m_nextSeq;
+    m_nextSeq = seq % kMaxSequence + 1;
     // The number is being reused: its reply no longer answers the request that
     // had it before.
     for (int* tracked : {&m_seqAntennaList, &m_seqBandList, &m_seqPortA, &m_seqPortB, &m_seqInfo}) {
@@ -909,9 +935,6 @@ void AntennaGeniusModel::requestConfig(const QString& command, bool list,
         return;
     }
     m_pending.remove(seq);
-    if (m_configRequests.contains(seq)) {
-        finishConfigRequest(seq, kConfigNoReply); // the sequence number wrapped
-    }
     const quint64 id = ++m_nextConfigRequestId;
     m_configRequests.insert(seq, ConfigRequest{id, list, {}, context, std::move(reply)});
     constexpr int kConfigReplyTimeoutMs = 4000;
@@ -1016,6 +1039,9 @@ void AntennaGeniusModel::processResponse(int seq, int code, const QString& body)
     if (!m_pending.contains(seq)) return;
 
     auto& pr = m_pending[seq];
+    if (pr.command == QLatin1String("ping")) {
+        m_pingAnswered = true;
+    }
     if (code != 0) {
         qCWarning(lcTuner) << "AntennaGenius: command" << pr.command
                            << "error code" << Qt::hex << code << body;
@@ -1027,7 +1053,12 @@ void AntennaGeniusModel::processResponse(int seq, int code, const QString& body)
             }
         }
         // A refused list says nothing about what the device holds: keep the
-        // last one. At startup the retry timer asks again.
+        // last one. At startup the antenna list is asked for again with the
+        // port status, and the band list by its own timer.
+        if (seq == m_seqBandList && m_bands.isEmpty() && m_bandListRetries < kBandListRetryLimit) {
+            ++m_bandListRetries;
+            m_bandListRetry->start();
+        }
         if (pr.command.startsWith(QStringLiteral("port set "))
             || seq == m_seqAntennaList || seq == m_seqBandList) {
             m_pending.remove(seq);
@@ -1103,11 +1134,17 @@ void AntennaGeniusModel::processResponse(int seq, int code, const QString& body)
                 if (!mId.hasMatch()) continue;
 
                 AgBandInfo band;
-                band.id = mId.captured(1).toInt();
+                bool idOk = false;
+                band.id = mId.captured(1).toInt(&idOk);
                 auto kvs = parseKeyValues(l.mid(mId.capturedEnd()));
                 band.name = kvs.value("name").replace('_', ' ');
                 band.freqStartMhz = kvs.value("freq_start", "0").toDouble();
                 band.freqStopMhz  = kvs.value("freq_stop", "0").toDouble();
+                if (!idOk || band.id >= kBandCount || !std::isfinite(band.freqStartMhz)
+                    || !std::isfinite(band.freqStopMhz)) {
+                    qCWarning(lcTuner) << "AntennaGenius: ignoring an invalid band in the band list";
+                    continue;
+                }
                 m_bands.append(band);
             }
             qCDebug(lcTuner) << "AntennaGenius:" << m_bands.size() << "bands loaded";
@@ -1276,6 +1313,10 @@ void AntennaGeniusModel::runInitSequence()
     m_initialAntennasReady = false;
     m_initialStatusRetryCount = 0;
     m_initializationWarningActive = false;
+    m_bandListRetry->stop();
+    m_bandListRetries = 0;
+    m_unansweredPings = 0;
+    m_pingAnswered = false;
     m_seqAntennaList = sendCommand("antenna list");
     m_seqBandList    = sendCommand("band list");
     m_seqPortA       = sendCommand("port get 1");
@@ -1369,8 +1410,26 @@ bool AntennaGeniusModel::hasCompletePortStatus(const QString& line, int portId) 
 
 void AntennaGeniusModel::onKeepAlive()
 {
-    if (m_connected)
-        sendCommand("ping");
+    if (!m_connected) {
+        return;
+    }
+    // A link can go dead without a socket error. A device is held to its ping
+    // replies once it has sent one.
+    if (m_pingAnswered && m_unansweredPings >= kMaxUnansweredPings) {
+        qCWarning(lcTuner) << "AntennaGenius: no answer to" << m_unansweredPings
+                           << "pings, closing the connection";
+        if (m_tcpSocket) {
+            QObject::disconnect(m_tcpSocket, nullptr, this, nullptr);
+            m_tcpSocket->abort();
+            m_tcpSocket->deleteLater();
+            m_tcpSocket = nullptr;
+        }
+        onTcpDisconnected();
+        emit connectionError("The device stopped answering");
+        return;
+    }
+    ++m_unansweredPings;
+    sendCommand("ping");
 }
 
 // ── Commands ───────────────────────────────────────────────────────────────
@@ -1865,6 +1924,26 @@ bool AntennaGeniusModel::canRxOnBand(int antennaId, int bandId) const
             return (a.rxBandMask >> bandId) & 1;
     }
     return false;
+}
+
+std::optional<AgDeviceInfo> AntennaGeniusModel::appletDevice(
+    const std::optional<AgDeviceInfo>& found) const
+{
+    const bool held = m_connected
+        || (!found && (isConnecting() || m_reconnectTimer->isActive()));
+    if (held) {
+        // Reached by address and not identified yet: its type is unknown.
+        const bool known = !m_device.serial.isEmpty() && !m_device.serial.endsWith("-manual")
+            && !m_device.serial.startsWith("manual-");
+        if (known) {
+            return m_device;
+        }
+        return found;
+    }
+    if (found) {
+        return found;
+    }
+    return m_discoveredDevices.isEmpty() ? std::nullopt : std::optional(m_discoveredDevices.constLast());
 }
 
 bool AntennaGeniusModel::isShackSwitch(const AgDeviceInfo& info)

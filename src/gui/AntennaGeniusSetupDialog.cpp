@@ -29,6 +29,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace AetherSDR {
@@ -143,6 +144,19 @@ QList<int> idsOf(const AntennaGeniusSetupDialog::Records& records, const QString
 QString keyFor(const QString& object, int id)
 {
     return QStringLiteral("%1 %2").arg(object).arg(id);
+}
+
+// Band numbers are bit positions in the antennas' masks.
+bool validBand(const QString& key, const AntennaGeniusSetupDialog::Fields& fields)
+{
+    const int id = idOf(key);
+    const auto finite = [&fields](const char* field) {
+        bool ok = false;
+        const double value = fields.value(QLatin1String(field)).toDouble(&ok);
+        return ok && std::isfinite(value) && value >= 0.0;
+    };
+    return id >= 0 && id < kBandSlots && key == keyFor(QStringLiteral("band"), id)
+        && finite("freq_start") && finite("freq_stop");
 }
 
 // Select a value, adding it if the device reported one the list lacks.
@@ -430,9 +444,14 @@ void AntennaGeniusSetupDialog::readNext(QList<QPair<QString, bool>> remaining,
                 m_unreadCommands.append(command);
                 m_unread.append(QStringLiteral("%1 (%2)").arg(command, errorText(code)));
             }
+            bool badBand = false;
             for (const QString& line : lines) {
                 const auto [key, fields] = parseRecord(line);
                 if (key.isEmpty()) {
+                    continue;
+                }
+                if (command == QLatin1String("band list") && !validBand(key, fields)) {
+                    badBand = true;
                     continue;
                 }
                 if (command == QLatin1String("flex list")) {
@@ -442,6 +461,11 @@ void AntennaGeniusSetupDialog::readNext(QList<QPair<QString, bool>> remaining,
                 } else {
                     m_device.insert(key, fields);
                 }
+            }
+            if (badBand) {
+                m_unreadCommands.append(command);
+                m_unread.append(QStringLiteral("%1 (%2)").arg(
+                    command, errorText(AntennaGeniusModel::kConfigBadReply)));
             }
             if (command == QLatin1String("info get")) {
                 const Fields info = m_device.value(QStringLiteral("info"));
@@ -1100,7 +1124,7 @@ void AntennaGeniusSetupDialog::layoutBandColumns()
         const auto frequency = [this, row, &stored](int column, const char* field) {
             bool ok = false;
             const double value = cellText(m_bands, row, column).toDouble(&ok);
-            return ok ? value : stored.value(QLatin1String(field)).toDouble();
+            return ok && std::isfinite(value) ? value : stored.value(QLatin1String(field)).toDouble();
         };
         if (id < kFirstCustomBand || frequency(2, "freq_stop") > 0.0) {
             const QString name = cellText(m_bands, row, 0);

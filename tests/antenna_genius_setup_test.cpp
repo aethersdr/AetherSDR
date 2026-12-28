@@ -449,6 +449,19 @@ void testBandColumns()
     bands->item(row80, 2)->setText("0");
     CHECK(bandHeaders(*antennas).contains("80m"));
 
+    for (const char* text : {"nan", "inf"}) { // not a frequency to sort by
+        bands->item(row80, 1)->setText(text);
+        CHECK(bandHeaders(*antennas) == QStringList({"None", "80m", "60m", "40m", "20m"}));
+    }
+
+    // A band number with no bit in the masks is not shown, and is reported.
+    f.device.add("band 16 name=High freq_start=1.000000 freq_stop=2.000000");
+    f.device.add("band 40 name=Higher freq_start=1.000000 freq_stop=2.000000");
+    f.find<QPushButton>("agSetupReload")->click();
+    CHECK(settle(*f.dialog));
+    CHECK(bandHeaders(*antennas) == QStringList({"None", "80m", "60m", "40m", "20m"}));
+    CHECK(status(*f.dialog).contains("band list (unreadable reply)"));
+
     // Without the band list every slot is shown.
     f.device.failRead = QStringLiteral("band list");
     f.find<QPushButton>("agSetupReload")->click();

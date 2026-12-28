@@ -204,9 +204,12 @@ The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.
 - It connects to the first Antenna Genius discovered on the LAN. To choose
   another, open the Antenna Genius page of [Setup](#setup) (add the device first
   if it is not listed), disconnect, pick the unit under **Found on network** and
-  click **Connect**. To reach one that discovery cannot see (remote, VPN), enter
-  its address there. Remote devices usually need an access code; see
+  click **Connect**. A unit not in use leaves the list after about 30 seconds
+  without an announcement. To reach one that discovery cannot see (remote,
+  VPN), enter its address there. Remote devices usually need an access code; see
   [Access codes](#access-codes-auth).
+- If the Antenna Genius stops answering, AetherSDR closes the connection after
+  about 5 seconds. It then reconnects if **Reconnect automatically** is on.
 - The tiles at the top show, for ports **A** and **B**, what the port follows
   (for example **FLEX**) and its band. The band tile turns red while the port
   transmits, and shows **INHIBIT** when the device keeps the port from

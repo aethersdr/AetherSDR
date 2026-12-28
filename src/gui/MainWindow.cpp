@@ -2158,12 +2158,20 @@ MainWindow::MainWindow(QWidget* parent)
     connect(&m_antennaGenius, &AntennaGeniusModel::disconnected, this, updateAgSettings);
     updateAgSettings();
 
+    const auto showSwitchApplet = [this](const std::optional<AgDeviceInfo>& device) {
+        if (device) {
+            const bool isSS = AntennaGeniusModel::isShackSwitch(*device);
+            m_appletPanel->setShackSwitchVisible(isSS);
+            m_appletPanel->setAgVisible(!isSS);
+        }
+    };
+    connect(&m_antennaGenius, &AntennaGeniusModel::deviceLost, this, [this, showSwitchApplet]() {
+        showSwitchApplet(m_antennaGenius.appletDevice());
+    });
     connect(&m_antennaGenius, &AntennaGeniusModel::deviceDiscovered,
-            this, [this](const AgDeviceInfo& info) {
-        const bool isSS = AntennaGeniusModel::isShackSwitch(info);
-        m_appletPanel->setShackSwitchVisible(isSS);
-        m_appletPanel->setAgVisible(!isSS);
-        if (isSS) {
+            this, [this, showSwitchApplet](const AgDeviceInfo& info) {
+        showSwitchApplet(m_antennaGenius.appletDevice(info));
+        if (AntennaGeniusModel::isShackSwitch(info)) {
             // Clear saved AG IP so ShackSwitch never auto-connects via the AG path again
             AppSettings::instance().setValue("AG_ManualIp", QString());
         }

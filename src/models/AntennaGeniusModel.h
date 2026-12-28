@@ -102,6 +102,9 @@ public:
     bool isAuthBlockedFor(const AgDeviceInfo& info) const;
     bool isPresent()     const { return !m_discoveredDevices.isEmpty(); }
     static bool isShackSwitch(const AgDeviceInfo& info);
+    // Whose applet belongs on screen, now that `found` was discovered or, with
+    // none, a device was lost. The device in use comes first. Empty: no change.
+    std::optional<AgDeviceInfo> appletDevice(const std::optional<AgDeviceInfo>& found = {}) const;
     QString peerAddress() const;
     quint16 peerPort() const;
     // The host asked for on the current attempt: a name or a literal address.
@@ -327,6 +330,8 @@ private:
     int m_initialStatusRetryCount{0};
     int m_initialStatusRetryLimit{3};
     QTimer* m_portInitWatchdog{nullptr};
+    QTimer* m_bandListRetry{nullptr};
+    int m_bandListRetries{0};
 
     // Previous band per port (for detecting band changes)
     int m_prevBandA{-1};
@@ -340,6 +345,8 @@ private:
 
     // Keep-alive
     QTimer* m_keepAlive{nullptr};
+    int m_unansweredPings{0};    // pings sent since the last byte arrived
+    bool m_pingAnswered{false};  // on this connection
 
     // Auto-reconnect
     bool    m_autoReconnect{false};
