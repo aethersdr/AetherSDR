@@ -127,9 +127,9 @@ If a new or modified socket-based test is found, **stop before executing it**:
   for. Notify, then review it normally; do not treat it as a stop.
 
 Request a new test only for a potential experience-breaking bug, as
-`AGENTS.md` § "When to add a test" defines it. If the PR adds tests below that
-bar that no doc or contract comment requires, ask for them to be removed. Then
-classify acceptable coverage before requesting a regression test:
+`AGENTS.md` § "When to add a test" defines it, or when a doc or contract comment
+requires one. If the PR adds tests that are neither, ask for them to be removed.
+Then classify acceptable coverage before requesting a regression test:
 
 - Wire encoding, parsing, model tables, scheduling, DSP, capabilities, and
   safety policy: a socket-free CTest.
@@ -214,7 +214,8 @@ the shape the bullet above routes a simulator closed loop to — see
 - Missing coverage is a blocker only when the bug meets the bar in `AGENTS.md`
   § "When to add a test" and has a deterministic, policy-compliant test seam,
   or when project canon explicitly makes that coverage merge-gating. Below the
-  bar it is not a finding, not even a nit. If the only apparent approach is a
+  bar, and where no doc or contract comment requires the test, it is not a
+  finding, not even a nit. If the only apparent approach is a
   synthetic firmware peer, do not request it; describe the honest coverage
   boundary and route positive convergence to bridge/`radiocert` evidence. For a
   bug that meets the bar, report the gap as a nit either way — an untestable
