@@ -42,6 +42,7 @@
 #include "core/VkampConnection.h"
 #include "models/AmpModel.h"
 #include "AntennaGeniusSetupDialog.h"
+#include "TunerGeniusSetupDialog.h"
 #include "models/AntennaGeniusModel.h"
 #include "models/MicrohamTrioModel.h"
 #include "models/RadioModel.h"
@@ -1120,6 +1121,19 @@ void RadioSetupDialog::buildAuthNetworkDevice(PeripheralDeviceUi& ui, QWidget* s
         ui.refreshExtra = [u, setup, showFound]() {
             AntennaGeniusSetupDialog::updateOpener(setup, u->isConnected());
             showFound();
+        };
+    }
+
+    if (ui.id == QLatin1String("tgxl")) {
+        setup = new QPushButton(tr("TGXL Setup…"));
+        setup->setObjectName(QStringLiteral("peripheralTgxlSetup"));
+        setup->setAccessibleName(tr("Open Tuner Genius XL setup"));
+        connect(setup, &QPushButton::clicked, this, [this]() {
+            // Owned by the main window, so it outlives Radio Setup.
+            TunerGeniusSetupDialog::open(m_tgxl, parentWidget() ? parentWidget() : this);
+        });
+        ui.refreshExtra = [u, setup]() {
+            TunerGeniusSetupDialog::updateOpener(setup, u->isConnected());
         };
     }
 

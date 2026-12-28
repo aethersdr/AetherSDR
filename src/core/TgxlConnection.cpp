@@ -6,6 +6,9 @@
 #include <QRegularExpression>
 #include <QStringView>
 
+#include <limits>
+#include <utility>
+
 namespace AetherSDR {
 
 namespace {
@@ -104,7 +107,14 @@ void TgxlConnection::setAuthCodeForAttempt(quint64 attempt, const QString& code,
 
 bool TgxlConnection::reconnectAllowed() const
 {
-    return m_autoReconnect && PeripheralSettings::autoConnect(QStringLiteral("tgxl"));
+    return !m_restartExpected.hasExpired()
+        || (m_autoReconnect && PeripheralSettings::autoConnect(QStringLiteral("tgxl")));
+}
+
+void TgxlConnection::expectRestart()
+{
+    constexpr int kRestartWindowMs = 90000;
+    m_restartExpected.setRemainingTime(kRestartWindowMs);
 }
 
 void TgxlConnection::connectToTgxl(const QString& host, quint16 port)
@@ -224,6 +234,7 @@ void TgxlConnection::beginAttempt()
     m_gotVersion = false;
     m_version.clear();
     m_readBuf.clear();
+    failConfigRequests(); // before their sequence numbers are used again
     m_seq = 0;
 }
 
@@ -231,6 +242,7 @@ void TgxlConnection::disconnect()
 {
     const bool wasConnected = m_connected;
     m_deliberateDisconnect = true;
+    m_restartExpected.setRemainingTime(0);
     m_reconnectTimer.stop();
     m_authTimer.stop();
     m_authPending = false;
@@ -250,6 +262,7 @@ void TgxlConnection::disconnect()
     m_threeWay.reset();
     m_infoSeq.reset();
     m_socket.disconnectFromHost();
+    failConfigRequests();
     if (wasConnected) {
         emit disconnected();
     }
@@ -286,6 +299,7 @@ void TgxlConnection::onDisconnected()
     m_connected = false;
     m_threeWay.reset();
     m_infoSeq.reset();
+    failConfigRequests();
     if (wasConnected) {
         emit disconnected();
     }
@@ -429,6 +443,9 @@ void TgxlConnection::processLine(const QString& line)
             QString body = line.mid(pipe2 + 1).trimmed();
             bool seqOk = false;
             const quint32 seq = line.mid(1, pipe1 - 1).toUInt(&seqOk);
+            if (seqOk && takeConfigReply(seq, code, body)) {
+                return;
+            }
             const bool infoBody = body.startsWith(QLatin1String("info "));
             const bool infoBySeq = m_infoSeq && seqOk && seq == *m_infoSeq
                 && !body.startsWith(QLatin1String("antenna "));
@@ -610,6 +627,80 @@ quint32 TgxlConnection::sendCommand(const QString& cmd)
     }
     qCDebug(lcTuner) << "TgxlConnection: sent" << line.trimmed();
     return seq;
+}
+
+void TgxlConnection::requestConfig(const QString& command, bool list,
+                                   QObject* context, ConfigReply reply)
+{
+    // One command per line: a line break in a value would start another.
+    const bool valid = !command.contains(QLatin1Char('\n')) && !command.contains(QLatin1Char('\r'));
+    if (!valid || !m_connected) {
+        const QPointer<QObject> guard(context);
+        QTimer::singleShot(0, this, [guard, reply = std::move(reply)]() {
+            if (guard) {
+                reply(kConfigNoReply, {});
+            }
+        });
+        return;
+    }
+    const quint32 seq = ++m_seq;
+    const quint64 id = ++m_nextConfigRequestId;
+    m_configRequests.insert(seq, ConfigRequest{id, list, {}, context, std::move(reply)});
+    const QByteArray line = QStringLiteral("C%1|%2\n").arg(seq).arg(command).toUtf8();
+    if (m_commandWriter) {
+        m_commandWriter(line);
+    } else {
+        m_socket.write(line);
+    }
+    // Values stay out of the log: `setup` carries the remote access code.
+    qCDebug(lcTuner) << "TgxlConnection: sent configuration request"
+                     << command.section(QLatin1Char(' '), 0, 1);
+    constexpr int kConfigReplyTimeoutMs = 4000;
+    QTimer::singleShot(kConfigReplyTimeoutMs, this, [this, seq, id]() {
+        const auto it = m_configRequests.constFind(seq);
+        if (it != m_configRequests.cend() && it->id == id) {
+            qCWarning(lcTuner) << "TgxlConnection: no reply to a configuration request";
+            finishConfigRequest(seq, kConfigNoReply);
+        }
+    });
+}
+
+bool TgxlConnection::takeConfigReply(quint32 seq, QStringView code, const QString& body)
+{
+    const auto it = m_configRequests.find(seq);
+    if (it == m_configRequests.end()) {
+        return false;
+    }
+    // Zero means success, so a status that cannot be read must not become zero.
+    bool ok = false;
+    const uint status = code.toUInt(&ok, 16);
+    const int result = ok && status <= uint(std::numeric_limits<int>::max())
+        ? int(status) : kConfigBadReply;
+    if (result == 0 && !body.isEmpty()) {
+        it->lines.append(body);
+    }
+    if (result != 0 || body.isEmpty() || !it->list) {
+        finishConfigRequest(seq, result);
+    }
+    return true;
+}
+
+void TgxlConnection::finishConfigRequest(quint32 seq, int code)
+{
+    const ConfigRequest request = m_configRequests.take(seq);
+    if (request.context && request.reply) {
+        request.reply(code, request.lines);
+    }
+}
+
+void TgxlConnection::failConfigRequests()
+{
+    const QList<quint32> sequences = m_configRequests.keys();
+    for (const quint32 seq : sequences) {
+        if (m_configRequests.contains(seq)) {
+            finishConfigRequest(seq, kConfigNoReply);
+        }
+    }
 }
 
 void TgxlConnection::adjustRelay(int relay, int direction)

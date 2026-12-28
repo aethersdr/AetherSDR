@@ -176,6 +176,7 @@ public:
     DaxIqApplet*    daxIqApplet()    { return m_daxIqApplet; }
     AntennaGeniusApplet* agApplet()  { return m_agApplet; }
     QPushButton* agSettingsButton()  { return m_agSettingsBtn; }
+    QPushButton* tgxlSettingsButton() { return m_tgxlSettingsBtn; }
     ShackSwitchApplet*   ssApplet()  { return m_ssApplet; }
     // The GHE tile owns its own GreenHeronModel — see GreenHeronApplet.h for
     // why this one is not handed a model by MainWindow.
@@ -446,6 +447,7 @@ private:
     RxApplet*    m_rxApplet{nullptr};
     BandApplet*  m_bandApplet{nullptr};
     TunerApplet* m_tunerApplet{nullptr};
+    QPushButton* m_tgxlSettingsBtn{nullptr};   // gear in the applet's title bar
     AmpApplet*   m_ampApplet{nullptr};
     DemoApplet*  m_demoApplet{nullptr};
     QPushButton* m_ampBtn{nullptr};

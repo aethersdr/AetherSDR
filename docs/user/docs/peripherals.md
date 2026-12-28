@@ -288,6 +288,12 @@ page too, or the next remote connection is refused.
 Firmware upgrades, settings files and the utility's keyboard shortcuts for
 antennas stay in the 4O3A Windows utility.
 
+## Setting up a TGXL
+
+**TGXL Setup…** on the Tuner Genius XL page edits the settings stored in the
+tuner while it is connected directly. See
+[Setting up a TGXL](./tgxl-tuner-control.md#setting-up-a-tgxl).
+
 ## Reference
 
 ### Device types and defaults

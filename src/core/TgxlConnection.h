@@ -6,8 +6,12 @@
 #include <QTcpSocket>
 #include <QElapsedTimer>
 #include <QTimer>
+#include <QDeadlineTimer>
+#include <QHash>
 #include <QMap>
+#include <QPointer>
 #include <QString>
+#include <QStringList>
 
 namespace AetherSDR {
 
@@ -66,6 +70,20 @@ public:
 
     // Send an arbitrary command to the TGXL (e.g. "activate ant=2")
     quint32 sendCommand(const QString& cmd);
+
+    // Send a configuration command and get its reply. `code` is 0 on success,
+    // the tuner's own error, or one of the values below; kConfigNoReply covers
+    // a timeout and a lost link. A `list` command answers over several lines
+    // closed by an empty one; the others answer with one. `lines` holds the
+    // reply text. The reply is dropped once `context` is gone.
+    static constexpr int kConfigNoReply = -1;
+    static constexpr int kConfigBadReply = -2;
+    using ConfigReply = std::function<void(int code, const QStringList& lines)>;
+    void requestConfig(const QString& command, bool list, QObject* context, ConfigReply reply);
+
+    // The tuner was just told to restart: for a short while, reconnect to it
+    // even if automatic reconnecting is off. disconnect() cancels this.
+    void expectRestart();
 
     // Poll fast only while keyed. Measured on TGXL 1.2.17: 7 ms median round
     // trip, value changes every ~17 ms (~59 Hz), so ~60 Hz while TX; 4 Hz on RX.
@@ -131,6 +149,9 @@ private:
     Q_INVOKABLE void onAuthTimeout();
     void finishHandshake();
     void sendAuthentication();
+    bool takeConfigReply(quint32 seq, QStringView code, const QString& body);
+    void finishConfigRequest(quint32 seq, int code);
+    void failConfigRequests();
     void failAuthentication(const QString& reason, bool blockReconnect = true);
 
     QTcpSocket m_socket;
@@ -148,6 +169,15 @@ private:
     QTimer     m_reconnectTimer;
     QByteArray m_readBuf;
     quint32    m_seq{0};
+    struct ConfigRequest {
+        quint64 id{0};
+        bool list{false};
+        QStringList lines;
+        QPointer<QObject> context;
+        ConfigReply reply;
+    };
+    QHash<quint32, ConfigRequest> m_configRequests;   // by sequence number
+    quint64    m_nextConfigRequestId{0};
     bool       m_connected{false};
     std::optional<bool> m_threeWay;
     std::optional<quint32> m_infoSeq;
@@ -165,6 +195,7 @@ private:
     quint16    m_attemptPort{0};
     bool       m_authCloseReported{false};
     bool       m_autoReconnect{false};
+    QDeadlineTimer m_restartExpected{0};
     // Global "Reconnect automatically" and this device's "Connect automatically".
     bool reconnectAllowed() const;
     bool       m_deliberateDisconnect{false};

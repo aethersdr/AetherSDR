@@ -137,6 +137,37 @@ keys. A port shows its source only while it has a live reading.
 The **SWR** meter has the same flat dark track as **PWR**. Color in the bar
 shows the reported SWR.
 
+## Setting up a TGXL
+
+The gear in the title bar of the TGXL applet, left of the pop-out button, edits
+the settings stored in the tuner. **TGXL Setup…** on the Tuner Genius XL page of
+**Settings → Radio Setup... → Peripherals** opens the same window. Both need the
+direct connection, and the window stays open beside the main one.
+
+- **FlexRadio** — for each port, the FlexRadio it follows, the antenna connector
+  its cable is plugged into, and the PTT source. 4O3A recommends **LAN** for a
+  FlexRadio.
+- **CAT / CI-V** — for each port, the type, baud rate, format and CI-V address of
+  a radio that is not a FlexRadio. CAT and CI-V take priority over a FlexRadio on
+  the same port.
+- **Device** — name, display brightness, bypassing the tuner while receiving,
+  keying PTT OUT while tuning, network settings and the remote access code.
+
+A 1x3 tuner has one radio port, so Port B is not shown.
+
+**Apply** sends only the groups of settings that changed, then saves them, which
+restarts the tuner. When it reconnects, the settings are read back and any the
+tuner did not keep are named. If the tuner refuses a change, or starts
+transmitting or tuning, nothing is saved.
+
+A network change asks first. If the tuner's address changes, enter the new one on
+the Peripherals page. After you change the remote access code, enter the new code
+there too, or the next remote connection is refused.
+
+Genius Integration, the Band Configurator, Screen Dim, the LAN page and firmware
+upgrades stay in the 4O3A Windows utility. A factory reset is done at the tuner's
+front panel.
+
 ## Using manual relay control
 
 With the direct connection active, the C1, L and C2 bars (and the dials in the
