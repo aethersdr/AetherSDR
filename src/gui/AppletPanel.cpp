@@ -811,6 +811,8 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
         auto entry = makeEntry("TUN", "TGXL", m_tunerApplet, false,
                                m_drawer, m_drawerLayout);
         m_tuneBtn = entry.btn;
+        m_tgxlSettingsBtn = static_cast<ContainerTitleBar*>(entry.titleBar)
+                                ->addSettingsButton(tr("Open Tuner Genius XL setup"));
         markHardwareConditional("TUN");
         // Popped out or on the canvas, the applet switches to the tuner's
         // own front-panel layout — port strips, relay dials and discrete
@@ -838,6 +840,8 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
         auto entry = makeEntry("AMP", "PGXL", m_ampApplet, false,
                                m_drawer, m_drawerLayout);
         m_ampBtn = entry.btn;
+        m_ampSettingsBtn = static_cast<ContainerTitleBar*>(entry.titleBar)
+                               ->addSettingsButton(tr("Open Power Genius XL setup"));
         markHardwareConditional("AMP");
         // Popped out or on the canvas, the applet switches to the amplifier's
         // own front-panel layout — port strips and a discrete standby key —
@@ -1190,6 +1194,19 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
         auto entry = makeEntry("AG", "Antenna Genius", m_agApplet, false,
                                m_drawer, m_drawerLayout);
         m_agBtn = entry.btn;
+        m_agSettingsBtn = static_cast<ContainerTitleBar*>(entry.titleBar)
+                              ->addSettingsButton(tr("Open Antenna Genius setup"));
+        m_agStatusLight = static_cast<ContainerTitleBar*>(entry.titleBar)->addStatusLight();
+        const auto updateLight = [this]() {
+            const auto source = m_agApplet->connectionSource();
+            m_agStatusLight->setSource(source,
+                PeripheralConnectionSource::describe(source, QStringLiteral("Antenna Genius"), true),
+                m_agApplet->connectionLost());
+        };
+        connect(m_agApplet, &AntennaGeniusApplet::connectionSourceChanged, this, updateLight);
+        connect(m_agApplet, &AntennaGeniusApplet::deviceAnswered,
+                m_agStatusLight, &ContainerStatusLight::pulse);
+        updateLight();
         markHardwareConditional("AG");
         m_appletOrder.append(entry);
     }

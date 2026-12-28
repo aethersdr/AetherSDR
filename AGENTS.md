@@ -60,6 +60,8 @@ When helping with AetherSDR:
 - Use RAII everywhere (no naked new/delete)
 - When suggesting code: show **diff-style** changes or full function/class if small
 - Test suggestions locally if possible — the build must work on Linux, macOS and Windows
+- **Be judicious with new tests.** Add one only for a potential
+  experience-breaking bug — see [When to add a test](#when-to-add-a-test).
 - Never suggest Wine/Crossover workarounds — goal is native
 - Flag any proposal that would break slice 0 RX flow
 - If unsure about protocol behavior → ask for logs/wireshark captures first
@@ -292,6 +294,38 @@ Deleting or shortening a historical comment is welcome cleanup, as long as
 the guard or test it describes stays. The guard and its test are the
 protection; the prose is not.
 
+## When to add a test
+
+Create a new test only for a potential experience-breaking bug: one that, if
+it came back, would stop an operator from using AetherSDR normally. Examples
+are a crash or hang, lost settings or logs, no audio, a radio that won't
+connect or stay connected, and transmitting when it shouldn't, on the wrong
+frequency or at the wrong power.
+
+Harm the operator cannot see counts too, such as a leaked password or personal
+data.
+
+A new feature follows the same bar: test only the parts whose failure would be
+experience-breaking.
+
+Everything else gets no new test, including cosmetic and layout fixes, wording,
+refactors, and edge cases an operator would barely notice. A bug fix does not
+need a test just because it is a fix.
+
+- **Check for existing coverage first.** Extend an existing case before adding
+  a new one, and write one case per bug, not one per branch or review finding.
+- **Prove other changes without a new test.** Run the existing suite, try the
+  change in the app or through the automation bridge, and say in the PR what
+  you checked.
+- **Update existing tests that your change makes out of date.** Don't delete or
+  weaken one just to make a PR pass.
+- **Tests the repo already requires still apply.** If a doc or a contract
+  comment asks for a test with a change (for example, a new redacted log field
+  in `docs/log-redaction.md`), add it.
+- **Reviewers follow the same rule.** Don't request a test, or block a PR for
+  lacking one, unless the bug meets this bar or the repo requires that test.
+  If a PR adds tests that are neither, ask for them to be removed.
+
 ## Build
 
 ```bash
@@ -311,8 +345,9 @@ RN2 (RNNoise) is bundled and always built.
 include directory belong only in x86 build graphs. After configuring any ARM
 build, `rg 'rnnoise/src/x86' <build-dir>/build.ninja` must find no matches.
 
-Full dependency list is in `README.md`. Adding a test: declare it in
-`tests/tests.cmake` and do **not** add it to `ci.yml` — see
+Full dependency list is in `README.md`. If a change needs a new test
+([when it does](#when-to-add-a-test)), declare it in `tests/tests.cmake` and do
+**not** add it to `ci.yml` — see
 [`docs/agents/tests-ci.md`](docs/agents/tests-ci.md).
 
 ### Version and release files

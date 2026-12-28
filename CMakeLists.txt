@@ -1273,6 +1273,10 @@ set(CORE_SOURCES
     src/core/CallsignLookupService.cpp
     src/core/RttyDecoder.cpp
     src/core/FldigiRttyDemod.cpp
+    src/core/FldigiRttyMod.cpp
+    src/core/RttyTxStream.cpp
+    src/core/RttyTxSettings.cpp
+    src/core/RttyTxRoute.cpp
     src/core/DeepRttyEngine.cpp
     src/core/VoiceSignalDetector.cpp
     src/core/SpectrogramBuffer.cpp
@@ -1312,8 +1316,10 @@ set(CORE_SOURCES
     src/core/NetScheduleStore.cpp
     src/core/NetScheduleService.cpp
     src/core/NetScheduler.cpp
+    src/core/CquamDemodulator.cpp
     src/core/WfmDemodulator.cpp
     src/core/WfmDsp.cpp
+    src/core/CquamDsp.cpp
     src/core/WaveOutWriter.cpp
     src/core/tnc/Ax25AudioCapture.cpp
     src/core/tnc/AetherAx25LibmodemShim.cpp
@@ -1416,6 +1422,8 @@ set(MODEL_SOURCES
     src/models/EqualizerModel.cpp
     src/models/TnfModel.cpp
     src/models/UsbCableModel.cpp
+    src/models/CquamModel.cpp
+    src/models/DaxIqChannelLease.cpp
     src/models/DaxIqModel.cpp
     src/models/SpotModel.cpp
     src/models/CwxModel.cpp
@@ -1432,6 +1440,7 @@ set(MODEL_SOURCES
     src/models/ClientTransverter.cpp
     src/models/XvtrPolicy.cpp
     src/models/AntennaGeniusModel.cpp
+    src/models/AntennaGeniusSettingsFile.cpp
     src/models/GreenHeronModel.cpp
     src/models/MicrohamTrioModel.cpp
     src/models/MicrohamTrioRadioLink.cpp
@@ -1724,6 +1733,9 @@ set(GUI_SOURCES
     src/gui/MeterSlider.cpp
     src/gui/PhaseKnob.cpp
     src/gui/AntennaGeniusApplet.cpp
+    src/gui/AntennaGeniusSetupDialog.cpp
+    src/gui/TunerGeniusSetupDialog.cpp
+    src/gui/PowerGeniusSetupDialog.cpp
     src/gui/ShackSwitchApplet.cpp
     src/gui/GreenHeronApplet.cpp
     src/gui/TitleBar.cpp
@@ -3536,7 +3548,8 @@ endif()
 
 target_sources(aethercore PRIVATE src/models/CwRxModel.cpp src/models/CwRxModel.h)
 target_sources(aethercore PRIVATE src/models/RttyRxModel.cpp src/models/RttyRxModel.h
-    src/models/FldigiRttyRxBackend.cpp src/models/FldigiRttyRxBackend.h)
+    src/models/FldigiRttyRxBackend.cpp src/models/FldigiRttyRxBackend.h
+    src/models/RttyTxModel.cpp src/models/RttyTxModel.h)
 
 # Neural CW receive decoders (RFC #4817): built wherever ONNX Runtime is found
 # (Apple Silicon, Linux, Windows; the pinned runtime has no Intel-macOS build).

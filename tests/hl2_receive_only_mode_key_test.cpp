@@ -3,8 +3,8 @@
 // The refusal lives above the backend (RadioModel::refuseKeyInReceiveOnlyMode);
 // the HL2 declares the modes (receiveOnlyModes) and neither Hl2Backend nor
 // MetisClient checks the mode, so this pins the one gate there is. Every mode
-// the backend declares is tried with MOX, TUNE, a TCI/DAX key, TCI hardware PTT,
-// CW PTT and a CW key. A USB key on the same fixture is the positive control.
+// the backend declares is tried with MOX, TUNE, a TCI/DAX key, a CAT key, TCI
+// hardware PTT, CW PTT and a CW key. A USB key on the same fixture is the positive control.
 // Production backend, no socket: the client is only marked as streaming.
 
 #include "TestSettingsProfile.h"
@@ -118,6 +118,8 @@ void refusedIn(const QString& mode)
     check(edges.isEmpty() && !tx.isTuning(), m + ": TUNE is refused and does not latch");
     model.setTransmit(true, TransmitModel::PttSource::Dax);
     check(edges.isEmpty() && !model.isRadioTransmitting(), m + ": a TCI/DAX key is refused");
+    model.setTransmit(true, TransmitModel::PttSource::Cat);
+    check(edges.isEmpty() && !model.isRadioTransmitting(), m + ": a CAT key is refused");
     tx.requestPttOn(TransmitModel::PttSource::TciHardware);
     check(edges.isEmpty() && !tx.isTransmitting(), m + ": a TCI hardware PTT is refused");
     model.sendCwPtt(true);
@@ -159,6 +161,8 @@ int main(int argc, char** argv)
         modes = probe.capabilities().receiveOnlyModes;
     }
     check(!modes.isEmpty(), "the HL2 declares at least one receive-only mode");
+    check(modes.contains(QStringLiteral("RTTY")),
+          "RTTY is declared receive-only, so it is tried below (#8169)");
     for (const QString& mode : modes) {
         refusedIn(mode);
     }

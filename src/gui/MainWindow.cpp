@@ -9,6 +9,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "MainWindow.h"
+#include "models/CquamModel.h"
 #include <utility>
 #include "core/AppActivity.h"
 #include "core/backends/AutoRfGainControl.h"
@@ -36,6 +37,7 @@
 #include "ClientDisconnectDialog.h"
 #include "ConnectedStationsDialog.h"
 #include "TitleBar.h"
+#include "containers/ContainerTitleBar.h"
 #include "UpdatesWindow.h"
 #include "core/BundledRuntime.h"
 #include "core/UpdateController.h"
@@ -122,6 +124,7 @@
 #include "TciApplet.h"
 #include "DaxIqApplet.h"
 #include "AntennaGeniusApplet.h"
+#include "AntennaGeniusSetupDialog.h"
 #include "ShackSwitchApplet.h"
 #include "RadioSetupDialog.h"
 #include "MicInputLevelController.h"
@@ -1227,6 +1230,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     m_audioThread->setObjectName("AudioEngine");
     m_audio = new AudioEngine;  // no parent — will be moved to thread
+    wireCquam();   // before anything that can reach m_cquam
     m_audio->setRxBoost(
         AppSettings::instance().value("AudioBoost", "False").toString() == "True");
     m_audio->setRxOutputTrimDb(
@@ -1362,6 +1366,7 @@ MainWindow::MainWindow(QWidget* parent)
     m_outputRouter->addFollower(m_finalMonitor);
     m_outputRouter->addFollower(m_qsoRecorder);
     wireLocalVoiceKeyer();
+    wireRttyTransmit();
 
     // Wire the Quindar tone coordinator (#2262).  TransmitModel needs
     // the DSP module (to drive intro/outro phases) and a TX-mode
@@ -2141,12 +2146,40 @@ MainWindow::MainWindow(QWidget* parent)
     m_appletPanel->agApplet()->setModel(&m_antennaGenius);
     m_appletPanel->ssApplet()->setModel(&m_antennaGenius);
 
+    // The View menu's Blink Status Indicator governs this light too.
+    ContainerStatusLight* const agLight = m_appletPanel->agStatusLight();
+    agLight->setBlinkEnabled(AppSettings::instance()
+        .value("HeartbeatBlinkEnabled", "True").toString() == "True");
+    connect(m_titleBar, &TitleBar::blinkEnabledChanged,
+            agLight, &ContainerStatusLight::setBlinkEnabled);
+
+    // Gear in the AG applet's title bar: the same window as Radio Setup's AG Setup….
+    QPushButton* const agSettings = m_appletPanel->agSettingsButton();
+    connect(agSettings, &QPushButton::clicked, this, [this]() {
+        AntennaGeniusSetupDialog::open(&m_antennaGenius, this);
+    });
+    const auto updateAgSettings = [this, agSettings]() {
+        AntennaGeniusSetupDialog::updateOpener(agSettings, m_antennaGenius.isConnected()
+            && !AntennaGeniusModel::isShackSwitch(m_antennaGenius.connectedDevice()));
+    };
+    connect(&m_antennaGenius, &AntennaGeniusModel::connected, this, updateAgSettings);
+    connect(&m_antennaGenius, &AntennaGeniusModel::disconnected, this, updateAgSettings);
+    updateAgSettings();
+
+    const auto showSwitchApplet = [this](const std::optional<AgDeviceInfo>& device) {
+        if (device) {
+            const bool isSS = AntennaGeniusModel::isShackSwitch(*device);
+            m_appletPanel->setShackSwitchVisible(isSS);
+            m_appletPanel->setAgVisible(!isSS);
+        }
+    };
+    connect(&m_antennaGenius, &AntennaGeniusModel::deviceLost, this, [this, showSwitchApplet]() {
+        showSwitchApplet(m_antennaGenius.appletDevice());
+    });
     connect(&m_antennaGenius, &AntennaGeniusModel::deviceDiscovered,
-            this, [this](const AgDeviceInfo& info) {
-        const bool isSS = AntennaGeniusModel::isShackSwitch(info);
-        m_appletPanel->setShackSwitchVisible(isSS);
-        m_appletPanel->setAgVisible(!isSS);
-        if (isSS) {
+            this, [this, showSwitchApplet](const AgDeviceInfo& info) {
+        showSwitchApplet(m_antennaGenius.appletDevice(info));
+        if (AntennaGeniusModel::isShackSwitch(info)) {
             // Clear saved AG IP so ShackSwitch never auto-connects via the AG path again
             AppSettings::instance().setValue("AG_ManualIp", QString());
         }
@@ -2755,6 +2788,7 @@ MainWindow::~MainWindow()
         m_cwxLocalKeyer.reset();
     }
 
+    m_cquam->deactivate();
 #ifdef HAVE_RADE
     if (m_radeSliceId >= 0)
         deactivateRADE();
@@ -3723,6 +3757,8 @@ void MainWindow::wireRadioSetupDialogSignals(RadioSetupDialog* dlg, const QStrin
             this, [this] { openRaiseInputLevel(); });
     connect(dlg, &RadioSetupDialog::soundSettingsRequested,
             this, &MainWindow::openSystemSoundSettings);
+    connect(dlg, &RadioSetupDialog::powerGeniusSetupRequested,
+            this, &MainWindow::openPowerGeniusSetup);
     if (m_micInputLevel) {
         dlg->setInputLevelSource({m_micInputLevel->supported(),
                                   [this] { return m_micInputLevel->currentLevelText(); },
@@ -4656,6 +4692,9 @@ void MainWindow::closeEvent(QCloseEvent* event)
     }
 
     m_discovery.stopListening();
+
+    // Before the socket closes, so C-QUAM's audio_mute restore reaches the radio.
+    m_cquam->deactivate();
 
 #ifdef HAVE_RADE
     // Deactivate RADE before disconnecting so the mute-restore command

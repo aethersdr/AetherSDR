@@ -140,6 +140,16 @@ private slots:
         QVERIFY(f.model.staticGateway().isEmpty());
     }
 
+    // A Flex's RTTY Mark default must not reach the next radio's slices (#8169).
+    void rttyMarkDefaultEndsWithTheRadio()
+    {
+        Fixture f;
+        f.report("radio", {{"rtty_mark_default", "2295"}});
+        QCOMPARE(f.model.rttyMarkDefault(), 2295);
+        FlexRadioStatusTestPeer::reset(f.model);
+        QCOMPARE(f.model.rttyMarkDefault(), 2125);
+    }
+
     void clientUpdatesAndDiscoveryPrecedence()
     {
         Fixture f;

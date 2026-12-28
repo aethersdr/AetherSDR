@@ -1942,18 +1942,25 @@ void fixedProcessingDomains()
         check(AudioEngineRatesTestAccess::recordedCwRate(fixture.engine) == 24000,
               "CW recorder generator retains its fixed 24 kHz contract");
         const qsizetype before = fixture.output.data().size();
+        // Different tones in L and R (C-QUAM stereo shares this path), so a
+        // downmix or a crossed channel would show.
         for (int tick = 0; tick < 100; ++tick) {
-            fixture.engine.feedDecodedSpeech(bytes(tone(24000, 240, tick * 240, 1000, 1000)));
+            fixture.engine.feedDecodedSpeech(bytes(tone(24000, 240, tick * 240, 1000, 2300)));
             fixture.tick();
         }
         fixture.finish();
         const QByteArray rade = fixture.output.data().mid(before);
-        std::printf("RADE device=%d frames=%lld amplitude=%f\n", deviceRate,
-                    static_cast<long long>(rade.size() / kFrameBytes),
-                    amplitude(rade, deviceRate, 0, 1000));
-        check(std::abs(rade.size() / kFrameBytes - deviceRate) <= 512
-              && amplitude(rade, deviceRate, 0, 1000) > 0.20,
+        const double leftWanted = amplitude(rade, deviceRate, 0, 1000);
+        const double rightWanted = amplitude(rade, deviceRate, 1, 2300);
+        const double leftLeak = amplitude(rade, deviceRate, 0, 2300);
+        const double rightLeak = amplitude(rade, deviceRate, 1, 1000);
+        std::printf("decoded overlay device=%d frames=%lld L1000=%f R2300=%f L2300=%f R1000=%f\n",
+                    deviceRate, static_cast<long long>(rade.size() / kFrameBytes),
+                    leftWanted, rightWanted, leftLeak, rightLeak);
+        check(std::abs(rade.size() / kFrameBytes - deviceRate) <= 512 && leftWanted > 0.20,
               "RADE speech remains 24 kHz and resamples directly to the device");
+        check(rightWanted > 0.11 && leftLeak < 0.01 && rightLeak < 0.01,
+              "decoded overlay keeps L and R separate through the device resampler");
         check(AudioEngineRatesTestAccess::radeSourceRate(fixture.engine) == 24000.0,
               "RADE resampler never adopts main producer's 48 kHz rate");
     }
