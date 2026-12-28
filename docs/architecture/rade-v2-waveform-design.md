@@ -2350,11 +2350,24 @@ changes, and it is not evidence for or against a build change.
    Reporter (§9.3).
 4. **Done: the same PR deletes V1's code, in its own commits**, so it can be reviewed apart from the
    new code: `RADEEngine`, `third_party/radae`, V1's DAX tap, its slice muting and PTT intercept layers,
-   and the V1-only UI paths. Two things outlived it:
+   and the V1-only UI paths. Three things outlived it:
    - **The Opus recipe**, now `third_party/opus-rade/cmake/BuildOpus.cmake`. SmartLink's compressed
      audio uses Opus too.
    - **`rade_phase_renorm_test`**, ported to V2. It checks that neither the band-pass filter
      (`rade_bpf.c`) nor the V2 receiver (`rade_rx_v2.c`) lets its phase drift in amplitude.
+   - **`AudioEngine`'s path for decoded audio:** `feedDecodedSpeech()`, its buffer, its left and right
+     resamplers and its share of the speaker mixer. V1 added it to play decoded speech. The PR first deleted
+     it. Then C-QUAM AM stereo (#8048) was merged to `main`, and it plays through the same path, so the path
+     came back when `main` was merged in.
+     - It is `main`'s current version, which resamples left and right separately, with its tests. The
+       buffer and resamplers are renamed from `m_radeRx…` to `m_decodedRx…`.
+     - **`RAD2` does not use it.** Its receive audio goes back to the radio and returns as the slice's own
+       audio (§9.1).
+     - On `main`, C-QUAM and RADE refuse to run together, because both use this buffer. `RAD2` does not, so
+       both refusals are gone, and leaving `RAD2` does not empty the buffer. That C-QUAM and `RAD2` can run
+       at once on different slices follows from the code. It has not been tried on a radio.
+
+   `AudioEngine::setRadeMode()` also keeps its V1 name, but `RAD2` uses it, to route the microphone.
 5. **Workflow changes.**
    - `system-libs-canary.yml` gets `-DENABLE_RADE_V2=OFF` and nothing else. Approved. Without it the
      job would build vendored V2.
