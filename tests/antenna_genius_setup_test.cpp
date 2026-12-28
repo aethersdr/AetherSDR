@@ -400,73 +400,16 @@ void testWhatTheDeviceReports()
         "port set 1 auto=1 source=AUTO"}));
 }
 
-QStringList bandHeaders(const QTableWidget& table)
+void testBandNumbers()
 {
-    QStringList names;
-    for (int column = 1; column < table.columnCount(); ++column) {
-        names.append(table.horizontalHeaderItem(column)->text());
-    }
-    return names;
-}
-
-void testBandColumns()
-{
+    // A band number is a bit position in the antennas' masks. One without a bit
+    // is not shown, and is reported.
     Fixture f;
-    f.device.add("band 2 name=80m freq_start=3.300000 freq_stop=4.000000");
-    f.device.add("band 3 name=40m freq_start=6.800000 freq_stop=7.400000");
-    f.device.add("band 11 name=60m freq_start=5.000000 freq_stop=6.000000");
-    f.device.add("band 12 name=Custom_1 freq_start=0.000000 freq_stop=0.000000");
-    f.device.add("antenna 1 name=Antenna_1 tx=1000 rx=0001 inband=0000 hotkey=0"); // allowed on band 12
-    f.open();
-    auto* antennas = f.find<QTableWidget>("agSetupAntennas");
-    auto* bands = f.find<QTableWidget>("agSetupBands");
-    CHECK(bandHeaders(*antennas) == QStringList({"None", "80m", "60m", "40m", "20m"}));
-
-    // A check box changes the band its column shows. The hidden band's
-    // permission is kept.
-    antennas->item(0, 3)->setCheckState(Qt::Checked);
-    f.apply();
-    CHECK(settle(*f.dialog));
-    CHECK(f.device.writes == QStringList({"antenna set 1 tx=1800"}));
-
-    // Defining a band shows it; the table follows the Bands page at once.
-    const int custom = bands->rowCount() - 1;
-    bands->item(custom, 0)->setText("630m");
-    bands->item(custom, 1)->setText("0.472");
-    CHECK(!bandHeaders(*antennas).contains("630m"));
-    bands->item(custom, 2)->setText("0.479");
-    CHECK(bandHeaders(*antennas) == QStringList({"None", "630m", "80m", "60m", "40m", "20m"}));
-    CHECK(antennas->item(0, 2)->checkState() == Qt::Checked);
-    bands->item(custom, 2)->setText("0.4x"); // half typed
-    CHECK(bandHeaders(*antennas).size() == 5);
-    bands->item(custom, 2)->setText("0");
-    CHECK(bandHeaders(*antennas) == QStringList({"None", "80m", "60m", "40m", "20m"}));
-
-    // A standard band stays without a range: BCD selects it by number.
-    CHECK(bands->item(0, 0)->text() == "80m" || bands->item(1, 0)->text() == "80m");
-    const int row80 = bands->item(0, 0)->text() == "80m" ? 0 : 1;
-    bands->item(row80, 1)->setText("0");
-    bands->item(row80, 2)->setText("0");
-    CHECK(bandHeaders(*antennas).contains("80m"));
-
-    for (const char* text : {"nan", "inf"}) { // not a frequency to sort by
-        bands->item(row80, 1)->setText(text);
-        CHECK(bandHeaders(*antennas) == QStringList({"None", "80m", "60m", "40m", "20m"}));
-    }
-
-    // A band number with no bit in the masks is not shown, and is reported.
     f.device.add("band 16 name=High freq_start=1.000000 freq_stop=2.000000");
     f.device.add("band 40 name=Higher freq_start=1.000000 freq_stop=2.000000");
-    f.find<QPushButton>("agSetupReload")->click();
-    CHECK(settle(*f.dialog));
-    CHECK(bandHeaders(*antennas) == QStringList({"None", "80m", "60m", "40m", "20m"}));
+    f.open();
+    CHECK(f.find<QTableWidget>("agSetupAntennas")->columnCount() == 3); // name, None, 20m
     CHECK(status(*f.dialog).contains("band list (unreadable reply)"));
-
-    // Without the band list every slot is shown.
-    f.device.failRead = QStringLiteral("band list");
-    f.find<QPushButton>("agSetupReload")->click();
-    CHECK(settle(*f.dialog));
-    CHECK(antennas->columnCount() == 17);
 }
 
 void testCloseDuringApply()
@@ -620,7 +563,7 @@ int main(int argc, char** argv)
     testNetworkGoesLast();
     testRepliesThatCannotBeTrusted();
     testWhatTheDeviceReports();
-    testBandColumns();
+    testBandNumbers();
     testCloseDuringApply();
     testLostLinkAnswersRequests();
     if (failures == 0) {

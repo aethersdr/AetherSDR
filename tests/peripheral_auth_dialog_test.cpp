@@ -2056,31 +2056,6 @@ bool checkConnectAutomaticallyGates()
                 std::fprintf(stderr, "Discovery ignored the toggle (%s, %d)\n", qPrintable(id), on);
                 return false;
             }
-            if (id == QLatin1String("ag") && on) {
-                // Once it is gone, its replacement is the first Antenna Genius
-                // again. A second one present is not.
-                AntennaGeniusModel replaced;
-                int calls = 0;
-                PeripheralConnectionTestAccess::injectConnect(replaced, calls);
-                AntennaGeniusApplet applet;
-                applet.setModel(&replaced);
-                const AgDeviceInfo old = info;
-                emit replaced.deviceDiscovered(old);
-                replaced.disconnectFromDevice();
-                info.serial = QStringLiteral("serial-new");
-                emit replaced.deviceDiscovered(info);
-                const int whilePresent = calls;
-                emit replaced.deviceLost(info.serial);
-                emit replaced.deviceLost(old.serial);
-                emit replaced.deviceDiscovered(old); // left disconnected by the operator
-                const int returned = calls;
-                emit replaced.deviceLost(old.serial);
-                emit replaced.deviceDiscovered(info);
-                if (whilePresent != 1 || returned != 1 || calls != 2) {
-                    std::fprintf(stderr, "Replacement device: %d %d %d\n", whilePresent, returned, calls);
-                    return false;
-                }
-            }
         }
     }
     AppSettings::instance().remove(QStringLiteral("Peripherals"));

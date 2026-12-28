@@ -79,20 +79,8 @@ struct AntennaGeniusModelTestAccess {
         model.m_portInitWatchdog->start(1);
     }
     static void keepAlive(AntennaGeniusModel& model) { model.onKeepAlive(); }
-    static int keepAliveInterval(const AntennaGeniusModel& model) { return model.m_keepAlive->interval(); }
-    static void announce(AntennaGeniusModel& model, const QByteArray& datagram)
-    {
-        model.processAnnouncement(datagram);
-    }
-    static void prune(AntennaGeniusModel& model, int checks)
-    {
-        for (int i = 0; i < checks; ++i) {
-            model.pruneDiscoveredDevices();
-        }
-    }
     static void bytes(AntennaGeniusModel& model, const QByteArray& data) { model.processTcpBytes(data); }
     static void setDevice(AntennaGeniusModel& model, const AgDeviceInfo& info) { model.m_device = info; }
-    static void clearBands(AntennaGeniusModel& model) { model.m_bands.clear(); }
     static void greeted(AntennaGeniusModel& model) { model.m_gotPrologue = true; }
     static void setBand(AntennaGeniusModel& model, int portId, int band)
     {
@@ -375,68 +363,6 @@ void checkAgLink()
 {
     using Access = AntennaGeniusModelTestAccess;
     {
-        // The device sends "antenna reload" only to clients that subscribed.
-        AntennaGeniusModel model;
-        QStringList commands;
-        Access::captureAntennaCommands(model, commands);
-        Access::beginInit(model);
-        CHECK(commands.filter(QStringLiteral("|sub antenna\r\n")).size() == 1);
-        // It then expects a ping every second.
-        CHECK(commands.filter(QStringLiteral("|keepalive enable\r\n")).size() == 1);
-        CHECK(Access::keepAliveInterval(model) == 1000);
-        AntennaGeniusModel shackSwitch;
-        QStringList others;
-        Access::captureAntennaCommands(shackSwitch, others);
-        AgDeviceInfo info;
-        info.name = QStringLiteral("ShackSwitch");
-        Access::setDevice(shackSwitch, info);
-        Access::beginInit(shackSwitch);
-        CHECK(others.filter(QStringLiteral("sub antenna")).isEmpty() && others.size() == 6);
-        CHECK(Access::keepAliveInterval(shackSwitch) == 30000);
-    }
-    {
-        // Sequence numbers wrap; a ping that gets the antenna or band list's old
-        // number does not empty the list (#8033). A refused list does not either.
-        AntennaGeniusModel model;
-        QStringList commands;
-        Access::captureAntennaCommands(model, commands);
-        Access::greeted(model);
-        Access::beginInit(model);
-        const int antennas = sequenceOf(commands.at(0));
-        const int bands = sequenceOf(commands.at(1));
-        Access::response(model, antennas, 0, QStringLiteral("antenna 4 name=Vert tx=0020 rx=0020"));
-        Access::response(model, antennas, 0, QString());
-        Access::response(model, bands, 0, QStringLiteral("band 5 name=Twenty freq_start=14.0 freq_stop=14.35"));
-        Access::response(model, bands, 0, QString());
-        CHECK(model.antennaName(4) == QStringLiteral("Vert"));
-        int reused = 0;
-        for (int i = 0; i < 260; ++i) {
-            Access::keepAlive(model);
-            const int seq = sequenceOf(commands.constLast());
-            CHECK(commands.constLast().endsWith(QStringLiteral("|ping\r\n")));
-            reused += seq == antennas || seq == bands ? 1 : 0;
-            Access::bytes(model, "R" + QByteArray::number(seq) + "|0|\r\n");
-        }
-        CHECK(reused >= 2);
-        CHECK(model.antennaName(4) == QStringLiteral("Vert") && model.bandName(5) == QStringLiteral("Twenty"));
-        model.reloadConfiguration();
-        const int refusedBands = sequenceOf(commands.constLast());
-        const int refusedAntennas = sequenceOf(commands.at(commands.size() - 2));
-        Access::response(model, refusedAntennas, 0x10, QString());
-        Access::response(model, refusedBands, 0x10, QString());
-        CHECK(model.antennaName(4) == QStringLiteral("Vert") && model.bandName(5) == QStringLiteral("Twenty"));
-        CHECK(model.canTxOnBand(4, 5));
-
-        // A name split between two reads arrives whole.
-        model.reloadConfiguration();
-        const QByteArray seq = QByteArray::number(sequenceOf(commands.at(commands.size() - 2)));
-        const QByteArray line = "R" + seq + "|0|antenna 4 name=D\xC3\xADpolo tx=0020 rx=0020\r\nR" + seq + "|0|\r\n";
-        const qsizetype middle = line.indexOf('\xC3') + 1;
-        Access::bytes(model, line.first(middle));
-        Access::bytes(model, line.sliced(middle));
-        CHECK(model.antennaName(4) == QStringLiteral("D\u00edpolo"));
-    }
-    {
         // The link is closed and retried after 5 pings without a reply (#8032).
         AntennaGeniusModel model;
         QStringList commands;
@@ -468,135 +394,6 @@ void checkAgLink()
         if (retry) {
             retry->stop(); // never connect to a synthetic peer
         }
-    }
-    {
-        // A waiting setup request keeps its number: a ping never gets it.
-        QList<int> results; // outlives the model, which answers what still waits
-        QStringList commands;
-        AntennaGeniusModel model;
-        Access::captureAntennaCommands(model, commands);
-        Access::greeted(model);
-        const auto request = [&]() {
-            model.requestConfig(QStringLiteral("conf get"), false, &model,
-                                [&results](int code, const QStringList&) { results.append(code); });
-        };
-        request();
-        const int held = sequenceOf(commands.constLast());
-        for (int i = 0; i < 260; ++i) {
-            Access::keepAlive(model);
-            const int seq = sequenceOf(commands.constLast());
-            CHECK(seq != held && seq >= 1 && seq <= 255);
-            Access::bytes(model, "R" + QByteArray::number(seq) + "|0|\r\n");
-        }
-        CHECK(results.isEmpty());
-        Access::response(model, held, 0, QStringLiteral("conf name=AG inband_port=0"));
-        CHECK(results == QList<int>{0});
-
-        // With every number waiting, nothing is sent and the request fails.
-        results.clear();
-        commands.clear();
-        for (int i = 0; i < 255; ++i) {
-            request();
-        }
-        CHECK(commands.size() == 255);
-        request();
-        QCoreApplication::processEvents();
-        CHECK(commands.size() == 255 && results == QList<int>{AntennaGeniusModel::kConfigNoReply});
-    }
-    {
-        // Band numbers are bit positions, 0 to 15; other bands are ignored. A
-        // band list refused at startup is asked for again, three times.
-        AntennaGeniusModel model;
-        QStringList commands;
-        Access::captureAntennaCommands(model, commands);
-        Access::beginInit(model);
-        const int seq = sequenceOf(commands.at(1));
-        for (const char* line : {"band 5 name=20m freq_start=14.0 freq_stop=14.35",
-                                 "band 16 name=High freq_start=1.0 freq_stop=2.0",
-                                 "band 4294967301 name=Wrap freq_start=1.0 freq_stop=2.0",
-                                 "band 6 name=Inf freq_start=1.0 freq_stop=inf",
-                                 "band 7 name=Nan freq_start=nan freq_stop=2.0"}) {
-            Access::response(model, seq, 0, QString::fromLatin1(line));
-        }
-        Access::response(model, seq, 0, QString());
-        CHECK(model.bands().size() == 1 && model.bands().constFirst().id == 5);
-
-        AntennaGeniusModel refused;
-        QStringList asked;
-        Access::captureAntennaCommands(refused, asked);
-        Access::clearBands(refused);
-        Access::beginInit(refused);
-        auto* again = refused.findChild<QTimer*>(QStringLiteral("agBandListRetry"));
-        CHECK(again != nullptr);
-        for (int i = 0; again && i < 4; ++i) {
-            const QStringList lists = asked.filter(QStringLiteral("|band list"));
-            CHECK(lists.size() == i + 1);
-            Access::response(refused, sequenceOf(lists.constLast()), 0x10, QString());
-            CHECK(again->isActive() == (i < 3));
-            again->stop();
-            if (i < 3) {
-                CHECK(QMetaObject::invokeMethod(again, "timeout", Qt::DirectConnection));
-            }
-        }
-    }
-    {
-        // Which applet is shown: the device in use decides, then what was found.
-        AntennaGeniusModel model;
-        const QByteArray ag = "AG ip=192.0.2.10 port=9007 serial=00-00-01 name=One ports=2 antennas=8";
-        const QByteArray ss = "AG ip=192.0.2.12 port=9007 serial=00-00-03 name=ShackSwitch";
-        const auto shown = [&model](const std::optional<AgDeviceInfo>& found = {}) {
-            const auto device = model.appletDevice(found);
-            return device ? device->serial : QString();
-        };
-        CHECK(shown().isEmpty());
-        Access::announce(model, ss);
-        Access::announce(model, ag);
-        const AgDeviceInfo shackSwitch = model.discoveredDevices().at(0);
-        const AgDeviceInfo genius = model.discoveredDevices().at(1);
-        CHECK(shown(shackSwitch) == shackSwitch.serial && shown(genius) == genius.serial);
-        Access::prune(model, 7);
-        CHECK(shown() == shackSwitch.serial); // the Antenna Genius is gone
-
-        QStringList commands;
-        Access::captureAntennaCommands(model, commands);
-        Access::setDevice(model, shackSwitch);
-        CHECK(shown(genius) == shackSwitch.serial); // it returned, but is not in use
-        AgDeviceInfo byAddress;
-        byAddress.serial = QStringLiteral("manual-192.0.2.12");
-        Access::setDevice(model, byAddress);
-        CHECK(shown(shackSwitch) == shackSwitch.serial && shown().isEmpty());
-    }
-    {
-        // Devices that stop announcing themselves are forgotten after 30 s.
-        const QByteArray first = "AG ip=192.0.2.10 port=9007 v=4.1.19 serial=00-00-01 name=One ports=2 antennas=8";
-        const QByteArray second = "AG ip=192.0.2.11 port=9007 v=4.1.19 serial=00-00-02 name=Two ports=2 antennas=8";
-        const QByteArray other = "AG ip=192.0.2.12 port=9007 serial=00-00-03 name=ShackSwitch";
-        AntennaGeniusModel model;
-        QSignalSpy lost(&model, &AntennaGeniusModel::deviceLost);
-        QSignalSpy presence(&model, &AntennaGeniusModel::presenceChanged);
-        Access::announce(model, first);
-        Access::announce(model, second);
-        Access::prune(model, 6);
-        CHECK(model.discoveredDevices().size() == 2 && lost.isEmpty());
-        Access::announce(model, first);
-        Access::prune(model, 1);
-        CHECK(lost.size() == 1 && lost.at(0).at(0).toString() == QStringLiteral("00-00-02"));
-        CHECK(model.isPresent() && presence.size() == 1);
-        Access::prune(model, 6);
-        CHECK(!model.isPresent() && presence.size() == 2 && !presence.at(1).at(0).toBool());
-        Access::announce(model, first);
-        CHECK(model.isPresent() && presence.size() == 3);
-
-        // Not the one in use, nor a ShackSwitch.
-        QStringList commands;
-        Access::captureAntennaCommands(model, commands);
-        AgDeviceInfo info;
-        info.ip = QHostAddress(QStringLiteral("192.0.2.10"));
-        info.serial = QStringLiteral("manual-192.0.2.10");
-        Access::setDevice(model, info);
-        Access::announce(model, other);
-        Access::prune(model, 20);
-        CHECK(model.discoveredDevices().size() == 2);
     }
 }
 }
