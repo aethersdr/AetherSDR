@@ -42,6 +42,7 @@
 #include "core/VkampConnection.h"
 #include "models/AmpModel.h"
 #include "AntennaGeniusSetupDialog.h"
+#include "PowerGeniusSetupDialog.h"
 #include "models/AntennaGeniusModel.h"
 #include "models/MicrohamTrioModel.h"
 #include "models/RadioModel.h"
@@ -1120,6 +1121,18 @@ void RadioSetupDialog::buildAuthNetworkDevice(PeripheralDeviceUi& ui, QWidget* s
         ui.refreshExtra = [u, setup, showFound]() {
             AntennaGeniusSetupDialog::updateOpener(setup, u->isConnected());
             showFound();
+        };
+    } else if (ui.id == QLatin1String("pgxl")) {
+        setup = new QPushButton(tr("PGXL Setup…"));
+        setup->setObjectName(QStringLiteral("peripheralPgxlSetup"));
+        setup->setAccessibleName(tr("Open Power Genius XL setup"));
+        connect(setup, &QPushButton::clicked, this, [this]() {
+            // Owned by the main window, so it outlives Radio Setup.
+            PowerGeniusSetupDialog::open(m_pgxl, m_model->chassisSerial(),
+                                         parentWidget() ? parentWidget() : this);
+        });
+        ui.refreshExtra = [u, setup]() {
+            PowerGeniusSetupDialog::updateOpener(setup, u->isConnected());
         };
     }
 

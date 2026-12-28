@@ -1730,6 +1730,7 @@ set(GUI_SOURCES
     src/gui/PhaseKnob.cpp
     src/gui/AntennaGeniusApplet.cpp
     src/gui/AntennaGeniusSetupDialog.cpp
+    src/gui/PowerGeniusSetupDialog.cpp
     src/gui/ShackSwitchApplet.cpp
     src/gui/GreenHeronApplet.cpp
     src/gui/TitleBar.cpp

@@ -197,6 +197,36 @@ New protection messages interrupt speech even when the applet is closed.
 The same fault stays quiet until a stable return to normal operation or
 standby has been announced.
 
+## Setting up a Power Genius XL
+
+**PGXL Setup…** on the Power Genius XL page of **Settings → Radio Setup... →
+Peripherals** edits the settings stored in the amplifier. The gear in the title
+bar of the PGXL applet, left of the pop-out button, opens the same window. Both
+need the **direct** connection, and the window stays open beside the main one.
+
+- **Network** — device name, IP address or DHCP, and the remote access code.
+- **CAT / CI-V** — the CAT settings of each port, for reference. Change them in
+  4O3A's utility.
+- **FlexRadio** — the FlexRadio each port follows, the radio antenna connector
+  wired to that port, and its PTT source.
+- **Other** — status LED intensity, fan profile and MEffA. The applet changes the
+  fan profile and MEffA only until the amplifier restarts; saving here keeps
+  them. With nothing else changed, saving stores the ones in use now.
+
+**Save and Restart…** asks first, sends what changed and reads it back. Only if
+the amplifier kept every change does it store the settings, which restarts the
+amplifier; it comes back in STANDBY. When it reconnects, the window reads the
+settings again and names any that were not kept. If it stays disconnected, click
+**Connect** on its Peripherals page. If a change is refused, or the
+amplifier starts transmitting, nothing is stored; changes it had already accepted
+last until it restarts.
+
+After you change the remote access code, enter the new code on the Peripherals
+page too, or the next remote connection is refused.
+
+On a 3WAY amplifier, set which antennas each band may use in 4O3A's utility.
+Firmware upgrades and the usage chart are there too.
+
 ## Using the Antenna Genius applet (AG)
 
 The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.

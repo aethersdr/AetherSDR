@@ -54,6 +54,7 @@
 #include "TxProcApplet.h"
 #include "BandApplet.h"
 #include "AmpApplet.h"
+#include "PowerGeniusSetupDialog.h"
 #include "AcomApplet.h"
 #include "SpeApplet.h"
 #include "VkampApplet.h"
@@ -7652,6 +7653,17 @@ void MainWindow::wireMeters()
     connect(&m_pgxlConn, &PgxlConnection::disconnected, this, [this]() {
         m_appletPanel->ampApplet()->setDirectConnected(false);
     });
+    // Gear in the PGXL applet's title bar: the same window as Radio Setup's PGXL Setup….
+    connect(m_appletPanel->ampSettingsButton(), &QPushButton::clicked, this, [this]() {
+        PowerGeniusSetupDialog::open(&m_pgxlConn, m_radioModel.chassisSerial(), this);
+    });
+    const auto updateAmpSettings = [this]() {
+        PowerGeniusSetupDialog::updateOpener(m_appletPanel->ampSettingsButton(),
+                                             m_pgxlConn.isConnected());
+    };
+    connect(&m_pgxlConn, &PgxlConnection::connected, this, updateAmpSettings);
+    connect(&m_pgxlConn, &PgxlConnection::disconnected, this, updateAmpSettings);
+    updateAmpSettings();
     // No PGXL telemetry is read from the radio's amplifier status. On a
     // FLEX-8600 (SmartSDR 4.2.20) with a PGXL on firmware 3.9.8, that status
     // carries only ip, model, serial_num, ant and state, both idle and while
