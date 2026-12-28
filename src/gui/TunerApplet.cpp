@@ -7,6 +7,7 @@
 #include "models/MeterModel.h"
 #include "models/BandSettings.h"
 #include "core/AppSettings.h"
+#include "core/LogManager.h"
 #include <QDateTime>
 #include <QElapsedTimer>
 
@@ -143,7 +144,7 @@ TunerApplet::TunerApplet(QWidget* parent)
     m_fixedPowerRange = range == QJsonValue(QStringLiteral("fixed600"));
     const auto supplyCarrier = settingsDoc.value(QStringLiteral("supplyTuneCarrier"));
     if (!supplyCarrier.isUndefined() && !supplyCarrier.isBool()) {
-        qWarning() << "TunerApplet: invalid supplyTuneCarrier setting" << supplyCarrier;
+        qCWarning(lcTuner) << "TunerApplet: invalid supplyTuneCarrier setting" << supplyCarrier;
     }
     m_supplyTuneCarrier = supplyCarrier.toBool(false);
 
@@ -1007,8 +1008,7 @@ void TunerApplet::setAlertText(const QString& text)
             && shown.compare(QLatin1String("LOW RF POWER"), Qt::CaseInsensitive) == 0) {
             // Expected consequence of dropping the radio carrier on operator
             // STOP: keep the neutral "Tune stopped" notice instead of flashing
-            // a fault banner.
-            m_cancelSuppressLowRf.invalidate();
+            // a fault banner across the post-cancel window.
             return;
         }
         if (!shown.isEmpty()) {
@@ -1133,7 +1133,7 @@ void TunerApplet::setSupplyTuneCarrier(bool on)
     }
     auto& settings = AppSettings::instance();
     if (!settings.storeWritable()) {
-        qWarning() << "TunerApplet: cannot save supplyTuneCarrier; settings store is not writable";
+        qCWarning(lcTuner) << "TunerApplet: cannot save supplyTuneCarrier; settings store is not writable";
         if (m_supplyCarrierAction) {
             m_supplyCarrierAction->setChecked(m_supplyTuneCarrier);
         }
@@ -1438,6 +1438,7 @@ void TunerApplet::setTunerModel(TunerModel* model)
             });
 
     connect(m_model, &TunerModel::alertChanged, this, &TunerApplet::setAlertText);
+    connect(m_model, &TunerModel::alertReceived, this, &TunerApplet::setAlertText);
     setAlertText(m_model->alert());
 
     connect(m_model, &TunerModel::pttChanged, this, [this](bool a, bool b) {
@@ -1466,6 +1467,7 @@ void TunerApplet::setTunerModel(TunerModel* model)
         m_relayResultTimer->stop();
         m_relayDwellTimer->stop();
         if (tuning) {
+            m_cancelSuppressLowRf.invalidate();
             m_composeTuneResult = !m_model->hasDirectConnection();
             m_tuneStartedMs = QDateTime::currentMSecsSinceEpoch();
             m_readingAtMs = 0;

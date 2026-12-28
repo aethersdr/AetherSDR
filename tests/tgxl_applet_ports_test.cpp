@@ -451,6 +451,27 @@ int main(int argc, char** argv)
             CHECK(alertLabel->text() == QLatin1String("Tune stopped"));
         }
 
+        // Consecutive identical M|Tuned notices (without an intervening M| clear)
+        // must re-display after a second carrier tune blanks the overlay.
+        PeripheralConnectionTestAccess::receive(directLink, "M|Tuned SWR: 1.12:1\n");
+        settle();
+        if (alertLabel) {
+            CHECK(alertLabel->isVisible());
+            CHECK(alertLabel->text() == QLatin1String("Tuned SWR: 1.12:1"));
+        }
+        directApplet.setCarrierTuneActive(true);
+        settle();
+        if (alertLabel) {
+            CHECK(!alertLabel->isVisible());
+        }
+        PeripheralConnectionTestAccess::receive(directLink, "M|Tuned SWR: 1.12:1\n");
+        directApplet.setCarrierTuneActive(false);
+        settle();
+        if (alertLabel) {
+            CHECK(alertLabel->isVisible());
+            CHECK(alertLabel->text() == QLatin1String("Tuned SWR: 1.12:1"));
+        }
+
         // Opt-in tune carrier defaults to off (zero impact on existing users).
         QAction* carrierAction = directApplet.findChild<QAction*>(QStringLiteral("tunerSupplyTuneCarrier"));
         CHECK(carrierAction != nullptr);

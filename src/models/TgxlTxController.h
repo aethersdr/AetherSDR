@@ -68,11 +68,12 @@ private:
     void scheduleAutotune(int delayMs);
     void triggerAutotune();
     void onTunerTuningChanged(bool tuning);
-    void onTunerAlertChanged(const QString& text);
+    void onTunerAlertReceived(const QString& text);
     void onTimeout();
     void refresh();
     void finishCancel();
-    void stop(const QString& notice, bool abortTuner, bool enterCancelling = false);
+    void stop(const QString& notice, bool abortTuner,
+              bool fenceWhileTuning = false, bool emitCancelNotice = false);
 
     QPointer<RadioModel> m_radio;
     QPointer<TunerModel> m_tuner;

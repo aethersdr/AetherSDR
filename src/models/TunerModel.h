@@ -151,6 +151,9 @@ signals:
     void metersChanged(float fwdPower, float swr, float fwdPeak, float maxPower);
     // Alert text from the tuner; empty means cleared. See TgxlConnection.
     void alertChanged(const QString& text);
+    // Fired on every non-empty M| alert frame from the direct TGXL link, even
+    // when the text repeats the previous alert before the tuner's delayed clear.
+    void alertReceived(const QString& text);
     // Either port's reported source/frequency/keying moved.
     void portsChanged();
     void pttChanged(bool pttA, bool pttB);  // either port's PTT line moved

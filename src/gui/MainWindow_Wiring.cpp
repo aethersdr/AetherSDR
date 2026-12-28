@@ -7341,15 +7341,28 @@ void MainWindow::wireMeters()
                 || (action != QLatin1String("click") && action != QLatin1String("toggle"))) {
                 return {};
             }
-            if (tuner->usesCarrierTune() && !tuner->isTuneBusy()) {
-                const TxController::Input input = controller->captureProgram(TxController::Activity::Tune);
-                return [this, input]() {
-                    if (m_tgxlTxController) {
-                        (void)m_tgxlTxController->start(input);
+            if (tuner->isTuneBusy()) {
+                // Fix STOP intent at preparation: if the tune finishes before
+                // the deferred action runs, this must never start a new tune.
+                const QPointer<TunerApplet> guardedTuner(tuner);
+                return [guardedTuner]() {
+                    if (guardedTuner && guardedTuner->isTuneBusy()) {
+                        guardedTuner->activateTuneControl();
                     }
                 };
             }
-            return [tuner]() { tuner->activateTuneControl(); };
+            if (!tuner->usesCarrierTune()) {
+                // Legacy TGXL autotune (radio-relayed or TGXL-interlock PTT)
+                // has no TxController-scoped admission/revocation yet; refuse
+                // bridge starts on that path until it has an owner.
+                return {};
+            }
+            const TxController::Input input = controller->captureProgram(TxController::Activity::Tune);
+            return [this, input]() {
+                if (m_tgxlTxController) {
+                    (void)m_tgxlTxController->start(input);
+                }
+            };
         });
     }
 

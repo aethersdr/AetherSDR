@@ -50,7 +50,7 @@ TgxlTxController::TgxlTxController(RadioModel* radio, TunerModel* tuner, QObject
 
     if (m_tuner) {
         connect(m_tuner, &TunerModel::tuningChanged, this, &TgxlTxController::onTunerTuningChanged);
-        connect(m_tuner, &TunerModel::alertChanged, this, &TgxlTxController::onTunerAlertChanged);
+        connect(m_tuner, &TunerModel::alertReceived, this, &TgxlTxController::onTunerAlertReceived);
         connect(m_tuner, &TunerModel::metersChanged, this, [this](float fwdPower, float, float, float) {
             if (m_phase == Phase::StartingCarrier && fwdPower >= kMinCarrierWatts) {
                 m_sawFreshFwdPower = true;
@@ -80,7 +80,8 @@ TgxlTxController::TgxlTxController(RadioModel* radio, TunerModel* tuner, QObject
                 if (m_phase == Phase::Cancelling) {
                     finishCancel();
                 } else {
-                    stop(tr("Radio disconnected; tune canceled."), m_tuner && m_tuner->isTuning());
+                    const bool tunerActive = m_tuner && m_tuner->isTuning();
+                    stop(tr("Radio disconnected; tune canceled."), tunerActive, tunerActive);
                 }
             }
         });
@@ -269,6 +270,10 @@ void TgxlTxController::triggerAutotune()
         stop(tr("Tune canceled: radio, tuner, frequency or authorization changed."), false);
         return;
     }
+    if (m_tuner->isTuning()) {
+        stop(tr("TGXL tune is already in progress."), false);
+        return;
+    }
     m_phase = Phase::WaitingForTunerStart;
     m_deadline.start(m_tunerStartTimeoutMs);
     qCDebug(lcTuner) << "TgxlTxController: carrier ready, sending TGXL autotune";
@@ -277,6 +282,11 @@ void TgxlTxController::triggerAutotune()
 
 void TgxlTxController::onTunerTuningChanged(bool tuning)
 {
+    if (m_phase == Phase::StartingCarrier && tuning) {
+        qCDebug(lcTuner) << "TgxlTxController: TGXL entered tuning externally during carrier settle";
+        stop(tr("TGXL tune is already in progress."), false);
+        return;
+    }
     if (m_phase == Phase::WaitingForTunerStart && tuning) {
         m_phase = Phase::Tuning;
         m_deadline.start(m_tuneTimeoutMs);
@@ -294,21 +304,33 @@ void TgxlTxController::onTunerTuningChanged(bool tuning)
     }
 }
 
-void TgxlTxController::onTunerAlertChanged(const QString& text)
+void TgxlTxController::onTunerAlertReceived(const QString& text)
 {
-    if (text.trimmed().isEmpty()) {
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) {
         return;
     }
     if (m_phase == Phase::Cancelling) {
-        qCDebug(lcTuner) << "TgxlTxController: TGXL post-cancel alert" << text.trimmed() << "— cancel settled";
+        // An M| alert does not clear the latched tuning flag, and abortTune()
+        // on an idle tuner toggles a fresh tune. Keep busy() fenced until
+        // tuning=0 arrives or the cancel settle deadline expires.
+        if (m_tuner && m_tuner->isTuning()) {
+            qCDebug(lcTuner) << "TgxlTxController: post-cancel alert" << trimmed
+                             << "arrived while tuning=1 is still latched; waiting for tuning=0";
+            return;
+        }
+        qCDebug(lcTuner) << "TgxlTxController: TGXL post-cancel alert" << trimmed
+                         << "— cancel settled";
         finishCancel();
         return;
     }
     if (m_phase == Phase::WaitingForTunerStart || m_phase == Phase::Tuning) {
         // Any M| alert from the TGXL (e.g. LOW RF POWER, Tuned SWR) means the
         // tuner itself already ended its tune cycle; never re-send autotune.
-        qCDebug(lcTuner) << "TgxlTxController: TGXL alert" << text.trimmed() << "— stopping carrier";
-        stop({}, false);
+        // If tuning=1 is still latched, keep busy() fenced (without overwriting
+        // the real alert text) until tuning=0 clears so STOP cannot re-trigger.
+        qCDebug(lcTuner) << "TgxlTxController: TGXL alert" << trimmed << "— stopping carrier";
+        stop({}, /*abortTuner=*/false, /*fenceWhileTuning=*/true, /*emitCancelNotice=*/false);
     }
 }
 
@@ -321,9 +343,11 @@ void TgxlTxController::onTimeout()
     case Phase::WaitingForTunerStart:
         stop(tr("TGXL did not start tuning; carrier stopped."), false);
         break;
-    case Phase::Tuning:
-        stop(tr("TGXL tune timed out; carrier stopped."), m_tuner && m_tuner->isTuning());
+    case Phase::Tuning: {
+        const bool tunerActive = m_tuner && m_tuner->isTuning();
+        stop(tr("TGXL tune timed out; carrier stopped."), tunerActive, tunerActive);
         break;
+    }
     case Phase::Cancelling:
         qCDebug(lcTuner) << "TgxlTxController: cancel settle window elapsed";
         finishCancel();
@@ -340,8 +364,9 @@ void TgxlTxController::refresh()
     }
     QScopedValueRollback guard(m_refreshing, true);
     if (!originalIntentValid()) {
+        const bool tunerActive = m_tuner && m_tuner->isTuning();
         stop(tr("Tune canceled: radio, tuner, frequency or authorization changed."),
-             m_tuner && m_tuner->isTuning());
+             tunerActive, tunerActive);
         return;
     }
     if (m_phase == Phase::StartingCarrier) {
@@ -356,7 +381,7 @@ void TgxlTxController::cancel()
     }
     qCDebug(lcTuner) << "TgxlTxController: operator canceled tune";
     const bool tunerActive = m_tuner && m_tuner->hasDirectConnection() && m_tuner->isTuning();
-    stop({}, tunerActive, /*enterCancelling=*/tunerActive);
+    stop({}, tunerActive, /*fenceWhileTuning=*/tunerActive, /*emitCancelNotice=*/tunerActive);
 }
 
 void TgxlTxController::finishCancel()
@@ -370,7 +395,8 @@ void TgxlTxController::finishCancel()
     emit busyChanged(false);
 }
 
-void TgxlTxController::stop(const QString& notice, bool abortTuner, bool enterCancelling)
+void TgxlTxController::stop(const QString& notice, bool abortTuner,
+                            bool fenceWhileTuning, bool emitCancelNotice)
 {
     if (m_phase == Phase::Idle) {
         return;
@@ -383,6 +409,12 @@ void TgxlTxController::stop(const QString& notice, bool abortTuner, bool enterCa
 
     const auto carrier = std::exchange(m_carrier, {});
     const bool shouldAbort = abortTuner && m_tuner && m_tuner->hasDirectConnection() && m_tuner->isTuning();
+    const bool willFence = fenceWhileTuning && m_tuner && m_tuner->hasDirectConnection() && m_tuner->isTuning();
+    // Transition phase before calling abortTune()/carrier.stop() so synchronous
+    // unkey signals (such as transmittingChanged(false)) cannot re-enter
+    // evaluateCarrierReady() or stop() during teardown.
+    m_phase = willFence ? Phase::Cancelling : Phase::Idle;
+
     // Send abortTune before dropping the carrier so the TGXL sees the abort
     // while RF/PTT is still up, then immediately stop TX.
     if (shouldAbort) {
@@ -390,16 +422,31 @@ void TgxlTxController::stop(const QString& notice, bool abortTuner, bool enterCa
     }
     carrier.stop();
 
-    if (enterCancelling && m_tuner && m_tuner->hasDirectConnection() && m_tuner->isTuning()) {
+    if (willFence) {
+        if (m_phase != Phase::Cancelling) {
+            if (!emitCancelNotice && !notice.isEmpty()) {
+                emit noticeRaised(notice);
+            }
+            return;
+        }
+        if (!m_tuner || !m_tuner->hasDirectConnection() || !m_tuner->isTuning()) {
+            finishCancel();
+            if (!emitCancelNotice && !notice.isEmpty()) {
+                emit noticeRaised(notice);
+            }
+            return;
+        }
         // Keep busy() latched while TGXL finishes exiting tuning=1 so repeated
         // STOP clicks cannot send another autotune toggle on an unwinding tuner.
-        m_phase = Phase::Cancelling;
         m_deadline.start(m_cancelSettleMs);
-        emit cancelStarted();
+        if (emitCancelNotice) {
+            emit cancelStarted();
+        } else if (!notice.isEmpty()) {
+            emit noticeRaised(notice);
+        }
         return;
     }
 
-    m_phase = Phase::Idle;
     emit busyChanged(false);
     if (!notice.isEmpty()) {
         emit noticeRaised(notice);

@@ -432,12 +432,17 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
         });
         connect(m_directConn, &TgxlConnection::connectionLost, this, &TunerModel::directConnectionLost);
         // Alerts are pushed to every client, so this arrives whether or not
-        // it was this client that asked for the tune.
+        // it was this client that asked for the tune. Emit alertReceived for
+        // every non-empty frame so rapid identical completions are not dropped.
         connect(m_directConn, &TgxlConnection::alertChanged, this,
                 [this](const QString& text) {
-            if (m_alert == text) return;
-            m_alert = text;
-            emit alertChanged(m_alert);
+            if (m_alert != text) {
+                m_alert = text;
+                emit alertChanged(m_alert);
+            }
+            if (!text.isEmpty()) {
+                emit alertReceived(text);
+            }
         });
         connect(m_directConn, &TgxlConnection::antennaNamesChanged,
                 this, &TunerModel::antennaNamesChanged);

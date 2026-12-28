@@ -143,6 +143,20 @@ int main(int argc, char** argv)
     model.setDirectConnection(&conn);
     QSignalSpy ports(&model, &TunerModel::portsChanged);
 
+    // Consecutive identical M| completion notices (before the delayed M| clear)
+    // emit alertReceived for every frame while alertChanged stays change-gated.
+    {
+        QSignalSpy modelAlertsChanged(&model, &TunerModel::alertChanged);
+        QSignalSpy modelAlertsReceived(&model, &TunerModel::alertReceived);
+        receive("M|Tuned SWR: 1.13:1\n");
+        receive("M|Tuned SWR: 1.13:1\n");
+        CHECK(modelAlertsChanged.count() == 1);
+        CHECK(modelAlertsReceived.count() == 2);
+        receive("M|\n");
+        CHECK(modelAlertsChanged.count() == 2);
+        CHECK(modelAlertsReceived.count() == 2);
+    }
+
     // `max` is a running maximum the tuner latches across transmissions, not a
     // rating: a live TGXL on firmware 1.2.17 was captured reporting max=0.00
     // on a freshly-opened session and 62.43 after a transmit. Nothing here

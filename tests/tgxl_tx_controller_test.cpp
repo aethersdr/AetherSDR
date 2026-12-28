@@ -309,23 +309,34 @@ int main(int argc, char** argv)
     }
 
     // 6. LOW RF POWER alert arriving while tuning=1 is still latched stops
-    //    carrier immediately and NEVER re-sends a spurious autotune.
+    //    carrier immediately, NEVER re-sends autotune, keeps busy() fenced
+    //    (without emitting cancelStarted) until tuning=0 clears so STOP cannot
+    //    fall through to abortTune(), and settles cleanly on tuning=0.
     {
         Fixture f;
         f.backend->autoConfirmTx = true;
+        QSignalSpy canceled(f.controller.get(), &TgxlTxController::cancelStarted);
         check(f.controller->start(f.captureTune()), "starts before LOW RF POWER");
         check(spinUntil([&f]() { return f.autotuneCount() == 1; }, 200), "autotune sent");
         f.receiveTgxl("S0|state state=1 tuning=1 bypass=0 relayC1=0 relayL=0 relayC2=0\n");
         f.receiveTgxl("M|LOW RF POWER\n");
-        check(!f.controller->busy(), "LOW RF POWER stops controller");
         check(f.backend->wire == QStringList({QStringLiteral("tune:on"), QStringLiteral("tune:off")}),
-              "carrier stopped on LOW RF POWER");
+              "carrier stopped immediately on LOW RF POWER");
         check(f.autotuneCount() == 1, "LOW RF POWER never re-sends autotune even if tuning=1");
+        check(f.controller->isCancelling() && f.controller->busy(),
+              "LOW RF POWER while tuning=1 stays fenced until tuning=0");
+        check(canceled.count() == 0, "real alert does not emit cancelStarted");
+        f.controller->cancel();
+        check(f.autotuneCount() == 1, "STOP during post-alert fence does not re-send autotune");
+        f.receiveTgxl("S0|state state=1 tuning=0 bypass=0 relayC1=0 relayL=0 relayC2=0\n");
+        check(!f.controller->busy() && !f.controller->isCancelling(),
+              "tuning=0 clears post-alert fence to idle");
     }
 
     // 7. Operator cancel while tuning=1 sends abortTune ONCE, stops carrier
-    //    immediately, enters Cancelling so repeated STOP clicks do not re-send
-    //    autotune, and settles cleanly on post-unkey LOW RF POWER / tuning=0.
+    //    immediately, stays in Cancelling even if M|LOW RF POWER arrives while
+    //    tuning=1 is still latched (so repeated STOP clicks cannot fall through
+    //    to abortTune()), and settles cleanly once tuning=0 arrives.
     {
         Fixture f;
         f.backend->autoConfirmTx = true;
@@ -343,10 +354,17 @@ int main(int argc, char** argv)
         // Second STOP click while TGXL is winding down must be a no-op.
         f.controller->cancel();
         check(f.autotuneCount() == 2, "repeated STOP while cancelling does not re-send autotune");
-        // Expected post-unkey LOW RF POWER settles Cancelling cleanly to Idle.
+        // Post-unkey LOW RF POWER does NOT clear tuning=1, so Cancelling must
+        // stay fenced until tuning=0 arrives.
         f.receiveTgxl("M|LOW RF POWER\n");
+        check(f.controller->busy() && f.controller->isCancelling(),
+              "post-cancel LOW RF POWER while tuning=1 keeps Cancelling fenced");
+        f.controller->cancel();
+        check(f.autotuneCount() == 2, "STOP after post-cancel LOW RF POWER still sends no autotune");
+        // Once TGXL reports tuning=0, Cancelling finishes cleanly to Idle.
+        f.receiveTgxl("S0|state state=1 tuning=0 bypass=0 relayC1=0 relayL=0 relayC2=0\n");
         check(!f.controller->busy() && !f.controller->isCancelling(),
-              "post-cancel LOW RF POWER finishes cancel cleanly");
+              "tuning=0 finishes cancel cleanly");
         check(f.autotuneCount() == 2, "settling cancel sends no extra autotune");
     }
 
@@ -361,18 +379,22 @@ int main(int argc, char** argv)
         check(f.autotuneCount() == 0, "early cancel never sends autotune");
     }
 
-    // 9. Frequency change mid-tune stops carrier and aborts tuner.
+    // 9. Frequency change mid-tune stops carrier and aborts tuner, fencing until tuning=0.
     {
         Fixture f;
         f.backend->autoConfirmTx = true;
+        QSignalSpy notices(f.controller.get(), &TgxlTxController::noticeRaised);
         check(f.controller->start(f.captureTune()), "starts before frequency change");
         check(spinUntil([&f]() { return f.autotuneCount() == 1; }, 200), "autotune sent");
         f.receiveTgxl("S0|state state=1 tuning=1 bypass=0 relayC1=2 relayL=2 relayC2=2\n");
         f.backend->pushSlice(14.300, QStringLiteral("USB"));
-        check(!f.controller->busy(), "frequency change cancels tune");
         check(f.backend->wire == QStringList({QStringLiteral("tune:on"), QStringLiteral("tune:off")}),
               "carrier stopped on frequency change");
         check(f.autotuneCount() == 2, "abortTune sent on frequency change");
+        check(notices.count() == 1, "notice raised on frequency change");
+        check(f.controller->isCancelling(), "frequency change fences until tuning=0");
+        f.receiveTgxl("S0|state state=1 tuning=0 bypass=0 relayC1=2 relayL=2 relayC2=2\n");
+        check(!f.controller->busy(), "frequency change settles to idle on tuning=0");
     }
 
     // 10. TGXL disconnect mid-tune stops carrier cleanly.
@@ -389,7 +411,7 @@ int main(int argc, char** argv)
         check(f.autotuneCount() == 1, "no command sent to closed TGXL socket");
     }
 
-    // 11. Timeout while tuning stops carrier, aborts tuner, and raises notice.
+    // 11. Timeout while tuning stops carrier, aborts tuner, raises notice, and settles.
     {
         Fixture f;
         f.backend->autoConfirmTx = true;
@@ -397,11 +419,11 @@ int main(int argc, char** argv)
         check(f.controller->start(f.captureTune()), "starts before tune timeout");
         check(spinUntil([&f]() { return f.autotuneCount() == 1; }, 200), "autotune sent");
         f.receiveTgxl("S0|state state=1 tuning=1 bypass=0 relayC1=2 relayL=2 relayC2=2\n");
-        check(spinUntil([&f]() { return !f.controller->busy(); }, 500), "tune timeout fires");
+        check(spinUntil([&notices]() { return notices.count() == 1; }, 500), "tune timeout raises notice");
         check(f.backend->wire == QStringList({QStringLiteral("tune:on"), QStringLiteral("tune:off")}),
               "carrier stopped on timeout");
         check(f.autotuneCount() == 2, "abortTune sent on timeout");
-        check(notices.count() == 1, "notice raised on timeout");
+        check(spinUntil([&f]() { return !f.controller->busy(); }, 500), "timeout settle returns to idle");
     }
 
     // 12. Destructor while busy stops carrier and aborts tuner.
@@ -425,10 +447,11 @@ int main(int argc, char** argv)
         check(spinUntil([&f]() { return f.autotuneCount() == 1; }, 200), "autotune sent");
         f.receiveTgxl("S0|state state=1 tuning=1 bypass=0 relayC1=2 relayL=2 relayC2=2\n");
         f.backend->pushDisconnected();
-        check(!f.controller->busy(), "radio disconnect cancels tune");
         check(f.backend->wire == QStringList({QStringLiteral("tune:on"), QStringLiteral("tune:off")}),
               "carrier stopped on radio disconnect");
         check(f.autotuneCount() == 2, "abortTune sent on radio disconnect");
+        f.receiveTgxl("S0|state state=1 tuning=0 bypass=0 relayC1=2 relayL=2 relayC2=2\n");
+        check(!f.controller->busy(), "radio disconnect settles to idle on tuning=0");
     }
 
     // 14. Band-specific bypass (bypassA=1, global bypass=0) refuses before keying.
@@ -445,6 +468,60 @@ int main(int argc, char** argv)
         check(!f.controller->start(f.captureTune()), "refuses when active port has band bypass");
         check(f.backend->wire.isEmpty(), "radio never keyed when active port is bypassed");
         check(notices.count() == 1, "notice raised for band bypass");
+    }
+
+    // 15. Consecutive identical M|Tuned completions (before delayed M| clear)
+    //     both stop the carrier promptly without hitting the start timeout.
+    {
+        Fixture f;
+        f.backend->autoConfirmTx = true;
+        QSignalSpy notices(f.controller.get(), &TgxlTxController::noticeRaised);
+        check(f.controller->start(f.captureTune()), "starts first rapid tune");
+        check(spinUntil([&f]() { return f.autotuneCount() == 1; }, 200), "first autotune sent");
+        f.receiveTgxl("M|Tuned SWR: 1.12:1\n");
+        check(!f.controller->busy(), "first instant completion returns to idle");
+        check(f.backend->wire == QStringList({QStringLiteral("tune:on"), QStringLiteral("tune:off")}),
+              "first carrier stopped");
+
+        // Second tune immediately after, before any M| clear arrives.
+        check(f.controller->start(f.captureTune()), "starts second rapid tune");
+        check(spinUntil([&f]() { return f.autotuneCount() == 2; }, 200), "second autotune sent");
+        f.receiveTgxl("M|Tuned SWR: 1.12:1\n");
+        check(!f.controller->busy(), "second identical M|Tuned completes immediately");
+        check(f.backend->wire == QStringList({QStringLiteral("tune:on"), QStringLiteral("tune:off"),
+                                              QStringLiteral("tune:on"), QStringLiteral("tune:off")}),
+              "second carrier stopped immediately on repeated identical M|Tuned");
+        check(notices.isEmpty(), "no timeout failure raised on second identical completion");
+    }
+
+    // 16. External tuning=1 arriving during carrier settle stops carrier without
+    //     sending autotune (never toggling an external tune off).
+    {
+        Fixture f;
+        f.backend->autoConfirmTx = true;
+        QSignalSpy notices(f.controller.get(), &TgxlTxController::noticeRaised);
+        check(f.controller->start(f.captureTune()), "starts before external tuning=1");
+        f.receiveTgxl("S0|state state=1 tuning=1 bypass=0 relayC1=2 relayL=2 relayC2=2\n");
+        check(!f.controller->busy(), "external tuning=1 stops controller during carrier settle");
+        check(f.backend->wire == QStringList({QStringLiteral("tune:on"), QStringLiteral("tune:off")}),
+              "carrier stopped when external tune starts");
+        check(f.autotuneCount() == 0, "never sends autotune into an already-tuning TGXL");
+        check(notices.count() == 1, "notice raised when external tune already in progress");
+    }
+
+    // 17. Cancel settle timeout bounds Cancelling even if tuning=0 never arrives.
+    {
+        Fixture f;
+        f.backend->autoConfirmTx = true;
+        f.controller->setTimingsForTest(20, 40, 200, 200, 200, /*cancelSettleMs=*/80);
+        check(f.controller->start(f.captureTune()), "starts before cancel timeout");
+        check(spinUntil([&f]() { return f.autotuneCount() == 1; }, 200), "autotune sent");
+        f.receiveTgxl("S0|state state=1 tuning=1 bypass=0 relayC1=2 relayL=2 relayC2=2\n");
+        f.controller->cancel();
+        check(f.controller->isCancelling(), "in Cancelling waiting for tuning=0");
+        check(spinUntil([&f]() { return !f.controller->busy(); }, 400),
+              "cancel settle deadline returns controller to idle");
+        check(f.autotuneCount() == 2, "no extra autotune on cancel settle timeout");
     }
 
     if (g_failures == 0) {
