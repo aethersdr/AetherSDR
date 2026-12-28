@@ -299,8 +299,14 @@ protection; the prose is not.
 Create a new test only for a potential experience-breaking bug: one that, if
 it came back, would stop an operator from using AetherSDR normally. Examples
 are a crash or hang, lost settings or logs, no audio, a radio that won't
-connect or stay connected, and transmitting when it shouldn't. A leaked
-password or personal data counts too, because nobody would notice it.
+connect or stay connected, and transmitting when it shouldn't, on the wrong
+frequency or at the wrong power.
+
+Harm the operator cannot see counts too, such as a leaked password or personal
+data.
+
+A new feature follows the same bar: test only the parts whose failure would be
+experience-breaking.
 
 Everything else gets no new test, including cosmetic and layout fixes, wording,
 refactors, and edge cases an operator would barely notice. A bug fix does not
