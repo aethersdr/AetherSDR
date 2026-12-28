@@ -32,6 +32,7 @@ class BandApplet;
 class SMeterWidget;
 class CrossNeedleMeterApplet;
 class CrossNeedleMeterWidget;
+class LinkLight;
 class TunerApplet;
 class AmpApplet;
 class DemoApplet;
@@ -177,6 +178,7 @@ public:
     AntennaGeniusApplet* agApplet()  { return m_agApplet; }
     QPushButton* agSettingsButton()  { return m_agSettingsBtn; }
     QPushButton* tgxlSettingsButton() { return m_tgxlSettingsBtn; }
+    LinkLight*   tgxlLinkLight()     { return m_tgxlLinkLight; }
     QPushButton* ampSettingsButton() { return m_ampSettingsBtn; }
     ShackSwitchApplet*   ssApplet()  { return m_ssApplet; }
     // The GHE tile owns its own GreenHeronModel — see GreenHeronApplet.h for
@@ -449,6 +451,7 @@ private:
     BandApplet*  m_bandApplet{nullptr};
     TunerApplet* m_tunerApplet{nullptr};
     QPushButton* m_tgxlSettingsBtn{nullptr};   // gear in the applet's title bar
+    LinkLight*   m_tgxlLinkLight{nullptr};     // beside the applet's title
     AmpApplet*   m_ampApplet{nullptr};
     DemoApplet*  m_demoApplet{nullptr};
     QPushButton* m_ampBtn{nullptr};

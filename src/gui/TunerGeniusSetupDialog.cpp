@@ -4,6 +4,7 @@
 #include "ComboStyle.h"
 #include "FramelessResizer.h"
 #include "GeniusSetup.h"
+#include "TunerPowerRange.h"
 #include "core/PeripheralAuthCodeValidation.h"
 #include "core/TgxlConnection.h"
 #include "core/ThemeManager.h"
@@ -19,6 +20,8 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QPushButton>
+#include <QRadioButton>
+#include <QSignalBlocker>
 #include <QRegularExpression>
 #include <QSpinBox>
 #include <QStyle>
@@ -159,8 +162,8 @@ TunerGeniusSetupDialog::TunerGeniusSetupDialog(TgxlConnection* tuner, QWidget* p
     setReturnClicksDefault(false);
     setGeometryKey(QStringLiteral("TunerGeniusSetupGeometry"));
     theme::setContainer(this, QStringLiteral("canon/tunerGeniusSetup"));
-    setMinimumSize(720, 520);
-    resize(820, 560);
+    setMinimumSize(720, 600); // the Device page
+    resize(820, 620);
     FramelessResizer::install(this);
     applyCanonSheet(bodyWidget(), [] {
         return GeniusSetup::styleSheet() + canonSpinArrowRules() + comboArrowRule()
@@ -720,6 +723,32 @@ QWidget* TunerGeniusSetupDialog::buildDeviceTab()
     m_dimLevel = spin("tgSetupDimLevel", tr("Brightness of the dimmed display"), 0, kMaxDimLevel);
     generalForm->addRow(tr("Dim display after:"), m_dimTimeout);
     generalForm->addRow(tr("Dimmed brightness:"), m_dimLevel);
+    // AetherSDR's own setting, so it takes effect at once, without Apply.
+    auto* scale = new QWidget;
+    auto* scaleLayout = new QVBoxLayout(scale);
+    scaleLayout->setContentsMargins(0, 0, 0, 0);
+    auto* autoScale = new QRadioButton(tr("Auto (200 / 2,000 W)"));
+    autoScale->setObjectName(QStringLiteral("tgSetupPowerAuto"));
+    auto* fixedScale = new QRadioButton(tr("Fixed 600 W"));
+    fixedScale->setObjectName(QStringLiteral("tgSetupPower600"));
+    for (QRadioButton* button : {autoScale, fixedScale}) {
+        button->setAccessibleName(tr("Applet power scale: %1").arg(button->text()));
+        button->setToolTip(tr("The scale of the TGXL applet's power meter. It changes at once, without Apply."));
+        button->setAccessibleDescription(button->toolTip());
+        scaleLayout->addWidget(button);
+    }
+    const auto showScale = [autoScale, fixedScale](bool fixed) {
+        const QSignalBlocker blocker(fixedScale);
+        (fixed ? fixedScale : autoScale)->setChecked(true);
+    };
+    showScale(TunerPowerRange::isFixed());
+    TunerPowerRange::observe(fixedScale, showScale);
+    connect(fixedScale, &QRadioButton::toggled, this, [showScale](bool fixed) {
+        if (!TunerPowerRange::setFixed(fixed)) {
+            showScale(!fixed); // it could not be saved
+        }
+    });
+    generalForm->addRow(tr("Applet power scale:"), scale);
     left->addWidget(general);
 
     auto* ports = new QGroupBox(tr("Ports"));

@@ -1,5 +1,6 @@
 #include "RadioTabBar.h"
 
+#include "LinkLight.h"
 #include "core/ThemeManager.h"
 
 #include <QApplication>
@@ -20,7 +21,6 @@
 #include <QPaintEvent>
 #include <QPushButton>
 #include <QPointer>
-#include <QRadialGradient>
 #include <QScreen>
 #include <QScrollArea>
 #include <QSizePolicy>
@@ -49,7 +49,7 @@ constexpr int  kTabHeight     = 36;
 constexpr int  kTabRadius     = 8;
 constexpr int  kTabPadX       = 14;
 constexpr int  kTabPadY       = 4;
-constexpr int  kDotDiameter   = 7;
+constexpr int  kDotDiameter   = LinkDot::kDiameter;
 constexpr int  kDotTextGap    = 8;
 constexpr int  kAddButtonSize = 28;
 constexpr int  kStripSpacing  = 6;
@@ -73,9 +73,9 @@ constexpr qreal kChipRadius   = 3.0;
 // decay never finished before the next beat re-armed it, so the ticker ran at
 // 12.5 Hz for the entire connected session — a permanent repaint of the active
 // tab, in a bar whose whole design point is a small idle cost.
-constexpr int  kPulseDecayMs  = 850;
-constexpr int  kPulseTickMs   = 80;     // 12.5 Hz — smooth enough, cheap enough
-constexpr int  kAlarmBlinkMs  = 500;    // link-lost red blink, as before
+constexpr int  kPulseDecayMs  = LinkDot::kPulseDecayMs;
+constexpr int  kPulseTickMs   = LinkDot::kPulseTickMs;
+constexpr int  kAlarmBlinkMs  = LinkDot::kAlarmBlinkMs;   // link-lost red blink
 
 // Separator between the parts of a tab's status line.  Spelled as a universal
 // character name rather than as raw UTF-8 bytes: QStringLiteral builds a UTF-16
@@ -463,36 +463,10 @@ void RadioTab::paintEvent(QPaintEvent* ev)
     const qreal dotY = (height() - kDotDiameter) / 2.0;
     const QRectF dotRect(dotX, dotY, kDotDiameter, kDotDiameter);
 
-    if (m_pulse > 0.0) {
-        // Heartbeat glow, drawn under the dot so the dot itself never loses
-        // contrast at the trough.  The throttle tint (if any) colours the glow
-        // rather than the dot, so the radio's own status stays readable while
-        // the adaptive-throttle warning is showing.
-        const QColor glowBase = m_beatColor.isValid() ? m_beatColor : dot;
-        const qreal glowR = kDotDiameter * 1.9;
-        QRadialGradient glow(dotRect.center(), glowR);
-        QColor inner = glowBase;
-        inner.setAlphaF(0.45 * m_pulse);
-        QColor outer = glowBase;
-        outer.setAlphaF(0.0);
-        glow.setColorAt(0.0, inner);
-        glow.setColorAt(1.0, outer);
-        p.setPen(Qt::NoPen);
-        p.setBrush(glow);
-        p.drawEllipse(dotRect.center(), glowR, glowR);
-    }
-
-    p.setPen(Qt::NoPen);
-    if (m_alarm && !m_alarmVisible) {
-        // Blink trough: a hollow ring rather than nothing at all, so the dot
-        // never disappears entirely and the tab's layout doesn't flicker.
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(dot, 1));
-        p.drawEllipse(dotRect.adjusted(0.5, 0.5, -0.5, -0.5));
-    } else {
-        p.setBrush(dot);
-        p.drawEllipse(dotRect);
-    }
+    // The throttle tint (if any) colours the glow rather than the dot, so the
+    // radio's own status stays readable while the adaptive throttle is showing.
+    LinkDot::paint(p, dotRect, dot, m_beatColor.isValid() ? m_beatColor : dot, m_pulse,
+                   kDotDiameter * 1.9, m_alarm && !m_alarmVisible);
 
     // ── Two-line text block ─────────────────────────────────────────────────
     const qreal textX = dotX + kDotDiameter + kDotTextGap;

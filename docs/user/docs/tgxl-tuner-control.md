@@ -12,13 +12,18 @@ including manual adjustment of the tuner's Pi-network relays.
 ## Setup
 
 AetherSDR can reach the TGXL two ways, and the applet shows which one it is
-using with an indicator at the end of its readout row:
+using with a light beside "TGXL" in its title bar. Hover over the light to read
+the same in words:
 
-| Indicator | Path |
+| Light | Path |
 |---|---|
-| `● DIRECT` | A direct TCP connection to the tuner on port 9010 (green) |
-| `● RADIO` | Through the FlexRadio, which relays the tuner's status and commands (yellow) |
-| `● OFFLINE` | Neither is available (orange) |
+| Green | A direct TCP connection to the tuner on port 9010 |
+| Yellow | Through the FlexRadio, which relays the tuner's status and commands |
+| Red | Neither is available |
+
+Like the light in the radio's tab, it swells about once a second while the tuner
+(green) or the radio (yellow) answers, and blinks when it is red. **View → Blink
+Status Indicator** turns the movement off for both.
 
 When a TGXL is connected to your FlexRadio, the radio reports its address and
 AetherSDR opens the direct connection automatically. For a tuner the radio
@@ -62,12 +67,13 @@ from the keyboard. It ships without a binding.
 
 Docked in the applet panel, the TUN applet (title "TGXL") shows:
 
-<img src="/img/screens/tgxl-applet.png" width="248" alt="TGXL applet. PWR and SWR bar meters at the top, then C1, L and C2 bars reading 8, 16 and 24 beside TUNE and STANDBY buttons, and a green DIRECT status at the bottom right." />
+<img src="/img/screens/tgxl-applet.png" width="248" alt="TGXL applet. PWR and SWR bar meters at the top, then C1, L and C2 bars reading 8, 16 and 24 beside TUNE and STANDBY buttons, and a green DIRECT status at the bottom right, from before the status moved to the title bar." />
 
 *The TGXL applet with a Tuner Genius XL connected.*
 
-- **Fwd Power** gauge. Use **Settings** at the bottom of the applet to select
-  **Auto (200 / 2,000 W)** (the default) or **Fixed 600 W**. The choice is saved.
+- **Fwd Power** gauge. Choose **Auto (200 / 2,000 W)** (the default) or
+  **Fixed 600 W** under **Applet power scale** on the **Device** page of
+  [TGXL Setup](#setting-up-a-tgxl). It changes at once, without **Apply**, and is saved.
   Fixed 600 W retains its scale at all power levels, including after reconnecting;
   its labels are 0, 200, 400 and 600 W; at narrow widths intermediate labels
   are hidden as needed to avoid overlap. Yellow starts at 400 W and red at 500 W.
@@ -237,7 +243,7 @@ There was too little drive for the tuner to measure against.
 
 Relay control needs the direct connection.
 
-1. Check the indicator reads `● DIRECT`. `● RADIO` means AetherSDR is using
+1. Check the light beside "TGXL" is green. Yellow means AetherSDR is using
    the radio's relay.
 2. Check the TGXL's row in **Settings → Radio Setup... → Peripherals**.
    **Needs attention** means a rejected code or failed connection; enter the
@@ -259,7 +265,7 @@ The tuner needs either a ready direct connection or a FlexRadio relay.
 If neither route is available when a control is requested, AetherSDR reports
 that the command was not sent.
 
-1. Check the indicator reads `● DIRECT` or `● RADIO`.
+1. Check the light beside "TGXL" is green or yellow.
 2. For a direct connection, check the TGXL's row in **Settings → Radio Setup... → Peripherals**
    and reconnect if needed.
 3. If using the radio relay, connect the TGXL to your FlexRadio and connect

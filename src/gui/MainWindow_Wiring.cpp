@@ -75,6 +75,8 @@
 #include "SMeterWidget.h"
 #include "TunerApplet.h"
 #include "TunerGeniusSetupDialog.h"
+#include "TitleBar.h"
+#include "LinkLight.h"
 #include "TxApplet.h"
 #include "core/PeripheralSettings.h"
 #include "models/MicrohamTrioRadioLink.h"
@@ -7502,6 +7504,21 @@ void MainWindow::wireMeters()
     connect(&m_tgxlConn, &TgxlConnection::connected, this, updateTgxlSettings);
     connect(&m_tgxlConn, &TgxlConnection::disconnected, this, updateTgxlSettings);
     updateTgxlSettings();
+    // The light beside its title swells when the tuner answers, or, through
+    // the radio, with the radio's own heartbeat.
+    LinkLight* const tgxlLight = m_appletPanel->tgxlLinkLight();
+    connect(&m_tgxlConn, &TgxlConnection::statusUpdated, tgxlLight, [tgxlLight]() {
+        tgxlLight->beat(LinkLight::Source::Direct);
+    });
+    connect(&m_radioModel, &RadioModel::pingReceived, tgxlLight, [tgxlLight]() {
+        tgxlLight->beat(LinkLight::Source::Radio);
+    });
+    tgxlLight->setBlinkEnabled(
+        AppSettings::instance().value("HeartbeatBlinkEnabled", "True").toString() == "True");
+    if (m_titleBar) {
+        connect(m_titleBar, &TitleBar::blinkEnabledChanged, tgxlLight,
+                [tgxlLight](bool on) { tgxlLight->setBlinkEnabled(on); });
+    }
     // A saved manual address can go stale while the radio still reports the
     // device. When an automatic connect to it never reaches the device, try
     // the radio-reported address once, on the default port, as an alternate:

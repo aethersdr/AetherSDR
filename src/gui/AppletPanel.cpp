@@ -810,8 +810,10 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
         auto entry = makeEntry("TUN", "TGXL", m_tunerApplet, false,
                                m_drawer, m_drawerLayout);
         m_tuneBtn = entry.btn;
-        m_tgxlSettingsBtn = static_cast<ContainerTitleBar*>(entry.titleBar)
-                                ->addSettingsButton(tr("Open Tuner Genius XL setup"));
+        auto* bar = static_cast<ContainerTitleBar*>(entry.titleBar);
+        m_tgxlSettingsBtn = bar->addSettingsButton(tr("Open Tuner Genius XL setup"));
+        m_tgxlLinkLight = bar->addLinkLight();
+        m_tunerApplet->setLinkLight(m_tgxlLinkLight);
         markHardwareConditional("TUN");
         // Popped out or on the canvas, the applet switches to the tuner's
         // own front-panel layout — port strips, relay dials and discrete

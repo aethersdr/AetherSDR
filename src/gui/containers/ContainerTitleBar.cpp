@@ -1,5 +1,6 @@
 #include "ContainerTitleBar.h"
 #include "gui/FramelessMoveHelper.h"
+#include "gui/LinkLight.h"
 
 #include <QHBoxLayout>
 #include <QGuiApplication>
@@ -143,6 +144,16 @@ QPushButton* ContainerTitleBar::addSettingsButton(const QString& accessibleName)
     setTabOrder(m_pinBtn, m_settingsBtn);
     setTabOrder(m_settingsBtn, m_floatBtn);
     return m_settingsBtn;
+}
+
+LinkLight* ContainerTitleBar::addLinkLight()
+{
+    if (!m_linkLight) {
+        m_linkLight = new LinkLight(this);
+        auto* bar = static_cast<QHBoxLayout*>(layout());
+        bar->insertWidget(bar->indexOf(m_titleLabel) + 1, m_linkLight);
+    }
+    return m_linkLight;
 }
 
 void ContainerTitleBar::setTitle(const QString& title)
