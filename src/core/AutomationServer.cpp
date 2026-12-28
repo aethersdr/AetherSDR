@@ -6643,6 +6643,12 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         }
         data = radio->daxTxOwnershipSnapshot();
     } else if (model == QLatin1String("ntp")) {
+        // Checked before anything is sent: an invalid read must not start the wait.
+        if (!property.isEmpty() && property != QLatin1String("available")
+            && property != QLatin1String("maxSources") && property != QLatin1String("listState")
+            && property != QLatin1String("sources")) {
+            return err(QStringLiteral("no property '") + property + QStringLiteral("' on ntp"));
+        }
         // The radio's own NTP time sources as it last reported them (#6953). The
         // first read asks the radio for them and answers without waiting (#8174).
         // Never in Observe only mode, and not again after a failure: a polling

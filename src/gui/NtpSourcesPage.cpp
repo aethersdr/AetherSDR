@@ -19,6 +19,7 @@
 #include <QLineEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QTabBar>
 #include <QVBoxLayout>
@@ -390,7 +391,8 @@ NtpSourcesPage::NtpSourcesPage(RadioModel& model, QWidget* parent)
 void NtpSourcesPage::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
-    requestList();
+    // Restoring a minimized window is not the operator opening the page.
+    if (!event->spontaneous()) { requestList(); }
 }
 
 void NtpSourcesPage::requestList()

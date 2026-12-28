@@ -19,6 +19,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QShowEvent>
 #include <QSignalSpy>
 #include <QTabBar>
 #include <QTest>
@@ -519,6 +520,11 @@ void bridgeReadback()
               && rig.backend->commands.isEmpty(),
           "in Observe only mode get ntp sends nothing to the radio");
     server.setReadOnly(false);
+    const QJsonObject typo = AutomationServerTestAccess::request(
+        server, QByteArray(R"({"cmd":"get","model":"ntp","property":"listSate"})"));
+    check(!typo.value("ok").toBool() && typo.value("error").toString().contains(QLatin1String("listSate"))
+              && rig.backend->commands.isEmpty() && rig.radio.ntpListState() == ListState::NotRequested,
+          "a misspelled property is refused before anything is sent");
     check(read().value("ntp").toObject() == QJsonObject{
               {"available", true}, {"maxSources", 10}, {"listState", "waiting"}, {"sources", QJsonArray{}}}
               && rig.backend->commands == QStringList{kSubscribe},
@@ -562,6 +568,12 @@ void bridgeReadback()
     rig.removed(QStringLiteral("a"));
     check(read().value("ntp").toObject().value("sources").toArray().isEmpty(),
           "get ntp drops a source when the radio removes it");
+
+    for (const char* property : {"available", "maxSources", "listState", "sources"}) {
+        const QByteArray line = QByteArray(R"({"cmd":"get","model":"ntp","property":")") + property + "\"}";
+        check(AutomationServerTestAccess::request(server, line).value("ok").toBool(),
+              "every documented property can be read by itself");
+    }
 
     Rig refused;
     server.setRadioModel(&refused.radio);
@@ -1196,6 +1208,17 @@ void pageLoading()
     check(rig.backend->commands.isEmpty() && !rig.tabs()->isEnabled()
               && reason->text().contains(QLatin1String("Open this page again")),
           "the end of a transmission does not ask: that could block the radio between overs");
+    // As the window system reports a restored window: not through sendEvent(),
+    // which marks every event as the application's own.
+    const auto restore = [&rig] {
+        QShowEvent event;
+        QSpontaneKeyEvent::setSpontaneous(&event);
+        qApp->notify(&rig.page, &event);
+    };
+    restore();
+    emit rig.radio.pingReceived();
+    check(rig.backend->commands.isEmpty() && reason->text().contains(QLatin1String("Open this page again")),
+          "restoring a minimized window does not count as opening the page");
     rig.page.hide();
     rig.page.show();
     check(rig.backend->commands == QStringList{kSubscribe} && !rig.tabs()->isEnabled() && !id->isEnabled()
@@ -1223,6 +1246,8 @@ void pageLoading()
     check(rig.backend->commands.count(kSubscribe) == 2 && !rig.tabs()->isEnabled()
               && reason->text().contains(QLatin1String("no <b>list</b>")) && reason->textFormat() == Qt::PlainText,
           "a failure shows the radio's reason and is not repeated by itself");
+    restore();
+    check(rig.backend->commands.count(kSubscribe) == 2, "nor by restoring a minimized window");
     rig.page.hide();
     rig.page.show();
     check(rig.backend->commands.count(kSubscribe) == 3, "opening the page again retries");
