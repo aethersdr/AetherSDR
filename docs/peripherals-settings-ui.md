@@ -49,8 +49,8 @@ reconnect after a drop. **Connect** always works and does not change the toggle;
 a session it starts is not reconnected after it drops.
 
 - **TGXL and PGXL:** **Connect directly when available**. Off, the device is
-  controlled through the radio's relay whenever the radio offers one (the applet
-  shows RADIO); a live direct session continues until it drops.
+  controlled through the radio's relay whenever the radio offers one (the light in
+  the applet's title bar is yellow); a live direct session continues until it drops.
 - **Antenna Genius and ShackSwitch:** **Connect automatically**. These have no
   relay, so off leaves the device offline until you click **Connect**.
 

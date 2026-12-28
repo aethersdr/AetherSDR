@@ -325,9 +325,9 @@ label moves only when the amp's own `^OS` readback confirms it.
 A dedicated `Kpa1500Applet`, not a reuse of `AmpApplet`, for two concrete
 reasons:
 
-1. `AmpApplet`'s `● RADIO` / `● DIRECT` source badge describes the PGXL's
+1. `AmpApplet`'s title bar connection light (direct or relayed) describes the PGXL's
    radio-relayed telemetry path. It has no meaning for a device the Flex radio
-   cannot see at all, and a badge that reads `DIRECT` because there is no
+   cannot see at all, and a light that shows direct because there is no
    alternative is noise, not information.
 2. The internal ATU and the antenna switch need somewhere to live that is not
    bolted onto the PGXL panel.

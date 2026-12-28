@@ -12,6 +12,7 @@
 class QCheckBox;
 class QGridLayout;
 class QLabel;
+class QMenu;
 class QPushButton;
 
 namespace AetherSDR {
@@ -23,7 +24,7 @@ class AgPortButton;
 // Antenna Genius applet — controls a 4O3A Antenna Genius switch.
 //
 // Laid out like 4O3A's own utility:
-//  - a tile per port: its band source (click for AUTO), then its band
+//  - a tile per port: its band source (click to choose another), then its band
 //  - a row per antenna: [A] name [B]; in Split RX/TX each button is halved,
 //    RX on the left and TX on the right
 //  - a status line, only while there is something to report
@@ -54,7 +55,8 @@ private:
     struct PortUi {
         QWidget*     header{nullptr};
         QPushButton* autoButton{nullptr};
-        QLabel*      bandLabel{nullptr};
+        QPushButton* bandButton{nullptr};
+        QString      shownBand;
         QList<QWidget*>      cells;       // per antenna, holding its two buttons
         QList<AgPortButton*> rxButtons;   // RX and TX together unless split
         QList<AgPortButton*> txButtons;   // shown only in Split RX/TX
@@ -76,6 +78,10 @@ private:
     void refreshAntennaNames();
     void refreshRowVisibility();
     void applyAntennaSelectionMode();
+    void showSourceMenu(int portId);
+    void showBandMenu(int portId);
+    void closePortMenus();
+    QMenu* newPortMenu(QPushButton* button, const QString& objectName);
 
     AntennaGeniusModel* m_model{nullptr};
     bool m_updatingFromModel{false};
