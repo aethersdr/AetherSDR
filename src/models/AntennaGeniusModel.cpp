@@ -19,12 +19,13 @@ namespace AetherSDR {
 
 // Antenna Genius uses port 9007 for both UDP discovery and TCP control.
 static constexpr quint16 kAgPort = 9007;
-// Keep-alive interval (seconds).
-static constexpr int kKeepAliveMs = 30000;
+// 4O3A's keep-alive: the client pings once a second, and the device closes the
+// link after 5 s without a ping.
+static constexpr int kKeepAliveMs = 1000;
+// A ShackSwitch is not covered by that API, so it is asked less often.
+static constexpr int kShackSwitchKeepAliveMs = 30000;
 static constexpr int kSelectionStatusTimeoutMs = 5000;
 static constexpr int kPortInitRetryMs = 5000;
-// Pings in a row without a byte in return before the link counts as dead.
-static constexpr int kMaxUnansweredPings = 2;
 // A device announces itself every second. Forget one after 30 s of silence,
 // longer than the 20 s or so its documented reboot takes.
 static constexpr int kDiscoveryCheckMs = 5000;
@@ -656,7 +657,6 @@ void AntennaGeniusModel::processTcpBytes(const QByteArray& bytes)
 {
     // Decode whole lines only: a read can end inside a character.
     m_lineBuffer += bytes;
-    m_unansweredPings = 0;
 
     // Process complete lines (terminated by \r\n or \n).
     qsizetype pos;
@@ -779,8 +779,6 @@ void AntennaGeniusModel::completePrologue()
     m_initialAntennasReady = false;
     m_initialStatusRetryCount = 0;
     m_initializationWarningActive = false;
-    m_unansweredPings = 0;
-    m_pingAnswered = false;
     m_connected = true;
     emit connected();
 
@@ -1048,9 +1046,6 @@ void AntennaGeniusModel::processResponse(int seq, int code, const QString& body)
         QStringList lines = pr.lines;
         QString cmd = pr.command;
         m_pending.remove(seq);
-        if (code == 0 && cmd == QLatin1String("ping")) {
-            m_pingAnswered = true;
-        }
 
         if (seq == m_seqInfo) {
             // info get's body is normally consumed inline in the accumulate
@@ -1290,6 +1285,7 @@ void AntennaGeniusModel::runInitSequence()
     // Without this the device does not send "antenna reload".
     if (!isShackSwitch(m_device)) {
         sendCommand("sub antenna");
+        sendCommand("keepalive enable"); // the pings below keep it satisfied
     }
     m_portInitWatchdog->start();
 
@@ -1299,7 +1295,7 @@ void AntennaGeniusModel::runInitSequence()
         connect(m_keepAlive, &QTimer::timeout,
                 this, &AntennaGeniusModel::onKeepAlive);
     }
-    m_keepAlive->start(kKeepAliveMs);
+    m_keepAlive->start(isShackSwitch(m_device) ? kShackSwitchKeepAliveMs : kKeepAliveMs);
 }
 
 void AntennaGeniusModel::finishInitialPortStatus()
@@ -1373,26 +1369,8 @@ bool AntennaGeniusModel::hasCompletePortStatus(const QString& line, int portId) 
 
 void AntennaGeniusModel::onKeepAlive()
 {
-    if (!m_connected) {
-        return;
-    }
-    // A half-open link raises no socket error. The API answers every ping; a
-    // ShackSwitch is only held to that once it has answered one.
-    if (m_unansweredPings >= kMaxUnansweredPings && (m_pingAnswered || !isShackSwitch(m_device))) {
-        qCWarning(lcTuner) << "AntennaGenius: no answer to" << m_unansweredPings
-                           << "pings, closing the connection";
-        if (m_tcpSocket) {
-            QObject::disconnect(m_tcpSocket, nullptr, this, nullptr);
-            m_tcpSocket->abort();
-            m_tcpSocket->deleteLater();
-            m_tcpSocket = nullptr;
-        }
-        onTcpDisconnected();
-        emit connectionError("The device stopped answering");
-        return;
-    }
-    ++m_unansweredPings;
-    sendCommand("ping");
+    if (m_connected)
+        sendCommand("ping");
 }
 
 // ── Commands ───────────────────────────────────────────────────────────────

@@ -340,8 +340,6 @@ private:
 
     // Keep-alive
     QTimer* m_keepAlive{nullptr};
-    int m_unansweredPings{0};    // pings sent since the last byte arrived
-    bool m_pingAnswered{false};  // on this connection
 
     // Auto-reconnect
     bool    m_autoReconnect{false};
