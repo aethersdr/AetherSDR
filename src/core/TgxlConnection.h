@@ -98,7 +98,8 @@ public:
     void setTransmitting(bool tx);
     bool isTransmitting() const { return m_transmitting; }
     // Whether the tuner is keyed or tuning, as it last reported on this link.
-    // Empty until it has reported both: `tuning` is separate from `ptt`.
+    // Empty until it has reported both, and `ptt` for every port it has:
+    // `tuning` is separate from `ptt`, and a status can leave a port out.
     std::optional<bool> isKeyed() const;
     // For tests: the interval currently in force.
     int  pollIntervalMs() const { return m_pollTimer.interval(); }
@@ -168,7 +169,8 @@ private:
     QTcpSocket m_socket;
     QTimer     m_pollTimer;       // interval follows m_transmitting
     bool       m_transmitting{false};
-    bool       m_pttReported{false};      // on this link
+    std::optional<bool> m_pttA;           // as reported on this link
+    std::optional<bool> m_pttB;
     std::optional<bool> m_tuning;         // as reported on this link
     // One status poll in flight at a time. The transmit interval assumes the
     // round trip fits inside it; on a congested LAN it may not, and an

@@ -617,9 +617,19 @@ void TgxlConnection::failAuthentication(const QString& reason, bool blockReconne
 void TgxlConnection::applyPollRateFor(const QMap<QString, QString>& kvs)
 {
     if (!kvs.contains("pttA") && !kvs.contains("pttB")) return;
-    m_pttReported = true;
-    const bool tx = kvs.value("pttA").toInt() != 0 || kvs.value("pttB").toInt() != 0;
-    setTransmitting(tx);
+    // A port left out keeps what it last reported.
+    const auto note = [&kvs](const char* key, std::optional<bool>& ptt) {
+        const auto it = kvs.constFind(QLatin1String(key));
+        if (it == kvs.cend()) {
+            return;
+        }
+        bool ok = false;
+        const int value = it->toInt(&ok);
+        ptt = ok ? std::optional<bool>(value != 0) : std::nullopt;
+    };
+    note("pttA", m_pttA);
+    note("pttB", m_pttB);
+    setTransmitting(m_pttA.value_or(false) || m_pttB.value_or(false));
 }
 
 void TgxlConnection::noteTuning(const QMap<QString, QString>& kvs)
@@ -637,7 +647,8 @@ void TgxlConnection::noteTuning(const QMap<QString, QString>& kvs)
 
 void TgxlConnection::forgetKeying()
 {
-    m_pttReported = false;
+    m_pttA.reset();
+    m_pttB.reset();
     m_tuning.reset();
 }
 
@@ -646,7 +657,8 @@ std::optional<bool> TgxlConnection::isKeyed() const
     if (m_transmitting || m_tuning.value_or(false)) {
         return true;
     }
-    if (!m_pttReported || !m_tuning) {
+    const bool onePort = m_threeWay.value_or(false);
+    if (!m_pttA || (!onePort && !m_pttB) || !m_tuning) {
         return std::nullopt;
     }
     return false;

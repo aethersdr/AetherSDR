@@ -68,6 +68,7 @@ struct FakeTuner {
     QString status{QStringLiteral("pttA=0 pttB=0 tuning=0")};   // empty: not answered
     QString ignore;                                 // this field does not stick
     bool restartOnSave{true};
+    bool answerSave{true};
     std::function<void(const QString&)> onWrite;    // runs before a write is answered
 
     explicit FakeTuner(TgxlConnection& l, bool oneByThree = false) : link(l)
@@ -152,7 +153,7 @@ struct FakeTuner {
             return;
         }
         if (command == "save") {
-            reply(seq, "0", {});
+            if (answerSave) reply(seq, "0", {});
             if (restartOnSave) restart();
             return;
         }
@@ -225,6 +226,12 @@ void testPure()
     const auto cat = Dialog::parseRecord("catradio ch=2 active=0 type=None civ=0");
     CHECK(cat.first == "catradio 2" && cat.second.value("type") == "None" && !cat.second.contains("ch"));
     CHECK(Dialog::parseRecord("setup nickname=A code= backlight=9").second.contains("code"));
+    // A band row is written by its numbers, so an incomplete one is not used.
+    const QString row = "bypass=0 bypass_start=0.00 bypass_stop=0.00 min_swr=1.25";
+    CHECK(Dialog::parseRecord("band ch=1 id=2 ant=3 " + row).first == "band 1 2 3");
+    CHECK(Dialog::parseRecord("band ch=1 ant=2 " + row).first.isEmpty()
+          && Dialog::parseRecord("band id=2 " + row).first.isEmpty()
+          && Dialog::parseRecord("band ch=1 id=2 bypass=0").first.isEmpty());
     CHECK(Dialog::parseRecord("").first.isEmpty() && Dialog::parseRecord("fwd=1").first.isEmpty());
     CHECK(Dialog::setCommand("catradio 1", {{"active", "0"}, {"baud", "4800"}},
                              {{"active", "1"}, {"baud", "4800"}}) == "catradio set ch=1 active=1");
@@ -354,6 +361,12 @@ void testTransmit()
         CHECK(f.tuner.writes.isEmpty() && f.status().contains("transmitting or tuning"));
         Access::line(f.link, QStringLiteral("S9|status pttA=0 pttB=0 tuning=0"));
     }
+    // A status that leaves out Port B does not say that it was released.
+    Access::line(f.link, "S9|status pttA=0 pttB=1 tuning=0");
+    Access::line(f.link, "S9|status pttA=0 tuning=0");
+    f.apply();
+    CHECK(f.tuner.writes.isEmpty() && f.status().contains("transmitting or tuning"));
+    Access::line(f.link, "S9|status pttA=0 pttB=0 tuning=0");
     // Keyed during Apply: what follows, the save included, is not sent.
     f.tuner.onWrite = [&f](const QString&) { Access::line(f.link, "S9|status pttA=1 pttB=0"); };
     f.apply();
@@ -364,7 +377,7 @@ void testTransmit()
 void testKeyedBeforeOpening()
 {
     // The window opens on a tune already running, or before the tuner has said.
-    for (const char* status : {"pttA=0 pttB=0 tuning=1", "pttA=0 pttB=0", "tuning=0", ""}) {
+    for (const char* status : {"pttA=0 pttB=0 tuning=1", "pttA=0 pttB=0", "tuning=0", "pttA=0 tuning=0", ""}) {
         TgxlConnection link;
         FakeTuner tuner(link);
         tuner.status = status;
@@ -479,6 +492,26 @@ void testRestartAtAlternateAddress()
     Access::drop(link);
     CHECK(QTest::qWaitFor([&]() { return dials.size() == 3; }, 1000));
     CHECK(dials.last() == "192.0.2.6:9010");
+}
+
+void testUnansweredSave()
+{
+    // The tuner uses the setting but never says it saved it: not a success,
+    // not after a reload either, and Apply can save again.
+    Fixture f;
+    f.tuner.restartOnSave = false;
+    f.tuner.answerSave = false;
+    f.find<QSpinBox>("tgSetupBacklight")->setValue(5);
+    f.apply();
+    CHECK(f.waitFor("not confirmed", 6000));
+    f.find<QPushButton>("tgSetupReload")->click();
+    CHECK(f.waitFor("not confirmed as saved"));
+    CHECK(f.find<QSpinBox>("tgSetupBacklight")->value() == 5 && !f.status().contains("read back"));
+    f.tuner.answerSave = true;
+    f.tuner.writes.clear();
+    f.apply();
+    CHECK(f.waitFor("saved and read back"));
+    CHECK(f.tuner.writes == QStringList{"save"} && !f.canApply());
 }
 
 void testLateRestart()
@@ -627,6 +660,7 @@ int main(int argc, char** argv)
     testRestartWindow();
     testRestartAtAlternateAddress();
     testLateRestart();
+    testUnansweredSave();
     testOneByThree();
     testUnread();
     testClosing();

@@ -54,6 +54,7 @@ public:
     using Records = QMap<QString, Fields>;
 
     // "catradio ch=1 active=0" -> {"catradio 1", fields}; values may be empty.
+    // Empty for a band row that does not say which row it is or lacks a value.
     static QPair<QString, Fields> parseRecord(const QString& line);
     // The `set` command that turns `current` into `wanted`; empty if equal.
     static QString setCommand(const QString& key, const Fields& current, const Fields& wanted);
@@ -128,6 +129,7 @@ private:
     void updateState();
     void setStatus(const QString& text, bool warning = false);
     static QString errorText(int code);
+    static QString unsavedText();
 
     QPointer<TgxlConnection> m_tuner;
     Records m_device;             // as last read
@@ -143,6 +145,7 @@ private:
     quint64 m_link{0};            // changes whenever the tuner connects or disconnects
     bool m_writing{false};        // Apply is running
     bool m_sent{false};           // this Apply has sent a change
+    bool m_unsaved{false};        // a `save` was sent that the tuner refused or did not answer
     bool m_restartNeeded{false};  // the tuner said so when it took the network settings
     bool m_restarting{false};     // `save` was sent and the read-back is still to come
     bool m_closeWhenDone{false};

@@ -28,6 +28,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <tuple>
 #include <utility>
 
@@ -77,6 +78,22 @@ QString bandName(int id)
         QStringLiteral("12m"), QStringLiteral("10m"), QStringLiteral("6m")};
     return id >= 1 && id <= kNames.size() ? kNames.at(id - 1)
                                           : TunerGeniusSetupDialog::tr("Band %1").arg(id);
+}
+
+// Every value of a band row is sent back with the edited one, and the row is
+// addressed by its numbers, so none of them may be missing or unreadable.
+bool isBandRow(const TunerGeniusSetupDialog::Fields& fields)
+{
+    const auto id = [&fields](const char* name) { return fields.value(QLatin1String(name)).toInt() > 0; };
+    const auto number = [&fields](const char* name) {
+        bool ok = false;
+        const double value = fields.value(QLatin1String(name)).toDouble(&ok);
+        return ok && std::isfinite(value);
+    };
+    const QString bypass = fields.value(QStringLiteral("bypass"));
+    return id("ch") && id("id") && (!fields.contains(QStringLiteral("ant")) || id("ant"))
+        && (bypass == QLatin1String("0") || bypass == QLatin1String("1"))
+        && number("bypass_start") && number("bypass_stop") && number("min_swr");
 }
 
 // "0.00" is how the tuner stores a frequency that is not set.
@@ -221,6 +238,9 @@ TunerGeniusSetupDialog::parseRecord(const QString& line)
     }
     QString key = words.first();
     const bool band = key == QLatin1String("band");
+    if (band && !isBandRow(fields)) {
+        return {};
+    }
     for (const char* part : {"ch", "id", "ant"}) {
         if (band || qstrcmp(part, "ch") == 0) {
             if (const QString value = fields.take(QLatin1String(part)); !value.isEmpty()) {
@@ -257,6 +277,12 @@ QString TunerGeniusSetupDialog::setCommand(const QString& key, const Fields& cur
         command += kIds.at(i - 1) + parts.at(i);
     }
     return command + QLatin1Char(' ') + (radio ? changed : whole).join(QLatin1Char(' '));
+}
+
+QString TunerGeniusSetupDialog::unsavedText()
+{
+    return tr("The settings are not confirmed as saved, and may be lost when the tuner is switched off. "
+              "Click Apply to save again.");
 }
 
 QString TunerGeniusSetupDialog::errorText(int code)
@@ -394,6 +420,7 @@ void TunerGeniusSetupDialog::finishReading(const QString& doneMessage)
     const QString serial = m_device.value(QStringLiteral("info")).value(QStringLiteral("serial"));
     if (!serial.isEmpty() && serial != m_expectedSerial) {
         m_expected.clear(); // another tuner answered
+        m_unsaved = false;
     }
     populate();
     QStringList problems;
@@ -409,6 +436,10 @@ void TunerGeniusSetupDialog::finishReading(const QString& doneMessage)
         m_unrestarted = m_expected; // checked again if the restart is still to come
     }
     m_expected.clear();
+    if (m_unsaved) {
+        // Matching values prove only that the tuner is using them.
+        problems.append(unsavedText());
+    }
     if (!m_unread.isEmpty()) {
         problems.append(tr("Could not read: %1.").arg(m_unread.join(QStringLiteral(", "))));
     }
@@ -1041,7 +1072,7 @@ void TunerGeniusSetupDialog::addWantedBands(Records& wanted, QString* error) con
             }
             bool ok = text.isEmpty();
             const double value = ok ? 0.0 : text.toDouble(&ok);
-            if (!ok || value < 0.0 || value > 99999.0) {
+            if (!ok || !std::isfinite(value) || value < 0.0 || value > 99999.0) {
                 fail(tr("%1: \"%2\" is not a valid number.").arg(recordName(key), text));
                 return 0.0;
             }
@@ -1100,7 +1131,7 @@ void TunerGeniusSetupDialog::updateState()
     m_reload->setEnabled(!m_busy && m_tuner && m_tuner->isConnected());
     QString error;
     const qsizetype changes = ready ? pendingChanges(&error).size() : 0;
-    m_apply->setEnabled(changes > 0 && error.isEmpty());
+    m_apply->setEnabled(ready && (changes > 0 || m_unsaved) && error.isEmpty());
     m_apply->setAccessibleDescription(m_apply->isEnabled() ? tr("Saves the changes to the tuner.")
         : !error.isEmpty() ? error : tr("There are no changes to apply."));
     m_apply->setToolTip(m_apply->accessibleDescription());
@@ -1141,7 +1172,7 @@ void TunerGeniusSetupDialog::updateState()
         setStatus(tr("Changes not applied. Apply saves them to the tuner."));
         m_editStatus = true;
     } else if (ready && m_editStatus) {
-        setStatus(tr("No changes to apply."));
+        setStatus(m_unsaved ? unsavedText() : tr("No changes to apply."), m_unsaved);
     }
 }
 
@@ -1210,11 +1241,11 @@ void TunerGeniusSetupDialog::apply()
 {
     QString error;
     const QList<Change> changes = pendingChanges(&error);
-    if (m_busy || !m_loaded || !m_tuner || changes.isEmpty() || !error.isEmpty()
+    if (m_busy || !m_loaded || !m_tuner || (changes.isEmpty() && !m_unsaved) || !error.isEmpty()
         || refuseWhileTransmitting()) {
         return;
     }
-    const bool network = changes.last().key == QLatin1String("ifconf");
+    const bool network = !changes.isEmpty() && changes.last().key == QLatin1String("ifconf");
     if (network && !confirmNetworkChange()) {
         return;
     }
@@ -1242,6 +1273,10 @@ void TunerGeniusSetupDialog::apply()
                 + tr("Enter the new access code on the Peripherals page before the next remote connection.");
         }
         m_expected.insert(change.key, expected);
+    }
+    if (changes.isEmpty()) { // only the save is sent again
+        m_expected = m_device;
+        m_expected.remove(QStringLiteral("ifconf"));
     }
     m_busy = true;
     m_writing = true;
@@ -1301,12 +1336,14 @@ void TunerGeniusSetupDialog::save()
 {
     m_restarting = true; // a restarting tuner can drop the link before it answers
     m_saveLink = m_link;
+    m_unsaved = true; // until the tuner says otherwise
     m_tuner->expectRestart();
     m_tuner->requestConfig(QStringLiteral("save"), false, this,
         [this, link = m_link](int code, const QStringList&) {
             if (linkChanged(link)) {
                 return;
             }
+            m_unsaved = code != 0;
             if (code > 0) {
                 m_tuner->cancelRestart();
                 finishWriting(tr("The tuner refused to save the changes (%1).").arg(errorText(code)));
