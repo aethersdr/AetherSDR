@@ -527,7 +527,11 @@ QString TciProtocol::generateInitBurst()
         burst += QStringLiteral("drive:%1,%2;").arg(txTrxIndex).arg(tx.rfPower());
         burst += QStringLiteral("tune_drive:%1,%2;").arg(txTrxIndex).arg(tx.tunePower());
         burst += QStringLiteral("mic_level:%1;").arg(tx.micLevel());
-        burst += QStringLiteral("trx:%1,%2;").arg(txTrxIndex).arg(isTx ? "true" : "false");
+        // Mid-over, the number that over was announced with: its end names that one.
+        const int onAirTrx = isTx && m_onAirTrxQuery ? m_onAirTrxQuery() : -1;
+        burst += QStringLiteral("trx:%1,%2;")
+                     .arg(onAirTrx >= 0 ? onAirTrx : txTrxIndex)
+                     .arg(isTx ? "true" : "false");
         burst += QStringLiteral("tune:%1,%2;").arg(txTrxIndex).arg(tx.isTuning() ? "true" : "false");
 
         // Master AF volume — whole-radio (no trx prefix), same saved value
@@ -843,8 +847,8 @@ QString TciProtocol::cmdTrx(const QStringList& args, bool isSet)
         return {};
 
     if (!isSet) {
-        const bool tx = m_receiverOnAirQuery ? m_receiverOnAirQuery(trx)
-                                             : m_model && m_model->isRadioTransmitting();
+        const bool tx = m_onAirTrxQuery ? m_onAirTrxQuery() == trx
+                                        : m_model && m_model->isRadioTransmitting();
         return QStringLiteral("trx:%1,%2;").arg(trx).arg(tx ? "true" : "false");
     }
 

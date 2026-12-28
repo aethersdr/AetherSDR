@@ -1164,7 +1164,7 @@ void TciServer::addClient(TciClient* ws)
     protocol->setIqSampleRate(achievedIqSampleRate());
     protocol->setCenterLockQuery(m_centerLockQuery);
     protocol->setMainSplitQuery([this] { return mainSplitActive(); });
-    protocol->setReceiverOnAirQuery([this, ws](int trx) { return receiverOnAir(ws, trx); });
+    protocol->setOnAirTrxQuery([this] { return onAirTrx(); });
 
     ClientState cs;
     cs.txProducer = ([model = m_model, ws]() {
@@ -2214,17 +2214,17 @@ int TciServer::effectiveTrx(TciClient* client, int requestedTrx) const
     return requestedTrx;
 }
 
-bool TciServer::receiverOnAir(TciClient* client, int requestedTrx) const
+int TciServer::onAirTrx() const
 {
     if (!m_model || !m_model->isRadioTransmitting()) {
-        return false;
+        return -1;
     }
-    if (m_tciPttClient) {
-        // m_tciPttTrx is the number its client sent, before effectiveTrx()
-        // redirects it, and the broadcast names it as it is.
-        return requestedTrx == m_tciPttTrx;
-    }
-    return m_trxMap.trxForSlice(m_model, m_model->txSlice()) == effectiveTrx(client, requestedTrx);
+    return m_announcedTrx >= 0 ? m_announcedTrx : txStateTrx();
+}
+
+int TciServer::txStateTrx() const
+{
+    return m_tciPttClient ? m_tciPttTrx : m_trxMap.trxForSlice(m_model, m_model->txSlice());
 }
 
 const char* TciServer::txRouteOwnerName(TciRoutingState::TxRouteOwner owner)
@@ -3347,7 +3347,7 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
             if (receiver && requester) {
                 replyText(requester, QStringLiteral("trx:%1,%2;")
                                          .arg(request.trx)
-                                         .arg(receiverOnAir(requester, request.trx) ? "true" : "false"));
+                                         .arg(onAirTrx() == request.trx ? "true" : "false"));
             }
             return;
         }
@@ -3437,7 +3437,7 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
             // transceiver's state (TCI 2.1 §3.1, §4.7 note 6). So answer with
             // this receiver's actual state, as the keyed-edge broadcast named
             // it: true when it is the receiver on the air, false otherwise.
-            const bool onAir = receiverOnAir(client, request.trx);
+            const bool onAir = onAirTrx() == request.trx;
             qCWarning(lcCat) << "TCI PTT: trx" << request.trx
                              << "not carried out - the radio is already transmitting and TCI PTT is not keying it"
                              << "peer=" << client->peerAddress().toString();
@@ -6302,7 +6302,10 @@ void TciServer::broadcastActualTxState(bool transmitting)
         return;
     }
     SliceModel* txSlice = m_model->txSlice();
-    int trx = m_tciPttClient ? m_tciPttTrx : m_trxMap.trxForSlice(m_model, txSlice);
+    // An over ends under the number it was announced with, even when the TCI
+    // client that held it has gone or TX has moved to another slice since.
+    const int trx = m_announcedTrx >= 0 ? m_announcedTrx : txStateTrx();
+    m_announcedTrx = transmitting ? trx : -1;
     broadcast(QStringLiteral("trx:%1,%2;").arg(trx).arg(transmitting ? "true" : "false"));
     if (transmitting && txSlice) {
         broadcast(
