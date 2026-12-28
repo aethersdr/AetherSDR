@@ -265,7 +265,8 @@ the main one.
 
 - **Antennas** — names, and the bands each antenna may use for **Transmit**,
   **Receive** and **In-band**. An antenna with no transmit permission on a band
-  cannot be selected for transmit there.
+  cannot be selected for transmit there. The table lists bands by frequency
+  and leaves out any with no frequency range on **Bands**.
 - **Bands** — band names and edges, used when a FlexRadio is the band source.
 - **Radio Ports** — each port's band source, and the FlexRadio, antenna
   connector and PTT source it follows.

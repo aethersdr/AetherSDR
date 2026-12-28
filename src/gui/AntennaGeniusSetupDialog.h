@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QList>
 #include <QMap>
+#include <QPair>
 #include <QPointer>
 #include <QStringList>
 
@@ -84,6 +85,8 @@ private:
     // True if a reply is for a connection that has since ended.
     bool linkChanged(quint64 link) const;
     void populate();
+    // Columns of the permissions table, from the Bands page as it stands.
+    void layoutBandColumns();
     void showPermissions();
     void addGroupRow(int id, const Fields& fields);
     void addOutputRow(int id, const Fields& fields);
@@ -117,6 +120,7 @@ private:
     Records m_lastWanted;         // accepted writes, checked against the read-back
     QList<Fields> m_radios;
     QList<Fields> m_stackPeers;
+    QList<QPair<int, QString>> m_bandColumns;    // band and name of each band column
     QHash<int, std::array<quint16, 3>> m_masks;   // antenna -> tx, rx, inband
     QStringList m_unread;         // failed reads, as shown to the operator
     QStringList m_unreadCommands;

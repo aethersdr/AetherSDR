@@ -400,6 +400,55 @@ void testWhatTheDeviceReports()
         "port set 1 auto=1 source=AUTO"}));
 }
 
+QStringList bandHeaders(const QTableWidget& table)
+{
+    QStringList names;
+    for (int column = 1; column < table.columnCount(); ++column) {
+        names.append(table.horizontalHeaderItem(column)->text());
+    }
+    return names;
+}
+
+void testBandColumns()
+{
+    Fixture f;
+    f.device.add("band 2 name=80m freq_start=3.300000 freq_stop=4.000000");
+    f.device.add("band 3 name=40m freq_start=6.800000 freq_stop=7.400000");
+    f.device.add("band 11 name=60m freq_start=5.000000 freq_stop=6.000000");
+    f.device.add("band 12 name=Custom_1 freq_start=0.000000 freq_stop=0.000000");
+    f.device.add("antenna 1 name=Antenna_1 tx=1000 rx=0001 inband=0000 hotkey=0"); // allowed on band 12
+    f.open();
+    auto* antennas = f.find<QTableWidget>("agSetupAntennas");
+    auto* bands = f.find<QTableWidget>("agSetupBands");
+    CHECK(bandHeaders(*antennas) == QStringList({"None", "80m", "60m", "40m", "20m"}));
+
+    // A check box changes the band its column shows. The hidden band's
+    // permission is kept.
+    antennas->item(0, 3)->setCheckState(Qt::Checked);
+    f.apply();
+    CHECK(settle(*f.dialog));
+    CHECK(f.device.writes == QStringList({"antenna set 1 tx=1800"}));
+
+    // Defining a band shows it; the table follows the Bands page at once.
+    const int custom = bands->rowCount() - 1;
+    bands->item(custom, 0)->setText("630m");
+    bands->item(custom, 1)->setText("0.472");
+    CHECK(!bandHeaders(*antennas).contains("630m"));
+    bands->item(custom, 2)->setText("0.479");
+    CHECK(bandHeaders(*antennas) == QStringList({"None", "630m", "80m", "60m", "40m", "20m"}));
+    CHECK(antennas->item(0, 2)->checkState() == Qt::Checked);
+    bands->item(custom, 2)->setText("0.4x"); // half typed
+    CHECK(bandHeaders(*antennas).size() == 5);
+    bands->item(custom, 2)->setText("0");
+    CHECK(bandHeaders(*antennas) == QStringList({"None", "80m", "60m", "40m", "20m"}));
+
+    // Without the band list every slot is shown.
+    f.device.failRead = QStringLiteral("band list");
+    f.find<QPushButton>("agSetupReload")->click();
+    CHECK(settle(*f.dialog));
+    CHECK(antennas->columnCount() == 17);
+}
+
 void testCloseDuringApply()
 {
     for (const bool refuse : {false, true}) {
@@ -441,16 +490,16 @@ void testWindow()
 
     auto* apply = dialog->findChild<QPushButton*>("agSetupApply");
     auto* antennas = dialog->findChild<QTableWidget*>("agSetupAntennas");
-    CHECK(antennas->rowCount() == 8 && antennas->columnCount() == 17);
+    CHECK(antennas->rowCount() == 8 && antennas->columnCount() == 3);
     CHECK(!apply->isEnabled());
     CHECK(dialog->findChild<QLabel*>("agSetupNotice")->isVisible());
 
     // Only the fields that changed are written; other antennas are untouched.
-    antennas->item(3, 1 + 5)->setCheckState(Qt::Checked);
+    antennas->item(3, 2)->setCheckState(Qt::Checked);
     antennas->item(3, 0)->setText("Hex beam");
     dialog->findChild<QComboBox*>("agSetupPermission")->setCurrentIndex(1);
     CHECK(antennas->item(3, 1)->checkState() == Qt::Checked);
-    antennas->item(3, 1 + 5)->setCheckState(Qt::Checked);
+    antennas->item(3, 2)->setCheckState(Qt::Checked);
     auto* radio = dialog->findChild<QComboBox*>("agSetupPort1Radio");
     radio->setCurrentIndex(radio->findData("1111-2222"));
     CHECK(apply->isEnabled());
@@ -551,6 +600,7 @@ int main(int argc, char** argv)
     testNetworkGoesLast();
     testRepliesThatCannotBeTrusted();
     testWhatTheDeviceReports();
+    testBandColumns();
     testCloseDuringApply();
     testLostLinkAnswersRequests();
     if (failures == 0) {
