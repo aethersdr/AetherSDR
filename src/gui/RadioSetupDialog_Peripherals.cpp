@@ -1999,16 +1999,20 @@ void RadioSetupDialog::buildLp500Device(PeripheralDeviceUi& ui, QWidget* stackPa
         refresh();
     });
 
-    ui.refreshExtra = [u, meterCombo, rescan, hid]() {
+    const QString meterDescription = meterCombo->accessibleDescription();
+    ui.refreshExtra = [u, meterCombo, meterDescription, rescan, hid]() {
         const bool locked = u->isConnected() || u->isConnecting();
         const QString why = !hid ? tr("This build has no USB HID support.")
             : locked ? tr("Disconnect to choose another meter.") : QString();
         meterCombo->setEnabled(hid && !locked);
         rescan->setEnabled(hid && !locked);
         meterCombo->setToolTip(why);
+        meterCombo->setAccessibleDescription(why.isEmpty() ? meterDescription : why);
         rescan->setToolTip(why);
+        rescan->setAccessibleDescription(why);
         u->connectButton->setEnabled(hid);
         u->connectButton->setToolTip(hid ? QString() : why);
+        u->connectButton->setAccessibleDescription(hid ? QString() : why);
         u->connectButton->setText(u->isConnected() ? tr("Disconnect")
                                   : u->isConnecting() ? tr("Cancel") : tr("Connect"));
     };
