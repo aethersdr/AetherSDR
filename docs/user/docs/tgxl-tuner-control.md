@@ -150,23 +150,31 @@ direct connection, and the window stays open beside the main one.
 - **CAT / CI-V** — for each port, the type, baud rate, format and CI-V address of
   a radio that is not a FlexRadio. CAT and CI-V take priority over a FlexRadio on
   the same port.
-- **Device** — name, display brightness, bypassing the tuner while receiving,
-  keying PTT OUT while tuning, network settings and the remote access code.
+- **Links** — the Antenna Genius whose antennas the tuner follows, the Power Genius
+  it takes the band from, and a LAN device for each port. The lists show what the
+  tuner finds on its own network. A port uses the band from a Power Genius only when
+  it has no other source.
+- **Bands** — the minimal SWR the tuner aims for, and a frequency range in kHz where
+  it does not tune. There is a row for each band and port or, with an Antenna Genius
+  link, for each band and antenna. Apply a change to that link before you change the
+  bands. If the list is empty, apply another setting first: the tuner lists its bands
+  once settings have been saved to it.
+- **Device** — name, display brightness, when and how far the display dims, bypassing
+  the tuner while receiving, keying PTT OUT while tuning, network settings and the
+  remote access code.
 
 A 1x3 tuner has one radio port, so Port B is not shown.
 
-**Apply** sends only the groups of settings that changed, then saves them, which
-may restart the tuner. The settings are then read back and any the tuner did not
-keep are named. If it did not restart, the window says so. If the tuner refuses a
+**Apply** sends only the groups of settings that changed, then saves them and reads
+everything back. Any setting the tuner did not keep is named. If the tuner refuses a
 change, or is transmitting or tuning, nothing is saved.
 
-A network change asks first. If the tuner's address changes, enter the new one on
-the Peripherals page. After you change the remote access code, enter the new code
-there too, or the next remote connection is refused.
+A network change asks first, and may restart the tuner. If the tuner's address
+changes, enter the new one on the Peripherals page. After you change the remote access
+code, enter the new code there too, or the next remote connection is refused.
 
-Genius Integration, the Band Configurator, Screen Dim, the LAN page and firmware
-upgrades stay in the 4O3A Windows utility. A factory reset is done at the tuner's
-front panel.
+Firmware upgrades stay in the 4O3A Windows utility. A factory reset is done at the
+tuner's front panel.
 
 ## Using manual relay control
 

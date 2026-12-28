@@ -77,8 +77,12 @@ struct FakeTuner {
         add("setup nickname=Tuner_Genius_XL code= backlight=128 bypass1=0 bypass2=0 tuneptt1=1 tuneptt2=1 "
             "dimtimeout=1200 dimlevel=50 tunemethod=0");
         add("ifconf dhcp=1 ip=192.0.2.5 netmask=255.255.255.0 gateway=192.0.2.1");
+        add("ag active=0 serial=");
+        add("pgxl active=0 serial= bind=0");
         for (int i = 1; i <= 2; ++i) {
+            add(QStringLiteral("band ch=%1 id=2 bypass=0 bypass_start=0.00 bypass_stop=0.00 min_swr=1.25").arg(i));
             add(QStringLiteral("catradio ch=%1 active=0 type=None baud=4800 control=8N2 civ=0").arg(i));
+            add(QStringLiteral("lan ch=%1 active=0 serial=").arg(i));
             add(QStringLiteral("flexradio ch=%1 active=1 serial=1111-2222 antenna=ANT%1 source=LAN").arg(i));
         }
         Access::attach(link, [this](const QByteArray& bytes) {
@@ -100,7 +104,10 @@ struct FakeTuner {
     {
         QString line = key.section(' ', 0, 0);
         if (key.contains(' ')) {
-            line += " ch=" + key.section(' ', 1);
+            line += " ch=" + key.section(' ', 1, 1);
+        }
+        if (key.count(' ') > 1) {
+            line += " id=" + key.section(' ', 2, 2);
         }
         const auto fields = records.value(key);
         for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
@@ -119,11 +126,18 @@ struct FakeTuner {
             reads.append(command);
             if (command == failRead) {
                 reply(seq, "20", {});
+            } else if (object == "band" || command == "lan read") { // `lan` has no closing line
+                for (auto it = records.cbegin(); it != records.cend(); ++it) {
+                    if (it.key().startsWith(object + ' ')) reply(seq, "0", text(it.key()));
+                }
+                if (object == "band") reply(seq, "0", {});
+            } else if (verb == "list" && object != "flexradio") {
+                reply(seq, "0", {});
             } else if (verb == "list") {
                 reply(seq, "0", "radio serial=1111-2222 nickname=Shack_Flex callsign=N0CALL");
                 reply(seq, "0", {});
             } else {
-                reply(seq, "0", text(verb == "get" ? object + ' ' + command.section('=', 1) : object));
+                reply(seq, "0", text(command.contains("ch=") ? object + ' ' + command.section('=', 1) : object));
             }
             return;
         }
@@ -223,7 +237,8 @@ void testReadAndApply()
 {
     Fixture f;
     CHECK(f.tuner.reads == QStringList({"info", "setup read", "ifconf read", "flexradio get ch=1",
-        "catradio get ch=1", "flexradio list", "flexradio get ch=2", "catradio get ch=2"}));
+        "catradio get ch=1", "ag read", "pgxl get", "band read", "flexradio list", "ag list", "pgxl list",
+        "lan list", "flexradio get ch=2", "catradio get ch=2", "lan read"}));
     CHECK(f.tuner.writes.isEmpty() && !f.canApply() && !f.dialog->isModal());
     CHECK(!Access::reconnects(f.link));
     CHECK(f.find<QLabel>("tgSetupInfo")->text().contains("SO2R"));
@@ -236,12 +251,12 @@ void testReadAndApply()
     f.find<QLineEdit>("tgSetupName")->setText("Shack tuner");
     f.find<QCheckBox>("tgSetupPort1RxBypass")->setChecked(true);
     f.choose("tgSetupPort1Ptt", "RCA");
-    CHECK(f.canApply() && f.status().contains("may restart"));
+    CHECK(f.canApply() && f.status().contains("not applied"));
     f.apply();
     CHECK(f.waitFor("saved and read back"));
-    // Fields 4O3A has not documented (dimlevel and others) are never sent.
+    // A field whose meaning is not known (tunemethod) is never sent.
     CHECK(f.tuner.writes == QStringList({"flexradio set ch=1 source=RCA",
-        "setup set backlight=128 bypass1=1 bypass2=0 code= nickname=Shack_tuner tuneptt1=1 tuneptt2=1", "save"}));
+        "setup set backlight=128 bypass1=1 bypass2=0 code= dimlevel=50 dimtimeout=1200 nickname=Shack_tuner tuneptt1=1 tuneptt2=1", "save"}));
     CHECK(f.find<QLineEdit>("tgSetupName")->text() == "Shack tuner" && !f.canApply());
     CHECK(!Access::reconnects(f.link)); // the restart is over
 }
@@ -470,11 +485,10 @@ void testLateRestart()
 {
     // The tuner answers, is read back, and only then restarts without the change.
     Fixture f;
-    f.find<QTimer>("tgSetupProbe")->setInterval(50);
     f.tuner.restartOnSave = false;
     f.find<QSpinBox>("tgSetupBacklight")->setValue(5);
     f.apply();
-    CHECK(f.waitFor("has not restarted"));
+    CHECK(f.waitFor("saved and read back"));
     f.tuner.records["setup"]["backlight"] = "128";
     f.tuner.restart();
     CHECK(f.status().contains("disconnected to restart"));
@@ -486,11 +500,10 @@ void testNoRestart()
 {
     // A save that does not restart the tuner is read back all the same.
     Fixture f;
-    f.find<QTimer>("tgSetupProbe")->setInterval(50);
     f.tuner.restartOnSave = false;
     f.find<QSpinBox>("tgSetupBacklight")->setValue(5);
     f.apply();
-    CHECK(f.waitFor("has not restarted"));
+    CHECK(f.waitFor("saved and read back"));
     // A disconnect the operator asks for is not taken for the restart.
     f.link.disconnect();
     CHECK(f.status() == "Tuner disconnected.");
@@ -583,11 +596,11 @@ void testRequests()
     // A list that never ends is given up on.
     link.requestConfig("flexradio list", true, &link, reply);
     const QString endless = sent.takeLast().section('|', 0, 0).mid(1);
-    for (int i = 0; i < 64; ++i) {
+    for (int i = 0; i < 256; ++i) {
         Access::line(link, QStringLiteral("R%1|0|radio serial=%2").arg(endless).arg(i));
     }
     CHECK(calls == 6);
-    Access::line(link, QStringLiteral("R%1|0|radio serial=64").arg(endless));
+    Access::line(link, QStringLiteral("R%1|0|radio serial=256").arg(endless));
     CHECK(calls == 7 && code == TgxlConnection::kConfigBadReply);
     link.requestConfig("setup read", false, &link, reply);
     Access::drop(link);

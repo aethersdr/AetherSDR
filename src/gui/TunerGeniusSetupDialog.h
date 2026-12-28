@@ -19,20 +19,22 @@ class QLineEdit;
 class QPushButton;
 class QSpinBox;
 class QTabWidget;
+class QTableWidget;
 
 namespace AetherSDR {
 
 class TgxlConnection;
 
 // The configuration stored in a 4O3A Tuner Genius XL: each port's FlexRadio
-// and CAT / CI-V source, name, display, receive bypass, tune PTT and network.
+// and CAT / CI-V source, links to other devices, band bypass, name, display,
+// receive bypass, tune PTT and network.
 // Non-modal, and needs the direct connection.
 //
 // The window edits a copy of what the tuner reported. Apply sends only the
 // records that changed, one at a time, stops at the first refusal, then sends
-// `save`, which restarts the tuner. Once it answers again everything is read
-// back, and any setting it did not keep is named.
-// Commands: 4O3A "Tuner Genius XL Protocol Description" (linked from #7250).
+// `save`, which restarts the tuner if the network settings need it. Then
+// everything is read back, and any setting it did not keep is named.
+// Commands and their sources: docs/tgxl-setup-protocol.md.
 class TunerGeniusSetupDialog : public CanonWindow {
     Q_OBJECT
 
@@ -46,7 +48,9 @@ public:
     static void updateOpener(QPushButton* button, bool connected);
 
     using Fields = QMap<QString, QString>;
-    // Keyed "setup", "ifconf", "flexradio 1", "catradio 2".
+    // Keyed "setup", "ifconf", "flexradio 1", "catradio 2", and for a band row
+    // "band 1 2 3": port, band and antenna. The antenna is there only while the
+    // tuner is linked to an Antenna Genius.
     using Records = QMap<QString, Fields>;
 
     // "catradio ch=1 active=0" -> {"catradio 1", fields}; values may be empty.
@@ -78,20 +82,34 @@ private:
         QLineEdit* civ{nullptr};
         QCheckBox* rxBypass{nullptr};
         QCheckBox* tunePtt{nullptr};
+        QGroupBox* lanGroup{nullptr};
+        QCheckBox* lanActive{nullptr};
+        QComboBox* lanDevice{nullptr};
+    };
+    struct Read {
+        QString command;
+        bool list{false};
+        int lines{1};
     };
 
     QWidget* buildFlexTab();
     QWidget* buildCatTab();
+    QWidget* buildLinksTab();
+    QWidget* buildBandsTab();
     QWidget* buildDeviceTab();
 
     void reload(const QString& doneMessage = {});
-    void readNext(QList<QPair<QString, bool>> remaining, const QString& doneMessage);
+    void readNext(QList<Read> remaining, const QString& doneMessage);
     void finishReading(const QString& doneMessage);
     QStringList settingsNotKept() const;
+    // A record as the operator knows it: "80m Dummy" for a band row.
+    QString recordName(const QString& key) const;
     void linkLost();
     // True if a reply is for a connection that has since ended.
     bool linkChanged(quint64 link) const;
     void populate();
+    void populateBands();
+    void fillDevices(QComboBox* box, const QString& object, const QString& stored) const;
     void apply();
     void writeNext(QList<Change> remaining);
     void save();
@@ -105,6 +123,7 @@ private:
     bool refuseWhileTransmitting();
 
     Records wantedRecords(QString* error) const;
+    void addWantedBands(Records& wanted, QString* error) const;
     QList<Change> pendingChanges(QString* error) const;
     void updateState();
     void setStatus(const QString& text, bool warning = false);
@@ -115,7 +134,7 @@ private:
     Records m_expected;           // after an accepted Apply, checked against the read-back
     Records m_unrestarted;        // read back, but the tuner had not restarted yet
     QString m_expectedSerial;     // the tuner m_expected was sent to
-    QList<Fields> m_radios;
+    QMap<QString, QList<Fields>> m_found; // devices the tuner sees, by object
     QStringList m_unread;         // failed reads, as shown to the operator
     QString m_restartNote;        // added to the messages about this restart
     QTimer m_probe;
@@ -124,6 +143,7 @@ private:
     quint64 m_link{0};            // changes whenever the tuner connects or disconnects
     bool m_writing{false};        // Apply is running
     bool m_sent{false};           // this Apply has sent a change
+    bool m_restartNeeded{false};  // the tuner said so when it took the network settings
     bool m_restarting{false};     // `save` was sent and the read-back is still to come
     bool m_closeWhenDone{false};
     bool m_busy{false};
@@ -140,6 +160,14 @@ private:
     QLabel* m_info{nullptr};
     QLineEdit* m_name{nullptr};
     QSpinBox* m_backlight{nullptr};
+    QSpinBox* m_dimTimeout{nullptr};
+    QSpinBox* m_dimLevel{nullptr};
+    QCheckBox* m_agActive{nullptr};
+    QComboBox* m_agDevice{nullptr};
+    QCheckBox* m_pgxlActive{nullptr};
+    QComboBox* m_pgxlDevice{nullptr};
+    QTableWidget* m_bands{nullptr};
+    QLabel* m_bandHint{nullptr};
     QCheckBox* m_dhcp{nullptr};
     QLineEdit* m_address{nullptr};
     QLineEdit* m_netmask{nullptr};

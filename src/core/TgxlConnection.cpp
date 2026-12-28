@@ -681,7 +681,7 @@ quint32 TgxlConnection::sendCommand(const QString& cmd)
 }
 
 void TgxlConnection::requestConfig(const QString& command, bool list,
-                                   QObject* context, ConfigReply reply)
+                                   QObject* context, ConfigReply reply, int lineCount)
 {
     // One command per line: a line break in a value would start another.
     const bool valid = !command.contains(QLatin1Char('\n')) && !command.contains(QLatin1Char('\r'));
@@ -697,7 +697,7 @@ void TgxlConnection::requestConfig(const QString& command, bool list,
     const quint32 seq = ++m_seq;
     const quint64 id = ++m_nextConfigRequestId;
     m_configSequences.insert(seq);
-    m_configRequests.insert(seq, ConfigRequest{id, list, {}, context, std::move(reply)});
+    m_configRequests.insert(seq, ConfigRequest{id, list, lineCount, {}, context, std::move(reply)});
     const QByteArray line = QStringLiteral("C%1|%2\n").arg(seq).arg(command).toUtf8();
     if (m_commandWriter) {
         m_commandWriter(line);
@@ -728,14 +728,14 @@ bool TgxlConnection::takeConfigReply(quint32 seq, QStringView code, const QStrin
     const uint status = code.toUInt(&ok, 16);
     int result = ok && status <= uint(std::numeric_limits<int>::max())
         ? int(status) : kConfigBadReply;
-    constexpr qsizetype kMaxConfigLines = 64; // a list that never ends is not a list
+    constexpr qsizetype kMaxConfigLines = 256; // a list that never ends is not a list
     if (result == 0 && !body.isEmpty() && it->lines.size() >= kMaxConfigLines) {
         result = kConfigBadReply;
     }
     if (result == 0 && !body.isEmpty()) {
         it->lines.append(body);
     }
-    if (result != 0 || body.isEmpty() || !it->list) {
+    if (result != 0 || body.isEmpty() || (!it->list && it->lines.size() >= it->lineCount)) {
         finishConfigRequest(seq, result);
     }
     return true;

@@ -75,12 +75,13 @@ public:
     // Send a configuration command and get its reply. `code` is 0 on success,
     // the tuner's own error, or one of the values below; kConfigNoReply covers
     // a timeout and a lost link. A `list` command answers over several lines
-    // closed by an empty one; the others answer with one. `lines` holds the
-    // reply text. The reply is dropped once `context` is gone.
+    // closed by an empty one; the others answer with `lineCount`. `lines` holds
+    // the reply text. The reply is dropped once `context` is gone.
     static constexpr int kConfigNoReply = -1;
     static constexpr int kConfigBadReply = -2;
     using ConfigReply = std::function<void(int code, const QStringList& lines)>;
-    void requestConfig(const QString& command, bool list, QObject* context, ConfigReply reply);
+    void requestConfig(const QString& command, bool list, QObject* context, ConfigReply reply,
+                       int lineCount = 1);
 
     // The tuner was just told to restart: for a short while, reconnect to it
     // at the address in use now, even if that is an alternate one or automatic
@@ -184,6 +185,7 @@ private:
     struct ConfigRequest {
         quint64 id{0};
         bool list{false};
+        int lineCount{1};
         QStringList lines;
         QPointer<QObject> context;
         ConfigReply reply;

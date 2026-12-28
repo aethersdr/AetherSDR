@@ -1,6 +1,7 @@
 #include "TunerGeniusSetupDialog.h"
 
 #include "CanonMessageBox.h"
+#include "ComboStyle.h"
 #include "FramelessResizer.h"
 #include "GeniusSetup.h"
 #include "core/PeripheralAuthCodeValidation.h"
@@ -12,18 +13,22 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QHostAddress>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSpinBox>
 #include <QStyle>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTableWidget>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <tuple>
 #include <utility>
 
 namespace AetherSDR {
@@ -35,6 +40,10 @@ namespace {
 
 constexpr int kNameLength = 32;      // the protocol gives no limit; the read-back shows a cut
 constexpr int kMaxBacklight = 128;
+constexpr int kMaxDimMinutes = 60;   // the longest timeout seen from 4O3A's utility
+constexpr int kMaxDimLevel = 100;
+constexpr double kMaxMinimalSwr = 3.0;
+constexpr int kReadBackDelayMs = 2000; // the tuner pairs with its radios again after a save
 constexpr int kProbeIntervalMs = 8000; // an answer sooner may precede the restart
 constexpr int kProbes = 8;
 
@@ -58,6 +67,25 @@ QString portName(size_t index)
     return index == 0 ? TunerGeniusSetupDialog::tr("Port A") : TunerGeniusSetupDialog::tr("Port B");
 }
 
+enum BandColumn { BandName, BandPlace, BandSwr, BandBypass, BandStart, BandStop, BandColumns };
+
+QString bandName(int id)
+{
+    static const QStringList kNames{
+        QStringLiteral("160m"), QStringLiteral("80m"), QStringLiteral("60m"), QStringLiteral("40m"),
+        QStringLiteral("30m"), QStringLiteral("20m"), QStringLiteral("17m"), QStringLiteral("15m"),
+        QStringLiteral("12m"), QStringLiteral("10m"), QStringLiteral("6m")};
+    return id >= 1 && id <= kNames.size() ? kNames.at(id - 1)
+                                          : TunerGeniusSetupDialog::tr("Band %1").arg(id);
+}
+
+// "0.00" is how the tuner stores a frequency that is not set.
+QString shownFrequency(const QString& stored)
+{
+    const double value = stored.toDouble();
+    return qFuzzyIsNull(value) ? QString() : QString::number(value, 'f', QLocale::FloatingPointShortest);
+}
+
 // The same CI-V address, however it is written: "5" and "05", "9a" and "9A".
 bool sameCiv(const QString& a, const QString& b)
 {
@@ -66,6 +94,12 @@ bool sameCiv(const QString& a, const QString& b)
     const uint aValue = a.toUInt(&aOk, 16);
     const uint bValue = b.toUInt(&bOk, 16);
     return a == b || (aOk && bOk && aValue == bValue);
+}
+
+// The dim timeout is stored in seconds.
+int dimMinutes(const TunerGeniusSetupDialog::Fields& setup)
+{
+    return qBound(1, qRound(setup.value(QStringLiteral("dimtimeout")).toInt() / 60.0), kMaxDimMinutes);
 }
 
 // Dim or enable a control; the reason also reaches a screen reader.
@@ -91,7 +125,7 @@ void TunerGeniusSetupDialog::open(TgxlConnection* tuner, QWidget* owner)
 void TunerGeniusSetupDialog::updateOpener(QPushButton* button, bool connected)
 {
     const QString why = connected
-        ? tr("FlexRadio, CAT / CI-V, display and network settings")
+        ? tr("Radio, band, linked device, display and network settings")
         : tr("Connect directly to the Tuner Genius XL to change its settings.");
     button->setEnabled(connected);
     button->setToolTip(why);
@@ -112,7 +146,7 @@ TunerGeniusSetupDialog::TunerGeniusSetupDialog(TgxlConnection* tuner, QWidget* p
     resize(820, 560);
     FramelessResizer::install(this);
     applyCanonSheet(bodyWidget(), [] {
-        return GeniusSetup::styleSheet() + canonSpinArrowRules()
+        return GeniusSetup::styleSheet() + canonSpinArrowRules() + comboArrowRule()
              + QStringLiteral("QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {"
                               " color: {{color.button.foreground.disabled}}; }");
     });
@@ -128,6 +162,8 @@ TunerGeniusSetupDialog::TunerGeniusSetupDialog(TgxlConnection* tuner, QWidget* p
     m_tabs->tabBar()->setAccessibleName(tr("Tuner Genius XL settings pages"));
     m_tabs->addTab(buildFlexTab(), tr("FlexRadio"));
     m_tabs->addTab(buildCatTab(), tr("CAT / CI-V"));
+    m_tabs->addTab(buildLinksTab(), tr("Links"));
+    m_tabs->addTab(buildBandsTab(), tr("Bands"));
     m_tabs->addTab(buildDeviceTab(), tr("Device"));
     root->addWidget(m_tabs, 1);
 
@@ -184,8 +220,13 @@ TunerGeniusSetupDialog::parseRecord(const QString& line)
         }
     }
     QString key = words.first();
-    if (const QString channel = fields.take(QStringLiteral("ch")); !channel.isEmpty()) {
-        key += QLatin1Char(' ') + channel;
+    const bool band = key == QLatin1String("band");
+    for (const char* part : {"ch", "id", "ant"}) {
+        if (band || qstrcmp(part, "ch") == 0) {
+            if (const QString value = fields.take(QLatin1String(part)); !value.isEmpty()) {
+                key += QLatin1Char(' ') + value;
+            }
+        }
     }
     return {key, fields};
 }
@@ -205,13 +246,17 @@ QString TunerGeniusSetupDialog::setCommand(const QString& key, const Fields& cur
     if (changed.isEmpty()) {
         return {};
     }
-    // 4O3A shows `setup` and `ifconf` sent whole, and the per-port records with
-    // only some fields.
-    const QString object = key.section(QLatin1Char(' '), 0, 0);
-    const QString channel = key.section(QLatin1Char(' '), 1, 1);
-    return channel.isEmpty()
-        ? QStringLiteral("%1 set %2").arg(object, whole.join(QLatin1Char(' ')))
-        : QStringLiteral("%1 set ch=%2 %3").arg(object, channel, changed.join(QLatin1Char(' ')));
+    // 4O3A documents the radio records with only some fields. The others are
+    // sent whole, as its utility does.
+    const QStringList parts = key.split(QLatin1Char(' '));
+    const bool radio = parts.first() == QLatin1String("flexradio")
+        || parts.first() == QLatin1String("catradio");
+    QString command = parts.first() + QStringLiteral(" set");
+    static const QStringList kIds{QStringLiteral(" ch="), QStringLiteral(" id="), QStringLiteral(" ant=")};
+    for (qsizetype i = 1; i < parts.size() && i <= kIds.size(); ++i) {
+        command += kIds.at(i - 1) + parts.at(i);
+    }
+    return command + QLatin1Char(' ') + (radio ? changed : whole).join(QLatin1Char(' '));
 }
 
 QString TunerGeniusSetupDialog::errorText(int code)
@@ -237,22 +282,27 @@ void TunerGeniusSetupDialog::reload(const QString& doneMessage)
     }
     m_busy = true;
     m_device.clear();
-    m_radios.clear();
+    m_found.clear();
     m_unread.clear();
     setStatus(tr("Reading settings…"));
     updateState();
     // `info` goes first: its reply says whether there is a Port B to read.
-    readNext({{QStringLiteral("info"), false},
-              {QStringLiteral("setup read"), false},
-              {QStringLiteral("ifconf read"), false},
-              {QStringLiteral("flexradio get ch=1"), false},
-              {QStringLiteral("catradio get ch=1"), false},
-              {QStringLiteral("flexradio list"), true}},
+    readNext({{QStringLiteral("info")},
+              {QStringLiteral("setup read")},
+              {QStringLiteral("ifconf read")},
+              {QStringLiteral("flexradio get ch=1")},
+              {QStringLiteral("catradio get ch=1")},
+              {QStringLiteral("ag read")},
+              {QStringLiteral("pgxl get")},
+              {QStringLiteral("band read"), true},
+              {QStringLiteral("flexradio list"), true},
+              {QStringLiteral("ag list"), true},
+              {QStringLiteral("pgxl list"), true},
+              {QStringLiteral("lan list"), true}},
              doneMessage);
 }
 
-void TunerGeniusSetupDialog::readNext(QList<QPair<QString, bool>> remaining,
-                                      const QString& doneMessage)
+void TunerGeniusSetupDialog::readNext(QList<Read> remaining, const QString& doneMessage)
 {
     if (!m_busy || !m_tuner) {
         return; // the link dropped
@@ -261,9 +311,9 @@ void TunerGeniusSetupDialog::readNext(QList<QPair<QString, bool>> remaining,
         finishReading(doneMessage);
         return;
     }
-    const auto [command, list] = remaining.takeFirst();
-    m_tuner->requestConfig(command, list, this,
-        [this, command = command, remaining, doneMessage, link = m_link](
+    const Read read = remaining.takeFirst();
+    m_tuner->requestConfig(read.command, read.list, this,
+        [this, command = read.command, remaining, doneMessage, link = m_link](
             int code, const QStringList& lines) mutable {
             if (linkChanged(link)) {
                 return;
@@ -273,9 +323,19 @@ void TunerGeniusSetupDialog::readNext(QList<QPair<QString, bool>> remaining,
             const QString asked = command.section(QLatin1Char(' '), 0, 0)
                 + (command.contains(QLatin1String("ch="))
                        ? QLatin1Char(' ') + command.section(QLatin1Char('='), 1) : QString());
-            if (command == QLatin1String("flexradio list")) {
+            const QString object = command.section(QLatin1Char(' '), 0, 0);
+            if (command.endsWith(QLatin1String(" list"))) {
                 for (const QString& line : lines) {
-                    m_radios.append(parseRecord(line).second);
+                    m_found[object].append(parseRecord(line).second);
+                }
+            } else if (code == 0 && (object == QLatin1String("band") || object == QLatin1String("lan"))) {
+                for (const QString& line : lines) {
+                    const auto [rowKey, row] = parseRecord(line);
+                    if (rowKey.startsWith(object + QLatin1Char(' '))) {
+                        m_device.insert(rowKey, row);
+                    } else {
+                        code = TgxlConnection::kConfigBadReply;
+                    }
                 }
             } else if (code == 0 && key == asked) {
                 m_device.insert(key, fields);
@@ -286,12 +346,17 @@ void TunerGeniusSetupDialog::readNext(QList<QPair<QString, bool>> remaining,
                 m_unread.append(QStringLiteral("%1 (%2)").arg(command, errorText(code)));
             }
             // Only Port A works on the 1x3 model.
-            if (command == QLatin1String("info") && !isSet(fields, "3way")) {
-                remaining.append({QStringLiteral("flexradio get ch=2"), false});
-                remaining.append({QStringLiteral("catradio get ch=2"), false});
+            if (command == QLatin1String("info")) {
+                const bool twoPorts = !isSet(fields, "3way");
+                if (twoPorts) {
+                    remaining.append({QStringLiteral("flexradio get ch=2")});
+                    remaining.append({QStringLiteral("catradio get ch=2")});
+                }
+                // One line for each port, and nothing after the last.
+                remaining.append({QStringLiteral("lan read"), false, twoPorts ? 2 : 1});
             }
             readNext(remaining, doneMessage);
-        });
+        }, read.lines);
 }
 
 QStringList TunerGeniusSetupDialog::settingsNotKept() const
@@ -299,15 +364,21 @@ QStringList TunerGeniusSetupDialog::settingsNotKept() const
     QStringList notKept;
     for (auto it = m_expected.cbegin(); it != m_expected.cend(); ++it) {
         if (!m_device.contains(it.key())) {
-            continue; // reported as unread instead
+            if (m_unread.isEmpty()) { // else it is reported as unread
+                notKept.append(recordName(it.key()));
+            }
+            continue;
         }
+        const bool band = it.key().startsWith(QLatin1String("band "));
         const Fields now = m_device.value(it.key());
         for (auto field = it->cbegin(); field != it->cend(); ++field) {
             const QString value = now.value(field.key());
-            const bool same = field.key() == QLatin1String("civ")
-                ? sameCiv(value, field.value()) : value == field.value();
+            const bool same = field.key() == QLatin1String("civ") ? sameCiv(value, field.value())
+                : value == field.value()
+                    || (band && field.key() != QLatin1String("name")
+                        && qAbs(value.toDouble() - field.value().toDouble()) < 0.005);
             if (!same) {
-                notKept.append(it.key() + QLatin1Char(' ') + field.key());
+                notKept.append(recordName(it.key()) + QLatin1Char(' ') + field.key());
             }
         }
     }
@@ -344,7 +415,8 @@ void TunerGeniusSetupDialog::finishReading(const QString& doneMessage)
     if (!problems.isEmpty()) {
         setStatus(problems.join(QLatin1Char(' ')), true);
     } else {
-        setStatus(applied ? (restarted ? tr("Settings saved and read back.")
+        setStatus(applied ? (restarted || !m_restartNeeded
+                                       ? tr("Settings saved and read back.")
                                        : tr("Settings saved and read back. The tuner has not restarted."))
                                 + m_restartNote
                   : doneMessage.isEmpty() ? tr("Settings read from the tuner.") : doneMessage);
@@ -395,6 +467,18 @@ void TunerGeniusSetupDialog::reject()
         return;
     }
     CanonWindow::reject();
+}
+
+QString TunerGeniusSetupDialog::recordName(const QString& key) const
+{
+    const QStringList parts = key.split(QLatin1Char(' '));
+    if (parts.first() != QLatin1String("band") || parts.size() < 3) {
+        return key;
+    }
+    const QString place = parts.size() > 3
+        ? shownName(m_device.value(key).value(QStringLiteral("name"), parts.at(3)))
+        : portName(parts.at(1).toInt() - 1);
+    return bandName(parts.at(2).toInt()) + QLatin1Char(' ') + place;
 }
 
 // ── Pages ───────────────────────────────────────────────────────────────────
@@ -487,6 +571,70 @@ QWidget* TunerGeniusSetupDialog::buildCatTab()
     return page;
 }
 
+QWidget* TunerGeniusSetupDialog::buildLinksTab()
+{
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    const auto group = [this](const QString& title, const QString& id, const QString& text,
+                              QCheckBox*& active, QComboBox*& device) {
+        auto* box = new QGroupBox(title);
+        auto* form = new QFormLayout(box);
+        active = new QCheckBox(text);
+        active->setObjectName(id + QStringLiteral("Active"));
+        active->setAccessibleName(title + QStringLiteral(": ") + text);
+        connect(active, &QCheckBox::toggled, this, [this]() { updateState(); });
+        device = new QComboBox;
+        device->setObjectName(id + QStringLiteral("Device"));
+        device->setAccessibleName(tr("%1 device").arg(title));
+        connect(device, &QComboBox::currentIndexChanged, this, [this]() { updateState(); });
+        form->addRow(active);
+        form->addRow(tr("Device:"), device);
+        return box;
+    };
+    auto* hint = new QLabel(tr("The lists show the devices the tuner finds on its own network. An Antenna "
+                               "Genius link gives each antenna its own tuning memories and band settings. "
+                               "The band from a Power Genius is used only when the port has no CAT / CI-V, "
+                               "BCD, pin-to-band or FlexRadio source."));
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+    auto* genius = new QHBoxLayout;
+    genius->addWidget(group(tr("Antenna Genius"), QStringLiteral("tgSetupAg"),
+                            tr("Follow its antennas"), m_agActive, m_agDevice), 1);
+    genius->addWidget(group(tr("Power Genius"), QStringLiteral("tgSetupPgxl"),
+                            tr("Take the band from it"), m_pgxlActive, m_pgxlDevice), 1);
+    layout->addLayout(genius);
+    auto* lan = new QHBoxLayout;
+    for (size_t index = 0; index < m_ports.size(); ++index) {
+        PortWidgets& port = m_ports[index];
+        port.lanGroup = group(tr("LAN, %1").arg(portName(index)),
+                              QStringLiteral("tgSetupPort%1Lan").arg(index + 1),
+                              tr("Use a LAN device"), port.lanActive, port.lanDevice);
+        lan->addWidget(port.lanGroup, 1);
+    }
+    layout->addLayout(lan);
+    layout->addStretch();
+    return page;
+}
+
+QWidget* TunerGeniusSetupDialog::buildBandsTab()
+{
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    m_bandHint = new QLabel;
+    m_bandHint->setObjectName(QStringLiteral("tgSetupBandHint"));
+    m_bandHint->setWordWrap(true);
+    layout->addWidget(m_bandHint);
+    m_bands = new QTableWidget(0, BandColumns);
+    m_bands->setObjectName(QStringLiteral("tgSetupBands"));
+    m_bands->setAccessibleName(tr("Band settings"));
+    m_bands->verticalHeader()->hide();
+    m_bands->verticalHeader()->setDefaultSectionSize(30);
+    m_bands->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    connect(m_bands, &QTableWidget::itemChanged, this, [this]() { updateState(); });
+    layout->addWidget(m_bands, 1);
+    return page;
+}
+
 QWidget* TunerGeniusSetupDialog::buildDeviceTab()
 {
     auto* page = new QWidget;
@@ -524,6 +672,19 @@ QWidget* TunerGeniusSetupDialog::buildDeviceTab()
     connect(m_backlight, &QSpinBox::valueChanged, this, [this]() { updateState(); });
     generalForm->addRow(tr("Name:"), m_name);
     generalForm->addRow(tr("Display brightness:"), m_backlight);
+    const auto spin = [this](const char* id, const QString& name, int low, int high) {
+        auto* box = new QSpinBox;
+        box->setObjectName(QLatin1String(id));
+        box->setAccessibleName(name);
+        box->setRange(low, high);
+        connect(box, &QSpinBox::valueChanged, this, [this]() { updateState(); });
+        return box;
+    };
+    m_dimTimeout = spin("tgSetupDimTimeout", tr("Minutes until the display dims"), 1, kMaxDimMinutes);
+    m_dimTimeout->setSuffix(tr(" min"));
+    m_dimLevel = spin("tgSetupDimLevel", tr("Brightness of the dimmed display"), 0, kMaxDimLevel);
+    generalForm->addRow(tr("Dim display after:"), m_dimTimeout);
+    generalForm->addRow(tr("Dimmed brightness:"), m_dimLevel);
     left->addWidget(general);
 
     auto* ports = new QGroupBox(tr("Ports"));
@@ -561,8 +722,7 @@ QWidget* TunerGeniusSetupDialog::buildDeviceTab()
     columns->addLayout(right, 1);
     layout->addLayout(columns);
 
-    auto* elsewhere = new QLabel(tr("Genius Integration, the Band Configurator, Screen Dim, the LAN page and "
-                                    "firmware upgrades are in 4O3A's Windows utility."));
+    auto* elsewhere = new QLabel(tr("Firmware upgrades are in 4O3A's Windows utility."));
     elsewhere->setWordWrap(true);
     layout->addWidget(elsewhere);
     layout->addStretch();
@@ -570,6 +730,75 @@ QWidget* TunerGeniusSetupDialog::buildDeviceTab()
 }
 
 // ── Device state into the widgets ───────────────────────────────────────────
+
+void TunerGeniusSetupDialog::fillDevices(QComboBox* box, const QString& object, const QString& stored) const
+{
+    box->clear();
+    box->addItem(tr("None"), QString());
+    for (const Fields& device : m_found.value(object)) {
+        const QString serial = device.value(QStringLiteral("serial"));
+        if (serial.isEmpty()) {
+            continue;
+        }
+        const QString name = device.value(QStringLiteral("nickname"), device.value(QStringLiteral("name")));
+        box->addItem(name.isEmpty() ? serial : QStringLiteral("%1 (%2)").arg(shownName(name), serial), serial);
+    }
+    selectData(box, stored);
+}
+
+void TunerGeniusSetupDialog::populateBands()
+{
+    struct Row {
+        QString key;
+        int port;
+        int band;
+        int antenna;
+    };
+    QList<Row> rows;
+    for (auto it = m_device.cbegin(); it != m_device.cend(); ++it) {
+        const QStringList parts = it.key().split(QLatin1Char(' '));
+        if (parts.first() == QLatin1String("band") && parts.size() >= 3) {
+            rows.append({it.key(), parts.at(1).toInt(), parts.at(2).toInt(), parts.value(3).toInt()});
+        }
+    }
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+        return std::tie(a.band, a.port, a.antenna) < std::tie(b.band, b.port, b.antenna);
+    });
+    const bool antennas = std::any_of(rows.cbegin(), rows.cend(), [](const Row& row) { return row.antenna > 0; });
+    m_bands->setHorizontalHeaderLabels({tr("Band"), antennas ? tr("Antenna") : tr("Port"), tr("Minimal SWR"),
+                                        tr("Bypass"), tr("From (kHz)"), tr("To (kHz)")});
+    m_bandHint->setText(rows.isEmpty()
+        ? tr("The tuner reported no bands. It lists them once settings have been saved to it.")
+        : tr("The tuner accepts a match at the minimal SWR; a lower one can take longer to find. It does not "
+             "tune in a bypassed range."));
+    m_bands->setRowCount(static_cast<int>(rows.size()));
+    for (int row = 0; row < rows.size(); ++row) {
+        const Row& entry = rows.at(row);
+        const Fields fields = m_device.value(entry.key);
+        const QString place = recordName(entry.key);
+        const auto put = [this, row, &place](int column, const QString& text, bool editable) {
+            auto* item = new QTableWidgetItem(text);
+            if (!editable) {
+                item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+            } else {
+                item->setData(Qt::AccessibleDescriptionRole, QStringLiteral("%1, %2").arg(
+                    place, m_bands->horizontalHeaderItem(column)->text()));
+            }
+            m_bands->setItem(row, column, item);
+            return item;
+        };
+        put(BandName, bandName(entry.band), false)->setData(Qt::UserRole, entry.key);
+        put(BandPlace, entry.antenna > 0 ? shownName(fields.value(QStringLiteral("name")))
+                                         : portName(entry.port - 1), false);
+        put(BandSwr, fields.value(QStringLiteral("min_swr")), true);
+        QTableWidgetItem* bypass = put(BandBypass, QString(), false);
+        bypass->setFlags(bypass->flags() | Qt::ItemIsUserCheckable);
+        bypass->setCheckState(isSet(fields, "bypass") ? Qt::Checked : Qt::Unchecked);
+        bypass->setData(Qt::AccessibleTextRole, tr("%1, bypass").arg(place));
+        put(BandStart, shownFrequency(fields.value(QStringLiteral("bypass_start"))), true);
+        put(BandStop, shownFrequency(fields.value(QStringLiteral("bypass_stop"))), true);
+    }
+}
 
 void TunerGeniusSetupDialog::populate()
 {
@@ -585,14 +814,7 @@ void TunerGeniusSetupDialog::populate()
         PortWidgets& port = m_ports[index];
         const Fields flex = m_device.value(portKey("flexradio", index));
         port.flexActive->setChecked(isSet(flex, "active"));
-        port.radio->clear();
-        port.radio->addItem(tr("None"), QString());
-        for (const Fields& radio : std::as_const(m_radios)) {
-            const QString serial = radio.value(QStringLiteral("serial"));
-            port.radio->addItem(QStringLiteral("%1 (%2)").arg(
-                                    shownName(radio.value(QStringLiteral("nickname"))), serial), serial);
-        }
-        selectData(port.radio, flex.value(QStringLiteral("serial")));
+        fillDevices(port.radio, QStringLiteral("flexradio"), flex.value(QStringLiteral("serial")));
         port.antenna->clear();
         for (const char* connector : {"ANT1", "ANT2", "XVRT"}) {
             port.antenna->addItem(QLatin1String(connector), QLatin1String(connector));
@@ -624,11 +846,15 @@ void TunerGeniusSetupDialog::populate()
         selectData(port.control, cat.value(QStringLiteral("control")));
         port.civ->setText(cat.value(QStringLiteral("civ")));
 
+        const Fields lan = m_device.value(portKey("lan", index));
+        port.lanActive->setChecked(isSet(lan, "active"));
+        fillDevices(port.lanDevice, QStringLiteral("lan"), lan.value(QStringLiteral("serial")));
+
         const QString number = QString::number(index + 1);
         port.rxBypass->setChecked(setup.value(QStringLiteral("bypass") + number) == QLatin1String("1"));
         port.tunePtt->setChecked(setup.value(QStringLiteral("tuneptt") + number) == QLatin1String("1"));
         const bool present = index == 0 || !oneByThree;
-        for (QWidget* widget : std::initializer_list<QWidget*>{port.flexGroup, port.catGroup,
+        for (QWidget* widget : std::initializer_list<QWidget*>{port.flexGroup, port.catGroup, port.lanGroup,
                                                               port.rxBypass, port.tunePtt}) {
             widget->setVisible(present);
         }
@@ -636,6 +862,15 @@ void TunerGeniusSetupDialog::populate()
 
     m_name->setText(shownName(setup.value(QStringLiteral("nickname"))));
     m_backlight->setValue(setup.value(QStringLiteral("backlight")).toInt());
+    m_dimTimeout->setValue(dimMinutes(setup));
+    m_dimLevel->setValue(setup.value(QStringLiteral("dimlevel")).toInt());
+    const Fields ag = m_device.value(QStringLiteral("ag"));
+    m_agActive->setChecked(isSet(ag, "active"));
+    fillDevices(m_agDevice, QStringLiteral("ag"), ag.value(QStringLiteral("serial")));
+    const Fields pgxl = m_device.value(QStringLiteral("pgxl"));
+    m_pgxlActive->setChecked(isSet(pgxl, "active"));
+    fillDevices(m_pgxlDevice, QStringLiteral("pgxl"), pgxl.value(QStringLiteral("serial")));
+    populateBands();
     m_code->setText(setup.value(QStringLiteral("code")));
     const Fields network = m_device.value(QStringLiteral("ifconf"));
     m_dhcp->setChecked(isSet(network, "dhcp"));
@@ -657,8 +892,8 @@ TunerGeniusSetupDialog::Records TunerGeniusSetupDialog::wantedRecords(QString* e
     };
     if (const Fields stored = m_device.value(QStringLiteral("setup")); !stored.isEmpty()) {
         Fields fields;
-        // Only what the tuner reported is sent back; dimming and other fields
-        // that 4O3A has not documented are left alone.
+        // Only what the tuner reported is sent back; a field whose meaning is
+        // not known, such as `tunemethod`, is left alone.
         const auto put = [&fields, &stored](const QString& field, const QString& value) {
             if (stored.contains(field)) {
                 fields.insert(field, value);
@@ -683,6 +918,12 @@ TunerGeniusSetupDialog::Records TunerGeniusSetupDialog::wantedRecords(QString* e
         put(QStringLiteral("backlight"),
             m_backlight->value() == qBound(1, storedLight.toInt(), kMaxBacklight)
                 ? storedLight : QString::number(m_backlight->value()));
+        const QString storedTimeout = stored.value(QStringLiteral("dimtimeout"));
+        put(QStringLiteral("dimtimeout"), m_dimTimeout->value() == dimMinutes(stored)
+                ? storedTimeout : QString::number(m_dimTimeout->value() * 60));
+        const QString storedLevel = stored.value(QStringLiteral("dimlevel"));
+        put(QStringLiteral("dimlevel"), m_dimLevel->value() == qBound(0, storedLevel.toInt(), kMaxDimLevel)
+                ? storedLevel : QString::number(m_dimLevel->value()));
         for (size_t index = 0; index < m_ports.size(); ++index) {
             const QString number = QString::number(index + 1);
             put(QStringLiteral("bypass") + number, flag(m_ports[index].rxBypass->isChecked()));
@@ -729,6 +970,30 @@ TunerGeniusSetupDialog::Records TunerGeniusSetupDialog::wantedRecords(QString* e
             wanted.insert(key, fields);
         }
     }
+    const auto link = [this, &wanted, &fail](const QString& key, const QCheckBox* active,
+                                             const QComboBox* device, const QString& problem) {
+        if (!m_device.contains(key)) {
+            return;
+        }
+        // The whole record goes back, `bind` of a Power Genius unchanged.
+        Fields fields = m_device.value(key);
+        fields.insert(QStringLiteral("active"), flag(active->isChecked()));
+        if (active->isChecked()) {
+            const QString serial = device->currentData().toString();
+            if (serial.isEmpty()) {
+                fail(problem);
+            }
+            fields.insert(QStringLiteral("serial"), serial);
+        }
+        wanted.insert(key, fields);
+    };
+    link(QStringLiteral("ag"), m_agActive, m_agDevice, tr("Choose the Antenna Genius."));
+    link(QStringLiteral("pgxl"), m_pgxlActive, m_pgxlDevice, tr("Choose the Power Genius."));
+    for (size_t index = 0; index < m_ports.size(); ++index) {
+        link(portKey("lan", index), m_ports[index].lanActive, m_ports[index].lanDevice,
+             tr("Choose the LAN device on %1.").arg(portName(index)));
+    }
+    addWantedBands(wanted, error);
     if (const Fields stored = m_device.value(QStringLiteral("ifconf")); !stored.isEmpty()) {
         Fields fields = stored;
         fields.insert(QStringLiteral("dhcp"), flag(m_dhcp->isChecked()));
@@ -748,6 +1013,65 @@ TunerGeniusSetupDialog::Records TunerGeniusSetupDialog::wantedRecords(QString* e
         wanted.insert(QStringLiteral("ifconf"), fields);
     }
     return wanted;
+}
+
+void TunerGeniusSetupDialog::addWantedBands(Records& wanted, QString* error) const
+{
+    const auto fail = [error](const QString& text) {
+        if (error && error->isEmpty()) {
+            *error = text;
+        }
+    };
+    bool edited = false;
+    for (int row = 0; row < m_bands->rowCount(); ++row) {
+        const QString key = m_bands->item(row, BandName)->data(Qt::UserRole).toString();
+        const Fields stored = m_device.value(key);
+        if (stored.isEmpty()) {
+            continue;
+        }
+        Fields fields;
+        const bool bypass = m_bands->item(row, BandBypass)->checkState() == Qt::Checked;
+        fields.insert(QStringLiteral("bypass"), flag(bypass));
+        // An unedited number keeps its stored spelling.
+        const auto number = [&](int column, const QString& field, const QString& shown) {
+            const QString text = m_bands->item(row, column)->text().trimmed();
+            if (text == shown) {
+                fields.insert(field, stored.value(field));
+                return stored.value(field).toDouble();
+            }
+            bool ok = text.isEmpty();
+            const double value = ok ? 0.0 : text.toDouble(&ok);
+            if (!ok || value < 0.0 || value > 99999.0) {
+                fail(tr("%1: \"%2\" is not a valid number.").arg(recordName(key), text));
+                return 0.0;
+            }
+            fields.insert(field, QString::number(value, 'f', 2));
+            return value;
+        };
+        const QString storedSwr = stored.value(QStringLiteral("min_swr"));
+        const double swr = number(BandSwr, QStringLiteral("min_swr"), storedSwr);
+        const double from = number(BandStart, QStringLiteral("bypass_start"),
+                                   shownFrequency(stored.value(QStringLiteral("bypass_start"))));
+        const double to = number(BandStop, QStringLiteral("bypass_stop"),
+                                 shownFrequency(stored.value(QStringLiteral("bypass_stop"))));
+        if (setCommand(key, stored, fields).isEmpty()) {
+            continue;
+        }
+        edited = true;
+        if (swr < 1.0 || swr > kMaxMinimalSwr) {
+            fail(tr("%1: the minimal SWR must be from 1.00 to %2.").arg(
+                recordName(key), QString::number(kMaxMinimalSwr, 'f', 2)));
+        }
+        // Below 1000, the frequency was typed in MHz.
+        if (bypass && (from < 1000.0 || to <= from)) {
+            fail(tr("%1: enter the bypassed range in kHz, the lower frequency first.").arg(recordName(key)));
+        }
+        wanted.insert(key, fields);
+    }
+    // The link decides whether the tuner keeps a row for each port or antenna.
+    if (edited && wanted.value(QStringLiteral("ag")) != m_device.value(QStringLiteral("ag"))) {
+        fail(tr("Apply the Antenna Genius link before you change the bands."));
+    }
 }
 
 QList<TunerGeniusSetupDialog::Change> TunerGeniusSetupDialog::pendingChanges(QString* error) const
@@ -777,7 +1101,7 @@ void TunerGeniusSetupDialog::updateState()
     QString error;
     const qsizetype changes = ready ? pendingChanges(&error).size() : 0;
     m_apply->setEnabled(changes > 0 && error.isEmpty());
-    m_apply->setAccessibleDescription(m_apply->isEnabled() ? tr("Saves the changes, which may restart the tuner.")
+    m_apply->setAccessibleDescription(m_apply->isEnabled() ? tr("Saves the changes to the tuner.")
         : !error.isEmpty() ? error : tr("There are no changes to apply."));
     m_apply->setToolTip(m_apply->accessibleDescription());
     for (const PortWidgets& port : m_ports) {
@@ -792,6 +1116,21 @@ void TunerGeniusSetupDialog::updateState()
         setAvailable(port.civ, cat && port.type->currentData().toString() == QLatin1String("ICOM"),
                      tr("Used only for an ICOM radio."));
     }
+    const QString missing = tr("The tuner did not report this setting.");
+    const auto linkState = [this, &missing](const QString& key, QCheckBox* active, QComboBox* device) {
+        const bool known = m_device.contains(key);
+        setAvailable(active, known, missing);
+        setAvailable(device, known && active->isChecked(),
+                     known ? tr("Used only when the link is on.") : missing);
+    };
+    linkState(QStringLiteral("ag"), m_agActive, m_agDevice);
+    linkState(QStringLiteral("pgxl"), m_pgxlActive, m_pgxlDevice);
+    for (size_t index = 0; index < m_ports.size(); ++index) {
+        linkState(portKey("lan", index), m_ports[index].lanActive, m_ports[index].lanDevice);
+    }
+    const Fields setup = m_device.value(QStringLiteral("setup"));
+    setAvailable(m_dimTimeout, setup.contains(QStringLiteral("dimtimeout")), missing);
+    setAvailable(m_dimLevel, setup.contains(QStringLiteral("dimlevel")), missing);
     for (QLineEdit* line : {m_address, m_netmask, m_gateway}) {
         setAvailable(line, !m_dhcp->isChecked(), tr("Set by DHCP."));
     }
@@ -799,7 +1138,7 @@ void TunerGeniusSetupDialog::updateState()
         setStatus(error, true);
         m_editStatus = true;
     } else if (changes > 0) {
-        setStatus(tr("Changes not applied. Apply saves them, which may restart the tuner."));
+        setStatus(tr("Changes not applied. Apply saves them to the tuner."));
         m_editStatus = true;
     } else if (ready && m_editStatus) {
         setStatus(tr("No changes to apply."));
@@ -881,6 +1220,7 @@ void TunerGeniusSetupDialog::apply()
     }
     m_restartNote.clear();
     m_unrestarted.clear();
+    m_restartNeeded = false;
     if (network) {
         m_restartNote += QLatin1Char(' ')
             + tr("If its address changed, connect to the new one on the Peripherals page.");
@@ -937,12 +1277,16 @@ void TunerGeniusSetupDialog::writeNext(QList<Change> remaining)
     }
     const Change change = remaining.takeFirst();
     m_tuner->requestConfig(change.command, false, this,
-        [this, change, remaining, link = m_link](int code, const QStringList&) {
+        [this, change, remaining, link = m_link](int code, const QStringList& lines) {
             if (linkChanged(link)) {
                 return;
             }
             if (code == 0) {
                 m_sent = true;
+                // "0": the network settings take effect without a restart.
+                if (change.key == QLatin1String("ifconf") && lines.value(0) != QLatin1String("0")) {
+                    m_restartNeeded = true;
+                }
                 writeNext(remaining);
                 return;
             }
@@ -968,8 +1312,9 @@ void TunerGeniusSetupDialog::save()
                 finishWriting(tr("The tuner refused to save the changes (%1).").arg(errorText(code)));
                 return;
             }
-            awaitRestart(code == 0 ? tr("Settings saved. The tuner is restarting.")
-                                   : tr("Save sent, but not confirmed. The tuner may be restarting."),
+            awaitRestart(code != 0 ? tr("Save sent, but not confirmed. The tuner may be restarting.")
+                         : m_restartNeeded ? tr("Settings saved. The tuner is restarting.")
+                                           : tr("Settings saved. Reading them back…"),
                          code == 0);
         });
 }
@@ -988,7 +1333,7 @@ void TunerGeniusSetupDialog::awaitRestart(const QString& message, bool confirmed
     // A dropped link is read again on reconnect. The tuner may also carry on
     // without restarting, or go away without closing the link.
     m_probesLeft = kProbes;
-    m_probe.start();
+    m_probe.start(m_restartNeeded || !confirmed ? kProbeIntervalMs : kReadBackDelayMs);
 }
 
 void TunerGeniusSetupDialog::probeRestart()
@@ -1009,7 +1354,7 @@ void TunerGeniusSetupDialog::probeRestart()
             if (code == 0) {
                 reload();
             } else {
-                m_probe.start();
+                m_probe.start(kProbeIntervalMs);
             }
         });
 }
