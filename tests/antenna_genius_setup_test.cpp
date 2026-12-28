@@ -408,6 +408,18 @@ void testWhatTheDeviceReports()
         "port set 1 auto=1 source=AUTO"}));
 }
 
+void testBandNumbers()
+{
+    // A band number is a bit position in the antennas' masks. One without a bit
+    // is not shown, and is reported.
+    Fixture f;
+    f.device.add("band 16 name=High freq_start=1.000000 freq_stop=2.000000");
+    f.device.add("band 40 name=Higher freq_start=1.000000 freq_stop=2.000000");
+    f.open();
+    CHECK(f.find<QTableWidget>("agSetupAntennas")->columnCount() == 3); // name, None, 20m
+    CHECK(status(*f.dialog).contains("band list (unreadable reply)"));
+}
+
 void testCloseDuringApply()
 {
     for (const bool refuse : {false, true}) {
@@ -449,16 +461,16 @@ void testWindow()
 
     auto* apply = dialog->findChild<QPushButton*>("agSetupApply");
     auto* antennas = dialog->findChild<QTableWidget*>("agSetupAntennas");
-    CHECK(antennas->rowCount() == 8 && antennas->columnCount() == 17);
+    CHECK(antennas->rowCount() == 8 && antennas->columnCount() == 3);
     CHECK(!apply->isEnabled());
     CHECK(dialog->findChild<QLabel*>("agSetupNotice")->isVisible());
 
     // Only the fields that changed are written; other antennas are untouched.
-    antennas->item(3, 1 + 5)->setCheckState(Qt::Checked);
+    antennas->item(3, 2)->setCheckState(Qt::Checked);
     antennas->item(3, 0)->setText("Hex beam");
     dialog->findChild<QComboBox*>("agSetupPermission")->setCurrentIndex(1);
     CHECK(antennas->item(3, 1)->checkState() == Qt::Checked);
-    antennas->item(3, 1 + 5)->setCheckState(Qt::Checked);
+    antennas->item(3, 2)->setCheckState(Qt::Checked);
     auto* radio = dialog->findChild<QComboBox*>("agSetupPort1Radio");
     radio->setCurrentIndex(radio->findData("1111-2222"));
     CHECK(apply->isEnabled());
@@ -806,6 +818,7 @@ int main(int argc, char** argv)
     testNetworkGoesLast();
     testRepliesThatCannotBeTrusted();
     testWhatTheDeviceReports();
+    testBandNumbers();
     testCloseDuringApply();
     testSettingsFile();
     testRefusedImportKeepsTheDraft();

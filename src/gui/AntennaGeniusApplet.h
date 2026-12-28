@@ -68,7 +68,7 @@ private:
 
     AntennaGeniusModel* m_model{nullptr};
     bool m_updatingFromModel{false};
-    QSet<QString> m_seenSerials;   // devices discovered this session
+    QSet<QString> m_seenSerials;   // Antenna Geniuses present now
     QString m_initializationWarning;
     quint64 m_selectionRefusalGeneration{0};
 
