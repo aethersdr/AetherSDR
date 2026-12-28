@@ -97,8 +97,9 @@ ContainerStatusLight::ContainerStatusLight(QWidget* parent)
 void ContainerStatusLight::setSource(PeripheralConnectionSource::Source source,
                                      const PeripheralConnectionSource::Text& text, bool lost)
 {
-    setAccessibleName(text.accessibleName);
-    setAccessibleDescription(text.description);
+    // Applets call this on every device report; a screen reader hears changes only.
+    if (accessibleName() != text.accessibleName) setAccessibleName(text.accessibleName);
+    if (accessibleDescription() != text.description) setAccessibleDescription(text.description);
     setToolTip(text.description);
     const bool alarm = lost && source == PeripheralConnectionSource::Source::Offline;
     if (m_source == source && m_alarm == alarm) return;
