@@ -7698,6 +7698,17 @@ void MainWindow::wireMeters()
     connect(&m_pgxlConn, &PgxlConnection::disconnected, this, [this]() {
         m_appletPanel->ampApplet()->setDirectConnected(false);
     });
+    // The title bar's connection light pulses with whichever path carries the
+    // amplifier: its own replies, or the radio's, as the radio tab's dot does.
+    connect(&m_pgxlConn, &PgxlConnection::statusUpdated, m_appletPanel->ampApplet(),
+            [this]() { m_appletPanel->ampApplet()->noteLinkActivity(true); });
+    connect(&m_radioModel, &RadioModel::pingReceived, m_appletPanel->ampApplet(),
+            [this]() { m_appletPanel->ampApplet()->noteLinkActivity(false); });
+    ContainerStatusLight* const ampLight = m_appletPanel->ampStatusLight();
+    ampLight->setBlinkEnabled(
+        AppSettings::instance().value("HeartbeatBlinkEnabled", "True").toString() == "True");
+    connect(m_titleBar, &TitleBar::blinkEnabledChanged, ampLight,
+            &ContainerStatusLight::setBlinkEnabled);
     // Gear in the PGXL applet's title bar: the same window as Radio Setup's PGXL Setup….
     connect(m_appletPanel->ampSettingsButton(), &QPushButton::clicked,
             this, &MainWindow::openPowerGeniusSetup);

@@ -89,8 +89,8 @@ TGXL, PGXL, Antenna Genius and ShackSwitch each have a toggle, **on by
 default**:
 
 - **Connect directly when available** (TGXL, PGXL). Off, the device is
-  controlled through the radio's relay whenever the radio offers one, and its
-  applet shows `RADIO`. A live direct session carries on until it drops.
+  controlled through the radio's relay whenever the radio offers one, and the
+  light in its applet's title bar is yellow. A live direct session carries on until it drops.
 - **Connect automatically** (Antenna Genius, ShackSwitch). These have no
   relay, so off leaves the device offline until you click **Connect**.
 
@@ -165,8 +165,19 @@ Docked in the applet panel it is a compact tile:
   enters operate. A dash means there is no direct connection.
 - One row with **MEffA**, the **Fan** pull-down (STANDARD / CONTEST /
   BROADCAST) and **OPERATE**, above a fixed 2×2 grid of PA/HL and Vac/Vdd.
-- The source indicator (`● DIRECT`, `● RADIO`, `● OFFLINE`) at the end of the
-  readout row.
+
+The light to the right of the applet's name shows how AetherSDR reaches the
+amplifier. Hover over it for the same in words.
+
+| Light | Meaning |
+|---|---|
+| Green, pulsing | Connected directly; it pulses as the amplifier answers |
+| Yellow, pulsing | Relayed through the radio; it pulses as the radio answers |
+| Red, blinking | The amplifier cannot be reached; steady while the radio is disconnected |
+
+A green or yellow light that stops pulsing means the replies have stopped.
+**View → Blink Status Indicator** turns the pulsing and blinking off here and in
+the radio tab; the color stays.
 
 Popped out, or placed on the [Workspace Canvas](./workspace-canvas.md), the applet lays itself out
 like the amplifier's front panel: larger meters, a status strip for each RF
