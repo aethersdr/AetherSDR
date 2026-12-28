@@ -161,8 +161,6 @@ TunerGeniusSetupDialog::TunerGeniusSetupDialog(TgxlConnection* tuner, QWidget* p
             reload();
         });
         connect(m_tuner, &TgxlConnection::disconnected, this, &TunerGeniusSetupDialog::linkLost);
-        connect(m_tuner, &TgxlConnection::stateUpdated, this, &TunerGeniusSetupDialog::noteTuning);
-        connect(m_tuner, &TgxlConnection::statusUpdated, this, &TunerGeniusSetupDialog::noteTuning);
     }
     ModemChrome::insetSpinText(bodyWidget(), 8);
     m_populating = false;
@@ -370,7 +368,6 @@ void TunerGeniusSetupDialog::linkLost()
     m_loaded = false;
     m_busy = false;
     m_failed = false;
-    m_tuning = false;
     const bool writing = std::exchange(m_writing, false);
     if (const Records late = std::exchange(m_unrestarted, {});
         !late.isEmpty() && !writing && m_tuner && m_tuner->isRestartExpected()) {
@@ -780,7 +777,7 @@ void TunerGeniusSetupDialog::updateState()
     QString error;
     const qsizetype changes = ready ? pendingChanges(&error).size() : 0;
     m_apply->setEnabled(changes > 0 && error.isEmpty());
-    m_apply->setAccessibleDescription(m_apply->isEnabled() ? tr("Saves the changes, which restarts the tuner.")
+    m_apply->setAccessibleDescription(m_apply->isEnabled() ? tr("Saves the changes, which may restart the tuner.")
         : !error.isEmpty() ? error : tr("There are no changes to apply."));
     m_apply->setToolTip(m_apply->accessibleDescription());
     for (const PortWidgets& port : m_ports) {
@@ -802,7 +799,7 @@ void TunerGeniusSetupDialog::updateState()
         setStatus(error, true);
         m_editStatus = true;
     } else if (changes > 0) {
-        setStatus(tr("Changes not applied. Apply saves them and restarts the tuner."));
+        setStatus(tr("Changes not applied. Apply saves them, which may restart the tuner."));
         m_editStatus = true;
     } else if (ready && m_editStatus) {
         setStatus(tr("No changes to apply."));
@@ -822,32 +819,30 @@ void TunerGeniusSetupDialog::setStatus(const QString& text, bool warning)
     }
 }
 
-void TunerGeniusSetupDialog::noteTuning(const QMap<QString, QString>& status)
+QString TunerGeniusSetupDialog::writeBlock() const
 {
-    if (const auto it = status.constFind(QStringLiteral("tuning")); it != status.cend()) {
-        m_tuning = *it == QLatin1String("1");
+    const std::optional<bool> keyed = m_tuner ? m_tuner->isKeyed() : std::nullopt;
+    if (!keyed) {
+        return tr("The tuner has not reported whether it is transmitting or tuning.");
     }
-}
-
-bool TunerGeniusSetupDialog::isKeyed() const
-{
-    return m_tuning || (m_tuner && m_tuner->isTransmitting());
+    return *keyed ? tr("The tuner is transmitting or tuning.") : QString();
 }
 
 bool TunerGeniusSetupDialog::refuseWhileTransmitting()
 {
-    if (isKeyed()) {
-        setStatus(tr("Settings can't change while transmitting or tuning."), true);
-        return true;
+    const QString block = writeBlock();
+    if (block.isEmpty()) {
+        return false;
     }
-    return false;
+    setStatus(block + QLatin1Char(' ') + tr("Nothing was sent."), true);
+    return true;
 }
 
 bool TunerGeniusSetupDialog::confirmNetworkChange()
 {
     const QPointer<TunerGeniusSetupDialog> self(this);
     QPointer<CanonMessageBox> box = new CanonMessageBox(tr("Change Network Settings"),
-        tr("The tuner restarts and may come back at another address. If that address is wrong, you may "
+        tr("The tuner may restart and come back at another address. If that address is wrong, you may "
            "not be able to reach it without a factory reset at its front panel."), this);
     QPushButton* const cancel = box->addButton(tr("Cancel"), CanonMessageBox::Role::Reject);
     QPushButton* const accept = box->addButton(tr("Apply"), CanonMessageBox::Role::Destructive);
@@ -932,8 +927,8 @@ void TunerGeniusSetupDialog::writeNext(QList<Change> remaining)
     if (!m_busy || !m_tuner) {
         return;
     }
-    if (isKeyed()) {
-        finishWriting(tr("The tuner started transmitting or tuning. The changes were not saved."));
+    if (const QString block = writeBlock(); !block.isEmpty()) {
+        finishWriting(block + QLatin1Char(' ') + tr("The changes were not saved."));
         return;
     }
     if (remaining.isEmpty()) {

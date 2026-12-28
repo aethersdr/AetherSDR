@@ -83,7 +83,8 @@ public:
     void requestConfig(const QString& command, bool list, QObject* context, ConfigReply reply);
 
     // The tuner was just told to restart: for a short while, reconnect to it
-    // even if automatic reconnecting is off. It ends when the tuner is back, and
+    // at the address in use now, even if that is an alternate one or automatic
+    // reconnecting is off. It ends when the tuner is back, and
     // disconnect(), cancelRestart() or another address cancels it.
     void expectRestart();
     void cancelRestart() { m_restartExpected.setRemainingTime(0); }
@@ -95,6 +96,9 @@ public:
     // setTransmitting() lets a caller that knows switch immediately.
     void setTransmitting(bool tx);
     bool isTransmitting() const { return m_transmitting; }
+    // Whether the tuner is keyed or tuning, as it last reported on this link.
+    // Empty until it has reported both: `tuning` is separate from `ptt`.
+    std::optional<bool> isKeyed() const;
     // For tests: the interval currently in force.
     int  pollIntervalMs() const { return m_pollTimer.interval(); }
 
@@ -143,6 +147,8 @@ private:
     std::function<void(const QString&, quint16)> m_connectTransport;
     std::function<void(const QByteArray&)> m_commandWriter;
     void applyPollRateFor(const QMap<QString, QString>& kvs);
+    void noteTuning(const QMap<QString, QString>& kvs);
+    void forgetKeying();
     Q_INVOKABLE void processLine(const QString& line); // injected-frame test seam
     Q_INVOKABLE void processBytes(const QByteArray& bytes); // injected transport test seam
     Q_INVOKABLE void beginAttempt(); // same reset used before a real TCP connect
@@ -161,6 +167,8 @@ private:
     QTcpSocket m_socket;
     QTimer     m_pollTimer;       // interval follows m_transmitting
     bool       m_transmitting{false};
+    bool       m_pttReported{false};      // on this link
+    std::optional<bool> m_tuning;         // as reported on this link
     // One status poll in flight at a time. The transmit interval assumes the
     // round trip fits inside it; on a congested LAN it may not, and an
     // unconditional write would queue requests the device answers late and
@@ -201,8 +209,10 @@ private:
     bool       m_authCloseReported{false};
     bool       m_autoReconnect{false};
     QDeadlineTimer m_restartExpected{0};
-    QString    m_restartHost;             // where the restarting tuner was
+    QString    m_restartHost;             // the reconnect target it was asked under
     quint16    m_restartPort{0};
+    QString    m_restartAlternateHost;    // where the tuner was, if not there
+    quint16    m_restartAlternatePort{0};
     // Global "Reconnect automatically" and this device's "Connect automatically".
     bool reconnectAllowed() const;
     bool       m_deliberateDisconnect{false};

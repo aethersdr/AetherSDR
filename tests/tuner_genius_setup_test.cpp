@@ -37,7 +37,15 @@ struct PeripheralConnectionTestAccess {
     static void drop(TgxlConnection& link) { link.onDisconnected(); }
     static bool reconnects(const TgxlConnection& link) { return link.reconnectAllowed(); }
     static void aimAt(TgxlConnection& link, const QString& host) { link.beginAttemptAt(host, 9010); }
+    static void aimAtAlternate(TgxlConnection& link, const QString& host) { link.beginAlternateAttemptAt(host, 9010); }
     static void sendNothing(TgxlConnection& link) { link.m_connectTransport = [](const QString&, quint16) {}; }
+    static void recordDials(TgxlConnection& link, QStringList& dials)
+    {
+        link.m_connectTransport = [&dials](const QString& host, quint16 port) {
+            dials.append(QStringLiteral("%1:%2").arg(host).arg(port));
+        };
+        link.m_reconnectTimer.setInterval(1);
+    }
 };
 }
 
@@ -57,6 +65,7 @@ struct FakeTuner {
     QStringList reads;
     QString refuse;                                 // this command object is refused
     QString failRead;
+    QString status{QStringLiteral("pttA=0 pttB=0 tuning=0")};   // empty: not answered
     QString ignore;                                 // this field does not stick
     bool restartOnSave{true};
     std::function<void(const QString&)> onWrite;    // runs before a write is answered
@@ -118,7 +127,10 @@ struct FakeTuner {
             }
             return;
         }
-        if (command == "status") return;
+        if (command == "status") {
+            if (!status.isEmpty()) Access::line(link, QStringLiteral("S%1|status %2").arg(seq, status));
+            return;
+        }
         writes.append(command);
         if (onWrite) onWrite(command);
         if (object == refuse) {
@@ -224,7 +236,7 @@ void testReadAndApply()
     f.find<QLineEdit>("tgSetupName")->setText("Shack tuner");
     f.find<QCheckBox>("tgSetupPort1RxBypass")->setChecked(true);
     f.choose("tgSetupPort1Ptt", "RCA");
-    CHECK(f.canApply() && f.status().contains("restarts"));
+    CHECK(f.canApply() && f.status().contains("may restart"));
     f.apply();
     CHECK(f.waitFor("saved and read back"));
     // Fields 4O3A has not documented (dimlevel and others) are never sent.
@@ -330,8 +342,36 @@ void testTransmit()
     // Keyed during Apply: what follows, the save included, is not sent.
     f.tuner.onWrite = [&f](const QString&) { Access::line(f.link, "S9|status pttA=1 pttB=0"); };
     f.apply();
-    CHECK(f.waitFor("started transmitting"));
+    CHECK(f.waitFor("were not saved"));
     CHECK(f.tuner.writes.size() == 1 && !f.tuner.writes.contains("save"));
+}
+
+void testKeyedBeforeOpening()
+{
+    // The window opens on a tune already running, or before the tuner has said.
+    for (const char* status : {"pttA=0 pttB=0 tuning=1", "pttA=0 pttB=0", "tuning=0", ""}) {
+        TgxlConnection link;
+        FakeTuner tuner(link);
+        tuner.status = status;
+        QTest::qWait(1);
+        TunerGeniusSetupDialog dialog(&link);
+        dialog.show();
+        auto* apply = dialog.findChild<QPushButton*>("tgSetupApply");
+        auto* backlight = dialog.findChild<QSpinBox*>("tgSetupBacklight");
+        CHECK(QTest::qWaitFor([&]() { return backlight->isEnabled(); }, 4000));
+        backlight->setValue(5);
+        CHECK(apply->isEnabled());
+        apply->click();
+        QTest::qWait(5);
+        CHECK(tuner.writes.isEmpty());
+        CHECK(dialog.findChild<QLabel*>("tgSetupStatus")->text().contains("transmitting or tuning"));
+        Access::line(link, "S9|status pttA=0 pttB=0 tuning=0");
+        apply->click();
+        CHECK(QTest::qWaitFor([&]() { return tuner.writes.contains("save"); }, 1000));
+        // What one connection reported says nothing about the next.
+        Access::drop(link);
+        CHECK(!link.isKeyed());
+    }
 }
 
 void testNetwork()
@@ -400,6 +440,30 @@ void testRestartWindow()
     Access::aimAt(link, "192.0.2.5");
     link.disconnect();
     CHECK(!Access::reconnects(link));
+}
+
+void testRestartAtAlternateAddress()
+{
+    // The saved address did not answer and the tuner was reached at another.
+    // Only that one is tried for the restart; the saved one is kept for later.
+    TgxlConnection link;
+    QStringList dials;
+    Access::recordDials(link, dials);
+    Access::attach(link, [](const QByteArray&) {});
+    Access::aimAt(link, "192.0.2.6");
+    Access::aimAtAlternate(link, "192.0.2.5");
+    Access::line(link, "V1.2.44");
+    link.expectRestart();
+    for (int attempt = 1; attempt <= 2; ++attempt) { // the first retry fails
+        Access::drop(link);
+        CHECK(QTest::qWaitFor([&]() { return dials.size() == attempt; }, 1000));
+        CHECK(dials.last() == "192.0.2.5:9010" && link.reconnectHost() == "192.0.2.6");
+    }
+    link.setAutoReconnect(true);
+    link.cancelRestart();
+    Access::drop(link);
+    CHECK(QTest::qWaitFor([&]() { return dials.size() == 3; }, 1000));
+    CHECK(dials.last() == "192.0.2.6:9010");
 }
 
 void testLateRestart()
@@ -543,10 +607,12 @@ int main(int argc, char** argv)
     testRefusalIsNotSaved();
     testSettingsNotKept();
     testTransmit();
+    testKeyedBeforeOpening();
     testNetwork();
     testAnotherTunerAfterSave();
     testNoRestart();
     testRestartWindow();
+    testRestartAtAlternateAddress();
     testLateRestart();
     testOneByThree();
     testUnread();

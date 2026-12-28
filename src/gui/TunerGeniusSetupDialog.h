@@ -100,9 +100,9 @@ private:
     void probeRestart();
     void finishWriting(const QString& problem);
     bool confirmNetworkChange();
-    bool isKeyed() const;
+    // Why nothing may be written now; empty when the tuner is idle.
+    QString writeBlock() const;
     bool refuseWhileTransmitting();
-    void noteTuning(const QMap<QString, QString>& status);
 
     Records wantedRecords(QString* error) const;
     QList<Change> pendingChanges(QString* error) const;
@@ -127,7 +127,6 @@ private:
     bool m_restarting{false};     // `save` was sent and the read-back is still to come
     bool m_closeWhenDone{false};
     bool m_busy{false};
-    bool m_tuning{false};
     bool m_failed{false};         // the message reload() ends with is a failure
     bool m_loaded{false};
     bool m_editStatus{false};     // the status is about edits not applied yet

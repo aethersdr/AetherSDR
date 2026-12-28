@@ -46,7 +46,9 @@ TgxlConnection::TgxlConnection(QObject* parent)
     m_reconnectTimer.setInterval(5000);
     connect(&m_reconnectTimer, &QTimer::timeout, this, [this]() {
         if (!m_connected && !m_authBlocked && !m_lastHost.isEmpty() && reconnectAllowed()) {
-            if (m_lastAutomatic) {
+            if (isRestartExpected() && !m_restartAlternateHost.isEmpty()) {
+                tryAlternateTgxl(m_restartAlternateHost, m_restartAlternatePort);
+            } else if (m_lastAutomatic) {
                 autoConnectToTgxl(m_lastHost, m_lastPort);
             } else {
                 connectToTgxl(m_lastHost, m_lastPort);
@@ -117,6 +119,8 @@ void TgxlConnection::expectRestart()
     m_restartExpected.setRemainingTime(kRestartWindowMs);
     m_restartHost = m_lastHost;
     m_restartPort = m_lastPort;
+    m_restartAlternateHost = m_alternateAttempt ? m_attemptHost : QString();
+    m_restartAlternatePort = m_attemptPort;
 }
 
 bool TgxlConnection::isRestartExpected() const
@@ -238,6 +242,7 @@ void TgxlConnection::beginAttempt()
     m_pollInFlight = false;
     m_connected = false;
     m_threeWay.reset();
+    forgetKeying();
     m_infoSeq.reset();
     m_gotVersion = false;
     m_version.clear();
@@ -269,6 +274,7 @@ void TgxlConnection::disconnect()
     m_pollInFlight = false;
     m_connected = false;
     m_threeWay.reset();
+    forgetKeying();
     m_infoSeq.reset();
     m_socket.disconnectFromHost();
     failConfigRequests();
@@ -307,6 +313,7 @@ void TgxlConnection::onDisconnected()
     const bool lostConnection = wasConnected && !m_deliberateDisconnect;
     m_connected = false;
     m_threeWay.reset();
+    forgetKeying();
     m_infoSeq.reset();
     failConfigRequests();
     if (wasConnected) {
@@ -510,6 +517,7 @@ void TgxlConnection::processLine(const QString& line)
                     if (!kvs.isEmpty()) {
                         m_pollInFlight = false;   // reply landed
                         applyPollRateFor(kvs);
+                        noteTuning(kvs);
                         emit statusUpdated(kvs);
                     }
                 }
@@ -540,10 +548,12 @@ void TgxlConnection::processLine(const QString& line)
         const auto kvs = parseKvs(kvString);
 
         if (object == "state") {
+            noteTuning(kvs);
             emit stateUpdated(kvs);
         } else if (object == "status") {
             m_pollInFlight = false;   // reply landed
-                    applyPollRateFor(kvs);
+            applyPollRateFor(kvs);
+            noteTuning(kvs);
             emit statusUpdated(kvs);
         }
         return;
@@ -607,8 +617,39 @@ void TgxlConnection::failAuthentication(const QString& reason, bool blockReconne
 void TgxlConnection::applyPollRateFor(const QMap<QString, QString>& kvs)
 {
     if (!kvs.contains("pttA") && !kvs.contains("pttB")) return;
+    m_pttReported = true;
     const bool tx = kvs.value("pttA").toInt() != 0 || kvs.value("pttB").toInt() != 0;
     setTransmitting(tx);
+}
+
+void TgxlConnection::noteTuning(const QMap<QString, QString>& kvs)
+{
+    const auto it = kvs.constFind(QStringLiteral("tuning"));
+    if (it == kvs.cend()) {
+        return;
+    }
+    if (*it == QLatin1String("0") || *it == QLatin1String("1")) {
+        m_tuning = *it == QLatin1String("1");
+    } else {
+        m_tuning.reset();
+    }
+}
+
+void TgxlConnection::forgetKeying()
+{
+    m_pttReported = false;
+    m_tuning.reset();
+}
+
+std::optional<bool> TgxlConnection::isKeyed() const
+{
+    if (m_transmitting || m_tuning.value_or(false)) {
+        return true;
+    }
+    if (!m_pttReported || !m_tuning) {
+        return std::nullopt;
+    }
+    return false;
 }
 
 void TgxlConnection::setTransmitting(bool tx)
