@@ -516,6 +516,61 @@ int main(int argc, char** argv)
         CHECK(warnings == 1 && t.antennaA() == -1);
         CHECK(receive(QStringLiteral("S4|status antA=2")));
         CHECK(warnings == 1 && t.antennaA() == 2);
+
+        // A relayed 3-way tuner that has gone away, or been replaced, says
+        // nothing about the SO2R tuner now on the direct connection.
+        for (const bool replaced : {false, true}) {
+            warnings = 0;
+            TgxlConnection so2r;
+            TunerModel m;
+            m.setDirectConnection(&so2r);
+            const auto report = [&so2r](const char* line) {
+                return QMetaObject::invokeMethod(&so2r, "processLine", Qt::DirectConnection,
+                                                 Q_ARG(QString, QString::fromLatin1(line)));
+            };
+            TunerDelta relay;
+            relay.handle = QStringLiteral("0x2000");
+            relay.oneByThree = true;
+            m.applyChanges(relay);
+            CHECK(m.hasAntennaSwitch());
+            if (replaced) {
+                TunerDelta next;
+                next.handle = QStringLiteral("0x3000");
+                m.applyChanges(next);
+            } else {
+                m.removeRadioRelay();
+            }
+            CHECK(!m.hasAntennaSwitch());
+            CHECK(report("V1.2.44"));
+            CHECK(report("S1|status antA=6"));
+            CHECK(report("S2|status antA=1"));
+            CHECK(warnings == 0 && m.antennaA() == -1);
+            CHECK(report("R0|0|info serial=SO2R"));
+            CHECK(report("S3|status antA=1"));
+            CHECK(warnings == 0 && m.antennaA() == -1);
+        }
+
+        // While the relay is present its variant is the fallback; a direct SO2R
+        // answer then retires the position that was read under it.
+        {
+            TgxlConnection so2r;
+            TunerModel m;
+            m.setDirectConnection(&so2r);
+            const auto report = [&so2r](const char* line) {
+                return QMetaObject::invokeMethod(&so2r, "processLine", Qt::DirectConnection,
+                                                 Q_ARG(QString, QString::fromLatin1(line)));
+            };
+            TunerDelta relay;
+            relay.handle = QStringLiteral("0x2000");
+            relay.oneByThree = true;
+            m.applyChanges(relay);
+            CHECK(report("V1.2.44"));
+            CHECK(report("S1|status antA=1"));
+            CHECK(m.antennaA() == 1);
+            QSignalSpy cleared(&m, &TunerModel::antennaAChanged);
+            CHECK(report("R0|0|info serial=SO2R"));
+            CHECK(m.antennaA() == -1 && cleared.count() == 1);
+        }
         qInstallMessageHandler(previous);
     }
 

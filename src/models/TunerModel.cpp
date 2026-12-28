@@ -27,6 +27,7 @@ void TunerModel::setHandle(const QString& handle)
     if (m_handle == handle) return;
     bool wasPres = isPresent();
     resetModeSource();
+    m_oneByThree = false;   // it described the tuner this handle named
     m_handle = handle;
     bool nowPres = isPresent();
     if (!nowPres) {
@@ -78,6 +79,10 @@ void TunerModel::applyChanges(const TunerDelta& d)
     if ((d.handle && m_handle != *d.handle)
         || (d.serialNum && !m_serialNum.isEmpty() && m_serialNum != *d.serialNum)) {
         resetModeSource();
+        if (m_oneByThree && !d.oneByThree) {
+            m_oneByThree = false;   // it described the previous tuner
+            changed = true;
+        }
     }
     if (d.operate) {
         m_reportedOperate = *d.operate;
@@ -179,6 +184,14 @@ void TunerModel::applyDirectState(const QMap<QString, QString>& kvs)
         delta.antennaA = readInt(QStringLiteral("antA"), 2);
     }
     applyChanges(delta);
+}
+
+void TunerModel::clearAntennaIfNoSwitch()
+{
+    if (m_directConn && m_directConn->isThreeWay() == false && m_antennaA != -1) {
+        m_antennaA = -1;
+        emit antennaAChanged(m_antennaA);
+    }
 }
 
 void TunerModel::clearTuning()
@@ -445,6 +458,7 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
         connect(m_directConn, &TgxlConnection::antennaNamesChanged,
                 this, &TunerModel::antennaNamesChanged);
         connect(m_directConn, &TgxlConnection::variantChanged, this, [this](bool) {
+            clearAntennaIfNoSwitch();
             emit stateChanged();
         });
         // Clear a stale alert on disconnect — it describes a tuner we can no
@@ -515,6 +529,7 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
     if (m_directConn && m_directConn->isConnected()) {
         // An already-handshaken replacement sent its names before we subscribed.
         m_directConn->sendCommand(QStringLiteral("antenna read"));
+        clearAntennaIfNoSwitch();
     }
     emit stateChanged();
 }
