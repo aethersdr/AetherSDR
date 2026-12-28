@@ -197,6 +197,38 @@ New protection messages interrupt speech even when the applet is closed.
 The same fault stays quiet until a stable return to normal operation or
 standby has been announced.
 
+## Setting up a Power Genius XL
+
+**PGXL Setup…** on the Power Genius XL page of **Settings → Radio Setup... →
+Peripherals** edits the settings stored in the amplifier. The gear in the title
+bar of the PGXL applet, left of the pop-out button, opens the same window. Both
+need the **direct** connection, and the window stays open beside the main one.
+
+- **Network** — device name, IP address or DHCP, and the remote access code.
+- **CAT / CI-V** — for a radio on a port that is not a FlexRadio: its type,
+  serial settings and CI-V address. The list has Elecraft 1, Icom and Kenwood 2.
+  Set any other type in 4O3A's utility; this window then shows and keeps it.
+- **FlexRadio** — the FlexRadio each port follows, the radio antenna connector
+  wired to that port, and its PTT source. The serial number list offers the
+  FlexRadios found on your network; you can also type one.
+- **Other** — status LED intensity, fan profile and MEffA. The applet changes the
+  fan profile and MEffA only until the amplifier restarts; saving here keeps
+  them. With nothing else changed, saving stores the ones in use now.
+
+**Apply and Restart…** asks first, then sends the settings and has the amplifier
+store them, which restarts it; it comes back in STANDBY. When it reconnects, the
+window reads the settings again and names any that were not kept. If it stays
+disconnected, click **Connect** on its Peripherals page. If you close the window
+during a save, it closes once the save is sent, without that check. If a change
+is refused, or the radio or amplifier starts transmitting, nothing is stored,
+but the amplifier may hold changes it had already accepted until it restarts.
+
+After you change the remote access code, enter the new code on the Peripherals
+page too, or the next remote connection is refused.
+
+On a 3WAY amplifier, set which antennas each band may use in 4O3A's utility.
+Firmware upgrades and the usage chart are there too.
+
 ## Using the Antenna Genius applet (AG)
 
 The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.

@@ -43,6 +43,7 @@
 #include "models/AmpModel.h"
 #include "AntennaGeniusSetupDialog.h"
 #include "TunerGeniusSetupDialog.h"
+#include "PowerGeniusSetupDialog.h"
 #include "models/AntennaGeniusModel.h"
 #include "models/MicrohamTrioModel.h"
 #include "models/RadioModel.h"
@@ -1122,6 +1123,14 @@ void RadioSetupDialog::buildAuthNetworkDevice(PeripheralDeviceUi& ui, QWidget* s
             AntennaGeniusSetupDialog::updateOpener(setup, u->isConnected());
             showFound();
         };
+    } else if (ui.id == QLatin1String("pgxl")) {
+        setup = new QPushButton(tr("PGXL Setup…"));
+        setup->setObjectName(QStringLiteral("peripheralPgxlSetup"));
+        setup->setAccessibleName(tr("Open Power Genius XL setup"));
+        connect(setup, &QPushButton::clicked, this, &RadioSetupDialog::powerGeniusSetupRequested);
+        ui.refreshExtra = [u, setup]() {
+            PowerGeniusSetupDialog::updateOpener(setup, u->isConnected());
+        };
     }
 
     if (ui.id == QLatin1String("tgxl")) {
@@ -2000,16 +2009,20 @@ void RadioSetupDialog::buildLp500Device(PeripheralDeviceUi& ui, QWidget* stackPa
         refresh();
     });
 
-    ui.refreshExtra = [u, meterCombo, rescan, hid]() {
+    const QString meterDescription = meterCombo->accessibleDescription();
+    ui.refreshExtra = [u, meterCombo, meterDescription, rescan, hid]() {
         const bool locked = u->isConnected() || u->isConnecting();
         const QString why = !hid ? tr("This build has no USB HID support.")
             : locked ? tr("Disconnect to choose another meter.") : QString();
         meterCombo->setEnabled(hid && !locked);
         rescan->setEnabled(hid && !locked);
         meterCombo->setToolTip(why);
+        meterCombo->setAccessibleDescription(why.isEmpty() ? meterDescription : why);
         rescan->setToolTip(why);
+        rescan->setAccessibleDescription(why);
         u->connectButton->setEnabled(hid);
         u->connectButton->setToolTip(hid ? QString() : why);
+        u->connectButton->setAccessibleDescription(hid ? QString() : why);
         u->connectButton->setText(u->isConnected() ? tr("Disconnect")
                                   : u->isConnecting() ? tr("Cancel") : tr("Connect"));
     };

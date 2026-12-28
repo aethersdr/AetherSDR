@@ -839,6 +839,8 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
         auto entry = makeEntry("AMP", "PGXL", m_ampApplet, false,
                                m_drawer, m_drawerLayout);
         m_ampBtn = entry.btn;
+        m_ampSettingsBtn = static_cast<ContainerTitleBar*>(entry.titleBar)
+                               ->addSettingsButton(tr("Open Power Genius XL setup"));
         markHardwareConditional("AMP");
         // Popped out or on the canvas, the applet switches to the amplifier's
         // own front-panel layout — port strips and a discrete standby key —
