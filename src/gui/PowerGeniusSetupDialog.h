@@ -34,14 +34,14 @@ class PowerGeniusSetupDialog : public CanonWindow {
     Q_OBJECT
 
 public:
-    PowerGeniusSetupDialog(PgxlConnection* connection, const QString& radioSerial,
+    PowerGeniusSetupDialog(PgxlConnection* connection, std::function<QStringList()> radioSerials,
                            std::function<bool()> radioTransmitting, QWidget* parent = nullptr);
 
     // Raise the owner's setup window, creating it if none is open.
-    // `radioSerial` is the connected radio's, offered if it is a FlexRadio's.
+    // `radioSerials` lists the radios in reach; those of FlexRadios are offered.
     // `radioTransmitting` is asked before every write: in STANDBY the amplifier
     // passes the radio's power through without reporting that it transmits.
-    static void open(PgxlConnection* connection, const QString& radioSerial,
+    static void open(PgxlConnection* connection, std::function<QStringList()> radioSerials,
                      std::function<bool()> radioTransmitting, QWidget* owner);
     // Enable a button that opens the window while the direct connection is up,
     // and say why if not.
@@ -91,6 +91,8 @@ private:
     QStringList settingsNotKept();
     void populate();
     void followStatus(const Fields& status);
+    // Add radios found since the lists were filled, keeping what is entered.
+    void offerRadios();
 
     void save();
     void writeNext(QList<Change> remaining);
@@ -109,7 +111,7 @@ private:
     static QString errorText(qint64 code);
 
     QPointer<PgxlConnection> m_connection;
-    QString m_radioSerial;
+    std::function<QStringList()> m_radioSerials;
     std::function<bool()> m_radioTransmitting;
     Records m_device;            // as last read
     Records m_expected;          // accepted writes, checked against the next read

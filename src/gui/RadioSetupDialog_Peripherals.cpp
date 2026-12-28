@@ -1126,12 +1126,7 @@ void RadioSetupDialog::buildAuthNetworkDevice(PeripheralDeviceUi& ui, QWidget* s
         setup = new QPushButton(tr("PGXL Setup…"));
         setup->setObjectName(QStringLiteral("peripheralPgxlSetup"));
         setup->setAccessibleName(tr("Open Power Genius XL setup"));
-        connect(setup, &QPushButton::clicked, this, [this]() {
-            // Owned by the main window, so it outlives Radio Setup.
-            PowerGeniusSetupDialog::open(m_pgxl, m_model->chassisSerial(), [model = m_model]() {
-                return model->isRadioTransmitting() || model->transmitModel().isTransmitting();
-            }, parentWidget() ? parentWidget() : this);
-        });
+        connect(setup, &QPushButton::clicked, this, &RadioSetupDialog::powerGeniusSetupRequested);
         ui.refreshExtra = [u, setup]() {
             PowerGeniusSetupDialog::updateOpener(setup, u->isConnected());
         };

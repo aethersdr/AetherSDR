@@ -7193,6 +7193,21 @@ void MainWindow::applyAmpTxMeters(float watts, float swr, bool fromRelay)
 #endif
 }
 
+void MainWindow::openPowerGeniusSetup()
+{
+    const auto radios = [this]() {
+        QStringList serials{m_radioModel.chassisSerial()}; // not discovered when remote
+        for (const RadioInfo& radio : m_discovery.discoveredRadios()) {
+            serials.append(radio.serial);
+        }
+        return serials;
+    };
+    const auto transmitting = [this]() {
+        return m_radioModel.isRadioTransmitting() || m_radioModel.transmitModel().isTransmitting();
+    };
+    PowerGeniusSetupDialog::open(&m_pgxlConn, radios, transmitting, this);
+}
+
 void MainWindow::wireMeters()
 {
     auto* relativeTimer = new QTimer(this);
@@ -7654,11 +7669,8 @@ void MainWindow::wireMeters()
         m_appletPanel->ampApplet()->setDirectConnected(false);
     });
     // Gear in the PGXL applet's title bar: the same window as Radio Setup's PGXL Setup….
-    connect(m_appletPanel->ampSettingsButton(), &QPushButton::clicked, this, [this]() {
-        PowerGeniusSetupDialog::open(&m_pgxlConn, m_radioModel.chassisSerial(), [this]() {
-            return m_radioModel.isRadioTransmitting() || m_radioModel.transmitModel().isTransmitting();
-        }, this);
-    });
+    connect(m_appletPanel->ampSettingsButton(), &QPushButton::clicked,
+            this, &MainWindow::openPowerGeniusSetup);
     const auto updateAmpSettings = [this]() {
         PowerGeniusSetupDialog::updateOpener(m_appletPanel->ampSettingsButton(),
                                              m_pgxlConn.isConnected());

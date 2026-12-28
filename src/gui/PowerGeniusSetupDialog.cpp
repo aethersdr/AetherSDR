@@ -4,6 +4,7 @@
 #include "CanonIndicators.h"
 #include "CanonMessageBox.h"
 #include "CanonScrollBarStyle.h"
+#include "ComboStyle.h"
 #include "FramelessResizer.h"
 #include "ModemChrome.h"
 #include "core/PgxlConnection.h"
@@ -19,6 +20,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStyle>
 #include <QTabBar>
@@ -75,6 +77,7 @@ QSpinBox {
     padding: 5px 10px;
 }
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled { color: {{color.canon.muted}}; }
+QComboBox::drop-down { border: none; width: 24px; }
 QPushButton { padding: 6px 14px; }
 QLabel[tone="warning"] { color: {{color.accent.warning}}; }
 )";
@@ -143,12 +146,13 @@ QLabel* hintLabel(const QString& text)
 
 } // namespace
 
-void PowerGeniusSetupDialog::open(PgxlConnection* connection, const QString& radioSerial,
+void PowerGeniusSetupDialog::open(PgxlConnection* connection,
+                                  std::function<QStringList()> radioSerials,
                                   std::function<bool()> radioTransmitting, QWidget* owner)
 {
     auto* window = owner->findChild<PowerGeniusSetupDialog*>(QString(), Qt::FindDirectChildrenOnly);
     if (!window) {
-        window = new PowerGeniusSetupDialog(connection, radioSerial,
+        window = new PowerGeniusSetupDialog(connection, std::move(radioSerials),
                                             std::move(radioTransmitting), owner);
     }
     window->m_closeWhenDone = false; // asked for again while it waited to close
@@ -166,17 +170,14 @@ void PowerGeniusSetupDialog::updateOpener(QPushButton* button, bool connected)
 }
 
 PowerGeniusSetupDialog::PowerGeniusSetupDialog(PgxlConnection* connection,
-                                               const QString& radioSerial,
+                                               std::function<QStringList()> radioSerials,
                                                std::function<bool()> radioTransmitting,
                                                QWidget* parent)
     : CanonWindow(tr("Power Genius XL Setup"), parent)
     , m_connection(connection)
+    , m_radioSerials(std::move(radioSerials))
     , m_radioTransmitting(std::move(radioTransmitting))
 {
-    static const QRegularExpression flexSerial(QStringLiteral("^\\d{4}(-\\d{4}){3}$"));
-    if (flexSerial.match(radioSerial).hasMatch()) {
-        m_radioSerial = radioSerial;
-    }
     setObjectName(QStringLiteral("powerGeniusSetupDialog"));
     setAttribute(Qt::WA_DeleteOnClose);
     setModal(false);
@@ -189,7 +190,7 @@ PowerGeniusSetupDialog::PowerGeniusSetupDialog(PgxlConnection* connection,
     applyCanonSheet(bodyWidget(), [] {
         return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
              + canonScrollBarRules() + QString::fromLatin1(kSetupRules)
-             + canonSpinArrowRules();
+             + canonSpinArrowRules() + comboArrowRule();
     });
 
     auto* root = new QVBoxLayout(bodyWidget());
@@ -218,7 +219,7 @@ PowerGeniusSetupDialog::PowerGeniusSetupDialog(PgxlConnection* connection,
         tr("Read the settings from the amplifier again. Changes not saved are lost."));
     m_reload->setToolTip(m_reload->accessibleDescription());
     footer->addWidget(m_reload);
-    m_save = new QPushButton(tr("Save and Restart…"));
+    m_save = new QPushButton(tr("Apply and Restart…"));
     m_save->setObjectName(QStringLiteral("pgxlSetupSave"));
     footer->addWidget(m_save);
     root->addLayout(footer);
@@ -306,6 +307,7 @@ QWidget* PowerGeniusSetupDialog::buildRadioTab()
         connect(port.flexActive, &QCheckBox::toggled, this, [this]() { updateState(); });
         port.serial = combo("Serial", tr("FlexRadio serial number"));
         port.serial->setEditable(true);
+        port.serial->lineEdit()->setPlaceholderText(tr("Choose or type"));
         port.antenna = combo("Antenna", tr("radio antenna connector"));
         for (const char* connector : {"ANT1", "ANT2"}) {
             port.antenna->addItem(QLatin1String(connector), QLatin1String(connector));
@@ -635,10 +637,8 @@ void PowerGeniusSetupDialog::populate()
         port.flexActive->setChecked(flex.value(QStringLiteral("active")) == QLatin1String("1"));
         port.serial->clear();
         const QString serial = flex.value(QStringLiteral("serial"));
-        for (const QString& known : {m_radioSerial, serial}) {
-            if (!known.isEmpty() && port.serial->findText(known) < 0) {
-                port.serial->addItem(known);
-            }
+        if (!serial.isEmpty()) {
+            port.serial->addItem(serial);
         }
         port.serial->setCurrentIndex(port.serial->findText(serial));
         port.serial->setEditText(serial);
@@ -653,11 +653,34 @@ void PowerGeniusSetupDialog::populate()
         selectData(port.stopBits, cat.value(QStringLiteral("stopbits")));
         port.civ->setText(cat.value(QStringLiteral("civ")));
     }
+    offerRadios();
     m_populating = false;
+}
+
+void PowerGeniusSetupDialog::offerRadios()
+{
+    static const QRegularExpression flexSerial(QStringLiteral("^\\d{4}(-\\d{4}){3}$"));
+    const QStringList serials = m_radioSerials ? m_radioSerials() : QStringList();
+    for (PortWidgets& port : m_ports) {
+        for (const QString& serial : serials) {
+            if (!flexSerial.match(serial).hasMatch() || port.serial->findText(serial) >= 0) {
+                continue;
+            }
+            // The first item added to an empty list would become the entry.
+            const QSignalBlocker blocker(port.serial);
+            const QString entered = port.serial->currentText();
+            port.serial->addItem(serial);
+            port.serial->setCurrentIndex(port.serial->findText(entered));
+            port.serial->setEditText(entered);
+        }
+    }
 }
 
 void PowerGeniusSetupDialog::followStatus(const Fields& status)
 {
+    if (m_loaded) {
+        offerRadios();
+    }
     // The applet, the utility or the front panel can change these two at any time.
     if (!m_loaded || m_busy || !m_device.contains(kSetup)) {
         return;
@@ -884,7 +907,7 @@ void PowerGeniusSetupDialog::setStatus(const QString& text, bool warning)
 bool PowerGeniusSetupDialog::confirmSave(bool networkChange, bool anyChange)
 {
     QString text = anyChange
-        ? tr("Save the changes and restart the Power Genius XL? It comes back in STANDBY.")
+        ? tr("Apply the changes and restart the Power Genius XL? It comes back in STANDBY.")
         : tr("Save the amplifier's current settings, including its fan profile and MEffA, and restart "
              "it? It comes back in STANDBY.");
     if (networkChange) {
@@ -892,9 +915,9 @@ bool PowerGeniusSetupDialog::confirmSave(bool networkChange, bool anyChange)
                                       "you may not be able to reach it.");
     }
     const QPointer<PowerGeniusSetupDialog> self(this);
-    QPointer<CanonMessageBox> box = new CanonMessageBox(tr("Save and Restart"), text, this);
+    QPointer<CanonMessageBox> box = new CanonMessageBox(tr("Apply and Restart"), text, this);
     QPushButton* const cancel = box->addButton(tr("Cancel"), CanonMessageBox::Role::Reject);
-    QPushButton* const accept = box->addButton(tr("Save and Restart"), CanonMessageBox::Role::Destructive);
+    QPushButton* const accept = box->addButton(tr("Apply and Restart"), CanonMessageBox::Role::Destructive);
     box->setDefaultButton(cancel);
     const quint64 link = m_link;
     box->exec();

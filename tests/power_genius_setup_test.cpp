@@ -139,7 +139,8 @@ struct Fixture {
 
     explicit Fixture(const QString& serial = QStringLiteral("1111-2222-8600-3333"))
     {
-        dialog = new PowerGeniusSetupDialog(&conn, serial, [this]() { return radioTransmitting; });
+        dialog = new PowerGeniusSetupDialog(&conn, [serial]() { return QStringList{serial}; },
+                                            [this]() { return radioTransmitting; });
         dialog->show();
         CHECK(settle());
     }
@@ -154,7 +155,7 @@ struct Fixture {
         }, 6000);
     }
     // Click Save and answer the question with `label`.
-    void save(const QString& label = QStringLiteral("Save and Restart"),
+    void save(const QString& label = QStringLiteral("Apply and Restart"),
               std::function<void()> before = {}) const
     {
         QTimer::singleShot(0, dialog.data(), [this, label, before]() {
@@ -335,7 +336,7 @@ void testLinkChanges()
 {
     Fixture f;
     // Another connection by the time the question is answered: nothing is sent.
-    f.save("Save and Restart", [&f]() {
+    f.save("Apply and Restart", [&f]() {
         Access::drop(f.conn);
         f.amp.connect();
         CHECK(f.settle()); // read again, so only the guard on the answer is left
@@ -386,7 +387,7 @@ void testCloseWaits()
     f.find<QSpinBox>("pgxlSetupLed")->setValue(20);
     QTimer::singleShot(0, f.dialog.data(), [&f]() {
         for (auto* button : f.dialog->findChild<CanonMessageBox*>()->findChildren<QPushButton*>()) {
-            if (button->text() == "Save and Restart") { button->click(); return; }
+            if (button->text() == "Apply and Restart") { button->click(); return; }
         }
     });
     f.find<QPushButton>("pgxlSetupSave")->click();

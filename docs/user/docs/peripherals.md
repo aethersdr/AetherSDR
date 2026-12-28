@@ -209,12 +209,13 @@ need the **direct** connection, and the window stays open beside the main one.
   serial settings and CI-V address. The list has Elecraft 1, Icom and Kenwood 2.
   Set any other type in 4O3A's utility; this window then shows and keeps it.
 - **FlexRadio** — the FlexRadio each port follows, the radio antenna connector
-  wired to that port, and its PTT source.
+  wired to that port, and its PTT source. The serial number list offers the
+  FlexRadios found on your network; you can also type one.
 - **Other** — status LED intensity, fan profile and MEffA. The applet changes the
   fan profile and MEffA only until the amplifier restarts; saving here keeps
   them. With nothing else changed, saving stores the ones in use now.
 
-**Save and Restart…** asks first, sends what changed and reads it back. Only if
+**Apply and Restart…** asks first, sends what changed and reads it back. Only if
 the amplifier kept every change does it store the settings, which restarts the
 amplifier; it comes back in STANDBY. When it reconnects, the window reads the
 settings again and names any that were not kept. A network change is sent last
