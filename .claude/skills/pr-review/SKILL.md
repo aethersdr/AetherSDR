@@ -52,8 +52,8 @@ Hold this posture for the whole pass:
 - **Read what is NOT in the diff.** The strongest findings are usually
   absences: the sibling call site left unfixed, the error return nobody
   checks, the migration path for existing users' saved state, the test that
-  would have caught this. A diff can only show you what changed; you have to
-  go get what didn't.
+  would have caught an experience-breaking bug. A diff can only show you what
+  changed; you have to go get what didn't.
 - **Attack the tests, not just the code.** A test that passes against the
   *unfixed* code proves nothing. Ask — and where feasible check — whether it
   fails when the fix is reverted or the guard is broken on purpose. Tests
@@ -126,7 +126,10 @@ If a new or modified socket-based test is found, **stop before executing it**:
 - A PR that **removes** a socket test or fake peer is the remediation #5254 asks
   for. Notify, then review it normally; do not treat it as a stop.
 
-Classify acceptable coverage before requesting a regression test:
+Request a new test only for a potential experience-breaking bug, as
+`AGENTS.md` § "When to add a test" defines it, or when a doc or contract comment
+requires one. If the PR adds tests that are neither, ask for them to be removed.
+Then classify acceptable coverage before requesting a regression test:
 
 - Wire encoding, parsing, model tables, scheduling, DSP, capabilities, and
   safety policy: a socket-free CTest.
@@ -204,16 +207,19 @@ the shape the bullet above routes a simulator closed loop to — see
   diff: which hunk addresses it? Flag requirements the diff does not touch,
   and diff changes that no requirement explains — those feed the scope audit
   in step 3, which is mandatory on every review.
-- After completing the test-boundary preflight, check whether admissible
+- After completing the test-boundary preflight, for a potential
+  experience-breaking bug, check whether admissible
   coverage fails without the fix and passes with it. Prefer the smallest
   socket-free behavioral seam and require mutation evidence when practical.
-- Missing coverage is a blocker only when the reported behavior has a
-  deterministic, policy-compliant test seam or project canon explicitly makes
-  that coverage merge-gating. If the only apparent approach is a synthetic
-  firmware peer, do not request it; describe the honest coverage boundary and
-  route positive convergence to bridge/`radiocert` evidence. Report the gap as
-  a nit either way — an untestable gap is still worth naming, it just is not a
-  reason to withhold a merge.
+- Missing coverage is a blocker only when the bug meets the bar in `AGENTS.md`
+  § "When to add a test" and has a deterministic, policy-compliant test seam,
+  or when project canon explicitly makes that coverage merge-gating. Below the
+  bar, and where no doc or contract comment requires the test, it is not a
+  finding, not even a nit. If the only apparent approach is a
+  synthetic firmware peer, do not request it; describe the honest coverage
+  boundary and route positive convergence to bridge/`radiocert` evidence. For a
+  bug that meets the bar, report the gap as a nit either way — an untestable
+  gap is still worth naming, it just is not a reason to withhold a merge.
 - Never count additions to a retired target, or to an unregistered target that
   lacks the `# not registered: <reason>` marker `AGENTS.md` recognizes, as
   coverage.
@@ -377,8 +383,10 @@ Read the diff against each of these; cite the specific rule when flagging:
   (#2605); geometry base64; frameless propagation.
 - **docs/a11y.md** — accessible names on interactive widgets, throttled
   `updateAccessibility`, no interactive QLabels.
-- **CONTRIBUTING.md** — tests for behavior changes, touchpoint manifest regen
-  when applicable, cross-platform unless solving a platform-specific problem.
+- **AGENTS.md § "When to add a test"** — new tests only for potential
+  experience-breaking bugs.
+- **CONTRIBUTING.md** — touchpoint manifest regen when applicable,
+  cross-platform unless solving a platform-specific problem.
 - **GOVERNANCE.md** — should this change have had an RFC/issue first? Is it
   within the scope a maintainer already ruled on?
 - **GOVERNANCE.md § "What requires an RFC" and AGENTS.md § "TCI extensions
