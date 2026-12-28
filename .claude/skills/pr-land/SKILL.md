@@ -440,7 +440,8 @@ Standing prohibitions, each of which has cost something real:
   Same for the PR body and the report.
 - **Add a new test only for a potential experience-breaking bug**
   (`AGENTS.md` § "When to add a test"). When a review asks for one below that
-  bar, don't add it: say so in the thread and give the other proof.
+  bar that no doc or contract comment requires, don't add it: say so in the
+  thread and give the other proof.
 - **New tests register in `tests/tests.cmake`**, never in `ci.yml` and never
   in the root `CMakeLists.txt`. A test not being in a CI gate regex is not a
   coverage gap — the sanitizer sweep runs the unfiltered tree.

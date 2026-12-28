@@ -128,8 +128,8 @@ If a new or modified socket-based test is found, **stop before executing it**:
 
 Request a new test only for a potential experience-breaking bug, as
 `AGENTS.md` § "When to add a test" defines it. If the PR adds tests below that
-bar, ask for them to be removed. Then classify acceptable coverage before
-requesting a regression test:
+bar that no doc or contract comment requires, ask for them to be removed. Then
+classify acceptable coverage before requesting a regression test:
 
 - Wire encoding, parsing, model tables, scheduling, DSP, capabilities, and
   safety policy: a socket-free CTest.

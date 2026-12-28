@@ -312,9 +312,12 @@ need a test just because it is a fix.
   you checked.
 - **Update existing tests that your change makes out of date.** Don't delete or
   weaken one just to make a PR pass.
+- **Tests the repo already requires still apply.** If a doc or a contract
+  comment asks for a test with a change (for example, a new redacted log field
+  in `docs/log-redaction.md`), add it.
 - **Reviewers follow the same rule.** Don't request a test, or block a PR for
-  lacking one, unless the bug meets this bar. If a PR adds tests that don't,
-  ask for them to be removed.
+  lacking one, unless the bug meets this bar or the repo requires that test.
+  If a PR adds tests that are neither, ask for them to be removed.
 
 ## Build
 
