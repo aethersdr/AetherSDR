@@ -189,7 +189,7 @@ void AntennaGeniusApplet::buildUI()
         ui.autoButton = new QPushButton(tr("AUTO"));
         ui.autoButton->setAccessibleName(tr("%1 automatic band source").arg(name));
         ui.autoButton->setCheckable(true);
-        ui.autoButton->setFixedHeight(22);
+        ui.autoButton->setFixedHeight(kRowHeight);
         ui.autoButton->setMinimumWidth(0);
         ui.autoButton->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         column->addWidget(ui.autoButton);
@@ -197,7 +197,7 @@ void AntennaGeniusApplet::buildUI()
         ui.bandLabel = new QLabel(QStringLiteral("—"));
         ui.bandLabel->setAccessibleName(tr("%1 band").arg(name));
         ui.bandLabel->setAlignment(Qt::AlignCenter);
-        ui.bandLabel->setFixedHeight(22);
+        ui.bandLabel->setFixedHeight(kRowHeight);
         ui.bandLabel->setMinimumWidth(0);
         ui.bandLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         column->addWidget(ui.bandLabel);
@@ -236,9 +236,6 @@ void AntennaGeniusApplet::buildUI()
     });
     footer->addWidget(m_splitRxTxCheck);
     footer->addStretch(1);
-    m_sourceLabel = new QLabel;
-    m_sourceLabel->setObjectName(QStringLiteral("agConnectionSource"));
-    footer->addWidget(m_sourceLabel);
     vbox->addLayout(footer);
 
     connect(m_splitRxTxCheck, &QCheckBox::toggled, this, [this](bool split) {
@@ -273,7 +270,7 @@ void AntennaGeniusApplet::showConnected(bool announce)
                             "color.accent.warning", announce);
         return;
     }
-    // Spoken, not shown: the DIRECT indicator already says it.
+    // Spoken, not shown: the title bar light already says it.
     setConnectionStatus(tr("Connected — %1 v%2")
         .arg(m_model->connectedDevice().name, m_model->connectedDevice().version),
         nullptr, announce);
@@ -282,15 +279,15 @@ void AntennaGeniusApplet::showConnected(bool announce)
 void AntennaGeniusApplet::setConnectionSource(bool connected)
 {
     using PeripheralConnectionSource::Source;
-    const auto text = PeripheralConnectionSource::describe(
-        connected ? Source::Direct : Source::Offline, QStringLiteral("Antenna Genius"), true);
-    m_sourceLabel->setText(text.indicator);
-    m_sourceLabel->setAccessibleName(text.accessibleName);
-    m_sourceLabel->setAccessibleDescription(text.description);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_sourceLabel,
-        QStringLiteral("QLabel { color: {{%1}}; font-size: 9px; }")
-            .arg(PeripheralConnectionSource::colorToken(
-                connected ? Source::Direct : Source::Offline)));
+    m_source = connected ? Source::Direct : Source::Offline;
+    // Also when the source is the same: connectionLost() may have changed.
+    emit connectionSourceChanged();
+}
+
+bool AntennaGeniusApplet::connectionLost() const
+{
+    return m_source == PeripheralConnectionSource::Source::Offline
+        && !(m_model && m_model->disconnectedByOperator());
 }
 
 void AntennaGeniusApplet::setConnectionStatus(const QString& text, const char* colorToken,
@@ -356,6 +353,13 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model, Discovery discover
         showConnected(true);
         updatePortDisplay(1);
         updatePortDisplay(2);
+    });
+
+    connect(m_model, &AntennaGeniusModel::operatorDisconnected, this,
+            [this]() { setConnectionSource(false); });
+
+    connect(m_model, &AntennaGeniusModel::pingAnswered, this, [this]() {
+        if (m_source == PeripheralConnectionSource::Source::Direct) emit deviceAnswered();
     });
 
     // The port count arrives after the connection, from `info get` or a beacon.

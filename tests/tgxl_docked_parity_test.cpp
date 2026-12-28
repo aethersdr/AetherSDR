@@ -13,7 +13,8 @@
 
 #include "gui/AccessoryPanelWidgets.h"
 #include "gui/HGauge.h"
-#include "gui/LinkLight.h"
+#include "core/ThemeManager.h"
+#include "gui/containers/ContainerTitleBar.h"
 #include "gui/TunerApplet.h"
 #include "models/TunerModel.h"
 #include "models/MeterModel.h"
@@ -332,17 +333,22 @@ int main(int argc, char** argv)
 
     // The indicator follows the direct connection's authenticated state,
     // while the radio relay can keep the rest of the tuner panel live.
-    LinkLight light;
-    applet.setLinkLight(&light);
+    ContainerStatusLight light;
+    applet.setStatusLight(&light);
+    light.setBlinkEnabled(false);
+    light.show();
     {
-        using Source = LinkLight::Source;
-        CHECK(light.source() == Source::Offline);
+        const auto shows = [&light](const char* state) {
+            return light.grab().toImage().pixelColor(light.rect().center())
+                == ThemeManager::instance().color(&light, QStringLiteral("color.titlebar.applet.link.") + QLatin1String(state));
+        };
+        CHECK(shows("offline"));
         applet.setRadioConnected(true);
-        CHECK(light.source() == Source::Radio);
+        CHECK(shows("relayed"));
         model.setHandle(QString());
-        CHECK(light.source() == Source::Offline);
+        CHECK(shows("offline"));
         model.setHandle(QStringLiteral("0x2000"));
-        CHECK(light.source() == Source::Radio);
+        CHECK(shows("relayed"));
         applet.setDirectFailureReason(QStringLiteral("Authorization code rejected"));
         CHECK(light.accessibleDescription().contains(QStringLiteral("Authorization code rejected")));
         CHECK(light.toolTip().contains(QStringLiteral("Authorization code rejected")));
@@ -350,14 +356,14 @@ int main(int argc, char** argv)
         model.setDirectConnection(&direct);
         CHECK(QMetaObject::invokeMethod(&direct, "processLine", Qt::DirectConnection,
                                         Q_ARG(QString, QStringLiteral("V1.2.17"))));
-        CHECK(light.source() == Source::Direct);
+        CHECK(shows("direct"));
         CHECK(!light.toolTip().contains(QStringLiteral("Authorization code rejected")));
         CHECK(light.accessibleName().contains(QStringLiteral("DIRECT")));
         CHECK(QMetaObject::invokeMethod(&direct, "onDisconnected", Qt::DirectConnection));
-        CHECK(light.source() == Source::Radio);
+        CHECK(shows("relayed"));
         CHECK(light.accessibleName().contains(QStringLiteral("RADIO")));
         applet.setRadioConnected(false);
-        CHECK(light.source() == Source::Offline);
+        CHECK(shows("offline"));
         CHECK(light.accessibleName().contains(QStringLiteral("OFFLINE")));
         model.setDirectConnection(nullptr);
     }

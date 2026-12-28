@@ -1,5 +1,5 @@
 #include "TunerApplet.h"
-#include "LinkLight.h"
+#include "containers/ContainerTitleBar.h"
 #include "PeripheralConnectionSource.h"
 #include "TunerPowerRange.h"
 #include "HGauge.h"
@@ -692,10 +692,18 @@ void TunerApplet::applyDensityAtScale(qreal scale)
     syncFromModel();
 }
 
-void TunerApplet::setLinkLight(LinkLight* light)
+void TunerApplet::setStatusLight(ContainerStatusLight* light)
 {
-    m_linkLight = light;
+    m_statusLight = light;
     updateSourceIndicator(m_directConnected);
+}
+
+void TunerApplet::noteLinkActivity(bool direct)
+{
+    if (m_statusLight && (direct ? m_directConnected
+                                 : !m_directConnected && hasRadioRelay())) {
+        m_statusLight->pulse();
+    }
 }
 
 bool TunerApplet::hasRadioRelay() const
@@ -713,16 +721,19 @@ void TunerApplet::updateSourceIndicator(bool direct)
     }
     using PeripheralConnectionSource::Source;
     const Source source = direct ? Source::Direct : hasRadioRelay() ? Source::Radio : Source::Offline;
-    const auto text = PeripheralConnectionSource::describe(source, QStringLiteral("TGXL"));
     m_directConnected = direct;
-    if (!m_linkLight) {
+    if (const bool relay = hasRadioRelay(); relay != m_relayShown) {
+        m_relayShown = relay;
+        emit radioRelayChanged(relay);
+    }
+    if (!m_statusLight) {
         return;
     }
-    QString description = text.description;
+    auto text = PeripheralConnectionSource::describe(source, QStringLiteral("TGXL"));
     if (!m_directFailureReason.isEmpty()) {
-        description += QStringLiteral(" ") + m_directFailureReason;
+        text.description += QStringLiteral(" ") + m_directFailureReason;
     }
-    m_linkLight->setSource(source, text.accessibleName, description);
+    m_statusLight->setSource(source, text);
 }
 
 void TunerApplet::setDirectFailureReason(const QString& reason)

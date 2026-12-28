@@ -54,6 +54,8 @@
 #include "TxProcApplet.h"
 #include "BandApplet.h"
 #include "AmpApplet.h"
+#include "containers/ContainerTitleBar.h"
+#include "TitleBar.h"
 #include "PowerGeniusSetupDialog.h"
 #include "AcomApplet.h"
 #include "SpeApplet.h"
@@ -75,8 +77,6 @@
 #include "SMeterWidget.h"
 #include "TunerApplet.h"
 #include "TunerGeniusSetupDialog.h"
-#include "TitleBar.h"
-#include "LinkLight.h"
 #include "TxApplet.h"
 #include "core/PeripheralSettings.h"
 #include "models/MicrohamTrioRadioLink.h"
@@ -7499,26 +7499,24 @@ void MainWindow::wireMeters()
         TunerGeniusSetupDialog::open(&m_tgxlConn, this);
     });
     const auto updateTgxlSettings = [this, tgxlSettings]() {
-        TunerGeniusSetupDialog::updateOpener(tgxlSettings, m_tgxlConn.isConnected());
+        TunerGeniusSetupDialog::updateOpener(tgxlSettings, m_tgxlConn.isConnected(),
+                                             m_appletPanel->tunerApplet()->hasRadioRelay());
     };
     connect(&m_tgxlConn, &TgxlConnection::connected, this, updateTgxlSettings);
     connect(&m_tgxlConn, &TgxlConnection::disconnected, this, updateTgxlSettings);
+    connect(m_appletPanel->tunerApplet(), &TunerApplet::radioRelayChanged, this, updateTgxlSettings);
     updateTgxlSettings();
-    // The light beside its title swells when the tuner answers, or, through
+    // The light beside its title pulses when the tuner answers, or, through
     // the radio, with the radio's own heartbeat.
-    LinkLight* const tgxlLight = m_appletPanel->tgxlLinkLight();
-    connect(&m_tgxlConn, &TgxlConnection::statusUpdated, tgxlLight, [tgxlLight]() {
-        tgxlLight->beat(LinkLight::Source::Direct);
-    });
-    connect(&m_radioModel, &RadioModel::pingReceived, tgxlLight, [tgxlLight]() {
-        tgxlLight->beat(LinkLight::Source::Radio);
-    });
+    connect(&m_tgxlConn, &TgxlConnection::statusUpdated, m_appletPanel->tunerApplet(),
+            [this]() { m_appletPanel->tunerApplet()->noteLinkActivity(true); });
+    connect(&m_radioModel, &RadioModel::pingReceived, m_appletPanel->tunerApplet(),
+            [this]() { m_appletPanel->tunerApplet()->noteLinkActivity(false); });
+    ContainerStatusLight* const tgxlLight = m_appletPanel->tgxlStatusLight();
     tgxlLight->setBlinkEnabled(
         AppSettings::instance().value("HeartbeatBlinkEnabled", "True").toString() == "True");
-    if (m_titleBar) {
-        connect(m_titleBar, &TitleBar::blinkEnabledChanged, tgxlLight,
-                [tgxlLight](bool on) { tgxlLight->setBlinkEnabled(on); });
-    }
+    connect(m_titleBar, &TitleBar::blinkEnabledChanged, tgxlLight,
+            &ContainerStatusLight::setBlinkEnabled);
     // A saved manual address can go stale while the radio still reports the
     // device. When an automatic connect to it never reaches the device, try
     // the radio-reported address once, on the default port, as an alternate:

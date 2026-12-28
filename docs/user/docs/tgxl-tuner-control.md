@@ -21,7 +21,7 @@ the same in words:
 | Yellow | Through the FlexRadio, which relays the tuner's status and commands |
 | Red | Neither is available |
 
-Like the light in the radio's tab, it swells about once a second while the tuner
+Like the light in the radio's tab, it pulses about once a second while the tuner
 (green) or the radio (yellow) answers, and blinks when it is red. **View → Blink
 Status Indicator** turns the movement off for both.
 
@@ -37,7 +37,7 @@ add it in [Peripherals](./peripherals.md) (**Add → Tuner Genius XL**) with its
   system keychain once the tuner accepts it. See [Peripherals](./peripherals.md) for how codes
   are stored.
 - If direct authorization fails, AetherSDR falls back to the radio relay and
-  the indicator shows `● RADIO`.
+  the light in the applet's title bar turns yellow.
 
 The direct connection is what adds port detail, the antenna buttons and
 manual relay control. Without it the applet still works from what the radio
@@ -147,8 +147,10 @@ shows the reported SWR.
 
 The gear in the title bar of the TGXL applet, left of the pop-out button, edits
 the settings stored in the tuner. **TGXL Setup…** on the Tuner Genius XL page of
-**Settings → Radio Setup... → Peripherals** opens the same window. Both need the
-direct connection, and the window stays open beside the main one.
+**Settings → Radio Setup... → Peripherals** opens the same window, which stays
+open beside the main one. The tuner's settings need the direct connection. If the
+tuner is reached only through the radio, the window still opens, and only
+**Applet power scale** on the **Device** page can be changed.
 
 - **FlexRadio** — for each port, the FlexRadio it follows, the antenna connector
   its cable is plugged into, and the PTT source. 4O3A recommends **LAN** for a

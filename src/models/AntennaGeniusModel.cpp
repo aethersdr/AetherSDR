@@ -37,7 +37,7 @@ static constexpr int kDiscoveryCheckMs = 5000;
 static constexpr int kMaxSilentChecks = 6;
 
 // The serial a device reached by address has until its own is known.
-static bool isPlaceholderSerial(const QString& serial)
+bool AntennaGeniusModel::isPlaceholderSerial(const QString& serial)
 {
     return serial.startsWith(QLatin1String("manual-")) || serial.endsWith(QLatin1String("-manual"));
 }
@@ -357,12 +357,18 @@ void AntennaGeniusModel::processAnnouncement(const QByteArray& datagram)
 
     // Check if already known
     bool found = false;
+    bool changed = false;
     for (auto& d : m_discoveredDevices) {
         if (d.serial == info.serial) {
+            changed = d.ip != info.ip || d.port != info.port || d.name != info.name;
             d = info;  // refresh
             found = true;
             break;
         }
+    }
+
+    if (changed) {
+        emit deviceChanged(info.serial);
     }
 
     if (!found) {
@@ -600,6 +606,7 @@ void AntennaGeniusModel::disconnectFromDevice()
     m_initializingPorts = false;
     m_initialStatusRequired = false;
     m_portInitWatchdog->stop();
+    emit operatorDisconnected();
 }
 
 void AntennaGeniusModel::onTcpConnected()
@@ -1061,6 +1068,7 @@ void AntennaGeniusModel::processResponse(int seq, int code, const QString& body)
     auto& pr = m_pending[seq];
     if (pr.command == QLatin1String("ping")) {
         m_pingAnswered = true;
+        emit pingAnswered();
     }
     if (code != 0) {
         qCWarning(lcTuner) << "AntennaGenius: command" << pr.command

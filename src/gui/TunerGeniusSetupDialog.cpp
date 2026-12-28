@@ -139,15 +139,19 @@ void TunerGeniusSetupDialog::open(TgxlConnection* tuner, QWidget* owner)
         window = new TunerGeniusSetupDialog(tuner, owner);
     }
     window->m_closeWhenDone = false; // asked for again while it waited to close
+    if (!tuner->isConnected()) {
+        window->m_tabs->setCurrentIndex(window->m_tabs->count() - 1); // the applet's power scale
+    }
     window->showAndActivate();
 }
 
-void TunerGeniusSetupDialog::updateOpener(QPushButton* button, bool connected)
+void TunerGeniusSetupDialog::updateOpener(QPushButton* button, bool direct, bool relayed)
 {
-    const QString why = connected
+    const QString why = direct
         ? tr("Radio, band, linked device, display and network settings")
-        : tr("Connect directly to the Tuner Genius XL to change its settings.");
-    button->setEnabled(connected);
+        : relayed ? tr("The applet's power scale. The tuner's own settings need a direct connection.")
+                  : tr("Connect to the Tuner Genius XL to change its settings.");
+    button->setEnabled(direct || relayed);
     button->setToolTip(why);
     button->setAccessibleDescription(why);
 }
@@ -185,6 +189,9 @@ TunerGeniusSetupDialog::TunerGeniusSetupDialog(TgxlConnection* tuner, QWidget* p
     m_tabs->addTab(buildLinksTab(), tr("Links"));
     m_tabs->addTab(buildBandsTab(), tr("Bands"));
     m_tabs->addTab(buildDeviceTab(), tr("Device"));
+    for (int page = 0; page < m_tabs->count() - 1; ++page) {
+        m_tunerParts.append(m_tabs->widget(page));
+    }
     root->addWidget(m_tabs, 1);
 
     auto* footer = new QHBoxLayout;
@@ -305,7 +312,8 @@ void TunerGeniusSetupDialog::reload(const QString& doneMessage)
     m_probe.stop();
     if (!m_tuner || !m_tuner->isConnected()) {
         m_loaded = false;
-        setStatus(tr("Connect directly to a Tuner Genius XL to see its settings."), true);
+        setStatus(tr("Connect directly to a Tuner Genius XL to see its settings. Without that, only the "
+                     "applet's power scale can be changed."), true);
         updateState();
         return;
     }
@@ -723,6 +731,9 @@ QWidget* TunerGeniusSetupDialog::buildDeviceTab()
     m_dimLevel = spin("tgSetupDimLevel", tr("Brightness of the dimmed display"), 0, kMaxDimLevel);
     generalForm->addRow(tr("Dim display after:"), m_dimTimeout);
     generalForm->addRow(tr("Dimmed brightness:"), m_dimLevel);
+    for (QWidget* field : std::initializer_list<QWidget*>{m_name, m_backlight, m_dimTimeout, m_dimLevel}) {
+        m_tunerParts << field << generalForm->labelForField(field);
+    }
     // AetherSDR's own setting, so it takes effect at once, without Apply.
     auto* scale = new QWidget;
     auto* scaleLayout = new QVBoxLayout(scale);
@@ -768,6 +779,7 @@ QWidget* TunerGeniusSetupDialog::buildDeviceTab()
     columns->addLayout(left, 1);
 
     auto* network = new QGroupBox(tr("Network"));
+    m_tunerParts << ports << network;
     auto* networkForm = new QFormLayout(network);
     m_dhcp = check(QStringLiteral("tgSetupDhcp"), tr("Get the address automatically (DHCP)"));
     m_address = edit("tgSetupAddress", tr("IP address"));
@@ -1183,7 +1195,10 @@ void TunerGeniusSetupDialog::updateState()
         return;
     }
     const bool ready = m_loaded && !m_busy;
-    m_tabs->setEnabled(ready);
+    // All but the applet's power scale, which is AetherSDR's own.
+    for (QWidget* part : std::as_const(m_tunerParts)) {
+        part->setEnabled(ready);
+    }
     m_reload->setEnabled(!m_busy && m_tuner && m_tuner->isConnected());
     QString error;
     const qsizetype changes = ready ? pendingChanges(&error).size() : 0;
@@ -1216,8 +1231,10 @@ void TunerGeniusSetupDialog::updateState()
         linkState(portKey("lan", index), m_ports[index].lanActive, m_ports[index].lanDevice);
     }
     const Fields setup = m_device.value(QStringLiteral("setup"));
-    setAvailable(m_dimTimeout, setup.contains(QStringLiteral("dimtimeout")), missing);
-    setAvailable(m_dimLevel, setup.contains(QStringLiteral("dimlevel")), missing);
+    if (ready) {
+        setAvailable(m_dimTimeout, setup.contains(QStringLiteral("dimtimeout")), missing);
+        setAvailable(m_dimLevel, setup.contains(QStringLiteral("dimlevel")), missing);
+    }
     for (QLineEdit* line : {m_address, m_netmask, m_gateway}) {
         setAvailable(line, !m_dhcp->isChecked(), tr("Set by DHCP."));
     }

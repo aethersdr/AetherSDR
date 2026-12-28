@@ -12,6 +12,7 @@
 
 #include <array>
 #include <functional>
+#include <optional>
 
 class QCheckBox;
 class QComboBox;
@@ -72,7 +73,25 @@ private:
     QWidget* buildPortsTab();
     QWidget* buildOutputsTab();
     QWidget* buildDeviceTab();
+    QWidget* buildUnitsCard();
     QWidget* buildAdvancedTab();
+
+    // An Antenna Genius the operator can connect to.
+    struct Unit {
+        QString name;
+        QString serial;    // empty if known only by its address
+        QString host;
+        quint16 port{0};
+        QString state;
+        bool live{false};  // connected, or being connected
+        QString address() const { return QStringLiteral("%1:%2").arg(host).arg(port); }
+    };
+    QList<Unit> units() const;
+    void showUnits();
+    void updateConnectButton();
+    void attemptStarted(const QString& host);
+    void saveConnectedUnit();
+    void connectUnit();
 
     void reload(const QString& doneMessage = {});
     void readNext(QList<QPair<QString, bool>> remaining, const QString& doneMessage);
@@ -98,6 +117,9 @@ private:
     void finishWriting(const QString& message, bool failed);
     void runMaintenance(const QString& command, const QString& title, const QString& text,
                         const QString& confirmLabel);
+    // The operator's answer; false too if the connection changed meanwhile.
+    bool ask(const QString& title, const QString& text, const QString& confirmLabel);
+    // ask(), and the device can still be written to.
     bool confirm(const QString& title, const QString& text, const QString& confirmLabel);
     bool refuseWhileTransmitting();
 
@@ -156,6 +178,13 @@ private:
     QLabel* m_outputsHint{nullptr};
     QTableWidget* m_groups{nullptr};
     QTableWidget* m_outputs{nullptr};
+    QList<Unit> m_units;          // as listed
+    QTableWidget* m_unitTable{nullptr};
+    QPushButton* m_connectUnit{nullptr};
+    QString m_connectingTo;       // chosen here, no outcome yet
+    bool m_attemptStarted{false};
+    std::optional<Unit> m_saveOnConnect;  // its address is saved once it connects
+    QWidget* m_deviceSettings{nullptr};
     QLabel* m_info{nullptr};
     QLineEdit* m_name{nullptr};
     QComboBox* m_inbandPort{nullptr};
