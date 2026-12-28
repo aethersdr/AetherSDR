@@ -1822,7 +1822,7 @@ quality-of-service class.
     The three holes were ticks, up to 16 ms in total, sent before the change in §10.27. They may have
     cost a receiver seconds of speech, not 16 ms.
   - **What these overs do not show.** The hole count is the engine's own, and no second receiver decoded
-    any of them.
+    any of them. A second receiver later found silences that this count misses (§10.32).
 
 ### 10.27 Decoding our signal from recordings, and late microphone audio (2026-12-24 to 26)
 
@@ -1927,7 +1927,7 @@ FLEX-8400, fw 4.3.19.42208, with a Windows and a Linux computer.
 
 **With the fix (§9.7):**
 
-- **In nine 10 s overs at 5 W, our transmit queue never ran dry.** Windows provided `RAD2`. The Linux
+- **In nine 10 s overs at 5 W, our transmit queue never ran dry**, by the engine's own count (§10.32). Windows provided `RAD2`. The Linux
   computer was connected throughout, joined and withdrew (twice), left, or was killed. In one case it ran
   an older build that sat in `RAD2` and left mid-over.
 - **Taking over:** Linux had `RAD2` 2.3 s after Windows had left. After the provider was killed instead,
@@ -2057,12 +2057,54 @@ would be a later feature.
 - In the first run, MSHV transmitted only about 0.2 W, from its own audio level. Setting the app's frequency from MSHV, and
   the frequency or mode from the logger, were not tried. The logger cannot transmit.
 - The USB overs were in a quiet room (0.03 W peak), so they test the switching, not speech. No `RAD2`
-  station was on the air, so decoding straight after such an over was not tested.
+  station was on the air. Decoding straight after such an over was tested later (§10.32).
 - Changing `digu_offset` was not tried.
 - The message after a disconnect was tried on a digital program once: WSJT-X, split mode None. Its Rig and
   Fake It modes, and MSHV or JTDX as the program left connected, were not tried.
 - The raw TCI log of the first run was overwritten, so its split-message results rest on notes. The
   3-round repeat has its raw log.
+
+### 10.32 Both ways with freedv-gui 3.0.0 on the bench (2026-12-27)
+
+FLEX-8400 on 50.200 MHz, the code of `80aa3a4e7`. The other station was a Xiegu X6100 driven by freedv-gui
+3.0.0. The transmitter was on a dummy load and heard by leakage, so there was no fading and no real path.
+
+**We transmit** (1 W set), freedv-gui receives:
+
+| End of the over | Overs | Result |
+|---|---|---|
+| Normal | 4 | the end-of-over was detected in all 4; sync dropped within about 0.2 s of the unkey |
+| Forced stop, which sends no end-of-over (control) | 3 | sync held for about 2 s in all 3 |
+
+FreeDV's reference decoder gave the same result for all 7.
+
+**Fault, open: short silences in our transmitted signal.** Every `RAD2` over had 1 to 4 of them, each 1
+to 6 whole ticks of 5.33 ms (5 to 32 ms), mostly in the first 3 s. They add up to 32 to 48 ms in each of
+the six 7.5 s overs, and about 11 ms in the 4 s one, about the same for normal ends and forced stops. They
+shift the modem timing (T17). freedv-gui and the reference decoder both lost sync briefly in the same 6
+overs; both used the X6100's audio, so that is one receive path, not two. The radio's own two-tone test over the same path had none in 3
+runs. Our log says "without a gap", so the engine did not run dry, and its count (§10.26, §10.28) cannot see
+this fault. The likely cause, not measured, is that our packets reach the radio late and it plays silence
+instead.
+
+**freedv-gui transmits** (0.5 W set), we receive in `RAD2`:
+
+- **Ends released by the operator:** 11 of 11 detected. In 3 of them we had transmitted during the over
+  (below); there the only evidence is that sync dropped while the SNR was good. The reference decoder
+  found the end-of-over in all 5 overs with a raw recording.
+- **Two more overs were cut off at about 10 s** on the transmitting side, cause unknown. We held sync for
+  about 2 s after both. That fits an end-of-over that was never sent, but there is no recording to show it.
+- **Sync** was not lost in mid-over, apart from the three overs we transmitted during.
+- **Callsign:** decoded in all 9 uninterrupted overs longer than 6 s, and not in one of 1.4 s. It did not
+  decode in the three overs we transmitted during, where each uninterrupted stretch was about 3 to 5 s.
+- **Receiving again after transmitting on another slice** (T12): a USB slice was keyed for 2 s in mid-over,
+  with almost no RF. In 3 of 3, decoded audio was back within about 0.1 s of the unkey.
+- **Decoded speech came out over TCI** (§10.29). Nobody has judged how it sounds.
+
+**Open: a false sync after the end of an over.** After 3 of the 11 detected ends, AetherSDR synced again about
+0.3 to 0.5 s later, for about 1.6 s. In the two cases with recorded audio, it played sound at speech level.
+The reference decoder does the same on one raw recording, in 2 of 80 runs at a tenth of the level and 0 of
+80 at full level. So the vendored library can do it without our code. The cause is not known.
 
 ## 11. Fidelity and licensing
 
@@ -2185,8 +2227,11 @@ changes, and it is not evidence for or against a build change.
 
 **Owed before the PR leaves draft:**
 
-1. **On-air interop with freedv-gui 3.0.0**, the part still open: the far end detecting our
-   end-of-over. Voice and callsign are done both ways (§10.23, §10.25).
+1. **Interop with freedv-gui 3.0.0.** Voice and callsign are done both ways on the air (§10.23, §10.25),
+   and each end detects the other's end-of-over, on the bench (§10.32). Still open from that test:
+   - **the short silences in our transmitted signal**, which cost the far end sync. To be fixed and
+     measured again with a second receiver;
+   - **the false sync after the end of an over**, which plays about 1.6 s of sound. Find the cause.
 2. **Done:** two clients on one radio, including one that joins, leaves or is killed during an over
    (§10.28). It found a fault that broke `RAD2` for both, now fixed (§9.7).
 3. **Done:** recalling a `RAD2` memory before registration (S2), tested for AetherSDR's own bank and
