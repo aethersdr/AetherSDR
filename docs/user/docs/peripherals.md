@@ -201,37 +201,49 @@ standby has been announced.
 
 The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.
 
-- It discovers devices on the LAN by UDP broadcast and connects to the first
-  one found. A device selector appears when there is more than one.
-- An **IP address** field and **Connect** reach a device that discovery cannot
-  see (remote, VPN). Remote devices usually need an access code; see
+- It connects to the first Antenna Genius discovered on the LAN. To choose
+  another, open the Antenna Genius page of [Setup](#setup) (add the device first
+  if it is not listed), disconnect, pick the unit under **Found on network** and
+  click **Connect**. To reach one that discovery cannot see (remote, VPN), enter
+  its address there. Remote devices usually need an access code; see
   [Access codes](#access-codes-auth).
-- By default, one four-column antenna grid is shown per port. It tracks the
-  RX selection and permits receive-only antennas; selecting an antenna also
-  updates TX when it has TX permission on the current band. Click the selected
-  antenna again to clear both selections for the session; that deselection is
-  not recalled when returning to the band.
-- Turn on **Split RX/TX** to add separate two-column RX and TX grids. This lets
-  a receive-only antenna stay selected while transmission uses a different,
-  transmit-permitted antenna. Click a selected antenna again to deselect only
-  that direction. A deselection in Split mode is recalled for that direction
-  and band.
+- The tiles at the top show, for ports **A** and **B**, what the port follows
+  (for example **FLEX**) and its band. The band tile turns red while the port
+  transmits, and shows **INHIBIT** when the device keeps the port from
+  transmitting, for example because both ports are on one band.
+- Below is a row per antenna. Click **A** or **B** beside a name to select that
+  antenna for the port. The name is green while Port A uses it, blue for Port B
+  and outlined in red while it transmits.
+- An antenna with no **Transmit** and no **Receive** band is hidden until you give
+  it one in [AG Setup](#setting-up-an-antenna-genius), unless a port is using it.
+- A dot under a button marks transmit: hollow if the antenna may transmit on the
+  port's band, filled if it is the port's transmit antenna.
+- By default a click sets the RX antenna, and also TX when the antenna has TX
+  permission on the current band. Click the selected antenna again to clear both
+  selections for the session; that deselection is not recalled when returning to
+  the band.
+- Turn on **Split RX/TX**, at the bottom, to halve each button: **RX** on the
+  left, **TX** on the right. This lets a receive-only antenna stay selected while
+  transmission uses a different, transmit-permitted antenna. Click a selected
+  half again to deselect only that direction. A deselection in Split mode is
+  recalled for that direction and band.
 - Port B is hidden on a single-port device.
 - A new TX antenna can be selected only when the port's band is known and the
   antenna is permitted for TX on that band. If the band is unknown, the
-  default grid changes RX without changing the current TX antenna.
+  default buttons change RX without changing the current TX antenna.
 - An antenna held by the other radio port is dimmed and cannot be selected.
   In split mode, antennas not permitted for the relevant direction on the
-  current band are disabled. The default grid dims antennas without RX
-  permission but leaves them clickable. RX and TX choices are recalled
+  current band are disabled. The default buttons dim antennas without RX
+  permission but stay clickable. RX and TX choices are recalled
   independently per band.
-- Antenna changes are refused while the port reports `tx=1`; the status line
+- Antenna changes are refused while the port reports `tx=1`; a status line
   briefly displays **Antenna can't change while transmitting.**
 - If initial antenna or port status is incomplete, the applet retries and
   skips the initial recall. It retries up to three times, five seconds apart;
   after that, the status line asks you to reconnect. Until port status arrives,
   selections that cannot be checked against the other port are blocked.
-- **AUTO** per port turns the device's own auto mode on or off for that port.
+- Click a port's top tile to turn the device's detection of that port's band
+  source on or off. The tile shows **AUTO** while it is on.
 - Screen readers can identify the antenna controls by port. While the applet
   is visible, connection changes, connection errors and changes to a port's
   band or selected antenna are announced.
@@ -242,6 +254,39 @@ the applet's antenna order, skips disabled buttons and wraps. In **Split RX/TX**
 the selection and cycle shortcuts change RX only. Pressing a shortcut for
 the current antenna keeps it selected. Port B shortcuts require a two-port
 device. All of these shortcuts ship without bindings.
+
+## Setting up an Antenna Genius
+
+**AG Setup…** on the Antenna Genius page of **Settings → Radio Setup... →
+Peripherals** edits the settings stored in the device. The gear in the title bar
+of the Antenna Genius applet, left of the pop-out button, opens the same window.
+Both work while the Antenna Genius is connected, and the window stays open beside
+the main one.
+
+- **Antennas** — names, and the bands each antenna may use for **Transmit**,
+  **Receive** and **In-band**. An antenna with no transmit permission on a band
+  cannot be selected for transmit there.
+- **Bands** — band names and edges, used when a FlexRadio is the band source.
+- **Radio Ports** — each port's band source, and the FlexRadio, antenna
+  connector and PTT source it follows.
+- **Outputs** — output groups and outputs, for an Antenna Genius with an output
+  module.
+- **Device** — name, stacking and network settings.
+- **Advanced** — band protection, in-band port, reboot and factory reset. Band
+  protection inhibits the second port when both are on one band. Turn it off for
+  diversity reception, and back on for SO2R.
+
+**Apply** sends only what changed, then reads the settings back and names any the
+device did not keep. Settings cannot change while a port is transmitting: if one
+starts during Apply, the remaining changes are not sent. A network change goes
+last, once the others are read back. If you close the window during Apply, it
+closes when Apply is done, or stays open to show a problem.
+
+After you change the remote access code, enter the new code on the Peripherals
+page too, or the next remote connection is refused.
+
+Firmware upgrades, settings files and the utility's keyboard shortcuts for
+antennas stay in the 4O3A Windows utility.
 
 ## Reference
 
@@ -291,10 +336,20 @@ live only in the OS keychain. See [Settings and Backups](./settings-and-backups.
 - A PGXL reached directly over the internet accepts its access code, shows Connected, then drops straight away ([#6222](https://github.com/aethersdr/AetherSDR/issues/6222)).
 - TUNE can fail on a remote FLEX-8600 while the Genius peripherals are connected in AetherSDR ([#6001](https://github.com/aethersdr/AetherSDR/issues/6001)).
 - MEffA is not restored when AetherSDR starts; turn it on again each session ([#5956](https://github.com/aethersdr/AetherSDR/issues/5956)).
-- The Antenna Genius applet's own **Connect** always uses port 9007 and ignores the port set in Peripherals ([#5997](https://github.com/aethersdr/AetherSDR/issues/5997)).
 - The Antenna Genius applet can show a band on Port A that the device did not report, taken from the active slice ([#6151](https://github.com/aethersdr/AetherSDR/issues/6151)).
 
 ## Troubleshooting
+
+### The tuner or the applet shows no antenna for transmit
+
+No antenna is permitted for transmit on the current band, or the port follows no
+radio.
+
+1. Open **AG Setup…** (see
+   [Setting up an Antenna Genius](#setting-up-an-antenna-genius)).
+2. On **Antennas**, allow **Transmit** and **Receive** for the band.
+3. On **Radio Ports**, choose the FlexRadio and its antenna connector.
+4. Click **Apply**.
 
 ### A device shows "Authorization blocked"
 

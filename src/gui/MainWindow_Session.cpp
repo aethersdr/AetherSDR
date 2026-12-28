@@ -9,6 +9,7 @@
 #ifdef AETHER_ENABLE_RADE_V2
 #include "core/RadeV2Controller.h"
 #endif
+#include "models/CquamModel.h"
 #include "models/AntennaAnalyzerModel.h"
 
 #include "MeterApplet.h"
@@ -1202,6 +1203,8 @@ void MainWindow::wireDiscovery()
 
 void MainWindow::disconnectFromRadioByUser()
 {
+    // Restore the operator's slice mute while the radio can still be told.
+    m_cquam->deactivate();
     m_connPanel->cancelConnectionAttempt();
     beginExplicitRadioChoice();
     m_pendingWanRadio = {};
@@ -1749,6 +1752,8 @@ void MainWindow::wireRadioModel()
             this, &MainWindow::noteBandRecallForPan);
     connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
             this, &MainWindow::prepareKiwiSdrBandRecallForPan);
+    connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
+            m_cquam.get(), &CquamModel::endForBandRecall);
     // A typed tune waiting for this band write starts its wait here (#7664).
     // If no slice is removed within the grace, the radio did not rebuild it.
     connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,

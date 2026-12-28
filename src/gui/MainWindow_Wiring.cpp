@@ -7,6 +7,7 @@
 #ifdef AETHER_ENABLE_RADE_V2
 #include "core/RadeV2Controller.h"
 #endif
+#include "models/CquamModel.h"
 #include "core/ThemeManager.h"
 #include "ControlAvailabilityRegistry.h"
 #include "HGauge.h"
@@ -2965,6 +2966,10 @@ void MainWindow::onSliceRemoved(int id)
     if (m_adaptiveFilterEngine)
         m_adaptiveFilterEngine->resetSlice(id);
 
+    if (id == m_cquam->sliceId()) {
+        m_cquam->deactivate();
+    }
+
 #ifdef AETHER_ENABLE_RADE_V2
     // The RAD2 slice was closed out from under us.
     if (m_radeV2 && id == m_radeV2->sliceId())
@@ -4521,8 +4526,9 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     // routeRttyDecoderOutput() may already have selected this same applet,
     // and its unchanged-target fast path cannot restore a connection removed
     // by the bulk disconnect above. Every close must persist dismissal (#5353),
-    // every Mark and Shift choice must reach the slice (#7094, #6968), and every
-    // decoder choice and decoder setting must reach the decoder.
+    // every Mark and Shift choice must reach the slice (#7094, #6968), every
+    // decoder choice and decoder setting must reach the decoder, and Stop and
+    // Abort must reach the transmitter.
     connect(applet, &PanadapterApplet::rttyPanelCloseRequested,
             this, &MainWindow::onRttyPanelCloseRequested);
     connect(applet, &PanadapterApplet::rttyMarkHzChanged,
@@ -4535,6 +4541,13 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             this, &MainWindow::onRttyOptionsChanged);
     connect(applet, &PanadapterApplet::rttyModelActionRequested,
             this, &MainWindow::rttyRxModelAction);
+    connect(applet, &PanadapterApplet::rttyTxStartRequested, this, &MainWindow::onRttyTxStartRequested);
+    connect(applet, &PanadapterApplet::rttyTxStopRequested, this, &MainWindow::onRttyTxStopRequested);
+    connect(applet, &PanadapterApplet::rttyTxAbortRequested, this, &MainWindow::onRttyTxAbortRequested);
+    connect(applet, &PanadapterApplet::rttyTxTyped, this, &MainWindow::onRttyTxTyped);
+    connect(applet, &PanadapterApplet::rttyTxBackspace, this, &MainWindow::onRttyTxBackspace);
+    connect(applet, &PanadapterApplet::rttyTxTextReplaced, this, &MainWindow::onRttyTxTextReplaced);
+    connect(applet, &PanadapterApplet::rttyTxConfigChanged, this, &MainWindow::onRttyTxConfigChanged);
     // A callsign picked in the CW text becomes the DX call for CWX macros.
     connect(applet, &PanadapterApplet::cwCallsignPicked, this,
             [this](const QString& call) { m_radioModel.cwxModel().setDxCall(call); });
@@ -6948,6 +6961,10 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
     // to live on the VFO DSP grid; they were removed from there in
     // favour of the spectrum overlay menu and the AetherDSP applet, so
     // the per-VFO connect block that handled them is gone.
+
+    connect(w, &VfoWidget::cquamToggled, this, [this](bool on, int sliceId) {
+        m_cquam->setForSlice(sliceId, on);
+    });
 
     // WFM is toggled from the spectrum overlay DAX menu (wired in the per-pan
     // setup beside daxIqChannelChanged), not the flag — no connect here. (#3853)

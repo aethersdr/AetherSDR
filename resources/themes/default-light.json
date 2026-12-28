@@ -103,6 +103,11 @@
             "otherTx": {
               "background": "#ffffff"
             },
+            "applet": {
+              "glyph":          "#c8d8e8",
+              "glyph.hover":    "#ffffff",
+              "glyph.disabled": "#5ac8d8e8"
+            },
             "caption": {
               "glyph":       "{color.gray.100}",
               "glyph.hover": "{color.gray.50}",
@@ -383,7 +388,7 @@
             "success.border.checked":     "{color.green.500}",
             "warning.background.checked": "#f5e8d0",
             "warning.foreground.checked": "#8a5200",
-            "warning.border.checked":     "{color.amber.500}",
+            "warning.border.checked":     "#8a5200",
             "footer.warning.background.checked": "#2dffb84d",
             "footer.warning.background.hover":   "#46ffb84d",
             "footer.danger.background.checked":  "#2dff4d4d",

@@ -12,6 +12,7 @@
 #ifdef AETHER_ENABLE_RADE_V2
 #include "core/RadeV2Controller.h"
 #endif
+#include "models/CquamModel.h"
 #include <utility>
 #include "core/AppActivity.h"
 #include "core/backends/AutoRfGainControl.h"
@@ -125,6 +126,7 @@
 #include "TciApplet.h"
 #include "DaxIqApplet.h"
 #include "AntennaGeniusApplet.h"
+#include "AntennaGeniusSetupDialog.h"
 #include "ShackSwitchApplet.h"
 #include "RadioSetupDialog.h"
 #include "MicInputLevelController.h"
@@ -1226,6 +1228,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     m_audioThread->setObjectName("AudioEngine");
     m_audio = new AudioEngine;  // no parent — will be moved to thread
+    wireCquam();   // before anything that can reach m_cquam
     m_audio->setRxBoost(
         AppSettings::instance().value("AudioBoost", "False").toString() == "True");
     m_audio->setRxOutputTrimDb(
@@ -1361,6 +1364,7 @@ MainWindow::MainWindow(QWidget* parent)
     m_outputRouter->addFollower(m_finalMonitor);
     m_outputRouter->addFollower(m_qsoRecorder);
     wireLocalVoiceKeyer();
+    wireRttyTransmit();
 
     // Wire the Quindar tone coordinator (#2262).  TransmitModel needs
     // the DSP module (to drive intro/outro phases) and a TX-mode
@@ -2132,6 +2136,19 @@ MainWindow::MainWindow(QWidget* parent)
     m_appletPanel->agApplet()->setModel(&m_antennaGenius);
     m_appletPanel->ssApplet()->setModel(&m_antennaGenius);
 
+    // Gear in the AG applet's title bar: the same window as Radio Setup's AG Setup….
+    QPushButton* const agSettings = m_appletPanel->agSettingsButton();
+    connect(agSettings, &QPushButton::clicked, this, [this]() {
+        AntennaGeniusSetupDialog::open(&m_antennaGenius, this);
+    });
+    const auto updateAgSettings = [this, agSettings]() {
+        AntennaGeniusSetupDialog::updateOpener(agSettings, m_antennaGenius.isConnected()
+            && !AntennaGeniusModel::isShackSwitch(m_antennaGenius.connectedDevice()));
+    };
+    connect(&m_antennaGenius, &AntennaGeniusModel::connected, this, updateAgSettings);
+    connect(&m_antennaGenius, &AntennaGeniusModel::disconnected, this, updateAgSettings);
+    updateAgSettings();
+
     connect(&m_antennaGenius, &AntennaGeniusModel::deviceDiscovered,
             this, [this](const AgDeviceInfo& info) {
         const bool isSS = AntennaGeniusModel::isShackSwitch(info);
@@ -2746,6 +2763,7 @@ MainWindow::~MainWindow()
         m_cwxLocalKeyer.reset();
     }
 
+    m_cquam->deactivate();
 #ifdef AETHER_ENABLE_RADE_V2
     if (m_radeV2) {
         m_radeV2->teardown();
@@ -4648,6 +4666,9 @@ void MainWindow::closeEvent(QCloseEvent* event)
     }
 
     m_discovery.stopListening();
+
+    // Before the socket closes, so C-QUAM's audio_mute restore reaches the radio.
+    m_cquam->deactivate();
 
 #ifdef AETHER_ENABLE_RADE_V2
     // Deactivate before disconnecting so `waveform remove` reaches the radio

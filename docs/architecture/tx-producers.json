@@ -7,6 +7,7 @@
     "Cwx",
     "Mox",
     "Navtex",
+    "Rtty",
     "Tune",
     "VoiceKeyer"
   ],
@@ -122,6 +123,23 @@
       "activities": []
     },
     {
+      "path": "src/core/RttyTxRoute.cpp",
+      "creates": [
+        "TxCoordinator::Producer::request",
+        "registerTxProducer"
+      ],
+      "calls": [
+        "captureDaxTxMedia",
+        "noteDaxTxInput",
+        "noteTxInputReleased",
+        "requestProducerPttOff",
+        "requestProducerPttOn"
+      ],
+      "activities": [
+        "Rtty"
+      ]
+    },
+    {
       "path": "src/core/SerialPortController.cpp",
       "creates": [
         "TxCoordinator::Producer::request",
@@ -189,7 +207,7 @@
         "CwKey",
         "CwPtt",
         "Mox",
-        "Navtex"
+        "Rtty"
       ]
     },
     {
@@ -356,7 +374,8 @@
       ],
       "activities": [
         "Atu",
-        "Cwx"
+        "Cwx",
+        "Rtty"
       ]
     },
     {
@@ -436,6 +455,7 @@
         "Atu",
         "Cwx",
         "Mox",
+        "Rtty",
         "Tune"
       ]
     },
@@ -447,6 +467,16 @@
       "calls": [],
       "activities": [
         "Mox"
+      ]
+    },
+    {
+      "path": "src/gui/PanadapterApplet.cpp",
+      "creates": [
+        "capture"
+      ],
+      "calls": [],
+      "activities": [
+        "Rtty"
       ]
     },
     {
@@ -574,6 +604,7 @@
         "CwPtt",
         "Cwx",
         "Mox",
+        "Rtty",
         "Tune"
       ]
     },
@@ -631,6 +662,7 @@
         "Cwx",
         "Mox",
         "Navtex",
+        "Rtty",
         "Tune",
         "VoiceKeyer"
       ]
@@ -673,6 +705,7 @@
         "Cwx",
         "Mox",
         "Navtex",
+        "Rtty",
         "Tune",
         "VoiceKeyer"
       ]
