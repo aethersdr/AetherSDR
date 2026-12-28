@@ -74,6 +74,7 @@
 #include "ProfileSwitcherApplet.h"
 #include "SMeterWidget.h"
 #include "TunerApplet.h"
+#include "TunerGeniusSetupDialog.h"
 #include "TxApplet.h"
 #include "core/PeripheralSettings.h"
 #include "models/MicrohamTrioRadioLink.h"
@@ -7365,11 +7366,13 @@ void MainWindow::wireMeters()
             }
             if (!ip.isEmpty() && !m_tgxlConn.isConnected()
                 && PeripheralSettings::autoConnect(QStringLiteral("tgxl"))) {
-                if (!m_tgxlConn.isConnecting() && !m_tgxlConn.isAuthBlocked()) {
+                if ((!m_tgxlConn.isConnecting() || m_tgxlConn.isRetryingElsewhere(ip, port))
+                    && !m_tgxlConn.isAuthBlocked()) {
                     m_tgxlConn.autoConnectToTgxl(ip, port);
                 }
             }
-        } else if (AppSettings::instance().value("TGXL_ManualIp", "").toString().trimmed().isEmpty()) {
+        } else if (AppSettings::instance().value("TGXL_ManualIp", "").toString().trimmed().isEmpty()
+                   && !m_tgxlConn.isRestartExpected()) { // a restarting tuner comes back
             m_tgxlConn.disconnect();
         }
     });
@@ -7488,6 +7491,17 @@ void MainWindow::wireMeters()
     connect(&m_tgxlConn, &TgxlConnection::connected, this, [this]() {
         m_appletPanel->tunerApplet()->setDirectFailureReason(QString());
     });
+    // Gear in the TGXL applet's title bar: the same window as Radio Setup's TGXL Setup….
+    QPushButton* const tgxlSettings = m_appletPanel->tgxlSettingsButton();
+    connect(tgxlSettings, &QPushButton::clicked, this, [this]() {
+        TunerGeniusSetupDialog::open(&m_tgxlConn, this);
+    });
+    const auto updateTgxlSettings = [this, tgxlSettings]() {
+        TunerGeniusSetupDialog::updateOpener(tgxlSettings, m_tgxlConn.isConnected());
+    };
+    connect(&m_tgxlConn, &TgxlConnection::connected, this, updateTgxlSettings);
+    connect(&m_tgxlConn, &TgxlConnection::disconnected, this, updateTgxlSettings);
+    updateTgxlSettings();
     // A saved manual address can go stale while the radio still reports the
     // device. When an automatic connect to it never reaches the device, try
     // the radio-reported address once, on the default port, as an alternate:
@@ -7568,7 +7582,8 @@ void MainWindow::wireMeters()
             if (ip.isEmpty()) {
                 ip = tuner->tgxlIp();
             }
-            if (!ip.isEmpty() && !m_tgxlConn.isConnecting() && !m_tgxlConn.isAuthBlocked()
+            if (!ip.isEmpty() && !m_tgxlConn.isAuthBlocked()
+                && (!m_tgxlConn.isConnecting() || m_tgxlConn.isRetryingElsewhere(ip, port))
                 && PeripheralSettings::autoConnect(QStringLiteral("tgxl"))) {
                 m_tgxlConn.autoConnectToTgxl(ip, port);
             }

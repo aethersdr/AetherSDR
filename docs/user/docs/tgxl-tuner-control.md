@@ -137,6 +137,47 @@ keys. A port shows its source only while it has a live reading.
 The **SWR** meter has the same flat dark track as **PWR**. Color in the bar
 shows the reported SWR.
 
+## Setting up a TGXL
+
+The gear in the title bar of the TGXL applet, left of the pop-out button, edits
+the settings stored in the tuner. **TGXL Setup…** on the Tuner Genius XL page of
+**Settings → Radio Setup... → Peripherals** opens the same window. Both need the
+direct connection, and the window stays open beside the main one.
+
+- **FlexRadio** — for each port, the FlexRadio it follows, the antenna connector
+  its cable is plugged into, and the PTT source. 4O3A recommends **LAN** for a
+  FlexRadio.
+- **CAT / CI-V** — for each port, the type, baud rate, format and CI-V address of
+  a radio that is not a FlexRadio. CAT and CI-V take priority over a FlexRadio on
+  the same port.
+- **Links** — the Antenna Genius whose antennas the tuner follows, the Power Genius
+  it takes the band from, and a LAN device for each port. The lists show what the
+  tuner finds on its own network. A port uses the band from a Power Genius only when
+  it has no other source.
+- **Bands** — the minimal SWR the tuner aims for, and a frequency range in kHz where
+  it does not tune. There is a row for each band and port or, with an Antenna Genius
+  link, for each band and antenna. Apply a change to that link before you change the
+  bands. If the list is empty, apply another setting first: the tuner lists its bands
+  once settings have been saved to it.
+- **Device** — name, display brightness, when and how far the display dims, bypassing
+  the tuner while receiving, keying PTT OUT while tuning, network settings and the
+  remote access code.
+
+A 1x3 tuner has one radio port, so Port B is not shown.
+
+**Apply** sends only the groups of settings that changed, then saves them and reads
+everything back. Any setting the tuner did not keep is named. If the tuner refuses a
+change, or starts transmitting or tuning, **Apply** stops there. Changes it had already
+taken stay in use but are not saved, and may be lost when it is switched off. The window
+says so, and **Apply** can then save them. Enter the other changes again.
+
+A network change asks first, and may restart the tuner. If the tuner's address
+changes, enter the new one on the Peripherals page. After you change the remote access
+code, enter the new code there too, or the next remote connection is refused.
+
+Firmware upgrades stay in the 4O3A Windows utility. A factory reset is done at the
+tuner's front panel.
+
 ## Using manual relay control
 
 With the direct connection active, the C1, L and C2 bars (and the dials in the

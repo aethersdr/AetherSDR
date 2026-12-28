@@ -1,12 +1,8 @@
 #include "AntennaGeniusSetupDialog.h"
 
-#include "CanonDestructiveStyle.h"
-#include "CanonIndicators.h"
 #include "CanonMessageBox.h"
-#include "CanonScrollBarStyle.h"
-#include "CanonTableStyle.h"
 #include "FramelessResizer.h"
-#include "ModemChrome.h"
+#include "GeniusSetup.h"
 #include "core/ThemeManager.h"
 #include "models/AntennaGeniusModel.h"
 
@@ -40,6 +36,9 @@
 
 namespace AetherSDR {
 
+using GeniusSetup::selectData;
+using GeniusSetup::shownName;
+
 namespace {
 
 constexpr int kBandSlots = 16;
@@ -47,46 +46,6 @@ constexpr int kFirstCustomBand = 12; // to 15; undefined until given a range
 constexpr int kFirstBandColumn = 1;
 constexpr int kDeviceNameLength = 16;
 constexpr const char* kSourceOff = "OFF"; // ours: auto=0 while the source is still AUTO
-
-constexpr const char* kSetupRules = R"(
-QTabWidget::pane {
-    background: {{color.canon.raised}};
-    border: 1px solid {{color.canon.line}};
-    border-radius: 10px;
-    top: -1px;
-}
-QTabBar::tab {
-    color: {{color.canon.muted}};
-    background: transparent;
-    border: none;
-    border-bottom: 2px solid transparent;
-    padding: 6px 12px;
-    font-weight: 600;
-}
-QTabBar::tab:hover { color: {{color.canon.ink}}; }
-QTabBar::tab:selected {
-    color: {{color.canon.cyan}};
-    border-bottom-color: {{color.canon.cyan}};
-}
-QGroupBox {
-    background: {{color.canon.nested}};
-    border: 1px solid {{color.canon.line}};
-    border-radius: 8px;
-    margin-top: 14px;
-    padding-top: 6px;
-    font-weight: 700;
-}
-QGroupBox::title {
-    subcontrol-origin: margin;
-    left: 10px;
-    padding: 0 4px;
-    color: {{color.canon.cyan}};
-}
-QLineEdit { padding: 5px 10px; }
-QPushButton { padding: 6px 14px; }
-QTableWidget QLineEdit { border-radius: 0px; padding: 0px 6px; }
-QLabel[tone="warning"] { color: {{color.accent.warning}}; }
-)";
 
 QTableWidgetItem* textItem(const QString& text)
 {
@@ -113,11 +72,6 @@ QString cellFlag(const QTableWidget* table, int row, int column)
 {
     const QTableWidgetItem* item = table->item(row, column);
     return item && item->checkState() == Qt::Checked ? QStringLiteral("1") : QStringLiteral("0");
-}
-
-QString shownName(QString name)
-{
-    return name.replace(QLatin1Char('_'), QLatin1Char(' '));
 }
 
 QString maskText(quint16 mask)
@@ -163,17 +117,6 @@ bool validBand(const QString& key, const AntennaGeniusSetupDialog::Fields& field
     };
     return id >= 0 && id < kBandSlots && key == keyFor(QStringLiteral("band"), id)
         && finite("freq_start") && finite("freq_stop");
-}
-
-// Select a value, adding it if the device reported one the list lacks.
-void selectData(QComboBox* combo, const QString& value)
-{
-    int index = combo->findData(value);
-    if (index < 0) {
-        combo->addItem(value, value);
-        index = combo->count() - 1;
-    }
-    combo->setCurrentIndex(index);
 }
 
 // Same setting, allowing for how the device formats it.
@@ -238,13 +181,7 @@ AntennaGeniusSetupDialog::AntennaGeniusSetupDialog(AntennaGeniusModel* model, QW
     setMinimumSize(760, 560);
     resize(1040, 640);
     FramelessResizer::install(this);
-    applyCanonSheet(bodyWidget(), [] {
-        return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
-             + canonTableRules() + canonScrollBarRules()
-             + QString::fromLatin1(kSetupRules)
-             + canonItemCheckRules(QStringLiteral("QTableWidget"))
-             + canonDestructiveButtonRules();
-    });
+    applyCanonSheet(bodyWidget(), [] { return GeniusSetup::styleSheet(); });
 
     auto* root = new QVBoxLayout(bodyWidget());
     root->setContentsMargins(14, 12, 14, 14);
@@ -373,16 +310,7 @@ QString AntennaGeniusSetupDialog::setCommand(const QString& key, const Fields& c
 
 QString AntennaGeniusSetupDialog::deviceName(const QString& text)
 {
-    QString name;
-    const QString simplified = text.normalized(QString::NormalizationForm_C).simplified();
-    for (const QChar c : simplified) {
-        if (c == QLatin1Char(' ')) {
-            name.append(QLatin1Char('_'));
-        } else if (AntennaGeniusSettingsFile::isNameCharacter(c)) {
-            name.append(c);
-        }
-    }
-    return name;
+    return GeniusSetup::deviceName(text);
 }
 
 QString AntennaGeniusSetupDialog::errorText(int code)

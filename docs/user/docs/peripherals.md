@@ -345,6 +345,12 @@ permissions, bands, output groups and outputs.
 Before importing the first output groups into a device, click **Initialize
 Outputs…** on **Outputs**.
 
+## Setting up a TGXL
+
+**TGXL Setup…** on the Tuner Genius XL page edits the settings stored in the
+tuner while it is connected directly. See
+[Setting up a TGXL](./tgxl-tuner-control.md#setting-up-a-tgxl).
+
 ## Reference
 
 ### Device types and defaults
