@@ -7499,11 +7499,24 @@ void MainWindow::wireMeters()
         TunerGeniusSetupDialog::open(&m_tgxlConn, this);
     });
     const auto updateTgxlSettings = [this, tgxlSettings]() {
-        TunerGeniusSetupDialog::updateOpener(tgxlSettings, m_tgxlConn.isConnected());
+        TunerGeniusSetupDialog::updateOpener(tgxlSettings, m_tgxlConn.isConnected(),
+                                             m_appletPanel->tunerApplet()->hasRadioRelay());
     };
     connect(&m_tgxlConn, &TgxlConnection::connected, this, updateTgxlSettings);
     connect(&m_tgxlConn, &TgxlConnection::disconnected, this, updateTgxlSettings);
+    connect(m_appletPanel->tunerApplet(), &TunerApplet::radioRelayChanged, this, updateTgxlSettings);
     updateTgxlSettings();
+    // The light beside its title pulses when the tuner answers, or, through
+    // the radio, with the radio's own heartbeat.
+    connect(&m_tgxlConn, &TgxlConnection::statusUpdated, m_appletPanel->tunerApplet(),
+            [this]() { m_appletPanel->tunerApplet()->noteLinkActivity(true); });
+    connect(&m_radioModel, &RadioModel::pingReceived, m_appletPanel->tunerApplet(),
+            [this]() { m_appletPanel->tunerApplet()->noteLinkActivity(false); });
+    ContainerStatusLight* const tgxlLight = m_appletPanel->tgxlStatusLight();
+    tgxlLight->setBlinkEnabled(
+        AppSettings::instance().value("HeartbeatBlinkEnabled", "True").toString() == "True");
+    connect(m_titleBar, &TitleBar::blinkEnabledChanged, tgxlLight,
+            &ContainerStatusLight::setBlinkEnabled);
     // A saved manual address can go stale while the radio still reports the
     // device. When an automatic connect to it never reaches the device, try
     // the radio-reported address once, on the default port, as an alternate:

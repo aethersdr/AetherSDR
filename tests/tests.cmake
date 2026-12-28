@@ -8313,6 +8313,7 @@ add_test(NAME tgxl_direct_protocol_test COMMAND tgxl_direct_protocol_test)
 add_executable(tgxl_docked_parity_test
     tests/tgxl_docked_parity_test.cpp
     src/gui/TunerApplet.cpp
+    src/gui/containers/ContainerTitleBar.cpp
     src/gui/AccessoryPanelWidgets.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     src/models/TunerModel.cpp
@@ -8340,6 +8341,7 @@ set_tests_properties(tgxl_docked_parity_test PROPERTIES
 add_executable(tgxl_antenna_names_test
     tests/tgxl_antenna_names_test.cpp
     src/gui/TunerApplet.cpp
+    src/gui/containers/ContainerTitleBar.cpp
     src/gui/AccessoryPanelWidgets.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     src/models/TunerModel.cpp
@@ -8367,6 +8369,7 @@ set_tests_properties(tgxl_antenna_names_test PROPERTIES
 add_executable(tgxl_applet_ports_test
     tests/tgxl_applet_ports_test.cpp
     src/gui/TunerApplet.cpp
+    src/gui/containers/ContainerTitleBar.cpp
     src/gui/AccessoryPanelWidgets.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     src/models/TunerModel.cpp

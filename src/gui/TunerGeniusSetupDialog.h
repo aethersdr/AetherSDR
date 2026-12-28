@@ -28,7 +28,8 @@ class TgxlConnection;
 // The configuration stored in a 4O3A Tuner Genius XL: each port's FlexRadio
 // and CAT / CI-V source, links to other devices, band bypass, name, display,
 // receive bypass, tune PTT and network.
-// Non-modal, and needs the direct connection.
+// Non-modal. The tuner's settings need the direct connection; the applet's
+// power scale, on the Device page, does not.
 //
 // The window edits a copy of what the tuner reported. Apply sends only the
 // records that changed, one at a time, stops at the first refusal, then sends
@@ -43,9 +44,9 @@ public:
 
     // Raise the owner's setup window, creating it if none is open.
     static void open(TgxlConnection* tuner, QWidget* owner);
-    // Enable a button that opens the window while the tuner is connected
-    // directly, and say why if not.
-    static void updateOpener(QPushButton* button, bool connected);
+    // Enable a button that opens the window while the tuner is reached directly
+    // or through the radio, and say what it can do.
+    static void updateOpener(QPushButton* button, bool direct, bool relayed);
 
     using Fields = QMap<QString, QString>;
     // Keyed "setup", "ifconf", "flexradio 1", "catradio 2", and for a band row
@@ -157,6 +158,7 @@ private:
     bool m_populating{true};      // until the constructor has built every page
 
     QTabWidget* m_tabs{nullptr};
+    QList<QWidget*> m_tunerParts; // enabled only with the tuner's settings read
     QLabel* m_status{nullptr};
     QPushButton* m_apply{nullptr};
     QPushButton* m_reload{nullptr};

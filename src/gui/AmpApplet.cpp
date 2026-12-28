@@ -1694,7 +1694,9 @@ void AmpApplet::updateSourceIndicator()
         if (!m_directFailureReason.isEmpty()) {
             text.description += QStringLiteral(" ") + m_directFailureReason;
         }
-        m_statusLight->setSource(source, text);
+        // The applet stays up after the radio disconnects; that alone is no
+        // alarm, so the red light then holds steady.
+        m_statusLight->setSource(source, text, m_radioConnected);
     }
     // contentScale(), not m_appliedScale: a connection state change can arrive
     // before the next resize event updates the cached scale.

@@ -89,8 +89,8 @@ TGXL, PGXL, Antenna Genius and ShackSwitch each have a toggle, **on by
 default**:
 
 - **Connect directly when available** (TGXL, PGXL). Off, the device is
-  controlled through the radio's relay whenever the radio offers one, and its
-  applet shows `RADIO`. A live direct session carries on until it drops.
+  controlled through the radio's relay whenever the radio offers one, and the
+  light in its applet's title bar is yellow. A live direct session carries on until it drops.
 - **Connect automatically** (Antenna Genius, ShackSwitch). These have no
   relay, so off leaves the device offline until you click **Connect**.
 
@@ -173,7 +173,7 @@ amplifier. Hover over it for the same in words.
 |---|---|
 | Green, pulsing | Connected directly; it pulses as the amplifier answers |
 | Yellow, pulsing | Relayed through the radio; it pulses as the radio answers |
-| Red, blinking | The amplifier cannot be reached |
+| Red, blinking | The amplifier cannot be reached; steady while the radio is disconnected |
 
 A green or yellow light that stops pulsing means the replies have stopped.
 **View → Blink Status Indicator** turns the pulsing and blinking off here and in

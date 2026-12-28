@@ -1141,7 +1141,7 @@ void RadioSetupDialog::buildAuthNetworkDevice(PeripheralDeviceUi& ui, QWidget* s
             TunerGeniusSetupDialog::open(m_tgxl, parentWidget() ? parentWidget() : this);
         });
         ui.refreshExtra = [u, setup]() {
-            TunerGeniusSetupDialog::updateOpener(setup, u->isConnected());
+            TunerGeniusSetupDialog::updateOpener(setup, u->isConnected(), u->hasRadioRelay());
         };
     }
 

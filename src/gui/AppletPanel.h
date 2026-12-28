@@ -179,6 +179,7 @@ public:
     QPushButton* agSettingsButton()  { return m_agSettingsBtn; }
     ContainerStatusLight* agStatusLight() { return m_agStatusLight; }
     QPushButton* tgxlSettingsButton() { return m_tgxlSettingsBtn; }
+    ContainerStatusLight* tgxlStatusLight() { return m_tgxlStatusLight; }
     QPushButton* ampSettingsButton() { return m_ampSettingsBtn; }
     ContainerStatusLight* ampStatusLight() { return m_ampStatusLight; }
     ShackSwitchApplet*   ssApplet()  { return m_ssApplet; }
@@ -452,6 +453,7 @@ private:
     BandApplet*  m_bandApplet{nullptr};
     TunerApplet* m_tunerApplet{nullptr};
     QPushButton* m_tgxlSettingsBtn{nullptr};   // gear in the applet's title bar
+    ContainerStatusLight* m_tgxlStatusLight{nullptr};
     AmpApplet*   m_ampApplet{nullptr};
     DemoApplet*  m_demoApplet{nullptr};
     QPushButton* m_ampBtn{nullptr};
