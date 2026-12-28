@@ -145,7 +145,7 @@ private:
     quint64 m_link{0};            // changes whenever the tuner connects or disconnects
     bool m_writing{false};        // Apply is running
     bool m_sent{false};           // this Apply has sent a change
-    bool m_unsaved{false};        // a `save` was sent that the tuner refused or did not answer
+    bool m_unsaved{false};        // the tuner took changes and has not confirmed a `save`
     bool m_restartNeeded{false};  // the tuner said so when it took the network settings
     bool m_restarting{false};     // `save` was sent and the read-back is still to come
     bool m_closeWhenDone{false};

@@ -7366,7 +7366,8 @@ void MainWindow::wireMeters()
             }
             if (!ip.isEmpty() && !m_tgxlConn.isConnected()
                 && PeripheralSettings::autoConnect(QStringLiteral("tgxl"))) {
-                if (!m_tgxlConn.isConnecting() && !m_tgxlConn.isAuthBlocked()) {
+                if ((!m_tgxlConn.isConnecting() || m_tgxlConn.isRetryingElsewhere(ip))
+                    && !m_tgxlConn.isAuthBlocked()) {
                     m_tgxlConn.autoConnectToTgxl(ip, port);
                 }
             }
@@ -7581,7 +7582,8 @@ void MainWindow::wireMeters()
             if (ip.isEmpty()) {
                 ip = tuner->tgxlIp();
             }
-            if (!ip.isEmpty() && !m_tgxlConn.isConnecting() && !m_tgxlConn.isAuthBlocked()
+            if (!ip.isEmpty() && !m_tgxlConn.isAuthBlocked()
+                && (!m_tgxlConn.isConnecting() || m_tgxlConn.isRetryingElsewhere(ip))
                 && PeripheralSettings::autoConnect(QStringLiteral("tgxl"))) {
                 m_tgxlConn.autoConnectToTgxl(ip, port);
             }

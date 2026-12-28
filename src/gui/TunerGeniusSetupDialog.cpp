@@ -282,7 +282,7 @@ QString TunerGeniusSetupDialog::setCommand(const QString& key, const Fields& cur
 QString TunerGeniusSetupDialog::unsavedText()
 {
     return tr("The settings are not confirmed as saved, and may be lost when the tuner is switched off. "
-              "Click Apply to save again.");
+              "Click Apply to save them.");
 }
 
 QString TunerGeniusSetupDialog::errorText(int code)
@@ -472,6 +472,7 @@ void TunerGeniusSetupDialog::linkLost()
     m_busy = false;
     m_failed = false;
     const bool writing = std::exchange(m_writing, false);
+    m_unsaved = m_unsaved || (writing && m_sent);
     if (const Records late = std::exchange(m_unrestarted, {});
         !late.isEmpty() && !writing && m_tuner && m_tuner->isRestartExpected()) {
         m_restarting = true;
@@ -891,7 +892,9 @@ void TunerGeniusSetupDialog::populate()
         }
     }
 
-    m_name->setText(shownName(setup.value(QStringLiteral("nickname"))));
+    const QString name = shownName(setup.value(QStringLiteral("nickname")));
+    m_name->setMaxLength(std::max(kNameLength, static_cast<int>(name.size()))); // a longer one is not cut
+    m_name->setText(name);
     m_backlight->setValue(setup.value(QStringLiteral("backlight")).toInt());
     m_dimTimeout->setValue(dimMinutes(setup));
     m_dimLevel->setValue(setup.value(QStringLiteral("dimlevel")).toInt());
@@ -962,61 +965,80 @@ TunerGeniusSetupDialog::Records TunerGeniusSetupDialog::wantedRecords(QString* e
         }
         wanted.insert(QStringLiteral("setup"), fields);
     }
+    // What the tuner already has is not judged, so an odd value in it does not
+    // stop the other settings from being changed.
+    const auto put = [this, &wanted, &fail](const QString& key, const Fields& fields, const QString& problem) {
+        if (!problem.isEmpty() && !setCommand(key, m_device.value(key), fields).isEmpty()) {
+            fail(problem);
+        }
+        wanted.insert(key, fields);
+    };
+    const auto hasEmpty = [](const Fields& fields) {
+        return std::any_of(fields.cbegin(), fields.cend(), [](const QString& value) { return value.isEmpty(); });
+    };
     for (size_t index = 0; index < m_ports.size(); ++index) {
         const PortWidgets& port = m_ports[index];
         if (const QString key = portKey("flexradio", index); m_device.contains(key)) {
+            QString problem;
             Fields fields{{QStringLiteral("active"), flag(port.flexActive->isChecked())}};
             if (port.flexActive->isChecked()) {
                 const QString serial = port.radio->currentData().toString();
                 if (serial.isEmpty()) {
-                    fail(tr("Choose the FlexRadio on %1.").arg(portName(index)));
+                    problem = tr("Choose the FlexRadio on %1.").arg(portName(index));
                 }
                 fields.insert(QStringLiteral("serial"), serial);
                 fields.insert(QStringLiteral("antenna"), port.antenna->currentData().toString());
                 fields.insert(QStringLiteral("source"), port.ptt->currentData().toString());
+                if (problem.isEmpty() && hasEmpty(fields)) {
+                    problem = tr("Choose the antenna and PTT source on %1.").arg(portName(index));
+                }
             }
-            wanted.insert(key, fields);
+            put(key, fields, problem);
         }
         if (const QString key = portKey("catradio", index); m_device.contains(key)) {
+            QString problem;
             Fields fields{{QStringLiteral("active"), flag(port.catActive->isChecked())}};
             if (port.catActive->isChecked()) {
                 const QString type = port.type->currentData().toString();
-                if (type == QLatin1String("None")) {
-                    fail(tr("Choose the radio type on %1.").arg(portName(index)));
-                }
                 fields.insert(QStringLiteral("type"), type);
                 fields.insert(QStringLiteral("baud"), port.baud->currentData().toString());
                 fields.insert(QStringLiteral("control"), port.control->currentData().toString());
+                if (type.isEmpty() || type == QLatin1String("None")) {
+                    problem = tr("Choose the radio type on %1.").arg(portName(index));
+                } else if (hasEmpty(fields)) {
+                    problem = tr("Choose the baud rate and format on %1.").arg(portName(index));
+                }
                 if (type == QLatin1String("ICOM")) {
                     static const QRegularExpression hex(QStringLiteral("^[0-9A-Fa-f]{1,2}$"));
-                    if (!hex.match(port.civ->text()).hasMatch()) {
-                        fail(tr("The CI-V address on %1 must be a hexadecimal number from 00 to FF.")
-                                 .arg(portName(index)));
+                    if (problem.isEmpty() && !hex.match(port.civ->text()).hasMatch()) {
+                        problem = tr("The CI-V address on %1 must be a hexadecimal number from 00 to FF.")
+                                      .arg(portName(index));
                     }
                     const QString stored = m_device.value(key).value(QStringLiteral("civ"));
                     fields.insert(QStringLiteral("civ"),
                                   sameCiv(stored, port.civ->text()) ? stored : port.civ->text());
                 }
             }
-            wanted.insert(key, fields);
+            put(key, fields, problem);
         }
     }
-    const auto link = [this, &wanted, &fail](const QString& key, const QCheckBox* active,
-                                             const QComboBox* device, const QString& problem) {
+    const auto link = [this, &put](const QString& key, const QCheckBox* active,
+                                             const QComboBox* device, const QString& missing) {
         if (!m_device.contains(key)) {
             return;
         }
         // The whole record goes back, `bind` of a Power Genius unchanged.
+        QString problem;
         Fields fields = m_device.value(key);
         fields.insert(QStringLiteral("active"), flag(active->isChecked()));
         if (active->isChecked()) {
             const QString serial = device->currentData().toString();
             if (serial.isEmpty()) {
-                fail(problem);
+                problem = missing;
             }
             fields.insert(QStringLiteral("serial"), serial);
         }
-        wanted.insert(key, fields);
+        put(key, fields, problem);
     };
     link(QStringLiteral("ag"), m_agActive, m_agDevice, tr("Choose the Antenna Genius."));
     link(QStringLiteral("pgxl"), m_pgxlActive, m_pgxlDevice, tr("Choose the Power Genius."));
@@ -1026,6 +1048,7 @@ TunerGeniusSetupDialog::Records TunerGeniusSetupDialog::wantedRecords(QString* e
     }
     addWantedBands(wanted, error);
     if (const Fields stored = m_device.value(QStringLiteral("ifconf")); !stored.isEmpty()) {
+        QString problem;
         Fields fields = stored;
         fields.insert(QStringLiteral("dhcp"), flag(m_dhcp->isChecked()));
         if (!m_dhcp->isChecked()) {
@@ -1035,13 +1058,14 @@ TunerGeniusSetupDialog::Records TunerGeniusSetupDialog::wantedRecords(QString* e
                 const QString text = line->text().trimmed();
                 const QHostAddress parsed(text);
                 // Qt also reads short forms: "192.0.2" would become 192.0.0.2.
-                if (parsed.protocol() != QAbstractSocket::IPv4Protocol || parsed.toString() != text) {
-                    fail(tr("%1 is not a valid IPv4 address.").arg(line->accessibleName()));
+                if (problem.isEmpty()
+                    && (parsed.protocol() != QAbstractSocket::IPv4Protocol || parsed.toString() != text)) {
+                    problem = tr("%1 is not a valid IPv4 address.").arg(line->accessibleName());
                 }
                 fields.insert(field, text);
             }
         }
-        wanted.insert(QStringLiteral("ifconf"), fields);
+        put(QStringLiteral("ifconf"), fields, problem);
     }
     return wanted;
 }
@@ -1089,7 +1113,7 @@ void TunerGeniusSetupDialog::addWantedBands(Records& wanted, QString* error) con
             continue;
         }
         edited = true;
-        if (swr < 1.0 || swr > kMaxMinimalSwr) {
+        if (fields.value(QStringLiteral("min_swr")) != storedSwr && (swr < 1.0 || swr > kMaxMinimalSwr)) {
             fail(tr("%1: the minimal SWR must be from 1.00 to %2.").arg(
                 recordName(key), QString::number(kMaxMinimalSwr, 'f', 2)));
         }
@@ -1292,6 +1316,7 @@ void TunerGeniusSetupDialog::finishWriting(const QString& problem)
     m_restarting = false;
     m_failed = true;
     m_busy = false;
+    m_unsaved = m_unsaved || m_sent;
     reload(m_sent ? problem + QLatin1Char(' ')
                         + tr("Changes already sent may stay in use until the tuner restarts.")
                   : problem);

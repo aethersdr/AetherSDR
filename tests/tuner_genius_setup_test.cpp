@@ -372,6 +372,12 @@ void testTransmit()
     f.apply();
     CHECK(f.waitFor("were not saved"));
     CHECK(f.tuner.writes.size() == 1 && !f.tuner.writes.contains("save"));
+    // The tuner uses that change, so it can still be saved.
+    f.tuner.onWrite = nullptr;
+    Access::line(f.link, "S9|status pttA=0 pttB=0 tuning=0");
+    CHECK(f.status().contains("not confirmed as saved") && f.canApply());
+    f.apply();
+    CHECK(f.waitFor("saved and read back") && f.tuner.writes.last() == "save");
 }
 
 void testKeyedBeforeOpening()

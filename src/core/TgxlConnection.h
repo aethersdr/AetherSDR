@@ -43,6 +43,13 @@ public:
     // The host reconnects aim at; an alternate attempt leaves it unchanged.
     QString reconnectHost() const { return m_lastHost; }
     quint16 reconnectPort() const { return m_lastPort; }
+    // The app is retrying, on its own, an address other than this one: the
+    // radio now reports the device elsewhere.
+    bool isRetryingElsewhere(const QString& host) const
+    {
+        return isConnecting() && m_lastAutomatic
+            && m_lastHost.trimmed().compare(host.trimmed(), Qt::CaseInsensitive) != 0;
+    }
     quint16 peerPort() const { return m_socket.peerPort(); }
 
     void connectToTgxl(const QString& host, quint16 port = 9010);
