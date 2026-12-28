@@ -68,7 +68,8 @@ struct AgPortStatus {
 //   Response: R<seq>|<hex_code>|<body>   (R<seq>|| ends a multi-line response)
 //   Status:   S0|<object> key=val ...     (async after `sub port all` / `sub relay`)
 // Commands used: antenna list, band list, port get <id>,
-// port set <id> rxant=<n> txant=<n>, sub port all, sub relay, ping (keep-alive).
+// port set <id> rxant=<n> txant=<n>, sub port all, sub relay, sub antenna,
+// ping (keep-alive).
 class AntennaGeniusModel : public QObject {
     Q_OBJECT
 
@@ -197,6 +198,8 @@ private:
     Q_INVOKABLE void beginAttempt(); // same reset used before a real TCP connect
     Q_INVOKABLE void beginAttemptAt(const QString& host, quint16 port);
     Q_INVOKABLE void onAuthTimeout();
+    void processAnnouncement(const QByteArray& datagram);
+    void pruneDiscoveredDevices();
     // Send a command, returns sequence number.
     int sendCommand(const QString& cmd);
 
@@ -245,6 +248,7 @@ private:
     // UDP discovery
     QUdpSocket* m_udpSocket{nullptr};
     QList<AgDeviceInfo> m_discoveredDevices;
+    QHash<QString, int> m_silentChecks;   // serial → checks since it announced itself
     QTimer* m_discoveryTimeout{nullptr};  // prune stale devices
     QTimer* m_retryTimer{nullptr};        // retry bind if port busy
 
@@ -266,7 +270,7 @@ private:
     QString m_userAuthEndpoint;
     bool m_authCloseReported{false};
     QTimer* m_authTimer{nullptr};
-    QString m_lineBuffer;
+    QByteArray m_lineBuffer;
 
     // Command sequencing
     int m_nextSeq{1};
@@ -336,6 +340,8 @@ private:
 
     // Keep-alive
     QTimer* m_keepAlive{nullptr};
+    int m_unansweredPings{0};    // pings sent since the last byte arrived
+    bool m_pingAnswered{false};  // on this connection
 
     // Auto-reconnect
     bool    m_autoReconnect{false};

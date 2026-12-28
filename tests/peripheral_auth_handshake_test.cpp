@@ -78,6 +78,20 @@ struct AntennaGeniusModelTestAccess {
     {
         model.m_portInitWatchdog->start(1);
     }
+    static void keepAlive(AntennaGeniusModel& model) { model.onKeepAlive(); }
+    static void announce(AntennaGeniusModel& model, const QByteArray& datagram)
+    {
+        model.processAnnouncement(datagram);
+    }
+    static void prune(AntennaGeniusModel& model, int checks)
+    {
+        for (int i = 0; i < checks; ++i) {
+            model.pruneDiscoveredDevices();
+        }
+    }
+    static void bytes(AntennaGeniusModel& model, const QByteArray& data) { model.processTcpBytes(data); }
+    static void setDevice(AntennaGeniusModel& model, const AgDeviceInfo& info) { model.m_device = info; }
+    static void greeted(AntennaGeniusModel& model) { model.m_gotPrologue = true; }
     static void setBand(AntennaGeniusModel& model, int portId, int band)
     {
         (portId == 1 ? model.m_portA : model.m_portB).band = band;
@@ -348,6 +362,152 @@ void prepareAg(AntennaGeniusModel& connection,
     CHECK(QMetaObject::invokeMethod(&connection, "beginAttemptAt", Qt::DirectConnection,
                                     Q_ARG(QString, host), Q_ARG(quint16, port)));
 }
+
+int sequenceOf(const QString& command)
+{
+    return command.section(QLatin1Char('|'), 0, 0).mid(1).toInt();
+}
+
+// Antenna Genius link and replies, through the injected command writer.
+void checkAgLink()
+{
+    using Access = AntennaGeniusModelTestAccess;
+    {
+        // The device sends "antenna reload" only to clients that subscribed.
+        AntennaGeniusModel model;
+        QStringList commands;
+        Access::captureAntennaCommands(model, commands);
+        Access::beginInit(model);
+        CHECK(commands.filter(QStringLiteral("|sub antenna\r\n")).size() == 1);
+        AntennaGeniusModel shackSwitch;
+        QStringList others;
+        Access::captureAntennaCommands(shackSwitch, others);
+        AgDeviceInfo info;
+        info.name = QStringLiteral("ShackSwitch");
+        Access::setDevice(shackSwitch, info);
+        Access::beginInit(shackSwitch);
+        CHECK(others.filter(QStringLiteral("sub antenna")).isEmpty() && others.size() == 6);
+    }
+    {
+        // Sequence numbers wrap; a ping that gets the antenna or band list's old
+        // number does not empty the list (#8033). A refused list does not either.
+        AntennaGeniusModel model;
+        QStringList commands;
+        Access::captureAntennaCommands(model, commands);
+        Access::greeted(model);
+        Access::beginInit(model);
+        const int antennas = sequenceOf(commands.at(0));
+        const int bands = sequenceOf(commands.at(1));
+        Access::response(model, antennas, 0, QStringLiteral("antenna 4 name=Vert tx=0020 rx=0020"));
+        Access::response(model, antennas, 0, QString());
+        Access::response(model, bands, 0, QStringLiteral("band 5 name=Twenty freq_start=14.0 freq_stop=14.35"));
+        Access::response(model, bands, 0, QString());
+        CHECK(model.antennaName(4) == QStringLiteral("Vert"));
+        int reused = 0;
+        for (int i = 0; i < 260; ++i) {
+            Access::keepAlive(model);
+            const int seq = sequenceOf(commands.constLast());
+            CHECK(commands.constLast().endsWith(QStringLiteral("|ping\r\n")));
+            reused += seq == antennas || seq == bands ? 1 : 0;
+            Access::bytes(model, "R" + QByteArray::number(seq) + "|0|\r\n");
+        }
+        CHECK(reused >= 2);
+        CHECK(model.antennaName(4) == QStringLiteral("Vert") && model.bandName(5) == QStringLiteral("Twenty"));
+        model.reloadConfiguration();
+        const int refusedBands = sequenceOf(commands.constLast());
+        const int refusedAntennas = sequenceOf(commands.at(commands.size() - 2));
+        Access::response(model, refusedAntennas, 0x10, QString());
+        Access::response(model, refusedBands, 0x10, QString());
+        CHECK(model.antennaName(4) == QStringLiteral("Vert") && model.bandName(5) == QStringLiteral("Twenty"));
+        CHECK(model.canTxOnBand(4, 5));
+
+        // A name split between two reads arrives whole.
+        model.reloadConfiguration();
+        const QByteArray seq = QByteArray::number(sequenceOf(commands.at(commands.size() - 2)));
+        const QByteArray line = "R" + seq + "|0|antenna 4 name=D\xC3\xADpolo tx=0020 rx=0020\r\nR" + seq + "|0|\r\n";
+        const qsizetype middle = line.indexOf('\xC3') + 1;
+        Access::bytes(model, line.first(middle));
+        Access::bytes(model, line.sliced(middle));
+        CHECK(model.antennaName(4) == QStringLiteral("D\u00edpolo"));
+    }
+    {
+        // A link that stops answering is closed and retried (#8032).
+        AntennaGeniusModel model;
+        QStringList commands;
+        Access::captureAntennaCommands(model, commands);
+        Access::greeted(model);
+        AgDeviceInfo info;
+        info.name = QStringLiteral("Antenna Genius");
+        info.ip = QHostAddress(QStringLiteral("192.0.2.10"));
+        Access::setDevice(model, info);
+        model.setAutoReconnect(true);
+        auto* retry = model.findChild<QTimer*>(QStringLiteral("agReconnectTimer"));
+        QSignalSpy lost(&model, &AntennaGeniusModel::disconnected);
+        QSignalSpy errors(&model, &AntennaGeniusModel::connectionError);
+        Access::keepAlive(model);
+        Access::keepAlive(model);
+        Access::bytes(model, "S0|relay tx=00 rx=00 state=00\r\n"); // anything heard counts
+        Access::keepAlive(model);
+        Access::keepAlive(model);
+        CHECK(model.isConnected() && lost.isEmpty() && commands.size() == 4);
+        Access::keepAlive(model);
+        CHECK(!model.isConnected() && lost.size() == 1 && errors.size() == 1);
+        CHECK(commands.size() == 4 && retry && retry->isActive());
+        if (retry) {
+            retry->stop(); // never connect to a synthetic peer
+        }
+
+        // A ShackSwitch is held to it only once it has answered a ping.
+        for (const bool answers : {false, true}) {
+            AntennaGeniusModel shackSwitch;
+            QStringList pings;
+            Access::captureAntennaCommands(shackSwitch, pings);
+            Access::greeted(shackSwitch);
+            info.name = QStringLiteral("ShackSwitch");
+            Access::setDevice(shackSwitch, info);
+            Access::keepAlive(shackSwitch);
+            if (answers) {
+                Access::bytes(shackSwitch, "R" + QByteArray::number(sequenceOf(pings.constLast())) + "|0|\r\n");
+            }
+            for (int i = 0; i < 4; ++i) {
+                Access::keepAlive(shackSwitch);
+            }
+            CHECK(shackSwitch.isConnected() == !answers);
+        }
+    }
+    {
+        // Devices that stop announcing themselves are forgotten after 30 s.
+        const QByteArray first = "AG ip=192.0.2.10 port=9007 v=4.1.19 serial=00-00-01 name=One ports=2 antennas=8";
+        const QByteArray second = "AG ip=192.0.2.11 port=9007 v=4.1.19 serial=00-00-02 name=Two ports=2 antennas=8";
+        const QByteArray other = "AG ip=192.0.2.12 port=9007 serial=00-00-03 name=ShackSwitch";
+        AntennaGeniusModel model;
+        QSignalSpy lost(&model, &AntennaGeniusModel::deviceLost);
+        QSignalSpy presence(&model, &AntennaGeniusModel::presenceChanged);
+        Access::announce(model, first);
+        Access::announce(model, second);
+        Access::prune(model, 6);
+        CHECK(model.discoveredDevices().size() == 2 && lost.isEmpty());
+        Access::announce(model, first);
+        Access::prune(model, 1);
+        CHECK(lost.size() == 1 && lost.at(0).at(0).toString() == QStringLiteral("00-00-02"));
+        CHECK(model.isPresent() && presence.size() == 1);
+        Access::prune(model, 6);
+        CHECK(!model.isPresent() && presence.size() == 2 && !presence.at(1).at(0).toBool());
+        Access::announce(model, first);
+        CHECK(model.isPresent() && presence.size() == 3);
+
+        // Not the one in use, nor a ShackSwitch.
+        QStringList commands;
+        Access::captureAntennaCommands(model, commands);
+        AgDeviceInfo info;
+        info.ip = QHostAddress(QStringLiteral("192.0.2.10"));
+        info.serial = QStringLiteral("manual-192.0.2.10");
+        Access::setDevice(model, info);
+        Access::announce(model, other);
+        Access::prune(model, 20);
+        CHECK(model.discoveredDevices().size() == 2);
+    }
+}
 }
 
 int main(int argc, char** argv)
@@ -358,6 +518,7 @@ int main(int argc, char** argv)
     }
     QCoreApplication app(argc, argv);
     AppSettings::instance().load();
+    checkAgLink();
     CHECK(peripheralAuthCommand(PeripheralAuthProtocol::Tgxl, QStringLiteral("sample"))
           == QByteArray("C1|auth sample\n")); // captured TGXL form
     CHECK(peripheralAuthCommand(PeripheralAuthProtocol::Pgxl, QStringLiteral("sample"))
@@ -513,7 +674,7 @@ int main(int argc, char** argv)
         AntennaGeniusModelTestAccess::retryInit(connection);
         const int commandCount = commands.size();
         AntennaGeniusModelTestAccess::retryInit(connection);
-        CHECK(commandCount == 15);
+        CHECK(commandCount == 16);
         CHECK(commands.size() == commandCount);
         CHECK(!warnings.isEmpty());
         CHECK(warnings.constLast().at(0).toString().contains(QStringLiteral("unavailable")));
@@ -567,7 +728,7 @@ int main(int argc, char** argv)
         AntennaGeniusModelTestAccess::captureAntennaCommands(connection, commands);
         QSignalSpy refusals(&connection, &AntennaGeniusModel::antennaSelectionRefused);
         AntennaGeniusModelTestAccess::beginInit(connection);
-        CHECK(commands.size() == 6);
+        CHECK(commands.size() == 7);
         const int antSeq = commands.at(0).section('|', 0, 0).mid(1).toInt();
         const int portASeq = commands.at(2).section('|', 0, 0).mid(1).toInt();
         const int portBSeq = commands.at(3).section('|', 0, 0).mid(1).toInt();
@@ -580,12 +741,12 @@ int main(int argc, char** argv)
         AntennaGeniusModelTestAccess::response(connection, portBSeq, 0,
             QStringLiteral("port 2 band=5 rxant=0 txant=0"));
         AntennaGeniusModelTestAccess::response(connection, portBSeq, 0, QString());
-        CHECK(commands.size() == 6);
+        CHECK(commands.size() == 7);
         CHECK(refusals.isEmpty());
         AntennaGeniusModelTestAccess::status(
             connection, QStringLiteral("port 1 band=5 rxant=1 txant=1 tx=0"));
-        CHECK(commands.size() == 7);
-        CHECK(commands.size() == 7
+        CHECK(commands.size() == 8);
+        CHECK(commands.size() == 8
               && commands.constLast().contains(QStringLiteral("port set 1 rxant=2 txant=2")));
         settings.remove(QStringLiteral("AntennaGenius"));
     }
@@ -660,19 +821,19 @@ int main(int argc, char** argv)
         CHECK(warnings.wait(100));
         CHECK(!warnings.isEmpty());
         CHECK(!warnings.constFirst().at(0).toString().isEmpty());
-        CHECK(commands.size() > 6);
-        const int retrySeq = commands.at(6).section('|', 0, 0).mid(1).toInt();
+        CHECK(commands.size() > 7);
+        const int retrySeq = commands.at(7).section('|', 0, 0).mid(1).toInt();
         connection.selectAntenna(1, 2);
-        CHECK(commands.size() == 8);
+        CHECK(commands.size() == 9);
         CHECK(commands.constLast().contains(QStringLiteral("rxant=2 txant=1")));
         AntennaGeniusModelTestAccess::status(connection, 1, 5, 2, 1);
         AntennaGeniusModelTestAccess::response(connection, retrySeq, 0,
             QStringLiteral("antenna 2 name=Both tx=0020 rx=0020"));
         AntennaGeniusModelTestAccess::response(connection, retrySeq, 0, QString());
-        CHECK(commands.size() == 8); // A late list does not trigger a recall.
+        CHECK(commands.size() == 9); // A late list does not trigger a recall.
         CHECK(warnings.constLast().at(0).toString().isEmpty());
         connection.selectAntenna(1, 2);
-        CHECK(commands.size() == 9);
+        CHECK(commands.size() == 10);
         CHECK(commands.constLast().contains(QStringLiteral("rxant=2 txant=2")));
         AntennaGeniusModelTestAccess::status(connection, QStringLiteral("port 1 tx=1"));
         CHECK(connection.portA().transmitting);
@@ -699,21 +860,21 @@ int main(int argc, char** argv)
         AntennaGeniusModelTestAccess::response(connection, portASeq, 0, QString());
         AntennaGeniusModelTestAccess::response(connection, portBSeq, 1, QStringLiteral("error"));
         AntennaGeniusModelTestAccess::retryInit(connection);
-        CHECK(commands.size() == 7);
+        CHECK(commands.size() == 8);
         AntennaGeniusModelTestAccess::status(connection, QStringLiteral("port 2 tx=1"));
         CHECK(connection.portB().transmitting);
         connection.selectAntenna(1, 2);
-        CHECK(commands.size() == 7); // Other port is unknown.
+        CHECK(commands.size() == 8); // Other port is unknown.
         CHECK(!warnings.isEmpty());
         CHECK(warnings.constLast().at(0).toString().contains(QStringLiteral("limited")));
         connection.selectRxAntenna(1, 0);
-        CHECK(commands.size() == 8); // Clearing is still possible.
+        CHECK(commands.size() == 9); // Clearing is still possible.
         CHECK(commands.constLast().contains(QStringLiteral("rxant=0 txant=1")));
         AntennaGeniusModelTestAccess::status(connection, 2, 5, 0, 0);
-        CHECK(commands.size() == 8); // A late status does not trigger a recall.
+        CHECK(commands.size() == 9); // A late status does not trigger a recall.
         CHECK(warnings.constLast().at(0).toString().isEmpty());
         connection.selectAntenna(1, 2);
-        CHECK(commands.size() == 9);
+        CHECK(commands.size() == 10);
         CHECK(commands.constLast().contains(QStringLiteral("rxant=2 txant=2")));
         settings.remove(QStringLiteral("AntennaGenius"));
     }
@@ -738,7 +899,7 @@ int main(int argc, char** argv)
         QStringList commands;
         AntennaGeniusModelTestAccess::captureAntennaCommands(connection, commands);
         AntennaGeniusModelTestAccess::beginInit(connection);
-        CHECK(commands.size() == 6);
+        CHECK(commands.size() == 7);
         const int antSeq = commands.at(0).section('|', 0, 0).mid(1).toInt();
         const int portASeq = commands.at(2).section('|', 0, 0).mid(1).toInt();
         const int portBSeq = commands.at(3).section('|', 0, 0).mid(1).toInt();
@@ -748,13 +909,13 @@ int main(int argc, char** argv)
         AntennaGeniusModelTestAccess::response(connection, portASeq, 0,
             QStringLiteral("port 1 band=5 rxant=1 txant=1"));
         AntennaGeniusModelTestAccess::response(connection, portASeq, 0, QString());
-        CHECK(commands.size() == 6);
+        CHECK(commands.size() == 7);
         connection.selectAntenna(1, 2);
-        CHECK(commands.size() == 6);
+        CHECK(commands.size() == 7);
         AntennaGeniusModelTestAccess::response(connection, portBSeq, 0,
             QStringLiteral("port 2 band=5 rxant=0 txant=2"));
         AntennaGeniusModelTestAccess::response(connection, portBSeq, 0, QString());
-        CHECK(commands.size() == 6); // Port B's TX antenna prevents the recall.
+        CHECK(commands.size() == 7); // Port B's TX antenna prevents the recall.
         settings.remove(QStringLiteral("AntennaGenius"));
     }
     checkReconnectSuppression<TgxlConnection>(QStringLiteral("tgxlReconnectTimer"),

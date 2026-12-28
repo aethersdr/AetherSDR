@@ -23,8 +23,12 @@ static constexpr quint16 kAgPort = 9007;
 static constexpr int kKeepAliveMs = 30000;
 static constexpr int kSelectionStatusTimeoutMs = 5000;
 static constexpr int kPortInitRetryMs = 5000;
-// Discovery timeout: remove device if no broadcast in 5 seconds.
-static constexpr int kDiscoveryTimeoutMs = 5000;
+// Pings in a row without a byte in return before the link counts as dead.
+static constexpr int kMaxUnansweredPings = 2;
+// A device announces itself every second. Forget one after 30 s of silence,
+// longer than the 20 s or so its documented reboot takes.
+static constexpr int kDiscoveryCheckMs = 5000;
+static constexpr int kMaxSilentChecks = 6;
 // Never evict a blocked target: churn must not replenish its retry budget.
 // At capacity, unknown targets stay blocked until a tracked budget is reset.
 static constexpr qsizetype kMaxAuthTargets = 128;
@@ -242,10 +246,10 @@ void AntennaGeniusModel::startDiscovery()
 
     // Timeout timer: prune devices that stop broadcasting.
     m_discoveryTimeout = new QTimer(this);
-    m_discoveryTimeout->setInterval(kDiscoveryTimeoutMs);
-    connect(m_discoveryTimeout, &QTimer::timeout, this, []() {
-        // In a full implementation we'd track last-seen timestamps.
-        // For now we rely on the device broadcasting every 1 s.
+    m_discoveryTimeout->setInterval(kDiscoveryCheckMs);
+    connect(m_discoveryTimeout, &QTimer::timeout, this, [this]() {
+        onDiscoveryDatagram(); // what is already waiting counts as heard
+        pruneDiscoveredDevices();
     });
     m_discoveryTimeout->start();
 
@@ -269,72 +273,107 @@ void AntennaGeniusModel::stopDiscovery()
 void AntennaGeniusModel::onDiscoveryDatagram()
 {
     while (m_udpSocket && m_udpSocket->hasPendingDatagrams()) {
-        QNetworkDatagram dg = m_udpSocket->receiveDatagram();
-        QString data = QString::fromUtf8(dg.data()).trimmed();
+        processAnnouncement(m_udpSocket->receiveDatagram().data());
+    }
+}
 
-        // AG discovery messages start with "AG "
-        if (!data.startsWith("AG "))
-            continue;
-
-        // Parse: AG ip=192.168.1.39 port=9007 v=4.0.22 serial=9A-3A-DC name=Ranko_4O3A ...
-        auto kvs = parseKeyValues(data.mid(3));  // skip "AG "
-
-        AgDeviceInfo info;
-        info.ip       = QHostAddress(kvs.value("ip"));
-        info.port     = kvs.value("port", "9007").toUShort();
-        info.version  = kvs.value("v");
-        info.serial   = kvs.value("serial");
-        info.name     = kvs.value("name").replace('_', ' ');
-        info.radioPorts   = kvs.value("ports", "2").toInt();
-        info.antennaPorts = kvs.value("antennas", "8").toInt();
-        info.webPort      = kvs.value("webport", "0").toInt();
-        info.mode     = kvs.value("mode");
-
-        if (info.serial.isEmpty() || info.ip.isNull())
-            continue;
-
-        // Check if already known
-        bool found = false;
-        for (auto& d : m_discoveredDevices) {
-            if (d.serial == info.serial) {
-                d = info;  // refresh
-                found = true;
-                break;
-            }
+void AntennaGeniusModel::pruneDiscoveredDevices()
+{
+    // The device in use stays listed while it is connected or being retried.
+    // A ShackSwitch stays too: how often it announces itself is not documented.
+    const bool inUse = m_connected || isConnecting() || m_reconnectTimer->isActive();
+    bool removed = false;
+    const QList<AgDeviceInfo> devices = m_discoveredDevices;
+    for (const AgDeviceInfo& device : devices) {
+        const auto silent = m_silentChecks.find(device.serial);
+        if (silent == m_silentChecks.end()) {
+            continue; // listed by a connection, never announced
         }
-
-        if (!found) {
-            bool wasEmpty = m_discoveredDevices.isEmpty();
-            m_discoveredDevices.append(info);
-            qCDebug(lcTuner) << "AntennaGenius: discovered" << info.name
-                     << "at" << info.ip.toString() << "serial" << info.serial;
-            emit deviceDiscovered(info);
-            if (wasEmpty)
-                emit presenceChanged(true);
+        const bool current = device.serial == m_device.serial
+            || (!device.ip.isNull() && device.ip == m_device.ip);
+        if (isShackSwitch(device) || (inUse && current)) {
+            *silent = 0;
+        } else if (++*silent > kMaxSilentChecks) {
+            const QString serial = device.serial;
+            m_silentChecks.erase(silent);
+            m_discoveredDevices.removeIf([&serial](const AgDeviceInfo& d) { return d.serial == serial; });
+            qCInfo(lcTuner) << "AntennaGenius: a discovered device stopped announcing itself";
+            removed = true;
+            emit deviceLost(serial);
         }
+    }
+    if (removed && m_discoveredDevices.isEmpty()) {
+        emit presenceChanged(false);
+    }
+}
 
-        // Late enrichment: if a UDP beacon arrives after the prologue, update m_device
-        // with the full serial/webPort/antennaPorts now that we have them.
-        // Runs on every beacon so it works even if the device was already known.
-        if (m_connected &&
-            (m_device.serial.endsWith("-manual") || m_device.serial.startsWith("manual-")) &&
-            !m_device.ip.isNull() && m_device.ip == info.ip) {
-            // Only emit antennasChanged once — when the placeholder serial is
-            // first replaced by the real one. Emitting on every beacon caused
-            // rebuildAntennaButtons to run every ~1s, blanking the display during
-            // the brief window before the antenna list response arrived.
-            bool serialChanged = (m_device.serial != info.serial);
-            m_device.serial       = info.serial;
-            m_device.name         = info.name;
-            m_device.webPort      = info.webPort;
-            m_device.radioPorts   = info.radioPorts;
-            m_device.antennaPorts = info.antennaPorts;
-            // Re-evaluate Port B visibility from the beacon's authoritative
-            // radioPorts value, even if serial did not change.
-            emit deviceInfoChanged();
-            if (serialChanged)
-                emit antennasChanged();
+void AntennaGeniusModel::processAnnouncement(const QByteArray& datagram)
+{
+    const QString data = QString::fromUtf8(datagram).trimmed();
+
+    // AG discovery messages start with "AG "
+    if (!data.startsWith("AG "))
+        return;
+
+    // Parse: AG ip=192.168.1.39 port=9007 v=4.0.22 serial=9A-3A-DC name=Ranko_4O3A ...
+    auto kvs = parseKeyValues(data.mid(3));  // skip "AG "
+
+    AgDeviceInfo info;
+    info.ip       = QHostAddress(kvs.value("ip"));
+    info.port     = kvs.value("port", "9007").toUShort();
+    info.version  = kvs.value("v");
+    info.serial   = kvs.value("serial");
+    info.name     = kvs.value("name").replace('_', ' ');
+    info.radioPorts   = kvs.value("ports", "2").toInt();
+    info.antennaPorts = kvs.value("antennas", "8").toInt();
+    info.webPort      = kvs.value("webport", "0").toInt();
+    info.mode     = kvs.value("mode");
+
+    if (info.serial.isEmpty() || info.ip.isNull())
+        return;
+    m_silentChecks.insert(info.serial, 0);
+
+    // Check if already known
+    bool found = false;
+    for (auto& d : m_discoveredDevices) {
+        if (d.serial == info.serial) {
+            d = info;  // refresh
+            found = true;
+            break;
         }
+    }
+
+    if (!found) {
+        bool wasEmpty = m_discoveredDevices.isEmpty();
+        m_discoveredDevices.append(info);
+        qCDebug(lcTuner) << "AntennaGenius: discovered" << info.name
+                 << "at" << info.ip.toString() << "serial" << info.serial;
+        emit deviceDiscovered(info);
+        if (wasEmpty)
+            emit presenceChanged(true);
+    }
+
+    // Late enrichment: if a UDP beacon arrives after the prologue, update m_device
+    // with the full serial/webPort/antennaPorts now that we have them.
+    // Runs on every beacon so it works even if the device was already known.
+    if (m_connected &&
+        (m_device.serial.endsWith("-manual") || m_device.serial.startsWith("manual-")) &&
+        !m_device.ip.isNull() && m_device.ip == info.ip) {
+        // Only emit antennasChanged once — when the placeholder serial is
+        // first replaced by the real one. Emitting on every beacon caused
+        // rebuildAntennaButtons to run every ~1s, blanking the display during
+        // the brief window before the antenna list response arrived.
+        bool serialChanged = (m_device.serial != info.serial);
+        m_device.serial       = info.serial;
+        m_device.name         = info.name;
+        m_device.webPort      = info.webPort;
+        m_device.radioPorts   = info.radioPorts;
+        m_device.antennaPorts = info.antennaPorts;
+        // Re-evaluate Port B visibility from the beacon's authoritative
+        // radioPorts value, even if serial did not change.
+        emit deviceInfoChanged();
+        if (serialChanged)
+            emit antennasChanged();
     }
 }
 
@@ -615,17 +654,19 @@ void AntennaGeniusModel::onTcpReadyRead()
 
 void AntennaGeniusModel::processTcpBytes(const QByteArray& bytes)
 {
-    m_lineBuffer += QString::fromUtf8(bytes);
+    // Decode whole lines only: a read can end inside a character.
+    m_lineBuffer += bytes;
+    m_unansweredPings = 0;
 
     // Process complete lines (terminated by \r\n or \n).
-    int pos;
+    qsizetype pos;
     while ((pos = m_lineBuffer.indexOf('\n')) >= 0) {
         if (pos > kMaxPeripheralLineLength) {
             m_lineBuffer.clear();
             failAuthentication("Antenna Genius protocol line exceeded limit", !m_connected);
             return;
         }
-        QString line = m_lineBuffer.left(pos).trimmed();
+        const QString line = QString::fromUtf8(m_lineBuffer.first(pos)).trimmed();
         m_lineBuffer.remove(0, pos + 1);
 
         if (line.isEmpty()) continue;
@@ -738,6 +779,8 @@ void AntennaGeniusModel::completePrologue()
     m_initialAntennasReady = false;
     m_initialStatusRetryCount = 0;
     m_initializationWarningActive = false;
+    m_unansweredPings = 0;
+    m_pingAnswered = false;
     m_connected = true;
     emit connected();
 
@@ -830,6 +873,13 @@ int AntennaGeniusModel::sendCommand(const QString& cmd)
 
     int seq = m_nextSeq++;
     if (m_nextSeq > 255) m_nextSeq = 1;
+    // The number is being reused: its reply no longer answers the request that
+    // had it before.
+    for (int* tracked : {&m_seqAntennaList, &m_seqBandList, &m_seqPortA, &m_seqPortB, &m_seqInfo}) {
+        if (*tracked == seq) {
+            *tracked = -1;
+        }
+    }
 
     QString line = QString("C%1|%2\r\n").arg(seq).arg(cmd);
     const QByteArray bytes = line.toUtf8();
@@ -978,7 +1028,10 @@ void AntennaGeniusModel::processResponse(int seq, int code, const QString& body)
                 emit portStatusChanged(portId);
             }
         }
-        if (pr.command.startsWith(QStringLiteral("port set "))) {
+        // A refused list says nothing about what the device holds: keep the
+        // last one. At startup the retry timer asks again.
+        if (pr.command.startsWith(QStringLiteral("port set "))
+            || seq == m_seqAntennaList || seq == m_seqBandList) {
             m_pending.remove(seq);
             return;
         }
@@ -995,6 +1048,9 @@ void AntennaGeniusModel::processResponse(int seq, int code, const QString& body)
         QStringList lines = pr.lines;
         QString cmd = pr.command;
         m_pending.remove(seq);
+        if (code == 0 && cmd == QLatin1String("ping")) {
+            m_pingAnswered = true;
+        }
 
         if (seq == m_seqInfo) {
             // info get's body is normally consumed inline in the accumulate
@@ -1231,6 +1287,10 @@ void AntennaGeniusModel::runInitSequence()
     m_seqPortB       = sendCommand("port get 2");
     m_seqSubPort     = sendCommand("sub port all");
     m_seqSubRelay    = sendCommand("sub relay");
+    // Without this the device does not send "antenna reload".
+    if (!isShackSwitch(m_device)) {
+        sendCommand("sub antenna");
+    }
     m_portInitWatchdog->start();
 
     // Start keep-alive timer.
@@ -1313,8 +1373,26 @@ bool AntennaGeniusModel::hasCompletePortStatus(const QString& line, int portId) 
 
 void AntennaGeniusModel::onKeepAlive()
 {
-    if (m_connected)
-        sendCommand("ping");
+    if (!m_connected) {
+        return;
+    }
+    // A half-open link raises no socket error. The API answers every ping; a
+    // ShackSwitch is only held to that once it has answered one.
+    if (m_unansweredPings >= kMaxUnansweredPings && (m_pingAnswered || !isShackSwitch(m_device))) {
+        qCWarning(lcTuner) << "AntennaGenius: no answer to" << m_unansweredPings
+                           << "pings, closing the connection";
+        if (m_tcpSocket) {
+            QObject::disconnect(m_tcpSocket, nullptr, this, nullptr);
+            m_tcpSocket->abort();
+            m_tcpSocket->deleteLater();
+            m_tcpSocket = nullptr;
+        }
+        onTcpDisconnected();
+        emit connectionError("The device stopped answering");
+        return;
+    }
+    ++m_unansweredPings;
+    sendCommand("ping");
 }
 
 // ── Commands ───────────────────────────────────────────────────────────────
