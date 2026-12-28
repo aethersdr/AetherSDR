@@ -151,6 +151,15 @@ public:
 
     // Let the device detect a port's band source, or stop it doing so.
     void setAutoMode(int portId, bool on);
+    // What steers a port's band: "AUTO", "FLEX", "BCD", "P2P" or "MANUAL",
+    // which keeps the band shown. Refused while the port transmits, or before
+    // its first status, because another band can mean another antenna.
+    void setBandSource(int portId, const QString& source);
+    // Steer a port by hand to a band, 0 for none; Port A then follows the
+    // radio's band. Refused as above.
+    void setManualBand(int portId, int bandId);
+    // The device has reported this port since connecting.
+    bool portStatusKnown(int portId) const;
 
     // Check if an antenna has TX or RX permission for a given band.
     bool canTxOnBand(int antennaId, int bandId) const;
@@ -248,7 +257,8 @@ private:
                            bool saveRx, bool saveTx, bool clearBandMemory = false);
     void recallBandAntennas(int portId, int bandId);
     bool antennaInUseByOtherPort(int portId, int antennaId) const;
-    bool refuseSelectionWhileTransmitting(int portId);
+    bool refuseSelectionWhileTransmitting(int portId, const QString& message = {});
+    bool refuseSteering(int portId, const QString& whileTransmitting);
     AgPortStatus selectionState(int portId) const;
     void finishInitialPortStatus();
     void retryInitialStatus();

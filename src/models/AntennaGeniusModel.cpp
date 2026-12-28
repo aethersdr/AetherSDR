@@ -1522,17 +1522,16 @@ bool AntennaGeniusModel::antennaInUseByOtherPort(int portId, int antennaId) cons
         || requested.rxAntenna == antennaId || requested.txAntenna == antennaId;
 }
 
-bool AntennaGeniusModel::refuseSelectionWhileTransmitting(int portId)
+bool AntennaGeniusModel::refuseSelectionWhileTransmitting(int portId, const QString& message)
 {
     if (!m_connected || (portId != 1 && portId != 2))
         return false;
     const auto& port = portId == 1 ? m_portA : m_portB;
     if (!port.transmitting)
         return false;
-    const QString message = tr("Antenna can't change while transmitting.");
-    qCWarning(lcTuner) << "AntennaGenius: antenna selection refused while port"
+    qCWarning(lcTuner) << "AntennaGenius: change refused while port"
                        << portId << "is transmitting";
-    emit antennaSelectionRefused(message);
+    emit antennaSelectionRefused(message.isEmpty() ? tr("Antenna can't change while transmitting.") : message);
     return true;
 }
 
@@ -1617,6 +1616,59 @@ void AntennaGeniusModel::setAutoMode(int portId, bool on)
     // The device refuses auto=1 without source=AUTO.
     const QString cmd = QStringLiteral("port set %1 %2")
         .arg(portId).arg(on ? QStringLiteral("auto=1 source=AUTO") : QStringLiteral("auto=0"));
+    qCDebug(lcTuner) << "AntennaGenius:" << cmd;
+    sendCommand(cmd);
+}
+
+bool AntennaGeniusModel::portStatusKnown(int portId) const
+{
+    return !m_initialStatusRequired || (portId == 1 ? m_initialPortAReady : m_initialPortBReady);
+}
+
+bool AntennaGeniusModel::refuseSteering(int portId, const QString& whileTransmitting)
+{
+    if (!m_connected || (portId != 1 && portId != 2)) {
+        return true;
+    }
+    // Until the device has reported the port, it could be transmitting.
+    if (!portStatusKnown(portId)) {
+        emit antennaSelectionRefused(tr("Port status not received yet. Try again in a moment."));
+        return true;
+    }
+    return refuseSelectionWhileTransmitting(portId, whileTransmitting);
+}
+
+void AntennaGeniusModel::setBandSource(int portId, const QString& source)
+{
+    if (refuseSteering(portId, tr("Band source can't change while transmitting."))) {
+        return;
+    }
+    if (source == QLatin1String("AUTO")) {
+        setAutoMode(portId, true);
+        return;
+    }
+    if (source == QLatin1String("MANUAL")) {
+        // Keep the band shown, which can be the radio's; None stays None. A
+        // radio band that Port B reports is Port B's: storing it for Port A too
+        // would put both ports on one band, and the device inhibits one.
+        const AgPortStatus& port = portId == 1 ? m_portA : m_portB;
+        const bool manual = !port.autoMode && port.source == QLatin1String("MANUAL");
+        const int band = effectiveBand(portId);
+        const bool otherPorts = port.band <= 0 && band == m_portB.band;
+        setManualBand(portId, manual || otherPorts ? port.band : band);
+        return;
+    }
+    const QString cmd = QStringLiteral("port set %1 auto=0 source=%2").arg(portId).arg(source);
+    qCDebug(lcTuner) << "AntennaGenius:" << cmd;
+    sendCommand(cmd);
+}
+
+void AntennaGeniusModel::setManualBand(int portId, int bandId)
+{
+    if (refuseSteering(portId, tr("Band can't change while transmitting."))) {
+        return;
+    }
+    const QString cmd = QStringLiteral("port set %1 auto=0 source=MANUAL band=%2").arg(portId).arg(bandId);
     qCDebug(lcTuner) << "AntennaGenius:" << cmd;
     sendCommand(cmd);
 }
