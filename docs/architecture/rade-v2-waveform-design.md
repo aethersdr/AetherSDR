@@ -2386,9 +2386,11 @@ changes, and it is not evidence for or against a build change.
        silent stretch, alone and with a second slice in `RAD2`, at the same level, and kept playing when
        that slice left `RAD2`.
      - **Not shown:** `RAD2` decoding a signal beside C-QUAM, because no `RAD2` station was on the air; and
-       stereo separation, because the AM station is mono (`audio_engine_rates_test` covers it). The app's
-       underrun counter rose by 11 while C-QUAM ran and by 0 in the other modes. The captures had no
-       silent stretch, and plain `main` was not compared.
+       stereo separation, because the AM station is mono (`audio_engine_rates_test` covers it).
+     - **Underruns when C-QUAM is switched on are not from this PR.** The app's counter rises by 8 and 10 on
+       plain `main` (`045bb866f`) and by 9 and 11 on the merged build, in two alternating runs of each, all
+       in about the first 0.5 s. In every other phase it did not rise, including a second slice entering
+       and leaving `RAD2`. The cause in #8048 was not traced.
 
    `AudioEngine::setRadeMode()` also keeps its V1 name, but `RAD2` uses it, to route the microphone.
 5. **Workflow changes.**
