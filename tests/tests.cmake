@@ -7956,6 +7956,7 @@ add_executable(s_meter_geometry_test
     tests/s_meter_geometry_test.cpp
     src/gui/AnalogMeterFaceTheme.cpp
     src/models/RadioSwrValidityFilter.cpp
+    src/gui/MultiScaleMeterFace.cpp
     src/gui/SMeterGeometry.cpp
     src/gui/SMeterWidget.cpp
     $<TARGET_OBJECTS:aether_test_theme_manager>

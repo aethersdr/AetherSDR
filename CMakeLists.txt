@@ -1636,7 +1636,9 @@ set(GUI_SOURCES
     src/gui/AdaptiveFilterControls.cpp
     src/gui/FilterPassbandWidget.cpp
     src/gui/AnalogMeterFaceTheme.cpp
+    src/gui/MultiScaleMeterFace.cpp
     src/gui/SMeterGeometry.cpp
+    src/gui/SMeterSettingsDialog.cpp
     src/gui/SMeterWidget.cpp
     src/gui/CrossNeedleMeterGeometry.cpp
     src/gui/CrossNeedleMeterWidget.cpp

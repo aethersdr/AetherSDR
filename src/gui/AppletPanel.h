@@ -3,6 +3,7 @@
 #include "core/AudioEngine.h"
 #include "core/backends/RadioCapabilities.h"
 #include "AppletRailMetrics.h"
+#include "VuMeterSettings.h"
 
 #include <QWidget>
 #include <QMap>
@@ -29,6 +30,7 @@ namespace AetherSDR {
 class SliceModel;
 class RxApplet;
 class BandApplet;
+class SMeterSettingsDialog;
 class SMeterWidget;
 class CrossNeedleMeterApplet;
 class CrossNeedleMeterWidget;
@@ -430,7 +432,7 @@ private:
     // workspace's open/closed choice is left alone.
     void setPresentationAvailable(const QString& id, bool available);
     void persistVuMeterSettings() const;
-    void showStandardMeterContextMenu(QWidget* source, const QPoint& position);
+    void openSMeterSettings();
     static const int kFavoriteCount = 5;
 
     ContainerManager* m_containerMgr{nullptr};
@@ -443,11 +445,8 @@ private:
     QPushButton*     m_vuBtn{nullptr};
     SMeterWidget*    m_sMeter{nullptr};
     CrossNeedleMeterApplet* m_crossNeedleApplet{nullptr};
-    int              m_vuTxSelect{0};
-    int              m_vuRxSelect{0};
-    bool             m_vuPeakHoldEnabled{false};
-    QString          m_vuPeakDecayRate{QStringLiteral("Medium")};
-    QString          m_vuFaceTheme{QStringLiteral("aether-default")};
+    VuMeterSettingsCodec::Snapshot m_vuSettings;
+    QPointer<SMeterSettingsDialog> m_sMeterSettings;
     RxApplet*    m_rxApplet{nullptr};
     BandApplet*  m_bandApplet{nullptr};
     TunerApplet* m_tunerApplet{nullptr};
