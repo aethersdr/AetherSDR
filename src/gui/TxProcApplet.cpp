@@ -317,8 +317,8 @@ TxProcApplet::TxProcApplet(QWidget* parent) : QWidget(parent)
     m_cfcPrecomp = makeSliderRow(root, tr("Pre-comp"), QStringLiteral("txProcCfcPrecomp"),
                                  tr("CFC pre-compression"), tr("0 to 16 dB"),
                                  0, static_cast<int>(S::kMaxCfcPrecompDb), &m_cfcPrecompValue);
-    m_cfcDelay = new QLabel(tr("Adds about 330 ms (calculated): the CFC works on a "
-                               "16384-sample window at 48 kHz."), this);
+    m_cfcDelay = new QLabel(tr("Adds about 75 ms (calculated): the CFC works on a "
+                               "4096-sample window at 48 kHz."), this);
     m_cfcDelay->setObjectName(QStringLiteral("txProcCfcDelay"));
     m_cfcDelay->setAccessibleName(m_cfcDelay->text());
     m_cfcDelay->setWordWrap(true);

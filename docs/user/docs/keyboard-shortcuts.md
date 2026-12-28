@@ -37,7 +37,7 @@ Close the editor with **Close**, the round button in its top-right corner, Esc, 
 
 The editor works one key at a time, so it is easiest for single-key bindings. Cleared bindings stay cleared after a restart.
 
-The keyboard map announces the two **WIN** keys as **Left Super** and **Right Super**. These names also appear in saved shortcuts and CSV files. If a WIN shortcut shows garbled text, assign it again. Windows can intercept the key before AetherSDR receives it.
+The keyboard map announces the two **WIN** keys as **Left Super** and **Right Super**. These names also appear in saved shortcuts and CSV files. If a WIN shortcut shows garbled text, assign it again. On Windows, a WIN key with a shortcut runs its action instead of opening the Start menu.
 
 ### Backing up and copying shortcuts
 
@@ -91,7 +91,7 @@ The editor lists many more actions that ship **unbound**. They are grouped by ca
 | Mode | USB, LSB, CW, CWL, AM, SAM, FM, NFM, DFM, DIGU, DIGL, RTTY; Mode Up / Down; RTTY Decoder |
 | Audio | Master Volume Up / Down (±5 from the level of the path you are hearing, auto-repeat), Master Mute, Mute All Slices, Squelch, Binaural RX |
 | AGC | AGC mode cycle, AGC-T up/down, RF Gain up/down |
-| DSP | NB, NR, ANF, APF, WNB, NR2, NR4, RN2, DFNR, NR Cycle, TNF global toggle; NB / NR / ANF / APF / WNB Level Up / Down |
+| DSP | NB, NR, NRL, NRS, RNN, NRF, ANF, APF, WNB, NR2, NR4, RN2, DFNR, NNR, MNR, BNR, NR Cycle, TNF global toggle; NB / NR / ANF / APF / WNB Level Up / Down |
 | Filter | Filter Widen / Narrow (±100 Hz, in the right direction for the mode), Filter Width 100 Hz / 250 Hz / 400 Hz / 3 kHz |
 | RIT/XIT | RIT and XIT toggles, RIT / XIT Offset Up / Down (10 Hz) |
 | CW | Speed ±5 WPM, iambic on/off and A/B, CW Keyer: Iambic A / Iambic B / Straight Key, break-in, sidetone, swap paddles, CWL offset, CW Decoder, Macro F1–F12 (the CWX macro in CW, the voice keyer slot in phone, as the F-keys do), Stop CWX / Macros, Show/Hide CWX Panel |

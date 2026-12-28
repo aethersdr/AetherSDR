@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013, 2014 Warren Pratt, NR0V
+Copyright (C) 2013, 2014, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,35 +20,109 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
 
-#define MAX_TAU			(0.002)		// maximum transition time, signal<->zero
-#define MAX_ADVTIME		(0.002)		// maximum deadtime (zero output) in advance of detected noise
+typedef struct _anb
+{
+	int run;
+	int buffsize;					// size of input/output buffer
+	double* in;						// input buffer
+	double* out;					// output buffer
+	int dline_size;					// length of delay line which is 'double dline[length][2]'
+	double *dline;					// pointer to delay line
+	double samplerate;				// samplerate, used to convert times into sample counts
+	double tau;						// transition time, signal<->zero
+	double hangtime;				// time to stay at zero after noise is no longer detected
+	double advtime;					// deadtime (zero output) in advance of detected noise
+	double backtau;					// time constant to average input signal magnitude
+	double threshold;				// triggers if (noise > threshold * average_signal_magnitude)
+    double *wave;                   // pointer to array holding transition waveform
+    int state;                      // state of the state machine
+    double avg;                     // average value of the signal magnitude
+    int dtime;                      // count when decreasing the signal magnitude
+    int htime;                      // count when hanging
+    int itime;                      // count when increasing the signal magnitude
+    int atime;                      // count at zero before the noise burst (advance count)
+    double coef;					// parameter in calculating transition waveform
+    int trans_count;                // number of samples to equal 'tau' time
+    int hang_count;                 // number of samples to equal 'hangtime' time
+    int adv_count;                  // number of samples to equal 'advtime' time
+    int in_idx;                     // ring buffer position into which new samples are inserted
+    int out_idx;                    // ring buffer position from which delayed samples are pulled
+    double power;					// level of increasing signal when a new decrease is started
+    int count;						// set each time a noise sample is detected, counts down
+    double backmult;				// multiplier for waveform averaging
+    double ombackmult;				// multiplier for waveform averaging
+	CRITICAL_SECTION cs_update;
+	int avg_ok;						// 0 until avg is seeded
+} anb, *ANB;
+
+#define MAX_TAU			(0.002)
+#define MAX_ADVTIME		(0.002)
 #define MAX_SAMPLERATE  (1536000)
 
-void initBlanker(ANB a)
+static int nb_count (double t, double rate, int max)
+{
+	double c = t * rate;
+	if (!(c > 0.0)) return 0;
+	if (c >= (double)max) return max;
+	return (int)c;
+}
+
+static void calcBlanker (ANB a)
 {
     int i;
-    a->trans_count = (int)(a->tau * a->samplerate);
+    a->trans_count = nb_count (a->tau, a->samplerate, (int)(MAX_SAMPLERATE * MAX_TAU));
     if (a->trans_count < 2) a->trans_count = 2;
-    a->hang_count = (int)(a->hangtime * a->samplerate);
-    a->adv_count = (int)(a->advtime * a->samplerate);
-    a->count = 0;
-    a->in_idx = a->trans_count + a->adv_count;
-    a->out_idx = 0;
+    a->hang_count = nb_count (a->hangtime, a->samplerate, 1 << 30);
+    a->adv_count = nb_count (a->advtime, a->samplerate, (int)(MAX_SAMPLERATE * MAX_ADVTIME));
     a->coef = PI / a->trans_count;
-    a->state = 0;
-    a->avg = 1.0;
-    a->power = 1.0;
     a->backmult = exp(-1.0 / (a->samplerate * a->backtau));
     a->ombackmult = 1.0 - a->backmult;
     for (i = 0; i <= a->trans_count; i++)
         a->wave[i] = 0.5 * cos(i * a->coef);
+}
+
+static void resetBlanker (ANB a)
+{
+    a->count = 0;
+    a->in_idx = a->trans_count + a->adv_count;
+    a->out_idx = 0;
+    a->state = 0;
+    a->power = 1.0;
+    a->htime = 0;
     memset(a->dline, 0, a->dline_size * sizeof(complex));
+}
+
+static void initBlanker(ANB a)
+{
+    calcBlanker (a);
+    resetBlanker (a);
+    a->avg = 1.0;
+    a->avg_ok = 0;
+}
+
+static void seedAvg (double* in, int size, double* avg, int* avg_ok)
+{
+	int i, n = 0;
+	double m = 0.0, t = 0.0;
+	for (i = 0; i < size; i++)
+		m += sqrt (in[2 * i + 0] * in[2 * i + 0] + in[2 * i + 1] * in[2 * i + 1]);
+	if (size > 0) m /= size;
+	for (i = 0; i < size; i++)
+	{
+		double mag = sqrt (in[2 * i + 0] * in[2 * i + 0] + in[2 * i + 1] * in[2 * i + 1]);
+		if (mag <= 3.0 * m) { t += mag; n++; }
+	}
+	if (n > 0 && t > 0.0)
+	{
+		*avg = t / n;
+		*avg_ok = 1;
+	}
 }
 
 PORT
@@ -68,21 +142,20 @@ ANB create_anb	(
 	ANB a;
 	a = (ANB) malloc0 (sizeof(anb));
 	a->run = run;
-	a->buffsize = buffsize;
+	a->buffsize = buffsize > 0 ? buffsize : 0;
 	a->in = in;
 	a->out = out;
-	a->samplerate = samplerate;
-	a->tau = tau;
-	a->hangtime = hangtime;
-	a->advtime = advtime;
-	a->backtau = backtau;
-	a->threshold = threshold;
+	a->samplerate = (isfinite (samplerate) && samplerate > 0.0) ? samplerate : 48000.0;
+	a->tau = isfinite (tau) ? tau : 0.0001;
+	a->hangtime = isfinite (hangtime) ? hangtime : 0.0001;
+	a->advtime = isfinite (advtime) ? advtime : 0.0001;
+	a->backtau = (isfinite (backtau) && backtau > 0.0) ? backtau : 0.05;
+	a->threshold = isfinite (threshold) ? threshold : 4.95;
 	a->wave = (double *) malloc0 (((int)(MAX_SAMPLERATE * MAX_TAU) + 1) * sizeof(double));
 	a->dline_size = (int)((MAX_TAU + MAX_ADVTIME) * MAX_SAMPLERATE) + 1;
 	a->dline = (double *) malloc0 (a->dline_size * sizeof(complex));
 	InitializeCriticalSectionAndSpinCount (&a->cs_update, 2500);
 	initBlanker(a);
-	a->legacy = (double *) malloc0 (2048 * sizeof (complex));														/////////////// legacy interface - remove
 	return a;
 }
 
@@ -90,7 +163,6 @@ PORT
 void destroy_anb (ANB a)
 { 
 	DeleteCriticalSection (&a->cs_update);
-	_aligned_free (a->legacy);																						/////////////// legacy interface - remove
 	_aligned_free (a->dline);
 	_aligned_free (a->wave);
 	_aligned_free (a);
@@ -110,9 +182,11 @@ void xanb (ANB a)
     double scale;
     double mag;
 	int i;
+	EnterCriticalSection (&a->cs_update);
     if (a->run)
 	{
-		EnterCriticalSection (&a->cs_update);
+		if (!a->avg_ok)
+			seedAvg (a->in, a->buffsize, &a->avg, &a->avg_ok);
 		for (i = 0; i < a->buffsize; i++)
 		{
 			mag = sqrt(a->in[2 * i + 0] * a->in[2 * i + 0] + a->in[2 * i + 1] * a->in[2 * i + 1]);
@@ -148,7 +222,10 @@ void xanb (ANB a)
 					a->out[2 * i + 0] = 0.0;
 					a->out[2 * i + 1] = 0.0;
 					if (++a->atime > a->adv_count)
+					{
 						a->state = 3;
+						a->htime = 0;
+					}
 					break;
 				case 3:
 					if (a->count > 0)
@@ -180,10 +257,10 @@ void xanb (ANB a)
 			if (++a->in_idx == a->dline_size) a->in_idx = 0; 
 			if (++a->out_idx == a->dline_size) a->out_idx = 0;
 		}
-		LeaveCriticalSection (&a->cs_update);
 	}
 	else if (a->in != a->out)
 		memcpy (a->out, a->in, a->buffsize * sizeof (complex));
+	LeaveCriticalSection (&a->cs_update);
 }
 
 void setBuffers_anb (ANB a, double* in, double* out)
@@ -194,45 +271,26 @@ void setBuffers_anb (ANB a, double* in, double* out)
 
 void setSamplerate_anb (ANB a, int rate)
 {
+	if (rate <= 0) return;
 	a->samplerate = rate;
-	initBlanker (a);
+	calcBlanker (a);
+	resetBlanker (a);
 }
 
 void setSize_anb (ANB a, int size)
 {
+	if (size < 0) return;
 	a->buffsize = size;
-	initBlanker (a);
+	resetBlanker (a);
 }
 
-
-/********************************************************************************************************
-*																										*
-*											  RXA PROPERTIES											*
-*																										*
-********************************************************************************************************/
-
-// The following is an example to follow for properties in the event that this function is used inside
-// a channel.
-
-// PORT
-// void SetRXAANBRun (int channel, int run)
-// {
-//	 ANB a = rxa[channel].anb.p;
-//	 EnterCriticalSection (&a->cs_update);
-//	 a->run = run;
-//	 LeaveCriticalSection (&a->cs_update);
-// }
-
-/********************************************************************************************************
-*																										*
-*										POINTER-BASED PROPERTIES										*
-*																										*
-********************************************************************************************************/
 
 PORT
 void pSetRCVRANBRun (ANB a, int run)
 {
 	EnterCriticalSection (&a->cs_update);
+	if (run && !a->run)
+		initBlanker (a);
 	a->run = run;
 	LeaveCriticalSection (&a->cs_update);
 }
@@ -240,6 +298,7 @@ void pSetRCVRANBRun (ANB a, int run)
 PORT
 void pSetRCVRANBBuffsize (ANB a, int size)
 {
+	if (size < 0) return;
 	EnterCriticalSection (&a->cs_update);
 	a->buffsize = size;
 	LeaveCriticalSection (&a->cs_update);
@@ -248,64 +307,89 @@ void pSetRCVRANBBuffsize (ANB a, int size)
 PORT
 void pSetRCVRANBSamplerate (ANB a, int rate)
 {
+	if (rate <= 0) return;
 	EnterCriticalSection (&a->cs_update);
-	a->samplerate = (double) rate;
-	initBlanker (a);
+	if (a->samplerate != (double) rate)
+	{
+		a->samplerate = (double) rate;
+		calcBlanker (a);
+		resetBlanker (a);
+	}
 	LeaveCriticalSection (&a->cs_update);
 }
 
 PORT
 void pSetRCVRANBTau (ANB a, double tau)
 {
+	if (!isfinite (tau)) return;
 	EnterCriticalSection (&a->cs_update);
-	a->tau = tau;
-	initBlanker (a);
+	if (a->tau != tau)
+	{
+		a->tau = tau;
+		calcBlanker (a);
+		resetBlanker (a);
+	}
 	LeaveCriticalSection (&a->cs_update);
 }
 
 PORT
 void pSetRCVRANBHangtime (ANB a, double time)
 {
+	if (!isfinite (time)) return;
 	EnterCriticalSection (&a->cs_update);
-	a->hangtime = time;
-	initBlanker (a);
+	if (a->hangtime != time)
+	{
+		a->hangtime = time;
+		calcBlanker (a);
+	}
 	LeaveCriticalSection (&a->cs_update);
 }
 
 PORT
 void pSetRCVRANBAdvtime (ANB a, double time)
 {
+	if (!isfinite (time)) return;
 	EnterCriticalSection (&a->cs_update);
-	a->advtime = time;
-	initBlanker (a);
+	if (a->advtime != time)
+	{
+		a->advtime = time;
+		calcBlanker (a);
+		resetBlanker (a);
+	}
 	LeaveCriticalSection (&a->cs_update);
 }
 
 PORT
 void pSetRCVRANBBacktau (ANB a, double tau)
 {
+	if (!isfinite (tau) || tau <= 0.0) return;
 	EnterCriticalSection (&a->cs_update);
-	a->backtau = tau;
-	initBlanker (a);
+	if (a->backtau != tau)
+	{
+		a->backtau = tau;
+		a->backmult = exp (-1.0 / (a->samplerate * a->backtau));
+		a->ombackmult = 1.0 - a->backmult;
+	}
 	LeaveCriticalSection (&a->cs_update);
 }
 
 PORT
 void pSetRCVRANBThreshold (ANB a, double thresh)
 {
+	if (!isfinite (thresh)) return;
 	EnterCriticalSection (&a->cs_update);
 	a->threshold = thresh;
 	LeaveCriticalSection (&a->cs_update);
 }
 
-/********************************************************************************************************
-*																										*
-*									    CALLS FOR EXTERNAL USE											*
-*																										*
-********************************************************************************************************/
+#define MAX_EXT_ANBS	(32)
+static __declspec (align (16)) ANB panb[MAX_EXT_ANBS];
 
-#define MAX_EXT_ANBS	(32)						// maximum number of NOBs called from outside wdsp
-__declspec (align (16)) ANB panb[MAX_EXT_ANBS];		// array of pointers for NOBs used EXTERNAL to wdsp
+static ANB anb_ext (int id)
+{
+	if (id < 0 || id >= MAX_EXT_ANBS) return 0;
+	return panb[id];
+}
 
 PORT
 void create_anbEXT	(
@@ -320,129 +404,92 @@ void create_anbEXT	(
 	double threshold
 					)
 {
-	panb[id] = create_anb (run, buffsize, 0, 0,samplerate, tau, hangtime, advtime, backtau, threshold);
+	if (id < 0 || id >= MAX_EXT_ANBS) return;
+	if (panb[id]) destroy_anb (panb[id]);
+	panb[id] = create_anb (run, buffsize, 0, 0, samplerate, tau, hangtime, advtime, backtau, threshold);
 }
 
 PORT
 void destroy_anbEXT (int id)
 {
-	destroy_anb (panb[id]);
+	ANB a = anb_ext (id);
+	if (!a) return;
+	destroy_anb (a);
+	panb[id] = 0;
 }
 
 PORT
 void flush_anbEXT (int id)
 {
-	flush_anb (panb[id]);
+	ANB a = anb_ext (id);
+	if (a) flush_anb (a);
 }
 
 PORT
 void xanbEXT (int id, double* in, double* out)
 {
-	ANB a = panb[id];
+	ANB a = anb_ext (id);
+	if (!a) return;
+	EnterCriticalSection (&a->cs_update);
 	a->in = in;
 	a->out = out;
 	xanb (a);
+	LeaveCriticalSection (&a->cs_update);
 }
 
 PORT
 void SetEXTANBRun (int id, int run)
 {
-	ANB a = panb[id];
-	EnterCriticalSection (&a->cs_update);
-	a->run = run;
-	LeaveCriticalSection (&a->cs_update);
+	ANB a = anb_ext (id);
+	if (a) pSetRCVRANBRun (a, run);
 }
 
 PORT
 void SetEXTANBBuffsize (int id, int size)
 {
-	ANB a = panb[id];
-	EnterCriticalSection (&a->cs_update);
-	a->buffsize = size;
-	LeaveCriticalSection (&a->cs_update);
+	ANB a = anb_ext (id);
+	if (a) pSetRCVRANBBuffsize (a, size);
 }
 
 PORT
 void SetEXTANBSamplerate (int id, int rate)
 {
-	ANB a = panb[id];
-	EnterCriticalSection (&a->cs_update);
-	a->samplerate = (double) rate;
-	initBlanker (a);
-	LeaveCriticalSection (&a->cs_update);
+	ANB a = anb_ext (id);
+	if (a) pSetRCVRANBSamplerate (a, rate);
 }
 
 PORT
 void SetEXTANBTau (int id, double tau)
 {
-	ANB a = panb[id];
-	EnterCriticalSection (&a->cs_update);
-	a->tau = tau;
-	initBlanker (a);
-	LeaveCriticalSection (&a->cs_update);
+	ANB a = anb_ext (id);
+	if (a) pSetRCVRANBTau (a, tau);
 }
 
 PORT
 void SetEXTANBHangtime (int id, double time)
 {
-	ANB a = panb[id];
-	EnterCriticalSection (&a->cs_update);
-	a->hangtime = time;
-	initBlanker (a);
-	LeaveCriticalSection (&a->cs_update);
+	ANB a = anb_ext (id);
+	if (a) pSetRCVRANBHangtime (a, time);
 }
 
 PORT
 void SetEXTANBAdvtime (int id, double time)
 {
-	ANB a = panb[id];
-	EnterCriticalSection (&a->cs_update);
-	a->advtime = time;
-	initBlanker (a);
-	LeaveCriticalSection (&a->cs_update);
+	ANB a = anb_ext (id);
+	if (a) pSetRCVRANBAdvtime (a, time);
 }
 
 PORT
 void SetEXTANBBacktau (int id, double tau)
 {
-	ANB a = panb[id];
-	EnterCriticalSection (&a->cs_update);
-	a->backtau = tau;
-	initBlanker (a);
-	LeaveCriticalSection (&a->cs_update);
+	ANB a = anb_ext (id);
+	if (a) pSetRCVRANBBacktau (a, tau);
 }
 
 PORT
 void SetEXTANBThreshold (int id, double thresh)
 {
-	ANB a = panb[id];
-	EnterCriticalSection (&a->cs_update);
-	a->threshold = thresh;
-	LeaveCriticalSection (&a->cs_update);
+	ANB a = anb_ext (id);
+	if (a) pSetRCVRANBThreshold (a, thresh);
 }
 
-/********************************************************************************************************
-*																										*
-*											LEGACY INTERFACE											*
-*																										*
-********************************************************************************************************/
-
-PORT
-void xanbEXTF (int id, float *I, float *Q)
-{
-	int i;
-	ANB a = panb[id];
-	a->in = a->legacy;
-	a->out = a->legacy;
-	for (i = 0; i < a->buffsize; i++)
-	{
-		a->legacy[2 * i + 0] = (double)I[i];
-		a->legacy[2 * i + 1] = (double)Q[i];
-	}
-	xanb (a);
-	for (i = 0; i < a->buffsize; i++)
-	{
-		I[i] = (float)a->legacy[2 * i + 0];
-		Q[i] = (float)a->legacy[2 * i + 1];
-	}
-}

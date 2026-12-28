@@ -76,10 +76,8 @@ public:
         // Retain the backend but detach its admission pointers while the real
         // retry handler runs, so no dial can be enqueued on either transport.
         auto backend = std::move(radio.m_backend);
-        RadioConnection* connection = std::exchange(radio.m_connection, nullptr);
         const auto restore = qScopeGuard([&] {
             radio.m_backend = std::move(backend);
-            radio.m_connection = connection;
         });
         radio.triggerAutoReconnectForTest();
         radio.m_reconnectTimer.stop();

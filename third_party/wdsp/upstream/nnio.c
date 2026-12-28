@@ -261,12 +261,6 @@ void nnio_close (NNIO f)
 	_aligned_free (f);
 }
 
-/********************************************************************************************************
-*																										*
-*											Accessors												    *
-*																										*
-********************************************************************************************************/
-
 int nnio_count (NNIO f)
 {
 	return f->ntensors;
@@ -336,7 +330,7 @@ const double* nnio_get (NNIO f, const char* name, int d0, int d1, int d2, int d3
 
 	for (d = 0; d < ndim; d++)
 	{
-		if (want[d] < 0) continue;					// -1 means "any"
+		if (want[d] < 0) continue;
 		if (want[d] != f->ent[idx].dims[d])
 		{
 			dprintf ("nnio: tensor '%s' dim[%d] is %d, expected %d\n",

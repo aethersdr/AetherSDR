@@ -100,7 +100,7 @@ public:
                                          quint32 handle = 0x12345678)
     {
         // Unopened connection, used only as the parser's local identity source.
-        radio.m_connection = connection;
+        FlexCommandTestAccess::inject(radio, connection);
         if (connection) {
             connection->m_handle.store(handle);
         }
@@ -125,7 +125,7 @@ public:
     }
     static std::function<void(int, const QString&)> takeDaxCreateReply(RadioModel& radio)
     {
-        QCoreApplication::sendPostedEvents(radio.m_connection, QEvent::MetaCall);
+        QCoreApplication::sendPostedEvents(FlexCommandTestAccess::wire(radio), QEvent::MetaCall);
         QCoreApplication::sendPostedEvents(&FlexCommandTestAccess::session(radio), QEvent::MetaCall);
         return FlexCommandTestAccess::takeFirstReply(radio);
     }
@@ -341,6 +341,7 @@ public:
         server.m_tciPttCancelPending = false;
         server.drainDeferredRoutingAndPtt();
     }
+    static const TciClient* tciPttOwner(const TciServer& server) { return server.m_tciPttClient.data(); }
     static bool tciUnkeyBarrierArmed(const TciServer& server) { return server.m_tciPttCancelPending; }
     // An owed route finish waiting on its retry timer (#7589): until it runs,
     // every drain returns before replaying deferred PTT input. The timer is
@@ -415,7 +416,7 @@ public:
     }
     static RadioConnection* connection(RadioModel& radio)
     {
-        return radio.m_connection;
+        return FlexCommandTestAccess::wire(radio);
     }
     static quint32 firstPendingReplySequence(const RadioModel& radio)
     {
@@ -423,16 +424,15 @@ public:
     }
     static void primeInertSession(RadioModel& radio)
     {
-        QMetaObject::invokeMethod(radio.m_connection, [connection = radio.m_connection] {
+        QMetaObject::invokeMethod(FlexCommandTestAccess::wire(radio), [connection = FlexCommandTestAccess::wire(radio)] {
             if (!connection->m_commandSinkForTest) {
                 connection->m_commandSinkForTest = [](quint32, const QString&) {};
             }
         }, Qt::BlockingQueuedConnection);
-        radio.m_connection->m_state.store(ConnectionState::Connected);
+        FlexCommandTestAccess::wire(radio)->m_state.store(ConnectionState::Connected);
         radio.m_txSessionClosing = false;
         radio.m_sessionCommands = SessionCommandGuard::create();
-        radio.m_sessionWire = radio.m_connection;
-        radio.m_sessionWireGeneration = radio.m_connection->commandSessionGeneration();
+        FlexCommandTestAccess::establish(radio);
         FlexCommandTestAccess::session(radio);
     }
     static void beginMultiFlexProbe(RadioModel& radio)
@@ -456,7 +456,7 @@ public:
         primeInertSession(radio);
         radio.m_family = QStringLiteral("flex");
         radio.m_panStream = &stream;
-        radio.m_connection->m_commandSinkForTest =
+        FlexCommandTestAccess::wire(radio)->m_commandSinkForTest =
             [&commands](quint32, const QString& c) { commands << c; };
         radio.m_lastInfo.address = QHostAddress(QStringLiteral("192.168.1.100"));
         radio.m_intentionalDisconnect = false;
@@ -469,11 +469,12 @@ public:
     static void primeChainedStreamCommand(RadioModel& radio, QStringList& commands)
     {
         radio.m_family = QStringLiteral("flex");
-        radio.m_connection->m_commandSinkForTest =
+        FlexCommandTestAccess::wire(radio)->m_commandSinkForTest =
             [&commands](quint32, const QString& c) { commands << c; };
-        radio.m_connection->m_state.store(ConnectionState::Connected);
+        FlexCommandTestAccess::wire(radio)->m_state.store(ConnectionState::Connected);
         FlexCommandTestAccess::session(radio);
-        radio.m_connection->m_handle.store(0x71);
+        FlexCommandTestAccess::wire(radio)->m_handle.store(0x71);
+        FlexCommandTestAccess::establish(radio);
         AudioStreamDelta audio;
         audio.streamId = 0x12345678;
         audio.kind = AudioStreamKind::RemoteReceive;
@@ -502,7 +503,7 @@ void check(bool condition, const char* message)
     failures += !condition;
 }
 
-class RecordingBackend final : public IRadioBackend {
+class RecordingBackend final : public InertSessionBackend<IRadioBackend> {
 public:
     RadioModel* radio{nullptr};
     std::unique_ptr<FlexBackend> cwxEncoder;
@@ -643,7 +644,7 @@ void TxOperationIntegrationTestAccess::injectTcp(RadioModel& radio, RadioConnect
     connection.m_state.store(ConnectionState::Connected);
     connection.m_commandSinkForTest = [&commands](quint32, const QString& command) { commands << command; };
     radio.m_family = QStringLiteral("flex");
-    radio.m_connection = &connection;
+    FlexCommandTestAccess::inject(radio, &connection);
     auto* backend = static_cast<RecordingBackend*>(radio.m_backend.get());
     if (!backend->cwControls) { backend->cwControls = std::make_unique<FlexCwControls>(nullptr); }
     backend->cwControls->setTxSink([&radio](const QString& command, const TxCoordinator::Command& fence) {
@@ -1610,6 +1611,71 @@ void queuedPrimaryKeying()
         } else {
             check(wire == QStringList({on}), "idle cleanup cannot unkey the newly acquired operation");
         }
+    }
+}
+
+void flexMoxReleaseDuringAtuCycle()
+{
+    for (const bool scoped : {false, true}) {
+        QStringList wire;
+        RadioConnection connection;
+        FlexBackend encoder;
+        Fixture f;
+        TxOperationIntegrationTestAccess::injectTcp(f.radio, connection, wire);
+        TxOperationIntegrationTestAccess::bindTxEncoder(f.radio, encoder);
+        f.backend->keyingWriter = [&encoder](bool on, const auto& operation, const auto& completion) {
+            encoder.setKeying(on, operation, completion);
+        };
+        f.backend->atuWriter = [&encoder](bool on, const auto& operation, const auto& completion) {
+            encoder.setAtu(on, operation, completion);
+        };
+        const auto flush = [] {
+            QEventLoop loop;
+            QTimer::singleShot(0, &loop, &QEventLoop::quit);
+            loop.exec();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        };
+        const auto atuPending = [&f] {
+            return (TxOperationIntegrationTestAccess::activeTxActivities(f.radio)
+                    & static_cast<unsigned>(TxCoordinator::Activity::Atu)) != 0;
+        };
+        const TxCoordinator::Producer producer = f.radio.registerTxProducer();
+        const TxCoordinator::Request request = producer.request();
+        const auto setMox = [&](bool on) {
+            if (scoped) {
+                f.radio.setProducerTransmit(request, on);
+            } else {
+                f.radio.setTransmit(on);
+            }
+            flush();
+        };
+        if (scoped) {
+            check(f.radio.requestProducerAtu(producer.request(), true), "a producer starts the Flex ATU cycle");
+        } else {
+            f.radio.transmitModel().atuStart();
+        }
+        flush();
+        TransmitDelta running;
+        running.atuStatusRaw = QStringLiteral("TUNE_IN_PROGRESS");
+        TxOperationIntegrationTestAccess::transmitDelta(f.radio, running);
+        setMox(true);
+        check(wire == QStringList({"atu start", "xmit 1"}) && atuPending(),
+              "Flex MOX keys while its ATU cycle is still running");
+        setMox(false);
+        check(wire == QStringList({"atu start", "xmit 1", "xmit 0"}),
+              "Flex MOX off during an ATU cycle reaches the wire once");
+        check(atuPending(), "Flex MOX off leaves the ATU cycle for the radio to finish");
+        if (scoped) {
+            f.radio.transmitModel().setTransmitting(true);
+            check(!f.radio.producerRequestHasWork(request),
+                  "a released MOX request does not claim the ATU cycle's carrier");
+            f.radio.transmitModel().setTransmitting(false);
+        }
+        TransmitDelta finished;
+        finished.atuStatusRaw = QStringLiteral("TUNE_SUCCESSFUL");
+        TxOperationIntegrationTestAccess::transmitDelta(f.radio, finished);
+        flush();
+        check(!atuPending() && wire.size() == 3, "Flex ATU completion ends the cycle without another command");
     }
 }
 
@@ -3668,6 +3734,29 @@ void producerCwxQueue()
     check(!queued.permitsDispatch(TxCoordinator::monotonicMs()),
           "producer teardown immediately fences queued CW before owner-thread cleanup");
     completion.finish();
+}
+
+void practiceCwxStaysOffTheAir()
+{
+    Fixture f;
+    f.radio.cwxModel().setPracticeMode(true);
+    const TxCoordinator::Request request = f.radio.registerTxProducer().request();
+    QStringList played;
+    QObject::connect(&f.radio.cwxModel(), &CwxModel::transmissionRequested,
+                     [&](const QString& text, int) { played << text; });
+    const qsizetype before = f.commands.size();
+    int admitted = 0;
+    check(f.radio.requestProducerCwx(request, QStringLiteral("TEST"), [&] { ++admitted; }),
+          "practice reports a producer's CW text as handled");
+    check(admitted == 1 && played == QStringList{QStringLiteral("TEST")},
+          "practice runs the admitted callback once and plays the text locally");
+    check(f.commands.size() == before,
+          "practice sends no radio command and takes no TX activity through a producer");
+    check(!f.radio.requestProducerCwx(request, {}, {}, 1) && f.commands.size() == before,
+          "practice refuses a macro with no local text instead of asking the radio to send it");
+    f.radio.cwxModel().setPracticeMode(false);
+    check(f.radio.requestProducerCwx(request, QStringLiteral("LIVE")) && f.commands.size() > before,
+          "leaving practice restores normal producer dispatch");
 }
 
 void nativeCwxUsesOperatorProducer()
@@ -6087,6 +6176,558 @@ void tciKeyerPracticeToneKeepsItsOwner()
     check(edges == QList<bool>({true, false}), "a client that disconnects holding a practice tone ends it");
 }
 
+QStringList* g_keyerRefusalLines = nullptr;
+QtMessageHandler g_keyerRefusalForward = nullptr;
+void captureKeyerRefusalLine(QtMsgType type, const QMessageLogContext& context, const QString& message)
+{
+    if (g_keyerRefusalLines && qstrcmp(context.category, "aether.cat") == 0
+        && message.contains(QLatin1String("keyer: key-down declined"))) {
+        *g_keyerRefusalLines << message;
+    } else if (g_keyerRefusalForward) {
+        g_keyerRefusalForward(type, context, message);
+    }
+}
+
+// TCI PTT has one owner; a keyer: key-down from another client is refused
+// while it holds it, so it cannot key over the owner's elements. With no
+// owner every client keys, and a refused client's key-up lifts nothing.
+void tciKeyerRefusedWhileAnotherClientHoldsTciPtt()
+{
+    using AetherTest::pumpFor;
+    Fixture f;
+    TciClient owner;
+    TciClient other;
+    TciServer server(&f.radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, owner, f.radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, other, f.radio);
+    const auto send = [](TciClient& c, const char* text) {
+        TxOperationIntegrationTestAccess::tciText(c, QString::fromLatin1(text));
+    };
+
+    send(other, "keyer:0,true,0;");
+    check(f.commands.contains("cw:on"), "with no TCI PTT owner any client's key-down keys");
+    f.commands.clear();
+    send(other, "keyer:0,false,0;");
+    check(f.commands.contains("cw:off"), "fixture: that client's key-up lifts it");
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciRequest(server, owner, true);
+    check(f.commands.contains("mox:on")
+              && TxOperationIntegrationTestAccess::tciPttOwner(server) == &owner,
+          "fixture: one client holds TCI PTT");
+    f.commands.clear();
+    send(owner, "keyer:0,true,40;");
+    check(f.commands.contains("cw:on"), "the TCI PTT owner keys its CW");
+    send(owner, "keyer:0,false;");
+
+    f.commands.clear();
+    send(other, "keyer:0,true,0;");
+    send(other, "keyer:0,true;");
+    send(other, "keyer:0,true,40;");
+    pumpFor(200);
+    check(!f.commands.contains("cw:on"),
+          "another client's key-down is refused while a client holds TCI PTT");
+    send(other, "keyer:0,false,300;");
+    check(!f.commands.contains("cw:off"), "the refused client's key-up lifts nothing");
+
+    send(owner, "keyer:0,true;");
+    check(f.commands.contains("cw:on"), "the owner keys after another client was refused");
+    f.commands.clear();
+    send(other, "keyer:0,true,0;");
+    send(other, "keyer:0,false,300;");
+    pumpFor(200);
+    check(!f.commands.contains("cw:off"),
+          "a refused client's press and release never lift the owner's held key");
+    send(owner, "keyer:0,false;");
+    check(f.commands.contains("cw:off"), "the owner's own key-up lifts its key");
+
+    TxOperationIntegrationTestAccess::tciRequest(server, owner, false);
+    check(TxOperationIntegrationTestAccess::tciPttOwner(server) == nullptr,
+          "fixture: the owner released TCI PTT");
+    f.commands.clear();
+    send(other, "keyer:0,true,0;");
+    check(f.commands.contains("cw:on"), "once no client holds TCI PTT the other client keys again");
+    send(other, "keyer:0,false,0;");
+
+    // keyer:'s refusal log runs as the cw text notice does (#8081): once per
+    // run, and the run also ends when TCI PTT is released or granted.
+    {
+        Fixture g;
+        TciClient first;
+        TciClient second;
+        TciServer logged(&g.radio);
+        TxOperationIntegrationTestAccess::addTciTextClient(logged, first, g.radio);
+        TxOperationIntegrationTestAccess::addTciTextClient(logged, second, g.radio);
+        QStringList lines;
+        g_keyerRefusalLines = &lines;
+        g_keyerRefusalForward = qInstallMessageHandler(captureKeyerRefusalLine);
+        TxOperationIntegrationTestAccess::tciRequest(logged, first, true);
+        send(second, "keyer:0,true,0;");
+        send(second, "keyer:0,true,0;");
+        const qsizetype oneRun = lines.size();
+        TxOperationIntegrationTestAccess::tciRequest(logged, first, false);
+        TxOperationIntegrationTestAccess::tciRequest(logged, first, true);
+        const bool regranted = TxOperationIntegrationTestAccess::tciPttOwner(logged) == &first;
+        send(second, "keyer:0,true,0;");
+        send(second, "keyer:0,true,0;");
+        const qsizetype twoRuns = lines.size();
+        qInstallMessageHandler(g_keyerRefusalForward);
+        g_keyerRefusalForward = nullptr;
+        g_keyerRefusalLines = nullptr;
+        TxOperationIntegrationTestAccess::tciRequest(logged, first, false);
+        check(oneRun == 1, "keyer: logs one refusal line per run");
+        check(regranted, "fixture: the owner keys a new over");
+        check(twoRuns == 2, "a keyer: refusal on a new over logs again, with no key-down passing between");
+    }
+
+    // A client whose element is already running when another client takes TCI
+    // PTT cannot extend it: its next press is refused, not re-armed.
+    {
+        Fixture g;
+        TciClient first;
+        TciClient second;
+        TciServer held(&g.radio);
+        TxOperationIntegrationTestAccess::addTciTextClient(held, first, g.radio);
+        TxOperationIntegrationTestAccess::addTciTextClient(held, second, g.radio);
+        send(second, "keyer:0,true,150;");
+        TxOperationIntegrationTestAccess::tciRequest(held, first, true);
+        g.commands.clear();
+        send(second, "keyer:0,true,4000;");
+        check(AetherTest::waitFor([&g] { return g.commands.contains("cw:off"); }, 3000),
+              "a refused press does not extend the element the client already has down");
+    }
+}
+
+// cw_macros: and cw_msg: follow keyer:'s TCI PTT owner rule (#8081): while one
+// client holds TCI PTT, another client's text is not sent. The owner is read
+// when the text is sent, not when it is received.
+void tciCwTextRefusedWhileAnotherClientHoldsTciPtt()
+{
+    using Access = TxOperationIntegrationTestAccess;
+    const auto sent = [](const QStringList& commands) {
+        return commands.filter(QRegularExpression(QStringLiteral("^cwx:(?!abort)")));
+    };
+    for (const QString& verb : {QStringLiteral("cw_macros:0,CQ TEST;"), QStringLiteral("cw_msg:0,_,CQ,TEST;")}) {
+        const QString name = verb.section(QLatin1Char(':'), 0, 0);
+        Fixture f;
+        TciClient owner;
+        TciClient other;
+        TciServer server(&f.radio);
+        Access::addTciTextClient(server, owner, f.radio);
+        Access::addTciTextClient(server, other, f.radio);
+
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: one client holds TCI PTT");
+        f.commands.clear();
+        Access::tciText(other, verb);
+        settleCwAdmission();
+        check(sent(f.commands).isEmpty(), qPrintable(name + " from another client is refused while a client holds TCI PTT"));
+
+        Access::tciText(owner, verb);
+        settleCwAdmission();
+        check(sent(f.commands) == QStringList({QStringLiteral("cwx:CQ TEST")}), qPrintable(name + " from the TCI PTT owner is sent"));
+
+        Access::tciRequest(server, owner, false);
+        check(Access::tciPttOwner(server) == nullptr, "fixture: the owner released TCI PTT");
+        f.commands.clear();
+        Access::tciText(other, verb);
+        settleCwAdmission();
+        check(sent(f.commands) == QStringList({QStringLiteral("cwx:CQ TEST")}),
+              qPrintable(name + " from the other client is sent once no client holds TCI PTT"));
+    }
+    // Received with no owner, sent after another client took TCI PTT: refused.
+    for (const QString& verb : {QStringLiteral("cw_macros:0,CQ TEST;"), QStringLiteral("cw_msg:0,_,CQ,TEST;")}) {
+        const QString name = verb.section(QLatin1Char(':'), 0, 0);
+        Fixture f;
+        TciClient owner;
+        TciClient other;
+        TciServer server(&f.radio);
+        Access::addTciTextClient(server, owner, f.radio);
+        Access::addTciTextClient(server, other, f.radio);
+        emit other.textMessageReceived(verb);
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: TCI PTT taken before the text is sent");
+        settleCwAdmission();
+        check(sent(f.commands).isEmpty(), qPrintable(name + " received before another client took TCI PTT is refused when sent"));
+    }
+    // A refused cw_msg sends nothing but still replaces: it clears the same
+    // client's earlier text, so that text stops keying through the owner's over.
+    // A refused cw_macros clears nothing.
+    {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        Access::injectTcp(f.radio, connection, tcp);
+        TciClient owner;
+        TciClient other;
+        TciServer server(&f.radio);
+        Access::addTciTextClient(server, owner, f.radio);
+        Access::addTciTextClient(server, other, f.radio);
+        Access::tciText(other, QStringLiteral("cw_macros:0,TEST VU2CPL TEST;"));
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).size() == 1, "fixture: the other client's macro reaches the radio");
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: then a client takes TCI PTT");
+        tcp.clear();
+        Access::tciText(other, QStringLiteral("cw_macros:0,VU2MORE;"));
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).isEmpty() && tcp.filter(QStringLiteral("cwx clear")).isEmpty(),
+              "a refused cw_macros sends nothing and clears nothing");
+        Access::tciText(other, QStringLiteral("cw_msg:0,_,VU2NEW,5NN;"));
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).isEmpty(), "a refused cw_msg sends nothing");
+        check(tcp.filter(QStringLiteral("cwx clear")).size() == 1,
+              "a refused cw_msg clears that client's earlier text");
+    }
+    // A refused cw_msg clears nothing when the text keying is not its sender's.
+    {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        Access::injectTcp(f.radio, connection, tcp);
+        TciClient owner;
+        TciClient other;
+        TciServer server(&f.radio);
+        Access::addTciTextClient(server, owner, f.radio);
+        Access::addTciTextClient(server, other, f.radio);
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: a client holds TCI PTT");
+        Access::tciText(owner, QStringLiteral("cw_macros:0,TEST OWNER TEST;"));
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).size() == 1, "fixture: the owner's macro reaches the radio");
+        tcp.clear();
+        Access::tciText(other, QStringLiteral("cw_msg:0,_,VU2NEW,5NN;"));
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).isEmpty() && tcp.filter(QStringLiteral("cwx clear")).isEmpty(),
+              "a refused cw_msg never clears the TCI PTT owner's text");
+    }
+    // A cw_msg still waiting to retry is checked again: refused once another
+    // client takes TCI PTT before its retry.
+    {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        Access::injectTcp(f.radio, connection, tcp);
+        TciClient owner;
+        TciClient other;
+        TciServer server(&f.radio);
+        Access::addTciTextClient(server, owner, f.radio);
+        Access::addTciTextClient(server, other, f.radio);
+        Access::tciText(other, QStringLiteral("cw_macros:0,CQ TEST;"));
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).size() == 1, "fixture: the waiting client's macro reaches the radio");
+        tcp.clear();
+        {
+            TxCoordinator::Dispatch writing = f.radio.transmitOperation().beginDispatch(TxCoordinator::monotonicMs());
+            check(bool(writing) && f.radio.transmitWritesInFlight(), "fixture: a transmit write is in flight");
+            Access::tciText(other, QStringLiteral("cw_msg:0,_,VU2RTY,5NN;"));
+            check(tcp.filter(QStringLiteral("VU2RTY")).isEmpty(), "fixture: the cw_msg waits to retry");
+        }
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: another client takes TCI PTT before the retry");
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("VU2RTY")).isEmpty() && tcp.filter(QStringLiteral("cwx send")).isEmpty(),
+              "a cw_msg waiting to retry is refused once another client takes TCI PTT");
+        check(tcp.filter(QStringLiteral("cwx clear")).size() == 1,
+              "the refused retry leaves the sender's earlier text cleared, by one clear");
+    }
+    // The operator notice: once per run of refusals, naming both clients.
+    {
+        Fixture f;
+        TciClient owner;
+        TciClient other;
+        owner.address = QHostAddress(QStringLiteral("192.0.2.10"));
+        owner.endpointPort = 50001;
+        other.address = QHostAddress(QStringLiteral("192.0.2.20"));
+        other.endpointPort = 50002;
+        TciServer server(&f.radio);
+        Access::addTciTextClient(server, owner, f.radio);
+        Access::addTciTextClient(server, other, f.radio);
+        QList<QStringList> notices;
+        QObject::connect(&server, &TciServer::cwTextRefusedForTciPtt,
+                         [&notices](const QString& refused, const QString& holder) {
+            notices.append({refused, holder});
+        });
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: a client holds TCI PTT for the notice");
+        Access::tciText(other, QStringLiteral("cw_macros:0,CQ TEST;"));
+        settleCwAdmission();
+        check(notices.size() == 1, "a refusal raises one operator notice");
+        check(!notices.isEmpty() && notices.constFirst() == QStringList({QStringLiteral("192.0.2.20:50002"),
+                                                                        QStringLiteral("192.0.2.10:50001")}),
+              "the notice names the refused client and the client holding TCI PTT");
+        Access::tciText(other, QStringLiteral("cw_macros:0,CQ AGAIN;"));
+        Access::tciText(other, QStringLiteral("cw_msg:0,_,VU2NEW,5NN;"));
+        settleCwAdmission();
+        check(notices.size() == 1, "further refusals in the same run raise no further notice");
+        Access::tciText(owner, QStringLiteral("cw_macros:0,OWNER;"));
+        settleCwAdmission();
+        check(notices.size() == 1, "the TCI PTT owner's own text raises no notice");
+        Access::tciRequest(server, owner, false);
+        Access::tciText(other, QStringLiteral("cw_macros:0,CQ FREE;"));
+        settleCwAdmission();
+        check(notices.size() == 1, "text sent with no TCI PTT owner raises no notice and ends the run");
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: the client takes TCI PTT again");
+        Access::tciText(other, QStringLiteral("cw_macros:0,CQ LATER;"));
+        settleCwAdmission();
+        check(notices.size() == 2, "a new run of refusals raises a new notice");
+        // The run also ends when TCI PTT is released or granted (#8081), so a
+        // client that only sends text, refused on every over, is noticed on
+        // each new over without ever passing the check in between.
+        Access::tciRequest(server, owner, false);
+        check(Access::tciPttOwner(server) == nullptr, "fixture: the owner releases TCI PTT");
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: the owner keys a new over");
+        Access::tciText(other, QStringLiteral("cw_macros:0,CQ NEXT OVER;"));
+        settleCwAdmission();
+        check(notices.size() == 3, "a refusal on a new over raises a new notice, with no text sent between");
+        Access::tciText(other, QStringLiteral("cw_msg:0,_,VU2NXT,5NN;"));
+        settleCwAdmission();
+        check(notices.size() == 3, "further refusals in that over raise no further notice");
+    }
+    // A refused retry clears text its sender sent while the cw_msg waited: the
+    // refusal stops the sender's own text on every attempt, not only the first
+    // (ruled for #8081: less keying through the owner's over).
+    {
+        QStringList tcp;
+        RadioConnection connection;
+        Fixture f;
+        Access::injectTcp(f.radio, connection, tcp);
+        TciClient owner;
+        TciClient other;
+        TciServer server(&f.radio);
+        Access::addTciTextClient(server, owner, f.radio);
+        Access::addTciTextClient(server, other, f.radio);
+        Access::tciText(other, QStringLiteral("cw_macros:0,CQ TEST;"));
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).size() == 1, "fixture: the sender's first macro reaches the radio");
+        tcp.clear();
+        {
+            TxCoordinator::Dispatch writing = f.radio.transmitOperation().beginDispatch(TxCoordinator::monotonicMs());
+            check(bool(writing) && f.radio.transmitWritesInFlight(), "fixture: a transmit write is in flight for the late text");
+            Access::tciText(other, QStringLiteral("cw_msg:0,_,VU2LAT,5NN;"));
+        }
+        flushCwCommands();
+        const qsizetype firstClears = tcp.filter(QStringLiteral("cwx clear")).size();
+        check(firstClears == 1 && tcp.filter(QStringLiteral("VU2LAT")).isEmpty(),
+              "fixture: the cw_msg's first attempt cleared the earlier text and waits to retry");
+        // Posted events only, no timers: the retry stays pending while the late
+        // text is admitted and the owner then takes TCI PTT.
+        emit other.textMessageReceived(QStringLiteral("cw_macros:0,LATE;"));
+        QCoreApplication::sendPostedEvents();
+        QCoreApplication::sendPostedEvents();
+        Access::tciRequest(server, owner, true);
+        check(Access::tciPttOwner(server) == &owner, "fixture: another client takes TCI PTT before the retry");
+        settleCwAdmission();
+        check(tcp.filter(QStringLiteral("cwx send")).size() == 1 && !tcp.filter(QStringLiteral("LATE")).isEmpty(),
+              "fixture: the text sent while the cw_msg waited reached the radio");
+        check(tcp.filter(QStringLiteral("VU2LAT")).isEmpty(), "the refused retry sends nothing");
+        const qsizetype lateAt = tcp.indexOf(tcp.filter(QStringLiteral("LATE")).constFirst());
+        bool clearedAfterLate = false;
+        for (qsizetype i = lateAt + 1; i < tcp.size(); ++i) {
+            clearedAfterLate = clearedAfterLate || tcp.at(i).contains(QLatin1String("cwx clear"));
+        }
+        check(clearedAfterLate && tcp.filter(QStringLiteral("cwx clear")).size() == firstClears + 1,
+              "a refused retry clears the text its sender sent while the cw_msg waited");
+    }
+}
+
+// CwKeyer sends each paddle element as keyer:0,true,<ms>; with no key-up.
+// The duration ends the element: the key comes up after <ms> through the same
+// owner path as the client's own key-up, and any later keyer command from that
+// client replaces or cancels the pending release.
+void tciKeyerDurationEndsTheElement()
+{
+    using AetherTest::pumpFor;
+    using AetherTest::waitFor;
+    {
+        Fixture f;
+        TciClient remote;
+        TciServer server(&f.radio);
+        TxOperationIntegrationTestAccess::addTciTextClient(server, remote, f.radio);
+        TxOperationIntegrationTestAccess::tciText(remote, QStringLiteral("keyer:0,true,40;"));
+        check(f.commands.contains("cw:on"), "a timed TCI key-down keys the CW");
+        check(waitFor([&f] { return f.commands.contains("cw:off"); }, 3000),
+              "a timed TCI key-down releases the key after its duration");
+    }
+
+    RadioModel radio;
+    radio.setBackendForTest(std::make_unique<SimBackend>(), QStringLiteral("sim"));
+    TransmitDelta practice;
+    practice.txSliceMode = QStringLiteral("CW");
+    practice.cwBreakIn = false;
+    practice.cwSidetone = true;
+    radio.transmitModel().applyChanges(practice);
+    QList<bool> edges;
+    QObject::connect(&radio, &RadioModel::cwKeyDownChanged, [&edges](bool down) { edges << down; });
+    TciServer server(&radio);
+    TciClient owner;
+    TciClient other;
+    TxOperationIntegrationTestAccess::addTciTextClient(server, owner, radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, other, radio);
+    const auto send = [](TciClient& c, const char* text) {
+        TxOperationIntegrationTestAccess::tciText(c, QString::fromLatin1(text));
+    };
+
+    send(owner, "keyer:0,true,40;");
+    check(edges == QList<bool>({true}), "a timed element keys down");
+    check(waitFor([&edges] { return edges.size() == 2; }, 3000)
+              && edges == QList<bool>({true, false}),
+          "a timed element comes up by itself after its duration");
+
+    // A key-up before the timer fires releases now; the stale timer never
+    // releases a later untimed key-down.
+    edges.clear();
+    send(owner, "keyer:0,true,150;");
+    send(owner, "keyer:0,false;");
+    send(owner, "keyer:0,true;");
+    pumpFor(400);
+    check(edges == QList<bool>({true, false, true}),
+          "a key-up cancels the pending release; a later key-down outlives the old timer");
+    send(owner, "keyer:0,false;");
+
+    // An untimed key-down from the same client cancels the pending release.
+    edges.clear();
+    send(owner, "keyer:0,true,150;");
+    send(owner, "keyer:0,true;");
+    pumpFor(400);
+    check(edges == QList<bool>({true}), "an untimed key-down cancels the pending timed release");
+    send(owner, "keyer:0,false;");
+    check(edges == QList<bool>({true, false}), "the client's own key-up still releases it");
+
+    // A second timed key-down replaces the first one's release.
+    edges.clear();
+    send(owner, "keyer:0,true,40;");
+    send(owner, "keyer:0,true,4000;");
+    pumpFor(400);
+    check(edges == QList<bool>({true}), "a later timed key-down replaces the pending release");
+    send(owner, "keyer:0,false;");
+
+    // Another client's timed element never ends, or starts, the owner's key.
+    edges.clear();
+    send(owner, "keyer:0,true;");
+    send(other, "keyer:0,true,40;");
+    pumpFor(400);
+    check(edges == QList<bool>({true}), "another client's timed element leaves the owner's key alone");
+    send(owner, "keyer:0,false;");
+    check(edges == QList<bool>({true, false}), "fixture: the owner's key is up");
+
+    // Zero is untimed, as before (the spec's own first press is keyer:0,true,0;).
+    edges.clear();
+    send(owner, "keyer:0,true,0;");
+    pumpFor(300);
+    check(edges == QList<bool>({true}), "a zero duration is an untimed key-down");
+    send(owner, "keyer:0,false;");
+
+    // Fail closed: a duration that cannot be honoured is a key-up, never a latch.
+    edges.clear();
+    send(owner, "keyer:0,true,abc;");
+    const QString tooLong = QStringLiteral("keyer:0,true,%1;").arg(TciProtocol::kKeyerMaxDurationMs + 1);
+    TxOperationIntegrationTestAccess::tciText(owner, tooLong);
+    check(edges.isEmpty(), "an unparseable or over-long duration never keys down");
+    send(owner, "keyer:0,true;");
+    TxOperationIntegrationTestAccess::tciText(owner, tooLong);
+    check(edges == QList<bool>({true, false}), "an over-long duration releases a held key");
+    edges.clear();
+    const QString longest = QStringLiteral("keyer:0,true,%1;").arg(TciProtocol::kKeyerMaxDurationMs);
+    TxOperationIntegrationTestAccess::tciText(owner, longest);
+    check(edges == QList<bool>({true}), "the longest allowed duration keys down");
+    send(owner, "keyer:0,false;");
+    // A negative duration is junk under either reading: a key-up, never a latch.
+    edges.clear();
+    send(owner, "keyer:0,true,-1;");
+    check(edges.isEmpty(), "a negative duration never keys down");
+    send(owner, "keyer:0,true;");
+    send(owner, "keyer:0,true,-1;");
+    check(edges == QList<bool>({true, false}), "a negative duration releases a held key");
+
+    // A client is read as TCI 2.1 only from its first release that carries a
+    // duration: a release without one leaves its presses timed.
+    {
+        auto* late = new TciClient; // the server deletes it on disconnect
+        TxOperationIntegrationTestAccess::addTciTextClient(server, *late, radio);
+        edges.clear();
+        send(*late, "keyer:0,true,40;");
+        send(*late, "keyer:0,false;");
+        send(*late, "keyer:0,true,40;");
+        check(waitFor([&edges] { return edges.size() == 4; }, 3000)
+                  && edges == QList<bool>({true, false, true, false}),
+              "a release without a duration leaves the client's presses timed");
+        edges.clear();
+        send(*late, "keyer:0,false,0;");
+        send(*late, "keyer:0,true,40;");
+        check(waitFor([&edges] { return edges.size() == 2; }, 3000)
+                  && edges == QList<bool>({true, false}),
+              "a release with a zero duration leaves the client's presses timed");
+        edges.clear();
+        send(*late, "keyer:0,false,40;");
+        send(*late, "keyer:0,true,40;");
+        pumpFor(300);
+        check(edges == QList<bool>({true}),
+              "after its first timed release a client's press duration is a pause, not a hold");
+        send(*late, "keyer:0,true,-1;");
+        check(edges == QList<bool>({true, false}),
+              "a 2.1 client's negative duration still fails closed");
+        emit late->disconnected();
+        for (int i = 0; i < 5; ++i) {
+            QCoreApplication::processEvents();
+        }
+    }
+
+    // TCI 2.1 (docs/specs/tci, KEYER): arg3 is the duration of the state the
+    // event ends. On a press it is the pause before it, not how long to hold.
+    // The spec's own sequence: press, release after 60 ms, press after a 60 ms
+    // pause, then a dah held 180 ms.
+    edges.clear();
+    send(owner, "keyer:0,true,0;");
+    pumpFor(60);
+    send(owner, "keyer:0,false,60;");
+    pumpFor(60);
+    send(owner, "keyer:0,true,60;");
+    pumpFor(150);
+    check(edges == QList<bool>({true, false, true}),
+          "spec 2.1: a press after a 60 ms pause stays down until the client's release");
+    send(owner, "keyer:0,false,180;");
+    check(edges.size() >= 3 && !edges.last(), "fixture: the client's release takes the key up");
+    // A press after a pause of more than 5 s (between words or overs).
+    edges.clear();
+    send(owner, "keyer:0,true,6000;");
+    check(edges == QList<bool>({true}), "spec 2.1: a press after a 6 s pause keys down");
+    send(owner, "keyer:0,false,60;");
+    // The 5000 ms bound is on a hold, not a pause: a 2.1 press after an hour
+    // keys down and stays down until its release.
+    edges.clear();
+    send(owner, "keyer:0,true,3600000;");
+    pumpFor(200);
+    check(edges == QList<bool>({true}), "a 2.1 client's press after a pause over 5000 ms keys down and holds");
+    send(owner, "keyer:0,false,200;");
+    check(edges == QList<bool>({true, false}), "fixture: the 2.1 client's release takes the key up");
+    // Another client keeps its own reading: its timed element still ends itself.
+    edges.clear();
+    send(other, "keyer:0,true,40;");
+    check(waitFor([&edges] { return edges.size() == 2; }, 3000)
+              && edges == QList<bool>({true, false}),
+          "one client's 2.1 releases leave another client's presses timed");
+
+    // A client that disconnects with a timed element pending releases it once.
+    auto* leaving = new TciClient;
+    TxOperationIntegrationTestAccess::addTciTextClient(server, *leaving, radio);
+    edges.clear();
+    send(*leaving, "keyer:0,true,150;");
+    emit leaving->disconnected();
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    check(edges == QList<bool>({true, false}), "a disconnect releases a pending timed element");
+    send(owner, "keyer:0,true;");
+    pumpFor(400);
+    check(edges == QList<bool>({true, false, true}),
+          "the gone client's timer never releases another client's key");
+    send(owner, "keyer:0,false;");
+    check(!radio.isRadioTransmitting(), "practice keying over TCI never transmits");
+}
+
 // #5873: a TCI client's tune:<n>,false stopped any tune. A tune another live
 // TCI client started is that client's to stop; the operator's own tune stays
 // stoppable over TCI, because an AH-4 type controller stops an SDR-started
@@ -6520,6 +7161,7 @@ int main(int argc, char** argv)
     flexEncoding();
     flexSharedProtocolEligibility();
     queuedPrimaryKeying();
+    flexMoxReleaseDuringAtuCycle();
     voiceKeyerDisconnectStopsLikeMox();
     teardownAdmission();
     teardownReleasesHeldMoxOnce();
@@ -6568,6 +7210,7 @@ int main(int argc, char** argv)
     producerNormalTails();
     producerTuneAndAtu();
     producerCwxQueue();
+    practiceCwxStaysOffTheAir();
     nativeCwxUsesOperatorProducer();
     cwQueueDoesNotOwnManualPtt();
     protocolCwxLifetimes();
@@ -6607,6 +7250,9 @@ int main(int argc, char** argv)
     tciKeyUpWhileOperatorMoxIsKeyedIsNotCarriedOut();
     tciKeyerReleasesOnlyItsOwnKey();
     tciKeyerPracticeToneKeepsItsOwner();
+    tciKeyerDurationEndsTheElement();
+    tciKeyerRefusedWhileAnotherClientHoldsTciPtt();
+    tciCwTextRefusedWhileAnotherClientHoldsTciPtt();
     tciTuneStopsOnlyWhatItMayStop();
     tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath();
     tciCwTextEndsWithItsClient();

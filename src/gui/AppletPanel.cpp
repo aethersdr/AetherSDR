@@ -1185,6 +1185,8 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
         auto entry = makeEntry("AG", "Antenna Genius", m_agApplet, false,
                                m_drawer, m_drawerLayout);
         m_agBtn = entry.btn;
+        m_agSettingsBtn = static_cast<ContainerTitleBar*>(entry.titleBar)
+                              ->addSettingsButton(tr("Open Antenna Genius setup"));
         markHardwareConditional("AG");
         m_appletOrder.append(entry);
     }

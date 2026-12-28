@@ -25,6 +25,7 @@ class QWebSocket;
 
 namespace AetherSDR {
 
+class CquamDsp;
 class Resampler;
 
 struct KiwiSdrReceiverControls {
@@ -135,6 +136,9 @@ public slots:
     void setWaterfallRateOverride(int rate);
     void setAudioActive(bool active);
     void setDecodeAudioWhenInactive(bool decode);
+    // C-QUAM AM stereo (#176): while on and the tracked mode is AM/SAM, the
+    // Kiwi is asked for raw IQ (mod=iq) and decoded here by CquamDsp.
+    void setCquamEnabled(bool enabled);
 
 signals:
     void stateChanged(AetherSDR::KiwiSdrClient::State state,
@@ -155,6 +159,7 @@ signals:
     void telemetryChanged(const AetherSDR::KiwiSdrReceiverTelemetry& telemetry);
     void waterfallAvailabilityChanged(bool available, const QString& detail);
     void recoverableDisconnect(const QString& detail);
+    void cquamPilotLockChanged(bool locked);
 
 protected:
     // Transport seam for socket-free validation of waterfall command ordering.
@@ -212,6 +217,8 @@ private:
     void sendSoundIdentityToServer();
     void sendWaterfallIdentityToServer();
     QString kiwiMode() const;
+    bool cquamActive() const;
+    QByteArray decodeCquamIq(const QVector<float>& iqSamples);
     int kiwiLowCutHz() const;
     int kiwiHighCutHz() const;
     bool isSupportedSoundFrame(
@@ -413,6 +420,10 @@ private:
     int m_waterfallRxChannel{-1};
     int m_waterfallChannelCount{-1};
     std::unique_ptr<Resampler> m_soundResampler;
+    bool m_cquamEnabled{false};
+    bool m_cquamPilotLocked{false};
+    std::unique_ptr<CquamDsp> m_cquamDsp;
+    std::vector<float> m_cquamAudio;
     KiwiSdrProtocol::SoundAdpcmState m_soundAdpcmState;
     KiwiSdrProtocol::FrameLayout m_lastSoundFrameLayout{
         KiwiSdrProtocol::FrameLayout::Unknown};

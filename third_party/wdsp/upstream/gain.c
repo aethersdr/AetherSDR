@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013 Warren Pratt, NR0V
+Copyright (C) 2013, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,11 +20,23 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
+
+typedef struct _gain
+{
+	int run;
+	int* prun;
+	int size;
+	double* in;
+	double* out;
+	double Igain;
+	double Qgain;
+	CRITICAL_SECTION cs_update;
+}gain, *GAIN;
 
 PORT
 GAIN create_gain (int run, int* prun, int size, double* in, double* out, double Igain, double Qgain)
@@ -92,12 +104,6 @@ void setSize_gain (GAIN a, int size)
 {
 	a->size = size;
 }
-
-/********************************************************************************************************
-*																										*
-*									      POINTER-BASED PROPERTIES										*
-*																										*
-********************************************************************************************************/
 
 PORT
 void pSetTXOutputLevel (GAIN a, double level)

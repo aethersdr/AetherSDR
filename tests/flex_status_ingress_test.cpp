@@ -462,7 +462,7 @@ private slots:
         QVERIFY(profile.isValid());
         RadioModel model;
         QVERIFY(model.rebuildBackendForTest(QStringLiteral("flex")));
-        RadioConnection* lan = model.connection();
+        RadioConnection* lan = static_cast<FlexBackend*>(model.backend())->connection();
         SessionControlTestAccess::connectedAt(model, SessionControlTestAccess::beginConnect(model));
         const quint64 next = SessionControlTestAccess::beginConnect(model);   // a quick reconnect
         QVERIFY(QMetaObject::invokeMethod(&model, "onDisconnected", Qt::DirectConnection));

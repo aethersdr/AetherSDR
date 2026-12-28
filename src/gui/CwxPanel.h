@@ -123,6 +123,7 @@ protected:
 
 private slots:
     void onCharSent(int index);
+    void applyPracticeTint(bool on);
     void onSpeedChanged(int wpm);
     void onTransmissionCancelled();
 
@@ -175,6 +176,7 @@ private:
     // Bottom bar
     QPushButton*    m_sendBtn{nullptr};
     QPushButton*    m_liveBtn{nullptr};
+    QPushButton*    m_practiceBtn{nullptr};
     QPushButton*    m_setupBtn{nullptr};
     QSpinBox*       m_speedSpin{nullptr};
 

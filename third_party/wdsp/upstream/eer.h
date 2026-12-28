@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2014 Warren Pratt, NR0V
+Copyright (C) 2014, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,7 +20,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
@@ -44,34 +44,37 @@ typedef struct _eer
 	DELAY mdel;
 	DELAY pdel;
 	CRITICAL_SECTION cs_update;
-	double *legacy;																										////////////  legacy interface - remove
-	double *legacyM;																									////////////  legacy interface - remove
+	double *legacy;			// legacy buffer
+	double *legacyM;		// legacy buffer
+	double phI;			// the last phase (a unit phasor)
+	double phQ;
+	int fed;			// 1 if the last call ran the unit
 } eer, *EER;
 
-__declspec (dllexport) EER create_eer (int run, int size, double* in, double* out, double* outM, int rate, double mgain, double pgain, int rundelays, double mdelay, double pdelay, int amiq);
+#include "wdsp_platform.h"
 
-__declspec (dllexport) void destroy_eer (EER a);
+PORT EER create_eer (int run, int size, double* in, double* out, double* outM, int rate, double mgain, double pgain, int rundelays, double mdelay, double pdelay, int amiq);
 
-__declspec (dllexport) void flush_eer (EER a);
+PORT void destroy_eer (EER a);
 
-__declspec (dllexport) void xeer (EER a);
+PORT void xeer (EER a);
 
-__declspec (dllexport) void pSetEERRun (EER a, int run);
+PORT void pSetEERRun (EER a, int run);
 
-__declspec (dllexport) void pSetEERAMIQ (EER a, int amiq);
+PORT void pSetEERAMIQ (EER a, int amiq);
 
-__declspec (dllexport) void pSetEERMgain (EER a, double gain);
+PORT void pSetEERMgain (EER a, double gain);
 
-__declspec (dllexport) void pSetEERPgain (EER a, double gain);
+PORT void pSetEERPgain (EER a, double gain);
 
-__declspec (dllexport) void pSetEERRunDelays (EER a, int run);
+PORT void pSetEERRunDelays (EER a, int run);
 
-__declspec (dllexport) void pSetEERMdelay (EER a, double delay);
+PORT void pSetEERMdelay (EER a, double delay);
 
-__declspec (dllexport) void pSetEERPdelay (EER a, double delay);
+PORT void pSetEERPdelay (EER a, double delay);
 
-__declspec (dllexport) void pSetEERSize (EER a, int size);
+PORT void pSetEERSize (EER a, int size);
 
-__declspec (dllexport) void pSetEERSamplerate (EER a, int rate);
+PORT void pSetEERSamplerate (EER a, int rate);
 
 #endif

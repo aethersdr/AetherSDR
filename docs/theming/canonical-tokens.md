@@ -128,6 +128,9 @@ band of reserved-but-empty space above the old strip for as long as they matched
 | `color.titlebar.status.inUse` | `{color.amber.500}` | radio-link dot: another station has it |
 | `color.titlebar.menu.background` | `#eb0f0f1a` | application (☰) menu panels: `background.0` at 0.92 alpha over the see-through rounded menu window |
 | `color.titlebar.otherTx.background` | `#ffffff` | "other station transmitting" badge fill, under `color.accent.danger` text |
+| `color.titlebar.applet.glyph` | `#c8d8e8` | settings gear in an applet's title bar, which is dark in every theme |
+| `color.titlebar.applet.glyph.hover` | `#ffffff` | the gear, hovered |
+| `color.titlebar.applet.glyph.disabled` | `#5ac8d8e8` | the gear while its device is offline |
 | `color.titlebar.caption.glyph` | `{color.gray.400}` | window-control glyph, at rest |
 | `color.titlebar.caption.glyph.hover` | `{color.gray.50}` | window-control glyph, hovered |
 | `color.titlebar.caption.hover` | `#14ffffff` | window-control hover wash |

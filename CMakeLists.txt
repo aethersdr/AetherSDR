@@ -248,11 +248,17 @@ if(AETHER_SHARED_CORE)
     # visibility). A test goes through core/dsp/WdspChannel.h: linking
     # aether_wdsp instead would give it a second WDSP the core never touches.
     # tools/check_wdsp_test_links.py enforces that.
-    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
     set(_aether_core_library_type SHARED)
     message(STATUS "AetherSDR: libaethercore built SHARED (AETHER_SHARED_CORE)")
 else()
     set(_aether_core_library_type STATIC)
+endif()
+# A static and a shared build compile every file with the same flags, so ccache
+# can reuse the objects of one in the other; tools/check_shared_core_flags.py
+# enforces that. A static Release build keeps the compiler's default: it is what
+# ships, and GCC inlines less under -fPIC.
+if(AETHER_SHARED_CORE OR NOT CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 endif()
 option(ENABLE_RTL "Enable the experimental receive-only RTL-SDR backend" ON)
 option(REQUIRE_RTL "Fail configuration unless the RTL backend and float FFTW are available" OFF)
@@ -1264,6 +1270,12 @@ set(CORE_SOURCES
     src/core/QrzClient.cpp
     src/core/CallsignLookupService.cpp
     src/core/RttyDecoder.cpp
+    src/core/FldigiRttyDemod.cpp
+    src/core/FldigiRttyMod.cpp
+    src/core/RttyTxStream.cpp
+    src/core/RttyTxSettings.cpp
+    src/core/RttyTxRoute.cpp
+    src/core/DeepRttyEngine.cpp
     src/core/VoiceSignalDetector.cpp
     src/core/SpectrogramBuffer.cpp
     src/core/SignalClassifier.cpp
@@ -1302,8 +1314,10 @@ set(CORE_SOURCES
     src/core/NetScheduleStore.cpp
     src/core/NetScheduleService.cpp
     src/core/NetScheduler.cpp
+    src/core/CquamDemodulator.cpp
     src/core/WfmDemodulator.cpp
     src/core/WfmDsp.cpp
+    src/core/CquamDsp.cpp
     src/core/WaveOutWriter.cpp
     src/core/tnc/Ax25AudioCapture.cpp
     src/core/tnc/AetherAx25LibmodemShim.cpp
@@ -1315,6 +1329,9 @@ set(CORE_SOURCES
     src/core/tnc/KissFraming.cpp
     src/core/tnc/KissTncServer.cpp
     src/core/tnc/AnsiTerminalBuffer.cpp
+    src/core/tnc/AgwpeFraming.cpp
+    src/core/tnc/AgwpeServer.cpp
+    src/core/tnc/AgwpeService.cpp
     src/core/tnc/TncTerminal.cpp
     src/core/hfgateway/ModemHostProtocol.cpp
     src/core/hfgateway/ModemHostSession.cpp
@@ -1403,6 +1420,8 @@ set(MODEL_SOURCES
     src/models/EqualizerModel.cpp
     src/models/TnfModel.cpp
     src/models/UsbCableModel.cpp
+    src/models/CquamModel.cpp
+    src/models/DaxIqChannelLease.cpp
     src/models/DaxIqModel.cpp
     src/models/SpotModel.cpp
     src/models/CwxModel.cpp
@@ -1596,6 +1615,7 @@ set(GUI_SOURCES
     src/gui/FramelessMessageBox.cpp
     src/gui/MicInputLevelController.cpp
     src/gui/ProfileManagerDialog.cpp
+    src/gui/RadioMessagePresenter.cpp
     src/gui/SettingsBrowserDialog.cpp
     src/gui/ProfileImportExportDialog.cpp
     src/gui/TxBandDialog.cpp
@@ -1709,6 +1729,7 @@ set(GUI_SOURCES
     src/gui/MeterSlider.cpp
     src/gui/PhaseKnob.cpp
     src/gui/AntennaGeniusApplet.cpp
+    src/gui/AntennaGeniusSetupDialog.cpp
     src/gui/ShackSwitchApplet.cpp
     src/gui/GreenHeronApplet.cpp
     src/gui/TitleBar.cpp
@@ -1718,6 +1739,7 @@ set(GUI_SOURCES
     src/gui/RadioTabBar.cpp
     src/gui/WindowCaptionButtons.cpp
     src/gui/SupportDialog.cpp
+    src/gui/IssueReportDialog.cpp
     src/gui/ResetSettingsPrompts.cpp
     src/gui/SliceTroubleshootingDialog.cpp
     src/gui/RadioHealthDialog.cpp
@@ -2107,6 +2129,9 @@ add_library(aethercore ${_aether_core_library_type}
     ${RADE_SOURCES}
     ${SPECBLEACH_SOURCES}
 )
+# No -Daethercore_EXPORTS in a shared build: nothing reads it, and it would make
+# the compile flags differ from a static build's.
+set_target_properties(aethercore PROPERTIES DEFINE_SYMBOL "")
 target_link_libraries(aethercore PRIVATE aether::wdsp)
 target_link_libraries(aethercore PRIVATE aether_monocypher)   # core: EspFirmwareCatalog, UpdateStager
 target_link_libraries(aethercore PRIVATE aether_zstd)         # core: UpdateStager
@@ -3516,6 +3541,9 @@ if(FFTW3_FOUND)
 endif()
 
 target_sources(aethercore PRIVATE src/models/CwRxModel.cpp src/models/CwRxModel.h)
+target_sources(aethercore PRIVATE src/models/RttyRxModel.cpp src/models/RttyRxModel.h
+    src/models/FldigiRttyRxBackend.cpp src/models/FldigiRttyRxBackend.h
+    src/models/RttyTxModel.cpp src/models/RttyTxModel.h)
 
 # Neural CW receive decoders (RFC #4817): built wherever ONNX Runtime is found
 # (Apple Silicon, Linux, Windows; the pinned runtime has no Intel-macOS build).
@@ -3545,6 +3573,7 @@ if(ORT_FOUND)
         src/core/DeepCwEngine.cpp src/core/DeepCwEngine.h
         src/core/DeepCwCommitter.cpp src/core/DeepCwCommitter.h
         src/models/DeepCwRxBackend.cpp src/models/DeepCwRxBackend.h
+        src/models/DeepRttyRxBackend.cpp src/models/DeepRttyRxBackend.h
         src/core/CwModelAssets.cpp src/core/CwModelAssets.h)
     target_include_directories(aethercore PRIVATE "${CMAKE_SOURCE_DIR}/third_party/deepfist")
     # PUBLIC include dir: core/SignalClassifier.h includes onnxruntime under

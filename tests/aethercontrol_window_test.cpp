@@ -21,6 +21,7 @@
 #include "core/ThemeManager.h"
 #include "gui/CanonWindow.h"
 #include "gui/FlexControlDialog.h"
+#include "gui/FlexControlKnobPress.h"
 #include "models/SliceModel.h"
 
 #include <QApplication>
@@ -75,6 +76,37 @@ int pixelsNear(const QImage& image, const QColor& color, int slack)
     }
     return n;
 }
+
+QPushButton* findAuxButton(QWidget& window, int number)
+{
+    const QString text = QStringLiteral("Aux%1").arg(number);
+    for (QPushButton* button : window.findChildren<QPushButton*>(QStringLiteral("FlexButton"))) {
+        if (button->text() == text)
+            return button;
+    }
+    return nullptr;
+}
+
+class SettingRestore {
+public:
+    explicit SettingRestore(const QString& key)
+        : m_key(key)
+        , m_present(AppSettings::instance().contains(key))
+        , m_value(AppSettings::instance().value(key).toString())
+    {}
+    ~SettingRestore()
+    {
+        if (m_present)
+            AppSettings::instance().setValue(m_key, m_value);
+        else
+            AppSettings::instance().remove(m_key);
+    }
+    Q_DISABLE_COPY_MOVE(SettingRestore)
+private:
+    const QString m_key;
+    const bool m_present;
+    const QString m_value;
+};
 
 // Returns the process to the theme it started on, on every exit from a slot.
 class ThemeRestore {
@@ -226,6 +258,83 @@ private slots:
         // CONTROL: released, Escape is the window's close again.
         QTest::keyClick(&window, Qt::Key_Escape);
         QTRY_VERIFY2(!window.isVisible(), "the next Escape closes the window");
+    }
+
+    void knobTapRule_data()
+    {
+        QTest::addColumn<QString>("tapAction");
+        QTest::addColumn<bool>("selectsActiveWheelMode");
+        QTest::addColumn<bool>("returnsToTuning");
+        QTest::newRow("default") << QStringLiteral("StepUp") << false << true;
+        QTest::newRow("none") << QStringLiteral("None") << false << true;
+        QTest::newRow("active wheel mode") << QStringLiteral("WheelVolume") << true << true;
+        QTest::newRow("other wheel mode") << QStringLiteral("WheelVolume") << false << false;
+        QTest::newRow("MOX") << QStringLiteral("ToggleMox") << false << false;
+        QTest::newRow("mute") << QStringLiteral("ToggleMute") << false << false;
+        QTest::newRow("step down") << QStringLiteral("StepDown") << false << false;
+    }
+
+    void knobTapRule()
+    {
+        QFETCH(QString, tapAction);
+        QFETCH(bool, selectsActiveWheelMode);
+        QFETCH(bool, returnsToTuning);
+        QCOMPARE(flexKnobTapReturnsToTuning(tapAction, selectsActiveWheelMode), returnsToTuning);
+    }
+
+    void knobTapLeavesTheAuxWheelModeToItsOwner_data()
+    {
+        QTest::addColumn<QString>("tapAction");
+        QTest::addColumn<QString>("hint");
+        const QString returns = QStringLiteral("Push tap returns wheel to Tune Slice.");
+        const QString runs = QStringLiteral("Push tap runs configured action.");
+        QTest::newRow("unconfigured") << QString() << returns;
+        QTest::newRow("none") << QStringLiteral("None") << returns;
+        QTest::newRow("same wheel mode") << QStringLiteral("WheelVolume") << returns;
+        QTest::newRow("MOX") << QStringLiteral("ToggleMox") << runs;
+        QTest::newRow("mute") << QStringLiteral("ToggleMute") << runs;
+    }
+
+    void knobTapLeavesTheAuxWheelModeToItsOwner()
+    {
+        QFETCH(QString, tapAction);
+        QFETCH(QString, hint);
+        const QString auxKey = QStringLiteral("FlexControlBtn1Action0");
+        const QString tapKey = QStringLiteral("FlexControlBtn4Action0");
+        const SettingRestore restoreAux(auxKey);
+        const SettingRestore restoreTap(tapKey);
+        AppSettings::instance().setValue(auxKey, QStringLiteral("WheelVolume"));
+        if (tapAction.isEmpty())
+            AppSettings::instance().remove(tapKey);
+        else
+            AppSettings::instance().setValue(tapKey, tapAction);
+
+        SliceModel slice(0);
+        FlexControlDialog window;
+        window.setSlice(&slice);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QPushButton* aux = findAuxButton(window, 1);
+        QPushButton* push = window.findChild<QPushButton*>(QStringLiteral("PushButton"));
+        QLabel* pushHint = window.findChild<QLabel*>(QStringLiteral("PushHint"));
+        QVERIFY(aux && push && pushHint);
+
+        QVERIFY(!aux->property("selected").toBool());
+        window.setActiveAuxButton(1);
+        QVERIFY(aux->property("selected").toBool());
+
+        connect(&window, &FlexControlDialog::virtualButtonPressed,
+                &window, &FlexControlDialog::reflectButtonPress);
+        QSignalSpy pressed(&window, &FlexControlDialog::virtualButtonPressed);
+        QTest::mouseClick(push, Qt::LeftButton);
+        QTRY_COMPARE(pressed.count(), 1);
+        QCOMPARE(pressed.first().at(0).toInt(), 4);
+        QCOMPARE(pressed.first().at(1).toInt(), 0);
+        QVERIFY(aux->property("selected").toBool());
+        QCOMPARE(pushHint->text(), hint);
+
+        window.setActiveAuxButton(0);
+        QVERIFY(!aux->property("selected").toBool());
     }
 
     void capturedRingIsTheSuccessToken()

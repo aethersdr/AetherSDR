@@ -64,7 +64,7 @@ public:
 };
 
 // Recording injection, never a radio peer or an opened transport.
-class RadioSetupTestBackend final : public FlexBackend {
+class RadioSetupTestBackend final : public InertSessionBackend<FlexBackend> {
 public:
     bool live{true};
     bool accept{true};

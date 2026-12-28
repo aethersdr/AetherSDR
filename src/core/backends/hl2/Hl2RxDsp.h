@@ -260,6 +260,15 @@ public:
         return m_spectrumGapDiscards.load(std::memory_order_relaxed);
     }
 
+    // Input blocks discarded unexchanged because the WDSP worker stayed behind
+    // for longer than kMaxHeldInputMs of input (#8057).
+    [[nodiscard]] quint64 heldInputDrops() const noexcept
+    {
+        return m_heldInputDrops.load(std::memory_order_relaxed);
+    }
+    // Input samples received but not yet handed to the channel.
+    [[nodiscard]] std::size_t pendingInputSamples() const noexcept { return m_iqBuffer.size(); }
+
     Q_INVOKABLE void addNotch(int index, double centerHz, double widthHz, bool active);
     Q_INVOKABLE void editNotch(int index, double centerHz, double widthHz, bool active);
     Q_INVOKABLE void removeNotch(int index);
@@ -333,6 +342,9 @@ public slots:
 public:
     void setIqTap(bool on) { m_iqTap.store(on, std::memory_order_relaxed); }
     static constexpr std::size_t kIqTapPairs = 2048;
+    // A non-blocking channel exchanges a block only when its output is ready;
+    // the rest waits, at most this much input, oldest discarded beyond it.
+    static constexpr int kMaxHeldInputMs = 50;
 
 signals:
     void audioReady(const std::vector<float>& stereoPcm);
@@ -416,6 +428,7 @@ private:
     std::atomic<float> m_adcPeakDbfs {std::numeric_limits<float>::quiet_NaN()};
     std::atomic<std::int64_t> m_adcPeakAtNs {0};
     std::atomic<quint64> m_spectrumGapDiscards {0};
+    std::atomic<quint64> m_heldInputDrops {0};
     Config m_config;
 
     struct Notch {

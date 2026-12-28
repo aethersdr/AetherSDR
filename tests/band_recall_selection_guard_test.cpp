@@ -161,6 +161,33 @@ int main()
               "empty pan: arming a pan-less recall is a no-op");
     }
 
+    {
+        BandRecallSelectionGuard guard = makeGuard();
+        check(guard.allowsClickToCreate(pan, 1000),
+              "click: an empty pan with no recall creates a slice");
+        check(!guard.allowsClickToCreate(QString(), 1000),
+              "click: an unknown pan creates nothing");
+
+        guard.arm(pan, 1000);
+        guard.refreshAll(1065);
+        check(!guard.allowsClickToCreate(pan, 1110),
+              "click: a pan emptied by a band recall creates nothing");
+        check(guard.allowsClickToCreate(otherPan, 1110),
+              "click: another empty pan still creates a slice during the recall");
+        check(!guard.allowsClickToCreate(pan, 1965),
+              "click: a double-click 900 ms after the removal creates nothing");
+        check(guard.allowsClickToCreate(pan, 2565),
+              "click: a recall that never restores a slice reopens the pan");
+    }
+
+    {
+        BandRecallSelectionGuard guard = makeGuard();
+        guard.arm(pan, 1000);
+        guard.cancelArm(pan);
+        check(guard.allowsClickToCreate(pan, 1000),
+              "click: a band write that was not sent leaves click-to-create alone");
+    }
+
     if (failures == 0) {
         std::printf("\nAll band-recall selection-guard tests passed.\n");
         return 0;

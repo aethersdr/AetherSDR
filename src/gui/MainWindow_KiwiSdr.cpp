@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "models/CquamModel.h"
 
 #include "AppletPanel.h"
 #include "KiwiSdrApplet.h"
@@ -9,6 +10,7 @@
 #include "SpectrumWidget.h"
 #include "SMeterWidget.h"
 #include "VfoWidget.h"
+#include "VoiceModeGate.h"   // isCwMode() — one CW-mode list, not thirteen
 #include "core/AudioEngine.h"
 #include "core/AppSettings.h"
 #include "core/KiwiSdrClient.h"
@@ -572,6 +574,8 @@ void MainWindow::setKiwiSdrVirtualAntennaForSliceInternal(int sliceId,
         setActiveSliceInternal(sliceId, false);
     }
 
+    // Likewise C-QUAM's Flex-path mute: restore it before the snapshot below.
+    m_cquam->releaseFlex(sliceId);
     // A Monitor TX hold's temporary mute must not become the "previous" Flex
     // mute Kiwi restores on removal, or the receiver comes back silent. (#2242)
     endSplitMonitorForSlice(sliceId, /*deferWrites=*/false);
@@ -612,6 +616,7 @@ void MainWindow::setKiwiSdrVirtualAntennaForSliceInternal(int sliceId,
     updateKiwiSdrVirtualTrackingForSlice(slice);
     updateKiwiSdrVirtualAudioControlsForSlice(slice);
     updateKiwiSdrVirtualReceiverControlsForSlice(slice);
+    m_cquam->reroute(sliceId);
     syncActiveSliceSquelchLineToSpectrums();
     syncActiveSliceAutoSquelchToSpectrums();
     syncFlexRxPanToAudioEngine();
@@ -675,6 +680,7 @@ void MainWindow::clearKiwiSdrVirtualAntennaForSlice(int sliceId)
     if (m_kiwiSdrManager) {
         m_kiwiSdrManager->clearSliceAssignment(sliceId);
     }
+    m_cquam->reroute(sliceId);
     syncFlexRxPanToAudioEngine();
     syncActiveSliceSquelchLineToSpectrums();
     syncActiveSliceAutoSquelchToSpectrums();
@@ -1638,12 +1644,14 @@ void MainWindow::updateKiwiSdrVirtualAudioControlsForSlice(SliceModel* slice,
     const float gainPercent = slice->audioGain();
     const bool muted = slice->audioMute();
     const int pan = slice->audioPan();
+    // The source's NNR follows its own slice onto the CW-trained models.
+    const bool cw = isCwMode(slice->mode());
     const KiwiSdrAntennaProfile profile = m_kiwiSdrManager->profile(profileId);
     const bool keepDuringTx = profile.keepAudioDuringTx;
     const int resumeHoldMs = kiwiSdrResumeHoldMsForProfile(profile);
     QMetaObject::invokeMethod(m_audio,
                               [audio = m_audio, profileId, gainPercent, muted,
-                               pan, keepDuringTx, resumeHoldMs,
+                               pan, cw, keepDuringTx, resumeHoldMs,
                                includeEnable]() {
         // Settings-only refreshes must not resurrect a source that
         // removeKiwiSdrAudioSource() freed — every setter below re-creates
@@ -1663,6 +1671,7 @@ void MainWindow::updateKiwiSdrVirtualAudioControlsForSlice(SliceModel* slice,
         audio->setKiwiSdrAudioSourceGain(profileId, gainPercent);
         audio->setKiwiSdrAudioSourceMuted(profileId, muted);
         audio->setKiwiSdrAudioSourcePan(profileId, pan);
+        audio->setKiwiSdrAudioSourceCwMode(profileId, cw);
     }, Qt::QueuedConnection);
 }
 
@@ -2019,6 +2028,10 @@ void MainWindow::wireKiwiSdr()
                 spectrum ? spectrum->wfLineDuration() : 100,
                 BandSettings::bandForFrequency(slice->frequency()),
                 m_radioModel.transmitModel().cwPitch());
+        });
+        connect(m_kiwiSdrManager, &KiwiSdrManager::cquamPilotLockChanged,
+                this, [this](int sliceId, bool locked) {
+            m_cquam->setExternalPilotLocked(sliceId, locked);
         });
         if (m_audio) {
             connect(m_kiwiSdrManager, &KiwiSdrManager::pcmFrameReady,
@@ -2441,6 +2454,20 @@ void MainWindow::refreshKiwiSdrWaterfallAvailability()
 void MainWindow::syncKiwiSdrAppletWaterfallState()
 {
     refreshKiwiSdrAppletReceivers();
+}
+
+// C-QUAM (#176) reaches the KiwiSDR manager only from this file.
+void MainWindow::setKiwiCquamEnabled(int sliceId, bool on)
+{
+    if (m_kiwiSdrManager) {
+        m_kiwiSdrManager->setCquamEnabledForSlice(sliceId, on);
+    }
+}
+
+bool MainWindow::kiwiServesSlice(int sliceId) const
+{
+    return m_kiwiSdrManager
+        && !m_kiwiSdrManager->assignedProfileForSlice(sliceId).isEmpty();
 }
 
 } // namespace AetherSDR

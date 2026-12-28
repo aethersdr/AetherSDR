@@ -144,6 +144,17 @@ void testRetention(const QString& root, LogManager& manager)
     check(matchingLogs(byBoth) == QStringList({logName(2), logName(3), logName(4)}),
           "the size cap still applies to logs inside the age limit");
 
+    // The active log is the oldest by mtime here, as after a clock step.
+    settings.setValue(key, QStringLiteral("{\"RetentionDays\":7,\"RetentionMaxTotalMb\":1}"));
+    check(QDir(root).mkdir(QStringLiteral("active")), "create active-log retention fixture directory");
+    const QDir withActive(QDir(root).filePath(QStringLiteral("active")));
+    for (int i = 0; i < 4; ++i) {
+        addFile(withActive, logName(i), i == 0 ? 240 : 24 * (4 - i), kMiB);
+    }
+    manager.pruneOldLogs(withActive.absolutePath(), withActive.filePath(logName(0)));
+    check(matchingLogs(withActive) == QStringList({logName(0), logName(3)}),
+          "the active log survives both limits and counts as one of the two always kept");
+
     check(QDir(root).mkdir(QStringLiteral("empty")), "create empty retention fixture directory");
     const QString empty = QDir(root).filePath(QStringLiteral("empty"));
     const QString missing = QDir(root).filePath(QStringLiteral("missing"));
@@ -341,6 +352,39 @@ int main(int argc, char** argv)
               && takenLog.open(QIODevice::ReadOnly) && takenLog.readAll() == seeded,
           "a same-second rotation takes the next suffix and leaves the existing log intact");
     manager.shutdownLogging();
+
+    // The size cap must hold while the app runs, not only at the next launch. (#8086)
+    const QString retentionKey = QStringLiteral("LogRetention");
+    const QVariant savedRetention = AppSettings::instance().value(retentionKey);
+    AppSettings::instance().setValue(retentionKey,
+        QStringLiteral("{\"ActiveLogMaxMb\":1,\"RetentionMaxTotalMb\":3}"));
+    const QString longDir = profile.path() + QStringLiteral("/long-session");
+    check(QDir().mkpath(longDir), "create long-session log directory");
+    const QString sessionStart = longDir + QStringLiteral("/aethersdr-20000106-000000.log");
+    check(manager.startLogging(sessionStart, false), "start a long logging session");
+    const quint64 rotationsBefore = manager.logCounters().rotationCount;
+    for (int i = 0; i < 24 * 8 && manager.logCounters().rotationCount < rotationsBefore + 8; ++i) {
+        manager.enqueueMessage(QtWarningMsg, context, padding);
+        manager.flushLog();
+    }
+    manager.flushLog(); // wait for the last rotation to publish and prune
+    check(manager.logCounters().rotationCount == rotationsBefore + 8, "a long session rotates repeatedly");
+    qint64 retainedBytes = 0;
+    const QFileInfoList retained = QDir(longDir).entryInfoList(
+        {QStringLiteral("aethersdr-*.log")}, QDir::Files);
+    for (const QFileInfo& log : retained) {
+        retainedBytes += log.size();
+    }
+    check(retained.size() >= 2 && retainedBytes <= 3 * 1024 * 1024 + 256 * 1024,
+          "rotation keeps the running session inside the total size cap");
+    check(!QFileInfo::exists(sessionStart), "rotation removes the oldest log of the running session");
+    manager.enqueueMessage(QtWarningMsg, context, QStringLiteral("after-prune-marker"));
+    manager.flushLog();
+    check(hasMarker(manager.logFilePath(), "after-prune-marker"),
+          "the active log survives pruning and keeps receiving lines");
+    checkAlias(longDir, manager.logFilePath());
+    manager.shutdownLogging();
+    AppSettings::instance().setValue(retentionKey, savedRetention);
 
 #ifdef Q_OS_UNIX
     // No message handler is installed here, as in main() during startLogging():

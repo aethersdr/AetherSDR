@@ -267,13 +267,14 @@ void TransmitModel::applyChanges(const TransmitDelta& d)
     // ── ATU (own emit; model owns the enum parse) ──
     {
         bool atuChanged = false;
+        const bool startRefused = d.atuStartRefused.value_or(false);
         if (d.atuStatusRaw) {
             const ATUStatus prevStatus = m_atuStatus;
             const ATUStatus s = parseAtuTuneStatus(*d.atuStatusRaw);
             if (m_atuStatus != s) {
                 m_atuStatus = s;
                 atuChanged = true;
-                if (prevStatus == ATUStatus::InProgress && !m_userAbortedAtu) {
+                if (prevStatus == ATUStatus::InProgress && !m_userAbortedAtu && !startRefused) {
                     if (s == ATUStatus::FailBypass) {
                         emit atuTuneFailed(s, tr("ATU tune failed — tuner was bypassed."));
                     } else if (s == ATUStatus::Fail) {
@@ -284,6 +285,10 @@ void TransmitModel::applyChanges(const TransmitDelta& d)
                     m_userAbortedAtu = false;
                 }
             }
+        }
+        if (startRefused) {
+            atuChanged = true;
+            emit atuTuneFailed(m_atuStatus, tr("The radio refused to start the tuner."));
         }
         atuChanged |= assign(d.atuEnabled, m_atuEnabled);
         atuChanged |= assign(d.memoriesEnabled, m_memoriesEnabled);

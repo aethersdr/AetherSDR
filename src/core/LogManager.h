@@ -115,8 +115,12 @@ public:
     // Bounded historical footprint: delete timestamped logs in dir that
     // are older than retention.days, then drop oldest-first until total
     // size <= retention.maxTotalMb. Reads AppSettings["LogRetention"]
-    // (see RetentionConfig). Call once at startup before startLogging.
-    void pruneOldLogs(const QString& dir);
+    // (see RetentionConfig). Runs at startup, before startLogging, and on the
+    // writer thread after every rotation, so the cap also holds during long
+    // sessions. activePath, when given, is the log being written: it is never
+    // removed, and counts toward the total and the two logs always kept.
+    // Must not flush or clear the log: the writer would wait on itself.
+    void pruneOldLogs(const QString& dir, const QString& activePath = {});
 
     struct RetentionConfig {
         int activeLogMaxMb{100};

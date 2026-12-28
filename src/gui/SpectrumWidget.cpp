@@ -16354,12 +16354,14 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                     // RTTY: RF_frequency IS the mark (radio applies IF shift).
                     const double markMhz = so.freqMhz;
                     const double spaceMhz = markMhz - so.rttyShift / 1.0e6;
+                    // REV swaps the colors, not the lines (#7408).
+                    const bool swapped = so.isActive && m_rttyToneCuesSwapped;
                     cues[cueCount++] = {unitForShadowMhz(markMhz),
                         AetherSDR::ThemeManager::instance().color(
-                            "color.accent.success")};
+                            swapped ? "color.accent.danger" : "color.accent.success")};
                     cues[cueCount++] = {unitForShadowMhz(spaceMhz),
                         AetherSDR::ThemeManager::instance().color(
-                            "color.accent.danger")};
+                            swapped ? "color.accent.success" : "color.accent.danger")};
                 } else if (so.markerWidth > 0) {
                     cues[cueCount++] = {unitForShadowMhz(so.freqMhz),
                                         sliceColorForOverlay(so)};
@@ -19247,13 +19249,17 @@ SpectrumWidget::buildDssDepthGeometry(const QRect& specRect,
             // RTTY: RF_frequency IS the mark (radio applies the IF shift).
             const double markMhz = so.freqMhz;
             const double spaceMhz = markMhz - so.rttyShift / 1.0e6;
+            // REV swaps the colors, not the lines (#7408).
+            const bool swapped = so.isActive && m_rttyToneCuesSwapped;
             appendLine(
                 markMhz,
-                AetherSDR::ThemeManager::instance().color("color.accent.success"),
+                AetherSDR::ThemeManager::instance().color(
+                    swapped ? "color.accent.danger" : "color.accent.success"),
                 1.0);
             appendLine(
                 spaceMhz,
-                AetherSDR::ThemeManager::instance().color("color.accent.danger"),
+                AetherSDR::ThemeManager::instance().color(
+                    swapped ? "color.accent.success" : "color.accent.danger"),
                 1.0);
         } else if (so.markerWidth > 0) {
             appendLine(so.freqMhz, markerColor,
@@ -19430,8 +19436,10 @@ void SpectrumWidget::drawSliceMarkers(QPainter& p, const QRect& specRect, const 
             // In RTTY mode, RF_frequency IS the mark (radio applies IF shift).
             const double markMhz  = so.freqMhz;
             const double spaceMhz = so.freqMhz - so.rttyShift / 1.0e6;
-            const int markX  = mhzToX(markMhz);
-            const int spaceX = mhzToX(spaceMhz);
+            // REV swaps the letters and colors, not the lines (#7408).
+            const bool swapped = so.isActive && m_rttyToneCuesSwapped;
+            const int markX  = mhzToX(swapped ? spaceMhz : markMhz);
+            const int spaceX = mhzToX(swapped ? markMhz : spaceMhz);
 
             // Mark line — green, dashed
             p.setPen(QPen(AetherSDR::theme::withAlpha("color.accent.success", 200), 1, Qt::DashLine));

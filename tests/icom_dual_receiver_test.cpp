@@ -177,6 +177,7 @@ struct IcomCivBackendTestAccess {
         return b.m_civScheduler.stats().inFlightKey == b.semanticKey(frame);
     }
     static void pollLan(IcomCivBackend& b) { b.pollDualReceivers(); }
+    static void linkTick(IcomCivBackend& b) { b.onLinkTick(); }
     // Makes a running AF/IF grace clock exactly one interval old as of now.
     // With no clock running there is nothing to expire. pump() dispatches at
     // nowMs() + 30, so a stamp can sit in the future; setting it, rather than
@@ -938,6 +939,202 @@ void testMainScopeAndOffsets(std::uint8_t model)
     }
 }
 
+void testMoxReleaseAfterAtu(std::uint8_t model, bool keyBeforeTunerStatus)
+{
+    using Access = IcomCivBackendTestAccess;
+    RadioModel radio;
+    if (!radio.rebuildBackendForTest(QStringLiteral("icom"))) {
+        check(false, "Icom ATU test backend builds");
+        return;
+    }
+    auto& backend = static_cast<IcomCivBackend&>(*radio.backend());
+    Access::prepare(backend, model);
+    Access::inject(backend, {0x25, 0, 0, 0, 0x10, 0x14, 0});
+    Access::inject(backend, {0x26, 0, 0x01, 0, 1});
+    Access::inject(backend, {0x0f, 0});
+    Access::inject(backend, {0x1c, 0, 0});
+    Access::clearCommands(backend);
+
+    const auto tunerRead = cmdReadTuner(0x50);
+    const auto pollTuner = [&](std::uint8_t status) {
+        Access::clearCommands(backend);
+        Access::linkTick(backend);
+        const bool asked = Access::sentOrQueued(backend, tunerRead);
+        if (asked) { Access::inject(backend, {0x1c, 1, status}); }
+        return asked;
+    };
+    const auto ptt = [&](bool key) {
+        Access::pump(backend);
+        const bool issued = Access::sentOrQueued(backend, cmdSetPtt(0x50, key));
+        if (issued) { Access::inject(backend, {0x1c, 0, static_cast<std::uint8_t>(key)}); }
+        return issued;
+    };
+
+    const TxCoordinator::Producer panel = radio.registerTxProducer();
+    check(radio.requestProducerAtu(panel.request(), true)
+              && Access::sentOrQueued(backend, cmdSetTuner(0x50, 0x02)),
+          "ATU start reaches the radio");
+    Access::inject(backend, {0x1c, 1, 2});
+    check(pollTuner(2) && radio.transmitModel().atuStatus() == ATUStatus::InProgress,
+          "a running ATU cycle is read back on every link tick");
+
+    if (!keyBeforeTunerStatus) {
+        check(pollTuner(1) && radio.transmitModel().atuStatus() == ATUStatus::Successful,
+              "the link tick observes ATU completion");
+    }
+    Access::clearCommands(backend);
+    const TxCoordinator::Request press = panel.request();
+    check(radio.requestProducerPttOn(press, TransmitModel::PttSource::Mox) && ptt(true),
+          "MOX keys the radio after the ATU cycle");
+    if (keyBeforeTunerStatus) {
+        check(pollTuner(1) && radio.transmitModel().atuStatus() == ATUStatus::Successful,
+              "ATU completion is still observed while MOX is keyed");
+    }
+    Access::clearCommands(backend);
+    radio.requestProducerPttOff(press, TransmitModel::PttSource::Mox);
+    check(ptt(false) && !radio.transmitModel().isTransmitting(),
+          "MOX off after an ATU cycle unkeys the radio");
+}
+
+void testMoxReleaseWhileAtuPending(std::uint8_t model, bool startRefused)
+{
+    using Access = IcomCivBackendTestAccess;
+    RadioModel radio;
+    if (!radio.rebuildBackendForTest(QStringLiteral("icom"))) {
+        check(false, "Icom pending ATU test backend builds");
+        return;
+    }
+    auto& backend = static_cast<IcomCivBackend&>(*radio.backend());
+    Access::prepare(backend, model);
+    Access::inject(backend, {0x25, 0, 0, 0, 0x10, 0x14, 0});
+    Access::inject(backend, {0x26, 0, 0x01, 0, 1});
+    Access::inject(backend, {0x0f, 0});
+    Access::inject(backend, {0x1c, 0, 0});
+    Access::clearCommands(backend);
+
+    const auto tunerStart = cmdSetTuner(0x50, 0x02);
+    const auto tunerRead = cmdReadTuner(0x50);
+    const TxCoordinator::Producer panel = radio.registerTxProducer();
+    check(radio.requestProducerAtu(panel.request(), true), "pending ATU start is accepted");
+    Access::pump(backend);
+    check(Access::inFlight(backend, tunerStart) && Access::sent(backend, tunerStart),
+          "pending ATU start is on the wire");
+    if (startRefused) {
+        Access::inject(backend, {0xfa});
+        check(radio.transmitModel().atuStatus() == ATUStatus::Fail,
+              "a refused ATU start reports failure");
+        Access::clearCommands(backend);
+        Access::linkTick(backend);
+        Access::pump(backend);
+        check(Access::inFlightAny(backend, tunerRead),
+              "a refused ATU start still asks for the tuner state");
+        Access::inject(backend, {0xfa});
+        Access::clearCommands(backend);
+        Access::linkTick(backend);
+        check(!Access::sentOrQueued(backend, tunerRead),
+              "a refused tuner read after a refused start ends the every-tick read");
+    } else {
+        Access::inject(backend, {0x1c, 1, 2});
+        check(radio.transmitModel().atuStatus() == ATUStatus::InProgress,
+              "the ATU cycle is in progress");
+    }
+
+    Access::clearCommands(backend);
+    const TxCoordinator::Request press = panel.request();
+    check(radio.requestProducerPttOn(press, TransmitModel::PttSource::Mox), "MOX is accepted");
+    Access::pump(backend);
+    check(Access::sentOrQueued(backend, cmdSetPtt(0x50, true)), "MOX keys the radio");
+    Access::inject(backend, {0x1c, 0, 1});
+    Access::clearCommands(backend);
+    radio.requestProducerPttOff(press, TransmitModel::PttSource::Mox);
+    Access::pump(backend);
+    check(Access::sentOrQueued(backend, cmdSetPtt(0x50, false)),
+          startRefused ? "MOX off after a refused ATU start unkeys the radio"
+                       : "MOX off during a pending ATU cycle unkeys the radio");
+    Access::inject(backend, {0x1c, 0, 0});
+    check(!radio.transmitModel().isTransmitting(), "the model leaves transmit on MOX off");
+}
+
+void testRefusedAtuStartIsNotAMatch(std::uint8_t model)
+{
+    using Access = IcomCivBackendTestAccess;
+    RadioModel radio;
+    if (!radio.rebuildBackendForTest(QStringLiteral("icom"))) {
+        check(false, "Icom refused ATU test backend builds");
+        return;
+    }
+    auto& backend = static_cast<IcomCivBackend&>(*radio.backend());
+    Access::prepare(backend, model);
+    Access::inject(backend, {0x1c, 0, 0});
+    const TransmitModel& tx = radio.transmitModel();
+    int failures = 0;
+    QObject::connect(&tx, &TransmitModel::atuTuneFailed, [&failures] { ++failures; });
+    int stateChanges = 0;
+    QObject::connect(&tx, &TransmitModel::atuStateChanged, [&stateChanges] { ++stateChanges; });
+
+    Access::inject(backend, {0x1c, 1, 1});
+    check(tx.atuStatus() == ATUStatus::Successful, "an earlier ATU match is reported");
+
+    const TxCoordinator::Producer panel = radio.registerTxProducer();
+    for (int attempt = 1; attempt <= 2; ++attempt) {
+        Access::clearCommands(backend);
+        check(radio.requestProducerAtu(panel.request(), true), "an ATU start is accepted for dispatch");
+        Access::pump(backend);
+        check(Access::inFlight(backend, cmdSetTuner(0x50, 0x02)), "the ATU start is on the wire");
+        stateChanges = 0;
+        Access::inject(backend, {0xfa});
+        check(tx.atuStatus() == ATUStatus::Fail, "a refused ATU start is a failed tune");
+        check(stateChanges == 1, "each refused ATU start updates ATU listeners once");
+        check(failures == attempt, "each refused ATU start is announced once");
+        Access::pump(backend);
+        check(Access::inFlightAny(backend, cmdReadTuner(0x50)), "the refused start's confirmation read goes out");
+        Access::inject(backend, {0x1c, 1, 1});
+        check(tx.atuStatus() == ATUStatus::Fail && tx.atuEnabled(),
+              "a tuner that is only switched in is not reported as a match");
+        Access::inject(backend, {0x1c, 1, 1});
+        check(tx.atuStatus() == ATUStatus::Fail, "a later tuner poll does not turn the refusal into a match");
+    }
+
+    Access::inject(backend, {0x1c, 1, 2});
+    check(tx.atuStatus() == ATUStatus::InProgress, "a cycle started on the radio replaces the refusal");
+    Access::inject(backend, {0x1c, 1, 1});
+    check(tx.atuStatus() == ATUStatus::Successful, "that cycle's completion is a match");
+    check(failures == 2, "a completed cycle is not announced as a failure");
+
+    const auto start = [&](const TxCoordinator::Request& request, std::uint8_t reply) {
+        Access::clearCommands(backend);
+        check(radio.requestProducerAtu(request, true), "a further ATU start is accepted for dispatch");
+        Access::pump(backend);
+        Access::inject(backend, {reply});
+        Access::pump(backend);
+    };
+    start(panel.request(), 0xfa);
+    check(tx.atuStatus() == ATUStatus::Fail && failures == 3, "a refusal after a match is a failed tune");
+    Access::inject(backend, {0x1c, 1, 0});
+    check(tx.atuStatus() == ATUStatus::Bypass && !tx.atuEnabled(),
+          "a tuner switched off after a refusal is shown as bypassed");
+    start(panel.request(), 0xfa);
+    check(tx.atuStatus() == ATUStatus::Fail && failures == 4, "a refusal after bypass is a failed tune");
+    start(panel.request(), 0xfb);
+    Access::inject(backend, {0x1c, 1, 1});
+    check(tx.atuStatus() == ATUStatus::Successful, "an accepted retry whose first status is 01 is a match");
+
+    const TxCoordinator::Request running = panel.request();
+    start(running, 0xfb);
+    Access::inject(backend, {0x1c, 1, 2});
+    check(tx.atuStatus() == ATUStatus::InProgress, "the next cycle is in progress");
+    start(running, 0xfa);
+    check(failures == 5, "a start refused during a running cycle is announced once");
+    check(tx.atuStatus() == ATUStatus::InProgress, "refusing a repeated start leaves the running cycle in progress");
+    const TxCoordinator::Producer other = radio.registerTxProducer();
+    check(!radio.requestProducerPttOn(other.request(), TransmitModel::PttSource::Mox),
+          "the running cycle still keeps another producer from keying");
+    Access::inject(backend, {0x1c, 1, 1});
+    check(tx.atuStatus() == ATUStatus::Successful, "the running cycle still completes");
+    check(radio.requestProducerPttOn(other.request(), TransmitModel::PttSource::Mox),
+          "another producer can key once the cycle has ended");
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
@@ -947,6 +1144,13 @@ int main(int argc, char** argv)
         testMainScopeAndOffsets(model);
         testAntennas(model);
         testCwTransmitReceiver(model);
+        testMoxReleaseAfterAtu(model, false);
+        testMoxReleaseAfterAtu(model, true);
+        testMoxReleaseWhileAtuPending(model, false);
+        testMoxReleaseWhileAtuPending(model, true);
+    }
+    for (std::uint8_t model : {0xa4, 0x98, 0xb2, 0x8e}) {
+        testRefusedAtuStartIsNotAMatch(model);
     }
     checkLanOutputStartup();
     checkLanOutputReconnect();

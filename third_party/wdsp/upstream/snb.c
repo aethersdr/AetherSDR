@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2015, 2016 Warren Pratt, NR0V
+Copyright (C) 2015, 2016, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,20 +20,124 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
 
+typedef struct _snba
+{
+	int run;
+	int inhibit;
+	double* in;
+	double* out;
+	int inrate;
+	int internalrate;
+	int bsize;
+	int xsize;
+	int ovrlp;
+	int incr;
+	int iasize;
+	int iainidx;
+	int iaoutidx;
+	double* inaccum;
+	double* xbase;
+	double* xaux;
+	int nsamps;
+	int oasize;
+	int oainidx;
+	int oaoutidx;
+	int init_oaoutidx;
+	double* outaccum;
+
+	int resamprun;
+	int isize;
+	int ok;
+	RESAMPLE inresamp;
+	RESAMPLE outresamp;
+	double* inbuff;
+	double* outbuff;
+	struct _exec
+	{
+		int asize;
+		double* a;
+		double* v;
+		int* detout;
+		double* savex;
+		double* xHout;
+		int* unfixed;
+		int npasses;
+	} exec;
+	struct _det
+	{
+		double k1;
+		double k2;
+		int b;
+		int pre;
+		int post;
+		double* vp;
+		double* vpwr;
+	} sdet;
+	struct _scan
+	{
+		double pmultmin;
+	} scan;
+	struct _wrk
+	{
+		int xHat_a1rows_max;
+		int xHat_a2cols_max;
+		double* xHat_r;
+		double* xHat_ATAI;
+		double* xHat_A1;
+		double* xHat_A2;
+		double* xHat_P1;
+		double* xHat_P2;
+		double* trI_y;
+		double* trI_v;
+		double* dR_z;
+		double* asolve_r;
+		double* asolve_z;
+	} wrk;
+	double out_low_cut;
+	double out_high_cut;
+} snba, *SNBA;
+
+typedef struct _bpsnba
+{
+		int run;						// run the filter
+		int run_notches;				// use the notches, vs straight bandpass
+		int position;					// position in the processing pipeline
+		int size;						// buffer size
+		int nc;							// number of filter coefficients
+		int mp;							// minimum phase flag
+		double* in;						// input buffer
+		double* out;					// output buffer
+		int rate;						// sample rate
+		double* buff;					// internal buffer
+		NBP bpsnba;						// pointer to the notched bandpass filter, nbp
+		double f_low;					// low cutoff frequency
+		double f_high;					// high cutoff frequency
+		double abs_low_freq;			// lowest positive freq supported by SNB
+		double abs_high_freq;			// highest positive freq supported by SNG
+		int wintype;					// filter window type
+		double gain;					// filter gain
+		int autoincr;					// use auto increment for notch width
+		int maxpb;						// maximum passband segments supported
+		NOTCHDB* ptraddr;				// pointer to address of NOTCH DATABASE
+} bpsnba, *BPSNBA;
+
 #define MAXIMP			256
 
-void calc_snba (SNBA d)
+static void calc_snba (SNBA d)
 {
-	if (d->inrate >= d->internalrate)
-		d->isize = d->bsize / (d->inrate / d->internalrate);
-	else
-		d->isize = d->bsize * (d->internalrate / d->inrate);
+	long long num = (long long)d->bsize * d->internalrate;
+	d->isize = (d->inrate > 0) ? (int)(num / d->inrate) : 0;
+	d->incr = (d->ovrlp > 0) ? d->xsize / d->ovrlp : 0;
+	d->ok = d->inrate > 0 && num % d->inrate == 0 && d->isize > 0 && d->incr > 0
+		&& ((d->isize >= d->incr) ? (d->isize % d->incr == 0) : (d->incr % d->isize == 0));
+	if (d->isize < 1) d->isize = 1;
+	if (d->incr  < 1) d->incr  = 1;
 	d->inbuff  = (double *) malloc0 (d->isize * sizeof (complex));
 	d->outbuff = (double *) malloc0 (d->isize * sizeof (complex));
 	if (d->inrate != d->internalrate) d->resamprun = 1;
@@ -42,7 +146,6 @@ void calc_snba (SNBA d)
 	setFCLow_resample (d->inresamp, 250.0);
 	d->outresamp = create_resample (d->resamprun, d->isize, d->outbuff, d->out,    d->internalrate, d->inrate,       0.0, 0, 2.0);
 	setFCLow_resample (d->outresamp, 200.0);
-	d->incr = d->xsize / d->ovrlp;
 	if (d->incr > d->isize)  d->iasize = d->incr;
 	else                     d->iasize = d->isize;
 	d->iainidx = 0;
@@ -118,7 +221,7 @@ SNBA create_snba (int run, double* in, double* out, int inrate, int internalrate
 	return d;
 }
 
-void decalc_snba (SNBA d)
+static void decalc_snba (SNBA d)
 {
 	destroy_resample (d->outresamp);
 	destroy_resample (d->inresamp);
@@ -206,7 +309,7 @@ void setSize_snba (SNBA a, int size)
 	calc_snba (a);
 }
 
-void ATAc0 (int n, int nr, double* A, double* r)
+static void ATAc0 (int n, int nr, double* A, double* r)
 {
     int i, j;
 	memset(r, 0, n * sizeof (double));
@@ -215,7 +318,7 @@ void ATAc0 (int n, int nr, double* A, double* r)
             r[i] += A[j * n + i] * A[j * n + 0];
 }
 
-void multA1TA2(double* a1, double* a2, int m, int n, int q, double* c)
+static void multA1TA2(double* a1, double* a2, int m, int n, int q, double* c)
 {
 	int i, j, k;
     int p = q - m;
@@ -238,7 +341,7 @@ void multA1TA2(double* a1, double* a2, int m, int n, int q, double* c)
     }
 }
 
-void multXKE(double* a, double* xk, int m, int q, int p, double* vout)
+static void multXKE(double* a, double* xk, int m, int q, int p, double* vout)
 {
     int i, k;
 	memset (vout, 0, m * sizeof (double));
@@ -251,7 +354,7 @@ void multXKE(double* a, double* xk, int m, int q, int p, double* vout)
     }
 }
 
-void multAv(double* a, double* v, int m, int q, double* vout)
+static void multAv(double* a, double* v, int m, int q, double* vout)
 {
 	int i, k;
 	memset (vout, 0, m * sizeof (double));
@@ -262,19 +365,19 @@ void multAv(double* a, double* v, int m, int q, double* vout)
     }
 }
 
-void xHat(int xusize, int asize, double* xk, double* a, double* xout,
+static void xHat(int xusize, int asize, double* xk, double* a, double* xout,
 	double* r, double* ATAI, double* A1, double* A2, double* P1, double* P2,
 	double* trI_y, double* trI_v, double* dR_z)
 {
     int i, j, k;
 	int a1rows = xusize + asize;
 	int a2cols = xusize + 2 * asize;
-	memset (r,    0, xusize          * sizeof(double));		// work space
-	memset (ATAI, 0, xusize * xusize * sizeof(double));		// work space
-	memset (A1,   0, a1rows * xusize * sizeof(double));		// work space
-	memset (A2,   0, a1rows * a2cols * sizeof(double));		// work space
-	memset (P1,   0, xusize * a2cols * sizeof(double));		// work space
-	memset (P2,   0, xusize          * sizeof(double));		// work space
+	memset (r,    0, xusize          * sizeof(double));
+	memset (ATAI, 0, xusize * xusize * sizeof(double));
+	memset (A1,   0, a1rows * xusize * sizeof(double));
+	memset (A2,   0, a1rows * a2cols * sizeof(double));
+	memset (P1,   0, xusize * a2cols * sizeof(double));
+	memset (P2,   0, xusize          * sizeof(double));
 
     for (i = 0; i < xusize; i++)
     {
@@ -303,7 +406,7 @@ void xHat(int xusize, int asize, double* xk, double* a, double* xout,
     multAv(ATAI, P2, xusize, xusize, xout);
 }
 
-void invf(int xsize, int asize, double* a, double* x, double* v)
+static void invf(int xsize, int asize, double* a, double* x, double* v)
 {
     int i, j;
 	memset (v, 0, xsize * sizeof (double));
@@ -321,7 +424,7 @@ void invf(int xsize, int asize, double* a, double* x, double* v)
     }
 }
 
-void det(SNBA d, int asize, double* v, int* detout)
+static void det(SNBA d, int asize, double* v, int* detout)
 {
     int i, j;
     double medpwr, t1, t2;
@@ -401,7 +504,7 @@ void det(SNBA d, int asize, double* v, int* detout)
     }
 }
 
-int scanFrame(int xsize, int pval, double pmultmin, int* det, int* bimp, int* limp, 
+static int scanFrame(int xsize, int pval, double pmultmin, int* det, int* bimp, int* limp, 
             int* befimp, int* aftimp, int* p_opt, int* next)
 {
     int inflag = 0;
@@ -489,7 +592,7 @@ int scanFrame(int xsize, int pval, double pmultmin, int* det, int* bimp, int* li
     return nimp;
 }
 
-void execFrame(SNBA d, double* x)
+static void execFrame(SNBA d, double* x)
 {
 	int i, k;
     int pass;
@@ -538,7 +641,7 @@ void execFrame(SNBA d, double* x)
 
 void xsnba (SNBA d)
 {
-	if (d->run)
+	if (d->run && !d->inhibit && d->ok)
 	{
 		int i;
 		xresample (d->inresamp);
@@ -566,27 +669,135 @@ void xsnba (SNBA d)
 		}
 		xresample (d->outresamp);
 	}
+	else if (d->run && !d->inhibit)
+	{
+		for (int i = 0; i < d->bsize; i++)
+		{
+			d->out[2 * i + 0] = d->in[2 * i + 0];
+			d->out[2 * i + 1] = 0.0;
+		}
+	}
 	else if (d->out != d->in)
 		memcpy (d->out, d->in, d->bsize * sizeof (complex));
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
+int getRun_snba (SNBA a)
+{
+	return a->run;
+}
+
+void setInhibit_snba (SNBA a, int inhibit)
+{
+	a->inhibit = inhibit;
+}
+
+double getAbsLowFreq_bpsnba (BPSNBA a)
+{
+	return a->abs_low_freq;
+}
+
+double getAbsHighFreq_bpsnba (BPSNBA a)
+{
+	return a->abs_high_freq;
+}
+
+double getGain_bpsnba (BPSNBA a)
+{
+	return a->gain;
+}
+
+void setGain_bpsnba (BPSNBA a, double gain)
+{
+	a->gain = gain;
+}
+
+double getFLow_bpsnba (BPSNBA a)
+{
+	return a->f_low;
+}
+
+void setFLow_bpsnba (BPSNBA a, double f_low)
+{
+	a->f_low = f_low;
+}
+
+double getFHigh_bpsnba (BPSNBA a)
+{
+	return a->f_high;
+}
+
+void setFHigh_bpsnba (BPSNBA a, double f_high)
+{
+	a->f_high = f_high;
+}
+
+int getRunNotches_bpsnba (BPSNBA a)
+{
+	return a->run_notches;
+}
+
+void setRunNotches_bpsnba (BPSNBA a, int run_notches)
+{
+	a->run_notches = run_notches;
+}
+
+void setRun_bpsnba (BPSNBA a, int run)
+{
+	a->run = run;
+}
+
+void setPosition_bpsnba (BPSNBA a, int position)
+{
+	a->position = position;
+}
+
+void setUpdate_bpsnba (BPSNBA a)
+{
+	setUpdate_nbp (a->bpsnba);
+}
+
+NBP getNbp_bpsnba (BPSNBA a)
+{
+	return a->bpsnba;
+}
+
+int getWintype_bpsnba (BPSNBA a)
+{
+	return a->wintype;
+}
+
+void setWintype_bpsnba (BPSNBA a, int wintype)
+{
+	a->wintype = wintype;
+}
+
+int getAutoincr_bpsnba (BPSNBA a)
+{
+	return a->autoincr;
+}
+
+void setAutoincr_bpsnba (BPSNBA a, int autoincr)
+{
+	a->autoincr = autoincr;
+}
 
 PORT void SetRXASNBARun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	SNBA a = rxa[channel].snba.p;
 	if (a->run != run)
 	{
-		RXAbpsnbaCheck (channel, rxa[channel].mode, rxa[channel].ndb.p->master_run);
-		RXAbp1Check (channel, rxa[channel].amd.p->run, run, rxa[channel].emnr.p->run, 
+		RXAbpsnbaCheck (channel, rxa[channel].mode, getMasterRun_notchdb (rxa[channel].ndb.p));
+		RXAbp1Check (channel, getRun_amd (rxa[channel].amd.p), run, getRun_emnr (rxa[channel].emnr.p), 
 			getRun_nnrbypass (rxa[channel].nnrbypass.p), 
-			rxa[channel].anf.p->run, rxa[channel].anr.p->run);
+			getRun_anf (rxa[channel].anf.p), getRun_anr (rxa[channel].anr.p));
 		EnterCriticalSection (&ch[channel].csDSP);
 		a->run = run;
+		if (run)
+		{
+			flush_snba (a);
+			flush_bpsnba (rxa[channel].bpsnba.p);
+		}
 		RXAbp1Set (channel);
 		RXAbpsnbaSet (channel);
 		LeaveCriticalSection (&ch[channel].csDSP);
@@ -595,6 +806,8 @@ PORT void SetRXASNBARun (int channel, int run)
 
 PORT void SetRXASNBAovrlp (int channel, int ovrlp)
 {
+	if (!unit_open (channel, 0)) return;
+	if (ovrlp < 1) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	decalc_snba (rxa[channel].snba.p);
 	rxa[channel].snba.p->ovrlp = ovrlp;
@@ -604,6 +817,10 @@ PORT void SetRXASNBAovrlp (int channel, int ovrlp)
 
 PORT void SetRXASNBAasize (int channel, int size)
 {
+	if (!unit_open (channel, 0)) return;
+	if (size < 1) size = 1;
+	if (size > rxa[channel].snba.p->wrk.xHat_a1rows_max - rxa[channel].snba.p->xsize)
+		size = rxa[channel].snba.p->wrk.xHat_a1rows_max - rxa[channel].snba.p->xsize;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].snba.p->exec.asize = size;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -611,6 +828,9 @@ PORT void SetRXASNBAasize (int channel, int size)
 
 PORT void SetRXASNBAnpasses (int channel, int npasses)
 {
+	if (!unit_open (channel, 0)) return;
+	if (npasses < 1) npasses = 1;
+	if (npasses > 10) npasses = 10;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].snba.p->exec.npasses = npasses;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -618,6 +838,8 @@ PORT void SetRXASNBAnpasses (int channel, int npasses)
 
 PORT void SetRXASNBAk1 (int channel, double k1)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (k1)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].snba.p->sdet.k1 = k1;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -625,6 +847,8 @@ PORT void SetRXASNBAk1 (int channel, double k1)
 
 PORT void SetRXASNBAk2 (int channel, double k2)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (k2)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].snba.p->sdet.k2 = k2;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -632,6 +856,7 @@ PORT void SetRXASNBAk2 (int channel, double k2)
 
 PORT void SetRXASNBAbridge (int channel, int bridge)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].snba.p->sdet.b = bridge;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -639,6 +864,9 @@ PORT void SetRXASNBAbridge (int channel, int bridge)
 
 PORT void SetRXASNBApresamps (int channel, int presamps)
 {
+	if (!unit_open (channel, 0)) return;
+	if (presamps < 1)  presamps = 1;
+	if (presamps > 64) presamps = 64;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].snba.p->sdet.pre = presamps;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -646,6 +874,9 @@ PORT void SetRXASNBApresamps (int channel, int presamps)
 
 PORT void SetRXASNBApostsamps (int channel, int postsamps)
 {
+	if (!unit_open (channel, 0)) return;
+	if (postsamps < 1)  postsamps = 1;
+	if (postsamps > 64) postsamps = 64;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].snba.p->sdet.post = postsamps;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -653,6 +884,10 @@ PORT void SetRXASNBApostsamps (int channel, int postsamps)
 
 PORT void SetRXASNBApmultmin (int channel, double pmultmin)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (pmultmin)) return;
+	if (pmultmin < 0.0)  pmultmin = 0.0;
+	if (pmultmin > 65.0) pmultmin = 65.0;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].snba.p->scan.pmultmin = pmultmin;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -660,6 +895,8 @@ PORT void SetRXASNBApmultmin (int channel, double pmultmin)
 
 PORT void SetRXASNBAOutputBandwidth (int channel, double flow, double fhigh)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (flow) || !is_finite (fhigh)) return;
 	SNBA a;
 	RESAMPLE d;
 	double f_low, f_high;
@@ -688,7 +925,7 @@ PORT void SetRXASNBAOutputBandwidth (int channel, double flow, double fhigh)
 		f_low = a->out_low_cut;
 		f_high = min (a->out_high_cut, absmax);
 	}
-	else	// (f_low > 0 && f_high < 0) does not occur.
+	else
 	{
 		f_low = a->out_low_cut;
 		f_high = a->out_high_cut;
@@ -699,17 +936,7 @@ PORT void SetRXASNBAOutputBandwidth (int channel, double flow, double fhigh)
 }
 
 
-/********************************************************************************************************
-*																										*
-*										BPSNBA Bandpass Filter											*
-*																										*
-********************************************************************************************************/
-
-// This is a thin wrapper for a notched-bandpass filter (nbp).  The basic difference is that it provides
-// for its input and output to happen at different points in the processing pipeline.  This means it must 
-// include a buffer, 'buff'.  Its input and output are done via functions xbpshbain() and xbpshbaout().
-
-void calc_bpsnba (BPSNBA a)
+static void calc_bpsnba (BPSNBA a)
 {
 	a->buff = (double *) malloc0 (a->size * sizeof (complex));
 	a->bpsnba = create_nbp (
@@ -758,7 +985,7 @@ BPSNBA create_bpsnba (int run, int run_notches, int position, int size, int nc, 
 	return a;
 }
 
-void decalc_bpsnba (BPSNBA a)
+static void decalc_bpsnba (BPSNBA a)
 {
 	destroy_nbp (a->bpsnba);
 	_aligned_free (a->buff);
@@ -801,7 +1028,18 @@ void setSize_bpsnba (BPSNBA a, int size)
 void xbpsnbain (BPSNBA a, int position)
 {
 	if (a->run && a->position == position)
-		memcpy (a->buff, a->in, a->size * sizeof (complex));
+	{
+		if (position == 1)
+		{
+			for (int i = 0; i < a->size; i++)
+			{
+				a->buff[2 * i + 0] = a->in[2 * i + 0];
+				a->buff[2 * i + 1] = 0.0;
+			}
+		}
+		else
+			memcpy (a->buff, a->in, a->size * sizeof (complex));
+	}
 }
 
 void xbpsnbaout (BPSNBA a, int position)
@@ -812,50 +1050,50 @@ void xbpsnbaout (BPSNBA a, int position)
 
 void recalc_bpsnba_filter (BPSNBA a, int update)
 {
-	// Call anytime one of the parameters listed below has been changed in
-	// the BPSNBA struct.
 	NBP b = a->bpsnba;
-	b->fnfrun = a->run_notches;
-	b->flow = a->f_low;
-	b->fhigh = a->f_high;
-	b->wintype = a->wintype;
-	b->gain = a->gain;
-	b->autoincr = a->autoincr;
-	calc_nbp_impulse (b);
-	setImpulse_fircore (b->p, b->impulse, update);
-	_aligned_free (b->impulse);
+	lock_nbp (b);
+	setFnfrun_nbp (b, a->run_notches);
+	setFlow_nbp (b, a->f_low);
+	setFhigh_nbp (b, a->f_high);
+	setWintype_nbp (b, a->wintype);
+	setGain_nbp (b, a->gain);
+	setAutoincr_nbp (b, a->autoincr);
+	setImpulse_nbp (b, update);
+	unlock_nbp (b);
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
-
 PORT
-void RXABPSNBASetNC (int channel, int nc)
+int RXABPSNBASetNC (int channel, int nc)
 {
+	int rc;
 	BPSNBA a;
+	if ((rc = check_filter_nc (channel, 0, nc)) != WDSP_OK)
+		return rc;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a = rxa[channel].bpsnba.p;
 	if (a->nc != nc)
 	{
 		a->nc = nc;
-		a->bpsnba->nc = a->nc;
-		setNc_nbp (a->bpsnba);
+		setNc_nbp (a->bpsnba, a->nc);
 	}
 	LeaveCriticalSection (&ch[channel].csDSP);
+	return WDSP_OK;
+}
+
+int getNc_bpsnba (BPSNBA a)
+{
+	return getNc_nbp (a->bpsnba);
 }
 
 PORT
 void RXABPSNBASetMP (int channel, int mp)
 {
+	if (!unit_open (channel, 0)) return;
 	BPSNBA a;
 	a = rxa[channel].bpsnba.p;
 	if (a->mp != mp)
 	{
 		a->mp = mp;
-		a->bpsnba->mp = a->mp;
-		setMp_nbp (a->bpsnba);
+		setMp_nbp (a->bpsnba, a->mp);
 	}
 }

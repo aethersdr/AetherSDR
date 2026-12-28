@@ -1,6 +1,7 @@
 #include "RadioModel.h"
 #include "core/AppSettings.h"
 #include "core/BandStackSettings.h"
+#include "core/LogManager.h"
 #include "core/MemoryFieldValues.h"
 
 #include <algorithm>
@@ -29,6 +30,14 @@ void RadioModel::recallBandStack(SliceModel* target, BandStackEntry entry,
         });
     if (!modeToken || (!MemoryFields::isStorableMode(entry.mode)
         && !target->modeList().contains(entry.mode))) { return; }
+    // When the mode waits for RTTY to end (it leaves RTTY on the transmit slice,
+    // or another change already waits), all of the recall waits with it: AGC
+    // follows the mode's own defaults, and the refresh at the end must not report
+    // the slice as it was. A recall that stays in RTTY goes out at once, as tuning
+    // during a transmission does in any mode.
+    if (modeWaitsForRtty(target, entry.mode, [this, slice = QPointer<SliceModel>(target), entry, tune] {
+            recallBandStack(slice, entry, tune);
+        })) { return; }
     const QPointer<RadioModel> owner(this);
     const QPointer<SliceModel> original(target);
     const QString panId = target->panId();
@@ -129,7 +138,7 @@ void RadioModel::recallBandStack(SliceModel* target, BandStackEntry entry,
             original->setNbLevel(entry.nbLevel);
         }
     })) { return; }
-    if (radioSideNoiseReductionAvailable()) {
+    if (radioSideNoiseReductionAvailable(entry.mode)) {
         if (!apply([&] { if (entry.nrOn != original->nrOn()) { original->setNr(entry.nrOn); } })) { return; }
         if (!apply([&] {
             if (entry.nrLevel >= 0 && entry.nrLevel <= 100 && entry.nrLevel != original->nrLevel()) {
@@ -226,6 +235,17 @@ ReceiveDispatch RadioModel::requestPanControl(PanadapterModel* pan, const PanCon
     const bool available = m_backend && controlSessionCurrent(session) && request.valid()
         && !m_displayInventoryUncertain && pan && panadapter(pan->panId()) == pan
         && pan->ownedByClient(clientHandle()) && declared;
+    if (available && request.field == PanControlField::ReceiveAntenna) {
+        if (caps.hasProfiles && profileLoadRadioStateWritesHeld()) {
+            m_pendingProfileLoadPanWrites.deferRxAntenna(pan->panId(), std::get<QString>(request.value));
+            qCDebug(lcProtocol).noquote()
+                << "RadioModel: deferring pan antenna during profile load"
+                << QStringLiteral("pan=%1").arg(pan->panId());
+            armProfileLoadPanWriteFlush();
+            return ReceiveDispatch::LocalOnly;
+        }
+        m_pendingProfileLoadPanWrites.supersedeRxAntenna(pan->panId());
+    }
     const QPointer<RadioModel> alive(this);
     const ReceiveDispatch result = available
         ? m_backend->requestPanControl(pan->panId(), request) : ReceiveDispatch::Unsupported;

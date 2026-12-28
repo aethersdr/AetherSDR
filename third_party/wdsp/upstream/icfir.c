@@ -60,10 +60,10 @@ typedef struct _icfir
 	FIRCORE p;
 } icfir, * ICFIR;
 
-void icfir_impulse(ICFIRIMP a, int N, int DD, int R, int Pairs, double runrate, double cicrate, 
+static void icfir_impulse(ICFIRIMP a, int N, int DD, int R, int Pairs, double runrate, double cicrate, 
 	double cutoff, int xtype, double xbw, int rtype, double scale, int wintype);
 
-ICFIRIMP build_icfir_impulse(int nc, int wintype)
+static ICFIRIMP build_icfir_impulse(int nc, int wintype)
 {
 	ICFIRIMP s = (ICFIRIMP)malloc0(sizeof(icfirimp));
 	s->nc = nc;
@@ -75,7 +75,7 @@ ICFIRIMP build_icfir_impulse(int nc, int wintype)
 	return s;
 }
 
-void teardown_icfir_impulse(ICFIRIMP s)
+static void teardown_icfir_impulse(ICFIRIMP s)
 {
 	destroy_fsamp(s->pfsamp);
 	_aligned_free(s->impulse);
@@ -84,7 +84,7 @@ void teardown_icfir_impulse(ICFIRIMP s)
 	_aligned_free(s);
 }
 
-void calc_icfir (ICFIR a)
+static void calc_icfir (ICFIR a)
 {
 	a->picfirimp = build_icfir_impulse(a->nc, a->wintype);
 	a->scale = 1.0 / (double)(2 * a->size);
@@ -93,7 +93,7 @@ void calc_icfir (ICFIR a)
 	a->p = create_fircore (a->size, a->in, a->out, a->nc, a->mp, 16, a->picfirimp->impulse);
 }
 
-void decalc_icfir (ICFIR a)
+static void decalc_icfir (ICFIR a)
 {
 	destroy_fircore (a->p);
 	teardown_icfir_impulse(a->picfirimp);
@@ -101,19 +101,6 @@ void decalc_icfir (ICFIR a)
 
 ICFIR create_icfir (int run, int size, int nc, int mp, double* in, double* out, int runrate, int cicrate, 
 	int DD, int R, int Pairs, double cutoff, int xtype, double xbw, int wintype)
-//	run:  0 - no action; 1 - operate
-//	size:  number of complex samples in an input buffer to the CFIR filter
-//	nc:  number of filter coefficients
-//  mp:  minimum phase flag
-//	in:  pointer to the input buffer
-//	out:  pointer to the output buffer
-//	rate:  samplerate
-//	DD:  differential delay of the CIC to be compensated (usually 1 or 2)
-//	R:  interpolation factor of CIC
-//	Pairs:  number of comb-integrator pairs in the CIC
-//	cutoff:  cutoff frequency
-//  xtype:  0 - fourth power transition; 1 - raised cosine transition
-//  xbw:  width of raised cosine transition
 {
 	ICFIR a = (ICFIR) malloc0 (sizeof (icfir));
 	a->run = run;
@@ -183,20 +170,9 @@ void setOutRate_icfir (ICFIR a, int rate)
 	calc_icfir (a);
 }
 
-void icfir_impulse (ICFIRIMP a, int N, int DD, int R, int Pairs, double runrate, double cicrate, 
+static void icfir_impulse (ICFIRIMP a, int N, int DD, int R, int Pairs, double runrate, double cicrate, 
 	double cutoff, int xtype, double xbw, int rtype, double scale, int wintype)
 {
-	// N:		number of impulse response samples
-	// DD:		differential delay used in the CIC filter
-	// R:		interpolation / decimation factor of the CIC
-	// Pairs:	number of comb-integrator pairs in the CIC
-	// runrate:	sample rate at which this filter is to run (assumes there may be flat interp. between this filter and the CIC)
-	// cicrate: sample rate at interface to CIC
-	// cutoff:	cutoff frequency
-	// xtype:	transition type, 0 for 4th-power rolloff, 1 for raised cosine
-	// xbw:		transition bandwidth for raised cosine
-	// rtype:	0 for real output, 1 for complex output
-	// scale:	scale factor to be applied to the output
 	int i, j;
 	double tmp, local_scale, ri, fn, mag = 1.0;
 	double ft = cutoff / cicrate;
@@ -214,7 +190,7 @@ void icfir_impulse (ICFIRIMP a, int N, int DD, int R, int Pairs, double runrate,
 	}
 	if ((tmp = DD * R * sin (PI * ft / R) / sin (PI * DD * ft)) < 0.0)
 		tmp = -tmp;
-	local_scale = scale / pow (tmp, Pairs);
+	local_scale = scale * pow (tmp, Pairs);
 	if (xtype == 0)
 	{
 		for (i = 0, ri = offset; i < u_samps; i++, ri += 1.0)
@@ -258,19 +234,5 @@ void icfir_impulse (ICFIRIMP a, int N, int DD, int R, int Pairs, double runrate,
 		for (i = u_samps, j = 1; i < N; i++, j++)
 			a->A[i] = a->A[u_samps - j];
 	fsamp_exec(a->pfsamp, a->A, a->impulse, rtype, 1.0);
-	// print_impulse ("icfirImpulse.txt", N, a->impulse, 1, 0);
 }
 
-/********************************************************************************************************
-*																										*
-*											TXA Properties												*
-*																										*
-********************************************************************************************************/
-
-//PORT void
-//SetTXAICFIRRun (int channel, int run)
-//{
-//	EnterCriticalSection(&ch[channel].csDSP);
-//	txa[channel].icfir.p->run = run;
-//	LeaveCriticalSection(&ch[channel].csDSP);
-//}

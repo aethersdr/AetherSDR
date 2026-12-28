@@ -6,6 +6,7 @@
 // at its original constructor position.
 
 #include "MainWindow.h"
+#include "models/CquamModel.h"
 #include "models/AntennaAnalyzerModel.h"
 
 #include "MeterApplet.h"
@@ -248,6 +249,17 @@ QString radioTargetLabel(const QJsonObject& target, const QString& fallback = {}
     const QString name = target.value("name").toString(fallback);
     const QString location = target.value("location").toString();
     return location.isEmpty() ? name : location + QStringLiteral(" · ") + name;
+}
+
+bool typedTuneMayUseSlice(const SliceModel* slice, double mhz)
+{
+    if (slice->frequency() <= 0.0) {
+        return true;
+    }
+    const QString sliceBand = BandSettings::bandForFrequency(slice->frequency());
+    const QString targetBand = BandSettings::bandForFrequency(mhz);
+    return sliceBand == targetBand || sliceBand == QLatin1String("GEN")
+           || targetBand == QLatin1String("GEN");
 }
 
 } // namespace
@@ -909,14 +921,13 @@ void MainWindow::wireDiscovery()
             }
             switcher["version"] = 1;
             switcher["recentRadios"] = recent;
+            if (m_radioModel.isWan()) { switcher["lastSmartLinkSerial"] = m_radioModel.serial(); }
+            else { switcher.remove("lastSmartLinkSerial"); }
             settings.setValue("RadioSwitcher", QString::fromUtf8(QJsonDocument(switcher).toJson(QJsonDocument::Compact)));
-            // Persist only LAN endpoints for discovery-based reconnect.
-            if (!m_radioModel.isWan()) {
-                settings.setValue("LastConnectedRadioSerial", m_radioModel.serial());
-                const RadioInfo info = m_radioModel.lastRadioInfo();
-                if (info.isRouted) { settings.setValue("LastRoutedRadioIp", info.connectHost()); }
-                else { settings.remove("LastRoutedRadioIp"); }
-            }
+            settings.setValue("LastConnectedRadioSerial", m_radioModel.serial());
+            const RadioInfo info = m_radioModel.lastRadioInfo();
+            if (info.isRouted) { settings.setValue("LastRoutedRadioIp", info.connectHost()); }
+            else { settings.remove("LastRoutedRadioIp"); }
             settings.save();
             if (!supersededTarget.isEmpty()) {
                 // The live session is a real connection, not a failed switch:
@@ -976,8 +987,8 @@ void MainWindow::wireDiscovery()
     });
     connect(m_connPanel, &ConnectionPanel::connectRequested, this, &MainWindow::connectSelectedRadio);
 
-    // Start the AetherModem KISS TNC headlessly at launch if the user enabled
-    // "Start TNC on Startup" — constructs the (hidden, persistent) AetherModem
+    // Start the AetherModem KISS TNC (or AGWPE server) headlessly at launch if
+    // the user enabled "Start TNC on Startup" (or the AGWPE server) — constructs the (hidden, persistent) AetherModem
     // window so the TCP server runs without the window being opened. Deferred so
     // the audio engine and main window are fully up first.
     QTimer::singleShot(0, this, [this] { startKissTncOnStartupIfConfigured(); });
@@ -1192,6 +1203,8 @@ void MainWindow::wireDiscovery()
 
 void MainWindow::disconnectFromRadioByUser()
 {
+    // Restore the operator's slice mute while the radio can still be told.
+    m_cquam->deactivate();
     m_connPanel->cancelConnectionAttempt();
     beginExplicitRadioChoice();
     m_pendingWanRadio = {};
@@ -1692,6 +1705,8 @@ void MainWindow::wireRadioModel()
             this, &MainWindow::noteBandRecallForPan);
     connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
             this, &MainWindow::prepareKiwiSdrBandRecallForPan);
+    connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
+            m_cquam.get(), &CquamModel::endForBandRecall);
     // A typed tune waiting for this band write starts its wait here (#7664).
     // If no slice is removed within the grace, the radio did not rebuild it.
     connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
@@ -1762,19 +1777,28 @@ void MainWindow::wireRadioModel()
             return;
         }
         const auto onTargetBand = [s](const BandRecallTypedTune::Tune& held) {
-            if (s->frequency() <= 0.0) {
-                return true;
-            }
-            const QString sliceBand = BandSettings::bandForFrequency(s->frequency());
-            const QString targetBand = BandSettings::bandForFrequency(held.mhz);
-            return sliceBand == targetBand || sliceBand == QLatin1String("GEN")
-                   || targetBand == QLatin1String("GEN");
+            return typedTuneMayUseSlice(s, held.mhz);
         };
         if (const auto tune = m_bandRecallTypedTune.sliceAdded(s->sliceId(), s->panId(),
                                                                onTargetBand)) {
             QTimer::singleShot(0, this, [this, tune = *tune]() {
                 applyTypedTuneAfterBandRecall(tune);
             });
+        }
+    });
+    connect(&m_radioModel, &RadioModel::panBandSettled, this, [this](const QString& panId) {
+        const auto activeSliceFor = [this, &panId](const BandRecallTypedTune::Tune& held) {
+            for (const SliceModel* s : m_radioModel.slices()) {
+                if (s->isActive() && s->panId() == panId
+                    && !m_radioModel.isSlotForeign(s->sliceId())
+                    && typedTuneMayUseSlice(s, held.mhz)) {
+                    return s->sliceId();
+                }
+            }
+            return -1;
+        };
+        if (const auto tune = m_bandRecallTypedTune.bandSettled(panId, activeSliceFor)) {
+            applyTypedTuneAfterBandRecall(*tune);
         }
     });
     connect(&m_radioModel, &RadioModel::memoryChanged,
@@ -1830,6 +1854,8 @@ void MainWindow::wireRadioModel()
             this, &MainWindow::beginProfileLoadRadioStateWriteHold);
     connect(&m_radioModel, &RadioModel::profileLoadCompleted,
             this, &MainWindow::scheduleProfileLoadRecovery);
+    connect(&m_radioModel, &RadioModel::profileLoadUnconfirmed,
+            this, &MainWindow::recoverUnconfirmedProfileLoad);
     connect(&m_radioModel.spotModel(), &SpotModel::spotsCleared,
             this, &MainWindow::rebuildMemorySpotFeed);
 
@@ -2059,6 +2085,16 @@ void MainWindow::wireRadioModel()
         connect(&m_radioModel.cwxModel(), &CwxModel::transmissionCancelled,
                 this, [this]() {
             if (m_cwxLocalKeyer) m_cwxLocalKeyer->stop();
+        });
+        // Leaving practice cuts any practice sidetone still playing. This is
+        // local only: it must not abort the radio's CWX queue.
+        connect(&m_radioModel.cwxModel(), &CwxModel::practiceSidetoneCancelled,
+                this, [this]() {
+            if (m_cwxLocalKeyer) m_cwxLocalKeyer->stop();
+        });
+        connect(&m_radioModel.cwxModel(), &CwxModel::practiceModeChanged,
+                this, [this](bool on) {
+            if (!on && m_cwxLocalKeyer) m_cwxLocalKeyer->stop();
         });
 
         // Local iambic keyer — when iambic mode is on, this state machine drives
@@ -3165,6 +3201,24 @@ void MainWindow::wireCatPorts()
     tci->setCenterLockHandlers(
         [this](int sliceId, bool locked) { setSessionCenterLockForSlice(sliceId, locked); },
         [this](int sliceId) { return centerLockActiveForSlice(m_radioModel.slice(sliceId)); });
+    // TCI reports a split on trx 0 when it shares a pan with the TX slice, or
+    // SPLIT opened the TX slice's pan for it (#7669, #8213). Any same-pan RX
+    // counts, not only the badge's partner: that one follows the active slice,
+    // and clicking a slice must not change what TCI reports.
+    tci->setGuiSplitPairQuery([this](int rxSliceId, int txSliceId) {
+        SliceModel* rx = m_radioModel.slice(rxSliceId);
+        SliceModel* tx = m_radioModel.slice(txSliceId);
+        if (!rx || !tx || rx == tx || rx->isTxSlice() || !tx->isTxSlice()
+            || (rx->diversity() && rx->isDiversityChild())) {
+            return false;
+        }
+        if (!rx->panId().isEmpty() && rx->panId() == tx->panId()) {
+            return true;
+        }
+        SliceModel* pairRx = nullptr;
+        SliceModel* pairTx = nullptr;
+        return splitPairForSlice(rxSliceId, pairRx, pairTx) && pairRx == rx && pairTx == tx;
+    });
     // TCI RX row count follows the radio's slice capacity too (#4854 review).
     if (auto* tciApplet = m_appletPanel->tciApplet()) {
         tciApplet->setMaxDaxChannels(m_radioModel.maxSlices());
@@ -3204,6 +3258,14 @@ void MainWindow::wireCatPorts()
     // may send many sets, and the clear logs and resyncs the UI every time.
     connect(tciServer(), &TciServer::rxAntennaSetByTci,
             this, &MainWindow::clearKiwiSdrVirtualAntennaIfHeld, Qt::DirectConnection);
+
+    // TCI CW text refused for another client's TCI PTT (#8081). TCI has no
+    // reply for it, so the operator sees it here, once per run of refusals.
+    connect(tciServer(), &TciServer::cwTextRefusedForTciPtt,
+            this, [this](const QString& refused, const QString& holder) {
+        statusBar()->showMessage(
+            tr("TCI CW text from %1 was not sent: %2 holds TCI PTT.").arg(refused, holder), 6000);
+    });
 
     // Wire slice state changes -> TCI broadcasts. TCI receivers are contiguous
     // indexes within our owned slice list; Flex slice ids can be non-zero when
@@ -3331,9 +3393,9 @@ void MainWindow::wireRxDemodAudioSinks()
     connect(m_rttyAudio.get(), &DecoderAudioModel::routeStatusChanged,
             this, &MainWindow::refreshRttyInputStatus);
     connect(m_rttyAudio.get(), &DecoderAudioModel::pcmReady,
-            &m_rttyDecoder, &RttyDecoder::feedPcmBlock);
+            &m_rttyDecoder, &RttyRxModel::feedPcmBlock);
     connect(m_rttyAudio.get(), &DecoderAudioModel::sourceReset,
-            &m_rttyDecoder, &RttyDecoder::resetInput);
+            &m_rttyDecoder, &RttyRxModel::resetInput);
 }
 
 // TX VITA-49 packets → the registered PanadapterStream socket. Flex-only (the

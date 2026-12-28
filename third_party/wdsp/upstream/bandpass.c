@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013, 2016, 2017 Warren Pratt, NR0V
+Copyright (C) 2013, 2016, 2017, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,34 +20,66 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
 
-/********************************************************************************************************
-*																										*
-*										Overlap-Save Bandpass											*
-*																										*
-********************************************************************************************************/
+typedef struct _bps
+{
+	int run;
+	int position;
+	int size;
+	double* in;
+	double* out;
+	double f_low;
+	double f_high;
+	double* infilt;
+	double* product;
+	double* mults;
+	double samplerate;
+	int wintype;
+	double gain;
+	fftw_plan CFor;
+	fftw_plan CRev;
+}bps, *BPS;
 
-void calc_bps (BPS a)
+typedef struct _bandpass
+{
+	int run;
+	int position;
+	int size;
+	int nc;
+	int nc_req;
+	int mp;
+	double* in;
+	double* out;
+	double f_low;
+	double f_high;
+	double samplerate;
+	int wintype;
+	double gain;
+	int qi;
+	FIRCORE p;
+}bandpass, *BANDPASS;
+
+static void calc_bps (BPS a)
 {
 	double* impulse;
 	a->infilt = (double *)malloc0(2 * a->size * sizeof(complex));
 	a->product = (double *)malloc0(2 * a->size * sizeof(complex));
 	impulse = fir_bandpass(a->size + 1, a->f_low, a->f_high, a->samplerate, a->wintype, 1, 1.0 / (double)(2 * a->size));
 	a->mults = fftcv_mults(2 * a->size, impulse);
-	a->CFor = fftw_plan_dft_1d(2 * a->size, (fftw_complex *)a->infilt, (fftw_complex *)a->product, FFTW_FORWARD, FFTW_PATIENT);
-	a->CRev = fftw_plan_dft_1d(2 * a->size, (fftw_complex *)a->product, (fftw_complex *)a->out, FFTW_BACKWARD, FFTW_PATIENT);
+	a->CFor = wdsp_plan_dft_1d (2 * a->size, (fftw_complex *)a->infilt, (fftw_complex *)a->product, FFTW_FORWARD, FFTW_PATIENT);
+	a->CRev = wdsp_plan_dft_1d (2 * a->size, (fftw_complex *)a->product, (fftw_complex *)a->out, FFTW_BACKWARD, FFTW_PATIENT);
 	_aligned_free(impulse);
 }
 
-void decalc_bps (BPS a)
+static void decalc_bps (BPS a)
 {
-	fftw_destroy_plan(a->CRev);
-	fftw_destroy_plan(a->CFor);
+	wdsp_destroy_plan (a->CRev);
+	wdsp_destroy_plan (a->CFor);
 	_aligned_free(a->mults);
 	_aligned_free(a->product);
 	_aligned_free(a->infilt);
@@ -134,163 +166,46 @@ void setFreqs_bps (BPS a, double f_low, double f_high)
 	calc_bps (a);
 }
 
-/********************************************************************************************************
-*																										*
-*								Overlap-Save Bandpass:  RXA Properties									*
-*																										*
-********************************************************************************************************/
-/*	// UNCOMMENT properties when a pointer is in place in rxa[channel]
-PORT
-void SetRXABPSRun (int channel, int run)
+double getGain_bandpass (BANDPASS a)
 {
-	EnterCriticalSection (&ch[channel].csDSP);
-	rxa[channel].bp1.p->run = run;
-	LeaveCriticalSection (&ch[channel].csDSP);
+	return a->gain;
 }
 
-PORT
-void SetRXABPSFreqs (int channel, double f_low, double f_high)
+int getRun_bandpass (BANDPASS a)
 {
-	double* impulse;
-	BPS a1;
-	EnterCriticalSection (&ch[channel].csDSP);
-	a1 = rxa[channel].bp1.p;
-	if ((f_low != a1->f_low) || (f_high != a1->f_high))
-	{
-		a1->f_low = f_low;
-		a1->f_high = f_high;
-		_aligned_free (a1->mults);
-		impulse = fir_bandpass(a1->size + 1, f_low, f_high, a1->samplerate, a1->wintype, 1, 1.0 / (double)(2 * a1->size));
-		a1->mults = fftcv_mults (2 * a1->size, impulse);
-		_aligned_free (impulse);
-	}
-	LeaveCriticalSection (&ch[channel].csDSP);
+	return a->run;
 }
 
-PORT
-void SetRXABPSWindow (int channel, int wintype)
+void setRun_bandpass (BANDPASS a, int run)
 {
-	double* impulse;
-	BPS a1;
-	EnterCriticalSection (&ch[channel].csDSP);
-	a1 = rxa[channel].bp1.p;
-	if ((a1->wintype != wintype))
-	{
-		a1->wintype = wintype;
-		_aligned_free (a1->mults);
-		impulse = fir_bandpass(a1->size + 1, a1->f_low, a1->f_high, a1->samplerate, a1->wintype, 1, 1.0 / (double)(2 * a1->size));
-		a1->mults = fftcv_mults (2 * a1->size, impulse);
-		_aligned_free (impulse);
-	}
-	LeaveCriticalSection (&ch[channel].csDSP);
-}
-*/
-/********************************************************************************************************
-*																										*
-*											TXA Properties												*
-*																										*
-********************************************************************************************************/
-/*	// UNCOMMENT properties when pointers in place in txa[channel]
-PORT
-void SetTXABPSRun (int channel, int run)
-{
-	EnterCriticalSection (&ch[channel].csDSP);
-	txa[channel].bp1.p->run = run;
-	LeaveCriticalSection (&ch[channel].csDSP);
+	a->run = run;
 }
 
-PORT
-void SetTXABPSFreqs (int channel, double f_low, double f_high)
+int getPosition_bandpass (BANDPASS a)
 {
-	double* impulse;
-	BPS a;
-	EnterCriticalSection (&ch[channel].csDSP);
-	a = txa[channel].bp0.p;
-	if ((f_low != a->f_low) || (f_high != a->f_high))
-	{
-		a->f_low = f_low;
-		a->f_high = f_high;
-		_aligned_free (a->mults);
-		impulse = fir_bandpass(a->size + 1, f_low, f_high, a->samplerate, a->wintype, 1, 1.0 / (double)(2 * a->size));
-		a->mults = fftcv_mults (2 * a->size, impulse);
-		_aligned_free (impulse);
-	}
-	a = txa[channel].bp1.p;
-	if ((f_low != a->f_low) || (f_high != a->f_high))
-	{
-		a->f_low = f_low;
-		a->f_high = f_high;
-		_aligned_free (a->mults);
-		impulse = fir_bandpass(a->size + 1, f_low, f_high, a->samplerate, a->wintype, 1, 1.0 / (double)(2 * a->size));
-		a->mults = fftcv_mults (2 * a->size, impulse);
-		_aligned_free (impulse);
-	}
-	a = txa[channel].bp2.p;
-	if ((f_low != a->f_low) || (f_high != a->f_high))
-	{
-		a->f_low = f_low;
-		a->f_high = f_high;
-		_aligned_free (a->mults);
-		impulse = fir_bandpass(a->size + 1, f_low, f_high, a->samplerate, a->wintype, 1, 1.0 / (double)(2 * a->size));
-		a->mults = fftcv_mults (2 * a->size, impulse);
-		_aligned_free (impulse);
-	}
-	LeaveCriticalSection (&ch[channel].csDSP);
+	return a->position;
 }
 
-PORT
-void SetTXABPSWindow (int channel, int wintype)
+void setPosition_bandpass (BANDPASS a, int position)
 {
-	double* impulse;
-	BPS a;
-	EnterCriticalSection (&ch[channel].csDSP);
-	a = txa[channel].bp0.p;
-	if (a->wintype != wintype)
-	{
-		a->wintype = wintype;
-		_aligned_free (a->mults);
-		impulse = fir_bandpass(a->size + 1, a->f_low, a->f_high, a->samplerate, a->wintype, 1, 1.0 / (double)(2 * a->size));
-		a->mults = fftcv_mults (2 * a->size, impulse);
-		_aligned_free (impulse);
-	}
-	a = txa[channel].bp1.p;
-	if (a->wintype != wintype)
-	{
-		a->wintype = wintype;
-		_aligned_free (a->mults);
-		impulse = fir_bandpass(a->size + 1, a->f_low, a->f_high, a->samplerate, a->wintype, 1, 1.0 / (double)(2 * a->size));
-		a->mults = fftcv_mults (2 * a->size, impulse);
-		_aligned_free (impulse);
-	}
-	a = txa[channel].bp2.p;
-	if (a->wintype != wintype)
-	{
-		a->wintype = wintype;
-		_aligned_free (a->mults);
-		impulse = fir_bandpass (a->size + 1, a->f_low, a->f_high, a->samplerate, a->wintype, 1, 1.0 / (double)(2 * a->size));
-		a->mults = fftcv_mults (2 * a->size, impulse);
-		_aligned_free (impulse);
-	}
-	LeaveCriticalSection (&ch[channel].csDSP);
+	a->position = position;
 }
-*/
 
-/********************************************************************************************************
-*																										*
-*									Partitioned Overlap-Save Bandpass									*
-*																										*
-********************************************************************************************************/
+void setUpdate_bandpass (BANDPASS a)
+{
+	setUpdate_fircore (a->p);
+}
 
 BANDPASS create_bandpass (int run, int position, int size, int nc, int mp, double* in, double* out, 
 	double f_low, double f_high, int samplerate, int wintype, double gain)
 {
-	// NOTE:  'nc' must be >= 'size'
 	BANDPASS a = (BANDPASS) malloc0 (sizeof (bandpass));
 	double* impulse;
 	a->run = run;
 	a->position = position;
 	a->size = size;
-	a->nc = nc;
+	a->nc_req = nc;
+	a->nc = fir_nc_for_size (a->nc_req, a->size);
 	a->mp = mp;
 	a->in = in;
 	a->out = out;
@@ -319,7 +234,12 @@ void flush_bandpass (BANDPASS a)
 void xbandpass (BANDPASS a, int pos)
 {
 	if (a->run && a->position == pos)
+	{
 		xfircore (a->p);
+		if (a->qi)
+			for (int i = 0; i < a->size; i++)
+				a->out[2 * i + 1] = a->out[2 * i + 0];
+	}
 	else if (a->out != a->in)
 		memcpy (a->out, a->in, a->size * sizeof (complex));
 }
@@ -334,36 +254,95 @@ void setBuffers_bandpass (BANDPASS a, double* in, double* out)
 void setSamplerate_bandpass (BANDPASS a, int rate)
 {
 	double* impulse;
+	lock_fircore (a->p);
 	a->samplerate = rate;
 	impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
 	setImpulse_fircore (a->p, impulse, 1);
 	_aligned_free (impulse);
+	unlock_fircore (a->p);
 }
 
 void setSize_bandpass (BANDPASS a, int size)
 {
-	// NOTE:  'size' must be <= 'nc'
 	double* impulse;
+	int nc;
+	lock_fircore (a->p);
+	nc = fir_nc_for_size (a->nc_req, size);
 	a->size = size;
-	setSize_fircore (a->p, a->size);
-	// recalc impulse because scale factor is a function of size
-	impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
-	setImpulse_fircore (a->p, impulse, 1);
+	if (nc != a->nc)
+	{
+		a->nc = nc;
+		impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
+		setSizeNc_fircore (a->p, a->size, a->nc, impulse);
+	}
+	else
+	{
+		setSize_fircore (a->p, a->size);
+		impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
+		setImpulse_fircore (a->p, impulse, 1);
+	}
 	_aligned_free (impulse);
+	unlock_fircore (a->p);
+}
+
+static void setNc_bandpass (BANDPASS a, int nc_req)
+{
+	double* impulse;
+	int nc;
+	lock_fircore (a->p);
+	nc = fir_nc_for_size (nc_req, a->size);
+	a->nc_req = nc_req;
+	if (nc != a->nc)
+	{
+		a->nc = nc;
+		impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
+		setNc_fircore (a->p, a->nc, impulse);
+		_aligned_free (impulse);
+	}
+	unlock_fircore (a->p);
 }
 
 void setGain_bandpass (BANDPASS a, double gain, int update)
 {
 	double* impulse;
+	lock_fircore (a->p);
 	a->gain = gain;
 	impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
 	setImpulse_fircore (a->p, impulse, update);
 	_aligned_free (impulse);
+	unlock_fircore (a->p);
+}
+
+static double bp1_gain (int amd_run, double f_low, double f_high)
+{
+	return (amd_run || f_low >= 0.0 || f_high <= 0.0) ? 2.0 : 1.0;
+}
+
+void setGain_bp1 (BANDPASS a, int amd_run, int update)
+{
+	double* impulse;
+	double gain;
+	lock_fircore (a->p);
+	gain = bp1_gain (amd_run, a->f_low, a->f_high);
+	if (gain != a->gain)
+	{
+		a->gain = gain;
+		impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
+		setImpulse_fircore (a->p, impulse, update);
+		_aligned_free (impulse);
+	}
+	unlock_fircore (a->p);
+}
+
+int getQI_bandpass (BANDPASS a)
+{
+	return a->qi;
 }
 
 void CalcBandpassFilter (BANDPASS a, double f_low, double f_high, double gain)
 {
 	double* impulse;
+	lock_fircore (a->p);
 	if ((a->f_low != f_low) || (a->f_high != f_high) || (a->gain != gain))
 	{
 		a->f_low = f_low;
@@ -373,17 +352,13 @@ void CalcBandpassFilter (BANDPASS a, double f_low, double f_high, double gain)
 		setImpulse_fircore (a->p, impulse, 1);
 		_aligned_free (impulse);
 	}
+	unlock_fircore (a->p);
 }
-
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
 
 PORT
 void SetRXABandpassRun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].bp1.p->run = run;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -392,61 +367,74 @@ void SetRXABandpassRun (int channel, int run)
 PORT
 void SetRXABandpassFreqs (int channel, double f_low, double f_high)
 {
+	if (!unit_open (channel, 0)) return;
 	double* impulse;
+	double gain;
+	int amd_run;
 	BANDPASS a = rxa[channel].bp1.p;
-	if ((f_low != a->f_low) || (f_high != a->f_high))
+	if (!is_finite (f_low) || !is_finite (f_high)) return;
+	EnterCriticalSection (&ch[channel].csDSP);
+	amd_run = getRun_amd (rxa[channel].amd.p);
+	LeaveCriticalSection (&ch[channel].csDSP);
+	lock_fircore (a->p);
 	{
-		impulse = fir_bandpass (a->nc, f_low, f_high, a->samplerate, 
-			a->wintype, 1, a->gain / (double)(2 * a->size));
-		setImpulse_fircore (a->p, impulse, 0);
-		_aligned_free (impulse);
-		EnterCriticalSection (&ch[channel].csDSP);
+		double nyq = 0.5 * a->samplerate;
+		if (f_low  < -nyq) f_low  = -nyq;
+		if (f_low  > nyq) f_low  = nyq;
+		if (f_high < -nyq) f_high = -nyq;
+		if (f_high > nyq) f_high = nyq;
+	}
+	gain = bp1_gain (amd_run, f_low, f_high);
+	if ((f_low != a->f_low) || (f_high != a->f_high) || (gain != a->gain))
+	{
 		a->f_low = f_low;
 		a->f_high = f_high;
-		setUpdate_fircore (a->p);
-		LeaveCriticalSection (&ch[channel].csDSP);
+		a->gain = gain;
+		impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
+		setImpulse_fircore (a->p, impulse, 1);
+		_aligned_free (impulse);
 	}
+	unlock_fircore (a->p);
+	EnterCriticalSection (&ch[channel].csDSP);
+	a->qi = (f_low < 0.0 && f_high > 0.0);
+	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
 PORT
 void SetRXABandpassWindow (int channel, int wintype)
 {
+	if (!unit_open (channel, 0)) return;
 	double* impulse;
 	BANDPASS a = rxa[channel].bp1.p;
+	lock_fircore (a->p);
 	if ((a->wintype != wintype))
 	{
-		impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, 
-			wintype, 1, a->gain / (double)(2 * a->size));
-		setImpulse_fircore (a->p, impulse, 0);
-		_aligned_free (impulse);
-		EnterCriticalSection (&ch[channel].csDSP);
 		a->wintype = wintype;
-		setUpdate_fircore (a->p);
-		LeaveCriticalSection (&ch[channel].csDSP);
+		impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
+		setImpulse_fircore (a->p, impulse, 1);
+		_aligned_free (impulse);
 	}
+	unlock_fircore (a->p);
 }
 
 PORT
-void SetRXABandpassNC (int channel, int nc)
+int SetRXABandpassNC (int channel, int nc)
 {
-	// NOTE:  'nc' must be >= 'size'
-	double* impulse;
+	int rc;
 	BANDPASS a;
+	if ((rc = check_filter_nc (channel, 0, nc)) != WDSP_OK)
+		return rc;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a = rxa[channel].bp1.p;
-	if (nc != a->nc)
-	{
-		a->nc = nc;
-		impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
-		setNc_fircore (a->p, a->nc, impulse);
-		_aligned_free (impulse);
-	}
+	setNc_bandpass (a, nc);
 	LeaveCriticalSection (&ch[channel].csDSP);
+	return WDSP_OK;
 }
 
 PORT
 void SetRXABandpassMP (int channel, int mp)
 {
+	if (!unit_open (channel, 0)) return;
 	BANDPASS a;
 	a = rxa[channel].bp1.p;
 	if (mp != a->mp)
@@ -456,60 +444,23 @@ void SetRXABandpassMP (int channel, int mp)
 	}
 }
 
-/********************************************************************************************************
-*																										*
-*											TXA Properties												*
-*																										*
-********************************************************************************************************/
-
 PORT
 void SetTXABandpassRun (int channel, int run)
 {
+	if (!unit_open (channel, 1)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].bp1.p->run = run;
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
-//PORT
-//void SetTXABandpassFreqs (int channel, double f_low, double f_high)
-//{
-//	double* impulse;
-//	BANDPASS a;
-//	a = txa[channel].bp0.p;
-//	if ((f_low != a->f_low) || (f_high != a->f_high))
-//	{
-//		a->f_low = f_low;
-//		a->f_high = f_high;
-//		impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
-//		setImpulse_fircore (a->p, impulse, 1);
-//		_aligned_free (impulse);
-//	}
-//	a = txa[channel].bp1.p;
-//	if ((f_low != a->f_low) || (f_high != a->f_high))
-//	{
-//		a->f_low = f_low;
-//		a->f_high = f_high;
-//		impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
-//		setImpulse_fircore (a->p, impulse, 1);
-//		_aligned_free (impulse);
-//	}
-//	a = txa[channel].bp2.p;
-//	if ((f_low != a->f_low) || (f_high != a->f_high))
-//	{
-//		a->f_low = f_low;
-//		a->f_high = f_high;
-//		impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
-//		setImpulse_fircore (a->p, impulse, 1);
-//		_aligned_free (impulse);
-//	}
-//}
-
 PORT
 void SetTXABandpassWindow (int channel, int wintype)
 {
+	if (!unit_open (channel, 1)) return;
 	double* impulse;
 	BANDPASS a;
 	a = txa[channel].bp0.p;
+	lock_fircore (a->p);
 	if (a->wintype != wintype)
 	{
 		a->wintype = wintype;
@@ -517,7 +468,9 @@ void SetTXABandpassWindow (int channel, int wintype)
 		setImpulse_fircore (a->p, impulse, 1);
 		_aligned_free (impulse);
 	}
+	unlock_fircore (a->p);
 	a = txa[channel].bp1.p;
+	lock_fircore (a->p);
 	if (a->wintype != wintype)
 	{
 		a->wintype = wintype;
@@ -525,7 +478,9 @@ void SetTXABandpassWindow (int channel, int wintype)
 		setImpulse_fircore (a->p, impulse, 1);
 		_aligned_free (impulse);
 	}
+	unlock_fircore (a->p);
 	a = txa[channel].bp2.p;
+	lock_fircore (a->p);
 	if (a->wintype != wintype)
 	{
 		a->wintype = wintype;
@@ -533,62 +488,52 @@ void SetTXABandpassWindow (int channel, int wintype)
 		setImpulse_fircore (a->p, impulse, 1);
 		_aligned_free (impulse);
 	}
+	unlock_fircore (a->p);
 }
 
 PORT
-void SetTXABandpassNC (int channel, int nc)
+int SetTXABandpassNC (int channel, int nc)
 {
-	// NOTE:  'nc' must be >= 'size'
-	double* impulse;
+	int rc;
 	BANDPASS a;
+	if ((rc = check_filter_nc (channel, 1, nc)) != WDSP_OK)
+		return rc;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a = txa[channel].bp0.p;
-	if (a->nc != nc)
-	{
-		a->nc = nc;
-		impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
-		setNc_fircore (a->p, a->nc, impulse);
-		_aligned_free (impulse);
-	}
+	setNc_bandpass (a, nc);
 	a = txa[channel].bp1.p;
-	if (a->nc != nc)
-	{
-		a->nc = nc;
-		impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
-		setNc_fircore (a->p, a->nc, impulse);
-		_aligned_free (impulse);
-	}
+	setNc_bandpass (a, nc);
 	a = txa[channel].bp2.p;
-	if (a->nc != nc)
-	{
-		a->nc = nc;
-		impulse = fir_bandpass (a->nc, a->f_low, a->f_high, a->samplerate, a->wintype, 1, a->gain / (double)(2 * a->size));
-		setNc_fircore (a->p, a->nc, impulse);
-		_aligned_free (impulse);
-	}
+	setNc_bandpass (a, nc);
 	LeaveCriticalSection (&ch[channel].csDSP);
+	return WDSP_OK;
+}
+
+int getNc_bandpass (BANDPASS a)
+{
+	return a->nc;
+}
+
+int getMp_bandpass (BANDPASS a)
+{
+	return a->mp;
+}
+
+void setMp_bandpass (BANDPASS a, int mp)
+{
+	if (mp != a->mp)
+	{
+		a->mp = mp;
+		setMp_fircore (a->p, a->mp);
+	}
 }
 
 PORT
 void SetTXABandpassMP (int channel, int mp)
 {
-	BANDPASS a;
-	a = txa[channel].bp0.p;
-	if (mp != a->mp)
-	{
-		a->mp = mp;
-		setMp_fircore (a->p, a->mp);
-	}
-	a = txa[channel].bp1.p;
-	if (mp != a->mp)
-	{
-		a->mp = mp;
-		setMp_fircore (a->p, a->mp);
-	}
-	a = txa[channel].bp2.p;
-	if (mp != a->mp)
-	{
-		a->mp = mp;
-		setMp_fircore (a->p, a->mp);
-	}
+	if (!unit_open (channel, 1)) return;
+	EnterCriticalSection (&ch[channel].csDSP);
+	setMp_bandpass (txa[channel].bp0.p, mp);
+	TXASetupBPPhase (channel);
+	LeaveCriticalSection (&ch[channel].csDSP);
 }

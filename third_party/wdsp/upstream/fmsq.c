@@ -26,11 +26,54 @@ warren@pratt.one
 
 #include "comm.h"
 
-void calc_fmsq (FMSQ a)
+typedef struct _fmsq
 {
-	double delta, theta;
-	int i;
-	// noise filter
+	int run;							// 0 if squelch system is OFF; 1 if it's ON
+	int size;							// size of input/output buffers
+	double* insig;						// squelch input signal buffer
+	double* outsig;						// squelch output signal buffer
+	double* trigger;					// buffer of trigger samples, mute/unmute
+	double rate;						// sample rate
+	double* noise;
+	double fc;							// corner frequency for sig / noise detection
+	double* pllpole;					// pointer to pole frequency of the fm demodulator pll
+	double F[4];
+	double G[4];
+	double avtau;						// time constant for averaging noise
+	double avm;						
+	double onem_avm;
+	double avnoise;
+	double longtau;						// time constant for long averaging
+	double longavm;
+	double onem_longavm;
+	double longnoise;
+	int state;							// state machine control
+	int count;
+	double tup;
+	double tdown;
+	int ntup;
+	int ntdown;
+	double* cup;
+	double* cdown;
+	double tail_thresh;
+	double unmute_thresh;
+	double min_tail;
+	double max_tail;
+	int ready;
+	double ramp;
+	double rstep;
+	double tdelay;
+	int nc;
+	int nc_req;
+	int mp;
+	FIRCORE p;
+	EQIMP peqimp;
+	double* impulse;
+	long gatePublished;					// AetherSDR patch 24: 1 while the gate passes audio, 0 while muted
+} fmsq, *FMSQ;
+
+static void calc_fmsq (FMSQ a)
+{
 	a->noise = (double *)malloc0(2 * a->size * sizeof(complex));
 	a->F[0] = 0.0;
 	a->F[1] = a->fc;
@@ -45,40 +88,25 @@ void calc_fmsq (FMSQ a)
 	eq_impulse (a->peqimp, a->nc, 3, a->F, a->G, a->rate, 1.0 / (2.0 * a->size), 0, 0, 0, 
 		a->impulse);
 	a->p = create_fircore (a->size, a->trigger, a->noise, a->nc, a->mp, 4, a->impulse);
-	// noise averaging
 	a->avm = exp(-1.0 / (a->rate * a->avtau));
 	a->onem_avm = 1.0 - a->avm;
 	a->avnoise = 100.0;
 	a->longavm = exp(-1.0 / (a->rate * a->longtau));
 	a->onem_longavm = 1.0 - a->longavm;
 	a->longnoise = 1.0;
-	// level change
 	a->ntup   = (int)(a->tup   * a->rate);
 	a->ntdown = (int)(a->tdown * a->rate);
 	a->cup   = (double *)malloc0 ((a->ntup   + 1) * sizeof(double));
 	a->cdown = (double *)malloc0 ((a->ntdown + 1) * sizeof(double));
-	delta = PI / (double)a->ntup;
-	theta = 0.0;
-	for (i = 0; i <= a->ntup; i++)
-	{
-		a->cup[i] = 0.5 * (1.0 - cos(theta));
-		theta += delta;
-	}
-	delta = PI / (double)a->ntdown;
-	theta = 0.0;
-	for (i = 0; i <= a->ntdown; i++)
-	{
-		a->cdown[i] = 0.5 * (1 + cos(theta));
-		theta += delta;
-	}
-	// control
+	cosine_ramp (a->cup,   a->ntup,   0.0, 0);
+	cosine_ramp (a->cdown, a->ntdown, 0.0, 1);
 	a->state = 0;
 	a->ready = 0;
 	a->ramp = 0.0;
 	a->rstep = 1.0 / a->rate;
 }
 
-void decalc_fmsq (FMSQ a)
+static void decalc_fmsq (FMSQ a)
 {
 	_aligned_free(a->cdown);
 	_aligned_free(a->cup);
@@ -110,7 +138,8 @@ FMSQ create_fmsq (int run, int size, double* insig, double* outsig, double* trig
 	a->unmute_thresh = unmute_thresh;
 	a->min_tail = min_tail;
 	a->max_tail = max_tail;
-	a->nc = nc;
+	a->nc_req = nc;
+	a->nc = fir_nc_for_size (a->nc_req, a->size);
 	a->mp = mp;
 	calc_fmsq (a);
 	return a;
@@ -231,18 +260,14 @@ void setSize_fmsq (FMSQ a, int size)
 {
 	decalc_fmsq (a);
 	a->size = size;
+	a->nc = fir_nc_for_size (a->nc_req, a->size);
 	calc_fmsq (a);
 }
-
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
 
 PORT
 void SetRXAFMSQRun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].fmsq.p->run = run;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -251,6 +276,8 @@ void SetRXAFMSQRun (int channel, int run)
 PORT
 void SetRXAFMSQThreshold (int channel, double threshold)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (threshold)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].fmsq.p->tail_thresh = threshold;
 	rxa[channel].fmsq.p->unmute_thresh = 0.9 * threshold;
@@ -261,16 +288,22 @@ PORT
 int GetRXAFMSQGateOpen (int channel)
 {
 	// AetherSDR patch 24: lock-free, so a DSP-rate poller never waits on
-	// csDSP. InterlockedAnd with an all-ones mask is the port's atomic load.
+	// csDSP. InterlockedAnd with an all-ones mask is the platform's atomic load.
+	if (!unit_open (channel, 0)) return 0;
 	return (int)InterlockedAnd (&rxa[channel].fmsq.p->gatePublished, ~0L);
 }
 
 PORT
-void SetRXAFMSQNC (int channel, int nc)
+int SetRXAFMSQNC (int channel, int nc)
 {
+	int rc;
 	FMSQ a;
+	if ((rc = check_filter_nc (channel, 0, nc)) != WDSP_OK)
+		return rc;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a = rxa[channel].fmsq.p;
+	a->nc_req = nc;
+	nc = fir_nc_for_size (a->nc_req, a->size);
 	if (a->nc != nc)
 	{
 		a->nc = nc;
@@ -283,11 +316,18 @@ void SetRXAFMSQNC (int channel, int nc)
 		setNc_fircore (a->p, a->nc, a->impulse);
 	}
 	LeaveCriticalSection (&ch[channel].csDSP);
+	return WDSP_OK;
+}
+
+int getNc_fmsq (FMSQ a)
+{
+	return a->nc;
 }
 
 PORT 
 void SetRXAFMSQMP (int channel, int mp)
 {
+	if (!unit_open (channel, 0)) return;
 	FMSQ a;
 	a = rxa[channel].fmsq.p;
 	if (a->mp != mp)

@@ -54,6 +54,12 @@ public:
 
         bool hasCodec = false;
 
+        // An AK4951 mic input is declared: the 0x12 bank stays in rotation so
+        // a dropped codec write of the mic boost is retried. The boost is set
+        // only together with codecMicInput.
+        bool codecMicInput = false;
+        bool codecMicBoost = false;
+
         bool gatewareSidetone = false;
         int sidetoneVolume = 0;
         int sidetonePitchHz = 600;
@@ -135,6 +141,7 @@ public:
     Q_INVOKABLE void setLocalCodec(bool present);
 
     Q_INVOKABLE void setCodecMicCapture(bool on);
+    Q_INVOKABLE void setCodecMicBoost(bool codecMicInput, bool on);
     [[nodiscard]] bool codecMicCapture() const noexcept { return m_codecMicCapture; }
 
     Q_INVOKABLE void setGatewareSidetone(bool present, int volume, int pitchHz, int cwHangTimeMs);

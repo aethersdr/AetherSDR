@@ -119,6 +119,9 @@ typedef struct {
     int    uniform_knots;
     int    irls_iters;
     double irls_epsilon;
+    int    cv_spare_ends;
+    int    outlier_min_per_span;
+    int    irls_sqrt_weights;
 } NF_Config;
 
 void nf_default_config(NF_Config *cfg);
@@ -141,8 +144,6 @@ NF_Point2 nf_eval(const NF_Curve *c, double t);
 
 void nf_curve_free(NF_Curve *c);
  
-double nf_spearman(NF_WS ws, const NF_Point2 *pts, int n);
-
 double nf_compute_rms(const NF_Curve *c,
                       const NF_Point2 *pts, int n_pts,
                       const double *t_params);   

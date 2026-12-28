@@ -619,6 +619,10 @@ void Hl2RxDsp::processIqBlock(const std::vector<std::complex<float>>& iq)
     const std::size_t block = static_cast<std::size_t>(m_config.dspBlockSize);
     std::size_t consumed = 0;
     while (m_iqBuffer.size() - consumed >= block) {
+        // An exchange into an underrun advances WDSP's output ring without
+        // consuming it, and later blocks then replay a stale slot (#8057).
+        if (!m_config.blockForOutput && !m_channel->outputReady())
+            break;
         if (m_audioMuted) {
             std::fill(m_i.begin(), m_i.end(), 0.0f);
             std::fill(m_q.begin(), m_q.end(), 0.0f);
@@ -664,6 +668,19 @@ void Hl2RxDsp::processIqBlock(const std::vector<std::complex<float>>& iq)
                 m_adcPeakDbfs.store(static_cast<float>(pk), std::memory_order_relaxed);
                 m_adcPeakAtNs.store(steadyNowNs(), std::memory_order_relaxed);
             }
+        }
+    }
+
+    const std::size_t held = std::max<std::size_t>(
+        2 * block, static_cast<std::size_t>(m_config.inputSampleRateHz) * kMaxHeldInputMs / 1000);
+    while (m_iqBuffer.size() - consumed > held) {
+        consumed += block;
+        const quint64 drops = m_heldInputDrops.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (WdspProcessTally::shouldLog(drops)) {
+            qCWarning(lcHl2RxDsp)
+                << "WDSP worker behind by more than" << kMaxHeldInputMs
+                << "ms of input on WDSP channel" << m_channel->channelId()
+                << "- dropped the oldest block unexchanged, occurrence" << drops;
         }
     }
 

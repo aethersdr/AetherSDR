@@ -392,20 +392,7 @@ public:
         int    reordered{0};
         int    breaks{0};
     };
-    struct AudioStreamDiagnostics {
-        quint32 streamId{0};
-        quint16 packetClassCode{0};
-        qint64 packets{0};
-        qint64 frames{0};
-        int sequenceErrors{0};
-        int latePackets{0};
-        int lastGapMs{0};
-        int maxGapMs{0};
-        double expectedPacketMs{0.0};
-        double feedRateHz{0.0};
-        double deficitMs{0.0};
-        qint64 lastPacketAgeMs{0};
-    };
+    using AudioStreamDiagnostics = AetherSDR::AudioStreamDiagnostics;
     CategoryStats categoryStats(StreamCategory cat) const;
     QVector<AudioStreamDiagnostics> audioStreamDiagnostics() const;
     Q_INVOKABLE void resetAudioStreamDiagnostics();

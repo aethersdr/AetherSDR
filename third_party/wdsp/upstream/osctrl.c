@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2014, 2017 Warren Pratt, NR0V
+Copyright (C) 2014, 2017, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,17 +20,32 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
-// This file is part of the implementation of the Overshoot Controller from
-// "Controlled Envelope Single Sideband" by David L. Hershberger, W9GR, in
-// the November/December 2014 issue of QEX.
-
 #include "comm.h"
 
-void calc_osctrl (OSCTRL a)
+typedef struct _osctrl
+{
+	int run;						// 1 to run; 0 otherwise
+	int size;						// buffer size
+	double *inbuff;					// input buffer
+	double *outbuff;				// output buffer
+	int rate;						// sample rate
+	double osgain;					// gain applied to overshoot "clippings"
+	double bw;						// bandwidth
+	int pn;							// "peak stretcher" window, samples
+	int dl_len;						// delay line length, samples
+	double* dl;						// delay line for complex samples
+	double* dlenv;					// delay line for envelope values
+	int in_idx;						// input index for dl
+	int out_idx;					// output index for dl
+	double max_env;					// maximum env value in env delay line
+	double env_out;
+} osctrl, *OSCTRL;
+
+static void calc_osctrl (OSCTRL a)
 {
 	a->pn = (int)((0.3 / a->bw) * a->rate + 0.5);
 	if ((a->pn & 1) == 0) a->pn += 1;
@@ -43,7 +58,7 @@ void calc_osctrl (OSCTRL a)
 	a->max_env = 0.0;
 }
 
-void decalc_osctrl (OSCTRL a)
+static void decalc_osctrl (OSCTRL a)
 {
 	_aligned_free (a->dlenv);
 	_aligned_free (a->dl);
@@ -77,8 +92,9 @@ void destroy_osctrl (OSCTRL a)
 
 void flush_osctrl (OSCTRL a)
 {
-	memset (a->dl,    0, a->dl_len * sizeof (complex));
-	memset (a->dlenv, 0, a->pn     * sizeof (double));
+	memset (a->dl,    0, a->pn * sizeof (complex));
+	memset (a->dlenv, 0, a->pn * sizeof (double));
+	a->max_env = 0.0;
 }
 
 void xosctrl (OSCTRL a)
@@ -89,13 +105,13 @@ void xosctrl (OSCTRL a)
 		double divisor;
 		for (i = 0; i < a->size; i++)
 		{
-			a->dl[2 * a->in_idx + 0] = a->inbuff[2 * i + 0];							// put sample in delay line
+			a->dl[2 * a->in_idx + 0] = a->inbuff[2 * i + 0];
 			a->dl[2 * a->in_idx + 1] = a->inbuff[2 * i + 1];
-			a->env_out = a->dlenv[a->in_idx];											// take env out of delay line
-			a->dlenv[a->in_idx] = sqrt (a->inbuff[2 * i + 0] * a->inbuff[2 * i + 0]		// put env in delay line 
+			a->env_out = a->dlenv[a->in_idx];
+			a->dlenv[a->in_idx] = sqrt (a->inbuff[2 * i + 0] * a->inbuff[2 * i + 0]
 			                          + a->inbuff[2 * i + 1] * a->inbuff[2 * i + 1]);
 			if (a->dlenv[a->in_idx]  >  a->max_env) a->max_env = a->dlenv[a->in_idx];
-			if (a->env_out >= a->max_env && a->env_out > 0.0)							// run the buffer
+			if (a->env_out >= a->max_env && a->env_out > 0.0)
 			{
 				a->max_env = 0.0;
 				for (j = 0; j < a->pn; j++)
@@ -103,7 +119,7 @@ void xosctrl (OSCTRL a)
 			}
 			if (a->max_env > 1.0) divisor = 1.0 + a->osgain * (a->max_env - 1.0);
 			else                  divisor = 1.0;
-			a->outbuff[2 * i + 0] = a->dl[2 * a->out_idx + 0] / divisor;				// output sample
+			a->outbuff[2 * i + 0] = a->dl[2 * a->out_idx + 0] / divisor;
 			a->outbuff[2 * i + 1] = a->dl[2 * a->out_idx + 1] / divisor;
 			if (--a->in_idx  < 0) a->in_idx  += a->pn;
 			if (--a->out_idx < 0) a->out_idx += a->pn;
@@ -132,15 +148,15 @@ void setSize_osctrl (OSCTRL a, int size)
 	flush_osctrl (a);
 }
 
-/********************************************************************************************************
-*																										*
-*											TXA Properties												*
-*																										*
-********************************************************************************************************/
+int getRun_osctrl (OSCTRL a)
+{
+	return a->run;
+}
 
 PORT
 void SetTXAosctrlRun (int channel, int run)
 {
+	if (!unit_open (channel, 1)) return;
 	if (txa[channel].osctrl.p->run != run)
 	{
 		EnterCriticalSection (&ch[channel].csDSP);

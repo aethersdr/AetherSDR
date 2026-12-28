@@ -34,11 +34,15 @@ AetherSDR handles sample-rate conversion itself. The microphone is captured at w
 On macOS, **Input Level** shows the system's own input level of the chosen microphone, for example **28 % / 37 dB**. It is the level on the Sound page of the system settings; AetherSDR reads it and never changes it by itself. The line is not shown on Windows and Linux.
 
 - **Open sound settings** opens the system's sound settings.
-- **Raise input level...** shows the current level and the new one, and changes it only when you press **Raise**. The new level is 12 dB higher, up to the device's maximum; if the next transmission is still quiet, the notice offers another step. It is dimmed when there is no higher level to set, when the device has no input level in dB that can be set, and after a transmission in which the microphone was silent (a peak of -60 dBFS or lower). The change applies at once, also during a transmission, and to every program that uses the microphone. If the level changed while the question was open, nothing is set and the question is asked again with the new level; if the level cannot be read, nothing is set.
+- **Raise input level...** shows the current level and the new one, and changes it only when you press **Raise**. The new level is 12 dB higher, up to the device's maximum; if the next transmission is still quiet, the notice offers another step. It is dimmed when there is no higher level to set, when the device has no input level in dB that can be set, and after a transmission in which the microphone was silent (a peak of -60 dBFS or lower). The change applies at once, also during a transmission, and to every program that uses the microphone. If the level changed while the question was open, nothing is set and the question is asked again with the new level; if the level cannot be read, nothing is set. If another microphone comes into use while the question is open, the question closes and nothing is set.
 
 ### When a device is plugged in or removed
 
 When the operating system adds or removes an audio device, an **Audio Device Detected** dialog offers to switch PC audio to the new device or keep the current one, with a **Don't ask me again** option. It does not appear while your selected device is still available. In the dialog, leaving a direction on **System default** while its saved device is not connected uses the default for now and keeps the saved choice. Turn it on or off with **Prompt on Audio Device Changes** (on by default).
+
+### When the PC microphone delivers no audio
+
+On Windows, a microphone can open and then deliver nothing. AetherSDR checks 1.5 seconds after opening it and, if no audio has arrived, reopens it in the next audio format on its list, until audio arrives or every format has been tried. Trying them all takes up to about 25 seconds. If the microphone is still silent after that, or starts late and sounds dull, change **Mic source** away from **PC** and back to start again from the first format.
 
 ### When an output stops playing
 
@@ -170,7 +174,7 @@ More causes are listed in [Troubleshooting](./troubleshooting.md).
 
 ### A notice says your microphone is very quiet
 
-The computer's microphone peaked below -24 dBFS in the first three seconds of a voice transmission, measured on the mono signal that is transmitted, before any AetherTX processing or mic gain. Choosing another microphone starts the three seconds again and removes a notice about the previous one. The notice appears once per transmission; the transmission itself goes ahead. TCI, DAX and voice-keyer audio never raise it.
+The computer's microphone peaked below -24 dBFS in the first three seconds of a voice transmission, measured on the mono signal that is transmitted, before any AetherTX processing or mic gain. When another microphone comes into use, for example because you chose it or because the previous one is gone, the three seconds start again and a notice about the previous one is removed. The notice appears once per transmission; the transmission itself goes ahead. TCI, DAX and voice-keyer audio never raise it.
 
 1. Press **Open sound settings** on the notice and raise the microphone's input level. On macOS, **Raise input level...** offers to do it for you when the device allows it.
 2. If the notice says the level is at its maximum, check the microphone itself or speak closer to it.

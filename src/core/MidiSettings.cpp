@@ -497,6 +497,7 @@ void MidiSettings::load()
 
 bool MidiSettings::save()
 {
+    m_preferencesUnsaved = true;
     if (m_savesBlocked) {
         qWarning() << "MidiSettings: refusing preference save; startup could not read"
                    << settingsFilePath();
@@ -509,7 +510,8 @@ bool MidiSettings::save()
                    << settingsFilePath();
         return false;
     }
-    return saveBindings(bindings);
+    m_preferencesUnsaved = !writeSettingsDocument(settingsFilePath(), bindings);
+    return !m_preferencesUnsaved;
 }
 
 // ── Bindings ────────────────────────────────────────────────────────────────
@@ -533,12 +535,18 @@ QVector<MidiBinding> MidiSettings::loadStartupBindings()
 
 bool MidiSettings::saveBindings(const QVector<MidiBinding>& bindings)
 {
+    m_bindingsUnsaved = true;
     if (m_savesBlocked) {
         qWarning() << "MidiSettings: refusing binding save; startup could not read"
                    << settingsFilePath();
         return false;
     }
-    return writeSettingsDocument(settingsFilePath(), bindings);
+    if (!writeSettingsDocument(settingsFilePath(), bindings)) {
+        return false;
+    }
+    m_bindingsUnsaved = false;
+    m_preferencesUnsaved = false;
+    return true;
 }
 
 bool MidiSettings::writeSettingsDocument(const QString& filePath,

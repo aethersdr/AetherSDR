@@ -26,6 +26,14 @@ constexpr std::array<CurvePoint, 3> kPowerIc7851{{
     {0, 0.0}, {143, 100.0}, {213, 200.0},
 }};
 
+constexpr std::array<CurvePoint, 3> kPowerIc7610{{
+    {0, 0.0}, {143, 50.0}, {212, 100.0},
+}};
+
+constexpr std::array<CurvePoint, 3> kPowerIc7760{{
+    {0, 0.0}, {143, 100.0}, {212, 200.0},
+}};
+
 // SWR. Icom's guide: 0 = 1.0, 48 = 1.5, 80 = 2.0, 120 = 3.0.
 //
 // The guide stops at 3.0 and the field is a full byte. The final point is an
@@ -193,6 +201,10 @@ powerCurveForCalibration(MeterCalibration calibration)
         return kPowerIc7300Mk2;
     case MeterCalibration::Ic7851:
         return kPowerIc7851;
+    case MeterCalibration::Ic7610:
+        return kPowerIc7610;
+    case MeterCalibration::Ic7760:
+        return kPowerIc7760;
     case MeterCalibration::Uncalibrated:
     case MeterCalibration::Ic9700:
         return {};
@@ -274,7 +286,9 @@ double meterValue(MeterId id, int raw, double s9Dbm, MeterCalibration calibratio
         if (calibration == MeterCalibration::Ic7300Mk2) {
             return interpolateCurve(kCompIc7300Mk2, raw);
         }
-        if (calibration == MeterCalibration::Ic7851) {
+        if (calibration == MeterCalibration::Ic7851
+            || calibration == MeterCalibration::Ic7610
+            || calibration == MeterCalibration::Ic7760) {
             return interpolateCurve(kCompIc7851, raw);
         }
         return interpolateCurve(kComp, raw);
@@ -292,6 +306,8 @@ double meterValue(MeterId id, int raw, double s9Dbm, MeterCalibration calibratio
         case MeterCalibration::Ic7851:
             // Below the first calibrated point there is no reliable voltage.
             return raw < kVdIc7851.front().raw ? 0.0 : interpolateCurve(kVdIc7851, raw);
+        case MeterCalibration::Ic7610:
+        case MeterCalibration::Ic7760:
         case MeterCalibration::Uncalibrated:
             return 0.0;
         }
@@ -309,6 +325,8 @@ double meterValue(MeterId id, int raw, double s9Dbm, MeterCalibration calibratio
             return interpolateCurve(kIdIc7300Mk2, raw);
         case MeterCalibration::Ic7851:
             return interpolateCurve(kIdIc7851, raw);
+        case MeterCalibration::Ic7610:
+        case MeterCalibration::Ic7760:
         case MeterCalibration::Uncalibrated:
             return 0.0;
         }

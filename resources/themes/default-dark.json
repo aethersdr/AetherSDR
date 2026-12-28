@@ -102,6 +102,11 @@
             "otherTx": {
               "background": "#ffffff"
             },
+            "applet": {
+              "glyph":          "#c8d8e8",
+              "glyph.hover":    "#ffffff",
+              "glyph.disabled": "#5ac8d8e8"
+            },
             "caption": {
               "glyph":       "{color.gray.400}",
               "glyph.hover": "{color.gray.50}",

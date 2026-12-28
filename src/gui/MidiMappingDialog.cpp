@@ -18,6 +18,7 @@
 #include <memory>
 
 #include <QAbstractItemView>
+#include <QAccessible>
 #include <QHideEvent>
 #include <QMetaObject>
 #include <QShowEvent>
@@ -112,6 +113,10 @@ QLabel#midiActivity {
     color: {{color.canon.cyan}};
     font-size: 10px;
     font-family: "SF Mono", "Menlo", "Consolas", monospace;
+}
+QLabel#midiSaveWarning {
+    color: {{color.accent.warning}};
+    font-weight: 700;
 }
 QMenu {
     color: {{color.canon.inkSoft}};
@@ -219,9 +224,10 @@ MidiMappingDialog::MidiMappingDialog(MidiControlManager* manager, QWidget* paren
 
         auto* autoConnect = new QCheckBox("Auto-connect on startup");
         autoConnect->setChecked(MidiSettings::instance().autoConnect());
-        connect(autoConnect, &QCheckBox::toggled, this, [](bool on) {
+        connect(autoConnect, &QCheckBox::toggled, this, [this](bool on) {
             MidiSettings::instance().setAutoConnect(on);
             MidiSettings::instance().save();
+            updateSaveWarning();
         });
         grid->addWidget(autoConnect, 2, 0, 1, 4);
 
@@ -255,6 +261,13 @@ MidiMappingDialog::MidiMappingDialog(MidiControlManager* manager, QWidget* paren
         m_bindingTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
         m_bindingTable->verticalHeader()->setVisible(false);
         vbox->addWidget(m_bindingTable, 1);
+
+        m_saveWarning = new QLabel;
+        m_saveWarning->setObjectName(QStringLiteral("midiSaveWarning"));
+        m_saveWarning->setTextFormat(Qt::PlainText);
+        m_saveWarning->setWordWrap(true);
+        m_saveWarning->hide();
+        vbox->addWidget(m_saveWarning);
 
         // Add binding row
         auto* addRow = new QHBoxLayout;
@@ -302,7 +315,7 @@ MidiMappingDialog::MidiMappingDialog(MidiControlManager* manager, QWidget* paren
             learnBtn->setText("Learn");
             refreshBindingTable();
             // Save bindings
-            MidiSettings::instance().saveBindings(m_manager->bindings());
+            saveCurrentBindings();
         });
         connect(m_manager, &MidiControlManager::learnCancelled, this,
                 [learnBtn] { learnBtn->setText("Learn"); });
@@ -339,7 +352,11 @@ MidiMappingDialog::MidiMappingDialog(MidiControlManager* manager, QWidget* paren
         connect(clearAllBtn, &QPushButton::clicked, this, [this] {
             m_manager->clearBindings();
             refreshBindingTable();
-            MidiSettings::instance().saveBindings(m_manager->bindings());
+            if (!saveCurrentBindings()) {
+                showUnsavedNotice(QStringLiteral(
+                    "The bindings are cleared for this session only. The saved "
+                    "bindings will return when AetherSDR restarts."));
+            }
         });
         btnRow->addWidget(clearAllBtn);
         btnRow->addStretch();
@@ -433,7 +450,11 @@ MidiMappingDialog::MidiMappingDialog(MidiControlManager* manager, QWidget* paren
             for (const auto& b : bindings)
                 m_manager->addBinding(b);
             refreshBindingTable();
-            MidiSettings::instance().saveBindings(m_manager->bindings());
+            if (!saveCurrentBindings()) {
+                showUnsavedNotice(QStringLiteral(
+                    "Profile \"%1\" is active for this session only. The earlier "
+                    "bindings will return when AetherSDR restarts.").arg(name));
+            }
         });
         btnRow->addWidget(loadProfileBtn);
 
@@ -476,6 +497,7 @@ MidiMappingDialog::MidiMappingDialog(MidiControlManager* manager, QWidget* paren
     refreshPortList();
     refreshBindingTable();
     refreshProfileList();
+    updateSaveWarning();
 
     if (m_manager->isOpen()) {
         m_connectBtn->setText("Disconnect");
@@ -618,6 +640,40 @@ void MidiMappingDialog::showNotice(const QString& title, const QString& text,
     box.exec();
 }
 
+bool MidiMappingDialog::saveCurrentBindings()
+{
+    const bool saved = MidiSettings::instance().saveBindings(m_manager->bindings());
+    updateSaveWarning();
+    return saved;
+}
+
+void MidiMappingDialog::updateSaveWarning()
+{
+    const MidiSettings& settings = MidiSettings::instance();
+    QString warning;
+    if (settings.hasUnsavedChanges()) {
+        warning = settings.savesBlocked()
+            ? QStringLiteral("MIDI changes are active but not saved. AetherSDR "
+                             "couldn't read midi.settings at startup.")
+            : QStringLiteral("MIDI changes are active but not saved. Check that the "
+                             "settings folder is writable.");
+    }
+    if (m_saveWarning->text() == warning) {
+        return;
+    }
+    m_saveWarning->setText(warning);
+    m_saveWarning->setVisible(!warning.isEmpty());
+    if (m_saveWarning->isVisible() && QAccessible::isActive()) {
+        QAccessibleAnnouncementEvent event(m_saveWarning, warning);
+        QAccessible::updateAccessibility(&event);
+    }
+}
+
+void MidiMappingDialog::showUnsavedNotice(const QString& consequence)
+{
+    showNotice(QStringLiteral("MIDI Changes Not Saved"), consequence, m_saveWarning->text());
+}
+
 void MidiMappingDialog::setPortStatus(const QString& text, const QString& colorToken)
 {
     if (!m_statusLabel)
@@ -718,6 +774,7 @@ bool MidiMappingDialog::connectToSelectedPort()
     auto& ms = MidiSettings::instance();
     ms.setLastDevice(m_manager->currentPortName());
     ms.save();
+    updateSaveWarning();
     return true;
 }
 
@@ -799,7 +856,7 @@ void MidiMappingDialog::refreshBindingTable()
             if (i < m_manager->bindings().size()) {
                 m_manager->bindings()[i].inverted = on;
                 m_manager->rebuildIndex();
-                MidiSettings::instance().saveBindings(m_manager->bindings());
+                saveCurrentBindings();
             }
         });
         m_bindingTable->setCellWidget(i, 3, invertCheck);
@@ -813,7 +870,7 @@ void MidiMappingDialog::refreshBindingTable()
             if (i < m_manager->bindings().size()) {
                 m_manager->bindings()[i].relative = on;
                 m_manager->rebuildIndex();
-                MidiSettings::instance().saveBindings(m_manager->bindings());
+                saveCurrentBindings();
             }
         });
         m_bindingTable->setCellWidget(i, 4, relCheck);
@@ -855,7 +912,7 @@ void MidiMappingDialog::refreshBindingTable()
         connect(delBtn, &QPushButton::clicked, this, [this, paramId = b.paramId] {
             m_manager->removeBinding(paramId);
             refreshBindingTable();
-            MidiSettings::instance().saveBindings(m_manager->bindings());
+            saveCurrentBindings();
         });
         m_bindingTable->setCellWidget(i, 6, delBtn);
     }
@@ -1081,7 +1138,7 @@ void MidiMappingDialog::openManualEditor(const QString& paramId, const MidiBindi
 
     manager->addBinding(b);
     refreshBindingTable();
-    MidiSettings::instance().saveBindings(manager->bindings());
+    saveCurrentBindings();
 }
 
 } // namespace AetherSDR

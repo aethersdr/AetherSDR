@@ -1,6 +1,8 @@
 #include "VoiceSignalDetector.h"
 #include "LogManager.h"
 
+#include <QStringView>
+
 #include <algorithm>
 #include <cmath>
 
@@ -36,7 +38,12 @@ namespace {
 
 bool isVoiceSegmentLabel(const QString& label)
 {
-    return label.contains(QStringLiteral("PHONE"))  ||
+    // IARU and SSA use ALL and ALLA for all modes. Match the first
+    // token so qualifiers survive without treating FM CALL as all modes.
+    const QStringView mode = QStringView(label).left(label.indexOf(u'/'));
+    const QStringView token = mode.left(mode.indexOf(u' '));
+    return token == u"ALL" || token == u"ALLA" ||
+           label.contains(QStringLiteral("PHONE"))  ||
            label.contains(QStringLiteral("SSB"))    ||
            label.contains(QStringLiteral("USB"))    ||
            label.contains(QStringLiteral("AM"))     ||

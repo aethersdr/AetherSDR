@@ -49,6 +49,9 @@ private:
     // A canon notice with one OK button; `details`, if any, in its list.
     void showNotice(const QString& title, const QString& text,
                     const QString& informative = {}, const QString& details = {});
+    bool saveCurrentBindings();
+    void updateSaveWarning();
+    void showUnsavedNotice(const QString& consequence);
     void refreshBindingTable();
     void refreshProfileList();
     // Manual add/edit form (#4760). One form serves both the "Manual…" button
@@ -68,6 +71,7 @@ private:
     QPushButton*  m_connectBtn;
     QLabel*       m_statusLabel;
     QLabel*       m_activityLabel;
+    QLabel*       m_saveWarning;
     QTableWidget* m_bindingTable;
     QComboBox*    m_paramCombo;
     QComboBox*    m_categoryCombo;

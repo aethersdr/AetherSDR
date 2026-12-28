@@ -1,3 +1,5 @@
+#include "FlexCommandTestSupport.h"
+#include "core/backends/flex/FlexBackend.h"
 // Characterization harness for the FlexStatusIngress move (scaffolding, not a
 // regression test): feeds a corpus of wire lines through the production
 // RadioConnection::processLine on its own thread into a RadioModel with a real
@@ -178,7 +180,7 @@ private slots:
         AppSettings::instance().setValue("InhibitSleepWhileConnected", "False");
         RadioModel model;
         QVERIFY(model.rebuildBackendForTest(QStringLiteral("flex")));
-        RadioConnection* connection = model.connection();
+        RadioConnection* connection = static_cast<FlexBackend*>(model.backend())->connection();
         QVERIFY(connection);
 #ifdef AETHER_HAS_FLEX_STATUS_INGRESS
         connect(&model, &RadioModel::firmwareUpdateReported, this, [](const FirmwareUpdateStatus& s) {
@@ -190,6 +192,7 @@ private slots:
         QMetaObject::invokeMethod(connection, [connection] {
             RadioConnectionSessionTestAccess::identity(*connection, 0x71);
         }, Qt::BlockingQueuedConnection);
+        FlexCommandTestAccess::establish(model);
         int fed = 0;
         while (!file.atEnd()) {
             const QString line = QString::fromUtf8(file.readLine()).trimmed();

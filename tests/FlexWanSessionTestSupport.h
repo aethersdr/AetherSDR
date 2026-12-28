@@ -21,7 +21,7 @@ public:
     {
         if (!model.m_flexBackend) { model.rebuildBackendForFamily(QStringLiteral("flex")); }
         FlexWanSession& wan = session(model);
-        wan.m_prepareReceive = [](const WanRadioInfo&) { return ReceiveTransportResult{true, 49152}; };
+        wan.m_prepareReceive = [](const WanRadioInfo&) { return ReceiveTransportResult{true, 49152, ReceiveTransportResult::Transport::Wan}; };
         wan.m_stopReceive = [] {};
         wan.m_dial = [](const QString&, quint16, const QString&) {};
         RemoteRadioRequest request;

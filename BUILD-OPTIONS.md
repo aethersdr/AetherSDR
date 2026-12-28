@@ -60,15 +60,16 @@ alone. MSVC flags and `Release` builds are unaffected.
 |---|---|---|
 | `ENABLE_RTL` | ON | Build the experimental receive-only RTL-SDR USB backend when both `librtlsdr` and single-precision FFTW (`fftw3f`) are found. Missing either disables the backend unless `REQUIRE_RTL=ON`. |
 
-**Neural CW decoders:** DeepFist and DeepCW build whenever ONNX Runtime is
-found at configure time (Apple Silicon macOS, Linux and Windows; the pinned
-runtime has no Intel-macOS build), with no separate option. Neither model is
+**Neural CW and RTTY decoders:** DeepFist, DeepCW and DeepRTTY build whenever
+ONNX Runtime is found at configure time (Apple Silicon macOS, Linux and Windows; the pinned
+runtime has no Intel-macOS build), with no separate option. No model is
 bundled: each downloads on first use from its upstream source at a pinned size
 and SHA-256. For developer qualification, the runtime environment variables
-`AETHER_DEEPFIST_MODEL_DIR` and `AETHER_DEEPCW_MODEL_DIR` point at a local
-copy instead; they are not CMake switches. See
-[the DeepFist guide](docs/deepfist-cw-backend.md). ggmorse remains the default
-CW receive decoder.
+`AETHER_DEEPFIST_MODEL_DIR`, `AETHER_DEEPCW_MODEL_DIR` and
+`AETHER_DEEPRTTY_MODEL_DIR` point at a local copy instead; they are not CMake
+switches. See [the DeepFist guide](docs/deepfist-cw-backend.md) and
+[the RTTY decoder notes](docs/rtty-decoder-implementation.md). ggmorse remains
+the default CW receive decoder, and AetherSDR's own decoder the default for RTTY.
 
 **Other radio families:** Flex, Hermes-Lite 2, Icom, ANAN-G2 and the synthetic
 demo backend are included in normal builds without separate enable switches.
@@ -172,7 +173,7 @@ These options are for development and qualification.
 | `AETHER_ENABLE_HL2_SIGNAL_STOP_TEST` | OFF | Build the HL2 signal-stop child process. The loopback-UDP process test is registered on non-Windows hosts with Python 3. |
 | `AETHER_ENABLE_RADAR_GL_TEST` | OFF | Build/register the native-GPU weather-radar texture test. Needs a real OpenGL 3.2 context. |
 | `AETHER_BUILD_SPECTRUM_GESTURE_TEST` | OFF | Build/register `spectrum_confirmed_geometry_test`, which compiles the desktop application sources into a test binary to exercise the real `SpectrumWidget` gestures offscreen, and `spectrum_pan_pixels_retina_test`, the same binary at a Retina scale factor pinning the Flex pan `xpixels` cap, and `tx_waterfall_mask_filter_drag_test`, which pins the TX waterfall mask and the filter-drag guard against a real `MainWindow` (it binds the app's discovery listener, UDP 4992), and `pan_view_lock_widget_test`, which runs Lock view's gestures on a real `SpectrumWidget` (socket-free). |
-| `AETHER_SHARED_CORE` | OFF | Build `libaethercore` as a shared library so the test binaries fit on a hosted runner. For the sanitizer lanes, the Linux `ci.yml` and `full-suite.yml` builds, and local review builds (`/pr-review` step 7); never for releases; configuration fails on Windows. |
+| `AETHER_SHARED_CORE` | OFF | Build `libaethercore` as a shared library so the test binaries fit on a hosted runner. For the sanitizer lanes, the Linux `ci.yml` and `full-suite.yml` builds, and local review builds (`/pr-review` step 7); never for releases; configuration fails on Windows. Every build type except `Release` compiles with the same flags whether this is ON or OFF, so ccache can reuse objects between the two. |
 | `AETHER_FIRMWARE_DEV_OVERRIDES` | OFF | Honor the `AETHER_FIRMWARE_CATALOG` (another firmware catalog URL) and `AETHER_FIRMWARE_TRUST_KEYS` (extra Ed25519 firmware-signing keys, hex, comma-separated) environment variables, for testing a firmware publisher's own builds. Each override is logged when used. Never for releases: a release build installs only firmware listed at aethersdr.com and signed by a key built into it. |
 | `AETHER_UPDATE_DEV_OVERRIDES` | OFF | Honor four environment variables of the in-app updater, for trying an update end to end before there is a release to update to: `AETHER_UPDATE_MANIFEST_URL` (another signed manifest), `AETHER_UPDATE_TRUST_KEYS` (extra Ed25519 update-signing keys, hex, comma-separated), `AETHER_UPDATE_DOWNLOAD_BASE` (fetch release files from `<base>/<tag>/<asset>`; the URLs the manifest signs are still checked) and `AETHER_UPDATE_PRETEND_VERSION` (run as an older version; never passed on to the self-test or a restart). Each override is logged when used. `windows-installer.yml`'s `dev_overrides` dispatch input builds one, refused on a tag or with the Store flight. Never for releases. |
 

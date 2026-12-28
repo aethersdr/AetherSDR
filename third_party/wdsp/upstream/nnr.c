@@ -35,6 +35,7 @@ warren@pratt.one
 #define NNR_NRATE_DEFAULT		16000
 #define NNR_FFTSIZE_DEFAULT		512
 #define NNR_HOP_DEFAULT			256
+#define NNR_DCB_TAU				0.02
 
 typedef struct _nnrstft
 {
@@ -125,27 +126,25 @@ typedef struct _nnr
 
 	int nunder;
 	int nover;
+
+	int has_mode, has_alpha, has_knee, has_tau, has_gmax, has_smooth;
+	int test_mode;
+	double alpha, knee_db, tau, gmax_db, att_ms, rel_ms;
+
+	int dcblock;					// 1:  AM or SAM, NNR's input DC-blocked
+	int dcb_primed;					// 0:  the next input sample starts the DC block
+	double dcb_mult;				// exp (-1 / (rate * NNR_DCB_TAU))
+	double dcb_xm1;					// the DC block's last input
+	double dcb_ym1;					// the DC block's last output
 } nnr, * NNR;
 
-static double nnr_i0 (double x)
-{
-	double sum = 1.0, t = 1.0, xh = 0.5 * x, t2;
-	int k;
-	for (k = 1; k <= 60; k++)
-	{
-		t *= xh / (double)k;
-		t2 = t * t;
-		sum += t2;
-		if (t2 < 1.0e-22 * sum) break;
-	}
-	return sum;
-}
+int setModel_nnr (NNR a, int slot);
 
 static void nnr_design_proto (NNR a)
 {
 	int n, M = a->nproto;
 	double c = 0.5 * (double)(M - 1);
-	double ic = 1.0 / nnr_i0 (NNR_KAISER_BETA);
+	double ic = 1.0 / bessel_i0 (NNR_KAISER_BETA);
 	double fc = 0.45 * (double)a->nrate / (double)a->rate;
 	double x, u, s, w, sum = 0.0;
 
@@ -157,7 +156,7 @@ static void nnr_design_proto (NNR a)
 		u = 2.0 * (double)n / (double)(M - 1) - 1.0;
 		u = 1.0 - u * u;
 		if (u < 0.0) u = 0.0;
-		w = nnr_i0 (NNR_KAISER_BETA * sqrt (u)) * ic;
+		w = bessel_i0 (NNR_KAISER_BETA * sqrt (u)) * ic;
 		a->proto[n] = s * w;
 		sum += a->proto[n];
 	}
@@ -170,7 +169,7 @@ static void nnr_design_windows (nnrstft* t)
 	double h;
 	for (n = 0; n < t->fftsize; n++)
 	{
-		h = 0.5 * (1.0 - cos (NNR_TWOPI * (double)n / (double)t->fftsize));
+		h = hann (cos (NNR_TWOPI * (double)n / (double)t->fftsize));
 		t->awin[n] = sqrt (h);
 		t->swin[n] = sqrt (h);
 	}
@@ -207,9 +206,9 @@ static int nnr_build_stft (NNR a, int slot, int fftsize, int hop,
 
 	nnr_design_windows (t);
 
-	t->pfor = fftw_plan_dft_r2c_1d (fftsize, t->tdin,
+	t->pfor = wdsp_plan_dft_r2c_1d (fftsize, t->tdin,
 		(fftw_complex*)t->fdout, FFTW_PATIENT);
-	t->prev = fftw_plan_dft_c2r_1d (fftsize, (fftw_complex*)t->fdin,
+	t->prev = wdsp_plan_dft_c2r_1d (fftsize, (fftw_complex*)t->fdin,
 		t->tdout, FFTW_PATIENT);
 
 	t->prime = a->decim * hop;
@@ -226,8 +225,8 @@ static void nnr_free_stft (NNR a, int slot)
 {
 	nnrstft* t = &a->st[slot];
 	if (!t->valid) return;
-	fftw_destroy_plan (t->prev);
-	fftw_destroy_plan (t->pfor);
+	wdsp_destroy_plan (t->prev);
+	wdsp_destroy_plan (t->pfor);
 	_aligned_free (t->yim);   _aligned_free (t->yre);
 	_aligned_free (t->xim);   _aligned_free (t->xre);
 	_aligned_free (t->fdin);  _aligned_free (t->fdout);
@@ -374,6 +373,8 @@ static void nnr_reset_state (NNR a)
 {
 	int i;
 
+	a->dcb_primed = 0;
+
 	memset (a->dline_dec, 0, 2 * a->nproto  * sizeof (double));
 	memset (a->dline_int, 0, 2 * a->nphase  * sizeof (double));
 	memset (a->inacc,     0,     a->hop     * sizeof (double));
@@ -482,6 +483,12 @@ static void calc_nnr (NNR a)
 			}
 
 			a->nets[k] = m;
+			if (a->has_mode)   setMode_nnet     (m, a->test_mode);
+			if (a->has_alpha)  setAlpha_nnet    (m, a->alpha);
+			if (a->has_knee)   setKnee_nnet     (m, a->knee_db);
+			if (a->has_tau)    setTau_nnet      (m, a->tau);
+			if (a->has_gmax)   setMaxGain_nnet  (m, a->gmax_db);
+			if (a->has_smooth) setSmooth_nnet   (m, a->att_ms, a->rel_ms);
 			if (first < 0) first = k;
 
 			or = a->st[k].prime + 2 * a->size
@@ -514,6 +521,8 @@ static void calc_nnr (NNR a)
 		a->net   = a->nets[first];
 		nnr_activate (a, first);
 	}
+
+	a->dcb_mult = exp (-1.0 / ((double)a->rate * NNR_DCB_TAU));
 
 	nnr_reset_state (a);
 
@@ -586,6 +595,31 @@ void flush_nnr (NNR a)
 	nnr_reset_state (a);
 }
 
+void xnnrq (NNR a, BANDPASS bp1, int pos)
+{
+	if (a->run && a->position == pos && a->cmode == 0
+		&& getRun_bandpass (bp1) && getPosition_bandpass (bp1) == pos && !getQI_bandpass (bp1))
+	{
+		for (int i = 0; i < a->size; i++)
+			a->out_buff[2 * i + 1] = 0.0;
+	}
+}
+
+static double nnr_dcblock (NNR a, double x)
+{
+	double y;
+	if (!a->dcb_primed)
+	{
+		a->dcb_xm1    = x;
+		a->dcb_ym1    = 0.0;
+		a->dcb_primed = 1;
+	}
+	y = x - a->dcb_xm1 + a->dcb_mult * a->dcb_ym1;
+	a->dcb_xm1 = x;
+	a->dcb_ym1 = (fabs (y) < 1.0e-100) ? 0.0 : y;
+	return y;
+}
+
 void xnnr (NNR a, int pos)
 {
 	if (a->run && a->position == pos)
@@ -594,7 +628,7 @@ void xnnr (NNR a, int pos)
 		double y;
 
 		for (i = 0; i < a->size; i++)
-			nnr_push_input (a, a->in_buff[2 * i + 0]);
+			nnr_push_input (a, a->dcblock ? nnr_dcblock (a, a->in_buff[2 * i + 0]) : a->in_buff[2 * i + 0]);
 
 		for (i = 0; i < a->size; i++)
 		{
@@ -681,19 +715,25 @@ int getDelay_nnr (NNR a)
 	return a->delay;
 }
 
-int getRun_nnr (NNR a)
+static int getRun_nnr (NNR a)
 {
 	return a->run;
 }
 
-/*  Standalone control surface.
+/*  Standalone control surface (AetherSDR patch 5).
 
 	Every control below has an RXA property wrapper further down this file that
 	does the same work under ch[channel].csDSP. These take an NNR directly, so a
 	host that runs the block outside a channel -- as the impulse noise blanker is
 	already run, via create_anbEXT()/xanbEXT() -- can reach the same settings.
 	Locking is the caller's, because a standalone block has no channel whose
-	critical section to take.  */
+	critical section to take.
+
+	Each body is its RXA property's body without unit_open() and the lock: the
+	same finite-value checks, the same mask-floor clamp, and the same has_*
+	records that calc_nnr() re-applies to every model it loads, so a setting
+	survives setSize_nnr() and setSamplerate_nnr().  setModel_nnr() and
+	getModel_nnr() are upstream's, with only 'static' removed.  */
 
 void setRun_nnr (NNR a, int run)
 {
@@ -717,38 +757,52 @@ void setCmode_nnr (NNR a, int cmode)
 
 void setMaskFloor_nnr (NNR a, double floor_db)
 {
+	if (!is_finite (floor_db)) return;
+	if (floor_db < -60.0) floor_db = -60.0;
+	if (floor_db >   0.0) floor_db =   0.0;
 	a->mask_floor = floor_db;
 	NNR_ALL_MODELS (a, setFloor_nnet (n, floor_db));
 }
 
 void setTestMode_nnr (NNR a, int mode)
 {
+	a->test_mode = mode;  a->has_mode = 1;
 	NNR_ALL_MODELS (a, setMode_nnet (n, mode));
 	flush_nnr (a);
 }
 
 void setAlpha_nnr (NNR a, double alpha)
 {
+	if (!is_finite (alpha)) return;
+	a->alpha = alpha;  a->has_alpha = 1;
 	NNR_ALL_MODELS (a, setAlpha_nnet (n, alpha));
 }
 
 void setAlphaKnee_nnr (NNR a, double knee_db)
 {
+	if (!is_finite (knee_db)) return;
+	a->knee_db = knee_db;  a->has_knee = 1;
 	NNR_ALL_MODELS (a, setKnee_nnet (n, knee_db));
 }
 
 void setTau_nnr (NNR a, double tau)
 {
+	if (!is_finite (tau)) return;
+	a->tau = tau;  a->has_tau = 1;
 	NNR_ALL_MODELS (a, setTau_nnet (n, tau));
 }
 
 void setMaxGain_nnr (NNR a, double gmax_db)
 {
+	if (!is_finite (gmax_db)) return;
+	a->gmax_db = gmax_db;  a->has_gmax = 1;
 	NNR_ALL_MODELS (a, setMaxGain_nnet (n, gmax_db));
 }
 
 void setSmooth_nnr (NNR a, double att_ms, double rel_ms)
 {
+	if (!is_finite (att_ms) || !is_finite (rel_ms)) return;
+	a->att_ms = att_ms;  a->rel_ms = rel_ms;  a->has_smooth = 1;
 	NNR_ALL_MODELS (a, setSmooth_nnet (n, att_ms, rel_ms));
 }
 
@@ -757,19 +811,13 @@ int getPosition_nnr (NNR a)
 	return a->position;
 }
 
-int getNNRTrainingBand (NNR a, double* band_low, double* band_high)
+static int getNNRTrainingBand (NNR a, double* band_low, double* band_high)
 {
 	NNET n = a->nets[a->model];
 	*band_low = *band_high = 0.0;
 	if (n == 0) return 0;
 	return getTrainingBand (n, band_low, band_high);
 }
-
-/********************************************************************************************************
-*																										*
-*									   Training BW & NNR Bypass											*
-*																										*
-********************************************************************************************************/
 
 
 void setNNRbypassRun (int channel)
@@ -805,9 +853,9 @@ void setNNRbypassRun (int channel)
 		flush_bpsnba(rxa[channel].bpsnba.p);
 		flush_snba(rxa[channel].snba.p);
 		flush_eqp(rxa[channel].eqp.p);
-		if (rxa[channel].anf.p->position == 0) flush_anf(rxa[channel].anf.p);
-		if (rxa[channel].anr.p->position == 0) flush_anr(rxa[channel].anr.p);
-		if (rxa[channel].emnr.p->position == 0) flush_emnr(rxa[channel].emnr.p);
+		if (getPosition_anf (rxa[channel].anf.p) == 0) flush_anf(rxa[channel].anf.p);
+		if (getPosition_anr (rxa[channel].anr.p) == 0) flush_anr(rxa[channel].anr.p);
+		if (getPosition_emnr (rxa[channel].emnr.p) == 0) flush_emnr(rxa[channel].emnr.p);
 	}
 
 	{
@@ -819,22 +867,26 @@ void setNNRbypassRun (int channel)
 		}
 	}
 
+	{
+		int dcblock = (rxa[channel].mode == RXA_AM || rxa[channel].mode == RXA_SAM);
+		if (a->dcblock != dcblock)
+		{
+			a->dcblock    = dcblock;
+			a->dcb_primed = 0;
+		}
+	}
+
 	RXAbp1Check (channel, 
-		rxa[channel].amd.p->run, rxa[channel].snba.p->run,
-		rxa[channel].emnr.p->run, getRun_nnrbypass (b), 
-		rxa[channel].anf.p->run, rxa[channel].anr.p->run);
+		getRun_amd (rxa[channel].amd.p), getRun_snba (rxa[channel].snba.p),
+		getRun_emnr (rxa[channel].emnr.p), getRun_nnrbypass (b), 
+		getRun_anf (rxa[channel].anf.p), getRun_anr (rxa[channel].anr.p));
 	RXAbp1Set (channel);
 }
-
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
 
 PORT void
 SetRXANNRRun (int channel, int setit)
 {
+	if (!unit_open (channel, 0)) return;
 	if (rxa[channel].nnr.p->run != setit)
 	{
 		EnterCriticalSection (&ch[channel].csDSP);
@@ -852,21 +904,23 @@ SetRXANNRPosition (int channel, int position)
 	(void)position;
 }
 
-// Major user control - Sets the minimum gain which effectively sets
-//    the amount of pass-through signal/noise for user comfort.
 PORT void
 SetRXANNRMaskFloor (int channel, double floor_db)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (floor_db)) return;
+	if (floor_db < -60.0) floor_db = -60.0;
+	if (floor_db >   0.0) floor_db =   0.0;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].nnr.p->mask_floor = floor_db;
 	NNR_ALL_MODELS (rxa[channel].nnr.p, setFloor_nnet (n, floor_db));
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
-// Select which model to use -- selects the 'slot'.
 PORT int
 SetRXANNRModel (int channel, int slot)
 {
+	if (!unit_open (channel, 0)) return -1;
 	int now;
 	EnterCriticalSection (&ch[channel].csDSP);
 	now = setModel_nnr (rxa[channel].nnr.p, slot);
@@ -875,10 +929,10 @@ SetRXANNRModel (int channel, int slot)
 	return now;
 }
 
-// Returns the model currently in use.
 PORT int
 GetRXANNRModel (int channel)
 {
+	if (!unit_open (channel, 0)) return -1;
 	int now;
 	EnterCriticalSection (&ch[channel].csDSP);
 	now = getModel_nnr (rxa[channel].nnr.p);
@@ -886,67 +940,78 @@ GetRXANNRModel (int channel)
 	return now;
 }
 
-// 'cmode == 0' returns audio in both I and Q.
-// 'cmode != 0' returns audio in I and '0.0' in Q.
 PORT void
 SetRXANNRcmode (int channel, int cmode)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].nnr.p->cmode = cmode;
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
-// Used in testing; not intended as a user control.
 PORT void
 SetRXANNRTestMode (int channel, int mode)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
+	rxa[channel].nnr.p->test_mode = mode;  rxa[channel].nnr.p->has_mode = 1;
 	NNR_ALL_MODELS (rxa[channel].nnr.p, setMode_nnet (n, mode));
 	flush_nnr (rxa[channel].nnr.p);
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
-// Used in testing; not intended as a user control.
 PORT void
 SetRXANNRAlpha (int channel, double alpha)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (alpha)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
+	rxa[channel].nnr.p->alpha = alpha;  rxa[channel].nnr.p->has_alpha = 1;
 	NNR_ALL_MODELS (rxa[channel].nnr.p, setAlpha_nnet (n, alpha));
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
-// Used in testing; not intended as a user control.
 PORT void
 SetRXANNRAlphaKnee (int channel, double knee_db)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (knee_db)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
+	rxa[channel].nnr.p->knee_db = knee_db;  rxa[channel].nnr.p->has_knee = 1;
 	NNR_ALL_MODELS (rxa[channel].nnr.p, setKnee_nnet (n, knee_db));
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
-// Used in testing; not intended as a user control.
 PORT void
 SetRXANNRTau (int channel, double tau)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (tau)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
+	rxa[channel].nnr.p->tau = tau;  rxa[channel].nnr.p->has_tau = 1;
 	NNR_ALL_MODELS (rxa[channel].nnr.p, setTau_nnet (n, tau));
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
-// Used in testing; not intended as a user control.
 PORT void
 SetRXANNRMaxGain (int channel, double gmax_db)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (gmax_db)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
+	rxa[channel].nnr.p->gmax_db = gmax_db;  rxa[channel].nnr.p->has_gmax = 1;
 	NNR_ALL_MODELS (rxa[channel].nnr.p, setMaxGain_nnet (n, gmax_db));
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
-// Used in testing; not intended as a user control.
 PORT void
 SetRXANNRSmooth (int channel, double att_ms, double rel_ms)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (att_ms) || !is_finite (rel_ms)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
+	rxa[channel].nnr.p->att_ms = att_ms;  rxa[channel].nnr.p->rel_ms = rel_ms;
+	rxa[channel].nnr.p->has_smooth = 1;
 	NNR_ALL_MODELS (rxa[channel].nnr.p, setSmooth_nnet (n, att_ms, rel_ms));
 	LeaveCriticalSection (&ch[channel].csDSP);
 }

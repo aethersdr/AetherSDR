@@ -52,6 +52,7 @@ public:
             return true;
         });
     }
+    bool hasCommandPlane() const override { return !localStep; }
     bool isConnected() const override { return live; }
     ReceiveDispatch requestSliceAgcThresholdMode(int, AgcThresholdMode) override
     { return ReceiveDispatch::Dispatched; }

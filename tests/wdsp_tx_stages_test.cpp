@@ -758,9 +758,23 @@ void cfc()
     Stages s;
     s.cfc = neutralCfc();
     const long delay = addedDelay(c, s);
-    check(delay == 15872, "T-CFC-1: latency 15872 samples at block 512 (unpatched fsize 16384)",
+    check(delay == 3584, "T-CFC-1: latency 3584 samples at block 512 (WDSP 2.2.0 fsize 4096)",
           static_cast<double>(delay));
-    // Levels after the 331 ms the stage adds.
+    // The block limit is a quarter of the 4096-point FFT: 1024 is accepted and
+    // keeps the fsize - bsize delay, 2048 is refused (it runs, but at another
+    // delay, and 4096 outputs silence).
+    {
+        WdspChannel::Config big = c;
+        big.inputBlockSize = 512;   // 24 kHz in, 48 kHz DSP
+        big.dspBlockSize = 1024;
+        check(addedDelay(big, s) == 3072, "T-CFC-1: block 1024 accepted, latency 3072",
+              static_cast<double>(addedDelay(big, s)));
+        big.inputBlockSize = 1024;
+        big.dspBlockSize = 2048;
+        auto ch = open(big);
+        check(ch && !ch->setTxVoiceStages(s), "T-CFC-1: CFC refused at block 2048");
+    }
+    // Levels after the 75 ms the stage adds.
     const double g25 = gainDb(c, s, tone(1.6, 1000.0, 0.25), 1.0, 1.6);
     check(std::fabs(g25) < 0.01, "T-CFC-1: flat, 0.25 tone gain 1.000", g25);
     const double g5 = gainDb(c, s, tone(1.6, 1000.0, 0.5), 1.0, 1.6);

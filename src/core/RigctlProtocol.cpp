@@ -354,7 +354,8 @@ QString RigctlProtocol::smartsdrToHamlib(const QString& mode)
     return map.value(mode.toUpper(), "USB");
 }
 
-std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband)
+std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband,
+                                                  int rttyShift)
 {
     if (m == "CW" || m == "CWL"
         || m == "AM" || m == "SAM" || m == "DSB"
@@ -369,7 +370,13 @@ std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband
         // wide-fallback geometry from VfoWidget::applyFilterPreset.
         return {-passband, -95};
     }
-    // USB, DIGU, RTTY, FDV, FDVU, etc. — high-side from 95 Hz
+    if (m == "RTTY") {
+        // Mark at 0, space at -shift: centre on the midpoint, as the GUI
+        // presets do (ModeFilterPresets.cpp), so both tones are inside.
+        const int mid = -rttyShift / 2;
+        return {mid - passband / 2, mid + passband / 2};
+    }
+    // USB, DIGU, FDV, FDVU, etc. — high-side from 95 Hz
     return {95, passband};
 }
 
@@ -956,7 +963,8 @@ QString RigctlProtocol::cmdSetMode(const QString& args)
         int passband = parts[1].toInt(&ok);
         if (ok && passband > 0) {
             QMetaObject::invokeMethod(slice, [slice, passband]() {
-                const auto [lo, hi] = passbandEdges(slice->mode(), passband);
+                const auto [lo, hi] = passbandEdges(slice->mode(), passband,
+                                                    slice->rttyShift());
                 slice->setFilterWidth(lo, hi);
             }, Qt::QueuedConnection);
         }
@@ -2064,17 +2072,17 @@ QString RigctlProtocol::cmdSetFunc(const QString& args)
         QMetaObject::invokeMethod(slice, [slice, on]() { slice->setNb(on); }, Qt::QueuedConnection);
         return rprt(0);
     }
-    // A radio with no radio-side NR / ANF (HL2, ANAN) cannot turn them ON;
+    // A radio with no NR / ANF in this mode cannot turn them ON;
     // the model flag alone would read back as a phantom "on" through get_func.
     // OFF is already true there and is accepted.
     if (func == "NR") {
-        if (on && m_model && !m_model->radioSideNoiseReductionAvailable())
+        if (on && m_model && !m_model->radioSideNoiseReductionAvailable(slice->mode()))
             return rprt(-11);   // RIG_ENAVAIL
         QMetaObject::invokeMethod(slice, [slice, on]() { slice->setNr(on); }, Qt::QueuedConnection);
         return rprt(0);
     }
     if (func == "ANF") {
-        if (on && m_model && !m_model->radioSideAutoNotchAvailable())
+        if (on && m_model && !m_model->radioSideAutoNotchAvailable(slice->mode()))
             return rprt(-11);   // RIG_ENAVAIL
         QMetaObject::invokeMethod(slice, [slice, on]() { slice->setAnf(on); }, Qt::QueuedConnection);
         return rprt(0);

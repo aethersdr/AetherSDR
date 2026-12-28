@@ -604,6 +604,57 @@ void callMacrosAreKeptByTheApp()
 }
 }
 
+void practiceModeStaysLocal()
+{
+    CwxModel model;
+    int commands = 0, admissions = 0, texts = 0;
+    QStringList played;
+    model.setRequestSender([&](const CwTextRequest&, int, int, CwxModel::TransmissionPermit) {
+        ++commands;
+        return ReceiveDispatch::Dispatched;
+    });
+    model.setTextSender([&](const QString&, int) { ++texts; return true; });
+    model.setTransmissionAdmission([&]() -> CwxModel::TransmissionPermit {
+        ++admissions;
+        return [] { return true; };
+    });
+    QObject::connect(&model, &CwxModel::transmissionRequested,
+                     [&](const QString& text, int) { played << text; });
+    int changes = 0;
+    QObject::connect(&model, &CwxModel::practiceModeChanged, [&](bool) { ++changes; });
+
+    check(!model.practiceMode(), "practice mode is off by default");
+    model.setPracticeMode(true);
+    model.setPracticeMode(true);
+    check(model.practiceMode() && changes == 1, "practice toggles once and reports the change");
+
+    model.send(QStringLiteral("CQ TEST"));
+    model.sendChar(QStringLiteral("K"));
+    model.saveMacro(0, QStringLiteral("DE W9LJ"));
+    commands = 0;   // saving a macro is storage, not transmission
+    model.sendMacro(1);
+    check(played == QStringList({QStringLiteral("CQ TEST"), QStringLiteral("K"),
+                                 QStringLiteral("DE W9LJ")}),
+          "practice plays text, live characters and macros as local sidetone");
+    check(commands == 0 && admissions == 0 && texts == 0,
+          "practice sends no radio command, takes no TX admission and uses no text sender");
+
+    played.clear();
+    model.send(QStringLiteral("+FAST slow"));
+    check(played.size() == 2, "practice still expands +/- speed modifiers into segments");
+
+    int cancels = 0;
+    QObject::connect(&model, &CwxModel::practiceSidetoneCancelled, [&] { ++cancels; });
+    commands = 0;
+    model.erase(1);
+    check(commands == 0 && cancels == 1,
+          "a practice erase sends no radio command and only cancels the local sidetone");
+
+    model.setPracticeMode(false);
+    model.send(QStringLiteral("QRZ"));
+    check(commands > 0 && admissions > 0, "leaving practice restores normal radio dispatch");
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile("cwx-control-routing");
@@ -616,5 +667,6 @@ int main(int argc, char** argv)
     receiverDestruction();
     dxCallPlaceholder();
     callMacrosAreKeptByTheApp();
+    practiceModeStaysLocal();
     return failures == 0 ? 0 : 1;
 }

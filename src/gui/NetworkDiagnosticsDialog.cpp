@@ -2466,11 +2466,11 @@ void NetworkDiagnosticsHistory::sampleNow()
         sample.underrunsPerSecond = static_cast<double>(underrunDelta) / elapsedSeconds;
     }
 
-    const QVector<PanadapterStream::AudioStreamDiagnostics> audioStreams =
+    const QVector<AudioStreamDiagnostics> audioStreams =
         m_model->audioStreamDiagnostics();
     sample.audioStreamCount = audioStreams.size();
     qint64 totalLatePackets = 0;
-    for (const PanadapterStream::AudioStreamDiagnostics& stream : audioStreams) {
+    for (const AudioStreamDiagnostics& stream : audioStreams) {
         totalLatePackets += stream.latePackets;
     }
     if (totalLatePackets >= m_lastAudioLatePackets) {
@@ -2484,7 +2484,7 @@ void NetworkDiagnosticsHistory::sampleNow()
         int feedRateCount = 0;
         qint64 primaryPackets = -1;
         sample.audioLastPacketAgeMs = std::numeric_limits<qint64>::max();
-        for (const PanadapterStream::AudioStreamDiagnostics& stream : audioStreams) {
+        for (const AudioStreamDiagnostics& stream : audioStreams) {
             if (stream.feedRateHz > 0.0) {
                 feedRateSum += stream.feedRateHz;
                 ++feedRateCount;
@@ -2846,7 +2846,7 @@ void NetworkDiagnosticsHistory::pruneSamples(qint64 nowMs)
 
 static void updateAudioStreamTable(QTableWidget* table,
                                    const RadioModel* model,
-                                   const QVector<PanadapterStream::AudioStreamDiagnostics>& audioStreams)
+                                   const QVector<AudioStreamDiagnostics>& audioStreams)
 {
     if (!table) {
         return;
@@ -2884,7 +2884,7 @@ static void updateAudioStreamTable(QTableWidget* table,
     }
 
     for (int row = 0; row < static_cast<int>(audioStreams.size()); ++row) {
-        const PanadapterStream::AudioStreamDiagnostics& stream = audioStreams.at(row);
+        const AudioStreamDiagnostics& stream = audioStreams.at(row);
         const bool late = stream.latePackets > 0;
         const bool gaps = stream.sequenceErrors > 0;
         table->setItem(row, 0, makeItem(formatStreamId(stream.streamId)));
@@ -3098,7 +3098,7 @@ void NetworkDiagnosticsDialog::refresh()
 
     if (m_audio) {
         const quint64 underruns = m_audio->rxBufferUnderrunCount();
-        const QVector<PanadapterStream::AudioStreamDiagnostics> audioStreams =
+        const QVector<AudioStreamDiagnostics> audioStreams =
             m_model->audioStreamDiagnostics();
         const QStringList sliceLabels = audibleSliceLabels(m_model);
         m_audioBufferLabel->setText(formatAudioBuffer(m_audio->rxBufferBytes(), m_audio->rxBufferMs()));

@@ -81,6 +81,11 @@ ClientCompThresholdFader::ClientCompThresholdFader(QWidget* parent)
     refreshValueLabel();
 }
 
+ClientCompThresholdFader::~ClientCompThresholdFader()
+{
+    m_valueEdit->disconnect(this);
+}
+
 void ClientCompThresholdFader::commitValueEdit()
 {
     if (!m_valueEdit) return;

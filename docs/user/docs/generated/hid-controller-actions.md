@@ -44,6 +44,7 @@ These controls exist only in builds with `HAVE_SERIALPORT` and `HAVE_HIDAPI`.
 | Volume Down (-5) | `VolumeDown` |
 | Toggle Split | `SplitActiveSlice` |
 | Monitor TX Frequency | `SplitMonitorTx` |
+| Next Filter Preset | `NextFilterPreset` |
 
 ### Encoder turn actions
 
