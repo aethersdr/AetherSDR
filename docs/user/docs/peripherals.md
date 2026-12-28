@@ -44,8 +44,8 @@ coming from:
 | `● OFFLINE` | No connection (orange dot) |
 | `Connecting…` | A connection attempt is in progress |
 
-The TGXL and PGXL applets use the same words; the Antenna Genius applet shows a
-[light in its title bar](#using-the-antenna-genius-applet-ag) instead. A device that
+The TGXL, PGXL and Antenna Genius applets show a light in their title bars
+instead. A device that
 needs you (a rejected code, a failed connection, a keychain problem) also
 shows **Needs attention**. The detail page repeats the state in a status line
 that is always visible.

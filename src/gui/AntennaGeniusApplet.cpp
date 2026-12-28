@@ -593,8 +593,10 @@ void AntennaGeniusApplet::showSourceMenu(int portId)
     QMenu* menu = newPortMenu(button, QStringLiteral("agSourceMenu"));
     menu->setToolTipsVisible(true);
     auto* group = new QActionGroup(menu);
-    // With detection on, the reported source is the detected one.
-    const QString current = status.autoMode ? QStringLiteral("AUTO") : status.source;
+    // With detection on, the reported source is the detected one. Off with the
+    // source still AUTO, as the shortcut leaves it, none of these is in use.
+    const QString current = status.autoMode ? QStringLiteral("AUTO")
+        : status.source == QLatin1String("AUTO") ? QString() : status.source;
     const std::pair<QString, QString> sources[] = {
         {QStringLiteral("AUTO"), tr("The Antenna Genius detects the source")},
         {QStringLiteral("FLEX"), tr("Follow the FlexRadio chosen in AG Setup")},
@@ -833,7 +835,9 @@ void AntennaGeniusApplet::refreshPortHeader(int portId, bool announceChanges)
         const bool named = connected && !ps.source.isEmpty()
             && ps.source != QLatin1String("AUTO") && ps.source != QLatin1String("MANUAL");
         const bool automatic = !connected || ps.autoMode;
-        ui.autoButton->setText(!named ? (automatic ? tr("AUTO") : tr("MANUAL"))
+        const bool autoOff = !automatic && ps.source == QLatin1String("AUTO");
+        ui.autoButton->setText(autoOff ? tr("AUTO (off)") // as in AG Setup
+            : !named ? (automatic ? tr("AUTO") : tr("MANUAL"))
             : automatic ? QStringLiteral("%1 · %2").arg(ps.source, tr("AUTO")) : ps.source);
         QString tip = !connected ? tr("Connect the Antenna Genius to change this.")
             : ps.autoMode ? tr("Band source detection is on. Click to choose a source.")
