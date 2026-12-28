@@ -436,6 +436,9 @@ void TunerGeniusSetupDialog::finishReading(const QString& doneMessage)
         m_unrestarted = m_expected; // checked again if the restart is still to come
     }
     m_expected.clear();
+    if (applied && restarted && m_restartNeeded && problems.isEmpty() && m_unread.isEmpty()) {
+        m_unsaved = false; // the settings came through the restart the tuner called for
+    }
     if (m_unsaved) {
         // Matching values prove only that the tuner is using them.
         problems.append(unsavedText());
@@ -1273,13 +1276,11 @@ void TunerGeniusSetupDialog::apply()
     if (network && !confirmNetworkChange()) {
         return;
     }
-    m_restartNote.clear();
+    if (!m_unsaved) { // else this save also covers changes sent before
+        m_restartNote.clear();
+    }
     m_unrestarted.clear();
     m_restartNeeded = false;
-    if (network) {
-        m_restartNote += QLatin1Char(' ')
-            + tr("If its address changed, connect to the new one on the Peripherals page.");
-    }
     m_expected.clear();
     m_expectedSerial = m_device.value(QStringLiteral("info")).value(QStringLiteral("serial"));
     for (const Change& change : changes) {
@@ -1289,12 +1290,6 @@ void TunerGeniusSetupDialog::apply()
         expected.insert(change.wanted);
         if (change.key == QLatin1String("ifconf") && isSet(expected, "dhcp")) {
             expected = {{QStringLiteral("dhcp"), flag(true)}}; // the rest is the next lease
-        }
-        if (change.key == QLatin1String("setup")
-            && expected.value(QStringLiteral("code"))
-                != m_device.value(change.key).value(QStringLiteral("code"))) {
-            m_restartNote += QLatin1Char(' ')
-                + tr("Enter the new access code on the Peripherals page before the next remote connection.");
         }
         m_expected.insert(change.key, expected);
     }
@@ -1322,6 +1317,21 @@ void TunerGeniusSetupDialog::finishWriting(const QString& problem)
                   : problem);
 }
 
+void TunerGeniusSetupDialog::noteReconnect(const Change& change)
+{
+    QString note;
+    if (change.key == QLatin1String("ifconf")) {
+        note = tr("If its address changed, connect to the new one on the Peripherals page.");
+    } else if (change.key == QLatin1String("setup")
+               && change.wanted.value(QStringLiteral("code"))
+                   != m_device.value(change.key).value(QStringLiteral("code"))) {
+        note = tr("Enter the new access code on the Peripherals page before the next remote connection.");
+    }
+    if (!note.isEmpty() && !m_restartNote.contains(note)) {
+        m_restartNote += QLatin1Char(' ') + note;
+    }
+}
+
 void TunerGeniusSetupDialog::writeNext(QList<Change> remaining)
 {
     if (!m_busy || !m_tuner) {
@@ -1343,6 +1353,7 @@ void TunerGeniusSetupDialog::writeNext(QList<Change> remaining)
             }
             if (code == 0) {
                 m_sent = true;
+                noteReconnect(change);
                 // "0": the network settings take effect without a restart.
                 if (change.key == QLatin1String("ifconf") && lines.value(0) != QLatin1String("0")) {
                     m_restartNeeded = true;

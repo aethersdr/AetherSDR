@@ -112,6 +112,7 @@ private:
     void populateBands();
     void fillDevices(QComboBox* box, const QString& object, const QString& stored) const;
     void apply();
+    void noteReconnect(const Change& change); // what the operator must do to connect again
     void writeNext(QList<Change> remaining);
     void save();
     // Wait for the tuner to answer again after a save; it may not restart.

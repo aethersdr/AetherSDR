@@ -167,7 +167,9 @@ A 1x3 tuner has one radio port, so Port B is not shown.
 
 **Apply** sends only the groups of settings that changed, then saves them and reads
 everything back. Any setting the tuner did not keep is named. If the tuner refuses a
-change, or is transmitting or tuning, nothing is saved.
+change, or starts transmitting or tuning, **Apply** stops there. Changes it had already
+taken stay in use but are not saved, and may be lost when it is switched off. The window
+says so, and **Apply** can then save them. Enter the other changes again.
 
 A network change asks first, and may restart the tuner. If the tuner's address
 changes, enter the new one on the Peripherals page. After you change the remote access
