@@ -31,6 +31,23 @@ int transmitFrequencyKhz(RadioModel* radio)
         : 0;
 }
 
+// The port this radio transmits through. `active` alone cannot say: with one
+// radio cabled to both inputs it never moves (see TunerApplet::updateActivePort).
+// The port whose reported frequency is the radio's TX frequency is the better
+// witness; `active` decides only when both ports match or neither does.
+const TunerPortInfo& transmitPort(const TunerModel& tuner, int txKhz)
+{
+    const auto matches = [txKhz](const TunerPortInfo& port) {
+        return txKhz > 0 && port.freqKhz > 0.0 && std::abs(port.freqKhz - txKhz) <= 1.0;
+    };
+    const bool a = matches(tuner.portA());
+    const bool b = matches(tuner.portB());
+    if (a != b) {
+        return b ? tuner.portB() : tuner.portA();
+    }
+    return tuner.activePort() == 2 ? tuner.portB() : tuner.portA();
+}
+
 } // namespace
 
 TgxlTxController::TgxlTxController(RadioModel* radio, TunerModel* tuner, QObject* parent)
@@ -81,7 +98,8 @@ TgxlTxController::TgxlTxController(RadioModel* radio, TunerModel* tuner, QObject
                     finishCancel();
                 } else {
                     const bool tunerActive = m_tuner && m_tuner->isTuning();
-                    stop(tr("Radio disconnected; tune canceled."), tunerActive, tunerActive);
+                    stop(tr("Radio disconnected; tune canceled."), tunerActive, tunerActive,
+                         /*emitCancelNotice=*/false, afterStopForPhase());
                 }
             }
         });
@@ -131,7 +149,8 @@ TgxlTxController::~TgxlTxController()
 
 void TgxlTxController::setTimingsForTest(int fwdReadySettleMs, int txConfirmSettleMs,
                                          int carrierWaitTimeoutMs, int tunerStartTimeoutMs,
-                                         int tuneTimeoutMs, int cancelSettleMs)
+                                         int tuneTimeoutMs, int cancelSettleMs,
+                                         int cancelHoldMs)
 {
     m_fwdReadySettleMs = fwdReadySettleMs;
     m_txConfirmSettleMs = txConfirmSettleMs;
@@ -139,6 +158,7 @@ void TgxlTxController::setTimingsForTest(int fwdReadySettleMs, int txConfirmSett
     m_tunerStartTimeoutMs = tunerStartTimeoutMs;
     m_tuneTimeoutMs = tuneTimeoutMs;
     m_cancelSettleMs = cancelSettleMs;
+    m_cancelHoldMs = cancelHoldMs;
 }
 
 QString TgxlTxController::unavailableReason() const
@@ -156,9 +176,7 @@ QString TgxlTxController::unavailableReason() const
         return tr("Switch TGXL out of STANDBY before tuning.");
     }
     if (m_tuner->hasPortInfo() && !m_tuner->isBypass()) {
-        const TunerPortInfo& activePort = m_tuner->activePort() == 2
-            ? m_tuner->portB() : m_tuner->portA();
-        if (activePort.bypassed) {
+        if (transmitPort(*m_tuner, transmitFrequencyKhz(m_radio)).bypassed) {
             return tr("TGXL is bypassed on this band; disable band bypass before tuning.");
         }
     }
@@ -293,6 +311,15 @@ void TgxlTxController::onTunerTuningChanged(bool tuning)
         qCDebug(lcTuner) << "TgxlTxController: TGXL confirmed tuning=1";
         return;
     }
+    if (m_phase == Phase::Cancelling && tuning && m_abortOwed) {
+        // The cycle we asked for and then gave up has started after all.
+        // Only now is `autotune` an abort; send it exactly once.
+        m_abortOwed = false;
+        qCDebug(lcTuner) << "TgxlTxController: TGXL started tuning after cancel, aborting";
+        m_deadline.start(m_cancelSettleMs);
+        m_tuner->abortTune();
+        return;
+    }
     if (m_phase == Phase::Tuning && !tuning) {
         qCDebug(lcTuner) << "TgxlTxController: TGXL tuning finished, stopping carrier";
         stop({}, false);
@@ -341,7 +368,9 @@ void TgxlTxController::onTimeout()
         stop(tr("Radio tune carrier did not start; tune canceled."), false);
         break;
     case Phase::WaitingForTunerStart:
-        stop(tr("TGXL did not start tuning; carrier stopped."), false);
+        stop(tr("TGXL did not start tuning; carrier stopped."), false,
+             /*fenceWhileTuning=*/false, /*emitCancelNotice=*/false,
+             AfterStop::AbortIfTunerStarts);
         break;
     case Phase::Tuning: {
         const bool tunerActive = m_tuner && m_tuner->isTuning();
@@ -366,12 +395,20 @@ void TgxlTxController::refresh()
     if (!originalIntentValid()) {
         const bool tunerActive = m_tuner && m_tuner->isTuning();
         stop(tr("Tune canceled: radio, tuner, frequency or authorization changed."),
-             tunerActive, tunerActive);
+             tunerActive, tunerActive, /*emitCancelNotice=*/false, afterStopForPhase());
         return;
     }
     if (m_phase == Phase::StartingCarrier) {
         evaluateCarrierReady();
     }
+}
+
+TgxlTxController::AfterStop TgxlTxController::afterStopForPhase() const
+{
+    // Between `autotune` going out and tuning=1 coming back, the tuner may
+    // still start the cycle; that is the only window that owes it an abort.
+    return m_phase == Phase::WaitingForTunerStart ? AfterStop::AbortIfTunerStarts
+                                                  : AfterStop::Release;
 }
 
 void TgxlTxController::cancel()
@@ -381,7 +418,11 @@ void TgxlTxController::cancel()
     }
     qCDebug(lcTuner) << "TgxlTxController: operator canceled tune";
     const bool tunerActive = m_tuner && m_tuner->hasDirectConnection() && m_tuner->isTuning();
-    stop({}, tunerActive, /*fenceWhileTuning=*/tunerActive, /*emitCancelNotice=*/tunerActive);
+    // STOP always fences: a second click must never read as a new TUNE, and a
+    // tuner that starts late still gets its abort.
+    const AfterStop afterStop = m_phase == Phase::WaitingForTunerStart
+        ? AfterStop::AbortIfTunerStarts : AfterStop::HoldBriefly;
+    stop({}, tunerActive, /*fenceWhileTuning=*/tunerActive, /*emitCancelNotice=*/true, afterStop);
 }
 
 void TgxlTxController::finishCancel()
@@ -390,13 +431,15 @@ void TgxlTxController::finishCancel()
         return;
     }
     m_phase = Phase::Idle;
+    m_abortOwed = false;
     m_deadline.stop();
     m_settleTimer.stop();
     emit busyChanged(false);
 }
 
 void TgxlTxController::stop(const QString& notice, bool abortTuner,
-                            bool fenceWhileTuning, bool emitCancelNotice)
+                            bool fenceWhileTuning, bool emitCancelNotice,
+                            AfterStop afterStop)
 {
     if (m_phase == Phase::Idle) {
         return;
@@ -408,8 +451,14 @@ void TgxlTxController::stop(const QString& notice, bool abortTuner,
     m_startFreqKhz = 0;
 
     const auto carrier = std::exchange(m_carrier, {});
-    const bool shouldAbort = abortTuner && m_tuner && m_tuner->hasDirectConnection() && m_tuner->isTuning();
-    const bool willFence = fenceWhileTuning && m_tuner && m_tuner->hasDirectConnection() && m_tuner->isTuning();
+    const bool tunerReachable = m_tuner && m_tuner->hasDirectConnection();
+    const bool tunerTuning = tunerReachable && m_tuner->isTuning();
+    const bool shouldAbort = abortTuner && tunerTuning;
+    // An abort can only be owed to a tuner we can still reach and that has
+    // not started; one already tuning is handled by abortTuner/fenceWhileTuning.
+    m_abortOwed = afterStop == AfterStop::AbortIfTunerStarts && tunerReachable && !tunerTuning;
+    const bool holdBriefly = afterStop == AfterStop::HoldBriefly && !tunerTuning;
+    const bool willFence = (fenceWhileTuning && tunerTuning) || m_abortOwed || holdBriefly;
     // Transition phase before calling abortTune()/carrier.stop() so synchronous
     // unkey signals (such as transmittingChanged(false)) cannot re-enter
     // evaluateCarrierReady() or stop() during teardown.
@@ -429,16 +478,19 @@ void TgxlTxController::stop(const QString& notice, bool abortTuner,
             }
             return;
         }
-        if (!m_tuner || !m_tuner->hasDirectConnection() || !m_tuner->isTuning()) {
+        const bool stillTuning = m_tuner && m_tuner->hasDirectConnection() && m_tuner->isTuning();
+        if (!stillTuning && !m_abortOwed && !holdBriefly) {
             finishCancel();
             if (!emitCancelNotice && !notice.isEmpty()) {
                 emit noticeRaised(notice);
             }
             return;
         }
-        // Keep busy() latched while TGXL finishes exiting tuning=1 so repeated
-        // STOP clicks cannot send another autotune toggle on an unwinding tuner.
-        m_deadline.start(m_cancelSettleMs);
+        // Keep busy() latched while the TGXL finishes exiting tuning=1, while a
+        // late tuning=1 could still arrive, or across the STOP hold, so
+        // repeated STOP clicks cannot send another autotune toggle or start a
+        // new tune.
+        m_deadline.start(stillTuning || m_abortOwed ? m_cancelSettleMs : m_cancelHoldMs);
         if (emitCancelNotice) {
             emit cancelStarted();
         } else if (!notice.isEmpty()) {

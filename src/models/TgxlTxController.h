@@ -39,7 +39,8 @@ public:
     // real-time delays.
     void setTimingsForTest(int fwdReadySettleMs, int txConfirmSettleMs,
                            int carrierWaitTimeoutMs, int tunerStartTimeoutMs,
-                           int tuneTimeoutMs, int cancelSettleMs = 200);
+                           int tuneTimeoutMs, int cancelSettleMs = 200,
+                           int cancelHoldMs = 60);
 
     static constexpr float kMinCarrierWatts = 5.0f;
     static constexpr int kDefaultFwdReadySettleMs = 200;
@@ -48,6 +49,7 @@ public:
     static constexpr int kDefaultTunerStartTimeoutMs = 3000;
     static constexpr int kDefaultTuneTimeoutMs = 20000;
     static constexpr int kDefaultCancelSettleMs = 2000;
+    static constexpr int kDefaultCancelHoldMs = 500;
 
 signals:
     void busyChanged(bool busy);
@@ -72,8 +74,18 @@ private:
     void onTimeout();
     void refresh();
     void finishCancel();
+
+    // What stop() does once the carrier is down, when the tuner is not (yet)
+    // reporting tuning=1.
+    enum class AfterStop {
+        Release,             // back to Idle at once
+        AbortIfTunerStarts,  // `autotune` is out: stay Cancelling and abort a late tuning=1
+        HoldBriefly,         // stay Cancelling for the hold window, then Idle
+    };
+    AfterStop afterStopForPhase() const;
     void stop(const QString& notice, bool abortTuner,
-              bool fenceWhileTuning = false, bool emitCancelNotice = false);
+              bool fenceWhileTuning = false, bool emitCancelNotice = false,
+              AfterStop afterStop = AfterStop::Release);
 
     QPointer<RadioModel> m_radio;
     QPointer<TunerModel> m_tuner;
@@ -83,6 +95,10 @@ private:
     Phase                m_phase{Phase::Idle};
     bool                 m_refreshing{false};
     bool                 m_sawFreshFwdPower{false};
+    // `autotune` was sent and the tune was given up before tuning=1 arrived.
+    // The verb is a toggle, so the abort can only be sent once the tuner
+    // reports the cycle has started.
+    bool                 m_abortOwed{false};
     int                  m_startFreqKhz{0};
     int                  m_fwdReadySettleMs{kDefaultFwdReadySettleMs};
     int                  m_txConfirmSettleMs{kDefaultTxConfirmSettleMs};
@@ -90,6 +106,7 @@ private:
     int                  m_tunerStartTimeoutMs{kDefaultTunerStartTimeoutMs};
     int                  m_tuneTimeoutMs{kDefaultTuneTimeoutMs};
     int                  m_cancelSettleMs{kDefaultCancelSettleMs};
+    int                  m_cancelHoldMs{kDefaultCancelHoldMs};
 };
 
 } // namespace AetherSDR

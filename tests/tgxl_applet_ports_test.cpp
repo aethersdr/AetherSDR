@@ -524,6 +524,29 @@ int main(int argc, char** argv)
             CHECK(!carrierAction->statusTip().isEmpty());
             CHECK(!directApplet.usesCarrierTune());
         }
+
+        // A per-band BYP shown from the direct link does not outlive it: with
+        // a radio relay still present, losing the direct link returns the
+        // strip to OPR.
+        directModel.setHandle(QStringLiteral("0x2000"));
+        PeripheralConnectionTestAccess::receive(directLink,
+            "S12|status fwd=21.42 peak=21.42 max=0.00 swr=-60.0000 "
+            "pttA=0 bandA=4 modeA=2 flexA= freqA=7185.500 "
+            "bypassA=1 bypassRxA=0 antA=0 "
+            "pttB=0 bandB=0 modeB=0 flexB= freqB=0.000 "
+            "bypassB=0 bypassRxB=0 antB=0 "
+            "state=1 active=1 tuning=0 bypass=0 ag=0 "
+            "relayC1=0 relayL=0 relayC2=0\n");
+        settle();
+        if (directRows.size() == 2) {
+            CHECK(rowShowsVisible(directRows.at(0), QStringLiteral("BYP")));
+        }
+        PeripheralConnectionTestAccess::close(directLink);
+        settle();
+        if (directRows.size() == 2) {
+            CHECK(!rowShowsVisible(directRows.at(0), QStringLiteral("BYP")));
+            CHECK(rowShowsVisible(directRows.at(0), QStringLiteral("OPR")));
+        }
     }
 
     if (g_failures == 0) {

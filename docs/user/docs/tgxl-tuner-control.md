@@ -95,8 +95,12 @@ Docked in the applet panel, the TUN applet (title "TGXL") shows:
   transceiver), enable **Settings → Supply radio tune carrier** at the bottom
   of the applet so pressing **TUNE** starts the radio's tune carrier at the
   configured **Tune Pwr**, waits for RF to settle, sends `autotune`, and stops
-  the carrier when tuning finishes, alerts, times out, or is stopped. If the
-  tuner is configured for band-specific bypass on the active band, **TUNE**
+  the carrier when tuning finishes, alerts, times out, or is stopped. Pressing
+  **STOP** drops the carrier at once and shows "Tune stopped". The button keeps
+  reading **STOP** for a moment afterwards (up to two seconds while the tuner
+  winds down), so a second click cannot start a new tune. If the
+  tuner is configured for band-specific bypass on the band the radio is tuned
+  to, **TUNE**
   refuses before keying and notes that band bypass must be disabled first. This
   option is off by default and is unavailable while a FlexRadio relay is
   present.

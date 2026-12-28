@@ -1249,6 +1249,15 @@ void TunerApplet::updatePortRows()
     m_portB->setFrequencyMhz(0.0);
     m_portB->setBandText(QString());
 
+    // Per-port bypass is only reported on the direct link. Without it a BYP
+    // set by applyPortInfo() would outlive the data it came from.
+    if (m_model && m_model->isOperate() && !m_model->isBypass()) {
+        for (auto* row : {m_portA, m_portB}) {
+            row->setStateText(QStringLiteral("OPR"));
+            row->setBypassed(false);
+        }
+    }
+
     if (m_model) {
         m_portA->setPtt(m_model->pttA());
         m_portB->setPtt(m_model->pttB());
