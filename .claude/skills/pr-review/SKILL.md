@@ -52,8 +52,8 @@ Hold this posture for the whole pass:
 - **Read what is NOT in the diff.** The strongest findings are usually
   absences: the sibling call site left unfixed, the error return nobody
   checks, the migration path for existing users' saved state, the test that
-  would have caught an experience-breaking bug. A diff can only show you what changed; you have to
-  go get what didn't.
+  would have caught an experience-breaking bug. A diff can only show you what
+  changed; you have to go get what didn't.
 - **Attack the tests, not just the code.** A test that passes against the
   *unfixed* code proves nothing. Ask — and where feasible check — whether it
   fails when the fix is reverted or the guard is broken on purpose. Tests
@@ -214,11 +214,11 @@ the shape the bullet above routes a simulator closed loop to — see
 - Missing coverage is a blocker only when the bug meets the bar in `AGENTS.md`
   § "When to add a test" and has a deterministic, policy-compliant test seam,
   or when project canon explicitly makes that coverage merge-gating. Below the
-  bar it is not a finding, not even a nit. If the only apparent approach is a synthetic
-  firmware peer, do not request it; describe the honest coverage boundary and
-  route positive convergence to bridge/`radiocert` evidence. For a bug that meets the bar, report the
-  gap as a nit either way — an untestable gap is still worth naming, it just is not a
-  reason to withhold a merge.
+  bar it is not a finding, not even a nit. If the only apparent approach is a
+  synthetic firmware peer, do not request it; describe the honest coverage
+  boundary and route positive convergence to bridge/`radiocert` evidence. For a
+  bug that meets the bar, report the gap as a nit either way — an untestable
+  gap is still worth naming, it just is not a reason to withhold a merge.
 - Never count additions to a retired target, or to an unregistered target that
   lacks the `# not registered: <reason>` marker `AGENTS.md` recognizes, as
   coverage.
@@ -384,7 +384,8 @@ Read the diff against each of these; cite the specific rule when flagging:
   `updateAccessibility`, no interactive QLabels.
 - **AGENTS.md § "When to add a test"** — new tests only for potential
   experience-breaking bugs.
-- **CONTRIBUTING.md** — touchpoint manifest regen when applicable, cross-platform unless solving a platform-specific problem.
+- **CONTRIBUTING.md** — touchpoint manifest regen when applicable,
+  cross-platform unless solving a platform-specific problem.
 - **GOVERNANCE.md** — should this change have had an RFC/issue first? Is it
   within the scope a maintainer already ruled on?
 - **GOVERNANCE.md § "What requires an RFC" and AGENTS.md § "TCI extensions
