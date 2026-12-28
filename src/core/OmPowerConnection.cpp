@@ -1,5 +1,5 @@
 #include "OmPowerConnection.h"
-#include <QDebug>
+#include "LogManager.h"
 #include <QTcpSocket>
 #include <utility>
 #include <QFile>
@@ -12,6 +12,8 @@
 #include <QLockFile>
 
 namespace AetherSDR {
+Q_LOGGING_CATEGORY(lcOmPower, "aether.ompower", QtWarningMsg)
+
 using Kind = OmPower::EventKind;
 namespace {
 // The only socket-owning implementation. Keep the existing socket options,
@@ -86,10 +88,10 @@ OmPowerConnection::OmPowerConnection(std::unique_ptr<OmPowerTransport> transport
         scheduleRetry();
     });
     connect(m_transport.get(), &OmPowerTransport::bytesWritten, this, [this](qint64 count) {
-        qInfo() << "ON8AJ OM TCP bytesWritten" << count << "queued=" << m_transport->bytesToWrite();
+        qCDebug(lcOmPower) << "OM TCP bytesWritten" << count << "queued=" << m_transport->bytesToWrite();
     });
     connect(m_transport.get(), &OmPowerTransport::errorOccurred, this, [this](QAbstractSocket::SocketError error) {
-        qInfo() << "ON8AJ OM TCP error" << int(error) << m_transport->errorString()
+        qCWarning(lcOmPower) << "OM TCP error" << int(error) << m_transport->errorString()
                 << "pending=" << m_commandPending
                 << "elapsed_ms=" << (m_commandAge.isValid() ? m_commandAge.elapsed() : -1);
         m_deadline.stop();
@@ -102,16 +104,16 @@ OmPowerConnection::OmPowerConnection(std::unique_ptr<OmPowerTransport> transport
         const auto bytes = m_transport->readAll();
         const bool trace = m_commandPending && !m_commandTimedOut;
         if (trace) {
-            qInfo() << "ON8AJ OM TCP RX" << bytes.size() << "hex=" << bytes.left(256).toHex(' ')
+            qCDebug(lcOmPower) << "OM TCP RX" << bytes.size() << "hex=" << bytes.left(256).toHex(' ')
                     << "elapsed_ms=" << (m_commandAge.isValid() ? m_commandAge.elapsed() : -1);
         }
         for (const unsigned char byte : bytes) acceptWireByte(byte, trace);
-        if (trace && !m_commandPending) qInfo() << "ON8AJ OM TCP pending cleared after RX";
+        if (trace && !m_commandPending) qCDebug(lcOmPower) << "OM TCP pending cleared after RX";
         emit statusUpdated();
     });
     connect(&m_watchdog, &QTimer::timeout, this, [this] {
         if (m_commandPending && m_commandAge.isValid() && m_commandAge.elapsed() >= commandResponseTimeoutMs(m_pendingCommand)) {
-            if (!m_commandTimedOut) qInfo() << "ON8AJ OM TCP timeout elapsed_ms=" << m_commandAge.elapsed();
+            if (!m_commandTimedOut) qCDebug(lcOmPower) << "OM TCP timeout elapsed_ms=" << m_commandAge.elapsed();
             m_commandTimedOut = true;
         }
         retryPendingMode();
@@ -312,7 +314,7 @@ void OmPowerConnection::acceptWireByte(unsigned char byte, bool trace)
             m_power.reset(); m_powerAge.invalidate();
             if (m_startupFrame == frame) {
                 m_startupFrame.clear();
-                qInfo() << "ON8AJ OM TCP captured startup control frame ignored";
+                qCDebug(lcOmPower) << "OM TCP captured startup control frame ignored";
             }
             return;
         }
@@ -327,10 +329,10 @@ void OmPowerConnection::acceptWireByte(unsigned char byte, bool trace)
 void OmPowerConnection::acceptProtocolByte(unsigned char byte, bool trace)
 {
     if (const auto event = OmPower::decodeByte(byte)) {
-        if (trace && byte >= 128) qInfo() << "ON8AJ OM TCP decoded byte=" << int(byte);
+        if (trace && byte >= 128) qCDebug(lcOmPower) << "OM TCP decoded byte=" << int(byte);
         acceptEvent(*event);
     } else if (trace) {
-        qInfo() << "ON8AJ OM TCP undecoded byte=" << int(byte);
+        qCDebug(lcOmPower) << "OM TCP undecoded byte=" << int(byte);
     }
 }
 
@@ -420,7 +422,7 @@ void OmPowerConnection::acceptEvent(const OmPower::Event& event)
         && fresh(m_powerAge, 1000) && m_power == 0
         && !m_commandInterrupted && !m_commandStorageError) {
         completePendingCommand();
-        if (!m_commandPending) qInfo() << "ON8AJ OM POWER ON observed warm-up; no synthetic acknowledgement";
+        if (!m_commandPending) qCDebug(lcOmPower) << "OM POWER ON observed warm-up; no synthetic acknowledgement";
     }
     // Require explicit post-acknowledgement mode and zero fault readback,
     // in either order. Never clear a latched fault on G alone or on silence.
@@ -632,10 +634,10 @@ bool OmPowerConnection::sendCommand(Command command, bool powerOnConfirmed)
     m_commandTimedOut = false;
     m_modeAttempts = 1;
     m_modeRetryCancelled = m_faultLatched || (command != Command::Standby && command != Command::Operate);
-    qInfo() << "ON8AJ OM TCP TX command=" << int(command)
+    qCDebug(lcOmPower) << "OM TCP TX command=" << int(command)
             << "hex=" << QByteArray(&byte, 1).toHex() << "queued_before=" << m_transport->bytesToWrite();
     const bool accepted = m_transport->write(&byte, 1) == 1;
-    qInfo() << "ON8AJ OM TCP write accepted=" << accepted << "queued_after=" << m_transport->bytesToWrite();
+    qCDebug(lcOmPower) << "OM TCP write accepted=" << accepted << "queued_after=" << m_transport->bytesToWrite();
     if (!accepted) {
         m_commandInterrupted = true;
         m_interruptedHost = m_host;

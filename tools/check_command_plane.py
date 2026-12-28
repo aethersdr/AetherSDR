@@ -106,6 +106,7 @@ RADIO_MODEL_ACCESSORS = ("radioModel", "model", "radio")
 FOREIGN_RECEIVERS = (
     "client", "m_client", "m_rbnClient", "m_dxCluster",   # DX cluster + RBN telnet
     "m_pgxlConn", "m_tgxlConn",                           # PGXL / TGXL amp + tuner
+    "m_omPowerConn",                                      # OM Power amplifier
     "m_directConn",                                       # tuner direct connection
     "connection",
 )

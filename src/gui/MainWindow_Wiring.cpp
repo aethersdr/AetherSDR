@@ -8230,7 +8230,7 @@ void MainWindow::wireMeters()
         omCat->setFlowControl(QSerialPort::NoFlowControl);
         if (omCat->open(QIODevice::ReadWrite)) {
             catState->openedFor = configured;
-            qInfo() << "OM Power CAT connected" << configured;
+            qCInfo(lcOmPower) << "OM Power CAT connected" << configured;
         }
     };
     connect(omCatTick, &QTimer::timeout, this, refreshCat);
