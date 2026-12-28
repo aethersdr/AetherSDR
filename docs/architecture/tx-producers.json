@@ -546,7 +546,8 @@
         "releaseWsprTransmit",
         "requestProducerCw",
         "requestTransmitStop",
-        "setProducerTransmit"
+        "setProducerTransmit",
+        "setVoxEnable"
       ],
       "activities": [
         "Atu",

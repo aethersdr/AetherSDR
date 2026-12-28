@@ -126,6 +126,14 @@ is active:
 - If you lower Max Power while TUNE runs, AetherSDR ends the TUNE with the
   notice "TUNE ended: the *name* transverter's Max Power was lowered to …".
   Start TUNE again to tune at the new Max Power.
+- **VOX** turns on only when the radio has reported an RF power at or below
+  Max Power, the same check as MOX; otherwise it is refused with the notice
+  "VOX not turned on: …". While VOX is on, if the radio reports an RF power
+  above Max Power, AetherSDR turns VOX off, unkeys the radio if it is
+  transmitting, and shows the notice "VOX turned off: the radio's RF power
+  rose to …". VOX is turned off rather than only unkeyed, because VOX would key
+  again on the next audio at the same power. Turn VOX on again after you lower
+  the power.
 
 :::warning[Max Power is not hardware protection]
 
@@ -149,7 +157,7 @@ an external supply, and the output is not exactly proportional (one IC-705 on
 an external supply gave about 0.7 W at 5%). Measure the output into a dummy
 load at the percentage you choose, and start low.
 
-The radio's own PTT, VOX and front-panel key are outside AetherSDR's control.
+The radio's own PTT and front-panel key are outside AetherSDR's control.
 AetherSDR lowers the radio's power when the transverter becomes active, but it
 cannot stop the radio keying itself: check the radio's power before keying a
 transverter from the radio.
@@ -160,9 +168,11 @@ the radio has reported it, and an Icom is polled about every half second. A
 key made at the radio within that half second before the write can transmit
 at the earlier power. Do not key at the radio while leaving a transverter.
 
-AetherSDR unkeys on a power raise only during an over that it keyed. After
-that over ends, a key made with the radio's own PTT is left alone, even if the
-power rises.
+AetherSDR unkeys on a power raise only during an over that it keyed, or
+while VOX is on. After that over ends, a key made with the radio's own PTT is
+left alone, even if the power rises, unless VOX is on: AetherSDR cannot tell a
+VOX key from the radio's own PTT, so while VOX is on it treats every over as a
+VOX over.
 
 The earlier power is kept only for the current connection. After a disconnect
 or a restart of AetherSDR on a transverter band, the radio stays at the Max
@@ -191,8 +201,11 @@ longest time it could take at the current speed, plus a second; clearing the
 message ends that at once. Unkey first, then tune.
 
 The same tune is refused while VOX is on, with the notice "Turn VOX off before
-tuning to the *name* transverter band": on the transverter's IF, VOX would key
-the radio on audio. Turn VOX off, then tune.
+tuning to the *name* transverter band", on a receive-only transverter, and on
+one with Max Power unless the radio has already reported an RF power at or
+below it. On the transverter's IF, VOX would key the radio on audio before
+AetherSDR could lower the power. Turn VOX off, tune, and turn VOX on again on
+the band.
 
 AetherSDR sees the radio's own key through its regular poll (every 250 ms on
 the IC-705), so a tune sent within that time of a front-panel key-up or key-down

@@ -3159,6 +3159,8 @@ private:
     void commitClientTransverterProbe(const ClientTransverterSet& probe);
     void cacheClientTransverterNativeRange();
     QString clientTransverterReceiveOnlyMessage(const ClientTransverter& t) const;
+    // Why VOX may not be turned on on this transverter; empty = admitted.
+    QString clientTransverterVoxRefusal(const ClientTransverter& t) const;
     // The record, on a backend with one receiver: the active transverter is a
     // single model-wide state.
     bool backendQualifiesForClientTransverters() const;
@@ -3196,6 +3198,12 @@ private:
     // A radio-reported RF power above the cap during this client's own over
     // ends that over: the key-on check cannot see a raise made after key-on.
     void unkeyIfRadioPowerAboveCap();
+    // With VOX on, a radio-reported power above the cap turns VOX off and
+    // ends a VOX over: the radio keys VOX itself, past the key-on check.
+    void endVoxIfRadioPowerAboveCap();
+    // Logs the radio's keying and power reports, on change, while a Max
+    // Power is in force.
+    void logClientTransverterTxReport(const TransmitDelta& d);
     // The same for the level the radio reports while this client's TUNE
     // carrier runs (TransmitDelta::tuneCarrierPower).
     void unkeyIfTuneCarrierAboveCap(int percent);
@@ -3214,6 +3222,12 @@ private:
     // The RF power the radio was last set to for the cap, and whether the
     // radio has reported it since. -1 = none.
     int m_xvtrLastWrittenPower{-1};
+    // The last keying and power values logged while a Max Power is in force;
+    // -1 = none logged yet.
+    int m_xvtrLoggedMox{-1};
+    int m_xvtrLoggedTune{-1};
+    int m_xvtrLoggedRfPower{-1};
+    int m_xvtrLoggedCarrier{-1};
     bool m_xvtrWriteConfirmed{false};
     QTimer* m_xvtrRestoreRetry{nullptr};
     // The cap waits for the radio's first RF power report.

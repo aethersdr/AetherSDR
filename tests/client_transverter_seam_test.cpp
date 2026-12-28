@@ -95,12 +95,15 @@ public:
     }
     QVector<int> rfPowers;
     QVector<int> tunePowers;
+    QVector<bool> voxRequests;
     int tuneStarts{0};
     int lastTunePower{-1};
     ReceiveDispatch requestTransmitControl(const TransmitControlRequest& request,
                                            TunePowerContext) override
     {
-        if (request.field == TransmitControlRequest::Field::RfPower) {
+        if (request.field == TransmitControlRequest::Field::VoxEnabled) {
+            voxRequests << std::get<VoxSetting>(request.value).enabled;
+        } else if (request.field == TransmitControlRequest::Field::RfPower) {
             rfPowers << std::get<int>(request.value);
         } else if (request.field == TransmitControlRequest::Field::TunePower) {
             tunePowers << std::get<int>(request.value);
@@ -992,13 +995,14 @@ static void aCappedTransverterIsNotCalledReceiveOnly()
         Fixture f;
         f.radio.setClientTransverters(cappedList());
         f.backend->reportFrequency(14.200);
+        f.reportRfPower(50);
         f.radio.transmitModel().setVoxEnable(true);
         f.slice->setFrequency(10489.540);
         check(f.active(nullptr) && f.interlocks.contains(QStringLiteral("xvtr-power:QO-100")),
-              "with VOX on, a tune onto a capped transverter is refused under xvtr-power");
-        check(!f.interlockTexts.isEmpty() && f.interlockTexts.last().contains(QStringLiteral("VOX stays off"))
+              "with VOX on above the cap, a tune onto a capped transverter is refused under xvtr-power");
+        check(!f.interlockTexts.isEmpty() && f.interlockTexts.last().contains(QStringLiteral("Max Power"))
                   && !f.interlockTexts.last().contains(QStringLiteral("receive-only")),
-              "the VOX refusal says VOX stays off, not receive-only");
+              "the VOX refusal names the Max Power, not receive-only");
     }
 }
 
@@ -1195,6 +1199,185 @@ static void voxCannotBeTurnedOnOnATransverter()
     f.backend->reportFrequency(14.074);
     f.radio.transmitModel().setVoxEnable(true);
     check(f.radio.transmitModel().voxEnable(), "off the transverter band VOX turns on");
+}
+
+// #7872 maintainer ruling 3: VOX is allowed on a capped transverter, admitted
+// as MOX is (power reported at or below the Max Power) and held to the cap
+// during the over.
+static void voxIsAdmittedUnderTheCapAndKeys()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(5);
+    f.slice->setFrequency(10489.540);
+    check(f.active("QO-100"), "fixture: on the capped transverter");
+    f.interlocks.clear();
+    f.radio.transmitModel().setVoxEnable(true);
+    check(f.radio.transmitModel().voxEnable() && f.backend->voxRequests == QVector<bool>{true},
+          "VOX turns on with the radio's power at the Max Power");
+    f.reportRadioMox(true);
+    f.reportRfPower(4);
+    check(f.radio.transmitModel().voxEnable() && f.backend->unkeys == 0 && f.interlocks.isEmpty(),
+          "a VOX over at or under the cap is left alone");
+    f.reportRadioMox(false);
+}
+
+static void voxIsRefusedAboveTheCapOrBeforeAReport()
+{
+    {
+        Fixture f;
+        f.radio.setClientTransverters(cappedList());
+        f.slice->setFrequency(10489.540);
+        f.radio.transmitModel().setVoxEnable(true);
+        check(!f.radio.transmitModel().voxEnable() && f.backend->voxRequests.isEmpty(),
+              "VOX is refused before the radio reports its RF power");
+    }
+    {
+        Fixture f;
+        f.radio.setClientTransverters(cappedList());
+        f.reportRfPower(50);
+        f.slice->setFrequency(10489.540);
+        f.radio.transmitModel().setVoxEnable(true);
+        check(!f.radio.transmitModel().voxEnable() && f.backend->voxRequests.isEmpty(),
+              "VOX is refused while the reported power is above the Max Power");
+        bool told = false;
+        for (const QString& key : std::as_const(f.interlocks)) {
+            told = told || key.endsWith(QStringLiteral("vox-enable"));
+        }
+        check(told && f.interlockTexts.last().contains(QStringLiteral("Max Power")),
+              "the refusal names the Max Power");
+        f.reportRfPower(5);
+        f.radio.transmitModel().setVoxEnable(true);
+        check(f.radio.transmitModel().voxEnable(), "VOX turns on once the radio reports 5%");
+    }
+}
+
+static void tuningOntoACappedTransverterWithVoxOnUnderTheCapIsAdmitted()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.backend->reportFrequency(14.200);
+    f.reportRfPower(5);
+    f.radio.transmitModel().setVoxEnable(true);
+    f.slice->setFrequency(10489.540);
+    check(f.active("QO-100") && f.radio.transmitModel().voxEnable(),
+          "with VOX on and power already at the cap, the tune onto the transverter is admitted");
+}
+
+static void aVoxOverEndsWhenPowerRisesAboveTheCap()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(5);
+    f.slice->setFrequency(10489.540);
+    f.radio.transmitModel().setVoxEnable(true);
+    f.reportRadioMox(true);
+    const int unkeys = f.backend->unkeys;
+    f.reportRfPower(40);
+    check(!f.radio.transmitModel().voxEnable()
+              && f.backend->voxRequests == (QVector<bool>{true, false}),
+          "a report above the cap during a VOX over turns VOX off");
+    check(f.backend->unkeys == unkeys + 1, "and unkeys the radio");
+    check(f.interlocks.contains(QStringLiteral("xvtr-power:QO-100")), "and says why");
+    check(f.backend->rfPowers.isEmpty(), "the radio's own power is not rewritten");
+    f.reportRadioMox(false);
+}
+
+static void aRaiseWithVoxOnButUnkeyedTurnsVoxOff()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(5);
+    f.slice->setFrequency(10489.540);
+    f.radio.transmitModel().setVoxEnable(true);
+    const int keys = f.backend->keys;
+    f.reportRfPower(40);
+    check(!f.radio.transmitModel().voxEnable() && f.backend->keys == keys,
+          "a raise at the radio with VOX on turns VOX off before it can key, and sends no key");
+    check(f.interlocks.contains(QStringLiteral("xvtr-power:QO-100")), "the operator is told");
+}
+
+static void aStaleReportAfterLoweringMaxPowerLeavesVoxOn()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(5);
+    f.slice->setFrequency(10489.540);
+    f.radio.transmitModel().setVoxEnable(true);
+    f.radio.setClientTransverters(cappedList(3));
+    check(f.backend->rfPowers == QVector<int>{3}, "fixture: a lower Max Power is written");
+    f.reportRfPower(5);
+    check(f.radio.transmitModel().voxEnable(),
+          "unkeyed, a report before the radio confirms the lower write leaves VOX on");
+    f.reportRfPower(3);
+    f.reportRfPower(40);
+    check(!f.radio.transmitModel().voxEnable(), "after the confirmation a raise turns VOX off");
+}
+
+// The bench log: while a Max Power is in force, the radio's keying and power
+// reports are logged once per change, and a VOX refusal is logged.
+static QStringList g_capLog;
+static QtMessageHandler g_previousHandler = nullptr;
+static void captureCapLog(QtMsgType type, const QMessageLogContext& context, const QString& msg)
+{
+    if (msg.contains(QStringLiteral("transverter Max Power"))) {
+        g_capLog << msg;
+    }
+    if (g_previousHandler) {
+        g_previousHandler(type, context, msg);
+    }
+}
+
+static int capLogCount(const QString& text)
+{
+    int n = 0;
+    for (const QString& line : std::as_const(g_capLog)) {
+        n += line.contains(text) ? 1 : 0;
+    }
+    return n;
+}
+
+static void theRadiosReportsAreLoggedOnChangeUnderACap()
+{
+    g_capLog.clear();
+    g_previousHandler = qInstallMessageHandler(captureCapLog);
+    {
+        Fixture f;
+        f.radio.setClientTransverters(cappedList());
+        f.reportRfPower(30);
+        check(capLogCount(QStringLiteral("radio reports")) == 0,
+              "off the transverter no report is logged");
+        f.reportRfPower(5);
+        f.slice->setFrequency(10489.540);
+        f.reportRfPower(5);
+        f.reportRfPower(5);
+        check(capLogCount(QStringLiteral("radio reports RF power 5, unkeyed (cap 5, VOX off)")) == 1,
+              "on the transverter an RF power report is logged once, not on every poll");
+        f.reportRadioMox(true);
+        f.reportRadioMox(true);
+        check(capLogCount(QStringLiteral("radio reports keyed (cap 5")) == 1,
+              "a key edge is logged once");
+        f.reportRfPower(4);
+        check(capLogCount(QStringLiteral("radio reports RF power 4, keyed")) == 1,
+              "a power change while keyed is logged as keyed");
+        f.reportRadioMox(false);
+        check(capLogCount(QStringLiteral("radio reports unkeyed (cap 5")) == 1,
+              "the unkey edge is logged");
+        f.reportTuneCarrier(6);
+        check(capLogCount(QStringLiteral("radio reports TUNE carrier 6")) == 1,
+              "a TUNE carrier report is logged");
+    }
+    {
+        Fixture f;
+        f.radio.setClientTransverters(cappedList());
+        f.reportRfPower(50);
+        f.slice->setFrequency(10489.540);
+        f.radio.transmitModel().setVoxEnable(true);
+        check(capLogCount(QStringLiteral("VOX refused on QO-100 - VOX not turned on")) == 1,
+              "a VOX refusal on the transverter is logged with its reason");
+    }
+    qInstallMessageHandler(g_previousHandler);
+    g_previousHandler = nullptr;
 }
 
 // Review finding 8: 0/0 is "not known yet", not a centre to shift.
@@ -1522,6 +1705,13 @@ int main(int argc, char** argv)
     loweringMaxPowerDuringTuneEndsTheTune();
     aTuneCarrierReportOffATransverterIsIgnored();
     aRaiseDuringTheRadiosOwnKeyIsLeftAlone();
+    voxIsAdmittedUnderTheCapAndKeys();
+    voxIsRefusedAboveTheCapOrBeforeAReport();
+    tuningOntoACappedTransverterWithVoxOnUnderTheCapIsAdmitted();
+    aVoxOverEndsWhenPowerRisesAboveTheCap();
+    aRaiseWithVoxOnButUnkeyedTurnsVoxOff();
+    aStaleReportAfterLoweringMaxPowerLeavesVoxOn();
+    theRadiosReportsAreLoggedOnChangeUnderACap();
     aRestoreIsNotCarriedToTheNextRadio();
     internalTunerIsLockedOut();
     headlessTargetsUseTheSameSeam();

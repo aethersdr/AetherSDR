@@ -2324,6 +2324,7 @@ RadioModel::RadioModel(QObject* parent)
         }
         noteRadioPowerUnderClientTransverterCap();
         unkeyIfRadioPowerAboveCap();
+        endVoxIfRadioPowerAboveCap();
     };
     connect(&m_transmitModel, &TransmitModel::rfPowerChanged, this, capOnReport);
     connect(&m_transmitModel, &TransmitModel::powerProvenanceChanged, this, capOnReport);
@@ -2758,11 +2759,16 @@ RadioModel::RadioModel(QObject* parent)
     // VOX on hands the key to the radio, so switching it on is a key-on. It is
     // asked even during an over: refusing it rolls back nothing on the air,
     // and an admitted VOX would key on audio after the un-key.
-    // A receive-only client transverter refuses it too (#6472): VOX keying is
-    // the radio's own, but turning VOX on is this client's command.
+    // A client transverter (#6472) admits it only as MOX would be admitted:
+    // under a Max Power the radio has reported power at or below. VOX keying
+    // is the radio's own, but turning VOX on is this client's command.
     m_transmitModel.setVoxAdmission([this]() {
         if (const ClientTransverter* t = activeClientTransverter()) {
-            return clientTransverterReceiveOnlyMessage(*t);
+            if (QString refusal = clientTransverterVoxRefusal(*t); !refusal.isEmpty()) {
+                qCInfo(lcProtocol).noquote() << "RadioModel: transverter Max Power: VOX refused on"
+                                             << t->name << "-" << refusal;
+                return refusal;
+            }
         }
         return firstKeyObjection();
     });
@@ -4867,14 +4873,28 @@ bool RadioModel::setClientTransverters(const QVector<ClientTransverter>& list)
     return true;
 }
 
+QString RadioModel::clientTransverterVoxRefusal(const ClientTransverter& t) const
+{
+    if (!t.canTransmit()) {
+        return clientTransverterReceiveOnlyMessage(t);
+    }
+    // The same check as a client key-on: the radio keys VOX itself, so the
+    // power it will transmit at must already be under the Max Power.
+    if (!m_transmitModel.rfPowerIsFromRadio()) {
+        return tr("VOX not turned on: the radio has not reported its RF power yet, so the "
+                  "%1 transverter's Max Power of %2% cannot be checked.")
+            .arg(t.name).arg(t.maxPowerPercent);
+    }
+    if (m_transmitModel.rfPower() > t.maxPowerPercent) {
+        return tr("VOX not turned on: the radio's RF power is %1%, above the %2 "
+                  "transverter's Max Power of %3%.")
+            .arg(m_transmitModel.rfPower()).arg(t.name).arg(t.maxPowerPercent);
+    }
+    return {};
+}
+
 QString RadioModel::clientTransverterReceiveOnlyMessage(const ClientTransverter& t) const
 {
-    // VOX stays refused on a capped transverter too: the radio keys it itself,
-    // so AetherSDR cannot check the RF power before it transmits.
-    if (t.canTransmit()) {
-        return tr("VOX stays off on the %1 transverter: AetherSDR cannot check the "
-                  "RF power of a key the radio makes itself. Use MOX or PTT.").arg(t.name);
-    }
     return tr("The %1 transverter has no Max Power set, so it is receive-only. "
               "Set its Max Power in Radio Setup to transmit.").arg(t.name);
 }
@@ -4891,6 +4911,7 @@ void RadioModel::clearClientTransverterState()
     m_xvtrHoldAfterLeave = false;
     m_xvtrCapPending = false;
     m_xvtrLastWrittenPower = -1;
+    m_xvtrLoggedMox = m_xvtrLoggedTune = m_xvtrLoggedRfPower = m_xvtrLoggedCarrier = -1;
     m_xvtrWriteConfirmed = false;
     if (m_xvtrRestoreRetry) {
         m_xvtrRestoreRetry->stop();
@@ -5035,17 +5056,22 @@ std::optional<double> RadioModel::probeClientTransverterRadioMhz(double requeste
         }
     }
     if (m_transmitModel.voxEnable() && radioMhz && probe.active()
-        && probe.activeIndex() != m_clientXvtrs.activeIndex()) {
+        && probe.activeIndex() != m_clientXvtrs.activeIndex()
+        && !clientTransverterVoxRefusal(*probe.active()).isEmpty()) {
         // VOX already on would key the radio on audio once it sits on the
-        // transverter's IF. Refuse rather than turn VOX off (11-20 ruling:
-        // refuse, do not change the operator's state).
+        // transverter's IF, before a Max Power write could apply. Refused
+        // unless the reported power is already under the Max Power, rather
+        // than turn VOX off (11-20 ruling: refuse, do not change the
+        // operator's state).
         qCDebug(lcProtocol).noquote()
             << QStringLiteral("RadioModel: tune %1 MHz refused, VOX on and %2 is a transverter band")
                    .arg(requestedMhz, 0, 'f', 6).arg(probe.active()->name);
         const ClientTransverter& t = *probe.active();
         refusal = t.canTransmit()
-            ? tr("Turn VOX off before tuning to the %1 transverter band; VOX stays off on a "
-                 "transverter.").arg(t.name)
+            ? tr("Turn VOX off before tuning to the %1 transverter band; the radio has not "
+                 "reported an RF power at or below its Max Power of %2%. Turn VOX on again on "
+                 "the band.")
+                  .arg(t.name).arg(t.maxPowerPercent)
             : tr("Turn VOX off before tuning to the %1 transverter band; it is receive-only.").arg(t.name);
         emitInterlockNotification(refusal, QStringLiteral("%1:%2")
             .arg(t.canTransmit() ? QStringLiteral("xvtr-power") : QStringLiteral("xvtr-rx-only"), t.name));
@@ -5338,12 +5364,52 @@ void RadioModel::unkeyIfRadioPowerAboveCap()
     if (cap <= 0 || !m_transmitModel.rfPowerIsFromRadio() || m_transmitModel.rfPower() <= cap) {
         return;
     }
-    // Only this client's own over, while it lasts: the radio's own PTT, VOX
-    // and front-panel key are outside what AetherSDR keys.
+    // Only this client's own over, while it lasts: the radio's own PTT and
+    // front-panel key are outside what AetherSDR keys. A VOX over is ended by
+    // endVoxIfRadioPowerAboveCap().
     if (!clientOverLive() || !m_txOperation.permitsCleanup()) {
         return;
     }
     unkeyAboveClientTransverterCap(m_transmitModel.rfPower(), cap);
+}
+
+void RadioModel::endVoxIfRadioPowerAboveCap()
+{
+    const int cap = clientTransverterHeldPowerCap();
+    if (cap <= 0 || !m_transmitModel.voxEnable() || !m_transmitModel.rfPowerIsFromRadio()
+        || m_transmitModel.rfPower() <= cap) {
+        return;
+    }
+    // This client's own over is ended by unkeyIfRadioPowerAboveCap().
+    if (clientOverLive()) {
+        return;
+    }
+    const bool keyed = radioMayBeKeyed();
+    // Unkeyed, a report before the radio confirms a lower cap write may be a
+    // stale poll; VOX cannot key on it yet, so the confirmation is awaited.
+    if (!keyed && m_xvtrLastWrittenPower >= 0 && !m_xvtrWriteConfirmed) {
+        return;
+    }
+    // With VOX on, AetherSDR cannot tell a VOX key from the radio's own PTT,
+    // so either is treated as a VOX over. VOX is turned off, the way MOX is
+    // released when an over goes above the cap: an unkey alone would let VOX
+    // key again on the next audio at the same power.
+    const ClientTransverter* t = m_clientXvtrs.active();
+    const QString name = t ? t->name : QStringLiteral("transverter");
+    const int percent = m_transmitModel.rfPower();
+    qCInfo(lcProtocol).noquote() << "RadioModel: transverter Max Power: radio reports RF power"
+                                 << percent << "above the cap" << cap << "with VOX on" << name
+                                 << (keyed ? "- turning VOX off and unkeying" : "- turning VOX off");
+    m_transmitModel.setVoxEnable(false);
+    if (keyed) {
+        // No client over is live, so there is no TX operation to stop: the
+        // unkey is a MOX release, as the radio's own key is seen as MOX.
+        m_transmitModel.setMox(false);
+    }
+    emitInterlockNotification(
+        tr("VOX turned off: the radio's RF power rose to %1%, above the %2 transverter's "
+           "Max Power of %3%.").arg(percent).arg(name).arg(cap),
+        QStringLiteral("xvtr-power:%1").arg(name));
 }
 
 void RadioModel::unkeyIfTuneCarrierAboveCap(int percent)
@@ -5367,6 +5433,42 @@ void RadioModel::unkeyAboveClientTransverterCap(int percent, int cap)
                              .arg(percent).arg(name).arg(cap);
     requestTransmitStop(m_txOperation);
     emitInterlockNotification(text, QStringLiteral("xvtr-power:%1").arg(name));
+}
+
+void RadioModel::logClientTransverterTxReport(const TransmitDelta& d)
+{
+    // While a Max Power is in force, what the radio reports about its keying
+    // and power is logged on each change, so a bench log shows what the cap
+    // saw even when it did not act. Polled values repeat; only changes count.
+    const int cap = clientTransverterHeldPowerCap();
+    if (cap <= 0) {
+        m_xvtrLoggedMox = m_xvtrLoggedTune = m_xvtrLoggedRfPower = m_xvtrLoggedCarrier = -1;
+        return;
+    }
+    const auto logLine = [this, cap](const QString& what) {
+        qCInfo(lcProtocol).noquote()
+            << QStringLiteral("RadioModel: transverter Max Power: radio reports %1 (cap %2, VOX %3)")
+                   .arg(what).arg(cap)
+                   .arg(m_transmitModel.voxEnable() ? QStringLiteral("on") : QStringLiteral("off"));
+    };
+    if (d.mox && int(*d.mox) != m_xvtrLoggedMox) {
+        m_xvtrLoggedMox = int(*d.mox);
+        logLine(*d.mox ? QStringLiteral("keyed") : QStringLiteral("unkeyed"));
+    }
+    if (d.tune && int(*d.tune) != m_xvtrLoggedTune) {
+        m_xvtrLoggedTune = int(*d.tune);
+        logLine(*d.tune ? QStringLiteral("TUNE on") : QStringLiteral("TUNE off"));
+    }
+    if (d.rfPower && *d.rfPower != m_xvtrLoggedRfPower) {
+        m_xvtrLoggedRfPower = *d.rfPower;
+        const bool keyed = d.mox ? *d.mox : radioMayBeKeyed();
+        logLine(QStringLiteral("RF power %1, %2").arg(*d.rfPower)
+                    .arg(keyed ? QStringLiteral("keyed") : QStringLiteral("unkeyed")));
+    }
+    if (d.tuneCarrierPower && *d.tuneCarrierPower != m_xvtrLoggedCarrier) {
+        m_xvtrLoggedCarrier = *d.tuneCarrierPower;
+        logLine(QStringLiteral("TUNE carrier %1").arg(*d.tuneCarrierPower));
+    }
 }
 
 void RadioModel::writeClientTransverterPower(int percent)
@@ -6026,6 +6128,7 @@ void RadioModel::applyBackendTransmitDelta(const TransmitDelta& delta)
         translated.transmitFreq = m_clientXvtrs.toDisplayTxMhz(*delta.transmitFreq);
     }
     const TransmitDelta& d = translated.transmitFreq ? translated : delta;
+    logClientTransverterTxReport(d);
     if (d.mox) {
         // Remembered only for a backend whose mox also carries the radio's own
         // keying, so a host unkey cannot clear a PTT the radio still reports.
