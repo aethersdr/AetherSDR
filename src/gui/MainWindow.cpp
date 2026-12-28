@@ -3741,6 +3741,8 @@ void MainWindow::wireRadioSetupDialogSignals(RadioSetupDialog* dlg, const QStrin
             this, [this] { openRaiseInputLevel(); });
     connect(dlg, &RadioSetupDialog::soundSettingsRequested,
             this, &MainWindow::openSystemSoundSettings);
+    connect(dlg, &RadioSetupDialog::powerGeniusSetupRequested,
+            this, &MainWindow::openPowerGeniusSetup);
     if (m_micInputLevel) {
         dlg->setInputLevelSource({m_micInputLevel->supported(),
                                   [this] { return m_micInputLevel->currentLevelText(); },
