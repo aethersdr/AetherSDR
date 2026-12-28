@@ -434,6 +434,9 @@ int main(int argc, char** argv)
         TgxlConnection direct;
         TunerModel t;
         t.setDirectConnection(&direct);
+        TunerDelta threeWay;
+        threeWay.oneByThree = true;   // antA is a switch position only on this model
+        t.applyChanges(threeWay);
         QSignalSpy st(&t, &TunerModel::stateChanged);
         QSignalSpy tuning(&t, &TunerModel::tuningChanged);
         QSignalSpy ant(&t, &TunerModel::antennaAChanged);
@@ -479,6 +482,41 @@ int main(int argc, char** argv)
         CHECK(!t.isOperate() && !t.isBypass() && !t.isTuning());
         CHECK(t.relayC1() == 0 && t.relayL() == 0 && t.relayC2() == 32);
         CHECK(t.antennaA() == 0);
+    }
+
+    // An SO2R tuner paired with an Antenna Genius reports that switch's antenna
+    // in antA. It is neither an ANT 1-3 selection nor an invalid field.
+    {
+        static int warnings;
+        warnings = 0;
+        TgxlConnection direct;
+        TunerModel t;
+        t.setDirectConnection(&direct);
+        QSignalSpy ant(&t, &TunerModel::antennaAChanged);
+        const auto receive = [&direct](const QString& line) {
+            return QMetaObject::invokeMethod(&direct, "processLine", Qt::DirectConnection,
+                                             Q_ARG(QString, line));
+        };
+        const QtMessageHandler previous = qInstallMessageHandler(
+            [](QtMsgType type, const QMessageLogContext&, const QString& message) {
+                if (type == QtWarningMsg && message.contains(QLatin1String("antA"))) {
+                    ++warnings;
+                }
+            });
+        CHECK(receive(QStringLiteral("S1|status antA=6 relayC1=7")));
+        CHECK(receive(QStringLiteral("S2|status antA=1")));
+        CHECK(warnings == 0 && ant.count() == 0 && t.antennaA() == -1);
+        CHECK(t.relayC1() == 7);
+
+        // The 3-way model still rejects, and reports, an impossible position.
+        TunerDelta d;
+        d.oneByThree = true;
+        t.applyChanges(d);
+        CHECK(receive(QStringLiteral("S3|status antA=6")));
+        CHECK(warnings == 1 && t.antennaA() == -1);
+        CHECK(receive(QStringLiteral("S4|status antA=2")));
+        CHECK(warnings == 1 && t.antennaA() == 2);
+        qInstallMessageHandler(previous);
     }
 
     // ---- per-port PTT and the pttChanged edge ----

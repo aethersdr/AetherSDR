@@ -174,7 +174,10 @@ void TunerModel::applyDirectState(const QMap<QString, QString>& kvs)
     delta.relayC1 = readInt(QStringLiteral("relayC1"), 255);
     delta.relayL = readInt(QStringLiteral("relayL"), 255);
     delta.relayC2 = readInt(QStringLiteral("relayC2"), 255);
-    delta.antennaA = readInt(QStringLiteral("antA"), 2);
+    // On an SO2R tuner antA is the Antenna Genius antenna, not the ANT 1-3 switch.
+    if (hasAntennaSwitch()) {
+        delta.antennaA = readInt(QStringLiteral("antA"), 2);
+    }
     applyChanges(delta);
 }
 
