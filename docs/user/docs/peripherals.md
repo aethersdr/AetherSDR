@@ -243,7 +243,11 @@ The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.
 - If the Antenna Genius stops answering, AetherSDR closes the connection after
   about 5 seconds. It then reconnects if **Reconnect automatically** is on.
 - The tiles at the top show, for ports **A** and **B**, what the port follows
-  (for example **FLEX**) and its band. The band tile turns red while the port
+  (for example **FLEX**) and its band. Click the upper tile to choose what steers
+  the port's band: **AUTO** (the device detects it), **FLEX**, **BCD**, **P2P** or
+  **MANUAL**, which stays on the present band. With **MANUAL**, click the band tile
+  below to choose another band. Neither can change while the port transmits. The
+  band tile turns red while the port
   transmits, and shows **INHIBIT** when the device keeps the port from
   transmitting, for example because both ports are on one band.
 - Below is a row per antenna. Click **A** or **B** beside a name to select that
