@@ -35,6 +35,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace AetherSDR {
@@ -42,6 +43,7 @@ namespace AetherSDR {
 namespace {
 
 constexpr int kBandSlots = 16;
+constexpr int kFirstCustomBand = 12; // to 15; undefined until given a range
 constexpr int kFirstBandColumn = 1;
 constexpr int kDeviceNameLength = 16;
 constexpr const char* kSourceOff = "OFF"; // ours: auto=0 while the source is still AUTO
@@ -148,6 +150,19 @@ QList<int> idsOf(const AntennaGeniusSetupDialog::Records& records, const QString
 QString keyFor(const QString& object, int id)
 {
     return QStringLiteral("%1 %2").arg(object).arg(id);
+}
+
+// Band numbers are bit positions in the antennas' masks.
+bool validBand(const QString& key, const AntennaGeniusSetupDialog::Fields& fields)
+{
+    const int id = idOf(key);
+    const auto finite = [&fields](const char* field) {
+        bool ok = false;
+        const double value = fields.value(QLatin1String(field)).toDouble(&ok);
+        return ok && std::isfinite(value) && value >= 0.0;
+    };
+    return id >= 0 && id < kBandSlots && key == keyFor(QStringLiteral("band"), id)
+        && finite("freq_start") && finite("freq_stop");
 }
 
 // Select a value, adding it if the device reported one the list lacks.
@@ -436,9 +451,14 @@ void AntennaGeniusSetupDialog::readNext(QList<QPair<QString, bool>> remaining,
                 m_unreadCommands.append(command);
                 m_unread.append(QStringLiteral("%1 (%2)").arg(command, errorText(code)));
             }
+            bool badBand = false;
             for (const QString& line : lines) {
                 const auto [key, fields] = parseRecord(line);
                 if (key.isEmpty()) {
+                    continue;
+                }
+                if (command == QLatin1String("band list") && !validBand(key, fields)) {
+                    badBand = true;
                     continue;
                 }
                 if (command == QLatin1String("flex list")) {
@@ -448,6 +468,11 @@ void AntennaGeniusSetupDialog::readNext(QList<QPair<QString, bool>> remaining,
                 } else {
                     m_device.insert(key, fields);
                 }
+            }
+            if (badBand) {
+                m_unreadCommands.append(command);
+                m_unread.append(QStringLiteral("%1 (%2)").arg(
+                    command, errorText(AntennaGeniusModel::kConfigBadReply)));
             }
             if (command == QLatin1String("info get")) {
                 const Fields info = m_device.value(QStringLiteral("info"));
@@ -620,7 +645,8 @@ QWidget* AntennaGeniusSetupDialog::buildAntennasTab()
         }
         if (item->column() >= kFirstBandColumn) {
             const int antenna = m_antennas->item(item->row(), 0)->data(Qt::UserRole).toInt();
-            const quint16 bit = static_cast<quint16>(1U << (item->column() - kFirstBandColumn));
+            const int band = m_bandColumns.at(item->column() - kFirstBandColumn).first;
+            const quint16 bit = static_cast<quint16>(1U << band);
             quint16& mask = m_masks[antenna][static_cast<size_t>(m_permission->currentIndex())];
             mask = static_cast<quint16>(item->checkState() == Qt::Checked ? mask | bit : mask & ~bit);
         }
@@ -944,12 +970,8 @@ void AntennaGeniusSetupDialog::populate()
     };
 
     const QList<int> antennaIds = idsOf(m_device, QStringLiteral("antenna"));
-    QStringList headers{tr("Name")};
-    for (int band = 0; band < kBandSlots; ++band) {
-        headers.append(bandLabel(band));
-    }
-    m_antennas->setColumnCount(static_cast<int>(headers.size()));
-    m_antennas->setHorizontalHeaderLabels(headers);
+    m_antennas->setColumnCount(kFirstBandColumn);
+    m_antennas->setHorizontalHeaderLabels({tr("Name")});
     m_antennas->setRowCount(static_cast<int>(antennaIds.size()));
     m_masks.clear();
     for (int row = 0; row < antennaIds.size(); ++row) {
@@ -963,11 +985,6 @@ void AntennaGeniusSetupDialog::populate()
         m_antennas->setItem(row, 0, name);
         m_antennas->setVerticalHeaderItem(row, new QTableWidgetItem(QString::number(id)));
     }
-    showPermissions();
-    m_populating = true;
-    m_antennas->resizeColumnsToContents();
-    m_antennas->setColumnWidth(0, 150);
-
     m_bands->setRowCount(0);
     for (const int id : bandIds) {
         if (id == 0) {
@@ -983,6 +1000,8 @@ void AntennaGeniusSetupDialog::populate()
         m_bands->setItem(row, 1, textItem(fields.value(QStringLiteral("freq_start"))));
         m_bands->setItem(row, 2, textItem(fields.value(QStringLiteral("freq_stop"))));
     }
+    m_bandColumns.clear();
+    layoutBandColumns();
 
     for (int index = 0; index < 2; ++index) {
         PortWidgets& port = m_ports[static_cast<size_t>(index)];
@@ -1119,6 +1138,54 @@ void AntennaGeniusSetupDialog::addOutputRow(int id, const Fields& fields)
                                          tr("Output %1 turns off the other outputs in its group").arg(id)));
 }
 
+void AntennaGeniusSetupDialog::layoutBandColumns()
+{
+    // "None" first, then the bands by frequency, as the Bands page has them. A
+    // custom band without a frequency range is not shown; its permissions are
+    // kept. The others stay: BCD selects them by number, whatever their range.
+    struct Column { double start; int band; QString name; };
+    QList<Column> bands;
+    for (int row = 0; row < m_bands->rowCount(); ++row) {
+        const int id = m_bands->item(row, 0)->data(Qt::UserRole).toInt();
+        const Fields stored = m_device.value(keyFor(QStringLiteral("band"), id));
+        // Text that is not a number yet does not move or hide the column.
+        const auto frequency = [this, row, &stored](int column, const char* field) {
+            bool ok = false;
+            const double value = cellText(m_bands, row, column).toDouble(&ok);
+            return ok && std::isfinite(value) ? value : stored.value(QLatin1String(field)).toDouble();
+        };
+        if (id < kFirstCustomBand || frequency(2, "freq_stop") > 0.0) {
+            const QString name = cellText(m_bands, row, 0);
+            bands.append({frequency(1, "freq_start"), id, name.isEmpty() ? tr("Band %1").arg(id) : name});
+        }
+    }
+    std::stable_sort(bands.begin(), bands.end(),
+                     [](const Column& a, const Column& b) { return a.start < b.start; });
+    const QString none = shownName(m_device.value(QStringLiteral("band 0")).value(QStringLiteral("name")));
+    QList<QPair<int, QString>> columns{{0, none.isEmpty() ? tr("Band %1").arg(0) : none}};
+    for (const Column& column : std::as_const(bands)) {
+        columns.append({column.band, column.name});
+    }
+    if (m_bands->rowCount() == 0) { // the band list was not read
+        for (int band = 1; band < kBandSlots; ++band) {
+            columns.append({band, tr("Band %1").arg(band)});
+        }
+    }
+    if (columns == m_bandColumns) {
+        return;
+    }
+    m_bandColumns = columns;
+    QStringList headers{tr("Name")};
+    for (const auto& column : std::as_const(m_bandColumns)) {
+        headers.append(column.second);
+    }
+    m_antennas->setColumnCount(static_cast<int>(headers.size()));
+    m_antennas->setHorizontalHeaderLabels(headers);
+    showPermissions();
+    m_antennas->resizeColumnsToContents();
+    m_antennas->setColumnWidth(0, 150);
+}
+
 void AntennaGeniusSetupDialog::showPermissions()
 {
     const bool wasPopulating = m_populating;
@@ -1127,12 +1194,10 @@ void AntennaGeniusSetupDialog::showPermissions()
     for (int row = 0; row < m_antennas->rowCount(); ++row) {
         const int id = m_antennas->item(row, 0)->data(Qt::UserRole).toInt();
         const quint16 mask = m_masks.value(id)[kind];
-        for (int band = 0; band < kBandSlots; ++band) {
-            const int column = kFirstBandColumn + band;
-            const QTableWidgetItem* header = m_antennas->horizontalHeaderItem(column);
-            m_antennas->setItem(row, column, checkItem((mask >> band) & 1U,
-                tr("Antenna %1, %2, %3").arg(QString::number(id), header ? header->text() : QString(),
-                                             m_permission->currentText())));
+        for (int index = 0; index < m_bandColumns.size(); ++index) {
+            const auto& [band, name] = m_bandColumns.at(index);
+            m_antennas->setItem(row, kFirstBandColumn + index, checkItem((mask >> band) & 1U,
+                tr("Antenna %1, %2, %3").arg(QString::number(id), name, m_permission->currentText())));
         }
     }
     m_populating = wasPopulating;
@@ -1341,6 +1406,9 @@ void AntennaGeniusSetupDialog::updateState()
 {
     if (m_populating) {
         return;
+    }
+    if (m_loaded) {
+        layoutBandColumns(); // the Bands page may have changed
     }
     const bool ready = m_loaded && !m_busy;
     m_tabs->setEnabled(ready);

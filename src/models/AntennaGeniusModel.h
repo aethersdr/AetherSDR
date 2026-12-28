@@ -68,7 +68,8 @@ struct AgPortStatus {
 //   Response: R<seq>|<hex_code>|<body>   (R<seq>|| ends a multi-line response)
 //   Status:   S0|<object> key=val ...     (async after `sub port all` / `sub relay`)
 // Commands used: antenna list, band list, port get <id>,
-// port set <id> rxant=<n> txant=<n>, sub port all, sub relay, ping (keep-alive).
+// port set <id> rxant=<n> txant=<n>, sub port all, sub relay, sub antenna,
+// ping (keep-alive).
 class AntennaGeniusModel : public QObject {
     Q_OBJECT
 
@@ -101,6 +102,11 @@ public:
     bool isAuthBlockedFor(const AgDeviceInfo& info) const;
     bool isPresent()     const { return !m_discoveredDevices.isEmpty(); }
     static bool isShackSwitch(const AgDeviceInfo& info);
+    // Whether a device just discovered may be connected without being asked for.
+    bool mayAutoConnect(const AgDeviceInfo& info) const;
+    // Whose applet belongs on screen, now that `found` was discovered or, with
+    // none, a device was lost. The device in use comes first. Empty: no change.
+    std::optional<AgDeviceInfo> appletDevice(const std::optional<AgDeviceInfo>& found = {}) const;
     QString peerAddress() const;
     quint16 peerPort() const;
     // The host asked for on the current attempt: a name or a literal address.
@@ -197,6 +203,8 @@ private:
     Q_INVOKABLE void beginAttempt(); // same reset used before a real TCP connect
     Q_INVOKABLE void beginAttemptAt(const QString& host, quint16 port);
     Q_INVOKABLE void onAuthTimeout();
+    void processAnnouncement(const QByteArray& datagram);
+    void pruneDiscoveredDevices();
     // Send a command, returns sequence number.
     int sendCommand(const QString& cmd);
 
@@ -245,6 +253,7 @@ private:
     // UDP discovery
     QUdpSocket* m_udpSocket{nullptr};
     QList<AgDeviceInfo> m_discoveredDevices;
+    QHash<QString, int> m_silentChecks;   // serial → checks since it announced itself
     QTimer* m_discoveryTimeout{nullptr};  // prune stale devices
     QTimer* m_retryTimer{nullptr};        // retry bind if port busy
 
@@ -266,7 +275,7 @@ private:
     QString m_userAuthEndpoint;
     bool m_authCloseReported{false};
     QTimer* m_authTimer{nullptr};
-    QString m_lineBuffer;
+    QByteArray m_lineBuffer;
 
     // Command sequencing
     int m_nextSeq{1};
@@ -323,6 +332,8 @@ private:
     int m_initialStatusRetryCount{0};
     int m_initialStatusRetryLimit{3};
     QTimer* m_portInitWatchdog{nullptr};
+    QTimer* m_bandListRetry{nullptr};
+    int m_bandListRetries{0};
 
     // Previous band per port (for detecting band changes)
     int m_prevBandA{-1};
@@ -336,6 +347,8 @@ private:
 
     // Keep-alive
     QTimer* m_keepAlive{nullptr};
+    int m_unansweredPings{0};    // pings sent since the last byte arrived
+    bool m_pingAnswered{false};  // on this connection
 
     // Auto-reconnect
     bool    m_autoReconnect{false};
@@ -343,6 +356,7 @@ private:
     // automatically" (ShackSwitch and Antenna Genius keep separate toggles).
     bool reconnectAllowed() const;
     bool    m_deliberateDisconnect{false};
+    bool    m_operatorDisconnected{false};  // until something asks for a connection again
     QTimer* m_reconnectTimer{nullptr};
     std::optional<AgDeviceInfo> m_deferredShackSwitch;
 

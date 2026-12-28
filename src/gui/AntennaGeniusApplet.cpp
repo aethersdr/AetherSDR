@@ -340,13 +340,14 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model, Discovery discover
             [this](const AgDeviceInfo& info) {
         if (AntennaGeniusModel::isShackSwitch(info) || m_seenSerials.contains(info.serial)) return;
         m_seenSerials.insert(info.serial);
-        if (m_seenSerials.size() == 1
-            && !m_model->isConnected() && !m_model->isConnecting()
-            && !m_model->isAuthBlockedFor(info)
+        if (m_seenSerials.size() == 1 && m_model->mayAutoConnect(info)
             && PeripheralSettings::autoConnect(QStringLiteral("ag"))) {
             m_model->connectToDevice(info);
         }
     });
+
+    connect(m_model, &AntennaGeniusModel::deviceLost, this,
+            [this](const QString& serial) { m_seenSerials.remove(serial); });
 
     connect(m_model, &AntennaGeniusModel::connected, this, [this]() {
         m_initializationWarning.clear();
