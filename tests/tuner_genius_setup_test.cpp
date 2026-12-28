@@ -253,6 +253,39 @@ void testCat()
                                           "flexradio set ch=2 active=0", "save"}));
 }
 
+void testCivSpelling()
+{
+    // The tuner may write an address its own way; that is still the same one.
+    Fixture f;
+    f.tuner.onWrite = [&f](const QString& command) {
+        if (command == "save") f.tuner.records["catradio 1"]["civ"] = "A";
+    };
+    f.find<QCheckBox>("tgSetupPort1Cat")->setChecked(true);
+    f.choose("tgSetupPort1Type", "ICOM");
+    f.find<QLineEdit>("tgSetupPort1Civ")->setText("0a");
+    f.apply();
+    CHECK(f.waitFor("saved and read back"));
+    CHECK(f.tuner.writes.first().contains("civ=0a"));
+    f.find<QLineEdit>("tgSetupPort1Civ")->setText("0A");
+    CHECK(!f.canApply());
+    f.find<QLineEdit>("tgSetupPort1Civ")->setText("0B");
+    CHECK(f.canApply());
+}
+
+void testStatusFollowsEdits()
+{
+    Fixture f;
+    auto* cat = f.find<QCheckBox>("tgSetupPort2Cat");
+    cat->setChecked(true);
+    CHECK(f.status().contains("radio type on Port B"));
+    cat->setChecked(false);
+    CHECK(f.status() == "No changes to apply.");
+    CHECK(f.find<QLabel>("tgSetupStatus")->property("tone").toString().isEmpty());
+    // Text from the tuner is never markup.
+    CHECK(f.find<QLabel>("tgSetupStatus")->textFormat() == Qt::PlainText
+          && f.find<QLabel>("tgSetupInfo")->textFormat() == Qt::PlainText);
+}
+
 void testRefusalIsNotSaved()
 {
     Fixture f;
@@ -306,8 +339,15 @@ void testNetwork()
 {
     Fixture f;
     f.find<QCheckBox>("tgSetupDhcp")->setChecked(false);
-    f.find<QLineEdit>("tgSetupAddress")->setText("192.0.2");
-    CHECK(f.canApply()); // Qt reads the short form as 192.0.0.2
+    // Qt would read the short form as 192.0.0.2, which nobody typed.
+    for (const char* field : {"tgSetupAddress", "tgSetupNetmask", "tgSetupGateway"}) {
+        auto* line = f.find<QLineEdit>(field);
+        const QString before = line->text();
+        line->setText("192.0.2");
+        CHECK(!f.canApply() && f.status().contains("not a valid IPv4 address"));
+        line->setText(before);
+        CHECK(f.canApply());
+    }
     f.find<QLineEdit>("tgSetupAddress")->setText("nowhere");
     CHECK(!f.canApply() && f.status().contains("IP address"));
     f.find<QLineEdit>("tgSetupAddress")->setText("192.0.2.9");
@@ -433,9 +473,18 @@ void testRequests()
     qInstallMessageHandler(previous);
     CHECK(calls == 6 && code == 0 && status.isEmpty());
     CHECK(logged.contains("setup set") && !logged.contains("s3cret"));
+    // A list that never ends is given up on.
+    link.requestConfig("flexradio list", true, &link, reply);
+    const QString endless = sent.takeLast().section('|', 0, 0).mid(1);
+    for (int i = 0; i < 64; ++i) {
+        Access::line(link, QStringLiteral("R%1|0|radio serial=%2").arg(endless).arg(i));
+    }
+    CHECK(calls == 6);
+    Access::line(link, QStringLiteral("R%1|0|radio serial=64").arg(endless));
+    CHECK(calls == 7 && code == TgxlConnection::kConfigBadReply);
     link.requestConfig("setup read", false, &link, reply);
     Access::drop(link);
-    CHECK(calls == 7 && code == TgxlConnection::kConfigNoReply);
+    CHECK(calls == 8 && code == TgxlConnection::kConfigNoReply);
 }
 }
 
@@ -446,6 +495,8 @@ int main(int argc, char** argv)
     testPure();
     testReadAndApply();
     testCat();
+    testCivSpelling();
+    testStatusFollowsEdits();
     testRefusalIsNotSaved();
     testSettingsNotKept();
     testTransmit();

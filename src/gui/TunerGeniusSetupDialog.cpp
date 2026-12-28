@@ -58,6 +58,16 @@ QString portName(size_t index)
     return index == 0 ? TunerGeniusSetupDialog::tr("Port A") : TunerGeniusSetupDialog::tr("Port B");
 }
 
+// The same CI-V address, however it is written: "5" and "05", "9a" and "9A".
+bool sameCiv(const QString& a, const QString& b)
+{
+    bool aOk = false;
+    bool bOk = false;
+    const uint aValue = a.toUInt(&aOk, 16);
+    const uint bValue = b.toUInt(&bOk, 16);
+    return a == b || (aOk && bOk && aValue == bValue);
+}
+
 // Dim or enable a control; the reason also reaches a screen reader.
 void setAvailable(QWidget* widget, bool available, const QString& why)
 {
@@ -125,6 +135,7 @@ TunerGeniusSetupDialog::TunerGeniusSetupDialog(TgxlConnection* tuner, QWidget* p
     m_status = new QLabel;
     m_status->setObjectName(QStringLiteral("tgSetupStatus"));
     m_status->setWordWrap(true);
+    m_status->setTextFormat(Qt::PlainText); // it can name fields the tuner reported
     footer->addWidget(m_status, 1);
     m_reload = new QPushButton(tr("Reload"));
     m_reload->setObjectName(QStringLiteral("tgSetupReload"));
@@ -292,7 +303,10 @@ QStringList TunerGeniusSetupDialog::settingsNotKept() const
         }
         const Fields now = m_device.value(it.key());
         for (auto field = it->cbegin(); field != it->cend(); ++field) {
-            if (now.value(field.key()) != field.value()) {
+            const QString value = now.value(field.key());
+            const bool same = field.key() == QLatin1String("civ")
+                ? sameCiv(value, field.value()) : value == field.value();
+            if (!same) {
                 notKept.append(it.key() + QLatin1Char(' ') + field.key());
             }
         }
@@ -470,6 +484,7 @@ QWidget* TunerGeniusSetupDialog::buildDeviceTab()
     m_info = new QLabel;
     m_info->setObjectName(QStringLiteral("tgSetupInfo"));
     m_info->setWordWrap(true);
+    m_info->setTextFormat(Qt::PlainText); // text from the tuner
     layout->addWidget(m_info);
 
     const auto edit = [this](const char* id, const QString& name) {
@@ -696,7 +711,9 @@ TunerGeniusSetupDialog::Records TunerGeniusSetupDialog::wantedRecords(QString* e
                         fail(tr("The CI-V address on %1 must be a hexadecimal number from 00 to FF.")
                                  .arg(portName(index)));
                     }
-                    fields.insert(QStringLiteral("civ"), port.civ->text());
+                    const QString stored = m_device.value(key).value(QStringLiteral("civ"));
+                    fields.insert(QStringLiteral("civ"),
+                                  sameCiv(stored, port.civ->text()) ? stored : port.civ->text());
                 }
             }
             wanted.insert(key, fields);
@@ -709,11 +726,13 @@ TunerGeniusSetupDialog::Records TunerGeniusSetupDialog::wantedRecords(QString* e
             for (const auto& [field, line] : {std::pair{QStringLiteral("ip"), m_address},
                                               std::pair{QStringLiteral("netmask"), m_netmask},
                                               std::pair{QStringLiteral("gateway"), m_gateway}}) {
-                const QHostAddress parsed(line->text().trimmed());
-                if (parsed.protocol() != QAbstractSocket::IPv4Protocol) {
+                const QString text = line->text().trimmed();
+                const QHostAddress parsed(text);
+                // Qt also reads short forms: "192.0.2" would become 192.0.0.2.
+                if (parsed.protocol() != QAbstractSocket::IPv4Protocol || parsed.toString() != text) {
                     fail(tr("%1 is not a valid IPv4 address.").arg(line->accessibleName()));
                 }
-                fields.insert(field, parsed.toString());
+                fields.insert(field, text);
             }
         }
         wanted.insert(QStringLiteral("ifconf"), fields);
@@ -768,13 +787,18 @@ void TunerGeniusSetupDialog::updateState()
     }
     if (ready && !error.isEmpty()) {
         setStatus(error, true);
+        m_editStatus = true;
     } else if (changes > 0) {
         setStatus(tr("Changes not applied. Apply saves them and restarts the tuner."));
+        m_editStatus = true;
+    } else if (ready && m_editStatus) {
+        setStatus(tr("No changes to apply."));
     }
 }
 
 void TunerGeniusSetupDialog::setStatus(const QString& text, bool warning)
 {
+    m_editStatus = false;
     m_status->setText(text);
     m_status->setAccessibleName(text);
     const QString tone = warning ? QStringLiteral("warning") : QString();

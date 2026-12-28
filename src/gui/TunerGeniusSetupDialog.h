@@ -128,6 +128,7 @@ private:
     bool m_tuning{false};
     bool m_failed{false};         // the message reload() ends with is a failure
     bool m_loaded{false};
+    bool m_editStatus{false};     // the status is about edits not applied yet
     bool m_populating{true};      // until the constructor has built every page
 
     QTabWidget* m_tabs{nullptr};

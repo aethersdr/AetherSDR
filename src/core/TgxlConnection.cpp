@@ -674,8 +674,12 @@ bool TgxlConnection::takeConfigReply(quint32 seq, QStringView code, const QStrin
     // Zero means success, so a status that cannot be read must not become zero.
     bool ok = false;
     const uint status = code.toUInt(&ok, 16);
-    const int result = ok && status <= uint(std::numeric_limits<int>::max())
+    int result = ok && status <= uint(std::numeric_limits<int>::max())
         ? int(status) : kConfigBadReply;
+    constexpr qsizetype kMaxConfigLines = 64; // a list that never ends is not a list
+    if (result == 0 && !body.isEmpty() && it->lines.size() >= kMaxConfigLines) {
+        result = kConfigBadReply;
+    }
     if (result == 0 && !body.isEmpty()) {
         it->lines.append(body);
     }
