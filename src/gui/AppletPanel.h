@@ -69,6 +69,7 @@ class DaxApplet;
 class TciApplet;
 class DaxIqApplet;
 class AntennaGeniusApplet;
+class ContainerStatusLight;
 class ShackSwitchApplet;
 class GreenHeronApplet;
 class MeterApplet;
@@ -176,6 +177,7 @@ public:
     DaxIqApplet*    daxIqApplet()    { return m_daxIqApplet; }
     AntennaGeniusApplet* agApplet()  { return m_agApplet; }
     QPushButton* agSettingsButton()  { return m_agSettingsBtn; }
+    ContainerStatusLight* agStatusLight() { return m_agStatusLight; }
     QPushButton* tgxlSettingsButton() { return m_tgxlSettingsBtn; }
     QPushButton* ampSettingsButton() { return m_ampSettingsBtn; }
     ContainerStatusLight* ampStatusLight() { return m_ampStatusLight; }
@@ -498,6 +500,7 @@ private:
     DaxIqApplet*   m_daxIqApplet{nullptr};
     AntennaGeniusApplet* m_agApplet{nullptr};
     QPushButton* m_agSettingsBtn{nullptr};   // gear in the applet's title bar
+    ContainerStatusLight* m_agStatusLight{nullptr};
     QPushButton* m_ampSettingsBtn{nullptr};
     ContainerStatusLight* m_ampStatusLight{nullptr};
     ShackSwitchApplet*   m_ssApplet{nullptr};
