@@ -2,58 +2,157 @@
 #include "CanonIndicators.h"
 #include "PeripheralConnectionSource.h"
 #include "core/PeripheralSettings.h"
-#include "GuardedSlider.h"
+#include "core/ThemeManager.h"
 #include "models/AntennaGeniusModel.h"
 
 #include <QAccessible>
-#include <QPushButton>
 #include <QCheckBox>
-#include <QLabel>
-#include <QComboBox>
-#include <QLineEdit>
-#include <QStringList>
-#include <QVBoxLayout>
-#include <QHBoxLayout>
 #include <QGridLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPainter>
+#include <QPushButton>
+#include <QResizeEvent>
 #include <QSet>
 #include <QSignalBlocker>
-#include <QHostAddress>
-#include <QDebug>
+#include <QStringList>
 #include <QTimer>
-#include "core/AppSettings.h"
-#include "core/ThemeManager.h"
+#include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 
 namespace AetherSDR {
 
+namespace {
 
+constexpr int kSelectionRefusalMessageMs = 2500;
+constexpr int kRowHeight = 28;
+constexpr int kSplitHalfWidth = 26;                    // an RX or TX half
+constexpr int kPortButtonWidth = 2 * kSplitHalfWidth;  // A or B: Split keeps the width
 
-// ── Styling constants ───────────────────────────────────────────────────────
+// Port A is green and Port B blue, as in 4O3A's own utility.
+QString portTribe(int portId)
+{
+    return portId == 1 ? QStringLiteral("success") : QStringLiteral("accent");
+}
 
-static constexpr const char* kButtonBase =
-    "QPushButton { background: #1a2a3a; border: 1px solid #203040; "
-    "border-radius: 3px; padding: 2px 2px; font-size: 10px; color: #c8d8e8; }"
-    "QPushButton:hover { background: #243848; }";
+QString fillToken(int portId)
+{
+    return QStringLiteral("color.toggle.%1.background.checked").arg(portTribe(portId));
+}
 
-static const QString kGreenActive =
-    "QPushButton:checked { background-color: #006040; color: #00ff88; "
-    "border: 1px solid #00a060; }";
+// The text token to use on a port's fill. The accent tribe's own is a blue on
+// blue; which neutral reads best on it differs between light and dark themes.
+QString onFillToken(const QWidget* widget, int portId)
+{
+    if (portId == 1) return QStringLiteral("color.toggle.success.foreground.checked");
+    const auto luminance = [widget](const QString& token) {
+        const auto linear = [](double c) {
+            return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+        };
+        const QColor c = ThemeManager::instance().color(widget, token);
+        return 0.2126 * linear(c.redF()) + 0.7152 * linear(c.greenF())
+            + 0.0722 * linear(c.blueF());
+    };
+    const double fill = luminance(fillToken(portId));
+    const auto contrast = [&](const QString& token) {
+        const double text = luminance(token);
+        return (std::max(text, fill) + 0.05) / (std::min(text, fill) + 0.05);
+    };
+    const QString ink = QStringLiteral("color.canon.ink");
+    const QString paper = QStringLiteral("color.background.0");
+    return contrast(ink) >= contrast(paper) ? ink : paper;
+}
 
-static const QString kBlueActive =
-    "QPushButton:checked { background-color: #0070c0; color: #ffffff; "
-    "border: 1px solid #0090e0; }";
+QString statusStyle(const char* token)
+{
+    return QStringLiteral("QLabel { color: {{%1}}; font-size: 10px; }")
+        .arg(QLatin1String(token));
+}
 
-static const QString kAmberActive =
-    "QPushButton:checked { background-color: #8a6000; color: #ffe080; "
-    "border: 1px solid #a07000; }";
+bool hasBands(const AgAntennaInfo& antenna)
+{
+    return (antenna.txBandMask | antenna.rxBandMask) != 0;
+}
 
-static constexpr const char* kLabelStyle =
-    "color: #8090a0; font-size: 10px; font-weight: bold;";
+// Bit 0 is the device's "no band", and is all a new device permits.
+bool hasUsableBand(const AgAntennaInfo& antenna)
+{
+    return ((antenna.txBandMask | antenna.rxBandMask) & ~1U) != 0;
+}
 
-static constexpr const char* kValueStyle =
-    "color: #00b4d8; font-size: 11px; font-weight: bold;";
-static constexpr int kSelectionRefusalMessageMs = 2500;
+// Restyling costs a repolish, and every port status refreshes every row.
+void applyStyleIfChanged(QWidget* widget, const QString& style)
+{
+    if (widget->property("agStyle").toString() == style) return;
+    widget->setProperty("agStyle", style);
+    ThemeManager::instance().applyStyleSheet(widget, style);
+}
+
+} // namespace
+
+// An A or B button, or its RX or TX half. The dot is about transmit: hollow
+// when the antenna may transmit on the port's band, filled when it is the
+// port's transmit antenna, absent otherwise.
+class AgPortButton final : public QPushButton {
+public:
+    enum class Dot { None, Hollow, Filled };
+
+    using QPushButton::QPushButton;
+
+    // `checkedToken` colours the dot while the button is filled.
+    void setDot(Dot dot, const QString& checkedToken)
+    {
+        if (m_dot == dot && m_checkedToken == checkedToken) return;
+        m_dot = dot;
+        m_checkedToken = checkedToken;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QPushButton::paintEvent(event);
+        if (m_dot == Dot::None) return;
+        const QColor color = ThemeManager::instance().color(this, isChecked()
+            ? m_checkedToken
+            : isEnabled() ? QStringLiteral("color.accent.danger")
+                          : QStringLiteral("color.toggle.foreground.disabled"));
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(color, 1.2));
+        painter.setBrush(m_dot == Dot::Filled ? QBrush(color) : QBrush(Qt::NoBrush));
+        painter.drawEllipse(QPointF(width() / 2.0, height() - 6.5), 2.4, 2.4);
+    }
+
+private:
+    Dot m_dot{Dot::None};
+    QString m_checkedToken;
+};
+
+// The antenna's name between the port buttons, shortened to fit.
+class AgAntennaLabel final : public QLabel {
+public:
+    explicit AgAntennaLabel(const QString& name) : m_name(name)
+    {
+        setAlignment(Qt::AlignCenter);
+        setMinimumWidth(0);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        setAccessibleName(name);
+        setText(name);
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QLabel::resizeEvent(event);
+        setText(fontMetrics().elidedText(m_name, Qt::ElideRight, contentsRect().width() - 6));
+    }
+
+private:
+    QString m_name;
+};
 
 // ── AntennaGeniusApplet ─────────────────────────────────────────────────────
 
@@ -69,90 +168,79 @@ AntennaGeniusApplet::AntennaGeniusApplet(QWidget* parent)
 
 void AntennaGeniusApplet::buildUI()
 {
-    auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(0, 0, 0, 0);
-    outer->setSpacing(0);
-
-
-    // Body
-    auto* body = new QWidget;
-    auto* vbox = new QVBoxLayout(body);
+    auto* vbox = new QVBoxLayout(this);
     vbox->setContentsMargins(4, 4, 4, 2);
     vbox->setSpacing(4);
 
-    // ── Device selector + connect button ────────────────────────────────────
-    {
-        auto* row = new QHBoxLayout;
-        row->setSpacing(4);
+    // One tile per port: what it follows (click for AUTO) over its band.
+    auto* header = new QHBoxLayout;
+    header->setSpacing(2);
+    for (int portId = 1; portId <= 2; ++portId) {
+        PortUi& ui = port(portId);
+        const QString name = portId == 1 ? tr("Port A") : tr("Port B");
+        ui.header = new QWidget;
+        ui.header->setObjectName(portId == 1 ? QStringLiteral("agPortAHeader")
+                                             : QStringLiteral("agPortBHeader"));
+        ui.header->setAccessibleName(tr("Antenna Genius %1").arg(name));
+        auto* column = new QVBoxLayout(ui.header);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(2);
 
-        m_deviceCombo = new GuardedComboBox;
-        m_deviceCombo->setAccessibleName(tr("Antenna Genius device"));
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_deviceCombo, "QComboBox { background: {{color.background.1}}; border: 1px solid {{color.background.1}}; "
-            "border-radius: 3px; padding: 2px 4px; color: {{color.text.primary}}; font-size: 10px; }"
-            "QComboBox::drop-down { border: none; }"
-            "QComboBox QAbstractItemView { background: {{color.background.1}}; color: {{color.text.primary}}; "
-            "selection-background-color: {{color.background.2}}; }");
-        m_deviceCombo->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-        m_deviceCombo->setMinimumWidth(0);
-        row->addWidget(m_deviceCombo, 1);
+        ui.autoButton = new QPushButton(tr("AUTO"));
+        ui.autoButton->setAccessibleName(tr("%1 automatic band source").arg(name));
+        ui.autoButton->setCheckable(true);
+        ui.autoButton->setFixedHeight(22);
+        ui.autoButton->setMinimumWidth(0);
+        ui.autoButton->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        column->addWidget(ui.autoButton);
 
-        m_connectBtn = new QPushButton("Connect");
-        m_connectBtn->setAccessibleName(tr("Antenna Genius connection"));
-        m_connectBtn->setAccessibleDescription(tr("Disconnected. Activate to connect."));
-        m_connectBtn->setFixedWidth(72);
-        m_connectBtn->setStyleSheet(
-            QString(kButtonBase) +
-            "QPushButton { font-size: 10px; font-weight: bold; }");
-        row->addWidget(m_connectBtn);
+        ui.bandLabel = new QLabel(QStringLiteral("—"));
+        ui.bandLabel->setAccessibleName(tr("%1 band").arg(name));
+        ui.bandLabel->setAlignment(Qt::AlignCenter);
+        ui.bandLabel->setFixedHeight(22);
+        ui.bandLabel->setMinimumWidth(0);
+        ui.bandLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        column->addWidget(ui.bandLabel);
+        header->addWidget(ui.header, 1);
 
-        vbox->addLayout(row);
+        connect(ui.autoButton, &QPushButton::toggled, this, [this, portId](bool on) {
+            if (!m_updatingFromModel && m_model && m_model->isConnected())
+                m_model->setAutoMode(portId, on);
+        });
     }
+    vbox->addLayout(header);
 
-    // Status label
-    m_statusLabel = new QLabel("No device found");
+    // One row per antenna: [A] name [B].
+    auto* rows = new QWidget;
+    m_rows = new QGridLayout(rows);
+    m_rows->setContentsMargins(0, 0, 0, 0);
+    m_rows->setHorizontalSpacing(2);
+    m_rows->setVerticalSpacing(2);
+    m_rows->setColumnStretch(1, 1);
+    vbox->addWidget(rows);
+
+    // Only shown for something the operator has to know.
+    m_statusLabel = new QLabel;
     m_statusLabel->setObjectName(QStringLiteral("agConnectionStatus"));
     m_statusLabel->setAccessibleName(tr("Antenna Genius status"));
-    m_statusLabel->setAccessibleDescription(m_statusLabel->text());
-    m_statusLabel->setStyleSheet("color: #606878; font-size: 10px;");
     m_statusLabel->setAlignment(Qt::AlignCenter);
+    m_statusLabel->setWordWrap(true);
     vbox->addWidget(m_statusLabel);
 
-    // ── Manual IP entry (for remote connections) ───────────────────────────
-    {
-        auto* row = new QHBoxLayout;
-        row->setSpacing(4);
-
-        auto* label = new QLabel("Manual IP:");
-        label->setStyleSheet(kLabelStyle);
-        row->addWidget(label);
-
-        m_manualIpEdit = new QLineEdit;
-        m_manualIpEdit->setAccessibleName(tr("Antenna Genius address"));
-        m_manualIpEdit->setAccessibleDescription(tr("Enter an IPv4 or IPv6 address, or a hostname."));
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_manualIpEdit, "QLineEdit { background: {{color.background.1}}; border: 1px solid {{color.background.1}}; "
-            "border-radius: 3px; padding: 2px 4px; color: {{color.text.primary}}; font-size: 10px; }");
-        m_manualIpEdit->setPlaceholderText("IP address");
-        m_manualIpEdit->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-        m_manualIpEdit->setMinimumWidth(0);
-
-        // Restore last-used manual IP from settings.
-        auto& settings = AppSettings::instance();
-        QString savedIp = settings.value("AG_ManualIp", "").toString();
-        if (!savedIp.isEmpty())
-            m_manualIpEdit->setText(savedIp);
-
-        row->addWidget(m_manualIpEdit, 1);
-
-        vbox->addLayout(row);
-    }
-
+    auto* footer = new QHBoxLayout;
     m_splitRxTxCheck = new QCheckBox(tr("Split RX/TX"));
     m_splitRxTxCheck->setObjectName(QStringLiteral("agSplitRxTxMode"));
     applyCanonSheet(m_splitRxTxCheck, [] {
         return QStringLiteral("QCheckBox { color: {{color.canon.inkSoft}}; font-size: 11px; }")
             + canonIndicatorRules();
     });
-    vbox->addWidget(m_splitRxTxCheck);
+    footer->addWidget(m_splitRxTxCheck);
+    footer->addStretch(1);
+    m_sourceLabel = new QLabel;
+    m_sourceLabel->setObjectName(QStringLiteral("agConnectionSource"));
+    footer->addWidget(m_sourceLabel);
+    vbox->addLayout(footer);
+
     connect(m_splitRxTxCheck, &QCheckBox::toggled, this, [this](bool split) {
         if (m_model)
             m_model->setSplitRxTxMode(split);
@@ -161,215 +249,34 @@ void AntennaGeniusApplet::buildUI()
         updatePortDisplay(2);
     });
 
-    // ── Port A section ──────────────────────────────────────────────────────
-    m_portASection = new QWidget;
-    m_portASection->setAccessibleName(tr("Antenna Genius Port A"));
-    {
-        auto* pv = new QVBoxLayout(m_portASection);
-        pv->setContentsMargins(0, 2, 0, 2);
-        pv->setSpacing(2);
-
-        // Port A header row: label + band + antenna name
-        auto* hdr = new QHBoxLayout;
-        hdr->setSpacing(4);
-        auto* portLabel = new QLabel("Port A");
-        portLabel->setStyleSheet(kLabelStyle);
-        hdr->addWidget(portLabel);
-
-        m_portABandLabel = new QLabel("—");
-        m_portABandLabel->setAccessibleName(tr("Port A band"));
-        m_portABandLabel->setStyleSheet(kValueStyle);
-        hdr->addWidget(m_portABandLabel);
-
-        hdr->addStretch();
-
-        m_portAAntLabel = new QLabel("—");
-        m_portAAntLabel->setAccessibleName(tr("Port A antenna selection"));
-        m_portAAntLabel->setObjectName(QStringLiteral("agPortAAntennaStatus"));
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_portAAntLabel, "color: {{color.accent.success}}; font-size: 11px; font-weight: bold;");
-        m_portAAntLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        m_portAAntLabel->setMinimumWidth(0);
-        hdr->addWidget(m_portAAntLabel, 1);
-
-        pv->addLayout(hdr);
-
-        auto* selections = new QHBoxLayout;
-        selections->setContentsMargins(0, 0, 0, 0);
-        selections->setSpacing(4);
-        auto addSelectionGrid = [&](const QString& direction, QWidget*& grid, QLabel*& heading) {
-            auto* column = new QWidget;
-            auto* columnLayout = new QVBoxLayout(column);
-            columnLayout->setContentsMargins(0, 0, 0, 0);
-            columnLayout->setSpacing(1);
-            heading = new QLabel(direction);
-            ThemeManager::instance().applyStyleSheet(
-                heading, "color: {{color.text.label}}; font-size: 10px; font-weight: bold;");
-            heading->setAlignment(Qt::AlignCenter);
-            columnLayout->addWidget(heading);
-            grid = new QWidget;
-            grid->setLayout(new QGridLayout);
-            auto* gl = static_cast<QGridLayout*>(grid->layout());
-            gl->setContentsMargins(0, 0, 0, 0);
-            gl->setSpacing(2);
-            columnLayout->addWidget(grid);
-            selections->addWidget(column, 1);
-        };
-        addSelectionGrid(tr("RX"), m_portARxBtnGrid, m_portARxHeading);
-        addSelectionGrid(tr("TX"), m_portATxBtnGrid, m_portATxHeading);
-        pv->addLayout(selections);
-
-        // AUTO button
-        m_portAAutoBtn = new QPushButton("AUTO");
-        m_portAAutoBtn->setAccessibleName(tr("Port A automatic antenna selection"));
-        m_portAAutoBtn->setCheckable(true);
-        m_portAAutoBtn->setStyleSheet(QString(kButtonBase) + kGreenActive);
-        pv->addWidget(m_portAAutoBtn);
-    }
-    vbox->addWidget(m_portASection);
-
-    // Separator
-    auto* sep = new QWidget;
-    sep->setFixedHeight(1);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(sep, "background: {{color.background.1}};");
-    vbox->addWidget(sep);
-
-    // ── Port B section ──────────────────────────────────────────────────────
-    m_portBSection = new QWidget;
-    m_portBSection->setAccessibleName(tr("Antenna Genius Port B"));
-    {
-        auto* pv = new QVBoxLayout(m_portBSection);
-        pv->setContentsMargins(0, 2, 0, 2);
-        pv->setSpacing(2);
-
-        auto* hdr = new QHBoxLayout;
-        hdr->setSpacing(4);
-        auto* portLabel = new QLabel("Port B");
-        portLabel->setStyleSheet(kLabelStyle);
-        hdr->addWidget(portLabel);
-
-        m_portBBandLabel = new QLabel("—");
-        m_portBBandLabel->setAccessibleName(tr("Port B band"));
-        m_portBBandLabel->setStyleSheet(kValueStyle);
-        hdr->addWidget(m_portBBandLabel);
-
-        hdr->addStretch();
-
-        m_portBAntLabel = new QLabel("—");
-        m_portBAntLabel->setAccessibleName(tr("Port B antenna selection"));
-        m_portBAntLabel->setObjectName(QStringLiteral("agPortBAntennaStatus"));
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_portBAntLabel, "color: {{color.accent.success}}; font-size: 11px; font-weight: bold;");
-        m_portBAntLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        m_portBAntLabel->setMinimumWidth(0);
-        hdr->addWidget(m_portBAntLabel, 1);
-
-        pv->addLayout(hdr);
-
-        auto* selections = new QHBoxLayout;
-        selections->setContentsMargins(0, 0, 0, 0);
-        selections->setSpacing(4);
-        auto addSelectionGrid = [&](const QString& direction, QWidget*& grid, QLabel*& heading) {
-            auto* column = new QWidget;
-            auto* columnLayout = new QVBoxLayout(column);
-            columnLayout->setContentsMargins(0, 0, 0, 0);
-            columnLayout->setSpacing(1);
-            heading = new QLabel(direction);
-            ThemeManager::instance().applyStyleSheet(
-                heading, "color: {{color.text.label}}; font-size: 10px; font-weight: bold;");
-            heading->setAlignment(Qt::AlignCenter);
-            columnLayout->addWidget(heading);
-            grid = new QWidget;
-            grid->setLayout(new QGridLayout);
-            auto* gl = static_cast<QGridLayout*>(grid->layout());
-            gl->setContentsMargins(0, 0, 0, 0);
-            gl->setSpacing(2);
-            columnLayout->addWidget(grid);
-            selections->addWidget(column, 1);
-        };
-        addSelectionGrid(tr("RX"), m_portBRxBtnGrid, m_portBRxHeading);
-        addSelectionGrid(tr("TX"), m_portBTxBtnGrid, m_portBTxHeading);
-        pv->addLayout(selections);
-
-        m_portBAutoBtn = new QPushButton("AUTO");
-        m_portBAutoBtn->setAccessibleName(tr("Port B automatic antenna selection"));
-        m_portBAutoBtn->setCheckable(true);
-        m_portBAutoBtn->setStyleSheet(QString(kButtonBase) + kGreenActive);
-        pv->addWidget(m_portBAutoBtn);
-    }
-    vbox->addWidget(m_portBSection);
-
-    vbox->addStretch(1);
-    m_sourceLabel = new QLabel(QStringLiteral("● OFFLINE"), this);
-    m_sourceLabel->setObjectName(QStringLiteral("agConnectionSource"));
-    m_sourceLabel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    vbox->addWidget(m_sourceLabel, 0, Qt::AlignRight);
     setConnectionSource(false);
-    applyAntennaSelectionMode();
-
-    outer->addWidget(body);
-
-    // ── Connect button logic (wired in setModel) ────────────────────────────
-    connect(m_connectBtn, &QPushButton::clicked, this, [this]() {
-        if (!m_model) return;
-        if (m_model->isConnected()) {
-            m_model->disconnectFromDevice();
-        } else {
-            int idx = m_deviceCombo->currentIndex();
-            auto devices = m_model->discoveredDevices();
-            if (idx >= 0 && idx < devices.size()) {
-                attemptDirectConnection(devices[idx], true);
-            } else {
-                // No discovered device selected — try manual IP.
-                tryManualConnect();
-            }
-        }
-    });
-
-    // Manual IP: pressing Enter triggers connect.
-    connect(m_manualIpEdit, &QLineEdit::returnPressed, this, [this]() {
-        tryManualConnect();
-    });
-
-    // Port A AUTO toggle
-    connect(m_portAAutoBtn, &QPushButton::toggled, this, [this](bool on) {
-        if (!m_updatingFromModel && m_model && m_model->isConnected())
-            m_model->setAutoMode(1, on);
-    });
-
-    // Port B AUTO toggle
-    connect(m_portBAutoBtn, &QPushButton::toggled, this, [this](bool on) {
-        if (!m_updatingFromModel && m_model && m_model->isConnected())
-            m_model->setAutoMode(2, on);
-    });
-
+    showOffline();
+    refreshPortHeader(1);
+    refreshPortHeader(2);
 }
 
-
-void AntennaGeniusApplet::tryManualConnect()
+void AntennaGeniusApplet::showOffline()
 {
-    if (!m_model || m_model->isConnected()) return;
-    QString ip = m_manualIpEdit->text().trimmed();
-    if (ip.isEmpty()) return;
-    AppSettings::instance().setValue("AG_ManualIp", ip);
-    const int configuredPort = AppSettings::instance().value("AG_ManualPort", "9007").toInt();
-    AgDeviceInfo info;
-    info.host = ip;
-    info.ip = QHostAddress(ip);
-    info.port = static_cast<quint16>(configuredPort > 0 && configuredPort <= 65535
-        ? configuredPort : 9007);
-    info.name = ip;
-    info.serial = QString("manual-%1").arg(ip);
-    attemptDirectConnection(info, true);
+    setConnectionStatus(tr("Not connected. Connect it in Radio Setup, on the Peripherals page."),
+                        "color.text.label");
 }
 
-void AntennaGeniusApplet::attemptDirectConnection(const AgDeviceInfo& info, bool force)
+void AntennaGeniusApplet::showConnected(bool announce)
 {
-    if (m_model && (force || (!m_model->isConnected() && !m_model->isConnecting()
-                              && !m_model->isAuthBlockedFor(info)))) {
-        if (force) {
-            m_model->resetAuthBudgetFor(info);
-        }
-        m_model->connectToDevice(info);
+    if (!m_initializationWarning.isEmpty()) {
+        setConnectionStatus(m_initializationWarning, "color.accent.warning", announce);
+        return;
     }
+    const auto antennas = m_model->antennas();
+    if (!antennas.isEmpty() && std::none_of(antennas.cbegin(), antennas.cend(), hasUsableBand)) {
+        setConnectionStatus(tr("No antenna has any bands. Set them with the gear above."),
+                            "color.accent.warning", announce);
+        return;
+    }
+    // Spoken, not shown: the DIRECT indicator already says it.
+    setConnectionStatus(tr("Connected — %1 v%2")
+        .arg(m_model->connectedDevice().name, m_model->connectedDevice().version),
+        nullptr, announce);
 }
 
 void AntennaGeniusApplet::setConnectionSource(bool connected)
@@ -386,8 +293,13 @@ void AntennaGeniusApplet::setConnectionSource(bool connected)
                 connected ? Source::Direct : Source::Offline)));
 }
 
-void AntennaGeniusApplet::setConnectionStatus(const QString& text, bool announce)
+void AntennaGeniusApplet::setConnectionStatus(const QString& text, const char* colorToken,
+                                              bool announce)
 {
+    m_statusLabel->setVisible(colorToken != nullptr);
+    if (colorToken) {
+        applyStyleIfChanged(m_statusLabel, statusStyle(colorToken));
+    }
     if (m_statusLabel->text() == text) {
         return;
     }
@@ -403,7 +315,8 @@ void AntennaGeniusApplet::setConnectionStatus(const QString& text, bool announce
 void AntennaGeniusApplet::announceStatus(const QString& text)
 {
     if (!text.isEmpty() && QAccessible::isActive()) {
-        QAccessibleAnnouncementEvent event(m_statusLabel, text);
+        // From the applet: the status label is hidden while all is well.
+        QAccessibleAnnouncementEvent event(this, text);
         event.setPoliteness(QAccessible::AnnouncementPoliteness::Polite);
         QAccessible::updateAccessibility(&event);
     }
@@ -421,79 +334,52 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model, Discovery discover
     }
     applyAntennaSelectionMode();
 
-    // Device discovery
+    // Connect to the first Antenna Genius discovered. A ShackSwitch is not one;
+    // its own applet handles it.
     connect(m_model, &AntennaGeniusModel::deviceDiscovered, this,
             [this](const AgDeviceInfo& info) {
-        // Add to combo if not already present.
-        for (int i = 0; i < m_deviceCombo->count(); ++i) {
-            if (m_deviceCombo->itemData(i).toString() == info.serial)
-                return;  // already listed
-        }
-        QString label = QString("%1 (%2)").arg(info.name, info.ip.toString());
-        m_deviceCombo->addItem(label, info.serial);
-        if (!m_model->isConnected()) {
-            setConnectionStatus(tr("Device found"));
-        }
-
-        // Auto-connect to first discovered device — but not ShackSwitch (handled by SS applet).
-        if (!AntennaGeniusModel::isShackSwitch(info) && !m_model->isConnected() && m_deviceCombo->count() == 1
+        if (AntennaGeniusModel::isShackSwitch(info) || m_seenSerials.contains(info.serial)) return;
+        m_seenSerials.insert(info.serial);
+        if (m_seenSerials.size() == 1
+            && !m_model->isConnected() && !m_model->isConnecting()
+            && !m_model->isAuthBlockedFor(info)
             && PeripheralSettings::autoConnect(QStringLiteral("ag"))) {
-            attemptDirectConnection(info);
+            m_model->connectToDevice(info);
         }
     });
 
-    // Connection state
     connect(m_model, &AntennaGeniusModel::connected, this, [this]() {
         m_initializationWarning.clear();
         ++m_selectionRefusalGeneration;
         setConnectionSource(!AntennaGeniusModel::isShackSwitch(m_model->connectedDevice()));
-        m_connectBtn->setText("Disconnect");
-        m_connectBtn->setAccessibleDescription(tr("Connected. Activate to disconnect."));
-        setConnectionStatus(tr("Connected — %1 v%2")
-            .arg(m_model->connectedDevice().name,
-                 m_model->connectedDevice().version), true);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_statusLabel, "color: {{color.accent}}; font-size: 10px;");
-        // Port B visibility is set by the deviceInfoChanged handler below,
-        // which fires after either info get parses or a beacon arrives.
+        showConnected(true);
+        updatePortDisplay(1);
+        updatePortDisplay(2);
     });
 
-    // Set Port B visibility once authoritative radioPorts is known --
-    // either from the info get response (manual-IP path) or a UDP beacon.
-    connect(m_model, &AntennaGeniusModel::deviceInfoChanged, this, [this]() {
-        m_portBSection->setVisible(m_model->connectedDevice().radioPorts >= 2);
-    });
+    // The port count arrives after the connection, from `info get` or a beacon.
+    connect(m_model, &AntennaGeniusModel::deviceInfoChanged,
+            this, &AntennaGeniusApplet::applyAntennaSelectionMode);
 
     connect(m_model, &AntennaGeniusModel::disconnected, this, [this]() {
         m_initializationWarning.clear();
         ++m_selectionRefusalGeneration;
         setConnectionSource(false);
-        m_connectBtn->setText("Connect");
-        m_connectBtn->setAccessibleDescription(tr("Disconnected. Activate to connect."));
-        setConnectionStatus(tr("Disconnected"), true);
-        m_statusLabel->setStyleSheet("color: #606878; font-size: 10px;");
-        // Remove antenna button widgets from the grid and clear the lists so the
-        // display and the model are consistent while disconnected.
-        auto clearGrid = [](QWidget* gridWidget, QList<QPushButton*>& btns) {
-            auto* gl = static_cast<QGridLayout*>(gridWidget->layout());
-            while (gl->count() > 0) {
-                auto* item = gl->takeAt(0);
-                delete item->widget();
-                delete item;
-            }
-            btns.clear();
-        };
-        clearGrid(m_portARxBtnGrid, m_portARxBtns);
-        clearGrid(m_portATxBtnGrid, m_portATxBtns);
-        clearGrid(m_portBRxBtnGrid, m_portBRxBtns);
-        clearGrid(m_portBTxBtnGrid, m_portBTxBtns);
+        showOffline();
+        if (!AntennaGeniusModel::isShackSwitch(m_model->connectedDevice())) {
+            announceStatus(tr("Disconnected"));
+        }
+        // The rows belong to the device that went away.
+        clearRows();
+        refreshPortHeader(1);
+        refreshPortHeader(2);
     });
 
     connect(m_model, &AntennaGeniusModel::connectionError, this,
             [this](const QString& msg) {
         ++m_selectionRefusalGeneration;
         setConnectionSource(false);
-        setConnectionStatus(tr("Error: %1").arg(msg), true);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_statusLabel, "color: {{color.accent.danger}}; font-size: 10px;");
+        setConnectionStatus(tr("Error: %1").arg(msg), "color.accent.danger", true);
     });
 
     connect(m_model, &AntennaGeniusModel::initializationWarning, this,
@@ -501,16 +387,7 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model, Discovery discover
         if (!m_model->isConnected()) return;
         m_initializationWarning = msg;
         ++m_selectionRefusalGeneration;
-        if (msg.isEmpty()) {
-            setConnectionStatus(tr("Connected — %1 v%2")
-                .arg(m_model->connectedDevice().name, m_model->connectedDevice().version));
-            ThemeManager::instance().applyStyleSheet(
-                m_statusLabel, "color: {{color.accent}}; font-size: 10px;");
-        } else {
-            setConnectionStatus(msg, true);
-            ThemeManager::instance().applyStyleSheet(
-                m_statusLabel, "color: {{color.accent.warning}}; font-size: 10px;");
-        }
+        showConnected(!msg.isEmpty());
     });
 
     connect(m_model, &AntennaGeniusModel::antennaSelectionRefused, this,
@@ -520,29 +397,21 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model, Discovery discover
             || AntennaGeniusModel::isShackSwitch(m_model->connectedDevice()))
             return;
         const quint64 generation = ++m_selectionRefusalGeneration;
-        setConnectionStatus(msg);
-        ThemeManager::instance().applyStyleSheet(
-            m_statusLabel, "color: {{color.accent.warning}}; font-size: 10px;");
-        // A label text change is not announced, so a screen-reader user who
-        // clicked would hear nothing; announce the refusal politely, as the
-        // status-bar notice does (StatusBarMessageOverlay).
+        setConnectionStatus(msg, "color.accent.warning");
+        // Announced on every refusal, also when the message is still showing.
         announceStatus(msg);
-        QTimer::singleShot(kSelectionRefusalMessageMs, this, [this, msg, generation] {
-            if (generation != m_selectionRefusalGeneration
-                || !m_model || !m_model->isConnected() || m_statusLabel->text() != msg)
-                return;
-            if (m_initializationWarning.isEmpty()) {
-                setConnectionStatus(tr("Connected — %1 v%2")
-                    .arg(m_model->connectedDevice().name,
-                         m_model->connectedDevice().version));
-                ThemeManager::instance().applyStyleSheet(
-                    m_statusLabel, "color: {{color.accent}}; font-size: 10px;");
-            } else {
-                setConnectionStatus(m_initializationWarning);
-                ThemeManager::instance().applyStyleSheet(
-                    m_statusLabel, "color: {{color.accent.warning}}; font-size: 10px;");
+        QTimer::singleShot(kSelectionRefusalMessageMs, this, [this, generation] {
+            if (generation == m_selectionRefusalGeneration && m_model
+                && m_model->isConnected()) {
+                showConnected(false);
             }
         });
+    });
+
+    // The text colour on Port B's fill is chosen per theme.
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this]() {
+        updatePortDisplay(1);
+        updatePortDisplay(2);
     });
 
     // Antenna list loaded → rebuild button grids.
@@ -561,6 +430,11 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model, Discovery discover
         updatePortDisplay(1, true);
         updatePortDisplay(2, true);
     });
+
+    if (m_model->isConnected()) {
+        showConnected(false);
+        rebuildAntennaButtons();
+    }
 
     // Start listening for devices.
     setConnectionSource(m_model->isConnected()
@@ -582,7 +456,7 @@ bool AntennaGeniusApplet::selectAntennaFromShortcut(int portId, int antennaId)
     if (!hasShortcutPort(portId)) {
         return false;
     }
-    const auto& buttons = portId == 1 ? m_portARxBtns : m_portBRxBtns;
+    const auto& buttons = port(portId).rxButtons;
     const auto antennas = m_model->antennas();
     for (qsizetype i = 0; i < buttons.size() && i < antennas.size(); ++i) {
         if (antennas[i].id == antennaId) {
@@ -604,7 +478,7 @@ bool AntennaGeniusApplet::cycleAntennaFromShortcut(int portId)
     if (!hasShortcutPort(portId)) {
         return false;
     }
-    const auto& buttons = portId == 1 ? m_portARxBtns : m_portBRxBtns;
+    const auto& buttons = port(portId).rxButtons;
     const auto current = std::find_if(buttons.cbegin(), buttons.cend(),
         [](const QPushButton* button) { return button->isChecked(); });
     const auto start = current == buttons.cend() ? buttons.cbegin() : current + 1;
@@ -628,7 +502,7 @@ bool AntennaGeniusApplet::toggleAutoFromShortcut(int portId)
         return false;
     }
     const AgPortStatus status = portId == 1 ? m_model->portA() : m_model->portB();
-    auto* button = portId == 1 ? m_portAAutoBtn : m_portBAutoBtn;
+    auto* button = port(portId).autoButton;
     if (status.transmitting || !button || !button->isEnabled()) {
         return false;
     }
@@ -636,123 +510,233 @@ bool AntennaGeniusApplet::toggleAutoFromShortcut(int portId)
     return true;
 }
 
+void AntennaGeniusApplet::clearRows()
+{
+    while (QLayoutItem* item = m_rows->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    m_nameLabels.clear();
+    for (PortUi& ui : m_ports) {
+        ui.cells.clear();
+        ui.rxButtons.clear();
+        ui.txButtons.clear();
+    }
+}
+
 void AntennaGeniusApplet::rebuildAntennaButtons()
 {
     if (!m_model) return;
 
-    auto antennas = m_model->antennas();
-    // Don't wipe the existing buttons if the model hasn't loaded the list yet —
-    // that would leave the grid blank until the response arrives.
+    const auto antennas = m_model->antennas();
+    // Don't wipe the existing rows if the model hasn't loaded the list yet —
+    // that would leave the applet blank until the response arrives.
     if (antennas.isEmpty()) return;
 
-    // Helper: build a grid of antenna buttons for a given port.
-    auto buildGrid = [&](QWidget* gridWidget, QList<QPushButton*>& btns,
-                         int portId, bool transmit) {
-        // Remove old buttons.
-        auto* gl = static_cast<QGridLayout*>(gridWidget->layout());
-        while (gl->count() > 0) {
-            auto* item = gl->takeAt(0);
-            delete item->widget();
-            delete item;
-        }
-        btns.clear();
+    clearRows();
 
-        // The default RX selector retains the original four-column layout;
-        // split selectors use two columns each.
-        int col = 0, row = 0;
-        const int columnCount = !transmit && !m_splitRxTxCheck->isChecked() ? 4 : 2;
-        for (const auto& ant : antennas) {
-            auto* btn = new QPushButton(ant.name);
-            btn->setCheckable(true);
-            btn->setStyleSheet(QString(kButtonBase) + kBlueActive);
-            const QString direction = transmit ? tr("transmit") : tr("receive");
-            btn->setAccessibleName(tr("%1 %2 antenna %3")
-                .arg(portId == 1 ? tr("Port A") : tr("Port B"), direction, ant.name));
-            btn->setToolTip(tr("%1 antenna %2: %3")
-                .arg(transmit ? tr("TX") : tr("RX"))
-                .arg(ant.id).arg(ant.name));
-            btn->setObjectName(QString("agPort%1%2Antenna%3")
-                .arg(portId).arg(transmit ? QStringLiteral("Tx") : QStringLiteral("Rx"))
-                .arg(ant.id));
-            btn->setFixedHeight(24);
-            btn->setMinimumWidth(0);
-            btn->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    const auto addButton = [this](const AgAntennaInfo& ant, int portId, bool transmit) {
+        auto* btn = new AgPortButton;
+        btn->setCheckable(true);
+        btn->setFixedHeight(kRowHeight);
+        const QString direction = transmit ? tr("transmit") : tr("receive");
+        btn->setAccessibleName(tr("%1 %2 antenna %3")
+            .arg(portId == 1 ? tr("Port A") : tr("Port B"), direction, ant.name));
+        btn->setObjectName(QString("agPort%1%2Antenna%3")
+            .arg(portId).arg(transmit ? QStringLiteral("Tx") : QStringLiteral("Rx"))
+            .arg(ant.id));
 
-            int antId = ant.id;
-            connect(btn, &QPushButton::clicked, this, [this, portId, antId, transmit]() {
-                if (!m_model || !m_model->isConnected() || m_updatingFromModel)
-                    return;
-                const auto& ps = (portId == 1) ? m_model->portA() : m_model->portB();
-                if (!m_splitRxTxCheck->isChecked()) {
-                    if (ps.rxAntenna == antId) {
-                        m_model->selectAntenna(portId, 0);
-                    } else {
-                        m_model->selectAntenna(portId, antId);
-                    }
-                    updatePortDisplay(1);
-                    updatePortDisplay(2);
-                    return;
-                }
-
+        const int antId = ant.id;
+        connect(btn, &QPushButton::clicked, this, [this, portId, antId, transmit]() {
+            if (!m_model || !m_model->isConnected() || m_updatingFromModel)
+                return;
+            const auto ps = (portId == 1) ? m_model->portA() : m_model->portB();
+            if (!m_splitRxTxCheck->isChecked()) {
+                m_model->selectAntenna(portId, ps.rxAntenna == antId ? 0 : antId);
+            } else {
                 const int selected = transmit ? ps.txAntenna : ps.rxAntenna;
                 const int next = selected == antId ? 0 : antId;
                 transmit ? m_model->selectTxAntenna(portId, next)
                          : m_model->selectRxAntenna(portId, next);
-                updatePortDisplay(1);
-                updatePortDisplay(2);
-            });
-
-            gl->addWidget(btn, row, col);
-            btns.append(btn);
-
-            if (++col >= columnCount) { col = 0; ++row; }
-        }
+            }
+            updatePortDisplay(1);
+            updatePortDisplay(2);
+        });
+        return btn;
     };
 
-    buildGrid(m_portARxBtnGrid, m_portARxBtns, 1, false);
-    buildGrid(m_portATxBtnGrid, m_portATxBtns, 1, true);
-    buildGrid(m_portBRxBtnGrid, m_portBRxBtns, 2, false);
-    buildGrid(m_portBTxBtnGrid, m_portBTxBtns, 2, true);
+    const auto addCell = [&](const AgAntennaInfo& ant, int portId, int row, int column) {
+        PortUi& ui = port(portId);
+        auto* cell = new QWidget;
+        auto* halves = new QHBoxLayout(cell);
+        halves->setContentsMargins(0, 0, 0, 0);
+        halves->setSpacing(0);
+        AgPortButton* rx = addButton(ant, portId, false);
+        AgPortButton* tx = addButton(ant, portId, true);
+        halves->addWidget(rx);
+        halves->addWidget(tx);
+        ui.cells.append(cell);
+        ui.rxButtons.append(rx);
+        ui.txButtons.append(tx);
+        m_rows->addWidget(cell, row, column);
+    };
+
+    // Created left to right, so Tab follows the row.
+    for (int row = 0; row < antennas.size(); ++row) {
+        const auto& ant = antennas[row];
+        addCell(ant, 1, row, 0);
+        auto* name = new AgAntennaLabel(ant.name);
+        name->setObjectName(QStringLiteral("agAntennaName%1").arg(ant.id));
+        name->setFixedHeight(kRowHeight);
+        name->setToolTip(tr("Antenna %1: %2").arg(ant.id).arg(ant.name));
+        m_nameLabels.append(name);
+        m_rows->addWidget(name, row, 1);
+        addCell(ant, 2, row, 2);
+    }
     applyAntennaSelectionMode();
 
     // Refresh display with current port state.
     updatePortDisplay(1);
     updatePortDisplay(2);
+    if (m_model->isConnected()) {
+        showConnected(false);
+    }
 }
 
 void AntennaGeniusApplet::applyAntennaSelectionMode()
 {
-    const bool split = m_splitRxTxCheck && m_splitRxTxCheck->isChecked();
-    const QString rxHeading = split ? tr("RX") : tr("RX + TX");
-    if (m_portARxHeading) m_portARxHeading->setText(rxHeading);
-    if (m_portBRxHeading) m_portBRxHeading->setText(rxHeading);
-    if (m_portATxBtnGrid) m_portATxBtnGrid->parentWidget()->setVisible(split);
-    if (m_portBTxBtnGrid) m_portBTxBtnGrid->parentWidget()->setVisible(split);
-    if (m_portATxHeading) m_portATxHeading->setText(tr("TX"));
-    if (m_portBTxHeading) m_portBTxHeading->setText(tr("TX"));
+    const bool split = m_splitRxTxCheck->isChecked();
+    const bool twoPorts = !m_model || !m_model->isConnected()
+        || m_model->connectedDevice().radioPorts >= 2;
+    for (int portId = 1; portId <= 2; ++portId) {
+        PortUi& ui = port(portId);
+        const bool present = portId == 1 || twoPorts;
+        ui.header->setVisible(present);
+        for (AgPortButton* rx : ui.rxButtons) {
+            rx->setText(split ? tr("RX") : portId == 1 ? tr("A") : tr("B"));
+            rx->setFixedWidth(split ? kSplitHalfWidth : kPortButtonWidth);
+        }
+        for (AgPortButton* tx : ui.txButtons) {
+            tx->setText(tr("TX"));
+            tx->setFixedWidth(kSplitHalfWidth);
+            tx->setVisible(split);
+        }
+    }
+    refreshRowVisibility();
+}
 
-    auto setColumnCount = [](QWidget* grid, int columnCount) {
-        if (!grid) return;
-        auto* layout = static_cast<QGridLayout*>(grid->layout());
-        QList<QWidget*> buttons;
-        while (layout->count() > 0) {
-            auto* item = layout->takeAt(0);
-            if (item->widget())
-                buttons.append(item->widget());
-            delete item;
+// An antenna with no TX or RX band is not set up, so its row is hidden, unless
+// a port is on it: the operator must be able to see and clear that.
+void AntennaGeniusApplet::refreshRowVisibility()
+{
+    if (!m_model) return;
+    const auto antennas = m_model->antennas();
+    const AgPortStatus a = m_model->portA();
+    const AgPortStatus b = m_model->portB();
+    const bool twoPorts = !port(2).header->isHidden();
+    for (int i = 0; i < m_nameLabels.size() && i < antennas.size(); ++i) {
+        const int id = antennas[i].id;
+        const bool shown = hasBands(antennas[i])
+            || a.rxAntenna == id || a.txAntenna == id
+            || b.rxAntenna == id || b.txAntenna == id;
+        m_nameLabels[i]->setVisible(shown);
+        port(1).cells[i]->setVisible(shown);
+        port(2).cells[i]->setVisible(shown && twoPorts);
+    }
+}
+
+void AntennaGeniusApplet::refreshPortHeader(int portId, bool announceChanges)
+{
+    PortUi& ui = port(portId);
+    const bool connected = m_model && m_model->isConnected();
+    const AgPortStatus ps = !connected ? AgPortStatus{}
+        : portId == 1 ? m_model->portA() : m_model->portB();
+    const QString name = portId == 1 ? tr("Port A") : tr("Port B");
+
+    // Effective band: AG-reported or radio-frequency-derived.
+    const int band = connected ? m_model->effectiveBand(portId) : 0;
+    const QString bandName = connected ? m_model->bandName(band) : QStringLiteral("—");
+    const bool bandChanged = ui.bandLabel->accessibleDescription() != bandName;
+    ui.bandLabel->setAccessibleDescription(bandName);
+
+    QString antennaText = QStringLiteral("—");
+    if (connected) {
+        const QString rxName = m_model->antennaName(ps.rxAntenna);
+        antennaText = ps.rxAntenna == ps.txAntenna
+            ? rxName
+            : tr("RX:%1  TX:%2").arg(rxName, m_model->antennaName(ps.txAntenna));
+        if (ps.inhibited) {
+            antennaText += QStringLiteral(" [INHIBIT]");
         }
-        int row = 0;
-        int column = 0;
-        for (auto* button : buttons) {
-            layout->addWidget(button, row, column);
-            if (++column >= columnCount) {
-                column = 0;
-                ++row;
-            }
+    }
+    const bool antennaChanged = ui.header->accessibleDescription() != antennaText;
+    ui.header->setAccessibleDescription(antennaText);
+
+    // The band tile carries the port's state: red on transmit, amber if blocked.
+    QString bandText = QStringLiteral("%1  %2")
+        .arg(portId == 1 ? tr("A") : tr("B"), bandName);
+    QString bandTip = tr("%1 antenna: %2").arg(name, antennaText);
+    QString token = QStringLiteral("color.text.primary");
+    if (ps.transmitting) {
+        token = QStringLiteral("color.accent.danger");
+        bandText += QStringLiteral("  ") + tr("TX");
+    } else if (ps.inhibited) {
+        token = QStringLiteral("color.accent.warning");
+        bandText += QStringLiteral("  ") + tr("INHIBIT");
+        // Only bands the device reported: Port A's shown band can be inferred
+        // from the radio, which says nothing about why the device inhibits.
+        const int otherBand = (portId == 1 ? m_model->portB() : m_model->portA()).band;
+        bandTip = ps.band > 0 && ps.band == otherBand
+            ? tr("%1 cannot transmit: both ports are on %2").arg(name, bandName)
+            : tr("The Antenna Genius is keeping %1 from transmitting").arg(name);
+    }
+    ui.bandLabel->setText(bandText);
+    ui.bandLabel->setToolTip(bandTip);
+    applyStyleIfChanged(ui.bandLabel, QStringLiteral(
+        "QLabel { background: {{color.background.1}}; "
+        "border: 1px solid {{color.toggle.border}}; border-radius: 3px; "
+        "font-size: 11px; font-weight: bold; color: {{%1}}; }").arg(token));
+
+    // The port's band source, and whether the device detects it.
+    {
+        QSignalBlocker b(ui.autoButton);
+        applyStyleIfChanged(ui.autoButton, QStringLiteral(
+            "QPushButton { background: {{color.toggle.background}}; "
+            "border: 1px solid {{color.toggle.border}}; border-radius: 3px; padding: 2px; "
+            "font-size: 10px; font-weight: bold; color: {{color.toggle.foreground}}; }"
+            "QPushButton:hover { background: {{color.background.2}}; }"
+            "QPushButton:checked { background: {{%1}}; "
+            "border-color: {{color.toggle.%2.border.checked}}; color: {{%3}}; }"
+            "QPushButton:disabled { color: {{color.toggle.foreground.disabled}}; }")
+                .arg(fillToken(portId), portTribe(portId), onFillToken(this, portId)));
+        ui.autoButton->setChecked(connected && ps.autoMode);
+        ui.autoButton->setEnabled(connected);
+        const bool named = connected && !ps.source.isEmpty()
+            && ps.source != QLatin1String("AUTO") && ps.source != QLatin1String("MANUAL");
+        const bool automatic = !connected || ps.autoMode;
+        ui.autoButton->setText(!named ? (automatic ? tr("AUTO") : tr("MANUAL"))
+            : automatic ? QStringLiteral("%1 · %2").arg(ps.source, tr("AUTO")) : ps.source);
+        QString tip = !connected ? tr("Connect the Antenna Genius to change this.")
+            : ps.autoMode ? tr("Band source detection is on. Click to turn it off.")
+                          : tr("Band source detection is off. Click to turn it on.");
+        if (named) {
+            tip = tr("%1 takes its band from %2. %3").arg(name, ps.source, tip);
         }
-    };
-    setColumnCount(m_portARxBtnGrid, split ? 2 : 4);
-    setColumnCount(m_portBRxBtnGrid, split ? 2 : 4);
+        ui.autoButton->setToolTip(tip);
+        ui.autoButton->setAccessibleDescription(tip);
+    }
+
+    if (announceChanges && connected && ui.bandLabel->isVisible()
+        && !AntennaGeniusModel::isShackSwitch(m_model->connectedDevice())) {
+        QStringList changes;
+        if (bandChanged) {
+            changes.append(tr("%1 band: %2").arg(name, bandName));
+        }
+        if (antennaChanged) {
+            changes.append(tr("%1 antenna: %2").arg(name, antennaText));
+        }
+        announceStatus(changes.join(QStringLiteral(". ")));
+    }
 }
 
 void AntennaGeniusApplet::updatePortDisplay(int portId, bool announceChanges)
@@ -761,57 +745,21 @@ void AntennaGeniusApplet::updatePortDisplay(int portId, bool announceChanges)
 
     m_updatingFromModel = true;
 
-    const auto& ps = (portId == 1) ? m_model->portA() : m_model->portB();
-    auto& bandLabel = (portId == 1) ? m_portABandLabel : m_portBBandLabel;
-    auto& antLabel  = (portId == 1) ? m_portAAntLabel  : m_portBAntLabel;
-    auto& rxBtns    = (portId == 1) ? m_portARxBtns    : m_portBRxBtns;
-    auto& txBtns    = (portId == 1) ? m_portATxBtns    : m_portBTxBtns;
-    auto* autoBtn   = (portId == 1) ? m_portAAutoBtn    : m_portBAutoBtn;
-
-    // Effective band: AG-reported or radio-frequency-derived.
-    int band = m_model->effectiveBand(portId);
-
-    // Band name
-    const QString bandName = m_model->bandName(band);
-    const bool bandChanged = bandLabel->text() != bandName;
-    if (bandChanged) {
-        bandLabel->setText(bandName);
-        bandLabel->setAccessibleDescription(bandName);
-    }
-
-    // Active antenna name
-    const QString rxName = m_model->antennaName(ps.rxAntenna);
-    const QString txName = m_model->antennaName(ps.txAntenna);
-    QString antennaText = ps.rxAntenna == ps.txAntenna
-        ? rxName
-        : tr("RX:%1  TX:%2").arg(rxName, txName);
-    if (ps.inhibited) {
-        antennaText += QStringLiteral(" [INHIBIT]");
-    }
-    const bool antennaChanged = antLabel->text() != antennaText;
-    if (antennaChanged) {
-        antLabel->setText(antennaText);
-        antLabel->setAccessibleDescription(antennaText);
-    }
-
-    // TX indicator — highlight antenna label red when transmitting.
-    if (ps.transmitting) {
-        AetherSDR::ThemeManager::instance().applyStyleSheet(antLabel, "color: {{color.accent.danger}}; font-size: 11px; font-weight: bold;");
-    } else {
-        AetherSDR::ThemeManager::instance().applyStyleSheet(antLabel, "color: {{color.accent.success}}; font-size: 11px; font-weight: bold;");
-    }
-
-    // Get the other port's selected antenna so we can block duplicates.
-    const auto& otherPs = (portId == 1) ? m_model->portB() : m_model->portA();
+    const AgPortStatus ps = (portId == 1) ? m_model->portA() : m_model->portB();
+    const AgPortStatus otherPs = (portId == 1) ? m_model->portB() : m_model->portA();
+    // The other port's antennas are blocked here.
     const QSet<int> otherPortAntennas{otherPs.rxAntenna, otherPs.txAntenna};
+    const int band = m_model->effectiveBand(portId);
+    const bool split = m_splitRxTxCheck->isChecked();
+    const auto antennas = m_model->antennas();
+    PortUi& ui = port(portId);
 
-    // Highlight buttons and colour-code each direction by its permission.
-    auto antennas = m_model->antennas();
-    auto updateButtons = [&](QList<QPushButton*>& btns, bool transmit) {
+    const auto updateButtons = [&](const QList<AgPortButton*>& btns, bool transmit) {
         for (int i = 0; i < btns.size() && i < antennas.size(); ++i) {
-            QSignalBlocker b(btns[i]);
+            AgPortButton* const btn = btns[i];
+            QSignalBlocker b(btn);
             const int antId = antennas[i].id;
-            const bool split = m_splitRxTxCheck->isChecked();
+            const QString& name = antennas[i].name;
             const bool isActive = split
                 ? antId == (transmit ? ps.txAntenna : ps.rxAntenna)
                 : ps.rxAntenna == antId;
@@ -819,103 +767,117 @@ void AntennaGeniusApplet::updatePortDisplay(int portId, bool announceChanges)
             const bool canRx = m_model->canRxOnBand(antId, band);
             const bool permitted = split ? (transmit ? canTx : canRx) : canRx;
 
-            // Antenna in use by the other port — disable, dim, and force unchecked.
+            // Antenna in use by the other port — disable and dim.
             const bool inUseByOther = antId > 0 && otherPortAntennas.contains(antId);
             // An active but newly disallowed antenna remains selectable so the
             // operator can clear it, while new invalid selections are blocked.
             const bool unknownBandTx = split && transmit && band <= 0;
-            const bool enabled = (isActive || !inUseByOther)
+            // Disabled without bands, so the shortcuts skip a hidden row too.
+            const bool enabled = (isActive || (!inUseByOther && hasBands(antennas[i])))
                 && (!split || isActive || (!unknownBandTx && (band <= 0 || permitted)));
-            btns[i]->setEnabled(enabled);
-            btns[i]->setChecked(isActive);
-            btns[i]->setAccessibleDescription(QString());
+            btn->setEnabled(enabled);
+            btn->setChecked(isActive);
 
+            const QString direction = transmit ? tr("TX") : tr("RX");
+            QString tribe = portTribe(portId);
+            QString tip;
+            bool dimmed = false;
             if (inUseByOther) {
-                AetherSDR::ThemeManager::instance().applyStyleSheet(btns[i], "QPushButton { background: #101820; border: 1px solid #182028; "
-                    "border-radius: 3px; padding: 2px 2px; font-size: 10px; color: {{color.background.2}}; }"
-                    "QPushButton:checked { background: #202830; color: #606878; "
-                    "border: 1px solid #303848; }");
-                const QString otherLabel = (portId == 1) ? tr("Port B") : tr("Port A");
-                btns[i]->setToolTip(tr("%1 — in use by %2")
-                    .arg(antennas[i].name, otherLabel));
-                btns[i]->setAccessibleDescription(btns[i]->toolTip());
-                continue;
-            }
-
-            if (band <= 0) {
-                btns[i]->setStyleSheet(QString(kButtonBase) + kBlueActive);
-                btns[i]->setToolTip(unknownBandTx
-                    ? tr("%1 — TX selection requires a known band").arg(antennas[i].name)
-                    : tr("%1 — %2 antenna").arg(antennas[i].name, transmit ? tr("TX") : tr("RX")));
-                btns[i]->setAccessibleDescription(btns[i]->toolTip());
+                dimmed = true;
+                tip = tr("%1 — in use by %2")
+                    .arg(name, portId == 1 ? tr("Port B") : tr("Port A"));
+            } else if (band <= 0) {
+                tip = unknownBandTx
+                    ? tr("%1 — TX selection requires a known band").arg(name)
+                    : tr("%1 — %2 antenna").arg(name, direction);
             } else if (!permitted) {
-                AetherSDR::ThemeManager::instance().applyStyleSheet(btns[i], "QPushButton { background: #101820; border: 1px solid #182028; "
-                    "border-radius: 3px; padding: 2px 2px; font-size: 10px; color: {{color.background.2}}; }"
-                    "QPushButton:checked { background: #202830; color: #606878; "
-                    "border: 1px solid #303848; }");
-                if (split) {
-                    btns[i]->setToolTip(tr("%1 — not permitted for %2 on %3")
-                        .arg(antennas[i].name,
-                             transmit ? tr("TX") : tr("RX"),
-                             m_model->bandName(band)));
-                } else {
-                    btns[i]->setToolTip(tr("%1 — not permitted for RX on %2")
-                        .arg(antennas[i].name, m_model->bandName(band)));
-                }
-                btns[i]->setAccessibleDescription(btns[i]->toolTip());
-            } else if (!transmit
-                       && !m_model->canTxOnBand(antId, band)) {
-                btns[i]->setStyleSheet(QString(kButtonBase) + kAmberActive);
-                btns[i]->setToolTip(tr("%1 — RX only on %2")
-                    .arg(antennas[i].name, m_model->bandName(band)));
+                dimmed = true;
+                tip = tr("%1 — not permitted for %2 on %3")
+                    .arg(name, direction, m_model->bandName(band));
+            } else if (!transmit && !canTx) {
+                tribe = QStringLiteral("warning");
+                tip = tr("%1 — RX only on %2").arg(name, m_model->bandName(band));
             } else {
-                btns[i]->setStyleSheet(QString(kButtonBase) + kBlueActive);
-                btns[i]->setToolTip(tr("%1 — %2 on %3")
-                    .arg(antennas[i].name,
-                         transmit ? tr("TX") : tr("RX"),
-                         m_model->bandName(band)));
+                tip = tr("%1 — %2 on %3").arg(name, direction, m_model->bandName(band));
             }
+            btn->setToolTip(tip);
+            btn->setAccessibleDescription(tip);
+
+            // In Split the two buttons read as one, halved.
+            const QString corners = !split ? QStringLiteral("border-radius: 3px;")
+                : transmit
+                ? QStringLiteral("border-top-left-radius: 0px; border-bottom-left-radius: 0px; "
+                                 "border-top-right-radius: 3px; border-bottom-right-radius: 3px; "
+                                 "border-left-width: 0px;")
+                : QStringLiteral("border-top-left-radius: 3px; border-bottom-left-radius: 3px; "
+                                 "border-top-right-radius: 0px; border-bottom-right-radius: 0px;");
+            const QString checkedText = tribe == QLatin1String("warning")
+                ? QStringLiteral("color.toggle.warning.foreground.checked")
+                : onFillToken(this, portId);
+            applyStyleIfChanged(btn, QStringLiteral(
+                "QPushButton { background: {{color.toggle.background}}; "
+                "border: 1px solid {{color.toggle.border}}; %1 padding: 0px 0px 9px 0px; "
+                "font-size: %2px; font-weight: bold; color: {{%3}}; }"
+                "QPushButton:hover { background: {{color.background.2}}; }"
+                "QPushButton:disabled { color: {{color.toggle.foreground.disabled}}; }"
+                "QPushButton:checked { background: {{color.toggle.%4.background.checked}}; "
+                "border-color: {{color.toggle.%4.border.checked}}; "
+                "color: {{%5}}; }")
+                    .arg(corners, split ? QStringLiteral("9") : QStringLiteral("11"),
+                         dimmed ? QStringLiteral("color.toggle.foreground.disabled")
+                                : QStringLiteral("color.toggle.foreground"),
+                         tribe, checkedText));
+
+            using Dot = AgPortButton::Dot;
+            btn->setDot(split && !transmit ? Dot::None
+                : ps.txAntenna == antId ? Dot::Filled
+                : canTx && band > 0 ? Dot::Hollow : Dot::None, checkedText);
         }
     };
-    updateButtons(rxBtns, false);
-    updateButtons(txBtns, true);
-
-    if (!ps.transmitting && ps.rxAntenna > 0 && ps.txAntenna > 0
-        && ps.rxAntenna != ps.txAntenna)
-        AetherSDR::ThemeManager::instance().applyStyleSheet(
-            antLabel, "color: {{color.accent.warning}}; font-size: 10px; font-weight: bold;");
-
-    // AUTO button state.
-    {
-        QSignalBlocker b(autoBtn);
-        autoBtn->setChecked(ps.autoMode);
-    }
-
-    // Inhibit indicator
-    if (ps.inhibited) {
-        AetherSDR::ThemeManager::instance().applyStyleSheet(antLabel, "color: {{color.accent.warning}}; font-size: 11px; font-weight: bold;");
-    }
+    updateButtons(ui.rxButtons, false);
+    updateButtons(ui.txButtons, true);
+    refreshPortHeader(portId, announceChanges);
+    refreshAntennaNames();
+    refreshRowVisibility();
 
     m_updatingFromModel = false;
-    if (announceChanges && bandLabel->isVisible() && m_model->isConnected()
-        && !AntennaGeniusModel::isShackSwitch(m_model->connectedDevice())) {
-        const QString port = portId == 1 ? tr("Port A") : tr("Port B");
-        QStringList changes;
-        if (bandChanged) {
-            changes.append(tr("%1 band: %2").arg(port, bandName));
-        }
-        if (antennaChanged) {
-            changes.append(tr("%1 antenna: %2").arg(port, antennaText));
-        }
-        announceStatus(changes.join(QStringLiteral(". ")));
-    }
 }
 
-void AntennaGeniusApplet::syncFromModel()
+// Colour each antenna's name by the port using it; red while it transmits.
+void AntennaGeniusApplet::refreshAntennaNames()
 {
-    if (!m_model) return;
-    updatePortDisplay(1);
-    updatePortDisplay(2);
+    const auto antennas = m_model->antennas();
+    const AgPortStatus a = m_model->portA();
+    const AgPortStatus b = m_model->portB();
+    for (int i = 0; i < m_nameLabels.size() && i < antennas.size(); ++i) {
+        const int id = antennas[i].id;
+        const bool onA = a.rxAntenna == id || a.txAntenna == id;
+        const bool onB = b.rxAntenna == id || b.txAntenna == id;
+        const bool keyed = (a.transmitting && a.txAntenna == id)
+            || (b.transmitting && b.txAntenna == id);
+        QString background = QStringLiteral("color.toggle.background");
+        QString border = QStringLiteral("color.toggle.border");
+        QString text = QStringLiteral("color.toggle.foreground");
+        if (onA || onB) {
+            const int portId = onA ? 1 : 2;
+            background = fillToken(portId);
+            border = QStringLiteral("color.toggle.%1.border.checked").arg(portTribe(portId));
+            text = onFillToken(this, portId);
+        }
+        if (keyed) {
+            background = QStringLiteral("color.toggle.background");
+            border = text = QStringLiteral("color.accent.danger");
+        }
+        applyStyleIfChanged(m_nameLabels[i], QStringLiteral(
+            "QLabel { background: {{%1}}; border: 1px solid {{%2}}; border-radius: 3px; "
+            "font-size: 11px; font-weight: bold; color: {{%3}}; }")
+                .arg(background, border, text));
+        QStringList users;
+        if (onA) users.append(tr("Port A"));
+        if (onB) users.append(tr("Port B"));
+        m_nameLabels[i]->setAccessibleDescription(
+            users.isEmpty() ? tr("Not in use") : tr("In use by %1").arg(users.join(tr(" and "))));
+    }
 }
 
 } // namespace AetherSDR

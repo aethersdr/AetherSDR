@@ -123,6 +123,7 @@
 #include "TciApplet.h"
 #include "DaxIqApplet.h"
 #include "AntennaGeniusApplet.h"
+#include "AntennaGeniusSetupDialog.h"
 #include "ShackSwitchApplet.h"
 #include "RadioSetupDialog.h"
 #include "MicInputLevelController.h"
@@ -2143,6 +2144,19 @@ MainWindow::MainWindow(QWidget* parent)
     // anything else → Antenna Genius applet. On device lost, hide both.
     m_appletPanel->agApplet()->setModel(&m_antennaGenius);
     m_appletPanel->ssApplet()->setModel(&m_antennaGenius);
+
+    // Gear in the AG applet's title bar: the same window as Radio Setup's AG Setup….
+    QPushButton* const agSettings = m_appletPanel->agSettingsButton();
+    connect(agSettings, &QPushButton::clicked, this, [this]() {
+        AntennaGeniusSetupDialog::open(&m_antennaGenius, this);
+    });
+    const auto updateAgSettings = [this, agSettings]() {
+        AntennaGeniusSetupDialog::updateOpener(agSettings, m_antennaGenius.isConnected()
+            && !AntennaGeniusModel::isShackSwitch(m_antennaGenius.connectedDevice()));
+    };
+    connect(&m_antennaGenius, &AntennaGeniusModel::connected, this, updateAgSettings);
+    connect(&m_antennaGenius, &AntennaGeniusModel::disconnected, this, updateAgSettings);
+    updateAgSettings();
 
     connect(&m_antennaGenius, &AntennaGeniusModel::deviceDiscovered,
             this, [this](const AgDeviceInfo& info) {

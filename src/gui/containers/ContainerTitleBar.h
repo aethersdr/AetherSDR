@@ -34,6 +34,10 @@ public:
     // through the menu bar instead).
     void setCloseButtonVisible(bool visible);
 
+    // Add a gear directly left of the float button, for an applet that has a
+    // settings window. The caller connects clicked() and owns its enabled state.
+    QPushButton* addSettingsButton(const QString& accessibleName);
+
     // Sync the pin button's pressed state.  The pin button is only
     // visible while the container is in floating mode (mirrors the
     // float-button visibility in setFloatingState()).
@@ -74,6 +78,7 @@ private:
     QLabel*      m_titleLabel{nullptr};
     QPushButton* m_pinBtn{nullptr};
     QPushButton* m_floatBtn{nullptr};
+    QPushButton* m_settingsBtn{nullptr};
     QPushButton* m_closeBtn{nullptr};
     QPoint       m_pressPos;
     bool         m_pressed{false};
