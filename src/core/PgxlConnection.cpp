@@ -399,6 +399,9 @@ void PgxlConnection::processLine(const QString& line)
         int pipe1 = line.indexOf('|');
         int pipe2 = (pipe1 >= 0) ? line.indexOf('|', pipe1 + 1) : -1;
         const quint32 configSeq = pipe1 > 0 ? line.mid(1, pipe1 - 1).toUInt() : 0;
+        if (m_lateConfigReplies.remove(configSeq)) {
+            return; // already reported as unanswered
+        }
         if (m_configRequests.contains(configSeq)) {
             bool ok = false;
             const uint result = pipe2 > 0
@@ -618,6 +621,7 @@ void PgxlConnection::requestConfig(const QString& command, QObject* context, Con
     QTimer::singleShot(kConfigReplyTimeoutMs, this, [this, seq, link = m_configLink]() {
         if (link == m_configLink && m_configRequests.contains(seq)) {
             qCWarning(lcTuner) << "PgxlConnection: no reply to a configuration request";
+            m_lateConfigReplies.insert(seq);
             finishConfigRequest(seq, kConfigNoReply);
         }
     });
@@ -641,6 +645,7 @@ void PgxlConnection::finishConfigRequest(quint32 seq, qint64 code, const QString
 
 void PgxlConnection::failConfigRequests()
 {
+    m_lateConfigReplies.clear();
     const QList<quint32> pending = m_configRequests.keys();
     for (const quint32 seq : pending) {
         if (m_configRequests.contains(seq)) {

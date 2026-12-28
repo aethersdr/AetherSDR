@@ -13,8 +13,11 @@ sends to the amplifier on TCP port 9008, and where each fact comes from.
 4. Earlier observations in
    [4o3a-remote-auth-hardware-evidence.md](4o3a-remote-auth-hardware-evidence.md)
    and `tests/pgxl_direct_protocol_test.cpp`.
+5. Packet captures of TCP port 9008, made by the amplifier's owner on 2026-12-27
+   while using 4O3A's Power Genius XL utility with the same amplifier. Every
+   setting was read back after the restart.
 
-No 4O3A program was opened, disassembled or decompiled.
+No 4O3A program was disassembled or decompiled.
 
 ## Replies (source 3)
 
@@ -36,20 +39,30 @@ flexradio read=A  R7|0|serial= txant=ANT1 ptt=LAN active=0
 
 | Command | Source |
 |---|---|
-| `setup nickname= meffa={AUTO\|OFF} ledintens= fanmode= [authcode=]` | 4 |
-| `ifconf address= netmask= gateway= dhcp={true\|false}` | 1 |
-| `flexradio ampslice={A\|B} serial= txant={ANT1\|ANT2} ptt=LAN active={0\|1}` | 1 |
-| `catradio ampslice={A\|B} active= type= baud= parity= stopbits= civ=` | 1, not sent yet |
-| `save` stores the configuration, then the amplifier reports `S\|state=REBOOT` | 1 |
+| `setup nickname= meffa={AUTO\|OFF} ledintens={0..150} fanmode= [authcode=]` | 4, 5 |
+| `ifconf address= netmask= gateway= dhcp={true\|false}` | 1, 5 |
+| `flexradio ampslice={A\|B} serial= txant={ANT1\|ANT2} ptt={LAN\|RCA} active={0\|1}` | 1, 5 |
+| `catradio ampslice={A\|B} active= type= baud= parity= stopbits= civ=` | 1, 5 |
+| `save` stores the configuration and restarts the amplifier | 1, 5 |
+
+From source 5:
+
+- The utility writes every group on each save, then `save`. The amplifier
+  accepted a new connection about 12 seconds later.
+- `catradio type=` words seen: `None`, `Elecraft_1`, `Icom`, `Kenwood_2`.
+- `type=None active=1` is accepted, then stored as `active=0`.
+- `civ=00` reads back as `civ=0`; `civ=94` reads back unchanged.
+- With `dhcp=true` the stored `netmask` and `gateway` read back as `0.0.0.0`.
+- `ledintens` is 0 and 150 at the ends of the utility's slider.
+- An access code was set, repeated, changed and cleared (`authcode=`).
+  Firmware 3.9.8 refused a `setup` that repeated the stored code (source 4), so
+  the window leaves an unchanged code out.
+- The utility also reads and writes `tciradio`, which the window does not use.
 
 ## Not confirmed
 
-- The `type` words for each CAT radio family, and whether `civ` is decimal or
-  hexadecimal. The CAT / CI-V page is read-only until they are known.
-- `ptt=RCA` (named in source 2, not in source 1).
-- The range of `ledintens`. The window allows 0 to 255.
-- Setting, changing and clearing a remote access code. Firmware 3.9.8 refused a
-  `setup` that repeated the stored code.
+- The `type` words of the utility's other CAT radio types.
+- Whether `civ` is decimal or hexadecimal. The window takes hexadecimal digits.
+- Parity and stop bits other than `N` and `1`.
 - The 3WAY model's `ants` and `ant1name` to `ant3name` fields.
-- Whether the amplifier accepts any of these writes from AetherSDR other than
-  `setup` with `meffa` and `fanmode`.
+- None of these writes has been sent to a real amplifier by this window.

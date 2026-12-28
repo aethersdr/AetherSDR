@@ -79,11 +79,14 @@ QPushButton { padding: 6px 14px; }
 QLabel[tone="warning"] { color: {{color.accent.warning}}; }
 )";
 
-// The words `catradio type=` takes for each radio family. The API document
-// shows only "None", so the CAT / CI-V page stays read-only while this is empty.
+// The words `catradio type=` takes, as sent by 4O3A's utility. It offers more;
+// a type missing here is still shown and kept when the amplifier reports it.
 const QList<QPair<QString, QString>>& catTypes()
 {
-    static const QList<QPair<QString, QString>> kTypes;
+    static const QList<QPair<QString, QString>> kTypes{
+        {QStringLiteral("Elecraft 1"), QStringLiteral("Elecraft_1")},
+        {QStringLiteral("Icom"), QStringLiteral("Icom")},
+        {QStringLiteral("Kenwood 2"), QStringLiteral("Kenwood_2")}};
     return kTypes;
 }
 
@@ -107,6 +110,19 @@ QString flag(bool on)
     return on ? QStringLiteral("1") : QStringLiteral("0");
 }
 
+// The amplifier reports a CI-V address written as 00 as 0.
+bool sameValue(const QString& field, const QString& a, const QString& b)
+{
+    if (field == QLatin1String("civ")) {
+        bool okA = false;
+        bool okB = false;
+        const uint valueA = a.toUInt(&okA, 16);
+        const uint valueB = b.toUInt(&okB, 16);
+        return okA && okB ? valueA == valueB : a == b;
+    }
+    return a == b;
+}
+
 // Select a value, adding it if the amplifier reported one the list lacks.
 void selectData(QComboBox* combo, const QString& value)
 {
@@ -128,11 +144,12 @@ QLabel* hintLabel(const QString& text)
 } // namespace
 
 void PowerGeniusSetupDialog::open(PgxlConnection* connection, const QString& radioSerial,
-                                  QWidget* owner)
+                                  std::function<bool()> radioTransmitting, QWidget* owner)
 {
     auto* window = owner->findChild<PowerGeniusSetupDialog*>(QString(), Qt::FindDirectChildrenOnly);
     if (!window) {
-        window = new PowerGeniusSetupDialog(connection, radioSerial, owner);
+        window = new PowerGeniusSetupDialog(connection, radioSerial,
+                                            std::move(radioTransmitting), owner);
     }
     window->m_closeWhenDone = false; // asked for again while it waited to close
     window->showAndActivate();
@@ -149,9 +166,12 @@ void PowerGeniusSetupDialog::updateOpener(QPushButton* button, bool connected)
 }
 
 PowerGeniusSetupDialog::PowerGeniusSetupDialog(PgxlConnection* connection,
-                                               const QString& radioSerial, QWidget* parent)
+                                               const QString& radioSerial,
+                                               std::function<bool()> radioTransmitting,
+                                               QWidget* parent)
     : CanonWindow(tr("Power Genius XL Setup"), parent)
     , m_connection(connection)
+    , m_radioTransmitting(std::move(radioTransmitting))
 {
     static const QRegularExpression flexSerial(QStringLiteral("^\\d{4}(-\\d{4}){3}$"));
     if (flexSerial.match(radioSerial).hasMatch()) {
@@ -208,6 +228,7 @@ PowerGeniusSetupDialog::PowerGeniusSetupDialog(PgxlConnection* connection,
     if (m_connection) {
         connect(m_connection, &PgxlConnection::connected, this, [this]() {
             ++m_link;
+            m_reconnected = m_restarting;
             reload();
         });
         connect(m_connection, &PgxlConnection::disconnected, this,
@@ -307,10 +328,9 @@ QWidget* PowerGeniusSetupDialog::buildCatTab()
 {
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
-    layout->addWidget(hintLabel(catTypes().isEmpty()
-        ? tr("Shown for reference. Change these in 4O3A's utility.")
-        : tr("For a radio that is not a FlexRadio. Do not connect one to a port that is set up for "
-             "a FlexRadio.")));
+    layout->addWidget(hintLabel(tr("For a radio that is not a FlexRadio. Do not connect one to a port "
+                                   "that is set up for a FlexRadio. Set a radio type that is not "
+                                   "listed here in 4O3A's utility.")));
     auto* columns = new QHBoxLayout;
     for (int index = 0; index < 2; ++index) {
         PortWidgets& port = m_ports[static_cast<size_t>(index)];
@@ -409,7 +429,7 @@ QWidget* PowerGeniusSetupDialog::buildOtherTab()
     m_led = new QSpinBox;
     m_led->setObjectName(QStringLiteral("pgxlSetupLed"));
     m_led->setAccessibleName(tr("Operation status LED intensity"));
-    m_led->setRange(0, 255);
+    m_led->setRange(0, 150); // as in 4O3A's utility
     connect(m_led, &QSpinBox::valueChanged, this, [this]() { updateState(); });
     panelForm->addRow(tr("Status LED intensity:"), m_led);
     layout->addWidget(panel);
@@ -454,7 +474,6 @@ void PowerGeniusSetupDialog::reload()
         return;
     }
     m_busy = true;
-    m_restarting = false;
     m_device.clear();
     m_unread.clear();
     if (!m_saving) {
@@ -505,16 +524,13 @@ QStringList PowerGeniusSetupDialog::settingsNotKept()
 {
     const Records expected = std::exchange(m_expected, {});
     QStringList notKept;
-    if (m_device.value(QStringLiteral("info")).value(QStringLiteral("serial")) != m_expectedDevice) {
-        return notKept; // another amplifier answered after the restart
-    }
     for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
         const Fields now = m_device.value(it.key());
         if (now.isEmpty()) {
             continue; // reported as unread instead
         }
         for (auto field = it->cbegin(); field != it->cend(); ++field) {
-            if (now.value(field.key()) != field.value()) {
+            if (!sameValue(field.key(), now.value(field.key()), field.value())) {
                 notKept.append(it.key() + QLatin1Char(' ') + field.key());
             }
         }
@@ -536,11 +552,23 @@ void PowerGeniusSetupDialog::finishReading()
     }
     const bool checking = !m_expected.isEmpty();
     const Records expected = m_expected;
+    const bool restarted = m_restarting && m_reconnected;
+    const bool waiting = m_restarting && !m_reconnected;
+    const QString device = m_device.value(QStringLiteral("info")).value(QStringLiteral("serial"));
     QStringList problems;
     if (const QString problem = std::exchange(m_problem, QString()); !problem.isEmpty()) {
         problems.append(problem);
     }
-    if (const QStringList notKept = settingsNotKept(); !notKept.isEmpty()) {
+    if (restarted) {
+        m_restarting = false;
+    }
+    if (restarted && (device.isEmpty() || device != m_expectedDevice)) {
+        m_expected.clear();
+        problems.append(tr("Could not confirm that this is the amplifier the settings were sent to. "
+                           "They were not checked."));
+    } else if (waiting) {
+        problems.append(tr("The amplifier has not restarted, so the changes may not be stored."));
+    } else if (const QStringList notKept = settingsNotKept(); !notKept.isEmpty()) {
         problems.append(tr("The amplifier did not keep: %1.").arg(notKept.join(QStringLiteral(", "))));
     }
     if (!m_unread.isEmpty()) {
@@ -548,8 +576,8 @@ void PowerGeniusSetupDialog::finishReading()
     }
     if (m_saving && problems.isEmpty()) {
         m_expected = expected; // checked again after the restart
-        if (m_connection->isTransmitting()) {
-            problems.append(tr("The amplifier started transmitting."));
+        if (transmitting()) {
+            problems.append(tr("The radio or amplifier started transmitting."));
         } else {
             storeConfiguration();
             return;
@@ -569,7 +597,7 @@ void PowerGeniusSetupDialog::finishReading()
         m_closeWhenDone = false;
         setStatus(problems.join(QLatin1Char(' ')), true);
     } else {
-        setStatus(checking ? tr("Settings saved. The amplifier restarted and kept them.")
+        setStatus(checking ? tr("Settings saved. The amplifier reconnected and kept them.")
                            : tr("Settings read from the amplifier."));
     }
     updateState();
@@ -584,7 +612,9 @@ void PowerGeniusSetupDialog::populate()
     const Fields setup = m_device.value(kSetup);
     m_name->setText(shownName(setup.value(QStringLiteral("nickname"))));
     m_authCode->setText(setup.value(QStringLiteral("authcode")));
-    m_led->setValue(setup.value(QStringLiteral("ledintens")).toInt());
+    const int led = setup.value(QStringLiteral("ledintens")).toInt();
+    m_led->setMaximum(std::max(150, led));
+    m_led->setValue(led);
     selectData(m_fan, setup.value(QStringLiteral("fanmode")));
     m_meffa->setChecked(setup.value(QStringLiteral("meffa")) == QLatin1String("AUTO"));
 
@@ -740,13 +770,15 @@ PowerGeniusSetupDialog::Records PowerGeniusSetupDialog::wantedRecords(QString* e
                                     {QStringLiteral("active"), flag(port.flexActive->isChecked())}});
         }
         const QString catKey = portKey("catradio", index);
-        if (m_device.contains(catKey) && !catTypes().isEmpty()) {
+        if (m_device.contains(catKey)) {
             const QString civ = port.civ->text().trimmed();
             static const QRegularExpression civPattern(QStringLiteral("^[0-9A-Fa-f]{1,2}$"));
-            if (!civPattern.match(civ).hasMatch()) {
+            if (civ != m_device.value(catKey).value(QStringLiteral("civ"))
+                && !civPattern.match(civ).hasMatch()) {
                 fail(tr("%1: the CI-V address is one or two hexadecimal digits.").arg(name));
             }
             const QString type = port.catType->currentData().toString();
+            // The amplifier stores such a port as disabled.
             if (port.catActive->isChecked() && type == QLatin1String("None")) {
                 fail(tr("%1: choose the CAT radio type.").arg(name));
             }
@@ -768,7 +800,7 @@ QList<PowerGeniusSetupDialog::Change> PowerGeniusSetupDialog::pendingChanges(QSt
     for (auto it = wanted.cbegin(); it != wanted.cend(); ++it) {
         const Fields stored = m_device.value(it.key());
         const bool changed = std::any_of(it->keyValueBegin(), it->keyValueEnd(), [&stored](const auto& field) {
-            return stored.value(field.first) != field.second;
+            return !sameValue(field.first, stored.value(field.first), field.second);
         });
         if (!changed) {
             continue;
@@ -822,8 +854,7 @@ void PowerGeniusSetupDialog::updateState()
         gate({port.serial, port.antenna, port.ptt},
              !haveFlex ? unread : port.flexActive->isChecked() ? QString()
                                                                : tr("Enable the port to change this."));
-        const QString catReason = catTypes().isEmpty() ? tr("Change this in 4O3A's utility.")
-            : m_device.contains(portKey("catradio", index)) ? QString() : unread;
+        const QString catReason = m_device.contains(portKey("catradio", index)) ? QString() : unread;
         gate({port.catActive}, catReason);
         gate({port.catType, port.baud, port.parity, port.stopBits, port.civ},
              !catReason.isEmpty() ? catReason : port.catActive->isChecked()
@@ -887,8 +918,8 @@ bool PowerGeniusSetupDialog::confirmSave(bool networkChange, bool anyChange)
 
 void PowerGeniusSetupDialog::save()
 {
-    const auto transmitting = [this]() {
-        if (m_connection && m_connection->isTransmitting()) {
+    const auto refuseTransmitting = [this]() {
+        if (transmitting()) {
             setStatus(tr("Settings can't change while transmitting."), true);
             return true;
         }
@@ -896,12 +927,12 @@ void PowerGeniusSetupDialog::save()
     };
     QString error;
     QList<Change> changes = pendingChanges(&error);
-    if (m_busy || !m_loaded || !m_connection || !error.isEmpty() || transmitting()) {
+    if (m_busy || !m_loaded || !m_connection || !error.isEmpty() || refuseTransmitting()) {
         return;
     }
     const auto isNetwork = [](const Change& change) { return change.key == kNetwork; };
     if (!confirmSave(std::any_of(changes.cbegin(), changes.cend(), isNetwork), !changes.isEmpty())
-        || transmitting()) {
+        || refuseTransmitting()) {
         return;
     }
     // The applet may have changed the fan profile or MEffA while the question was open.
@@ -914,6 +945,8 @@ void PowerGeniusSetupDialog::save()
     changes.removeIf(isNetwork);
     m_expected.clear();
     m_expectedDevice = m_device.value(QStringLiteral("info")).value(QStringLiteral("serial"));
+    m_restarting = false;
+    m_reconnected = false;
     m_busy = true;
     m_saving = true;
     setStatus(tr("Saving…"));
@@ -930,8 +963,8 @@ void PowerGeniusSetupDialog::writeNext(QList<Change> remaining)
     if (!m_busy || !m_connection) {
         return;
     }
-    if (m_connection->isTransmitting()) {
-        abandonSave(tr("The amplifier started transmitting."));
+    if (transmitting()) {
+        abandonSave(tr("The radio or amplifier started transmitting."));
         return;
     }
     if (remaining.isEmpty()) {
@@ -975,8 +1008,8 @@ void PowerGeniusSetupDialog::storeConfiguration()
                 // With DHCP the address may differ after the restart.
                 m_expected.insert(change.key, m_dhcp->isChecked()
                     ? Fields{{QStringLiteral("dhcp"), QStringLiteral("true")}} : change.wanted);
-                if (m_connection->isTransmitting()) {
-                    abandonSave(tr("The amplifier started transmitting."));
+                if (transmitting()) {
+                    abandonSave(tr("The radio or amplifier started transmitting."));
                     return;
                 }
                 storeConfiguration();
@@ -1018,6 +1051,12 @@ void PowerGeniusSetupDialog::abandonSave(const QString& problem)
     m_networkChange.clear();
     m_busy = false;
     reload(); // m_saving is still set, so finishReading() says nothing was saved
+}
+
+bool PowerGeniusSetupDialog::transmitting() const
+{
+    return (m_connection && m_connection->isTransmitting())
+        || (m_radioTransmitting && m_radioTransmitting());
 }
 
 bool PowerGeniusSetupDialog::linkChanged(quint64 link) const

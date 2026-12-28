@@ -8,6 +8,7 @@
 #include <QStringList>
 
 #include <array>
+#include <functional>
 
 class QCheckBox;
 class QComboBox;
@@ -27,17 +28,21 @@ class PgxlConnection;
 // The window edits a copy of what the amplifier reported. Save sends the
 // records that changed, reads them back, and only when the amplifier kept
 // them all sends `save`, which stores the running configuration and restarts
-// the amplifier. Commands: FlexRadio's "PowerGenius XL API Documentation".
+// the amplifier. A network change goes after the read-back and is checked only
+// once the amplifier is back. Commands: docs/pgxl-setup-protocol.md.
 class PowerGeniusSetupDialog : public CanonWindow {
     Q_OBJECT
 
 public:
     PowerGeniusSetupDialog(PgxlConnection* connection, const QString& radioSerial,
-                           QWidget* parent = nullptr);
+                           std::function<bool()> radioTransmitting, QWidget* parent = nullptr);
 
     // Raise the owner's setup window, creating it if none is open.
     // `radioSerial` is the connected radio's, offered if it is a FlexRadio's.
-    static void open(PgxlConnection* connection, const QString& radioSerial, QWidget* owner);
+    // `radioTransmitting` is asked before every write: in STANDBY the amplifier
+    // passes the radio's power through without reporting that it transmits.
+    static void open(PgxlConnection* connection, const QString& radioSerial,
+                     std::function<bool()> radioTransmitting, QWidget* owner);
     // Enable a button that opens the window while the direct connection is up,
     // and say why if not.
     static void updateOpener(QPushButton* button, bool connected);
@@ -94,6 +99,7 @@ private:
     void abandonSave(const QString& problem);
     void linkLost();
     bool linkChanged(quint64 link) const;
+    bool transmitting() const;
     bool confirmSave(bool networkChange, bool anyChange);
 
     Records wantedRecords(QString* error) const;
@@ -104,6 +110,7 @@ private:
 
     QPointer<PgxlConnection> m_connection;
     QString m_radioSerial;
+    std::function<bool()> m_radioTransmitting;
     Records m_device;            // as last read
     Records m_expected;          // accepted writes, checked against the next read
     QString m_expectedDevice;    // serial number of the amplifier they were sent to
@@ -113,7 +120,8 @@ private:
     quint64 m_link{0};           // changes whenever the amplifier connects or disconnects
     bool m_busy{false};
     bool m_saving{false};
-    bool m_restarting{false};    // `save` was sent
+    bool m_restarting{false};    // `save` was sent, its result not checked yet
+    bool m_reconnected{false};   // the link came back after `save`
     bool m_loaded{false};
     bool m_closeWhenDone{false};
     bool m_populating{true};     // until the constructor has built every page

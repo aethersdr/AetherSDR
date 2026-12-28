@@ -205,8 +205,9 @@ bar of the PGXL applet, left of the pop-out button, opens the same window. Both
 need the **direct** connection, and the window stays open beside the main one.
 
 - **Network** — device name, IP address or DHCP, and the remote access code.
-- **CAT / CI-V** — the CAT settings of each port, for reference. Change them in
-  4O3A's utility.
+- **CAT / CI-V** — for a radio on a port that is not a FlexRadio: its type,
+  serial settings and CI-V address. The list has Elecraft 1, Icom and Kenwood 2.
+  Set any other type in 4O3A's utility; this window then shows and keeps it.
 - **FlexRadio** — the FlexRadio each port follows, the radio antenna connector
   wired to that port, and its PTT source.
 - **Other** — status LED intensity, fan profile and MEffA. The applet changes the
@@ -216,9 +217,11 @@ need the **direct** connection, and the window stays open beside the main one.
 **Save and Restart…** asks first, sends what changed and reads it back. Only if
 the amplifier kept every change does it store the settings, which restarts the
 amplifier; it comes back in STANDBY. When it reconnects, the window reads the
-settings again and names any that were not kept. If it stays disconnected, click
-**Connect** on its Peripherals page. If a change is refused, or the
-amplifier starts transmitting, nothing is stored; changes it had already accepted
+settings again and names any that were not kept. A network change is sent last
+and is checked only then, because it could cut the connection. If it stays disconnected, click
+**Connect** on its Peripherals page. If you close the window during a
+save, it closes once the save is sent, without that last check. If a change is
+refused, or the radio or amplifier starts transmitting, nothing is stored; changes it had already accepted
 last until it restarts.
 
 After you change the remote access code, enter the new code on the Peripherals

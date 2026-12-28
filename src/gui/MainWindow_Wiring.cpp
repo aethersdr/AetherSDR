@@ -7655,7 +7655,9 @@ void MainWindow::wireMeters()
     });
     // Gear in the PGXL applet's title bar: the same window as Radio Setup's PGXL Setup….
     connect(m_appletPanel->ampSettingsButton(), &QPushButton::clicked, this, [this]() {
-        PowerGeniusSetupDialog::open(&m_pgxlConn, m_radioModel.chassisSerial(), this);
+        PowerGeniusSetupDialog::open(&m_pgxlConn, m_radioModel.chassisSerial(), [this]() {
+            return m_radioModel.isRadioTransmitting() || m_radioModel.transmitModel().isTransmitting();
+        }, this);
     });
     const auto updateAmpSettings = [this]() {
         PowerGeniusSetupDialog::updateOpener(m_appletPanel->ampSettingsButton(),

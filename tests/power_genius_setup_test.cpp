@@ -135,10 +135,11 @@ struct Fixture {
     PgxlConnection conn;
     FakeAmplifier amp{conn};
     QPointer<PowerGeniusSetupDialog> dialog;
+    bool radioTransmitting{false};
 
     explicit Fixture(const QString& serial = QStringLiteral("1111-2222-8600-3333"))
     {
-        dialog = new PowerGeniusSetupDialog(&conn, serial);
+        dialog = new PowerGeniusSetupDialog(&conn, serial, [this]() { return radioTransmitting; });
         dialog->show();
         CHECK(settle());
     }
@@ -187,7 +188,6 @@ void testReading()
     CHECK(f.find<QComboBox>("pgxlSetupAntennaB")->currentText() == "ANT2");
     CHECK(f.find<QComboBox>("pgxlSetupSerialA")->currentText().isEmpty());
     CHECK(f.find<QComboBox>("pgxlSetupSerialA")->findText("1111-2222-8600-3333") >= 0);
-    CHECK(!f.find<QCheckBox>("pgxlSetupCatEnabledA")->isEnabled());
     CHECK(f.canSave());
     CHECK(f.amp.writes.isEmpty());
     // The serial of a radio that is not a FlexRadio is not offered.
@@ -214,7 +214,7 @@ void testSaveAndRestart()
     CHECK(f.status().contains("restarting"));
     f.amp.connect();
     CHECK(f.settle());
-    CHECK(f.status() == "Settings saved. The amplifier restarted and kept them.");
+    CHECK(f.status() == "Settings saved. The amplifier reconnected and kept them.");
     // The check is made once.
     f.find<QPushButton>("pgxlSetupReload")->click();
     CHECK(f.settle());
@@ -231,6 +231,34 @@ void testLostAfterRestart()
     f.amp.connect();
     CHECK(f.settle());
     CHECK(f.status().contains("did not keep: setup ledintens"));
+}
+
+// "Settings saved" is shown only for the amplifier that was asked, once it is back.
+void testUncheckedIsNotReportedAsSaved()
+{
+    Fixture f;
+    f.find<QSpinBox>("pgxlSetupLed")->setValue(20);
+    f.save();
+    f.find<QPushButton>("pgxlSetupReload")->click(); // before it restarts
+    CHECK(f.settle());
+    CHECK(f.status().contains("has not restarted"));
+    f.amp.records["info"]["serial"] = "5-6/7-8";
+    Access::drop(f.conn);
+    f.amp.connect();
+    CHECK(f.settle());
+    CHECK(f.status().contains("They were not checked"));
+}
+
+void testCat()
+{
+    Fixture f;
+    f.find<QCheckBox>("pgxlSetupCatEnabledA")->setChecked(true);
+    CHECK(!f.canSave()); // no radio type yet
+    f.find<QComboBox>("pgxlSetupCatTypeA")->setCurrentText("Icom");
+    f.find<QLineEdit>("pgxlSetupCivA")->setText("94");
+    f.save();
+    CHECK(f.amp.writes == QStringList({
+        "catradio ampslice=A active=1 type=Icom baud=9600 parity=N stopbits=1 civ=94", "save"}));
 }
 
 void testSaveWithoutChanges()
@@ -290,6 +318,10 @@ void testTransmit()
     CHECK(f.amp.writes.isEmpty());
     CHECK(f.status().contains("transmitting"));
     f.conn.setTransmitting(false);
+    f.radioTransmitting = true; // through the amplifier in STANDBY
+    f.find<QPushButton>("pgxlSetupSave")->click();
+    CHECK(f.amp.writes.isEmpty());
+    f.radioTransmitting = false;
     // Keyed by the first write: neither the next one nor `save` goes out.
     f.find<QSpinBox>("pgxlSetupLed")->setValue(20);
     f.find<QComboBox>("pgxlSetupSerialB")->setEditText("1111-2222-8600-3333");
@@ -408,6 +440,8 @@ int main(int argc, char** argv)
     testReading();
     testSaveAndRestart();
     testLostAfterRestart();
+    testUncheckedIsNotReportedAsSaved();
+    testCat();
     testSaveWithoutChanges();
     testRefusalIsNotSaved();
     testIgnoredWriteIsNotSaved();

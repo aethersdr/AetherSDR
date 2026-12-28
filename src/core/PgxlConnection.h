@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QMap>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 
 #include <functional>
@@ -147,6 +148,7 @@ private:
         bool setupRead{false};
     };
     QMap<quint32, ConfigRequest> m_configRequests;
+    QSet<quint32> m_lateConfigReplies;   // timed out; a reply is dropped
     quint64 m_configLink{0};   // a new link restarts the sequence numbers
 
     // Test seam: when set, sendCommand() hands each framed line here instead
