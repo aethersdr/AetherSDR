@@ -182,7 +182,7 @@ QString SMeterWidget::accessibleTxText(TxMode mode) const
         return tr("Transmit level, %1 dB").arg(m_micLevel, 0, 'f', 0);
     case TxMode::Compression:
         return tr("Transmit compression, %1 dB")
-            .arg(m_multiScale ? m_compLevel : -m_compLevel, 0, 'f', 0);
+            .arg(m_multiScale ? m_compLevel : -txValue(mode), 0, 'f', 0);
     case TxMode::Alc:
         return tr("Transmit ALC, %1").arg(m_alcText);
     case TxMode::Current:
@@ -345,14 +345,13 @@ void SMeterWidget::setReceiveMeterReading(
     }
 }
 
-void SMeterWidget::setTxMeters(float fwdPower, float swr)
+void SMeterWidget::setTxMeters(float fwdPower, float swr, bool swrMeasured)
 {
     m_txPower = fwdPower;
     m_txSwr = swr;
     m_txSwrOverRange = false;
-    // An amplifier's SWR at no power is its resting value; once measured, it
-    // stays through the gaps in speech.
-    m_txSwrValid = m_txSwrValid || fwdPower >= 0.05f;
+    // An amplifier's SWR at no power is its resting value.
+    m_txSwrValid = swrMeasured && fwdPower >= 0.05f;
     m_radioSwrFilter.reset();
     setProperty("txSwr", m_txSwr);
     setProperty("txSwrSource", QStringLiteral("external"));
@@ -789,7 +788,9 @@ float SMeterWidget::txValue(TxMode mode) const
     case TxMode::Power:       return m_txPower;
     case TxMode::SWR:         return shownSwr();
     case TxMode::Level:       return m_micLevel;
-    case TxMode::Compression: return m_compLevel;
+    case TxMode::Compression:   // the two-arc faces' scale ends sooner
+        return m_multiScale ? m_compLevel
+            : std::min(m_compLevel, static_cast<float>(m_geometry.compressionScale.maximum));
     case TxMode::Alc:         return m_alcFraction.value_or(0.0f);
     case TxMode::Current:     return m_paCurrent.value_or(0.0f);
     case TxMode::Voltage:     return m_paVoltage.value_or(0.0f);
@@ -837,12 +838,16 @@ QString SMeterWidget::txValueText() const
     switch (shownTxMode()) {
     case TxMode::Power:       return QStringLiteral("%1 W").arg(m_txPower, 0, 'f', 0);
     case TxMode::SWR:
-        return m_multiScale && shownSwr() >= kMultiScaleOverRangeSwr
-            ? QStringLiteral("∞") : QString::number(shownSwr(), 'f', 1);
+        if (!m_multiScale) {
+            return QString::number(shownSwr(), 'f', 1);
+        }
+        // This face does not print the reading's name beside it.
+        return shownSwr() >= kMultiScaleOverRangeSwr
+            ? QStringLiteral("∞:1") : QStringLiteral("%1:1").arg(shownSwr(), 0, 'f', 1);
     case TxMode::Level:       return QStringLiteral("%1 dB").arg(m_micLevel, 0, 'f', 0);
     // The two-arc faces print this scale as gain reduction, below zero.
     case TxMode::Compression:
-        return QStringLiteral("%1 dB").arg(m_multiScale ? m_compLevel : -m_compLevel, 0, 'f', 0);
+        return QStringLiteral("%1 dB").arg(m_multiScale ? m_compLevel : -txValue(TxMode::Compression), 0, 'f', 0);
     case TxMode::Alc:         return m_alcText;
     case TxMode::Current:     return QStringLiteral("%1 A").arg(*m_paCurrent, 0, 'f', 1);
     case TxMode::Voltage:     return QStringLiteral("%1 V").arg(*m_paVoltage, 0, 'f', 1);
@@ -865,9 +870,11 @@ SMeterGeometry::StaticScale SMeterWidget::auxiliaryScale(TxMode mode) const
         scale.maximum = m_scaleSupport.voltageHigh;
         shownPerUnit = 1.0;
     }
-    // 10 to 16 V divides evenly by six, -20 to 0 dBFS by four, the rest by five.
+    // 10 to 16 V and 40 to 52 V divide evenly by six, -20 to 0 dBFS by four, the
+    // rest by five.
+    const double span = scale.maximum - scale.minimum;
     const int steps = dbfs ? 4
-        : mode == TxMode::Voltage && scale.maximum - scale.minimum == 6.0 ? 6 : 5;
+        : mode == TxMode::Voltage && (span == 6.0 || span == 12.0) ? 6 : 5;
     for (int i = 0; i <= steps; ++i) {
         const double value = scale.minimum + (scale.maximum - scale.minimum) * i / steps;
         scale.ticks.append({value, QString::number(value * shownPerUnit + shownOffset, 'g', 3)});

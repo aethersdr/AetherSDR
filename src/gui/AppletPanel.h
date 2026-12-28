@@ -108,8 +108,9 @@ public:
     BandApplet*   bandApplet()    { return m_bandApplet; }
     SMeterWidget* sMeterWidget()  { return m_sMeter; }
     CrossNeedleMeterWidget* crossNeedleMeterWidget() const;
-    void setMeterTxValues(float forwardWatts, float swr);
-    void setStandardMeterTxValues(float forwardWatts, float swr);
+    // swrMeasured false: swr is a stand-in for one the source did not report.
+    void setMeterTxValues(float forwardWatts, float swr, bool swrMeasured = true);
+    void setStandardMeterTxValues(float forwardWatts, float swr, bool swrMeasured);
     void setStandardRadioMeterTxValues(float forwardWatts,
                                        float forwardWattsInstant,
                                        float swr, bool swrMeasured);

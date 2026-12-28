@@ -7172,7 +7172,7 @@ SharedTxMeterSelection MainWindow::sharedTxMeterSelection()
 // 0.05 dB but run at different rates (meter packets vs 5 Hz poll), so the relay
 // wins while fresh and the socket takes over ~1 s after it stops; otherwise the
 // S-Meter would jitter between them.
-void MainWindow::applyAmpTxMeters(float watts, float swr, bool fromRelay)
+void MainWindow::applyAmpTxMeters(float watts, float swr, bool fromRelay, bool swrMeasured)
 {
     if (sharedTxMeterSelection().source != SharedTxMeterSource::Amplifier) {
         return;
@@ -7186,7 +7186,7 @@ void MainWindow::applyAmpTxMeters(float watts, float swr, bool fromRelay)
         return;
     }
 
-    m_appletPanel->setMeterTxValues(watts, swr);
+    m_appletPanel->setMeterTxValues(watts, swr, swrMeasured);
 #ifdef HAVE_HIDAPI
     m_tmate2TxWatts = watts;
     if (m_radioModel.transmitModel().isTransmitting()) {
@@ -7338,11 +7338,13 @@ void MainWindow::wireMeters()
         m_appletPanel->sMeterWidget()->setPaCurrent(amps);
     });
     // A radio on its own battery, such as an IC-705 at 7.4 V, is below the
-    // 10 V foot of the usual Vd scale. A reading near zero is no reading.
+    // 10 V foot of the usual Vd scale. A reading near zero is no reading. Once
+    // low, it takes 10.5 V to go back, so a supply near the edge does not flip it.
     const auto onLowRail = [this]() {
         const MeterModel& meters = m_radioModel.meterModel();
         return meters.hasSupplyVoltage() && meters.supplyVolts() > 1.0f
-            && meters.supplyVolts() < 9.5f;
+            && meters.supplyVolts()
+                < (m_appletPanel->sMeterWidget()->scaleSupport().voltageLow == 6.0f ? 10.5f : 9.5f);
     };
     const auto updateScaleSupport = [this, onLowRail]() {
         const MeterModel& meters = m_radioModel.meterModel();
@@ -7363,12 +7365,13 @@ void MainWindow::wireMeters()
             }
             const MeterDef* voltage =
                 meters.meterDef(meters.findMeter(QStringLiteral("RAD"), QStringLiteral("+13.8A")));
-            if (support.voltage && voltage && voltage->high > 20.0) {
+            if (support.voltage && voltage && voltage->high > 20.0
+                && std::isfinite(voltage->high)) {
                 // A high-voltage PA, such as the IC-7851's 48 V rail.
-                support.voltageLow = 40.0f;
                 support.voltageHigh = static_cast<float>(voltage->high);
+                support.voltageLow = support.voltageHigh - 12.0f;
             } else if (support.voltage) {
-                if (voltage && voltage->high > support.voltageHigh) {
+                if (voltage && voltage->high > support.voltageHigh && voltage->high <= 20.0) {
                     support.voltageHigh = std::floor(static_cast<float>(voltage->high));
                 }
                 if (onLowRail()) {
@@ -7397,8 +7400,8 @@ void MainWindow::wireMeters()
     connect(&m_radioModel.meterModel(), &MeterModel::hwTelemetryChanged,
             m_appletPanel->sMeterWidget(),
             [this, onLowRail, updateScaleSupport](float, float volts) {
-        const float low = m_appletPanel->sMeterWidget()->scaleSupport().voltageLow;
-        if (low < 40.0f && onLowRail() != (low < 10.0f)) {
+        const MeterScaleSupport& shown = m_appletPanel->sMeterWidget()->scaleSupport();
+        if (shown.voltageHigh <= 20.0f && onLowRail() != (shown.voltageLow == 6.0f)) {
             updateScaleSupport();
         }
         // Also emitted for PA temperature alone, with no voltage behind it.
@@ -8635,7 +8638,7 @@ void MainWindow::wireMeters()
         if (!(m_radioModel.amplifier().present() && m_radioModel.amplifier().operate())
             && m_kpa500Conn.hasLiveTxMeters()) {
             applyAmpTxMeters(s.forwardPowerW.value(), s.swr.value_or(1.0f),
-                             /*fromRelay=*/false);
+                             /*fromRelay=*/false, s.swr.has_value());
         }
     });
     connect(m_appletPanel->kpa500Applet(), &Kpa500Applet::operateToggled,
@@ -8805,7 +8808,7 @@ void MainWindow::wireMeters()
         if (sharedTxMeterSelection().source != SharedTxMeterSource::Kxpa100) { return; }
         const float watts = status.forwardWatts.value_or(0);
         const float swr = watts > 0 ? status.swr.value_or(1) : 1;
-        m_appletPanel->setMeterTxValues(watts, swr);
+        m_appletPanel->setMeterTxValues(watts, swr, status.swr.has_value());
         const bool reflectedFresh = m_kxpa100Model.fieldAgeMs("^PV") >= 0 && m_kxpa100Model.fieldAgeMs("^PV") <= 5000;
         m_appletPanel->setCrossNeedleDirectionalValues(watts, status.reflectedWatts.value_or(0), swr, reflectedFresh);
 #ifdef HAVE_HIDAPI

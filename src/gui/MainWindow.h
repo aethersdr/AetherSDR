@@ -1835,7 +1835,7 @@ private:
     // applet gauges use or the shared meters go back to last-writer-wins.
     // See applyAmpTxMeters() and kRelayMeterFreshnessMs.
     QElapsedTimer m_ampRelayTxStamp;
-    void applyAmpTxMeters(float watts, float swr, bool fromRelay);
+    void applyAmpTxMeters(float watts, float swr, bool fromRelay, bool swrMeasured = true);
     SharedTxMeterSelection sharedTxMeterSelection();
     SharedTxMeterSource m_sharedTxMeterSource{SharedTxMeterSource::Radio};
 #ifdef Q_OS_LINUX

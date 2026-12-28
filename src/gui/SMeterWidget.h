@@ -76,7 +76,7 @@ public slots:
         const AetherSDR::KiwiSdrProtocol::MeterReading& reading);
 
     // Update TX meter values.
-    void setTxMeters(float fwdPower, float swr);
+    void setTxMeters(float fwdPower, float swr, bool swrMeasured = true);
     // The radio-native SWR value remains the displayed source. Instantaneous
     // forward power is used only to reject samples taken without measurable RF.
     void setRadioTxMeters(float fwdPower, float fwdPowerInstant, float swr,

@@ -1310,15 +1310,15 @@ CrossNeedleMeterWidget* AppletPanel::crossNeedleMeterWidget() const
     return m_crossNeedleApplet ? m_crossNeedleApplet->meterWidget() : nullptr;
 }
 
-void AppletPanel::setMeterTxValues(float forwardWatts, float swr)
+void AppletPanel::setMeterTxValues(float forwardWatts, float swr, bool swrMeasured)
 {
-    setStandardMeterTxValues(forwardWatts, swr);
+    setStandardMeterTxValues(forwardWatts, swr, swrMeasured);
     m_crossNeedleApplet->setTxMeters(forwardWatts, swr);
 }
 
-void AppletPanel::setStandardMeterTxValues(float forwardWatts, float swr)
+void AppletPanel::setStandardMeterTxValues(float forwardWatts, float swr, bool swrMeasured)
 {
-    m_sMeter->setTxMeters(forwardWatts, swr);
+    m_sMeter->setTxMeters(forwardWatts, swr, swrMeasured);
 }
 
 void AppletPanel::setStandardRadioMeterTxValues(

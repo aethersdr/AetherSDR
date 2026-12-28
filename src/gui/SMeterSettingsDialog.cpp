@@ -15,6 +15,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScreen>
 #include <QScrollArea>
 #include <QVBoxLayout>
 
@@ -32,7 +33,6 @@ constexpr int kColumns = 5;
 
 // Draws an off-screen meter, scaled down. The live meter announces the same
 // readings, so this one's accessible name says all there is to say.
-// a11y-check: skip-file
 class MeterPicture : public QWidget {
 public:
     explicit MeterPicture(SMeterWidget* meter)
@@ -50,7 +50,7 @@ public:
     }
 
 protected:
-    void paintEvent(QPaintEvent*) override
+    void paintEvent(QPaintEvent*) override // a11y-check: skip -- see the class comment
     {
         QPainter painter(this);
         painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
@@ -241,7 +241,8 @@ SMeterSettingsDialog::SMeterSettingsDialog(const Settings& settings, const SMete
     root->addWidget(scroll, 1);
 
     setMinimumSize(520, 360);
-    resize(1110, 940);
+    const QScreen* display = parent ? parent->screen() : screen();
+    resize(QSize(1110, 940).boundedTo(display->availableSize() - QSize(40, 40)));
 
     m_mirrorTimer.setInterval(kPreviewFrameMs);
     connect(&m_mirrorTimer, &QTimer::timeout, this, &SMeterSettingsDialog::mirrorLiveMeter);
