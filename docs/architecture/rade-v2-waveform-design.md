@@ -567,7 +567,9 @@ measured. The deadline has only been seen to pass with artificial microphone sta
 (§10.27).
 
 Until `8404f53aa` the engine went on answering until its queue was empty, so power stayed up for more
-than a second after the unkey. The 750 ms deadline has not been exercised on a radio.
+than a second after the unkey.
+
+The 750 ms deadline has been tested on a radio, with the codec thread frozen on purpose (§10.33).
 
 **Transmit on another slice.** The controller takes the microphone and holds the unkey only while
 the `RAD2` slice is the TX slice (T12). Otherwise the slice goes on receiving and the other slice
@@ -2172,6 +2174,39 @@ the same setup, timing and duration.
 **Decided: no code change in this PR; it is a known effect.** A guard would have to ignore new signals for
 about 0.5 s after each over, which could clip the start of a quick reply.
 
+### 10.33 The 750 ms unkey deadline on a radio (2026-12-27)
+
+FLEX-8400 on 4.3.19, 1 W on 50.200 MHz, Windows build of `94b8c4e8d`, one client. The app was not modified: a
+script suspended only the codec thread (`RADEV2Engine`) just before the PTT release, and resumed it after
+the time shown. Eight overs: the seven in the table, and one keyed while the codec was still frozen. Times
+are ms after the PTT release.
+
+| Over | Thread frozen | `UNKEY_REQUESTED` | `READY` | Last power reading above 10% of peak |
+|---|---|---|---|---|
+| Control | 0 | 253 | 324 | 412 |
+| Control | 0 | 240 | 322 | 384 |
+| Control, the last over | 0 | 242 | 321 | 357 |
+| Below the deadline | 402 | 411 | 656 | 711 |
+| Above it | 1502 | 754 | 762 | 815 |
+| Above it | 1510 | 757 | 768 | 814 |
+| Above it, then keyed again | 2314 | 746 | 758 | 834 |
+
+- **The deadline ended the over in all three overs frozen past 750 ms**, and the app logged its warning in
+  those three only. The radio was ready 8 to 12 ms after the unkey command.
+- **Those three sent no end-of-over.** The codec made it only after it woke, when transmit was already off.
+- **Keyed again while the codec was still frozen**, 1127 ms after the release: the codec woke about 1.2 s into
+  the new over and reported the old tail, and that did not end the new over. It was still transmitting
+  3.0 s after its key-on, and ended normally with its own tail (`UNKEY_REQUESTED` 259 ms and `READY` 586 ms
+  after its release).
+- **Frozen for 402 ms**, the codec caught up at once and reported its tail queued and complete within about 1 ms.
+  The radio took 245 ms from `UNKEY_REQUESTED` to `READY`, against 71 to 82 ms in the controls. That fits it
+  playing out what it held.
+
+**Limits.** The freeze is artificial. The 402 ms and keyed-again cases are one over each. No second receiver
+listened, so nobody checked whether the end-of-over was intact after the 402 ms freeze, or what the
+keyed-again over sent before and just after the codec woke. The power reading refreshes only every 60 to
+80 ms.
+
 ## 11. Fidelity and licensing
 
 **Fidelity.** The waveform transport is 24 kHz complex float32, the same as V1's internal audio
@@ -2307,13 +2342,13 @@ changes, and it is not evidence for or against a build change.
 4. **macOS beyond a build** (§17). The app builds with V2 on for Apple Silicon. No `RAD2` test has run
    there and nobody has started the app on a Mac; Intel and a DMG have not been built. We have no Mac, so
    running it has to come from someone else. Linux has been built only with GCC.
-5. **The transmit changes on a radio:** the 750 ms deadline (T11), so far tested only without a radio.
-   Transmitting on another slice while `RAD2` receives (T12) is done (§10.31). PTT released at a microphone or
+5. **The transmit changes on a radio.** Still open: a receiver staying in step across a 40 ms hole (T17), and
+   an unkey from the radio's side after a long microphone stall (§10.27). PTT released at a microphone or
    footswitch on the radio (T16) will not be tested by us, because we have none connected; the same unkey
-   was tested with `xmit 0` from a second connection (§10.24). Also a receiver staying in step across a 40 ms hole (T17), and an unkey from the
-   radio's side after a long microphone stall (§10.27). Done on the radio: an ordinary end of over (§10.23), forced and
-   radio-side unkeys (§10.24), and the 500 ms deadline passing, before and after
-   the fix that ends the over there (§10.27).
+   was tested with `xmit 0` from a second connection (§10.24). Done on the radio: an ordinary end of over
+   (§10.23), forced and radio-side unkeys (§10.24), transmitting on another slice while `RAD2` receives
+   (T12, §10.31), the 500 ms deadline passing, before and after the fix that ends the over there (§10.27),
+   and the 750 ms deadline (T11, §10.33).
 6. **The GUI paths, which have no automated test and have not run on a radio:** the display for the
    radio's own FreeDV waveform (`FDVU`/`FDVL`) in a V2 build, including `RAD2` on another slice at the
    same time, when `RAD2` has the applet; double-clicking a station in FreeDV Reporter and clicking a
