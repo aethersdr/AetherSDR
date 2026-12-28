@@ -22,6 +22,7 @@ class QGridLayout;
 namespace AetherSDR {
 class ContainerManager;
 class ContainerWidget;
+class LinkStatusLight;
 } // namespace AetherSDR
 
 namespace AetherSDR {
@@ -178,6 +179,7 @@ public:
     QPushButton* agSettingsButton()  { return m_agSettingsBtn; }
     QPushButton* tgxlSettingsButton() { return m_tgxlSettingsBtn; }
     QPushButton* ampSettingsButton() { return m_ampSettingsBtn; }
+    LinkStatusLight* ampStatusLight() { return m_ampStatusLight; }
     ShackSwitchApplet*   ssApplet()  { return m_ssApplet; }
     // The GHE tile owns its own GreenHeronModel — see GreenHeronApplet.h for
     // why this one is not handed a model by MainWindow.
@@ -498,6 +500,7 @@ private:
     AntennaGeniusApplet* m_agApplet{nullptr};
     QPushButton* m_agSettingsBtn{nullptr};   // gear in the applet's title bar
     QPushButton* m_ampSettingsBtn{nullptr};
+    LinkStatusLight* m_ampStatusLight{nullptr};
     ShackSwitchApplet*   m_ssApplet{nullptr};
     GreenHeronApplet*    m_greenHeronApplet{nullptr};
     MeterApplet* m_meterApplet{nullptr};

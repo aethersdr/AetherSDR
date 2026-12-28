@@ -105,7 +105,10 @@
             "applet": {
               "glyph":          "#c8d8e8",
               "glyph.hover":    "#ffffff",
-              "glyph.disabled": "#5ac8d8e8"
+              "glyph.disabled": "#5ac8d8e8",
+              "link.direct":    "#4dd87a",
+              "link.relay":     "#ffb84d",
+              "link.offline":   "#ff4d4d"
             },
             "caption": {
               "glyph":       "{color.gray.400}",

@@ -44,7 +44,8 @@ coming from:
 | `● OFFLINE` | No connection (orange dot) |
 | `Connecting…` | A connection attempt is in progress |
 
-The TGXL, PGXL and Antenna Genius applets use the same words. A device that
+The TGXL and Antenna Genius applets use the same words. The PGXL applet shows
+a [light in its title bar](#using-the-pgxl-applet-amp) instead. A device that
 needs you (a rejected code, a failed connection, a keychain problem) also
 shows **Needs attention**. The detail page repeats the state in a status line
 that is always visible.
@@ -164,8 +165,19 @@ Docked in the applet panel it is a compact tile:
   enters operate. A dash means there is no direct connection.
 - One row with **MEffA**, the **Fan** pull-down (STANDARD / CONTEST /
   BROADCAST) and **OPERATE**, above a fixed 2×2 grid of PA/HL and Vac/Vdd.
-- The source indicator (`● DIRECT`, `● RADIO`, `● OFFLINE`) at the end of the
-  readout row.
+
+The light to the right of the applet's name shows how AetherSDR reaches the
+amplifier. Hover over it for the same in words.
+
+| Light | Meaning |
+|---|---|
+| Green, pulsing | Connected directly; it pulses as the amplifier answers |
+| Yellow, pulsing | Relayed through the radio; it pulses as the radio answers |
+| Red, blinking | The amplifier cannot be reached |
+
+A green or yellow light that stops pulsing means the replies have stopped.
+**View → Blink Status Indicator** turns the pulsing and blinking off here and in
+the radio tab; the color stays.
 
 Popped out, or placed on the [Workspace Canvas](./workspace-canvas.md), the applet lays itself out
 like the amplifier's front panel: larger meters, a status strip for each RF
