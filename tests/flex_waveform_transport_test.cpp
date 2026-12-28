@@ -123,6 +123,7 @@ private slots:
     void theGateDoesNotClick();
     void whatTheRadioGetsIsGated();
     void steadySendsOnePacketPerPacketReceived();
+    void everyOverStartsWithAReserve();
 };
 
 void FlexWaveformTransportTest::bindsBeforeRegisteringAndUdpPortIsLast() {
@@ -574,6 +575,42 @@ void FlexWaveformTransportTest::whatTheRadioGetsIsGated() {
     }
     QCOMPARE(silent, 12);
     QCOMPARE(loud, 12);
+}
+
+// Read off the wire: the reserve goes out once per over, ahead of the first answer,
+// and nothing goes out before the radio asks.
+void FlexWaveformTransportTest::everyOverStartsWithAReserve() {
+    QUdpSocket radio;
+    if (!radio.bind(QHostAddress::LocalHost, FlexWaveformStream::kVitaOutPort))
+        QSKIP("UDP port 4991 is in use on this machine");
+    FlexWaveformTransport t;
+    t.setCommandSink(makeSink(nullptr));
+    t.setRadioAddress(QHostAddress::LocalHost);
+    QVERIFY(t.start(testSpec(), 0));
+    connect(&t, &FlexWaveformTransport::txClockTick, &t,
+            [&t] { t.submitModulatedAudio(std::vector<float>(128, 0.1f)); });
+
+    for (int over = 0; over < 2; ++over) {
+        const quint64 before = t.stream()->stats().emitted;
+        t.beginTx();
+        QTest::qWait(20);
+        QCOMPARE(t.stream()->stats().emitted, before);
+
+        for (int i = 0; i < 4; ++i)
+            radio.writeDatagram(txClockDatagram(i), QHostAddress::LocalHost,
+                                t.stream()->boundPort());
+        QTRY_COMPARE(t.stream()->stats().emitted, before + 15 + 4);
+
+        QByteArray order;
+        for (int i = 0; i < 19; ++i) {
+            QTRY_VERIFY(radio.hasPendingDatagrams());
+            const QByteArray payload = radio.receiveDatagram().data().mid(28);
+            QCOMPARE(payload.size(), 128 * 8);
+            order += payload.count('\0') == payload.size() ? '0' : 'A';
+        }
+        QCOMPARE(order, QByteArray("000000000000000AAAA"));
+        t.cancelTx(QStringLiteral("end of over"));
+    }
 }
 
 QTEST_MAIN(FlexWaveformTransportTest)

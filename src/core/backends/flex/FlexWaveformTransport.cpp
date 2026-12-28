@@ -1,6 +1,8 @@
 #include "core/backends/flex/FlexWaveformTransport.h"
 
 
+#include <utility>
+
 #include <QElapsedTimer>
 #include <QLoggingCategory>
 #include <QTimer>
@@ -25,6 +27,12 @@ constexpr int    kDrainTimerMs   = 2;
 // stopped, rather than jittered, and the drain clocks the tail itself.
 constexpr int    kRadioQuietMs   = 40;
 constexpr int    kDefaultTailTimeoutMs = 500;   // EOO is ~120 ms; backstop only
+// Silence sent ahead of each over, 80 ms, for the radio to hold in reserve. Where a
+// packet of ours comes late the radio plays silence instead, and that moves everything
+// after it, which costs the far end its sync. We answer each of its packets with one of
+// ours, so the reserve never grows by itself. Answers ran up to 49 ms late when the
+// main thread was busy. The over starts, and the unkey completes, later by this much.
+constexpr int    kTxReserveTicks = 15;
 static_assert(FlexWaveformStream::kRxSampleRateHz == WaveformSpec::kSampleRateHz,
               "the seam promises the rate the stream carries");
 }  // namespace
@@ -41,6 +49,7 @@ struct FlexWaveformTransport::Private {
     QElapsedTimer drainClock;     // paces the synthesized ticks; restarted by real ones
     QElapsedTimer drainDeadline;  // started once per drain; nothing restarts it
     qint64        ticksEmitted = 0;
+    bool          txReserveOwed = false;  // from beginTx() to the over's first tick
     int           tailTimeoutMs = kDefaultTailTimeoutMs;
 
     FlexWaveformSilenceGate silenceGate;
@@ -154,6 +163,7 @@ void FlexWaveformTransport::beginTx() {
     d->drainTimer->stop();
     // §7.1 T2 — nothing flows until the radio starts it. Entering Voice here is
     // a statement of intent; the first real tick still comes from the radio.
+    d->txReserveOwed = true;
     setTxState(TxState::Voice);
     qCDebug(lcFlexWaveformTx) << "tx begin";
 }
@@ -173,6 +183,11 @@ void FlexWaveformTransport::onTxClockPacket(int samples) {
     if (d->txState == TxState::Draining) {
         d->drainClock.restart();
         d->ticksEmitted = 0;
+    }
+
+    if (std::exchange(d->txReserveOwed, false)) {
+        const std::vector<float> silence(kSamplesPerTick, 0.0f);
+        for (int i = 0; i < kTxReserveTicks; ++i) { d->stream->emitTxReturn(silence); }
     }
 
     emit txClockTick(samples > 0 ? samples : kSamplesPerTick, /*synthesized=*/false);
