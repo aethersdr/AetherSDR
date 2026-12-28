@@ -97,11 +97,15 @@ public:
     // Getters
     bool isConnected()   const { return m_connected; }
     bool isConnecting() const;
+    // The operator chose Disconnect, and nothing has asked to connect since.
+    bool disconnectedByOperator() const { return m_operatorDisconnected; }
     bool isAuthBlocked() const { return authBlockedForTarget(m_attemptEndpoint); }
     bool isAuthBlockedFor(const QString& host, quint16 port) const;
     bool isAuthBlockedFor(const AgDeviceInfo& info) const;
     bool isPresent()     const { return !m_discoveredDevices.isEmpty(); }
     static bool isShackSwitch(const AgDeviceInfo& info);
+    // Made up for a connection by address, until the device names its own.
+    static bool isPlaceholderSerial(const QString& serial);
     // Whether a device just discovered may be connected without being asked for.
     bool mayAutoConnect(const AgDeviceInfo& info) const;
     // Whose applet belongs on screen, now that `found` was discovered or, with
@@ -169,8 +173,11 @@ public:
 signals:
     void deviceDiscovered(const AgDeviceInfo& info);
     void deviceLost(const QString& serial);
+    void deviceChanged(const QString& serial);  // a known one announced a new name or address
     void connected();
     void disconnected();
+    void operatorDisconnected();  // Disconnect was clicked, connected or not
+    void pingAnswered();
     void authCodeRequired(quint64 attempt);
     void authCodeAccepted(const QString& code);
     void enteredAuthCodeDiscarded();

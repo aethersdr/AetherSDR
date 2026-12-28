@@ -37,6 +37,7 @@
 #include "ClientDisconnectDialog.h"
 #include "ConnectedStationsDialog.h"
 #include "TitleBar.h"
+#include "containers/ContainerTitleBar.h"
 #include "UpdatesWindow.h"
 #include "core/BundledRuntime.h"
 #include "core/UpdateController.h"
@@ -2144,6 +2145,13 @@ MainWindow::MainWindow(QWidget* parent)
     // anything else → Antenna Genius applet. On device lost, hide both.
     m_appletPanel->agApplet()->setModel(&m_antennaGenius);
     m_appletPanel->ssApplet()->setModel(&m_antennaGenius);
+
+    // The View menu's Blink Status Indicator governs this light too.
+    ContainerStatusLight* const agLight = m_appletPanel->agStatusLight();
+    agLight->setBlinkEnabled(AppSettings::instance()
+        .value("HeartbeatBlinkEnabled", "True").toString() == "True");
+    connect(m_titleBar, &TitleBar::blinkEnabledChanged,
+            agLight, &ContainerStatusLight::setBlinkEnabled);
 
     // Gear in the AG applet's title bar: the same window as Radio Setup's AG Setup….
     QPushButton* const agSettings = m_appletPanel->agSettingsButton();
