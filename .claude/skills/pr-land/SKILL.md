@@ -126,7 +126,8 @@ The bar is: *would a different answer have changed the work?* If yes, ask.
 Mechanical and obvious work is not a decision: typos, a missing null check, a
 missing `const`, dead code, naming that matches the file's convention, an
 accessible name on a new widget, using the helper that already exists, adding
-the regression test the review asked for, committing and pushing (standing
+a regression test the review asked for when the bug meets the bar in
+`AGENTS.md` § "When to add a test", committing and pushing (standing
 authorization), running the automated `code-review` pass (standing
 authorization). Conventional defaults with one sensible answer are not
 decisions either. Applying the gate to trivia is its own failure mode — it
@@ -274,7 +275,8 @@ the reason this pass exists rather than a checklist of replies.
   `ultra` variant is user-triggered and billed: never launch it yourself.
 - **Re-read the diff for what is not in it.** The sibling call site, the error
   return nobody checks, the migration path for existing users' saved state,
-  the second slice, the second radio, the test that would have caught this.
+  the second slice, the second radio, the test that would have caught an
+  experience-breaking bug.
 - **Audit governance on the current head**, because the head has moved since
   the review: `CONSTITUTION.md` (I FlexLib authority — and the HL2 gateware
   RTL as its analogue; II/III radio-authoritative state and capability-shaped
@@ -436,6 +438,9 @@ Standing prohibitions, each of which has cost something real:
   dropped, the branch must read as if it never existed — squash the removal
   into the commit that introduced it rather than committing a revert on top.
   Same for the PR body and the report.
+- **Add a new test only for a potential experience-breaking bug**
+  (`AGENTS.md` § "When to add a test"). When a review asks for one below that
+  bar, don't add it: say so in the thread and give the other proof.
 - **New tests register in `tests/tests.cmake`**, never in `ci.yml` and never
   in the root `CMakeLists.txt`. A test not being in a CI gate regex is not a
   coverage gap — the sanitizer sweep runs the unfiltered tree.
@@ -463,9 +468,11 @@ into the thread reply and the dismissal. Per item:
 - **Run the static gates before the push**, merge base versus head (step 2).
   A boundary regression caught here costs a rebuild; caught by `Static checks`
   it costs a CI cycle; inside a tracked baseline it is not caught at all.
-- **Name the test that fails without the fix.** For any behaviour change,
-  the strongest artifact is the test that goes red when you revert the fix and
-  green with it. Run it both ways where the fix is small enough to invert.
+- **Name the test that fails without the fix**, where one exists or the bug
+  meets the bar in `AGENTS.md` § "When to add a test": it goes red when you
+  revert the fix and green with it. Run it both ways where the fix is small
+  enough to invert. Otherwise the proof is the existing suite, the running app
+  or the bridge; don't write a test just to have one to name.
 - **Drive the app for runtime claims** (step 6) rather than arguing them from
   the diff.
 - **Quote what you observed** — ctest output, the `assert_state` JSON, the log
