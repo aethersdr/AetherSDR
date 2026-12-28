@@ -562,7 +562,9 @@ Both, and the wait for a quiet radio, are covered by tests.
 **When the 500 ms deadline passes, the over is cut.** The transport sends the unkey and answers no more of
 the radio's packets, and the controller has the codec drop what is still queued. The radio can then
 return to receive at once (§10.24). The cost is the end-of-over and any speech queued ahead of it, which
-are not sent. The 80 ms the radio holds in reserve (T19) still plays out. This has only been seen with artificial microphone stalls of 800 ms and more (§10.27).
+are not sent. The 80 ms the radio holds in reserve (T19) should still play out; that is from the code, not
+measured. The deadline has only been seen to pass with artificial microphone stalls of 800 ms and more
+(§10.27).
 
 Until `8404f53aa` the engine went on answering until its queue was empty, so power stayed up for more
 than a second after the unkey. The 750 ms deadline has not been exercised on a radio.
@@ -1723,7 +1725,7 @@ what it holds (T19). The table above is from before the reserve. On 2026-12-27, 
 The power reading refreshes only every 60 to 80 ms, so the RF times can be off by that much. The watchdog
 and an interlock were not repeated with the reserve.
 
-The tune rows, and some of the overs with a tail, were taken on other bands and power levels.
+The tune rows of the first table, and some of its overs with a tail, were taken on other bands and power levels.
 
 **Limits.** The radio-side unkey was made with `xmit 0` from a second connection. A PTT released at
 the radio itself is covered by a unit test only. One 4.5 s case remains unexplained: an over
