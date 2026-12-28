@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CanonWindow.h"
+#include "models/AntennaGeniusSettingsFile.h"
 
 #include <QHash>
 #include <QList>
@@ -43,9 +44,9 @@ public:
     // ShackSwitch, which shares the model) is connected, and say why if not.
     static void updateOpener(QPushButton* button, bool connected);
 
-    using Fields = QMap<QString, QString>;
+    using Fields = AntennaGeniusSettingsFile::Fields;
     // Keyed "antenna 3", "band 12", "conf": the words a `set` command takes.
-    using Records = QMap<QString, Fields>;
+    using Records = AntennaGeniusSettingsFile::Records;
 
     // "antenna 1 name=A tx=0000" -> {"antenna 1", fields}; values may be empty.
     static QPair<QString, Fields> parseRecord(const QString& line);
@@ -97,8 +98,17 @@ private:
     bool confirm(const QString& title, const QString& text, const QString& confirmLabel);
     bool refuseWhileTransmitting();
 
+    // The settings file covers these four lists; false if one was not read.
+    bool fileListsRead();
+    QString chooseFile(bool save);
+    void exportSettings();
+    void importSettings();
+    void showImported(const AntennaGeniusSettingsFile::Contents& contents, const QString& fileName);
+
     Records wantedRecords(QString* error) const;
     QList<Change> pendingChanges(QString* error) const;
+    // What `changes` take out of use on the device; empty if nothing.
+    QString removalText(const QList<Change>& changes) const;
     void updateState();
     void setStatus(const QString& text, bool warning = false);
     static QString errorText(int code);
