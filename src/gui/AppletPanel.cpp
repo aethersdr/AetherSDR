@@ -1193,18 +1193,10 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
                               ->addSettingsButton(tr("Open Antenna Genius setup"));
         m_agStatusLight = static_cast<ContainerTitleBar*>(entry.titleBar)->addStatusLight();
         const auto updateLight = [this]() {
-            using namespace PeripheralConnectionSource;
-            const Source source = m_agApplet->connectionSource();
-            const Text text = describe(source, QStringLiteral("Antenna Genius"), true);
-            const QString color = source == Source::Offline
-                ? QStringLiteral("color.titlebar.applet.link.offline")
-                : source == Source::Radio
-                ? QStringLiteral("color.titlebar.applet.link.relayed")
-                : QStringLiteral("color.titlebar.applet.link.direct");
-            m_agStatusLight->setState(color, m_agApplet->connectionLost());
-            m_agStatusLight->setAccessibleName(text.accessibleName);
-            m_agStatusLight->setAccessibleDescription(text.description);
-            m_agStatusLight->setToolTip(text.description);
+            const auto source = m_agApplet->connectionSource();
+            m_agStatusLight->setSource(source,
+                PeripheralConnectionSource::describe(source, QStringLiteral("Antenna Genius"), true),
+                m_agApplet->connectionLost());
         };
         connect(m_agApplet, &AntennaGeniusApplet::connectionSourceChanged, this, updateLight);
         connect(m_agApplet, &AntennaGeniusApplet::deviceAnswered,

@@ -357,12 +357,18 @@ void AntennaGeniusModel::processAnnouncement(const QByteArray& datagram)
 
     // Check if already known
     bool found = false;
+    bool changed = false;
     for (auto& d : m_discoveredDevices) {
         if (d.serial == info.serial) {
+            changed = d.ip != info.ip || d.port != info.port || d.name != info.name;
             d = info;  // refresh
             found = true;
             break;
         }
+    }
+
+    if (changed) {
+        emit deviceChanged(info.serial);
     }
 
     if (!found) {

@@ -109,7 +109,7 @@
               "glyph.disabled": "#5ac8d8e8",
               "link.direct":    "#4dd87a",
               "link.relayed":   "#ffb84d",
-              "link.offline":   "#ff4d4d"
+              "link.offline":   "#ff8080"
             },
             "caption": {
               "glyph":       "{color.gray.100}",

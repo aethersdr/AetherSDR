@@ -1,24 +1,32 @@
 #pragma once
 
+#include "gui/PeripheralConnectionSource.h"
+
+#include <QElapsedTimer>
+#include <QLabel>
 #include <QPoint>
 #include <QString>
 #include <QTimer>
 #include <QWidget>
 
-class QLabel;
 class QPushButton;
 
 namespace AetherSDR {
 
 // Connection light for an applet's title bar, animated like the active radio
-// tab's dot: pulse() swells a glow that fades, and an alarm blinks.
-class ContainerStatusLight : public QWidget {
+// tab's dot: green for a direct link, yellow through the radio, red for none.
+// The tooltip and accessible text say it in words. A QLabel, so screen readers
+// read it as text and presses reach the title bar's drag.
+class ContainerStatusLight : public QLabel {
     Q_OBJECT
 
 public:
     explicit ContainerStatusLight(QWidget* parent = nullptr);
 
-    void setState(const QString& colorToken, bool alarm);
+    // `lost`: blink, if the source is Offline.
+    void setSource(PeripheralConnectionSource::Source source,
+                   const PeripheralConnectionSource::Text& text, bool lost = true);
+    // The device answered. Shown at most once a second, however often it does.
     void pulse();
     // Off: the light keeps its colour but holds still.
     void setBlinkEnabled(bool on);
@@ -31,13 +39,15 @@ protected:
 private:
     void updateAlarmTimer();
 
-    QString m_colorToken;
+    PeripheralConnectionSource::Source m_source{PeripheralConnectionSource::Source::Offline};
+    QElapsedTimer m_sincePulse;
     QTimer  m_pulseTimer;
     QTimer  m_alarmTimer;
     qreal   m_pulseLevel{0.0};
     bool    m_alarm{false};
     bool    m_alarmLit{true};
     bool    m_blinkEnabled{true};
+    bool    m_shown{false};  // unlike isVisible(), false while minimized
 };
 
 // Header strip that sits at the top of every ContainerWidget.  Owns

@@ -133,7 +133,7 @@ band of reserved-but-empty space above the old strip for as long as they matched
 | `color.titlebar.applet.glyph.disabled` | `#5ac8d8e8` | the gear while its device is offline |
 | `color.titlebar.applet.link.direct` | `#4dd87a` | connection light in an applet's title bar: connected directly |
 | `color.titlebar.applet.link.relayed` | `#ffb84d` | the connection light: relayed by the radio |
-| `color.titlebar.applet.link.offline` | `#ff4d4d` | the connection light: no connection |
+| `color.titlebar.applet.link.offline` | `#ff8080` | the connection light: no connection |
 | `color.titlebar.caption.glyph` | `{color.gray.400}` | window-control glyph, at rest |
 | `color.titlebar.caption.glyph.hover` | `{color.gray.50}` | window-control glyph, hovered |
 | `color.titlebar.caption.hover` | `#14ffffff` | window-control hover wash |

@@ -12,6 +12,7 @@
 
 #include <array>
 #include <functional>
+#include <optional>
 
 class QCheckBox;
 class QComboBox;
@@ -88,6 +89,8 @@ private:
     QList<Unit> units() const;
     void showUnits();
     void updateConnectButton();
+    void attemptStarted(const QString& host);
+    void saveConnectedUnit();
     void connectUnit();
 
     void reload(const QString& doneMessage = {});
@@ -114,6 +117,9 @@ private:
     void finishWriting(const QString& message, bool failed);
     void runMaintenance(const QString& command, const QString& title, const QString& text,
                         const QString& confirmLabel);
+    // The operator's answer; false too if the connection changed meanwhile.
+    bool ask(const QString& title, const QString& text, const QString& confirmLabel);
+    // ask(), and the device can still be written to.
     bool confirm(const QString& title, const QString& text, const QString& confirmLabel);
     bool refuseWhileTransmitting();
 
@@ -175,7 +181,9 @@ private:
     QList<Unit> m_units;          // as listed
     QTableWidget* m_unitTable{nullptr};
     QPushButton* m_connectUnit{nullptr};
-    QString m_connectingTo;       // chosen here, not yet connected
+    QString m_connectingTo;       // chosen here, no outcome yet
+    bool m_attemptStarted{false};
+    std::optional<Unit> m_saveOnConnect;  // its address is saved once it connects
     QWidget* m_deviceSettings{nullptr};
     QLabel* m_info{nullptr};
     QLineEdit* m_name{nullptr};

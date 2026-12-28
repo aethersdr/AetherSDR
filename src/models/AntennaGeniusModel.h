@@ -173,6 +173,7 @@ public:
 signals:
     void deviceDiscovered(const AgDeviceInfo& info);
     void deviceLost(const QString& serial);
+    void deviceChanged(const QString& serial);  // a known one announced a new name or address
     void connected();
     void disconnected();
     void operatorDisconnected();  // Disconnect was clicked, connected or not

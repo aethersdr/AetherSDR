@@ -315,8 +315,9 @@ the main one.
   module.
 - **Device** — the units you can connect to, name, stacking and network settings.
   **Antenna Genius units** lists each unit found on the network and the address
-  saved on the Peripherals page. Select one and click **Connect** to switch to it
-  and save its address there. A unit that needs an access code must be connected
+  saved on the Peripherals page. Select one and click **Connect** to switch to it.
+  Its address replaces the saved one once it connects; AetherSDR asks first if the
+  saved address belongs to a unit not found on the network. A unit that needs an access code must be connected
   on the Peripherals page the first time. The list also works while no unit is
   connected.
 - **Advanced** — band protection, in-band port, settings file, reboot and factory

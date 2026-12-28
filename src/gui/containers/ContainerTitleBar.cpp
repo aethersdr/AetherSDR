@@ -67,13 +67,17 @@ constexpr qreal kLightDotPx      = 7.0;
 constexpr int   kLightDecayMs    = 850;
 constexpr int   kLightTickMs     = 80;
 constexpr int   kLightAlarmMs    = 500;
+constexpr int   kLightMinPulseMs = 950;
 
 } // namespace
 
 ContainerStatusLight::ContainerStatusLight(QWidget* parent)
-    : QWidget(parent)
+    : QLabel(parent)
 {
     setObjectName(QStringLiteral("containerStatusLight"));
+    // Not the bar's own ground and bottom border.
+    ThemeManager::instance().applyStyleSheet(
+        this, QStringLiteral("QLabel { background: transparent; border: none; }"));
     setFixedSize(kLightSizePx, kLightSizePx);
     m_pulseTimer.setInterval(kLightTickMs);
     connect(&m_pulseTimer, &QTimer::timeout, this, [this]() {
@@ -90,11 +94,17 @@ ContainerStatusLight::ContainerStatusLight(QWidget* parent)
             this, qOverload<>(&QWidget::update));
 }
 
-void ContainerStatusLight::setState(const QString& colorToken, bool alarm)
+void ContainerStatusLight::setSource(PeripheralConnectionSource::Source source,
+                                     const PeripheralConnectionSource::Text& text, bool lost)
 {
-    if (m_colorToken == colorToken && m_alarm == alarm) return;
-    m_colorToken = colorToken;
+    setAccessibleName(text.accessibleName);
+    setAccessibleDescription(text.description);
+    setToolTip(text.description);
+    const bool alarm = lost && source == PeripheralConnectionSource::Source::Offline;
+    if (m_source == source && m_alarm == alarm) return;
+    m_source = source;
     m_alarm = alarm;
+    m_sincePulse.invalidate();
     m_pulseLevel = 0.0;
     m_pulseTimer.stop();
     updateAlarmTimer();
@@ -103,7 +113,11 @@ void ContainerStatusLight::setState(const QString& colorToken, bool alarm)
 
 void ContainerStatusLight::pulse()
 {
-    if (!m_blinkEnabled || m_alarm || !isVisible()) return;
+    if (!m_blinkEnabled || !m_shown || m_source == PeripheralConnectionSource::Source::Offline
+        || (m_sincePulse.isValid() && m_sincePulse.elapsed() < kLightMinPulseMs)) {
+        return;
+    }
+    m_sincePulse.start();
     m_pulseLevel = 1.0;
     m_pulseTimer.start();
     update();
@@ -123,7 +137,7 @@ void ContainerStatusLight::setBlinkEnabled(bool on)
 
 void ContainerStatusLight::updateAlarmTimer()
 {
-    if (m_alarm && m_blinkEnabled && isVisible()) {
+    if (m_alarm && m_blinkEnabled && m_shown) {
         if (!m_alarmTimer.isActive()) m_alarmTimer.start();
     } else {
         m_alarmTimer.stop();
@@ -133,13 +147,15 @@ void ContainerStatusLight::updateAlarmTimer()
 
 void ContainerStatusLight::showEvent(QShowEvent* ev)
 {
-    QWidget::showEvent(ev);
+    QLabel::showEvent(ev);
+    m_shown = true;
     updateAlarmTimer();
 }
 
 void ContainerStatusLight::hideEvent(QHideEvent* ev)
 {
-    QWidget::hideEvent(ev);
+    QLabel::hideEvent(ev);
+    m_shown = false;
     m_pulseTimer.stop();
     m_pulseLevel = 0.0;
     updateAlarmTimer();
@@ -147,10 +163,13 @@ void ContainerStatusLight::hideEvent(QHideEvent* ev)
 
 void ContainerStatusLight::paintEvent(QPaintEvent*)
 {
-    if (m_colorToken.isEmpty()) return;
+    using PeripheralConnectionSource::Source;
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const QColor color = ThemeManager::instance().color(this, m_colorToken);
+    const QColor color = ThemeManager::instance().color(this,
+        m_source == Source::Offline ? QStringLiteral("color.titlebar.applet.link.offline")
+        : m_source == Source::Radio ? QStringLiteral("color.titlebar.applet.link.relayed")
+                                    : QStringLiteral("color.titlebar.applet.link.direct"));
     const QPointF center = QRectF(rect()).center();
 
     if (m_pulseLevel > 0.0) {

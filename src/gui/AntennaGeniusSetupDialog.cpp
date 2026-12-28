@@ -232,6 +232,7 @@ AntennaGeniusSetupDialog::AntennaGeniusSetupDialog(AntennaGeniusModel* model, QW
     if (m_model) {
         connect(m_model, &AntennaGeniusModel::connected, this, [this]() {
             m_connectingTo.clear();
+            saveConnectedUnit();
             ++m_link;
             reload();
         });
@@ -247,9 +248,14 @@ AntennaGeniusSetupDialog::AntennaGeniusSetupDialog(AntennaGeniusModel* model, QW
         });
         connect(m_model, &AntennaGeniusModel::deviceDiscovered,
                 this, &AntennaGeniusSetupDialog::showUnits);
-        for (const auto signal : {&AntennaGeniusModel::deviceLost, &AntennaGeniusModel::attemptStarted}) {
-            connect(m_model, signal, this, &AntennaGeniusSetupDialog::showUnits);
-        }
+        connect(m_model, &AntennaGeniusModel::deviceLost,
+                this, &AntennaGeniusSetupDialog::showUnits);
+        connect(m_model, &AntennaGeniusModel::deviceChanged,
+                this, &AntennaGeniusSetupDialog::showUnits);
+        connect(m_model, &AntennaGeniusModel::attemptStarted,
+                this, &AntennaGeniusSetupDialog::attemptStarted);
+        connect(m_model, &AntennaGeniusModel::operatorDisconnected,
+                this, [this]() { m_saveOnConnect.reset(); });
         connect(m_model, &AntennaGeniusModel::deviceInfoChanged,
                 this, &AntennaGeniusSetupDialog::showUnits);
     }
@@ -826,7 +832,7 @@ QWidget* AntennaGeniusSetupDialog::buildUnitsCard()
 
     auto* row = new QHBoxLayout;
     auto* hint = new QLabel(tr("Units found on the network and the address saved on the Peripherals "
-                               "page. Connecting to a unit saves its address there."));
+                               "page. A unit you connect to becomes the saved one."));
     hint->setWordWrap(true);
     row->addWidget(hint, 1);
     m_connectUnit = new QPushButton(tr("Connect"));
@@ -907,16 +913,20 @@ void AntennaGeniusSetupDialog::showUnits()
     if (!same) {
         // Beacons arrive all the time: keep the operator's selection by address.
         const int before = m_unitTable->currentRow();
-        const QString selected = before >= 0 && before < m_units.size() ? m_units[before].address()
-                                                                         : QString();
+        const Unit selected = before >= 0 && before < m_units.size() ? m_units[before] : Unit{};
         const QSignalBlocker blocker(m_unitTable);
         m_unitTable->setRowCount(static_cast<int>(now.size()));
         int select = -1;
+        bool chosen = false;
         for (int row = 0; row < now.size(); ++row) {
             m_unitTable->setItem(row, 0, textItem(now[row].name));
             m_unitTable->setItem(row, 1, textItem(now[row].address()));
             m_unitTable->setItem(row, 2, textItem(now[row].state));
-            if (now[row].address() == selected || (select < 0 && now[row].live)) {
+            if (before >= 0 && (selected.serial.isEmpty() ? now[row].address() == selected.address()
+                                                          : now[row].serial == selected.serial)) {
+                select = row;
+                chosen = true;
+            } else if (!chosen && (select < 0 && now[row].live)) {
                 select = row;
             }
         }
@@ -951,36 +961,83 @@ void AntennaGeniusSetupDialog::connectUnit()
     if (refuseWhileTransmitting()) {
         return;
     }
+    QStringList losses;
     QString error;
-    if (m_loaded && !m_busy && (!pendingChanges(&error).isEmpty() || !error.isEmpty())
-        && !confirm(tr("Connect to Another Unit"),
-                    tr("Connect to %1? The changes you have not applied are lost.").arg(name),
-                    tr("Connect"))) {
+    if (m_loaded && !m_busy && (!pendingChanges(&error).isEmpty() || !error.isEmpty())) {
+        losses.append(tr("The changes you have not applied are lost."));
+    }
+    // A saved address that nothing announces is listed nowhere else.
+    for (const Unit& other : std::as_const(m_units)) {
+        if (other.serial.isEmpty() && other.address() != unit.address()) {
+            losses.append(tr("It replaces the saved address %1, which was not found on the network.")
+                              .arg(other.address()));
+        }
+    }
+    if (!losses.isEmpty()
+        && !ask(tr("Connect to Another Unit"),
+                tr("Connect to %1?").arg(name) + QLatin1Char(' ') + losses.join(QLatin1Char(' ')),
+                tr("Connect"))) {
         return;
     }
-    m_connectingTo = name;
+    if (!m_model || m_writing || refuseWhileTransmitting()) {
+        return;
+    }
     const QList<AgDeviceInfo> found = m_model->discoveredDevices();
     const auto device = std::find_if(found.cbegin(), found.cend(), [&unit](const AgDeviceInfo& info) {
         return !unit.serial.isEmpty() && info.serial == unit.serial;
     });
+    // Connect only to the address the operator saw and chose.
+    if (device != found.cend() && (device->ip.toString() != unit.host || device->port != unit.port)) {
+        showUnits();
+        setStatus(tr("The address of %1 has changed. Check it and click Connect again.").arg(unit.name),
+                  true);
+        return;
+    }
+    m_connectingTo = name;
+    m_attemptStarted = false;
+    m_saveOnConnect = unit;
     if (device != found.cend()) {
         m_model->connectToDevice(*device);
     } else {
         m_model->connectToAddress(unit.host, unit.port);
     }
-    if (!m_model->isConnecting()) {
+    if (m_connectingTo.isEmpty()) {
+        return; // failed at once, and connectionError has said why
+    }
+    if (!m_attemptStarted) {
         m_connectingTo.clear();
+        m_saveOnConnect.reset();
         setStatus(tr("Could not connect to %1: the Antenna Genius is still being removed on the "
                      "Peripherals page. Try again in a moment.").arg(name), true);
         return;
     }
-    // The one saved target, as Connect on the Peripherals page sets it.
-    auto& settings = AppSettings::instance();
-    settings.setValue("AG_ManualIp", unit.host);
-    settings.setValue("AG_ManualPort", QString::number(unit.port));
-    settings.save();
     setStatus(tr("Connecting to %1…").arg(name));
     showUnits();
+}
+
+void AntennaGeniusSetupDialog::attemptStarted(const QString& host)
+{
+    m_attemptStarted = true;
+    // A retry of the chosen unit still saves it; another target does not.
+    if (m_saveOnConnect && (m_saveOnConnect->host.compare(host, Qt::CaseInsensitive) != 0
+                            || m_saveOnConnect->port != m_model->connectedDevice().port)) {
+        m_saveOnConnect.reset();
+        m_connectingTo.clear();
+    }
+    showUnits();
+}
+
+void AntennaGeniusSetupDialog::saveConnectedUnit()
+{
+    const std::optional<Unit> unit = std::exchange(m_saveOnConnect, std::nullopt);
+    if (!unit) {
+        return;
+    }
+    // The one saved target, also set by Connect on the Peripherals page.
+    auto& settings = AppSettings::instance();
+    settings.setValue("AG_ManualIp", unit->host);
+    settings.setValue("AG_ManualPort", QString::number(unit->port));
+    settings.save();
 }
 
 QWidget* AntennaGeniusSetupDialog::buildAdvancedTab()
@@ -1596,8 +1653,8 @@ bool AntennaGeniusSetupDialog::refuseWhileTransmitting()
     return false;
 }
 
-bool AntennaGeniusSetupDialog::confirm(const QString& title, const QString& text,
-                                       const QString& confirmLabel)
+bool AntennaGeniusSetupDialog::ask(const QString& title, const QString& text,
+                                   const QString& confirmLabel)
 {
     const QPointer<AntennaGeniusSetupDialog> self(this);
     QPointer<CanonMessageBox> box = new CanonMessageBox(title, text, this);
@@ -1621,7 +1678,14 @@ bool AntennaGeniusSetupDialog::confirm(const QString& title, const QString& text
         }
         return false;
     }
-    return !m_busy && m_loaded && m_model && m_model->isConnected() && !refuseWhileTransmitting();
+    return true;
+}
+
+bool AntennaGeniusSetupDialog::confirm(const QString& title, const QString& text,
+                                       const QString& confirmLabel)
+{
+    return ask(title, text, confirmLabel)
+        && !m_busy && m_loaded && m_model && m_model->isConnected() && !refuseWhileTransmitting();
 }
 
 // ── Settings file ───────────────────────────────────────────────────────────
