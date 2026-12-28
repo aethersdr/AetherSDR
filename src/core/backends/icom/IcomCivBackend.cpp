@@ -706,7 +706,8 @@ void IcomCivBackend::publishScopeDbmRange()
         return;
     }
     const double floorDbm = m_scopeCal.floorDbm - m_scopeCal.referenceDb;
-    emit panRangeChanged(panId(), floorDbm, floorDbm + m_scopeCal.spanDb);
+    const double marginDb = profileFor(*m_model).scopeFloorMarginDb;
+    emit panRangeChanged(panId(), floorDbm - marginDb, floorDbm + m_scopeCal.spanDb);
 }
 
 QString IcomCivBackend::currentNeutralMode() const

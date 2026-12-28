@@ -330,6 +330,7 @@ struct IcomModelProfile {
     std::optional<GpsProfile> gps{};
     SetMenuProfile setMenu{};
     ScopeCommandProfile scope{};
+    double scopeFloorMarginDb = 0.0;
     MeterCalibrationProfile meters{};
     std::optional<SquelchScaleProfile> squelchScale{};
     std::optional<PowerOnProfile> powerOn{};
