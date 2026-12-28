@@ -638,6 +638,9 @@ void PgxlConnection::finishConfigRequest(quint32 seq, qint64 code, const QString
         // The applet's MEffA and fan writes resend this group; keep its copy current.
         emit setupRead(parseFields(body));
     }
+    if (code == 0) {
+        applyPollRateFor(parseFields(body)); // a `status` reply names the transmit state
+    }
     if (request.context && request.reply) {
         request.reply(code, body);
     }

@@ -47,7 +47,8 @@ flexradio read=A  R7|0|serial= txant=ANT1 ptt=LAN active=0
 
 From source 5:
 
-- The utility writes every group on each save, then `save`. The amplifier
+- The utility writes every group on each save, then `save`, and reads nothing
+  back in between. The amplifier
   accepted a new connection about 12 seconds later.
 - `catradio type=` words seen: `None`, `Elecraft_1`, `Icom`, `Kenwood_2`.
 - `type=None active=1` is accepted, then stored as `active=0`.
@@ -59,10 +60,14 @@ From source 5:
   the window leaves an unchanged code out.
 - The utility also reads and writes `tciradio`, which the window does not use.
 
+From this window, on the same amplifier: `flexradio` writes were accepted, but
+`flexradio read` still reported the old values before `save`. So the settings are
+compared only after the restart. The amplifier's owner then applied changes from
+the window, which reported them kept; that exchange was not captured.
+
 ## Not confirmed
 
 - The `type` words of the utility's other CAT radio types.
 - Whether `civ` is decimal or hexadecimal. The window takes hexadecimal digits.
 - Parity and stop bits other than `N` and `1`.
 - The 3WAY model's `ants` and `ant1name` to `ant3name` fields.
-- None of these writes has been sent to a real amplifier by this window.

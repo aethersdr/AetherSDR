@@ -215,15 +215,13 @@ need the **direct** connection, and the window stays open beside the main one.
   fan profile and MEffA only until the amplifier restarts; saving here keeps
   them. With nothing else changed, saving stores the ones in use now.
 
-**Apply and Restart…** asks first, sends what changed and reads it back. Only if
-the amplifier kept every change does it store the settings, which restarts the
-amplifier; it comes back in STANDBY. When it reconnects, the window reads the
-settings again and names any that were not kept. A network change is sent last
-and is checked only then, because it could cut the connection. If it stays disconnected, click
-**Connect** on its Peripherals page. If you close the window during a
-save, it closes once the save is sent, without that last check. If a change is
-refused, or the radio or amplifier starts transmitting, nothing is stored; changes it had already accepted
-last until it restarts.
+**Apply and Restart…** asks first, then sends the settings and has the amplifier
+store them, which restarts it; it comes back in STANDBY. When it reconnects, the
+window reads the settings again and names any that were not kept. If it stays
+disconnected, click **Connect** on its Peripherals page. If you close the window
+during a save, it closes once the save is sent, without that check. If a change
+is refused, or the radio or amplifier starts transmitting, nothing is stored,
+but the amplifier may hold changes it had already accepted until it restarts.
 
 After you change the remote access code, enter the new code on the Peripherals
 page too, or the next remote connection is refused.

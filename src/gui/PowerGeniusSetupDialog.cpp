@@ -126,6 +126,32 @@ bool sameValue(const QString& field, const QString& a, const QString& b)
     return a == b;
 }
 
+// Every write names its whole record, so one that is missing a value cannot be edited.
+bool isComplete(const QString& key, const QMap<QString, QString>& fields)
+{
+    static const QMap<QString, QStringList> kRequired{
+        {kSetup, {QStringLiteral("nickname"), QStringLiteral("ledintens")}},
+        {kNetwork, {QStringLiteral("address"), QStringLiteral("netmask"), QStringLiteral("gateway"),
+                    QStringLiteral("dhcp")}},
+        {QStringLiteral("catradio"), {QStringLiteral("active"), QStringLiteral("type"),
+                                      QStringLiteral("baud"), QStringLiteral("parity"),
+                                      QStringLiteral("stopbits"), QStringLiteral("civ")}},
+        {QStringLiteral("flexradio"), {QStringLiteral("serial"), QStringLiteral("txant"),
+                                       QStringLiteral("ptt"), QStringLiteral("active")}}};
+    const QStringList required = kRequired.value(key.section(QLatin1Char(' '), 0, 0));
+    return std::all_of(required.cbegin(), required.cend(), [&fields](const QString& name) {
+        const QString value = fields.value(name);
+        if (name == QLatin1String("active")) {
+            return value == QLatin1String("0") || value == QLatin1String("1");
+        }
+        if (name == QLatin1String("dhcp")) {
+            return value == QLatin1String("true") || value == QLatin1String("false");
+        }
+        return name == QLatin1String("serial") || name == QLatin1String("nickname")
+            ? fields.contains(name) : !value.isEmpty();
+    });
+}
+
 // Select a value, adding it if the amplifier reported one the list lacks.
 void selectData(QComboBox* combo, const QString& value)
 {
@@ -211,6 +237,7 @@ PowerGeniusSetupDialog::PowerGeniusSetupDialog(PgxlConnection* connection,
     auto* footer = new QHBoxLayout;
     m_status = new QLabel;
     m_status->setObjectName(QStringLiteral("pgxlSetupStatus"));
+    m_status->setTextFormat(Qt::PlainText);
     m_status->setWordWrap(true);
     footer->addWidget(m_status, 1);
     m_reload = new QPushButton(tr("Reload"));
@@ -388,6 +415,7 @@ QWidget* PowerGeniusSetupDialog::buildNetworkTab()
     auto* layout = new QVBoxLayout(page);
     m_info = new QLabel;
     m_info->setObjectName(QStringLiteral("pgxlSetupInfo"));
+    m_info->setTextFormat(Qt::PlainText);
     m_info->setWordWrap(true);
     layout->addWidget(m_info);
     const auto edit = [this](const char* id, const QString& name) {
@@ -512,7 +540,7 @@ void PowerGeniusSetupDialog::readNext(QList<Read> remaining)
                 return;
             }
             const Fields fields = code == 0 ? PgxlConnection::parseFields(body) : Fields{};
-            if (fields.isEmpty()) {
+            if (fields.isEmpty() || !isComplete(read.key, fields)) {
                 m_unread.append(QStringLiteral("%1 (%2)").arg(read.key,
                     errorText(code == 0 ? PgxlConnection::kConfigBadReply : code)));
             } else {
@@ -552,8 +580,6 @@ void PowerGeniusSetupDialog::finishReading()
         setup.insert(QStringLiteral("meffa"), meffa.isEmpty() ? QString()
             : meffa == QLatin1String("OFF") ? meffa : QStringLiteral("AUTO"));
     }
-    const bool checking = !m_expected.isEmpty();
-    const Records expected = m_expected;
     const bool restarted = m_restarting && m_reconnected;
     const bool waiting = m_restarting && !m_reconnected;
     const QString device = m_device.value(QStringLiteral("info")).value(QStringLiteral("serial"));
@@ -573,24 +599,16 @@ void PowerGeniusSetupDialog::finishReading()
     } else if (const QStringList notKept = settingsNotKept(); !notKept.isEmpty()) {
         problems.append(tr("The amplifier did not keep: %1.").arg(notKept.join(QStringLiteral(", "))));
     }
+    if (restarted && !m_saveConfirmed && problems.isEmpty()) {
+        problems.append(tr("The amplifier has these settings but did not confirm storing them. Check "
+                           "them again after it restarts."));
+    }
     if (!m_unread.isEmpty()) {
         problems.append(tr("Could not read: %1.").arg(m_unread.join(QStringLiteral(", "))));
     }
-    if (m_saving && problems.isEmpty()) {
-        m_expected = expected; // checked again after the restart
-        if (transmitting()) {
-            problems.append(tr("The radio or amplifier started transmitting."));
-        } else {
-            storeConfiguration();
-            return;
-        }
-    }
-    const bool saving = std::exchange(m_saving, false);
-    if (saving) {
-        m_expected.clear();
-        m_networkChange.clear();
-        problems.append(tr("Nothing was saved. Changes already accepted last until the amplifier "
-                           "restarts."));
+    if (std::exchange(m_saving, false)) { // only a save given up gets here
+        problems.append(tr("Nothing was saved. The amplifier may hold changes it already accepted "
+                           "until it restarts."));
     }
     m_busy = false;
     m_loaded = true;
@@ -599,7 +617,7 @@ void PowerGeniusSetupDialog::finishReading()
         m_closeWhenDone = false;
         setStatus(problems.join(QLatin1Char(' ')), true);
     } else {
-        setStatus(checking ? tr("Settings saved. The amplifier reconnected and kept them.")
+        setStatus(restarted ? tr("Settings saved. The amplifier reconnected and kept them.")
                            : tr("Settings read from the amplifier."));
     }
     updateState();
@@ -765,9 +783,8 @@ PowerGeniusSetupDialog::Records PowerGeniusSetupDialog::wantedRecords(QString* e
             }
             const QString text = line->text().trimmed();
             const QHostAddress parsed(text);
-            // QHostAddress reads a half-typed "192.0.2" as 192.0.0.2.
-            if (parsed.protocol() != QAbstractSocket::IPv4Protocol
-                || text.count(QLatin1Char('.')) != 3) {
+            // QHostAddress reads "192.0.2" as 192.0.0.2, and 010 as octal.
+            if (parsed.protocol() != QAbstractSocket::IPv4Protocol || parsed.toString() != text) {
                 fail(tr("%1 is not a valid IPv4 address.").arg(line->accessibleName()));
             }
             fields.insert(field, parsed.toString());
@@ -816,6 +833,14 @@ PowerGeniusSetupDialog::Records PowerGeniusSetupDialog::wantedRecords(QString* e
     return wanted;
 }
 
+bool PowerGeniusSetupDialog::setupIsComplete() const
+{
+    const Fields setup = m_device.value(kSetup);
+    return !setup.value(QStringLiteral("fanmode")).isEmpty()
+        && !setup.value(QStringLiteral("meffa")).isEmpty()
+        && !setup.value(QStringLiteral("ledintens")).isEmpty();
+}
+
 QList<PowerGeniusSetupDialog::Change> PowerGeniusSetupDialog::pendingChanges(QString* error) const
 {
     QList<Change> changes;
@@ -828,9 +853,7 @@ QList<PowerGeniusSetupDialog::Change> PowerGeniusSetupDialog::pendingChanges(QSt
         if (!changed) {
             continue;
         }
-        if (it.key() == kSetup && (stored.value(QStringLiteral("fanmode")).isEmpty()
-                                   || stored.value(QStringLiteral("meffa")).isEmpty()
-                                   || stored.value(QStringLiteral("ledintens")).isEmpty())) {
+        if (it.key() == kSetup && !setupIsComplete()) {
             // The command carries all of these, and a guess would overwrite them.
             if (error->isEmpty()) {
                 *error = tr("The amplifier did not report its fan profile, MEffA and LED settings, so "
@@ -963,6 +986,15 @@ void PowerGeniusSetupDialog::save()
     if (!error.isEmpty()) {
         return;
     }
+    // Write every group, as 4O3A's utility does: `save` also stores what the
+    // amplifier accepted earlier, from an apply that was given up.
+    changes.clear();
+    const Records wanted = wantedRecords(&error);
+    for (auto it = wanted.cbegin(); it != wanted.cend(); ++it) {
+        if (it.key() != kSetup || setupIsComplete()) {
+            changes.append({it.key(), it.value()});
+        }
+    }
     m_networkChange.clear();
     std::copy_if(changes.cbegin(), changes.cend(), std::back_inserter(m_networkChange), isNetwork);
     changes.removeIf(isNetwork);
@@ -974,11 +1006,7 @@ void PowerGeniusSetupDialog::save()
     m_saving = true;
     setStatus(tr("Saving…"));
     updateState();
-    if (changes.isEmpty()) {
-        storeConfiguration();
-    } else {
-        writeNext(changes);
-    }
+    writeNext(changes);
 }
 
 void PowerGeniusSetupDialog::writeNext(QList<Change> remaining)
@@ -991,8 +1019,7 @@ void PowerGeniusSetupDialog::writeNext(QList<Change> remaining)
         return;
     }
     if (remaining.isEmpty()) {
-        m_busy = false;
-        reload(); // finishReading() goes on to store them if they were all kept
+        storeConfiguration();
         return;
     }
     const Change change = remaining.takeFirst();
@@ -1014,7 +1041,7 @@ void PowerGeniusSetupDialog::writeNext(QList<Change> remaining)
 
 void PowerGeniusSetupDialog::storeConfiguration()
 {
-    // The network change goes last: it could cut the link before the others are checked.
+    // The network goes last: a change could cut the link.
     if (!m_networkChange.isEmpty()) {
         const Change change = m_networkChange.takeFirst();
         m_connection->requestConfig(writeCommand(change.key, change.wanted), this,
@@ -1040,6 +1067,7 @@ void PowerGeniusSetupDialog::storeConfiguration()
         return;
     }
     m_restarting = true;
+    m_saveConfirmed = false;
     m_connection->requestConfig(QStringLiteral("save"), this,
         [this, link = m_link](qint64 code, const QString&) {
             if (linkChanged(link)) {
@@ -1055,6 +1083,7 @@ void PowerGeniusSetupDialog::storeConfiguration()
             m_saving = false;
             m_loaded = false;
             const bool confirmed = code == 0;
+            m_saveConfirmed = confirmed;
             updateState();
             setStatus((confirmed ? tr("Saved. The amplifier is restarting.")
                                  : tr("Save sent, but not confirmed. The amplifier may be restarting."))
@@ -1104,7 +1133,8 @@ void PowerGeniusSetupDialog::linkLost()
                               "reconnects. If it stays disconnected, click Connect on the "
                               "Peripherals page.")
               : saving   ? tr("Power Genius XL disconnected. The changes may not have been saved.")
-                         : tr("Power Genius XL disconnected."), !restarting);
+                         : tr("Power Genius XL disconnected. Its settings are shown when it "
+                              "reconnects."), !restarting);
     updateState();
     if (std::exchange(m_closeWhenDone, false) && restarting) {
         reject();

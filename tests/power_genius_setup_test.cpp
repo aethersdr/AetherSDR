@@ -43,6 +43,7 @@ int failures = 0;
 struct FakeAmplifier {
     PgxlConnection& conn;
     PowerGeniusSetupDialog::Records records;
+    PowerGeniusSetupDialog::Records unsaved; // reported only once `save` stores them
     QStringList writes;
     QString refuse;            // a write starting with this is refused
     bool ignoreWrites{false};
@@ -109,6 +110,9 @@ struct FakeAmplifier {
             return;
         }
         if (command == "save") {
+            for (auto it = unsaved.cbegin(); it != unsaved.cend(); ++it) {
+                records[it.key()].insert(it.value());
+            }
             if (!silentSave) {
                 reply(seq, "0", {});
             }
@@ -116,7 +120,7 @@ struct FakeAmplifier {
         }
         if (!ignoreWrites) {
             const QString port = fields.value("ampslice");
-            auto& record = records[port.isEmpty() ? object : object + ' ' + port];
+            auto& record = unsaved[port.isEmpty() ? object : object + ' ' + port];
             for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
                 if (it.key() == "fanmode") {
                     records["status"][it.key()] = it.value();
@@ -206,8 +210,12 @@ void testSaveAndRestart()
     f.find<QLineEdit>("pgxlSetupName")->setText("Shack amp|x=1");
     f.save();
     CHECK(f.amp.writes == QStringList({
+        "catradio ampslice=A active=0 type=None baud=9600 parity=N stopbits=1 civ=0",
+        "catradio ampslice=B active=0 type=None baud=9600 parity=N stopbits=1 civ=0",
         "flexradio ampslice=A serial=1111-2222-8600-3333 txant=ANT1 ptt=LAN active=1",
+        "flexradio ampslice=B serial= txant=ANT2 ptt=LAN active=0",
         "setup nickname=Shack_ampx1 meffa=AUTO ledintens=100 fanmode=STANDARD authcode=",
+        "ifconf address=192.0.2.2 netmask=0.0.0.0 gateway=0.0.0.0 dhcp=true",
         "save"}));
     CHECK(f.status().contains("restarting"));
     CHECK(!f.canSave());
@@ -250,6 +258,32 @@ void testUncheckedIsNotReportedAsSaved()
     CHECK(f.status().contains("They were not checked"));
 }
 
+void testUnconfirmedSaveIsNotReportedAsSaved()
+{
+    Fixture f;
+    f.amp.silentSave = true;
+    f.find<QSpinBox>("pgxlSetupLed")->setValue(20);
+    f.save();
+    Access::drop(f.conn);
+    f.amp.connect();
+    CHECK(f.settle());
+    CHECK(f.status().contains("did not confirm"));
+}
+
+// A half-read port must not be written: the blanks would switch it off.
+void testIncompleteRecordIsNotWritten()
+{
+    Fixture f;
+    f.amp.records["flexradio A"].remove("active");
+    f.find<QPushButton>("pgxlSetupReload")->click();
+    CHECK(f.settle());
+    CHECK(f.status().contains("Could not read: flexradio A"));
+    f.find<QSpinBox>("pgxlSetupLed")->setValue(20);
+    f.save();
+    CHECK(f.amp.writes.last() == "save");
+    CHECK(f.amp.writes.filter("flexradio ampslice=A").isEmpty());
+}
+
 void testCat()
 {
     Fixture f;
@@ -258,8 +292,8 @@ void testCat()
     f.find<QComboBox>("pgxlSetupCatTypeA")->setCurrentText("Icom");
     f.find<QLineEdit>("pgxlSetupCivA")->setText("94");
     f.save();
-    CHECK(f.amp.writes == QStringList({
-        "catradio ampslice=A active=1 type=Icom baud=9600 parity=N stopbits=1 civ=94", "save"}));
+    CHECK(f.amp.writes.contains(
+        "catradio ampslice=A active=1 type=Icom baud=9600 parity=N stopbits=1 civ=94"));
 }
 
 void testSaveWithoutChanges()
@@ -268,7 +302,7 @@ void testSaveWithoutChanges()
     f.save("Cancel");
     CHECK(f.amp.writes.isEmpty());
     f.save();
-    CHECK(f.amp.writes == QStringList({"save"}));
+    CHECK(f.amp.writes.last() == "save");
 }
 
 void testRefusalIsNotSaved()
@@ -277,21 +311,22 @@ void testRefusalIsNotSaved()
     f.amp.refuse = "setup";
     f.find<QSpinBox>("pgxlSetupLed")->setValue(20);
     f.save();
-    CHECK(f.amp.writes.size() == 1);
+    CHECK(!f.amp.writes.contains("save"));
     CHECK(f.status().contains("refused the change to setup"));
     CHECK(f.status().contains("Nothing was saved"));
     CHECK(f.find<QSpinBox>("pgxlSetupLed")->value() == 100);
 }
 
-void testIgnoredWriteIsNotSaved()
+void testIgnoredWriteIsReported()
 {
     Fixture f;
     f.amp.ignoreWrites = true;
     f.find<QSpinBox>("pgxlSetupLed")->setValue(20);
     f.save();
-    CHECK(!f.amp.writes.contains("save"));
+    Access::drop(f.conn);
+    f.amp.connect();
+    CHECK(f.settle());
     CHECK(f.status().contains("did not keep: setup ledintens"));
-    CHECK(f.status().contains("Nothing was saved"));
 }
 
 void testNetworkGoesLast()
@@ -301,14 +336,13 @@ void testNetworkGoesLast()
     CHECK(f.canSave());
     f.find<QLineEdit>("pgxlSetupAddress")->setText("192.0.2");
     CHECK(!f.canSave());
+    f.find<QLineEdit>("pgxlSetupAddress")->setText("192.0.2.010"); // octal to Qt
+    CHECK(!f.canSave());
     f.find<QLineEdit>("pgxlSetupAddress")->setText("192.0.2.9");
     f.find<QSpinBox>("pgxlSetupLed")->setValue(20);
     f.save();
-    CHECK(f.amp.writes.size() == 3);
-    CHECK(f.amp.writes.value(0).startsWith("setup "));
-    CHECK(f.amp.writes.value(1)
-          == "ifconf address=192.0.2.9 netmask=255.255.255.0 gateway=192.0.2.1 dhcp=false");
-    CHECK(f.amp.writes.value(2) == "save");
+    CHECK(f.amp.writes.mid(f.amp.writes.size() - 2) == QStringList({
+        "ifconf address=192.0.2.9 netmask=255.255.255.0 gateway=192.0.2.1 dhcp=false", "save"}));
 }
 
 void testTransmit()
@@ -363,7 +397,7 @@ void testAccessCode()
     CHECK(f.settle());
     f.find<QSpinBox>("pgxlSetupLed")->setValue(20);
     f.save();
-    CHECK(f.amp.writes.value(0) == "setup nickname=PowerGenius_XL meffa=AUTO ledintens=20 fanmode=STANDARD");
+    CHECK(f.amp.writes.contains("setup nickname=PowerGenius_XL meffa=AUTO ledintens=20 fanmode=STANDARD"));
 }
 
 void testAppletChangeIsFollowed()
@@ -374,8 +408,8 @@ void testAppletChangeIsFollowed()
     CHECK(f.find<QComboBox>("pgxlSetupFan")->currentData() == "CONTEST");
     CHECK(!f.find<QCheckBox>("pgxlSetupMeffa")->isChecked());
     f.save();
-    CHECK(f.amp.writes.value(0)
-          == "setup nickname=PowerGenius_XL meffa=OFF ledintens=20 fanmode=CONTEST authcode=");
+    CHECK(f.amp.writes.contains(
+        "setup nickname=PowerGenius_XL meffa=OFF ledintens=20 fanmode=CONTEST authcode="));
 }
 
 void testCloseWaits()
@@ -413,6 +447,10 @@ void testConnectionReplies()
     answer("|0|serial= txant=ANT1");
     CHECK(codes == QList<qint64>({0}) && body == "serial= txant=ANT1");
     CHECK(statuses.isEmpty());
+    conn.requestConfig("status", &conn, keep);
+    answer("|0|state=TRANSMIT_A");
+    CHECK(conn.isTransmitting());
+    codes.removeLast();
     conn.requestConfig("x", &conn, keep);
     answer("|50000015|");
     CHECK(codes.last() == 0x50000015);
@@ -442,10 +480,12 @@ int main(int argc, char** argv)
     testSaveAndRestart();
     testLostAfterRestart();
     testUncheckedIsNotReportedAsSaved();
+    testUnconfirmedSaveIsNotReportedAsSaved();
+    testIncompleteRecordIsNotWritten();
     testCat();
     testSaveWithoutChanges();
     testRefusalIsNotSaved();
-    testIgnoredWriteIsNotSaved();
+    testIgnoredWriteIsReported();
     testNetworkGoesLast();
     testTransmit();
     testLinkChanges();

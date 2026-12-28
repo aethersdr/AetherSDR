@@ -25,11 +25,10 @@ class PgxlConnection;
 // The configuration stored in a 4O3A Power Genius XL: the radio on each port,
 // network, front panel, fan profile and MEffA. Non-modal.
 //
-// The window edits a copy of what the amplifier reported. Save sends the
-// records that changed, reads them back, and only when the amplifier kept
-// them all sends `save`, which stores the running configuration and restarts
-// the amplifier. A network change goes after the read-back and is checked only
-// once the amplifier is back. Commands: docs/pgxl-setup-protocol.md.
+// The window edits a copy of what the amplifier reported. Applying writes every
+// record, then sends `save`, which stores them and restarts the amplifier. A
+// refusal stops it before `save`. Until the restart the amplifier can still
+// report the old values, so they are compared once it is back. Commands: docs/pgxl-setup-protocol.md.
 class PowerGeniusSetupDialog : public CanonWindow {
     Q_OBJECT
 
@@ -106,6 +105,7 @@ private:
 
     Records wantedRecords(QString* error) const;
     QList<Change> pendingChanges(QString* error) const;
+    bool setupIsComplete() const; // every value `setup` must carry is known
     void updateState();
     void setStatus(const QString& text, bool warning = false);
     static QString errorText(qint64 code);
@@ -118,11 +118,12 @@ private:
     QString m_expectedDevice;    // serial number of the amplifier they were sent to
     QString m_problem;           // reported once the settings are read again
     QStringList m_unread;
-    QList<Change> m_networkChange;   // sent after the others are read back
+    QList<Change> m_networkChange;   // sent after the others
     quint64 m_link{0};           // changes whenever the amplifier connects or disconnects
     bool m_busy{false};
     bool m_saving{false};
     bool m_restarting{false};    // `save` was sent, its result not checked yet
+    bool m_saveConfirmed{false}; // the amplifier answered `save`
     bool m_reconnected{false};   // the link came back after `save`
     bool m_loaded{false};
     bool m_closeWhenDone{false};
