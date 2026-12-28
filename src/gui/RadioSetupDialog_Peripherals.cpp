@@ -1094,8 +1094,7 @@ void RadioSetupDialog::buildAuthNetworkDevice(PeripheralDeviceUi& ui, QWidget* s
             for (const AgDeviceInfo& info : devices) {
                 // A connection by address is listed too, under a made-up serial.
                 if (info.ip.isNull() || AntennaGeniusModel::isShackSwitch(info)
-                    || info.serial.startsWith(QLatin1String("manual-"))
-                    || info.serial.endsWith(QLatin1String("-manual"))) {
+                    || AntennaGeniusModel::isPlaceholderSerial(info.serial)) {
                     continue;
                 }
                 found->addItem(QStringLiteral("%1 (%2)").arg(info.name, info.ip.toString()),

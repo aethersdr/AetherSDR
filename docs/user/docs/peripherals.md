@@ -313,7 +313,12 @@ the main one.
   connector and PTT source it follows.
 - **Outputs** — output groups and outputs, for an Antenna Genius with an output
   module.
-- **Device** — name, stacking and network settings.
+- **Device** — the units you can connect to, name, stacking and network settings.
+  **Antenna Genius units** lists each unit found on the network and the address
+  saved on the Peripherals page. Select one and click **Connect** to switch to it
+  and save its address there. A unit that needs an access code must be connected
+  on the Peripherals page the first time. The list also works while no unit is
+  connected.
 - **Advanced** — band protection, in-band port, settings file, reboot and factory
   reset. Band protection inhibits the second port when both are on one band.
   Turn it off for diversity reception, and back on for SO2R.

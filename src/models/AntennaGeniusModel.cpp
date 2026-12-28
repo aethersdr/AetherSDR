@@ -37,7 +37,7 @@ static constexpr int kDiscoveryCheckMs = 5000;
 static constexpr int kMaxSilentChecks = 6;
 
 // The serial a device reached by address has until its own is known.
-static bool isPlaceholderSerial(const QString& serial)
+bool AntennaGeniusModel::isPlaceholderSerial(const QString& serial)
 {
     return serial.startsWith(QLatin1String("manual-")) || serial.endsWith(QLatin1String("-manual"));
 }

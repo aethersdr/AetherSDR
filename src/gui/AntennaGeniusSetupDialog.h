@@ -72,7 +72,23 @@ private:
     QWidget* buildPortsTab();
     QWidget* buildOutputsTab();
     QWidget* buildDeviceTab();
+    QWidget* buildUnitsCard();
     QWidget* buildAdvancedTab();
+
+    // An Antenna Genius the operator can connect to.
+    struct Unit {
+        QString name;
+        QString serial;    // empty if known only by its address
+        QString host;
+        quint16 port{0};
+        QString state;
+        bool live{false};  // connected, or being connected
+        QString address() const { return QStringLiteral("%1:%2").arg(host).arg(port); }
+    };
+    QList<Unit> units() const;
+    void showUnits();
+    void updateConnectButton();
+    void connectUnit();
 
     void reload(const QString& doneMessage = {});
     void readNext(QList<QPair<QString, bool>> remaining, const QString& doneMessage);
@@ -156,6 +172,11 @@ private:
     QLabel* m_outputsHint{nullptr};
     QTableWidget* m_groups{nullptr};
     QTableWidget* m_outputs{nullptr};
+    QList<Unit> m_units;          // as listed
+    QTableWidget* m_unitTable{nullptr};
+    QPushButton* m_connectUnit{nullptr};
+    QString m_connectingTo;       // chosen here, not yet connected
+    QWidget* m_deviceSettings{nullptr};
     QLabel* m_info{nullptr};
     QLineEdit* m_name{nullptr};
     QComboBox* m_inbandPort{nullptr};

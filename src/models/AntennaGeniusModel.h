@@ -104,6 +104,8 @@ public:
     bool isAuthBlockedFor(const AgDeviceInfo& info) const;
     bool isPresent()     const { return !m_discoveredDevices.isEmpty(); }
     static bool isShackSwitch(const AgDeviceInfo& info);
+    // Made up for a connection by address, until the device names its own.
+    static bool isPlaceholderSerial(const QString& serial);
     // Whether a device just discovered may be connected without being asked for.
     bool mayAutoConnect(const AgDeviceInfo& info) const;
     // Whose applet belongs on screen, now that `found` was discovered or, with
