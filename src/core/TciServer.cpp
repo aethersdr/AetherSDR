@@ -48,6 +48,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace AetherSDR {
@@ -4146,11 +4147,32 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
         broadcastTxPermission(slice);
     });
 
-    connect(slice, &SliceModel::filterChanged, this, [this, slice](int lo, int hi) {
-        if (m_clients.isEmpty()) return;
-        const int trx = m_trxMap.trxForSlice(m_model,slice);
+    // The init burst covers late joiners. Keep the first report after an
+    // operator edit even when the radio clamps it back to the same edges.
+    struct FilterReport {
+        int trx;
+        int low;
+        int high;
+        quint64 epoch;
+        bool operator==(const FilterReport&) const = default;
+    };
+    std::optional<FilterReport> initialFilter;
+    if (m_clients.isEmpty()) {
+        initialFilter = FilterReport{m_trxMap.trxForSlice(m_model, slice), slice->filterLow(),
+                                     slice->filterHigh(), slice->userFilterEpoch()};
+    }
+    connect(slice, &SliceModel::filterChanged, this,
+            [this, slice, last = initialFilter](int lo, int hi) mutable {
+        const FilterReport current{m_trxMap.trxForSlice(m_model, slice), lo, hi, slice->userFilterEpoch()};
+        if (last == current) {
+            return;
+        }
+        last = current;
+        if (m_clients.isEmpty()) {
+            return;
+        }
         broadcast(QStringLiteral("rx_filter_band:%1,%2,%3;")
-                      .arg(trx).arg(lo).arg(hi));
+                      .arg(current.trx).arg(lo).arg(hi));
     });
 
     connect(slice, &SliceModel::txSliceChanged, this, [this, slice](bool tx) {

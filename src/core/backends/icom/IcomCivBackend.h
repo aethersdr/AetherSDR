@@ -198,6 +198,14 @@ private:
     QString currentNeutralMode() const;
     static std::string filterMode(CivMode mode, bool data);
     QString currentLadderMode() const;
+    struct FilterCapabilitiesKey {
+        std::string ladder;
+        int preset;
+        int widthHz;
+        bool operator==(const FilterCapabilitiesKey&) const = default;
+    };
+    FilterCapabilitiesKey filterCapabilitiesKey() const;
+    std::optional<FilterCapabilitiesKey> m_publishedFilterKey;
     void requestPassbandState();
 
     [[nodiscard]] std::pair<int, int> currentPassbandHz() const;
