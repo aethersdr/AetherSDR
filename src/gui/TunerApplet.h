@@ -4,11 +4,11 @@
 
 #include <QElapsedTimer>
 #include <QHash>
+#include <QPointer>
 #include <QString>
 #include <QWidget>
 
 class QPushButton;
-class QAction;
 class QLabel;
 class QTimer;
 class QVBoxLayout;
@@ -17,6 +17,7 @@ class QSpacerItem;
 
 namespace AetherSDR {
 
+class ContainerStatusLight;
 class TunerModel;
 class MeterModel;
 struct TunerPortInfo;
@@ -58,6 +59,14 @@ public:
     void setPortAFrequencyMhz(double mhz);
     void setRadioConnected(bool connected);
     void setDirectFailureReason(const QString& reason);
+    // The light in the applet's title bar, which owns it: green direct, yellow
+    // through the radio, red with neither.
+    void setStatusLight(ContainerStatusLight* light);
+    // The tuner (`direct`) or the radio answered. Pulses the light when that
+    // is the path in use.
+    void noteLinkActivity(bool direct);
+    // The radio relays the tuner, whether or not it is also connected directly.
+    bool hasRadioRelay() const;
     // The transmit slice's antenna ("ANT1"/"ANT2"). The tuner's own status
     // cannot say which port carries transmit — with one radio cabled to both
     // it reports both live — so the port is identified by matching this
@@ -87,6 +96,9 @@ public slots:
     // works through the base class, the layout included.
     QSize minimumSizeHint() const override;
 
+signals:
+    void radioRelayChanged(bool available);
+
 protected:
     // Keeps the alert overlay covering the applet as it resizes.
     void resizeEvent(QResizeEvent* event) override;
@@ -114,8 +126,6 @@ private:
     void applyDensity();
     void applyDensityAtScale(qreal scale);
     void updateSourceIndicator(bool direct);
-    void applySourceIndicatorStyle(qreal scale);
-    bool hasRadioRelay() const;
     // One uniform scale for every metric, from how much room the panel has.
     qreal contentScale() const;
     // Measures what the column costs at scale 1.0. Runs once.
@@ -216,7 +226,8 @@ private:
     // keys into columns while the dials stay small. Its minimum is the gap
     // that keeps the controls off the frame.
     QSpacerItem* m_bottomStretch{nullptr};
-    QLabel*      m_sourceLabel{nullptr}; // "● DIRECT", "● RADIO", or "● OFFLINE"
+    QPointer<ContainerStatusLight> m_statusLight; // in the container title bar
+    bool         m_relayShown{false};
     bool         m_directConnected{false};
     QString      m_directFailureReason;
     PeripheralLossAnnouncement m_lossAnnouncement;
@@ -275,9 +286,6 @@ private:
     float m_fwdPower{0.0f};
     float m_swr{1.0f};
     bool m_fixedPowerRange{false};
-    QPushButton* m_settingsButton{nullptr};
-    QAction* m_powerAutoAction{nullptr};
-    QAction* m_power600Action{nullptr};
     QTimer* m_powerRangeTimer{nullptr};
     QElapsedTimer m_accessibleReadoutClock;
     // Latched by the first forward-power sample at or above 5 W; released by

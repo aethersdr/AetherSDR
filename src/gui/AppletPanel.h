@@ -69,6 +69,7 @@ class DaxApplet;
 class TciApplet;
 class DaxIqApplet;
 class AntennaGeniusApplet;
+class ContainerStatusLight;
 class ShackSwitchApplet;
 class GreenHeronApplet;
 class MeterApplet;
@@ -175,6 +176,12 @@ public:
     TciApplet*      tciApplet()      { return m_tciApplet; }
     DaxIqApplet*    daxIqApplet()    { return m_daxIqApplet; }
     AntennaGeniusApplet* agApplet()  { return m_agApplet; }
+    QPushButton* agSettingsButton()  { return m_agSettingsBtn; }
+    ContainerStatusLight* agStatusLight() { return m_agStatusLight; }
+    QPushButton* tgxlSettingsButton() { return m_tgxlSettingsBtn; }
+    ContainerStatusLight* tgxlStatusLight() { return m_tgxlStatusLight; }
+    QPushButton* ampSettingsButton() { return m_ampSettingsBtn; }
+    ContainerStatusLight* ampStatusLight() { return m_ampStatusLight; }
     ShackSwitchApplet*   ssApplet()  { return m_ssApplet; }
     // The GHE tile owns its own GreenHeronModel — see GreenHeronApplet.h for
     // why this one is not handed a model by MainWindow.
@@ -445,6 +452,8 @@ private:
     RxApplet*    m_rxApplet{nullptr};
     BandApplet*  m_bandApplet{nullptr};
     TunerApplet* m_tunerApplet{nullptr};
+    QPushButton* m_tgxlSettingsBtn{nullptr};   // gear in the applet's title bar
+    ContainerStatusLight* m_tgxlStatusLight{nullptr};
     AmpApplet*   m_ampApplet{nullptr};
     DemoApplet*  m_demoApplet{nullptr};
     QPushButton* m_ampBtn{nullptr};
@@ -492,6 +501,10 @@ private:
     TciApplet*     m_tciApplet{nullptr};
     DaxIqApplet*   m_daxIqApplet{nullptr};
     AntennaGeniusApplet* m_agApplet{nullptr};
+    QPushButton* m_agSettingsBtn{nullptr};   // gear in the applet's title bar
+    ContainerStatusLight* m_agStatusLight{nullptr};
+    QPushButton* m_ampSettingsBtn{nullptr};
+    ContainerStatusLight* m_ampStatusLight{nullptr};
     ShackSwitchApplet*   m_ssApplet{nullptr};
     GreenHeronApplet*    m_greenHeronApplet{nullptr};
     MeterApplet* m_meterApplet{nullptr};

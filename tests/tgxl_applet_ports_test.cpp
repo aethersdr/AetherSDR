@@ -224,15 +224,6 @@ int main(int argc, char** argv)
     applet.show();
     settle();
 
-    QLabel* sourceIndicator = applet.findChild<QLabel*>(QStringLiteral("tunerConnectionSource"));
-    CHECK(sourceIndicator != nullptr);
-    if (sourceIndicator) {
-        const QPoint at = sourceIndicator->mapTo(&applet, QPoint(0, 0));
-        const int bottomInset = applet.height() - at.y() - sourceIndicator->height();
-        CHECK(bottomInset >= 6);
-        CHECK(bottomInset < 20);
-    }
-
     const auto rows = applet.findChildren<AccessoryPortRow*>();
     CHECK(rows.size() == 2);
     if (rows.size() != 2) return 1;

@@ -150,6 +150,8 @@ namespace AetherSDR {
 enum class RadioSliceSelectionSource;
 
 class AetherClockApplet;
+class RttyTxModel;
+struct RttyTxConfig;
 class Ft8SpotFeed;
 class RadioAgentClient;
 class WsprSpotFeed;
@@ -254,6 +256,7 @@ using DaxBridge = PipeWireAudioBridge;
 class VfoWidget;
 class TuningIndicatorBar;
 class WfmDemodulator;
+class CquamModel;
 
 // Wheel mode for FlexControl: determines what the encoder knob adjusts.
 //
@@ -731,6 +734,7 @@ private:
     // from the constructor, in original order, defined in its subject TU.
     void wireModemAudioCompletion(); // MainWindow_Wiring.cpp
     void wireMeters();              // MainWindow_Wiring.cpp
+    void openPowerGeniusSetup();    // MainWindow_Wiring.cpp
     void wireSpotSubsystem();       // MainWindow_Spots.cpp
     // RadioSession precursors (#3351 Phase 2c / #3445) — MainWindow_Session.cpp
     void wireDiscovery();
@@ -1061,6 +1065,20 @@ private:
     // The RTTY pane's ✕: persist "operator does not want this window" and
     // re-run the refresh, which stops the decoder (#5353).
     void onRttyPanelCloseRequested();
+    // RTTY transmit (#7814), MainWindow_DigitalModes.cpp. The RTTY pane on
+    // screen shows the one transmitter: queue, settings and state.
+    void wireRttyTransmit();
+    void refreshRttyTxState();
+    void pushRttyTxToPane();
+    // origin = a keying device's request, null for the pane's own controls.
+    void startRttyTx(bool send, const TxCoordinator::Request* origin);
+    void onRttyTxStartRequested(bool send, const AetherSDR::TxCoordinator::Request* origin);
+    void onRttyTxStopRequested();
+    void onRttyTxAbortRequested();
+    void onRttyTxTyped(const QString& text);
+    void onRttyTxBackspace();
+    void onRttyTxTextReplaced(const QString& text);
+    void onRttyTxConfigChanged(const AetherSDR::RttyTxConfig& config);
     SpectrumWidget* spectrumForSlice(SliceModel* s) const;
     SpectrumWidget* spectrumForPanIdOrTxSlice(const QString& panId) const;
     void wireVfoWidget(VfoWidget* w, SliceModel* s);
@@ -1563,6 +1581,7 @@ private:
     CwCallsignSpotter m_cwCallsignSpotter;
     RttyRxModel       m_rttyDecoder;
     std::unique_ptr<DecoderAudioModel> m_rttyAudio;
+    RttyTxModel*      m_rttyTx{nullptr};   // the RTTY pane's transmitter
     DxClusterClient*   m_dxCluster{nullptr};
     DxClusterClient*   m_rbnClient{nullptr};
 #ifdef HAVE_MQTT
@@ -2695,6 +2714,11 @@ private:
     // about whether the demod is running, regardless of which surface (or a
     // mode change) toggled it.
     void reflectWfmButtons(bool on, int sliceId);
+
+    std::unique_ptr<CquamModel> m_cquam;   // C-QUAM AM stereo (#176)
+    void wireCquam();
+    void setKiwiCquamEnabled(int sliceId, bool on);
+    bool kiwiServesSlice(int sliceId) const;
 
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
     DaxBridge* m_daxBridge{nullptr};

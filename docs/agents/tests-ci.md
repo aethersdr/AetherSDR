@@ -4,6 +4,12 @@ Part of [`AGENTS.md`](../../AGENTS.md). Read this before adding, renaming or
 deregistering a test, or touching `tests/tests.cmake`, `.github/workflows/`,
 `.github/ci-test-gate.txt`, or the CI Docker image.
 
+## Before adding a test
+
+Add a new test only for a potential experience-breaking bug: see
+[When to add a test](../../AGENTS.md#when-to-add-a-test). The rest of this page
+covers how to add one that meets that bar.
+
 ## Adding a test — declare it in `tests/tests.cmake`, not `CMakeLists.txt`
 
 Drop `<feature>_test.cpp` into `tests/`, then declare its `add_executable` +
@@ -51,7 +57,7 @@ external-fixture, and opt-in tools that have no standalone CTest entry.
 CTest scenario names may differ from their executable, and wrappers can refer
 to an executable with `$<TARGET_FILE:…>`.
 
-A test for a fixed bug should be mutation-checked before the PR goes up:
+When a fixed bug does get a test, mutation-check it before the PR goes up:
 break the guard on purpose, watch the test fail, restore it, and say so in the
 PR body.
 

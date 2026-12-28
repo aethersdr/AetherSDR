@@ -41,6 +41,9 @@
 #include "core/ThemeManager.h"
 #include "core/VkampConnection.h"
 #include "models/AmpModel.h"
+#include "AntennaGeniusSetupDialog.h"
+#include "TunerGeniusSetupDialog.h"
+#include "PowerGeniusSetupDialog.h"
 #include "models/AntennaGeniusModel.h"
 #include "models/MicrohamTrioModel.h"
 #include "models/RadioModel.h"
@@ -837,6 +840,23 @@ void RadioSetupDialog::buildAuthNetworkDevice(PeripheralDeviceUi& ui, QWidget* s
     };
     markDiscovery();
 
+    QComboBox* found = nullptr;
+    if (ui.id == QLatin1String("ag")) {
+        // A second unit, or one found after another, does not connect by itself.
+        found = new QComboBox;
+        found->setObjectName(QStringLiteral("peripheralDiscovered_ag"));
+        found->setAccessibleName(tr("%1 devices found on the network").arg(ui.label));
+        connect(found, &QComboBox::currentIndexChanged, this, [u, found](int index) {
+            const AgDeviceInfo info = found->itemData(index).value<AgDeviceInfo>();
+            if (info.ip.isNull()) {
+                return;
+            }
+            u->addressEdit->setText(info.ip.toString());
+            u->addressEdit->setModified(true); // the operator's choice, like typing it
+            u->portSpin->setValue(info.port);
+        });
+        addFormRow(detail, tr("Found on network"), found);
+    }
     addFormRow(detail, tr("IP Address"), ui.addressEdit);
     addFormRow(detail, tr("Port"), ui.portSpin);
 
@@ -1057,8 +1077,80 @@ void RadioSetupDialog::buildAuthNetworkDevice(PeripheralDeviceUi& ui, QWidget* s
         extras.append(ui.webUiButton);
     }
 
+    QPushButton* setup = nullptr;
+    if (ui.id == QLatin1String("ag")) {
+        setup = new QPushButton(tr("AG Setup…"));
+        setup->setObjectName(QStringLiteral("peripheralAgSetup"));
+        setup->setAccessibleName(tr("Open Antenna Genius setup"));
+        connect(setup, &QPushButton::clicked, this, [this]() {
+            // Owned by the main window, so it outlives Radio Setup.
+            AntennaGeniusSetupDialog::open(m_ag, parentWidget() ? parentWidget() : this);
+        });
+        const auto showFound = [this, u, found]() {
+            const QSignalBlocker blocker(found); // only a choice fills in the address
+            found->clear();
+            found->addItem(tr("Choose a device…"));
+            const QList<AgDeviceInfo> devices = m_ag->discoveredDevices();
+            for (const AgDeviceInfo& info : devices) {
+                // A connection by address is listed too, under a made-up serial.
+                if (info.ip.isNull() || AntennaGeniusModel::isShackSwitch(info)
+                    || AntennaGeniusModel::isPlaceholderSerial(info.serial)) {
+                    continue;
+                }
+                found->addItem(QStringLiteral("%1 (%2)").arg(info.name, info.ip.toString()),
+                               QVariant::fromValue(info));
+                if (info.ip.toString() == u->addressEdit->text().trimmed()
+                    && info.port == u->portSpin->value()) {
+                    found->setCurrentIndex(found->count() - 1);
+                }
+            }
+            const bool none = found->count() == 1;
+            const QString why = u->isConnected()
+                ? tr("Disconnect to choose another device.")
+                : none ? tr("No %1 found on the network. Enter its address below.").arg(u->label)
+                       : tr("Fills in the address and port. Click Connect to use them.");
+            if (none) {
+                found->setItemText(0, tr("None found"));
+            }
+            found->setEnabled(!none && !u->isConnected());
+            found->setToolTip(why);
+            found->setAccessibleDescription(why);
+        };
+        connect(ui.addressEdit, &QLineEdit::textChanged, found, showFound);
+        connect(ui.portSpin, &QSpinBox::valueChanged, found, showFound);
+        ui.refreshExtra = [u, setup, showFound]() {
+            AntennaGeniusSetupDialog::updateOpener(setup, u->isConnected());
+            showFound();
+        };
+    } else if (ui.id == QLatin1String("pgxl")) {
+        setup = new QPushButton(tr("PGXL Setup…"));
+        setup->setObjectName(QStringLiteral("peripheralPgxlSetup"));
+        setup->setAccessibleName(tr("Open Power Genius XL setup"));
+        connect(setup, &QPushButton::clicked, this, &RadioSetupDialog::powerGeniusSetupRequested);
+        ui.refreshExtra = [u, setup]() {
+            PowerGeniusSetupDialog::updateOpener(setup, u->isConnected());
+        };
+    }
+
+    if (ui.id == QLatin1String("tgxl")) {
+        setup = new QPushButton(tr("TGXL Setup…"));
+        setup->setObjectName(QStringLiteral("peripheralTgxlSetup"));
+        setup->setAccessibleName(tr("Open Tuner Genius XL setup"));
+        connect(setup, &QPushButton::clicked, this, [this]() {
+            // Owned by the main window, so it outlives Radio Setup.
+            TunerGeniusSetupDialog::open(m_tgxl, parentWidget() ? parentWidget() : this);
+        });
+        ui.refreshExtra = [u, setup]() {
+            TunerGeniusSetupDialog::updateOpener(setup, u->isConnected(), u->hasRadioRelay());
+        };
+    }
+
     closeSaverForNetworkField(u, m_peripheralRowSavers);
     finishDetailPage(detail, ui, extras);
+    if (setup) {
+        // A row of its own: beside Connect it falls outside the default width.
+        detail.layout->insertWidget(detail.layout->count() - 1, setup, 0, Qt::AlignLeft);
+    }
 }
 
 void RadioSetupDialog::buildSerialNetworkDevice(PeripheralDeviceUi& ui, QWidget* stackParent,
@@ -1916,16 +2008,20 @@ void RadioSetupDialog::buildLp500Device(PeripheralDeviceUi& ui, QWidget* stackPa
         refresh();
     });
 
-    ui.refreshExtra = [u, meterCombo, rescan, hid]() {
+    const QString meterDescription = meterCombo->accessibleDescription();
+    ui.refreshExtra = [u, meterCombo, meterDescription, rescan, hid]() {
         const bool locked = u->isConnected() || u->isConnecting();
         const QString why = !hid ? tr("This build has no USB HID support.")
             : locked ? tr("Disconnect to choose another meter.") : QString();
         meterCombo->setEnabled(hid && !locked);
         rescan->setEnabled(hid && !locked);
         meterCombo->setToolTip(why);
+        meterCombo->setAccessibleDescription(why.isEmpty() ? meterDescription : why);
         rescan->setToolTip(why);
+        rescan->setAccessibleDescription(why);
         u->connectButton->setEnabled(hid);
         u->connectButton->setToolTip(hid ? QString() : why);
+        u->connectButton->setAccessibleDescription(hid ? QString() : why);
         u->connectButton->setText(u->isConnected() ? tr("Disconnect")
                                   : u->isConnecting() ? tr("Cancel") : tr("Connect"));
     };

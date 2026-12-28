@@ -6,6 +6,8 @@
 #include <QElapsedTimer>
 #include <QTimer>
 #include <QMap>
+#include <QPointer>
+#include <QSet>
 #include <QString>
 
 #include <functional>
@@ -53,6 +55,17 @@ public:
                                bool credentialStoreUnavailable = false);
 
     quint32 sendCommand(const QString& cmd);
+
+    // Configuration access for the setup window. `reply` runs exactly once
+    // while `context` lives, with the body of the answer: code 0 is success, a
+    // positive code is the amplifier's error, kConfigNoReply a timeout or a
+    // lost link, kConfigBadReply a reply whose status cannot be read. A reply
+    // claimed here is not also reported by statusUpdated().
+    static constexpr qint64 kConfigNoReply = -1;
+    static constexpr qint64 kConfigBadReply = -2;
+    using ConfigReply = std::function<void(qint64 code, const QString& body)>;
+    void requestConfig(const QString& command, QObject* context, ConfigReply reply);
+    static QMap<QString, QString> parseFields(const QString& body);
 
     // Poll fast only while keyed (as TgxlConnection). Measured: the PGXL meter yields
     // ~10 Hz of distinct values however fast it is polled (32.9 Hz of frames carried
@@ -126,6 +139,17 @@ private:
     void finishHandshake();
     void sendAuthentication();
     void failAuthentication(const QString& reason, bool blockReconnect = true);
+    void finishConfigRequest(quint32 seq, qint64 code, const QString& body = {});
+    void failConfigRequests();
+
+    struct ConfigRequest {
+        QPointer<QObject> context;
+        ConfigReply reply;
+        bool setupRead{false};
+    };
+    QMap<quint32, ConfigRequest> m_configRequests;
+    QSet<quint32> m_lateConfigReplies;   // timed out; a reply is dropped
+    quint64 m_configLink{0};   // a new link restarts the sequence numbers
 
     // Test seam: when set, sendCommand() hands each framed line here instead
     // of writing to the socket.

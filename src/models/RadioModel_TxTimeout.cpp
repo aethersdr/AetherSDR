@@ -96,6 +96,9 @@ QString RadioModel::txTimeoutKeyingSource() const
     if (m_txOperationActivities & static_cast<unsigned>(TxActivity::Navtex)) {
         return QStringLiteral("NAVTEX");
     }
+    if (m_txOperationActivities & static_cast<unsigned>(TxActivity::Rtty)) {
+        return QStringLiteral("RTTY");
+    }
     if (!m_txRequested) {
         return QStringLiteral("radio-reported (not keyed by this client)");
     }

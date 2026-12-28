@@ -5,7 +5,9 @@
 #include <QGuiApplication>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPushButton>
+#include <QRadialGradient>
 #include <QSignalBlocker>
 #include <QTimer>
 #include "core/ThemeManager.h"
@@ -48,9 +50,157 @@ constexpr const char* kFloatBtnStyle =
     "padding: 0px 4px; } "
     "QPushButton:hover { color: #ffffff; }";
 
+// The bar is dark in every theme, and so are these tokens' grounds. Dimmed
+// while the device the gear configures is offline.
+constexpr const char* kSettingsBtnStyle =
+    "QPushButton { background: transparent; border: none; "
+    "color: {{color.titlebar.applet.glyph}}; font-size: 13px; padding: 0px; } "
+    "QPushButton:hover { color: {{color.titlebar.applet.glyph.hover}}; } "
+    "QPushButton:disabled { color: {{color.titlebar.applet.glyph.disabled}}; }";
+
 constexpr int kDragThresholdPx = 6;
 
+// Match the active radio tab's dot (RadioTabBar). The glow is limited to the
+// height of this bar.
+constexpr int   kLightSizePx     = 16;
+constexpr qreal kLightDotPx      = 7.0;
+constexpr int   kLightDecayMs    = 850;
+constexpr int   kLightTickMs     = 80;
+constexpr int   kLightAlarmMs    = 500;
+constexpr int   kLightMinPulseMs = 950;
+
 } // namespace
+
+ContainerStatusLight::ContainerStatusLight(QWidget* parent)
+    : QLabel(parent)
+{
+    setObjectName(QStringLiteral("containerStatusLight"));
+    // Not the bar's own ground and bottom border.
+    ThemeManager::instance().applyStyleSheet(
+        this, QStringLiteral("QLabel { background: transparent; border: none; }"));
+    setFixedSize(kLightSizePx, kLightSizePx);
+    m_pulseTimer.setInterval(kLightTickMs);
+    connect(&m_pulseTimer, &QTimer::timeout, this, [this]() {
+        m_pulseLevel = qMax(0.0, m_pulseLevel - qreal(kLightTickMs) / kLightDecayMs);
+        if (m_pulseLevel <= 0.0) m_pulseTimer.stop();
+        update();
+    });
+    m_alarmTimer.setInterval(kLightAlarmMs);
+    connect(&m_alarmTimer, &QTimer::timeout, this, [this]() {
+        m_alarmLit = !m_alarmLit;
+        update();
+    });
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
+            this, qOverload<>(&QWidget::update));
+}
+
+void ContainerStatusLight::setSource(PeripheralConnectionSource::Source source,
+                                     const PeripheralConnectionSource::Text& text, bool lost)
+{
+    // Applets call this on every device report; a screen reader hears changes only.
+    if (accessibleName() != text.accessibleName) setAccessibleName(text.accessibleName);
+    if (accessibleDescription() != text.description) setAccessibleDescription(text.description);
+    setToolTip(text.description);
+    const bool alarm = lost && source == PeripheralConnectionSource::Source::Offline;
+    if (m_source == source && m_alarm == alarm) return;
+    m_source = source;
+    m_alarm = alarm;
+    m_sincePulse.invalidate();
+    m_pulseLevel = 0.0;
+    m_pulseTimer.stop();
+    updateAlarmTimer();
+    update();
+}
+
+void ContainerStatusLight::pulse()
+{
+    if (!m_blinkEnabled || !m_shown || m_source == PeripheralConnectionSource::Source::Offline
+        || (m_sincePulse.isValid() && m_sincePulse.elapsed() < kLightMinPulseMs)) {
+        return;
+    }
+    m_sincePulse.start();
+    m_pulseLevel = 1.0;
+    m_pulseTimer.start();
+    update();
+}
+
+void ContainerStatusLight::setBlinkEnabled(bool on)
+{
+    if (m_blinkEnabled == on) return;
+    m_blinkEnabled = on;
+    if (!on) {
+        m_pulseTimer.stop();
+        m_pulseLevel = 0.0;
+    }
+    updateAlarmTimer();
+    update();
+}
+
+void ContainerStatusLight::updateAlarmTimer()
+{
+    if (m_alarm && m_blinkEnabled && m_shown) {
+        if (!m_alarmTimer.isActive()) m_alarmTimer.start();
+    } else {
+        m_alarmTimer.stop();
+        m_alarmLit = true;
+    }
+}
+
+void ContainerStatusLight::showEvent(QShowEvent* ev)
+{
+    QLabel::showEvent(ev);
+    m_shown = true;
+    updateAlarmTimer();
+}
+
+void ContainerStatusLight::hideEvent(QHideEvent* ev)
+{
+    QLabel::hideEvent(ev);
+    m_shown = false;
+    m_pulseTimer.stop();
+    m_pulseLevel = 0.0;
+    updateAlarmTimer();
+}
+
+void ContainerStatusLight::paintEvent(QPaintEvent*)
+{
+    using PeripheralConnectionSource::Source;
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QColor color = ThemeManager::instance().color(this,
+        m_source == Source::Offline ? QStringLiteral("color.titlebar.applet.link.offline")
+        : m_source == Source::Radio ? QStringLiteral("color.titlebar.applet.link.relayed")
+                                    : QStringLiteral("color.titlebar.applet.link.direct"));
+    const QPointF center = QRectF(rect()).center();
+
+    if (m_pulseLevel > 0.0) {
+        const qreal radius = kLightSizePx / 2.0;
+        QColor inner = color;
+        // Stronger than the radio tab's glow, which has more room to spread.
+        inner.setAlphaF(0.8 * m_pulseLevel * m_pulseLevel);
+        QColor outer = color;
+        outer.setAlphaF(0.0);
+        QRadialGradient glow(center, radius);
+        glow.setColorAt(0.0, inner);
+        glow.setColorAt(kLightDotPx / kLightSizePx, inner);
+        glow.setColorAt(1.0, outer);
+        p.setPen(Qt::NoPen);
+        p.setBrush(glow);
+        p.drawEllipse(center, radius, radius);
+    }
+
+    const qreal r = kLightDotPx / 2.0;
+    if (m_alarm && !m_alarmLit) {
+        // A hollow ring, so the light never disappears.
+        p.setPen(QPen(color, 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(center, r - 0.5, r - 0.5);
+    } else {
+        p.setPen(Qt::NoPen);
+        p.setBrush(color);
+        p.drawEllipse(center, r, r);
+    }
+}
 
 ContainerTitleBar::ContainerTitleBar(const QString& title, QWidget* parent)
     : QWidget(parent)
@@ -118,6 +268,33 @@ ContainerTitleBar::ContainerTitleBar(const QString& title, QWidget* parent)
     connect(m_closeBtn, &QPushButton::clicked,
             this, &ContainerTitleBar::closeClicked);
     layout->addWidget(m_closeBtn);
+}
+
+QPushButton* ContainerTitleBar::addSettingsButton(const QString& accessibleName)
+{
+    if (m_settingsBtn) return m_settingsBtn;
+
+    m_settingsBtn = new QPushButton(QString::fromUtf8("\xe2\x9a\x99"), this);  // ⚙
+    ThemeManager::instance().applyStyleSheet(m_settingsBtn, QString::fromLatin1(kSettingsBtnStyle));
+    m_settingsBtn->setFixedSize(16, 16);
+    m_settingsBtn->setObjectName(QStringLiteral("containerSettings"));
+    m_settingsBtn->setAccessibleName(accessibleName);
+    m_settingsBtn->setCursor(Qt::ArrowCursor);
+    auto* bar = static_cast<QHBoxLayout*>(layout());
+    bar->insertWidget(bar->indexOf(m_floatBtn), m_settingsBtn);
+    setTabOrder(m_pinBtn, m_settingsBtn);
+    setTabOrder(m_settingsBtn, m_floatBtn);
+    return m_settingsBtn;
+}
+
+ContainerStatusLight* ContainerTitleBar::addStatusLight()
+{
+    if (!m_statusLight) {
+        m_statusLight = new ContainerStatusLight(this);
+        auto* bar = static_cast<QHBoxLayout*>(layout());
+        bar->insertWidget(bar->indexOf(m_titleLabel) + 1, m_statusLight);
+    }
+    return m_statusLight;
 }
 
 void ContainerTitleBar::setTitle(const QString& title)

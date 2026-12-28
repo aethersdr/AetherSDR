@@ -24,7 +24,7 @@ GeneratedAudioTransmitter::GeneratedAudioTransmitter(TxAudioRoute* route, QObjec
 
 int GeneratedAudioTransmitter::audioMs() const
 {
-    return int(m_pcm.size() / kBytesPerMs);
+    return m_source ? sentMs() : int(m_pcm.size() / kBytesPerMs);
 }
 
 int GeneratedAudioTransmitter::sentMs() const
@@ -52,23 +52,34 @@ void GeneratedAudioTransmitter::after(int ms, void (GeneratedAudioTransmitter::*
 
 bool GeneratedAudioTransmitter::start(const QByteArray& pcm, QString& error)
 {
-    return startAdmitted(pcm, error, nullptr);
+    return startAdmitted(pcm, nullptr, error, nullptr);
 }
 
 bool GeneratedAudioTransmitter::start(const QByteArray& pcm, QString& error,
                                       const TxCoordinator::Request& origin)
 {
-    return startAdmitted(pcm, error, &origin);
+    return startAdmitted(pcm, nullptr, error, &origin);
 }
 
-bool GeneratedAudioTransmitter::startAdmitted(const QByteArray& pcm, QString& error,
-                                              const TxCoordinator::Request* origin)
+bool GeneratedAudioTransmitter::start(GeneratedAudioSource& source, QString& error)
+{
+    return startAdmitted({}, &source, error, nullptr);
+}
+
+bool GeneratedAudioTransmitter::start(GeneratedAudioSource& source, QString& error,
+                                      const TxCoordinator::Request& origin)
+{
+    return startAdmitted({}, &source, error, &origin);
+}
+
+bool GeneratedAudioTransmitter::startAdmitted(const QByteArray& pcm, GeneratedAudioSource* source,
+                                              QString& error, const TxCoordinator::Request* origin)
 {
     if (isActive()) {
         error = QStringLiteral("A transmission is already in progress.");
         return false;
     }
-    if (pcm.size() < kFrameBytes) {
+    if (source ? source->atEnd() : pcm.size() < kFrameBytes) {
         error = QStringLiteral("There is no audio to transmit.");
         return false;
     }
@@ -84,6 +95,8 @@ bool GeneratedAudioTransmitter::startAdmitted(const QByteArray& pcm, QString& er
     ++m_generation;
     m_pcm = pcm;
     m_pcm.truncate(m_pcm.size() - m_pcm.size() % kFrameBytes);
+    m_source = source;
+    m_sourceEnded = false;
     m_offset = 0;
     m_claimed = false;
     m_keyRequested = false;
@@ -94,6 +107,7 @@ bool GeneratedAudioTransmitter::startAdmitted(const QByteArray& pcm, QString& er
     const bool wantsStream = m_route->needsStream() && !m_route->streamReady();
     if (wantsStream && !m_route->requestStream()) {
         m_pcm.clear();
+        m_source = nullptr;
         error = QStringLiteral("The radio's transmit audio stream could not be requested.");
         return false;
     }
@@ -103,6 +117,7 @@ bool GeneratedAudioTransmitter::startAdmitted(const QByteArray& pcm, QString& er
     // timer, nor after the stream wait below (TxCoordinator.h).
     if (!(origin ? m_route->admitOperationFrom(*origin) : m_route->admitOperation())) {
         m_pcm.clear();
+        m_source = nullptr;
         error = QStringLiteral("The radio did not admit a transmit request.");
         return false;
     }
@@ -136,8 +151,9 @@ void GeneratedAudioTransmitter::beginKeying()
     m_claimed = true;
     setPhase(Phase::Settling);
     qCInfo(lcAudio).noquote()
-        << QStringLiteral("GeneratedAudioTransmitter: keying for %1 ms of audio (%2)")
-               .arg(audioMs())
+        << QStringLiteral("GeneratedAudioTransmitter: keying for %1 (%2)")
+               .arg(m_source ? QStringLiteral("live audio")
+                             : QStringLiteral("%1 ms of audio").arg(audioMs()))
                .arg(m_route->waitsForRadioPtt() ? QStringLiteral("waits for radio PTT")
                                                 : QStringLiteral("command-edge PTT"));
     after(m_timing.settleMs, &GeneratedAudioTransmitter::keyAfterSettle);
@@ -147,6 +163,11 @@ void GeneratedAudioTransmitter::keyAfterSettle()
 {
     if (m_phase != Phase::Settling)
         return;
+    // Stopped before anything was sent: there is nothing to key for.
+    if (m_source && m_source->atEnd()) {
+        finish(Outcome::Stopped, QString());
+        return;
+    }
     setPhase(Phase::WaitingForPtt);
     m_keyRequested = true;
     if (!m_route->keyOn()) {
@@ -220,19 +241,8 @@ void GeneratedAudioTransmitter::paceTick()
     if (m_phase != Phase::Sending)
         return;
 
-    if (m_offset >= m_pcm.size()) {
-        m_paceTimer.stop();
-        setPhase(Phase::Draining);
-        // Unkey only after the audio has left: the barrier is queued behind
-        // every block, then the backend reports what it still holds.
-        if (!m_route->finishAudio(m_generation)) {
-            abort(QStringLiteral("Could not queue the end-of-audio barrier."));
-            return;
-        }
-        QTimer::singleShot(m_timing.finishWaitMs, this, [this, gen = m_generation] {
-            if (gen == m_generation && m_phase == Phase::Draining)
-                abort(QStringLiteral("The end of the transmitted audio was not confirmed."));
-        });
+    if (m_source ? m_sourceEnded : m_offset >= m_pcm.size()) {
+        beginDraining();
         return;
     }
 
@@ -241,6 +251,10 @@ void GeneratedAudioTransmitter::paceTick()
     const qsizetype target = kBytesPerMs * (m_paceClock.elapsed() + m_timing.leadBufferMs);
     if (target <= m_offset)
         return;
+    if (m_source) {
+        sendFromSource(int((target - m_offset) / kFrameBytes));
+        return;
+    }
     qsizetype n = std::min(target - m_offset, m_pcm.size() - m_offset);
     n -= n % kFrameBytes;
     if (n <= 0)
@@ -248,6 +262,44 @@ void GeneratedAudioTransmitter::paceTick()
     const QByteArray chunk = m_pcm.mid(m_offset, n);
     m_offset += n;
     m_route->sendAudio(chunk);
+}
+
+void GeneratedAudioTransmitter::sendFromSource(int frames)
+{
+    if (frames <= 0)
+        return;
+    QByteArray chunk(frames * kFrameBytes, Qt::Uninitialized);
+    const int got =
+        std::clamp(m_source->readFrames(reinterpret_cast<float*>(chunk.data()), frames), 0, frames);
+    // The source may have ended the transmission while it was asked.
+    if (m_phase != Phase::Sending)
+        return;
+    m_sourceEnded = m_source->atEnd();
+    if (got < frames && !m_sourceEnded) {
+        abort(QStringLiteral("The transmit audio ran dry."));
+        return;
+    }
+    if (got > 0) {
+        chunk.truncate(got * kFrameBytes);
+        m_offset += chunk.size();
+        m_route->sendAudio(chunk);
+    }
+}
+
+void GeneratedAudioTransmitter::beginDraining()
+{
+    m_paceTimer.stop();
+    setPhase(Phase::Draining);
+    // Unkey only after the audio has left: the barrier is queued behind
+    // every block, then the backend reports what it still holds.
+    if (!m_route->finishAudio(m_generation)) {
+        abort(QStringLiteral("Could not queue the end-of-audio barrier."));
+        return;
+    }
+    QTimer::singleShot(m_timing.finishWaitMs, this, [this, gen = m_generation] {
+        if (gen == m_generation && m_phase == Phase::Draining)
+            abort(QStringLiteral("The end of the transmitted audio was not confirmed."));
+    });
 }
 
 void GeneratedAudioTransmitter::onAudioFinished(quint64 token, int drainMs)
@@ -295,6 +347,7 @@ void GeneratedAudioTransmitter::finish(Outcome outcome, const QString& reason)
 
     const int sent = sentMs();
     m_pcm.clear();
+    m_source = nullptr;
     m_offset = 0;
     m_claimed = false;
     m_keyRequested = false;

@@ -4,6 +4,7 @@
 // panFollowVfo()/revealFrequencyIfNeeded().
 
 #include "MainWindow.h"
+#include "models/CquamModel.h"
 #include "core/ThemeManager.h"
 #include "ControlAvailabilityRegistry.h"
 #include "HGauge.h"
@@ -53,6 +54,9 @@
 #include "TxProcApplet.h"
 #include "BandApplet.h"
 #include "AmpApplet.h"
+#include "containers/ContainerTitleBar.h"
+#include "TitleBar.h"
+#include "PowerGeniusSetupDialog.h"
 #include "AcomApplet.h"
 #include "SpeApplet.h"
 #include "VkampApplet.h"
@@ -72,6 +76,7 @@
 #include "ProfileSwitcherApplet.h"
 #include "SMeterWidget.h"
 #include "TunerApplet.h"
+#include "TunerGeniusSetupDialog.h"
 #include "TxApplet.h"
 #include "core/PeripheralSettings.h"
 #include "models/MicrohamTrioRadioLink.h"
@@ -2963,6 +2968,10 @@ void MainWindow::onSliceRemoved(int id)
     if (m_adaptiveFilterEngine)
         m_adaptiveFilterEngine->resetSlice(id);
 
+    if (id == m_cquam->sliceId()) {
+        m_cquam->deactivate();
+    }
+
 #ifdef HAVE_RADE
     // If the RADE slice was closed, deactivate RADE
     if (id == m_radeSliceId)
@@ -4517,8 +4526,9 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     // routeRttyDecoderOutput() may already have selected this same applet,
     // and its unchanged-target fast path cannot restore a connection removed
     // by the bulk disconnect above. Every close must persist dismissal (#5353),
-    // every Mark and Shift choice must reach the slice (#7094, #6968), and every
-    // decoder choice and decoder setting must reach the decoder.
+    // every Mark and Shift choice must reach the slice (#7094, #6968), every
+    // decoder choice and decoder setting must reach the decoder, and Stop and
+    // Abort must reach the transmitter.
     connect(applet, &PanadapterApplet::rttyPanelCloseRequested,
             this, &MainWindow::onRttyPanelCloseRequested);
     connect(applet, &PanadapterApplet::rttyMarkHzChanged,
@@ -4531,6 +4541,13 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             this, &MainWindow::onRttyOptionsChanged);
     connect(applet, &PanadapterApplet::rttyModelActionRequested,
             this, &MainWindow::rttyRxModelAction);
+    connect(applet, &PanadapterApplet::rttyTxStartRequested, this, &MainWindow::onRttyTxStartRequested);
+    connect(applet, &PanadapterApplet::rttyTxStopRequested, this, &MainWindow::onRttyTxStopRequested);
+    connect(applet, &PanadapterApplet::rttyTxAbortRequested, this, &MainWindow::onRttyTxAbortRequested);
+    connect(applet, &PanadapterApplet::rttyTxTyped, this, &MainWindow::onRttyTxTyped);
+    connect(applet, &PanadapterApplet::rttyTxBackspace, this, &MainWindow::onRttyTxBackspace);
+    connect(applet, &PanadapterApplet::rttyTxTextReplaced, this, &MainWindow::onRttyTxTextReplaced);
+    connect(applet, &PanadapterApplet::rttyTxConfigChanged, this, &MainWindow::onRttyTxConfigChanged);
     // A callsign picked in the CW text becomes the DX call for CWX macros.
     connect(applet, &PanadapterApplet::cwCallsignPicked, this,
             [this](const QString& call) { m_radioModel.cwxModel().setDxCall(call); });
@@ -6954,6 +6971,10 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
     });
 #endif
 
+    connect(w, &VfoWidget::cquamToggled, this, [this](bool on, int sliceId) {
+        m_cquam->setForSlice(sliceId, on);
+    });
+
     // WFM is toggled from the spectrum overlay DAX menu (wired in the per-pan
     // setup beside daxIqChannelChanged), not the flag — no connect here. (#3853)
 
@@ -7175,6 +7196,21 @@ void MainWindow::applyAmpTxMeters(float watts, float swr, bool fromRelay)
 #endif
 }
 
+void MainWindow::openPowerGeniusSetup()
+{
+    const auto radios = [this]() {
+        QStringList serials{m_radioModel.chassisSerial()}; // not discovered when remote
+        for (const RadioInfo& radio : m_discovery.discoveredRadios()) {
+            serials.append(radio.serial);
+        }
+        return serials;
+    };
+    const auto transmitting = [this]() {
+        return m_radioModel.isRadioTransmitting() || m_radioModel.transmitModel().isTransmitting();
+    };
+    PowerGeniusSetupDialog::open(&m_pgxlConn, radios, transmitting, this);
+}
+
 void MainWindow::wireMeters()
 {
     auto* relativeTimer = new QTimer(this);
@@ -7332,11 +7368,13 @@ void MainWindow::wireMeters()
             }
             if (!ip.isEmpty() && !m_tgxlConn.isConnected()
                 && PeripheralSettings::autoConnect(QStringLiteral("tgxl"))) {
-                if (!m_tgxlConn.isConnecting() && !m_tgxlConn.isAuthBlocked()) {
+                if ((!m_tgxlConn.isConnecting() || m_tgxlConn.isRetryingElsewhere(ip, port))
+                    && !m_tgxlConn.isAuthBlocked()) {
                     m_tgxlConn.autoConnectToTgxl(ip, port);
                 }
             }
-        } else if (AppSettings::instance().value("TGXL_ManualIp", "").toString().trimmed().isEmpty()) {
+        } else if (AppSettings::instance().value("TGXL_ManualIp", "").toString().trimmed().isEmpty()
+                   && !m_tgxlConn.isRestartExpected()) { // a restarting tuner comes back
             m_tgxlConn.disconnect();
         }
     });
@@ -7455,6 +7493,30 @@ void MainWindow::wireMeters()
     connect(&m_tgxlConn, &TgxlConnection::connected, this, [this]() {
         m_appletPanel->tunerApplet()->setDirectFailureReason(QString());
     });
+    // Gear in the TGXL applet's title bar: the same window as Radio Setup's TGXL Setup….
+    QPushButton* const tgxlSettings = m_appletPanel->tgxlSettingsButton();
+    connect(tgxlSettings, &QPushButton::clicked, this, [this]() {
+        TunerGeniusSetupDialog::open(&m_tgxlConn, this);
+    });
+    const auto updateTgxlSettings = [this, tgxlSettings]() {
+        TunerGeniusSetupDialog::updateOpener(tgxlSettings, m_tgxlConn.isConnected(),
+                                             m_appletPanel->tunerApplet()->hasRadioRelay());
+    };
+    connect(&m_tgxlConn, &TgxlConnection::connected, this, updateTgxlSettings);
+    connect(&m_tgxlConn, &TgxlConnection::disconnected, this, updateTgxlSettings);
+    connect(m_appletPanel->tunerApplet(), &TunerApplet::radioRelayChanged, this, updateTgxlSettings);
+    updateTgxlSettings();
+    // The light beside its title pulses when the tuner answers, or, through
+    // the radio, with the radio's own heartbeat.
+    connect(&m_tgxlConn, &TgxlConnection::statusUpdated, m_appletPanel->tunerApplet(),
+            [this]() { m_appletPanel->tunerApplet()->noteLinkActivity(true); });
+    connect(&m_radioModel, &RadioModel::pingReceived, m_appletPanel->tunerApplet(),
+            [this]() { m_appletPanel->tunerApplet()->noteLinkActivity(false); });
+    ContainerStatusLight* const tgxlLight = m_appletPanel->tgxlStatusLight();
+    tgxlLight->setBlinkEnabled(
+        AppSettings::instance().value("HeartbeatBlinkEnabled", "True").toString() == "True");
+    connect(m_titleBar, &TitleBar::blinkEnabledChanged, tgxlLight,
+            &ContainerStatusLight::setBlinkEnabled);
     // A saved manual address can go stale while the radio still reports the
     // device. When an automatic connect to it never reaches the device, try
     // the radio-reported address once, on the default port, as an alternate:
@@ -7535,7 +7597,8 @@ void MainWindow::wireMeters()
             if (ip.isEmpty()) {
                 ip = tuner->tgxlIp();
             }
-            if (!ip.isEmpty() && !m_tgxlConn.isConnecting() && !m_tgxlConn.isAuthBlocked()
+            if (!ip.isEmpty() && !m_tgxlConn.isAuthBlocked()
+                && (!m_tgxlConn.isConnecting() || m_tgxlConn.isRetryingElsewhere(ip, port))
                 && PeripheralSettings::autoConnect(QStringLiteral("tgxl"))) {
                 m_tgxlConn.autoConnectToTgxl(ip, port);
             }
@@ -7635,6 +7698,27 @@ void MainWindow::wireMeters()
     connect(&m_pgxlConn, &PgxlConnection::disconnected, this, [this]() {
         m_appletPanel->ampApplet()->setDirectConnected(false);
     });
+    // The title bar's connection light pulses with whichever path carries the
+    // amplifier: its own replies, or the radio's, as the radio tab's dot does.
+    connect(&m_pgxlConn, &PgxlConnection::statusUpdated, m_appletPanel->ampApplet(),
+            [this]() { m_appletPanel->ampApplet()->noteLinkActivity(true); });
+    connect(&m_radioModel, &RadioModel::pingReceived, m_appletPanel->ampApplet(),
+            [this]() { m_appletPanel->ampApplet()->noteLinkActivity(false); });
+    ContainerStatusLight* const ampLight = m_appletPanel->ampStatusLight();
+    ampLight->setBlinkEnabled(
+        AppSettings::instance().value("HeartbeatBlinkEnabled", "True").toString() == "True");
+    connect(m_titleBar, &TitleBar::blinkEnabledChanged, ampLight,
+            &ContainerStatusLight::setBlinkEnabled);
+    // Gear in the PGXL applet's title bar: the same window as Radio Setup's PGXL Setup….
+    connect(m_appletPanel->ampSettingsButton(), &QPushButton::clicked,
+            this, &MainWindow::openPowerGeniusSetup);
+    const auto updateAmpSettings = [this]() {
+        PowerGeniusSetupDialog::updateOpener(m_appletPanel->ampSettingsButton(),
+                                             m_pgxlConn.isConnected());
+    };
+    connect(&m_pgxlConn, &PgxlConnection::connected, this, updateAmpSettings);
+    connect(&m_pgxlConn, &PgxlConnection::disconnected, this, updateAmpSettings);
+    updateAmpSettings();
     // No PGXL telemetry is read from the radio's amplifier status. On a
     // FLEX-8600 (SmartSDR 4.2.20) with a PGXL on firmware 3.9.8, that status
     // carries only ip, model, serial_num, ant and state, both idle and while
