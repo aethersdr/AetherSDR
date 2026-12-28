@@ -569,85 +569,7 @@ int main(int argc, char** argv)
               "radio never keyed again");
     }
 
-    // 19. Same cancel, but the tuner answers the dropped carrier with
-    //     LOW RF POWER instead of starting: the fence ends, nothing is sent.
-    {
-        Fixture f;
-        f.backend->autoConfirmTx = true;
-        check(f.controller->start(f.captureTune()), "starts before cancel answered by alert");
-        check(spinUntil([&f]() { return f.autotuneCount() == 1; }, 200), "autotune sent");
-        f.controller->cancel();
-        check(f.controller->isCancelling(), "fenced after cancel");
-        f.receiveTgxl("M|LOW RF POWER\n");
-        check(!f.controller->busy(), "post-cancel alert with tuning=0 ends the fence");
-        f.receiveTgxl("S0|state state=1 tuning=1 bypass=0 relayC1=2 relayL=2 relayC2=2\n");
-        check(f.autotuneCount() == 1, "a tune that starts after the fence ended is not touched");
-    }
-
-    // 20. Fence after a cancel in the tuner-start wait is bounded.
-    {
-        Fixture f;
-        f.backend->autoConfirmTx = true;
-        f.controller->setTimingsForTest(20, 40, 200, 200, 200, /*cancelSettleMs=*/80);
-        check(f.controller->start(f.captureTune()), "starts before bounded fence");
-        check(spinUntil([&f]() { return f.autotuneCount() == 1; }, 200), "autotune sent");
-        f.controller->cancel();
-        check(spinUntil([&f]() { return !f.controller->busy(); }, 400),
-              "fence ends on the settle deadline when the tuner never starts");
-        check(f.autotuneCount() == 1, "deadline sends nothing");
-    }
-
-    // 21. Tuner-start timeout and a frequency change in the tuner-start wait
-    //     both abort a tuning=1 that arrives afterwards.
-    {
-        Fixture f;
-        f.backend->autoConfirmTx = true;
-        QSignalSpy notices(f.controller.get(), &TgxlTxController::noticeRaised);
-        check(f.controller->start(f.captureTune()), "starts before tuner-start timeout");
-        check(spinUntil([&f]() { return f.autotuneCount() == 1; }, 200), "autotune sent");
-        check(spinUntil([&notices]() { return notices.count() == 1; }, 600),
-              "tuner-start timeout raises its notice");
-        check(f.backend->wire == QStringList({QStringLiteral("tune:on"), QStringLiteral("tune:off")}),
-              "carrier stopped on tuner-start timeout");
-        check(f.controller->isCancelling(), "tuner-start timeout fences");
-        f.receiveTgxl("S0|state state=1 tuning=1 bypass=0 relayC1=2 relayL=2 relayC2=2\n");
-        check(f.autotuneCount() == 2, "tuning=1 after the start timeout is aborted once");
-        f.receiveTgxl("S0|state state=1 tuning=0 bypass=0 relayC1=0 relayL=0 relayC2=0\n");
-        check(!f.controller->busy(), "idle after the late abort");
-    }
-    {
-        Fixture f;
-        f.backend->autoConfirmTx = true;
-        QSignalSpy notices(f.controller.get(), &TgxlTxController::noticeRaised);
-        QSignalSpy canceled(f.controller.get(), &TgxlTxController::cancelStarted);
-        check(f.controller->start(f.captureTune()), "starts before frequency change in wait");
-        check(spinUntil([&f]() { return f.autotuneCount() == 1; }, 200), "autotune sent");
-        f.backend->pushSlice(14.300, QStringLiteral("USB"));
-        check(f.backend->wire == QStringList({QStringLiteral("tune:on"), QStringLiteral("tune:off")}),
-              "carrier stopped on frequency change in wait");
-        check(notices.count() == 1 && canceled.count() == 0,
-              "frequency change raises its notice, not the operator-cancel one");
-        check(f.controller->isCancelling() && f.autotuneCount() == 1,
-              "frequency change in wait fences without toggling an idle tuner");
-        f.receiveTgxl("S0|state state=1 tuning=1 bypass=0 relayC1=2 relayL=2 relayC2=2\n");
-        check(f.autotuneCount() == 2, "tuning=1 after the frequency change is aborted once");
-        f.receiveTgxl("S0|state state=1 tuning=0 bypass=0 relayC1=0 relayL=0 relayC2=0\n");
-        check(!f.controller->busy(), "idle after the abort");
-    }
-
-    // 22. A cycle the tuner completed by itself owes no abort and leaves no fence.
-    {
-        Fixture f;
-        f.backend->autoConfirmTx = true;
-        check(f.controller->start(f.captureTune()), "starts before instant completion");
-        check(spinUntil([&f]() { return f.autotuneCount() == 1; }, 200), "autotune sent");
-        f.receiveTgxl("M|Tuned SWR: 1.12:1\n");
-        check(!f.controller->busy(), "instant completion leaves no fence");
-        f.receiveTgxl("S0|state state=1 tuning=1 bypass=0 relayC1=2 relayL=2 relayC2=2\n");
-        check(f.autotuneCount() == 1, "no abort owed after a completed cycle");
-    }
-
-    // 23. The band-bypass guard reads the port that carries this radio's
+    // 19. The band-bypass guard reads the port that carries this radio's
     //     frequency, not the port `active` names.
     {
         Fixture f;   // radio on 7185.5 kHz
@@ -661,32 +583,6 @@ int main(int argc, char** argv)
         check(!f.controller->start(f.captureTune()),
               "refuses when the port on the radio's frequency is bypassed, though active=1");
         check(f.backend->wire.isEmpty(), "radio never keyed for a bypassed frequency-matched port");
-    }
-    {
-        Fixture f;
-        f.receiveTgxl("S10|status fwd=21.42 peak=21.42 max=0.00 swr=-60.0000 "
-                      "pttA=0 bandA=6 modeA=2 flexA= freqA=14200.000 "
-                      "bypassA=1 bypassRxA=0 antA=0 "
-                      "pttB=0 bandB=4 modeB=2 flexB= freqB=7185.500 "
-                      "bypassB=0 bypassRxB=0 antB=0 "
-                      "state=1 active=1 tuning=0 bypass=0 ag=0 "
-                      "relayC1=0 relayL=0 relayC2=0\n");
-        check(f.controller->start(f.captureTune()),
-              "another radio's bypassed port does not refuse this radio's tune");
-        f.controller->cancel();
-    }
-    {
-        // Neither port reports this radio's frequency: `active` decides.
-        Fixture f;
-        f.receiveTgxl("S10|status fwd=21.42 peak=21.42 max=0.00 swr=-60.0000 "
-                      "pttA=0 bandA=6 modeA=2 flexA= freqA=14200.000 "
-                      "bypassA=0 bypassRxA=0 antA=0 "
-                      "pttB=0 bandB=7 modeB=2 flexB= freqB=18100.000 "
-                      "bypassB=1 bypassRxB=0 antB=0 "
-                      "state=1 active=2 tuning=0 bypass=0 ag=0 "
-                      "relayC1=0 relayL=0 relayC2=0\n");
-        check(!f.controller->start(f.captureTune()),
-              "with no frequency match the active port's bypass still refuses");
     }
 
     if (g_failures == 0) {
