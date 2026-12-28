@@ -2,12 +2,43 @@
 
 #include <QPoint>
 #include <QString>
+#include <QTimer>
 #include <QWidget>
 
 class QLabel;
 class QPushButton;
 
 namespace AetherSDR {
+
+// Connection light for an applet's title bar, animated like the active radio
+// tab's dot: pulse() swells a glow that fades, and an alarm blinks.
+class ContainerStatusLight : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit ContainerStatusLight(QWidget* parent = nullptr);
+
+    void setState(const QString& colorToken, bool alarm);
+    void pulse();
+    // Off: the light keeps its colour but holds still.
+    void setBlinkEnabled(bool on);
+
+protected:
+    void paintEvent(QPaintEvent* ev) override;
+    void showEvent(QShowEvent* ev) override;
+    void hideEvent(QHideEvent* ev) override;
+
+private:
+    void updateAlarmTimer();
+
+    QString m_colorToken;
+    QTimer  m_pulseTimer;
+    QTimer  m_alarmTimer;
+    qreal   m_pulseLevel{0.0};
+    bool    m_alarm{false};
+    bool    m_alarmLit{true};
+    bool    m_blinkEnabled{true};
+};
 
 // Header strip that sits at the top of every ContainerWidget.  Owns
 // the title text, float/dock toggle button, close (hide) button,
@@ -37,6 +68,9 @@ public:
     // Add a gear directly left of the float button, for an applet that has a
     // settings window. The caller connects clicked() and owns its enabled state.
     QPushButton* addSettingsButton(const QString& accessibleName);
+
+    // Add a connection light directly right of the title.
+    ContainerStatusLight* addStatusLight();
 
     // Sync the pin button's pressed state.  The pin button is only
     // visible while the container is in floating mode (mirrors the
@@ -79,6 +113,7 @@ private:
     QPushButton* m_pinBtn{nullptr};
     QPushButton* m_floatBtn{nullptr};
     QPushButton* m_settingsBtn{nullptr};
+    ContainerStatusLight* m_statusLight{nullptr};
     QPushButton* m_closeBtn{nullptr};
     QPoint       m_pressPos;
     bool         m_pressed{false};

@@ -5,7 +5,9 @@
 #include <QGuiApplication>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPushButton>
+#include <QRadialGradient>
 #include <QSignalBlocker>
 #include <QTimer>
 #include "core/ThemeManager.h"
@@ -58,7 +60,127 @@ constexpr const char* kSettingsBtnStyle =
 
 constexpr int kDragThresholdPx = 6;
 
+// Match the active radio tab's dot (RadioTabBar). The glow is limited to the
+// height of this bar.
+constexpr int   kLightSizePx     = 16;
+constexpr qreal kLightDotPx      = 7.0;
+constexpr int   kLightDecayMs    = 850;
+constexpr int   kLightTickMs     = 80;
+constexpr int   kLightAlarmMs    = 500;
+
 } // namespace
+
+ContainerStatusLight::ContainerStatusLight(QWidget* parent)
+    : QWidget(parent)
+{
+    setObjectName(QStringLiteral("containerStatusLight"));
+    setFixedSize(kLightSizePx, kLightSizePx);
+    m_pulseTimer.setInterval(kLightTickMs);
+    connect(&m_pulseTimer, &QTimer::timeout, this, [this]() {
+        m_pulseLevel = qMax(0.0, m_pulseLevel - qreal(kLightTickMs) / kLightDecayMs);
+        if (m_pulseLevel <= 0.0) m_pulseTimer.stop();
+        update();
+    });
+    m_alarmTimer.setInterval(kLightAlarmMs);
+    connect(&m_alarmTimer, &QTimer::timeout, this, [this]() {
+        m_alarmLit = !m_alarmLit;
+        update();
+    });
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
+            this, qOverload<>(&QWidget::update));
+}
+
+void ContainerStatusLight::setState(const QString& colorToken, bool alarm)
+{
+    if (m_colorToken == colorToken && m_alarm == alarm) return;
+    m_colorToken = colorToken;
+    m_alarm = alarm;
+    m_pulseLevel = 0.0;
+    m_pulseTimer.stop();
+    updateAlarmTimer();
+    update();
+}
+
+void ContainerStatusLight::pulse()
+{
+    if (!m_blinkEnabled || m_alarm || !isVisible()) return;
+    m_pulseLevel = 1.0;
+    m_pulseTimer.start();
+    update();
+}
+
+void ContainerStatusLight::setBlinkEnabled(bool on)
+{
+    if (m_blinkEnabled == on) return;
+    m_blinkEnabled = on;
+    if (!on) {
+        m_pulseTimer.stop();
+        m_pulseLevel = 0.0;
+    }
+    updateAlarmTimer();
+    update();
+}
+
+void ContainerStatusLight::updateAlarmTimer()
+{
+    if (m_alarm && m_blinkEnabled && isVisible()) {
+        if (!m_alarmTimer.isActive()) m_alarmTimer.start();
+    } else {
+        m_alarmTimer.stop();
+        m_alarmLit = true;
+    }
+}
+
+void ContainerStatusLight::showEvent(QShowEvent* ev)
+{
+    QWidget::showEvent(ev);
+    updateAlarmTimer();
+}
+
+void ContainerStatusLight::hideEvent(QHideEvent* ev)
+{
+    QWidget::hideEvent(ev);
+    m_pulseTimer.stop();
+    m_pulseLevel = 0.0;
+    updateAlarmTimer();
+}
+
+void ContainerStatusLight::paintEvent(QPaintEvent*)
+{
+    if (m_colorToken.isEmpty()) return;
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QColor color = ThemeManager::instance().color(this, m_colorToken);
+    const QPointF center = QRectF(rect()).center();
+
+    if (m_pulseLevel > 0.0) {
+        const qreal radius = kLightSizePx / 2.0;
+        QColor inner = color;
+        // Stronger than the radio tab's glow, which has more room to spread.
+        inner.setAlphaF(0.8 * m_pulseLevel * m_pulseLevel);
+        QColor outer = color;
+        outer.setAlphaF(0.0);
+        QRadialGradient glow(center, radius);
+        glow.setColorAt(0.0, inner);
+        glow.setColorAt(kLightDotPx / kLightSizePx, inner);
+        glow.setColorAt(1.0, outer);
+        p.setPen(Qt::NoPen);
+        p.setBrush(glow);
+        p.drawEllipse(center, radius, radius);
+    }
+
+    const qreal r = kLightDotPx / 2.0;
+    if (m_alarm && !m_alarmLit) {
+        // A hollow ring, so the light never disappears.
+        p.setPen(QPen(color, 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(center, r - 0.5, r - 0.5);
+    } else {
+        p.setPen(Qt::NoPen);
+        p.setBrush(color);
+        p.drawEllipse(center, r, r);
+    }
+}
 
 ContainerTitleBar::ContainerTitleBar(const QString& title, QWidget* parent)
     : QWidget(parent)
@@ -143,6 +265,16 @@ QPushButton* ContainerTitleBar::addSettingsButton(const QString& accessibleName)
     setTabOrder(m_pinBtn, m_settingsBtn);
     setTabOrder(m_settingsBtn, m_floatBtn);
     return m_settingsBtn;
+}
+
+ContainerStatusLight* ContainerTitleBar::addStatusLight()
+{
+    if (!m_statusLight) {
+        m_statusLight = new ContainerStatusLight(this);
+        auto* bar = static_cast<QHBoxLayout*>(layout());
+        bar->insertWidget(bar->indexOf(m_titleLabel) + 1, m_statusLight);
+    }
+    return m_statusLight;
 }
 
 void ContainerTitleBar::setTitle(const QString& title)

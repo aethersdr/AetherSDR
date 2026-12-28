@@ -97,6 +97,8 @@ public:
     // Getters
     bool isConnected()   const { return m_connected; }
     bool isConnecting() const;
+    // The operator chose Disconnect, and nothing has asked to connect since.
+    bool disconnectedByOperator() const { return m_operatorDisconnected; }
     bool isAuthBlocked() const { return authBlockedForTarget(m_attemptEndpoint); }
     bool isAuthBlockedFor(const QString& host, quint16 port) const;
     bool isAuthBlockedFor(const AgDeviceInfo& info) const;
@@ -171,6 +173,8 @@ signals:
     void deviceLost(const QString& serial);
     void connected();
     void disconnected();
+    void operatorDisconnected();  // Disconnect was clicked, connected or not
+    void pingAnswered();
     void authCodeRequired(quint64 attempt);
     void authCodeAccepted(const QString& code);
     void enteredAuthCodeDiscarded();

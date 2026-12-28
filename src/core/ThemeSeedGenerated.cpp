@@ -219,6 +219,9 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.titlebar.applet.glyph", QString("#c8d8e8"));
     m_tokens.insert("color.titlebar.applet.glyph.disabled", QString("#5ac8d8e8"));
     m_tokens.insert("color.titlebar.applet.glyph.hover", QString("#ffffff"));
+    m_tokens.insert("color.titlebar.applet.link.direct", QString("#4dd87a"));
+    m_tokens.insert("color.titlebar.applet.link.offline", QString("#ff4d4d"));
+    m_tokens.insert("color.titlebar.applet.link.relayed", QString("#ffb84d"));
     m_tokens.insert("color.titlebar.background", QString("#eb0d1624"));
     m_tokens.insert("color.titlebar.border", QString("#2978bee6"));
     m_tokens.insert("color.titlebar.caption.close.glyph", QString("#ffffff"));

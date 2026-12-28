@@ -600,6 +600,7 @@ void AntennaGeniusModel::disconnectFromDevice()
     m_initializingPorts = false;
     m_initialStatusRequired = false;
     m_portInitWatchdog->stop();
+    emit operatorDisconnected();
 }
 
 void AntennaGeniusModel::onTcpConnected()
@@ -1061,6 +1062,7 @@ void AntennaGeniusModel::processResponse(int seq, int code, const QString& body)
     auto& pr = m_pending[seq];
     if (pr.command == QLatin1String("ping")) {
         m_pingAnswered = true;
+        emit pingAnswered();
     }
     if (code != 0) {
         qCWarning(lcTuner) << "AntennaGenius: command" << pr.command

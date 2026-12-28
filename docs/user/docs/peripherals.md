@@ -44,7 +44,8 @@ coming from:
 | `● OFFLINE` | No connection (orange dot) |
 | `Connecting…` | A connection attempt is in progress |
 
-The TGXL, PGXL and Antenna Genius applets use the same words. A device that
+The TGXL and PGXL applets use the same words; the Antenna Genius applet shows a
+[light in its title bar](#using-the-antenna-genius-applet-ag) instead. A device that
 needs you (a rejected code, a failed connection, a keychain problem) also
 shows **Needs attention**. The detail page repeats the state in a status line
 that is always visible.
@@ -240,6 +241,11 @@ The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.
   without an announcement. To reach one that discovery cannot see (remote,
   VPN), enter its address there. Remote devices usually need an access code; see
   [Access codes](#access-codes-auth).
+- The light beside the name in the title bar shows the connection: green when
+  AetherSDR is connected directly to the Antenna Genius, red when it is not. The
+  green light pulses each time the device answers. The red light blinks, except
+  after you click **Disconnect**. Turn off **View → Blink Status Indicator** to
+  hold it steady. Point at the light to read the state.
 - If the Antenna Genius stops answering, AetherSDR closes the connection after
   about 5 seconds. It then reconnects if **Reconnect automatically** is on.
 - The tiles at the top show, for ports **A** and **B**, what the port follows
