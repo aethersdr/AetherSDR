@@ -2364,8 +2364,15 @@ changes, and it is not evidence for or against a build change.
      - **`RAD2` does not use it.** Its receive audio goes back to the radio and returns as the slice's own
        audio (§9.1).
      - On `main`, C-QUAM and RADE refuse to run together, because both use this buffer. `RAD2` does not, so
-       both refusals are gone, and leaving `RAD2` does not empty the buffer. That C-QUAM and `RAD2` can run
-       at once on different slices follows from the code. It has not been tried on a radio.
+       both refusals are gone, and leaving `RAD2` does not empty the buffer.
+     - **Receive check on the FLEX-8400, 2026-12-27**, on the build with `main` merged in, 4 to 5 s captures
+       at the speaker mix. USB, CW and AM were continuous. C-QUAM on a 10 MHz AM station played with no
+       silent stretch, alone and with a second slice in `RAD2`, at the same level, and kept playing when
+       that slice left `RAD2`.
+     - **Not shown:** `RAD2` decoding a signal beside C-QUAM, because no `RAD2` station was on the air; and
+       stereo separation, because the AM station is mono (`audio_engine_rates_test` covers it). The app's
+       underrun counter rose by 11 while C-QUAM ran and by 0 in the other modes. The captures had no
+       silent stretch, and plain `main` was not compared.
 
    `AudioEngine::setRadeMode()` also keeps its V1 name, but `RAD2` uses it, to route the microphone.
 5. **Workflow changes.**
