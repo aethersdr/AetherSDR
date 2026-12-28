@@ -255,7 +255,8 @@ The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.
   below to choose another band. Neither can change while the port transmits.
 - When the device has no band for Port A, for example with **MANUAL** and
   **None**, the tile shows the radio's band. AetherSDR then recalls Port A's
-  antennas by that band.
+  antennas by that band. If Port B is already on that band, choosing **MANUAL**
+  sets Port A to **None** instead, so that both ports are not on one band.
 - The band tile turns red while the port
   transmits, and shows **INHIBIT** when the device keeps the port from
   transmitting, for example because both ports are on one band.
@@ -290,8 +291,9 @@ The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.
   skips the initial recall. It retries up to three times, five seconds apart;
   after that, the status line asks you to reconnect. Until port status arrives,
   selections that cannot be checked against the other port are blocked.
-- Click a port's top tile to turn the device's detection of that port's band
-  source on or off. The tile shows **AUTO** while it is on.
+- The **Toggle AUTO** shortcuts turn the device's detection of a port's band
+  source on or off. With detection off and no other source chosen, the top tile
+  shows **AUTO (off)**.
 - Screen readers can identify the antenna controls by port. While the applet
   is visible, connection changes, connection errors and changes to a port's
   band or selected antenna are announced.

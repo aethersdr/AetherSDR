@@ -440,6 +440,12 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model, Discovery discover
         updatePortDisplay(2, portId == 2);
     });
 
+    // The band list can arrive after the port status, when it had to be retried.
+    connect(m_model, &AntennaGeniusModel::bandsChanged, this, [this]() {
+        updatePortDisplay(1);
+        updatePortDisplay(2);
+    });
+
     // Radio band changed (from frequency) → refresh button colours / permissions.
     connect(m_model, &AntennaGeniusModel::radioBandChanged, this, [this]() {
         updatePortDisplay(1, true);

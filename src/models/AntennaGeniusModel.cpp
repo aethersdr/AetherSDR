@@ -1648,10 +1648,14 @@ void AntennaGeniusModel::setBandSource(int portId, const QString& source)
         return;
     }
     if (source == QLatin1String("MANUAL")) {
-        // Keep the band shown, which can be the radio's; None stays None.
+        // Keep the band shown, which can be the radio's; None stays None. A
+        // radio band that Port B reports is Port B's: storing it for Port A too
+        // would put both ports on one band, and the device inhibits one.
         const AgPortStatus& port = portId == 1 ? m_portA : m_portB;
         const bool manual = !port.autoMode && port.source == QLatin1String("MANUAL");
-        setManualBand(portId, manual ? port.band : effectiveBand(portId));
+        const int band = effectiveBand(portId);
+        const bool otherPorts = port.band <= 0 && band == m_portB.band;
+        setManualBand(portId, manual || otherPorts ? port.band : band);
         return;
     }
     const QString cmd = QStringLiteral("port set %1 auto=0 source=%2").arg(portId).arg(source);
