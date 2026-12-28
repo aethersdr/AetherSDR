@@ -79,7 +79,8 @@ public slots:
     void setTxMeters(float fwdPower, float swr);
     // The radio-native SWR value remains the displayed source. Instantaneous
     // forward power is used only to reject samples taken without measurable RF.
-    void setRadioTxMeters(float fwdPower, float fwdPowerInstant, float swr);
+    void setRadioTxMeters(float fwdPower, float fwdPowerInstant, float swr,
+                          bool swrMeasured = true);
 
     // Update mic/compression meter values.
     void setMicMeters(float micLevel, float compLevel, float micPeak, float compPeak);
@@ -130,7 +131,7 @@ private:
     void drawPhysicalMask(QPainter& painter, const QRectF& face,
                           const AnalogMeterFaceThemeCatalog::Palette& palette) const;
     void finishTxMeterUpdate();
-    void updateRadioSwr(float forwardPowerInstant, float swr, qint64 timestampMs);
+    void updateRadioSwr(float forwardPowerInstant, float swr, qint64 timestampMs, bool measured);
 
     // Map dBm to fraction (0.0 = left, 1.0 = right) for RX S-meter scale
     float dbmToFraction(float dbm) const;
@@ -139,6 +140,8 @@ private:
     float txValueToFraction(float value) const;
 
     float txValue(TxMode mode) const;
+    // The SWR on this face's scale: only the multi-scale one reaches infinity.
+    float shownSwr() const;
 
     // The scale the needle reads on transmit: the selected one, or power where
     // the multi-scale face has no arc for it (Level).
@@ -179,6 +182,9 @@ private:
 
     // TX meter values (updated continuously, used when transmitting)
     float   m_txPower{0.0f};
+    // Whether m_txSwr was measured in this transmission, or is the resting 1.0.
+    bool    m_txSwrValid{false};
+    bool    m_txSwrOverRange{false};
     float   m_txSwr{1.0f};
     RadioSwrValidityFilter m_radioSwrFilter;
     QElapsedTimer m_radioSwrClock;

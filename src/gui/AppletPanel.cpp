@@ -1322,9 +1322,9 @@ void AppletPanel::setStandardMeterTxValues(float forwardWatts, float swr)
 }
 
 void AppletPanel::setStandardRadioMeterTxValues(
-    float forwardWatts, float forwardWattsInstant, float swr)
+    float forwardWatts, float forwardWattsInstant, float swr, bool swrMeasured)
 {
-    m_sMeter->setRadioTxMeters(forwardWatts, forwardWattsInstant, swr);
+    m_sMeter->setRadioTxMeters(forwardWatts, forwardWattsInstant, swr, swrMeasured);
 }
 
 void AppletPanel::setCrossNeedleDirectionalValues(

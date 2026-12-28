@@ -7281,7 +7281,7 @@ void MainWindow::wireMeters()
         // review, blocker 2). 1.0 is the meter's rest position.
         m_appletPanel->setStandardRadioMeterTxValues(
             fwd, m_radioModel.meterModel().fwdPowerInstant(),
-            swrValid ? swr : 1.0f);
+            swrValid ? swr : 1.0f, swrValid);
 #ifdef HAVE_HIDAPI
         m_tmate2TxWatts = fwd;
         if (m_radioModel.transmitModel().isTransmitting()) {
@@ -7376,7 +7376,15 @@ void MainWindow::wireMeters()
                 }
             }
         }
-        m_appletPanel->sMeterWidget()->setScaleSupport(support);
+        SMeterWidget* meter = m_appletPanel->sMeterWidget();
+        meter->setScaleSupport(support);
+        // A reading cannot outlive its meter, and a removal signals no value.
+        if (!meters.hasPaCurrent()) {
+            meter->setPaCurrent(std::nullopt);
+        }
+        if (!meters.hasSupplyVoltage()) {
+            meter->setPaVoltage(std::nullopt);
+        }
     };
     // The unit is the transmit slice's, which can be known after the definitions.
     connect(&m_radioModel.meterModel(), &MeterModel::alcValueChanged,

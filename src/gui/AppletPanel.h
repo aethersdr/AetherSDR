@@ -112,7 +112,7 @@ public:
     void setStandardMeterTxValues(float forwardWatts, float swr);
     void setStandardRadioMeterTxValues(float forwardWatts,
                                        float forwardWattsInstant,
-                                       float swr);
+                                       float swr, bool swrMeasured);
     void setCrossNeedleDirectionalValues(float forwardWatts,
                                          float reflectedWatts,
                                          float swr,

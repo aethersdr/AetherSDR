@@ -175,9 +175,9 @@ QString SMeterWidget::accessibleTxText(TxMode mode) const
     case TxMode::Power:
         return tr("Transmit power, %1 watts").arg(m_txPower, 0, 'f', 0);
     case TxMode::SWR:
-        return m_txSwr >= kMultiScaleOverRangeSwr
+        return m_multiScale && shownSwr() >= kMultiScaleOverRangeSwr
             ? tr("Transmit SWR, infinite")
-            : tr("Transmit SWR, %1").arg(m_txSwr, 0, 'f', 1);
+            : tr("Transmit SWR, %1").arg(shownSwr(), 0, 'f', 1);
     case TxMode::Level:
         return tr("Transmit level, %1 dB").arg(m_micLevel, 0, 'f', 0);
     case TxMode::Compression:
@@ -349,6 +349,10 @@ void SMeterWidget::setTxMeters(float fwdPower, float swr)
 {
     m_txPower = fwdPower;
     m_txSwr = swr;
+    m_txSwrOverRange = false;
+    // An amplifier's SWR at no power is its resting value; once measured, it
+    // stays through the gaps in speech.
+    m_txSwrValid = m_txSwrValid || fwdPower >= 0.05f;
     m_radioSwrFilter.reset();
     setProperty("txSwr", m_txSwr);
     setProperty("txSwrSource", QStringLiteral("external"));
@@ -359,10 +363,11 @@ void SMeterWidget::setTxMeters(float fwdPower, float swr)
     finishTxMeterUpdate();
 }
 
-void SMeterWidget::setRadioTxMeters(float fwdPower, float fwdPowerInstant, float swr)
+void SMeterWidget::setRadioTxMeters(float fwdPower, float fwdPowerInstant, float swr,
+                                    bool swrMeasured)
 {
     m_txPower = fwdPower;
-    updateRadioSwr(fwdPowerInstant, swr, m_radioSwrClock.elapsed());
+    updateRadioSwr(fwdPowerInstant, swr, m_radioSwrClock.elapsed(), swrMeasured);
 
     finishTxMeterUpdate();
 }
@@ -383,15 +388,17 @@ void SMeterWidget::finishTxMeterUpdate()
 }
 
 void SMeterWidget::updateRadioSwr(
-    float forwardPowerInstant, float swr, qint64 timestampMs)
+    float forwardPowerInstant, float swr, qint64 timestampMs, bool measured)
 {
     const RadioSwrValidityFilter::Result result =
         m_radioSwrFilter.update(
             forwardPowerInstant, swr, timestampMs,
-            // What an over-range reading shows as: this scale's far end.
-            m_multiScale ? kMultiScaleOverRangeSwr
-                         : static_cast<float>(m_geometry.swrScale.maximum));
+            static_cast<float>(m_geometry.swrScale.maximum));
     m_txSwr = result.displayedSwr;
+    m_txSwrOverRange = result.overRange;
+    if (!result.held) {   // held, it is still the earlier reading
+        m_txSwrValid = measured && result.hasReading;
+    }
 
     setProperty("txSwr", m_txSwr);
     setProperty("txSwrRaw", swr);
@@ -465,6 +472,8 @@ void SMeterWidget::mirrorReadings(const SMeterWidget& live, bool transmitting)
     m_scaleSupport = live.m_scaleSupport;
     m_txPower = live.m_txPower;
     m_txSwr = live.m_txSwr;
+    m_txSwrValid = live.m_txSwrValid;
+    m_txSwrOverRange = live.m_txSwrOverRange;
     m_micLevel = live.m_micLevel;
     m_micPeak = live.m_micPeak;
     m_compLevel = live.m_compLevel;
@@ -513,6 +522,8 @@ void SMeterWidget::setTransmitting(bool tx)
         // animation target as soon as transmit ends.
         m_txPower = 0.0f;
         m_txSwr   = 1.0f;
+        m_txSwrValid = false;
+        m_txSwrOverRange = false;
         m_alcFraction.reset();
         m_paCurrent.reset();
         m_radioSwrFilter.reset();
@@ -776,7 +787,7 @@ float SMeterWidget::txValue(TxMode mode) const
 {
     switch (mode) {
     case TxMode::Power:       return m_txPower;
-    case TxMode::SWR:         return m_txSwr;
+    case TxMode::SWR:         return shownSwr();
     case TxMode::Level:       return m_micLevel;
     case TxMode::Compression: return m_compLevel;
     case TxMode::Alc:         return m_alcFraction.value_or(0.0f);
@@ -784,6 +795,11 @@ float SMeterWidget::txValue(TxMode mode) const
     case TxMode::Voltage:     return m_paVoltage.value_or(0.0f);
     }
     return 0.0f;
+}
+
+float SMeterWidget::shownSwr() const
+{
+    return m_multiScale && m_txSwrOverRange ? kMultiScaleOverRangeSwr : m_txSwr;
 }
 
 SMeterWidget::TxMode SMeterWidget::shownTxMode() const
@@ -802,8 +818,9 @@ bool SMeterWidget::hasTxValue(TxMode mode) const
 {
     switch (mode) {
     case TxMode::Power:
-    case TxMode::SWR:
     case TxMode::Level:       return true;
+    // The two-arc faces rest at 1 instead.
+    case TxMode::SWR:         return !m_multiScale || m_txSwrValid;
     case TxMode::Compression: return m_scaleSupport.compression;
     case TxMode::Alc:         return m_scaleSupport.alc && m_alcFraction.has_value();
     case TxMode::Current:     return m_scaleSupport.current && m_paCurrent.has_value();
@@ -820,8 +837,8 @@ QString SMeterWidget::txValueText() const
     switch (shownTxMode()) {
     case TxMode::Power:       return QStringLiteral("%1 W").arg(m_txPower, 0, 'f', 0);
     case TxMode::SWR:
-        return m_txSwr >= kMultiScaleOverRangeSwr ? QStringLiteral("∞")
-                                                  : QString::number(m_txSwr, 'f', 1);
+        return m_multiScale && shownSwr() >= kMultiScaleOverRangeSwr
+            ? QStringLiteral("∞") : QString::number(shownSwr(), 'f', 1);
     case TxMode::Level:       return QStringLiteral("%1 dB").arg(m_micLevel, 0, 'f', 0);
     // The two-arc faces print this scale as gain reduction, below zero.
     case TxMode::Compression:
@@ -1019,7 +1036,8 @@ void SMeterWidget::paintMultiScale(QPainter& painter)
         MultiScaleMeterFace::drawPeakLine(
             painter, face, state, qMax(dbmToFraction(m_peakHoldDbm), m_needleFraction));
     }
-    if (!m_allNeedles || !m_transmitting) {
+    // One needle rests at the left without a reading; one of several is not drawn.
+    if (!m_allNeedles || (!m_transmitting && !noReading)) {
         MultiScaleMeterFace::drawNeedle(painter, face, state, m_needleFraction);
     }
     for (const TxMode mode : kLongestNeedleFirst) {
