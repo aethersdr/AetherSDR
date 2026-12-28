@@ -807,6 +807,7 @@ public:
         Ax25,
         Wspr,
         RxPlayback,
+        Rtty,
     };
     void acquireTransmitDax(DaxTxFlagHolder who);
     void releaseTransmitDax(DaxTxFlagHolder who);
@@ -1127,11 +1128,22 @@ public:
     DaxTxAudioPermit daxTxAudioPermit() const { return m_daxTxAudioPermit; }
     bool setProducerTransmit(const TxCoordinator::Request& request, bool tx,
                              TransmitModel::PttSource source = TransmitModel::PttSource::Dax);
-    bool requestProducerPttOn(const TxCoordinator::Request& request, TransmitModel::PttSource source);
+    // `activity` is Mox, or Rtty for the RTTY pane's own over (#7814).
+    bool requestProducerPttOn(const TxCoordinator::Request& request, TransmitModel::PttSource source,
+                              TxCoordinator::Activity activity = TxCoordinator::Activity::Mox);
     void requestProducerPttOff(const TxCoordinator::Request& request, TransmitModel::PttSource source);
     // Routes a serial footswitch's PTT input through the two calls above.
     void connectSerialPttInput(SerialPortController* source);
     void abortProducerPtt(const TxCoordinator::Request& request, TransmitModel::PttSource source);
+    // An RTTY over shares the transmitter with nothing: any other transmit control
+    // ends it. True when one was on and has been told to unkey (#7814). `why` is
+    // for the pane; empty when the control that ended it says so itself.
+    bool stopRttyTransmit(const QString& why = {});
+    QString rttyEndReason() const { return m_rttyEndReason; }
+    void clearRttyEndReason() { m_rttyEndReason.clear(); }   // a new over begins
+    // RTTY has been told to unkey, and a change to its transmit slice waits for
+    // the radio to be in receive.
+    bool transmitSliceChanging() const { return !m_afterRtty.empty(); }
     bool requestProducerTune(const TxCoordinator::Request& request, bool on, bool twoTone = false);
     bool requestProducerAtu(const TxCoordinator::Request& request, bool start);
     bool requestProducerAtuBypass(const TxCoordinator::Request& request);
@@ -2444,6 +2456,7 @@ private:
     friend class FlexCommandTestAccess;
     friend class RerouteDeadControlsTestAccess;
     friend class VoiceKeyerTxRouteTestAccess;
+    friend class RttyTransmitTestAccess;
     friend class RadioSetupControlTestAccess;
     friend class SessionControlTestAccess;
     friend class RadioAdministrationTestAccess;
@@ -2672,6 +2685,35 @@ private:
     void endLocalTxActivity(const TxCoordinator::Intent& intent);
     unsigned activeTxActivities() const;
     bool tuneCarrierLive() const;
+    // Activities that hold the radio's PTT itself, through setTransmitImpl().
+    static constexpr unsigned kPttActivities =
+        static_cast<unsigned>(TxActivity::Mox) | static_cast<unsigned>(TxActivity::Rtty);
+    static bool holdsPtt(const TxCoordinator::Intent& intent)
+    {
+        return intent.isActivity(TxActivity::Mox) || intent.isActivity(TxActivity::Rtty);
+    }
+    static QString rttyInterruptedMessage();
+    // For a change to the transmit slice: ends an RTTY over and keeps `apply`
+    // until the radio reports receive. Sent before that, the end of the over
+    // would go out on the new slice or in the new mode. False, and `apply` not
+    // kept, when no RTTY is on.
+    bool afterRttyEnds(std::function<void()> apply, const QString& why);
+    void runAfterRtty();
+    // afterRttyEnds() for a slice's new mode. True when `apply` waits.
+    bool modeWaitsForRtty(const SliceModel* source, const QString& mode, std::function<void()> apply);
+    // A slice's tune or filter: sent now, or behind the changes that wait in
+    // afterRttyEnds(). CAT sets mode, frequency and filter one by one, and the
+    // radio applies its own filter with the mode, so the order must hold.
+    void sendAfterWaitingChanges(SliceModel* source, std::function<void(SliceModel*)> send);
+    std::vector<std::function<void()>> m_afterRtty;
+    quint64 m_afterRttyTicket{0};
+    bool m_refreshAfterRtty{false};   // a tune or filter waits, see runAfterRtty()
+    QString m_rttyEndReason;
+    // stopRttyTransmit() for a key-down by `request`, null = the local operator.
+    // False for an independent client, which may not interrupt the desktop.
+    bool endRttyFor(const TxCoordinator::Request* request);
+    // The request requestProducerPttOn() is keying, for the preflight it runs.
+    const TxCoordinator::Request* m_keyDownRequest{nullptr};
     bool hasOtherPttHolds(const TxCoordinator::Operation& operation,
                           const TxCoordinator::Intent& excluded) const;
     void completeLocalTxIfDrained();

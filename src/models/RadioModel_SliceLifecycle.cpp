@@ -304,6 +304,9 @@ bool RadioModel::dispatchSliceRemoval(SliceModel* source, const RadioControlSess
     if (preserveLastReceiver && m_slices.size() - m_pendingSliceRemoves.size() <= 1) { return false; }
     const QPointer<RadioModel> alive(this);
     const QPointer<SliceModel> identity(source);
+    if (source->isTxSlice() && afterRttyEnds([this, identity, session, preserveLastReceiver] {
+            (void)dispatchSliceRemoval(identity, session, preserveLastReceiver);
+        }, tr("The transmit slice was closed."))) { return true; }
     m_pendingSliceRemoves.insert(id, source);
     const RadioControlFence current = [alive, identity, session, id] {
         return alive && identity && alive->controlSessionCurrent(session)
@@ -347,6 +350,10 @@ ReceiveDispatch RadioModel::requestTxSlice(SliceModel* source, bool enabled,
         }
         return ReceiveDispatch::Unsupported;
     }
+    if (enabled != target->isTxSlice() && afterRttyEnds([this, target, enabled, owner, completion, session] {
+            // A target or a session gone meanwhile is refused above, with a reply.
+            if (owner) { (void)requestTxSlice(target, enabled, owner, completion, session); }
+        }, tr("The transmit slice changed."))) { return ReceiveDispatch::Dispatched; }
     const std::optional<quint64> retirement = retainSliceRetirement(target->sliceId());
     if (!retirement) {
         if (owner && completion) {
