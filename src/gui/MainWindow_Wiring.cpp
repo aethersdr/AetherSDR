@@ -7354,7 +7354,8 @@ void MainWindow::wireMeters()
                     m_tgxlConn.autoConnectToTgxl(ip, port);
                 }
             }
-        } else if (AppSettings::instance().value("TGXL_ManualIp", "").toString().trimmed().isEmpty()) {
+        } else if (AppSettings::instance().value("TGXL_ManualIp", "").toString().trimmed().isEmpty()
+                   && !m_tgxlConn.isRestartExpected()) { // a restarting tuner comes back
             m_tgxlConn.disconnect();
         }
     });

@@ -107,7 +107,7 @@ void TgxlConnection::setAuthCodeForAttempt(quint64 attempt, const QString& code,
 
 bool TgxlConnection::reconnectAllowed() const
 {
-    return !m_restartExpected.hasExpired()
+    return isRestartExpected()
         || (m_autoReconnect && PeripheralSettings::autoConnect(QStringLiteral("tgxl")));
 }
 
@@ -115,6 +115,14 @@ void TgxlConnection::expectRestart()
 {
     constexpr int kRestartWindowMs = 90000;
     m_restartExpected.setRemainingTime(kRestartWindowMs);
+    m_restartHost = m_lastHost;
+    m_restartPort = m_lastPort;
+}
+
+bool TgxlConnection::isRestartExpected() const
+{
+    return !m_restartExpected.hasExpired() && m_restartHost == m_lastHost
+        && m_restartPort == m_lastPort;
 }
 
 void TgxlConnection::connectToTgxl(const QString& host, quint16 port)
@@ -235,6 +243,7 @@ void TgxlConnection::beginAttempt()
     m_version.clear();
     m_readBuf.clear();
     failConfigRequests(); // before their sequence numbers are used again
+    m_configSequences.clear();
     m_seq = 0;
 }
 
@@ -242,7 +251,7 @@ void TgxlConnection::disconnect()
 {
     const bool wasConnected = m_connected;
     m_deliberateDisconnect = true;
-    m_restartExpected.setRemainingTime(0);
+    cancelRestart();
     m_reconnectTimer.stop();
     m_authTimer.stop();
     m_authPending = false;
@@ -549,6 +558,7 @@ void TgxlConnection::finishHandshake()
     sendCommand("antenna read");  // 3-way custom antenna names (v1.2.41+)
     sendCommand("status");
     m_connected = true;
+    cancelRestart(); // it is back
     m_pollTimer.start();
     emit connected();
 }
@@ -645,6 +655,7 @@ void TgxlConnection::requestConfig(const QString& command, bool list,
     }
     const quint32 seq = ++m_seq;
     const quint64 id = ++m_nextConfigRequestId;
+    m_configSequences.insert(seq);
     m_configRequests.insert(seq, ConfigRequest{id, list, {}, context, std::move(reply)});
     const QByteArray line = QStringLiteral("C%1|%2\n").arg(seq).arg(command).toUtf8();
     if (m_commandWriter) {
@@ -669,7 +680,7 @@ bool TgxlConnection::takeConfigReply(quint32 seq, QStringView code, const QStrin
 {
     const auto it = m_configRequests.find(seq);
     if (it == m_configRequests.end()) {
-        return false;
+        return m_configSequences.contains(seq); // late: nobody is waiting for it
     }
     // Zero means success, so a status that cannot be read must not become zero.
     bool ok = false;

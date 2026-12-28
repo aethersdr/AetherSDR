@@ -157,7 +157,7 @@ A 1x3 tuner has one radio port, so Port B is not shown.
 
 **Apply** sends only the groups of settings that changed, then saves them, which
 restarts the tuner. When it reconnects, the settings are read back and any the
-tuner did not keep are named. If the tuner refuses a change, or starts
+tuner did not keep are named. If it does not restart, the window says so. If the tuner refuses a change, or starts
 transmitting or tuning, nothing is saved.
 
 A network change asks first. If the tuner's address changes, enter the new one on

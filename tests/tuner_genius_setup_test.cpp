@@ -36,6 +36,8 @@ struct PeripheralConnectionTestAccess {
     }
     static void drop(TgxlConnection& link) { link.onDisconnected(); }
     static bool reconnects(const TgxlConnection& link) { return link.reconnectAllowed(); }
+    static void aimAt(TgxlConnection& link, const QString& host) { link.beginAttemptAt(host, 9010); }
+    static void sendNothing(TgxlConnection& link) { link.m_connectTransport = [](const QString&, quint16) {}; }
 };
 }
 
@@ -229,11 +231,7 @@ void testReadAndApply()
     CHECK(f.tuner.writes == QStringList({"flexradio set ch=1 source=RCA",
         "setup set backlight=128 bypass1=1 bypass2=0 code= nickname=Shack_tuner tuneptt1=1 tuneptt2=1", "save"}));
     CHECK(f.find<QLineEdit>("tgSetupName")->text() == "Shack tuner" && !f.canApply());
-    // The restart brings the link back although automatic reconnecting is off,
-    // unless the operator disconnects.
-    CHECK(Access::reconnects(f.link));
-    f.link.disconnect();
-    CHECK(!Access::reconnects(f.link));
+    CHECK(!Access::reconnects(f.link)); // the restart is over
 }
 
 void testCat()
@@ -303,6 +301,7 @@ void testRefusalIsNotSaved()
     f.find<QSpinBox>("tgSetupBacklight")->setValue(5);
     f.apply();
     CHECK(f.waitFor("refused to save"));
+    CHECK(!Access::reconnects(f.link));
 }
 
 void testSettingsNotKept()
@@ -381,15 +380,56 @@ void testAnotherTunerAfterSave()
     CHECK(!f.status().contains("did not keep") && !f.status().contains("saved"));
 }
 
+void testRestartWindow()
+{
+    // Reconnecting for a restart holds although automatic reconnecting is off,
+    // but only for that tuner's address and until the operator disconnects.
+    TgxlConnection link;
+    Access::sendNothing(link);
+    Access::attach(link, [](const QByteArray&) {});
+    Access::aimAt(link, "192.0.2.5");
+    Access::line(link, "V1.2.44");
+    CHECK(!Access::reconnects(link));
+    link.expectRestart();
+    Access::drop(link);
+    CHECK(Access::reconnects(link));
+    Access::aimAt(link, "192.0.2.5"); // a retry that failed
+    CHECK(Access::reconnects(link));
+    Access::aimAt(link, "192.0.2.6");
+    CHECK(!Access::reconnects(link));
+    Access::aimAt(link, "192.0.2.5");
+    link.disconnect();
+    CHECK(!Access::reconnects(link));
+}
+
+void testLateRestart()
+{
+    // The tuner answers, is read back, and only then restarts without the change.
+    Fixture f;
+    f.find<QTimer>("tgSetupProbe")->setInterval(50);
+    f.tuner.restartOnSave = false;
+    f.find<QSpinBox>("tgSetupBacklight")->setValue(5);
+    f.apply();
+    CHECK(f.waitFor("has not restarted"));
+    f.tuner.records["setup"]["backlight"] = "128";
+    f.tuner.restart();
+    CHECK(f.status().contains("disconnected to restart"));
+    CHECK(f.waitFor("did not keep"));
+    CHECK(f.status().contains("setup backlight"));
+}
+
 void testNoRestart()
 {
     // A save that does not restart the tuner is read back all the same.
     Fixture f;
+    f.find<QTimer>("tgSetupProbe")->setInterval(50);
     f.tuner.restartOnSave = false;
     f.find<QSpinBox>("tgSetupBacklight")->setValue(5);
     f.apply();
-    CHECK(QTest::qWaitFor([&]() { return f.status().contains("restarting"); }, 1000));
-    CHECK(f.waitFor("saved and read back", 6000));
+    CHECK(f.waitFor("has not restarted"));
+    // A disconnect the operator asks for is not taken for the restart.
+    f.link.disconnect();
+    CHECK(f.status() == "Tuner disconnected.");
 }
 
 void testOneByThree()
@@ -472,6 +512,9 @@ void testRequests()
     Access::line(link, QStringLiteral("R%1|0|setup code=s3cret bypass1=1").arg(answered));
     qInstallMessageHandler(previous);
     CHECK(calls == 6 && code == 0 && status.isEmpty());
+    // Nor is one that comes after its request was given up on.
+    Access::line(link, QStringLiteral("R%1|0|setup code=s3cret bypass1=1").arg(answered));
+    CHECK(calls == 6 && status.isEmpty());
     CHECK(logged.contains("setup set") && !logged.contains("s3cret"));
     // A list that never ends is given up on.
     link.requestConfig("flexradio list", true, &link, reply);
@@ -503,6 +546,8 @@ int main(int argc, char** argv)
     testNetwork();
     testAnotherTunerAfterSave();
     testNoRestart();
+    testRestartWindow();
+    testLateRestart();
     testOneByThree();
     testUnread();
     testClosing();

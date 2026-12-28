@@ -113,12 +113,14 @@ private:
     QPointer<TgxlConnection> m_tuner;
     Records m_device;             // as last read
     Records m_expected;           // after an accepted Apply, checked against the read-back
+    Records m_unrestarted;        // read back, but the tuner had not restarted yet
     QString m_expectedSerial;     // the tuner m_expected was sent to
     QList<Fields> m_radios;
     QStringList m_unread;         // failed reads, as shown to the operator
     QString m_restartNote;        // added to the messages about this restart
     QTimer m_probe;
     int m_probesLeft{0};
+    quint64 m_saveLink{0};        // the connection `save` was sent on
     quint64 m_link{0};            // changes whenever the tuner connects or disconnects
     bool m_writing{false};        // Apply is running
     bool m_sent{false};           // this Apply has sent a change

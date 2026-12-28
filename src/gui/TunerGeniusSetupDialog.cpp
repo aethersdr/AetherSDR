@@ -35,8 +35,8 @@ namespace {
 
 constexpr int kNameLength = 32;      // the protocol gives no limit; the read-back shows a cut
 constexpr int kMaxBacklight = 128;
-constexpr int kProbeIntervalMs = 3000;
-constexpr int kProbes = 10;
+constexpr int kProbeIntervalMs = 8000; // an answer sooner may precede the restart
+constexpr int kProbes = 8;
 
 QString flag(bool on)
 {
@@ -148,6 +148,8 @@ TunerGeniusSetupDialog::TunerGeniusSetupDialog(TgxlConnection* tuner, QWidget* p
     footer->addWidget(m_apply);
     root->addLayout(footer);
 
+    m_probe.setParent(this);
+    m_probe.setObjectName(QStringLiteral("tgSetupProbe"));
     m_probe.setInterval(kProbeIntervalMs);
     connect(&m_probe, &QTimer::timeout, this, &TunerGeniusSetupDialog::probeRestart);
     connect(m_reload, &QPushButton::clicked, this, [this]() { reload(); });
@@ -333,6 +335,10 @@ void TunerGeniusSetupDialog::finishReading(const QString& doneMessage)
         problems.append(tr("The tuner did not keep: %1.").arg(notKept.join(QStringLiteral(", "))));
     }
     const bool applied = !m_expected.isEmpty();
+    const bool restarted = m_link != m_saveLink;
+    if (applied && !restarted) {
+        m_unrestarted = m_expected; // checked again if the restart is still to come
+    }
     m_expected.clear();
     if (!m_unread.isEmpty()) {
         problems.append(tr("Could not read: %1.").arg(m_unread.join(QStringLiteral(", "))));
@@ -340,7 +346,9 @@ void TunerGeniusSetupDialog::finishReading(const QString& doneMessage)
     if (!problems.isEmpty()) {
         setStatus(problems.join(QLatin1Char(' ')), true);
     } else {
-        setStatus(applied ? tr("Settings saved and read back.") + std::exchange(m_restartNote, QString())
+        setStatus(applied ? (restarted ? tr("Settings saved and read back.")
+                                       : tr("Settings saved and read back. The tuner has not restarted."))
+                                + m_restartNote
                   : doneMessage.isEmpty() ? tr("Settings read from the tuner.") : doneMessage);
     }
     updateState();
@@ -364,6 +372,11 @@ void TunerGeniusSetupDialog::linkLost()
     m_failed = false;
     m_tuning = false;
     const bool writing = std::exchange(m_writing, false);
+    if (const Records late = std::exchange(m_unrestarted, {});
+        !late.isEmpty() && !writing && m_tuner && m_tuner->isRestartExpected()) {
+        m_restarting = true;
+        m_expected = late;
+    }
     if (!m_restarting) {
         m_expected.clear();
     }
@@ -872,6 +885,7 @@ void TunerGeniusSetupDialog::apply()
         return;
     }
     m_restartNote.clear();
+    m_unrestarted.clear();
     if (network) {
         m_restartNote += QLatin1Char(' ')
             + tr("If its address changed, connect to the new one on the Peripherals page.");
@@ -947,6 +961,7 @@ void TunerGeniusSetupDialog::writeNext(QList<Change> remaining)
 void TunerGeniusSetupDialog::save()
 {
     m_restarting = true; // a restarting tuner can drop the link before it answers
+    m_saveLink = m_link;
     m_tuner->expectRestart();
     m_tuner->requestConfig(QStringLiteral("save"), false, this,
         [this, link = m_link](int code, const QStringList&) {
@@ -954,6 +969,7 @@ void TunerGeniusSetupDialog::save()
                 return;
             }
             if (code > 0) {
+                m_tuner->cancelRestart();
                 finishWriting(tr("The tuner refused to save the changes (%1).").arg(errorText(code)));
                 return;
             }

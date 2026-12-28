@@ -10,6 +10,7 @@
 #include <QHash>
 #include <QMap>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -82,8 +83,11 @@ public:
     void requestConfig(const QString& command, bool list, QObject* context, ConfigReply reply);
 
     // The tuner was just told to restart: for a short while, reconnect to it
-    // even if automatic reconnecting is off. disconnect() cancels this.
+    // even if automatic reconnecting is off. It ends when the tuner is back, and
+    // disconnect(), cancelRestart() or another address cancels it.
     void expectRestart();
+    void cancelRestart() { m_restartExpected.setRemainingTime(0); }
+    bool isRestartExpected() const;
 
     // Poll fast only while keyed. Measured on TGXL 1.2.17: 7 ms median round
     // trip, value changes every ~17 ms (~59 Hz), so ~60 Hz while TX; 4 Hz on RX.
@@ -178,6 +182,7 @@ private:
     };
     QHash<quint32, ConfigRequest> m_configRequests;   // by sequence number
     quint64    m_nextConfigRequestId{0};
+    QSet<quint32> m_configSequences;   // all sent on this link, so a late reply is not status
     bool       m_connected{false};
     std::optional<bool> m_threeWay;
     std::optional<quint32> m_infoSeq;
@@ -196,6 +201,8 @@ private:
     bool       m_authCloseReported{false};
     bool       m_autoReconnect{false};
     QDeadlineTimer m_restartExpected{0};
+    QString    m_restartHost;             // where the restarting tuner was
+    quint16    m_restartPort{0};
     // Global "Reconnect automatically" and this device's "Connect automatically".
     bool reconnectAllowed() const;
     bool       m_deliberateDisconnect{false};
