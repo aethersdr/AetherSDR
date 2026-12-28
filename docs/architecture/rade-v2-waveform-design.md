@@ -2150,10 +2150,24 @@ build:
   with almost no RF. In 3 of 3, decoded audio was back within about 0.1 s of the unkey.
 - **Decoded speech came out over TCI** (§10.29). Nobody has judged how it sounds.
 
-**Open: a false sync after the end of an over.** After 3 of the 11 detected ends, AetherSDR synced again about
-0.3 to 0.5 s later, for about 1.6 s. In the two cases with recorded audio, it played sound at speech level.
-The reference decoder does the same on one raw recording, in 2 of 80 runs at a tenth of the level and 0 of
-80 at full level. So the vendored library can do it without our code. The cause is not known.
+**A false sync after the end of an over, from the sending side.** After 3 of the 11 detected ends, AetherSDR
+synced again about 0.3 to 0.5 s later, for about 1.6 s. In the two cases with recorded audio, it played
+sound at speech level. The five raw recordings show why:
+
+- **The sending station repeats a piece of the over.** After all 5 ends, the signal drops by about 14 dB, 50 to
+  70 ms after the detected end. Then a second signal climbs back to about the over's level within about
+  250 ms, and stops. It is the same 40 ms of the over again and again: it matches the over at 0.97 to 0.99,
+  always at about 0.216 s before the detected end.
+- **It can pass the receiver's signal test**, because it is a piece of real RADE signal. The receiver's average
+  peaks at 0.33 to 0.43, and it syncs when that stays above 0.38 for 5 symbols, so it syncs only sometimes:
+  in 2 of 160 runs of the reference decoder, both on one recording at a tenth of its level.
+- **Once synced, the receiver holds for 75 symbols, 1.5 s, without a signal.** That fits the 1.6 s heard.
+- **Control:** in 5 recordings of AetherSDR's own overs with a detected end there is no such tail. The average
+  peaks at 0.18 to 0.22 and nothing syncs again.
+
+**Not shown:** what repeats the piece (freedv-gui 3.0.0, Windows audio or the X6100's USB audio), and whether
+other stations do it. There is no raw recording of the 3 live cases, so the link to them is inferred from
+the same setup, timing and duration. What to do about it, if anything, is not decided.
 
 ## 11. Fidelity and licensing
 
@@ -2280,7 +2294,8 @@ changes, and it is not evidence for or against a build change.
    and each end detects the other's end-of-over, on the bench (§10.32). Still open from that test:
    - **the short silences in our transmitted signal** are fixed (T19) and measured again, and stops were
      timed with the fix (§10.24);
-   - **the false sync after the end of an over**, which plays about 1.6 s of sound. Find the cause.
+   - **the false sync after the end of an over**, which plays about 1.6 s of sound. It comes from the sending
+     side, which repeats a piece of the over. Decide whether to do anything about it here.
 2. **Done:** two clients on one radio, including one that joins, leaves or is killed during an over
    (§10.28). It found a fault that broke `RAD2` for both, now fixed (§9.7).
 3. **Done:** recalling a `RAD2` memory before registration (S2), tested for AetherSDR's own bank and
