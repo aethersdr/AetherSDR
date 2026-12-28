@@ -194,7 +194,7 @@ void AntennaGeniusApplet::buildUI()
         ui.autoButton->setObjectName(portId == 1 ? QStringLiteral("agPort1Source")
                                                  : QStringLiteral("agPort2Source"));
         ui.autoButton->setCheckable(true); // filled while detection is on
-        ui.autoButton->setFixedHeight(22);
+        ui.autoButton->setFixedHeight(kRowHeight);
         ui.autoButton->setMinimumWidth(0);
         ui.autoButton->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         column->addWidget(ui.autoButton);
@@ -203,7 +203,7 @@ void AntennaGeniusApplet::buildUI()
         ui.bandButton->setObjectName(portId == 1 ? QStringLiteral("agPort1Band")
                                                  : QStringLiteral("agPort2Band"));
         ui.bandButton->setAccessibleName(tr("%1 band").arg(name));
-        ui.bandButton->setFixedHeight(22);
+        ui.bandButton->setFixedHeight(kRowHeight);
         ui.bandButton->setMinimumWidth(0);
         ui.bandButton->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         column->addWidget(ui.bandButton);
@@ -244,9 +244,6 @@ void AntennaGeniusApplet::buildUI()
     });
     footer->addWidget(m_splitRxTxCheck);
     footer->addStretch(1);
-    m_sourceLabel = new QLabel;
-    m_sourceLabel->setObjectName(QStringLiteral("agConnectionSource"));
-    footer->addWidget(m_sourceLabel);
     vbox->addLayout(footer);
 
     connect(m_splitRxTxCheck, &QCheckBox::toggled, this, [this](bool split) {
@@ -281,7 +278,7 @@ void AntennaGeniusApplet::showConnected(bool announce)
                             "color.accent.warning", announce);
         return;
     }
-    // Spoken, not shown: the DIRECT indicator already says it.
+    // Spoken, not shown: the title bar light already says it.
     setConnectionStatus(tr("Connected — %1 v%2")
         .arg(m_model->connectedDevice().name, m_model->connectedDevice().version),
         nullptr, announce);
@@ -290,15 +287,15 @@ void AntennaGeniusApplet::showConnected(bool announce)
 void AntennaGeniusApplet::setConnectionSource(bool connected)
 {
     using PeripheralConnectionSource::Source;
-    const auto text = PeripheralConnectionSource::describe(
-        connected ? Source::Direct : Source::Offline, QStringLiteral("Antenna Genius"), true);
-    m_sourceLabel->setText(text.indicator);
-    m_sourceLabel->setAccessibleName(text.accessibleName);
-    m_sourceLabel->setAccessibleDescription(text.description);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_sourceLabel,
-        QStringLiteral("QLabel { color: {{%1}}; font-size: 9px; }")
-            .arg(PeripheralConnectionSource::colorToken(
-                connected ? Source::Direct : Source::Offline)));
+    m_source = connected ? Source::Direct : Source::Offline;
+    // Also when the source is the same: connectionLost() may have changed.
+    emit connectionSourceChanged();
+}
+
+bool AntennaGeniusApplet::connectionLost() const
+{
+    return m_source == PeripheralConnectionSource::Source::Offline
+        && !(m_model && m_model->disconnectedByOperator());
 }
 
 void AntennaGeniusApplet::setConnectionStatus(const QString& text, const char* colorToken,
@@ -358,6 +355,7 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model, Discovery discover
             [this](const QString& serial) { m_seenSerials.remove(serial); });
 
     connect(m_model, &AntennaGeniusModel::connected, this, [this]() {
+        closePortMenus();
         m_initializationWarning.clear();
         ++m_selectionRefusalGeneration;
         setConnectionSource(!AntennaGeniusModel::isShackSwitch(m_model->connectedDevice()));
@@ -366,11 +364,19 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model, Discovery discover
         updatePortDisplay(2);
     });
 
+    connect(m_model, &AntennaGeniusModel::operatorDisconnected, this,
+            [this]() { setConnectionSource(false); });
+
+    connect(m_model, &AntennaGeniusModel::pingAnswered, this, [this]() {
+        if (m_source == PeripheralConnectionSource::Source::Direct) emit deviceAnswered();
+    });
+
     // The port count arrives after the connection, from `info get` or a beacon.
     connect(m_model, &AntennaGeniusModel::deviceInfoChanged,
             this, &AntennaGeniusApplet::applyAntennaSelectionMode);
 
     connect(m_model, &AntennaGeniusModel::disconnected, this, [this]() {
+        closePortMenus();
         m_initializationWarning.clear();
         ++m_selectionRefusalGeneration;
         setConnectionSource(false);
@@ -512,7 +518,7 @@ bool AntennaGeniusApplet::toggleAutoFromShortcut(int portId)
     }
     const AgPortStatus status = portId == 1 ? m_model->portA() : m_model->portB();
     auto* button = port(portId).autoButton;
-    if (status.transmitting || !button || !button->isEnabled()) {
+    if (status.transmitting || !m_model->portStatusKnown(portId) || !button || !button->isEnabled()) {
         return false;
     }
     m_model->setAutoMode(portId, !status.autoMode);
@@ -530,6 +536,20 @@ QMenu* AntennaGeniusApplet::newPortMenu(QPushButton* button, const QString& obje
         "border: 1px solid {{color.toggle.border}}; }"
         "QMenu::item:selected { background: {{color.background.2}}; }"));
     return menu;
+}
+
+void AntennaGeniusApplet::closePortMenus()
+{
+    // A choice made for one connection must not reach the next device.
+    for (PortUi& ui : m_ports) {
+        for (QPushButton* button : {ui.autoButton, ui.bandButton}) {
+            const auto menus = button->findChildren<QMenu*>(Qt::FindDirectChildrenOnly);
+            for (QMenu* menu : menus) {
+                menu->setEnabled(false);
+                menu->close();
+            }
+        }
+    }
 }
 
 void AntennaGeniusApplet::showBandMenu(int portId)
@@ -580,7 +600,7 @@ void AntennaGeniusApplet::showSourceMenu(int portId)
         {QStringLiteral("FLEX"), tr("Follow the FlexRadio chosen in AG Setup")},
         {QStringLiteral("BCD"), tr("Follow the port's BCD band data input")},
         {QStringLiteral("P2P"), tr("Follow a device connected point to point")},
-        {QStringLiteral("MANUAL"), tr("Stay on the present band")}};
+        {QStringLiteral("MANUAL"), tr("Stay on the band shown")}};
     for (const auto& [source, tip] : sources) {
         QAction* action = menu->addAction(source);
         action->setObjectName(QStringLiteral("agSource%1").arg(source));
@@ -739,9 +759,9 @@ void AntennaGeniusApplet::refreshPortHeader(int portId, bool announceChanges)
     const QString name = portId == 1 ? tr("Port A") : tr("Port B");
 
     // Effective band: AG-reported or radio-frequency-derived.
-    // Steered by hand, the port has the band it was given, or none.
     const bool manual = connected && !ps.autoMode && ps.source == QLatin1String("MANUAL");
-    const int band = manual ? ps.band : connected ? m_model->effectiveBand(portId) : 0;
+    const int band = connected ? m_model->effectiveBand(portId) : 0;
+    const bool radioBand = band > 0 && ps.band <= 0;
     const QString bandName = connected ? m_model->bandName(band) : QStringLiteral("—");
     const bool bandChanged = ui.shownBand != bandName;
     ui.shownBand = bandName;
@@ -763,6 +783,10 @@ void AntennaGeniusApplet::refreshPortHeader(int portId, bool announceChanges)
     QString bandText = QStringLiteral("%1  %2")
         .arg(portId == 1 ? tr("A") : tr("B"), bandName);
     QString bandTip = tr("%1 antenna: %2").arg(name, antennaText);
+    if (radioBand) {
+        bandTip += QStringLiteral(". ")
+            + tr("The Antenna Genius has no band for this port, so AetherSDR uses the radio's");
+    }
     QString token = QStringLiteral("color.text.primary");
     if (ps.transmitting) {
         token = QStringLiteral("color.accent.danger");
@@ -782,7 +806,8 @@ void AntennaGeniusApplet::refreshPortHeader(int portId, bool announceChanges)
     const bool choosable = manual && !m_model->bands().isEmpty();
     ui.bandButton->setEnabled(choosable);
     const QString hint = choosable ? tr("Click to choose a band.")
-        : connected && !manual ? tr("To choose a band, set the band source to MANUAL.") : QString();
+        : connected && !manual ? tr("To choose a band, set the band source to MANUAL.")
+        : connected ? tr("The Antenna Genius has not reported its bands.") : QString();
     ui.bandButton->setToolTip(hint.isEmpty() ? bandTip : bandTip + QStringLiteral(". ") + hint);
     ui.bandButton->setAccessibleDescription(hint.isEmpty() ? bandName : bandName + QStringLiteral(". ") + hint);
     applyStyleIfChanged(ui.bandButton, QStringLiteral(

@@ -37,7 +37,7 @@ static constexpr int kDiscoveryCheckMs = 5000;
 static constexpr int kMaxSilentChecks = 6;
 
 // The serial a device reached by address has until its own is known.
-static bool isPlaceholderSerial(const QString& serial)
+bool AntennaGeniusModel::isPlaceholderSerial(const QString& serial)
 {
     return serial.startsWith(QLatin1String("manual-")) || serial.endsWith(QLatin1String("-manual"));
 }
@@ -357,12 +357,18 @@ void AntennaGeniusModel::processAnnouncement(const QByteArray& datagram)
 
     // Check if already known
     bool found = false;
+    bool changed = false;
     for (auto& d : m_discoveredDevices) {
         if (d.serial == info.serial) {
+            changed = d.ip != info.ip || d.port != info.port || d.name != info.name;
             d = info;  // refresh
             found = true;
             break;
         }
+    }
+
+    if (changed) {
+        emit deviceChanged(info.serial);
     }
 
     if (!found) {
@@ -600,6 +606,7 @@ void AntennaGeniusModel::disconnectFromDevice()
     m_initializingPorts = false;
     m_initialStatusRequired = false;
     m_portInitWatchdog->stop();
+    emit operatorDisconnected();
 }
 
 void AntennaGeniusModel::onTcpConnected()
@@ -1061,6 +1068,7 @@ void AntennaGeniusModel::processResponse(int seq, int code, const QString& body)
     auto& pr = m_pending[seq];
     if (pr.command == QLatin1String("ping")) {
         m_pingAnswered = true;
+        emit pingAnswered();
     }
     if (code != 0) {
         qCWarning(lcTuner) << "AntennaGenius: command" << pr.command
@@ -1612,10 +1620,27 @@ void AntennaGeniusModel::setAutoMode(int portId, bool on)
     sendCommand(cmd);
 }
 
+bool AntennaGeniusModel::portStatusKnown(int portId) const
+{
+    return !m_initialStatusRequired || (portId == 1 ? m_initialPortAReady : m_initialPortBReady);
+}
+
+bool AntennaGeniusModel::refuseSteering(int portId, const QString& whileTransmitting)
+{
+    if (!m_connected || (portId != 1 && portId != 2)) {
+        return true;
+    }
+    // Until the device has reported the port, it could be transmitting.
+    if (!portStatusKnown(portId)) {
+        emit antennaSelectionRefused(tr("Port status not received yet. Try again in a moment."));
+        return true;
+    }
+    return refuseSelectionWhileTransmitting(portId, whileTransmitting);
+}
+
 void AntennaGeniusModel::setBandSource(int portId, const QString& source)
 {
-    if (!m_connected || (portId != 1 && portId != 2)
-        || refuseSelectionWhileTransmitting(portId, tr("Band source can't change while transmitting."))) {
+    if (refuseSteering(portId, tr("Band source can't change while transmitting."))) {
         return;
     }
     if (source == QLatin1String("AUTO")) {
@@ -1623,7 +1648,10 @@ void AntennaGeniusModel::setBandSource(int portId, const QString& source)
         return;
     }
     if (source == QLatin1String("MANUAL")) {
-        setManualBand(portId, (portId == 1 ? m_portA : m_portB).band);
+        // Keep the band shown, which can be the radio's; None stays None.
+        const AgPortStatus& port = portId == 1 ? m_portA : m_portB;
+        const bool manual = !port.autoMode && port.source == QLatin1String("MANUAL");
+        setManualBand(portId, manual ? port.band : effectiveBand(portId));
         return;
     }
     const QString cmd = QStringLiteral("port set %1 auto=0 source=%2").arg(portId).arg(source);
@@ -1633,8 +1661,7 @@ void AntennaGeniusModel::setBandSource(int portId, const QString& source)
 
 void AntennaGeniusModel::setManualBand(int portId, int bandId)
 {
-    if (!m_connected || (portId != 1 && portId != 2)
-        || refuseSelectionWhileTransmitting(portId, tr("Band can't change while transmitting."))) {
+    if (refuseSteering(portId, tr("Band can't change while transmitting."))) {
         return;
     }
     const QString cmd = QStringLiteral("port set %1 auto=0 source=MANUAL band=%2").arg(portId).arg(bandId);

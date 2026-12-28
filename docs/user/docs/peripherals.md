@@ -44,7 +44,8 @@ coming from:
 | `● OFFLINE` | No connection (orange dot) |
 | `Connecting…` | A connection attempt is in progress |
 
-The TGXL, PGXL and Antenna Genius applets use the same words. A device that
+The TGXL and PGXL applets use the same words; the Antenna Genius applet shows a
+[light in its title bar](#using-the-antenna-genius-applet-ag) instead. A device that
 needs you (a rejected code, a failed connection, a keychain problem) also
 shows **Needs attention**. The detail page repeats the state in a status line
 that is always visible.
@@ -240,14 +241,22 @@ The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.
   without an announcement. To reach one that discovery cannot see (remote,
   VPN), enter its address there. Remote devices usually need an access code; see
   [Access codes](#access-codes-auth).
+- The light beside the name in the title bar shows the connection: green when
+  AetherSDR is connected directly to the Antenna Genius, red when it is not. The
+  green light pulses each time the device answers. The red light blinks, except
+  after you click **Disconnect**. Turn off **View → Blink Status Indicator** to
+  hold it steady. Point at the light to read the state.
 - If the Antenna Genius stops answering, AetherSDR closes the connection after
   about 5 seconds. It then reconnects if **Reconnect automatically** is on.
 - The tiles at the top show, for ports **A** and **B**, what the port follows
   (for example **FLEX**) and its band. Click the upper tile to choose what steers
   the port's band: **AUTO** (the device detects it), **FLEX**, **BCD**, **P2P** or
-  **MANUAL**, which stays on the present band. With **MANUAL**, click the band tile
-  below to choose another band. Neither can change while the port transmits. The
-  band tile turns red while the port
+  **MANUAL**, which stays on the band shown. With **MANUAL**, click the band tile
+  below to choose another band. Neither can change while the port transmits.
+- When the device has no band for Port A, for example with **MANUAL** and
+  **None**, the tile shows the radio's band. AetherSDR then recalls Port A's
+  antennas by that band.
+- The band tile turns red while the port
   transmits, and shows **INHIBIT** when the device keeps the port from
   transmitting, for example because both ports are on one band.
 - Below is a row per antenna. Click **A** or **B** beside a name to select that
@@ -311,7 +320,13 @@ the main one.
   connector and PTT source it follows.
 - **Outputs** — output groups and outputs, for an Antenna Genius with an output
   module.
-- **Device** — name, stacking and network settings.
+- **Device** — the units you can connect to, name, stacking and network settings.
+  **Antenna Genius units** lists each unit found on the network and the address
+  saved on the Peripherals page. Select one and click **Connect** to switch to it.
+  Its address replaces the saved one once it connects; AetherSDR asks first if the
+  saved address belongs to a unit not found on the network. A unit that needs an access code must be connected
+  on the Peripherals page the first time. The list stays usable if the connection drops
+  while the window is open.
 - **Advanced** — band protection, in-band port, settings file, reboot and factory
   reset. Band protection inhibits the second port when both are on one band.
   Turn it off for diversity reception, and back on for SO2R.

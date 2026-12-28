@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PeripheralConnectionSource.h"
+
 #include <QList>
 #include <QSet>
 #include <QString>
@@ -26,7 +28,8 @@ class AgPortButton;
 //  - a row per antenna: [A] name [B]; in Split RX/TX each button is halved,
 //    RX on the left and TX on the right
 //  - a status line, only while there is something to report
-//  - Split RX/TX and the DIRECT / OFFLINE indicator
+//  - Split RX/TX
+// The connection light is in the title bar; AppletPanel wires it to the signals.
 // Connecting is done in Radio Setup → Peripherals.
 class AntennaGeniusApplet : public QWidget {
     Q_OBJECT
@@ -39,6 +42,14 @@ public:
     bool selectAntennaFromShortcut(int portId, int antennaId);
     bool cycleAntennaFromShortcut(int portId);
     bool toggleAutoFromShortcut(int portId);
+
+    PeripheralConnectionSource::Source connectionSource() const { return m_source; }
+    // Offline because the connection failed or was lost, not by choice.
+    bool connectionLost() const;
+
+signals:
+    void connectionSourceChanged();
+    void deviceAnswered();   // one per answered ping
 
 private:
     struct PortUi {
@@ -69,10 +80,12 @@ private:
     void applyAntennaSelectionMode();
     void showSourceMenu(int portId);
     void showBandMenu(int portId);
+    void closePortMenus();
     QMenu* newPortMenu(QPushButton* button, const QString& objectName);
 
     AntennaGeniusModel* m_model{nullptr};
     bool m_updatingFromModel{false};
+    PeripheralConnectionSource::Source m_source{PeripheralConnectionSource::Source::Offline};
     QSet<QString> m_seenSerials;   // Antenna Geniuses present now
     QString m_initializationWarning;
     quint64 m_selectionRefusalGeneration{0};
@@ -81,7 +94,6 @@ private:
     QGridLayout* m_rows{nullptr};
     QList<AgAntennaLabel*> m_nameLabels;
     QLabel*    m_statusLabel{nullptr};
-    QLabel*    m_sourceLabel{nullptr};
     QCheckBox* m_splitRxTxCheck{nullptr};
 };
 
