@@ -2167,7 +2167,10 @@ sound at speech level. The five raw recordings show why:
 
 **Not shown:** what repeats the piece (freedv-gui 3.0.0, Windows audio or the X6100's USB audio), and whether
 other stations do it. There is no raw recording of the 3 live cases, so the link to them is inferred from
-the same setup, timing and duration. What to do about it, if anything, is not decided.
+the same setup, timing and duration.
+
+**Decided: no code change in this PR; it is a known effect.** A guard would have to ignore new signals for
+about 0.5 s after each over, which could clip the start of a quick reply.
 
 ## 11. Fidelity and licensing
 
@@ -2295,7 +2298,8 @@ changes, and it is not evidence for or against a build change.
    - **the short silences in our transmitted signal** are fixed (T19) and measured again, and stops were
      timed with the fix (§10.24);
    - **the false sync after the end of an over**, which plays about 1.6 s of sound. It comes from the sending
-     side, which repeats a piece of the over. Decide whether to do anything about it here.
+     side, which repeats a piece of the over. Decided: it stays as a known effect, with no code change in
+     this PR (§10.32).
 2. **Done:** two clients on one radio, including one that joins, leaves or is killed during an over
    (§10.28). It found a fault that broke `RAD2` for both, now fixed (§9.7).
 3. **Done:** recalling a `RAD2` memory before registration (S2), tested for AetherSDR's own bank and
