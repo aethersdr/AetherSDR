@@ -189,7 +189,7 @@ void AntennaGeniusApplet::buildUI()
         ui.autoButton = new QPushButton(tr("AUTO"));
         ui.autoButton->setAccessibleName(tr("%1 automatic band source").arg(name));
         ui.autoButton->setCheckable(true);
-        ui.autoButton->setFixedHeight(22);
+        ui.autoButton->setFixedHeight(kRowHeight);
         ui.autoButton->setMinimumWidth(0);
         ui.autoButton->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         column->addWidget(ui.autoButton);
@@ -197,7 +197,7 @@ void AntennaGeniusApplet::buildUI()
         ui.bandLabel = new QLabel(QStringLiteral("—"));
         ui.bandLabel->setAccessibleName(tr("%1 band").arg(name));
         ui.bandLabel->setAlignment(Qt::AlignCenter);
-        ui.bandLabel->setFixedHeight(22);
+        ui.bandLabel->setFixedHeight(kRowHeight);
         ui.bandLabel->setMinimumWidth(0);
         ui.bandLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         column->addWidget(ui.bandLabel);
