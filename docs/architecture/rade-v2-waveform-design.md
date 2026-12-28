@@ -2326,8 +2326,9 @@ changes, and it is not evidence for or against a build change.
 17. **Done:** the `docs/agents/backends.md` checklist, on the merge base (`8e1505013`) and the head
     (`20c9f05de`), 2026-12-26. No gate finding was added or removed in any file, and no baseline or
     checker was changed. The gates were run again on the two-program fix (`318d58872`), which adds an
-    event to the seam, with the same findings. The new `gui/` includes are justified in the PR body. Run it again if the
-    seam or those includes change before the merge.
+    event to the seam, with the same findings, and with `main` merged in (`94b8c4e8d`), with no new finding.
+    The new `gui/` includes are justified in the PR body. Run it again if the seam or those includes
+    change before the merge.
 18. **Done:** a TCI regression test with real clients, for #8213 (§10.31): WSJT-X 3.0.0, MSHV 2.76.2
     and NF0T-Logger, on two receivers, in the modes those programs use, including the forced unkey
     when a keyed client's connection drops (§9). MSHV takes the place of JTDX, which #8213 names and we
@@ -2543,8 +2544,8 @@ Opus patch, compiled by each platform's compiler and linker.
 
 | Platform | `ENABLE_RADE_V2=ON` | `ENABLE_RADE_V2=OFF` |
 |---|---|---|
-| Windows, MSVC | since the deletion: the app builds and 57 of 57 selected tests pass | since the deletion: the app builds and 48 of 48 selected tests pass, with a prebuilt Opus supplied; at `6833d4b5b`, 111 of 113 (below) |
-| Linux, GCC 16 | since the deletion: everything builds; full suite, 1,252 of 1,265 pass, 10 skipped, 3 fail; the same again at `d70616ae7`, `20c9f05de` and `318d58872`; at `0b72751ed`, 1,256 of 1,270 pass, 11 skipped, the same 3 fail; at `45519d6ab`, the app builds and the 5 related tests run pass | since the deletion, with the system Opus 1.5.2: the app, `aetherd` and the tests build; full suite, 1,246 of 1,259 pass, 10 skipped, the same 3 fail |
+| Windows, MSVC | since the deletion: the app builds and 57 of 57 selected tests pass; with `main` merged in, 39 of 39 selected test runs pass | since the deletion: the app builds and 48 of 48 selected tests pass, with a prebuilt Opus supplied; at `6833d4b5b`, 111 of 113 (below) |
+| Linux, GCC 16 | since the deletion: everything builds; full suite, 1,252 of 1,265 pass, 10 skipped, 3 fail; the same again at `d70616ae7`, `20c9f05de` and `318d58872`; at `0b72751ed`, 1,256 of 1,270 pass, 11 skipped, the same 3 fail; at `45519d6ab`, the app builds and the 5 related tests run pass; at `477576ce4`, with `main` merged in, 1,266 of 1,280 pass, 11 skipped, the same 3 fail | since the deletion, with the system Opus 1.5.2: the app, `aetherd` and the tests build; full suite, 1,246 of 1,259 pass, 10 skipped, the same 3 fail; at `477576ce4`, the app builds and 31 of 31 selected tests pass |
 | macOS, Apple Clang | since the deletion: the app builds in CI for Apple Silicon; no `RAD2` test run and the app not started. Intel and a DMG: never built | never built without RADE. No macOS job covers it (the only `OFF` job is the Linux system-libraries canary) |
 
 - **After the V1 deletion, Windows, 2026-12-24.** "Selected" means the RADE, waveform, audio, DAX,
