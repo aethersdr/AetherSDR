@@ -637,10 +637,10 @@ void testSettingsFile()
         "antenna set 4 name=Hex_beam rx=0021 tx=0020",
         "band set 5 freq_start=14.000000",
         "group set 1 allow_none=0 bands=0020 in_use=1 mode=BAND name=New",
-        "group set 2 allow_none=1 bands=0002 in_use=0 mode=BAND name=Gone",
         "output set 1 group=1 hotkey=6007B in_use=1 name=Amp state=800000000000 trx=1",
         "output set 2 group=2 hotkey=0 in_use=0 name=Fan state=02 trx=0",
-        "output set 3 group=1 hotkey=0 in_use=1 name=Add state=04 trx=0"}));
+        "output set 3 group=1 hotkey=0 in_use=1 name=Add state=04 trx=0",
+        "group set 2 allow_none=1 bands=0002 in_use=0 mode=BAND name=Gone"}));
     CHECK(status(dialog) == "Settings applied and read back.");
 
     // The link can drop while the chooser is open.

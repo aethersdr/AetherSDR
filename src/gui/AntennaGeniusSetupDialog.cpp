@@ -1309,6 +1309,11 @@ QList<AntennaGeniusSetupDialog::Change> AntennaGeniusSetupDialog::pendingChanges
             changes.append({it.key(), it.value(), command});
         }
     }
+    // A group goes out of use last, after its outputs have left it.
+    std::stable_partition(changes.begin(), changes.end(), [](const Change& change) {
+        return !change.key.startsWith(QLatin1String("group "))
+            || change.wanted.value(QStringLiteral("in_use")) != QLatin1String("0");
+    });
     return changes;
 }
 
