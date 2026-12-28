@@ -520,11 +520,44 @@ void bridgeReadback()
               && rig.backend->commands.isEmpty(),
           "in Observe only mode get ntp sends nothing to the radio");
     server.setReadOnly(false);
-    const QJsonObject typo = AutomationServerTestAccess::request(
-        server, QByteArray(R"({"cmd":"get","model":"ntp","property":"listSate"})"));
-    check(!typo.value("ok").toBool() && typo.value("error").toString().contains(QLatin1String("listSate"))
-              && rig.backend->commands.isEmpty() && rig.radio.ntpListState() == ListState::NotRequested,
-          "a misspelled property is refused before anything is sent");
+    for (const char* line : {
+             R"({"cmd":"get","model":"ntp","property":"listSate"})",
+             R"({"cmd":"get","model":"ntp","selector":"listSate"})",
+             R"({"cmd":"get","args":"ntp listSate"})",
+             "get ntp listSate",
+             "get ntp listState sources",
+             "get ntp   listState",
+             R"({"cmd":"get","args":"ntp listState sources"})",
+             R"({"cmd":"get","model":"ntp","selector":"listState","property":"sources"})",
+             R"({"cmd":"get","args":"ntp","property":"listState"})",
+             R"({"cmd":"get","args":"ntp listState","selector":"sources"})",
+             R"({"cmd":"get","model":"ntp","property":123})",
+             R"({"cmd":"get","model":"ntp","property":true})",
+             R"({"cmd":"get","model":"ntp","property":["listState"]})",
+             R"({"cmd":"get","model":"ntp","property":null})",
+             R"({"cmd":"get","model":"ntp","selector":123})"}) {
+        Rig fresh;
+        server.setRadioModel(&fresh.radio);
+        const QJsonObject reply = AutomationServerTestAccess::request(server, QByteArray(line));
+        check(!reply.value("ok").toBool() && !reply.value("error").toString().isEmpty()
+                  && fresh.backend->commands.isEmpty() && fresh.radio.ntpListState() == ListState::NotRequested,
+              qPrintable(QStringLiteral("an invalid read is refused before anything is sent: ")
+                         + QLatin1String(line)));
+        server.setRadioModel(&rig.radio);
+    }
+    for (const char* line : {"get ntp listState", R"({"cmd":"get","args":"ntp listState"})",
+                             R"({"cmd":"get","model":"ntp","selector":"listState"})",
+                             R"({"cmd":"get","model":"ntp","property":"listState"})"}) {
+        Rig fresh;
+        server.setRadioModel(&fresh.radio);
+        const QJsonObject reply = AutomationServerTestAccess::request(server, QByteArray(line));
+        check(reply.value("ok").toBool() && reply.value("property") == QLatin1String("listState")
+                  && reply.value("value") == QLatin1String("waiting") && !reply.contains("ntp")
+                  && fresh.backend->commands == QStringList{kSubscribe},
+              qPrintable(QStringLiteral("a valid first read asks once and returns only that property: ")
+                         + QLatin1String(line)));
+        server.setRadioModel(&rig.radio);
+    }
     check(read().value("ntp").toObject() == QJsonObject{
               {"available", true}, {"maxSources", 10}, {"listState", "waiting"}, {"sources", QJsonArray{}}}
               && rig.backend->commands == QStringList{kSubscribe},

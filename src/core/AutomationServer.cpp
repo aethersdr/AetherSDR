@@ -3543,6 +3543,11 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
                         return err(QStringLiteral("get daxtx accepts only one optional property"));
                     }
                     a.property = vtok(p, 2);
+                } else if (a.model == QLatin1String("ntp")) {
+                    if (p.size() > 3) {
+                        return err(QStringLiteral("get ntp accepts only one optional property"));
+                    }
+                    a.property = vtok(p, 2);
                 } else {
                     a.selector = vtok(p, 2);
                     a.property = vtok(p, 3);
@@ -4286,6 +4291,21 @@ QJsonObject AutomationServer::handleLine(const QByteArray& line, QLocalSocket* s
                 const QJsonObject parseError = spec->parse(bareRequest.split(' '), a);
                 if (!parseError.isEmpty()) {
                     return parseError;
+                }
+            }
+        }
+        // `get ntp` can start a long wait on the radio (#8174), so a malformed read is
+        // refused here, before toString() or the positional parse can hide the mistake.
+        if (cmd == QLatin1String("get") && a.model == QLatin1String("ntp")) {
+            for (const QLatin1String key : {QLatin1String("selector"), QLatin1String("property")}) {
+                if (!obj.contains(key)) {
+                    continue;
+                }
+                if (!positionalArgs.isUndefined()) {
+                    return err(QStringLiteral("get ntp accepts either args or a property, not both"));
+                }
+                if (!obj.value(key).isString()) {
+                    return err(QStringLiteral("get ntp property must be a string"));
                 }
             }
         }
@@ -6644,6 +6664,13 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         data = radio->daxTxOwnershipSnapshot();
     } else if (model == QLatin1String("ntp")) {
         // Checked before anything is sent: an invalid read must not start the wait.
+        // automation_probe.py sends the one optional word as the selector.
+        if (!selector.isEmpty()) {
+            if (!property.isEmpty()) {
+                return err(QStringLiteral("get ntp accepts only one optional property"));
+            }
+            return doGet(model, {}, selector);
+        }
         if (!property.isEmpty() && property != QLatin1String("available")
             && property != QLatin1String("maxSources") && property != QLatin1String("listState")
             && property != QLatin1String("sources")) {
