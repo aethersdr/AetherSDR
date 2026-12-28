@@ -35,6 +35,13 @@ static constexpr int kBandCount = 16; // one per bit of an antenna's masks
 // longer than the 20 s or so its documented reboot takes.
 static constexpr int kDiscoveryCheckMs = 5000;
 static constexpr int kMaxSilentChecks = 6;
+
+// The serial a device reached by address has until its own is known.
+static bool isPlaceholderSerial(const QString& serial)
+{
+    return serial.startsWith(QLatin1String("manual-")) || serial.endsWith(QLatin1String("-manual"));
+}
+
 // Never evict a blocked target: churn must not replenish its retry budget.
 // At capacity, unknown targets stay blocked until a tracked budget is reset.
 static constexpr qsizetype kMaxAuthTargets = 128;
@@ -390,6 +397,17 @@ void AntennaGeniusModel::processAnnouncement(const QByteArray& datagram)
         if (serialChanged)
             emit antennasChanged();
     }
+
+    // A connection by address listed this device under a placeholder serial.
+    const QList<AgDeviceInfo> devices = m_discoveredDevices;
+    for (const AgDeviceInfo& device : devices) {
+        if (isPlaceholderSerial(device.serial) && device.serial != info.serial
+            && !device.ip.isNull() && device.ip == info.ip) {
+            const QString serial = device.serial;
+            m_discoveredDevices.removeIf([&serial](const AgDeviceInfo& d) { return d.serial == serial; });
+            emit deviceLost(serial);
+        }
+    }
 }
 
 // ── TCP Connection ─────────────────────────────────────────────────────────
@@ -411,6 +429,7 @@ void AntennaGeniusModel::connectToDevice(const AgDeviceInfo& info)
         return;
     }
     m_deferredShackSwitch.reset(); // A newer explicit connection supersedes the deferred request.
+    m_operatorDisconnected = false;
     const QString host = info.host.isEmpty() ? info.ip.toString() : info.host;
     beginAttemptAt(host, info.port);
     // Always clean up any existing socket — connected or still pending.
@@ -534,6 +553,7 @@ quint16 AntennaGeniusModel::peerPort() const
 void AntennaGeniusModel::disconnectFromDevice()
 {
     m_deferredShackSwitch.reset();
+    m_operatorDisconnected = true;
     m_deliberateDisconnect = true;
     m_authTimer->stop();
     m_authPending = false;
@@ -1933,8 +1953,8 @@ std::optional<AgDeviceInfo> AntennaGeniusModel::appletDevice(
         || (!found && (isConnecting() || m_reconnectTimer->isActive()));
     if (held) {
         // Reached by address and not identified yet: its type is unknown.
-        const bool known = !m_device.serial.isEmpty() && !m_device.serial.endsWith("-manual")
-            && !m_device.serial.startsWith("manual-");
+        const bool known = isShackSwitch(m_device)
+            || (!m_device.serial.isEmpty() && !isPlaceholderSerial(m_device.serial));
         if (known) {
             return m_device;
         }
@@ -1944,6 +1964,14 @@ std::optional<AgDeviceInfo> AntennaGeniusModel::appletDevice(
         return found;
     }
     return m_discoveredDevices.isEmpty() ? std::nullopt : std::optional(m_discoveredDevices.constLast());
+}
+
+bool AntennaGeniusModel::mayAutoConnect(const AgDeviceInfo& info) const
+{
+    // Leave alone a device in use or being retried, and an operator's Disconnect.
+    // One that was in use and is not being retried stays as it was left.
+    return !m_connected && !isConnecting() && !m_reconnectTimer->isActive()
+        && !m_operatorDisconnected && info.serial != m_device.serial && !isAuthBlockedFor(info);
 }
 
 bool AntennaGeniusModel::isShackSwitch(const AgDeviceInfo& info)

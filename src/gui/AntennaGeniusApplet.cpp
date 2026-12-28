@@ -340,10 +340,7 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model, Discovery discover
             [this](const AgDeviceInfo& info) {
         if (AntennaGeniusModel::isShackSwitch(info) || m_seenSerials.contains(info.serial)) return;
         m_seenSerials.insert(info.serial);
-        // One that was in use and is not being retried stays as it was left.
-        if (m_seenSerials.size() == 1 && info.serial != m_model->connectedDevice().serial
-            && !m_model->isConnected() && !m_model->isConnecting()
-            && !m_model->isAuthBlockedFor(info)
+        if (m_seenSerials.size() == 1 && m_model->mayAutoConnect(info)
             && PeripheralSettings::autoConnect(QStringLiteral("ag"))) {
             m_model->connectToDevice(info);
         }

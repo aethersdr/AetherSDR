@@ -102,6 +102,8 @@ public:
     bool isAuthBlockedFor(const AgDeviceInfo& info) const;
     bool isPresent()     const { return !m_discoveredDevices.isEmpty(); }
     static bool isShackSwitch(const AgDeviceInfo& info);
+    // Whether a device just discovered may be connected without being asked for.
+    bool mayAutoConnect(const AgDeviceInfo& info) const;
     // Whose applet belongs on screen, now that `found` was discovered or, with
     // none, a device was lost. The device in use comes first. Empty: no change.
     std::optional<AgDeviceInfo> appletDevice(const std::optional<AgDeviceInfo>& found = {}) const;
@@ -354,6 +356,7 @@ private:
     // automatically" (ShackSwitch and Antenna Genius keep separate toggles).
     bool reconnectAllowed() const;
     bool    m_deliberateDisconnect{false};
+    bool    m_operatorDisconnected{false};  // until something asks for a connection again
     QTimer* m_reconnectTimer{nullptr};
     std::optional<AgDeviceInfo> m_deferredShackSwitch;
 
