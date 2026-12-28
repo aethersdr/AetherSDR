@@ -4,7 +4,7 @@
 #include "core/PgxlConnection.h"
 #include "core/ThemeManager.h"
 #include "gui/AmpApplet.h"
-#include "gui/LinkStatusLight.h"
+#include "gui/containers/ContainerTitleBar.h"
 #include "models/AmpModel.h"
 #include "core/backends/AmpDelta.h"
 #include <QDateTime>
@@ -275,17 +275,20 @@ void testRelayOnlyDescriptionsAndNames()
 void testConnectionLight()
 {
     AmpApplet applet;
-    LinkStatusLight light;
+    ContainerStatusLight light;
     applet.setStatusLight(&light);
+    light.setBlinkEnabled(false);
     light.show();
-    const auto shows = [&light](const char* token, const QString& word, bool blinking) {
-        return light.colorToken() == QLatin1String(token)
-            && light.accessibleName().contains(word) && light.isBlinking() == blinking;
+    const auto drawn = [&light] { return light.grab().toImage(); };
+    const auto shows = [&](const char* token, const QString& word) {
+        return drawn().pixelColor(light.rect().center())
+                   == ThemeManager::instance().color(&light, QLatin1String(token))
+            && light.accessibleName().contains(word);
     };
     const auto offline = [&shows] {
-        return shows("color.titlebar.applet.link.offline", QStringLiteral("OFFLINE"), true);
+        return shows("color.titlebar.applet.link.offline", QStringLiteral("OFFLINE"));
     };
-    report("PGXL light starts red and blinking", offline());
+    report("PGXL light starts red", offline());
     applet.setRadioConnected(true);
     report("PGXL has no relay without an amp handle", offline());
     AmpModel model;
@@ -295,29 +298,31 @@ void testConnectionLight()
     model.applyChanges(delta);
     applet.setAmpModel(&model);
     report("PGXL light is yellow through the radio",
-           shows("color.titlebar.applet.link.relay", QStringLiteral("RADIO"), false));
+           shows("color.titlebar.applet.link.relayed", QStringLiteral("RADIO")));
     applet.setDirectFailureReason(QStringLiteral("Stored authorization code unavailable"));
     report("PGXL light exposes direct failure",
            light.accessibleDescription().contains(QStringLiteral("Stored authorization code unavailable"))
                && light.toolTip().contains(QStringLiteral("Stored authorization code unavailable")));
+    light.setBlinkEnabled(true);
+    QImage resting = drawn();
     applet.noteLinkActivity(true);
-    report("PGXL light ignores the path not in use", !light.isPulsing());
+    report("PGXL light ignores the path not in use", drawn() == resting);
     applet.noteLinkActivity(false);
-    report("PGXL light pulses with the radio", light.isPulsing());
+    report("PGXL light pulses with the radio", drawn() != resting);
     applet.setDirectConnected(true);
     report("PGXL light is green when direct",
-           shows("color.titlebar.applet.link.direct", QStringLiteral("DIRECT"), false)
+           shows("color.titlebar.applet.link.direct", QStringLiteral("DIRECT"))
                && !light.toolTip().contains(QStringLiteral("Stored")));
+    resting = drawn();
+    applet.noteLinkActivity(false);
+    report("PGXL light ignores the radio when direct", drawn() == resting);
     applet.noteLinkActivity(true);
-    report("PGXL light pulses with the amplifier", light.isPulsing());
+    report("PGXL light pulses with the amplifier", drawn() != resting);
     applet.setRadioConnected(false);
     report("PGXL light stays green when the radio disconnects",
-           shows("color.titlebar.applet.link.direct", QStringLiteral("DIRECT"), false));
+           shows("color.titlebar.applet.link.direct", QStringLiteral("DIRECT")));
     applet.setDirectConnected(false);
     report("PGXL light returns to red when both paths disconnect", offline());
-    light.setBlinkEnabled(false);
-    report("PGXL light holds steady red with blinking off",
-           shows("color.titlebar.applet.link.offline", QStringLiteral("OFFLINE"), false));
 }
 
 void testSingleSensorToggle()

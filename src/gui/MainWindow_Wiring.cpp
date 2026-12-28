@@ -54,7 +54,7 @@
 #include "TxProcApplet.h"
 #include "BandApplet.h"
 #include "AmpApplet.h"
-#include "LinkStatusLight.h"
+#include "containers/ContainerTitleBar.h"
 #include "TitleBar.h"
 #include "PowerGeniusSetupDialog.h"
 #include "AcomApplet.h"
@@ -7691,11 +7691,11 @@ void MainWindow::wireMeters()
             [this]() { m_appletPanel->ampApplet()->noteLinkActivity(true); });
     connect(&m_radioModel, &RadioModel::pingReceived, m_appletPanel->ampApplet(),
             [this]() { m_appletPanel->ampApplet()->noteLinkActivity(false); });
-    LinkStatusLight* const ampLight = m_appletPanel->ampStatusLight();
+    ContainerStatusLight* const ampLight = m_appletPanel->ampStatusLight();
     ampLight->setBlinkEnabled(
         AppSettings::instance().value("HeartbeatBlinkEnabled", "True").toString() == "True");
     connect(m_titleBar, &TitleBar::blinkEnabledChanged, ampLight,
-            [ampLight](bool on) { ampLight->setBlinkEnabled(on); });
+            &ContainerStatusLight::setBlinkEnabled);
     // Gear in the PGXL applet's title bar: the same window as Radio Setup's PGXL Setup….
     connect(m_appletPanel->ampSettingsButton(), &QPushButton::clicked,
             this, &MainWindow::openPowerGeniusSetup);

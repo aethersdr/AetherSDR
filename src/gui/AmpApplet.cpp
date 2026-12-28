@@ -1,6 +1,6 @@
 #include "AmpApplet.h"
-#include "LinkStatusLight.h"
 #include "PeripheralConnectionSource.h"
+#include "containers/ContainerTitleBar.h"
 #include "HGauge.h"
 #include "AccessoryPanelWidgets.h"
 #include "GuardedSlider.h"
@@ -1689,30 +1689,19 @@ void AmpApplet::updateSourceIndicator()
     using PeripheralConnectionSource::Source;
     const Source source = m_directConnected ? Source::Direct
         : hasRadioRelay() ? Source::Radio : Source::Offline;
-    const auto text = PeripheralConnectionSource::describe(source, QStringLiteral("PGXL"));
+    auto text = PeripheralConnectionSource::describe(source, QStringLiteral("PGXL"));
     if (m_statusLight) {
-        const bool offline = source == Source::Offline;
-        // The title bar is dark in every theme, so the light has its own
-        // tokens. Offline is red, blinking as the radio tab's dot does.
-        m_statusLight->setStatus(
-            offline ? QStringLiteral("color.titlebar.applet.link.offline")
-            : m_directConnected ? QStringLiteral("color.titlebar.applet.link.direct")
-                                : QStringLiteral("color.titlebar.applet.link.relay"),
-            offline);
-        QString description = text.description;
         if (!m_directFailureReason.isEmpty()) {
-            description += QStringLiteral(" ") + m_directFailureReason;
+            text.description += QStringLiteral(" ") + m_directFailureReason;
         }
-        m_statusLight->setAccessibleName(text.accessibleName);
-        m_statusLight->setAccessibleDescription(description);
-        m_statusLight->setToolTip(description);
+        m_statusLight->setSource(source, text);
     }
     // contentScale(), not m_appliedScale: a connection state change can arrive
     // before the next resize event updates the cached scale.
     applyTelemetryStyles(contentScale());
 }
 
-void AmpApplet::setStatusLight(LinkStatusLight* light)
+void AmpApplet::setStatusLight(ContainerStatusLight* light)
 {
     m_statusLight = light;
     updateSourceIndicator();

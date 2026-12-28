@@ -9,8 +9,6 @@ class QPushButton;
 
 namespace AetherSDR {
 
-class LinkStatusLight;
-
 // Header strip that sits at the top of every ContainerWidget.  Owns
 // the title text, float/dock toggle button, close (hide) button,
 // and acts as a drag handle for reorder-by-drag.  18 px tall, dark
@@ -39,10 +37,6 @@ public:
     // Add a gear directly left of the float button, for an applet that has a
     // settings window. The caller connects clicked() and owns its enabled state.
     QPushButton* addSettingsButton(const QString& accessibleName);
-
-    // Add a connection light directly right of the title, for an applet whose
-    // device has one. The caller drives its state.
-    LinkStatusLight* addStatusLight();
 
     // Sync the pin button's pressed state.  The pin button is only
     // visible while the container is in floating mode (mirrors the
@@ -85,7 +79,6 @@ private:
     QPushButton* m_pinBtn{nullptr};
     QPushButton* m_floatBtn{nullptr};
     QPushButton* m_settingsBtn{nullptr};
-    LinkStatusLight* m_statusLight{nullptr};
     QPushButton* m_closeBtn{nullptr};
     QPoint       m_pressPos;
     bool         m_pressed{false};

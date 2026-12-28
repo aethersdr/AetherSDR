@@ -8268,6 +8268,7 @@ add_executable(pgxl_panel_test
     tests/pgxl_panel_test.cpp
     $<TARGET_OBJECTS:aether_test_resources>
     src/gui/AmpApplet.cpp
+    src/gui/containers/ContainerTitleBar.cpp
     src/gui/AccessoryPanelWidgets.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     src/models/AmpModel.cpp
@@ -13072,6 +13073,7 @@ add_executable(amp_applet_test
     tests/amp_applet_test.cpp
     $<TARGET_OBJECTS:aether_test_resources>
     src/gui/AmpApplet.cpp
+    src/gui/containers/ContainerTitleBar.cpp
     src/gui/AccessoryPanelWidgets.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     src/models/AmpModel.cpp
