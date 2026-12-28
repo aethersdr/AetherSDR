@@ -125,6 +125,31 @@ void questions(const QTemporaryDir& dir, const CtyDatParser& cty)
     check(w.isEmpty() && !w.callWorked("K1ABC", "", "") && !w.lastQsoDate("K1ABC").isValid(), "cleared");
 }
 
+// More distinct names than a 16-bit index can tell apart.
+void tooManyNames()
+{
+    const auto record = [](const QString& call, const QString& band) {
+        QsoRecord r;
+        r.callsign = call;
+        r.band = band;
+        return r;
+    };
+    WorkedBefore w;
+    for (int i = 1; i <= 65535; ++i) {
+        w.add(record(QStringLiteral("K%1A").arg(i), QStringLiteral("B%1").arg(i)), nullptr);
+    }
+    w.add(record(QStringLiteral("W1AAA"), QStringLiteral("X1")), nullptr);
+    w.add(record(QStringLiteral("W2BBB"), QStringLiteral("X2")), nullptr);
+    w.add(record(QStringLiteral("W3CCC"), QStringLiteral("B1")), nullptr);
+    check(w.callWorked("K65535A", "B65535", "") && !w.callWorked("K65535A", "B65534", ""),
+          "names: the last one with an index is told apart");
+    check(!w.callWorked("W1AAA", "X2", "") && !w.callWorked("W1AAA", "B65535", "")
+              && !w.callWorked("K65535A", "X1", ""),
+          "names: one too many never matches another");
+    check(w.callWorked("W1AAA", "", "") && w.callWorked("W2BBB", "", "") && w.callWorked("W3CCC", "B1", ""),
+          "names: such a QSO still counts on any band, and known names still work");
+}
+
 void baseCalls()
 {
     check(Callsigns::baseCall("K1ABC") == "K1ABC" && Callsigns::baseCall("W1/K1ABC/P") == "K1ABC"
@@ -153,6 +178,7 @@ int main(int argc, char** argv)
               && listed.contains("*IT9 IT9") && listed.contains("K K"), "every entity is listed, once");
     adifFields(dir);
     questions(dir, cty);
+    tooManyNames();
     baseCalls();
     return failures == 0 ? 0 : 1;
 }

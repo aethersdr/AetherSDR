@@ -5,6 +5,7 @@
 #include "CtyDatParser.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace AetherSDR {
 
@@ -55,8 +56,12 @@ quint16 WorkedBefore::intern(const QString& name)
     if (const auto it = m_names.constFind(key); it != m_names.cend()) {
         return it.value();
     }
-    // Real logs hold a few dozen bands and modes. A hostile one shares the last index.
-    const auto index = static_cast<quint16>(std::min<qsizetype>(m_names.size() + 1, 0xFFFF));
+    // Real logs hold a few dozen bands and modes. Names past the last index stay unknown, so
+    // a hostile log can hide a QSO's band or mode, but never match another one's.
+    if (m_names.size() >= std::numeric_limits<quint16>::max()) {
+        return 0;
+    }
+    const auto index = static_cast<quint16>(m_names.size() + 1);
     m_names.insert(key, index);
     return index;
 }

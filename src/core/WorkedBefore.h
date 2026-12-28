@@ -57,7 +57,7 @@ private:
     bool worked(Kind kind, const QString& value, const QString& band, const QString& mode) const;
 
     QHash<QString, QVector<Slot>> m_seen[KindCount];
-    QHash<QString, quint16> m_names;    // bands and modes, upper case; 0 is the empty name
+    QHash<QString, quint16> m_names;    // bands and modes, upper case; 0 is empty or unknown
     QHash<QString, QDate> m_lastQso;    // by base call
 };
 
