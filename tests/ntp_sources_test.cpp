@@ -50,6 +50,11 @@ public:
     static bool ownsTx(const RadioModel& radio) { return radio.transmitOwnershipPending(); }
     static void listState(RadioModel& radio, RadioModel::NtpListState state) { radio.m_ntpListState = state; }
     static int& listTimeoutMs(RadioModel& radio) { return radio.m_ntpListTimeoutMs; }
+    static int& pingMisses(RadioModel& radio) { return radio.m_pingMissCount; }
+    static void registered(RadioModel& radio, bool done) {
+        radio.m_guiClientRegistrationState.begin();
+        if (done) { radio.m_guiClientRegistrationState.complete(0, {}); }
+    }
     static void apply(RadioModel& radio, const NtpSourceDelta& d) { radio.applyNtpSourceChanges(d); }
     // Through the production transport signal and status ingress, tagged with
     // the live session's epoch, or (previousSession) with the epoch a new
@@ -262,6 +267,7 @@ struct Rig {
         backend = installRadioSetupBackend(radio);
         backend->setModelProvider([this] { return model; });
         backend->setFirmwareVersionProvider([this] { return firmware; });
+        NtpSourcesTestAccess::registered(radio, true);
     }
     void accept() { backend->replyLast({RadioSetupReply::Kind::Accepted, 0, {}}); }
     // A FLEX-8600 on 4.3.16.42034 refuses with `R<seq>|E2000000|Failed to create
@@ -376,9 +382,33 @@ void subscription()
         check(keyed.radio.requestNtpSourceList(), "the request works once the transmission ends");
     }
     {
+        Rig connecting;
+        NtpSourcesTestAccess::registered(connecting.radio, false);
+        check(!connecting.radio.requestNtpSourceList() && connecting.backend->commands.isEmpty()
+                  && connecting.radio.ntpListState() == ListState::NotRequested,
+              "nothing is sent before the radio has registered this client");
+        NtpSourcesTestAccess::registered(connecting.radio, true);
+        check(connecting.radio.requestNtpSourceList(), "the request works once it has");
+    }
+    {
+        // Hardware PTT or another client: only the interlock shows it coming and going.
+        Rig keying;
+        for (const char* state : {"PTT_REQUESTED", "UNKEY_REQUESTED"}) {
+            RadioSetupControlTestAccess::line(keying.radio, QStringLiteral("S0|interlock state=%1").arg(QLatin1String(state)));
+            check(!keying.radio.isRadioTransmitting() && !keying.radio.requestNtpSourceList()
+                      && keying.backend->commands.isEmpty(),
+                  "nothing is sent while the radio goes into or out of transmit");
+        }
+        RadioSetupControlTestAccess::line(keying.radio, QStringLiteral("S0|interlock state=READY"));
+        check(keying.radio.requestNtpSourceList(), "the request works once the radio is ready again");
+    }
+    {
         Rig failed;
         failed.radio.requestNtpSourceList();
+        NtpSourcesTestAccess::pingMisses(failed.radio) = 9;
         failed.refuse(QStringLiteral("no"));
+        check(NtpSourcesTestAccess::pingMisses(failed.radio) == 0,
+              "the radio's refusal is a sign of life: the missed pings start over");
         check(failed.radio.ntpListState() == ListState::Failed && failed.radio.ntpListError() == QLatin1String("no")
                   && failed.radio.requestNtpSourceList() && failed.radio.ntpListState() == ListState::Waiting,
               "a failed request keeps the reason and may be repeated");
@@ -396,7 +426,10 @@ void subscription()
         bool enableAnswered = false;
         slow.radio.requestNtpSource({Action::Enable, {QStringLiteral("a"), {}, {}, {}, false}}, nullptr,
                                     [&enableAnswered](const RadioControlReply&) { enableAnswered = true; });
+        NtpSourcesTestAccess::pingMisses(slow.radio) = 9;
         QTest::qWait(200);
+        check(NtpSourcesTestAccess::pingMisses(slow.radio) == 9,
+              "a timeout is no sign of life: the missed pings still count");
         check(slow.radio.ntpListState() == ListState::Failed && !slow.radio.ntpListError().isEmpty(),
               "an unanswered request ends as failed, which lets the ping watchdog act again");
         check(!enableAnswered, "other NTP commands do not use the list's timeout");
@@ -439,6 +472,8 @@ void transmitGate()
     slice.txSlice = true;
     slice.mode = QStringLiteral("USB");
     RadioSetupControlTestAccess::addSlice(rig.radio, 0)->applyChanges(slice);
+    // A Flex has reported its interlock by now, so only a new report confirms a stop.
+    RadioSetupControlTestAccess::line(rig.radio, QStringLiteral("S0|interlock state=READY"));
     rig.radio.requestNtpSourceList();
     QSignalSpy notices(&rig.radio, &RadioModel::interlockNotificationRequested);
     rig.radio.setTransmit(true);
@@ -457,6 +492,9 @@ void transmitGate()
     check(NtpSourcesTestAccess::ownsTx(rig.radio) && !rig.radio.isRadioTransmitting()
               && !rig.radio.requestNtpSourceList(),
           "the list is not asked for until the radio confirms the stop");
+    RadioSetupControlTestAccess::line(rig.radio, QStringLiteral("S0|interlock state=READY"));
+    check(NtpSourcesTestAccess::ownsTx(rig.radio) && rig.radio.requestNtpSourceList(),
+          "once the radio is back in receive the list loads, though the finished over keeps its ownership");
 }
 
 void bridgeReadback()
@@ -477,6 +515,10 @@ void bridgeReadback()
           "get ntp is available read-only and reports unsupported firmware without sources");
 
     rig.firmware = QStringLiteral("4.3.16.42034");
+    check(read().value("ntp").toObject().value("listState") == QLatin1String("notRequested")
+              && rig.backend->commands.isEmpty(),
+          "in Observe only mode get ntp sends nothing to the radio");
+    server.setReadOnly(false);
     check(read().value("ntp").toObject() == QJsonObject{
               {"available", true}, {"maxSources", 10}, {"listState", "waiting"}, {"sources", QJsonArray{}}}
               && rig.backend->commands == QStringList{kSubscribe},
@@ -520,6 +562,16 @@ void bridgeReadback()
     rig.removed(QStringLiteral("a"));
     check(read().value("ntp").toObject().value("sources").toArray().isEmpty(),
           "get ntp drops a source when the radio removes it");
+
+    Rig refused;
+    server.setRadioModel(&refused.radio);
+    read();
+    refused.refuse();
+    const QString first = read().value("ntp").toObject().value("listState").toString();
+    const QString second = read().value("ntp").toObject().value("listState").toString();
+    check(first == QLatin1String("failed") && second == first
+              && refused.backend->commands == QStringList{kSubscribe},
+          "a script that keeps reading sees the failure, and no read asks again");
 }
 
 using ReplaceResult = std::optional<RadioModel::NtpSourceReplaceResult>;
@@ -1183,6 +1235,10 @@ void pageLoading()
     emit rig.radio.pingReceived();
     check(rig.backend->commands.count(kSubscribe) == 3 && reason->text().contains(QLatin1String("was transmitting")),
           "a reconnected page that found the radio transmitting does not ask afterwards either");
+    RadioSetupControlTestAccess::replaceConnectionGeneration(rig.radio);
+    emit rig.radio.pingReceived();
+    check(rig.backend->commands.count(kSubscribe) == 4,
+          "a transmission in the previous session does not hold the list back in the next one");
 }
 
 } // namespace

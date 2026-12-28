@@ -6645,7 +6645,12 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
     } else if (model == QLatin1String("ntp")) {
         // The radio's own NTP time sources as it last reported them (#6953). The
         // first read asks the radio for them and answers without waiting (#8174).
-        radio->requestNtpSourceList();
+        // Never in Observe only mode, and not again after a failure: a polling
+        // script must see "failed", and each request refuses transmit and holds
+        // off the ping disconnect while it waits.
+        if (!m_readOnly && radio->ntpListState() == RadioModel::NtpListState::NotRequested) {
+            radio->requestNtpSourceList();
+        }
         const QString listState = [radio] {
             switch (radio->ntpListState()) {
             case RadioModel::NtpListState::NotRequested: return QStringLiteral("notRequested");

@@ -137,14 +137,23 @@ void RadioModel::syncNtpSources(bool connected, const RadioCapabilities& caps)
     if (changed) { emit ntpSourcesChanged(); }
 }
 
+bool RadioModel::ntpListHeldByTransmit() const
+{
+    // Not transmitOwnershipPending(): a finished over keeps its ownership until
+    // stop evidence that may never come (#7462).
+    return m_radioTransmitting || m_operatorTransmitting || m_transmitModel.isTransmitting()
+        || !transmitIdleForSelection() || !radioReceivingForTransmitDax();
+}
+
 bool RadioModel::requestNtpSourceList()
 {
     if (QThread::currentThread() != thread()
         || m_ntpListState == NtpListState::Waiting || m_ntpListState == NtpListState::Ready
         || !backendCapabilities().ntpSourceControl.has_value()
         || !controlSessionCurrent(controlSession())
-        || m_radioTransmitting || m_operatorTransmitting || m_transmitModel.isTransmitting()
-        || transmitOwnershipPending()) {
+        // The session is current before the connect handshake is over.
+        || m_guiClientRegistrationState.phase() != GuiClientRegistrationState::Phase::Registered
+        || ntpListHeldByTransmit()) {
         return false;
     }
     const QPointer<RadioModel> alive(this);
@@ -158,8 +167,10 @@ bool RadioModel::requestNtpSourceList()
             m_ntpListState = reply.kind == Kind::Accepted ? NtpListState::Ready
                 : reply.kind == Kind::Cancelled ? NtpListState::NotRequested : NtpListState::Failed;
             m_ntpListError = m_ntpListState == NtpListState::Failed ? reply.message.trimmed() : QString();
-            // Pings held up behind this reply are answered after it.
-            m_pingMissCount = 0;
+            // Pings held up behind the radio's reply are answered after it. A local
+            // failure (-1, such as the timeout) is no sign of life; a radio's own
+            // refusal code can be negative too (0xE2000000).
+            if (reply.kind == Kind::Accepted || reply.code != -1) { m_pingMissCount = 0; }
             emit ntpSourcesChanged();
         });
     if (!alive) { return false; }

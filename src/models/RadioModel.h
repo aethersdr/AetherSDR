@@ -1455,10 +1455,13 @@ public:
     // The radio's reason, while Failed.
     QString ntpListError() const { return m_ntpListError; }
     // Ask once per session; a failed request may be repeated. False when nothing
-    // was sent: already asked, no such list, no live session, or transmitting
-    // (or a stop not yet confirmed), where a radio that stops answering could not
-    // be unkeyed. While Waiting, beginTxActivity() refuses every key-down.
+    // was sent: already asked, no such list, no registered live session, or
+    // ntpListHeldByTransmit(). While Waiting, beginTxActivity() refuses every
+    // key-down.
     bool requestNtpSourceList();
+    // Transmitting, or not yet back in settled receive: a radio that stops
+    // answering then could not be unkeyed.
+    bool ntpListHeldByTransmit() const;
     // Refused while an edit of the same id is in flight. With expectedSession,
     // a different session answers Cancelled and sends nothing.
     ReceiveDispatch requestNtpSource(const NtpSourceRequest& request,

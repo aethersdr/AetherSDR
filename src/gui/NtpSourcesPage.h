@@ -57,6 +57,7 @@ private:
     QString loadingReason() const;
     // Asks for the list, or notes that a transmission kept it from being asked for.
     void requestList();
+    bool heldByTransmit() const;
     void rebuild();
     void updateButtons();
     void selectTab();
@@ -116,9 +117,10 @@ private:
     std::function<bool()> m_editorSessionCurrent;
     bool m_adding{false};
     bool m_rebuilding{false};
-    // Not asked for because of a transmission. Asking after it could block the
-    // radio between overs, so only showing the page again asks.
-    bool m_heldByTransmit{false};
+    // Still the session in which a transmission kept the list from being asked
+    // for. Asking after it could block the radio between overs, so until that
+    // session ends only showing the page again asks.
+    std::function<bool()> m_heldByTransmit;
     QString m_editorId;
     NtpSourceDefinition m_editorBaseline;
     int m_editorTab{0};

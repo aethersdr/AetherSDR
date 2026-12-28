@@ -369,7 +369,7 @@ NtpSourcesPage::NtpSourcesPage(RadioModel& model, QWidget* parent)
         if (!unavailableReason(m_model.isConnected(), m_model.backendCapabilities()).isEmpty()) {
             closeEditor();
             m_drafts.clear();
-            m_heldByTransmit = false;
+            m_heldByTransmit = {};
             setMessage({}, {});
         }
         rebuild();
@@ -377,7 +377,7 @@ NtpSourcesPage::NtpSourcesPage(RadioModel& model, QWidget* parent)
     // Pings run only once the connection is fully up, so a page left open across
     // a reconnect asks on the first one.
     connect(&m_model, &RadioModel::pingReceived, this, [this] {
-        if (isVisible() && !m_heldByTransmit
+        if (isVisible() && !heldByTransmit()
             && m_model.ntpListState() == RadioModel::NtpListState::NotRequested) {
             requestList();
         }
@@ -395,12 +395,21 @@ void NtpSourcesPage::showEvent(QShowEvent* event)
 
 void NtpSourcesPage::requestList()
 {
-    m_heldByTransmit = !m_model.requestNtpSourceList()
+    m_heldByTransmit = {};
+    if (!m_model.requestNtpSourceList()
         && m_model.ntpListState() == RadioModel::NtpListState::NotRequested
         && unavailableReason(m_model.isConnected(), m_model.backendCapabilities()).isEmpty()
-        && (m_model.isRadioTransmitting() || m_model.isOperatorTransmitting()
-            || m_model.transmitModel().isTransmitting() || m_model.transmitOwnershipPending());
+        && m_model.ntpListHeldByTransmit()) {
+        const RadioControlSession session = m_model.controlSession();
+        const QPointer<RadioModel> model(&m_model);
+        m_heldByTransmit = [model, session] { return model && model->controlSessionCurrent(session); };
+    }
     rebuild();
+}
+
+bool NtpSourcesPage::heldByTransmit() const
+{
+    return m_heldByTransmit && m_heldByTransmit();
 }
 
 QString NtpSourcesPage::loadingReason() const
@@ -418,7 +427,7 @@ QString NtpSourcesPage::loadingReason() const
     }
     // Asked for only while the page is on screen.
     if (!isVisible()) { return {}; }
-    return m_heldByTransmit
+    return heldByTransmit()
         ? tr("The NTP sources were not loaded because the radio was transmitting. Open this page "
              "again when you have finished transmitting.")
         : tr("The NTP sources load when the connection is complete.");
