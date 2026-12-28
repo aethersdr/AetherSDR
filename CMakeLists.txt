@@ -1438,6 +1438,7 @@ set(MODEL_SOURCES
     src/models/ClientTransverter.cpp
     src/models/XvtrPolicy.cpp
     src/models/AntennaGeniusModel.cpp
+    src/models/AntennaGeniusSettingsFile.cpp
     src/models/GreenHeronModel.cpp
     src/models/MicrohamTrioModel.cpp
     src/models/MicrohamTrioRadioLink.cpp

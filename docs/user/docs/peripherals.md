@@ -302,21 +302,42 @@ the main one.
 - **Outputs** — output groups and outputs, for an Antenna Genius with an output
   module.
 - **Device** — name, stacking and network settings.
-- **Advanced** — band protection, in-band port, reboot and factory reset. Band
-  protection inhibits the second port when both are on one band. Turn it off for
-  diversity reception, and back on for SO2R.
+- **Advanced** — band protection, in-band port, settings file, reboot and factory
+  reset. Band protection inhibits the second port when both are on one band.
+  Turn it off for diversity reception, and back on for SO2R.
 
 **Apply** sends only what changed, then reads the settings back and names any the
 device did not keep. Settings cannot change while a port is transmitting: if one
 starts during Apply, the remaining changes are not sent. A network change goes
 last, once the others are read back. If you close the window during Apply, it
-closes when Apply is done, or stays open to show a problem.
+closes when Apply is done, or stays open to show a problem. Apply asks before it
+removes output groups or outputs, or changes network settings.
 
 After you change the remote access code, enter the new code on the Peripherals
 page too, or the next remote connection is refused.
 
-Firmware upgrades, settings files and the utility's keyboard shortcuts for
-antennas stay in the 4O3A Windows utility.
+Firmware upgrades and the utility's keyboard shortcuts for antennas stay in the
+4O3A Windows utility.
+
+### Moving settings with a file
+
+**Import…** and **Export…** on **Advanced** use the settings file of the 4O3A
+Windows utility (version 4.1.19). The file holds antenna names and band
+permissions, bands, output groups and outputs.
+
+- **Export…** saves the settings last read from the device. Changes you have not
+  applied are not included.
+- **Import…** fills in the pages. Nothing is sent until you click **Apply**.
+  Output groups and outputs on the device that the file does not list are cleared
+  from **In use**, so **Apply** removes them. The window says how many, and
+  **Apply** asks first.
+- Import leaves these unchanged: device name, in-band port, band protection,
+  radio ports, stacking, network settings, the remote access code and hotkeys.
+  The file holds antenna hotkeys but not output hotkeys.
+- Files that use relay 32, or that come from a stacked pair, are not supported.
+
+Before importing the first output groups into a device, click **Initialize
+Outputs…** on **Outputs**.
 
 ## Reference
 
@@ -380,6 +401,15 @@ radio.
 2. On **Antennas**, allow **Transmit** and **Receive** for the band.
 3. On **Radio Ports**, choose the FlexRadio and its antenna connector.
 4. Click **Apply**.
+
+### Import says "Nothing imported"
+
+The file is damaged, is not from the 4O3A Windows utility version 4, or does not
+fit this Antenna Genius. The message names the first problem.
+
+1. Export the file again from the utility or from AetherSDR.
+2. Check that both devices have the same number of antennas.
+3. Click **Import…** and choose the new file.
 
 ### A device shows "Authorization blocked"
 

@@ -1091,6 +1091,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/AntennaGeniusSettingsFile.h": {
+  "tag": "peripheral(4o3a)",
+  "note": "Reads and writes the settings file of 4O3A's Antenna Genius utility for the setup window. Same precedent as models/AntennaGeniusModel.h; no radio awareness. A peripheral accessory, NOT behind the IRadioBackend radio seam. See docs/antenna-genius-settings-file.md.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/BandDefs.h": {
   "tag": "universal",
   "note": "Static ARRL band plan table (edges, default freq/mode, GEN/WWV); canonical band-plan data, no vendor ties.",
