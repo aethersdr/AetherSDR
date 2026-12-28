@@ -550,6 +550,70 @@ int main(int argc, char** argv)
             CHECK(warnings == 0 && m.antennaA() == -1);
         }
 
+        // The variant can be relayed before the tuner has a handle (the radio
+        // first names it 0x00000000). Naming it is not a replacement.
+        for (const bool viaDelta : {false, true}) {
+            TunerModel m;
+            TunerDelta early;
+            early.oneByThree = true;
+            m.applyChanges(early);
+            TunerDelta named;
+            named.handle = QStringLiteral("0x2000");
+            if (viaDelta) {
+                m.applyChanges(named);
+            } else {
+                m.setHandle(*named.handle);
+            }
+            CHECK(m.hasAntennaSwitch());
+        }
+
+        // The previous tuner's serial does not make a first naming a replacement.
+        {
+            TunerModel m;
+            TunerDelta gone;
+            gone.handle = QStringLiteral("0x2000");
+            gone.serialNum = QStringLiteral("A");
+            m.applyChanges(gone);
+            m.removeRadioRelay();
+            TunerDelta early;
+            early.oneByThree = true;
+            m.applyChanges(early);
+            TunerDelta named;
+            named.handle = QStringLiteral("0x3000");
+            named.serialNum = QStringLiteral("B");
+            m.applyChanges(named);
+            CHECK(m.hasAntennaSwitch());
+        }
+
+        // Losing the radio under a live direct link leaves the same tuner there;
+        // the variant goes when that link drops or is swapped for another.
+        for (const bool swapped : {false, true}) {
+            TgxlConnection link;
+            TgxlConnection other;
+            TunerModel m;
+            m.setDirectConnection(&link);
+            const auto send = [](TgxlConnection& c, const char* line) {
+                return QMetaObject::invokeMethod(&c, "processLine", Qt::DirectConnection,
+                                                 Q_ARG(QString, QString::fromLatin1(line)));
+            };
+            TunerDelta relay;
+            relay.handle = QStringLiteral("0x2000");
+            relay.oneByThree = true;
+            m.applyChanges(relay);
+            CHECK(send(link, "V1.2.44"));
+            CHECK(send(link, "R0|1|info"));
+            m.setHandle({});
+            CHECK(!link.isThreeWay().has_value() && m.hasAntennaSwitch());
+            CHECK(send(link, "S1|status antA=2"));
+            CHECK(m.antennaA() == 2);
+            if (swapped) {
+                m.setDirectConnection(&other);
+            } else {
+                CHECK(QMetaObject::invokeMethod(&link, "onDisconnected", Qt::DirectConnection));
+            }
+            CHECK(!m.hasAntennaSwitch() && m.antennaA() == -1);
+        }
+
         // While the relay is present its variant is the fallback; a direct SO2R
         // answer then retires the position that was read under it.
         {

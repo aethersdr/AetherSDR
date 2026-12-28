@@ -27,7 +27,11 @@ void TunerModel::setHandle(const QString& handle)
     if (m_handle == handle) return;
     bool wasPres = isPresent();
     resetModeSource();
-    m_oneByThree = false;   // it described the tuner this handle named
+    // The variant described the tuner this handle named. A radio that only went
+    // away leaves that same tuner on a live direct link.
+    if (!m_handle.isEmpty() && !(handle.isEmpty() && hasDirectConnection())) {
+        m_oneByThree = false;
+    }
     m_handle = handle;
     bool nowPres = isPresent();
     if (!nowPres) {
@@ -79,7 +83,8 @@ void TunerModel::applyChanges(const TunerDelta& d)
     if ((d.handle && m_handle != *d.handle)
         || (d.serialNum && !m_serialNum.isEmpty() && m_serialNum != *d.serialNum)) {
         resetModeSource();
-        if (m_oneByThree && !d.oneByThree) {
+        // Naming a tuner that had no handle yet does not replace it.
+        if (m_oneByThree && !d.oneByThree && !m_handle.isEmpty()) {
             m_oneByThree = false;   // it described the previous tuner
             changed = true;
         }
@@ -408,6 +413,9 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
     if (m_directConn) {
         disconnect(m_directConn, nullptr, this, nullptr);
         emit antennaNamesChanged(QString(), QString(), QString());
+        if (m_handle.isEmpty()) {
+            m_oneByThree = false;   // kept only for the link being detached
+        }
         if (m_directConn->isConnected() && m_antennaA != -1) {
             m_antennaA = -1;
             emit antennaAChanged(m_antennaA);
@@ -434,6 +442,7 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
             m_maxPower = 0.0f;
             if (m_handle.isEmpty()) {
                 resetModeSource();
+                m_oneByThree = false;   // no relay left to vouch for the next tuner
             }
             m_directPresence = false;
             if (m_antennaA != -1) {
