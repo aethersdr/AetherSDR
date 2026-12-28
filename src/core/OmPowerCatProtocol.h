@@ -5,7 +5,7 @@
 #include <string_view>
 
 namespace AetherSDR::OmPower {
-// ON8AJ's captured and tested OM3500A Kenwood FA read query. Not a general CAT server.
+// Captured and tested OM3500A Kenwood FA read query. Not a general CAT server.
 // This helper cannot send TX, RX, frequency-setting or other radio commands.
 inline std::optional<std::string> catFrequencyReply(std::string_view command, std::int64_t hz)
 {

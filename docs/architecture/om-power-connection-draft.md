@@ -16,7 +16,7 @@ The caller supplies a journal path. QLockFile prevents concurrent use of the sam
 
 ## Verification and limitations
 
-The byte definitions originate in the manufacturer manual described in the protocol design note. TCP port 10001 was exercised on ON8AJ's OM3500A. The socket-free connection tests cover reconnect without replay, command completion, timeout, same-session recovery, bounded retries, cancellation on TX/Tune, fault reset, direct shutdown from operate, persistence and filesystem failures. Tests use disposable journal locations and injected input bytes, with no synthetic network peer. Physical reset-fault behavior and OM2500A compatibility are not hardware-validated. Physical PTT is unchanged; RX telemetry and software checks are not an independent RF inhibit.
+The byte definitions originate in the manufacturer manual described in the protocol design note. TCP port 10001 was exercised on the tested OM3500A. The socket-free connection tests cover reconnect without replay, command completion, timeout, same-session recovery, bounded retries, cancellation on TX/Tune, fault reset, direct shutdown from operate, persistence and filesystem failures. Tests use disposable journal locations and injected input bytes, with no synthetic network peer. Physical reset-fault behavior and OM2500A compatibility are not hardware-validated. Physical PTT is unchanged; RX telemetry and software checks are not an independent RF inhibit.
 
 The observed startup frame is filtered only when it exactly matches the captured startup control sequence while POWER ON is pending, before a mode report. A genuine 0xFF raw power reading is retained. Two fresh warm-up reports with zero RF and no fault can complete POWER ON without synthesizing a protocol acknowledgement.
 

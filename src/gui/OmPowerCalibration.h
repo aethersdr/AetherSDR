@@ -11,7 +11,7 @@
 #include <system_error>
 
 namespace AetherSDR::OmPowerCalibration {
-// Empirical ON8AJ PowerMaster reference, not a manufacturer calibration.
+// Empirical PowerMaster reference, not a manufacturer calibration.
 inline constexpr std::array<std::pair<int, int>, 27> reference3500{{
     {0,0},{7,24},{8,29},{12,59},{16,87},{19,119},{24,187},{28,250},
     {32,322},{36,396},{40,478},{44,572},{45,610},{49,711},{51,775},

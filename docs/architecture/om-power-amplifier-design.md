@@ -8,7 +8,7 @@ OM Power is a direct-connect peripheral, implemented as a stateless decoder, TCP
 
 ## Protocol authority (Principle IV)
 
-Manufacturer: OM POWER, *Instruction Manual — Remote Control Box OM3500 A*, PDF page 5 of 6, section describing LAN/Internet communications. Public mirror: https://www.radiomanual.info/schemi/ACC_PA/OM_Power_OM3500A_remote_user.pdf . The document revision is not established; reviewer ten9876 identified PDF creation date 2010-01-04 and SHA-256 `e6361e49f3dc9cadb5312e3131009214253b0255cc0a0dca472daa895e357de0` in the review of #7778. The new decoder uses the documented byte mapping, also present in part in the working prototype. ON8AJ confirms that the implementation was based on the published manufacturer manual and direct TCP tests on his own OM3500A hardware. The contributor reports no modification of proprietary OM Power software. The code was independently written in C++ with ChatGPT assistance; the manufacturer manual was the source of the protocol definitions.
+Manufacturer: OM POWER, *Instruction Manual — Remote Control Box OM3500 A*, PDF page 5 of 6, section describing LAN/Internet communications. Public mirror: https://www.radiomanual.info/schemi/ACC_PA/OM_Power_OM3500A_remote_user.pdf . The document revision is not established; reviewer ten9876 identified PDF creation date 2010-01-04 and SHA-256 `e6361e49f3dc9cadb5312e3131009214253b0255cc0a0dca472daa895e357de0` in the review of #7778. The new decoder uses the documented byte mapping, also present in part in the working prototype. The contributor confirms that the implementation was based on the published manufacturer manual and direct TCP tests on his own OM3500A hardware. The contributor reports no modification of proprietary OM Power software. The code was independently written in C++ with ChatGPT assistance; the manufacturer manual was the source of the protocol definitions.
 
 | Incoming ASCII or binary | Decoded event |
 |---|---|
@@ -28,10 +28,10 @@ The documented outgoing commands are `S`, `O`, `R`, `>`, `<`, and `F` (history).
 
 ## Behaviour and open points
 
-- TCP port 10001 was used successfully in ON8AJ's direct TCP tests with his OM3500A Remote Control Box. The cited protocol section does not specify a port; configuration may differ on other units.
+- TCP port 10001 was used successfully in direct TCP tests with the contributor's OM3500A Remote Control Box. The cited protocol section does not specify a port; configuration may differ on other units.
 - Confirm the manual revision and capture actual acknowledgement sequences if needed.
 - The connection distinguishes stale/unknown data from live state, refuses amplifier-changing commands during TX/Tune or unknown radio state, and never replays requests across sessions or keys the radio. No data does not establish power-off.
 - Physical PTT remains controlled by the radio. Raw values remain visible; operator-specific calibration is labelled, and no factory calibration is implied.
 - The codec test is registered in CMake/CTest and covers all 256 byte values.
 
-The optional dedicated CAT port responds only to the read-only Kenwood `FA;` query at 9600 8N1, based on ON8AJ's OM3500A field test. It reports the TX slice frequency previously confirmed in RX; it never changes the radio or keys it. During TX it does not change the reported frequency.
+The optional dedicated CAT port responds only to the read-only Kenwood `FA;` query at 9600 8N1, based on the OM3500A hardware field test. It reports the TX slice frequency previously confirmed in RX; it never changes the radio or keys it. During TX it does not change the reported frequency.

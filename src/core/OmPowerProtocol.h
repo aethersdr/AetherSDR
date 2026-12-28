@@ -5,7 +5,7 @@
 
 namespace AetherSDR::OmPower {
 
-// Observed on ON8AJ's OM3500A Remote Control Box; not specified in the cited manual.
+// Observed on the tested OM3500A Remote Control Box; not specified in the cited manual.
 inline constexpr std::uint16_t kDefaultPort = 10001;
 
 // A wire event, not a persistent or authoritative amplifier state.
