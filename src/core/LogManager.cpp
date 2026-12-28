@@ -84,6 +84,7 @@ LogManager::LogManager()
     m_categories = {
         {"aether.discovery",  "Discovery",    "UDP radio discovery broadcasts"},
         {"aether.connection", "Connection / Commands", "Raw TCP command channel lines: TX commands, RX responses, and socket state"},
+        {"aether.ompower",    "OM Power",              "Amplifier TCP command, telemetry and CAT diagnostics"},
         {"aether.protocol",   "Protocol / Status",     "Parsed SmartSDR protocol handling and model status updates"},
         {"aether.audio",      "Audio",        "RX/TX audio, device negotiation, volume"},
         {"aether.audio.summary", "Audio Summary", "Default support log summaries for audio routing and sink/source negotiation"},
