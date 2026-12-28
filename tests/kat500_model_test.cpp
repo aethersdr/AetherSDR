@@ -489,6 +489,64 @@ static int boundedMaintenancePreflight(bool restore)
     return 0;
 }
 
+static int followWaitsForReceive(bool queued)
+{
+    Peer peer;
+    peer.wire.clear();
+    peer.model.m_nextPoll = 60000;
+    bool transmitting = !queued;
+    peer.model.setFollowPermit([&] { return !transmitting; });
+    peer.model.setFollowTxFrequency(true);
+    peer.model.setEffectiveTxFrequencyHz(14074000);
+    CHECK(peer.model.operationBusy() == queued);
+
+    // TX can start after admission but before the next serial write.
+    transmitting = true;
+    peer.step();
+    CHECK(peer.wire.isEmpty() && !peer.model.operationBusy());
+    peer.model.setEffectiveTxFrequencyHz(14076000);
+    peer.model.setEffectiveTxFrequencyHz(14096000);
+    peer.step();
+    CHECK(peer.wire.isEmpty() && !peer.model.operationBusy());
+
+    transmitting = false;
+    peer.model.setEffectiveTxFrequencyHz(14096000);
+    peer.step();
+    CHECK(peer.wire == QList<QByteArray>{"F 14096;F;"});
+    CHECK(!peer.model.operationBusy() && peer.model.status().frequencyKhz == 14096);
+    peer.model.setEffectiveTxFrequencyHz(14096000);
+    peer.step();
+    CHECK(peer.wire.size() == 1);
+    return 0;
+}
+
+static int followUnsentRecall()
+{
+    Peer peer;
+    peer.wire.clear();
+    peer.model.m_nextPoll = 60000;
+    bool receiving = true;
+    peer.model.setFollowPermit([&] { return receiving; });
+    peer.model.setFollowTxFrequency(true);
+    peer.model.setEffectiveTxFrequencyHz(14096000);
+    receiving = false;
+    peer.step();
+    CHECK(peer.wire.isEmpty());
+    receiving = true;
+    peer.model.setEffectiveTxFrequencyHz(14096000);
+    peer.step();
+    CHECK(peer.wire == QList<QByteArray>{"F 14096;F;"});
+    peer.model.setEffectiveTxFrequencyHz(14074000);
+    peer.model.setEffectiveTxFrequencyHz(144000000);
+    peer.step();
+    CHECK(peer.wire.size() == 1 && !peer.model.operationBusy());
+    peer.model.setEffectiveTxFrequencyHz(14074000);
+    peer.model.setFollowTxFrequency(false);
+    peer.step();
+    CHECK(peer.wire.size() == 1 && !peer.model.operationBusy());
+    return 0;
+}
+
 // Reproduce MainWindow's availability-to-effective-frequency refresh wiring.
 static int followDoesNotRetryAdmittedIntent()
 {
@@ -501,6 +559,7 @@ static int followDoesNotRetryAdmittedIntent()
         }
         return transport(bytes);
     };
+    peer.model.setFollowPermit([] { return true; });
     peer.model.setFollowTxFrequency(true);
     QObject::connect(&peer.model, &Kat500Model::availabilityChanged, &peer.model, [&] {
         if (peer.model.followTxFrequency() && peer.model.unavailableReason(true).isEmpty()) {
@@ -559,6 +618,7 @@ static int followWithNonzeroForwardAdc(bool rf, bool confirm)
     };
     QSignalSpy finished(&peer.model, &Kat500Model::operationFinished);
     QSignalSpy failed(&peer.model, &Kat500Model::operationFailed);
+    peer.model.setFollowPermit([] { return true; });
     peer.model.setFollowTxFrequency(true);
     QObject::connect(&peer.model, &Kat500Model::availabilityChanged, &peer.model, [&] {
         if (peer.model.unavailableReason(true).isEmpty()) {
@@ -959,6 +1019,9 @@ static int transportBoundaries()
 static int run()
 {
     CHECK(transportBoundaries() == 0);
+    CHECK(followWaitsForReceive(false) == 0);
+    CHECK(followWaitsForReceive(true) == 0);
+    CHECK(followUnsentRecall() == 0);
     Kat500Model model;
     qint64 now = 0; QList<QByteArray> sent;
     model.m_now = [&] { return now; };
