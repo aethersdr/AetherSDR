@@ -1164,6 +1164,7 @@ void TciServer::addClient(TciClient* ws)
     protocol->setIqSampleRate(achievedIqSampleRate());
     protocol->setCenterLockQuery(m_centerLockQuery);
     protocol->setMainSplitQuery([this] { return mainSplitActive(); });
+    protocol->setReceiverOnAirQuery([this, ws](int trx) { return receiverOnAir(ws, trx); });
 
     ClientState cs;
     cs.txProducer = ([model = m_model, ws]() {
@@ -2211,6 +2212,19 @@ int TciServer::effectiveTrx(TciClient* client, int requestedTrx) const
         }
     }
     return requestedTrx;
+}
+
+bool TciServer::receiverOnAir(TciClient* client, int requestedTrx) const
+{
+    if (!m_model || !m_model->isRadioTransmitting()) {
+        return false;
+    }
+    if (m_tciPttClient) {
+        // m_tciPttTrx is the number its client sent, before effectiveTrx()
+        // redirects it, and the broadcast names it as it is.
+        return requestedTrx == m_tciPttTrx;
+    }
+    return m_trxMap.trxForSlice(m_model, m_model->txSlice()) == effectiveTrx(client, requestedTrx);
 }
 
 const char* TciServer::txRouteOwnerName(TciRoutingState::TxRouteOwner owner)
@@ -3326,15 +3340,15 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
         if (!m_tciPttClient || m_tciPttClient != client) {
             // Close even an unbound request: a pending promote callback must
             // not key after this release merely because the socket survives.
-            const bool transmitting = ([model = m_model, txRequest]() {
+            ([model = m_model, txRequest]() {
                 model->setProducerTransmit(txRequest, false,
                                            TransmitModel::PttSource::TciHardware);
-                return model->isRadioTransmitting();
             })();
-            replyText(client,
-                QStringLiteral("trx:%1,%2;")
-                    .arg(request.trx)
-                    .arg(transmitting ? "true" : "false"));
+            if (receiver && requester) {
+                replyText(requester, QStringLiteral("trx:%1,%2;")
+                                         .arg(request.trx)
+                                         .arg(receiverOnAir(requester, request.trx) ? "true" : "false"));
+            }
             return;
         }
         if (m_tciPttRequestedOn && !m_tciPttConfirmedOn) {
@@ -3423,10 +3437,7 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
             // transceiver's state (TCI 2.1 §3.1, §4.7 note 6). So answer with
             // this receiver's actual state, as the keyed-edge broadcast named
             // it: true when it is the receiver on the air, false otherwise.
-            // No client holds TCI PTT here, so broadcastActualTxState() named
-            // the TX slice's trx, as this does.
-            const bool onAir = m_trxMap.trxForSlice(m_model, m_model->txSlice())
-                == effectiveTrx(client, request.trx);
+            const bool onAir = receiverOnAir(client, request.trx);
             qCWarning(lcCat) << "TCI PTT: trx" << request.trx
                              << "not carried out - the radio is already transmitting and TCI PTT is not keying it"
                              << "peer=" << client->peerAddress().toString();

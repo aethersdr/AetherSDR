@@ -453,6 +453,10 @@ private:
     // The receiver a client is actually operating: its declared audio_start
     // receiver when it has one, else the trx it put on the wire (#4547).
     int effectiveTrx(TciClient* client, int requestedTrx) const;
+    // Whether the receiver a client calls `requestedTrx` is the one on the
+    // air, as broadcastActualTxState() names it. Every `trx` line that answers
+    // a client reports this, not whether the radio is transmitting (#8234).
+    bool receiverOnAir(TciClient* client, int requestedTrx) const;
     // With a requester, slices that OTHER clients operate as their receiver
     // (declared audio_start receiver, the same signal effectiveTrx() reads)
     // are flagged so resolveVfoB() never adopts one as the requester's VFO B

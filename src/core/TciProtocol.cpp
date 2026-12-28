@@ -843,7 +843,8 @@ QString TciProtocol::cmdTrx(const QStringList& args, bool isSet)
         return {};
 
     if (!isSet) {
-        const bool tx = m_model && m_model->isRadioTransmitting();
+        const bool tx = m_receiverOnAirQuery ? m_receiverOnAirQuery(trx)
+                                             : m_model && m_model->isRadioTransmitting();
         return QStringLiteral("trx:%1,%2;").arg(trx).arg(tx ? "true" : "false");
     }
 

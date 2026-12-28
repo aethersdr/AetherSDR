@@ -119,6 +119,14 @@ public:
     {
         m_mainSplitQuery = std::move(query);
     }
+
+    // Whether receiver `trx`, as this client numbers it, is on the air.
+    // TciServer owns the answer, so `trx:<n>;` GETs match its broadcasts
+    // (#8234). Unset (tests) = whether the radio is transmitting at all.
+    void setReceiverOnAirQuery(std::function<bool(int trx)> query)
+    {
+        m_receiverOnAirQuery = std::move(query);
+    }
     std::optional<KeyerRequest> takeKeyerRequest();
 
     // After handleCommand(), if the command was a master-volume SET, this
@@ -389,6 +397,7 @@ private:
     std::optional<CenterLockRequest> m_centerLockRequest;
     std::function<bool(int)> m_centerLockQuery;
     std::function<bool()> m_mainSplitQuery;
+    std::function<bool(int)> m_receiverOnAirQuery;
     std::optional<KeyerRequest> m_keyerRequest;
     // Set by this client's first keyer: release carrying a duration (TCI 2.1).
     bool        m_keyerReleasesCarryDuration{false};

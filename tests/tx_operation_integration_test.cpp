@@ -149,6 +149,8 @@ public:
         client.txProducer = radio.registerTxProducer(&socket);
         server.m_clients.append(std::move(client));
     }
+    // A client connected the way a real one is, its TciProtocol queries included.
+    static void connectTciClient(TciServer& server, TciClient& socket) { server.addClient(&socket); }
     // A client whose text goes the production route: onTextMessage -> TciProtocol.
     static void addTciTextClient(TciServer& server, TciClient& socket, RadioModel& radio)
     {
@@ -5923,7 +5925,7 @@ void tciKeyUpWhileOperatorMoxIsKeyedIsNotCarriedOut()
             return message.size();
         };
         TciServer server(&f.radio);
-        A::addTciClient(server, socket, f.radio);
+        A::connectTciClient(server, socket);
         const auto drain = [] {
             for (int i = 0; i != 6; ++i) {
                 QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
@@ -5946,6 +5948,17 @@ void tciKeyUpWhileOperatorMoxIsKeyedIsNotCarriedOut()
               qPrintable(label + QStringLiteral("the key-up sends nothing to the radio")));
         check(!A::hasDeferredTciRequest(server),
               qPrintable(label + QStringLiteral("the key-up is not kept for later")));
+
+        // #8234: a read, and a release of PTT the client doesn't hold, answered
+        // whether the radio was transmitting, whichever receiver they named.
+        for (const QString& request : {QStringLiteral("trx:0;"), QStringLiteral("trx:0,false;")}) {
+            replies.clear();
+            A::tciText(socket, request);
+            check(replies == QStringList{answer},
+                  qPrintable(label + request + QStringLiteral(" is answered with ") + answer));
+        }
+        check(f.commands.isEmpty(),
+              qPrintable(label + QStringLiteral("neither sends anything to the radio")));
 
         tx.setMox(false);
         drain();
