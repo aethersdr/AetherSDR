@@ -4089,11 +4089,14 @@ void TciServer::scheduleClientSplitSync()
 void TciServer::syncClientSplit()
 {
     if (!m_model) { return; }
-    if (!m_routingState.splitRequested()) {
+    // A TX slice TCI created for a client's VFO B is a split even without
+    // split_enable (WSJT-X sets VFO B with split off).
+    if (!m_routingState.splitRequested() && !m_routingState.ownsRoute()) {
         m_model->clearClientSplit(this);
         return;
     }
-    const int requester = m_routingState.splitRequesterRxSliceId();
+    const int requester = m_routingState.splitRequested()
+        ? m_routingState.splitRequesterRxSliceId() : -1;
     m_model->setClientSplit(this,
         m_model->slice(requester >= 0 ? requester : m_routingState.rxSliceId()),
         m_model->slice(m_routingState.txSliceId()));

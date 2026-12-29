@@ -948,17 +948,22 @@ public:
     // GUI shows it. One per owner; a repeated call replaces it, a null or equal
     // slice clears it. Any thread.
     struct ClientSplit {
+        const void* owner{nullptr};
         QPointer<SliceModel> rx;
         QPointer<SliceModel> tx;
         std::function<void()> ended;   // the operator ended it: drop the request
     };
     void setClientSplit(const void* owner, SliceModel* rx, SliceModel* tx,
                         std::function<void()> ended = {});
-    // The operator ended a client's split: TX returns to rx and the TX slice is
-    // removed. Every client that asked for that pair is told.
-    void endClientSplit(SliceModel* rx, SliceModel* tx);
+    // The operator ends a client's split: TX returns to rx and, once the radio
+    // has accepted that, the TX slice is removed. Until then, and when the radio
+    // refuses, the split stands. refused is not called for a superseded request.
+    void endClientSplit(SliceModel* rx, SliceModel* tx, std::function<void()> refused = {});
+    // tx is being removed: tell every client transmitting on it that its split
+    // ended, whichever receive slice it uses.
+    void dropClientSplitsOn(SliceModel* tx);
     void clearClientSplit(const void* owner) { setClientSplit(owner, nullptr, nullptr); }
-    QList<ClientSplit> clientSplits() const { return m_clientSplits.values(); }
+    QList<ClientSplit> clientSplits() const { return m_clientSplits; }   // in the order asked
     QMap<int, QString> rawSliceModeLists() const { return m_rawSliceModeLists; }
     int rawModeOccurrenceCount(const QString& mode) const;
     int activeTxSliceNum() const;
@@ -3135,7 +3140,7 @@ private:
     void noticeTransmitChangeRefused(int sliceId, const QString& message);
     // The TX slice on panId when its keyed close is refused; nullptr otherwise.
     SliceModel* txSliceRefusingKeyedPanClose(const QString& panId) const;
-    QMap<const void*, ClientSplit> m_clientSplits;
+    QList<ClientSplit> m_clientSplits;
     void emitInterlockNotification(const QString& message,
                                    const QString& key,
                                    const QString& panId = QString());

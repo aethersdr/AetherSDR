@@ -6949,10 +6949,7 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
 
     // Split toggle — per-widget, slice-aware (#328)
     connect(w, &VfoWidget::splitToggled, this, [this, sliceId]() {
-        // On the RX VFO of a running split this ends it and removes the TX slice.
-        if (!m_splitActive || sliceId == m_splitRxSliceId || clientSplitOn(sliceId)) {
-            toggleSplit(sliceId);
-        }
+        toggleSplit(sliceId, /*fromBadge=*/true);
     });
 
     // Client-side DSP toggles (NR2 / NR4 / MNR / BNR / DFNR / RN2) used
@@ -9183,34 +9180,33 @@ AetherSDR::SplitEntryPolicy::Decision splitEntryDecision(const RadioModel& model
 
 } // namespace
 
-bool MainWindow::clientSplitOn(int sliceId) const
+void MainWindow::toggleSplit(int sliceId, bool fromBadge)
 {
-    SliceModel* rx = nullptr;
-    SliceModel* tx = nullptr;
-    return splitPairForSlice(sliceId, rx, tx)
-        && !(m_splitActive && rx->sliceId() == m_splitRxSliceId
-             && tx->sliceId() == m_splitTxSliceId);
-}
-
-void MainWindow::toggleSplit(int sliceId)
-{
-    if (clientSplitOn(sliceId)) {
-        // Started by a rigctld, CAT or TCI client. Not mid-over: that would
-        // delete the slice the client is transmitting on.
-        if (m_radioModel.isRadioTransmitting()) {
-            showPanadapterInterlockNotification(tr("Split can't end while transmitting."),
-                                                QStringLiteral("split-keyed"));
-            return;
-        }
-        SliceModel* rx = nullptr;
-        SliceModel* tx = nullptr;
-        if (splitPairForSlice(sliceId, rx, tx)) { m_radioModel.endClientSplit(rx, tx); }
+    using Kind = AetherSDR::SplitPairs::ToggleAction::Kind;
+    const auto action = AetherSDR::SplitPairs::toggle(splitPairSlices(), liveSplitPairs(),
+        {sliceId, fromBadge, m_splitActive, m_splitRxSliceId, m_radioModel.isRadioTransmitting()});
+    switch (action.kind) {
+    case Kind::Nothing:
         return;
-    }
-    if (m_splitActive) {
-        disableSplit();
-    } else if (m_radioModel.slice(sliceId)) {
+    case Kind::Enter:
         enterSplit(sliceId);
+        return;
+    case Kind::EndGui:
+        disableSplit();
+        return;
+    case Kind::RefusedKeyed:
+        showPanadapterInterlockNotification(tr("Split can't end while transmitting."),
+                                            QStringLiteral("split-keyed"));
+        return;
+    case Kind::EndClient:
+        m_radioModel.endClientSplit(m_radioModel.slice(action.rxId), m_radioModel.slice(action.txId),
+            [self = QPointer<MainWindow>(this)] {
+                if (!self) { return; }
+                self->showPanadapterInterlockNotification(
+                    tr("Split not ended: the radio kept transmit on the split slice."),
+                    QStringLiteral("split-end-refused"));
+            });
+        return;
     }
 }
 

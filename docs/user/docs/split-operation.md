@@ -62,13 +62,16 @@ partner (see [Diversity and ESC](./diversity-and-esc.md)).
 
 Adding a slice with **+RX** does not start a split, even on the same
 panadapter. The badges show only for a split you started with SPLIT, or one a
-connected program requested over CAT, Hamlib or TCI. A split set up in another
+connected program requested over CAT, Hamlib or TCI, including a transmit slice
+AetherSDR opened for a TCI program's VFO B. A split set up in another
 client or on the radio's front panel shows only as the red TX badge on the
 transmit slice, because the radio does not report split.
 
 Clicking the red SPLIT badge ends the split and removes the transmit slice, also
 when a connected program started it and even if that slice was already open. A
-connected program's split cannot be ended this way while transmitting.
+connected program's split cannot be ended this way while transmitting, and if the
+radio refuses to move transmit back, the split stays and a notice says so. The
+dim SPLIT on another slice beside a running split does nothing.
 
 ### The badge menu
 

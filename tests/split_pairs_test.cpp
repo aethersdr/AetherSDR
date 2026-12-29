@@ -60,14 +60,46 @@ int main()
     check(only(resolve({rxA, txB, {2, p1}}, {{0, 1}, {2, 1}}), 0, 1),
           "one pair per pan, and the first request wins");
 
+    // SPLIT on each slice: A (RX) and B (TX) are a client's split, C is beside it.
+    using Kind = ToggleAction::Kind;
+    const QList<Slice> abc{rxA, txB, {2, p1}, {3, p2}};
+    const auto client = resolve(abc, {{0, 1, false, true}});
+    const auto press = [&abc](const QList<Request>& live, const ToggleInputs& in) {
+        return toggle(abc, live, in);
+    };
+    const auto endA = press(client, {0, true});
+    check(endA.kind == Kind::EndClient && endA.rxId == 0 && endA.txId == 1,
+          "the red SPLIT ends the client's split");
+    check(press(client, {2, true}).kind == Kind::Nothing
+              && press(client, {2, false}).kind == Kind::Nothing,
+          "SPLIT on a third slice leaves the client's split alone, and starts none");
+    check(press(client, {1, true}).kind == Kind::Nothing
+              && press(client, {1, false}).kind == Kind::EndClient,
+          "on the TX slice only the shortcut ends it");
+    check(press(client, {0, true, false, -1, true}).kind == Kind::RefusedKeyed,
+          "a client's split does not end while transmitting");
+    check(press(client, {3, true}).kind == Kind::Enter, "a slice on another pan can start a split");
+    check(press({}, {0, true}).kind == Kind::Enter && press({}, {9, true}).kind == Kind::Nothing,
+          "with no split SPLIT starts one, on a slice that exists");
+    const auto gui = resolve(abc, {{0, 1}, {0, 1, false, true}});
+    check(press(gui, {0, true, true, 0}).kind == Kind::EndGui
+              && press(gui, {2, true, true, 0}).kind == Kind::Nothing
+              && press(gui, {2, false, true, 0}).kind == Kind::EndGui,
+          "SPLIT's own split ends from its RX badge or the shortcut");
+
     // The badges and their clicks must read the same pairs.
     const QString swap = between("MainWindow_Wiring.cpp", "&VfoWidget::swapRequested", "});");
     check(swap.contains(QLatin1String("splitPairForSlice(")), "SWAP acts on the badge's pair");
-    const QString toggle = between("MainWindow_Wiring.cpp", "void MainWindow::toggleSplit(", "\n}\n");
-    const qsizetype ends = toggle.indexOf(QLatin1String("endClientSplit("));
-    check(ends >= 0 && ends < toggle.indexOf(QLatin1String("enterSplit(")),
-          "SPLIT on a client's pair ends it and never creates another slice");
-    const QString pairs = between("MainWindow.cpp", "void MainWindow::resolveSplitPairs(", "\n}\n");
+    const QString badge = between("MainWindow_Wiring.cpp", "&VfoWidget::splitToggled", "});");
+    check(badge.contains(QLatin1String("toggleSplit(sliceId, /*fromBadge=*/true);"))
+              && badge.count(QLatin1Char(';')) == 1,
+          "the SPLIT badge does only what toggleSplit() decides");
+    const QString body = between("MainWindow_Wiring.cpp", "void MainWindow::toggleSplit(", "\n}\n");
+    check(body.contains(QLatin1String("SplitPairs::toggle(splitPairSlices(), liveSplitPairs(),"))
+              && body.count(QLatin1String("enterSplit(")) == 1
+              && body.contains(QLatin1String("case Kind::Enter:\n        enterSplit(sliceId);")),
+          "toggleSplit() starts a split only when SplitPairs::toggle() says so");
+    const QString pairs = between("MainWindow.cpp", "MainWindow::liveSplitPairs() const", "\n}\n");
     check(pairs.contains(QLatin1String("SplitPairs::resolve("))
               && pairs.contains(QLatin1String("clientSplits()")),
           "the badges show requested splits, client ones included");

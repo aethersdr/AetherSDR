@@ -473,10 +473,19 @@ QString SmartCatProtocol::splitCommand(const QString& prefix, const QString& arg
 // ── Split mechanism (manager-free: reuse the operator's VFO B, else NOT_ENABLED) ─
 QString SmartCatProtocol::enableSplit()
 {
-    if (m_splitEnabled) return {};   // idempotent — already split for this client
     SliceModel* a = sliceA();
-    if (!a) return "?;";
     SliceModel* b = sliceB();
+    if (m_splitEnabled) {
+        if (a && b && a == m_splitRx && b == m_splitTx) {
+            return {};   // idempotent — already split for this client
+        }
+        // A slice of that split was closed or replaced, perhaps under the same
+        // ID. This explicit request engages the slices there are now.
+        m_splitEnabled = false;
+        if (b != m_splitTx) { m_weEngagedSplit = false; }
+        m_model->clearClientSplit(this);
+    }
+    if (!a) return "?;";
     // No usable VFO B slice → NOT_ENABLED, matching SmartSDR-for-Mac (covers both a
     // VFO B configured-but-absent and a genuine single-VFO port). SmartSDR-for-
     // Windows would create a dedicated TX slice here; that create-on-demand path is
@@ -495,6 +504,8 @@ QString SmartCatProtocol::enableSplit()
     // that echo. (Cross-consumer reconciliation — split changed via GUI/rigctld — is
     // RFC #3715 territory.)
     m_splitEnabled = true;
+    m_splitRx = a;
+    m_splitTx = b;
     m_model->setClientSplit(this, a, b, [this] {
         m_splitEnabled = false;   // the operator ended it
         m_weEngagedSplit = false;

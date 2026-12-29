@@ -9,7 +9,6 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "MainWindow.h"
-#include "SplitPairs.h"
 #include "models/CquamModel.h"
 #include <utility>
 #include "core/AppActivity.h"
@@ -9786,6 +9785,9 @@ void MainWindow::disableSplit()
         if (!currentTx || currentTx->sliceId() == m_splitTxSliceId) { rxSlice->setTxSlice(true); }
     }
 
+    // A client may have taken up this same split.
+    m_radioModel.dropClientSplitsOn(m_radioModel.slice(m_splitTxSliceId));
+
     // Destroy the split TX slice, or close the pan split opened for it (#7669)
     m_radioModel.removeCreatedSlice(std::exchange(m_splitCreatedSlice, {}));
     closeSplitCreatedPan();
@@ -9818,12 +9820,8 @@ void MainWindow::closeSplitPan(const QPointer<PanadapterModel>& pan)
     m_radioModel.removePanadapter(pan->panId());
 }
 
-void MainWindow::resolveSplitPairs(QHash<QString, SliceModel*>& txByPan,
-                                   QHash<QString, SliceModel*>& rxByPan) const
+QList<AetherSDR::SplitPairs::Slice> MainWindow::splitPairSlices() const
 {
-    // Resolve, per pan, the TX slice and its RX partner (SplitPairs.h).
-    txByPan.clear();
-    rxByPan.clear();
     QList<AetherSDR::SplitPairs::Slice> slices;
     for (const auto* s : m_radioModel.slices()) {
         if (s) {
@@ -9831,20 +9829,34 @@ void MainWindow::resolveSplitPairs(QHash<QString, SliceModel*>& txByPan,
                            s->diversity() && s->isDiversityChild()});
         }
     }
+    return slices;
+}
+
+QList<AetherSDR::SplitPairs::Request> MainWindow::liveSplitPairs() const
+{
     QList<AetherSDR::SplitPairs::Request> requests;
     if (m_splitActive && m_splitRxIdentity
         && m_radioModel.slice(m_splitRxSliceId) == m_splitRxIdentity) {
-        requests.append({m_splitRxSliceId, m_splitTxSliceId, !m_splitCreatedPan.isNull()});
+        requests.append({m_splitRxSliceId, m_splitTxSliceId, !m_splitCreatedPan.isNull(), false});
     }
     for (const auto& split : m_radioModel.clientSplits()) {
         if (split.rx && split.tx && m_radioModel.slice(split.rx->sliceId()) == split.rx
             && m_radioModel.slice(split.tx->sliceId()) == split.tx) {
-            requests.append({split.rx->sliceId(), split.tx->sliceId(), false});
+            requests.append({split.rx->sliceId(), split.tx->sliceId(), false, true});
         }
     }
+    return AetherSDR::SplitPairs::resolve(splitPairSlices(), requests);
+}
+
+void MainWindow::resolveSplitPairs(QHash<QString, SliceModel*>& txByPan,
+                                   QHash<QString, SliceModel*>& rxByPan) const
+{
+    // Resolve, per pan, the TX slice and its RX partner (SplitPairs.h).
+    txByPan.clear();
+    rxByPan.clear();
     // A pair on two pans is indexed on both, so the badges, SWAP and Split Up
     // act on it as on a same-pan split.
-    for (const auto& pair : AetherSDR::SplitPairs::resolve(slices, requests)) {
+    for (const auto& pair : liveSplitPairs()) {
         SliceModel* rx = m_radioModel.slice(pair.rxId);
         SliceModel* tx = m_radioModel.slice(pair.txId);
         for (const QString& panId : {rx->panId(), tx->panId()}) {

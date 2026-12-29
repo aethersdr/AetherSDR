@@ -3594,33 +3594,62 @@ void RadioModel::setClientSplit(const void* owner, SliceModel* rx, SliceModel* t
         }, Qt::QueuedConnection);
         return;
     }
+    const auto known = std::find_if(m_clientSplits.begin(), m_clientSplits.end(),
+                                    [owner](const ClientSplit& s) { return s.owner == owner; });
     if (!rx || !tx || rx == tx) {
-        if (m_clientSplits.remove(owner) > 0) { emit clientSplitsChanged(); }
+        if (known != m_clientSplits.end()) {
+            m_clientSplits.erase(known);
+            emit clientSplitsChanged();
+        }
         return;
     }
-    ClientSplit& split = m_clientSplits[owner];
-    if (split.rx == rx && split.tx == tx) { return; }
-    split = {rx, tx, std::move(ended)};
+    if (known == m_clientSplits.end()) {
+        m_clientSplits.append({owner, rx, tx, std::move(ended)});
+    } else if (known->rx == rx && known->tx == tx) {
+        return;
+    } else {
+        *known = {owner, rx, tx, std::move(ended)};
+    }
     emit clientSplitsChanged();
 }
 
-void RadioModel::endClientSplit(SliceModel* rx, SliceModel* tx)
+void RadioModel::dropClientSplitsOn(SliceModel* tx)
+{
+    if (!tx) { return; }
+    QList<std::function<void()>> ended;
+    const auto dropped = m_clientSplits.removeIf([tx, &ended](const ClientSplit& split) {
+        if (split.tx != tx) { return false; }
+        if (split.ended) { ended.append(split.ended); }
+        return true;
+    });
+    for (const auto& notify : ended) { notify(); }
+    if (dropped > 0) { emit clientSplitsChanged(); }
+}
+
+void RadioModel::endClientSplit(SliceModel* rx, SliceModel* tx, std::function<void()> refused)
 {
     if (!rx || !tx || rx == tx) { return; }
-    QList<std::function<void()>> ended;
-    for (auto it = m_clientSplits.begin(); it != m_clientSplits.end();) {
-        if (it->rx == rx && it->tx == tx) {
-            if (it->ended) { ended.append(it->ended); }
-            it = m_clientSplits.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    for (const auto& notify : ended) { notify(); }
+    const RadioControlSession session = controlSession();
+    const int rxId = rx->sliceId();
     const int txId = tx->sliceId();
-    rx->setTxSlice(true);
-    removeSlice(txId);
-    emit clientSplitsChanged();
+    // The context is this model, so the completion never outlives it.
+    (void)requestTxSlice(rx, true, this,
+        [this, session, rxId, txId, rx = QPointer<SliceModel>(rx), tx = QPointer<SliceModel>(tx),
+         refused = std::move(refused)](const RadioControlReply& reply) {
+            if (reply.kind == RadioControlReply::Kind::Cancelled
+                || !controlSessionCurrent(session)) { return; }
+            if (reply.kind != RadioControlReply::Kind::Accepted) {
+                qCWarning(lcCat) << "Client split on slices" << rxId << txId
+                                 << "not ended: TX stays on" << txId << reply.message;
+                if (refused) { refused(); }
+                return;
+            }
+            if (!rx || !tx || slice(rxId) != rx || slice(txId) != tx) { return; }
+            qCInfo(lcCat) << "Operator ended the client split on slices" << rxId << txId
+                          << "- removing slice" << txId;
+            dropClientSplitsOn(tx);
+            removeSlice(txId);
+        }, session);
 }
 
 SliceModel* RadioModel::txSlice() const
