@@ -130,7 +130,7 @@ StatusBarDateTimeWidget::StatusBarDateTimeWidget(QWidget* parent)
         // A label keeps the heading visible while a separator skips keyboard selection.
         auto* heading = new QWidgetAction(m_menu);
         auto* label = new QLabel(title, m_menu);
-        label->setContentsMargins(18, 4, 8, 4);
+        applyStatusBarMenuHeadingStyle(label);
         QAccessible::registerAccessibleInterface(new ClockMenuHeading(heading, label));
         heading->setText(title);
         heading->setSeparator(true);

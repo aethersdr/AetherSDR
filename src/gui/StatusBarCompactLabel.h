@@ -25,4 +25,12 @@ inline void applyStatusBarCompactLabelStyle(QLabel* label, const QString& color,
     ThemeManager::instance().applyStyleSheet(label, statusBarCompactLabelStyle(color, bold));
 }
 
+inline void applyStatusBarMenuHeadingStyle(QLabel* label)
+{
+    label->setContentsMargins(8, 9, 8, 3);
+    ThemeManager::instance().applyStyleSheet(label, QStringLiteral(
+        "QLabel { color: {{color.canon.muted}}; font-size: 11px; font-weight: bold; "
+        "background: transparent; }"));
+}
+
 } // namespace AetherSDR
