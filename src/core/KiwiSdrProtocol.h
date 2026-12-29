@@ -162,6 +162,9 @@ struct SoundAdpcmState {
 struct SoundFrameDecodeResult {
     FrameObservation observation;
     QVector<float> monoSamples;
+    // Interleaved I,Q (mod=iq) or L,R (sas/qam) when the frame is stereo;
+    // monoSamples is then empty.
+    QVector<float> iqSamples;
     bool decoderReset{false};
 };
 

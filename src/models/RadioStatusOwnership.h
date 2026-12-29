@@ -94,24 +94,14 @@ inline bool statusRemoved(const StreamObjectParts& stream,
         || kvs.value(QStringLiteral("in_use")) == QStringLiteral("0");
 }
 
-// Reconcile local TX audio/meters only after the radio reports TX. FlexLib
-// 4.3.16 Radio.cs ParsePTTSource describes comma-separated latched sources.
-// VOX still requires its enable flag: older firmware reports it as SW.
-// Neither a source token nor this predicate grants an intent or keys TX.
-inline bool interlockKeepsLocalTxOn(bool txOwnedByUs, bool txRequested,
-                                    bool cwKeyActive, bool cwxActive, bool tuning,
-                                    const QString& lastInterlockSource,
-                                    bool voxEnabled)
+// Whether a switch wired to the radio (mic jack, ACC or RCA PTT) is among the
+// sources holding transmit. FlexLib 4.3.16 Radio.cs ParsePTTSource describes
+// comma-separated latched sources.
+inline bool interlockHasHardwarePtt(const QString& interlockSource)
 {
-    if (!txOwnedByUs) {
-        return false;
-    }
-    if (txRequested || cwKeyActive || cwxActive || tuning || voxEnabled) {
-        return true;
-    }
     // Status retains this remote field across deltas. Scan views so repeated
     // comma-dense input cannot amplify allocations into one string per token.
-    const QStringView sources(lastInterlockSource);
+    const QStringView sources(interlockSource);
     qsizetype from = 0;
     for (;;) {
         const qsizetype comma = sources.indexOf(QLatin1Char(','), from);
@@ -126,6 +116,21 @@ inline bool interlockKeepsLocalTxOn(bool txOwnedByUs, bool txRequested,
         }
         from = comma + 1;
     }
+}
+
+// Reconcile local TX audio/meters only after the radio reports TX.
+// VOX still requires its enable flag: older firmware reports it as SW.
+// Neither a source token nor this predicate grants an intent or keys TX.
+inline bool interlockKeepsLocalTxOn(bool txOwnedByUs, bool txRequested,
+                                    bool cwKeyActive, bool cwxActive, bool tuning,
+                                    const QString& lastInterlockSource,
+                                    bool voxEnabled)
+{
+    if (!txOwnedByUs) {
+        return false;
+    }
+    return txRequested || cwKeyActive || cwxActive || tuning || voxEnabled
+        || interlockHasHardwarePtt(lastInterlockSource);
 }
 
 // Whether the *local operator* is the one keying the transmitter — mic/PTT,

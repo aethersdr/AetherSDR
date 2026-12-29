@@ -73,7 +73,10 @@ that matches our conventions.
 3. **One issue per PR.** Keep changes focused and reviewable.
 4. **Follow the coding conventions** in
    [`docs/DEVELOPER-GUIDE.md`](docs/DEVELOPER-GUIDE.md#coding-conventions).
-5. **Test your changes** against a real FlexRadio if possible.
+5. **Test your changes** against a real FlexRadio if possible. Add a new
+   automated test only for a potential experience-breaking bug, as
+   [`AGENTS.md`](AGENTS.md#when-to-add-a-test) defines it. A reviewer may ask
+   you to remove tests that don't meet that bar.
 6. **Sign your commits** (required by branch protection — SSH or GPG; see
    [Commit Signing](docs/DEVELOPER-GUIDE.md#commit-signing)).
 7. **Open a pull request** against `main` with a clear description.
