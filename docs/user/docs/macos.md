@@ -69,14 +69,6 @@ This applies to the [Ulanzi Dial](./ulanzi-dial.md), the Stream Deck+ ([StreamDe
 
 To use the settings command line, run the program inside the app bundle, for example `/Applications/AetherSDR.app/Contents/MacOS/AetherSDR --config path`. See [Settings and Backups](./settings-and-backups.md) and [Support and Logging](./support-and-logging.md).
 
-## Known issues
-
-- Selecting the **Audio** page in **Preferences** can push the Preferences window behind the main window ([#6277](https://github.com/aethersdr/AetherSDR/issues/6277)).
-- Without Input Monitoring permission, a Ulanzi Dial shows only "Disconnected", with no hint that a permission is missing ([#5247](https://github.com/aethersdr/AetherSDR/issues/5247)).
-- DAX transmit through the macOS DAX driver can send audio in bursts, and can stop sending until AetherSDR is restarted; TCI is not affected ([#5870](https://github.com/aethersdr/AetherSDR/issues/5870)).
-- Receive audio can become distorted after several minutes on some external audio interfaces until **PC Audio** is toggled ([#6160](https://github.com/aethersdr/AetherSDR/issues/6160)).
-- An RTL-SDR Blog V4 dongle shows only noise, with no signals ([#6016](https://github.com/aethersdr/AetherSDR/issues/6016)).
-
 ## Troubleshooting
 
 ### The radio is reachable by IP but missing from the list

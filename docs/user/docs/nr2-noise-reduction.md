@@ -86,10 +86,6 @@ To force a fresh optimization (for example after upgrading FFTW), quit AetherSDR
 
 Start with the defaults. See [Troubleshooting](#troubleshooting) if you hear musical warbling or weak voices disappear.
 
-## Known issues
-
-- NR2 can sound scratchy or produce clicks and artifacts on voice ([#632](https://github.com/aethersdr/AetherSDR/issues/632)).
-
 ## Troubleshooting
 
 ### Musical warbling in the background
