@@ -41,8 +41,9 @@ python3 tools/check_rtl_package.py "$APP" --platform macos
 bash scripts/build/bundle-macos-openssl.sh "$APP" --local
 # Homebrew Qt can look under share/qt/plugins even after deployment.
 # Point it at the staged TLS plugin when macdeployqt left no configuration.
+# Qt resolves this path from Contents, not from Resources.
 if [ ! -e "$APP/Contents/Resources/qt.conf" ]; then
-    printf '[Paths]\nPlugins = ../PlugIns\n' > "$APP/Contents/Resources/qt.conf"
+    printf '[Paths]\nPlugins = PlugIns\n' > "$APP/Contents/Resources/qt.conf"
 fi
 
 # macdeployqt can leave stale signatures on rewritten Qt frameworks.
