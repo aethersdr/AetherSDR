@@ -2427,10 +2427,11 @@ changes, and it is not evidence for or against a build change.
    - **The P/CW level gauge in `RAD2`**, in receive, with the radio's level meter during receive turned on: it
      follows the operator's voice.
 
-   Still open:
+   Not tested, and not holding the PR:
    - **The `global.rade` MIDI action**, which selects `RAD2` on the TX slice, or on the active slice while a
      SPLIT badge shows, and, turned off, returns the slice to its earlier mode. Not run, for lack of a
-     MIDI input. Turning it on calls `selectRad2()`, as the Reporter and spot clicks do.
+     MIDI input. Turning it on calls `selectRad2()`, as the Reporter and spot clicks do; turning it off has not
+     been run at all.
 7. **FreeDV Reporter on air** as `RADEV2` (§9.3): our station's transmit state shown, and a received
    station reported before its callsign decodes. Reports with a callsign are done, both ways
    (§10.23).
@@ -2713,7 +2714,7 @@ Opus patch, compiled by each platform's compiler and linker.
 - **CI builds V2 by default** (§14). On PR #8146's first run, 2026-12-23, the Linux and Windows jobs
   passed. The macOS job got no runner and never started; `macos-gate` still shows green in that case,
   so check `check-macos` itself. On the next commit it ran and passed (AppleClang 17, macOS 15), and
-  it passed again after the V1 deletion, last on `4c5239297` (2026-12-27), where the Linux and Windows
+  it passed again after the V1 deletion, last on `057f35678` (2026-12-29), where the Linux and Windows
   jobs passed too. That job builds the app and runs no `RAD2` test.
 - **macOS is still the least tested.** Upstream `rade_c`'s own three-platform CI caught an Apple-linker-only
   failure in its build files (`--whole-archive`, `freedv/rade_c#24`, since fixed). AetherSDR does
