@@ -127,14 +127,14 @@ Removes a single persistent tone from the passband. Adjustable level (0-100). Be
 
 Adaptive time-domain "Leaky LMS" filter that preserves correlated signals (voice, CW) while removing uncorrelated noise. Best for daily operation when signals are buried in static. Avoid when signals are already clean — may introduce slight "watery" audio if unnecessary.
 
-*Available on all Flex Radios with SmartSDR+.*
+*Available on all Flex Radios.*
 
 ### ANFL — Adaptive Notch Filter (Leaky)
 **Purpose:** Remove steady tones or power-line hum.
 
 An adaptive filter that detects and cancels correlated tone interference. Best for hum, steady carriers, or single persistent tones. Avoid when no hum/tone is present — could partially notch the desired signal.
 
-*Available on all Flex Radios with SmartSDR+.*
+*Available on all Flex Radios.*
 
 ### ANFT — Adaptive Notch Filter (FFT)
 **Purpose:** Suppress up to five narrowband tones in the passband (≥ –110 dB).
@@ -318,16 +318,16 @@ On non-macOS builds MNR is disabled with an explanatory tooltip.
 | **BNR** | NVIDIA Maxine background noise removal | All noise types (large-scale AI) | Client (NVIDIA GPU, Linux/Windows) |
 | **MNR** | Apple MMSE-Wiener | Steady background noise | Client (CPU, macOS only) |
 | **ANF** | Auto Notch Filter | Single persistent tone | All radios |
-| **NRL** | Noise Reduction Leaky | Random band noise, background hiss | All radios, SmartSDR+ |
+| **NRL** | Noise Reduction Leaky | Random band noise, background hiss | All radios |
 | **NRS** | Noise Reduction Speech | Background noise during voice | BigBend + Aurora, SmartSDR+ |
 | **RNN** | Recurrent Neural Network | Complex/varying noise (AI-based) | BigBend + Aurora, SmartSDR+ |
 | **NRF** | Noise Reduction Filter | Steady broadband noise | BigBend + Aurora, SmartSDR+ |
-| **ANFL** | Adaptive Notch Filter (Leaky) | Steady tones, power-line hum | All radios, SmartSDR+ |
+| **ANFL** | Adaptive Notch Filter (Leaky) | Steady tones, power-line hum | All radios |
 | **ANFT** | Adaptive Notch Filter (FFT) | Multiple narrowband tones (up to 5) | All radios, SmartSDR+ |
 | **APF** | Audio Peaking Filter | CW signal enhancement | All radios (CW mode only) |
 | **WNB** | Wideband Noise Blanker | Wideband impulse noise | All radios |
 
-"All radios", "BigBend" and "Aurora" in this table refer to FlexRadio models. "SmartSDR+" filters are dimmed, with the reason, when the radio reports it is not licensed for them.
+"All radios", "BigBend" and "Aurora" in this table refer to FlexRadio models. On a FlexRadio, a filter the model does not have, or a "SmartSDR+" filter the radio reports it is not licensed for, is dimmed and its tooltip gives the reason.
 
 ### Mode-dependent availability
 

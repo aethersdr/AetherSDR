@@ -11197,6 +11197,27 @@ QString RadioModel::autoAgcThresholdUnavailableReason(const SliceModel* source) 
     return {};
 }
 
+QString RadioModel::radioNoiseFilterUnavailableReason(
+    RadioCapabilities::RadioNoiseFilterControl::Filter filter, const RadioCapabilities* snapshot) const
+{
+    const auto control = snapshot
+        ? snapshot->radioNoiseFilterControl : backendCapabilities().radioNoiseFilterControl;
+    if (!isConnected() || !control) {
+        return {};
+    }
+    const auto required = control->requiredLicenseFeature.constFind(filter);
+    if (required == control->requiredLicenseFeature.cend()) {
+        return tr("not supported on this radio");
+    }
+    if (!required->isEmpty()) {
+        const LicenseFeatureState feature = licenseFeature(*required);
+        if (feature.seen && !feature.enabled) {
+            return tr("not licensed on this radio");
+        }
+    }
+    return {};
+}
+
 QString RadioModel::panNoiseFloorRangeUnavailableReason() const
 {
     if (!isConnected()) {

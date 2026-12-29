@@ -97,9 +97,11 @@ public:
         if (receiveDsp) {
             caps.receiveDspControl = receiveDsp;
         }
+        if (!declaresNoiseFilters) { caps.radioNoiseFilterControl.reset(); }
         return caps;
     }
     bool connected{true};
+    bool declaresNoiseFilters{true};
     bool isConnected() const override { return connected; }
 };
 const QMap<QString, QString> kStatus = {
@@ -578,74 +580,136 @@ void refreshCostAndFilterHelp()
     }
 }
 
-void noiseMitigationFollowsLicense()
+void noiseFiltersFollowRadioAndLicense()
 {
-    const QStringList licensed{"NRL", "NRS", "RNN", "NRF", "ANFL", "ANFT"};
+    using Filter = RadioCapabilities::RadioNoiseFilterControl::Filter;
+    const QStringList extended{"NRS", "RNN", "NRF"};
+    const QStringList licensed{"NRS", "RNN", "NRF", "ANFT"};
+    const QStringList unlicensed{"NRL", "ANFL"};
     const QStringList basic{"NR", "NB", "ANF"};
-    const QStringList setters{"lms_nr", "speex_nr", "rnnoise", "nrf", "lms_anf", "anft"};
+    const QStringList filters = unlicensed + licensed;
+    const QMap<QString, QString> setters{{"NRL", "lms_nr"}, {"NRS", "speex_nr"}, {"RNN", "rnnoise"},
+        {"NRF", "nrf"}, {"ANFL", "lms_anf"}, {"ANFT", "anft"}};
     Fixture f(false);
-    RadioModelSliceLifecycleTestAccess::identity(f.radio, "FLEX-8600", "4.2.18.41174");
-    f.vfo.setHasExtendedDsp(f.radio.hasExtendedDspFilters());
+    const auto radioIs = [&f](const QString& model) {
+        RadioModelSliceLifecycleTestAccess::identity(f.radio, model, "4.2.18.41174");
+        f.vfo.setHasExtendedDsp(f.radio.hasExtendedDspFilters());
+    };
+    radioIs("FLEX-8600");
     f.vfo.show();
     QMap<QString, QPushButton*> buttons;
     for (QPushButton* button : f.vfo.findChildren<QPushButton*>()) {
         if (button->text() == "DSP") { button->click(); }
-        if (licensed.contains(button->text()) || basic.contains(button->text())) {
+        if (filters.contains(button->text()) || basic.contains(button->text())) {
             buttons.insert(button->text(), button);
         }
     }
-    check(buttons.size() == licensed.size() + basic.size(), "the DSP tab has every radio-side filter button");
-    if (buttons.size() != licensed.size() + basic.size()) { return; }
+    check(buttons.size() == filters.size() + basic.size(), "the DSP tab has every radio-side filter button");
+    if (buttons.size() != filters.size() + basic.size()) { return; }
     const auto every = [&buttons](const QStringList& names, const std::function<bool(QPushButton*)>& test) {
         return std::ranges::all_of(names, [&](const QString& name) { return test(buttons.value(name)); });
     };
-    const auto live = [](QPushButton* b) { return b->isEnabled() && !b->toolTip().contains("not licensed"); };
-    const auto requirement = [](QPushButton* b) {
-        return QStringList{"NRS", "RNN", "NRF"}.contains(b->text())
-            ? QStringLiteral("\nAvailable on FLEX-8000 (BigBend) and Aurora series only, with SmartSDR+.")
-            : QStringLiteral("\nAvailable on all Flex Radios with SmartSDR+.");
+    const auto live = [](QPushButton* b) {
+        return b->isEnabled() && !b->isHidden() && !b->toolTip().contains("on this radio");
     };
-    check(every(licensed, [&](QPushButton* b) { return b->toolTip().endsWith(requirement(b)); })
+    const auto requirement = [&](QPushButton* b) {
+        return extended.contains(b->text())
+            ? QStringLiteral("\nAvailable on FLEX-8000 (BigBend) and Aurora series only, with SmartSDR+.")
+            : unlicensed.contains(b->text()) ? QStringLiteral("\nAvailable on all Flex Radios.")
+                                             : QStringLiteral("\nAvailable on all Flex Radios with SmartSDR+.");
+    };
+    const auto dimmed = [&](const QString& reason) {
+        return [&requirement, reason](QPushButton* b) {
+            return !b->isEnabled() && !b->isHidden() && b->toolTip() == b->accessibleDescription()
+                && b->toolTip() == b->text() + QStringLiteral(" — ") + reason + "." + requirement(b);
+        };
+    };
+    // Clicking a live filter sends its own command and leaves it off again.
+    const auto sends = [&](const QStringList& names) {
+        return every(names, [&](QPushButton* b) {
+            f.commands.clear();
+            b->click();
+            const bool sent = f.commands.contains("slice set 0 " + setters.value(b->text()) + "=1");
+            b->click();
+            return sent;
+        });
+    };
+    const auto refuses = [&](const QStringList& names) {
+        f.commands.clear();
+        return every(names, [&](QPushButton* b) {
+            b->click();
+            return !f.invoke(b->objectName(), "toggle").value("ok").toBool();
+        }) && f.commands.isEmpty();
+    };
+    check(every(filters, [&](QPushButton* b) { return b->toolTip().endsWith(requirement(b)); })
         && every(basic, [](QPushButton* b) { return !b->toolTip().contains("SmartSDR+"); }),
-        "each licensed filter's help names the radios and license it needs");
-    const QString nrlTip = buttons.value("NRL")->toolTip();
+        "each filter's help names the radios and license it needs");
+    const QString nrsTip = buttons.value("NRS")->toolTip();
 
     RadioModelSliceLifecycleTestAccess::forgetLicense(f.radio);
-    check(!f.radio.licenseFeatureSeen("noise_reduction") && every(licensed, live),
+    check(!f.radio.licenseFeatureSeen("noise_reduction") && every(filters, live),
         "an entitlement the radio has not reported leaves the filters available");
 
-    publishFlexSliceStatus(*f.backend, 0, {{"nrl", "1"}});
-    auto* slider = f.vfo.findChild<QSlider*>("dspLevelSlider");
-    check(slider->isEnabled(), "the NRL level is available before the radio reports the entitlement");
-    f.commands.clear();
     RadioModelSliceLifecycleTestAccess::license(f.radio, "0");
-    check(every(licensed, [&](QPushButton* b) {
-        return !b->isEnabled() && !b->isHidden() && b->toolTip() == b->accessibleDescription()
-            && b->toolTip().startsWith(b->text() + " ") && b->toolTip().contains("not licensed")
-            && b->toolTip().endsWith(requirement(b));
-    }), "without entitlement the six filters stay visible, dimmed, with an accessible SmartSDR+ reason");
-    check(every(basic, live), "NR, NB and ANF ignore the entitlement");
-    check(!slider->isEnabled() && slider->accessibleDescription() == buttons.value("NRL")->toolTip()
-        && slider->toolTip() == slider->accessibleDescription(), "the level slider gives the same reason");
-    bool refused = true;
-    for (const QString& name : licensed) {
-        buttons.value(name)->click();
-        refused = refused && !f.invoke(buttons.value(name)->objectName(), "toggle").value("ok").toBool();
-    }
-    refused = refused && !f.invoke("dspLevelSlider", "setValue", 70).value("ok").toBool();
-    check(refused && f.commands.isEmpty(), "clicks and bridge requests on a dimmed filter send nothing");
+    check(every(licensed, dimmed("not licensed on this radio")),
+        "without entitlement the licensed filters stay visible, dimmed, with an accessible reason");
+    check(refuses(licensed), "clicks and bridge requests on an unlicensed filter send nothing");
+    check(every(unlicensed + basic, live), "NRL, ANFL, NR, NB and ANF ignore the entitlement");
+    check(sends(unlicensed), "NRL and ANFL send their commands without the entitlement");
+    check(f.radio.radioNoiseFilterUnavailableReason(Filter::Nrl).isEmpty()
+        && !f.radio.radioNoiseFilterUnavailableReason(Filter::Nrs).isEmpty(),
+        "the shortcut gate leaves NRL available and refuses NRS");
+
+    auto* slider = f.vfo.findChild<QSlider*>("dspLevelSlider");
+    publishFlexSliceStatus(*f.backend, 0, {{"nrl", "1"}});
+    f.commands.clear();
+    check(slider->isEnabled() && f.invoke("dspLevelSlider", "setValue", 70).value("ok").toBool()
+        && f.commands.contains("slice set 0 lms_nr_level=70"), "the NRL level works without the entitlement");
+    publishFlexSliceStatus(*f.backend, 0, {{"nrl", "0"}, {"nrs", "1"}});
+    f.commands.clear();
+    check(!slider->isEnabled() && slider->accessibleDescription()
+            == "NRS — not licensed on this radio." + requirement(buttons.value("NRS"))
+        && slider->toolTip() == slider->accessibleDescription()
+        && !f.invoke("dspLevelSlider", "setValue", 30).value("ok").toBool() && f.commands.isEmpty(),
+        "the level slider is dimmed with NRS's reason while it is on NRS");
+    check(buttons.value("NRS")->isEnabled() && buttons.value("NRS")->isChecked(),
+        "an unlicensed filter the radio reports on can still be turned off");
+    buttons.value("NRS")->click();
+    check(f.commands == QStringList{"slice set 0 speex_nr=0"}
+        && every({"NRS"}, dimmed("not licensed on this radio")), "turning it off sends the command and dims it");
+    publishFlexSliceStatus(*f.backend, 0, {{"nrs", "1"}});
 
     RadioModelSliceLifecycleTestAccess::license(f.radio, "1");
-    check(every(licensed, live) && buttons.value("NRL")->toolTip() == nrlTip && slider->isEnabled(),
+    check(every(filters, live) && buttons.value("NRS")->toolTip() == nrsTip && slider->isEnabled(),
         "an entitlement that arrives mid-session restores the filters and their own help");
-    publishFlexSliceStatus(*f.backend, 0, {{"nrl", "0"}});
-    f.commands.clear();
-    bool sent = true;
-    for (qsizetype i = 0; i < licensed.size(); ++i) {
-        buttons.value(licensed.at(i))->click();
-        sent = sent && f.commands.contains("slice set 0 " + setters.at(i) + "=1");
-    }
-    check(sent, "an entitled radio receives each filter's own command");
+    publishFlexSliceStatus(*f.backend, 0, {{"nrs", "0"}});
+    check(sends(filters), "an entitled radio receives each filter's own command");
+
+    radioIs("FLEX-6500");
+    check(every(extended, dimmed("not supported on this radio")) && refuses(extended),
+        "a licensed 6000-series radio shows the 8000-series filters dimmed as unsupported");
+    check(every(unlicensed + QStringList{"ANFT"}, live), "a licensed 6000-series radio keeps NRL, ANFL and ANFT");
+    RadioModelSliceLifecycleTestAccess::license(f.radio, "0");
+    check(every({"ANFT"}, dimmed("not licensed on this radio"))
+        && every(extended, dimmed("not supported on this radio")) && every(unlicensed, live) && sends(unlicensed),
+        "an unlicensed 6000-series radio loses only ANFT");
+    publishFlexSliceStatus(*f.backend, 0, {{"mode", "CW"}});
+    check(buttons.value("RNN")->isHidden() && !buttons.value("NRS")->isHidden(), "RNN stays hidden in CW");
+    publishFlexSliceStatus(*f.backend, 0, {{"mode", "USB"}});
+    const auto hidden = [](QPushButton* b) { return b->isHidden(); };
+    f.backend->connected = false;
+    emit f.radio.capabilitiesChanged(false, f.radio.backendCapabilities());
+    check(every(extended, hidden), "a disconnected 6000-series radio offers no live 8000-series filters");
+    f.backend->connected = true;
+    emit f.radio.capabilitiesChanged(true, f.radio.backendCapabilities());
+    check(every(extended, dimmed("not supported on this radio")), "reconnecting dims them again");
+    f.backend->declaresNoiseFilters = false;
+    emit f.radio.capabilitiesChanged(true, f.radio.backendCapabilities());
+    check(every(extended, hidden), "a radio that declares no noise filters shows none of the three");
+    f.backend->declaresNoiseFilters = true;
+    radioIs("FLEX-8600");
+    RadioModelSliceLifecycleTestAccess::license(f.radio, "1");
+    check(every(filters, live), "an 8000-series radio has all six");
     f.vfo.hide();
 }
 
@@ -814,7 +878,7 @@ int main(int argc, char** argv)
     incompleteNumbersAndCancelledPress();
     resetOutcomes();
     refreshCostAndFilterHelp();
-    noiseMitigationFollowsLicense();
+    noiseFiltersFollowRadioAndLicense();
     rejectionAndTimeout();
     acceptedWithoutChange();
     acceptedAfterAdmissionLapse();
