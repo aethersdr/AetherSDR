@@ -1688,7 +1688,7 @@ private:
     int minimumWaterfallHistoryRows() const;
     void trimWaterfallHistory();
     void keepNewestWaterfallHistoryRows(int keep);
-    void parkWaterfallHistory(WaterfallStreamState& state);
+    void parkWaterfallHistory(WaterfallStreamState& state, bool kiwiStream);
     void parkAllWaterfallHistory();
     void convertWaterfallHistory(WaterfallHistoryBuffer& primary,
                                  WaterfallHistoryBuffer& supplemental,
@@ -2222,6 +2222,8 @@ private:
     // The newest of the kept rows that rewind can reach. The rest are kept
     // only to redraw the picture.
     int    m_wfSeekableRows{0};
+    // Rows kept to redraw the tallest waterfall this widget has had.
+    mutable int m_wfRedrawRows{0};
     int    m_wfHistoryOffsetRows{0};
     // Per-row frequency frame: each history row records the center/bandwidth it
     // was captured at (parallel to m_wfHistoryTimestamps). Pixel history is a

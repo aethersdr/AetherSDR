@@ -324,7 +324,7 @@ On a Flex radio, a band change that AetherSDR sends to a pan (a band button, a m
 | Control | Range / default | What it does |
 |---------|-----------------|-------------|
 | **NB Blank** + **Off/On** | 5–95, default 15 | Suppresses impulse-noise stripes in the waterfall. Higher values blank less. |
-| **Scrollback** + **Off/On** | 1–20 minutes, default On at 20 min | How much waterfall history to keep for [scrolling back](#waterfall-scrollback). Shortening it drops the oldest rows when you release the slider. **Off** keeps only what is on screen, in 16-bit. |
+| **Scrollback** + **Off/On** | 1–20 minutes, default On at 20 min | How much waterfall history to keep for [scrolling back](#waterfall-scrollback). Shortening it drops the oldest rows when you release the slider. **Off** keeps only the rows needed to redraw the waterfall, in 16-bit. |
 | **Black Level** + **Off / SW / HW** | 0–100, default 50 | Waterfall black point. The button cycles automatic black level: **SW** estimates the noise floor in AetherSDR and the slider sets the offset from it; **HW** uses the radio's own level (FlexRadio only; other radios cycle Off ↔ SW); **Off** is manual. |
 | **WtrFall Gain** | 0–100, default 50 | Waterfall color gain. |
 | **WtrFall Rate** | 1–100, default 100 | Scroll speed: 1 is slowest, 100 fastest. With **Link Rates** on, it sets every open pan, and so does dragging the waterfall time scale. |
@@ -335,9 +335,9 @@ With **Scrollback** on, drag the waterfall time scale to look back through the h
 
 With **Scrollback** off, rows are kept in 16-bit before black level and gain are applied. Moving **Black Level** or **WtrFall Gain** then changes every visible row at once, and lowering black can bring out a weak signal that has already gone by. The waterfall is always live, and dragging the time scale does not scroll back; **Ctrl+drag** (Cmd on macOS) still changes the rate. The slider is dimmed and keeps its value.
 
-Turning scrollback off discards the history and keeps the rows on screen. Those rows were already converted to 8-bit, so they don't respond to **Black Level** and **WtrFall Gain** until they scroll off. Turning it back on starts a new history from the visible rows. KiwiSDR rows follow the KiwiSDR range instead of these two sliders.
+Turning scrollback off drops the rows you could scroll back to and keeps the rows needed to redraw the waterfall. Those rows were already converted to 8-bit, so they don't respond to **Black Level** and **WtrFall Gain** until they scroll off. Turning it back on starts a new history from the visible rows. KiwiSDR rows follow the KiwiSDR range instead of these two sliders.
 
-In 3D view the setting works the same way: with scrollback off, only the live surface is kept.
+In 3D view the setting works the same way: with scrollback off, only the traces needed to redraw the surface are kept.
 
 #### BACKGROUND
 

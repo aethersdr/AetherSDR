@@ -267,8 +267,11 @@ void hiddenRowsCase(const char* name, bool scrollbackOn, int flexRowsFirst,
     check(hiddenNewest && after == before,
           (label + ": they stay the newest after a redraw").constData(),
           after.value(0), before.value(0));
-    check(Access::drawnRows(w) >= 20, (label + ": the rows drawn while hidden are on screen").constData(),
-          Access::drawnRows(w), 20);
+    // A resize while the stream is parked starts its picture over (older
+    // behavior), so only the hidden rows remain after one.
+    const int wantDrawn = resizeWhileParked || flexRowsFirst == 0 ? 20 : Access::waterfallRows(w);
+    check(Access::drawnRows(w) == wantDrawn,
+          (label + ": rows on screen").constData(), Access::drawnRows(w), wantDrawn);
     w.setWfScrollbackEnabled(true);
     check(Access::maxOffset(w) == 0, (label + ": hidden rows are not rewindable").constData(),
           Access::maxOffset(w), 0);
@@ -384,11 +387,136 @@ void testOnRewindsOnlyNewRows()
     check(Access::maxOffset(w) == 0, "Off: no rewind", Access::maxOffset(w), 0);
 }
 
+int snapInt(const SpectrumWidget& w, const char* key)
+{
+    return w.automationDssSnapshot().value(QString::fromLatin1(key)).toInt();
+}
+
+double snapDouble(const SpectrumWidget& w, const char* key)
+{
+    return w.automationDssSnapshot().value(QString::fromLatin1(key)).toDouble();
+}
+
+// In 3D with Scrollback Off, panning away and back brings the live surface
+// back from the rows it was drawn from, not from the cropped surface.
+void testPanRoundTrip3D()
+{
+    for (const bool on : {true, false}) {
+        SpectrumWidget w;
+        prepare(w);
+        w.setSpectrumRenderMode(static_cast<int>(SpectrumRenderMode::Mode3D));
+        w.setWfScrollbackEnabled(on);
+        w.setFrequencyRangeImmediate(14.1000, 0.008);
+        settle();
+        w.automationDssReset(false);
+        w.automationDssInjectRows(650, 300, 0, false);
+        const int rowsBefore = snapInt(w, "dssVisibleNonFlatRows");
+        const double peakBefore = snapDouble(w, "dssVisiblePeakDbm");
+        w.setFrequencyRangeImmediate(14.1084, 0.008);
+        settle();
+        w.setFrequencyRangeImmediate(14.1000, 0.008);
+        settle();
+        const int rowsAfter = snapInt(w, "dssVisibleNonFlatRows");
+        const double peakAfter = snapDouble(w, "dssVisiblePeakDbm");
+        check(rowsBefore >= 90 && rowsAfter >= rowsBefore - 6,
+              on ? "3D pan away and back, Scrollback On: traces with the signal"
+                 : "3D pan away and back, Scrollback Off: traces with the signal",
+              rowsAfter, rowsBefore);
+        check(peakAfter >= peakBefore - 3.0,
+              on ? "3D pan away and back, Scrollback On: peak level (dBm)"
+                 : "3D pan away and back, Scrollback Off: peak level (dBm)",
+              static_cast<int>(peakAfter), static_cast<int>(peakBefore));
+    }
+}
+
+// Switching streams while rewound in 3D: back on the stream, a short rewind
+// shows the rows it really received, not the surface that was paused.
+void testPausedSwitch3D()
+{
+    SpectrumWidget w;
+    prepare(w);
+    w.setSpectrumRenderMode(static_cast<int>(SpectrumRenderMode::Mode3D));
+    w.automationDssInjectRows(600, 100, 0, true);
+    w.automationDssInjectRows(180, 300, 0, true);
+    w.automationDssSetScrollback(false, 200);
+    const int pausedPeak = snapInt(w, "dssVisiblePeakBin");
+    w.setKiwiSdrWaterfallActive(false);
+    w.automationDssInjectRows(3, 300, 0, true);
+    w.automationDssSetScrollback(false, 3);
+    check(pausedPeak == 100 && snapInt(w, "dssVisiblePeakBin") == 300,
+          "paused, switch away and back, rewind 3: 3D shows the stream's own rows",
+          snapInt(w, "dssVisiblePeakBin"), 300);
+    check(Access::dssVisibleRows(w) == 96, "paused switch: 3D surface whole after rewind 3",
+          Access::dssVisibleRows(w), 96);
+}
+
+// Scrollback turned On while Kiwi is hidden: on return, rewind reaches the
+// new rows straight away, as it does for the stream on screen.
+void testOnWhileHidden()
+{
+    SpectrumWidget w;
+    prepare(w);
+    w.setWfScrollbackEnabled(false);
+    inject(w, 600, true);
+    w.setKiwiSdrWaterfallActive(false);
+    w.setWfScrollbackEnabled(true);
+    inject(w, 3, true);
+    check(Access::maxOffset(w) == 3, "On while Kiwi is hidden: rewind reaches the 3 new rows",
+          Access::maxOffset(w), 3);
+}
+
+// The reverse of the enlarge case: a shrink must not make expired rows
+// rewindable, before any new row arrives.
+void testShrinkAtShortLength()
+{
+    SpectrumWidget w;
+    prepare(w, 0.1f);
+    w.setWfScrollbackMinutes(1);
+    inject(w, 850, false);
+    Access::spaceCaptureTimes(w, 200);   // 5 rows/s: 301 rows in a minute
+    inject(w, 1, false);
+    const int big = Access::waterfallRows(w);
+    w.setSpectrumFrac(0.8f);
+    Access::settleResize(w);
+    settle();
+    const int small = Access::waterfallRows(w);
+    const int reachable = Access::maxOffset(w) + small;
+    check(small < big && reachable <= 302,
+          "shrunk waterfall: rewind stops at the rows inside the minute", reachable, 301);
+    w.setSpectrumFrac(0.1f);
+    Access::settleResize(w);
+    settle();
+    check(Access::drawnRows(w) == big, "shrink then grow back: every row drawn",
+          Access::drawnRows(w), big);
+}
+
+// With Scrollback Off, a smaller window and then the old size again still
+// redraws every row: the kept rows follow the tallest the widget has been.
+void testOffWidgetShrinkThenGrow()
+{
+    SpectrumWidget w;
+    prepare(w);
+    w.setWfScrollbackEnabled(false);
+    inject(w, 850, false);
+    const int tall = Access::waterfallRows(w);
+    w.resize(1000, 200);   // keeps 256 rows: fewer than the waterfall at 720
+    Access::settleResize(w);
+    settle();
+    w.resize(1000, 720);
+    Access::settleResize(w);
+    settle();
+    check(Access::waterfallRows(w) == tall && Access::drawnRows(w) == tall,
+          "Off, window shrunk then restored: every row drawn", Access::drawnRows(w), tall);
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile("waterfall-scrollback-widget");
+    if (!profile.isValid()) {
+        return 1;
+    }
     qputenv("AETHER_AUTOMATION", "1");
     QApplication app(argc, argv);
     testKiwiReturnThenOff();
@@ -401,6 +529,11 @@ int main(int argc, char** argv)
     testEnlargeAtShortLength();
     testKiwiReturn3DRewind();
     testOnRewindsOnlyNewRows();
+    testPanRoundTrip3D();
+    testPausedSwitch3D();
+    testOnWhileHidden();
+    testShrinkAtShortLength();
+    testOffWidgetShrinkThenGrow();
     std::printf("waterfall_scrollback_widget_test: %d failure(s)\n", failures);
     return failures ? 1 : 0;
 }

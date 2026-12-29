@@ -75,8 +75,8 @@ int rowsWithinLength(int rowCount, int minimumRows, int minutes,
     return keep;
 }
 
-// Rows kept with scrollback off: enough to redraw the waterfall at any height
-// this widget can give it, rounded so a small resize changes nothing.
+// Rows kept to redraw a waterfall in a widget this tall, in both modes,
+// rounded so a small resize changes nothing.
 inline int liveRows(int widgetHeight)
 {
     constexpr int kStep = 256;
