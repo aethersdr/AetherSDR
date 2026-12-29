@@ -41,6 +41,7 @@
 #include "gui/SplitAudioProfile.h"       // #2242 remembered split audio arrangement
 #include "gui/SplitQsyObservationPolicy.h"
 #include "gui/SplitQsySettings.h"
+#include "gui/SplitPairs.h"
 #include "gui/ShortcutRefusalNotice.h"
 #include "core/CatPort.h"
 #ifdef HAVE_WEBSOCKETS
@@ -669,10 +670,14 @@ private:
     bool m_kiwiSpanSyncDeferred{false};
     void updateSplitState();
     void disableSplit();
-    // The split pair, derived from model truth (#3726) rather than from the
-    // GUI-only m_split*SliceId triple, so everything below works on a split
-    // that rigctld, CAT, TCI or the front panel started. Shared with
-    // updateSplitState(), which is where the pairing rules are explained.
+    // SPLIT on this slice, from its badge or from the shortcut and controllers.
+    // What it does is decided by SplitPairs::toggle().
+    void toggleSplit(int sliceId, bool fromBadge = false);
+    QList<AetherSDR::SplitPairs::Slice> splitPairSlices() const;
+    QList<AetherSDR::SplitPairs::Request> liveSplitPairs() const;
+    // The live split pairs: SPLIT's own, plus those rigctld, CAT and TCI clients
+    // asked for (#3726). The badges, their clicks and everything below use this,
+    // so none can act on a split another does not see. Rules: SplitPairs.h.
     void resolveSplitPairs(QHash<QString, SliceModel*>& txByPan,
                            QHash<QString, SliceModel*>& rxByPan) const;
     bool activeSplitPair(SliceModel*& rx, SliceModel*& tx) const;

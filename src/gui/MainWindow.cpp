@@ -9785,6 +9785,9 @@ void MainWindow::disableSplit()
         if (!currentTx || currentTx->sliceId() == m_splitTxSliceId) { rxSlice->setTxSlice(true); }
     }
 
+    // A client may have taken up this same split.
+    m_radioModel.dropClientSplitsOn(m_radioModel.slice(m_splitTxSliceId));
+
     // Destroy the split TX slice, or close the pan split opened for it (#7669)
     m_radioModel.removeCreatedSlice(std::exchange(m_splitCreatedSlice, {}));
     closeSplitCreatedPan();
@@ -9817,58 +9820,57 @@ void MainWindow::closeSplitPan(const QPointer<PanadapterModel>& pan)
     m_radioModel.removePanadapter(pan->panId());
 }
 
+QList<AetherSDR::SplitPairs::Slice> MainWindow::splitPairSlices() const
+{
+    QList<AetherSDR::SplitPairs::Slice> slices;
+    for (const auto* s : m_radioModel.slices()) {
+        if (s) {
+            slices.append({s->sliceId(), s->panId(), s->isTxSlice(),
+                           s->diversity() && s->isDiversityChild()});
+        }
+    }
+    return slices;
+}
+
+QList<AetherSDR::SplitPairs::Request> MainWindow::liveSplitPairs() const
+{
+    QList<AetherSDR::SplitPairs::Request> requests;
+    if (m_splitActive && m_splitRxIdentity
+        && m_radioModel.slice(m_splitRxSliceId) == m_splitRxIdentity) {
+        requests.append({m_splitRxSliceId, m_splitTxSliceId, !m_splitCreatedPan.isNull(), false});
+    }
+    for (const auto& split : m_radioModel.clientSplits()) {
+        if (split.rx && split.tx && m_radioModel.slice(split.rx->sliceId()) == split.rx
+            && m_radioModel.slice(split.tx->sliceId()) == split.tx) {
+            requests.append({split.rx->sliceId(), split.tx->sliceId(), false, true});
+        }
+    }
+    return AetherSDR::SplitPairs::resolve(splitPairSlices(), requests);
+}
+
 void MainWindow::resolveSplitPairs(QHash<QString, SliceModel*>& txByPan,
                                    QHash<QString, SliceModel*>& rxByPan) const
 {
-    // Resolve, per pan, the TX slice and its RX partner.
+    // Resolve, per pan, the TX slice and its RX partner (SplitPairs.h).
     txByPan.clear();
     rxByPan.clear();
-    for (auto* s : m_radioModel.slices())
-        if (s && s->isTxSlice())
-            txByPan.insert(s->panId(), s);
-
-    for (auto* s : m_radioModel.slices()) {
-        if (!s || s->isTxSlice()) continue;       // RX candidates only
-        // Skip a diversity CHILD (#3980): it shares the parent's pan and would
-        // be badged SPLIT, and acting on that would transmit on the wrong
-        // slice. Not the parent, which can be a real split partner to a
-        // separate TX slice on the same pan (2-SCU radios).
-        if (s->diversity() && s->isDiversityChild()) continue;
-        if (!txByPan.contains(s->panId())) continue;  // need a distinct TX slice here
-        auto*& chosen = rxByPan[s->panId()];      // default-inserts nullptr
-        // Prefer the GUI-tracked RX (exact pairing for the SPLIT button), then the
-        // active slice, otherwise the first distinct RX slice found on the pan.
-        if (!chosen) chosen = s;
-        else if (chosen->sliceId() == m_splitRxSliceId) continue;  // already best
-        else if (s->sliceId() == m_splitRxSliceId) chosen = s;
-        else if (s->sliceId() == m_activeSliceId)  chosen = s;
-    }
-
-    // A split SPLIT opened on a second receiver (#7669) has its TX slice on a
-    // pan of its own. Pair it on both pans, so the badges, SWAP and Split Up
+    // A pair on two pans is indexed on both, so the badges, SWAP and Split Up
     // act on it as on a same-pan split.
-    if (m_splitActive && m_splitCreatedPan) {
-        SliceModel* rx = m_radioModel.slice(m_splitRxSliceId);
-        SliceModel* tx = m_radioModel.slice(m_splitTxSliceId);
-        if (rx && tx && rx == m_splitRxIdentity && tx->isTxSlice() && !rx->isTxSlice()
-            && rx->panId() != tx->panId() && !txByPan.contains(rx->panId())) {
-            txByPan.insert(rx->panId(), tx);
-            rxByPan.insert(rx->panId(), rx);
-            rxByPan.insert(tx->panId(), rx);
+    for (const auto& pair : liveSplitPairs()) {
+        SliceModel* rx = m_radioModel.slice(pair.rxId);
+        SliceModel* tx = m_radioModel.slice(pair.txId);
+        for (const QString& panId : {rx->panId(), tx->panId()}) {
+            txByPan.insert(panId, tx);
+            rxByPan.insert(panId, rx);
         }
     }
 }
 
 void MainWindow::updateSplitState()
 {
-    // Derive the split-pair visualization from model truth so the panadapter
-    // reflects split regardless of who initiated it — GUI button, rigctld, CAT,
-    // TCI, or front panel. A slice is "TX-in-split" when it is the TX slice and a
-    // distinct RX slice shares its panadapter; that RX slice is "RX-in-split".
-    // (#3726) This drops the rendering dependence on the GUI-only m_splitActive/
-    // m_splitTxSliceId/m_splitRxSliceId flags — those still drive the SWAP/teardown
-    // *actions*, which need the GUI-created TX slice id. Consistent with RFC #3715:
-    // consumers derive from the model, not per-consumer state.
+    // Show the splits somebody asked for: the SPLIT control, or a rigctld, CAT or
+    // TCI client (#3726). Two slices sharing a pan are not a split by themselves,
+    // so +RX lights nothing. The click handlers use the same pairs.
 
     QHash<QString, SliceModel*> txByPan;     // panId -> TX slice
     QHash<QString, SliceModel*> rxByPan;     // panId -> chosen RX partner

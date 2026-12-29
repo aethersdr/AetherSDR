@@ -2756,9 +2756,8 @@ void MainWindow::onSliceAdded(SliceModel* s)
         activateFdvDisplay(s->sliceId());
 #endif
 
-    // Refresh the split-pair visualization whenever this slice's TX role changes,
-    // so an externally-initiated split (rigctld / CAT / TCI / front panel) is
-    // reflected on the panadapter, not just GUI-initiated split. (#3726)
+    // The radio decides which slice holds TX, and a requested split shows only
+    // while its TX slice does (#3726).
     connect(s, &SliceModel::txSliceChanged, this, [this](bool) { updateSplitState(); });
 
     // Slice Link bookkeeping: the eligible-peer roster follows diversity and
@@ -6928,11 +6927,10 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
     });
 
     // SWAP — swap RX and TX frequencies (keep TX/RX assignments)
-    connect(w, &VfoWidget::swapRequested, this, [this]() {
-        if (!m_splitActive || m_splitRxSliceId < 0 || m_splitTxSliceId < 0) return;
-        auto* rx = m_radioModel.slice(m_splitRxSliceId);
-        auto* tx = m_radioModel.slice(m_splitTxSliceId);
-        if (!rx || !tx) return;
+    connect(w, &VfoWidget::swapRequested, this, [this, sliceId]() {
+        SliceModel* rx = nullptr;
+        SliceModel* tx = nullptr;
+        if (!splitPairForSlice(sliceId, rx, tx)) return;
         const double rxFreq = rx->frequency();
         const double txFreq = tx->frequency();
         applyTuneRequest(rx, txFreq, TuneIntent::IncrementalTune,
@@ -6951,12 +6949,7 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
 
     // Split toggle — per-widget, slice-aware (#328)
     connect(w, &VfoWidget::splitToggled, this, [this, sliceId]() {
-        if (!m_splitActive) {
-            enterSplit(sliceId);
-        } else if (sliceId == m_splitRxSliceId) {
-            // Clicking SPLIT on the RX VFO again → disable split, destroy TX slice
-            disableSplit();
-        }
+        toggleSplit(sliceId, /*fromBadge=*/true);
     });
 
     // Client-side DSP toggles (NR2 / NR4 / MNR / BNR / DFNR / RN2) used
@@ -9186,6 +9179,36 @@ AetherSDR::SplitEntryPolicy::Decision splitEntryDecision(const RadioModel& model
 }
 
 } // namespace
+
+void MainWindow::toggleSplit(int sliceId, bool fromBadge)
+{
+    using Kind = AetherSDR::SplitPairs::ToggleAction::Kind;
+    const auto action = AetherSDR::SplitPairs::toggle(splitPairSlices(), liveSplitPairs(),
+        {sliceId, fromBadge, m_splitActive, m_splitRxSliceId, m_radioModel.isRadioTransmitting()});
+    switch (action.kind) {
+    case Kind::Nothing:
+        return;
+    case Kind::Enter:
+        enterSplit(sliceId);
+        return;
+    case Kind::EndGui:
+        disableSplit();
+        return;
+    case Kind::RefusedKeyed:
+        showPanadapterInterlockNotification(tr("Split can't end while transmitting."),
+                                            QStringLiteral("split-keyed"));
+        return;
+    case Kind::EndClient:
+        m_radioModel.endClientSplit(m_radioModel.slice(action.rxId), m_radioModel.slice(action.txId),
+            [self = QPointer<MainWindow>(this)] {
+                if (!self) { return; }
+                self->showPanadapterInterlockNotification(
+                    tr("Split not ended: the radio kept transmit on the split slice."),
+                    QStringLiteral("split-end-refused"));
+            });
+        return;
+    }
+}
 
 void MainWindow::enterSplit(int rxSliceId, std::optional<double> offsetMhz)
 {

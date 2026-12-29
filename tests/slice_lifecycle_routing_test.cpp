@@ -8,6 +8,7 @@
 #include "core/backends/flex/RadioConnection.h"
 #include "core/Ft8AgentClient.h"
 #include "core/RigctlProtocol.h"
+#include "core/SmartCatProtocol.h"
 #include "core/WsprAgentClient.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
@@ -1043,6 +1044,198 @@ void rigctlCorrelation()
           "CAT queued promotion cannot follow a replacement RX object");
 }
 
+// The radio reports no split, so the server that took a client's request records
+// the pair for the GUI badges, and drops it when the client does.
+void clientSplitRecords()
+{
+    const auto pair = [](Fixture& f, int rx, int tx) {
+        const auto splits = f.radio.clientSplits();
+        return splits.size() == 1 && splits.first().rx == f.radio.slice(rx)
+            && splits.first().tx == f.radio.slice(tx) && f.radio.slice(tx);
+    };
+    const auto moveTx = [](Fixture& f, int from, int to) {
+        f.publish(from, false);
+        f.publish(to, true);
+        settle();
+    };
+    const RadioControlReply accepted{RadioControlReply::Kind::Accepted, 0, {}};
+    const RadioControlReply refusal{RadioControlReply::Kind::Refused, -1, QStringLiteral("no")};
+    for (const bool delayed : {false, true}) {
+        Fixture f;
+        f.publish(1);
+        settle();
+        SmartCatProtocol protocol(&f.radio, 0, 1, false);
+        protocol.processCommand(QStringLiteral("FT1"));
+        moveTx(f, 0, 1);
+        int refused = 0;
+        if (!delayed) { f.backend->selectionReplyInCall = refusal; }
+        f.radio.endClientSplit(f.radio.slice(0), f.radio.slice(1), [&refused] { ++refused; });
+        if (delayed) { f.backend->selectionReplies.back()(refusal); }
+        settle();
+        check(refused == 1 && f.backend->removes.empty() && pair(f, 0, 1)
+                  && protocol.processCommand(QStringLiteral("FT")) == QStringLiteral("FT1;"),
+              delayed ? "TX refused later: the split and its TX slice stay"
+                      : "TX refused at once: the split and its TX slice stay");
+        f.backend->selectionReplyInCall.reset();
+        f.radio.endClientSplit(f.radio.slice(0), f.radio.slice(1), [&refused] { ++refused; });
+        f.backend->selectionReplies.back()(accepted);
+        settle();
+        check(refused == 1 && f.backend->removes == std::vector<int>{1},
+              "a refused end can be tried again");
+    }
+    {
+        Fixture f;   // the TX slice is replaced under its own ID before the radio answers
+        f.publish(1);
+        settle();
+        SmartCatProtocol protocol(&f.radio, 0, 1, false);
+        protocol.processCommand(QStringLiteral("FT1"));
+        moveTx(f, 0, 1);
+        f.radio.endClientSplit(f.radio.slice(0), f.radio.slice(1));
+        emit f.backend->sliceRemoved(1);
+        f.publish(1, true);
+        f.backend->selectionReplies.back()(accepted);
+        settle();
+        check(f.backend->removes.empty(), "a late answer never removes a replacement slice");
+        const auto live = [&f] {
+            const auto splits = f.radio.clientSplits();
+            return splits.size() == 1 && splits.first().tx == f.radio.slice(1);
+        };
+        check(!live(), "a replacement slice does not inherit the CAT split");
+        protocol.processCommand(QStringLiteral("FT1"));
+        check(live(), "a new CAT split on engages the replacement");
+    }
+    {
+        Fixture f;   // two clients transmit on slice 1
+        f.publish(2);
+        f.publish(1);
+        settle();
+        SmartCatProtocol first(&f.radio, 2, 1, false);
+        SmartCatProtocol second(&f.radio, 0, 1, false);
+        first.processCommand(QStringLiteral("FT1"));
+        second.processCommand(QStringLiteral("FT1"));
+        const auto splits = f.radio.clientSplits();
+        check(splits.size() == 2 && splits.first().rx == f.radio.slice(2),
+              "client splits are listed in the order asked");
+        moveTx(f, 0, 1);
+        f.radio.endClientSplit(f.radio.slice(0), f.radio.slice(1));
+        f.backend->selectionReplies.back()(accepted);
+        check(f.radio.clientSplits().isEmpty()
+                  && first.processCommand(QStringLiteral("FT")) == QStringLiteral("FT0;")
+                  && second.processCommand(QStringLiteral("FT")) == QStringLiteral("FT0;"),
+              "every client using the removed TX slice is told");
+        settle();
+    }
+    {
+        Fixture f;
+        f.publish(1);
+        settle();
+        check(f.radio.clientSplits().isEmpty(), "a second slice alone records no split");
+        {
+            RigctlProtocol protocol(&f.radio);
+            protocol.handleLine(QStringLiteral("\\set_split_vfo 0 VFOA"));
+            check(f.radio.clientSplits().isEmpty(), "a rigctl split-off poll records no split");
+            protocol.handleLine(QStringLiteral("\\set_split_vfo 1 VFOB"));
+            check(pair(f, 0, 1), "rigctl split on records its pair");
+            protocol.handleLine(QStringLiteral("\\set_split_vfo 0 VFOA"));
+            check(f.radio.clientSplits().isEmpty(), "rigctl split off clears it");
+            protocol.handleLine(QStringLiteral("\\set_split_vfo 1 VFOB"));
+        }
+        check(f.radio.clientSplits().isEmpty(), "a rigctl client leaving clears its split");
+        settle();
+    }
+    {
+        Fixture f;
+        f.publish(1);
+        settle();
+        RigctlProtocol protocol(&f.radio);
+        protocol.handleLine(QStringLiteral("\\set_split_vfo 1 VFOB"));
+        settle();
+        moveTx(f, 0, 1);
+        f.radio.endClientSplit(f.radio.slice(0), f.radio.slice(1));
+        check(f.backend->removes.empty() && pair(f, 0, 1),
+              "the TX slice stays until the radio accepts TX on the RX slice");
+        f.backend->selectionReplies.back()(accepted);
+        settle();
+        check(f.radio.clientSplits().isEmpty() && f.backend->removes == std::vector<int>{1}
+                  && !f.backend->selections.empty() && f.backend->selections.back().first == 0,
+              "the operator ending a rigctl split returns TX and removes the TX slice");
+        const auto moves = f.backend->selections.size();
+        protocol.handleLine(QStringLiteral("\\set_split_vfo 0 VFOA"));
+        settle();
+        check(f.backend->selections.size() == moves && f.backend->removes.size() == 1,
+              "a later rigctl split off moves and removes nothing");
+    }
+    {
+        Fixture f;
+        f.publish(1);
+        settle();
+        SmartCatProtocol protocol(&f.radio, 0, 1, false);
+        protocol.processCommand(QStringLiteral("FT1"));
+        check(pair(f, 0, 1), "CAT split on records its pair");
+        protocol.processCommand(QStringLiteral("FT0"));
+        check(f.radio.clientSplits().isEmpty(), "CAT split off clears it");
+        protocol.processCommand(QStringLiteral("FT1"));
+        moveTx(f, 0, 1);
+        f.radio.endClientSplit(f.radio.slice(0), f.radio.slice(1));
+        f.backend->selectionReplies.back()(accepted);
+        check(protocol.processCommand(QStringLiteral("FT")) == QStringLiteral("FT0;"),
+              "CAT reports split off after the operator ends it");
+        settle();
+    }
+#ifdef HAVE_WEBSOCKETS
+    {
+        Fixture f;
+        f.publish(0, false);
+        f.publish(1, true);
+        settle();
+        TciServer server(&f.radio);
+        TciClient client;
+        TciSliceLifecycleTestAccess::split(server, client, true);
+        settle();
+        check(pair(f, 0, 1), "TCI split on records its pair");
+        TciSliceLifecycleTestAccess::split(server, client, false);
+        settle();
+        check(f.radio.clientSplits().isEmpty(), "TCI split off clears it");
+    }
+    {
+        Fixture f;
+        f.publish(0, false);
+        f.publish(1, true);
+        settle();
+        TciServer server(&f.radio);
+        TciClient client;
+        TciSliceLifecycleTestAccess::split(server, client, true);
+        settle();
+        f.radio.endClientSplit(f.radio.slice(0), f.radio.slice(1));
+        f.backend->selectionReplies.back()(accepted);
+        moveTx(f, 1, 0);
+        emit f.backend->sliceRemoved(1);
+        settle();
+        check(f.backend->removes == std::vector<int>{1} && f.radio.clientSplits().isEmpty()
+                  && !TciSliceLifecycleTestAccess::splitRequested(server),
+              "the operator ending a TCI split drops its request");
+    }
+    {
+        Fixture f;   // WSJT-X sets VFO B with split off
+        TciServer server(&f.radio);
+        TciClient client;
+        TciSliceLifecycleTestAccess::addClient(server, client);
+        TciSliceLifecycleTestAccess::vfoB(server, client, 14250000);
+        settle();
+        const bool created = f.backend->createReplies.size() == 1;
+        if (created) {
+            f.acknowledge(0, 1);
+            f.publish(1);
+            settle();
+            if (!f.backend->selectionReplies.empty()) { f.backend->selectionReplies.back()(accepted); }
+            moveTx(f, 0, 1);
+        }
+        check(created && !TciSliceLifecycleTestAccess::splitRequested(server) && pair(f, 0, 1),
+              "a TX slice TCI created for VFO B is a split without split_enable");
+    }
+#endif
+}
+
 void tciCancellation()
 {
 #ifdef HAVE_WEBSOCKETS
@@ -1604,6 +1797,7 @@ int main(int argc, char** argv)
     answeredSelectionAndInhibit();
     duplexAndRefresh();
     rigctlCorrelation();
+    clientSplitRecords();
     tciCancellation();
     tciVfoBOnPairedReceivers();
     tciKeyedTxPanReap();

@@ -286,6 +286,7 @@ RigctlProtocol::RigctlProtocol(RadioModel* model)
 RigctlProtocol::~RigctlProtocol()
 {
     m_txProducer.invalidate(); // fences queued key-on before any teardown callback
+    if (m_model) { m_model->clearClientSplit(this); }
     // Host CW text stops HERE on the model's thread (CatPort's case):
     // ~RadioSession deletes the CatPorts and the model destructs with no
     // event-loop turn between, so a queued stop would be discarded with the
@@ -310,6 +311,22 @@ RigctlProtocol::~RigctlProtocol()
     // remove the TX slice we created on demand so it isn't orphaned. Safe if it's
     // already gone or never existed.
     removeCreatedTxSlice();
+}
+
+void RigctlProtocol::recordClientSplit(SliceModel* rx, SliceModel* tx)
+{
+    m_model->setClientSplit(this, rx, tx, [this] {
+        // The operator ended the split and its TX slice is going. Forget it, so
+        // a later set_split_vfo 0 is not a transition that takes TX back.
+        m_lastSplitEnable = 0;
+        m_pendingSplitEnable = false;
+        m_pendingTxSliceChange = false;
+        m_pendingTxSlice = nullptr;
+        m_pendingSplitFreqMHz = 0.0;
+        m_pendingSplitMode.clear();
+        m_splitCreation.reset();
+        m_createdTxSlice = {};
+    });
 }
 
 // Cleanup requires our create receipt, not merely a matching numeric ID.
@@ -1134,6 +1151,7 @@ void RigctlProtocol::tryPromoteTxSlice()
             m_pendingSplitEnable = false;
             m_pendingTxSlice = s;
             m_createdTxSlice = m_splitCreation->created;
+            recordClientSplit(rxSlice, s);
             const QPointer<RadioModel> model(m_model);
             const auto pending = m_splitCreation;
             const double mhz = std::exchange(m_pendingSplitFreqMHz, 0.0);
@@ -1204,6 +1222,7 @@ QString RigctlProtocol::cmdSetSplitVfo(const QString& args)
 
     if (!enable) {
         m_lastSplitEnable = 0;
+        if (m_model) { m_model->clearClientSplit(this); }
         m_pendingSplitEnable = false;
         m_pendingTxSlice = nullptr;
         m_pendingSplitFreqMHz = 0.0;
@@ -1264,8 +1283,10 @@ void RigctlProtocol::ensureSplitTxSlice(bool recordExistingAsEnabled)
         // Record the enable only for enable-intent callers; a passive
         // set_split_freq/set_split_mode (recordExistingAsEnabled=false) must not
         // claim a split this client never enabled (see the header note).
-        if (recordExistingAsEnabled)
+        if (recordExistingAsEnabled) {
             m_lastSplitEnable = 1;   // split already engaged on an existing slice
+            recordClientSplit(rxSlice, tx);
+        }
         return;                  // a distinct TX slice already exists
     }
     for (auto* s : m_model->slices()) {
@@ -1278,6 +1299,7 @@ void RigctlProtocol::ensureSplitTxSlice(bool recordExistingAsEnabled)
                                           Qt::QueuedConnection);
             }
             m_lastSplitEnable = 1;   // engaged by promoting an existing slice
+            recordClientSplit(rxSlice, s);
             return;
         }
     }
