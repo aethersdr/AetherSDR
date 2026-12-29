@@ -12874,21 +12874,11 @@ add_executable(mini_pan_widget_test
     tests/mini_pan_widget_test.cpp
     src/gui/MiniPanScope.cpp
     src/gui/MiniPanApplet.cpp
-    $<TARGET_OBJECTS:aether_test_frameless_resizer>
-    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
-    $<TARGET_OBJECTS:aether_test_settings>
-    src/core/MiniPanSettings.cpp
-    $<TARGET_OBJECTS:aether_test_theme_manager>
-    # ThemeManager.cpp calls seedGeneratedDefaults(), which lives ONLY in the
-    # generated seed TU — every other ThemeManager consumer in this file pairs
-    # the two, and omitting it is a link error, not a compile one.
-    $<TARGET_OBJECTS:aether_test_theme_seed>
-    $<TARGET_OBJECTS:aether_test_log_manager>
-    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    src/gui/MiniPanTrace.cpp
 )
 target_include_directories(mini_pan_widget_test PRIVATE src)
 target_link_libraries(mini_pan_widget_test PRIVATE
-    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test
 )
 set_target_properties(mini_pan_widget_test PROPERTIES AUTOMOC ON)
 add_test(NAME mini_pan_widget_test COMMAND mini_pan_widget_test)
