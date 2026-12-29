@@ -1439,6 +1439,8 @@ set(CORE_SOURCES
     src/core/EibiCodeMaps.cpp
     src/core/N1MMSpotClient.cpp
     src/core/N1MMSpotParser.cpp
+    src/core/PathForecastModel.cpp
+    src/core/PathReportStore.cpp
     src/core/PropForecastClient.cpp
     src/core/PskReporterClient.cpp
     src/core/LocationAddressResolver.cpp
