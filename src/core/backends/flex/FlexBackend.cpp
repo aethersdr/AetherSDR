@@ -877,6 +877,23 @@ RadioCapabilities FlexBackend::capabilities() const
     // The LMS/FFT family is base Flex firmware, not an 8000-series extra —
     // every radio with hasRadioSideDsp below also has NRL/ANFL/ANFT.
     caps.hasLmsNoiseFilters = true;
+    // An unlicensed FLEX-6500 (4.3.16, noise_reduction enabled=0) accepts
+    // lms_nr and lms_anf and refuses anft with 50004001. NRS, RNN and NRF are
+    // SmartSDR+ features in FlexRadio's v4.0.1 release notes; no unlicensed
+    // 8000-series radio has been tried.
+    {
+        using Filter = RadioCapabilities::RadioNoiseFilterControl::Filter;
+        const QString licensed = QStringLiteral("noise_reduction");
+        RadioCapabilities::RadioNoiseFilterControl filters;
+        filters.requiredLicenseFeature = {
+            {Filter::Nrl, {}}, {Filter::Anfl, {}}, {Filter::Anft, licensed}};
+        if (mc.hasExtendedDsp()) {
+            filters.requiredLicenseFeature.insert(Filter::Nrs, licensed);
+            filters.requiredLicenseFeature.insert(Filter::Rnn, licensed);
+            filters.requiredLicenseFeature.insert(Filter::Nrf, licensed);
+        }
+        caps.radioNoiseFilterControl = filters;
+    }
     // CW audio peaking filter is base Flex firmware (`slice set <n> apf=`).
     caps.hasAudioPeakingFilter = true;
     // A Flex notches with TNFs, which are pinned to absolute frequencies and

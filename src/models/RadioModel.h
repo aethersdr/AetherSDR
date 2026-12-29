@@ -326,6 +326,11 @@ public:
     bool licenseFeatureEnabled(const QString& name) const;
     QString licenseFeatureReason(const QString& name) const;
     QString autoAgcThresholdUnavailableReason(const SliceModel* slice) const;
+    // Empty when the radio has this noise filter and has not reported it
+    // unlicensed. A license the radio has not reported leaves it available.
+    QString radioNoiseFilterUnavailableReason(
+        RadioCapabilities::RadioNoiseFilterControl::Filter filter,
+        const RadioCapabilities* snapshot = nullptr) const;
     // Empty when the radio can take a noise floor range for its panadapters.
     QString panNoiseFloorRangeUnavailableReason() const;
 
