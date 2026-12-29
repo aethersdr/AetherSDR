@@ -320,7 +320,7 @@ cannot catch it: nothing about `imag = b` says it should be `-b`. §13 lists whi
 | T14 | 🔇 **`TUNE` and ATU keying start no over** | the over answers the radio's packets into the tune, and the radio stays in `UNKEY_REQUESTED` after it (T16): 7.86 s seen once, 12 ms with the fix | §10.24, `rade_v2_controller_test` |
 | T15 | 🔇 **"Not `TRANSMITTING`" is not the end of an over.** As an over starts, the radio can report `TRANSMITTING`, `PTT_REQUESTED`, `TRANSMITTING` (seen once, within 6 ms) | a real over is cancelled as it begins | §10.24, `rade_v2_controller_test` |
 | T16 | 🔇 **Stop answering `tx_stream_in` as soon as the radio reports `UNKEY_REQUESTED`.** Count the report only after `TRANSMITTING` for the same over: an earlier one belongs to the previous over | RF stays up after an unkey from the radio's side, 10.2 s in the worst case measured | §10.24, `rade_v2_controller_test` |
-| T17 | 🔇 **Silence put in mid-over must last whole 40 ms modem frames.** The far end finds frames by their timing | every later frame is out of step, and a few milliseconds of late microphone audio can cost the far end seconds of speech; levels look normal | §10.27, `rade_v2_engine_test` |
+| T17 | 🔇 **Silence put in mid-over must last whole 40 ms modem frames.** The far end finds frames by their timing | every later frame is out of step, and a few milliseconds of late microphone audio can cost the far end seconds of speech; levels look normal | §10.27, §10.34, `rade_v2_engine_test` |
 | T18 | 🔇 **An over that the radio asks no audio for is ended after 1 s**, with a message | the carrier is up with nothing on it until the operator unkeys | §9.7, §10.28 |
 | T19 | 🔇 **80 ms of silence goes out ahead of each over's first answer**, once per over, for the radio to hold in reserve. We send one packet for each of the radio's, so the reserve does not grow | an answer that comes late, because the main thread was busy, leaves a silence of whole ticks, and the far end loses sync (T17). Our own hole count does not show it | §10.32, `flex_waveform_transport_test` |
 
@@ -1891,11 +1891,9 @@ of silence (T17). If the over ends during it, the rest still goes out first, so 
   1 of 6 with the late spells.
 
 **Limits.** The noise was steady: no fading, no radio or air path, and nobody listened to the result.
-The
-lateness was added by us; its real counterpart is the over in §10.26 where 3 of 1924 ticks ran dry
-during a build. Runs of 40 ms holes have been sent on the air, in the artificial stalls below, but no
-receiver decoded those overs. So it is not shown on the air that a receiver stays in step across a
-hole, and no hole from genuinely late audio has been sent since the change.
+The lateness was added by us; its real counterpart is the over in §10.26 where 3 of 1924 ticks ran dry
+during a build. A receiver has since stayed in step across such holes from the radio (§10.34). No hole
+from genuinely late audio has been sent since the change.
 
 **A long microphone stall makes the over end late.** Audio held up in a stall stays queued when it
 arrives, ahead of the end-of-over. Tried on the FLEX-8400 (4.3.19, 5 W, 50.200 MHz) by holding back real
@@ -2207,6 +2205,35 @@ listened, so nobody checked whether the end-of-over was intact after the 402 ms 
 keyed-again over sent before and just after the codec woke. The power reading refreshes only every 60 to
 80 ms.
 
+### 10.34 A receiver stays in step across 40 ms holes (2026-12-29)
+
+FLEX-8400 on 4.3.19, 1 W on 50.200 MHz, Windows build with the same source as `294f098e7`. An X6100 with
+freedv-gui 3.0.0 received, by leakage. The app was not modified: a script suspended the `AudioEngine` thread for
+0.1 or 0.2 s, 3.5 s into the over, so the microphone audio came late. Eight overs of 8.5 s: five with holes and
+three controls. FreeDV's reference decoder ran on the recordings.
+
+| Thread suspended | Holes, by the engine's count | Silence in the recording | Sync lost at the hole | End-of-over | Callsign |
+|---|---|---|---|---|---|
+| 0.1 s | 1 | 38.4 ms | no | detected | not decoded |
+| 0.2 s | 4 | 158.7 ms | no | detected | not decoded |
+| 0.1 s | 2 | 78.2 ms | no | detected | not decoded |
+| 0.2 s | 4 | 158.9 ms | no | detected | not decoded |
+| 0.1 s | 1 | 38.8 ms | no | detected | not decoded |
+
+- **The receiver stayed in step in all five.** The recordings show no jump in the modem's timing, and
+  freedv-gui's own sync indicator stayed on through every hole.
+- **The timing check can see a wrong length.** On three clean recordings with a silence inserted, it found a
+  jump in 0 of 6 for whole 40 ms frames, and in 6 of 6 for 16 and 85 ms. Loss of sync alone showed only 5 of
+  those 6.
+- **The callsign is not settled here.** It decoded in 3 of 3 controls and in none of the five overs with a hole.
+  The hole came about 5 s before the end, and a first decode takes about 5 s, so these overs are too short
+  to show whether it recovers. In the recordings of §10.27 it decoded in every run with whole-frame holes.
+- **One control lost its last 0.6 s and its end-of-over**, with no hole by the engine's count. The log shows
+  132 refused packet sends over 0.5 s, while packets from the radio kept arriving. The computer was on Wi-Fi. A
+  network stall is likely, not proven.
+
+**Limits.** The stall is artificial. There was one receive path, without fading, and nobody judged the sound.
+
 ## 11. Fidelity and licensing
 
 **Fidelity.** The waveform transport is 24 kHz complex float32, the same as V1's internal audio
@@ -2342,13 +2369,13 @@ changes, and it is not evidence for or against a build change.
 4. **macOS beyond a build** (§17). The app builds with V2 on for Apple Silicon. No `RAD2` test has run
    there and nobody has started the app on a Mac; Intel and a DMG have not been built. We have no Mac, so
    running it has to come from someone else. Linux has been built only with GCC.
-5. **The transmit changes on a radio.** Still open: a receiver staying in step across a 40 ms hole (T17), and
-   an unkey from the radio's side after a long microphone stall (§10.27). PTT released at a microphone or
+5. **The transmit changes on a radio.** Still open: an unkey from the radio's side after a long microphone
+   stall (§10.27). PTT released at a microphone or
    footswitch on the radio (T16) will not be tested by us, because we have none connected; the same unkey
    was tested with `xmit 0` from a second connection (§10.24). Done on the radio: an ordinary end of over
    (§10.23), forced and radio-side unkeys (§10.24), transmitting on another slice while `RAD2` receives
    (T12, §10.31), the 500 ms deadline passing, before and after the fix that ends the over there (§10.27),
-   and the 750 ms deadline (T11, §10.33).
+   the 750 ms deadline (T11, §10.33), and a receiver staying in step across 40 ms holes (T17, §10.34).
 6. **The GUI paths, which have no automated test and have not run on a radio:** the display for the
    radio's own FreeDV waveform (`FDVU`/`FDVL`) in a V2 build, including `RAD2` on another slice at the
    same time, when `RAD2` has the applet; double-clicking a station in FreeDV Reporter and clicking a
