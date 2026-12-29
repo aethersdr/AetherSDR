@@ -57,6 +57,9 @@
 #include "TxProcApplet.h"
 #include "BandApplet.h"
 #include "AmpApplet.h"
+#include "containers/ContainerTitleBar.h"
+#include "TitleBar.h"
+#include "PowerGeniusSetupDialog.h"
 #include "AcomApplet.h"
 #include "SpeApplet.h"
 #include "VkampApplet.h"
@@ -76,6 +79,7 @@
 #include "ProfileSwitcherApplet.h"
 #include "SMeterWidget.h"
 #include "TunerApplet.h"
+#include "TunerGeniusSetupDialog.h"
 #include "TxApplet.h"
 #include "core/PeripheralSettings.h"
 #include "models/MicrohamTrioRadioLink.h"
@@ -7163,7 +7167,7 @@ SharedTxMeterSelection MainWindow::sharedTxMeterSelection()
 // 0.05 dB but run at different rates (meter packets vs 5 Hz poll), so the relay
 // wins while fresh and the socket takes over ~1 s after it stops; otherwise the
 // S-Meter would jitter between them.
-void MainWindow::applyAmpTxMeters(float watts, float swr, bool fromRelay)
+void MainWindow::applyAmpTxMeters(float watts, float swr, bool fromRelay, bool swrMeasured)
 {
     if (sharedTxMeterSelection().source != SharedTxMeterSource::Amplifier) {
         return;
@@ -7177,7 +7181,7 @@ void MainWindow::applyAmpTxMeters(float watts, float swr, bool fromRelay)
         return;
     }
 
-    m_appletPanel->setMeterTxValues(watts, swr);
+    m_appletPanel->setMeterTxValues(watts, swr, swrMeasured);
 #ifdef HAVE_HIDAPI
     m_tmate2TxWatts = watts;
     if (m_radioModel.transmitModel().isTransmitting()) {
@@ -7185,6 +7189,21 @@ void MainWindow::applyAmpTxMeters(float watts, float swr, bool fromRelay)
         updateTMate2Indicators();
     }
 #endif
+}
+
+void MainWindow::openPowerGeniusSetup()
+{
+    const auto radios = [this]() {
+        QStringList serials{m_radioModel.chassisSerial()}; // not discovered when remote
+        for (const RadioInfo& radio : m_discovery.discoveredRadios()) {
+            serials.append(radio.serial);
+        }
+        return serials;
+    };
+    const auto transmitting = [this]() {
+        return m_radioModel.isRadioTransmitting() || m_radioModel.transmitModel().isTransmitting();
+    };
+    PowerGeniusSetupDialog::open(&m_pgxlConn, radios, transmitting, this);
 }
 
 void MainWindow::wireMeters()
@@ -7257,7 +7276,7 @@ void MainWindow::wireMeters()
         // review, blocker 2). 1.0 is the meter's rest position.
         m_appletPanel->setStandardRadioMeterTxValues(
             fwd, m_radioModel.meterModel().fwdPowerInstant(),
-            swrValid ? swr : 1.0f);
+            swrValid ? swr : 1.0f, swrValid);
 #ifdef HAVE_HIDAPI
         m_tmate2TxWatts = fwd;
         if (m_radioModel.transmitModel().isTransmitting()) {
@@ -7285,10 +7304,117 @@ void MainWindow::wireMeters()
             m_appletPanel->sMeterWidget(),
             [this](float micLevel, float compLevel, float micPeak, float compPeak) {
         const MeterModel& meters = m_radioModel.meterModel();
+        // As the P/CW compression gauge: a FLEX-8000 can publish a pegged
+        // COMPPEAK while receiving or with the processor off.
+        const bool compressing = m_radioModel.isRadioTransmitting()
+            && m_radioModel.transmitModel().speechProcessorEnable();
         m_appletPanel->sMeterWidget()->setMicMeters(
             meters.transmitLevelFaceValue(micLevel, micPeak),
-            compLevel, micPeak, compPeak);
+            compLevel, micPeak, compressing ? compPeak : 0.0f);
     });
+    // ── S-Meter: the ALC, Id and Vd scales ─────────────────────────────────
+    connect(&m_radioModel.meterModel(), &MeterModel::alcValueChanged,
+            m_appletPanel->sMeterWidget(), [this](float value, const QString& unit) {
+        SMeterWidget* meter = m_appletPanel->sMeterWidget();
+        // On receive a FLEX-8000's ALC meter idles near full scale.
+        if (unit.isEmpty() || !m_radioModel.isRadioTransmitting()) {
+            meter->setAlc(std::nullopt);
+            return;
+        }
+        // swAlc() puts either unit on the P/CW ALC gauge's -20..0 range.
+        const float fraction = 1.0f + m_radioModel.meterModel().swAlc() / 20.0f;
+        const bool percent = unit.compare(QLatin1String("Percent"), Qt::CaseInsensitive) == 0;
+        meter->setAlc(qBound(0.0f, fraction, 1.0f),
+                      QStringLiteral("%1 %2").arg(value, 0, 'f', 0)
+                          .arg(percent ? QStringLiteral("%") : unit));
+    });
+    connect(&m_radioModel.meterModel(), &MeterModel::paCurrentChanged,
+            m_appletPanel->sMeterWidget(), [this](float amps) {
+        m_appletPanel->sMeterWidget()->setPaCurrent(amps);
+    });
+    // A radio on its own battery, such as an IC-705 at 7.4 V, is below the
+    // 10 V foot of the usual Vd scale. A reading near zero is no reading. Once
+    // low, it takes 10.5 V to go back, so a supply near the edge does not flip it.
+    const auto onLowRail = [this]() {
+        const MeterModel& meters = m_radioModel.meterModel();
+        return meters.hasSupplyVoltage() && meters.supplyVolts() > 1.0f
+            && meters.supplyVolts()
+                < (m_appletPanel->sMeterWidget()->scaleSupport().voltageLow == 6.0f ? 10.5f : 9.5f);
+    };
+    const auto updateScaleSupport = [this, onLowRail]() {
+        const MeterModel& meters = m_radioModel.meterModel();
+        MeterScaleSupport support;
+        if (m_radioModel.isConnected()) {
+            // The capabilities, not the meters' existence, for Id and Vd: a
+            // radio can define PACURRENT and still not report it usably.
+            const RadioCapabilities caps = m_radioModel.backendCapabilities();
+            support.compression = meters.hasCompressionMeter();
+            support.alc = meters.hasAlcMeter();
+            support.alcInDbfs = meters.alcUnit().compare(QLatin1String("dBFS"), Qt::CaseInsensitive) == 0;
+            support.current = caps.hasPaCurrentTelemetry;
+            support.voltage = caps.hasSupplyVoltageTelemetry;
+            const MeterDef* current =
+                meters.meterDef(meters.findMeter(QStringLiteral("RAD"), QStringLiteral("PACURRENT")));
+            if (support.current && current && current->high > 0.0) {
+                support.currentFullScaleAmps = static_cast<float>(current->high);
+            }
+            const MeterDef* voltage =
+                meters.meterDef(meters.findMeter(QStringLiteral("RAD"), QStringLiteral("+13.8A")));
+            if (support.voltage && voltage && voltage->high > 20.0
+                && std::isfinite(voltage->high)) {
+                // A high-voltage PA, such as the IC-7851's 48 V rail.
+                support.voltageHigh = static_cast<float>(voltage->high);
+                support.voltageLow = support.voltageHigh - 12.0f;
+            } else if (support.voltage) {
+                if (voltage && voltage->high > support.voltageHigh && voltage->high <= 20.0) {
+                    support.voltageHigh = std::floor(static_cast<float>(voltage->high));
+                }
+                if (onLowRail()) {
+                    support.voltageLow = 6.0f;
+                }
+            }
+        }
+        SMeterWidget* meter = m_appletPanel->sMeterWidget();
+        meter->setScaleSupport(support);
+        // A reading cannot outlive its meter, and a removal signals no value.
+        if (!meters.hasPaCurrent()) {
+            meter->setPaCurrent(std::nullopt);
+        }
+        if (!meters.hasSupplyVoltage()) {
+            meter->setPaVoltage(std::nullopt);
+        }
+    };
+    // The unit is the transmit slice's, which can be known after the definitions.
+    connect(&m_radioModel.meterModel(), &MeterModel::alcValueChanged,
+            m_appletPanel->sMeterWidget(), [this, updateScaleSupport](float, const QString& unit) {
+        const bool dbfs = unit.compare(QLatin1String("dBFS"), Qt::CaseInsensitive) == 0;
+        if (dbfs != m_appletPanel->sMeterWidget()->scaleSupport().alcInDbfs) {
+            updateScaleSupport();
+        }
+    });
+    connect(&m_radioModel.meterModel(), &MeterModel::hwTelemetryChanged,
+            m_appletPanel->sMeterWidget(),
+            [this, onLowRail, updateScaleSupport](float, float volts) {
+        const MeterScaleSupport& shown = m_appletPanel->sMeterWidget()->scaleSupport();
+        if (shown.voltageHigh <= 20.0f && onLowRail() != (shown.voltageLow == 6.0f)) {
+            updateScaleSupport();
+        }
+        // Also emitted for PA temperature alone, with no voltage behind it.
+        m_appletPanel->sMeterWidget()->setPaVoltage(
+            m_radioModel.meterModel().hasSupplyVoltage() ? std::optional(volts) : std::nullopt);
+    });
+    connect(&m_radioModel.meterModel(), &MeterModel::meterDefinitionChanged,
+            this, updateScaleSupport);
+    connect(&m_radioModel.meterModel(), &MeterModel::meterRemoved, this, updateScaleSupport);
+    connect(&m_radioModel.meterModel(), &MeterModel::metersCleared, this,
+            [this, updateScaleSupport]() {
+        m_appletPanel->sMeterWidget()->setAlc(std::nullopt);
+        m_appletPanel->sMeterWidget()->setPaCurrent(std::nullopt);
+        m_appletPanel->sMeterWidget()->setPaVoltage(std::nullopt);
+        updateScaleSupport();
+    });
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, this, updateScaleSupport);
+    connect(&m_radioModel, &RadioModel::infoChanged, this, updateScaleSupport);
     connect(&m_radioModel.transmitModel(), &TransmitModel::moxChanged,
             m_appletPanel, &AppletPanel::setMeterTransmitting);
 
@@ -7344,11 +7470,13 @@ void MainWindow::wireMeters()
             }
             if (!ip.isEmpty() && !m_tgxlConn.isConnected()
                 && PeripheralSettings::autoConnect(QStringLiteral("tgxl"))) {
-                if (!m_tgxlConn.isConnecting() && !m_tgxlConn.isAuthBlocked()) {
+                if ((!m_tgxlConn.isConnecting() || m_tgxlConn.isRetryingElsewhere(ip, port))
+                    && !m_tgxlConn.isAuthBlocked()) {
                     m_tgxlConn.autoConnectToTgxl(ip, port);
                 }
             }
-        } else if (AppSettings::instance().value("TGXL_ManualIp", "").toString().trimmed().isEmpty()) {
+        } else if (AppSettings::instance().value("TGXL_ManualIp", "").toString().trimmed().isEmpty()
+                   && !m_tgxlConn.isRestartExpected()) { // a restarting tuner comes back
             m_tgxlConn.disconnect();
         }
     });
@@ -7467,6 +7595,30 @@ void MainWindow::wireMeters()
     connect(&m_tgxlConn, &TgxlConnection::connected, this, [this]() {
         m_appletPanel->tunerApplet()->setDirectFailureReason(QString());
     });
+    // Gear in the TGXL applet's title bar: the same window as Radio Setup's TGXL Setup….
+    QPushButton* const tgxlSettings = m_appletPanel->tgxlSettingsButton();
+    connect(tgxlSettings, &QPushButton::clicked, this, [this]() {
+        TunerGeniusSetupDialog::open(&m_tgxlConn, this);
+    });
+    const auto updateTgxlSettings = [this, tgxlSettings]() {
+        TunerGeniusSetupDialog::updateOpener(tgxlSettings, m_tgxlConn.isConnected(),
+                                             m_appletPanel->tunerApplet()->hasRadioRelay());
+    };
+    connect(&m_tgxlConn, &TgxlConnection::connected, this, updateTgxlSettings);
+    connect(&m_tgxlConn, &TgxlConnection::disconnected, this, updateTgxlSettings);
+    connect(m_appletPanel->tunerApplet(), &TunerApplet::radioRelayChanged, this, updateTgxlSettings);
+    updateTgxlSettings();
+    // The light beside its title pulses when the tuner answers, or, through
+    // the radio, with the radio's own heartbeat.
+    connect(&m_tgxlConn, &TgxlConnection::statusUpdated, m_appletPanel->tunerApplet(),
+            [this]() { m_appletPanel->tunerApplet()->noteLinkActivity(true); });
+    connect(&m_radioModel, &RadioModel::pingReceived, m_appletPanel->tunerApplet(),
+            [this]() { m_appletPanel->tunerApplet()->noteLinkActivity(false); });
+    ContainerStatusLight* const tgxlLight = m_appletPanel->tgxlStatusLight();
+    tgxlLight->setBlinkEnabled(
+        AppSettings::instance().value("HeartbeatBlinkEnabled", "True").toString() == "True");
+    connect(m_titleBar, &TitleBar::blinkEnabledChanged, tgxlLight,
+            &ContainerStatusLight::setBlinkEnabled);
     // A saved manual address can go stale while the radio still reports the
     // device. When an automatic connect to it never reaches the device, try
     // the radio-reported address once, on the default port, as an alternate:
@@ -7547,7 +7699,8 @@ void MainWindow::wireMeters()
             if (ip.isEmpty()) {
                 ip = tuner->tgxlIp();
             }
-            if (!ip.isEmpty() && !m_tgxlConn.isConnecting() && !m_tgxlConn.isAuthBlocked()
+            if (!ip.isEmpty() && !m_tgxlConn.isAuthBlocked()
+                && (!m_tgxlConn.isConnecting() || m_tgxlConn.isRetryingElsewhere(ip, port))
                 && PeripheralSettings::autoConnect(QStringLiteral("tgxl"))) {
                 m_tgxlConn.autoConnectToTgxl(ip, port);
             }
@@ -7647,6 +7800,27 @@ void MainWindow::wireMeters()
     connect(&m_pgxlConn, &PgxlConnection::disconnected, this, [this]() {
         m_appletPanel->ampApplet()->setDirectConnected(false);
     });
+    // The title bar's connection light pulses with whichever path carries the
+    // amplifier: its own replies, or the radio's, as the radio tab's dot does.
+    connect(&m_pgxlConn, &PgxlConnection::statusUpdated, m_appletPanel->ampApplet(),
+            [this]() { m_appletPanel->ampApplet()->noteLinkActivity(true); });
+    connect(&m_radioModel, &RadioModel::pingReceived, m_appletPanel->ampApplet(),
+            [this]() { m_appletPanel->ampApplet()->noteLinkActivity(false); });
+    ContainerStatusLight* const ampLight = m_appletPanel->ampStatusLight();
+    ampLight->setBlinkEnabled(
+        AppSettings::instance().value("HeartbeatBlinkEnabled", "True").toString() == "True");
+    connect(m_titleBar, &TitleBar::blinkEnabledChanged, ampLight,
+            &ContainerStatusLight::setBlinkEnabled);
+    // Gear in the PGXL applet's title bar: the same window as Radio Setup's PGXL Setup….
+    connect(m_appletPanel->ampSettingsButton(), &QPushButton::clicked,
+            this, &MainWindow::openPowerGeniusSetup);
+    const auto updateAmpSettings = [this]() {
+        PowerGeniusSetupDialog::updateOpener(m_appletPanel->ampSettingsButton(),
+                                             m_pgxlConn.isConnected());
+    };
+    connect(&m_pgxlConn, &PgxlConnection::connected, this, updateAmpSettings);
+    connect(&m_pgxlConn, &PgxlConnection::disconnected, this, updateAmpSettings);
+    updateAmpSettings();
     // No PGXL telemetry is read from the radio's amplifier status. On a
     // FLEX-8600 (SmartSDR 4.2.20) with a PGXL on firmware 3.9.8, that status
     // carries only ip, model, serial_num, ant and state, both idle and while
@@ -8470,7 +8644,7 @@ void MainWindow::wireMeters()
         if (!(m_radioModel.amplifier().present() && m_radioModel.amplifier().operate())
             && m_kpa500Conn.hasLiveTxMeters()) {
             applyAmpTxMeters(s.forwardPowerW.value(), s.swr.value_or(1.0f),
-                             /*fromRelay=*/false);
+                             /*fromRelay=*/false, s.swr.has_value());
         }
     });
     connect(m_appletPanel->kpa500Applet(), &Kpa500Applet::operateToggled,
@@ -8531,6 +8705,12 @@ void MainWindow::wireMeters()
     }
 
     auto* kat = m_appletPanel->kat500Applet();
+    // The station switch guard includes local TX and the interlock tail.
+    // A second Multi-Flex client can hold the radio while this client receives.
+    m_kat500Model.setFollowPermit([radio = QPointer<RadioModel>(&m_radioModel)] {
+        return radio && radio->isConnected() && radio->backendCanTransmit() && radio->txSlice()
+            && !radio->isRadioTransmitting() && !radio->stationAntennaSwitchBlocked();
+    });
     kat->setModel(&m_kat500Model);
     connect(kat, &Kat500Applet::preTuneRequested, this, [this] {
         if (!m_kat500PreTuneDialog) {
@@ -8640,7 +8820,7 @@ void MainWindow::wireMeters()
         if (sharedTxMeterSelection().source != SharedTxMeterSource::Kxpa100) { return; }
         const float watts = status.forwardWatts.value_or(0);
         const float swr = watts > 0 ? status.swr.value_or(1) : 1;
-        m_appletPanel->setMeterTxValues(watts, swr);
+        m_appletPanel->setMeterTxValues(watts, swr, status.swr.has_value());
         const bool reflectedFresh = m_kxpa100Model.fieldAgeMs("^PV") >= 0 && m_kxpa100Model.fieldAgeMs("^PV") <= 5000;
         m_appletPanel->setCrossNeedleDirectionalValues(watts, status.reflectedWatts.value_or(0), swr, reflectedFresh);
 #ifdef HAVE_HIDAPI

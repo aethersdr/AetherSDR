@@ -106,9 +106,13 @@ void DeepFistCwModel::start()
     m_acceptAudio = false;
     reset();
     ++m_runId;
-    m_preparing = true;
-    m_canRetry = false;
+    m_preparing = !m_canceled;
+    m_canRetry = m_canceled;
     m_detail.clear();
+    if (m_canceled) {
+        setStatus(tr("Download canceled"));
+        return;
+    }
     const quint64 runId = m_runId;
     const QPointer<DeepFistCwModel> guard(this);
     setStatus(tr("Checking model…"));
@@ -121,6 +125,7 @@ void DeepFistCwModel::cancelPreparation()
     m_assets->cancel();
     m_preparing = false;
     m_canRetry = true;
+    m_canceled = true;
     setStatus(tr("Download canceled"));
 }
 void DeepFistCwModel::retry()
@@ -128,6 +133,7 @@ void DeepFistCwModel::retry()
     if (!m_running || !m_canRetry) { return; }
     const quint64 expectedRunId = m_runId + 1;
     const QPointer<DeepFistCwModel> guard(this);
+    m_canceled = false;
     stop();
     if (guard && !m_running && m_runId == expectedRunId) { start(); }
 }

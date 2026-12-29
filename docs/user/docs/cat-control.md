@@ -115,24 +115,18 @@ The letter is the port's row (first row = `cat-A`), not the slice. The path is a
 
 ### Command behavior
 
-- **Band changes move the panadapter.** A tune that lands inside the visible span moves only the slice, so Doppler-stepping satellite software does not keep re-centering the pan. A tune outside the span, or to another band, re-centers or re-bands the panadapter. This applies to WSJT-X and fldigi band changes, rigctld `set_freq`, `FA`/`FB` and VFO up/down (#4876).
+- **Band changes move the panadapter.** A tune that lands inside the visible span moves only the slice, so Doppler-stepping satellite software does not keep re-centering the pan. A tune outside the span, or to another band, re-centers or re-bands the panadapter. This applies to WSJT-X and fldigi band changes, rigctld `set_freq`, `FA`/`FB` and VFO up/down.
 - **Locked slices refuse.** A CAT tune on a locked slice returns an error instead of a false success.
-- **Split is tracked per client.** Each CAT client sees its own split state, so several WSJT-X instances (one per port) can all use **Split Operation: Fake It** (#4853).
+- **Split is tracked per client.** Each CAT client sees its own split state, so several WSJT-X instances (one per port) can all use **Split Operation: Fake It**.
 - **Connection limits.** Each TCP port accepts up to eight programs at once; a ninth is disconnected as soon as it connects. A connection is also closed when it sends more than 64 KiB without ending a command (a newline for Rigctld, `;` for TS-2000 and Flex), or stops reading its replies until more than 64 KiB of them are waiting in AetherSDR (after whatever the network connection itself buffers). A working CAT program never comes near these limits; they stop a machine on the network from exhausting AetherSDR's memory.
 - **Safety.** A bare `ZZTX;` reads the transmit state; it does not key. TS-2000 satellite-mode TX is refused. Repeating `set_split_vfo` or `tx_enable` with the same value does not trip the radio's TX watchdog.
 - **S-meter.** rigctld `l STRENGTH` reads the real S-meter of the addressed slice, in dB relative to S9.
 - **Tuning step.** `set_ts` accepts a positive whole number of Hz; zero, negative or malformed values answer `RPRT -1`. `RPRT 0` acknowledges that the request was queued. On FlexRadio, `get_ts` reports the step observed from the radio; on radios with a client-owned step, it reports AetherSDR's local value. A queued request stays with its original slice and is discarded if that slice or connection is replaced, or the slice passes to another station, before dispatch.
-- **RF gain on other radios.** On the Hermes-Lite 2 and other non-Flex radios, `L RF` / `l RF` scale across the radio's published RF-gain range (on the HL2, 0.5 = +18 dB). Until a range is published the command answers `RPRT -11` (#6013).
+- **RF gain on other radios.** On the Hermes-Lite 2 and other non-Flex radios, `L RF` / `l RF` scale across the radio's published RF-gain range (on the HL2, 0.5 = +18 dB). Until a range is published the command answers `RPRT -11`.
 - **APF availability.** rigctld `U APF 1` and `L APF` work in CW modes on radios that provide an audio peaking filter for the slice. Anywhere else they are refused with `RPRT -11` (unavailable). `U APF 0` remains accepted.
 - **MON and VOX availability.** When the connected radio has no monitor or VOX control, rigctld refuses the corresponding `MONITOR_GAIN`, `VOXGAIN`, `VOXDELAY` and VOX-on requests with `RPRT -11` (unavailable). VOX-off requests remain accepted.
 - **CW over rigctld.** `cwx send` and the clear commands go through the CWX model, so sidetone matches manual keying.
 - **CW text on a radio without a text keyer.** On the Hermes-Lite 2, rigctld `send_morse` (`b`) is keyed by AetherSDR at the CW speed set in AetherSDR or by `L KEYSPD`, with the same break-in and transmit checks as a paddle. It answers `RPRT -9` (rejected) when there is no transmit slice, the transmit slice is not in a CW mode, transmit is inhibited, or TUNE is active, and `RPRT -11` when the radio cannot transmit. With break-in off, the logger must key PTT first (`T 1`), or the text is refused with `RPRT -9`. A message longer than 511 characters, or one that would take the text still waiting to be sent past 1024 characters, is refused with `RPRT -9`. Text containing a character the host keyer cannot encode is refused with `RPRT -1`. A refusal during a message discards the remaining text. AetherSDR shows a notice when the transmit slice leaves CW, transmit is inhibited, TUNE is active, or break-in is off without host PTT. `stop_morse` releases the key when AetherSDR processes the stop request. There is no local sidetone for this text. Each rigctld connection has its own text keyer: two programs sending at the same time interleave their CW, and `stop_morse` stops only the text sent on its own connection.
-
-## Known issues
-
-- A cross-band tune from a CAT or TCI program moves the frequency but does not recall the radio's band stack, so the per-band antenna, mode and filters are not restored. On a transverter band this can leave the wrong antenna port selected ([#3543](https://github.com/aethersdr/AetherSDR/issues/3543)).
-- CAT ports listen on every network interface with no password, so any machine that can reach a port can tune and key the radio ([#5296](https://github.com/aethersdr/AetherSDR/issues/5296)).
-- MacLoggerDX on macOS can be slow to connect and can drop its connection ([#5699](https://github.com/aethersdr/AetherSDR/issues/5699)).
 
 ## Troubleshooting
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include "FlexCwControls.h"
 #include "FlexStatusIngress.h"
 #include "FlexCommandSession.h"
@@ -31,6 +32,7 @@ class FlexWanSession;
 class PanadapterStream;
 class FlexReceiveData;
 class FlexWaveformTransport;
+class SpeakerFrameQueue;
 
 // FlexBackend — the IRadioBackend for the SmartSDR / FlexRadio wire stack.
 // Owns the RadioConnection and PanadapterStream and their two worker threads:
@@ -50,6 +52,9 @@ class FlexBackend : public IRadioBackend {
 public:
     explicit FlexBackend(QObject* parent = nullptr);
     ~FlexBackend() override;
+    bool ownsRxAudio() const override { return true; }
+    void selectReceiveAudioStream(quint32 streamId) override;
+    bool bindSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue> playback) override;
     ReceiveDispatch requestAudioStream(const AudioStreamRequest& request,
                                        const AudioStreamCompletion& completion = {}) override;
     ReceiveDispatch requestGraphicEq(const GraphicEqRequest& request) override;
@@ -342,6 +347,7 @@ private:
 
     void initializeReceiveData();
     void drainReceiveData(quint64 generation);
+    std::shared_ptr<SpeakerFrameQueue> m_speaker;
     std::shared_ptr<FlexReceiveData> m_receiveData;
     void registerReceivePort(const SessionCommandGuard&, const RadioControlCompletion&, bool retry);
     void resetReceiveObservations();

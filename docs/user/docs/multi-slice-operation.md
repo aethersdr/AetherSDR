@@ -90,11 +90,6 @@ panadapter shows the same span. Only the pane holding the TX slice (or the
 first docked pane) keeps live span buttons; the others are dimmed with the
 reason. See [Hermes-Lite 2](./hermes-lite-2.md).
 
-## Known issues
-
-- Adding a panadapter or a slice can make a loud pop in the speakers for about a second ([#4973](https://github.com/aethersdr/AetherSDR/issues/4973)).
-- Clicking an off-screen slice's arrow brings the slice to the edge of the panadapter rather than the center ([#2371](https://github.com/aethersdr/AetherSDR/issues/2371)).
-
 ## Troubleshooting
 
 ### A slice won't close

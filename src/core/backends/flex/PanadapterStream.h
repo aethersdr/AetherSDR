@@ -34,11 +34,12 @@ namespace AetherSDR {
 
 class RadioConnection;
 class FlexReceiveData;
+class SpeakerFrameQueue;
 class OpusCodec;
 
 // Receives all VITA-49 (ExtDataWithStream, type 3) datagrams on the single
 // "client udpport" and routes them by PacketClassCode (class ID bytes 14-15):
-//   0x03E3 float32 stereo / 0x0123 int16 mono / 0x8005 Opus → pcmFrameReady()
+//   0x03E3 float32 stereo / 0x0123 int16 mono / 0x8005 Opus → selected speaker queue
 //   0x8003 FFT, 0x8004 waterfall tiles and 0x8002 meters → the backend's
 //   FlexReceiveData (spectrumReady()/waterfallRowReady()/meterDataReady() only
 //   for a stream built without one); DAX audio/IQ by stream id; others dropped.
@@ -70,7 +71,10 @@ public:
     static constexpr int VITA49_HEADER_BYTES = 28;
 
     explicit PanadapterStream(QObject* parent = nullptr,
-                              std::shared_ptr<FlexReceiveData> receiveData = {});
+                              std::shared_ptr<FlexReceiveData> receiveData = {},
+                              std::shared_ptr<SpeakerFrameQueue> speaker = {});
+    void selectSpeakerStream(quint32 streamId);
+    void setSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue> playback);
     ~PanadapterStream() override;
 
     // Initialize socket and timer connections on the network thread.
@@ -163,7 +167,8 @@ public:
         CwDecoder = 4, // selected receiver CW decoder (pre-monitor DAX)
         RttyDecoder = 5, // selected receiver RTTY decoder (pre-monitor DAX)
         Ax25Decoder = 6, // selected receiver AX.25/APRS decoder (pre-monitor DAX)
-        TuningIndicator = 7, // CW tuning indicator (pre-monitor DAX, #1494); the last bit of `holders`
+        TuningIndicator = 7, // CW tuning indicator (pre-monitor DAX, #1494)
+        Ft8Decoder = 8, // selected receiver FT8/FT4 decoder (pre-monitor DAX, RFC #8044)
     };
     static const char* daxConsumerName(DaxConsumer who);
 
@@ -244,8 +249,8 @@ signals:
                            quint32 timecode, qint64 emittedNs);
     // Emitted once per waterfall tile with the radio's computed auto black level.
     void waterfallAutoBlackLevel(quint32 streamId, quint32 autoBlack);
-    // Speaker RX audio after IF-Data decode: owning native-endian float32,
-    // at the producer's declared format. A1 publishes 24 kHz stereo.
+    // Standalone decoder observation only. Production publishes to the
+    // backend's bounded queue, never to both routes.
     void pcmFrameReady(const AetherSDR::PcmFrame& frame);
     // Meter data: parallel arrays of (meter_index, raw_int16_value).
     void meterDataReady(const QVector<quint16>& ids, const QVector<qint16>& vals);
@@ -266,6 +271,13 @@ private:
     friend struct PanadapterDbmRangeTestAccess;
     friend struct PanadapterLatePacketTestAccess;
     friend struct PanadapterReceiveBufferTestAccess;
+    // Selection and producer rotation share the reorder lock. Generation
+    // checks also cover packets detached by a reorder timeout.
+    std::shared_ptr<SpeakerFrameQueue> m_speaker;
+    std::weak_ptr<SpeakerFrameQueue> m_playback;
+    quint32 m_speakerId{};
+    bool m_speakerRestart{};
+    void restartSpeakerBinding();
     PcmProducer m_pcmProducer;
     std::map<quint32, std::unique_ptr<PcmProducer>> m_daxPcm;
     void publishLegacyDaxAudio(quint32 streamId, int channel, const QByteArray& pcm);
@@ -504,7 +516,7 @@ private:
     struct DaxChannelState {
         quint32 streamId{0};
         bool    createPending{false};
-        quint8  holders{0};       // bitmask of DaxConsumer
+        quint16 holders{0};       // bitmask of DaxConsumer
         quint32 generation{0};
     };
     QHash<int, DaxChannelState> m_daxChannelStates;

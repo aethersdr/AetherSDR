@@ -648,7 +648,7 @@ private:
     void updateFilterLimitsForMode(const QString& mode);
 
     // Mini-pan glue. The applet is a VIEW: it creates no radio objects, it just
-    // re-slices the active slice's pan down to a +/-5 or +/-10 kHz window. The
+    // re-slices the active slice's pan down to a +/-3, +/-5 or +/-10 kHz window. The
     // applet's own visibility drives m_miniPanFeedWanted — see the
     // MiniPanApplet::feedWanted wiring in MainWindow_Session.cpp.
     MiniPanApplet* miniPanApplet() const;   // null until the applet panel is built
@@ -740,6 +740,7 @@ private:
     // from the constructor, in original order, defined in its subject TU.
     void wireModemAudioCompletion(); // MainWindow_Wiring.cpp
     void wireMeters();              // MainWindow_Wiring.cpp
+    void openPowerGeniusSetup();    // MainWindow_Wiring.cpp
     void wireSpotSubsystem();       // MainWindow_Spots.cpp
     // RadioSession precursors (#3351 Phase 2c / #3445) — MainWindow_Session.cpp
     void wireDiscovery();
@@ -760,20 +761,8 @@ private:
     // site and the post-backend-swap rebind so the two can never drift (#4448).
     // Every stream-bound sink lives in one of these; a new one added here is
     // automatically re-bound after a Flex->HL2->Flex swap.
-    void wirePanStreamRxAudioSinks();         // MainWindow_Session.cpp
     void wireRxDemodAudioSinks();             // MainWindow_Session.cpp
-    // True when the connected backend supplies RX audio over the IRadioBackend
-    // seam rather than through PanadapterStream — i.e. the demo (RFC #4288
-    // Route A), which is the one backend that owns BOTH. Every site that wires
-    // PanadapterStream::pcmFrameReady → AudioEngine::feedPcmFrame must consult
-    // this, or the two sources sum at the sink (wobble + distortion).
-    bool backendFeedsEngineDirectly();        // MainWindow_Session.cpp
-    // Live RX is muted while something plays audio back through the same sink:
-    // the QSO recorder, the PUDU monitor, or a voice keyer preview. The Flex
-    // path achieves that by disconnecting PanadapterStream::pcmFrameReady; a
-    // seam backend has no such connection to drop, so its relay consults this
-    // instead. (PR #4537 review.)
-    bool m_rxMutedForPlayback{false};
+    bool m_relaySpeakerPlayback{true};
     // Who is asking; see RxPlaybackMuteOwners.h. A plain bool would let
     // whichever producer finished first unmute under the others.
     RxPlaybackMuteOwners m_rxPlaybackMuters;
@@ -1840,7 +1829,7 @@ private:
     // applet gauges use or the shared meters go back to last-writer-wins.
     // See applyAmpTxMeters() and kRelayMeterFreshnessMs.
     QElapsedTimer m_ampRelayTxStamp;
-    void applyAmpTxMeters(float watts, float swr, bool fromRelay);
+    void applyAmpTxMeters(float watts, float swr, bool fromRelay, bool swrMeasured = true);
     SharedTxMeterSelection sharedTxMeterSelection();
     SharedTxMeterSource m_sharedTxMeterSource{SharedTxMeterSource::Radio};
 #ifdef Q_OS_LINUX

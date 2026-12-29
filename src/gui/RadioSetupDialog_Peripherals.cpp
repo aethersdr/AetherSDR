@@ -42,6 +42,8 @@
 #include "core/VkampConnection.h"
 #include "models/AmpModel.h"
 #include "AntennaGeniusSetupDialog.h"
+#include "TunerGeniusSetupDialog.h"
+#include "PowerGeniusSetupDialog.h"
 #include "models/AntennaGeniusModel.h"
 #include "models/MicrohamTrioModel.h"
 #include "models/RadioModel.h"
@@ -1092,8 +1094,7 @@ void RadioSetupDialog::buildAuthNetworkDevice(PeripheralDeviceUi& ui, QWidget* s
             for (const AgDeviceInfo& info : devices) {
                 // A connection by address is listed too, under a made-up serial.
                 if (info.ip.isNull() || AntennaGeniusModel::isShackSwitch(info)
-                    || info.serial.startsWith(QLatin1String("manual-"))
-                    || info.serial.endsWith(QLatin1String("-manual"))) {
+                    || AntennaGeniusModel::isPlaceholderSerial(info.serial)) {
                     continue;
                 }
                 found->addItem(QStringLiteral("%1 (%2)").arg(info.name, info.ip.toString()),
@@ -1120,6 +1121,27 @@ void RadioSetupDialog::buildAuthNetworkDevice(PeripheralDeviceUi& ui, QWidget* s
         ui.refreshExtra = [u, setup, showFound]() {
             AntennaGeniusSetupDialog::updateOpener(setup, u->isConnected());
             showFound();
+        };
+    } else if (ui.id == QLatin1String("pgxl")) {
+        setup = new QPushButton(tr("PGXL Setup…"));
+        setup->setObjectName(QStringLiteral("peripheralPgxlSetup"));
+        setup->setAccessibleName(tr("Open Power Genius XL setup"));
+        connect(setup, &QPushButton::clicked, this, &RadioSetupDialog::powerGeniusSetupRequested);
+        ui.refreshExtra = [u, setup]() {
+            PowerGeniusSetupDialog::updateOpener(setup, u->isConnected());
+        };
+    }
+
+    if (ui.id == QLatin1String("tgxl")) {
+        setup = new QPushButton(tr("TGXL Setup…"));
+        setup->setObjectName(QStringLiteral("peripheralTgxlSetup"));
+        setup->setAccessibleName(tr("Open Tuner Genius XL setup"));
+        connect(setup, &QPushButton::clicked, this, [this]() {
+            // Owned by the main window, so it outlives Radio Setup.
+            TunerGeniusSetupDialog::open(m_tgxl, parentWidget() ? parentWidget() : this);
+        });
+        ui.refreshExtra = [u, setup]() {
+            TunerGeniusSetupDialog::updateOpener(setup, u->isConnected(), u->hasRadioRelay());
         };
     }
 
@@ -1986,16 +2008,20 @@ void RadioSetupDialog::buildLp500Device(PeripheralDeviceUi& ui, QWidget* stackPa
         refresh();
     });
 
-    ui.refreshExtra = [u, meterCombo, rescan, hid]() {
+    const QString meterDescription = meterCombo->accessibleDescription();
+    ui.refreshExtra = [u, meterCombo, meterDescription, rescan, hid]() {
         const bool locked = u->isConnected() || u->isConnecting();
         const QString why = !hid ? tr("This build has no USB HID support.")
             : locked ? tr("Disconnect to choose another meter.") : QString();
         meterCombo->setEnabled(hid && !locked);
         rescan->setEnabled(hid && !locked);
         meterCombo->setToolTip(why);
+        meterCombo->setAccessibleDescription(why.isEmpty() ? meterDescription : why);
         rescan->setToolTip(why);
+        rescan->setAccessibleDescription(why);
         u->connectButton->setEnabled(hid);
         u->connectButton->setToolTip(hid ? QString() : why);
+        u->connectButton->setAccessibleDescription(hid ? QString() : why);
         u->connectButton->setText(u->isConnected() ? tr("Disconnect")
                                   : u->isConnecting() ? tr("Cancel") : tr("Connect"));
     };

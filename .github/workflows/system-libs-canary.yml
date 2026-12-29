@@ -158,7 +158,8 @@ jobs:
             zlib1g-dev \
             libmosquitto-dev \
             libwhisper-dev \
-            libsqlite3-dev
+            libsqlite3-dev \
+            libzstd-dev
 
       # ccache IS safe here, despite the intuition that a canary wants a
       # from-scratch build. ccache is content-addressed: direct mode hashes the
@@ -197,7 +198,8 @@ jobs:
             "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O2 -g1 -DNDEBUG" \
             -DUSE_SYSTEM_ZLIB=ON -DUSE_SYSTEM_MSPACK=ON \
             -DUSE_SYSTEM_LIBMOSQUITTO=ON -DUSE_SYSTEM_RTMIDI=ON \
-            -DUSE_SYSTEM_LIBWHISPER=ON -DUSE_SYSTEM_SQLITE=ON -DENABLE_RADE=OFF \
+            -DUSE_SYSTEM_LIBWHISPER=ON -DUSE_SYSTEM_SQLITE=ON \
+            -DUSE_SYSTEM_LIBZSTD=ON -DENABLE_RADE=OFF \
             -DENABLE_RADE_V2=OFF \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache

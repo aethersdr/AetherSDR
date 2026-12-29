@@ -2216,7 +2216,7 @@ bool checkAgAccessibility()
     const QStringList expected{
         "Antenna Genius status", "Antenna Genius Port A", "Antenna Genius Port B",
         "Port A band", "Port B band",
-        "Port A automatic band source", "Port B automatic band source",
+        "Port A band source", "Port B band source",
     };
     for (const QString& name : expected) {
         if (!named.contains(name)) {
@@ -2263,7 +2263,7 @@ bool checkAgAccessibility()
     AntennaGeniusModelTestAccess::setPortAntennaStatus(model, 1, 1);
     AntennaGeniusModelTestAccess::setPortAntennaStatus(model, 1, 2);
     AntennaGeniusModelTestAccess::setPortAntennaStatus(model, 1, 2, 6);
-    const bool portDescribed = named.value("Port A band")->accessibleDescription() == "20m"
+    const bool portDescribed = named.value("Port A band")->accessibleDescription().startsWith("20m")
         && named.value("Antenna Genius Port A")->accessibleDescription() == "RX:Beam  TX:Vertical";
     emit model.connectionError(QStringLiteral("No response"));
     const bool errorShown = !status->isHidden();
@@ -2486,12 +2486,47 @@ bool checkAgAntennaSelectionMode()
         model, QStringLiteral("port 1 auto=0 source=FLEX band=5 rxant=0 txant=0 tx=0"));
     tileOk = tileOk && tile->text() == QStringLiteral("FLEX")
         && tile->toolTip().contains(QStringLiteral("Band source detection is off"));
-    commands.clear();
-    tile->click();
-    tileOk = tileOk && commands.size() == 1
-        && commands[0].endsWith(QStringLiteral("|port set 1 auto=1 source=AUTO\r\n"));
+    // Clicking it opens the choice of sources; the pick is sent, unless keyed.
+    const auto pick = [&](const char* source) {
+        commands.clear();
+        tile->click();
+        auto* menu = applet.findChild<QMenu*>(QStringLiteral("agSourceMenu"));
+        auto* flex = menu ? menu->findChild<QAction*>(QStringLiteral("agSourceFLEX")) : nullptr;
+        auto* action = menu ? menu->findChild<QAction*>(QLatin1String(source)) : nullptr;
+        if (!flex || !flex->isChecked() || !action || menu->actions().size() != 5) {
+            return QString();
+        }
+        action->trigger();
+        delete menu;
+        return commands.isEmpty() ? QStringLiteral("none") : QString(commands.constLast()).section(QLatin1Char('|'), 1).trimmed();
+    };
+    tileOk = tileOk && pick("agSourceAUTO") == QStringLiteral("port set 1 auto=1 source=AUTO")
+        && pick("agSourceBCD") == QStringLiteral("port set 1 auto=0 source=BCD")
+        && pick("agSourceMANUAL") == QStringLiteral("port set 1 auto=0 source=MANUAL band=5");
+    AntennaGeniusModelTestAccess::processStatus(
+        model, QStringLiteral("port 1 auto=0 source=FLEX band=5 rxant=0 txant=0 tx=1"));
+    tileOk = tileOk && pick("agSourceBCD") == QStringLiteral("none");
+    // The band tile offers the bands only while the port is steered by hand.
+    auto* bandA = applet.findChild<QPushButton*>(QStringLiteral("agPort1Band"));
+    tileOk = tileOk && !bandA->isEnabled();
+    const auto pickBand = [&](const char* state) {
+        AntennaGeniusModelTestAccess::processStatus(model, QString::fromLatin1(state));
+        commands.clear();
+        bandA->click();
+        auto* menu = applet.findChild<QMenu*>(QStringLiteral("agBandMenu"));
+        auto* now = menu ? menu->findChild<QAction*>(QStringLiteral("agBand5")) : nullptr;
+        if (!now || !now->isChecked()) {
+            return QString();
+        }
+        menu->findChild<QAction*>(QStringLiteral("agBand0"))->trigger();
+        delete menu;
+        return commands.isEmpty() ? QStringLiteral("none") : QString(commands.constLast()).section(QLatin1Char('|'), 1).trimmed();
+    };
+    tileOk = tileOk && pickBand("port 1 auto=0 source=MANUAL band=5 rxant=0 txant=0 tx=0")
+            == QStringLiteral("port set 1 auto=0 source=MANUAL band=0")
+        && pickBand("port 1 auto=0 source=MANUAL band=5 rxant=0 txant=0 tx=1") == QStringLiteral("none");
     // Port A's band can be inferred from the radio; that explains no inhibit.
-    auto* bandB = applet.findChild<QWidget*>(QStringLiteral("agPortBHeader"))->findChild<QLabel*>();
+    auto* bandB = applet.findChild<QWidget*>(QStringLiteral("agPortBHeader"))->findChild<QPushButton*>(QStringLiteral("agPort2Band"));
     AntennaGeniusModelTestAccess::setPortAReportsNoBand(model, 5);
     AntennaGeniusModelTestAccess::processStatus(
         model, QStringLiteral("port 2 auto=1 source=MANUAL band=5 rxant=0 txant=0 tx=0 inhibit=1"));

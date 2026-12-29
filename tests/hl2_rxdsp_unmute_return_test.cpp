@@ -9,10 +9,12 @@
 // It compares that against the chain's plain latency: the same chain, never
 // muted, meeting the same signal for the first time. The first property is:
 //
-//   1. THE RETURN IS NO SLOWER THAN THE LATENCY. Nothing after the unmute is
-//      dropped; the band comes back on the same delay every receive sample
-//      always has. What #5498 timed as a dropout is that delay, seen from the
-//      unmute.
+//   1. THE RETURN IS THE LATENCY PLUS HALF THE FADE-IN. Nothing after the
+//      unmute is dropped; the band comes back on the same delay every receive
+//      sample always has, plus the time WdspUnmuteFade::kFadeSec's raised
+//      cosine takes to reach half level (50 ms), which keeps a strong carrier
+//      just outside the passband from bursting in band on the unmute. What
+//      #5498 timed as a dropout is that delay, seen from the unmute.
 //
 // So the only lever on the return is the latency itself, and the latency is
 // dominated by the RX bandpass: a linear-phase FIR of kRxFilterTaps delays by
@@ -20,8 +22,9 @@
 // (Hl2RxDsp::rxMinimumPhaseFor, a maintainer ruling on #5498), which is the
 // second property and the fix:
 //
-//   2. OUTSIDE CW THE RETURN IS SHORT -- measured ~44 ms with the AGC off,
-//      against ~128 ms on the same chain at linear phase.
+//   2. OUTSIDE CW THE RETURN IS SHORT -- measured ~98 ms with the AGC off
+//      (48 ms of latency plus the fade-in), against ~178 ms on the same chain
+//      at linear phase.
 //   3. CW KEEPS LINEAR PHASE -- the ruling, because minimum phase costs a
 //      narrow CW filter overshoot and ringing (#5578).
 //   4. THE PHASE FOLLOWS THE MODE on all three roads a mode reaches the
@@ -60,6 +63,9 @@ static constexpr int kFs = 48000;            // input rate == audio rate == DSP 
 static constexpr std::size_t kBlk = 1024;
 static constexpr double kToneHz = 1500.0;    // mid-passband for the 150-3000 Hz filter
 static constexpr double kToneAmp = 0.02;     // clear of the rail with the AGC off
+// The raised-cosine fade-in reaches half amplitude (-6 dB, what returnMs()
+// times) at half its length.
+static constexpr double kFadeHalfMs = WdspUnmuteFade::kFadeSec * 1000.0 / 2.0;
 
 // Hann-windowed one-bin DFT at kToneHz, 10 ms window stepped 1 ms: a matched
 // filter, so "the tone is back" cannot be confused with "something is back".
@@ -245,9 +251,9 @@ int main(int argc, char** argv)
     std::printf("      MEASURED: USB return after unmute %.1f ms; fresh-onset latency %.1f ms\n",
                 usbReturn, usbFresh);
     check(usbReturn > 0.0 && usbFresh > 0.0, "USB: the tone comes back and is measurable");
-    check(usbReturn <= usbFresh + 5.0,
-          "USB: the return is NO SLOWER than the chain's own latency -- nothing "
-          "after the unmute is lost (#5498)");
+    check(usbReturn <= usbFresh + kFadeHalfMs + 5.0,
+          "USB: the return is NO SLOWER than the chain's own latency plus half the "
+          "fade-in -- nothing after the unmute is lost (#5498)");
 
     // ---- 3: CW, same passband ---------------------------------------------
     double cwReturn = -1.0;
@@ -265,8 +271,9 @@ int main(int argc, char** argv)
     std::printf("      MEASURED: CWU return after unmute %.1f ms; fresh-onset latency %.1f ms\n",
                 cwReturn, cwFresh);
     check(cwReturn > 0.0, "CWU: the tone comes back and is measurable");
-    check(cwReturn <= cwFresh + 5.0,
-          "CWU: the return is no slower than the chain's own latency either");
+    check(cwReturn <= cwFresh + kFadeHalfMs + 5.0,
+          "CWU: the return is no slower than the chain's own latency plus half the "
+          "fade-in either");
     // CW keeps linear phase, and without a notch it runs
     // Hl2RxDsp::kRxShortFilterTaps (4096, #5578): (4096-1)/2 samples = 42.7 ms
     // of group delay that minimum phase removes outside CW. Allow generous
@@ -275,8 +282,9 @@ int main(int argc, char** argv)
     check(usbReturn > 0.0 && cwReturn - usbReturn > 30.0,
           "the fix: outside CW the band comes back >30 ms sooner than on the "
           "linear-phase chain CW keeps");
-    check(usbReturn > 0.0 && usbReturn < 80.0,
-          "the fix: the USB return is under 80 ms (was ~128 ms at linear phase)");
+    check(usbReturn > 0.0 && usbReturn < 80.0 + kFadeHalfMs,
+          "the fix: the USB return is under 80 ms plus half the fade-in (~178 ms at "
+          "linear phase)");
 
     // ---- 4a: a live setMode() moves the phase -----------------------------
     {

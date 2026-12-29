@@ -45,7 +45,6 @@ One or two untitled introductory paragraphs: what this is and why you'd use it.
 ## Setup
 ## Using <the feature>        (one or more task-oriented sections)
 ## Reference                   (tables of controls, settings, ranges, defaults)
-## Known issues
 ## Troubleshooting
 ## Making a change
 
@@ -71,12 +70,11 @@ Include the status fields and the matching `:::info[Status]` callout when suppor
 - **`applies_to`** lists the radio families the page covers: FlexRadio, Hermes-Lite 2, Networked Icom, ANAN-G2, RTL-SDR, KiwiSDR/Web-888, Demo. Use `["All radios"]` when it has no limits.
 - **`platforms`** is included only when something is platform-limited. For example, MNR is macOS only, and BNR is Linux and Windows.
 
-### Known issues vs Troubleshooting
+### Troubleshooting (and where open issues live)
 
-These are separate sections and must not be merged.
+Do **not** add `## Known issues` sections or track GitHub issue numbers inside documentation pages. Open bugs, limitations, and feature requests live in [GitHub Issues](https://github.com/aethersdr/AetherSDR/issues) — tracking them in Markdown docs drifts out of date as issues close.
 
-- **Known issues** lists unsolved problems and current limitations. **Every entry links its open GitHub issue** in this form: `Short description of the symptom ([#1234](https://github.com/aethersdr/AetherSDR/issues/1234)).` When the issue closes, the entry is deleted. Don't write dates or version numbers into an entry; the linked issue carries that history.
-- **Troubleshooting** covers problems that have a fix. Write each one as a `###` heading naming the **symptom** as the user experiences it, followed by the likely cause and numbered steps to fix it:
+- **Troubleshooting** covers problems that have a known workaround or fix. Write each one as a `###` heading naming the **symptom** as the user experiences it, followed by the likely cause and numbered steps to fix it:
 
 ```markdown
 ### No audio from the speaker

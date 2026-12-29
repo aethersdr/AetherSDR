@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PeripheralConnectionSource.h"
+
 #include <QList>
 #include <QSet>
 #include <QString>
@@ -10,6 +12,7 @@
 class QCheckBox;
 class QGridLayout;
 class QLabel;
+class QMenu;
 class QPushButton;
 
 namespace AetherSDR {
@@ -21,11 +24,12 @@ class AgPortButton;
 // Antenna Genius applet — controls a 4O3A Antenna Genius switch.
 //
 // Laid out like 4O3A's own utility:
-//  - a tile per port: its band source (click for AUTO), then its band
+//  - a tile per port: its band source (click to choose another), then its band
 //  - a row per antenna: [A] name [B]; in Split RX/TX each button is halved,
 //    RX on the left and TX on the right
 //  - a status line, only while there is something to report
-//  - Split RX/TX and the DIRECT / OFFLINE indicator
+//  - Split RX/TX
+// The connection light is in the title bar; AppletPanel wires it to the signals.
 // Connecting is done in Radio Setup → Peripherals.
 class AntennaGeniusApplet : public QWidget {
     Q_OBJECT
@@ -39,11 +43,20 @@ public:
     bool cycleAntennaFromShortcut(int portId);
     bool toggleAutoFromShortcut(int portId);
 
+    PeripheralConnectionSource::Source connectionSource() const { return m_source; }
+    // Offline because the connection failed or was lost, not by choice.
+    bool connectionLost() const;
+
+signals:
+    void connectionSourceChanged();
+    void deviceAnswered();   // one per answered ping
+
 private:
     struct PortUi {
         QWidget*     header{nullptr};
         QPushButton* autoButton{nullptr};
-        QLabel*      bandLabel{nullptr};
+        QPushButton* bandButton{nullptr};
+        QString      shownBand;
         QList<QWidget*>      cells;       // per antenna, holding its two buttons
         QList<AgPortButton*> rxButtons;   // RX and TX together unless split
         QList<AgPortButton*> txButtons;   // shown only in Split RX/TX
@@ -65,10 +78,15 @@ private:
     void refreshAntennaNames();
     void refreshRowVisibility();
     void applyAntennaSelectionMode();
+    void showSourceMenu(int portId);
+    void showBandMenu(int portId);
+    void closePortMenus();
+    QMenu* newPortMenu(QPushButton* button, const QString& objectName);
 
     AntennaGeniusModel* m_model{nullptr};
     bool m_updatingFromModel{false};
-    QSet<QString> m_seenSerials;   // devices discovered this session
+    PeripheralConnectionSource::Source m_source{PeripheralConnectionSource::Source::Offline};
+    QSet<QString> m_seenSerials;   // Antenna Geniuses present now
     QString m_initializationWarning;
     quint64 m_selectionRefusalGeneration{0};
 
@@ -76,7 +94,6 @@ private:
     QGridLayout* m_rows{nullptr};
     QList<AgAntennaLabel*> m_nameLabels;
     QLabel*    m_statusLabel{nullptr};
-    QLabel*    m_sourceLabel{nullptr};
     QCheckBox* m_splitRxTxCheck{nullptr};
 };
 

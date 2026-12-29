@@ -3,6 +3,7 @@
 #include "core/AudioEngine.h"
 #include "core/backends/RadioCapabilities.h"
 #include "AppletRailMetrics.h"
+#include "VuMeterSettings.h"
 
 #include <QWidget>
 #include <QMap>
@@ -29,6 +30,7 @@ namespace AetherSDR {
 class SliceModel;
 class RxApplet;
 class BandApplet;
+class SMeterSettingsDialog;
 class SMeterWidget;
 class CrossNeedleMeterApplet;
 class CrossNeedleMeterWidget;
@@ -69,6 +71,7 @@ class DaxApplet;
 class TciApplet;
 class DaxIqApplet;
 class AntennaGeniusApplet;
+class ContainerStatusLight;
 class ShackSwitchApplet;
 class GreenHeronApplet;
 class MeterApplet;
@@ -105,11 +108,12 @@ public:
     BandApplet*   bandApplet()    { return m_bandApplet; }
     SMeterWidget* sMeterWidget()  { return m_sMeter; }
     CrossNeedleMeterWidget* crossNeedleMeterWidget() const;
-    void setMeterTxValues(float forwardWatts, float swr);
-    void setStandardMeterTxValues(float forwardWatts, float swr);
+    // swrMeasured false: swr is a stand-in for one the source did not report.
+    void setMeterTxValues(float forwardWatts, float swr, bool swrMeasured = true);
+    void setStandardMeterTxValues(float forwardWatts, float swr, bool swrMeasured);
     void setStandardRadioMeterTxValues(float forwardWatts,
                                        float forwardWattsInstant,
-                                       float swr);
+                                       float swr, bool swrMeasured);
     void setCrossNeedleDirectionalValues(float forwardWatts,
                                          float reflectedWatts,
                                          float swr,
@@ -176,6 +180,11 @@ public:
     DaxIqApplet*    daxIqApplet()    { return m_daxIqApplet; }
     AntennaGeniusApplet* agApplet()  { return m_agApplet; }
     QPushButton* agSettingsButton()  { return m_agSettingsBtn; }
+    ContainerStatusLight* agStatusLight() { return m_agStatusLight; }
+    QPushButton* tgxlSettingsButton() { return m_tgxlSettingsBtn; }
+    ContainerStatusLight* tgxlStatusLight() { return m_tgxlStatusLight; }
+    QPushButton* ampSettingsButton() { return m_ampSettingsBtn; }
+    ContainerStatusLight* ampStatusLight() { return m_ampStatusLight; }
     ShackSwitchApplet*   ssApplet()  { return m_ssApplet; }
     // The GHE tile owns its own GreenHeronModel — see GreenHeronApplet.h for
     // why this one is not handed a model by MainWindow.
@@ -425,7 +434,7 @@ private:
     // workspace's open/closed choice is left alone.
     void setPresentationAvailable(const QString& id, bool available);
     void persistVuMeterSettings() const;
-    void showStandardMeterContextMenu(QWidget* source, const QPoint& position);
+    void openSMeterSettings();
     static const int kFavoriteCount = 5;
 
     ContainerManager* m_containerMgr{nullptr};
@@ -438,14 +447,13 @@ private:
     QPushButton*     m_vuBtn{nullptr};
     SMeterWidget*    m_sMeter{nullptr};
     CrossNeedleMeterApplet* m_crossNeedleApplet{nullptr};
-    int              m_vuTxSelect{0};
-    int              m_vuRxSelect{0};
-    bool             m_vuPeakHoldEnabled{false};
-    QString          m_vuPeakDecayRate{QStringLiteral("Medium")};
-    QString          m_vuFaceTheme{QStringLiteral("aether-default")};
+    VuMeterSettingsCodec::Snapshot m_vuSettings;
+    QPointer<SMeterSettingsDialog> m_sMeterSettings;
     RxApplet*    m_rxApplet{nullptr};
     BandApplet*  m_bandApplet{nullptr};
     TunerApplet* m_tunerApplet{nullptr};
+    QPushButton* m_tgxlSettingsBtn{nullptr};   // gear in the applet's title bar
+    ContainerStatusLight* m_tgxlStatusLight{nullptr};
     AmpApplet*   m_ampApplet{nullptr};
     DemoApplet*  m_demoApplet{nullptr};
     QPushButton* m_ampBtn{nullptr};
@@ -494,6 +502,9 @@ private:
     DaxIqApplet*   m_daxIqApplet{nullptr};
     AntennaGeniusApplet* m_agApplet{nullptr};
     QPushButton* m_agSettingsBtn{nullptr};   // gear in the applet's title bar
+    ContainerStatusLight* m_agStatusLight{nullptr};
+    QPushButton* m_ampSettingsBtn{nullptr};
+    ContainerStatusLight* m_ampStatusLight{nullptr};
     ShackSwitchApplet*   m_ssApplet{nullptr};
     GreenHeronApplet*    m_greenHeronApplet{nullptr};
     MeterApplet* m_meterApplet{nullptr};
