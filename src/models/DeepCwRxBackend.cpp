@@ -101,11 +101,17 @@ void DeepCwRxBackend::start()
         setStatus(tr("DeepCW ready"));
         return;
     }
+    if (m_canceled) {
+        m_canRetry = true;
+        setStatus(tr("Download canceled"));
+        return;
+    }
     prepare();
 }
 
 void DeepCwRxBackend::prepare()
 {
+    m_canceled = false;
     m_preparing = true;
     m_canRetry = false;
     m_detail.clear();
@@ -132,6 +138,7 @@ void DeepCwRxBackend::cancelPreparation()
     m_assets->cancel();
     m_preparing = false;
     m_canRetry = true;
+    m_canceled = true;
     setStatus(tr("Download canceled"));
 }
 
