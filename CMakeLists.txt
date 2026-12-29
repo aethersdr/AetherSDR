@@ -1896,9 +1896,14 @@ endif()
 # per-file --patch-from deltas (RFC #5304, docs/architecture/update-manifest.md)
 # on every platform alike. Symbols are hidden so this copy can never interpose
 # on the system libzstd the AppImage carries for Qt (AETHER_SHARED_CORE).
+# USE_SYSTEM_LIBZSTD finds the library through pkg-config, as SQLite does:
+# not every distro installs zstd's CMake package files. 1.4.0 is where the
+# advanced decompression calls UpdateStager uses became stable.
 if(USE_SYSTEM_LIBZSTD)
-    find_package(zstd REQUIRED)
-    add_library(aether_zstd ALIAS zstd::libzstd_shared)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(libzstd REQUIRED IMPORTED_TARGET GLOBAL libzstd>=1.4.0)
+    add_library(aether_zstd ALIAS PkgConfig::libzstd)
+    message(STATUS "System zstd ${libzstd_VERSION} via pkg-config")
 else()
     file(GLOB AETHER_ZSTD_SOURCES
         ${CMAKE_SOURCE_DIR}/third_party/zstd/lib/common/*.c
