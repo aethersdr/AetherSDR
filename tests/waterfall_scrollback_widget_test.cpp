@@ -218,7 +218,7 @@ void testKiwiOffWhileParked()
           Access::drawnRows(w), drawn);
 }
 
-// Advisor: the native <-> Kiwi switch parks streams the same way.
+// The native <-> Kiwi switch parks streams the same way.
 void testNativeKiwiNativeThenOff()
 {
     SpectrumWidget w;
@@ -233,30 +233,53 @@ void testNativeKiwiNativeThenOff()
           "native -> Kiwi -> native, Off keeps the rows on screen", after, before);
 }
 
-// Advisor: TX or fallback rows drawn into the parked Flex picture while Kiwi
-// shows must survive a redraw after the return, not be replaced by older rows.
-void testHiddenRowsSurviveRedraw()
+// TX or fallback rows drawn into the parked Flex picture while Kiwi shows
+// stay the newest rows after the return and a redraw, and are not rewindable.
+void hiddenRowsCase(const char* name, bool scrollbackOn, int flexRowsFirst,
+                    bool resizeWhileParked)
 {
     SpectrumWidget w;
     prepare(w);
-    inject(w, 600, false);
+    w.setWfScrollbackEnabled(scrollbackOn);
+    if (flexRowsFirst > 0) {
+        inject(w, flexRowsFirst, false);
+    }
     inject(w, 300, true);
+    if (resizeWhileParked) {
+        w.setSpectrumFrac(0.1f);
+        Access::settleResize(w);
+        settle();
+    }
     for (int i = 0; i < 20; ++i) {
         Access::pushHiddenNativeRow(w, 100);   // one column, unlike the injected rows
     }
     w.setKiwiSdrWaterfallActive(false);
+    settle();
     const QVector<int> before = Access::newestPeaks(w, 10);
-    w.setWfScrollbackEnabled(false);
+    w.setWfScrollbackEnabled(!scrollbackOn);
     const QVector<int> after = Access::newestPeaks(w, 10);
     const bool hiddenNewest = !before.isEmpty() && before.first() > 0
         && std::all_of(before.cbegin(), before.cend(),
                        [&before](int x) { return x == before.first(); });
-    check(hiddenNewest, "after the return, the newest rows are the ones drawn while hidden",
+    const QByteArray label(name);
+    check(hiddenNewest, (label + ": the newest rows are the ones drawn while hidden").constData(),
           before.value(9), before.value(0));
     check(hiddenNewest && after == before,
-          "rows drawn while hidden are still the newest after a redraw",
+          (label + ": they stay the newest after a redraw").constData(),
           after.value(0), before.value(0));
-    check(Access::maxOffset(w) == 0, "hidden rows are not rewindable", Access::maxOffset(w), 0);
+    check(Access::drawnRows(w) >= 20, (label + ": the rows drawn while hidden are on screen").constData(),
+          Access::drawnRows(w), 20);
+    w.setWfScrollbackEnabled(true);
+    check(Access::maxOffset(w) == 0, (label + ": hidden rows are not rewindable").constData(),
+          Access::maxOffset(w), 0);
+}
+
+void testHiddenRowsSurviveRedraw()
+{
+    hiddenRowsCase("hidden rows, Scrollback on", true, 600, false);
+    hiddenRowsCase("hidden rows, Scrollback off (16-bit)", false, 600, false);
+    hiddenRowsCase("hidden rows, Kiwi before any Flex row", true, 0, false);
+    hiddenRowsCase("hidden rows, resized while Kiwi shows", true, 600, true);
 }
 
 // rfoust 2: a waterfall shorter than the 3D surface keeps a whole surface
@@ -326,7 +349,7 @@ void testEnlargeAtShortLength()
           Access::maxOffset(w), std::max(0, reachable - big));
 }
 
-// Advisor: 3D rewind right after a Kiwi profile returns keeps a whole surface.
+// 3D rewind right after a Kiwi profile returns keeps a whole surface.
 void testKiwiReturn3DRewind()
 {
     SpectrumWidget w;
