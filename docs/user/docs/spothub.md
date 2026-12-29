@@ -153,7 +153,7 @@ Spots from the [FT8 receiver](./ft8-receiver.md) running on the radio, read over
 
 ### FreeDV (FreeDV Reporter)
 
-Connects to the FreeDV QSO Reporter (`qso.freedv.org`) and spots active FreeDV stations in real time. When it connects, the server replays every active station, so spots appear at once. Spots show the mode and grid square in the Comment column.
+Connects to the FreeDV QSO Reporter (`qso.freedv.org`) and spots active FreeDV stations in real time. When it connects, the server sends the stations already online. A spot appears when a station starts to transmit, or when another station reports hearing it. Spots show the mode and grid square in the Comment column.
 
 - **Spot Color** — default dark orange `#FF8C00`; lifetime 120 s
 - **Station Reporting** group:
