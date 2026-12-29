@@ -4552,6 +4552,7 @@ driven with `invoke displayWfScrollbackBtn click` and
 | `waterfallScrollbackEnabled` / `waterfallScrollbackMinutes` | The saved setting for this pan. |
 | `waterfallSampleBits` | `8` with scrollback on, `16` with it off. |
 | `waterfallHistorySpanMs` | Time between the newest and oldest kept rows. |
+| `waterfallHistoryRows` / `maxHistoryOffsetRows` | Rows kept, and how far rewind reaches. Both modes also keep enough rows to redraw the waterfall at any height, so the first can be larger: rewind reaches only rows inside the length, and after Scrollback turns on, only the rows on screen and newer ones. |
 | `waterfallValuePipeline` | `true` when the shader maps 16-bit rows. `false` with scrollback off means the CPU does. |
 | `waterfallValueFallbackReason` | Why the shader path is unavailable; empty otherwise. |
 

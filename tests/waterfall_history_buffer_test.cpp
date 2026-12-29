@@ -1,4 +1,5 @@
 #include "gui/WaterfallHistoryBuffer.h"
+#include "gui/WaterfallValue.h"
 
 #include <QDebug>
 
@@ -127,6 +128,59 @@ int main()
     history.reset();
     if (history.isConfigured() || history.writableRow(0) != nullptr) {
         return fail("reset did not clear the logical history shape");
+    }
+
+    // Scrollback switches (#8077) convert the kept rows of every stream, parked
+    // ones too, at the same slots: rows 595..599 and 0..4 of a 600-row ring.
+    namespace WV = AetherSDR::WaterfallValue;
+    WaterfallHistoryBuffer levels;
+    levels.configure(3, 600, WaterfallHistoryBuffer::Format::Level8);
+    for (const int row : {595, 599, 0, 4, 300}) {
+        quint8* r = levels.writableRow(row);
+        r[0] = 0;
+        r[1] = 128;
+        r[2] = static_cast<quint8>(row % 256);
+    }
+    int windowCalls = 0;
+    const auto window = [&windowCalls](int) {
+        ++windowCalls;
+        return WV::CodeWindow{};
+    };
+    const WaterfallHistoryBuffer values16 = WV::convertedHistory(
+        levels, WaterfallHistoryBuffer::Format::Value16, 595, 10, window);
+    if (values16.format() != WaterfallHistoryBuffer::Format::Value16
+        || values16.size() != levels.size() || windowCalls != 0) {
+        return fail("level rows did not become a 16-bit ring of the same shape");
+    }
+    for (const int row : {595, 599, 0, 4}) {
+        const quint16* v = values16.valueRow(row);
+        if (!v || v[0] != WV::kNoData || v[1] != WV::encodeLevel(128)
+            || v[2] != WV::encodeLevel(static_cast<quint8>(row % 256))) {
+            return fail("a kept level row did not become its codes at the same slot");
+        }
+    }
+    const quint16* outside = values16.valueRow(10);   // shares a chunk with 0..4
+    if (values16.valueRow(300) != nullptr
+        || (outside && outside[2] != WV::kNoData)) {
+        return fail("a row outside the kept rows was converted");
+    }
+
+    const WaterfallHistoryBuffer back = WV::convertedHistory(
+        values16, WaterfallHistoryBuffer::Format::Level8, 595, 10, window);
+    if (windowCalls != 10 || back.format() != WaterfallHistoryBuffer::Format::Level8) {
+        return fail("16-bit rows were not reduced with each row's window");
+    }
+    for (const int row : {595, 599, 0, 4}) {
+        const quint8* l = back.row(row);
+        if (!l || l[0] != 0 || l[1] != 128
+            || l[2] != static_cast<quint8>(row % 256)) {
+            return fail("level -> code -> level did not return the same level");
+        }
+    }
+    const WaterfallHistoryBuffer same = WV::convertedHistory(
+        levels, WaterfallHistoryBuffer::Format::Level8, 595, 10, window);
+    if (!same.row(300) || same.row(300)[2] != 300 % 256) {
+        return fail("a ring already in the target format was not kept whole");
     }
     return 0;
 }

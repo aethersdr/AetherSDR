@@ -1559,6 +1559,7 @@ private:
         QVector<qint64> historyTimestamps;
         int historyWriteRow{0};
         int historyRowCount{0};
+        int seekableRows{0};
         int historyOffsetRows{0};
         QVector<double> historyRowCenterMhz;
         QVector<double> historyRowBwMhz;
@@ -1609,7 +1610,6 @@ private:
                                           const QSize& historySize);
     void saveCurrentWaterfallStreamState();
     void restoreCurrentWaterfallStreamState();
-    void discardRetainedHistory(WaterfallStreamState& state);
     WaterfallStreamState& activeKiwiWaterfallState();
     const WaterfallStreamState* activeKiwiWaterfallStateConst() const;
     bool beginWaterfallStreamWrite(bool kiwiStream);
@@ -1688,10 +1688,18 @@ private:
     int minimumWaterfallHistoryRows() const;
     void trimWaterfallHistory();
     void keepNewestWaterfallHistoryRows(int keep);
-    void discardParkedWaterfallHistory();
+    void parkWaterfallHistory(WaterfallStreamState& state);
+    void parkAllWaterfallHistory();
+    void convertWaterfallHistory(WaterfallHistoryBuffer& primary,
+                                 WaterfallHistoryBuffer& supplemental,
+                                 QVector<WaterfallValue::RowScale>& scales,
+                                 int newestRow, int rowCount,
+                                 const WaterfallValue::Controls& controls) const;
     // Redraw the 16-bit rows after a black level, gain or range change.
     void refreshWaterfallValueLevels();
     WaterfallValue::Controls waterfallValueControls() const;
+    WaterfallValue::Controls waterfallValueControls(
+        const WaterfallStreamState& parked) const;
     WaterfallValue::CodeWindow waterfallValueWindow(
         const WaterfallValue::RowScale& scale) const;
     WaterfallValue::RowScale tileRowScale() const;
@@ -2211,6 +2219,9 @@ private:
     QVector<qint64> m_wfHistoryTimestamps;
     int    m_wfHistoryWriteRow{0};
     int    m_wfHistoryRowCount{0};
+    // The newest of the kept rows that rewind can reach. The rest are kept
+    // only to redraw the picture.
+    int    m_wfSeekableRows{0};
     int    m_wfHistoryOffsetRows{0};
     // Per-row frequency frame: each history row records the center/bandwidth it
     // was captured at (parallel to m_wfHistoryTimestamps). Pixel history is a

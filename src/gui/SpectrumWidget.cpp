@@ -5563,7 +5563,6 @@ void SpectrumWidget::setWfScrollbackMinutes(int minutes)
     m_wfScrollback.minutes = WaterfallScrollback::clampMinutes(minutes);
     saveWfScrollback();
     trimWaterfallHistory();
-    m_dss.trimHistory(m_wfHistoryRowCount);
     if (m_wfHistoryOffsetRows > maxWaterfallHistoryOffsetRows()) {
         // Paused on rows that no longer exist: rebuild clamps to the oldest.
         rebuildWaterfallViewport();
@@ -5579,11 +5578,10 @@ WaterfallHistoryBuffer::Format SpectrumWidget::waterfallHistoryFormat() const
 
 int SpectrumWidget::minimumWaterfallHistoryRows() const
 {
-    // With scrollback off the kept rows are sized for the whole widget, so
-    // dragging the divider up never uncovers an empty strip.
-    return m_wfScrollback.enabled
-        ? m_waterfall.height()
-        : WaterfallScrollback::liveRows(std::max(height(), m_waterfall.height()));
+    // Rows kept in both modes, sized for the whole widget, so a recolor or
+    // dragging the divider up never uncovers an empty strip. Rewind reaches
+    // only m_wfSeekableRows of them.
+    return WaterfallScrollback::liveRows(std::max(height(), m_waterfall.height()));
 }
 
 void SpectrumWidget::trimWaterfallHistory()
@@ -5591,15 +5589,24 @@ void SpectrumWidget::trimWaterfallHistory()
     if (!m_waterfallHistory.isConfigured() || m_wfHistoryRowCount <= 0) {
         return;
     }
-    const int keep = m_wfScrollback.enabled
-        ? WaterfallScrollback::rowsWithinLength(
-              m_wfHistoryRowCount, minimumWaterfallHistoryRows(),
-              m_wfScrollback.minutes,
-              [this](int age) {
-                  return m_wfHistoryTimestamps.value(historyRowIndexForAge(age));
-              })
-        : std::min(m_wfHistoryRowCount, minimumWaterfallHistoryRows());
-    keepNewestWaterfallHistoryRows(keep);
+    const auto timestampForAge = [this](int age) {
+        return m_wfHistoryTimestamps.value(historyRowIndexForAge(age));
+    };
+    if (m_wfScrollback.enabled) {
+        m_wfSeekableRows = std::min(
+            m_wfSeekableRows,
+            WaterfallScrollback::rowsWithinLength(
+                m_wfHistoryRowCount, m_waterfall.height(),
+                m_wfScrollback.minutes, timestampForAge));
+        keepNewestWaterfallHistoryRows(WaterfallScrollback::rowsWithinLength(
+            m_wfHistoryRowCount, minimumWaterfallHistoryRows(),
+            m_wfScrollback.minutes, timestampForAge));
+    } else {
+        m_wfSeekableRows = 0;
+        keepNewestWaterfallHistoryRows(
+            std::min(m_wfHistoryRowCount, minimumWaterfallHistoryRows()));
+    }
+    m_dss.trimHistory(m_wfHistoryRowCount);
 }
 
 void SpectrumWidget::keepNewestWaterfallHistoryRows(int keep)
@@ -5608,18 +5615,59 @@ void SpectrumWidget::keepNewestWaterfallHistoryRows(int keep)
         return;
     }
     m_wfHistoryRowCount = keep;
+    m_wfSeekableRows = std::min(m_wfSeekableRows, keep);
     m_waterfallHistory.releaseExpiredChunks(m_wfHistoryWriteRow, keep);
     m_waterfallSupplementalHistory.releaseExpiredChunks(m_wfHistoryWriteRow, keep);
 }
 
-void SpectrumWidget::discardParkedWaterfallHistory()
+void SpectrumWidget::parkWaterfallHistory(WaterfallStreamState& state)
 {
-    discardRetainedHistory(m_nativeWaterfallState);
-    discardRetainedHistory(m_kiwiWaterfallState);
+    // A parked stream keeps the rows that redraw its picture, so a recolor
+    // after it returns still has their samples. Rewind restarts from the rows
+    // on screen, and the 3D history from the surface (see the restore).
+    const int keep = std::min(state.historyRowCount, minimumWaterfallHistoryRows());
+    state.historyRowCount = keep;
+    state.waterfallHistory.releaseExpiredChunks(state.historyWriteRow, keep);
+    state.waterfallSupplementalHistory.releaseExpiredChunks(
+        state.historyWriteRow, keep);
+    state.seekableRows = std::min({state.seekableRows, keep,
+                                   std::max(0, state.waterfall.height())});
+    if (!state.live || state.historyOffsetRows != 0) {
+        state.visiblePaletteToken = 0;   // redraw the live rows on return
+    }
+    state.historyOffsetRows = 0;
+    state.rowsSinceRateChange = 0;
+    state.live = true;
+    if (!state.dss.isNull()) {
+        state.dss->setHistoryCapacityRows(0);
+    }
+}
+
+void SpectrumWidget::parkAllWaterfallHistory()
+{
+    parkWaterfallHistory(m_nativeWaterfallState);
+    parkWaterfallHistory(m_kiwiWaterfallState);
     for (auto it = m_kiwiProfileWaterfallStates.begin();
          it != m_kiwiProfileWaterfallStates.end(); ++it) {
-        discardRetainedHistory(it.value());
+        parkWaterfallHistory(it.value());
     }
+}
+
+void SpectrumWidget::convertWaterfallHistory(
+    WaterfallHistoryBuffer& primary, WaterfallHistoryBuffer& supplemental,
+    QVector<WaterfallValue::RowScale>& scales, int newestRow, int rowCount,
+    const WaterfallValue::Controls& controls) const
+{
+    const WaterfallHistoryBuffer::Format format = waterfallHistoryFormat();
+    const auto windowForRow = [&scales, &controls](int row) {
+        return WaterfallValue::codeWindow(scales.value(row), controls);
+    };
+    primary = WaterfallValue::convertedHistory(primary, format, newestRow,
+                                               rowCount, windowForRow);
+    supplemental = WaterfallValue::convertedHistory(
+        supplemental, format, newestRow, rowCount, windowForRow);
+    // A converted row's scale is the level it was drawn at.
+    scales.fill(WaterfallValue::RowScale{});
 }
 
 void SpectrumWidget::applyWfScrollbackEnabled(bool on)
@@ -5631,63 +5679,42 @@ void SpectrumWidget::applyWfScrollbackEnabled(bool on)
     if (!on) {
         setWaterfallLive(true);
     }
-    discardParkedWaterfallHistory();
     resetWfBlankerState();
     m_prevTileLevels.clear();
     m_wfVisibleValues.release();
     m_wfScrollback.enabled = on;
 
+    // Parked streams keep their redraw rows in the new format too, and redraw
+    // their picture from them when they return.
+    const auto convertParked = [this](WaterfallStreamState& state) {
+        parkWaterfallHistory(state);
+        convertWaterfallHistory(state.waterfallHistory,
+                                state.waterfallSupplementalHistory,
+                                state.historyRowScales, state.historyWriteRow,
+                                state.historyRowCount,
+                                waterfallValueControls(state));
+        state.visibleValues.release();
+        state.visiblePaletteToken = 0;
+    };
+    convertParked(m_nativeWaterfallState);
+    convertParked(m_kiwiWaterfallState);
+    for (auto it = m_kiwiProfileWaterfallStates.begin();
+         it != m_kiwiProfileWaterfallStates.end(); ++it) {
+        convertParked(it.value());
+    }
+
     if (m_waterfallHistory.isConfigured()) {
         // Convert the kept rows in place, at the same ring slots, so the
-        // per-row timestamps and frequency frames stay valid.
+        // per-row timestamps and frequency frames stay valid. Rewind starts
+        // from the rows on screen.
+        m_wfSeekableRows = m_wfHistoryRowCount;
         trimWaterfallHistory();
-        if (on) {
-            keepNewestWaterfallHistoryRows(WaterfallScrollback::rowsWhenTurnedOn(
-                m_wfHistoryRowCount, m_waterfall.height()));
-        }
-        const WaterfallHistoryBuffer source = std::move(m_waterfallHistory);
-        const WaterfallHistoryBuffer supplementalSource =
-            std::move(m_waterfallSupplementalHistory);
-        const int width = source.width();
-        const int capacity = source.capacityRows();
-        const WaterfallHistoryBuffer::Format format = waterfallHistoryFormat();
-        m_waterfallHistory.configure(width, capacity, format);
-        m_waterfallSupplementalHistory.configure(width, capacity, format);
-        for (int age = 0; age < m_wfHistoryRowCount; ++age) {
-            const int row = historyRowIndexForAge(age);
-            if (on) {
-                const WaterfallValue::CodeWindow window =
-                    waterfallValueWindow(m_wfHistoryRowScales.value(row));
-                const auto toLevels = [width, &window](quint8* dst,
-                                                       const quint16* src) {
-                    if (dst && src) {
-                        std::transform(src, src + width, dst,
-                                       [&window](quint16 code) {
-                                           return WaterfallValue::levelByte(
-                                               code, window);
-                                       });
-                    }
-                };
-                toLevels(m_waterfallHistory.writableRow(row),
-                         source.valueRow(row));
-                toLevels(m_waterfallSupplementalHistory.writableRow(row),
-                         supplementalSource.valueRow(row));
-            } else {
-                const auto toValues = [width](quint16* dst, const quint8* src) {
-                    if (dst && src) {
-                        std::transform(src, src + width, dst,
-                                       WaterfallValue::encodeLevel);
-                    }
-                };
-                toValues(m_waterfallHistory.writableValueRow(row),
-                         source.row(row));
-                toValues(m_waterfallSupplementalHistory.writableValueRow(row),
-                         supplementalSource.row(row));
-            }
-            if (row >= 0 && row < m_wfHistoryRowScales.size()) {
-                m_wfHistoryRowScales[row] = WaterfallValue::RowScale{};
-            }
-        }
+        m_wfSeekableRows = on ? WaterfallScrollback::rowsWhenTurnedOn(
+                                    m_wfHistoryRowCount, m_waterfall.height())
+                              : 0;
+        convertWaterfallHistory(m_waterfallHistory, m_waterfallSupplementalHistory,
+                                m_wfHistoryRowScales, m_wfHistoryWriteRow,
+                                m_wfHistoryRowCount, waterfallValueControls());
         ensureWaterfallHistory();
         if (on) {
             // 3D history restarts from the traces on the surface, so a rewind
@@ -5732,6 +5759,17 @@ WaterfallValue::Controls SpectrumWidget::waterfallValueControls() const
         m_kiwiSdrDisplayRangeValid && !m_kiwiSdrDisplayRangeAutoRange;
     controls.kiwiFloorDbm = m_kiwiSdrDisplayFloorDbm;
     controls.kiwiCeilDbm = m_kiwiSdrDisplayCeilDbm;
+    return controls;
+}
+
+WaterfallValue::Controls SpectrumWidget::waterfallValueControls(
+    const WaterfallStreamState& parked) const
+{
+    WaterfallValue::Controls controls = waterfallValueControls();
+    controls.kiwiManualRange =
+        parked.kiwiDisplayRangeValid && !parked.kiwiDisplayRangeAutoRange;
+    controls.kiwiFloorDbm = parked.kiwiDisplayFloorDbm;
+    controls.kiwiCeilDbm = parked.kiwiDisplayCeilDbm;
     return controls;
 }
 
@@ -5839,7 +5877,7 @@ int SpectrumWidget::maxWaterfallHistoryOffsetRows() const
     if (!m_wfScrollback.enabled) {
         return 0;
     }
-    return std::max(0, m_wfHistoryRowCount - m_waterfall.height());
+    return std::max(0, m_wfSeekableRows - m_waterfall.height());
 }
 
 int SpectrumWidget::historyRowIndexForAge(int ageRows) const
@@ -6081,6 +6119,7 @@ void SpectrumWidget::ensureWaterfallHistory()
             QVector<WaterfallValue::RowScale>(desiredSize.height());
         m_wfHistoryWriteRow = 0;
         m_wfHistoryRowCount = 0;
+        m_wfSeekableRows = 0;
         m_wfHistoryOffsetRows = 0;
         m_wfLive = true;
     }
@@ -6136,7 +6175,8 @@ void SpectrumWidget::appendDssHistoryRow(const QVector<float>& binsDbm,
                         stampFrame.centerMhz, stampFrame.bandwidthMhz,
                         dssHistoryFallbackDbm(), supplementalBinsDbm,
                         supplementalCenterMhz, supplementalBandwidthMhz, preserveInput);
-    m_dss.trimHistory(m_wfHistoryRowCount);
+    // Its waterfall row can land after it; trimWaterfallHistory() then trims both.
+    m_dss.trimHistory(m_wfHistoryRowCount + 1);
 }
 
 namespace {
@@ -6503,6 +6543,7 @@ void SpectrumWidget::appendHistoryRow(const quint8* intensityData,
     if (m_wfHistoryRowCount < h) {
         ++m_wfHistoryRowCount;
     }
+    m_wfSeekableRows = std::min(m_wfSeekableRows + 1, m_wfHistoryRowCount);
     if (m_wfRowsSinceRateChange < h) {
         ++m_wfRowsSinceRateChange;
     }
@@ -7606,6 +7647,7 @@ void SpectrumWidget::clearCurrentWaterfallRows()
     resetVisibleWaterfallFrequencyFrames(m_centerMhz, m_bandwidthMhz);
     m_wfHistoryWriteRow = 0;
     m_wfHistoryRowCount = 0;
+    m_wfSeekableRows = 0;
     m_wfHistoryOffsetRows = 0;
     m_waterfallPaletteRefreshPending = false;
     // Cleared rows carry no palette, so they are trivially current.
@@ -7763,6 +7805,7 @@ void SpectrumWidget::saveCurrentWaterfallStreamState()
     updated.historyTimestamps = std::move(m_wfHistoryTimestamps);
     updated.historyWriteRow = m_wfHistoryWriteRow;
     updated.historyRowCount = m_wfHistoryRowCount;
+    updated.seekableRows = m_wfSeekableRows;
     updated.historyOffsetRows = m_wfHistoryOffsetRows;
     updated.historyRowCenterMhz = std::move(m_wfHistoryRowCenterMhz);
     updated.historyRowBwMhz = std::move(m_wfHistoryRowBwMhz);
@@ -7804,26 +7847,6 @@ void SpectrumWidget::saveCurrentWaterfallStreamState()
 #endif
 
     state = std::move(updated);
-}
-
-void SpectrumWidget::discardRetainedHistory(WaterfallStreamState& state)
-{
-    state.waterfallHistory.reset();
-    state.waterfallSupplementalHistory.reset();
-    state.historyTimestamps.clear();
-    state.historyWriteRow = 0;
-    state.historyRowCount = 0;
-    state.historyOffsetRows = 0;
-    state.historyRowCenterMhz.clear();
-    state.historyRowBwMhz.clear();
-    state.historySupplementalCenterMhz.clear();
-    state.historySupplementalBwMhz.clear();
-    state.historyRowScales.clear();
-    state.rowsSinceRateChange = 0;
-    state.live = true;
-    if (!state.dss.isNull()) {
-        state.dss->setHistoryCapacityRows(0);
-    }
 }
 
 void SpectrumWidget::restoreCurrentWaterfallStreamState()
@@ -7910,6 +7933,7 @@ void SpectrumWidget::restoreCurrentWaterfallStreamState()
     m_wfHistoryTimestamps = std::move(restored.historyTimestamps);
     m_wfHistoryWriteRow = restored.historyWriteRow;
     m_wfHistoryRowCount = restored.historyRowCount;
+    m_wfSeekableRows = restored.seekableRows;
     m_wfHistoryOffsetRows = restored.historyOffsetRows;
     m_wfHistoryRowCenterMhz = std::move(restored.historyRowCenterMhz);
     m_wfHistoryRowBwMhz = std::move(restored.historyRowBwMhz);
@@ -7950,6 +7974,9 @@ void SpectrumWidget::restoreCurrentWaterfallStreamState()
 #endif
     if (m_waterfallWriteVisible) {
         ensureWaterfallHistory();
+        // A parked stream drops its 3D history; restart it from the surface.
+        m_dss.seedHistoryFromLive();
+        m_dss.trimHistory(m_wfHistoryRowCount);
     }
     // A parked stream keeps already-coloured RGB rows, so a Scheme or theme
     // change made while the other source was on screen never reached them.
@@ -10326,10 +10353,10 @@ void SpectrumWidget::setKiwiSdrWaterfallActive(bool active)
     // per-source viewport. Never carry its baseline or last-good capture
     // through a Flex/Kiwi source transition.
     resetWfBlankerState();
-    // Retained intensity/DSS scrollback follows the visible source. Keep the
-    // small live viewport/DSS rings in every cached state for an immediate
-    // toggle, but release all deep histories before choosing the new owner.
-    discardParkedWaterfallHistory();
+    // Retained intensity/DSS scrollback follows the visible source. Every
+    // cached state keeps its live viewport, DSS ring and redraw rows for an
+    // immediate toggle; the deep histories go before choosing the new owner.
+    parkAllWaterfallHistory();
     m_kiwiSdrWaterfallActive = active;
     m_noiseFloorReacquisition.cancel();
     m_noiseFloorScaleSettlingUntilMs = 0;
@@ -10415,7 +10442,7 @@ void SpectrumWidget::setKiwiSdrWaterfallProfile(const QString& profileId)
     if (m_kiwiSdrWaterfallActive) {
         commitFrequencyPreview();
         saveCurrentWaterfallStreamState();
-        discardParkedWaterfallHistory();
+        parkAllWaterfallHistory();
     }
     m_kiwiSdrWaterfallProfileId = normalized;
     if (m_kiwiSdrWaterfallActive) {
@@ -13751,7 +13778,7 @@ void SpectrumWidget::resizeEvent(QResizeEvent* ev)
     // Keep every size-dependent buffer at the last completed size while the
     // window is moving. QRhiWidget resizes its automatic render target while
     // render() presents new FFT and waterfall data from the last complete
-    // logical frame. Overlays, FFT columns, waterfall, and its 24,000-row
+    // logical frame. Overlays, FFT columns, waterfall, and its 30,000-row
     // compact history still coalesce to one commit.
     if (m_waterfall.isNull()) {
         applySettledResizeBuffers();

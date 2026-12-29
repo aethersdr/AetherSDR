@@ -8,7 +8,7 @@
 #include <algorithm>
 
 // Display > Scrollback: whether the waterfall keeps history, and for how long.
-// Pure logic, because SpectrumWidget links into no test.
+// Pure logic, so the default test build reaches it without the widget.
 
 namespace AetherSDR::WaterfallScrollback {
 
