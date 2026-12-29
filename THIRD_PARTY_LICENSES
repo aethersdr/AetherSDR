@@ -1068,3 +1068,16 @@ on first use of the DeepRTTY decoder from the e04/DeepRTTY repository at commit
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
+
+
+46. OpenSSL — TLS and cryptography libraries (macOS)
+-------------------------------------------------------------------------------
+scripts/setup/setup-macos-deps.sh builds OpenSSL 3.5.10 from upstream source.
+Both DMGs carry libssl.3.dylib and libcrypto.3.dylib in Contents/Frameworks
+for Qt's TLS plugin. The local installer also stages the pair when needed.
+The license ships as Contents/Resources/OpenSSL-LICENSE.txt.
+
+  Copyright: Copyright (c) 1998-2026 The OpenSSL Project Authors
+             Copyright (c) 1995-1998 Eric A. Young, Tim J. Hudson
+  License:   Apache-2.0
+  Source:    https://github.com/openssl/openssl/releases/tag/openssl-3.5.10

@@ -15,6 +15,8 @@ AetherSDR runs natively on macOS, with separate signed and notarized DMGs for Ap
 | **Panadapter rendering** | GPU (Metal) | CPU renderer, deliberately, because the GPU path misbehaves on older Metal/OpenGL hardware |
 | **Copy Assist (speech-to-text)** | Included, with Metal GPU acceleration | **Not included** in the DMG. Building from source on an Intel Mac still works. |
 
+Both DMGs include OpenSSL so AetherSDR can use TLS 1.3 for HTTPS connections when the server supports it. You don’t need to install OpenSSL separately.
+
 ## Setup
 
 ### Installing the DMG
