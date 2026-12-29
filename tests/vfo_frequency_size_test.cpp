@@ -215,6 +215,25 @@ private slots:
         QCOMPARE(left.stack()->height(), 30);
     }
 
+    // #3807: Enter on an untouched entry box must not tune back.
+    void openEntryFollowsTheSliceUntilEdited()
+    {
+        QWidget pan;
+        pan.resize(kPanWidth, 600);
+        Flag flag(&pan);
+        flag.slice->setFrequency(14.200);
+        pan.show();
+
+        flag.vfo->beginDirectEntry();
+        flag.slice->setFrequency(14.250);
+        QCOMPARE(flag.edit()->text(), QStringLiteral("14.250000"));
+        QCOMPARE(flag.edit()->selectedText(), flag.edit()->text());
+
+        QTest::keyClicks(flag.edit(), QStringLiteral("7.1"));
+        flag.slice->setFrequency(14.300);
+        QCOMPARE(flag.edit()->text(), QStringLiteral("7.1"));
+    }
+
     void sideButtonsFollowTheWiderFlag()
     {
         QWidget pan;
