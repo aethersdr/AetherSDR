@@ -177,7 +177,7 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
     addRow(tr("Maximum input:"), m_maxInputSpin);
     m_limitDriveCheck = new QCheckBox(tr("Limit drive to protect the amplifier input"), this);
     m_limitDriveCheck->setObjectName(QStringLiteral("passiveAmpLimitDrive"));
-    m_limitDriveCheck->setChecked(true);
+    m_limitDriveCheck->setChecked(false);
     m_limitDriveCheck->setAccessibleName(tr("Limit drive to protect the amplifier input"));
     m_limitDriveCheck->setAccessibleDescription(tr(
         "While the amplifier is in line, the radio's RF and tune power are held to the lower "

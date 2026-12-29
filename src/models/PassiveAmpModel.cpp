@@ -289,7 +289,7 @@ PassiveAmpConfig PassiveAmpConfig::fromJson(const QJsonObject& obj)
         }
     }
     c.inLine = obj.value(QStringLiteral("InLine")).toBool(true);
-    c.limitDrive = obj.value(QStringLiteral("LimitDrive")).toBool(true);
+    c.limitDrive = obj.value(QStringLiteral("LimitDrive")).toBool(false);
     // Settings without a radio stay unbound until the user ties them to one.
     const QJsonObject r = obj.value(QStringLiteral("Radio")).toObject();
     const QString radioId = r.value(QStringLiteral("RadioId")).toString();

@@ -77,7 +77,7 @@ struct PassiveAmpConfig {
     QMap<QString, double> bandNominalWatts;  // per-band override, band key -> W
     QStringList uncoveredBands;    // bands the amplifier does not cover
     bool inLine{true};             // false: bypassed
-    bool limitDrive{true};         // hold the radio's drive to driveLimitWatts()
+    bool limitDrive{false};        // hold the radio's drive to driveLimitWatts()
     PassiveAmpRadio radio;         // the radio it is set up for
 
     // Empty when the limits make sense; otherwise why no estimate is made.

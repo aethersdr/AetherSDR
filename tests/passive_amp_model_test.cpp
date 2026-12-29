@@ -53,6 +53,7 @@ PassiveAmpConfig referenceConfig()
     c.maxOutputWatts = 125.0;
     c.maxInputWatts = 5.0;
     c.defaultGain = {14.0, PassiveAmpGainSource::Datasheet, QDate()};
+    c.limitDrive = true;
     return c;
 }
 
@@ -948,9 +949,9 @@ void untiedSettingsDoNotCap()
 
 void limitDriveSetting()
 {
-    report("setting: Limit drive is on by default", PassiveAmpConfig{}.limitDrive);
-    report("setting: absent from old settings reads as on",
-           PassiveAmpConfig::fromJson(QJsonObject{{QStringLiteral("InLine"), true}}).limitDrive);
+    report("setting: Limit drive is off by default", !PassiveAmpConfig{}.limitDrive);
+    report("setting: absent from old settings reads as off",
+           !PassiveAmpConfig::fromJson(QJsonObject{{QStringLiteral("InLine"), true}}).limitDrive);
     PassiveAmpConfig c = referenceConfig();
     c.limitDrive = false;
     report("setting: off survives the JSON round trip",

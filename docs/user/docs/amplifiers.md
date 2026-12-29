@@ -597,9 +597,9 @@ The page has these fields:
 - **Maximum input**: the most drive the amplifier accepts. Drive above it is
   flagged in the applet, judged on the highest forward-power sample of the
   last second so that short SSB peaks count.
-- **Limit drive to protect the amplifier input**: on by default. While the
-  amplifier is in line, the radio's drive is held under a limit; see
-  [The drive limit](#the-drive-limit).
+- **Limit drive to protect the amplifier input**: off by default; tick it to
+  hold the radio's drive. While the amplifier is in line, the drive is then
+  held under a limit; see [The drive limit](#the-drive-limit).
 - **Gain**: the gain in dB on every covered band without a value of its own.
   A new entry reads **Not entered**: until you choose a preset or enter a
   gain, there is no estimate and the meters show the radio's own power.

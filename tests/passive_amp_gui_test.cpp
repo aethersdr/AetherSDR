@@ -846,6 +846,7 @@ void driveLimitUi()
     PassiveAmpConfig c;
     c.name = QStringLiteral("Test PA");
     c.defaultGain = {14.0, PassiveAmpGainSource::Datasheet, QDate()};
+    c.limitDrive = true;
     model.setConfig(c);
     model.setPresent(true);
     model.setTxFrequencyMhz(7.1);
@@ -865,9 +866,16 @@ void driveLimitUi()
     model.bindToConnectedRadio();
     model.setConnectedRadio({});
 
+    {
+        PassiveAmpModel fresh;
+        PassiveAmpSettingsWidget freshForm(&fresh, {});
+        report("form: Limit drive is unticked by default",
+               freshForm.limitDriveCheck() && !freshForm.limitDriveCheck()->isChecked()
+               && !fresh.config().limitDrive);
+    }
     PassiveAmpSettingsWidget form(&model, {});
     QCheckBox* limit = form.limitDriveCheck();
-    report("form: Limit drive is ticked by default",
+    report("form: Limit drive ticked shows ticked",
            limit && limit->isChecked()
            && limit->text() == QStringLiteral("Limit drive to protect the amplifier input")
            && !limit->accessibleDescription().isEmpty());
@@ -961,6 +969,7 @@ void driveLimitUi()
     PassiveAmpModel noGain;
     PassiveAmpConfig nc;
     nc.name = QStringLiteral("Test PA");
+    nc.limitDrive = true;
     noGain.setConfig(nc);
     noGain.setPresent(true);
     tieToHl2(noGain);
