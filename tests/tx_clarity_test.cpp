@@ -1,0 +1,733 @@
+// ClientClarity, the AetherTX clarity stage: it matches the offline prototype
+// sample for sample, at 8 kHz and at the 48 kHz output; the same bits whatever
+// the block size; its delay is the one it reports, for every shape of network;
+// no input takes it above the ceiling or leaves it non-finite; the audio path
+// does not allocate; reset gives a fresh stage's output; enabling, disabling
+// and new weights do not click; and a damaged weight file is refused.
+// Socket-free.
+//
+//   tx_clarity_test --parity <weights.bin> <reference.ref>
+//
+// compares any weights with a reference tools/clarity_weights.py wrote from
+// them, and prints the error.
+
+#include "CallbackAllocationProbe.h"
+#include "core/ClientClarity.h"
+#include "core/dsp/ClarityEngine.h"
+#include "core/dsp/SsbEnvelopeMeter.h"
+
+#include <QByteArray>
+#include <QCryptographicHash>
+#include <QFile>
+#include <QString>
+#include <QtEndian>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <string>
+#include <vector>
+
+using AetherSDR::ClarityEngine;
+using AetherSDR::ClarityModel;
+using AetherSDR::ClientClarity;
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kRate = 48000.0;
+int g_failed = 0;
+
+void report(const std::string& name, bool ok, const std::string& detail = {})
+{
+    std::printf("%s %-68s %s\n", ok ? "[ OK ]" : "[FAIL]", name.c_str(), detail.c_str());
+    if (!ok) {
+        ++g_failed;
+    }
+}
+
+std::string fmt(const char* format, double a, double b = 0.0)
+{
+    char buf[160];
+    std::snprintf(buf, sizeof buf, format, a, b);
+    return buf;
+}
+
+double db(double ratio)
+{
+    return 20.0 * std::log10(std::max(ratio, 1e-12));
+}
+
+QByteArray readFile(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+QByteArray fixture(const char* name)
+{
+    return readFile(QStringLiteral(CLARITY_FIXTURE_DIR "/") + QString::fromLatin1(name));
+}
+
+void putU32(QByteArray& bytes, int field, quint32 v)
+{
+    qToLittleEndian(v, bytes.data() + 48 + 4 * field);
+}
+
+void seal(QByteArray& bytes)
+{
+    const QByteArray digest =
+        QCryptographicHash::hash(QByteArrayView(bytes).sliced(48), QCryptographicHash::Sha256);
+    std::copy(digest.begin(), digest.end(), bytes.begin() + 16);
+}
+
+struct Shape {
+    int window{192};
+    int hop{64};
+    int bands{24};
+    int hidden{32};
+    int look{1};
+    int passes{3};
+    int rotatorStages{6};
+    float driveDb{10.0f};
+};
+
+// An untrained network of any shape, with the prototype's window, band and
+// filter formulas (near enough: only the fixture has to match it).
+QByteArray makeWeights(const Shape& s, float weightScale = 0.4f)
+{
+    std::vector<float> p;
+    for (int i = 0; i < s.window; ++i) {
+        p.push_back(static_cast<float>(
+            std::sqrt(0.5 - 0.5 * std::cos(2.0 * kPi * i / s.window))));
+    }
+    const int bins = s.window / 2 + 1;
+    std::vector<double> hat(static_cast<std::size_t>(bins * s.bands));
+    std::vector<double> sum(static_cast<std::size_t>(s.bands));
+    for (int k = 0; k < bins; ++k) {
+        const double at = std::clamp((k * 8000.0 / s.window - 150.0) / 2750.0, 0.0, 1.0)
+            * (s.bands - 1);
+        for (int b = 0; b < s.bands; ++b) {
+            const double v = std::max(0.0, 1.0 - std::fabs(at - b));
+            hat[static_cast<std::size_t>(k * s.bands + b)] = v;
+            sum[static_cast<std::size_t>(b)] += v;
+        }
+    }
+    for (double v : hat) {
+        p.push_back(static_cast<float>(v));
+    }
+    for (std::size_t i = 0; i < hat.size(); ++i) {
+        p.push_back(static_cast<float>(
+            hat[i] / std::max(sum[i % static_cast<std::size_t>(s.bands)], 1e-6)));
+    }
+    for (int b = 0; b < s.bands; ++b) {
+        p.push_back(static_cast<float>(8.0 * b / s.bands - 4.0));
+    }
+    constexpr int kTaps = 81;
+    const auto taps = [&p](double lo, double hi, double gain) {
+        std::vector<double> h(kTaps);
+        double dc = 0.0;
+        for (int i = 0; i < kTaps; ++i) {
+            const double t = i - kTaps / 2;
+            const double x = kPi * (hi - lo) * t / 8000.0;
+            h[static_cast<std::size_t>(i)] = (i == kTaps / 2 ? 1.0 : std::sin(x) / x)
+                * (0.54 + 0.46 * std::cos(2.0 * kPi * t / (kTaps - 1)));
+            dc += h[static_cast<std::size_t>(i)];
+        }
+        for (int i = 0; i < kTaps; ++i) {
+            const double phase = kPi * (lo + hi) * (i - kTaps / 2) / 8000.0;
+            p.push_back(static_cast<float>(gain * h[static_cast<std::size_t>(i)] / dc
+                                           * std::cos(phase)));
+            p.push_back(static_cast<float>(gain * h[static_cast<std::size_t>(i)] / dc
+                                           * std::sin(phase)));
+        }
+    };
+    taps(100.0, 2950.0, 2.0);
+    taps(200.0, 2850.0, 1.0);
+    const int learned = s.hidden * (2 * s.bands + 1) + s.hidden
+        + 2 * (3 * s.hidden * s.hidden + 3 * s.hidden) + (s.bands + 1) * (s.hidden + 1);
+    std::uint32_t rng = 1;
+    for (int i = 0; i < learned; ++i) {
+        rng = rng * 1664525u + 1013904223u;
+        p.push_back(weightScale * (static_cast<float>(rng >> 8) / 8388608.0f - 1.0f));
+    }
+
+    QByteArray bytes(128 + static_cast<qsizetype>(p.size()) * 4, '\0');
+    std::memcpy(bytes.data(), "AECLARTY", 8);
+    qToLittleEndian<quint32>(1, bytes.data() + 8);
+    qToLittleEndian<quint32>(128, bytes.data() + 12);
+    const std::array<int, 11> fields{1, 8000, s.window, s.hop, s.bands, s.hidden, s.look, s.passes,
+                                     s.rotatorStages, kTaps, kTaps};
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+        putU32(bytes, static_cast<int>(i), static_cast<quint32>(fields[i]));
+    }
+    const auto putFloat = [&bytes](qsizetype at, float v) {
+        quint32 bits = 0;
+        std::memcpy(&bits, &v, 4);
+        qToLittleEndian(bits, bytes.data() + at);
+    };
+    putFloat(48 + 4 * 11, 338.0f);
+    putFloat(48 + 4 * 12, s.driveDb);
+    for (std::size_t i = 0; i < p.size(); ++i) {
+        putFloat(128 + 4 * static_cast<qsizetype>(i), p[i]);
+    }
+    seal(bytes);
+    return bytes;
+}
+
+std::unique_ptr<ClientClarity> makeStage(const QByteArray& weights, float amount = 1.0f,
+                                         float outputDb = 0.0f)
+{
+    auto s = std::make_unique<ClientClarity>();
+    if (!s->loadWeights(weights, QStringLiteral("test"))) {
+        report("the test's own weights load", false);
+    }
+    s->setAmount(amount);
+    s->setOutputDb(outputDb);
+    s->prepare(kRate);
+    s->setEnabled(true);
+    return s;
+}
+
+// synthetic_voice() of tools/clarity_weights.py, constant for constant.
+std::vector<float> voice(std::size_t n)
+{
+    constexpr double a1[3] = {1.9760, 1.9525, 1.8860};
+    constexpr double a2[3] = {-0.9850, -0.9800, -0.9750};
+    constexpr double gain[3] = {0.020, 0.012, 0.010};
+    constexpr double level[5] = {1.0, 0.25, 0.0, 0.6, 1.5};
+    double st[3][2] = {};
+    std::size_t nextPulse = 2400;
+    std::size_t period = 380;
+    std::int64_t noise = 1;
+    std::vector<float> out(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        double x = 0.0;
+        if (i == nextPulse) {
+            x = level[(i / 7200) % 5];
+            period = 340 + (period * 7 + 13) % 90;
+            nextPulse = i + period;
+        }
+        if (i >= 2400) {
+            noise = (noise * 16807) % 2147483647;
+            x += 0.004 * (static_cast<double>(noise) / 2147483647.0 - 0.5);
+        }
+        double y = 0.0;
+        for (int k = 0; k < 3; ++k) {
+            const double v = x + a1[k] * st[k][0] + a2[k] * st[k][1];
+            st[k][1] = st[k][0];
+            st[k][0] = v;
+            y += gain[k] * v;
+        }
+        out[i] = static_cast<float>(y);
+    }
+    return out;
+}
+
+template <typename NextBlock>
+void runBlocks(ClientClarity& s, std::vector<float>& audio, NextBlock next)
+{
+    for (std::size_t at = 0; at < audio.size();) {
+        const std::size_t n = std::min<std::size_t>(next(), audio.size() - at);
+        s.process(audio.data() + at, static_cast<int>(n), 1);
+        at += n;
+    }
+}
+
+void run(ClientClarity& s, std::vector<float>& audio, std::size_t block = 480)
+{
+    runBlocks(s, audio, [block] { return block; });
+}
+
+double peakOf(const std::vector<float>& v)
+{
+    double p = 0.0;
+    for (float x : v) {
+        p = std::isfinite(x) ? std::max(p, std::fabs(static_cast<double>(x)))
+                             : std::numeric_limits<double>::infinity();
+    }
+    return p;
+}
+
+struct Error {
+    double worst{0.0};
+    double sum{0.0};
+    std::size_t count{0};
+    std::size_t worstAt{0};
+    void add(double got, double want)
+    {
+        const double e = std::fabs(got - want);
+        if (e > worst) {
+            worst = e;
+            worstAt = count;
+        }
+        sum += e * e;
+        ++count;
+    }
+    double rms() const { return std::sqrt(sum / static_cast<double>(std::max<std::size_t>(1, count))); }
+};
+
+struct Parity {
+    bool ran{false};
+    Error base;
+    Error output;
+};
+
+// Runs a reference's input through the engine (its 8 kHz signal against the
+// prototype's) and through the stage (its output against the prototype's,
+// up-sampled and limited). The reference's delays are all zero, so the same
+// numbers also prove the stage's reported delay.
+Parity compareWithReference(const QByteArray& weights, const QByteArray& ref)
+{
+    Parity result;
+    QString error;
+    const auto model = ClarityModel::parse(weights, &error);
+    if (!model || ref.size() < 28 || std::memcmp(ref.constData(), "AECLREF1", 8) != 0) {
+        return result;
+    }
+    const auto u32 = [&ref](qsizetype at) {
+        return static_cast<std::size_t>(qFromLittleEndian<quint32>(ref.constData() + at));
+    };
+    const auto f32 = [&ref](qsizetype at) {
+        const quint32 bits = qFromLittleEndian<quint32>(ref.constData() + at);
+        float v = 0.0f;
+        std::memcpy(&v, &bits, 4);
+        return v;
+    };
+    const std::size_t frames = u32(8), stored = u32(12), baseCount = u32(16), stride = u32(20);
+    const float amount = f32(24);
+    const std::size_t outCount = stride ? (frames + stride - 1) / stride : 0;
+    if (frames == 0 || stride == 0
+        || ref.size() != static_cast<qsizetype>(28 + 4 * (stored + 2 * baseCount + outCount))) {
+        return result;
+    }
+    std::vector<float> input = voice(frames);
+    qsizetype at = 28;
+    for (std::size_t i = 0; i < stored; ++i, at += 4) {
+        input[i] = f32(at);
+    }
+
+    // The prototype cuts its signal to the file's length after every filter,
+    // where a stream has the ringing before the start and past the end, so
+    // what a filter or a gain can reach from either end is left out.
+    const std::size_t baseEdge = static_cast<std::size_t>(model->window + model->lookahead * model->hop)
+        + static_cast<std::size_t>(model->passes) * (model->clipTapsRe.size() / 2);
+    const std::size_t outEdge = 6 * baseEdge + ClarityEngine::kResamplerTaps / 2
+        + ClarityEngine::kLimiterLookahead;
+    if (baseCount <= 2 * baseEdge || frames <= 2 * outEdge) {
+        return result;
+    }
+    ClarityEngine engine(model);
+    engine.setAmount(static_cast<double>(amount));
+    engine.setDriveDb(static_cast<double>(ClientClarity::driveFraction(amount)) * model->driveDb);
+    const std::size_t baseDelay = static_cast<std::size_t>(
+        (engine.latencyFrames() - ClarityEngine::kLimiterLookahead - ClarityEngine::kResamplerTaps / 2)
+        / ClarityEngine::kRatio);
+    for (std::size_t i = 0; i < 6 * (baseCount + baseDelay); ++i) {
+        engine.tick(i < frames ? static_cast<double>(input[i]) : 0.0);
+        if (i % 6 == 0 && i / 6 >= baseDelay) {
+            const std::size_t n = i / 6 - baseDelay;
+            if (n >= baseEdge && n < baseCount - baseEdge) {
+                const auto z = engine.baseband();
+                result.base.add(z.re, static_cast<double>(f32(at)));
+                result.base.add(z.im, static_cast<double>(f32(at + 4)));
+            }
+            at += 8;
+        }
+    }
+
+    auto stage = makeStage(weights, amount);
+    const auto latency = static_cast<std::size_t>(stage->latencyFrames());
+    input.resize(frames + latency, 0.0f);
+    run(*stage, input);
+    for (std::size_t i = 0; i < outCount; ++i, at += 4) {
+        const std::size_t n = i * stride;
+        if (n >= outEdge && n < frames - outEdge) {
+            result.output.add(static_cast<double>(input[n + latency]), static_cast<double>(f32(at)));
+        }
+    }
+    result.ran = true;
+    return result;
+}
+
+void testParity()
+{
+    // The reference is the prototype as it runs, in 32-bit floats. Its own
+    // rounding is 1e-6 to 1e-5 of full scale here (against the same code in 64
+    // bits), so 1e-4 (-80 dB) passes rounding on any compiler and fails any
+    // difference in the algorithm.
+    constexpr double kTolerance = 1.0e-4;
+    const Parity p = compareWithReference(fixture("small.bin"), fixture("small.ref"));
+    report("the fixture loads and runs", p.ran);
+    report("8 kHz signal equals the prototype's, sample for sample",
+           p.ran && p.base.worst < kTolerance, fmt("worst %.2e rms %.2e", p.base.worst, p.base.rms()));
+    report("48 kHz output equals the prototype's, at the reported delay",
+           p.ran && p.output.worst < kTolerance,
+           fmt("worst %.2e rms %.2e", p.output.worst, p.output.rms()));
+}
+
+void testBlockSizes()
+{
+    const QByteArray weights = fixture("small.bin");
+    const std::vector<float> input = voice(48000);
+    std::vector<float> want = input;
+    run(*makeStage(weights), want, 480);
+    for (std::size_t block : {std::size_t{1}, std::size_t{64}, std::size_t{1024}}) {
+        std::vector<float> got = input;
+        run(*makeStage(weights), got, block);
+        report("blocks of " + std::to_string(block) + " give the same bits as 480", got == want);
+    }
+    std::vector<float> got = input;
+    std::uint32_t rng = 7;
+    runBlocks(*makeStage(weights), got, [&rng] {
+        rng = rng * 1664525u + 1013904223u;
+        return 1 + (rng >> 8) % 1500;
+    });
+    report("random blocks give the same bits", got == want);
+
+    std::vector<float> stereo(input.size() * 2);
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        stereo[2 * i] = stereo[2 * i + 1] = input[i];
+    }
+    makeStage(weights)->process(stereo.data(), static_cast<int>(input.size()), 2);
+    bool same = true;
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        same = same && stereo[2 * i] == want[i] && stereo[2 * i + 1] == want[i];
+    }
+    report("stereo in one call gives the same bits on both channels", same);
+}
+
+void testLatency()
+{
+    // Amount 0 and no rotator: only linear-phase filters are left, so the
+    // output is the input, delayed.
+    std::vector<float> input(24000, 0.0f);
+    for (std::size_t i = 2400; i < 14400; ++i) {
+        const double t = static_cast<double>(i - 2400) / 12000.0;
+        const double phase = 2.0 * kPi * (600.0 * t * 0.25 + 0.5 * 1500.0 * t * t * 0.25);
+        input[i] = static_cast<float>(0.1 * std::pow(std::sin(kPi * t), 2.0) * std::sin(phase));
+    }
+    const Shape shapes[] = {{192, 64, 24, 32, 1, 3, 0}, {192, 64, 24, 32, 0, 1, 0},
+                            {128, 64, 16, 8, 2, 4, 0},  {256, 64, 32, 48, 1, 2, 0},
+                            {240, 80, 20, 24, 3, 3, 0}};
+    for (const Shape& s : shapes) {
+        auto stage = makeStage(makeWeights(s), 0.0f);
+        const int reported = stage->latencyFrames();
+        std::vector<float> out = input;
+        run(*stage, out);
+        int best = -1;
+        double bestSum = -1.0;
+        for (int lag = reported - 400; lag <= reported + 400; ++lag) {
+            double sum = 0.0;
+            for (std::size_t i = 2400; i < 14400; ++i) {
+                sum += static_cast<double>(input[i]) * out[i + static_cast<std::size_t>(lag)];
+            }
+            if (sum > bestSum) {
+                bestSum = sum;
+                best = lag;
+            }
+        }
+        Error e;
+        for (std::size_t i = 2400; i < 14400; ++i) {
+            e.add(out[i + static_cast<std::size_t>(reported)], input[i]);
+        }
+        report("W " + std::to_string(s.window) + " H " + std::to_string(s.hop) + " look "
+                   + std::to_string(s.look) + " passes " + std::to_string(s.passes)
+                   + ": the delay is the reported one",
+               best == reported, fmt("%.0f vs %.0f", best, reported));
+        report("  and amount 0 leaves the audio as it was", e.worst < 0.002,
+               fmt("worst error %.2e on 0.1", e.worst));
+    }
+}
+
+std::vector<float> hostile(int kind)
+{
+    std::vector<float> x(48000);
+    std::uint32_t rng = 5;
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        rng = rng * 1664525u + 1013904223u;
+        const float noise = static_cast<float>(rng >> 8) / 8388608.0f - 1.0f;
+        switch (kind) {
+        case 0: x[i] = noise; break;                                         // full-scale noise
+        case 1: x[i] = (i / 41) % 2 ? 1.0f : -1.0f; break;                   // full-scale square
+        case 2: x[i] = i % 4800 == 0 ? 1.0e30f : 0.0f; break;                // huge impulses
+        case 3: x[i] = (i / 4800) % 2 ? 1.0e6f * noise : 1.0e-4f * noise; break;
+        case 4: x[i] = 1.0f; break;                                          // DC
+        default:
+            x[i] = i % 7 == 0 ? std::numeric_limits<float>::quiet_NaN()
+                : i % 11 == 0 ? std::numeric_limits<float>::infinity()
+                : i % 13 == 0 ? -std::numeric_limits<float>::infinity()
+                              : noise;
+            break;
+        }
+    }
+    return x;
+}
+
+void testCeiling()
+{
+    const char* const names[] = {"noise", "square", "huge impulses", "level jumps", "DC", "NaN and Inf"};
+    const QByteArray weights[] = {fixture("small.bin"), makeWeights({}, 50.0f)};
+    for (int kind = 0; kind < 6; ++kind) {
+        double worst = -200.0;
+        double worstEnvelope = -200.0;
+        for (const QByteArray& w : weights) {
+            for (const auto& [amount, ceiling] :
+                 {std::pair{0.0f, 0.0f}, std::pair{0.5f, -1.0f}, std::pair{1.0f, -6.0f}}) {
+                auto s = makeStage(w, amount, ceiling);
+                std::vector<float> x = hostile(kind);
+                run(*s, x);
+                worst = std::max(worst, db(peakOf(x)) - static_cast<double>(ceiling));
+                worstEnvelope = std::max(
+                    worstEnvelope, static_cast<double>(s->takeEnvelopePeakDb() - ceiling));
+            }
+        }
+        report(std::string(names[kind]) + ": finite, and never above the ceiling",
+               worst <= 1e-4 && worstEnvelope <= 1e-4,
+               fmt("audio %+.4f dB, envelope %+.4f dB", worst, worstEnvelope));
+    }
+
+    // What a radio makes of the audio, by the measure client_cessb_test uses.
+    auto s = makeStage(fixture("small.bin"), 1.0f, -1.0f);
+    std::vector<float> x = voice(96000);
+    run(*s, x);
+    const auto r = AetherSDR::measureSsbEnvelope(x.data() + 9600, x.size() - 9600, kRate,
+                                                 {100.0, 2950.0}, AetherSDR::SsbFilterPhase::Linear);
+    report("the envelope a radio builds from it is at the ceiling",
+           db(r.envelopePeak) <= -1.0 + 0.25 && db(r.envelopePeak) > -2.0,
+           fmt("%.2f dBFS vs %.2f", db(r.envelopePeak), -1.0));
+}
+
+void testRecovery()
+{
+    // Non-finite samples count as silence: nothing they touch stays behind.
+    std::vector<float> clean = voice(48000);
+    std::vector<float> dirty = clean;
+    for (std::size_t i = 20000; i < 20600; ++i) {
+        clean[i] = 0.0f;
+        dirty[i] = i % 2 ? std::numeric_limits<float>::quiet_NaN()
+                         : std::numeric_limits<float>::infinity();
+    }
+    const QByteArray weights = fixture("small.bin");
+    run(*makeStage(weights), clean);
+    run(*makeStage(weights), dirty);
+    report("a burst of NaN and Inf leaves no trace", clean == dirty);
+
+    // Speech, then silence: exact zeros, and no subnormal number on the way.
+    const auto model = ClarityModel::parse(weights, nullptr);
+    if (!model) {
+        report("the fixture parses", false);
+        return;
+    }
+    ClarityEngine engine(model);
+    const std::vector<float> speech = voice(24000);
+    bool subnormal = false;
+    ClarityEngine::Sample last;
+    for (std::size_t i = 0; i < 5 * 48000; ++i) {
+        last = engine.tick(i < speech.size() ? static_cast<double>(speech[i]) : 0.0);
+        const auto z = engine.baseband();
+        subnormal = subnormal || std::fpclassify(z.re) == FP_SUBNORMAL
+            || std::fpclassify(z.im) == FP_SUBNORMAL;
+    }
+    report("silence after speech decays to zero without subnormals",
+           !subnormal && last.re == 0.0 && last.im == 0.0);
+}
+
+void testReset()
+{
+    const QByteArray weights = fixture("small.bin");
+    const std::vector<float> input = voice(36000);
+    std::vector<float> want = input;
+    run(*makeStage(weights), want);
+    auto s = makeStage(weights);
+    std::vector<float> other = hostile(0);
+    other.resize(20011);
+    run(*s, other);
+    s->reset();
+    std::vector<float> got = input;
+    run(*s, got);
+    report("after reset() the output is a fresh stage's, bit for bit", got == want);
+}
+
+double largestStep(const std::vector<float>& x, std::size_t from, std::size_t to)
+{
+    double step = 0.0;
+    for (std::size_t i = std::max<std::size_t>(from, 1); i < to; ++i) {
+        step = std::max(step, std::fabs(static_cast<double>(x[i]) - x[i - 1]));
+    }
+    return step;
+}
+
+void testSwitching()
+{
+    // A steady tone at amount 0 passes at its own level, so any step beyond the
+    // tone's own is a click.
+    const QByteArray a = makeWeights({192, 64, 24, 32, 1, 3, 0});
+    const QByteArray b = makeWeights({256, 64, 32, 16, 1, 2, 0});
+    std::vector<float> tone(96000);
+    for (std::size_t i = 0; i < tone.size(); ++i) {
+        tone[i] = static_cast<float>(0.5 * std::sin(2.0 * kPi * 1000.0 * i / kRate));
+    }
+    const double natural = largestStep(tone, 0, tone.size());
+    const int before = ClientClarity::liveEngineCount();
+    {
+        ClientClarity s;
+        s.loadWeights(a, QStringLiteral("a"));
+        s.setAmount(0.0f);
+        s.setOutputDb(0.0f);
+        s.prepare(kRate);
+        std::vector<float> x = tone;
+        for (std::size_t at = 0; at < x.size(); at += 480) {
+            if (at == 24000) {
+                s.setEnabled(true);
+            }
+            if (at == 48000) {
+                s.loadWeights(b, QStringLiteral("b"));
+            }
+            if (at == 72000) {
+                s.setEnabled(false);
+            }
+            s.process(x.data() + at, 480, 1);
+        }
+        const bool dryBefore = std::equal(x.begin(), x.begin() + 24000, tone.begin());
+        const bool dryAfter = std::equal(x.begin() + 72480, x.end(), tone.begin() + 72480);
+        report("off, it returns the audio untouched and undelayed", dryBefore && dryAfter);
+        report("enabling mid-stream does not click",
+               largestStep(x, 24000, 48000) < 1.1 * natural,
+               fmt("step %.4f, tone %.4f", largestStep(x, 24000, 48000), natural));
+        report("new weights do not click", largestStep(x, 48000, 72000) < 1.1 * natural,
+               fmt("step %.4f", largestStep(x, 48000, 72000)));
+        report("disabling does not click", largestStep(x, 72000, 73000) < 1.1 * natural,
+               fmt("step %.4f", largestStep(x, 72000, 73000)));
+        report("the reported delay follows the new weights",
+               s.latencyFrames() == makeStage(b)->latencyFrames());
+        s.collectRetiredEngines();
+        report("the replaced engine is freed", ClientClarity::liveEngineCount() == before + 1);
+    }
+    report("no engine outlives its stage", ClientClarity::liveEngineCount() == before);
+}
+
+void testAllocations()
+{
+    auto s = makeStage(fixture("small.bin"));
+    std::vector<float> x = voice(48000);
+    s->process(x.data(), 24000, 1);
+    s->loadWeights(makeWeights({}), QStringLiteral("other"));
+    callbackAllocations = 0;
+    inCallback = true;
+    s->process(x.data() + 24000, 12000, 1);
+    s->setAmount(0.3f);
+    s->reset();
+    s->process(x.data() + 36000, 6000, 1);
+    s->setEnabled(false);
+    s->process(x.data() + 42000, 6000, 1);
+    inCallback = false;
+    report("the audio path does not allocate", callbackAllocations == 0,
+           fmt("%.0f allocations", static_cast<double>(callbackAllocations)));
+}
+
+void testWeightFiles()
+{
+    const QByteArray good = fixture("small.bin");
+    ClientClarity s;
+    s.prepare(kRate);
+    s.setEnabled(true);
+    const auto refused = [&s](const QByteArray& bytes) {
+        return !s.loadWeights(bytes, QStringLiteral("damaged")) && !s.hasWeights();
+    };
+    report("a missing file is refused", !s.loadWeights(QStringLiteral("/nonexistent/clarity.bin")));
+    report("an empty or foreign file is refused",
+           refused({}) && refused(QByteArray(4096, 'x')));
+    report("a truncated file is refused", refused(good.first(good.size() - 4)));
+    QByteArray bad = good;
+    bad[bad.size() / 2] = static_cast<char>(bad[bad.size() / 2] ^ 1);
+    report("one flipped bit is refused", refused(bad));
+    bad = good;
+    qToLittleEndian<quint32>(2, bad.data() + 8);
+    report("another format version is refused", refused(bad));
+    for (const auto& [field, value] :
+         {std::pair{0, 2u}, std::pair{1, 16000u}, std::pair{2, 100u}, std::pair{3, 0u},
+          std::pair{4, 0xFFFFFFFFu}, std::pair{5, 13u}, std::pair{6, 99u}, std::pair{7, 0u},
+          std::pair{9, 80u}}) {
+        bad = good;
+        putU32(bad, field, value);
+        seal(bad);
+        report("field " + std::to_string(field) + " = " + std::to_string(value) + " is refused",
+               refused(bad));
+    }
+    bad = good;
+    qToLittleEndian<quint32>(0x7FC00000u, bad.data() + bad.size() - 4);
+    seal(bad);
+    report("a NaN weight is refused", refused(bad));
+
+    std::vector<float> x = voice(9600);
+    const std::vector<float> want = x;
+    run(s, x);
+    report("without weights the stage is bypassed and adds no delay",
+           x == want && s.latencyFrames() == 0);
+    report("good weights then load", s.loadWeights(good, QStringLiteral("good")) && s.hasWeights()
+                                         && s.latencyFrames() > 0);
+    const int latency = s.latencyFrames();
+    report("a refused file leaves the running weights in place",
+           !s.loadWeights(bad, QStringLiteral("damaged")) && s.hasWeights()
+               && s.latencyFrames() == latency);
+    s.prepare(44100.0);
+    x = want;
+    run(s, x);
+    report("another sample rate bypasses the stage", x == want && s.latencyFrames() == 0);
+}
+
+void testParameters()
+{
+    ClientClarity s;
+    report("ships off, amount 1, ceiling -1 dB",
+           !s.isEnabled() && s.amount() == 1.0f && s.outputDb() == -1.0f);
+    s.setAmount(7.0f);
+    s.setOutputDb(-40.0f);
+    report("amount and ceiling clamp", s.amount() == 1.0f && s.outputDb() == -12.0f);
+    s.setAmount(std::numeric_limits<float>::quiet_NaN());
+    report("a NaN amount becomes the default", s.amount() == 1.0f);
+    bool rising = true;
+    for (int i = 1; i <= 100; ++i) {
+        rising = rising && ClientClarity::driveFraction(i / 100.0f)
+                >= ClientClarity::driveFraction((i - 1) / 100.0f);
+    }
+    report("amount maps to drive: none at 0, the trained drive at 1, never falling",
+           ClientClarity::driveFraction(0.0f) == 0.0f && ClientClarity::driveFraction(1.0f) == 1.0f
+               && rising);
+}
+
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc == 4 && std::strcmp(argv[1], "--parity") == 0) {
+        const Parity p = compareWithReference(readFile(QString::fromLocal8Bit(argv[2])),
+                                              readFile(QString::fromLocal8Bit(argv[3])));
+        if (!p.ran) {
+            std::fprintf(stderr, "cannot use these files\n");
+            return 2;
+        }
+        std::printf("8 kHz signal: worst %.3e rms %.3e over %zu values, worst at %zu\n", p.base.worst,
+                    p.base.rms(), p.base.count, p.base.worstAt);
+        std::printf("48 kHz output: worst %.3e rms %.3e over %zu values, worst at %zu\n", p.output.worst,
+                    p.output.rms(), p.output.count, p.output.worstAt);
+        return p.base.worst < 1.0e-3 && p.output.worst < 1.0e-3 ? 0 : 1;
+    }
+    testParameters();
+    testWeightFiles();
+    testParity();
+    testBlockSizes();
+    testLatency();
+    testCeiling();
+    testRecovery();
+    testReset();
+    testSwitching();
+    testAllocations();
+    std::printf("%s: %d failed\n", g_failed ? "FAIL" : "PASS", g_failed);
+    return g_failed ? 1 : 0;
+}

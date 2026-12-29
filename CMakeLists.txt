@@ -1080,6 +1080,8 @@ set(CORE_SOURCES
     src/core/ClientPudu.cpp
     src/core/ClientPuduMonitor.cpp
     src/core/ClientReverb.cpp
+    src/core/ClientClarity.cpp  # network-steered clarity stage ahead of Final Output
+    src/core/dsp/ClarityEngine.cpp
     src/core/ClientPhaseRotator.cpp
     src/core/ClientFinalLimiter.cpp
     src/core/ClientTxTestTone.cpp
@@ -1349,6 +1351,11 @@ set(CORE_SOURCES
     src/core/aprs/AprsSettings.cpp
     src/core/aprs/AprsFillInDigipeater.cpp
 )
+# ClarityEngine runs on the TX audio thread every 8 ms. GCC's -O2 cost model
+# leaves its matrix and filter loops scalar, which doubles the time per hop;
+# -O3 reassociates nothing, so the output is the same.
+set_source_files_properties(src/core/dsp/ClarityEngine.cpp PROPERTIES COMPILE_OPTIONS
+    "$<$<AND:$<CXX_COMPILER_ID:GNU>,$<NOT:$<CONFIG:Debug>>>:-O3>")
 
 if(APPLE)
     list(APPEND CORE_SOURCES src/core/VirtualAudioBridge.cpp src/core/MacMicPermission.mm

@@ -6997,6 +6997,15 @@ add_executable(client_pudu_test
 target_include_directories(client_pudu_test PRIVATE src)
 add_test(NAME client_pudu_test COMMAND client_pudu_test)
 
+# ClientClarity against the offline prototype (tests/fixtures/clarity, written
+# by tools/clarity_weights.py), and its streaming, ceiling and file guards.
+add_executable(tx_clarity_test tests/tx_clarity_test.cpp)
+target_compile_definitions(tx_clarity_test PRIVATE
+    CLARITY_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/clarity")
+target_include_directories(tx_clarity_test PRIVATE src tests)
+target_link_libraries(tx_clarity_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_clarity_test COMMAND tx_clarity_test)
+
 add_executable(client_reverb_test
     tests/client_reverb_test.cpp
     src/core/ClientReverb.cpp
