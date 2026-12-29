@@ -27,6 +27,10 @@
 //       6 dB below the steady level, and readings resume within one second.
 //       The restart flushes WDSP's meter average to -400 dB; Hl2RxDsp
 //       withholds readings while it recovers.
+//   (e) unmute: the muted path feeds zeros, so an unmute meets the same
+//       empty filter without a channel restart. With the carrier 100 Hz below
+//       the edge, every block after an unmute stays at or below -80 dBc in USB
+//       and in CW (WdspUnmuteFade::kFadeSec fades the IQ in).
 //
 // AGC off, so output level is input level times a fixed gain and dBc needs no
 // AGC model. No noise, so the floor is the stopband (about -135 dBc here).
@@ -303,6 +307,35 @@ void meterTest(WdspChannel::Mode from, WdspChannel::Mode to, const char* name)
     check(!rig.meters.empty() && lowest >= steady - kMaxMeterDropDb, what.c_str());
 }
 
+// (e): the out-of-band carrier across a mute of `mutedBlocks` blocks.
+void unmuteTest(double reference, WdspChannel::Mode mode, const char* name)
+{
+    Hl2Rig rig(mode, kOutsideHz);
+    for (int b = 0; b < kSettleBlocks; ++b) {
+        rig.block();
+    }
+    rig.dsp.setAudioMuted(true);
+    for (int b = 0; b < 24; ++b) {   // about half a second, an over
+        rig.block();
+    }
+    rig.dsp.setAudioMuted(false);
+    double worst = 0.0;
+    int worstAt = -1;
+    for (int b = 0; b < kAfterBlocks; ++b) {
+        const double p = rig.block();
+        if (p > worst) {
+            worst = p;
+            worstAt = b;
+        }
+    }
+    std::printf("(e) %s unmute: worst %.1f dBc at block %d\n", name, dbc(worst, reference),
+                worstAt);
+    const std::string what = std::string("(e) ") + name
+        + ": a -30 dBFS carrier 100 Hz below the edge leaks at or below -80 dBc after "
+          "an unmute";
+    check(dbc(worst, reference) <= kMaxLeakDbc, what.c_str());
+}
+
 // Per-block peaks after `restart`, measured against the channel's own level
 // just before it.
 template <typename Restart>
@@ -357,6 +390,8 @@ int main(int argc, char** argv)
     restoreTest();
     meterTest(WdspChannel::Mode::Cwu, WdspChannel::Mode::Usb, "CW -> USB");
     meterTest(WdspChannel::Mode::Usb, WdspChannel::Mode::Cwu, "USB -> CW");
+    unmuteTest(reference, WdspChannel::Mode::Usb, "USB");
+    unmuteTest(reference, WdspChannel::Mode::Cwu, "CW");
     if (g_failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
