@@ -8297,7 +8297,7 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
         combo->setObjectName(objectName);
         combo->setAccessibleName("Cable source antenna or slice");
         combo->setAccessibleDescription(
-            "Antenna port or slice number this cable's source follows");
+            "Antenna port or slice letter this cable's source follows");
         return combo;
     };
     // Map source display name → protocol value
@@ -8754,8 +8754,10 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
         QSignalBlocker blocker(detail);
         detail->clear();
         if (proto == "ordinal_slice") {
-            for (int i = 0; i < m_model->maxSlices(); ++i)
-                detail->addItem(QString::number(i));
+            // The radio names slices by letter and refuses an index.
+            for (int i = 0; i < m_model->maxSlices(); ++i) {
+                detail->addItem(QString(QChar('A' + i)));
+            }
         } else {
             QStringList ports = m_model->knownAntennaTokens();
             if (proto == "tx_ant") {
@@ -8763,6 +8765,7 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
                 for (const SliceModel* slice : m_model->slices()) {
                     if (slice) { transmitPorts += slice->txAntennaList(); }
                 }
+                // Flex names its receive-only ports RX_A, RX_B, ...
                 ports.removeIf([&transmitPorts](const QString& port) {
                     return port.startsWith(QLatin1String("RX"), Qt::CaseInsensitive)
                         && !transmitPorts.contains(port);
@@ -9129,10 +9132,14 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
     });
 
     // ── Wire property edits → commands ──────────────────────────────────
+    // The radio accepts a source, port or slice without sending a status back
+    // (measured on a FLEX-8400, 4.3.19), so ask for one: the page then shows
+    // what the radio holds, also when it refuses the value.
     auto wireSourceCombos = [this, sendEditor, sourceToProto, refreshCableSourceDetail](
                                 int page, QComboBox* source, QComboBox* detail, QLabel* label) {
         connect(source, &QComboBox::currentTextChanged, this, [=](const QString& text) {
             sendEditor(page, UsbField::Source, sourceToProto(text));
+            m_model->requestUsbCableStatus();
             refreshCableSourceDetail(page, source, detail, label);
         });
         connect(detail, &QComboBox::currentTextChanged, this, [=](const QString& text) {
@@ -9141,6 +9148,7 @@ QWidget* RadioSetupDialog::buildUsbCablesTab()
             if (proto == "tx_ant")             { sendEditor(page, UsbField::SourceTxAntenna, text); }
             else if (proto == "rx_ant")        { sendEditor(page, UsbField::SourceRxAntenna, text); }
             else if (proto == "ordinal_slice") { sendEditor(page, UsbField::SourceSlice, text); }
+            m_model->requestUsbCableStatus();
         });
     };
     // CAT

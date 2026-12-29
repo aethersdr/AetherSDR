@@ -33,6 +33,8 @@ public:
     // A raw radio line through the real parser and the status ingress.
     static void line(RadioModel& radio, const QString& raw)
     { radio.deliverLineForTest(CommandParser::parseLine(raw)); }
+    // Lets session requests (subscriptions) reach the backend's session sink.
+    static void openSession(RadioModel& radio) { radio.m_sessionCommands = SessionCommandGuard::create(); }
     static void disconnected(RadioModel& radio) { radio.onDisconnected(); }
     static void serial(RadioModel& model, const QString& value) { model.m_lastInfo.serial = value; }
     static void replaceConnectionGeneration(RadioModel& radio) { ++radio.m_sessionGeneration; }
