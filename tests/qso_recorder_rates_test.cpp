@@ -4,6 +4,7 @@
 #include "core/AppSettings.h"
 #include "core/PcmFrame.h"
 #include "core/QsoRecorder.h"
+#include "core/QsoRecordingSettings.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -701,6 +702,46 @@ void concurrentDuplicateDelivery()
     recorder.stopRecording();
     verifyWav(readFile(path), 48000, 1024);
 }
+
+void processedTapSelection()
+{
+    check(QsoRecordingSettings::processedRx(), "processed recording is the default");
+    for (bool enabled : {true, false}) {
+        QsoRecordingSettings::setProcessedRx(enabled);
+        QTemporaryDir directory;
+        QsoRecorder recorder;
+        configure(recorder, directory.path());
+        bool available = true;
+        recorder.setProcessedRxAvailableProvider([&available] { return available; });
+        PcmProducer unprocessed;
+        PcmProducer processed;
+        check(unprocessed.start(PcmPurpose::Speaker, -1, {48000, PcmLayout::Stereo})
+                  && processed.start(PcmPurpose::Speaker, -1, {48000, PcmLayout::Stereo}),
+              "start both receive taps");
+        const auto feedBoth = [&](int frames) {
+            recorder.feedRxFrame(produce(unprocessed, stereo(frames, 0.5f, 0.0f)));
+            recorder.feedProcessedRxFrame(produce(processed, stereo(frames, 0.0f, 0.5f)));
+        };
+        feedBoth(1);
+        recorder.startRecording();
+        const QString path = recorder.recordingFilePath();
+        feedBoth(8);
+        available = false;
+        feedBoth(8);
+        available = true;
+        feedBoth(8);
+        recorder.stopRecording();
+        const QByteArray wav = readFile(path);
+        verifyWav(wav, 48000, 24);
+        verifyIsolatedSegment(wav, 0, 8, enabled ? 1 : 0,
+                              "recording starts on the selected receive tap");
+        verifyIsolatedSegment(wav, 8, 8, 0,
+                              "recording uses unprocessed audio while processing is unavailable");
+        verifyIsolatedSegment(wav, 16, 8, enabled ? 1 : 0,
+                              "recording returns to the selected receive tap");
+    }
+    QsoRecordingSettings::setProcessedRx(true);
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -726,6 +767,7 @@ int main(int argc, char** argv)
     revocationBeforeWriteAdmission();
     concurrentFeedAndStop();
     concurrentDuplicateDelivery();
+    processedTapSelection();
     std::printf("qso_recorder_rates_test: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

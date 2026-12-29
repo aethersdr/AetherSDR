@@ -497,7 +497,7 @@ foreach(_case IN ITEMS rateMatrix bandwidthAndMono negotiatedSpeakerOutput
         transitionsAndRejection queueBudgetsAndDeviceTransitions lineOutDrainCatchUp
         effects-bypass effects-EQ
         effects-NR2 effects-RN2 effects-NR4 effects-DFNR effects-MNR kiwiDeviceRateMatrix
-        processingStateReset legacyReplacementAndKiwiReset fixedProcessingDomains overflowPreservesDspHistory kiwiOverflowPreservesDspHistory revokedDelayReduction steadyOutputOverflowFade rawOverflowFade boundedNrTrim delayedOverflowBounded)
+        processingStateReset legacyReplacementAndKiwiReset fixedProcessingDomains overflowPreservesDspHistory kiwiOverflowPreservesDspHistory revokedDelayReduction steadyOutputOverflowFade rawOverflowFade boundedNrTrim delayedOverflowBounded recordingFeed recordingFeedDuringReceiveSync)
     add_test(NAME audio_engine_rates_${_case}_test
         COMMAND audio_engine_rates_test --case=${_case})
     set_tests_properties(audio_engine_rates_${_case}_test PROPERTIES TIMEOUT 120)
@@ -1854,6 +1854,13 @@ add_executable(wdsp_tx_meter_test tests/wdsp_tx_meter_test.cpp)
 target_link_libraries(wdsp_tx_meter_test PRIVATE aethercore)
 add_test(NAME wdsp_tx_meter_test COMMAND wdsp_tx_meter_test)
 
+# WdspChannel: nothing from before a stop plays after the restart (transmit
+# discard then key, a receive filter-length change, a stop then start on both
+# directions). AetherSDR WDSP patch 7's flush. Offline.
+add_executable(wdsp_channel_restart_remnant_test tests/wdsp_channel_restart_remnant_test.cpp)
+target_link_libraries(wdsp_channel_restart_remnant_test PRIVATE aethercore)
+add_test(NAME wdsp_channel_restart_remnant_test COMMAND wdsp_channel_restart_remnant_test)
+
 add_executable(wdsp_channel_test tests/wdsp_channel_test.cpp)
 target_link_libraries(wdsp_channel_test PRIVATE aethercore)
 add_test(NAME wdsp_channel_test COMMAND wdsp_channel_test)
@@ -2482,8 +2489,9 @@ target_include_directories(hl2_rxdsp_unmute_staleness_test PRIVATE src)
 target_link_libraries(hl2_rxdsp_unmute_staleness_test PRIVATE aethercore Qt6::Core)
 add_test(NAME hl2_rxdsp_unmute_staleness_test COMMAND hl2_rxdsp_unmute_staleness_test)
 
-# #5498: the band's return after an unkey is the RX chain's latency, not lost
-# audio, and outside CW the RX bandpass runs at minimum phase to shorten it.
+# #5498: the band's return after an unkey is the RX chain's latency plus the
+# unmute fade-in, not lost audio, and outside CW the RX bandpass runs at
+# minimum phase to shorten it.
 # A real Hl2RxDsp fed a tone that stays on the air across the mute; socket-free.
 add_executable(hl2_rxdsp_unmute_return_test tests/hl2_rxdsp_unmute_return_test.cpp)
 target_include_directories(hl2_rxdsp_unmute_return_test PRIVATE src)
@@ -2561,6 +2569,16 @@ target_include_directories(hl2_rxdsp_channel_nr_anf_test PRIVATE src)
 target_link_libraries(hl2_rxdsp_channel_nr_anf_test PRIVATE aethercore Qt6::Core)
 add_test(NAME hl2_rxdsp_channel_nr_anf_test COMMAND hl2_rxdsp_channel_nr_anf_test)
 
+# After an HL2 receive filter-length change (CW to USB), a strong carrier 100 Hz
+# below the passband stays at or below -80 dBc, the in-band onset is clean, the
+# next plain restart uses the configured turn-on ramp again, the S-meter
+# publishes no reading far below the steady level in either direction, and an
+# unmute keeps the same carrier at or below -80 dBc.
+add_executable(hl2_rxdsp_filter_change_leak_test tests/hl2_rxdsp_filter_change_leak_test.cpp)
+target_include_directories(hl2_rxdsp_filter_change_leak_test PRIVATE src)
+target_link_libraries(hl2_rxdsp_filter_change_leak_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_rxdsp_filter_change_leak_test COMMAND hl2_rxdsp_filter_change_leak_test)
+
 # The HL2 receive panel is mono (L == R) in every mode, including AM/SAM under
 # ANR or ANF, and stays so across a mode change and a rebuild.
 add_executable(hl2_rxdsp_panel_mono_test tests/hl2_rxdsp_panel_mono_test.cpp)
@@ -2574,6 +2592,13 @@ add_executable(anan_rxdsp_panel_mono_test tests/anan_rxdsp_panel_mono_test.cpp)
 target_include_directories(anan_rxdsp_panel_mono_test PRIVATE src)
 target_link_libraries(anan_rxdsp_panel_mono_test PRIVATE aethercore Qt6::Core)
 add_test(NAME anan_rxdsp_panel_mono_test COMMAND anan_rxdsp_panel_mono_test)
+
+# After an ANAN unmute, a -30 dBFS carrier 100 Hz below the passband stays at or
+# below -75 dBc (WdspUnmuteFade), and an in-band signal returns cleanly. Offline.
+add_executable(anan_rxdsp_unmute_leak_test tests/anan_rxdsp_unmute_leak_test.cpp)
+target_include_directories(anan_rxdsp_unmute_leak_test PRIVATE src)
+target_link_libraries(anan_rxdsp_unmute_leak_test PRIVATE aethercore Qt6::Core)
+add_test(NAME anan_rxdsp_unmute_leak_test COMMAND anan_rxdsp_unmute_leak_test)
 
 add_executable(hl2_rxdsp_squelch_audio_test tests/hl2_rxdsp_squelch_audio_test.cpp)
 target_include_directories(hl2_rxdsp_squelch_audio_test PRIVATE src)
@@ -6359,24 +6384,28 @@ add_test(NAME biquad_test COMMAND biquad_test)
 # Socket/device-free tests of the real optional wrappers. The local C API
 # substitutes only apply half-gain and expose sample counts; these tests do
 # not load a downloaded model, SDK pack or GPU and do not claim inference.
-add_library(nr_test_nvafx_api SHARED tests/nr_test_nvafx_api.cpp)
-set_target_properties(nr_test_nvafx_api PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
-add_executable(nr_rate_domain_test
-    tests/nr_rate_domain_test.cpp
-    tests/nr_test_df_api.cpp
-    src/core/DeepFilterFilter.cpp
-    src/core/NvidiaAfxFilter.cpp
-    src/core/Resampler.cpp
-)
-target_compile_definitions(nr_rate_domain_test PRIVATE HAVE_DFNR HAVE_NVIDIA_AFX)
-target_include_directories(nr_rate_domain_test PRIVATE
-    src third_party/deepfilter/include third_party/r8brain)
-target_link_libraries(nr_rate_domain_test PRIVATE Qt6::Core ${CMAKE_DL_LIBS})
-set_target_properties(nr_rate_domain_test PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/nr-rate-domain-tests")
-add_dependencies(nr_rate_domain_test nr_test_nvafx_api)
-add_test(NAME nr_rate_domain_test
-    COMMAND nr_rate_domain_test $<TARGET_FILE:nr_test_nvafx_api>)
+# Needs only the DeepFilterNet header: nr_test_df_api.cpp stands in for the
+# library, so this also runs when ENABLE_DFNR is OFF. Source packages may omit it.
+if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/deepfilter/include/deep_filter.h")
+    add_library(nr_test_nvafx_api SHARED tests/nr_test_nvafx_api.cpp)
+    set_target_properties(nr_test_nvafx_api PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    add_executable(nr_rate_domain_test
+        tests/nr_rate_domain_test.cpp
+        tests/nr_test_df_api.cpp
+        src/core/DeepFilterFilter.cpp
+        src/core/NvidiaAfxFilter.cpp
+        src/core/Resampler.cpp
+    )
+    target_compile_definitions(nr_rate_domain_test PRIVATE HAVE_DFNR HAVE_NVIDIA_AFX)
+    target_include_directories(nr_rate_domain_test PRIVATE
+        src third_party/deepfilter/include third_party/r8brain)
+    target_link_libraries(nr_rate_domain_test PRIVATE Qt6::Core ${CMAKE_DL_LIBS})
+    set_target_properties(nr_rate_domain_test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/nr-rate-domain-tests")
+    add_dependencies(nr_rate_domain_test nr_test_nvafx_api)
+    add_test(NAME nr_rate_domain_test
+        COMMAND nr_rate_domain_test $<TARGET_FILE:nr_test_nvafx_api>)
+endif()
 
 if(ENABLE_SPECBLEACH)
     add_executable(specbleach_rate_domain_test
@@ -8911,6 +8940,14 @@ target_compile_definitions(cty_dat_parser_test PRIVATE
     AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(cty_dat_parser_test PRIVATE aethercore Qt6::Core)
 add_test(NAME cty_dat_parser_test COMMAND cty_dat_parser_test)
+
+# RFC #8044: what a log has worked before, and the ADIF fields that takes.
+add_executable(worked_before_test tests/worked_before_test.cpp)
+target_include_directories(worked_before_test PRIVATE src)
+target_compile_definitions(worked_before_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(worked_before_test PRIVATE aethercore Qt6::Core)
+add_test(NAME worked_before_test COMMAND worked_before_test)
 
 add_executable(shortcut_manager_test
     tests/shortcut_manager_test.cpp

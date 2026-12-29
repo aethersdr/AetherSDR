@@ -7181,8 +7181,7 @@ void MainWindow::updatePassiveAmpMeterQualifier()
     }
     TxPowerQualifier qualifier = TxPowerQualifier::None;
     if (sharedTxMeterSelection().source == SharedTxMeterSource::PassiveAmplifier) {
-        qualifier = m_passiveAmpModel.estimate().measured ? TxPowerQualifier::Measured
-                                                          : TxPowerQualifier::Estimated;
+        qualifier = TxPowerQualifier::Estimated;
     }
     m_appletPanel->setMeterTxPowerQualifier(qualifier);
 }
@@ -8754,6 +8753,12 @@ void MainWindow::wireMeters()
     }
 
     auto* kat = m_appletPanel->kat500Applet();
+    // The station switch guard includes local TX and the interlock tail.
+    // A second Multi-Flex client can hold the radio while this client receives.
+    m_kat500Model.setFollowPermit([radio = QPointer<RadioModel>(&m_radioModel)] {
+        return radio && radio->isConnected() && radio->backendCanTransmit() && radio->txSlice()
+            && !radio->isRadioTransmitting() && !radio->stationAntennaSwitchBlocked();
+    });
     kat->setModel(&m_kat500Model);
     connect(kat, &Kat500Applet::preTuneRequested, this, [this] {
         if (!m_kat500PreTuneDialog) {

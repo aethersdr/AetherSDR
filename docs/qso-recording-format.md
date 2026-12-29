@@ -127,7 +127,10 @@ The recorder receives typed RX from the existing normalized `rxDemodAudioReady`
 subscriber, while CW/RTTY stay on their existing compatibility routes until A5.
 Metadata observation and capture admission are separate: a stopped recorder can
 remember a current RX format without recording or replaying that observed block.
-No speaker-output tap or second producer feed is introduced.
+When processed recording is on, the audio engine is running and Receive Sync is
+not delaying the main receiver, RX comes instead
+from `rxRecordingPcmReady`, taken after client noise reduction and the AetherRX
+chain and before resampling, boost, trim and pan.
 Typed RX therefore still observes metadata under the recorder lock while
 stopped; the inactive fast path for fixed24 voice/CW must not be copied onto
 typed ingress. Invalid fixed24 alignment or oversized blocks are rejected

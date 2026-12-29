@@ -105,7 +105,6 @@ struct PassiveAmpEstimate {
     bool available{false};
     QString unavailableReason;     // set when !available
     double watts{0.0};             // output, capped at maxOutputWatts when estimated
-    bool measured{false};          // watts is a fresh measurement, not an estimate
     PassiveAmpGain gain;           // the gain the estimate used
     bool saturated{false};         // uncapped estimate exceeded maxOutputWatts
     bool overNominal{false};
@@ -143,14 +142,12 @@ QString passiveAmpNotTiedReason();
 // Why there is no estimate on a TX output the radio does not meter.
 QString passiveAmpUnmeteredReason(const QString& output);
 
-// `measuredWatts`, when given, is a fresh measurement of the output and wins
-// over the estimate. `peakDriveWatts`, when given, is the highest recent raw
+// `peakDriveWatts`, when given, is the highest recent raw
 // forward sample: the input-above-maximum and saturated flags use it, the
 // output figure does not.
 PassiveAmpEstimate estimatePassiveAmpOutput(const PassiveAmpConfig& config,
                                             const QString& band,
                                             double radioForwardWatts,
-                                            std::optional<double> measuredWatts = std::nullopt,
                                             std::optional<double> peakDriveWatts = std::nullopt);
 
 // A preset is data (resources/passiveamp/presets.json), not code: one entry
@@ -231,16 +228,9 @@ public:
     double radioSwr() const { return m_radioSwr; }
     bool radioSwrValid() const { return m_radioSwrValid; }
 
-    // A measurement of the amplifier's output from an instrument that can see
-    // it. It wins over the estimate for kMeasuredFreshMs after each sample.
-    // Nothing feeds it yet.
-    void setMeasuredOutput(double watts);
-    void clearMeasuredOutput();
-    static constexpr qint64 kMeasuredFreshMs = 1500;
-
     PassiveAmpEstimate estimate() const;
     // The output for one raw forward sample, for a consumer that does its own
-    // ballistics; a fresh measurement still wins. 0 when there is no estimate.
+    // ballistics. 0 when there is no estimate.
     double outputWattsForDrive(double radioForwardWatts) const;
     // True when the shared TX meters should show this amplifier's output.
     bool estimating() const;
@@ -294,7 +284,6 @@ signals:
     void driveCeilingChanged();
 
 private:
-    std::optional<double> freshMeasurement() const;
     void emitStateIfChanged(bool wasEstimating);
     void bindIfUnbound();
     void updateDriveCeiling();
@@ -312,8 +301,6 @@ private:
     double m_radioWatts{0.0};
     double m_radioSwr{1.0};
     bool m_radioSwrValid{false};
-    std::optional<double> m_measuredWatts;
-    QElapsedTimer m_measuredStamp;
     PassiveAmpRadio m_connectedRadio;
     bool m_txOutputMetered{true};
     QString m_unmeteredOutput;

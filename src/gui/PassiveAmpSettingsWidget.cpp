@@ -166,7 +166,7 @@ PassiveAmpSettingsWidget::PassiveAmpSettingsWidget(PassiveAmpModel* model,
     addRow(tr("Name:"), m_nameEdit);
 
     m_nominalSpin = makeSpin(this, 1, 10000, 5, 0, tr(" W"), QStringLiteral("passiveAmpNominal"),
-        tr("Nominal output"), tr("The amplifier's rated output. Sets the TX meter scale."));
+        tr("Nominal output"), tr("The amplifier's rated output. The TX meter scale turns red from here."));
     addRow(tr("Nominal output:"), m_nominalSpin);
     m_maxOutputSpin = makeSpin(this, 1, 10000, 5, 0, tr(" W"), QStringLiteral("passiveAmpMaxOutput"),
         tr("Maximum output"), tr("Where the amplifier saturates. The estimate never exceeds it."));

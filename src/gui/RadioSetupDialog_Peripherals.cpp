@@ -3406,7 +3406,9 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
                 return PeripheralSettings::deviceInt(ui.settingsGroup, "Enabled", 0) != 0;
             }
             if (ui.kind == PeripheralDeviceUi::Kind::PassiveAmp) {
-                return !PeripheralSettings::deviceObject(ui.settingsGroup).isEmpty();
+                // Listed only from the visible list, which is also what makes
+                // PassiveAmpModel present: saved settings alone add no estimate.
+                return false;
             }
             return !PeripheralSettings::deviceString(ui.settingsGroup, "ManualIp").isEmpty()
                 || !PeripheralSettings::deviceString(ui.settingsGroup, "SerialPort").isEmpty();

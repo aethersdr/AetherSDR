@@ -737,6 +737,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/QsoRecordingSettings.h": {
+  "tag": "ui-support",
+  "note": "Client-side persistence for the QSO recorder's processed-RX choice (one nested AppSettings object, Principle V); no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/RADEEngine.h": {
   "tag": "universal",
   "note": "Engine-side RADE/FreeDV digital-voice codec (PCM in/out, EOO, sync/SNR); DAX mentions are just audio plumbing",

@@ -115,6 +115,7 @@ option(USE_SYSTEM_LIBMOSQUITTO "Use system libmosquitto" OFF)
 option(USE_SYSTEM_RTMIDI       "Use system RtMidi"       OFF)
 option(USE_SYSTEM_LIBWHISPER   "Use system libwhisper"   OFF)
 option(USE_SYSTEM_SQLITE       "Use system sqlite3"      OFF)
+option(USE_SYSTEM_LIBZSTD      "Use system libzstd"      OFF)
 
 # Build features options
 
@@ -1303,6 +1304,7 @@ set(CORE_SOURCES
     src/core/CtyDatParser.cpp
     src/core/AdifParser.cpp
     src/core/DxccWorkedStatus.cpp
+    src/core/WorkedBefore.cpp
     src/core/DxccColorProvider.cpp
     src/core/SleepInhibitor.cpp
     src/core/LocalMemoryBank.cpp
@@ -1914,20 +1916,30 @@ endif()
 # per-file --patch-from deltas (RFC #5304, docs/architecture/update-manifest.md)
 # on every platform alike. Symbols are hidden so this copy can never interpose
 # on the system libzstd the AppImage carries for Qt (AETHER_SHARED_CORE).
-file(GLOB AETHER_ZSTD_SOURCES
-    ${CMAKE_SOURCE_DIR}/third_party/zstd/lib/common/*.c
-    ${CMAKE_SOURCE_DIR}/third_party/zstd/lib/decompress/*.c)
-add_library(aether_zstd STATIC ${AETHER_ZSTD_SOURCES})
-target_include_directories(aether_zstd PUBLIC ${CMAKE_SOURCE_DIR}/third_party/zstd/lib)
-target_compile_definitions(aether_zstd
-    PUBLIC ZSTDLIB_VISIBLE= ZSTDLIB_HIDDEN= ZSTDERRORLIB_VISIBLE= ZSTDERRORLIB_HIDDEN=
-    PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_LEGACY_SUPPORT=0 ZSTD_TRACE=0 XXH_NAMESPACE=ZSTD_)
-set_target_properties(aether_zstd PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON
-    POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
-if(MSVC)
-    target_compile_options(aether_zstd PRIVATE /w)
+# USE_SYSTEM_LIBZSTD finds the library through pkg-config, as SQLite does:
+# not every distro installs zstd's CMake package files. 1.4.0 is where the
+# advanced decompression calls UpdateStager uses became stable.
+if(USE_SYSTEM_LIBZSTD)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(libzstd REQUIRED IMPORTED_TARGET GLOBAL libzstd>=1.4.0)
+    add_library(aether_zstd ALIAS PkgConfig::libzstd)
+    message(STATUS "System zstd ${libzstd_VERSION} via pkg-config")
 else()
-    target_compile_options(aether_zstd PRIVATE -w)
+    file(GLOB AETHER_ZSTD_SOURCES
+        ${CMAKE_SOURCE_DIR}/third_party/zstd/lib/common/*.c
+        ${CMAKE_SOURCE_DIR}/third_party/zstd/lib/decompress/*.c)
+    add_library(aether_zstd STATIC ${AETHER_ZSTD_SOURCES})
+    target_include_directories(aether_zstd PUBLIC ${CMAKE_SOURCE_DIR}/third_party/zstd/lib)
+    target_compile_definitions(aether_zstd
+        PUBLIC ZSTDLIB_VISIBLE= ZSTDLIB_HIDDEN= ZSTDERRORLIB_VISIBLE= ZSTDERRORLIB_HIDDEN=
+        PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_LEGACY_SUPPORT=0 ZSTD_TRACE=0 XXH_NAMESPACE=ZSTD_)
+    set_target_properties(aether_zstd PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON
+        POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
+    if(MSVC)
+        target_compile_options(aether_zstd PRIVATE /w)
+    else()
+        target_compile_options(aether_zstd PRIVATE -w)
+    endif()
 endif()
 
 # CTR2-Max registration check: the stock firmware's LittleFS volume, read
