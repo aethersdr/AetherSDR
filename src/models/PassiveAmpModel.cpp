@@ -775,9 +775,15 @@ PassiveAmpEstimate PassiveAmpModel::estimate() const
                                                     freshMeasurement(), heldDrivePeakWatts());
     if (e.available && !m_txOutputMetered) {
         // The radio's forward power on this output is not a measurement, so
-        // neither the output nor the drive flags can be derived from it.
-        e = PassiveAmpEstimate{};
-        e.unavailableReason = passiveAmpUnmeteredReason(m_unmeteredOutput);
+        // nothing derived from it holds: no estimate, and no drive flag. A
+        // feedback measurement comes from the sampler, not from that power,
+        // and stands.
+        if (e.measured) {
+            e.inputAboveMaximum = false;
+        } else {
+            e = PassiveAmpEstimate{};
+            e.unavailableReason = passiveAmpUnmeteredReason(m_unmeteredOutput);
+        }
     }
     e.measuredCalibrated = e.measured && m_measuredCalibrated;
     return e;

@@ -484,6 +484,35 @@ void unmeteredOutput()
     PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
 }
 
+// A feedback measurement comes from the sampler, not from the radio's forward
+// power, so it stands on an output the radio does not meter; the estimate and
+// the drive flags, which come from that power, do not.
+void unmeteredOutputKeepsMeasurement()
+{
+    PassiveAmpModel model;
+    model.setConfig(referenceConfig());
+    model.setConnectedRadio(hl2Radio());
+    model.setPresent(true);
+    model.setTxFrequencyMhz(7.1);
+    model.setRadioForward(4.0, 1.2, true);
+    model.setTxOutputMetering(false, QStringLiteral("RF1"));
+    model.setRadioForwardInstant(9.0);
+    model.setMeasuredOutput(83.0);
+    const PassiveAmpEstimate e = model.estimate();
+    report("unmetered + measurement: the measured watts stand",
+           e.available && e.measured && near(e.watts, 83.0) && model.estimating(),
+           e.unavailableReason.toStdString());
+    report("unmetered + measurement: no drive flag from the unmeasured forward power",
+           !e.inputAboveMaximum && !e.saturated);
+    model.clearMeasuredOutput();
+    const PassiveAmpEstimate none = model.estimate();
+    report("unmetered, no measurement: the unmetered reason",
+           !none.available && !none.measured
+           && none.unavailableReason == passiveAmpUnmeteredReason(QStringLiteral("RF1")),
+           none.unavailableReason.toStdString());
+    PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
+}
+
 void bandWindows()
 {
     report("band: 7.1 MHz is 40m", passiveAmpBandForMhz(7.1) == QStringLiteral("40m"));
@@ -874,6 +903,7 @@ int main(int argc, char** argv)
     validity();
     noGainEntered();
     unmeteredOutput();
+    unmeteredOutputKeepsMeasurement();
     bandWindows();
     settingsRoundTrip();
     modelSignals();
