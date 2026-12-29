@@ -262,11 +262,11 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   board id 6 over Ethernet / openHPSDR Protocol 1, gateware 74, in the desktop
   application. aetherd, other gateware, other boards and the wider Hermes-Lite
   family keep their current status. Windows is not certified until a
-  Windows `radiocert` run is completed. Field time follows the
+  Windows `radiocert` run is posted on [#5678](https://github.com/aethersdr/AetherSDR/issues/5678). Field time follows the
   label: at least 20 h on the air on a released build, from at least two
   stations (one not ON8ST's), over at least two weeks, with no open
   supported-model bug, each station posting hours, modes, OS, version,
-  gateware and board. Remaining work is the rest of
+  gateware and board on [#5678](https://github.com/aethersdr/AetherSDR/issues/5678). Remaining work is the rest of
   panadapter/waterfall parity with the Flex path. Two known costs are on the record rather than hidden: CW
   keeps linear phase, at 4096 taps (85 ms onset) until a notch or a narrow
   passband needs 8192, and the 0.6–1.1 s pan-bandwidth rebuild is off the audio

@@ -12,7 +12,7 @@ applies_to: ["Hermes-Lite 2"]
 
 :::
 
-AetherSDR can operate a **Hermes-Lite 2** (HL2) over openHPSDR Protocol 1. The HL2 is **supported** in the desktop application: board id 6 over Ethernet, with gateware 74. **Windows is not yet certified**: no Windows `radiocert` run has been posted yet. Other gateware, other boards, the wider Hermes-Lite family and aetherd remain experimental (see [Supported Radios](./supported-radios.md)). An HL2 on gateware 74 shows no EXPERIMENTAL badge. Other gateware, or a board that names itself in its gateware version (such as **SQUARE SDR 2 gateware**), shows the **EXPERIMENTAL** badge in the title bar and an "Experimental radio support" notice when you connect.
+AetherSDR can operate a **Hermes-Lite 2** (HL2) over openHPSDR Protocol 1. The HL2 is **supported** in the desktop application: board id 6 over Ethernet, with gateware 74. **Windows is not yet certified**: no Windows `radiocert` run has been posted on [#5678](https://github.com/aethersdr/AetherSDR/issues/5678) yet. Other gateware, other boards, the wider Hermes-Lite family and aetherd remain experimental (see [Supported Radios](./supported-radios.md)). An HL2 on gateware 74 shows no EXPERIMENTAL badge. Other gateware, or a board that names itself in its gateware version (such as **SQUARE SDR 2 gateware**), shows the **EXPERIMENTAL** badge in the title bar and an "Experimental radio support" notice when you connect.
 
 The HL2 has no on-board DSP, so AetherSDR does the demodulation, filtering, AGC, noise blanking, noise reduction and transmit modulation on your computer, using WDSP.
 
