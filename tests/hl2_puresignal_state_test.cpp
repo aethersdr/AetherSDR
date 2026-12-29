@@ -8,6 +8,7 @@
 #include "gui/PureSignalApplet.h"
 #include "SeamThreadAffinityProbe.h"
 #include "TestSettingsProfile.h"
+#include "TxTestAuthority.h"
 
 #include <QApplication>
 #include <QEvent>
@@ -224,6 +225,32 @@ void measureOnlyState()
     check(!Access::wire(b) && !Access::fields(b).value("measuring").toBool() && removed == 1,
           "measure off: the wire goes off and the EXTFWD meter is withdrawn");
 }
+// A measure request made while keyed must not relayout the receivers mid-over:
+// the wire waits for unkey, and the unkey path turns it on.
+void measureDeferredWhileKeyed()
+{
+    Hl2Backend b;
+    Access::prepare(b, QStringLiteral("PS-TEST-D"));
+    QStringList errors;
+    int results = 0;
+    QObject observer;
+    QObject::connect(&b, &IRadioBackend::extensionError, &observer,
+                     [&](quint64, const QString& reason) { errors.append(reason); });
+    QObject::connect(&b, &IRadioBackend::extensionResult, &observer,
+                     [&](quint64, const QVariant&) { ++results; });
+    Access::edge(b, "linkUp");
+    Access::setKeyed(b, true);
+    command(b, QStringLiteral("measure"),
+            QVariantMap{{"on", true}, {"att", 20}, {"portLossDb", 20.7}, {"couplingDb", 54.0}});
+    Access::drain(b);
+    check(!Access::wire(b), "measure while keyed: the PS wire stays off until unkey");
+    check(errors.isEmpty() && results == 1, "measure while keyed: accepted, not refused");
+    TxTestAuthority tx;
+    b.setKeying(false, tx.operation);
+    Access::drain(b);
+    check(Access::wire(b) && Access::fields(b).value("measuring").toBool(),
+          "measure while keyed: unkeying turns the PS wire on");
+}
 void fileErrorView()
 {
     Hl2Backend b;
@@ -269,6 +296,7 @@ int main(int argc, char** argv)
         }
         isolatedRadioAndSchemas();
         measureOnlyState();
+        measureDeferredWhileKeyed();
         fileErrorView();
     }
     if (!failures) { std::puts("hl2_puresignal_state_test: all checks passed"); }
