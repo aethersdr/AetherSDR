@@ -335,9 +335,9 @@ With **Scrollback** on, drag the waterfall time scale to look back through the h
 
 With **Scrollback** off, rows are kept in 16-bit before black level and gain are applied. Moving **Black Level** or **WtrFall Gain** then changes every visible row at once, and lowering black can bring out a weak signal that has already gone by. The waterfall is always live, and dragging the time scale does not scroll back; **Ctrl+drag** (Cmd on macOS) still changes the rate. The slider is dimmed and keeps its value.
 
-Turning scrollback off or on clears the waterfall, on every source, and it starts again from the next row. KiwiSDR rows follow the KiwiSDR range instead of these two sliders. With scrollback off, switching to another KiwiSDR profile and back clears that profile's rows the next time **Black Level** or **WtrFall Gain** moves.
+Turning scrollback off or on clears the waterfall, on every source, and it starts again from the next row. KiwiSDR rows follow the KiwiSDR range instead of these two sliders. With scrollback off, after switching between the radio's waterfall and a KiwiSDR one, or between KiwiSDR profiles, the rows drawn before the switch can clear the next time **Black Level** or **WtrFall Gain** moves.
 
-The 3D view keeps no history in either mode: it always shows the live surface, also while the waterfall is scrolled back.
+The 3D view is not part of the history: it always shows the live signal, also while the waterfall is scrolled back. After a large pan or zoom it refills from new rows.
 
 #### BACKGROUND
 
