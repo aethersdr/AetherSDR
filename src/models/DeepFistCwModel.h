@@ -58,6 +58,7 @@ private:
     QString m_detail;
     bool m_preparing = false;
     bool m_canRetry = false;
+    bool m_canceled = false; // outlives stop(); only retry() clears it
     std::mutex m_mutex;
     std::condition_variable m_ready;
     std::deque<Item> m_queue;

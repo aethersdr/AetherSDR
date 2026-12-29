@@ -57,6 +57,16 @@ int main(int argc, char** argv)
     expect(backend.status().contains("canceled") && backend.canRetry() && !backend.preparing(),
            "cancel during preparation offers Retry");
     backend.stop();
+    const int canceledAt = network.requests;
+    backend.start();
+    pump(50);
+    expect(backend.status().contains("canceled") && backend.canRetry() && !backend.preparing()
+               && network.requests == canceledAt,
+           "a canceled download stays canceled across stop and start");
+    backend.retry();
+    expect(wait([&] { return network.requests > canceledAt && backend.canRetry(); }),
+           "Retry after cancel downloads again");
+    backend.stop();
 
     const auto noteAt = [&](int interval) {
         backend.setOptions({{QStringLiteral("interval"), interval}});
