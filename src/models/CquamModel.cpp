@@ -291,7 +291,8 @@ void CquamModel::reportNoOutput()
 }
 
 // Same terms as the KiwiSDR transmit mute: our own keying, plus the interlock,
-// which also covers hardware PTT and other clients. In full duplex the radio
+// which also covers hardware PTT and other clients. An unkey still in progress
+// counts, so the unkey hold starts once the radio has settled. In full duplex the radio
 // keeps receiving while keyed, so the stereo keeps playing.
 bool CquamModel::transmitting() const
 {
@@ -299,7 +300,8 @@ bool CquamModel::transmitting() const
         return false;
     }
     const TransmitModel& tx = m_radio.transmitModel();
-    return tx.isTransmitting() || tx.isTuning() || tx.isMox() || m_radio.isRadioTransmitting();
+    return tx.isTransmitting() || tx.isTuning() || tx.isMox() || m_radio.isRadioTransmitting()
+           || m_radio.isRadioUnkeying();
 }
 
 void CquamModel::syncTransmitting()
