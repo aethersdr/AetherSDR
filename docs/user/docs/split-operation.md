@@ -60,6 +60,16 @@ layout so they never cover each other. The SPLIT/SWAP badges follow each
 slice's actual role, so a diversity child slice is never mistaken for a split
 partner (see [Diversity and ESC](./diversity-and-esc.md)).
 
+Adding a slice with **+RX** does not start a split, even on the same
+panadapter. The badges show only for a split you started with SPLIT, or one a
+connected program requested over CAT, Hamlib or TCI. A split set up in another
+client or on the radio's front panel shows only as the red TX badge on the
+transmit slice, because the radio does not report split.
+
+Clicking the red SPLIT badge ends the split and removes the transmit slice, also
+when a connected program started it and even if that slice was already open. A
+connected program's split cannot be ended this way while transmitting.
+
 ### The badge menu
 
 **Right-click either badge** (SPLIT or SWAP) for the controls that go with

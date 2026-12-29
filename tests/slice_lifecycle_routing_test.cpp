@@ -8,6 +8,7 @@
 #include "core/backends/flex/RadioConnection.h"
 #include "core/Ft8AgentClient.h"
 #include "core/RigctlProtocol.h"
+#include "core/SmartCatProtocol.h"
 #include "core/WsprAgentClient.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
@@ -1043,6 +1044,84 @@ void rigctlCorrelation()
           "CAT queued promotion cannot follow a replacement RX object");
 }
 
+// The radio reports no split, so the server that took a client's request records
+// the pair for the GUI badges, and drops it when the client does.
+void clientSplitRecords()
+{
+    const auto pair = [](Fixture& f, int rx, int tx) {
+        const auto splits = f.radio.clientSplits();
+        return splits.size() == 1 && splits.first().rx == f.radio.slice(rx)
+            && splits.first().tx == f.radio.slice(tx) && f.radio.slice(tx);
+    };
+    {
+        Fixture f;
+        f.publish(1);
+        settle();
+        check(f.radio.clientSplits().isEmpty(), "a second slice alone records no split");
+        {
+            RigctlProtocol protocol(&f.radio);
+            protocol.handleLine(QStringLiteral("\\set_split_vfo 0 VFOA"));
+            check(f.radio.clientSplits().isEmpty(), "a rigctl split-off poll records no split");
+            protocol.handleLine(QStringLiteral("\\set_split_vfo 1 VFOB"));
+            check(pair(f, 0, 1), "rigctl split on records its pair");
+            protocol.handleLine(QStringLiteral("\\set_split_vfo 0 VFOA"));
+            check(f.radio.clientSplits().isEmpty(), "rigctl split off clears it");
+            protocol.handleLine(QStringLiteral("\\set_split_vfo 1 VFOB"));
+        }
+        check(f.radio.clientSplits().isEmpty(), "a rigctl client leaving clears its split");
+        settle();
+    }
+    {
+        Fixture f;
+        f.publish(1);
+        settle();
+        RigctlProtocol protocol(&f.radio);
+        protocol.handleLine(QStringLiteral("\\set_split_vfo 1 VFOB"));
+        settle();
+        f.radio.endClientSplit(f.radio.slice(0), f.radio.slice(1));
+        settle();
+        check(f.radio.clientSplits().isEmpty() && f.backend->removes == std::vector<int>{1}
+                  && !f.backend->selections.empty() && f.backend->selections.back().first == 0,
+              "the operator ending a rigctl split returns TX and removes the TX slice");
+        const auto moves = f.backend->selections.size();
+        protocol.handleLine(QStringLiteral("\\set_split_vfo 0 VFOA"));
+        settle();
+        check(f.backend->selections.size() == moves && f.backend->removes.size() == 1,
+              "a later rigctl split off moves and removes nothing");
+    }
+    {
+        Fixture f;
+        f.publish(1);
+        settle();
+        SmartCatProtocol protocol(&f.radio, 0, 1, false);
+        protocol.processCommand(QStringLiteral("FT1"));
+        check(pair(f, 0, 1), "CAT split on records its pair");
+        protocol.processCommand(QStringLiteral("FT0"));
+        check(f.radio.clientSplits().isEmpty(), "CAT split off clears it");
+        protocol.processCommand(QStringLiteral("FT1"));
+        f.radio.endClientSplit(f.radio.slice(0), f.radio.slice(1));
+        check(protocol.processCommand(QStringLiteral("FT")) == QStringLiteral("FT0;"),
+              "CAT reports split off after the operator ends it");
+        settle();
+    }
+#ifdef HAVE_WEBSOCKETS
+    {
+        Fixture f;
+        f.publish(0, false);
+        f.publish(1, true);
+        settle();
+        TciServer server(&f.radio);
+        TciClient client;
+        TciSliceLifecycleTestAccess::split(server, client, true);
+        settle();
+        check(pair(f, 0, 1), "TCI split on records its pair");
+        TciSliceLifecycleTestAccess::split(server, client, false);
+        settle();
+        check(f.radio.clientSplits().isEmpty(), "TCI split off clears it");
+    }
+#endif
+}
+
 void tciCancellation()
 {
 #ifdef HAVE_WEBSOCKETS
@@ -1604,6 +1683,7 @@ int main(int argc, char** argv)
     answeredSelectionAndInhibit();
     duplexAndRefresh();
     rigctlCorrelation();
+    clientSplitRecords();
     tciCancellation();
     tciVfoBOnPairedReceivers();
     tciKeyedTxPanReap();

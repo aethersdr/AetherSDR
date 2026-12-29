@@ -943,6 +943,22 @@ public:
     // FlexLib's TX-slice scan (CWX::getTXFrequency, CWX.cs:186) — keyer/CWX
     // targeting follows this slice, not the selected RX slice.
     SliceModel* txSlice() const;
+    // Splits asked for by a rigctld, CAT or TCI client. The radio reports no
+    // split state, so the server that took the request records it here and the
+    // GUI shows it. One per owner; a repeated call replaces it, a null or equal
+    // slice clears it. Any thread.
+    struct ClientSplit {
+        QPointer<SliceModel> rx;
+        QPointer<SliceModel> tx;
+        std::function<void()> ended;   // the operator ended it: drop the request
+    };
+    void setClientSplit(const void* owner, SliceModel* rx, SliceModel* tx,
+                        std::function<void()> ended = {});
+    // The operator ended a client's split: TX returns to rx and the TX slice is
+    // removed. Every client that asked for that pair is told.
+    void endClientSplit(SliceModel* rx, SliceModel* tx);
+    void clearClientSplit(const void* owner) { setClientSplit(owner, nullptr, nullptr); }
+    QList<ClientSplit> clientSplits() const { return m_clientSplits.values(); }
     QMap<int, QString> rawSliceModeLists() const { return m_rawSliceModeLists; }
     int rawModeOccurrenceCount(const QString& mode) const;
     int activeTxSliceNum() const;
@@ -1582,6 +1598,7 @@ signals:
     // A default create reused a staged model. Its UI is already wired.
     void defaultSliceReclaimed(SliceModel* slice);
     void sliceRemoved(int sliceId);
+    void clientSplitsChanged();
     // Emitted immediately before "sub slice all" is dispatched during connect
     // handshake, opening the connect-time slice enumeration window.
     void sliceConnectEnumerationStarted();
@@ -3118,6 +3135,7 @@ private:
     void noticeTransmitChangeRefused(int sliceId, const QString& message);
     // The TX slice on panId when its keyed close is refused; nullptr otherwise.
     SliceModel* txSliceRefusingKeyedPanClose(const QString& panId) const;
+    QMap<const void*, ClientSplit> m_clientSplits;
     void emitInterlockNotification(const QString& message,
                                    const QString& key,
                                    const QString& panId = QString());

@@ -3188,6 +3188,15 @@ target_compile_definitions(split_entry_policy_test PRIVATE
     AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME split_entry_policy_test COMMAND split_entry_policy_test)
 
+# Which slices are a split pair: a requested one, never two slices that happen
+# to share a pan. Includes a source pin on the badge click handlers. No radio.
+add_executable(split_pairs_test tests/split_pairs_test.cpp)
+target_include_directories(split_pairs_test PRIVATE src)
+target_link_libraries(split_pairs_test PRIVATE Qt6::Core)
+target_compile_definitions(split_pairs_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME split_pairs_test COMMAND split_pairs_test)
+
 add_executable(midi_toggle_target_test tests/midi_toggle_target_test.cpp)
 target_include_directories(midi_toggle_target_test PRIVATE src)
 target_link_libraries(midi_toggle_target_test PRIVATE Qt6::Core)

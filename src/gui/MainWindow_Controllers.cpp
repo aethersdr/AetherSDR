@@ -611,11 +611,7 @@ void MainWindow::handleFlexControlButton(int button, int action,
         if (m_splitMonitor.active()) endSplitMonitor();
         else                      beginSplitMonitor();
     } else if (actionName == "SplitActiveSlice") {
-        if (!m_splitActive) {
-            if (SliceModel* source = activeSlice()) { enterSplit(source->sliceId()); }
-        } else {
-            disableSplit();
-        }
+        toggleSplit(m_activeSliceId);
     } else if (actionName.startsWith("CwxF")) {
         // Same gate the panel's own F1-F12 shortcuts carry: a radio with no CWX
         // text buffer never gains one, and a mapped hardware button that emits
@@ -1214,11 +1210,7 @@ void MainWindow::dispatchHidAction(const QString& actionName,
         if (m_splitMonitor.active()) endSplitMonitor();
         else                      beginSplitMonitor();
     } else if (actionName == "SplitActiveSlice") {
-        if (!m_splitActive) {
-            if (SliceModel* source = activeSlice()) { enterSplit(source->sliceId()); }
-        } else {
-            disableSplit();
-        }
+        toggleSplit(m_activeSliceId);
     } else if (actionName == "NextFilterPreset") {
         if (auto* rx = m_appletPanel->rxApplet()) { rx->cycleFilterPreset(); }
     // ── RC-28 extended actions (#3323) ─────────────────────────────────────

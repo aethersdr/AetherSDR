@@ -3583,6 +3583,46 @@ QStringList RadioModel::rxAntennaMenuTokens() const
     return tokens;
 }
 
+void RadioModel::setClientSplit(const void* owner, SliceModel* rx, SliceModel* tx,
+                                std::function<void()> ended)
+{
+    if (QThread::currentThread() != thread()) {
+        QMetaObject::invokeMethod(this, [this, owner, rx = QPointer<SliceModel>(rx),
+                                         tx = QPointer<SliceModel>(tx),
+                                         ended = std::move(ended)] {
+            setClientSplit(owner, rx, tx, ended);
+        }, Qt::QueuedConnection);
+        return;
+    }
+    if (!rx || !tx || rx == tx) {
+        if (m_clientSplits.remove(owner) > 0) { emit clientSplitsChanged(); }
+        return;
+    }
+    ClientSplit& split = m_clientSplits[owner];
+    if (split.rx == rx && split.tx == tx) { return; }
+    split = {rx, tx, std::move(ended)};
+    emit clientSplitsChanged();
+}
+
+void RadioModel::endClientSplit(SliceModel* rx, SliceModel* tx)
+{
+    if (!rx || !tx || rx == tx) { return; }
+    QList<std::function<void()>> ended;
+    for (auto it = m_clientSplits.begin(); it != m_clientSplits.end();) {
+        if (it->rx == rx && it->tx == tx) {
+            if (it->ended) { ended.append(it->ended); }
+            it = m_clientSplits.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (const auto& notify : ended) { notify(); }
+    const int txId = tx->sliceId();
+    rx->setTxSlice(true);
+    removeSlice(txId);
+    emit clientSplitsChanged();
+}
+
 SliceModel* RadioModel::txSlice() const
 {
     for (auto* s : m_slices) {

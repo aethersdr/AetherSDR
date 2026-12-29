@@ -133,6 +133,7 @@ SmartCatProtocol::~SmartCatProtocol()
     // A split set up by the operator or another client must survive our disconnect.
     if (m_weEngagedSplit)
         teardownSplit();
+    if (m_model) { m_model->clearClientSplit(this); }
 }
 
 // ── Slice accessors ─────────────────────────────────────────────────────────
@@ -494,6 +495,11 @@ QString SmartCatProtocol::enableSplit()
     // that echo. (Cross-consumer reconciliation — split changed via GUI/rigctld — is
     // RFC #3715 territory.)
     m_splitEnabled = true;
+    m_model->setClientSplit(this, a, b, [this] {
+        m_splitEnabled = false;   // the operator ended it
+        m_weEngagedSplit = false;
+        m_rxVfoB = false;
+    });
     return {};
 }
 
@@ -510,6 +516,7 @@ void SmartCatProtocol::teardownSplit()
     // No slice is removed — split never created one (reuse only).
     if (SliceModel* a = sliceA()) a->setTxSlice(true);
     m_splitEnabled = false;
+    if (m_model) { m_model->clearClientSplit(this); }
     m_weEngagedSplit = false;
     m_rxVfoB = false;   // clear the RX-VFO selector along with split
 }

@@ -669,10 +669,13 @@ private:
     bool m_kiwiSpanSyncDeferred{false};
     void updateSplitState();
     void disableSplit();
-    // The split pair, derived from model truth (#3726) rather than from the
-    // GUI-only m_split*SliceId triple, so everything below works on a split
-    // that rigctld, CAT, TCI or the front panel started. Shared with
-    // updateSplitState(), which is where the pairing rules are explained.
+    // SPLIT on this slice: end the split it is in, whoever started it, else
+    // start one.
+    void toggleSplit(int sliceId);
+    bool clientSplitOn(int sliceId) const;
+    // The live split pairs: SPLIT's own, plus those rigctld, CAT and TCI clients
+    // asked for (#3726). The badges, their clicks and everything below use this,
+    // so none can act on a split another does not see. Rules: SplitPairs.h.
     void resolveSplitPairs(QHash<QString, SliceModel*>& txByPan,
                            QHash<QString, SliceModel*>& rxByPan) const;
     bool activeSplitPair(SliceModel*& rx, SliceModel*& tx) const;
