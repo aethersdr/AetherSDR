@@ -63,6 +63,7 @@ struct Hl2DriveCeilingTestAccess {
     }
     static int rfPowerPercent(const Hl2Backend& b) { return b.m_rfPowerPercent; }
     static void pushInitialState(Hl2Backend& b) { b.pushInitialState(); }
+    static void radioPtt(Hl2Backend& b, bool keyed) { b.onRadioPttChanged(keyed, false); }
     static void seedConnectDrive(Hl2Backend& b, int percent)
     {
         b.m_haveRestoredState = true;
@@ -250,6 +251,38 @@ static void raiseWaitsForTheEndOfTheOver()
     check(Access::wireDrive(b) == driveFor(70), "unkeyed: a lift applies at once");
 }
 
+// MOX and the radio's own PTT defer a raise the same way TUNE does.
+static void raiseWaitsUnderMoxAndRadioPtt()
+{
+    TxTestAuthority authority;
+    {
+        Hl2Backend b;
+        Access::startSession(b);
+        Access::parkTxTail(b);
+        b.setTxFrequency(7.1e6);
+        b.setTransmitDriveCeiling(flat(1.0));  // 20 %
+        b.setTxPower(70);
+        b.setKeying(true, authority.operation, {});
+        b.setTransmitDriveCeiling({});
+        check(Access::reg(b) == driveFor(20), "MOX: lifting the ceiling does not raise drive mid-over");
+        b.setKeying(false, authority.operation, {});
+        Access::expireTxTail(b);
+        check(Access::reg(b) == driveFor(70), "MOX: the lift applies at the end of the tail");
+    }
+    {
+        Hl2Backend b;
+        Access::startSession(b);
+        b.setTxFrequency(7.1e6);
+        b.setTransmitDriveCeiling(flat(1.0));
+        b.setTxPower(70);
+        Access::radioPtt(b, true);
+        b.setTransmitDriveCeiling({});
+        check(Access::reg(b) == driveFor(20), "radio PTT: lifting the ceiling does not raise drive mid-over");
+        Access::radioPtt(b, false);
+        check(Access::reg(b) == driveFor(70), "radio PTT: the lift applies on release");
+    }
+}
+
 static void fullDriveCeiling()
 {
     // Xiegu XPA125B figures: 5 W maximum input, 13 dB, 100 W: 5.00 W, the
@@ -327,6 +360,7 @@ int main(int argc, char** argv)
     beforeTheFirstFrequency();
     tuneAndTail();
     raiseWaitsForTheEndOfTheOver();
+    raiseWaitsUnderMoxAndRadioPtt();
     fullDriveCeiling();
     rf1Output();
     connectSeed();
