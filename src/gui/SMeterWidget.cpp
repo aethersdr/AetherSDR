@@ -1082,13 +1082,29 @@ void SMeterWidget::paintMultiScale(QPainter& painter)
     }
     drawPhysicalMask(painter, QRectF(QPointF(), face), cover);
 
+    m_multiScaleMarkedText = {};
     if (m_transmitting) {
         // An estimate reads "EST" before the watts, as on the two-arc faces.
-        const bool estimated = shownTxMode() == TxMode::Power
-            && m_txQualifier == TxPowerQualifier::Estimated;
+        // With the readout on another scale, the power needle is still up in
+        // All needles: the left corner then reads "EST PO" after "TX".
+        const bool estimated = m_txQualifier == TxPowerQualifier::Estimated;
+        const bool powerRead = shownTxMode() == TxMode::Power;
+        const bool markWatts = estimated && powerRead;
+        const bool markNeedle = estimated && !powerRead && hasOwnNeedle(TxMode::Power);
+        const QString left = QStringLiteral("TX");
+        const QString mark = tr("EST");
+        const QString power = QStringLiteral("PO");
         MultiScaleMeterFace::drawReadout(
-            painter, face, state, QStringLiteral("TX"),
-            estimated ? tr("EST") + QLatin1Char(' ') + txValueText() : txValueText());
+            painter, face, state, left,
+            markWatts ? mark + QLatin1Char(' ') + txValueText() : txValueText(),
+            markNeedle ? mark + QLatin1Char(' ') + power : QString());
+        if (markWatts || markNeedle) {
+            const MultiScaleMeterFace::ReadoutText marked = markWatts
+                ? MultiScaleMeterFace::readoutText(font(), face, true, QString(), txValueText())
+                : MultiScaleMeterFace::readoutText(font(), face, false,
+                                                   left + QLatin1Char(' ') + mark, power);
+            m_multiScaleMarkedText = {marked.box.toAlignedRect(), marked.font, marked.scale};
+        }
     } else if (noReading) {
         MultiScaleMeterFace::drawReadout(painter, face, state, QStringLiteral("---"),
                                          QStringLiteral("---"));

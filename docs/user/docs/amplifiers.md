@@ -622,9 +622,11 @@ radio**.
 The TX meters show the amplifier's output, labelled **EST** (estimated) in
 the meter's text colour, on a contrasting backing on the physical meter faces:
 before the watts on the S-Meter (**EST 100 W**) and before the forward **(W)**
-on the PWR cross-needle meter. Where the S-Meter is too narrow for the label
-beside the S scale's numbers, the readout is drawn smaller so the label
-clears them. It is calculated from the radio's forward power
+on the PWR cross-needle meter. On the multi-scale S-Meter with **All
+needles**, the power needle stays up while the readout shows another scale;
+the readout's left corner then reads **TX EST PO**. Where the S-Meter is too
+narrow for the label beside the S scale's numbers, the readout is drawn
+smaller so the label clears them. It is calculated from the radio's forward power
 and the gain, capped at the maximum output, not measured; near full drive an
 amplifier compresses, so it is least accurate there. The meter's tooltip and
 its spoken description say it is estimated.

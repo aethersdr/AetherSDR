@@ -582,6 +582,81 @@ bool labelBeforeText(const QRect& label, const PaintedText& text, qreal scale, c
         && label.height() + slack >= capital.height() && contrast >= kLabelContrast;
 }
 
+// Pixels that differ between `plain` and `marked` in the window a label
+// before `text` (widget coordinates) may take: up to six text heights to its
+// left and half a line above it. Other changes on the face fall outside it.
+QRect markPixels(const QImage& plain, const QImage& marked, const QRect& text)
+{
+    const qreal dpr = plain.devicePixelRatio();
+    const QRect box(qFloor(text.left() * dpr), qFloor(text.top() * dpr),
+                    qCeil(text.width() * dpr), qCeil(text.height() * dpr));
+    const int slack = qCeil(dpr);
+    const QRect window = QRect(QPoint(box.left() - 6 * box.height(), box.top() - box.height() / 2),
+                               QPoint(box.left() + slack, box.bottom() + slack))
+                             .intersected(plain.rect());
+    if (text.isEmpty() || window.isEmpty()) {
+        return QRect();
+    }
+    const QRect found = differingPixels(plain.copy(window), marked.copy(window));
+    return found.isEmpty() ? QRect() : found.translated(window.topLeft());
+}
+
+// The multi-scale face marks an estimate wherever the power needle is up.
+void multiScaleMeters()
+{
+    struct Case {
+        const char* name;
+        bool allNeedles;
+        const char* readout;
+        int width;
+    };
+    for (const Case& c : {Case{"single needle, Power", false, "Power", 252},
+                          Case{"all needles, Power", true, "Power", 252},
+                          Case{"all needles, readout on SWR", true, "SWR", 252},
+                          Case{"all needles, readout on ALC", true, "ALC", 252},
+                          Case{"all needles, readout on Compression", true, "Compression", 252},
+                          Case{"all needles, readout on SWR, wide", true, "SWR", 400}}) {
+        for (const auto& [theme, themeName] :
+             {std::pair{AnalogMeterFaceTheme::AetherDefault, "AetherDefault"},
+              std::pair{AnalogMeterFaceTheme::ClassicWarm, "ClassicWarm"},
+              std::pair{AnalogMeterFaceTheme::DarkRoomUplight, "DarkRoomUplight"}}) {
+            SMeterWidget meter;
+            meter.setFaceTheme(theme);
+            meter.setMultiScale(true, c.allNeedles);
+            meter.setPowerScale(150, true, 125);
+            meter.setTransmitting(true);
+            meter.setTxMode(QString::fromLatin1(c.readout));
+            meter.setTxMeters(100.0f, 1.3f);
+            meter.setAlc(0.3f, QStringLiteral("30%"));
+            meter.resize(c.width, meter.sizeHint().height());
+            meter.ensurePolished();
+            QTest::qWait(1500);  // the needles settle
+            const QImage plain = meter.grab().toImage();
+            meter.setTxPowerQualifier(TxPowerQualifier::Estimated);
+            QTest::qWait(1500);
+            const QImage marked = meter.grab().toImage();
+            const SMeterWidget::PaintedTextForTest text = meter.multiScaleMarkedTextForTest();
+            std::string detail;
+            const bool placed = labelBeforeText(markPixels(plain, marked, text.box), text, text.scale,
+                                                plain, marked, &detail);
+            report((std::string("multi-scale, ") + c.name + ", " + themeName
+                    + ": an EST label reads before the power reading").c_str(),
+                   placed, detail);
+        }
+    }
+    // Control: with the power needle down (single needle on SWR) nothing is marked.
+    SMeterWidget meter;
+    meter.setMultiScale(true, false);
+    meter.setTransmitting(true);
+    meter.setTxMode(QStringLiteral("SWR"));
+    meter.setTxMeters(100.0f, 1.3f);
+    meter.resize(252, meter.sizeHint().height());
+    meter.setTxPowerQualifier(TxPowerQualifier::Estimated);
+    meter.grab();
+    report("multi-scale, single needle on SWR: no power needle, no mark (control)",
+           meter.multiScaleMarkedTextForTest().box.isEmpty());
+}
+
 void meters()
 {
     SMeterWidget sMeter;
@@ -868,6 +943,7 @@ int main(int argc, char** argv)
     routing();
     applet();
     meters();
+    multiScaleMeters();
 
     std::printf("\n%s (%d failed)\n", g_failed == 0 ? "ALL PASSED" : "FAILED", g_failed);
     return g_failed == 0 ? 0 : 1;

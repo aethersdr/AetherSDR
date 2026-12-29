@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QFont>
+#include <QRectF>
 #include <QSizeF>
 #include <QString>
 
@@ -64,10 +66,23 @@ public:
     static void drawPeakLine(QPainter& painter, const QSizeF& size, const State& state,
                              double fraction);
     // The two values in the top corners: plain, or on transmit with several
-    // needles, the selected scale's colour.
+    // needles, the selected scale's colour. `leftMark`, when given, follows the
+    // left value in the power needle's colour.
     static void drawReadout(QPainter& painter, const QSizeF& size,
                             const State& state,
-                            const QString& left, const QString& right);
+                            const QString& left, const QString& right,
+                            const QString& leftMark = QString());
+
+    // Where drawReadout puts `text`: the box of its font in widget
+    // coordinates, the font in design pixels, and the design-to-widget scale.
+    // Left: `text` follows `before` and a space. Right: it ends the row.
+    struct ReadoutText {
+        QRectF box;
+        QFont font;
+        double scale{1.0};
+    };
+    static ReadoutText readoutText(const QFont& base, const QSizeF& size, bool right,
+                                   const QString& before, const QString& text);
 };
 
 } // namespace AetherSDR
