@@ -11,7 +11,8 @@
 //   4. the source choice: MIC is offered and accepted only with the AK4951,
 //      and with PC selected nothing changes;
 //   5. through RadioModel's key-on: only the operator's voice over admits the
-//      codec, and a non-voice over refuses it from engagement on.
+//      codec, and a non-voice over refuses it from engagement on;
+//   6. the +20 dB mic boost is offered, sent and stored only with the AK4951.
 
 #include "core/backends/hl2/Hl2Backend.h"
 #include "core/backends/hl2/Hl2CodecMic.h"
@@ -22,7 +23,9 @@
 #include "core/backends/ModelControlRequest.h"
 #include "core/backends/RadioCapabilities.h"
 #include "core/backends/TransmitDelta.h"
+#include "core/AppSettings.h"
 #include "core/HostTransmitPolicy.h"
+#include "gui/TxAudioPathPolicy.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
@@ -53,6 +56,7 @@ struct MetisClientTestAccess {
     {
         c.handleDatagram(bytes);
     }
+    static Cc driveBank(const MetisClient& c) { return c.txDriveBank(); }
 };
 }
 
@@ -65,6 +69,17 @@ struct Hl2CodecMicTestAccess {
         b.applyHardwareOptions(next, false);
     }
     static MicSource source(const Hl2Backend& b) { return b.m_micSource; }
+    static bool metisBoostBit(Hl2Backend& b)
+    {
+        bool on = false;
+        QMetaObject::invokeMethod(b.m_metis, [&on, m = b.m_metis] {
+            on = (MetisClientTestAccess::driveBank(*m)[2] & kTxDriveMicBoost) != 0;
+        }, Qt::BlockingQueuedConnection);
+        return on;
+    }
+    static void setSerial(Hl2Backend& b, const QString& serial) { b.m_radioSerial = serial; }
+    static void reloadHardware(Hl2Backend& b) { b.loadHardwareOptions(std::nullopt); }
+    static bool storedBoost(const Hl2Backend& b) { return b.m_hw.codecMicBoost; }
     static bool metisCapture(Hl2Backend& b)
     {
         bool on = false;
@@ -459,6 +474,53 @@ static void backendSelection()
           "codec removed while MIC selected: back to PC, and the model is told");
 }
 
+// 6. The +20 dB mic boost: refused without the AK4951, sent with it, kept per
+// radio across a reload, and cleared on the wire when the codec goes away.
+static void backendMicBoost()
+{
+    using Access = Hl2CodecMicTestAccess;
+    using Field = TransmitControlRequest::Field;
+    Hl2Backend b;
+    Access::setSerial(b, QStringLiteral("00:1C:C0:00:78:69"));
+
+    check(b.requestTransmitControl({Field::MicBoost, true}) == ReceiveDispatch::Unsupported
+              && !Access::metisBoostBit(b),
+          "bare HL2: mic boost refused, bit clear");
+    check(!micBoostSelectable(b.capabilities()), "bare HL2: the boost toggle is dimmed");
+    Access::setHardware(b, Hl2HardwareOptions::Codec::SquareSdr2);
+    check(b.requestTransmitControl({Field::MicBoost, true}) == ReceiveDispatch::Unsupported
+              && !micBoostSelectable(b.capabilities()),
+          "SquareSDR 2: mic boost refused and dimmed");
+
+    Access::setHardware(b, Hl2HardwareOptions::Codec::Ak4951);
+    check(micBoostSelectable(b.capabilities()), "AK4951: the boost toggle is offered");
+    check(!Access::metisBoostBit(b), "AK4951 declared: boost off until asked");
+    check(b.requestTransmitControl({Field::MicBoost, true}) == ReceiveDispatch::LocalOnly
+              && Access::metisBoostBit(b),
+          "AK4951: mic boost accepted and on the drive bank");
+
+    Access::reloadHardware(b);
+    check(Access::storedBoost(b) && Access::metisBoostBit(b),
+          "the boost is stored for this radio and survives a reload");
+
+    QSignalSpy deltas(&b, &IRadioBackend::transmitChanged);
+    Access::setHardware(b, Hl2HardwareOptions::Codec::None);
+    bool toldOff = false;
+    for (const auto& args : deltas) {
+        const auto d = args.at(0).value<TransmitDelta>();
+        toldOff = toldOff || d.micBoost == std::optional<bool>{false};
+    }
+    check(!Access::metisBoostBit(b) && toldOff,
+          "codec removed: the bit leaves the wire and the model is told");
+    check(b.requestTransmitControl({Field::MicBoost, false}) == ReceiveDispatch::Unsupported,
+          "codec removed: mic boost refused again");
+
+    Access::setHardware(b, Hl2HardwareOptions::Codec::Ak4951);
+    check(Access::metisBoostBit(b), "AK4951 again: the stored boost returns");
+    b.requestTransmitControl({Field::MicBoost, false});
+    check(!Access::metisBoostBit(b), "boost switched off: bit clear");
+}
+
 static void backendFeedsTxDsp()
 {
     using Access = Hl2CodecMicTestAccess;
@@ -659,12 +721,14 @@ int main(int argc, char** argv)
         return 1;
     }
     QCoreApplication app(argc, argv);
+    AppSettings::instance().load();  // section 6 stores the boost per radio
     decodeRounds();
     decimation();
     levelAndRate();
     sourcePolicy();
     metisCapture();
     backendSelection();
+    backendMicBoost();
     backendFeedsTxDsp();
     keyOnAdmission();
     std::printf("hl2_codec_mic_test: %s\n", g_failures == 0 ? "PASS" : "FAIL");

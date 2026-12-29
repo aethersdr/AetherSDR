@@ -1,6 +1,7 @@
 #include "TestSettingsProfile.h"
 #include "core/ShortcutManager.h"
 #include "gui/PttHoldKeyStep.h"
+#include "gui/ShortcutContext.h"
 #include "gui/ShortcutRefusalNotice.h"
 #include "gui/TxKeyActivationGuard.h"
 
@@ -534,6 +535,169 @@ int main(int argc, char** argv)
         expect(!shortcutRefusalReceiverInWindow(nullptr, &probe)
                    && !shortcutRefusalReceiverInWindow(button, nullptr),
                "refusal: no receiver or no window is not noticed");
+    }
+
+    {
+        using P = AetherSDR::ShortcutNativePlatform;
+        struct WinKeyRoute : QObject {
+            ShortcutManager* shortcuts{nullptr};
+            QWidget* owner{nullptr};
+            P platform{P::Windows};
+            bool shortcutsOn{true};
+            bool holdActive{false};
+            int holdPresses{0};
+            int holdReleases{0};
+            bool eventFilter(QObject*, QEvent* e) override
+            {
+                if (e->type() != QEvent::KeyPress && e->type() != QEvent::KeyRelease)
+                    return false;
+                auto* ke = static_cast<QKeyEvent*>(e);
+                if (hold(ke)) {
+                    shortcuts->maskStartMenu(ke, platform);
+                    return true;
+                }
+                return shortcuts->dispatchSuperKey(
+                    ke,
+                    [this](bool applicationWide) {
+                        return AetherSDR::shortcutContextActive(owner, applicationWide);
+                    },
+                    platform);
+            }
+            bool hold(QKeyEvent* ke)
+            {
+                const auto* a = shortcuts->actionForKey(
+                    AetherSDR::shortcutSequenceFromKeyEvent(ke, platform));
+                if (ke->isAutoRepeat() || !a || a->id != QLatin1String("hold"))
+                    return false;
+                switch (AetherSDR::pttHoldKeyStep(ke->type(), holdActive, shortcutsOn,
+                                                  false, true)) {
+                case AetherSDR::PttHoldKeyStep::PassThrough:
+                    return false;
+                case AetherSDR::PttHoldKeyStep::Consume:
+                    return true;
+                case AetherSDR::PttHoldKeyStep::KeyTx:
+                    holdActive = true;
+                    ++holdPresses;
+                    return true;
+                case AetherSDR::PttHoldKeyStep::UnkeyTx:
+                    holdActive = false;
+                    ++holdReleases;
+                    return true;
+                }
+                return false;
+            }
+        };
+
+        QWidget host;
+        QWidget hostTool(&host, Qt::Tool);
+        QWidget elsewhere;
+        ShortcutManager keys;
+        int masks = 0;
+        int steps = 0;
+        int toggles = 0;
+        int windowActions = 0;
+        int masksWhenStepped = -1;
+        bool allowed = true;
+        keys.setStartMenuMaskSender([&] { ++masks; });
+        keys.registerAction("step", "Tune up", "Frequency", QKeySequence(),
+                            [&] { ++steps; masksWhenStepped = masks; }, true);
+        keys.registerAction("toggle", "Toggle", "Audio", QKeySequence(), [&] { ++toggles; });
+        keys.registerAction("window", "Window", "Display", QKeySequence(),
+                            [&] { ++windowActions; }, false, false,
+                            ShortcutManager::ShortcutPolicy::WindowManagement);
+        keys.registerAction("hold", "Hold", "TX", QKeySequence(), nullptr);
+        keys.setBinding("step", QKeySequence(Qt::Key_Super_L));
+        const auto rebuildKeys = [&] { keys.rebuildShortcuts(&host, [&] { return allowed; }); };
+        rebuildKeys();
+
+        WinKeyRoute route;
+        route.shortcuts = &keys;
+        route.owner = &host;
+        app.installEventFilter(&route);
+        const auto deliver = [&](QEvent::Type type, bool right,
+                                 Qt::KeyboardModifiers mods = Qt::NoModifier,
+                                 bool repeat = false) {
+            const bool xkb = route.platform == P::Xkb;
+            QKeyEvent ev(type, Qt::Key_Meta, mods, xkb ? (right ? 134 : 133)
+                                                       : (right ? 0xe05c : 0xe05b),
+                         xkb ? (right ? 0xffec : 0xffeb) : (right ? 0x5c : 0x5b), 0,
+                         QString(), repeat);
+            QWidget* target = QApplication::focusWidget();
+            QApplication::sendEvent(target ? target : &host, &ev);
+        };
+
+        focus(host);
+        deliver(QEvent::KeyPress, false);
+        expect(steps == 1, "WIN key: a press runs the bound action");
+        expect(masks == 1 && masksWhenStepped == 1,
+               "WIN key: a bound press masks Start before the action runs");
+        deliver(QEvent::KeyRelease, false);
+        expect(steps == 1 && masks == 1, "WIN key: the release does nothing more");
+
+        deliver(QEvent::KeyPress, true);
+        deliver(QEvent::KeyRelease, true);
+        expect(steps == 1 && masks == 1, "WIN key: the unbound right key still opens Start");
+
+        deliver(QEvent::KeyPress, false, Qt::ControlModifier);
+        expect(steps == 1 && masks == 1, "WIN key: Ctrl+WIN is not the bare WIN binding");
+
+        QKeyEvent winE(QEvent::KeyPress, Qt::Key_E, Qt::MetaModifier, 0x12, 0x45, 0);
+        QApplication::sendEvent(&host, &winE);
+        expect(steps == 1 && masks == 1, "WIN key: WIN+E is left alone");
+
+        deliver(QEvent::KeyPress, false, Qt::NoModifier, true);
+        expect(steps == 2, "WIN key: a repeating action follows the held key");
+
+        allowed = false;
+        deliver(QEvent::KeyPress, false);
+        allowed = true;
+        keys.setShortcutsEnabled(false);
+        deliver(QEvent::KeyPress, false);
+        keys.setShortcutsEnabled(true);
+        expect(steps == 2 && masks == 2,
+               "WIN key: a refused or switched-off shortcut neither runs nor masks Start");
+
+        focus(hostTool);
+        deliver(QEvent::KeyPress, false);
+        expect(steps == 3, "WIN key: a tool window keeps its parent's shortcuts");
+        focus(elsewhere);
+        deliver(QEvent::KeyPress, false);
+        expect(steps == 3 && masks == 3, "WIN key: another window does not run the action");
+        keys.setBinding("window", QKeySequence(Qt::Key_Super_R));
+        rebuildKeys();
+        deliver(QEvent::KeyPress, true);
+        expect(windowActions == 1 && masks == 4,
+               "WIN key: a window action works from any window");
+
+        focus(host);
+        keys.setBinding("toggle", QKeySequence(Qt::Key_Super_R));
+        rebuildKeys();
+        deliver(QEvent::KeyPress, true);
+        deliver(QEvent::KeyPress, true, Qt::NoModifier, true);
+        expect(toggles == 1, "WIN key: a non-repeating action runs once per press");
+
+        keys.setBinding("hold", QKeySequence(Qt::Key_Super_R));
+        rebuildKeys();
+        const int masksBeforeHold = masks;
+        deliver(QEvent::KeyPress, true);
+        expect(route.holdPresses == 1 && masks == masksBeforeHold + 1,
+               "WIN key: a hold action starts on the press and masks Start");
+        deliver(QEvent::KeyRelease, true, Qt::MetaModifier);
+        expect(route.holdReleases == 1 && !route.holdActive && masks == masksBeforeHold + 1,
+               "WIN key: a hold action ends on the release");
+
+        route.platform = P::Xkb;
+        const int masksBeforeLinux = masks;
+        deliver(QEvent::KeyPress, false);
+        expect(steps == 4 && masks == masksBeforeLinux,
+               "WIN key: Linux Super runs the action and sends no mask");
+
+        route.platform = P::MacOS;
+        QKeyEvent macControl(QEvent::KeyPress, Qt::Key_Meta, Qt::MetaModifier, 0, 0x3b, 0);
+        QApplication::sendEvent(&host, &macControl);
+        expect(steps == 4 && masks == masksBeforeLinux,
+               "WIN key: macOS Control does not run a WIN binding");
+        app.removeEventFilter(&route);
     }
 
     return failures == 0 ? 0 : 1;

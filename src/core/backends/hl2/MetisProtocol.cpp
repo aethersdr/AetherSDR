@@ -170,12 +170,13 @@ Cc ccTxFreq(std::uint32_t hz) noexcept
             static_cast<std::uint8_t>(hz & 0xFF)};
 }
 
-Cc ccTxDrive(int level, bool paEnable, bool atuTune) noexcept
+Cc ccTxDrive(int level, bool paEnable, bool atuTune, bool micBoost) noexcept
 {
     if (level < 0) level = 0;
     if (level > kTxDriveMax) level = kTxDriveMax;
     const auto c2 = static_cast<std::uint8_t>((paEnable ? 0x08 : 0x00)
-                                            | (atuTune ? 0x10 : 0x00));
+                                            | (atuTune ? 0x10 : 0x00)
+                                            | (micBoost ? kTxDriveMicBoost : 0x00));
     return {kC0TxDrive, static_cast<std::uint8_t>(level), c2, 0x00, 0x00};
 }
 
@@ -214,10 +215,11 @@ Cc ccCwKeyer(const CwKeyerSettings& keyer, int weight) noexcept
             static_cast<std::uint8_t>((mode << 6) | wpm), static_cast<std::uint8_t>(weight)};
 }
 
-Cc ccTxDriveForRoute(TxRoute route, int level, bool txAllowed, bool atuTune) noexcept
+Cc ccTxDriveForRoute(TxRoute route, int level, bool txAllowed, bool atuTune,
+                     bool micBoost) noexcept
 {
     const int applied = txAllowed ? level : 0;
-    return ccTxDrive(applied, route == TxRoute::Ant && applied > 0, atuTune);
+    return ccTxDrive(applied, route == TxRoute::Ant && applied > 0, atuTune, micBoost);
 }
 
 Cc ccI2c2Write(std::uint8_t chip, std::uint8_t reg, std::uint8_t data) noexcept

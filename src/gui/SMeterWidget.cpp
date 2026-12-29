@@ -23,6 +23,29 @@ namespace AetherSDR {
 // QRP scale on one gauge and a 100 W-class scale on the other.
 constexpr int kQrpMaxWatts = 20;
 
+constexpr float kMultiScaleOverRangeSwr = 99.9f;
+
+// The multi-scale face's transmit scales from the outermost in, so that a
+// shorter needle is drawn over a longer one and both can be seen.
+constexpr std::array kLongestNeedleFirst{
+    SMeterWidget::TxMode::Power, SMeterWidget::TxMode::SWR, SMeterWidget::TxMode::Current,
+    SMeterWidget::TxMode::Compression, SMeterWidget::TxMode::Alc, SMeterWidget::TxMode::Voltage};
+
+MultiScaleMeterFace::Scale multiScaleFor(SMeterWidget::TxMode mode)
+{
+    using Scale = MultiScaleMeterFace::Scale;
+    switch (mode) {
+    case SMeterWidget::TxMode::Level:       // no scale for it: shows power
+    case SMeterWidget::TxMode::Power:       return Scale::Power;
+    case SMeterWidget::TxMode::SWR:         return Scale::Swr;
+    case SMeterWidget::TxMode::Compression: return Scale::Compression;
+    case SMeterWidget::TxMode::Alc:         return Scale::Alc;
+    case SMeterWidget::TxMode::Current:     return Scale::Current;
+    case SMeterWidget::TxMode::Voltage:     return Scale::Voltage;
+    }
+    return Scale::Power;
+}
+
 SMeterWidgetAccessible::SMeterWidgetAccessible(QWidget* widget)
     : QAccessibleWidget(widget, QAccessible::Indicator)
 {
@@ -85,12 +108,17 @@ SMeterWidget::SMeterWidget(QWidget* parent)
     setProperty("faceTheme", faceThemeId());
 
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this]() {
-        if (m_faceTheme == AnalogMeterFaceTheme::AetherDefault) {
+        if (m_faceTheme == AnalogMeterFaceTheme::AetherDefault || m_multiScale) {
             m_backgroundCacheValid = false;
             update();
         }
     });
 
+    for (MeterSmoother& needle : m_scaleNeedles) {
+        needle.setBallistics({.attackSeconds = kNeedleAttackTimeSeconds,
+                              .releaseSeconds = kNeedleReleaseTimeSeconds,
+                              .snapEpsilon = kNeedleSnapEpsilon});   // as the one needle
+    }
     m_needleFraction = dbmToFraction(m_levelDbm);
     m_targetNeedleFraction = m_needleFraction;
     m_radioSwrClock.start();
@@ -141,30 +169,61 @@ QString SMeterWidget::faceThemeId() const
     return analogMeterFaceThemeId(m_faceTheme);
 }
 
+QString SMeterWidget::accessibleTxText(TxMode mode) const
+{
+    switch (mode) {
+    case TxMode::Power:
+        return tr("Transmit power, %1 watts").arg(m_txPower, 0, 'f', 0);
+    case TxMode::SWR:
+        return m_multiScale && shownSwr() >= kMultiScaleOverRangeSwr
+            ? tr("Transmit SWR, infinite")
+            : tr("Transmit SWR, %1").arg(shownSwr(), 0, 'f', 1);
+    case TxMode::Level:
+        return tr("Transmit level, %1 dB").arg(m_micLevel, 0, 'f', 0);
+    case TxMode::Compression:
+        return tr("Transmit compression, %1 dB")
+            .arg(m_multiScale ? m_compLevel : -txValue(mode), 0, 'f', 0);
+    case TxMode::Alc:
+        return tr("Transmit ALC, %1").arg(m_alcText);
+    case TxMode::Current:
+        return tr("PA current, %1 amps").arg(*m_paCurrent, 0, 'f', 1);
+    case TxMode::Voltage:
+        return tr("PA voltage, %1 volts").arg(*m_paVoltage, 0, 'f', 1);
+    }
+    return {};
+}
+
 QString SMeterWidget::accessibleValueText() const
 {
     if (m_transmitting) {
-        switch (m_txMode) {
-        case TxMode::Power:
-            return tr("Transmit power, %1 watts").arg(m_txPower, 0, 'f', 0);
-        case TxMode::SWR:
-            return tr("Transmit SWR, %1").arg(m_txSwr, 0, 'f', 1);
-        case TxMode::Level:
-            return tr("Transmit level, %1 dB").arg(m_micLevel, 0, 'f', 0);
-        case TxMode::Compression:
-            return tr("Transmit compression, %1 dB").arg(-m_compLevel, 0, 'f', 0);
+        QStringList readings;
+        for (const TxMode mode : kLongestNeedleFirst) {
+            if (hasOwnNeedle(mode)) {
+                readings.append(accessibleTxText(mode));
+            }
         }
+        if (!readings.isEmpty()) {
+            return readings.join(QStringLiteral("; "));
+        }
+        return hasTxValue(shownTxMode())
+            ? accessibleTxText(shownTxMode())
+            : tr("Transmit %1, no reading").arg(property("txMode").toString());
     }
 
+    // With all needles, the PA voltage has one on receive too.
+    const QString voltage = hasOwnNeedle(TxMode::Voltage)
+        ? QStringLiteral("; ") + accessibleTxText(TxMode::Voltage) : QString();
     if (usesUnavailableRxMeter()) {
-        return unavailableRxMeterLabel();
+        return unavailableRxMeterLabel() + voltage;
     }
     const float displayDbm =
         m_rxMode == RxMode::SMeterPeak ? m_peakDbm : m_levelDbm;
-    if (m_relativeLevel) { return tr("Relative RF, %1 dBFS, uncalibrated").arg(displayDbm, 0, 'f', 0); }
+    if (m_relativeLevel) {
+        return tr("Relative RF, %1 dBFS, uncalibrated").arg(displayDbm, 0, 'f', 0) + voltage;
+    }
     return tr("%1, %2 dBm")
         .arg(sUnitsTextFor(displayDbm))
-        .arg(static_cast<int>(displayDbm));
+        .arg(static_cast<int>(displayDbm)) + voltage;
 }
 
 void SMeterWidget::setFaceTheme(AnalogMeterFaceTheme theme)
@@ -286,10 +345,13 @@ void SMeterWidget::setReceiveMeterReading(
     }
 }
 
-void SMeterWidget::setTxMeters(float fwdPower, float swr)
+void SMeterWidget::setTxMeters(float fwdPower, float swr, bool swrMeasured)
 {
     m_txPower = fwdPower;
     m_txSwr = swr;
+    m_txSwrOverRange = false;
+    // An amplifier's SWR at no power is its resting value.
+    m_txSwrValid = swrMeasured && fwdPower >= 0.05f;
     m_radioSwrFilter.reset();
     setProperty("txSwr", m_txSwr);
     setProperty("txSwrSource", QStringLiteral("external"));
@@ -300,10 +362,11 @@ void SMeterWidget::setTxMeters(float fwdPower, float swr)
     finishTxMeterUpdate();
 }
 
-void SMeterWidget::setRadioTxMeters(float fwdPower, float fwdPowerInstant, float swr)
+void SMeterWidget::setRadioTxMeters(float fwdPower, float fwdPowerInstant, float swr,
+                                    bool swrMeasured)
 {
     m_txPower = fwdPower;
-    updateRadioSwr(fwdPowerInstant, swr, m_radioSwrClock.elapsed());
+    updateRadioSwr(fwdPowerInstant, swr, m_radioSwrClock.elapsed(), swrMeasured);
 
     finishTxMeterUpdate();
 }
@@ -324,13 +387,17 @@ void SMeterWidget::finishTxMeterUpdate()
 }
 
 void SMeterWidget::updateRadioSwr(
-    float forwardPowerInstant, float swr, qint64 timestampMs)
+    float forwardPowerInstant, float swr, qint64 timestampMs, bool measured)
 {
     const RadioSwrValidityFilter::Result result =
         m_radioSwrFilter.update(
             forwardPowerInstant, swr, timestampMs,
             static_cast<float>(m_geometry.swrScale.maximum));
     m_txSwr = result.displayedSwr;
+    m_txSwrOverRange = result.overRange;
+    if (!result.held) {   // held, it is still the earlier reading
+        m_txSwrValid = measured && result.hasReading;
+    }
 
     setProperty("txSwr", m_txSwr);
     setProperty("txSwrRaw", swr);
@@ -346,15 +413,103 @@ void SMeterWidget::setMicMeters(float micLevel, float compLevel, float micPeak, 
     Q_UNUSED(compLevel);
     m_micLevel = micLevel;   // MIC meter — live level, matches Phone/CW Level gauge
     m_micPeak  = micPeak;    // MICPEAK meter — stored for future peak-tick rendering
-    // MeterModel normalizes COMPPEAK to a 0..25 dB compression amount.
-    m_compLevel = qBound(0.0f, compPeak, 25.0f);
+    // MeterModel normalizes COMPPEAK to a compression amount, 0 to the radio's
+    // maximum (25 or 30 dB).
+    m_compLevel = qBound(0.0f, compPeak, 30.0f);
 
     updateNeedleTarget();
 
-    if (m_transmitting && (m_txMode == TxMode::Level || m_txMode == TxMode::Compression)) {
+    if (m_transmitting && (m_allNeedles || m_txMode == TxMode::Level
+                           || m_txMode == TxMode::Compression)) {
         update();
         scheduleAccessibleValue();
     }
+}
+
+void SMeterWidget::txReadingChanged()
+{
+    updateNeedleTarget();
+    if (m_transmitting || m_allNeedles) {
+        update();
+        scheduleAccessibleValue();
+    }
+}
+
+void SMeterWidget::setAlc(std::optional<float> fraction, const QString& text)
+{
+    m_alcFraction = fraction;
+    m_alcText = text;
+    txReadingChanged();
+}
+
+void SMeterWidget::setPaCurrent(std::optional<float> amps)
+{
+    m_paCurrent = amps;
+    txReadingChanged();
+}
+
+void SMeterWidget::setPaVoltage(std::optional<float> volts)
+{
+    m_paVoltage = volts;
+    txReadingChanged();
+}
+
+void SMeterWidget::setScaleSupport(const MeterScaleSupport& support)
+{
+    if (m_scaleSupport == support) {
+        return;
+    }
+    m_scaleSupport = support;
+    updateNeedleTarget();
+    update();
+}
+
+void SMeterWidget::mirrorReadings(const SMeterWidget& live, bool transmitting)
+{
+    m_powerScaleMax = live.m_powerScaleMax;
+    m_powerRedStart = live.m_powerRedStart;
+    m_scaleSupport = live.m_scaleSupport;
+    m_txPower = live.m_txPower;
+    m_txSwr = live.m_txSwr;
+    m_txSwrValid = live.m_txSwrValid;
+    m_txSwrOverRange = live.m_txSwrOverRange;
+    m_micLevel = live.m_micLevel;
+    m_micPeak = live.m_micPeak;
+    m_compLevel = live.m_compLevel;
+    m_alcFraction = live.m_alcFraction;
+    m_alcText = live.m_alcText;
+    m_paCurrent = live.m_paCurrent;
+    m_paVoltage = live.m_paVoltage;
+    m_transmitting = transmitting;
+
+    const bool sourceChanged = m_relativeLevel != live.m_relativeLevel
+        || m_relativeReceiver != live.m_relativeReceiver;
+    m_relativeLevel = live.m_relativeLevel;
+    m_relativeValid = live.m_relativeValid;
+    m_relativeReceiver = live.m_relativeReceiver;
+    m_relativeUnavailableReason = live.m_relativeUnavailableReason;
+    m_receiveMeterReading = live.m_receiveMeterReading;
+    m_receiveMeterReadingActive = live.m_receiveMeterReadingActive;
+    if (sourceChanged || usesUnavailableRxMeter()) {
+        // A held peak belongs to the source it came from.
+        m_peakDbm = live.m_levelDbm;
+        m_peakHoldDbm = live.m_levelDbm;
+        m_peakHoldTimerRunning = false;
+    }
+    updateReceiveLevel(live.m_levelDbm);
+}
+
+void SMeterWidget::setMultiScale(bool on, bool allNeedles)
+{
+    if (m_multiScale == on && m_allNeedles == allNeedles) {
+        return;
+    }
+    m_multiScale = on;
+    m_allNeedles = allNeedles;
+    m_backgroundCacheValid = false;
+    updateNeedleTarget();   // the two layouts space their scales differently
+    update();
+    scheduleAccessibleValue();
 }
 
 void SMeterWidget::setTransmitting(bool tx)
@@ -366,6 +521,10 @@ void SMeterWidget::setTransmitting(bool tx)
         // animation target as soon as transmit ends.
         m_txPower = 0.0f;
         m_txSwr   = 1.0f;
+        m_txSwrValid = false;
+        m_txSwrOverRange = false;
+        m_alcFraction.reset();
+        m_paCurrent.reset();
         m_radioSwrFilter.reset();
         setProperty("txSwr", m_txSwr);
         setProperty("txSwrHeld", false);
@@ -383,6 +542,9 @@ void SMeterWidget::setTxMode(const QString& mode)
     else if (mode == "SWR")         m_txMode = TxMode::SWR;
     else if (mode == "Level")       m_txMode = TxMode::Level;
     else if (mode == "Compression") m_txMode = TxMode::Compression;
+    else if (mode == "ALC")         m_txMode = TxMode::Alc;
+    else if (mode == "Id")          m_txMode = TxMode::Current;
+    else if (mode == "Vd")          m_txMode = TxMode::Voltage;
     setProperty("txMode", mode);
     updateNeedleTarget();
     update();
@@ -407,8 +569,24 @@ void SMeterWidget::updateNeedleTarget()
 {
     updatePeakHoldValue();
 
+    bool scaleNeedlesMoving = false;
+    const MultiScaleMeterFace::State state = multiScaleState();
+    for (const TxMode mode : kLongestNeedleFirst) {
+        MeterSmoother& needle = m_scaleNeedles[static_cast<size_t>(mode)];
+        const bool shown = hasOwnNeedle(mode);
+        const MultiScaleMeterFace::Scale scale = multiScaleFor(mode);
+        // Unshown, it waits at the foot of its scale (the lowest value there is).
+        needle.setTarget(static_cast<float>(MultiScaleMeterFace::fraction(
+            scale, shown ? txValue(mode) : 0.0, state)));
+        if (!shown) {
+            needle.snapToTarget();
+        }
+        scaleNeedlesMoving = scaleNeedlesMoving || needle.needsAnimation();
+    }
+
     if (m_transmitting) {
-        m_targetNeedleFraction = txValueToFraction(currentTxValue());
+        m_targetNeedleFraction = hasTxValue(shownTxMode())
+            ? txValueToFraction(txValue(shownTxMode())) : 0.0f;
     } else if (usesUnavailableRxMeter()) {
         m_targetNeedleFraction = 0.0f;
     } else if (m_rxMode == RxMode::SMeterPeak) {
@@ -427,7 +605,7 @@ void SMeterWidget::updateNeedleTarget()
         && m_peakHoldTimer.elapsed() > m_peakHoldTimeMs
         && m_peakHoldDbm > m_levelDbm + 0.01f;
 
-    if (needleAtTarget && !peakHoldAnimating) {
+    if (needleAtTarget && !peakHoldAnimating && !scaleNeedlesMoving) {
         if (m_needleAnimation.isActive()) {
             m_needleAnimation.stop();
         }
@@ -466,7 +644,12 @@ void SMeterWidget::animateNeedle()
         && m_peakHoldTimer.elapsed() > m_peakHoldTimeMs
         && m_peakHoldDbm > m_levelDbm + 0.01f;
 
-    const bool settled = needleAtTarget && !peakHoldAnimating;
+    bool scaleNeedlesMoving = false;
+    for (MeterSmoother& needle : m_scaleNeedles) {
+        scaleNeedlesMoving = needle.tick(elapsedMs) || scaleNeedlesMoving;
+    }
+
+    const bool settled = needleAtTarget && !peakHoldAnimating && !scaleNeedlesMoving;
     if (settled) {
         m_needleAnimation.stop();
     }
@@ -568,12 +751,20 @@ QString SMeterWidget::sUnitsTextFor(float dbm) const
 
 float SMeterWidget::dbmToFraction(float dbm) const
 {
+    if (m_multiScale) {
+        return static_cast<float>(MultiScaleMeterFace::fraction(
+            MultiScaleMeterFace::Scale::S, dbm, multiScaleState()));
+    }
     if (m_relativeLevel) { return std::clamp((dbm + 120.0f) / 120.0f, 0.0f, 1.0f); }
     return static_cast<float>(m_geometry.rxFraction(dbm));
 }
 
 float SMeterWidget::txValueToFraction(float value) const
 {
+    if (m_multiScale) {
+        const MultiScaleMeterFace::State state = multiScaleState();
+        return static_cast<float>(MultiScaleMeterFace::fraction(state.active, value, state));
+    }
     switch (m_txMode) {
     case TxMode::Power:
         return qBound(0.0f, value / m_powerScaleMax, 1.0f);
@@ -583,19 +774,130 @@ float SMeterWidget::txValueToFraction(float value) const
         return static_cast<float>(m_geometry.scaleFraction(m_geometry.levelScale, value));
     case TxMode::Compression:
         return static_cast<float>(m_geometry.scaleFraction(m_geometry.compressionScale, value));
+    case TxMode::Alc:
+    case TxMode::Current:
+    case TxMode::Voltage:
+        return static_cast<float>(m_geometry.scaleFraction(auxiliaryScale(m_txMode), value));
     }
     return 0.0f;
 }
 
-float SMeterWidget::currentTxValue() const
+float SMeterWidget::txValue(TxMode mode) const
 {
-    switch (m_txMode) {
+    switch (mode) {
     case TxMode::Power:       return m_txPower;
-    case TxMode::SWR:         return m_txSwr;
+    case TxMode::SWR:         return shownSwr();
     case TxMode::Level:       return m_micLevel;
-    case TxMode::Compression: return m_compLevel;
+    case TxMode::Compression:   // the two-arc faces' scale ends sooner
+        return m_multiScale ? m_compLevel
+            : std::min(m_compLevel, static_cast<float>(m_geometry.compressionScale.maximum));
+    case TxMode::Alc:         return m_alcFraction.value_or(0.0f);
+    case TxMode::Current:     return m_paCurrent.value_or(0.0f);
+    case TxMode::Voltage:     return m_paVoltage.value_or(0.0f);
     }
     return 0.0f;
+}
+
+float SMeterWidget::shownSwr() const
+{
+    return m_multiScale && m_txSwrOverRange ? kMultiScaleOverRangeSwr : m_txSwr;
+}
+
+SMeterWidget::TxMode SMeterWidget::shownTxMode() const
+{
+    return m_multiScale && m_txMode == TxMode::Level ? TxMode::Power : m_txMode;
+}
+
+bool SMeterWidget::hasOwnNeedle(TxMode mode) const
+{
+    // The PA voltage is measured on receive too.
+    return m_multiScale && m_allNeedles && mode != TxMode::Level
+        && (m_transmitting || mode == TxMode::Voltage) && hasTxValue(mode);
+}
+
+bool SMeterWidget::hasTxValue(TxMode mode) const
+{
+    switch (mode) {
+    case TxMode::Power:
+    case TxMode::Level:       return true;
+    // The two-arc faces rest at 1 instead.
+    case TxMode::SWR:         return !m_multiScale || m_txSwrValid;
+    case TxMode::Compression: return m_scaleSupport.compression;
+    case TxMode::Alc:         return m_scaleSupport.alc && m_alcFraction.has_value();
+    case TxMode::Current:     return m_scaleSupport.current && m_paCurrent.has_value();
+    case TxMode::Voltage:     return m_scaleSupport.voltage && m_paVoltage.has_value();
+    }
+    return false;
+}
+
+QString SMeterWidget::txValueText() const
+{
+    if (!hasTxValue(shownTxMode())) {
+        return QStringLiteral("---");
+    }
+    switch (shownTxMode()) {
+    case TxMode::Power:       return QStringLiteral("%1 W").arg(m_txPower, 0, 'f', 0);
+    case TxMode::SWR:
+        if (!m_multiScale) {
+            return QString::number(shownSwr(), 'f', 1);
+        }
+        // This face does not print the reading's name beside it.
+        return shownSwr() >= kMultiScaleOverRangeSwr
+            ? QStringLiteral("∞:1") : QStringLiteral("%1:1").arg(shownSwr(), 0, 'f', 1);
+    case TxMode::Level:       return QStringLiteral("%1 dB").arg(m_micLevel, 0, 'f', 0);
+    // The two-arc faces print this scale as gain reduction, below zero.
+    case TxMode::Compression:
+        return QStringLiteral("%1 dB").arg(m_multiScale ? m_compLevel : -txValue(TxMode::Compression), 0, 'f', 0);
+    case TxMode::Alc:         return m_alcText;
+    case TxMode::Current:     return QStringLiteral("%1 A").arg(*m_paCurrent, 0, 'f', 1);
+    case TxMode::Voltage:     return QStringLiteral("%1 V").arg(*m_paVoltage, 0, 'f', 1);
+    }
+    return {};
+}
+
+SMeterGeometry::StaticScale SMeterWidget::auxiliaryScale(TxMode mode) const
+{
+    // ALC: 0..1, printed in the radio's unit, percent or -20..0 dBFS.
+    SMeterGeometry::StaticScale scale;
+    const bool dbfs = mode == TxMode::Alc && m_scaleSupport.alcInDbfs;
+    double shownPerUnit = dbfs ? 20.0 : 100.0;
+    const double shownOffset = dbfs ? -20.0 : 0.0;
+    if (mode == TxMode::Current) {
+        scale.maximum = m_scaleSupport.currentFullScaleAmps;
+        shownPerUnit = 1.0;
+    } else if (mode == TxMode::Voltage) {
+        scale.minimum = m_scaleSupport.voltageLow;
+        scale.maximum = m_scaleSupport.voltageHigh;
+        shownPerUnit = 1.0;
+    }
+    // 10 to 16 V and 40 to 52 V divide evenly by six, -20 to 0 dBFS by four, the
+    // rest by five.
+    const double span = scale.maximum - scale.minimum;
+    const int steps = dbfs ? 4
+        : mode == TxMode::Voltage && (span == 6.0 || span == 12.0) ? 6 : 5;
+    for (int i = 0; i <= steps; ++i) {
+        const double value = scale.minimum + (scale.maximum - scale.minimum) * i / steps;
+        scale.ticks.append({value, QString::number(value * shownPerUnit + shownOffset, 'g', 3)});
+    }
+    return scale;
+}
+
+MultiScaleMeterFace::State SMeterWidget::multiScaleState() const
+{
+    MultiScaleMeterFace::State state;
+    if (m_transmitting) {
+        state.active = multiScaleFor(shownTxMode());
+    }
+    state.allNeedles = m_allNeedles;
+    state.transmitting = m_transmitting;
+    state.lightFace = m_faceTheme == AnalogMeterFaceTheme::ClassicWarm
+        || m_faceTheme == AnalogMeterFaceTheme::DarkRoomUplight;
+    state.darkCorners = m_faceTheme == AnalogMeterFaceTheme::DarkRoomUplight;
+    state.powerMax = m_powerScaleMax;
+    state.powerRedStart = m_powerRedStart;
+    state.relativeRf = m_relativeLevel;
+    state.support = m_scaleSupport;
+    return state;
 }
 
 // --- Paint -------------------------------------------------------------------
@@ -611,12 +913,19 @@ void SMeterWidget::rebuildBackgroundLayer()
 
     QPainter painter(&m_backgroundLayer);
     painter.setRenderHint(QPainter::Antialiasing);
+    const QRectF face(QPointF(0.0, 0.0), QSizeF(size()));
     if (m_faceTheme == AnalogMeterFaceTheme::AetherDefault) {
-        painter.fillRect(QRectF(QPointF(0.0, 0.0), QSizeF(size())),
-                         QColor(0x0f, 0x0f, 0x1a));
+        painter.fillRect(face, QColor(0x0f, 0x0f, 0x1a));
     } else {
-        m_faceThemes.drawBackground(
-            painter, QRectF(QPointF(0.0, 0.0), QSizeF(size())), m_faceTheme);
+        m_faceThemes.drawBackground(painter, face, m_faceTheme);
+    }
+    if (m_multiScale) {
+        if (m_faceTheme == AnalogMeterFaceTheme::AetherDefault) {
+            drawPivotGlow(painter, QPointF(face.center().x(), face.bottom()),
+                          static_cast<float>(m_geometry.layoutFor(face.size()).pivotRadius));
+        }
+        m_backgroundCacheState = multiScaleState();
+        MultiScaleMeterFace::drawFace(painter, face.size(), m_backgroundCacheState);
     }
 
     m_backgroundCacheSize = size();
@@ -679,6 +988,32 @@ void SMeterWidget::drawPhysicalNeedle(
                      taperBase + normal * bodyWidth * 0.27);
 }
 
+void SMeterWidget::drawPivotGlow(QPainter& painter, const QPointF& bottomCenter,
+                                 float coverRadius) const
+{
+    const float glowR = coverRadius * static_cast<float>(m_geometry.pivot.glowRadiusFactor);
+    const float edge = coverRadius / glowR;
+    const float mid = edge + (1.0f - edge)
+        * static_cast<float>(m_geometry.pivot.glowMiddleFactor);
+    QColor glowColor =
+        ThemeManager::instance().color(QStringLiteral("color.meter.pivot.glow"));
+    auto glowAlpha = [&glowColor](int a) {
+        QColor c = glowColor;
+        c.setAlpha(a);
+        return c;
+    };
+    QRadialGradient glow(bottomCenter, glowR, bottomCenter);
+    glow.setColorAt(0.0f, glowAlpha(m_geometry.pivot.glowCenterAlpha));
+    glow.setColorAt(edge, glowAlpha(m_geometry.pivot.glowCenterAlpha));
+    glow.setColorAt(mid, glowAlpha(m_geometry.pivot.glowMiddleAlpha));
+    glow.setColorAt(1.0f,  glowAlpha(0));
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(glow);
+    painter.drawChord(QRectF(bottomCenter.x() - glowR, bottomCenter.y() - glowR,
+                             glowR * 2.0f, glowR * 2.0f),
+                      0, 180 * 16);
+}
+
 void SMeterWidget::drawPhysicalMask(
     QPainter& painter, const QRectF& face,
     const AnalogMeterFaceThemeCatalog::Palette& palette) const
@@ -697,6 +1032,52 @@ void SMeterWidget::drawPhysicalMask(
     painter.drawPolyline(QPolygonF(boundary));
 }
 
+void SMeterWidget::paintMultiScale(QPainter& painter)
+{
+    const QSizeF face(size());
+    const MultiScaleMeterFace::State state = multiScaleState();
+    const bool noReading = !m_transmitting && usesUnavailableRxMeter();
+    if (!m_transmitting && !noReading && m_peakHoldEnabled
+        && m_peakHoldDbm > m_geometry.rxScale.minimumDbm
+            + m_geometry.peakHold.visibleAboveMinimumDb) {
+        MultiScaleMeterFace::drawPeakLine(
+            painter, face, state, qMax(dbmToFraction(m_peakHoldDbm), m_needleFraction));
+    }
+    // One needle rests at the left without a reading; one of several is not drawn.
+    if (!m_allNeedles || (!m_transmitting && !noReading)) {
+        MultiScaleMeterFace::drawNeedle(painter, face, state, m_needleFraction);
+    }
+    for (const TxMode mode : kLongestNeedleFirst) {
+        if (hasOwnNeedle(mode)) {
+            MultiScaleMeterFace::drawScaleNeedle(
+                painter, face, state, multiScaleFor(mode),
+                m_scaleNeedles[static_cast<size_t>(mode)].value());
+        }
+    }
+
+    // Hides the foot of the needles. Aether default's own cover is a half-disc
+    // sized for one pivot, too narrow for these: use the moulding, in its colours.
+    AnalogMeterFaceThemeCatalog::Palette cover = m_faceThemes.palette(m_faceTheme);
+    if (m_faceTheme == AnalogMeterFaceTheme::AetherDefault) {
+        cover.maskFill = ThemeManager::instance().color(QStringLiteral("color.meter.pivot.fill"));
+        cover.maskEdge = ThemeManager::instance().color(QStringLiteral("color.meter.pivot.rim"));
+    }
+    drawPhysicalMask(painter, QRectF(QPointF(), face), cover);
+
+    if (m_transmitting) {
+        MultiScaleMeterFace::drawReadout(painter, face, state, QStringLiteral("TX"), txValueText());
+    } else if (noReading) {
+        MultiScaleMeterFace::drawReadout(painter, face, state, QStringLiteral("---"),
+                                         QStringLiteral("---"));
+    } else {
+        const float shown = m_rxMode == RxMode::SMeterPeak ? m_peakDbm : m_levelDbm;
+        MultiScaleMeterFace::drawReadout(
+            painter, face, state, sUnitsTextFor(shown),
+            QStringLiteral("%1 %2").arg(shown, 0, 'f', 0)
+                .arg(m_relativeLevel ? QStringLiteral("dBFS") : QStringLiteral("dBm")));
+    }
+}
+
 void SMeterWidget::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
@@ -708,10 +1089,15 @@ void SMeterWidget::paintEvent(QPaintEvent*)
     const qreal dpr = devicePixelRatioF();
     if (!m_backgroundCacheValid || m_backgroundCacheSize != size()
         || !qFuzzyCompare(m_backgroundCacheDpr, dpr)
-        || m_backgroundCacheTheme != m_faceTheme) {
+        || m_backgroundCacheTheme != m_faceTheme
+        || (m_multiScale && m_backgroundCacheState != multiScaleState())) {
         rebuildBackgroundLayer();
     }
     p.drawPixmap(0, 0, m_backgroundLayer);
+    if (m_multiScale) {
+        paintMultiScale(p);
+        return;
+    }
 
     const bool physicalTheme = m_faceTheme != AnalogMeterFaceTheme::AetherDefault;
     const AnalogMeterFaceThemeCatalog::Palette* physicalPalette =
@@ -792,7 +1178,10 @@ void SMeterWidget::paintEvent(QPaintEvent*)
             redFrac = static_cast<float>(m_geometry.scaleFraction(
                 m_geometry.levelScale, m_geometry.levelScale.warningStart));
             break;
-        case TxMode::Compression: redFrac = -1.0f; break; // all blue
+        case TxMode::Compression:
+        case TxMode::Alc:
+        case TxMode::Current:
+        case TxMode::Voltage: redFrac = -1.0f; break; // all blue
         }
 
         if (redFrac < 0.0f) {
@@ -952,6 +1341,16 @@ void SMeterWidget::paintEvent(QPaintEvent*)
         }
         break;
     }
+    case TxMode::Alc:
+    case TxMode::Current:
+    case TxMode::Voltage: {
+        const SMeterGeometry::StaticScale scale = auxiliaryScale(m_txMode);
+        for (const SMeterGeometry::Tick& tick : scale.ticks) {
+            drawInsideTick(static_cast<float>(m_geometry.scaleFraction(scale, tick.value)),
+                           tick.label, blueColor, labelColor, true);
+        }
+        break;
+    }
     }
 
     // Pivot cover radius — shared by the backlight glow and the cover itself.
@@ -962,28 +1361,7 @@ void SMeterWidget::paintEvent(QPaintEvent*)
     // Drawn before the needle/cover; the cover masks the bright centre, leaving
     // a soft halo spilling out from behind the moulding.
     if (!physicalTheme) {
-        const float glowR = pivotCoverR * static_cast<float>(m_geometry.pivot.glowRadiusFactor);
-        const float edge = pivotCoverR / glowR;
-        const float mid = edge + (1.0f - edge)
-            * static_cast<float>(m_geometry.pivot.glowMiddleFactor);
-        QColor glowColor =
-            ThemeManager::instance().color(QStringLiteral("color.meter.pivot.glow"));
-        auto glowAlpha = [&glowColor](int a) {
-            QColor c = glowColor;
-            c.setAlpha(a);
-            return c;
-        };
-        QRadialGradient glow(QPointF(cx, faceBottom), glowR,
-                             QPointF(cx, faceBottom));
-        glow.setColorAt(0.0f, glowAlpha(m_geometry.pivot.glowCenterAlpha));
-        glow.setColorAt(edge, glowAlpha(m_geometry.pivot.glowCenterAlpha));
-        glow.setColorAt(mid, glowAlpha(m_geometry.pivot.glowMiddleAlpha));
-        glow.setColorAt(1.0f,  glowAlpha(0));
-        p.setPen(Qt::NoPen);
-        p.setBrush(glow);
-        p.drawChord(QRectF(cx - glowR, faceBottom - glowR,
-                          glowR * 2.0f, glowR * 2.0f),
-                    0, 180 * 16);
+        drawPivotGlow(p, QPointF(cx, faceBottom), pivotCoverR);
     }
 
     // -- Draw needle ----------------------------------------------------------
@@ -1106,7 +1484,8 @@ void SMeterWidget::paintEvent(QPaintEvent*)
 
     if (m_transmitting) {
         // TX mode: show TX source label (center), mode name (left), value (right)
-        static const char* txLabels[] = {"Power", "SWR", "Level", "Compression"};
+        static const char* txLabels[] = {"Power", "SWR", "Level", "Compression",
+                                         "ALC", "PA current (Id)", "PA voltage (Vd)"};
         const QString srcLabel = txLabels[static_cast<int>(m_txMode)];
         p.setFont(srcFont);
         p.setPen(sourceColor);
@@ -1120,13 +1499,7 @@ void SMeterWidget::paintEvent(QPaintEvent*)
                    valueBaseline, "TX");
 
         // Right: formatted value
-        QString valText;
-        switch (m_txMode) {
-        case TxMode::Power:       valText = QString("%1 W").arg(m_txPower, 0, 'f', 0); break;
-        case TxMode::SWR:         valText = QString("%1").arg(m_txSwr, 0, 'f', 1); break;
-        case TxMode::Level:       valText = QString("%1 dB").arg(m_micLevel, 0, 'f', 0); break;
-        case TxMode::Compression: valText = QString("%1 dB").arg(-m_compLevel, 0, 'f', 0); break;
-        }
+        const QString valText = txValueText();
         p.setPen(valueColor);
         p.drawText(qRound(faceRight) - vfm.horizontalAdvance(valText)
                        - m_geometry.readout.sideMarginPixels,
@@ -1210,6 +1583,9 @@ void SMeterWidget::setPowerScale(int maxWatts, bool hasAmplifier)
 
 void SMeterWidget::setPeakHoldEnabled(bool enabled)
 {
+    if (m_peakHoldEnabled == enabled) {
+        return;   // another setting changed; keep the held peak
+    }
     m_peakHoldEnabled = enabled;
     m_peakHoldDbm = m_levelDbm;
     m_peakHoldDecayStartDbm = m_levelDbm;

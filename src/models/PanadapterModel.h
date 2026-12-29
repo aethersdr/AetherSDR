@@ -89,8 +89,8 @@ public:
     // UI slider's own value.
     void recordRfGainObservation(int gainDb);
     std::optional<int> reportedRfGain() const { return m_reportedRfGain; }
-    // The RF gain last dispatched through RadioModel::requestPanDisplay. While
-    // it differs from rfGain() a write is still in flight.
+    // The RF gain last dispatched or deferred by RadioModel::requestPanDisplay.
+    // While it differs from rfGain() a write is still in flight or queued.
     void noteRfGainRequest(int gainDb) { m_requestedRfGain = gainDb; }
     std::optional<int> requestedRfGain() const { return m_requestedRfGain; }
     // Force an infoChanged with the current values — for a backend re-asserting

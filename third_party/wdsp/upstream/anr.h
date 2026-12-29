@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2012, 2013 Warren Pratt, NR0V
+Copyright (C) 2012, 2013, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,7 +20,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
@@ -29,31 +29,7 @@ warren@wpratt.com
 
 #define ANR_DLINE_SIZE 2048
 
-typedef struct _anr
-{
-	int run;
-	int position;
-	int buff_size;
-	double *in_buff;
-	double *out_buff;
-	int dline_size;
-	int mask;
-	int n_taps;
-	int delay;
-	double two_mu;
-	double gamma;
-	double d [ANR_DLINE_SIZE];
-	double w [ANR_DLINE_SIZE];
-	int in_idx;
-
-	double lidx;
-	double lidx_min;
-	double lidx_max;
-	double ngamma;
-	double den_mult;
-	double lincr;
-	double ldecr;
-} anr, *ANR;
+typedef struct _anr* ANR;
 
 extern ANR create_anr	(
 				int run,
@@ -88,20 +64,8 @@ extern void setSamplerate_anr (ANR a, int rate);
 
 extern void setSize_anr (ANR a, int size);
 
-// RXA Properties
+extern int getRun_anr (ANR a);
 
-extern __declspec (dllexport) void SetRXAANRRun (int channel, int setit);
-
-extern __declspec (dllexport) void SetRXAANRVals (int channel, int taps, int delay, double gain, double leakage);
-
-extern __declspec (dllexport) void SetRXAANRTaps (int channel, int taps);
-
-extern __declspec (dllexport) void SetRXAANRDelay (int channel, int delay);
-
-extern __declspec (dllexport) void SetRXAANRGain (int channel, double gain);
-
-extern __declspec (dllexport) void SetRXAANRLeakage (int channel, double leakage);
-
-extern __declspec (dllexport) void SetRXAANRPosition (int channel, int position);
+extern int getPosition_anr (ANR a);
 
 #endif

@@ -24,22 +24,6 @@ warren@pratt.one
 
 */
 
-/* This file was developed with the assistance of Claude (Anthropic),
- * an AI assistant, including both earlier implementations and the
- * subsequent clean-room rewrite.  The earlier AI-generated
- * implementations were replaced in their entirety by the clean-room
- * rewrite described below, which was derived from published algorithm
- * descriptions without reference to any prior implementation.
- */
-
- /* Clean-room implementation derived from algorithms published in:
-  *   Piegl, L. and Tiller, W., "The NURBS Book", 2nd ed.,
-  *   Springer, 1997.  (find_span, basis_funs, least-squares fitting)
-  *   de Boor, C., "A Practical Guide to Splines", Springer, 1978.
-  * No GPL-encumbered or proprietary source code was consulted
-  * in the writing of this file.
-  */
-
 
 #define _CRT_SECURE_NO_WARNINGS
 #include "nurbs_fit.h"
@@ -111,6 +95,8 @@ typedef struct _nf_ws
 
     double *om_res;              
     double *cv_res;                  
+    double *cv_sorted;
+    int    *om_span_cnt;
     double *sr_seg_sse;           
     double *rp_t_old;          
     double *lor_band_res;     
@@ -175,6 +161,8 @@ NF_WS build_nf_ws(int n_pts_max, int n_ctrl_max)
     w->fp_cyf = (double*)nf_zmalloc((size_t)C*sizeof(double));
 
     w->om_res       = (double*)nf_zmalloc((size_t)P*sizeof(double));
+    w->cv_sorted    = (double*)nf_zmalloc((size_t)P*sizeof(double));
+    w->om_span_cnt  = (int*)nf_zmalloc((size_t)(C+1)*sizeof(int));
     w->cv_res       = (double*)nf_zmalloc((size_t)P*sizeof(double));
     w->sr_seg_sse   = (double*)nf_zmalloc((size_t)C*sizeof(double));
     w->rp_t_old     = (double*)nf_zmalloc((size_t)P*sizeof(double));
@@ -223,6 +211,7 @@ void teardown_nf_ws(NF_WS w)
     _aligned_free(w->lor_band_idx); _aligned_free(w->lor_band_res);
     _aligned_free(w->rp_t_old); _aligned_free(w->sr_seg_sse);
     _aligned_free(w->cv_res); _aligned_free(w->om_res);
+    _aligned_free(w->cv_sorted); _aligned_free(w->om_span_cnt);
     _aligned_free(w->fp_cyf); _aligned_free(w->fp_cxf);
     _aligned_free(w->fp_cy); _aligned_free(w->fp_cx);
     _aligned_free(w->fp_by); _aligned_free(w->fp_bx);
@@ -274,6 +263,9 @@ void nf_default_config(NF_Config *cfg)
     cfg->reparam_iters      = 2; 
     cfg->irls_iters         = 2;
     cfg->irls_epsilon       = 1e-6;
+    cfg->cv_spare_ends        = 0;
+    cfg->outlier_min_per_span = 0;
+    cfg->irls_sqrt_weights    = 0;
 }
  
 static int cmp_by_x(const void *a, const void *b)
@@ -329,7 +321,7 @@ static void order_points_nn(NF_WS ws, const NF_Point2 *pts, int n, int *order)
 
 #define NF_SPEARMAN_SAMPLE 512
 
-double nf_spearman(NF_WS ws, const NF_Point2 *pts, int n)
+static double nf_spearman(NF_WS ws, const NF_Point2 *pts, int n)
 {
     int m = (n <= NF_SPEARMAN_SAMPLE) ? n : NF_SPEARMAN_SAMPLE;
 
@@ -843,6 +835,37 @@ static int compute_outlier_mask(NF_WS ws, const NF_Curve *c,
     return n_outliers;
 }
  
+static int protect_sparse_spans(NF_WS ws, const NF_Curve *c,
+                                const double *t_params, int m,
+                                const char *cv_mask, char *inlier_mask,
+                                int min_per_span)
+{
+    int n = c->n_ctrl, p = c->degree;
+    int n_spans = n - p;
+    int *cnt = ws->om_span_cnt;
+    const double *res = ws->om_res;
+    int restored = 0;
+    for (int q = 0; q < n_spans; q++) cnt[q] = 0;
+    for (int i = 0; i < m; i++)
+        if (inlier_mask[i] && !cv_mask[i])
+            cnt[find_span(n-1, p, t_params[i], c->knots) - p]++;
+    for (int q = 0; q < n_spans; q++) {
+        while (cnt[q] < min_per_span) {
+            int best = -1;
+            for (int i = 0; i < m; i++) {
+                if (inlier_mask[i] || cv_mask[i]) continue;
+                if (find_span(n-1, p, t_params[i], c->knots) - p != q) continue;
+                if (best < 0 || res[i] < res[best]) best = i;
+            }
+            if (best < 0) break;
+            inlier_mask[best] = 1;
+            cnt[q]++;
+            restored++;
+        }
+    }
+    return restored;
+}
+
 static double compute_cv_score(NF_WS ws, const NF_Curve *c,
                                 const NF_Point2 *ordered,
                                 int n_pts,
@@ -852,25 +875,26 @@ static double compute_cv_score(NF_WS ws, const NF_Curve *c,
 {
     double *res = ws->cv_res;
     int     n_cv = 0;
-    double  mean_res = 0.0;
     for (int i = 0; i < n_pts; i++) {
         if (!cv_mask[i]) { res[i] = 0.0; continue; }
         NF_Point2 ev = nf_eval(c, t_params[i]);
         res[i] = sqrt(sq(ev.x - ordered[i].x) + sq(ev.y - ordered[i].y));
-        mean_res += res[i];
         n_cv++;
     }
     if (n_cv == 0) { return 0.0; }
-    mean_res /= n_cv;
     double threshold = DBL_MAX;
     if (outlier_sigma > 0.0) {
-        double var = 0.0;
-        for (int i = 0; i < n_pts; i++) {
-            if (!cv_mask[i]) continue;
-            var += sq(res[i] - mean_res);
+        double *srt = ws->cv_sorted;
+        int q = 0;
+        for (int i = 0; i < n_pts; i++)
+            if (cv_mask[i]) srt[q++] = res[i];
+        for (int i = 1; i < q; i++) {
+            double key = srt[i]; int j = i - 1;
+            while (j >= 0 && srt[j] > key) { srt[j+1] = srt[j]; j--; }
+            srt[j+1] = key;
         }
-        double sigma = sqrt(var / n_cv);
-        threshold = outlier_sigma * sigma;
+        double med = (q % 2) ? srt[q/2] : 0.5 * (srt[q/2 - 1] + srt[q/2]);
+        threshold = outlier_sigma * 1.4826 * med;
     } 
     double sse = 0.0;
     int    cnt = 0;
@@ -1095,9 +1119,17 @@ NF_Curve *nf_fit(NF_WS ws, const NF_Point2 *pts, int n_pts,
     if (cfg.cv_fraction > 0.0 && cfg.cv_fraction < 1.0) {
         int stride = (int)(1.0 / cfg.cv_fraction + 0.5);
         if (stride < 2) stride = 2;
-        for (int i = 0; i < n_pts; i += stride) {
-            cv_mask[i] = 1;
-            n_cv++;
+        if (!cfg.cv_spare_ends) {
+            for (int i = 0; i < n_pts; i += stride) {
+                cv_mask[i] = 1;
+                n_cv++;
+            }
+        }
+        else {
+            for (int i = stride / 2; i < n_pts - 1; i += stride) {
+                cv_mask[i] = 1;
+                n_cv++;
+            }
         }
     }
     double cond = 1.0;
@@ -1111,6 +1143,9 @@ NF_Curve *nf_fit(NF_WS ws, const NF_Point2 *pts, int n_pts,
                                               cfg.outlier_sigma, inlier_mask);
         for (int i = 0; i < n_pts; i++)
             if (cv_mask[i]) inlier_mask[i] = 0;
+        if (cfg.outlier_min_per_span > 0)
+            n_flagged -= protect_sparse_spans(ws, c, t_params, n_pts, cv_mask, inlier_mask,
+                                              cfg.outlier_min_per_span);
         n_inliers = 0;
         for (int i = 0; i < n_pts; i++)
             if (inlier_mask[i]) n_inliers++;
@@ -1326,18 +1361,7 @@ NF_Curve *nf_fit(NF_WS ws, const NF_Point2 *pts, int n_pts,
         }
     }
     if (adapted) result.quality |= NF_FIT_ADAPTED;
-    if (n_cv > 0)
-        result.cv_score = compute_cv_score(ws, c, ordered, n_pts,
-                                           t_params, cv_mask,
-                                           cfg.outlier_sigma);
     result.n_ctrl_final = c->n_ctrl;
-    if (n_cv > 0 && result.rms > 0.0) {
-        double cv_ratio = result.cv_score / result.rms;
-        if (cv_ratio > cfg.cv_overfit_ratio)
-            result.quality |= NF_FIT_CV_MARGINAL;
-        if (cfg.cv_fatal_ratio > 0.0 && cv_ratio > cfg.cv_fatal_ratio)
-            result.quality |= NF_FIT_BAD_OVERFIT;
-    }
     if (cfg.irls_iters > 0) {
         double *w_data = ws->w_data;
         for (int iter = 0; iter < cfg.irls_iters; iter++) {
@@ -1346,7 +1370,8 @@ NF_Curve *nf_fit(NF_WS ws, const NF_Point2 *pts, int n_pts,
                 NF_Point2 ev  = nf_eval(c, t_work[i]);
                 double    res = sqrt(sq(ev.x-pts_work[i].x) +
                                      sq(ev.y-pts_work[i].y));
-                w_data[i] = 1.0 / (res + cfg.irls_epsilon);
+                w_data[i] = cfg.irls_sqrt_weights ? 1.0 / sqrt(res + cfg.irls_epsilon)
+                                                  : 1.0 / (res + cfg.irls_epsilon);
             }
             fit_pass(ws, pts_work, m_work, t_work, w_data, c->knots,
                      n, p, &cfg, c, NULL);
@@ -1395,6 +1420,17 @@ NF_Curve *nf_fit(NF_WS ws, const NF_Point2 *pts, int n_pts,
             }
             result.rms_outlier = (n_out > 0) ? sqrt(sse_out/n_out) : 0.0;
         }
+    }
+    if (n_cv > 0)
+        result.cv_score = compute_cv_score(ws, c, ordered, n_pts,
+                                           t_params, cv_mask,
+                                           cfg.outlier_sigma);
+    if (n_cv > 0 && result.rms > 0.0) {
+        double cv_ratio = result.cv_score / result.rms;
+        if (cv_ratio > cfg.cv_overfit_ratio)
+            result.quality |= NF_FIT_CV_MARGINAL;
+        if (cfg.cv_fatal_ratio > 0.0 && cv_ratio > cfg.cv_fatal_ratio)
+            result.quality |= NF_FIT_BAD_OVERFIT;
     }
     if (cfg.y_min < cfg.y_max) {
         double y_range    = cfg.y_max - cfg.y_min;
@@ -1465,6 +1501,7 @@ NF_Curve *nf_fit(NF_WS ws, const NF_Point2 *pts, int n_pts,
             c->knots = make_knots_dispatch(t_new2, m_new, n_refit, p, &cfg);
             fit_pass(ws, pts2, m_new, t_new2, NULL,
                      c->knots, n_refit, p, &cfg, c, &cond);
+            c->n_ctrl = n_refit;
             result.condition_number = cond;
             result.n_ctrl_final     = n_refit;
             (void)t2;          
@@ -1507,7 +1544,8 @@ double nf_compute_rms(const NF_Curve *c,
                 if (step > 0.05) step=0.05;
                 if (step <-0.05) step=-0.05;
                 t -= step;
-                if (t < 0) t=0; if (t > 1) t=1;
+                if (t < 0) t=0;
+                if (t > 1) t=1;
                 if (fabs(step) < 1e-10) break;
             }
         }

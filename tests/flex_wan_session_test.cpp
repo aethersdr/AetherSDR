@@ -10,6 +10,7 @@
 #include "models/RadioModel.h"
 
 #include <QCoreApplication>
+#include <QEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopeGuard>
@@ -24,7 +25,7 @@ public:
     {
         session.m_prepareReceive = [&binds, bindOk](const WanRadioInfo&) {
             ++binds;
-            return ReceiveTransportResult{bindOk, quint16(bindOk ? 49152 : 0)};
+            return ReceiveTransportResult{bindOk, quint16(bindOk ? 49152 : 0), ReceiveTransportResult::Transport::Wan};
         };
         session.m_stopReceive = [&stops] { ++stops; };
         session.m_dial = [&dials](const QString&, quint16, const QString& handle) { dials.append(handle); };
@@ -71,11 +72,13 @@ public:
     struct Request { quint64 lease; Ready ready; Failed failed; QList<quint32> evictions; quint16 port; };
     QList<Request> requests;
     QList<quint64> cancellations;
+    std::function<void()> onBegin;
     std::function<void()> onCancel;
     quint64 beginConnection(const QString&, quint16 port, const QList<quint32>& handles, Ready ready, Failed failed) override
     {
         const quint64 lease = quint64(requests.size() + 1);
         requests.append({lease, std::move(ready), std::move(failed), handles, port});
+        if (const auto notify = std::exchange(onBegin, {})) { notify(); }
         return lease;
     }
     void cancelConnection(quint64 lease) override
@@ -502,6 +505,67 @@ private slots:
         const auto next = account->requests.last();
         next.ready(next.lease, QStringLiteral("current"));
         QTRY_COMPARE(dials, QStringList{QStringLiteral("current")});
+    }
+
+    void cancelledDuringLeaseIssueCannotReplaceNewLease()
+    {
+        FlexStatusIngress ingress;
+        int binds = 0, stops = 0;
+        QStringList dials;
+        auto account = std::make_shared<Account>();
+        FlexWanSession session(nullptr, &ingress);
+        FlexWanSessionTestAccess::transport(session, binds, stops, dials);
+        account->onBegin = [&] {
+            session.disconnectRadio();
+            session.connectRadio(request(account));
+        };
+        session.connectRadio(request(account));
+        QCOMPARE(account->requests.size(), 2);
+        const auto old = account->requests.first();
+        const auto live = account->requests.last();
+        QCOMPARE(account->cancellations.count(old.lease), 1);
+        QVERIFY(!account->cancellations.contains(live.lease));
+        old.ready(old.lease, "stale");
+        live.ready(live.lease, "current");
+        QTRY_COMPARE(dials, QStringList{"current"});
+        session.disconnectRadio();
+        QCOMPARE(account->cancellations.count(live.lease), 1);
+    }
+
+    void retiredPingCannotAcknowledgeReplacement()
+    {
+        FlexStatusIngress ingress;
+        int binds = 0, stops = 0;
+        QStringList dials;
+        auto account = std::make_shared<Account>();
+        FlexWanSession session(nullptr, &ingress);
+        FlexWanSessionTestAccess::transport(session, binds, stops, dials);
+        QSignalSpy pings(&session, &FlexWanSession::pingMeasured);
+        WanConnection& wire = FlexWanSessionTestAccess::wire(session);
+        session.connectRadio(request(account));
+        emit wire.connected();
+        QTRY_VERIFY(session.isConnected());
+        const quint64 retired = wire.lineEpoch();
+        // Dropped by the closed snapshot: FIFO delivery runs it before the
+        // replacement connects.
+        emit wire.pingRttMeasured(91);
+        session.disconnectRadio();
+        session.connectRadio(request(account));
+        emit wire.connected();
+        QTRY_VERIFY(session.isConnected());
+        QVERIFY(pings.isEmpty());
+        // The epoch fence itself: a sample stamped with the retired line's
+        // epoch, delivered while the replacement is connected.
+        const quint64 live = wire.lineEpoch();
+        QVERIFY(retired != 0 && retired != live);
+        wire.setLineEpoch(retired);
+        emit wire.pingRttMeasured(77);
+        wire.setLineEpoch(live);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        QVERIFY(pings.isEmpty());
+        emit wire.pingRttMeasured(14);
+        QTRY_COMPARE(pings.size(), 1);
+        QCOMPARE(pings.first().first().toInt(), 14);
     }
 
     void failedBindNeverRequestsBrokerHandle()

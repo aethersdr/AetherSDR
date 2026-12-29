@@ -416,6 +416,22 @@ std::optional<quint8> shortcutPollSidedModifierState()
 #endif
 }
 
+void shortcutSendStartMenuMask()
+{
+#ifdef Q_OS_WIN
+    constexpr WORD kUnassignedVirtualKey = 0xE8;
+    INPUT inputs[2] = {};
+    inputs[0].type = INPUT_KEYBOARD;
+    inputs[0].ki.wVk = kUnassignedVirtualKey;
+    inputs[1] = inputs[0];
+    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    if (::SendInput(2, inputs, sizeof(INPUT)) != 2) {
+        qWarning() << "ShortcutManager: could not mask the Start menu, error"
+                   << ::GetLastError();
+    }
+#endif
+}
+
 void ShortcutManager::resetToDefaults()
 {
     for (auto& a : m_actions) {
@@ -752,6 +768,7 @@ void ShortcutManager::rebuildShortcuts(QWidget* parent,
     m_shortcuts.clear();
     qDeleteAll(m_windowShortcuts);
     m_windowShortcuts.clear();
+    m_guardFn = guardFn;
 
     for (const auto& a : m_actions) {
         if (a.currentKey.isEmpty() || !a.handler) continue;
@@ -788,6 +805,48 @@ void ShortcutManager::setShortcutsEnabled(bool enabled)
     m_shortcutsEnabled = enabled;
     for (auto* sc : m_shortcuts)
         sc->setEnabled(enabled);
+}
+
+bool ShortcutManager::dispatchSuperKey(const QKeyEvent* ev,
+                                       const std::function<bool(bool)>& contextActive,
+                                       ShortcutNativePlatform platform)
+{
+    if (!ev || ev->type() != QEvent::KeyPress || ev->key() != Qt::Key_Meta) {
+        return false;
+    }
+    const Qt::Key superKey = shortcutSuperKeyFromEvent(ev, platform);
+    if (superKey == Qt::Key_unknown) {
+        return false;
+    }
+    const Qt::KeyboardModifiers held =
+        ev->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier);
+    const Action* bound = actionForKey(QKeySequence(held | superKey));
+    if (!bound || !bound->handler || (ev->isAutoRepeat() && !bound->autoRepeat)) {
+        return false;
+    }
+    const bool windowManagement = isWindowManagement(*bound);
+    if (contextActive && !contextActive(windowManagement)) {
+        return false;
+    }
+    if (!windowManagement && (!m_shortcutsEnabled || (m_guardFn && !m_guardFn()))) {
+        return false;
+    }
+    const std::function<void()> handler = bound->handler;
+    maskStartMenu(ev, platform);
+    handler();
+    return true;
+}
+
+void ShortcutManager::maskStartMenu(const QKeyEvent* ev, ShortcutNativePlatform platform) const
+{
+    if (m_startMenuMaskSender && shortcutPressOpensStartMenu(ev, platform)) {
+        m_startMenuMaskSender();
+    }
+}
+
+void ShortcutManager::setStartMenuMaskSender(std::function<void()> sender)
+{
+    m_startMenuMaskSender = std::move(sender);
 }
 
 ShortcutManager::Action* ShortcutManager::action(const QString& id)

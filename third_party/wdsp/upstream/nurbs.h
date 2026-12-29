@@ -58,6 +58,11 @@ extern void destroy_nurbs (NURBS a);
 extern void BuildSpline (int n, int p, int r, int umethod, double* U, double* CP, double* W,
 	int upts, double* Xs, double* Ys, double* Uout, int fpts, double* Xf, double* Yf);
 
+extern void BuildSplineGrid (int n, int p, int r, int umethod, double* U, double* CP, double* W,
+	int upts, double* Xs, double* Ys, double* Uout, int fpts, double x0, double dx, double* Xf, double* Yf);
+
 extern int checkSplineInputs (int ncp, int p, int r, int umethod, double* W);
+
+extern int checkSplineWeights (int n, double* W);
 
 #endif

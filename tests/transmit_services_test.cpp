@@ -19,7 +19,7 @@ public:
     static void inject(RadioModel& radio, RadioConnection& connection, FlexBackend& backend, QStringList& wire)
     {
         connection.m_commandSinkForTest = [&wire](quint32, const QString& command) { wire << command; };
-        radio.m_connection = &connection;
+        FlexCommandTestAccess::inject(radio, &connection);
         FlexCommandTestAccess::bind(radio, backend);
     }
     // A connected session: service writes take its command guard.
@@ -27,8 +27,7 @@ public:
     {
         connection.m_state.store(ConnectionState::Connected);
         radio.m_sessionCommands = SessionCommandGuard::create();
-        radio.m_sessionWire = &connection;
-        radio.m_sessionWireGeneration = connection.commandSessionGeneration();
+        FlexCommandTestAccess::establish(radio);
     }
     static void retire(RadioModel& radio) { radio.resetTxOperations(); }
     static void reply(RadioModel& radio, int code, const QString& body = {})
@@ -63,7 +62,7 @@ void flush()
     QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
     QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
 }
-class ConnectedFlex final : public FlexBackend {
+class ConnectedFlex final : public InertSessionBackend<FlexBackend> {
 public:
     bool connected = false;
     RadioCapabilities capabilities() const override

@@ -24,19 +24,24 @@ warren@pratt.one
 
 */
 
-/*  The built-in neural noise reduction model.
+/*  TRAINING DATA ATTRIBUTION
 
-	GENERATED FILE - do not edit.  Produced by:
-	    python export_model.py --checkpoint <ckpt> --emit-c nnr_model_0.c
+	The clean speech used to train this model is from the LibriSpeech ASR corpus:
 
-	source       \1 NNR\Master Tool\runs\nnr_la1_sw1\best_sdr.pt
-	step         64000
-	val_loss     0.027981082210317254
-	val_si_sdr   7.6739800572395325
-	model        chans [16, 32, 48, 64], hid 32, order 5, bins 257, lookahead 1
+	    LibriSpeech ASR corpus, Copyright (C) 2014 Vassil Panayotov.
+	    https://www.openslr.org/12/
 
-	2098944 bytes.  A file of the configured name in the working
-	directory overrides this; see nnet.c.
+	    V. Panayotov, G. Chen, D. Povey, and S. Khudanpur, "Librispeech:  An ASR
+	    corpus based on public domain audio books," Proc. IEEE International
+	    Conference on Acoustics, Speech and Signal Processing (ICASSP), 2015,
+	    pp. 5206-5210.
+
+	LibriSpeech is licensed under the Creative Commons Attribution 4.0
+	International License (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/,
+	and is provided by its licensor as-is, without warranties of any kind.
+
+	This file holds only the trained model weights.  It contains no LibriSpeech
+	audio or text.
 */
 
 const unsigned char nnr_model_0_data[] = {

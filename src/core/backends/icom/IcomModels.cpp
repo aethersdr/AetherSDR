@@ -699,7 +699,8 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
                                         kIc9700ModInputs, true},
         .fmRepeater = FmRepeaterProfile{FmRepeaterDialect::Extended,
                                        kExtendedFmAccessModes,
-                                       true, true, true, true, true, true},
+                                       true, true, true, true, true, true,
+                                       true},
         .cwTextKeyer = CwTextKeyerProfile{},
         .scope = ScopeCommandProfile{true, true, true, true, false, 4, ScopeEdgeTable::Ic9700, true},
         .meters = MeterCalibrationProfile{
@@ -767,6 +768,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         .cwTextKeyer = CwTextKeyerProfile{},
         .antennaRouting = AntennaRoutingProfile{2, {-1, -1, -1}, 275},
         .scope = ScopeCommandProfile{true, true, true, true, true, 0, ScopeEdgeTable::Hf60, true},
+        .meters = MeterCalibrationProfile{.calibration = MeterCalibration::Ic7610},
         .modes = kDualReceiverModes,
     };
     static const IcomModelProfile kIc7760Profile{
@@ -778,6 +780,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         .cwTextKeyer = CwTextKeyerProfile{},
         .antennaRouting = AntennaRoutingProfile{4, {344, 345, 346}, 347},
         .scope = ScopeCommandProfile{true, true, true, true, true, 0, ScopeEdgeTable::Hf60, true},
+        .meters = MeterCalibrationProfile{.calibration = MeterCalibration::Ic7760},
         .modes = kDualReceiverModes,
     };
     static const IcomModelProfile kIc785xProfile{

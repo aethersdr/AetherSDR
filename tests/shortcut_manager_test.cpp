@@ -664,6 +664,56 @@ int main(int argc, char** argv)
             ok &= expect(!isShortcutSidedKey(superKey),
                          "a Super key is not a sided key");
         }
+        ok &= expect(shortcutSuperKeyFor(P::Windows, Qt::Key_Meta, 0xe05b, 0x5b) == Qt::Key_Super_L,
+                     "Windows scan 0xE05B is the left WIN key");
+        ok &= expect(shortcutSuperKeyFor(P::Windows, Qt::Key_Meta, 0xe05c, 0x5c) == Qt::Key_Super_R,
+                     "Windows scan 0xE05C is the right WIN key");
+        ok &= expect(shortcutSuperKeyFor(P::Windows, Qt::Key_Meta, 0, 0x5b) == Qt::Key_Super_L
+                         && shortcutSuperKeyFor(P::Windows, Qt::Key_Meta, 0, 0x5c)
+                             == Qt::Key_Super_R,
+                     "a remapped WIN key without a scan code resolves from its virtual key");
+        ok &= expect(shortcutSuperKeyFor(P::Xkb, Qt::Key_Meta, 133, 0xffeb) == Qt::Key_Super_L
+                         && shortcutSuperKeyFor(P::Xkb, Qt::Key_Meta, 134, 0xffec)
+                             == Qt::Key_Super_R,
+                     "xkb Super_L and Super_R name the WIN keys");
+        ok &= expect(shortcutSuperKeyFor(P::Windows, Qt::Key_Meta, 0, 0) == Qt::Key_unknown
+                         && shortcutSuperKeyFor(P::Xkb, Qt::Key_Meta, 0, 0xffe7)
+                             == Qt::Key_unknown
+                         && shortcutSuperKeyFor(P::Windows, Qt::Key_E, 0xe05b, 0x5b)
+                             == Qt::Key_unknown,
+                     "an unidentified Meta key or another key is not a WIN key");
+        ok &= expect(shortcutSuperKeyFor(P::MacOS, Qt::Key_Meta, 0, 0x3b) == Qt::Key_unknown
+                         && shortcutSuperKeyFor(P::MacOS, Qt::Key_Control, 0, 0x37)
+                             == Qt::Key_unknown,
+                     "macOS Control and Command are not WIN keys");
+
+        const QKeyEvent winDown(QEvent::KeyPress, Qt::Key_Meta, Qt::NoModifier, 0xe05b, 0x5b, 0);
+        const QKeyEvent winUp(QEvent::KeyRelease, Qt::Key_Meta, Qt::MetaModifier, 0xe05b, 0x5b, 0);
+        const QKeyEvent superDown(QEvent::KeyPress, Qt::Key_Meta, Qt::MetaModifier, 134, 0xffec, 0);
+        const QKeyEvent winE(QEvent::KeyPress, Qt::Key_E, Qt::MetaModifier, 0x12, 0x45, 0);
+        const QKeyEvent macControl(QEvent::KeyPress, Qt::Key_Meta, Qt::MetaModifier, 0, 0x3b, 0);
+        ok &= expect(shortcutSequenceFromKeyEvent(&winDown, P::Windows)
+                             == QKeySequence(Qt::Key_Super_L)
+                         && shortcutSequenceFromKeyEvent(&winUp, P::Windows)
+                             == QKeySequence(Qt::Key_Super_L),
+                     "a Windows WIN press and release resolve to the key the map binds");
+        ok &= expect(shortcutSequenceFromKeyEvent(&superDown, P::Xkb)
+                         == QKeySequence(Qt::Key_Super_R),
+                     "a Linux Super press resolves to the key the map binds");
+        ok &= expect(shortcutSequenceFromKeyEvent(&winE, P::Windows)
+                         == QKeySequence(Qt::MetaModifier | Qt::Key_E),
+                     "WIN+E keeps its Meta modifier");
+        ok &= expect(shortcutSequenceFromKeyEvent(&macControl, P::MacOS)
+                         == QKeySequence(kShortcutKeyLeftCtrl),
+                     "macOS Control stays Left Ctrl");
+
+        ok &= expect(shortcutPressOpensStartMenu(&winDown, P::Windows),
+                     "a WIN press on Windows can open Start");
+        ok &= expect(!shortcutPressOpensStartMenu(&winUp, P::Windows)
+                         && !shortcutPressOpensStartMenu(&winE, P::Windows)
+                         && !shortcutPressOpensStartMenu(&superDown, P::Xkb)
+                         && !shortcutPressOpensStartMenu(&macControl, P::MacOS),
+                     "releases, WIN chords and other platforms never need the Start mask");
         // Either spelling parses on every platform, so a Windows label typed
         // or imported anywhere still resolves.
         ok &= expect(shortcutKeyFromText(QStringLiteral("Left Win"), QKeySequence::PortableText)

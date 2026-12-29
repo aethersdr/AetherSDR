@@ -98,5 +98,12 @@ gap in one rule does not depend on which path a user takes:
   `redactPii()` into the archive rather than copied, so a bundle generated
   after an upgrade does not carry pre-upgrade lines out verbatim. The source
   log on disk is left untouched.
-- `IssueReport::buildIssueReport` — re-scrubs the log tail at render time.
+- `IssueReport::buildIssueReport` — re-scrubs the log tail at render time,
+  and scrubs the description the user pasted in. Every rule applies to the
+  description, URL hosts included. The one difference: a dotted quad right
+  after `firmware` or `version` (`firmware 3.10.15.0`, `version: 4.1.5.0`)
+  is held back from the IPv4 rule there when its first part is below 100 and
+  is not 10, so a version number is not read as an address. Private,
+  loopback, link-local and CGNAT addresses all fail that test. The shared
+  rule in `redactPii()` is unchanged.
 - `AutomationServer` log-event serialization — re-scrubs each event's message.

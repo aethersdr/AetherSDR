@@ -198,6 +198,11 @@ ClientCompKnob::ClientCompKnob(QWidget* parent) : QWidget(parent)
     });
 }
 
+ClientCompKnob::~ClientCompKnob()
+{
+    m_valueEdit->disconnect(this);
+}
+
 void ClientCompKnob::setLabel(const QString& text)
 {
     m_label = text;

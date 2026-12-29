@@ -19,10 +19,10 @@ public:
     static void identity(RadioModel& radio, RadioConnection& connection, FlexBackend* backend)
     {
         connection.m_handle = 0x71;
-        radio.m_connection = &connection;
+        FlexCommandTestAccess::inject(radio, &connection);
         radio.m_flexBackend = backend;
     }
-    static void release(RadioModel& radio) { radio.m_connection = nullptr; }
+    static void release(RadioModel& radio) { FlexCommandTestAccess::inject(radio, nullptr); }
     static void status(RadioModel& radio, const QString& object, const QMap<QString, QString>& values)
     { radio.handleStatusForTest(object, values); }
     static int pending(const RadioModel& radio) { return radio.m_pendingPanCreations.size(); }
@@ -50,10 +50,13 @@ public:
     static void hold(RadioModel& radio) { radio.m_profileLoadRadioStateWriteHoldUntilMs = QDateTime::currentMSecsSinceEpoch() + 60000; }
     static void flush(RadioModel& radio)
     { radio.m_profileLoadRadioStateWriteHoldUntilMs = 0; radio.flushPendingProfileLoadPanWrites(); }
+    static bool profileRecoveryArmed(const RadioModel& radio) { return radio.m_profileLoadRecoveryTimer.isActive(); }
+    static void expireProfileRecovery(RadioModel& radio)
+    { if (radio.m_profileLoadRecoveryTimer.isActive()) { radio.m_profileLoadRecoveryTimer.start(0); } }
 };
 
 // Records production encoder requests without binding or connecting a transport.
-class RecordingPanBackend final : public FlexBackend {
+class RecordingPanBackend final : public InertSessionBackend<FlexBackend> {
 public:
     struct Write { QString command; RadioControlCompletion completion; };
     std::vector<Write> writes;

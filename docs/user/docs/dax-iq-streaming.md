@@ -60,6 +60,7 @@ AetherSDR can FM-demodulate a panadapter's DAX IQ stream on the computer, for G3
 The output must take 48 kHz Float audio. On a mono-only output, except on macOS, WFM sends mono. If the output refuses 48 kHz Float, WFM does not start: the button releases, the remembered output is cleared so the dialog asks again, and the log names the output and the format it refused.
 
 WFM needs a radio with DAX IQ; on other radios it is refused with a notice.
+C-QUAM AM stereo (the **Stereo** button on the VFO flag) also uses channel 1, so WFM and AM stereo can't run together. See [AM stereo (C-QUAM)](./vfo-widget.md#am-stereo-c-quam).
 WFM needs channel 1 to be free; it does not borrow a stream
 already used by the DAX IQ applet or TCI. Stopping WFM releases only its original
 IQ allocation, not a replacement stream created after a reconnect.

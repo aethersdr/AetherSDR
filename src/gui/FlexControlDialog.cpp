@@ -1,4 +1,5 @@
 #include "FlexControlDialog.h"
+#include "FlexControlKnobPress.h"
 
 #include "FramelessResizer.h"
 #include "GuardedSlider.h"
@@ -1232,8 +1233,6 @@ FlexControlDialog::FlexControlDialog(QWidget* parent)
     pushButton->setMinimumHeight(40);
     pushButton->setToolTip(QStringLiteral("Run the configured FlexControl knob-button action."));
     pushButton->setActionCallback([this](int gesture) {
-        if (gesture == 0)
-            clearAuxSelection();
         emit virtualButtonPressed(4, gesture);
     });
     m_pushButton = pushButton;
@@ -1589,8 +1588,9 @@ void FlexControlDialog::refreshButtonActions()
             .arg(labelForActionId(tapAction), labelForActionId(doubleAction)));
         if (m_pushHintLabel) {
             m_pushHintLabel->setToolTip(QStringLiteral(
-                "When an Aux wheel mode is selected, a single tap returns the wheel to Tune Slice. "
-                "Otherwise, it runs the configured single-tap action."));
+                "A single tap runs the configured single-tap action. When an Aux wheel mode is "
+                "selected and that action is Step Up, None or the same wheel mode, it returns the "
+                "wheel to Tune Slice instead."));
         }
         if (m_pushSingleCombo) {
             const int index = m_pushSingleCombo->findData(tapAction);
@@ -1645,7 +1645,7 @@ void FlexControlDialog::setPhysicalReady(bool ready, const QString& port)
 
 void FlexControlDialog::reflectButtonPress(int button, int action)
 {
-    if (action != 0)
+    if (action != 0 || button == 4)
         return;
     setActiveAuxButton(button);
 }
@@ -1999,7 +1999,10 @@ void FlexControlDialog::updateModeReadout()
             tooltip = QStringLiteral("Aux%1 selected; the wheel controls %2.")
                           .arg(m_activeAux + 1)
                           .arg(auxLabel);
-            pushHint = QStringLiteral("Push tap returns wheel to Tune Slice.");
+            const QString tapAction = AppSettings::instance()
+                .value("FlexControlBtn4Action0", QStringLiteral("StepUp")).toString();
+            if (flexKnobTapReturnsToTuning(tapAction, tapAction == auxActionId(m_activeAux)))
+                pushHint = QStringLiteral("Push tap returns wheel to Tune Slice.");
         } else {
             text = QStringLiteral("%1 (Aux%2: %3)")
                        .arg(text)

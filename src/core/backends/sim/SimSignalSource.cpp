@@ -169,8 +169,8 @@ void SimSignalSource::setNoiseEnabled(const QString& channel, bool on)
     bool ok = false;
     const NoiseMixer::Channel c = NoiseMixer::fromName(channel, &ok);
     if (!ok) return;
-    // An RTTY station switched on lands with its upper tone on the dial (the
-    // M line in RTTY mode), then stays put in RF like the birdie (#7420).
+    // An RTTY station switched on lands with its upper tone on the dial, then
+    // stays put in RF like the birdie (#7420).
     if (on && (c == NoiseMixer::Channel::Rtty || c == NoiseMixer::Channel::RttyReversed)) {
         m_rttyUpperMhz = m_sliceFreqMhz;
         updateRttyFromVfo();

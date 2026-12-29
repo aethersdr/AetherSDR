@@ -151,9 +151,9 @@ void visibilityAndDimming()
               && cessbWhy && !cessbWhy->isHidden(),
           "T-UI-6: CESSB is dimmed, never hidden, and says why it is not offered");
     auto* delay = child<QLabel>(applet, "txProcCfcDelay");
-    check(delay && delay->text().contains(QStringLiteral("330 ms"))
-              && delay->text().contains(QStringLiteral("16384")),
-          "T-UI-6: the CFC delay text is this branch's (16384 samples, about 330 ms)");
+    check(delay && delay->text().contains(QStringLiteral("75 ms"))
+              && delay->text().contains(QStringLiteral("4096")),
+          "T-UI-6: the CFC delay text is this branch's (4096 samples, about 75 ms)");
 
     // T-UI-7: names and descriptions.
     bool named = true;

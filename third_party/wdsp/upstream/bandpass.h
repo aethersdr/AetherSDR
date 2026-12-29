@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013, 2016, 2017 Warren Pratt, NR0V
+Copyright (C) 2013, 2016, 2017, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,37 +20,14 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
-
-/********************************************************************************************************
-*																										*
-*										Overlap-Save Bandpass											*
-*																										*
-********************************************************************************************************/
 
 #ifndef _bps_h
 #define _bps_h
 
-typedef struct _bps
-{
-	int run;
-	int position;
-	int size;
-	double* in;
-	double* out;
-	double f_low;
-	double f_high;
-	double* infilt;
-	double* product;
-	double* mults;
-	double samplerate;
-	int wintype;
-	double gain;
-	fftw_plan CFor;
-	fftw_plan CRev;
-}bps, *BPS;
+typedef struct _bps* BPS;
 
 extern BPS create_bps (int run, int position, int size, double* in, double* out, 
 	double f_low, double f_high, int samplerate, int wintype, double gain);
@@ -69,47 +46,14 @@ extern void setSize_bps (BPS a, int size);
 
 extern void setFreqs_bps (BPS a, double f_low, double f_high);
 
-// RXA Prototypes
-
-// extern __declspec (dllexport) void SetRXABPSRun (int channel, int run);
-
-// extern __declspec (dllexport) void SetRXABPSFreqs (int channel, double low, double high);
-
-// TXA Prototypes
-
-// extern __declspec (dllexport) void SetTXABPSRun (int channel, int run);
-
-// extern __declspec (dllexport) void SetTXABPSFreqs (int channel, double low, double high);
-
 #endif
 
-
-/********************************************************************************************************
-*																										*
-*									Partitioned Overlap-Save Bandpass									*
-*																										*
-********************************************************************************************************/
 
 
 #ifndef _bandpass_h
 #define _bandpass_h
 #include "firmin.h"
-typedef struct _bandpass
-{
-	int run;
-	int position;
-	int size;
-	int nc;
-	int mp;
-	double* in;
-	double* out;
-	double f_low;
-	double f_high;
-	double samplerate;
-	int wintype;
-	double gain;
-	FIRCORE p;
-}bandpass, *BANDPASS;
+typedef struct _bandpass* BANDPASS;
 
 extern BANDPASS create_bandpass (int run, int position, int size, int nc, int mp, double* in, double* out, 
 	double f_low, double f_high, int samplerate, int wintype, double gain);
@@ -126,18 +70,42 @@ extern void setSamplerate_bandpass (BANDPASS a, int rate);
 
 extern void setSize_bandpass (BANDPASS a, int size);
 
+extern int getNc_bandpass (BANDPASS a);
+
+extern int getMp_bandpass (BANDPASS a);
+
+extern void setMp_bandpass (BANDPASS a, int mp);
+
 extern void setGain_bandpass (BANDPASS a, double gain, int update);
 
 extern void CalcBandpassFilter (BANDPASS a, double f_low, double f_high, double gain);
 
-extern __declspec (dllexport) void SetRXABandpassFreqs (int channel, double f_low, double f_high);
+extern void setGain_bp1 (BANDPASS a, int amd_run, int update);
 
-extern __declspec (dllexport) void SetRXABandpassNC (int channel, int nc);
+extern int getQI_bandpass (BANDPASS a);
 
-extern __declspec (dllexport) void SetRXABandpassMP (int channel, int mp);
+#include "wdsp_platform.h"
 
-extern __declspec (dllexport) void SetTXABandpassNC (int channel, int nc);
+extern PORT void SetRXABandpassFreqs (int channel, double f_low, double f_high);
 
-extern __declspec (dllexport) void SetTXABandpassMP (int channel, int mp);
+extern PORT int SetRXABandpassNC (int channel, int nc);
+
+extern PORT void SetRXABandpassMP (int channel, int mp);
+
+extern PORT int SetTXABandpassNC (int channel, int nc);
+
+extern PORT void SetTXABandpassMP (int channel, int mp);
+
+extern double getGain_bandpass (BANDPASS a);
+
+extern int getRun_bandpass (BANDPASS a);
+
+extern void setRun_bandpass (BANDPASS a, int run);
+
+extern int getPosition_bandpass (BANDPASS a);
+
+extern void setPosition_bandpass (BANDPASS a, int position);
+
+extern void setUpdate_bandpass (BANDPASS a);
 
 #endif

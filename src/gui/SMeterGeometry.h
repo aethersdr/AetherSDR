@@ -95,8 +95,8 @@ public:
         double radiusWidthFactor{0.0975};
         double glowRadiusFactor{3.4};
         double glowMiddleFactor{0.45};
-        int glowCenterAlpha{80};
-        int glowMiddleAlpha{28};
+        int glowCenterAlpha{20};
+        int glowMiddleAlpha{7};
         double rimWidthPixels{1.0};
     };
 

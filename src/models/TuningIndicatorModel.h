@@ -50,8 +50,8 @@ public:
         int segment = 0;         // the block: 0 = center segment, -n..+n (CW)
         int segmentsPerSide = 0; // segments each side of the center one (RTTY: per tone)
         bool rtty = false;       // two tones, below
-        Tone lower;              // RTTY: the lower RF tone (the S line)
-        Tone upper;              // RTTY: the upper RF tone (the M line, the dial)
+        Tone lower;              // RTTY: the lower RF tone (Shift below the dial)
+        Tone upper;              // RTTY: the upper RF tone (the dial)
         DecoderAudioModel::RouteStatus routeStatus = DecoderAudioModel::RouteStatus::Inactive;
         bool operator==(const Reading&) const = default;
     };

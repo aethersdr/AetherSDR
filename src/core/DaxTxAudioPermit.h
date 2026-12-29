@@ -55,6 +55,9 @@ public:
         return m_required && m_state && m_state->streamId == streamId && permits();
     }
 
+    // Whether this grant was for a stream, live or revoked.
+    bool forStream() const { return m_state && m_state->streamId != 0; }
+
     void revoke() const
     {
         if (m_state) {

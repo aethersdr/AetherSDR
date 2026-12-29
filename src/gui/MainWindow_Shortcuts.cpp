@@ -10,6 +10,7 @@
 #include "TxKeyActivationGuard.h"
 #include "SliderLeaseTxGate.h"
 #include "PttHoldKeyStep.h"
+#include "ShortcutContext.h"
 #include "ShortcutRefusalNotice.h"
 #include "ShortcutTooltips.h"
 #include "TwoToneTuneGate.h"
@@ -967,6 +968,11 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* event)
             if (*sided)
                 return true;
         } else if (dispatchMomentaryKey(ke, event->type())) {
+            m_shortcutManager.maskStartMenu(ke);
+            return true;
+        } else if (m_shortcutManager.dispatchSuperKey(ke, [this](bool applicationWide) {
+                       return shortcutContextActive(this, applicationWide);
+                   })) {
             return true;
         }
 
@@ -1285,15 +1291,7 @@ void MainWindow::toggleVoiceKeyerPanel()
     m_dvkPanel->setVisible(show);
     updateKeyerAvailability();
     if (show && m_splitter) {
-        auto sizes = m_splitter->sizes();
-        if (sizes.size() >= 4) {
-            constexpr int kKeyerWidth = 250;
-            const int total = sizes[0] + sizes[1] + sizes[2];
-            sizes[0] = 0;
-            sizes[1] = kKeyerWidth;
-            sizes[2] = qMax(0, total - kKeyerWidth);
-            m_splitter->setSizes(sizes);
-        }
+        m_dvkPanel->restorePaneWidth(m_splitter, centralPanWidget());
     }
 }
 
@@ -1776,7 +1774,7 @@ void MainWindow::registerShortcutActions()
             // method for the automatic restore.
             const bool stepsClientMethod = m_audio->dfnrEnabled()
                 || m_audio->nr4Enabled() || m_audio->nr2Enabled() || s->nrOn()
-                || !m_radioModel.radioSideNoiseReductionAvailable();
+                || !m_radioModel.radioSideNoiseReductionAvailable(s->mode());
             if (stepsClientMethod) {
                 m_aetherDspModePolicy.noteUserOverride();
             }
@@ -1795,8 +1793,8 @@ void MainWindow::registerShortcutActions()
                 // NR → NR2
                 s->setNr(false);
                 enableNr2WithWisdom();
-            } else if (!m_radioModel.radioSideNoiseReductionAvailable()) {
-                // off → NR2: a radio with no radio-side DSP has no NR step.
+            } else if (!m_radioModel.radioSideNoiseReductionAvailable(s->mode())) {
+                // off → NR2: a radio with no NR in this mode has no NR step.
                 enableNr2WithWisdom();
             } else {
                 // off → NR

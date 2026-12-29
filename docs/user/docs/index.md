@@ -71,7 +71,7 @@ Prefer paper? Download the [printable manual](pathname:///AetherSDR-Manual.pdf) 
 - [CWX Panel](./cwx-panel.md) — Keyboard-to-CW keying (CWK on Icom)
 - [CW Decoder](./cw-decoder.md) — Real-time Morse decode of received and transmitted CW
 - [DVK Panel](./dvk-panel.md) — Digital Voice Keyer: 12-slot recording and playback for contesting
-- [RTTY Operation](./rtty-operation.md) — Built-in RTTY decoder, Mark/Space lines, external software
+- [RTTY Operation](./rtty-operation.md) — Built-in RTTY decoder, transmitting from the keyboard, Mark/Space lines, external software
 - [RADE Digital Voice](./rade-digital-voice.md) — FreeDV RADE AI digital voice, sync/SNR, FreeDV Reporter
 - [D-STAR (ThumbDV)](./d-star-thumbdv.md) — Local D-STAR digital voice using a PC-attached ThumbDV/DV3000U
 - [AetherModem Packet Radio](./aethermodem-packet-radio.md) — Built-in AX.25: APRS, WIDE1-1 digipeater, KISS TNC, BBS terminal and mailbox

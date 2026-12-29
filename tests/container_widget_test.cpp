@@ -13,6 +13,7 @@
 
 #include <QApplication>
 #include <QLabel>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -341,6 +342,39 @@ void testTitlebarCloseButtonToggle()
     report("setCloseButtonVisible toggles cleanly", true);
 }
 
+void testSettingsButton()
+{
+    ContainerWidget c("gear", "Gear");
+    ContainerTitleBar* bar = c.titleBar();
+    report("no gear unless asked for",
+           !bar->findChild<QPushButton*>("containerSettings"));
+
+    QPushButton* gear = bar->addSettingsButton("Open setup");
+    report("second call returns the same gear",
+           bar->addSettingsButton("Open setup") == gear);
+    c.setContent(new QLabel("content"));
+    c.resize(260, 120);
+    c.show();
+    QApplication::processEvents();
+
+    QPushButton* popOut = nullptr;
+    for (auto* b : bar->findChildren<QPushButton*>()) {
+        if (b->accessibleName() == "containerFloatToggle") popOut = b;
+    }
+    const int gap = popOut ? popOut->x() - gear->geometry().right() - 1 : -1;
+    report("gear is directly left of pop-out",
+           gear->isVisible() && gap >= 0 && gap <= 4, std::to_string(gap));
+
+    QSignalSpy clicked(gear, &QPushButton::clicked);
+    QSignalSpy floated(bar, &ContainerTitleBar::floatToggleClicked);
+    gear->click();
+    report("gear click does not float the container",
+           clicked.count() == 1 && floated.isEmpty());
+
+    bar->setFloatingState(true);
+    report("gear stays while floating", !gear->isHidden());
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -354,6 +388,7 @@ int main(int argc, char** argv)
     std::printf("Container system Phase 1 test harness\n\n");
 
     testContainerBasics();
+    testSettingsButton();
     testSetContent();
     testVisibilitySignal();
     testTransientPresentation();

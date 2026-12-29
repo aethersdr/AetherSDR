@@ -35,77 +35,99 @@ char* wisdom_get_status()
 	return status;
 }
 
+#define WISDOM_SIZES	13
+#define WISDOM_PLANS	(4 * WISDOM_SIZES)
+
+static const char* wisdom_kind[4] = { "COMPLEX FORWARD ", "COMPLEX BACKWARD", "REAL    FORWARD ", "REAL    INVERSE " };
+
+static fftw_plan wisdom_plan (int k, int n, double* in, double* out, unsigned flags)
+{
+	switch (k)
+	{
+	case 0:  return wdsp_plan_dft_1d (n, (fftw_complex*)in, (fftw_complex*)out, FFTW_FORWARD, flags);
+	case 1:  return wdsp_plan_dft_1d (n, (fftw_complex*)in, (fftw_complex*)out, FFTW_BACKWARD, flags);
+	case 2:  return wdsp_plan_dft_r2c_1d (n, in, (fftw_complex*)out, flags);
+	default: return wdsp_plan_dft_c2r_1d (n, (fftw_complex*)in, out, flags);
+	}
+}
+
+static void wisdom_plan_index (int p, int* k, int* n)
+{
+	int complex_part = p < 2 * WISDOM_SIZES;
+	int q = complex_part ? p : p - 2 * WISDOM_SIZES;
+	*n = 64 << (q / 2);
+	*k = (complex_part ? 0 : 2) + (q % 2);
+}
+
 PORT
 int WDSPwisdom (char* directory)
 {
-	int wisdom_return = 0; // 0 from existing, 1 rebuilt
+	int wisdom_return = 0;
 	fftw_plan tplan;
-	int psize;
 	FILE *stream;
 	double* fftin;
 	double* fftout;
 	char wisdom_file[1024];
+	char missing[WISDOM_PLANS];
+	int p, k, n, nmissing = 0, loaded;
 	const int maxsize = MAX_WISDOM_SIZE + 1;
 	if (directory == NULL) return -1;
 	int pathlen = snprintf(wisdom_file, sizeof(wisdom_file), "%s%s", directory, "wdspWisdom01");
 	if (pathlen < 0 || (size_t)pathlen >= sizeof(wisdom_file)) return -1;
-	if(!fftw_import_wisdom_from_filename(wisdom_file))
+	loaded = wdsp_import_wisdom_from_filename (wisdom_file);
+	fftin =  (double *) malloc0 (maxsize * sizeof (complex));
+	fftout = (double *) malloc0 (maxsize * sizeof (complex));
+	for (p = 0; p < WISDOM_PLANS; p++)
 	{
-		fftin =  (double *) malloc0 (maxsize * sizeof (complex));
-		fftout = (double *) malloc0 (maxsize * sizeof (complex));
-		AllocConsole();								// create console
-	    freopen_s(&stream, "conout$", "w", stdout); // redirect output to console
-		fprintf(stdout, "Optimizing FFT sizes through %d\n\n", maxsize);
+		wisdom_plan_index (p, &k, &n);
+		tplan = loaded ? wisdom_plan (k, n, fftin, fftout, FFTW_PATIENT | FFTW_WISDOM_ONLY) : NULL;
+		missing[p] = (tplan == NULL);
+		if (tplan) wdsp_destroy_plan (tplan);
+		nmissing += missing[p];
+	}
+	if (nmissing)
+	{
+		AllocConsole();
+	    freopen_s(&stream, "conout$", "w", stdout);
+		if (nmissing == WISDOM_PLANS)
+		{
+			fprintf(stdout, "Optimizing FFT sizes through %d\n\n", MAX_WISDOM_SIZE);
+			sprintf(status, "Optimizing FFT sizes through %d", MAX_WISDOM_SIZE);
+		}
+		else
+		{
+			fprintf(stdout, "Completing the FFT wisdom:  %d of its %d plans are missing\n\n", nmissing, WISDOM_PLANS);
+			sprintf(status, "Completing the FFT wisdom:  %d of %d plans missing", nmissing, WISDOM_PLANS);
+		}
 		fprintf(stdout, "Please do not close this window until wisdom plans are completed.\n\n");
-		sprintf(status, "Optimizing FFT sizes through %d", maxsize);
-		psize = 64;
-		while (psize <= MAX_WISDOM_SIZE)
+		for (p = 0; p < WISDOM_PLANS; p++)
 		{
-			fprintf(stdout, "Planning COMPLEX FORWARD  FFT size %d\n", psize);
+			if (!missing[p]) continue;
+			wisdom_plan_index (p, &k, &n);
+			fprintf(stdout, "Planning %s FFT size %d\n", wisdom_kind[k], n);
 			fflush(stdout);
-			sprintf(status, "Planning COMPLEX FORWARD  FFT size %d\n", psize);
-			tplan = fftw_plan_dft_1d(psize, (fftw_complex *)fftin, (fftw_complex *)fftout, FFTW_FORWARD, FFTW_PATIENT);
+			sprintf(status, "Planning %s FFT size %d\n", wisdom_kind[k], n);
+			tplan = wisdom_plan (k, n, fftin, fftout, FFTW_PATIENT);
 			fftw_execute (tplan);
-			fftw_destroy_plan (tplan);
-			fprintf(stdout, "Planning COMPLEX BACKWARD FFT size %d\n", psize);
-			fflush(stdout);
-			sprintf(status, "Planning COMPLEX BACKWARD FFT size %d\n", psize);
-			tplan = fftw_plan_dft_1d(psize, (fftw_complex *)fftin, (fftw_complex *)fftout, FFTW_BACKWARD, FFTW_PATIENT);
-			fftw_execute (tplan);
-			fftw_destroy_plan (tplan);
-			fprintf(stdout, "Planning COMPLEX BACKWARD FFT size %d\n", psize + 1);
-			fflush(stdout);
-			sprintf(status, "Planning COMPLEX BACKWARD FFT size %d\n", psize + 1);
-			tplan = fftw_plan_dft_1d(psize + 1, (fftw_complex *)fftin, (fftw_complex *)fftout, FFTW_BACKWARD, FFTW_PATIENT);
-			fftw_execute (tplan);
-			fftw_destroy_plan (tplan);
-			psize *= 2;
+			wdsp_destroy_plan (tplan);
 		}
-		psize = 64;
-		while (psize <= MAX_WISDOM_SIZE)
+		if (wdsp_export_wisdom_to_filename (wisdom_file))
 		{
-			fprintf(stdout, "Planning REAL    FORWARD  FFT size %d\n", psize);
+			fprintf(stdout, "\nFFTW planning complete.\n");
 			fflush(stdout);
-			sprintf(status, "Planning REAL    FORWARD  FFT size %d\n", psize);
-			tplan = fftw_plan_dft_r2c_1d(psize, fftin, (fftw_complex *)fftout, FFTW_PATIENT);
-			fftw_execute (tplan);
-			fftw_destroy_plan (tplan);
-			fprintf(stdout, "Planning REAL    INVERSE  FFT size %d\n", psize);
-			fflush(stdout);
-			sprintf(status, "Planning REAL    INVERSE  FFT size %d\n", psize);
-			tplan = fftw_plan_dft_c2r_1d(psize, (fftw_complex *)fftin, fftout, FFTW_PATIENT);
-			fftw_execute (tplan);
-			fftw_destroy_plan (tplan);
-			psize *= 2;
+			sprintf(status, "\nFFTW planning complete.\n");
 		}
-		fprintf(stdout, "\nFFTW planning complete.\n");
-		fflush(stdout);
-		sprintf(status, "\nFFTW planning complete.\n");
-		fftw_export_wisdom_to_filename(wisdom_file);
-		_aligned_free (fftout);
-		_aligned_free (fftin);
-		FreeConsole();							// dismiss console
+		else
+		{
+			fprintf(stdout, "\nFFTW planning complete, but the wisdom file could not be written:\n%s\n", wisdom_file);
+			fflush(stdout);
+			snprintf(status, sizeof (status), "FFTW planning complete;  the wisdom file could not be written");
+			dprintf ("WDSPwisdom ():  the wisdom file could not be written:  %s\n", wisdom_file);
+		}
+		FreeConsole();
 		wisdom_return = 1;
 	}
+	_aligned_free (fftout);
+	_aligned_free (fftin);
 	return wisdom_return;
 }

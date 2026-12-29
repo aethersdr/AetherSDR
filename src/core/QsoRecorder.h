@@ -97,15 +97,11 @@ public:
                                                qint64 maxFrames = kQsoPlaybackMaxFrames,
                                                bool prefixOnly = false) const;
 
-    // Answers "does the connected backend demodulate in-process?"
-    // (IRadioBackend::ownsRxAudio) for the start policy. A CALLBACK, not a
-    // cached bool, deliberately: it is read fresh on every start, so a backend
-    // swap cannot leave a stale flag behind — and a stale flag failing open is
-    // the exact shape of #4629. Unset (the default) reads as false, which is
-    // right for a Flex and for no radio at all.
-    void setBackendOwnsRxAudioProvider(std::function<bool()> provider)
+    // Read live at each start. A backend swap can change whether the
+    // demodulated bus requires PC Audio. An unset provider fails closed.
+    void setCanRecordWithoutPcAudioProvider(std::function<bool()> provider)
     {
-        m_backendOwnsRxAudio = std::move(provider);
+        m_canRecordWithoutPcAudio = std::move(provider);
     }
 
     // Answers "can the radio record on its own side?"
@@ -319,9 +315,9 @@ private:
     // Installed before test threads start; unset in production.
     std::function<void()> m_beforePcmWriteForTest;
 
-    // See setBackendOwnsRxAudioProvider(). Null until MainWindow installs it,
+    // See setCanRecordWithoutPcAudioProvider(). Null until MainWindow installs it,
     // and null reads as false — the Flex answer, and the safe one.
-    std::function<bool()> m_backendOwnsRxAudio;
+    std::function<bool()> m_canRecordWithoutPcAudio;
     // See setRadioSideRecordingReachableProvider(). Null reads as true.
     std::function<bool()> m_radioSideRecordingReachable;
 

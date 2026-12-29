@@ -21,6 +21,7 @@ class ClientCompKnob : public QWidget {
 
 public:
     explicit ClientCompKnob(QWidget* parent = nullptr);
+    ~ClientCompKnob() override;
 
     // Caller-facing label drawn above the knob (e.g. "Ratio", "Attack").
     void setLabel(const QString& text);

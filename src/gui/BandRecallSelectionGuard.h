@@ -114,6 +114,11 @@ public:
         return it != m_windows.constEnd() && nowMs < it->untilMs;
     }
 
+    bool allowsClickToCreate(const QString& panId, qint64 nowMs) const
+    {
+        return !panId.isEmpty() && !isActive(panId, nowMs);
+    }
+
 private:
     struct Window {
         qint64 untilMs{0};

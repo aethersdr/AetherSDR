@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013 Warren Pratt, NR0V
+Copyright (C) 2013, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,11 +20,25 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
+
+typedef struct _patchpanel
+{
+	int channel;
+	int run;
+	int size;
+	double* in;
+	double* out;
+	double gain1;
+	double gain2I;
+	double gain2Q;
+	int inselect;
+	int copy;
+} panel, *PANEL;
 
 PANEL create_panel (int channel, int run, int size, double* in, double* out, double gain1, double gain2I, double gain2Q, int inselect, int copy)
 {
@@ -60,10 +74,9 @@ void xpanel (PANEL a)
 	double gainQ = a->gain1 * a->gain2Q;
 	if (a->run)
 	{
-		// inselect is either 0(neither), 1(Q), 2(I), or 3(both)
 		switch (a->copy)
 		{
-		case 0:	// no copy
+		case 0:
 			for (i = 0; i < a->size; i++)
 			{
 				I = a->in[2 * i + 0] * (a->inselect >> 1);
@@ -72,7 +85,7 @@ void xpanel (PANEL a)
 				a->out[2 * i + 1] = Q;
 			}
 			break;
-		case 1:	// copy I to Q (then Q == I)
+		case 1:
 			for (i = 0; i < a->size; i++)
 			{
 				I = a->in[2 * i + 0] * (a->inselect >> 1);
@@ -81,7 +94,7 @@ void xpanel (PANEL a)
 				a->out[2 * i + 1] = Q;
 			}
 			break;
-		case 2:	// copy Q to I (then I == Q)
+		case 2:
 			for (i = 0; i < a->size; i++)
 			{
 				Q = a->in[2 * i + 1] * (a->inselect & 1);
@@ -90,7 +103,7 @@ void xpanel (PANEL a)
 				a->out[2 * i + 1] = Q;
 			}
 			break;
-		case 3:	// reverse (I=>Q and Q=>I)
+		case 3:
 			for (i = 0; i < a->size; i++)
 			{
 				Q = a->in[2 * i + 0] * (a->inselect >> 1);
@@ -126,15 +139,15 @@ void setSize_panel (PANEL a, int size)
 	a->size = size;
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
+void setRun_patchpanel (PANEL a, int run)
+{
+	a->run = run;
+}
 
 PORT
 void SetRXAPanelRun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].panel.p->run = run;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -143,6 +156,8 @@ void SetRXAPanelRun (int channel, int run)
 PORT
 void SetRXAPanelSelect (int channel, int select)
 {
+	if (!unit_open (channel, 0)) return;
+	if (select < 0 || select > 3) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].panel.p->inselect = select;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -151,6 +166,8 @@ void SetRXAPanelSelect (int channel, int select)
 PORT
 void SetRXAPanelGain1 (int channel, double gain)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (gain)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].panel.p->gain1 = gain;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -159,6 +176,8 @@ void SetRXAPanelGain1 (int channel, double gain)
 PORT
 void SetRXAPanelGain2 (int channel, double gainI, double gainQ)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (gainI) || !is_finite (gainQ)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].panel.p->gain2I = gainI;
 	rxa[channel].panel.p->gain2Q = gainQ;
@@ -168,6 +187,10 @@ void SetRXAPanelGain2 (int channel, double gainI, double gainQ)
 PORT
 void SetRXAPanelPan (int channel, double pan)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (pan)) return;
+	if (pan < 0.0) pan = 0.0;
+	if (pan > 1.0) pan = 1.0;
 	double gain1, gain2;
 	EnterCriticalSection (&ch[channel].csDSP);
 	if (pan <= 0.5)
@@ -188,6 +211,8 @@ void SetRXAPanelPan (int channel, double pan)
 PORT
 void SetRXAPanelCopy (int channel, int copy)
 {
+	if (!unit_open (channel, 0)) return;
+	if (copy < 0 || copy > 3) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].panel.p->copy = copy;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -196,20 +221,16 @@ void SetRXAPanelCopy (int channel, int copy)
 PORT
 void SetRXAPanelBinaural (int channel, int bin)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].panel.p->copy = 1 - bin;
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
-/********************************************************************************************************
-*																										*
-*											TXA Properties												*
-*																										*
-********************************************************************************************************/
-
 PORT
 void SetTXAPanelRun (int channel, int run)
 {
+	if (!unit_open (channel, 1)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].panel.p->run = run;
 	LeaveCriticalSection (&ch[channel].csDSP);
@@ -218,17 +239,22 @@ void SetTXAPanelRun (int channel, int run)
 PORT
 void SetTXAPanelGain1 (int channel, double gain)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (gain)) return;
+	if (gain >  100000.0) gain =  100000.0;
+	if (gain < -100000.0) gain = -100000.0;
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].panel.p->gain1 = gain;
-	//print_message ("micgainset.txt", "Set MIC Gain to", (int)(100.0 * gain), 0, 0);
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
 PORT
 void SetTXAPanelSelect (int channel, int select)
 {
+	if (!unit_open (channel, 1)) return;
+	if (select < 0 || select > 3) return;
 	EnterCriticalSection (&ch[channel].csDSP);
-	if (select == 1) 
+	if (select == 1)
 		txa[channel].panel.p->copy = 3;
 	else
 		txa[channel].panel.p->copy = 0;

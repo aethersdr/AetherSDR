@@ -65,12 +65,19 @@ public:
         bool locked { false };
     };
 
-    // keyer: keys the TX slice's CW, as it did before it was arbitrated; its
-    // trx and duration arguments are not used.
+    // keyer:<trx>,<state>[,<ms>] keys the TX slice's CW; trx is not used.
+    // Until this client sends a release with ms > 0, a key-down with ms > 0 is
+    // one timed element (CwKeyer sends no key-up after it): TciServer releases
+    // it after ms. After one, the client is read as TCI 2.1: a press's ms is
+    // the pause before it and the press is untimed. No ms, or 0, is untimed.
     struct KeyerRequest
     {
         bool down { false };
+        int durationMs { 0 };
     };
+    // A longer element is a key-up: a 1 WPM dah (3.6 s) still fits. It does
+    // not bound a TCI 2.1 press, whose duration is a pause.
+    static constexpr int kKeyerMaxDurationMs = 5000;
 
     explicit TciProtocol(RadioModel* model, TciRoutingState* routingState = nullptr,
                          const TciTrxMap* trxMap = nullptr);
@@ -103,6 +110,14 @@ public:
     void setCenterLockQuery(std::function<bool(int sliceId)> query)
     {
         m_centerLockQuery = std::move(query);
+    }
+
+    // Whether trx 0 is in split. TciServer owns the answer, so the init burst
+    // and `split_enable:0` GETs match its broadcasts (#8213). Unset (tests) =
+    // only a split requested over TCI counts.
+    void setMainSplitQuery(std::function<bool()> query)
+    {
+        m_mainSplitQuery = std::move(query);
     }
     std::optional<KeyerRequest> takeKeyerRequest();
 
@@ -257,11 +272,6 @@ public:
     // shared means a future change to slice iteration can't drift one path.
     static int txSliceTrxOrNone(RadioModel* model);
 
-    // Split made in the GUI: receiver `rx` listens while another slice holds
-    // TX. TCI reports it as split_enable on trx 0, the way a two-VFO radio
-    // reports VFO B transmitting.
-    static bool txOnOtherSlice(const RadioModel* model, const SliceModel* rx);
-
     // Resolve a contiguous TCI receiver index, then the legacy raw Flex slice
     // id, then the first slice for compatibility. Shared by parser and server
     // command paths so GET and SET never target different receivers.
@@ -360,6 +370,10 @@ public:
 
 private:
 
+    // split_enable state for `trx`: mainSplitQuery for trx 0, otherwise the
+    // shared TCI split request.
+    bool splitActive(int trx) const;
+
     RadioModel* m_model;
     TciRoutingState* m_routingState;
     // #4567: stable receiver numbering; nullptr falls back to the positional
@@ -374,7 +388,10 @@ private:
     bool m_cwMacrosStop{false};
     std::optional<CenterLockRequest> m_centerLockRequest;
     std::function<bool(int)> m_centerLockQuery;
+    std::function<bool()> m_mainSplitQuery;
     std::optional<KeyerRequest> m_keyerRequest;
+    // Set by this client's first keyer: release carrying a duration (TCI 2.1).
+    bool        m_keyerReleasesCarryDuration{false};
     int         m_pendingMasterVolume{-1};   // -1 = no change requested
     int         m_pendingTxGain{-1};         // -1 = no change requested
     int         m_activeTrx{-1};             // -1 = focus not yet known (#4160)

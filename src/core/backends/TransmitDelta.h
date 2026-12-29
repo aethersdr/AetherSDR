@@ -85,6 +85,7 @@ struct TransmitDelta {
 
     // ── ATU ──
     std::optional<QString> atuStatusRaw;     // model parses to ATUStatus
+    std::optional<bool>    atuStartRefused;
     std::optional<bool>    atuEnabled;
     std::optional<bool>    memoriesEnabled;
     std::optional<bool>    usingMemory;

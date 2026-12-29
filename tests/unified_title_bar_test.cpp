@@ -616,6 +616,73 @@ int main(int argc, char** argv)
         check(!withMain(empty).isValid(), "an empty rect gives no rect");
     }
 
+    {
+        using Source = WindowChrome::NativeRectSource;
+        const auto source = [](Qt::WindowStates state, bool hasResizeFrame) {
+            return WindowChrome::nativeRectSource(
+                WindowChrome::chromeFlags(Qt::Window, true, QStringLiteral("windows")),
+                state, hasResizeFrame);
+        };
+        check(source(Qt::WindowNoState, true) == Source::Client,
+              "a normal window keeps its client rect");
+        check(source(Qt::WindowMaximized, true) == Source::NormalPlacement,
+              "a maximized window keeps the normal rect it returns to");
+        check(source(Qt::WindowFullScreen, true) == Source::Client,
+              "a normal window that fills the screen keeps its client rect");
+        check(source(Qt::WindowMaximized | Qt::WindowFullScreen, true) == Source::NormalPlacement,
+              "a maximized window that fills the screen keeps the normal rect it returns to");
+        check(source(Qt::WindowFullScreen, false) == Source::None,
+              "a full-screen window has no rect to keep");
+        check(source(Qt::WindowMaximized | Qt::WindowFullScreen, false) == Source::None,
+              "a window made full screen from maximized has no rect to keep");
+        check(source(Qt::WindowMinimized, true) == Source::None
+                  && source(Qt::WindowMinimized | Qt::WindowMaximized, true) == Source::None,
+              "a minimized window has no rect to keep");
+        check(WindowChrome::nativeRectSource(
+                  WindowChrome::chromeFlags(Qt::Window, false, QStringLiteral("windows")),
+                  Qt::WindowMaximized, true) == Source::None,
+              "system decorations leave the geometry to Qt");
+
+        using Restore = WindowChrome::NativeRectRestore;
+        const QString role = QStringLiteral("fullMode");
+        const auto restoreAfterSave = [&role](Source saved, Source current) {
+            const QJsonObject doc = WindowChrome::withNativeClientRect(
+                {}, role, QRect(157, 44, 1115, 348), 1.0, saved == Source::NormalPlacement);
+            const QJsonObject stored = QJsonDocument::fromJson(
+                QJsonDocument(doc).toJson(QJsonDocument::Compact)).object();
+            return WindowChrome::nativeRectRestore(
+                current, WindowChrome::savedNativeRectIncludesFrame(stored, role));
+        };
+        check(restoreAfterSave(Source::NormalPlacement, Source::Client) == Restore::WindowRect,
+              "a rect saved while maximized returns a normal window by its outer rect");
+        check(restoreAfterSave(Source::Client, Source::Client) == Restore::ClientRect,
+              "a rect saved from a normal window returns by its client rect");
+        check(restoreAfterSave(Source::NormalPlacement, Source::NormalPlacement)
+                  == Restore::NormalPlacement,
+              "a rect saved while maximized returns to a maximized window's placement");
+        check(restoreAfterSave(Source::Client, Source::NormalPlacement) == Restore::None,
+              "a client rect is never used as a maximized window's placement");
+        check(restoreAfterSave(Source::NormalPlacement, Source::None) == Restore::None,
+              "a window with no rect to keep restores none");
+
+        const QRect normal(100, 200, 1364, 742);
+        const QRect monitor(-1920, 0, 1920, 1080);
+        const QRect leftBar(-1858, 0, 1858, 1080);
+        const QRect topBar(-1920, 40, 1920, 1040);
+        check(WindowChrome::screenRectFromPlacement(normal, monitor, leftBar)
+                  == QRect(162, 200, 1364, 742),
+              "a left taskbar shifts the placement right onto the screen");
+        check(WindowChrome::screenRectFromPlacement(normal, monitor, topBar)
+                  == QRect(100, 240, 1364, 742),
+              "a top taskbar shifts the placement down onto the screen");
+        for (const QRect& workArea : {monitor, leftBar, topBar}) {
+            check(WindowChrome::placementFromScreenRect(
+                      WindowChrome::screenRectFromPlacement(normal, monitor, workArea),
+                      monitor, workArea) == normal,
+                  "a maximized window's normal rect survives a save and restore");
+        }
+    }
+
     WindowChrome::configure(&host, true);
     auto* bar = new TitleBar(&host);
     host.resize(1400, 200);

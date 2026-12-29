@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013, 2016 Warren Pratt, NR0V
+Copyright (C) 2013, 2016, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,7 +20,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
@@ -42,7 +42,7 @@ typedef struct _cbl
 	double mtau;						//carrier removal multiplier
 } cbl, * CBL;
 
-void calc_cbl (CBL a)
+static void calc_cbl (CBL a)
 {
 	a->prevIin  = 0.0;
 	a->prevQin  = 0.0;
@@ -127,15 +127,10 @@ void setSize_cbl (CBL a, int size)
 	flush_cbl (a);
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
-
 PORT void
 SetRXACBLRun(int channel, int setit)
 {
+	if (!unit_open (channel, 0)) return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].cbl.p->run = setit;
 	LeaveCriticalSection (&ch[channel].csDSP);

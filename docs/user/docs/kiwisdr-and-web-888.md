@@ -63,6 +63,7 @@ Choose the receiver by name in the slice's RX antenna list: the RX antenna selec
 
 - Tuning the slice tunes the receiver. The receiver stays assigned across band changes, and the slice's previous mute state comes back when you stop using it.
 - In CW the carrier is audible, offset by your CW pitch.
+- With **Stereo** on (AM or SAM, on the VFO flag's audio tab), the receiver sends IQ instead of audio and AetherSDR decodes C-QUAM AM stereo from it. See [AM stereo (C-QUAM)](./vfo-widget.md#am-stereo-c-quam).
 - The connection is released when no slice is using it.
 
 The **KiwiSDR** (KSDR) applet lists each configured receiver with its type (a **Web-888** badge where it applies), its state and the slice it is assigned to. States include Disconnected, Connecting, Connected, Busy, Waiting, Monitoring, Camp ended and Error.

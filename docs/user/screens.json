@@ -689,6 +689,59 @@
       "alt": "Mini-Pan applet. A small spectrum display spans -5.0 kHz to +5.0 kHz around the slice frequency 14.250000, with the receive passband shaded in teal and a spectrum trace along the bottom."
     },
     {
+      "id": "mini-pan-settings",
+      "page": "panadapter-controls",
+      "anchor_heading": "Mini-Pan settings",
+      "radio": "demo",
+      "offscreen": true,
+      "settle": 2,
+      "steps": [
+        {
+          "click_text": "▼",
+          "scope": "appletPanel",
+          "optional": true
+        },
+        {
+          "click_text": "MINI",
+          "scope": "appletPanel",
+          "checked": true
+        },
+        {
+          "wait_visible": "MPAN"
+        },
+        {
+          "cmd": "invoke",
+          "target": "Open Mini-Pan settings",
+          "action": "click",
+          "_sleep": 1.0
+        },
+        {
+          "wait_visible": "miniPanSettingsDialog"
+        }
+      ],
+      "grab": {
+        "target": "miniPanSettingsDialog"
+      },
+      "cleanup": [
+        {
+          "close_windows": true
+        },
+        {
+          "click_text": "MINI",
+          "scope": "appletPanel",
+          "checked": false,
+          "optional": true
+        },
+        {
+          "click_text": "▲",
+          "scope": "appletPanel",
+          "optional": true
+        }
+      ],
+      "caption": "Mini-Pan Settings, opened from the gear in the applet's title bar.",
+      "alt": "Mini-Pan Settings window with three groups. View: span buttons ±3 kHz, ±5 kHz (selected) and ±10 kHz, with Heat Map and Grid ticked. Averaging and smoothing: sliders for FFT AVG (Off, with a Wt Avg check box), FFT FPS (60), FFT Smooth (Off) and De-comb Hz (Off). Trace and scale: FFT Line (1.0) and FFT Fill (70), each with a color button, Peak Hold with a color button and On unticked (10 dB/s, dimmed because it is off), Max Scale in dBm with Fixed off, and FFT Floor (75), dimmed because Auto is off. A Reset to Defaults button is at the bottom right."
+    },
+    {
       "id": "radio-vitals",
       "page": "meters",
       "anchor_heading": "Radio Vitals (MTR)",
@@ -4184,34 +4237,28 @@
       "alt": "Panadapter context menu: Add Spot at 14.288000 MHz..., Add TNF at 14.288000 MHz, Add Slice at 14.288000 MHz, Move capture away from DC, Center Lock Slice A, Waterfall Time Markers (submenu), Show Tune Guides, Extended Frequency Line, Extended Passband, Extended TNF and Pop out."
     },
     {
-      "id": "smeter-applet-menu",
+      "id": "smeter-settings",
       "page": "meters",
       "anchor_heading": "S-Meter applet (VU)",
+      "radio": "demo",
       "offscreen": true,
-      "settle": 1.0,
+      "settle": 3.0,
       "steps": [
         {
-          "cmd": "contextMenu",
-          "target": "SMeterWidget",
-          "_sleep": 1.5
+          "cmd": "invoke",
+          "target": "Open S-Meter settings",
+          "action": "click",
+          "_sleep": 1.0
         },
         {
-          "wait_visible": "QMenu"
+          "wait_visible": "sMeterSettingsDialog"
         }
       ],
       "grab": {
-        "target": "QMenu"
+        "target": "sMeterSettingsDialog"
       },
-      "cleanup": [
-        {
-          "cmd": "close",
-          "target": "QMenu",
-          "_allow_fail": true,
-          "_sleep": 0.5
-        }
-      ],
-      "caption": "The S-Meter applet's right-click menu.",
-      "alt": "S-Meter context menu with sections Face theme (Aether default ticked, Classic warm, Dark-room uplight, Graphite dark), TX Select (Power ticked, SWR, Level, Compression), RX Select (S-Meter ticked, S-Meter Peak), Peak Hold (Enabled), Decay speed (Fast, Medium ticked, Slow) and Reset Peak Hold."
+      "caption": "S-Meter Settings, with a preview under each choice.",
+      "alt": "S-Meter Settings window. Radio buttons, each over a small picture of the meter: Face theme (Aether default selected, Classic warm, Dark-room uplight, Graphite dark), Scales (Standard selected, Multi-scale, Multi-scale with all needles), RX Select (S-Meter selected, S-Meter Peak), TX Select (Power selected, SWR, Level, and Compression, ALC, Id and Vd, which are dimmed because the simulator doesn't report them), Peak Hold (Off selected, Enabled) and Decay speed (Fast, Medium selected, Slow), with a Reset Peak Hold button at the bottom right."
     },
     {
       "id": "menu-tools",

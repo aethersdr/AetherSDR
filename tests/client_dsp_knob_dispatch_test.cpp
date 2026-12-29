@@ -13,6 +13,7 @@
 #include "core/ShortcutManager.h"
 #include "gui/ClientCompApplet.h"
 #include "gui/ClientCompKnob.h"
+#include "gui/ClientCompThresholdFader.h"
 #include "gui/ClientGateApplet.h"
 #include "gui/ClientPuduApplet.h"
 #include "gui/ClientPuduEditor.h"
@@ -33,6 +34,7 @@
 #include <QTimer>
 #include <QtTest>
 #include <limits>
+#include <memory>
 
 using namespace AetherSDR;
 
@@ -100,6 +102,33 @@ protected:
         ClientCompKnob::paintEvent(event);
     }
 };
+
+template <typename Control>
+void verifyDestroyDiscardsUnfinishedEdit(std::unique_ptr<Control> control,
+                                         void (Control::*changed)(float))
+{
+    QList<float> commits;
+    QObject::connect(control.get(), changed, control.get(),
+                     [&commits](float value) { commits << value; });
+    control->show();
+    control->activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(control.get()));
+    QLineEdit* editor = control->template findChild<QLineEdit*>();
+    QVERIFY(editor);
+
+    editor->setFocus();
+    QTRY_VERIFY(editor->hasFocus());
+    editor->setText(QStringLiteral("-12"));
+    QTest::keyClick(editor, Qt::Key_Return);
+    QVERIFY(commits.contains(-12.0f));
+
+    commits.clear();
+    editor->setFocus();
+    QTRY_VERIFY(editor->hasFocus());
+    editor->setText(QStringLiteral("-15"));
+    control.reset();
+    QCOMPARE(commits, QList<float>{});
+}
 
 }  // namespace
 
@@ -370,6 +399,19 @@ private slots:
         QTest::keyClick(editor, Qt::Key_PageDown);
         QCOMPARE(changes.count(), 0);
         QCOMPARE(knob.value(), 9.0f);
+    }
+
+    void destroyingKnobDiscardsUnfinishedEdit()
+    {
+        auto knob = std::make_unique<ClientCompKnob>();
+        knob->setRange(-60.0f, 0.0f);
+        verifyDestroyDiscardsUnfinishedEdit(std::move(knob), &ClientCompKnob::valueChanged);
+    }
+
+    void destroyingThresholdFaderDiscardsUnfinishedEdit()
+    {
+        verifyDestroyDiscardsUnfinishedEdit(std::make_unique<ClientCompThresholdFader>(),
+                                            &ClientCompThresholdFader::thresholdChanged);
     }
 
     // Phase is whole stages and the engine rounds what it is given; the panel

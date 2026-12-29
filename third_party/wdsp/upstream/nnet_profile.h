@@ -23,8 +23,6 @@ The author can be reached by email at
 warren@pratt.one
 */
 
-// #define NNET_PROFILE
-
 #ifndef _nnet_profile_h
 #define _nnet_profile_h
 

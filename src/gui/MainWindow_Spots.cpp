@@ -525,6 +525,7 @@ void MainWindow::wireSpotSubsystem()
     auto* passiveSpotExpiryTimer = new QTimer(this);
     passiveSpotExpiryTimer->start(1000);
     connect(passiveSpotExpiryTimer, &QTimer::timeout, this, [this] {
+        m_radioModel.spotModel().removeExpiredTciSpots(QDateTime::currentMSecsSinceEpoch());
         if (m_passiveSpotExpiryMs.isEmpty())
             return;
 

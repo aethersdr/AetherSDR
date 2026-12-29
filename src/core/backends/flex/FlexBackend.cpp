@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <utility>
 
 #include <QDateTime>
 #include <QHash>
@@ -29,6 +30,7 @@
 #include "core/backends/flex/WanConnection.h"
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/flex/FlexReceiveData.h"
+#include "core/SpeakerFrameQueue.h"
 #include "core/backends/MemoryWireCodec.h"
 #include "core/backends/flex/FlexKvCarry.h"
 #include "models/ModelCapabilities.h"
@@ -62,7 +64,15 @@ FlexBackend::FlexBackend(QObject* parent)
     initializeReceiveData();
     m_networkThread = new QThread(this);
     m_networkThread->setObjectName("PanadapterStream");
-    m_panStream = new PanadapterStream(nullptr, m_receiveData);   // no parent — moved to thread
+    m_speaker = std::make_shared<SpeakerFrameQueue>(this, [this](const PcmFrame& frame) {
+        if (isConnected() && !connectionClosing()) {
+            emit audioFrameReady(frame);
+        }
+    }, &PcmFrame::clockNs, SpeakerFrameQueue::kModelBudgetMs, [](quint64 lost) {
+        qCWarning(lcAudio) << "Flex RX dropped" << lost
+                           << "audio blocks before recording and decoding";
+    });
+    m_panStream = new PanadapterStream(nullptr, m_receiveData, m_speaker);   // no parent — moved to thread
     m_panStream->moveToThread(m_networkThread);
     connect(m_networkThread, &QThread::started, m_panStream, &PanadapterStream::init);
     AetherSDR::startStreamThread(m_networkThread);   // High QoS; see AppActivity.h
@@ -122,8 +132,13 @@ FlexBackend::FlexBackend(QObject* parent)
     initializeCommands();
     connect(m_wanSession.get(), &FlexWanSession::starting, this, &IRadioBackend::connectionSessionStarting);
     connect(m_wanSession.get(), &FlexWanSession::connected, this, &IRadioBackend::connected);
+    // The radio reaps a disconnected client's streams itself, so session end
+    // forgets the DAX channel ownership table without emitting removals
+    // (#3305). Consumers re-acquire on their reconnect paths.
     connect(m_wanSession.get(), &FlexWanSession::disconnected, this, [this] {
         retireReceiveData();
+        clearExtensionHandles();
+        m_panStream->resetDaxChannelsForDisconnect();
         emit disconnected();
     });
     connect(m_wanSession.get(), &FlexWanSession::errorOccurred, this, &IRadioBackend::connectionError);
@@ -131,10 +146,13 @@ FlexBackend::FlexBackend(QObject* parent)
     connect(m_wanSession.get(), &FlexWanSession::versionReceived, this, &IRadioBackend::connectionVersionReceived);
     connect(m_wanSession.get(), &FlexWanSession::certificateRequired, this, &IRadioBackend::connectionCertificateRequired);
     connect(m_wanSession.get(), &FlexWanSession::pingMeasured, this, &IRadioBackend::connectionPingMeasured);
+    connect(m_lanSession.get(), &FlexLanSession::pingMeasured, this, &IRadioBackend::connectionPingMeasured);
     connect(m_lanSession.get(), &FlexLanSession::starting, this, &IRadioBackend::connectionSessionStarting);
     connect(m_lanSession.get(), &FlexLanSession::connected, this, &IRadioBackend::connected);
     connect(m_lanSession.get(), &FlexLanSession::disconnected, this, [this] {
         retireReceiveData();
+        clearExtensionHandles();
+        m_panStream->resetDaxChannelsForDisconnect();
         emit disconnected();
     });
     connect(m_lanSession.get(), &FlexLanSession::errorOccurred, this, &IRadioBackend::connectionError);
@@ -147,8 +165,26 @@ FlexBackend::FlexBackend(QObject* parent)
     });
 }
 
+void FlexBackend::selectReceiveAudioStream(quint32 streamId)
+{
+    // A late allocation or status cannot reopen the independent device
+    // path during teardown. Zero must always revoke, even in the destructor.
+    if (streamId && (!isConnected() || connectionClosing())) {
+        streamId = 0;
+    }
+    m_panStream->selectSpeakerStream(streamId);
+}
+
+bool FlexBackend::bindSpeakerPlayback(std::weak_ptr<SpeakerFrameQueue> playback)
+{
+    m_panStream->setSpeakerPlayback(std::move(playback));
+    return true;
+}
+
 FlexBackend::~FlexBackend()
 {
+    m_speaker->close();
+    selectReceiveAudioStream(0);
     m_wanSession.reset();
     m_lanSession.reset();
     m_receiveData->close();
@@ -724,7 +760,7 @@ RadioCapabilities FlexBackend::capabilities() const
         {QStringLiteral("DIGL"), -12000, -10, -11990, 0, 10, 12000},
         {QStringLiteral("AM"), -12000, -10, 10, 12000, 20, 24000},
         {QStringLiteral("SAM"), -12000, -10, 10, 12000, 20, 24000},
-        {QStringLiteral("DSB"), -12000, -10, 10, 12000, 20, 24000}}};
+        {QStringLiteral("DSB"), -12000, -10, 10, 12000, 20, 24000}}, 50};
     caps.receiveAudioControl = std::nullopt; // legacy wire mixer path has not migrated
     caps.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
     caps.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
@@ -1107,6 +1143,7 @@ void FlexBackend::disconnectRadio()
 
 void FlexBackend::disconnectRadio(const RadioDisconnectRequest& request)
 {
+    selectReceiveAudioStream(0);
     if (m_wanMode) { m_wanSession->disconnectRadio(request); return; }
     const quint32 keepaliveSequence = m_sequenceProvider ? m_sequenceProvider() : 0;
     const quint32 sequence = request.receiveStreamId && m_sequenceProvider ? m_sequenceProvider() : 0;
@@ -1121,6 +1158,15 @@ std::optional<ConnectionSession> FlexBackend::connectionSession() const
 ReceiveTransportResult FlexBackend::startReceiveTransport(bool rebind)
 {
     return m_wanMode ? m_wanSession->startReceiveTransport() : m_lanSession->startReceiveTransport(rebind);
+}
+
+bool FlexBackend::acceptsClosedRegistration(quint64 epoch) const
+{
+    if (m_wanMode || !m_lanSession->active() || !epoch || m_connection->lineEpoch() != epoch) {
+        return false;
+    }
+    const ConnectionState state = m_connection->state();
+    return state == ConnectionState::Disconnected || state == ConnectionState::Error;
 }
 
 bool FlexBackend::isConnected() const

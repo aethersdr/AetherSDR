@@ -27,6 +27,11 @@ void TunerModel::setHandle(const QString& handle)
     if (m_handle == handle) return;
     bool wasPres = isPresent();
     resetModeSource();
+    // The variant described the tuner this handle named. A radio that only went
+    // away leaves that same tuner on a live direct link.
+    if (!m_handle.isEmpty() && !(handle.isEmpty() && hasDirectConnection())) {
+        m_oneByThree = false;
+    }
     m_handle = handle;
     bool nowPres = isPresent();
     if (!nowPres) {
@@ -78,6 +83,11 @@ void TunerModel::applyChanges(const TunerDelta& d)
     if ((d.handle && m_handle != *d.handle)
         || (d.serialNum && !m_serialNum.isEmpty() && m_serialNum != *d.serialNum)) {
         resetModeSource();
+        // Naming a tuner that had no handle yet does not replace it.
+        if (m_oneByThree && !d.oneByThree && !m_handle.isEmpty()) {
+            m_oneByThree = false;   // it described the previous tuner
+            changed = true;
+        }
     }
     if (d.operate) {
         m_reportedOperate = *d.operate;
@@ -174,8 +184,19 @@ void TunerModel::applyDirectState(const QMap<QString, QString>& kvs)
     delta.relayC1 = readInt(QStringLiteral("relayC1"), 255);
     delta.relayL = readInt(QStringLiteral("relayL"), 255);
     delta.relayC2 = readInt(QStringLiteral("relayC2"), 255);
-    delta.antennaA = readInt(QStringLiteral("antA"), 2);
+    // On an SO2R tuner antA is the Antenna Genius antenna, not the ANT 1-3 switch.
+    if (hasAntennaSwitch()) {
+        delta.antennaA = readInt(QStringLiteral("antA"), 2);
+    }
     applyChanges(delta);
+}
+
+void TunerModel::clearAntennaIfNoSwitch()
+{
+    if (m_directConn && m_directConn->isThreeWay() == false && m_antennaA != -1) {
+        m_antennaA = -1;
+        emit antennaAChanged(m_antennaA);
+    }
 }
 
 void TunerModel::clearTuning()
@@ -392,6 +413,9 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
     if (m_directConn) {
         disconnect(m_directConn, nullptr, this, nullptr);
         emit antennaNamesChanged(QString(), QString(), QString());
+        if (m_handle.isEmpty()) {
+            m_oneByThree = false;   // kept only for the link being detached
+        }
         if (m_directConn->isConnected() && m_antennaA != -1) {
             m_antennaA = -1;
             emit antennaAChanged(m_antennaA);
@@ -418,6 +442,7 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
             m_maxPower = 0.0f;
             if (m_handle.isEmpty()) {
                 resetModeSource();
+                m_oneByThree = false;   // no relay left to vouch for the next tuner
             }
             m_directPresence = false;
             if (m_antennaA != -1) {
@@ -442,6 +467,7 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
         connect(m_directConn, &TgxlConnection::antennaNamesChanged,
                 this, &TunerModel::antennaNamesChanged);
         connect(m_directConn, &TgxlConnection::variantChanged, this, [this](bool) {
+            clearAntennaIfNoSwitch();
             emit stateChanged();
         });
         // Clear a stale alert on disconnect — it describes a tuner we can no
@@ -512,6 +538,7 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
     if (m_directConn && m_directConn->isConnected()) {
         // An already-handshaken replacement sent its names before we subscribed.
         m_directConn->sendCommand(QStringLiteral("antenna read"));
+        clearAntennaIfNoSwitch();
     }
     emit stateChanged();
 }

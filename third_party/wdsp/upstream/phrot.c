@@ -21,20 +21,47 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 The author can be reached by email at  warren@pratt.one
 */
 
-/*  Acknowledgment
-
-    The auto-optimizer and waveform asymmetry display subsystem in this file
-    were developed with the assistance of Claude (Anthropic), an AI assistant,
-    in collaboration with Warren Pratt, NR0V.  The algorithms, design decisions,
-    and final implementation are the original work of Warren Pratt.  Claude
-    contributed to algorithm design, code drafting, debugging, and documentation
-    during an iterative development process.
-
-    Claude does not hold copyright.  All copyright in this file remains with
-    Warren Pratt, NR0V, as stated above.
-*/
-
 #include "comm.h"
+
+typedef struct _phrot
+{
+    int     reverse;
+    int     run;
+    int     size;
+    double *in;
+    double *out;
+    int     rate;
+    double  fc;
+    int     nstages;
+    double  b0, b1, a1;
+    double *x0, *x1;
+    double *y0, *y1;
+    CRITICAL_SECTION cs_update;
+    int     optim_interval;
+    int     optim_samp_count;
+    double  coeff_attack;
+    double  coeff_decay;
+    double  coeff_asym;
+    double  coeff_asym_fast;
+    double  env_pos;
+    double  env_neg;
+    double  asym_metric;
+    double  asym_fast;
+    double  in_env_pos;
+    double  in_env_neg;
+    double  in_asym_metric;
+    int     autoMode;
+    double  auto_fc;
+    double  auto_asym_best;
+    double  auto_step;
+    int     auto_direction;
+    int     auto_reject_count;
+    int     auto_converged;
+    int     ab_phase;
+    double  fc_A;
+    double  fc_B;
+    double  asym_A;
+} phrot, *PHROT;
 
 #define PHROT_FC_MIN        50.0
 #define PHROT_FC_MAX      2000.0
@@ -53,7 +80,7 @@ The author can be reached by email at  warren@pratt.one
 
 #define PHROT_OPTIM_SECS    15.0
 
-void calc_phrot(PHROT a)
+static void calc_phrot(PHROT a)
 {
     double g, dt;
     a->x0 = (double*)malloc0(a->nstages * sizeof(double));
@@ -75,7 +102,7 @@ void calc_phrot(PHROT a)
     a->coeff_asym_fast = exp(-dt / PHROT_ASYM_FAST_SECS);
 }
 
-void decalc_phrot(PHROT a)
+static void decalc_phrot(PHROT a)
 {
     _aligned_free(a->y1);
     _aligned_free(a->y0);
@@ -109,10 +136,6 @@ static void recalc_fc(PHROT a, double new_fc)
     a->b0 = (g - 1.0) / (g + 1.0);
     a->b1 = 1.0;
     a->a1 = a->b0;
-    memset(a->x0, 0, a->nstages * sizeof(double));
-    memset(a->x1, 0, a->nstages * sizeof(double));
-    memset(a->y0, 0, a->nstages * sizeof(double));
-    memset(a->y1, 0, a->nstages * sizeof(double));
 }
 
 static void update_metrics(
@@ -337,15 +360,10 @@ void setSize_phrot(PHROT a, int size)
 }
 
 
-/********************************************************************************************************
-*                                                                                                       *
-*                                       TXA Properties                                                  *
-*                                                                                                       *
-********************************************************************************************************/
-
 PORT
 void SetTXAPHROTRun(int channel, int run)
 {
+	if (!unit_open (channel, 1)) return;
     PHROT a = txa[channel].phrot.p;
     EnterCriticalSection(&a->cs_update);
     a->run = run;
@@ -356,13 +374,12 @@ void SetTXAPHROTRun(int channel, int run)
 PORT
 void SetTXAPHROTCorner(int channel, double frequency)
 {
+	if (!unit_open (channel, 1)) return;
     PHROT a = txa[channel].phrot.p;
+    if (!is_finite (frequency))
+        return;
     EnterCriticalSection(&a->cs_update);
-    if (frequency < PHROT_FC_MIN) frequency = PHROT_FC_MIN;
-    if (frequency > PHROT_FC_MAX) frequency = PHROT_FC_MAX;
-    decalc_phrot(a);
-    a->fc = frequency;
-    calc_phrot(a);
+    recalc_fc(a, frequency);
     if (!a->auto_converged)
     {
         a->auto_fc        = a->fc;
@@ -375,10 +392,11 @@ void SetTXAPHROTCorner(int channel, double frequency)
 PORT
 void SetTXAPHROTNstages(int channel, int nstages)
 {
+	if (!unit_open (channel, 1)) return;
     PHROT a = txa[channel].phrot.p;
     EnterCriticalSection(&a->cs_update);
     decalc_phrot(a);
-    a->nstages = (nstages < 1) ? 1 : nstages;
+    a->nstages = (nstages < 1) ? 1 : (nstages > 64 ? 64 : nstages);
     calc_phrot(a);
     LeaveCriticalSection(&a->cs_update);
 }
@@ -386,6 +404,7 @@ void SetTXAPHROTNstages(int channel, int nstages)
 PORT
 void SetTXAPHROTReverse(int channel, int reverse)
 {
+	if (!unit_open (channel, 1)) return;
     PHROT a = txa[channel].phrot.p;
     EnterCriticalSection(&a->cs_update);
     a->reverse = reverse;
@@ -395,6 +414,7 @@ void SetTXAPHROTReverse(int channel, int reverse)
 PORT
 void SetTXAPHROTAutoMode(int channel, int autoMode)
 {
+	if (!unit_open (channel, 1)) return;
     PHROT a = txa[channel].phrot.p;
     EnterCriticalSection(&a->cs_update);
     a->autoMode = autoMode;
@@ -418,6 +438,7 @@ void SetTXAPHROTAutoMode(int channel, int autoMode)
 PORT
 void SetTXAPHROTAutoReset(int channel)
 {
+	if (!unit_open (channel, 1)) return;
     PHROT a = txa[channel].phrot.p;
     EnterCriticalSection(&a->cs_update);
     recalc_fc(a, PHROT_FC_DEFAULT);
@@ -446,6 +467,7 @@ void GetTXAPHROTAsymmetry(int channel,
                            double* current_fc,
                            double* auto_step)
 {
+	if (!unit_open (channel, 1)) return;
     PHROT a = txa[channel].phrot.p;
     EnterCriticalSection(&a->cs_update);
     *in_pos     = a->in_env_pos;

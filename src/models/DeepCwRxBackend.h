@@ -58,6 +58,7 @@ private:
     bool m_started{false};
     bool m_preparing{false};
     bool m_canRetry{false};
+    bool m_canceled{false};   // outlives stop(); only Retry clears it
     QString m_status;
     QString m_detail;
     quint64 m_runId{0};

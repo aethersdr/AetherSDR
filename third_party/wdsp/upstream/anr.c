@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2012, 2013 Warren Pratt, NR0V
+Copyright (C) 2012, 2013, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,11 +20,39 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
+
+typedef struct _anr
+{
+	int run;
+	int position;
+	int buff_size;
+	double *in_buff;
+	double *out_buff;
+	int dline_size;
+	int mask;
+	int n_taps;
+	int delay;
+	double two_mu;
+	double gamma;
+	double d [ANR_DLINE_SIZE];
+	double w [ANR_DLINE_SIZE];
+	int in_idx;
+
+	double lidx;
+	double lidx_min;
+	double lidx_max;
+	double ngamma;
+	double den_mult;
+	double lincr;
+	double ldecr;
+	double lidx0;			// lidx and ngamma as created:  flush_anr () puts them back
+	double ngamma0;
+} anr, *ANR;
 
 ANR create_anr	(
 				int run,
@@ -67,6 +95,8 @@ ANR create_anr	(
 	a->den_mult = den_mult;
 	a->lincr = lincr;
 	a->ldecr = ldecr;
+	a->lidx0 = lidx;
+	a->ngamma0 = ngamma;
 	
 	memset (a->d, 0, sizeof(double) * ANR_DLINE_SIZE);
 	memset (a->w, 0, sizeof(double) * ANR_DLINE_SIZE);
@@ -100,6 +130,10 @@ void xanr (ANR a, int position)
 				y += a->w[j] * a->d[idx];
 				sigma += a->d[idx] * a->d[idx];
 			}
+			// AetherSDR patch 27: 2.2.0 lowered this floor from 1e-10 to 1e-30.
+			// While the delay line still holds the channel's start-up ramp,
+			// sigma is that small, the normalized step grows by 1e20 and the
+			// weights diverge (output 12x input in the first block).
 			inv_sigp = 1.0 / (sigma + 1e-10);
 			error = a->d[a->in_idx] - y;
 
@@ -138,6 +172,8 @@ void flush_anr (ANR a)
 	memset (a->d, 0, sizeof(double) * ANR_DLINE_SIZE);
 	memset (a->w, 0, sizeof(double) * ANR_DLINE_SIZE);
 	a->in_idx = 0;
+	a->lidx = a->lidx0;
+	a->ngamma = a->ngamma0;
 }
 
 void setBuffers_anr (ANR a, double* in, double* out)
@@ -157,21 +193,26 @@ void setSize_anr (ANR a, int size)
 	flush_anr(a);
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
+int getRun_anr (ANR a)
+{
+	return a->run;
+}
+
+int getPosition_anr (ANR a)
+{
+	return a->position;
+}
 
 PORT void
 SetRXAANRRun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	ANR a = rxa[channel].anr.p;
 	if (a->run != run)
 	{
-		RXAbp1Check (channel, rxa[channel].amd.p->run, rxa[channel].snba.p->run, 
-			rxa[channel].emnr.p->run, getRun_nnrbypass (rxa[channel].nnrbypass.p), 
-			rxa[channel].anf.p->run, run);
+		RXAbp1Check (channel, getRun_amd (rxa[channel].amd.p), getRun_snba (rxa[channel].snba.p), 
+			getRun_emnr (rxa[channel].emnr.p), getRun_nnrbypass (rxa[channel].nnrbypass.p), 
+			getRun_anf (rxa[channel].anf.p), run);
 		EnterCriticalSection (&ch[channel].csDSP);
 		a->run = run;
 		RXAbp1Set (channel);
@@ -183,57 +224,93 @@ SetRXAANRRun (int channel, int run)
 PORT void
 SetRXAANRVals (int channel, int taps, int delay, double gain, double leakage)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (gain) || !is_finite (leakage)) return;
+	if (taps < 1) taps = 1;
+	if (taps > ANR_DLINE_SIZE / 2) taps = ANR_DLINE_SIZE / 2;
+	if (delay < 1) delay = 1;
+	if (delay > ANR_DLINE_SIZE / 2) delay = ANR_DLINE_SIZE / 2;
+	if (gain < 0.0) gain = 0.0;
+	if (gain > 1.0) gain = 1.0;
+	if (leakage < 0.0) leakage = 0.0;
+	if (leakage > 1.0) leakage = 1.0;
+	ANR a = rxa[channel].anr.p;
 	EnterCriticalSection (&ch[channel].csDSP);
-	rxa[channel].anr.p->n_taps = taps;
-	rxa[channel].anr.p->delay = delay;
-	rxa[channel].anr.p->two_mu = gain;
-	rxa[channel].anr.p->gamma = leakage;
-	flush_anr (rxa[channel].anr.p);
+	int restart = (a->n_taps != taps || a->delay != delay);
+	a->n_taps = taps;
+	a->delay = delay;
+	a->two_mu = gain;
+	a->gamma = leakage;
+	if (restart) flush_anr (a);
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
 PORT void
 SetRXAANRTaps (int channel, int taps)
 {
+	if (!unit_open (channel, 0)) return;
+	if (taps < 1) taps = 1;
+	if (taps > ANR_DLINE_SIZE / 2) taps = ANR_DLINE_SIZE / 2;
+	ANR a = rxa[channel].anr.p;
 	EnterCriticalSection (&ch[channel].csDSP);
-	rxa[channel].anr.p->n_taps = taps;
-	flush_anr (rxa[channel].anr.p);
+	if (a->n_taps != taps)
+	{
+		a->n_taps = taps;
+		flush_anr (a);
+	}
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
 PORT void
 SetRXAANRDelay (int channel, int delay)
 {
+	if (!unit_open (channel, 0)) return;
+	if (delay < 1) delay = 1;
+	if (delay > ANR_DLINE_SIZE / 2) delay = ANR_DLINE_SIZE / 2;
+	ANR a = rxa[channel].anr.p;
 	EnterCriticalSection (&ch[channel].csDSP);
-	rxa[channel].anr.p->delay = delay;
-	flush_anr (rxa[channel].anr.p);
+	if (a->delay != delay)
+	{
+		a->delay = delay;
+		flush_anr (a);
+	}
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
 PORT void
 SetRXAANRGain (int channel, double gain)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (gain)) return;
+	if (gain < 0.0) gain = 0.0;
+	if (gain > 1.0) gain = 1.0;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].anr.p->two_mu = gain;
-	flush_anr (rxa[channel].anr.p);
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
 PORT void
 SetRXAANRLeakage (int channel, double leakage)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (leakage)) return;
+	if (leakage < 0.0) leakage = 0.0;
+	if (leakage > 1.0) leakage = 1.0;
 	EnterCriticalSection (&ch[channel].csDSP);
 	rxa[channel].anr.p->gamma = leakage;
-	flush_anr (rxa[channel].anr.p);
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
 PORT void
 SetRXAANRPosition (int channel, int position)
 {
+	if (!unit_open (channel, 0)) return;
+	if (position < 0 || position > 1) return;
+	ANR a = rxa[channel].anr.p;
+	if (a->position == position) return;
 	EnterCriticalSection (&ch[channel].csDSP);
-	rxa[channel].anr.p->position = position;
+	a->position = position;
 	RXAbp1Set (channel);
-	flush_anr (rxa[channel].anr.p);
+	flush_anr (a);
 	LeaveCriticalSection (&ch[channel].csDSP);
 }

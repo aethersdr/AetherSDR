@@ -3,8 +3,7 @@
 This file is part of a program that implements a Spectrum Analyzer
 used in conjunction with software-defined-radio hardware.
 
-Copyright (C) 2012, 2013, 2014, 2016, 2023, 2025 Warren Pratt, NR0V
-Copyright (C) 2012 David McQuate, WA8YWQ - Kaiser window & Bessel function added.
+Copyright (C) 2012, 2013, 2014, 2016, 2023, 2025, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -22,166 +21,237 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
 
-DP pdisp[dMAX_DISPLAYS];
+#define dMAX_RMS_FFTS		1048576
 
-double bessi0(double x)
+typedef struct _dp
 {
-	double ax,ans;
-	double y;
+	int max_size;											// maximum fft size to be used
+	int max_stitch;											// max num of sub-spans to be concatenated
+	int num_pixout;											// current number of pixel output ports
+	int size;												// size of fft input vector
+	int out_size;											// current size of fft output vector
+	int window_type;										// type of the window function
+	int overlap;											// number of samples re-used per fft
+	int flip;												// 0 - low-side LO => DON'T flip; 1 - high-side LO => FLIP
+	int clip;												// number bins to clip on EACH end of the sub-span
+	double fsclipL;											// intervals to clip off lower end of TOTAL SPAN
+	double fsclipH;											// intervals to clip off upper end of TOTAL SPAN
+	int fscL;												// fsclipL modulo (out_size - 2 * clip)
+	int fscH;												// fsclipH modulo (out_size - 2 * clip)
+	int begin_ss;											// number of first sub-span NOT completely clipped off
+	int end_ss;												// number of last sub-span NOT completely clipped off
+	int ss_bins[dMAX_STITCH];								// eliminate()/Celiminate out bins per sub-span
+	int num_pixels;											// number of pixels requested
+	int num_stitch;											// number results to stitch per frame
+	unsigned long long stitch_flag;							// bit ss set: sub-span ss FFT is done
+	double pix_per_bin;										// fractional pixels per fft bin
+	double det_offset;										// offset needed in detector
+	double bin_per_pix;										// fractional and != 1.0/pix_per_bin
+	double scale;											// output amplitude scale factor
+	double PiAlpha;											// parameter for Kaiser window function
 
-	if ((ax=fabs(x)) < 3.75) {
-		y = x / 3.75,  y = y * y;
-		ans = 1.0 + y * (3.5156229 + y * (3.0899424 +  y* (1.2067492
-			+ y * (0.2659732 + y * (0.360768e-1 + y * 0.45813e-2)))));
-	} else {
-		y = 3.75 / ax;
-		ans = (exp(ax) / sqrt(ax)) * (0.39894228 + y * (0.1328592e-1
-			+ y * (0.225319e-2 + y * (-0.157565e-2 + y * (0.916281e-2
-			+ y * (-0.2057706e-1 + y * (0.2635537e-1 + y * (-0.1647633e-1
-			+ y * 0.392377e-2))))))));
-	}
-	return ans;
+	int cal_set;											// specifies which set of cal data to use
+	double f_min;											// freq at first pixel (for cal)
+	double f_max;											// freq at last pixel (for cal)
+	int cal_changed;										// flag indicates calibration data changed
+
+	double *window;											// window coefficients
+	double *result[dMAX_STITCH];							// buffers of elimination results
+	dOUTREAL *pixels[dMAX_PIXOUTS][dNUM_PIXEL_BUFFS];		// pointers pixel output buffers
+	double *t_pixels[dMAX_PIXOUTS];							// temporary pixel buffer, non-averaged data
+	int w_pix_buff[dMAX_PIXOUTS];							// number of pix buff owned by writer
+	int r_pix_buff[dMAX_PIXOUTS];							// number of pix buff owned by reader
+	int last_pix_buff[dMAX_PIXOUTS];						// number of last pix buff written
+	volatile LONG pb_ready[dMAX_PIXOUTS][dNUM_PIXEL_BUFFS];	// 1=fresh data to read
+	int num_average[dMAX_PIXOUTS];							// number of spans to average to make pixels
+	int avail_frames[dMAX_PIXOUTS];							// pixel frames available to average
+	int av_in_idx[dMAX_PIXOUTS];							// in index in averaging pixel ring
+	int av_out_idx[dMAX_PIXOUTS];							// out index in averaging pixel ring
+	double *av_sum[dMAX_PIXOUTS];							// pointer to sum buffer for averaging
+	double *av_ring[dMAX_PIXOUTS];							// window-averaging frames (mode 2)
+	double *rms_sum[dMAX_PIXOUTS];							// RMS:  FFT powers summed since last frame
+	int rms_n[dMAX_PIXOUTS];								// how many FFTs (the dispatcher's)
+	volatile LONG rms_restart[dMAX_PIXOUTS];				// restart frame after getpixels()
+	double *av_buff[dMAX_PIXOUTS][dMAX_AVERAGE];			// pixel frame buffers
+	double *pre_av_out;
+	int av_mode[dMAX_PIXOUTS];
+	double av_backmult[dMAX_PIXOUTS];						// multiplier for weighted average
+	double *cd;												// calibration buffer
+	int n_freqs[dMAX_CAL_SETS];								// num freqs per calibration set
+	double *freqs[dMAX_CAL_SETS];							// vectors of calibration frequencies
+	double (*ac3[dMAX_CAL_SETS][dMAX_M]);					// amplitude interpolant coefficients
+	double (*ac2[dMAX_CAL_SETS][dMAX_M]);
+	double (*ac1[dMAX_CAL_SETS][dMAX_M]);
+	double (*ac0[dMAX_CAL_SETS][dMAX_M]);
+
+	fftw_plan plan[dMAX_STITCH];							// fftw plans
+	double *fft_in[dMAX_STITCH];							// pointers to fftw real input vectors
+	fftw_complex *Cfft_in[dMAX_STITCH];						// fftw input vectors
+	fftw_complex *fft_out[dMAX_STITCH];						// fftw output vectors
+	volatile LONG end_dispatcher;							// set to one=>end dispatcher thread
+	volatile LONG dispatcher;							// 1 if dispatcher is alive & active
+	HANDLE hReady;											// input ready, or end the dispatcher
+	HANDLE hEnded;											// set by the dispatcher as it ends
+	volatile LONG demand;									// 1 for frames on demand
+	volatile LONG want;										// 1 => console has asked for a frame, getpixels()
+	volatile LONG busy;										// 1 while the dispatcher computes a requested frame
+	int rd_busy[dMAX_STITCH];								// 1 while dispatcher reads an FFT span
+	int rd_begin[dMAX_STITCH];								// where that span begins
+	int have_samples[dMAX_STITCH];							// num unused samples still in a buffer
+	int type;												// 0 for REAL, 1 for COMPLEX
+	int incr;												// size - overlap
+	int buff_size;											// data samples per buffer
+	dINREAL* I_samples[dMAX_STITCH];						// pointers to input position, I/Q buffers
+	dINREAL* Q_samples[dMAX_STITCH];
+	int bsize;												// number samples in I_samples[] and Q_samples[]
+	int IQout_index[dMAX_STITCH];							// out index of I_samples[ss] and Q_samples[ss]
+	int IQin_index[dMAX_STITCH];							// in index of I_samples[ss] and Q_samples[ss]
+	volatile LONG buff_ready[dMAX_STITCH];					// 1=>buff ready to read; 0=>needs filling
+	int max_writeahead;										// max samples between input & output positions
+
+	volatile LONG snap[dMAX_STITCH];						// set to 1 for snap of raw spectrum data
+	HANDLE hSnapEvent[dMAX_STITCH];							// events, set when a snap is complete
+	double *snap_buff[dMAX_STITCH];							// pointers to buffers for the snap
+	volatile LONG snap_cancel[dMAX_STITCH];					// 1 if DestroyAnalyzer() cancelled snap
+	volatile LONG snap_waiters;								// callers waiting for a snapshot
+
+	CRITICAL_SECTION PB_ControlsSection[dMAX_PIXOUTS];
+	CRITICAL_SECTION SetAnalyzerSection;
+	CRITICAL_SECTION BufferControlSection[dMAX_STITCH];
+	CRITICAL_SECTION ResampleSection;
+
+	int det_type[dMAX_PIXOUTS];								// detector type
+	double inv_coherent_gain;
+	double inherent_power_gain;
+	double inv_enb;
+	double norm_oneHz;										// dB's to normalize to one Hz bandwidth
+	int sample_rate;										// sample rate for normalization calcs
+	int normalize[dMAX_PIXOUTS];
+
+	int dmb_run;
+	int dmb_ss;
+	double dmb_rate;
+	double dmb_fLow;
+	double dmb_fHigh;
+	double dmb_tau;
+	int dmb_frame_rate;
+	int dmb_begin0;
+	int dmb_end0;
+	int dmb_begin1;
+	int dmb_end1;
+	double dmb_decay;
+	double dmb_max_dB;
+	CRITICAL_SECTION cs_dmb;
+
+}  dp, *DP;
+
+static DP pdisp[dMAX_DISPLAYS];
+
+static DP display_of (int disp)
+{
+	return (disp >= 0 && disp < dMAX_DISPLAYS) ? pdisp[disp] : NULL;
 }
 
-void new_window(int disp, int type, int size, double PiAlpha)
+static CRITICAL_SECTION disp_lock[dMAX_DISPLAYS];
+static volatile LONG disp_lock_state;
+
+static void init_disp_locks (void)
+{
+	int i;
+	for (i = 0; i < dMAX_DISPLAYS; i++)
+		InitializeCriticalSectionAndSpinCount (&disp_lock[i], 0);
+}
+
+static void make_disp_locks (void)
+{
+	run_once (&disp_lock_state, init_disp_locks);
+}
+
+static int lock_display (int disp)
+{
+	make_disp_locks ();
+	if (disp < 0 || disp >= dMAX_DISPLAYS) return 0;
+	EnterCriticalSection (&disp_lock[disp]);
+	return 1;
+}
+
+static void unlock_display (int disp, int held)
+{
+	if (held) LeaveCriticalSection (&disp_lock[disp]);
+}
+
+static void new_window(int disp, int type, int size, double PiAlpha)
 {
 	DP a = pdisp[disp];
 	int i;
 	double arg0, arg1, cgsum, igsum;
+	arg0 = 2.0 * PI / ((double)size - 1.0);
 	switch (type)
 	{
-	case 0:					// rectangular window
+	case 0:
+		for (i = 0; i < size; i++)
+			a->window[i] = 1.0;
+		break;
+	case 1:
+		for (i = 0; i < size; i++)
+			a->window[i] = blackman_harris_4 (cos (arg0 * (double)i));
+		break;
+	case 2:
+		for (i = 0; i < size; i++)
+			a->window[i] = hann (cos((double)i * arg0));
+		break;
+	case 3:
+		for (i = 0; i < size; i++)
 		{
-			a->inv_coherent_gain = 1.0;
-			igsum = (double)size;
-			for (i = 0; i < size; i++)
-				a->window[i] = a->inv_coherent_gain * 1.0;
-			break;
+			arg1 = arg0 * (double)i;
+			a->window[i] = 0.21557895 - 0.41663158 * cos(arg1) + 0.277263158 * cos(2.0 * arg1) - 0.083578947 * cos(3.0 * arg1) + 0.006947368 * cos (4.0 * arg1);
 		}
-	case 1:					// blackman-harris window (4 term)
+		break;
+	case 4:
+		for (i = 0; i < size; i++)
+			a->window[i] = hamming (cos((double)i * arg0));
+		break;
+	case 5:
 		{
-			arg0 = 2.0 * PI / ((double)size - 1.0);
-			cgsum = 0.0;
-			igsum = 0.0;
-			for (i = 0; i < size; i++)
+			const double inv_i0_beta = 1.0 / bessel_i0 (PiAlpha);
+			const double n1 = (double)(size - 1);
+			for (i = 0; i <= (size - 1) / 2; i++)
 			{
-				arg1 = arg0 * (double)i;
-				a->window[i] = 0.35875 - 0.48829 * cos(arg1) + 0.14128 * cos(2.0 * arg1) - 0.01168 * cos(3.0 * arg1);
-				cgsum += a->window[i];
-				igsum += a->window[i] * a->window[i];
+				const double x = 2.0 * (double)i / n1 - 1.0;
+				a->window[i] = a->window[size - 1 - i] = bessel_i0 (PiAlpha * sqrt (1.0 - x * x)) * inv_i0_beta;
 			}
-			a->inv_coherent_gain = (double)size / cgsum;
-			for (i = 0; i < size; i++)
-				a->window[i] *= a->inv_coherent_gain;
 			break;
 		}
-	case 2:					// hann window
-		{
-			arg0 = 2.0 * PI / ((double)size - 1.0);
-			cgsum = 0.0;
-			igsum = 0.0;
-			for (i = 0; i < size; i++)
-			{
-				a->window[i] = 0.5 * (1.0 - cos((double)i * arg0));
-				cgsum += a->window[i];
-				igsum += a->window[i] * a->window[i];
-			}
-			a->inv_coherent_gain = (double)size / cgsum;
-			for (i = 0; i < size; i++)
-				a->window[i] *= a->inv_coherent_gain;
-			break;
-		}
-	case 3:					// flat-top window
-		{
-			arg0 = 2.0 * PI / ((double)size - 1.0);
-			cgsum = 0.0;
-			igsum = 0.0;
-			for (i = 0; i < size; i++)
-			{
-				arg1 = arg0 * (double)i;
-				a->window[i] = 0.21557895 - 0.41663158 * cos(arg1) + 0.277263158 * cos(2.0 * arg1) - 0.083578947 * cos(3.0 * arg1) + 0.006947368 * cos (4.0 * arg1);
-				cgsum += a->window[i];
-				igsum += a->window[i] * a->window[i];
-			}
-			a->inv_coherent_gain = (double)size / cgsum;
-			for (i = 0; i < size; i++)
-				a->window[i] *= a->inv_coherent_gain;
-			break;
-		}
-	case 4:					// hamming window
-		{
-			arg0 = 2.0 * PI / ((double)size - 1.0);
-			cgsum = 0.0;
-			igsum = 0.0;
-			for (i = 0; i < size; i++)
-			{
-				a->window[i] = (0.54 - 0.46 * cos((double)i * arg0));
-				cgsum += a->window[i];
-				igsum += a->window[i] * a->window[i];
-			}
-			a->inv_coherent_gain = (double)size / cgsum;
-			for (i = 0; i < size; i++)
-				a->window[i] *= a->inv_coherent_gain;
-			break;
-		}
-	case 5:					// Kaiser window
-		{	arg0 = bessi0(PiAlpha);
-			arg1 = (double)(size - 1);
-			cgsum = 0.0;
-			igsum = 0.0;
-			for (i = 0; i < size; ++i)
-			{
-				a->window[i] = bessi0(PiAlpha * sqrt(1.0 - pow(2.0 * (double)i / arg1 - 1.0, 2))) / arg0;
-				cgsum += a->window[i];
-				igsum += a->window[i] * a->window[i];
-			}
-			a->inv_coherent_gain = (double)size / cgsum;
-			for (i = 0; i < size; i++)
-				a->window[i] *= a->inv_coherent_gain;
-			break;
-		}
-	case 6:					// Blackman-Harris window (7-term)
+	case 6:
 	default:
-		{
-			arg0 = 2.0 * PI / ((double)size - 1.0);
-			cgsum = 0.0;
-			igsum = 0.0;
-			for (i = 0; i < size; ++i)
-			{
-				arg1 = cos (arg0 * (double)i);
-				a->window[i]   =	+ 6.3964424114390378e-02
-						+ arg1 *  ( - 2.3993864599352804e-01
-						+ arg1 *  ( + 3.5015956323820469e-01
-						+ arg1 *  ( - 2.4774111897080783e-01
-						+ arg1 *  ( + 8.5438256055858031e-02
-						+ arg1 *  ( - 1.2320203369293225e-02
-						+ arg1 *  ( + 4.3778825791773474e-04 ))))));
-				cgsum += a->window[i];
-				igsum += a->window[i] * a->window[i];
-			}
-			a->inv_coherent_gain = (double)size / cgsum;
-			for (i = 0; i < size; i++)
-				a->window[i] *= a->inv_coherent_gain;
-			break;
-		}
+		for (i = 0; i < size; ++i)
+			a->window[i] = blackman_harris_7 (cos (arg0 * (double)i));
+		break;
 	}
+	cgsum = 0.0;
+	igsum = 0.0;
+	for (i = 0; i < size; i++)
+	{
+		cgsum += a->window[i];
+		igsum += a->window[i] * a->window[i];
+	}
+	a->inv_coherent_gain = (double)size / cgsum;
+	for (i = 0; i < size; i++)
+		a->window[i] *= a->inv_coherent_gain;
 	a->inherent_power_gain = igsum / (double)size;
 	a->inv_enb = 1.0 / (a->inherent_power_gain * a->inv_coherent_gain * a->inv_coherent_gain);
-	// print_window_gain ("windows.txt", type, a->inv_coherent_gain, a->inherent_power_gain);
 }
 
-// spur elimination, REAL input data
-void eliminate(int disp, int ss, int LO)
+static void eliminate(int disp, int ss)
 {
 	DP a = pdisp[disp];
 	int i, k, begin, end, ilim;
-	double mag;
 
 	if (ss == a->begin_ss)
 		begin = a->fscL + a->clip;
@@ -194,29 +264,19 @@ void eliminate(int disp, int ss, int LO)
 
 	ilim = a->out_size - 1;
 
-	if (a->flip[LO])
+	if (a->flip)
 		for (i = ilim - begin, k = 0; i > ilim - end; i--, k++)
-		{
-			mag = (a->fft_out[ss][LO])[i][0] * (a->fft_out[ss][LO])[i][0] + (a->fft_out[ss][LO])[i][1] * (a->fft_out[ss][LO])[i][1];
-			if ((a->spec_flag[ss] == 0) || (mag < (a->result[ss])[k]))
-				(a->result[ss])[k] = mag;
-		}
+			(a->result[ss])[k] = (a->fft_out[ss])[i][0] * (a->fft_out[ss])[i][0] + (a->fft_out[ss])[i][1] * (a->fft_out[ss])[i][1];
 	else
 		for (i = begin, k = 0; i < end; i++, k++)
-		{
-			mag = (a->fft_out[ss][LO])[i][0] * (a->fft_out[ss][LO])[i][0] + (a->fft_out[ss][LO])[i][1] * (a->fft_out[ss][LO])[i][1];
-			if ((a->spec_flag[ss] == 0) || (mag < (a->result[ss])[k]))
-				(a->result[ss])[k] = mag;
-		}
+			(a->result[ss])[k] = (a->fft_out[ss])[i][0] * (a->fft_out[ss])[i][0] + (a->fft_out[ss])[i][1] * (a->fft_out[ss])[i][1];
 	a->ss_bins[ss] = k;
 }
 
-// spur elimination, COMPLEX input data
-void Celiminate(int disp, int ss, int LO)
+static void Celiminate(int disp, int ss)
 {
 	DP a = pdisp[disp];
 	int i, k, begin0, end0, begin1, end1, ilim;
-	double mag;
 
 	if (ss == a->begin_ss)
 	{
@@ -247,40 +307,24 @@ void Celiminate(int disp, int ss, int LO)
 
 	ilim = a->out_size - 1;
 
-	if (a->flip[LO])
+	if (a->flip)
 	{
 		for (i = ilim - begin0, k = 0; i > ilim - end0; i--, k++)
-		{
-			mag = (a->fft_out[ss][LO])[i][0] * (a->fft_out[ss][LO])[i][0] + (a->fft_out[ss][LO])[i][1] * (a->fft_out[ss][LO])[i][1];
-			if ((a->spec_flag[ss] == 0) || (mag < (a->result[ss])[k]))
-				(a->result[ss])[k] = mag;
-		}
+			(a->result[ss])[k] = (a->fft_out[ss])[i][0] * (a->fft_out[ss])[i][0] + (a->fft_out[ss])[i][1] * (a->fft_out[ss])[i][1];
 		for (i = ilim - begin1; i > ilim - end1; i--, k++)
-		{
-			mag = (a->fft_out[ss][LO])[i][0] * (a->fft_out[ss][LO])[i][0] + (a->fft_out[ss][LO])[i][1] * (a->fft_out[ss][LO])[i][1];
-			if ((a->spec_flag[ss] == 0) || (mag < (a->result[ss])[k]))
-				(a->result[ss])[k] = mag;
-		}
+			(a->result[ss])[k] = (a->fft_out[ss])[i][0] * (a->fft_out[ss])[i][0] + (a->fft_out[ss])[i][1] * (a->fft_out[ss])[i][1];
 	}
 	else
 	{
 		for (i = begin0, k = 0; i < end0; i++, k++)
-		{
-			mag = (a->fft_out[ss][LO])[i][0] * (a->fft_out[ss][LO])[i][0] + (a->fft_out[ss][LO])[i][1] * (a->fft_out[ss][LO])[i][1];
-			if ((a->spec_flag[ss] == 0) || (mag < (a->result[ss])[k]))
-				(a->result[ss])[k] = mag;
-		}
+			(a->result[ss])[k] = (a->fft_out[ss])[i][0] * (a->fft_out[ss])[i][0] + (a->fft_out[ss])[i][1] * (a->fft_out[ss])[i][1];
 		for (i = begin1; i < end1; i++, k++)
-		{
-			mag = (a->fft_out[ss][LO])[i][0] * (a->fft_out[ss][LO])[i][0] + (a->fft_out[ss][LO])[i][1] * (a->fft_out[ss][LO])[i][1];
-			if ((a->spec_flag[ss] == 0) || (mag < (a->result[ss])[k]))
-				(a->result[ss])[k] = mag;
-		}
+			(a->result[ss])[k] = (a->fft_out[ss])[i][0] * (a->fft_out[ss])[i][0] + (a->fft_out[ss])[i][1] * (a->fft_out[ss])[i][1];
 	}
 	a->ss_bins[ss] = k;
 }
 
-void detector (	int det_type,			// detector type
+static void detector (	int det_type,
 				int m,					// number of bins
 				int num_pixels,			// number of output pixels
 				double pix_per_bin,		// pixels per bin
@@ -295,7 +339,7 @@ void detector (	int det_type,			// detector type
 {
 	int i, imin, ilim;
 	int pix_count = 0;
-	int rose, fell, next_pix_count, bcount, last_pix_count;
+	int rose, fell, prev_hidden, next_pix_count, bcount, last_pix_count;
 	double prev_maxi, mini, maxi, psum;
 	if (pix_per_bin <= 1.0)
 	{
@@ -306,56 +350,52 @@ void detector (	int det_type,			// detector type
 		switch (det_type)
 		{
 
-		case 0:		// positive peak
+		case 0:
 			for (i = 0; i < num_pixels; i++)
 				pixels[i]   = - 1.0e300;
 
 			for (i = imin; i < ilim; i++)
 			{
-				pix_count = (int)(det_offset + (double)i * pix_per_bin);
+				pix_count = (int)(det_offset + (double)i * pix_per_bin + 1.0e-06);
 				if (pix_count >= num_pixels) pix_count = num_pixels - 1;
 				if (bins[i] > pixels[pix_count])
 					pixels[pix_count] = bins[i];
 			}
 			break;
 
-		case 1:		// rosenfell
+		case 1:
 			rose         = 0;
 			fell         = 0;
 			mini         = + 1.0e300;
 			maxi         = - 1.0e300;
 			prev_maxi    = - 1.0e300;
+			prev_hidden  = 0;
 
-			for (i = imin; i < ilim; i++)		// for each FFT bin
+			for (i = imin; i < ilim; i++)
 			{
-				// determine the pixel number that this FFT bin goes into
-				pix_count = (int)(det_offset + (double)i * pix_per_bin);
+				pix_count = (int)(det_offset + (double)i * pix_per_bin + 1.0e-06);
 				if (pix_count >= num_pixels) pix_count = num_pixels - 1;
-				// determine the pixel number for the NEXT FFT bin
-				next_pix_count = (int)((double)(i + 1) * pix_per_bin);
-				// update the minimum and maximum of the set of bins within the pixel
+				next_pix_count = (int)(det_offset + (double)(i + 1) * pix_per_bin + 1.0e-06);
+				if (next_pix_count >= num_pixels) next_pix_count = num_pixels - 1;
 				if (bins[i] <   mini)     mini = bins[i];
 				if (bins[i] >   maxi)     maxi = bins[i];
-				// if the next bin is also within the pixel && there is a next bin,
-				//    compare its value with the current bin and update rose and fell
 				if (next_pix_count == pix_count && i < ilim - 1)
 				{
-					// NOTE:  when next_pix_count != pix_count, rose and fell do not get updated;
-					//    that's OK because we do NOT need to know if there's a rise or fall across bins
 					if (bins[i + 1] > bins[i]) rose    = 1;
 					if (bins[i + 1] < bins[i]) fell    = 1;
 				}
-				// if the next bin is NOT within the pixel || there is no next bin, finalize the pixel 
-				//    value and reset parameters
 				else
 				{
 					if (rose && fell)
-						if (pix_count & 1)				// odd pixel
+						if (pix_count & 1)
 							pixels[pix_count] = max (prev_maxi, maxi);
-						else							// even pixel
+						else
 							pixels[pix_count] = mini;
+					else if ((pix_count & 1) && prev_hidden)
+						pixels[pix_count] = max (prev_maxi, maxi);
 					else
 						pixels[pix_count] = maxi;
+					prev_hidden = rose && fell && !(pix_count & 1);
 					rose = 0;
 					fell = 0;
 					prev_maxi = maxi;
@@ -365,13 +405,13 @@ void detector (	int det_type,			// detector type
 			}
 			break;
 
-		case 2:		// average - adjusted for window's equivalent noise bandwidth
+		case 2:
 			psum = 0.0;
 			bcount = 0;
 			for (i = imin; i < ilim; i++)
 			{
 				last_pix_count = pix_count;
-				pix_count = (int)(det_offset + (double)i * pix_per_bin);
+				pix_count = (int)(det_offset + (double)i * pix_per_bin + 1.0e-06);
 				if (pix_count >= num_pixels) pix_count = num_pixels - 1;
 				if (pix_count == last_pix_count)
 				{
@@ -391,12 +431,12 @@ void detector (	int det_type,			// detector type
 			}
 			break;
 
-		case 3:		// sample - adjusted for window's equivalent noise bandwidth
+		case 3:
 			bcount = 0;
 			for (i = imin; i < ilim; i++)
 			{
 				last_pix_count = pix_count;
-				pix_count = (int)(det_offset + (double)i * pix_per_bin);
+				pix_count = (int)(det_offset + (double)i * pix_per_bin + 1.0e-06);
 				if (pix_count >= num_pixels) pix_count = num_pixels - 1;
 				if (pix_count == last_pix_count)
 				{
@@ -414,28 +454,28 @@ void detector (	int det_type,			// detector type
 			}
 			break;
 
-		case 4:		// rms
+		case 4:
 			psum = 0.0;
 			bcount = 0;
 			for (i = imin; i < ilim; i++)
 			{
 				last_pix_count = pix_count;
-				pix_count = (int)(det_offset + (double)i * pix_per_bin);
+				pix_count = (int)(det_offset + (double)i * pix_per_bin + 1.0e-06);
 				if (pix_count >= num_pixels) pix_count = num_pixels - 1;
 				if (pix_count == last_pix_count)
 				{
-					psum += bins[i] * bins[i];
+					psum += bins[i];
 					bcount++;
 				}
 				else
 				{
-					pixels[last_pix_count] = sqrt (psum / (double)bcount) * inv_enb;
-					psum = bins[i] * bins[i];
+					pixels[last_pix_count] = psum / (double)bcount * inv_enb;
+					psum = bins[i];
 					bcount = 1;
 				}
 				if (i == ilim - 1)
 				{
-					pixels[pix_count] = sqrt (psum / (double)bcount) * inv_enb;
+					pixels[pix_count] = psum / (double)bcount * inv_enb;
 				}
 			}
 			break;
@@ -461,7 +501,7 @@ void detector (	int det_type,			// detector type
 	
 }
 
-void avenger (  int av_mode,				// averaging mode
+static void avenger (  int av_mode,
 				int num_pixels,				// number of pixels
 				int* avail_frames,			// number of available frames for window averaging
 				int num_average,			// number of frames to average within a window
@@ -482,7 +522,7 @@ void avenger (  int av_mode,				// averaging mode
 	double factor;
 	switch (av_mode)
 	{
-	case -1:	// peak-hold
+	case -1:
 		{
 			for (i = 0; i < num_pixels; i++)
 			{
@@ -492,14 +532,14 @@ void avenger (  int av_mode,				// averaging mode
 			}
 			break;
 		}
-	case 0:		// no averaging
+	case 0:
 	default:
 		{
 			for (i = 0; i < num_pixels; i++)
 				pixels[i] = (dOUTREAL)(10.0 * mlog10(scale * cd[i] * t_pixels[i] + 1.0e-60));
 			break;
 		}
-	case 1:		// weighted averaging of linear data
+	case 1:
 		{
 			double onem_avb = 1.0 - av_backmult;
 			for (i = 0; i < num_pixels; i++)
@@ -509,7 +549,7 @@ void avenger (  int av_mode,				// averaging mode
 			}
 			break;
 		}
-	case 2:		// window averaging of linear data
+	case 2:
 		{
 			if (*avail_frames < num_average)
 			{
@@ -537,7 +577,7 @@ void avenger (  int av_mode,				// averaging mode
 				*av_in_idx = 0;
 			break;
 		}
-	case 3:		// weighted averaging of log data - looks nice, not accurate for time-varying signals
+	case 3:
 		{
 			double onem_avb = 1.0 - av_backmult;
 			for (i = 0; i < num_pixels; i++)
@@ -553,13 +593,12 @@ void avenger (  int av_mode,				// averaging mode
 			pixels[i] += (dOUTREAL)norm_oneHz;
 }
 
-void stitch(int disp)
+static void stitch(int disp)
 {
 	DP a = pdisp[disp];
 	int i, j, k, n, m;
 	double* ptr;
 
-	// stitch
 	m = 0;
 	ptr = a->pre_av_out;
 	for (n = a->begin_ss; n <= a->end_ss; n++)
@@ -568,25 +607,37 @@ void stitch(int disp)
 		ptr += a->ss_bins[n];
 		m += a->ss_bins[n];
 	}
-	for (i = 0; i < a->num_pixout; i++)	// for each output
+	for (i = 0; i < a->num_pixout; i++)
 	{
 		EnterCriticalSection(&a->ResampleSection);
-		// if a detection of the same 'det_type' has already been done, use that result
 		j = i - 1;
 		k = i;
-		while (j >= 0)
+		while (j >= 0 && a->det_type[i] != 4)
 		{
 			if (a->det_type[i] == a->det_type[j])
 				k = j;
 			j--;
 		}
 		if (k == i)
-			// detect
 			detector (a->det_type[i], m, a->num_pixels, a->pix_per_bin, a->bin_per_pix, a->pre_av_out, 
 				a->t_pixels[i], a->inv_enb, a->fsclipL, a->fsclipH, a->det_offset);
 		else
 			memcpy (a->t_pixels[i], a->t_pixels[k], a->num_pixels * sizeof (double));
-		// average & convert to dBm
+		if (a->det_type[i] == 4)
+		{
+			int q;
+			double inv;
+			if (InterlockedBitTestAndReset(&(a->rms_restart[i]), 0) || a->rms_n[i] >= dMAX_RMS_FFTS)
+				a->rms_n[i] = 0;
+			if (a->rms_n[i] == 0)
+				memcpy (a->rms_sum[i], a->t_pixels[i], a->num_pixels * sizeof (double));
+			else
+				for (q = 0; q < a->num_pixels; q++)
+					a->rms_sum[i][q] += a->t_pixels[i][q];
+			inv = 1.0 / (double)(++a->rms_n[i]);
+			for (q = 0; q < a->num_pixels; q++)
+				a->t_pixels[i][q] = a->rms_sum[i][q] * inv;
+		}
 		avenger (a->av_mode[i], a->num_pixels, &a->avail_frames[i], a->num_average[i], &a->av_in_idx[i], &a->av_out_idx[i],
 			a->av_backmult[i], a->scale, a->t_pixels[i], a->av_sum[i], a->av_buff[i], a->cd, a->normalize[i], a->norm_oneHz,
 			a->pixels[i][a->w_pix_buff[i]]);
@@ -600,94 +651,53 @@ void stitch(int disp)
 	}
 }
 
-DWORD WINAPI spectra (void *pargs)
+static void release_span (DP a, int ss)
 {
-	int i, j;
-	int disp = ((int)(uintptr_t)pargs) >> 12;
-	int ss = (((int)(uintptr_t)pargs) >> 4) & 255;
-	int LO = ((int)(uintptr_t)pargs) & 15;
-	DP a = pdisp[disp];
-
-	if (InterlockedAnd(&a->stop, 1))
-	{
-		InterlockedDecrement(a->pnum_threads);
-		return 0;
-	}
-
-	if ((ss >= a->begin_ss) && (ss <= a->end_ss))
-	{
-		for (i = 0; i < a->size; i++)
-		{
-			(a->fft_in[ss][LO])[i] = a->window[i] * (double)((a->I_samples[ss][LO])[a->IQO_idx[ss][LO]]);
-			if(++a->IQO_idx[ss][LO] >= a->bsize)
-				 a->IQO_idx[ss][LO] -= a->bsize;
-		}
-
-		if (InterlockedAnd(&a->stop, 1))
-		{
-			InterlockedDecrement(a->pnum_threads);
-			return 0;
-		}
-		fftw_execute (a->plan[ss][LO]);
-	}
-	if (InterlockedAnd(&a->stop, 1))
-	{
-		InterlockedDecrement(a->pnum_threads);
-		return 0;
-	}
-
-	EnterCriticalSection(&(a->EliminateSection[ss]));
-	if ((ss >= a->begin_ss) && (ss <= a->end_ss))
-		eliminate(disp, ss, LO);
-	a->spec_flag[ss] |= 1 << LO;
-
-	if (a->spec_flag[ss] == ((1 << a->num_fft) - 1))
-	{
-		a->spec_flag[ss] = 0;
-		LeaveCriticalSection (&(a->EliminateSection[ss]));
-
-		EnterCriticalSection (&a->StitchSection);
-		a->stitch_flag |= ((uint64_t)1) << ss;
-
-		if (a->stitch_flag == ((((uint64_t)1) << a->num_stitch) - 1))
-		{
-			a->stitch_flag = 0;
-			LeaveCriticalSection(&a->StitchSection);
-			// AetherSDR patch 17: stitch BEFORE releasing input_busy. Upstream
-			// released first, so sendbuf() could dispatch the next frame's
-			// workers while this stitch was still reading result[]/ss_bins --
-			// a torn panadapter frame, and two stitch() calls overlapping.
-			stitch(disp);
-			for (j = 0; j < dMAX_STITCH; j++)
-				for (i = 0; i < dMAX_NUM_FFT; i++)
-					InterlockedBitTestAndReset(&(a->input_busy[j][i]), 0);
-		}
-		else
-			LeaveCriticalSection(&a->StitchSection);
-	}
-	else
-		LeaveCriticalSection (&(a->EliminateSection[ss]));
-
-	InterlockedDecrement(a->pnum_threads);
-	return 1;
+	EnterCriticalSection(&(a->BufferControlSection[ss]));
+	a->rd_busy[ss] = 0;
+	LeaveCriticalSection(&(a->BufferControlSection[ss]));
 }
 
-/********************************************************************************************************
-*																										*
-*							BEGIN CODE TO GET MAX FFT_BIN WITHIN A FREQ RANGE							*
-*																										*
-********************************************************************************************************/
+static int ring_overlap (int b1, int n1, int b2, int n2, int ring)
+{
+	int d12 = b2 - b1, d21 = b1 - b2;
+	if (d12 < 0) d12 += ring;
+	if (d21 < 0) d21 += ring;
+	return d12 < n1 || d21 < n2;
+}
 
-// Call in XCreateAnalyzer(...)
-// This gets initialized for each 'disp' that is set up.
-void Init_DetectMaxBin(int disp)
+static void spectra (int disp, int ss, int idx)
+{
+	int i;
+	DP a = pdisp[disp];
+
+	if ((ss >= a->begin_ss) && (ss <= a->end_ss))
+		for (i = 0; i < a->size; i++)
+		{
+			(a->fft_in[ss])[i] = a->window[i] * (double)((a->I_samples[ss])[idx]);
+			if (++idx >= a->bsize)
+				idx -= a->bsize;
+		}
+	release_span (a, ss);
+	if ((ss >= a->begin_ss) && (ss <= a->end_ss))
+		fftw_execute (a->plan[ss]);
+
+	if (InterlockedBitTestAndReset(&(a->snap[ss]), 0))
+	{
+		memcpy (a->snap_buff[ss], a->fft_out[ss], a->out_size * sizeof (fftw_complex));
+		SetEvent(a->hSnapEvent[ss]);
+	}
+
+	if ((ss >= a->begin_ss) && (ss <= a->end_ss))
+		eliminate(disp, ss);
+}
+
+static void Init_DetectMaxBin(int disp)
 {
 	DP a = pdisp[disp];
 	InitializeCriticalSectionAndSpinCount(&a->cs_dmb, 2500);
 	a->dmb_run = 0;
-	a->dmb_disp = disp;
 	a->dmb_ss = 0;
-	a->dmb_LO = 0;
 	a->dmb_rate = 48000.0;
 	a->dmb_fLow = 0.0;
 	a->dmb_fHigh = 0.0;
@@ -698,15 +708,13 @@ void Init_DetectMaxBin(int disp)
 	a->dmb_max_dB = -400.0;
 }
 
-// Call in DestroyAnalyzer(...)
-void Destroy_DetectMaxBin(int disp)
+static void Destroy_DetectMaxBin(int disp)
 {
 	DP a = pdisp[disp];
 	DeleteCriticalSection(&a->cs_dmb);
 }
 
-// Called from SetupDetectMaxBin(...) AND anytime 'size' changes, e.g., in SetAnalyzer(...)
-void calc_dmb(int disp, int size)
+static void calc_dmb(int disp, int size)
 {
 	DP a = pdisp[disp];
 	double bin_spacing, min_freq, max_freq;
@@ -721,25 +729,18 @@ void calc_dmb(int disp, int size)
 	if (a->dmb_fLow < 0.0 && a->dmb_fHigh < 0.0)
 	{
 		a->dmb_begin0 = size - (int)ceil(-a->dmb_fLow / bin_spacing);
-		// Example:  1024, 48K, -2700 => 966
-		// Example:  1024, 48K, -23953.125==min_freq => 513
-		// NOTE:  since dmb_fLow < 0.0, begin0 will never be greater than a->size - 1
 		a->dmb_end0 = size - (int)ceil(-a->dmb_fHigh / bin_spacing);
-		// Example:  1024, 48K, -300  => 1017
 		a->dmb_begin1 = 0;
 		a->dmb_end1 = -1;
 	}
 	else if (a->dmb_fLow >= 0.0 && a->dmb_fHigh >= 0.0)
 	{
 		a->dmb_begin0 = (int)round(a->dmb_fLow / bin_spacing);
-		// Example:  1024, 48K, +300  => 6
 		a->dmb_end0 = (int)round(a->dmb_fHigh / bin_spacing);
-		// Example:  1024, 48K, +2700 => 58
-		// Example:  1024, 48K, 23953.125==max_freq => 511
 		a->dmb_begin1 = 0;
 		a->dmb_end1 = -1;
 	}
-	else	// fLow < 0.0 && fHigh >= 0.0
+	else
 	{
 		a->dmb_begin0 = size - (int)ceil(-a->dmb_fLow / bin_spacing);
 		a->dmb_end0 = size - 1;
@@ -751,54 +752,46 @@ void calc_dmb(int disp, int size)
 }
 
 
-// Call from console, for each 'disp' for which this function is desired.
-// Call for initial setup and anytime one of the parameters changes.
-// run:			Set to '1' if this is being used; cycles can be saved by setting to
-//				'0' if this is not currently in use.
-// disp:		Display identifier number.
-// ss:			Set to '0' for Thetis use.
-// LO:			Set to '0' for Thetis use.
-// rate:		Sample_rate of display data, e.g., '192000.0'.
-// fLow:		Lowest frequency of frequency range to evaluate, referenced to center_frequency
-//				to which DDC is tuned.  For example, for LSB, not using CTUN, this might be
-//				'-3000.0'.
-// fHigh:		Highest frequency of frequency range to evaluate, referenced to center_frequency
-//				to which DDC is tuned.  Example, LSB:  '-300.0'.
-// tau:			Metering time constant in seconds.  E.g., '0.5'.
-// frame_rate:	Display frame_rate currently in use.  E.g., '60'.
-PORT
-void SetupDetectMaxBin(int run, int disp, int ss, int LO, double rate, 
+static void an_SetupDetectMaxBin(int run, int disp, int ss, int LO, double rate, 
 	double fLow, double fHigh, double tau, int frame_rate)
 {
-	// We only allow setup for one (ss,LO) pair at a time for each 'disp'.
-	DP a = pdisp[disp];
+	DP a = display_of (disp);
+	if (a == NULL || ss < 0 || ss >= a->max_stitch || LO != 0
+		|| !is_finite (rate) || !is_finite (fLow) || !is_finite (fHigh) || !is_finite (tau)) return;
 	
+	EnterCriticalSection(&a->cs_dmb);
 	a->dmb_run = run;
-	a->dmb_disp = disp;
 	a->dmb_ss = ss;
-	a->dmb_LO = LO;
 	a->dmb_rate = rate;
 	a->dmb_fLow = fLow;
 	a->dmb_fHigh = fHigh;
 	a->dmb_tau = tau;
 	a->dmb_frame_rate = frame_rate;
 
-	calc_dmb(a->dmb_disp, a->size);
+	calc_dmb(disp, a->size);
+	LeaveCriticalSection(&a->cs_dmb);
 }
 
-// Call this function in 'Cspectra(...)', after the FFT.
-void DetectMaxBin(int disp, int ss, int LO)
+PORT
+void SetupDetectMaxBin(int run, int disp, int ss, int LO, double rate, 
+	double fLow, double fHigh, double tau, int frame_rate)
+{
+	int held = lock_display (disp);
+	an_SetupDetectMaxBin (run, disp, ss, LO, rate, fLow, fHigh, tau, frame_rate);
+	unlock_display (disp, held);
+}
+
+static void DetectMaxBin(int disp, int ss)
 {
 	DP a = pdisp[disp];
 	int i;
 	double mag, dmb_max;
 	double dmb_max_dB;
-	// If 'run' is set and the FFT Output is from the correct disp, ss, LO ...
-	if (a->dmb_run && disp == a->dmb_disp && ss == a->dmb_ss && LO == a->dmb_LO)
+	EnterCriticalSection(&a->cs_dmb);
+	if (a->dmb_run && ss == a->dmb_ss)
 	{
-		fftw_complex* fft_out = a->fft_out[ss][LO];
+		fftw_complex* fft_out = a->fft_out[ss];
 		dmb_max = 1.0e-60;
-		EnterCriticalSection(&a->cs_dmb);
 		for (i = a->dmb_begin0; i <= a->dmb_end0; i++)
 		{
 			mag = fft_out[i][0] * fft_out[i][0] + fft_out[i][1] * fft_out[i][1];
@@ -813,119 +806,66 @@ void DetectMaxBin(int disp, int ss, int LO)
 		a->dmb_max_dB -= fabs((1.0 - a->dmb_decay) * a->dmb_max_dB);
 		dmb_max_dB = 10.0 * mlog10(a->scale * dmb_max);
 		if (dmb_max_dB > a->dmb_max_dB) a->dmb_max_dB = dmb_max_dB;
-		LeaveCriticalSection(&a->cs_dmb);
-		// for test only.
-		// printf("Max Bin = %.5e\n", a->dmb_max_dB);
 	}
+	LeaveCriticalSection(&a->cs_dmb);
 }
 
-// Call from console, for each 'disp' for which this function is desired.
-// Always returns the value from the most recent display frame.
-PORT
-double GetDetectMaxBin(int disp)
+static double an_GetDetectMaxBin(int disp)
 {
-	DP a = pdisp[disp];
+	DP a = display_of (disp);
 	double dmb_max_dB;
+	if (a == NULL) return -400.0;
 	EnterCriticalSection(&a->cs_dmb);
 	dmb_max_dB = a->dmb_max_dB;
 	LeaveCriticalSection(&a->cs_dmb);
 	return dmb_max_dB;
 }
 
-/********************************************************************************************************
-*																										*
-*							END CODE TO GET MAXIMUM FFT_BIN WITHIN A FREQ RANGE							*
-*																										*
-********************************************************************************************************/
-
-DWORD WINAPI Cspectra (void *pargs)
+PORT
+double GetDetectMaxBin(int disp)
 {
-	int i, j;
-	int disp = ((int)(uintptr_t)pargs) >> 12;
-	int ss = (((int)(uintptr_t)pargs) >> 4) & 255;
-	int LO = ((int)(uintptr_t)pargs) & 15;
+	double dmb_max_dB;
+	int held = lock_display (disp);
+	dmb_max_dB = an_GetDetectMaxBin (disp);
+	unlock_display (disp, held);
+	return dmb_max_dB;
+}
+
+static void Cspectra (int disp, int ss, int idx)
+{
+	int i;
 	DP a = pdisp[disp];
 	int trans_size = a->size * sizeof(double);
 
-	if (InterlockedAnd(&a->stop, 1))
-	{
-		InterlockedDecrement(a->pnum_threads);
-		return 0;
-	}
-
 	if ((ss >= a->begin_ss) && (ss <= a->end_ss))
-	{
 		for (i = 0; i < a->size; i++)
 		{
-			(a->Cfft_in[ss][LO])[i][0] = a->window[i] * (double)((a->I_samples[ss][LO])[a->IQO_idx[ss][LO]]);
-			(a->Cfft_in[ss][LO])[i][1] = a->window[i] * (double)((a->Q_samples[ss][LO])[a->IQO_idx[ss][LO]]);
-			if(++a->IQO_idx[ss][LO] >= a->bsize)
-				 a->IQO_idx[ss][LO] -= a->bsize;
+			(a->Cfft_in[ss])[i][0] = a->window[i] * (double)((a->I_samples[ss])[idx]);
+			(a->Cfft_in[ss])[i][1] = a->window[i] * (double)((a->Q_samples[ss])[idx]);
+			if (++idx >= a->bsize)
+				idx -= a->bsize;
 		}
-
-		if (InterlockedAnd(&a->stop, 1))
-		{
-			InterlockedDecrement(a->pnum_threads);
-			return 0;
-		}
-		fftw_execute (a->Cplan[ss][LO]);
-
-		// Detect value of Max FFT Bin in a freq range
-		DetectMaxBin(disp, ss, LO);
-		// 
-
-	}
-
-	if (InterlockedAnd(&a->stop, 1))
-	{
-		InterlockedDecrement(a->pnum_threads);
-		return 0;
-	}
-
-	if (InterlockedBitTestAndReset(&(a->snap[ss][LO]), 0))
-	{
-		memcpy((char *)(a->snap_buff[ss][LO]), (char *)(a->fft_out[ss][LO]) + trans_size, trans_size);
-		memcpy((char *)(a->snap_buff[ss][LO]) + trans_size, (char *)(a->fft_out[ss][LO]), trans_size);
-		SetEvent(a->hSnapEvent[ss][LO]);
-	}
-
-	EnterCriticalSection(&(a->EliminateSection[ss]));
+	release_span (a, ss);
 	if ((ss >= a->begin_ss) && (ss <= a->end_ss))
-		Celiminate(disp, ss, LO);
-	a->spec_flag[ss] |= 1 << LO;
-
-	if (a->spec_flag[ss] == ((1 << a->num_fft) - 1))
 	{
-		a->spec_flag[ss] = 0;
-		LeaveCriticalSection (&(a->EliminateSection[ss]));
+		fftw_execute (a->plan[ss]);
 
-		EnterCriticalSection (&a->StitchSection);
-		a->stitch_flag |= ((uint64_t)1) << ss;
+		DetectMaxBin(disp, ss);
 
-		if (a->stitch_flag == ((((uint64_t)1) << a->num_stitch) - 1))
-		{
-			a->stitch_flag = 0;
-			LeaveCriticalSection(&a->StitchSection);
-			// AetherSDR patch 17: stitch BEFORE releasing input_busy. Upstream
-			// released first, so sendbuf() could dispatch the next frame's
-			// workers while this stitch was still reading result[]/ss_bins --
-			// a torn panadapter frame, and two stitch() calls overlapping.
-			stitch(disp);
-			for (j = 0; j < dMAX_STITCH; j++)
-				for (i = 0; i < dMAX_NUM_FFT; i++)
-					InterlockedBitTestAndReset(&(a->input_busy[j][i]), 0);
-		}
-		else
-			LeaveCriticalSection(&a->StitchSection);
 	}
-	else
-		LeaveCriticalSection (&(a->EliminateSection[ss]));
 
-	InterlockedDecrement(a->pnum_threads);
-	return 1;
+	if (InterlockedBitTestAndReset(&(a->snap[ss]), 0))
+	{
+		memcpy((char *)(a->snap_buff[ss]), (char *)(a->fft_out[ss]) + trans_size, trans_size);
+		memcpy((char *)(a->snap_buff[ss]) + trans_size, (char *)(a->fft_out[ss]), trans_size);
+		SetEvent(a->hSnapEvent[ss]);
+	}
+
+	if ((ss >= a->begin_ss) && (ss <= a->end_ss))
+		Celiminate(disp, ss);
 }
 
-void interpolate(int disp, int set, double fmin, double fmax, int num_pixels)
+static void interpolate(int disp, int set, double fmin, double fmax, int num_pixels)
 {
 	DP a = pdisp[disp];
 	int i; 
@@ -937,6 +877,13 @@ void interpolate(int disp, int set, double fmin, double fmax, int num_pixels)
 	int kdelta;
 	double dx;
 	double mag;
+
+	if (n < 3)
+	{
+		for (i = 0; i < num_pixels; i++)
+			a->cd[i] = 1.0;
+		return;
+	}
 
 	for (i = 0; i < num_pixels; i++)
     {
@@ -979,7 +926,7 @@ void interpolate(int disp, int set, double fmin, double fmax, int num_pixels)
 	return;
 }
 
-int build_interpolants(int disp, int set, int n, int m, double *x, double (*y)[dMAX_M])
+static int build_interpolants(int disp, int set, int n, int m, double *x, double (*y)[dMAX_M])
 {
 	DP a = pdisp[disp];
 	double dx[dMAX_N];
@@ -1063,182 +1010,301 @@ int build_interpolants(int disp, int set, int n, int m, double *x, double (*y)[d
     return 0;
 }
 
-void __cdecl sendbuf(void *arg)
+static void __cdecl sendbuf(void *arg)
 {
-	DP a = pdisp[(int)(uintptr_t)arg];
-	while(!InterlockedAnd(&a->end_dispatcher, 1))
+	const int disp = (int)(uintptr_t)arg;
+	DP a = pdisp[disp];
+	int ss, idx, found;
+	wdsp_set_thread_name ("Wdisp", disp);
+	flush_to_zero_on ();
+	while (!_InterlockedAnd (&a->end_dispatcher, 1))
 	{
-		for (a->ss = 0; a->ss < a->num_stitch; a->ss++)
-			for (a->LO = 0; a->LO < a->num_fft; a->LO++)
+		found = 0;
+		for (ss = 0; ss < a->num_stitch && !_InterlockedAnd (&a->end_dispatcher, 1); ss++)
+		{
+			if (!(a->stitch_flag & ((uint64_t)1 << ss)) && _InterlockedAnd(&(a->buff_ready[ss]), 1))
 			{
-				if (!_InterlockedAnd(&(a->input_busy[a->ss][a->LO]), 1) && _InterlockedAnd(&(a->buff_ready[a->ss][a->LO]), 1))
+				const int demand = (int)_InterlockedAnd(&a->demand, 1);
+				if (demand && a->stitch_flag == 0 && !_InterlockedAnd(&a->want, 1))
+					continue;
+				EnterCriticalSection(&(a->BufferControlSection[ss]));
+				if (a->have_samples[ss] < a->size)
 				{
-					InterlockedBitTestAndSet(&(a->input_busy[a->ss][a->LO]), 0);
-
-					// AetherSDR patch 17: take the worker's read index and advance
-					// IQout_index under BufferControlSection. Spectrum0() moves
-					// IQout_index under that lock on an overrun; upstream read and
-					// advanced it here unlocked, a lost update that points one FFT
-					// at the wrong span of the ring.
-					EnterCriticalSection(&(a->BufferControlSection[a->ss][a->LO]));
-					a->IQO_idx[a->ss][a->LO] = a->IQout_index[a->ss][a->LO];
-					if((a->IQout_index[a->ss][a->LO] += a->incr) >= a->bsize)
-						a->IQout_index[a->ss][a->LO] -= a->bsize;
-					if ((a->have_samples[a->ss][a->LO] -= a->incr) < a->size)
-						InterlockedBitTestAndReset(&(a->buff_ready[a->ss][a->LO]), 0);
-					LeaveCriticalSection(&(a->BufferControlSection[a->ss][a->LO]));
-
-					InterlockedIncrement(a->pnum_threads);
-					if (a->type == 0)
-						QueueUserWorkItem(spectra, (void *)(((uintptr_t)arg << 12) + (a->ss << 4) + a->LO), 0);
-					else
-						QueueUserWorkItem(Cspectra, (void *)(((uintptr_t)arg << 12) + (a->ss << 4) + a->LO), 0);
+					LeaveCriticalSection(&(a->BufferControlSection[ss]));
+					continue;
 				}
+				if (demand && a->stitch_flag == 0)
+				{
+					InterlockedBitTestAndSet(&a->busy, 0);
+					InterlockedBitTestAndReset(&a->want, 0);
+				}
+				if (demand)
+				{
+					if ((idx = a->IQin_index[ss] - a->size) < 0)
+						idx += a->bsize;
+				}
+				else
+				{
+					idx = a->IQout_index[ss];
+					if((a->IQout_index[ss] += a->incr) >= a->bsize)
+						a->IQout_index[ss] -= a->bsize;
+					if ((a->have_samples[ss] -= a->incr) < a->size)
+						InterlockedBitTestAndReset(&(a->buff_ready[ss]), 0);
+				}
+				a->rd_busy[ss] = 1;
+				a->rd_begin[ss] = idx;
+				LeaveCriticalSection(&(a->BufferControlSection[ss]));
+
+				if (a->type == 0)
+					spectra (disp, ss, idx);
+				else
+					Cspectra (disp, ss, idx);
+				a->stitch_flag |= ((uint64_t)1) << ss;
+				if (a->stitch_flag == ((((uint64_t)1) << a->num_stitch) - 1))
+				{
+					stitch(disp);
+					a->stitch_flag = 0;
+					InterlockedBitTestAndReset(&a->busy, 0);
+				}
+				found = 1;
 			}
-		Sleep(1);
+		}
+		if (!found)
+			WaitForSingleObject (a->hReady, INFINITE);
 	}
+	SetEvent (a->hEnded);
 	InterlockedBitTestAndReset(&a->dispatcher, 0);
 	_endthread();
 }
 
-void CalcBandwidthNormalization (DP a)
+static void CalcBandwidthNormalization (DP a)
 {
 	double bin_width;
+	if (a->sample_rate <= 0 || a->size <= 0)
+	{
+		a->norm_oneHz = 0.0;
+		return;
+	}
 	bin_width = (double)a->sample_rate / (double)a->size;
 	a->norm_oneHz = 10.0 * mlog10 (1.0 / bin_width);
 }
 
-PORT
-void ResetPixelBuffers(int disp)
+static void stop_display (DP a)
 {
-	//[2.10.2]MW0LGE reset all the pixel and average buffers
-	DP a = pdisp[disp];
-	int i, j, k;
+	InterlockedBitTestAndSet (&a->end_dispatcher, 0);
+	SetEvent (a->hReady);
+	while (InterlockedAnd(&a->dispatcher, 1))
+		WaitForSingleObject (a->hEnded, 1);
+}
 
-	EnterCriticalSection(&a->SetAnalyzerSection);
-	EnterCriticalSection(&a->ResampleSection);
-	for (i = 0; i < dMAX_PIXOUTS; i++)
-	{
-		for (j = 0; j < dMAX_PIXELS; j++)
-			a->t_pixels[i][j] = 0.0;
-		for (j = 0; j < dMAX_AVERAGE; j++)
-			for (k = 0; k < dMAX_PIXELS; k++)
-				a->av_buff[i][j][k] = 0.0f;
-		switch (a->av_mode[i])
-		{
-		case 1:
-			for (j = 0; j < dMAX_PIXELS; j++)
-				a->av_sum[i][j] = 1.0e-12;
-			break;
-		case 2:
-			//done below
-			//a->avail_frames[i] = 0;
-			//a->av_in_idx[i] = 0;
-			//a->av_out_idx[i] = 0;
-			break;
-		case 3:
-			for (j = 0; j < dMAX_PIXELS; j++)
-				a->av_sum[i][j] = -160.0;
-			break;
-		default:
-			memset((void*)a->av_sum[i], 0, sizeof(double) * dMAX_PIXELS);
-			break;
-		}
-		a->avail_frames[i] = 0;
-		a->av_in_idx[i] = 0;
-		a->av_out_idx[i] = 0;
-		EnterCriticalSection(&a->PB_ControlsSection[i]);
-		a->w_pix_buff[i] = 0;
-		a->r_pix_buff[i] = 0;
-		a->last_pix_buff[i] = 0;
-		for (j = 0; j < dNUM_PIXEL_BUFFS; j++)
-			a->pb_ready[i][j] = 0;
-		LeaveCriticalSection(&a->PB_ControlsSection[i]);
-	}
-	memset((void*)a->pre_av_out, 0, sizeof(double) * a->max_size * a->max_stitch);
-	LeaveCriticalSection(&a->ResampleSection);
-	EnterCriticalSection(&a->StitchSection);
-	for (i = 0; i < dMAX_STITCH; i++)
-		for (j = 0; j < dMAX_NUM_FFT; j++)
-			a->input_busy[i][j] = 0;
-	for (i = 0; i < dMAX_STITCH; i++)
-		a->spec_flag[i] = 0;
+static void restart_display (DP a)
+{
+	InterlockedBitTestAndReset (&a->end_dispatcher, 0);
+}
+
+static void restart_pixout (DP a, int p)
+{
+	int k;
+	const double start = (a->av_mode[p] == 1) ? 1.0e-12
+					   : (a->av_mode[p] == 3) ? -160.0
+					   : 0.0;
+	memset (a->t_pixels[p], 0, dMAX_PIXELS * sizeof (double));
+	if (a->av_ring[p])
+		memset (a->av_ring[p], 0, (size_t)dMAX_AVERAGE * dMAX_PIXELS * sizeof (double));
+	for (k = 0; k < dMAX_PIXELS; k++)
+		a->av_sum[p][k] = start;
+	a->avail_frames[p] = a->av_in_idx[p] = a->av_out_idx[p] = 0;
+	a->rms_n[p] = 0;
+	EnterCriticalSection (&a->PB_ControlsSection[p]);
+	a->w_pix_buff[p] = a->r_pix_buff[p] = a->last_pix_buff[p] = 0;
+	for (k = 0; k < dNUM_PIXEL_BUFFS; k++)
+		a->pb_ready[p][k] = 0;
+	LeaveCriticalSection (&a->PB_ControlsSection[p]);
+}
+
+static void restart_input (DP a)
+{
+	int s;
 	a->stitch_flag = 0;
-	a->ss = 0;
-	a->LO = 0;
-	for (i = 0; i < dMAX_STITCH; i++)
-		for (j = 0; j < dMAX_NUM_FFT; j++)
+	for (s = 0; s < dMAX_STITCH; s++)
+	{
+		EnterCriticalSection (&a->BufferControlSection[s]);
+		a->buff_ready[s] = 0;
+		a->have_samples[s] = a->IQin_index[s] = a->IQout_index[s] = 0;
+		a->rd_busy[s] = 0;
+		LeaveCriticalSection (&a->BufferControlSection[s]);
+	}
+	InterlockedExchange (&a->busy, 0);
+	InterlockedExchange (&a->want, 1);
+}
+
+static void an_ResetPixelBuffers (int disp)
+{
+	DP a;
+	int p;
+	if ((a = display_of (disp)) == NULL) return;
+	EnterCriticalSection (&a->SetAnalyzerSection);
+	stop_display (a);
+	EnterCriticalSection (&a->ResampleSection);
+	for (p = 0; p < dMAX_PIXOUTS; p++)
+		restart_pixout (a, p);
+	memset (a->pre_av_out, 0, (size_t)a->max_size * a->max_stitch * sizeof (double));
+	LeaveCriticalSection (&a->ResampleSection);
+	restart_input (a);
+	restart_display (a);
+	LeaveCriticalSection (&a->SetAnalyzerSection);
+}
+
+PORT
+void ResetPixelBuffers (int disp)
+{
+	int held = lock_display (disp);
+	an_ResetPixelBuffers (disp);
+	unlock_display (disp, held);
+}
+
+enum { INPUT_I_Q, INPUT_QI, INPUT_QI_DOUBLE, INPUT_WRITTEN };
+
+static void put_input (DP a, int disp, int ss, int form, const void *p1, const void *p2)
+{
+	int i, ready = 0;
+	dINREAL *Ipointer;
+	dINREAL *Qpointer;
+	EnterCriticalSection(&a->SetAnalyzerSection);
+	EnterCriticalSection(&(a->BufferControlSection[ss]));
+	if (a->rd_busy[ss] && ring_overlap (a->IQin_index[ss], a->buff_size, a->rd_begin[ss], a->size, a->bsize))
+	{
+		a->have_samples[ss] = 0;
+		a->IQout_index[ss] = a->IQin_index[ss];
+		InterlockedBitTestAndReset(&(a->buff_ready[ss]), 0);
+		LeaveCriticalSection(&(a->BufferControlSection[ss]));
+		LeaveCriticalSection(&a->SetAnalyzerSection);
+		return;
+	}
+	Ipointer = &((a->I_samples[ss])[a->IQin_index[ss]]);
+	Qpointer = &((a->Q_samples[ss])[a->IQin_index[ss]]);
+	switch (form)
+	{
+	case INPUT_I_Q:
+		memcpy(Ipointer, p1, a->buff_size * sizeof(dINREAL));
+		memcpy(Qpointer, p2, a->buff_size * sizeof(dINREAL));
+		break;
+	case INPUT_QI:
+		for (i = 0; i < a->buff_size; i++)
 		{
-			EnterCriticalSection(&(a->BufferControlSection[i][j]));
-			a->buff_ready[i][j] = 0;
-			a->have_samples[i][j] = 0;
-			a->IQin_index[i][j] = 0;
-			a->IQout_index[i][j] = 0;
-			LeaveCriticalSection(&(a->BufferControlSection[i][j]));
+			Ipointer[i] = ((const dINREAL *)p1)[2 * i + 1];
+			Qpointer[i] = ((const dINREAL *)p1)[2 * i + 0];
 		}
-	LeaveCriticalSection(&a->StitchSection);
+		break;
+	case INPUT_QI_DOUBLE:
+		for (i = 0; i < a->buff_size; i++)
+		{
+			Ipointer[i] = (dINREAL)((const double *)p1)[2 * i + 1];
+			Qpointer[i] = (dINREAL)((const double *)p1)[2 * i + 0];
+		}
+		break;
+	default:
+		break;
+	}
+
+	if (a->have_samples[ss] > a->max_writeahead)
+	{
+		if ((a->IQout_index[ss] += a->have_samples[ss] - a->max_writeahead) >= a->bsize)
+				a->IQout_index[ss] -= a->bsize;
+		a->have_samples[ss] = a->max_writeahead;
+	}
+	if ((a->have_samples[ss] += a->buff_size) >= a->size)
+	{
+		InterlockedBitTestAndSet(&(a->buff_ready[ss]), 0);
+		ready = 1;
+	}
+	if((a->IQin_index[ss] += a->buff_size) >= a->bsize)
+		a->IQin_index[ss] = 0;
+	LeaveCriticalSection(&(a->BufferControlSection[ss]));
+
+	if (!InterlockedAnd(&a->dispatcher, 1))
+	{
+		InterlockedBitTestAndSet(&a->dispatcher, 0);
+		if (_beginthread(sendbuf, 0, (void *)(uintptr_t)disp) == (uintptr_t)-1)
+			InterlockedBitTestAndReset(&a->dispatcher, 0);
+	}
+	if (ready && (!_InterlockedAnd(&a->demand, 1) || _InterlockedAnd(&a->want, 1) || _InterlockedAnd(&a->busy, 1)))
+		SetEvent (a->hReady);
 	LeaveCriticalSection(&a->SetAnalyzerSection);
 }
 
-PORT    
-void SetAnalyzer (	int disp,			// display identifier
+static int an_SetAnalyzer (	int disp,
 					int n_pixout,		// pixel output identifier
-					int n_fft,			// number of LO frequencies = number of ffts used in elimination
-					int typ,			// 0 for real input data (I only); 1 for complex input data (I & Q)
-					int *flp,			// vector with one elt for each LO frequency, 1 if high-side LO, 0 otherwise 
+					int n_fft,			// num of LO freqs = num of ffts for elimination
+					int typ,			// 0 for real (I only); 1 for complex (I & Q)
+					int *flp,			// one elt for each LO frequency, 1 if high-side, 0 low-side
 					int sz,				// size of the fft, i.e., number of input samples
-					int bf_sz,			// number of samples transferred for each OpenBuffer()/CloseBuffer()
+					int bf_sz,			// number of samples for each OpenBuffer()/CloseBuffer()
 					int win_type,		// integer specifying which window function to use
 					double pi,			// PiAlpha parameter for Kaiser window
-					int ovrlp,			// number of samples each fft (other than the first) is to re-use from the previous 
-					int clp,			// number of fft output bins to be clipped from EACH side of each sub-span
+					int ovrlp,			// number of samples each fft re-uses from the previous
+					int clp,			// fft output bins to clip from EACH side of each sub-span
 					double fscLin,		// number of bins to clip from low end of entire span
 					double fscHin,		// number of bins to clip from high end of entire span
-					int n_pix,			// number of pixel values to return.  may be either <= or > number of bins 
-					int n_stch,			// number of sub-spans to concatenate to form a complete span 
-					int calset,			// identifier of which set of calibration data to use 
-					double fmin,		// frequency at first pixel value 
+					int n_pix,			// n pixel values to return. may be <= or > number of bins
+					int n_stch,			// number of sub-spans to concatenate
+					int calset,			// identifier of which set of calibration data to use
+					double fmin,		// frequency at first pixel value
 					double fmax,		// frequency at last pixel value
-					int max_w
+					int max_w			// most input samples kept ahead of the FFTs
 				 )
 {
-	DP a = pdisp[disp];
-	int i, j;
+	DP a;
+	int i, osz;
+
+	if (disp < 0 || disp >= dMAX_DISPLAYS) return DISPLAY_ERR_NUMBER;
+	if ((a = pdisp[disp]) == NULL) return DISPLAY_ERR_NOT_CREATED;
+	osz = (typ == 0) ? sz / 2 + 1 : sz;
+	if (n_pixout < 1 || n_pixout > dMAX_PIXOUTS
+		|| n_fft != 1 || flp == NULL
+		|| (typ != 0 && typ != 1)
+		|| !is_pow2 (sz) || sz < 16 || sz > a->max_size
+		|| bf_sz < 1 || bf_sz > a->bsize || a->bsize % bf_sz != 0
+		|| !is_finite (pi) || pi < 0.0 || pi > 100.0
+		|| ovrlp < 0 || ovrlp >= sz
+		|| clp < 0 || osz - 1 - 2 * clp < 2
+		|| n_stch < 1 || n_stch > a->max_stitch
+		|| !is_finite (fscLin) || !is_finite (fscHin) || fscLin < 0.0 || fscHin < 0.0
+		|| fscLin + fscHin >= (double)(n_stch * (osz - 1 - 2 * clp)) - 1.0
+		|| n_pix < 2 || n_pix > dMAX_PIXELS
+		|| calset < 0 || calset >= dMAX_CAL_SETS
+		|| !is_finite (fmin) || !is_finite (fmax))
+		return DISPLAY_ERR_PARAM;
 
 	EnterCriticalSection(&a->SetAnalyzerSection);
-	InterlockedExchange(&a->end_dispatcher, 1);
-	while (InterlockedAnd(&a->dispatcher, 1))
-		Sleep(1);
-	InterlockedExchange(&a->stop, 1);
-	while (_InterlockedAnd(a->pnum_threads, 1023))
-		Sleep(1);
+	stop_display (a);
 	a->num_pixout = n_pixout;
-	a->num_fft = n_fft;
-	a->type = typ;
 	a->buff_size = bf_sz;
-	for (i = 0; i < a->num_fft; i++)
-		a->flip[i] = *(flp + i);
+	a->flip = *flp;
 	a->overlap = ovrlp;
 	a->clip = clp;
 	a->fsclipL = fscLin;
 	a->fsclipH = fscHin;
 	a->num_stitch = n_stch;
 
-	if (sz != a->size)
+	if (sz != a->size || typ != a->type)
 	{
 		for (i = 0; i < a->max_stitch; i++)
-			for (j = 0; j < a->max_num_fft; j++)
-			{
-				if (a->plan[i][j])		fftw_destroy_plan (a->plan[i][j]);
-				if (a->Cplan[i][j])		fftw_destroy_plan (a->Cplan[i][j]);
-				a->plan[i][j] = fftw_plan_dft_r2c_1d(sz, a->fft_in[i][j], a->fft_out[i][j], FFTW_PATIENT);
-				a->Cplan[i][j] = fftw_plan_dft_1d(sz, a->Cfft_in[i][j], a->fft_out[i][j], FFTW_FORWARD, FFTW_PATIENT);
-			}
+		{
+			if (a->plan[i])		wdsp_destroy_plan (a->plan[i]);
+			if (typ == 0)
+				a->plan[i] = wdsp_plan_dft_r2c_1d (sz, a->fft_in[i], a->fft_out[i], FFTW_PATIENT);
+			else
+				a->plan[i] = wdsp_plan_dft_1d (sz, a->Cfft_in[i], a->fft_out[i], FFTW_FORWARD, FFTW_PATIENT);
+		}
+	}
+	a->type = typ;
 
-		// Setup DetectMaxBin for a 'size' change.
+	if (sz != a->size)
+	{
+		EnterCriticalSection(&a->cs_dmb);
 		calc_dmb(disp, sz);
-		//
-
+		LeaveCriticalSection(&a->cs_dmb);
 	}
 
 	if ((sz != a->size) || (win_type != a->window_type) || (pi != a->PiAlpha))
@@ -1247,7 +1313,12 @@ void SetAnalyzer (	int disp,			// display identifier
 	a->size = sz;
 	a->window_type = win_type;
 	a->PiAlpha = pi;
-	a->max_writeahead = max_w;
+
+	{
+		const int hi = a->bsize - bf_sz;
+		const int lo = (sz < hi) ? sz : hi;
+		a->max_writeahead = (max_w < lo) ? lo : ((max_w > hi) ? hi : max_w);
+	}
 	CalcBandwidthNormalization (a);
 	if (((fmin != a->f_min) || (fmax != a->f_max)) && ((fmin == 0.0) && (fmax == 0.0)))
 		for (i = 0; i < dMAX_PIXELS; i++)
@@ -1257,7 +1328,6 @@ void SetAnalyzer (	int disp,			// display identifier
 		interpolate(disp, calset, fmin, fmax, n_pix);
 
 	a->incr = a->size - a->overlap;
-	a->num_pixels = n_pix;
 	a->f_min = fmin;
 	a->f_max = fmax;
 	a->cal_set = calset;
@@ -1291,43 +1361,47 @@ void SetAnalyzer (	int disp,			// display identifier
 		a->end_ss--;
 	}
 
-	a->pix_per_bin = (double)a->num_pixels / ((double)(a->num_stitch * (a->out_size - 1 - 2 * a->clip)) - a->fsclipL - a->fsclipH - 1.0);
+	a->pix_per_bin = (double)n_pix / ((double)(a->num_stitch * (a->out_size - 1 - 2 * a->clip)) - a->fsclipL - a->fsclipH - 1.0);
 	a->det_offset = -a->pix_per_bin * (a->fsclipL - floor(a->fsclipL));
-	a->bin_per_pix = ((double)(a->num_stitch * (a->out_size - 1 - 2 * a->clip)) - 1.0 - a->fsclipL - a->fsclipH) / ((double)a->num_pixels - 1.0);
+	a->bin_per_pix = ((double)(a->num_stitch * (a->out_size - 1 - 2 * a->clip)) - 1.0 - a->fsclipL - a->fsclipH) / ((double)n_pix - 1.0);
 
-	for (i = 0; i < dMAX_STITCH; i++)
-		for (j = 0; j < dMAX_NUM_FFT; j++)
-			a->input_busy[i][j] = 0;
-
-	for (i = 0; i < dMAX_STITCH; i++)
-		a->spec_flag[i] = 0;
-	a->stitch_flag = 0;
+	for (i = 0; i < dMAX_PIXOUTS; i++)
+		EnterCriticalSection(&a->PB_ControlsSection[i]);
+	a->num_pixels = n_pix;
 	for (i = 0; i < dMAX_PIXOUTS; i++)
 	{
+		int j;
 		a->w_pix_buff[i] = 0;
 		a->r_pix_buff[i] = 0;
 		a->last_pix_buff[i] = 0;
 		for (j = 0; j < dNUM_PIXEL_BUFFS; j++)
 			a->pb_ready[i][j] = 0;
+		a->rms_n[i] = 0;
 	}
-	a->ss = 0;
-	a->LO = 0;
-	for (i = 0; i < dMAX_STITCH; i++)
-		for (j = 0; j < dMAX_NUM_FFT; j++)
-		{
-			a->buff_ready[i][j] = 0;
-			a->have_samples[i][j] = 0;
-			a->IQin_index[i][j] = 0;
-			a->IQout_index[i][j] = 0;
-		}
+	for (i = dMAX_PIXOUTS - 1; i >= 0; i--)
+		LeaveCriticalSection(&a->PB_ControlsSection[i]);
 
-	InterlockedExchange(&a->stop, 0);
-	InterlockedExchange(&a->end_dispatcher, 0);
+	restart_input (a);
+	restart_display (a);
 	LeaveCriticalSection(&a->SetAnalyzerSection);
+	return DISPLAY_OK;
 }
 
 PORT
-void XCreateAnalyzer(	int disp,
+int SetAnalyzer (int disp, int n_pixout, int n_fft, int typ, int *flp, int sz, int bf_sz, int win_type, double pi,
+	int ovrlp, int clp, double fscLin, double fscHin, int n_pix, int n_stch, int calset, double fmin, double fmax, int max_w)
+{
+	int rtn;
+	int held = lock_display (disp);
+	rtn = an_SetAnalyzer (disp, n_pixout, n_fft, typ, flp, sz, bf_sz, win_type, pi, ovrlp, clp, fscLin, fscHin, n_pix,
+		n_stch, calset, fmin, fmax, max_w);
+	unlock_display (disp, held);
+	return rtn;
+}
+
+static void an_DestroyAnalyzer (int disp);
+
+static void an_XCreateAnalyzer(	int disp,
 						int *success,
 						int m_size,
 						int m_num_fft,
@@ -1337,58 +1411,64 @@ void XCreateAnalyzer(	int disp,
 {
 
 	int i, j;
-	DP a = (DP) malloc0 (sizeof(dp));
-	pdisp[disp] = a;
+	DP a;
+	(void)app_data_path;
+	if (disp < 0 || disp >= dMAX_DISPLAYS || !is_pow2 (m_size) || m_size < 16 || m_size > MAX_WISDOM_SIZE
+		|| m_num_fft != 1 || m_stitch < 1 || m_stitch > dMAX_STITCH)
+	{
+		if (success) *success = -1;
+		return;
+	}
+	if (pdisp[disp] != NULL)
+		an_DestroyAnalyzer (disp);
+	a = (DP) malloc0 (sizeof(dp));
+	if (a == NULL)
+	{
+		if (success) *success = -1;
+		return;
+	}
 
 	a->max_size = m_size;
-	a->max_num_fft = m_num_fft;
 	a->max_stitch = m_stitch;
-	
-	a->pnum_threads = (LONG*) malloc0 (sizeof (LONG));
 
 	for (i = 0; i < a->max_stitch; i++)
-		for (j = 0; j < a->max_num_fft; j++)
-		{
-			a->hSnapEvent[i][j] = CreateEvent(NULL, FALSE, FALSE, TEXT("snap"));
-			a->snap[i][j] = 0;
-		}
+	{
+		a->hSnapEvent[i] = CreateEvent(NULL, FALSE, FALSE, NULL);
+		a->snap[i] = 0;
+	}
+	a->hReady = CreateEvent(NULL, FALSE, FALSE, NULL);
+	a->hEnded = CreateEvent(NULL, FALSE, FALSE, NULL);
 	InitializeCriticalSectionAndSpinCount(&a->ResampleSection, 0);
 	InitializeCriticalSectionAndSpinCount(&a->SetAnalyzerSection, 0);
-	InitializeCriticalSectionAndSpinCount(&a->StitchSection, 0);
 	for (i = 0; i < dMAX_PIXOUTS; i++)
 		InitializeCriticalSectionAndSpinCount(&a->PB_ControlsSection[i], 0);
 	for (i = 0; i < dMAX_STITCH; i++)
-	{
-		InitializeCriticalSectionAndSpinCount(&(a->EliminateSection[i]), 0);
-		for (j = 0; j < dMAX_NUM_FFT; j++)
-			InitializeCriticalSectionAndSpinCount(&(a->BufferControlSection[i][j]), 0);
-	}
+		InitializeCriticalSectionAndSpinCount(&(a->BufferControlSection[i]), 0);
 
 	a->window = (double*) malloc0 (sizeof(double) * a->max_size);
 
 	for (i = 0; i < a->max_stitch; i++)
 	{
 		a->result[i] = (double*) malloc0 (sizeof(double) * a->max_size);
-
+		a->plan[i] = 0;
+		a->fft_in[i]   = (double*) malloc0 (sizeof(double) * a->max_size);
+		a->Cfft_in[i]  = (fftw_complex*) fftw_malloc(sizeof(fftw_complex) * a->max_size);
+		a->fft_out[i]  = (fftw_complex*) fftw_malloc(sizeof(fftw_complex) * a->max_size);
 	}
-	for (i = 0; i < a->max_stitch; i++)
-		for (j = 0; j < a->max_num_fft; j++)
-		{
-			a->plan[i][j] = 0;
-			a->Cplan[i][j] = 0;
-			a->fft_in[i][j]   = (double*) malloc0 (sizeof(double) * a->max_size);
-			a->Cfft_in[i][j]  = (fftw_complex*) fftw_malloc(sizeof(fftw_complex) * a->max_size);
-			a->fft_out[i][j]  = (fftw_complex*) fftw_malloc(sizeof(fftw_complex) * a->max_size);
-		}
 	a->pre_av_out = (double*) malloc0 (sizeof(double) * a->max_size * a->max_stitch);
 	for (i = 0; i < dMAX_PIXOUTS; i++)
 	{
 		a->det_type[i] = 0;
 		a->av_mode[i] = 0;
+		a->num_average[i] = 1;
 		a->av_sum[i] = (double*) malloc0 (sizeof(double) * dMAX_PIXELS);
+		a->av_ring[i] = NULL;
 		for (j = 0; j < dMAX_AVERAGE; j++)
-			a->av_buff[i][j] = (double*) malloc0 (sizeof(double) * dMAX_PIXELS);
+			a->av_buff[i][j] = NULL;
 		a->t_pixels[i] = (double*) malloc0 (sizeof(double) * dMAX_PIXELS);
+		a->rms_sum[i] = (double*) malloc0 (sizeof(double) * dMAX_PIXELS);
+		a->rms_n[i] = 0;
+		a->rms_restart[i] = 0;
 		for (j = 0; j < dNUM_PIXEL_BUFFS; j++)
 			a->pixels[i][j] = (dOUTREAL*) malloc0 (sizeof(dOUTREAL) * dMAX_PIXELS);
 	}
@@ -1417,37 +1497,50 @@ void XCreateAnalyzer(	int disp,
 
 	a->bsize = a->max_size * dSAMP_BUFF_MULT;
 	for (i = 0; i < a->max_stitch; i++)
-		for (j = 0; j < a->max_num_fft; j++)
-		{
-			a->I_samples[i][j] = (dINREAL*) malloc0 (sizeof(dINREAL) * a->bsize);
-			a->Q_samples[i][j] = (dINREAL*) malloc0 (sizeof(dINREAL) * a->bsize);
-		}
+	{
+		a->I_samples[i] = (dINREAL*) malloc0 (sizeof(dINREAL) * a->bsize);
+		a->Q_samples[i] = (dINREAL*) malloc0 (sizeof(dINREAL) * a->bsize);
+	}
 
-	// Initialize DetectMaxBin functionality
+	pdisp[disp] = a;
+
 	Init_DetectMaxBin(disp);
-	// for test only.
-	// SetupDetectMaxBin(1, 0, 0, 0, 192000.0, -3000.0, -300.0, 0.5, 60);
-	//
 
-	*success = 0;
+	if (success) *success = 0;
 }
 
-PORT   
-void DestroyAnalyzer(int disp)
+PORT
+void XCreateAnalyzer(int disp, int *success, int m_size, int m_num_fft, int m_stitch, char *app_data_path)
 {
-	DP a = pdisp[disp];
-	int i, j;
+	int held = lock_display (disp);
+	an_XCreateAnalyzer (disp, success, m_size, m_num_fft, m_stitch, app_data_path);
+	unlock_display (disp, held);
+}
 
-	InterlockedExchange(&a->end_dispatcher, 1);
-	while (InterlockedAnd(&a->dispatcher, 1))
+static void an_DestroyAnalyzer(int disp)
+{
+	DP a;
+	int i, j;
+	if ((a = display_of (disp)) == NULL) return;
+
+	EnterCriticalSection(&a->SetAnalyzerSection);
+	stop_display (a);
+	LeaveCriticalSection(&a->SetAnalyzerSection);
+
+	for (i = 0; i < a->max_stitch; i++)
+		if (InterlockedBitTestAndReset(&(a->snap[i]), 0))
+		{
+			InterlockedExchange(&(a->snap_cancel[i]), 1);
+			SetEvent(a->hSnapEvent[i]);
+		}
+	while (InterlockedAnd(&a->snap_waiters, 0x7fffffff))
 		Sleep(1);
 
 	for (i = 0; i < a->max_stitch; i++)
-		for (j = 0; j < a->max_num_fft; j++)
-		{
-			_aligned_free  (a->I_samples[i][j]);
-			_aligned_free  (a->Q_samples[i][j]);
-		}
+	{
+		_aligned_free  (a->I_samples[i]);
+		_aligned_free  (a->Q_samples[i]);
+	}
 	
 	for (i = 0; i < dMAX_CAL_SETS; i++)
 	{
@@ -1467,71 +1560,106 @@ void DestroyAnalyzer(int disp)
 		for (j = 0; j < dNUM_PIXEL_BUFFS; j++)
 			_aligned_free (a->pixels[i][j]);
 		_aligned_free  (a->t_pixels[i]);
-		for (j = 0; j < dMAX_AVERAGE; j++)
-			_aligned_free (a->av_buff[i][j]);
+		_aligned_free  (a->rms_sum[i]);
+		if (a->av_ring[i]) _aligned_free (a->av_ring[i]);
 		_aligned_free (a->av_sum[i]);
 	}
 	
 	_aligned_free (a->pre_av_out);
 	for (i = 0; i < a->max_stitch; i++)
-		for (j = 0; j < a->max_num_fft; j++)
-		{
-			fftw_destroy_plan (a->plan[i][j]);
-			fftw_destroy_plan (a->Cplan[i][j]);
-			fftw_free (a->Cfft_in[i][j]);
-			_aligned_free (a->fft_in[i][j]);
-			fftw_free (a->fft_out[i][j]);
-		}
+	{
+		if (a->plan[i]) wdsp_destroy_plan (a->plan[i]);
+		fftw_free (a->Cfft_in[i]);
+		_aligned_free (a->fft_in[i]);
+		fftw_free (a->fft_out[i]);
+	}
 	
 	for (i = 0; i < a->max_stitch; i++)
 		_aligned_free (a->result[i]);
 	_aligned_free (a->window);
 
 	for (i = 0; i < dMAX_STITCH; i++)
-	{
-		DeleteCriticalSection(&(a->EliminateSection[i]));
-		for (j = 0; j < dMAX_NUM_FFT; j++)
-			DeleteCriticalSection(&(a->BufferControlSection[i][j]));
-	}
+		DeleteCriticalSection(&(a->BufferControlSection[i]));
 	for (i = 0; i < dMAX_PIXOUTS; i++)
 		DeleteCriticalSection(&a->PB_ControlsSection[i]);
-	DeleteCriticalSection(&a->StitchSection);
 	DeleteCriticalSection(&a->SetAnalyzerSection);
 	DeleteCriticalSection(&a->ResampleSection);
 
 	for (i = 0; i < a->max_stitch; i++)
-		for (j = 0; j < a->max_num_fft; j++)
-			CloseHandle(a->hSnapEvent[i][j]);
+		CloseHandle(a->hSnapEvent[i]);
+	CloseHandle(a->hReady);
+	CloseHandle(a->hEnded);
 
-	_aligned_free ((void *) a->pnum_threads);
-
-	// Destroy DetectMaxBin functionality.
 	Destroy_DetectMaxBin(disp);
-	//
 
 	_aligned_free (a);
+	pdisp[disp] = NULL;
 }
 
 PORT   
-void GetPixels	(	int disp,
+void DestroyAnalyzer(int disp)
+{
+	int held = lock_display (disp);
+	an_DestroyAnalyzer (disp);
+	unlock_display (disp, held);
+}
+
+static void an_GetPixels	(	int disp,
 					int pixout,
-					dOUTREAL *pix,		//if new pixel values avail, copies to pix and sets flag = 1
-					int *flag			//else, returns 0 (try again later)
+					dOUTREAL *pix,		// output pixel vectors
+					int *flag			// 1 if new pixels copied;  0:  try again later
 				)
 {
-	DP a = pdisp[disp];
+	DP a = display_of (disp);
+	if (a == NULL || pixout < 0 || pixout >= dMAX_PIXOUTS || pix == NULL || flag == NULL)
+	{
+		if (flag) *flag = 0;
+		return;
+	}
 	EnterCriticalSection(&a->PB_ControlsSection[pixout]);
-		a->r_pix_buff[pixout] = a->last_pix_buff[pixout];
-	LeaveCriticalSection(&a->PB_ControlsSection[pixout]);
-
+	a->r_pix_buff[pixout] = a->last_pix_buff[pixout];
 	if (_InterlockedAnd(&(a->pb_ready[pixout][a->r_pix_buff[pixout]]), 1))
 	{
 		memcpy (pix, a->pixels[pixout][a->r_pix_buff[pixout]], a->num_pixels * sizeof(dOUTREAL));
 		*flag = 1;
 		InterlockedBitTestAndReset(&(a->pb_ready[pixout][a->r_pix_buff[pixout]]), 0);
+		InterlockedBitTestAndSet(&(a->rms_restart[pixout]), 0);
 	}
 	else
 		*flag = 0;
+	LeaveCriticalSection(&a->PB_ControlsSection[pixout]);
+	if (_InterlockedAnd(&a->demand, 1) && (*flag || !_InterlockedAnd(&a->busy, 1)))
+	{
+		InterlockedBitTestAndSet(&a->want, 0);
+		SetEvent (a->hReady);
+	}
+}
+
+PORT   
+void GetPixels (int disp, int pixout, dOUTREAL *pix, int *flag)
+{
+	int held = lock_display (disp);
+	an_GetPixels (disp, pixout, pix, flag);
+	unlock_display (disp, held);
+}
+
+static DP snap_request (int disp, int ss, int LO, double *snap_buff, int reset)
+{
+	DP a = display_of (disp);
+	if (a == NULL || ss < 0 || ss >= a->max_stitch || LO != 0 || snap_buff == NULL) return NULL;
+	a->snap_buff[ss] = snap_buff;
+	InterlockedExchange(&(a->snap_cancel[ss]), 0);
+	if (reset) ResetEvent(a->hSnapEvent[ss]);
+	InterlockedIncrement(&a->snap_waiters);
+	InterlockedBitTestAndSet(&(a->snap[ss]), 0);
+	return a;
+}
+
+static int snap_done (DP a, int ss)
+{
+	const int got = !InterlockedAnd(&(a->snap_cancel[ss]), 1);
+	InterlockedDecrement(&a->snap_waiters);
+	return got;
 }
 
 PORT
@@ -1540,10 +1668,13 @@ void SnapSpectrum(	int disp,
 					int LO,
 					double *snap_buff)
 {
-	DP a = pdisp[disp];
-	a->snap_buff[ss][LO] = snap_buff;
-	InterlockedBitTestAndSet(&(a->snap[ss][LO]), 0);
-	WaitForSingleObject(a->hSnapEvent[ss][LO], INFINITE);
+	DP a;
+	int held = lock_display (disp);
+	a = snap_request (disp, ss, LO, snap_buff, 0);
+	unlock_display (disp, held);
+	if (a == NULL) return;
+	WaitForSingleObject(a->hSnapEvent[ss], INFINITE);
+	snap_done (a, ss);
 }
 
 PORT
@@ -1554,43 +1685,47 @@ void SnapSpectrumTimeout(	int disp,
 							DWORD timeout,
 							int* flag)
 {
-	DP a = pdisp[disp];
-	a->snap_buff[ss][LO] = snap_buff;
-	ResetEvent(a->hSnapEvent[ss][LO]);
-	InterlockedBitTestAndSet(&(a->snap[ss][LO]), 0);
-	if (!WaitForSingleObject(a->hSnapEvent[ss][LO], timeout))
-		*flag = 1;
+	DP a;
+	int held;
+	if (flag == NULL) return;
+	held = lock_display (disp);
+	a = snap_request (disp, ss, LO, snap_buff, 1);
+	unlock_display (disp, held);
+	if (a == NULL)
+	{
+		*flag = 0;
+		return;
+	}
+	if (!WaitForSingleObject(a->hSnapEvent[ss], timeout))
+		*flag = snap_done (a, ss);
 	else
 	{
-		InterlockedBitTestAndReset(&(a->snap[ss][LO]), 0);
-		*flag = 0;
+		if (InterlockedBitTestAndReset(&(a->snap[ss]), 0))
+		{
+			snap_done (a, ss);
+			*flag = 0;
+		}
+		else
+		{
+			WaitForSingleObject(a->hSnapEvent[ss], INFINITE);
+			*flag = snap_done (a, ss);
+		}
 	}
 }
 
-int calcompare (const void * a, const void * b)
-{
-	if (*(double*)a < *(double*)b)
-		return -1;
-	else if (*(double*)a == *(double*)b)
-		return 0;
-	else
-		return 1;
-}
-
-PORT   
-void SetCalibration (	int disp,
+static void an_SetCalibration (	int disp,
 						int set_num,				//identifier for this calibration data set
 						int n_points,				//number of calibration points in the set
 						double (*cal)[dMAX_M+1]		//pointer to the calibration table, first
-					)								//   column is frequency, add'l columns are
-													//	 data for variables being calibrated
+					)								// column 0 frequency;  others calibration data
 {
-	DP a = pdisp[disp];
+	DP a = display_of (disp);
 	int i, j;
 	int k = 0;
 	double y [dMAX_N][dMAX_M];
 
-	qsort (cal, n_points, (dMAX_M+1) * sizeof(double), calcompare);
+	if (a == NULL || set_num < 0 || set_num >= dMAX_CAL_SETS || n_points < 0 || n_points > dMAX_N || cal == NULL) return;
+	qsort (cal, n_points, (dMAX_M+1) * sizeof(double), compare_double);
 
 	for (i = 0; i < n_points; i++)
 	{
@@ -1610,195 +1745,156 @@ void SetCalibration (	int disp,
 }
 
 PORT   
+void SetCalibration (int disp, int set_num, int n_points, double (*cal)[dMAX_M+1])
+{
+	int held = lock_display (disp);
+	an_SetCalibration (disp, set_num, n_points, cal);
+	unlock_display (disp, held);
+}
+
+static void an_OpenBuffer(int disp, int ss, int LO, void **Ipointer, void **Qpointer)
+{
+	DP a = display_of (disp);
+	if (Ipointer == NULL || Qpointer == NULL) return;
+	if (a == NULL || ss < 0 || ss >= a->max_stitch || LO != 0)
+	{
+		*Ipointer = NULL;
+		*Qpointer = NULL;
+		return;
+	}
+	EnterCriticalSection(&a->SetAnalyzerSection);
+	*Ipointer = &((a->I_samples[ss])[a->IQin_index[ss]]);
+	*Qpointer = &((a->Q_samples[ss])[a->IQin_index[ss]]);
+	LeaveCriticalSection(&a->SetAnalyzerSection);
+}
+
+PORT   
 void OpenBuffer(int disp, int ss, int LO, void **Ipointer, void **Qpointer)
 {
-	DP a = pdisp[disp];
-	EnterCriticalSection(&a->SetAnalyzerSection);
-	*Ipointer = &((a->I_samples[ss][LO])[a->IQin_index[ss][LO]]);
-	*Qpointer = &((a->Q_samples[ss][LO])[a->IQin_index[ss][LO]]);
-	LeaveCriticalSection(&a->SetAnalyzerSection);
+	int held = lock_display (disp);
+	an_OpenBuffer (disp, ss, LO, Ipointer, Qpointer);
+	unlock_display (disp, held);
+}
+
+static void an_CloseBuffer(int disp, int ss, int LO)
+{
+	DP a = display_of (disp);
+	if (a == NULL || ss < 0 || ss >= a->max_stitch || LO != 0) return;
+	put_input (a, disp, ss, INPUT_WRITTEN, NULL, NULL);
 }
 
 PORT   
 void CloseBuffer(int disp, int ss, int LO)
 {
-	DP a = pdisp[disp];
-	EnterCriticalSection(&a->SetAnalyzerSection);
-	EnterCriticalSection(&(a->BufferControlSection[ss][LO]));
-		if (a->have_samples[ss][LO] > a->max_writeahead)
-			{
-				//if we're receiving samples too much faster than we're consuming them, skip some
-				if ((a->IQout_index[ss][LO] += a->have_samples[ss][LO] - a->max_writeahead) >= a->bsize)
-						a->IQout_index[ss][LO] -= a->bsize;
-				a->have_samples[ss][LO] = a->max_writeahead;
-			}
-		if ((a->have_samples[ss][LO] += a->buff_size) >= a->size)
-			InterlockedBitTestAndSet(&(a->buff_ready[ss][LO]), 0);
-	LeaveCriticalSection(&(a->BufferControlSection[ss][LO]));
-	if((a->IQin_index[ss][LO] += a->buff_size) >= a->bsize)	//REQUIRES buff_size IS A SUB-MULTIPLE OF SIZE OF INPUT SAMPLE BUFFS!
-		a->IQin_index[ss][LO] = 0;
+	int held = lock_display (disp);
+	an_CloseBuffer (disp, ss, LO);
+	unlock_display (disp, held);
+}
 
-	if (!InterlockedAnd(&a->dispatcher, 1))
-	{
-		InterlockedBitTestAndSet (&a->dispatcher, 0);
-		LeaveCriticalSection(&a->SetAnalyzerSection);
-		_beginthread(sendbuf, 0, (void *)(uintptr_t)disp);
-	}
-	else
-		LeaveCriticalSection(&a->SetAnalyzerSection);
+static void an_Spectrum(int disp, int ss, int LO, dINREAL* pI, dINREAL* pQ)
+{
+	DP a = display_of (disp);
+	if (a == NULL || ss < 0 || ss >= a->max_stitch || LO != 0 || pI == NULL || pQ == NULL) return;
+	put_input (a, disp, ss, INPUT_I_Q, pI, pQ);
 }
 
 PORT
 void Spectrum(int disp, int ss, int LO, dINREAL* pI, dINREAL* pQ)
 {
-	dINREAL *Ipointer;
-	dINREAL *Qpointer;
-	DP a = pdisp[disp];
-	EnterCriticalSection(&a->SetAnalyzerSection);
-	Ipointer = &((a->I_samples[ss][LO])[a->IQin_index[ss][LO]]);
-	Qpointer = &((a->Q_samples[ss][LO])[a->IQin_index[ss][LO]]);
-	LeaveCriticalSection(&a->SetAnalyzerSection);
+	int held = lock_display (disp);
+	an_Spectrum (disp, ss, LO, pI, pQ);
+	unlock_display (disp, held);
+}
 
-	memcpy(Ipointer, pI, a->buff_size * sizeof(dINREAL));
-	memcpy(Qpointer, pQ, a->buff_size * sizeof(dINREAL));
-
-	EnterCriticalSection(&a->SetAnalyzerSection);
-	EnterCriticalSection(&(a->BufferControlSection[ss][LO]));
-		if (a->have_samples[ss][LO] > a->max_writeahead)
-			{
-				//if we're receiving samples too much faster than we're consuming them, skip some
-				if ((a->IQout_index[ss][LO] += a->have_samples[ss][LO] - a->max_writeahead) >= a->bsize)
-						a->IQout_index[ss][LO] -= a->bsize;
-				a->have_samples[ss][LO] = a->max_writeahead;
-			}
-		if ((a->have_samples[ss][LO] += a->buff_size) >= a->size)
-			InterlockedBitTestAndSet(&(a->buff_ready[ss][LO]), 0);
-	LeaveCriticalSection(&(a->BufferControlSection[ss][LO]));
-	if((a->IQin_index[ss][LO] += a->buff_size) >= a->bsize)	//REQUIRES buff_size IS A SUB-MULTIPLE OF SIZE OF INPUT SAMPLE BUFFS!
-		a->IQin_index[ss][LO] = 0;
-
-	if (!InterlockedAnd(&a->dispatcher, 1))
-	{
-		InterlockedBitTestAndSet(&a->dispatcher, 0);
-		LeaveCriticalSection(&a->SetAnalyzerSection);
-		_beginthread(sendbuf, 0, (void *)(uintptr_t)disp);
-	}
-	else
-		LeaveCriticalSection(&a->SetAnalyzerSection);
+static void an_Spectrum2(int run, int disp, int ss, int LO, dINREAL* pbuff)
+{
+	DP a = display_of (disp);
+	if (a == NULL || ss < 0 || ss >= a->max_stitch || LO != 0 || pbuff == NULL) return;
+	if (run)
+		put_input (a, disp, ss, INPUT_QI, pbuff, NULL);
 }
 
 PORT
 void Spectrum2(int run, int disp, int ss, int LO, dINREAL* pbuff)
 {
+	int held = lock_display (disp);
+	an_Spectrum2 (run, disp, ss, LO, pbuff);
+	unlock_display (disp, held);
+}
+
+static void an_Spectrum0(int run, int disp, int ss, int LO, double* pbuff)
+{
+	DP a = display_of (disp);
+	if (a == NULL || ss < 0 || ss >= a->max_stitch || LO != 0 || pbuff == NULL) return;
 	if (run)
-	{
-		int i;
-		dINREAL *Ipointer;
-		dINREAL *Qpointer;
-		DP a = pdisp[disp];
-		EnterCriticalSection(&a->SetAnalyzerSection);
-		Ipointer = &((a->I_samples[ss][LO])[a->IQin_index[ss][LO]]);
-		Qpointer = &((a->Q_samples[ss][LO])[a->IQin_index[ss][LO]]);
-		LeaveCriticalSection(&a->SetAnalyzerSection);
-
-		for (i = 0; i < a->buff_size; i++)
-		{
-			Ipointer[i] = pbuff[2 * i + 1];
-			Qpointer[i] = pbuff[2 * i + 0];
-		}
-
-		EnterCriticalSection(&a->SetAnalyzerSection);
-		EnterCriticalSection(&(a->BufferControlSection[ss][LO]));
-			if (a->have_samples[ss][LO] > a->max_writeahead)
-				{
-					//if we're receiving samples too much faster than we're consuming them, skip some
-					if ((a->IQout_index[ss][LO] += a->have_samples[ss][LO] - a->max_writeahead) >= a->bsize)
-							a->IQout_index[ss][LO] -= a->bsize;
-					a->have_samples[ss][LO] = a->max_writeahead;
-				}
-			if ((a->have_samples[ss][LO] += a->buff_size) >= a->size)
-				InterlockedBitTestAndSet(&(a->buff_ready[ss][LO]), 0);
-		LeaveCriticalSection(&(a->BufferControlSection[ss][LO]));
-		if((a->IQin_index[ss][LO] += a->buff_size) >= a->bsize)	//REQUIRES buff_size IS A SUB-MULTIPLE OF SIZE OF INPUT SAMPLE BUFFS!
-			a->IQin_index[ss][LO] = 0;
-
-		if (!InterlockedAnd(&a->dispatcher, 1))
-		{
-			InterlockedBitTestAndSet(&a->dispatcher, 0);
-			LeaveCriticalSection(&a->SetAnalyzerSection);
-			_beginthread(sendbuf, 0, (void *)(uintptr_t)disp);
-		}
-		else
-			LeaveCriticalSection(&a->SetAnalyzerSection);
-	}
+		put_input (a, disp, ss, INPUT_QI_DOUBLE, pbuff, NULL);
 }
 
 PORT
 void Spectrum0(int run, int disp, int ss, int LO, double* pbuff)
 {
-	if (run)
+	int held = lock_display (disp);
+	an_Spectrum0 (run, disp, ss, LO, pbuff);
+	unlock_display (disp, held);
+}
+
+static void an_SetDisplayDetectorMode (int disp, int pixout, int mode)
+{
+	DP a = display_of (disp);
+	if (a == NULL || pixout < 0 || pixout >= dMAX_PIXOUTS || mode < 0 || mode > 4) return;
+	if (a->det_type[pixout] != mode)
 	{
-		int i;
-		dINREAL *Ipointer;
-		dINREAL *Qpointer;
-		DP a = pdisp[disp];
-		EnterCriticalSection(&a->SetAnalyzerSection);
-		Ipointer = &((a->I_samples[ss][LO])[a->IQin_index[ss][LO]]);
-		Qpointer = &((a->Q_samples[ss][LO])[a->IQin_index[ss][LO]]);
-		LeaveCriticalSection(&a->SetAnalyzerSection);
-
-		for (i = 0; i < a->buff_size; i++)
-		{
-			Ipointer[i] = (dINREAL)pbuff[2 * i + 1];
-			Qpointer[i] = (dINREAL)pbuff[2 * i + 0];
-		}
-
-		EnterCriticalSection(&a->SetAnalyzerSection);
-		EnterCriticalSection(&(a->BufferControlSection[ss][LO]));
-			if (a->have_samples[ss][LO] > a->max_writeahead)
-				{
-					//if we're receiving samples too much faster than we're consuming them, skip some
-					if ((a->IQout_index[ss][LO] += a->have_samples[ss][LO] - a->max_writeahead) >= a->bsize)
-					 	a->IQout_index[ss][LO] -= a->bsize;
-					a->have_samples[ss][LO] = a->max_writeahead;
-				}
-			if ((a->have_samples[ss][LO] += a->buff_size) >= a->size)
-				InterlockedBitTestAndSet(&(a->buff_ready[ss][LO]), 0);
-		LeaveCriticalSection(&(a->BufferControlSection[ss][LO]));
-		if((a->IQin_index[ss][LO] += a->buff_size) >= a->bsize)	//REQUIRES buff_size IS A SUB-MULTIPLE OF SIZE OF INPUT SAMPLE BUFFS!
-			a->IQin_index[ss][LO] = 0;
-
-		if (!InterlockedAnd(&a->dispatcher, 1))
-		{
-			InterlockedBitTestAndSet(&a->dispatcher, 0);
-			LeaveCriticalSection(&a->SetAnalyzerSection);
-			_beginthread(sendbuf, 0, (void *)(uintptr_t)disp);
-		}
-		else
-			LeaveCriticalSection(&a->SetAnalyzerSection);
+		EnterCriticalSection (&a->ResampleSection);
+		a->det_type[pixout] = mode;
+		a->rms_n[pixout] = 0;
+		LeaveCriticalSection (&a->ResampleSection);
 	}
 }
 
 PORT
 void SetDisplayDetectorMode (int disp, int pixout, int mode)
 {
-	DP a = pdisp[disp];
-	if (a->det_type[pixout] != mode)
-	{
-		EnterCriticalSection (&a->ResampleSection);
-		a->det_type[pixout] = mode;
-		LeaveCriticalSection (&a->ResampleSection);
-	}
+	int held = lock_display (disp);
+	an_SetDisplayDetectorMode (disp, pixout, mode);
+	unlock_display (disp, held);
+}
+
+static void an_SetDisplayFrameDemand (int disp, int demand)
+{
+	DP a = display_of (disp);
+	if (a == NULL || demand < 0 || demand > 1) return;
+	if (demand)
+		InterlockedBitTestAndSet (&a->want, 0);
+	InterlockedExchange (&a->demand, demand);
+	SetEvent (a->hReady);
 }
 
 PORT
-void SetDisplayAverageMode (int disp, int pixout, int mode)
+void SetDisplayFrameDemand (int disp, int demand)
+{
+	int held = lock_display (disp);
+	an_SetDisplayFrameDemand (disp, demand);
+	unlock_display (disp, held);
+}
+
+static void an_SetDisplayAverageMode (int disp, int pixout, int mode)
 {
 	int i;
-	DP a = pdisp[disp];
+	DP a = display_of (disp);
+	if (a == NULL || pixout < 0 || pixout >= dMAX_PIXOUTS || mode < -1 || mode > 3) return;
 	if (a->av_mode[pixout] != mode)
 	{
+		double *ring = NULL;
+		if (mode == 2 && a->av_ring[pixout] == NULL
+			&& (ring = (double *) malloc0 ((size_t)dMAX_AVERAGE * dMAX_PIXELS * sizeof (double))) == NULL)
+			return;
 		EnterCriticalSection (&a->ResampleSection);
+		if (ring)
+		{
+			a->av_ring[pixout] = ring;
+			for (i = 0; i < dMAX_AVERAGE; i++)
+				a->av_buff[pixout][i] = ring + (size_t)i * dMAX_PIXELS;
+		}
 		a->av_mode[pixout] = mode;
 		switch (mode)
 		{
@@ -1807,6 +1903,7 @@ void SetDisplayAverageMode (int disp, int pixout, int mode)
 				a->av_sum[pixout][i] = 1.0e-12;
 			break;
 		case 2:
+			memset ((void *)a->av_sum[pixout], 0, sizeof(double) * dMAX_PIXELS);
 			a->avail_frames[pixout] = 0;
 			a->av_in_idx[pixout] = 0;
 			a->av_out_idx[pixout] = 0;
@@ -1824,13 +1921,23 @@ void SetDisplayAverageMode (int disp, int pixout, int mode)
 }
 
 PORT
-void SetDisplayNumAverage (int disp, int pixout, int num)
+void SetDisplayAverageMode (int disp, int pixout, int mode)
 {
-	DP a = pdisp[disp];
+	int held = lock_display (disp);
+	an_SetDisplayAverageMode (disp, pixout, mode);
+	unlock_display (disp, held);
+}
+
+static void an_SetDisplayNumAverage (int disp, int pixout, int num)
+{
+	DP a = display_of (disp);
+	if (a == NULL || pixout < 0 || pixout >= dMAX_PIXOUTS || num < 1 || num > dMAX_AVERAGE) return;
 	if (a->num_average[pixout] != num)
 	{
 		EnterCriticalSection (&a->ResampleSection);
 		a->num_average[pixout] = num;
+		if (a->av_mode[pixout] == 2)
+			memset ((void *)a->av_sum[pixout], 0, sizeof(double) * dMAX_PIXELS);
 		a->avail_frames[pixout] = 0;
 		a->av_in_idx[pixout] = 0;
 		a->av_out_idx[pixout] = 0;
@@ -1839,9 +1946,17 @@ void SetDisplayNumAverage (int disp, int pixout, int num)
 }
 
 PORT
-void SetDisplayAvBackmult (int disp, int pixout, double mult)
+void SetDisplayNumAverage (int disp, int pixout, int num)
 {
-	DP a = pdisp[disp];
+	int held = lock_display (disp);
+	an_SetDisplayNumAverage (disp, pixout, num);
+	unlock_display (disp, held);
+}
+
+static void an_SetDisplayAvBackmult (int disp, int pixout, double mult)
+{
+	DP a = display_of (disp);
+	if (a == NULL || pixout < 0 || pixout >= dMAX_PIXOUTS || !is_finite (mult) || mult < 0.0 || mult > 1.0) return;
 	if (a->av_backmult[pixout] != mult)
 	{
 		EnterCriticalSection (&a->ResampleSection);
@@ -1851,9 +1966,17 @@ void SetDisplayAvBackmult (int disp, int pixout, double mult)
 }
 
 PORT
-void SetDisplaySampleRate (int disp, int rate)
+void SetDisplayAvBackmult (int disp, int pixout, double mult)
 {
-	DP a = pdisp[disp];
+	int held = lock_display (disp);
+	an_SetDisplayAvBackmult (disp, pixout, mult);
+	unlock_display (disp, held);
+}
+
+static void an_SetDisplaySampleRate (int disp, int rate)
+{
+	DP a = display_of (disp);
+	if (a == NULL || rate <= 0) return;
 	if (a->sample_rate != rate)
 	{
 		EnterCriticalSection (&a->ResampleSection);
@@ -1864,9 +1987,17 @@ void SetDisplaySampleRate (int disp, int rate)
 }
 
 PORT
-void SetDisplayNormOneHz (int disp, int pixout, int norm)
+void SetDisplaySampleRate (int disp, int rate)
 {
-	DP a = pdisp[disp];
+	int held = lock_display (disp);
+	an_SetDisplaySampleRate (disp, rate);
+	unlock_display (disp, held);
+}
+
+static void an_SetDisplayNormOneHz (int disp, int pixout, int norm)
+{
+	DP a = display_of (disp);
+	if (a == NULL || pixout < 0 || pixout >= dMAX_PIXOUTS) return;
 	if (a->normalize[pixout] != norm)
 	{
 		EnterCriticalSection (&a->ResampleSection);
@@ -1876,12 +2007,30 @@ void SetDisplayNormOneHz (int disp, int pixout, int norm)
 }
 
 PORT
-double GetDisplayENB (int disp)
+void SetDisplayNormOneHz (int disp, int pixout, int norm)
 {
-	DP a = pdisp[disp];
+	int held = lock_display (disp);
+	an_SetDisplayNormOneHz (disp, pixout, norm);
+	unlock_display (disp, held);
+}
+
+static double an_GetDisplayENB (int disp)
+{
+	DP a = display_of (disp);
 	double enb;
+	if (a == NULL) return 0.0;
 	EnterCriticalSection(&a->SetAnalyzerSection);
-	enb = 1.0 / a->inv_enb;
+	enb = a->inv_enb > 0.0 ? 1.0 / a->inv_enb : 0.0;
 	LeaveCriticalSection(&a->SetAnalyzerSection);
 	return enb;
+}
+
+PORT
+double GetDisplayENB (int disp)
+{
+	double rtn;
+	int held = lock_display (disp);
+	rtn = an_GetDisplayENB (disp);
+	unlock_display (disp, held);
+	return rtn;
 }

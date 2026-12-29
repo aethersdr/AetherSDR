@@ -43,6 +43,7 @@ typedef struct _cfir
 	int run;
 	int size;
 	int nc;
+	int nc_req;
 	int mp;
 	double* in;
 	double* out;
@@ -60,10 +61,10 @@ typedef struct _cfir
 	FIRCORE p;
 } cfir, * CFIR;
 
-void cfir_impulse(CFIRIMP a, int N, int DD, int R, int Pairs, double runrate, double cicrate,
+static void cfir_impulse(CFIRIMP a, int N, int DD, int R, int Pairs, double runrate, double cicrate,
 	double cutoff, int xtype, double xbw, int rtype, double scale, int wintype);
 
-CFIRIMP build_cfir_impulse(int nc, int wintype)
+static CFIRIMP build_cfir_impulse(int nc, int wintype)
 {
 	CFIRIMP s = (CFIRIMP)malloc0(sizeof(cfirimp));
 	s->nc = nc;
@@ -75,7 +76,7 @@ CFIRIMP build_cfir_impulse(int nc, int wintype)
 	return s;
 }
 
-void teardown_cfir_impulse(CFIRIMP s)
+static void teardown_cfir_impulse(CFIRIMP s)
 {
 	destroy_fsamp(s->pfsamp);
 	_aligned_free(s->impulse);
@@ -84,7 +85,7 @@ void teardown_cfir_impulse(CFIRIMP s)
 	_aligned_free(s);
 }
 
-void calc_cfir (CFIR a)
+static void calc_cfir (CFIR a)
 {
 	a->pcfirimp = build_cfir_impulse(a->nc, a->wintype);
 	a->scale = 1.0 / (double)(2 * a->size);
@@ -93,7 +94,7 @@ void calc_cfir (CFIR a)
 	a->p = create_fircore (a->size, a->in, a->out, a->nc, a->mp, 16, a->pcfirimp->impulse);
 }
 
-void decalc_cfir (CFIR a)
+static void decalc_cfir (CFIR a)
 {
 	destroy_fircore (a->p);
 	teardown_cfir_impulse(a->pcfirimp);
@@ -101,24 +102,12 @@ void decalc_cfir (CFIR a)
 
 CFIR create_cfir (int run, int size, int nc, int mp, double* in, double* out, int runrate, int cicrate, 
 	int DD, int R, int Pairs, double cutoff, int xtype, double xbw, int wintype)
-//	run:  0 - no action; 1 - operate
-//	size:  number of complex samples in an input buffer to the CFIR filter
-//	nc:  number of filter coefficients
-//  mp:  minimum phase flag
-//	in:  pointer to the input buffer
-//	out:  pointer to the output buffer
-//	rate:  samplerate
-//	DD:  differential delay of the CIC to be compensated (usually 1 or 2)
-//	R:  interpolation factor of CIC
-//	Pairs:  number of comb-integrator pairs in the CIC
-//	cutoff:  cutoff frequency
-//  xtype:  0 - fourth power transition; 1 - raised cosine transition; 2 - brick wall
-//  xbw:  width of raised cosine transition
 {
 	CFIR a = (CFIR) malloc0 (sizeof (cfir));
 	a->run = run;
 	a->size = size;
-	a->nc = nc;
+	a->nc_req = nc;
+	a->nc = fir_nc_for_size (a->nc_req, a->size);
 	a->mp = mp;
 	a->in = in;
 	a->out = out;
@@ -173,6 +162,7 @@ void setSize_cfir (CFIR a, int size)
 {
 	decalc_cfir (a);
 	a->size = size;
+	a->nc = fir_nc_for_size (a->nc_req, a->size);
 	calc_cfir (a);
 }
 
@@ -183,20 +173,9 @@ void setOutRate_cfir (CFIR a, int rate)
 	calc_cfir (a);
 }
 
-void cfir_impulse (CFIRIMP a, int N, int DD, int R, int Pairs, double runrate, double cicrate, 
+static void cfir_impulse (CFIRIMP a, int N, int DD, int R, int Pairs, double runrate, double cicrate, 
 	double cutoff, int xtype, double xbw, int rtype, double scale, int wintype)
 {
-	// N:		number of impulse response samples
-	// DD:		differential delay used in the CIC filter
-	// R:		interpolation / decimation factor of the CIC
-	// Pairs:	number of comb-integrator pairs in the CIC
-	// runrate:	sample rate at which this filter is to run (assumes there may be flat interp. between this filter and the CIC)
-	// cicrate: sample rate at interface to CIC
-	// cutoff:	cutoff frequency
-	// xtype:	transition type, 0 for 4th-power rolloff, 1 for raised cosine, 2 for brick wall
-	// xbw:		transition bandwidth for raised cosine
-	// rtype:	0 for real output, 1 for complex output
-	// scale:	scale factor to be applied to the output
 	int i, j;
 	double tmp, local_scale, ri, fn, mag = 1.0;
 	double ft = cutoff / cicrate;
@@ -275,30 +254,28 @@ void cfir_impulse (CFIRIMP a, int N, int DD, int R, int Pairs, double runrate, d
 		for (i = u_samps, j = 1; i < N; i++, j++)
 			a->A[i] = a->A[u_samps - j];
 	fsamp_exec (a->pfsamp, a->A, a->impulse, rtype, 1.0);
-	// print_impulse ("cfirImpulse.txt", N, a->impulse, 1, 0);
 }
-
-/********************************************************************************************************
-*																										*
-*											TXA Properties												*
-*																										*
-********************************************************************************************************/
 
 PORT
 void SetTXACFIRRun (int channel, int run)
 {
+	if (!unit_open (channel, 1)) return;
 	EnterCriticalSection(&ch[channel].csDSP);
 	txa[channel].cfir.p->run = run;
 	LeaveCriticalSection(&ch[channel].csDSP);
 }
 
 PORT
-void SetTXACFIRNC(int channel, int nc)
+int SetTXACFIRNC(int channel, int nc)
 {
-	// NOTE:  'nc' must be >= 'size'
+	int rc;
 	CFIR a;
+	if ((rc = check_filter_nc (channel, 1, nc)) != WDSP_OK)
+		return rc;
 	EnterCriticalSection(&ch[channel].csDSP);
 	a = txa[channel].cfir.p;
+	a->nc_req = nc;
+	nc = fir_nc_for_size (a->nc_req, a->size);
 	if (a->nc != nc)
 	{
 		a->nc = nc;
@@ -306,20 +283,21 @@ void SetTXACFIRNC(int channel, int nc)
 		calc_cfir(a);
 	}
 	LeaveCriticalSection(&ch[channel].csDSP);
+	return WDSP_OK;
+}
+
+int getNc_cfir (CFIR a)
+{
+	return a->nc;
 }
 
 PORT
 void SetTXACFIRCurve(int channel, int DD, int R, int Pairs, int runrate, int cicrate,
 	double cutoff, int xtype, double xbw)
 {
-	// DD:		differential delay used in the CIC filter
-	// R:		interpolation / decimation factor of the CIC
-	// Pairs:	number of comb-integrator pairs in the CIC
-	// runrate:	sample rate at which this filter is to run (assumes there may be flat interp. between this filter and the CIC)
-	// cicrate: sample rate at interface to CIC
-	// cutoff:	cutoff frequency
-	// xtype:	transition type, 0 for 4th-power rolloff, 1 for raised cosine, 2 for brick wall
-	// xbw:		transition bandwidth for raised cosine
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (cutoff) || !is_finite (xbw))
+		return;
 	CFIR a = txa[channel].cfir.p;
 	CFIRIMP b = a->pcfirimp;
 	EnterCriticalSection(&ch[channel].csDSP);

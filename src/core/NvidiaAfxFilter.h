@@ -49,6 +49,11 @@ public:
     // True once the effect is created, model loaded, and the engine is ready.
     bool isValid() const { return m_ready; }
 
+    // True when a pack directory containing a denoiser model exists on disk
+    // (either explicitDir, $AETHER_NVAFX_DIR, or the downloaded cache). Does
+    // not load the runtime or touch the GPU.
+    static bool isPackPresent(const QString& explicitDir = QString());
+
     // Human-readable reason the filter failed to init (for status UI / logs).
     QString lastError() const { return m_lastError; }
 

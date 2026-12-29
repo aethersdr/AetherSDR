@@ -530,6 +530,7 @@ RadioCapabilities AnanBackend::capabilities() const
     c.hasRadioSideDsp = false;
     c.hasAudioPeakingFilter = false;
     c.hasHostNoiseBlanker = true;
+    c.alwaysUseClientSideSpots = true;
     c.radioOwnsDbmScale = false;
     c.hasDdcPanEdgeRolloff = true;
     c.backendPanAveraging = BackendPanAveraging{kMsPerAverageStep, false, {}, {}};

@@ -51,8 +51,15 @@ RxPlaybackTransmitter::RxPlaybackTransmitter(RadioModel* radio, AudioEngine* aud
     connect(m_pacer, &QTimer::timeout, this, &RxPlaybackTransmitter::pace);
 
     if (!m_radio) return;
-    connect(m_radio, &RadioModel::txAudioStreamReady, this, [this](quint32) {
-        if (m_pendingStream) beginWhenReady();
+    // The create reply (txAudioStreamReady) comes before the radio confirms the
+    // stream, and a key asked for in between is refused.
+    connect(m_radio, &RadioModel::daxTxOwnershipChanged, this, [this] {
+        if (!m_pendingStream) return;
+        if (m_radio->daxTxStreamReady() || !m_request.valid()) {
+            beginWhenReady();
+        } else if (m_radio->noticeDaxTxKeyRefused(tr("Playback"), true)) {
+            finish(true, tr("the DAX TX stream is not selected"));
+        }
     });
     connect(m_radio, &RadioModel::txAudioFinished,
             this, &RxPlaybackTransmitter::onTxAudioFinished);
@@ -143,7 +150,7 @@ bool RxPlaybackTransmitter::start(const QByteArray& pcm, SliceModel* slice,
         << QStringLiteral("RxPlaybackTransmitter: start (%1 s)")
                .arg(static_cast<double>(m_pcm.size()) / (kFrameBytes * kSampleRate), 0, 'f', 1);
 
-    if (!bypassesDax() && m_audio->txStreamId() == 0) {
+    if (!bypassesDax() && !m_radio->daxTxStreamReady()) {
         // The create reply is asynchronous and its failure only logs, so a
         // timeout is what ends this wait on a radio with no DAX transport.
         m_pendingStream = true;
@@ -183,7 +190,7 @@ void RxPlaybackTransmitter::beginWhenReady()
         return;
     }
     const bool bypass = bypassesDax();
-    if (!bypass && m_audio->txStreamId() == 0) {
+    if (!bypass && !m_radio->daxTxStreamReady()) {
         m_pendingStream = true;
         return;
     }

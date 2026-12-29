@@ -24,18 +24,27 @@ enum AetherWdspRxMode
     AETHER_WDSP_RX_WBFM = 12
 };
 
-void OpenChannel(int channel, int inputSize, int dspSize, int inputSampleRate,
-                 int dspSampleRate, int outputSampleRate, int type, int state,
-                 double delayUp, double slewUp, double delayDown,
-                 double slewDown, int blockForOutput);
-// Prepared ring depth, fixed for this channel lifetime and its rebuilds.
-// Returns 0 before touching the channel for an invalid channel/depth; otherwise
-// the ordinary OpenChannel parameter/lifetime contract applies. Depth is 2..8.
+// WDSP's result codes (channel.h, enum wdspChannelError): 0 is success, and a
+// negative value is a refusal that changed nothing.
+enum {
+    AETHER_WDSP_OK = 0,
+    AETHER_WDSP_ERR_PARAM = -7
+};
+
+// Refuses an already-open channel, an unsupported size/rate combination or a
+// bad state/time, before touching anything.
+int OpenChannel(int channel, int inputSize, int dspSize, int inputSampleRate,
+                int dspSampleRate, int outputSampleRate, int type, int state,
+                double delayUp, double slewUp, double delayDown,
+                double slewDown, int blockForOutput);
+// Prepared ring depth, fixed for this channel lifetime and its rebuilds. A
+// depth outside 2..8 is refused with AETHER_WDSP_ERR_PARAM before anything
+// changes; otherwise OpenChannel's contract and result codes apply.
 int OpenChannelWithExchangeDepth(int channel, int inputSize, int dspSize,
     int inputSampleRate, int dspSampleRate, int outputSampleRate, int type,
     int state, double delayUp, double slewUp, double delayDown, double slewDown,
     int blockForOutput, int exchangeDepth);
-void CloseChannel(int channel);
+int CloseChannel(int channel);
 // Channel run state. state 1 = running, 0 = stopped. dmode 1 makes a stop
 // BLOCK until the channel has flushed (bounded by WDSP's own 100 ms timeout),
 // which is what makes it safe to tear down or reconfigure behind it; dmode 0
@@ -142,14 +151,14 @@ void SetRXAShiftRun(int channel, int run);
 // times in seconds; backtau is the time constant of that running average.
 // pihpsdr's fixed set is (0.0001, 0.0001, 0.0001, 0.05, 20).
 //
-// ARMING DELAY, which is not obvious and is worth designing around: flush
-// (and creation) sets the running average to 1.0 — full scale — so immediately
-// afterwards nothing exceeds threshold * avg and the blanker does nothing until
-// the average has decayed to the real signal level. At backtau = 0.05 s that is
-// a few hundred milliseconds. The failure direction is the safe one (no
-// blanking rather than blanking everything), but a host that flushes on every
-// transmit-to-receive edge gets an unarmed blanker for the first moment of
-// every receive period.
+// ARMING: flush (and creation) marks the running average unseeded, and the
+// next block seeds it from that block's own magnitudes, ignoring samples above
+// three times their mean (WDSP 2.2.0, nob.c seedAvg). The blanker is armed from
+// that first block. A first block holding a broad transient seeds it high, and
+// the blanker then passes impulses until the average decays, a few hundred
+// milliseconds at backtau = 0.05 s. So AetherSDR does not flush on a
+// transmit-to-receive edge: WdspChannel::setNoiseBlankerHold skips the stage
+// during TX, keeping the pre-TX receive average.
 //
 // Every Set* below is control-path work: they take the stage's lock. NONE of
 // them allocate — create_anb sizes the delay line once at
@@ -161,8 +170,8 @@ void SetRXAShiftRun(int channel, int run);
 // allocates nothing either, but it is CHEAP rather than FREE: it takes the same
 // lock as the setters and initBlanker() memsets the whole delay line (~98 KB)
 // and rebuilds the transition table. Calling it from the audio callback is
-// permissible; calling it on every block, or on every transmit-to-receive edge,
-// is not what it is for — see the ARMING DELAY note above.
+// permissible, and WdspChannel does it once per transmit-to-receive edge (see
+// the ARMING note above); calling it on every block is not what it is for.
 void create_anbEXT(int id, int run, int buffsize, double samplerate, double tau,
                    double hangtime, double advtime, double backtau,
                    double threshold);
@@ -280,8 +289,10 @@ void RXANBPSetShiftFrequency(int channel, double shiftHz);
 // tnf_enabled. Individual notches keep their own `active` flag underneath it.
 void RXANBPSetNotchesRun(int channel, int run);
 // Bandpass filter length and minimum-phase mode. Composite calls, like
-// RXASetPassband: RXASetNC also stops and restarts the channel.
-void RXASetNC(int channel, int nc);
+// RXASetPassband: RXASetNC also stops and restarts the channel. Returns 0, or
+// a negative WDSP result for a closed channel or an nc that is not a power of
+// two up to 16384.
+int RXASetNC(int channel, int nc);
 void RXASetMP(int channel, int mp);
 void SetRXAAGCMode(int channel, int mode);
 void SetRXAAGCTop(int channel, double maximumGainDb);
@@ -378,7 +389,7 @@ void SetTXACTCSSRun(int channel, int run);
 // TXA counterparts of RXASetNC / RXASetMP (TXA.c): bp0/bp1/bp2, the FM filters
 // and (NC only) the CFIR. TXASetNC stops and restores the channel; `nc` is a
 // power of two >= the DSP size. TXASetMP does not stop it.
-void TXASetNC(int channel, int nc);
+int TXASetNC(int channel, int nc);
 void TXASetMP(int channel, int mp);
 // TXA voice stages (phrot.c, eq.c, wcpAGC.c, cfcomp.c, compress.c, osctrl.c);
 // wdsp.h is the authority. All are off in create_txa() with non-flat defaults
@@ -564,12 +575,12 @@ void setSmooth_nnr(NNR a, double att_ms, double rel_ms);
 void XCreateAnalyzer(int disp, int* success, int maxSize, int maxNumFft,
                      int maxStitch, char* appDataPath);
 void DestroyAnalyzer(int disp);
-void SetAnalyzer(int disp, int numPixout, int numFft, int complexInput,
-                 int* highSideLo, int fftSize, int bufferSize, int windowType,
-                 double kaiserPiAlpha, int overlap, int clipBins,
-                 double clipLowBins, double clipHighBins, int numPixels,
-                 int numStitch, int calibrationSet, double fMin, double fMax,
-                 int maxWriteahead);
+int SetAnalyzer(int disp, int numPixout, int numFft, int complexInput,
+                int* highSideLo, int fftSize, int bufferSize, int windowType,
+                double kaiserPiAlpha, int overlap, int clipBins,
+                double clipLowBins, double clipHighBins, int numPixels,
+                int numStitch, int calibrationSet, double fMin, double fMax,
+                int maxWriteahead);
 void Spectrum0(int run, int disp, int ss, int LO, double* pbuff);
 void GetPixels(int disp, int pixout, float* pixels, int* flag);
 void ResetPixelBuffers(int disp);
@@ -586,7 +597,7 @@ uint64_t wdspPortThreadAllocationSequence(void);
 uint64_t wdspPortAllocationSequence(void);
 uint64_t wdspPortOutstandingAllocations(void);
 
-// TEST ONLY (AetherSDR patch 13). Makes the DSP worker sleep for this long
+// TEST ONLY (AetherSDR patch 20). Makes the DSP worker sleep for this long
 // immediately after dexchange() has released the host's blocked fexchange*,
 // which is the window in which #5734's input overwrite happened. 0 (the
 // default) is a single relaxed load and no sleep. Process-global.
