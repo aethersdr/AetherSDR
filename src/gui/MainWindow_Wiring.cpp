@@ -38,6 +38,7 @@
 #include "PanViewLockPolicy.h"
 #include "SplitEntryPolicy.h"
 #include "ViewLockSettings.h"
+#include "WaterfallScrollback.h"
 #include "PanadapterApplet.h"
 #include "ReceiveCaptureAction.h"
 #include "PanadapterMessageOverlay.h"

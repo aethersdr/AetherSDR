@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
-// The waterfall's value-to-level law, as pure functions (SpectrumWidget links
-// into no test). A row is either Flex tile intensity (int16 raw / 128, ~96..120)
+// The waterfall's value-to-level law, as pure functions, so the default test
+// build reaches it without the widget. A row is either Flex tile intensity (int16 raw / 128, ~96..120)
 // or, where the spectrum is computed on this host, the pan's absolute dB bins
 // (dBFS under a dBm label, negative); the manual black point must be in the
 // row's unit: RadioCapabilities::panBinsAbsolute(), never guessed from the data.

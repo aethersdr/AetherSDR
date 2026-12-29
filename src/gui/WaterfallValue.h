@@ -11,8 +11,8 @@
 #include <cstring>
 
 // 16-bit waterfall rows: the sample before black level and gain are applied, so
-// both can change after the row was drawn. Pure functions, because
-// SpectrumWidget links into no test. texturedquad_rowvalues.frag evaluates the
+// both can change after the row was drawn. Pure functions, so the default test
+// build reaches them without the widget. texturedquad_rowvalues.frag evaluates the
 // same law as level(), from the CodeWindow the CPU computes for each row.
 
 namespace AetherSDR::WaterfallValue {
