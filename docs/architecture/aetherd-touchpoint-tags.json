@@ -1591,7 +1591,7 @@
  },
  "core/MiniPanSettings.h": {
   "tag": "ui-support",
-  "note": "Client-side persistence for the mini-pan applet span; UI configuration, not radio-owned state or a daemon protocol resource.",
+  "note": "Client-side persistence for the mini-pan applet's span and display settings; UI configuration, not radio-owned state or a daemon protocol resource.",
   "split": "",
   "confidence": "high"
  },
@@ -1832,6 +1832,12 @@
  "core/SpectrumDecodeScale.h": {
   "tag": "universal",
   "note": "Immutable sample decode aperture and local generation carried through the existing spectrum feed. No commands, vendor types or backend access; queued observations retain the scale that produced their levels.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/dsp/SpectrumTemporalAverage.h": {
+  "tag": "ui-support",
+  "note": "Temporal averaging of the frames the mini-pan draws, with its own FFT AVG setting; pure DSP on the drawn trace, no radio state.",
   "split": "",
   "confidence": "high"
  },

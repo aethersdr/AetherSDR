@@ -805,9 +805,6 @@ public:
     float fftLineWidth() const         { return m_fftLineWidth; }
     int   fftSmoothing() const         { return m_fftSmoothing; }
     int   fftDecombHz() const          { return m_fftDecombHz; }
-    // FFT Smooth + De-comb applied to a whole pan frame of `spanHz`, exactly as
-    // the main trace is shaped, so the mini-pan magnifies the same trace.
-    void shapeFftTraceForMirror(QVector<float>& bins, double spanHz) const;
     int   fftAverage() const           { return m_fftAverage; }
     int   fftFps() const               { return m_fftFps; }
     bool  fftWeightedAvg() const       { return m_fftWeightedAvg; }

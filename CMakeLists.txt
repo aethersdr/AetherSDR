@@ -1623,6 +1623,8 @@ set(GUI_SOURCES
     src/gui/PanadapterApplet.cpp
     src/gui/MiniPanScope.cpp
     src/gui/MiniPanApplet.cpp
+    src/gui/MiniPanSettingsDialog.cpp
+    src/gui/MiniPanTrace.cpp
     src/gui/RangeSlider.cpp
     src/gui/PanadapterStack.cpp
     src/gui/FloatingRestoreMarkers.cpp

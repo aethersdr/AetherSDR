@@ -642,7 +642,7 @@ private:
     void updateFilterLimitsForMode(const QString& mode);
 
     // Mini-pan glue. The applet is a VIEW: it creates no radio objects, it just
-    // re-slices the active slice's pan down to a +/-5 or +/-10 kHz window. The
+    // re-slices the active slice's pan down to a +/-3, +/-5 or +/-10 kHz window. The
     // applet's own visibility drives m_miniPanFeedWanted — see the
     // MiniPanApplet::feedWanted wiring in MainWindow_Session.cpp.
     MiniPanApplet* miniPanApplet() const;   // null until the applet panel is built

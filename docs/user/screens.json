@@ -689,6 +689,59 @@
       "alt": "Mini-Pan applet. A small spectrum display spans -5.0 kHz to +5.0 kHz around the slice frequency 14.250000, with the receive passband shaded in teal and a spectrum trace along the bottom."
     },
     {
+      "id": "mini-pan-settings",
+      "page": "panadapter-controls",
+      "anchor_heading": "Mini-Pan settings",
+      "radio": "demo",
+      "offscreen": true,
+      "settle": 2,
+      "steps": [
+        {
+          "click_text": "▼",
+          "scope": "appletPanel",
+          "optional": true
+        },
+        {
+          "click_text": "MINI",
+          "scope": "appletPanel",
+          "checked": true
+        },
+        {
+          "wait_visible": "MPAN"
+        },
+        {
+          "cmd": "invoke",
+          "target": "Open Mini-Pan settings",
+          "action": "click",
+          "_sleep": 1.0
+        },
+        {
+          "wait_visible": "miniPanSettingsDialog"
+        }
+      ],
+      "grab": {
+        "target": "miniPanSettingsDialog"
+      },
+      "cleanup": [
+        {
+          "close_windows": true
+        },
+        {
+          "click_text": "MINI",
+          "scope": "appletPanel",
+          "checked": false,
+          "optional": true
+        },
+        {
+          "click_text": "▲",
+          "scope": "appletPanel",
+          "optional": true
+        }
+      ],
+      "caption": "Mini-Pan Settings, opened from the gear in the applet's title bar.",
+      "alt": "Mini-Pan Settings window with three groups. View: span buttons ±3 kHz, ±5 kHz (selected) and ±10 kHz, with Heat Map and Grid ticked. Averaging and smoothing: sliders for FFT AVG (Off, with a Wt Avg check box), FFT FPS (60), FFT Smooth (Off) and De-comb Hz (Off). Trace and scale: FFT Line (1.0) and FFT Fill (70), each with a color button, Peak Hold (10 dB/s, dimmed because it is off), Max Scale in dBm with Fixed off, and FFT Floor (75), dimmed because Auto is off. A Reset to Defaults button is at the bottom right."
+    },
+    {
       "id": "radio-vitals",
       "page": "meters",
       "anchor_heading": "Radio Vitals (MTR)",

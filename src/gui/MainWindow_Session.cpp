@@ -2447,7 +2447,7 @@ void MainWindow::wirePanLifecycle()
 
     // ── Mini-pan — a VIEW of the pan the active slice already lives on ───────
     // No dedicated pan, no slice: the applet re-slices this frame down to its
-    // +/-5 or +/-10 kHz window. Gated on the applet being visible so a hidden
+    // +/-3, +/-5 or +/-10 kHz window. Gated on the applet being visible so a hidden
     // tile costs nothing per frame.
     connect(&m_radioModel, &RadioModel::panFeedSpectrumReady, this,
             [this](quint32 streamId, const QVector<float>& bins, qint64) {
