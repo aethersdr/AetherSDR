@@ -1,6 +1,6 @@
 # RADE V2 as a client-hosted Flex waveform
 
-> **Status:** RFC #8112, approved with conditions on 2026-12-22. This is the design for its
+> **Status:** RFC #8112, approved with conditions on 2026-12-22, with two corrections accepted on 2026-12-29. This is the design for its
 > implementation PR, #8146, open as a draft. The RFC's own text stays as it was approved; changes since then are in its
 > comments and here.
 > **Radio under test:** FLEX-8400. Registration, slice mode and the receive stream were
@@ -314,7 +314,7 @@ cannot catch it: nothing about `imag = b` says it should be `-b`. §13 lists whi
 | T8 | `TX_FAULT`, `TIMEOUT` and `STUCK_INPUT` all mean cancel, and need an explicit cancel path (`WaveformSessionRequest::CancelTx`) | no recovery | §10.5 |
 | T9 | 🔇 **The 8→24 kHz TX resampler holds the end of the EOO in its filter memory.** Use `ReqTransBand=45` (8.6 ms latency, not the default's 297 ms), `flush()` the resampler at end of over, and keep the T3 drain running for at least `latencySamples()` more | the far end never sees end-of-over; nothing errors | §7.1a, `resampler_flush_test` |
 | T10 | 🔇 **Only the captured `TransmitModel::PttRelease` completes a held unkey.** There is no fallback to a bare `setTransmit(false)` | the release carries that over's cancellation fence. A bare `setTransmit(false)` can drop a **newer** over that began while the tail drained | `TransmitModel.h` |
-| T11 | 🔇 **The deadline that ends the tail must not restart on the radio's ticks**, and one deadline must cover a codec that never reports its tail queued. When it passes, nothing more is answered and the queue is dropped (§9) | the radio keeps ticking while PTT is held, so a restarted timeout never expires and the transmitter stays keyed | §9, `flex_waveform_transport_test`, `rade_v2_controller_test` |
+| T11 | 🔇 **The deadline that ends the tail must not restart on the radio's ticks**, and one deadline must cover a codec that never reports its tail queued. When it passes, nothing more is answered and the queue is dropped (§9) | the radio keeps ticking while PTT is held, so a restarted timeout never expires and the transmitter stays keyed | §9, §10.33, `flex_waveform_transport_test`, `rade_v2_controller_test` |
 | T12 | 🔇 **The mic tap, the held unkey and the start of an over follow the TX slice**, not the `RAD2` slice's existence. If transmit moves away while an unkey is held, the unkey is released | keying another slice loses its microphone audio and has its unkey delayed | `rade_v2_controller_test` |
 | T13 | 🔇 **The unkey is held for the tail only when PTT is released through `TransmitModel`'s PTT-off hook.** If transmit ends any other way with an over open, the over is cancelled at once: no tail, nothing held. A TX inhibit lets go of a held unkey, and a release made while inhibited is not held (Principle VI; condition of RFC #8112) | an interlock or a stop waits on a codec, or a late release reaches the next over | §9, `rade_v2_controller_test` |
 | T14 | 🔇 **`TUNE` and ATU keying start no over** | the over answers the radio's packets into the tune, and the radio stays in `UNKEY_REQUESTED` after it (T16): 7.86 s seen once, 12 ms with the fix | §10.24, `rade_v2_controller_test` |
@@ -570,6 +570,10 @@ Until `8404f53aa` the engine went on answering until its queue was empty, so pow
 than a second after the unkey.
 
 The 750 ms deadline has been tested on a radio, with the codec thread frozen on purpose (§10.33).
+
+**A stalled codec cannot send an old over's audio in the next one.** The operator can key again while the
+codec still holds the end of the last over. Overs are numbered, and the controller drops transmit audio and
+tail reports until the codec has begun the current one (`a82fbb9f8`).
 
 **Transmit on another slice.** The controller takes the microphone and holds the unkey only while
 the `RAD2` slice is the TX slice (T12). Otherwise the slice goes on receiving and the other slice
@@ -2196,6 +2200,11 @@ are ms after the PTT release.
   the new over and reported the old tail, and that did not end the new over. It was still transmitting
   3.0 s after its key-on, and ended normally with its own tail (`UNKEY_REQUESTED` 259 ms and `READY` 586 ms
   after its release).
+- **Fault found there: the old over's audio went into the new one.** From the code and the app's log, not measured
+  off the air: on waking, the codec handed over the last speech and the end-of-over of the old over, and
+  the transport accepted them, because it was already sending the new one. A receiver can take that
+  end-of-over as the new over ending. Fixed in `a82fbb9f8` (§9). The stalled-codec case in
+  `rade_v2_controller_test` fails without the fix and passes with it. The fix has not been tried on a radio.
 - **Frozen for 402 ms**, the codec caught up at once and reported its tail queued and complete within about 1 ms.
   The radio took 245 ms from `UNKEY_REQUESTED` to `READY`, against 71 to 82 ms in the controls. That fits it
   playing out what it held.
@@ -2233,6 +2242,22 @@ three controls. FreeDV's reference decoder ran on the recordings.
   network stall is likely, not proven.
 
 **Limits.** The stall is artificial. There was one receive path, without fading, and nobody judged the sound.
+
+### 10.35 Reports from other operators' radios (2026-12-28 and 29)
+
+From the comments on PR #8146. We have not seen their logs.
+
+- **FLEX-6300 (4.3.19) and FLEX-6700 (4.3.16)**, Windows build of `294f098e7`, 3 to 4 W into a dummy load, each
+  radio hearing the other by leakage. Both registered `RAD2`, received its data and transmitted: 8 overs of
+  4 to 22 s and 10 of 2 to 95 s, without gaps by the engine's count. Each decoded the other's speech and
+  callsign. Back to receive took 74 to 100 ms and 72 to 85 ms. The FLEX-6300 also decoded a station off the air.
+- **Two radios about 37 Hz apart did not sync**, with a strong signal and no hint why. That is outside the
+  receiver's ±31.25 Hz. After both were calibrated against WWV, they synced on the same dial frequency. The
+  user guide now says what to do.
+- **FLEX-8600 (4.3.19), PTT released at the radio (T16):** a hardware PTT (`source=RCA`). In seven overs,
+  `UNKEY_REQUESTED` to `READY` took 56 to 95 ms, from the radio's status; RF was not measured. The build was
+  the operator's own, with this branch at `308bb915e` merged in, before the 80 ms reserve (T19), and it
+  sends the radio's own microphone instead of the PC's (§16 Q16). The operator also had two two-way contacts on 20 m.
 
 ## 11. Fidelity and licensing
 
@@ -2370,9 +2395,10 @@ changes, and it is not evidence for or against a build change.
    there and nobody has started the app on a Mac; Intel and a DMG have not been built. We have no Mac, so
    running it has to come from someone else. Linux has been built only with GCC.
 5. **The transmit changes on a radio.** Still open: an unkey from the radio's side after a long microphone
-   stall (§10.27). PTT released at a microphone or
-   footswitch on the radio (T16) will not be tested by us, because we have none connected; the same unkey
-   was tested with `xmit 0` from a second connection (§10.24). Done on the radio: an ordinary end of over
+   stall (§10.27). Not tried on a radio since `a82fbb9f8`: keying
+   again while the codec is stalled (§10.33). PTT released at the radio itself (T16) was tested by another
+   operator with a hardware PTT (§10.35), and by us with `xmit 0` from a second connection (§10.24). Done
+   on the radio: an ordinary end of over
    (§10.23), forced and radio-side unkeys (§10.24), transmitting on another slice while `RAD2` receives
    (T12, §10.31), the 500 ms deadline passing, before and after the fix that ends the over there (§10.27),
    the 750 ms deadline (T11, §10.33), and a receiver staying in step across 40 ms holes (T17, §10.34).
@@ -2407,7 +2433,8 @@ changes, and it is not evidence for or against a build change.
 17. **Done:** the `docs/agents/backends.md` checklist, on the merge base (`8e1505013`) and the head
     (`20c9f05de`), 2026-12-26. No gate finding was added or removed in any file, and no baseline or
     checker was changed. The gates were run again on the two-program fix (`318d58872`), which adds an
-    event to the seam, with the same findings, and with `main` merged in (`94b8c4e8d`), with no new finding.
+    event to the seam, with the same findings, and with `main` merged in (`94b8c4e8d` and `057f35678`), with no
+    new finding.
     The new `gui/` includes are justified in the PR body. Run it again if the seam or those includes
     change before the merge.
 18. **Done:** a TCI regression test with real clients, for #8213 (§10.31): WSJT-X 3.0.0, MSHV 2.76.2
@@ -2463,10 +2490,9 @@ changes, and it is not evidence for or against a build change.
    - `system-libs-canary.yml` gets `-DENABLE_RADE_V2=OFF` and nothing else. Approved. Without it the
      job would build vendored V2.
    - `codeql.yml` on `main` builds `rade_demod_wav` by name, a V1 tool that no longer exists. The branch
-     drops that target and lists the two V2 offline tools instead. **Not yet approved:**
-     the ruling asks for a separate OK for any other workflow change. CodeQL does not run on PRs, so
-     the PR's own checks would not show the breakage.
-   - **Left alone, for the same reason:** `system-libs-canary.yml` still passes `-DENABLE_RADE=OFF`, which
+     drops that target and lists the two V2 offline tools instead. Approved on #8112 on 2026-12-29. CodeQL
+     does not run on PRs, so the PR's own checks would not show the breakage.
+   - **Left alone, because any other workflow change needs its own OK:** `system-libs-canary.yml` still passes `-DENABLE_RADE=OFF`, which
      now does nothing, and a comment in `sanitizers.yml` names the Opus recipe's old path. Neither
      breaks a job.
 6. **Before it leaves draft:** the items owed in §13.
@@ -2558,8 +2584,10 @@ Numbered as cited from the code; closed questions keep their numbers.
    why, and takes over when the first disconnects (§9.7, measured in §10.28). The RFC said that
    connecting never takes `RAD2` from another client, and that a refused registration is retried.
    Measured, both were wrong: the shared name did take it, and the radio does not refuse a name in
-   use. The ruling left a control to take `RAD2` over until this test; none has been built.
-7. **FreeDV Reporter.** Closed: the implementation PR reports `RAD2`, since V2 replaces V1 (§9.3).
+   use. Accepted on #8112 on 2026-12-29, without a control to take `RAD2` over: disconnecting the first
+   client is enough.
+7. **FreeDV Reporter.** Closed: the implementation PR reports `RAD2`, since V2 replaces V1 (§9.3). Reporting
+   on sync, with an empty callsign until one decodes, was accepted on #8112 on 2026-12-29.
 8. **DAX and TCI on a `RAD2` slice.** The RFC ruling wants this measured before the PR leaves draft, with
    the result in the user guide.
    - **Receive: measured with test tones.** The radio's DAX stream carries the audio returned to the

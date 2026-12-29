@@ -156,6 +156,7 @@ If the status bar says **RAD2 isn't receiving**, see the section above. Otherwis
 
 1. Check that the other station uses RADE V2. RADE V1 (FreeDV GUI 2.x and older AetherSDR versions) can't be decoded.
 2. Check the frequency. RAD2 uses upper sideband, also on the low bands.
+3. If the signal is strong but the sync dot stays gray, one of the two radios may be slightly off frequency. RAD2 can only sync to a signal within about 30 Hz. Check your radio's frequency calibration, then tune in 10 Hz steps until the dot turns green.
 
 ### The other station receives no callsign
 
