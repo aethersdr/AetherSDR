@@ -212,6 +212,7 @@ void feedbackRequest()
     model.setConfig(c);
     model.setPresent(true);
     model.setConnectedRadio({QStringLiteral("hl2"), QStringLiteral("R1"), QStringLiteral("HL2")});
+    model.bindToConnectedRadio();
     QVariantMap r = model.feedbackMeasureRequest();
     report("request: off until the operator turns measuring on",
            !r.value(QStringLiteral("on")).toBool() && !r.contains(QStringLiteral("att"))
@@ -243,6 +244,7 @@ void measuredCalibration()
     PassiveAmpModel model;
     model.setConfig(referenceConfig());
     model.setPresent(true);
+    tieToHl2(model);
     model.setTxFrequencyMhz(7.1);
     model.setRadioForward(4.0, 1.2, true);
     model.setMeasuredOutput(70.0, false);
@@ -266,6 +268,7 @@ void meterFeedsModel()
     PassiveAmpModel model;
     model.setConfig(referenceConfig());
     model.setPresent(true);
+    tieToHl2(model);
     model.setTxFrequencyMhz(7.1);
     model.setRadioForward(4.0, 1.2, true);
     QObject::connect(&meters, &MeterModel::externalOutputMeasured, &model,
@@ -305,6 +308,7 @@ void modelLearnsGain()
         c.defaultGain.source = source;
         model.setConfig(c);
         model.setPresent(true);
+        tieToHl2(model);
         model.setTxFrequencyMhz(7.1);
     };
     // 4 W in, 13 dB: 79.6 W out.
