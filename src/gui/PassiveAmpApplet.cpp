@@ -136,13 +136,11 @@ void PassiveAmpApplet::refresh()
 
     const QString gainSource = passiveAmpGainSourceText(e.gain);
     if (e.available) {
-        setLabelText(m_outputLabel, e.measured ? tr("Output %1 W").arg(e.watts, 0, 'f', 0)
-                                               : tr("Estimated output %1 W").arg(e.watts, 0, 'f', 0));
-        setLabelDetail(m_outputLabel, e.measured
-            ? tr("Measured at the amplifier output.")
-            : tr("Calculated from the radio's forward power and the gain on %1 "
-                 "(%2 dB; gain source: %3).")
-                  .arg(m_model->band()).arg(e.gain.db, 0, 'f', 1).arg(gainSource));
+        setLabelText(m_outputLabel, tr("Estimated output %1 W").arg(e.watts, 0, 'f', 0));
+        setLabelDetail(m_outputLabel,
+            tr("Calculated from the radio's forward power and the gain on %1 "
+               "(%2 dB; gain source: %3).")
+                .arg(m_model->band()).arg(e.gain.db, 0, 'f', 1).arg(gainSource));
     } else {
         setLabelText(m_outputLabel, tr("No output reading: %1").arg(e.unavailableReason));
         setLabelDetail(m_outputLabel, QString());

@@ -125,7 +125,7 @@ public slots:
     // amplifier's, see passiveAmpArcWatts) and red from that power.
     void setPowerScale(int maxWatts, bool hasAmplifier, int fittedRedStartWatts = 0);
 
-    // Marks TX power as estimated or measured for an amplifier with no data
+    // Marks TX power as estimated for an amplifier with no data
     // link. The radio's SWR is then the amplifier input's and is not shown.
     void setTxPowerQualifier(AetherSDR::TxPowerQualifier qualifier);
     TxPowerQualifier txPowerQualifier() const { return m_txQualifier; }

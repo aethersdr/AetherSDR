@@ -279,7 +279,6 @@ bool PassiveAmpConfig::operator==(const PassiveAmpConfig& o) const
 PassiveAmpEstimate estimatePassiveAmpOutput(const PassiveAmpConfig& config,
                                             const QString& band,
                                             double radioForwardWatts,
-                                            std::optional<double> measuredWatts,
                                             std::optional<double> peakDriveWatts)
 {
     PassiveAmpEstimate e;
@@ -314,12 +313,6 @@ PassiveAmpEstimate estimatePassiveAmpOutput(const PassiveAmpConfig& config,
         return e;
     }
     e.available = true;
-    if (measuredWatts && std::isfinite(*measuredWatts) && *measuredWatts >= 0.0) {
-        e.measured = true;
-        e.watts = *measuredWatts;
-        e.overNominal = e.watts > config.nominalForBand(band);
-        return e;
-    }
     const double linearGain = std::pow(10.0, e.gain.db / 10.0);
     const double uncapped = drive * linearGain;
     e.saturated = flagDrive * linearGain > config.maxOutputWatts;
@@ -620,35 +613,6 @@ void PassiveAmpModel::setRadioForwardInstant(double watts)
     }
 }
 
-void PassiveAmpModel::setMeasuredOutput(double watts)
-{
-    if (!std::isfinite(watts) || watts < 0.0) {
-        return;
-    }
-    m_measuredWatts = watts;
-    m_measuredStamp.start();
-    emit estimateChanged();
-}
-
-void PassiveAmpModel::clearMeasuredOutput()
-{
-    if (!m_measuredWatts) {
-        return;
-    }
-    m_measuredWatts.reset();
-    m_measuredStamp.invalidate();
-    emit estimateChanged();
-}
-
-std::optional<double> PassiveAmpModel::freshMeasurement() const
-{
-    if (m_measuredWatts && m_measuredStamp.isValid()
-        && m_measuredStamp.elapsed() <= kMeasuredFreshMs) {
-        return m_measuredWatts;
-    }
-    return std::nullopt;
-}
-
 PassiveAmpEstimate PassiveAmpModel::estimate() const
 {
     if (m_config.radio.isEmpty()) {
@@ -666,7 +630,7 @@ PassiveAmpEstimate PassiveAmpModel::estimate() const
         return e;
     }
     PassiveAmpEstimate e = estimatePassiveAmpOutput(m_config, m_band, m_radioWatts,
-                                                    freshMeasurement(), heldDrivePeakWatts());
+                                                    heldDrivePeakWatts());
     if (e.available && !m_txOutputMetered) {
         // The radio's forward power on this output is not a measurement, so
         // neither the output nor the drive flags can be derived from it.
@@ -681,8 +645,7 @@ double PassiveAmpModel::outputWattsForDrive(double radioForwardWatts) const
     if (!boundRadioConnected() || !m_txOutputMetered) {
         return 0.0;
     }
-    const PassiveAmpEstimate e = estimatePassiveAmpOutput(m_config, m_band, radioForwardWatts,
-                                                          freshMeasurement());
+    const PassiveAmpEstimate e = estimatePassiveAmpOutput(m_config, m_band, radioForwardWatts);
     return e.available ? e.watts : 0.0;
 }
 

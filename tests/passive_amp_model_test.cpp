@@ -143,8 +143,6 @@ void perBandNominal()
     report("per-band nominal: over nominal on 6 m at 88 W", six.overNominal, num(six.watts));
     const PassiveAmpEstimate forty = estimatePassiveAmpOutput(c, QStringLiteral("40m"), 3.5);
     report("per-band nominal: not over nominal on 40 m at 88 W", !forty.overNominal);
-    report("per-band nominal: over nominal with a measurement on 6 m",
-           estimatePassiveAmpOutput(c, QStringLiteral("6m"), 0.0, 85.0).overNominal);
     PassiveAmpConfig high = c;
     high.bandNominalWatts.insert(QStringLiteral("10m"), 130.0);
     report("per-band nominal: above the maximum output is invalid", !high.invalidReason().isEmpty());
@@ -155,29 +153,6 @@ void perBandNominal()
     report("model: nominal on the current band", near(model.nominalOnBand(), 80.0));
     model.setTxFrequencyMhz(7.1);
     report("model: nominal follows the band", near(model.nominalOnBand(), 100.0));
-}
-
-void measuredWins()
-{
-    const PassiveAmpConfig c = referenceConfig();
-    const PassiveAmpEstimate e = estimatePassiveAmpOutput(c, QStringLiteral("40m"), 4.0, 87.0);
-    report("measured output wins over the estimate", e.measured && near(e.watts, 87.0));
-    PassiveAmpConfig bypassed = c;
-    bypassed.inLine = false;
-    report("measured output does not revive a bypassed amplifier",
-           !estimatePassiveAmpOutput(bypassed, QStringLiteral("40m"), 4.0, 87.0).available);
-
-    PassiveAmpModel model;
-    model.setConfig(c);
-    model.setPresent(true);
-    tieToHl2(model);
-    model.setTxFrequencyMhz(7.1);
-    model.setRadioForward(4.0, 1.2, true);
-    report("model: estimate before a measurement", !model.estimate().measured);
-    model.setMeasuredOutput(90.0);
-    report("model: fresh measurement wins", model.estimate().measured && near(model.estimate().watts, 90.0));
-    model.clearMeasuredOutput();
-    report("model: cleared measurement falls back to the estimate", !model.estimate().measured);
 }
 
 void validity()
@@ -508,9 +483,6 @@ void rawDriveOutput()
            && near(model.estimate().watts, std::pow(10.0, 1.4), 1e-6),
            num(model.outputWattsForDrive(4.0)));
     report("raw: capped at the maximum output", near(model.outputWattsForDrive(10.0), 125.0));
-    model.setMeasuredOutput(88.0);
-    report("raw: a fresh measurement still wins", near(model.outputWattsForDrive(4.0), 88.0));
-    model.clearMeasuredOutput();
     model.setInLine(false);
     report("raw: bypassed gives 0", model.outputWattsForDrive(4.0) == 0.0);
 }
@@ -675,7 +647,6 @@ int main(int argc, char** argv)
     bypassAndCoverage();
     perBandOverride();
     perBandNominal();
-    measuredWins();
     validity();
     noGainEntered();
     unmeteredOutput();

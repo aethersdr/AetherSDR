@@ -7181,8 +7181,7 @@ void MainWindow::updatePassiveAmpMeterQualifier()
     }
     TxPowerQualifier qualifier = TxPowerQualifier::None;
     if (sharedTxMeterSelection().source == SharedTxMeterSource::PassiveAmplifier) {
-        qualifier = m_passiveAmpModel.estimate().measured ? TxPowerQualifier::Measured
-                                                          : TxPowerQualifier::Estimated;
+        qualifier = TxPowerQualifier::Estimated;
     }
     m_appletPanel->setMeterTxPowerQualifier(qualifier);
 }

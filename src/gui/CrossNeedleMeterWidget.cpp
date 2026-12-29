@@ -191,14 +191,11 @@ void CrossNeedleMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier) {
     m_txQualifier = qualifier;
     m_cacheValid = false;  // the face carries the estimate mark
     setProperty("txPowerQualifier",
-                qualifier == TxPowerQualifier::Estimated ? QStringLiteral("estimated")
-                : qualifier == TxPowerQualifier::Measured ? QStringLiteral("measured") : QString());
+                qualifier == TxPowerQualifier::Estimated ? QStringLiteral("estimated") : QString());
     const QString detail = qualifier == TxPowerQualifier::None ? QString()
-        : tr("Forward power is %1. Reflected power and SWR are not shown: the radio "
-             "measures SWR at the amplifier input, not at the antenna.")
-              .arg(qualifier == TxPowerQualifier::Estimated
-                       ? tr("calculated from the amplifier's gain, not measured")
-                       : tr("measured at the amplifier output"));
+        : tr("Forward power is calculated from the amplifier's gain, not measured. "
+             "Reflected power and SWR are not shown: the radio measures SWR at the "
+             "amplifier input, not at the antenna.");
     setToolTip(detail);
     setAccessibleDescription(detail.isEmpty() ? m_unqualifiedDescription : detail);
     if (qualifier != TxPowerQualifier::None) {
@@ -227,9 +224,8 @@ QString CrossNeedleMeterWidget::accessibleValueText() const {
         return tr("Receive, forward and reflected needles parked at zero");
     }
     if (m_txQualifier != TxPowerQualifier::None) {
-        return tr("Transmit, %1 amplifier output %2 watts, reflected power and SWR not "
-                  "shown, range %3 watts forward full scale")
-            .arg(m_txQualifier == TxPowerQualifier::Estimated ? tr("estimated") : tr("measured"))
+        return tr("Transmit, estimated amplifier output %1 watts, reflected power and SWR "
+                  "not shown, range %2 watts forward full scale")
             .arg(m_forwardWatts, 0, 'f', 1)
             .arg(CrossNeedleMeterGeometry::formatWatts(
                 m_geometry.forwardFullScaleWatts(m_rangeMultiplier)));

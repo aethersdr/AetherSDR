@@ -442,12 +442,6 @@ void applet()
     model.setTxOutputMetering(true, QString());
     report("applet: back on a metered output the estimate returns",
            output->text().startsWith(QStringLiteral("Estimated output")), output->text().toStdString());
-
-    model.setMeasuredOutput(88.0);
-    report("applet: a fresh measurement reads plain, measured in the tooltip",
-           output->text() == QStringLiteral("Output 88 W")
-           && output->toolTip().startsWith(QStringLiteral("Measured"))
-           && output->accessibleDescription() == output->toolTip(), output->text().toStdString());
 }
 
 // Bounding box of the pixels that differ; empty when the images match.
@@ -748,9 +742,6 @@ void meters()
                std::to_string(wide.txValueTextForTest().font.pixelSize()) + " of "
                    + std::to_string(widePlain));
     }
-    sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
-    report("S-meter: a measured reading paints exactly as a plain one",
-           sMeter.grab().toImage() == plain);
     sMeter.setTxPowerQualifier(TxPowerQualifier::None);
     report("S-meter: clearing the qualifier paints exactly as before",
            sMeter.grab().toImage() == plain);
@@ -798,9 +789,6 @@ void meters()
            restNeedleGone >= restNeedleControl - 1, std::to_string(restNeedleGone));
     sMeter.setTxMeters(100.0f, 1.3f);
     sMeter.setTxMode(QStringLiteral("Power"));
-    sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
-    report("S-meter: power marked as measured",
-           sMeter.accessibleValueText().contains(QStringLiteral("measured amplifier output")));
     sMeter.setTxPowerQualifier(TxPowerQualifier::None);
     report("S-meter: mark cleared with the source",
            sMeter.accessibleValueText() == QStringLiteral("Transmit power, 100 watts")
@@ -866,15 +854,13 @@ void meters()
     // The reflected needle is at rest before each 1:1 grab, so a settling needle cannot pass.
     cross.setTxPowerQualifier(TxPowerQualifier::None);
     const QImage crossPlain = crossFace(1.0f);
-    cross.setTxPowerQualifier(TxPowerQualifier::Measured);
-    const QImage crossMeasured = crossFace(1.0f);
     cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
     const QImage crossEstimated = crossFace(1.0f);
     cross.setTxPowerQualifier(TxPowerQualifier::None);
     const QImage crossPlainHigh = crossFace(3.0f);
     cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
-    // Measured and estimated both show no reflected power; only the mark differs.
-    const QRect crossMark = differingPixels(crossMeasured, crossEstimated);
+    const CrossNeedleMeterWidget::PaintedTextForTest crossUnit = cross.forwardUnitTextForTest();
+    const QRect crossMark = markPixels(crossPlain, crossEstimated, crossUnit.box);
     report("cross-needle: an estimate is marked on the face", !crossMark.isEmpty());
     report("cross-needle: the estimate differs from a 1:1 plain face outside the mark",
            differingOutside(crossPlain, crossEstimated, crossMark) > 0);
@@ -899,8 +885,7 @@ void meters()
            !differingPixels(crossPlain.copy(labelPixels), crossEstimated.copy(labelPixels)).isEmpty(),
            rectText(labelPixels));
     std::string crossMarkDetail;
-    const CrossNeedleMeterWidget::PaintedTextForTest crossUnit = cross.forwardUnitTextForTest();
-    const bool crossMarkPlaced = labelBeforeText(crossMark, crossUnit, crossUnit.scale, crossMeasured,
+    const bool crossMarkPlaced = labelBeforeText(crossMark, crossUnit, crossUnit.scale, crossPlain,
                                                  crossEstimated, &crossMarkDetail);
     report("cross-needle: an EST label as tall as the unit, before the forward unit", crossMarkPlaced,
            crossMarkDetail);
@@ -914,14 +899,14 @@ void meters()
               std::pair{CrossNeedleMeterWidget::FaceTheme::DarkRoomUplight, "DarkRoomUplight"},
               std::pair{CrossNeedleMeterWidget::FaceTheme::GraphiteDark, "GraphiteDark"}}) {
             docked.setFaceTheme(theme);
-            docked.setTxPowerQualifier(TxPowerQualifier::Measured);
-            const QImage themeMeasured = docked.grab().toImage();
+            docked.setTxPowerQualifier(TxPowerQualifier::None);
+            const QImage themePlain = docked.grab().toImage();
             docked.setTxPowerQualifier(TxPowerQualifier::Estimated);
             const QImage themeEstimated = docked.grab().toImage();
             const CrossNeedleMeterWidget::PaintedTextForTest unit = docked.forwardUnitTextForTest();
             std::string detail;
-            const bool placed = labelBeforeText(differingPixels(themeMeasured, themeEstimated), unit,
-                                                unit.scale, themeMeasured, themeEstimated, &detail);
+            const bool placed = labelBeforeText(markPixels(themePlain, themeEstimated, unit.box), unit,
+                                                unit.scale, themePlain, themeEstimated, &detail);
             report((std::string("cross-needle, docked, ") + name + ": the EST label reads").c_str(),
                    placed, detail);
         }
@@ -935,7 +920,7 @@ void meters()
     report("cross-needle: clearing restores the meter's own description",
            cross.accessibleDescription() == crossDescription,
            cross.accessibleDescription().toStdString());
-    cross.setTxPowerQualifier(TxPowerQualifier::Measured);
+    cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
     cross.setTxPowerQualifier(TxPowerQualifier::None);
     report("cross-needle: restored again after a second mark",
            cross.accessibleDescription() == crossDescription);

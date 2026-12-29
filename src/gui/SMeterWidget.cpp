@@ -178,9 +178,6 @@ QString SMeterWidget::accessibleTxText(TxMode mode) const
         if (m_txQualifier == TxPowerQualifier::Estimated) {
             return tr("Transmit power, estimated amplifier output, %1 watts").arg(m_txPower, 0, 'f', 0);
         }
-        if (m_txQualifier == TxPowerQualifier::Measured) {
-            return tr("Transmit power, measured amplifier output, %1 watts").arg(m_txPower, 0, 'f', 0);
-        }
         return tr("Transmit power, %1 watts").arg(m_txPower, 0, 'f', 0);
     case TxMode::SWR:
         if (!txSwrShown()) {
