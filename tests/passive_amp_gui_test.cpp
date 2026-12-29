@@ -444,7 +444,7 @@ void applet()
     report("applet: back on a metered output the estimate returns",
            output->text().startsWith(QStringLiteral("Estimated output")), output->text().toStdString());
 
-    model.setMeasuredOutput(88.0);
+    model.setMeasuredOutput(88.0, true);
     report("applet: a fresh measurement reads plain, measured in the tooltip",
            output->text() == QStringLiteral("Output 88 W")
            && output->toolTip().startsWith(QStringLiteral("Measured"))
@@ -452,10 +452,12 @@ void applet()
     report("applet: a calibrated measurement does not say uncalibrated",
            !output->toolTip().contains(QStringLiteral("uncalibrated")));
     model.setMeasuredOutput(87.0, false);
-    report("applet: an uncalibrated measurement says so",
-           output->text() == QStringLiteral("Output 87 W")
-           && output->toolTip().contains(QStringLiteral("uncalibrated"))
-           && output->accessibleDescription() == output->toolTip());
+    report("applet: an uncalibrated measurement leaves the estimate primary, reading in the detail",
+           output->text().startsWith(QStringLiteral("Estimated output"))
+           && output->toolTip().startsWith(QStringLiteral("Calculated"))
+           && output->toolTip().contains(QStringLiteral("uncalibrated measurement"))
+           && output->toolTip().contains(QStringLiteral("87 W"))
+           && output->accessibleDescription() == output->toolTip(), output->text().toStdString());
 }
 
 // Bounding box of the pixels that differ; empty when the images match.
@@ -734,20 +736,6 @@ void meters()
     sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
     report("S-meter: power marked as measured",
            sMeter.accessibleValueText().contains(QStringLiteral("measured amplifier output")));
-    report("S-meter: a calibrated measurement does not say uncalibrated",
-           !sMeter.toolTip().contains(QStringLiteral("uncalibrated")));
-    sMeter.setTxPowerQualifier(TxPowerQualifier::MeasuredUncalibrated);
-    report("S-meter: an uncalibrated measurement says so in value, tooltip and description",
-           sMeter.accessibleValueText().contains(QStringLiteral("uncalibrated"))
-           && sMeter.toolTip().contains(QStringLiteral("uncalibrated"))
-           && sMeter.toolTip().contains(QStringLiteral("sampler coupling"))
-           && sMeter.accessibleDescription() == sMeter.toolTip());
-    {
-        const QImage measuredUncal = sMeter.grab().toImage();
-        sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
-        report("S-meter: no estimate mark on an uncalibrated measurement",
-               sMeter.grab().toImage() == measuredUncal);
-    }
     sMeter.setTxPowerQualifier(TxPowerQualifier::None);
     report("S-meter: mark cleared with the source",
            sMeter.accessibleValueText() == QStringLiteral("Transmit power, 100 watts")
@@ -787,12 +775,6 @@ void meters()
     const QImage crossPlain = crossFace(1.0f);
     cross.setTxPowerQualifier(TxPowerQualifier::Measured);
     const QImage crossMeasured = crossFace(1.0f);
-    cross.setTxPowerQualifier(TxPowerQualifier::MeasuredUncalibrated);
-    report("cross-needle: an uncalibrated measurement paints as a measured one, says so",
-           crossFace(1.0f) == crossMeasured
-           && cross.accessibleValueText().contains(QStringLiteral("uncalibrated"))
-           && cross.toolTip().contains(QStringLiteral("uncalibrated"))
-           && cross.accessibleDescription() == cross.toolTip());
     cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
     const QImage crossEstimated = crossFace(1.0f);
     cross.setTxPowerQualifier(TxPowerQualifier::None);

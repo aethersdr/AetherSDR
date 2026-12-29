@@ -7181,10 +7181,7 @@ void MainWindow::updatePassiveAmpMeterQualifier()
     }
     TxPowerQualifier qualifier = TxPowerQualifier::None;
     if (sharedTxMeterSelection().source == SharedTxMeterSource::PassiveAmplifier) {
-        const PassiveAmpEstimate e = m_passiveAmpModel.estimate();
-        qualifier = !e.measured ? TxPowerQualifier::Estimated
-            : e.measuredCalibrated ? TxPowerQualifier::Measured
-                                   : TxPowerQualifier::MeasuredUncalibrated;
+        qualifier = passiveAmpTxPowerQualifier(m_passiveAmpModel.estimate().measured);
     }
     m_appletPanel->setMeterTxPowerQualifier(qualifier);
 }
@@ -9719,9 +9716,7 @@ void MainWindow::wirePassiveAmpFeedback(IRadioBackend* backend)
             [this] { sendPassiveAmpFeedbackRequest(true); }));
     }
     m_passiveAmpModel.setFeedbackMeasure(state);
-    if (m_passiveAmpModel.estimate().measured) {
-        m_passiveAmpModel.clearMeasuredOutput();
-    }
+    m_passiveAmpModel.clearMeasuredOutput();
     sendPassiveAmpFeedbackRequest(true);
 }
 

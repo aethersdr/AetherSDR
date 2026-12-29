@@ -180,10 +180,6 @@ QString SMeterWidget::accessibleTxText(TxMode mode) const
         if (m_txQualifier == TxPowerQualifier::Measured) {
             return tr("Transmit power, measured amplifier output, %1 watts").arg(m_txPower, 0, 'f', 0);
         }
-        if (m_txQualifier == TxPowerQualifier::MeasuredUncalibrated) {
-            return tr("Transmit power, measured amplifier output, uncalibrated, %1 watts")
-                .arg(m_txPower, 0, 'f', 0);
-        }
         return tr("Transmit power, %1 watts").arg(m_txPower, 0, 'f', 0);
     case TxMode::SWR:
         if (!txSwrShown()) {
@@ -1686,22 +1682,16 @@ void SMeterWidget::setTxPowerQualifier(TxPowerQualifier qualifier)
     }
     m_txQualifier = qualifier;
     const char* key = qualifier == TxPowerQualifier::Estimated ? "estimated"
-        : qualifier == TxPowerQualifier::Measured ? "measured"
-        : qualifier == TxPowerQualifier::MeasuredUncalibrated ? "measured-uncalibrated" : "";
+        : qualifier == TxPowerQualifier::Measured ? "measured" : "";
     setProperty("txPowerQualifier", QString::fromLatin1(key));
     const QString detail = qualifier == TxPowerQualifier::None ? QString()
         : qualifier == TxPowerQualifier::Estimated
             ? tr("Transmit power is calculated from the amplifier's gain, not measured. "
                  "No SWR is shown: the radio measures it at the amplifier input, "
                  "not at the antenna.")
-            : qualifier == TxPowerQualifier::Measured
-            ? tr("Transmit power is measured at the amplifier output. "
+            : tr("Transmit power is measured at the amplifier output. "
                  "No SWR is shown: the radio measures it at the amplifier input, "
-                 "not at the antenna.")
-            : tr("Transmit power is measured at the amplifier output, uncalibrated: enter "
-                 "the feedback port loss and the sampler coupling in the amplifier's "
-                 "settings. No SWR is shown: the radio measures it at the amplifier "
-                 "input, not at the antenna.");
+                 "not at the antenna.");
     setToolTip(detail);
     setAccessibleDescription(detail.isEmpty() ? m_unqualifiedDescription : detail);
     updateNeedleTarget();
