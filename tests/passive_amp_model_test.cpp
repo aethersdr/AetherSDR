@@ -15,6 +15,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QSignalSpy>
+#include <QStringList>
 
 #include <cmath>
 #include <cstdio>
@@ -634,6 +635,46 @@ void meterSource()
     PeripheralSettings::removeDevice(QLatin1String(PassiveAmpModel::kSettingsGroup));
 }
 
+QStringList g_warnings;
+
+void recordWarning(QtMsgType type, const QMessageLogContext& context, const QString& message)
+{
+    if (type == QtWarningMsg && QLatin1String(context.category) == QLatin1String("aether.passiveamp")) {
+        g_warnings << message;
+    }
+}
+
+// A write the store refuses is reported, and the stored settings are unchanged.
+void refusedWrite()
+{
+    const QString group = QLatin1String(PassiveAmpModel::kSettingsGroup);
+    PeripheralSettings::removeDevice(group);
+    PassiveAmpModel model;
+    model.setConfig(referenceConfig());
+    const QJsonObject before = PeripheralSettings::deviceObject(group);
+    report("refused write: the store takes a normal write (control)",
+           PeripheralSettings::setDeviceObject(group, before) && !before.isEmpty());
+
+    g_warnings.clear();
+    const QtMessageHandler previous = qInstallMessageHandler(recordWarning);
+    qApp->setProperty("AetherSettingsResetInProgress", true);
+    PassiveAmpConfig changed = referenceConfig();
+    changed.name = QStringLiteral("Refused");
+    const bool took = PeripheralSettings::setDeviceObject(group, changed.toJson());
+    model.setConfig(changed);
+    qApp->setProperty("AetherSettingsResetInProgress", false);
+    qInstallMessageHandler(previous);
+
+    report("refused write: setDeviceObject says the store refused it", !took);
+    report("refused write: the model logs a warning under its category", g_warnings.size() == 1,
+           std::to_string(g_warnings.size()));
+    report("refused write: the stored settings are unchanged",
+           PeripheralSettings::deviceObject(group) == before);
+    report("refused write: the model keeps the change for this session",
+           model.config().name == QStringLiteral("Refused"));
+    PeripheralSettings::removeDevice(group);
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -658,6 +699,7 @@ int main(int argc, char** argv)
     drivePeakHold();
     rawDriveOutput();
     radioBinding();
+    refusedWrite();
     radioBindingMigration();
 
     std::printf("\n%s (%d failed)\n", g_failed == 0 ? "ALL PASSED" : "FAILED", g_failed);
