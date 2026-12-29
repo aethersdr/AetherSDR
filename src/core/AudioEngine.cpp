@@ -2,6 +2,7 @@
 #include "TxChainLatency.h"
 #include "RxChainRunner.h"
 #include "RxClientEffects.h"
+#include <QScopeGuard>
 #include <QSignalBlocker>
 #include "core/backends/RadioCapabilities.h"
 #include "AppSettings.h"
@@ -4171,6 +4172,9 @@ bool AudioEngine::openRxSink(int producerRate)
 
 void AudioEngine::setRxOutputOpen(bool open)
 {
+    if (m_rxSinkReopening) {
+        return;
+    }
     if (m_rxOutputOpen.exchange(open) != open) {
         emit rxOutputOpenChanged(open);
     }
@@ -4439,6 +4443,13 @@ void AudioEngine::applyPendingRxSinkRate()
     // Only the speaker changes format. Dedicated CW/Quindar sinks and their
     // timers remain live; setRxDeviceRate expires old device-domain queues.
     const int previousRate = m_rxSinkProducerRate;
+    // Listeners see the outcome, not the close inside the reopen: C-QUAM would
+    // otherwise unmute the radio and mute it again.
+    m_rxSinkReopening = true;
+    const auto report = qScopeGuard([this] {
+        m_rxSinkReopening = false;
+        setRxOutputOpen(m_rxSinkProducerRate != 0);
+    });
     closeRxSink();
     if (openRxSink(pending->producerRate)) {
         return;
