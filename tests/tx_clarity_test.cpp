@@ -562,53 +562,74 @@ double largestStep(const std::vector<float>& x, std::size_t from, std::size_t to
     return step;
 }
 
+// Off, on, other weights, off again, at 0, 24000, 48000 and 72000. At amount 0
+// a tone passes at its own level, so what the switches do to it stands out.
+std::vector<float> runSwitches(ClientClarity& s, std::vector<float> x)
+{
+    s.loadWeights(makeWeights({192, 64, 24, 32, 1, 3, 0}), QStringLiteral("a"));
+    s.setAmount(0.0f);
+    s.setOutputDb(0.0f);
+    s.prepare(kRate);
+    for (std::size_t at = 0; at < x.size(); at += 480) {
+        if (at == 24000) {
+            s.setEnabled(true);
+        } else if (at == 48000) {
+            s.loadWeights(makeWeights({256, 64, 32, 16, 1, 2, 0}), QStringLiteral("b"));
+        } else if (at == 72000) {
+            s.setEnabled(false);
+        }
+        s.process(x.data() + at, 480, 1);
+    }
+    return x;
+}
+
+std::vector<float> steadyTone(double hz)
+{
+    std::vector<float> x(96000);
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        x[i] = static_cast<float>(0.5 * std::cos(2.0 * kPi * hz * static_cast<double>(i) / kRate));
+    }
+    return x;
+}
+
 void testSwitching()
 {
-    // A steady tone at amount 0 passes at its own level, so any step beyond the
-    // tone's own is a click.
-    const QByteArray a = makeWeights({192, 64, 24, 32, 1, 3, 0});
-    const QByteArray b = makeWeights({256, 64, 32, 16, 1, 2, 0});
-    std::vector<float> tone(96000);
-    for (std::size_t i = 0; i < tone.size(); ++i) {
-        tone[i] = static_cast<float>(0.5 * std::sin(2.0 * kPi * 1000.0 * i / kRate));
-    }
-    const double natural = largestStep(tone, 0, tone.size());
     const int before = ClientClarity::liveEngineCount();
     {
+        // 1000 Hz crests at every switch and comes out of the stage inverted
+        // (56.5 cycles late), so a cut between the two is as large as it gets.
         ClientClarity s;
-        s.loadWeights(a, QStringLiteral("a"));
-        s.setAmount(0.0f);
-        s.setOutputDb(0.0f);
-        s.prepare(kRate);
-        std::vector<float> x = tone;
-        for (std::size_t at = 0; at < x.size(); at += 480) {
-            if (at == 24000) {
-                s.setEnabled(true);
-            }
-            if (at == 48000) {
-                s.loadWeights(b, QStringLiteral("b"));
-            }
-            if (at == 72000) {
-                s.setEnabled(false);
-            }
-            s.process(x.data() + at, 480, 1);
-        }
-        const bool dryBefore = std::equal(x.begin(), x.begin() + 24000, tone.begin());
-        const bool dryAfter = std::equal(x.begin() + 72480, x.end(), tone.begin() + 72480);
-        report("off, it returns the audio untouched and undelayed", dryBefore && dryAfter);
-        report("enabling mid-stream does not click",
-               largestStep(x, 24000, 48000) < 1.1 * natural,
-               fmt("step %.4f, tone %.4f", largestStep(x, 24000, 48000), natural));
-        report("new weights do not click", largestStep(x, 48000, 72000) < 1.1 * natural,
-               fmt("step %.4f", largestStep(x, 48000, 72000)));
-        report("disabling does not click", largestStep(x, 72000, 73000) < 1.1 * natural,
-               fmt("step %.4f", largestStep(x, 72000, 73000)));
+        const std::vector<float> tone = steadyTone(1000.0);
+        const std::vector<float> x = runSwitches(s, tone);
+        const double natural = largestStep(tone, 0, tone.size());
+        report("off, it returns the audio untouched and undelayed",
+               std::equal(x.begin(), x.begin() + 24000, tone.begin())
+                   && std::equal(x.begin() + 72480, x.end(), tone.begin() + 72480));
+        const auto quiet = [&](const char* name, std::size_t from) {
+            const double step = largestStep(x, from, from + 24000);
+            report(name, step < 1.1 * natural, fmt("step %.4f, tone %.4f", step, natural));
+        };
+        quiet("enabling mid-stream does not click", 24000);
+        quiet("new weights do not click", 48000);
+        quiet("disabling does not click", 72000);
         report("the reported delay follows the new weights",
-               s.latencyFrames() == makeStage(b)->latencyFrames());
+               s.latencyFrames() == makeStage(makeWeights({256, 64, 32, 16, 1, 2, 0}))->latencyFrames());
         s.collectRetiredEngines();
         report("the replaced engine is freed", ClientClarity::liveEngineCount() == before + 1);
     }
     report("no engine outlives its stage", ClientClarity::liveEngineCount() == before);
+
+    // 57 cycles in the first delay and 60 in the second: the crossfades add in
+    // phase, so any dip is a gap.
+    ClientClarity s;
+    const std::vector<float> x = runSwitches(s, steadyTone(57.0 * kRate / 2712.0));
+    double quietest = 1.0;
+    for (std::size_t at = 0; at + 48 <= x.size(); at += 48) {
+        quietest = std::min(quietest, peakOf({x.begin() + static_cast<std::ptrdiff_t>(at),
+                                              x.begin() + static_cast<std::ptrdiff_t>(at + 48)}));
+    }
+    report("none of the switches leaves a gap", quietest > 0.45,
+           fmt("quietest millisecond %.3f of %.3f", quietest, 0.5));
 }
 
 void testAllocations()
@@ -652,13 +673,18 @@ void testWeightFiles()
     for (const auto& [field, value] :
          {std::pair{0, 2u}, std::pair{1, 16000u}, std::pair{2, 100u}, std::pair{3, 0u},
           std::pair{4, 0xFFFFFFFFu}, std::pair{5, 13u}, std::pair{6, 99u}, std::pair{7, 0u},
-          std::pair{9, 80u}}) {
+          std::pair{9, 0u}}) {
         bad = good;
         putU32(bad, field, value);
         seal(bad);
         report("field " + std::to_string(field) + " = " + std::to_string(value) + " is refused",
                refused(bad));
     }
+    bad = good;
+    putU32(bad, 9, 80);  // 80 + 82 taps fill the same space as 81 + 81
+    putU32(bad, 10, 82);
+    seal(bad);
+    report("filters without a center tap are refused", refused(bad));
     bad = good;
     qToLittleEndian<quint32>(0x7FC00000u, bad.data() + bad.size() - 4);
     seal(bad);
