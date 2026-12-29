@@ -739,7 +739,7 @@
         }
       ],
       "caption": "Mini-Pan Settings, opened from the gear in the applet's title bar.",
-      "alt": "Mini-Pan Settings window with three groups. View: span buttons ±3 kHz, ±5 kHz (selected) and ±10 kHz, with Heat Map and Grid ticked. Averaging and smoothing: sliders for FFT AVG (Off, with a Wt Avg check box), FFT FPS (60), FFT Smooth (Off) and De-comb Hz (Off). Trace and scale: FFT Line (1.0) and FFT Fill (70), each with a color button, Peak Hold (10 dB/s, dimmed because it is off), Max Scale in dBm with Fixed off, and FFT Floor (75), dimmed because Auto is off. A Reset to Defaults button is at the bottom right."
+      "alt": "Mini-Pan Settings window with three groups. View: span buttons ±3 kHz, ±5 kHz (selected) and ±10 kHz, with Heat Map and Grid ticked. Averaging and smoothing: sliders for FFT AVG (Off, with a Wt Avg check box), FFT FPS (60), FFT Smooth (Off) and De-comb Hz (Off). Trace and scale: FFT Line (1.0) and FFT Fill (70), each with a color button, Peak Hold with a color button and On unticked (10 dB/s, dimmed because it is off), Max Scale in dBm with Fixed off, and FFT Floor (75), dimmed because Auto is off. A Reset to Defaults button is at the bottom right."
     },
     {
       "id": "radio-vitals",

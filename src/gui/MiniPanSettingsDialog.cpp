@@ -29,6 +29,8 @@ namespace AetherSDR {
 
 namespace {
 
+const QString kTraceToken = QStringLiteral("color.spectrum.trace");
+const QString kPeakToken = QStringLiteral("color.spectrum.peakHold");
 constexpr int kSwatchPx = 14;
 
 QString offOr(int v, const QString& text)
@@ -143,13 +145,13 @@ MiniPanSettingsDialog::MiniPanSettingsDialog(MiniPanApplet* applet, QWidget* par
     auto* look = new QGridLayout(lookBox);
     look->setColumnStretch(2, 1);
     m_lineColor = makeColorButton(tr("FFT line color"), QStringLiteral("miniPanLineColor"),
-                                  &Display::lineColor);
+                                  &Display::lineColor, kTraceToken);
     m_line = addRow(look, tr("FFT Line:"), QStringLiteral("miniPanLineWidth"), 0, 10,
                     tr("Trace thickness in pixels."),
                     [](int v) { return offOr(v, QString::number(v * 0.5, 'f', 1)); },
                     [](Display& d, int v) { d.lineWidth = v * 0.5f; }, m_lineColor);
     m_fillColor = makeColorButton(tr("FFT fill color"), QStringLiteral("miniPanFillColor"),
-                                  &Display::fillColor);
+                                  &Display::fillColor, kTraceToken);
     m_fill = addRow(look, tr("FFT Fill:"), QStringLiteral("miniPanFill"), 0, 100,
                     tr("Fill opacity under the trace."), number,
                     [](Display& d, int v) { d.fillPercent = v; }, m_fillColor);
@@ -158,11 +160,18 @@ MiniPanSettingsDialog::MiniPanSettingsDialog(MiniPanApplet* applet, QWidget* par
                                "it off and on again to clear the peaks."),
                             &Display::peakHold);
     m_peakHold->setAccessibleName(tr("Peak hold line"));
+    m_peakColor = makeColorButton(tr("Peak hold color"), QStringLiteral("miniPanPeakColor"),
+                                  &Display::peakColor, kPeakToken);
+    auto* peakLead = new QWidget;
+    auto* peakLeadRow = new QHBoxLayout(peakLead);
+    peakLeadRow->setContentsMargins(0, 0, 0, 0);
+    peakLeadRow->addWidget(m_peakColor);
+    peakLeadRow->addWidget(m_peakHold);
     m_peakDecay = addRow(look, tr("Peak Hold:"), QStringLiteral("miniPanPeakDecay"), 0, 60,
                          tr("How fast the peak line falls, in dB per second. At Hold it never "
                             "falls."),
                          [](int v) { return v == 0 ? tr("Hold") : tr("%1 dB/s").arg(v); },
-                         [](Display& d, int v) { d.peakDecayDbPerSec = v; }, m_peakHold);
+                         [](Display& d, int v) { d.peakDecayDbPerSec = v; }, peakLead);
     m_peakDecay->setAccessibleName(tr("Peak hold decay"));
     m_scaleMaxFixed = makeToggle(tr("Fixed"), QStringLiteral("miniPanScaleMaxFixed"),
                                  tr("Uses the Max Scale level set here. While off, the top of the "
@@ -282,13 +291,14 @@ QCheckBox* MiniPanSettingsDialog::makeToggle(const QString& label, const QString
 }
 
 QPushButton* MiniPanSettingsDialog::makeColorButton(const QString& name, const QString& id,
-                                                    QColor Display::*field)
+                                                    QColor Display::*field,
+                                                    const QString& themeToken)
 {
     auto* button = new QPushButton;
     button->setObjectName(id);
     button->setAccessibleName(name);
     button->setIconSize(QSize(kSwatchPx, kSwatchPx));
-    connect(button, &QPushButton::clicked, this, [this, name, field]() {
+    connect(button, &QPushButton::clicked, this, [this, name, field, themeToken]() {
         if (!m_applet) {
             return;
         }
@@ -296,7 +306,7 @@ QPushButton* MiniPanSettingsDialog::makeColorButton(const QString& name, const Q
         auto* picker = new QColorDialog(
             current.isValid() ? current
                               : ThemeManager::instance().color(
-                                    m_applet->scope(), QStringLiteral("color.spectrum.trace")),
+                                    m_applet->scope(), themeToken),
             this);
         picker->setAttribute(Qt::WA_DeleteOnClose);
         picker->setOption(QColorDialog::DontUseNativeDialog);
@@ -342,10 +352,9 @@ void MiniPanSettingsDialog::refresh()
         const QSignalBlocker blocker(slider);
         slider->setValue(v);
     };
-    const auto swatch = [this](QPushButton* button, const QColor& color) {
+    const auto swatch = [this](QPushButton* button, const QColor& color, const QString& themeToken) {
         const QColor shown = color.isValid() ? color
-            : ThemeManager::instance().color(m_applet->scope(),
-                                             QStringLiteral("color.spectrum.trace"));
+            : ThemeManager::instance().color(m_applet->scope(), themeToken);
         QPixmap pixmap(kSwatchPx, kSwatchPx);
         pixmap.fill(shown);
         button->setIcon(pixmap);
@@ -379,8 +388,9 @@ void MiniPanSettingsDialog::refresh()
     m_floor->setAccessibleDescription(
         d.floorAuto ? m_floor->toolTip()
                     : tr("Turn on Auto to set where the noise floor sits."));
-    swatch(m_lineColor, d.lineColor);
-    swatch(m_fillColor, d.fillColor);
+    swatch(m_lineColor, d.lineColor, kTraceToken);
+    swatch(m_fillColor, d.fillColor, kTraceToken);
+    swatch(m_peakColor, d.peakColor, kPeakToken);
     emit refreshed();
 }
 

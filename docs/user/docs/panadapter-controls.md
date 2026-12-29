@@ -184,7 +184,7 @@ It re-uses the main panadapter's data, so it uses no extra radio panadapter or s
 
 Click the gear in the applet's title bar to open **Mini-Pan Settings**. The window can stay open while you operate, and changes apply at once. These settings belong to the mini-pan alone: changing them does not affect a panadapter, and changing a panadapter's smoothing, colors or grid does not affect the mini-pan. The first time you use it, the mini-pan copies the main pan's colors, line, fill, **Heat Map** and **Grid**.
 
-<img src="/img/screens/mini-pan-settings.png" width="300" alt="Mini-Pan Settings window with three groups. View: span buttons ±3 kHz, ±5 kHz (selected) and ±10 kHz, with Heat Map and Grid ticked. Averaging and smoothing: sliders for FFT AVG (Off, with a Wt Avg check box), FFT FPS (60), FFT Smooth (Off) and De-comb Hz (Off). Trace and scale: FFT Line (1.0) and FFT Fill (70), each with a color button, Peak Hold (10 dB/s, dimmed because it is off), Max Scale in dBm with Fixed off, and FFT Floor (75), dimmed because Auto is off. A Reset to Defaults button is at the bottom right." />
+<img src="/img/screens/mini-pan-settings.png" width="300" alt="Mini-Pan Settings window with three groups. View: span buttons ±3 kHz, ±5 kHz (selected) and ±10 kHz, with Heat Map and Grid ticked. Averaging and smoothing: sliders for FFT AVG (Off, with a Wt Avg check box), FFT FPS (60), FFT Smooth (Off) and De-comb Hz (Off). Trace and scale: FFT Line (1.0) and FFT Fill (70), each with a color button, Peak Hold with a color button and On unticked (10 dB/s, dimmed because it is off), Max Scale in dBm with Fixed off, and FFT Floor (75), dimmed because Auto is off. A Reset to Defaults button is at the bottom right." />
 
 *Mini-Pan Settings, opened from the gear in the applet's title bar.*
 
@@ -198,7 +198,7 @@ Click the gear in the applet's title bar to open **Mini-Pan Settings**. The wind
 | **FFT Smooth** | Off–16 px, default Off | Smooths across frequency, in mini-pan pixels, so it does not change with the main pan's zoom. |
 | **De-comb Hz** | Off–600 Hz, default Off | As on the Display panel. |
 | **FFT Line**, **FFT Fill** | 1.0 px, 70 | Trace thickness and fill opacity, each with a color button. |
-| **Peak Hold** + **On** | Hold–60 dB/s, default 10; off | With **On** ticked, draws an amber line at the highest recent level on each frequency. The slider sets how fast it falls; at **Hold** it never falls. Turn it off and on again to clear it. |
+| **Peak Hold** + **On** | Hold–60 dB/s, default 10; off | With **On** ticked, draws a line at the highest recent level on each frequency. It is amber unless you pick another color with the color button. The slider sets how fast it falls; at **Hold** it never falls. Turn it off and on again to clear it. |
 | **Max Scale** + **Fixed** | -120 to 20 dBm; Fixed off | The signal level at the top of the mini-pan. Lower it to make weak signals taller. Moving the slider turns on **Fixed**; with it off, the top follows the main pan's dBm scale. If you set it at or below the noise floor, **FFT Floor Auto** can't hold its height. |
 | **FFT Floor** + **Auto** | 1–99, default 75; Auto off | With **Auto** on, keeps the noise floor at this height (% from top). With it off, the bottom of the mini-pan follows the main pan's dBm scale. |
 | **Reset to Defaults** | | Resets every setting in this window. |

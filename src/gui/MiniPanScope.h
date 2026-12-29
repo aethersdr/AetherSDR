@@ -27,6 +27,7 @@ public:
     void setDbmRange(float minDbm, float maxDbm);
     float maxDbm() const { return m_maxDbm; }
     void clearPeaks();
+    void setPeakColor(const QColor& color);   // invalid = the theme token
     // Total visible span in kHz (e.g. 10.0 for a ±5 kHz view).
     void setSpanKHz(double kHz);
     // VFO (carrier) frequency: the readout drawn in the top row between the
@@ -75,6 +76,7 @@ private:
     // Invalid = the theme token.
     QColor m_lineColor;
     QColor m_fillColor;
+    QColor m_peakColor;
     float  m_fillAlpha{0.70f};
     float  m_lineWidth{1.2f};
     bool   m_heatMap{false};

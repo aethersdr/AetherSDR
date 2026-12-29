@@ -38,6 +38,7 @@ public:
         int    scaleMaxDbm{-40};    // kScaleMaxLowDbm..kScaleMaxHighDbm
 
         bool   peakHold{false};
+        QColor peakColor;           // invalid = the theme's peak hold colour
         int    peakDecayDbPerSec{10}; // 0-60, 0 = peaks never fall
 
         bool operator==(const Display&) const = default;

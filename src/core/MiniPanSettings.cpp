@@ -97,6 +97,7 @@ MiniPanSettings::Display MiniPanSettings::display()
     d.lineColor = storedColor(o, "lineColor");
     d.fillPercent = clampedInt(o, "fillPercent", 0, 100, d.fillPercent);
     d.fillColor = storedColor(o, "fillColor");
+    d.peakColor = storedColor(o, "peakColor");
     d.floorAuto = o.value(QLatin1String("floorAuto")).toBool(d.floorAuto);
     d.floorPosition = clampedInt(o, "floorPosition", 1, 99, d.floorPosition);
     d.scaleMaxFixed = o.value(QLatin1String("scaleMaxFixed")).toBool(d.scaleMaxFixed);
@@ -127,6 +128,9 @@ void MiniPanSettings::setDisplay(const Display& d)
     };
     if (d.lineColor.isValid()) {
         o.insert(QStringLiteral("lineColor"), d.lineColor.name());
+    }
+    if (d.peakColor.isValid()) {
+        o.insert(QStringLiteral("peakColor"), d.peakColor.name());
     }
     if (d.fillColor.isValid()) {
         o.insert(QStringLiteral("fillColor"), d.fillColor.name());

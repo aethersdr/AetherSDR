@@ -73,6 +73,14 @@ void MiniPanScope::setDbmRange(float minDbm, float maxDbm)
     emit dbmRangeChanged();
 }
 
+void MiniPanScope::setPeakColor(const QColor& color)
+{
+    if (m_peakColor != color) {
+        m_peakColor = color;
+        update();
+    }
+}
+
 void MiniPanScope::clearPeaks()
 {
     if (m_peaks.isEmpty()) {
@@ -303,7 +311,8 @@ void MiniPanScope::paintEvent(QPaintEvent*)
                             std::clamp((m_maxDbm - m_peaks[i]) / range, 0.0, 1.0) * h);
         }
         p.setRenderHint(QPainter::Antialiasing, true);
-        p.setPen(QPen(tm.color(this, QStringLiteral("color.spectrum.peakHold")), 1.0));
+        p.setPen(QPen(m_peakColor.isValid() ? m_peakColor
+                          : tm.color(this, QStringLiteral("color.spectrum.peakHold")), 1.0));
         p.setBrush(Qt::NoBrush);
         p.drawPolyline(held);
     }

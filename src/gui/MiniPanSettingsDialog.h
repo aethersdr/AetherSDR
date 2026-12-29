@@ -42,7 +42,8 @@ private:
     // `field` null: the caller connects it.
     QCheckBox* makeToggle(const QString& label, const QString& id, const QString& description,
                           bool Display::*field);
-    QPushButton* makeColorButton(const QString& name, const QString& id, QColor Display::*field);
+    QPushButton* makeColorButton(const QString& name, const QString& id, QColor Display::*field,
+                                 const QString& themeToken);
 
     void change(const std::function<void(Display&)>& edit);
     void refresh();
@@ -60,6 +61,7 @@ private:
     QCheckBox*    m_peakHold{nullptr};
     QPushButton*  m_lineColor{nullptr};
     QPushButton*  m_fillColor{nullptr};
+    QPushButton*  m_peakColor{nullptr};
     QSlider*      m_average{nullptr};
     QSlider*      m_fps{nullptr};
     QSlider*      m_smooth{nullptr};
