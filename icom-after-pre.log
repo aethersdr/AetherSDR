@@ -1,0 +1,9 @@
+TX streams disabled; advertised CI-V a2
+Verified IC-9700 model ID A2
+PTT=0 powerRaw=0
+FM preset 1
+reference code 85000
+scope=1 output=0 preamp=1 RFgainRaw=255 SmeterRaw=0
+passive sweeps=0 zeros=0 outOfRange=0
+end PTT=0 powerRaw=0
+exit 0
