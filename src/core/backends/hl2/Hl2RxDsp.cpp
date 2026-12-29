@@ -389,6 +389,9 @@ bool Hl2RxDsp::applyFilterTaps(int notchCount, int hysteresisFromTaps)
                               << "until the next mode, filter or notch change";
         return false;
     }
+    // The restart flushed WDSP's S-meter average to -400 dB (flush_meter()),
+    // so withhold readings while it recovers, as on an install or an unmute.
+    armMeterSettle();
     return true;
 }
 

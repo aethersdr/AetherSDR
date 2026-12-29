@@ -540,8 +540,10 @@ public:
     // Cost: audio returns later after a filter-length change, about 43 ms in
     // voice (minimum phase; two 1024-sample blocks at 48 kHz) and about 37 ms
     // in CW (linear phase). The next start restores the configured
-    // ramp (see m_filterChangeSlewArmed). Pinned by
-    // hl2_rxdsp_filter_change_leak_test.
+    // ramp (see m_filterChangeSlewArmed). A change on a stopped channel keeps
+    // the configured ramp: Hl2RxDsp, the only caller, stops its channel only
+    // to destroy or replace it, and its transmit mute feeds zeros instead.
+    // Pinned by hl2_rxdsp_filter_change_leak_test.
     static constexpr double kFilterChangeSlewUpSec = 0.100;
     bool setFilterTaps(int taps) noexcept;
     bool setMinimumPhase(bool on) noexcept;

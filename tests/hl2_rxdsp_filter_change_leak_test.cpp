@@ -22,6 +22,11 @@
 //   (c) onset: the same CW to USB change with the carrier in band rises
 //       cleanly (no block above 1.05x the steady level) and reaches half level
 //       within five blocks of the change.
+//   (d) S-meter: a filter-length change in either direction (CW to USB and
+//       USB to CW) with the carrier in band publishes no reading more than
+//       6 dB below the steady level, and readings resume within one second.
+//       The restart flushes WDSP's meter average to -400 dB; Hl2RxDsp
+//       withholds readings while it recovers.
 //
 // AGC off, so output level is input level times a fixed gain and dBc needs no
 // AGC model. No noise, so the floor is the stopband (about -135 dBc here).
@@ -65,6 +70,7 @@ constexpr int kAfterBlocks = 60;
 constexpr double kMaxLeakDbc = -80.0;
 constexpr double kMaxOvershoot = 1.05;
 constexpr int kMaxHalfLevelBlock = 5;
+constexpr double kMaxMeterDropDb = 6.0;
 
 Hl2RxDsp::Config hl2Config(WdspChannel::Mode mode)
 {
@@ -83,6 +89,7 @@ struct Hl2Rig {
     double toneHz;
     long clock = 0;
     double blockPeak = 0.0;
+    std::vector<float> meters;
 
     Hl2Rig(WdspChannel::Mode mode, double hz) : toneHz(hz)
     {
@@ -95,6 +102,8 @@ struct Hl2Rig {
                 blockPeak = std::max(blockPeak, static_cast<double>(std::abs(v)));
             }
         });
+        QObject::connect(&dsp, &Hl2RxDsp::meterUpdate, &dsp,
+                         [this](float dbfs) { meters.push_back(dbfs); });
     }
 
     double block()
@@ -261,6 +270,39 @@ void onsetTest()
           "(c) in-band audio reaches half level within five blocks of the change");
 }
 
+// (d): the S-meter across a filter-length change from `from` to `to`.
+void meterTest(WdspChannel::Mode from, WdspChannel::Mode to, const char* name)
+{
+    Hl2Rig rig(from, kInBandHz);
+    for (int b = 0; b < kSettleBlocks; ++b) {
+        rig.block();
+    }
+    check(!rig.meters.empty(), "(d) the meter publishes before the change");
+    if (rig.meters.empty()) {
+        return;
+    }
+    const float steady = rig.meters.back();
+    const int tapsBefore = rig.dsp.rxFilterTapsInForce();
+    rig.meters.clear();
+    rig.dsp.setMode(to);
+    const bool restarted = rig.dsp.rxFilterTapsInForce() != tapsBefore;
+    for (int b = 0; b < kAfterBlocks; ++b) {
+        rig.block();
+    }
+    float lowest = rig.meters.empty() ? 0.0f : rig.meters.front();
+    for (const float m : rig.meters) {
+        lowest = std::min(lowest, m);
+    }
+    std::printf("(d) %s: steady %.1f dB, %zu readings after, lowest %.1f dB\n", name,
+                steady, rig.meters.size(), rig.meters.empty() ? 0.0 : lowest);
+    std::string what = std::string("(d) ") + name + " changes the filter length (a restart)";
+    check(restarted, what.c_str());
+    what = std::string("(d) ") + name + ": the meter publishes again after the change";
+    check(!rig.meters.empty(), what.c_str());
+    what = std::string("(d) ") + name + ": no reading falls more than 6 dB below steady";
+    check(!rig.meters.empty() && lowest >= steady - kMaxMeterDropDb, what.c_str());
+}
+
 // Per-block peaks after `restart`, measured against the channel's own level
 // just before it.
 template <typename Restart>
@@ -313,6 +355,8 @@ int main(int argc, char** argv)
     leakTest(reference);
     onsetTest();
     restoreTest();
+    meterTest(WdspChannel::Mode::Cwu, WdspChannel::Mode::Usb, "CW -> USB");
+    meterTest(WdspChannel::Mode::Usb, WdspChannel::Mode::Cwu, "USB -> CW");
     if (g_failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
