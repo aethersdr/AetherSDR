@@ -35,7 +35,7 @@ with a notice; see [Using the controls on other radios](#using-the-controls-on-o
   the radio's state, including changes made at the radio or by another client.
   Use **Breakin** in the P/CW applet to request a change.
 - **TX badge** — shows whether this slice transmits
-- **Frequency** — double-click to enter directly
+- **Frequency** — double-click to enter directly. Until you start editing, the box follows the slice if something else retunes it
 
 ### Step size
 

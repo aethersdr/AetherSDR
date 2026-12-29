@@ -15,7 +15,7 @@ Every slice has a VFO widget (the "flag") floating on the spectrum next to its f
 ### Frequency display
 
 - Shows the slice frequency in `MM.KKK.HHH` format.
-- **Double-click** to type a frequency directly. Accepts `14.225` (MHz), `14225` (kHz), `14225000` (Hz) or `14.225.000` (dotted).
+- **Double-click** to type a frequency directly. Accepts `14.225` (MHz), `14225` (kHz), `14225000` (Hz) or `14.225.000` (dotted). Until you start editing, the box follows the slice if something else retunes it.
 - On XVTR bands: `1446` = 144.6 MHz (the decimal goes after the third digit).
 - Click the slice letter badge to **collapse** the flag to a compact label; click the collapsed label to expand it again. Right-click → Add Spot works in both forms.
 
