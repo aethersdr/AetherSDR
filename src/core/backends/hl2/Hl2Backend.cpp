@@ -2058,7 +2058,9 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.forwardPowerRequiresSmoothing = true;
     c.transmitDriveControl = RadioCapabilities::TransmitDriveControl{
         SliceFrequencyControl::Authority::Engine, true};
-    c.transmitDriveCeiling = RadioCapabilities::TransmitDriveCeilingControl{};
+    // Full drive makes about 5.6 W against the 5 W rating (one unit, measured);
+    // the lowest drive step is about 0.2 W.
+    c.transmitDriveCeiling = RadioCapabilities::TransmitDriveCeilingControl{5.6, 0.2};
     c.hasRadioDialLock = false;
     c.hasTuner = false;
     c.hasTunerMemories = false;

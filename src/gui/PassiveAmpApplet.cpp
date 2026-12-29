@@ -244,8 +244,11 @@ void PassiveAmpApplet::refreshDriveLimit()
                 .arg(*watts, 0, 'f', 2));
         return;
     }
-    const std::optional<int> percent = m_model->radioHeldDrivePercent();
-    const double rating = m_model->radioFullDriveWatts();
+    const PassiveAmpRadioDrive& radio = m_model->radioDrive();
+    const std::optional<int> percent = radio.heldPercent;
+    const double rating = radio.fullDriveWatts;
+    // The watts the held percent stands for, as the radio reports it.
+    const double heldWatts = radio.heldWatts > 0.0 ? radio.heldWatts : *watts;
     QString detail = band.isEmpty()
         ? tr("Outside every amplifier band the lowest band limit holds.")
         : !config.coversBand(band)
@@ -276,19 +279,28 @@ void PassiveAmpApplet::refreshDriveLimit()
     }
     if (percent && rating > 0.0) {
         setLabelText(m_limitLabel, tr("Drive held to %1 % (about %2 W at the radio's %3 W rating)")
-                                       .arg(*percent).arg(*watts, 0, 'f', 2).arg(rating, 0, 'g', 4));
+                                       .arg(*percent).arg(heldWatts, 0, 'f', 2).arg(rating, 0, 'g', 4));
     } else if (percent) {
         setLabelText(m_limitLabel, tr("Drive held to %1 % (about %2 W)")
-                                       .arg(*percent).arg(*watts, 0, 'f', 2));
+                                       .arg(*percent).arg(heldWatts, 0, 'f', 2));
     } else {
         setLabelText(m_limitLabel, tr("Drive limit about %1 W, held once a radio is connected")
                                        .arg(*watts, 0, 'f', 2));
     }
     detail += QLatin1Char(' ') + tr(
         "The radio turns the limit into a drive percent against its rating; that is a "
-        "setting, not a measurement of its output. On a Hermes-Lite 2 the percent is linear "
-        "against 5 W while full drive makes about 5.6 W, so the output can be above the "
-        "figure, and a limit under its lowest drive step (about 0.2 W) cannot be met.");
+        "setting, not a measurement of its output.");
+    if (rating > 0.0 && radio.fullDriveOutputWatts > rating) {
+        detail += QLatin1Char(' ') + tr("The percent is linear against %1 W while full drive "
+                                        "makes about %2 W, so the output can be above the figure.")
+                                         .arg(rating, 0, 'g', 4)
+                                         .arg(radio.fullDriveOutputWatts, 0, 'g', 3);
+    }
+    if (radio.lowestStepWatts > 0.0) {
+        detail += QLatin1Char(' ') + tr("A limit under its lowest drive step (about %1 W) "
+                                        "cannot be met.")
+                                         .arg(radio.lowestStepWatts, 0, 'g', 3);
+    }
     detail += QLatin1Char(' ') + tr("RF and tune power settings are kept; the radio writes "
                                     "the lower of the setting and the limit.");
     setLabelDetail(m_limitLabel, detail);

@@ -8919,13 +8919,17 @@ void MainWindow::wireMeters()
     pushPassiveAmpCeiling();
     connect(&m_passiveAmpModel, &PassiveAmpModel::driveCeilingChanged, this, pushPassiveAmpCeiling);
     const auto feedPassiveAmpHeldCeiling = [this]() {
-        const bool supported = m_radioModel.isConnected()
-            && m_radioModel.backendCapabilities().transmitDriveCeiling.has_value();
-        m_passiveAmpModel.setRadioDriveCeiling(
-            supported, m_radioModel.transmitModel().driveCeilingPercent(),
-            supported ? m_radioModel.backendCapabilities().txPowerMaxWattsAt(
-                            m_passiveAmpModel.txFrequencyMhz() * 1.0e6)
-                      : 0.0);
+        const RadioCapabilities caps = m_radioModel.backendCapabilities();
+        PassiveAmpRadioDrive drive;
+        drive.supported = m_radioModel.isConnected() && caps.transmitDriveCeiling.has_value();
+        drive.heldPercent = m_radioModel.transmitModel().driveCeilingPercent();
+        drive.heldWatts = m_radioModel.transmitModel().driveCeilingWatts();
+        if (drive.supported) {
+            drive.fullDriveWatts = caps.txPowerMaxWattsAt(m_passiveAmpModel.txFrequencyMhz() * 1.0e6);
+            drive.fullDriveOutputWatts = caps.transmitDriveCeiling->fullDriveOutputWatts;
+            drive.lowestStepWatts = caps.transmitDriveCeiling->lowestStepWatts;
+        }
+        m_passiveAmpModel.setRadioDriveCeiling(drive);
     };
     feedPassiveAmpHeldCeiling();
     connect(&m_radioModel.transmitModel(), &TransmitModel::driveCeilingChanged,

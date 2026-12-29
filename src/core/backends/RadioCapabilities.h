@@ -592,11 +592,15 @@ struct RadioCapabilities {
         bool tunePowerAppliesLive = false;
     };
     std::optional<TransmitDriveControl> transmitDriveControl;
-    // IRadioBackend::setTransmitDriveCeiling() is honoured: the backend turns
+    // IRadioBackend::setTransmitDriveCeiling() is honored: the backend turns
     // watts into its own drive control and holds every drive it writes at or
     // under the ceiling. Absent: no watts-to-drive mapping, nothing is held.
     // The TUNE carrier is held under the same ceiling as RF power.
-    struct TransmitDriveCeilingControl {};
+    struct TransmitDriveCeilingControl {
+        // For display: output at full drive, and the lowest drive step. 0: unknown.
+        double fullDriveOutputWatts = 0.0;
+        double lowestStepWatts = 0.0;
+    };
     std::optional<TransmitDriveCeilingControl> transmitDriveCeiling;
     std::optional<TuneOutputSuppressionControl> tuneOutputSuppression;
 

@@ -180,6 +180,17 @@ QVector<PassiveAmpPreset> parsePassiveAmpPresets(const QByteArray& json, QString
 PassiveAmpConfig applyPassiveAmpPreset(const PassiveAmpConfig& base,
                                        const PassiveAmpPreset& preset);
 
+// What the connected radio does with the drive ceiling, for display.
+struct PassiveAmpRadioDrive {
+    bool supported{false};             // the radio can hold a ceiling at all
+    std::optional<int> heldPercent;    // the drive percent it holds now
+    double heldWatts{0.0};             // the watts that percent stands for
+    double fullDriveWatts{0.0};        // its rating on the TX frequency; 0: unknown
+    double fullDriveOutputWatts{0.0};  // its output at full drive; 0: unknown
+    double lowestStepWatts{0.0};       // its lowest drive step; 0: unknown
+    bool operator==(const PassiveAmpRadioDrive&) const = default;
+};
+
 class PassiveAmpModel : public QObject {
     Q_OBJECT
 
@@ -258,14 +269,10 @@ public:
     bool driveCeilingHeld() const { return m_driveCeilingHeld; }
     // The ceiling at the current transmit frequency, in watts; nullopt: none.
     std::optional<double> driveLimitWattsNow() const;
-    // What the connected radio does with the ceiling, for display: whether it
-    // can hold one at all, the drive percent it holds now, and the watts its
-    // full drive is rated at on the transmit frequency (0: unknown).
-    void setRadioDriveCeiling(bool supported, std::optional<int> heldPercent,
-                              double fullDriveWatts = 0.0);
-    bool radioLimitsDrive() const { return m_radioLimitsDrive; }
-    std::optional<int> radioHeldDrivePercent() const { return m_radioHeldDrivePercent; }
-    double radioFullDriveWatts() const { return m_radioFullDriveWatts; }
+    // What the connected radio does with the ceiling, for display.
+    void setRadioDriveCeiling(const PassiveAmpRadioDrive& drive);
+    const PassiveAmpRadioDrive& radioDrive() const { return m_radioDrive; }
+    bool radioLimitsDrive() const { return m_radioDrive.supported; }
     double txFrequencyMhz() const { return m_txMhz; }
 
     // Milliseconds of a monotonic clock; tests replace it.
@@ -301,9 +308,7 @@ private:
     TransmitDriveCeiling m_driveCeiling;
     std::optional<PassiveAmpConfig> m_lastValidConfig;
     bool m_driveCeilingHeld{false};
-    bool m_radioLimitsDrive{false};
-    std::optional<int> m_radioHeldDrivePercent;
-    double m_radioFullDriveWatts{0.0};
+    PassiveAmpRadioDrive m_radioDrive;
     double m_radioWatts{0.0};
     double m_radioSwr{1.0};
     bool m_radioSwrValid{false};

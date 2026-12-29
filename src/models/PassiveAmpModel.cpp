@@ -614,16 +614,12 @@ void PassiveAmpModel::updateDriveCeiling()
     emit driveCeilingChanged();
 }
 
-void PassiveAmpModel::setRadioDriveCeiling(bool supported, std::optional<int> heldPercent,
-                                           double fullDriveWatts)
+void PassiveAmpModel::setRadioDriveCeiling(const PassiveAmpRadioDrive& drive)
 {
-    if (supported == m_radioLimitsDrive && heldPercent == m_radioHeldDrivePercent
-        && fullDriveWatts == m_radioFullDriveWatts) {
+    if (drive == m_radioDrive) {
         return;
     }
-    m_radioLimitsDrive = supported;
-    m_radioHeldDrivePercent = heldPercent;
-    m_radioFullDriveWatts = fullDriveWatts;
+    m_radioDrive = drive;
     emit stateChanged();
 }
 
