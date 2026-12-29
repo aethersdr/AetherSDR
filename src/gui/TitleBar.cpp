@@ -659,6 +659,7 @@ void TitleBar::applyBarStyle()
     m_barFill = over(theme.color(this, QStringLiteral("color.titlebar.background")));
     m_barBorder = over(theme.color(this, QStringLiteral("color.titlebar.border")));
     setAttribute(Qt::WA_OpaquePaintEvent, true);
+    syncWaveTimer();
     invalidateBackdrop();
 }
 
@@ -866,10 +867,12 @@ void TitleBar::syncWaveTimer()
     if (!m_waveTimer) {
         return;
     }
+    const bool is2027 = ThemeManager::instance().value(this, QStringLiteral("style.chrome"))
+        == QLatin1String("2027");
     const QAccessibilityHints* hints = QGuiApplication::styleHints()->accessibility();
     const bool reducedMotion = hints
         && hints->motionPreference() == Qt::MotionPreference::ReducedMotion;
-    const bool shouldRun = isVisible() && !m_minimalMode && !reducedMotion;
+    const bool shouldRun = is2027 && isVisible() && !m_minimalMode && !reducedMotion;
     if (shouldRun && !m_waveTimer->isActive()) {
         m_waveTimer->start();
     } else if (!shouldRun && m_waveTimer->isActive()) {
@@ -879,6 +882,19 @@ void TitleBar::syncWaveTimer()
 
 void TitleBar::paintEvent(QPaintEvent* ev)
 {
+    const bool is2027 = ThemeManager::instance().value(this, QStringLiteral("style.chrome"))
+        == QLatin1String("2027");
+    if (!is2027) {
+        QPainter p(this);
+        const QRect dirty = ev->rect();
+        p.fillRect(dirty, m_barFill);
+        const QRect border(0, height() - 1, width(), 1);
+        if (dirty.intersects(border)) {
+            p.fillRect(border, m_barBorder);
+        }
+        return;
+    }
+
     const qreal dpr = devicePixelRatioF();
     const qreal tabX = activeTabCenterX();
     if (m_backdropCache.isNull()

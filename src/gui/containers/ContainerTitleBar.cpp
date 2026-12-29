@@ -145,14 +145,18 @@ ContainerTitleBar::ContainerTitleBar(const QString& title, QWidget* parent)
 void ContainerTitleBar::refreshTheme()
 {
     auto& tm = ThemeManager::instance();
+    const bool is2027 = tm.value(this, QStringLiteral("style.chrome"))
+        == QLatin1String("2027");
     const QString titleToken = m_hovered
         ? QStringLiteral("{{color.appletHeader.titleHover}}")
         : QStringLiteral("{{color.appletHeader.title}}");
+    const int titlePx = is2027 ? 12 : 10;
+    const int titleWeight = is2027 ? 600 : 700;
     tm.applyStyleSheet(
         m_titleLabel,
         QStringLiteral(
-            "QLabel { background: transparent; color: %1; font-size: 12px; font-weight: 600; }")
-            .arg(titleToken));
+            "QLabel { background: transparent; color: %1; font-size: %2px; font-weight: %3; }")
+            .arg(titleToken).arg(titlePx).arg(titleWeight));
 
     const QString iconBtnSheet = QStringLiteral(
         "QPushButton { background: transparent; border: none; border-radius: 8px; padding: 0px; }"

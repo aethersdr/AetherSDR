@@ -5639,9 +5639,14 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     });
     connect(menu, &SpectrumOverlayMenu::backgroundImageCleared,
             this, [sw] {
-        sw->setBackgroundImage(":/bg-default.jpg");
+        const bool is2027 = ThemeManager::instance().value(
+            QStringLiteral("style.chrome")) == QLatin1String("2027");
+        const QString defaultBg = is2027
+            ? QStringLiteral(":/bg-2027.jpg")
+            : QStringLiteral(":/bg-default.jpg");
+        sw->setBackgroundImage(defaultBg);
         auto& s = AppSettings::instance();
-        s.setValue(sw->settingsKey("BackgroundImage"), ":/bg-default.jpg");
+        s.setValue(sw->settingsKey("BackgroundImage"), defaultBg);
         s.save();
     });
     // Right-click "Clear": turn the background off entirely (no image, just the
@@ -5706,8 +5711,14 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         // The panel below is synced with showGrid=true, so the widget must be
         // told too: setShowGrid() updates the live grid and persists the key.
         sw->setShowGrid(true);
-        sw->setBackgroundImage(":/bg-default.jpg");
-        sw->setBackgroundOpacity(80);
+        const bool is2027 = ThemeManager::instance().value(
+            QStringLiteral("style.chrome")) == QLatin1String("2027");
+        const QString defaultBg = is2027
+            ? QStringLiteral(":/bg-2027.jpg")
+            : QStringLiteral(":/bg-default.jpg");
+        const int defaultOpacity = is2027 ? 20 : 80;
+        sw->setBackgroundImage(defaultBg);
+        sw->setBackgroundOpacity(defaultOpacity);
         sw->setBackgroundFillColor(QColor(0x0a, 0x0a, 0x14));
         sw->setNoiseFloorEnable(false);
         sw->setNoiseFloorPosition(75);
@@ -5752,8 +5763,8 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         s.setValue(sw->settingsKey("WaterfallBlankingThreshold"), "1.15");
         s.setValue(sw->settingsKey("WaterfallBlankingMode"),      "0");
         s.setValue(sw->settingsKey("CursorFreqLabel"),            "False");
-        s.setValue(sw->settingsKey("BackgroundImage"),            ":/bg-default.jpg");
-        s.setValue(sw->settingsKey("BackgroundOpacity"),          "80");
+        s.setValue(sw->settingsKey("BackgroundImage"),            defaultBg);
+        s.setValue(sw->settingsKey("BackgroundOpacity"),          QString::number(defaultOpacity));
         s.setValue(sw->settingsKey("BackgroundFillColor"),        "#0a0a14");
         s.setValue(sw->settingsKey("DisplayFreqGridSpacing"),     "0");
         s.setValue(sw->settingsKey("DisplayNoiseFloorEnable"),    "False");

@@ -37,7 +37,7 @@ public:
 
     // Introspection for the automation bridge (`titlebar` model).
     QString wordmarkText() const;
-    bool    hasLogo() const { return true; }
+    bool    hasLogo() const;
 
     // Paints the wordmark ("Aether" in color.brand.wordmark, "SDR" filled
     // with color.brand.gradient) in `font`, starting at `x` on `baseline`.
@@ -52,12 +52,16 @@ protected:
     void paintEvent(QPaintEvent* ev) override;
 
 private:
+    bool  uses2027Chrome() const;
     QFont wordmarkFont() const;
+    void  rebuildLogo();
     void  paintWaveEmblem(QPainter& p, const QPointF& center) const;
     void  paintCausticWordmark(QPainter& p, const QFont& font,
                                qreal x, qreal baseline) const;
 
-    bool m_transmitting{false};
+    QPixmap m_logo;      // pre-scaled, circular-clipped, DPR-aware (2026 theme)
+    qreal   m_logoDpr{0.0};
+    bool    m_transmitting{false};
 };
 
 } // namespace AetherSDR

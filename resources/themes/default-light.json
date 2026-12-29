@@ -504,6 +504,9 @@
             "subtle": 1,
             "strong": 2
           }
+        },
+        "style": {
+          "chrome": "2026"
         }
       },
       "scopes": {

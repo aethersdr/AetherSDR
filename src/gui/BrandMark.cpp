@@ -12,7 +12,9 @@
 namespace AetherSDR {
 
 namespace {
-constexpr int kLogoTextGap = 7;             // emblem → wordmark
+constexpr const char* kLogoResource = ":/images/logo-96.png";
+constexpr int kLegacyLogoTextGap = 8;       // circular logo → wordmark (2026)
+constexpr int kLogoTextGap = 7;             // wave emblem → wordmark (2027)
 constexpr qreal kWordmarkPointless = 15.0;  // px, per the title-bar spec
 // "Aether" and "SDR" are painted as two runs of one wordmark, so they are
 // separate string constants rather than one label's text.
@@ -53,10 +55,58 @@ BrandMark::BrandMark(QWidget* parent)
     setToolTip(QStringLiteral("AetherSDR"));
 
     // Painter-driven widgets don't get ThemeManager's stylesheet re-apply for
-    // free — repaint explicitly so a theme switch retints the wordmark and the
-    // gradient without a restart.
-    connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
-            this, qOverload<>(&QWidget::update));
+    // free — repaint explicitly so a theme switch retints the wordmark and
+    // swaps between 2026 circular logo and 2027 luminous wave without restart.
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this] {
+        updateGeometry();
+        update();
+    });
+
+    rebuildLogo();
+}
+
+bool BrandMark::uses2027Chrome() const
+{
+    return ThemeManager::instance().value(this, QStringLiteral("style.chrome"))
+        == QLatin1String("2027");
+}
+
+bool BrandMark::hasLogo() const
+{
+    return uses2027Chrome() || !m_logo.isNull();
+}
+
+void BrandMark::rebuildLogo()
+{
+    const qreal dpr = devicePixelRatioF();
+    if (!m_logo.isNull() && qFuzzyCompare(dpr, m_logoDpr)) {
+        return;
+    }
+
+    QPixmap source(QString::fromLatin1(kLogoResource));
+    if (source.isNull()) {
+        m_logo = QPixmap();
+        m_logoDpr = dpr;
+        return;
+    }
+
+    const int px = int(qRound(kLogoDiameter * dpr));
+    QPixmap scaled = source.scaled(px, px, Qt::KeepAspectRatio,
+                                   Qt::SmoothTransformation);
+
+    QPixmap circular(px, px);
+    circular.fill(Qt::transparent);
+    {
+        QPainter p(&circular);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QPainterPath clip;
+        clip.addEllipse(QRectF(0, 0, px, px));
+        p.setClipPath(clip);
+        p.drawPixmap(0, 0, scaled);
+    }
+    circular.setDevicePixelRatio(dpr);
+    m_logo = circular;
+    m_logoDpr = dpr;
 }
 
 void BrandMark::setTransmitting(bool active)
@@ -89,8 +139,12 @@ QSize BrandMark::sizeHint() const
     const QFontMetricsF fm(wordmarkFont());
     const int textWidth = int(qCeil(fm.horizontalAdvance(kWordOne)
                                     + fm.horizontalAdvance(kWordTwo)));
-    return QSize(kEmblemWidth + kLogoTextGap + textWidth + 2,
-                 qMax(kLogoDiameter + 4, int(qCeil(fm.height())) + 4));
+    if (uses2027Chrome()) {
+        return QSize(kEmblemWidth + kLogoTextGap + textWidth + 2,
+                     qMax(kLogoDiameter + 4, int(qCeil(fm.height())) + 4));
+    }
+    return QSize(kLogoDiameter + kLegacyLogoTextGap + textWidth,
+                 qMax(kLogoDiameter, int(qCeil(fm.height()))));
 }
 
 void BrandMark::paintWaveEmblem(QPainter& p, const QPointF& center) const
@@ -190,13 +244,25 @@ void BrandMark::paintEvent(QPaintEvent* ev)
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::TextAntialiasing, true);
 
-    const QPointF emblemCenter(kEmblemWidth / 2.0, height() / 2.0);
-    paintWaveEmblem(p, emblemCenter);
-
     const QFont font = wordmarkFont();
     const QFontMetricsF fm(font);
-    const qreal textX = kEmblemWidth + kLogoTextGap;
-    paintCausticWordmark(p, font, textX, (height() + fm.capHeight()) / 2.0);
+
+    if (uses2027Chrome()) {
+        const QPointF emblemCenter(kEmblemWidth / 2.0, height() / 2.0);
+        paintWaveEmblem(p, emblemCenter);
+        const qreal textX = kEmblemWidth + kLogoTextGap;
+        paintCausticWordmark(p, font, textX, (height() + fm.capHeight()) / 2.0);
+        return;
+    }
+
+    rebuildLogo();
+    qreal x = 0.0;
+    if (!m_logo.isNull()) {
+        const qreal y = (height() - kLogoDiameter) / 2.0;
+        p.drawPixmap(QPointF(x, y), m_logo);
+        x += kLogoDiameter + kLegacyLogoTextGap;
+    }
+    paintWordmark(p, this, font, x, (height() + fm.capHeight()) / 2.0, height());
 }
 
 qreal BrandMark::wordmarkWidth(const QFont& font)

@@ -185,6 +185,8 @@ public:
     static QStringList extractReferencedTokens(const QString& stylesheetTemplate);
 
     // Theme management.
+    static QString defaultThemeName();
+    static QString legacyDarkThemeName();
     QStringList availableThemes() const;        // built-in + user-dir themes
     QString     activeTheme() const;
     bool        setActiveTheme(const QString& name);
@@ -484,6 +486,8 @@ private:
     // switch re-snapshots instead of serving the previous base's values.
     mutable QString m_factoryBaselinePath;
     void ensureFactoryLoaded() const;
+    QString resolveThemeAlias(const QString& name) const;
+    bool    applyTheme(const QString& name, bool persist);
     // Bundled theme the active theme's "factory default" should come from.
     QString factoryBaselinePath() const;
 

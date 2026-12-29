@@ -163,14 +163,21 @@ int main(int argc, char** argv)
     // generated table matches the bundled JSON token-for-token, and the
     // theme-seed CI gate runs it on every PR touching either side.
 
-    // ── Default Dark loads from :/themes/ via setActiveTheme ──
-    // The shipped resource theme should be in availableThemes(); switching
-    // to it should leave color.accent at the canonical #00b4d8.
-    const QStringList themes = tm.availableThemes();
-    EXPECT_TRUE(themes.contains("Default Dark"));
+    // ── Bundled themes: AetherSDR 2027 (default for new users), AetherSDR 2026
+    //    (preserved former Default Dark), and Default Light ──
+    // A fresh install with no saved ActiveTheme starts on AetherSDR 2027.
+    EXPECT_EQ(tm.activeTheme(), QString("AetherSDR 2027"));
+    EXPECT_EQ(tm.value("style.chrome"), QString("2027"));
 
+    const QStringList themes = tm.availableThemes();
+    EXPECT_TRUE(themes.contains("AetherSDR 2027"));
+    EXPECT_TRUE(themes.contains("AetherSDR 2026"));
+    EXPECT_TRUE(themes.contains("Default Light"));
+
+    // Legacy "Default Dark" alias maps cleanly to "AetherSDR 2026".
     EXPECT_TRUE(tm.setActiveTheme("Default Dark"));
-    EXPECT_EQ(tm.activeTheme(), QString("Default Dark"));
+    EXPECT_EQ(tm.activeTheme(), QString("AetherSDR 2026"));
+    EXPECT_EQ(tm.value("style.chrome"), QString("2026"));
     EXPECT_EQ(tm.color("color.accent").name().toLower(), QString("#00b4d8"));
     EXPECT_EQ(tm.color("color.background.0").name().toLower(), QString("#0f0f1a"));
     EXPECT_EQ(tm.color("color.text.primary").name().toLower(), QString("#c8d8e8"));
@@ -1515,7 +1522,9 @@ int main(int argc, char** argv)
             const double la = lum(a), lb = lum(b);
             return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
         };
-        for (const QString theme : {QStringLiteral("Default Dark"), QStringLiteral("Default Light")}) {
+        for (const QString theme : {QStringLiteral("AetherSDR 2027"),
+                                    QStringLiteral("AetherSDR 2026"),
+                                    QStringLiteral("Default Light")}) {
             EXPECT_TRUE(tm.setActiveTheme(theme));
             for (const QString& t : canonTokens) {
                 const QColor c = tm.factoryColor("color.canon." + t);
@@ -1567,7 +1576,7 @@ int main(int argc, char** argv)
                                              QRect(0, 0, 100, 10));
             EXPECT_TRUE(gradient.gradient() != nullptr);
             if (const QGradient* g = gradient.gradient()) {
-                const double floor = theme == QStringLiteral("Default Dark") ? 4.5 : 3.0;
+                const double floor = theme != QStringLiteral("Default Light") ? 4.5 : 3.0;
                 EXPECT_TRUE(g->stops().size() >= 2);
                 for (const QGradientStop& stop : g->stops()) {
                     const double r = contrast(canon("onAccent"), stop.second);
@@ -1600,7 +1609,9 @@ int main(int argc, char** argv)
         const QStringList logTokens = {
             "time", "category", "info", "protocol", "warning", "critical", "number",
         };
-        for (const QString theme : {QStringLiteral("Default Dark"), QStringLiteral("Default Light")}) {
+        for (const QString theme : {QStringLiteral("AetherSDR 2027"),
+                                    QStringLiteral("AetherSDR 2026"),
+                                    QStringLiteral("Default Light")}) {
             EXPECT_TRUE(tm.setActiveTheme(theme));
             const QColor ground = tm.factoryColor(QStringLiteral("color.canon.nested"));
             for (const QString& t : logTokens) {
@@ -1655,7 +1666,9 @@ int main(int argc, char** argv)
             {"color.knob.foreground", "cyan"}, {"color.slider.background", "control"},
             {"color.slider.foreground", "cyan"},
         };
-        for (const QString theme : {QStringLiteral("Default Dark"), QStringLiteral("Default Light")}) {
+        for (const QString theme : {QStringLiteral("AetherSDR 2027"),
+                                    QStringLiteral("AetherSDR 2026"),
+                                    QStringLiteral("Default Light")}) {
             EXPECT_TRUE(tm.setActiveTheme(theme));
             // The windows declare child containers; they inherit the scope.
             tm.registerDeclaredContainer(QStringLiteral("canon/aetherRx"));

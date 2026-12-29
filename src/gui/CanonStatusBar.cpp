@@ -137,6 +137,22 @@ void CanonStatusBar::rebuildBackdrop()
 
 void CanonStatusBar::paintEvent(QPaintEvent* ev)
 {
+    auto& theme = ThemeManager::instance();
+    const bool is2027 = theme.value(this, QStringLiteral("style.chrome"))
+        == QLatin1String("2027");
+    if (!is2027) {
+        QPainter p(this);
+        const QRect dirty = ev->rect();
+        p.fillRect(dirty, theme.color(this, QStringLiteral("color.background.0")));
+        const QRect topEdge(0, 0, width(), 1);
+        if (dirty.intersects(topEdge)) {
+            p.fillRect(topEdge, theme.color(this, QStringLiteral("color.background.1")));
+        }
+        p.end();
+        QStatusBar::paintEvent(ev);
+        return;
+    }
+
     const qreal dpr = devicePixelRatioF();
     const qreal spotX = spotlightCenterX();
     if (m_backdropCache.isNull()

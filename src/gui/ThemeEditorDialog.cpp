@@ -842,7 +842,7 @@ void ThemeEditorDialog::onDeleteThemeClicked()
         QStringLiteral("Delete theme"),
         QStringLiteral("Permanently delete \"%1\"?").arg(current),
         QStringLiteral("The theme file at %1 will be removed. "
-                       "The active theme will switch to Default Dark.")
+                       "The active theme will switch to AetherSDR 2027.")
             .arg(userThemesDir() + QDir::separator() + current + QStringLiteral(".json")),
         QStringLiteral("Delete"));
     if (!self || !confirmed) {

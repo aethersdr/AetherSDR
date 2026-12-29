@@ -2933,11 +2933,21 @@ void SpectrumWidget::loadSettings()
     m_extendedTnf = DisplaySettings::extendedTnf();
     m_threeDSliceDepth = DisplaySettings::threeDSliceDepth();
 
-    // Background image — default to bundled logo, "none" = explicitly cleared
-    QString bgPath = s.value(settingsKey("BackgroundImage"), ":/bg-default.jpg").toString();
+    // Background image — default to 2027 Silk Wave on AetherSDR 2027 or legacy
+    // logo on AetherSDR 2026; "none" = explicitly cleared. Existing saved keys
+    // are always preserved untouched.
+    const bool is2027Chrome = ThemeManager::instance().value(
+        QStringLiteral("style.chrome")) == QLatin1String("2027");
+    const QString defaultBgPath = is2027Chrome
+        ? QStringLiteral(":/bg-2027.jpg")
+        : QStringLiteral(":/bg-default.jpg");
+    const QString defaultBgOpacity = is2027Chrome
+        ? QStringLiteral("20")
+        : QStringLiteral("80");
+    QString bgPath = s.value(settingsKey("BackgroundImage"), defaultBgPath).toString();
     if (bgPath != "none" && !bgPath.isEmpty())
         setBackgroundImage(bgPath);
-    m_bgOpacity = s.value(settingsKey("BackgroundOpacity"), "80").toInt();
+    m_bgOpacity = s.value(settingsKey("BackgroundOpacity"), defaultBgOpacity).toInt();
     {
         const QString hex = s.value(settingsKey("BackgroundFillColor"), "#0a0a14").toString();
         QColor c(hex);

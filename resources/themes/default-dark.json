@@ -1,9 +1,9 @@
 {
   "schemaVersion": 2,
-  "name": "Default Dark",
+  "name": "AetherSDR 2026",
   "author": "AetherSDR Team",
   "version": "1.5",
-  "description": "AetherSDR's original dark theme — v2 schema (primitives + nested scopes).  Semantic tokens resolve through a tailwind-style palette of shared colour primitives via {alias} references; the rendered output is bit-identical to v1.3.",
+  "description": "AetherSDR 2026 dark theme (formerly Default Dark) — v2 schema (primitives + nested scopes).  Preserves the classic 2026 shell appearance intact.",
   "primitives": {
     "color.blue.500":  "#00b4d8",
     "color.blue.300":  "#00c8f0",
@@ -150,24 +150,24 @@
             "causticEdgeTxPeak": "#ffffdcbe"
           },
           "appletHeader": {
-            "gradientTop":    "#0e203b",
-            "gradientMid":    "#09162b",
-            "gradientBottom": "#061020",
-            "hoverTop":       "#142a4c",
-            "hoverMid":       "#0c1c35",
-            "hoverBottom":    "#061020",
-            "bloom":          "#142a8aff",
-            "topLineStart":   "#24afe1ff",
-            "topLineMid":     "#47c3ecff",
-            "topLineEnd":     "#24afe1ff",
-            "bottomLine":     "#e6040a16",
-            "title":          "#dcebfa",
-            "titleHover":     "#f2f8ff",
-            "grip":           "#52afd0ee",
-            "gripHover":      "#b8afd0ee",
-            "icon":           "#9994b2d2",
-            "iconHover":      "#eaf5ff",
-            "iconHoverBg":    "#2982c3ff",
+            "gradientTop":    "#5a7494",
+            "gradientMid":    "#384e68",
+            "gradientBottom": "#1e2e3e",
+            "hoverTop":       "#627d9e",
+            "hoverMid":       "#3f5773",
+            "hoverBottom":    "#233446",
+            "bloom":          "#00000000",
+            "topLineStart":   "#00000000",
+            "topLineMid":     "#00000000",
+            "topLineEnd":     "#00000000",
+            "bottomLine":     "#ff0a1a28",
+            "title":          "#e0ecf4",
+            "titleHover":     "#ffffff",
+            "grip":           "{color.gray.400}",
+            "gripHover":      "#e0ecf4",
+            "icon":           "#c8d8e8",
+            "iconHover":      "#ffffff",
+            "iconHoverBg":    "#1cffffff",
             "pinChecked":     "#ffd166"
           },
           "brand": {
@@ -503,6 +503,9 @@
             "subtle": 1,
             "strong": 2
           }
+        },
+        "style": {
+          "chrome": "2026"
         }
       },
       "scopes": {
