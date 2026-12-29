@@ -4256,6 +4256,11 @@ std::optional<double> Hl2Backend::driveCeilingWattsNow() const
 
 void Hl2Backend::reportDriveCeiling()
 {
+    // Nothing after disconnected() (IRadioBackend.h rule 6); pushInitialState()
+    // reports the held ceiling when the link comes up.
+    if (!m_connected) {
+        return;
+    }
     TransmitDelta delta;
     delta.driveCeilingPercent = m_heldCeilingPercent.value_or(-1);
     delta.driveCeilingWatts = m_heldCeilingWatts;

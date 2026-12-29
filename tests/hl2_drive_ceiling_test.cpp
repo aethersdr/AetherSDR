@@ -62,8 +62,14 @@ struct Hl2DriveCeilingTestAccess {
         b.finishTxTail();
     }
     static int rfPowerPercent(const Hl2Backend& b) { return b.m_rfPowerPercent; }
-    static void pushInitialState(Hl2Backend& b) { b.pushInitialState(); }
     static void radioPtt(Hl2Backend& b, bool keyed) { b.onRadioPttChanged(keyed, false); }
+    // Emit a MetisClient link edge on its own thread, then deliver the
+    // backend's queued handler, as a datagram-driven edge would arrive.
+    static void metisEdge(Hl2Backend& b, const char* signal)
+    {
+        QMetaObject::invokeMethod(b.m_metis, signal, Qt::BlockingQueuedConnection);
+        QCoreApplication::sendPostedEvents(&b, QEvent::MetaCall);
+    }
     static void seedConnectDrive(Hl2Backend& b, int percent)
     {
         b.m_haveRestoredState = true;
@@ -130,6 +136,7 @@ static void onlyLowersAndRestores()
 {
     Hl2Backend b;
     Access::startSession(b);
+    Access::metisEdge(b, "linkUp");
     b.setTxFrequency(7.1e6);
     QSignalSpy deltas(&b, &IRadioBackend::transmitChanged);
     b.setTransmitDriveCeiling(flat(2.5));  // 50 %
@@ -289,6 +296,7 @@ static void fullDriveCeiling()
     // HL2's whole 5 W rating, so nothing is held.
     Hl2Backend b;
     Access::startSession(b);
+    Access::metisEdge(b, "linkUp");
     b.setTxFrequency(7.1e6);
     QSignalSpy deltas(&b, &IRadioBackend::transmitChanged);
     b.setTransmitDriveCeiling(flat(5.0));
@@ -333,7 +341,7 @@ static void reportedAtLinkUp()
     Hl2Backend b;
     b.setTransmitDriveCeiling(flat(1.0));  // held before anyone listens
     QSignalSpy deltas(&b, &IRadioBackend::transmitChanged);
-    Access::pushInitialState(b);
+    Access::metisEdge(b, "linkUp");
     bool reported = false;
     for (const QList<QVariant>& args : deltas) {
         const TransmitDelta d = args.at(0).value<TransmitDelta>();
@@ -341,6 +349,17 @@ static void reportedAtLinkUp()
             reported = true;
     }
     check(reported, "a ceiling held since construction is reported when the link comes up");
+}
+
+static void nothingAfterDisconnected()
+{
+    Hl2Backend b;
+    Access::metisEdge(b, "linkUp");
+    Access::metisEdge(b, "linkDown");
+    QSignalSpy deltas(&b, &IRadioBackend::transmitChanged);
+    b.setTransmitDriveCeiling(flat(1.0));
+    b.setTxFrequency(14.1e6);
+    check(deltas.isEmpty(), "nothing is emitted after disconnected() (IRadioBackend.h rule 6)");
 }
 
 int main(int argc, char** argv)
@@ -365,6 +384,7 @@ int main(int argc, char** argv)
     rf1Output();
     connectSeed();
     reportedAtLinkUp();
+    nothingAfterDisconnected();
 
     std::fprintf(stderr, "%s (%d failed)\n", g_failures == 0 ? "ALL PASSED" : "FAILED", g_failures);
     return g_failures == 0 ? 0 : 1;
