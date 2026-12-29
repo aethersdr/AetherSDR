@@ -2204,12 +2204,25 @@ are ms after the PTT release.
   off the air: on waking, the codec handed over the last speech and the end-of-over of the old over, and
   the transport accepted them, because it was already sending the new one. A receiver can take that
   end-of-over as the new over ending. Fixed in `a82fbb9f8` (§9). The stalled-codec case in
-  `rade_v2_controller_test` fails without the fix and passes with it. The fix has not been tried on a radio.
+  `rade_v2_controller_test` fails without the fix and passes with it.
 - **Frozen for 402 ms**, the codec caught up at once and reported its tail queued and complete within about 1 ms.
   The radio took 245 ms from `UNKEY_REQUESTED` to `READY`, against 71 to 82 ms in the controls. That fits it
   playing out what it held.
 
-**Limits.** The freeze is artificial. The 402 ms and keyed-again cases are one over each. No second receiver
+**Again with the fix, 2026-12-29**, on the build of `057f35678`, same radio, power and frequency. Twice, the codec
+thread was frozen for 2.3 s at the end of an over, and PTT was keyed again about 1.15 s after the release:
+
+- The deadline ended the first over both times, with `READY` 796 and 764 ms after the release.
+- The old over's late tail did not end the second over. It was keyed until its own release, about 3 s in, and
+  finished with its own end-of-over.
+- **The radio was slow to leave those two second overs:** `READY` came 0.37 and 1.07 s after our `xmit 0`,
+  against 0.09 s in a control. It may still have been taking audio that queued up during the freeze; that is not
+  confirmed.
+- **Not checked:** whether any of the first over's audio was in the second one's signal. Nothing received or
+  recorded it. That the audio is dropped rests on the controller test.
+- Two ordinary overs had `READY` 315 and 317 ms after the release.
+
+**Limits.** The freeze is artificial. In the first test, the 402 ms and keyed-again cases are one over each. No second receiver
 listened, so nobody checked whether the end-of-over was intact after the 402 ms freeze, or what the
 keyed-again over sent before and just after the codec woke. The power reading refreshes only every 60 to
 80 ms.
@@ -2395,8 +2408,8 @@ changes, and it is not evidence for or against a build change.
    there and nobody has started the app on a Mac; Intel and a DMG have not been built. We have no Mac, so
    running it has to come from someone else. Linux has been built only with GCC.
 5. **The transmit changes on a radio.** Still open: an unkey from the radio's side after a long microphone
-   stall (§10.27). Not tried on a radio since `a82fbb9f8`: keying
-   again while the codec is stalled (§10.33). PTT released at the radio itself (T16) was tested by another
+   stall (§10.27). Keying again while the codec is stalled was
+   tried with the fix of `a82fbb9f8`, but nobody received the signal (§10.33). PTT released at the radio itself (T16) was tested by another
    operator with a hardware PTT (§10.35), and by us with `xmit 0` from a second connection (§10.24). Done
    on the radio: an ordinary end of over
    (§10.23), forced and radio-side unkeys (§10.24), transmitting on another slice while `RAD2` receives
@@ -2411,10 +2424,10 @@ changes, and it is not evidence for or against a build change.
      **Auto** on, each tunes and selects `RAD2`; with it off, each only tunes.
    - **A VFO quick-mode button** set to `RAD2`: selects it, also after USB, and the right button is lit.
    - **The P/CW mic slider** with `RAD2` on the TX slice: it moves, and the radio's own mic level stays put.
+   - **The P/CW level gauge in `RAD2`**, in receive, with the radio's level meter during receive turned on: it
+     follows the operator's voice.
 
    Still open:
-   - **The P/CW level gauge in `RAD2`.** It stayed empty, and so did it in USB, because the room was quiet. It
-     needs someone speaking.
    - **The `global.rade` MIDI action**, which selects `RAD2` on the TX slice, or on the active slice while a
      SPLIT badge shows, and, turned off, returns the slice to its earlier mode. Not run, for lack of a
      MIDI input. Turning it on calls `selectRad2()`, as the Reporter and spot clicks do.
