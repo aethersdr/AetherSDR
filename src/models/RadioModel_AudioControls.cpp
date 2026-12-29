@@ -260,7 +260,7 @@ ReceiveDispatch RadioModel::requestPanIqBinding(PanadapterModel* pan, int channe
 void RadioModel::reassertSliceAudio(SliceModel* source)
 {
     if (source && m_backend && controlSessionCurrent(controlSession()) && slice(source->sliceId()) == source
-        && sliceMayBelongToUs(source->sliceId()) && !source->audioMute() && !source->externalReceiveReplacementActive()) {
+        && sliceMayBelongToUs(source->sliceId()) && !source->flexAudioMute() && !source->audioMute() && !source->externalReceiveReplacementActive()) {
         m_backend->requestSliceAudio(source->sliceId(), {SliceAudioRequest::Field::Mute, 0});
     }
 }

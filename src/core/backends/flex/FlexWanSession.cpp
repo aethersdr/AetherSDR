@@ -10,7 +10,7 @@ FlexWanSession::FlexWanSession(PanadapterStream* stream, FlexStatusIngress* ingr
     : QObject(parent), m_stream(stream), m_ingress(ingress)
 {
     m_prepareReceive = [stream](const WanRadioInfo& radio) {
-        ReceiveTransportResult result;
+        ReceiveTransportResult result{false, 0, ReceiveTransportResult::Transport::Wan};
         QMetaObject::invokeMethod(stream, [stream, radio, &result] {
             result.ready = stream->startWan(QHostAddress(radio.publicIp), quint16(radio.publicUdpPort));
             result.localPort = result.ready ? stream->localPort() : 0;
@@ -60,8 +60,11 @@ FlexWanSession::FlexWanSession(PanadapterStream* stream, FlexStatusIngress* ingr
         }, Qt::QueuedConnection);
     }, Qt::DirectConnection);
     connect(&m_connection, &WanConnection::pingRttMeasured, this, [this](int milliseconds) {
-        if (current(m_epoch)) { emit pingMeasured(milliseconds); }
-    });
+        const quint64 epoch = m_connection.lineEpoch();
+        QMetaObject::invokeMethod(this, [this, epoch, milliseconds] {
+            if (current(epoch) && m_snapshot) { emit pingMeasured(milliseconds); }
+        }, Qt::QueuedConnection);
+    }, Qt::DirectConnection);
     connect(&m_connection, &WanConnection::certFingerprintMismatch, this,
         [this](const QString& host, const QString& expected, const QString& presented) {
             if (!current(m_epoch)) { return; }
@@ -110,9 +113,14 @@ void FlexWanSession::connectRadio(const RemoteRadioRequest& request)
     }
     m_deadline.start(45000);
     const ReceiveTransportResult transport = m_prepareReceive(radio);
+    if (!alive || !current(epoch)) { return; }
     m_udpPort = transport.localPort;
-    if (!transport.ready || !m_udpPort) { fail(epoch, tr("SmartLink UDP setup failed.")); return; }
-    m_lease = request.account->beginConnection(radio.serial, m_udpPort, request.disconnectHandles,
+    if (!transport.ready || !m_udpPort || transport.transport != ReceiveTransportResult::Transport::Wan) {
+        fail(epoch, tr("SmartLink UDP setup failed."));
+        return;
+    }
+    const auto account = request.account;
+    const quint64 issued = account->beginConnection(radio.serial, m_udpPort, request.disconnectHandles,
         [alive, epoch](quint64 lease, const QString& handle) {
             if (!alive) { return; }
             QMetaObject::invokeMethod(alive, [alive, epoch, lease, handle] {
@@ -126,6 +134,13 @@ void FlexWanSession::connectRadio(const RemoteRadioRequest& request)
                 if (alive && alive->m_lease == lease) { alive->fail(epoch, message); }
             }, Qt::QueuedConnection);
         });
+    // A synchronous cancellation can start a replacement while the account
+    // is issuing this lease. Only its originating attempt may adopt it.
+    if (!alive || !current(epoch)) {
+        if (issued) { account->cancelConnection(issued); }
+        return;
+    }
+    m_lease = issued;
     if (!m_lease) { fail(epoch, tr("SmartLink account is unavailable or already in use.")); }
 }
 
@@ -234,11 +249,11 @@ void FlexWanSession::fail(quint64 epoch, const QString& message, bool retryable)
 
 ReceiveTransportResult FlexWanSession::startReceiveTransport()
 {
-    if (!isConnected() || !m_udpPort) { return {}; }
+    if (!isConnected() || !m_udpPort) { return {false, 0, ReceiveTransportResult::Transport::Wan}; }
     const quint32 handle = m_snapshot->clientHandle;
     QMetaObject::invokeMethod(m_stream, [stream = m_stream, handle] { stream->startWanUdpRegister(handle); },
                               Qt::BlockingQueuedConnection);
-    return {true, m_udpPort};
+    return {true, m_udpPort, ReceiveTransportResult::Transport::Wan};
 }
 
 void FlexWanSession::decideCertificate(quint64 attempt, bool accept)

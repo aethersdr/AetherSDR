@@ -1019,6 +1019,17 @@ jobs:
           # the lighter macOS configuration that is the smallest of the three.
           save: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Identify the compiler for ccache
+        # The build compiles through /usr/bin/c++, a macOS stub that starts the real
+        # compiler. ccache-action's default (compiler_check=content) hashes the
+        # stub, which changes with macOS and not with the compiler. Use the
+        # compiler's own version, so Macs on different macOS releases share
+        # objects. Keep in step with macos-backup.yml.
+        run: |
+          v="$(xcrun clang --version | sed -n 1p)"
+          case "$v" in *"(clang-"*) ;; *) echo "::error::unexpected compiler version: $v"; exit 1 ;; esac
+          echo "CCACHE_COMPILERCHECK=string:$v" >> "$GITHUB_ENV"
+
       - name: Ensure offline Metal toolchain
         # Build-time ASR kernel compilation (#4535) needs the offline Metal
         # compiler at configure. Xcode 16 bundles it (probe succeeds, no-op);
@@ -1162,14 +1173,16 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
         run: |
           if [ "$RESULT" = success ]; then exit 0; fi
-          if [ "$RESULT" = cancelled ]; then
-            job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --paginate \
-              --jq '.jobs[] | select(.name == "check-macos") | "\(.runner_id // 0) \(.steps | length)"')
-            if [ "$job" = "0 0" ]; then
-              echo "::warning title=check-macos never got a runner::GitHub's macOS pool had no runner for 15 minutes, so check-macos was cancelled untested. macos-runner-retry.yml will re-run it."
-              exit 0
-            fi
+          # A starved job reaches `needs` as "abandoned" (undocumented), not
+          # "cancelled", so decide from the REST record, which reports it as
+          # cancelled with no runner and no steps.
+          job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --paginate \
+            --jq '.jobs[] | select(.name == "check-macos") | "\(.conclusion) \(.runner_id // 0) \(.steps | length)"')
+          if [ "$job" = "cancelled 0 0" ]; then
+            echo "::warning title=check-macos never got a runner::GitHub's macOS pool had no runner for 15 minutes, so check-macos was cancelled untested. macos-runner-retry.yml will re-run it."
+            exit 0
           fi
+          echo "check-macos REST record: $job"
           echo "::error::check-macos result: $RESULT"
           exit 1
 

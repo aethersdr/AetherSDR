@@ -27,8 +27,8 @@ namespace AetherSDR {
 //     replaced by the band's saved frequency;
 //   * removed and not back within rebuildMaxMs: the tune is lost, and the
 //     caller says so;
-//   * the band write not sent within rebuildMaxMs of the request (held back
-//     by a profile load and then voided): lost too, and said.
+//   * the band write not sent within rebuildMaxMs of the request, unless it
+//     is still queued behind a profile load: lost too, and said.
 //
 // Known by its pan: after the held slice is removed, the first slice added on
 // that pan is the match, under its new number. The tune goes out once the
@@ -54,6 +54,7 @@ public:
         double  oldFreqMhz{0.0};
         QString source;
         quint64 generation{0};
+        int     memoryIndex{-1};
     };
 
     enum class Verdict {
@@ -81,13 +82,13 @@ public:
     // write is requested: the write's dispatch signal can fire inside that
     // request. One pending tune per pan; a newer one replaces the older.
     quint64 request(const QString& panId, int sliceId, double mhz, double oldFreqMhz,
-                    const QString& source, qint64 nowMs)
+                    const QString& source, qint64 nowMs, int memoryIndex = -1)
     {
         if (panId.isEmpty() || sliceId < 0) {
             return 0;
         }
         Entry entry;
-        entry.tune = Tune{panId, sliceId, mhz, oldFreqMhz, source, ++m_generation};
+        entry.tune = Tune{panId, sliceId, mhz, oldFreqMhz, source, ++m_generation, memoryIndex};
         entry.sinceMs = nowMs;
         m_pending.insert(panId, entry);
         return entry.tune.generation;
@@ -210,7 +211,8 @@ public:
     // A time-out the caller armed at request(), dispatched() or sliceRemoved()
     // fired. sliceExists: the slice is in the model now. A timer that fires
     // before its wait is over gets None and the time left.
-    Expiry expire(const QString& panId, quint64 generation, qint64 nowMs, bool sliceExists)
+    Expiry expire(const QString& panId, quint64 generation, qint64 nowMs, bool sliceExists,
+                  bool bandWriteQueued = false)
     {
         const auto it = m_pending.find(panId);
         if (it == m_pending.end() || it->tune.generation != generation) {
@@ -224,6 +226,12 @@ public:
             Expiry early;
             early.retryInMs = leftMs;
             return early;
+        }
+        if (!it->dispatched && bandWriteQueued) {
+            it->sinceMs = nowMs;
+            Expiry queued;
+            queued.retryInMs = m_rebuildMaxMs;
+            return queued;
         }
         Expiry expiry;
         expiry.tune = it->tune;

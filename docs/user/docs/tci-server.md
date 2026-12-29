@@ -106,10 +106,13 @@ accepted.
 Use a WSJT-X build with TCI support (WSJT-X Improved, or WSJT-X 3.x).
 
 1. **File → Settings → Radio**
-2. **Rig:** `Expert Electronics (TCI)`
-3. **Network Server:** `localhost:50001`
+2. **Rig:** `TCI Client RX1`
+3. **TCI Server:** `localhost:50001`
 4. **PTT Method:** `CAT`
-5. Click **Test CAT**; it turns green.
+5. **Mode:** `Data/Pkt`, which puts the slice in **DIGU**.
+6. On the **Audio** tab, tick **Use TCI Audio (restart required)**. The box is shown only while a **TCI Client** rig is selected.
+7. Click **OK** and restart WSJT-X.
+8. Back on the **Radio** tab, click **Test CAT**; it turns green.
 
 WSJT-X takes CAT, PTT **and audio** over TCI, so there are no sound-card devices to set up. WSJT-X's **Pwr** slider attenuates the transmitted audio. See [WSJT-X Integration](./wsjt-x-integration.md).
 
@@ -175,6 +178,7 @@ Several TCI programs can be connected at once, and each keys the slice it asked 
 - After a refusal, a new request uses its own microphone or transmit-audio source. On FlexRadio, a TCI transmit-audio request also requires AetherSDR’s **TX stream** to be **Selected** in **DAX Audio** (see [DAX Virtual Audio](./dax-virtual-audio.md#the-dax-audio-applet)).
 - **Receiver numbers are stable.** If a slice closes mid-session, the other slices keep their receiver numbers, and the freed number goes to the next new slice.
 - A VFO B request from one client does not retune another client's slice.
+- Transmitting on an independent receiver does not turn on split for receiver 0. TCI reports split for receiver 0 when a client requests it for that receiver, or when receiver 0 shares a panadapter with the transmit slice (or SPLIT opened that slice's panadapter for it) and no client has claimed the transmit slice as its receiver. Selecting a different slice does not change it.
 
 ## Audio streaming
 
@@ -381,7 +385,9 @@ The third argument is read per client. In TCI 2.1 it is the length of the state 
 
 A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does not key again; it only replaces the pending timed release, if any. When something else lifted the key, the client sends its key-up before its next key-down keys again.
 
-While one client holds TCI PTT (`trx:<n>,true;`), a `keyer:` key-down from any other client is refused: it does not key, it holds nothing, and its key-up releases nothing. `keyer:` has no reply, so the refusal shows only in the log. A client that holds TCI PTT keys its own CW as before, and with no client holding TCI PTT every client may key.
+While one client holds TCI PTT (`trx:<n>,true;`), a `keyer:` key-down from any other client is refused: it does not key, it holds nothing, and its key-up releases nothing. `keyer:` has no reply, so the refusal shows only in the log, once per run of refusals from that client: a run ends when that client next keys, or when TCI PTT is granted or released. A client that holds TCI PTT keys its own CW as before, and with no client holding TCI PTT every client may key.
+
+The same rule applies to `cw_macros` and `cw_msg`: while one client holds TCI PTT, text from any other client is not sent. A refused `cw_msg` still stops that client's own text that is sending, as a `cw_msg` always replaces it, so that text does not keep keying through the other client's over. A refused `cw_macros` stops nothing, and text already sending when another client takes TCI PTT keeps sending until that client sends a `cw_msg` or `cw_macros_stop`. The check is made when the text is about to be sent, so text received before another client took TCI PTT is refused too. The rule applies once TCI PTT is granted: text sent while another client's `trx:<n>,true;` is still being set up is not refused, as with `keyer:`. These verbs have no reply either, so AetherSDR shows the refusal in the status bar, naming both clients, and logs it. It does so once per run of refusals from that client, as for `keyer:`: a run ends when that client's text is next sent, or when TCI PTT is granted or released, so each new over that refuses the client shows it again. `cw_macros_stop` is never refused.
 
 TCI 2.1 defines two forms of `cw_msg`.
 
@@ -780,7 +786,7 @@ Another program already listens on the TCI port.
 
 Audio only flows after the client sends `audio_start`.
 
-1. Check that the client has audio streaming turned on. WSJT-X sends `audio_start` automatically.
+1. Check that the client has audio streaming turned on. In WSJT-X, tick **Use TCI Audio (restart required)** under **File → Settings → Audio**, then restart it.
 2. Test by hand with [wscat](#testing-with-wscat): send `audio_start:0;` and watch for binary frames.
 
 ### Recordings are too quiet at 100% receive gain

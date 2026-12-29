@@ -24,21 +24,6 @@ warren@pratt.one
 
 */
 
-/* This file was developed with the assistance of Claude (Anthropic),
- * an AI assistant, including both earlier implementations and the
- * subsequent clean-room rewrite.  The earlier AI-generated
- * implementations were replaced in their entirety by the clean-room
- * rewrite described below, which was derived from published algorithm
- * descriptions without reference to any prior implementation.
- */
-
- /* Clean-room implementation of LOWESS smoothing derived from:
-  *   Cleveland, W.S., "Robust Locally Weighted Regression and
-  *   Smoothing Scatterplots", J. Amer. Stat. Assoc., 74:829-836, 1979.
-  * No GPL-encumbered or proprietary source code was consulted
-  * in the writing of this file.
-  */
-
 
 #include <stddef.h>
 #include <math.h>
@@ -59,6 +44,8 @@ typedef struct _stlowess
     double* rw;
     double* resid;
     double* resid_sorted;
+    int* wlo;
+    int* whi;
 }stlowess, *STLOWESS;
 
 typedef struct _point 
@@ -94,12 +81,14 @@ static void* zmalloc(int size)
     return p;
 }
 
-STLOWESS build_lowess(int n)
+static STLOWESS build_lowess(int n)
 {
     STLOWESS s = (STLOWESS)zmalloc(sizeof(stlowess));
     s->rw = (double*)zmalloc(n * sizeof(double));
     s->resid = (double*)zmalloc(n * sizeof(double));
     s->resid_sorted = (double*)zmalloc(n * sizeof(double));
+    s->wlo = (int*)zmalloc(n * sizeof(int));
+    s->whi = (int*)zmalloc(n * sizeof(int));
     return s;
 }
 
@@ -127,8 +116,10 @@ EXTRAP0 build_extrap0(int n)
     return a;
 }
 
-void teardown_lowess(STLOWESS s)
+static void teardown_lowess(STLOWESS s)
 {
+    _aligned_free(s->whi);
+    _aligned_free(s->wlo);
     _aligned_free(s->resid_sorted);
     _aligned_free(s->resid);
     _aligned_free(s->rw);
@@ -173,17 +164,39 @@ static double bisquare(double u)
     return t * t;
 }
 
+static double select_kth(double *arr, int n, int k)
+{
+    int lo = 0, hi = n - 1;
+    while (hi > lo)
+    {
+        int mid = lo + (hi - lo) / 2;
+        double t;
+        if (arr[mid] < arr[lo])  { t = arr[mid]; arr[mid] = arr[lo];  arr[lo]  = t; }
+        if (arr[hi]  < arr[lo])  { t = arr[hi];  arr[hi]  = arr[lo];  arr[lo]  = t; }
+        if (arr[hi]  < arr[mid]) { t = arr[hi];  arr[hi]  = arr[mid]; arr[mid] = t; }
+        double pivot = arr[mid];
+        int i = lo, j = hi;
+        while (i <= j)
+        {
+            while (arr[i] < pivot) i++;
+            while (arr[j] > pivot) j--;
+            if (i <= j) { t = arr[i]; arr[i] = arr[j]; arr[j] = t; i++; j--; }
+        }
+        if (k <= j) hi = j;
+        else if (k >= i) lo = i;
+        else return arr[k];
+    }
+    return arr[k];
+}
+
 static double median_of(double *arr, int n)
 {
-    for (int i = 1; i < n; i++) 
-    {
-        double key = arr[i];
-        int j = i - 1;
-        while (j >= 0 && arr[j] > key) { arr[j+1] = arr[j]; j--; }
-        arr[j+1] = key;
-    }
-    if (n % 2 == 1) return arr[n/2];
-    return 0.5 * (arr[n/2 - 1] + arr[n/2]);
+    if (n % 2 == 1) return select_kth(arr, n, n / 2);
+    double upper = select_kth(arr, n, n / 2);
+    double lower = arr[0];
+    for (int i = 1; i < n / 2; i++)
+        if (arr[i] > lower) lower = arr[i];
+    return 0.5 * (lower + upper);
 }
 
 static double wls_degree1(const double *xv, const double *yv,
@@ -278,23 +291,34 @@ static double wls_poly(const double *xv, const double *yv,
 }
  
 static void lowess(STLOWESS a, const double *xs, const double *ys, int n,
-                   double bandwidth, int robust_iters, double *smoothed)
+                   double bandwidth, int robust_iters, double *smoothed,
+                   int i_first, int i_last)
 {
     int k = (int)ceil(bandwidth * (double)n);
     if (k < 2) k = 2;
     if (k > n) k = n;
+    if (i_first < 0) i_first = 0;
+    if (i_last > n - 1) i_last = n - 1;
+    {
+        int lo = 0, hi = k - 1;
+        for (int i = 0; i < n; i++)
+        {
+            while (hi < n - 1 && (hi < i || xs[i] - xs[lo] > xs[hi + 1] - xs[i]))
+            {
+                lo++;
+                hi++;
+            }
+            a->wlo[i] = lo;
+            a->whi[i] = hi;
+        }
+    }
     for (int i = 0; i < n; i++) a->rw[i] = 1.0;
     for (int iter = 0; iter <= robust_iters; iter++) 
     { 
-        for (int i = 0; i < n; i++) {
-            int lo = i, hi = i, count = 1;
-            while (count < k) 
-            {
-                double d_lo = (lo > 0)   ? xs[i] - xs[lo - 1] : 1e300;
-                double d_hi = (hi < n-1) ? xs[hi + 1] - xs[i] : 1e300;
-                if (d_lo <= d_hi) lo--; else hi++;
-                count++;
-            }
+        int ib = (iter == robust_iters) ? i_first : 0;
+        int ie = (iter == robust_iters) ? i_last  : n - 1;
+        for (int i = ib; i <= ie; i++) {
+            int lo = a->wlo[i], hi = a->whi[i];
             double dmax = fmax(xs[i] - xs[lo], xs[hi] - xs[i]);
             if (dmax < 1e-12) dmax = 1e-12;
             double S0=0.0, S1=0.0, S2=0.0, T0=0.0, T1=0.0;
@@ -356,7 +380,6 @@ ExtrapolationResult extrapolate_y_at_1(EXTRAP1 a, const double *x, const double 
     for (int i = 0; i < n; i++) { a->xs[i] = a->pts[i].x; a->ys[i] = a->pts[i].y; }
     memset(a->sm, 0, n * sizeof(double));
     memset(a->tw, 0, n * sizeof(double));
-    lowess(a->stl, a->xs, a->ys, n, LOWESS_BANDWIDTH, LOWESS_ROBUST_ITER, a->sm);
     int tail_n = 0;
     for (int i = 0; i < n; i++)
         if (a->xs[i] >= TAIL_X_MIN) tail_n++;
@@ -367,6 +390,7 @@ ExtrapolationResult extrapolate_y_at_1(EXTRAP1 a, const double *x, const double 
         if (tail_n > n) tail_n = n;
     }
     int tail_start = n - tail_n;
+    lowess(a->stl, a->xs, a->ys, n, LOWESS_BANDWIDTH, LOWESS_ROBUST_ITER, a->sm, tail_start, n - 1);
     const double *tx = a->xs + tail_start;
     const double *ty = a->sm + tail_start;
     double x_min_tail = tx[0];
@@ -440,7 +464,6 @@ ExtrapolationResult extrapolate_y_at_0(EXTRAP0 a, const double *x, const double 
     for (int i = 0; i < n_filt; i++) { a->xs[i] = a->pts[i].x; a->ys[i] = a->pts[i].y; }
     memset(a->sm, 0, n * sizeof(double));
     memset(a->hw, 0, n * sizeof(double));
-    lowess(a->stl, a->xs, a->ys, n_filt, LOWESS_BANDWIDTH, LOWESS_ROBUST_ITER, a->sm);
     int head_n = 0;
     for (int i = 0; i < n_filt; i++)
         if (a->xs[i] <= x_head_max) head_n++;
@@ -450,6 +473,7 @@ ExtrapolationResult extrapolate_y_at_0(EXTRAP0 a, const double *x, const double 
         if (head_n < 4)  head_n = 4;
         if (head_n > n_filt) head_n = n_filt;
     }
+    lowess(a->stl, a->xs, a->ys, n_filt, LOWESS_BANDWIDTH, LOWESS_ROBUST_ITER, a->sm, 0, head_n - 1);
     const double *hx = a->xs;
     const double *hy = a->sm;
     double x_min_head = hx[0];

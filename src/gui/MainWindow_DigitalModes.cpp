@@ -49,12 +49,15 @@
 #include "core/DigitalVoiceWaveformProcess.h"
 #include "core/DigitalVoiceWaveformSettings.h"
 #include "core/aprs/AprsSettings.h"
+#include "core/tnc/AgwpeService.h"
 #include "core/LogManager.h"
+#include "models/CquamModel.h"
 #include "core/WfmDemodulator.h"
 #include "core/WfmSettings.h"
 #include "models/BandPlanManager.h"
 #include "models/RadioModel.h"
 #include "models/DaxReceiveModel.h"
+#include "models/RttyTxModel.h"
 #include "models/SliceModel.h"
 
 #include <QCoreApplication>
@@ -243,14 +246,17 @@ void MainWindow::startKissTncOnStartupIfConfigured()
     // the nested-JSON blob (Constitution Principle V). Safe to call on
     // every startup — no-op once the blob exists.
     TncSettings::migrateLegacy();
-    // Two launch-time services live in the AetherModem dialog: the KISS TCP
-    // server and the APRS modem autostart. Either one warrants constructing
-    // the dialog now.
-    if (!TncSettings::startOnStartup() && !AprsSettings::modemAutostart())
+    // Three launch-time services live in the AetherModem dialog: the KISS TCP
+    // server, the APRS modem autostart and the AGWPE server (its Enable is
+    // saved, and a host program such as Pat expects the port to be there
+    // without the window being opened). Any one warrants constructing the
+    // dialog now.
+    if (!TncSettings::startOnStartup() && !AprsSettings::modemAutostart()
+        && !AgwpeSettings::load().enabled)
         return;
 
     // Construct the AetherModem window hidden and persistent (no WA_DeleteOnClose)
-    // so the KISS TCP server / APRS modem runs from launch and survives the
+    // so the KISS TCP server / APRS modem / AGWPE server runs from launch and survives the
     // window being closed. The dialog's constructor auto-starts the TNC and
     // the modem per their respective settings.
     auto* dlg = new Ax25HfPacketDecodeDialog(m_audio, &m_radioModel, activeSlice(), this);
@@ -311,29 +317,55 @@ void MainWindow::routeRttyDecoderOutput()
         // Keep the old pan from retaining a visible RTTY dock when startup
         // status ordering or a slice switch moves decoder ownership (#4409).
         m_rttyDecoderApplet->setRttyPanelVisible(false);
-        disconnect(&m_rttyDecoder, &RttyDecoder::textDecoded,
+        disconnect(&m_rttyDecoder, &RttyRxModel::textDecoded,
                    m_rttyDecoderApplet, &PanadapterApplet::appendRttyText);
-        disconnect(&m_rttyDecoder, &RttyDecoder::statsUpdated,
+        disconnect(&m_rttyDecoder, &RttyRxModel::statsUpdated,
                    m_rttyDecoderApplet, &PanadapterApplet::setRttyStats);
         disconnect(m_rttyDecoderApplet, &PanadapterApplet::rttyBaudChanged,
-                   &m_rttyDecoder, &RttyDecoder::setBaudRate);
+                   &m_rttyDecoder, &RttyRxModel::setBaudRate);
         disconnect(m_rttyDecoderApplet, &PanadapterApplet::rttyReverseChanged,
-                   &m_rttyDecoder, &RttyDecoder::setReversePolarity);
+                   &m_rttyDecoder, &RttyRxModel::setReversePolarity);
+        disconnect(&m_rttyDecoder, &RttyRxModel::offsetChanged,
+                   m_rttyDecoderApplet, &PanadapterApplet::setRttyOffset);
+        m_rttyDecoderApplet->setRttyBackendState({}, {}, {}, false, false);
+        m_rttyDecoderApplet->setRttyTxPending({});   // the queue moves with the pane
     }
 
     m_rttyDecoderApplet = target;
 
     if (m_rttyDecoderApplet) {
-        connect(&m_rttyDecoder, &RttyDecoder::textDecoded,
+        connect(&m_rttyDecoder, &RttyRxModel::textDecoded,
                 m_rttyDecoderApplet, &PanadapterApplet::appendRttyText);
-        connect(&m_rttyDecoder, &RttyDecoder::statsUpdated,
+        connect(&m_rttyDecoder, &RttyRxModel::statsUpdated,
                 m_rttyDecoderApplet, &PanadapterApplet::setRttyStats);
         connect(m_rttyDecoderApplet, &PanadapterApplet::rttyBaudChanged,
-                &m_rttyDecoder, &RttyDecoder::setBaudRate);
+                &m_rttyDecoder, &RttyRxModel::setBaudRate);
         connect(m_rttyDecoderApplet, &PanadapterApplet::rttyReverseChanged,
-                &m_rttyDecoder, &RttyDecoder::setReversePolarity);
+                &m_rttyDecoder, &RttyRxModel::setReversePolarity);
+        connect(&m_rttyDecoder, &RttyRxModel::offsetChanged,
+                m_rttyDecoderApplet, &PanadapterApplet::setRttyOffset);
+        connect(&m_rttyDecoder, &RttyRxModel::statusChanged,
+                this, &MainWindow::refreshRttyRxStatus, Qt::UniqueConnection);
+        refreshRttyRxStatus();
+        pushRttyTxToPane();
     }
     refreshRttyInputStatus();
+}
+
+void MainWindow::refreshRttyRxStatus()
+{
+    if (m_rttyDecoderApplet) {
+        m_rttyDecoderApplet->setRttyBackendState(m_rttyDecoder.status(), m_rttyDecoder.detail(),
+                                                 m_rttyDecoder.delayNote(), m_rttyDecoder.preparing(),
+                                                 m_rttyDecoder.canRetry());
+    }
+}
+
+void MainWindow::rttyRxModelAction()
+{
+    if (sender() != m_rttyDecoderApplet) { return; }
+    if (m_rttyDecoder.preparing()) { m_rttyDecoder.cancelPreparation(); }
+    else { m_rttyDecoder.retry(); }
 }
 
 void MainWindow::onRttyDecoderMarkChosen(int hz)
@@ -353,6 +385,32 @@ void MainWindow::onRttyDecoderShiftChosen(int hz)
     // slice: another pan's hidden pane still holds its last value.
     if (sender() != m_rttyDecoderApplet) { return; }
     if (auto* s = activeSlice()) { s->setRttyShift(hz); }
+}
+
+void MainWindow::selectRttyRxBackend(const QString& backend)
+{
+    // Only the pane on screen speaks for the decoder.
+    if (sender() != m_rttyDecoderApplet) { return; }
+    if (!m_rttyDecoder.selectBackend(backend)) { return; }
+    RttyDecodeSettings::setBackend(backend);
+    // Every pan's pane shows the selection and that decoder's Sens.
+    if (m_panStack) {
+        for (PanadapterApplet* applet : m_panStack->allApplets()) { applet->setRttyBackend(backend); }
+    } else if (m_rttyDecoderApplet) {
+        m_rttyDecoderApplet->setRttyBackend(backend);
+    }
+    if (m_rttyDecoderApplet) {
+        m_rttyDecoderApplet->clearRttyText();
+        m_rttyDecoderApplet->setRttyStats(0.0f, 0.0f, false);
+    }
+    refreshRttyDecodeState();
+}
+
+void MainWindow::onRttyOptionsChanged(const QString& backend, const QVariantMap& options)
+{
+    if (sender() != m_rttyDecoderApplet) { return; }
+    RttyDecodeSettings::setOptions(backend, options, RttyRxModel::defaultOptions(backend));
+    m_rttyDecoder.setBackendOptions(backend, options);
 }
 
 void MainWindow::onRttyPanelCloseRequested()
@@ -383,6 +441,8 @@ void MainWindow::refreshRttyDecodeState()
 
     setDecoderPanelVisibleOnly(m_rttyDecoderApplet, wanted,
                                &PanadapterApplet::setRttyPanelVisible);
+    // Closing the pane, or moving it to another slice, ends an over on its slice.
+    if (m_rttyTx) { m_rttyTx->setPaneSlice(wanted && m_rttyDecoderApplet ? s : nullptr); }
 
     if (!wanted) {
         if (m_rttyDecoder.isRunning()) m_rttyDecoder.stop();
@@ -393,6 +453,16 @@ void MainWindow::refreshRttyDecodeState()
     // its combos. Mark and Shift come from the slice.
     if (!m_rttyDecoderApplet) return;
 
+    // Each decoder's saved settings, then the saved decoder when this build has it, else the
+    // in-tree one.
+    for (const QString& key : RttyRxModel::availableBackends()) {
+        const QVariantMap options = RttyDecodeSettings::options(key);
+        if (!options.isEmpty()) { m_rttyDecoder.setBackendOptions(key, options); }
+    }
+    const QString savedBackend = RttyDecodeSettings::backend();
+    m_rttyDecoder.selectBackend(RttyRxModel::availableBackends().contains(savedBackend)
+                                    ? savedBackend : QStringLiteral("aethersdr"));
+
     m_rttyDecoder.setMarkFreqHz(s->rttyMark());
     m_rttyDecoderApplet->setRttyMarkHz(s->rttyMark());
     m_rttyDecoder.setShiftHz(s->rttyShift());
@@ -401,6 +471,113 @@ void MainWindow::refreshRttyDecodeState()
     m_rttyDecoder.setReversePolarity(m_rttyDecoderApplet->rttyReverse());
 
     if (!m_rttyDecoder.isRunning()) m_rttyDecoder.start();
+}
+
+// ── RTTY transmit (#7814) ───────────────────────────────────────────────────
+
+void MainWindow::wireRttyTransmit()
+{
+    m_rttyTx = new RttyTxModel(m_radioModel, m_audio, this);
+    connect(m_rttyTx, &RttyTxModel::textSent, this, [this](const QString& text) {
+        if (m_rttyDecoderApplet) { m_rttyDecoderApplet->appendRttyTxEcho(text); }
+    });
+    connect(m_rttyTx, &RttyTxModel::pendingChanged, this, [this](const QString& pending) {
+        if (m_rttyDecoderApplet) { m_rttyDecoderApplet->setRttyTxPending(pending); }
+    });
+    connect(m_rttyTx, &RttyTxModel::transmittingChanged, this, &MainWindow::refreshRttyTxState);
+    connect(m_rttyTx, &RttyTxModel::keyed, this, &MainWindow::refreshRttyTxState);
+    connect(m_rttyTx, &RttyTxModel::stopRequestedChanged, this, &MainWindow::refreshRttyTxState);
+    connect(m_rttyTx, &RttyTxModel::availabilityChanged, this, &MainWindow::refreshRttyTxState);
+    connect(m_rttyTx, &RttyTxModel::configChanged, this, &MainWindow::pushRttyTxToPane);
+    connect(m_rttyTx, &RttyTxModel::overEnded, this, [this](const QString& reason) {
+        if (m_rttyDecoderApplet) { m_rttyDecoderApplet->setRttyTxOutcome(reason); }
+        if (reason.isEmpty()) { return; }
+        // Queued: leaving RTTY mode ends the over before it hides the pane.
+        QMetaObject::invokeMethod(this, [this, reason] {
+            if (m_rttyDecoderApplet && m_rttyDecoderApplet->rttyPanelVisible()) { return; }
+            showPanadapterInterlockNotification(tr("The RTTY transmission ended. %1").arg(reason),
+                                                QStringLiteral("rtty-ended"));
+        }, Qt::QueuedConnection);
+    });
+    refreshRttyDecodeState();
+    pushRttyTxToPane();
+}
+
+void MainWindow::refreshRttyTxState()
+{
+    if (!m_rttyTx || !m_rttyDecoderApplet) { return; }
+    using Phase = PanadapterApplet::RttyTxPhase;
+    const bool transmitting = m_rttyTx->isTransmitting();
+    m_rttyDecoderApplet->setRttyTxAvailable(transmitting || m_rttyTx->transmitSupported());
+    m_rttyDecoderApplet->setRttyTxState(!transmitting ? Phase::Idle
+                                            : m_rttyTx->isStarting() ? Phase::Starting : Phase::Sending,
+                                        m_rttyTx->stopRequested(),
+                                        transmitting ? QString() : m_rttyTx->startRefusal());
+}
+
+void MainWindow::pushRttyTxToPane()
+{
+    if (!m_rttyTx || !m_rttyDecoderApplet) { return; }
+    m_rttyDecoderApplet->setRttyTxConfig(m_rttyTx->config());
+    m_rttyDecoderApplet->setRttyTxPending(m_rttyTx->pending());
+    refreshRttyTxState();
+}
+
+void MainWindow::startRttyTx(bool send, const TxCoordinator::Request* origin)
+{
+    if (!m_rttyTx) { return; }
+    PanadapterApplet* pane = m_rttyDecoderApplet;
+    QString error;
+    if (!pane || !pane->rttyPanelVisible()) {
+        error = tr("Open the RTTY pane to transmit RTTY.");   // it holds Baud and REV
+        showPanadapterInterlockNotification(error, QStringLiteral("rtty-refused"));
+    } else {
+        const bool accepted = send
+            ? m_rttyTx->send(pane->rttyBaud(), pane->rttyReverse(), error, origin)
+            : m_rttyTx->transmit(pane->rttyBaud(), pane->rttyReverse(), error, origin);
+        if (accepted) { return; }
+        pane->setRttyTxOutcome(error);
+    }
+    qCInfo(lcDax).noquote() << "RTTY TX: refused:" << error;
+}
+
+void MainWindow::onRttyTxStartRequested(bool send, const TxCoordinator::Request* origin)
+{
+    if (sender() == m_rttyDecoderApplet) { startRttyTx(send, origin); }
+}
+
+void MainWindow::onRttyTxStopRequested()
+{
+    if (m_rttyTx) { m_rttyTx->stopAfterQueue(); }
+}
+
+void MainWindow::onRttyTxAbortRequested()
+{
+    if (m_rttyTx) { m_rttyTx->abort(); }
+}
+
+void MainWindow::onRttyTxTyped(const QString& text)
+{
+    if (m_rttyTx && sender() == m_rttyDecoderApplet) { m_rttyTx->append(text); }
+}
+
+void MainWindow::onRttyTxBackspace()
+{
+    if (m_rttyTx && sender() == m_rttyDecoderApplet) { m_rttyTx->removeLast(); }
+}
+
+void MainWindow::onRttyTxTextReplaced(const QString& text)
+{
+    if (m_rttyTx && sender() == m_rttyDecoderApplet) { m_rttyTx->setPending(text); }
+}
+
+void MainWindow::onRttyTxConfigChanged(const RttyTxConfig& config)
+{
+    if (!m_rttyTx || sender() != m_rttyDecoderApplet) { return; }
+    if (!m_rttyTx->setConfig(config)) {
+        m_rttyDecoderApplet->setRttyTxOutcome(tr("The transmit settings could not be saved for this radio."));
+    }
+    m_rttyDecoderApplet->setRttyTxConfig(m_rttyTx->config());
 }
 
 
@@ -448,6 +625,28 @@ void MainWindow::activateRADE(int sliceId)
                "RADE's modem receives on a DAX channel, and only a FlexRadio "
                "offers one."));
         return;
+    }
+
+    // Flex C-QUAM and RADE both play through feedDecodedSpeech(), so their
+    // blocks would interleave. On the same slice the operator is switching to
+    // RADE, so stop C-QUAM first (restoring the mute state saved below). On
+    // another slice, refuse before any station state changes, mirroring
+    // CquamModel::startFlex().
+    if (m_cquam->flexActive()) {
+        if (m_cquam->sliceId() != sliceId) {
+            if (auto* sw = spectrumForSlice(s)) {
+                if (auto* vfo = sw->vfoWidget(sliceId))
+                    vfo->setRadeActive(false);
+            }
+            if (m_appletPanel) {
+                m_appletPanel->phoneCwApplet()->setRadeActive(false);
+                if (auto* applet = m_appletPanel->radeApplet())
+                    applet->setRadeActive(false);
+            }
+            statusBar()->showMessage(tr("RADE cannot run while C-QUAM stereo is active."), 5000);
+            return;
+        }
+        m_cquam->deactivate();
     }
 
     // Capture TX slice owner before potentially moving the badge, so the
@@ -1835,6 +2034,34 @@ void MainWindow::showVoiceKeyerSourceMenu(const QPoint& globalPos)
     }
     m_voiceKeyer->setSourceSetting(static_cast<VoiceKeyerSourceSetting>(chosen->data().toInt()));
     updateKeyerAvailability();
+}
+
+void MainWindow::wireCquam()
+{
+    m_cquam = std::make_unique<CquamModel>(m_radioModel);
+    m_cquam->setExternalSource({
+        [this](int sliceId) { return kiwiServesSlice(sliceId); },
+        [this](int sliceId, bool on) { setKiwiCquamEnabled(sliceId, on); },
+    });
+    m_cquam->setBlocker([this]() -> QString {
+        if (m_wfmSliceId >= 0) {
+            return tr("C-QUAM stereo needs DAX IQ channel 1, which WFM is using.");
+        }
+#ifdef HAVE_RADE
+        // Decoded RADE speech and C-QUAM share the decoded-audio overlay.
+        if (m_radeSliceId >= 0) {
+            return tr("C-QUAM stereo cannot run while RADE is active.");
+        }
+#endif
+        return {};
+    });
+    connect(m_cquam.get(), &CquamModel::audioReady,
+            m_audio, &AudioEngine::feedDecodedSpeech, Qt::QueuedConnection);
+    m_cquam->setOutputAvailable(m_audio->isRxOutputOpen());
+    connect(m_audio, &AudioEngine::rxOutputOpenChanged,
+            m_cquam.get(), &CquamModel::setOutputAvailable, Qt::QueuedConnection);
+    connect(m_cquam.get(), &CquamModel::statusMessage, this,
+            [this](const QString& text) { statusBar()->showMessage(text, 5000); });
 }
 
 } // namespace AetherSDR

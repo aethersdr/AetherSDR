@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2025 Warren Pratt, NR0V
+Copyright (C) 2025, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -27,8 +27,6 @@ warren@pratt.one
 #define _cmath_h
 
 extern double mag (double* value);
-
-extern void cadd (double* a, double* b, double* sum);
 
 extern void csub (double* a, double* b, double* diff);
 

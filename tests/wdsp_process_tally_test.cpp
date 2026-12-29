@@ -330,9 +330,10 @@ static void checkCommon(const char* who, const WdspProcessTally::Counts& c,
 // blockForOutput FALSE — production. fexchange2 returns -2 whenever the
 // asynchronous output side has nothing ready, which the FIRST block through a
 // freshly opened channel never does, so `Underrun` is reachable here for real
-// rather than only through the classification test above.
+// rather than only through the classification test above. That holds for the
+// ANAN stage; the HL2 stage asks outputReady() first and never underruns.
 //
-// `ok` is deliberately NOT asserted non-zero in this configuration: how many
+// ANAN `ok` is deliberately NOT asserted non-zero in this configuration: how many
 // blocks the async worker completes during an offline burst feed depends on
 // how busy the machine is, and an assertion on it would be a load-sensitive
 // flake. The blocking pass below pins the `Ok` side deterministically instead.
@@ -345,10 +346,24 @@ static void testUnderrunIsReached()
         int warnings = 0;
         if (runChain(dsp, AetherSDR::hl2::Hl2RxDsp::Config{}, false, &c, &expected,
                      &warnings)) {
-            checkCommon("HL2  non-blocking :", c, expected, warnings);
-            check(c.underrun > 0,
-                  "HL2 underran while the pipeline filled, and counted it as an "
-                  "underrun rather than as a fault");
+            // HL2 exchanges only when WDSP's output is ready (#8057): a block
+            // not yet exchanged waits or, past the hold limit, is dropped
+            // unexchanged. Every block is accounted for exactly once.
+            const std::uint64_t held = dsp.pendingInputSamples() / 1024;
+            std::fprintf(stderr, "HL2  non-blocking : blocks=%llu held=%llu dropped=%llu "
+                                 "(expected %llu) underrun=%llu faults=%llu\n",
+                         static_cast<unsigned long long>(c.blocks()),
+                         static_cast<unsigned long long>(held),
+                         static_cast<unsigned long long>(dsp.heldInputDrops()),
+                         static_cast<unsigned long long>(expected),
+                         static_cast<unsigned long long>(c.underrun),
+                         static_cast<unsigned long long>(c.faults()));
+            check(c.blocks() + held + dsp.heldInputDrops() == expected,
+                  "HL2 accounts for every block: exchanged, held or dropped");
+            check(c.faults() == 0, "no processing FAULT on a chain that is working");
+            check(c.underrun == 0, "HL2 never exchanges into an output underrun");
+            check(c.ok > 0, "HL2 exchanged the first block, whose output is prefilled");
+            check(warnings == 0, "no processIq warning logged for a healthy chain");
         }
     }
     {

@@ -1219,6 +1219,8 @@ void MainWindow::dispatchHidAction(const QString& actionName,
         } else {
             disableSplit();
         }
+    } else if (actionName == "NextFilterPreset") {
+        if (auto* rx = m_appletPanel->rxApplet()) { rx->cycleFilterPreset(); }
     // ── RC-28 extended actions (#3323) ─────────────────────────────────────
     } else if (actionName == "TuneFast") {
         m_hidFastTune = !m_hidFastTune;
@@ -1487,6 +1489,7 @@ void MainWindow::refreshStreamDeckLabels()
         {QStringLiteral("VolumeDown"),       QStringLiteral("VOL -")},
         {QStringLiteral("SplitActiveSlice"), QStringLiteral("SPLIT")},
         {QStringLiteral("SplitMonitorTx"),   QStringLiteral("MON\nTX")},
+        {QStringLiteral("NextFilterPreset"), QStringLiteral("NEXT\nFILTER")},
     };
     const QColor kDefaultKeyBg(20, 28, 45);
 
@@ -1743,7 +1746,8 @@ void MainWindow::applyFlexControlWheelAction(const QString& actionId, int steps)
                 const int low = pan ? pan->rfGainLow() : -8;
                 const int high = pan ? pan->rfGainHigh() : 32;
                 const int step = (pan && pan->rfGainStep() > 0) ? pan->rfGainStep() : 8;
-                const int current = pan ? pan->rfGain() : static_cast<int>(s->rfGain());
+                const int current = pan ? m_radioModel.effectivePanRfGain(s->panId())
+                                        : static_cast<int>(s->rfGain());
                 const int next = std::clamp(current + steps * step, low, high);
                 m_radioModel.setPanRfGainFor(s->panId(), next);
                 if (auto* sw = spectrumForSlice(s)) {
@@ -2003,7 +2007,11 @@ bool MainWindow::dispatchScopedMidiTx(const QString& id, float value,
             (void)handleScopedCwMomentaryShortcut(action, press, source, false);
         },
         [this](const QString& why) { statusBar()->showMessage(why, 6000); },
-        [this](int index, const TxController::Input& input) { fireCwxMacro(index, input); });
+        [this](int index, const TxController::Input& input) { fireCwxMacro(index, input); },
+        [this](bool send, const TxController::Input& input) {
+            const TxCoordinator::Request request = input.request();
+            startRttyTx(send, &request);
+        });
 }
 
 void MainWindow::registerMidiParams()
@@ -2078,9 +2086,9 @@ void MainWindow::registerMidiParams()
         },
         [this]() -> float { auto* s = controlSlice(); return s && s->adaptiveFilterEnabled() ? 1 : 0; });
 
-    // The RADIO's own NR and ANF, refused where the radio has none (HL2,
-    // ANAN, RTL: the VFO hides these buttons). The host modules (NR2, RN2,
-    // NR4, DFNR) have their own parameters below.
+    // The receiver's own NR and ANF, refused where the radio has none in the
+    // slice's mode. The host modules (NR2, RN2, NR4, DFNR) have their own
+    // parameters below.
     // rx.nrEnable is a registry action (MainWindow_ControlActions.cpp).
 
     reg("rx.anfEnable", "Auto Notch", "RX", P::Toggle, 0, 1,
@@ -3230,9 +3238,15 @@ void MainWindow::wireExternalControllers()
                 // Toggle on press only; ignore release.
                 if (action == 0) {
                     if (!controller->valid()) { return; }
-                    m_rc28PttLatched = !m_rc28PttLatched;
                     const auto input = controller->capture(TxController::Activity::Mox);
-                    if (m_rc28PttLatched) { (void)input.start(); } else { input.stop(); }
+                    if (m_rc28PttLatched) {
+                        input.stop();
+                        m_rc28PttLatched = false;
+                    } else {
+                        // A refused press (it ended an RTTY transmission, or the radio
+                        // said no) is not latched: the next press transmits.
+                        m_rc28PttLatched = input.start();
+                    }
                     if (m_rc28MappingDialog && m_hidEncoder->isRC28Compatible())
                         m_rc28MappingDialog->appendButtonEvent(
                             "TX bar press",

@@ -6,8 +6,13 @@
 #include <QTcpSocket>
 #include <QElapsedTimer>
 #include <QTimer>
+#include <QDeadlineTimer>
+#include <QHash>
 #include <QMap>
+#include <QPointer>
+#include <QSet>
 #include <QString>
+#include <QStringList>
 
 namespace AetherSDR {
 
@@ -38,6 +43,14 @@ public:
     // The host reconnects aim at; an alternate attempt leaves it unchanged.
     QString reconnectHost() const { return m_lastHost; }
     quint16 reconnectPort() const { return m_lastPort; }
+    // The app is retrying, on its own, an address other than this one: the
+    // radio now reports the device elsewhere.
+    bool isRetryingElsewhere(const QString& host, quint16 port) const
+    {
+        return isConnecting() && m_lastAutomatic
+            && (m_lastPort != port
+                || m_lastHost.trimmed().compare(host.trimmed(), Qt::CaseInsensitive) != 0);
+    }
     quint16 peerPort() const { return m_socket.peerPort(); }
 
     void connectToTgxl(const QString& host, quint16 port = 9010);
@@ -67,12 +80,35 @@ public:
     // Send an arbitrary command to the TGXL (e.g. "activate ant=2")
     quint32 sendCommand(const QString& cmd);
 
+    // Send a configuration command and get its reply. `code` is 0 on success,
+    // the tuner's own error, or one of the values below; kConfigNoReply covers
+    // a timeout and a lost link. A `list` command answers over several lines
+    // closed by an empty one; the others answer with `lineCount`. `lines` holds
+    // the reply text. The reply is dropped once `context` is gone.
+    static constexpr int kConfigNoReply = -1;
+    static constexpr int kConfigBadReply = -2;
+    using ConfigReply = std::function<void(int code, const QStringList& lines)>;
+    void requestConfig(const QString& command, bool list, QObject* context, ConfigReply reply,
+                       int lineCount = 1);
+
+    // The tuner was just told to restart: for a short while, reconnect to it
+    // at the address in use now, even if that is an alternate one or automatic
+    // reconnecting is off. It ends when the tuner is back, and
+    // disconnect(), cancelRestart() or another address cancels it.
+    void expectRestart();
+    void cancelRestart() { m_restartExpected.setRemainingTime(0); }
+    bool isRestartExpected() const;
+
     // Poll fast only while keyed. Measured on TGXL 1.2.17: 7 ms median round
     // trip, value changes every ~17 ms (~59 Hz), so ~60 Hz while TX; 4 Hz on RX.
     // Driven by the device's own ptt status fields (noticed up to 250 ms late);
     // setTransmitting() lets a caller that knows switch immediately.
     void setTransmitting(bool tx);
     bool isTransmitting() const { return m_transmitting; }
+    // Whether the tuner is keyed or tuning, as it last reported on this link.
+    // Empty until it has reported both, and `ptt` for every port it has:
+    // `tuning` is separate from `ptt`, and a status can leave a port out.
+    std::optional<bool> isKeyed() const;
     // For tests: the interval currently in force.
     int  pollIntervalMs() const { return m_pollTimer.interval(); }
 
@@ -121,6 +157,8 @@ private:
     std::function<void(const QString&, quint16)> m_connectTransport;
     std::function<void(const QByteArray&)> m_commandWriter;
     void applyPollRateFor(const QMap<QString, QString>& kvs);
+    void noteTuning(const QMap<QString, QString>& kvs);
+    void forgetKeying();
     Q_INVOKABLE void processLine(const QString& line); // injected-frame test seam
     Q_INVOKABLE void processBytes(const QByteArray& bytes); // injected transport test seam
     Q_INVOKABLE void beginAttempt(); // same reset used before a real TCP connect
@@ -131,11 +169,17 @@ private:
     Q_INVOKABLE void onAuthTimeout();
     void finishHandshake();
     void sendAuthentication();
+    bool takeConfigReply(quint32 seq, QStringView code, const QString& body);
+    void finishConfigRequest(quint32 seq, int code);
+    void failConfigRequests();
     void failAuthentication(const QString& reason, bool blockReconnect = true);
 
     QTcpSocket m_socket;
     QTimer     m_pollTimer;       // interval follows m_transmitting
     bool       m_transmitting{false};
+    std::optional<bool> m_pttA;           // as reported on this link
+    std::optional<bool> m_pttB;
+    std::optional<bool> m_tuning;         // as reported on this link
     // One status poll in flight at a time. The transmit interval assumes the
     // round trip fits inside it; on a congested LAN it may not, and an
     // unconditional write would queue requests the device answers late and
@@ -148,6 +192,17 @@ private:
     QTimer     m_reconnectTimer;
     QByteArray m_readBuf;
     quint32    m_seq{0};
+    struct ConfigRequest {
+        quint64 id{0};
+        bool list{false};
+        int lineCount{1};
+        QStringList lines;
+        QPointer<QObject> context;
+        ConfigReply reply;
+    };
+    QHash<quint32, ConfigRequest> m_configRequests;   // by sequence number
+    quint64    m_nextConfigRequestId{0};
+    QSet<quint32> m_configSequences;   // all sent on this link, so a late reply is not status
     bool       m_connected{false};
     std::optional<bool> m_threeWay;
     std::optional<quint32> m_infoSeq;
@@ -165,6 +220,11 @@ private:
     quint16    m_attemptPort{0};
     bool       m_authCloseReported{false};
     bool       m_autoReconnect{false};
+    QDeadlineTimer m_restartExpected{0};
+    QString    m_restartHost;             // the reconnect target it was asked under
+    quint16    m_restartPort{0};
+    QString    m_restartAlternateHost;    // where the tuner was, if not there
+    quint16    m_restartAlternatePort{0};
     // Global "Reconnect automatically" and this device's "Connect automatically".
     bool reconnectAllowed() const;
     bool       m_deliberateDisconnect{false};

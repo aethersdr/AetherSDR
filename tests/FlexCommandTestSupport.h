@@ -2,6 +2,7 @@
 
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/FlexCommandSession.h"
+#include "core/backends/flex/FlexLanSession.h"
 #include "core/backends/flex/RadioConnection.h"
 #include "core/backends/flex/WanConnection.h"
 #include "models/RadioModel.h"
@@ -11,20 +12,68 @@
 
 namespace AetherSDR {
 
+// Fixtures that supply a stack-owned, unopened writer expose the same copied
+// identity as a completed handshake. Only the fixture retains the writer.
+struct InertSession {
+    QPointer<RadioConnection> wire;
+};
+
+template<class Base>
+class InertSessionBackend : public Base, public InertSession {
+public:
+    bool hasCommandPlane() const override { return wire || Base::hasCommandPlane(); }
+    std::optional<ConnectionSession> connectionSession() const override
+    {
+        if (!wire) { return Base::connectionSession(); }
+        ConnectionSession state;
+        state.epoch = wire->commandSessionGeneration() + 1;
+        state.clientHandle = wire->clientHandle();
+        return state;
+    }
+};
+
 // Inert fixtures use the production LAN adapter and reply ledger. Policy tests
 // can retain an old completion deliberately to challenge their own fences.
 class FlexCommandTestAccess {
 public:
     using Reply = std::function<void(int, const QString&)>;
+    static void inject(RadioModel& radio, RadioConnection* wire)
+    {
+        auto* target = dynamic_cast<InertSession*>(radio.backend());
+        Q_ASSERT(target);
+        target->wire = wire;
+    }
+    static RadioConnection* wire(RadioModel& radio)
+    {
+        auto* target = dynamic_cast<InertSession*>(radio.backend());
+        if (target && target->wire) { return target->wire; }
+        auto* flex = dynamic_cast<FlexBackend*>(radio.backend());
+        return flex ? flex->connection() : nullptr;
+    }
+    static void establish(RadioModel& radio)
+    {
+        auto* backend = radio.backend();
+        auto* inert = dynamic_cast<InertSession*>(backend);
+        if (auto* flex = dynamic_cast<FlexBackend*>(backend); flex && !(inert && inert->wire)) {
+            RadioConnection* connection = flex->connection();
+            ConnectionSession state;
+            state.epoch = connection->lineEpoch() ? connection->lineEpoch() : 1;
+            state.clientHandle = connection->clientHandle();
+            flex->m_lanSession->m_snapshot = state;
+        }
+        radio.m_sessionBackend = backend;
+        radio.m_commandEpoch = backend->connectionSession().value().epoch;
+    }
     static FlexCommandSession& session(RadioModel& radio)
     {
+        RadioConnection* connection = wire(radio);
         if (auto* backend = dynamic_cast<FlexBackend*>(radio.m_backend.get());
-            backend && backend->connection() == radio.m_connection) {
+            backend && backend->connection() == connection) {
             FlexCommandSession& commands = backend->commandSession();
-            if (!radio.m_connection->lineEpoch()) { radio.m_connection->setLineEpoch(1); }
-            if (!commands.active() && radio.m_connection->isConnected()) {
-                const quint64 epoch = std::max(radio.m_connection->lineEpoch(), commands.epoch() + 1);
-                radio.m_connection->setLineEpoch(epoch);
+            if (!connection->lineEpoch()) { connection->setLineEpoch(1); }
+            if (!commands.active() && connection->isConnected()) {
+                const quint64 epoch = std::max(connection->lineEpoch(), commands.epoch() + 1);
+                connection->setLineEpoch(epoch);
                 commands.begin(epoch);
             }
             return commands;
@@ -33,10 +82,10 @@ public:
         if (existing) { return *static_cast<FlexCommandSession*>(existing); }
         auto* commands = new FlexCommandSession(&radio);
         commands->setObjectName(QStringLiteral("testFlexCommands"));
-        if (radio.m_connection) {
-            quint64 epoch = radio.m_connection->lineEpoch();
-            if (!epoch) { epoch = 1; radio.m_connection->setLineEpoch(epoch); }
-            commands->bindLan(radio.m_connection);
+        if (connection) {
+            quint64 epoch = connection->lineEpoch();
+            if (!epoch) { epoch = 1; connection->setLineEpoch(epoch); }
+            commands->bindLan(connection);
             commands->begin(epoch);
         }
         if (radio.m_backend) {
@@ -60,7 +109,7 @@ public:
     {
         bind(radio, encoder);
         FlexCommandSession& commands = session(radio);
-        commands.setWriter([target = QPointer<FlexCommandSession>(&commands), connection = radio.m_connection]
+        commands.setWriter([target = QPointer<FlexCommandSession>(&commands), connection = wire(radio)]
                            (const FlexCommandSession::Write& write) {
             const auto result = write.run([&] { return connection->dispatchCommand(write.sequence, write.command); });
             if (target) { target->writeFinished(write.epoch, write.sequence, result); }

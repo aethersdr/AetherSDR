@@ -699,7 +699,8 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
                                         kIc9700ModInputs, true},
         .fmRepeater = FmRepeaterProfile{FmRepeaterDialect::Extended,
                                        kExtendedFmAccessModes,
-                                       true, true, true, true, true, true},
+                                       true, true, true, true, true, true,
+                                       true},
         .cwTextKeyer = CwTextKeyerProfile{},
         .scope = ScopeCommandProfile{true, true, true, true, false, 4, ScopeEdgeTable::Ic9700, true},
         .meters = MeterCalibrationProfile{

@@ -2,12 +2,16 @@
 
 #include "CanonSurface.h"
 #include "CwDecodeTextRun.h"
+#include "models/RttyTxModel.h"
 
 #include <QPoint>
+#include <QVariantMap>
 #include <QWidget>
 
 class QComboBox;
+class QKeyEvent;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QSlider;
 class QTextEdit;
@@ -121,8 +125,35 @@ public:
     // character (#5028).  Confidence is max(mark,space)/(mark+space), so it
     // lives in [0.5, 1.0]; the slider maps 0..100 onto 0.50..0.95.
     float rttyConfThreshold() const;
+    // Show the selected receive decoder and its Sens, without emitting rttyEngineChanged.
+    void  setRttyBackend(const QString& backend);
+    // How far the selected decoder's AFC has moved from Mark (fldigi).
+    void  setRttyOffset(float hz);
+    // What the selected decoder reports besides text: why none comes yet, a model download,
+    // and how late its text is.
+    void  setRttyBackendState(const QString& status, const QString& detail, const QString& delayNote,
+                              bool preparing, bool canRetry);
 
     QSize sizeHint() const override { return {800, 316}; }
+
+    bool  rttyPanelVisible() const;
+
+    // RTTY transmit line (#7814). The box shows the transmitter's queue; keys
+    // typed in it are handed out as rttyTxTyped / rttyTxBackspace.
+    // refusal: why TX cannot start now, empty when it can.
+    enum class RttyTxPhase { Idle, Starting, Sending };
+    void  setRttyTxState(RttyTxPhase phase, bool stopRequested, const QString& refusal);
+    void  setRttyTxPending(const QString& pending);
+    // Sent text, in the receive text in the echo colour, as its audio goes out.
+    void  appendRttyTxEcho(const QString& text);
+    // Why the last over ended, or a start was refused; stays until the next one
+    // or until text is typed. A refusal that still holds is shown instead.
+    void  setRttyTxOutcome(const QString& text);
+    void  setRttyTxConfig(const RttyTxConfig& config);
+    // The transmit line is shown only where the connected radio can transmit
+    // RTTY (a Flex); hidden at construction and on every other family.
+    void  setRttyTxAvailable(bool available);
+    bool  rttyTxAvailable() const;
 
 signals:
 #ifdef HAVE_CW_RX_BACKENDS
@@ -157,8 +188,22 @@ signals:
     void rttyMarkHzChanged(int hz);
     void rttyShiftHzChanged(int hz);
     void rttyBaudChanged(float baud);
+    void rttyEngineChanged(const QString& backend);
+    void rttyOptionsChanged(const QString& backend, const QVariantMap& options);
+    void rttyModelActionRequested();
     void rttyReverseChanged(bool rev);
     void rttyPanelCloseRequested();
+    // TX (send = false) or Send. origin: a keying device's request, valid for
+    // the call only; null for the pane's own buttons and keys.
+    void rttyTxStartRequested(bool send, const AetherSDR::TxCoordinator::Request* origin);
+    void rttyTxStopRequested();
+    void rttyTxAbortRequested();
+    // Typed or pasted text, "\n" for Enter; Backspace takes back the last unsent character.
+    void rttyTxTyped(const QString& text);
+    void rttyTxBackspace();
+    // The whole box set at once, as dictation or an accessibility tool does.
+    void rttyTxTextReplaced(const QString& text);
+    void rttyTxConfigChanged(const AetherSDR::RttyTxConfig& config);
 
 protected:
     bool eventFilter(QObject* obj, QEvent* ev) override;
@@ -175,6 +220,8 @@ private:
     QString cwCallsignAt(const QPoint& viewportPos) const;
     // Persist + clamp the CW panel height after a grip drag (#3628).
     void setCwPanelHeight(int h);
+    // Push REV to the spectrum's M/S labels while the RTTY pane is up (#7408).
+    void syncRttyToneCueSwap();
 
     QString         m_panId;
     SpectrumWidget* m_spectrum{nullptr};
@@ -257,7 +304,43 @@ private:
     QSlider*      m_rttySensSlider{nullptr};
     bool          m_rttySensUnsaved{false};
     void          restoreRttyBaudAndReverse();
+    QString       m_rttySensBackend;   // whose Sens the slider shows
+    QComboBox*    m_rttyEngineCombo{nullptr};
+    QPushButton*  m_rttyOptionsBtn{nullptr};
+    QLabel*       m_rttyAfcLabel{nullptr};
+    QPushButton*  m_rttyModelAction{nullptr};
+    QString       m_rttyBackendStatus;
+    QString       m_rttyDelayNote;
+    void          showRttyBackendStatus();
+    float         m_rttyAfcOffset{0.0f};
+    QVariantMap   rttyOptions() const;   // the selected decoder's: saved over its defaults
+    void          refreshRttyOptionsControls();
+    void          showRttyOptionsMenu();
     void          flushRttySens();
+
+    // RTTY transmit line (#7814)
+    void          buildRttyTxLine(QVBoxLayout* rttyLayout);
+    void          refreshRttyTxControls();
+    bool          handleRttyTxKey(QKeyEvent* ev);
+    static bool   isRttyTxKey(const QKeyEvent* ev);
+    void          typeRttyTxText(QString text);
+    void          showRttyTxOptionsMenu();
+    static constexpr int kRttyPanelHeight = 90;    // decoder bar and receive text
+    static constexpr int kRttyTxLineHeight = 22;   // the transmit line
+    QWidget*      m_rttyTxLine{nullptr};
+    QLineEdit*    m_rttyTxText{nullptr};
+    QPushButton*  m_rttyTxBtn{nullptr};
+    QPushButton*  m_rttyTxStopBtn{nullptr};
+    QPushButton*  m_rttyTxSendBtn{nullptr};
+    QPushButton*  m_rttyTxAbortBtn{nullptr};
+    QPushButton*  m_rttyTxOptionsBtn{nullptr};
+    QLabel*       m_rttyTxStatus{nullptr};
+    RttyTxConfig  m_rttyTxConfig;
+    QString       m_rttyTxRefusal;
+    QString       m_rttyTxOutcome;
+    RttyTxPhase   m_rttyTxPhase{RttyTxPhase::Idle};
+    bool          m_rttyTxStopping{false};
+    bool          m_rttyTxShowingQueue{false};
 };
 
 } // namespace AetherSDR

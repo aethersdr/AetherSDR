@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QEventLoop>
+#include <QThread>
 #include <QTimer>
 #include <QtEndian>
 
@@ -256,6 +257,73 @@ void testTwentyOneSecondsDoesNotComplete()
           "21-second checkpoint remains inside the WSPR symbol stream");
 }
 
+// A second generated source for the pump, counting what is asked of it.
+class CountingSource final : public AetherSDR::GeneratedTxSource {
+public:
+    int sampleRate() const noexcept override { return 24000; }
+    bool isActive() const noexcept override { return active; }
+    void process(float* interleaved, int frames, int channels) noexcept override
+    {
+        std::fill_n(interleaved, frames * channels, 0.1f);
+        largest = std::max(largest, frames);
+        total += frames;
+    }
+    void stop() noexcept override { active = false; }
+    int64_t maxRecoverableLagFrames() const noexcept override { return maxLag; }
+    int maxCatchUpFrames() const noexcept override { return 480; }
+
+    bool active = true;
+    int64_t maxLag = 24000;
+    int largest = 0;
+    int64_t total = 0;
+};
+
+void testOnePumpManySources()
+{
+    TxTestAuthority authority;
+    const WsprBeacon::EncodeResult encoded =
+        WsprBeacon::encode(QStringLiteral("K1ABC"), QStringLiteral("FN42"), 37);
+    AudioEngine engine;
+    engine.setDaxTxAudioRoute(0x4a000001U, AetherSDR::DaxTxAudioPermit::confirmed(0x4a000001U));
+    engine.setTransmitting(true);
+    engine.setRadioTransmitting(true, /*ownedByUs=*/true);
+    const auto run = [](int ms) {
+        QEventLoop loop;
+        QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+        loop.exec();
+    };
+
+    CountingSource other;
+    engine.wsprBeacon()->start(encoded.symbols, 1500.0, -20.0f, 0);
+    engine.startWsprPump(authority.context);
+    engine.startGeneratedPump(&other, authority.context);
+    run(60);
+    check(other.total == 0 && engine.wsprBeacon()->currentSymbol() == 0,
+          "a second source is refused while the beacon is being pumped");
+
+    engine.wsprBeacon()->stop();
+    engine.stopWsprPump();
+    engine.startGeneratedPump(&other, authority.context);
+    run(200);
+    check(other.total > 2400, "any source is pumped in real time");
+    QThread::msleep(100);   // the thread stalls: 2,400 frames are due at once
+    run(60);
+    check(other.largest == 480, "a source catches up in steps of its own limit");
+    const int64_t before = other.total;
+    engine.stopWsprPump();
+    run(60);
+    check(other.total > before, "stopping the beacon's pump leaves another source's alone");
+    check(engine.isDaxTxMode(), "the pump holds DAX TX mode, so the microphone feeds nothing meanwhile");
+    engine.stopGeneratedPump();
+    check(!engine.isDaxTxMode(), "...and gives it back");
+
+    CountingSource late;
+    late.maxLag = 1;
+    engine.startGeneratedPump(&late, authority.context);
+    run(60);
+    check(!late.active && late.total == 0, "a source is stopped once the pump lags beyond its limit");
+}
+
 void testIndependentDaxPump()
 {
     TxTestAuthority authority;
@@ -494,6 +562,7 @@ int main(int argc, char** argv)
     testLateStartSkipsIntoTheFrame();
     testSkipIntoTheTailStillFadesOut();
     testIndependentDaxPump();
+    testOnePumpManySources();
     testOriginalGeneratorCleanup();
     if (failures == 0) {
         std::puts("WSPR beacon tests passed");

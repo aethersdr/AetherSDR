@@ -2,6 +2,10 @@
 
 #include <QDialog>
 #include <QPixmap>
+#include <QString>
+
+#include <functional>
+#include <utility>
 
 class QPainter;
 class QTimer;
@@ -53,6 +57,15 @@ public:
     // placement; with no key, or nothing saved yet, the window centres.
     void setGeometryKey(const QString& key) { m_geometryKey = key; }
 
+    // The same, for a feature that keeps the geometry in its own settings
+    // object. `store` runs on every move and resize, so it must not write to
+    // disk; hiding the window commits.
+    void setGeometryStore(std::function<QString()> load, std::function<void(const QString&)> store)
+    {
+        m_loadGeometry = std::move(load);
+        m_storeGeometry = std::move(store);
+    }
+
     // Open at this size every time, whatever size was saved (the position is
     // still restored and saved). Applied before the window centres, so a
     // window that cannot restore its position centres at this size.
@@ -84,6 +97,7 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
 
 private:
+    bool savesGeometry() const { return m_storeGeometry || !m_geometryKey.isEmpty(); }
     void saveGeometryToSettings();
     enum class Restored { Nothing, SizeOnly, SizeAndPosition };
     Restored restoreGeometryFromSettings();
@@ -94,6 +108,8 @@ private:
     QToolButton* m_close{nullptr};
     bool         m_placed{false};
     QString      m_geometryKey;
+    std::function<QString()> m_loadGeometry;
+    std::function<void(const QString&)> m_storeGeometry;
     QSize        m_launchSize;
     bool         m_restoringGeometry{false};
     QPixmap      m_ground;   // the painted ground, rebuilt on resize, DPR or theme change

@@ -134,8 +134,24 @@ attempt cannot connect, publish status, or close its replacement.
 
 The backend publishes a copied `ConnectionSession` at the accepted handshake.
 Endpoint classification and receive startup use that snapshot rather than
-borrowing mutable TCP-worker fields. `startReceiveTransport` returns the bound
-port after startup or rebind. Disconnect retires ordinary command admission,
+borrowing mutable TCP-worker fields. A selected command plane can exist before
+the handshake. Only a matching live session authorizes startup commands. A GUI
+refusal queued just before TCP close can still end that attempt.
+
+After GUI registration, `registerReceiveTransport` owns registration and one
+LAN port-collision retry. Radio info and slice enumeration follow the final
+result. On LAN, a first registration that expires or is never sent ends the
+connection. WAN tolerates any first reply, because FlexLib sends no
+`client udpport` over SmartLink. A rebind revokes pending receive deliveries
+and diagnostic resets without losing the registered displays or meter
+definitions. WAN keeps its prebound port and uses its own registration path.
+Synthetic transports need no UDP port. TCP ping measurements and UDP telemetry
+stay independent.
+
+Session end also forgets the DAX channel ownership table without emitting
+removals, because the radio reaps the client's streams itself.
+
+Disconnect retires ordinary command admission,
 waits up to two seconds for a sequenced keepalive-disable acknowledgment, then
 removes only the supplied session-owned receive stream and closes TCP. Cleanup
 uses the existing shared sequence allocator; backend destruction also retires
@@ -234,22 +250,19 @@ and Demo's synthetic lifecycle retain their distinct existing routes.
 
 ## In-process audio and spectrum — one route each
 
-`IRadioBackend::audioFrameReady` has two possible routes to
-`AudioEngine::feedPcmFrame` — the `RadioModel::backendAudioFrameReady` relay,
-and a direct connect in `wireBackendSeam()`. `FlexBackend` never emits
-`audioFrameReady` (audio rides `PanadapterStream`/VITA-49), so reasoning that
-holds for Flex does not hold for an in-process backend.
+The mixed speaker feed uses `IRadioBackend::audioFrameReady` on the owner
+thread. Flex selects the owned stream after allocation or restored status.
+Its UDP decoder posts one revocable frame to independent model and device
+queues. Only the model queue publishes the signal. Recording and decoding
+observe the model before playback mute. DAX and IQ remain separate.
+See [Flex receive data](../aetherd-flex-receive-data.md).
 
-**The two gates have opposite senses and are deliberately named apart — do not
-merge them.** The relay's gate is `MainWindow::backendFeedsEngineDirectly()`
-(`dynamic_cast<SimBackend*>`, `MainWindow_Session.cpp`): sim feeds the engine
-itself, so the relay returns early for sim and for nobody else. The direct
-connect in `wireBackendSeam()` is sim-only for the same reason, and *that* is
-the site whose gate belongs on "does this backend own its RX audio"
-(`MainWindow.cpp`). An HL2 is `ownsRxAudio() == true` **and** needs the relay,
-so delegating the relay to `backend()->ownsRxAudio()` silences HL2.
-`Qt::UniqueConnection` does **not** protect either site (two different
-signals at the relay; a lambda connect at `wireBackendSeam()`).
+Use exactly one device route. In `wireBackendSeam()` a successful
+`bindSpeakerPlayback()` replaces model-relayed playback. Flex uses this
+to avoid waiting for display rendering. Demo alone connects directly to
+`AudioEngine::feedPcmFrame`. Other backends, including HL2, need the
+model relay. Client recording policy depends on whether the feed
+requires PC Audio, independently of which backend supplies the frames.
 
 Spectrum has one producer and one path: `spectrumFrameReady` is consumed by
 `RadioModel::onBackendSpectrumFrame` and re-emitted on the neutral `panFeed`
@@ -429,8 +442,9 @@ uses monotonic receipt time, while public observation timestamps remain UTC.
 
 RadioModel reads Flex transport telemetry from the backend cache. UDP delivery
 counters are separate from VITA sequence loss and do not confirm a TCP ping.
-Native spectrum/synthesized-waterfall routing and Flex audio/DAX/IQ remain on
-their existing paths. Details and limits: [Flex receive data](../aetherd-flex-receive-data.md).
+Flex speaker audio uses independent queues for playback and model delivery.
+DAX, IQ and native spectrum/synthesized-waterfall routing remain separate.
+See [Flex receive data](../aetherd-flex-receive-data.md) for the delivery limits.
 
 ### Engine boundary ratchet — EB3 (vendor includes)
 

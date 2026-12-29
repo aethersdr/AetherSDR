@@ -6,6 +6,7 @@
 #include "MainWindowHelpers.h"
 #include "AppletPanel.h"
 #include "CwxPanel.h"
+#include "models/RttyTxModel.h"
 #include "DvkPanel.h"
 #include "PanadapterApplet.h"
 #include "PanadapterStack.h"
@@ -609,9 +610,11 @@ void MainWindow::registerControlActions()
                     .transmitSetup());
     }
 
-    // ── Antennas: pick by position in the radio's own list, or step ────
+    // ── Antennas: pick by position in the menu's list, or step ─────
     // Position N is the Nth choice the RX/TX antenna menu offers, so the
-    // binding means the same thing on any radio that lists antennas.
+    // binding means the same thing on any radio that lists antennas. Where a
+    // station switch is the menu's whole list, the radio's current antenna
+    // stays here as a choice, so a key can still release a KiwiSDR receiver.
     const auto rxApplet = [this]() -> RxApplet* {
         return m_appletPanel ? m_appletPanel->rxApplet() : nullptr;
     };
@@ -642,7 +645,7 @@ void MainWindow::registerControlActions()
         const bool tx = ap.tx;
         const int n = ap.n;
         reg.add(A::trigger(ap.key, ap.midiId, ap.name, ap.category,
-                           [this, antennaChoices, pickAntenna, tx, n](float) {
+                           [this, rxApplet, antennaChoices, pickAntenna, tx, n](float) {
                                const QStringList choices = antennaChoices(tx);
                                auto* s = activeSlice();
                                if (!s || choices.isEmpty()) return;
@@ -650,15 +653,20 @@ void MainWindow::registerControlActions()
                                    if (n <= choices.size()) pickAntenna(tx, choices.at(n - 1));
                                    return;
                                }
-                               const int at = choices.indexOf(tx ? s->txAntenna() : s->rxAntenna());
-                               pickAntenna(tx, choices.at((at + 1) % choices.size()));
+                               if (!tx) {
+                                   pickAntenna(false, rxApplet()->nextRxAntennaChoice());
+                                   return;
+                               }
+                               const int at = choices.indexOf(s->txAntenna());
+                               pickAntenna(true, choices.at((at + 1) % choices.size()));
                            })
                     .inMidiCategory(ap.midiCategory)
                     .transmitSetup(ap.tx)
-                    .when([this, antennaChoices, canTransmit, notKeyed, tx, n] {
+                    .when([this, rxApplet, antennaChoices, canTransmit, notKeyed, tx, n] {
                         return m_radioModel.isConnected() && activeSlice()
                             && (!tx || (canTransmit() && notKeyed()))
-                            && antennaChoices(tx).size() >= (n == 0 ? 2 : n);
+                            && antennaChoices(tx).size() >= (n == 0 ? 2 : n)
+                            && (tx || n > 0 || !rxApplet()->nextRxAntennaChoice().isEmpty());
                     }));
     }
 
@@ -676,7 +684,7 @@ void MainWindow::registerControlActions()
         },
         [this]() -> float {
             auto* pan = controlPanadapter();
-            return pan && pan->wnbActive() ? 1 : 0;
+            return pan && m_radioModel.effectivePanWnb(pan->panId()) ? 1 : 0;
         })
         .inMidiCategory("RX").when(wnbAvailable));
     reg.add(A::level("wnb_level", "rx.wnbLevel", "WNB Level", "DSP", 0, 100, 5,
@@ -686,7 +694,7 @@ void MainWindow::registerControlActions()
         },
         [this]() -> float {
             auto* pan = m_radioModel.activePanadapter();
-            return pan ? pan->wnbLevel() : 0;
+            return pan ? m_radioModel.effectivePanWnbLevel(pan->panId()) : 0;
         })
         .inMidiCategory("RX").when(wnbAvailable));
     // Binaural: a radio setup field, offered where the radio declares it.
@@ -766,6 +774,15 @@ void MainWindow::registerControlActions()
                        [this](float) { toggleCwKeyerPanel(); })
         .inMidiCategory("Phone/CW"));
 
+    // ── RTTY transmit: Stop and Abort (not keying; TX and Send are below) ──
+    const auto rttyTransmitting = [this] { return m_rttyTx && m_rttyTx->isTransmitting(); };
+    reg.add(A::trigger("rtty_tx_stop", "rtty.txStop", "RTTY Stop", "TX",
+                       [this](float) { onRttyTxStopRequested(); })
+        .when(rttyTransmitting));
+    reg.add(A::trigger("rtty_tx_abort", "rtty.txAbort", "RTTY Abort", "TX",
+                       [this](float) { onRttyTxAbortRequested(); })
+        .when(rttyTransmitting));
+
     // ── TX outputs (ACC TX, TX1–TX3) for the current TX band ───────────
     // The radio's own per-band output enables, as TX Band Settings edits
     // them, through the typed TxBandRequest every backend handles or refuses.
@@ -842,6 +859,20 @@ void MainWindow::registerControlActions()
                    [this, index](const TxController::Input& input) { fireCwxMacro(index, input); });
         reg.addKeyingMidi(cm.midiId, cm.name, "Phone/CW");
         reg.addPair(cm.key, cm.midiId);
+    }
+    struct RttyStart { const char* key; const char* midiId; const char* name; bool send; };
+    static constexpr RttyStart kRttyStarts[] = {
+        {"rtty_tx", "rtty.transmit", "RTTY Transmit", false},
+        {"rtty_send", "rtty.send", "RTTY Send", true},
+    };
+    for (const auto& start : kRttyStarts) {
+        txShortcut(start.key, start.name, "TX", TxController::Activity::Rtty,
+                   [this, send = start.send](const TxController::Input& input) {
+                       const TxCoordinator::Request request = input.request();
+                       startRttyTx(send, &request);
+                   });
+        reg.addKeyingMidi(start.midiId, start.name, "TX");
+        reg.addPair(start.key, start.midiId);
     }
 
     // ── Pairs declared before the registry (keyboard id ↔ MIDI id) ─────

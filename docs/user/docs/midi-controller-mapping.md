@@ -78,7 +78,7 @@ Save your bindings as named profiles to switch between controllers or layouts.
 
 ## Using MIDI with non-Flex radios
 
-On Hermes-Lite 2, Icom, ANAN-G2 and RTL-SDR, bindings for features the radio does not have (for example CWL, NR/ANF on, split or CWX) refuse with a warning and a once-per-session notice instead of silently doing nothing. On these radios **NR Cycle** goes straight to NR2.
+On Hermes-Lite 2, Icom, ANAN-G2 and RTL-SDR, bindings for features the radio does not have (for example split or CWX, or NR/ANF on in a mode where the radio does not offer them) refuse with a warning and a once-per-session notice instead of silently doing nothing. **NR Cycle** goes straight to NR2 where the radio offers no NR in the slice's mode.
 
 **Master Volume** sets a FlexRadio's line-out gain. On the other radios it moves the title-bar master volume while PC Audio is on, and is refused while PC Audio is off. **Headphone Volume** is refused on radios without a headphone output.
 
@@ -313,8 +313,8 @@ SmartSDR for Mac's Stream Deck and MIDI action list, and the AetherSDR control t
 | RIT Up | **RIT Offset Up** | **RIT Offset** |
 | RX Ant 1 | **RX Antenna 1** | **RX Antenna 1** |
 | RX Ant 2 | **RX Antenna 2** | **RX Antenna 2** |
-| RX RX_A | **RX Antenna 3** | **RX Antenna 3** (by position in the radio's antenna list) |
-| RX XVTR | **RX Antenna 4** | **RX Antenna 4** (by position in the radio's antenna list) |
+| RX RX_A | **RX Antenna 3** | **RX Antenna 3** (by position in the antenna menu) |
+| RX XVTR | **RX Antenna 4** | **RX Antenna 4** (by position in the antenna menu) |
 | Select 10m Band | **10m** | **Band 10m** |
 | Select 12m Band | **12m** | **Band 12m** |
 | Select 15m Band | **15m** | **Band 15m** |
@@ -358,7 +358,7 @@ SmartSDR for Mac's Stream Deck and MIDI action list, and the AetherSDR control t
 | Tune step Previous | **Step Size Down** | **Step Size Down** |
 | TX Ant 1 | **TX Antenna 1** | **TX Antenna 1** |
 | TX Ant 2 | **TX Antenna 2** | **TX Antenna 2** |
-| TX XVTR | **TX Antenna 3** | **TX Antenna 3** (by position in the radio's antenna list) |
+| TX XVTR | **TX Antenna 3** | **TX Antenna 3** (by position in the antenna menu) |
 | View Command Bar | — | Not available: no AetherSDR equivalent |
 | View CWX Panel | **Show/Hide CWX Panel** | **Show/Hide CWX Panel** |
 | View DTMF Panel | — | Not available: no AetherSDR equivalent |

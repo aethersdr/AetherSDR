@@ -102,6 +102,7 @@ private:
     // the safe direction: abortTune() goes inert rather than commanding a
     // tuner whose state we are guessing at.
     void clearTuning();
+    void clearAntennaIfNoSwitch();  // direct info confirmed SO2R: no ANT 1-3 position
 
 public:
 

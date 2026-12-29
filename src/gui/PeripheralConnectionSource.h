@@ -59,7 +59,8 @@ inline Text describe(Source source, const QString& device, bool directOnly = fal
 }
 
 // The indicator dot's color token: direct and network links are green, the radio
-// relay amber, no connection orange (red is kept for transmit).
+// relay amber, no connection orange (red is kept for transmit). The light in an
+// applet's title bar has its own tokens, and is red for no connection.
 inline QString colorToken(Source source)
 {
     switch (source) {

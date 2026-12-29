@@ -171,11 +171,14 @@ SupportBundle::Hl2Info SupportBundle::collectHl2Info(RadioModel* model)
     if (h.values.contains(QStringLiteral("txFifoRecovery"))) {
         info.txFifoFault = h.values.value(QStringLiteral("txFifoRecovery")).toBool() ? 1 : 0;
     }
-    // Per-receiver rows are keyed dspUnderruns<N> / dspFaultCount<N>; sum them,
-    // and leave the total unreported when no receiver has reported at all.
+    // Per-receiver rows are keyed dspUnderruns<N> / dspHeldDrops<N> /
+    // dspFaultCount<N>; sum them, and leave a total unreported when no
+    // receiver has reported it at all.
     for (auto it = h.values.constBegin(); it != h.values.constEnd(); ++it) {
         if (it.key().startsWith(QLatin1String("dspUnderruns"))) {
             info.dspUnderruns = qMax<qlonglong>(info.dspUnderruns, 0) + it.value().toLongLong();
+        } else if (it.key().startsWith(QLatin1String("dspHeldDrops"))) {
+            info.dspHeldDrops = qMax<qlonglong>(info.dspHeldDrops, 0) + it.value().toLongLong();
         } else if (it.key().startsWith(QLatin1String("dspFaultCount"))) {
             info.dspFaults = qMax<qlonglong>(info.dspFaults, 0) + it.value().toLongLong();
         }

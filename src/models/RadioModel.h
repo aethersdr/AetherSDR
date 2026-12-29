@@ -11,6 +11,7 @@
 #include "core/backends/flex/CommandParser.h"   // MessageSeverity for radioMessageReceived
 #include "core/GuiClientRegistrationState.h"
 #include "models/LicenseEntitlement.h"
+#include "core/RadioDiscovery.h"
 #include "core/RadioSettingsScope.h"  // RFC #4603 radio-scoped feature documents
 #include "core/backends/GpsDelta.h"     // applyGpsChanges payload (aetherd 2.3)
 #include "core/backends/MemoryDelta.h"  // applyMemoryChanges payload (aetherd 2.3)
@@ -24,7 +25,6 @@
 #include "core/backends/OfflineHealthSource.h" // health that survives disconnection
 
 #include <QHostAddress>
-#include "core/backends/flex/RadioConnection.h"
 #include "SmartLinkAccountModel.h"
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/AppActivity.h"
@@ -122,7 +122,7 @@ struct TuneOutputControlState {
 };
 
 // RadioModel is the central data model for a connected radio.
-// It owns the RadioConnection, processes incoming status messages,
+// It owns the backend, processes incoming status messages,
 // and exposes the radio's current state to the GUI via Qt properties/signals.
 class RadioModel : public QObject {
     Q_OBJECT
@@ -146,8 +146,7 @@ public:
     AprsDigipeaterModel* aprsDigipeater();
     ~RadioModel() override;
 
-    // Access the underlying connection and panadapter stream
-    RadioConnection*  connection()  { return m_connection; }
+    // Compatibility stream for consumers still using the in-process audio path.
     PanadapterStream* panStream()   { return m_panStream; }
     // The radio-facing backend seam (aetherd RFC §5.5). Non-owning; used to wire
     // seam-native signals (e.g. a SimBackend's audioFrameReady) that don't flow
@@ -708,21 +707,22 @@ public:
 
     // Whether this session has a Flex transport. All controls still enter
     // through typed backend intents; this does not expose a wire writer.
-    bool hasCommandPlane() const { return m_wanSession || m_connection != nullptr; }
+    bool hasCommandPlane() const { return m_backend && m_backend->hasCommandPlane(); }
     // The slice's tuning step, applied on the client when the radio has no
     // command plane to carry `slice set <n> step=`. Returns false, doing
     // nothing, when a command plane exists: the typed backend request sets it and
     // the radio's status echo sets the step.
     bool applyClientOwnedSliceStep(int sliceId, int hz);
 
-    // The RADIO's own NR and ANF (`slice set nr=/anf=` on a Flex, seam verbs
-    // on an Icom); none where the radio declares no radio-side DSP (HL2,
-    // ANAN). Fails open with no backend. ANF is also there wherever a command
-    // plane exists: the Demo's synthetic connection answers `anf=`.
-    bool radioSideNoiseReductionAvailable() const;
-    bool radioSideAutoNotchAvailable() const;
+    // The receiver's own NR and ANF in a slice mode. A ReceiveDspControl record
+    // decides when the backend declares one (HL2, ANAN, RTL); hasRadioSideDsp
+    // decides only without one. Fails open with no backend. Without a record,
+    // ANF is also there wherever a command plane exists: the Demo's synthetic
+    // connection answers `anf=`.
+    bool radioSideNoiseReductionAvailable(const QString& mode) const;
+    bool radioSideAutoNotchAvailable(const QString& mode) const;
     // These return false, leaving the model untouched, where the radio lacks
-    // the control (hasRadioSideDsp, hasAmCarrierLevel); the caller says so.
+    // the control (the predicates above, hasAmCarrierLevel); the caller says so.
     // NR/ANF OFF is accepted there: it is already true.
     bool requestRadioNoiseReduction(SliceModel* slice, bool on);
     bool requestRadioAutoNotch(SliceModel* slice, bool on);
@@ -775,7 +775,10 @@ public:
     QJsonObject daxTxChainState() const;
     QString daxTxOwnershipUnavailableReason(bool take) const;
     bool requestDaxTxOwnership(bool take);
+    // Radio-confirmed, on this thread. AudioEngine::txStreamId() follows it through a
+    // queued call, so a producer waiting for the stream asks this.
     bool daxTxStreamReady() const;
+    quint32 daxTxStreamId() const { return daxTxStreamReady() ? m_daxTxStreamId : 0; }
     // A DAX-audio key-up refused because this client's dax_tx stream is
     // confirmed deselected tells the operator why, as an interlock notice and
     // a log line (#4640). `requester` names who asked ("TCI", "DAX"). Silent,
@@ -804,6 +807,7 @@ public:
         Ax25,
         Wspr,
         RxPlayback,
+        Rtty,
     };
     void acquireTransmitDax(DaxTxFlagHolder who);
     void releaseTransmitDax(DaxTxFlagHolder who);
@@ -1124,11 +1128,22 @@ public:
     DaxTxAudioPermit daxTxAudioPermit() const { return m_daxTxAudioPermit; }
     bool setProducerTransmit(const TxCoordinator::Request& request, bool tx,
                              TransmitModel::PttSource source = TransmitModel::PttSource::Dax);
-    bool requestProducerPttOn(const TxCoordinator::Request& request, TransmitModel::PttSource source);
+    // `activity` is Mox, or Rtty for the RTTY pane's own over (#7814).
+    bool requestProducerPttOn(const TxCoordinator::Request& request, TransmitModel::PttSource source,
+                              TxCoordinator::Activity activity = TxCoordinator::Activity::Mox);
     void requestProducerPttOff(const TxCoordinator::Request& request, TransmitModel::PttSource source);
     // Routes a serial footswitch's PTT input through the two calls above.
     void connectSerialPttInput(SerialPortController* source);
     void abortProducerPtt(const TxCoordinator::Request& request, TransmitModel::PttSource source);
+    // An RTTY over shares the transmitter with nothing: any other transmit control
+    // ends it. True when one was on and has been told to unkey (#7814). `why` is
+    // for the pane; empty when the control that ended it says so itself.
+    bool stopRttyTransmit(const QString& why = {});
+    QString rttyEndReason() const { return m_rttyEndReason; }
+    void clearRttyEndReason() { m_rttyEndReason.clear(); }   // a new over begins
+    // RTTY has been told to unkey, and a change to its transmit slice waits for
+    // the radio to be in receive.
+    bool transmitSliceChanging() const { return !m_afterRtty.empty(); }
     bool requestProducerTune(const TxCoordinator::Request& request, bool on, bool twoTone = false);
     bool requestProducerAtu(const TxCoordinator::Request& request, bool start);
     bool requestProducerAtuBypass(const TxCoordinator::Request& request);
@@ -1450,6 +1465,7 @@ public:
     // wire name `line_duration` (core/WaterfallRate.h, #4606).
     bool requestPanDisplayRates(const QString& panId, int fps, int wfRate);
     bool requestPanBand(const QString& panId, const QString& bandKey);
+    bool panBandDeferred(const QString& panId) const;
 
     // CAT (rigctld / SmartCAT) retune. In-span keeps autopan=0 (Doppler tools
     // step every few seconds); out-of-span/cross-band uses tuneAndRecenter. Goes
@@ -1470,6 +1486,9 @@ public:
     // hold the model deliberately lags the user's deferred request.
     double effectivePanCenterMhz(const QString& panId) const;
     double effectivePanBandwidthMhz(const QString& panId) const;
+    int effectivePanRfGain(const QString& panId) const;
+    bool effectivePanWnb(const QString& panId) const;
+    int effectivePanWnbLevel(const QString& panId) const;
 
     // Replays deferred pan writes. Hard invariant: this early-returns while
     // the hold is armed, so no deferred write can reach the wire inside the
@@ -1605,9 +1624,7 @@ signals:
                                   quint32 timecode, qint64 emittedNs,
                                   bool coherentSpectrumCoverage = false);
     void panFeedWaterfallAutoBlackLevel(quint32 streamId, quint32 autoBlack);
-    // Demodulated RX audio from a backend that produces it in-process (HL2).
-    // Owning typed PCM. A1 compatibility producers retain 24 kHz stereo.
-    // Flex never emits this; its audio arrives on the PanadapterStream path.
+    // Mixed speaker PCM, with the producer's native format and lifetime.
     void backendAudioFrameReady(const AetherSDR::PcmFrame& pcm);
     // ONE slice's demodulated audio, relayed from IRadioBackend. The per-slice
     // counterpart of backendAudioFrameReady, which is the mixed speaker feed.
@@ -1617,11 +1634,7 @@ signals:
     // ONE slice's raw IQ, relayed from IRadioBackend::sliceIqFrameReady.
     void backendSliceIqFrameReady(int sliceId, const QByteArray& iqFloat32, int sampleRate);
 
-    // Normalized demodulated-RX-audio bus: the audio the operator hears (24 kHz
-    // stereo), whoever produced it. Exactly one producer is bound, chosen only
-    // in wireRxDemodAudioBus(). RadioModel outlives backend swaps, so consumers
-    // (decoders, recorder tap) subscribe here once and never bind the Flex
-    // stream directly. A pre-AGC modem feed is a separate signal.
+    // The demodulated mix before desktop playback mute. Per-slice taps are separate.
     void rxDemodAudioReady(const AetherSDR::PcmFrame& pcm);
     // The backend was replaced because the operator picked a radio of another
     // family. Consumers holding backend-owned objects (PanadapterStream) must
@@ -1786,6 +1799,8 @@ signals:
     // tear down per-session streams; GUI/session code should re-arm client-owned
     // state from this signal instead of guessing from later status churn.
     void profileLoadCompleted(const QString& profileType, const QString& profileName);
+    void profileLoadUnconfirmed(const QString& profileType, const QString& profileName,
+                                bool sameSession);
 
     // Emitted when the radio reports a change to the global Auto-Save
     // profile setting (radio status field "auto_save").  UI consumers
@@ -1905,6 +1920,7 @@ public:
     void requestLocalPtt();
 
     // Speaker mix shared by PC playback and independent Line Out demand.
+    bool canRecordWithoutPcAudio() const;
     void createRxAudioStream();
     void removeRxAudioStream();
     ReceiveDispatch requestAudioStream(AudioStreamRequest request, const AudioStreamCompletion& completion = {});
@@ -2111,6 +2127,7 @@ private:
     bool m_wfAutoBlackOn{true};         // mirrors the client auto-black on/off
     bool m_wfAutoBlackRadioSide{false}; // false = client-side, true = radio-side
     bool profileLoadRadioStateWritesHeld() const;
+    void recoverUnconfirmedProfileLoad();
     // Raw senders (#4142): the single pan touchpoint for wire-string building.
     // dispatchPanCenterBandwidth re-clamps against the pan's current geometry,
     // writes the wire FIRST and, for an optimistic backend, advances the model
@@ -2185,8 +2202,8 @@ private:
     SessionCommandGuard m_sessionCommands;
     std::optional<SessionControl> m_sessionControl;
     quint64 m_sessionControlGeneration{~quint64{0}};
-    QPointer<QObject> m_sessionWire;
-    quint64 m_sessionWireGeneration{0};
+    QPointer<IRadioBackend> m_sessionBackend;
+    quint64 m_commandEpoch{0};
     quint64 m_sessionRequestId{0};
     QMap<quint64, std::function<void()>> m_sessionCancellations;
     quint32 clientHandle() const;
@@ -2227,7 +2244,7 @@ private:
     // "icom" for Icom networked radios, "sim" for demo mode).
     // Replaces the hard-wired make_unique<FlexBackend>; a fuller step-3 registry
     // supersedes it later. Flex-specific construction wiring (command sinks,
-    // RadioConnection/PanadapterStream grabs) stays behind a dynamic_cast adapter
+    // PanadapterStream access) stays behind a dynamic_cast adapter
     // in the ctor, so a non-Flex backend simply skips it.
     static std::unique_ptr<IRadioBackend> makeBackend(const QString& family,
                                                      QString* unavailableReason);
@@ -2277,9 +2294,6 @@ private:
     // Apply a backend's band-dependent PA ceiling to TransmitModel. Backends
     // without per-band data leave the existing radio-reported limit alone.
     void refreshTxPowerLimit();
-    // Bind the one producer for rxDemodAudioReady. Idempotent; call after
-    // m_backend and m_panStream are both settled for the new family.
-    void wireRxDemodAudioBus();
     void wireBackendPcm();
 
     // aetherd RFC step 2 (§5.5): the radio-facing seam. Held via std::unique_ptr
@@ -2317,15 +2331,7 @@ private:
     // owns status ingress (the protocol step). Concrete type because the decode
     // input is vendor-specific; the outputs are normalized interface signals.
     FlexBackend* m_flexBackend{nullptr};
-    RadioConnection*  m_connection{nullptr};   // non-owning — owned by m_backend
-    // Sequence counter and callback map — owned by RadioModel on main thread.
-    // RadioConnection no longer manages callbacks. (#502)
     PanadapterStream* m_panStream{nullptr};    // non-owning — owned by m_backend
-    // The single live producer feeding rxDemodAudioReady. Held so re-entry can
-    // drop the previous one: connecting both producers is the double-feed that
-    // made the engine consume at double rate in #4490, and here it would make
-    // every decoder see each block twice.
-    QMetaObject::Connection m_rxDemodBusConn;
     // aetherd Gap B (Step 2c): geometry + row counter for backends that deliver
     // spectra through IRadioBackend (HL2). Kept on RadioModel because such a
     // backend has no PanadapterModel yet, and the neutral waterfall rows still
@@ -2437,6 +2443,7 @@ private:
     friend class FlexCommandTestAccess;
     friend class RerouteDeadControlsTestAccess;
     friend class VoiceKeyerTxRouteTestAccess;
+    friend class RttyTransmitTestAccess;
     friend class RadioSetupControlTestAccess;
     friend class SessionControlTestAccess;
     friend class RadioAdministrationTestAccess;
@@ -2585,7 +2592,8 @@ private:
     // Epoch ms of the last arrival of each class; 0 = never. Written on the
     // hot path, so they are plain scalars rather than anything that allocates.
     qint64 m_lastSpectrumMs{0};
-    qint64 m_lastAudioMs{0};
+    qint64 m_lastAudioNs{0};
+    PcmEpochLease m_lastAudioSource;
     TunerModel       m_tunerModel;
     TransmitModel    m_transmitModel;
     // Transitional desktop actor: existing integrations still enter through
@@ -2665,6 +2673,35 @@ private:
     void endLocalTxActivity(const TxCoordinator::Intent& intent);
     unsigned activeTxActivities() const;
     bool tuneCarrierLive() const;
+    // Activities that hold the radio's PTT itself, through setTransmitImpl().
+    static constexpr unsigned kPttActivities =
+        static_cast<unsigned>(TxActivity::Mox) | static_cast<unsigned>(TxActivity::Rtty);
+    static bool holdsPtt(const TxCoordinator::Intent& intent)
+    {
+        return intent.isActivity(TxActivity::Mox) || intent.isActivity(TxActivity::Rtty);
+    }
+    static QString rttyInterruptedMessage();
+    // For a change to the transmit slice: ends an RTTY over and keeps `apply`
+    // until the radio reports receive. Sent before that, the end of the over
+    // would go out on the new slice or in the new mode. False, and `apply` not
+    // kept, when no RTTY is on.
+    bool afterRttyEnds(std::function<void()> apply, const QString& why);
+    void runAfterRtty();
+    // afterRttyEnds() for a slice's new mode. True when `apply` waits.
+    bool modeWaitsForRtty(const SliceModel* source, const QString& mode, std::function<void()> apply);
+    // A slice's tune or filter: sent now, or behind the changes that wait in
+    // afterRttyEnds(). CAT sets mode, frequency and filter one by one, and the
+    // radio applies its own filter with the mode, so the order must hold.
+    void sendAfterWaitingChanges(SliceModel* source, std::function<void(SliceModel*)> send);
+    std::vector<std::function<void()>> m_afterRtty;
+    quint64 m_afterRttyTicket{0};
+    bool m_refreshAfterRtty{false};   // a tune or filter waits, see runAfterRtty()
+    QString m_rttyEndReason;
+    // stopRttyTransmit() for a key-down by `request`, null = the local operator.
+    // False for an independent client, which may not interrupt the desktop.
+    bool endRttyFor(const TxCoordinator::Request* request);
+    // The request requestProducerPttOn() is keying, for the preflight it runs.
+    const TxCoordinator::Request* m_keyDownRequest{nullptr};
     bool hasOtherPttHolds(const TxCoordinator::Operation& operation,
                           const TxCoordinator::Intent& excluded) const;
     void completeLocalTxIfDrained();
@@ -3333,14 +3370,23 @@ private:
     quint32            m_txClientHandle{0};  // handle of the client that owns TX
     qint64             m_profileLoadRadioStateWriteHoldUntilMs{0};
 
-    // #4142 — user pan writes (band/center/bandwidth) deferred while the
-    // profile-load hold is armed. Field-wise coalescing lives in the queue
+    // #4142 — user pan writes deferred while the profile-load hold is
+    // armed. Field-wise coalescing lives in the queue
     // type; see ProfileLoadPanWriteQueue.h for the semantics and
     // profile_load_command_test for the contract.
     ProfileLoadPanWriteQueue m_pendingProfileLoadPanWrites;
     // Single owner of the replay schedule (stop/start re-arm — never a fan of
     // one-shot timers, which would fire a stale flush for every extension).
     QTimer m_profileLoadPanWriteFlushTimer;
+    struct UnconfirmedProfileLoad {
+        quint64 serial;
+        QString type;
+        QString name;
+        RadioControlSession session;
+    };
+    std::optional<UnconfirmedProfileLoad> m_unconfirmedProfileLoad;
+    quint64 m_profileLoadSerial{0};
+    QTimer m_profileLoadRecoveryTimer;
 
     quint64 m_clientLifecycleRevision{0};
     QMap<quint32, quint64> m_clientLifecycles;
@@ -3422,7 +3468,6 @@ private:
     static constexpr int NETWORK_MIN_LOSS_WINDOW_PACKETS = 100;
 
     QTimer        m_pingTimer;           // 1-second interval
-    QMetaObject::Connection m_networkPingConnection;
     // RTT now measured by RadioConnection::pingRttMeasured at socket-read time
     int           m_lastPingRtt{0};      // ms
     int           m_maxPingRtt{0};       // max RTT seen this session
@@ -3456,8 +3501,7 @@ private:
     bool   m_pendingThrottleLift{false}; // lift deferred by min-dwell; fired in evaluateNetworkQuality()
     PanBandTransitions m_panBandTransitions;
 
-    // Backend-reported transport stats for non-Flex families, which have no
-    // m_connection/m_panStream. Populated only from
+    // Backend-reported statistics for stream-only transports. Populated from
     // IRadioBackend::linkStatsUpdated; every fallback is gated on `reported`
     // and consults the Flex sources first, so the Flex path is unaffected.
     IRadioBackend::LinkStats m_linkStats;
@@ -3475,7 +3519,7 @@ private:
 
     // True when the network figures come from the backend seam rather than from
     // a Flex PanadapterStream. The single predicate every fallback branches on.
-    bool usesBackendLinkStats() const { return !m_panStream && m_linkStats.reported; }
+    bool usesBackendLinkStats() const { return !hasCommandPlane() && m_linkStats.reported; }
 
     // Network diagnostics — byte counters for rate calculation
 
@@ -3490,7 +3534,7 @@ public:
     // Answers for the wire, not the moment: between sessions m_linkStats is
     // cleared, so the last branch consults the latched shape.
     bool    hasLinkRtt() const {
-        if (m_panStream)
+        if (hasCommandPlane())
             return true;                        // Flex VITA-49 stack: TCP ping RTT
         if (m_linkStats.reported)
             return m_linkStats.rttMs >= 0;      // live snapshot from the seam
@@ -3504,7 +3548,7 @@ public:
     // about a second the pane would advertise sub-millisecond delivery it has
     // not measured.
     bool    hasLinkTiming() const {
-        if (m_panStream)
+        if (hasCommandPlane())
             return true;
         if (m_linkStats.reported)
             return m_linkStats.gapMs >= 0;
@@ -3566,12 +3610,12 @@ public:
 
     // Per-category stream stats (Audio, FFT, Waterfall, Meter, DAX)
     ReceiveStreamStats::Counters categoryStats(ReceiveStreamStats::Category cat) const;
-    QVector<PanadapterStream::AudioStreamDiagnostics> audioStreamDiagnostics() const;
+    QVector<AudioStreamDiagnostics> audioStreamDiagnostics() const;
     void resetAudioStreamDiagnostics();
 
 private:
     // Per-consumer replay cursors for the three typed PCM relays wired in
-    // wireBackendPcm()/wireRxDemodAudioBus(). Data, not slots.
+    // the backend relay and the demodulated audio bus.
     PcmFrameGate m_backendPcmGate;
     PcmFrameGate m_slicePcmGate;
     PcmFrameGate m_demodPcmGate;

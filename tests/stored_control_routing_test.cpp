@@ -1026,6 +1026,112 @@ void memoryRecallSquelchPolicy()
     seed();
 }
 
+class RttyRecallTestBackend final : public SimBackend {
+public:
+    int rttyToneMarginHz{0};
+    QStringList log;
+    bool isConnected() const override { return true; }
+    RadioCapabilities capabilities() const override
+    {
+        RadioCapabilities caps = SimBackend::capabilities();
+        ReceiveFilterControl filter = caps.receiveFilterControl.value_or(ReceiveFilterControl{});
+        filter.rttyToneMarginHz = rttyToneMarginHz;
+        caps.receiveFilterControl = filter;
+        return caps;
+    }
+    void setSliceMode(int id, const QString& mode) override
+    {
+        log.append(QStringLiteral("mode ") + mode);
+        SimBackend::setSliceMode(id, mode);
+    }
+    void setSliceFilter(int id, int lo, int hi) override
+    {
+        log.append(QStringLiteral("filter %1 %2").arg(lo).arg(hi));
+        SimBackend::setSliceFilter(id, lo, hi);
+    }
+    ReceiveDispatch requestSliceControl(int id, const SliceControlRequest& request) override
+    {
+        using Field = SliceControlRequest::Field;
+        if (request.field == Field::RttyShift || request.field == Field::RttyMark) {
+            if (rttyToneMarginHz <= 0) {
+                log.append(QStringLiteral("refused"));
+                return ReceiveDispatch::Unsupported;
+            }
+            log.append(QStringLiteral("%1 %2")
+                .arg(request.field == Field::RttyShift ? "shift" : "mark")
+                .arg(std::get<int>(request.value)));
+            return ReceiveDispatch::LocalOnly;
+        }
+        return SimBackend::requestSliceControl(id, request);
+    }
+};
+
+// A recalled RTTY channel brings its own Mark and Shift, before the filter
+// that is measured from them (#8172 review). A backend without RTTY tones is
+// not asked, so it raises no unsupported-control notice.
+void memoryRecallRttyTones()
+{
+    for (const bool supported : {true, false}) {
+        seed();
+        RadioModel model;
+        auto owned = std::make_unique<RttyRecallTestBackend>();
+        RttyRecallTestBackend* backend = owned.get();
+        backend->rttyToneMarginHz = supported ? 50 : 0;
+        model.setBackendForTest(std::move(owned), QStringLiteral("sim"));
+        // Materialised through the backend seam, so the slice's intents reach it.
+        const QString pan = QStringLiteral("rtty-recall/pan0");
+        emit backend->panCenterBandwidthChanged(pan, 7.646, 0.1);
+        SliceDelta delta;
+        delta.panId = pan;
+        delta.frequency = 7.646;
+        delta.mode = QStringLiteral("USB");
+        delta.modeList = QStringList{"LSB", "USB", "DIGL", "RTTY"};
+        delta.inUse = true;
+        emit backend->sliceChanged(0, delta);
+        SliceModel* slice = model.slice(0);
+        if (!slice) { check(false, "RTTY recall fixture materialises a slice"); return; }
+        slice->setActive(true);
+        int dropped = 0;
+        QObject::connect(&model, &RadioModel::commandDropped, &model, [&](const QString& what) {
+            if (what.startsWith(QLatin1String("rtty"))) { ++dropped; }
+        });
+
+        MemoryEntry rtty;
+        rtty.name = QStringLiteral("850 Hz weather");
+        rtty.mode = QStringLiteral("RTTY"); rtty.freq = 7.646;
+        rtty.rttyShift = 850; rtty.rttyMark = 1275;
+        rtty.rxFilterLow = -965; rtty.rxFilterHigh = 115;
+        int slot = -1;
+        model.createMemory(rtty, &model, [&](const RadioControlReply&, int s) { slot = s; });
+        QCoreApplication::processEvents();
+        backend->log.clear();
+        check(slot >= 0 && model.recallCachedMemory(slot), "RTTY memory recalls");
+        if (supported) {
+            check(backend->log == QStringList{"mode RTTY", "shift 850", "mark 1275", "filter -965 115"},
+                  "RTTY recall applies Shift and Mark between mode and filter");
+            check(slice->rttyShift() == 850 && slice->rttyMark() == 1275,
+                  "RTTY recall leaves the slice on the stored Shift and Mark");
+        } else {
+            check(backend->log.contains(QStringLiteral("mode RTTY"))
+                      && !backend->log.contains(QStringLiteral("refused")) && dropped == 0,
+                  "a backend without RTTY tones is not asked and raises no notice");
+        }
+
+        MemoryEntry usb;
+        usb.name = QStringLiteral("20 m SSB");
+        usb.mode = QStringLiteral("USB"); usb.freq = 14.25;
+        usb.rttyShift = 425; usb.rttyMark = 2000;
+        int usbSlot = -1;
+        model.createMemory(usb, &model, [&](const RadioControlReply&, int s) { usbSlot = s; });
+        QCoreApplication::processEvents();
+        backend->log.clear();
+        check(usbSlot >= 0 && model.recallCachedMemory(usbSlot)
+                  && !backend->log.contains(QStringLiteral("shift 425")),
+              "a non-RTTY memory leaves Shift and Mark alone");
+    }
+    seed();
+}
+
 void hostnameConnectAndReconnect()
 {
     RadioInfo probeInfo;
@@ -1123,6 +1229,7 @@ int main(int argc, char** argv)
     bridgeBankProof();
     profilePolicyUsesBackendDispatch();
     memoryRecallSquelchPolicy();
+    memoryRecallRttyTones();
     hostnameConnectAndReconnect();
     encoders(); cwProfileState(); cwProfileRawStatus(); cwProfileLateCapability(); localBank(); unreadableBank(); earlySlotReuse(); reentrantPublication(); asynchronous();
     readOnlyDatabase();

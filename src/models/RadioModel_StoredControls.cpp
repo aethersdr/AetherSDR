@@ -11,6 +11,7 @@
 #include <QTimer>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace AetherSDR {
 
@@ -58,15 +59,28 @@ ReceiveDispatch RadioModel::requestProfile(const ProfileRequest& request,
             QDateTime::currentMSecsSinceEpoch() + kProfileLoadStateWriteHoldMs);
         alive->m_backend->setRadioStateWriteHold(alive->m_profileLoadRadioStateWriteHoldUntilMs);
     };
+    const quint64 serial = topology ? ++m_profileLoadSerial : 0;
+    const auto cancelRecovery = [alive, serial] {
+        if (alive && alive->m_unconfirmedProfileLoad && alive->m_unconfirmedProfileLoad->serial == serial) {
+            alive->m_unconfirmedProfileLoad.reset();
+            alive->m_profileLoadRecoveryTimer.stop();
+        }
+    };
     if (loading) {
         hold();
+        if (topology) {
+            m_unconfirmedProfileLoad = UnconfirmedProfileLoad{serial, type, request.name, session};
+            m_profileLoadRecoveryTimer.start(kProfileLoadPostHoldRecoveryDelayMs);
+        }
         emit profileLoadStarted(type, request.name);
         if (!current()) { return ReceiveDispatch::Unsupported; }
     }
-    const RadioControlCompletion completed = [alive, current, loading, topology, type,
+    const RadioControlCompletion completed = [alive, current, loading, topology, cancelRecovery, type,
         name = request.name, hold, reply](const RadioControlReply& result) {
         if (reply) { reply(result); }
         if (!current() || !loading) { return; }
+        const bool outcomeUnknown = result.kind == RadioControlReply::Kind::Failed && result.code == -1;
+        if (!outcomeUnknown) { cancelRecovery(); }
         if (result.kind != RadioControlReply::Kind::Accepted) {
             qCWarning(lcProtocol).noquote() << "RadioModel: profile load rejected"
                 << QStringLiteral("type=%1").arg(type) << QStringLiteral("name=%1").arg(name)
@@ -82,8 +96,26 @@ ReceiveDispatch RadioModel::requestProfile(const ProfileRequest& request,
         emit alive->profileLoadCompleted(type, name);
     };
     const ReceiveDispatch result = m_backend->requestProfile(request, completed, current);
-    if (result == ReceiveDispatch::Unsupported && alive) { return refuse(); }
+    if (result == ReceiveDispatch::Unsupported && alive) {
+        cancelRecovery();
+        return refuse();
+    }
     return result;
+}
+
+void RadioModel::recoverUnconfirmedProfileLoad()
+{
+    if (!m_unconfirmedProfileLoad) { return; }
+    const UnconfirmedProfileLoad load = *std::exchange(m_unconfirmedProfileLoad, std::nullopt);
+    const bool sameSession = controlSessionCurrent(load.session);
+    qCWarning(lcProtocol).noquote() << "RadioModel: profile load not confirmed by the radio, recovering"
+        << QStringLiteral("type=%1").arg(load.type) << QStringLiteral("name=%1").arg(load.name)
+        << QStringLiteral("same_session=%1").arg(sameSession ? 1 : 0);
+    if (sameSession) {
+        scheduleRxAudioStreamEnsure(QStringLiteral("profile-load-unconfirmed:%1").arg(load.type));
+        refreshProfiles();
+    }
+    emit profileLoadUnconfirmed(load.type, load.name, sameSession);
 }
 
 ReceiveDispatch RadioModel::requestMemory(const MemoryRequest& request,

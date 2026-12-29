@@ -592,8 +592,8 @@ The **LP-100A Meter** applet is in the **Metering** category and is
   program is already polling it; AetherSDR rides along instead of doubling
   the traffic), `NO DATA` (connected but the meter stopped answering) or
   `OFFLINE`. In both built-in themes, `LIVE` and `SHARED` use the green
-  checked toggle colors and `NO DATA` uses the amber ones. Each of these
-  three labels has at least 4.5:1 contrast against its background.
+  checked toggle colors, `NO DATA` uses the amber ones, and every pill state
+  has at least 4.5:1 contrast against its background.
 - The meter reports which range it is on but not its full-scale value. Right
   click the applet to set each range's full scale, or **Reset to defaults**.
 
@@ -608,21 +608,25 @@ reconnects when it comes back.
 
 The **LP-500/700 Meter** applet is in the **Metering** category:
 
-- The **power** bar shows average power, and its marker shows the meter's
-  peak. Its full scale follows the range the meter is using, including the
-  range it picked on Auto.
+- The **AVG** bar shows average power, and its marker shows the meter's
+  peak. The **PK** bar below it fills to that peak. Both bars' full scale
+  follows the range the meter is using, including the range it picked on Auto.
 - The **SWR** bar, and the meter's display mode (Average, Tune or Peak
   Hold), peak power, range and coupler channel. In **Peak Hold** the peak
   reads **Hold** and shows the peak the meter is holding, the same number as
-  its display; the bar still shows average power. A tune carrier often
-  overshoots at key-down, so the held peak can sit above the average.
+  its display, and the **PK** bar fills to that held peak; the **AVG** bar
+  still shows average power. A tune carrier often
+  overshoots at key-down, so the held peak can sit above the average. The
+  meter keeps the held peak for a few seconds after the carrier drops (about
+  5 s on an LP-700), then it falls to zero.
 - **CH ▸** steps the meter to its next coupler channel and **RANGE ▸** to its
   next power range, the same as the buttons on the meter. Each press is one
   step; the applet shows the result when the meter next reports. Both are
   dimmed while the meter is not sending readings.
 - A status pill: `LIVE`, `NO DATA` (the meter is open on USB but sends no
   readings) or `OFFLINE` (the meter was unplugged; the tile stays, dimmed,
-  and comes back when the meter does).
+  and comes back when the meter does). In both built-in themes, every pill
+  state has at least 4.5:1 contrast against its background.
 
 Only one program can use the meter at a time. Close TelePost's LP 500 VM
 before connecting AetherSDR, and disconnect AetherSDR before starting LP 500

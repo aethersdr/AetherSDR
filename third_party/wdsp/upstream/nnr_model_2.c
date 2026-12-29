@@ -24,21 +24,6 @@ warren@pratt.one
 
 */
 
-/*  The built-in neural noise reduction model.
-
-	GENERATED FILE - do not edit.  Produced by:
-	    python export_model.py --checkpoint <ckpt> --emit-c nnr_model_2.c
-
-	source       \1 NNR\Master Tool\runs\cwf_fixed_100k_uw1_sw2\best.pt
-	step         92000
-	val_loss     0.010472188280387358
-	val_si_sdr   10.820471492680637
-	model        chans [16, 32, 48, 64], hid 32, order 12, bins 257, lookahead 1
-
-	2135072 bytes.  A file of the configured name in the working
-	directory overrides this; see nnet.c.
-*/
-
 const unsigned char nnr_model_2_data[] = {
 	0x57,0x44,0x53,0x50,0x4e,0x4e,0x00,0x00,0x01,0x00,0x00,0x00,0x3b,0x00,0x00,0x00,
 	0xc0,0x10,0x00,0x00,0x00,0x00,0x00,0x00,0x60,0x83,0x20,0x00,0x00,0x00,0x00,0x00,

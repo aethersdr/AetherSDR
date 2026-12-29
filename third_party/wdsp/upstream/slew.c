@@ -2,7 +2,7 @@
 
 This file is part of a program that implements a Software-Defined Radio.
 
-Copyright (C) 2013, 2023 Warren Pratt, NR0V
+Copyright (C) 2013, 2023, 2026 Warren Pratt, NR0V
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
@@ -20,11 +20,29 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 The author can be reached by email at  
 
-warren@wpratt.com
+warren@pratt.one
 
 */
 
 #include "comm.h"
+
+typedef struct _uslew
+{
+	int channel;
+	volatile long *ch_upslew;
+	int size;
+	double* in;
+	double* out;
+	double rate;
+	double tdelay;
+	double tupslew;
+	int runmode;
+	int state;
+	int count;
+	int ndelup;
+	int ntup;
+	double* cup;
+} uslew, *USLEW;
 
 enum _USLEW
 {
@@ -34,27 +52,19 @@ enum _USLEW
 	ON
 };
 
-void calc_uslew (USLEW a)
+static void calc_uslew (USLEW a)
 {
-	int i;
-	double delta, theta;
 	a->runmode = 0;
 	a->state = BEGIN;
 	a->count = 0;
 	a->ndelup = (int)(a->tdelay * a->rate);
 	a->ntup = (int)(a->tupslew * a->rate);
 	a->cup = (double *) malloc0 ((a->ntup + 1) * sizeof (double));
-	delta = PI / (double)a->ntup;
-	theta = 0.0;
-	for (i = 0; i <= a->ntup; i++)
-	{
-		a->cup[i] = 0.5 * (1.0 - cos (theta));
-		theta += delta;
-	}
+	cosine_ramp (a->cup, a->ntup, 0.0, 0);
 	InterlockedBitTestAndReset (a->ch_upslew, 0);
 }
 
-void decalc_uslew (USLEW a)
+static void decalc_uslew (USLEW a)
 {
 	_aligned_free (a->cup);
 }
@@ -173,16 +183,13 @@ void setSize_uslew (USLEW a, int size)
 	flush_uslew (a);
 }
 
-/********************************************************************************************************
-*																										*
-*								             TXA Properties												*
-*																										*
-********************************************************************************************************/
-
 PORT
 void SetTXAuSlewTime (int channel, double time)
 {
-	// NOTE:  'time' is in seconds
+	if (!unit_open (channel, 1)) return;
+	if (!is_finite (time)) return;
+	if (time < 0.0) time = 0.0;
+	if (time > 1.0) time = 1.0;
 	EnterCriticalSection (&ch[channel].csDSP);
 	USLEW a = txa[channel].uslew.p;
 	decalc_uslew (a);

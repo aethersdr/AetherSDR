@@ -33,7 +33,7 @@ struct RadioDisconnectRequest {
 struct ReceiveTransportResult {
     bool ready{false};
     quint16 localPort{0};
-    enum class Transport { Lan, Wan };
+    enum class Transport { Lan, Wan, Synthetic };
     Transport transport{Transport::Lan};
 };
 

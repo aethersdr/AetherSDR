@@ -50,7 +50,7 @@
 #include "core/CwDecoder.h"
 #include "models/CwRxModel.h"
 #include "core/CwCallsignSpotter.h"
-#include "core/RttyDecoder.h"
+#include "models/RttyRxModel.h"
 #include "models/DecoderAudioModel.h"
 #include "models/TuningIndicatorModel.h"
 #include "core/QsoRecorder.h"
@@ -150,6 +150,8 @@ namespace AetherSDR {
 enum class RadioSliceSelectionSource;
 
 class AetherClockApplet;
+class RttyTxModel;
+struct RttyTxConfig;
 class Ft8SpotFeed;
 class RadioAgentClient;
 class WsprSpotFeed;
@@ -187,6 +189,7 @@ class WhatsNewDialog;
 class Nr2WisdomDialog;
 class ProfileManagerDialog;
 class RadioHealthDialog;
+class RadioMessagePresenter;
 class HelpDialog;
 class SupportDialog;
 class SettingsBrowserDialog;
@@ -253,6 +256,7 @@ using DaxBridge = PipeWireAudioBridge;
 class VfoWidget;
 class TuningIndicatorBar;
 class WfmDemodulator;
+class CquamModel;
 
 // Wheel mode for FlexControl: determines what the encoder knob adjusts.
 //
@@ -589,6 +593,7 @@ private:
     // Monotonic milliseconds for m_bandRecallTypedTune; not a wall clock.
     qint64 typedTuneNowMs();
     void reportTypedTuneLost(const BandRecallTypedTune::Tune& tune, const char* why);
+    bool sendMemoryRecall(int memoryIndex, int sliceId, double memoryFreqMhz);
     // Shared band selection for overlay band buttons and band_* shortcut/MIDI
     // actions (#4543). Flex: sends a band-stack recall (display pan set <panId>
     // band=<key>) and the radio restores freq/mode/filters/antenna; freqMhz/mode
@@ -637,7 +642,7 @@ private:
     void updateFilterLimitsForMode(const QString& mode);
 
     // Mini-pan glue. The applet is a VIEW: it creates no radio objects, it just
-    // re-slices the active slice's pan down to a +/-5 or +/-10 kHz window. The
+    // re-slices the active slice's pan down to a +/-3, +/-5 or +/-10 kHz window. The
     // applet's own visibility drives m_miniPanFeedWanted — see the
     // MiniPanApplet::feedWanted wiring in MainWindow_Session.cpp.
     MiniPanApplet* miniPanApplet() const;   // null until the applet panel is built
@@ -729,6 +734,7 @@ private:
     // from the constructor, in original order, defined in its subject TU.
     void wireModemAudioCompletion(); // MainWindow_Wiring.cpp
     void wireMeters();              // MainWindow_Wiring.cpp
+    void openPowerGeniusSetup();    // MainWindow_Wiring.cpp
     void wireSpotSubsystem();       // MainWindow_Spots.cpp
     // RadioSession precursors (#3351 Phase 2c / #3445) — MainWindow_Session.cpp
     void wireDiscovery();
@@ -749,20 +755,8 @@ private:
     // site and the post-backend-swap rebind so the two can never drift (#4448).
     // Every stream-bound sink lives in one of these; a new one added here is
     // automatically re-bound after a Flex->HL2->Flex swap.
-    void wirePanStreamRxAudioSinks();         // MainWindow_Session.cpp
     void wireRxDemodAudioSinks();             // MainWindow_Session.cpp
-    // True when the connected backend supplies RX audio over the IRadioBackend
-    // seam rather than through PanadapterStream — i.e. the demo (RFC #4288
-    // Route A), which is the one backend that owns BOTH. Every site that wires
-    // PanadapterStream::pcmFrameReady → AudioEngine::feedPcmFrame must consult
-    // this, or the two sources sum at the sink (wobble + distortion).
-    bool backendFeedsEngineDirectly();        // MainWindow_Session.cpp
-    // Live RX is muted while something plays audio back through the same sink:
-    // the QSO recorder, the PUDU monitor, or a voice keyer preview. The Flex
-    // path achieves that by disconnecting PanadapterStream::pcmFrameReady; a
-    // seam backend has no such connection to drop, so its relay consults this
-    // instead. (PR #4537 review.)
-    bool m_rxMutedForPlayback{false};
+    bool m_relaySpeakerPlayback{true};
     // Who is asking; see RxPlaybackMuteOwners.h. A plain bool would let
     // whichever producer finished first unmute under the others.
     RxPlaybackMuteOwners m_rxPlaybackMuters;
@@ -1052,10 +1046,29 @@ private:
     void refreshRttyInputStatus();
     void onRttyDecoderMarkChosen(int hz);
     void onRttyDecoderShiftChosen(int hz);
+    void selectRttyRxBackend(const QString& backend);
+    void onRttyOptionsChanged(const QString& backend, const QVariantMap& options);
+    void refreshRttyRxStatus();
+    void rttyRxModelAction();
     // The RTTY pane's ✕: persist "operator does not want this window" and
     // re-run the refresh, which stops the decoder (#5353).
     void onRttyPanelCloseRequested();
+    // RTTY transmit (#7814), MainWindow_DigitalModes.cpp. The RTTY pane on
+    // screen shows the one transmitter: queue, settings and state.
+    void wireRttyTransmit();
+    void refreshRttyTxState();
+    void pushRttyTxToPane();
+    // origin = a keying device's request, null for the pane's own controls.
+    void startRttyTx(bool send, const TxCoordinator::Request* origin);
+    void onRttyTxStartRequested(bool send, const AetherSDR::TxCoordinator::Request* origin);
+    void onRttyTxStopRequested();
+    void onRttyTxAbortRequested();
+    void onRttyTxTyped(const QString& text);
+    void onRttyTxBackspace();
+    void onRttyTxTextReplaced(const QString& text);
+    void onRttyTxConfigChanged(const AetherSDR::RttyTxConfig& config);
     SpectrumWidget* spectrumForSlice(SliceModel* s) const;
+    SpectrumWidget* spectrumForPanIdOrTxSlice(const QString& panId) const;
     void wireVfoWidget(VfoWidget* w, SliceModel* s);
     void wireVfoTelemetry(VfoWidget* vfo, SliceModel* s);
     // Push the active RX slice's filter passband (converted from
@@ -1487,6 +1500,7 @@ private:
     // Only one radio session can own a live notice. Per-family suppression is
     // separate and lives under the Icom/HL2 keys in ExperimentalRadioSupport.
     QPointer<QMessageBox> m_experimentalRadioNotice;
+    RadioMessagePresenter* m_radioMessagePresenter{nullptr};
     QString m_experimentalRadioSupportIdentityKey;
     quint64 m_experimentalRadioSupportGeneration{0};
     // Show a non-blocking recorder notice, deduped on `key`. Non-blocking is
@@ -1553,8 +1567,9 @@ private:
     float             m_cwLastSpeedWpm{0.0f};
     CwDecoder         m_cwDecoderTx;
     CwCallsignSpotter m_cwCallsignSpotter;
-    RttyDecoder       m_rttyDecoder;
+    RttyRxModel       m_rttyDecoder;
     std::unique_ptr<DecoderAudioModel> m_rttyAudio;
+    RttyTxModel*      m_rttyTx{nullptr};   // the RTTY pane's transmitter
     DxClusterClient*   m_dxCluster{nullptr};
     DxClusterClient*   m_rbnClient{nullptr};
 #ifdef HAVE_MQTT
@@ -1808,7 +1823,7 @@ private:
     // applet gauges use or the shared meters go back to last-writer-wins.
     // See applyAmpTxMeters() and kRelayMeterFreshnessMs.
     QElapsedTimer m_ampRelayTxStamp;
-    void applyAmpTxMeters(float watts, float swr, bool fromRelay);
+    void applyAmpTxMeters(float watts, float swr, bool fromRelay, bool swrMeasured = true);
     SharedTxMeterSelection sharedTxMeterSelection();
     SharedTxMeterSource m_sharedTxMeterSource{SharedTxMeterSource::Radio};
 #ifdef Q_OS_LINUX
@@ -2292,6 +2307,9 @@ private:
                                                SpectrumWidget* sw) const;
     void retryProfileLoadPanDimensions(const QString& panId, SpectrumWidget* sw);
     void scheduleProfileLoadRecovery(const QString& profileType, const QString& profileName);
+    void recoverUnconfirmedProfileLoad(const QString& profileType, const QString& profileName,
+                                       bool sameSession);
+    void finishProfileLoadRecovery();
     void runProfileLoadRecoveryPass(const QString& profileType, const QString& profileName,
                                     bool rearmDaxIq, bool resetDaxRxStreams);
     void requestPanDimensionsForRadio(const QString& panId,
@@ -2684,6 +2702,11 @@ private:
     // about whether the demod is running, regardless of which surface (or a
     // mode change) toggled it.
     void reflectWfmButtons(bool on, int sliceId);
+
+    std::unique_ptr<CquamModel> m_cquam;   // C-QUAM AM stereo (#176)
+    void wireCquam();
+    void setKiwiCquamEnabled(int sliceId, bool on);
+    bool kiwiServesSlice(int sliceId) const;
 
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
     DaxBridge* m_daxBridge{nullptr};

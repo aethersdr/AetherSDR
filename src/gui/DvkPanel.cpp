@@ -1,4 +1,5 @@
 #include "DvkPanel.h"
+#include "core/VoiceKeyerSettings.h"
 #include "models/VoiceKeyer.h"
 #include <QAccessible>
 #include <QVBoxLayout>
@@ -9,6 +10,7 @@
 #include <QFrame>
 #include <QMargins>
 #include <QScrollArea>
+#include <QSplitter>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QKeyEvent>
@@ -21,6 +23,8 @@
 #include "RoundedMenu.h"
 #include "core/ThemeManager.h"
 #include "core/TxKeyingMarker.h"
+
+#include <algorithm>
 
 namespace AetherSDR {
 
@@ -916,6 +920,34 @@ void DvkPanel::setUnavailableReason(const QString& reason, bool slotsEditable)
 QPoint DvkPanel::settingsMenuAnchor() const
 {
     return m_settingsBtn->mapToGlobal(QPoint(0, m_settingsBtn->height()));
+}
+
+void DvkPanel::restorePaneWidth(QSplitter* splitter, QWidget* centre)
+{
+    QList<int> sizes = splitter->sizes();
+    int available = 0;
+    for (int i = 0; i < sizes.size(); ++i) {
+        const QWidget* pane = splitter->widget(i);
+        if (pane == this || pane == centre || pane->isHidden()) {
+            available += sizes[i];
+            sizes[i] = 0;
+        }
+    }
+    const int own = splitter->indexOf(this);
+    const int centreIndex = splitter->indexOf(centre);
+    if (own < 0 || centreIndex < 0) {
+        return;
+    }
+    sizes[own] = std::min(VoiceKeyerSettings::panelWidth(), available);
+    sizes[centreIndex] = available - sizes[own];
+    splitter->setSizes(sizes);
+}
+
+void DvkPanel::savePaneWidth()
+{
+    if (isVisible() && width() != VoiceKeyerSettings::panelWidth()) {
+        VoiceKeyerSettings::setPanelWidth(width());
+    }
 }
 
 void DvkPanel::refreshFromKeyer()

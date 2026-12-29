@@ -1,4 +1,4 @@
-# WDSP 2.11 integration boundary
+# WDSP 2.2.0 integration boundary
 
 **Status:** Foundation implemented; Hermes-Lite 2 backend integration remains a
 separate phase. This boundary is engine-only and introduces no radio behavior.
@@ -29,25 +29,27 @@ header. `src/core/dsp/WdspChannel` is the only C++ entry point, and the C API in
 ## Reproducible source and build
 
 The snapshot is pinned to TAPR/OpenHPSDR-wdsp commit
-`e69de50d1d702216098019013899ad87534c64e0`, whose subject is
-`Release Version 2.11 (NNR model 1)`. `third_party/wdsp/COMMIT` is the machine-readable pin.
+`92e842f90aa903f56f48a5df9a9375cdb1db7c38`, whose subject is
+`Release Version 2.2.0`. `third_party/wdsp/COMMIT` is the machine-readable pin.
 The upstream PDF and binary calculus lookup table are not vendored. The latter
-is optional in WDSP and its source fallback remains active.
+is optional in WDSP and its source fallback remains active. SpectralNR embeds
+the same release's calculus values in `src/core/Nr2GammaTables.inc`.
 
 `third_party/wdsp/CMakeLists.txt` produces the position-independent static
 target `aether::wdsp`. Only `aethercore` links it, privately. WDSP's FFTW and
 thread dependencies, source include directory, warning policy, and platform
-definitions do not become public AetherSDR usage requirements. On non-Windows
-targets it force-includes `port/include/wdsp_port.h`, because some upstream TUs
-call the Win32 aligned-allocation functions without including `comm.h` and would
-otherwise never see the port's definitions of them.
+definitions do not become public AetherSDR usage requirements. On every
+platform it force-includes `port/include/wdsp_alloc_guard.h`, which routes
+WDSP's aligned allocations through AetherSDR's counted allocator, and it
+compiles with the floating-point and aliasing settings upstream requires
+(`-fno-strict-aliasing`, or `/fp:precise` on MSVC).
 
 `WdspChannel::create()` refuses to build a channel unless `GetWDSPVersion()`
 reports exactly this snapshot's version. A refresh therefore fails loudly at the
 first channel open rather than drifting, and updating that constant is part of
 the refresh.
 
-Standalone NNR uses 2.11's eight-argument `create_nnr` API: network rate,
+Standalone NNR uses the eight-argument `create_nnr` API (2.11 and later): network rate,
 transform size, hop and lookahead come from each model's metadata. The port
 compiles the private facade together with upstream's NNR declarations so an
 incompatible signature fails the build before it can reach `NnrFilter`.
@@ -58,20 +60,19 @@ changes upstream or reapply and retest them explicitly.
 
 ## Portability layer
 
-All platform adaptation stays under `third_party/wdsp/port/`:
+WDSP 2.2.0 carries its own platform layer, used unchanged: `wdsp_platform.h`
+maps WDSP's Win32 vocabulary (critical sections, semaphores, events, waits,
+worker starts, export annotations) to native primitives, and
+`wdsp_platform_posix.c` implements it with pthreads on macOS and Linux.
 
-- Win32-style critical sections, semaphores, events, waits, and worker starts
-  map to pthreads on macOS/Linux.
+What AetherSDR adds stays under `third_party/wdsp/port/`:
+
 - aligned allocation is routed through one shim on every platform; counters
   make callback allocation and teardown leaks test-visible.
-- symbol export annotations and the small CRT compatibility surface are
-  neutralized at the boundary rather than scattered through WDSP.
-- flush-to-zero setup uses AArch64 FPCR or SSE MXCSR as appropriate.
-- priority requests are deliberately best-effort; the owning backend chooses
-  its worker scheduling policy rather than allowing WDSP to own it globally.
+- `wdsp_port.c` compiles the private facade next to upstream's headers, so a
+  facade declaration that drifts from the vendored definition fails the build.
 
-The port implements only calls consumed by the pinned snapshot. Adding another
-Win32 emulation API requires a concrete WDSP call site and a unit test.
+The port adds nothing a pinned-snapshot call site does not need.
 
 ## Lifetime and real-time contract
 

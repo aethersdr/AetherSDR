@@ -27,27 +27,40 @@ level 15 the gate is open in at most half the blocks at every width from ±1500 
 ±6000 Hz, and a narrower filter still needs a few more levels than a wide one.
 
 `W` is the filter half-width, `(high − low) / 2`. With `u = log10(W / 3000 Hz)`, the
-uncompensated level at which noise alone has 50 % duty is
+uncompensated level at which noise alone has 50 % duty on WDSP 2.2.0 is
 
-    N(W) = 22.59 − 98.64·u + 75.02·u²
+    N(W) = 44.01 − 103.21·u + 34.80·u²
 
-fitted offline over 1500..6000 Hz to the median of 8 noise seeds per width (max
-residual 1.1 levels, rms 0.6). That residual is the fit against those medians, not
-the alignment after compensation. Duty there is the full HL2 receive chain, 20 s of
-noise per level after a 2 s settle; a 2 ms window counts as not muted when its
-audio is at least 1 % (−40 dB) of the same noise with the squelch off. The offset is `N(W) − N(6000)`, so it is 0 at
-±6000 Hz and grows as the filter narrows: +4.7 at ±5000, +31.2 at ±2500, +59.4 at
-±1500. `L_eff = L + offset` is not clamped to 100, so the slider keeps its full
-travel above the noise point at a narrow filter.
+fitted over 1500..8000 Hz (max residual 1.9 levels, rms 1.0). The offset is
+`N(W) − (−0.3)`: it moves noise-alone's 50 % point to level −0.3 at every width,
+which is where WDSP 2.11 put it at ±6000 Hz, and where noise held the gate closed
+from level 1. The offset is +6.7 at ±8000, +16.4 at ±6000, +23.1 at ±5000, +52.7 at
+±2500 and +78.5 at ±1500. `L_eff = L + offset` is not clamped to 100, so the slider
+keeps its full travel above the noise point at a narrow filter.
+
+**How the fit was made.** WDSP 2.2.0's FM PLL no longer delays its phase update by
+a sample (`fmd.c`), so the demodulator reads less noise above 5 kHz and every
+width's noise point rose by about 17 to 22 levels against 2.11. The first fit
+(2.11, over 1500..6000 Hz) was made on the full HL2 receive chain: 20 s of noise
+per level after a 2 s settle, a 2 ms window counted as not muted when its audio was
+at least 1 % (−40 dB) of the same noise with the squelch off, median of 8 seeds.
+The 2.2.0 points are that data moved by a measured shift: one probe, run on 2.11
+and 2.2.0, read the 50 % point from `fmSquelchGateOpen()` per 256-sample block,
+6 s of noise after a 0.5 s settle, median of 8 seeds, at the channel settings of
+`wdsp_channel_test`. That probe reads 1 to 9 levels above the original method,
+most at narrow filters, which is why the shift and not its raw reading was used.
+Above ±5500 Hz, where 2.11 was already closed from level 1, the shift is taken as
+the 2.2.0 reading less ±5500's probe bias. With the compensation applied the probe
+reads the same per-width 50 % point on 2.2.0 as on 2.11 (±1500: 10.3 against 9.6,
+±2500: 4.6 against 4.9, in the probe's own scale), and noise holds the gate closed
+from level 1 at ±7000 and ±8000 in 8 of 8 seeds.
 
 **Outside the fitted range the half-width is held at the nearer end, not
 extrapolated.**
 
-- **Above ±6000 Hz** (the HL2's FM default is ±8000) the offset is 0, which is the
-  map without compensation. There, noise alone already holds the gate closed from
-  level 1 (offline, 8 of 8 seeds at ±7000 and ±8000).
-- **Below ±1500 Hz** the offset stays at +59.4. Noise alone then reaches 50 % duty
-  above the common position, about 30 levels higher at ±1000 Hz (offline).
+- **Above ±8000 Hz** the offset stays at +6.7.
+- **Below ±1500 Hz** the offset stays at +78.5. Noise alone then reaches 50 % duty
+  above the common position, about 30 levels higher at ±1000 Hz.
 
 Constants: `WdspChannel::kFmSquelchFitMinHalfWidthHz`,
 `kFmSquelchFitMaxHalfWidthHz`, `fmSquelchNoiseLevelForHalfWidth()`,
@@ -70,7 +83,8 @@ not on the `audio` buffer `fmsq` reads, so it does not change the gate.
   alone and does not correct this.
 - **The chatter band.** Between the level where noise alone always opens and the
   level where it always closes, the gate chatters. That band is wider at narrow
-  filters (about 6 levels at ±8000, 14 at ±2500, 29 at ±1500, offline). One offset
+  filters (about 6 levels at ±8000, 14 at ±2500, 29 at ±1500, measured offline on
+  WDSP 2.11). One offset
   per width aligns the 50 % point only, not both edges.
 
 ## C: the gate on the slider

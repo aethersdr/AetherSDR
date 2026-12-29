@@ -43,10 +43,6 @@ extern NNR create_nnr
 
 extern void destroy_nnr (NNR a);
 
-extern int setModel_nnr (NNR a, int slot);
-
-extern int getModel_nnr (NNR a);
-
 extern void flush_nnr (NNR a);
 
 extern void xnnr (NNR a, int pos);
@@ -59,16 +55,18 @@ extern void setSize_nnr (NNR a, int size);
 
 extern int getDelay_nnr (NNR a);
 
-extern int getRun_nnr (NNR a);
-
 extern int getPosition_nnr(NNR a);
 
-extern int getNNRTrainingBand (NNR a, double* band_low, double* band_high);
+extern void xnnrq (NNR a, BANDPASS bp1, int pos);
 
 extern void setNNRbypassRun(int channel);
 
 // Standalone control surface -- the RXA properties below without the channel.
 // Locking is the caller's; see the note in nnr.c.
+
+extern int setModel_nnr (NNR a, int slot);
+
+extern int getModel_nnr (NNR a);
 
 extern void setRun_nnr (NNR a, int run);
 
@@ -90,31 +88,5 @@ extern void setMaxGain_nnr (NNR a, double gmax_db);
 
 extern void setSmooth_nnr (NNR a, double att_ms, double rel_ms);
 
-
-// RXA Properties
-
-extern __declspec (dllexport) void SetRXANNRRun (int channel, int setit);
-
-extern __declspec (dllexport) void SetRXANNRPosition (int channel, int position);
-
-extern __declspec (dllexport) void SetRXANNRMaskFloor (int channel, double floor_db);
-
-extern __declspec (dllexport) void SetRXANNRcmode (int channel, int cmode);
-
-extern __declspec (dllexport) void SetRXANNRTestMode (int channel, int mode);
-
-extern __declspec (dllexport) void SetRXANNRAlpha (int channel, double alpha);
-
-extern __declspec (dllexport) void SetRXANNRAlphaKnee (int channel, double knee_db);
-
-extern __declspec (dllexport) void SetRXANNRTau (int channel, double tau);
-
-extern __declspec (dllexport) void SetRXANNRMaxGain (int channel, double gmax_db);
-
-extern __declspec (dllexport) void SetRXANNRSmooth (int channel, double att_ms, double rel_ms);
-
-extern __declspec (dllexport) int SetRXANNRModel (int channel, int slot);
-
-extern __declspec (dllexport) int GetRXANNRModel (int channel);
 
 #endif

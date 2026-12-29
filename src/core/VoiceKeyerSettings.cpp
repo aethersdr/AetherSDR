@@ -11,6 +11,7 @@ namespace {
 const QString kVoiceKeyerKey = QStringLiteral("VoiceKeyer");
 const QString kSourceField   = QStringLiteral("source");
 const QString kSlotsField    = QStringLiteral("slots");
+const QString kPanelWidthField = QStringLiteral("panelWidth");
 } // namespace
 
 QJsonObject VoiceKeyerSettings::readObj()
@@ -67,6 +68,19 @@ void VoiceKeyerSettings::setSlotName(int id, const QString& name)
     else
         slotMap[key] = slot;
     o[kSlotsField] = slotMap;
+    write(o);
+}
+
+int VoiceKeyerSettings::panelWidth()
+{
+    const int width = readObj().value(kPanelWidthField).toInt();
+    return width > 0 ? width : kDefaultPanelWidth;
+}
+
+void VoiceKeyerSettings::setPanelWidth(int width)
+{
+    QJsonObject o = readObj();
+    o[kPanelWidthField] = width;
     write(o);
 }
 

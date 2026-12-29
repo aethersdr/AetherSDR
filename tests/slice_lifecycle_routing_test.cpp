@@ -1,3 +1,4 @@
+#include "FlexCommandTestSupport.h"
 #include "FlexSliceStatusTestSupport.h"
 // Socket-free model, backend encoding and protocol routing. Observations and
 // replies are injected independently; no peer, radio, TX or listening server.
@@ -68,7 +69,7 @@ class TxOperationIntegrationTestAccess {
 public:
     static void bindIdentity(RadioModel& radio, RadioConnection* connection)
     {
-        radio.m_connection = connection;
+        FlexCommandTestAccess::inject(radio, connection);
         if (connection) { connection->m_handle.store(1); }
     }
 };
@@ -143,7 +144,7 @@ void settle()
     QCoreApplication::processEvents(QEventLoop::AllEvents);
 }
 
-class LifecycleProbe final : public IRadioBackend {
+class LifecycleProbe final : public InertSessionBackend<IRadioBackend> {
 public:
     RadioCapabilities caps;
     bool live{true};

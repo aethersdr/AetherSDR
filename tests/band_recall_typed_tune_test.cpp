@@ -471,6 +471,19 @@ int main()
               "a band write that goes out after that arms nothing");
     }
 
+    {
+        auto policy = makePolicy();
+        const quint64 gen = policy.request(kPan, 0, 7.100, 14.100, QStringLiteral("memory-recall"), 0, 3);
+        const auto queued = policy.expire(kPan, gen, kRebuildMaxMs, true, true);
+        check(queued.verdict == Verdict::None && queued.retryInMs == kRebuildMaxMs && policy.pending(kPan),
+              "a band write still queued behind a profile load keeps the recall held");
+        policy.dispatched(kPan, kRebuildMaxMs + 2000);
+        policy.sliceRemoved(0, kRebuildMaxMs + 2080);
+        policy.bandSettled(kPan, noActiveSlice);
+        const auto recall = policy.sliceAdded(0, kPan, anyBand);
+        check(recall && recall->memoryIndex == 3, "the re-created slice gets the held memory recall");
+    }
+
     // Nothing to hold.
     {
         auto policy = makePolicy();

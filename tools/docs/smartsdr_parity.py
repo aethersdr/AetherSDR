@@ -213,7 +213,7 @@ def table() -> str:
             return f"| {esc(name)} | — | {why} |"
         key = f"**{kn[k]}**" if k in kn else ("Ctrl+Shift+L (fixed)" if n == 97 else "—")
         mid = f"**{mn[m]}**" if m in mn else "—"
-        extra = " (by position in the radio's antenna list)" if "position" in note else ""
+        extra = " (by position in the antenna menu)" if "position" in note else ""
         if n == 155:
             extra = " (or Select Slice A–H)"
         return f"| {esc(name)} | {key} | {mid}{extra} |"

@@ -696,6 +696,41 @@ bool invalidConfiguration()
 }
 } // namespace
 
+// A reconfigure() into WFM that fails after OpenChannel (a refused filter
+// length) rolls back to the previous narrow-band channel. The rollback must
+// not inherit the WFM stage the failed open built (#8149 review).
+bool refusedOpenRollsBackWithoutWfm()
+{
+    WdspChannel::Config narrow = config(-3000.0, 3000.0);
+    narrow.mode = WdspChannel::Mode::Usb;
+    narrow.wbfmReceive.reset();
+    narrow.filterLowHz = 100.0;
+    narrow.filterHighHz = 2900.0;
+    std::string error;
+    auto channel = WdspChannel::create(narrow, &error);
+    if (!require(channel != nullptr, error.c_str())) { return false; }
+    bool ok = require(!channel->wbfmStereoDetected().has_value(), "a USB channel has no WFM state");
+    WdspChannel::refuseNextFilterLengthForTest();
+    ok = require(!channel->reconfigure(config(), &error), "a refused WFM open was accepted") && ok;
+    std::cout << "refused WFM reconfigure: " << error << '\n';
+    ok = require(error.find("filter length") != std::string::npos
+                     && error.find("restored") != std::string::npos,
+                 "the refusal and the rollback are both reported") && ok;
+    ok = require(channel->config().mode == WdspChannel::Mode::Usb && channel->isRunning(),
+                 "the previous USB channel is back and running") && ok;
+    ok = require(!channel->wbfmStereoDetected().has_value(),
+                 "the restored USB channel inherited the failed open's WFM state") && ok;
+    std::vector<float> inputI(kInputBlock, 0.01f), inputQ(kInputBlock, 0.0f),
+        left(channel->outputBlockSize()), right(channel->outputBlockSize());
+    for (int block = 0; block < 8; ++block) {
+        ok = require(channel->processIq(inputI, inputQ, left, right) == WdspChannel::ProcessResult::Ok,
+                     "the restored channel processes blocks") && ok;
+    }
+    ok = require(!channel->wbfmStereoDetected().has_value(),
+                 "processing the restored channel published WFM state") && ok;
+    return ok;
+}
+
 int main()
 {
     const std::uint64_t allocations = WdspChannel::outstandingAllocationsForTest();
@@ -707,9 +742,10 @@ int main()
     const bool stereo = stereoAndPilot();
     const bool conditions = clockPilotAndNoise();
     const bool validation = invalidConfiguration();
+    const bool rollback = refusedOpenRollsBackWithoutWfm();
     const bool leaks = require(WdspChannel::outstandingAllocationsForTest() == allocations,
                                "WFM channel teardown frees tracked allocations");
-    const bool ok = order && preparation && filter && response && envelope && stereo && conditions && validation && leaks;
+    const bool ok = order && preparation && filter && response && envelope && stereo && conditions && validation && rollback && leaks;
     std::cout << "WDSP_WBFM_TEST completed success=" << ok << '\n';
     return ok ? 0 : 1;
 }

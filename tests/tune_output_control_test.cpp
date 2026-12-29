@@ -16,6 +16,10 @@
 #include <vector>
 
 namespace AetherSDR {
+class FlexBackendTestAccess {
+public:
+    static void endLan(FlexBackend& backend) { emit backend.m_lanSession->disconnected(); }
+};
 class TuneOutputControlTestAccess {
 public:
     static void identity(RadioModel& radio, const QString& version)
@@ -26,7 +30,7 @@ public:
     static void injectWire(RadioModel& radio, RadioConnection& connection, QStringList& wire)
     {
         connection.m_commandSinkForTest = [&wire](quint32, const QString& command) { wire << command; };
-        radio.m_connection = &connection;
+        FlexCommandTestAccess::inject(radio, &connection);
         radio.m_flexBackend = dynamic_cast<FlexBackend*>(radio.m_backend.get());
     }
     // A connected session on the injected wire, with the production service
@@ -34,16 +38,20 @@ public:
     static void openSession(RadioModel& radio, FlexBackend& backend)
     {
         FlexCommandTestAccess::bindSynchronous(radio, backend);
-        radio.m_connection->m_state.store(ConnectionState::Connected);
+        FlexCommandTestAccess::wire(radio)->m_state.store(ConnectionState::Connected);
         radio.m_sessionCommands = SessionCommandGuard::create();
-        radio.m_sessionWire = radio.m_connection;
-        radio.m_sessionWireGeneration = radio.m_connection->commandSessionGeneration();
+        FlexCommandTestAccess::establish(radio);
     }
     static void link(RadioConnection& connection, bool up)
     { connection.m_state.store(up ? ConnectionState::Connected : ConnectionState::Disconnected); }
     static void apply(RadioModel& radio) { radio.applyTuneInhibit(); }
     static void restore(RadioModel& radio) { radio.restoreTuneInhibit(); }
-    static void disconnect(RadioModel& radio) { radio.onDisconnected(); }
+    static void disconnect(RadioModel& radio)
+    {
+        // setBackendForTest omits the production lifecycle signal wiring.
+        FlexBackendTestAccess::endLan(*radio.m_flexBackend);
+        radio.onDisconnected();
+    }
     static void expire(RadioModel& radio, int bandId)
     {
         radio.expireTuneOutputRequest(bandId, radio.m_tuneOutputBands.value(bandId).requestId,
@@ -60,7 +68,7 @@ void check(bool passed, const char* message)
     std::printf("[%s] %s\n", passed ? "PASS" : "FAIL", message);
     failures += !passed;
 }
-class ConnectedFlex final : public FlexBackend {
+class ConnectedFlex final : public InertSessionBackend<FlexBackend> {
 public:
     bool connected = true;
     bool isConnected() const override { return connected; }
@@ -235,6 +243,8 @@ void authorityAndReplies()
     check(f.wire.isEmpty() && !f.radio.tuneOutputControl(5).haveValue && !f.radio.tuneOutputControl(5).pending
         && !f.radio.tuneOutputControl(9).haveValue && !f.radio.tuneOutputControl(9).pending,
           "disconnect invalidates all row values and late completions");
+    check(probe.afterDisconnect().isEmpty(), "late replies emit no seam signals after disconnect");
+    probe.resetDisconnectGate();
     f.setConnected(true);
     TuneOutputControlTestAccess::identity(f.radio, f.version);
     check(!f.radio.tuneOutputControl(5).haveValue && !f.radio.tuneOutputControl(9).haveValue,
@@ -299,6 +309,9 @@ void genericSinkCompatibility()
     QStringList wire;
     RadioConnection inert;
     RadioModel radio;
+    auto backend = std::make_unique<ConnectedFlex>();
+    backend->connected = false;
+    radio.setBackendForTest(std::move(backend), QStringLiteral("flex"));
     TuneOutputControlTestAccess::injectWire(radio, inert, wire);
     check(!radio.isConnected(), "generic command fixture is disconnected");
     check(radio.backend()->requestRadioNickname(QStringLiteral("Test")) == ReceiveDispatch::Unsupported,

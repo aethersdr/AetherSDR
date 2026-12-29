@@ -43,7 +43,7 @@ bool VoiceKeyerTxRoute::needsStream() const
 
 bool VoiceKeyerTxRoute::streamReady() const
 {
-    return m_audio && m_audio->txStreamId() != 0;
+    return m_audio && m_radio.daxTxStreamReady();
 }
 
 bool VoiceKeyerTxRoute::requestStream()

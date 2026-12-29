@@ -27,8 +27,36 @@ warren@pratt.one
 
 #include "comm.h"
 
+typedef struct _matchedCW
+{
+	int run;					// 0 - filter is OFF; 1 - filter is ON
+	int position;				// position in sequence in which to execute the filter
+	int size;					// input/output buffer size
+	int nc;						// number of impulse response coefficients
+	double* in;					// pointer to input buffer
+	double* out;				// pointer to output buffer
+	double f_center;			// filter center frequency (Hz)
+	double bandwidth;			// filter bandwidth (Hz)
+	double samplerate;			// sample_rate (samples/sec)
+	double gain;				// gain to be applied to filter output
+	double scale;				// internal filter scale factor based upon gain
+	int mode;					// Mode to get output:  0 => CWL; 1 => CWU; 2 => CWL + CWU
+	FIRCORE p;
+} matched, *MATCHED;
+
+#define MATCHED_NC_MAX	(MAX_WISDOM_SIZE / 4)
+
+static double matched_bw (double rate, double fwhm)
+{
+	double bw_min = (1.0 + 1.0e-9) * 1.2067 * rate / (double)MATCHED_NC_MAX;
+	if (fwhm < bw_min) fwhm = bw_min;
+	if (fwhm > 0.5 * rate) fwhm = 0.5 * rate;
+	return fwhm;
+}
+
 static int calc_size (double rate, double fwhm)
 {
+	fwhm = matched_bw (rate, fwhm);
 	double nc_d = 1.2067 * rate / fwhm;
 	int nc = (int)(round(nc_d * 0.5) * 2.0);
 	nc--;
@@ -42,16 +70,9 @@ static int calc_size (double rate, double fwhm)
 	return nc;
 }
 
-double* build_matched (int nc, double rate, double f, double fwhm, double scale, int imp_pos)
+static double* build_matched (int nc, double rate, double f, double fwhm, double scale, int imp_pos)
 {
-	// nc - number of impulse response values, POWER OF TWO
-	//     NOT to be confused with 'ncoef', the number of non-zero impulse response values needed.
-	// rate - sample_rate (samples/second)
-	// f - center frequency (Hz)
-	// fwhm - bandwidth (Hz)
-	// scale - scale factor to apply to impulse response
-	// position - '0' places the impulse response in the left side of the output field;
-	//    '1' centers the impulse response in the output field
+	fwhm = matched_bw (rate, fwhm);
 	double nc_d = 1.2067 * rate / fwhm;
 	int ncoef = (int)(round(nc_d * 0.5) * 2.0);
 	double* c_impulse = (double*)malloc0 (nc * sizeof(complex));
@@ -109,16 +130,9 @@ double* build_matched (int nc, double rate, double f, double fwhm, double scale,
 		}
 		break;
 	}
-	// print_impulse("c_matched.txt", nc, c_impulse, 1, 0);
 	return c_impulse;
 }
 
-
-/********************************************************************************************************
-*																										*
-*									Partitioned Overlap-Save Matched									*
-*																										*
-********************************************************************************************************/
 
 MATCHED create_matched (int run, int position, int size, double* in, double* out,
 	double f_center, double bandwidth, int samplerate, double gain, int mode)
@@ -159,13 +173,12 @@ void xmatched (MATCHED a, int pos)
 {
 	if (a->run && a->position == pos)
 	{
-		// 'mode == 0' => CWL
-		if (a->mode == 1)	// CWU
+		if (a->mode == 1)
 		{
 			for (int i = 0; i < a->size; i++)
 				a->in[2 * i + 1] *= -1.0;
 		}
-		if (a->mode == 2)	// CWL + CWU
+		if (a->mode == 2)
 		{
 			for (int i = 0; i < a->size; i++)
 				a->in[2 * i + 1] = a->in[2 * i + 0];
@@ -218,7 +231,7 @@ void setGain_matched (MATCHED a, double gain)
 	_aligned_free (impulse);
 }
 
-void CalcMatchedFilter (MATCHED a, double f_center, double bandwidth, double gain)
+static void CalcMatchedFilter (MATCHED a, double f_center, double bandwidth, double gain)
 {
 	if ((a->f_center != f_center) || (a->bandwidth != bandwidth) || (a->gain != gain))
 	{
@@ -236,17 +249,13 @@ void CalcMatchedFilter (MATCHED a, double f_center, double bandwidth, double gai
 	}
 }
 
-/********************************************************************************************************
-*																										*
-*											RXA Properties												*
-*																										*
-********************************************************************************************************/
-
 PORT
 void SetRXAMatchedRun (int channel, int run)
 {
+	if (!unit_open (channel, 0)) return;
 	MATCHED a = rxa[channel].matched.p;
 	EnterCriticalSection (&ch[channel].csDSP);
+	if (run && !a->run) flush_matched (a);
 	a->run = run;
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
@@ -254,6 +263,9 @@ void SetRXAMatchedRun (int channel, int run)
 PORT
 void SetRXAMatchedFreqs (int channel, double f_center, double bandwidth)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (f_center) || !is_finite (bandwidth)) return;
+	if (!(bandwidth > 0.0)) return;
 	MATCHED a = rxa[channel].matched.p;
 	EnterCriticalSection (&ch[channel].csDSP);
 	CalcMatchedFilter (a, f_center, bandwidth, a->gain);
@@ -263,6 +275,8 @@ void SetRXAMatchedFreqs (int channel, double f_center, double bandwidth)
 PORT
 void SetRXAMatchedGain (int channel, double gain)
 {
+	if (!unit_open (channel, 0)) return;
+	if (!is_finite (gain)) return;
 	MATCHED a = rxa[channel].matched.p;
 	EnterCriticalSection (&ch[channel].csDSP);
 	CalcMatchedFilter (a, a->f_center, a->bandwidth, gain);

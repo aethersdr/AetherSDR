@@ -113,7 +113,7 @@ int main(int argc, char** argv)
 
     // 2. Mode moves it.
     dsp.setMode(WdspChannel::Mode::Fm);
-    check(applied(dsp, Stage::Fm, true, std::pow(10.0, -0.8)), "FM moves it to fmsq");
+    check(applied(dsp, Stage::Fm, true, WdspChannel::fmSquelchThresholdFor(40, 8000.0)), "FM moves it to fmsq");
     dsp.setMode(WdspChannel::Mode::Sam);
     check(applied(dsp, Stage::Level, true, -140.0 + 0.7 * 40), "SAM moves it to amsq");
     dsp.setMode(WdspChannel::Mode::Cwu);
@@ -157,24 +157,24 @@ int main(int argc, char** argv)
                                          WdspChannel::NoiseBlankerFill::Zero);
     check(result.channel != nullptr, "background build");
     check(dsp.installRebuiltChannel(std::move(result)), "install");
-    check(applied(dsp, Stage::Fm, true, std::pow(10.0, -1.8)),
+    check(applied(dsp, Stage::Fm, true, WdspChannel::fmSquelchThresholdFor(90, 8000.0)),
           "the swap applies the squelch set during the build, on the mode set during it");
 
     // 5. Refused, then converges on the next IQ block.
     dsp.setSquelch(true, 30, 0.0);
-    check(applied(dsp, Stage::Fm, true, std::pow(10.0, -0.6)) && !dsp.squelchPending(),
+    check(applied(dsp, Stage::Fm, true, WdspChannel::fmSquelchThresholdFor(30, 8000.0)) && !dsp.squelchPending(),
           "baseline FM/30 applied");
     const unsigned beforeRefusal = dsp.appliedSquelch()->applications;
     dsp.refuseChannelControlForTest(1);
     dsp.setSquelch(true, 60, 0.0);
     check(dsp.squelchPending(), "a refused squelch is marked pending");
     check(dsp.appliedSquelch()->applications == beforeRefusal
-              && applied(dsp, Stage::Fm, true, std::pow(10.0, -0.6)),
+              && applied(dsp, Stage::Fm, true, WdspChannel::fmSquelchThresholdFor(30, 8000.0)),
           "the refused request did not reach WDSP (the channel still runs FM/30)");
     // One EP6-sized block of silence; the retry runs before it is processed.
     dsp.processIqBlock(std::vector<std::complex<float>>(126));
     check(!dsp.squelchPending(), "the next IQ block clears pending");
-    check(applied(dsp, Stage::Fm, true, std::pow(10.0, -1.2)),
+    check(applied(dsp, Stage::Fm, true, WdspChannel::fmSquelchThresholdFor(60, 8000.0)),
           "the next IQ block applies the refused request (FM/60)");
     // A refusal that persists keeps retrying until the channel takes it.
     dsp.refuseChannelControlForTest(3);
@@ -183,7 +183,7 @@ int main(int argc, char** argv)
     dsp.processIqBlock(std::vector<std::complex<float>>(126));
     check(dsp.squelchPending(), "still pending while the channel keeps refusing");
     dsp.processIqBlock(std::vector<std::complex<float>>(126));
-    check(!dsp.squelchPending() && applied(dsp, Stage::Fm, false, std::pow(10.0, -1.2)),
+    check(!dsp.squelchPending() && applied(dsp, Stage::Fm, false, WdspChannel::fmSquelchThresholdFor(60, 8000.0)),
           "converges once the channel accepts (squelch off)");
 
     // 6. A non-finite offset is invalid, not busy: the rest of the request

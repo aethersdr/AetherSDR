@@ -19,7 +19,7 @@
 namespace AetherSDR {
 class RadioAdministrationTestAccess {
 public:
-    static void transport(RadioModel& radio, RadioConnection* connection) { radio.m_connection = connection; }
+    static void transport(RadioModel& radio, RadioConnection* connection) { FlexCommandTestAccess::inject(radio, connection); }
     static void connectInert(RadioConnection& connection,
         const std::function<void(quint32, const QString&)>& record)
     {

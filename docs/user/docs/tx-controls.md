@@ -110,6 +110,8 @@ the Tuner Genius XL.
   immediate announcement, including when the status bar is hidden.
 - After a successful match, pressing **ATU** again at the same TX frequency
   requests bypass. At a different TX frequency, it starts a new matching cycle.
+- Releasing **MOX** during an ATU cycle returns the radio to receive, so it can
+  cut that cycle short.
 - On FlexRadio, selecting **XVTA**, **XVTB** or **XVTR** as the TX antenna dims
   **ATU**, **MEM** and the **Success**, **Byp** and **Mem** indicators. The
   internal ATU is outside that transmit path. **TUNE** remains available for

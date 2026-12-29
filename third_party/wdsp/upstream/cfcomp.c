@@ -26,7 +26,83 @@ warren@pratt.one
 
 #include "comm.h"
 
-void calc_cfcwindow (CFCOMP a)
+typedef struct _cfcomp
+{
+	int run;
+	int position;
+	int bsize;
+	double* in;
+	double* out;
+	int fsize;
+	int ovrlp;
+	int incr;
+	double* window;
+	int iasize;
+	double* inaccum;
+	double* forfftin;
+	double* forfftout;
+	int msize;
+	double* cmask;
+	double* mask;
+	int mask_ready;
+	double* cfc_gain;
+	double* revfftin;
+	double* revfftout;
+	double** save;
+	int oasize;
+	double* outaccum;
+	double rate;
+	int wintype;
+	double pregain;
+	double postgain;
+	int nsamps;
+	int iainidx;
+	int iaoutidx;
+	int init_oainidx;
+	int oainidx;
+	int oaoutidx;
+	int saveidx;
+	fftw_plan Rfor;
+	fftw_plan Rrev;
+
+	int comp_method;
+	int max_freqs;
+	int nfreqsG;
+	int nfreqsE;
+	double* Fg;
+	double* Fe;
+	double* G;
+	double* E;
+	double* fpG;
+	double* fpE;
+	double* gp;
+	double* ep;
+	double* comp;
+	double precomp;
+	double precomplin;
+	double* peq;
+	int peq_run;
+	double prepeq;
+	double prepeqlin;
+	double winfudge;
+	double* saryG;
+	double* saryE;
+
+	double gain;
+	double mtau;
+	double mmult;
+	double dtau;
+	double dmult;
+	double* delta;
+
+	int gdeg;
+	int edeg;
+	NURBS png;
+	NURBS pne;
+
+}cfcomp, *CFCOMP;
+
+static void calc_cfcwindow (CFCOMP a)
 {
 	int i;
 	double arg0, arg1, cgsum, igsum, coherent_gain, inherent_power_gain, wmult;
@@ -38,7 +114,7 @@ void calc_cfcwindow (CFCOMP a)
 		igsum = 0.0;
 		for (i = 0; i < a->fsize; i++)
 		{
-			a->window[i] = sqrt (0.54 - 0.46 * cos((double)i * arg0));
+			a->window[i] = sqrt (hamming (cos((double)i * arg0)));
 			cgsum += a->window[i];
 			igsum += a->window[i] * a->window[i];
 		}
@@ -56,10 +132,7 @@ void calc_cfcwindow (CFCOMP a)
 		for (i = 0; i < a->fsize; i++)
 		{
 			arg1 = cos(arg0 * (double)i);
-			a->window[i]  = sqrt   (+0.21747
-				          + arg1 * (-0.45325
-				          + arg1 * (+0.28256
-				          + arg1 * (-0.04672))));
+			a->window[i] = sqrt (blackman_harris_4 (arg1));
 			cgsum += a->window[i];
 			igsum += a->window[i] * a->window[i];
 		}
@@ -73,21 +146,11 @@ void calc_cfcwindow (CFCOMP a)
 	}
 }
 
-int fCOMPcompare (const void * a, const void * b)
-{
-	if (*(double*)a < *(double*)b)
-		return -1;
-	else if (*(double*)a == *(double*)b)
-		return 0;
-	else
-		return 1;
-}
-
 #ifndef M_LN2_10
 #define M_LN2_10 3.32192809488736234787
 #endif
 
-void calc_compG (CFCOMP a)
+static void calc_compG (CFCOMP a)
 {
 	int i, j;
 	double f, frac, fincr, fmax;
@@ -105,7 +168,7 @@ void calc_compG (CFCOMP a)
 		a->saryG[2 * i + 0] = a->Fg[i];
 		a->saryG[2 * i + 1] = a->G[i];
 	}
-	qsort (a->saryG, a->nfreqsG, 2 * sizeof (double), fCOMPcompare);
+	qsort (a->saryG, a->nfreqsG, 2 * sizeof (double), compare_double);
 	for (i = 0; i < a->nfreqsG; i++)
 	{
 		a->Fg[i] = a->saryG[2 * i + 0];
@@ -127,7 +190,7 @@ void calc_compG (CFCOMP a)
 		{
 			f = fincr * (double)i;
 			while (f >= a->fpG[j + 1] && j < a->nfreqsG) j++;
-			frac = (f - a->fpG[j]) / (a->fpG[j + 1] - a->fpG[j]);
+			frac = (a->fpG[j + 1] > a->fpG[j]) ? (f - a->fpG[j]) / (a->fpG[j + 1] - a->fpG[j]) : 0.0;
 			a->comp[i] = exp2(M_LN2_10 * 0.05 * (frac * a->gp[j + 1] + (1.0 - frac) * a->gp[j]));
 			a->cfc_gain[i] = a->precomplin * a->comp[i];
 		}
@@ -165,18 +228,17 @@ void calc_compG (CFCOMP a)
 			bg->CP[i + 0] = a->fpG[j];
 			bg->CP[i + 1] = a->gp[j];
 		}
-		BuildSpline (bg->n, bg->p, bg->r, bg->umethod, bg->U, bg->CP, bg->W, bg->upts,
-			bg->Xs, bg->Ys, bg->Uout, bg->fpts, bg->Xf, bg->Yf);
+		BuildSplineGrid (bg->n, bg->p, bg->r, bg->umethod, bg->U, bg->CP, bg->W, bg->upts,
+			bg->Xs, bg->Ys, bg->Uout, bg->fpts, fincr * (double)low, fincr, bg->Xf, bg->Yf);
 		for (i = low, j = 0; i <= high; i++, j++)
 		{
 			a->comp[i] = exp2(M_LN2_10 * 0.05 * bg->Yf[j]);
 			a->cfc_gain[i] = a->precomplin * a->comp[i];
 		}
 	}
-	// print_impulse ("comp.txt", a->msize, a->cfc_gain, 0, 0);
 }
 
-void calc_compE(CFCOMP a)
+static void calc_compE(CFCOMP a)
 {
 	int i, j;
 	double f, frac, fincr, fmax;
@@ -193,7 +255,7 @@ void calc_compE(CFCOMP a)
 		a->saryE[2 * i + 0] = a->Fe[i];
 		a->saryE[2 * i + 1] = a->E[i];
 	}
-	qsort(a->saryE, a->nfreqsE, 2 * sizeof(double), fCOMPcompare);
+	qsort(a->saryE, a->nfreqsE, 2 * sizeof(double), compare_double);
 	for (i = 0; i < a->nfreqsE; i++)
 	{
 		a->Fe[i] = a->saryE[2 * i + 0];
@@ -215,7 +277,7 @@ void calc_compE(CFCOMP a)
 		{
 			f = fincr * (double)i;
 			while (f >= a->fpE[j + 1] && j < a->nfreqsE) j++;
-			frac = (f - a->fpE[j]) / (a->fpE[j + 1] - a->fpE[j]);
+			frac = (a->fpE[j + 1] > a->fpE[j]) ? (f - a->fpE[j]) / (a->fpE[j + 1] - a->fpE[j]) : 0.0;
 			a->peq[i] = exp2(M_LN2_10 * 0.05 * (frac * a->ep[j + 1] + (1.0 - frac) * a->ep[j]));
 		}
 	}
@@ -250,22 +312,21 @@ void calc_compE(CFCOMP a)
 			be->CP[i + 0] = a->fpE[j];
 			be->CP[i + 1] = a->ep[j];
 		}
-		BuildSpline(be->n, be->p, be->r, be->umethod, be->U, be->CP, be->W, be->upts,
-			be->Xs, be->Ys, be->Uout, be->fpts, be->Xf, be->Yf);
+		BuildSplineGrid (be->n, be->p, be->r, be->umethod, be->U, be->CP, be->W, be->upts,
+			be->Xs, be->Ys, be->Uout, be->fpts, fincr * (double)low, fincr, be->Xf, be->Yf);
 		for (i = low, j = 0; i <= high; i++, j++)
 		{
 			a->peq[i] = exp2(M_LN2_10 * 0.05 * be->Yf[j]);
 		}
 	}
-	// print_impulse ("compeq.txt", a->msize, a->peq, 0, 0);
 }
 
 
-void calc_cfcomp(CFCOMP a)
+static void calc_cfcomp(CFCOMP a)
 {
 	int i;
 	a->incr = a->fsize / a->ovrlp;
-	if (a->fsize > a->bsize)
+	if (a->fsize > a->bsize && a->bsize <= a->incr)
 		a->iasize = a->fsize;
 	else
 		a->iasize = a->bsize + a->fsize - a->incr;
@@ -300,8 +361,8 @@ void calc_cfcomp(CFCOMP a)
 	a->outaccum = (double *)malloc0(a->oasize * sizeof(double));
 	a->nsamps = 0;
 	a->saveidx = 0;
-	a->Rfor = fftw_plan_dft_r2c_1d(a->fsize, a->forfftin, (fftw_complex *)a->forfftout, FFTW_ESTIMATE);
-	a->Rrev = fftw_plan_dft_c2r_1d(a->fsize, (fftw_complex *)a->revfftin, a->revfftout, FFTW_ESTIMATE);
+	a->Rfor = wdsp_plan_dft_r2c_1d (a->fsize, a->forfftin, (fftw_complex *)a->forfftout, FFTW_ESTIMATE);
+	a->Rrev = wdsp_plan_dft_c2r_1d (a->fsize, (fftw_complex *)a->revfftin, a->revfftout, FFTW_ESTIMATE);
 	calc_cfcwindow(a);
 
 	a->pregain  = (2.0 * a->winfudge) / (double)a->fsize;
@@ -317,19 +378,15 @@ void calc_cfcomp(CFCOMP a)
 	calc_compE (a);
 
 	a->gain = 0.0;
-	a->mmult = exp (-1.0 / (a->rate * a->ovrlp * a->mtau));
+	a->mmult = exp (-(double)a->fsize / (a->rate * a->ovrlp * a->mtau));
 	a->dmult = exp (-(double)a->fsize / (a->rate * a->ovrlp * a->dtau));
 
 	a->delta         = (double*)malloc0 (a->msize * sizeof(double));
-	a->delta_copy    = (double*)malloc0 (a->msize * sizeof(double));
-	a->cfc_gain_copy = (double*)malloc0 (a->msize * sizeof(double));
 }
 
-void decalc_cfcomp(CFCOMP a)
+static void decalc_cfcomp(CFCOMP a)
 {
 	int i;
-	_aligned_free (a->cfc_gain_copy);
-	_aligned_free (a->delta_copy);
 	_aligned_free (a->delta);
 	_aligned_free (a->peq);
 	_aligned_free (a->comp);
@@ -338,8 +395,8 @@ void decalc_cfcomp(CFCOMP a)
 	_aligned_free (a->fpE);
 	_aligned_free (a->fpG);
 
-	fftw_destroy_plan(a->Rrev);
-	fftw_destroy_plan(a->Rfor);
+	wdsp_destroy_plan (a->Rrev);
+	wdsp_destroy_plan (a->Rfor);
 	_aligned_free(a->outaccum);
 	for (i = 0; i < a->ovrlp; i++)
 		_aligned_free(a->save[i]);
@@ -437,7 +494,7 @@ void destroy_cfcomp (CFCOMP a)
 }
 
 
-void calc_mask (CFCOMP a)
+static void calc_mask (CFCOMP a)
 {
 	int i;
 	double comp, mask, delta;
@@ -445,7 +502,7 @@ void calc_mask (CFCOMP a)
 	{
 	case 0:
 		{
-			double mag, test;
+			double mag, test, peak = 0.0;
 			for (i = 0; i < a->msize; i++)
 			{
 				mag = sqrt (a->forfftout[2 * i + 0] * a->forfftout[2 * i + 0] 
@@ -457,13 +514,14 @@ void calc_mask (CFCOMP a)
 				else
 					mask = comp;
 				a->cmask[i] = mask;
-				if (test > a->gain) a->gain = test;
-				else a->gain = a->mmult * a->gain;
+				if (test > peak) peak = test;
 
 				delta = a->cfc_gain[i] - a->cmask[i];
 				if (delta > a->delta[i]) a->delta[i] = delta;
 				else a->delta[i] *= a->dmult;
 			}
+			if (peak > a->gain) a->gain = peak;
+			else a->gain = a->mmult * a->gain;
 			break;
 		}
 	}
@@ -476,7 +534,6 @@ void calc_mask (CFCOMP a)
 	}
 	else
 		memcpy (a->mask, a->cmask, a->msize * sizeof (double));
-	// print_impulse ("mask.txt", a->msize, a->mask, 0, 0);
 	a->mask_ready = 1;
 }
 
@@ -553,19 +610,20 @@ void setSize_cfcomp (CFCOMP a, int size)
 	calc_cfcomp (a);
 }
 
-/********************************************************************************************************
-*																										*
-*											TXA Properties												*
-*																										*
-********************************************************************************************************/
+int* getRunPtr_cfcomp (CFCOMP a)
+{
+	return &a->run;
+}
 
-// Use for both Compressor and Equalizer.  Per another call below, the Equalizer can be separately
-//    turned OFF/ON, as long as this is set to Run.  However, the Equalizer cannot run without this
-//    being set to Run and the Compressor also being enabled.  That should be OK as there is not much
-//    reason to have this second equalizer unless the compressor is running.
+double* getGainPtr_cfcomp (CFCOMP a)
+{
+	return &a->gain;
+}
+
 PORT
 void SetTXACFCOMPRun (int channel, int run)
 {
+	if (!unit_open (channel, 1)) return;
 	CFCOMP a = txa[channel].cfcomp.p;
 	if (a->run != run)
 	{
@@ -575,11 +633,10 @@ void SetTXACFCOMPRun (int channel, int run)
 	}
 }
 
-// Both the compressor and post-equalizer must go the same place in the TX audio processing pipeline; hence
-//    there are NOT separate functions for them.
 PORT 
 void SetTXACFCOMPPosition (int channel, int pos)
 {
+	if (!unit_open (channel, 1)) return;
 	CFCOMP a = txa[channel].cfcomp.p;
 	if (a->position != pos)
 	{
@@ -589,14 +646,34 @@ void SetTXACFCOMPPosition (int channel, int pos)
 	}
 }
 
-// This function was retained for interfaces, such as that of the Legacy UI,
-// for which the Compressor and Equalizer have identical frequency sets.
+PORT
+int SetTXACFCOMPFFTSize (int channel, int fsize)
+{
+	int rc;
+	if ((rc = check_filter_nc (channel, 1, fsize)) != WDSP_OK)
+		return rc;
+	if (fsize < 2048)
+		return WDSP_ERR_PARAM;
+	CFCOMP a = txa[channel].cfcomp.p;
+	EnterCriticalSection (&ch[channel].csDSP);
+	if (a->fsize != fsize)
+	{
+		decalc_cfcomp (a);
+		a->fsize = fsize;
+		calc_cfcomp (a);
+	}
+	LeaveCriticalSection (&ch[channel].csDSP);
+	return WDSP_OK;
+}
+
 PORT
 void SetTXACFCOMPprofile (int channel, int nfreqs, double* F, double* G, double *E)
 {
+	if (!unit_open (channel, 1)) return;
 	CFCOMP a = txa[channel].cfcomp.p;
 	EnterCriticalSection (&ch[channel].csDSP);
-	if (nfreqs < 1 || nfreqs > a->max_freqs || F == 0 || G == 0 || E == 0)
+	if (nfreqs < 1 || nfreqs > a->max_freqs || F == 0 || G == 0 || E == 0
+		|| !all_finite (nfreqs, F) || !all_finite (nfreqs, G) || !all_finite (nfreqs, E))
 	{
 		LeaveCriticalSection (&ch[channel].csDSP);
 		return;
@@ -612,13 +689,14 @@ void SetTXACFCOMPprofile (int channel, int nfreqs, double* F, double* G, double 
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
 
-// Sets Frequencies and Compression for Compressor only.
 PORT
 void SetTXACFCOMPGprofile(int channel, int nfreqs, double* F, double* G)
 {
+	if (!unit_open (channel, 1)) return;
 	CFCOMP a = txa[channel].cfcomp.p;
 	EnterCriticalSection(&ch[channel].csDSP);
-	if (nfreqs < 1 || nfreqs > a->max_freqs || F == 0 || G == 0)
+	if (nfreqs < 1 || nfreqs > a->max_freqs || F == 0 || G == 0
+		|| !all_finite (nfreqs, F) || !all_finite (nfreqs, G))
 	{
 		LeaveCriticalSection (&ch[channel].csDSP);
 		return;
@@ -630,13 +708,14 @@ void SetTXACFCOMPGprofile(int channel, int nfreqs, double* F, double* G)
 	LeaveCriticalSection(&ch[channel].csDSP);
 }
 
-// Sets Frequencies and Gain for Equalizer only.
 PORT
 void SetTXACFCOMPEprofile(int channel, int nfreqs, double* F, double* E)
 {
+	if (!unit_open (channel, 1)) return;
 	CFCOMP a = txa[channel].cfcomp.p;
 	EnterCriticalSection(&ch[channel].csDSP);
-	if (nfreqs < 1 || nfreqs > a->max_freqs || F == 0 || E == 0)
+	if (nfreqs < 1 || nfreqs > a->max_freqs || F == 0 || E == 0
+		|| !all_finite (nfreqs, F) || !all_finite (nfreqs, E))
 	{
 		LeaveCriticalSection (&ch[channel].csDSP);
 		return;
@@ -649,10 +728,13 @@ void SetTXACFCOMPEprofile(int channel, int nfreqs, double* F, double* E)
 }
 
 
-// Flat compression gain (pre-compression).
 PORT
 void SetTXACFCOMPPrecomp (int channel, double precomp)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!all_finite (1, &precomp)) return;
+	if (precomp < -60.0) precomp = -60.0;
+	if (precomp >  60.0) precomp =  60.0;
 	CFCOMP a = txa[channel].cfcomp.p;
 	if (a->precomp != precomp)
 	{
@@ -667,10 +749,10 @@ void SetTXACFCOMPPrecomp (int channel, double precomp)
 	}
 }
 
-// Turn Equalizer OFF/ON independently; but, Compressor must be enabled to use this Equalizer.
 PORT
 void SetTXACFCOMPPeqRun (int channel, int run)
 {
+	if (!unit_open (channel, 1)) return;
 	CFCOMP a = txa[channel].cfcomp.p;
 	if (a->peq_run != run)
 	{
@@ -680,10 +762,13 @@ void SetTXACFCOMPPeqRun (int channel, int run)
 	}
 }
 
-// Preamp that goes with the Equalizer
 PORT
 void SetTXACFCOMPPrePeq (int channel, double prepeq)
 {
+	if (!unit_open (channel, 1)) return;
+	if (!all_finite (1, &prepeq)) return;
+	if (prepeq < -60.0) prepeq = -60.0;
+	if (prepeq >  60.0) prepeq =  60.0;
 	CFCOMP a = txa[channel].cfcomp.p;
 	EnterCriticalSection (&ch[channel].csDSP);
 	a->prepeq = prepeq;
@@ -694,22 +779,39 @@ void SetTXACFCOMPPrePeq (int channel, double prepeq)
 PORT
 void GetTXACFCOMPDisplayCompression(int channel, double* comp_values, int* ready)
 {
+	if (!unit_open (channel, 1)) return;
 	CFCOMP a = txa[channel].cfcomp.p;
+	double gsel[1025], dsel[1025];
 	EnterCriticalSection(&ch[channel].csDSP);
-	if (*ready = a->mask_ready)
+	if ((*ready = a->mask_ready) != 0)
 	{
-		memcpy(a->delta_copy, a->delta, a->msize * sizeof(double));
-		memcpy(a->cfc_gain_copy, a->cfc_gain, a->msize * sizeof(double));
+		int step = (a->msize - 1) / 1024;
+		if (step < 1) step = 1;
+		for (int i = 0; i < 1025; i++)
+		{
+			int j0 = i * step - step / 2, j1 = j0 + step - 1;
+			if (j0 < 0) j0 = 0;
+			if (j1 > a->msize - 1) j1 = a->msize - 1;
+			if (j0 > j1) j0 = j1;
+			double best = -1.0;
+			gsel[i] = a->cfc_gain[j0];
+			dsel[i] = a->delta[j0];
+			for (int j = j0; j <= j1; j++)
+			{
+				double g = a->cfc_gain[j], d = a->delta[j];
+				double r = (d > 0.0 && g > 0.0) ? d / g : 0.0;
+				if (r > best) { best = r; gsel[i] = g; dsel[i] = d; }
+			}
+		}
 		a->mask_ready = 0;
 	}
 	LeaveCriticalSection(&ch[channel].csDSP);
 	if (*ready)
 	{
-		int step = (a->msize - 1) / 1024;
-		for (int i = 0, j = 0; i < 1025; i++, j += step)
+		for (int i = 0; i < 1025; i++)
 		{
-			double gain = a->cfc_gain_copy[j];
-			double delta = a->delta_copy[j];
+			double gain = gsel[i];
+			double delta = dsel[i];
 			if (delta <= 0.0 || gain <= 0.0)
 			{
 				comp_values[i] = 0.0;
@@ -733,6 +835,7 @@ void GetTXACFCOMPDisplayCompression(int channel, double* comp_values, int* ready
 PORT
 void SetTXACFCOMPCompCurve (int channel, int deg, int r, int umethod)
 {
+	if (!unit_open (channel, 1)) return;
 	CFCOMP a = txa[channel].cfcomp.p;
 	NURBS b = a->png;
 	EnterCriticalSection (&ch[channel].csDSP);
@@ -751,8 +854,13 @@ void SetTXACFCOMPCompCurve (int channel, int deg, int r, int umethod)
 PORT
 void SetTXACFCOMPCompWeights (int channel, int nfreq, double* weights)
 {
+	if (!unit_open (channel, 1)) return;
 	CFCOMP a = txa[channel].cfcomp.p;
 	NURBS b = a->png;
+	if (nfreq < 0 || nfreq > b->max_cp || weights == 0)
+		return;
+	if (checkSplineWeights (nfreq, weights))
+		return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	for (int i = 0; i < nfreq; i++)
 		b->W[i] = weights[i];
@@ -766,6 +874,7 @@ void SetTXACFCOMPCompWeights (int channel, int nfreq, double* weights)
 PORT
 void GetTXACFCOMPCompDraw (int channel, double* X, double* Y)
 {
+	if (!unit_open (channel, 1)) return;
 	CFCOMP a = txa[channel].cfcomp.p;
 	NURBS b = a->png;
 	EnterCriticalSection (&ch[channel].csDSP);
@@ -777,6 +886,7 @@ void GetTXACFCOMPCompDraw (int channel, double* X, double* Y)
 PORT
 void SetTXACFCOMPPeqCurve (int channel, int deg, int r, int umethod)
 {
+	if (!unit_open (channel, 1)) return;
 	CFCOMP a = txa[channel].cfcomp.p;
 	NURBS b = a->pne;
 	EnterCriticalSection (&ch[channel].csDSP);
@@ -795,8 +905,13 @@ void SetTXACFCOMPPeqCurve (int channel, int deg, int r, int umethod)
 PORT
 void SetTXACFCOMPPeqWeights (int channel, int nfreq, double* weights)
 {
+	if (!unit_open (channel, 1)) return;
 	CFCOMP a = txa[channel].cfcomp.p;
 	NURBS b = a->pne;
+	if (nfreq < 0 || nfreq > b->max_cp || weights == 0)
+		return;
+	if (checkSplineWeights (nfreq, weights))
+		return;
 	EnterCriticalSection (&ch[channel].csDSP);
 	for (int i = 0; i < nfreq; i++)
 		b->W[i] = weights[i];
@@ -810,6 +925,7 @@ void SetTXACFCOMPPeqWeights (int channel, int nfreq, double* weights)
 PORT
 void GetTXACFCOMPPeqDraw (int channel, double* X, double* Y)
 {
+	if (!unit_open (channel, 1)) return;
 	CFCOMP a = txa[channel].cfcomp.p;
 	NURBS b = a->pne;
 	EnterCriticalSection (&ch[channel].csDSP);

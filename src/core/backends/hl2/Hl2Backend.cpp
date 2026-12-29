@@ -28,6 +28,7 @@
 #include "core/HostTransmitPolicy.h"
 #include "core/LogManager.h"
 #include "core/AppSettings.h"
+#include "core/MemoryFieldValues.h"
 #include "core/RadioSettingsScope.h"
 #include "core/backends/hl2/Hl2FreqCal.h"
 #include "core/backends/hl2/Hl2LevelCal.h"
@@ -142,7 +143,8 @@ WdspChannel::Mode modeFromString(const QString& mode) noexcept
         return WdspChannel::Mode::Fm;
     if (u == QLatin1String("AM"))   return WdspChannel::Mode::Am;
     if (u == QLatin1String("DIGU")) return WdspChannel::Mode::Digu;
-    if (u == QLatin1String("DIGL")) return WdspChannel::Mode::Digl;
+    if (u == QLatin1String("DIGL") || u == QLatin1String("RTTY"))
+        return WdspChannel::Mode::Digl;
     if (u == QLatin1String("SAM"))  return WdspChannel::Mode::Sam;
     if (u == QLatin1String("DRM"))  return WdspChannel::Mode::Drm;
     if (u == QLatin1String("WBFM") || u == QLatin1String("WFM")) return WdspChannel::Mode::Wbfm;
@@ -154,6 +156,22 @@ bool isDigitalDataMode(const QString& mode) noexcept
     return mode.compare(QLatin1String("DIGU"), Qt::CaseInsensitive) == 0
            || mode.compare(QLatin1String("DIGL"), Qt::CaseInsensitive) == 0;
 }
+
+bool isRttyMode(const QString& mode) noexcept
+{
+    return mode.compare(QLatin1String("RTTY"), Qt::CaseInsensitive) == 0;
+}
+
+// RTTY cuts are measured from the dial, which is the mark; space is `shiftHz`
+// below it. 115 Hz outside each tone, as a FLEX-8400 reports for 170 Hz.
+std::pair<int, int> rttyPassbandHz(int shiftHz) noexcept
+{
+    return {-shiftHz - 115, 115};
+}
+
+// The passband covers both tones with this much to spare (capabilities()).
+constexpr int kRttyToneMarginHz = 50;
+constexpr int kDefaultRttyShiftHz = 170;
 
 bool isKnownAgcModeString(const QString& mode) noexcept
 {
@@ -169,6 +187,7 @@ std::pair<int, int> defaultPassbandForMode(const QString& mode) noexcept
     if (u == QLatin1String("LSB"))  return {-2900, -100};
     if (u == QLatin1String("DIGU")) return {150, 3000};
     if (u == QLatin1String("DIGL")) return {-3000, -150};
+    if (u == QLatin1String("RTTY")) return rttyPassbandHz(kDefaultRttyShiftHz);
     if (u == QLatin1String("CWU") || u == QLatin1String("CW")
         || u == QLatin1String("CWL")) return {-250, 250};
     if (u == QLatin1String("AM") || u == QLatin1String("SAM")) return {-4000, 4000};
@@ -206,6 +225,12 @@ double cwBfoOffsetHz(const QString& mode, int pitchHz) noexcept
     if (u == QLatin1String("CWL"))
         return -static_cast<double>(pitchHz);
     return 0.0;
+}
+
+// CW and RTTY cuts are measured from a marker inside the passband.
+bool passbandSpansDial(const QString& mode, int pitchHz) noexcept
+{
+    return cwBfoOffsetHz(mode, pitchHz) != 0.0 || isRttyMode(mode);
 }
 
 std::pair<int, int> defaultTxPassbandForMode(const QString& mode) noexcept
@@ -785,19 +810,24 @@ void Hl2Backend::announceReceiverCeilingRevision()
         emit capabilitiesChanged();
 }
 
+Hl2Backend::Receiver Hl2Backend::panadapterSeed(const Receiver& first)
+{
+    Receiver seed;
+    seed.sliceFreqHz = first.sliceFreqHz;
+    seed.ncoHz = first.ncoHz;
+    seed.mode = first.mode;
+    seed.filterLowHz = first.filterLowHz;
+    seed.filterHighHz = first.filterHighHz;
+    // The RTTY passband is measured from these, so they travel with it.
+    seed.rttyMarkHz = first.rttyMarkHz;
+    seed.rttyShiftHz = first.rttyShiftHz;
+    return seed;
+}
+
 bool Hl2Backend::createPanadapter()
 {
     m_replayUnreopened.clear();
-    Receiver seed;
-    if (!m_rx.empty()) {
-        const Receiver& first = m_rx.front();
-        seed.sliceFreqHz = first.sliceFreqHz;
-        seed.ncoHz = first.ncoHz;
-        seed.mode = first.mode;
-        seed.filterLowHz = first.filterLowHz;
-        seed.filterHighHz = first.filterHighHz;
-    }
-    return addReceiver(seed);
+    return addReceiver(m_rx.empty() ? Receiver{} : panadapterSeed(m_rx.front()));
 }
 
 bool Hl2Backend::addReceiver(const Receiver& requested)
@@ -1955,7 +1985,7 @@ RadioCapabilities Hl2Backend::capabilities() const
         {QStringLiteral("USB"), QStringLiteral("LSB"), QStringLiteral("DSB"),
          QStringLiteral("DIGU"), QStringLiteral("DIGL"), QStringLiteral("AM"),
          QStringLiteral("SAM"), QStringLiteral("CW"), QStringLiteral("CWL"),
-         QStringLiteral("FM")}};
+         QStringLiteral("FM"), QStringLiteral("RTTY")}};
     c.receiveFilterControl = ReceiveFilterControl{SliceFrequencyControl::Authority::Engine, {
         {QStringLiteral("USB"), 0, 11990, 10, 12000, 10, 12000},
         {QStringLiteral("DIGU"), 0, 11990, 10, 12000, 10, 12000},
@@ -1966,7 +1996,8 @@ RadioCapabilities Hl2Backend::capabilities() const
         {QStringLiteral("DSB"), -12000, -10, 10, 12000, 20, 24000},
         {QStringLiteral("FM"), -12000, -10, 10, 12000, 20, 24000},
         {QStringLiteral("CW"), -6000, -10, 10, 6000, 20, 12000},
-        {QStringLiteral("CWL"), -6000, -10, 10, 6000, 20, 12000}}};
+        {QStringLiteral("CWL"), -6000, -10, 10, 6000, 20, 12000},
+        {QStringLiteral("RTTY"), -6000, -10, 10, 6000, 20, 12000}}, kRttyToneMarginHz};
     c.receiveAudioControl = ReceiveAudioControl{SliceFrequencyControl::Authority::Engine};
     {
         using Feature = ReceiveDspControl::Feature;
@@ -2071,7 +2102,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.hasProfiles = false;
     c.hasSelectableMicInputs = m_hw.hasCodecMicInput();
     if (m_hw.hasCodecMicInput()) {
-        c.micInputSet = RadioCapabilities::MicInputSet{hl2::micInputNames(true)};
+        c.micInputSet = RadioCapabilities::MicInputSet{hl2::micInputNames(true), true};
     }
     c.hasDownwardExpander = false;
     c.hasAgcThreshold = true;
@@ -2326,6 +2357,8 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
     mp.ditherBit   = m_hw.ditherBitOnWire();
     mp.randomBit   = m_hw.randomBit;
     mp.hasCodec    = m_hw.hasLocalCodec();
+    mp.codecMicInput = m_hw.hasCodecMicInput();
+    mp.codecMicBoost = m_hw.codecMicBoostOnWire();
     mp.gatewareSidetone = m_hw.hasGatewareSidetone();
     mp.sidetoneVolume   = hl2::sidetoneVolumeFor(m_cwSidetoneOn, m_cwMonitorGainPct);
     mp.sidetonePitchHz  = m_cwPitchHz;
@@ -2400,6 +2433,7 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
         TransmitDelta delta;
         delta.txFilterLow = tc.filterLowHz;
         delta.txFilterHigh = tc.filterHighHz;
+        delta.micBoost = m_hw.codecMicBoostOnWire();
         emit transmitChanged(delta);
     }
 
@@ -2806,7 +2840,8 @@ void Hl2Backend::setSliceMode(int sliceId, const QString& requested)
     const WdspChannel::Mode wdsp = modeFromString(mode);
 
     if (!previous.isEmpty() && previous.compare(mode, Qt::CaseInsensitive) != 0) {
-        const auto [lo, hi] = defaultPassbandForMode(mode);
+        const auto [lo, hi] = isRttyMode(mode) ? rttyPassbandHz(r->rttyShiftHz)
+                                               : defaultPassbandForMode(mode);
         r->filterLowHz  = lo;
         r->filterHighHz = hi;
     }
@@ -2951,8 +2986,10 @@ ReceiveDispatch Hl2Backend::requestSliceControl(int sliceId, const SliceControlR
         QMetaObject::invokeMethod(this, [this] { emitAllSliceState(); }, Qt::QueuedConnection);
         return result;
     }
-    case Field::DaxChannel: case Field::RttyMark:
-    case Field::RttyShift: case Field::DiglOffset: case Field::DiguOffset:
+    case Field::RttyMark: case Field::RttyShift:
+        return setRttyTone(sliceId, request.field == Field::RttyMark,
+                           std::get<int>(request.value));
+    case Field::DaxChannel: case Field::DiglOffset: case Field::DiguOffset:
     case Field::Record: case Field::Play: case Field::FmToneMode:
     case Field::FmToneValue: case Field::FmRxToneValue: case Field::FmDtcs:
     case Field::RepeaterDirection: case Field::RepeaterOffset: case Field::TxOffset:
@@ -3027,9 +3064,15 @@ ReceiveDispatch Hl2Backend::requestTransmitControl(const TransmitControlRequest&
         selectMicSource(*next);
         return ReceiveDispatch::LocalOnly;
     }
+    case Field::MicBoost:
+        if (!m_hw.hasCodecMicInput()) {
+            return ReceiveDispatch::Unsupported;
+        }
+        setCodecMicBoost(std::get<bool>(request.value));
+        return ReceiveDispatch::LocalOnly;
     case Field::TuneMode: case Field::MicAccessory: case Field::Dax:
     case Field::MonitorEnabled: case Field::MonitorLevel: case Field::VoxEnabled:
-    case Field::VoxLevel: case Field::VoxDelay: case Field::MicBoost:
+    case Field::VoxLevel: case Field::VoxDelay:
     case Field::MicBias: case Field::AmCarrier: case Field::ExpanderEnabled:
     case Field::ExpanderLevel: case Field::CwlEnabled: case Field::TxProfile:
     case Field::MicProfile: case Field::ApdEnabled: case Field::ApdSampler:
@@ -3929,14 +3972,23 @@ void Hl2Backend::applyKeying(bool key, const TxCoordinator::Operation& operation
                                  " out quiet. Raise the MIC slider (currently"
                               << m_micLevel << "%).";
             } else {
+                // The codec MIC jack does not pass through the operating system.
+                const char* remedy =
+                    m_micSource != hl2::MicSource::Codec
+                        ? "Raise the microphone's input level in the operating system"
+                          " (or the mic's own control)."
+                    : m_hw.codecMicBoostOnWire()
+                        ? "The codec's +20 dB mic boost is already on: raise the"
+                          " level at the microphone itself."
+                        : "Switch on Mic +20 dB Boost (Radio Setup, Phone & CW)"
+                          " for the codec's MIC jack.";
                 qCInfo(lcHl2) << "HL2 TX: microphone peaked at" << m_txMicPeakMaxDbfs
                               << "dBFS for the whole transmission, about"
                               << shortfallDb
                               << "dB under the ALC target of" << targetDbfs
                               << "dBFS, and the MIC slider at" << m_micLevel
                               << "% can give back only" << travelLeftDb
-                              << "dB. Raise the microphone's input level in the"
-                                 " operating system (or the mic's own control).";
+                              << "dB." << remedy;
             }
         }
     }
@@ -4195,16 +4247,59 @@ double Hl2Backend::cwBfoHz(const QString& mode) const noexcept
     return cwBfoOffsetHz(mode, m_cwPitchHz);
 }
 
+// RTTY demodulates lower sideband with the detector's zero a mark above the
+// dial, so the dial (mark) plays at the mark and space at mark + shift.
+double Hl2Backend::rxBfoHz(const Receiver& r) const noexcept
+{
+    return isRttyMode(r.mode) ? -static_cast<double>(r.rttyMarkHz) : cwBfoHz(r.mode);
+}
+
 std::pair<double, double> Hl2Backend::dspFilterHz(const Receiver& r) const noexcept
 {
-    const double bfo = cwBfoHz(r.mode);
+    const double bfo = rxBfoHz(r);
     return {static_cast<double>(r.filterLowHz) + bfo,
             static_cast<double>(r.filterHighHz) + bfo};
 }
 
 double Hl2Backend::rxShiftHz(const Receiver& r) const noexcept
 {
-    return dspShiftHz(rxTunedHz(r), r.ncoHz) - cwBfoHz(r.mode);
+    return dspShiftHz(rxTunedHz(r), r.ncoHz) - rxBfoHz(r);
+}
+
+ReceiveDispatch Hl2Backend::setRttyTone(int sliceId, bool mark, int hz)
+{
+    const int ddc = ddcForSlice(sliceId);
+    Receiver* r = rx(ddc);
+    if (!r) {
+        return ReceiveDispatch::Unsupported;
+    }
+    if (mark) {
+        r->rttyMarkHz = std::clamp(hz, MemoryFields::kRttyMarkMinHz, MemoryFields::kRttyMarkMaxHz);
+    } else {
+        const std::pair<int, int> oldDefault = rttyPassbandHz(r->rttyShiftHz);
+        r->rttyShiftHz = std::clamp(hz, MemoryFields::kRttyShiftMinHz,
+                                    MemoryFields::kRttyShiftMaxHz);
+        // The old shift's default follows the shift both ways. Any other
+        // passband is kept only while it still holds both tones.
+        const bool wasDefault = std::pair{r->filterLowHz, r->filterHighHz} == oldDefault;
+        if (isRttyMode(r->mode)
+            && (wasDefault
+                || !(r->filterLowHz <= -r->rttyShiftHz - kRttyToneMarginHz
+                     && r->filterHighHz >= kRttyToneMarginHz))) {
+            std::tie(r->filterLowHz, r->filterHighHz) = rttyPassbandHz(r->rttyShiftHz);
+        }
+    }
+    if (r->dsp && isRttyMode(r->mode)) {
+        const auto [lo, hi] = dspFilterHz(*r);
+        QMetaObject::invokeMethod(r->dsp, "setShift", Qt::QueuedConnection,
+            Q_ARG(double, rxShiftHz(*r)));
+        QMetaObject::invokeMethod(r->dsp, "setFilter", Qt::QueuedConnection,
+            Q_ARG(double, lo), Q_ARG(double, hi));
+        requestDspChainsPublish();
+    }
+    emitSliceState(ddc);
+    notifyOperatingStateChanged();
+    return ReceiveDispatch::Dispatched;
 }
 
 double Hl2Backend::rxTunedHz(const Receiver& r) const noexcept
@@ -4470,6 +4565,10 @@ void Hl2Backend::applyHardwareOptions(const Hl2HardwareOptions& next, bool persi
             delta.micSelection = QStringLiteral("PC");
             emit transmitChanged(delta);
         }
+        pushCodecMicBoost();
+        TransmitDelta boost;
+        boost.micBoost = m_hw.codecMicBoostOnWire();
+        emit transmitChanged(boost);
         if (m_connected) {
             emit capabilitiesChanged();
         }
@@ -4754,6 +4853,36 @@ void Hl2Backend::selectMicSource(hl2::MicSource source)
     if (m_metis) {
         QMetaObject::invokeMethod(m_metis, "setCodecMicCapture", Qt::QueuedConnection,
                                   Q_ARG(bool, m_micSource == hl2::MicSource::Codec));
+    }
+}
+
+void Hl2Backend::setCodecMicBoost(bool on)
+{
+    if (on == m_hw.codecMicBoost) {
+        return;
+    }
+    m_hw.codecMicBoost = on;
+    qCInfo(lcHl2) << "HL2: AK4951 mic boost" << (on ? "+20 dB" : "off");
+    if (m_radioSerial.isEmpty()) {
+        qCWarning(lcHl2) << "HL2: not persisting the mic boost —"
+                         << "no radio identity yet; applying for this session only";
+    } else {
+        Hl2HardwareOptions::save(RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial), m_hw,
+                                 !m_hwCodecSuggested, !m_hwFilterBoardSuggested);
+    }
+    pushCodecMicBoost();
+}
+
+void Hl2Backend::pushCodecMicBoost()
+{
+    if (m_pendingConnect) {
+        m_pendingConnect->mp.codecMicInput = m_hw.hasCodecMicInput();
+        m_pendingConnect->mp.codecMicBoost = m_hw.codecMicBoostOnWire();
+    }
+    if (m_metis) {
+        QMetaObject::invokeMethod(m_metis, "setCodecMicBoost", Qt::QueuedConnection,
+                                  Q_ARG(bool, m_hw.hasCodecMicInput()),
+                                  Q_ARG(bool, m_hw.codecMicBoostOnWire()));
     }
 }
 
@@ -6003,8 +6132,12 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) con
             QStringLiteral("DSP blocks processed") + suffix,
             seen ? QVariant(static_cast<qulonglong>(tally.blocks())) : QVariant());
         put(QStringLiteral("dspUnderruns%1").arg(ids.uiNumber).toUtf8().constData(),
-            QStringLiteral("DSP pipeline underruns (normal)") + suffix,
+            QStringLiteral("DSP pipeline underruns") + suffix,
             seen ? QVariant(static_cast<qulonglong>(tally.underrun)) : QVariant());
+        put(QStringLiteral("dspHeldDrops%1").arg(ids.uiNumber).toUtf8().constData(),
+            QStringLiteral("DSP input blocks dropped (worker behind)") + suffix,
+            seen ? QVariant(static_cast<qulonglong>(r->dsp->heldInputDrops()))
+                 : QVariant());
         QString faults;
         if (tally.faults() == 0) {
             faults = QStringLiteral("none");
@@ -6144,11 +6277,11 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
         valid.filterLowHz = state.filterLowHz;
         valid.filterHighHz = state.filterHighHz;
     }
-    if (cwBfoOffsetHz(valid.mode, m_cwPitchHz) != 0.0
+    if (passbandSpansDial(valid.mode, m_cwPitchHz)
         && !(valid.filterLowHz < 0.0 && valid.filterHighHz > 0.0))
     {
         const auto [lo, hi] = defaultPassbandForMode(valid.mode);
-        qCInfo(lcHl2) << "HL2: dropping pre-#4914 CW passband"
+        qCInfo(lcHl2) << "HL2: dropping a passband that misses the marker"
                       << valid.filterLowHz << ".." << valid.filterHighHz
                       << "for" << valid.mode << "-> mode default" << lo << ".." << hi;
         valid.filterLowHz  = static_cast<double>(lo);
@@ -6377,6 +6510,8 @@ QJsonObject Hl2Backend::receiverMemoryJson(const Receiver& r)
         {QStringLiteral("xitHz"), r.xitHz},
         {QStringLiteral("audioGain"), qRound(r.audioGain * 100.0f)},
         {QStringLiteral("audioPan"), r.audioPanPercent},
+        {QStringLiteral("rttyMarkHz"), r.rttyMarkHz},
+        {QStringLiteral("rttyShiftHz"), r.rttyShiftHz},
     };
 }
 
@@ -6396,7 +6531,7 @@ std::optional<Hl2Backend::Receiver> Hl2Backend::receiverFromMemory(const QJsonOb
     r.filterHighHz = defaultHi;
     const int lo = o.value(QStringLiteral("filterLowHz")).toInt(defaultLo);
     const int hi = o.value(QStringLiteral("filterHighHz")).toInt(defaultHi);
-    if (restorablePassband(lo, hi, cwBfoOffsetHz(r.mode, m_cwPitchHz) != 0.0)) {
+    if (restorablePassband(lo, hi, passbandSpansDial(r.mode, m_cwPitchHz))) {
         r.filterLowHz = lo;
         r.filterHighHz = hi;
     }
@@ -6439,6 +6574,14 @@ std::optional<Hl2Backend::Receiver> Hl2Backend::receiverFromMemory(const QJsonOb
     r.xitHz = offset("xitHz");
     r.audioGain = static_cast<float>(percent("audioGain", 100)) / 100.0f;
     r.audioPanPercent = percent("audioPan", r.audioPanPercent);
+    const auto bounded = [&o](const char* key, int lo, int hi, int fallback) {
+        const int v = o.value(QLatin1String(key)).toInt(-1);
+        return (v >= lo && v <= hi) ? v : fallback;
+    };
+    r.rttyMarkHz = bounded("rttyMarkHz", MemoryFields::kRttyMarkMinHz,
+                           MemoryFields::kRttyMarkMaxHz, r.rttyMarkHz);
+    r.rttyShiftHz = bounded("rttyShiftHz", MemoryFields::kRttyShiftMinHz,
+                            MemoryFields::kRttyShiftMaxHz, r.rttyShiftHz);
     r.nbEchoPending = true;
     r.dspEchoPending = true;
     return r;
@@ -6481,6 +6624,8 @@ void Hl2Backend::seedReceiverExtras(Receiver& r, const Receiver& memory) const
     r.xitHz = memory.xitHz;
     r.audioGain = memory.audioGain;
     r.audioPanPercent = memory.audioPanPercent;
+    r.rttyMarkHz = memory.rttyMarkHz;
+    r.rttyShiftHz = memory.rttyShiftHz;
     r.nbEchoPending = true;
     r.dspEchoPending = true;
     r.ncoHz = panCentreKeptOrRecentred(r, memory.ncoHz);
@@ -7480,6 +7625,8 @@ void Hl2Backend::emitSliceState(int ddc, bool forceAntennas)
     d.mode = r->mode;
     d.filterLow = r->filterLowHz;
     d.filterHigh = r->filterHighHz;
+    d.rttyMark = r->rttyMarkHz;
+    d.rttyShift = r->rttyShiftHz;
     d.audioGain = qRound(r->audioGain * 100.0f);
     d.audioMute = r->audioMuted;
     d.audioPan = r->audioPanPercent;
