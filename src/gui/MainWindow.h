@@ -157,6 +157,7 @@ struct RttyTxConfig;
 class Ft8SpotFeed;
 class RadioAgentClient;
 class WsprSpotFeed;
+class PathReportCollector;
 class AetherClockEngine;
 class AetherClockModel;
 class AntennaAnalyzerModel;
@@ -1613,6 +1614,7 @@ private:
     // The WSPR receiver on the radio (tools/wspr-agent): its spots for
     // SpotHub and the panadapter. Main thread; it only polls HTTP.
     WsprSpotFeed*        m_wsprFeed{nullptr};
+    PathReportCollector* m_pathReports{nullptr};
     Ft8SpotFeed*         m_ft8Feed{nullptr};
     // Reserves the WSPR receiver's slice in RadioModel when the receiver
     // at `radio` names one, then calls `done`. Waits at most

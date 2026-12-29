@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 327 touchpoint headers (257 core, 70 models) — 327/327 tagged, 0/327 converted.
+**Totals:** 328 touchpoint headers (258 core, 70 models) — 328/328 tagged, 0/328 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -129,6 +129,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/NvidiaAfxPack.h` | 1 | ui-support — Download/install manager for NVIDIA AFX BNR runtime pack (CUDA/TensorRT); deployment plumbing, no radio state | unconverted |
 | `core/NvidiaBnrSettings.h` | 1 | ui-support — AppSettings-backed JSON store for Maxine BNR intensity + licence acceptance; persistence, not radio state | unconverted |
 | `core/OsInputVolume.h` | 2 | universal — Reads and raises the operating system input level of a capture device (macOS CoreAudio; other platforms report unsupported). Host audio, no radio family. | unconverted |
+| `core/PathReportCollector.h` | 3 | ui-support — Opt-in local history of who reported the operator's signal, from the PSK Reporter live feed; no radio state | unconverted |
 | `core/PerfTelemetry.h` | 3 | ui-support — Singleton perf-instrumentation logger for client render/UDP/input timing; diagnostics, not radio state. | unconverted |
 | `core/PeripheralAuthCodeValidation.h` | 2 | peripheral(4o3a) — Stateless validation of authorization codes before constructing line-oriented TGXL, PGXL and Antenna Genius peripheral commands; no radio-family wire or UI state. | unconverted |
 | `core/PeripheralEndpointFallback.h` | 1 | peripheral(4o3a) — Stateless choice of the radio-reported address to retry once after a saved manual TGXL or PGXL address fails at the socket level; no radio-family wire or UI state. | unconverted |

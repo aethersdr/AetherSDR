@@ -21,6 +21,7 @@
 #include "AppletPanel.h"
 #include "Ax25HfPacketDecodeDialog.h"
 #include "PskReporterMapDialog.h"
+#include "core/PathReportCollector.h"
 #include "DaxApplet.h"
 #include "DecoderInputHint.h"
 #include "PhoneCwApplet.h"
@@ -1491,6 +1492,7 @@ void MainWindow::showPskReporterMapDialog()
     if (!m_pskReporterMapDialog) {
         auto* dlg = new PskReporterMapDialog(
             m_audio, &m_radioModel, m_propForecast, m_wsprFeed, this);
+        dlg->setPathReportCollector(m_pathReports);
         m_pskReporterMapDialog = dlg;
     }
     m_pskReporterMapDialog->show();

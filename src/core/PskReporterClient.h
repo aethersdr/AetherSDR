@@ -64,6 +64,10 @@ public:
     // separate all-stations client already owns the shared HTTP cadence.
     void setHttpPollingEnabled(bool enabled) { m_httpPollingEnabled = enabled; }
 
+    // A second client for a callsign the map also follows must not share its
+    // on-disk spot cache. Call before start().
+    void setCacheEnabled(bool enabled) { m_cacheEnabled = enabled; }
+
     // Lookback window (seconds): how far back spots are backfilled and
     // retained/displayed. Clamped to the PSK Reporter 24h API ceiling.
     void setLookbackSeconds(int seconds);
@@ -95,6 +99,8 @@ public:
 
 signals:
     void spotsUpdated();                 // m_spots changed
+    // Every live report, before spots() keeps only the latest one per pair.
+    void liveSpotReceived(const PskReporterSpot& spot);
     void statusChanged(const QString& status);
     void connectionStateChanged();       // transport/health changed
 
@@ -162,6 +168,7 @@ private:
     QString m_cacheDirectoryOverride;  // test isolation; empty in production
     bool   m_running{false};
     bool   m_httpPollingEnabled{true};
+    bool   m_cacheEnabled{true};
     bool   m_fetchInFlight{false};
     QPointer<QNetworkReply> m_queryReply;
     quint64 m_queryGeneration{0};

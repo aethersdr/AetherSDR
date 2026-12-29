@@ -15737,6 +15737,12 @@ target_compile_definitions(path_report_store_test PRIVATE
 set_target_properties(path_report_store_test PROPERTIES AUTOMOC ON)
 add_test(NAME path_report_store_test COMMAND path_report_store_test)
 
+# The opt-in collector: off by default, own signal only, choice persisted.
+add_executable(path_report_collector_test tests/path_report_collector_test.cpp)
+target_include_directories(path_report_collector_test PRIVATE src tests)
+target_link_libraries(path_report_collector_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME path_report_collector_test COMMAND path_report_collector_test)
+
 # M4 waveform/file-transfer admission, wire encoding and staged export validation.
 add_executable(file_transfer_control_test tests/file_transfer_control_test.cpp)
 target_include_directories(file_transfer_control_test PRIVATE src tests)

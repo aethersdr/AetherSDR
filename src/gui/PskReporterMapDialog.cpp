@@ -13,6 +13,7 @@
 #include "core/LogManager.h"
 #include "core/MaidenheadLocator.h"
 #include "core/PropForecastClient.h"
+#include "core/PathReportCollector.h"
 #include "core/PskReporterClient.h"
 #include "core/RadioSettingsScope.h"
 #include "core/TxKeyingMarker.h"
@@ -510,6 +511,17 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
         pskSettings().value("showActiveMonitors").toBool(true));
 
 
+    // Hidden until MainWindow hands over the collector that owns the choice.
+    m_collectReportsCheck = new QCheckBox(tr("Keep my report history"), reportsBox);
+    m_collectReportsCheck->setObjectName(QStringLiteral("pskReporterKeepHistory"));
+    m_collectReportsCheck->setAccessibleName(tr("Keep a history of who hears me"));
+    m_collectReportsCheck->setAccessibleDescription(tr(
+        "While AetherSDR runs, saves who reported your signal, on which band and "
+        "when, for the last 30 days. It uses the PSK Reporter live feed even when "
+        "this map is closed. The history stays on this computer."));
+    m_collectReportsCheck->setToolTip(m_collectReportsCheck->accessibleDescription());
+    m_collectReportsCheck->hide();
+
     m_globeCheck = new QCheckBox(tr("Globe"), reportsBox);
     m_globeCheck->setObjectName(QStringLiteral("pskReporterGlobeToggle"));
     m_globeCheck->setAccessibleName(tr("Show PSK Reporter as a globe"));
@@ -905,6 +917,7 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
     reportsForm->addRow(tr("Lookback:"), m_lookbackCombo);
     reportsForm->addRow(m_allCallsignsCheck);
     reportsForm->addRow(m_activeMonitorsCheck);
+    reportsForm->addRow(m_collectReportsCheck);
     sections->addWidget(reportsBox);
 
     auto* mapBox = new QGroupBox(tr("Map"), controls);
@@ -1094,7 +1107,7 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
         m_beaconCallsign, m_beaconGrid, m_beaconBand, m_beaconPower,
         m_beaconTone, m_beaconLevel, m_beaconButton, m_queryCallsign,
         m_bandCombo, m_modeCombo, m_lookbackCombo, m_allCallsignsCheck,
-        m_activeMonitorsCheck, m_globeCheck, m_pathsCheck, m_terminatorCheck, basemapDarkTint, basemapBrightness,
+        m_activeMonitorsCheck, m_collectReportsCheck, m_globeCheck, m_pathsCheck, m_terminatorCheck, basemapDarkTint, basemapBrightness,
         m_cityLightsCheck, m_cityLightsBrightness, m_cityLightsFaintLights,
         m_cityLightsWarmth, m_weatherRadarCheck, m_radarRegionChecks[3], m_radarRegionChecks[0], m_radarRegionChecks[1], m_radarRegionChecks[2], m_radarCoverageCheck, m_radarLegendCheck, m_radarLegendTopCheck, m_weatherRadarPlayButton,
         m_weatherRadarHistoryCombo, m_weatherRadarSpeedSlider};
@@ -2049,6 +2062,19 @@ void PskReporterMapDialog::scheduleBeacon()
         }
         scheduleBeacon(controller, input);
     }
+}
+
+void PskReporterMapDialog::setPathReportCollector(PathReportCollector* collector)
+{
+    if (collector == nullptr || !PathReportCollector::isSupported()) {
+        return;
+    }
+    m_collectReportsCheck->setChecked(collector->isEnabled());
+    connect(m_collectReportsCheck, &QCheckBox::toggled,
+            collector, &PathReportCollector::setEnabled);
+    connect(collector, &PathReportCollector::enabledChanged,
+            m_collectReportsCheck, &QCheckBox::setChecked);
+    m_collectReportsCheck->show();
 }
 
 PskReporterMapDialog::~PskReporterMapDialog()

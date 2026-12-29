@@ -27,6 +27,7 @@ class PskReporterClient;
 class RadioModel;
 class TransmitModel;
 class WsprSpotFeed;
+class PathReportCollector;
 struct PskReporterSpot;
 
 // AetherMap, the PSK Reporter reception map (Tools menu): a CanonWindow
@@ -48,6 +49,9 @@ public:
                                   WsprSpotFeed* wsprFeed = nullptr,
                                   QWidget* parent = nullptr);
     ~PskReporterMapDialog() override;
+
+    // Shows the opt-in for the path forecast's report history.
+    void setPathReportCollector(PathReportCollector* collector);
 
     // Every way the window closes ends here: the close button and the window
     // manager (through QDialog::closeEvent()), Escape and Ctrl+W (through
@@ -117,6 +121,7 @@ private:
     // The WSPR receiver on the radio: stations this station heard, as
     // reports, shown alongside PSK Reporter's.
     QPointer<WsprSpotFeed> m_wsprFeed;
+    QCheckBox* m_collectReportsCheck{nullptr};
     QVector<PskReporterSpot> m_wsprReports;
     PropForecastClient* m_propForecast{nullptr};
     MapDisplayWidget*   m_mapView{nullptr};

@@ -810,6 +810,7 @@ void PskReporterClient::handleMqttMessage(const QString& topic,
     ++m_mqttMsgTotal;
     ++m_mqttMsgWindow;
     m_mqttLastMsgEpoch = QDateTime::currentSecsSinceEpoch();
+    emit liveSpotReceived(spot);
     appendSpot(spot);
     pruneOldSpots();
     emit spotsUpdated();
@@ -893,6 +894,9 @@ QString PskReporterClient::cacheFilePath(QueryScope scope,
 
 void PskReporterClient::loadCache()
 {
+    if (!m_cacheEnabled) {
+        return;
+    }
     const QString scopedPath = cacheFilePath();
     QFile f(scopedPath);
     bool legacyCache = false;
@@ -983,6 +987,9 @@ void PskReporterClient::restoreCachedMonitors(
 
 void PskReporterClient::saveCache()
 {
+    if (!m_cacheEnabled) {
+        return;
+    }
     saveCacheSnapshot(m_scope, m_callsign, m_spots, m_monitors);
     m_cacheDirty = false;
 }

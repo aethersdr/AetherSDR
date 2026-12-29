@@ -701,6 +701,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/PathReportCollector.h": {
+  "tag": "ui-support",
+  "note": "Opt-in local history of who reported the operator's signal, from the PSK Reporter live feed; no radio state",
+  "split": "",
+  "confidence": "high"
+ },
  "core/PerfTelemetry.h": {
   "tag": "ui-support",
   "note": "Singleton perf-instrumentation logger for client render/UDP/input timing; diagnostics, not radio state.",
