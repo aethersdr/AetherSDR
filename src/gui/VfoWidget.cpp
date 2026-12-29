@@ -1109,7 +1109,11 @@ void VfoWidget::buildUI()
     QFont labelFont;
     labelFont.setPixelSize(26);
     labelFont.setBold(true);
-    m_freqStackBaseWidth = QFontMetrics(labelFont).horizontalAdvance("0000.000.000") + 8;
+    // Capped at what the row leaves beside the tuning bar (47 px) or the duplex
+    // badge, so a wide default font cannot push the readout off the flag.
+    constexpr int kMaxBaseWidth = WIDGET_W - 63;
+    m_freqStackBaseWidth = std::min(
+        QFontMetrics(labelFont).horizontalAdvance("0000.000.000") + 8, kMaxBaseWidth);
     freqEdit->setHintText("MHz (e.g. 14.225)");
     m_freqEdit->installEventFilter(this);
     m_freqStack->addWidget(m_freqEdit);
@@ -5823,6 +5827,11 @@ void VfoWidget::updateDuplexBadge()
         && m_radioModel->backendCapabilities().vfoWideRepeaterDuplex.has_value()
         && !isFmRfMode(m_slice->mode())
         && (dir == QLatin1String("up") || dir == QLatin1String("down"));
+    // The frequency row holds the badge or the tuning bar, not both: together
+    // they push the readout off the flag. The badge is the transmit warning.
+    if (m_tuningBar) {
+        m_tuningBar->setSuppressed(show);
+    }
     if (!show) {
         m_duplexBadge->hide();
         return;

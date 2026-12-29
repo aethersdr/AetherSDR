@@ -21,7 +21,7 @@ Every slice has a VFO widget (the "flag") floating on the spectrum next to its f
 
 ### Tuning indicator (CW and RTTY)
 
-In CW, CWL and RTTY, a row of small segments to the left of the frequency shows how far the signal you are listening to is from where the slice expects it: your CW pitch, or in RTTY the two tones. It appears on the active slice's flag only.
+In CW, CWL and RTTY, a row of small segments to the left of the frequency shows how far the signal you are listening to is from where the slice expects it: your CW pitch, or in RTTY the two tones. It appears on the active slice's flag only. While the **DUP+** or **DUP−** badge shows, the indicator is hidden: click the badge to set simplex and it returns.
 
 - The pointer above the middle segment marks the pitch. One block lights up: **green** in the middle when you are within 20 Hz, **amber** to the side when you are off.
 - Each side segment covers 40 Hz. The filter sets how many there are: 7 at 150 Hz and wider, 5 at 100 Hz, 3 at 50 Hz.
