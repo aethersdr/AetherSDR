@@ -2426,7 +2426,8 @@ changes, and it is not evidence for or against a build change.
     PRs.
 14. **Done:** macOS built again after the V1 deletion, in CI with V2 on (§17).
 15. **Installer, AppImage and DMG sizes** (§17). Done for Windows and Linux, as estimates from the packed
-    program files. Still open: the macOS DMG, not measured. The RFC
+    program files. The macOS DMG is not measured. We expect about 10 MB more, because nearly all of the
+    growth is the V2 model weights; whether that estimate is enough is asked in the PR body. The RFC
     also lists Flatpak, but this repository has no Flatpak build to measure.
 16. **Done:** the voice keyer and TCI disconnect unkeys abort instead of waiting (§9), each with a test.
     On a radio, the TCI one was tried in `DIGU` only (§10.31), where there is no end-of-over to wait for.
