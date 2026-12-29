@@ -680,12 +680,13 @@ sampler (a directional coupler or a tap) at the amplifier output feeds the
 radio's PureSignal feedback input; the radio's PureSignal receivers read it
 while transmitting. With any other radio these fields are dimmed.
 
-- **Measure output from the PureSignal feedback**: off by default. On, the
-  TX meters and the applet show the measured output, with no **≈** mark.
-  Nothing is corrected and what is transmitted does not change, but
-  PureSignal's two receivers are in use: the radio offers two receivers
-  instead of four, and while transmitting the receive gain follows the
-  attenuation below.
+- **Measure output from the PureSignal feedback**: off by default. On, with
+  both figures below entered, the TX meters and the applet show the measured
+  output, with no **≈** mark. Nothing is corrected and what is transmitted
+  does not change, but PureSignal's receivers are in use: the radio offers
+  two receivers instead of four, and while transmitting the second receiver
+  hears the transmit signal instead of the antenna, and the receive gain
+  follows the attenuation below.
 - **Feedback attenuation**: fixed while measuring. **Default** is the most
   attenuation, which keeps 100 W through a 55 dB sampler well below
   overload. Use less attenuation for a weak sampler signal.
@@ -694,17 +695,22 @@ while transmitting. With any other radio these fields are dimmed.
 - **Sampler coupling**: the sampler's coupling factor; **Not entered** uses
   55 dB.
 
-Until both figures are entered, the reading is marked **uncalibrated** in
-the meters' tooltips and spoken descriptions. The reading is the peak over
-each 100 ms. A 100 ms stretch is not shown when the receive input overloads,
-the attenuation changes, the level is too low, or the radio keys itself from
-its own key or PTT jack.
+**Calibrated** means both figures are entered; AetherSDR does not check
+them. Until both are entered, the meters keep showing the estimate, and the
+measured reading appears only in the applet's tooltip and spoken
+description, marked **uncalibrated**. The reading is the peak over each
+100 ms. A 100 ms stretch is not shown when the receive input overloads, the
+attenuation changes (and the stretch after it), the level is too low, or the
+radio keys itself from its own key or PTT jack.
 
 With the figures entered, the measured output also teaches the gain: after
-a few steady readings on a band, that band's gain is stored as **measured**
-with its date. A gain you entered yourself is never replaced, and readings
-taken while the drive is above the maximum input, near the maximum output
-or falling are not used.
+a few steady readings on a band, the estimate uses that band's **measured**
+gain, saved with its date when the transmission ends. The preset's or
+datasheet gain is kept beside it, readings more than 6 dB from that figure
+are not used, and changing that gain or the preset discards what was
+learned. A gain you entered yourself is never replaced, and readings taken
+while the drive is above the maximum input, near the maximum output or
+falling are not used.
 
 ### Presets
 
