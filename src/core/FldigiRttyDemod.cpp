@@ -1,5 +1,6 @@
 // FldigiRttyDemod — see the header for the fldigi sources and credits (GPL-3.0-or-later).
 #include "FldigiRttyDemod.h"
+#include "FldigiRttyTables.h"
 
 #include <algorithm>
 #include <cctype>
@@ -30,16 +31,6 @@ constexpr double kUnlockScore = 0.70;
 constexpr double kIdleSeconds = 1.5;
 constexpr int kMinCharacters = 2;
 constexpr int kMeanCharacters = 10;
-
-constexpr char kLetters[32] = {
-    '\0', 'E', '\n', 'A', ' ', 'S', 'I', 'U', '\r', 'D', 'R', 'J', 'N', 'F', 'C', 'K',
-    'T', 'Z', 'L', 'W', 'H', 'Y', 'P', 'Q', 'O', 'B', 'G', ' ', 'M', 'X', 'V', ' '};
-constexpr char kUsttyFigures[32] = {
-    '\0', '3', '\n', '-', ' ', '\a', '8', '7', '\r', '$', '4', '\'', ',', '!', ':', '(',
-    '5', '"', ')', '2', '#', '6', '0', '1', '9', '?', '&', ' ', '.', '/', ';', ' '};
-constexpr char kIta2Figures[32] = {
-    '\0', '3', '\n', '-', ' ', '\'', '8', '7', '\r', ' ', '4', '\a', ',', '!', ':', '(',
-    '5', '+', ')', '2', '#', '6', '0', '1', '9', '?', '&', ' ', '.', '/', '=', ' '};
 
 double decayavg(double average, double input, int weight)
 {
@@ -460,8 +451,9 @@ int FldigiRttyDemod::baudotDec(int data)
         if (m_settings.unshiftOnSpace) m_figures = false;
         return ' ';
     default:
-        if (!m_figures) return static_cast<unsigned char>(kLetters[data]);
-        return static_cast<unsigned char>((m_settings.ita2Figures ? kIta2Figures : kUsttyFigures)[data]);
+        if (!m_figures) return static_cast<unsigned char>(FldigiRtty::kLetters[data]);
+        return static_cast<unsigned char>(
+            (m_settings.ita2Figures ? FldigiRtty::kIta2Figures : FldigiRtty::kUsttyFigures)[data]);
     }
 }
 

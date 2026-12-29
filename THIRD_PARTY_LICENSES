@@ -1005,7 +1005,7 @@ the gcc-16.2.0 source into packaging/linux/gcc-runtime/.
              https://github.com/aethersdr/AetherSDR/releases/tag/gcc-16.2.0
 
 
-44. fldigi — the RTTY receive path (ported code in-binary)
+44. fldigi — the RTTY receive and transmit paths (ported code in-binary)
 -------------------------------------------------------------------------------
 The "fldigi" RTTY receive decoder (src/core/FldigiRttyDemod.{h,cpp}) is a C++
 port of fldigi's RTTY receiver: rtty.cxx (restart, rx_process, rx, decode_char,
@@ -1013,6 +1013,12 @@ baudot_dec, Metric), fftfilt.cxx (the fast-convolution filters and their RTTY
 shape), the waterfall's power spectrum that Metric reads, and misc.h helpers.
 The receive settings are fldigi's. The character score, LOCKED and the user
 interface are AetherSDR's.
+
+The RTTY modulator (src/core/FldigiRttyMod.{h,cpp}) is a C++ port of fldigi's
+sound-card RTTY transmitter: rtty.cxx (nco, send_symbol, send_stop,
+flush_stream, send_char, send_idle, tx_process, baudot_enc, Oscillator,
+SymbolShaper), modem.cxx (the soft start and stop) and misc.h (rcos). The
+Baudot tables of both (src/core/FldigiRttyTables.h) are fldigi's.
 
   Copyright: Copyright (C) 2006-2012 Dave Freese, W1HKJ, Stefan Fendt,
              DL1SMF, and Stelios Bounanos, M0GLD (2007-2010); it originated

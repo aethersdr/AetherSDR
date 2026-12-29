@@ -2007,7 +2007,11 @@ bool MainWindow::dispatchScopedMidiTx(const QString& id, float value,
             (void)handleScopedCwMomentaryShortcut(action, press, source, false);
         },
         [this](const QString& why) { statusBar()->showMessage(why, 6000); },
-        [this](int index, const TxController::Input& input) { fireCwxMacro(index, input); });
+        [this](int index, const TxController::Input& input) { fireCwxMacro(index, input); },
+        [this](bool send, const TxController::Input& input) {
+            const TxCoordinator::Request request = input.request();
+            startRttyTx(send, &request);
+        });
 }
 
 void MainWindow::registerMidiParams()
@@ -3234,9 +3238,15 @@ void MainWindow::wireExternalControllers()
                 // Toggle on press only; ignore release.
                 if (action == 0) {
                     if (!controller->valid()) { return; }
-                    m_rc28PttLatched = !m_rc28PttLatched;
                     const auto input = controller->capture(TxController::Activity::Mox);
-                    if (m_rc28PttLatched) { (void)input.start(); } else { input.stop(); }
+                    if (m_rc28PttLatched) {
+                        input.stop();
+                        m_rc28PttLatched = false;
+                    } else {
+                        // A refused press (it ended an RTTY transmission, or the radio
+                        // said no) is not latched: the next press transmits.
+                        m_rc28PttLatched = input.start();
+                    }
                     if (m_rc28MappingDialog && m_hidEncoder->isRC28Compatible())
                         m_rc28MappingDialog->appendButtonEvent(
                             "TX bar press",
