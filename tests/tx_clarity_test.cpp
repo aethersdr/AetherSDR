@@ -491,6 +491,23 @@ void testCeiling()
                fmt("audio %+.4f dB, envelope %+.4f dB", worst, worstEnvelope));
     }
 
+    double worst = -200.0;
+    for (int kind = 0; kind < 6; ++kind) {
+        auto s = makeStage(fixture("small.bin"), 1.0f, -6.0f);
+        s->setEnabled(false);
+        std::vector<float> x = hostile(kind);
+        for (std::size_t at = 0; at < x.size(); at += 480) {
+            if (at == 24000) {
+                s->setEnabled(true);
+            }
+            s->process(x.data() + at, 480, 1);
+        }
+        x.erase(x.begin(), x.begin() + 24000);
+        worst = std::max(worst, db(peakOf(x)) + 6.0);
+    }
+    report("nor from the first sample after enabling mid-stream", worst <= 1e-4,
+           fmt("%+.4f dB", worst));
+
     // What a radio makes of the audio, by the measure client_cessb_test uses.
     auto s = makeStage(fixture("small.bin"), 1.0f, -1.0f);
     std::vector<float> x = voice(96000);
@@ -630,6 +647,21 @@ void testSwitching()
     }
     report("none of the switches leaves a gap", quietest > 0.45,
            fmt("quietest millisecond %.3f of %.3f", quietest, 0.5));
+
+    // A caller that skips the stage while it is off must not hear the audio it
+    // held from before.
+    auto skipped = makeStage(makeWeights({192, 64, 24, 32, 1, 3, 0}), 0.0f);
+    std::vector<float> held = steadyTone(1000.0);
+    held.resize(24000);
+    run(*skipped, held);
+    skipped->setEnabled(false);
+    skipped->setEnabled(true);
+    std::vector<float> after = steadyTone(700.0);
+    const std::vector<float> dry = after;
+    run(*skipped, after);
+    report("re-enabled after skipped blocks, it starts from the live audio",
+           std::equal(after.begin(), after.begin() + 2712, dry.begin())
+               && largestStep(after, 1, 24000) < 1.1 * largestStep(dry, 1, 24000));
 }
 
 void testAllocations()

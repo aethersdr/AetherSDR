@@ -168,7 +168,9 @@ bool ClientClarity::hasWeights() const noexcept
 
 void ClientClarity::setEnabled(bool on) noexcept
 {
-    m_enabled.store(on, std::memory_order_release);
+    if (!m_enabled.exchange(on, std::memory_order_acq_rel) && on) {
+        m_restartRequested.store(true, std::memory_order_release);
+    }
 }
 
 bool ClientClarity::isEnabled() const noexcept
@@ -287,6 +289,12 @@ void ClientClarity::process(float* interleaved, int frames, int channels) noexce
     }
 
     const bool enabled = isEnabled();
+    // Still running at a new enable: the caller skipped the blocks between, so
+    // what the engine holds is stale and the dry audio is what was playing.
+    if (m_restartRequested.exchange(false, std::memory_order_acq_rel) && m_running) {
+        m_wet = 0;
+        m_running = false;
+    }
     if (enabled && !m_running && m_wet == 0) {
         m_active->reset();
         applyParameters(m_active);
@@ -331,8 +339,10 @@ void ClientClarity::process(float* interleaved, int frames, int channels) noexce
         if (m_wet == kCrossfadeSamples) {
             peak = std::max(peak, m_gain * std::sqrt(z.re * z.re + z.im * z.im));
         } else {
+            // Coming in, the unprocessed audio obeys the ceiling too.
             const double w = static_cast<double>(m_wet) / kCrossfadeSamples;
-            y = w * y + (1.0 - w) * x;
+            const double dry = enabled ? std::clamp(x, -m_gain, m_gain) : x;
+            y = w * y + (1.0 - w) * dry;
         }
         const auto out = static_cast<float>(y);
         interleaved[f * channels] = out;

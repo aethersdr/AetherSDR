@@ -11,8 +11,10 @@
 //
 // Call process() for every block, enabled or not: disabled and faded out it
 // returns at once with the audio untouched and undelayed. Enabling mid-stream
-// fills the stage behind the unprocessed audio and then crossfades, and
-// disabling crossfades back. Enabled at the start of a stream (after prepare()
+// fills the stage behind the unprocessed audio, clipped at the ceiling, and
+// then crossfades; disabling crossfades back. A caller that skips a disabled
+// stage, as TxVoiceProcessor does its siblings, only loses the fade out.
+// A lowered output level takes at most 5 ms to reach. Enabled at the start of a stream (after prepare()
 // or reset()) it is in the path from the first sample, so nothing passes above
 // the ceiling, and its delay comes out as silence.
 
@@ -108,6 +110,7 @@ private:
     std::atomic<float> m_outputDb{kDefaultOutputDb};
     std::atomic<std::uint64_t> m_version{1};
     std::atomic<bool> m_resetRequested{false};
+    std::atomic<bool> m_restartRequested{false};
     std::atomic<bool> m_hasWeights{false};
     std::atomic<int> m_latencyFrames{0};
     std::atomic<float> m_envelopePeak{0.0f};

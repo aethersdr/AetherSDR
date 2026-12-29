@@ -42,7 +42,13 @@ The stage repeats an offline Python prototype. Two things differ:
   prototype leaves in. The limiter holds it, and nothing else, at the ceiling.
 
 `tests/fixtures/clarity/` is a small untrained network and the prototype's
-output for the synthetic voice in `tx_clarity_test`. To check real weights:
+output for the synthetic voice in `tx_clarity_test`, from `random --hid 12
+--seed 3 --bands 16`, then `export`, then `reference --stride 5`, with the
+`model.py` whose SHA-256 is
+`47a496c928c93ad69273b4867f994e2de89deba1c671e6c954073735ee145645`.
+The 8 kHz values come straight from the prototype. The prototype has no 48 kHz
+output, so the script up-samples them with SciPy and applies its own copy of the
+limiter. To check real weights:
 
 ```bash
 C="--look 1 --drive 10 --passes 3"
@@ -71,7 +77,7 @@ network's structure takes a new architecture number, because its constants are
 in `ClarityEngine.cpp`.
 
 `loadWeights()` takes a file or a Qt resource path. Weights that ship belong in
-`resources/resources.qrc`, as the bundled `cty.dat` and the waveform packages
-do: one file inside the binary on every platform, with no install path to
+`resources/resources.qrc`, as `cty.dat` and the waveform packages do, and as the
+DFNR model does through its own generated `.qrc`: one file inside the binary on every platform, with no install path to
 resolve. Generated source would add about 70,000 literals to the compile and
 hide the file its checksum describes.
