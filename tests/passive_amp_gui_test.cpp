@@ -295,7 +295,7 @@ void formText()
            && text.contains(QStringLiteral("wrong band filter"))
            && text.contains(QStringLiteral("failed antenna"))
            && text.contains(QStringLiteral("inline meter after the amplifier"))
-           && text.contains(QStringLiteral("TX meters labelled EST")),
+           && text.contains(QStringLiteral("TX meters labeled EST")),
            text.toStdString());
     report("form: the intro no longer says the reading looks like any other",
            !text.contains(QStringLiteral("looks like any other")));

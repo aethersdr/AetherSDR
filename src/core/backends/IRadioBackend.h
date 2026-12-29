@@ -929,7 +929,7 @@ public:
 
     // A ceiling on every drive this backend writes, in watts at the radio's
     // output (TransmitDriveCeiling.h). Owner thread. Declaring
-    // RadioCapabilities::transmitDriveCeiling promises it is honoured on every
+    // RadioCapabilities::transmitDriveCeiling promises it is honored on every
     // drive path; the held percent comes back as TransmitDelta::driveCeiling*.
     virtual void setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling) { Q_UNUSED(ceiling); }
 

@@ -94,6 +94,12 @@ static void setIndicatorState(QLabel* lbl, IndicatorState state,
 
 // ── Compact slider row: "Label:  [slider] value" ────────────────────────────
 
+// The sliders' base accessible descriptions; refreshDriveCeiling() appends to them.
+static const char* const kRfPowerDescription =
+    "Transmit RF power level, 0 to 100 percent of maximum";
+static const char* const kTunePowerDescription =
+    "Tune carrier power level, 0 to 100 percent of maximum";
+
 static QString percentText(int value)
 {
     return QStringLiteral("%1%").arg(value);
@@ -212,7 +218,7 @@ void TxApplet::buildUI()
         applyPrimarySliderStyle(m_rfPowerSlider);
         m_rfPowerSlider->setAccessibleName("RF power");
         markTxSetpoint(m_rfPowerSlider);
-        m_rfPowerSlider->setAccessibleDescription("Transmit RF power level, 0 to 100 percent of maximum");
+        m_rfPowerSlider->setAccessibleDescription(QString::fromLatin1(kRfPowerDescription));
         row->addWidget(m_rfPowerSlider, 1);
 
         m_rfPowerLabel = new QLabel("100%");
@@ -238,7 +244,7 @@ void TxApplet::buildUI()
         applyPrimarySliderStyle(m_tunePowerSlider);
         m_tunePowerSlider->setAccessibleName("Tune power");
         markTxSetpoint(m_tunePowerSlider);
-        m_tunePowerSlider->setAccessibleDescription("Tune carrier power level, 0 to 100 percent of maximum");
+        m_tunePowerSlider->setAccessibleDescription(QString::fromLatin1(kTunePowerDescription));
         row->addWidget(m_tunePowerSlider, 1);
 
         m_tunePowerLabel = new QLabel("10%");
@@ -812,10 +818,8 @@ void TxApplet::refreshDriveCeiling()
         label->setToolTip(note);
         label->setAccessibleDescription(note);
     };
-    apply(m_rfPowerSlider, m_rfPowerLabel,
-          QStringLiteral("Transmit RF power level, 0 to 100 percent of maximum"));
-    apply(m_tunePowerSlider, m_tunePowerLabel,
-          QStringLiteral("Tune carrier power level, 0 to 100 percent of maximum"));
+    apply(m_rfPowerSlider, m_rfPowerLabel, QString::fromLatin1(kRfPowerDescription));
+    apply(m_tunePowerSlider, m_tunePowerLabel, QString::fromLatin1(kTunePowerDescription));
 }
 
 void TxApplet::syncAtuState()
