@@ -17,6 +17,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QFontDatabase>
 #include <QImage>
 #include <QLabel>
 #include <QLayout>
@@ -902,6 +903,14 @@ int main(int argc, char** argv)
         return 1;
     }
     QApplication app(argc, argv);
+    // Text widths must not depend on the host having a font installed.
+    for (const char* face : {"Regular", "Bold"}) {
+        if (QFontDatabase::addApplicationFont(QStringLiteral(
+                AETHER_SOURCE_DIR "/third_party/inter/Inter-%1.ttf").arg(QLatin1String(face))) < 0) {
+            return 1;
+        }
+    }
+    app.setFont(QFont(QStringLiteral("Inter")));
     AppSettings::instance().load();
     FmFilterControlsTest test;
     return QTest::qExec(&test, argc, argv);

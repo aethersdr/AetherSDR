@@ -13347,6 +13347,8 @@ add_executable(fm_filter_controls_test
     $<TARGET_OBJECTS:aether_test_meter_view_controller>
     $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
 )
+target_compile_definitions(fm_filter_controls_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(fm_filter_controls_test PRIVATE src)
 target_link_libraries(fm_filter_controls_test PRIVATE
     aethercore Qt6::Widgets Qt6::Test
