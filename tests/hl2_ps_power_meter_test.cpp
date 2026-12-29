@@ -141,6 +141,36 @@ void refusals()
         }
         check(w.size() == 1 && w[0].refusal == Hl2PsPowerRefusal::AttenuationChanged,
               "an attenuation change inside the window refuses it");
+        const auto after = run(m, x, 480, true, 21);
+        check(after.size() == 1 && after[0].refusal == Hl2PsPowerRefusal::AttenuationChanged,
+              "the first window after an attenuation change is refused too");
+        const auto settled = run(m, x, 480, true, 21);
+        check(settled.size() == 1 && settled[0].valid(), "the window after that reads again");
+    }
+    {
+        // 720-sample blocks: the block at 4320 finishes window 1 and starts
+        // window 2, both at the new attenuation.
+        Hl2PsPowerMeter m;
+        m.setSampleRateHz(kRate);
+        const auto y = tones(4800 * 4, 0.1, {1000.0});
+        std::vector<Hl2PsPowerWindow> w;
+        for (std::size_t i = 0; i + 720 <= y.size(); i += 720) {
+            if (const auto r = m.add(y.data() + i, 720, true, i >= 4320 ? 21 : 20, {})) {
+                w.push_back(*r);
+            }
+        }
+        check(w.size() >= 3 && !w[0].valid() && w[1].refusal == Hl2PsPowerRefusal::AttenuationChanged
+                  && w[2].valid(),
+              "a window started by the block that changed the attenuation is refused");
+    }
+    {
+        Hl2PsPowerMeter m;
+        m.setSampleRateHz(kRate);
+        check(run(m, x, 480, true, 20).size() == 1, "premise: a window at 20");
+        m.reset();
+        const auto w = run(m, x, 480, true, 25);
+        check(w.size() == 1 && w[0].refusal == Hl2PsPowerRefusal::AttenuationChanged,
+              "after a reset, the first window at a new attenuation is refused");
     }
     {
         Hl2PsPowerMeter m;
@@ -311,7 +341,15 @@ void wireChangesOnlyReceiveSide()
         if (it != before.end() && it->second == bank) { continue; }
         const bool rxFreq = std::find(rxFreqAddrs.begin(), rxFreqAddrs.end(), addr)
             != rxFreqAddrs.end();
-        bool allowed = rxFreq || addr == kC0AdcGain || addr == kC0AdcAssignOrTxGain;
+        bool allowed = rxFreq || addr == kC0AdcGain;
+        if (addr == kC0AdcAssignOrTxGain && it != before.end()) {
+            // Register 0x0e: the gateware decodes only bits 8-15 (C3), the TX gain.
+            Cc x = bank;
+            Cc y = it->second;
+            x[3] = 0;
+            y[3] = 0;
+            allowed = x == y;
+        }
         if (addr == kC0Config && it != before.end()) {
             // C4[6:3] is the receiver count; nothing else in the bank may move.
             Cc x = bank;

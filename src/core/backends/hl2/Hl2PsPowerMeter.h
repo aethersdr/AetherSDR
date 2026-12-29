@@ -14,7 +14,7 @@ enum class Hl2PsPowerRefusal {
     None,
     NotKeyed,            // keying dropped inside the window
     AdcOverload,         // the ADC reported overload inside the window
-    AttenuationChanged,  // the feedback attenuation moved inside the window
+    AttenuationChanged,  // the attenuation moved inside the window, or just before it
     GatewareKeying,      // the radio keyed itself (key or PTT jack): cw_on may force -12 dB
     BelowFloor,          // average level under kFloorDbfs
 };
@@ -36,7 +36,9 @@ struct Hl2PsFeedContext {
 
 // Average and peak power of the PureSignal feedback DDC (DDC2), 1.0 = DDC full
 // scale, over windows of at least kWindowMs of samples. A window spoiled by
-// anything that changes what the ADC sees is refused, never averaged.
+// anything that changes what the ADC sees is refused, never averaged. The
+// first window that starts after an attenuation change is refused too: the
+// new gain's C&C write and the EP6 round trip may still be in flight.
 class Hl2PsPowerMeter {
 public:
     static constexpr int kWindowMs = 100;
@@ -56,6 +58,7 @@ public:
         m_n = 0;
         m_refusal = Hl2PsPowerRefusal::None;
         m_haveStart = false;
+        m_dropNext = false;
     }
 
     // One block. Returns a finished window when this block completes one; the
@@ -71,12 +74,17 @@ public:
             }
             return std::nullopt;
         }
+        const bool attMoved = m_lastAttDb && *m_lastAttDb != attDb;
+        m_lastAttDb = attDb;
         if (!m_haveStart) {
             m_haveStart = true;
             m_attDb = attDb;
             m_overloadAtStart = ctx.adcOverloadReports;
         }
-        if (attDb != m_attDb) {
+        if (attMoved && m_n > 0) {
+            m_dropNext = true;  // this window holds the change; the next one settles
+        }
+        if (attDb != m_attDb || (attMoved && m_n == 0)) {
             refuse(Hl2PsPowerRefusal::AttenuationChanged);
         }
         if (ctx.adcOverloadReports != m_overloadAtStart) {
@@ -95,6 +103,10 @@ public:
                 m_haveStart = true;
                 m_attDb = attDb;
                 m_overloadAtStart = ctx.adcOverloadReports;
+                if (m_dropNext) {
+                    m_dropNext = false;
+                    refuse(Hl2PsPowerRefusal::AttenuationChanged);
+                }
             }
         }
         return done;
@@ -137,6 +149,8 @@ private:
     std::size_t m_n{0};
     Hl2PsPowerRefusal m_refusal{Hl2PsPowerRefusal::None};
     bool m_haveStart{false};
+    bool m_dropNext{false};
+    std::optional<int> m_lastAttDb;  // survives reset(): a change while idle still counts
     int m_attDb{0};
     std::uint64_t m_overloadAtStart{0};
 };
