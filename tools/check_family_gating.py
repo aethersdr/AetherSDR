@@ -82,7 +82,6 @@ BASELINE = {
     ),
     "src/gui/MainWindow_Session.cpp": (
         'family.compare(QLatin1String("icom"),Qt::CaseInsensitive)',
-        'dynamic_cast<SimBackend*>',
     ),
     "src/gui/MainWindow_Wiring.cpp": (
         'usesFlexCommandPlane()',

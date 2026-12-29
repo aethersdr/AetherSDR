@@ -1,8 +1,7 @@
 // Unit test for QsoRecordStartPolicy (#4629).
 //
-// Client-Side recording depends on the `remote_audio_rx` stream, which exists
-// only while PC Audio is enabled. Starting anyway produced a correctly named,
-// header-only 44-byte WAV and no error at all.
+// Flex client recording requires PC Audio even if another consumer has
+// requested a speaker stream.
 //
 // RADIO-SIDE RECORDING MUST NEVER BE BLOCKED — it is the standing answer for an
 // operator who monitors on the radio's own speaker, and it does not depend on
@@ -37,21 +36,21 @@ static int g_failures = 0;
     } \
 } while (0)
 
-#define EXPECT_DECISION(clientSide, pcAudio, seamNative, expected) do { \
+#define EXPECT_DECISION(clientSide, pcAudio, independent, expected) do { \
     const RecordStartDecision got_ = \
-        evaluateRecordStart((clientSide), (pcAudio), (seamNative)); \
+        evaluateRecordStart((clientSide), (pcAudio), (independent)); \
     if (got_ != (expected)) { \
         std::fprintf(stderr, "FAIL %s:%d  evaluateRecordStart(clientSide=%d, " \
-                             "pcAudio=%d, seamNative=%d) = %d, expected %d\n", \
+                             "pcAudio=%d, independent=%d) = %d, expected %d\n", \
                      __FILE__, __LINE__, int(clientSide), int(pcAudio), \
-                     int(seamNative), int(got_), int(expected)); \
+                     int(independent), int(got_), int(expected)); \
         ++g_failures; \
     } \
 } while (0)
 
 // Compile-time proof of the whole truth table. A regression that makes any of
 // these false is a build error, not just a test failure.
-//                                     client  pcAudio  seamNative
+//                                     client  pcAudio  independent
 static_assert(evaluateRecordStart(true,  false, false) == RecordStartDecision::BlockedPcAudioDisabled,
               "Flex client-side without PC Audio must be refused");
 static_assert(evaluateRecordStart(true,  true,  false) == RecordStartDecision::Allow,
@@ -64,12 +63,12 @@ static_assert(evaluateRecordStart(false, false, false) == RecordStartDecision::B
 static_assert(evaluateRecordStart(false, true,  false) == RecordStartDecision::BlockedRecordingModeIsRadio,
               "Radio-Side is refused regardless of PC Audio, and for its own reason");
 static_assert(evaluateRecordStart(false, false, true)  == RecordStartDecision::BlockedRecordingModeIsRadio,
-              "Radio-Side outranks the seam-native exemption: the radio is recording");
+              "Radio-Side outranks the local demodulator exemption: the radio is recording");
 static_assert(evaluateRecordStart(true,  false, true)  == RecordStartDecision::Allow,
               "SEAM-NATIVE AUDIO (sim/HL2) MUST NEVER BE BLOCKED: it bypasses "
               "remote_audio_rx, so PC Audio is not in its path");
 static_assert(evaluateRecordStart(true,  true,  true)  == RecordStartDecision::Allow,
-              "seam-native with PC Audio on is allowed");
+              "local demodulator with PC Audio on is allowed");
 
 int main()
 {

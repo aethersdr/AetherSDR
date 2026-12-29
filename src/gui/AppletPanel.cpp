@@ -34,6 +34,7 @@
 #include "PureSignalApplet.h"
 #include "TxProcApplet.h"
 #include "MiniPanApplet.h"
+#include "MiniPanSettingsDialog.h"
 #include "WaveApplet.h"
 #include "ClientEqApplet.h"
 #include "ClientCompApplet.h"
@@ -1049,7 +1050,17 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     // just re-slices the main pan's frames. Float it out via the container
     // title bar to keep it over a logging app.
     m_miniPanApplet = new MiniPanApplet;
-    m_appletOrder.append(makeEntry("MPAN", "Mini-Pan", m_miniPanApplet, false, m_drawer, m_drawerLayout, "MINI"));
+    {
+        auto entry = makeEntry("MPAN", "Mini-Pan", m_miniPanApplet, false, m_drawer, m_drawerLayout, "MINI");
+        QPushButton* gear = static_cast<ContainerTitleBar*>(entry.titleBar)
+                                ->addSettingsButton(tr("Open Mini-Pan settings"));
+        gear->setToolTip(tr("Mini-Pan span, averaging, smoothing and colors"));
+        gear->setAccessibleDescription(gear->toolTip());
+        connect(gear, &QPushButton::clicked, this, [this]() {
+            MiniPanSettingsDialog::open(m_miniPanApplet, window());
+        });
+        m_appletOrder.append(entry);
+    }
 
     // CEQ and CMP have no tray toggle; their visibility follows DSP bypass state
     // from the CHAIN widget and floating editors. The TX DSP applets live in one
