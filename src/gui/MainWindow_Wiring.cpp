@@ -7304,7 +7304,7 @@ void MainWindow::wireMeters()
             const PassiveAmpTxReadings tx = passiveAmpTxReadings(
                 m_passiveAmpModel, fwd, m_radioModel.meterModel().fwdPowerInstant());
             m_appletPanel->setStandardRadioMeterTxValues(
-                tx.displayWatts, tx.swrQualifyingWatts, swrValid ? swr : 1.0f);
+                tx.displayWatts, tx.swrQualifyingWatts, swrValid ? swr : 1.0f, swrValid);
 #ifdef HAVE_HIDAPI
             m_tmate2TxWatts = tx.tmate2Watts;
             if (m_radioModel.transmitModel().isTransmitting()) {
