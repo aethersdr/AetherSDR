@@ -1163,6 +1163,7 @@ void TciServer::addClient(TciClient* ws)
     // has moved it must not be told the 48000 default in its init burst.
     protocol->setIqSampleRate(achievedIqSampleRate());
     protocol->setCenterLockQuery(m_centerLockQuery);
+    protocol->setMainSplitQuery([this] { return mainSplitActive(); });
 
     ClientState cs;
     cs.txProducer = ([model = m_model, ws]() {
@@ -1431,6 +1432,12 @@ void TciServer::onClientDisconnected()
             m_clients[i].lineOutReceivers.clear();
             delete m_clients[i].protocol;
             resetClientRx(m_clients[i]);
+            const bool releasesSplit = releaseSplitRequestOf(ws);
+            if (m_clients[i].audioReceiver >= 0 || releasesSplit) {
+                // Its receiver may now be trx 0's VFO B (see mainVfoB()), and a
+                // released request no longer holds trx 0 silent.
+                QTimer::singleShot(kSplitSettleMs, this, [this] { publishMainSplit(); });
+            }
             m_clients.removeAt(i);
             updateLineOutCapture();
 
@@ -1758,6 +1765,10 @@ void TciServer::onTextMessage(const QString& msg)
             }
             resetClientRx(client);
             client.audioEnabled = true;
+            if (client.audioReceiver != requestedReceiver) {
+                // mainVfoB() depends on the declared receivers.
+                QTimer::singleShot(kSplitSettleMs, this, [this] { publishMainSplit(); });
+            }
             client.audioReceiver = requestedReceiver;
             qCDebug(lcCat) << "TCI: audio started"
                            << "receiver=" << client.audioReceiver
@@ -1785,6 +1796,9 @@ void TciServer::onTextMessage(const QString& msg)
         if (trimmed.startsWith("audio_stop")) {
             resetClientRx(client);
             client.audioEnabled = false;
+            if (client.audioReceiver >= 0) {
+                QTimer::singleShot(kSplitSettleMs, this, [this] { publishMainSplit(); });
+            }
             client.audioReceiver = -1;
             // Release DAX if no other clients still want audio
             bool anyAudio = false;
@@ -2147,6 +2161,11 @@ void TciServer::setCenterLockHandlers(std::function<void(int, bool)> set,
     for (auto& cs : m_clients) {
         if (cs.protocol) cs.protocol->setCenterLockQuery(m_centerLockQuery);
     }
+}
+
+void TciServer::setGuiSplitPairQuery(std::function<bool(int, int)> query)
+{
+    m_guiSplitPairQuery = std::move(query);
 }
 
 SliceModel* TciServer::sliceForTrx(int trx) const
@@ -2695,7 +2714,9 @@ void TciServer::giveUpOwedRoute()
     const bool stillSplit = routeKept && m_model && owed.created
         && m_model->slice(owed.createdSliceId) == owed.created && owed.created->isTxSlice();
     if (stillSplit) {
-        m_routingState.setSplitRequested(true);
+        // No live client asked for this one; the last client's departure ends it.
+        m_routingState.setSplitRequested(true, owed.rxSliceId);
+        m_splitRequestClient = nullptr;
         broadcast(QStringLiteral("split_enable:%1,true;").arg(owed.trx));
     } else {
         broadcast(*owed.confirmation);
@@ -2852,7 +2873,10 @@ void TciServer::handleSplitRequest(TciClient* client, const TciProtocol::SplitRe
         return;
     }
 
-    const bool changed = m_routingState.setSplitRequested(request.enabled);
+    const SliceModel* requester = request.enabled ? sliceForTrx(request.trx) : nullptr;
+    const bool changed = m_routingState.setSplitRequested(
+        request.enabled, requester ? requester->sliceId() : -1);
+    m_splitRequestClient = request.enabled ? client : nullptr;
     const QString confirmation = QStringLiteral("split_enable:%1,%2;")
                                      .arg(request.trx)
                                      .arg(request.enabled ? "true" : "false");
@@ -2904,6 +2928,12 @@ void TciServer::handleSplitRequest(TciClient* client, const TciProtocol::SplitRe
         }
         m_routingState.setSplitRequested(false);
         return;
+    }
+
+    if (changed) {
+        // publishMainSplit() is silent while another receiver's request is
+        // held, so catch up on trx 0 once the request ends.
+        QTimer::singleShot(kSplitSettleMs, this, [this] { publishMainSplit(); });
     }
 
     // A steady false is WSJT-X's compatibility sequence. It must not discard
@@ -3528,6 +3558,7 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
             return;
         }
         self->m_tciPttClient = socket;
+        self->endTciPttRefusalRuns();
         self->m_tciPttRequest = txRequest;
         self->m_tciPttTrx = request.trx;
         self->m_tciPttWantsAudio = wantsAudio;
@@ -3953,14 +3984,88 @@ void TciServer::broadcastSliceFrequencies(SliceModel* slice)
 
     if (slice->sliceId() == m_routingState.txSliceId()) {
         SliceModel* rxSlice = m_model->slice(m_routingState.rxSliceId());
-        if (rxSlice) {
+        // A route cached from an earlier vfo:<trx>,1 without a split request
+        // does not survive another client declaring its TX slice as their
+        // receiver: that slice is now an independent receiver, not VFO B.
+        if (rxSlice && (m_routingState.splitRequested() || !sliceClaimedAsReceiver(slice))) {
             const int rxTrx = m_trxMap.trxForSlice(m_model, rxSlice);
             broadcast(QStringLiteral("vfo:%1,1,%2;").arg(rxTrx).arg(vfoHz));
         }
-    } else if (slice->isTxSlice() && slice != sliceForTrx(0)) {
-        // GUI split: the TX slice is trx 0's VFO B.
+    } else if (!mainSplitHeld() && slice == mainVfoB()) {
         broadcast(QStringLiteral("vfo:0,1,%1;").arg(vfoHz));
     }
+}
+
+bool TciServer::sliceClaimedAsReceiver(const SliceModel* slice) const
+{
+    if (!slice) {
+        return false;
+    }
+    for (const ClientState& cs : m_clients) {
+        if (cs.socket && cs.audioReceiver >= 0
+            && sliceForTrxStrict(cs.audioReceiver) == slice) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool TciServer::releaseSplitRequestOf(const TciClient* client)
+{
+    if (!client || client != m_splitRequestClient) {
+        return false;
+    }
+    m_splitRequestClient = nullptr;
+    if (!m_routingState.splitRequested()) {
+        return false;
+    }
+    // Only the request goes. TX and a VFO B slice TCI created stay until the
+    // last client leaves (teardownTciRoute()); a client that reconnects
+    // restates its split.
+    m_routingState.setSplitRequested(false);
+    return true;
+}
+
+bool TciServer::mainSplitHeld() const
+{
+    return m_routingState.splitRequested() && !splitRequestedForMain();
+}
+
+bool TciServer::splitRequestedForMain() const
+{
+    const SliceModel* main = sliceForTrx(0);
+    return main && m_routingState.splitRequested()
+        && m_routingState.splitRequesterRxSliceId() == main->sliceId();
+}
+
+SliceModel* TciServer::mainVfoB() const
+{
+    SliceModel* main = sliceForTrx(0);
+    SliceModel* tx = m_model ? m_model->txSlice() : nullptr;
+    if (!main || !tx || tx == main) {
+        return nullptr;
+    }
+    const bool requested = splitRequestedForMain();
+    if (requested && tx->sliceId() == m_routingState.txSliceId()) {
+        return tx;
+    }
+    // A slice some client declared as its receiver is that client's, not VFO B.
+    if (sliceClaimedAsReceiver(tx)) {
+        return nullptr;
+    }
+    if (requested) {
+        return tx;
+    }
+    if (m_guiSplitPairQuery) {
+        return m_guiSplitPairQuery(main->sliceId(), tx->sliceId()) ? tx : nullptr;
+    }
+    const bool samePan = !main->panId().isEmpty() && main->panId() == tx->panId();
+    return samePan && !(main->diversity() && main->isDiversityChild()) ? tx : nullptr;
+}
+
+bool TciServer::mainSplitActive() const
+{
+    return splitRequestedForMain() || mainVfoB();
 }
 
 void TciServer::publishMainSplit()
@@ -3968,9 +4073,13 @@ void TciServer::publishMainSplit()
     if (!m_model) {
         return;
     }
-    SliceModel* main = sliceForTrx(0);
-    const bool split = m_routingState.splitRequested()
-        || TciProtocol::txOnOtherSlice(m_model, main);
+    // The routing state holds one split request. While another receiver's is
+    // in it, a request trx 0 made earlier may have been displaced, so say
+    // nothing about trx 0 rather than announce a false its client did not ask for.
+    if (mainSplitHeld()) {
+        return;
+    }
+    const bool split = mainSplitActive();
     // Tracked with no clients too, so the init burst and this baseline agree.
     const int v = split ? 1 : 0;
     if (m_announcedSplit == v) {
@@ -3981,7 +4090,7 @@ void TciServer::publishMainSplit()
         return;
     }
     broadcast(QStringLiteral("split_enable:0,%1;").arg(split ? "true" : "false"));
-    if (SliceModel* tx = m_model->txSlice(); split && tx && tx != main) {
+    if (const SliceModel* tx = mainVfoB()) {
         const long long txHz = TciProtocol::mhzToHz(tx->frequency());
         if (txHz > 0) {
             broadcast(QStringLiteral("vfo:0,1,%1;").arg(txHz));
@@ -4025,6 +4134,8 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
     connect(slice, &SliceModel::panIdChanged, this, [this, slice](const QString&) {
         broadcastSliceFrequencies(slice);
         broadcastTxPermission(slice);
+        // Moving a slice between pans can start or end a same-pan split.
+        QTimer::singleShot(kSplitSettleMs, this, [this] { publishMainSplit(); });
     });
 
     connect(slice, &SliceModel::modeChanged, this, [this, slice](const QString& mode) {
@@ -5409,9 +5520,18 @@ void TciServer::rearmKeyedRefusals()
     }
 }
 
+void TciServer::endTciPttRefusalRuns()
+{
+    for (ClientState& state : m_clients) {
+        state.keyerRefusalLogged = false;
+        state.cwTextRefusalNoticed = false;
+    }
+}
+
 void TciServer::clearTciPttClient()
 {
     m_tciPttClient.clear();
+    endTciPttRefusalRuns();
     m_tciPttReleasing = false;
     // A TCI key can end after the last TransmitModel/radio edge has fired.
     rearmKeyedRefusals();
@@ -6220,6 +6340,51 @@ bool TciServer::cwxTextFromClient(TciClient* client)
     });
 }
 
+bool TciServer::refuseCwTextForTciPtt(TciClient* client, const QString& verb)
+{
+    ClientState* state = client ? clientStateFor(client) : nullptr;
+    if (!m_tciPttClient || m_tciPttClient == client) {
+        if (state) {
+            state->cwTextRefusalNoticed = false;
+        }
+        return false;
+    }
+    // A departed sender has no run to track; its refusal is logged each time.
+    if (state && state->cwTextRefusalNoticed) {
+        return true;
+    }
+    if (state) {
+        state->cwTextRefusalNoticed = true;
+    }
+    const QString refused = clientDisplayName(client);
+    const QString holder = clientDisplayName(m_tciPttClient.data());
+    qCWarning(lcCat).noquote() << "TCI:" << verb << "declined - another client holds TCI PTT"
+                               << QStringLiteral("peer=\"%1\" owner=\"%2\"")
+                                      .arg(logFieldValue(refused), logFieldValue(holder));
+    if (state) {
+        emit cwTextRefusedForTciPtt(refused, holder);
+    }
+    return true;
+}
+
+QString TciServer::clientDisplayName(const TciClient* client) const
+{
+    if (!client) {
+        return QString();
+    }
+    QString name = client->localLabel.isEmpty()
+        ? normalisedPeerAddress(client->peerAddress()).toString() + QLatin1Char(':')
+            + QString::number(client->peerPort())
+        : QStringLiteral("USB: ") + client->localLabel;
+    for (const ClientState& state : m_clients) {
+        if (state.socket == client && !state.processName.isEmpty()) {
+            name += QStringLiteral(" (%1)").arg(state.processName);
+            break;
+        }
+    }
+    return name;
+}
+
 void TciServer::noteCwTextAdmitted(TciClient* client, TciCwCounts before)
 {
     ClientState* state = client ? clientStateFor(client) : nullptr;
@@ -6260,6 +6425,7 @@ void TciServer::noteCwMacrosStop(TciClient* client)
 void TciServer::sendCwMsgWhenAdmitted(QPointer<TciClient> client, PendingCwMsg message, bool firstAttempt)
 {
     const QPointer<RadioModel> model = m_model;
+    const QPointer<TciServer> self(this);
     ClientState* state = client && client->live() ? clientStateFor(client.data()) : nullptr;
     if (!model || !state || !message.input.valid() || !state->txProducer.ownsRequest(message.input)) {
         qCInfo(lcCat) << "TCI: cw_msg cancelled — client or input expired";
@@ -6284,6 +6450,29 @@ void TciServer::sendCwMsgWhenAdmitted(QPointer<TciClient> client, PendingCwMsg m
         qCWarning(lcCat) << "TCI: cw_msg dropped — admission deadline expired";
         return;
     }
+    // TCI PTT has one owner, as for keyer: (#7688). Checked on every attempt.
+    // A refused cw_msg sends nothing, and still stops this client's own text,
+    // so that text does not key through the other client's over. Unlike the
+    // replacing clear below, this stop applies on a retry too: it only ever
+    // removes this client's text, so it can only mean less keying. On a retry
+    // the first attempt has already cleared the earlier text; what is left to
+    // clear is text this client sent while the message waited.
+    if (refuseCwTextForTciPtt(client.data(), QStringLiteral("cw_msg"))) {
+        if (cwxTextFromClient(client.data())) {
+            const qint64 started = TxCoordinator::monotonicMs();
+            model->cwxModel().clearBuffer();
+            // The clear may synchronously re-enter us.
+            ClientState* after = self && model && client && client->live()
+                ? clientStateFor(client.data()) : nullptr;
+            const TciCwCounts cleared = after ? cwCountsOf(*model) : TciCwCounts{};
+            if (after && message.generation == after->cwMsgGeneration
+                && cleared.singleClearAfter(message.counts)) {
+                after->cwTextCounts = cleared;
+                after->ownCwClosure = ClientState::CwClosure{cleared, started};
+            }
+        }
+        return;
+    }
     if (!model->hasRadioSideCwKeyer()) {
         qCWarning(lcCat) << "TCI: cw_msg dropped — radio has no radio-side CW keyer";
         return;
@@ -6296,7 +6485,6 @@ void TciServer::sendCwMsgWhenAdmitted(QPointer<TciClient> client, PendingCwMsg m
 
     // Only the first attempt may replace text. A retry cannot clear a batch
     // that started while it waited. The clear may synchronously re-enter us.
-    const QPointer<TciServer> self(this);
     if (firstAttempt && cwxTextFromClient(client.data())) {
         const qint64 started = TxCoordinator::monotonicMs();
         model->cwxModel().clearBuffer();
@@ -6367,7 +6555,10 @@ void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSen
                                                server = QPointer<TciServer>(this),
                                                client = QPointer<TciClient>(client)]() {
         // Capability check runs HERE, on the model's thread, with the model's
-        // state as it is when the text is sent.
+        // state as it is when the text is sent. So does the TCI PTT owner rule.
+        if (server && server->refuseCwTextForTciPtt(client.data(), send.verb)) {
+            return;
+        }
         if (!model->hasRadioSideCwKeyer()) {
             qCWarning(lcCat).noquote() << "TCI:" << send.verb
                                        << "ignored — radio has no radio-side CW keyer";
@@ -6480,6 +6671,8 @@ void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRe
         // TCI PTT has one owner: while another client holds it, this client's
         // key-down is refused, as its trx: is, and holds nothing, so its key-up
         // lifts nothing. keyer: has no reply; the refusal is logged once a run.
+        // A run ends when this client next keys, or when TCI PTT is granted or
+        // released (endTciPttRefusalRuns), as the cw text notice run does.
         if (m_tciPttClient && m_tciPttClient != client) {
             if (!state->keyerRefusalLogged) {
                 state->keyerRefusalLogged = true;

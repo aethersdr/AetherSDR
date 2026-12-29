@@ -10106,21 +10106,6 @@ void SpectrumWidget::shapeFftTrace(std::span<float> bins, double hzPerBin,
     }
 }
 
-void SpectrumWidget::shapeFftTraceForMirror(QVector<float>& bins, double spanHz) const
-{
-    if ((m_fftDecombHz <= 0 && m_fftSmoothing <= 0) || bins.size() < 4) {
-        return;
-    }
-    // FFT Smooth is sized in the main trace's pixels; until the main pan has
-    // a width there is no pixel to size it by, so only De-comb runs.
-    const int widthPx = contentWidth();
-    const double hzPerPx = widthPx >= 2
-        ? effectiveBandwidthMhz() * 1.0e6 / static_cast<double>(widthPx)
-        : 0.0;
-    shapeFftTrace(std::span<float>(bins.data(), static_cast<std::size_t>(bins.size())),
-                  spanHz / static_cast<double>(bins.size() - 1), hzPerPx);
-}
-
 const QVector<float>& SpectrumWidget::buildFftDisplayTrace(const QVector<float>& bins,
                                                            int targetPoints,
                                                            int logicalWidthPx) const

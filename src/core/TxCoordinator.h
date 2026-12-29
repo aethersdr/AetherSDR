@@ -27,9 +27,9 @@ class TxCoordinator final {
 public:
     enum class Activity : unsigned {
         Mox = 1, Tune = 2, Atu = 4, CwKey = 8, CwPtt = 16, Cwx = 32,
-        VoiceKeyer = 64, Navtex = 128
+        VoiceKeyer = 64, Navtex = 128, Rtty = 256
     };
-    static constexpr unsigned kAllActivities = 255;
+    static constexpr unsigned kAllActivities = 511;
     class Operation;
     class Context;
     class Request;
@@ -113,7 +113,7 @@ public:
         // predicate cannot authorize a command or extend the operation.
         [[nodiscard]] Operation withKeyingPermit(std::function<bool()> permit) const;
         // For a backend's already accepted MOX latch only, never initial
-        // queued-command admission or audio. Compatible MOX/CW-PTT holds
+        // queued-command admission or audio. Compatible MOX/CW-PTT/RTTY holds
         // sustain the latch; the last live producer disappearing clears it.
         [[nodiscard]] Operation heldKeying() const;
         // Separate sustain for an admitted CW carrier or its backend-owned

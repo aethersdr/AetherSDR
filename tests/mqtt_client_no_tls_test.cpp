@@ -5,6 +5,8 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QSignalSpy>
+#include <QTest>
+#include <QTimer>
 
 #include <cstdio>
 #include <thread>
@@ -22,6 +24,7 @@ int destroyed = 0;
 int credentials = 0;
 int attempts = 0;
 int failures = 0;
+int connectResult = MOSQ_ERR_SUCCESS;
 
 void expect(bool condition, const char* label)
 {
@@ -64,7 +67,7 @@ int mosquitto_username_pw_set(mosquitto*, const char*, const char* password)
 int mosquitto_connect_async(mosquitto*, const char*, int, int)
 {
     ++attempts;
-    return MOSQ_ERR_SUCCESS;
+    return connectResult;
 }
 
 void mosquitto_disconnect_callback_set(mosquitto*, LIBMOSQ_CB_disconnect) {}
@@ -137,6 +140,29 @@ int main(int argc, char** argv)
     QCoreApplication::sendPostedEvents(&client, QEvent::MetaCall);
     expect(!client.isConnected() && connected.count() == 1 && messages.isEmpty(),
            "Off retires queued connection and message callbacks");
+
+    connectResult = MOSQ_ERR_EAI;
+    auto* reconnect = client.findChild<QTimer*>(QStringLiteral("reconnectTimer"));
+    expect(reconnect != nullptr, "the reconnect timer is reachable by name");
+    for (int failed = 1; reconnect && failed <= 40; ++failed) {
+        client.connectToBroker(host, 1883, user, password);
+        // 5, 10, 20, 40 s, then 60 s for every later failure.
+        const int wanted = failed <= 4 ? 5000 << (failed - 1) : 60000;
+        if (!reconnect->isActive() || reconnect->interval() != wanted) {
+            std::fprintf(stderr, "failed connect %d: reconnect in %d ms (active %d), wanted %d ms\n",
+                         failed, reconnect->interval(), int(reconnect->isActive()), wanted);
+            expect(false, "repeated connect failures back off to a 60 s reconnect wait");
+            break;
+        }
+        const int before = attempts;
+        QTest::qWait(20);
+        if (attempts != before) {
+            std::fprintf(stderr, "retried at once after %d failed connects\n", failed);
+            expect(false, "repeated connect failures keep the reconnect delay");
+            break;
+        }
+    }
+    client.disconnect();
 
     return failures == 0 ? 0 : 1;
 }

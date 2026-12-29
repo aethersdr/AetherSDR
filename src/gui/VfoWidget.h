@@ -360,6 +360,7 @@ Q_SIGNALS:
 #ifdef HAVE_RADE
     void radeActivated(bool on, int sliceId);
 #endif
+    void cquamToggled(bool on, int sliceId);
     void recordToggled(bool on);
     void playToggled(bool on);
     void aetherDspRequested();     // user clicked the ADSP button on the DSP tab
@@ -635,6 +636,10 @@ private:
     void syncTabStackHeightToCurrentPage();
     void relayoutToCurrentContent();
     QPushButton* m_sqlBtn{nullptr};
+    QPushButton* m_cquamBtn{nullptr};
+    QLabel*      m_cquamStatusLabel{nullptr};
+    void updateCquamBadge();
+    void refreshCquamAvailability();
     QPointer<RxApplet> m_rxApplet;       // mirrored only while this VFO's slice is active
     QLabel*      m_sqlValueLbl{nullptr}; // captured during buildUI() for syncSqlVisuals
     // Apply the current SqlMode from m_rxApplet to the VfoWidget's SQL

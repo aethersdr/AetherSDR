@@ -6,6 +6,9 @@
 #include <QRegularExpression>
 #include <QStringView>
 
+#include <limits>
+#include <utility>
+
 namespace AetherSDR {
 
 namespace {
@@ -43,7 +46,9 @@ TgxlConnection::TgxlConnection(QObject* parent)
     m_reconnectTimer.setInterval(5000);
     connect(&m_reconnectTimer, &QTimer::timeout, this, [this]() {
         if (!m_connected && !m_authBlocked && !m_lastHost.isEmpty() && reconnectAllowed()) {
-            if (m_lastAutomatic) {
+            if (isRestartExpected() && !m_restartAlternateHost.isEmpty()) {
+                tryAlternateTgxl(m_restartAlternateHost, m_restartAlternatePort);
+            } else if (m_lastAutomatic) {
                 autoConnectToTgxl(m_lastHost, m_lastPort);
             } else {
                 connectToTgxl(m_lastHost, m_lastPort);
@@ -104,7 +109,24 @@ void TgxlConnection::setAuthCodeForAttempt(quint64 attempt, const QString& code,
 
 bool TgxlConnection::reconnectAllowed() const
 {
-    return m_autoReconnect && PeripheralSettings::autoConnect(QStringLiteral("tgxl"));
+    return isRestartExpected()
+        || (m_autoReconnect && PeripheralSettings::autoConnect(QStringLiteral("tgxl")));
+}
+
+void TgxlConnection::expectRestart()
+{
+    constexpr int kRestartWindowMs = 90000;
+    m_restartExpected.setRemainingTime(kRestartWindowMs);
+    m_restartHost = m_lastHost;
+    m_restartPort = m_lastPort;
+    m_restartAlternateHost = m_alternateAttempt ? m_attemptHost : QString();
+    m_restartAlternatePort = m_attemptPort;
+}
+
+bool TgxlConnection::isRestartExpected() const
+{
+    return !m_restartExpected.hasExpired() && m_restartHost == m_lastHost
+        && m_restartPort == m_lastPort;
 }
 
 void TgxlConnection::connectToTgxl(const QString& host, quint16 port)
@@ -220,10 +242,13 @@ void TgxlConnection::beginAttempt()
     m_pollInFlight = false;
     m_connected = false;
     m_threeWay.reset();
+    forgetKeying();
     m_infoSeq.reset();
     m_gotVersion = false;
     m_version.clear();
     m_readBuf.clear();
+    failConfigRequests(); // before their sequence numbers are used again
+    m_configSequences.clear();
     m_seq = 0;
 }
 
@@ -231,6 +256,7 @@ void TgxlConnection::disconnect()
 {
     const bool wasConnected = m_connected;
     m_deliberateDisconnect = true;
+    cancelRestart();
     m_reconnectTimer.stop();
     m_authTimer.stop();
     m_authPending = false;
@@ -248,8 +274,10 @@ void TgxlConnection::disconnect()
     m_pollInFlight = false;
     m_connected = false;
     m_threeWay.reset();
+    forgetKeying();
     m_infoSeq.reset();
     m_socket.disconnectFromHost();
+    failConfigRequests();
     if (wasConnected) {
         emit disconnected();
     }
@@ -285,7 +313,9 @@ void TgxlConnection::onDisconnected()
     const bool lostConnection = wasConnected && !m_deliberateDisconnect;
     m_connected = false;
     m_threeWay.reset();
+    forgetKeying();
     m_infoSeq.reset();
+    failConfigRequests();
     if (wasConnected) {
         emit disconnected();
     }
@@ -429,6 +459,9 @@ void TgxlConnection::processLine(const QString& line)
             QString body = line.mid(pipe2 + 1).trimmed();
             bool seqOk = false;
             const quint32 seq = line.mid(1, pipe1 - 1).toUInt(&seqOk);
+            if (seqOk && takeConfigReply(seq, code, body)) {
+                return;
+            }
             const bool infoBody = body.startsWith(QLatin1String("info "));
             const bool infoBySeq = m_infoSeq && seqOk && seq == *m_infoSeq
                 && !body.startsWith(QLatin1String("antenna "));
@@ -484,6 +517,7 @@ void TgxlConnection::processLine(const QString& line)
                     if (!kvs.isEmpty()) {
                         m_pollInFlight = false;   // reply landed
                         applyPollRateFor(kvs);
+                        noteTuning(kvs);
                         emit statusUpdated(kvs);
                     }
                 }
@@ -514,10 +548,12 @@ void TgxlConnection::processLine(const QString& line)
         const auto kvs = parseKvs(kvString);
 
         if (object == "state") {
+            noteTuning(kvs);
             emit stateUpdated(kvs);
         } else if (object == "status") {
             m_pollInFlight = false;   // reply landed
-                    applyPollRateFor(kvs);
+            applyPollRateFor(kvs);
+            noteTuning(kvs);
             emit statusUpdated(kvs);
         }
         return;
@@ -532,6 +568,7 @@ void TgxlConnection::finishHandshake()
     sendCommand("antenna read");  // 3-way custom antenna names (v1.2.41+)
     sendCommand("status");
     m_connected = true;
+    cancelRestart(); // it is back
     m_pollTimer.start();
     emit connected();
 }
@@ -580,8 +617,51 @@ void TgxlConnection::failAuthentication(const QString& reason, bool blockReconne
 void TgxlConnection::applyPollRateFor(const QMap<QString, QString>& kvs)
 {
     if (!kvs.contains("pttA") && !kvs.contains("pttB")) return;
-    const bool tx = kvs.value("pttA").toInt() != 0 || kvs.value("pttB").toInt() != 0;
-    setTransmitting(tx);
+    // A port left out keeps what it last reported.
+    const auto note = [&kvs](const char* key, std::optional<bool>& ptt) {
+        const auto it = kvs.constFind(QLatin1String(key));
+        if (it == kvs.cend()) {
+            return;
+        }
+        bool ok = false;
+        const int value = it->toInt(&ok);
+        ptt = ok ? std::optional<bool>(value != 0) : std::nullopt;
+    };
+    note("pttA", m_pttA);
+    note("pttB", m_pttB);
+    setTransmitting(m_pttA.value_or(false) || m_pttB.value_or(false));
+}
+
+void TgxlConnection::noteTuning(const QMap<QString, QString>& kvs)
+{
+    const auto it = kvs.constFind(QStringLiteral("tuning"));
+    if (it == kvs.cend()) {
+        return;
+    }
+    if (*it == QLatin1String("0") || *it == QLatin1String("1")) {
+        m_tuning = *it == QLatin1String("1");
+    } else {
+        m_tuning.reset();
+    }
+}
+
+void TgxlConnection::forgetKeying()
+{
+    m_pttA.reset();
+    m_pttB.reset();
+    m_tuning.reset();
+}
+
+std::optional<bool> TgxlConnection::isKeyed() const
+{
+    if (m_transmitting || m_tuning.value_or(false)) {
+        return true;
+    }
+    const bool onePort = m_threeWay.value_or(false);
+    if (!m_pttA || (!onePort && !m_pttB) || !m_tuning) {
+        return std::nullopt;
+    }
+    return false;
 }
 
 void TgxlConnection::setTransmitting(bool tx)
@@ -610,6 +690,85 @@ quint32 TgxlConnection::sendCommand(const QString& cmd)
     }
     qCDebug(lcTuner) << "TgxlConnection: sent" << line.trimmed();
     return seq;
+}
+
+void TgxlConnection::requestConfig(const QString& command, bool list,
+                                   QObject* context, ConfigReply reply, int lineCount)
+{
+    // One command per line: a line break in a value would start another.
+    const bool valid = !command.contains(QLatin1Char('\n')) && !command.contains(QLatin1Char('\r'));
+    if (!valid || !m_connected) {
+        const QPointer<QObject> guard(context);
+        QTimer::singleShot(0, this, [guard, reply = std::move(reply)]() {
+            if (guard) {
+                reply(kConfigNoReply, {});
+            }
+        });
+        return;
+    }
+    const quint32 seq = ++m_seq;
+    const quint64 id = ++m_nextConfigRequestId;
+    m_configSequences.insert(seq);
+    m_configRequests.insert(seq, ConfigRequest{id, list, lineCount, {}, context, std::move(reply)});
+    const QByteArray line = QStringLiteral("C%1|%2\n").arg(seq).arg(command).toUtf8();
+    if (m_commandWriter) {
+        m_commandWriter(line);
+    } else {
+        m_socket.write(line);
+    }
+    // Values stay out of the log: `setup` carries the remote access code.
+    qCDebug(lcTuner) << "TgxlConnection: sent configuration request"
+                     << command.section(QLatin1Char(' '), 0, 1);
+    constexpr int kConfigReplyTimeoutMs = 4000;
+    QTimer::singleShot(kConfigReplyTimeoutMs, this, [this, seq, id]() {
+        const auto it = m_configRequests.constFind(seq);
+        if (it != m_configRequests.cend() && it->id == id) {
+            qCWarning(lcTuner) << "TgxlConnection: no reply to a configuration request";
+            finishConfigRequest(seq, kConfigNoReply);
+        }
+    });
+}
+
+bool TgxlConnection::takeConfigReply(quint32 seq, QStringView code, const QString& body)
+{
+    const auto it = m_configRequests.find(seq);
+    if (it == m_configRequests.end()) {
+        return m_configSequences.contains(seq); // late: nobody is waiting for it
+    }
+    // Zero means success, so a status that cannot be read must not become zero.
+    bool ok = false;
+    const uint status = code.toUInt(&ok, 16);
+    int result = ok && status <= uint(std::numeric_limits<int>::max())
+        ? int(status) : kConfigBadReply;
+    constexpr qsizetype kMaxConfigLines = 256; // a list that never ends is not a list
+    if (result == 0 && !body.isEmpty() && it->lines.size() >= kMaxConfigLines) {
+        result = kConfigBadReply;
+    }
+    if (result == 0 && !body.isEmpty()) {
+        it->lines.append(body);
+    }
+    if (result != 0 || body.isEmpty() || (!it->list && it->lines.size() >= it->lineCount)) {
+        finishConfigRequest(seq, result);
+    }
+    return true;
+}
+
+void TgxlConnection::finishConfigRequest(quint32 seq, int code)
+{
+    const ConfigRequest request = m_configRequests.take(seq);
+    if (request.context && request.reply) {
+        request.reply(code, request.lines);
+    }
+}
+
+void TgxlConnection::failConfigRequests()
+{
+    const QList<quint32> sequences = m_configRequests.keys();
+    for (const quint32 seq : sequences) {
+        if (m_configRequests.contains(seq)) {
+            finishConfigRequest(seq, kConfigNoReply);
+        }
+    }
 }
 
 void TgxlConnection::adjustRelay(int relay, int direction)

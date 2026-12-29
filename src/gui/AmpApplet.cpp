@@ -1,5 +1,6 @@
 #include "AmpApplet.h"
 #include "PeripheralConnectionSource.h"
+#include "containers/ContainerTitleBar.h"
 #include "HGauge.h"
 #include "AccessoryPanelWidgets.h"
 #include "GuardedSlider.h"
@@ -421,24 +422,29 @@ void AmpApplet::buildUI()
     m_vddLabel = new QLabel(this);
     m_vddLabel->setObjectName(QStringLiteral("ampDrainVoltage"));
     updateVoltsLabel();
-    m_sourceLabel = new QLabel("● OFFLINE", this);
-    m_sourceLabel->setObjectName(QStringLiteral("ampConnectionSource"));
-    m_sourceLabel->setAccessibleName(tr("PGXL OFFLINE"));
-    m_sourceLabel->setAccessibleDescription(tr("No PGXL connection is available."));
-    for (QLabel* readout : {m_vacLabel, m_vddLabel, m_sourceLabel}) {
+    for (QLabel* readout : {m_vacLabel, m_vddLabel}) {
         readout->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     }
 
-    // Readouts are one row in the expanded panel and stacked in the rail.
-    // The connection indicator has its own bottom-right row, like TGXL.
+    // Two columns in both presentations, temperatures then voltages:
+    //
+    //   PA 106.8 F   Vac 121 V
+    //   HL 89.8 F    Vdd 51.9 V
+    //
+    // A grid column is as wide as its widest cell, and every readout keeps
+    // one length, so Vac and Vdd always start at the same x whatever the
+    // temperatures read.
     m_telemetryBox = new QWidget;
     m_telemetryBox->setObjectName(QStringLiteral("ampTelemetryBox"));
     m_telemetryGrid = new QGridLayout(m_telemetryBox);
     m_telemetryGrid->setContentsMargins(0, 0, 0, 0);
     m_telemetryGrid->setVerticalSpacing(0);
     m_telemetryBox->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    // The readings are placed by placeReadings(), which runs from
-    // applyDensityAtScale() once the presentation is known.
+    m_telemetryGrid->addWidget(m_tempBtn, 0, 0);
+    m_telemetryGrid->addWidget(m_vacLabel, 0, 1);
+    m_telemetryGrid->addWidget(m_hlTempBtn, 1, 0);
+    m_telemetryGrid->addWidget(m_vddLabel, 1, 1);
+    m_telemetryGrid->setColumnStretch(2, 1);
 
     auto* btnRow = new QHBoxLayout;
     btnRow->setContentsMargins(0, 0, 0, 0);
@@ -508,8 +514,8 @@ void AmpApplet::buildUI()
     m_controlsGap = new QSpacerItem(0, kBottomGap, QSizePolicy::Minimum, QSizePolicy::Fixed);
     vbox->addSpacerItem(m_controlsGap);
     vbox->addLayout(btnRow);
-    // Docked, the readings sit midway between the controls and the connection
-    // indicator: this pad matches the one below them. See applyDensityAtScale.
+    // Docked, the readings sit midway between the controls and the bottom
+    // edge: this pad matches the one below them. See applyDensityAtScale.
     m_readingsGap = new QSpacerItem(0, kBottomGap, QSizePolicy::Minimum, QSizePolicy::Fixed);
     vbox->addSpacerItem(m_readingsGap);
     vbox->addWidget(m_telemetryBox);
@@ -520,9 +526,6 @@ void AmpApplet::buildUI()
     m_bottomStretch = new QSpacerItem(0, kBottomGap,
                                       QSizePolicy::Minimum, QSizePolicy::Fixed);
     vbox->addSpacerItem(m_bottomStretch);
-    // Floating, the indicator is the column's last row. Docked, placeReadings()
-    // moves it onto the Vdd/Vac line.
-    vbox->addWidget(m_sourceLabel, 0, Qt::AlignRight);
 
     outer->addWidget(body);
 
@@ -558,49 +561,6 @@ void AmpApplet::buildUI()
 
     applyDensityAtScale(1.0);
     updatePortRows();
-}
-
-void AmpApplet::placeReadings()
-{
-    // Two columns in both presentations, temperatures then voltages:
-    //
-    //   PA 106.8 F   Vac 121 V
-    //   HL 89.8 F    Vdd 51.9 V          ● DIRECT   (docked)
-    //
-    // A grid column is as wide as its widest cell, and every readout keeps
-    // one length, so Vac and Vdd always start at the same x whatever the
-    // temperatures read. Docked, the indicator ends the second row; floating,
-    // it keeps its own line at the bottom of the column. Same widgets either
-    // way; only the indicator's place changes.
-    // Density passes, including calibration, call this far more often than
-    // the presentation changes.
-    if (m_readingsPlacedFloating == (m_floating ? 1 : 0)) {
-        return;
-    }
-    m_readingsPlacedFloating = m_floating ? 1 : 0;
-    for (QWidget* cell : std::initializer_list<QWidget*>{m_tempBtn, m_hlTempBtn,
-                                                          m_vacLabel, m_vddLabel}) {
-        m_telemetryGrid->removeWidget(cell);
-    }
-    m_telemetryGrid->removeWidget(m_sourceLabel);
-    m_vbox->removeWidget(m_sourceLabel);
-    for (int column = 0; column < 4; ++column) {
-        m_telemetryGrid->setColumnStretch(column, 0);
-    }
-
-    m_telemetryGrid->addWidget(m_tempBtn, 0, 0);
-    m_telemetryGrid->addWidget(m_vacLabel, 0, 1);
-    m_telemetryGrid->addWidget(m_hlTempBtn, 1, 0);
-    m_telemetryGrid->addWidget(m_vddLabel, 1, 1);
-    m_telemetryGrid->setColumnStretch(2, 1);
-    if (m_floating) {
-        m_vbox->addWidget(m_sourceLabel, 0, Qt::AlignRight);
-    } else {
-        // Centred like the readouts, at Vdd's height; see
-        // applyTelemetryStyles().
-        m_telemetryGrid->addWidget(m_sourceLabel, 1, 3, Qt::AlignRight | Qt::AlignVCenter);
-    }
-    m_sourceLabel->show();
 }
 
 void AmpApplet::buildExpandedUI()
@@ -769,8 +729,8 @@ void AmpApplet::applyDensityAtScale(qreal scale)
     const qreal s = scale;
     auto px = [s](int base) { return qMax(1, qRound(base * s)); };
 
-    // The stretch owns the gap below controls; leave a small frame inset
-    // below the indicator in the expanded panel.
+    // The stretch owns the gap below controls; leave a small frame inset at
+    // the bottom of the expanded panel.
     m_vbox->setContentsMargins(f ? px(12) : 4, f ? px(10) : 2,
                                f ? px(12) : 4, f ? px(8) : 2);
     m_vbox->setSpacing(f ? px(8) : 2);
@@ -797,7 +757,6 @@ void AmpApplet::applyDensityAtScale(qreal scale)
     m_portB->setScale(f ? s : 1.0);
 
     applyMeffaControls();
-    placeReadings();
     m_telemetryGrid->setHorizontalSpacing(px(10));
     applyTelemetryStyles(s);
     applyAlertStyle();
@@ -972,20 +931,6 @@ void AmpApplet::applyTelemetryStyles(qreal scale)
             "QLabel { color: %1; font-family: monospace; font-size: %2px; }")
             .arg(tone).arg(bodyPx));
     }
-
-    theme.applyStyleSheet(m_sourceLabel, QStringLiteral(
-        "QLabel { color: {{%1}}; font-size: %2px; }")
-        .arg(PeripheralConnectionSource::colorToken(
-            m_directConnected ? PeripheralConnectionSource::Source::Direct
-            : hasRadioRelay() ? PeripheralConnectionSource::Source::Radio
-                              : PeripheralConnectionSource::Source::Offline))
-        .arg(f ? px(11) : 9));
-
-    // Docked, the indicator shares a row with Vdd, both centred. Its smaller
-    // face makes its label a pixel shorter, and centring a box one pixel
-    // shorter needs half a pixel, which widget geometry rounds away. The same
-    // height centres both identically.
-    m_sourceLabel->setMinimumHeight(f ? 0 : m_vddLabel->sizeHint().height());
 
     theme.applyStyleSheet(m_fanCombo, QStringLiteral(
         "QComboBox { background: {{color.background.2}}; border: 1px solid {{color.background.2}}; "
@@ -1744,18 +1689,32 @@ void AmpApplet::updateSourceIndicator()
     using PeripheralConnectionSource::Source;
     const Source source = m_directConnected ? Source::Direct
         : hasRadioRelay() ? Source::Radio : Source::Offline;
-    const auto text = PeripheralConnectionSource::describe(source, QStringLiteral("PGXL"));
-    m_sourceLabel->setText(text.indicator);
-    m_sourceLabel->setAccessibleName(text.accessibleName);
-    QString description = text.description;
-    if (!m_directFailureReason.isEmpty()) {
-        description += QStringLiteral(" ") + m_directFailureReason;
+    auto text = PeripheralConnectionSource::describe(source, QStringLiteral("PGXL"));
+    if (m_statusLight) {
+        if (!m_directFailureReason.isEmpty()) {
+            text.description += QStringLiteral(" ") + m_directFailureReason;
+        }
+        // The applet stays up after the radio disconnects; that alone is no
+        // alarm, so the red light then holds steady.
+        m_statusLight->setSource(source, text, m_radioConnected);
     }
-    m_sourceLabel->setAccessibleDescription(description);
-    m_sourceLabel->setToolTip(m_directFailureReason);
     // contentScale(), not m_appliedScale: a connection state change can arrive
     // before the next resize event updates the cached scale.
     applyTelemetryStyles(contentScale());
+}
+
+void AmpApplet::setStatusLight(ContainerStatusLight* light)
+{
+    m_statusLight = light;
+    updateSourceIndicator();
+}
+
+void AmpApplet::noteLinkActivity(bool direct)
+{
+    if (m_statusLight && (direct ? m_directConnected
+                                 : !m_directConnected && hasRadioRelay())) {
+        m_statusLight->pulse();
+    }
 }
 
 void AmpApplet::setDirectFailureReason(const QString& reason)

@@ -9,6 +9,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "MainWindow.h"
+#include "models/CquamModel.h"
 #include <utility>
 #include "core/AppActivity.h"
 #include "core/backends/AutoRfGainControl.h"
@@ -36,6 +37,7 @@
 #include "ClientDisconnectDialog.h"
 #include "ConnectedStationsDialog.h"
 #include "TitleBar.h"
+#include "containers/ContainerTitleBar.h"
 #include "UpdatesWindow.h"
 #include "core/BundledRuntime.h"
 #include "core/UpdateController.h"
@@ -52,7 +54,6 @@
 #include "PanadapterStack.h"
 #include "PanSliceTitle.h"
 #include "gui/MiniPanApplet.h"
-#include "gui/MiniPanScope.h"
 #include "gui/MiniPanReslice.h"
 #include "PanLayoutDialog.h"
 #include "PanLayoutShrinkPolicy.h"
@@ -122,6 +123,7 @@
 #include "TciApplet.h"
 #include "DaxIqApplet.h"
 #include "AntennaGeniusApplet.h"
+#include "AntennaGeniusSetupDialog.h"
 #include "ShackSwitchApplet.h"
 #include "RadioSetupDialog.h"
 #include "MicInputLevelController.h"
@@ -921,25 +923,11 @@ void MainWindow::endWanReconnect(const QString& reason)
 // The mute holds while ANY owner wants it: the QSO recorder, the PUDU monitor
 // and a voice keyer preview are independent and can overlap, and the one that
 // finishes first must not unmute under the others.
-//
-// Flex mutes by dropping PanadapterStream::pcmFrameReady; a seam backend has no
-// such connection, so m_rxMutedForPlayback is what its relay consults. The
-// reconnect is skipped for a backend that supplies its own seam audio (the
-// demo, RFC #4288 Route A): it never had this connection, and Qt permits
-// duplicates, so re-adding it would stack another copy of the feed
-// wirePanStreamRxAudioSinks() deliberately skips.
 void MainWindow::setRxPlaybackMute(const QString& owner, bool mute)
 {
     const RxPlaybackMuteOwners::Edge edge = m_rxPlaybackMuters.set(owner, mute);
-    if (edge == RxPlaybackMuteOwners::Edge::None)
-        return;
-    m_rxMutedForPlayback = m_rxPlaybackMuters.muted();
-    if (edge == RxPlaybackMuteOwners::Edge::Mute) {
-        disconnect(m_radioModel.panStream(), &PanadapterStream::pcmFrameReady,
-                   m_audio, &AudioEngine::feedPcmFrame);
-    } else if (!backendFeedsEngineDirectly()) {
-        connect(m_radioModel.panStream(), &PanadapterStream::pcmFrameReady,
-                m_audio, &AudioEngine::feedPcmFrame, Qt::UniqueConnection);
+    if (edge != RxPlaybackMuteOwners::Edge::None && m_audio) {
+        m_audio->setSpeakerPlaybackMuted(m_rxPlaybackMuters.muted());
     }
 }
 
@@ -1227,6 +1215,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     m_audioThread->setObjectName("AudioEngine");
     m_audio = new AudioEngine;  // no parent — will be moved to thread
+    wireCquam();   // before anything that can reach m_cquam
     m_audio->setRxBoost(
         AppSettings::instance().value("AudioBoost", "False").toString() == "True");
     m_audio->setRxOutputTrimDb(
@@ -1272,15 +1261,8 @@ MainWindow::MainWindow(QWidget* parent)
         setRxPlaybackMute(QStringLiteral("qso-recorder"), mute);
     });
 
-    // A backend that demodulates in-process (HL2, the sim) feeds the recorder
-    // over the seam and never uses `remote_audio_rx`, so the PC Audio guard
-    // below must not apply to it. Read live rather than cached — the sim in
-    // particular does NOT lock PC Audio on (it neither host-modulates nor
-    // transmits), so this is load-bearing, not belt-and-braces. See
-    // QsoRecordStartPolicy.h.
-    m_qsoRecorder->setBackendOwnsRxAudioProvider([this]() {
-        auto* backend = m_radioModel.backend();
-        return backend && backend->ownsRxAudio();
+    m_qsoRecorder->setCanRecordWithoutPcAudioProvider([this]() {
+        return m_radioModel.canRecordWithoutPcAudio();
     });
     // Radio-Side recording needs a radio-side recorder to reach; where there is
     // none, this recorder records instead (recordsOnClient(),
@@ -1362,6 +1344,7 @@ MainWindow::MainWindow(QWidget* parent)
     m_outputRouter->addFollower(m_finalMonitor);
     m_outputRouter->addFollower(m_qsoRecorder);
     wireLocalVoiceKeyer();
+    wireRttyTransmit();
 
     // Wire the Quindar tone coordinator (#2262).  TransmitModel needs
     // the DSP module (to drive intro/outro phases) and a TX-mode
@@ -1574,22 +1557,9 @@ MainWindow::MainWindow(QWidget* parent)
 
     // Display overlay connections are now per-pan in wirePanadapter().
 
-    // ── Panadapter stream → audio engine ──────────────────────────────────
-    // All VITA-49 traffic arrives on the single client udpport socket owned by
-    // PanadapterStream, which strips IF-Data headers and emits pcmFrameReady().
-    // The QAudioSink feed is wired in one helper so a Flex-backend swap can
-    // rebind it (the stream is destroyed/rebuilt on a family change;
-    // pcmFrameReady carries Flex RX audio itself, so a missed rebind is
-    // silence rather than a degraded feature).
-    wirePanStreamRxAudioSinks();
-    // The taps that listen alongside the speaker — QSO recorder RX, CW and RTTY
-    // — ride RadioModel's normalized bus instead, so they are wired ONCE here
-    // and are never part of the rebind. RadioModel outlives the swap.
+    // The model's demodulator bus outlives backend swaps. Only the
+    // backend-specific bindings need to be re-established.
     wireRxDemodAudioSinks();
-    // Wire the backend-owned seam signals (RX audio + spectrum, used by the sim
-    // backend; Flex never emits them). Re-run on backendRebuilt(), the same
-    // signal that rebinds the PanadapterStream sinks: a backend swap (RFC #4288)
-    // needs both rewirings, so they share one signal.
     wireBackendSeam(m_radioModel.backend());
     connect(&m_radioModel, &RadioModel::backendRebuilt, this,
             [this] {
@@ -2141,12 +2111,40 @@ MainWindow::MainWindow(QWidget* parent)
     m_appletPanel->agApplet()->setModel(&m_antennaGenius);
     m_appletPanel->ssApplet()->setModel(&m_antennaGenius);
 
+    // The View menu's Blink Status Indicator governs this light too.
+    ContainerStatusLight* const agLight = m_appletPanel->agStatusLight();
+    agLight->setBlinkEnabled(AppSettings::instance()
+        .value("HeartbeatBlinkEnabled", "True").toString() == "True");
+    connect(m_titleBar, &TitleBar::blinkEnabledChanged,
+            agLight, &ContainerStatusLight::setBlinkEnabled);
+
+    // Gear in the AG applet's title bar: the same window as Radio Setup's AG Setup….
+    QPushButton* const agSettings = m_appletPanel->agSettingsButton();
+    connect(agSettings, &QPushButton::clicked, this, [this]() {
+        AntennaGeniusSetupDialog::open(&m_antennaGenius, this);
+    });
+    const auto updateAgSettings = [this, agSettings]() {
+        AntennaGeniusSetupDialog::updateOpener(agSettings, m_antennaGenius.isConnected()
+            && !AntennaGeniusModel::isShackSwitch(m_antennaGenius.connectedDevice()));
+    };
+    connect(&m_antennaGenius, &AntennaGeniusModel::connected, this, updateAgSettings);
+    connect(&m_antennaGenius, &AntennaGeniusModel::disconnected, this, updateAgSettings);
+    updateAgSettings();
+
+    const auto showSwitchApplet = [this](const std::optional<AgDeviceInfo>& device) {
+        if (device) {
+            const bool isSS = AntennaGeniusModel::isShackSwitch(*device);
+            m_appletPanel->setShackSwitchVisible(isSS);
+            m_appletPanel->setAgVisible(!isSS);
+        }
+    };
+    connect(&m_antennaGenius, &AntennaGeniusModel::deviceLost, this, [this, showSwitchApplet]() {
+        showSwitchApplet(m_antennaGenius.appletDevice());
+    });
     connect(&m_antennaGenius, &AntennaGeniusModel::deviceDiscovered,
-            this, [this](const AgDeviceInfo& info) {
-        const bool isSS = AntennaGeniusModel::isShackSwitch(info);
-        m_appletPanel->setShackSwitchVisible(isSS);
-        m_appletPanel->setAgVisible(!isSS);
-        if (isSS) {
+            this, [this, showSwitchApplet](const AgDeviceInfo& info) {
+        showSwitchApplet(m_antennaGenius.appletDevice(info));
+        if (AntennaGeniusModel::isShackSwitch(info)) {
             // Clear saved AG IP so ShackSwitch never auto-connects via the AG path again
             AppSettings::instance().setValue("AG_ManualIp", QString());
         }
@@ -2755,6 +2753,7 @@ MainWindow::~MainWindow()
         m_cwxLocalKeyer.reset();
     }
 
+    m_cquam->deactivate();
 #ifdef HAVE_RADE
     if (m_radeSliceId >= 0)
         deactivateRADE();
@@ -3723,6 +3722,8 @@ void MainWindow::wireRadioSetupDialogSignals(RadioSetupDialog* dlg, const QStrin
             this, [this] { openRaiseInputLevel(); });
     connect(dlg, &RadioSetupDialog::soundSettingsRequested,
             this, &MainWindow::openSystemSoundSettings);
+    connect(dlg, &RadioSetupDialog::powerGeniusSetupRequested,
+            this, &MainWindow::openPowerGeniusSetup);
     if (m_micInputLevel) {
         dlg->setInputLevelSource({m_micInputLevel->supported(),
                                   [this] { return m_micInputLevel->currentLevelText(); },
@@ -4655,6 +4656,9 @@ void MainWindow::closeEvent(QCloseEvent* event)
     }
 
     m_discovery.stopListening();
+
+    // Before the socket closes, so C-QUAM's audio_mute restore reaches the radio.
+    m_cquam->deactivate();
 
 #ifdef HAVE_RADE
     // Deactivate RADE before disconnecting so the mute-restore command
@@ -7863,25 +7867,16 @@ void MainWindow::wireBackendSeam(IRadioBackend* backend)
 {
     if (!backend)
         return;
-    // Connections to a PRIOR backend are already gone — Qt drops a connection when
-    // either endpoint is destroyed, and RadioModel destroys the old backend before
-    // building the new one (teardownBackend/setupBackend on a family switch).
-    //
-    // We still disconnect explicitly before each connect below, so this helper is
-    // idempotent even if called twice for the SAME live backend. That matters
-    // because doubling audioFrameReady → feedAudioData makes the engine consume at
-    // double rate — the audible scratchy buzz this branch already had to fix once —
-    // and Qt::UniqueConnection cannot protect the lambda connects at all.
+    // One device feed. Demo uses its direct connection. A backend with a
+    // dedicated playback queue replaces the model relay, preserving the
+    // model's separate pre-mute recorder and decoder taps.
     disconnect(backend, &IRadioBackend::audioFrameReady, m_audio, nullptr);
-
-    // Sim only: the sim delivers RX audio over the seam (24 kHz stereo
-    // float32). Other in-process backends (HL2) already reach the engine via
-    // RadioModel::backendAudioFrameReady (MainWindow_Session.cpp), so wiring
-    // them here too would double-feed the engine. Gate on "backend owns its RX
-    // audio", not on families that happen not to emit the signal.
     if (dynamic_cast<SimBackend*>(backend) != nullptr) {
+        m_relaySpeakerPlayback = false;
         connect(backend, &IRadioBackend::audioFrameReady,
                 m_audio, &AudioEngine::feedPcmFrame);
+    } else {
+        m_relaySpeakerPlayback = !backend->bindSpeakerPlayback(m_audio->speakerPlayback());
     }
 
     wirePureSignalApplet(backend);
@@ -9601,7 +9596,7 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
 }
 
 // Mini-pan applet: a pure view that creates no radio objects. It re-slices the
-// FFT bins of the active slice's pan to a ±5 or ±10 kHz window centred on the
+// FFT bins of the active slice's pan to a ±3, ±5 or ±10 kHz window centred on the
 // slice PASSBAND (MiniPan::passbandCenterOffsetHz). No dedicated pan and no
 // slice (a FLEX pan create auto-creates one); resolution is the main pan's bin
 // width (#4562).
@@ -9622,7 +9617,7 @@ void MainWindow::refreshMiniPanFollow()
     if (!s) {
         applet->setVfoMhz(0.0);
         applet->setPassbandHz(0, 0);
-        applet->scope()->updateSpectrum(QVector<float>{});
+        applet->clearTrace();
         return;
     }
     // Everything here is local: the readout and the passband shading are drawn
@@ -9653,11 +9648,11 @@ void MainWindow::teardownMiniPanFeed()
     disconnect(m_miniPanFreqConn);
     disconnect(m_miniPanFiltConn);
     if (auto* a = miniPanApplet())
-        a->scope()->updateSpectrum(QVector<float>{});
+        a->clearTrace();
 }
 
-// Re-slice one main-pan FFT frame down to the mini-pan's window. The mapping
-// itself lives in MiniPanReslice.h so it can be unit-tested without a radio.
+// Hand one main-pan FFT frame to the mini-pan, which shapes and cuts it with its
+// own settings (MiniPanTrace).
 void MainWindow::feedMiniPanFromPanFrame(const PanadapterModel* pan,
                                          const QVector<float>& bins)
 {
@@ -9669,65 +9664,28 @@ void MainWindow::feedMiniPanFromPanFrame(const PanadapterModel* pan,
     const double panBw = pan->bandwidthMhz();
     if (panBw <= 0.0) return;
 
-    const double span = applet->spanMhz();
-    // Floor for samples outside the pan: the frame's own minimum, so the gap
-    // sits at the bottom of the view instead of inventing a level.
-    const float floorDbm = *std::min_element(bins.cbegin(), bins.cend());
-
-    // Mirror the source pan's display settings so the mini-pan reads as a
-    // magnifier on the main trace rather than a differently-styled second
-    // opinion. Pulled per frame rather than wired signal-by-signal: the values
-    // are plain member reads, the setters are change-gated, and pulling cannot
-    // drift out of sync or miss a control we forgot to connect.
-    //
-    // FFT AVG and FFT FPS need nothing here — both are radio-side pan
-    // properties ("display pan set … average=", requestPanDisplayRates), so
-    // re-slicing this pan's frames already carries them.
-    auto* scope = applet->scope();
-    auto* sw = m_panStack ? m_panStack->spectrum(pan->panId()) : nullptr;
-    if (sw) {
-        // The vertical window is the WIDGET's refLevel/dynamicRange, not the
-        // pan's min_dbm/max_dbm. FFT Floor slides refLevel client-side
-        // (applyNoiseFloorAutoAdjust) and only pushes a damped, thresholded
-        // min_dbm/max_dbm to the radio afterwards — so mirroring the model
-        // tracked the radio's lagging echo instead of the scale the main pan is
-        // actually drawing with, and the floor slider appeared to do nothing
-        // here. refLevel is the top of the display; the range hangs below it.
-        scope->setDbmRange(sw->refLevel() - sw->dynamicRange(), sw->refLevel());
-        scope->setTraceAppearance(sw->fftLineColor(), sw->fftFillColor(),
-                                  sw->fftFillAlpha(), sw->fftLineWidth());
-        scope->setHeatMap(sw->fftHeatMap());
-        scope->setShowGrid(sw->showGrid());
-    } else {
-        // No applet for this pan (it is not in the main stack): fall back to the
-        // radio-reported range, which is the best available answer.
-        scope->setDbmRange(pan->minDbm(), pan->maxDbm());
+    // Until it has settings of its own, the mini-pan starts from this pan's look.
+    MiniPanTrace::Frame frame{pan->panId(), bins, pan->centerMhz(), panBw, pan->minDbm(), pan->maxDbm()};
+    if (auto* sw = m_panStack ? m_panStack->spectrum(pan->panId()) : nullptr) {
+        MiniPanSettings::Display look;
+        look.heatMap = sw->fftHeatMap();
+        look.grid = sw->showGrid();
+        look.lineWidth = sw->fftLineWidth();
+        look.lineColor = sw->fftLineColor();
+        look.fillPercent = qRound(sw->fftFillAlpha() * 100.0f);
+        look.fillColor = sw->fftFillColor();
+        applet->adoptAppearance(look);
+        // The widget's scale, not the model's min/max dBm: FFT Floor slides
+        // refLevel here first, and the radio's range only follows it.
+        frame.minDbm = sw->refLevel() - sw->dynamicRange();
+        frame.maxDbm = sw->refLevel();
     }
 
-    // Centre the window on the PASSBAND centre, not the carrier: on SSB the
-    // carrier sits at the edge of the filter, so a carrier-centred cut spent
-    // half of an already narrow view on the rejected sideband. Re-derived from
-    // the slice here rather than read back off the applet, so the trace is cut
-    // from this frame's actual filter state; MiniPanScope places the hairline
+    // Centre on the PASSBAND, not the carrier. MiniPanScope places the hairline
     // and the passband wash with the same helper.
-    const double centerMhz =
-        s->frequency()
+    applet->feedFrame(frame, s->frequency()
         + AetherSDR::MiniPan::passbandCenterOffsetHz(s->filterLow(),
-                                                     s->filterHigh()) / 1.0e6;
-
-    // FFT Smooth and De-comb, shaped on the whole frame exactly as the main
-    // trace is, so the magnifier shows the same trace the main pan draws.
-    QVector<float> shaped = bins;
-    if (sw) {
-        sw->shapeFftTraceForMirror(shaped, panBw * 1.0e6);
-    }
-
-    scope->updateSpectrum(
-        AetherSDR::MiniPan::resliceWindow(
-            shaped,
-            pan->centerMhz() - panBw / 2.0, panBw,
-            centerMhz - span / 2.0, span,
-            AetherSDR::MiniPan::kResliceOutputBins, floorDbm));
+                                                     s->filterHigh()) / 1.0e6);
 }
 
 void MainWindow::updateFilterLimitsForMode(const QString& mode)

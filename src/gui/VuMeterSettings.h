@@ -19,6 +19,8 @@ struct Snapshot {
     bool peakHoldEnabled{false};
     QString peakDecayRate{QStringLiteral("Medium")};
     QString faceTheme{kAetherTheme};
+    bool multiScale{false};
+    bool allNeedles{false};     // multi-scale: a needle per scale, not one
 };
 
 // Version 1 temporarily combined the standard and cross-needle meters. Keep
@@ -30,6 +32,7 @@ struct LegacyCrossNeedle {
     QString faceTheme;
 };
 
+// Saved by index: add new items at the end.
 const QStringList& txMeterItems();
 const QStringList& rxMeterItems();
 const QStringList& decayItems();

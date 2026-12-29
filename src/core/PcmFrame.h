@@ -6,6 +6,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -92,6 +93,12 @@ public:
     }
     const QVector<float>& samples() const { return m_samples; }
     qsizetype frameCount() const { return m_samples.size() / stream().format.channels(); }
+    static qint64 clockNs()
+    {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    qint64 producedNs() const { return m_producedNs; }
     quint64 firstSample() const { return m_firstSample; }
     bool discontinuity() const { return m_discontinuity; }
     bool current() const
@@ -117,6 +124,7 @@ private:
     friend class PcmFrameGate;
     std::shared_ptr<const detail::PcmEpoch> m_epoch;
     QVector<float> m_samples;
+    qint64 m_producedNs = 0;
     quint64 m_firstSample = 0;
     bool m_discontinuity = false;
 };
@@ -210,6 +218,7 @@ public:
             }
         }
         PcmFrame frame;
+        frame.m_producedNs = PcmFrame::clockNs();
         frame.m_epoch = m_epoch;
         frame.m_samples = std::move(samples);
         frame.m_firstSample = position;
