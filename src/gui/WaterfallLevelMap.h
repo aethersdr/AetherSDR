@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
-// The waterfall's value-to-level law, as pure functions, so the default test
-// build reaches it without the widget. A row is either Flex tile intensity (int16 raw / 128, ~96..120)
+// The waterfall's value-to-level law, as pure functions (SpectrumWidget links
+// into no test). A row is either Flex tile intensity (int16 raw / 128, ~96..120)
 // or, where the spectrum is computed on this host, the pan's absolute dB bins
 // (dBFS under a dBm label, negative); the manual black point must be in the
 // row's unit: RadioCapabilities::panBinsAbsolute(), never guessed from the data.
@@ -35,13 +35,6 @@ inline float bound(float lo, float value, float hi)
 inline float gainRangeWidth(int colorGain)
 {
     return std::max(1.0f, 120.0f - static_cast<float>(colorGain) * 0.91f);
-}
-
-// How far the auto-black offset slider moves the black point, in row units or
-// dB: half a unit a step, 50 = none, <50 darker, >50 lighter.
-inline float autoBlackBias(int autoBlackOffset)
-{
-    return static_cast<float>(50 - autoBlackOffset) * 0.5f;
 }
 
 // Cubic colour-gain curve mapping the radio's black point (low) to a white
@@ -105,13 +98,14 @@ inline Window window(const Params& p)
         const float lowRaw = bound(
             0.0f,
             p.radioAutoBlackRaw
-                + autoBlackBias(p.autoBlackOffset) * 128.0f,
+                + static_cast<float>(50 - p.autoBlackOffset) * 0.5f * 128.0f,
             65535.0f);
         const float highRaw = highThresholdRaw(lowRaw, p.colorGain);
         blackThresh = lowRaw / 128.0f;
         rangeWidth  = std::max(1.0f, (highRaw - lowRaw) / 128.0f);
     } else if (p.autoBlack) {
-        blackThresh = p.autoBlackThresh + autoBlackBias(p.autoBlackOffset);
+        blackThresh = p.autoBlackThresh
+            + static_cast<float>(50 - p.autoBlackOffset) * 0.5f;
         rangeWidth  = gainRangeWidth(p.colorGain);
     } else {
         blackThresh = manualBlackThreshold(p.blackLevel, p.rowsAreAbsoluteDb);
@@ -129,14 +123,11 @@ inline float level(float value, const Params& p)
 }
 
 // FFT-derived rows (stale-tile fallback and transmit) are dBm above a fixed
-// floor, which a higher manual black level lowers. No auto-black tracks these
-// rows, so in SW and HW the offset slider biases that same floor. A higher gain
-// narrows the range from 80 dB down to 10 dB.
-inline Window fftDbmWindow(float minDbm, bool autoBlack, int autoBlackOffset,
-                           int blackLevel, int colorGain)
+// floor. A higher black level raises that floor; a higher gain narrows the
+// range from 80 dB down to 10 dB.
+inline Window fftDbmWindow(float minDbm, int blackLevel, int colorGain)
 {
-    const float low = minDbm + static_cast<float>(125 - blackLevel) * 0.4f
-        + (autoBlack ? autoBlackBias(autoBlackOffset) : 0.0f);
+    const float low = minDbm + static_cast<float>(125 - blackLevel) * 0.4f;
     const float high = low + (80.0f - static_cast<float>(colorGain) * 0.7f);
     return {low, high - low};
 }

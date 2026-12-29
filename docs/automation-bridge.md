@@ -1231,8 +1231,8 @@ cost a few integer adds per frame.
 | `previewScaleRefreshesPerSec`, `previewScalePaintMsPerSec`, `previewScaleUploadBytesPerSec` | narrow frequency-scale strip refreshes during preview; separates the small correctness update from full-pan overlay work |
 | `wfUploadBytesPerSec` | waterfall texture upload volume |
 | `nativeWaterfall*` / `kiwiWaterfall*` | source-specific ingest rate and GUI-thread cost; `HiddenUpdates` identifies background Flex/Kiwi work |
-| `waterfallVisibleRows*` / `waterfallHistoryRows*` | viewport and retained compact-intensity-history write rates/cost (visible source only; a hidden source keeps just the rows that redraw its picture, and they are not counted) |
-| `dssLiveRows*` / `dssHistoryRows*` | 96-row live surface and retained scrollback work count only in 3D mode. `dssHiddenLiveRowsPerSec` exposes the hidden-Flex live-ring warming (#4081) — hidden sources retain no deep history |
+| `waterfallVisibleRows*` / `waterfallHistoryRows*` | viewport and retained compact-intensity-history write rates/cost (history is written only for the visible source) |
+| `dssLiveRows*` / `dssHistoryRows*` | 96-row live surface work, counted only in 3D mode; the 3D view keeps no history, so `dssHistoryRows*` stay 0. `dssHiddenLiveRowsPerSec` exposes the hidden-Flex live-ring warming (#4081) — hidden sources retain no deep history |
 | `waterfallAllocatedBytes` / `dssAllocatedBytes` | current plus cached Flex/Kiwi/profile storage; waterfall history is counted by actually allocated lazy chunks, not logical capacity |
 | `paintsPerSec` / `paintMsPerSec` | software-QPainter path — always 0 in a GPU build, where `SpectrumWidget::paintEvent()` is not compiled at all (see README ▸ GPU Spectrum Rendering); non-zero only in a build configured `-DAETHER_GPU_SPECTRUM=OFF` |
 | `renderScheduler` | shared panadapter repaint scheduler counters; `coalescedRequests` and `avgWidgetsPerFlush` show cross-pan request coalescing |
@@ -4500,18 +4500,18 @@ It is RX-only: no radio commands and no transmit keying.
    "centerMhz":14.1,"bandwidthMhz":0.192,"dssHistoryRows":0,...}
 
 → {"cmd":"dss","action":"inject","target":"0","value":"99 100 1 native"}
-← {"ok":true,"dssHistoryRows":99,"waterfallHistoryRows":99,
+← {"ok":true,"dssHistoryRows":0,"waterfallHistoryRows":99,
    "maxHistoryOffsetRows":3,
-   "dssHistoryRowsAdded":99,"waterfallHistoryRowsAdded":99,...}
+   "dssHistoryRowsAdded":0,"waterfallHistoryRowsAdded":99,...}
 
 → {"cmd":"dss","action":"scrollback","target":"0","value":"1"}
 ← {"ok":true,"live":false,"historyOffsetRows":1,
    "maxHistoryOffsetRows":3,...}
 
 → {"cmd":"dss","action":"inject","target":"0","value":"3 420 0 native"}
-← {"ok":true,"live":false,"dssHistoryRows":102,
+← {"ok":true,"live":false,"dssHistoryRows":0,
    "waterfallHistoryRows":102,"historyOffsetRows":4,
-   "dssHistoryRowsAdded":3,"waterfallHistoryRowsAdded":3,
+   "dssHistoryRowsAdded":0,"waterfallHistoryRowsAdded":3,
    ...}
 
 → {"cmd":"dss","action":"scrollback","target":"0","value":"0"}
@@ -4529,17 +4529,16 @@ Actions:
 | `snapshot` | optional pan target | Read `live`, current center/bandwidth MHz, waterfall/DSS history row counts, visible DSS row count, the current front-row peak bin/min/max/span, localized plateau metrics (`dssVisibleFrontMinValueBins`, `dssVisibleFrontLongestFlatRunBins`, and visible maxima), flat/non-flat visible-row counts, and the waterfall time-marker state (`waterfallTimeMarkerSeconds`, `waterfallTimeMarkers`). |
 | `reset` | `native` or `kiwi` | Clear the selected stream's current/history rows and make that stream active for subsequent injection. |
 | `inject` | `<count> <firstPeakBin> <stepBin> [native\|kiwi [rowLowMhz rowHighMhz]]` | Add synthetic rows with one strong peak per row. `count` is rejected if it exceeds the retained waterfall history capacity. Native injection adds one fallback-style waterfall/DSS row per input row; Kiwi injection drives `updateKiwiSdrWaterfallRow()`. Kiwi frame arguments override the source row's frequency span, so tests can cover partial-overlap rows. |
-| `scrollback` | `<offsetRows>` | Enter waterfall history mode and rebuild the 3D surface using the same offset. Fails with `waterfall scrollback is off` when Display → **Scrollback** is off. |
+| `scrollback` | `<offsetRows>` | Enter waterfall history mode at that offset. The 3D surface keeps no history and stays live. Fails with `waterfall scrollback is off` when Display → **Scrollback** is off. |
 | `live` | none | Return to live mode. |
 
-The paused/live-history assertion is: with Scrollback on, in 3D, and before
-history fills or expires, enter `scrollback`, inject more rows, confirm both
-`waterfallHistoryRowsAdded` and `dssHistoryRowsAdded` match the injected count
-while `historyOffsetRows` advances and `dssVisiblePeakBin` stays on the same
-paused historical row, then set `scrollback 0` and confirm the newly injected
-peak becomes visible. The `*RowsAdded` fields are the deterministic assertion
-surface if live data is also arriving between bridge requests. They measure net
-growth, so they can be zero once old rows expire, and with Scrollback off.
+The paused/live-history assertion is: enter `scrollback`, inject more rows,
+confirm `waterfallHistoryRowsAdded` matches the injected count while
+`historyOffsetRows` advances, then set `scrollback 0` and confirm the waterfall
+is live again. The 3D view keeps no history (#8077): `dssHistoryRows` stays 0,
+and `dssVisiblePeakBin` follows the newest rows while the waterfall is paused. The total row counts are still returned, but the
+`*RowsAdded` fields are the deterministic assertion surface if live data is also
+arriving between bridge requests.
 
 ### Waterfall scrollback state
 
@@ -4552,7 +4551,6 @@ driven with `invoke displayWfScrollbackBtn click` and
 | `waterfallScrollbackEnabled` / `waterfallScrollbackMinutes` | The saved setting for this pan. |
 | `waterfallSampleBits` | `8` with scrollback on, `16` with it off. |
 | `waterfallHistorySpanMs` | Time between the newest and oldest kept rows. |
-| `waterfallHistoryRows` / `maxHistoryOffsetRows` | Rows kept, and how far rewind reaches. Both modes also keep enough rows to redraw the waterfall at any height, so the first can be larger: rewind reaches only rows inside the length, and after Scrollback turns on, only the rows on screen and newer ones. |
 | `waterfallValuePipeline` | `true` when the shader maps 16-bit rows. `false` with scrollback off means the CPU does. |
 | `waterfallValueFallbackReason` | Why the shader path is unavailable; empty otherwise. |
 
@@ -4586,8 +4584,8 @@ To reproduce a low-coverage Kiwi row, read `centerMhz` and `bandwidthMhz` from
 `dss snapshot`, then inject a Kiwi source row whose span overlaps less than 5%
 of the current view. For example, with `viewHigh = centerMhz + bandwidthMhz/2`,
 `dss inject 3 120 0 kiwi <viewHigh - 0.03*bandwidthMhz> <viewHigh + 0.97*bandwidthMhz>`
-keeps row counts aligned while proving the DSS history stores the partial row
-content instead of a flat fallback row.
+proves the live 3D surface stores the partial row content instead of a flat
+fallback row.
 
 ### `whoami`
 Identify **this** bridge instance among concurrent bridges (each app process gets

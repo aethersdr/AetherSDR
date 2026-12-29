@@ -16,9 +16,9 @@ inline constexpr int kMinMinutes = 1;
 inline constexpr int kMaxMinutes = 20;
 inline constexpr int kDefaultMinutes = 20;
 
-// Hard row limit: 20 minutes at 25 rows per second, the fastest paced rate. A
-// faster stream keeps a shorter span rather than more memory.
-inline constexpr int kMaxRows = 30000;
+// Hard row limit, unchanged from before the setting: 20 minutes at one row per
+// 50 ms. A faster stream keeps a shorter span rather than more memory.
+inline constexpr int kMaxRows = 24000;
 
 struct Settings {
     bool enabled{true};
@@ -82,13 +82,6 @@ inline int liveRows(int widgetHeight)
     constexpr int kStep = 256;
     const int rows = std::clamp(widgetHeight, 1, kMaxRows);
     return std::min(kMaxRows, (rows + kStep - 1) / kStep * kStep);
-}
-
-// Rows that become history when scrollback turns on: the ones on screen. The
-// rest of the live rows are redraw reserve the operator could not reach.
-inline int rowsWhenTurnedOn(int rowCount, int viewportRows)
-{
-    return std::clamp(viewportRows, 0, std::max(0, rowCount));
 }
 
 // Whether a chunk of a ring holds any of the `rowCount` rows starting at

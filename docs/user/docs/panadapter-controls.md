@@ -296,7 +296,7 @@ or double-clicking empty panel space does not tune the spectrum behind it.
 
 Click **Display** in the overlay menu. The panel is divided into sections and scrolls when the window is short. Settings apply to the panadapter you opened it from.
 
-<img src="/img/screens/display-panel.png" width="381" alt="The Display panel open beside the overlay menu, with the Display button lit. It has sections Panadapter (Heat Map and Grid on, Wt Avg and Link Rates off, FFT averaging, FPS, smoothing, de-comb, line and fill colors, floor and range), Waterfall (NB blanker, scrollback on at 20 minutes, black level, gain and rate), Background (Choose, Clear, Off, opacity and color), Appearance (grid, scale text and scheme), 3D View (Spectrum set to 2D Waterfall, 3D floor, gain and span), and System (GPU set to Auto (system default)), with Clone to all Pans and Reset to Defaults buttons at the bottom." />
+<img src="/img/screens/display-panel.png" width="381" alt="The Display panel open beside the overlay menu, with the Display button lit. It has sections Panadapter (Heat Map and Grid on, Wt Avg off, FFT averaging, FPS, line and fill colors and floor), Waterfall (NB blanker, black level, gain and rate), Background (Choose, Clear, Off, opacity and color), Appearance (grid, scale text and scheme), 3D View (Spectrum set to 2D Waterfall, 3D floor, gain and span), and System (GPU set to Auto (system default)), with Clone to all Pans and Reset to Defaults buttons at the bottom." />
 
 *The Display panel, opened from the Display button on the panadapter overlay menu.*
 
@@ -324,20 +324,20 @@ On a Flex radio, a band change that AetherSDR sends to a pan (a band button, a m
 | Control | Range / default | What it does |
 |---------|-----------------|-------------|
 | **NB Blank** + **Off/On** | 5–95, default 15 | Suppresses impulse-noise stripes in the waterfall. Higher values blank less. |
-| **Scrollback** + **Off/On** | 1–20 minutes, default On at 20 min | How much waterfall history to keep for [scrolling back](#waterfall-scrollback). Shortening it drops the oldest rows when you release the slider. **Off** keeps only the rows needed to redraw the waterfall, in 16-bit. |
+| **Scrollback** + **Off/On** | 1–20 minutes, default On at 20 min | How much waterfall history to keep for [scrolling back](#waterfall-scrollback). Shortening it drops the oldest rows when you release the slider. **Off** keeps no history and stores the rows on screen in 16-bit. |
 | **Black Level** + **Off / SW / HW** | 0–100, default 50 | Waterfall black point. The button cycles automatic black level: **SW** estimates the noise floor in AetherSDR and the slider sets the offset from it; **HW** uses the radio's own level (FlexRadio only; other radios cycle Off ↔ SW); **Off** is manual. |
 | **WtrFall Gain** | 0–100, default 50 | Waterfall color gain. |
 | **WtrFall Rate** | 1–100, default 100 | Scroll speed: 1 is slowest, 100 fastest. With **Link Rates** on, it sets every open pan, and so does dragging the waterfall time scale. |
 
 ##### Waterfall scrollback
 
-With **Scrollback** on, drag the waterfall time scale to look back through the history, and click **LIVE** to return. Rows are stored in 8-bit after black level and gain are applied, so changing **Black Level** or **WtrFall Gain** affects new rows only. The history also stops at 30,000 rows, which is 20 minutes at the fastest rate. At slow rates, the waterfall keeps at least one screenful, even when that spans more time than the selected length.
+With **Scrollback** on, drag the waterfall time scale to look back through the history, and click **LIVE** to return. Rows are stored in 8-bit after black level and gain are applied, so changing **Black Level** or **WtrFall Gain** affects new rows only. The history also stops at 24,000 rows, as before, which is 20 minutes at one row per 50 ms. At slow rates the waterfall keeps at least the rows that fill the widget, even when they span more time than the selected length.
 
 With **Scrollback** off, rows are kept in 16-bit before black level and gain are applied. Moving **Black Level** or **WtrFall Gain** then changes every visible row at once, and lowering black can bring out a weak signal that has already gone by. The waterfall is always live, and dragging the time scale does not scroll back; **Ctrl+drag** (Cmd on macOS) still changes the rate. The slider is dimmed and keeps its value.
 
-Turning scrollback off drops the rows you could scroll back to and keeps the rows needed to redraw the waterfall. Those rows were already converted to 8-bit, so they don't respond to **Black Level** and **WtrFall Gain** until they scroll off. Turning it back on starts a new history from the visible rows. KiwiSDR rows follow the KiwiSDR range instead of these two sliders.
+Turning scrollback off or on clears the waterfall, on every source, and it starts again from the next row. KiwiSDR rows follow the KiwiSDR range instead of these two sliders. With scrollback off, switching to another KiwiSDR profile and back clears that profile's rows the next time **Black Level** or **WtrFall Gain** moves.
 
-In 3D view the setting works the same way: with scrollback off, only the traces needed to redraw the surface are kept.
+The 3D view keeps no history in either mode: it always shows the live surface, also while the waterfall is scrolled back.
 
 #### BACKGROUND
 

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "WaterfallHistoryBuffer.h"
 #include "WaterfallLevelMap.h"
 
 #include <QRgb>
@@ -12,8 +11,8 @@
 #include <cstring>
 
 // 16-bit waterfall rows: the sample before black level and gain are applied, so
-// both can change after the row was drawn. Pure functions, so the default test
-// build reaches them without the widget. texturedquad_rowvalues.frag evaluates the
+// both can change after the row was drawn. Pure functions, because
+// SpectrumWidget links into no test. texturedquad_rowvalues.frag evaluates the
 // same law as level(), from the CodeWindow the CPU computes for each row.
 
 namespace AetherSDR::WaterfallValue {
@@ -100,8 +99,7 @@ inline CodeWindow codeWindow(const RowScale& row, const Controls& controls)
     }
     case RowKind::FftDbm:
         window = WaterfallLevelMap::fftDbmWindow(
-            row.low, controls.autoBlack, controls.autoBlackOffset,
-            controls.blackLevel, controls.colorGain);
+            row.low, controls.blackLevel, controls.colorGain);
         break;
     case RowKind::Kiwi: {
         const float floorDbm =
@@ -200,43 +198,5 @@ struct VisibleRows {
             * static_cast<qsizetype>(sizeof(quint16));
     }
 };
-
-// The `rowCount` rows from ring slot `newestRow` of `source`, stored again in
-// `format` at the same slots. A level becomes its code; a code becomes the
-// level `windowForRow(slot)` draws it at. No other slot is allocated.
-template <typename WindowForRow>
-WaterfallHistoryBuffer convertedHistory(const WaterfallHistoryBuffer& source,
-                                        WaterfallHistoryBuffer::Format format,
-                                        int newestRow, int rowCount,
-                                        const WindowForRow& windowForRow)
-{
-    if (!source.isConfigured() || source.format() == format) {
-        return source;
-    }
-    const int width = source.width();
-    const int capacity = source.capacityRows();
-    WaterfallHistoryBuffer converted;
-    converted.configure(width, capacity, format);
-    for (int age = 0; age < std::clamp(rowCount, 0, capacity); ++age) {
-        const int row = (newestRow + age) % capacity;
-        if (format == WaterfallHistoryBuffer::Format::Level8) {
-            const quint16* src = source.valueRow(row);
-            if (src) {
-                const CodeWindow window = windowForRow(row);
-                std::transform(src, src + width, converted.writableRow(row),
-                               [&window](quint16 code) {
-                                   return levelByte(code, window);
-                               });
-            }
-        } else {
-            const quint8* src = source.row(row);
-            if (src) {
-                std::transform(src, src + width,
-                               converted.writableValueRow(row), encodeLevel);
-            }
-        }
-    }
-    return converted;
-}
 
 } // namespace AetherSDR::WaterfallValue

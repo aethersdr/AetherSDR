@@ -3999,8 +3999,8 @@ if(AETHER_BUILD_SPECTRUM_GESTURE_TEST)
     set_tests_properties(pan_view_lock_widget_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
 
-    # Display > Scrollback transitions on a real SpectrumWidget (#8077):
-    # KiwiSDR profile and source switches, 3D surface, rewind limits.
+    # Display > Scrollback on a real SpectrumWidget (#8077): the toggle restarts
+    # every stream, Off maps 16-bit rows, 3D keeps no history.
     add_executable(waterfall_scrollback_widget_test
         tests/waterfall_scrollback_widget_test.cpp ${_spectrum_gesture_sources})
     target_include_directories(waterfall_scrollback_widget_test PRIVATE
@@ -6708,7 +6708,7 @@ add_executable(waterfall_history_buffer_test
     src/gui/WaterfallHistoryBuffer.cpp
 )
 target_include_directories(waterfall_history_buffer_test PRIVATE src)
-target_link_libraries(waterfall_history_buffer_test PRIVATE Qt6::Core Qt6::Gui)
+target_link_libraries(waterfall_history_buffer_test PRIVATE Qt6::Core)
 add_test(NAME waterfall_history_buffer_test COMMAND waterfall_history_buffer_test)
 
 # 16-bit waterfall rows (#8077): encoding, and level parity with the 8-bit law.

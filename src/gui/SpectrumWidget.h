@@ -1559,7 +1559,6 @@ private:
         QVector<qint64> historyTimestamps;
         int historyWriteRow{0};
         int historyRowCount{0};
-        int seekableRows{0};
         int historyOffsetRows{0};
         QVector<double> historyRowCenterMhz;
         QVector<double> historyRowBwMhz;
@@ -1610,6 +1609,7 @@ private:
                                           const QSize& historySize);
     void saveCurrentWaterfallStreamState();
     void restoreCurrentWaterfallStreamState();
+    void discardRetainedHistory(WaterfallStreamState& state);
     WaterfallStreamState& activeKiwiWaterfallState();
     const WaterfallStreamState* activeKiwiWaterfallStateConst() const;
     bool beginWaterfallStreamWrite(bool kiwiStream);
@@ -1687,19 +1687,10 @@ private:
     WaterfallHistoryBuffer::Format waterfallHistoryFormat() const;
     int minimumWaterfallHistoryRows() const;
     void trimWaterfallHistory();
-    void keepNewestWaterfallHistoryRows(int keep);
-    void parkWaterfallHistory(WaterfallStreamState& state, bool kiwiStream);
-    void parkAllWaterfallHistory();
-    void convertWaterfallHistory(WaterfallHistoryBuffer& primary,
-                                 WaterfallHistoryBuffer& supplemental,
-                                 QVector<WaterfallValue::RowScale>& scales,
-                                 int newestRow, int rowCount,
-                                 const WaterfallValue::Controls& controls) const;
+    void discardParkedWaterfallHistory();
     // Redraw the 16-bit rows after a black level, gain or range change.
     void refreshWaterfallValueLevels();
     WaterfallValue::Controls waterfallValueControls() const;
-    WaterfallValue::Controls waterfallValueControls(
-        const WaterfallStreamState& parked) const;
     WaterfallValue::CodeWindow waterfallValueWindow(
         const WaterfallValue::RowScale& scale) const;
     WaterfallValue::RowScale tileRowScale() const;
@@ -2219,12 +2210,9 @@ private:
     QVector<qint64> m_wfHistoryTimestamps;
     int    m_wfHistoryWriteRow{0};
     int    m_wfHistoryRowCount{0};
-    // The newest of the kept rows that rewind can reach. The rest are kept
-    // only to redraw the picture.
-    int    m_wfSeekableRows{0};
+    int    m_wfHistoryOffsetRows{0};
     // Rows kept to redraw the tallest waterfall this widget has had.
     mutable int m_wfRedrawRows{0};
-    int    m_wfHistoryOffsetRows{0};
     // Per-row frequency frame: each history row records the center/bandwidth it
     // was captured at (parallel to m_wfHistoryTimestamps). Pixel history is a
     // lazy, chunked ring rather than an eager RGB32 image: 8-bit levels with
@@ -2684,7 +2672,6 @@ private:
     int m_wfGpuTexH{0};
     bool m_wfTexFullUpload{true};  // full re-upload needed (resize/init)
     int m_wfLastUploadedRow{-1};   // last row uploaded to GPU (-1 = none)
-    int m_wfRowsSinceUpload{0};
     bool m_wfFrameTexReady{false};
     bool m_wfFrameTexDirty{true};
     WaterfallPipelineMode m_wfPipelineMode{WaterfallPipelineMode::Legacy};
