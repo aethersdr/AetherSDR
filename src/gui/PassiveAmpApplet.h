@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QPointer>
+#include <QTimer>
 #include <QWidget>
 
 class QLabel;
@@ -21,9 +22,16 @@ public:
 
     void setModel(PassiveAmpModel* model);
 
+    // The output, drive and SWR labels change with every meter sample; their
+    // accessible names follow at most this often, so a screen reader is not
+    // flooded with NameChanged while transmitting.
+    static constexpr int kLiveNameIntervalMs = 100;
+
 private:
     void refresh();
     void setLabelText(QLabel* label, const QString& text);
+    void setLiveLabelText(QLabel* label, const QString& text);
+    void publishLiveNames();
     void setLabelDetail(QLabel* label, const QString& detail);
 
     QPointer<PassiveAmpModel> m_model;
@@ -34,6 +42,7 @@ private:
     QLabel* m_driveLabel{nullptr};
     QLabel* m_swrLabel{nullptr};
     QLabel* m_warningLabel{nullptr};
+    QTimer m_liveNameTimer;
 };
 
 } // namespace AetherSDR

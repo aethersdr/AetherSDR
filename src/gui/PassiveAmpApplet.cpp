@@ -76,7 +76,11 @@ PassiveAmpApplet::PassiveAmpApplet(QWidget* parent)
     for (QLabel* label : {m_outputLabel, m_gainLabel, m_driveLabel, m_swrLabel, m_warningLabel}) {
         vbox->addWidget(label);
     }
+    m_liveNameTimer.setSingleShot(true);
+    m_liveNameTimer.setInterval(kLiveNameIntervalMs);
+    connect(&m_liveNameTimer, &QTimer::timeout, this, &PassiveAmpApplet::publishLiveNames);
     refresh();
+    publishLiveNames();
 }
 
 void PassiveAmpApplet::setModel(PassiveAmpModel* model)
@@ -91,6 +95,7 @@ void PassiveAmpApplet::setModel(PassiveAmpModel* model)
         connect(m_model, &PassiveAmpModel::stateChanged, this, &PassiveAmpApplet::refresh);
     }
     refresh();
+    publishLiveNames();
 }
 
 void PassiveAmpApplet::setLabelText(QLabel* label, const QString& text)
@@ -101,6 +106,28 @@ void PassiveAmpApplet::setLabelText(QLabel* label, const QString& text)
     }
     label->setText(text);
     label->setAccessibleName(text);  // announces NameChanged
+}
+
+void PassiveAmpApplet::setLiveLabelText(QLabel* label, const QString& text)
+{
+    label->setVisible(!text.isEmpty());
+    if (label->text() == text) {
+        return;
+    }
+    label->setText(text);
+    if (!m_liveNameTimer.isActive()) {
+        m_liveNameTimer.start();  // not restarted: a steady stream still updates
+    }
+}
+
+void PassiveAmpApplet::publishLiveNames()
+{
+    m_liveNameTimer.stop();
+    for (QLabel* label : {m_outputLabel, m_driveLabel, m_swrLabel}) {
+        if (label->accessibleName() != label->text()) {
+            label->setAccessibleName(label->text());  // announces NameChanged
+        }
+    }
 }
 
 // How a figure was obtained, in full: tooltip and accessible description.
@@ -114,8 +141,10 @@ void PassiveAmpApplet::refresh()
 {
     if (!m_model) {
         setLabelText(m_nameLabel, tr("Passive amplifier"));
-        setLabelText(m_outputLabel, tr("Not configured"));
-        for (QLabel* label : {m_gainLabel, m_driveLabel, m_swrLabel, m_warningLabel}) {
+        setLiveLabelText(m_outputLabel, tr("Not configured"));
+        setLiveLabelText(m_driveLabel, QString());
+        setLiveLabelText(m_swrLabel, QString());
+        for (QLabel* label : {m_gainLabel, m_warningLabel}) {
             setLabelText(label, QString());
         }
         for (QLabel* label : {m_outputLabel, m_gainLabel, m_swrLabel}) {
@@ -136,13 +165,13 @@ void PassiveAmpApplet::refresh()
 
     const QString gainSource = passiveAmpGainSourceText(e.gain);
     if (e.available) {
-        setLabelText(m_outputLabel, tr("Estimated output %1 W").arg(e.watts, 0, 'f', 0));
+        setLiveLabelText(m_outputLabel, tr("Estimated output %1 W").arg(e.watts, 0, 'f', 0));
         setLabelDetail(m_outputLabel,
             tr("Calculated from the radio's forward power and the gain on %1 "
                "(%2 dB; gain source: %3).")
                 .arg(m_model->band()).arg(e.gain.db, 0, 'f', 1).arg(gainSource));
     } else {
-        setLabelText(m_outputLabel, tr("No output reading: %1").arg(e.unavailableReason));
+        setLiveLabelText(m_outputLabel, tr("No output reading: %1").arg(e.unavailableReason));
         setLabelDetail(m_outputLabel, QString());
     }
 
@@ -157,17 +186,17 @@ void PassiveAmpApplet::refresh()
     }
 
     if (config.inLine && !m_model->otherRadioConnected()) {
-        setLabelText(m_driveLabel, tr("Radio drive %1 W · maximum input %2 W")
+        setLiveLabelText(m_driveLabel, tr("Radio drive %1 W · maximum input %2 W")
             .arg(m_model->radioForwardWatts(), 0, 'f', 1)
             .arg(config.maxInputWatts, 0, 'g', 4));
-        setLabelText(m_swrLabel, m_model->radioSwrValid()
+        setLiveLabelText(m_swrLabel, m_model->radioSwrValid()
             ? tr("Radio input SWR %1").arg(m_model->radioSwr(), 0, 'f', 2)
             : tr("Radio input SWR not available"));
         setLabelDetail(m_swrLabel, tr("The radio's own SWR, at the amplifier input; "
                                       "it says nothing about the antenna."));
     } else {
-        setLabelText(m_driveLabel, QString());
-        setLabelText(m_swrLabel, QString());
+        setLiveLabelText(m_driveLabel, QString());
+        setLiveLabelText(m_swrLabel, QString());
     }
 
     QStringList warnings;

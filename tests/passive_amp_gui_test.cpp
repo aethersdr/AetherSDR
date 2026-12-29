@@ -413,8 +413,35 @@ void applet()
            && swr->toolTip().contains(QStringLiteral("amplifier input"))
            && swr->accessibleDescription() == swr->toolTip(), swr->text().toStdString());
 
+    // A burst of meter samples inside one 100 ms window: the text follows each
+    // one, the accessible name changes at most once per label.
+    QLabel* drive = label(&applet, "passiveAmpDrive");
+    QTest::qWait(3 * PassiveAmpApplet::kLiveNameIntervalMs);
+    g_nameChanged.clear();
+    for (int i = 0; i < 20; ++i) {
+        model.setRadioForward(1.0 + 0.1 * i, 1.2 + 0.01 * i, true);
+    }
+    const bool textLive = output->text() == QStringLiteral("Estimated output %1 W")
+                                               .arg(2.9 * std::pow(10.0, 1.4), 0, 'f', 0)
+        && swr->text() == QStringLiteral("Radio input SWR 1.39");
+    const auto announced = [](QObject* object) {
+        return static_cast<int>(std::count(g_nameChanged.cbegin(), g_nameChanged.cend(), object));
+    };
+    const bool noneYet = announced(output) == 0 && announced(drive) == 0 && announced(swr) == 0;
+    QTest::qWait(3 * PassiveAmpApplet::kLiveNameIntervalMs);
+    report("applet: the text follows every sample in a burst", textLive, output->text().toStdString());
+    report("applet: a burst announces nothing before the interval", noneYet);
+    report("applet: a burst of 20 samples in 100 ms announces each live label once",
+           announced(output) == 1 && announced(drive) == 1 && announced(swr) == 1,
+           std::to_string(announced(output)) + " " + std::to_string(announced(drive)) + " "
+               + std::to_string(announced(swr)));
+    report("applet: the names settle on the last sample",
+           output->accessibleName() == output->text() && drive->accessibleName() == drive->text()
+           && swr->accessibleName() == swr->text());
+
     g_nameChanged.clear();
     model.setRadioForward(6.0, 1.3, true);
+    QTest::qWait(3 * PassiveAmpApplet::kLiveNameIntervalMs);
     QLabel* warning = label(&applet, "passiveAmpWarning");
     report("applet: drive above the maximum input is warned",
            warning->text().contains(QStringLiteral("maximum input")));
