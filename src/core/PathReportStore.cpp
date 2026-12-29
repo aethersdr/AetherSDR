@@ -138,6 +138,7 @@ PathReportStore::AddResult PathReportStore::addReport(const PathReport& report,
     if (!normalize(key, value)) {
         return AddResult::Rejected;
     }
+    prune(nowEpochSeconds);
     return merge(key, value);
 }
 

@@ -92,6 +92,8 @@ def history():
     h0 = 24 * 20000
     pos = [(ids[t], ids[r], 20, h0 + h, 1, s, s, 30)
            for t in range(3) for r in range(3, 9) for h in range(24 * 18)
+           # station 0 is never heard by station 8, and is silent 10-13 UTC until the last days
+           if not (t == 0 and (r == 8 or (h % 24 in range(10, 14) and h < 24 * 16)))
            if h == 0 or rng.random() < 0.12 * (1 + math.cos((h % 24 - 3 * r) * math.pi / 12)) / 2
            for s in [int(rng.integers(-28, 10))]]
     pos = pd.DataFrame(pos, columns=["tx", "rx", "band", "h", "n", "snr_max", "snr_med", "power_dbm"])
@@ -114,6 +116,8 @@ def history():
     own = ids[0]
     pick = q.index[q.tx == own]
     pick = rng.choice(pick, min(80, len(pick)), replace=False)
+    for name, empty in (("poall", 0), ("or0", -1), ("psnr1", -99), ("plast", -999)):
+        assert any(r[name][i] == empty for i in pick), f"no case for an empty {name}"
     out = dict(own=own, reports=[[p.rx, grid[ids.index(p.rx)], int(p.h), int(p.snr_max)]
                                  for p in pos[pos.tx == own].itertuples()],
                cases=[dict(far=q.rx[i], issue=int(q["T"][i]), target=int(q.h[i]),

@@ -60,7 +60,7 @@ public:
 
     static QString defaultFilePath();
 
-    // The same report delivered twice changes nothing.
+    // The same report delivered twice changes nothing. Also prunes.
     AddResult addReport(const PathReport& report, qint64 nowEpochSeconds);
     void prune(qint64 nowEpochSeconds);
     void clear();
