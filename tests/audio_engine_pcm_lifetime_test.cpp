@@ -8,6 +8,7 @@
 #include "core/DeepFilterFilter.h"
 #include "core/SpecbleachFilter.h"
 #include "core/SpectralNR.h"
+#include "core/SpeakerFrameQueue.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -221,6 +222,18 @@ public:
         engine.drainRxAudio(freeBytes);
     }
 
+    static void simulateMissingNr2(AudioEngine& engine)
+    {
+        std::lock_guard<std::recursive_mutex> lock(engine.m_dspMutex);
+        engine.m_nr2.reset();
+    }
+
+    static quint64 mainNr2Resets(AudioEngine& engine)
+    {
+        std::lock_guard<std::recursive_mutex> lock(engine.m_dspMutex);
+        return engine.m_nr2 ? engine.m_nr2->noiseEstimateResetCount() : 0;
+    }
+
     static const void* mainNr2Identity(AudioEngine& engine)
     {
         std::lock_guard<std::recursive_mutex> lock(engine.m_dspMutex);
@@ -413,6 +426,67 @@ bool checkDeviceRateKeepsNrChain()
     return sensitive && kept && rebuilt;
 }
 
+bool checkSpeakerTransitions()
+{
+    using Access = AetherSDR::AudioEngineRatesTestAccess;
+    AetherSDR::AudioEngine engine;
+    Access::stopTimer(engine);
+    engine.setNr2Enabled(true);
+    AetherSDR::PcmProducer source;
+    auto start = [&] {
+        source.start();
+        engine.feedPcmFrame(*source.produce(QVector<float>(256, 0.25f)));
+    };
+    start();
+    const quint64 before = Access::mainNr2Resets(engine);
+    const void* filter = Access::mainNr2Identity(engine);
+    source.invalidate();
+    Access::retire(engine);
+    const bool deferred = Access::mainNr2Resets(engine) == before;
+    start();
+    const bool once = Access::mainNr2Resets(engine) == before + 1;
+    start();
+    const bool immediate = Access::mainNr2Resets(engine) == before + 2;
+    source.invalidate();
+    engine.feedAudioData(QByteArray(256 * sizeof(float), 0));
+    const bool legacy = Access::mainNr2Resets(engine) == before + 3;
+    const bool reused = filter && Access::mainNr2Identity(engine) == filter;
+    Access::simulateMissingNr2(engine);
+    start();
+    const bool passed = reused && deferred && once && immediate && legacy
+        && Access::mainNr2Identity(engine);
+    std::printf("%s: same-rate replacements clear NR history once without rebuilding\n",
+                passed ? "PASS" : "FAIL");
+    return passed;
+}
+
+bool checkSpeakerBudget()
+{
+    AetherSDR::AudioEngine engine;
+    AetherSDR::AudioEngineRatesTestAccess::stopTimer(engine);
+    const auto queue = engine.speakerPlayback().lock();
+    AetherSDR::PcmProducer source;
+    source.start();
+    engine.setReceiveJitterBuffer(200, 400);
+    for (int i = 0; i < 75; ++i) {
+        queue->push(*source.produce(QVector<float>(256)));
+    }
+    const bool jitter = queue->stats().overflow == 0;
+    engine.setRxBufferCapMs(500);
+    engine.setReceiveJitterBuffer(0, 0);
+    queue->push(*source.produce(QVector<float>(4800)));
+    const bool configured = queue->stats().overflow == 0;
+    engine.setReceivePresentationDelays(500, 0);
+    queue->push(*source.produce(QVector<float>(4800)));
+    const bool delay = queue->stats().overflow == 0;
+    engine.setRxBufferCapMs(50);
+    engine.setReceivePresentationDelays(0, 0);
+    const bool passed = jitter && configured && delay && queue->stats().overflow == 76;
+    std::printf("%s: speaker queue follows jitter, configured cap, delay and shrink\n",
+                passed ? "PASS" : "FAIL");
+    return passed;
+}
+
 bool checkAggregateDurations()
 {
     AetherSDR::AudioEngine engine;
@@ -588,6 +662,7 @@ int main(int argc, char** argv)
     }
     qputenv("AETHER_AUTOMATION", "1");
     QCoreApplication app(argc, argv);
+    const bool speakerChecks = checkSpeakerTransitions() && checkSpeakerBudget();
     const bool durationChecks = checkAggregateDurations();
     const bool invalidProcessingChecks = checkInvalidProcessingWithheld();
     const bool revocationDuringDspChecks = checkRevocationDuringDspWithheld();
@@ -654,7 +729,7 @@ int main(int argc, char** argv)
     const bool prepared = AetherSDR::AudioEngineRatesTestAccess::initializeSource(engine, sourceId)
         && AetherSDR::AudioEngineRatesTestAccess::sourcePrepared(engine, sourceId);
     const unsigned initializations = completedInitializations.load(std::memory_order_relaxed);
-    const bool passed = durationChecks && invalidProcessingChecks && revocationDuringDspChecks
+    const bool passed = speakerChecks && durationChecks && invalidProcessingChecks && revocationDuringDspChecks
         && deviceRateNrChecks && meterChecks && singleFeedChecks
         && initialized.load(std::memory_order_relaxed)
         && initializations == kRetirementCycles && retiredEpochs == kRetirementCycles && prepared;

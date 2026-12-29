@@ -126,9 +126,6 @@ bool QsoRecorder::recordsOnClientNow() const
         radioSideReachable);
 }
 
-// Live read of every policy input — the two settings plus the backend's own
-// answer about whether it feeds us over the seam. Nothing is cached, so a
-// backend swap or a settings change between two starts is picked up for free.
 RecordStartDecision QsoRecorder::evaluateStart() const
 {
     auto& s = AppSettings::instance();
@@ -137,8 +134,8 @@ RecordStartDecision QsoRecorder::evaluateStart() const
         s.value("PcAudioEnabled", "True").toString() == "True";
     // No provider installed (unit tests, no radio) reads as false: the Flex
     // answer, and the one that keeps the guard active rather than silently off.
-    const bool seamNative = m_backendOwnsRxAudio && m_backendOwnsRxAudio();
-    return evaluateRecordStart(clientSide, pcAudio, seamNative);
+    const bool independent = m_canRecordWithoutPcAudio && m_canRecordWithoutPcAudio();
+    return evaluateRecordStart(clientSide, pcAudio, independent);
 }
 
 void QsoRecorder::startRecording()
